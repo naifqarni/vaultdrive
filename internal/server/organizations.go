@@ -102,6 +102,7 @@ func (s *Server) organizationRoutes() {
 	s.handle("PUT /core/v4/organizations/settings", true, s.putOrganizationSettings)
 	s.handle("GET /core/v4/organizations/keys", true, s.getOrganizationKeys)
 	s.handle("GET /core/v4/organizations/keys/signature", true, s.getOrganizationIdentity)
+	s.orgAdminRoutes()
 	s.memberRoutes()
 }
 
@@ -218,9 +219,10 @@ func (s *Server) organizationJSON(userID string) (J, error) {
 	if err != nil {
 		return nil, err
 	}
+	twoFA, twoFASince := s.twoFactorRequired(m.id)
 	return J{
 		"ID": m.id, "Name": name, "DisplayName": name, "PlanName": p.Name, "VPNPlanName": nil,
-		"TwoFactorRequired": 0, "TwoFactorGracePeriod": nil, "Theme": nil, "ToMigrate": 0, "BrokenSKL": 0, "Email": nil,
+		"TwoFactorRequired": twoFA, "TwoFactorGracePeriod": twoFASince, "Theme": nil, "ToMigrate": 0, "BrokenSKL": 0, "Email": nil,
 		"MaxDomains": planMaxDomains, "MaxAddresses": planMaxAddresses, "MaxCalendars": planMaxCalendars,
 		"MaxSpace": p.OrgMaxSpace, "MaxMembers": p.MaxMembers, "MaxAI": 0, "MaxVPN": planMaxVPN * p.MaxMembers,
 		"MaxLumo": 0, "MaxMeet": 0, "MaxWallets": 0, "MaxSubWallets": 0, "MaxDedicatedIPs": 0,

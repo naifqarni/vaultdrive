@@ -79,9 +79,7 @@ func (s *Server) accountExtraRoutes() {
 			s.OnSuccess("GET /core/v4/captcha")
 		}
 	})
-	s.handle("GET /core/v4/organizations/logo/{logoId}", true, func(c *ctx) (J, error) { return nil, errNotFound })
 	s.handle("GET /core/v4/members/devices/pending", true, func(c *ctx) (J, error) { return J{"AuthDevices": []J{}}, nil })
-	s.handle("GET /core/v4/members/me/unprivatize", true, func(c *ctx) (J, error) { return nil, errNotFound })
 
 	// Device sign-in is for organizations with single sign-on.
 	noDevices := func(c *ctx) (J, error) {

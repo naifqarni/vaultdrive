@@ -11,15 +11,6 @@ func (s *Server) webBootstrapRoutes() {
 	s.handle("GET /payments/v6/subscription/latest", true, func(c *ctx) (J, error) {
 		return J{"Subscription": nil}, nil
 	})
-	// Invitations to join an organisation.
-	s.handle("GET /core/v4/users/invitations", true, func(c *ctx) (J, error) {
-		return J{"UserInvitations": []J{}}, nil
-	})
-	// Organisations here have one member, so no invitation can be opened,
-	// accepted or rejected.
-	s.handle("GET /core/v4/users/invitations/{id}", true, func(c *ctx) (J, error) { return nil, errNotFound })
-	s.handle("POST /core/v4/users/invitations/{id}/accept", true, func(c *ctx) (J, error) { return nil, errNotFound })
-	s.handle("POST /core/v4/users/invitations/{id}/reject", true, func(c *ctx) (J, error) { return nil, errNotFound })
 	// Other Proton apps the account can switch to: none, only Drive is served.
 	s.handle("GET /core/v4/users/apps", true, func(c *ctx) (J, error) {
 		return J{"Apps": []J{}}, nil

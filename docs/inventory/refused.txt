@@ -11,12 +11,10 @@ POST /auth/v4/devices/{deviceId}/associate
 PUT /auth/v4/devices/{deviceId}/admin
 PUT /auth/v4/devices/{deviceId}/reject
 POST /vpn/v1/business/mdm-login
-# No organization logos or member unprivatization yet.
-GET /core/v4/members/me/unprivatize
-GET /core/v4/organizations/logo/{logoId}
-GET /core/v4/users/invitations/{id}
-POST /core/v4/users/invitations/{id}/accept
-POST /core/v4/users/invitations/{id}/reject
+# Reminder emails to organization members: this server sends no email.
+POST /core/v4/members/{id}/unprivatize/resend
+POST /core/v4/organizations/2fa/remind
+POST /core/v4/organizations/members/without-recovery/remind
 POST /drive/organization/volumes
 # Accounts are deleted by the server operator.
 GET /core/v4/users/delete
