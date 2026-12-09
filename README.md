@@ -22,12 +22,12 @@ The inventory is one route list per client in `docs/inventory/<client>-api.txt`,
 | Client | Routes it calls | Implemented | Contract-tested | Refused on purpose |
 |---|---:|---:|---:|---:|
 | SDK and CLI | 211 | 204 (96%) | 185 (87%) | 3 |
-| Android | 202 | 201 (99%) | 178 (88%) | 20 |
-| Apple | 170 | 170 (100%) | 153 (90%) | 16 |
+| Android | 202 | 201 (99%) | 180 (89%) | 20 |
+| Apple | 170 | 170 (100%) | 154 (90%) | 16 |
 | Docs | 35 | 34 (97%) | 34 (97%) | 0 |
-| Web | 265 | 214 (80%) | 197 (74%) | 15 |
+| Web | 265 | 244 (92%) | 229 (86%) | 14 |
 | Windows | 74 | 74 (100%) | 74 (100%) | 0 |
-| **All clients (distinct routes)** | 506 | 446 (88%) | 393 (77%) | 34 |
+| **All clients (distinct routes)** | 506 | 476 (94%) | 425 (83%) | 33 |
 
 **By feature area (all clients)**
 
@@ -39,7 +39,7 @@ The inventory is one route list per client in `docs/inventory/<client>-api.txt`,
 | Events | 5 | 5 (100%) | 5 (100%) | 0 |
 | Files, revisions and blocks | 29 | 24 (82%) | 24 (82%) | 0 |
 | Folders and links | 21 | 19 (90%) | 19 (90%) | 0 |
-| Organizations and multi-user | 65 | 14 (21%) | 6 (9%) | 6 |
+| Organizations and multi-user | 65 | 44 (67%) | 38 (58%) | 5 |
 | Other | 18 | 18 (100%) | 18 (100%) | 0 |
 | Other services (payments, feature flags, telemetry, ...) | 51 | 51 (100%) | 36 (70%) | 15 |
 | Photos and albums | 29 | 29 (100%) | 28 (96%) | 1 |
@@ -57,6 +57,12 @@ The full per-route list is in [docs/inventory/coverage.md](docs/inventory/covera
 - **Refused on purpose**: the server answers with a deliberate error the clients already handle, such as payments, organization keys, single sign-on and volume restore. The routes and reasons are in [docs/inventory/refused.txt](docs/inventory/refused.txt). These can never be contract-tested, so an implemented route that is neither contract-tested nor refused on purpose is real remaining work.
 - Verified with a real client: not tracked yet, because no client run has happened.
 
+
+## Quality
+
+[![CI](https://github.com/naifqarni/vaultdrive/actions/workflows/ci.yml/badge.svg)](https://github.com/naifqarni/vaultdrive/actions/workflows/ci.yml)
+
+Every pull request must pass `go vet`, `golangci-lint` (`.golangci.yml`), the race detector, the contract and behaviour tests, the fuzz seed corpus and a statement-coverage floor (now 78%; 79.3% measured). The full race run and longer fuzzing run nightly. [docs/quality.md](docs/quality.md) has the baseline numbers, the linters still to be tightened, complexity hotspots and an architecture review. Run the same checks locally with `make quality`.
 
 ## Run it
 

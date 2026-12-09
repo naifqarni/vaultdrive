@@ -42,7 +42,6 @@ PUT /drive/volumes/{volumeID}/restore
 # Web routes reached through shared packages (web-shared-api.txt): no
 # organization membership, no pending sign-in approvals, no Chargebee site and
 # no key transparency log.
-GET /core/v4/members/me
 POST /account/v1/session-verifications/{uid}/approve
 POST /account/v1/session-verifications/{uid}/deny
 GET /payments/v5/web-configuration

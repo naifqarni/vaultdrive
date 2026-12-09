@@ -133,13 +133,13 @@ func (s *Server) accountSettingsRoutes() {
 				return nil, err
 			}
 			v := req[ss.field]
-			switch v.(type) {
+			switch sv := v.(type) {
 			case float64:
 				if !ss.number {
 					return nil, errBadInput
 				}
 			case string:
-				if ss.number || len(v.(string)) > 1024 {
+				if ss.number || len(sv) > 1024 {
 					return nil, errBadInput
 				}
 			default:
