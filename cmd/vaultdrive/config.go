@@ -38,6 +38,8 @@ var configKeys = map[string]bool{
 	"VAULTDRIVE_PLAN_MAX_MEMBERS":       true,
 	"VAULTDRIVE_ORG_QUOTA_GB":           true,
 	"VAULTDRIVE_HOST":                   true, // used by the Caddyfile, ignored by the server
+	"VAULTDRIVE_APPS_DOMAIN":            true, // used by web/Caddyfile, ignored by the server
+	"VAULTDRIVE_DOCS_RTS_HOST":          true, // used by the Caddyfile, ignored by the server
 }
 
 // configPath returns the config file named by -config in args, or by

@@ -15,7 +15,12 @@ import (
 // ending in * is a prefix; any other is an exact match, as in Caddy.
 func apiPrefixes(t *testing.T) []string {
 	t.Helper()
-	f, err := os.Open("Caddyfile")
+	return apiPrefixesIn(t, "Caddyfile")
+}
+
+func apiPrefixesIn(t *testing.T, name string) []string {
+	t.Helper()
+	f, err := os.Open(name)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -27,8 +32,17 @@ func apiPrefixes(t *testing.T) []string {
 			return fields[2:]
 		}
 	}
-	t.Fatal("no `@api path ...` line in the Caddyfile")
+	t.Fatalf("no `@api path ...` line in %s", name)
 	return nil
+}
+
+// web/Caddyfile (the vaultdrive-web image) serves the API on the Drive host
+// with the same matcher, so the route tests above cover it too.
+func TestWebCaddyfileForwardsSameRoutes(t *testing.T) {
+	want := strings.Join(apiPrefixes(t), " ")
+	if got := strings.Join(apiPrefixesIn(t, "../web/Caddyfile"), " "); got != want {
+		t.Fatalf("web/Caddyfile @api matcher differs from deploy/Caddyfile:\n web:    %s\n deploy: %s", got, want)
+	}
 }
 
 func proxied(prefixes []string, path string) bool {

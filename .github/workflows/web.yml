@@ -1,0 +1,86 @@
+name: Web apps image
+
+# Builds vaultdrive-web (web/Dockerfile): Caddy with production builds of
+# Proton's Drive, Account and Docs web apps. Slow (20-40 minutes), so it runs
+# only when the build inputs change, and on demand. On main it is pushed to
+# ghcr.io/<owner>/vaultdrive-web. See docs/self-hosting.md.
+
+on:
+  pull_request:
+    paths:
+      - web/**
+      - e2e/webclients.lock
+      - e2e/docs-webclients.lock
+      - e2e/scripts/prune-internal-deps.mjs
+      - e2e/scripts/replace-unpublished-deps.mjs
+      - e2e/scripts/stub-docs-deps.mjs
+      - e2e/packages/**
+      - .github/workflows/web.yml
+  push:
+    branches: [main]
+    paths:
+      - web/**
+      - e2e/webclients.lock
+      - e2e/docs-webclients.lock
+      - e2e/scripts/prune-internal-deps.mjs
+      - e2e/scripts/replace-unpublished-deps.mjs
+      - e2e/scripts/stub-docs-deps.mjs
+      - e2e/packages/**
+      - .github/workflows/web.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: write
+
+concurrency:
+  group: web-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  image:
+    name: build vaultdrive-web
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - name: Validate web/Caddyfile
+        run: >
+          docker run --rm -e VAULTDRIVE_APPS_DOMAIN=example.com
+          -v "$PWD/web/Caddyfile:/etc/caddy/Caddyfile:ro"
+          caddy:2 caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile
+      - uses: docker/setup-buildx-action@v3
+      - name: Log in to ghcr.io
+        if: github.event_name != 'pull_request'
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Image name
+        id: name
+        run: echo "image=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/vaultdrive-web" >> "$GITHUB_OUTPUT"
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: web/Dockerfile
+          load: true
+          tags: |
+            ${{ steps.name.outputs.image }}:latest
+            ${{ steps.name.outputs.image }}:${{ github.sha }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+      - name: Check the image serves every app
+        run: |
+          img=${{ steps.name.outputs.image }}:${{ github.sha }}
+          docker run -d --name web -e VAULTDRIVE_APPS_DOMAIN=example.com --add-host vaultdrive:127.0.0.1 "$img"
+          sleep 5
+          for app in drive account docs docs-editor; do
+            docker exec web test -f /srv/apps/$app/index.html
+          done
+          docker logs web 2>&1 | grep -i '"level":"error"' && exit 1 || true
+      - name: Push
+        if: github.event_name != 'pull_request'
+        run: |
+          docker push ${{ steps.name.outputs.image }}:latest
+          docker push ${{ steps.name.outputs.image }}:${{ github.sha }}

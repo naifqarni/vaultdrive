@@ -10,3 +10,4 @@ e2e/results
 e2e/test-results
 deploy/web
 deploy/vaultdrive.env
+web/.cache
