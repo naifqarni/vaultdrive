@@ -64,7 +64,7 @@ func (s *Server) accountExtraRoutes() {
 		return J{"PaymentMethods": J{"InApp": J{"State": 0, "Reason": "Payments are not available on this server"}}}, nil
 	})
 	s.handle("GET /payments/v5/resources/icons/{iconName}", false, func(c *ctx) (J, error) { return nil, errNotFound })
-	s.handle("GET /payments/v4/plans/default", true, func(c *ctx) (J, error) {
+	s.handle("GET /payments/v4/plans/default", false, func(c *ctx) (J, error) {
 		return J{"Plans": J{"Type": 1, "Name": "free", "Title": "Free"}}, nil
 	})
 	s.handle("GET /payments/v4/subscription/latest", true, func(c *ctx) (J, error) { return J{"LastSubscriptionEnd": 0}, nil })

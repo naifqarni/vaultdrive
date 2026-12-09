@@ -6,10 +6,15 @@ drives real user flows through it with Playwright. Each flow reports pass or fai
 the API calls the client made during it. An endpoint whose calls come from a passing flow can be
 marked "verified with a real client".
 
-> **Status:** the rig is written but has not been run end to end yet. The client build needs
-> `pkg.protontech.ch`, which the environment it was written in could not reach, and the server
-> was not in the repository yet. Selectors were taken from the client's source at the pinned
-> commit, so expect to adjust some of them on the first real run.
+> **Status:** all flows except sign up pass against `cmd/vaultdrive` with the client at the
+> pinned commit, built from the public npm registry (`E2E_NO_PROTON_REGISTRY=1`, see below).
+> `results/flows.md` holds the latest run.
+
+**Safety.** The flows create, share and delete files with the test account. The rig refuses
+to run unless `API_TARGET` and `E2E_BASE_URL` are loopback addresses (`127.0.0.1`, `localhost`,
+`::1`); set `E2E_ALLOW_REMOTE=1` to test a remote server on purpose. Use an account that holds
+nothing else: at the end of each run the rig permanently deletes the `e2e-<run>` folder it made
+(only that folder, by exact name, never "Empty trash").
 
 ## How it fits together
 
@@ -19,7 +24,8 @@ Playwright (Chromium)
       v
 scripts/serve-client.mjs   http://127.0.0.1:4173
       |-- static files:  the built Drive client
-      `-- /api/*      -> the server under test (API_TARGET)
+      |-- /api/*      -> the server under test (API_TARGET)
+      `-- /storage/*  -> the same server (block uploads and downloads)
 ```
 
 The client is built once with a relative API URL (`/api`). The small server in
@@ -64,6 +70,10 @@ npm run report                       # prints results/flows.md
 | `CLIENT_DIST` | `.cache/WebClients/applications/drive/dist` | A client build to serve instead. |
 | `E2E_CHROMIUM_PATH` | unset | Use this Chromium binary instead of Playwright's own download. |
 | `E2E_BASE_URL` | unset | Test a client that is already served somewhere; nothing is started. |
+| `E2E_ALLOW_REMOTE` | unset | `1` allows a non-loopback `API_TARGET` or `E2E_BASE_URL`. |
+| `E2E_KEEP` | unset | `1` keeps the run's `e2e-<run>` folder instead of deleting it at the end. |
+| `E2E_CLEAN_EXTRA` | unset | Comma-separated names of more root folders to delete at the end (e.g. leftovers of an aborted run). |
+| `E2E_NO_PROTON_REGISTRY` | unset | Build step: install `@protontech/*` from registry.npmjs.org instead of `pkg.protontech.ch`. |
 
 ## Flows
 
@@ -108,8 +118,9 @@ No source change to the client is needed. Three things do it:
 2. **A development build.** `NODE_ENV=production` is deliberately not set. The standalone
    sign-in page (`/login`) is only added to non-production builds
    (`packages/pack/webpack/entries.ts`, `addDevEntry`), and it has `/api` hard-coded.
-3. **The proxy** in `serve-client.mjs`, which forwards `/api` and `/internal-api` to
-   `API_TARGET`. Like Proton's own dev server, it removes `Secure`, `SameSite` and `Domain` from
+3. **The proxy** in `serve-client.mjs`, which forwards `/api`, `/internal-api` and `/storage` to
+   `API_TARGET`. It keeps the browser's `Host` header (and adds `X-Forwarded-Host`), so URLs the
+   server builds for blocks and public links point back at the page's origin. Like Proton's own dev server, it removes `Secure`, `SameSite` and `Domain` from
    cookies and drops the `Content-Security-Policy` header, since the page is served over http
    from another host. It also reproduces the dev server's page rewrites: `/login` to
    `login.html`, `/urls/*` to `urls.html`, everything else to `index.html`.
@@ -127,10 +138,21 @@ Both concern the install only, not the client's code:
   managers other than pnpm. `pnpm rebuild` then runs the dependency build scripts the workspace
   allow-lists.
 
+With `E2E_NO_PROTON_REGISTRY=1`, the build takes the `@protontech/*` packages from the public
+npm registry (where Proton also publishes them; pnpm still checks them against the lockfile's
+integrity hashes) and makes two more changes:
+
+- `@proton/proton-foundation-search` is not published anywhere public.
+  `scripts/stub-unpublished-deps.mjs` links a stub (`stubs/proton-foundation-search`) whose
+  `init()` rejects, so the client runs without its encrypted search index.
+- The Drive SDK builds its API URL as `https://${baseUrl}`. The build script patches that one
+  line in the installed SDK to follow the page's protocol, so the rig works over plain http.
+
 ## Known gaps
 
 - **Sign up.** The standalone Drive build has no sign-up page. Proton keeps it in the Account
   app (`applications/account`). Covering it means building that app too and serving both.
-- **Public link host.** The client writes public links with Proton's production host. The rig
-  keeps the token and the key and opens them on its own origin.
+- **Public link host.** The rig opens a public link by its path and key on its own origin, so it
+  works whatever host the client writes into the link.
+- **Search** is stubbed out (see above).
 - **Selectors** are tied to the commit in `webclients.lock`. Bump it deliberately.

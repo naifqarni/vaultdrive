@@ -18,6 +18,11 @@ const target = new URL(process.env.API_TARGET || 'http://127.0.0.1:8080');
 const stripPrefix = process.env.API_STRIP_PREFIX === '1';
 const port = Number(process.env.PORT || 4173);
 
+if (process.env.E2E_ALLOW_REMOTE !== '1' && !['127.0.0.1', 'localhost', '[::1]'].includes(target.hostname)) {
+    console.error(`serve-client: API_TARGET ${target} is not a loopback address; set E2E_ALLOW_REMOTE=1 to proxy to a remote server.`);
+    process.exit(1);
+}
+
 if (!existsSync(join(dist, 'index.html'))) {
     console.error(`serve-client: no build found in ${dist}. Run "npm run build:client" first.`);
     process.exit(1);
@@ -51,7 +56,9 @@ const proxy = (req, res) => {
             port: target.port,
             method: req.method,
             path: target.pathname.replace(/\/$/, '') + path,
-            headers: { ...req.headers, host: target.host },
+            // Keep the page's Host: the server builds absolute URLs from it (block storage,
+            // public links), and those have to point back at this origin to stay same-origin.
+            headers: { ...req.headers, 'x-forwarded-host': req.headers.host },
         },
         (upstreamRes) => {
             const headers = { ...upstreamRes.headers };
@@ -98,7 +105,8 @@ const fallback = (pathname) => {
 
 http.createServer((req, res) => {
     const { pathname } = new URL(req.url, 'http://localhost');
-    if (pathname.startsWith('/api/') || pathname === '/api' || pathname.startsWith('/internal-api/')) {
+    // /storage/* carries file blocks. The server hands out absolute block URLs on this origin.
+    if (pathname.startsWith('/api/') || pathname === '/api' || pathname.startsWith('/internal-api/') || pathname.startsWith('/storage/')) {
         proxy(req, res);
         return;
     }

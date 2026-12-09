@@ -345,10 +345,24 @@ func (s *Server) linkJSON(q querier, a *access, l *link, ownerEmail string) (J, 
 		return nil, err
 	}
 	parentID := nullStr(l.ParentID)
+	name, nodePass := l.Name, l.NodePass
 	var directPerms any
 	if !a.owner && a.roots[l.ID] != 0 {
 		parentID = nil
 		directPerms = a.roots[l.ID]
+		// Without the parent, the caller unlocks this link with the share key:
+		// give the name and passphrase the key packets made for that share.
+		rootShare := shareID
+		if id := a.rootShares[l.ID]; id != "" {
+			rootShare = id
+		}
+		var passKP, nameKP sql.NullString
+		err := q.QueryRow(`SELECT passphrase_key_packet, name_key_packet FROM shares WHERE id=?`, rootShare).Scan(&passKP, &nameKP)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return nil, err
+		}
+		nodePass = withKeyPacket(nodePass, passKP.String)
+		name = withKeyPacket(name, nameKP.String)
 		if !a.public {
 			if membership, err = s.membershipJSON(q, a.userID, shareID); err != nil {
 				return nil, err
@@ -367,8 +381,8 @@ func (s *Server) linkJSON(q querier, a *access, l *link, ownerEmail string) (J, 
 		"Link": J{
 			"LinkID": l.ID, "Type": l.Type, "ParentLinkID": parentID, "State": l.State,
 			"CreateTime": l.Created, "ModifyTime": l.Modified, "TrashTime": nullInt(l.Trashed),
-			"Name": l.Name, "NameHash": nullStr(l.NameHash),
-			"NodeKey": l.NodeKey, "NodePassphrase": l.NodePass, "NodePassphraseSignature": l.NodePassSig,
+			"Name": name, "NameHash": nullStr(l.NameHash),
+			"NodeKey": l.NodeKey, "NodePassphrase": nodePass, "NodePassphraseSignature": l.NodePassSig,
 			"SignatureEmail": nullStr(l.SigEmail), "NameSignatureEmail": nullStr(l.NameSigEmail),
 			"OwnedBy":           J{"Email": ownerEmail, "Organization": nil},
 			"DirectPermissions": directPerms, "ThirdParty": false, "Sdk": true,
