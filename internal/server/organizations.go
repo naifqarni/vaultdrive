@@ -27,9 +27,10 @@ const (
 	memberRoleMember = 1
 	memberRoleAdmin  = 2
 
-	memberStateDisabled = 0
+	// Member states as the clients read them. Disabled and Invited are not referenced yet.
+	memberStateDisabled = 0 //nolint:unused // protocol value, kept for reference
 	memberStateEnabled  = 1
-	memberStateInvited  = 2
+	memberStateInvited  = 2 //nolint:unused // protocol value, kept for reference
 
 	orgKeyNone    = 0
 	orgKeyActive  = 1

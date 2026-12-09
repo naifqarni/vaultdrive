@@ -505,10 +505,16 @@ func (s *Server) listVolumes(c *ctx) (J, error) {
 	var ids []string
 	for rows.Next() {
 		var id string
-		rows.Scan(&id)
+		if err := rows.Scan(&id); err != nil {
+			rows.Close()
+			return nil, err
+		}
 		ids = append(ids, id)
 	}
 	rows.Close()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
 	vols := []J{}
 	for _, id := range ids {
 		v, err := s.volumeJSON(id)
@@ -658,10 +664,16 @@ func (s *Server) listShares(c *ctx) (J, error) {
 	var ids []string
 	for rows.Next() {
 		var id string
-		rows.Scan(&id)
+		if err := rows.Scan(&id); err != nil {
+			rows.Close()
+			return nil, err
+		}
 		ids = append(ids, id)
 	}
 	rows.Close()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
 	out := []J{}
 	for _, id := range ids {
 		sh, err := s.shareJSON(c.userID, id)
@@ -703,7 +715,7 @@ func (s *Server) loadLinks(c *ctx) (J, error) {
 	out := []J{}
 	for _, id := range ids {
 		l, err := a.link(s.st.DB, id, permRead)
-		if err == errNotFound {
+		if errors.Is(err, errNotFound) {
 			continue // unknown links are left out, not reported as an error
 		}
 		if err != nil {
@@ -1183,10 +1195,18 @@ func (s *Server) removeOrphanBlocks() {
 	var ids []string
 	for rows.Next() {
 		var id string
-		rows.Scan(&id)
+		if err := rows.Scan(&id); err != nil {
+			rows.Close()
+			s.log.Error("list orphan blocks", "err", err)
+			return
+		}
 		ids = append(ids, id)
 	}
 	rows.Close()
+	if err := rows.Err(); err != nil {
+		s.log.Error("list orphan blocks", "err", err)
+		return
+	}
 	for _, id := range ids {
 		if err := os.Remove(s.blockPath(id)); err != nil && !os.IsNotExist(err) {
 			s.log.Error("remove block", "id", id, "err", err)
@@ -1287,9 +1307,12 @@ func (s *Server) emptyTrash(c *ctx) (J, error) {
 			links = append(links, l)
 		}
 		rows.Close()
+		if err := rows.Err(); err != nil {
+			return err
+		}
 		for _, l := range links {
 			// A trashed item inside another trashed folder is already gone by now.
-			if _, err := getLink(tx, volumeID, l.ID); err == errNotFound {
+			if _, err := getLink(tx, volumeID, l.ID); errors.Is(err, errNotFound) {
 				continue
 			}
 			if err := deleteTree(tx, volumeID, l); err != nil {
@@ -1367,7 +1390,7 @@ func (s *Server) legacyEvents(c *ctx, onlyShare string) (J, error) {
 		out := J{"EventID": e["EventID"], "EventType": e["EventType"], "CreateTime": e["CreateTime"], "ContextShareID": fallback,
 			"Link": J{"LinkID": linkID}}
 		l, err := getLink(s.st.DB, a.volumeID, linkID)
-		if err == errNotFound {
+		if errors.Is(err, errNotFound) {
 			l = nil
 		} else if err != nil {
 			return nil, err
@@ -1549,7 +1572,7 @@ func (s *Server) convertibleExternal(a *access) ([]J, error) {
 		}
 		if !a.owner {
 			m, err := getMember(s.st.DB, p.share, a.userID)
-			if err == errNotFound || (err == nil && m.Permissions&permAdmin != permAdmin) {
+			if errors.Is(err, errNotFound) || (err == nil && m.Permissions&permAdmin != permAdmin) {
 				continue
 			}
 			if err != nil {

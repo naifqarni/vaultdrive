@@ -664,15 +664,24 @@ func (s *Store) Secret(name string) ([]byte, error) {
 	return v, nil
 }
 
-// Tx runs fn in a transaction.
+// Tx runs fn in a transaction, committing if it returns nil and rolling
+// back otherwise. If fn panics the transaction is rolled back before the
+// panic continues: transactions take the write lock up front, so one left
+// open would stall every later write.
 func (s *Store) Tx(fn func(tx *sql.Tx) error) error {
 	tx, err := s.DB.Begin()
 	if err != nil {
 		return err
 	}
+	committed := false
+	defer func() {
+		if !committed {
+			_ = tx.Rollback()
+		}
+	}()
 	if err := fn(tx); err != nil {
-		tx.Rollback()
 		return err
 	}
+	committed = true
 	return tx.Commit()
 }

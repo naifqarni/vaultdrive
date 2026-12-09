@@ -114,6 +114,9 @@ func (s *Server) updateActiveAddressKeys(c *ctx) (J, error) {
 			primary[id] = p == 1
 		}
 		rows.Close()
+		if err := rows.Err(); err != nil {
+			return err
+		}
 		if len(primary) == 0 {
 			return errf(http.StatusUnprocessableEntity, codeNotExists, "Address not found")
 		}

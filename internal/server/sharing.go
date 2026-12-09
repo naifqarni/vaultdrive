@@ -585,6 +585,9 @@ func (s *Server) userLinkAccess(c *ctx) (J, error) {
 		invitations = append(invitations, J{"VolumeID": volumeID, "ShareID": shareID, "InvitationID": id, "ShareTargetType": targetType(linkType)})
 	}
 	rows.Close()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
 
 	var context any
 	a, err := s.volumeAccess(c.userID, volumeID)
@@ -615,7 +618,7 @@ func (s *Server) userLinkAccess(c *ctx) (J, error) {
 				cur = parent.String
 			}
 		}
-	} else if err != errNotFound {
+	} else if !errors.Is(err, errNotFound) {
 		return nil, err
 	}
 	if context == nil && len(invitations) == 0 {
