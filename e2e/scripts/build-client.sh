@@ -41,18 +41,20 @@ node "$here/scripts/prune-internal-deps.mjs" "$src"
 #  - Every @protontech package Drive needs is also on registry.npmjs.org with byte-identical
 #    tarballs, so that scope is installed from npmjs and the lockfile's hashes still check out.
 #  - @proton/proton-foundation-search (Drive's in-browser search engine) exists only on Proton's
-#    registry. It is replaced by a stub; search is then unavailable, nothing else changes.
+#    registry. It is replaced by the drop-in in packages/proton-foundation-search, which
+#    implements the same API in JavaScript, so search still works and still runs in the browser.
 if [ "${E2E_NO_PROTON_REGISTRY:-}" = 1 ]; then
     sed -i 's#^@protontech:registry=.*#@protontech:registry=https://registry.npmjs.org/#' "$src/.npmrc"
-    node "$here/scripts/stub-unpublished-deps.mjs" "$src"
+    node "$here/scripts/replace-unpublished-deps.mjs" "$src"
 fi
 
 cd "$src"
 # --ignore-scripts: the root preinstall hook runs utilities/repo-rules/..., a directory that is
 # not part of the public mirror. All it does is reject package managers other than pnpm.
 CI=1 pnpm install --frozen-lockfile --ignore-scripts --filter 'proton-drive...'
-# Run the dependency build scripts the workspace allow-lists (swc, esbuild, ...).
-pnpm rebuild --filter 'proton-drive...'
+# Run the dependency build scripts the workspace allow-lists (swc, esbuild, ...). The rig never
+# uploads to Sentry, so @sentry/cli need not download its binary (from a CDN some networks block).
+SENTRYCLI_SKIP_DOWNLOAD="${SENTRYCLI_SKIP_DOWNLOAD:-1}" pnpm rebuild --filter 'proton-drive...'
 
 # Patch 2 of 2: the Drive SDK turns the API host into "https://<host>/api", whatever the page's
 # own protocol. The rig serves the client over plain http, so let the SDK follow the page's
