@@ -81,6 +81,8 @@ func (s *Server) docsRoutes() {
 	// so that host name must reach this server too.
 	s.routes = append(s.routes, "GET /websockets")
 	s.mux.HandleFunc("GET /websockets", s.realtimeConnect)
+	// The web client appends "/?token=..." to that URL, so it asks for /websockets/.
+	s.mux.HandleFunc("GET /websockets/{$}", s.realtimeConnect)
 }
 
 // handleRaw registers an endpoint whose answer is binary, not JSON.

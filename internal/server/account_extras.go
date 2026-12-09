@@ -20,7 +20,7 @@ import (
 func (s *Server) accountExtraRoutes() {
 	s.handle("PUT /core/v4/addresses/{id}", true, s.updateAddress)
 	s.handle("POST /core/v4/keys", true, s.createAddressKey)
-	s.handle("PUT /core/v4/keys/user/{userKeyId}", true, s.reactivateUserKey)
+	// PUT /core/v4/keys/user/{userKeyId} is served by addressKeyMaintenanceRoutes (account_keys.go).
 
 	s.handle("GET /core/v4/labels", true, s.listLabels)
 	s.handle("POST /core/v4/labels", true, s.createLabel)
@@ -188,6 +188,9 @@ func (s *Server) listLabels(c *ctx) (J, error) {
 		ids = append(ids, id)
 	}
 	rows.Close()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
 	out := []J{}
 	for _, id := range ids {
 		l, err := s.labelJSON(id)
@@ -425,6 +428,9 @@ func (s *Server) listContacts(c *ctx) (J, error) {
 		ids = append(ids, id)
 	}
 	rows.Close()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
 	out := []J{}
 	for _, id := range ids {
 		j, err := s.contactJSON(s.st.DB, c.userID, id, false)

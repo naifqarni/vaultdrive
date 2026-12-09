@@ -200,6 +200,9 @@ func describe(t *testing.T, db *sql.DB) map[string][]string {
 		rows.Scan(&o.typ, &o.name, &o.table)
 		objs = append(objs, o)
 	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
 	rows.Close()
 	for _, o := range objs {
 		key := o.typ + " " + o.name
@@ -212,6 +215,9 @@ func describe(t *testing.T, db *sql.DB) map[string][]string {
 				var c string
 				r.Scan(&c)
 				out[key] = append(out[key], c)
+			}
+			if err := r.Err(); err != nil {
+				t.Fatal(err)
 			}
 			r.Close()
 			continue
@@ -227,6 +233,9 @@ func describe(t *testing.T, db *sql.DB) map[string][]string {
 			// Column order and the defaults given to adopted NOT NULL columns
 			// may differ; names, types and nullability must not.
 			out[key] = append(out[key], c+" "+typ+map[int]string{0: "", 1: " NOT NULL"}[nn])
+		}
+		if err := r.Err(); err != nil {
+			t.Fatal(err)
 		}
 		r.Close()
 		sortStrings(out[key])

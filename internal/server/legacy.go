@@ -159,7 +159,7 @@ func (s *Server) legacyFetchMetadata(c *ctx) (J, error) {
 	out := []J{}
 	for _, id := range ids {
 		l, err := a.link(s.st.DB, id, permRead)
-		if err == errNotFound {
+		if errors.Is(err, errNotFound) {
 			continue
 		}
 		if err != nil {
