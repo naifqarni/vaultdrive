@@ -65,6 +65,7 @@ GET /core/v4/settings/mnemonic/reset
 GET /core/v4/users
 GET /core/v4/users/available
 GET /core/v4/users/availableExternal
+GET /core/v4/users/invitations
 GET /core/v4/users/reset
 GET /core/v5/events/{id}
 GET /core/v6/events/{id}
