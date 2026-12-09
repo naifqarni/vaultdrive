@@ -1,0 +1,66 @@
+package store
+
+import (
+	"database/sql"
+	"errors"
+	"testing"
+	"time"
+)
+
+func TestTxRollsBackOnErrorAndPanic(t *testing.T) {
+	st, err := Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+
+	insert := func(tx *sql.Tx, k string) error {
+		_, err := tx.Exec(`INSERT INTO meta(k,v) VALUES(?,?)`, k, []byte("v"))
+		return err
+	}
+	boom := errors.New("boom")
+	if err := st.Tx(func(tx *sql.Tx) error { _ = insert(tx, "failed"); return boom }); !errors.Is(err, boom) {
+		t.Fatalf("Tx returned %v, want boom", err)
+	}
+	func() {
+		defer func() {
+			if recover() == nil {
+				t.Fatal("the panic did not reach the caller")
+			}
+		}()
+		_ = st.Tx(func(tx *sql.Tx) error {
+			_ = insert(tx, "panicked")
+			panic("handler bug")
+		})
+	}()
+
+	// The write lock was released: the next transaction neither waits for
+	// the busy timeout nor fails.
+	start := time.Now()
+	if err := st.Tx(func(tx *sql.Tx) error { return insert(tx, "ok") }); err != nil {
+		t.Fatal(err)
+	}
+	if d := time.Since(start); d > 2*time.Second {
+		t.Fatalf("the next transaction waited %v for the lock", d)
+	}
+	for k, want := range map[string]int{"failed": 0, "panicked": 0, "ok": 1} {
+		var n int
+		if err := st.DB.QueryRow(`SELECT COUNT(*) FROM meta WHERE k=?`, k).Scan(&n); err != nil || n != want {
+			t.Fatalf("rows for %q: %d (%v), want %d", k, n, err, want)
+		}
+	}
+}
+
+func TestNewIDHasNoTilde(t *testing.T) {
+	for range 1000 {
+		id := NewID()
+		if len(id) != 32 {
+			t.Fatalf("ID %q has length %d", id, len(id))
+		}
+		for _, r := range id {
+			if r == '~' {
+				t.Fatalf("ID %q contains ~", id)
+			}
+		}
+	}
+}

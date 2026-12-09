@@ -345,10 +345,24 @@ func (s *Server) linkJSON(q querier, a *access, l *link, ownerEmail string) (J, 
 		return nil, err
 	}
 	parentID := nullStr(l.ParentID)
+	name, nodePass := l.Name, l.NodePass
 	var directPerms any
 	if !a.owner && a.roots[l.ID] != 0 {
 		parentID = nil
 		directPerms = a.roots[l.ID]
+		// Without the parent, the caller unlocks this link with the share key:
+		// give the name and passphrase the key packets made for that share.
+		rootShare := shareID
+		if id := a.rootShares[l.ID]; id != "" {
+			rootShare = id
+		}
+		var passKP, nameKP sql.NullString
+		err := q.QueryRow(`SELECT passphrase_key_packet, name_key_packet FROM shares WHERE id=?`, rootShare).Scan(&passKP, &nameKP)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return nil, err
+		}
+		nodePass = withKeyPacket(nodePass, passKP.String)
+		name = withKeyPacket(name, nameKP.String)
 		if !a.public {
 			if membership, err = s.membershipJSON(q, a.userID, shareID); err != nil {
 				return nil, err
@@ -367,8 +381,8 @@ func (s *Server) linkJSON(q querier, a *access, l *link, ownerEmail string) (J, 
 		"Link": J{
 			"LinkID": l.ID, "Type": l.Type, "ParentLinkID": parentID, "State": l.State,
 			"CreateTime": l.Created, "ModifyTime": l.Modified, "TrashTime": nullInt(l.Trashed),
-			"Name": l.Name, "NameHash": nullStr(l.NameHash),
-			"NodeKey": l.NodeKey, "NodePassphrase": l.NodePass, "NodePassphraseSignature": l.NodePassSig,
+			"Name": name, "NameHash": nullStr(l.NameHash),
+			"NodeKey": l.NodeKey, "NodePassphrase": nodePass, "NodePassphraseSignature": l.NodePassSig,
 			"SignatureEmail": nullStr(l.SigEmail), "NameSignatureEmail": nullStr(l.NameSigEmail),
 			"OwnedBy":           J{"Email": ownerEmail, "Organization": nil},
 			"DirectPermissions": directPerms, "ThirdParty": false, "Sdk": true,
@@ -491,10 +505,16 @@ func (s *Server) listVolumes(c *ctx) (J, error) {
 	var ids []string
 	for rows.Next() {
 		var id string
-		rows.Scan(&id)
+		if err := rows.Scan(&id); err != nil {
+			rows.Close()
+			return nil, err
+		}
 		ids = append(ids, id)
 	}
 	rows.Close()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
 	vols := []J{}
 	for _, id := range ids {
 		v, err := s.volumeJSON(id)
@@ -627,17 +647,33 @@ func (s *Server) getShare(c *ctx) (J, error) {
 }
 
 func (s *Server) listShares(c *ctx) (J, error) {
-	rows, err := s.st.DB.Query(`SELECT s.id FROM shares s JOIN volumes v ON v.id=s.volume_id WHERE v.user_id=? AND v.state=1 ORDER BY s.created`, c.userID)
+	// ShareType filters to one kind (1 main, 2 standard, 3 device, 4 photos);
+	// Windows and Android look up their device and main shares this way.
+	q, args := `SELECT s.id FROM shares s JOIN volumes v ON v.id=s.volume_id WHERE v.user_id=? AND v.state=1`, []any{c.userID}
+	if t := c.r.URL.Query().Get("ShareType"); t != "" {
+		n, err := strconv.Atoi(t)
+		if err != nil {
+			return nil, errBadInput
+		}
+		q, args = q+` AND s.type=?`, append(args, n)
+	}
+	rows, err := s.st.DB.Query(q+` ORDER BY s.created`, args...)
 	if err != nil {
 		return nil, err
 	}
 	var ids []string
 	for rows.Next() {
 		var id string
-		rows.Scan(&id)
+		if err := rows.Scan(&id); err != nil {
+			rows.Close()
+			return nil, err
+		}
 		ids = append(ids, id)
 	}
 	rows.Close()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
 	out := []J{}
 	for _, id := range ids {
 		sh, err := s.shareJSON(c.userID, id)
@@ -679,11 +715,14 @@ func (s *Server) loadLinks(c *ctx) (J, error) {
 	out := []J{}
 	for _, id := range ids {
 		l, err := a.link(s.st.DB, id, permRead)
-		if err == errNotFound {
+		if errors.Is(err, errNotFound) {
 			continue // unknown links are left out, not reported as an error
 		}
 		if err != nil {
 			return nil, err
+		}
+		if l.State == stateDraft {
+			continue // clients reject draft nodes in link details
 		}
 		j, err := s.linkJSON(s.st.DB, a, l, email)
 		if err != nil {
@@ -803,6 +842,9 @@ func (s *Server) createFolder(c *ctx) (J, error) {
 			return err
 		}
 		if err := s.checkFolderLimits(tx, volumeID, req.ParentLinkID, "", 0); err != nil {
+			return err
+		}
+		if err := s.checkLinkCap(tx, volumeID, 1); err != nil {
 			return err
 		}
 		if _, err := tx.Exec(`INSERT INTO links(id,volume_id,parent_id,type,state,name,name_hash,node_key,node_passphrase,node_passphrase_sig,
@@ -983,12 +1025,12 @@ func (s *Server) checkAvailableHashes(c *ctx) (J, error) {
 		case err != nil:
 			return nil, err
 		case state == stateDraft && clientUID.Valid && own[clientUID.String]:
-			available = append(available, h) // the caller's own unfinished upload
-		case state == stateDraft:
+			// The caller's own unfinished upload: reported so it can resume or delete it.
 			var revID string
 			s.st.DB.QueryRow(`SELECT id FROM revisions WHERE link_id=? AND state=0 LIMIT 1`, id).Scan(&revID)
 			pending = append(pending, J{"Hash": h, "RevisionID": revID, "LinkID": id, "ClientUID": nullStr(clientUID)})
 		}
+		// Anyone else's draft counts as used.
 	}
 	return J{"AvailableHashes": available, "PendingHashes": pending}, nil
 }
@@ -1133,6 +1175,9 @@ func deleteTree(tx *sql.Tx, volumeID string, l *link) error {
 		if err := deleteSharesOf(tx, volumeID, id); err != nil {
 			return err
 		}
+		if err := deleteDocumentData(tx, volumeID, id); err != nil {
+			return err
+		}
 		if _, err := tx.Exec(`DELETE FROM links WHERE volume_id=? AND id=?`, volumeID, id); err != nil {
 			return err
 		}
@@ -1150,10 +1195,18 @@ func (s *Server) removeOrphanBlocks() {
 	var ids []string
 	for rows.Next() {
 		var id string
-		rows.Scan(&id)
+		if err := rows.Scan(&id); err != nil {
+			rows.Close()
+			s.log.Error("list orphan blocks", "err", err)
+			return
+		}
 		ids = append(ids, id)
 	}
 	rows.Close()
+	if err := rows.Err(); err != nil {
+		s.log.Error("list orphan blocks", "err", err)
+		return
+	}
 	for _, id := range ids {
 		if err := s.blocks.Delete(context.Background(), id); err != nil {
 			s.log.Error("remove block", "id", id, "err", err)
@@ -1194,8 +1247,14 @@ func (s *Server) listTrash(c *ctx) (J, error) {
 	q := c.r.URL.Query()
 	page, _ := strconv.Atoi(q.Get("Page"))
 	size, _ := strconv.Atoi(q.Get("PageSize"))
-	if size <= 0 || size > childrenPageSize {
+	if size <= 0 {
+		size, _ = strconv.Atoi(q.Get("pageSize")) // the C# SDK's spelling
+	}
+	if size <= 0 {
 		size = childrenPageSize
+	}
+	if size > maxBatch {
+		size = maxBatch
 	}
 	if page < 0 {
 		page = 0
@@ -1248,9 +1307,12 @@ func (s *Server) emptyTrash(c *ctx) (J, error) {
 			links = append(links, l)
 		}
 		rows.Close()
+		if err := rows.Err(); err != nil {
+			return err
+		}
 		for _, l := range links {
 			// A trashed item inside another trashed folder is already gone by now.
-			if _, err := getLink(tx, volumeID, l.ID); err == errNotFound {
+			if _, err := getLink(tx, volumeID, l.ID); errors.Is(err, errNotFound) {
 				continue
 			}
 			if err := deleteTree(tx, volumeID, l); err != nil {
@@ -1328,7 +1390,7 @@ func (s *Server) legacyEvents(c *ctx, onlyShare string) (J, error) {
 		out := J{"EventID": e["EventID"], "EventType": e["EventType"], "CreateTime": e["CreateTime"], "ContextShareID": fallback,
 			"Link": J{"LinkID": linkID}}
 		l, err := getLink(s.st.DB, a.volumeID, linkID)
-		if err == errNotFound {
+		if errors.Is(err, errNotFound) {
 			l = nil
 		} else if err != nil {
 			return nil, err
@@ -1510,7 +1572,7 @@ func (s *Server) convertibleExternal(a *access) ([]J, error) {
 		}
 		if !a.owner {
 			m, err := getMember(s.st.DB, p.share, a.userID)
-			if err == errNotFound || (err == nil && m.Permissions&permAdmin != permAdmin) {
+			if errors.Is(err, errNotFound) || (err == nil && m.Permissions&permAdmin != permAdmin) {
 				continue
 			}
 			if err != nil {

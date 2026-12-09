@@ -25,7 +25,7 @@ import (
 //   - VAULTDRIVE_TEST_S3: see package blobtest. Local disk when unset.
 
 // openTestStore opens the metadata store for one test.
-func openTestStore(t *testing.T, dir string) *store.Store {
+func openTestStore(t testing.TB, dir string) *store.Store {
 	t.Helper()
 	dsn := os.Getenv("VAULTDRIVE_TEST_POSTGRES")
 	if dsn == "" {
@@ -67,7 +67,7 @@ func openTestStore(t *testing.T, dir string) *store.Store {
 // testConfig fills in the block store of a server configuration: the one
 // VAULTDRIVE_TEST_S3 picks, or else the server's default directory, set
 // explicitly so tests can reach it through Server.Blocks.
-func testConfig(t *testing.T, cfg server.Config) server.Config {
+func testConfig(t testing.TB, cfg server.Config) server.Config {
 	cfg.Blocks = blobtest.Store(t)
 	if cfg.Blocks == nil {
 		d, err := blobstore.NewDir(filepath.Join(cfg.DataDir, "blocks"))

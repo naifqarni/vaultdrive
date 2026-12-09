@@ -115,6 +115,11 @@ func TestPostgresReopen(t *testing.T) {
 		if err := st.DB.QueryRow(`SELECT COUNT(*) FROM users WHERE name=? AND 1=?`, "X", true).Scan(&n); err != nil {
 			t.Fatal(err)
 		}
+		var x, y int
+		var z bool
+		if err := st.DB.QueryRow(`SELECT 1=1, 1=2, 2>1`).Scan(&x, &y, &z); err != nil || x != 1 || y != 0 || !z {
+			t.Fatalf("boolean columns: %d %d %v %v", x, y, z, err)
+		}
 		st.Close()
 	}
 }

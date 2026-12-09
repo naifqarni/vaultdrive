@@ -11,7 +11,9 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"net/netip"
 	"path/filepath"
+	"runtime/debug"
 	"strings"
 	"sync"
 	"time"
@@ -19,6 +21,7 @@ import (
 	"github.com/ProtonMail/go-srp"
 
 	"github.com/naifqarni/vaultdrive/internal/blobstore"
+	"github.com/naifqarni/vaultdrive/internal/rts"
 	"github.com/naifqarni/vaultdrive/internal/store"
 )
 
@@ -30,6 +33,7 @@ const (
 	codeInvalidValue        = 2001
 	codeNotAllowed          = 2011
 	codeAlreadyExists       = 2500
+	codeNotDraft            = 2511 // commit reached a revision that is no longer a draft
 	codeNotExists           = 2501
 	codeNotAllowedToGrant   = 2026 // also "wrong password" on public links
 	codeTooManyAttempts     = 2028
@@ -54,6 +58,11 @@ type Config struct {
 	SignupQuota int64  // storage quota of a signed-up account, in bytes
 	Domain      string // domain of new addresses; the request host when empty
 
+	// SessionRecoveryDelay is how long a signed-in session must wait after
+	// starting account recovery before it may set a new password. Zero
+	// means the default of 72 hours.
+	SessionRecoveryDelay time.Duration
+
 	// Folder limits answered with 200300 and 200301; zero means the default.
 	MaxFolderChildren int
 	MaxFolderDepth    int
@@ -61,6 +70,30 @@ type Config struct {
 	// DraftTTL is how long a draft may go without block activity before the
 	// garbage collector deletes it (rule 7.10). Zero means 3 hours.
 	DraftTTL time.Duration
+	// TrustedProxies are the networks whose X-Forwarded-For header names the
+	// client address used by the per-address limits. Nil means
+	// DefaultTrustedProxies; an empty list trusts no proxy.
+	TrustedProxies []netip.Prefix
+	// AnonRateLimit is how many requests without a session one client
+	// address may send per minute. Zero means 120; negative turns it off.
+	AnonRateLimit int
+	// SessionMaxAge is how long a session can be kept alive by refreshing
+	// it. Zero means 180 days.
+	SessionMaxAge time.Duration
+	// MaxLinks caps the files and folders (trashed and draft included) on
+	// one user's volumes. Zero means 1,000,000.
+	MaxLinks int
+
+	// Plan is the plan every account is subscribed to (see plan.go). Empty
+	// means DefaultPlan; "free" turns plans and organizations off.
+	Plan string
+	// PlanMaxMembers is how many members one organization may have. Zero
+	// means 100.
+	PlanMaxMembers int64
+	// OrgMaxSpace is the storage, in bytes, an organization shares out
+	// among its members. Zero means 10 TiB.
+	OrgMaxSpace int64
+
 	// Now is the clock of the garbage collector and of upload activity.
 	// Tests replace it; nil means time.Now.
 	Now func() time.Time
@@ -75,6 +108,10 @@ type Server struct {
 	mux    *http.ServeMux
 	secret []byte
 
+	// Proton Docs: the real-time relay and the key of its connection tokens.
+	rts        *rts.Hub
+	docsSecret []byte
+
 	routes []string
 	// OnSuccess, when set, is called with the route pattern of every request
 	// that was answered successfully. Tests use it to measure coverage.
@@ -85,6 +122,12 @@ type Server struct {
 	// srpPruned is when expired SRP challenges were last removed.
 	srpPruned time.Time
 	fails     map[string]*failCount
+	buckets   map[string]*bucket
+	// twoFAFails counts wrong second factors per session.
+	twoFAFails map[string]*failCount
+	// usedChallenges holds WebAuthn challenges that were already answered,
+	// until they expire.
+	usedChallenges map[string]time.Time
 }
 
 type srpSession struct {
@@ -92,6 +135,9 @@ type srpSession struct {
 	user    string // user ID, empty for an unknown login name
 	name    string
 	expires time.Time
+	// mnemonic marks a challenge for the recovery phrase verifier, which
+	// only the recovery phrase routes accept.
+	mnemonic bool
 }
 
 type failCount struct {
@@ -140,7 +186,8 @@ func New(cfg Config, st *store.Store) (*Server, error) {
 	}
 	s := &Server{
 		cfg: cfg, st: st, blocks: blocks, log: cfg.Logger, mux: http.NewServeMux(), secret: secret,
-		srp: map[string]*srpSession{}, fails: map[string]*failCount{},
+		srp: map[string]*srpSession{}, fails: map[string]*failCount{}, buckets: map[string]*bucket{},
+		twoFAFails: map[string]*failCount{}, usedChallenges: map[string]time.Time{},
 	}
 	s.registerRoutes()
 	return s, nil
@@ -148,6 +195,19 @@ func New(cfg Config, st *store.Store) (*Server, error) {
 
 // ServeHTTP makes Server an http.Handler.
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	// A handler bug answers this request with an internal error and is
+	// logged with its stack, instead of dropping the connection.
+	defer func() {
+		p := recover()
+		if p == nil {
+			return
+		}
+		if p == http.ErrAbortHandler { //nolint:errorlint // a sentinel passed to panic, not a returned error
+			panic(p)
+		}
+		s.log.Error("handler panic", "method", r.Method, "path", r.URL.Path, "panic", p, "stack", string(debug.Stack()))
+		writeJSON(w, http.StatusInternalServerError, J{"Code": 0, "Error": "Internal error"})
+	}()
 	// Web clients reach the API under /api; native clients use the root.
 	if strings.HasPrefix(r.URL.Path, "/api/") {
 		r.URL.Path = strings.TrimPrefix(r.URL.Path, "/api")
@@ -195,6 +255,12 @@ func (s *Server) wrapWith(pattern string, check func(*ctx) error, h handler) htt
 	s.routes = append(s.routes, pattern)
 	return func(w http.ResponseWriter, r *http.Request) {
 		c := &ctx{s: s, w: w, r: r}
+		if check == nil {
+			if err := s.allowAnon(r); err != nil {
+				s.writeErr(w, r, err)
+				return
+			}
+		}
 		if check != nil {
 			if err := check(c); err != nil {
 				s.writeErr(w, r, err)
@@ -275,7 +341,7 @@ func (c *ctx) body(v any) error {
 	if err := dec.Decode(v); err != nil {
 		return errBadInput
 	}
-	return nil
+	return checkLengths(v)
 }
 
 // baseURL is the externally visible base URL of this server.
@@ -346,6 +412,7 @@ func (s *Server) registerRoutes() {
 	s.handle("GET /tests/ping", false, func(c *ctx) (J, error) { return J{}, nil })
 	s.handle("GET /core/v4/tests/ping", false, func(c *ctx) (J, error) { return J{}, nil })
 	s.coreRoutes()
+	s.webBootstrapRoutes()
 	s.driveRoutes()
 	s.fileRoutes()
 	s.sharingRoutes()
@@ -357,6 +424,11 @@ func (s *Server) registerRoutes() {
 	s.documentRoutes()
 	s.extraRoutes()
 	s.accountExtraRoutes()
+	s.planRoutes()
+	s.organizationRoutes()
 	s.miscRoutes()
 	s.photoRoutes()
+	s.docsRoutes()
+	s.webSharedRoutes()
+	s.addressKeyMaintenanceRoutes()
 }

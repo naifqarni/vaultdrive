@@ -24,7 +24,7 @@ If only one thing is read, read this. A server that follows these ten points avo
 1. Answer business errors with HTTP 422 and a JSON body `{Code, Error, Details?}` with `Content-Type: application/json` and a non-empty `Error`. Never use HTTP 404 or 400 for them. (1.2 to 1.6)
 2. Send a correct `Date` header on every response. (1.7)
 3. Return HTTP 401 only for an expired access token. Return 400 or 422 from refresh only when the refresh token is really dead. (3.2, 3.3)
-4. Rate-limit with HTTP 429 and `Retry-After` as a small integer number of seconds (under 10). (4.1, 4.2)
+4. Rate-limit ordinary API work with HTTP 429 and `Retry-After` as a small integer number of seconds (under 10). Sign-in and password limits are the exception: they answer 422 with code 2028 so that the client stops and shows an error. (4.1, 4.2, 4.6)
 5. Never send 5002, 5003, 9001, 10002 or 10003. (2.11)
 6. Paging: fill every page, end with an empty page, and on anchor listings end with `More: false` and `AnchorID: null`. (6.1 to 6.4)
 7. Events: always return the next cursor in `EventID`, make `More` reach false, keep events oldest first, and send `Refresh` only when history is really gone. (5.2 to 5.5)
@@ -225,7 +225,7 @@ Source: [go-proton-api: `backend.go:664`](https://github.com/ProtonMail/go-proto
 
 **3.5 SRP login: info, then auth, with a single-use SRP session and a checked `ServerProof`**
 
-**Confirmed.** `POST auth/v4/info` returns `Version` (4), signed `Modulus`, `ServerEphemeral`, `Salt` and `SRPSession`. `POST auth/v4` verifies the client proof, deletes the SRP session, and must return a correct base64 `ServerProof`, which the client compares byte for byte. Unknown user or bad proof is 401.
+**Confirmed.** `POST auth/v4/info` returns `Version` (4), signed `Modulus`, `ServerEphemeral`, `Salt` and `SRPSession`. `POST auth/v4` verifies the client proof, deletes the SRP session, and must return a correct base64 `ServerProof`, which the client compares byte for byte. An unknown user or a bad proof is HTTP 422 with `Code` 8002 (`INVALID_LOGIN` in the web client), which the clients show as a wrong-password error. Proton's live API answers the same way, and this server matches it. (go-proton-api's test server uses 401 here, but no client branches on that.)
 
 Source: [go-proton-api: `manager_auth.go:67`](https://github.com/ProtonMail/go-proton-api/blob/c1213d030749f710cc0ac4d2e2a4ad2ff62bc3c4/manager_auth.go#L67); [go-proton-api: `api_auth.go:51`](https://github.com/ProtonMail/go-proton-api/blob/c1213d030749f710cc0ac4d2e2a4ad2ff62bc3c4/server/backend/api_auth.go#L51); [go-proton-api: `api_auth.go:32`](https://github.com/ProtonMail/go-proton-api/blob/c1213d030749f710cc0ac4d2e2a4ad2ff62bc3c4/server/backend/api_auth.go#L32); [sdk: `AuthenticationApiClient.cs:20`](https://github.com/ProtonDriveApps/sdk/blob/f62d64338074b566cd5a3d1710a24fa38afacdd6/incubating/account/cs/src/Proton.Drive.Sdk.Account/Api/Authentication/AuthenticationApiClient.cs#L20); [sdk: `AuthenticationApiClient.cs:42`](https://github.com/ProtonDriveApps/sdk/blob/f62d64338074b566cd5a3d1710a24fa38afacdd6/incubating/account/cs/src/Proton.Drive.Sdk.Account/Api/Authentication/AuthenticationApiClient.cs#L42)
 
@@ -272,6 +272,10 @@ Source: [go-proton-api: `manager_test.go:180`](https://github.com/ProtonMail/go-
 **Confirmed.** Even with a JSON body. Never use them for application errors.
 
 Source: [web: `apiErrorHelper.ts:69`](https://github.com/ProtonMail/WebClients/blob/90196cf3ca48e3913f5eff4f48fc29f64854d9ff/packages/shared/lib/api/helpers/apiErrorHelper.ts#L69)
+
+**4.6 Sign-in limits answer 422 with code 2028, not 429**
+
+**Server decision.** Failed-login lockout, public-link password lockout, re-authentication limits, the per-address limit on routes without a session, and the cap on pending SRP challenges (`internal/server/throttle.go`) all answer HTTP 422 with `Code` 2028 and no `Retry-After`. Retrying a sign-in automatically cannot succeed, because the user has to wait or re-enter the password. A 429 would make the SDK retry up to 50 times, would make the web client retry silently, and would make Windows block every request to the host for the whole `Retry-After`, including the user's other sessions (4.2). A 422 ends the attempt cleanly in every client, and the web and Windows apps show the server's message. The pending-SRP cap only trips under a flood of `auth/v4/info` calls, and retrying would add to that flood, so it follows the same rule. 4.4 still holds for this case: the request is final, and the user decides when to try again.
 
 ## 5. Events and polling
 
@@ -709,7 +713,7 @@ Source: [web: `sharing.ts:79`](https://github.com/ProtonMail/WebClients/blob/901
 
 A quick read of `internal/server` against the rules above. No server code was changed in this pull request; the main thread owns these.
 
-- **Login throttling sends `Retry-After: 900`** (`internal/server/core.go`, the failed-login branch). Per 4.1 and 4.2, the SDK will sleep 15 minutes and then retry the same login, Windows will block every request to the host for 10 minutes, and the web client will fail at once without retrying. The web behaviour is the desired one. A different code with HTTP 422 (instead of 429) would end the attempt cleanly in every client.
+- **Throttling answers HTTP 422 with code 2028 and no `Retry-After`** (`internal/server/ratelimit.go`). This covers failed logins and public-link passwords, re-authentication, the per-address limit on routes without a session, and the cap on pending SRP challenges (`throttle.go`). See 4.6. Per 4.1 and 4.2 a 429 would make the SDK sleep and retry and make Windows block every request to the host, while a 422 ends the attempt cleanly in every client.
 - **Unknown routes answer HTTP 404 with `Code` 2501.** That is fine, because the SDK treats any 404 as a plain HTTP error (1.5). Resource lookups already use 422 with 2501, which is what 2.4 needs.
 - **Multi-link replies already return `Code` 1000 with no `Error` per link and 1001 on top,** which matches 9.1 and 9.2.
 

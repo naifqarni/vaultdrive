@@ -16,6 +16,9 @@ var (
 	maxFailEntries = 50000
 )
 
+// errBusy is a sign-in limit, so it answers 422/2028 rather than 429: an
+// automatic retry cannot help and a 429 makes Windows pause every request to
+// the host (docs/server-behavior.md 4.6).
 var errBusy = errf(422, codeTooManyAttempts, "Too many sign-in attempts in progress. Please try again later")
 
 // putSRP stores a new SRP challenge.
@@ -57,8 +60,8 @@ func loginFailKey(sess *srpSession, username string) string {
 	return "name:" + strings.ToLower(strings.TrimSpace(username))
 }
 
-// blocked reports whether a key has used up its failed attempts.
-func (s *Server) blocked(key string) bool {
+// blocked reports whether a key has used up its limit failed attempts.
+func (s *Server) blocked(key string, limit int) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	fc := s.fails[key]
@@ -66,7 +69,7 @@ func (s *Server) blocked(key string) bool {
 		delete(s.fails, key)
 		return false
 	}
-	return fc != nil && fc.n >= maxLoginFails
+	return fc != nil && fc.n >= limit
 }
 
 // failed records a failed attempt.

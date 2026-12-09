@@ -53,6 +53,16 @@ func (s *Server) coreRoutes() {
 	}
 }
 
+// defaultSessionMaxAge is how long refreshing can keep a session alive.
+const defaultSessionMaxAge = 180 * 24 * time.Hour
+
+func (s *Server) sessionMaxAge() time.Duration {
+	if s.cfg.SessionMaxAge > 0 {
+		return s.cfg.SessionMaxAge
+	}
+	return defaultSessionMaxAge
+}
+
 func hashToken(t string) string {
 	h := sha256.Sum256([]byte(t))
 	return hex.EncodeToString(h[:])
@@ -94,7 +104,9 @@ func (s *Server) authenticate(c *ctx) error {
 		return unauthorized
 	}
 	c.userID, c.uid = userID, uid
-	return nil
+	// Sessions waiting for a second factor, and recovery-phrase sign-ins,
+	// may only call a few routes (account_2fa.go).
+	return s.checkSessionLimit(c)
 }
 
 // lookupLogin finds a user by login name or by one of their addresses.
@@ -119,6 +131,7 @@ func (s *Server) authInfo(c *ctx) (J, error) {
 			return nil, err
 		}
 	}
+	reauth := c.userID != ""
 	userID, salt, verifier, err := s.lookupLogin(req.Username)
 	if errors.Is(err, sql.ErrNoRows) {
 		// Answer unknown names with stable fake parameters, so the response
@@ -149,13 +162,22 @@ func (s *Server) authInfo(c *ctx) (J, error) {
 	if err := s.putSRP(id, &srpSession{server: srv, user: userID, name: strings.ToLower(req.Username), expires: time.Now().Add(srpSessionTTL)}); err != nil {
 		return nil, err
 	}
-	return J{
+	res := J{
 		"Version":         4,
 		"Modulus":         srpmod.Signed,
 		"ServerEphemeral": base64.StdEncoding.EncodeToString(challenge),
 		"Salt":            base64.StdEncoding.EncodeToString(salt),
 		"SRPSession":      id,
-	}, nil
+	}
+	if reauth && userID == c.userID {
+		// Re-authentication asks for the second factor too.
+		tf, err := s.twoFactorChallenge(c, userID)
+		if err != nil {
+			return nil, err
+		}
+		res["2FA"] = tf
+	}
+	return res, nil
 }
 
 func (s *Server) authLogin(c *ctx) (J, error) {
@@ -173,18 +195,18 @@ func (s *Server) authLogin(c *ctx) (J, error) {
 	if sess != nil && sess.name != name {
 		sess = nil // a challenge for another login name
 	}
-	failKey := loginFailKey(sess, req.Username)
-	if s.blocked(failKey) {
+	limits := s.loginLimits(c.r, loginFailKey(sess, req.Username))
+	if s.limited(limits) {
 		// 422, not 429: clients retry a 429 after Retry-After (and Windows
 		// blocks the whole host), while a 422 ends the attempt cleanly.
 		return nil, errf(422, codeTooManyAttempts, "Too many failed login attempts. Please try again later")
 	}
 
 	fail := func() (J, error) {
-		s.failed(failKey)
+		s.failedAll(limits)
 		return nil, wrong
 	}
-	if sess == nil || sess.expires.Before(time.Now()) {
+	if sess == nil || sess.mnemonic || sess.expires.Before(time.Now()) {
 		return fail()
 	}
 	eph, err1 := base64.StdEncoding.DecodeString(req.ClientEphemeral)
@@ -196,10 +218,21 @@ func (s *Server) authLogin(c *ctx) (J, error) {
 	if err != nil || sess.user == "" {
 		return fail()
 	}
-	s.succeeded(failKey)
+	s.succeededAll(limits)
 
-	uid, access, refresh, err := s.newSession(sess.user)
-	if err != nil {
+	// Web clients sign in over a guest session and keep using its UID, with
+	// the tokens in cookies: the guest session becomes the signed-in one.
+	var uid, access, refresh string
+	guestCookie := false
+	if s.authenticateGuest(c) {
+		_, err := c.r.Cookie(authCookie + c.uid)
+		guestCookie = err == nil && c.r.Header.Get("Authorization") == ""
+		uid, access, refresh, err = s.newSessionWithUID(c.uid, sess.user)
+		if err != nil {
+			return nil, err
+		}
+		c.uid = ""
+	} else if uid, access, refresh, err = s.newSession(sess.user); err != nil {
 		return nil, err
 	}
 	localID, err := s.assignLocalID(c, uid, sess.user)
@@ -215,11 +248,26 @@ func (s *Server) authLogin(c *ctx) (J, error) {
 	res["UserID"] = sess.user
 	res["ServerProof"] = base64.StdEncoding.EncodeToString(serverProof)
 	res["PasswordMode"] = 1
-	res["2FA"] = J{"Enabled": 0, "TOTP": 0, "FIDO2": J{"AuthenticationOptions": nil, "RegisteredKeys": []any{}}}
 	res["TemporaryPassword"] = 0
 	res["LocalID"] = localID
 	if res["EventID"], err = s.latestUserEvent(sess.user); err != nil {
 		return nil, err
+	}
+	// A password sign-in proves the password is not lost, which ends a
+	// pending account recovery (account_recovery_session.go).
+	if err := s.cancelSessionRecovery(sess.user, recoveryReasonAuthentication); err != nil {
+		return nil, err
+	}
+	if err := s.addLoginTwoFactor(c, uid, sess.user, res); err != nil {
+		return nil, err
+	}
+	if err := s.addRecoveryHints(sess.user, res); err != nil {
+		return nil, err
+	}
+	if guestCookie {
+		if err := s.setSessionCookies(c, uid, access, refresh); err != nil {
+			return nil, err
+		}
 	}
 	return res, nil
 }
@@ -247,10 +295,11 @@ func (s *Server) authRefresh(c *ctx) (J, error) {
 	invalid := errf(http.StatusUnprocessableEntity, codeInvalidSession, "Invalid refresh token")
 	table := "sessions"
 	var refreshHash string
-	err := s.st.DB.QueryRow(`SELECT refresh_hash FROM sessions WHERE uid=?`, req.UID).Scan(&refreshHash)
+	var created int64
+	err := s.st.DB.QueryRow(`SELECT refresh_hash, created FROM sessions WHERE uid=?`, req.UID).Scan(&refreshHash, &created)
 	if errors.Is(err, sql.ErrNoRows) {
 		table = "guest_sessions"
-		err = s.st.DB.QueryRow(`SELECT refresh_hash FROM guest_sessions WHERE uid=?`, req.UID).Scan(&refreshHash)
+		err = s.st.DB.QueryRow(`SELECT refresh_hash, created FROM guest_sessions WHERE uid=?`, req.UID).Scan(&refreshHash, &created)
 	}
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, invalid
@@ -259,6 +308,18 @@ func (s *Server) authRefresh(c *ctx) (J, error) {
 		return nil, err
 	}
 	if req.RefreshToken == "" || !hmac.Equal([]byte(refreshHash), []byte(hashToken(req.RefreshToken))) {
+		return nil, invalid
+	}
+	// Refreshing cannot keep a session alive past its absolute lifetime
+	// (security review, finding 7); the client then signs in again.
+	if time.Unix(created, 0).Add(s.sessionMaxAge()).Before(time.Now()) {
+		if table == "sessions" {
+			if err := s.endSession(c, req.UID); err != nil {
+				return nil, err
+			}
+		} else if _, err := s.st.DB.Exec(`DELETE FROM guest_sessions WHERE uid=?`, req.UID); err != nil {
+			return nil, err
+		}
 		return nil, invalid
 	}
 	access, refresh := newToken(), newToken()
@@ -276,6 +337,8 @@ func (s *Server) authRefresh(c *ctx) (J, error) {
 	res := sessionJSON(req.UID, access, refresh)
 	if table == "guest_sessions" {
 		res["Scope"], res["Scopes"] = "", []string{}
+	} else if kind := s.sessionLimit(req.UID); kind != "" {
+		res["Scope"], res["Scopes"] = kind, []string{kind}
 	}
 	return res, nil
 }
@@ -304,6 +367,11 @@ func (s *Server) getUser(c *ctx) (J, error) {
 	u, err := s.userJSON(c.userID)
 	if err != nil {
 		return nil, err
+	}
+	if u["AccountRecovery"] != nil {
+		if u["AccountRecovery"], err = s.accountRecoveryJSON(c.userID, c.uid); err != nil {
+			return nil, err
+		}
 	}
 	return J{"User": u}, nil
 }
@@ -338,22 +406,59 @@ func (s *Server) userJSON(userID string) (J, error) {
 		}
 		keys = append(keys, J{"ID": id, "Version": 3, "Primary": primary, "Active": 1, "PrivateKey": pk, "RecoverySecret": nil, "RecoverySecretSignature": nil})
 	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	if err := s.addRecoverySecrets(userID, keys); err != nil {
+		return nil, err
+	}
+	mnemonicStatus, err := s.mnemonicStatus(userID)
+	if err != nil {
+		return nil, err
+	}
+	accountRecovery, err := s.accountRecoveryJSON(userID, "")
+	if err != nil {
+		return nil, err
+	}
+	// With the server's plan, every account is subscribed to every product
+	// and is either the admin of its organization or a member of one.
+	subscribed, role, private := 0, 0, 1
+	if s.planEnabled() {
+		org, err := s.orgOf(s.st.DB, userID)
+		if err != nil {
+			return nil, err
+		}
+		subscribed, role, private = productAll, org.role, org.private
+	}
 	return J{
 		"ID": userID, "Name": name, "DisplayName": display, "Email": email,
 		"Currency": "USD", "Credit": 0, "Type": 1, "CreateTime": created,
 		"MaxSpace": maxSpace, "MaxUpload": maxSpace, "UsedSpace": used,
 		"ProductUsedSpace": J{"Calendar": 0, "Contact": 0, "Drive": used, "Mail": 0, "Pass": 0},
 		"MaxDriveSpace":    maxSpace, "UsedDriveSpace": used,
-		"Subscribed": 0, "Services": 4, "Role": 0, "Private": 1, "Delinquent": 0,
-		"MnemonicStatus": 0, "ToMigrate": 0, "Idle": 0,
+		"Subscribed": subscribed, "Services": productAll, "Role": role, "Private": private, "Delinquent": 0,
+		"MnemonicStatus": mnemonicStatus, "ToMigrate": 0, "Idle": 0,
+		"AccountRecovery": accountRecovery,
+		"MaxBaseSpace":    maxSpace, "UsedBaseSpace": used, "NumAI": 0, "NumLumo": 0, "DriveEarlyAccess": 0,
+		// The web client reads these unconditionally (e.g. Flags.sso while
+		// starting up), so they must be present.
+		"Flags": J{
+			"protected": false, "drive-early-access": false, "onboard-checklist-storage-granted": false,
+			"has-temporary-password": false, "test-account": false, "no-login": false,
+			"no-proton-address": false, "recovery-attempt": false, "pass-lifetime": false,
+			"pass-from-sl": false, "sso": false, "has-a-byoe-address": false,
+			"delegated-access": false, "org-access": false,
+		},
+		"HasMultipleSubscriptions": false, "ForbiddenProducts": []any{},
 		"Keys": keys,
-	}, rows.Err()
+	}, nil
 }
 
 func (s *Server) getAddresses(c *ctx) (J, error) {
 	rows, err := s.st.DB.Query(`SELECT a.id, a.email, a.ord, k.id, k.private_key, k.public_key, k.token, k.signature, k.is_primary,
-		COALESCE(st.display_name,''), COALESCE(st.signature,'')
+		COALESCE(st.display_name,''), COALESCE(st.signature,''), ik.key_id IS NULL
 		FROM addresses a LEFT JOIN address_keys k ON k.address_id=a.id LEFT JOIN address_settings st ON st.address_id=a.id
+		LEFT JOIN inactive_address_keys ik ON ik.key_id=k.id
 		WHERE a.user_id=? ORDER BY a.ord, k.is_primary DESC`, c.userID)
 	if err != nil {
 		return nil, err
@@ -366,7 +471,8 @@ func (s *Server) getAddresses(c *ctx) (J, error) {
 		var ord int
 		var kid, priv, pub, token, sig sql.NullString
 		var primary sql.NullInt64
-		if err := rows.Scan(&id, &email, &ord, &kid, &priv, &pub, &token, &sig, &primary, &display, &addrSig); err != nil {
+		var active bool
+		if err := rows.Scan(&id, &email, &ord, &kid, &priv, &pub, &token, &sig, &primary, &display, &addrSig, &active); err != nil {
 			return nil, err
 		}
 		a := byID[id]
@@ -382,7 +488,7 @@ func (s *Server) getAddresses(c *ctx) (J, error) {
 		if kid.Valid {
 			a["HasKeys"] = 1
 			a["Keys"] = append(a["Keys"].([]J), J{
-				"ID": kid.String, "Version": 3, "Primary": primary.Int64, "Active": 1, "Flags": 3,
+				"ID": kid.String, "Version": 3, "Primary": primary.Int64, "Active": boolInt(active), "Flags": keyFlags(active),
 				"PrivateKey": priv.String, "PublicKey": pub.String, "Token": token.String, "Signature": sig.String,
 			})
 		}
@@ -414,7 +520,8 @@ func (s *Server) getSalts(c *ctx) (J, error) {
 // getPublicKeys returns the public address keys of any user on this server.
 func (s *Server) getPublicKeys(c *ctx) (J, error) {
 	email := c.r.URL.Query().Get("Email")
-	rows, err := s.st.DB.Query(`SELECT k.public_key FROM address_keys k JOIN addresses a ON a.id=k.address_id
+	rows, err := s.st.DB.Query(`SELECT k.public_key, ik.key_id IS NULL FROM address_keys k JOIN addresses a ON a.id=k.address_id
+		LEFT JOIN inactive_address_keys ik ON ik.key_id=k.id
 		WHERE a.email=? ORDER BY k.is_primary DESC`, email)
 	if err != nil {
 		return nil, err
@@ -423,10 +530,11 @@ func (s *Server) getPublicKeys(c *ctx) (J, error) {
 	keys := []J{}
 	for rows.Next() {
 		var pub string
-		if err := rows.Scan(&pub); err != nil {
+		var active bool
+		if err := rows.Scan(&pub, &active); err != nil {
 			return nil, err
 		}
-		keys = append(keys, J{"Flags": 3, "PublicKey": pub, "Source": 0})
+		keys = append(keys, J{"Flags": keyFlags(active), "PublicKey": pub, "Source": 0})
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err

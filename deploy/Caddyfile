@@ -9,7 +9,7 @@
 	# and the CLI call it at the root. deploy/caddyfile_test.go checks that
 	# every route the server registers and every route a client calls is
 	# covered by one of these prefixes.
-	@api path /api/* /internal-api/* /account/* /addresses /addresses/* /auth/* /contacts/* /core/* /data/* /drive/* /feature/* /keys/* /kt/* /payments/* /reports/* /settings/* /storage/* /tests/* /users /users/* /v4/* /vpn/*
+	@api path /api/* /internal-api/* /account/* /addresses /addresses/* /auth/* /contacts/* /core/* /data/* /docs/* /domains /domains/* /drive/* /feature/* /importer/* /keys/* /kt/* /members/* /payments/* /reports/* /settings/* /storage/* /tests/* /users /users/* /v4/* /vpn/* /websockets /websockets/*
 
 	route {
 		handle @api {
@@ -52,4 +52,12 @@
 			file_server
 		}
 	}
+}
+
+# Proton Docs' real-time relay. The Docs client opens
+# wss://docs-rts.<domain>/websockets, where <domain> is the Docs app's host
+# with its first label replaced (docs.example.com -> docs-rts.example.com).
+# Set VAULTDRIVE_DOCS_RTS_HOST to that name and point its DNS here.
+{$VAULTDRIVE_DOCS_RTS_HOST:docs-rts.localhost} {
+	reverse_proxy vaultdrive:8080
 }

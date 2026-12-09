@@ -28,9 +28,11 @@ type J = map[string]any
 var recordMu sync.Mutex
 
 type client struct {
-	t        *testing.T
+	t        testing.TB
 	base     string
 	uid, tok string
+	// xff, when set, is sent as X-Forwarded-For, as a proxy in front would.
+	xff string
 }
 
 // call sends a JSON request and returns the HTTP status and decoded body.
@@ -43,6 +45,9 @@ func (c *client) call(method, path string, body any) (int, J) {
 	}
 	req, _ := http.NewRequest(method, c.base+path, rd)
 	req.Header.Set("Content-Type", "application/json")
+	if c.xff != "" {
+		req.Header.Set("X-Forwarded-For", c.xff)
+	}
 	if c.uid != "" {
 		req.Header.Set("x-pm-uid", c.uid)
 		req.Header.Set("Authorization", "Bearer "+c.tok)
@@ -67,13 +72,13 @@ func (c *client) ok(method, path string, body any) J {
 	return out
 }
 
-func newServer(t *testing.T) (*client, *store.Store) {
+func newServer(t testing.TB) (*client, *store.Store) {
 	c, st, _ := newServerWith(t, server.Config{})
 	return c, st
 }
 
 // newServerWith starts a server with cfg, filling in a fresh data directory.
-func newServerWith(t *testing.T, cfg server.Config) (*client, *store.Store, *server.Server) {
+func newServerWith(t testing.TB, cfg server.Config) (*client, *store.Store, *server.Server) {
 	dir := t.TempDir()
 	st := openTestStore(t, dir)
 	cfg.DataDir = dir
@@ -283,7 +288,7 @@ func randBytes(n int) []byte {
 	return b
 }
 
-func setup(t *testing.T) (*client, string, string) {
+func setup(t testing.TB) (*client, string, string) {
 	c, st := newServer(t)
 	if _, err := account.Create(st, account.Params{Name: "alice", Email: "alice@example.test", Password: []byte("correct horse"), MaxSpace: 64 << 20}); err != nil {
 		t.Fatal(err)

@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"io"
 	"strings"
 
@@ -181,7 +182,7 @@ func (s *Server) legacyTrash(c *ctx) (J, error) {
 					continue
 				}
 				l, err := getLink(s.st.DB, a.volumeID, x.id)
-				if err == errNotFound {
+				if errors.Is(err, errNotFound) {
 					continue
 				}
 				if err != nil {
@@ -236,8 +237,8 @@ func (s *Server) moveMultiple(c *ctx) (J, error) {
 		sub.r = r
 		resp := J{"Code": codeOK}
 		if _, err := s.moveLink(&sub); err != nil {
-			ae, ok := err.(*apiError)
-			if !ok {
+			var ae *apiError
+			if !errors.As(err, &ae) {
 				return nil, err
 			}
 			resp = J{"Code": ae.Code, "Error": ae.Message}

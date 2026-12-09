@@ -3,6 +3,21 @@ import { defineConfig } from '@playwright/test';
 const port = Number(process.env.PORT || 4173);
 const baseURL = process.env.E2E_BASE_URL || `http://127.0.0.1:${port}`;
 
+// The flows create, share and delete files with the test account. Refuse to run them
+// against anything but this machine unless E2E_ALLOW_REMOTE=1 says that is intended.
+const loopback = new Set(['127.0.0.1', 'localhost', '[::1]', '::1']);
+if (process.env.E2E_ALLOW_REMOTE !== '1') {
+    for (const [name, value] of [
+        ['API_TARGET', process.env.API_TARGET || 'http://127.0.0.1:8080'],
+        ['E2E_BASE_URL', baseURL],
+    ]) {
+        const host = new URL(value).hostname;
+        if (!loopback.has(host)) {
+            throw new Error(`${name}=${value} is not a loopback address; set E2E_ALLOW_REMOTE=1 to test a remote server`);
+        }
+    }
+}
+
 export default defineConfig({
     testDir: './tests',
     // The flows build on each other (the folder made by one is used by the next), so one worker.

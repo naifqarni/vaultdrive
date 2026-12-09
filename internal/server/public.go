@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/ProtonMail/go-srp"
+	"github.com/ProtonMail/gopenpgp/v2/crypto"
 
 	"github.com/naifqarni/vaultdrive/internal/srpmod"
 	"github.com/naifqarni/vaultdrive/internal/store"
@@ -483,15 +484,15 @@ func (s *Server) publicAuth(c *ctx) (J, error) {
 		return nil, err
 	}
 	token := c.r.PathValue("token")
-	failKey := "url:" + token
+	limits := s.loginLimits(c.r, "url:"+token)
 	wrong := errf(422, codeNotAllowedToGrant, "Incorrect password")
 
 	sess := s.takeSRP(req.SRPSession)
-	if s.blocked(failKey) {
+	if s.limited(limits) {
 		return nil, errf(422, codeTooManyAttempts, "Too many failed attempts. Please try again later")
 	}
 	fail := func() (J, error) {
-		s.failed(failKey)
+		s.failedAll(limits)
 		return nil, wrong
 	}
 	u, err := s.publicURLByToken(token)
@@ -510,7 +511,7 @@ func (s *Server) publicAuth(c *ctx) (J, error) {
 	if err != nil {
 		return fail()
 	}
-	s.succeeded(failKey)
+	s.succeededAll(limits)
 
 	uid, access := newToken(), newToken()
 	err = s.st.Tx(func(tx *sql.Tx) error {
@@ -531,8 +532,39 @@ func (s *Server) publicAuth(c *ctx) (J, error) {
 		"UID": uid, "AccessToken": access, "ExpiresIn": int(publicSessionTTL.Seconds()), "TokenType": "Bearer",
 		"ServerProof": base64.StdEncoding.EncodeToString(serverProof),
 		"Share": J{"VolumeID": u.VolumeID, "LinkID": u.LinkID, "SharePasswordSalt": u.SharePasswordSalt,
-			"SharePassphrase": u.SharePassphrase, "ShareKey": u.ShareKey, "PublicPermissions": u.Permissions},
+			"SharePassphrase": withKeyPacket(u.SharePassphrase, u.KeyPacket), "ShareKey": u.ShareKey, "PublicPermissions": u.Permissions},
 	}, nil
+}
+
+// withKeyPacket puts keyPacketB64 in place of the key packets of an armored
+// message, keeping its data packet, as Proton's API does. Clients send such
+// key packets when they share something:
+//   - a public URL's SharePassphraseKeyPacket is the share passphrase's
+//     session key encrypted with the URL password (SKESK), so a visitor can
+//     open the share passphrase with the password alone;
+//   - a share's PassphraseKeyPacket and NameKeyPacket are the root link's
+//     passphrase and name session keys encrypted to the share key, for
+//     callers who unlock the root through the share rather than its parent.
+//
+// If either value is not valid OpenPGP the message is returned unchanged.
+func withKeyPacket(armored, keyPacketB64 string) string {
+	keyPacket, err := base64.StdEncoding.DecodeString(keyPacketB64)
+	if err != nil || len(keyPacket) == 0 {
+		return armored
+	}
+	msg, err := crypto.NewPGPMessageFromArmored(armored)
+	if err != nil {
+		return armored
+	}
+	split, err := msg.SplitMessage()
+	if err != nil {
+		return armored
+	}
+	out, err := crypto.NewPGPSplitMessage(keyPacket, split.GetBinaryDataPacket()).GetPGPMessage().GetArmored()
+	if err != nil {
+		return armored
+	}
+	return out
 }
 
 // publicPath lists the IDs from a link up to the top of the public link.

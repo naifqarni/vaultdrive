@@ -1,4 +1,11 @@
-.PHONY: test test-backends coverage
+.PHONY: test test-backends coverage lint race race-pr cover fuzz quality
+
+# Statement coverage may not fall below this (see docs/quality.md). Raise it
+# when coverage rises; never lower it to make a PR pass.
+COVER_MIN ?= 78
+FUZZTIME ?= 30s
+FUZZPKGS ?= ./internal/server ./internal/rts
+GOLANGCI_LINT ?= golangci-lint
 
 test:
 	go test ./...
@@ -18,3 +25,35 @@ coverage:
 	VAULTDRIVE_RECORD_ROUTES=$(CURDIR)/docs/inventory/tested.txt go test -count=1 ./internal/server/
 	sort -u -o docs/inventory/tested.txt docs/inventory/tested.txt
 	go run ./tools/coverage
+
+# Lint with .golangci.yml. CI installs the version named in ci.yml.
+lint:
+	$(GOLANGCI_LINT) run ./...
+
+# The race detector over everything. Slow (about 20 minutes, since SRP's
+# bcrypt crawls under -race), so CI runs it nightly.
+race:
+	go test -race -count=1 -timeout 60m ./...
+
+# The race detector as run on every pull request: every package but the
+# server, plus the server's concurrency tests and fuzz seeds.
+race-pr:
+	go test -race -count=1 $$(go list ./... | grep -v '/internal/server$$')
+	go test -race -count=1 -run 'Concurren|TestGCCustomTTLAndRun|^Fuzz' ./internal/server/
+
+# Statement coverage per package, failing below COVER_MIN.
+cover:
+	go test -count=1 -skip '^Fuzz' -coverpkg=./cmd/...,./internal/... -coverprofile=cover.out \
+		$$(go list -f '{{if or .TestGoFiles .XTestGoFiles}}{{.ImportPath}}{{end}}' ./...)
+	go run ./tools/covercheck -profile cover.out -min $(COVER_MIN)
+
+# Run every fuzz target for FUZZTIME each.
+fuzz:
+	@set -e; for pkg in $(FUZZPKGS); do \
+		for t in $$(go test -list '^Fuzz' $$pkg | grep '^Fuzz'); do \
+			echo "== $$pkg $$t"; \
+			go test $$pkg -run '^$$' -fuzz "^$$t$$" -fuzztime $(FUZZTIME); \
+		done; \
+	done
+
+quality: lint race-pr cover

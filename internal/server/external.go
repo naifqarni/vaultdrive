@@ -180,6 +180,9 @@ func (s *Server) listExternalInvitations(c *ctx) (J, error) {
 		ids = append(ids, id)
 	}
 	rows.Close()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
 	out := []J{}
 	for _, id := range ids {
 		j, err := s.externalJSON(s.st.DB, id)

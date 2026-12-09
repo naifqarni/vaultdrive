@@ -1,0 +1,53 @@
+package server_test
+
+import (
+	"testing"
+
+	"github.com/naifqarni/vaultdrive/internal/account"
+)
+
+// The Drive web client calls these while starting up and crashes on a 404
+// from some of them (found with the real client, see e2e/).
+func TestWebBootstrapRoutes(t *testing.T) {
+	c, st := newServer(t)
+	if _, err := account.Create(st, account.Params{Name: "alice", Email: "alice@example.test", Password: []byte("correct horse"), MaxSpace: 1 << 30}); err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{"/payments/v6/plans/entitlements", "/core/v4/users/apps"} {
+		if status, _ := c.call("GET", path, nil); status != 401 {
+			t.Fatalf("%s without a session: %d", path, status)
+		}
+	}
+	if status, res := c.login("alice", "correct horse"); status != 200 {
+		t.Fatal(res)
+	}
+	lists := map[string][]string{
+		"/core/v4/users/invitations": {"UserInvitations"},
+		"/core/v4/users/apps":        {"Apps"},
+		"/importer/v1/importers":     {"Importers"},
+	}
+	for path, keys := range lists {
+		out := c.ok("GET", path, nil)
+		for _, k := range keys {
+			if l, ok := out[k].([]any); !ok || len(l) != 0 {
+				t.Fatalf("%s: %s = %v, want an empty list", path, k, out[k])
+			}
+		}
+	}
+	if out := c.ok("GET", "/payments/v6/subscription/latest", nil); out["Subscription"] != nil {
+		t.Fatalf("latest subscription: %v", out)
+	}
+	if out := c.ok("GET", "/core/v4/system/config", nil); out["Config"] == nil {
+		t.Fatalf("system config: %v", out)
+	}
+	c.uid = ""
+	// Called by the public link page, without a session (routes in web_shared.go).
+	if out := c.ok("GET", "/payments/v4/plans", nil); len(out["Plans"].([]any)) != 0 {
+		t.Fatalf("plans: %v", out)
+	}
+	if out := c.ok("GET", "/payments/v5/status", nil); out["VendorStates"] == nil {
+		t.Fatalf("payment status: %v", out)
+	}
+	c.ok("GET", "/payments/v4/plans/default", nil)
+	c.ok("POST", "/feature/v2/frontend/client/metrics", J{"metrics": []any{}})
+}
