@@ -198,6 +198,7 @@ POST /auth/v4/sessions/payload
 POST /contacts/v4/contacts
 POST /core/v4/addresses/setup
 POST /core/v4/auth
+POST /core/v4/auth/cookies
 POST /core/v4/auth/info
 POST /core/v4/auth/refresh
 POST /core/v4/devices
