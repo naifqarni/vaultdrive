@@ -8,25 +8,25 @@ Each client's route list is a `docs/inventory/<client>-api.txt` file. Routes are
 
 | Client | Routes it calls | Implemented | Contract-tested |
 |---|---:|---:|---:|
-| SDK and CLI | 211 | 204 (96%) | 183 (86%) |
-| Android | 202 | 201 (99%) | 175 (86%) |
+| SDK and CLI | 211 | 204 (96%) | 185 (87%) |
+| Android | 202 | 201 (99%) | 177 (87%) |
 | Apple | 170 | 170 (100%) | 153 (90%) |
 | Docs | 35 | 34 (97%) | 34 (97%) |
-| Web | 203 | 197 (97%) | 183 (90%) |
+| Web | 206 | 200 (97%) | 186 (90%) |
 | Windows | 74 | 74 (100%) | 72 (97%) |
-| **All clients (distinct routes)** | 450 | 435 (96%) | 380 (84%) |
+| **All clients (distinct routes)** | 453 | 438 (96%) | 383 (84%) |
 
 **By feature area (all clients)**
 
 | Area | Routes | Implemented | Contract-tested |
 |---|---:|---:|---:|
-| Account (login, keys, sessions) | 165 | 158 (95%) | 141 (85%) |
+| Account (login, keys, sessions) | 168 | 161 (95%) | 142 (84%) |
 | Computers (sync devices) | 5 | 5 (100%) | 5 (100%) |
 | Docs (documents, comments, real-time) | 32 | 32 (100%) | 32 (100%) |
 | Events | 5 | 5 (100%) | 5 (100%) |
 | Files, revisions and blocks | 29 | 24 (82%) | 24 (82%) |
-| Folders and links | 21 | 19 (90%) | 18 (85%) |
-| Other | 18 | 18 (100%) | 17 (94%) |
+| Folders and links | 21 | 19 (90%) | 19 (90%) |
+| Other | 18 | 18 (100%) | 18 (100%) |
 | Other services (payments, feature flags, telemetry, ...) | 51 | 51 (100%) | 35 (68%) |
 | Photos and albums | 29 | 29 (100%) | 28 (96%) |
 | Public links | 37 | 37 (100%) | 20 (54%) |
@@ -105,7 +105,7 @@ Each client's route list is a `docs/inventory/<client>-api.txt` file. Routes are
 | `PUT /core/v4/features/{id}/value` | Account (login, keys, sessions) | Android, Web | yes | yes |
 | `GET /core/v4/images` | Account (login, keys, sessions) | Docs | – | – |
 | `GET /core/v4/keys` | Account (login, keys, sessions) | Android, Web | yes | yes |
-| `POST /core/v4/keys` | Account (login, keys, sessions) | Android, Web | yes | – |
+| `POST /core/v4/keys` | Account (login, keys, sessions) | Android, Web | yes | yes |
 | `POST /core/v4/keys/address` | Account (login, keys, sessions) | Android, Web | yes | yes |
 | `PUT /core/v4/keys/address/active` | Account (login, keys, sessions) | Web | – | – |
 | `PUT /core/v4/keys/address/{param}` | Account (login, keys, sessions) | Web | – | – |
@@ -185,6 +185,9 @@ Each client's route list is a `docs/inventory/<client>-api.txt` file. Routes are
 | `GET /core/v4/users/availableExternal` | Account (login, keys, sessions) | Android, Web | yes | yes |
 | `GET /core/v4/users/delete` | Account (login, keys, sessions) | Apple | yes | – |
 | `POST /core/v4/users/external` | Account (login, keys, sessions) | Android, Web | yes | yes |
+| `GET /core/v4/users/invitations/{id}` | Account (login, keys, sessions) | Web | yes | – |
+| `POST /core/v4/users/invitations/{id}/accept` | Account (login, keys, sessions) | Web | yes | – |
+| `POST /core/v4/users/invitations/{id}/reject` | Account (login, keys, sessions) | Web | yes | – |
 | `PUT /core/v4/users/lock` | Account (login, keys, sessions) | Android, Web | yes | yes |
 | `PUT /core/v4/users/password` | Account (login, keys, sessions) | Android, Web | yes | yes |
 | `GET /core/v4/users/reset` | Account (login, keys, sessions) | Web | yes | yes |
@@ -293,7 +296,7 @@ Each client's route list is a `docs/inventory/<client>-api.txt` file. Routes are
 | `GET /drive/volumes/{volumeID}/folders/{linkID}/calculate-descendents-size` | Folders and links | SDK and CLI | yes | yes |
 | `POST /drive/volumes/{volumeID}/links/fetch_metadata` | Folders and links | SDK and CLI, Apple, Web | yes | yes |
 | `PUT /drive/volumes/{volumeID}/links/move-multiple` | Folders and links | SDK and CLI, Android, Apple | yes | yes |
-| `PUT /drive/volumes/{volumeID}/links/transfer-multiple` | Folders and links | SDK and CLI, Android, Web | yes | – |
+| `PUT /drive/volumes/{volumeID}/links/transfer-multiple` | Folders and links | SDK and CLI, Android, Web | yes | yes |
 | `GET /drive/volumes/{volumeID}/links/{linkID}/context` | Folders and links | SDK and CLI, Android, Apple, Web, Windows | yes | yes |
 | `POST /drive/volumes/{volumeID}/links/{linkID}/copy` | Folders and links | SDK and CLI, Android, Apple | yes | yes |
 | `GET /drive/entitlements` | Other | SDK and CLI, Android, Apple | yes | yes |
@@ -308,7 +311,7 @@ Each client's route list is a `docs/inventory/<client>-api.txt` file. Routes are
 | `POST /drive/report/share` | Other | SDK and CLI | yes | yes |
 | `POST /drive/report/url` | Other | SDK and CLI | yes | yes |
 | `GET /drive/sanitization/mhk` | Other | SDK and CLI, Web | yes | yes |
-| `POST /drive/sanitization/mhk` | Other | SDK and CLI, Web | yes | – |
+| `POST /drive/sanitization/mhk` | Other | SDK and CLI, Web | yes | yes |
 | `GET /drive/v2/checklist/get-started` | Other | SDK and CLI, Apple, Web | yes | yes |
 | `POST /drive/v2/checklist/get-started/seen-completed-list` | Other | SDK and CLI, Web | yes | yes |
 | `GET /drive/v2/onboarding` | Other | SDK and CLI | yes | yes |
