@@ -53,6 +53,16 @@ func (s *Server) coreRoutes() {
 	}
 }
 
+// defaultSessionMaxAge is how long refreshing can keep a session alive.
+const defaultSessionMaxAge = 180 * 24 * time.Hour
+
+func (s *Server) sessionMaxAge() time.Duration {
+	if s.cfg.SessionMaxAge > 0 {
+		return s.cfg.SessionMaxAge
+	}
+	return defaultSessionMaxAge
+}
+
 func hashToken(t string) string {
 	h := sha256.Sum256([]byte(t))
 	return hex.EncodeToString(h[:])
@@ -185,15 +195,15 @@ func (s *Server) authLogin(c *ctx) (J, error) {
 	if sess != nil && sess.name != name {
 		sess = nil // a challenge for another login name
 	}
-	failKey := loginFailKey(sess, req.Username)
-	if s.blocked(failKey) {
+	limits := s.loginLimits(c.r, loginFailKey(sess, req.Username))
+	if s.limited(limits) {
 		// 422, not 429: clients retry a 429 after Retry-After (and Windows
 		// blocks the whole host), while a 422 ends the attempt cleanly.
 		return nil, errf(422, codeTooManyAttempts, "Too many failed login attempts. Please try again later")
 	}
 
 	fail := func() (J, error) {
-		s.failed(failKey)
+		s.failedAll(limits)
 		return nil, wrong
 	}
 	if sess == nil || sess.mnemonic || sess.expires.Before(time.Now()) {
@@ -208,7 +218,7 @@ func (s *Server) authLogin(c *ctx) (J, error) {
 	if err != nil || sess.user == "" {
 		return fail()
 	}
-	s.succeeded(failKey)
+	s.succeededAll(limits)
 
 	// Web clients sign in over a guest session and keep using its UID, with
 	// the tokens in cookies: the guest session becomes the signed-in one.
@@ -285,10 +295,11 @@ func (s *Server) authRefresh(c *ctx) (J, error) {
 	invalid := errf(http.StatusUnprocessableEntity, codeInvalidSession, "Invalid refresh token")
 	table := "sessions"
 	var refreshHash string
-	err := s.st.DB.QueryRow(`SELECT refresh_hash FROM sessions WHERE uid=?`, req.UID).Scan(&refreshHash)
+	var created int64
+	err := s.st.DB.QueryRow(`SELECT refresh_hash, created FROM sessions WHERE uid=?`, req.UID).Scan(&refreshHash, &created)
 	if errors.Is(err, sql.ErrNoRows) {
 		table = "guest_sessions"
-		err = s.st.DB.QueryRow(`SELECT refresh_hash FROM guest_sessions WHERE uid=?`, req.UID).Scan(&refreshHash)
+		err = s.st.DB.QueryRow(`SELECT refresh_hash, created FROM guest_sessions WHERE uid=?`, req.UID).Scan(&refreshHash, &created)
 	}
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, invalid
@@ -297,6 +308,18 @@ func (s *Server) authRefresh(c *ctx) (J, error) {
 		return nil, err
 	}
 	if req.RefreshToken == "" || !hmac.Equal([]byte(refreshHash), []byte(hashToken(req.RefreshToken))) {
+		return nil, invalid
+	}
+	// Refreshing cannot keep a session alive past its absolute lifetime
+	// (security review, finding 7); the client then signs in again.
+	if time.Unix(created, 0).Add(s.sessionMaxAge()).Before(time.Now()) {
+		if table == "sessions" {
+			if err := s.endSession(c, req.UID); err != nil {
+				return nil, err
+			}
+		} else if _, err := s.st.DB.Exec(`DELETE FROM guest_sessions WHERE uid=?`, req.UID); err != nil {
+			return nil, err
+		}
 		return nil, invalid
 	}
 	access, refresh := newToken(), newToken()

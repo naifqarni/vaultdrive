@@ -158,8 +158,14 @@ func (s *Server) accountSettingsRoutes() {
 		}
 		return s.saveSetting(c.userID, "Theme", req)
 	})
+	// The web clients show their onboarding modal while UserSettings.WelcomeFlag
+	// is 0 and call this route when it is finished, so it must set WelcomeFlag
+	// (Welcome is the older name of the same flag).
 	s.handle("PUT /core/v4/settings/welcome", true, func(c *ctx) (J, error) {
-		return s.saveSetting(c.userID, "Welcome", 1)
+		if _, err := s.saveSetting(c.userID, "Welcome", 1); err != nil {
+			return nil, err
+		}
+		return s.saveSetting(c.userID, "WelcomeFlag", 1)
 	})
 	s.handle("PUT /core/v4/settings/flags", true, func(c *ctx) (J, error) {
 		var req map[string]any
@@ -305,10 +311,31 @@ func (s *Server) getPublicKeysLegacy(c *ctx) (J, error) {
 	return J{"RecipientType": 1, "MIMEType": "text/html", "Keys": all["Address"].(J)["Keys"], "SignedKeyList": nil}, nil
 }
 
+// createAddressKey adds a key to one of the user's addresses. The first key
+// of an address needs no password: clients send it right after creating the
+// address or when they find an address without keys. Any further key needs
+// the password scope or an inline proof, so that a stolen session cannot put
+// a key of its own in front of an address that people already encrypt to
+// (security review, finding 8). The web client asks for the password and
+// retries when it gets 9101.
 func (s *Server) createAddressKey(c *ctx) (J, error) {
-	var req addressKeyInput
-	if err := c.body(&req); err != nil {
+	var body struct {
+		addressKeyInput
+		srpProof
+	}
+	if err := c.body(&body); err != nil {
 		return nil, err
+	}
+	req := body.addressKeyInput
+	var existing int
+	if err := s.st.DB.QueryRow(`SELECT COUNT(*) FROM address_keys k JOIN addresses a ON a.id=k.address_id
+		WHERE k.address_id=? AND a.user_id=?`, req.AddressID, c.userID).Scan(&existing); err != nil {
+		return nil, err
+	}
+	if existing > 0 {
+		if _, err := s.requirePassword(c, body.srpProof); err != nil {
+			return nil, err
+		}
 	}
 	var id string
 	err := s.st.Tx(func(tx *sql.Tx) error {

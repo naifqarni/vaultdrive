@@ -2,7 +2,13 @@ package server_test
 
 import (
 	"encoding/base64"
+	"net/http"
+	"net/netip"
+	"strconv"
+	"strings"
 	"testing"
+
+	"github.com/ProtonMail/gopenpgp/v2/crypto"
 
 	"github.com/naifqarni/vaultdrive/internal/account"
 	"github.com/naifqarni/vaultdrive/internal/server"
@@ -131,5 +137,183 @@ func TestAvailabilityChecksNeedSignup(t *testing.T) {
 	for _, path := range []string{"/core/v4/users/available?Name=alice", "/core/v4/users/available?Name=nobody",
 		"/core/v4/users/availableExternal?Name=alice@example.test", "/core/v4/users/availableExternal?Name=nobody@example.test"} {
 		c.refused("GET", path, nil, 422, 12087)
+	}
+}
+
+// failLogin sends a sign-in with a wrong proof without computing one.
+func (c *client) failLogin(name string) (int, J) {
+	c.t.Helper()
+	info := c.ok("POST", "/core/v4/auth/info", J{"Username": name, "Intent": "Proton"})
+	return c.call("POST", "/core/v4/auth", J{
+		"Username": name, "SRPSession": info["SRPSession"],
+		"ClientEphemeral": base64.StdEncoding.EncodeToString(randBytes(256)),
+		"ClientProof":     base64.StdEncoding.EncodeToString(randBytes(256)),
+	})
+}
+
+// Finding 6: requests without a session are limited per client address, and
+// the refusal is 422 with code 2028 and no Retry-After.
+func TestAnonymousRateLimit(t *testing.T) {
+	c, _, _ := newServerWith(t, server.Config{AnonRateLimit: 5})
+	for i := 0; i < 5; i++ {
+		c.ok("GET", "/core/v4/auth/modulus", nil)
+	}
+	req, _ := http.NewRequest("GET", c.base+"/core/v4/auth/modulus", nil)
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != 422 || resp.Header.Get("Retry-After") != "" {
+		t.Fatalf("over the limit: %d, Retry-After %q", resp.StatusCode, resp.Header.Get("Retry-After"))
+	}
+	c.refused("POST", "/core/v4/auth/info", J{"Username": "alice"}, 422, 2028)
+	c.refused("GET", "/drive/urls/abcdefghij/info", nil, 422, 2028)
+
+	// Another client behind the (trusted, loopback) proxy has its own allowance.
+	other := &client{t: t, base: c.base, xff: "198.51.100.7"}
+	other.ok("GET", "/core/v4/auth/modulus", nil)
+	// A client that names itself in X-Forwarded-For through the proxy is
+	// still known by the address the proxy saw.
+	spoof := &client{t: t, base: c.base, xff: "203.0.113.9, 198.51.100.7"}
+	for i := 0; i < 4; i++ {
+		spoof.ok("GET", "/core/v4/auth/modulus", nil)
+	}
+	spoof.refused("GET", "/core/v4/auth/modulus", nil, 422, 2028)
+}
+
+// Without trusted proxies, X-Forwarded-For is ignored.
+func TestForwardedForNeedsTrustedProxy(t *testing.T) {
+	c, _, _ := newServerWith(t, server.Config{AnonRateLimit: 2, TrustedProxies: []netip.Prefix{}})
+	for i := 0; i < 2; i++ {
+		(&client{t: t, base: c.base, xff: "198.51.100." + strconv.Itoa(i)}).ok("GET", "/core/v4/auth/modulus", nil)
+	}
+	(&client{t: t, base: c.base, xff: "198.51.100.99"}).refused("GET", "/core/v4/auth/modulus", nil, 422, 2028)
+}
+
+// Finding 6: failing sign-ins from one address locks out that address, not
+// the account; the account locks only after failures from many addresses.
+func TestLoginLockoutNeedsManyAddresses(t *testing.T) {
+	c, st := newServer(t)
+	if _, err := account.Create(st, account.Params{Name: "alice", Email: "alice@example.test", Password: []byte("correct horse"), MaxSpace: 1 << 20}); err != nil {
+		t.Fatal(err)
+	}
+	attacker := &client{t: t, base: c.base, xff: "203.0.113.1"}
+	for i := 0; i < 10; i++ {
+		if status, res := attacker.failLogin("alice"); status != 422 || code(res) != 8002 {
+			t.Fatalf("failed login %d: %d %v", i, status, res)
+		}
+	}
+	if status, res := attacker.failLogin("alice"); status != 422 || code(res) != 2028 {
+		t.Fatalf("attacker not throttled: %d %v", status, res)
+	}
+	alice := &client{t: t, base: c.base, xff: "198.51.100.1"}
+	if status, res := alice.login("alice", "correct horse"); status != 200 {
+		t.Fatalf("alice locked out by someone else's failures: %d %v", status, res)
+	}
+
+	// Spraying many names from one address stops at the address limit.
+	sprayer := &client{t: t, base: c.base, xff: "203.0.113.2"}
+	for i := 0; i < 30; i++ {
+		sprayer.failLogin("user" + strconv.Itoa(i))
+	}
+	if status, res := sprayer.failLogin("someone-new"); status != 422 || code(res) != 2028 {
+		t.Fatalf("sprayer not throttled: %d %v", status, res)
+	}
+
+	// Ten addresses with ten failures each lock the account everywhere.
+	for a := 10; a < 20; a++ {
+		bot := &client{t: t, base: c.base, xff: "192.0.2." + strconv.Itoa(a)}
+		for i := 0; i < 10; i++ {
+			bot.failLogin("alice")
+		}
+	}
+	late := &client{t: t, base: c.base, xff: "198.51.100.2"}
+	if status, res := late.login("alice", "correct horse"); status != 422 || code(res) != 2028 {
+		t.Fatalf("account not locked after distributed failures: %d %v", status, res)
+	}
+}
+
+// Finding 7: a new login password ends every other session, and refreshing
+// cannot keep a session alive past its absolute lifetime.
+func TestPasswordChangeEndsOtherSessions(t *testing.T) {
+	c, st := newAlice(t)
+	other := &client{t: t, base: c.base}
+	if status, res := other.login("alice", "correct horse"); status != 200 {
+		t.Fatalf("second login: %v", res)
+	}
+	other.ok("GET", "/core/v4/users", nil)
+	c.ok("PUT", "/core/v4/settings/password", merge(J{"Auth": verifierFor(t, c, "new horse")}, c.proof("correct horse")))
+	if status, _ := other.call("GET", "/core/v4/users", nil); status != 401 {
+		t.Fatalf("other session survived the password change: %d", status)
+	}
+	c.ok("GET", "/core/v4/users", nil)
+
+	_, res := c.login("alice", "new horse")
+	if _, err := st.DB.Exec(`UPDATE sessions SET created=created-200*86400 WHERE uid=?`, c.uid); err != nil {
+		t.Fatal(err)
+	}
+	c.refused("POST", "/auth/v4/refresh", J{"UID": c.uid, "RefreshToken": res["RefreshToken"]}, 422, 10013)
+	if status, _ := c.call("GET", "/core/v4/users", nil); status != 401 {
+		t.Fatalf("expired session still works: %d", status)
+	}
+}
+
+// Finding 8: the first key of an address needs no password, any further key
+// (which could replace the key people encrypt to) does.
+func TestExtraAddressKeyNeedsPassword(t *testing.T) {
+	c, st := newAlice(t)
+	addr := c.ok("GET", "/core/v4/addresses", nil)["Addresses"].([]any)[0].(J)
+	id := addr["ID"].(string)
+	uk, err := c.unlockUserKey("correct horse")
+	if err != nil {
+		t.Fatal(err)
+	}
+	kr, _ := crypto.NewKeyRing(uk)
+	if _, err := st.DB.Exec(`DELETE FROM address_keys WHERE address_id=?`, id); err != nil {
+		t.Fatal(err)
+	}
+	c.ok("POST", "/core/v4/keys/address", addressKey(t, kr, id, "alice@example.test", 1))
+	c.refused("POST", "/core/v4/keys/address", addressKey(t, kr, id, "alice@example.test", 1), 403, 9101)
+	c.refused("POST", "/core/v4/keys", addressKey(t, kr, id, "alice@example.test", 0), 403, 9101)
+	c.refused("POST", "/core/v4/keys/address", merge(addressKey(t, kr, id, "alice@example.test", 1), c.proof("wrong")), 422, 8002)
+	c.ok("PUT", "/core/v4/users/unlock", c.proof("correct horse"))
+	c.ok("POST", "/core/v4/keys/address", addressKey(t, kr, id, "alice@example.test", 1))
+}
+
+// Finding 9: string fields have size limits and links are capped per user.
+func TestMetadataLimits(t *testing.T) {
+	c, st, _ := newServerWith(t, server.Config{MaxLinks: 4})
+	if _, err := account.Create(st, account.Params{Name: "alice", Email: "alice@example.test", Password: []byte("correct horse"), MaxSpace: 1 << 20}); err != nil {
+		t.Fatal(err)
+	}
+	if status, res := c.login("alice", "correct horse"); status != 200 {
+		t.Fatalf("login: %v", res)
+	}
+	v, root := c.bootstrap()
+	folder := func(name string, extra J) (int, J) {
+		return c.call("POST", "/drive/v2/volumes/"+v+"/folders", merge(J{
+			"ParentLinkID": root, "NodeKey": "k", "NodeHashKey": "hk", "NodePassphrase": "p", "NodePassphraseSignature": "s",
+			"Name": "enc:" + name, "Hash": "hash:" + name}, extra))
+	}
+	if status, res := folder(strings.Repeat("n", 70<<10), nil); status != 422 || code(res) != 2001 {
+		t.Fatalf("oversized name: %d %v", status, res)
+	}
+	if status, res := folder("big-xattr", J{"XAttr": strings.Repeat("x", 2<<20)}); status != 422 || code(res) != 2001 {
+		t.Fatalf("oversized xattr: %d %v", status, res)
+	}
+	if status, res := folder("xattr", J{"XAttr": strings.Repeat("x", 200<<10)}); status != 200 {
+		t.Fatalf("large xattr: %d %v", status, res)
+	}
+	// The root and that folder make 2 of 4 links.
+	c.folder(v, root, "three")
+	c.draftFile(v, root, "four") // drafts count too
+	if status, res := folder("five", nil); status != 422 || code(res) != 200002 {
+		t.Fatalf("link cap: %d %v", status, res)
+	}
+	if status, res := c.call("POST", "/drive/v2/volumes/"+v+"/files", J{"ParentLinkID": root, "Name": "enc:six", "Hash": "hash:six",
+		"MIMEType": "text/plain", "NodeKey": "k", "NodePassphrase": "p", "NodePassphraseSignature": "s",
+		"ContentKeyPacket": base64.StdEncoding.EncodeToString(randBytes(96))}); status != 422 || code(res) != 200002 {
+		t.Fatalf("link cap for files: %d %v", status, res)
 	}
 }

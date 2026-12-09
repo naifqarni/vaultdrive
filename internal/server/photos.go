@@ -158,7 +158,7 @@ func (c *ctx) optBody(v any) error {
 	if json.Unmarshal(b, v) != nil {
 		return errBadInput
 	}
-	return nil
+	return checkLengths(v)
 }
 
 func queryBool(v string, def bool) bool {
@@ -1337,6 +1337,9 @@ func (s *Server) insertAlbum(volumeID, parentID string, a *newAlbum) (J, error) 
 			return errf(http.StatusUnprocessableEntity, codeAlbumLimit, "Limit of albums per volume reached")
 		}
 		if err := nameConflict(tx, volumeID, root, a.Hash, ""); err != nil {
+			return err
+		}
+		if err := s.checkLinkCap(tx, volumeID, 1); err != nil {
 			return err
 		}
 		if _, err := tx.Exec(`INSERT INTO links(id,volume_id,parent_id,type,state,name,name_hash,node_key,node_passphrase,node_passphrase_sig,
