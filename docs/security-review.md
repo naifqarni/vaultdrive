@@ -155,7 +155,8 @@ with most string fields unbounded. Now (`internal/server/fieldlimits.go`):
   naming the field). Names, hashes, keys and signatures that clients send
   are a few KB. Two fields are allowed more: `XAttr` up to 1 MiB (it lists
   the block sizes of a file, enough for files of several hundred GB) and
-  search `ExtractedData` up to twice its 64 KiB decoded limit.
+  search `ExtractedData` up to twice its 64 KiB decoded limit; Docs comment
+  `Content` keeps its own 1 MiB limit.
 - Each account may have at most 1,000,000 links (files and folders, trash
   and drafts included, `VAULTDRIVE_MAX_LINKS`). Creating a file, folder,
   album or device, or copying a tree, past that answers 422 with code
