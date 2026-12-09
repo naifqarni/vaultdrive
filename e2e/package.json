@@ -1,0 +1,16 @@
+{
+    "name": "endtoenddrive-e2e",
+    "private": true,
+    "description": "Drives Proton's open-source Drive web client against the self-hosted server",
+    "type": "module",
+    "scripts": {
+        "build:client": "bash scripts/build-client.sh",
+        "serve:client": "node scripts/serve-client.mjs",
+        "test": "playwright test",
+        "report": "cat results/flows.md"
+    },
+    "devDependencies": {
+        "@playwright/test": "^1.65.0",
+        "@types/node": "^22.0.0"
+    }
+}

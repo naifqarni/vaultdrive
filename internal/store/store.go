@@ -78,8 +78,40 @@ CREATE TABLE IF NOT EXISTS shares(
   key TEXT NOT NULL,
   passphrase TEXT NOT NULL,
   passphrase_sig TEXT NOT NULL,
-  created INTEGER NOT NULL
+  created INTEGER NOT NULL,
+  passphrase_key_packet TEXT,
+  name_key_packet TEXT,
+  editors_can_share INTEGER NOT NULL DEFAULT 0
 );
+CREATE INDEX IF NOT EXISTS shares_link ON shares(link_id);
+CREATE TABLE IF NOT EXISTS invitations(
+  id TEXT PRIMARY KEY,
+  share_id TEXT NOT NULL REFERENCES shares(id),
+  inviter_email TEXT NOT NULL,
+  invitee_email TEXT NOT NULL COLLATE NOCASE,
+  invitee_user_id TEXT NOT NULL,
+  invitee_address_id TEXT NOT NULL,
+  permissions INTEGER NOT NULL,
+  key_packet TEXT NOT NULL,
+  key_packet_sig TEXT NOT NULL,
+  created INTEGER NOT NULL,
+  UNIQUE(share_id, invitee_user_id)
+);
+CREATE TABLE IF NOT EXISTS members(
+  id TEXT PRIMARY KEY,
+  share_id TEXT NOT NULL REFERENCES shares(id),
+  user_id TEXT NOT NULL,
+  address_id TEXT NOT NULL,
+  email TEXT NOT NULL,
+  inviter_email TEXT NOT NULL,
+  permissions INTEGER NOT NULL,
+  key_packet TEXT NOT NULL,
+  key_packet_sig TEXT NOT NULL,
+  session_key_sig TEXT NOT NULL,
+  created INTEGER NOT NULL,
+  UNIQUE(share_id, user_id)
+);
+CREATE INDEX IF NOT EXISTS members_user ON members(user_id);
 CREATE TABLE IF NOT EXISTS links(
   seq INTEGER PRIMARY KEY AUTOINCREMENT,
   id TEXT NOT NULL UNIQUE,
@@ -145,6 +177,21 @@ CREATE TABLE IF NOT EXISTS events(
   created INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS events_volume ON events(volume_id, id);
+CREATE TABLE IF NOT EXISTS devices(
+  seq INTEGER PRIMARY KEY AUTOINCREMENT,
+  id TEXT NOT NULL UNIQUE,
+  user_id TEXT NOT NULL REFERENCES users(id),
+  volume_id TEXT NOT NULL REFERENCES volumes(id),
+  share_id TEXT NOT NULL,          -- the device share (type 3)
+  link_id TEXT NOT NULL,           -- root folder of the device
+  type INTEGER NOT NULL,           -- 1 Windows, 2 macOS, 3 Linux
+  sync_state INTEGER NOT NULL,     -- 0 disabled, 1 enabled
+  name TEXT NOT NULL DEFAULT '',   -- deprecated name on the share; new clients name the root folder
+  last_sync INTEGER,
+  created INTEGER NOT NULL,
+  modified INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS devices_user ON devices(user_id, seq);
 CREATE TABLE IF NOT EXISTS drive_settings(
   user_id TEXT PRIMARY KEY REFERENCES users(id),
   settings TEXT NOT NULL           -- JSON object of the settings the user changed
@@ -171,15 +218,16 @@ CREATE TABLE IF NOT EXISTS search_extracts(
   link_event INTEGER NOT NULL,     -- the link's latest event when it was made
   blob_id TEXT NOT NULL,           -- changes whenever the data is replaced
   data TEXT NOT NULL,
-  user_id TEXT NOT NULL,           -- who submitted it; key_user is wrapped for them
+  user_id TEXT NOT NULL,           -- whose search index it belongs to; key_user is wrapped for them
   key_user TEXT NOT NULL,
   key_v1 TEXT,
   key_v2 TEXT,
   client_uid TEXT NOT NULL,
   created INTEGER NOT NULL,
-  PRIMARY KEY(volume_id, link_id, extractor)
+  PRIMARY KEY(user_id, volume_id, link_id, extractor)
 );
 CREATE TABLE IF NOT EXISTS search_issues(
+  user_id TEXT NOT NULL,
   volume_id TEXT NOT NULL,
   link_id TEXT NOT NULL,
   extractor TEXT NOT NULL,
@@ -189,16 +237,17 @@ CREATE TABLE IF NOT EXISTS search_issues(
   reason TEXT NOT NULL,
   client_uid TEXT NOT NULL,
   created INTEGER NOT NULL,
-  PRIMARY KEY(volume_id, link_id, extractor)
+  PRIMARY KEY(user_id, volume_id, link_id, extractor)
 );
 CREATE INDEX IF NOT EXISTS events_link ON events(volume_id, link_id, id);
 CREATE TABLE IF NOT EXISTS search_leases(
+  user_id TEXT NOT NULL,
   volume_id TEXT NOT NULL,
   link_id TEXT NOT NULL,
   extractor TEXT NOT NULL,
   client_uid TEXT NOT NULL,
   deadline INTEGER NOT NULL,
-  PRIMARY KEY(volume_id, link_id, extractor)
+  PRIMARY KEY(user_id, volume_id, link_id, extractor)
 );
 `
 
