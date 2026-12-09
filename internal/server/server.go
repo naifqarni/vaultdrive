@@ -417,4 +417,5 @@ func (s *Server) registerRoutes() {
 	s.photoRoutes()
 	s.docsRoutes()
 	s.webSharedRoutes()
+	s.addressKeyMaintenanceRoutes()
 }
