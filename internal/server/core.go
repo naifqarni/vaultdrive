@@ -456,8 +456,9 @@ func (s *Server) userJSON(userID string) (J, error) {
 
 func (s *Server) getAddresses(c *ctx) (J, error) {
 	rows, err := s.st.DB.Query(`SELECT a.id, a.email, a.ord, k.id, k.private_key, k.public_key, k.token, k.signature, k.is_primary,
-		COALESCE(st.display_name,''), COALESCE(st.signature,'')
+		COALESCE(st.display_name,''), COALESCE(st.signature,''), ik.key_id IS NULL
 		FROM addresses a LEFT JOIN address_keys k ON k.address_id=a.id LEFT JOIN address_settings st ON st.address_id=a.id
+		LEFT JOIN inactive_address_keys ik ON ik.key_id=k.id
 		WHERE a.user_id=? ORDER BY a.ord, k.is_primary DESC`, c.userID)
 	if err != nil {
 		return nil, err
@@ -470,7 +471,8 @@ func (s *Server) getAddresses(c *ctx) (J, error) {
 		var ord int
 		var kid, priv, pub, token, sig sql.NullString
 		var primary sql.NullInt64
-		if err := rows.Scan(&id, &email, &ord, &kid, &priv, &pub, &token, &sig, &primary, &display, &addrSig); err != nil {
+		var active bool
+		if err := rows.Scan(&id, &email, &ord, &kid, &priv, &pub, &token, &sig, &primary, &display, &addrSig, &active); err != nil {
 			return nil, err
 		}
 		a := byID[id]
@@ -486,7 +488,7 @@ func (s *Server) getAddresses(c *ctx) (J, error) {
 		if kid.Valid {
 			a["HasKeys"] = 1
 			a["Keys"] = append(a["Keys"].([]J), J{
-				"ID": kid.String, "Version": 3, "Primary": primary.Int64, "Active": 1, "Flags": 3,
+				"ID": kid.String, "Version": 3, "Primary": primary.Int64, "Active": boolInt(active), "Flags": keyFlags(active),
 				"PrivateKey": priv.String, "PublicKey": pub.String, "Token": token.String, "Signature": sig.String,
 			})
 		}
@@ -518,7 +520,8 @@ func (s *Server) getSalts(c *ctx) (J, error) {
 // getPublicKeys returns the public address keys of any user on this server.
 func (s *Server) getPublicKeys(c *ctx) (J, error) {
 	email := c.r.URL.Query().Get("Email")
-	rows, err := s.st.DB.Query(`SELECT k.public_key FROM address_keys k JOIN addresses a ON a.id=k.address_id
+	rows, err := s.st.DB.Query(`SELECT k.public_key, ik.key_id IS NULL FROM address_keys k JOIN addresses a ON a.id=k.address_id
+		LEFT JOIN inactive_address_keys ik ON ik.key_id=k.id
 		WHERE a.email=? ORDER BY k.is_primary DESC`, email)
 	if err != nil {
 		return nil, err
@@ -527,10 +530,11 @@ func (s *Server) getPublicKeys(c *ctx) (J, error) {
 	keys := []J{}
 	for rows.Next() {
 		var pub string
-		if err := rows.Scan(&pub); err != nil {
+		var active bool
+		if err := rows.Scan(&pub, &active); err != nil {
 			return nil, err
 		}
-		keys = append(keys, J{"Flags": 3, "PublicKey": pub, "Source": 0})
+		keys = append(keys, J{"Flags": keyFlags(active), "PublicKey": pub, "Source": 0})
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err

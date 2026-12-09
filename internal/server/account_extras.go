@@ -20,7 +20,7 @@ import (
 func (s *Server) accountExtraRoutes() {
 	s.handle("PUT /core/v4/addresses/{id}", true, s.updateAddress)
 	s.handle("POST /core/v4/keys", true, s.createAddressKey)
-	s.handle("PUT /core/v4/keys/user/{userKeyId}", true, s.reactivateUserKey)
+	// PUT /core/v4/keys/user/{userKeyId} is served by addressKeyMaintenanceRoutes (account_keys.go).
 
 	s.handle("GET /core/v4/labels", true, s.listLabels)
 	s.handle("POST /core/v4/labels", true, s.createLabel)

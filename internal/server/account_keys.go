@@ -1,0 +1,269 @@
+package server
+
+import (
+	"database/sql"
+	"errors"
+	"net/http"
+
+	"github.com/ProtonMail/gopenpgp/v2/crypto"
+)
+
+// Address key maintenance the web client runs after sign-in
+// (@proton/account/addressKeys, @proton/shared/lib/keys):
+//
+//   - PUT /core/v4/keys/address/active marks the keys of an address the client
+//     cannot decrypt as inactive, so others stop encrypting to them.
+//   - PUT /core/v4/keys/address/{id} reactivates such a key once the client
+//     can decrypt it again: the same key, re-encrypted under a new token.
+//   - POST /core/v4/keys/migrate re-encrypts address keys under tokens signed
+//     by the user key.
+//   - PUT /core/v4/keys/{id}/activate is the legacy form of reactivation, for
+//     address keys encrypted directly with the key password. Every address key
+//     on this server is token-based, so it is refused with a pointer to the
+//     token-based route.
+//
+// No signed key list is stored (there is no key transparency log), so the
+// SignedKeyList each request carries is accepted and not kept.
+func (s *Server) addressKeyMaintenanceRoutes() {
+	s.handle("PUT /core/v4/keys/address/active", true, s.updateActiveAddressKeys)
+	s.handle("POST /core/v4/keys/migrate", true, s.migrateAddressKeys)
+	s.handle("PUT /core/v4/settings/password/upgrade", true, s.upgradePassword)
+	legacyActivate := func(c *ctx) (J, error) {
+		if _, _, err := s.ownAddressKey(c.userID, c.r.PathValue("keyID")); err != nil {
+			return nil, err
+		}
+		return nil, errf(http.StatusUnprocessableEntity, codeInvalidRequirements,
+			"Address keys on this server are token-based: reactivate with PUT /core/v4/keys/address/{id}")
+	}
+	// These three collide in Go's router ("/core/v4/keys/user/activate"
+	// matches two of them), so one pattern serves them.
+	s.dispatch("PUT /core/v4/keys/{a}/{b}", []alt{
+		{first: "user", param: "userKeyId", h: s.wrap("PUT /core/v4/keys/user/{userKeyId}", true, s.reactivateUserKey)},
+		{first: "address", param: "keyID", h: s.wrap("PUT /core/v4/keys/address/{keyID}", true, s.reactivateAddressKey)},
+		{second: "activate", param: "keyID", h: s.wrap("PUT /core/v4/keys/{keyID}/activate", true, legacyActivate)},
+	})
+}
+
+// ownAddressKey returns the address and public key of one of the user's
+// address keys.
+func (s *Server) ownAddressKey(userID, keyID string) (addressID, publicKey string, err error) {
+	err = s.st.DB.QueryRow(`SELECT k.address_id, k.public_key FROM address_keys k JOIN addresses a ON a.id=k.address_id
+		WHERE k.id=? AND a.user_id=?`, keyID, userID).Scan(&addressID, &publicKey)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", "", errf(http.StatusUnprocessableEntity, codeNotExists, "Key not found")
+	}
+	return
+}
+
+// sameKey checks that a re-encrypted private key is the key the server
+// already has: a client may change how a key is locked, never which key it is.
+func sameKey(armoredPrivate, storedPublic string) error {
+	k, err := parseLockedKey(armoredPrivate)
+	if err != nil {
+		return err
+	}
+	pub, err := crypto.NewKeyFromArmored(storedPublic)
+	if err != nil {
+		return err
+	}
+	if k.GetFingerprint() != pub.GetFingerprint() {
+		return errf(http.StatusUnprocessableEntity, codeInvalidValue, "The private key does not match the stored key")
+	}
+	return nil
+}
+
+type signedKeyList struct{ Data, Signature string }
+
+func (l *signedKeyList) check() error {
+	if l == nil || l.Data == "" || l.Signature == "" {
+		return errf(http.StatusUnprocessableEntity, codeInvalidRequirements, "A signed key list is required")
+	}
+	return nil
+}
+
+func (s *Server) updateActiveAddressKeys(c *ctx) (J, error) {
+	var req struct {
+		AddressID string
+		Keys      []struct {
+			AddressKeyID string
+			Active       int
+		}
+		SignedKeyList *signedKeyList
+	}
+	if err := c.body(&req); err != nil {
+		return nil, err
+	}
+	if err := req.SignedKeyList.check(); err != nil {
+		return nil, err
+	}
+	invalid := func(msg string) error { return errf(http.StatusUnprocessableEntity, codeInvalidRequirements, msg) }
+	err := s.st.Tx(func(tx *sql.Tx) error {
+		rows, err := tx.Query(`SELECT k.id, k.is_primary FROM address_keys k JOIN addresses a ON a.id=k.address_id
+			WHERE a.id=? AND a.user_id=?`, req.AddressID, c.userID)
+		if err != nil {
+			return err
+		}
+		primary := map[string]bool{}
+		for rows.Next() {
+			var id string
+			var p int
+			if err := rows.Scan(&id, &p); err != nil {
+				rows.Close()
+				return err
+			}
+			primary[id] = p == 1
+		}
+		rows.Close()
+		if len(primary) == 0 {
+			return errf(http.StatusUnprocessableEntity, codeNotExists, "Address not found")
+		}
+		// Every key of the address is listed exactly once, the primary key
+		// stays active, and so at least one key is active.
+		if len(req.Keys) != len(primary) {
+			return invalid("Every key of the address must be listed once")
+		}
+		seen := map[string]bool{}
+		for _, k := range req.Keys {
+			isPrimary, ok := primary[k.AddressKeyID]
+			if !ok || seen[k.AddressKeyID] || (k.Active != 0 && k.Active != 1) {
+				return invalid("Every key of the address must be listed once")
+			}
+			seen[k.AddressKeyID] = true
+			if isPrimary && k.Active == 0 {
+				return invalid("The primary key must stay active")
+			}
+		}
+		for _, k := range req.Keys {
+			q := `DELETE FROM inactive_address_keys WHERE key_id=?`
+			if k.Active == 0 {
+				q = `INSERT OR IGNORE INTO inactive_address_keys(key_id) VALUES(?)`
+			}
+			if _, err := tx.Exec(q, k.AddressKeyID); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return J{}, nil
+}
+
+func (s *Server) reactivateAddressKey(c *ctx) (J, error) {
+	var req struct {
+		PrivateKey, Token, Signature string
+		SignedKeyList                *signedKeyList
+	}
+	if err := c.body(&req); err != nil {
+		return nil, err
+	}
+	keyID := c.r.PathValue("keyID")
+	_, pub, err := s.ownAddressKey(c.userID, keyID)
+	if err != nil {
+		return nil, err
+	}
+	if err := req.SignedKeyList.check(); err != nil {
+		return nil, err
+	}
+	if req.Token == "" || req.Signature == "" {
+		return nil, errf(http.StatusUnprocessableEntity, codeInvalidRequirements, "Address keys need a token and a signature")
+	}
+	if err := sameKey(req.PrivateKey, pub); err != nil {
+		return nil, err
+	}
+	err = s.st.Tx(func(tx *sql.Tx) error {
+		if _, err := tx.Exec(`UPDATE address_keys SET private_key=?, token=?, signature=? WHERE id=?`,
+			req.PrivateKey, req.Token, req.Signature, keyID); err != nil {
+			return err
+		}
+		_, err := tx.Exec(`DELETE FROM inactive_address_keys WHERE key_id=?`, keyID)
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	return J{}, nil
+}
+
+func (s *Server) migrateAddressKeys(c *ctx) (J, error) {
+	var req struct {
+		AddressKeys []struct {
+			ID, PrivateKey, Token, Signature string
+		}
+		SignedKeyLists map[string]*signedKeyList
+	}
+	if err := c.body(&req); err != nil {
+		return nil, err
+	}
+	if len(req.AddressKeys) == 0 {
+		return nil, errf(http.StatusUnprocessableEntity, codeInvalidRequirements, "No keys to migrate")
+	}
+	seen := map[string]bool{}
+	for _, k := range req.AddressKeys {
+		if seen[k.ID] {
+			return nil, errf(http.StatusUnprocessableEntity, codeInvalidRequirements, "A key is listed twice")
+		}
+		seen[k.ID] = true
+		addressID, pub, err := s.ownAddressKey(c.userID, k.ID)
+		if err != nil {
+			return nil, err
+		}
+		if err := req.SignedKeyLists[addressID].check(); err != nil {
+			return nil, err
+		}
+		if k.Token == "" || k.Signature == "" {
+			return nil, errf(http.StatusUnprocessableEntity, codeInvalidRequirements, "Address keys need a token and a signature")
+		}
+		if err := sameKey(k.PrivateKey, pub); err != nil {
+			return nil, err
+		}
+	}
+	err := s.st.Tx(func(tx *sql.Tx) error {
+		for _, k := range req.AddressKeys {
+			if _, err := tx.Exec(`UPDATE address_keys SET private_key=?, token=?, signature=? WHERE id=?`,
+				k.PrivateKey, k.Token, k.Signature, k.ID); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return J{}, nil
+}
+
+// upgradePassword is what the sign-in page calls when the account's SRP
+// verifier uses an auth version older than 4. Every verifier on this server
+// is version 4, so there is nothing to replace: the call checks the password
+// proof and the new verifier's format, and returns the server proof. It
+// deliberately does not store the new verifier, which would let a password
+// proof alone (without the second factor) set a different password.
+func (s *Server) upgradePassword(c *ctx) (J, error) {
+	var req struct {
+		srpProof
+		Auth *srpAuth
+	}
+	if err := c.body(&req); err != nil {
+		return nil, err
+	}
+	if _, _, err := req.Auth.decode(); err != nil {
+		return nil, err
+	}
+	proof, err := s.verifyReauth(c, req.srpProof)
+	if err != nil {
+		return nil, err
+	}
+	return J{"ServerProof": proof}, nil
+}
+
+// keyFlags are the public key flags of an address key: bit 1 means
+// signatures by it can be trusted, bit 2 that others may encrypt to it. An
+// inactive key, one its owner can no longer decrypt, keeps only bit 1.
+func keyFlags(active bool) int {
+	if active {
+		return 3
+	}
+	return 1
+}

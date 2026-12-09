@@ -12,15 +12,15 @@ Each client's route list is a `docs/inventory/<client>-api.txt` file. Routes are
 | Android | 202 | 201 (99%) | 180 (89%) | 20 |
 | Apple | 170 | 170 (100%) | 154 (90%) | 16 |
 | Docs | 35 | 34 (97%) | 34 (97%) | 0 |
-| Web | 266 | 239 (89%) | 224 (84%) | 13 |
+| Web | 265 | 244 (92%) | 229 (86%) | 14 |
 | Windows | 74 | 74 (100%) | 74 (100%) | 0 |
-| **All clients (distinct routes)** | 507 | 471 (92%) | 420 (82%) | 32 |
+| **All clients (distinct routes)** | 506 | 476 (94%) | 425 (83%) | 33 |
 
 **By feature area (all clients)**
 
 | Area | Routes | Implemented | Contract-tested | Refused on purpose |
 |---|---:|---:|---:|---:|
-| Account (login, keys, sessions) | 157 | 150 (95%) | 140 (89%) | 9 |
+| Account (login, keys, sessions) | 157 | 155 (98%) | 144 (91%) | 10 |
 | Computers (sync devices) | 5 | 5 (100%) | 5 (100%) | 0 |
 | Docs (documents, comments, real-time) | 32 | 32 (100%) | 32 (100%) | 0 |
 | Events | 5 | 5 (100%) | 5 (100%) | 0 |
@@ -30,11 +30,11 @@ Each client's route list is a `docs/inventory/<client>-api.txt` file. Routes are
 | Other | 18 | 18 (100%) | 18 (100%) | 0 |
 | Other services (payments, feature flags, telemetry, ...) | 51 | 51 (100%) | 36 (70%) | 15 |
 | Photos and albums | 29 | 29 (100%) | 28 (96%) | 1 |
-| Public links | 37 | 37 (100%) | 20 (54%) | 0 |
+| Public links | 37 | 37 (100%) | 21 (56%) | 0 |
 | Search | 6 | 6 (100%) | 6 (100%) | 0 |
 | Sharing with people | 23 | 23 (100%) | 23 (100%) | 0 |
 | Trash and delete | 14 | 14 (100%) | 14 (100%) | 0 |
-| Volumes and shares | 15 | 14 (93%) | 12 (80%) | 2 |
+| Volumes and shares | 14 | 14 (100%) | 12 (85%) | 2 |
 
 ## All routes
 
@@ -108,17 +108,17 @@ Each client's route list is a `docs/inventory/<client>-api.txt` file. Routes are
 | `GET /core/v4/keys` | Account (login, keys, sessions) | Android, Web | yes | yes | – |
 | `POST /core/v4/keys` | Account (login, keys, sessions) | Android, Web | yes | yes | – |
 | `POST /core/v4/keys/address` | Account (login, keys, sessions) | Android, Web | yes | yes | – |
-| `PUT /core/v4/keys/address/active` | Account (login, keys, sessions) | Web | – | – | – |
-| `PUT /core/v4/keys/address/{param}` | Account (login, keys, sessions) | Web | – | – | – |
+| `PUT /core/v4/keys/address/active` | Account (login, keys, sessions) | Web | yes | yes | – |
+| `PUT /core/v4/keys/address/{param}` | Account (login, keys, sessions) | Web | yes | yes | – |
 | `GET /core/v4/keys/all` | Account (login, keys, sessions) | SDK and CLI, Android, Apple, Web, Windows | yes | yes | – |
-| `POST /core/v4/keys/migrate` | Account (login, keys, sessions) | Web | – | – | – |
+| `POST /core/v4/keys/migrate` | Account (login, keys, sessions) | Web | yes | yes | – |
 | `PUT /core/v4/keys/private` | Account (login, keys, sessions) | Android, Web | yes | yes | – |
 | `GET /core/v4/keys/salts` | Account (login, keys, sessions) | SDK and CLI, Android, Web, Windows | yes | yes | – |
 | `POST /core/v4/keys/setup` | Account (login, keys, sessions) | Android, Web | yes | yes | – |
 | `GET /core/v4/keys/signedkeylist` | Account (login, keys, sessions) | Android | yes | yes | – |
 | `GET /core/v4/keys/signedkeylists` | Account (login, keys, sessions) | Android, Web | yes | yes | – |
 | `PUT /core/v4/keys/user/{userKeyId}` | Account (login, keys, sessions) | Android | yes | – | – |
-| `PUT /core/v4/keys/{param}/activate` | Account (login, keys, sessions) | Web | – | – | – |
+| `PUT /core/v4/keys/{param}/activate` | Account (login, keys, sessions) | Web | yes | – | yes |
 | `GET /core/v4/labels` | Account (login, keys, sessions) | Android, Apple | yes | yes | – |
 | `POST /core/v4/labels` | Account (login, keys, sessions) | Android | yes | yes | – |
 | `DELETE /core/v4/labels/{id}` | Account (login, keys, sessions) | Android | yes | yes | – |
@@ -159,7 +159,7 @@ Each client's route list is a `docs/inventory/<client>-api.txt` file. Routes are
 | `POST /core/v4/settings/mnemonic/reset` | Account (login, keys, sessions) | Web | yes | yes | – |
 | `PATCH /core/v4/settings/news` | Account (login, keys, sessions) | Web | yes | yes | – |
 | `PUT /core/v4/settings/password` | Account (login, keys, sessions) | Android, Web | yes | yes | – |
-| `PUT /core/v4/settings/password/upgrade` | Account (login, keys, sessions) | Web | – | – | – |
+| `PUT /core/v4/settings/password/upgrade` | Account (login, keys, sessions) | Web | yes | yes | – |
 | `POST /core/v4/settings/recovery/secret` | Account (login, keys, sessions) | Android, Web | yes | yes | – |
 | `DELETE /core/v4/settings/recovery/secret` | Account (login, keys, sessions) | Web | yes | yes | – |
 | `PUT /core/v4/settings/sessionaccountrecovery` | Account (login, keys, sessions) | Web | yes | yes | – |
@@ -478,7 +478,7 @@ Each client's route list is a `docs/inventory/<client>-api.txt` file. Routes are
 | `POST /drive/unauth/volumes/{volumeID}/revisions/thumbnails` | Public links | SDK and CLI | yes | – | – |
 | `POST /drive/unauth/volumes/{volumeID}/thumbnails` | Public links | SDK and CLI | yes | – | – |
 | `GET /drive/urls/{param}` | Public links | Web | yes | yes | – |
-| `GET /drive/urls/{param}/files/{param}` | Public links | Web | yes | – | – |
+| `GET /drive/urls/{param}/files/{param}` | Public links | Web | yes | yes | – |
 | `POST /drive/urls/{param}/folders/{param}/delete_multiple` | Public links | Web | yes | yes | – |
 | `POST /drive/urls/{param}/links/fetch_metadata` | Public links | Web | yes | yes | – |
 | `PUT /drive/urls/{param}/links/{param}/rename` | Public links | Web | yes | yes | – |
@@ -538,7 +538,6 @@ Each client's route list is a `docs/inventory/<client>-api.txt` file. Routes are
 | `GET /drive/shares` | Volumes and shares | SDK and CLI, Android, Apple, Web, Windows | yes | yes | – |
 | `DELETE /drive/shares/{enc_shareID}` | Volumes and shares | SDK and CLI, Android, Apple, Web, Windows | yes | yes | – |
 | `GET /drive/shares/{enc_shareID}` | Volumes and shares | SDK and CLI, Android, Apple, Web, Windows | yes | yes | – |
-| `GET /drive/shares/{param}/map` | Volumes and shares | Web | – | – | – |
 | `GET /drive/v2/shares/my-files` | Volumes and shares | SDK and CLI, Android | yes | yes | – |
 | `GET /drive/v2/volumes/{volumeID}/shares` | Volumes and shares | SDK and CLI, Android, Apple, Web | yes | yes | – |
 | `GET /drive/volumes` | Volumes and shares | SDK and CLI, Android, Apple, Web, Windows | yes | yes | – |
