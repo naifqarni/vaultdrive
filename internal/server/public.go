@@ -456,9 +456,9 @@ func (s *Server) publicInfo(c *ctx) (J, error) {
 		return nil, err
 	}
 	session := newToken()
-	s.mu.Lock()
-	s.srp[session] = &srpSession{server: srv, user: "url:" + u.ID, name: "url:" + u.Token, expires: time.Now().Add(srpSessionTTL)}
-	s.mu.Unlock()
+	if err := s.putSRP(session, &srpSession{server: srv, user: "url:" + u.ID, name: "url:" + u.Token, expires: time.Now().Add(srpSessionTTL)}); err != nil {
+		return nil, err
+	}
 
 	// A signed-in user who can already reach the link is told so.
 	var direct any
@@ -486,26 +486,12 @@ func (s *Server) publicAuth(c *ctx) (J, error) {
 	failKey := "url:" + token
 	wrong := errf(422, codeNotAllowedToGrant, "Incorrect password")
 
-	s.mu.Lock()
-	sess := s.srp[req.SRPSession]
-	delete(s.srp, req.SRPSession)
-	fc := s.fails[failKey]
-	if fc != nil && time.Since(fc.since) > loginFailWindow {
-		delete(s.fails, failKey)
-		fc = nil
-	}
-	blocked := fc != nil && fc.n >= maxLoginFails
-	s.mu.Unlock()
-	if blocked {
+	sess := s.takeSRP(req.SRPSession)
+	if s.blocked(failKey) {
 		return nil, errf(422, codeTooManyAttempts, "Too many failed attempts. Please try again later")
 	}
 	fail := func() (J, error) {
-		s.mu.Lock()
-		if s.fails[failKey] == nil {
-			s.fails[failKey] = &failCount{since: time.Now()}
-		}
-		s.fails[failKey].n++
-		s.mu.Unlock()
+		s.failed(failKey)
 		return nil, wrong
 	}
 	u, err := s.publicURLByToken(token)
@@ -524,9 +510,7 @@ func (s *Server) publicAuth(c *ctx) (J, error) {
 	if err != nil {
 		return fail()
 	}
-	s.mu.Lock()
-	delete(s.fails, failKey)
-	s.mu.Unlock()
+	s.succeeded(failKey)
 
 	uid, access := newToken(), newToken()
 	err = s.st.Tx(func(tx *sql.Tx) error {
