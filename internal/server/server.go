@@ -332,6 +332,7 @@ func (s *Server) registerRoutes() {
 	s.legacyRoutes()
 	s.publicExtraRoutes()
 	s.documentRoutes()
+	s.extraRoutes()
 	s.miscRoutes()
 	s.photoRoutes()
 }

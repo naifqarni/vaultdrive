@@ -152,6 +152,10 @@ CREATE TABLE IF NOT EXISTS bookmarks(
   modified INTEGER NOT NULL,
   PRIMARY KEY(user_id, share_url_id)
 );
+CREATE TABLE IF NOT EXISTS public_created(
+  link_id TEXT PRIMARY KEY,
+  uid TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS public_sessions(
   uid TEXT PRIMARY KEY,
   share_url_id TEXT NOT NULL,
