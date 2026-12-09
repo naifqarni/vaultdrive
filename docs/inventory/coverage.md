@@ -8,11 +8,11 @@ Each client's route list is a `docs/inventory/<client>-api.txt` file. Routes are
 
 | Client | Routes it calls | Implemented | Contract-tested |
 |---|---:|---:|---:|
-| SDK and CLI | 211 | 81 (38%) | 81 (38%) |
-| Android | 202 | 67 (33%) | 62 (30%) |
-| Web | 65 | 29 (44%) | 29 (44%) |
-| Windows | 74 | 39 (52%) | 36 (48%) |
-| **All clients (distinct routes)** | 320 | 88 (27%) | 83 (25%) |
+| SDK and CLI | 211 | 110 (52%) | 109 (51%) |
+| Android | 202 | 87 (43%) | 81 (40%) |
+| Web | 65 | 31 (47%) | 30 (46%) |
+| Windows | 74 | 45 (60%) | 42 (56%) |
+| **All clients (distinct routes)** | 320 | 117 (36%) | 111 (34%) |
 
 **By feature area (all clients)**
 
@@ -25,7 +25,7 @@ Each client's route list is a `docs/inventory/<client>-api.txt` file. Routes are
 | Folders and links | 21 | 8 (38%) | 8 (38%) |
 | Other | 18 | 4 (22%) | 4 (22%) |
 | Other services (payments, feature flags, telemetry, ...) | 35 | 2 (5%) | 1 (2%) |
-| Photos and albums | 29 | 0 (0%) | 0 (0%) |
+| Photos and albums | 29 | 29 (100%) | 28 (96%) |
 | Public links | 37 | 0 (0%) | 0 (0%) |
 | Search | 6 | 6 (100%) | 6 (100%) |
 | Sharing with people | 23 | 16 (69%) | 16 (69%) |
@@ -232,35 +232,35 @@ Each client's route list is a `docs/inventory/<client>-api.txt` file. Routes are
 | `POST /reports/bug` | Other services (payments, feature flags, telemetry, ...) | Android | – | – |
 | `GET /tests/ping` | Other services (payments, feature flags, telemetry, ...) | Android | yes | – |
 | `POST /vpn/v1/business/mdm-login` | Other services (payments, feature flags, telemetry, ...) | Android | – | – |
-| `GET /drive/photos/albums/shared-with-me` | Photos and albums | SDK and CLI, Android | – | – |
-| `GET /drive/photos/migrate-legacy` | Photos and albums | SDK and CLI | – | – |
-| `POST /drive/photos/migrate-legacy` | Photos and albums | SDK and CLI | – | – |
-| `POST /drive/photos/recently-accessed-items` | Photos and albums | SDK and CLI, Android | – | – |
-| `POST /drive/photos/volumes` | Photos and albums | SDK and CLI, Android, Windows | – | – |
-| `GET /drive/photos/volumes/{volumeID}/albums` | Photos and albums | SDK and CLI, Android, Windows | – | – |
-| `POST /drive/photos/volumes/{volumeID}/albums` | Photos and albums | SDK and CLI, Android, Windows | – | – |
-| `DELETE /drive/photos/volumes/{volumeID}/albums/{linkID}` | Photos and albums | SDK and CLI, Android | – | – |
-| `PUT /drive/photos/volumes/{volumeID}/albums/{linkID}` | Photos and albums | SDK and CLI, Android | – | – |
-| `POST /drive/photos/volumes/{volumeID}/albums/{linkID}/add-multiple` | Photos and albums | SDK and CLI, Android, Windows | – | – |
-| `GET /drive/photos/volumes/{volumeID}/albums/{linkID}/children` | Photos and albums | SDK and CLI, Android | – | – |
-| `POST /drive/photos/volumes/{volumeID}/albums/{linkID}/duplicates` | Photos and albums | SDK and CLI | – | – |
-| `POST /drive/photos/volumes/{volumeID}/albums/{linkID}/remove-multiple` | Photos and albums | SDK and CLI, Android | – | – |
-| `POST /drive/photos/volumes/{volumeID}/links` | Photos and albums | SDK and CLI, Android | – | – |
-| `PUT /drive/photos/volumes/{volumeID}/links/transfer-multiple` | Photos and albums | SDK and CLI | – | – |
-| `PUT /drive/photos/volumes/{volumeID}/links/{linkID}/capture-time` | Photos and albums | SDK and CLI | – | – |
-| `POST /drive/photos/volumes/{volumeID}/links/{linkID}/favorite` | Photos and albums | SDK and CLI, Android | – | – |
-| `PUT /drive/photos/volumes/{volumeID}/links/{linkID}/revisions/{revisionID}/xattr` | Photos and albums | SDK and CLI | – | – |
-| `DELETE /drive/photos/volumes/{volumeID}/links/{linkID}/tags` | Photos and albums | SDK and CLI, Android | – | – |
-| `POST /drive/photos/volumes/{volumeID}/links/{linkID}/tags` | Photos and albums | SDK and CLI, Android | – | – |
-| `PUT /drive/photos/volumes/{volumeID}/recover-multiple` | Photos and albums | SDK and CLI, Web | – | – |
-| `GET /drive/photos/volumes/{volumeID}/tags-migration` | Photos and albums | SDK and CLI, Android | – | – |
-| `POST /drive/photos/volumes/{volumeID}/tags-migration` | Photos and albums | SDK and CLI, Android | – | – |
-| `GET /drive/v2/shares/photos` | Photos and albums | SDK and CLI, Android, Windows | – | – |
-| `POST /drive/v3/photos/volumes/{volumeID}/albums` | Photos and albums | SDK and CLI | – | – |
-| `GET /drive/volumes/{enc_volumeID}/photos` | Photos and albums | SDK and CLI, Android | – | – |
-| `POST /drive/volumes/{enc_volumeID}/photos/duplicates` | Photos and albums | SDK and CLI, Android, Windows | – | – |
-| `POST /drive/volumes/{enc_volumeID}/photos/share` | Photos and albums | SDK and CLI, Android, Web | – | – |
-| `DELETE /drive/volumes/{volumeID}/photos/share/{shareID}` | Photos and albums | SDK and CLI | – | – |
+| `GET /drive/photos/albums/shared-with-me` | Photos and albums | SDK and CLI, Android | yes | yes |
+| `GET /drive/photos/migrate-legacy` | Photos and albums | SDK and CLI | yes | yes |
+| `POST /drive/photos/migrate-legacy` | Photos and albums | SDK and CLI | yes | yes |
+| `POST /drive/photos/recently-accessed-items` | Photos and albums | SDK and CLI, Android | yes | yes |
+| `POST /drive/photos/volumes` | Photos and albums | SDK and CLI, Android, Windows | yes | yes |
+| `GET /drive/photos/volumes/{volumeID}/albums` | Photos and albums | SDK and CLI, Android, Windows | yes | yes |
+| `POST /drive/photos/volumes/{volumeID}/albums` | Photos and albums | SDK and CLI, Android, Windows | yes | yes |
+| `DELETE /drive/photos/volumes/{volumeID}/albums/{linkID}` | Photos and albums | SDK and CLI, Android | yes | yes |
+| `PUT /drive/photos/volumes/{volumeID}/albums/{linkID}` | Photos and albums | SDK and CLI, Android | yes | yes |
+| `POST /drive/photos/volumes/{volumeID}/albums/{linkID}/add-multiple` | Photos and albums | SDK and CLI, Android, Windows | yes | yes |
+| `GET /drive/photos/volumes/{volumeID}/albums/{linkID}/children` | Photos and albums | SDK and CLI, Android | yes | yes |
+| `POST /drive/photos/volumes/{volumeID}/albums/{linkID}/duplicates` | Photos and albums | SDK and CLI | yes | yes |
+| `POST /drive/photos/volumes/{volumeID}/albums/{linkID}/remove-multiple` | Photos and albums | SDK and CLI, Android | yes | yes |
+| `POST /drive/photos/volumes/{volumeID}/links` | Photos and albums | SDK and CLI, Android | yes | yes |
+| `PUT /drive/photos/volumes/{volumeID}/links/transfer-multiple` | Photos and albums | SDK and CLI | yes | yes |
+| `PUT /drive/photos/volumes/{volumeID}/links/{linkID}/capture-time` | Photos and albums | SDK and CLI | yes | yes |
+| `POST /drive/photos/volumes/{volumeID}/links/{linkID}/favorite` | Photos and albums | SDK and CLI, Android | yes | yes |
+| `PUT /drive/photos/volumes/{volumeID}/links/{linkID}/revisions/{revisionID}/xattr` | Photos and albums | SDK and CLI | yes | yes |
+| `DELETE /drive/photos/volumes/{volumeID}/links/{linkID}/tags` | Photos and albums | SDK and CLI, Android | yes | yes |
+| `POST /drive/photos/volumes/{volumeID}/links/{linkID}/tags` | Photos and albums | SDK and CLI, Android | yes | yes |
+| `PUT /drive/photos/volumes/{volumeID}/recover-multiple` | Photos and albums | SDK and CLI, Web | yes | yes |
+| `GET /drive/photos/volumes/{volumeID}/tags-migration` | Photos and albums | SDK and CLI, Android | yes | yes |
+| `POST /drive/photos/volumes/{volumeID}/tags-migration` | Photos and albums | SDK and CLI, Android | yes | yes |
+| `GET /drive/v2/shares/photos` | Photos and albums | SDK and CLI, Android, Windows | yes | yes |
+| `POST /drive/v3/photos/volumes/{volumeID}/albums` | Photos and albums | SDK and CLI | yes | yes |
+| `GET /drive/volumes/{enc_volumeID}/photos` | Photos and albums | SDK and CLI, Android | yes | yes |
+| `POST /drive/volumes/{enc_volumeID}/photos/duplicates` | Photos and albums | SDK and CLI, Android, Windows | yes | yes |
+| `POST /drive/volumes/{enc_volumeID}/photos/share` | Photos and albums | SDK and CLI, Android, Web | yes | – |
+| `DELETE /drive/volumes/{volumeID}/photos/share/{shareID}` | Photos and albums | SDK and CLI | yes | yes |
 | `GET /drive/shares/{enc_shareID}/urls` | Public links | SDK and CLI, Android | – | – |
 | `POST /drive/shares/{enc_shareID}/urls` | Public links | SDK and CLI, Android | – | – |
 | `DELETE /drive/shares/{enc_shareID}/urls/{enc_urlID}` | Public links | SDK and CLI, Android | – | – |
