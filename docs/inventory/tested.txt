@@ -66,10 +66,14 @@ GET /core/v4/settings/2fa/register
 GET /core/v4/settings/2fa/totp/secret
 GET /core/v4/settings/mnemonic
 GET /core/v4/settings/mnemonic/reset
+GET /core/v4/system/config
 GET /core/v4/users
+GET /core/v4/users/apps
 GET /core/v4/users/available
 GET /core/v4/users/availableExternal
+GET /core/v4/users/invitations
 GET /core/v4/users/reset
+GET /core/v5/entitlements
 GET /core/v5/events/{id}
 GET /core/v6/events/{id}
 GET /docs/recent
@@ -145,6 +149,7 @@ GET /drive/volumes/{volumeID}/photos
 GET /drive/volumes/{volumeID}/trash
 GET /drive/volumes/{volumeID}/urls
 GET /feature/v2/frontend
+GET /importer/v1/importers
 GET /keys/salts
 GET /kt/v1/epochs
 GET /kt/v1/verifiedepoch/{addressID}
@@ -156,7 +161,9 @@ GET /payments/v5/methods
 GET /payments/v5/plans
 GET /payments/v5/status/{appVendor}
 GET /payments/v5/subscription
+GET /payments/v6/plans/entitlements
 GET /payments/v6/status/{appVendor}
+GET /payments/v6/subscription/latest
 GET /tests/ping
 GET /users
 GET /users/available
@@ -284,6 +291,7 @@ POST /drive/volumes/{volumeID}/photos/duplicates
 POST /drive/volumes/{volumeID}/revisions/thumbnails
 POST /drive/volumes/{volumeID}/shares
 POST /drive/volumes/{volumeID}/thumbnails
+POST /feature/v2/frontend/client/metrics
 POST /keys/address
 POST /keys/setup
 POST /reports/bug

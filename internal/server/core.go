@@ -220,8 +220,19 @@ func (s *Server) authLogin(c *ctx) (J, error) {
 	}
 	s.succeededAll(limits)
 
-	uid, access, refresh, err := s.newSession(sess.user)
-	if err != nil {
+	// Web clients sign in over a guest session and keep using its UID, with
+	// the tokens in cookies: the guest session becomes the signed-in one.
+	var uid, access, refresh string
+	guestCookie := false
+	if s.authenticateGuest(c) {
+		_, err := c.r.Cookie(authCookie + c.uid)
+		guestCookie = err == nil && c.r.Header.Get("Authorization") == ""
+		uid, access, refresh, err = s.newSessionWithUID(c.uid, sess.user)
+		if err != nil {
+			return nil, err
+		}
+		c.uid = ""
+	} else if uid, access, refresh, err = s.newSession(sess.user); err != nil {
 		return nil, err
 	}
 	localID, err := s.assignLocalID(c, uid, sess.user)
@@ -252,6 +263,11 @@ func (s *Server) authLogin(c *ctx) (J, error) {
 	}
 	if err := s.addRecoveryHints(sess.user, res); err != nil {
 		return nil, err
+	}
+	if guestCookie {
+		if err := s.setSessionCookies(c, uid, access, refresh); err != nil {
+			return nil, err
+		}
 	}
 	return res, nil
 }
@@ -413,7 +429,18 @@ func (s *Server) userJSON(userID string) (J, error) {
 		"Subscribed": 0, "Services": 4, "Role": 0, "Private": 1, "Delinquent": 0,
 		"MnemonicStatus": mnemonicStatus, "ToMigrate": 0, "Idle": 0,
 		"AccountRecovery": accountRecovery,
-		"Keys":            keys,
+		"MaxBaseSpace":    maxSpace, "UsedBaseSpace": used, "NumAI": 0, "NumLumo": 0, "DriveEarlyAccess": 0,
+		// The web client reads these unconditionally (e.g. Flags.sso while
+		// starting up), so they must be present.
+		"Flags": J{
+			"protected": false, "drive-early-access": false, "onboard-checklist-storage-granted": false,
+			"has-temporary-password": false, "test-account": false, "no-login": false,
+			"no-proton-address": false, "recovery-attempt": false, "pass-lifetime": false,
+			"pass-from-sl": false, "sso": false, "has-a-byoe-address": false,
+			"delegated-access": false, "org-access": false,
+		},
+		"HasMultipleSubscriptions": false, "ForbiddenProducts": []any{},
+		"Keys": keys,
 	}, nil
 }
 
