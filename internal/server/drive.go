@@ -238,6 +238,15 @@ func (s *Server) volumeAccess(userID, volumeID string) (*access, error) {
 // perms returns the caller's permissions on a link, 0 when there are none.
 func (a *access) perms(q querier, linkID string) (int, error) {
 	if a.owner {
+		// The owner may do everything, but only with links of this volume:
+		// callers rely on this check to keep IDs from other volumes out.
+		var n int
+		if err := q.QueryRow(`SELECT COUNT(*) FROM links WHERE volume_id=? AND id=?`, a.volumeID, linkID).Scan(&n); err != nil {
+			return 0, err
+		}
+		if n == 0 {
+			return 0, nil
+		}
 		return permAdmin, nil
 	}
 	perms := 0
