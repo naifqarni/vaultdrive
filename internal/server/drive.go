@@ -180,7 +180,7 @@ const (
 type access struct {
 	userID, volumeID string
 	owner            bool
-	public           bool           // a visitor of a public link
+	public           bool              // a visitor of a public link
 	roots            map[string]int    // share root link ID -> permissions
 	rootShares       map[string]string // share root link ID -> the member's share ID
 }
@@ -256,11 +256,11 @@ func (a *access) perms(q querier, linkID string) (int, error) {
 	return perms, nil
 }
 
-// contextShare is the share through which the caller sees a link: the
+// linkContextShare is the share through which the caller sees a link: the
 // volume's main share for the owner, and for a member the share of the
 // nearest shared ancestor (docs/server-behavior.md 5.8). It returns "" when
 // the link is outside everything shared with the caller.
-func (s *Server) contextShare(q querier, a *access, linkID string) (string, error) {
+func (s *Server) linkContextShare(q querier, a *access, linkID string) (string, error) {
 	if a.owner {
 		var mainShare string
 		err := q.QueryRow(`SELECT share_id FROM volumes WHERE id=?`, a.volumeID).Scan(&mainShare)
@@ -793,6 +793,9 @@ func (s *Server) createFolder(c *ctx) (J, error) {
 		if err := nameConflict(tx, volumeID, req.ParentLinkID, req.Hash, ""); err != nil {
 			return err
 		}
+		if err := s.checkFolderLimits(tx, volumeID, req.ParentLinkID, "", 0); err != nil {
+			return err
+		}
 		if _, err := tx.Exec(`INSERT INTO links(id,volume_id,parent_id,type,state,name,name_hash,node_key,node_passphrase,node_passphrase_sig,
 			signature_email,name_signature_email,node_hash_key,xattr,created,modified) VALUES(?,?,?,1,1,?,?,?,?,?,?,?,?,?,?,?)`,
 			id, volumeID, req.ParentLinkID, req.Name, req.Hash, req.NodeKey, req.NodePassphrase, req.NodePassphraseSignature,
@@ -882,7 +885,8 @@ func (s *Server) moveLink(c *ctx) (J, error) {
 		if err := a.need(tx, req.ParentLinkID, permWrite); err != nil {
 			return err
 		}
-		if req.OriginalHash != l.NameHash.String {
+		// The legacy share route sends no OriginalHash; the v2 route does.
+		if req.OriginalHash != "" && req.OriginalHash != l.NameHash.String {
 			return errf(http.StatusUnprocessableEntity, codeInvalidRequirements, "The item was changed in the meantime")
 		}
 		if _, err := activeFolder(tx, volumeID, req.ParentLinkID); err != nil {
@@ -900,6 +904,13 @@ func (s *Server) moveLink(c *ctx) (J, error) {
 			cur = parent.String
 		}
 		if err := nameConflict(tx, volumeID, req.ParentLinkID, req.Hash, l.ID); err != nil {
+			return err
+		}
+		height, err := subtreeHeight(tx, volumeID, l.ID)
+		if err != nil {
+			return err
+		}
+		if err := s.checkFolderLimits(tx, volumeID, req.ParentLinkID, l.ID, height); err != nil {
 			return err
 		}
 		// The passphrase signature and its signer stay as they were unless the client replaces them.
@@ -1286,7 +1297,7 @@ func (s *Server) legacyEvents(c *ctx, onlyShare string) (J, error) {
 	// volume through; delete events only need Link.LinkID.
 	fallback := onlyShare
 	if fallback == "" {
-		if fallback, err = s.contextShare(s.st.DB, a, ""); err != nil {
+		if fallback, err = s.linkContextShare(s.st.DB, a, ""); err != nil {
 			return nil, err
 		}
 		for _, id := range a.rootShares {
@@ -1328,7 +1339,7 @@ func (s *Server) legacyEvents(c *ctx, onlyShare string) (J, error) {
 				continue
 			}
 		} else if l != nil {
-			ctxShare, err := s.contextShare(s.st.DB, a, linkID)
+			ctxShare, err := s.linkContextShare(s.st.DB, a, linkID)
 			if err != nil {
 				return nil, err
 			}
@@ -1340,17 +1351,11 @@ func (s *Server) legacyEvents(c *ctx, onlyShare string) (J, error) {
 			if l == nil {
 				out["EventType"] = evDelete // gone by now
 			} else {
-				j, err := s.linkJSON(s.st.DB, a, l, email)
+				j, err := s.legacyLinkJSON(s.st.DB, a, l, email)
 				if err != nil {
 					return nil, err
 				}
-				flat := j["Link"].(J)
-				for k, v := range j {
-					if k != "Link" {
-						flat[k] = v
-					}
-				}
-				out["Link"] = flat
+				out["Link"] = j
 			}
 		}
 		events = append(events, out)
@@ -1398,7 +1403,11 @@ func (s *Server) listEvents(c *ctx) (J, error) {
 	}
 	if perr != nil || since > latest {
 		// An unknown position means the client must reload everything.
-		return J{"Events": []J{}, "ConvertibleExternalInvitations": []J{}, "EventID": strconv.FormatInt(latest, 10),
+		conv, err := s.convertibleExternal(a)
+		if err != nil {
+			return nil, err
+		}
+		return J{"Events": []J{}, "ConvertibleExternalInvitations": conv, "EventID": strconv.FormatInt(latest, 10),
 			"More": false, "Refresh": true, "DisableSdkQuotaChecks": true}, nil
 	}
 	rows, err := s.st.DB.Query(`SELECT id, type, link_id, parent_id, trashed, created FROM events WHERE volume_id=? AND id>? ORDER BY id LIMIT ?`,
@@ -1444,8 +1453,65 @@ func (s *Server) listEvents(c *ctx) (J, error) {
 		events = append(events, J{"EventID": strconv.FormatInt(id, 10), "EventType": typ, "CreateTime": created,
 			"Link": J{"LinkID": linkID, "ParentLinkID": nullStr(parent), "IsShared": shared > 0, "IsTrashed": trashed}})
 	}
-	return J{"Events": events, "ConvertibleExternalInvitations": []J{}, "EventID": strconv.FormatInt(last, 10),
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	rows.Close()
+	conv, err := s.convertibleExternal(a)
+	if err != nil {
+		return nil, err
+	}
+	return J{"Events": events, "ConvertibleExternalInvitations": conv, "EventID": strconv.FormatInt(last, 10),
 		"More": last < latest, "Refresh": false, "DisableSdkQuotaChecks": true}, rows.Err()
+}
+
+// convertibleExternal lists the shared links in the volume with an external
+// invitation whose invitee has since got an account (docs/server-behavior.md
+// 11.5). Only people who can manage the share are told, since they are the
+// ones who can turn it into a normal invitation.
+func (s *Server) convertibleExternal(a *access) ([]J, error) {
+	out := []J{}
+	if a.public {
+		return out, nil
+	}
+	rows, err := s.st.DB.Query(`SELECT DISTINCT s.id, s.link_id FROM external_invitations e JOIN shares s ON s.id=e.share_id
+		WHERE s.volume_id=? AND EXISTS(SELECT 1 FROM addresses ad WHERE ad.email=e.invitee_email COLLATE NOCASE)
+		ORDER BY s.link_id LIMIT 500`, a.volumeID)
+	if err != nil {
+		return nil, err
+	}
+	type pair struct{ share, link string }
+	var found []pair
+	for rows.Next() {
+		var p pair
+		if err := rows.Scan(&p.share, &p.link); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		found = append(found, p)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	seen := map[string]bool{}
+	for _, p := range found {
+		if seen[p.link] {
+			continue
+		}
+		if !a.owner {
+			m, err := getMember(s.st.DB, p.share, a.userID)
+			if err == errNotFound || (err == nil && m.Permissions&permAdmin != permAdmin) {
+				continue
+			}
+			if err != nil {
+				return nil, err
+			}
+		}
+		seen[p.link] = true
+		out = append(out, J{"LinkID": p.link})
+	}
+	return out, nil
 }
 
 // ownerEmail is the primary address of the owner of a volume.

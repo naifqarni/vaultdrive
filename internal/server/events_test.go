@@ -188,3 +188,62 @@ func TestLegacyEventsContextShare(t *testing.T) {
 		t.Fatal("carol read the share's events")
 	}
 }
+
+// TestConvertibleExternalInvitationsEvents checks that v2 volume events list
+// the shared links whose external invitee has signed up (server-behavior
+// 11.5 and 5.7), only to people who can manage the share, until converted.
+func TestConvertibleExternalInvitationsEvents(t *testing.T) {
+	alice, st := newServer(t)
+	for _, u := range []string{"alice", "bob"} {
+		if _, err := account.Create(st, account.Params{Name: u, Email: u + "@example.test", Password: []byte("password " + u), MaxSpace: 64 << 20}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if status, res := alice.login("alice", "password alice"); status != 200 {
+		t.Fatalf("login: %v", res)
+	}
+	v, root := alice.bootstrap()
+	shared := alice.folder(v, root, "shared")
+	addr := alice.ok("GET", "/core/v4/addresses", nil)["Addresses"].([]any)[0].(J)["ID"]
+	shareID := alice.ok("POST", "/drive/volumes/"+v+"/shares", J{"AddressID": addr, "RootLinkID": shared, "ShareKey": "sk",
+		"SharePassphrase": "sp", "SharePassphraseSignature": "sps", "PassphraseKeyPacket": "pkp", "NameKeyPacket": "nkp", "Name": "s"})["Share"].(J)["ID"].(string)
+	sp := "/drive/v2/shares/" + shareID
+	ext := alice.ok("POST", sp+"/external-invitations", J{"ExternalInvitation": J{"InviterAddressID": addr, "InviteeEmail": "dave@example.test",
+		"Permissions": 4, "ExternalInvitationSignature": "sig"}, "EmailDetails": J{"Message": "hi"}})["ExternalInvitation"].(J)["ExternalInvitationID"].(string)
+	inv := alice.ok("POST", sp+"/invitations", J{"Invitation": J{"InviterEmail": "alice@example.test", "InviteeEmail": "bob@example.test",
+		"Permissions": 4, "KeyPacket": base64.StdEncoding.EncodeToString([]byte("kp")), "KeyPacketSignature": "kps"}})["Invitation"].(J)
+	bob := &client{t: t, base: alice.base}
+	if status, res := bob.login("bob", "password bob"); status != 200 {
+		t.Fatalf("login: %v", res)
+	}
+	bob.ok("POST", "/drive/v2/shares/invitations/"+inv["InvitationID"].(string)+"/accept", J{"SessionKeySignature": "sks"})
+
+	cursor := alice.ok("GET", "/drive/volumes/"+v+"/events/latest", nil)["EventID"].(string)
+	convertible := func(c *client, cur string) []any {
+		t.Helper()
+		return c.ok("GET", "/drive/v2/volumes/"+v+"/events/"+cur, nil)["ConvertibleExternalInvitations"].([]any)
+	}
+	if got := convertible(alice, cursor); len(got) != 0 {
+		t.Fatalf("convertible before sign-up: %v", got)
+	}
+	if _, err := account.Create(st, account.Params{Name: "dave", Email: "dave@example.test", Password: []byte("password dave"), MaxSpace: 64 << 20}); err != nil {
+		t.Fatal(err)
+	}
+	if got := convertible(alice, cursor); len(got) != 1 || got[0].(J)["LinkID"] != shared {
+		t.Fatalf("convertible after sign-up: %v", got)
+	}
+	// Also on a Refresh answer, and not for a viewer who cannot convert it.
+	if got := convertible(alice, "999999"); len(got) != 1 {
+		t.Fatalf("convertible on refresh: %v", got)
+	}
+	bobCur := bob.ok("GET", "/drive/volumes/"+v+"/events/latest", nil)["EventID"].(string)
+	if got := convertible(bob, bobCur); len(got) != 0 {
+		t.Fatalf("viewer told about convertible invitations: %v", got)
+	}
+	// Converting it clears the announcement.
+	alice.ok("POST", sp+"/invitations", J{"Invitation": J{"InviterEmail": "alice@example.test", "InviteeEmail": "dave@example.test",
+		"Permissions": 4, "KeyPacket": "a3A=", "KeyPacketSignature": "kps", "ExternalInvitationID": ext}})
+	if got := convertible(alice, cursor); len(got) != 0 {
+		t.Fatalf("convertible after conversion: %v", got)
+	}
+}

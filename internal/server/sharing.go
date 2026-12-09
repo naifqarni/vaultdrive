@@ -33,6 +33,8 @@ func (s *Server) sharingRoutes() {
 	s.handle("DELETE /drive/v2/shares/{shareID}/members/{memberID}", true, s.removeMember)
 
 	s.handle("GET /drive/v2/shares/invitations", true, s.myInvitations)
+	s.handle("GET /drive/v2/shares/external-invitations", true, s.listConvertibleInvitations)
+	s.externalInvitationRoutes()
 	s.handle("POST /drive/v2/shares/invitations/{invitationID}/accept", true, s.acceptInvitation)
 	s.handle("POST /drive/v2/shares/invitations/{invitationID}/reject", true, s.rejectInvitation)
 
@@ -127,6 +129,7 @@ func deleteSharesOf(tx *sql.Tx, volumeID, linkID string) error {
 		`DELETE FROM share_urls WHERE share_id IN (SELECT id FROM shares WHERE volume_id=? AND link_id=? AND type<>1)`,
 		`DELETE FROM members WHERE share_id IN (SELECT id FROM shares WHERE volume_id=? AND link_id=? AND type<>1)`,
 		`DELETE FROM invitations WHERE share_id IN (SELECT id FROM shares WHERE volume_id=? AND link_id=? AND type<>1)`,
+		`DELETE FROM external_invitations WHERE share_id IN (SELECT id FROM shares WHERE volume_id=? AND link_id=? AND type<>1)`,
 		`DELETE FROM shares WHERE volume_id=? AND link_id=? AND type<>1`,
 	} {
 		if _, err := tx.Exec(q, volumeID, linkID); err != nil {
@@ -222,7 +225,7 @@ func (s *Server) deleteShare(c *ctx) (J, error) {
 		}
 		var n int
 		if err := tx.QueryRow(`SELECT (SELECT COUNT(*) FROM members WHERE share_id=?1) + (SELECT COUNT(*) FROM invitations WHERE share_id=?1)
-			+ (SELECT COUNT(*) FROM share_urls WHERE share_id=?1)`, sh.ID).Scan(&n); err != nil {
+			+ (SELECT COUNT(*) FROM share_urls WHERE share_id=?1) + (SELECT COUNT(*) FROM external_invitations WHERE share_id=?1)`, sh.ID).Scan(&n); err != nil {
 			return err
 		}
 		if n > 0 && c.r.URL.Query().Get("Force") != "1" {
@@ -262,6 +265,7 @@ func (s *Server) inviteUser(c *ctx) (J, error) {
 		Invitation struct {
 			InviterEmail, InviteeEmail, KeyPacket, KeyPacketSignature string
 			Permissions                                               int
+			ExternalInvitationID                                      *string
 		}
 	}
 	if err := c.body(&req); err != nil {
@@ -306,6 +310,12 @@ func (s *Server) inviteUser(c *ctx) (J, error) {
 			VALUES(?,?,?,?,?,?,?,?,?,?)`, id, sh.ID, in.InviterEmail, in.InviteeEmail, inviteeID, inviteeAddr, in.Permissions, in.KeyPacket, in.KeyPacketSignature, now)
 		if err != nil {
 			return err
+		}
+		// Converting an invitation sent before the person had an account.
+		if in.ExternalInvitationID != nil && *in.ExternalInvitationID != "" {
+			if _, err := tx.Exec(`DELETE FROM external_invitations WHERE id=? AND share_id=?`, *in.ExternalInvitationID, sh.ID); err != nil {
+				return err
+			}
 		}
 		// The invitee's shared-with-me view lists pending invitations too.
 		return addUserEvent(tx, inviteeID, userEventShare)
@@ -382,10 +392,6 @@ func (s *Server) resendInvitation(c *ctx) (J, error) {
 
 // listExternalInvitations is always empty: inviting people without an account
 // on this server needs mail delivery, which the server does not have.
-func (s *Server) listExternalInvitations(c *ctx) (J, error) {
-	_, err := s.manageShare(s.st.DB, c.userID, c.r.PathValue("shareID"))
-	return J{"ExternalInvitations": []J{}}, err
-}
 
 func targetType(linkType int) int { return linkType } // 1 folder, 2 file
 

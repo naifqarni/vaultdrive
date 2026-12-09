@@ -97,6 +97,16 @@ CREATE TABLE IF NOT EXISTS invitations(
   created INTEGER NOT NULL,
   UNIQUE(share_id, invitee_user_id)
 );
+CREATE TABLE IF NOT EXISTS external_invitations(
+  id TEXT PRIMARY KEY,
+  share_id TEXT NOT NULL REFERENCES shares(id),
+  inviter_email TEXT NOT NULL,
+  invitee_email TEXT NOT NULL COLLATE NOCASE,
+  permissions INTEGER NOT NULL,
+  signature TEXT NOT NULL,
+  created INTEGER NOT NULL,
+  UNIQUE(share_id, invitee_email)
+);
 CREATE TABLE IF NOT EXISTS members(
   id TEXT PRIMARY KEY,
   share_id TEXT NOT NULL REFERENCES shares(id),
@@ -131,6 +141,16 @@ CREATE TABLE IF NOT EXISTS share_urls(
   expires INTEGER,
   last_access INTEGER,
   created INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS bookmarks(
+  user_id TEXT NOT NULL,
+  share_url_id TEXT NOT NULL,
+  encrypted_url_password TEXT,
+  address_id TEXT NOT NULL,
+  address_key_id TEXT NOT NULL,
+  created INTEGER NOT NULL,
+  modified INTEGER NOT NULL,
+  PRIMARY KEY(user_id, share_url_id)
 );
 CREATE TABLE IF NOT EXISTS public_sessions(
   uid TEXT PRIMARY KEY,
