@@ -27,6 +27,8 @@ var fieldLimits = map[string]int{
 	"XAttr": 1 << 20,
 	// Search data: extractMaxSize bytes, base64 encoded.
 	"ExtractedData": 2 * extractMaxSize,
+	// Encrypted Docs comments keep their own limit (docs_comments.go).
+	"Content": maxCommentSize,
 }
 
 // checkLengths walks a decoded request body and refuses any string longer
