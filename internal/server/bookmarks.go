@@ -1,0 +1,211 @@
+package server
+
+import (
+	"bytes"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"io"
+
+	"github.com/naifqarni/vaultdrive/internal/store"
+)
+
+// Token-scoped public link routes that the web app's API layer defines next
+// to the /drive/unauth routes, plus public link bookmarks ("saved for later").
+
+func (s *Server) publicExtraRoutes() {
+	s.handlePublic("GET /drive/urls/{token}", s.publicTokenInfo)
+	s.handlePublic("POST /drive/urls/{token}/links/fetch_metadata", s.viaToken(s.legacyFetchMetadata))
+	s.handlePublic("PUT /drive/urls/{token}/links/{linkID}/rename", s.viaToken(s.renameLink))
+	s.handlePublic("POST /drive/urls/{token}/folders/{parentID}/delete_multiple", s.viaToken(s.publicDeleteChildren))
+	s.handlePublic("GET /drive/urls/{token}/files/{linkID}", s.viaToken(s.publicFileRevision))
+	s.handle("POST /drive/urls/{token}/security", false, s.securityScan)
+	s.handle("POST /drive/v2/urls/{token}/bookmark", true, s.createBookmark)
+	s.handle("DELETE /drive/v2/urls/{token}/bookmark", true, s.deleteBookmark)
+	s.handle("GET /drive/v2/shared-bookmarks", true, s.listBookmarks)
+}
+
+// viaToken resolves the public link in the path to its volume.
+func (s *Server) viaToken(h handler) handler {
+	return func(c *ctx) (J, error) {
+		u, err := s.publicURLByToken(c.r.PathValue("token"))
+		if err != nil {
+			return nil, err
+		}
+		if c.publicURL != "" && c.publicURL != u.ID {
+			return nil, errNotFound // a session for another link
+		}
+		c.r.SetPathValue("volumeID", u.VolumeID)
+		return h(c)
+	}
+}
+
+// tokenJSON describes the item behind a public link with the keys a visitor
+// needs to open it (TokenResponseDto).
+func (s *Server) tokenJSON(u *shareURL) (J, error) {
+	l, err := getLink(s.st.DB, u.VolumeID, u.LinkID)
+	if err != nil {
+		return nil, err
+	}
+	var size any
+	if l.ActiveRevisionID.Valid {
+		rev, err := getRevision(s.st.DB, l.ID, l.ActiveRevisionID.String)
+		if err != nil {
+			return nil, err
+		}
+		size = rev.Size
+	}
+	mime := nullStr(l.MIME)
+	if l.Type == linkFolder {
+		mime = "Folder"
+	}
+	return J{
+		"Token": u.Token, "LinkType": l.Type, "VolumeID": u.VolumeID, "LinkID": u.LinkID,
+		"SharePasswordSalt": u.SharePasswordSalt, "SharePassphrase": u.SharePassphrase, "ShareKey": u.ShareKey,
+		"NodePassphrase": l.NodePass, "NodeKey": l.NodeKey, "Name": l.Name, "ContentKeyPacket": nullStr(l.ContentKeyPacket),
+		"MIMEType": mime, "Permissions": u.Permissions, "Size": size, "ThumbnailURLInfo": nil,
+		"NodeHashKey": nullStr(l.HashKey), "SignatureEmail": nullStr(l.SigEmail), "NodePassphraseSignature": l.NodePassSig,
+	}, nil
+}
+
+func (s *Server) publicTokenInfo(c *ctx) (J, error) {
+	u, err := s.publicURLByToken(c.r.PathValue("token"))
+	if err != nil {
+		return nil, err
+	}
+	if c.publicURL != "" && c.publicURL != u.ID {
+		return nil, errNotFound
+	}
+	t, err := s.tokenJSON(u)
+	if err != nil {
+		return nil, err
+	}
+	return J{"Token": t}, nil
+}
+
+// publicDeleteChildren takes {Links: [{LinkID, AuthorizationToken?}]} and
+// removes the visitor's unfinished or trashed items of one folder.
+func (s *Server) publicDeleteChildren(c *ctx) (J, error) {
+	var req struct{ Links []struct{ LinkID string } }
+	if err := c.body(&req); err != nil {
+		return nil, err
+	}
+	ids := []string{}
+	for _, l := range req.Links {
+		ids = append(ids, l.LinkID)
+	}
+	b, _ := json.Marshal(J{"LinkIDs": ids})
+	c.r.Body = io.NopCloser(bytes.NewReader(b))
+	return s.legacyDeleteChildren(c)
+}
+
+// publicFileRevision returns the active revision of a file, with block URLs.
+func (s *Server) publicFileRevision(c *ctx) (J, error) {
+	_, l, err := c.fileLink(s.st.DB, permRead)
+	if err != nil {
+		return nil, err
+	}
+	if !l.ActiveRevisionID.Valid {
+		return nil, errNotFound
+	}
+	c.r.SetPathValue("revisionID", l.ActiveRevisionID.String)
+	return s.getRevisionDetails(c)
+}
+
+// securityScan answers the malware check of a public download. This server
+// does not scan, so every hash is reported safe.
+func (s *Server) securityScan(c *ctx) (J, error) {
+	var req struct{ Hashes []string }
+	if err := c.body(&req); err != nil {
+		return nil, err
+	}
+	if len(req.Hashes) > maxBatch {
+		return nil, errBadInput
+	}
+	results := []J{}
+	for _, h := range req.Hashes {
+		results = append(results, J{"Hash": h, "Safe": true})
+	}
+	return J{"Results": results, "Errors": []J{}}, nil
+}
+
+func (s *Server) createBookmark(c *ctx) (J, error) {
+	var req struct {
+		BookmarkShareURL struct {
+			EncryptedUrlPassword    *string
+			AddressID, AddressKeyID string
+		}
+	}
+	if err := c.body(&req); err != nil {
+		return nil, err
+	}
+	b := req.BookmarkShareURL
+	var n int
+	if err := s.st.DB.QueryRow(`SELECT COUNT(*) FROM addresses WHERE id=? AND user_id=?`, b.AddressID, c.userID).Scan(&n); err != nil || n == 0 {
+		return nil, errf(422, codeInvalidValue, "The address is not yours")
+	}
+	u, err := s.publicURLByToken(c.r.PathValue("token"))
+	if err != nil {
+		return nil, err
+	}
+	now := store.Now()
+	_, err = s.st.DB.Exec(`INSERT INTO bookmarks(user_id,share_url_id,encrypted_url_password,address_id,address_key_id,created,modified) VALUES(?,?,?,?,?,?,?)`,
+		c.userID, u.ID, optStr(b.EncryptedUrlPassword), b.AddressID, b.AddressKeyID, now, now)
+	if err != nil {
+		var exists int
+		if s.st.DB.QueryRow(`SELECT COUNT(*) FROM bookmarks WHERE user_id=? AND share_url_id=?`, c.userID, u.ID).Scan(&exists) == nil && exists > 0 {
+			return nil, errf(422, codeAlreadyExists, "This link is already saved")
+		}
+		return nil, err
+	}
+	return J{"BookmarkShareURL": J{"UserID": c.userID, "Token": u.Token, "ShareURLID": u.ID,
+		"EncryptedUrlPassword": optStr(b.EncryptedUrlPassword), "State": 1, "CreateTime": now, "ModifyTime": now}}, nil
+}
+
+func (s *Server) deleteBookmark(c *ctx) (J, error) {
+	u, err := s.getShareURL(`u.token=?`, c.r.PathValue("token"))
+	if err != nil {
+		return nil, err
+	}
+	return J{}, changed(s.st.DB.Exec(`DELETE FROM bookmarks WHERE user_id=? AND share_url_id=?`, c.userID, u.ID))
+}
+
+// listBookmarks returns the caller's saved public links that still work.
+func (s *Server) listBookmarks(c *ctx) (J, error) {
+	rows, err := s.st.DB.Query(`SELECT share_url_id, encrypted_url_password, created FROM bookmarks WHERE user_id=? ORDER BY created`, c.userID)
+	if err != nil {
+		return nil, err
+	}
+	type bm struct {
+		urlID   string
+		pass    sql.NullString
+		created int64
+	}
+	var list []bm
+	for rows.Next() {
+		var b bm
+		if err := rows.Scan(&b.urlID, &b.pass, &b.created); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		list = append(list, b)
+	}
+	rows.Close()
+	out := []J{}
+	for _, b := range list {
+		u, err := s.activeURL(b.urlID)
+		var ae *apiError
+		if errors.As(err, &ae) || errors.Is(err, sql.ErrNoRows) {
+			continue // revoked or expired links drop out of the list
+		}
+		if err != nil {
+			return nil, err
+		}
+		t, err := s.tokenJSON(u)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, J{"EncryptedUrlPassword": nullStr(b.pass), "CreateTime": b.created, "Token": t})
+	}
+	return J{"Bookmarks": out}, nil
+}
