@@ -188,6 +188,9 @@ func (s *Server) listLabels(c *ctx) (J, error) {
 		ids = append(ids, id)
 	}
 	rows.Close()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
 	out := []J{}
 	for _, id := range ids {
 		l, err := s.labelJSON(id)
@@ -425,6 +428,9 @@ func (s *Server) listContacts(c *ctx) (J, error) {
 		ids = append(ids, id)
 	}
 	rows.Close()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
 	out := []J{}
 	for _, id := range ids {
 		j, err := s.contactJSON(s.st.DB, c.userID, id, false)

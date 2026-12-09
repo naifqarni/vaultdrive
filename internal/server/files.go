@@ -690,6 +690,9 @@ func (s *Server) listRevisions(c *ctx) (J, error) {
 		revs = append(revs, v)
 	}
 	rows.Close()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
 	out := []J{}
 	for _, v := range revs {
 		j, err := s.revisionJSON(s.st.DB, v)
@@ -881,7 +884,7 @@ func (s *Server) smallUpload(c *ctx, newFile bool) (J, error) {
 	}
 	for {
 		p, err := mr.NextPart()
-		if err == io.EOF {
+		if errors.Is(err, io.EOF) {
 			break
 		}
 		if err != nil {

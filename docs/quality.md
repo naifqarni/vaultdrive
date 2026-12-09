@@ -52,10 +52,10 @@ test code. *Enforced* linters are at zero.
 | Linter | Findings | Status | Notes |
 |---|---:|---|---|
 | govet, staticcheck, ineffassign, unused, bodyclose, nilerr, unconvert, misspell, copyloopvar, durationcheck, predeclared, wastedassign | 0 | **enforced** | Two deliberate `nilerr` cases are marked with a reason |
+| rowserrcheck | 0 (was 17) | **enforced** | Every `rows` loop now checks `rows.Err()`, so a failure mid-scan is an error instead of a silently short list |
+| errorlint | 0 (was 18) | **enforced** | Sentinel comparisons use `errors.Is`/`errors.As`. `errorf` is off: wrapping only our sentinel and printing the library error with `%v` is deliberate |
 | gocyclo (ceiling 50), gocognit (ceiling 115) | 0 over ceiling | **enforced** | See hotspots below |
-| rowserrcheck | 17 | next | Loops over `rows` that never check `rows.Err()`, so a failure mid-scan returns a partial list as if complete |
 | sqlclosecheck | 23 | next | `rows.Close()` called after the loop instead of deferred; a panic or early return leaks a connection |
-| errorlint | 18 | next | `err == sql.ErrNoRows` instead of `errors.Is` |
 | errcheck | 208 (139 in non-test code) | later | Mostly `rows.Close`, `Row.Scan` used for best-effort reads, `os.Remove` cleanup. About 20 unchecked `Row.Scan` calls hide real database errors |
 | noctx | 446 (425 non-test) | later | No request context reaches the database (`Exec`, not `ExecContext`), so a client that disconnects does not cancel its query. A mechanical but repo-wide change; to be done when fewer threads are active |
 | gosec | 53 (35 non-test) | review | Mostly integer conversions in the protobuf code (bounded by the wire format) and table names joined into SQL from constant lists. Cookies without `Secure` are deliberate for plain-HTTP local setups |
@@ -143,17 +143,18 @@ to avoid conflicting with active threads.
 
 **Error handling.** Consistent and good: handlers return `*apiError` values
 built by `errf`, and `writeErr` turns anything else into a logged
-`500 Internal error` without leaking details. Gaps: `err == sql.ErrNoRows`
-comparisons (errorlint), unchecked `rows.Err()` (rowserrcheck) and best-effort
-`Row.Scan` calls whose errors are dropped (errcheck).
+`500 Internal error` without leaking details. Sentinel comparisons now go through `errors.Is` and every row loop checks
+`rows.Err()` (both linters enforced). Left: best-effort `Row.Scan` calls whose
+errors are dropped (errcheck).
 
 **Transactions.** SQLite in WAL mode, `_txlock=immediate` so writers queue on
 the 10 s busy timeout, `Store.Tx` used about 80 times. Some checks happen
 before the transaction that acts on them (for example the quota check in the
 small-file upload), so two concurrent uploads can both pass it; the overshoot
 is bounded by one request. `Store.Tx` did not roll back when its function
-panicked, which would leave the write lock held and stall every later write;
-fixed in the follow-up PR.
+panicked, which left the write lock held and stalled every later write for
+the busy timeout and then failed it; it now always rolls back (tested in
+`internal/store`).
 
 **Concurrency.** Shared in-memory state (SRP challenges, failure counters,
 rate-limit buckets, used WebAuthn challenges) sits behind one mutex, and every
@@ -164,14 +165,15 @@ so the server is single-instance by design.
 425 call sites). Long queries keep running after the client has gone.
 
 **Logging.** `log/slog` text handler. Only internal errors and a few
-background events are logged; there is no access log and no request ID, and a
-handler panic is left to `net/http`, which drops the connection instead of
-answering. Recommendation: a small middleware for panic recovery (JSON 500),
-request IDs and an optional access log.
+background events are logged; there is no access log and no request ID. A handler
+panic is now recovered in `ServeHTTP`, logged with its stack and answered
+with a JSON `500` (it used to drop the connection). Recommendation: request IDs
+and an optional access log.
 
 **Configuration.** Flags with environment-variable fallbacks in
 `cmd/vaultdrive`, passed as a `server.Config` struct whose zero values mean
 the documented defaults. Clear and tested.
 
-**HTTP server.** `ReadHeaderTimeout` is set; there is no `IdleTimeout`, so
-idle keep-alive connections are never closed by the server.
+**HTTP server.** `ReadHeaderTimeout` is set, and `IdleTimeout` (2 minutes) now
+closes idle keep-alive connections. There is deliberately no read or write
+timeout, since block transfers can be slow.

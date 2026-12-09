@@ -127,6 +127,9 @@ func (s *Server) endSession(c *ctx, uid string) error {
 				children = append(children, u)
 			}
 			rows.Close()
+			if err := rows.Err(); err != nil {
+				return err
+			}
 		}
 		for _, u := range children {
 			if _, err := tx.Exec(`DELETE FROM sessions WHERE uid=?`, u); err != nil {
@@ -221,6 +224,9 @@ func (s *Server) endOtherSessions(c *ctx) error {
 		uids = append(uids, u)
 	}
 	rows.Close()
+	if err := rows.Err(); err != nil {
+		return err
+	}
 	// The current session stays, even if it was forked from one of the others.
 	if _, err := s.st.DB.Exec(`UPDATE session_info SET parent_uid=NULL WHERE uid=?`, c.uid); err != nil {
 		return err
