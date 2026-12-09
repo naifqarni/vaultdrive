@@ -45,6 +45,11 @@ type Config struct {
 	DataDir   string
 	PublicURL string // external base URL; derived from each request when empty
 	Logger    *slog.Logger
+
+	// AllowSignup lets anyone who can reach the server create an account.
+	AllowSignup bool
+	SignupQuota int64  // storage quota of a signed-up account, in bytes
+	Domain      string // domain of new addresses; the request host when empty
 }
 
 // Server is the API server.

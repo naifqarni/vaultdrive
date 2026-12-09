@@ -1,0 +1,372 @@
+package server
+
+import (
+	"database/sql"
+	"encoding/base64"
+	"errors"
+	"net"
+	"net/http"
+	"regexp"
+	"strings"
+
+	"github.com/ProtonMail/gopenpgp/v2/crypto"
+
+	"github.com/naifqarni/vaultdrive/internal/srpmod"
+	"github.com/naifqarni/vaultdrive/internal/store"
+)
+
+// Client-side sign-up. The client generates the SRP verifier and every key
+// itself, so the password never reaches the server:
+//
+//  1. POST /core/v4/users (or /users/external) with the username and the SRP
+//     verifier creates a user without keys or addresses.
+//  2. The client logs in with SRP.
+//  3. POST /core/v4/addresses/setup creates the first address (internal
+//     accounts; external accounts get theirs in step 1).
+//  4. POST /core/v4/keys/setup uploads the locked user key and address keys.
+
+const (
+	defaultSignupQuota  = 5 << 30
+	codeUsernameTaken   = 12106
+	codeEmailTaken      = 12107
+	codeSignupDisabled  = 12087
+	codeKeysAlreadySet  = 2500
+	maxArmoredKeyLength = 64 << 10
+)
+
+var usernameRE = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,39}$`)
+
+func (s *Server) accountSignupRoutes() {
+	s.handle("GET /core/v4/domains/available", false, s.availableDomains)
+	s.handle("GET /core/v4/users/available", false, s.usernameAvailable)
+	s.handle("GET /core/v4/users/availableExternal", false, s.emailAvailable)
+	s.handle("POST /core/v4/users", false, s.createUser)
+	s.handle("POST /core/v4/users/external", false, s.createUserExternal)
+	s.handle("POST /core/v4/addresses/setup", true, s.setupAddress)
+	s.handle("POST /core/v4/keys/setup", true, s.setupKeys)
+	s.handle("POST /core/v4/validate/email", false, func(c *ctx) (J, error) {
+		var req struct{ Email string }
+		if err := c.body(&req); err != nil || !strings.Contains(req.Email, "@") {
+			return nil, errBadInput
+		}
+		return J{}, nil
+	})
+	s.handle("POST /core/v4/validate/phone", false, func(c *ctx) (J, error) { return J{}, nil })
+}
+
+// domain is the domain of addresses created on this server.
+func (c *ctx) domain() string {
+	if c.s.cfg.Domain != "" {
+		return c.s.cfg.Domain
+	}
+	host := c.r.Host
+	if c.s.cfg.PublicURL != "" {
+		host = strings.TrimPrefix(strings.TrimPrefix(c.s.cfg.PublicURL, "https://"), "http://")
+		host = strings.SplitN(host, "/", 2)[0]
+	}
+	if h, _, err := net.SplitHostPort(host); err == nil {
+		host = h
+	}
+	return strings.ToLower(host)
+}
+
+func (s *Server) availableDomains(c *ctx) (J, error) {
+	return J{"Domains": []string{c.domain()}}, nil
+}
+
+func (s *Server) nameTaken(name string) (bool, error) {
+	var n int
+	err := s.st.DB.QueryRow(`SELECT COUNT(*) FROM users WHERE name=?1`, name).Scan(&n)
+	if err == nil && n == 0 {
+		err = s.st.DB.QueryRow(`SELECT COUNT(*) FROM addresses WHERE email=?1`, name).Scan(&n)
+	}
+	return n > 0, err
+}
+
+func (s *Server) usernameAvailable(c *ctx) (J, error) {
+	name := c.r.URL.Query().Get("Name")
+	if local, dom, ok := strings.Cut(name, "@"); ok {
+		if !strings.EqualFold(dom, c.domain()) {
+			return nil, errf(http.StatusUnprocessableEntity, codeInvalidValue, "This domain is not available")
+		}
+		name = local
+	}
+	if !usernameRE.MatchString(name) {
+		return nil, errf(http.StatusUnprocessableEntity, codeInvalidValue, "Invalid username")
+	}
+	taken, err := s.nameTaken(name)
+	if err == nil && !taken {
+		taken, err = s.nameTaken(name + "@" + c.domain())
+	}
+	if err != nil {
+		return nil, err
+	}
+	if taken {
+		return nil, errf(http.StatusConflict, codeUsernameTaken, "Username already used")
+	}
+	return J{}, nil
+}
+
+func (s *Server) emailAvailable(c *ctx) (J, error) {
+	name := strings.TrimSpace(c.r.URL.Query().Get("Name"))
+	if !strings.Contains(name, "@") {
+		return nil, errf(http.StatusUnprocessableEntity, codeInvalidValue, "Invalid email address")
+	}
+	taken, err := s.nameTaken(name)
+	if err != nil {
+		return nil, err
+	}
+	if taken {
+		return nil, errf(http.StatusConflict, codeEmailTaken, "Email address already used")
+	}
+	return J{}, nil
+}
+
+// srpAuth is the SRP verifier a client sends at sign-up and password change.
+type srpAuth struct {
+	Version   int
+	ModulusID string
+	Salt      string
+	Verifier  string
+}
+
+func (a *srpAuth) decode() (salt, verifier []byte, err error) {
+	bad := errf(http.StatusUnprocessableEntity, codeInvalidValue, "Invalid SRP verifier")
+	if a == nil || a.Version != 4 || a.ModulusID != srpmod.ID {
+		return nil, nil, bad
+	}
+	salt, err1 := base64.StdEncoding.DecodeString(a.Salt)
+	verifier, err2 := base64.StdEncoding.DecodeString(a.Verifier)
+	if err1 != nil || err2 != nil || len(salt) != 10 || len(verifier) != 256 {
+		return nil, nil, bad
+	}
+	return salt, verifier, nil
+}
+
+type signupRequest struct {
+	Username string
+	Email    string
+	Auth     *srpAuth
+}
+
+func (s *Server) signupAllowed() error {
+	if !s.cfg.AllowSignup {
+		return errf(http.StatusUnprocessableEntity, codeSignupDisabled, "Sign-up is disabled on this server")
+	}
+	return nil
+}
+
+func (s *Server) createUser(c *ctx) (J, error) {
+	if err := s.signupAllowed(); err != nil {
+		return nil, err
+	}
+	var req signupRequest
+	if err := c.body(&req); err != nil {
+		return nil, err
+	}
+	if !usernameRE.MatchString(req.Username) {
+		return nil, errf(http.StatusUnprocessableEntity, codeInvalidValue, "Invalid username")
+	}
+	return s.insertSignup(c, req.Username, "", req.Auth)
+}
+
+func (s *Server) createUserExternal(c *ctx) (J, error) {
+	if err := s.signupAllowed(); err != nil {
+		return nil, err
+	}
+	var req signupRequest
+	if err := c.body(&req); err != nil {
+		return nil, err
+	}
+	email := strings.TrimSpace(req.Email)
+	if !strings.Contains(email, "@") || len(email) > 254 {
+		return nil, errf(http.StatusUnprocessableEntity, codeInvalidValue, "Invalid email address")
+	}
+	return s.insertSignup(c, email, email, req.Auth)
+}
+
+func (s *Server) insertSignup(c *ctx, name, email string, auth *srpAuth) (J, error) {
+	salt, verifier, err := auth.decode()
+	if err != nil {
+		return nil, err
+	}
+	taken, err := s.nameTaken(name)
+	if err == nil && !taken && email == "" {
+		taken, err = s.nameTaken(name + "@" + c.domain())
+	}
+	if err != nil {
+		return nil, err
+	}
+	if taken {
+		return nil, errf(http.StatusConflict, codeUsernameTaken, "Username already used")
+	}
+	quota := s.cfg.SignupQuota
+	if quota <= 0 {
+		quota = defaultSignupQuota
+	}
+	userID := store.NewID()
+	err = s.st.Tx(func(tx *sql.Tx) error {
+		if _, err := tx.Exec(`INSERT INTO users(id,name,display_name,srp_salt,srp_verifier,key_salt,max_space,created) VALUES(?,?,?,?,?,'',?,?)`,
+			userID, name, strings.SplitN(name, "@", 2)[0], salt, verifier, quota, store.Now()); err != nil {
+			return err
+		}
+		if email != "" {
+			_, err := tx.Exec(`INSERT INTO addresses(id,user_id,email,ord) VALUES(?,?,?,1)`, store.NewID(), userID, email)
+			return err
+		}
+		return nil
+	})
+	if err != nil {
+		if strings.Contains(err.Error(), "UNIQUE") {
+			return nil, errf(http.StatusConflict, codeUsernameTaken, "Username already used")
+		}
+		return nil, err
+	}
+	return s.getUser(&ctx{s: s, w: c.w, r: c.r, userID: userID})
+}
+
+func (s *Server) setupAddress(c *ctx) (J, error) {
+	var req struct{ Domain, DisplayName, Signature string }
+	if err := c.body(&req); err != nil {
+		return nil, err
+	}
+	if !strings.EqualFold(req.Domain, c.domain()) {
+		return nil, errf(http.StatusUnprocessableEntity, codeInvalidValue, "This domain is not available")
+	}
+	var name string
+	var n int
+	if err := s.st.DB.QueryRow(`SELECT name, (SELECT COUNT(*) FROM addresses WHERE user_id=?1) FROM users WHERE id=?1`, c.userID).Scan(&name, &n); err != nil {
+		return nil, err
+	}
+	if n > 0 {
+		return nil, errf(http.StatusUnprocessableEntity, codeAlreadyExists, "The account already has an address")
+	}
+	addrID := store.NewID()
+	if _, err := s.st.DB.Exec(`INSERT INTO addresses(id,user_id,email,ord) VALUES(?,?,?,1)`, addrID, c.userID, name+"@"+c.domain()); err != nil {
+		if strings.Contains(err.Error(), "UNIQUE") {
+			return nil, errf(http.StatusConflict, codeEmailTaken, "Email address already used")
+		}
+		return nil, err
+	}
+	if req.DisplayName != "" {
+		if _, err := s.st.DB.Exec(`UPDATE users SET display_name=? WHERE id=?`, req.DisplayName, c.userID); err != nil {
+			return nil, err
+		}
+	}
+	return s.addressByID(c, addrID)
+}
+
+func (s *Server) addressByID(c *ctx, id string) (J, error) {
+	all, err := s.getAddresses(c)
+	if err != nil {
+		return nil, err
+	}
+	for _, a := range all["Addresses"].([]J) {
+		if a["ID"] == id {
+			return J{"Address": a}, nil
+		}
+	}
+	return nil, errNotFound
+}
+
+// addressKeyInput is an address key locked with a token that is encrypted
+// to the user key (the "v2" key format; the only one this server accepts).
+type addressKeyInput struct {
+	AddressID  string
+	PrivateKey string
+	Token      string
+	Signature  string
+	Primary    int
+}
+
+func parseLockedKey(armored string) (*crypto.Key, error) {
+	if len(armored) > maxArmoredKeyLength {
+		return nil, errBadInput
+	}
+	k, err := crypto.NewKeyFromArmored(armored)
+	if err != nil || !k.IsPrivate() {
+		return nil, errf(http.StatusUnprocessableEntity, codeInvalidValue, "Invalid private key")
+	}
+	if unlocked, _ := k.IsUnlocked(); unlocked {
+		return nil, errf(http.StatusUnprocessableEntity, codeInvalidValue, "Private keys must be locked")
+	}
+	return k, nil
+}
+
+func (s *Server) insertAddressKey(tx *sql.Tx, userID string, in addressKeyInput) (string, error) {
+	var owner string
+	if err := tx.QueryRow(`SELECT user_id FROM addresses WHERE id=?`, in.AddressID).Scan(&owner); err != nil || owner != userID {
+		if err == nil || errors.Is(err, sql.ErrNoRows) {
+			return "", errf(http.StatusUnprocessableEntity, codeNotExists, "Address not found")
+		}
+		return "", err
+	}
+	if in.Token == "" || in.Signature == "" {
+		return "", errf(http.StatusUnprocessableEntity, codeInvalidRequirements, "Address keys need a token and a signature")
+	}
+	k, err := parseLockedKey(in.PrivateKey)
+	if err != nil {
+		return "", err
+	}
+	pub, err := k.GetArmoredPublicKey()
+	if err != nil {
+		return "", errBadInput
+	}
+	if in.Primary == 1 {
+		if _, err := tx.Exec(`UPDATE address_keys SET is_primary=0 WHERE address_id=?`, in.AddressID); err != nil {
+			return "", err
+		}
+	} else {
+		var n int
+		tx.QueryRow(`SELECT COUNT(*) FROM address_keys WHERE address_id=?`, in.AddressID).Scan(&n)
+		if n == 0 {
+			in.Primary = 1
+		}
+	}
+	id := store.NewID()
+	_, err = tx.Exec(`INSERT INTO address_keys(id,address_id,private_key,public_key,token,signature,is_primary) VALUES(?,?,?,?,?,?,?)`,
+		id, in.AddressID, in.PrivateKey, pub, in.Token, in.Signature, in.Primary)
+	return id, err
+}
+
+func (s *Server) setupKeys(c *ctx) (J, error) {
+	var req struct {
+		PrimaryKey  string
+		KeySalt     string
+		AddressKeys []addressKeyInput
+	}
+	if err := c.body(&req); err != nil {
+		return nil, err
+	}
+	if salt, err := base64.StdEncoding.DecodeString(req.KeySalt); err != nil || len(salt) != 16 {
+		return nil, errf(http.StatusUnprocessableEntity, codeInvalidValue, "Invalid key salt")
+	}
+	if _, err := parseLockedKey(req.PrimaryKey); err != nil {
+		return nil, err
+	}
+	err := s.st.Tx(func(tx *sql.Tx) error {
+		var n int
+		if err := tx.QueryRow(`SELECT COUNT(*) FROM user_keys WHERE user_id=?`, c.userID).Scan(&n); err != nil {
+			return err
+		}
+		if n > 0 {
+			return errf(http.StatusUnprocessableEntity, codeKeysAlreadySet, "Keys are already set up")
+		}
+		if _, err := tx.Exec(`INSERT INTO user_keys(id,user_id,private_key,is_primary) VALUES(?,?,?,1)`, store.NewID(), c.userID, req.PrimaryKey); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(`UPDATE users SET key_salt=? WHERE id=?`, req.KeySalt, c.userID); err != nil {
+			return err
+		}
+		for _, ak := range req.AddressKeys {
+			if _, err := s.insertAddressKey(tx, c.userID, ak); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return s.getUser(c)
+}
