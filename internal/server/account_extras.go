@@ -1,0 +1,612 @@
+package server
+
+import (
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"strconv"
+	"strings"
+
+	"github.com/naifqarni/vaultdrive/internal/store"
+)
+
+// Account routes that the Android app's bundled Proton core modules call:
+// address details, labels, contacts (for share-invite autocomplete), key
+// transparency, payments, organizations and device sign-in. A self-hosted
+// server has no payments, organizations or key transparency log, so those
+// answer the way the clients expect from an account without them.
+
+func (s *Server) accountExtraRoutes() {
+	s.handle("PUT /core/v4/addresses/{id}", true, s.updateAddress)
+	s.handle("POST /core/v4/keys", true, s.createAddressKey)
+	s.handle("GET /core/v4/keys/signedkeylist", true, func(c *ctx) (J, error) { return J{"SignedKeyList": nil}, nil })
+	s.handle("PUT /core/v4/keys/user/{userKeyId}", true, s.reactivateUserKey)
+
+	s.handle("GET /core/v4/labels", true, s.listLabels)
+	s.handle("POST /core/v4/labels", true, s.createLabel)
+	s.handle("PUT /core/v4/labels/{id}", true, s.updateLabel)
+	s.handle("DELETE /core/v4/labels/{id}", true, s.deleteLabel)
+
+	s.handle("GET /contacts/v4/contacts", true, s.listContacts)
+	s.handle("POST /contacts/v4/contacts", true, s.createContacts)
+	s.handle("PUT /contacts/v4/contacts/delete", true, s.deleteContacts)
+	s.handle("GET /contacts/v4/contacts/emails", true, s.listContactEmails)
+	s.handle("GET /contacts/v4/contacts/{id}", true, s.getContact)
+	s.handle("PUT /contacts/v4/contacts/{id}", true, s.updateContact)
+
+	s.handle("GET /kt/v1/epochs", true, func(c *ctx) (J, error) { return J{"Total": 0, "Epochs": []J{}}, nil })
+	s.handle("GET /kt/v1/epochs/{epochID}", true, s.noKT)
+	s.handle("GET /kt/v1/epochs/{epochID}/proof/{email}", true, s.noKT)
+	s.handle("GET /kt/v1/verifiedepoch/{addressID}", true, s.getVerifiedEpoch)
+	s.handle("PUT /kt/v1/verifiedepoch/{addressID}", true, s.putVerifiedEpoch)
+
+	noPayments := func(c *ctx) (J, error) {
+		return nil, errf(http.StatusUnprocessableEntity, codeNotAllowed, "Payments are not available on this server")
+	}
+	for _, v := range []string{"v4", "v5"} {
+		p := "/payments/" + v
+		s.handle("GET "+p+"/methods", true, func(c *ctx) (J, error) { return J{"PaymentMethods": []J{}}, nil })
+		s.handle("GET "+p+"/status/{appVendor}", false, s.paymentStatus)
+		s.handle("POST "+p+"/subscription", true, noPayments)
+		s.handle("POST "+p+"/subscription/check", true, noPayments)
+		s.handle("POST "+p+"/tokens", true, noPayments)
+		s.handle("GET "+p+"/tokens/{token}", true, func(c *ctx) (J, error) { return nil, errNotFound })
+	}
+	s.handle("GET /payments/v4/subscription", true, func(c *ctx) (J, error) {
+		return nil, errf(http.StatusUnprocessableEntity, codeNoSubscription, "You do not have an active subscription")
+	})
+	s.handle("GET /payments/v5/subscription", true, func(c *ctx) (J, error) {
+		return J{"Subscriptions": []J{}, "UpcomingSubscriptions": []J{}}, nil
+	})
+	s.handle("GET /payments/v5/plans", false, func(c *ctx) (J, error) { return J{"Plans": []J{}}, nil })
+
+	s.handle("GET /core/v4/organizations", true, s.getOrganization)
+	s.handle("GET /core/v4/organizations/keys", true, func(c *ctx) (J, error) { return nil, errNotFound })
+	s.handle("GET /core/v4/organizations/keys/signature", true, func(c *ctx) (J, error) { return nil, errNotFound })
+	s.handle("GET /core/v4/organizations/settings", true, func(c *ctx) (J, error) {
+		return J{"LogoID": nil, "AllowedProducts": []string{}}, nil
+	})
+	s.handle("GET /core/v4/organizations/logo/{logoId}", true, func(c *ctx) (J, error) { return nil, errNotFound })
+	s.handle("GET /core/v4/members/devices/pending", true, func(c *ctx) (J, error) { return J{"AuthDevices": []J{}}, nil })
+	s.handle("GET /core/v4/members/me/unprivatize", true, func(c *ctx) (J, error) { return nil, errNotFound })
+	s.handle("DELETE /core/v4/pushes/{id}", true, func(c *ctx) (J, error) { return J{}, nil })
+
+	// Device sign-in is for organizations with single sign-on.
+	noDevices := func(c *ctx) (J, error) {
+		return nil, errf(http.StatusUnprocessableEntity, codeNotAllowed, "Device sign-in is not available on this server")
+	}
+	s.handle("POST /auth/v4/devices", true, noDevices)
+	s.handle("POST /auth/v4/devices/{deviceId}", true, noDevices)
+	s.handle("POST /auth/v4/devices/{deviceId}/associate", true, noDevices)
+	s.handle("PUT /auth/v4/devices/{deviceId}/admin", true, noDevices)
+	s.handle("PUT /auth/v4/devices/{deviceId}/reject", true, noDevices)
+	s.handle("DELETE /auth/v4/devices/{deviceId}", true, func(c *ctx) (J, error) { return nil, errNotFound })
+	s.handle("POST /vpn/v1/business/mdm-login", false, noDevices)
+}
+
+const codeNoSubscription = 22110
+
+func (s *Server) updateAddress(c *ctx) (J, error) {
+	var req struct{ DisplayName, Signature *string }
+	if err := c.body(&req); err != nil {
+		return nil, err
+	}
+	id := c.r.PathValue("id")
+	var n int
+	if err := s.st.DB.QueryRow(`SELECT COUNT(*) FROM addresses WHERE id=? AND user_id=?`, id, c.userID).Scan(&n); err != nil {
+		return nil, err
+	}
+	if n == 0 {
+		return nil, errNotFound
+	}
+	return J{}, s.st.Tx(func(tx *sql.Tx) error {
+		if _, err := tx.Exec(`INSERT OR IGNORE INTO address_settings(address_id, display_name, signature) VALUES(?, '', '')`, id); err != nil {
+			return err
+		}
+		if req.DisplayName != nil {
+			if _, err := tx.Exec(`UPDATE address_settings SET display_name=? WHERE address_id=?`, *req.DisplayName, id); err != nil {
+				return err
+			}
+		}
+		if req.Signature != nil {
+			if _, err := tx.Exec(`UPDATE address_settings SET signature=? WHERE address_id=?`, *req.Signature, id); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}
+
+// reactivateUserKey: keys on this server never become inactive (there is no
+// password reset that drops them), so a known key is already active.
+func (s *Server) reactivateUserKey(c *ctx) (J, error) {
+	var n int
+	if err := s.st.DB.QueryRow(`SELECT COUNT(*) FROM user_keys WHERE id=? AND user_id=?`, c.r.PathValue("userKeyId"), c.userID).Scan(&n); err != nil {
+		return nil, err
+	}
+	if n == 0 {
+		return nil, errNotFound
+	}
+	return nil, errf(http.StatusUnprocessableEntity, codeInvalidRequirements, "This key is already active")
+}
+
+// ---- Labels ----
+
+type labelReq struct {
+	ParentID                 *string
+	Name, Color              string
+	Type                     int
+	Notify, Expanded, Sticky *int
+}
+
+func (s *Server) labelJSON(id string) (J, error) {
+	var parent sql.NullString
+	var name, color string
+	var typ, ord, notify, expanded, sticky int
+	err := s.st.DB.QueryRow(`SELECT parent_id, name, type, color, ord, notify, expanded, sticky FROM labels WHERE id=?`, id).
+		Scan(&parent, &name, &typ, &color, &ord, &notify, &expanded, &sticky)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, errNotFound
+	}
+	if err != nil {
+		return nil, err
+	}
+	return J{"ID": id, "ParentID": nullStr(parent), "Name": name, "Path": name, "Type": typ, "Color": color, "Order": ord,
+		"Notify": notify, "Expanded": expanded, "Sticky": sticky}, nil
+}
+
+func (s *Server) listLabels(c *ctx) (J, error) {
+	q := `SELECT id FROM labels WHERE user_id=?`
+	args := []any{c.userID}
+	if t := c.r.URL.Query().Get("Type"); t != "" {
+		q += ` AND type=?`
+		args = append(args, t)
+	}
+	rows, err := s.st.DB.Query(q+` ORDER BY ord`, args...)
+	if err != nil {
+		return nil, err
+	}
+	var ids []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		ids = append(ids, id)
+	}
+	rows.Close()
+	out := []J{}
+	for _, id := range ids {
+		l, err := s.labelJSON(id)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, l)
+	}
+	return J{"Labels": out}, nil
+}
+
+func intOr(p *int, d int) int {
+	if p == nil {
+		return d
+	}
+	return *p
+}
+
+func (s *Server) createLabel(c *ctx) (J, error) {
+	var req labelReq
+	if err := c.body(&req); err != nil {
+		return nil, err
+	}
+	if strings.TrimSpace(req.Name) == "" || req.Type < 1 || req.Type > 5 {
+		return nil, errBadInput
+	}
+	id := store.NewID()
+	err := s.st.Tx(func(tx *sql.Tx) error {
+		var n int
+		if err := tx.QueryRow(`SELECT COUNT(*) FROM labels WHERE user_id=? AND type=? AND name=?`, c.userID, req.Type, req.Name).Scan(&n); err != nil {
+			return err
+		}
+		if n > 0 {
+			return errf(http.StatusUnprocessableEntity, codeAlreadyExists, "A label with this name already exists")
+		}
+		var ord int
+		if err := tx.QueryRow(`SELECT COALESCE(MAX(ord),0)+1 FROM labels WHERE user_id=?`, c.userID).Scan(&ord); err != nil {
+			return err
+		}
+		_, err := tx.Exec(`INSERT INTO labels(id,user_id,parent_id,name,type,color,ord,notify,expanded,sticky) VALUES(?,?,?,?,?,?,?,?,?,?)`,
+			id, c.userID, optStr(req.ParentID), req.Name, req.Type, req.Color, ord, intOr(req.Notify, 1), intOr(req.Expanded, 0), intOr(req.Sticky, 0))
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	l, err := s.labelJSON(id)
+	return J{"Label": l}, err
+}
+
+func (s *Server) updateLabel(c *ctx) (J, error) {
+	var req labelReq
+	if err := c.body(&req); err != nil {
+		return nil, err
+	}
+	if strings.TrimSpace(req.Name) == "" {
+		return nil, errBadInput
+	}
+	id := c.r.PathValue("id")
+	res, err := s.st.DB.Exec(`UPDATE labels SET parent_id=?, name=?, color=?, notify=COALESCE(?,notify), expanded=COALESCE(?,expanded),
+		sticky=COALESCE(?,sticky) WHERE id=? AND user_id=?`, optStr(req.ParentID), req.Name, req.Color, req.Notify, req.Expanded, req.Sticky, id, c.userID)
+	if err := changed(res, err); err != nil {
+		return nil, err
+	}
+	l, err := s.labelJSON(id)
+	return J{"Label": l}, err
+}
+
+func (s *Server) deleteLabel(c *ctx) (J, error) {
+	return J{}, changed(s.st.DB.Exec(`DELETE FROM labels WHERE id=? AND user_id=?`, c.r.PathValue("id"), c.userID))
+}
+
+// ---- Contacts ----
+
+// A contact is a list of vCard "cards". Types 0 (clear) and 2 (clear and
+// signed) are readable by the server; 1 and 3 are encrypted. The name and
+// email addresses are taken from the readable cards, as clients expect them
+// in listings and autocomplete.
+type contactCard struct {
+	Type      int
+	Data      string
+	Signature *string `json:",omitempty"`
+}
+
+func parseVCard(cards []contactCard) (name string, emails []string) {
+	for _, card := range cards {
+		if card.Type != 0 && card.Type != 2 {
+			continue
+		}
+		for _, line := range strings.Split(strings.ReplaceAll(card.Data, "\r\n", "\n"), "\n") {
+			key, val, ok := strings.Cut(line, ":")
+			if !ok {
+				continue
+			}
+			prop := strings.ToUpper(key)
+			if i := strings.IndexByte(prop, ';'); i >= 0 {
+				prop = prop[:i]
+			}
+			if j := strings.LastIndexByte(prop, '.'); j >= 0 { // item1.EMAIL
+				prop = prop[j+1:]
+			}
+			switch prop {
+			case "FN":
+				if name == "" {
+					name = strings.TrimSpace(val)
+				}
+			case "EMAIL":
+				if e := strings.TrimSpace(val); e != "" {
+					emails = append(emails, e)
+				}
+			}
+		}
+	}
+	if name == "" && len(emails) > 0 {
+		name = emails[0]
+	}
+	return name, emails
+}
+
+func (s *Server) contactEmailsJSON(q querier, where string, args ...any) ([]J, error) {
+	rows, err := q.Query(`SELECT id, contact_id, name, email, ord FROM contact_emails WHERE `+where, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []J{}
+	for rows.Next() {
+		var id, contactID, name, email string
+		var ord int
+		if err := rows.Scan(&id, &contactID, &name, &email, &ord); err != nil {
+			return nil, err
+		}
+		var proton int
+		q.QueryRow(`SELECT COUNT(*) FROM addresses WHERE email=? COLLATE NOCASE`, email).Scan(&proton)
+		defaults := 0
+		if ord == 1 {
+			defaults = 1
+		}
+		out = append(out, J{"ID": id, "Name": name, "Email": email, "Defaults": defaults, "Order": ord, "ContactID": contactID,
+			"CanonicalEmail": strings.ToLower(email), "LabelIDs": []string{}, "IsProton": min(proton, 1), "LastUsedTime": 0, "Type": []string{}})
+	}
+	return out, rows.Err()
+}
+
+func (s *Server) contactJSON(q querier, userID, id string, withCards bool) (J, error) {
+	var name, cards string
+	var created, modified int64
+	err := q.QueryRow(`SELECT name, cards, created, modified FROM contacts WHERE id=? AND user_id=?`, id, userID).Scan(&name, &cards, &created, &modified)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, errNotFound
+	}
+	if err != nil {
+		return nil, err
+	}
+	emails, err := s.contactEmailsJSON(q, `contact_id=? ORDER BY ord`, id)
+	if err != nil {
+		return nil, err
+	}
+	out := J{"ID": id, "Name": name, "UID": id, "Size": len(cards), "CreateTime": created, "ModifyTime": modified,
+		"ContactEmails": emails, "LabelIDs": []string{}}
+	if withCards {
+		var cs []contactCard
+		json.Unmarshal([]byte(cards), &cs)
+		out["Cards"] = cs
+	}
+	return out, nil
+}
+
+// storeContact writes a contact's cards and refreshes its email list.
+func storeContact(tx *sql.Tx, userID, id string, cards []contactCard, create bool) error {
+	name, emails := parseVCard(cards)
+	raw, _ := json.Marshal(cards)
+	now := store.Now()
+	if create {
+		if _, err := tx.Exec(`INSERT INTO contacts(id,user_id,name,cards,created,modified) VALUES(?,?,?,?,?,?)`, id, userID, name, string(raw), now, now); err != nil {
+			return err
+		}
+	} else if err := changed(tx.Exec(`UPDATE contacts SET name=?, cards=?, modified=? WHERE id=? AND user_id=?`, name, string(raw), now, id, userID)); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(`DELETE FROM contact_emails WHERE contact_id=?`, id); err != nil {
+		return err
+	}
+	for i, e := range emails {
+		if _, err := tx.Exec(`INSERT INTO contact_emails(id,contact_id,user_id,name,email,ord) VALUES(?,?,?,?,?,?)`,
+			store.NewID(), id, userID, name, e, i+1); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func validCards(cards []contactCard) bool {
+	if len(cards) == 0 {
+		return false
+	}
+	for _, c := range cards {
+		if c.Type < 0 || c.Type > 3 || c.Data == "" {
+			return false
+		}
+	}
+	return true
+}
+
+func paging(c *ctx, def int) (page, size int) {
+	q := c.r.URL.Query()
+	page, _ = strconv.Atoi(q.Get("Page"))
+	size, _ = strconv.Atoi(q.Get("PageSize"))
+	if page < 0 {
+		page = 0
+	}
+	if size <= 0 || size > 1000 {
+		size = def
+	}
+	return page, size
+}
+
+func (s *Server) listContacts(c *ctx) (J, error) {
+	page, size := paging(c, 100)
+	var total int
+	if err := s.st.DB.QueryRow(`SELECT COUNT(*) FROM contacts WHERE user_id=?`, c.userID).Scan(&total); err != nil {
+		return nil, err
+	}
+	rows, err := s.st.DB.Query(`SELECT id FROM contacts WHERE user_id=? ORDER BY name, id LIMIT ? OFFSET ?`, c.userID, size, page*size)
+	if err != nil {
+		return nil, err
+	}
+	var ids []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		ids = append(ids, id)
+	}
+	rows.Close()
+	out := []J{}
+	for _, id := range ids {
+		j, err := s.contactJSON(s.st.DB, c.userID, id, false)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, j)
+	}
+	return J{"Total": total, "Contacts": out}, nil
+}
+
+func (s *Server) listContactEmails(c *ctx) (J, error) {
+	page, size := paging(c, 100)
+	var total int
+	if err := s.st.DB.QueryRow(`SELECT COUNT(*) FROM contact_emails WHERE user_id=?`, c.userID).Scan(&total); err != nil {
+		return nil, err
+	}
+	where := `user_id=?`
+	args := []any{c.userID}
+	if e := c.r.URL.Query().Get("Email"); e != "" {
+		where += ` AND email=? COLLATE NOCASE`
+		args = append(args, e)
+	}
+	emails, err := s.contactEmailsJSON(s.st.DB, where+` ORDER BY name, ord LIMIT ? OFFSET ?`, append(args, size, page*size)...)
+	if err != nil {
+		return nil, err
+	}
+	return J{"Total": total, "ContactEmails": emails}, nil
+}
+
+func (s *Server) getContact(c *ctx) (J, error) {
+	j, err := s.contactJSON(s.st.DB, c.userID, c.r.PathValue("id"), true)
+	if err != nil {
+		return nil, err
+	}
+	return J{"Contact": j}, nil
+}
+
+func (s *Server) createContacts(c *ctx) (J, error) {
+	var req struct {
+		Contacts []struct{ Cards []contactCard }
+	}
+	if err := c.body(&req); err != nil {
+		return nil, err
+	}
+	if len(req.Contacts) == 0 || len(req.Contacts) > maxBatch {
+		return nil, errBadInput
+	}
+	responses := []J{}
+	for i, ct := range req.Contacts {
+		if !validCards(ct.Cards) {
+			responses = append(responses, J{"Index": i, "Response": J{"Code": codeInvalidValue, "Error": "Invalid contact"}})
+			continue
+		}
+		id := store.NewID()
+		if err := s.st.Tx(func(tx *sql.Tx) error { return storeContact(tx, c.userID, id, ct.Cards, true) }); err != nil {
+			return nil, err
+		}
+		j, err := s.contactJSON(s.st.DB, c.userID, id, false)
+		if err != nil {
+			return nil, err
+		}
+		responses = append(responses, J{"Index": i, "Response": J{"Code": codeOK, "Contact": j}})
+	}
+	return J{"Code": codeOKMany, "Responses": responses}, nil
+}
+
+func (s *Server) updateContact(c *ctx) (J, error) {
+	var req struct{ Cards []contactCard }
+	if err := c.body(&req); err != nil {
+		return nil, err
+	}
+	if !validCards(req.Cards) {
+		return nil, errBadInput
+	}
+	id := c.r.PathValue("id")
+	if err := s.st.Tx(func(tx *sql.Tx) error { return storeContact(tx, c.userID, id, req.Cards, false) }); err != nil {
+		return nil, err
+	}
+	j, err := s.contactJSON(s.st.DB, c.userID, id, false)
+	if err != nil {
+		return nil, err
+	}
+	return J{"Contact": j}, nil
+}
+
+func (s *Server) deleteContacts(c *ctx) (J, error) {
+	var req struct{ IDs []string }
+	if err := c.body(&req); err != nil {
+		return nil, err
+	}
+	if len(req.IDs) == 0 || len(req.IDs) > maxBatch {
+		return nil, errBadInput
+	}
+	responses := []J{}
+	for _, id := range req.IDs {
+		err := s.st.Tx(func(tx *sql.Tx) error {
+			if err := changed(tx.Exec(`DELETE FROM contacts WHERE id=? AND user_id=?`, id, c.userID)); err != nil {
+				return err
+			}
+			_, err := tx.Exec(`DELETE FROM contact_emails WHERE contact_id=?`, id)
+			return err
+		})
+		resp := J{"Code": codeOK}
+		var ae *apiError
+		if errors.As(err, &ae) {
+			resp = J{"Code": ae.Code, "Error": ae.Message}
+		} else if err != nil {
+			return nil, err
+		}
+		responses = append(responses, J{"ID": id, "Response": resp})
+	}
+	return J{"Code": codeOKMany, "Responses": responses}, nil
+}
+
+// ---- Key transparency ----
+
+// This server keeps no key transparency log, so there are no epochs. The
+// verified epoch a client uploads for its own address is kept and returned.
+func (s *Server) noKT(c *ctx) (J, error) {
+	return nil, errf(http.StatusUnprocessableEntity, codeNotExists, "Key transparency is not available on this server")
+}
+
+func (s *Server) ownAddress(c *ctx, id string) error {
+	var n int
+	if err := s.st.DB.QueryRow(`SELECT COUNT(*) FROM addresses WHERE id=? AND user_id=?`, id, c.userID).Scan(&n); err != nil {
+		return err
+	}
+	if n == 0 {
+		return errNotFound
+	}
+	return nil
+}
+
+func (s *Server) getVerifiedEpoch(c *ctx) (J, error) {
+	id := c.r.PathValue("addressID")
+	if err := s.ownAddress(c, id); err != nil {
+		return nil, err
+	}
+	var data, sig string
+	err := s.st.DB.QueryRow(`SELECT data, signature FROM kt_verified_epochs WHERE address_id=?`, id).Scan(&data, &sig)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, errNotFound
+	}
+	if err != nil {
+		return nil, err
+	}
+	return J{"Data": data, "Signature": sig}, nil
+}
+
+func (s *Server) putVerifiedEpoch(c *ctx) (J, error) {
+	var req struct{ Data, Signature string }
+	if err := c.body(&req); err != nil {
+		return nil, err
+	}
+	id := c.r.PathValue("addressID")
+	if err := s.ownAddress(c, id); err != nil {
+		return nil, err
+	}
+	if req.Data == "" || req.Signature == "" {
+		return nil, errBadInput
+	}
+	_, err := s.st.DB.Exec(`INSERT OR REPLACE INTO kt_verified_epochs(address_id, data, signature) VALUES(?,?,?)`, id, req.Data, req.Signature)
+	return J{}, err
+}
+
+// ---- Payments and organizations ----
+
+// paymentStatus reports every payment method as unavailable, which makes the
+// apps hide their upgrade screens.
+func (s *Server) paymentStatus(c *ctx) (J, error) {
+	states := J{"Card": 0, "InApp": 0, "Paypal": 0}
+	if strings.HasPrefix(c.r.URL.Path, "/payments/v5/") || strings.HasPrefix(c.r.URL.Path, "/api/payments/v5/") {
+		return J{"VendorStates": states}, nil
+	}
+	return states, nil
+}
+
+// getOrganization describes the single-user "organization" of a plain
+// account: no members, domains or organization keys.
+func (s *Server) getOrganization(c *ctx) (J, error) {
+	var maxSpace int64
+	if err := s.st.DB.QueryRow(`SELECT max_space FROM users WHERE id=?`, c.userID).Scan(&maxSpace); err != nil {
+		return nil, err
+	}
+	used, err := s.usedSpace(s.st.DB, c.userID)
+	if err != nil {
+		return nil, err
+	}
+	return J{"Organization": J{
+		"Name": "", "DisplayName": "", "PlanName": nil, "TwoFactorGracePeriod": nil, "Theme": nil, "Email": nil,
+		"MaxDomains": 0, "MaxAddresses": 1, "MaxSpace": maxSpace, "MaxMembers": 1, "MaxVPN": 0, "MaxCalendars": 0,
+		"Features": 0, "Flags": 0, "UsedDomains": 0, "UsedAddresses": 1, "UsedSpace": used, "AssignedSpace": maxSpace,
+		"UsedMembers": 1, "UsedVPN": 0, "UsedCalendars": 0, "HasKeys": 0, "ToMigrate": 0,
+	}}, nil
+}
