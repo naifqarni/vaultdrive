@@ -7,7 +7,7 @@ The server keeps two kinds of data, and each has a pluggable backend. The defaul
 | Metadata (accounts, links, revisions, events...) | SQLite in `DATA/drive.db` | Postgres 12+ | `-db` (`VAULTDRIVE_DB`) |
 | Encrypted file blocks | files in `DATA/blocks/` | any S3-compatible bucket | `-blocks` (`VAULTDRIVE_BLOCKS`) |
 
-The API behaves the same on every combination: CI runs the full contract suite on SQLite with local blocks, and again on Postgres with MinIO.
+The API behaves the same on every combination: CI runs the full contract suite on SQLite with local blocks, and again on Postgres with a real S3-compatible service (SeaweedFS) and with an in-process fake S3.
 
 ## Postgres
 
