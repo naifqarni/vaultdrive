@@ -10,7 +10,8 @@
 //   DOCS_EDITOR_DIST  built Docs editor                       (default .cache/docs-WebClients/applications/docs-editor/dist)
 //   DOCS_DOMAIN       domain Docs is served under             (default vaultdrive.localhost)
 //   DOCS_SERVER_COMPAT "1" to also work with a server older than the Docs fixes (see below)
-//   ACCOUNT_DIST      built Account app (sign-up)             (default .cache/WebClients/applications/account/dist)
+//   ACCOUNT_DIST      built Account app (sign-in, sign-up)    (default .cache/WebClients/applications/account/dist)
+//   DRIVE_SSO_DIST    Drive built in SSO mode, for drive.*    (default dist-sso next to CLIENT_DIST)
 //
 // Proton's apps find each other by host name: Drive opens a document at docs.<its domain>,
 // Docs loads its editor from docs-editor.<domain> and opens its realtime websocket at
@@ -21,12 +22,14 @@
 //
 // Those host names only work out when the domain has two labels or more: from
 // docs.localhost the editor would compute docs.docs.localhost as its parent's origin and refuse
-// to talk to it.
-//
-// Sign-up lives in Proton's Account app, served for account.* hosts: open
-// http://account.vaultdrive.localhost:4173/drive/signup. It hands the new session to Drive at
-// drive.<domain>, which this server answers with the Drive build like any other host. So Docs on a shorter host (Drive at http://localhost:4173 opens
+// to talk to it. So Docs on a shorter host (Drive at http://localhost:4173 opens
 // docs.localhost) is redirected to docs.<DOCS_DOMAIN>, keeping the path.
+//
+// Sign-in and sign-up live in Proton's Account app, served for account.* hosts. Drive built in
+// SSO mode (E2E_APP_MODE=sso, DRIVE_SSO_DIST) is served for drive.* hosts: it sends the browser
+// to account.<domain> to sign in or sign up, and the Account app hands a forked session back to
+// drive.<domain>/login. Open http://drive.vaultdrive.localhost:4173. Any other host (localhost,
+// 127.0.0.1) gets the standalone build in CLIENT_DIST, with its own sign-in page.
 import { createReadStream, existsSync, statSync } from 'node:fs';
 import http from 'node:http';
 import https from 'node:https';
@@ -42,6 +45,7 @@ const docsDist = resolve(process.env.DOCS_DIST || join(here, '..', '.cache/docs-
 const editorDist = resolve(
     process.env.DOCS_EDITOR_DIST || join(here, '..', '.cache/docs-WebClients/applications/docs-editor/dist')
 );
+const driveSsoDist = resolve(process.env.DRIVE_SSO_DIST || join(dist, '..', 'dist-sso'));
 const accountDist = resolve(process.env.ACCOUNT_DIST || join(here, '..', '.cache/WebClients/applications/account/dist'));
 const docsDomain = process.env.DOCS_DOMAIN || 'vaultdrive.localhost';
 const serverCompat = process.env.DOCS_SERVER_COMPAT === '1';
@@ -154,6 +158,10 @@ const fallback = (pathname, root) => {
     if (root === accountDist) {
         return accountFallback(pathname);
     }
+    if (root === driveSsoDist) {
+        // No sign-in page of its own: /login takes the forked session in the app itself.
+        return pathname.startsWith('/urls') ? 'urls.html' : 'index.html';
+    }
     if (root !== dist) {
         // Docs and its editor: the sign-in page, then a single-page app.
         return root === docsDist && (pathname === '/login' || pathname.startsWith('/login/')) ? 'login.html' : 'index.html';
@@ -175,6 +183,9 @@ const appFor = (req) => {
     }
     if (labels[0] === 'account') {
         return accountDist;
+    }
+    if (labels[0] === 'drive' && existsSync(join(driveSsoDist, 'index.html'))) {
+        return driveSsoDist;
     }
     if (labels[0] === 'docs' || labels[0] === 'docs-editor') {
         return labels.length < 3 ? 'redirect' : labels[0] === 'docs' ? docsDist : editorDist;
@@ -262,6 +273,7 @@ server.on('upgrade', (req, socket, head) => {
 
 server.listen(port, () => {
     console.log(`serve-client: http://127.0.0.1:${port} -> ${dist}`);
+    console.log(`serve-client: http://drive.${docsDomain}:${port} -> ${existsSync(join(driveSsoDist, 'index.html')) ? driveSsoDist : dist}`);
     console.log(`serve-client: http://account.${docsDomain}:${port} -> ${accountDist}`);
     console.log(`serve-client: http://docs.${docsDomain}:${port} -> ${docsDist}`);
     console.log(`serve-client: http://docs-editor.${docsDomain}:${port} -> ${editorDist}`);

@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -15,12 +16,12 @@ import (
 // ending in * is a prefix; any other is an exact match, as in Caddy.
 func apiPrefixes(t *testing.T) []string {
 	t.Helper()
-	return apiPrefixesIn(t, "Caddyfile")
+	return apiPrefixesOf(t, "Caddyfile")
 }
 
-func apiPrefixesIn(t *testing.T, name string) []string {
+func apiPrefixesOf(t *testing.T, file string) []string {
 	t.Helper()
-	f, err := os.Open(name)
+	f, err := os.Open(file)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -32,7 +33,7 @@ func apiPrefixesIn(t *testing.T, name string) []string {
 			return fields[2:]
 		}
 	}
-	t.Fatalf("no `@api path ...` line in %s", name)
+	t.Fatalf("no `@api path ...` line in %s", file)
 	return nil
 }
 
@@ -40,7 +41,7 @@ func apiPrefixesIn(t *testing.T, name string) []string {
 // with the same matcher, so the route tests above cover it too.
 func TestWebCaddyfileForwardsSameRoutes(t *testing.T) {
 	want := strings.Join(apiPrefixes(t), " ")
-	if got := strings.Join(apiPrefixesIn(t, "../web/Caddyfile"), " "); got != want {
+	if got := strings.Join(apiPrefixesOf(t, "../web/Caddyfile"), " "); got != want {
 		t.Fatalf("web/Caddyfile @api matcher differs from deploy/Caddyfile:\n web:    %s\n deploy: %s", got, want)
 	}
 }
@@ -118,6 +119,16 @@ func TestCaddyLeavesWebPagesAlone(t *testing.T) {
 	for _, page := range []string{"/", "/login", "/urls/abc", "/index.html", "/u/0/", "/trash", "/shared-urls", "/photos", "/devices", "/assets/app.js"} {
 		if proxied(prefixes, page) {
 			t.Errorf("web page %q would be forwarded to the API", page)
+		}
+	}
+}
+
+// The behind-a-proxy Caddyfile forwards at least what the main one does.
+func TestProxyCaddyfileForwardsTheSameRoutes(t *testing.T) {
+	proxy := apiPrefixesOf(t, "proxy/Caddyfile")
+	for _, p := range apiPrefixes(t) {
+		if !slices.Contains(proxy, p) {
+			t.Errorf("%q is in the @api matcher of deploy/Caddyfile but not deploy/proxy/Caddyfile", p)
 		}
 	}
 }
