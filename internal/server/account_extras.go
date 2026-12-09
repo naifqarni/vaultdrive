@@ -71,6 +71,11 @@ func (s *Server) accountExtraRoutes() {
 	s.handle("GET /payments/v5/plans", false, func(c *ctx) (J, error) { return J{"Plans": []J{}}, nil })
 
 	s.handle("GET /core/v4/organizations", true, s.getOrganization)
+	// Organizations here have one member, so nobody is ever invited to one.
+	s.handle("GET /core/v4/users/invitations", true, func(c *ctx) (J, error) { return J{"UserInvitations": []J{}}, nil })
+	s.handle("GET /core/v4/users/invitations/{id}", true, func(c *ctx) (J, error) { return nil, errNotFound })
+	s.handle("POST /core/v4/users/invitations/{id}/accept", true, func(c *ctx) (J, error) { return nil, errNotFound })
+	s.handle("POST /core/v4/users/invitations/{id}/reject", true, func(c *ctx) (J, error) { return nil, errNotFound })
 	// Accounts are removed by the server operator (vaultdrive user commands),
 	// so the in-app deletion flow stops at its pre-check.
 	s.handle("GET /core/v4/users/delete", true, func(c *ctx) (J, error) {
