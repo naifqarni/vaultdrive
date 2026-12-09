@@ -49,10 +49,10 @@ Blocks are still uploaded to and downloaded from this server (clients only know 
 
 ## Writing SQL that runs on both
 
-Handlers write SQLite SQL against `Store.DB`. On Postgres, the driver in `internal/store/postgres.go` translates each statement: `?` and `?N` placeholders, `INSERT OR IGNORE`, and the two-argument `MAX(a, b)`/`MIN(a, b)`. The schema gets `BIGINT` for `INTEGER`, `BYTEA` for `BLOB`, identity columns for `AUTOINCREMENT`, and a `rowid` identity column on every table. Beyond that, keep to SQL both databases share:
+Handlers write SQLite SQL against `Store.DB`. On Postgres, the driver in `internal/store/postgres.go` translates each statement: `?` and `?N` placeholders, `INSERT OR IGNORE`, `INSERT OR REPLACE` (as an upsert on the primary key), and the two-argument `MAX(a, b)`/`MIN(a, b)`. The schema gets `BIGINT` for `INTEGER`, `BYTEA` for `BLOB`, identity columns for `AUTOINCREMENT`, and a `rowid` identity column on every table. Beyond that, keep to SQL both databases share:
 
 - Qualify columns in `ON CONFLICT ... DO UPDATE SET` with the table name when the right-hand side names them (`MAX(t.col, excluded.col)`).
-- No `INSERT OR REPLACE`; use `ON CONFLICT(...) DO UPDATE`.
+- `INSERT OR REPLACE` needs a column list, and replaces only on a primary-key conflict on Postgres; prefer `ON CONFLICT(...) DO UPDATE`.
 - Don't rely on SQLite's loose typing: pass integers for integer columns (Go booleans are converted), and don't mix bare-column aggregates with `GROUP BY`.
 - Run `VAULTDRIVE_TEST_POSTGRES=postgres://... make test-backends` before merging new queries. A local Postgres is enough: each test gets its own schema.
 

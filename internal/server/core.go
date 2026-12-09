@@ -351,8 +351,9 @@ func (s *Server) userJSON(userID string) (J, error) {
 }
 
 func (s *Server) getAddresses(c *ctx) (J, error) {
-	rows, err := s.st.DB.Query(`SELECT a.id, a.email, a.ord, k.id, k.private_key, k.public_key, k.token, k.signature, k.is_primary
-		FROM addresses a LEFT JOIN address_keys k ON k.address_id=a.id
+	rows, err := s.st.DB.Query(`SELECT a.id, a.email, a.ord, k.id, k.private_key, k.public_key, k.token, k.signature, k.is_primary,
+		COALESCE(st.display_name,''), COALESCE(st.signature,'')
+		FROM addresses a LEFT JOIN address_keys k ON k.address_id=a.id LEFT JOIN address_settings st ON st.address_id=a.id
 		WHERE a.user_id=? ORDER BY a.ord, k.is_primary DESC`, c.userID)
 	if err != nil {
 		return nil, err
@@ -361,18 +362,18 @@ func (s *Server) getAddresses(c *ctx) (J, error) {
 	out := []J{}
 	byID := map[string]J{}
 	for rows.Next() {
-		var id, email string
+		var id, email, display, addrSig string
 		var ord int
 		var kid, priv, pub, token, sig sql.NullString
 		var primary sql.NullInt64
-		if err := rows.Scan(&id, &email, &ord, &kid, &priv, &pub, &token, &sig, &primary); err != nil {
+		if err := rows.Scan(&id, &email, &ord, &kid, &priv, &pub, &token, &sig, &primary, &display, &addrSig); err != nil {
 			return nil, err
 		}
 		a := byID[id]
 		if a == nil {
 			a = J{
 				"ID": id, "Email": email, "Send": 1, "Receive": 1, "Status": 1, "Type": 1, "Order": ord, "Priority": ord,
-				"DisplayName": "", "Signature": "", "HasKeys": 0, "ProtonMX": false, "ConfirmationState": 1,
+				"DisplayName": display, "Signature": addrSig, "HasKeys": 0, "ProtonMX": false, "ConfirmationState": 1,
 				"DomainID": nil, "CatchAll": false, "SignedKeyList": nil, "Keys": []J{},
 			}
 			byID[id] = a
