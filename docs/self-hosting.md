@@ -187,6 +187,10 @@ docker compose -f compose.yaml -f compose.web.yaml build caddy    # 20-40 minute
 docker compose -f compose.yaml -f compose.web.yaml up -d
 ```
 
+To replace Proton's names, logos and links with your own, build with
+`BRAND_DOMAIN=example.com BRAND_NAME=MyDrive docker compose -f compose.yaml -f compose.web.yaml build caddy`
+(see `e2e/scripts/brand.mjs`).
+
 Open `https://account.example.com/drive` to sign in, or `https://account.example.com/drive/signup`
 to create an account; you land in Drive at `https://drive.example.com`. Docs opens from Drive's
 **New → New document**.
