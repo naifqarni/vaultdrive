@@ -10,6 +10,12 @@
 //   DOCS_EDITOR_DIST  built Docs editor                       (default .cache/docs-WebClients/applications/docs-editor/dist)
 //   DOCS_DOMAIN       domain Docs is served under             (default vaultdrive.localhost)
 //   DOCS_SERVER_COMPAT "1" to also work with a server older than the Docs fixes (see below)
+//   ACCOUNT_DIST      built Account app, served for hosts named account.*
+//                     (default .cache/WebClients/applications/account/dist, if it exists)
+//
+// Sign-up and account settings (Users and addresses, ...) live in Proton's Account app, which
+// hands a new session to Drive on the sibling host drive.<domain>. Open
+// http://account.vaultdrive.localhost:4173/drive/signup or /login.
 //
 // Proton's apps find each other by host name: Drive opens a document at docs.<its domain>,
 // Docs loads its editor from docs-editor.<domain> and opens its realtime websocket at
@@ -39,6 +45,8 @@ const editorDist = resolve(
 );
 const docsDomain = process.env.DOCS_DOMAIN || 'vaultdrive.localhost';
 const serverCompat = process.env.DOCS_SERVER_COMPAT === '1';
+const accountDist = resolve(process.env.ACCOUNT_DIST || join(here, '..', '.cache/WebClients/applications/account/dist'));
+const hasAccount = existsSync(join(accountDist, 'index.html'));
 
 if (process.env.E2E_ALLOW_REMOTE !== '1' && !['127.0.0.1', 'localhost', '[::1]'].includes(target.hostname)) {
     console.error(`serve-client: API_TARGET ${target} is not a loopback address; set E2E_ALLOW_REMOTE=1 to proxy to a remote server.`);
@@ -124,8 +132,30 @@ const sendFile = (res, file) => {
     createReadStream(file).pipe(res);
 };
 
+// The same rewrites as the Account app's dev server (applications/account/webpack.config.ts):
+// signed-in pages under /u/, the lite app, and one generated page per public path
+// (/drive/signup -> drive/signup.html, /signup -> signup.html, ...).
+const accountFallback = (pathname) => {
+    if (pathname.startsWith('/u/')) {
+        return 'private.html';
+    }
+    if (pathname.startsWith('/lite')) {
+        return 'lite/index.html';
+    }
+    const page = pathname.replace(/^\/+|\/+$/g, '');
+    for (const candidate of [`${page}.html`, `${page}/index.html`]) {
+        if (page && existsSync(join(accountDist, candidate))) {
+            return candidate;
+        }
+    }
+    return 'index.html';
+};
+
 // The same rewrites as the client's own dev server (applications/drive/webpack.config.ts).
 const fallback = (pathname, root) => {
+    if (root === accountDist) {
+        return accountFallback(pathname);
+    }
     if (root !== dist) {
         // Docs and its editor: the sign-in page, then a single-page app.
         return root === docsDist && (pathname === '/login' || pathname.startsWith('/login/')) ? 'login.html' : 'index.html';
@@ -147,6 +177,10 @@ const appFor = (req) => {
     }
     if (labels[0] === 'docs' || labels[0] === 'docs-editor') {
         return labels.length < 3 ? 'redirect' : labels[0] === 'docs' ? docsDist : editorDist;
+    }
+    // Sign-up, and account settings such as Users and addresses, live in the Account app.
+    if (labels[0] === 'account' && hasAccount) {
+        return accountDist;
     }
     return dist;
 };
@@ -232,5 +266,8 @@ server.listen(port, () => {
     console.log(`serve-client: http://127.0.0.1:${port} -> ${dist}`);
     console.log(`serve-client: http://docs.${docsDomain}:${port} -> ${docsDist}`);
     console.log(`serve-client: http://docs-editor.${docsDomain}:${port} -> ${editorDist}`);
+    if (hasAccount) {
+        console.log(`serve-client: http://account.${docsDomain}:${port} -> ${accountDist}`);
+    }
     console.log(`serve-client: /api, /storage, docs-rts.* and *-api.* -> ${target.origin}${stripPrefix ? ' (prefix stripped)' : ''}${serverCompat ? ', with old-server rewrites' : ''}`);
 });

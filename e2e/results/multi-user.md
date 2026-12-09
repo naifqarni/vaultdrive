@@ -1,6 +1,6 @@
 # Multi-user support with the Account web app
 
-Run 2026-12-09T23:52:30.210Z by `e2e/tests/multi-user.spec.ts`. Sub-user: `bob-mxgs831r@vaultdrive.localhost`.
+Run 2026-12-09T23:57:47.322Z by `e2e/tests/multi-user.spec.ts`. Sub-user: `bob-mxgsexfc@vaultdrive.localhost`.
 
 | Step | Result | Notes |
 | --- | --- | --- |
@@ -17,8 +17,8 @@ Run 2026-12-09T23:52:30.210Z by `e2e/tests/multi-user.spec.ts`. Sub-user: `bob-m
 | --- | --- | --- |
 | `POST /auth/v4/sessions` | 200 | 1 |
 | `POST /auth/v4/cookies` | 200 | 1 |
-| `GET /feature/v2/frontend` | 200 | 1 |
 | `GET /domains/available` | 200 | 1 |
+| `GET /feature/v2/frontend` | 200 | 1 |
 | `POST /auth/v4/info` | 200 | 1 |
 | `POST /core/v4/auth` | 200 | 1 |
 | `GET /core/v4/users` | 200 | 1 |
@@ -47,8 +47,8 @@ Run 2026-12-09T23:52:30.210Z by `e2e/tests/multi-user.spec.ts`. Sub-user: `bob-m
 | `GET /core/v4/addresses` | 200 | 2 |
 | `GET /auth/v4/sessions/local` | 200 | 2 |
 | `GET /core/v4/users/apps` | 200 | 2 |
-| `GET /core/v4/organizations/settings` | 200 | 2 |
 | `GET /core/v4/organizations` | 200 | 2 |
+| `GET /core/v4/organizations/settings` | 200 | 2 |
 | `GET /core/v4/users/invitations` | 200 | 2 |
 | `GET /contacts/v4/contacts/emails` | 200 | 2 |
 | `GET /account/v1/access/incoming` | 200 | 2 |
@@ -58,9 +58,9 @@ Run 2026-12-09T23:52:30.210Z by `e2e/tests/multi-user.spec.ts`. Sub-user: `bob-m
 | `GET /core/v4/members` | 200 | 2 |
 | `GET /payments/v6/plans/entitlements` | 200 | 2 |
 | `GET /core/v4/referrals/info` | 200 | 4 |
+| `GET /core/v4/groups/members/internal` | 200 | 2 |
 | `GET /payments/v5/init` | 200 | 2 |
 | `GET /payments/v4/subscription` | 200 | 2 |
-| `GET /core/v4/groups/members/internal` | 200 | 2 |
 | `GET /core/v4/groups` | 200 | 3 |
 | `POST /auth/v4/info` | 200 | 1 |
 | `PUT /core/v4/users/password` | 200 | 1 |
@@ -157,8 +157,8 @@ Failing responses:
 | `GET /drive/volumes/{id}/events/latest` | 200 | 1 |
 | `GET /drive/volumes/{id}` | 200 | 1 |
 | `GET /drive/v2/shares/{id}` | 200 | 1 |
-| `PUT /core/v4/settings/welcome` | 200 | 1 |
 | `PUT /core/v4/settings/flags` | 200 | 1 |
+| `PUT /core/v4/settings/welcome` | 200 | 1 |
 | `POST /drive/v2/volumes/{id}/folders` | 200 | 1 |
 
 Failing responses:
@@ -172,8 +172,8 @@ Failing responses:
 | --- | --- | --- |
 | `GET /feature/v2/frontend` | 200 | 2 |
 | `GET /core/v4/users` | 200 | 1 |
-| `GET /core/v4/features` | 200 | 2 |
 | `GET /core/v4/settings` | 200 | 1 |
+| `GET /core/v4/features` | 200 | 2 |
 | `GET /mail/v6/events/latest` | 404 | 1 |
 | `GET /core/v6/events/latest` | 200 | 1 |
 | `GET /contacts/v6/events/latest` | 404 | 1 |
@@ -182,25 +182,25 @@ Failing responses:
 | `GET /core/v4/addresses` | 200 | 1 |
 | `GET /auth/v4/sessions/local` | 200 | 1 |
 | `GET /core/v4/users/apps` | 200 | 1 |
-| `GET /core/v4/organizations/settings` | 200 | 2 |
 | `GET /core/v4/organizations` | 200 | 2 |
-| `GET /contacts/v4/contacts/emails` | 200 | 1 |
-| `GET /account/v1/access/incoming` | 200 | 1 |
-| `GET /account/v1/access/outgoing` | 200 | 1 |
-| `GET /domains` | 200 | 1 |
-| `GET /core/v4/members/me` | 200 | 1 |
-| `GET /core/v4/members` | 200 | 1 |
-| `GET /core/v4/organizations/keys` | 200 | 1 |
+| `GET /core/v4/organizations/settings` | 200 | 2 |
 | `GET /payments/v6/plans/entitlements` | 200 | 1 |
 | `GET /core/v4/referrals/info` | 200 | 2 |
-| `GET /core/v4/groups/members/internal` | 200 | 1 |
 | `GET /core/v4/users/invitations` | 200 | 1 |
 | `GET /payments/v5/init` | 200 | 1 |
+| `GET /core/v4/groups/members/internal` | 200 | 1 |
 | `GET /domains/premium` | 200 | 1 |
 | `GET /domains/available` | 200 | 1 |
 | `GET /payments/v4/subscription` | 200 | 1 |
-| `GET /core/v4/saml/configs` | 200 | 1 |
+| `GET /domains` | 200 | 1 |
+| `GET /core/v4/organizations/keys` | 200 | 1 |
+| `GET /core/v4/members/me` | 200 | 1 |
 | `GET /core/v4/saml/sp/info` | 200 | 1 |
+| `GET /core/v4/saml/configs` | 200 | 1 |
+| `GET /core/v4/members` | 200 | 1 |
+| `GET /contacts/v4/contacts/emails` | 200 | 1 |
+| `GET /account/v1/access/incoming` | 200 | 1 |
+| `GET /account/v1/access/outgoing` | 200 | 1 |
 | `GET /core/v4/groups` | 200 | 1 |
 | `DELETE /core/v4/members/{id}` | 200 | 1 |
 | `POST /auth/v4/sessions` | 200 | 1 |
@@ -213,4 +213,4 @@ Failing responses:
 - `GET /mail/v6/events/latest` 404: `{"Code":2501,"Error":"Unknown endpoint"}`
 - `GET /contacts/v6/events/latest` 404: `{"Code":2501,"Error":"Unknown endpoint"}`
 - `GET /calendar/v6/events/latest` 404: `{"Code":2501,"Error":"Unknown endpoint"}`
-- `POST /core/v4/auth` 422: `{"Code":8002,"Error":"Incorrect login credentials. Please try again"}` (request `{"ClientProof":"…","ClientEphemeral":"…","SRPSession":"…","Username":"bob-mxgs831r@vaultdrive.localhost","PersistentCookies":1}`)
+- `POST /core/v4/auth` 422: `{"Code":8002,"Error":"Incorrect login credentials. Please try again"}` (request `{"ClientProof":"…","ClientEphemeral":"…","SRPSession":"…","Username":"bob-mxgsexfc@vaultdrive.localhost","PersistentCookies":1}`)
