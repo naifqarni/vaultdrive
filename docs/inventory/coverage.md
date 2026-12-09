@@ -8,12 +8,12 @@ Each client's route list is a `docs/inventory/<client>-api.txt` file. Routes are
 
 | Client | Routes it calls | Implemented | Contract-tested |
 |---|---:|---:|---:|
-| SDK and CLI | 211 | 138 (65%) | 123 (58%) |
-| Android | 202 | 127 (62%) | 125 (61%) |
-| Apple | 170 | 99 (58%) | 98 (57%) |
-| Web | 119 | 89 (74%) | 88 (73%) |
-| Windows | 74 | 52 (70%) | 52 (70%) |
-| **All clients (distinct routes)** | 373 | 208 (55%) | 192 (51%) |
+| SDK and CLI | 211 | 189 (89%) | 168 (79%) |
+| Android | 202 | 143 (70%) | 140 (69%) |
+| Apple | 170 | 116 (68%) | 115 (67%) |
+| Web | 119 | 118 (99%) | 114 (95%) |
+| Windows | 74 | 61 (82%) | 61 (82%) |
+| **All clients (distinct routes)** | 373 | 264 (70%) | 241 (64%) |
 
 **By feature area (all clients)**
 
@@ -21,17 +21,17 @@ Each client's route list is a `docs/inventory/<client>-api.txt` file. Routes are
 |---|---:|---:|---:|
 | Account (login, keys, sessions) | 130 | 80 (61%) | 80 (61%) |
 | Computers (sync devices) | 5 | 5 (100%) | 5 (100%) |
-| Events | 5 | 3 (60%) | 3 (60%) |
-| Files, revisions and blocks | 29 | 12 (41%) | 12 (41%) |
-| Folders and links | 21 | 8 (38%) | 8 (38%) |
-| Other | 18 | 4 (22%) | 4 (22%) |
+| Events | 5 | 5 (100%) | 5 (100%) |
+| Files, revisions and blocks | 29 | 17 (58%) | 17 (58%) |
+| Folders and links | 21 | 16 (76%) | 15 (71%) |
+| Other | 18 | 18 (100%) | 17 (94%) |
 | Other services (payments, feature flags, telemetry, ...) | 41 | 5 (12%) | 4 (9%) |
 | Photos and albums | 29 | 29 (100%) | 28 (96%) |
-| Public links | 37 | 25 (67%) | 11 (29%) |
+| Public links | 37 | 37 (100%) | 20 (54%) |
 | Search | 6 | 6 (100%) | 6 (100%) |
-| Sharing with people | 23 | 16 (69%) | 16 (69%) |
-| Trash and delete | 14 | 6 (42%) | 6 (42%) |
-| Volumes and shares | 15 | 9 (60%) | 9 (60%) |
+| Sharing with people | 23 | 23 (100%) | 23 (100%) |
+| Trash and delete | 14 | 9 (64%) | 9 (64%) |
+| Volumes and shares | 15 | 14 (93%) | 12 (80%) |
 
 ## All routes
 
@@ -172,23 +172,23 @@ Each client's route list is a `docs/inventory/<client>-api.txt` file. Routes are
 | `DELETE /drive/devices/{deviceID}` | Computers (sync devices) | SDK and CLI, Android, Apple, Windows | yes | yes |
 | `PUT /drive/devices/{deviceID}` | Computers (sync devices) | SDK and CLI, Android, Apple, Windows | yes | yes |
 | `GET /drive/v2/devices` | Computers (sync devices) | SDK and CLI | yes | yes |
-| `GET /drive/shares/{shareID}/events/latest` | Events | SDK and CLI, Windows | – | – |
-| `GET /drive/shares/{shareID}/events/{eventID}` | Events | SDK and CLI, Windows | – | – |
+| `GET /drive/shares/{shareID}/events/latest` | Events | SDK and CLI, Windows | yes | yes |
+| `GET /drive/shares/{shareID}/events/{eventID}` | Events | SDK and CLI, Windows | yes | yes |
 | `GET /drive/v2/volumes/{volumeID}/events/{eventID}` | Events | SDK and CLI | yes | yes |
 | `GET /drive/volumes/{volumeID}/events/latest` | Events | SDK and CLI, Android, Apple, Web, Windows | yes | yes |
 | `GET /drive/volumes/{volumeID}/events/{eventID}` | Events | SDK and CLI, Android, Apple, Windows | yes | yes |
 | `POST /drive/blocks` | Files, revisions and blocks | SDK and CLI, Android, Apple, Windows | yes | yes |
 | `GET /drive/shares/{enc_shareID}/links/{enc_linkID}/revisions/{enc_revisionID}/verification` | Files, revisions and blocks | SDK and CLI, Android | – | – |
-| `POST /drive/shares/{shareID}/documents` | Files, revisions and blocks | SDK and CLI, Android, Apple, Web | – | – |
+| `POST /drive/shares/{shareID}/documents` | Files, revisions and blocks | SDK and CLI, Android, Apple, Web | yes | yes |
 | `POST /drive/shares/{shareID}/files` | Files, revisions and blocks | SDK and CLI | – | – |
-| `GET /drive/shares/{shareID}/files/{fileID}/revisions/{revisionID}` | Files, revisions and blocks | SDK and CLI, Apple, Web | – | – |
+| `GET /drive/shares/{shareID}/files/{fileID}/revisions/{revisionID}` | Files, revisions and blocks | SDK and CLI, Apple, Web | yes | yes |
 | `GET /drive/shares/{shareID}/files/{linkID}/revisions` | Files, revisions and blocks | SDK and CLI | – | – |
 | `POST /drive/shares/{shareID}/files/{linkID}/revisions` | Files, revisions and blocks | SDK and CLI | – | – |
 | `DELETE /drive/shares/{shareID}/files/{linkID}/revisions/{revisionID}` | Files, revisions and blocks | SDK and CLI, Windows | – | – |
 | `PUT /drive/shares/{shareID}/files/{linkID}/revisions/{revisionID}` | Files, revisions and blocks | SDK and CLI | – | – |
 | `POST /drive/shares/{shareID}/files/{linkID}/revisions/{revisionID}/restore` | Files, revisions and blocks | SDK and CLI | – | – |
-| `GET /drive/shares/{shareID}/files/{linkID}/revisions/{revisionID}/thumbnail` | Files, revisions and blocks | SDK and CLI, Web | – | – |
-| `POST /drive/v2/volumes/{volumeID}/documents` | Files, revisions and blocks | SDK and CLI | – | – |
+| `GET /drive/shares/{shareID}/files/{linkID}/revisions/{revisionID}/thumbnail` | Files, revisions and blocks | SDK and CLI, Web | yes | yes |
+| `POST /drive/v2/volumes/{volumeID}/documents` | Files, revisions and blocks | SDK and CLI | yes | yes |
 | `POST /drive/v2/volumes/{volumeID}/files` | Files, revisions and blocks | SDK and CLI, Android, Apple, Windows | yes | yes |
 | `POST /drive/v2/volumes/{volumeID}/files/small` | Files, revisions and blocks | SDK and CLI, Android, Apple, Windows | yes | yes |
 | `POST /drive/v2/volumes/{volumeID}/files/{linkID}/revisions` | Files, revisions and blocks | SDK and CLI, Android, Apple, Windows | yes | yes |
@@ -204,14 +204,14 @@ Each client's route list is a `docs/inventory/<client>-api.txt` file. Routes are
 | `POST /drive/v3/volumes/{volumeID}/files/small` | Files, revisions and blocks | SDK and CLI | – | – |
 | `POST /drive/v3/volumes/{volumeID}/files/{linkID}/revisions/small` | Files, revisions and blocks | SDK and CLI | – | – |
 | `PUT /drive/v3/volumes/{volumeID}/files/{linkID}/revisions/{revisionID}` | Files, revisions and blocks | SDK and CLI | – | – |
-| `POST /drive/volumes/{volumeID}/revisions/thumbnails` | Files, revisions and blocks | SDK and CLI | – | – |
+| `POST /drive/volumes/{volumeID}/revisions/thumbnails` | Files, revisions and blocks | SDK and CLI | yes | yes |
 | `POST /drive/volumes/{volumeID}/thumbnails` | Files, revisions and blocks | SDK and CLI, Android, Apple | yes | yes |
 | `POST /drive/shares/{enc_shareID}/folders` | Folders and links | SDK and CLI, Android, Apple, Windows | – | – |
-| `GET /drive/shares/{enc_shareID}/folders/{enc_linkID}/children` | Folders and links | SDK and CLI, Android, Apple, Web, Windows | – | – |
-| `POST /drive/shares/{enc_shareID}/links/fetch_metadata` | Folders and links | SDK and CLI, Android, Apple, Web, Windows | – | – |
-| `GET /drive/shares/{enc_shareID}/links/{enc_linkID}` | Folders and links | SDK and CLI, Android, Apple, Web, Windows | – | – |
-| `POST /drive/shares/{enc_shareID}/links/{enc_linkID}/checkAvailableHashes` | Folders and links | SDK and CLI, Android, Web | – | – |
-| `PUT /drive/shares/{enc_shareID}/links/{enc_linkID}/move` | Folders and links | SDK and CLI, Android, Apple, Web, Windows | – | – |
+| `GET /drive/shares/{enc_shareID}/folders/{enc_linkID}/children` | Folders and links | SDK and CLI, Android, Apple, Web, Windows | yes | yes |
+| `POST /drive/shares/{enc_shareID}/links/fetch_metadata` | Folders and links | SDK and CLI, Android, Apple, Web, Windows | yes | yes |
+| `GET /drive/shares/{enc_shareID}/links/{enc_linkID}` | Folders and links | SDK and CLI, Android, Apple, Web, Windows | yes | yes |
+| `POST /drive/shares/{enc_shareID}/links/{enc_linkID}/checkAvailableHashes` | Folders and links | SDK and CLI, Android, Web | yes | yes |
+| `PUT /drive/shares/{enc_shareID}/links/{enc_linkID}/move` | Folders and links | SDK and CLI, Android, Apple, Web, Windows | yes | yes |
 | `PUT /drive/shares/{enc_shareID}/links/{enc_linkID}/rename` | Folders and links | SDK and CLI, Android, Apple, Windows | – | – |
 | `POST /drive/v2/volumes/{volumeID}/folders` | Folders and links | SDK and CLI, Android, Apple | yes | yes |
 | `GET /drive/v2/volumes/{volumeID}/folders/{folderID}/children` | Folders and links | SDK and CLI, Apple | yes | yes |
@@ -222,29 +222,29 @@ Each client's route list is a `docs/inventory/<client>-api.txt` file. Routes are
 | `POST /drive/v3/volumes/{volumeID}/folders` | Folders and links | SDK and CLI | – | – |
 | `POST /drive/v3/volumes/{volumeID}/links/hybrid-keys` | Folders and links | SDK and CLI | – | – |
 | `GET /drive/volumes/{volumeID}/folders/{linkID}/calculate-descendents-size` | Folders and links | SDK and CLI | yes | yes |
-| `POST /drive/volumes/{volumeID}/links/fetch_metadata` | Folders and links | SDK and CLI, Apple, Web | – | – |
+| `POST /drive/volumes/{volumeID}/links/fetch_metadata` | Folders and links | SDK and CLI, Apple, Web | yes | yes |
 | `PUT /drive/volumes/{volumeID}/links/move-multiple` | Folders and links | SDK and CLI, Android, Apple | – | – |
-| `PUT /drive/volumes/{volumeID}/links/transfer-multiple` | Folders and links | SDK and CLI, Android, Web | – | – |
-| `GET /drive/volumes/{volumeID}/links/{linkID}/context` | Folders and links | SDK and CLI, Android, Apple, Web, Windows | – | – |
+| `PUT /drive/volumes/{volumeID}/links/transfer-multiple` | Folders and links | SDK and CLI, Android, Web | yes | – |
+| `GET /drive/volumes/{volumeID}/links/{linkID}/context` | Folders and links | SDK and CLI, Android, Apple, Web, Windows | yes | yes |
 | `POST /drive/volumes/{volumeID}/links/{linkID}/copy` | Folders and links | SDK and CLI, Android, Apple | yes | yes |
-| `GET /drive/entitlements` | Other | SDK and CLI, Android, Apple | – | – |
-| `GET /drive/health/hash-check` | Other | SDK and CLI, Windows | – | – |
-| `POST /drive/health/hash-check` | Other | SDK and CLI, Windows | – | – |
+| `GET /drive/entitlements` | Other | SDK and CLI, Android, Apple | yes | yes |
+| `GET /drive/health/hash-check` | Other | SDK and CLI, Windows | yes | yes |
+| `POST /drive/health/hash-check` | Other | SDK and CLI, Windows | yes | yes |
 | `GET /drive/me/active` | Other | SDK and CLI, Android, Apple, Web, Windows | yes | yes |
 | `GET /drive/me/settings` | Other | SDK and CLI, Apple, Web | yes | yes |
 | `PUT /drive/me/settings` | Other | SDK and CLI, Apple, Web | yes | yes |
-| `POST /drive/migrations/shareaccesswithnode` | Other | SDK and CLI, Android, Web | – | – |
-| `GET /drive/migrations/shareaccesswithnode/unmigrated` | Other | SDK and CLI, Android, Web | – | – |
+| `POST /drive/migrations/shareaccesswithnode` | Other | SDK and CLI, Android, Web | yes | yes |
+| `GET /drive/migrations/shareaccesswithnode/unmigrated` | Other | SDK and CLI, Android, Web | yes | yes |
 | `POST /drive/recently-accessed-items` | Other | SDK and CLI, Android | yes | yes |
-| `POST /drive/report/share` | Other | SDK and CLI | – | – |
-| `POST /drive/report/url` | Other | SDK and CLI | – | – |
-| `GET /drive/sanitization/mhk` | Other | SDK and CLI | – | – |
-| `POST /drive/sanitization/mhk` | Other | SDK and CLI | – | – |
-| `GET /drive/v2/checklist/get-started` | Other | SDK and CLI, Apple | – | – |
-| `POST /drive/v2/checklist/get-started/seen-completed-list` | Other | SDK and CLI | – | – |
-| `GET /drive/v2/onboarding` | Other | SDK and CLI | – | – |
-| `GET /drive/v2/onboarding/fresh-account` | Other | SDK and CLI | – | – |
-| `POST /drive/v2/onboarding/fresh-account` | Other | SDK and CLI | – | – |
+| `POST /drive/report/share` | Other | SDK and CLI | yes | yes |
+| `POST /drive/report/url` | Other | SDK and CLI | yes | yes |
+| `GET /drive/sanitization/mhk` | Other | SDK and CLI | yes | yes |
+| `POST /drive/sanitization/mhk` | Other | SDK and CLI | yes | – |
+| `GET /drive/v2/checklist/get-started` | Other | SDK and CLI, Apple | yes | yes |
+| `POST /drive/v2/checklist/get-started/seen-completed-list` | Other | SDK and CLI | yes | yes |
+| `GET /drive/v2/onboarding` | Other | SDK and CLI | yes | yes |
+| `GET /drive/v2/onboarding/fresh-account` | Other | SDK and CLI | yes | yes |
+| `POST /drive/v2/onboarding/fresh-account` | Other | SDK and CLI | yes | yes |
 | `GET /contacts/v4/contacts` | Other services (payments, feature flags, telemetry, ...) | Android, Apple | – | – |
 | `POST /contacts/v4/contacts` | Other services (payments, feature flags, telemetry, ...) | Android | – | – |
 | `PUT /contacts/v4/contacts/delete` | Other services (payments, feature flags, telemetry, ...) | Android | – | – |
@@ -321,9 +321,9 @@ Each client's route list is a `docs/inventory/<client>-api.txt` file. Routes are
 | `PUT /drive/shares/{enc_shareID}/urls/{enc_urlID}` | Public links | SDK and CLI, Android, Apple | yes | yes |
 | `POST /drive/shares/{shareID}/urls/delete_multiple` | Public links | SDK and CLI | yes | – |
 | `POST /drive/unauth/blocks` | Public links | SDK and CLI | yes | – |
-| `POST /drive/unauth/report/share` | Public links | SDK and CLI | – | – |
+| `POST /drive/unauth/report/share` | Public links | SDK and CLI | yes | yes |
 | `POST /drive/unauth/v2/volumes/{volumeID}/delete_multiple` | Public links | SDK and CLI | yes | – |
-| `POST /drive/unauth/v2/volumes/{volumeID}/documents` | Public links | SDK and CLI | – | – |
+| `POST /drive/unauth/v2/volumes/{volumeID}/documents` | Public links | SDK and CLI | yes | – |
 | `POST /drive/unauth/v2/volumes/{volumeID}/files` | Public links | SDK and CLI | yes | – |
 | `POST /drive/unauth/v2/volumes/{volumeID}/files/small` | Public links | SDK and CLI | yes | – |
 | `POST /drive/unauth/v2/volumes/{volumeID}/files/{linkID}/revisions` | Public links | SDK and CLI | yes | – |
@@ -337,20 +337,20 @@ Each client's route list is a `docs/inventory/<client>-api.txt` file. Routes are
 | `POST /drive/unauth/v2/volumes/{volumeID}/links/{linkID}/checkAvailableHashes` | Public links | SDK and CLI | yes | – |
 | `PUT /drive/unauth/v2/volumes/{volumeID}/links/{linkID}/rename` | Public links | SDK and CLI | yes | – |
 | `GET /drive/unauth/v2/volumes/{volumeID}/links/{linkID}/revisions/{revisionID}/verification` | Public links | SDK and CLI | yes | – |
-| `POST /drive/unauth/v2/volumes/{volumeID}/remove-mine` | Public links | SDK and CLI | – | – |
-| `POST /drive/unauth/volumes/{volumeID}/revisions/thumbnails` | Public links | SDK and CLI | – | – |
+| `POST /drive/unauth/v2/volumes/{volumeID}/remove-mine` | Public links | SDK and CLI | yes | yes |
+| `POST /drive/unauth/volumes/{volumeID}/revisions/thumbnails` | Public links | SDK and CLI | yes | – |
 | `POST /drive/unauth/volumes/{volumeID}/thumbnails` | Public links | SDK and CLI | yes | – |
-| `GET /drive/urls/{param}` | Public links | Web | – | – |
-| `GET /drive/urls/{param}/files/{param}` | Public links | Web | – | – |
-| `POST /drive/urls/{param}/folders/{param}/delete_multiple` | Public links | Web | – | – |
-| `POST /drive/urls/{param}/links/fetch_metadata` | Public links | Web | – | – |
-| `PUT /drive/urls/{param}/links/{param}/rename` | Public links | Web | – | – |
+| `GET /drive/urls/{param}` | Public links | Web | yes | yes |
+| `GET /drive/urls/{param}/files/{param}` | Public links | Web | yes | – |
+| `POST /drive/urls/{param}/folders/{param}/delete_multiple` | Public links | Web | yes | yes |
+| `POST /drive/urls/{param}/links/fetch_metadata` | Public links | Web | yes | yes |
+| `PUT /drive/urls/{param}/links/{param}/rename` | Public links | Web | yes | yes |
 | `POST /drive/urls/{token}/auth` | Public links | SDK and CLI, Web | yes | yes |
 | `GET /drive/urls/{token}/info` | Public links | SDK and CLI, Web | yes | yes |
 | `GET /drive/urls/{token}/links/{linkID}/path` | Public links | SDK and CLI, Web | yes | yes |
-| `POST /drive/urls/{token}/security` | Public links | SDK and CLI, Web | – | – |
-| `DELETE /drive/v2/urls/{token}/bookmark` | Public links | SDK and CLI, Apple | – | – |
-| `POST /drive/v2/urls/{token}/bookmark` | Public links | SDK and CLI, Web | – | – |
+| `POST /drive/urls/{token}/security` | Public links | SDK and CLI, Web | yes | yes |
+| `DELETE /drive/v2/urls/{token}/bookmark` | Public links | SDK and CLI, Apple | yes | yes |
+| `POST /drive/v2/urls/{token}/bookmark` | Public links | SDK and CLI, Web | yes | yes |
 | `GET /drive/volumes/{enc_volumeId}/urls` | Public links | SDK and CLI, Android, Apple, Web | yes | yes |
 | `GET /drive/search/extracted-data` | Search | SDK and CLI | yes | yes |
 | `POST /drive/search/extracted-data` | Search | SDK and CLI | yes | yes |
@@ -359,19 +359,19 @@ Each client's route list is a `docs/inventory/<client>-api.txt` file. Routes are
 | `GET /drive/search/initialize` | Search | SDK and CLI | yes | yes |
 | `POST /drive/search/initialize` | Search | SDK and CLI | yes | yes |
 | `PUT /drive/shares/{shareID}/editors-can-share` | Sharing with people | SDK and CLI, Android, Apple | yes | yes |
-| `GET /drive/v2/shared-bookmarks` | Sharing with people | SDK and CLI, Apple, Web | – | – |
+| `GET /drive/v2/shared-bookmarks` | Sharing with people | SDK and CLI, Apple, Web | yes | yes |
 | `GET /drive/v2/sharedwithme` | Sharing with people | SDK and CLI, Android, Apple, Web, Windows | yes | yes |
-| `GET /drive/v2/shares/external-invitations` | Sharing with people | SDK and CLI, Web | – | – |
+| `GET /drive/v2/shares/external-invitations` | Sharing with people | SDK and CLI, Web | yes | yes |
 | `GET /drive/v2/shares/invitations` | Sharing with people | SDK and CLI, Android, Apple, Web | yes | yes |
 | `GET /drive/v2/shares/invitations/{invitationId}` | Sharing with people | SDK and CLI, Android, Apple, Web | yes | yes |
 | `POST /drive/v2/shares/invitations/{invitationId}/accept` | Sharing with people | SDK and CLI, Android, Apple, Web | yes | yes |
 | `POST /drive/v2/shares/invitations/{invitationId}/reject` | Sharing with people | SDK and CLI, Android, Apple, Web | yes | yes |
-| `POST /drive/v2/shares/{shareID}/security` | Sharing with people | SDK and CLI | – | – |
+| `POST /drive/v2/shares/{shareID}/security` | Sharing with people | SDK and CLI | yes | yes |
 | `GET /drive/v2/shares/{shareId}/external-invitations` | Sharing with people | SDK and CLI, Android, Apple, Web | yes | yes |
-| `POST /drive/v2/shares/{shareId}/external-invitations` | Sharing with people | SDK and CLI, Android, Apple, Web | – | – |
-| `DELETE /drive/v2/shares/{shareId}/external-invitations/{invitationId}` | Sharing with people | SDK and CLI, Android, Apple, Web | – | – |
-| `PUT /drive/v2/shares/{shareId}/external-invitations/{invitationId}` | Sharing with people | SDK and CLI, Android, Apple, Web | – | – |
-| `POST /drive/v2/shares/{shareId}/external-invitations/{invitationId}/sendemail` | Sharing with people | SDK and CLI, Android, Apple, Web | – | – |
+| `POST /drive/v2/shares/{shareId}/external-invitations` | Sharing with people | SDK and CLI, Android, Apple, Web | yes | yes |
+| `DELETE /drive/v2/shares/{shareId}/external-invitations/{invitationId}` | Sharing with people | SDK and CLI, Android, Apple, Web | yes | yes |
+| `PUT /drive/v2/shares/{shareId}/external-invitations/{invitationId}` | Sharing with people | SDK and CLI, Android, Apple, Web | yes | yes |
+| `POST /drive/v2/shares/{shareId}/external-invitations/{invitationId}/sendemail` | Sharing with people | SDK and CLI, Android, Apple, Web | yes | yes |
 | `GET /drive/v2/shares/{shareId}/invitations` | Sharing with people | SDK and CLI, Android, Apple, Web | yes | yes |
 | `POST /drive/v2/shares/{shareId}/invitations` | Sharing with people | SDK and CLI, Android, Apple, Web | yes | yes |
 | `DELETE /drive/v2/shares/{shareId}/invitations/{invitationId}` | Sharing with people | SDK and CLI, Android, Apple, Web | yes | yes |
@@ -381,23 +381,23 @@ Each client's route list is a `docs/inventory/<client>-api.txt` file. Routes are
 | `DELETE /drive/v2/shares/{shareId}/members/{shareMemberId}` | Sharing with people | SDK and CLI, Android, Apple, Windows | yes | yes |
 | `PUT /drive/v2/shares/{shareId}/members/{shareMemberId}` | Sharing with people | SDK and CLI, Android, Apple | yes | yes |
 | `GET /drive/v2/user-link-access` | Sharing with people | SDK and CLI, Web | yes | yes |
-| `POST /drive/shares/{enc_shareID}/folders/{enc_linkID}/delete_multiple` | Trash and delete | SDK and CLI, Android, Apple, Web | – | – |
+| `POST /drive/shares/{enc_shareID}/folders/{enc_linkID}/delete_multiple` | Trash and delete | SDK and CLI, Android, Apple, Web | yes | yes |
 | `POST /drive/shares/{shareID}/folders/{parentLinkID}/trash_multiple` | Trash and delete | SDK and CLI, Apple, Windows | – | – |
 | `DELETE /drive/shares/{shareID}/trash` | Trash and delete | SDK and CLI | – | – |
 | `GET /drive/shares/{shareID}/trash` | Trash and delete | SDK and CLI | – | – |
 | `POST /drive/shares/{shareID}/trash/delete_multiple` | Trash and delete | SDK and CLI, Apple | – | – |
 | `PUT /drive/shares/{shareID}/trash/restore_multiple` | Trash and delete | SDK and CLI | – | – |
 | `POST /drive/v2/volumes/{volumeID}/delete_multiple` | Trash and delete | SDK and CLI, Android, Apple, Windows | yes | yes |
-| `POST /drive/v2/volumes/{volumeID}/remove-mine` | Trash and delete | SDK and CLI | – | – |
-| `GET /drive/v2/volumes/{volumeID}/trash` | Trash and delete | SDK and CLI | – | – |
+| `POST /drive/v2/volumes/{volumeID}/remove-mine` | Trash and delete | SDK and CLI | yes | yes |
+| `GET /drive/v2/volumes/{volumeID}/trash` | Trash and delete | SDK and CLI | yes | yes |
 | `POST /drive/v2/volumes/{volumeID}/trash/delete_multiple` | Trash and delete | SDK and CLI, Android, Apple, Web | yes | yes |
 | `PUT /drive/v2/volumes/{volumeID}/trash/restore_multiple` | Trash and delete | SDK and CLI, Android, Apple, Web | yes | yes |
 | `POST /drive/v2/volumes/{volumeID}/trash_multiple` | Trash and delete | SDK and CLI, Android, Apple, Web | yes | yes |
 | `GET /drive/volumes/{enc_volumeId}/trash` | Trash and delete | SDK and CLI, Android, Apple, Web | yes | yes |
 | `DELETE /drive/volumes/{volumeId}/trash` | Trash and delete | SDK and CLI, Android, Apple, Web | yes | yes |
-| `GET /drive/organization/volumes` | Volumes and shares | SDK and CLI | – | – |
-| `POST /drive/organization/volumes` | Volumes and shares | SDK and CLI | – | – |
-| `GET /drive/organization/volumes/admin` | Volumes and shares | SDK and CLI | – | – |
+| `GET /drive/organization/volumes` | Volumes and shares | SDK and CLI | yes | yes |
+| `POST /drive/organization/volumes` | Volumes and shares | SDK and CLI | yes | – |
+| `GET /drive/organization/volumes/admin` | Volumes and shares | SDK and CLI | yes | yes |
 | `GET /drive/shares` | Volumes and shares | SDK and CLI, Android, Apple, Web, Windows | yes | yes |
 | `DELETE /drive/shares/{enc_shareID}` | Volumes and shares | SDK and CLI, Android, Apple, Web, Windows | yes | yes |
 | `GET /drive/shares/{enc_shareID}` | Volumes and shares | SDK and CLI, Android, Apple, Web, Windows | yes | yes |
@@ -408,5 +408,5 @@ Each client's route list is a `docs/inventory/<client>-api.txt` file. Routes are
 | `POST /drive/volumes` | Volumes and shares | SDK and CLI, Android, Apple, Web, Windows | yes | yes |
 | `POST /drive/volumes/{enc_volumeID}/shares` | Volumes and shares | SDK and CLI, Android, Apple, Web | yes | yes |
 | `GET /drive/volumes/{enc_volumeId}` | Volumes and shares | SDK and CLI, Android, Web, Windows | yes | yes |
-| `PUT /drive/volumes/{volumeID}/delete_locked` | Volumes and shares | SDK and CLI, Web | – | – |
-| `PUT /drive/volumes/{volumeID}/restore` | Volumes and shares | SDK and CLI, Web | – | – |
+| `PUT /drive/volumes/{volumeID}/delete_locked` | Volumes and shares | SDK and CLI, Web | yes | yes |
+| `PUT /drive/volumes/{volumeID}/restore` | Volumes and shares | SDK and CLI, Web | yes | – |

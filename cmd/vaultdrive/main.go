@@ -23,15 +23,17 @@ import (
 const usage = `Usage:
   vaultdrive serve       [-config FILE] [-data DIR] [-listen ADDR] [-public-url URL]
                          [-allow-signup] [-signup-quota-gb N] [-domain DOMAIN]
+                         [-max-folder-children N] [-max-folder-depth N]
+                         [-draft-ttl DURATION] [-gc-interval DURATION]
   vaultdrive user add    [-config FILE] [-data DIR] -name NAME -email EMAIL [-quota-gb N]
   vaultdrive backup      [-config FILE] [-data DIR] -out DIR
   vaultdrive healthcheck [-url URL]
 
-Every flag can also be set with an environment variable (VAULTDRIVE_DATA,
-VAULTDRIVE_LISTEN, VAULTDRIVE_PUBLIC_URL, VAULTDRIVE_ALLOW_SIGNUP,
-VAULTDRIVE_SIGNUP_QUOTA_GB, VAULTDRIVE_DOMAIN, VAULTDRIVE_QUOTA_GB) or in a
-KEY=VALUE config file named by -config or VAULTDRIVE_CONFIG. Flags win over
-the environment, and the environment wins over the file.
+Every flag can also be set with an environment variable named VAULTDRIVE_
+plus the flag name in capitals with dashes as underscores (-public-url is
+VAULTDRIVE_PUBLIC_URL), or in a KEY=VALUE config file named by -config or
+VAULTDRIVE_CONFIG. Flags win over the environment, and the environment wins
+over the file.
 
 "user add" reads the password from the VAULTDRIVE_PASSWORD environment
 variable, or from standard input when it is not set.
@@ -81,6 +83,10 @@ func serve(args []string) error {
 	allowSignup := fs.Bool("allow-signup", envBool("VAULTDRIVE_ALLOW_SIGNUP", false), "let anyone who can reach the server create an account (env VAULTDRIVE_ALLOW_SIGNUP)")
 	signupQuota := fs.Int64("signup-quota-gb", envInt("VAULTDRIVE_SIGNUP_QUOTA_GB", 5), "storage quota of a signed-up account in GiB (env VAULTDRIVE_SIGNUP_QUOTA_GB)")
 	domain := fs.String("domain", envString("VAULTDRIVE_DOMAIN", ""), "domain of new addresses (env VAULTDRIVE_DOMAIN; default: the server's host name)")
+	maxChildren := fs.Int("max-folder-children", int(envInt("VAULTDRIVE_MAX_FOLDER_CHILDREN", 0)), "most items one folder may hold (env VAULTDRIVE_MAX_FOLDER_CHILDREN; default 100000)")
+	maxDepth := fs.Int("max-folder-depth", int(envInt("VAULTDRIVE_MAX_FOLDER_DEPTH", 0)), "deepest a file or folder may be nested (env VAULTDRIVE_MAX_FOLDER_DEPTH; default 100)")
+	draftTTL := fs.Duration("draft-ttl", envDuration("VAULTDRIVE_DRAFT_TTL", server.DefaultDraftTTL), "delete upload drafts after this long without block activity (env VAULTDRIVE_DRAFT_TTL)")
+	gcInterval := fs.Duration("gc-interval", envDuration("VAULTDRIVE_GC_INTERVAL", 10*time.Minute), "how often to clean up abandoned drafts and blocks (env VAULTDRIVE_GC_INTERVAL; 0 turns it off)")
 	fs.Parse(args)
 
 	st, err := openStore(*data)
@@ -92,6 +98,8 @@ func serve(args []string) error {
 	srv, err := server.New(server.Config{
 		DataDir: *data, PublicURL: *publicURL, Logger: log,
 		AllowSignup: *allowSignup, SignupQuota: *signupQuota << 30, Domain: *domain,
+		MaxFolderChildren: *maxChildren, MaxFolderDepth: *maxDepth,
+		DraftTTL: *draftTTL,
 	}, st)
 	if err != nil {
 		return err
@@ -103,6 +111,9 @@ func serve(args []string) error {
 	// after in-flight requests finish.
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	if *gcInterval > 0 {
+		go srv.RunGC(ctx, *gcInterval)
+	}
 	errc := make(chan error, 1)
 	go func() { errc <- hs.ListenAndServe() }()
 	select {
