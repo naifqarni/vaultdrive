@@ -37,6 +37,13 @@ var configKeys = map[string]bool{
 	"VAULTDRIVE_PLAN":                   true,
 	"VAULTDRIVE_PLAN_MAX_MEMBERS":       true,
 	"VAULTDRIVE_ORG_QUOTA_GB":           true,
+	"VAULTDRIVE_SMTP_HOST":              true,
+	"VAULTDRIVE_SMTP_PORT":              true,
+	"VAULTDRIVE_SMTP_USERNAME":          true,
+	"VAULTDRIVE_SMTP_PASSWORD":          true,
+	"VAULTDRIVE_SMTP_FROM":              true,
+	"VAULTDRIVE_SMTP_SECURITY":          true,
+	"VAULTDRIVE_BRAND_NAME":             true,
 	"VAULTDRIVE_HOST":                   true, // used by the Caddyfile, ignored by the server
 }
 
