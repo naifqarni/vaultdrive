@@ -1,0 +1,584 @@
+package server
+
+import (
+	"crypto/hmac"
+	"crypto/rand"
+	"database/sql"
+	"encoding/base64"
+	"errors"
+	"net/http"
+	"strings"
+	"time"
+
+	"github.com/ProtonMail/go-srp"
+
+	"github.com/naifqarni/endtoenddrive/internal/srpmod"
+	"github.com/naifqarni/endtoenddrive/internal/store"
+)
+
+// Public links ("share URLs").
+//
+// The owner of a share creates a URL with a random password, optionally plus
+// a custom one. The client derives an SRP verifier from that password and a
+// key that unlocks the share passphrase, so the server can check a visitor's
+// password without learning it. A visitor who proves the password gets a
+// short-lived public session that can read, and with editor rights write,
+// below the shared link through the /drive/unauth/ routes.
+
+const (
+	publicSessionTTL = 12 * time.Hour
+	maxURLLifetime   = 90 * 24 * time.Hour
+	crockford        = "0123456789ABCDEFGHJKMNPQRSTVWXYZ"
+)
+
+func (s *Server) publicRoutes() {
+	s.handle("GET /drive/shares/{shareID}/urls", true, s.listShareURLs)
+	s.handle("POST /drive/shares/{shareID}/urls", true, s.createShareURL)
+	s.handle("PUT /drive/shares/{shareID}/urls/{urlID}", true, s.updateShareURL)
+	s.handle("DELETE /drive/shares/{shareID}/urls/{urlID}", true, s.deleteShareURL)
+	s.handle("POST /drive/shares/{shareID}/urls/delete_multiple", true, s.deleteShareURLs)
+	s.handle("GET /drive/volumes/{volumeID}/urls", true, s.listVolumeURLs)
+
+	s.handle("GET /drive/urls/{token}/info", false, s.publicInfo)
+	s.handle("POST /drive/urls/{token}/auth", false, s.publicAuth)
+	s.handlePublic("GET /drive/urls/{token}/links/{linkID}/path", s.publicPath)
+
+	// The same operations as the signed-in routes, for public-link sessions.
+	u := "/drive/unauth/v2/volumes/{volumeID}"
+	s.handlePublic("POST "+u+"/links", s.loadLinks)
+	s.handlePublic("GET "+u+"/folders/{linkID}/children", s.listChildren)
+	s.handlePublic("POST "+u+"/folders", s.createFolder)
+	s.handlePublic("PUT "+u+"/links/{linkID}/rename", s.renameLink)
+	s.handlePublic("POST "+u+"/links/{linkID}/checkAvailableHashes", s.checkAvailableHashes)
+	s.handlePublic("POST "+u+"/delete_multiple", s.deleteDraftLinks)
+	s.handlePublic("POST "+u+"/files", s.createDraftFile)
+	s.handlePublic("POST "+u+"/files/small", s.uploadSmallFile)
+	s.handlePublic("POST "+u+"/files/{linkID}/revisions", s.createDraftRevision)
+	s.handlePublic("POST "+u+"/files/{linkID}/revisions/small", s.uploadSmallRevision)
+	s.handlePublic("GET "+u+"/files/{linkID}/revisions/{revisionID}", s.getRevisionDetails)
+	s.handlePublic("PUT "+u+"/files/{linkID}/revisions/{revisionID}", s.commitRevision)
+	s.handlePublic("DELETE "+u+"/files/{linkID}/revisions/{revisionID}", s.deleteRevision)
+	s.handlePublic("GET "+u+"/links/{linkID}/revisions/{revisionID}/verification", s.getVerification)
+	s.handlePublic("POST /drive/unauth/blocks", s.requestBlockUpload)
+	s.handlePublic("POST /drive/unauth/volumes/{volumeID}/thumbnails", s.getThumbnails)
+}
+
+// authenticateAny accepts a user session or a public-link session.
+func (s *Server) authenticateAny(c *ctx) error {
+	uid := c.r.Header.Get("x-pm-uid")
+	var urlID, accessHash string
+	var expires int64
+	err := s.st.DB.QueryRow(`SELECT share_url_id, access_hash, expires FROM public_sessions WHERE uid=?`, uid).Scan(&urlID, &accessHash, &expires)
+	if errors.Is(err, sql.ErrNoRows) {
+		return s.authenticate(c)
+	}
+	if err != nil {
+		return err
+	}
+	token, _ := strings.CutPrefix(c.r.Header.Get("Authorization"), "Bearer ")
+	if !hmac.Equal([]byte(accessHash), []byte(hashToken(token))) || expires < store.Now() {
+		return errf(http.StatusUnauthorized, 401, "Invalid access token")
+	}
+	if _, err := s.activeURL(urlID); err != nil {
+		return errf(422, codeNotExists, "The link is no longer available")
+	}
+	c.uid, c.publicURL = uid, urlID
+	return nil
+}
+
+type shareURL struct {
+	ID, ShareID, Token, CreatorEmail                                   string
+	Permissions, Flags                                                 int
+	URLPasswordSalt, SharePasswordSalt, Verifier, ModulusID, KeyPacket string
+	Password                                                           string
+	Name                                                               sql.NullString
+	MaxAccesses, NumAccesses                                           int
+	Expires, LastAccess                                                sql.NullInt64
+	Created                                                            int64
+	// From the share.
+	VolumeID, LinkID, ShareKey, SharePassphrase string
+}
+
+const shareURLCols = `u.id, u.share_id, u.token, u.creator_email, u.permissions, u.flags, u.url_password_salt, u.share_password_salt,
+	u.srp_verifier, u.srp_modulus_id, u.share_passphrase_key_packet, u.password, u.name, u.max_accesses, u.num_accesses, u.expires,
+	u.last_access, u.created, s.volume_id, s.link_id, s.key, s.passphrase`
+
+func scanShareURL(r scanner) (*shareURL, error) {
+	u := &shareURL{}
+	err := r.Scan(&u.ID, &u.ShareID, &u.Token, &u.CreatorEmail, &u.Permissions, &u.Flags, &u.URLPasswordSalt, &u.SharePasswordSalt,
+		&u.Verifier, &u.ModulusID, &u.KeyPacket, &u.Password, &u.Name, &u.MaxAccesses, &u.NumAccesses, &u.Expires,
+		&u.LastAccess, &u.Created, &u.VolumeID, &u.LinkID, &u.ShareKey, &u.SharePassphrase)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, errNotFound
+	}
+	return u, err
+}
+
+func (s *Server) getShareURL(where string, args ...any) (*shareURL, error) {
+	return scanShareURL(s.st.DB.QueryRow(`SELECT `+shareURLCols+` FROM share_urls u JOIN shares s ON s.id=u.share_id WHERE `+where, args...))
+}
+
+// activeURL loads a share URL that can still be used.
+func (s *Server) activeURL(id string) (*shareURL, error) {
+	u, err := s.getShareURL(`u.id=?`, id)
+	if err != nil {
+		return nil, err
+	}
+	if u.Expires.Valid && u.Expires.Int64 < store.Now() {
+		return nil, errf(422, codeNotExists, "This link has expired")
+	}
+	var state int
+	if err := s.st.DB.QueryRow(`SELECT state FROM links WHERE id=?`, u.LinkID).Scan(&state); err != nil || state != stateActive {
+		return nil, errNotFound
+	}
+	return u, nil
+}
+
+// publicAccess gives a public-link session the URL's rights below its link.
+func (s *Server) publicAccess(urlID, volumeID string) (*access, error) {
+	u, err := s.activeURL(urlID)
+	if err != nil {
+		return nil, err
+	}
+	if u.VolumeID != volumeID {
+		return nil, errNotFound
+	}
+	return &access{volumeID: volumeID, public: true, roots: map[string]int{u.LinkID: u.Permissions}}, nil
+}
+
+func (c *ctx) shareURLJSON(u *shareURL) J {
+	return J{
+		"Token": u.Token, "ShareURLID": u.ID, "ShareID": u.ShareID, "PublicUrl": c.baseURL() + "/urls/" + u.Token,
+		"ExpirationTime": nullInt(u.Expires), "LastAccessTime": nullInt(u.LastAccess), "CreateTime": u.Created,
+		"MaxAccesses": u.MaxAccesses, "NumAccesses": u.NumAccesses, "CreatorEmail": u.CreatorEmail, "Permissions": u.Permissions,
+		"Flags": u.Flags, "UrlPasswordSalt": u.URLPasswordSalt, "SharePasswordSalt": u.SharePasswordSalt, "SRPVerifier": u.Verifier,
+		"SRPModulusID": u.ModulusID, "Password": u.Password, "SharePassphraseKeyPacket": u.KeyPacket, "Name": nullStr(u.Name),
+	}
+}
+
+func newURLToken() string {
+	b := make([]byte, 10)
+	if _, err := rand.Read(b); err != nil {
+		panic(err)
+	}
+	out := make([]byte, len(b))
+	for i, x := range b {
+		out[i] = crockford[int(x)%len(crockford)]
+	}
+	return string(out)
+}
+
+func (s *Server) listShareURLs(c *ctx) (J, error) {
+	sh, err := s.manageShare(s.st.DB, c.userID, c.r.PathValue("shareID"))
+	if err != nil {
+		return nil, err
+	}
+	rows, err := s.st.DB.Query(`SELECT `+shareURLCols+` FROM share_urls u JOIN shares s ON s.id=u.share_id WHERE u.share_id=? ORDER BY u.created`, sh.ID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []J{}
+	for rows.Next() {
+		u, err := scanShareURL(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, c.shareURLJSON(u))
+	}
+	return J{"ShareURLs": out, "Links": J{}}, rows.Err()
+}
+
+type shareURLReq struct {
+	CreatorEmail                                                  string
+	Permissions, Flags, MaxAccesses                               *int
+	UrlPasswordSalt, SharePasswordSalt, SRPVerifier, SRPModulusID *string
+	SharePassphraseKeyPacket, Password, Name                      *string
+	ExpirationTime, ExpirationDuration                            *int64
+}
+
+// expiry turns the request's expiration fields into a unix time, or nil.
+func (r *shareURLReq) expiry() (any, error) {
+	now := time.Now()
+	var t time.Time
+	switch {
+	case r.ExpirationDuration != nil && *r.ExpirationDuration > 0:
+		t = now.Add(time.Duration(*r.ExpirationDuration) * time.Second)
+	case r.ExpirationTime != nil && *r.ExpirationTime > 0:
+		t = time.Unix(*r.ExpirationTime, 0)
+	default:
+		return nil, nil
+	}
+	if t.Before(now) || t.After(now.Add(maxURLLifetime+time.Hour)) {
+		return nil, errf(422, codeInvalidValue, "The expiration time must be within the next 90 days")
+	}
+	return t.Unix(), nil
+}
+
+func validVerifier(b64 string) bool {
+	v, err := base64.StdEncoding.DecodeString(b64)
+	return err == nil && len(v) == 256
+}
+
+func (s *Server) createShareURL(c *ctx) (J, error) {
+	var req shareURLReq
+	if err := c.body(&req); err != nil {
+		return nil, err
+	}
+	str := func(p *string) string {
+		if p == nil {
+			return ""
+		}
+		return *p
+	}
+	if req.Permissions == nil || (*req.Permissions != permRead && *req.Permissions != permWrite) || req.Flags == nil ||
+		str(req.UrlPasswordSalt) == "" || str(req.SharePasswordSalt) == "" || !validVerifier(str(req.SRPVerifier)) ||
+		str(req.SharePassphraseKeyPacket) == "" || str(req.Password) == "" {
+		return nil, errBadInput
+	}
+	if str(req.SRPModulusID) != srpmod.ID {
+		return nil, errf(422, codeInvalidValue, "Unknown SRP modulus")
+	}
+	exp, err := req.expiry()
+	if err != nil {
+		return nil, err
+	}
+	sh, err := s.manageShare(s.st.DB, c.userID, c.r.PathValue("shareID"))
+	if err != nil {
+		return nil, err
+	}
+	var n int
+	if err := s.st.DB.QueryRow(`SELECT COUNT(*) FROM addresses WHERE user_id=? AND email=?`, c.userID, req.CreatorEmail).Scan(&n); err != nil || n == 0 {
+		return nil, errf(422, codeInvalidValue, "The creator address is not yours")
+	}
+	if err := s.st.DB.QueryRow(`SELECT COUNT(*) FROM share_urls WHERE share_id=?`, sh.ID).Scan(&n); err != nil {
+		return nil, err
+	}
+	if n > 0 {
+		return nil, errf(422, codeAlreadyExists, "This item already has a public link")
+	}
+	maxAcc := 0
+	if req.MaxAccesses != nil {
+		maxAcc = *req.MaxAccesses
+	}
+	id := store.NewID()
+	err = s.st.Tx(func(tx *sql.Tx) error {
+		if _, err := tx.Exec(`INSERT INTO share_urls(id,share_id,token,creator_email,permissions,flags,url_password_salt,share_password_salt,
+			srp_verifier,srp_modulus_id,share_passphrase_key_packet,password,name,max_accesses,expires,created) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+			id, sh.ID, newURLToken(), req.CreatorEmail, *req.Permissions, *req.Flags, *req.UrlPasswordSalt, *req.SharePasswordSalt,
+			*req.SRPVerifier, *req.SRPModulusID, *req.SharePassphraseKeyPacket, *req.Password, optStr(req.Name), maxAcc, exp, store.Now()); err != nil {
+			return err
+		}
+		l, err := getLink(tx, sh.VolumeID, sh.LinkID)
+		if err != nil {
+			return err
+		}
+		return addEvent(tx, sh.VolumeID, evUpdateMeta, l)
+	})
+	if err != nil {
+		return nil, err
+	}
+	u, err := s.getShareURL(`u.id=?`, id)
+	if err != nil {
+		return nil, err
+	}
+	return J{"ShareURL": c.shareURLJSON(u)}, nil
+}
+
+func (s *Server) updateShareURL(c *ctx) (J, error) {
+	var req shareURLReq
+	if err := c.body(&req); err != nil {
+		return nil, err
+	}
+	sh, err := s.manageShare(s.st.DB, c.userID, c.r.PathValue("shareID"))
+	if err != nil {
+		return nil, err
+	}
+	u, err := s.getShareURL(`u.id=? AND u.share_id=?`, c.r.PathValue("urlID"), sh.ID)
+	if err != nil {
+		return nil, err
+	}
+	exp, err := req.expiry()
+	if err != nil {
+		return nil, err
+	}
+	set := func(dst *string, p *string) {
+		if p != nil && *p != "" {
+			*dst = *p
+		}
+	}
+	if req.Permissions != nil {
+		if *req.Permissions != permRead && *req.Permissions != permWrite {
+			return nil, errBadInput
+		}
+		u.Permissions = *req.Permissions
+	}
+	if req.Flags != nil {
+		u.Flags = *req.Flags
+	}
+	if req.MaxAccesses != nil {
+		u.MaxAccesses = *req.MaxAccesses
+	}
+	if req.SRPVerifier != nil && *req.SRPVerifier != "" && !validVerifier(*req.SRPVerifier) {
+		return nil, errBadInput
+	}
+	if req.SRPModulusID != nil && *req.SRPModulusID != "" && *req.SRPModulusID != srpmod.ID {
+		return nil, errf(422, codeInvalidValue, "Unknown SRP modulus")
+	}
+	newPassword := req.SRPVerifier != nil && *req.SRPVerifier != "" && *req.SRPVerifier != u.Verifier
+	set(&u.URLPasswordSalt, req.UrlPasswordSalt)
+	set(&u.SharePasswordSalt, req.SharePasswordSalt)
+	set(&u.Verifier, req.SRPVerifier)
+	set(&u.KeyPacket, req.SharePassphraseKeyPacket)
+	set(&u.Password, req.Password)
+	if req.Name != nil {
+		u.Name = sql.NullString{String: *req.Name, Valid: *req.Name != ""}
+	}
+	err = s.st.Tx(func(tx *sql.Tx) error {
+		if _, err := tx.Exec(`UPDATE share_urls SET permissions=?, flags=?, max_accesses=?, url_password_salt=?, share_password_salt=?, srp_verifier=?,
+			share_passphrase_key_packet=?, password=?, name=?, expires=? WHERE id=?`, u.Permissions, u.Flags, u.MaxAccesses, u.URLPasswordSalt,
+			u.SharePasswordSalt, u.Verifier, u.KeyPacket, u.Password, nullStr(u.Name), exp, u.ID); err != nil {
+			return err
+		}
+		if newPassword {
+			// Visitors who signed in with the old password lose access.
+			_, err := tx.Exec(`DELETE FROM public_sessions WHERE share_url_id=?`, u.ID)
+			return err
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	if u, err = s.getShareURL(`u.id=?`, u.ID); err != nil {
+		return nil, err
+	}
+	return J{"ShareURL": c.shareURLJSON(u)}, nil
+}
+
+func (s *Server) removeShareURL(tx *sql.Tx, shareID, urlID string) error {
+	if _, err := tx.Exec(`DELETE FROM public_sessions WHERE share_url_id=?`, urlID); err != nil {
+		return err
+	}
+	return changed(tx.Exec(`DELETE FROM share_urls WHERE id=? AND share_id=?`, urlID, shareID))
+}
+
+func (s *Server) deleteShareURL(c *ctx) (J, error) {
+	return J{}, s.st.Tx(func(tx *sql.Tx) error {
+		sh, err := s.manageShare(tx, c.userID, c.r.PathValue("shareID"))
+		if err != nil {
+			return err
+		}
+		return s.removeShareURL(tx, sh.ID, c.r.PathValue("urlID"))
+	})
+}
+
+func (s *Server) deleteShareURLs(c *ctx) (J, error) {
+	var req struct{ ShareURLIDs []string }
+	if err := c.body(&req); err != nil {
+		return nil, err
+	}
+	sh, err := s.manageShare(s.st.DB, c.userID, c.r.PathValue("shareID"))
+	if err != nil {
+		return nil, err
+	}
+	responses := []J{}
+	for _, id := range req.ShareURLIDs {
+		err := s.st.Tx(func(tx *sql.Tx) error { return s.removeShareURL(tx, sh.ID, id) })
+		resp := J{"Code": codeOK}
+		var ae *apiError
+		if errors.As(err, &ae) {
+			resp = J{"Code": ae.Code, "Error": ae.Message}
+		} else if err != nil {
+			return nil, err
+		}
+		responses = append(responses, J{"ShareURLID": id, "Response": resp})
+	}
+	return J{"Code": codeOKMany, "Responses": responses}, nil
+}
+
+func (s *Server) listVolumeURLs(c *ctx) (J, error) {
+	a, err := c.access()
+	if err != nil {
+		return nil, err
+	}
+	if err := a.ownerOnly(); err != nil {
+		return nil, err
+	}
+	var mainShare string
+	if err := s.st.DB.QueryRow(`SELECT share_id FROM volumes WHERE id=?`, a.volumeID).Scan(&mainShare); err != nil {
+		return nil, err
+	}
+	rows, err := s.st.DB.Query(`SELECT `+shareURLCols+` FROM share_urls u JOIN shares s ON s.id=u.share_id JOIN links l ON l.id=s.link_id
+		WHERE s.volume_id=? AND l.state=1 ORDER BY u.created`, a.volumeID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []J{}
+	for rows.Next() {
+		u, err := scanShareURL(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, J{"ContextShareID": mainShare, "ShareURLs": []J{c.shareURLJSON(u)}, "LinkIDs": []string{u.LinkID}})
+	}
+	return J{"ShareURLContexts": out, "More": false}, rows.Err()
+}
+
+// publicURLByToken loads a usable share URL by its public token.
+func (s *Server) publicURLByToken(token string) (*shareURL, error) {
+	u, err := s.getShareURL(`u.token=?`, token)
+	if err != nil {
+		return nil, err
+	}
+	return s.activeURL(u.ID)
+}
+
+func (s *Server) publicInfo(c *ctx) (J, error) {
+	u, err := s.publicURLByToken(c.r.PathValue("token"))
+	if err != nil {
+		return nil, err
+	}
+	if u.MaxAccesses > 0 && u.NumAccesses >= u.MaxAccesses {
+		return nil, errf(422, codeNotExists, "This link has reached its access limit")
+	}
+	verifier, err := base64.StdEncoding.DecodeString(u.Verifier)
+	if err != nil {
+		return nil, err
+	}
+	srv, err := srp.NewServerFromSigned(srpmod.Signed, verifier, 2048)
+	if err != nil {
+		return nil, err
+	}
+	challenge, err := srv.GenerateChallenge()
+	if err != nil {
+		return nil, err
+	}
+	session := newToken()
+	s.mu.Lock()
+	s.srp[session] = &srpSession{server: srv, user: "url:" + u.ID, name: "url:" + u.Token, expires: time.Now().Add(srpSessionTTL)}
+	s.mu.Unlock()
+
+	// A signed-in user who can already reach the link is told so.
+	var direct any
+	if s.authenticate(&ctx{s: s, w: c.w, r: c.r}) == nil {
+		cc := &ctx{s: s, w: c.w, r: c.r}
+		s.authenticate(cc)
+		if a, err := s.volumeAccess(cc.userID, u.VolumeID); err == nil {
+			if p, err := a.perms(s.st.DB, u.LinkID); err == nil && p != 0 {
+				direct = J{"VolumeID": u.VolumeID, "LinkID": u.LinkID, "DirectPermissions": p, "PublicPermissions": u.Permissions}
+			}
+		}
+	}
+	return J{
+		"Modulus": srpmod.Signed, "ServerEphemeral": base64.StdEncoding.EncodeToString(challenge), "UrlPasswordSalt": u.URLPasswordSalt,
+		"SRPSession": session, "Version": 4, "Flags": u.Flags, "IsDoc": false, "VendorType": 0, "DirectAccess": direct,
+	}, nil
+}
+
+func (s *Server) publicAuth(c *ctx) (J, error) {
+	var req struct{ ClientEphemeral, ClientProof, SRPSession string }
+	if err := c.body(&req); err != nil {
+		return nil, err
+	}
+	token := c.r.PathValue("token")
+	failKey := "url:" + token
+	wrong := errf(422, codeNotAllowedToGrant, "Incorrect password")
+
+	s.mu.Lock()
+	sess := s.srp[req.SRPSession]
+	delete(s.srp, req.SRPSession)
+	fc := s.fails[failKey]
+	if fc != nil && time.Since(fc.since) > loginFailWindow {
+		delete(s.fails, failKey)
+		fc = nil
+	}
+	blocked := fc != nil && fc.n >= maxLoginFails
+	s.mu.Unlock()
+	if blocked {
+		return nil, errf(422, codeTooManyAttempts, "Too many failed attempts. Please try again later")
+	}
+	fail := func() (J, error) {
+		s.mu.Lock()
+		if s.fails[failKey] == nil {
+			s.fails[failKey] = &failCount{since: time.Now()}
+		}
+		s.fails[failKey].n++
+		s.mu.Unlock()
+		return nil, wrong
+	}
+	u, err := s.publicURLByToken(token)
+	if err != nil {
+		return nil, err
+	}
+	if sess == nil || sess.user != "url:"+u.ID || sess.expires.Before(time.Now()) {
+		return fail()
+	}
+	eph, err1 := base64.StdEncoding.DecodeString(req.ClientEphemeral)
+	proof, err2 := base64.StdEncoding.DecodeString(req.ClientProof)
+	if err1 != nil || err2 != nil {
+		return fail()
+	}
+	serverProof, err := sess.server.VerifyProofs(eph, proof)
+	if err != nil {
+		return fail()
+	}
+	s.mu.Lock()
+	delete(s.fails, failKey)
+	s.mu.Unlock()
+
+	uid, access := newToken(), newToken()
+	err = s.st.Tx(func(tx *sql.Tx) error {
+		if _, err := tx.Exec(`DELETE FROM public_sessions WHERE expires<?`, store.Now()); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(`INSERT INTO public_sessions(uid,share_url_id,access_hash,expires) VALUES(?,?,?,?)`,
+			uid, u.ID, hashToken(access), time.Now().Add(publicSessionTTL).Unix()); err != nil {
+			return err
+		}
+		_, err := tx.Exec(`UPDATE share_urls SET num_accesses=num_accesses+1, last_access=? WHERE id=?`, store.Now(), u.ID)
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	return J{
+		"UID": uid, "AccessToken": access, "ExpiresIn": int(publicSessionTTL.Seconds()), "TokenType": "Bearer",
+		"ServerProof": base64.StdEncoding.EncodeToString(serverProof),
+		"Share": J{"VolumeID": u.VolumeID, "LinkID": u.LinkID, "SharePasswordSalt": u.SharePasswordSalt,
+			"SharePassphrase": u.SharePassphrase, "ShareKey": u.ShareKey, "PublicPermissions": u.Permissions},
+	}, nil
+}
+
+// publicPath lists the IDs from a link up to the top of the public link.
+func (s *Server) publicPath(c *ctx) (J, error) {
+	u, err := s.publicURLByToken(c.r.PathValue("token"))
+	if err != nil {
+		return nil, err
+	}
+	a, err := c.accessTo(u.VolumeID)
+	if err != nil {
+		return nil, err
+	}
+	if a.public && a.roots[u.LinkID] == 0 {
+		return nil, errNotFound // a session for another link
+	}
+	linkID := c.r.PathValue("linkID")
+	if err := a.need(s.st.DB, linkID, permRead); err != nil {
+		return nil, err
+	}
+	ids := []string{}
+	for cur, depth := linkID, 0; cur != "" && depth < 1000; depth++ {
+		var parent sql.NullString
+		if err := s.st.DB.QueryRow(`SELECT parent_id FROM links WHERE volume_id=? AND id=?`, u.VolumeID, cur).Scan(&parent); err != nil {
+			return nil, err
+		}
+		if cur == u.LinkID || !parent.Valid {
+			break
+		}
+		ids = append(ids, parent.String)
+		cur = parent.String
+	}
+	return J{"ParentLinkIDs": ids}, nil
+}

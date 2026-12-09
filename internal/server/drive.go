@@ -138,12 +138,22 @@ const (
 type access struct {
 	userID, volumeID string
 	owner            bool
+	public           bool           // a visitor of a public link
 	roots            map[string]int // share root link ID -> permissions
 }
 
 // access resolves the caller's rights in the volume named in the path.
 func (c *ctx) access() (*access, error) {
-	return c.s.volumeAccess(c.userID, c.r.PathValue("volumeID"))
+	return c.accessTo(c.r.PathValue("volumeID"))
+}
+
+// accessTo resolves the caller's rights in a volume, for a user session or a
+// public-link session.
+func (c *ctx) accessTo(volumeID string) (*access, error) {
+	if c.publicURL != "" {
+		return c.s.publicAccess(c.publicURL, volumeID)
+	}
+	return c.s.volumeAccess(c.userID, volumeID)
 }
 
 func (s *Server) volumeAccess(userID, volumeID string) (*access, error) {
@@ -257,7 +267,17 @@ func (s *Server) linkJSON(q querier, a *access, l *link, ownerEmail string) (J, 
 	if !a.owner && a.roots[l.ID] != 0 {
 		parentID = nil
 		directPerms = a.roots[l.ID]
-		if membership, err = s.membershipJSON(q, a.userID, shareID); err != nil {
+		if !a.public {
+			if membership, err = s.membershipJSON(q, a.userID, shareID); err != nil {
+				return nil, err
+			}
+		}
+	}
+	if sharing != nil {
+		var urlID string
+		if err := q.QueryRow(`SELECT id FROM share_urls WHERE share_id=? LIMIT 1`, shareID).Scan(&urlID); err == nil {
+			sharing.(J)["ShareURLID"] = urlID
+		} else if !errors.Is(err, sql.ErrNoRows) {
 			return nil, err
 		}
 	}
@@ -1169,6 +1189,11 @@ func (s *Server) listEventsV1(c *ctx) (J, error) {
 	res, err := s.listEvents(c)
 	if err != nil {
 		return nil, err
+	}
+	if res["Refresh"].(bool) {
+		// The legacy clients recover from 2061 by fetching latest; a Refresh
+		// flag here would sign Android out of its main volume.
+		return nil, errf(422, codeEventCursorExpired, "The event ID is invalid or has expired")
 	}
 	a, err := c.access()
 	if err != nil {
