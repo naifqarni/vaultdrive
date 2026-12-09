@@ -21,12 +21,12 @@ The inventory is one route list per client in `docs/inventory/<client>-api.txt`,
 
 | Client | Routes it calls | Implemented | Contract-tested |
 |---|---:|---:|---:|
-| SDK and CLI | 211 | 140 (66%) | 125 (59%) |
-| Android | 202 | 127 (62%) | 125 (61%) |
-| Apple | 170 | 99 (58%) | 98 (57%) |
-| Web | 119 | 89 (74%) | 88 (73%) |
-| Windows | 74 | 54 (72%) | 54 (72%) |
-| **All clients (distinct routes)** | 373 | 210 (56%) | 194 (52%) |
+| SDK and CLI | 211 | 165 (78%) | 148 (70%) |
+| Android | 202 | 142 (70%) | 139 (68%) |
+| Apple | 170 | 114 (67%) | 113 (66%) |
+| Web | 119 | 118 (99%) | 114 (95%) |
+| Windows | 74 | 59 (79%) | 59 (79%) |
+| **All clients (distinct routes)** | 373 | 240 (64%) | 221 (59%) |
 
 **By feature area (all clients)**
 
@@ -35,16 +35,16 @@ The inventory is one route list per client in `docs/inventory/<client>-api.txt`,
 | Account (login, keys, sessions) | 130 | 80 (61%) | 80 (61%) |
 | Computers (sync devices) | 5 | 5 (100%) | 5 (100%) |
 | Events | 5 | 5 (100%) | 5 (100%) |
-| Files, revisions and blocks | 29 | 12 (41%) | 12 (41%) |
-| Folders and links | 21 | 8 (38%) | 8 (38%) |
-| Other | 18 | 4 (22%) | 4 (22%) |
+| Files, revisions and blocks | 29 | 15 (51%) | 15 (51%) |
+| Folders and links | 21 | 16 (76%) | 15 (71%) |
+| Other | 18 | 6 (33%) | 6 (33%) |
 | Other services (payments, feature flags, telemetry, ...) | 41 | 5 (12%) | 4 (9%) |
 | Photos and albums | 29 | 29 (100%) | 28 (96%) |
-| Public links | 37 | 25 (67%) | 11 (29%) |
+| Public links | 37 | 33 (89%) | 18 (48%) |
 | Search | 6 | 6 (100%) | 6 (100%) |
-| Sharing with people | 23 | 16 (69%) | 16 (69%) |
-| Trash and delete | 14 | 6 (42%) | 6 (42%) |
-| Volumes and shares | 15 | 9 (60%) | 9 (60%) |
+| Sharing with people | 23 | 22 (95%) | 22 (95%) |
+| Trash and delete | 14 | 7 (50%) | 7 (50%) |
+| Volumes and shares | 15 | 11 (73%) | 10 (66%) |
 <!-- coverage:end -->
 
 The full per-route list is in [docs/inventory/coverage.md](docs/inventory/coverage.md). What the columns mean:
