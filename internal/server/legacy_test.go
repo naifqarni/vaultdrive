@@ -98,3 +98,27 @@ func TestLegacyShareRoutes(t *testing.T) {
 		t.Fatal("deleted folder still readable")
 	}
 }
+
+// TestDocumentsAndMaintenance covers document creation and the migration
+// and volume recovery routes that have nothing to do on this server.
+func TestDocumentsAndMaintenance(t *testing.T) {
+	c, v, root := setup(t)
+	shareID := c.ok("GET", "/drive/v2/shares/my-files", nil)["Share"].(J)["ShareID"].(string)
+	doc := c.ok("POST", "/drive/shares/"+shareID+"/documents", J{"ParentLinkID": root, "Name": "enc:doc", "Hash": "hash:doc",
+		"NodeKey": "k", "NodePassphrase": "p", "NodePassphraseSignature": "s", "SignatureAddress": "alice@example.test",
+		"ContentKeyPacket": base64.StdEncoding.EncodeToString(randBytes(64)), "ContentKeyPacketSignature": "cks",
+		"ManifestSignature": "m", "DocumentType": 1})["Document"].(J)
+	l := c.links(v, doc["LinkID"].(string))[0].(J)
+	if l["Link"].(J)["State"].(float64) != 1 || l["File"].(J)["MediaType"] != "application/vnd.proton.doc" ||
+		l["File"].(J)["ActiveRevision"].(J)["RevisionID"] != doc["RevisionID"] {
+		t.Fatalf("document link: %v", l)
+	}
+	if got := c.ok("GET", "/drive/migrations/shareaccesswithnode/unmigrated", nil)["ShareIDs"].([]any); len(got) != 0 {
+		t.Fatalf("unmigrated shares: %v", got)
+	}
+	c.ok("POST", "/drive/migrations/shareaccesswithnode", J{"PassphraseNodeKeyPackets": []J{}, "UnreadableShareIDs": []string{}})
+	c.ok("PUT", "/drive/volumes/"+v+"/delete_locked", nil)
+	if status, _ := c.call("PUT", "/drive/volumes/"+v+"/restore", J{"SignatureAddress": "alice@example.test", "MainShares": []J{}}); status != 422 {
+		t.Fatal("restoring a volume that is not locked succeeded")
+	}
+}
