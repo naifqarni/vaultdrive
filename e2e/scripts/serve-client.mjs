@@ -6,6 +6,22 @@
 //   API_STRIP_PREFIX  "1" to forward /api/x as /x             (default: forward /api/x as is)
 //   CLIENT_DIST       path to the built client                (default .cache/WebClients/applications/drive/dist)
 //   PORT              port to listen on                       (default 4173)
+//   DOCS_DIST         built Docs client                       (default .cache/docs-WebClients/applications/docs/dist)
+//   DOCS_EDITOR_DIST  built Docs editor                       (default .cache/docs-WebClients/applications/docs-editor/dist)
+//   DOCS_DOMAIN       domain Docs is served under             (default vaultdrive.localhost)
+//   DOCS_SERVER_COMPAT "1" to also work with a server older than the Docs fixes (see below)
+//
+// Proton's apps find each other by host name: Drive opens a document at docs.<its domain>,
+// Docs loads its editor from docs-editor.<domain> and opens its realtime websocket at
+// docs-rts.<domain>/websockets; some calls go to <app>-api.<domain>. Browsers resolve every
+// *.localhost name to the loopback address, so all of them reach this server, which picks the
+// app by the first label of the Host header. docs-rts.* and *-api.* go to the server under test
+// as they are, websocket upgrades included.
+//
+// Those host names only work out when the domain has two labels or more: from
+// docs.localhost the editor would compute docs.docs.localhost as its parent's origin and refuse
+// to talk to it. So Docs on a shorter host (Drive at http://localhost:4173 opens
+// docs.localhost) is redirected to docs.<DOCS_DOMAIN>, keeping the path.
 import { createReadStream, existsSync, statSync } from 'node:fs';
 import http from 'node:http';
 import https from 'node:https';
@@ -17,6 +33,12 @@ const dist = resolve(process.env.CLIENT_DIST || join(here, '..', '.cache/WebClie
 const target = new URL(process.env.API_TARGET || 'http://127.0.0.1:8080');
 const stripPrefix = process.env.API_STRIP_PREFIX === '1';
 const port = Number(process.env.PORT || 4173);
+const docsDist = resolve(process.env.DOCS_DIST || join(here, '..', '.cache/docs-WebClients/applications/docs/dist'));
+const editorDist = resolve(
+    process.env.DOCS_EDITOR_DIST || join(here, '..', '.cache/docs-WebClients/applications/docs-editor/dist')
+);
+const docsDomain = process.env.DOCS_DOMAIN || 'vaultdrive.localhost';
+const serverCompat = process.env.DOCS_SERVER_COMPAT === '1';
 
 if (process.env.E2E_ALLOW_REMOTE !== '1' && !['127.0.0.1', 'localhost', '[::1]'].includes(target.hostname)) {
     console.error(`serve-client: API_TARGET ${target} is not a loopback address; set E2E_ALLOW_REMOTE=1 to proxy to a remote server.`);
@@ -46,8 +68,18 @@ const types = {
     '.webmanifest': 'application/manifest+json',
 };
 
+// DOCS_SERVER_COMPAT: two calls servers built before the Docs fixes did not answer, rewritten
+// to the forms they did. The websocket URL the client builds ends in "/websockets/?token=", and
+// the Docs client sets its cookies through the older path /core/v4/auth/cookies.
+const compat = (url) =>
+    serverCompat ? url.replace(/^\/websockets\/\?/, '/websockets?').replace(/^\/api\/core\/v4\/auth\/cookies/, '/api/auth/v4/cookies') : url;
+
+const upstreamPath = (req) => {
+    const url = compat(req.url);
+    return target.pathname.replace(/\/$/, '') + (stripPrefix ? url.replace(/^\/(internal-)?api/, '') || '/' : url);
+};
+
 const proxy = (req, res) => {
-    const path = stripPrefix ? req.url.replace(/^\/(internal-)?api/, '') || '/' : req.url;
     const client = target.protocol === 'https:' ? https : http;
     const upstream = client.request(
         {
@@ -55,7 +87,7 @@ const proxy = (req, res) => {
             hostname: target.hostname,
             port: target.port,
             method: req.method,
-            path: target.pathname.replace(/\/$/, '') + path,
+            path: upstreamPath(req),
             // Keep the page's Host: the server builds absolute URLs from it (block storage,
             // public links), and those have to point back at this origin to stay same-origin.
             headers: { ...req.headers, 'x-forwarded-host': req.headers.host },
@@ -93,7 +125,11 @@ const sendFile = (res, file) => {
 };
 
 // The same rewrites as the client's own dev server (applications/drive/webpack.config.ts).
-const fallback = (pathname) => {
+const fallback = (pathname, root) => {
+    if (root !== dist) {
+        // Docs and its editor: the sign-in page, then a single-page app.
+        return root === docsDist && (pathname === '/login' || pathname.startsWith('/login/')) ? 'login.html' : 'index.html';
+    }
     if (pathname === '/login' || pathname.startsWith('/login/')) {
         return 'login.html';
     }
@@ -103,15 +139,40 @@ const fallback = (pathname) => {
     return 'index.html';
 };
 
-http.createServer((req, res) => {
+// Which app a request is for, from the first label of its Host header.
+const appFor = (req) => {
+    const labels = (req.headers.host || '').split(':')[0].split('.');
+    if (labels[0] === 'docs-rts' || labels[0].endsWith('-api')) {
+        return 'api';
+    }
+    if (labels[0] === 'docs' || labels[0] === 'docs-editor') {
+        return labels.length < 3 ? 'redirect' : labels[0] === 'docs' ? docsDist : editorDist;
+    }
+    return dist;
+};
+
+const isApi = (pathname) =>
+    pathname.startsWith('/api/') || pathname === '/api' || pathname.startsWith('/internal-api/') || pathname.startsWith('/storage/');
+
+const server = http.createServer((req, res) => {
     const { pathname } = new URL(req.url, 'http://localhost');
+    const root = appFor(req);
     // /storage/* carries file blocks. The server hands out absolute block URLs on this origin.
-    if (pathname.startsWith('/api/') || pathname === '/api' || pathname.startsWith('/internal-api/') || pathname.startsWith('/storage/')) {
+    if (root === 'api' || isApi(pathname)) {
         proxy(req, res);
         return;
     }
-    const file = normalize(join(dist, decodeURIComponent(pathname)));
-    if (file.startsWith(dist) && existsSync(file) && statSync(file).isFile()) {
+    if (root === 'redirect') {
+        const label = req.headers.host.split('.')[0];
+        res.writeHead(302, { location: `http://${label}.${docsDomain}:${port}${req.url}` }).end();
+        return;
+    }
+    if (!existsSync(join(root, 'index.html'))) {
+        res.writeHead(404, { 'content-type': 'text/plain' }).end(`serve-client: no build in ${root}; run "npm run build:docs".`);
+        return;
+    }
+    const file = normalize(join(root, decodeURIComponent(pathname)));
+    if (file.startsWith(root) && existsSync(file) && statSync(file).isFile()) {
         sendFile(res, file);
         return;
     }
@@ -119,8 +180,57 @@ http.createServer((req, res) => {
         res.writeHead(404).end();
         return;
     }
-    sendFile(res, join(dist, fallback(pathname)));
-}).listen(port, () => {
+    sendFile(res, join(root, fallback(pathname, root)));
+});
+
+const rawHead = (res) => {
+    const lines = [`HTTP/1.1 ${res.statusCode} ${res.statusMessage}`];
+    for (let i = 0; i < res.rawHeaders.length; i += 2) {
+        lines.push(`${res.rawHeaders[i]}: ${res.rawHeaders[i + 1]}`);
+    }
+    return lines.join('\r\n') + '\r\n\r\n';
+};
+
+// Websockets: the Docs realtime connection (docs-rts.<domain>/websockets/) and anything under /api.
+server.on('upgrade', (req, socket, head) => {
+    const { pathname } = new URL(req.url, 'http://localhost');
+    if (appFor(req) !== 'api' && !isApi(pathname)) {
+        socket.destroy();
+        return;
+    }
+    const client = target.protocol === 'https:' ? https : http;
+    const upstream = client.request({
+        protocol: target.protocol,
+        hostname: target.hostname,
+        port: target.port,
+        method: req.method,
+        path: upstreamPath(req),
+        headers: { ...req.headers, 'x-forwarded-host': req.headers.host },
+    });
+    upstream.on('upgrade', (upstreamRes, upstreamSocket, upstreamHead) => {
+        socket.write(rawHead(upstreamRes));
+        if (upstreamHead.length) {
+            socket.write(upstreamHead);
+        }
+        if (head.length) {
+            upstreamSocket.write(head);
+        }
+        upstreamSocket.pipe(socket).pipe(upstreamSocket);
+        upstreamSocket.on('error', () => socket.destroy());
+        socket.on('error', () => upstreamSocket.destroy());
+    });
+    // The server refused the upgrade (a bad token, for example): pass its answer on.
+    upstream.on('response', (upstreamRes) => {
+        socket.write(rawHead(upstreamRes));
+        upstreamRes.pipe(socket);
+    });
+    upstream.on('error', () => socket.destroy());
+    upstream.end();
+});
+
+server.listen(port, () => {
     console.log(`serve-client: http://127.0.0.1:${port} -> ${dist}`);
-    console.log(`serve-client: /api -> ${target.origin}${stripPrefix ? ' (prefix stripped)' : ''}`);
+    console.log(`serve-client: http://docs.${docsDomain}:${port} -> ${docsDist}`);
+    console.log(`serve-client: http://docs-editor.${docsDomain}:${port} -> ${editorDist}`);
+    console.log(`serve-client: /api, /storage, docs-rts.* and *-api.* -> ${target.origin}${stripPrefix ? ' (prefix stripped)' : ''}${serverCompat ? ', with old-server rewrites' : ''}`);
 });
