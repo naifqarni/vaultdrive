@@ -11,15 +11,15 @@ Each client's route list is a `docs/inventory/<client>-api.txt` file. Routes are
 | SDK and CLI | 211 | 204 (96%) | 183 (86%) |
 | Android | 202 | 201 (99%) | 175 (86%) |
 | Apple | 170 | 170 (100%) | 153 (90%) |
-| Web | 144 | 143 (99%) | 139 (96%) |
+| Web | 148 | 147 (99%) | 140 (94%) |
 | Windows | 74 | 74 (100%) | 72 (97%) |
-| **All clients (distinct routes)** | 393 | 384 (97%) | 334 (84%) |
+| **All clients (distinct routes)** | 397 | 388 (97%) | 335 (84%) |
 
 **By feature area (all clients)**
 
 | Area | Routes | Implemented | Contract-tested |
 |---|---:|---:|---:|
-| Account (login, keys, sessions) | 150 | 149 (99%) | 135 (90%) |
+| Account (login, keys, sessions) | 154 | 153 (99%) | 136 (88%) |
 | Computers (sync devices) | 5 | 5 (100%) | 5 (100%) |
 | Events | 5 | 5 (100%) | 5 (100%) |
 | Files, revisions and blocks | 29 | 24 (82%) | 24 (82%) |
@@ -169,6 +169,10 @@ Each client's route list is a `docs/inventory/<client>-api.txt` file. Routes are
 | `GET /core/v4/users/availableExternal` | Account (login, keys, sessions) | Android, Web | yes | yes |
 | `GET /core/v4/users/delete` | Account (login, keys, sessions) | Apple | yes | – |
 | `POST /core/v4/users/external` | Account (login, keys, sessions) | Android, Web | yes | yes |
+| `GET /core/v4/users/invitations` | Account (login, keys, sessions) | Web | yes | yes |
+| `GET /core/v4/users/invitations/{id}` | Account (login, keys, sessions) | Web | yes | – |
+| `POST /core/v4/users/invitations/{id}/accept` | Account (login, keys, sessions) | Web | yes | – |
+| `POST /core/v4/users/invitations/{id}/reject` | Account (login, keys, sessions) | Web | yes | – |
 | `PUT /core/v4/users/lock` | Account (login, keys, sessions) | Android, Web | yes | yes |
 | `PUT /core/v4/users/password` | Account (login, keys, sessions) | Android, Web | yes | yes |
 | `GET /core/v4/users/reset` | Account (login, keys, sessions) | Web | yes | yes |

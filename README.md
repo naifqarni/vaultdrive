@@ -24,15 +24,15 @@ The inventory is one route list per client in `docs/inventory/<client>-api.txt`,
 | SDK and CLI | 211 | 204 (96%) | 183 (86%) |
 | Android | 202 | 201 (99%) | 175 (86%) |
 | Apple | 170 | 170 (100%) | 153 (90%) |
-| Web | 144 | 143 (99%) | 139 (96%) |
+| Web | 148 | 147 (99%) | 140 (94%) |
 | Windows | 74 | 74 (100%) | 72 (97%) |
-| **All clients (distinct routes)** | 393 | 384 (97%) | 334 (84%) |
+| **All clients (distinct routes)** | 397 | 388 (97%) | 335 (84%) |
 
 **By feature area (all clients)**
 
 | Area | Routes | Implemented | Contract-tested |
 |---|---:|---:|---:|
-| Account (login, keys, sessions) | 150 | 149 (99%) | 135 (90%) |
+| Account (login, keys, sessions) | 154 | 153 (99%) | 136 (88%) |
 | Computers (sync devices) | 5 | 5 (100%) | 5 (100%) |
 | Events | 5 | 5 (100%) | 5 (100%) |
 | Files, revisions and blocks | 29 | 24 (82%) | 24 (82%) |
