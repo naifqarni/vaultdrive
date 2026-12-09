@@ -1152,6 +1152,9 @@ func stripOrgAccess(tx *sql.Tx, orgID, uid string) error {
 		toks = append(toks, t)
 	}
 	rows.Close()
+	if err := rows.Err(); err != nil {
+		return err
+	}
 	for _, t := range toks {
 		stripped, err := removeRecipients(t.token, ids)
 		if err != nil {
