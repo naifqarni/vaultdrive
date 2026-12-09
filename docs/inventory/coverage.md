@@ -8,12 +8,12 @@ Each client's route list is a `docs/inventory/<client>-api.txt` file. Routes are
 
 | Client | Routes it calls | Implemented | Contract-tested |
 |---|---:|---:|---:|
-| SDK and CLI | 211 | 187 (88%) | 166 (78%) |
+| SDK and CLI | 211 | 189 (89%) | 168 (79%) |
 | Android | 202 | 143 (70%) | 140 (69%) |
 | Apple | 170 | 116 (68%) | 115 (67%) |
 | Web | 119 | 118 (99%) | 114 (95%) |
-| Windows | 74 | 59 (79%) | 59 (79%) |
-| **All clients (distinct routes)** | 373 | 262 (70%) | 239 (64%) |
+| Windows | 74 | 61 (82%) | 61 (82%) |
+| **All clients (distinct routes)** | 373 | 264 (70%) | 241 (64%) |
 
 **By feature area (all clients)**
 
@@ -21,7 +21,7 @@ Each client's route list is a `docs/inventory/<client>-api.txt` file. Routes are
 |---|---:|---:|---:|
 | Account (login, keys, sessions) | 130 | 80 (61%) | 80 (61%) |
 | Computers (sync devices) | 5 | 5 (100%) | 5 (100%) |
-| Events | 5 | 3 (60%) | 3 (60%) |
+| Events | 5 | 5 (100%) | 5 (100%) |
 | Files, revisions and blocks | 29 | 17 (58%) | 17 (58%) |
 | Folders and links | 21 | 16 (76%) | 15 (71%) |
 | Other | 18 | 18 (100%) | 17 (94%) |
@@ -172,8 +172,8 @@ Each client's route list is a `docs/inventory/<client>-api.txt` file. Routes are
 | `DELETE /drive/devices/{deviceID}` | Computers (sync devices) | SDK and CLI, Android, Apple, Windows | yes | yes |
 | `PUT /drive/devices/{deviceID}` | Computers (sync devices) | SDK and CLI, Android, Apple, Windows | yes | yes |
 | `GET /drive/v2/devices` | Computers (sync devices) | SDK and CLI | yes | yes |
-| `GET /drive/shares/{shareID}/events/latest` | Events | SDK and CLI, Windows | – | – |
-| `GET /drive/shares/{shareID}/events/{eventID}` | Events | SDK and CLI, Windows | – | – |
+| `GET /drive/shares/{shareID}/events/latest` | Events | SDK and CLI, Windows | yes | yes |
+| `GET /drive/shares/{shareID}/events/{eventID}` | Events | SDK and CLI, Windows | yes | yes |
 | `GET /drive/v2/volumes/{volumeID}/events/{eventID}` | Events | SDK and CLI | yes | yes |
 | `GET /drive/volumes/{volumeID}/events/latest` | Events | SDK and CLI, Android, Apple, Web, Windows | yes | yes |
 | `GET /drive/volumes/{volumeID}/events/{eventID}` | Events | SDK and CLI, Android, Apple, Windows | yes | yes |
