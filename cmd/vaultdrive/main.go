@@ -25,7 +25,9 @@ const usage = `Usage:
                          [-allow-signup] [-signup-quota-gb N] [-domain DOMAIN]
                          [-max-folder-children N] [-max-folder-depth N]
                          [-draft-ttl DURATION] [-gc-interval DURATION]
+                         [-session-recovery-delay DURATION]
   vaultdrive user add    [-config FILE] [-data DIR] -name NAME -email EMAIL [-quota-gb N]
+  vaultdrive user disable-2fa [-config FILE] [-data DIR] -name NAME
   vaultdrive backup      [-config FILE] [-data DIR] -out DIR
   vaultdrive healthcheck [-url URL]
 
@@ -50,6 +52,8 @@ func main() {
 		err = serve(os.Args[2:])
 	case os.Args[1] == "user" && len(os.Args) > 2 && os.Args[2] == "add":
 		err = userAdd(os.Args[3:])
+	case os.Args[1] == "user" && len(os.Args) > 2 && os.Args[2] == "disable-2fa":
+		err = userDisable2FA(os.Args[3:])
 	case os.Args[1] == "backup":
 		err = backup(os.Args[2:])
 	case os.Args[1] == "healthcheck":
@@ -87,6 +91,7 @@ func serve(args []string) error {
 	maxDepth := fs.Int("max-folder-depth", int(envInt("VAULTDRIVE_MAX_FOLDER_DEPTH", 0)), "deepest a file or folder may be nested (env VAULTDRIVE_MAX_FOLDER_DEPTH; default 100)")
 	draftTTL := fs.Duration("draft-ttl", envDuration("VAULTDRIVE_DRAFT_TTL", server.DefaultDraftTTL), "delete upload drafts after this long without block activity (env VAULTDRIVE_DRAFT_TTL)")
 	gcInterval := fs.Duration("gc-interval", envDuration("VAULTDRIVE_GC_INTERVAL", 10*time.Minute), "how often to clean up abandoned drafts and blocks (env VAULTDRIVE_GC_INTERVAL; 0 turns it off)")
+	recoveryDelay := fs.Duration("session-recovery-delay", envDuration("VAULTDRIVE_SESSION_RECOVERY_DELAY", 72*time.Hour), "wait before a signed-in session that started account recovery may set a new password (env VAULTDRIVE_SESSION_RECOVERY_DELAY)")
 	fs.Parse(args)
 
 	st, err := openStore(*data)
@@ -99,7 +104,8 @@ func serve(args []string) error {
 		DataDir: *data, PublicURL: *publicURL, Logger: log,
 		AllowSignup: *allowSignup, SignupQuota: *signupQuota << 30, Domain: *domain,
 		MaxFolderChildren: *maxChildren, MaxFolderDepth: *maxDepth,
-		DraftTTL: *draftTTL,
+		DraftTTL:             *draftTTL,
+		SessionRecoveryDelay: *recoveryDelay,
 	}, st)
 	if err != nil {
 		return err
@@ -182,5 +188,26 @@ func userAdd(args []string) error {
 		return err
 	}
 	fmt.Println("created user", id)
+	return nil
+}
+
+// userDisable2FA removes every second factor of a user who lost theirs.
+func userDisable2FA(args []string) error {
+	fs := flag.NewFlagSet("user disable-2fa", flag.ExitOnError)
+	data := fs.String("data", "./data", "data directory")
+	name := fs.String("name", "", "login name")
+	fs.Parse(args)
+	if *name == "" {
+		return fmt.Errorf("-name is required")
+	}
+	st, err := openStore(*data)
+	if err != nil {
+		return err
+	}
+	defer st.Close()
+	if err := server.DisableTwoFactor(st, *name); err != nil {
+		return err
+	}
+	fmt.Println("two-factor authentication disabled for", *name)
 	return nil
 }

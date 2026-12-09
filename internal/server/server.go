@@ -51,6 +51,11 @@ type Config struct {
 	SignupQuota int64  // storage quota of a signed-up account, in bytes
 	Domain      string // domain of new addresses; the request host when empty
 
+	// SessionRecoveryDelay is how long a signed-in session must wait after
+	// starting account recovery before it may set a new password. Zero
+	// means the default of 72 hours.
+	SessionRecoveryDelay time.Duration
+
 	// Folder limits answered with 200300 and 200301; zero means the default.
 	MaxFolderChildren int
 	MaxFolderDepth    int
@@ -81,6 +86,11 @@ type Server struct {
 	// srpPruned is when expired SRP challenges were last removed.
 	srpPruned time.Time
 	fails     map[string]*failCount
+	// twoFAFails counts wrong second factors per session.
+	twoFAFails map[string]*failCount
+	// usedChallenges holds WebAuthn challenges that were already answered,
+	// until they expire.
+	usedChallenges map[string]time.Time
 }
 
 type srpSession struct {
@@ -88,6 +98,9 @@ type srpSession struct {
 	user    string // user ID, empty for an unknown login name
 	name    string
 	expires time.Time
+	// mnemonic marks a challenge for the recovery phrase verifier, which
+	// only the recovery phrase routes accept.
+	mnemonic bool
 }
 
 type failCount struct {
@@ -134,6 +147,7 @@ func New(cfg Config, st *store.Store) (*Server, error) {
 	s := &Server{
 		cfg: cfg, st: st, log: cfg.Logger, mux: http.NewServeMux(), secret: secret,
 		srp: map[string]*srpSession{}, fails: map[string]*failCount{},
+		twoFAFails: map[string]*failCount{}, usedChallenges: map[string]time.Time{},
 	}
 	s.registerRoutes()
 	return s, nil
