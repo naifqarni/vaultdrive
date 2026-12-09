@@ -8,7 +8,7 @@
 import { type BrowserContext, type Page, expect, test } from '@playwright/test';
 import { readFileSync } from 'node:fs';
 
-import { ApiRecorder, dismissOnboarding, openFolder, readDownload, row, selectItem } from './helpers';
+import { ApiRecorder, deleteForever, handleOnboarding, openFolder, readDownload, row, selectItem } from './helpers';
 
 const username = process.env.E2E_USERNAME || '';
 const password = process.env.E2E_PASSWORD || '';
@@ -32,9 +32,20 @@ test.beforeAll(async ({ browser }) => {
     context = await browser.newContext();
     page = await context.newPage();
     recorder.watch(page);
+    await handleOnboarding(page);
 });
 
 test.afterAll(async () => {
+    // Leave the account as it was: delete this run's folder (everything the flows made is
+    // inside it) for good. E2E_KEEP=1 keeps it for inspection.
+    test.setTimeout(180_000);
+    if (page && process.env.E2E_KEEP !== '1') {
+        const names = [folderName, ...(process.env.E2E_CLEAN_EXTRA || '').split(',').filter(Boolean)];
+        await deleteForever(page, names).catch(async (e) => {
+            console.warn(`cleanup of ${names.join(', ')} failed: ${e}`);
+            await page.screenshot({ path: test.info().outputPath('cleanup-failed.png') }).catch(() => {});
+        });
+    }
     await context?.close();
 });
 
@@ -59,7 +70,6 @@ test('log in', async () => {
     await page.locator('#password').fill(password);
     await page.getByRole('button', { name: 'Sign in' }).click();
     await expect(page.getByTestId('toolbar-new-folder')).toBeVisible({ timeout: 60_000 });
-    await dismissOnboarding(page);
 });
 
 test('create folder', async () => {
@@ -92,7 +102,7 @@ test('rename', async () => {
     await selectItem(page, fileName);
     await page.getByTestId('toolbar-rename').click();
     await page.getByTestId('input-rename').fill(renamedName);
-    await page.getByRole('button', { name: 'Rename', exact: true }).click();
+    await page.getByRole('dialog').getByRole('button', { name: 'Rename', exact: true }).click();
     await expect(row(page, renamedName)).toBeVisible();
     await expect(row(page, fileName)).toBeHidden();
 
@@ -109,8 +119,14 @@ test('move', async () => {
 
     await selectItem(page, renamedName);
     await page.getByTestId('toolbar-move').click();
-    await page.getByTestId('directorytree-item-name').filter({ hasText: destinationName }).click();
-    await page.getByRole('button', { name: 'Move', exact: true }).click();
+    // The destination is inside the current folder: open that folder's branch of the tree.
+    const dialog = page.getByRole('dialog');
+    const destination = dialog.getByTestId('directorytree-item-name').filter({ hasText: destinationName });
+    if (!(await destination.isVisible().catch(() => false))) {
+        await dialog.getByRole('button', { name: `Toggle subfolders of ${folderName}` }).click();
+    }
+    await destination.click();
+    await page.getByRole('dialog').getByRole('button', { name: 'Move', exact: true }).click();
     await expect(row(page, renamedName)).toBeHidden();
 
     await openFolder(page, destinationName);
@@ -141,11 +157,15 @@ test('share', async () => {
     await page.getByTestId('toolbar-share-link').click();
     const section = page.getByTestId('share-modal-shareWithAnyoneSection');
     await expect(section).toBeVisible();
-    await section.getByRole('checkbox').check();
+    // The switch is a visually hidden checkbox inside a <label>; click the label like a user.
+    await section.locator('label:has(input[type="checkbox"])').first().click();
+    await expect(section.getByRole('checkbox')).toBeChecked({ timeout: 60_000 });
 
     const link = page.getByTestId('share-anyone-url');
     await expect(link).toHaveValue(/\/urls\/[^#]+#.+/);
     publicUrl = await link.inputValue();
+    await page.keyboard.press('Escape');
+    await expect(section).toBeHidden();
 });
 
 test('open public link', async ({ browser }) => {
@@ -161,7 +181,15 @@ test('open public link', async ({ browser }) => {
     try {
         await guest.goto(`${pathname}${hash}`);
         await expect(guest.getByText(renamedName).first()).toBeVisible({ timeout: 60_000 });
-        const download = await readDownload(guest, () => guest.getByTestId('download-button').click());
+        const download = await readDownload(guest, async () => {
+            // A single file has a plain Download button; with virus scanning on it opens a menu.
+            await guest.getByRole('button', { name: 'Download', exact: true }).first().click();
+            const item = guest.getByTestId('download-button');
+            await item
+                .waitFor({ timeout: 3_000 })
+                .then(() => item.click())
+                .catch(() => {});
+        });
         expect(readFileSync(download.path, 'utf8')).toBe(fileContent);
     } finally {
         await guestRecorder.attach(test.info());

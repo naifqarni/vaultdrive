@@ -345,10 +345,24 @@ func (s *Server) linkJSON(q querier, a *access, l *link, ownerEmail string) (J, 
 		return nil, err
 	}
 	parentID := nullStr(l.ParentID)
+	name, nodePass := l.Name, l.NodePass
 	var directPerms any
 	if !a.owner && a.roots[l.ID] != 0 {
 		parentID = nil
 		directPerms = a.roots[l.ID]
+		// Without the parent, the caller unlocks this link with the share key:
+		// give the name and passphrase the key packets made for that share.
+		rootShare := shareID
+		if id := a.rootShares[l.ID]; id != "" {
+			rootShare = id
+		}
+		var passKP, nameKP sql.NullString
+		err := q.QueryRow(`SELECT passphrase_key_packet, name_key_packet FROM shares WHERE id=?`, rootShare).Scan(&passKP, &nameKP)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return nil, err
+		}
+		nodePass = withKeyPacket(nodePass, passKP.String)
+		name = withKeyPacket(name, nameKP.String)
 		if !a.public {
 			if membership, err = s.membershipJSON(q, a.userID, shareID); err != nil {
 				return nil, err
@@ -367,8 +381,8 @@ func (s *Server) linkJSON(q querier, a *access, l *link, ownerEmail string) (J, 
 		"Link": J{
 			"LinkID": l.ID, "Type": l.Type, "ParentLinkID": parentID, "State": l.State,
 			"CreateTime": l.Created, "ModifyTime": l.Modified, "TrashTime": nullInt(l.Trashed),
-			"Name": l.Name, "NameHash": nullStr(l.NameHash),
-			"NodeKey": l.NodeKey, "NodePassphrase": l.NodePass, "NodePassphraseSignature": l.NodePassSig,
+			"Name": name, "NameHash": nullStr(l.NameHash),
+			"NodeKey": l.NodeKey, "NodePassphrase": nodePass, "NodePassphraseSignature": l.NodePassSig,
 			"SignatureEmail": nullStr(l.SigEmail), "NameSignatureEmail": nullStr(l.NameSigEmail),
 			"OwnedBy":           J{"Email": ownerEmail, "Organization": nil},
 			"DirectPermissions": directPerms, "ThirdParty": false, "Sdk": true,
@@ -627,7 +641,17 @@ func (s *Server) getShare(c *ctx) (J, error) {
 }
 
 func (s *Server) listShares(c *ctx) (J, error) {
-	rows, err := s.st.DB.Query(`SELECT s.id FROM shares s JOIN volumes v ON v.id=s.volume_id WHERE v.user_id=? AND v.state=1 ORDER BY s.created`, c.userID)
+	// ShareType filters to one kind (1 main, 2 standard, 3 device, 4 photos);
+	// Windows and Android look up their device and main shares this way.
+	q, args := `SELECT s.id FROM shares s JOIN volumes v ON v.id=s.volume_id WHERE v.user_id=? AND v.state=1`, []any{c.userID}
+	if t := c.r.URL.Query().Get("ShareType"); t != "" {
+		n, err := strconv.Atoi(t)
+		if err != nil {
+			return nil, errBadInput
+		}
+		q, args = q+` AND s.type=?`, append(args, n)
+	}
+	rows, err := s.st.DB.Query(q+` ORDER BY s.created`, args...)
 	if err != nil {
 		return nil, err
 	}
