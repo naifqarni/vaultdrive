@@ -1,0 +1,66 @@
+name: Quality (nightly)
+
+# The slow checks that do not gate pull requests: the race detector over the
+# whole server suite, and every fuzz target for a few minutes. See
+# docs/quality.md.
+
+on:
+  schedule:
+    - cron: "17 3 * * *"
+  workflow_dispatch:
+    inputs:
+      fuzztime:
+        description: Time per fuzz target
+        default: 3m
+
+permissions:
+  contents: read
+
+jobs:
+  race:
+    name: race detector (full)
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - run: make race
+
+  fuzz:
+    name: fuzz ${{ matrix.target }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { pkg: ./internal/server, target: FuzzJSONRoutes }
+          - { pkg: ./internal/server, target: FuzzAuth }
+          - { pkg: ./internal/server, target: FuzzBlockUpload }
+          - { pkg: ./internal/server, target: FuzzSmallUpload }
+          - { pkg: ./internal/server, target: FuzzCheckLengths }
+          - { pkg: ./internal/server, target: FuzzParseAuthData }
+          - { pkg: ./internal/server, target: FuzzParseCOSEKey }
+          - { pkg: ./internal/server, target: FuzzOriginAllowed }
+          - { pkg: ./internal/server, target: FuzzStorageToken }
+          - { pkg: ./internal/rts, target: FuzzUnmarshalClientMessage }
+          - { pkg: ./internal/rts, target: FuzzUnmarshalServerMessage }
+          - { pkg: ./internal/rts, target: FuzzUnmarshalCommit }
+          - { pkg: ./internal/rts, target: FuzzUnmarshalEvent }
+          - { pkg: ./internal/rts, target: FuzzVerifyToken }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: Fuzz
+        run: go test ${{ matrix.pkg }} -run '^$' -fuzz '^${{ matrix.target }}$' -fuzztime ${{ inputs.fuzztime || '3m' }}
+      - name: Keep the failing input
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: fuzz-${{ matrix.target }}
+          path: ${{ matrix.pkg }}/testdata/fuzz
+          if-no-files-found: ignore

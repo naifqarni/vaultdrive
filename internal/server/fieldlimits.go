@@ -37,8 +37,17 @@ func checkLengths(v any) error {
 	return walkLengths(reflect.ValueOf(v), "", 0)
 }
 
+// maxBodyDepth bounds how deep walkLengths follows a request body. A body
+// nested deeper is refused rather than left unchecked, so nesting cannot
+// smuggle an over-long string past the limits. Each JSON object or array
+// level costs about two steps (the interface and the map or slice).
+const maxBodyDepth = 64
+
 func walkLengths(v reflect.Value, field string, depth int) error {
-	if depth > 32 || !v.IsValid() {
+	if depth > maxBodyDepth {
+		return errf(http.StatusUnprocessableEntity, codeInvalidValue, "The request is nested too deeply")
+	}
+	if !v.IsValid() {
 		return nil
 	}
 	switch v.Kind() {
