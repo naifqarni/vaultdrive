@@ -1,0 +1,386 @@
+package server
+
+import (
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"strings"
+
+	"github.com/naifqarni/vaultdrive/internal/store"
+)
+
+// accountRoutes registers every account-side route outside the SRP login.
+func (s *Server) accountRoutes() {
+	s.accountSessionRoutes()
+	s.accountForkRoutes()
+	s.accountSignupRoutes()
+	s.accountPasswordRoutes()
+	s.accountSettingsRoutes()
+	s.accountKeyRoutes()
+	s.accountMiscRoutes()
+}
+
+// User settings are the defaults below, overlaid with the values the user
+// changed, which are kept as one JSON object per user.
+
+func defaultSettings() J {
+	return J{
+		"Email":    J{"Value": nil, "Status": 0, "Notify": 0, "Reset": 0},
+		"Phone":    J{"Value": nil, "Status": 0, "Notify": 0, "Reset": 0},
+		"Password": J{"Mode": 1, "ExpirationTime": nil},
+		"2FA":      J{"Enabled": 0, "Allowed": 0, "ExpirationTime": nil, "RegisteredKeys": []any{}},
+		"News":     0, "Locale": "en_US", "LogAuth": 0, "InvoiceText": "", "Density": 0,
+		"Theme": nil, "ThemeType": 0, "WeekStart": 0, "DateFormat": 0, "TimeFormat": 0,
+		"Welcome": 0, "WelcomeFlag": 0, "EarlyAccess": 0,
+		"Flags":    J{"Welcomed": 0, "SupportPgpV6Keys": 0, "EdmOptOut": 0},
+		"Referral": nil, "DeviceRecovery": 0, "Telemetry": 0, "CrashReports": 0, "HideSidePanel": 0,
+		"HighSecurity":           J{"Eligible": 0, "Value": 0},
+		"SessionAccountRecovery": 0, "AIAssistantFlags": 0, "Checklists": []any{}, "UsedClientFlags": 0,
+		"ProductDisabled": J{"Mail": 0, "Calendar": 0, "Drive": 0, "Pass": 0, "Wallet": 0},
+	}
+}
+
+func (s *Server) loadSettings(userID string) (J, error) {
+	out := defaultSettings()
+	var raw string
+	err := s.st.DB.QueryRow(`SELECT data FROM user_settings WHERE user_id=?`, userID).Scan(&raw)
+	if errors.Is(err, sql.ErrNoRows) {
+		return out, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	var saved J
+	if err := json.Unmarshal([]byte(raw), &saved); err != nil {
+		return nil, err
+	}
+	for k, v := range saved {
+		out[k] = v
+	}
+	return out, nil
+}
+
+// saveSetting changes one top-level setting and returns all settings.
+func (s *Server) saveSetting(userID, key string, value any) (J, error) {
+	var res J
+	err := s.st.Tx(func(tx *sql.Tx) error {
+		var raw string
+		saved := J{}
+		err := tx.QueryRow(`SELECT data FROM user_settings WHERE user_id=?`, userID).Scan(&raw)
+		if err == nil {
+			if err := json.Unmarshal([]byte(raw), &saved); err != nil {
+				return err
+			}
+		} else if !errors.Is(err, sql.ErrNoRows) {
+			return err
+		}
+		saved[key] = value
+		b, err := json.Marshal(saved)
+		if err != nil {
+			return err
+		}
+		_, err = tx.Exec(`INSERT INTO user_settings(user_id,data) VALUES(?,?)
+			ON CONFLICT(user_id) DO UPDATE SET data=excluded.data`, userID, string(b))
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	if res, err = s.loadSettings(userID); err != nil {
+		return nil, err
+	}
+	return J{"UserSettings": res}, nil
+}
+
+// Simple settings: route segment, body field, and whether the value is a
+// number (otherwise a string).
+var simpleSettings = []struct {
+	path, field string
+	number      bool
+}{
+	{"locale", "Locale", false},
+	{"invoicetext", "InvoiceText", false},
+	{"telemetry", "Telemetry", true},
+	{"crashreports", "CrashReports", true},
+	{"density", "Density", true},
+	{"weekstart", "WeekStart", true},
+	{"dateformat", "DateFormat", true},
+	{"timeformat", "TimeFormat", true},
+	{"earlyaccess", "EarlyAccess", true},
+	{"logauth", "LogAuth", true},
+	{"hide-side-panel", "HideSidePanel", true},
+	{"ai-assistant-flags", "AIAssistantFlags", true},
+	{"devicerecovery", "DeviceRecovery", true},
+}
+
+func (s *Server) accountSettingsRoutes() {
+	s.handle("GET /core/v4/settings", true, func(c *ctx) (J, error) {
+		st, err := s.loadSettings(c.userID)
+		return J{"UserSettings": st}, err
+	})
+	for _, ss := range simpleSettings {
+		s.handle("PUT /core/v4/settings/"+ss.path, true, func(c *ctx) (J, error) {
+			var req J
+			if err := c.body(&req); err != nil {
+				return nil, err
+			}
+			v := req[ss.field]
+			switch v.(type) {
+			case float64:
+				if !ss.number {
+					return nil, errBadInput
+				}
+			case string:
+				if ss.number || len(v.(string)) > 1024 {
+					return nil, errBadInput
+				}
+			default:
+				return nil, errBadInput
+			}
+			return s.saveSetting(c.userID, ss.field, v)
+		})
+	}
+	s.handle("PUT /core/v4/settings/theme", true, func(c *ctx) (J, error) {
+		var req J
+		if err := c.body(&req); err != nil {
+			return nil, err
+		}
+		if b, _ := json.Marshal(req); len(b) > 16<<10 {
+			return nil, errBadInput
+		}
+		return s.saveSetting(c.userID, "Theme", req)
+	})
+	s.handle("PUT /core/v4/settings/welcome", true, func(c *ctx) (J, error) {
+		return s.saveSetting(c.userID, "Welcome", 1)
+	})
+	s.handle("PUT /core/v4/settings/flags", true, func(c *ctx) (J, error) {
+		var req map[string]any
+		if err := c.body(&req); err != nil {
+			return nil, err
+		}
+		cur, err := s.loadSettings(c.userID)
+		if err != nil {
+			return nil, err
+		}
+		flags, _ := cur["Flags"].(map[string]any)
+		if flags == nil {
+			flags = J{}
+		}
+		for k, v := range req {
+			if _, ok := v.(float64); ok && k != "PersistPasswordScope" {
+				flags[k] = v
+			}
+		}
+		return s.saveSetting(c.userID, "Flags", flags)
+	})
+	s.handle("PATCH /core/v4/settings/news", true, func(c *ctx) (J, error) {
+		var req map[string]any
+		if err := c.body(&req); err != nil {
+			return nil, err
+		}
+		// No newsletters are sent; keep the bitmask the client expects.
+		return s.saveSetting(c.userID, "News", 0)
+	})
+	s.handle("PUT /core/v4/settings/email", true, s.updateRecoveryEmail)
+	s.handle("PUT /core/v4/settings/email/notify", true, s.updateEmailFlag("Notify"))
+	s.handle("PUT /core/v4/settings/email/reset", true, s.updateEmailFlag("Reset"))
+	s.handle("PUT /core/v4/settings/username", true, s.updateUsername)
+}
+
+// The recovery email is stored but no mail is ever sent: there is no mail
+// service, so it is always reported unverified.
+func (s *Server) updateRecoveryEmail(c *ctx) (J, error) {
+	var req struct {
+		srpProof
+		Email string
+	}
+	if err := c.body(&req); err != nil {
+		return nil, err
+	}
+	if req.Email != "" && (!strings.Contains(req.Email, "@") || len(req.Email) > 254) {
+		return nil, errf(http.StatusUnprocessableEntity, codeInvalidValue, "Invalid email address")
+	}
+	proof, err := s.requirePassword(c, req.srpProof)
+	if err != nil {
+		return nil, err
+	}
+	cur, err := s.loadSettings(c.userID)
+	if err != nil {
+		return nil, err
+	}
+	email, _ := cur["Email"].(map[string]any)
+	if email == nil {
+		email = J{}
+	}
+	email["Value"], email["Status"] = nilIfEmpty(req.Email), 0
+	res, err := s.saveSetting(c.userID, "Email", email)
+	if res != nil && proof != "" {
+		res["ServerProof"] = proof
+	}
+	return res, err
+}
+
+func (s *Server) updateEmailFlag(field string) handler {
+	return func(c *ctx) (J, error) {
+		var req J
+		if err := c.body(&req); err != nil {
+			return nil, err
+		}
+		v, ok := req[field].(float64)
+		if !ok || (v != 0 && v != 1) {
+			return nil, errBadInput
+		}
+		cur, err := s.loadSettings(c.userID)
+		if err != nil {
+			return nil, err
+		}
+		email, _ := cur["Email"].(map[string]any)
+		if email == nil {
+			email = J{}
+		}
+		email[field] = int(v)
+		return s.saveSetting(c.userID, "Email", email)
+	}
+}
+
+// updateUsername gives an account that signed up with an external email
+// address a username. Accounts that already have one cannot change it.
+func (s *Server) updateUsername(c *ctx) (J, error) {
+	var req struct{ Username string }
+	if err := c.body(&req); err != nil {
+		return nil, err
+	}
+	if !usernameRE.MatchString(req.Username) {
+		return nil, errf(http.StatusUnprocessableEntity, codeInvalidValue, "Invalid username")
+	}
+	var name string
+	if err := s.st.DB.QueryRow(`SELECT name FROM users WHERE id=?`, c.userID).Scan(&name); err != nil {
+		return nil, err
+	}
+	if !strings.Contains(name, "@") {
+		return nil, errf(http.StatusUnprocessableEntity, codeNotAllowed, "The username cannot be changed")
+	}
+	if taken, err := s.nameTaken(req.Username); err != nil {
+		return nil, err
+	} else if taken {
+		return nil, errf(http.StatusConflict, codeUsernameTaken, "Username already used")
+	}
+	if _, err := s.st.DB.Exec(`UPDATE users SET name=? WHERE id=?`, req.Username, c.userID); err != nil {
+		if strings.Contains(err.Error(), "UNIQUE") {
+			return nil, errf(http.StatusConflict, codeUsernameTaken, "Username already used")
+		}
+		return nil, err
+	}
+	st, err := s.loadSettings(c.userID)
+	return J{"UserSettings": st}, err
+}
+
+// Keys and addresses beyond the ones in core.go.
+func (s *Server) accountKeyRoutes() {
+	s.handle("GET /core/v4/keys", true, s.getPublicKeysLegacy)
+	s.handle("POST /core/v4/keys/address", true, s.createAddressKey)
+	s.handle("GET /core/v4/keys/signedkeylists", true, func(c *ctx) (J, error) {
+		return J{"SignedKeyLists": []any{}}, nil
+	})
+	s.handle("GET /core/v4/addresses/{id}", true, func(c *ctx) (J, error) {
+		return s.addressByID(c, c.r.PathValue("id"))
+	})
+	s.handle("PUT /core/v4/addresses/order", true, s.orderAddresses)
+}
+
+// getPublicKeysLegacy is the older form of /core/v4/keys/all.
+func (s *Server) getPublicKeysLegacy(c *ctx) (J, error) {
+	all, err := s.getPublicKeys(c)
+	if err != nil {
+		return nil, err
+	}
+	return J{"RecipientType": 1, "MIMEType": "text/html", "Keys": all["Address"].(J)["Keys"], "SignedKeyList": nil}, nil
+}
+
+func (s *Server) createAddressKey(c *ctx) (J, error) {
+	var req addressKeyInput
+	if err := c.body(&req); err != nil {
+		return nil, err
+	}
+	var id string
+	err := s.st.Tx(func(tx *sql.Tx) error {
+		var err error
+		id, err = s.insertAddressKey(tx, c.userID, req)
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	addr, err := s.addressByID(c, req.AddressID)
+	if err != nil {
+		return nil, err
+	}
+	for _, k := range addr["Address"].(J)["Keys"].([]J) {
+		if k["ID"] == id {
+			return J{"Key": k}, nil
+		}
+	}
+	return nil, errNotFound
+}
+
+func (s *Server) orderAddresses(c *ctx) (J, error) {
+	var req struct{ AddressIDs []string }
+	if err := c.body(&req); err != nil {
+		return nil, err
+	}
+	err := s.st.Tx(func(tx *sql.Tx) error {
+		var n int
+		if err := tx.QueryRow(`SELECT COUNT(*) FROM addresses WHERE user_id=?`, c.userID).Scan(&n); err != nil {
+			return err
+		}
+		if n != len(req.AddressIDs) {
+			return errf(http.StatusUnprocessableEntity, codeInvalidRequirements, "Every address must be listed once")
+		}
+		for i, id := range req.AddressIDs {
+			res, err := tx.Exec(`UPDATE addresses SET ord=? WHERE id=? AND user_id=? AND ord<>-1`, -1-i, id, c.userID)
+			if err != nil {
+				return err
+			}
+			if m, _ := res.RowsAffected(); m == 0 {
+				return errf(http.StatusUnprocessableEntity, codeInvalidRequirements, "Every address must be listed once")
+			}
+		}
+		_, err := tx.Exec(`UPDATE addresses SET ord=-ord WHERE user_id=?`, c.userID)
+		return err
+	})
+	return J{}, err
+}
+
+// Feature flags, and routes that apps call but that have nothing behind them
+// on this server.
+func (s *Server) accountMiscRoutes() {
+	s.handle("GET /core/v4/features", true, func(c *ctx) (J, error) {
+		return J{"Features": []any{}, "Total": 0}, nil
+	})
+	s.handle("GET /core/v4/features/{code}", true, func(c *ctx) (J, error) {
+		return J{"Feature": featureJSON(c.r.PathValue("code"))}, nil
+	})
+	s.handle("PUT /core/v4/features/{code}/value", true, func(c *ctx) (J, error) {
+		return J{"Feature": featureJSON(c.r.PathValue("code"))}, nil
+	})
+	// Unleash-style frontend toggles: every toggle is off.
+	s.handle("GET /feature/v2/frontend", false, func(c *ctx) (J, error) {
+		return J{"toggles": []any{}}, nil
+	})
+	s.handle("GET /core/v4/pushes/active", true, func(c *ctx) (J, error) {
+		return J{"Pushes": []any{}}, nil
+	})
+	s.handle("GET /auth/v4/devices", true, func(c *ctx) (J, error) {
+		return J{"Devices": []any{}}, nil
+	})
+	// Bug reports and metrics are accepted and dropped: nothing leaves the server.
+	for _, p := range []string{"POST /core/v4/reports/bug", "POST /reports/bug", "POST /data/v1/metrics", "POST /data/v1/stats/multiple"} {
+		s.handle(p, false, func(c *ctx) (J, error) { return J{}, nil })
+	}
+}
+
+func featureJSON(code string) J {
+	return J{"Code": code, "Type": "boolean", "Global": false, "DefaultValue": false, "Value": false,
+		"Minimum": nil, "Maximum": nil, "Writable": false, "ExpirationTime": nil, "UpdateTime": store.Now()}
+}

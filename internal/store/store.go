@@ -97,6 +97,16 @@ CREATE TABLE IF NOT EXISTS invitations(
   created INTEGER NOT NULL,
   UNIQUE(share_id, invitee_user_id)
 );
+CREATE TABLE IF NOT EXISTS external_invitations(
+  id TEXT PRIMARY KEY,
+  share_id TEXT NOT NULL REFERENCES shares(id),
+  inviter_email TEXT NOT NULL,
+  invitee_email TEXT NOT NULL COLLATE NOCASE,
+  permissions INTEGER NOT NULL,
+  signature TEXT NOT NULL,
+  created INTEGER NOT NULL,
+  UNIQUE(share_id, invitee_email)
+);
 CREATE TABLE IF NOT EXISTS members(
   id TEXT PRIMARY KEY,
   share_id TEXT NOT NULL REFERENCES shares(id),
@@ -112,6 +122,84 @@ CREATE TABLE IF NOT EXISTS members(
   UNIQUE(share_id, user_id)
 );
 CREATE INDEX IF NOT EXISTS members_user ON members(user_id);
+CREATE TABLE IF NOT EXISTS share_urls(
+  id TEXT PRIMARY KEY,
+  share_id TEXT NOT NULL REFERENCES shares(id),
+  token TEXT NOT NULL UNIQUE,
+  creator_email TEXT NOT NULL,
+  permissions INTEGER NOT NULL,
+  flags INTEGER NOT NULL,
+  url_password_salt TEXT NOT NULL,
+  share_password_salt TEXT NOT NULL,
+  srp_verifier TEXT NOT NULL,
+  srp_modulus_id TEXT NOT NULL,
+  share_passphrase_key_packet TEXT NOT NULL,
+  password TEXT NOT NULL,
+  name TEXT,
+  max_accesses INTEGER NOT NULL DEFAULT 0,
+  num_accesses INTEGER NOT NULL DEFAULT 0,
+  expires INTEGER,
+  last_access INTEGER,
+  created INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS bookmarks(
+  user_id TEXT NOT NULL,
+  share_url_id TEXT NOT NULL,
+  encrypted_url_password TEXT,
+  address_id TEXT NOT NULL,
+  address_key_id TEXT NOT NULL,
+  created INTEGER NOT NULL,
+  modified INTEGER NOT NULL,
+  PRIMARY KEY(user_id, share_url_id)
+);
+CREATE TABLE IF NOT EXISTS public_created(
+  link_id TEXT PRIMARY KEY,
+  uid TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS address_settings(
+  address_id TEXT PRIMARY KEY,
+  display_name TEXT NOT NULL,
+  signature TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS labels(
+  id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL,
+  parent_id TEXT,
+  name TEXT NOT NULL,
+  type INTEGER NOT NULL,
+  color TEXT NOT NULL,
+  ord INTEGER NOT NULL,
+  notify INTEGER NOT NULL,
+  expanded INTEGER NOT NULL,
+  sticky INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS contacts(
+  id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL,
+  name TEXT NOT NULL,
+  cards TEXT NOT NULL,
+  created INTEGER NOT NULL,
+  modified INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS contact_emails(
+  id TEXT PRIMARY KEY,
+  contact_id TEXT NOT NULL,
+  user_id TEXT NOT NULL,
+  name TEXT NOT NULL,
+  email TEXT NOT NULL,
+  ord INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS kt_verified_epochs(
+  address_id TEXT PRIMARY KEY,
+  data TEXT NOT NULL,
+  signature TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS public_sessions(
+  uid TEXT PRIMARY KEY,
+  share_url_id TEXT NOT NULL,
+  access_hash TEXT NOT NULL,
+  expires INTEGER NOT NULL
+);
 CREATE TABLE IF NOT EXISTS links(
   seq INTEGER PRIMARY KEY AUTOINCREMENT,
   id TEXT NOT NULL UNIQUE,
@@ -177,6 +265,16 @@ CREATE TABLE IF NOT EXISTS events(
   created INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS events_volume ON events(volume_id, id);
+-- Account-level events served on core/v4, v5 and v6 events.
+CREATE TABLE IF NOT EXISTS user_events(
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  user_id TEXT NOT NULL,
+  kind INTEGER NOT NULL,           -- 1 user or used space changed, 2 access to a share changed
+  created INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS user_events_user ON user_events(user_id, id);
+-- The last User object announced to a user, to notice changes.
+CREATE TABLE IF NOT EXISTS user_snapshots(user_id TEXT PRIMARY KEY, hash TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS devices(
   seq INTEGER PRIMARY KEY AUTOINCREMENT,
   id TEXT NOT NULL UNIQUE,
@@ -192,6 +290,153 @@ CREATE TABLE IF NOT EXISTS devices(
   modified INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS devices_user ON devices(user_id, seq);
+CREATE TABLE IF NOT EXISTS drive_settings(
+  user_id TEXT PRIMARY KEY REFERENCES users(id),
+  settings TEXT NOT NULL           -- JSON object of the settings the user changed
+);
+CREATE TABLE IF NOT EXISTS recently_accessed(
+  user_id TEXT NOT NULL REFERENCES users(id),
+  volume_id TEXT NOT NULL,
+  link_id TEXT NOT NULL,
+  access_time INTEGER NOT NULL,
+  PRIMARY KEY(user_id, volume_id, link_id)
+);
+CREATE INDEX IF NOT EXISTS recently_accessed_time ON recently_accessed(user_id, access_time);
+CREATE TABLE IF NOT EXISTS search_keys(
+  user_id TEXT PRIMARY KEY REFERENCES users(id),
+  encrypted_key TEXT NOT NULL,
+  version INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS search_extracts(
+  volume_id TEXT NOT NULL,
+  link_id TEXT NOT NULL,
+  extractor TEXT NOT NULL,
+  version TEXT NOT NULL,           -- extractor version that made the extract
+  revision_id TEXT NOT NULL,       -- revision it was made from, '' for a folder
+  link_event INTEGER NOT NULL,     -- the link's latest event when it was made
+  blob_id TEXT NOT NULL,           -- changes whenever the data is replaced
+  data TEXT NOT NULL,
+  user_id TEXT NOT NULL,           -- whose search index it belongs to; key_user is wrapped for them
+  key_user TEXT NOT NULL,
+  key_v1 TEXT,
+  key_v2 TEXT,
+  client_uid TEXT NOT NULL,
+  created INTEGER NOT NULL,
+  PRIMARY KEY(user_id, volume_id, link_id, extractor)
+);
+CREATE TABLE IF NOT EXISTS search_issues(
+  user_id TEXT NOT NULL,
+  volume_id TEXT NOT NULL,
+  link_id TEXT NOT NULL,
+  extractor TEXT NOT NULL,
+  version TEXT NOT NULL,
+  revision_id TEXT NOT NULL,
+  link_event INTEGER NOT NULL,
+  reason TEXT NOT NULL,
+  client_uid TEXT NOT NULL,
+  created INTEGER NOT NULL,
+  PRIMARY KEY(user_id, volume_id, link_id, extractor)
+);
+CREATE INDEX IF NOT EXISTS events_link ON events(volume_id, link_id, id);
+CREATE TABLE IF NOT EXISTS search_leases(
+  user_id TEXT NOT NULL,
+  volume_id TEXT NOT NULL,
+  link_id TEXT NOT NULL,
+  extractor TEXT NOT NULL,
+  client_uid TEXT NOT NULL,
+  deadline INTEGER NOT NULL,
+  PRIMARY KEY(user_id, volume_id, link_id, extractor)
+);
+
+-- Photos. A photos volume is a row in volumes plus a row here. A photo is a
+-- file link on that volume with a row in photos; an album is a link of type 3.
+CREATE TABLE IF NOT EXISTS photo_volumes(
+  volume_id TEXT PRIMARY KEY REFERENCES volumes(id),
+  user_id TEXT NOT NULL REFERENCES users(id)
+);
+CREATE TABLE IF NOT EXISTS photos(
+  link_id TEXT PRIMARY KEY REFERENCES links(id) ON DELETE CASCADE,
+  volume_id TEXT NOT NULL,
+  capture_time INTEGER NOT NULL,
+  content_hash TEXT NOT NULL,
+  main_link_id TEXT REFERENCES links(id) ON DELETE SET NULL
+);
+CREATE INDEX IF NOT EXISTS photos_timeline ON photos(volume_id, capture_time);
+CREATE INDEX IF NOT EXISTS photos_main ON photos(main_link_id);
+CREATE TABLE IF NOT EXISTS photo_tags(
+  link_id TEXT NOT NULL REFERENCES links(id) ON DELETE CASCADE,
+  tag INTEGER NOT NULL,
+  PRIMARY KEY(link_id, tag)
+);
+CREATE TABLE IF NOT EXISTS albums(
+  link_id TEXT PRIMARY KEY REFERENCES links(id) ON DELETE CASCADE,
+  volume_id TEXT NOT NULL,
+  locked INTEGER NOT NULL DEFAULT 0,
+  cover_link_id TEXT REFERENCES links(id) ON DELETE SET NULL,
+  last_activity INTEGER NOT NULL
+);
+-- A photo of the timeline that was added to an album. The name, hash and
+-- passphrase are the copies the client encrypted for the album's key.
+CREATE TABLE IF NOT EXISTS album_photos(
+  album_id TEXT NOT NULL REFERENCES links(id) ON DELETE CASCADE,
+  link_id TEXT NOT NULL REFERENCES links(id) ON DELETE CASCADE,
+  name TEXT NOT NULL,
+  name_hash TEXT NOT NULL,
+  content_hash TEXT NOT NULL,
+  node_passphrase TEXT NOT NULL,
+  node_passphrase_sig TEXT,
+  signature_email TEXT,
+  name_signature_email TEXT,
+  added INTEGER NOT NULL,
+  PRIMARY KEY(album_id, link_id)
+);
+CREATE INDEX IF NOT EXISTS album_photos_link ON album_photos(link_id);
+CREATE TABLE IF NOT EXISTS photo_tag_migrations(
+  volume_id TEXT PRIMARY KEY REFERENCES volumes(id),
+  finished INTEGER NOT NULL,
+  last_link_id TEXT NOT NULL,
+  last_capture_time INTEGER NOT NULL,
+  last_timestamp INTEGER NOT NULL,
+  client_uid TEXT
+);
+
+-- Account area: per-session extras, sessions without a user, session forks
+-- and user settings.
+CREATE TABLE IF NOT EXISTS session_info(
+  uid TEXT PRIMARY KEY,
+  local_id INTEGER NOT NULL DEFAULT 0,
+  persistent INTEGER NOT NULL DEFAULT 0,
+  client_key TEXT,
+  parent_uid TEXT,                 -- set on a fork that ends with its parent
+  scope_until INTEGER NOT NULL DEFAULT 0  -- re-authenticated ("password" scope) until this time
+);
+CREATE TABLE IF NOT EXISTS guest_sessions(
+  uid TEXT PRIMARY KEY,
+  access_hash TEXT NOT NULL,
+  refresh_hash TEXT NOT NULL,
+  access_expires INTEGER NOT NULL,
+  created INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS session_forks(
+  selector TEXT PRIMARY KEY,
+  user_code TEXT UNIQUE,           -- set when the receiving device started the fork
+  user_id TEXT,                    -- NULL until a signed-in session pushes into it
+  parent_uid TEXT,
+  payload TEXT,
+  independent INTEGER NOT NULL DEFAULT 0,
+  expires INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS user_settings(
+  user_id TEXT PRIMARY KEY REFERENCES users(id),
+  data TEXT NOT NULL               -- JSON object of the values the user changed
+);
+
+-- Last block activity (block URLs requested or a block received) of a draft
+-- revision. The garbage collector deletes drafts that stay quiet too long.
+CREATE TABLE IF NOT EXISTS upload_activity(
+  revision_id TEXT PRIMARY KEY,
+  at INTEGER NOT NULL
+);
 `
 
 // Store wraps the database handle.

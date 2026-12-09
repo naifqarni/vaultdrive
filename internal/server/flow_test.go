@@ -18,9 +18,9 @@ import (
 	"github.com/ProtonMail/go-srp"
 	"github.com/ProtonMail/gopenpgp/v2/crypto"
 
-	"github.com/naifqarni/endtoenddrive/internal/account"
-	"github.com/naifqarni/endtoenddrive/internal/server"
-	"github.com/naifqarni/endtoenddrive/internal/store"
+	"github.com/naifqarni/vaultdrive/internal/account"
+	"github.com/naifqarni/vaultdrive/internal/server"
+	"github.com/naifqarni/vaultdrive/internal/store"
 )
 
 type J = map[string]any
@@ -68,17 +68,24 @@ func (c *client) ok(method, path string, body any) J {
 }
 
 func newServer(t *testing.T) (*client, *store.Store) {
+	c, st, _ := newServerWith(t, server.Config{})
+	return c, st
+}
+
+// newServerWith starts a server with cfg, filling in a fresh data directory.
+func newServerWith(t *testing.T, cfg server.Config) (*client, *store.Store, *server.Server) {
 	dir := t.TempDir()
 	st, err := store.Open(dir)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { st.Close() })
-	srv, err := server.New(server.Config{DataDir: dir}, st)
+	cfg.DataDir = dir
+	srv, err := server.New(cfg, st)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if path := os.Getenv("E2EEDRIVE_RECORD_ROUTES"); path != "" {
+	if path := os.Getenv("VAULTDRIVE_RECORD_ROUTES"); path != "" {
 		srv.OnSuccess = func(pattern string) {
 			recordMu.Lock()
 			defer recordMu.Unlock()
@@ -91,7 +98,7 @@ func newServer(t *testing.T) (*client, *store.Store) {
 	}
 	hs := httptest.NewServer(srv)
 	t.Cleanup(hs.Close)
-	return &client{t: t, base: hs.URL}, st
+	return &client{t: t, base: hs.URL}, st, srv
 }
 
 func (c *client) login(name, password string) (int, J) {
@@ -425,16 +432,20 @@ func TestUploadDownload(t *testing.T) {
 		t.Fatal("commit before the blocks were uploaded succeeded")
 	}
 	first := links[0].(J)
-	if status, _ := c.storage("POST", first["BareURL"].(string), "bad-token", blocks[0]); status != 401 {
+	if status, _ := c.storage("POST", first["BareURL"].(string), "bad-token", blocks[0]); status != 404 {
 		t.Fatal("upload with a bad token succeeded")
 	}
-	if status, _ := c.storage("POST", first["BareURL"].(string), first["Token"].(string), randBytes(100)); status != 422 {
-		t.Fatal("upload of a block that fails verification succeeded")
+	if status, body := c.storage("POST", first["BareURL"].(string), first["Token"].(string), randBytes(100)); status != 422 || !strings.Contains(string(body), "200501") {
+		t.Fatalf("upload of a block that fails verification: %d %s", status, body)
 	}
 	for i, l := range links {
 		if status, body := c.storage("POST", l.(J)["BareURL"].(string), l.(J)["Token"].(string), blocks[i]); status != 200 {
 			t.Fatalf("upload block %d: %d %s", i+1, status, body)
 		}
+	}
+	// Re-sending a block that already arrived (a retry) must succeed.
+	if status, body := c.storage("POST", first["BareURL"].(string), first["Token"].(string), blocks[0]); status != 200 {
+		t.Fatalf("re-upload of block 1: %d %s", status, body)
 	}
 	tl := up["ThumbnailLinks"].([]any)[0].(J)
 	if status, _ := c.storage("POST", tl["BareURL"].(string), tl["Token"].(string), thumb); status != 200 {
@@ -454,7 +465,7 @@ func TestUploadDownload(t *testing.T) {
 		t.Fatalf("file link: %v", f)
 	}
 	ev1 := c.ok("GET", "/drive/volumes/"+v+"/events/0", nil)["Events"].([]any)
-	if last := ev1[len(ev1)-1].(J); last["EventType"].(float64) != 1 || last["Link"].(J)["LinkID"] != linkID || last["Link"].(J)["File"].(J)["ActiveRevision"] == nil {
+	if last := ev1[len(ev1)-1].(J); last["EventType"].(float64) != 1 || last["Link"].(J)["LinkID"] != linkID || last["Link"].(J)["FileProperties"].(J)["ActiveRevision"] == nil {
 		t.Fatalf("v1 create event: %v", last)
 	}
 	if u := c.ok("GET", "/core/v4/users", nil)["User"].(J); u["UsedSpace"].(float64) != wantSize {
@@ -472,7 +483,7 @@ func TestUploadDownload(t *testing.T) {
 	if status != 200 || !bytes.Equal(data, blocks[1]) {
 		t.Fatal("downloaded block differs")
 	}
-	if status, _ := c.storage("GET", got[0].(J)["BareURL"].(string), first["Token"].(string), nil); status != 401 {
+	if status, _ := c.storage("GET", got[0].(J)["BareURL"].(string), first["Token"].(string), nil); status != 404 {
 		t.Fatal("download with an upload token succeeded")
 	}
 	if nb := c.ok("GET", vp+"/files/"+linkID+"/revisions/"+revID+"?NoBlockUrls=true", nil)["Revision"].(J)["Blocks"].([]any); len(nb) != 2 || nb[0].(J)["BareURL"] != nil {
@@ -592,7 +603,7 @@ func TestSmallUploadAndQuota(t *testing.T) {
 			break
 		}
 	}
-	if last != 422 || !strings.Contains(string(body), "200001") {
+	if last != 422 || !strings.Contains(string(body), "200002") {
 		t.Fatalf("quota was not enforced: %d %s", last, body)
 	}
 }

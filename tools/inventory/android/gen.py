@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 import json, re, os, collections
-T="/home/user/tools"; OUT="/home/user/endtoenddrive/docs/inventory"
+T="/home/user/tools"; OUT="/home/user/vaultdrive/docs/inventory"
 eps=json.load(open(T+"/eps.json"))
 def key(m,p):
     p=p.split("?")[0].strip("/")

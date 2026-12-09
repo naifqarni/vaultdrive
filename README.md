@@ -1,4 +1,4 @@
-# endtoenddrive
+# vaultdrive
 
 A self-hosted, end-to-end encrypted drive server that speaks the API used by the open-source Proton Drive clients, so those clients can be pointed at a server you run yourself.
 
@@ -21,29 +21,30 @@ The inventory is one route list per client in `docs/inventory/<client>-api.txt`,
 
 | Client | Routes it calls | Implemented | Contract-tested |
 |---|---:|---:|---:|
-| SDK and CLI | 211 | 70 (33%) | 70 (33%) |
-| Android | 202 | 64 (31%) | 59 (29%) |
-| Web | 65 | 26 (40%) | 26 (40%) |
-| Windows | 74 | 38 (51%) | 35 (47%) |
-| **All clients (distinct routes)** | 320 | 77 (24%) | 72 (22%) |
+| SDK and CLI | 211 | 204 (96%) | 183 (86%) |
+| Android | 202 | 196 (97%) | 169 (83%) |
+| Apple | 170 | 163 (95%) | 149 (87%) |
+| Web | 119 | 118 (99%) | 114 (95%) |
+| Windows | 74 | 69 (93%) | 68 (91%) |
+| **All clients (distinct routes)** | 373 | 350 (93%) | 303 (81%) |
 
 **By feature area (all clients)**
 
 | Area | Routes | Implemented | Contract-tested |
 |---|---:|---:|---:|
-| Account (login, keys, sessions) | 83 | 17 (20%) | 13 (15%) |
+| Account (login, keys, sessions) | 130 | 122 (93%) | 110 (84%) |
 | Computers (sync devices) | 5 | 5 (100%) | 5 (100%) |
-| Events | 5 | 3 (60%) | 3 (60%) |
-| Files, revisions and blocks | 29 | 12 (41%) | 12 (41%) |
-| Folders and links | 21 | 7 (33%) | 7 (33%) |
-| Other | 18 | 0 (0%) | 0 (0%) |
-| Other services (payments, feature flags, telemetry, ...) | 35 | 2 (5%) | 1 (2%) |
-| Photos and albums | 29 | 0 (0%) | 0 (0%) |
-| Public links | 37 | 0 (0%) | 0 (0%) |
-| Search | 6 | 0 (0%) | 0 (0%) |
-| Sharing with people | 23 | 16 (69%) | 16 (69%) |
-| Trash and delete | 14 | 6 (42%) | 6 (42%) |
-| Volumes and shares | 15 | 9 (60%) | 9 (60%) |
+| Events | 5 | 5 (100%) | 5 (100%) |
+| Files, revisions and blocks | 29 | 24 (82%) | 24 (82%) |
+| Folders and links | 21 | 19 (90%) | 18 (85%) |
+| Other | 18 | 18 (100%) | 17 (94%) |
+| Other services (payments, feature flags, telemetry, ...) | 41 | 34 (82%) | 21 (51%) |
+| Photos and albums | 29 | 29 (100%) | 28 (96%) |
+| Public links | 37 | 37 (100%) | 20 (54%) |
+| Search | 6 | 6 (100%) | 6 (100%) |
+| Sharing with people | 23 | 23 (100%) | 23 (100%) |
+| Trash and delete | 14 | 14 (100%) | 14 (100%) |
+| Volumes and shares | 15 | 14 (93%) | 12 (80%) |
 <!-- coverage:end -->
 
 The full per-route list is in [docs/inventory/coverage.md](docs/inventory/coverage.md). What the columns mean:
@@ -58,20 +59,33 @@ The full per-route list is in [docs/inventory/coverage.md](docs/inventory/covera
 Needs Go 1.24 or newer.
 
 ```sh
-go build -o e2eedrive ./cmd/e2eedrive
-./e2eedrive user add -name alice -email alice@example.com    # asks for a password
-./e2eedrive serve -listen 127.0.0.1:8080 -data ./data
+go build -o vaultdrive ./cmd/vaultdrive
+./vaultdrive user add -name alice -email alice@example.com    # asks for a password
+./vaultdrive serve -listen 127.0.0.1:8080 -data ./data
 ```
 
 Put a TLS reverse proxy in front of it for anything other than local testing, and pass `-public-url https://your.host` so upload and download links point at the right address.
 
 Accounts are created on the server's command line for now. The keys are generated the same way a client generates them at sign-up and only the locked keys and the SRP verifier are stored, but the password does pass through the `user add` process. Client-side sign-up is on the roadmap.
 
+## Self-hosting
+
+`deploy/` has a Docker Compose stack that runs the server behind Caddy with automatic TLS, and can serve the Proton Drive web client from the same host:
+
+```sh
+cd deploy && cp vaultdrive.env.example vaultdrive.env   # set your host name
+docker compose up -d --build
+docker compose exec vaultdrive vaultdrive user add -name alice -email alice@example.com
+```
+
+[docs/self-hosting.md](docs/self-hosting.md) covers every setting (flags, environment variables or a config file), accounts, the web client, backups and upgrades.
+
 ## Layout
 
 | Path | What it is |
 |---|---|
-| `cmd/e2eedrive` | The server binary and the `user add` command |
+| `cmd/vaultdrive` | The server binary and its `user add`, `backup` and `healthcheck` commands |
+| `deploy/` | Docker Compose stack, Caddyfile and example config |
 | `internal/server` | HTTP API: `core.go` (login, keys), `drive.go` (volumes, shares, folders, trash, events), `files.go` (uploads, revisions, blocks) |
 | `internal/store` | SQLite schema and helpers |
 | `internal/account` | Account and key provisioning |
