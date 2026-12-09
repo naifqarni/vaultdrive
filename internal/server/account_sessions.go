@@ -1,0 +1,356 @@
+package server
+
+import (
+	"crypto/hmac"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"io"
+	"net/http"
+	"strings"
+	"time"
+
+	"github.com/naifqarni/endtoenddrive/internal/store"
+)
+
+// Sessions beyond the plain SRP login: sessions without a user (for sign-up),
+// web cookie sessions, the per-browser session list and session management.
+
+const (
+	authCookie        = "AUTH-"
+	refreshCookie     = "REFRESH-"
+	persistentMaxAge  = 180 * 24 * time.Hour
+	passwordScopeTTL  = 10 * time.Minute
+	maxBrowserSession = 64
+)
+
+func (s *Server) accountSessionRoutes() {
+	s.handle("POST /auth/v4/sessions", false, s.guestSession)
+	s.handle("GET /auth/v4/sessions", true, s.listSessions)
+	s.handle("DELETE /auth/v4/sessions", true, s.revokeOtherSessions)
+	s.handle("DELETE /auth/v4/sessions/{uid}", true, s.revokeSession)
+	s.handle("POST /auth/v4/cookies", true, s.setCookies)
+	s.handle("GET /auth/v4/sessions/local", false, s.localSessions)
+	s.handle("GET /auth/v4/sessions/local/key", true, s.getLocalKey)
+	s.handle("PUT /auth/v4/sessions/local/key", true, s.setLocalKey)
+	s.handle("POST /auth/v4/sessions/payload", false, func(c *ctx) (J, error) { return J{}, nil })
+}
+
+// bodyOpt is body for requests whose body may be empty.
+func (c *ctx) bodyOpt(v any) error {
+	dec := json.NewDecoder(http.MaxBytesReader(c.w, c.r.Body, 8<<20))
+	if err := dec.Decode(v); err != nil && !errors.Is(err, io.EOF) {
+		return errBadInput
+	}
+	return nil
+}
+
+// newSession stores a new session for a user and returns its tokens.
+func (s *Server) newSession(userID string) (uid, access, refresh string, err error) {
+	uid, access, refresh = newToken(), newToken(), newToken()
+	err = s.st.Tx(func(tx *sql.Tx) error {
+		if _, err := tx.Exec(`INSERT INTO sessions(uid,user_id,access_hash,refresh_hash,access_expires,created) VALUES(?,?,?,?,?,?)`,
+			uid, userID, hashToken(access), hashToken(refresh), time.Now().Add(accessTokenTTL).Unix(), store.Now()); err != nil {
+			return err
+		}
+		_, err := tx.Exec(`INSERT INTO session_info(uid) VALUES(?)`, uid)
+		return err
+	})
+	return
+}
+
+// browserSessions returns the sessions whose AUTH cookies this request
+// carries and that are still valid, keyed by UID.
+func (s *Server) browserSessions(r *http.Request) map[string]string {
+	out := map[string]string{}
+	for _, ck := range r.Cookies() {
+		uid, ok := strings.CutPrefix(ck.Name, authCookie)
+		if !ok || len(out) >= maxBrowserSession {
+			continue
+		}
+		var userID, accessHash string
+		var expires int64
+		if err := s.st.DB.QueryRow(`SELECT user_id, access_hash, access_expires FROM sessions WHERE uid=?`, uid).
+			Scan(&userID, &accessHash, &expires); err != nil {
+			continue
+		}
+		if hmac.Equal([]byte(accessHash), []byte(hashToken(ck.Value))) && expires >= store.Now() {
+			out[uid] = userID
+		}
+	}
+	return out
+}
+
+// assignLocalID gives a new session the lowest local ID that no other
+// session of this browser uses. Web clients use it in their URLs (/u/0/).
+func (s *Server) assignLocalID(c *ctx, uid, userID string) (int, error) {
+	used := map[int]bool{}
+	for other := range s.browserSessions(c.r) {
+		var id int
+		if s.st.DB.QueryRow(`SELECT local_id FROM session_info WHERE uid=?`, other).Scan(&id) == nil {
+			used[id] = true
+		}
+	}
+	id := 0
+	for used[id] {
+		id++
+	}
+	_, err := s.st.DB.Exec(`UPDATE session_info SET local_id=? WHERE uid=?`, id, uid)
+	return id, err
+}
+
+// endSession removes a session, the forks that depend on it, and its cookies.
+func (s *Server) endSession(c *ctx, uid string) error {
+	err := s.st.Tx(func(tx *sql.Tx) error {
+		children := []string{uid}
+		for i := 0; i < len(children); i++ {
+			rows, err := tx.Query(`SELECT uid FROM session_info WHERE parent_uid=?`, children[i])
+			if err != nil {
+				return err
+			}
+			for rows.Next() {
+				var u string
+				if err := rows.Scan(&u); err != nil {
+					rows.Close()
+					return err
+				}
+				children = append(children, u)
+			}
+			rows.Close()
+		}
+		for _, u := range children {
+			if _, err := tx.Exec(`DELETE FROM sessions WHERE uid=?`, u); err != nil {
+				return err
+			}
+			if _, err := tx.Exec(`DELETE FROM session_info WHERE uid=?`, u); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	if c != nil && c.uid == uid {
+		s.clearSessionCookies(c, uid)
+	}
+	return nil
+}
+
+func (s *Server) guestSession(c *ctx) (J, error) {
+	var req struct{ ClientSecret string }
+	if err := c.bodyOpt(&req); err != nil {
+		return nil, err
+	}
+	uid, access, refresh := newToken(), newToken(), newToken()
+	if _, err := s.st.DB.Exec(`INSERT INTO guest_sessions(uid,access_hash,refresh_hash,access_expires,created) VALUES(?,?,?,?,?)`,
+		uid, hashToken(access), hashToken(refresh), time.Now().Add(accessTokenTTL).Unix(), store.Now()); err != nil {
+		return nil, err
+	}
+	res := sessionJSON(uid, access, refresh)
+	res["Scope"], res["Scopes"] = "", []string{}
+	res["LocalID"] = 0
+	return res, nil
+}
+
+func (s *Server) listSessions(c *ctx) (J, error) {
+	rows, err := s.st.DB.Query(`SELECT s.uid, s.created, COALESCE(i.parent_uid,'') FROM sessions s
+		LEFT JOIN session_info i ON i.uid=s.uid WHERE s.user_id=? ORDER BY s.created DESC`, c.userID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []J{}
+	for rows.Next() {
+		var uid, parent string
+		var created int64
+		if err := rows.Scan(&uid, &created, &parent); err != nil {
+			return nil, err
+		}
+		revocable := 1
+		if uid == c.uid {
+			revocable = 0
+		}
+		out = append(out, J{
+			"UID": uid, "CreateTime": created, "ClientID": "", "LocalizedClientName": "",
+			"MemberID": nil, "Revocable": revocable, "Current": uid == c.uid, "ParentUID": nilIfEmpty(parent),
+		})
+	}
+	return J{"Sessions": out}, rows.Err()
+}
+
+func nilIfEmpty(v string) any {
+	if v == "" {
+		return nil
+	}
+	return v
+}
+
+func (s *Server) revokeOtherSessions(c *ctx) (J, error) {
+	rows, err := s.st.DB.Query(`SELECT uid FROM sessions WHERE user_id=? AND uid<>?`, c.userID, c.uid)
+	if err != nil {
+		return nil, err
+	}
+	var uids []string
+	for rows.Next() {
+		var u string
+		if err := rows.Scan(&u); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		uids = append(uids, u)
+	}
+	rows.Close()
+	// The current session stays, even if it was forked from one of the others.
+	if _, err := s.st.DB.Exec(`UPDATE session_info SET parent_uid=NULL WHERE uid=?`, c.uid); err != nil {
+		return nil, err
+	}
+	for _, u := range uids {
+		if err := s.endSession(nil, u); err != nil {
+			return nil, err
+		}
+	}
+	return J{}, nil
+}
+
+func (s *Server) revokeSession(c *ctx) (J, error) {
+	uid := c.r.PathValue("uid")
+	var owner string
+	err := s.st.DB.QueryRow(`SELECT user_id FROM sessions WHERE uid=?`, uid).Scan(&owner)
+	if errors.Is(err, sql.ErrNoRows) || owner != c.userID {
+		return nil, errNotFound
+	}
+	if err != nil {
+		return nil, err
+	}
+	return J{}, s.endSession(c, uid)
+}
+
+func (c *ctx) secure() bool {
+	return c.r.TLS != nil || c.r.Header.Get("X-Forwarded-Proto") == "https" || strings.HasPrefix(c.s.cfg.PublicURL, "https:")
+}
+
+func (s *Server) setSessionCookies(c *ctx, uid, access, refresh string) error {
+	var persistent int
+	s.st.DB.QueryRow(`SELECT persistent FROM session_info WHERE uid=?`, uid).Scan(&persistent)
+	maxAge := 0
+	if persistent == 1 {
+		maxAge = int(persistentMaxAge.Seconds())
+	}
+	for _, ck := range []*http.Cookie{
+		{Name: authCookie + uid, Value: access, Path: "/api/"},
+		{Name: refreshCookie + uid, Value: refresh, Path: "/api/auth/refresh"},
+	} {
+		ck.HttpOnly, ck.Secure, ck.SameSite, ck.MaxAge = true, c.secure(), http.SameSiteLaxMode, maxAge
+		http.SetCookie(c.w, ck)
+	}
+	return nil
+}
+
+func (s *Server) clearSessionCookies(c *ctx, uid string) {
+	for _, ck := range []*http.Cookie{
+		{Name: authCookie + uid, Path: "/api/"},
+		{Name: refreshCookie + uid, Path: "/api/auth/refresh"},
+	} {
+		ck.MaxAge, ck.HttpOnly, ck.Secure = -1, true, c.secure()
+		http.SetCookie(c.w, ck)
+	}
+}
+
+func refreshCookieToken(r *http.Request, uid string) string {
+	if uid == "" {
+		return ""
+	}
+	if ck, err := r.Cookie(refreshCookie + uid); err == nil {
+		return ck.Value
+	}
+	return ""
+}
+
+// setCookies turns a token session into a cookie session: the tokens are
+// rotated and handed back only as HttpOnly cookies.
+func (s *Server) setCookies(c *ctx) (J, error) {
+	var req struct {
+		UID, RefreshToken, State string
+		Persistent               int
+	}
+	if err := c.body(&req); err != nil {
+		return nil, err
+	}
+	if req.UID != c.uid {
+		return nil, errBadInput
+	}
+	invalid := errf(http.StatusUnprocessableEntity, codeInvalidSession, "Invalid refresh token")
+	var refreshHash string
+	if err := s.st.DB.QueryRow(`SELECT refresh_hash FROM sessions WHERE uid=?`, c.uid).Scan(&refreshHash); err != nil {
+		return nil, err
+	}
+	if !hmac.Equal([]byte(refreshHash), []byte(hashToken(req.RefreshToken))) {
+		return nil, invalid
+	}
+	access, refresh := newToken(), newToken()
+	if _, err := s.st.DB.Exec(`UPDATE sessions SET access_hash=?, refresh_hash=?, access_expires=? WHERE uid=?`,
+		hashToken(access), hashToken(refresh), time.Now().Add(accessTokenTTL).Unix(), c.uid); err != nil {
+		return nil, err
+	}
+	if _, err := s.st.DB.Exec(`UPDATE session_info SET persistent=? WHERE uid=?`, boolInt(req.Persistent == 1), c.uid); err != nil {
+		return nil, err
+	}
+	if err := s.setSessionCookies(c, c.uid, access, refresh); err != nil {
+		return nil, err
+	}
+	var localID int
+	s.st.DB.QueryRow(`SELECT local_id FROM session_info WHERE uid=?`, c.uid).Scan(&localID)
+	return J{"UID": c.uid, "LocalID": localID, "RefreshCounter": 0, "State": req.State}, nil
+}
+
+func boolInt(b bool) int {
+	if b {
+		return 1
+	}
+	return 0
+}
+
+// localSessions lists the signed-in accounts of this browser.
+func (s *Server) localSessions(c *ctx) (J, error) {
+	email := c.r.URL.Query().Get("Email")
+	out := []J{}
+	for uid, userID := range s.browserSessions(c.r) {
+		var name, display string
+		var localID int
+		if err := s.st.DB.QueryRow(`SELECT u.name, u.display_name, COALESCE(i.local_id,0) FROM users u
+			LEFT JOIN session_info i ON i.uid=? WHERE u.id=?`, uid, userID).Scan(&name, &display, &localID); err != nil {
+			return nil, err
+		}
+		primary, _ := s.primaryEmail(userID)
+		if email != "" && !strings.EqualFold(email, primary) && !strings.EqualFold(email, name) {
+			continue
+		}
+		out = append(out, J{
+			"UID": uid, "UserID": userID, "LocalID": localID, "Username": name,
+			"DisplayName": display, "PrimaryEmail": primary, "AccessType": 0,
+		})
+	}
+	return J{"Sessions": out}, nil
+}
+
+func (s *Server) getLocalKey(c *ctx) (J, error) {
+	var key sql.NullString
+	if err := s.st.DB.QueryRow(`SELECT client_key FROM session_info WHERE uid=?`, c.uid).Scan(&key); err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return nil, err
+	}
+	if !key.Valid {
+		return nil, errNotFound
+	}
+	return J{"ClientKey": key.String}, nil
+}
+
+func (s *Server) setLocalKey(c *ctx) (J, error) {
+	var req struct{ Key string }
+	if err := c.body(&req); err != nil || req.Key == "" || len(req.Key) > 4096 {
+		return nil, errBadInput
+	}
+	_, err := s.st.DB.Exec(`INSERT INTO session_info(uid,client_key) VALUES(?,?)
+		ON CONFLICT(uid) DO UPDATE SET client_key=excluded.client_key`, c.uid, req.Key)
+	return J{}, err
+}
