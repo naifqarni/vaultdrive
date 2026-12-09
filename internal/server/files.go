@@ -281,7 +281,7 @@ func (s *Server) requestBlockUpload(c *ctx) (J, error) {
 	} else if req.ShareID != nil {
 		s.st.DB.QueryRow(`SELECT volume_id FROM shares WHERE id=?`, *req.ShareID).Scan(&volumeID)
 	}
-	a, err := s.volumeAccess(c.userID, volumeID)
+	a, err := c.accessTo(volumeID)
 	if err != nil {
 		return nil, err
 	}
@@ -289,7 +289,7 @@ func (s *Server) requestBlockUpload(c *ctx) (J, error) {
 		return nil, err
 	}
 	var email sql.NullString
-	if req.AddressID != nil && *req.AddressID != "" {
+	if req.AddressID != nil && *req.AddressID != "" && !a.public {
 		if err := s.st.DB.QueryRow(`SELECT email FROM addresses WHERE id=? AND user_id=?`, *req.AddressID, c.userID).Scan(&email); err != nil {
 			return nil, errf(422, codeInvalidValue, "Unknown address")
 		}
@@ -382,7 +382,7 @@ func (s *Server) storeBlock(id string, src io.Reader) (int64, []byte, error) {
 func (s *Server) checkVerifier(id, token string, code []byte) error {
 	want, err := base64.StdEncoding.DecodeString(token)
 	if err != nil || len(want) != len(code) {
-		return errf(422, codeInvalidValue, "Invalid block verification token")
+		return errf(422, codeVerificationFailed, "Invalid block verification token")
 	}
 	f, err := os.Open(s.blockPath(id))
 	if err != nil {
@@ -395,7 +395,7 @@ func (s *Server) checkVerifier(id, token string, code []byte) error {
 	}
 	for i := range code {
 		if want[i] != code[i]^head[i] {
-			return errf(422, codeInvalidValue, "Block verification failed")
+			return errf(422, codeVerificationFailed, "Block verification failed")
 		}
 	}
 	return nil
@@ -422,7 +422,8 @@ func (s *Server) quotaLeft(volumeID string, size int64) error {
 func (s *Server) uploadBlock(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("blockID")
 	if !s.checkStorageToken("put", id, r.Header.Get("pm-storage-token")) {
-		s.writeErr(w, r, errf(http.StatusUnauthorized, 401, "Invalid storage token"))
+		// Clients ask for a fresh URL on 404, so an expired token must be 404.
+		s.writeErr(w, r, errStorageGone)
 		return
 	}
 	err := func() error {
@@ -432,13 +433,16 @@ func (s *Server) uploadBlock(w http.ResponseWriter, r *http.Request) {
 		err := s.st.DB.QueryRow(`SELECT volume_id, revision_id, kind, uploaded, verifier FROM blocks WHERE id=?`, id).
 			Scan(&volumeID, &revisionID, &kind, &uploaded, &verifier)
 		if errors.Is(err, sql.ErrNoRows) || revisionID == "" {
-			return errNotFound
+			return errStorageGone
 		}
 		if err != nil {
 			return err
 		}
+		// A block that already arrived may be sent again (a retry after a
+		// lost response); the new bytes replace the old ones.
+		var oldSize int64
 		if uploaded == 1 {
-			return errf(422, codeAlreadyExists, "Block was already uploaded")
+			s.st.DB.QueryRow(`SELECT COALESCE(size,0) FROM blocks WHERE id=?`, id).Scan(&oldSize)
 		}
 		r.Body = http.MaxBytesReader(w, r.Body, maxBlockSize+(1<<20))
 		mr, err := r.MultipartReader()
@@ -460,8 +464,12 @@ func (s *Server) uploadBlock(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			return err
 		}
-		fail := func(err error) error { os.Remove(s.blockPath(id)); return err }
-		if err := s.quotaLeft(volumeID, size); err != nil {
+		fail := func(err error) error {
+			os.Remove(s.blockPath(id))
+			s.st.DB.Exec(`UPDATE blocks SET uploaded=0 WHERE id=?`, id)
+			return err
+		}
+		if err := s.quotaLeft(volumeID, size-oldSize); err != nil {
 			return fail(err)
 		}
 		if kind == blockContent && verifier.Valid {
@@ -492,12 +500,13 @@ func (s *Server) uploadBlock(w http.ResponseWriter, r *http.Request) {
 func (s *Server) downloadBlock(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("blockID")
 	if !s.checkStorageToken("get", id, r.Header.Get("pm-storage-token")) {
-		s.writeErr(w, r, errf(http.StatusUnauthorized, 401, "Invalid storage token"))
+		// Clients ask for a fresh URL on 404, so an expired token must be 404.
+		s.writeErr(w, r, errStorageGone)
 		return
 	}
 	f, err := os.Open(s.blockPath(id))
 	if err != nil {
-		s.writeErr(w, r, errNotFound)
+		s.writeErr(w, r, errStorageGone)
 		return
 	}
 	defer f.Close()

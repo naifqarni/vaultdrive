@@ -31,7 +31,11 @@ const (
 	codeNotAllowed          = 2011
 	codeAlreadyExists       = 2500
 	codeNotExists           = 2501
-	codeInsufficientQuota   = 200001
+	codeNotAllowedToGrant   = 2026 // also "wrong password" on public links
+	codeTooManyAttempts     = 2028
+	codeEventCursorExpired  = 2061
+	codeInsufficientQuota   = 200002 // "insufficient space": the code web and Android show as storage full
+	codeVerificationFailed  = 200501
 	codeWrongCredentials    = 8002
 	codeInvalidSession      = 10013
 )
@@ -92,6 +96,9 @@ func errf(status, code int, msg string) *apiError {
 var (
 	errNotFound = errf(http.StatusUnprocessableEntity, codeNotExists, "Not found")
 	errBadInput = errf(http.StatusUnprocessableEntity, codeInvalidValue, "Invalid request")
+	// errStorageGone answers block URLs whose token expired or whose block
+	// is unknown: the clients only re-request a URL on a real HTTP 404.
+	errStorageGone = errf(http.StatusNotFound, codeNotExists, "Block URL expired")
 )
 
 // New creates a server on top of an open store.
@@ -130,6 +137,9 @@ type ctx struct {
 	r      *http.Request
 	userID string
 	uid    string
+	// publicURL is the share URL a public-link session was opened for. It is
+	// set instead of userID for anonymous visitors of a public link.
+	publicURL string
 }
 
 type handler func(c *ctx) (J, error)
@@ -139,15 +149,29 @@ func (s *Server) handle(pattern string, auth bool, h handler) {
 	s.mux.HandleFunc(pattern, s.wrap(pattern, auth, h))
 }
 
+// handlePublic registers an endpoint for visitors of a public link. Signed-in
+// users may call it too; their own rights then apply.
+func (s *Server) handlePublic(pattern string, h handler) {
+	s.mux.HandleFunc(pattern, s.wrapWith(pattern, s.authenticateAny, h))
+}
+
 // wrap builds the HTTP handler for a JSON endpoint without registering it.
 // It is used directly for routes that Go's router cannot tell apart (see
 // dispatch).
 func (s *Server) wrap(pattern string, auth bool, h handler) http.HandlerFunc {
+	var check func(*ctx) error
+	if auth {
+		check = s.authenticate
+	}
+	return s.wrapWith(pattern, check, h)
+}
+
+func (s *Server) wrapWith(pattern string, check func(*ctx) error, h handler) http.HandlerFunc {
 	s.routes = append(s.routes, pattern)
 	return func(w http.ResponseWriter, r *http.Request) {
 		c := &ctx{s: s, w: w, r: r}
-		if auth {
-			if err := s.authenticate(c); err != nil {
+		if check != nil {
+			if err := check(c); err != nil {
 				s.writeErr(w, r, err)
 				return
 			}
@@ -295,6 +319,7 @@ func (s *Server) registerRoutes() {
 	s.fileRoutes()
 	s.sharingRoutes()
 	s.deviceRoutes()
+	s.publicRoutes()
 	s.miscRoutes()
 	s.photoRoutes()
 }
