@@ -193,6 +193,7 @@ POST /core/v4/auth
 POST /core/v4/auth/info
 POST /core/v4/auth/refresh
 POST /core/v4/devices
+POST /core/v4/keys
 POST /core/v4/keys/address
 POST /core/v4/keys/setup
 POST /core/v4/labels
@@ -239,6 +240,7 @@ POST /drive/photos/volumes/{volumeID}/tags-migration
 POST /drive/recently-accessed-items
 POST /drive/report/share
 POST /drive/report/url
+POST /drive/sanitization/mhk
 POST /drive/search/extracted-data
 POST /drive/search/extraction-issues
 POST /drive/search/extraction-queue
@@ -371,6 +373,7 @@ PUT /drive/v2/volumes/{volumeID}/links/{linkID}/rename
 PUT /drive/v2/volumes/{volumeID}/trash/restore_multiple
 PUT /drive/volumes/{volumeID}/delete_locked
 PUT /drive/volumes/{volumeID}/links/move-multiple
+PUT /drive/volumes/{volumeID}/links/transfer-multiple
 PUT /keys/private
 PUT /kt/v1/verifiedepoch/{addressID}
 PUT /settings/password
