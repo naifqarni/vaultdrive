@@ -587,7 +587,7 @@ func TestAccountMisc(t *testing.T) {
 		t.Fatalf("feature: %v", f)
 	}
 	c.ok("PUT", "/core/v4/features/SomeFlag/value", J{"Value": true})
-	if tg := c.ok("GET", "/feature/v2/frontend", nil)["toggles"].([]any); len(tg) != 0 {
+	if tg := c.ok("GET", "/feature/v2/frontend", nil)["toggles"].([]any); len(tg) != 1 || tg[0].(J)["name"] != "SyncOwnerRoleClientKillSwitch" || tg[0].(J)["enabled"] != true {
 		t.Fatalf("toggles: %v", tg)
 	}
 	c.ok("GET", "/core/v4/pushes/active", nil)

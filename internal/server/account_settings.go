@@ -398,9 +398,15 @@ func (s *Server) accountMiscRoutes() {
 	s.handle("PUT /core/v4/features/{code}/value", true, func(c *ctx) (J, error) {
 		return J{"Feature": featureJSON(c.r.PathValue("code"))}, nil
 	})
-	// Unleash-style frontend toggles: every toggle is off.
+	// Unleash-style frontend toggles: every toggle is off but one.
+	// SyncOwnerRoleClientKillSwitch keeps the Account app on the member
+	// roles this server implements (PUT /core/v4/members/{id}/role) instead
+	// of the newer permissions/v1 role assignments, which it does not.
 	s.handle("GET /feature/v2/frontend", false, func(c *ctx) (J, error) {
-		return J{"toggles": []any{}}, nil
+		return J{"toggles": []J{{
+			"name": "SyncOwnerRoleClientKillSwitch", "enabled": true, "impressionData": false,
+			"variant": J{"name": "disabled", "enabled": false},
+		}}}, nil
 	})
 	s.handle("GET /core/v4/pushes/active", true, func(c *ctx) (J, error) {
 		return J{"Pushes": []any{}}, nil

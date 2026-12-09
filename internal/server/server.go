@@ -218,6 +218,9 @@ type ctx struct {
 	// publicURL is the share URL a public-link session was opened for. It is
 	// set instead of userID for anonymous visitors of a public link.
 	publicURL string
+	// serverProof is the SRP server proof of a password proof the request
+	// carried inline; it is returned as ServerProof.
+	serverProof string
 }
 
 type handler func(c *ctx) (J, error)
@@ -270,6 +273,9 @@ func (s *Server) wrapWith(pattern string, check func(*ctx) error, h handler) htt
 		}
 		if _, ok := res["Code"]; !ok {
 			res["Code"] = codeOK
+		}
+		if _, ok := res["ServerProof"]; !ok && c.serverProof != "" {
+			res["ServerProof"] = c.serverProof
 		}
 		if s.OnSuccess != nil {
 			s.OnSuccess(pattern)
