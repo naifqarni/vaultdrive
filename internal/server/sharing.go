@@ -121,6 +121,10 @@ func (s *Server) manageShare(q querier, userID, shareID string) (*shareRow, erro
 
 // deleteSharesOf removes the standard shares on a link with their members and invitations.
 func deleteSharesOf(tx *sql.Tx, volumeID, linkID string) error {
+	// Members lose access, so their shared-with-me lists need a reload.
+	if err := notifyShareMembers(tx, `s.volume_id=? AND s.link_id=? AND s.type<>1`, volumeID, linkID); err != nil {
+		return err
+	}
 	for _, q := range []string{
 		`DELETE FROM share_urls WHERE share_id IN (SELECT id FROM shares WHERE volume_id=? AND link_id=? AND type<>1)`,
 		`DELETE FROM members WHERE share_id IN (SELECT id FROM shares WHERE volume_id=? AND link_id=? AND type<>1)`,
@@ -309,9 +313,12 @@ func (s *Server) inviteUser(c *ctx) (J, error) {
 		}
 		// Converting an invitation sent before the person had an account.
 		if in.ExternalInvitationID != nil && *in.ExternalInvitationID != "" {
-			_, err = tx.Exec(`DELETE FROM external_invitations WHERE id=? AND share_id=?`, *in.ExternalInvitationID, sh.ID)
+			if _, err := tx.Exec(`DELETE FROM external_invitations WHERE id=? AND share_id=?`, *in.ExternalInvitationID, sh.ID); err != nil {
+				return err
+			}
 		}
-		return err
+		// The invitee's shared-with-me view lists pending invitations too.
+		return addUserEvent(tx, inviteeID, userEventShare)
 	})
 	if err != nil {
 		return nil, err
@@ -424,7 +431,12 @@ func (s *Server) updateMember(c *ctx) (J, error) {
 	if err != nil {
 		return nil, err
 	}
-	return J{}, changed(s.st.DB.Exec(`UPDATE members SET permissions=? WHERE id=? AND share_id=?`, req.Permissions, c.r.PathValue("memberID"), sh.ID))
+	return J{}, s.st.Tx(func(tx *sql.Tx) error {
+		if err := changed(tx.Exec(`UPDATE members SET permissions=? WHERE id=? AND share_id=?`, req.Permissions, c.r.PathValue("memberID"), sh.ID)); err != nil {
+			return err
+		}
+		return notifyShareMembers(tx, `m.id=? AND s.id=?`, c.r.PathValue("memberID"), sh.ID)
+	})
 }
 
 // removeMember removes a member. Members may also remove themselves, which is
@@ -444,7 +456,12 @@ func (s *Server) removeMember(c *ctx) (J, error) {
 			return nil, err
 		}
 	}
-	return J{}, changed(s.st.DB.Exec(`DELETE FROM members WHERE id=? AND share_id=?`, memberID, shareID))
+	return J{}, s.st.Tx(func(tx *sql.Tx) error {
+		if err := changed(tx.Exec(`DELETE FROM members WHERE id=? AND share_id=?`, memberID, shareID)); err != nil {
+			return err
+		}
+		return addUserEvent(tx, memberUser, userEventShare)
+	})
 }
 
 func (s *Server) myInvitations(c *ctx) (J, error) {
@@ -513,8 +530,10 @@ func (s *Server) acceptInvitation(c *ctx) (J, error) {
 			VALUES(?,?,?,?,?,?,?,?,?,?,?)`, store.NewID(), shareID, c.userID, addrID, invitee, inviter, perms, kp, kpSig, req.SessionKeySignature, store.Now()); err != nil {
 			return err
 		}
-		_, err = tx.Exec(`DELETE FROM invitations WHERE id=?`, c.r.PathValue("invitationID"))
-		return err
+		if _, err := tx.Exec(`DELETE FROM invitations WHERE id=?`, c.r.PathValue("invitationID")); err != nil {
+			return err
+		}
+		return addUserEvent(tx, c.userID, userEventShare)
 	})
 }
 

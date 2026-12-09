@@ -58,6 +58,48 @@ func (s *Server) driveRoutes() {
 	s.handle("GET /drive/volumes/{volumeID}/events/latest", true, s.latestEvent)
 	s.handle("GET /drive/v2/volumes/{volumeID}/events/{eventID}", true, s.listEvents)
 	s.handle("GET /drive/volumes/{volumeID}/events/{eventID}", true, s.listEventsV1)
+	s.handle("GET /drive/shares/{shareID}/events/latest", true, s.shareLatestEvent)
+	s.handle("GET /drive/shares/{shareID}/events/{eventID}", true, s.shareEvents)
+}
+
+// shareEventScope resolves a share for the legacy share event routes and
+// points the request at its volume. The caller must own the volume or be a
+// member of the share.
+func (s *Server) shareEventScope(c *ctx) (string, error) {
+	shareID := c.r.PathValue("shareID")
+	var volumeID, owner string
+	err := s.st.DB.QueryRow(`SELECT s.volume_id, v.user_id FROM shares s JOIN volumes v ON v.id=s.volume_id
+		WHERE s.id=? AND v.state=1`, shareID).Scan(&volumeID, &owner)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", errNotFound
+	}
+	if err != nil {
+		return "", err
+	}
+	if owner != c.userID {
+		if _, err := getMember(s.st.DB, shareID, c.userID); err != nil {
+			return "", err
+		}
+	}
+	c.r.SetPathValue("volumeID", volumeID)
+	return shareID, nil
+}
+
+func (s *Server) shareLatestEvent(c *ctx) (J, error) {
+	if _, err := s.shareEventScope(c); err != nil {
+		return nil, err
+	}
+	return s.latestEvent(c)
+}
+
+// shareEvents is the legacy per-share event route (Windows, Go): the volume
+// events inside one share, each with that share as ContextShareID.
+func (s *Server) shareEvents(c *ctx) (J, error) {
+	shareID, err := s.shareEventScope(c)
+	if err != nil {
+		return nil, err
+	}
+	return s.legacyEvents(c, shareID)
 }
 
 // querier is satisfied by *sql.DB and *sql.Tx.
@@ -138,8 +180,9 @@ const (
 type access struct {
 	userID, volumeID string
 	owner            bool
-	public           bool           // a visitor of a public link
-	roots            map[string]int // share root link ID -> permissions
+	public           bool              // a visitor of a public link
+	roots            map[string]int    // share root link ID -> permissions
+	rootShares       map[string]string // share root link ID -> the member's share ID
 }
 
 // access resolves the caller's rights in the volume named in the path.
@@ -165,23 +208,26 @@ func (s *Server) volumeAccess(userID, volumeID string) (*access, error) {
 	if err != nil {
 		return nil, err
 	}
-	a := &access{userID: userID, volumeID: volumeID, owner: owner == userID, roots: map[string]int{}}
+	a := &access{userID: userID, volumeID: volumeID, owner: owner == userID, roots: map[string]int{}, rootShares: map[string]string{}}
 	if a.owner {
 		return a, nil
 	}
-	rows, err := s.st.DB.Query(`SELECT s.link_id, m.permissions FROM members m JOIN shares s ON s.id=m.share_id
-		WHERE m.user_id=? AND s.volume_id=?`, userID, volumeID)
+	rows, err := s.st.DB.Query(`SELECT s.link_id, s.id, m.permissions FROM members m JOIN shares s ON s.id=m.share_id
+		WHERE m.user_id=? AND s.volume_id=? ORDER BY s.created, s.id`, userID, volumeID)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 	for rows.Next() {
-		var linkID string
+		var linkID, shareID string
 		var perms int
-		if err := rows.Scan(&linkID, &perms); err != nil {
+		if err := rows.Scan(&linkID, &shareID, &perms); err != nil {
 			return nil, err
 		}
 		a.roots[linkID] |= perms
+		if a.rootShares[linkID] == "" {
+			a.rootShares[linkID] = shareID
+		}
 	}
 	if len(a.roots) == 0 {
 		return nil, errNotFound // do not reveal that the volume exists
@@ -217,6 +263,33 @@ func (a *access) perms(q querier, linkID string) (int, error) {
 		cur = parent.String
 	}
 	return perms, nil
+}
+
+// linkContextShare is the share through which the caller sees a link: the
+// volume's main share for the owner, and for a member the share of the
+// nearest shared ancestor (docs/server-behavior.md 5.8). It returns "" when
+// the link is outside everything shared with the caller.
+func (s *Server) linkContextShare(q querier, a *access, linkID string) (string, error) {
+	if a.owner {
+		var mainShare string
+		err := q.QueryRow(`SELECT share_id FROM volumes WHERE id=?`, a.volumeID).Scan(&mainShare)
+		return mainShare, err
+	}
+	for cur, depth := linkID, 0; cur != "" && depth < 1000; depth++ {
+		if id := a.rootShares[cur]; id != "" {
+			return id, nil
+		}
+		var parent sql.NullString
+		err := q.QueryRow(`SELECT parent_id FROM links WHERE volume_id=? AND id=?`, a.volumeID, cur).Scan(&parent)
+		if errors.Is(err, sql.ErrNoRows) {
+			return "", nil
+		}
+		if err != nil {
+			return "", err
+		}
+		cur = parent.String
+	}
+	return "", nil
 }
 
 // need fails unless the caller holds all the wanted permission bits on a link.
@@ -1206,6 +1279,12 @@ func (s *Server) latestEvent(c *ctx) (J, error) {
 // listEventsV1 is the older event route used by the Windows and Android
 // apps. It carries the full link in each event and numeric More and Refresh.
 func (s *Server) listEventsV1(c *ctx) (J, error) {
+	return s.legacyEvents(c, "")
+}
+
+// legacyEvents serves the legacy volume and share event routes. With a share
+// ID only events inside that share are returned, all in its context.
+func (s *Server) legacyEvents(c *ctx, onlyShare string) (J, error) {
 	res, err := s.listEvents(c)
 	if err != nil {
 		return nil, err
@@ -1223,21 +1302,63 @@ func (s *Server) listEventsV1(c *ctx) (J, error) {
 	if err != nil {
 		return nil, err
 	}
-	var mainShare string
-	if err := s.st.DB.QueryRow(`SELECT share_id FROM volumes WHERE id=?`, a.volumeID).Scan(&mainShare); err != nil {
-		return nil, err
+	// For links that are gone, fall back to the share the caller sees the
+	// volume through; delete events only need Link.LinkID.
+	fallback := onlyShare
+	if fallback == "" {
+		if fallback, err = s.linkContextShare(s.st.DB, a, ""); err != nil {
+			return nil, err
+		}
+		for _, id := range a.rootShares {
+			if fallback == "" || id < fallback {
+				fallback = id
+			}
+		}
+	}
+	var shareRoot string
+	if onlyShare != "" {
+		if err := s.st.DB.QueryRow(`SELECT link_id FROM shares WHERE id=?`, onlyShare).Scan(&shareRoot); err != nil {
+			return nil, err
+		}
 	}
 	events := []J{}
 	for _, e := range res["Events"].([]J) {
 		link := e["Link"].(J)
-		out := J{"EventID": e["EventID"], "EventType": e["EventType"], "CreateTime": e["CreateTime"], "ContextShareID": mainShare,
-			"Link": J{"LinkID": link["LinkID"]}}
-		if e["EventType"] != evDelete {
-			l, err := getLink(s.st.DB, a.volumeID, link["LinkID"].(string))
-			if err == errNotFound {
-				out["EventType"] = evDelete // gone by now
-			} else if err != nil {
+		linkID := link["LinkID"].(string)
+		out := J{"EventID": e["EventID"], "EventType": e["EventType"], "CreateTime": e["CreateTime"], "ContextShareID": fallback,
+			"Link": J{"LinkID": linkID}}
+		l, err := getLink(s.st.DB, a.volumeID, linkID)
+		if err == errNotFound {
+			l = nil
+		} else if err != nil {
+			return nil, err
+		}
+		if onlyShare != "" {
+			// Keep the events inside the share: the link, or for a link that
+			// is gone, its last known parent.
+			probe := linkID
+			if l == nil {
+				probe = strOr(link["ParentLinkID"])
+			}
+			in, err := isUnder(s.st.DB, a.volumeID, probe, shareRoot)
+			if err != nil {
 				return nil, err
+			}
+			if !in && linkID != shareRoot {
+				continue
+			}
+		} else if l != nil {
+			ctxShare, err := s.linkContextShare(s.st.DB, a, linkID)
+			if err != nil {
+				return nil, err
+			}
+			if ctxShare != "" {
+				out["ContextShareID"] = ctxShare
+			}
+		}
+		if e["EventType"] != evDelete {
+			if l == nil {
+				out["EventType"] = evDelete // gone by now
 			} else {
 				j, err := s.legacyLinkJSON(s.st.DB, a, l, email)
 				if err != nil {
@@ -1250,6 +1371,31 @@ func (s *Server) listEventsV1(c *ctx) (J, error) {
 	}
 	b := map[bool]int{false: 0, true: 1}
 	return J{"Events": events, "EventID": res["EventID"], "More": b[res["More"].(bool)], "Refresh": b[res["Refresh"].(bool)]}, nil
+}
+
+// strOr returns v as a string, or "" when it is not one.
+func strOr(v any) string {
+	str, _ := v.(string)
+	return str
+}
+
+// isUnder reports whether linkID is root or lies below it.
+func isUnder(q querier, volumeID, linkID, root string) (bool, error) {
+	for cur, depth := linkID, 0; cur != "" && depth < 1000; depth++ {
+		if cur == root {
+			return true, nil
+		}
+		var parent sql.NullString
+		err := q.QueryRow(`SELECT parent_id FROM links WHERE volume_id=? AND id=?`, volumeID, cur).Scan(&parent)
+		if errors.Is(err, sql.ErrNoRows) {
+			return false, nil
+		}
+		if err != nil {
+			return false, err
+		}
+		cur = parent.String
+	}
+	return false, nil
 }
 
 func (s *Server) listEvents(c *ctx) (J, error) {
@@ -1266,7 +1412,11 @@ func (s *Server) listEvents(c *ctx) (J, error) {
 	}
 	if perr != nil || since > latest {
 		// An unknown position means the client must reload everything.
-		return J{"Events": []J{}, "ConvertibleExternalInvitations": []J{}, "EventID": strconv.FormatInt(latest, 10),
+		conv, err := s.convertibleExternal(a)
+		if err != nil {
+			return nil, err
+		}
+		return J{"Events": []J{}, "ConvertibleExternalInvitations": conv, "EventID": strconv.FormatInt(latest, 10),
 			"More": false, "Refresh": true, "DisableSdkQuotaChecks": true}, nil
 	}
 	rows, err := s.st.DB.Query(`SELECT id, type, link_id, parent_id, trashed, created FROM events WHERE volume_id=? AND id>? ORDER BY id LIMIT ?`,
@@ -1312,8 +1462,65 @@ func (s *Server) listEvents(c *ctx) (J, error) {
 		events = append(events, J{"EventID": strconv.FormatInt(id, 10), "EventType": typ, "CreateTime": created,
 			"Link": J{"LinkID": linkID, "ParentLinkID": nullStr(parent), "IsShared": shared > 0, "IsTrashed": trashed}})
 	}
-	return J{"Events": events, "ConvertibleExternalInvitations": []J{}, "EventID": strconv.FormatInt(last, 10),
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	rows.Close()
+	conv, err := s.convertibleExternal(a)
+	if err != nil {
+		return nil, err
+	}
+	return J{"Events": events, "ConvertibleExternalInvitations": conv, "EventID": strconv.FormatInt(last, 10),
 		"More": last < latest, "Refresh": false, "DisableSdkQuotaChecks": true}, rows.Err()
+}
+
+// convertibleExternal lists the shared links in the volume with an external
+// invitation whose invitee has since got an account (docs/server-behavior.md
+// 11.5). Only people who can manage the share are told, since they are the
+// ones who can turn it into a normal invitation.
+func (s *Server) convertibleExternal(a *access) ([]J, error) {
+	out := []J{}
+	if a.public {
+		return out, nil
+	}
+	rows, err := s.st.DB.Query(`SELECT DISTINCT s.id, s.link_id FROM external_invitations e JOIN shares s ON s.id=e.share_id
+		WHERE s.volume_id=? AND EXISTS(SELECT 1 FROM addresses ad WHERE ad.email=e.invitee_email COLLATE NOCASE)
+		ORDER BY s.link_id LIMIT 500`, a.volumeID)
+	if err != nil {
+		return nil, err
+	}
+	type pair struct{ share, link string }
+	var found []pair
+	for rows.Next() {
+		var p pair
+		if err := rows.Scan(&p.share, &p.link); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		found = append(found, p)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	seen := map[string]bool{}
+	for _, p := range found {
+		if seen[p.link] {
+			continue
+		}
+		if !a.owner {
+			m, err := getMember(s.st.DB, p.share, a.userID)
+			if err == errNotFound || (err == nil && m.Permissions&permAdmin != permAdmin) {
+				continue
+			}
+			if err != nil {
+				return nil, err
+			}
+		}
+		seen[p.link] = true
+		out = append(out, J{"LinkID": p.link})
+	}
+	return out, nil
 }
 
 // ownerEmail is the primary address of the owner of a volume.

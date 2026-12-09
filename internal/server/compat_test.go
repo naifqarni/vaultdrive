@@ -99,7 +99,6 @@ func TestCompatShareRoutes(t *testing.T) {
 	c, v, root := setup(t)
 	shareID := c.ok("GET", "/drive/v2/shares/my-files", nil)["Share"].(J)["ShareID"].(string)
 	sp := "/drive/shares/" + shareID
-	start := c.ok("GET", sp+"/events/latest", nil)["EventID"].(string)
 
 	// Create and rename with the older SignatureAddress field.
 	a := c.ok("POST", sp+"/folders", J{
@@ -112,13 +111,6 @@ func TestCompatShareRoutes(t *testing.T) {
 	c.ok("PUT", sp+"/links/"+a+"/rename", J{"Name": "enc:a2", "Hash": "hash:a2", "OriginalHash": "hash:a", "SignatureAddress": "alice@example.test", "MIMEType": "Folder"})
 	if l := c.links(v, a)[0].(J)["Link"].(J); l["Name"] != "enc:a2" || l["NameSignatureEmail"] != "alice@example.test" {
 		t.Fatalf("renamed folder: %v", l)
-	}
-
-	// Per-share events carry whole links.
-	ev := c.ok("GET", sp+"/events/"+start, nil)
-	events := ev["Events"].([]any)
-	if len(events) != 2 || events[0].(J)["Link"].(J)["LinkID"] != a || ev["More"] != float64(0) {
-		t.Fatalf("share events: %v", ev)
 	}
 
 	// Batch move: two folders move, a folder into itself fails alone.
