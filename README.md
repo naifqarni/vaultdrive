@@ -58,6 +58,12 @@ The full per-route list is in [docs/inventory/coverage.md](docs/inventory/covera
 - Verified with a real client: not tracked yet, because no client run has happened.
 
 
+## Quality
+
+[![CI](https://github.com/naifqarni/vaultdrive/actions/workflows/ci.yml/badge.svg)](https://github.com/naifqarni/vaultdrive/actions/workflows/ci.yml)
+
+Every pull request must pass `go vet`, `golangci-lint` (`.golangci.yml`), the race detector, the contract and behaviour tests, the fuzz seed corpus and a statement-coverage floor (now 78%; 79.3% measured). The full race run and longer fuzzing run nightly. [docs/quality.md](docs/quality.md) has the baseline numbers, the linters still to be tightened, complexity hotspots and an architecture review. Run the same checks locally with `make quality`.
+
 ## Run it
 
 Needs Go 1.24 or newer.

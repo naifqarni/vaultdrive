@@ -384,12 +384,12 @@ func (s *Server) storeBlock(id string, src io.Reader) (int64, []byte, error) {
 	}
 	defer os.Remove(tmp.Name())
 	h := sha256.New()
-	n, err := io.Copy(io.MultiWriter(tmp, h), io.LimitReader(src, maxBlockSize+1))
+	n, err := io.Copy(io.MultiWriter(tmp, h), io.LimitReader(clientReader{src}, maxBlockSize+1))
 	if cerr := tmp.Close(); err == nil {
 		err = cerr
 	}
 	if err != nil {
-		return 0, nil, err
+		return 0, nil, clientReadError(err)
 	}
 	if n > maxBlockSize {
 		return 0, nil, errf(http.StatusRequestEntityTooLarge, codeInvalidValue, "Block is too large")
@@ -398,6 +398,38 @@ func (s *Server) storeBlock(id string, src io.Reader) (int64, []byte, error) {
 		return 0, nil, err
 	}
 	return n, h.Sum(nil), nil
+}
+
+// clientReader marks errors from reading a request body, such as a body cut
+// short or one over the size limit, so that they are answered as the
+// client's fault rather than as an internal error.
+type clientReader struct{ r io.Reader }
+
+type clientReadErr struct{ err error }
+
+func (e clientReadErr) Error() string { return e.err.Error() }
+func (e clientReadErr) Unwrap() error { return e.err }
+
+func (r clientReader) Read(p []byte) (int, error) {
+	n, err := r.r.Read(p)
+	if err != nil && err != io.EOF {
+		err = clientReadErr{err}
+	}
+	return n, err
+}
+
+// clientReadError turns an error from reading the request body into the API
+// error for it, and leaves any other error (a full disk) as it is.
+func clientReadError(err error) error {
+	var ce clientReadErr
+	if !errors.As(err, &ce) {
+		return err
+	}
+	var tooLarge *http.MaxBytesError
+	if errors.As(err, &tooLarge) {
+		return errf(http.StatusRequestEntityTooLarge, codeInvalidValue, "Request body is too large")
+	}
+	return errBadInput
 }
 
 // checkVerifier confirms the token the client sent for a block matches the
