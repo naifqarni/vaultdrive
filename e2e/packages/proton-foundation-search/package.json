@@ -1,0 +1,14 @@
+{
+    "name": "@proton/proton-foundation-search",
+    "version": "2.0.0-rc1+vaultdrive.1",
+    "description": "Drop-in JavaScript implementation of the search engine API Proton Drive's web client uses. See README.md.",
+    "private": true,
+    "type": "module",
+    "main": "index.js",
+    "module": "index.js",
+    "types": "index.d.ts",
+    "sideEffects": false,
+    "scripts": {
+        "test": "node --test"
+    }
+}
