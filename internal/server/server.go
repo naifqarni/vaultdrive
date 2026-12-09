@@ -320,6 +320,8 @@ func (s *Server) registerRoutes() {
 	s.sharingRoutes()
 	s.deviceRoutes()
 	s.publicRoutes()
+	s.legacyRoutes()
+	s.publicExtraRoutes()
 	s.miscRoutes()
 	s.photoRoutes()
 }
