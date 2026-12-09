@@ -10,22 +10,22 @@ Each client's route list is a `docs/inventory/<client>-api.txt` file. Routes are
 |---|---:|---:|---:|
 | SDK and CLI | 211 | 204 (96%) | 183 (86%) |
 | Android | 202 | 201 (99%) | 175 (86%) |
-| Apple | 170 | 165 (97%) | 151 (88%) |
+| Apple | 170 | 170 (100%) | 153 (90%) |
 | Web | 144 | 143 (99%) | 139 (96%) |
-| Windows | 74 | 70 (94%) | 69 (93%) |
-| **All clients (distinct routes)** | 393 | 375 (95%) | 329 (83%) |
+| Windows | 74 | 74 (100%) | 72 (97%) |
+| **All clients (distinct routes)** | 393 | 384 (97%) | 334 (84%) |
 
 **By feature area (all clients)**
 
 | Area | Routes | Implemented | Contract-tested |
 |---|---:|---:|---:|
-| Account (login, keys, sessions) | 150 | 147 (98%) | 135 (90%) |
+| Account (login, keys, sessions) | 150 | 149 (99%) | 135 (90%) |
 | Computers (sync devices) | 5 | 5 (100%) | 5 (100%) |
 | Events | 5 | 5 (100%) | 5 (100%) |
 | Files, revisions and blocks | 29 | 24 (82%) | 24 (82%) |
 | Folders and links | 21 | 19 (90%) | 18 (85%) |
 | Other | 18 | 18 (100%) | 17 (94%) |
-| Other services (payments, feature flags, telemetry, ...) | 41 | 34 (82%) | 22 (53%) |
+| Other services (payments, feature flags, telemetry, ...) | 41 | 41 (100%) | 27 (65%) |
 | Photos and albums | 29 | 29 (100%) | 28 (96%) |
 | Public links | 37 | 37 (100%) | 20 (54%) |
 | Search | 6 | 6 (100%) | 6 (100%) |
@@ -87,7 +87,7 @@ Each client's route list is a `docs/inventory/<client>-api.txt` file. Routes are
 | `POST /core/v4/auth/info` | Account (login, keys, sessions) | SDK and CLI, Apple | yes | yes |
 | `GET /core/v4/auth/modulus` | Account (login, keys, sessions) | SDK and CLI | yes | yes |
 | `GET /core/v4/auth/scopes` | Account (login, keys, sessions) | Web | yes | yes |
-| `GET /core/v4/captcha` | Account (login, keys, sessions) | Windows | – | – |
+| `GET /core/v4/captcha` | Account (login, keys, sessions) | Windows | yes | – |
 | `POST /core/v4/devices` | Account (login, keys, sessions) | Apple | yes | yes |
 | `GET /core/v4/domains/available` | Account (login, keys, sessions) | Android, Apple, Web | yes | yes |
 | `GET /core/v4/events/latest` | Account (login, keys, sessions) | SDK and CLI, Android, Apple, Windows | yes | yes |
@@ -167,7 +167,7 @@ Each client's route list is a `docs/inventory/<client>-api.txt` file. Routes are
 | `POST /core/v4/users` | Account (login, keys, sessions) | Android, Web | yes | yes |
 | `GET /core/v4/users/available` | Account (login, keys, sessions) | Android, Web | yes | yes |
 | `GET /core/v4/users/availableExternal` | Account (login, keys, sessions) | Android, Web | yes | yes |
-| `GET /core/v4/users/delete` | Account (login, keys, sessions) | Apple | – | – |
+| `GET /core/v4/users/delete` | Account (login, keys, sessions) | Apple | yes | – |
 | `POST /core/v4/users/external` | Account (login, keys, sessions) | Android, Web | yes | yes |
 | `PUT /core/v4/users/lock` | Account (login, keys, sessions) | Android, Web | yes | yes |
 | `PUT /core/v4/users/password` | Account (login, keys, sessions) | Android, Web | yes | yes |
@@ -271,7 +271,7 @@ Each client's route list is a `docs/inventory/<client>-api.txt` file. Routes are
 | `GET /contacts/v4/contacts/emails` | Other services (payments, feature flags, telemetry, ...) | Android, Apple | yes | yes |
 | `GET /contacts/v4/contacts/{id}` | Other services (payments, feature flags, telemetry, ...) | Android | yes | yes |
 | `PUT /contacts/v4/contacts/{id}` | Other services (payments, feature flags, telemetry, ...) | Android | yes | yes |
-| `GET /contacts/v4/emails` | Other services (payments, feature flags, telemetry, ...) | Windows | – | – |
+| `GET /contacts/v4/emails` | Other services (payments, feature flags, telemetry, ...) | Windows | yes | yes |
 | `POST /data/v1/metrics` | Other services (payments, feature flags, telemetry, ...) | Android, Apple, Windows | yes | yes |
 | `POST /data/v1/stats` | Other services (payments, feature flags, telemetry, ...) | Apple | yes | yes |
 | `POST /data/v1/stats/multiple` | Other services (payments, feature flags, telemetry, ...) | Android, Apple, Windows | yes | yes |
@@ -282,26 +282,26 @@ Each client's route list is a `docs/inventory/<client>-api.txt` file. Routes are
 | `GET /kt/v1/verifiedepoch/{addressID}` | Other services (payments, feature flags, telemetry, ...) | Android | yes | yes |
 | `PUT /kt/v1/verifiedepoch/{addressID}` | Other services (payments, feature flags, telemetry, ...) | Android | yes | yes |
 | `GET /payments/v4/methods` | Other services (payments, feature flags, telemetry, ...) | Android | yes | yes |
-| `GET /payments/v4/plans/default` | Other services (payments, feature flags, telemetry, ...) | Windows | – | – |
+| `GET /payments/v4/plans/default` | Other services (payments, feature flags, telemetry, ...) | Windows | yes | yes |
 | `GET /payments/v4/status/{appVendor}` | Other services (payments, feature flags, telemetry, ...) | Android | yes | yes |
 | `GET /payments/v4/subscription` | Other services (payments, feature flags, telemetry, ...) | Android, Windows | yes | – |
 | `POST /payments/v4/subscription` | Other services (payments, feature flags, telemetry, ...) | Android | yes | – |
 | `POST /payments/v4/subscription/check` | Other services (payments, feature flags, telemetry, ...) | Android | yes | – |
-| `GET /payments/v4/subscription/latest` | Other services (payments, feature flags, telemetry, ...) | Windows | – | – |
+| `GET /payments/v4/subscription/latest` | Other services (payments, feature flags, telemetry, ...) | Windows | yes | yes |
 | `POST /payments/v4/tokens` | Other services (payments, feature flags, telemetry, ...) | Android | yes | – |
 | `GET /payments/v4/tokens/{token}` | Other services (payments, feature flags, telemetry, ...) | Android | yes | – |
 | `GET /payments/v5/methods` | Other services (payments, feature flags, telemetry, ...) | Android, Apple | yes | yes |
 | `GET /payments/v5/plans` | Other services (payments, feature flags, telemetry, ...) | Android, Apple | yes | yes |
-| `GET /payments/v5/resources/icons/{iconName}` | Other services (payments, feature flags, telemetry, ...) | Apple | – | – |
-| `GET /payments/v5/status/apple` | Other services (payments, feature flags, telemetry, ...) | Apple | – | – |
+| `GET /payments/v5/resources/icons/{iconName}` | Other services (payments, feature flags, telemetry, ...) | Apple | yes | – |
+| `GET /payments/v5/status/apple` | Other services (payments, feature flags, telemetry, ...) | Apple | yes | yes |
 | `GET /payments/v5/status/{appVendor}` | Other services (payments, feature flags, telemetry, ...) | Android | yes | yes |
 | `GET /payments/v5/subscription` | Other services (payments, feature flags, telemetry, ...) | Android, Apple | yes | yes |
 | `POST /payments/v5/subscription` | Other services (payments, feature flags, telemetry, ...) | Android, Apple | yes | – |
 | `POST /payments/v5/subscription/check` | Other services (payments, feature flags, telemetry, ...) | Android, Apple | yes | – |
-| `PUT /payments/v5/subscription/renew` | Other services (payments, feature flags, telemetry, ...) | Apple | – | – |
+| `PUT /payments/v5/subscription/renew` | Other services (payments, feature flags, telemetry, ...) | Apple | yes | – |
 | `POST /payments/v5/tokens` | Other services (payments, feature flags, telemetry, ...) | Android, Apple | yes | – |
 | `GET /payments/v5/tokens/{token}` | Other services (payments, feature flags, telemetry, ...) | Android, Apple | yes | – |
-| `GET /payments/v6/status/apple` | Other services (payments, feature flags, telemetry, ...) | Apple | – | – |
+| `GET /payments/v6/status/apple` | Other services (payments, feature flags, telemetry, ...) | Apple | yes | yes |
 | `POST /reports/bug` | Other services (payments, feature flags, telemetry, ...) | Android | yes | yes |
 | `GET /tests/ping` | Other services (payments, feature flags, telemetry, ...) | Android | yes | yes |
 | `POST /v4/users` | Other services (payments, feature flags, telemetry, ...) | Apple | yes | yes |
