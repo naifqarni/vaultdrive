@@ -120,3 +120,16 @@ func TestPendingSRPChallengesAreBounded(t *testing.T) {
 		t.Fatalf("challenge past the cap: %d %v", status, res)
 	}
 }
+
+// With sign-up disabled, the availability checks must not reveal which
+// usernames and addresses have accounts (POST /auth/info hides this too).
+func TestAvailabilityChecksNeedSignup(t *testing.T) {
+	c, st := newServer(t)
+	if _, err := account.Create(st, account.Params{Name: "alice", Email: "alice@example.test", Password: []byte("correct horse"), MaxSpace: 1 << 20}); err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{"/core/v4/users/available?Name=alice", "/core/v4/users/available?Name=nobody",
+		"/core/v4/users/availableExternal?Name=alice@example.test", "/core/v4/users/availableExternal?Name=nobody@example.test"} {
+		c.refused("GET", path, nil, 422, 12087)
+	}
+}
