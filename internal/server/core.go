@@ -146,15 +146,9 @@ func (s *Server) authInfo(c *ctx) (J, error) {
 		return nil, err
 	}
 	id := newToken()
-	s.mu.Lock()
-	now := time.Now()
-	for k, v := range s.srp {
-		if v.expires.Before(now) {
-			delete(s.srp, k)
-		}
+	if err := s.putSRP(id, &srpSession{server: srv, user: userID, name: strings.ToLower(req.Username), expires: time.Now().Add(srpSessionTTL)}); err != nil {
+		return nil, err
 	}
-	s.srp[id] = &srpSession{server: srv, user: userID, name: strings.ToLower(req.Username), expires: now.Add(srpSessionTTL)}
-	s.mu.Unlock()
 	return J{
 		"Version":         4,
 		"Modulus":         srpmod.Signed,
@@ -175,32 +169,22 @@ func (s *Server) authLogin(c *ctx) (J, error) {
 	name := strings.ToLower(req.Username)
 	wrong := errf(http.StatusUnprocessableEntity, codeWrongCredentials, "Incorrect login credentials. Please try again")
 
-	s.mu.Lock()
-	sess := s.srp[req.SRPSession]
-	delete(s.srp, req.SRPSession)
-	fc := s.fails[name]
-	if fc != nil && time.Since(fc.since) > loginFailWindow {
-		delete(s.fails, name)
-		fc = nil
+	sess := s.takeSRP(req.SRPSession)
+	if sess != nil && sess.name != name {
+		sess = nil // a challenge for another login name
 	}
-	blocked := fc != nil && fc.n >= maxLoginFails
-	s.mu.Unlock()
-	if blocked {
+	failKey := loginFailKey(sess, req.Username)
+	if s.blocked(failKey) {
 		// 422, not 429: clients retry a 429 after Retry-After (and Windows
 		// blocks the whole host), while a 422 ends the attempt cleanly.
 		return nil, errf(422, codeTooManyAttempts, "Too many failed login attempts. Please try again later")
 	}
 
 	fail := func() (J, error) {
-		s.mu.Lock()
-		if s.fails[name] == nil {
-			s.fails[name] = &failCount{since: time.Now()}
-		}
-		s.fails[name].n++
-		s.mu.Unlock()
+		s.failed(failKey)
 		return nil, wrong
 	}
-	if sess == nil || sess.name != name || sess.expires.Before(time.Now()) {
+	if sess == nil || sess.expires.Before(time.Now()) {
 		return fail()
 	}
 	eph, err1 := base64.StdEncoding.DecodeString(req.ClientEphemeral)
@@ -212,9 +196,7 @@ func (s *Server) authLogin(c *ctx) (J, error) {
 	if err != nil || sess.user == "" {
 		return fail()
 	}
-	s.mu.Lock()
-	delete(s.fails, name)
-	s.mu.Unlock()
+	s.succeeded(failKey)
 
 	uid, access, refresh, err := s.newSession(sess.user)
 	if err != nil {
