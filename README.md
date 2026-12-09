@@ -22,31 +22,32 @@ The inventory is one route list per client in `docs/inventory/<client>-api.txt`,
 | Client | Routes it calls | Implemented | Contract-tested | Refused on purpose |
 |---|---:|---:|---:|---:|
 | SDK and CLI | 211 | 204 (96%) | 185 (87%) | 3 |
-| Android | 202 | 201 (99%) | 177 (87%) | 23 |
-| Apple | 170 | 170 (100%) | 153 (90%) | 17 |
+| Android | 202 | 201 (99%) | 180 (89%) | 20 |
+| Apple | 170 | 170 (100%) | 154 (90%) | 16 |
 | Docs | 35 | 34 (97%) | 34 (97%) | 0 |
-| Web | 206 | 200 (97%) | 186 (90%) | 13 |
-| Windows | 74 | 74 (100%) | 73 (98%) | 1 |
-| **All clients (distinct routes)** | 453 | 438 (96%) | 384 (84%) | 36 |
+| Web | 265 | 244 (92%) | 229 (86%) | 14 |
+| Windows | 74 | 74 (100%) | 74 (100%) | 0 |
+| **All clients (distinct routes)** | 506 | 476 (94%) | 425 (83%) | 33 |
 
 **By feature area (all clients)**
 
 | Area | Routes | Implemented | Contract-tested | Refused on purpose |
 |---|---:|---:|---:|---:|
-| Account (login, keys, sessions) | 168 | 161 (95%) | 143 (85%) | 17 |
+| Account (login, keys, sessions) | 157 | 155 (98%) | 144 (91%) | 10 |
 | Computers (sync devices) | 5 | 5 (100%) | 5 (100%) | 0 |
 | Docs (documents, comments, real-time) | 32 | 32 (100%) | 32 (100%) | 0 |
 | Events | 5 | 5 (100%) | 5 (100%) | 0 |
 | Files, revisions and blocks | 29 | 24 (82%) | 24 (82%) | 0 |
 | Folders and links | 21 | 19 (90%) | 19 (90%) | 0 |
+| Organizations and multi-user | 65 | 44 (67%) | 38 (58%) | 5 |
 | Other | 18 | 18 (100%) | 18 (100%) | 0 |
-| Other services (payments, feature flags, telemetry, ...) | 51 | 51 (100%) | 35 (68%) | 16 |
+| Other services (payments, feature flags, telemetry, ...) | 51 | 51 (100%) | 36 (70%) | 15 |
 | Photos and albums | 29 | 29 (100%) | 28 (96%) | 1 |
-| Public links | 37 | 37 (100%) | 20 (54%) | 0 |
+| Public links | 37 | 37 (100%) | 21 (56%) | 0 |
 | Search | 6 | 6 (100%) | 6 (100%) | 0 |
 | Sharing with people | 23 | 23 (100%) | 23 (100%) | 0 |
 | Trash and delete | 14 | 14 (100%) | 14 (100%) | 0 |
-| Volumes and shares | 15 | 14 (93%) | 12 (80%) | 2 |
+| Volumes and shares | 14 | 14 (100%) | 12 (85%) | 2 |
 <!-- coverage:end -->
 
 The full per-route list is in [docs/inventory/coverage.md](docs/inventory/coverage.md). What the columns mean:
@@ -56,6 +57,12 @@ The full per-route list is in [docs/inventory/coverage.md](docs/inventory/covera
 - **Refused on purpose**: the server answers with a deliberate error the clients already handle, such as payments, organization keys, single sign-on and volume restore. The routes and reasons are in [docs/inventory/refused.txt](docs/inventory/refused.txt). These can never be contract-tested, so an implemented route that is neither contract-tested nor refused on purpose is real remaining work.
 - Verified with a real client: not tracked yet, because no client run has happened.
 
+
+## Quality
+
+[![CI](https://github.com/naifqarni/vaultdrive/actions/workflows/ci.yml/badge.svg)](https://github.com/naifqarni/vaultdrive/actions/workflows/ci.yml)
+
+Every pull request must pass `go vet`, `golangci-lint` (`.golangci.yml`), the race detector, the contract and behaviour tests, the fuzz seed corpus and a statement-coverage floor (now 78%; 79.3% measured). The full race run and longer fuzzing run nightly. [docs/quality.md](docs/quality.md) has the baseline numbers, the linters still to be tightened, complexity hotspots and an architecture review. Run the same checks locally with `make quality`.
 
 ## Run it
 

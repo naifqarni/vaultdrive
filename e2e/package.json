@@ -5,6 +5,7 @@
     "type": "module",
     "scripts": {
         "build:client": "bash scripts/build-client.sh",
+        "build:docs": "bash scripts/build-docs.sh",
         "serve:client": "node scripts/serve-client.mjs",
         "test": "playwright test",
         "report": "cat results/flows.md"

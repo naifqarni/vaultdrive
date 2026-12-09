@@ -1,0 +1,7 @@
+# Commit of https://github.com/ProtonMail/WebClients that build-docs.sh builds Docs from.
+# cdbdcb49 (2026-11-09) is the last commit whose Docs editor lives in applications/docs-editor/src.
+# The next one (69e2fbaf) takes it only from @proton-docs/docs-editor, which is published on
+# Proton's private registry alone. Drive keeps its own, newer pin in webclients.lock.
+WEBCLIENTS_COMMIT=cdbdcb499a927dfa588c7dc4a910f113cdc7499d
+NODE_VERSION=24.22.2
+PNPM_VERSION=12.16.1

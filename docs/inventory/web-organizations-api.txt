@@ -1,0 +1,75 @@
+# Routes the web client's organization and multi-user screens call (account
+# settings: organization, organization keys, users and addresses, invitations
+# to an organization). Taken from WebClients at the commit in e2e/webclients.lock:
+# packages/shared/lib/api/{members,organization,memberKeys,memberSessions,user}.ts,
+# GET domains from packages/shared/lib/api/domains.ts (the organization's
+# domains, offered for member addresses), GET core/v4/members/organizations
+# (packages/account/userOrganizations) and PUT core/v4/organizations/keys
+# (packages/account/organizationKey/actions.ts). Single sign-on
+# (members/{id}/saml), groups, admin roles (permissions/v1) and VPN business
+# usage are left out: this server does not offer them and does not grant
+# their entitlements.
+GET /core/v4/members/organizations
+PUT /core/v4/organizations/keys
+GET /domains
+GET /core/v4/members
+POST /core/v4/members
+POST /core/v4/members/addresses/available
+POST /core/v4/members/invitations
+PUT /core/v4/members/invitations/{id}
+GET /core/v4/members/me
+DELETE /core/v4/members/me/unprivatize
+GET /core/v4/members/me/unprivatize
+POST /core/v4/members/me/unprivatize
+POST /core/v4/members/org-key-demotions
+GET /core/v4/members/search
+GET /core/v4/members/search/summary
+DELETE /core/v4/members/{id}
+GET /core/v4/members/{id}
+GET /core/v4/members/{id}/addresses
+POST /core/v4/members/{id}/addresses
+PUT /core/v4/members/{id}/addresses/order
+PUT /core/v4/members/{id}/ai
+POST /core/v4/members/{id}/auth
+PUT /core/v4/members/{id}/disable
+PUT /core/v4/members/{id}/enable
+POST /core/v4/members/{id}/keys/unprivatize
+PUT /core/v4/members/{id}/lumo
+PUT /core/v4/members/{id}/name
+PUT /core/v4/members/{id}/privatize
+PUT /core/v4/members/{id}/quota
+PUT /core/v4/members/{id}/role
+DELETE /core/v4/members/{id}/unprivatize
+POST /core/v4/members/{id}/unprivatize
+POST /core/v4/members/{id}/unprivatize/resend
+PUT /core/v4/members/{id}/vpn
+GET /core/v4/organizations
+POST /core/v4/organizations/2fa/remind
+GET /core/v4/organizations/keys
+POST /core/v4/organizations/keys
+PUT /core/v4/organizations/keys/activate
+GET /core/v4/organizations/keys/backup
+POST /core/v4/organizations/keys/backup
+POST /core/v4/organizations/keys/migrate
+GET /core/v4/organizations/keys/signature
+PUT /core/v4/organizations/keys/signature
+GET /core/v4/organizations/logo/{id}
+GET /core/v4/organizations/members/without-recovery/count
+POST /core/v4/organizations/members/without-recovery/remind
+DELETE /core/v4/organizations/membership
+PUT /core/v4/organizations/name
+DELETE /core/v4/organizations/require2fa
+PUT /core/v4/organizations/require2fa
+GET /core/v4/organizations/settings
+PUT /core/v4/organizations/settings
+PUT /core/v4/organizations/settings/admin-optional-for-password-change
+DELETE /core/v4/organizations/settings/logo
+POST /core/v4/organizations/settings/logo
+GET /core/v4/users/invitations
+GET /core/v4/users/invitations/{id}
+POST /core/v4/users/invitations/{id}/accept
+POST /core/v4/users/invitations/{id}/reject
+POST /members/{id}/keys
+POST /members/{id}/keys/migrate
+POST /members/{id}/keys/setup
+DELETE /members/{id}/sessions
