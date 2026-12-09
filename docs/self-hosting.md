@@ -1,0 +1,248 @@
+# Self-hosting
+
+This guide runs vaultdrive on one machine with Docker, behind [Caddy](https://caddyserver.com),
+which gets and renews a TLS certificate by itself. It also covers running the plain binary,
+every setting, creating accounts, serving the Proton Drive web client from the same host,
+backups and upgrades.
+
+vaultdrive is early software. No real client has been verified against it yet (see the
+README), so treat a deployment as a test install and keep backups.
+
+## What you need
+
+- A Linux machine with Docker and the Compose plugin (`docker compose version`).
+- A host name, such as `drive.example.com`, whose DNS A/AAAA record points at the machine.
+- Ports 80 and 443 reachable from the internet. Caddy needs port 80 for the certificate
+  challenge and to redirect http to https.
+
+## Quick start with Docker Compose
+
+```sh
+git clone https://github.com/naifqarni/vaultdrive.git
+cd vaultdrive/deploy
+cp vaultdrive.env.example vaultdrive.env
+$EDITOR vaultdrive.env          # set VAULTDRIVE_HOST and VAULTDRIVE_PUBLIC_URL
+docker compose up -d --build
+```
+
+The stack in [`deploy/compose.yaml`](../deploy/compose.yaml) has two containers:
+
+| Service | What it does | Storage |
+|---|---|---|
+| `vaultdrive` | The API server, listening on port 8080 inside the compose network only. Runs as a non-root user in a distroless image. | volume `vaultdrive-data` at `/data` (database and encrypted blocks), volume `vaultdrive-backups` at `/backups` |
+| `caddy` | TLS, http to https redirect, compression, the reverse proxy, and the web client if you add one. Publishes ports 80 and 443. | volumes `caddy-data` (certificates) and `caddy-config`, plus `./web` for the web client |
+
+Check it is up:
+
+```sh
+docker compose ps                                   # vaultdrive should say (healthy)
+curl https://drive.example.com/tests/ping           # {"Code":1000}
+```
+
+Opening `https://drive.example.com/` in a browser shows a one-line page until you add the
+web client.
+
+## Create an account
+
+Accounts are created on the server's command line unless you turn on sign-up. The password
+is read from standard input:
+
+```sh
+docker compose exec vaultdrive vaultdrive user add -name alice -email alice@example.com
+```
+
+Or non-interactively, for scripts:
+
+```sh
+docker compose exec -e VAULTDRIVE_PASSWORD='a long passphrase' \
+  vaultdrive vaultdrive user add -name alice -email alice@example.com -quota-gb 200
+```
+
+The keys are generated the way a client generates them at sign-up, and only the locked keys
+and the SRP verifier are stored. The password does pass through this one process, so for
+accounts whose password the admin should never see, set `VAULTDRIVE_ALLOW_SIGNUP=true` for a
+while and let people sign up from a client.
+
+There is no admin user in the server itself: whoever can run `docker compose exec` on the
+machine is the admin.
+
+## Settings
+
+Every setting can be given in three ways. The first one that is set wins:
+
+1. a command-line flag, such as `vaultdrive serve -listen 0.0.0.0:8080`;
+2. an environment variable, such as `VAULTDRIVE_LISTEN=0.0.0.0:8080`;
+3. a config file of `KEY=VALUE` lines using the environment variable names, passed with
+   `-config FILE` or `VAULTDRIVE_CONFIG=FILE`. Blank lines, `# comments`, `export` and
+   quotes around values are accepted. An unknown key is an error, so typos do not pass
+   silently.
+
+The compose stack passes `deploy/vaultdrive.env` to both containers as an environment file.
+The same file also works as a config file for the plain binary.
+
+| Variable | Flag | Default | Meaning |
+|---|---|---|---|
+| `VAULTDRIVE_HOST` | | | Host name Caddy serves and gets a certificate for. Only Caddy reads it. |
+| `VAULTDRIVE_PUBLIC_URL` | `-public-url` | taken from each request | The external address, such as `https://drive.example.com`. Block upload and download URLs and public share links are built from it. Set it whenever there is a proxy in front. |
+| `VAULTDRIVE_DATA` | `-data` | `./data` (`/data` in the image) | Directory for `drive.db` and `blocks/`. |
+| `VAULTDRIVE_LISTEN` | `-listen` | `127.0.0.1:8080` (`0.0.0.0:8080` in the image) | Address and port the server listens on. |
+| `VAULTDRIVE_ALLOW_SIGNUP` | `-allow-signup` | `false` | Let anyone who can reach the server create an account from a client. |
+| `VAULTDRIVE_SIGNUP_QUOTA_GB` | `-signup-quota-gb` | `5` | Storage quota of an account created by sign-up, in GiB. |
+| `VAULTDRIVE_DOMAIN` | `-domain` | the host name | Domain of new accounts' addresses (`alice@DOMAIN`). |
+| `VAULTDRIVE_MAX_FOLDER_CHILDREN` | `-max-folder-children` | `100000` | Most items one folder may hold. |
+| `VAULTDRIVE_MAX_FOLDER_DEPTH` | `-max-folder-depth` | `100` | Deepest a file or folder may be nested. |
+| `VAULTDRIVE_DRAFT_TTL` | `-draft-ttl` | `3h` | Delete an unfinished upload after this long without block activity (Go duration: `30m`, `24h`). |
+| `VAULTDRIVE_GC_INTERVAL` | `-gc-interval` | `10m` | How often abandoned upload drafts and orphan blocks are cleaned up. `0` turns it off. |
+| `VAULTDRIVE_QUOTA_GB` | `-quota-gb` (on `user add`) | `100` | Default quota for `vaultdrive user add`, in GiB. |
+| `VAULTDRIVE_CONFIG` | `-config` | | Path of a config file as described above. |
+| `VAULTDRIVE_PASSWORD` | | | Password for `user add`. When unset, it is read from standard input. Not accepted in a config file. |
+
+The server logs to standard error (`docker compose logs vaultdrive`) and stops cleanly on
+`SIGTERM`, letting in-flight requests finish for up to 30 seconds.
+
+## Pointing clients at the server
+
+All Proton clients reach the API at a base URL. The server answers both at the root
+(`https://drive.example.com/core/v4/...`, what the SDK, CLI and native apps use) and under
+`/api` (`https://drive.example.com/api/core/v4/...`, what the web client uses). Caddy forwards
+both; `deploy/caddyfile_test.go` checks that every route the server registers or a client is
+known to call goes through.
+
+- **SDK and CLI:** set `PROTON_DRIVE_BASE_URL=https://drive.example.com`.
+- **Web client:** see the next section.
+- **Mobile and desktop apps:** their API host is compiled in; pointing them elsewhere needs a
+  rebuild of the app. Not covered here yet.
+
+## Serving the web client from the same host
+
+The `e2e/` rig builds Proton's open-source Drive web client with every API call going to the
+same-origin path `/api`, so the build can be served by any host that forwards `/api` to the
+server. Caddy does exactly that when a build is in `deploy/web`.
+
+Build it once (needs Node and pnpm at the versions in `e2e/webclients.lock`, and network
+access to `registry.npmjs.org`, `github.com` and `pkg.protontech.ch`):
+
+```sh
+cd e2e
+npm install
+npm run build:client                 # about 10 minutes the first time
+rm -rf ../deploy/web/* && cp -r .cache/WebClients/applications/drive/dist/. ../deploy/web/
+cd ../deploy && docker compose restart caddy
+```
+
+Caddy then serves the client's pages with the same rewrites as its own dev server: `/login`
+to `login.html` (the sign-in page), `/urls/...` (public share links) to `urls.html`, other
+pages to `index.html`, and a 404 for a missing script or image. HTML is sent with
+`Cache-Control: no-cache` so an upgraded build is picked up at once.
+
+Things to know about this build:
+
+- It is a **development build**. The client's standalone sign-in page is only included in
+  non-production builds (see `e2e/README.md`), so it is larger and slower than Proton's
+  production bundle.
+- There is **no sign-up page**: Proton keeps it in a separate Account app. Create accounts
+  with `user add`.
+- Public links created in the web client show Proton's own host name; replace it with yours
+  when sharing the link. The token and key in the link work on your host.
+
+When `deploy/web` has no `index.html`, Caddy answers every non-API path with a short
+"vaultdrive is running" message.
+
+## Backups
+
+All state is in the data volume: `drive.db` (SQLite in WAL mode) and `blocks/`, the encrypted
+file blocks. Everything stored there is already encrypted by the clients, but the database
+holds the locked keys and SRP verifiers, so keep backups as private as the server.
+
+`vaultdrive backup` copies a consistent snapshot while the server keeps running. It writes the
+database with SQLite's `VACUUM INTO`, then copies the blocks. Blocks never change once written,
+so every block the snapshot needs is already there. Running it again into the same directory
+replaces the database and only copies new blocks.
+
+```sh
+docker compose exec vaultdrive vaultdrive backup -out /backups/latest
+docker compose cp vaultdrive:/backups/latest ./vaultdrive-backup-$(date +%F)
+```
+
+Then move that directory off the machine (restic, borg, rsync, ...). A daily cron entry:
+
+```cron
+15 3 * * * cd /path/to/vaultdrive/deploy && docker compose exec -T vaultdrive vaultdrive backup -out /backups/latest && docker compose cp vaultdrive:/backups/latest /srv/backups/vaultdrive
+```
+
+Blocks deleted on the server stay in a backup directory that is reused. To prune them, start
+a fresh directory now and then.
+
+To also keep certificates, back up the `caddy-data` volume; Caddy can always get new ones, so
+it is optional.
+
+### Restore
+
+```sh
+cd deploy
+docker compose down                                  # stops both containers, keeps volumes
+docker run --rm -v vaultdrive_vaultdrive-data:/data -v "$PWD/vaultdrive-backup-2026-12-09:/backup:ro" \
+  alpine sh -c 'rm -rf /data/* && cp -a /backup/. /data/ && chown -R 65532:65532 /data'
+docker compose up -d
+```
+
+The volume name is the compose project name (`vaultdrive`) followed by the volume name; check
+it with `docker volume ls`.
+
+## Upgrades
+
+```sh
+cd vaultdrive
+git pull
+cd deploy
+docker compose exec vaultdrive vaultdrive backup -out /backups/before-upgrade
+docker compose up -d --build
+docker compose ps                                    # wait for (healthy)
+```
+
+The schema is created with `CREATE TABLE IF NOT EXISTS` and new tables are added at the end,
+so an upgrade needs no migration step. Going back to an older version is not supported: restore
+the backup taken before the upgrade instead.
+
+Update Caddy with `docker compose pull caddy && docker compose up -d caddy`.
+
+## Running without Docker
+
+Needs Go (the version in `go.mod`).
+
+```sh
+go build -o vaultdrive ./cmd/vaultdrive
+cp deploy/vaultdrive.env.example /etc/vaultdrive.env  # edit it; set VAULTDRIVE_DATA too
+./vaultdrive user add -config /etc/vaultdrive.env -name alice -email alice@example.com
+./vaultdrive serve -config /etc/vaultdrive.env
+```
+
+Put any TLS reverse proxy in front (the `deploy/Caddyfile` works with `reverse_proxy
+127.0.0.1:8080` in place of `vaultdrive:8080`), keep the server on `127.0.0.1`, and set
+`VAULTDRIVE_PUBLIC_URL`. A minimal systemd unit:
+
+```ini
+[Unit]
+Description=vaultdrive
+After=network-online.target
+
+[Service]
+User=vaultdrive
+ExecStart=/usr/local/bin/vaultdrive serve -config /etc/vaultdrive.env
+Restart=on-failure
+NoNewPrivileges=true
+ProtectSystem=strict
+ReadWritePaths=/var/lib/vaultdrive
+
+[Install]
+WantedBy=multi-user.target
+```
+
+## Commands
+
+| Command | What it does |
+|---|---|
+| `vaultdrive serve` | Runs the server. |
+| `vaultdrive user add -name NAME -email EMAIL [-quota-gb N]` | Creates an account. |
+| `vaultdrive backup -out DIR` | Writes a consistent backup of the data directory to `DIR`. |
+| `vaultdrive healthcheck [-url URL]` | Exits 0 when the server answers its ping route. The image's `HEALTHCHECK` uses it. |
