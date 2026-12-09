@@ -1,0 +1,410 @@
+package server
+
+import (
+	"crypto/hmac"
+	"crypto/rand"
+	"crypto/sha256"
+	"database/sql"
+	"encoding/base64"
+	"encoding/hex"
+	"errors"
+	"net/http"
+	"strings"
+	"time"
+
+	"github.com/ProtonMail/go-srp"
+
+	"github.com/naifqarni/endtoenddrive/internal/srpmod"
+	"github.com/naifqarni/endtoenddrive/internal/store"
+)
+
+const (
+	accessTokenTTL  = 24 * time.Hour
+	srpSessionTTL   = 5 * time.Minute
+	maxLoginFails   = 10
+	loginFailWindow = 15 * time.Minute
+)
+
+func (s *Server) coreRoutes() {
+	for _, p := range []string{"/core/v4/auth/info", "/auth/v4/info"} {
+		s.handle("POST "+p, false, s.authInfo)
+	}
+	for _, p := range []string{"/core/v4/auth", "/auth/v4"} {
+		s.handle("POST "+p, false, s.authLogin)
+		s.handle("DELETE "+p, true, s.authLogout)
+	}
+	for _, p := range []string{"/core/v4/auth/refresh", "/auth/v4/refresh", "/auth/refresh"} {
+		s.handle("POST "+p, false, s.authRefresh)
+	}
+	for _, p := range []string{"/core/v4/auth/modulus", "/auth/v4/modulus"} {
+		s.handle("GET "+p, false, func(c *ctx) (J, error) {
+			return J{"Modulus": srpmod.Signed, "ModulusID": srpmod.ID}, nil
+		})
+	}
+	s.handle("GET /core/v4/users", true, s.getUser)
+	s.handle("GET /core/v4/addresses", true, s.getAddresses)
+	s.handle("GET /core/v4/keys/salts", true, s.getSalts)
+	s.handle("GET /core/v4/keys/all", true, s.getPublicKeys)
+	s.handle("GET /core/v4/settings", true, func(c *ctx) (J, error) {
+		return J{"UserSettings": J{"Telemetry": 0, "CrashReports": 0, "Locale": "en_US", "Password": J{"Mode": 1}, "2FA": J{"Enabled": 0}}}, nil
+	})
+	// The account-wide event stream carries nothing yet: drive changes are
+	// delivered through the per-volume stream.
+	for _, p := range []string{"/core/v4/events/latest", "/core/v5/events/latest", "/core/v6/events/latest"} {
+		s.handle("GET "+p, true, func(c *ctx) (J, error) { return J{"EventID": "0"}, nil })
+	}
+	for _, p := range []string{"/core/v4/events/{id}", "/core/v5/events/{id}", "/core/v6/events/{id}"} {
+		s.handle("GET "+p, true, func(c *ctx) (J, error) {
+			return J{"EventID": c.r.PathValue("id"), "More": 0, "Refresh": 0}, nil
+		})
+	}
+}
+
+func hashToken(t string) string {
+	h := sha256.Sum256([]byte(t))
+	return hex.EncodeToString(h[:])
+}
+
+func newToken() string {
+	b := make([]byte, 32)
+	if _, err := rand.Read(b); err != nil {
+		panic(err)
+	}
+	return base64.RawURLEncoding.EncodeToString(b)
+}
+
+// authenticate resolves the session from the x-pm-uid and Authorization headers.
+func (s *Server) authenticate(c *ctx) error {
+	uid := c.r.Header.Get("x-pm-uid")
+	token, ok := strings.CutPrefix(c.r.Header.Get("Authorization"), "Bearer ")
+	unauthorized := errf(http.StatusUnauthorized, 401, "Invalid access token")
+	if uid == "" || !ok || token == "" {
+		return unauthorized
+	}
+	var userID, accessHash string
+	var expires int64
+	err := s.st.DB.QueryRow(`SELECT user_id, access_hash, access_expires FROM sessions WHERE uid=?`, uid).
+		Scan(&userID, &accessHash, &expires)
+	if errors.Is(err, sql.ErrNoRows) {
+		return unauthorized
+	}
+	if err != nil {
+		return err
+	}
+	if !hmac.Equal([]byte(accessHash), []byte(hashToken(token))) || expires < store.Now() {
+		return unauthorized
+	}
+	c.userID, c.uid = userID, uid
+	return nil
+}
+
+// lookupLogin finds a user by login name or by one of their addresses.
+func (s *Server) lookupLogin(name string) (id string, salt, verifier []byte, err error) {
+	err = s.st.DB.QueryRow(`SELECT id, srp_salt, srp_verifier FROM users
+		WHERE name=?1 OR id IN (SELECT user_id FROM addresses WHERE email=?1)`, strings.TrimSpace(name)).
+		Scan(&id, &salt, &verifier)
+	return
+}
+
+func (s *Server) authInfo(c *ctx) (J, error) {
+	var req struct{ Username string }
+	if err := c.body(&req); err != nil || req.Username == "" {
+		return nil, errBadInput
+	}
+	userID, salt, verifier, err := s.lookupLogin(req.Username)
+	if errors.Is(err, sql.ErrNoRows) {
+		// Answer unknown names with stable fake parameters, so the response
+		// does not reveal which accounts exist.
+		userID = ""
+		m := hmac.New(sha256.New, s.secret)
+		m.Write([]byte("fake-login:" + strings.ToLower(req.Username)))
+		seed := m.Sum(nil)
+		salt = seed[:10]
+		verifier = make([]byte, 256)
+		for i := 0; i < 255; i += sha256.Size {
+			block := sha256.Sum256(append(seed, byte(i)))
+			copy(verifier[i:], block[:])
+		}
+		verifier[255] = 0 // keep it below the modulus (little endian)
+	} else if err != nil {
+		return nil, err
+	}
+	srv, err := srp.NewServerFromSigned(srpmod.Signed, verifier, 2048)
+	if err != nil {
+		return nil, err
+	}
+	challenge, err := srv.GenerateChallenge()
+	if err != nil {
+		return nil, err
+	}
+	id := newToken()
+	s.mu.Lock()
+	now := time.Now()
+	for k, v := range s.srp {
+		if v.expires.Before(now) {
+			delete(s.srp, k)
+		}
+	}
+	s.srp[id] = &srpSession{server: srv, user: userID, name: strings.ToLower(req.Username), expires: now.Add(srpSessionTTL)}
+	s.mu.Unlock()
+	return J{
+		"Version":         4,
+		"Modulus":         srpmod.Signed,
+		"ServerEphemeral": base64.StdEncoding.EncodeToString(challenge),
+		"Salt":            base64.StdEncoding.EncodeToString(salt),
+		"SRPSession":      id,
+	}, nil
+}
+
+func (s *Server) authLogin(c *ctx) (J, error) {
+	var req struct {
+		Username, ClientEphemeral, ClientProof, SRPSession string
+	}
+	if err := c.body(&req); err != nil {
+		return nil, err
+	}
+	name := strings.ToLower(req.Username)
+	wrong := errf(http.StatusUnprocessableEntity, codeWrongCredentials, "Incorrect login credentials. Please try again")
+
+	s.mu.Lock()
+	sess := s.srp[req.SRPSession]
+	delete(s.srp, req.SRPSession)
+	fc := s.fails[name]
+	if fc != nil && time.Since(fc.since) > loginFailWindow {
+		delete(s.fails, name)
+		fc = nil
+	}
+	blocked := fc != nil && fc.n >= maxLoginFails
+	s.mu.Unlock()
+	if blocked {
+		c.w.Header().Set("Retry-After", "900")
+		return nil, errf(http.StatusTooManyRequests, 2028, "Too many failed login attempts. Please try again later")
+	}
+
+	fail := func() (J, error) {
+		s.mu.Lock()
+		if s.fails[name] == nil {
+			s.fails[name] = &failCount{since: time.Now()}
+		}
+		s.fails[name].n++
+		s.mu.Unlock()
+		return nil, wrong
+	}
+	if sess == nil || sess.name != name || sess.expires.Before(time.Now()) {
+		return fail()
+	}
+	eph, err1 := base64.StdEncoding.DecodeString(req.ClientEphemeral)
+	proof, err2 := base64.StdEncoding.DecodeString(req.ClientProof)
+	if err1 != nil || err2 != nil {
+		return fail()
+	}
+	serverProof, err := sess.server.VerifyProofs(eph, proof)
+	if err != nil || sess.user == "" {
+		return fail()
+	}
+	s.mu.Lock()
+	delete(s.fails, name)
+	s.mu.Unlock()
+
+	uid, access, refresh := newToken(), newToken(), newToken()
+	if _, err := s.st.DB.Exec(`INSERT INTO sessions(uid,user_id,access_hash,refresh_hash,access_expires,created) VALUES(?,?,?,?,?,?)`,
+		uid, sess.user, hashToken(access), hashToken(refresh), time.Now().Add(accessTokenTTL).Unix(), store.Now()); err != nil {
+		return nil, err
+	}
+	res := sessionJSON(uid, access, refresh)
+	res["UserID"] = sess.user
+	res["ServerProof"] = base64.StdEncoding.EncodeToString(serverProof)
+	res["PasswordMode"] = 1
+	res["2FA"] = J{"Enabled": 0, "TOTP": 0, "FIDO2": J{"AuthenticationOptions": nil, "RegisteredKeys": []any{}}}
+	res["TemporaryPassword"] = 0
+	res["LocalID"] = 0
+	res["EventID"] = "0"
+	return res, nil
+}
+
+func sessionJSON(uid, access, refresh string) J {
+	return J{
+		"UID": uid, "AccessToken": access, "RefreshToken": refresh,
+		"TokenType": "Bearer", "ExpiresIn": int(accessTokenTTL.Seconds()),
+		"Scope": "full self drive", "Scopes": []string{"full", "self", "drive"},
+	}
+}
+
+func (s *Server) authRefresh(c *ctx) (J, error) {
+	var req struct{ UID, RefreshToken string }
+	if err := c.body(&req); err != nil {
+		return nil, err
+	}
+	if req.UID == "" {
+		req.UID = c.r.Header.Get("x-pm-uid")
+	}
+	invalid := errf(http.StatusUnprocessableEntity, codeInvalidSession, "Invalid refresh token")
+	var refreshHash string
+	err := s.st.DB.QueryRow(`SELECT refresh_hash FROM sessions WHERE uid=?`, req.UID).Scan(&refreshHash)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, invalid
+	}
+	if err != nil {
+		return nil, err
+	}
+	if !hmac.Equal([]byte(refreshHash), []byte(hashToken(req.RefreshToken))) {
+		return nil, invalid
+	}
+	access, refresh := newToken(), newToken()
+	if _, err := s.st.DB.Exec(`UPDATE sessions SET access_hash=?, refresh_hash=?, access_expires=? WHERE uid=?`,
+		hashToken(access), hashToken(refresh), time.Now().Add(accessTokenTTL).Unix(), req.UID); err != nil {
+		return nil, err
+	}
+	return sessionJSON(req.UID, access, refresh), nil
+}
+
+func (s *Server) authLogout(c *ctx) (J, error) {
+	_, err := s.st.DB.Exec(`DELETE FROM sessions WHERE uid=?`, c.uid)
+	return J{}, err
+}
+
+// usedSpace is the number of stored bytes on all volumes of a user.
+func (s *Server) usedSpace(q interface {
+	QueryRow(string, ...any) *sql.Row
+}, userID string) (int64, error) {
+	var n int64
+	err := q.QueryRow(`SELECT COALESCE(SUM(b.size),0) FROM blocks b JOIN volumes v ON v.id=b.volume_id
+		WHERE v.user_id=? AND b.uploaded=1`, userID).Scan(&n)
+	return n, err
+}
+
+func (s *Server) primaryEmail(userID string) (string, error) {
+	var email string
+	err := s.st.DB.QueryRow(`SELECT email FROM addresses WHERE user_id=? ORDER BY ord LIMIT 1`, userID).Scan(&email)
+	return email, err
+}
+
+func (s *Server) getUser(c *ctx) (J, error) {
+	var name, display string
+	var maxSpace, created int64
+	if err := s.st.DB.QueryRow(`SELECT name, display_name, max_space, created FROM users WHERE id=?`, c.userID).
+		Scan(&name, &display, &maxSpace, &created); err != nil {
+		return nil, err
+	}
+	email, err := s.primaryEmail(c.userID)
+	if err != nil {
+		return nil, err
+	}
+	used, err := s.usedSpace(s.st.DB, c.userID)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := s.st.DB.Query(`SELECT id, private_key, is_primary FROM user_keys WHERE user_id=? ORDER BY is_primary DESC`, c.userID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	keys := []J{}
+	for rows.Next() {
+		var id, pk string
+		var primary int
+		if err := rows.Scan(&id, &pk, &primary); err != nil {
+			return nil, err
+		}
+		keys = append(keys, J{"ID": id, "Version": 3, "Primary": primary, "Active": 1, "PrivateKey": pk, "RecoverySecret": nil, "RecoverySecretSignature": nil})
+	}
+	return J{"User": J{
+		"ID": c.userID, "Name": name, "DisplayName": display, "Email": email,
+		"Currency": "USD", "Credit": 0, "Type": 1, "CreateTime": created,
+		"MaxSpace": maxSpace, "MaxUpload": maxSpace, "UsedSpace": used,
+		"ProductUsedSpace": J{"Calendar": 0, "Contact": 0, "Drive": used, "Mail": 0, "Pass": 0},
+		"MaxDriveSpace":    maxSpace, "UsedDriveSpace": used,
+		"Subscribed": 0, "Services": 4, "Role": 0, "Private": 1, "Delinquent": 0,
+		"MnemonicStatus": 0, "ToMigrate": 0, "Idle": 0,
+		"Keys": keys,
+	}}, rows.Err()
+}
+
+func (s *Server) getAddresses(c *ctx) (J, error) {
+	rows, err := s.st.DB.Query(`SELECT a.id, a.email, a.ord, k.id, k.private_key, k.public_key, k.token, k.signature, k.is_primary
+		FROM addresses a LEFT JOIN address_keys k ON k.address_id=a.id
+		WHERE a.user_id=? ORDER BY a.ord, k.is_primary DESC`, c.userID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []J{}
+	byID := map[string]J{}
+	for rows.Next() {
+		var id, email string
+		var ord int
+		var kid, priv, pub, token, sig sql.NullString
+		var primary sql.NullInt64
+		if err := rows.Scan(&id, &email, &ord, &kid, &priv, &pub, &token, &sig, &primary); err != nil {
+			return nil, err
+		}
+		a := byID[id]
+		if a == nil {
+			a = J{
+				"ID": id, "Email": email, "Send": 1, "Receive": 1, "Status": 1, "Type": 1, "Order": ord, "Priority": ord,
+				"DisplayName": "", "Signature": "", "HasKeys": 0, "ProtonMX": false, "ConfirmationState": 1,
+				"DomainID": nil, "CatchAll": false, "SignedKeyList": nil, "Keys": []J{},
+			}
+			byID[id] = a
+			out = append(out, a)
+		}
+		if kid.Valid {
+			a["HasKeys"] = 1
+			a["Keys"] = append(a["Keys"].([]J), J{
+				"ID": kid.String, "Version": 3, "Primary": primary.Int64, "Active": 1, "Flags": 3,
+				"PrivateKey": priv.String, "PublicKey": pub.String, "Token": token.String, "Signature": sig.String,
+			})
+		}
+	}
+	return J{"Addresses": out, "Total": len(out)}, rows.Err()
+}
+
+func (s *Server) getSalts(c *ctx) (J, error) {
+	var keySalt string
+	if err := s.st.DB.QueryRow(`SELECT key_salt FROM users WHERE id=?`, c.userID).Scan(&keySalt); err != nil {
+		return nil, err
+	}
+	rows, err := s.st.DB.Query(`SELECT id FROM user_keys WHERE user_id=? ORDER BY is_primary DESC`, c.userID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	salts := []J{}
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		salts = append(salts, J{"ID": id, "KeySalt": keySalt})
+	}
+	return J{"KeySalts": salts}, rows.Err()
+}
+
+// getPublicKeys returns the public address keys of any user on this server.
+func (s *Server) getPublicKeys(c *ctx) (J, error) {
+	email := c.r.URL.Query().Get("Email")
+	rows, err := s.st.DB.Query(`SELECT k.public_key FROM address_keys k JOIN addresses a ON a.id=k.address_id
+		WHERE a.email=? ORDER BY k.is_primary DESC`, email)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	keys := []J{}
+	for rows.Next() {
+		var pub string
+		if err := rows.Scan(&pub); err != nil {
+			return nil, err
+		}
+		keys = append(keys, J{"Flags": 3, "PublicKey": pub, "Source": 0})
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	if len(keys) == 0 {
+		return nil, errf(http.StatusUnprocessableEntity, 33102, "This address does not exist")
+	}
+	return J{
+		"Address":  J{"Keys": keys, "SignedKeyList": nil},
+		"CatchAll": nil, "Unverified": nil, "Warnings": []string{}, "ProtonMX": true, "IsProton": 1,
+	}, nil
+}

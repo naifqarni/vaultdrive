@@ -1,0 +1,10 @@
+This project depends on the following MIT-licensed libraries by Proton AG and
+contributors: github.com/ProtonMail/go-srp, github.com/ProtonMail/gopenpgp.
+
+internal/srpmod/modulus.asc and internal/srpmod/modulus.sig are taken from
+github.com/ProtonMail/go-proton-api (MIT License, Copyright (c) 2020 James
+Houlahan, Copyright (c) 2022 Proton AG).
+
+The endpoint inventory under docs/inventory lists route names extracted from
+the API description in github.com/ProtonDriveApps/sdk (MIT License,
+Copyright (c) 2025-2026 Proton AG).
