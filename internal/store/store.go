@@ -156,6 +156,44 @@ CREATE TABLE IF NOT EXISTS public_created(
   link_id TEXT PRIMARY KEY,
   uid TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS address_settings(
+  address_id TEXT PRIMARY KEY,
+  display_name TEXT NOT NULL,
+  signature TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS labels(
+  id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL,
+  parent_id TEXT,
+  name TEXT NOT NULL,
+  type INTEGER NOT NULL,
+  color TEXT NOT NULL,
+  ord INTEGER NOT NULL,
+  notify INTEGER NOT NULL,
+  expanded INTEGER NOT NULL,
+  sticky INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS contacts(
+  id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL,
+  name TEXT NOT NULL,
+  cards TEXT NOT NULL,
+  created INTEGER NOT NULL,
+  modified INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS contact_emails(
+  id TEXT PRIMARY KEY,
+  contact_id TEXT NOT NULL,
+  user_id TEXT NOT NULL,
+  name TEXT NOT NULL,
+  email TEXT NOT NULL,
+  ord INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS kt_verified_epochs(
+  address_id TEXT PRIMARY KEY,
+  data TEXT NOT NULL,
+  signature TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS public_sessions(
   uid TEXT PRIMARY KEY,
   share_url_id TEXT NOT NULL,
