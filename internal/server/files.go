@@ -149,6 +149,9 @@ func (s *Server) insertDraftFile(tx *sql.Tx, volumeID string, req *draftFileReq)
 	if err := s.checkFolderLimits(tx, volumeID, req.ParentLinkID, "", 0); err != nil {
 		return "", "", err
 	}
+	if err := s.checkLinkCap(tx, volumeID, 1); err != nil {
+		return "", "", err
+	}
 	linkID, revisionID = store.NewID(), store.NewID()
 	now := store.Now()
 	if _, err := tx.Exec(`INSERT INTO links(id,volume_id,parent_id,type,state,name,name_hash,node_key,node_passphrase,node_passphrase_sig,
@@ -845,6 +848,10 @@ func (s *Server) smallUpload(c *ctx, newFile bool) (J, error) {
 			if err := json.NewDecoder(p).Decode(meta); err != nil {
 				cleanup()
 				return nil, errBadInput
+			}
+			if err := checkLengths(meta); err != nil {
+				cleanup()
+				return nil, err
 			}
 			continue
 		}

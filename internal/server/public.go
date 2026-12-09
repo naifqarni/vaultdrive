@@ -483,15 +483,15 @@ func (s *Server) publicAuth(c *ctx) (J, error) {
 		return nil, err
 	}
 	token := c.r.PathValue("token")
-	failKey := "url:" + token
+	limits := s.loginLimits(c.r, "url:"+token)
 	wrong := errf(422, codeNotAllowedToGrant, "Incorrect password")
 
 	sess := s.takeSRP(req.SRPSession)
-	if s.blocked(failKey) {
+	if s.limited(limits) {
 		return nil, errf(422, codeTooManyAttempts, "Too many failed attempts. Please try again later")
 	}
 	fail := func() (J, error) {
-		s.failed(failKey)
+		s.failedAll(limits)
 		return nil, wrong
 	}
 	u, err := s.publicURLByToken(token)
@@ -510,7 +510,7 @@ func (s *Server) publicAuth(c *ctx) (J, error) {
 	if err != nil {
 		return fail()
 	}
-	s.succeeded(failKey)
+	s.succeededAll(limits)
 
 	uid, access := newToken(), newToken()
 	err = s.st.Tx(func(tx *sql.Tx) error {

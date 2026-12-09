@@ -152,7 +152,7 @@ func (s *Server) mnemonicInfo(c *ctx) (J, error) {
 // checkMnemonicProof verifies an SRP proof made with the recovery phrase
 // and returns the user and the server proof. userID, when not empty, is the
 // user the proof must belong to.
-func (s *Server) checkMnemonicProof(name, userID string, p srpProof) (string, string, error) {
+func (s *Server) checkMnemonicProof(r *http.Request, name, userID string, p srpProof) (string, string, error) {
 	wrong := errf(http.StatusUnprocessableEntity, codeWrongCredentials, "Incorrect recovery phrase. Please try again")
 	sess := s.takeSRP(p.SRPSession)
 	if sess != nil && name == "" {
@@ -164,11 +164,12 @@ func (s *Server) checkMnemonicProof(name, userID string, p srpProof) (string, st
 	if sess != nil && sess.user != "" {
 		failKey = "mnemonic-user:" + sess.user
 	}
-	if s.blocked(failKey) {
+	limits := s.loginLimits(r, failKey)
+	if s.limited(limits) {
 		return "", "", errf(http.StatusUnprocessableEntity, codeTooManyAttempts, "Too many failed attempts. Please try again later")
 	}
 	fail := func() (string, string, error) {
-		s.failed(failKey)
+		s.failedAll(limits)
 		return "", "", wrong
 	}
 	if sess == nil || !sess.mnemonic || sess.name != name || sess.expires.Before(time.Now()) ||
@@ -184,7 +185,7 @@ func (s *Server) checkMnemonicProof(name, userID string, p srpProof) (string, st
 	if err != nil {
 		return fail()
 	}
-	s.succeeded(failKey)
+	s.succeededAll(limits)
 	return sess.user, base64.StdEncoding.EncodeToString(serverProof), nil
 }
 
@@ -197,7 +198,7 @@ func (s *Server) mnemonicLogin(c *ctx) (J, error) {
 	if err := c.body(&req); err != nil {
 		return nil, err
 	}
-	userID, serverProof, err := s.checkMnemonicProof("mnemonic:"+strings.ToLower(strings.TrimSpace(req.Username)), "", req.srpProof)
+	userID, serverProof, err := s.checkMnemonicProof(c.r, "mnemonic:"+strings.ToLower(strings.TrimSpace(req.Username)), "", req.srpProof)
 	if err != nil {
 		return nil, err
 	}
@@ -241,7 +242,7 @@ func (s *Server) mnemonicReauth(c *ctx) (J, error) {
 	if err := c.body(&req); err != nil {
 		return nil, err
 	}
-	_, serverProof, err := s.checkMnemonicProof("", c.userID, req.srpProof)
+	_, serverProof, err := s.checkMnemonicProof(c.r, "", c.userID, req.srpProof)
 	if err != nil {
 		return nil, err
 	}
@@ -468,29 +469,7 @@ func (s *Server) resetPassword(c *ctx, keys []userKeyInput, keySalt string, auth
 	if err != nil {
 		return err
 	}
-	rows, err := s.st.DB.Query(`SELECT uid FROM sessions WHERE user_id=? AND uid<>?`, c.userID, c.uid)
-	if err != nil {
-		return err
-	}
-	var others []string
-	for rows.Next() {
-		var u string
-		if err := rows.Scan(&u); err != nil {
-			rows.Close()
-			return err
-		}
-		others = append(others, u)
-	}
-	rows.Close()
-	if _, err := s.st.DB.Exec(`UPDATE session_info SET parent_uid=NULL WHERE uid=?`, c.uid); err != nil {
-		return err
-	}
-	for _, u := range others {
-		if err := s.endSession(nil, u); err != nil {
-			return err
-		}
-	}
-	return nil
+	return s.endOtherSessions(c)
 }
 
 func (s *Server) recoveryMethods(c *ctx) (J, error) {

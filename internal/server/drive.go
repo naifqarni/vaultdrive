@@ -808,6 +808,9 @@ func (s *Server) createFolder(c *ctx) (J, error) {
 		if err := s.checkFolderLimits(tx, volumeID, req.ParentLinkID, "", 0); err != nil {
 			return err
 		}
+		if err := s.checkLinkCap(tx, volumeID, 1); err != nil {
+			return err
+		}
 		if _, err := tx.Exec(`INSERT INTO links(id,volume_id,parent_id,type,state,name,name_hash,node_key,node_passphrase,node_passphrase_sig,
 			signature_email,name_signature_email,node_hash_key,xattr,created,modified) VALUES(?,?,?,1,1,?,?,?,?,?,?,?,?,?,?,?)`,
 			id, volumeID, req.ParentLinkID, req.Name, req.Hash, req.NodeKey, req.NodePassphrase, req.NodePassphraseSignature,

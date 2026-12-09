@@ -16,7 +16,8 @@ if [ ! -f "$data/.user-$user" ]; then
   touch "$data/.user-$user"
 fi
 if ! curl -fs -o /dev/null http://127.0.0.1:8080/core/v4/auth/modulus; then
-  nohup "$bin" serve -data "$data" -listen 127.0.0.1:8080 >"$data/server.log" 2>&1 &
+  # Every test signs in again from the same address: no per-address limit.
+  nohup "$bin" serve -data "$data" -listen 127.0.0.1:8080 -rate-limit -1 >"$data/server.log" 2>&1 &
   for _ in $(seq 50); do
     curl -fs -o /dev/null http://127.0.0.1:8080/core/v4/auth/modulus && break
     sleep 0.2
