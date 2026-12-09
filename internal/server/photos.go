@@ -985,9 +985,9 @@ func photoTarget(q querier, volumeID, id string) error {
 	return nil
 }
 
-// transferPhotos moves photos to the timeline or into an album. recover also
+// transferPhotos moves photos to the timeline or into an album. restore also
 // brings trashed photos back.
-func (s *Server) transferPhotos(c *ctx, recover bool) (J, error) {
+func (s *Server) transferPhotos(c *ctx, restore bool) (J, error) {
 	volumeID, err := c.photoVolume()
 	if err != nil {
 		return nil, err
@@ -1029,7 +1029,7 @@ func (s *Server) transferPhotos(c *ctx, recover bool) (J, error) {
 					return err
 				}
 			}
-			return movePhoto(tx, volumeID, req.ParentLinkID, l, m, recover)
+			return movePhoto(tx, volumeID, req.ParentLinkID, l, m, restore)
 		})
 		r, err := perLinkResult(m.LinkID, err)
 		if err != nil {

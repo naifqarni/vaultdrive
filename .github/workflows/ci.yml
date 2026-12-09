@@ -31,6 +31,42 @@ jobs:
           fi
       - run: make test
 
+  lint:
+    name: golangci-lint
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      # Built from source so the linter uses the same Go version as the code.
+      - name: Install golangci-lint
+        run: go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.16.0
+      - run: make lint
+
+  race:
+    name: race detector
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - run: make race-pr
+
+  cover:
+    name: statement coverage floor
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - run: make cover
+      - name: Coverage summary
+        if: always()
+        run: go run ./tools/covercheck -profile cover.out >> "$GITHUB_STEP_SUMMARY" || true
+
   coverage:
     name: make coverage
     runs-on: ubuntu-latest

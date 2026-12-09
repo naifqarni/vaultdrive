@@ -8,6 +8,8 @@ import (
 	"testing"
 
 	"github.com/ProtonMail/gopenpgp/v2/crypto"
+
+	"github.com/naifqarni/vaultdrive/internal/server"
 )
 
 func caRefused(c *client, method, path string, body any, wantStatus int, wantCode float64) {
@@ -232,7 +234,6 @@ func TestContractAccountPayments(t *testing.T) {
 		body         any
 		wantCode     float64
 	}{
-		{"GET", "/payments/v4/subscription", nil, 22110},
 		{"POST", "/payments/v4/subscription", J{"Currency": "USD", "Cycle": 12, "Plans": J{"drive2022": 1}, "PaymentToken": "tok"}, 2011},
 		{"POST", "/payments/v4/subscription/check", J{"Currency": "USD", "Cycle": 12, "Plans": J{"drive2022": 1}, "Codes": []string{}}, 2011},
 		{"POST", "/payments/v4/tokens", J{"Amount": 499, "Currency": "USD", "Payment": J{"Type": "card"}}, 2011},
@@ -247,6 +248,11 @@ func TestContractAccountPayments(t *testing.T) {
 		caRefused(anon, tc.method, tc.path, tc.body, 401, 401)
 		caRefused(c, tc.method, tc.path, tc.body, 422, tc.wantCode)
 	}
+
+	// Without a plan there is no subscription to read.
+	free, _ := newAliceWith(t, server.Config{Plan: server.PlanFree})
+	caRefused(free.as("", ""), "GET", "/payments/v4/subscription", nil, 401, 401)
+	caRefused(free, "GET", "/payments/v4/subscription", nil, 422, 22110)
 
 	// Plan icons route is unauthenticated (auth=false) and deliberately returns JSON 422/2501.
 	caRefused(anon, "GET", "/payments/v5/resources/icons/drive.svg", nil, 422, 2501)

@@ -60,8 +60,8 @@ func loginFailKey(sess *srpSession, username string) string {
 	return "name:" + strings.ToLower(strings.TrimSpace(username))
 }
 
-// blocked reports whether a key has used up its max failed attempts.
-func (s *Server) blocked(key string, max int) bool {
+// blocked reports whether a key has used up its limit failed attempts.
+func (s *Server) blocked(key string, limit int) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	fc := s.fails[key]
@@ -69,7 +69,7 @@ func (s *Server) blocked(key string, max int) bool {
 		delete(s.fails, key)
 		return false
 	}
-	return fc != nil && fc.n >= max
+	return fc != nil && fc.n >= limit
 }
 
 // failed records a failed attempt.

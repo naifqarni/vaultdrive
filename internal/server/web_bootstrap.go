@@ -7,14 +7,6 @@ package server
 // one, crashes the app ("Something went wrong"). Each answers with the
 // empty value the client expects.
 func (s *Server) webBootstrapRoutes() {
-	// The plans and add-ons with what each grants: none.
-	s.handle("GET /payments/v6/plans/entitlements", true, func(c *ctx) (J, error) {
-		return J{"Plans": []J{}, "Addons": []J{}}, nil
-	})
-	// What this account is entitled to beyond the defaults: nothing.
-	s.handle("GET /core/v5/entitlements", true, func(c *ctx) (J, error) {
-		return J{"UserEntitlements": []J{}, "OrganizationEntitlements": []J{}, "MemberEntitlements": []J{}}, nil
-	})
 	// The last cancelled subscription, for win-back offers: none.
 	s.handle("GET /payments/v6/subscription/latest", true, func(c *ctx) (J, error) {
 		return J{"Subscription": nil}, nil

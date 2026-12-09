@@ -69,7 +69,8 @@ type editor struct {
 func dialRTS(t *testing.T, base, token string) (*websocket.Conn, *http.Response, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	url := strings.Replace(base, "http://", "ws://", 1) + "/websockets?token=" + token + "&appversion=web-docs@5.0.0"
+	// The same URL the web client builds (WebsocketConnection.buildConnectionUrl): note the "/?".
+	url := strings.Replace(base, "http://", "ws://", 1) + "/websockets/?token=" + token + "&appversion=web-docs@5.0.0"
 	return websocket.Dial(ctx, url, &websocket.DialOptions{Subprotocols: []string{"5.0.0"}})
 }
 

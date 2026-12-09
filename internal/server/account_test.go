@@ -311,7 +311,13 @@ func TestSignupDisabled(t *testing.T) {
 
 func newAlice(t *testing.T) (*client, *store.Store) {
 	t.Helper()
-	c, st := newServer(t)
+	return newAliceWith(t, server.Config{})
+}
+
+// newAliceWith is newAlice on a server with a custom configuration.
+func newAliceWith(t *testing.T, cfg server.Config) (*client, *store.Store) {
+	t.Helper()
+	c, st, _ := newServerWith(t, cfg)
 	if _, err := account.Create(st, account.Params{Name: "alice", Email: "alice@example.test", Password: []byte("correct horse"), MaxSpace: 1 << 30}); err != nil {
 		t.Fatal(err)
 	}
@@ -591,4 +597,16 @@ func TestAccountMisc(t *testing.T) {
 	c.ok("POST", "/data/v1/metrics", J{})
 	c.ok("POST", "/data/v1/stats/multiple", J{"EventInfo": []any{}})
 	c.ok("POST", "/auth/v4/sessions/payload", J{"Payload": J{}})
+}
+
+// The Docs web client sets its cookies through the older path of the same call.
+func TestLegacyCookiesPath(t *testing.T) {
+	c, _ := newServer(t)
+	guest := c.ok("POST", "/auth/v4/sessions", J{})
+	jar, _ := cookiejar.New(nil)
+	g := &browser{t: t, base: c.base, hc: &http.Client{Jar: jar}, uid: guest["UID"].(string)}
+	if status, out := g.call("POST", "/core/v4/auth/cookies", J{"UID": guest["UID"], "RefreshToken": guest["RefreshToken"], "State": "d"},
+		map[string]string{"Authorization": "Bearer " + guest["AccessToken"].(string)}); status != 200 || out["UID"] != guest["UID"] {
+		t.Fatalf("cookies on the legacy path: %d %v", status, out)
+	}
 }

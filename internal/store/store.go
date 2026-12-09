@@ -51,6 +51,11 @@ CREATE TABLE IF NOT EXISTS address_keys(
   signature TEXT NOT NULL,
   is_primary INTEGER NOT NULL
 );
+-- Address keys the user marked inactive (PUT /core/v4/keys/address/active):
+-- keys they can no longer decrypt, for example after a password reset.
+CREATE TABLE IF NOT EXISTS inactive_address_keys(
+  key_id TEXT PRIMARY KEY REFERENCES address_keys(id) ON DELETE CASCADE
+);
 CREATE TABLE IF NOT EXISTS sessions(
   uid TEXT PRIMARY KEY,
   user_id TEXT NOT NULL REFERENCES users(id),
@@ -547,6 +552,57 @@ CREATE TABLE IF NOT EXISTS session_recovery(
   start_time INTEGER NOT NULL,
   end_time INTEGER NOT NULL,
   uid TEXT NOT NULL
+);
+-- Organizations (multi-user). Every account that is not a member of
+-- another organization owns one, created on first use. The organization
+-- key and member key copies are made and encrypted by admin clients; the
+-- server only stores them.
+CREATE TABLE IF NOT EXISTS organizations(
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL DEFAULT '',
+  created INTEGER NOT NULL,
+  private_key TEXT,                -- org key, locked with the passwordless token (or legacy passphrase)
+  token TEXT,                      -- passwordless: token encrypted to the creating admin's user key
+  signature TEXT,
+  passwordless INTEGER NOT NULL DEFAULT 1,
+  backup_private_key TEXT,
+  backup_key_salt TEXT,
+  fingerprint_signature TEXT,
+  fingerprint_signature_address TEXT,
+  settings TEXT NOT NULL DEFAULT '{}',
+  logo BLOB,
+  logo_id TEXT
+);
+CREATE TABLE IF NOT EXISTS org_members(
+  id TEXT PRIMARY KEY,             -- the member ID clients see
+  org_id TEXT NOT NULL REFERENCES organizations(id),
+  user_id TEXT UNIQUE REFERENCES users(id), -- NULL while an invitation is pending
+  role INTEGER NOT NULL,           -- 1 member, 2 admin
+  private INTEGER NOT NULL,        -- 1 unreadable by admins
+  state INTEGER NOT NULL DEFAULT 1, -- 0 disabled, 1 enabled, 2 invited
+  owner INTEGER NOT NULL DEFAULT 0, -- the account that created the organization
+  max_vpn INTEGER NOT NULL DEFAULT 0,
+  max_ai INTEGER NOT NULL DEFAULT 0,
+  max_lumo INTEGER NOT NULL DEFAULT 0,
+  temporary_password INTEGER NOT NULL DEFAULT 0,
+  org_key_token TEXT,              -- admins: org key token for this admin (activation or invitation)
+  org_key_signature TEXT,
+  org_key_signature_address_id TEXT,
+  org_key_encryption_address_id TEXT,
+  org_key_state INTEGER NOT NULL DEFAULT 0, -- MEMBER_ORG_KEY_STATE
+  invite_email TEXT,
+  invite_max_space INTEGER,
+  created INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS org_members_org ON org_members(org_id);
+CREATE TABLE IF NOT EXISTS org_member_keys(
+  key_id TEXT PRIMARY KEY,         -- user_keys.id
+  org_private_key TEXT NOT NULL,   -- the user key locked with org_token
+  org_token TEXT NOT NULL          -- encrypted to the organization key
+);
+CREATE TABLE IF NOT EXISTS org_address_keys(
+  key_id TEXT PRIMARY KEY,         -- address_keys.id
+  org_signature TEXT NOT NULL
 );
 `
 
