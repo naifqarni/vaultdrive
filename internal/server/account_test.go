@@ -58,7 +58,9 @@ func (c *client) refused(method, path string, body any, status int, code float64
 	}
 }
 
-func (c *client) as(uid, tok string) *client { return &client{t: c.t, base: c.base, uid: uid, tok: tok} }
+func (c *client) as(uid, tok string) *client {
+	return &client{t: c.t, base: c.base, uid: uid, tok: tok}
+}
 
 // verifierFor makes the Auth object a client sends at sign-up.
 func verifierFor(t *testing.T, c *client, password string) J {

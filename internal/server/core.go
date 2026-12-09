@@ -41,6 +41,7 @@ func (s *Server) coreRoutes() {
 			return J{"Modulus": srpmod.Signed, "ModulusID": srpmod.ID}, nil
 		})
 	}
+	// Scopes and feature flags are in account_password.go and account_settings.go.
 	s.handle("GET /core/v4/users", true, s.getUser)
 	s.handle("GET /core/v4/addresses", true, s.getAddresses)
 	s.handle("GET /core/v4/keys/salts", true, s.getSalts)

@@ -1,0 +1,136 @@
+# Real client test rig
+
+This rig builds Proton's open-source Drive web client
+([ProtonMail/WebClients](https://github.com/ProtonMail/WebClients)), points it at our server, and
+drives real user flows through it with Playwright. Each flow reports pass or fail, together with
+the API calls the client made during it. An endpoint whose calls come from a passing flow can be
+marked "verified with a real client".
+
+> **Status:** the rig is written but has not been run end to end yet. The client build needs
+> `pkg.protontech.ch`, which the environment it was written in could not reach, and the server
+> was not in the repository yet. Selectors were taken from the client's source at the pinned
+> commit, so expect to adjust some of them on the first real run.
+
+## How it fits together
+
+```
+Playwright (Chromium)
+      |
+      v
+scripts/serve-client.mjs   http://127.0.0.1:4173
+      |-- static files:  the built Drive client
+      `-- /api/*      -> the server under test (API_TARGET)
+```
+
+The client is built once with a relative API URL (`/api`). The small server in
+`scripts/serve-client.mjs` serves it and forwards `/api` to whatever server you name, so the
+browser sees a single origin: no CORS, and cookies work over plain http.
+
+## Requirements
+
+- Node.js 26.13.1 and pnpm 12.25.1 for the client build (the versions WebClients requires; they
+  are pinned in `webclients.lock`). The Playwright part runs on Node 22 or newer.
+- Network access to `registry.npmjs.org`, `github.com` and **`pkg.protontech.ch`**. The last one
+  is Proton's own package registry: `@protontech/crypto`, the Drive SDK and about a dozen other
+  packages are published only there.
+- The server under test, running, with one existing account.
+
+## Run it
+
+```sh
+cd e2e
+npm install
+npx playwright install chromium      # skip if Chromium is already installed
+
+npm run build:client                 # about 10 minutes the first time
+
+scripts/start-server.sh              # builds the server, adds the test user, starts it on :8080
+
+API_TARGET=http://127.0.0.1:8080 \
+E2E_USERNAME=alice E2E_PASSWORD='correct horse' \
+npm test
+
+npm run report                       # prints results/flows.md
+```
+
+`npm test` starts `serve-client.mjs` by itself. Settings, all environment variables:
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `API_TARGET` | `http://127.0.0.1:8080` | Base URL of the server under test. |
+| `API_STRIP_PREFIX` | unset | Set to `1` if the server serves `/core/v4/...` instead of `/api/core/v4/...`. |
+| `E2E_USERNAME`, `E2E_PASSWORD` | none | Account to sign in with. Without them every flow is skipped or not run. |
+| `PORT` | `4173` | Port the client is served on. |
+| `CLIENT_DIST` | `.cache/WebClients/applications/drive/dist` | A client build to serve instead. |
+| `E2E_CHROMIUM_PATH` | unset | Use this Chromium binary instead of Playwright's own download. |
+| `E2E_BASE_URL` | unset | Test a client that is already served somewhere; nothing is started. |
+
+## Flows
+
+| Flow | What it does |
+| --- | --- |
+| sign up | Skipped for now, see below. |
+| log in | Signs in on the client's `/login` page and waits for the file list. |
+| create folder | Creates a folder and opens it. |
+| upload | Uploads a small text file into it. |
+| download | Downloads the file and compares its bytes. |
+| rename | Renames the file, reloads, and checks that the new name comes back. |
+| move | Creates a second folder and moves the file into it. |
+| trash | Moves the file to the trash and finds it there. |
+| restore | Restores it and finds it back in its folder. |
+| share | Turns on the public link and reads it from the share dialog. |
+| open public link | Opens the link in a fresh browser with no session and downloads the file. |
+
+The flows share one signed-in page and build on each other, so they run in order. When one
+fails, the ones after it are reported as `not run`.
+
+## Report
+
+`results/flows.json` and `results/flows.md` are written after every run:
+
+```
+| Flow          | Result  | Note |
+| log in        | pass    |      |
+| create folder | fail    | expect(locator).toBeVisible() ... |
+| upload        | not run | an earlier flow failed |
+```
+
+Below the table, the report lists the API calls of each flow, with ids collapsed, for example
+`POST /drive/shares/{id}/folders returned 200`. Screenshots of failures are in `test-results/`.
+
+## How the client is made to talk to another host
+
+No source change to the client is needed. Three things do it:
+
+1. **Build flags.** `proton-pack build --app-mode=standalone --api /api`. `--api /api` compiles
+   the API base URL in as the relative path `/api`. `--app-mode=standalone` makes Drive sign in
+   by itself instead of through Proton's Account app on a sibling domain.
+2. **A development build.** `NODE_ENV=production` is deliberately not set. The standalone
+   sign-in page (`/login`) is only added to non-production builds
+   (`packages/pack/webpack/entries.ts`, `addDevEntry`), and it has `/api` hard-coded.
+3. **The proxy** in `serve-client.mjs`, which forwards `/api` and `/internal-api` to
+   `API_TARGET`. Like Proton's own dev server, it removes `Secure`, `SameSite` and `Domain` from
+   cookies and drops the `Content-Security-Policy` header, since the page is served over http
+   from another host. It also reproduces the dev server's page rewrites: `/login` to
+   `login.html`, `/urls/*` to `urls.html`, everything else to `index.html`.
+
+Two changes are made to the WebClients checkout so that it installs outside Proton's network.
+Both concern the install only, not the client's code:
+
+- `scripts/prune-internal-deps.mjs` removes four test-only packages (`@tpe/*`) from
+  `pnpm-lock.yaml` and `pnpm-workspace.yaml`. They live on Proton's private GitLab and are used
+  only by workspaces that are not in the public mirror. pnpm checks every lockfile entry
+  against the repository's supply-chain policy before installing, so with them present the
+  install fails. After pruning, that check still runs on everything that gets installed.
+- `pnpm install` runs with `--ignore-scripts`, because the root `preinstall` hook calls a file
+  under `utilities/`, which the public mirror does not ship. The hook only rejects package
+  managers other than pnpm. `pnpm rebuild` then runs the dependency build scripts the workspace
+  allow-lists.
+
+## Known gaps
+
+- **Sign up.** The standalone Drive build has no sign-up page. Proton keeps it in the Account
+  app (`applications/account`). Covering it means building that app too and serving both.
+- **Public link host.** The client writes public links with Proton's production host. The rig
+  keeps the token and the key and opens them on its own origin.
+- **Selectors** are tied to the commit in `webclients.lock`. Bump it deliberately.

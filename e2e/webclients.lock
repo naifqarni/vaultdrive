@@ -1,0 +1,5 @@
+# Commit of https://github.com/ProtonMail/WebClients the rig builds. Bump deliberately:
+# selectors in tests/ are tied to this version of the client.
+WEBCLIENTS_COMMIT=90196cf3ca48e3913f5eff4f48fc29f64854d9ff
+NODE_VERSION=26.13.1
+PNPM_VERSION=12.25.1
