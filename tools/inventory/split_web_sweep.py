@@ -43,9 +43,14 @@ OUT = [
     (r"^/contacts/v4/contacts$|^/contacts/v4/contacts/(export|label)|^/contacts/v4/contacts/emails/(un)?label|^/contacts/v6/", "Contacts manager (edit, labels, import, export)"),
     (r"^/core/v4/verification|^/core/v4/users/code", "Human verification by email or SMS (needs a mail or SMS service)"),
     (r"^/core/v4/support/schedulecall", "Support call scheduling"),
-    (r"^/core/v4/system/config", "Importer environment config"),
     (r"^/data:|^/sw/", "Not an API request (a data: URL or the service-worker stream)"),
 ]
+
+# Routes that match a rule above but that the real client calls while starting up
+# (seen in the live run against the e2e rig), so they must be answered.
+STARTUP = {
+    "GET /importer/v1/importers",  # Easy Switch provider in MainContainer lists importers on load
+}
 
 # Generic helpers whose argument is a fixed value in every Drive call site.
 LITERAL = {
@@ -69,7 +74,7 @@ def main():
     keep, out = [], defaultdict(list)
     for r in sweep:
         path = r.split(" ", 1)[1]
-        why = next((w for rx, w in OUT if re.search(rx, path)), None)
+        why = None if r in STARTUP else next((w for rx, w in OUT if re.search(rx, path)), None)
         if why:
             out[why].append(r)
         elif norm(r) not in known:

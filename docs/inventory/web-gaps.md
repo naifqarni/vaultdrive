@@ -18,10 +18,10 @@ webpack entry points of the build the e2e rig uses (`e2e/webclients.lock`, WebCl
 |---|---:|
 | Routes the Drive web bundle can build (`web-sweep.txt`) | 277 |
 | Already listed in `web-drive-api.txt` or `web-account-api.txt` | 66 |
-| Out of scope for a self-hosted Drive (`web-out-of-scope.md`) | 154 |
-| **New, in scope, now listed in `web-shared-api.txt`** | **57** |
+| Out of scope for a self-hosted Drive (`web-out-of-scope.md`) | 152 |
+| **New, in scope, now listed in `web-shared-api.txt`** | **59** |
 | of which the server already answered (listed for other clients) | 34 |
-| of which the server did not answer | 23 |
+| of which the server did not answer | 25 |
 
 ## The anonymous session (`POST /auth/v4/sessions`)
 
@@ -69,7 +69,7 @@ top of that script, so the split is easy to review and change.
 
 Everything else is counted for the Web client in `coverage.md`.
 
-## The 23 routes the server did not answer
+## The 25 routes the server did not answer
 
 | Route | Reached from | When the client calls it |
 |---|---|---|
@@ -88,8 +88,16 @@ Everything else is counted for the Web client in `coverage.md`.
 | `POST /core/v4/keys/migrate` | `@proton/shared/lib/keys/keyMigration` | Accounts with legacy (non-migrated) address keys |
 | `PUT /core/v4/settings/password/upgrade` | `@proton/components/containers/login/loginActions` | Sign-in with an auth version older than 4 |
 | `GET /kt/epochs`, `GET /kt/v1/epochs/{id}/proof` | `@proton/key-transparency` | Key transparency checks, when enabled |
+| `GET /core/v4/system/config` | `@proton/mail/store/importerConfig` | On load (confirmed in the live run) |
+| `GET /importer/v1/importers` | Easy Switch provider around the Drive app | On load (confirmed in the live run) |
 
-These are being added in separate PRs with contract tests, starting with the ones a normal
+The live run of the real client against the e2e rig confirmed that the startup path needs
+`core/v5/entitlements`, `payments/v6/plans/entitlements`, `payments/v6/subscription/latest`,
+`core/v4/users/apps`, `core/v4/system/config`, `importer/v1/importers` and the Unleash metrics
+route; the login thread adds those. `split_web_sweep.py` keeps `importer/v1/importers` in scope
+through its `STARTUP` list even though the other importer routes are out of scope.
+
+The rest are being added in separate PRs with contract tests, starting with the ones a normal
 sign-in and Drive session reach.
 
 ## Regenerating

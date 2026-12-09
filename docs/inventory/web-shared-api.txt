@@ -33,6 +33,7 @@ GET /core/v4/members/me
 POST /core/v4/reports/bug
 GET /core/v4/settings
 PUT /core/v4/settings/password/upgrade
+GET /core/v4/system/config
 GET /core/v4/users
 GET /core/v4/users/apps
 GET /core/v5/entitlements
@@ -47,6 +48,7 @@ GET /drive/v2/checklist/get-started
 POST /drive/v2/checklist/get-started/seen-completed-list
 DELETE /drive/volumes/{param}/photos/share/{param}
 POST /feature/v2/frontend/client/metrics
+GET /importer/v1/importers
 GET /kt/epochs
 GET /kt/v1/epochs/{param}/proof
 GET /payments/v4/plans
