@@ -250,6 +250,58 @@ CREATE TABLE IF NOT EXISTS search_leases(
   PRIMARY KEY(user_id, volume_id, link_id, extractor)
 );
 
+-- Photos. A photos volume is a row in volumes plus a row here. A photo is a
+-- file link on that volume with a row in photos; an album is a link of type 3.
+CREATE TABLE IF NOT EXISTS photo_volumes(
+  volume_id TEXT PRIMARY KEY REFERENCES volumes(id),
+  user_id TEXT NOT NULL REFERENCES users(id)
+);
+CREATE TABLE IF NOT EXISTS photos(
+  link_id TEXT PRIMARY KEY REFERENCES links(id) ON DELETE CASCADE,
+  volume_id TEXT NOT NULL,
+  capture_time INTEGER NOT NULL,
+  content_hash TEXT NOT NULL,
+  main_link_id TEXT REFERENCES links(id) ON DELETE SET NULL
+);
+CREATE INDEX IF NOT EXISTS photos_timeline ON photos(volume_id, capture_time);
+CREATE INDEX IF NOT EXISTS photos_main ON photos(main_link_id);
+CREATE TABLE IF NOT EXISTS photo_tags(
+  link_id TEXT NOT NULL REFERENCES links(id) ON DELETE CASCADE,
+  tag INTEGER NOT NULL,
+  PRIMARY KEY(link_id, tag)
+);
+CREATE TABLE IF NOT EXISTS albums(
+  link_id TEXT PRIMARY KEY REFERENCES links(id) ON DELETE CASCADE,
+  volume_id TEXT NOT NULL,
+  locked INTEGER NOT NULL DEFAULT 0,
+  cover_link_id TEXT REFERENCES links(id) ON DELETE SET NULL,
+  last_activity INTEGER NOT NULL
+);
+-- A photo of the timeline that was added to an album. The name, hash and
+-- passphrase are the copies the client encrypted for the album's key.
+CREATE TABLE IF NOT EXISTS album_photos(
+  album_id TEXT NOT NULL REFERENCES links(id) ON DELETE CASCADE,
+  link_id TEXT NOT NULL REFERENCES links(id) ON DELETE CASCADE,
+  name TEXT NOT NULL,
+  name_hash TEXT NOT NULL,
+  content_hash TEXT NOT NULL,
+  node_passphrase TEXT NOT NULL,
+  node_passphrase_sig TEXT,
+  signature_email TEXT,
+  name_signature_email TEXT,
+  added INTEGER NOT NULL,
+  PRIMARY KEY(album_id, link_id)
+);
+CREATE INDEX IF NOT EXISTS album_photos_link ON album_photos(link_id);
+CREATE TABLE IF NOT EXISTS photo_tag_migrations(
+  volume_id TEXT PRIMARY KEY REFERENCES volumes(id),
+  finished INTEGER NOT NULL,
+  last_link_id TEXT NOT NULL,
+  last_capture_time INTEGER NOT NULL,
+  last_timestamp INTEGER NOT NULL,
+  client_uid TEXT
+);
+
 -- Account area: per-session extras, sessions without a user, session forks
 -- and user settings.
 CREATE TABLE IF NOT EXISTS session_info(
