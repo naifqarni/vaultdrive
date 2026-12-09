@@ -1,0 +1,3 @@
+*.sh text eol=lf
+*.mjs text eol=lf
+e2e/webclients.lock text eol=lf

@@ -375,6 +375,7 @@ func (s *Server) registerRoutes() {
 	s.handle("GET /tests/ping", false, func(c *ctx) (J, error) { return J{}, nil })
 	s.handle("GET /core/v4/tests/ping", false, func(c *ctx) (J, error) { return J{}, nil })
 	s.coreRoutes()
+	s.webBootstrapRoutes()
 	s.driveRoutes()
 	s.fileRoutes()
 	s.sharingRoutes()

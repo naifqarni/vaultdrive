@@ -1,0 +1,11 @@
+{
+    "name": "@proton/proton-foundation-search",
+    "version": "0.0.0-e2e-stub",
+    "description": "Stand-in for Proton's search WASM package, which is published only on pkg.protontech.ch. See e2e/README.md.",
+    "private": true,
+    "type": "module",
+    "main": "index.js",
+    "module": "index.js",
+    "types": "index.d.ts",
+    "sideEffects": false
+}
