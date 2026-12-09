@@ -46,3 +46,7 @@ POST /account/v1/session-verifications/{uid}/approve
 POST /account/v1/session-verifications/{uid}/deny
 GET /payments/v5/web-configuration
 GET /kt/v1/epochs/{epochID}/proof
+# Legacy address key activation (key encrypted with the key password, no
+# token): every address key on this server is token-based, so the client is
+# pointed to PUT /core/v4/keys/address/{id}.
+PUT /core/v4/keys/{keyID}/activate
