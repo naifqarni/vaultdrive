@@ -355,6 +355,13 @@ func TestSessionForks(t *testing.T) {
 	}
 	indep.refused("POST", "/auth/v4/sessions/forks", J{"UserCode": code}, 422, 2501)
 	dev := anon.ok("GET", "/auth/v4/sessions/forks/"+start["Selector"].(string), nil)
+
+	// A pushed fork can be cancelled before it is pulled.
+	sel3 := indep.ok("POST", "/auth/v4/sessions/forks", J{"Payload": "", "ChildClientID": "cli", "Independent": 0})["Selector"].(string)
+	indep.ok("DELETE", "/auth/v4/sessions/forks/"+sel3, nil)
+	anon.refused("GET", "/auth/v4/sessions/forks/"+sel3, nil, 422, 2501)
+	indep.refused("DELETE", "/auth/v4/sessions/forks/"+sel3, nil, 422, 2501)
+	indep.ok("GET", "/auth/v4/modulus", nil)
 	parent.as(dev["UID"].(string), dev["AccessToken"].(string)).ok("GET", "/core/v4/users", nil)
 }
 

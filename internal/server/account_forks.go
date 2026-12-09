@@ -34,6 +34,18 @@ func (s *Server) accountForkRoutes() {
 	s.handle("GET /auth/v4/sessions/forks", false, s.startDeviceFork)
 	s.handle("GET /auth/v4/sessions/forks/code/{code}", true, s.forkCodeLocation)
 	s.handle("GET /auth/v4/sessions/forks/{selector}", false, s.pullFork)
+	s.handle("DELETE /auth/v4/sessions/forks/{selector}", true, func(c *ctx) (J, error) {
+		// Cancels a fork this user pushed, or a device-flow fork nobody approved.
+		res, err := s.st.DB.Exec(`DELETE FROM session_forks WHERE selector=? AND (user_id=? OR user_id IS NULL)`,
+			c.r.PathValue("selector"), c.userID)
+		if err != nil {
+			return nil, err
+		}
+		if n, _ := res.RowsAffected(); n == 0 {
+			return nil, errNotFound
+		}
+		return J{}, nil
+	})
 }
 
 func newUserCode() string {
