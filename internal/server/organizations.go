@@ -102,6 +102,7 @@ func (s *Server) organizationRoutes() {
 	s.handle("PUT /core/v4/organizations/settings", true, s.putOrganizationSettings)
 	s.handle("GET /core/v4/organizations/keys", true, s.getOrganizationKeys)
 	s.handle("GET /core/v4/organizations/keys/signature", true, s.getOrganizationIdentity)
+	s.memberRoutes()
 }
 
 // getOrganizationKeys returns the organization key as stored, with the
