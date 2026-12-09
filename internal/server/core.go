@@ -41,6 +41,11 @@ func (s *Server) coreRoutes() {
 			return J{"Modulus": srpmod.Signed, "ModulusID": srpmod.ID}, nil
 		})
 	}
+	s.handle("GET /auth/v4/scopes", true, func(c *ctx) (J, error) {
+		return J{"Scopes": []string{"full", "self", "drive"}}, nil
+	})
+	// Feature flags. An empty list makes the apps use their default code paths.
+	s.handle("GET /feature/v2/frontend", true, func(c *ctx) (J, error) { return J{"toggles": []J{}}, nil })
 	s.handle("GET /core/v4/users", true, s.getUser)
 	s.handle("GET /core/v4/addresses", true, s.getAddresses)
 	s.handle("GET /core/v4/keys/salts", true, s.getSalts)

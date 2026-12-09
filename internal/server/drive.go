@@ -57,6 +57,7 @@ func (s *Server) driveRoutes() {
 
 	s.handle("GET /drive/volumes/{volumeID}/events/latest", true, s.latestEvent)
 	s.handle("GET /drive/v2/volumes/{volumeID}/events/{eventID}", true, s.listEvents)
+	s.handle("GET /drive/volumes/{volumeID}/events/{eventID}", true, s.listEventsV1)
 }
 
 // querier is satisfied by *sql.DB and *sql.Tx.
@@ -1162,6 +1163,56 @@ func (s *Server) latestEvent(c *ctx) (J, error) {
 	return J{"EventID": strconv.FormatInt(id, 10)}, nil
 }
 
+// listEventsV1 is the older event route used by the Windows and Android
+// apps. It carries the full link in each event and numeric More and Refresh.
+func (s *Server) listEventsV1(c *ctx) (J, error) {
+	res, err := s.listEvents(c)
+	if err != nil {
+		return nil, err
+	}
+	a, err := c.access()
+	if err != nil {
+		return nil, err
+	}
+	email, err := s.ownerEmail(a.volumeID)
+	if err != nil {
+		return nil, err
+	}
+	var mainShare string
+	if err := s.st.DB.QueryRow(`SELECT share_id FROM volumes WHERE id=?`, a.volumeID).Scan(&mainShare); err != nil {
+		return nil, err
+	}
+	events := []J{}
+	for _, e := range res["Events"].([]J) {
+		link := e["Link"].(J)
+		out := J{"EventID": e["EventID"], "EventType": e["EventType"], "CreateTime": e["CreateTime"], "ContextShareID": mainShare,
+			"Link": J{"LinkID": link["LinkID"]}}
+		if e["EventType"] != evDelete {
+			l, err := getLink(s.st.DB, a.volumeID, link["LinkID"].(string))
+			if err == errNotFound {
+				out["EventType"] = evDelete // gone by now
+			} else if err != nil {
+				return nil, err
+			} else {
+				j, err := s.linkJSON(s.st.DB, a, l, email)
+				if err != nil {
+					return nil, err
+				}
+				flat := j["Link"].(J)
+				for k, v := range j {
+					if k != "Link" {
+						flat[k] = v
+					}
+				}
+				out["Link"] = flat
+			}
+		}
+		events = append(events, out)
+	}
+	b := map[bool]int{false: 0, true: 1}
+	return J{"Events": events, "EventID": res["EventID"], "More": b[res["More"].(bool)], "Refresh": b[res["Refresh"].(bool)]}, nil
+}
+
 func (s *Server) listEvents(c *ctx) (J, error) {
 	a, err := c.access()
 	if err != nil {
@@ -1179,7 +1230,7 @@ func (s *Server) listEvents(c *ctx) (J, error) {
 		return J{"Events": []J{}, "ConvertibleExternalInvitations": []J{}, "EventID": strconv.FormatInt(latest, 10),
 			"More": false, "Refresh": true, "DisableSdkQuotaChecks": true}, nil
 	}
-	rows, err := s.st.DB.Query(`SELECT id, type, link_id, parent_id, trashed FROM events WHERE volume_id=? AND id>? ORDER BY id LIMIT ?`,
+	rows, err := s.st.DB.Query(`SELECT id, type, link_id, parent_id, trashed, created FROM events WHERE volume_id=? AND id>? ORDER BY id LIMIT ?`,
 		volumeID, since, pageSize+1)
 	if err != nil {
 		return nil, err
@@ -1193,7 +1244,8 @@ func (s *Server) listEvents(c *ctx) (J, error) {
 		var linkID string
 		var parent sql.NullString
 		var trashed bool
-		if err := rows.Scan(&id, &typ, &linkID, &parent, &trashed); err != nil {
+		var created int64
+		if err := rows.Scan(&id, &typ, &linkID, &parent, &trashed, &created); err != nil {
 			return nil, err
 		}
 		if len(events) == pageSize {
@@ -1218,7 +1270,7 @@ func (s *Server) listEvents(c *ctx) (J, error) {
 		}
 		var shared int
 		s.st.DB.QueryRow(`SELECT COUNT(*) FROM shares WHERE link_id=? AND type=2`, linkID).Scan(&shared)
-		events = append(events, J{"EventID": strconv.FormatInt(id, 10), "EventType": typ,
+		events = append(events, J{"EventID": strconv.FormatInt(id, 10), "EventType": typ, "CreateTime": created,
 			"Link": J{"LinkID": linkID, "ParentLinkID": nullStr(parent), "IsShared": shared > 0, "IsTrashed": trashed}})
 	}
 	return J{"Events": events, "ConvertibleExternalInvitations": []J{}, "EventID": strconv.FormatInt(last, 10),
