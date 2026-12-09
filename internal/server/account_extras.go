@@ -75,6 +75,9 @@ func (s *Server) accountExtraRoutes() {
 	s.mux.HandleFunc("GET /core/v4/captcha", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		w.Write([]byte("<!DOCTYPE html><title>Verification</title><p>This server does not use human verification.</p>"))
+		if s.OnSuccess != nil {
+			s.OnSuccess("GET /core/v4/captcha")
+		}
 	})
 	s.handle("GET /core/v4/organizations/logo/{logoId}", true, func(c *ctx) (J, error) { return nil, errNotFound })
 	s.handle("GET /core/v4/members/devices/pending", true, func(c *ctx) (J, error) { return J{"AuthDevices": []J{}}, nil })
