@@ -255,4 +255,5 @@ func (s *Server) registerRoutes() {
 	s.coreRoutes()
 	s.driveRoutes()
 	s.fileRoutes()
+	s.deviceRoutes()
 }
