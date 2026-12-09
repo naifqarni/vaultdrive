@@ -12,7 +12,7 @@ if (process.env.E2E_ALLOW_REMOTE !== '1') {
         ['E2E_BASE_URL', baseURL],
     ]) {
         const host = new URL(value).hostname;
-        if (!loopback.has(host)) {
+        if (!loopback.has(host) && !host.endsWith('.localhost')) {
             throw new Error(`${name}=${value} is not a loopback address; set E2E_ALLOW_REMOTE=1 to test a remote server`);
         }
     }
