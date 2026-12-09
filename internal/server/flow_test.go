@@ -69,12 +69,8 @@ func (c *client) ok(method, path string, body any) J {
 
 func newServer(t *testing.T) (*client, *store.Store) {
 	dir := t.TempDir()
-	st, err := store.Open(dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { st.Close() })
-	srv, err := server.New(server.Config{DataDir: dir}, st)
+	st := openTestStore(t, dir)
+	srv, err := server.New(testConfig(t, server.Config{DataDir: dir}), st)
 	if err != nil {
 		t.Fatal(err)
 	}

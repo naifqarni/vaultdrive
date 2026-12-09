@@ -1,6 +1,8 @@
 package server
 
 import (
+	"bytes"
+	"context"
 	"crypto/sha256"
 	"database/sql"
 	"encoding/base64"
@@ -8,10 +10,9 @@ import (
 	"errors"
 	"io"
 	"net/http"
-	"os"
-	"path/filepath"
 	"strconv"
 
+	"github.com/naifqarni/vaultdrive/internal/blobstore"
 	"github.com/naifqarni/vaultdrive/internal/store"
 )
 
@@ -349,32 +350,23 @@ func (s *Server) requestBlockUpload(c *ctx) (J, error) {
 	return J{"UploadLinks": uploadLinks, "ThumbnailLinks": thumbLinks, "ThumbnailLink": nil}, nil
 }
 
-// storeBlock writes block data to disk and returns its size and SHA-256.
+// storeBlock saves block data in the block store and returns its size and
+// SHA-256. Blocks are small, so the data is read into memory first: the size
+// limit is checked before anything is stored, and stores that need the length
+// up front (S3) get it.
 func (s *Server) storeBlock(id string, src io.Reader) (int64, []byte, error) {
-	path := s.blockPath(id)
-	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-		return 0, nil, err
-	}
-	tmp, err := os.CreateTemp(filepath.Dir(path), "upload-*")
+	data, err := io.ReadAll(io.LimitReader(src, maxBlockSize+1))
 	if err != nil {
 		return 0, nil, err
 	}
-	defer os.Remove(tmp.Name())
-	h := sha256.New()
-	n, err := io.Copy(io.MultiWriter(tmp, h), io.LimitReader(src, maxBlockSize+1))
-	if cerr := tmp.Close(); err == nil {
-		err = cerr
-	}
-	if err != nil {
-		return 0, nil, err
-	}
-	if n > maxBlockSize {
+	if len(data) > maxBlockSize {
 		return 0, nil, errf(http.StatusRequestEntityTooLarge, codeInvalidValue, "Block is too large")
 	}
-	if err := os.Rename(tmp.Name(), path); err != nil {
+	sum := sha256.Sum256(data)
+	if err := s.blocks.Put(context.Background(), id, bytes.NewReader(data), int64(len(data))); err != nil {
 		return 0, nil, err
 	}
-	return n, h.Sum(nil), nil
+	return int64(len(data)), sum[:], nil
 }
 
 // checkVerifier confirms the token the client sent for a block matches the
@@ -384,7 +376,7 @@ func (s *Server) checkVerifier(id, token string, code []byte) error {
 	if err != nil || len(want) != len(code) {
 		return errf(422, codeVerificationFailed, "Invalid block verification token")
 	}
-	f, err := os.Open(s.blockPath(id))
+	f, err := s.blocks.Open(context.Background(), id)
 	if err != nil {
 		return err
 	}
@@ -465,7 +457,7 @@ func (s *Server) uploadBlock(w http.ResponseWriter, r *http.Request) {
 			return err
 		}
 		fail := func(err error) error {
-			os.Remove(s.blockPath(id))
+			s.deleteBlock(id)
 			s.st.DB.Exec(`UPDATE blocks SET uploaded=0 WHERE id=?`, id)
 			return err
 		}
@@ -504,19 +496,18 @@ func (s *Server) downloadBlock(w http.ResponseWriter, r *http.Request) {
 		s.writeErr(w, r, errStorageGone)
 		return
 	}
-	f, err := os.Open(s.blockPath(id))
-	if err != nil {
+	f, err := s.blocks.Open(r.Context(), id)
+	if errors.Is(err, blobstore.ErrNotExist) {
 		s.writeErr(w, r, errStorageGone)
 		return
 	}
-	defer f.Close()
-	fi, err := f.Stat()
 	if err != nil {
 		s.writeErr(w, r, err)
 		return
 	}
+	defer f.Close()
 	w.Header().Set("Content-Type", "application/octet-stream")
-	http.ServeContent(w, r, "", fi.ModTime(), f)
+	http.ServeContent(w, r, "", f.ModTime(), f)
 }
 
 type commitReq struct {
@@ -806,7 +797,7 @@ func (s *Server) smallUpload(c *ctx, newFile bool) (J, error) {
 	var parts []smallPart
 	cleanup := func() {
 		for _, p := range parts {
-			os.Remove(s.blockPath(p.id))
+			s.deleteBlock(p.id)
 		}
 	}
 	for {

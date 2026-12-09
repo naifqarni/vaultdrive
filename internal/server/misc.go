@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"crypto/hmac"
 	"crypto/rand"
 	"crypto/sha256"
@@ -9,10 +10,7 @@ import (
 	"encoding/binary"
 	"encoding/json"
 	"errors"
-	"io"
 	"net/http"
-	"os"
-	"path/filepath"
 	"regexp"
 	"strconv"
 
@@ -223,34 +221,10 @@ func (s *Server) putDriveSettings(c *ctx) (J, error) {
 
 // ---- Copy ----
 
-// cloneBlock gives a stored block a second ID. Block files are never changed
-// in place, so a hard link is enough; the data is copied where links are not
-// possible.
+// cloneBlock gives a stored block a second ID. Blocks are never changed in
+// place, so the stores share or copy the data as they can.
 func (s *Server) cloneBlock(oldID, newID string) error {
-	src, dst := s.blockPath(oldID), s.blockPath(newID)
-	if err := os.MkdirAll(filepath.Dir(dst), 0o700); err != nil {
-		return err
-	}
-	if err := os.Link(src, dst); err == nil {
-		return nil
-	}
-	in, err := os.Open(src)
-	if err != nil {
-		return err
-	}
-	defer in.Close()
-	out, err := os.OpenFile(dst, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
-	if err != nil {
-		return err
-	}
-	_, err = io.Copy(out, in)
-	if cerr := out.Close(); err == nil {
-		err = cerr
-	}
-	if err != nil {
-		os.Remove(dst)
-	}
-	return err
+	return s.blocks.Copy(context.Background(), oldID, newID)
 }
 
 // copyLink copies a file, or a folder with everything active below it, into
@@ -444,7 +418,7 @@ func (s *Server) copyLink(c *ctx) (J, error) {
 	})
 	if err != nil {
 		for _, id := range cloned {
-			os.Remove(s.blockPath(id))
+			s.deleteBlock(id)
 		}
 		return nil, err
 	}
@@ -516,7 +490,7 @@ func (s *Server) reportRecentlyAccessed(c *ctx) (J, error) {
 		}
 		at := min(it.AccessTime, store.Now()) // a clock that runs ahead must not pin an item to the top
 		if _, err := s.st.DB.Exec(`INSERT INTO recently_accessed(user_id,volume_id,link_id,access_time) VALUES(?,?,?,?)
-			ON CONFLICT(user_id,volume_id,link_id) DO UPDATE SET access_time=MAX(access_time, excluded.access_time)`,
+			ON CONFLICT(user_id,volume_id,link_id) DO UPDATE SET access_time=MAX(recently_accessed.access_time, excluded.access_time)`,
 			c.userID, it.VolumeID, it.LinkID, at); err != nil {
 			return nil, err
 		}

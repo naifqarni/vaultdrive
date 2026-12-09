@@ -35,8 +35,8 @@ Unmodified clients verify the SRP modulus against a signature key that is compil
 ## How the server is built
 
 - One Go binary, standard library HTTP router, no framework.
-- **SQLite** (pure Go driver) for all metadata, in `data/drive.db`.
-- **Files on disk** for blocks, in `data/blocks/`, one file per block.
+- **SQLite** (pure Go driver) for all metadata, in `data/drive.db`, or optionally **Postgres** (see [storage](storage.md)).
+- **Files on disk** for blocks, in `data/blocks/`, one file per block, or optionally any **S3-compatible** bucket (`internal/blobstore`).
 - Storage tokens are an expiry time plus an HMAC, so no token table is needed.
 - Sessions store only hashes of the access and refresh tokens.
 - Each volume has an append-only event log. Clients poll it to learn what changed.
