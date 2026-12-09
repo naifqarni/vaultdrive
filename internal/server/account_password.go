@@ -1,0 +1,218 @@
+package server
+
+import (
+	"database/sql"
+	"encoding/base64"
+	"net/http"
+	"time"
+
+	"github.com/naifqarni/vaultdrive/internal/store"
+)
+
+// Password change and re-authentication.
+//
+// Sensitive changes need a recent proof of the current password. A client
+// gives it either inline (ClientEphemeral, ClientProof and SRPSession next to
+// the change, after POST /auth/v4/info with no username) or beforehand with
+// PUT /core/v4/users/unlock, which grants the "password" scope for a while.
+
+const codeMissingScope = 9101
+
+func (s *Server) accountPasswordRoutes() {
+	for _, p := range []string{"/core/v4/users/unlock", "/core/v4/users/password"} {
+		s.handle("PUT "+p, true, s.unlockScope)
+	}
+	s.handle("PUT /core/v4/users/lock", true, func(c *ctx) (J, error) {
+		_, err := s.st.DB.Exec(`UPDATE session_info SET scope_until=0 WHERE uid=?`, c.uid)
+		return J{}, err
+	})
+	for _, p := range []string{"/core/v4/auth/scopes", "/auth/v4/scopes"} {
+		s.handle("GET "+p, true, s.getScopes)
+	}
+	s.handle("GET /auth/v4/password-policies", false, func(c *ctx) (J, error) {
+		return J{"PasswordPolicies": []any{}}, nil
+	})
+	s.handle("PUT /core/v4/keys/private", true, s.updatePrivateKeys)
+	s.handle("PUT /core/v4/settings/password", true, s.updateLoginPassword)
+}
+
+type srpProof struct {
+	ClientEphemeral, ClientProof, SRPSession string
+}
+
+// verifyReauth checks an inline password proof for the signed-in user and
+// returns the server proof.
+func (s *Server) verifyReauth(c *ctx, p srpProof) (string, error) {
+	wrong := errf(http.StatusUnprocessableEntity, codeWrongCredentials, "Incorrect login credentials. Please try again")
+	s.mu.Lock()
+	sess := s.srp[p.SRPSession]
+	delete(s.srp, p.SRPSession)
+	name := ""
+	if sess != nil {
+		name = sess.name
+	}
+	fc := s.fails[name]
+	blocked := fc != nil && time.Since(fc.since) <= loginFailWindow && fc.n >= maxLoginFails
+	s.mu.Unlock()
+	if blocked {
+		return "", errf(http.StatusUnprocessableEntity, 2028, "Too many failed login attempts. Please try again later")
+	}
+	if sess == nil || sess.user != c.userID || sess.expires.Before(time.Now()) {
+		return "", wrong
+	}
+	eph, err1 := base64.StdEncoding.DecodeString(p.ClientEphemeral)
+	proof, err2 := base64.StdEncoding.DecodeString(p.ClientProof)
+	var serverProof []byte
+	var err error
+	if err1 == nil && err2 == nil {
+		serverProof, err = sess.server.VerifyProofs(eph, proof)
+	}
+	if err1 != nil || err2 != nil || err != nil {
+		s.mu.Lock()
+		if s.fails[name] == nil || time.Since(s.fails[name].since) > loginFailWindow {
+			s.fails[name] = &failCount{since: time.Now()}
+		}
+		s.fails[name].n++
+		s.mu.Unlock()
+		return "", wrong
+	}
+	return base64.StdEncoding.EncodeToString(serverProof), nil
+}
+
+func (s *Server) hasPasswordScope(c *ctx) bool {
+	var until int64
+	s.st.DB.QueryRow(`SELECT scope_until FROM session_info WHERE uid=?`, c.uid).Scan(&until)
+	return until >= store.Now()
+}
+
+// requirePassword accepts an inline proof or an unlocked session. It returns
+// the server proof when an inline proof was checked.
+func (s *Server) requirePassword(c *ctx, p srpProof) (string, error) {
+	if p.SRPSession != "" {
+		return s.verifyReauth(c, p)
+	}
+	if s.hasPasswordScope(c) {
+		return "", nil
+	}
+	return "", errf(http.StatusForbidden, codeMissingScope, "Please enter your password to continue")
+}
+
+func (s *Server) unlockScope(c *ctx) (J, error) {
+	var p srpProof
+	if err := c.body(&p); err != nil {
+		return nil, err
+	}
+	proof, err := s.verifyReauth(c, p)
+	if err != nil {
+		return nil, err
+	}
+	if _, err := s.st.DB.Exec(`INSERT INTO session_info(uid,scope_until) VALUES(?,?)
+		ON CONFLICT(uid) DO UPDATE SET scope_until=excluded.scope_until`, c.uid, time.Now().Add(passwordScopeTTL).Unix()); err != nil {
+		return nil, err
+	}
+	return J{"ServerProof": proof}, nil
+}
+
+func (s *Server) getScopes(c *ctx) (J, error) {
+	scopes := []string{"full", "self", "drive", "keys", "settings"}
+	if s.hasPasswordScope(c) {
+		scopes = append(scopes, "password", "locked")
+	}
+	return J{"Scopes": scopes}, nil
+}
+
+type userKeyInput struct{ ID, PrivateKey string }
+
+// updatePrivateKeys stores the user keys relocked under a new key salt and,
+// in single-password mode, the new SRP verifier in the same step.
+func (s *Server) updatePrivateKeys(c *ctx) (J, error) {
+	var req struct {
+		srpProof
+		KeySalt  string
+		Keys     []userKeyInput // v1 name
+		UserKeys []userKeyInput
+		Auth     *srpAuth
+	}
+	if err := c.body(&req); err != nil {
+		return nil, err
+	}
+	if len(req.UserKeys) == 0 {
+		req.UserKeys = req.Keys
+	}
+	if salt, err := base64.StdEncoding.DecodeString(req.KeySalt); err != nil || len(salt) != 16 {
+		return nil, errf(http.StatusUnprocessableEntity, codeInvalidValue, "Invalid key salt")
+	}
+	var srpSalt, verifier []byte
+	if req.Auth != nil {
+		var err error
+		if srpSalt, verifier, err = req.Auth.decode(); err != nil {
+			return nil, err
+		}
+	}
+	for _, k := range req.UserKeys {
+		if _, err := parseLockedKey(k.PrivateKey); err != nil {
+			return nil, err
+		}
+	}
+	proof, err := s.requirePassword(c, req.srpProof)
+	if err != nil {
+		return nil, err
+	}
+	err = s.st.Tx(func(tx *sql.Tx) error {
+		var n int
+		if err := tx.QueryRow(`SELECT COUNT(*) FROM user_keys WHERE user_id=?`, c.userID).Scan(&n); err != nil {
+			return err
+		}
+		// Every key must be relocked, or the ones left out could no longer
+		// be unlocked with the new password.
+		seen := map[string]bool{}
+		for _, k := range req.UserKeys {
+			res, err := tx.Exec(`UPDATE user_keys SET private_key=? WHERE id=? AND user_id=?`, k.PrivateKey, k.ID, c.userID)
+			if err != nil {
+				return err
+			}
+			if m, _ := res.RowsAffected(); m == 0 || seen[k.ID] {
+				return errf(http.StatusUnprocessableEntity, codeNotExists, "Unknown key "+k.ID)
+			}
+			seen[k.ID] = true
+		}
+		if len(seen) != n {
+			return errf(http.StatusUnprocessableEntity, codeInvalidRequirements, "All user keys must be updated together")
+		}
+		if _, err := tx.Exec(`UPDATE users SET key_salt=? WHERE id=?`, req.KeySalt, c.userID); err != nil {
+			return err
+		}
+		if verifier != nil {
+			_, err := tx.Exec(`UPDATE users SET srp_salt=?, srp_verifier=? WHERE id=?`, srpSalt, verifier, c.userID)
+			return err
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return J{"ServerProof": proof}, nil
+}
+
+// updateLoginPassword changes only the SRP verifier (two-password mode).
+func (s *Server) updateLoginPassword(c *ctx) (J, error) {
+	var req struct {
+		srpProof
+		Auth *srpAuth
+	}
+	if err := c.body(&req); err != nil {
+		return nil, err
+	}
+	salt, verifier, err := req.Auth.decode()
+	if err != nil {
+		return nil, err
+	}
+	proof, err := s.requirePassword(c, req.srpProof)
+	if err != nil {
+		return nil, err
+	}
+	if _, err := s.st.DB.Exec(`UPDATE users SET srp_salt=?, srp_verifier=? WHERE id=?`, salt, verifier, c.userID); err != nil {
+		return nil, err
+	}
+	return J{"ServerProof": proof}, nil
+}

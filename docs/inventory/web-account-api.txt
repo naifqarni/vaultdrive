@@ -1,0 +1,59 @@
+# Account routes the web apps call for sign-in, sign-up, cookie sessions,
+# session forks, password change and user settings. Mapped from the API
+# helpers in the open-source web client (packages/shared/lib/api: auth.ts,
+# user.ts, keys.ts, addresses.ts, settings.ts). Routes already listed in
+# account-api.txt are left out.
+DELETE /auth/v4/sessions
+DELETE /auth/v4/sessions/{uid}
+GET /auth/v4/sessions
+GET /auth/v4/sessions/forks/code/{code}
+GET /auth/v4/sessions/local
+GET /auth/v4/sessions/local/key
+GET /core/v4/addresses/{id}
+GET /core/v4/auth/scopes
+GET /core/v4/domains/available
+GET /core/v4/features
+GET /core/v4/features/{code}
+GET /core/v4/keys
+GET /core/v4/keys/signedkeylists
+GET /core/v4/users/available
+GET /core/v4/users/availableExternal
+GET /feature/v2/frontend
+PATCH /core/v4/settings/news
+POST /auth/refresh
+POST /auth/v4/cookies
+POST /auth/v4/sessions/forks
+POST /auth/v4/sessions/payload
+POST /core/v4/addresses/setup
+POST /core/v4/keys/address
+POST /core/v4/keys/setup
+POST /core/v4/users
+POST /core/v4/users/external
+PUT /auth/v4/sessions/local/key
+PUT /core/v4/addresses/order
+PUT /core/v4/features/{code}/value
+PUT /core/v4/keys/private
+PUT /core/v4/settings/ai-assistant-flags
+PUT /core/v4/settings/crashreports
+PUT /core/v4/settings/dateformat
+PUT /core/v4/settings/density
+PUT /core/v4/settings/devicerecovery
+PUT /core/v4/settings/earlyaccess
+PUT /core/v4/settings/email
+PUT /core/v4/settings/email/notify
+PUT /core/v4/settings/email/reset
+PUT /core/v4/settings/flags
+PUT /core/v4/settings/hide-side-panel
+PUT /core/v4/settings/invoicetext
+PUT /core/v4/settings/locale
+PUT /core/v4/settings/logauth
+PUT /core/v4/settings/password
+PUT /core/v4/settings/telemetry
+PUT /core/v4/settings/theme
+PUT /core/v4/settings/timeformat
+PUT /core/v4/settings/username
+PUT /core/v4/settings/weekstart
+PUT /core/v4/settings/welcome
+PUT /core/v4/users/lock
+PUT /core/v4/users/password
+PUT /core/v4/users/unlock

@@ -1,0 +1,190 @@
+package server
+
+import (
+	"crypto/rand"
+	"database/sql"
+	"errors"
+	"math/big"
+	"net/http"
+	"time"
+
+	"github.com/naifqarni/vaultdrive/internal/store"
+)
+
+// Session forks hand a signed-in session to another app or device.
+//
+// Two flows exist. In the web flow a signed-in app pushes a fork (with a
+// client-encrypted payload) and passes the selector to the child app, which
+// pulls it. In the device flow (CLI, TV) the child first asks for a selector
+// and a short user code, the user types the code into a signed-in app, which
+// pushes into that selector, and the child polls until the pull succeeds.
+
+const (
+	forkTTL      = 10 * time.Minute
+	userCodeSize = 8
+	// Shown to a child that polls a device-flow fork nobody has approved yet.
+	codeForkPending = 9300
+)
+
+// No 0/O or 1/I, so the code is easy to read out and type.
+const userCodeAlphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
+
+func (s *Server) accountForkRoutes() {
+	s.handle("POST /auth/v4/sessions/forks", true, s.pushFork)
+	s.handle("GET /auth/v4/sessions/forks", false, s.startDeviceFork)
+	s.handle("GET /auth/v4/sessions/forks/code/{code}", true, s.forkCodeLocation)
+	s.handle("GET /auth/v4/sessions/forks/{selector}", false, s.pullFork)
+	s.handle("DELETE /auth/v4/sessions/forks/{selector}", true, func(c *ctx) (J, error) {
+		// Cancels a fork this user pushed, or a device-flow fork nobody approved.
+		res, err := s.st.DB.Exec(`DELETE FROM session_forks WHERE selector=? AND (user_id=? OR user_id IS NULL)`,
+			c.r.PathValue("selector"), c.userID)
+		if err != nil {
+			return nil, err
+		}
+		if n, _ := res.RowsAffected(); n == 0 {
+			return nil, errNotFound
+		}
+		return J{}, nil
+	})
+}
+
+func newUserCode() string {
+	b := make([]byte, userCodeSize)
+	for i := range b {
+		n, err := rand.Int(rand.Reader, big.NewInt(int64(len(userCodeAlphabet))))
+		if err != nil {
+			panic(err)
+		}
+		b[i] = userCodeAlphabet[n.Int64()]
+	}
+	return string(b)
+}
+
+func (s *Server) pruneForks() {
+	s.st.DB.Exec(`DELETE FROM session_forks WHERE expires<?`, store.Now())
+}
+
+func (s *Server) pushFork(c *ctx) (J, error) {
+	var req struct {
+		Payload       string
+		ChildClientID string
+		Independent   int
+		UserCode      string
+		Selector      string
+	}
+	if err := c.body(&req); err != nil {
+		return nil, err
+	}
+	if len(req.Payload) > 64<<10 {
+		return nil, errBadInput
+	}
+	s.pruneForks()
+	if req.UserCode != "" {
+		// Device flow: fill the fork the child started.
+		res, err := s.st.DB.Exec(`UPDATE session_forks SET user_id=?, parent_uid=?, payload=?, independent=?
+			WHERE user_code=? AND user_id IS NULL AND expires>=?`,
+			c.userID, c.uid, req.Payload, boolInt(req.Independent == 1), normalizeUserCode(req.UserCode), store.Now())
+		if err != nil {
+			return nil, err
+		}
+		if n, _ := res.RowsAffected(); n == 0 {
+			return nil, errf(http.StatusUnprocessableEntity, codeNotExists, "This code is invalid or has expired")
+		}
+		var sel string
+		if err := s.st.DB.QueryRow(`SELECT selector FROM session_forks WHERE user_code=?`, normalizeUserCode(req.UserCode)).Scan(&sel); err != nil {
+			return nil, err
+		}
+		return J{"Selector": sel}, nil
+	}
+	sel := newToken()
+	if _, err := s.st.DB.Exec(`INSERT INTO session_forks(selector,user_id,parent_uid,payload,independent,expires) VALUES(?,?,?,?,?,?)`,
+		sel, c.userID, c.uid, req.Payload, boolInt(req.Independent == 1), time.Now().Add(forkTTL).Unix()); err != nil {
+		return nil, err
+	}
+	return J{"Selector": sel}, nil
+}
+
+func normalizeUserCode(code string) string {
+	out := make([]byte, 0, len(code))
+	for i := 0; i < len(code); i++ {
+		ch := code[i]
+		if ch >= 'a' && ch <= 'z' {
+			ch -= 'a' - 'A'
+		}
+		if ch != '-' && ch != ' ' {
+			out = append(out, ch)
+		}
+	}
+	return string(out)
+}
+
+func (s *Server) startDeviceFork(c *ctx) (J, error) {
+	s.pruneForks()
+	for range 5 {
+		sel, code := newToken(), newUserCode()
+		_, err := s.st.DB.Exec(`INSERT INTO session_forks(selector,user_code,expires) VALUES(?,?,?)`,
+			sel, code, time.Now().Add(forkTTL).Unix())
+		if err == nil {
+			return J{"Selector": sel, "UserCode": code}, nil
+		}
+	}
+	return nil, errors.New("could not allocate a fork user code")
+}
+
+func (s *Server) forkCodeLocation(c *ctx) (J, error) {
+	var sel string
+	err := s.st.DB.QueryRow(`SELECT selector FROM session_forks WHERE user_code=? AND user_id IS NULL AND expires>=?`,
+		normalizeUserCode(c.r.PathValue("code")), store.Now()).Scan(&sel)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, errNotFound
+	}
+	if err != nil {
+		return nil, err
+	}
+	// The server keeps no record of where the device is.
+	return J{"IP": nil, "CountryCode": nil}, nil
+}
+
+// pullFork consumes a fork once and starts the child session.
+func (s *Server) pullFork(c *ctx) (J, error) {
+	sel := c.r.PathValue("selector")
+	var userID, parentUID, payload sql.NullString
+	var independent int
+	var expires int64
+	err := s.st.DB.QueryRow(`SELECT user_id, parent_uid, payload, independent, expires FROM session_forks WHERE selector=?`, sel).
+		Scan(&userID, &parentUID, &payload, &independent, &expires)
+	if errors.Is(err, sql.ErrNoRows) || (err == nil && expires < store.Now()) {
+		return nil, errNotFound
+	}
+	if err != nil {
+		return nil, err
+	}
+	if !userID.Valid {
+		return nil, errf(http.StatusUnprocessableEntity, codeForkPending, "The fork has not been approved yet")
+	}
+	res, err := s.st.DB.Exec(`DELETE FROM session_forks WHERE selector=?`, sel)
+	if err != nil {
+		return nil, err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return nil, errNotFound // pulled concurrently
+	}
+	uid, access, refresh, err := s.newSession(userID.String)
+	if err != nil {
+		return nil, err
+	}
+	if independent == 0 && parentUID.Valid {
+		if _, err := s.st.DB.Exec(`UPDATE session_info SET parent_uid=? WHERE uid=?`, parentUID.String, uid); err != nil {
+			return nil, err
+		}
+	}
+	localID, err := s.assignLocalID(c, uid, userID.String)
+	if err != nil {
+		return nil, err
+	}
+	out := sessionJSON(uid, access, refresh)
+	out["UserID"] = userID.String
+	out["LocalID"] = localID
+	out["Payload"] = payload.String
+	return out, nil
+}
