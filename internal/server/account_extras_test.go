@@ -23,6 +23,12 @@ func TestAndroidAccountRoutes(t *testing.T) {
 		t.Fatal("reactivated an active key")
 	}
 
+	for _, r := range [][2]string{{"GET", "/core/v4/users/invitations/x"}, {"POST", "/core/v4/users/invitations/x/accept"}, {"POST", "/core/v4/users/invitations/x/reject"}} {
+		if status, res := c.call(r[0], r[1], nil); status != 422 || res["Code"].(float64) != 2501 {
+			t.Fatalf("%s %s: %d %v", r[0], r[1], status, res)
+		}
+	}
+
 	// Labels.
 	l := c.ok("POST", "/core/v4/labels", J{"Name": "Work", "Type": 1, "Color": "#ff0000"})["Label"].(J)
 	if status, _ := c.call("POST", "/core/v4/labels", J{"Name": "Work", "Type": 1, "Color": "#00ff00"}); status != 422 {
