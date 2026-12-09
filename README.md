@@ -20,7 +20,7 @@ The inventory is every route in the API description that ships with the official
 | Area | Routes | Implemented | Contract-tested |
 |---|---:|---:|---:|
 | Account (login, keys, sessions) | 15 | 12 (80%) | 12 (80%) |
-| Computers (sync devices) | 5 | 0 (0%) | 0 (0%) |
+| Computers (sync devices) | 5 | 5 (100%) | 5 (100%) |
 | Events | 5 | 2 (40%) | 2 (40%) |
 | Files, revisions and blocks | 29 | 12 (41%) | 12 (41%) |
 | Folders and links | 21 | 7 (33%) | 7 (33%) |
@@ -31,7 +31,7 @@ The inventory is every route in the API description that ships with the official
 | Sharing with people | 23 | 0 (0%) | 0 (0%) |
 | Trash and delete | 14 | 6 (42%) | 6 (42%) |
 | Volumes and shares | 14 | 6 (42%) | 6 (42%) |
-| **Total** | **211** | **45 (21%)** | **45 (21%)** |
+| **Total** | **211** | **50 (23%)** | **50 (23%)** |
 <!-- coverage:end -->
 
 The full per-route list is in [docs/inventory/coverage.md](docs/inventory/coverage.md). What the columns mean:

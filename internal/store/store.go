@@ -145,6 +145,21 @@ CREATE TABLE IF NOT EXISTS events(
   created INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS events_volume ON events(volume_id, id);
+CREATE TABLE IF NOT EXISTS devices(
+  seq INTEGER PRIMARY KEY AUTOINCREMENT,
+  id TEXT NOT NULL UNIQUE,
+  user_id TEXT NOT NULL REFERENCES users(id),
+  volume_id TEXT NOT NULL REFERENCES volumes(id),
+  share_id TEXT NOT NULL,          -- the device share (type 3)
+  link_id TEXT NOT NULL,           -- root folder of the device
+  type INTEGER NOT NULL,           -- 1 Windows, 2 macOS, 3 Linux
+  sync_state INTEGER NOT NULL,     -- 0 disabled, 1 enabled
+  name TEXT NOT NULL DEFAULT '',   -- deprecated name on the share; new clients name the root folder
+  last_sync INTEGER,
+  created INTEGER NOT NULL,
+  modified INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS devices_user ON devices(user_id, seq);
 `
 
 // Store wraps the database handle.
