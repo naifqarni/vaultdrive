@@ -24,10 +24,10 @@ Regression tests for every fixed finding are in `internal/server/security_test.g
 | 3 | Failed-login limit bypassed by respelling the login name | High | Fixed in #22 |
 | 4 | Unbounded in-memory SRP challenges (unauthenticated memory DoS) | Medium | Fixed in #22 |
 | 5 | Availability checks reveal accounts when sign-up is disabled | Low | Fixed with this document |
-| 6 | No rate limiting beyond per-account login counters; account lockout DoS | Medium | Fixed in this PR |
-| 7 | Sessions outlive a password change; refresh tokens never expire | Medium | Fixed in this PR (reuse detection open) |
-| 8 | New primary address key accepted without a password proof | Medium | Fixed in this PR |
-| 9 | Metadata is not counted against quota and fields have no size limits | Medium | Fixed in this PR |
+| 6 | No rate limiting beyond per-account login counters; account lockout DoS | Medium | Fixed in #32 |
+| 7 | Sessions outlive a password change; refresh tokens never expire | Medium | Fixed in #32 (reuse detection open) |
+| 8 | New primary address key accepted without a password proof | Medium | Fixed in #32 |
+| 9 | Metadata is not counted against quota and fields have no size limits | Medium | Fixed in #32 |
 | 10 | Storage tokens are reusable for 6 hours and not bound to a session | Low | Open |
 | 11 | External sign-up claims any email address without verification | Low | Open |
 | 12 | Public URLs and sign-up domain derived from the Host header | Low | Open |
@@ -89,7 +89,7 @@ takes care to answer unknown names with stable fake parameters. With
 sign-up disabled they now refuse like the sign-up routes (422, code 12087).
 With sign-up enabled the check is needed by the sign-up form and stays.
 
-### 6. Rate limiting and account lockout (Medium, fixed in #PR)
+### 6. Rate limiting and account lockout (Medium, fixed in #32)
 
 The only throttle was 10 failed logins (or public-link passwords) per
 account or link per 15 minutes, with no per-client limit anywhere. Anyone
@@ -117,7 +117,7 @@ Now (`internal/server/ratelimit.go`):
 A reverse proxy with its own limits is still worth having for everything
 else (authenticated routes and block transfers).
 
-### 7. Session lifetime (Medium, fixed in #PR)
+### 7. Session lifetime (Medium, fixed in #32)
 
 Changing the login password (`PUT /core/v4/settings/password`, or
 `PUT /core/v4/keys/private` with a new verifier) left every other session
@@ -132,7 +132,7 @@ Still open: reuse of an already rotated refresh token is not detected. The
 clients retry a refresh whose answer was lost, so treating reuse as theft
 would sign out people on bad networks; it needs a grace period to do safely.
 
-### 8. Address keys without a password proof (Medium, fixed in #PR)
+### 8. Address keys without a password proof (Medium, fixed in #32)
 
 `POST /core/v4/keys/address` and `POST /core/v4/keys` added a key to one of
 the user's addresses, and could make it primary, without the password scope.
@@ -146,7 +146,7 @@ needs the password scope or an inline proof (403, code 9101 otherwise). The
 web client's settings page answers 9101 by asking for the password and
 retrying, which is how Proton's own server treats key changes.
 
-### 9. Metadata size and quota (Medium, fixed in #PR)
+### 9. Metadata size and quota (Medium, fixed in #32)
 
 Quota counts only uploaded block bytes, and every JSON body could be 8 MiB
 with most string fields unbounded. Now (`internal/server/fieldlimits.go`):
