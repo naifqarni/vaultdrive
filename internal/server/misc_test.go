@@ -115,6 +115,17 @@ func TestCopy(t *testing.T) {
 	}
 }
 
+// shareWith shares a folder of the caller's volume with another user, who accepts.
+func (c *client) shareWith(v, folder string, to *client, email string, perms int) {
+	c.t.Helper()
+	addr := c.ok("GET", "/core/v4/addresses", nil)["Addresses"].([]any)[0].(J)["ID"]
+	shareID := c.ok("POST", "/drive/volumes/"+v+"/shares", J{"AddressID": addr, "RootLinkID": folder, "ShareKey": "sk", "SharePassphrase": "sp",
+		"SharePassphraseSignature": "sps", "PassphraseKeyPacket": "pkp", "NameKeyPacket": "nkp", "Name": "New Share"})["Share"].(J)["ID"].(string)
+	inv := c.ok("POST", "/drive/v2/shares/"+shareID+"/invitations", J{"Invitation": J{"InviterEmail": "alice@example.test", "InviteeEmail": email,
+		"Permissions": perms, "KeyPacket": base64.StdEncoding.EncodeToString([]byte("kp")), "KeyPacketSignature": "kps"}})["Invitation"].(J)
+	to.ok("POST", "/drive/v2/shares/invitations/"+inv["InvitationID"].(string)+"/accept", J{"SessionKeySignature": "sks"})
+}
+
 func TestCopyQuotaAndOwnership(t *testing.T) {
 	c, st := newServer(t)
 	for _, n := range []string{"alice", "bob"} {
@@ -139,6 +150,33 @@ func TestCopyQuotaAndOwnership(t *testing.T) {
 	if status, _ := c.call("POST", "/drive/volumes/"+v+"/links/"+fileID+"/copy", J{"TargetVolumeID": bv, "TargetParentLinkID": broot,
 		"Name": "x", "Hash": "x", "NodePassphrase": "p"}); status != 422 {
 		t.Fatal("copy into another user's volume succeeded")
+	}
+	c.ok("POST", "/drive/v2/volumes/"+v+"/trash_multiple", J{"LinkIDs": []string{fileID}})
+	c.ok("POST", "/drive/v2/volumes/"+v+"/trash/delete_multiple", J{"LinkIDs": []string{fileID}})
+
+	// A viewer of a shared folder may copy out of it into their own volume,
+	// which charges their quota, but not into the shared folder.
+	shared := c.folder(v, root, "shared")
+	small, _, _ := c.smallFile(v, shared, "s")
+	c.shareWith(v, shared, bob, "bob@example.test", 4)
+	toBob := J{"TargetVolumeID": bv, "TargetParentLinkID": broot, "Name": "enc:s", "Hash": "hash:s", "NodePassphrase": "p"}
+	copied := bob.ok("POST", "/drive/volumes/"+v+"/links/"+small+"/copy", toBob)["LinkID"].(string)
+	if got := bob.children(bv, broot); len(got) != 1 || got[0] != copied {
+		t.Fatalf("bob's root after copy: %v", got)
+	}
+	if bob.ok("GET", "/core/v4/users", nil)["User"].(J)["UsedSpace"].(float64) == 0 {
+		t.Fatal("the copy did not count against the target owner's quota")
+	}
+	intoShared := J{"TargetVolumeID": v, "TargetParentLinkID": shared, "Name": "enc:s2", "Hash": "hash:s2", "NodePassphrase": "p"}
+	if status, res := bob.call("POST", "/drive/volumes/"+v+"/links/"+small+"/copy", intoShared); status != 422 || code(res) != 2011 {
+		t.Fatalf("viewer copied into the shared folder: %d %v", status, res)
+	}
+	// Recently accessed only records what the user can read.
+	bob.ok("POST", "/drive/recently-accessed-items", J{"RecentlyAccessedItems": []J{{"VolumeID": v, "LinkID": small, "AccessTime": 10}, {"VolumeID": v, "LinkID": root, "AccessTime": 20}}})
+	var n int
+	st.DB.QueryRow(`SELECT COUNT(*) FROM recently_accessed r JOIN users u ON u.id=r.user_id WHERE u.name='bob'`).Scan(&n)
+	if n != 1 {
+		t.Fatalf("bob has %d recently accessed items, want 1", n)
 	}
 }
 

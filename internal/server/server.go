@@ -136,8 +136,15 @@ type handler func(c *ctx) (J, error)
 
 // handle registers a JSON endpoint. Authenticated endpoints require a valid session.
 func (s *Server) handle(pattern string, auth bool, h handler) {
+	s.mux.HandleFunc(pattern, s.wrap(pattern, auth, h))
+}
+
+// wrap builds the HTTP handler for a JSON endpoint without registering it.
+// It is used directly for routes that Go's router cannot tell apart (see
+// dispatch).
+func (s *Server) wrap(pattern string, auth bool, h handler) http.HandlerFunc {
 	s.routes = append(s.routes, pattern)
-	s.mux.HandleFunc(pattern, func(w http.ResponseWriter, r *http.Request) {
+	return func(w http.ResponseWriter, r *http.Request) {
 		c := &ctx{s: s, w: w, r: r}
 		if auth {
 			if err := s.authenticate(c); err != nil {
@@ -160,6 +167,37 @@ func (s *Server) handle(pattern string, auth bool, h handler) {
 			s.OnSuccess(pattern)
 		}
 		writeJSON(w, http.StatusOK, res)
+	}
+}
+
+// dispatch registers one router pattern of the form ".../{a}/{b}" that serves
+// several API routes the standard router considers ambiguous, such as
+// "/x/{id}/members" and "/x/invitations/{id}". Each entry maps a literal
+// value of either segment to the handler; the literal wins over the wildcard.
+type alt struct {
+	first, second string // literal for one segment, "" for a wildcard
+	param         string // name of the wildcard segment as the handler reads it
+	h             http.HandlerFunc
+}
+
+func (s *Server) dispatch(pattern string, alts []alt) {
+	s.mux.HandleFunc(pattern, func(w http.ResponseWriter, r *http.Request) {
+		a, b := r.PathValue("a"), r.PathValue("b")
+		for _, x := range alts {
+			if x.first != "" && x.first == a {
+				r.SetPathValue(x.param, b)
+				x.h(w, r)
+				return
+			}
+		}
+		for _, x := range alts {
+			if x.second != "" && x.second == b {
+				r.SetPathValue(x.param, a)
+				x.h(w, r)
+				return
+			}
+		}
+		writeJSON(w, http.StatusNotFound, J{"Code": codeNotExists, "Error": "Unknown endpoint"})
 	})
 }
 
@@ -255,5 +293,7 @@ func (s *Server) registerRoutes() {
 	s.coreRoutes()
 	s.driveRoutes()
 	s.fileRoutes()
+	s.sharingRoutes()
+	s.deviceRoutes()
 	s.miscRoutes()
 }
