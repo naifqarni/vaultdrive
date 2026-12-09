@@ -20,7 +20,6 @@ import (
 func (s *Server) accountExtraRoutes() {
 	s.handle("PUT /core/v4/addresses/{id}", true, s.updateAddress)
 	s.handle("POST /core/v4/keys", true, s.createAddressKey)
-	s.handle("GET /core/v4/keys/signedkeylist", true, func(c *ctx) (J, error) { return J{"SignedKeyList": nil}, nil })
 	s.handle("PUT /core/v4/keys/user/{userKeyId}", true, s.reactivateUserKey)
 
 	s.handle("GET /core/v4/labels", true, s.listLabels)
@@ -70,7 +69,6 @@ func (s *Server) accountExtraRoutes() {
 	s.handle("GET /core/v4/organizations/logo/{logoId}", true, func(c *ctx) (J, error) { return nil, errNotFound })
 	s.handle("GET /core/v4/members/devices/pending", true, func(c *ctx) (J, error) { return J{"AuthDevices": []J{}}, nil })
 	s.handle("GET /core/v4/members/me/unprivatize", true, func(c *ctx) (J, error) { return nil, errNotFound })
-	s.handle("DELETE /core/v4/pushes/{id}", true, func(c *ctx) (J, error) { return J{}, nil })
 
 	// Device sign-in is for organizations with single sign-on.
 	noDevices := func(c *ctx) (J, error) {
