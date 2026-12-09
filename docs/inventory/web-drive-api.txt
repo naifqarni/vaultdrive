@@ -16,7 +16,6 @@ POST /drive/shares/{param}/links/fetch_metadata
 GET /drive/shares/{param}/links/{param}
 POST /drive/shares/{param}/links/{param}/checkAvailableHashes
 PUT /drive/shares/{param}/links/{param}/move
-GET /drive/shares/{param}/map
 GET /drive/urls/{param}
 POST /drive/urls/{param}/auth
 GET /drive/urls/{param}/files/{param}

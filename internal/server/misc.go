@@ -334,7 +334,7 @@ func (s *Server) copyLink(c *ctx) (J, error) {
 			}
 			tree = append(tree, l)
 		}
-		if err := rows.Close(); err != nil {
+		if err := errors.Join(rows.Err(), rows.Close()); err != nil {
 			return err
 		}
 		height, err := subtreeHeight(tx, volumeID, src.ID)
@@ -422,7 +422,7 @@ func (s *Server) copyLink(c *ctx) (J, error) {
 					}
 					blocks = append(blocks, b)
 				}
-				if err := brows.Close(); err != nil {
+				if err := errors.Join(brows.Err(), brows.Close()); err != nil {
 					return err
 				}
 				for _, b := range blocks {
@@ -473,7 +473,7 @@ func (s *Server) canRead(rights readRights, q querier, userID, volumeID, linkID 
 	if !seen {
 		var err error
 		a, err = s.volumeAccess(userID, volumeID)
-		if err != nil && err != errNotFound {
+		if err != nil && !errors.Is(err, errNotFound) {
 			return false, err
 		}
 		rights[volumeID] = a
@@ -694,7 +694,7 @@ func (s *Server) extractionQueue(c *ctx) (J, error) {
 			}
 			candidates = append(candidates, it)
 		}
-		if err := rows.Close(); err != nil {
+		if err := errors.Join(rows.Err(), rows.Close()); err != nil {
 			return nil, err
 		}
 		for _, it := range candidates {
@@ -964,7 +964,7 @@ func (s *Server) listExtractedData(c *ctx) (J, error) {
 		}
 		page = append(page, r)
 	}
-	if err := rows.Close(); err != nil {
+	if err := errors.Join(rows.Err(), rows.Close()); err != nil {
 		return nil, err
 	}
 	more := len(page) > searchPageSize
@@ -1030,7 +1030,7 @@ func (s *Server) reportExtractionIssues(c *ctx) (J, error) {
 	return J{}, s.st.Tx(func(tx *sql.Tx) error {
 		for _, it := range req.ExtractionIssues {
 			l, revID, lastEvent, err := s.extractTarget(tx, c.userID, it.VolumeID, it.LinkID, it.RevisionID)
-			if err == errNotFound {
+			if errors.Is(err, errNotFound) {
 				continue // the node is gone, so there is nothing left to retry
 			}
 			if err != nil {

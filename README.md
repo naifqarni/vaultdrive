@@ -25,15 +25,15 @@ The inventory is one route list per client in `docs/inventory/<client>-api.txt`,
 | Android | 202 | 201 (99%) | 180 (89%) | 20 |
 | Apple | 170 | 170 (100%) | 154 (90%) | 16 |
 | Docs | 35 | 34 (97%) | 34 (97%) | 0 |
-| Web | 266 | 239 (89%) | 224 (84%) | 13 |
+| Web | 265 | 244 (92%) | 229 (86%) | 14 |
 | Windows | 74 | 74 (100%) | 74 (100%) | 0 |
-| **All clients (distinct routes)** | 507 | 471 (92%) | 420 (82%) | 32 |
+| **All clients (distinct routes)** | 506 | 476 (94%) | 425 (83%) | 33 |
 
 **By feature area (all clients)**
 
 | Area | Routes | Implemented | Contract-tested | Refused on purpose |
 |---|---:|---:|---:|---:|
-| Account (login, keys, sessions) | 157 | 150 (95%) | 140 (89%) | 9 |
+| Account (login, keys, sessions) | 157 | 155 (98%) | 144 (91%) | 10 |
 | Computers (sync devices) | 5 | 5 (100%) | 5 (100%) | 0 |
 | Docs (documents, comments, real-time) | 32 | 32 (100%) | 32 (100%) | 0 |
 | Events | 5 | 5 (100%) | 5 (100%) | 0 |
@@ -43,11 +43,11 @@ The inventory is one route list per client in `docs/inventory/<client>-api.txt`,
 | Other | 18 | 18 (100%) | 18 (100%) | 0 |
 | Other services (payments, feature flags, telemetry, ...) | 51 | 51 (100%) | 36 (70%) | 15 |
 | Photos and albums | 29 | 29 (100%) | 28 (96%) | 1 |
-| Public links | 37 | 37 (100%) | 20 (54%) | 0 |
+| Public links | 37 | 37 (100%) | 21 (56%) | 0 |
 | Search | 6 | 6 (100%) | 6 (100%) | 0 |
 | Sharing with people | 23 | 23 (100%) | 23 (100%) | 0 |
 | Trash and delete | 14 | 14 (100%) | 14 (100%) | 0 |
-| Volumes and shares | 15 | 14 (93%) | 12 (80%) | 2 |
+| Volumes and shares | 14 | 14 (100%) | 12 (85%) | 2 |
 <!-- coverage:end -->
 
 The full per-route list is in [docs/inventory/coverage.md](docs/inventory/coverage.md). What the columns mean:

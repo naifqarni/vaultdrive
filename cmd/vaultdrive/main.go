@@ -127,7 +127,8 @@ func serve(args []string) error {
 		return err
 	}
 	log.Info("listening", "addr", *listen, "data", *data, "public_url", *publicURL, "allow_signup", *allowSignup)
-	hs := &http.Server{Addr: *listen, Handler: srv, ReadHeaderTimeout: 30 * time.Second}
+	// No read or write timeout: block uploads and downloads can be slow.
+	hs := &http.Server{Addr: *listen, Handler: srv, ReadHeaderTimeout: 30 * time.Second, IdleTimeout: 2 * time.Minute}
 
 	// Stop cleanly on SIGTERM (docker stop) so the database is closed
 	// after in-flight requests finish.

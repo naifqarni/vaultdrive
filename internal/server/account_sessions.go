@@ -30,6 +30,8 @@ func (s *Server) accountSessionRoutes() {
 	s.handle("DELETE /auth/v4/sessions", true, s.revokeOtherSessions)
 	s.handle("DELETE /auth/v4/sessions/{uid}", true, s.revokeSession)
 	s.handle("POST /auth/v4/cookies", false, s.setCookies)
+	// The older path of the same call, still used by the Docs web client.
+	s.handle("POST /core/v4/auth/cookies", false, s.setCookies)
 	s.handle("GET /auth/v4/sessions/local", false, s.localSessions)
 	s.handle("GET /auth/v4/sessions/local/key", true, s.getLocalKey)
 	s.handle("PUT /auth/v4/sessions/local/key", true, s.setLocalKey)
@@ -127,6 +129,9 @@ func (s *Server) endSession(c *ctx, uid string) error {
 				children = append(children, u)
 			}
 			rows.Close()
+			if err := rows.Err(); err != nil {
+				return err
+			}
 		}
 		for _, u := range children {
 			if _, err := tx.Exec(`DELETE FROM sessions WHERE uid=?`, u); err != nil {
@@ -221,6 +226,9 @@ func (s *Server) endOtherSessions(c *ctx) error {
 		uids = append(uids, u)
 	}
 	rows.Close()
+	if err := rows.Err(); err != nil {
+		return err
+	}
 	// The current session stays, even if it was forked from one of the others.
 	if _, err := s.st.DB.Exec(`UPDATE session_info SET parent_uid=NULL WHERE uid=?`, c.uid); err != nil {
 		return err

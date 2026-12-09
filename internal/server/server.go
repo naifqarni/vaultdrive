@@ -14,6 +14,7 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
+	"runtime/debug"
 	"strings"
 	"sync"
 	"time"
@@ -187,6 +188,19 @@ func New(cfg Config, st *store.Store) (*Server, error) {
 
 // ServeHTTP makes Server an http.Handler.
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	// A handler bug answers this request with an internal error and is
+	// logged with its stack, instead of dropping the connection.
+	defer func() {
+		p := recover()
+		if p == nil {
+			return
+		}
+		if p == http.ErrAbortHandler { //nolint:errorlint // a sentinel passed to panic, not a returned error
+			panic(p)
+		}
+		s.log.Error("handler panic", "method", r.Method, "path", r.URL.Path, "panic", p, "stack", string(debug.Stack()))
+		writeJSON(w, http.StatusInternalServerError, J{"Code": 0, "Error": "Internal error"})
+	}()
 	// Web clients reach the API under /api; native clients use the root.
 	if strings.HasPrefix(r.URL.Path, "/api/") {
 		r.URL.Path = strings.TrimPrefix(r.URL.Path, "/api")
@@ -403,4 +417,5 @@ func (s *Server) registerRoutes() {
 	s.photoRoutes()
 	s.docsRoutes()
 	s.webSharedRoutes()
+	s.addressKeyMaintenanceRoutes()
 }

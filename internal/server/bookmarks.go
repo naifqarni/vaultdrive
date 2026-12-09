@@ -191,6 +191,9 @@ func (s *Server) listBookmarks(c *ctx) (J, error) {
 		list = append(list, b)
 	}
 	rows.Close()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
 	out := []J{}
 	for _, b := range list {
 		u, err := s.activeURL(b.urlID)

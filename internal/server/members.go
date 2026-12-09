@@ -529,6 +529,9 @@ func (s *Server) memberJSON(r memberRow, selfUserID string, withAddresses bool) 
 			addrs = append(addrs, J{"ID": id, "Email": email, "Status": 1, "Type": 1, "Permissions": 7})
 		}
 		arows.Close()
+		if err := arows.Err(); err != nil {
+			return nil, err
+		}
 		out["Addresses"] = addrs
 	}
 	return out, nil
@@ -635,10 +638,16 @@ func (s *Server) listUserOrganizations(c *ctx) (J, error) {
 	}
 	for rows.Next() {
 		var id string
-		rows.Scan(&id)
+		if err := rows.Scan(&id); err != nil {
+			rows.Close()
+			return nil, err
+		}
 		addrIDs = append(addrIDs, id)
 	}
 	rows.Close()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
 	return J{"Organizations": []J{{
 		"MemberRole": org.role, "MemberState": memberStateEnabled, "MaxMembers": s.plan().MaxMembers, "Status": 1,
 		"UsedMembers": members, "OrganizationID": org.id, "OrganizationName": name, "IsPrimary": true, "AddressIDs": addrIDs,

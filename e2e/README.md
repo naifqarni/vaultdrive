@@ -158,6 +158,47 @@ integrity hashes) and makes two more changes:
 - The Drive SDK builds its API URL as `https://${baseUrl}`. The build script patches that one
   line in the installed SDK to follow the page's protocol, so the rig works over plain http.
 
+## Proton Docs
+
+Drive opens documents in Proton's Docs app, which loads its editor in a frame and edits over a
+websocket. The rig builds both and serves them from the same proxy:
+
+```sh
+nvm use 24.22.2                      # the Docs build's Node version (docs-webclients.lock)
+npm run build:docs                   # .cache/docs-WebClients/applications/{docs,docs-editor}/dist
+E2E_DOCS=1 E2E_USERNAME=... E2E_PASSWORD=... npx playwright test tests/docs-flows.spec.ts
+```
+
+**Another WebClients commit.** Since 2026-11-09 the editor itself is only in
+`@proton-docs/docs-editor`, a package published on Proton's private registry alone. So Docs is
+built from `cdbdcb49` (`docs-webclients.lock`), the last commit with the editor in
+`applications/docs-editor/src`, while Drive keeps its newer pin. `scripts/stub-docs-deps.mjs`
+replaces the three `@proton-docs/*` packages with stubs that throw if called; at that commit they
+are only reached behind feature flags our server leaves off (`DocsEditorPackageEnabled`,
+`DocsRealtimeSdkEnabled`) or for Sheets. Sheets will not open.
+
+**Host names.** The apps find each other by host: Drive opens `docs.<domain>`, Docs loads its
+editor from `docs-editor.<domain>`, connects to `docs-rts.<domain>/websockets/`, and sends some
+calls to `docs-api.<domain>`. Every `*.localhost` name resolves to the loopback address in
+Chromium-based browsers, so they all reach `serve-client.mjs`, which picks the app by the first
+label of the Host header and forwards `docs-rts.*` and `*-api.*` (websockets included) to the
+server. The domain needs two labels: from `docs.localhost` the editor would compute
+`docs.docs.localhost` as its parent's origin. So a request for `docs.localhost` (what Drive at
+`http://localhost:4173` opens) is redirected to `docs.vaultdrive.localhost` (`DOCS_DOMAIN`).
+
+**Signing in.** Proton's apps share a session through the Account app, which the Docs setup does
+not use yet. The Docs app keeps its own session: the first document asks you to sign in on the
+Docs host, after which documents open directly.
+
+**Build patches**, Docs only: the realtime URL is always `wss://` in the client, so
+`build-docs.sh` makes it follow the page's protocol (`ws://` over http), and applies the same
+Drive SDK patch as `build-client.sh`. `@proton/activation` is added to the install filter because
+`@proton/components` imports it without declaring it.
+
+**Older servers.** `DOCS_SERVER_COMPAT=1` makes the proxy rewrite the two calls servers built
+before the Docs fixes did not answer (`/websockets/?token=` and `POST /core/v4/auth/cookies`), so
+a running server can be used before it is rebuilt.
+
 ## Known gaps
 
 - **Sign up.** The standalone Drive build has no sign-up page. Proton keeps it in the Account
