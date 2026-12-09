@@ -685,6 +685,9 @@ func (s *Server) loadLinks(c *ctx) (J, error) {
 		if err != nil {
 			return nil, err
 		}
+		if l.State == stateDraft {
+			continue // clients reject draft nodes in link details
+		}
 		j, err := s.linkJSON(s.st.DB, a, l, email)
 		if err != nil {
 			return nil, err
@@ -986,12 +989,12 @@ func (s *Server) checkAvailableHashes(c *ctx) (J, error) {
 		case err != nil:
 			return nil, err
 		case state == stateDraft && clientUID.Valid && own[clientUID.String]:
-			available = append(available, h) // the caller's own unfinished upload
-		case state == stateDraft:
+			// The caller's own unfinished upload: reported so it can resume or delete it.
 			var revID string
 			s.st.DB.QueryRow(`SELECT id FROM revisions WHERE link_id=? AND state=0 LIMIT 1`, id).Scan(&revID)
 			pending = append(pending, J{"Hash": h, "RevisionID": revID, "LinkID": id, "ClientUID": nullStr(clientUID)})
 		}
+		// Anyone else's draft counts as used.
 	}
 	return J{"AvailableHashes": available, "PendingHashes": pending}, nil
 }
@@ -1197,8 +1200,14 @@ func (s *Server) listTrash(c *ctx) (J, error) {
 	q := c.r.URL.Query()
 	page, _ := strconv.Atoi(q.Get("Page"))
 	size, _ := strconv.Atoi(q.Get("PageSize"))
-	if size <= 0 || size > childrenPageSize {
+	if size <= 0 {
+		size, _ = strconv.Atoi(q.Get("pageSize")) // the C# SDK's spelling
+	}
+	if size <= 0 {
 		size = childrenPageSize
+	}
+	if size > maxBatch {
+		size = maxBatch
 	}
 	if page < 0 {
 		page = 0
