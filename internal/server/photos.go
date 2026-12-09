@@ -158,7 +158,7 @@ func (c *ctx) optBody(v any) error {
 	if json.Unmarshal(b, v) != nil {
 		return errBadInput
 	}
-	return nil
+	return checkLengths(v)
 }
 
 func queryBool(v string, def bool) bool {
@@ -386,7 +386,7 @@ type albumRow struct {
 
 func getAlbum(q querier, volumeID, id string) (*link, *albumRow, error) {
 	l, err := getLink(q, volumeID, id)
-	if err == errNotFound || (err == nil && l.Type != linkAlbum) {
+	if errors.Is(err, errNotFound) || (err == nil && l.Type != linkAlbum) {
 		return nil, nil, errf(http.StatusUnprocessableEntity, codeNotExists, "The album does not exist")
 	}
 	if err != nil {
@@ -505,7 +505,7 @@ func (s *Server) photoLinkJSON(q querier, a *access, l *link, email string) (J, 
 			delete(rev, "Photo")
 		}
 		p, err := getPhoto(q, l.ID)
-		if err == errNotFound {
+		if errors.Is(err, errNotFound) {
 			// A draft: the photo metadata arrives with the first commit.
 			photo["CaptureTime"], photo["MainPhotoLinkID"], photo["ContentHash"] = nil, nil, nil
 			photo["RelatedPhotosLinkIDs"], photo["Albums"], photo["Tags"] = []string{}, []J{}, []int{}
@@ -557,7 +557,7 @@ func (s *Server) loadPhotoLinks(c *ctx) (J, error) {
 	out := []J{}
 	for _, id := range ids {
 		l, err := getLink(s.st.DB, volumeID, id)
-		if err == errNotFound {
+		if errors.Is(err, errNotFound) {
 			continue
 		}
 		if err != nil {
@@ -715,7 +715,7 @@ func (s *Server) deleteLegacyPhotoShare(c *ctx) (J, error) {
 			return err
 		}
 		root, err := getLink(tx, volumeID, linkID)
-		if err == errNotFound {
+		if errors.Is(err, errNotFound) {
 			return nil
 		}
 		if err != nil {
@@ -823,6 +823,9 @@ func (s *Server) listTimeline(c *ctx) (J, error) {
 		items = append(items, it)
 	}
 	rows.Close()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
 	photos := []J{}
 	for _, it := range items {
 		tags, err := photoTags(s.st.DB, it.id)
@@ -985,9 +988,9 @@ func photoTarget(q querier, volumeID, id string) error {
 	return nil
 }
 
-// transferPhotos moves photos to the timeline or into an album. recover also
+// transferPhotos moves photos to the timeline or into an album. restore also
 // brings trashed photos back.
-func (s *Server) transferPhotos(c *ctx, recover bool) (J, error) {
+func (s *Server) transferPhotos(c *ctx, restore bool) (J, error) {
 	volumeID, err := c.photoVolume()
 	if err != nil {
 		return nil, err
@@ -1029,7 +1032,7 @@ func (s *Server) transferPhotos(c *ctx, recover bool) (J, error) {
 					return err
 				}
 			}
-			return movePhoto(tx, volumeID, req.ParentLinkID, l, m, recover)
+			return movePhoto(tx, volumeID, req.ParentLinkID, l, m, restore)
 		})
 		r, err := perLinkResult(m.LinkID, err)
 		if err != nil {
@@ -1337,6 +1340,9 @@ func (s *Server) insertAlbum(volumeID, parentID string, a *newAlbum) (J, error) 
 			return errf(http.StatusUnprocessableEntity, codeAlbumLimit, "Limit of albums per volume reached")
 		}
 		if err := nameConflict(tx, volumeID, root, a.Hash, ""); err != nil {
+			return err
+		}
+		if err := s.checkLinkCap(tx, volumeID, 1); err != nil {
 			return err
 		}
 		if _, err := tx.Exec(`INSERT INTO links(id,volume_id,parent_id,type,state,name,name_hash,node_key,node_passphrase,node_passphrase_sig,

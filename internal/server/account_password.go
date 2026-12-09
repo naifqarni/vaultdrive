@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"encoding/base64"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/naifqarni/vaultdrive/internal/store"
@@ -23,6 +24,9 @@ func (s *Server) accountPasswordRoutes() {
 		s.handle("PUT "+p, true, s.unlockScope)
 	}
 	s.handle("PUT /core/v4/users/lock", true, func(c *ctx) (J, error) {
+		if _, err := s.st.DB.Exec(`DELETE FROM session_scope_2fa WHERE uid=?`, c.uid); err != nil {
+			return nil, err
+		}
 		_, err := s.st.DB.Exec(`UPDATE session_info SET scope_until=0 WHERE uid=?`, c.uid)
 		return J{}, err
 	})
@@ -38,6 +42,10 @@ func (s *Server) accountPasswordRoutes() {
 
 type srpProof struct {
 	ClientEphemeral, ClientProof, SRPSession string
+	// The second factor, required with the password when the user has
+	// two-factor authentication enabled (account_2fa.go).
+	TwoFactorCode string
+	FIDO2         *fido2Assertion
 }
 
 // verifyReauth checks an inline password proof for the signed-in user and
@@ -46,11 +54,11 @@ func (s *Server) verifyReauth(c *ctx, p srpProof) (string, error) {
 	wrong := errf(http.StatusUnprocessableEntity, codeWrongCredentials, "Incorrect login credentials. Please try again")
 	sess := s.takeSRP(p.SRPSession)
 	// Re-authentication counts against the signed-in account, like a login.
-	failKey := "user:" + c.userID
-	if s.blocked(failKey) {
-		return "", errf(http.StatusUnprocessableEntity, 2028, "Too many failed login attempts. Please try again later")
+	limits := s.loginLimits(c.r, "user:"+c.userID)
+	if s.limited(limits) {
+		return "", errf(http.StatusUnprocessableEntity, codeTooManyAttempts, "Too many failed login attempts. Please try again later")
 	}
-	if sess == nil || sess.user != c.userID || sess.expires.Before(time.Now()) {
+	if sess == nil || sess.user != c.userID || sess.mnemonic || sess.expires.Before(time.Now()) {
 		return "", wrong
 	}
 	eph, err1 := base64.StdEncoding.DecodeString(p.ClientEphemeral)
@@ -61,7 +69,7 @@ func (s *Server) verifyReauth(c *ctx, p srpProof) (string, error) {
 		serverProof, err = sess.server.VerifyProofs(eph, proof)
 	}
 	if err1 != nil || err2 != nil || err != nil {
-		s.failed(failKey)
+		s.failedAll(limits)
 		return "", wrong
 	}
 	return base64.StdEncoding.EncodeToString(serverProof), nil
@@ -74,17 +82,30 @@ func (s *Server) hasPasswordScope(c *ctx) bool {
 }
 
 // requirePassword accepts an inline proof or an unlocked session. It returns
-// the server proof when an inline proof was checked.
+// the server proof when an inline proof was checked. A user with two-factor
+// authentication must give the second factor as well, inline or when the
+// session was unlocked.
 func (s *Server) requirePassword(c *ctx, p srpProof) (string, error) {
 	if p.SRPSession != "" {
-		return s.verifyReauth(c, p)
+		proof, err := s.verifyReauth(c, p)
+		if err != nil {
+			return "", err
+		}
+		if _, err := s.verifySecondFactor(c, c.userID, p.TwoFactorCode, p.FIDO2, true); err != nil {
+			return "", err
+		}
+		return proof, nil
 	}
-	if s.hasPasswordScope(c) {
+	if s.hasPasswordScope(c) && s.hasTwoFactorScope(c) {
 		return "", nil
 	}
 	return "", errf(http.StatusForbidden, codeMissingScope, "Please enter your password to continue")
 }
 
+// unlockScope grants the "locked" scope for a proof of the password, and
+// the "password" scope when the second factor was given too (or the user
+// has none). PUT /core/v4/users/password asks for the "password" scope, so
+// it needs the second factor; PUT /core/v4/users/unlock does not.
 func (s *Server) unlockScope(c *ctx) (J, error) {
 	var p srpProof
 	if err := c.body(&p); err != nil {
@@ -94,17 +115,34 @@ func (s *Server) unlockScope(c *ctx) (J, error) {
 	if err != nil {
 		return nil, err
 	}
-	if _, err := s.st.DB.Exec(`INSERT INTO session_info(uid,scope_until) VALUES(?,?)
-		ON CONFLICT(uid) DO UPDATE SET scope_until=excluded.scope_until`, c.uid, time.Now().Add(passwordScopeTTL).Unix()); err != nil {
+	need := strings.HasSuffix(c.r.URL.Path, "/password")
+	full, err := s.verifySecondFactor(c, c.userID, p.TwoFactorCode, p.FIDO2, need)
+	if err != nil {
 		return nil, err
+	}
+	until := time.Now().Add(passwordScopeTTL).Unix()
+	if _, err := s.st.DB.Exec(`INSERT INTO session_info(uid,scope_until) VALUES(?,?)
+		ON CONFLICT(uid) DO UPDATE SET scope_until=excluded.scope_until`, c.uid, until); err != nil {
+		return nil, err
+	}
+	if full {
+		if err := s.grantTwoFactorScope(c.uid, until); err != nil {
+			return nil, err
+		}
 	}
 	return J{"ServerProof": proof}, nil
 }
 
 func (s *Server) getScopes(c *ctx) (J, error) {
+	if kind := s.sessionLimit(c.uid); kind != "" {
+		return J{"Scopes": []string{kind}}, nil
+	}
 	scopes := []string{"full", "self", "drive", "keys", "settings"}
 	if s.hasPasswordScope(c) {
-		scopes = append(scopes, "password", "locked")
+		if s.hasTwoFactorScope(c) {
+			scopes = append(scopes, "password")
+		}
+		scopes = append(scopes, "locked")
 	}
 	return J{"Scopes": scopes}, nil
 }
@@ -179,6 +217,13 @@ func (s *Server) updatePrivateKeys(c *ctx) (J, error) {
 	if err != nil {
 		return nil, err
 	}
+	if verifier != nil {
+		// A new login password ends every other session, so that changing
+		// it locks out whoever stole a session (security review, finding 7).
+		if err := s.endOtherSessions(c); err != nil {
+			return nil, err
+		}
+	}
 	return J{"ServerProof": proof}, nil
 }
 
@@ -200,6 +245,9 @@ func (s *Server) updateLoginPassword(c *ctx) (J, error) {
 		return nil, err
 	}
 	if _, err := s.st.DB.Exec(`UPDATE users SET srp_salt=?, srp_verifier=? WHERE id=?`, salt, verifier, c.userID); err != nil {
+		return nil, err
+	}
+	if err := s.endOtherSessions(c); err != nil {
 		return nil, err
 	}
 	return J{"ServerProof": proof}, nil

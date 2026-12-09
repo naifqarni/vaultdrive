@@ -1,10 +1,14 @@
 # Account routes the web apps call for sign-in, sign-up, cookie sessions,
-# session forks, password change and user settings. Mapped from the API
-# helpers in the open-source web client (packages/shared/lib/api: auth.ts,
-# user.ts, keys.ts, addresses.ts, settings.ts). Routes already listed in
-# account-api.txt are left out.
+# session forks, password change, user settings, two-factor authentication
+# and account recovery. Mapped from the API helpers in the open-source web
+# client (packages/shared/lib/api: auth.ts, user.ts, keys.ts, addresses.ts,
+# settings.ts, settingsMnemonic.ts, settingsRecovery.ts, sessionRecovery.ts).
+# Routes already listed in account-api.txt are left out. The email and SMS
+# password reset routes (reset.ts, verify.ts) are not listed: they need a
+# mail or SMS service.
 DELETE /auth/v4/sessions
 DELETE /auth/v4/sessions/{uid}
+DELETE /core/v4/settings/recovery/secret
 GET /auth/v4/sessions
 GET /auth/v4/sessions/forks/code/{code}
 GET /auth/v4/sessions/local
@@ -16,23 +20,44 @@ GET /core/v4/features
 GET /core/v4/features/{code}
 GET /core/v4/keys
 GET /core/v4/keys/signedkeylists
+GET /core/v4/settings/2fa/register
+GET /core/v4/settings/2fa/totp/secret
+GET /core/v4/settings/mnemonic
+GET /core/v4/settings/mnemonic/reset
 GET /core/v4/users/available
 GET /core/v4/users/availableExternal
+GET /core/v4/users/reset
 GET /feature/v2/frontend
 PATCH /core/v4/settings/news
+POST /account/v1/recovery/session
+POST /account/v1/recovery/session/abort
+POST /account/v1/recovery/session/consume
 POST /auth/refresh
+POST /auth/v4/2fa
 POST /auth/v4/cookies
+POST /auth/v4/mnemonic
+POST /auth/v4/mnemonic/info
+POST /auth/v4/mnemonic/reauth
 POST /auth/v4/sessions/forks
 POST /auth/v4/sessions/payload
 POST /core/v4/addresses/setup
 POST /core/v4/keys/address
 POST /core/v4/keys/setup
+POST /core/v4/settings/2fa/register
+POST /core/v4/settings/2fa/totp
+POST /core/v4/settings/2fa/{credentialID}/remove
+POST /core/v4/settings/mnemonic/disable
+POST /core/v4/settings/mnemonic/reset
+POST /core/v4/settings/recovery/secret
 POST /core/v4/users
 POST /core/v4/users/external
 PUT /auth/v4/sessions/local/key
 PUT /core/v4/addresses/order
 PUT /core/v4/features/{code}/value
 PUT /core/v4/keys/private
+PUT /core/v4/settings/2fa
+PUT /core/v4/settings/2fa/totp
+PUT /core/v4/settings/2fa/{credentialID}/rename
 PUT /core/v4/settings/ai-assistant-flags
 PUT /core/v4/settings/crashreports
 PUT /core/v4/settings/dateformat
@@ -47,7 +72,10 @@ PUT /core/v4/settings/hide-side-panel
 PUT /core/v4/settings/invoicetext
 PUT /core/v4/settings/locale
 PUT /core/v4/settings/logauth
+PUT /core/v4/settings/mnemonic
+PUT /core/v4/settings/mnemonic/reactivate
 PUT /core/v4/settings/password
+PUT /core/v4/settings/sessionaccountrecovery
 PUT /core/v4/settings/telemetry
 PUT /core/v4/settings/theme
 PUT /core/v4/settings/timeformat
@@ -57,3 +85,6 @@ PUT /core/v4/settings/welcome
 PUT /core/v4/users/lock
 PUT /core/v4/users/password
 PUT /core/v4/users/unlock
+GET /core/v4/users/invitations/{id}
+POST /core/v4/users/invitations/{id}/accept
+POST /core/v4/users/invitations/{id}/reject

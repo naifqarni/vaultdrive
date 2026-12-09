@@ -76,3 +76,19 @@ func TestExampleConfigLoads(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestParseProxies(t *testing.T) {
+	if p, err := parseProxies("default"); err != nil || p != nil {
+		t.Fatalf("default: %v %v", p, err)
+	}
+	if p, err := parseProxies("none"); err != nil || p == nil || len(p) != 0 {
+		t.Fatalf("none: %v %v", p, err)
+	}
+	p, err := parseProxies("10.1.2.3, 172.18.0.0/16 ,::1")
+	if err != nil || len(p) != 3 || p[0].String() != "10.1.2.3/32" || p[1].String() != "172.18.0.0/16" || p[2].String() != "::1/128" {
+		t.Fatalf("list: %v %v", p, err)
+	}
+	if _, err := parseProxies("caddy"); err == nil {
+		t.Fatal("a host name was accepted")
+	}
+}

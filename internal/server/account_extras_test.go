@@ -23,6 +23,12 @@ func TestAndroidAccountRoutes(t *testing.T) {
 		t.Fatal("reactivated an active key")
 	}
 
+	for _, r := range [][2]string{{"GET", "/core/v4/users/invitations/x"}, {"POST", "/core/v4/users/invitations/x/accept"}, {"POST", "/core/v4/users/invitations/x/reject"}} {
+		if status, res := c.call(r[0], r[1], nil); status != 422 || res["Code"].(float64) != 2501 {
+			t.Fatalf("%s %s: %d %v", r[0], r[1], status, res)
+		}
+	}
+
 	// Labels.
 	l := c.ok("POST", "/core/v4/labels", J{"Name": "Work", "Type": 1, "Color": "#ff0000"})["Label"].(J)
 	if status, _ := c.call("POST", "/core/v4/labels", J{"Name": "Work", "Type": 1, "Color": "#00ff00"}); status != 422 {
@@ -100,14 +106,35 @@ func TestAndroidAccountRoutes(t *testing.T) {
 			t.Fatal("a payment token was found")
 		}
 	}
-	if status, res := c.call("GET", "/payments/v4/subscription", nil); status != 422 || res["Code"].(float64) != 22110 {
-		t.Fatalf("v4 subscription: %d %v", status, res)
+	if sub := c.ok("GET", "/payments/v4/subscription", nil)["Subscription"].(J); sub["Plans"].([]any)[0].(J)["Name"] != "bundlepro2024" {
+		t.Fatalf("v4 subscription: %v", sub)
 	}
 	c.ok("GET", "/payments/v5/subscription", nil)
+	if st := c.ok("GET", "/payments/v6/status/apple", nil)["PaymentMethods"].(J)["InApp"].(J); st["State"].(float64) != 0 {
+		t.Fatalf("v6 status: %v", st)
+	}
+	if status, _ := c.call("PUT", "/payments/v5/subscription/renew", J{}); status != 422 {
+		t.Fatal("subscription renewed")
+	}
+	if status, _ := c.call("GET", "/payments/v5/resources/icons/x.svg", nil); status != 422 {
+		t.Fatal("a plan icon was served")
+	}
+	if p := c.ok("GET", "/payments/v4/plans/default", nil)["Plans"].(J); p["Name"] != "free" {
+		t.Fatalf("default plan: %v", p)
+	}
+	c.ok("GET", "/payments/v4/subscription/latest", nil)
+	c.ok("GET", "/contacts/v4/emails", nil)
+	if status, _ := c.call("GET", "/core/v4/users/delete", nil); status != 422 {
+		t.Fatal("account deletion pre-check passed")
+	}
+	if status, _ := c.call("GET", "/core/v4/captcha?Token=x", nil); status != 200 {
+		t.Fatal("captcha page missing")
+	}
 	c.ok("GET", "/payments/v5/plans", nil)
 
-	// A plain account's organization; no org keys, logo or pending devices.
-	if o := c.ok("GET", "/core/v4/organizations", nil)["Organization"].(J); o["HasKeys"].(float64) != 0 || o["MaxMembers"].(float64) != 1 {
+	// The account's own organization, before multi-user support is
+	// enabled: no org keys, logo or pending devices.
+	if o := c.ok("GET", "/core/v4/organizations", nil)["Organization"].(J); o["HasKeys"].(float64) != 0 || o["MaxMembers"].(float64) != 100 {
 		t.Fatalf("organization: %v", o)
 	}
 	c.ok("GET", "/core/v4/organizations/settings", nil)

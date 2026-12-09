@@ -29,7 +29,9 @@ func (s *Server) accountSessionRoutes() {
 	s.handle("GET /auth/v4/sessions", true, s.listSessions)
 	s.handle("DELETE /auth/v4/sessions", true, s.revokeOtherSessions)
 	s.handle("DELETE /auth/v4/sessions/{uid}", true, s.revokeSession)
-	s.handle("POST /auth/v4/cookies", true, s.setCookies)
+	s.handle("POST /auth/v4/cookies", false, s.setCookies)
+	// The older path of the same call, still used by the Docs web client.
+	s.handle("POST /core/v4/auth/cookies", false, s.setCookies)
 	s.handle("GET /auth/v4/sessions/local", false, s.localSessions)
 	s.handle("GET /auth/v4/sessions/local/key", true, s.getLocalKey)
 	s.handle("PUT /auth/v4/sessions/local/key", true, s.setLocalKey)
@@ -42,13 +44,23 @@ func (c *ctx) bodyOpt(v any) error {
 	if err := dec.Decode(v); err != nil && !errors.Is(err, io.EOF) {
 		return errBadInput
 	}
-	return nil
+	return checkLengths(v)
 }
 
 // newSession stores a new session for a user and returns its tokens.
 func (s *Server) newSession(userID string) (uid, access, refresh string, err error) {
-	uid, access, refresh = newToken(), newToken(), newToken()
+	return s.newSessionWithUID(newToken(), userID)
+}
+
+// newSessionWithUID is newSession with a given UID. Signing in over a guest
+// session keeps the guest session's UID (see authLogin).
+func (s *Server) newSessionWithUID(id, userID string) (uid, access, refresh string, err error) {
+	uid = id
+	access, refresh = newToken(), newToken()
 	err = s.st.Tx(func(tx *sql.Tx) error {
+		if _, err := tx.Exec(`DELETE FROM guest_sessions WHERE uid=?`, uid); err != nil {
+			return err
+		}
 		if _, err := tx.Exec(`INSERT INTO sessions(uid,user_id,access_hash,refresh_hash,access_expires,created) VALUES(?,?,?,?,?,?)`,
 			uid, userID, hashToken(access), hashToken(refresh), time.Now().Add(accessTokenTTL).Unix(), store.Now()); err != nil {
 			return err
@@ -117,6 +129,9 @@ func (s *Server) endSession(c *ctx, uid string) error {
 				children = append(children, u)
 			}
 			rows.Close()
+			if err := rows.Err(); err != nil {
+				return err
+			}
 		}
 		for _, u := range children {
 			if _, err := tx.Exec(`DELETE FROM sessions WHERE uid=?`, u); err != nil {
@@ -124,6 +139,11 @@ func (s *Server) endSession(c *ctx, uid string) error {
 			}
 			if _, err := tx.Exec(`DELETE FROM session_info WHERE uid=?`, u); err != nil {
 				return err
+			}
+			for _, t := range []string{"session_limits", "session_scope_2fa"} {
+				if _, err := tx.Exec(`DELETE FROM `+t+` WHERE uid=?`, u); err != nil {
+					return err
+				}
 			}
 		}
 		return nil
@@ -187,30 +207,38 @@ func nilIfEmpty(v string) any {
 }
 
 func (s *Server) revokeOtherSessions(c *ctx) (J, error) {
+	return J{}, s.endOtherSessions(c)
+}
+
+// endOtherSessions ends every session of the user except the current one.
+func (s *Server) endOtherSessions(c *ctx) error {
 	rows, err := s.st.DB.Query(`SELECT uid FROM sessions WHERE user_id=? AND uid<>?`, c.userID, c.uid)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	var uids []string
 	for rows.Next() {
 		var u string
 		if err := rows.Scan(&u); err != nil {
 			rows.Close()
-			return nil, err
+			return err
 		}
 		uids = append(uids, u)
 	}
 	rows.Close()
+	if err := rows.Err(); err != nil {
+		return err
+	}
 	// The current session stays, even if it was forked from one of the others.
 	if _, err := s.st.DB.Exec(`UPDATE session_info SET parent_uid=NULL WHERE uid=?`, c.uid); err != nil {
-		return nil, err
+		return err
 	}
 	for _, u := range uids {
 		if err := s.endSession(nil, u); err != nil {
-			return nil, err
+			return err
 		}
 	}
-	return J{}, nil
+	return nil
 }
 
 func (s *Server) revokeSession(c *ctx) (J, error) {
@@ -268,7 +296,9 @@ func refreshCookieToken(r *http.Request, uid string) string {
 }
 
 // setCookies turns a token session into a cookie session: the tokens are
-// rotated and handed back only as HttpOnly cookies.
+// rotated and handed back only as HttpOnly cookies. Web clients call it first
+// with the guest session they sign in over (auth/v4/sessions), then with the
+// signed-in session core/v4/auth returns.
 func (s *Server) setCookies(c *ctx) (J, error) {
 	var req struct {
 		UID, RefreshToken, State string
@@ -277,24 +307,33 @@ func (s *Server) setCookies(c *ctx) (J, error) {
 	if err := c.body(&req); err != nil {
 		return nil, err
 	}
+	table := "sessions"
+	if err := s.authenticate(c); err != nil {
+		if !s.authenticateGuest(c) {
+			return nil, err
+		}
+		table = "guest_sessions"
+	}
 	if req.UID != c.uid {
 		return nil, errBadInput
 	}
 	invalid := errf(http.StatusUnprocessableEntity, codeInvalidSession, "Invalid refresh token")
 	var refreshHash string
-	if err := s.st.DB.QueryRow(`SELECT refresh_hash FROM sessions WHERE uid=?`, c.uid).Scan(&refreshHash); err != nil {
+	if err := s.st.DB.QueryRow(`SELECT refresh_hash FROM `+table+` WHERE uid=?`, c.uid).Scan(&refreshHash); err != nil {
 		return nil, err
 	}
 	if !hmac.Equal([]byte(refreshHash), []byte(hashToken(req.RefreshToken))) {
 		return nil, invalid
 	}
 	access, refresh := newToken(), newToken()
-	if _, err := s.st.DB.Exec(`UPDATE sessions SET access_hash=?, refresh_hash=?, access_expires=? WHERE uid=?`,
+	if _, err := s.st.DB.Exec(`UPDATE `+table+` SET access_hash=?, refresh_hash=?, access_expires=? WHERE uid=?`,
 		hashToken(access), hashToken(refresh), time.Now().Add(accessTokenTTL).Unix(), c.uid); err != nil {
 		return nil, err
 	}
-	if _, err := s.st.DB.Exec(`UPDATE session_info SET persistent=? WHERE uid=?`, boolInt(req.Persistent == 1), c.uid); err != nil {
-		return nil, err
+	if table == "sessions" {
+		if _, err := s.st.DB.Exec(`UPDATE session_info SET persistent=? WHERE uid=?`, boolInt(req.Persistent == 1), c.uid); err != nil {
+			return nil, err
+		}
 	}
 	if err := s.setSessionCookies(c, c.uid, access, refresh); err != nil {
 		return nil, err
@@ -302,6 +341,33 @@ func (s *Server) setCookies(c *ctx) (J, error) {
 	var localID int
 	s.st.DB.QueryRow(`SELECT local_id FROM session_info WHERE uid=?`, c.uid).Scan(&localID)
 	return J{"UID": c.uid, "LocalID": localID, "RefreshCounter": 0, "State": req.State}, nil
+}
+
+// authenticateGuest accepts the access token of a guest session (one without
+// a user), from the Authorization header or the AUTH cookie. Only setCookies
+// and authLogin use it: a guest session reaches no account data.
+func (s *Server) authenticateGuest(c *ctx) bool {
+	uid := c.r.Header.Get("x-pm-uid")
+	token, ok := strings.CutPrefix(c.r.Header.Get("Authorization"), "Bearer ")
+	if !ok && uid != "" {
+		if ck, err := c.r.Cookie(authCookie + uid); err == nil {
+			token, ok = ck.Value, true
+		}
+	}
+	if uid == "" || !ok || token == "" {
+		return false
+	}
+	var accessHash string
+	var expires int64
+	if err := s.st.DB.QueryRow(`SELECT access_hash, access_expires FROM guest_sessions WHERE uid=?`, uid).
+		Scan(&accessHash, &expires); err != nil {
+		return false
+	}
+	if !hmac.Equal([]byte(accessHash), []byte(hashToken(token))) || expires < store.Now() {
+		return false
+	}
+	c.uid = uid
+	return true
 }
 
 func boolInt(b bool) int {

@@ -310,7 +310,28 @@ func (c *pgConn) ExecContext(ctx context.Context, q string, args []driver.NamedV
 }
 
 func (c *pgConn) QueryContext(ctx context.Context, q string, args []driver.NamedValue) (driver.Rows, error) {
-	return c.Conn.QueryContext(ctx, pgQuery(q), args)
+	rows, err := c.Conn.QueryContext(ctx, pgQuery(q), args)
+	if err != nil {
+		return nil, err
+	}
+	return pgRows{rows}, nil
+}
+
+// pgRows returns booleans as 0 and 1, as SQLite does: a comparison in a
+// select list (SELECT a=b) is boolean on Postgres, and the handlers scan
+// such columns into integers. Scanning 0 and 1 into a Go bool still works.
+type pgRows struct{ driver.Rows }
+
+func (r pgRows) Next(dest []driver.Value) error {
+	if err := r.Rows.Next(dest); err != nil {
+		return err
+	}
+	for i, v := range dest {
+		if b, ok := v.(bool); ok {
+			dest[i] = pgArg(b)
+		}
+	}
+	return nil
 }
 
 func (c *pgConn) CheckNamedValue(nv *driver.NamedValue) error {

@@ -20,7 +20,7 @@ import (
 func (s *Server) accountExtraRoutes() {
 	s.handle("PUT /core/v4/addresses/{id}", true, s.updateAddress)
 	s.handle("POST /core/v4/keys", true, s.createAddressKey)
-	s.handle("PUT /core/v4/keys/user/{userKeyId}", true, s.reactivateUserKey)
+	// PUT /core/v4/keys/user/{userKeyId} is served by addressKeyMaintenanceRoutes (account_keys.go).
 
 	s.handle("GET /core/v4/labels", true, s.listLabels)
 	s.handle("POST /core/v4/labels", true, s.createLabel)
@@ -31,6 +31,7 @@ func (s *Server) accountExtraRoutes() {
 	s.handle("POST /contacts/v4/contacts", true, s.createContacts)
 	s.handle("PUT /contacts/v4/contacts/delete", true, s.deleteContacts)
 	s.handle("GET /contacts/v4/contacts/emails", true, s.listContactEmails)
+	s.handle("GET /contacts/v4/emails", true, s.listContactEmails)
 	s.handle("GET /contacts/v4/contacts/{id}", true, s.getContact)
 	s.handle("PUT /contacts/v4/contacts/{id}", true, s.updateContact)
 
@@ -52,19 +53,31 @@ func (s *Server) accountExtraRoutes() {
 		s.handle("POST "+p+"/tokens", true, noPayments)
 		s.handle("GET "+p+"/tokens/{token}", true, func(c *ctx) (J, error) { return nil, errNotFound })
 	}
-	s.handle("GET /payments/v4/subscription", true, func(c *ctx) (J, error) {
-		return nil, errf(http.StatusUnprocessableEntity, codeNoSubscription, "You do not have an active subscription")
+	s.handle("PUT /payments/v5/subscription/renew", true, noPayments)
+	s.handle("GET /payments/v6/status/{appVendor}", false, func(c *ctx) (J, error) {
+		return J{"PaymentMethods": J{"InApp": J{"State": 0, "Reason": "Payments are not available on this server"}}}, nil
 	})
-	s.handle("GET /payments/v5/subscription", true, func(c *ctx) (J, error) {
-		return J{"Subscriptions": []J{}, "UpcomingSubscriptions": []J{}}, nil
+	s.handle("GET /payments/v5/resources/icons/{iconName}", false, func(c *ctx) (J, error) { return nil, errNotFound })
+	s.handle("GET /payments/v4/plans/default", false, func(c *ctx) (J, error) {
+		return J{"Plans": J{"Type": 1, "Name": "free", "Title": "Free"}}, nil
 	})
+	s.handle("GET /payments/v4/subscription/latest", true, func(c *ctx) (J, error) { return J{"LastSubscriptionEnd": 0}, nil })
 	s.handle("GET /payments/v5/plans", false, func(c *ctx) (J, error) { return J{"Plans": []J{}}, nil })
 
-	s.handle("GET /core/v4/organizations", true, s.getOrganization)
-	s.handle("GET /core/v4/organizations/keys", true, func(c *ctx) (J, error) { return nil, errNotFound })
-	s.handle("GET /core/v4/organizations/keys/signature", true, func(c *ctx) (J, error) { return nil, errNotFound })
-	s.handle("GET /core/v4/organizations/settings", true, func(c *ctx) (J, error) {
-		return J{"LogoID": nil, "AllowedProducts": []string{}}, nil
+	// Accounts are removed by the server operator (vaultdrive user commands),
+	// so the in-app deletion flow stops at its pre-check.
+	s.handle("GET /core/v4/users/delete", true, func(c *ctx) (J, error) {
+		return nil, errf(http.StatusUnprocessableEntity, codeNotAllowed, "Ask the server administrator to delete your account")
+	})
+	// This server never asks for human verification (code 9001), so the
+	// captcha page only says so.
+	s.routes = append(s.routes, "GET /core/v4/captcha")
+	s.mux.HandleFunc("GET /core/v4/captcha", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		w.Write([]byte("<!DOCTYPE html><title>Verification</title><p>This server does not use human verification.</p>"))
+		if s.OnSuccess != nil {
+			s.OnSuccess("GET /core/v4/captcha")
+		}
 	})
 	s.handle("GET /core/v4/organizations/logo/{logoId}", true, func(c *ctx) (J, error) { return nil, errNotFound })
 	s.handle("GET /core/v4/members/devices/pending", true, func(c *ctx) (J, error) { return J{"AuthDevices": []J{}}, nil })
@@ -175,6 +188,9 @@ func (s *Server) listLabels(c *ctx) (J, error) {
 		ids = append(ids, id)
 	}
 	rows.Close()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
 	out := []J{}
 	for _, id := range ids {
 		l, err := s.labelJSON(id)
@@ -412,6 +428,9 @@ func (s *Server) listContacts(c *ctx) (J, error) {
 		ids = append(ids, id)
 	}
 	rows.Close()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
 	out := []J{}
 	for _, id := range ids {
 		j, err := s.contactJSON(s.st.DB, c.userID, id, false)
@@ -588,23 +607,4 @@ func (s *Server) paymentStatus(c *ctx) (J, error) {
 		return J{"VendorStates": states}, nil
 	}
 	return states, nil
-}
-
-// getOrganization describes the single-user "organization" of a plain
-// account: no members, domains or organization keys.
-func (s *Server) getOrganization(c *ctx) (J, error) {
-	var maxSpace int64
-	if err := s.st.DB.QueryRow(`SELECT max_space FROM users WHERE id=?`, c.userID).Scan(&maxSpace); err != nil {
-		return nil, err
-	}
-	used, err := s.usedSpace(s.st.DB, c.userID)
-	if err != nil {
-		return nil, err
-	}
-	return J{"Organization": J{
-		"Name": "", "DisplayName": "", "PlanName": nil, "TwoFactorGracePeriod": nil, "Theme": nil, "Email": nil,
-		"MaxDomains": 0, "MaxAddresses": 1, "MaxSpace": maxSpace, "MaxMembers": 1, "MaxVPN": 0, "MaxCalendars": 0,
-		"Features": 0, "Flags": 0, "UsedDomains": 0, "UsedAddresses": 1, "UsedSpace": used, "AssignedSpace": maxSpace,
-		"UsedMembers": 1, "UsedVPN": 0, "UsedCalendars": 0, "HasKeys": 0, "ToMigrate": 0,
-	}}, nil
 }

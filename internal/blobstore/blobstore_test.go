@@ -103,7 +103,7 @@ func testStore(t *testing.T, s blobstore.Store) {
 	}
 	stop := errors.New("stop")
 	n := 0
-	if err := s.List(ctx, func(string, time.Time) error { n++; return stop }); err != stop || n != 1 {
+	if err := s.List(ctx, func(string, time.Time) error { n++; return stop }); !errors.Is(err, stop) || n != 1 {
 		t.Fatalf("list did not stop: %v after %d", err, n)
 	}
 }

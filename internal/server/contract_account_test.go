@@ -1,0 +1,264 @@
+package server_test
+
+import (
+	"encoding/base64"
+	"io"
+	"net/http"
+	"strings"
+	"testing"
+
+	"github.com/ProtonMail/gopenpgp/v2/crypto"
+
+	"github.com/naifqarni/vaultdrive/internal/server"
+)
+
+func caRefused(c *client, method, path string, body any, wantStatus int, wantCode float64) {
+	c.t.Helper()
+	status, res := c.call(method, path, body)
+	errMsg, _ := res["Error"].(string)
+	if status != wantStatus || code(res) != wantCode || errMsg == "" {
+		c.t.Fatalf("%s %s: want %d with code %v and non-empty Error, got %d %v", method, path, wantStatus, wantCode, status, res)
+	}
+}
+
+func caGetRaw(t *testing.T, rawURL, uid, tok string) (int, http.Header, []byte) {
+	t.Helper()
+	req, err := http.NewRequest("GET", rawURL, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if uid != "" {
+		req.Header.Set("x-pm-uid", uid)
+		req.Header.Set("Authorization", "Bearer "+tok)
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	b, err := io.ReadAll(resp.Body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return resp.StatusCode, resp.Header, b
+}
+
+func caUnlockedArmoredKey(t *testing.T, email string) string {
+	t.Helper()
+	k, err := crypto.GenerateKey(email, email, "x25519", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	arm, err := k.Armor()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return arm
+}
+
+func TestContractAccountCreateAddressKeyLegacy(t *testing.T) {
+	alice, bob := twoUsers(t)
+	addr := alice.ok("GET", "/core/v4/addresses", nil)["Addresses"].([]any)[0].(J)
+	addrID := addr["ID"].(string)
+	origKeyID := addr["Keys"].([]any)[0].(J)["ID"].(string)
+
+	uk, err := alice.unlockUserKey("password alice")
+	if err != nil {
+		t.Fatal(err)
+	}
+	userKR, err := crypto.NewKeyRing(uk)
+	if err != nil {
+		t.Fatal(err)
+	}
+	bobUK, err := bob.unlockUserKey("password bob")
+	if err != nil {
+		t.Fatal(err)
+	}
+	bobKR, err := crypto.NewKeyRing(bobUK)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	first := addressKey(t, userKR, addrID, "alice@example.test", 1)
+
+	// Unauthenticated, missing password proof, wrong proof, foreign address, unknown address.
+	caRefused(alice.as("", ""), "POST", "/core/v4/keys", first, 401, 401)
+	caRefused(alice, "POST", "/core/v4/keys", first, 403, 9101)
+	caRefused(alice, "POST", "/core/v4/keys", merge(first, alice.proof("wrong password")), 422, 8002)
+	caRefused(bob, "POST", "/core/v4/keys", addressKey(t, bobKR, addrID, "bob@example.test", 1), 422, 2501)
+	caRefused(alice, "POST", "/core/v4/keys", addressKey(t, userKR, "no-such-address", "alice@example.test", 1), 422, 2501)
+
+	// Creating a new primary key via the legacy POST /core/v4/keys path with an inline proof.
+	res := alice.ok("POST", "/core/v4/keys", merge(first, alice.proof("password alice")))
+	key, ok := res["Key"].(J)
+	if !ok {
+		t.Fatalf("POST /core/v4/keys: missing Key in %v", res)
+	}
+	keyID, _ := key["ID"].(string)
+	pub, _ := key["PublicKey"].(string)
+	if keyID == "" || keyID == origKeyID || key["Primary"] != 1.0 || key["Active"] != 1.0 || key["Flags"] != 3.0 ||
+		key["PrivateKey"] != first["PrivateKey"] || key["Token"] != first["Token"] || key["Signature"] != first["Signature"] ||
+		!strings.Contains(pub, "BEGIN PGP PUBLIC KEY BLOCK") {
+		t.Fatalf("created address key: %v", key)
+	}
+
+	// The new primary key is listed first and exposed via public key lookup.
+	addrKeys := alice.ok("GET", "/core/v4/addresses", nil)["Addresses"].([]any)[0].(J)["Keys"].([]any)
+	if len(addrKeys) != 2 || addrKeys[0].(J)["ID"] != keyID || addrKeys[0].(J)["Primary"] != 1.0 ||
+		addrKeys[1].(J)["ID"] != origKeyID || addrKeys[1].(J)["Primary"] != 0.0 {
+		t.Fatalf("address keys after POST /core/v4/keys: %v", addrKeys)
+	}
+	pubKeys := alice.ok("GET", "/core/v4/keys/all?Email=alice@example.test", nil)["Address"].(J)["Keys"].([]any)
+	if len(pubKeys) != 2 {
+		t.Fatalf("public keys after POST /core/v4/keys: %v", pubKeys)
+	}
+
+	// An unlocked session can also add a non-primary key without an inline proof.
+	alice.ok("PUT", "/core/v4/users/unlock", alice.proof("password alice"))
+	secondary := addressKey(t, userKR, addrID, "alice@example.test", 0)
+	key2, ok := alice.ok("POST", "/core/v4/keys", secondary)["Key"].(J)
+	if !ok || key2["ID"] == "" || key2["Primary"] != 0.0 {
+		t.Fatalf("secondary address key: %v", key2)
+	}
+
+	// Validation errors while unlocked.
+	caRefused(alice, "POST", "/core/v4/keys", merge(addressKey(t, userKR, addrID, "alice@example.test", 0), J{"Token": ""}), 422, 2000)
+	caRefused(alice, "POST", "/core/v4/keys", merge(addressKey(t, userKR, addrID, "alice@example.test", 0), J{"Signature": ""}), 422, 2000)
+	caRefused(alice, "POST", "/core/v4/keys", merge(addressKey(t, userKR, addrID, "alice@example.test", 0), J{"PrivateKey": "not-a-pgp-key"}), 422, 2001)
+	caRefused(alice, "POST", "/core/v4/keys", merge(addressKey(t, userKR, addrID, "alice@example.test", 0), J{"PrivateKey": caUnlockedArmoredKey(t, "alice@example.test")}), 422, 2001)
+}
+
+func TestContractAccountReactivateUserKey(t *testing.T) {
+	alice, bob := twoUsers(t)
+	aliceKeyID := alice.userKeyID()
+	body := J{"PrivateKey": "locked-key", "AddressKeyFingerprints": []string{}, "SignedKeyLists": J{}}
+
+	// Keys never become inactive on this server, so reactivation always fails:
+	// 401 without auth, 2000 for an owned key (already active), 2501 for unknown or foreign keys.
+	caRefused(alice.as("", ""), "PUT", "/core/v4/keys/user/"+aliceKeyID, body, 401, 401)
+	caRefused(alice, "PUT", "/core/v4/keys/user/"+aliceKeyID, body, 422, 2000)
+	caRefused(alice, "PUT", "/core/v4/keys/user/no-such-key", body, 422, 2501)
+	caRefused(bob, "PUT", "/core/v4/keys/user/"+aliceKeyID, body, 422, 2501)
+}
+
+func TestContractAccountCaptcha(t *testing.T) {
+	c, _ := newAlice(t)
+	for _, path := range []string{"/core/v4/captcha?Token=hv-token-1", "/core/v4/captcha", "/api/core/v4/captcha?Token=hv-token-1"} {
+		status, hdr, body := caGetRaw(t, c.base+path, "", "")
+		if status != 200 {
+			t.Fatalf("GET %s: status %d, want 200", path, status)
+		}
+		if ct := hdr.Get("Content-Type"); ct != "text/html; charset=utf-8" {
+			t.Fatalf("GET %s: Content-Type %q, want text/html; charset=utf-8", path, ct)
+		}
+		if _, err := http.ParseTime(hdr.Get("Date")); err != nil {
+			t.Fatalf("GET %s: invalid Date header %q: %v", path, hdr.Get("Date"), err)
+		}
+		text := string(body)
+		if !strings.HasPrefix(text, "<!DOCTYPE html>") || !strings.Contains(text, "This server does not use human verification.") {
+			t.Fatalf("GET %s: unexpected body %q", path, text)
+		}
+	}
+}
+
+func TestContractAccountAuthDevicesAndMDM(t *testing.T) {
+	c, _ := newAlice(t)
+	anon := c.as("", "")
+	secret := base64.StdEncoding.EncodeToString([]byte("device-secret"))
+
+	authCases := []struct {
+		method, path string
+		body         any
+		wantCode     float64
+	}{
+		{"POST", "/auth/v4/devices", J{"Name": "Android Phone", "ActivationToken": "tok"}, 2011},
+		{"DELETE", "/auth/v4/devices/dev-1", nil, 2501},
+		{"POST", "/auth/v4/devices/dev-1", J{"EncryptedSecret": secret}, 2011},
+		{"PUT", "/auth/v4/devices/dev-1/admin", nil, 2011},
+		{"POST", "/auth/v4/devices/dev-1/associate", J{"DeviceToken": "dev-tok"}, 2011},
+		{"PUT", "/auth/v4/devices/dev-1/reject", nil, 2011},
+	}
+	for _, tc := range authCases {
+		caRefused(anon, tc.method, tc.path, tc.body, 401, 401)
+		caRefused(c, tc.method, tc.path, tc.body, 422, tc.wantCode)
+	}
+
+	// MDM login is unauthenticated (auth=false) and deliberately refused with 2011.
+	mdmBody := J{"MdmToken": "mdm-tok", "Group": "corp", "DeviceUniqId": "dev-1"}
+	caRefused(anon, "POST", "/vpn/v1/business/mdm-login", mdmBody, 422, 2011)
+	caRefused(c, "POST", "/vpn/v1/business/mdm-login", mdmBody, 422, 2011)
+}
+
+func TestContractAccountOrganizationsAndDelete(t *testing.T) {
+	c, _ := newAlice(t)
+	anon := c.as("", "")
+
+	cases := []struct {
+		path     string
+		wantCode float64
+	}{
+		{"/core/v4/members/me/unprivatize", 2501},
+		{"/core/v4/organizations/keys", 2501},
+		{"/core/v4/organizations/keys/signature", 2501},
+		{"/core/v4/organizations/logo/logo-1", 2501},
+		{"/core/v4/users/delete", 2011},
+	}
+	for _, tc := range cases {
+		caRefused(anon, "GET", tc.path, nil, 401, 401)
+		caRefused(c, "GET", tc.path, nil, 422, tc.wantCode)
+	}
+
+	// Logo refusal is a JSON API error (not an image body).
+	status, hdr, _ := caGetRaw(t, c.base+"/core/v4/organizations/logo/logo-1", c.uid, c.tok)
+	if status != 422 || hdr.Get("Content-Type") != "application/json" {
+		t.Fatalf("GET /core/v4/organizations/logo/logo-1: status %d Content-Type %q", status, hdr.Get("Content-Type"))
+	}
+}
+
+func TestContractAccountKeyTransparency(t *testing.T) {
+	c, _ := newAlice(t)
+	anon := c.as("", "")
+
+	for _, path := range []string{"/kt/v1/epochs/1", "/kt/v1/epochs/1/proof/alice@example.test"} {
+		caRefused(anon, "GET", path, nil, 401, 401)
+		caRefused(c, "GET", path, nil, 422, 2501)
+	}
+}
+
+func TestContractAccountPayments(t *testing.T) {
+	c, _ := newAlice(t)
+	anon := c.as("", "")
+
+	authCases := []struct {
+		method, path string
+		body         any
+		wantCode     float64
+	}{
+		{"POST", "/payments/v4/subscription", J{"Currency": "USD", "Cycle": 12, "Plans": J{"drive2022": 1}, "PaymentToken": "tok"}, 2011},
+		{"POST", "/payments/v4/subscription/check", J{"Currency": "USD", "Cycle": 12, "Plans": J{"drive2022": 1}, "Codes": []string{}}, 2011},
+		{"POST", "/payments/v4/tokens", J{"Amount": 499, "Currency": "USD", "Payment": J{"Type": "card"}}, 2011},
+		{"GET", "/payments/v4/tokens/tok-1", nil, 2501},
+		{"POST", "/payments/v5/subscription", J{"Amount": 499, "Currency": "USD", "Cycle": 12, "External": 1, "Plans": J{"drive2022": 1}, "PaymentToken": "tok"}, 2011},
+		{"POST", "/payments/v5/subscription/check", J{"Currency": "USD", "Cycle": 12, "Plans": J{"drive2022": 1}, "Codes": []string{}}, 2011},
+		{"PUT", "/payments/v5/subscription/renew", J{"RenewalState": 1}, 2011},
+		{"POST", "/payments/v5/tokens", J{"Amount": 499, "Currency": "USD", "Payment": J{"Type": "apple-iap", "Details": J{"Jws": "jws-token"}}}, 2011},
+		{"GET", "/payments/v5/tokens/tok-1", nil, 2501},
+	}
+	for _, tc := range authCases {
+		caRefused(anon, tc.method, tc.path, tc.body, 401, 401)
+		caRefused(c, tc.method, tc.path, tc.body, 422, tc.wantCode)
+	}
+
+	// Without a plan there is no subscription to read.
+	free, _ := newAliceWith(t, server.Config{Plan: server.PlanFree})
+	caRefused(free.as("", ""), "GET", "/payments/v4/subscription", nil, 401, 401)
+	caRefused(free, "GET", "/payments/v4/subscription", nil, 422, 22110)
+
+	// Plan icons route is unauthenticated (auth=false) and deliberately returns JSON 422/2501.
+	caRefused(anon, "GET", "/payments/v5/resources/icons/drive.svg", nil, 422, 2501)
+	caRefused(c, "GET", "/payments/v5/resources/icons/drive.svg", nil, 422, 2501)
+	status, hdr, _ := caGetRaw(t, c.base+"/payments/v5/resources/icons/drive.svg", "", "")
+	if status != 422 || hdr.Get("Content-Type") != "application/json" {
+		t.Fatalf("GET /payments/v5/resources/icons/drive.svg: status %d Content-Type %q", status, hdr.Get("Content-Type"))
+	}
+}

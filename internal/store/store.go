@@ -52,6 +52,11 @@ CREATE TABLE IF NOT EXISTS address_keys(
   signature TEXT NOT NULL,
   is_primary INTEGER NOT NULL
 );
+-- Address keys the user marked inactive (PUT /core/v4/keys/address/active):
+-- keys they can no longer decrypt, for example after a password reset.
+CREATE TABLE IF NOT EXISTS inactive_address_keys(
+  key_id TEXT PRIMARY KEY REFERENCES address_keys(id) ON DELETE CASCADE
+);
 CREATE TABLE IF NOT EXISTS sessions(
   uid TEXT PRIMARY KEY,
   user_id TEXT NOT NULL REFERENCES users(id),
@@ -438,6 +443,168 @@ CREATE TABLE IF NOT EXISTS upload_activity(
   revision_id TEXT PRIMARY KEY,
   at INTEGER NOT NULL
 );
+-- Proton Docs. Commits and updates are docs-proto messages whose content is
+-- encrypted by the clients; comment contents are encrypted too.
+CREATE TABLE IF NOT EXISTS doc_commits(
+  id TEXT PRIMARY KEY,
+  volume_id TEXT NOT NULL,
+  link_id TEXT NOT NULL,
+  data BLOB NOT NULL,              -- serialized Commit
+  created INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS doc_commits_doc ON doc_commits(volume_id, link_id);
+CREATE TABLE IF NOT EXISTS doc_updates(
+  seq INTEGER PRIMARY KEY AUTOINCREMENT,
+  volume_id TEXT NOT NULL,
+  link_id TEXT NOT NULL,
+  data BLOB NOT NULL,              -- serialized DocumentUpdate not yet in a commit
+  created INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS doc_updates_doc ON doc_updates(volume_id, link_id, seq);
+CREATE TABLE IF NOT EXISTS doc_locks(
+  volume_id TEXT NOT NULL,
+  link_id TEXT NOT NULL,
+  lock_id TEXT NOT NULL,
+  commit_id TEXT NOT NULL,
+  expires INTEGER NOT NULL,
+  PRIMARY KEY(volume_id, link_id)
+);
+CREATE TABLE IF NOT EXISTS doc_threads(
+  id TEXT PRIMARY KEY,
+  volume_id TEXT NOT NULL,
+  link_id TEXT NOT NULL,
+  mark TEXT NOT NULL,
+  type INTEGER NOT NULL,           -- 1 comment, 2 suggestion
+  state INTEGER NOT NULL,          -- 1 active, 2 resolved, 4 accepted, 5 rejected
+  created INTEGER NOT NULL,
+  modified INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS doc_threads_doc ON doc_threads(volume_id, link_id);
+CREATE TABLE IF NOT EXISTS doc_comments(
+  id TEXT PRIMARY KEY,
+  thread_id TEXT NOT NULL REFERENCES doc_threads(id) ON DELETE CASCADE,
+  parent_id TEXT,
+  type INTEGER NOT NULL,
+  content TEXT NOT NULL,           -- encrypted by the client
+  author_email TEXT,               -- NULL for an anonymous public-link visitor
+  author_user_id TEXT,
+  author_url_id TEXT,              -- public link the anonymous author used
+  created INTEGER NOT NULL,
+  modified INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS doc_comments_thread ON doc_comments(thread_id, created);
+CREATE TABLE IF NOT EXISTS doc_recents(
+  user_id TEXT NOT NULL,
+  volume_id TEXT NOT NULL,
+  link_id TEXT NOT NULL,
+  last_open INTEGER NOT NULL,
+  PRIMARY KEY(user_id, volume_id, link_id)
+);
+CREATE TABLE IF NOT EXISTS session_limits(
+  uid TEXT PRIMARY KEY,
+  kind TEXT NOT NULL               -- 'twofactor' until the second factor, 'mnemonic' for a recovery-phrase sign-in
+);
+CREATE TABLE IF NOT EXISTS session_scope_2fa(
+  uid TEXT PRIMARY KEY,
+  until INTEGER NOT NULL           -- password scope proven with the second factor too
+);
+CREATE TABLE IF NOT EXISTS totp(
+  user_id TEXT PRIMARY KEY REFERENCES users(id),
+  secret TEXT,                     -- base32; NULL while only a pending secret exists
+  pending TEXT,                    -- secret handed out for setup, not confirmed yet
+  last_step INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS totp_recovery_codes(
+  user_id TEXT NOT NULL REFERENCES users(id),
+  code_hash TEXT NOT NULL,
+  PRIMARY KEY(user_id, code_hash)
+);
+CREATE TABLE IF NOT EXISTS fido2_keys(
+  id TEXT PRIMARY KEY,             -- credential ID, base64url without padding
+  user_id TEXT NOT NULL REFERENCES users(id),
+  public_key BLOB NOT NULL,        -- COSE key
+  name TEXT NOT NULL,
+  format TEXT NOT NULL,
+  sign_count INTEGER NOT NULL DEFAULT 0,
+  created INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS mnemonics(
+  user_id TEXT PRIMARY KEY REFERENCES users(id),
+  status INTEGER NOT NULL,         -- MnemonicStatus: 0 disabled, 1 enabled but not set, 3 set
+  key_salt TEXT,
+  srp_salt BLOB,
+  srp_verifier BLOB
+);
+CREATE TABLE IF NOT EXISTS mnemonic_keys(
+  key_id TEXT PRIMARY KEY REFERENCES user_keys(id),
+  user_id TEXT NOT NULL REFERENCES users(id),
+  private_key TEXT NOT NULL        -- user key locked with the phrase
+);
+CREATE TABLE IF NOT EXISTS recovery_secrets(
+  key_id TEXT PRIMARY KEY REFERENCES user_keys(id),
+  user_id TEXT NOT NULL REFERENCES users(id),
+  secret TEXT NOT NULL,
+  signature TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS session_recovery(
+  user_id TEXT PRIMARY KEY REFERENCES users(id),
+  state INTEGER NOT NULL,          -- 1 grace period, 2 cancelled, 3 insecure (computed from end_time)
+  reason INTEGER,
+  start_time INTEGER NOT NULL,
+  end_time INTEGER NOT NULL,
+  uid TEXT NOT NULL
+);
+-- Organizations (multi-user). Every account that is not a member of
+-- another organization owns one, created on first use. The organization
+-- key and member key copies are made and encrypted by admin clients; the
+-- server only stores them.
+CREATE TABLE IF NOT EXISTS organizations(
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL DEFAULT '',
+  created INTEGER NOT NULL,
+  private_key TEXT,                -- org key, locked with the passwordless token (or legacy passphrase)
+  token TEXT,                      -- passwordless: token encrypted to the creating admin's user key
+  signature TEXT,
+  passwordless INTEGER NOT NULL DEFAULT 1,
+  backup_private_key TEXT,
+  backup_key_salt TEXT,
+  fingerprint_signature TEXT,
+  fingerprint_signature_address TEXT,
+  settings TEXT NOT NULL DEFAULT '{}',
+  logo BLOB,
+  logo_id TEXT
+);
+CREATE TABLE IF NOT EXISTS org_members(
+  id TEXT PRIMARY KEY,             -- the member ID clients see
+  org_id TEXT NOT NULL REFERENCES organizations(id),
+  user_id TEXT UNIQUE REFERENCES users(id), -- NULL while an invitation is pending
+  role INTEGER NOT NULL,           -- 1 member, 2 admin
+  private INTEGER NOT NULL,        -- 1 unreadable by admins
+  state INTEGER NOT NULL DEFAULT 1, -- 0 disabled, 1 enabled, 2 invited
+  owner INTEGER NOT NULL DEFAULT 0, -- the account that created the organization
+  max_vpn INTEGER NOT NULL DEFAULT 0,
+  max_ai INTEGER NOT NULL DEFAULT 0,
+  max_lumo INTEGER NOT NULL DEFAULT 0,
+  temporary_password INTEGER NOT NULL DEFAULT 0,
+  org_key_token TEXT,              -- admins: org key token for this admin (activation or invitation)
+  org_key_signature TEXT,
+  org_key_signature_address_id TEXT,
+  org_key_encryption_address_id TEXT,
+  org_key_state INTEGER NOT NULL DEFAULT 0, -- MEMBER_ORG_KEY_STATE
+  invite_email TEXT,
+  invite_max_space INTEGER,
+  created INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS org_members_org ON org_members(org_id);
+CREATE TABLE IF NOT EXISTS org_member_keys(
+  key_id TEXT PRIMARY KEY,         -- user_keys.id
+  org_private_key TEXT NOT NULL,   -- the user key locked with org_token
+  org_token TEXT NOT NULL          -- encrypted to the organization key
+);
+CREATE TABLE IF NOT EXISTS org_address_keys(
+  key_id TEXT PRIMARY KEY,         -- address_keys.id
+  org_signature TEXT NOT NULL
+);
 `
 
 // Store wraps the database handle.
@@ -514,15 +681,24 @@ func (s *Store) Secret(name string) ([]byte, error) {
 	return v, nil
 }
 
-// Tx runs fn in a transaction.
+// Tx runs fn in a transaction, committing if it returns nil and rolling
+// back otherwise. If fn panics the transaction is rolled back before the
+// panic continues: transactions take the write lock up front, so one left
+// open would stall every later write.
 func (s *Store) Tx(fn func(tx *sql.Tx) error) error {
 	tx, err := s.DB.Begin()
 	if err != nil {
 		return err
 	}
+	committed := false
+	defer func() {
+		if !committed {
+			_ = tx.Rollback()
+		}
+	}()
 	if err := fn(tx); err != nil {
-		tx.Rollback()
 		return err
 	}
+	committed = true
 	return tx.Commit()
 }

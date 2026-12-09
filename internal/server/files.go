@@ -150,6 +150,9 @@ func (s *Server) insertDraftFile(tx *sql.Tx, volumeID string, req *draftFileReq)
 	if err := s.checkFolderLimits(tx, volumeID, req.ParentLinkID, "", 0); err != nil {
 		return "", "", err
 	}
+	if err := s.checkLinkCap(tx, volumeID, 1); err != nil {
+		return "", "", err
+	}
 	linkID, revisionID = store.NewID(), store.NewID()
 	now := store.Now()
 	if _, err := tx.Exec(`INSERT INTO links(id,volume_id,parent_id,type,state,name,name_hash,node_key,node_passphrase,node_passphrase_sig,
@@ -268,6 +271,7 @@ func (s *Server) requestBlockUpload(c *ctx) (J, error) {
 		AddressID          *string
 		BlockList          []struct {
 			Index        int
+			Size         int64
 			EncSignature *string
 			Verifier     *struct{ Token string }
 		}
@@ -278,6 +282,14 @@ func (s *Server) requestBlockUpload(c *ctx) (J, error) {
 	}
 	if len(req.BlockList)+len(req.ThumbnailList) > maxBatch {
 		return nil, errBadInput
+	}
+	seen, declared := map[int]bool{}, int64(0)
+	for _, b := range req.BlockList {
+		if seen[b.Index] || b.Size < 0 {
+			return nil, errBadInput
+		}
+		seen[b.Index] = true
+		declared += b.Size
 	}
 	volumeID := ""
 	if req.VolumeID != nil {
@@ -290,6 +302,11 @@ func (s *Server) requestBlockUpload(c *ctx) (J, error) {
 		return nil, err
 	}
 	if err := a.need(s.st.DB, req.LinkID, permWrite); err != nil {
+		return nil, err
+	}
+	// Refuse early when the declared block sizes cannot fit (clients that
+	// send no sizes are still checked when the blocks arrive).
+	if err := s.quotaLeft(volumeID, declared); err != nil {
 		return nil, err
 	}
 	var email sql.NullString
@@ -361,9 +378,9 @@ func (s *Server) requestBlockUpload(c *ctx) (J, error) {
 // limit is checked before anything is stored, and stores that need the length
 // up front (S3) get it.
 func (s *Server) storeBlock(id string, src io.Reader) (int64, []byte, error) {
-	data, err := io.ReadAll(io.LimitReader(src, maxBlockSize+1))
+	data, err := io.ReadAll(io.LimitReader(clientReader{src}, maxBlockSize+1))
 	if err != nil {
-		return 0, nil, err
+		return 0, nil, clientReadError(err)
 	}
 	if len(data) > maxBlockSize {
 		return 0, nil, errf(http.StatusRequestEntityTooLarge, codeInvalidValue, "Block is too large")
@@ -373,6 +390,38 @@ func (s *Server) storeBlock(id string, src io.Reader) (int64, []byte, error) {
 		return 0, nil, err
 	}
 	return int64(len(data)), sum[:], nil
+}
+
+// clientReader marks errors from reading a request body, such as a body cut
+// short or one over the size limit, so that they are answered as the
+// client's fault rather than as an internal error.
+type clientReader struct{ r io.Reader }
+
+type clientReadErr struct{ err error }
+
+func (e clientReadErr) Error() string { return e.err.Error() }
+func (e clientReadErr) Unwrap() error { return e.err }
+
+func (r clientReader) Read(p []byte) (int, error) {
+	n, err := r.r.Read(p)
+	if err != nil && err != io.EOF {
+		err = clientReadErr{err}
+	}
+	return n, err
+}
+
+// clientReadError turns an error from reading the request body into the API
+// error for it, and leaves any other error (a full disk) as it is.
+func clientReadError(err error) error {
+	var ce clientReadErr
+	if !errors.As(err, &ce) {
+		return err
+	}
+	var tooLarge *http.MaxBytesError
+	if errors.As(err, &tooLarge) {
+		return errf(http.StatusRequestEntityTooLarge, codeInvalidValue, "Request body is too large")
+	}
+	return errBadInput
 }
 
 // checkVerifier confirms the token the client sent for a block matches the
@@ -541,7 +590,7 @@ type commitReq struct {
 // commit makes a fully uploaded draft revision the active one.
 func commit(tx *sql.Tx, volumeID string, l *link, rev *revision, req *commitReq) error {
 	if rev.State != revDraft {
-		return errf(422, codeInvalidRequirements, "The revision is not a draft")
+		return errf(422, codeNotDraft, "The revision is not a draft")
 	}
 	if req.ManifestSignature == "" {
 		return errBadInput
@@ -618,7 +667,7 @@ func (s *Server) listRevisions(c *ctx) (J, error) {
 	if err != nil {
 		return nil, err
 	}
-	rows, err := s.st.DB.Query(`SELECT `+revCols+` FROM revisions WHERE link_id=? ORDER BY created DESC, rowid DESC`, l.ID)
+	rows, err := s.st.DB.Query(`SELECT `+revCols+` FROM revisions WHERE link_id=? AND state IN (1,2) ORDER BY created DESC, rowid DESC`, l.ID)
 	if err != nil {
 		return nil, err
 	}
@@ -632,6 +681,9 @@ func (s *Server) listRevisions(c *ctx) (J, error) {
 		revs = append(revs, v)
 	}
 	rows.Close()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
 	out := []J{}
 	for _, v := range revs {
 		j, err := s.revisionJSON(s.st.DB, v)
@@ -823,7 +875,7 @@ func (s *Server) smallUpload(c *ctx, newFile bool) (J, error) {
 	}
 	for {
 		p, err := mr.NextPart()
-		if err == io.EOF {
+		if errors.Is(err, io.EOF) {
 			break
 		}
 		if err != nil {
@@ -836,6 +888,10 @@ func (s *Server) smallUpload(c *ctx, newFile bool) (J, error) {
 			if err := json.NewDecoder(p).Decode(meta); err != nil {
 				cleanup()
 				return nil, errBadInput
+			}
+			if err := checkLengths(meta); err != nil {
+				cleanup()
+				return nil, err
 			}
 			continue
 		}

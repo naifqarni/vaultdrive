@@ -75,7 +75,7 @@ func backup(args []string) error {
 		}
 		info, err := d.Info()
 		if err != nil {
-			return nil // deleted while we walked
+			return nil //nolint:nilerr // the file was deleted while we walked; skip it
 		}
 		if have, err := os.Stat(dst); err == nil && have.Size() == info.Size() {
 			kept++

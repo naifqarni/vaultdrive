@@ -6,10 +6,15 @@ drives real user flows through it with Playwright. Each flow reports pass or fai
 the API calls the client made during it. An endpoint whose calls come from a passing flow can be
 marked "verified with a real client".
 
-> **Status:** the rig is written but has not been run end to end yet. The client build needs
-> `pkg.protontech.ch`, which the environment it was written in could not reach, and the server
-> was not in the repository yet. Selectors were taken from the client's source at the pinned
-> commit, so expect to adjust some of them on the first real run.
+> **Status:** all flows except sign up pass against `cmd/vaultdrive` with the client at the
+> pinned commit, built from the public npm registry (`E2E_NO_PROTON_REGISTRY=1`, see below).
+> `results/flows.md` holds the latest run.
+
+**Safety.** The flows create, share and delete files with the test account. The rig refuses
+to run unless `API_TARGET` and `E2E_BASE_URL` are loopback addresses (`127.0.0.1`, `localhost`,
+`::1`); set `E2E_ALLOW_REMOTE=1` to test a remote server on purpose. Use an account that holds
+nothing else: at the end of each run the rig permanently deletes the `e2e-<run>` folder it made
+(only that folder, by exact name, never "Empty trash").
 
 ## How it fits together
 
@@ -19,7 +24,8 @@ Playwright (Chromium)
       v
 scripts/serve-client.mjs   http://127.0.0.1:4173
       |-- static files:  the built Drive client
-      `-- /api/*      -> the server under test (API_TARGET)
+      |-- /api/*      -> the server under test (API_TARGET)
+      `-- /storage/*  -> the same server (block uploads and downloads)
 ```
 
 The client is built once with a relative API URL (`/api`). The small server in
@@ -32,7 +38,12 @@ browser sees a single origin: no CORS, and cookies work over plain http.
   are pinned in `webclients.lock`). The Playwright part runs on Node 22 or newer.
 - Network access to `registry.npmjs.org`, `github.com` and **`pkg.protontech.ch`**. The last one
   is Proton's own package registry: `@protontech/crypto`, the Drive SDK and about a dozen other
-  packages are published only there.
+  packages are published there. Without it, set `E2E_NO_PROTON_REGISTRY=1` for
+  `npm run build:client`: the `@protontech` packages then come from npmjs (same tarballs, the
+  lockfile hashes still hold), and `@proton/proton-foundation-search`, Drive's search engine,
+  which is only on Proton's registry, is replaced by the drop-in in
+  [`packages/proton-foundation-search`](packages/proton-foundation-search/README.md). Search
+  keeps working, in the browser.
 - The server under test, running, with one existing account.
 
 ## Run it
@@ -64,6 +75,10 @@ npm run report                       # prints results/flows.md
 | `CLIENT_DIST` | `.cache/WebClients/applications/drive/dist` | A client build to serve instead. |
 | `E2E_CHROMIUM_PATH` | unset | Use this Chromium binary instead of Playwright's own download. |
 | `E2E_BASE_URL` | unset | Test a client that is already served somewhere; nothing is started. |
+| `E2E_ALLOW_REMOTE` | unset | `1` allows a non-loopback `API_TARGET` or `E2E_BASE_URL`. |
+| `E2E_KEEP` | unset | `1` keeps the run's `e2e-<run>` folder instead of deleting it at the end. |
+| `E2E_CLEAN_EXTRA` | unset | Comma-separated names of more root folders to delete at the end (e.g. leftovers of an aborted run). |
+| `E2E_NO_PROTON_REGISTRY` | unset | Build step: install `@protontech/*` from registry.npmjs.org instead of `pkg.protontech.ch`. |
 
 ## Flows
 
@@ -80,6 +95,11 @@ npm run report                       # prints results/flows.md
 | restore | Restores it and finds it back in its folder. |
 | share | Turns on the public link and reads it from the share dialog. |
 | open public link | Opens the link in a fresh browser with no session and downloads the file. |
+
+`tests/search.spec.ts` runs on its own: it signs in, uploads a file into a new folder, turns on
+Drive's in-browser search, finds the file by part of its name and by a word with a typo, checks
+that an unrelated word finds nothing and that no request carried the search terms, then deletes
+its folder.
 
 The flows share one signed-in page and build on each other, so they run in order. When one
 fails, the ones after it are reported as `not run`.
@@ -108,8 +128,9 @@ No source change to the client is needed. Three things do it:
 2. **A development build.** `NODE_ENV=production` is deliberately not set. The standalone
    sign-in page (`/login`) is only added to non-production builds
    (`packages/pack/webpack/entries.ts`, `addDevEntry`), and it has `/api` hard-coded.
-3. **The proxy** in `serve-client.mjs`, which forwards `/api` and `/internal-api` to
-   `API_TARGET`. Like Proton's own dev server, it removes `Secure`, `SameSite` and `Domain` from
+3. **The proxy** in `serve-client.mjs`, which forwards `/api`, `/internal-api` and `/storage` to
+   `API_TARGET`. It keeps the browser's `Host` header (and adds `X-Forwarded-Host`), so URLs the
+   server builds for blocks and public links point back at the page's origin. Like Proton's own dev server, it removes `Secure`, `SameSite` and `Domain` from
    cookies and drops the `Content-Security-Policy` header, since the page is served over http
    from another host. It also reproduces the dev server's page rewrites: `/login` to
    `login.html`, `/urls/*` to `urls.html`, everything else to `index.html`.
@@ -127,10 +148,62 @@ Both concern the install only, not the client's code:
   managers other than pnpm. `pnpm rebuild` then runs the dependency build scripts the workspace
   allow-lists.
 
+With `E2E_NO_PROTON_REGISTRY=1`, the build takes the `@protontech/*` packages from the public
+npm registry (where Proton also publishes them; pnpm still checks them against the lockfile's
+integrity hashes) and makes two more changes:
+
+- `@proton/proton-foundation-search` is not published anywhere public.
+  `scripts/stub-unpublished-deps.mjs` links a stub (`stubs/proton-foundation-search`) whose
+  `init()` rejects, so the client runs without its encrypted search index.
+- The Drive SDK builds its API URL as `https://${baseUrl}`. The build script patches that one
+  line in the installed SDK to follow the page's protocol, so the rig works over plain http.
+
+## Proton Docs
+
+Drive opens documents in Proton's Docs app, which loads its editor in a frame and edits over a
+websocket. The rig builds both and serves them from the same proxy:
+
+```sh
+nvm use 24.22.2                      # the Docs build's Node version (docs-webclients.lock)
+npm run build:docs                   # .cache/docs-WebClients/applications/{docs,docs-editor}/dist
+E2E_DOCS=1 E2E_USERNAME=... E2E_PASSWORD=... npx playwright test tests/docs-flows.spec.ts
+```
+
+**Another WebClients commit.** Since 2026-11-09 the editor itself is only in
+`@proton-docs/docs-editor`, a package published on Proton's private registry alone. So Docs is
+built from `cdbdcb49` (`docs-webclients.lock`), the last commit with the editor in
+`applications/docs-editor/src`, while Drive keeps its newer pin. `scripts/stub-docs-deps.mjs`
+replaces the three `@proton-docs/*` packages with stubs that throw if called; at that commit they
+are only reached behind feature flags our server leaves off (`DocsEditorPackageEnabled`,
+`DocsRealtimeSdkEnabled`) or for Sheets. Sheets will not open.
+
+**Host names.** The apps find each other by host: Drive opens `docs.<domain>`, Docs loads its
+editor from `docs-editor.<domain>`, connects to `docs-rts.<domain>/websockets/`, and sends some
+calls to `docs-api.<domain>`. Every `*.localhost` name resolves to the loopback address in
+Chromium-based browsers, so they all reach `serve-client.mjs`, which picks the app by the first
+label of the Host header and forwards `docs-rts.*` and `*-api.*` (websockets included) to the
+server. The domain needs two labels: from `docs.localhost` the editor would compute
+`docs.docs.localhost` as its parent's origin. So a request for `docs.localhost` (what Drive at
+`http://localhost:4173` opens) is redirected to `docs.vaultdrive.localhost` (`DOCS_DOMAIN`).
+
+**Signing in.** Proton's apps share a session through the Account app, which the Docs setup does
+not use yet. The Docs app keeps its own session: the first document asks you to sign in on the
+Docs host, after which documents open directly.
+
+**Build patches**, Docs only: the realtime URL is always `wss://` in the client, so
+`build-docs.sh` makes it follow the page's protocol (`ws://` over http), and applies the same
+Drive SDK patch as `build-client.sh`. `@proton/activation` is added to the install filter because
+`@proton/components` imports it without declaring it.
+
+**Older servers.** `DOCS_SERVER_COMPAT=1` makes the proxy rewrite the two calls servers built
+before the Docs fixes did not answer (`/websockets/?token=` and `POST /core/v4/auth/cookies`), so
+a running server can be used before it is rebuilt.
+
 ## Known gaps
 
 - **Sign up.** The standalone Drive build has no sign-up page. Proton keeps it in the Account
   app (`applications/account`). Covering it means building that app too and serving both.
-- **Public link host.** The client writes public links with Proton's production host. The rig
-  keeps the token and the key and opens them on its own origin.
+- **Public link host.** The rig opens a public link by its path and key on its own origin, so it
+  works whatever host the client writes into the link.
+- **Search** is stubbed out (see above).
 - **Selectors** are tied to the commit in `webclients.lock`. Bump it deliberately.
