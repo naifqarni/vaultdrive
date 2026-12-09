@@ -20,8 +20,9 @@ func TestWebSharedRoutes(t *testing.T) {
 		}
 	}
 
-	if status, body := c.call("GET", "/core/v4/members/me", nil); status != 422 || body["Code"].(float64) != 2501 {
-		t.Fatalf("members/me for a non-member: %d %v", status, body)
+	// Every account owns its organization, so members/me is the owner.
+	if m := c.ok("GET", "/core/v4/members/me", nil)["Member"].(J); m["Role"].(float64) != 2 || m["Self"].(float64) != 1 {
+		t.Fatalf("members/me: %v", m)
 	}
 
 	if got := c.ok("GET", "/payments/v4/plans?Currency=USD", nil)["Plans"].([]any); len(got) != 0 {
