@@ -9,6 +9,8 @@ package srpmod
 
 import (
 	_ "embed"
+	"fmt"
+	"strings"
 
 	"github.com/ProtonMail/gopenpgp/v2/crypto"
 )
@@ -30,5 +32,30 @@ func init() {
 	if err != nil {
 		panic(err)
 	}
-	Signed = arm
+	// gopenpgp always writes "Hash: SHA512" into the armor header, but this
+	// signature is made with SHA-256. OpenPGP.js (used by the web client)
+	// rejects a header that names a different hash than the signature
+	// ("Hash algorithm mismatch in armor header and signature"), and the
+	// client then reports "Unable to verify server identity". The header is
+	// not covered by the signature, so it can be corrected freely.
+	name, err := SignatureHash(sig)
+	if err != nil {
+		panic(err)
+	}
+	Signed = strings.Replace(arm, "Hash: SHA512", "Hash: "+name, 1)
+}
+
+// SignatureHash returns the armor name of the hash algorithm of a binary
+// version 4 OpenPGP signature packet.
+func SignatureHash(packet []byte) (string, error) {
+	// New-format packet header: tag byte, then a one-byte length (< 192).
+	if len(packet) < 6 || packet[0] != 0xC2 || packet[1] >= 192 || packet[2] != 4 {
+		return "", fmt.Errorf("srpmod: unexpected signature packet format")
+	}
+	names := map[byte]string{2: "SHA1", 8: "SHA256", 9: "SHA384", 10: "SHA512", 11: "SHA224"}
+	name, ok := names[packet[5]]
+	if !ok {
+		return "", fmt.Errorf("srpmod: unknown hash algorithm %d", packet[5])
+	}
+	return name, nil
 }
