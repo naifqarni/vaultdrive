@@ -102,16 +102,33 @@ The same file also works as a config file for the plain binary.
 | `VAULTDRIVE_ORG_QUOTA_GB` | `-org-quota-gb` | `10240` | Storage in GiB an organization admin can share out among the organization's users. Each user's own quota, the admin's included, is set from this pool in the app. |
 | `VAULTDRIVE_QUOTA_GB` | `-quota-gb` (on `user add`) | `100` | Default quota for `vaultdrive user add`, in GiB. |
 | `VAULTDRIVE_CONFIG` | `-config` | | Path of a config file as described above. |
+| `VAULTDRIVE_SMTP_HOST` | | | SMTP server for invitation emails (sent when someone shares a file or folder with a person). Unset: no mail is sent. |
+| `VAULTDRIVE_SMTP_PORT` | | `587` | SMTP port. |
+| `VAULTDRIVE_SMTP_SECURITY` | | `starttls` (`tls` on port 465) | `starttls`, `tls` or `none`. |
+| `VAULTDRIVE_SMTP_USERNAME`, `VAULTDRIVE_SMTP_PASSWORD` | | | SMTP sign-in. Environment or config file only. |
+| `VAULTDRIVE_SMTP_FROM` | | | Sender, such as `vaultdrive <noreply@example.com>`. Required with a host. |
+| `VAULTDRIVE_BRAND_NAME` | | `vaultdrive` | Product name used in emails. |
 | `VAULTDRIVE_PASSWORD` | | | Password for `user add`. When unset, it is read from standard input. Not accepted in a config file. |
 
 ### Multi-user organizations
 
 With a paid plan (the default), any account can open **Settings → Users and addresses → Enable multi-user support** in the Proton web app. The app makes the organization key in the browser, and the server only stores it, like every other key. The admin then adds users with an address on the server's own domain, a password and a storage quota taken from the organization pool. Those users sign in with that address and password, and the admin can rename them, change their quota, make them admins, sign out their sessions, disable them or delete them.
 
-The server sends no email, so the "invite by email" options are refused: create the user with a password instead. Deleting a user signs them out, frees their address and stops their sign-in. Their encrypted files stay in the data directory, unreadable without their keys, until the account's data is removed by hand.
+Inviting organization users by email is not supported: create the user with a password instead. Deleting a user signs them out, frees their address and stops their sign-in. Their encrypted files stay in the data directory, unreadable without their keys, until the account's data is removed by hand.
 
 The server logs to standard error (`docker compose logs vaultdrive`) and stops cleanly on
 `SIGTERM`, letting in-flight requests finish for up to 30 seconds.
+
+### Email
+
+With `VAULTDRIVE_SMTP_HOST` set, sharing a file or folder emails the person: a link to the
+Drive app when they have an account, or a sign-up link on the Account app when they do not.
+Mail is sent after the request is answered; a delivery failure is logged and never fails the
+share. Addresses on the server's own domain (`VAULTDRIVE_DOMAIN`) receive no mail. Check the
+settings with `vaultdrive mail-test -to you@example.com`.
+
+To run behind a reverse proxy you already have instead of this Caddy, see
+[deploy-behind-proxy.md](deploy-behind-proxy.md).
 
 ## Pointing clients at the server
 
