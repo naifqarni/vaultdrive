@@ -68,11 +68,24 @@ Put a TLS reverse proxy in front of it for anything other than local testing, an
 
 Accounts are created on the server's command line for now. The keys are generated the same way a client generates them at sign-up and only the locked keys and the SRP verifier are stored, but the password does pass through the `user add` process. Client-side sign-up is on the roadmap.
 
+## Self-hosting
+
+`deploy/` has a Docker Compose stack that runs the server behind Caddy with automatic TLS, and can serve the Proton Drive web client from the same host:
+
+```sh
+cd deploy && cp vaultdrive.env.example vaultdrive.env   # set your host name
+docker compose up -d --build
+docker compose exec vaultdrive vaultdrive user add -name alice -email alice@example.com
+```
+
+[docs/self-hosting.md](docs/self-hosting.md) covers every setting (flags, environment variables or a config file), accounts, the web client, backups and upgrades.
+
 ## Layout
 
 | Path | What it is |
 |---|---|
-| `cmd/vaultdrive` | The server binary and the `user add` command |
+| `cmd/vaultdrive` | The server binary and its `user add`, `backup` and `healthcheck` commands |
+| `deploy/` | Docker Compose stack, Caddyfile and example config |
 | `internal/server` | HTTP API: `core.go` (login, keys), `drive.go` (volumes, shares, folders, trash, events), `files.go` (uploads, revisions, blocks) |
 | `internal/store` | SQLite schema and helpers |
 | `internal/account` | Account and key provisioning |
