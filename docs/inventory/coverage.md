@@ -9,12 +9,12 @@ Each client's route list is a `docs/inventory/<client>-api.txt` file. Routes are
 | Client | Routes it calls | Implemented | Contract-tested | Refused on purpose |
 |---|---:|---:|---:|---:|
 | SDK and CLI | 211 | 204 (96%) | 185 (87%) | 3 |
-| Android | 202 | 201 (99%) | 178 (88%) | 20 |
-| Apple | 170 | 170 (100%) | 153 (90%) | 16 |
+| Android | 202 | 201 (99%) | 180 (89%) | 20 |
+| Apple | 170 | 170 (100%) | 154 (90%) | 16 |
 | Docs | 35 | 34 (97%) | 34 (97%) | 0 |
-| Web | 266 | 209 (78%) | 192 (72%) | 14 |
+| Web | 266 | 239 (89%) | 224 (84%) | 13 |
 | Windows | 74 | 74 (100%) | 74 (100%) | 0 |
-| **All clients (distinct routes)** | 507 | 441 (86%) | 388 (76%) | 33 |
+| **All clients (distinct routes)** | 507 | 471 (92%) | 420 (82%) | 32 |
 
 **By feature area (all clients)**
 
@@ -26,7 +26,7 @@ Each client's route list is a `docs/inventory/<client>-api.txt` file. Routes are
 | Events | 5 | 5 (100%) | 5 (100%) | 0 |
 | Files, revisions and blocks | 29 | 24 (82%) | 24 (82%) | 0 |
 | Folders and links | 21 | 19 (90%) | 19 (90%) | 0 |
-| Organizations and multi-user | 65 | 14 (21%) | 6 (9%) | 6 |
+| Organizations and multi-user | 65 | 44 (67%) | 38 (58%) | 5 |
 | Other | 18 | 18 (100%) | 18 (100%) | 0 |
 | Other services (payments, feature flags, telemetry, ...) | 51 | 51 (100%) | 36 (70%) | 15 |
 | Photos and albums | 29 | 29 (100%) | 28 (96%) | 1 |
@@ -289,54 +289,54 @@ Each client's route list is a `docs/inventory/<client>-api.txt` file. Routes are
 | `PUT /drive/volumes/{volumeID}/links/transfer-multiple` | Folders and links | SDK and CLI, Android, Web | yes | yes | – |
 | `GET /drive/volumes/{volumeID}/links/{linkID}/context` | Folders and links | SDK and CLI, Android, Apple, Web, Windows | yes | yes | – |
 | `POST /drive/volumes/{volumeID}/links/{linkID}/copy` | Folders and links | SDK and CLI, Android, Apple | yes | yes | – |
-| `GET /core/v4/members` | Organizations and multi-user | Web | – | – | – |
-| `POST /core/v4/members` | Organizations and multi-user | Web | – | – | – |
-| `POST /core/v4/members/addresses/available` | Organizations and multi-user | Web | – | – | – |
+| `GET /core/v4/members` | Organizations and multi-user | Web | yes | yes | – |
+| `POST /core/v4/members` | Organizations and multi-user | Web | yes | yes | – |
+| `POST /core/v4/members/addresses/available` | Organizations and multi-user | Web | yes | yes | – |
 | `GET /core/v4/members/devices/pending` | Organizations and multi-user | Android, Apple | yes | yes | – |
 | `POST /core/v4/members/invitations` | Organizations and multi-user | Web | – | – | – |
 | `PUT /core/v4/members/invitations/{id}` | Organizations and multi-user | Web | – | – | – |
-| `GET /core/v4/members/me` | Organizations and multi-user | Web | yes | – | yes |
+| `GET /core/v4/members/me` | Organizations and multi-user | Web | yes | yes | – |
 | `GET /core/v4/members/me/unprivatize` | Organizations and multi-user | Android, Apple, Web | yes | – | yes |
 | `DELETE /core/v4/members/me/unprivatize` | Organizations and multi-user | Web | – | – | – |
 | `POST /core/v4/members/me/unprivatize` | Organizations and multi-user | Web | – | – | – |
 | `POST /core/v4/members/org-key-demotions` | Organizations and multi-user | Web | – | – | – |
-| `GET /core/v4/members/organizations` | Organizations and multi-user | Web | – | – | – |
-| `GET /core/v4/members/search` | Organizations and multi-user | Web | – | – | – |
+| `GET /core/v4/members/organizations` | Organizations and multi-user | Web | yes | yes | – |
+| `GET /core/v4/members/search` | Organizations and multi-user | Web | yes | yes | – |
 | `GET /core/v4/members/search/summary` | Organizations and multi-user | Web | – | – | – |
-| `DELETE /core/v4/members/{id}` | Organizations and multi-user | Web | – | – | – |
-| `GET /core/v4/members/{id}` | Organizations and multi-user | Web | – | – | – |
-| `GET /core/v4/members/{id}/addresses` | Organizations and multi-user | Web | – | – | – |
-| `POST /core/v4/members/{id}/addresses` | Organizations and multi-user | Web | – | – | – |
-| `PUT /core/v4/members/{id}/addresses/order` | Organizations and multi-user | Web | – | – | – |
-| `PUT /core/v4/members/{id}/ai` | Organizations and multi-user | Web | – | – | – |
+| `DELETE /core/v4/members/{id}` | Organizations and multi-user | Web | yes | yes | – |
+| `GET /core/v4/members/{id}` | Organizations and multi-user | Web | yes | yes | – |
+| `GET /core/v4/members/{id}/addresses` | Organizations and multi-user | Web | yes | yes | – |
+| `POST /core/v4/members/{id}/addresses` | Organizations and multi-user | Web | yes | yes | – |
+| `PUT /core/v4/members/{id}/addresses/order` | Organizations and multi-user | Web | yes | yes | – |
+| `PUT /core/v4/members/{id}/ai` | Organizations and multi-user | Web | yes | yes | – |
 | `POST /core/v4/members/{id}/auth` | Organizations and multi-user | Web | – | – | – |
-| `PUT /core/v4/members/{id}/disable` | Organizations and multi-user | Web | – | – | – |
-| `PUT /core/v4/members/{id}/enable` | Organizations and multi-user | Web | – | – | – |
+| `PUT /core/v4/members/{id}/disable` | Organizations and multi-user | Web | yes | yes | – |
+| `PUT /core/v4/members/{id}/enable` | Organizations and multi-user | Web | yes | yes | – |
 | `POST /core/v4/members/{id}/keys/unprivatize` | Organizations and multi-user | Web | – | – | – |
-| `PUT /core/v4/members/{id}/lumo` | Organizations and multi-user | Web | – | – | – |
-| `PUT /core/v4/members/{id}/name` | Organizations and multi-user | Web | – | – | – |
+| `PUT /core/v4/members/{id}/lumo` | Organizations and multi-user | Web | yes | yes | – |
+| `PUT /core/v4/members/{id}/name` | Organizations and multi-user | Web | yes | yes | – |
 | `PUT /core/v4/members/{id}/privatize` | Organizations and multi-user | Web | – | – | – |
-| `PUT /core/v4/members/{id}/quota` | Organizations and multi-user | Web | – | – | – |
-| `PUT /core/v4/members/{id}/role` | Organizations and multi-user | Web | – | – | – |
+| `PUT /core/v4/members/{id}/quota` | Organizations and multi-user | Web | yes | yes | – |
+| `PUT /core/v4/members/{id}/role` | Organizations and multi-user | Web | yes | yes | – |
 | `DELETE /core/v4/members/{id}/unprivatize` | Organizations and multi-user | Web | – | – | – |
 | `POST /core/v4/members/{id}/unprivatize` | Organizations and multi-user | Web | – | – | – |
 | `POST /core/v4/members/{id}/unprivatize/resend` | Organizations and multi-user | Web | – | – | – |
-| `PUT /core/v4/members/{id}/vpn` | Organizations and multi-user | Web | – | – | – |
+| `PUT /core/v4/members/{id}/vpn` | Organizations and multi-user | Web | yes | yes | – |
 | `GET /core/v4/organizations` | Organizations and multi-user | Android, Apple, Web, Windows | yes | yes | – |
 | `POST /core/v4/organizations/2fa/remind` | Organizations and multi-user | Web | – | – | – |
-| `GET /core/v4/organizations/keys` | Organizations and multi-user | Android, Web | yes | – | – |
-| `PUT /core/v4/organizations/keys` | Organizations and multi-user | Web | – | – | – |
-| `POST /core/v4/organizations/keys` | Organizations and multi-user | Web | – | – | – |
-| `PUT /core/v4/organizations/keys/activate` | Organizations and multi-user | Web | – | – | – |
-| `GET /core/v4/organizations/keys/backup` | Organizations and multi-user | Web | – | – | – |
-| `POST /core/v4/organizations/keys/backup` | Organizations and multi-user | Web | – | – | – |
+| `GET /core/v4/organizations/keys` | Organizations and multi-user | Android, Web | yes | yes | – |
+| `PUT /core/v4/organizations/keys` | Organizations and multi-user | Web | yes | yes | – |
+| `POST /core/v4/organizations/keys` | Organizations and multi-user | Web | yes | yes | – |
+| `PUT /core/v4/organizations/keys/activate` | Organizations and multi-user | Web | yes | yes | – |
+| `GET /core/v4/organizations/keys/backup` | Organizations and multi-user | Web | yes | yes | – |
+| `POST /core/v4/organizations/keys/backup` | Organizations and multi-user | Web | yes | yes | – |
 | `POST /core/v4/organizations/keys/migrate` | Organizations and multi-user | Web | – | – | – |
-| `GET /core/v4/organizations/keys/signature` | Organizations and multi-user | Android, Apple, Web | yes | – | – |
-| `PUT /core/v4/organizations/keys/signature` | Organizations and multi-user | Web | – | – | – |
+| `GET /core/v4/organizations/keys/signature` | Organizations and multi-user | Android, Apple, Web | yes | yes | – |
+| `PUT /core/v4/organizations/keys/signature` | Organizations and multi-user | Web | yes | yes | – |
 | `GET /core/v4/organizations/logo/{logoId}` | Organizations and multi-user | Android, Apple, Web | yes | – | yes |
-| `GET /core/v4/organizations/members/without-recovery/count` | Organizations and multi-user | Web | – | – | – |
+| `GET /core/v4/organizations/members/without-recovery/count` | Organizations and multi-user | Web | yes | yes | – |
 | `POST /core/v4/organizations/members/without-recovery/remind` | Organizations and multi-user | Web | – | – | – |
-| `DELETE /core/v4/organizations/membership` | Organizations and multi-user | Web | – | – | – |
+| `DELETE /core/v4/organizations/membership` | Organizations and multi-user | Web | yes | – | – |
 | `PUT /core/v4/organizations/name` | Organizations and multi-user | Web | yes | yes | – |
 | `DELETE /core/v4/organizations/require2fa` | Organizations and multi-user | Web | – | – | – |
 | `PUT /core/v4/organizations/require2fa` | Organizations and multi-user | Web | – | – | – |
@@ -349,11 +349,11 @@ Each client's route list is a `docs/inventory/<client>-api.txt` file. Routes are
 | `GET /core/v4/users/invitations/{id}` | Organizations and multi-user | Web | yes | – | yes |
 | `POST /core/v4/users/invitations/{id}/accept` | Organizations and multi-user | Web | yes | – | yes |
 | `POST /core/v4/users/invitations/{id}/reject` | Organizations and multi-user | Web | yes | – | yes |
-| `GET /domains` | Organizations and multi-user | Web | – | – | – |
-| `POST /members/{id}/keys` | Organizations and multi-user | Web | – | – | – |
+| `GET /domains` | Organizations and multi-user | Web | yes | yes | – |
+| `POST /members/{id}/keys` | Organizations and multi-user | Web | yes | yes | – |
 | `POST /members/{id}/keys/migrate` | Organizations and multi-user | Web | – | – | – |
-| `POST /members/{id}/keys/setup` | Organizations and multi-user | Web | – | – | – |
-| `DELETE /members/{id}/sessions` | Organizations and multi-user | Web | – | – | – |
+| `POST /members/{id}/keys/setup` | Organizations and multi-user | Web | yes | yes | – |
+| `DELETE /members/{id}/sessions` | Organizations and multi-user | Web | yes | yes | – |
 | `GET /drive/entitlements` | Other | SDK and CLI, Android, Apple | yes | yes | – |
 | `GET /drive/health/hash-check` | Other | SDK and CLI, Windows | yes | yes | – |
 | `POST /drive/health/hash-check` | Other | SDK and CLI, Windows | yes | yes | – |

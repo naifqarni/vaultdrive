@@ -1,0 +1,1257 @@
+package server
+
+import (
+	"database/sql"
+	"encoding/base64"
+	"errors"
+	"net/http"
+	"strconv"
+	"strings"
+	"unicode/utf8"
+
+	"github.com/ProtonMail/gopenpgp/v2/crypto"
+
+	"github.com/naifqarni/vaultdrive/internal/store"
+)
+
+// Organization keys and members (multi-user support, part 2).
+//
+// The admin's client generates the organization key, locks it with a random
+// token and encrypts that token to the admin's user key (a "passwordless"
+// organization key). Members the admin creates get a user key that the
+// admin's client locks twice: with the member's password (their own copy)
+// and with a token encrypted to the organization key (the organization's
+// copy). Their address key tokens are encrypted to both. Other admins get
+// the organization key token as a key packet for their own key. The server
+// stores all of it and checks who may do what.
+
+const maxMemberNameLength = 100
+
+func (s *Server) memberRoutes() {
+	s.handle("POST /core/v4/organizations/keys", true, s.setOrganizationKeys)
+	s.handle("PUT /core/v4/organizations/keys", true, s.setOrganizationKeys)
+	s.handle("PUT /core/v4/organizations/keys/activate", true, s.activateOrganizationKey)
+	s.handle("PUT /core/v4/organizations/keys/signature", true, s.setOrganizationKeySignature)
+	s.handle("GET /core/v4/organizations/keys/backup", true, s.getOrganizationBackupKey)
+	s.handle("POST /core/v4/organizations/keys/backup", true, s.setOrganizationBackupKey)
+	s.handle("DELETE /core/v4/organizations/membership", true, s.leaveOrganization)
+	s.handle("GET /core/v4/organizations/members/without-recovery/count", true, func(c *ctx) (J, error) {
+		if _, err := c.requireOrgAdmin(); err != nil {
+			return nil, err
+		}
+		return J{"Count": 0}, nil
+	})
+
+	s.handle("GET /core/v4/members", true, s.listOrgMembers)
+	s.handle("POST /core/v4/members", true, s.createMember)
+	s.handle("GET /core/v4/members/me", true, s.getSelfMember)
+	s.handle("GET /core/v4/members/organizations", true, s.listUserOrganizations)
+	s.handle("POST /core/v4/members/addresses/available", true, s.memberAddressAvailable)
+	s.handle("GET /core/v4/members/{id}", true, s.getMember)
+	s.handle("DELETE /core/v4/members/{id}", true, s.deleteMember)
+	s.handle("GET /core/v4/members/{id}/addresses", true, s.listMemberAddresses)
+	s.handle("POST /core/v4/members/{id}/addresses", true, s.createMemberAddress)
+	s.handle("PUT /core/v4/members/{id}/addresses/order", true, s.orderMemberAddresses)
+	s.handle("PUT /core/v4/members/{id}/name", true, s.setMemberName)
+	s.handle("PUT /core/v4/members/{id}/quota", true, s.setMemberQuota)
+	s.handle("PUT /core/v4/members/{id}/role", true, s.setMemberRole)
+	s.handle("PUT /core/v4/members/{id}/vpn", true, s.setMemberLimit("max_vpn", "MaxVPN"))
+	s.handle("PUT /core/v4/members/{id}/ai", true, s.setMemberLimit("max_ai", "MaxAI"))
+	s.handle("PUT /core/v4/members/{id}/lumo", true, s.setMemberLimit("max_lumo", "MaxLumo"))
+	s.handle("PUT /core/v4/members/{id}/disable", true, s.setMemberState(memberStateDisabled))
+	s.handle("PUT /core/v4/members/{id}/enable", true, s.setMemberState(memberStateEnabled))
+	s.handle("POST /members/{id}/keys/setup", true, s.setupMemberKeys)
+	s.handle("POST /members/{id}/keys", true, s.createMemberAddressKey)
+	s.handle("DELETE /members/{id}/sessions", true, s.revokeMemberSessions)
+
+	// The organization's domain is the server's own: member addresses are
+	// made on it. It is always verified.
+	s.handle("GET /domains", true, s.listDomains)
+}
+
+// requirePasswordScope asks for the password before a sensitive
+// organization change, as Proton's API does; the client then shows its
+// password prompt and retries.
+func (c *ctx) requirePasswordScope() error {
+	if c.s.hasPasswordScope(c) {
+		return nil
+	}
+	return errf(http.StatusForbidden, codeMissingScope, "Please enter your password to continue")
+}
+
+// ---- Organization key ----
+
+type orgKeyToken struct {
+	MemberID            string
+	TokenKeyPacket      string
+	Signature           string
+	SignatureAddressID  string
+	EncryptionAddressID string
+}
+
+// setOrganizationKeys stores a new organization key (first setup, or a
+// rotation with PUT) with the tokens of every member key re-encrypted to it.
+func (s *Server) setOrganizationKeys(c *ctx) (J, error) {
+	var req struct {
+		PrivateKey       string
+		Signature        string
+		Token            string
+		BackupPrivateKey string
+		BackupKeySalt    string
+		Members          []struct {
+			ID               string
+			UserKeyTokens    []struct{ ID, Token string }
+			AddressKeyTokens []struct {
+				ID, Token, Signature, OrgSignature string
+			}
+		}
+		Tokens           []struct{ ID, Token string } // legacy key format
+		AdminInvitations []orgKeyToken
+		AdminActivations []orgKeyToken
+		IsKeyReset       bool
+	}
+	if err := c.body(&req); err != nil {
+		return nil, err
+	}
+	m, err := c.requireOrgAdmin()
+	if err != nil {
+		return nil, err
+	}
+	if err := c.requirePasswordScope(); err != nil {
+		return nil, err
+	}
+	if _, err := parseLockedKey(req.PrivateKey); err != nil {
+		return nil, err
+	}
+	passwordless := req.Token != "" && req.Signature != ""
+	if !passwordless && req.BackupPrivateKey == "" {
+		return nil, errf(http.StatusUnprocessableEntity, codeInvalidRequirements, "The organization key needs a token and a signature")
+	}
+	var dataPacket []byte
+	if passwordless {
+		msg, err := crypto.NewPGPMessageFromArmored(req.Token)
+		if err != nil {
+			return nil, errf(http.StatusUnprocessableEntity, codeInvalidValue, "Invalid organization key token")
+		}
+		split, err := msg.SplitMessage()
+		if err != nil {
+			return nil, errf(http.StatusUnprocessableEntity, codeInvalidValue, "Invalid organization key token")
+		}
+		dataPacket = split.GetBinaryDataPacket()
+	}
+	err = s.st.Tx(func(tx *sql.Tx) error {
+		var had sql.NullString
+		if err := tx.QueryRow(`SELECT private_key FROM organizations WHERE id=?`, m.id).Scan(&had); err != nil {
+			return err
+		}
+		if c.r.Method == http.MethodPost && had.Valid && !req.IsKeyReset {
+			return errf(http.StatusUnprocessableEntity, codeAlreadyExists, "The organization key is already set up")
+		}
+		if c.r.Method == http.MethodPut && !had.Valid {
+			return errf(http.StatusUnprocessableEntity, codeNotExists, "The organization has no key yet")
+		}
+		pl := 0
+		if passwordless {
+			pl = 1
+		}
+		if _, err := tx.Exec(`UPDATE organizations SET private_key=?, token=?, signature=?, passwordless=?, backup_private_key=?, backup_key_salt=?,
+			fingerprint_signature=NULL, fingerprint_signature_address=NULL WHERE id=?`,
+			req.PrivateKey, nullIfEmpty(req.Token), nullIfEmpty(req.Signature), pl, nullIfEmpty(req.BackupPrivateKey), nullIfEmpty(req.BackupKeySalt), m.id); err != nil {
+			return err
+		}
+		// The admin who made the key holds it through the organization's own
+		// token; every other admin loses access until given a copy below.
+		if _, err := tx.Exec(`UPDATE org_members SET org_key_token=NULL, org_key_signature=NULL, org_key_signature_address_id=NULL,
+			org_key_encryption_address_id=NULL, org_key_state=CASE WHEN role=2 THEN ? ELSE 0 END WHERE org_id=?`, orgKeyMissing, m.id); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(`UPDATE org_members SET org_key_state=? WHERE id=?`, orgKeyActive, m.memberID); err != nil {
+			return err
+		}
+		for _, list := range []struct {
+			tokens []orgKeyToken
+			state  int
+		}{{req.AdminActivations, orgKeyActive}, {req.AdminInvitations, orgKeyPending}} {
+			for _, t := range list.tokens {
+				if err := s.storeAdminToken(tx, m.id, t, dataPacket, list.state); err != nil {
+					return err
+				}
+			}
+		}
+		for _, mem := range req.Members {
+			uid, err := orgMemberUser(tx, m.id, mem.ID)
+			if err != nil {
+				return err
+			}
+			for _, k := range mem.UserKeyTokens {
+				if _, err := tx.Exec(`UPDATE org_member_keys SET org_token=? WHERE key_id IN (SELECT id FROM user_keys WHERE id=? AND user_id=?)`, k.Token, k.ID, uid); err != nil {
+					return err
+				}
+			}
+			for _, k := range mem.AddressKeyTokens {
+				res, err := tx.Exec(`UPDATE address_keys SET token=?, signature=? WHERE id=? AND address_id IN (SELECT id FROM addresses WHERE user_id=?)`, k.Token, k.Signature, k.ID, uid)
+				if err != nil {
+					return err
+				}
+				if n, _ := res.RowsAffected(); n == 1 && k.OrgSignature != "" {
+					if _, err := tx.Exec(`INSERT INTO org_address_keys(key_id, org_signature) VALUES(?,?) ON CONFLICT(key_id) DO UPDATE SET org_signature=excluded.org_signature`, k.ID, k.OrgSignature); err != nil {
+						return err
+					}
+				}
+			}
+		}
+		for _, t := range req.Tokens {
+			if _, err := tx.Exec(`UPDATE org_member_keys SET org_token=? WHERE key_id=? AND key_id IN (SELECT k.id FROM user_keys k JOIN org_members m ON m.user_id=k.user_id WHERE m.org_id=?)`, t.Token, t.ID, m.id); err != nil {
+				return err
+			}
+		}
+		return s.notifyOrg(tx, m.id)
+	})
+	if err != nil {
+		return nil, err
+	}
+	return s.getOrganizationKeys(c)
+}
+
+// storeAdminToken gives an admin their copy of the organization key token:
+// the client's key packet for one of the admin's keys, joined to the data
+// packet of the organization's token.
+func (s *Server) storeAdminToken(tx *sql.Tx, orgID string, t orgKeyToken, dataPacket []byte, state int) error {
+	if _, err := orgMemberUser(tx, orgID, t.MemberID); err != nil {
+		return err
+	}
+	keyPacket, err := base64.StdEncoding.DecodeString(t.TokenKeyPacket)
+	if err != nil || len(keyPacket) == 0 || len(dataPacket) == 0 || t.Signature == "" {
+		return errf(http.StatusUnprocessableEntity, codeInvalidValue, "Invalid organization key token")
+	}
+	armored, err := crypto.NewPGPSplitMessage(keyPacket, dataPacket).GetPGPMessage().GetArmored()
+	if err != nil {
+		return errBadInput
+	}
+	var sigAddr any
+	if t.SignatureAddressID != "" {
+		var email string
+		if err := tx.QueryRow(`SELECT a.email FROM addresses a JOIN org_members m ON m.user_id=a.user_id WHERE a.id=? AND m.org_id=?`, t.SignatureAddressID, orgID).Scan(&email); err != nil {
+			return errf(http.StatusUnprocessableEntity, codeNotExists, "Signature address not found")
+		}
+		sigAddr = email
+	}
+	_, err = tx.Exec(`UPDATE org_members SET org_key_token=?, org_key_signature=?, org_key_signature_address_id=?, org_key_encryption_address_id=?, org_key_state=?
+		WHERE id=? AND org_id=?`, armored, t.Signature, sigAddr, nullIfEmpty(t.EncryptionAddressID), state, t.MemberID, orgID)
+	return err
+}
+
+// orgMemberUser returns the user of a member of an organization.
+func orgMemberUser(q querier, orgID, memberID string) (string, error) {
+	var uid sql.NullString
+	err := q.QueryRow(`SELECT user_id FROM org_members WHERE id=? AND org_id=?`, memberID, orgID).Scan(&uid)
+	if errors.Is(err, sql.ErrNoRows) || (err == nil && !uid.Valid) {
+		return "", errf(http.StatusUnprocessableEntity, codeNotExists, "Member not found")
+	}
+	return uid.String, err
+}
+
+// activateOrganizationKey: an invited admin replaces their invitation with
+// an activation for their own user key.
+func (s *Server) activateOrganizationKey(c *ctx) (J, error) {
+	var req struct{ TokenKeyPacket, Signature, PrivateKey string }
+	if err := c.body(&req); err != nil {
+		return nil, err
+	}
+	m, err := c.requireOrgAdmin()
+	if err != nil {
+		return nil, err
+	}
+	err = s.st.Tx(func(tx *sql.Tx) error {
+		var token sql.NullString
+		if err := tx.QueryRow(`SELECT token FROM organizations WHERE id=?`, m.id).Scan(&token); err != nil {
+			return err
+		}
+		if !token.Valid {
+			return errf(http.StatusUnprocessableEntity, codeNotExists, "The organization has no key")
+		}
+		msg, err := crypto.NewPGPMessageFromArmored(token.String)
+		if err != nil {
+			return err
+		}
+		split, err := msg.SplitMessage()
+		if err != nil {
+			return err
+		}
+		if err := s.storeAdminToken(tx, m.id, orgKeyToken{MemberID: m.memberID, TokenKeyPacket: req.TokenKeyPacket, Signature: req.Signature},
+			split.GetBinaryDataPacket(), orgKeyActive); err != nil {
+			return err
+		}
+		return s.notifyOrg(tx, m.id)
+	})
+	if err != nil {
+		return nil, err
+	}
+	return J{}, nil
+}
+
+func (s *Server) setOrganizationKeySignature(c *ctx) (J, error) {
+	var req struct{ AddressID, Signature string }
+	if err := c.body(&req); err != nil {
+		return nil, err
+	}
+	m, err := c.requireOrgAdmin()
+	if err != nil {
+		return nil, err
+	}
+	var email string
+	if err := s.st.DB.QueryRow(`SELECT email FROM addresses WHERE id=? AND user_id=?`, req.AddressID, c.userID).Scan(&email); err != nil {
+		return nil, errf(http.StatusUnprocessableEntity, codeNotExists, "Address not found")
+	}
+	if req.Signature == "" {
+		return nil, errBadInput
+	}
+	if _, err := s.st.DB.Exec(`UPDATE organizations SET fingerprint_signature=?, fingerprint_signature_address=? WHERE id=? AND private_key IS NOT NULL`,
+		req.Signature, email, m.id); err != nil {
+		return nil, err
+	}
+	return J{}, nil
+}
+
+func (s *Server) getOrganizationBackupKey(c *ctx) (J, error) {
+	m, err := c.requireOrgAdmin()
+	if err != nil {
+		return nil, err
+	}
+	var pk, salt sql.NullString
+	if err := s.st.DB.QueryRow(`SELECT backup_private_key, backup_key_salt FROM organizations WHERE id=?`, m.id).Scan(&pk, &salt); err != nil {
+		return nil, err
+	}
+	if !pk.Valid {
+		return nil, errNotFound
+	}
+	return J{"PrivateKey": pk.String, "KeySalt": salt.String}, nil
+}
+
+func (s *Server) setOrganizationBackupKey(c *ctx) (J, error) {
+	var req struct{ PrivateKey, KeySalt string }
+	if err := c.body(&req); err != nil {
+		return nil, err
+	}
+	m, err := c.requireOrgAdmin()
+	if err != nil {
+		return nil, err
+	}
+	if _, err := parseLockedKey(req.PrivateKey); err != nil {
+		return nil, err
+	}
+	if _, err := s.st.DB.Exec(`UPDATE organizations SET backup_private_key=?, backup_key_salt=? WHERE id=?`, req.PrivateKey, req.KeySalt, m.id); err != nil {
+		return nil, err
+	}
+	return J{}, nil
+}
+
+// leaveOrganization: a member who is not the owner leaves and gets an
+// organization of their own again.
+func (s *Server) leaveOrganization(c *ctx) (J, error) {
+	if !s.planEnabled() {
+		return nil, errNotFound
+	}
+	m, err := s.orgOf(s.st.DB, c.userID)
+	if err != nil {
+		return nil, err
+	}
+	if m.owner {
+		return nil, errf(http.StatusUnprocessableEntity, codeNotAllowed, "The owner cannot leave their own organization")
+	}
+	err = s.st.Tx(func(tx *sql.Tx) error {
+		if _, err := tx.Exec(`DELETE FROM org_member_keys WHERE key_id IN (SELECT id FROM user_keys WHERE user_id=?)`, c.userID); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(`DELETE FROM org_members WHERE id=?`, m.memberID); err != nil {
+			return err
+		}
+		if err := s.notifyOrg(tx, m.id); err != nil {
+			return err
+		}
+		return addUserEvent(tx, c.userID, userEventOrg)
+	})
+	if err != nil {
+		return nil, err
+	}
+	return J{}, nil
+}
+
+// ---- Members ----
+
+type memberRow struct {
+	id, orgID         string
+	userID            sql.NullString
+	role, private     int
+	state             int
+	owner             bool
+	maxVPN, maxAI     int64
+	maxLumo           int64
+	orgKeyState       int
+	inviteEmail       sql.NullString
+	inviteMaxSpace    sql.NullInt64
+	name, displayName sql.NullString
+	maxSpace          sql.NullInt64
+}
+
+const memberColumns = `m.id, m.org_id, m.user_id, m.role, m.private, m.state, m.owner, m.max_vpn, m.max_ai, m.max_lumo, m.org_key_state,
+	m.invite_email, m.invite_max_space, u.name, u.display_name, u.max_space`
+
+func scanMember(sc interface{ Scan(...any) error }) (memberRow, error) {
+	var r memberRow
+	err := sc.Scan(&r.id, &r.orgID, &r.userID, &r.role, &r.private, &r.state, &r.owner, &r.maxVPN, &r.maxAI, &r.maxLumo, &r.orgKeyState,
+		&r.inviteEmail, &r.inviteMaxSpace, &r.name, &r.displayName, &r.maxSpace)
+	return r, err
+}
+
+// memberOf returns a member of the caller's organization; only admins may
+// look at members other than themselves.
+func (c *ctx) memberOf(memberID string, adminOnly bool) (orgMembership, memberRow, error) {
+	var org orgMembership
+	var err error
+	if adminOnly {
+		org, err = c.requireOrgAdmin()
+	} else {
+		if !c.s.planEnabled() {
+			return org, memberRow{}, errNotFound
+		}
+		org, err = c.s.orgOf(c.s.st.DB, c.userID)
+	}
+	if err != nil {
+		return org, memberRow{}, err
+	}
+	if memberID == "me" {
+		memberID = org.memberID
+	}
+	if !adminOnly && org.role != memberRoleAdmin && memberID != org.memberID {
+		return org, memberRow{}, errf(http.StatusUnprocessableEntity, codeNotExists, "Member not found")
+	}
+	r, err := scanMember(c.s.st.DB.QueryRow(`SELECT `+memberColumns+` FROM org_members m LEFT JOIN users u ON u.id=m.user_id
+		WHERE m.id=? AND m.org_id=?`, memberID, org.id))
+	if errors.Is(err, sql.ErrNoRows) {
+		return org, r, errf(http.StatusUnprocessableEntity, codeNotExists, "Member not found")
+	}
+	return org, r, err
+}
+
+// memberJSON is the Member object an admin (or the member) sees.
+func (s *Server) memberJSON(r memberRow, selfUserID string, withAddresses bool) (J, error) {
+	name := r.displayName.String
+	if name == "" {
+		name = r.name.String
+	}
+	if !r.userID.Valid {
+		name = r.inviteEmail.String
+	}
+	maxSpace := r.maxSpace.Int64
+	if !r.userID.Valid {
+		maxSpace = r.inviteMaxSpace.Int64
+	}
+	out := J{
+		"ID": r.id, "Role": r.role, "Private": r.private, "Type": 0, "AccessToOrgKey": r.orgKeyState, "ToMigrate": 0,
+		"MaxSpace": maxSpace, "MaxVPN": r.maxVPN, "MaxAI": r.maxAI, "MaxLumo": r.maxLumo, "NumAI": r.maxAI, "NumLumo": r.maxLumo,
+		"Name": name, "UsedSpace": 0, "Self": 0, "Subscriber": 0, "Keys": []J{}, "PublicKey": "", "BrokenSKL": 0,
+		"2faStatus": 0, "State": r.state, "TwoFactorRequiredTime": nil, "SSO": 0, "Unprivatization": nil, "Flags": 0,
+	}
+	if r.owner {
+		out["Subscriber"] = 1
+	}
+	if !r.userID.Valid {
+		out["State"] = memberStateInvited
+		if withAddresses {
+			out["Addresses"] = []J{}
+		}
+		return out, nil
+	}
+	uid := r.userID.String
+	if uid == selfUserID {
+		out["Self"] = 1
+	}
+	used, err := s.usedSpace(s.st.DB, uid)
+	if err != nil {
+		return nil, err
+	}
+	out["UsedSpace"] = used
+	var twoFA int
+	s.st.DB.QueryRow(`SELECT (SELECT COUNT(*) FROM totp WHERE user_id=?1) + 2*(SELECT COUNT(*)>0 FROM fido2_keys WHERE user_id=?1)`, uid).Scan(&twoFA)
+	out["2faStatus"] = twoFA
+
+	// The user keys: the organization's copy for readable members, so that
+	// admins can unlock them; for private members only that keys exist.
+	rows, err := s.st.DB.Query(`SELECT k.id, k.private_key, k.is_primary, mk.org_private_key, mk.org_token FROM user_keys k
+		LEFT JOIN org_member_keys mk ON mk.key_id=k.id WHERE k.user_id=? ORDER BY k.is_primary DESC`, uid)
+	if err != nil {
+		return nil, err
+	}
+	keys := []J{}
+	for rows.Next() {
+		var id, pk string
+		var primary int
+		var orgPK, orgToken sql.NullString
+		if err := rows.Scan(&id, &pk, &primary, &orgPK, &orgToken); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		k := J{"ID": id, "Primary": primary, "Active": 1, "Version": 3, "Flags": 3}
+		if r.private == 0 && orgPK.Valid {
+			k["PrivateKey"], k["Token"] = orgPK.String, orgToken.String
+		} else {
+			k["PrivateKey"] = pk
+		}
+		if pub, err := armoredPublicKey(pk); err == nil {
+			if key, err := crypto.NewKeyFromArmored(pub); err == nil {
+				k["Fingerprint"] = key.GetFingerprint()
+				k["Fingerprints"] = []string{key.GetFingerprint()}
+				if primary == 1 {
+					out["PublicKey"] = pub
+				}
+			}
+		}
+		keys = append(keys, k)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	out["Keys"] = keys
+	if withAddresses {
+		arows, err := s.st.DB.Query(`SELECT id, email FROM addresses WHERE user_id=? ORDER BY ord`, uid)
+		if err != nil {
+			return nil, err
+		}
+		addrs := []J{}
+		for arows.Next() {
+			var id, email string
+			if err := arows.Scan(&id, &email); err != nil {
+				arows.Close()
+				return nil, err
+			}
+			addrs = append(addrs, J{"ID": id, "Email": email, "Status": 1, "Type": 1, "Permissions": 7})
+		}
+		arows.Close()
+		out["Addresses"] = addrs
+	}
+	return out, nil
+}
+
+func (s *Server) listOrgMembers(c *ctx) (J, error) {
+	if !s.planEnabled() {
+		return nil, errf(http.StatusUnprocessableEntity, codeNotAllowed, "Multi-user support is not enabled on this server")
+	}
+	org, err := s.orgOf(s.st.DB, c.userID)
+	if err != nil {
+		return nil, err
+	}
+	q := c.r.URL.Query()
+	page, _ := strconv.Atoi(q.Get("Page"))
+	size, _ := strconv.Atoi(q.Get("PageSize"))
+	if size <= 0 || size > 500 {
+		size = 500
+	}
+	if page < 0 {
+		page = 0
+	}
+	withAddresses := q.Get("IncludeAddresses") == "1"
+	where, args := `m.org_id=?`, []any{org.id}
+	if org.role != memberRoleAdmin {
+		where, args = `m.id=?`, []any{org.memberID}
+	}
+	var total int
+	if err := s.st.DB.QueryRow(`SELECT COUNT(*) FROM org_members m WHERE `+where, args...).Scan(&total); err != nil {
+		return nil, err
+	}
+	rows, err := s.st.DB.Query(`SELECT `+memberColumns+` FROM org_members m LEFT JOIN users u ON u.id=m.user_id
+		WHERE `+where+` ORDER BY m.owner DESC, m.created, m.id LIMIT ? OFFSET ?`, append(args, size, page*size)...)
+	if err != nil {
+		return nil, err
+	}
+	var list []memberRow
+	for rows.Next() {
+		r, err := scanMember(rows)
+		if err != nil {
+			rows.Close()
+			return nil, err
+		}
+		list = append(list, r)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	out := []J{}
+	for _, r := range list {
+		j, err := s.memberJSON(r, c.userID, withAddresses)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, j)
+	}
+	return J{"Members": out, "Total": total}, nil
+}
+
+func (s *Server) getMember(c *ctx) (J, error) {
+	_, r, err := c.memberOf(c.r.PathValue("id"), false)
+	if err != nil {
+		return nil, err
+	}
+	j, err := s.memberJSON(r, c.userID, false)
+	if err != nil {
+		return nil, err
+	}
+	return J{"Member": j}, nil
+}
+
+func (s *Server) getSelfMember(c *ctx) (J, error) {
+	if !s.planEnabled() {
+		return nil, errf(http.StatusUnprocessableEntity, codeNotExists, "You are not a member of an organization")
+	}
+	_, r, err := c.memberOf("me", false)
+	if err != nil {
+		return nil, err
+	}
+	j, err := s.memberJSON(r, c.userID, false)
+	if err != nil {
+		return nil, err
+	}
+	return J{"Member": j}, nil
+}
+
+// listUserOrganizations lists the organizations the user belongs to: one.
+func (s *Server) listUserOrganizations(c *ctx) (J, error) {
+	if !s.planEnabled() {
+		return J{"Organizations": []J{}}, nil
+	}
+	org, err := s.orgOf(s.st.DB, c.userID)
+	if err != nil {
+		return nil, err
+	}
+	var name string
+	var members int
+	s.st.DB.QueryRow(`SELECT name, (SELECT COUNT(*) FROM org_members WHERE org_id=?1) FROM organizations WHERE id=?1`, org.id).Scan(&name, &members)
+	addrIDs := []string{}
+	rows, err := s.st.DB.Query(`SELECT id FROM addresses WHERE user_id=? ORDER BY ord`, c.userID)
+	if err != nil {
+		return nil, err
+	}
+	for rows.Next() {
+		var id string
+		rows.Scan(&id)
+		addrIDs = append(addrIDs, id)
+	}
+	rows.Close()
+	return J{"Organizations": []J{{
+		"MemberRole": org.role, "MemberState": memberStateEnabled, "MaxMembers": s.plan().MaxMembers, "Status": 1,
+		"UsedMembers": members, "OrganizationID": org.id, "OrganizationName": name, "IsPrimary": true, "AddressIDs": addrIDs,
+	}}}, nil
+}
+
+// createMember creates a sub-user: an account in the organization that
+// signs in with the password the admin chose (its SRP verifier is in Auth).
+// Its keys and addresses are added next.
+func (s *Server) createMember(c *ctx) (J, error) {
+	var req struct {
+		Name              string
+		Private           int
+		MaxSpace          int64
+		MaxVPN            int64
+		MaxAI             int64
+		MaxLumo           int64
+		TemporaryPassword bool
+		Auth              *srpAuth
+		Invitation        *struct {
+			Email, Data, Signature string
+			PrivateIntent          bool
+		}
+	}
+	if err := c.body(&req); err != nil {
+		return nil, err
+	}
+	org, err := c.requireOrgAdmin()
+	if err != nil {
+		return nil, err
+	}
+	if err := c.requirePasswordScope(); err != nil {
+		return nil, err
+	}
+	if req.Invitation != nil || req.Auth == nil {
+		return nil, errf(http.StatusUnprocessableEntity, codeNotAllowed,
+			"This server sends no email, so users are created with a password rather than invited by email or login link")
+	}
+	name := strings.TrimSpace(req.Name)
+	if name == "" || utf8.RuneCountInString(name) > maxMemberNameLength {
+		return nil, errf(http.StatusUnprocessableEntity, codeInvalidValue, "Invalid name")
+	}
+	if req.Private != 0 && req.Private != 1 {
+		return nil, errBadInput
+	}
+	salt, verifier, err := req.Auth.decode()
+	if err != nil {
+		return nil, err
+	}
+	memberID, userID := store.NewID(), store.NewID()
+	err = s.st.Tx(func(tx *sql.Tx) error {
+		if err := s.checkOrgCapacity(tx, org.id, req.MaxSpace, ""); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(`INSERT INTO users(id,name,display_name,srp_salt,srp_verifier,key_salt,max_space,created) VALUES(?,?,?,?,?,'',?,?)`,
+			userID, "member-"+memberID, name, salt, verifier, req.MaxSpace, store.Now()); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(`INSERT INTO org_members(id,org_id,user_id,role,private,state,owner,max_vpn,max_ai,max_lumo,temporary_password,created)
+			VALUES(?,?,?,?,?,1,0,?,?,?,?,?)`, memberID, org.id, userID, memberRoleMember, req.Private, max(req.MaxVPN, 0), max(req.MaxAI, 0), max(req.MaxLumo, 0),
+			boolInt(req.TemporaryPassword), store.Now()); err != nil {
+			return err
+		}
+		return s.notifyOrg(tx, org.id)
+	})
+	if err != nil {
+		return nil, err
+	}
+	return s.getMember(c.withPath("id", memberID))
+}
+
+// checkOrgCapacity checks that the organization has room for one more
+// member (when exceptMember is empty) and for maxSpace more storage.
+func (s *Server) checkOrgCapacity(tx *sql.Tx, orgID string, maxSpace int64, exceptMember string) error {
+	p := s.plan()
+	if maxSpace < 0 {
+		return errf(http.StatusUnprocessableEntity, codeInvalidValue, "Invalid storage")
+	}
+	var members, assigned int64
+	if err := tx.QueryRow(`SELECT COUNT(*), COALESCE(SUM(COALESCE(u.max_space, m.invite_max_space, 0)),0) FROM org_members m
+		LEFT JOIN users u ON u.id=m.user_id WHERE m.org_id=? AND m.id<>?`, orgID, exceptMember).Scan(&members, &assigned); err != nil {
+		return err
+	}
+	if exceptMember == "" && members >= p.MaxMembers {
+		return errf(http.StatusUnprocessableEntity, codeNotAllowed, "The organization has no users left")
+	}
+	if assigned+maxSpace > p.OrgMaxSpace {
+		return errf(http.StatusUnprocessableEntity, codeNotAllowed, "Not enough storage left in the organization")
+	}
+	return nil
+}
+
+func nullIfEmpty(s string) any {
+	if s == "" {
+		return nil
+	}
+	return s
+}
+
+// withPath returns a copy of the request context with a path value set.
+func (c *ctx) withPath(name, value string) *ctx {
+	r := c.r.Clone(c.r.Context())
+	r.SetPathValue(name, value)
+	cc := *c
+	cc.r = r
+	return &cc
+}
+
+func (s *Server) memberAddressAvailable(c *ctx) (J, error) {
+	var req struct{ Local, Domain string }
+	if err := c.body(&req); err != nil {
+		return nil, err
+	}
+	if _, err := c.requireOrgAdmin(); err != nil {
+		return nil, err
+	}
+	email, err := c.memberEmail(req.Local, req.Domain)
+	if err != nil {
+		return nil, err
+	}
+	taken, err := s.nameTaken(email)
+	if err != nil {
+		return nil, err
+	}
+	if taken {
+		return nil, errf(http.StatusConflict, codeEmailTaken, "Email address already used")
+	}
+	return J{}, nil
+}
+
+// memberEmail checks and joins the parts of a new member address.
+func (c *ctx) memberEmail(local, domain string) (string, error) {
+	local = strings.TrimSpace(local)
+	if !strings.EqualFold(strings.TrimSpace(domain), c.domain()) {
+		return "", errf(http.StatusUnprocessableEntity, codeInvalidValue, "This domain is not available")
+	}
+	if !usernameRE.MatchString(local) {
+		return "", errf(http.StatusUnprocessableEntity, codeInvalidValue, "Invalid address")
+	}
+	return strings.ToLower(local) + "@" + c.domain(), nil
+}
+
+func (s *Server) listMemberAddresses(c *ctx) (J, error) {
+	_, r, err := c.memberOf(c.r.PathValue("id"), false)
+	if err != nil {
+		return nil, err
+	}
+	if !r.userID.Valid {
+		return J{"Addresses": []J{}, "Total": 0}, nil
+	}
+	all, err := s.getAddresses(&ctx{s: s, w: c.w, r: c.r, userID: r.userID.String})
+	if err != nil {
+		return nil, err
+	}
+	list := all["Addresses"].([]J)
+	s.addOrgSignatures(list)
+	return J{"Addresses": list, "Total": len(list)}, nil
+}
+
+// addOrgSignatures adds the organization signatures of member address keys.
+func (s *Server) addOrgSignatures(addresses []J) {
+	for _, a := range addresses {
+		keys, _ := a["Keys"].([]J)
+		for _, k := range keys {
+			var sig string
+			if err := s.st.DB.QueryRow(`SELECT org_signature FROM org_address_keys WHERE key_id=?`, k["ID"]).Scan(&sig); err == nil {
+				k["OrgSignature"] = sig
+			}
+		}
+	}
+}
+
+func (s *Server) createMemberAddress(c *ctx) (J, error) {
+	var req struct {
+		Local, Domain string
+		DisableE2EE   bool
+	}
+	if err := c.body(&req); err != nil {
+		return nil, err
+	}
+	org, r, err := c.memberOf(c.r.PathValue("id"), true)
+	if err != nil {
+		return nil, err
+	}
+	if !r.userID.Valid {
+		return nil, errf(http.StatusUnprocessableEntity, codeNotAllowed, "The user has not joined yet")
+	}
+	email, err := c.memberEmail(req.Local, req.Domain)
+	if err != nil {
+		return nil, err
+	}
+	uid := r.userID.String
+	addrID := store.NewID()
+	err = s.st.Tx(func(tx *sql.Tx) error {
+		var n int
+		if err := tx.QueryRow(`SELECT COUNT(*) FROM users WHERE name=?1`, email).Scan(&n); err != nil || n > 0 {
+			if err == nil {
+				err = errf(http.StatusConflict, codeEmailTaken, "Email address already used")
+			}
+			return err
+		}
+		var ord int
+		if err := tx.QueryRow(`SELECT COALESCE(MAX(ord),0)+1 FROM addresses WHERE user_id=?`, uid).Scan(&ord); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(`INSERT INTO addresses(id,user_id,email,ord) VALUES(?,?,?,?)`, addrID, uid, email, ord); err != nil {
+			if strings.Contains(err.Error(), "UNIQUE") {
+				return errf(http.StatusConflict, codeEmailTaken, "Email address already used")
+			}
+			return err
+		}
+		// A new member signs in with their first address; their login
+		// name becomes that address too.
+		if ord == 1 {
+			if _, err := tx.Exec(`UPDATE users SET name=? WHERE id=? AND name=?`, email, uid, "member-"+r.id); err != nil {
+				return err
+			}
+		}
+		if err := addUserEvent(tx, uid, userEventUser); err != nil {
+			return err
+		}
+		return s.notifyOrg(tx, org.id)
+	})
+	if err != nil {
+		return nil, err
+	}
+	return s.addressByID(&ctx{s: s, w: c.w, r: c.r, userID: uid}, addrID)
+}
+
+func (s *Server) orderMemberAddresses(c *ctx) (J, error) {
+	var req struct{ AddressIDs []string }
+	if err := c.body(&req); err != nil {
+		return nil, err
+	}
+	_, r, err := c.memberOf(c.r.PathValue("id"), true)
+	if err != nil {
+		return nil, err
+	}
+	if !r.userID.Valid {
+		return nil, errNotFound
+	}
+	err = s.st.Tx(func(tx *sql.Tx) error {
+		for i, id := range req.AddressIDs {
+			res, err := tx.Exec(`UPDATE addresses SET ord=? WHERE id=? AND user_id=?`, i+1, id, r.userID.String)
+			if err != nil {
+				return err
+			}
+			if n, _ := res.RowsAffected(); n != 1 {
+				return errf(http.StatusUnprocessableEntity, codeNotExists, "Address not found")
+			}
+		}
+		return addUserEvent(tx, r.userID.String, userEventUser)
+	})
+	if err != nil {
+		return nil, err
+	}
+	return J{}, nil
+}
+
+// setupMemberKeys stores a new member's first user key (the member's copy,
+// locked with their password, and the organization's copy) and its address
+// keys.
+func (s *Server) setupMemberKeys(c *ctx) (J, error) {
+	var req struct {
+		KeySalt     string
+		AddressKeys []struct {
+			AddressID, PrivateKey, Token, Signature, OrgSignature string
+		}
+		UserKey struct{ PrivateKey, OrgPrivateKey, OrgToken string }
+		Auth    *srpAuth
+	}
+	if err := c.body(&req); err != nil {
+		return nil, err
+	}
+	org, r, err := c.memberOf(c.r.PathValue("id"), true)
+	if err != nil {
+		return nil, err
+	}
+	if !r.userID.Valid || r.private == 1 {
+		return nil, errf(http.StatusUnprocessableEntity, codeNotAllowed, "Keys of this user are set up by the user")
+	}
+	if salt, err := base64.StdEncoding.DecodeString(req.KeySalt); err != nil || len(salt) != 16 {
+		return nil, errf(http.StatusUnprocessableEntity, codeInvalidValue, "Invalid key salt")
+	}
+	if _, err := parseLockedKey(req.UserKey.PrivateKey); err != nil {
+		return nil, err
+	}
+	if _, err := parseLockedKey(req.UserKey.OrgPrivateKey); err != nil {
+		return nil, err
+	}
+	if req.UserKey.OrgToken == "" {
+		return nil, errf(http.StatusUnprocessableEntity, codeInvalidRequirements, "The organization copy needs a token")
+	}
+	var srpSalt, verifier []byte
+	if req.Auth != nil {
+		if srpSalt, verifier, err = req.Auth.decode(); err != nil {
+			return nil, err
+		}
+	}
+	uid := r.userID.String
+	err = s.st.Tx(func(tx *sql.Tx) error {
+		var n int
+		if err := tx.QueryRow(`SELECT COUNT(*) FROM user_keys WHERE user_id=?`, uid).Scan(&n); err != nil {
+			return err
+		}
+		if n > 0 {
+			return errf(http.StatusUnprocessableEntity, codeKeysAlreadySet, "Keys are already set up")
+		}
+		keyID := store.NewID()
+		if _, err := tx.Exec(`INSERT INTO user_keys(id,user_id,private_key,is_primary) VALUES(?,?,?,1)`, keyID, uid, req.UserKey.PrivateKey); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(`INSERT INTO org_member_keys(key_id,org_private_key,org_token) VALUES(?,?,?)`, keyID, req.UserKey.OrgPrivateKey, req.UserKey.OrgToken); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(`UPDATE users SET key_salt=? WHERE id=?`, req.KeySalt, uid); err != nil {
+			return err
+		}
+		if verifier != nil {
+			if _, err := tx.Exec(`UPDATE users SET srp_salt=?, srp_verifier=? WHERE id=?`, srpSalt, verifier, uid); err != nil {
+				return err
+			}
+		}
+		for i, ak := range req.AddressKeys {
+			id, err := s.insertAddressKey(tx, uid, addressKeyInput{AddressID: ak.AddressID, PrivateKey: ak.PrivateKey, Token: ak.Token, Signature: ak.Signature, Primary: boolInt(i == 0)})
+			if err != nil {
+				return err
+			}
+			if ak.OrgSignature != "" {
+				if _, err := tx.Exec(`INSERT INTO org_address_keys(key_id,org_signature) VALUES(?,?)`, id, ak.OrgSignature); err != nil {
+					return err
+				}
+			}
+		}
+		if err := addUserEvent(tx, uid, userEventUser); err != nil {
+			return err
+		}
+		return s.notifyOrg(tx, org.id)
+	})
+	if err != nil {
+		return nil, err
+	}
+	return s.getMember(c)
+}
+
+// createMemberAddressKey adds a key to one of a member's addresses.
+func (s *Server) createMemberAddressKey(c *ctx) (J, error) {
+	var req struct {
+		AddressID, PrivateKey, Token, Signature, OrgSignature string
+		Primary                                               int
+	}
+	if err := c.body(&req); err != nil {
+		return nil, err
+	}
+	org, r, err := c.memberOf(c.r.PathValue("id"), true)
+	if err != nil {
+		return nil, err
+	}
+	if !r.userID.Valid || r.private == 1 {
+		return nil, errf(http.StatusUnprocessableEntity, codeNotAllowed, "Keys of this user are set up by the user")
+	}
+	var id string
+	err = s.st.Tx(func(tx *sql.Tx) error {
+		var err error
+		if id, err = s.insertAddressKey(tx, r.userID.String, addressKeyInput{AddressID: req.AddressID, PrivateKey: req.PrivateKey, Token: req.Token, Signature: req.Signature, Primary: req.Primary}); err != nil {
+			return err
+		}
+		if req.OrgSignature != "" {
+			if _, err := tx.Exec(`INSERT INTO org_address_keys(key_id,org_signature) VALUES(?,?)`, id, req.OrgSignature); err != nil {
+				return err
+			}
+		}
+		if err := addUserEvent(tx, r.userID.String, userEventUser); err != nil {
+			return err
+		}
+		return s.notifyOrg(tx, org.id)
+	})
+	if err != nil {
+		return nil, err
+	}
+	return J{"MemberKey": J{"ID": id, "Primary": req.Primary, "Active": 1, "Version": 3, "PrivateKey": req.PrivateKey, "Token": req.Token, "Signature": req.Signature}}, nil
+}
+
+func (s *Server) setMemberName(c *ctx) (J, error) {
+	var req struct{ Name string }
+	if err := c.body(&req); err != nil {
+		return nil, err
+	}
+	name := strings.TrimSpace(req.Name)
+	if name == "" || utf8.RuneCountInString(name) > maxMemberNameLength {
+		return nil, errf(http.StatusUnprocessableEntity, codeInvalidValue, "Invalid name")
+	}
+	return s.updateOrgMember(c, func(tx *sql.Tx, org orgMembership, r memberRow) error {
+		if !r.userID.Valid {
+			return errNotFound
+		}
+		_, err := tx.Exec(`UPDATE users SET display_name=? WHERE id=?`, name, r.userID.String)
+		return err
+	})
+}
+
+func (s *Server) setMemberQuota(c *ctx) (J, error) {
+	var req struct{ MaxSpace int64 }
+	if err := c.body(&req); err != nil {
+		return nil, err
+	}
+	return s.updateOrgMember(c, func(tx *sql.Tx, org orgMembership, r memberRow) error {
+		if err := s.checkOrgCapacity(tx, org.id, req.MaxSpace, r.id); err != nil {
+			return err
+		}
+		if !r.userID.Valid {
+			_, err := tx.Exec(`UPDATE org_members SET invite_max_space=? WHERE id=?`, req.MaxSpace, r.id)
+			return err
+		}
+		_, err := tx.Exec(`UPDATE users SET max_space=? WHERE id=?`, req.MaxSpace, r.userID.String)
+		return err
+	})
+}
+
+func (s *Server) setMemberLimit(column, field string) handler {
+	return func(c *ctx) (J, error) {
+		var req map[string]int64
+		if err := c.body(&req); err != nil {
+			return nil, err
+		}
+		v, ok := req[field]
+		if !ok || v < 0 {
+			return nil, errBadInput
+		}
+		return s.updateOrgMember(c, func(tx *sql.Tx, org orgMembership, r memberRow) error {
+			_, err := tx.Exec(`UPDATE org_members SET `+column+`=? WHERE id=?`, v, r.id)
+			return err
+		})
+	}
+}
+
+func (s *Server) setMemberState(state int) handler {
+	return func(c *ctx) (J, error) {
+		return s.updateOrgMember(c, func(tx *sql.Tx, org orgMembership, r memberRow) error {
+			if r.owner || r.id == org.memberID {
+				return errf(http.StatusUnprocessableEntity, codeNotAllowed, "You cannot disable yourself or the organization's owner")
+			}
+			if _, err := tx.Exec(`UPDATE org_members SET state=? WHERE id=?`, state, r.id); err != nil {
+				return err
+			}
+			if state == memberStateDisabled && r.userID.Valid {
+				_, err := tx.Exec(`DELETE FROM sessions WHERE user_id=?`, r.userID.String)
+				return err
+			}
+			return nil
+		})
+	}
+}
+
+// setMemberRole makes a member an admin or a plain member. A new admin of
+// a passwordless organization comes with their copy of the organization
+// key token: an activation for a readable member, an invitation for a
+// private one.
+func (s *Server) setMemberRole(c *ctx) (J, error) {
+	var req struct {
+		Role                      int
+		OrganizationKeyActivation *orgKeyToken
+		OrganizationKeyInvitation *orgKeyToken
+	}
+	if err := c.body(&req); err != nil {
+		return nil, err
+	}
+	if req.Role != memberRoleMember && req.Role != memberRoleAdmin {
+		return nil, errBadInput
+	}
+	if err := c.requirePasswordScope(); err != nil {
+		return nil, err
+	}
+	return s.updateOrgMember(c, func(tx *sql.Tx, org orgMembership, r memberRow) error {
+		if r.owner && req.Role != memberRoleAdmin {
+			return errf(http.StatusUnprocessableEntity, codeNotAllowed, "The organization's owner stays an admin")
+		}
+		if !r.userID.Valid {
+			return errf(http.StatusUnprocessableEntity, codeNotAllowed, "The user has not joined yet")
+		}
+		if req.Role == memberRoleMember {
+			_, err := tx.Exec(`UPDATE org_members SET role=1, org_key_state=0, org_key_token=NULL, org_key_signature=NULL,
+				org_key_signature_address_id=NULL, org_key_encryption_address_id=NULL WHERE id=?`, r.id)
+			if err == nil {
+				err = addUserEvent(tx, r.userID.String, userEventUser)
+			}
+			return err
+		}
+		if _, err := tx.Exec(`UPDATE org_members SET role=2, org_key_state=? WHERE id=?`, orgKeyMissing, r.id); err != nil {
+			return err
+		}
+		t, state := req.OrganizationKeyActivation, orgKeyActive
+		if t == nil {
+			t, state = req.OrganizationKeyInvitation, orgKeyPending
+		}
+		if t != nil {
+			var token sql.NullString
+			if err := tx.QueryRow(`SELECT token FROM organizations WHERE id=?`, org.id).Scan(&token); err != nil {
+				return err
+			}
+			msg, err := crypto.NewPGPMessageFromArmored(token.String)
+			if err != nil {
+				return errf(http.StatusUnprocessableEntity, codeNotAllowed, "The organization has no passwordless key")
+			}
+			split, err := msg.SplitMessage()
+			if err != nil {
+				return err
+			}
+			t.MemberID = r.id
+			if err := s.storeAdminToken(tx, org.id, *t, split.GetBinaryDataPacket(), state); err != nil {
+				return err
+			}
+		}
+		return addUserEvent(tx, r.userID.String, userEventUser)
+	})
+}
+
+// updateMember runs an admin's change to a member and answers the member.
+func (s *Server) updateOrgMember(c *ctx, fn func(*sql.Tx, orgMembership, memberRow) error) (J, error) {
+	org, r, err := c.memberOf(c.r.PathValue("id"), true)
+	if err != nil {
+		return nil, err
+	}
+	err = s.st.Tx(func(tx *sql.Tx) error {
+		if err := fn(tx, org, r); err != nil {
+			return err
+		}
+		if r.userID.Valid {
+			if err := addUserEvent(tx, r.userID.String, userEventOrg); err != nil {
+				return err
+			}
+		}
+		return s.notifyOrg(tx, org.id)
+	})
+	if err != nil {
+		return nil, err
+	}
+	return s.getMember(c)
+}
+
+// deleteMember removes a sub-user from the organization and closes their
+// account: sessions, keys, addresses and sign-in are removed. Their files
+// stay on disk until the operator removes them (see docs/self-hosting.md).
+func (s *Server) deleteMember(c *ctx) (J, error) {
+	org, r, err := c.memberOf(c.r.PathValue("id"), true)
+	if err != nil {
+		return nil, err
+	}
+	if err := c.requirePasswordScope(); err != nil {
+		return nil, err
+	}
+	if r.owner || r.id == org.memberID {
+		return nil, errf(http.StatusUnprocessableEntity, codeNotAllowed, "You cannot delete yourself or the organization's owner")
+	}
+	err = s.st.Tx(func(tx *sql.Tx) error {
+		if r.userID.Valid {
+			uid := r.userID.String
+			for _, q := range []string{
+				`DELETE FROM sessions WHERE user_id=?`,
+				`DELETE FROM org_address_keys WHERE key_id IN (SELECT k.id FROM address_keys k JOIN addresses a ON a.id=k.address_id WHERE a.user_id=?)`,
+				`DELETE FROM address_keys WHERE address_id IN (SELECT id FROM addresses WHERE user_id=?)`,
+				`DELETE FROM address_settings WHERE address_id IN (SELECT id FROM addresses WHERE user_id=?)`,
+				`DELETE FROM addresses WHERE user_id=?`,
+				`DELETE FROM org_member_keys WHERE key_id IN (SELECT id FROM user_keys WHERE user_id=?)`,
+			} {
+				if _, err := tx.Exec(q, uid); err != nil {
+					return err
+				}
+			}
+			// The account can no longer sign in: its name is freed and its
+			// verifier replaced with one no password matches.
+			if _, err := tx.Exec(`UPDATE users SET name=?, srp_verifier=zeroblob(256) WHERE id=?`, "deleted-"+uid, uid); err != nil {
+				return err
+			}
+		}
+		if _, err := tx.Exec(`DELETE FROM org_members WHERE id=?`, r.id); err != nil {
+			return err
+		}
+		return s.notifyOrg(tx, org.id)
+	})
+	if err != nil {
+		return nil, err
+	}
+	return J{}, nil
+}
+
+func (s *Server) revokeMemberSessions(c *ctx) (J, error) {
+	_, r, err := c.memberOf(c.r.PathValue("id"), true)
+	if err != nil {
+		return nil, err
+	}
+	if r.userID.Valid && r.userID.String != c.userID {
+		if _, err := s.st.DB.Exec(`DELETE FROM sessions WHERE user_id=?`, r.userID.String); err != nil {
+			return nil, err
+		}
+	}
+	return J{}, nil
+}
+
+// listDomains lists the organization's domains: the server's own.
+func (s *Server) listDomains(c *ctx) (J, error) {
+	if !s.planEnabled() {
+		return J{"Domains": []J{}, "Total": 0}, nil
+	}
+	org, err := s.orgOf(s.st.DB, c.userID)
+	if err != nil {
+		return nil, err
+	}
+	d := c.domain()
+	return J{"Domains": []J{{
+		"ID": "domain-" + org.id, "DomainName": d, "VerifyCode": "", "DkimPublicKey": "", "State": 1,
+		"CheckTime": org.created, "LastActiveTime": org.created, "WarnTime": 0, "VerifyState": 2, "MxState": 3,
+		"SpfState": 3, "DKIM": J{"State": 4, "Config": []J{}}, "DmarcState": 3,
+		"Flags": J{"mail-intent": true, "sso-intent": false, "dark-web-monitoring": false, "external-address": false},
+	}}, "Total": 1}, nil
+}
