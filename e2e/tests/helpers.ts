@@ -80,7 +80,7 @@ export const handleOnboarding = async (page: Page) => {
     await page.addLocatorHandler(modal, async () => {
         for (let i = 0; i < 10 && (await modal.isVisible().catch(() => false)); i++) {
             const button = modal
-                .getByRole('button', { name: /^(Get started|Next|Skip|Install later|Continue|Done|Close|Maybe later|Not now)$/i })
+                .getByRole('button', { name: /^(Get started|Next|Select theme|Skip|Install later|Continue|Done|Close|Maybe later|Not now)$/i })
                 .last();
             if (await button.isVisible().catch(() => false)) {
                 await button.click();
