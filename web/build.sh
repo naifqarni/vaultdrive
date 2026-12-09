@@ -26,6 +26,8 @@
 #     only behind feature flags the server keeps off (e2e/scripts/stub-docs-deps.mjs).
 #   - Error reports: the Sentry DSN compiled into each app is emptied, so nothing is reported.
 #   - Arabic: Drive and Docs get an ar_SA translation from Account's (web/scripts/add-arabic.mjs).
+#   - Optional branding: with BRAND_DOMAIN (and BRAND_NAME) set, e2e/scripts/brand.mjs replaces
+#     Proton's names, logos and links.
 # The http-only patches the e2e rig applies (SDK and websocket protocol) are not applied: a
 # production deployment is https.
 #
@@ -75,6 +77,12 @@ no_sentry() { # <app dir>: empty the DSNs in appConfig.ts
     fi
 }
 
+brand() { # <checkout>: optional rebranding, see e2e/scripts/brand.mjs
+    if [ -n "${BRAND_DOMAIN:-}" ]; then
+        node "$repo/e2e/scripts/brand.mjs" "$1"
+    fi
+}
+
 npmjs_protontech() { # <checkout>
     sed -i 's#^@protontech:registry=.*#@protontech:registry=https://registry.npmjs.org/#' "$1/.npmrc"
 }
@@ -107,6 +115,7 @@ build_drive() {
     no_sentry "$src/applications/drive"
     no_sentry "$src/applications/account"
     node "$repo/web/scripts/add-arabic.mjs" "$src" drive
+    brand "$src"
 
     local filters=(--filter 'proton-drive...' --filter 'proton-account...')
     (cd "$src" && CI=1 "${pnpm[@]}" install --frozen-lockfile --ignore-scripts "${filters[@]}")
@@ -131,6 +140,7 @@ build_docs() {
     no_sentry "$src/applications/docs"
     no_sentry "$src/applications/docs-editor"
     node "$repo/web/scripts/add-arabic.mjs" "$src" docs docs-editor
+    brand "$src"
 
     # @proton/activation is imported by @proton/components without being declared, so a
     # filtered install would skip it. Name it too.
