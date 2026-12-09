@@ -8,25 +8,25 @@ Each client's route list is a `docs/inventory/<client>-api.txt` file. Routes are
 
 | Client | Routes it calls | Implemented | Contract-tested |
 |---|---:|---:|---:|
-| SDK and CLI | 211 | 204 (96%) | 183 (86%) |
-| Android | 202 | 201 (99%) | 175 (86%) |
+| SDK and CLI | 211 | 204 (96%) | 185 (87%) |
+| Android | 202 | 201 (99%) | 177 (87%) |
 | Apple | 170 | 170 (100%) | 153 (90%) |
 | Docs | 35 | 34 (97%) | 34 (97%) |
-| Web | 206 | 188 (91%) | 176 (85%) |
+| Web | 206 | 188 (91%) | 179 (86%) |
 | Windows | 74 | 74 (100%) | 72 (97%) |
-| **All clients (distinct routes)** | 453 | 426 (94%) | 373 (82%) |
+| **All clients (distinct routes)** | 453 | 426 (94%) | 376 (83%) |
 
 **By feature area (all clients)**
 
 | Area | Routes | Implemented | Contract-tested |
 |---|---:|---:|---:|
-| Account (login, keys, sessions) | 168 | 155 (92%) | 138 (82%) |
+| Account (login, keys, sessions) | 168 | 155 (92%) | 139 (82%) |
 | Computers (sync devices) | 5 | 5 (100%) | 5 (100%) |
 | Docs (documents, comments, real-time) | 32 | 32 (100%) | 32 (100%) |
 | Events | 5 | 5 (100%) | 5 (100%) |
 | Files, revisions and blocks | 29 | 24 (82%) | 24 (82%) |
-| Folders and links | 21 | 19 (90%) | 18 (85%) |
-| Other | 18 | 18 (100%) | 17 (94%) |
+| Folders and links | 21 | 19 (90%) | 19 (90%) |
+| Other | 18 | 18 (100%) | 18 (100%) |
 | Other services (payments, feature flags, telemetry, ...) | 51 | 45 (88%) | 31 (60%) |
 | Photos and albums | 29 | 29 (100%) | 28 (96%) |
 | Public links | 37 | 37 (100%) | 20 (54%) |
@@ -105,7 +105,7 @@ Each client's route list is a `docs/inventory/<client>-api.txt` file. Routes are
 | `PUT /core/v4/features/{id}/value` | Account (login, keys, sessions) | Android, Web | yes | yes |
 | `GET /core/v4/images` | Account (login, keys, sessions) | Docs | – | – |
 | `GET /core/v4/keys` | Account (login, keys, sessions) | Android, Web | yes | yes |
-| `POST /core/v4/keys` | Account (login, keys, sessions) | Android, Web | yes | – |
+| `POST /core/v4/keys` | Account (login, keys, sessions) | Android, Web | yes | yes |
 | `POST /core/v4/keys/address` | Account (login, keys, sessions) | Android, Web | yes | yes |
 | `PUT /core/v4/keys/address/active` | Account (login, keys, sessions) | Web | – | – |
 | `PUT /core/v4/keys/address/{param}` | Account (login, keys, sessions) | Web | – | – |
@@ -296,7 +296,7 @@ Each client's route list is a `docs/inventory/<client>-api.txt` file. Routes are
 | `GET /drive/volumes/{volumeID}/folders/{linkID}/calculate-descendents-size` | Folders and links | SDK and CLI | yes | yes |
 | `POST /drive/volumes/{volumeID}/links/fetch_metadata` | Folders and links | SDK and CLI, Apple, Web | yes | yes |
 | `PUT /drive/volumes/{volumeID}/links/move-multiple` | Folders and links | SDK and CLI, Android, Apple | yes | yes |
-| `PUT /drive/volumes/{volumeID}/links/transfer-multiple` | Folders and links | SDK and CLI, Android, Web | yes | – |
+| `PUT /drive/volumes/{volumeID}/links/transfer-multiple` | Folders and links | SDK and CLI, Android, Web | yes | yes |
 | `GET /drive/volumes/{volumeID}/links/{linkID}/context` | Folders and links | SDK and CLI, Android, Apple, Web, Windows | yes | yes |
 | `POST /drive/volumes/{volumeID}/links/{linkID}/copy` | Folders and links | SDK and CLI, Android, Apple | yes | yes |
 | `GET /drive/entitlements` | Other | SDK and CLI, Android, Apple | yes | yes |
@@ -311,7 +311,7 @@ Each client's route list is a `docs/inventory/<client>-api.txt` file. Routes are
 | `POST /drive/report/share` | Other | SDK and CLI | yes | yes |
 | `POST /drive/report/url` | Other | SDK and CLI | yes | yes |
 | `GET /drive/sanitization/mhk` | Other | SDK and CLI, Web | yes | yes |
-| `POST /drive/sanitization/mhk` | Other | SDK and CLI, Web | yes | – |
+| `POST /drive/sanitization/mhk` | Other | SDK and CLI, Web | yes | yes |
 | `GET /drive/v2/checklist/get-started` | Other | SDK and CLI, Apple, Web | yes | yes |
 | `POST /drive/v2/checklist/get-started/seen-completed-list` | Other | SDK and CLI, Web | yes | yes |
 | `GET /drive/v2/onboarding` | Other | SDK and CLI | yes | yes |
