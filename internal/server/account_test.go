@@ -410,10 +410,64 @@ func TestCookieSessions(t *testing.T) {
 		t.Fatal(res)
 	}
 	jar, _ := cookiejar.New(nil)
+
+	// The web client first moves the guest session it signs in over into
+	// cookies. That session reaches no account data.
+	guest := c.ok("POST", "/auth/v4/sessions", J{})
+	guestJar, _ := cookiejar.New(nil)
+	g := &browser{t: t, base: c.base, hc: &http.Client{Jar: guestJar}, uid: guest["UID"].(string)}
+	if status, out := g.call("POST", "/auth/v4/cookies", J{"UID": guest["UID"], "RefreshToken": "wrong", "State": "g"},
+		map[string]string{"Authorization": "Bearer " + guest["AccessToken"].(string)}); status != 422 {
+		t.Fatalf("guest cookies with a wrong refresh token: %d %v", status, out)
+	}
+	if status, out := g.call("POST", "/auth/v4/cookies", J{"UID": guest["UID"], "RefreshToken": guest["RefreshToken"], "State": "g"},
+		map[string]string{"Authorization": "Bearer wrong"}); status != 401 {
+		t.Fatalf("guest cookies with a wrong access token: %d %v", status, out)
+	}
+	if status, out := g.call("POST", "/auth/v4/cookies", J{"UID": guest["UID"], "RefreshToken": guest["RefreshToken"], "State": "g"},
+		map[string]string{"Authorization": "Bearer " + guest["AccessToken"].(string)}); status != 200 || out["UID"] != guest["UID"] {
+		t.Fatalf("guest cookies: %d %v", status, out)
+	}
+	if status, _ := g.call("GET", "/core/v4/users", nil, nil); status != 401 {
+		t.Fatal("a guest cookie session reached account data")
+	}
+
+	// Signing in over the guest cookie session turns that same session (same
+	// UID, new cookies) into the signed-in one, as the web client expects.
+	_, ginfo := g.call("POST", "/auth/v4/info", J{"Username": "alice"}, nil)
+	sa, err := srp.NewAuth(int(ginfo["Version"].(float64)), "alice", []byte("correct horse"), ginfo["Salt"].(string), ginfo["Modulus"].(string), ginfo["ServerEphemeral"].(string))
+	if err != nil {
+		t.Fatal(err)
+	}
+	gproofs, err := sa.GenerateProofs(2048)
+	if err != nil {
+		t.Fatal(err)
+	}
+	status, out := g.call("POST", "/core/v4/auth", J{
+		"Username": "alice", "SRPSession": ginfo["SRPSession"], "PersistentCookies": 0,
+		"ClientEphemeral": base64.StdEncoding.EncodeToString(gproofs.ClientEphemeral),
+		"ClientProof":     base64.StdEncoding.EncodeToString(gproofs.ClientProof),
+	}, nil)
+	if status != 200 || out["UID"] != guest["UID"] {
+		t.Fatalf("login over the guest session: %d %v", status, out)
+	}
+	if status, out := g.call("GET", "/core/v4/users", nil, nil); status != 200 {
+		t.Fatalf("users after login over the guest session: %d %v", status, out)
+	}
+	if status, _ := g.call("POST", "/auth/refresh", J{}, nil); status != 200 {
+		t.Fatal("cookie refresh of the upgraded session")
+	}
+	if status, _ := g.call("GET", "/core/v4/users", nil, nil); status != 200 {
+		t.Fatal("users after refreshing the upgraded session")
+	}
+	if status, _ := g.call("DELETE", "/core/v4/auth", nil, nil); status != 200 {
+		t.Fatal("logout of the upgraded session")
+	}
+
 	b := &browser{t: t, base: c.base, hc: &http.Client{Jar: jar}, uid: c.uid}
 
 	// Hand the token session over to cookies.
-	status, out := b.call("POST", "/auth/v4/cookies", J{"UID": c.uid, "RefreshToken": res["RefreshToken"], "State": "s1", "Persistent": 1},
+	status, out = b.call("POST", "/auth/v4/cookies", J{"UID": c.uid, "RefreshToken": res["RefreshToken"], "State": "s1", "Persistent": 1},
 		map[string]string{"Authorization": "Bearer " + c.tok})
 	if status != 200 || out["State"] != "s1" || out["UID"] != c.uid {
 		t.Fatalf("cookies: %d %v", status, out)

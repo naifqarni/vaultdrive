@@ -31,10 +31,21 @@ if [ "$(git -C "$src" rev-parse -q --verify HEAD 2>/dev/null || true)" != "$WEBC
     git -C "$src" checkout -q -f FETCH_HEAD
 fi
 
-# Patch 1 of 1: drop Proton-internal test packages that only exist on Proton's private GitLab.
+# Patch 1 of 2: drop Proton-internal test packages that only exist on Proton's private GitLab.
 # prune-internal-deps.mjs explains why. Nothing in the Drive app uses them.
-git -C "$src" checkout -q -- pnpm-lock.yaml pnpm-workspace.yaml
+git -C "$src" checkout -q -- pnpm-lock.yaml pnpm-workspace.yaml .npmrc applications/drive/package.json
 node "$here/scripts/prune-internal-deps.mjs" "$src"
+
+# Optional: E2E_NO_PROTON_REGISTRY=1 builds without pkg.protontech.ch, which is not reachable from
+# every network.
+#  - Every @protontech package Drive needs is also on registry.npmjs.org with byte-identical
+#    tarballs, so that scope is installed from npmjs and the lockfile's hashes still check out.
+#  - @proton/proton-foundation-search (Drive's in-browser search engine) exists only on Proton's
+#    registry. It is replaced by a stub; search is then unavailable, nothing else changes.
+if [ "${E2E_NO_PROTON_REGISTRY:-}" = 1 ]; then
+    sed -i 's#^@protontech:registry=.*#@protontech:registry=https://registry.npmjs.org/#' "$src/.npmrc"
+    node "$here/scripts/stub-unpublished-deps.mjs" "$src"
+fi
 
 cd "$src"
 # --ignore-scripts: the root preinstall hook runs utilities/repo-rules/..., a directory that is
@@ -42,6 +53,19 @@ cd "$src"
 CI=1 pnpm install --frozen-lockfile --ignore-scripts --filter 'proton-drive...'
 # Run the dependency build scripts the workspace allow-lists (swc, esbuild, ...).
 pnpm rebuild --filter 'proton-drive...'
+
+# Patch 2 of 2: the Drive SDK turns the API host into "https://<host>/api", whatever the page's
+# own protocol. The rig serves the client over plain http, so let the SDK follow the page's
+# protocol instead. Over https (any real deployment) nothing changes. sed -i writes a new file,
+# so pnpm's shared store is left alone.
+sdk_config="$(ls -d node_modules/.pnpm/@protontech+drive-sdk@*/node_modules/@protontech/drive-sdk/dist/config.js | head -1)"
+if ! grep -q 'location.protocol' "$sdk_config"; then
+    grep -q '`https://${config.baseUrl}`' "$sdk_config" || {
+        echo "build-client: $sdk_config no longer has the https base URL; check the SDK patch." >&2
+        exit 1
+    }
+    sed -i 's#`https://${config.baseUrl}`#`${globalThis.location?.protocol === "http:" ? "http" : "https"}://${config.baseUrl}`#' "$sdk_config"
+fi
 
 cd applications/drive
 rm -rf dist
