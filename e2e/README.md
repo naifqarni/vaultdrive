@@ -79,6 +79,8 @@ npm run report                       # prints results/flows.md
 | `E2E_KEEP` | unset | `1` keeps the run's `e2e-<run>` folder instead of deleting it at the end. |
 | `E2E_CLEAN_EXTRA` | unset | Comma-separated names of more root folders to delete at the end (e.g. leftovers of an aborted run). |
 | `E2E_BUILD_ACCOUNT` | unset | Build step: `1` also builds Proton's Account app (sign-up), served for `account.*` hosts. |
+| `E2E_APP_MODE` | `standalone` | Build step: `sso` builds Drive as Proton deploys it, without its own sign-in page, into `dist-sso`. serve-client.mjs serves it for `drive.*` hosts. |
+| `DRIVE_SSO_DIST` | `dist-sso` next to `CLIENT_DIST` | serve-client: Drive built with `E2E_APP_MODE=sso`. |
 | `ACCOUNT_DIST` | `.cache/WebClients/applications/account/dist` | serve-client: the built Account app. |
 | `E2E_NO_PROTON_REGISTRY` | unset | Build step: install `@protontech/*` from registry.npmjs.org instead of `pkg.protontech.ch`. |
 
@@ -86,7 +88,8 @@ npm run report                       # prints results/flows.md
 
 | Flow | What it does |
 | --- | --- |
-| sign up | Opens `http://account.vaultdrive.localhost:4173/drive/signup` (Proton's Account app), creates a new account, saves the recovery phrase, keeps the display name, then signs in to Drive with it and waits for the file list. Skipped when the Account app is not served. The server needs sign-up enabled (`VAULTDRIVE_ALLOW_SIGNUP=1`). |
+| sign up | Opens `http://account.vaultdrive.localhost:4173/drive/signup` (Proton's Account app) and creates a new account. It saves the recovery phrase and keeps the display name. With Drive built in SSO mode it then expects the Account app to hand the session over to `drive.vaultdrive.localhost:4173`, so the file list shows with no second sign-in. With the standalone build it signs in there. Skipped when the Account app is not served. The server needs sign-up enabled (`VAULTDRIVE_ALLOW_SIGNUP=1`). |
+| sign in through the Account app | Opens Drive (SSO build) on `drive.vaultdrive.localhost:4173` and is sent to `account.vaultdrive.localhost:4173`. It signs in there and lands back in Drive with the file list. Skipped without the SSO build. |
 | log in | Signs in on the client's `/login` page and waits for the file list. |
 | create folder | Creates a folder and opens it. |
 | upload | Uploads a small text file into it. |
@@ -203,11 +206,12 @@ a running server can be used before it is rebuilt.
 
 ## Known gaps
 
-- **Sign up hand-over.** After sign-up the Account app hands its session to Drive on
-  `drive.<domain>`; the standalone Drive build cannot take a handed-over session and shows its
-  sign-in page, so the flow signs in there. Chromium resolves every `*.localhost` name to
-  loopback, which the Account app needs: it finds its API iframes (the anti-abuse challenge
-  frame, `/challenge/v4/html`, which the server serves) on `account-api.<domain>`.
+- **Sign up hand-over.** Only Drive built with `E2E_APP_MODE=sso` takes over the session the
+  Account app hands it, as Proton's own deployment does. See "Drive and Account on sibling hosts"
+  in `docs/self-hosting.md`, which covers real hosts behind nginx. The standalone build shows
+  its sign-in page instead. Chromium resolves every `*.localhost` name to loopback. The Account
+  app needs that: it loads its anti-abuse frames (`/challenge/v4/html` and `/challenge/v5/html`,
+  which the server serves) from `account-api.<domain>`.
 - **Public link host.** The rig opens a public link by its path and key on its own origin, so it
   works whatever host the client writes into the link.
 - **Search** is stubbed out (see above).
