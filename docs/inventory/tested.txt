@@ -1,4 +1,5 @@
 DELETE /auth/v4
+DELETE /auth/v4/reminder
 DELETE /auth/v4/sessions
 DELETE /auth/v4/sessions/forks/{selector}
 DELETE /auth/v4/sessions/{uid}
@@ -24,6 +25,7 @@ DELETE /drive/v2/urls/{token}/bookmark
 DELETE /drive/v2/volumes/{volumeID}/files/{linkID}/revisions/{revisionID}
 DELETE /drive/volumes/{volumeID}/photos/share/{shareID}
 DELETE /drive/volumes/{volumeID}/trash
+GET /account/v1/session-verifications
 GET /addresses
 GET /auth/modulus
 GET /auth/v4/devices
@@ -45,6 +47,7 @@ GET /core/v4/addresses
 GET /core/v4/addresses/{id}
 GET /core/v4/auth/modulus
 GET /core/v4/auth/scopes
+GET /core/v4/captcha
 GET /core/v4/domains/available
 GET /core/v4/events/latest
 GET /core/v4/events/{id}
@@ -151,14 +154,18 @@ GET /drive/volumes/{volumeID}/urls
 GET /feature/v2/frontend
 GET /importer/v1/importers
 GET /keys/salts
+GET /kt/epochs
 GET /kt/v1/epochs
 GET /kt/v1/verifiedepoch/{addressID}
 GET /payments/v4/methods
+GET /payments/v4/plans
 GET /payments/v4/plans/default
 GET /payments/v4/status/{appVendor}
 GET /payments/v4/subscription/latest
+GET /payments/v5/init
 GET /payments/v5/methods
 GET /payments/v5/plans
+GET /payments/v5/status
 GET /payments/v5/status/{appVendor}
 GET /payments/v5/subscription
 GET /payments/v6/plans/entitlements
@@ -183,6 +190,7 @@ POST /auth/v4/mnemonic
 POST /auth/v4/mnemonic/info
 POST /auth/v4/mnemonic/reauth
 POST /auth/v4/refresh
+POST /auth/v4/reminder
 POST /auth/v4/sessions
 POST /auth/v4/sessions/forks
 POST /auth/v4/sessions/payload
@@ -192,6 +200,7 @@ POST /core/v4/auth
 POST /core/v4/auth/info
 POST /core/v4/auth/refresh
 POST /core/v4/devices
+POST /core/v4/keys
 POST /core/v4/keys/address
 POST /core/v4/keys/setup
 POST /core/v4/labels
@@ -238,6 +247,7 @@ POST /drive/photos/volumes/{volumeID}/tags-migration
 POST /drive/recently-accessed-items
 POST /drive/report/share
 POST /drive/report/url
+POST /drive/sanitization/mhk
 POST /drive/search/extracted-data
 POST /drive/search/extraction-issues
 POST /drive/search/extraction-queue
@@ -370,6 +380,7 @@ PUT /drive/v2/volumes/{volumeID}/links/{linkID}/rename
 PUT /drive/v2/volumes/{volumeID}/trash/restore_multiple
 PUT /drive/volumes/{volumeID}/delete_locked
 PUT /drive/volumes/{volumeID}/links/move-multiple
+PUT /drive/volumes/{volumeID}/links/transfer-multiple
 PUT /keys/private
 PUT /kt/v1/verifiedepoch/{addressID}
 PUT /settings/password

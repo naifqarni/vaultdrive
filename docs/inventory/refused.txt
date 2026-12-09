@@ -1,0 +1,51 @@
+# Routes the server registers but refuses on purpose, with the error the
+# clients already handle. They never count as contract-tested, because a test
+# can only get the refusal; behaviour tests pin the status and code instead.
+# The coverage report shows them in their own column.
+#
+# Single sign-on devices and MDM login: no SSO or managed devices here.
+DELETE /auth/v4/devices/{deviceId}
+POST /auth/v4/devices
+POST /auth/v4/devices/{deviceId}
+POST /auth/v4/devices/{deviceId}/associate
+PUT /auth/v4/devices/{deviceId}/admin
+PUT /auth/v4/devices/{deviceId}/reject
+POST /vpn/v1/business/mdm-login
+# Organizations have one member and no organization keys.
+GET /core/v4/members/me/unprivatize
+GET /core/v4/organizations/keys
+GET /core/v4/organizations/keys/signature
+GET /core/v4/organizations/logo/{logoId}
+GET /core/v4/users/invitations/{id}
+POST /core/v4/users/invitations/{id}/accept
+POST /core/v4/users/invitations/{id}/reject
+POST /drive/organization/volumes
+# Accounts are deleted by the server operator.
+GET /core/v4/users/delete
+# Key transparency: the server publishes no epochs.
+GET /kt/v1/epochs/{epochID}
+GET /kt/v1/epochs/{epochID}/proof/{email}
+# Payments: nothing is sold, so there is no subscription, token or checkout.
+GET /payments/v4/subscription
+GET /payments/v4/tokens/{token}
+GET /payments/v5/resources/icons/{iconName}
+GET /payments/v5/tokens/{token}
+POST /payments/v4/subscription
+POST /payments/v4/subscription/check
+POST /payments/v4/tokens
+POST /payments/v5/subscription
+POST /payments/v5/subscription/check
+POST /payments/v5/tokens
+PUT /payments/v5/subscription/renew
+# Legacy photo sharing, replaced by albums.
+POST /drive/volumes/{volumeID}/photos/share
+# Volume restore: volumes are never locked here, so there is nothing to restore.
+PUT /drive/volumes/{volumeID}/restore
+# Web routes reached through shared packages (web-shared-api.txt): no
+# organization membership, no pending sign-in approvals, no Chargebee site and
+# no key transparency log.
+GET /core/v4/members/me
+POST /account/v1/session-verifications/{uid}/approve
+POST /account/v1/session-verifications/{uid}/deny
+GET /payments/v5/web-configuration
+GET /kt/v1/epochs/{epochID}/proof
