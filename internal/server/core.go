@@ -82,6 +82,12 @@ func newToken() string {
 func (s *Server) authenticate(c *ctx) error {
 	uid := c.r.Header.Get("x-pm-uid")
 	token, ok := strings.CutPrefix(c.r.Header.Get("Authorization"), "Bearer ")
+	if !ok && uid != "" {
+		// Web clients send the access token in a cookie (see websession.go).
+		if ck, err := c.r.Cookie("AUTH-" + uid); err == nil {
+			token, ok = ck.Value, true
+		}
+	}
 	unauthorized := errf(http.StatusUnauthorized, 401, "Invalid access token")
 	if uid == "" || !ok || token == "" {
 		return unauthorized
@@ -216,6 +222,7 @@ func (s *Server) authLogin(c *ctx) (J, error) {
 		uid, sess.user, hashToken(access), hashToken(refresh), time.Now().Add(accessTokenTTL).Unix(), store.Now()); err != nil {
 		return nil, err
 	}
+	s.dropUnauthSession(c.r.Header.Get("x-pm-uid"))
 	res := sessionJSON(uid, access, refresh)
 	res["UserID"] = sess.user
 	res["ServerProof"] = base64.StdEncoding.EncodeToString(serverProof)
@@ -243,6 +250,13 @@ func (s *Server) authRefresh(c *ctx) (J, error) {
 	if req.UID == "" {
 		req.UID = c.r.Header.Get("x-pm-uid")
 	}
+	fromCookie := false
+	if req.RefreshToken == "" && req.UID != "" {
+		// Web clients send the refresh token in a cookie (see websession.go).
+		if ck, err := c.r.Cookie("REFRESH-" + req.UID); err == nil {
+			req.RefreshToken, fromCookie = ck.Value, true
+		}
+	}
 	invalid := errf(http.StatusUnprocessableEntity, codeInvalidSession, "Invalid refresh token")
 	var refreshHash string
 	err := s.st.DB.QueryRow(`SELECT refresh_hash FROM sessions WHERE uid=?`, req.UID).Scan(&refreshHash)
@@ -260,11 +274,15 @@ func (s *Server) authRefresh(c *ctx) (J, error) {
 		hashToken(access), hashToken(refresh), time.Now().Add(accessTokenTTL).Unix(), req.UID); err != nil {
 		return nil, err
 	}
+	if fromCookie {
+		c.setSessionCookies(req.UID, access, refresh)
+	}
 	return sessionJSON(req.UID, access, refresh), nil
 }
 
 func (s *Server) authLogout(c *ctx) (J, error) {
 	_, err := s.st.DB.Exec(`DELETE FROM sessions WHERE uid=?`, c.uid)
+	c.clearSessionCookies(c.uid)
 	return J{}, err
 }
 

@@ -57,8 +57,9 @@ type Server struct {
 	OnSuccess func(pattern string)
 
 	mu    sync.Mutex
-	srp   map[string]*srpSession
-	fails map[string]*failCount
+	srp    map[string]*srpSession
+	fails  map[string]*failCount
+	unauth map[string]*unauthSession
 }
 
 type srpSession struct {
@@ -108,7 +109,7 @@ func New(cfg Config, st *store.Store) (*Server, error) {
 	}
 	s := &Server{
 		cfg: cfg, st: st, log: cfg.Logger, mux: http.NewServeMux(), secret: secret,
-		srp: map[string]*srpSession{}, fails: map[string]*failCount{},
+		srp: map[string]*srpSession{}, fails: map[string]*failCount{}, unauth: map[string]*unauthSession{},
 	}
 	s.registerRoutes()
 	return s, nil
@@ -119,6 +120,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	// Web clients reach the API under /api; native clients use the root.
 	if strings.HasPrefix(r.URL.Path, "/api/") {
 		r.URL.Path = strings.TrimPrefix(r.URL.Path, "/api")
+		r = withAPIPrefix(r, "/api")
 	}
 	w.Header().Set("Date", time.Now().UTC().Format(http.TimeFormat))
 	s.mux.ServeHTTP(w, r)
@@ -291,6 +293,7 @@ func (s *Server) registerRoutes() {
 	s.handle("GET /tests/ping", false, func(c *ctx) (J, error) { return J{}, nil })
 	s.handle("GET /core/v4/tests/ping", false, func(c *ctx) (J, error) { return J{}, nil })
 	s.coreRoutes()
+	s.webSessionRoutes()
 	s.driveRoutes()
 	s.fileRoutes()
 	s.sharingRoutes()
