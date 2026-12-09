@@ -78,8 +78,40 @@ CREATE TABLE IF NOT EXISTS shares(
   key TEXT NOT NULL,
   passphrase TEXT NOT NULL,
   passphrase_sig TEXT NOT NULL,
-  created INTEGER NOT NULL
+  created INTEGER NOT NULL,
+  passphrase_key_packet TEXT,
+  name_key_packet TEXT,
+  editors_can_share INTEGER NOT NULL DEFAULT 0
 );
+CREATE INDEX IF NOT EXISTS shares_link ON shares(link_id);
+CREATE TABLE IF NOT EXISTS invitations(
+  id TEXT PRIMARY KEY,
+  share_id TEXT NOT NULL REFERENCES shares(id),
+  inviter_email TEXT NOT NULL,
+  invitee_email TEXT NOT NULL COLLATE NOCASE,
+  invitee_user_id TEXT NOT NULL,
+  invitee_address_id TEXT NOT NULL,
+  permissions INTEGER NOT NULL,
+  key_packet TEXT NOT NULL,
+  key_packet_sig TEXT NOT NULL,
+  created INTEGER NOT NULL,
+  UNIQUE(share_id, invitee_user_id)
+);
+CREATE TABLE IF NOT EXISTS members(
+  id TEXT PRIMARY KEY,
+  share_id TEXT NOT NULL REFERENCES shares(id),
+  user_id TEXT NOT NULL,
+  address_id TEXT NOT NULL,
+  email TEXT NOT NULL,
+  inviter_email TEXT NOT NULL,
+  permissions INTEGER NOT NULL,
+  key_packet TEXT NOT NULL,
+  key_packet_sig TEXT NOT NULL,
+  session_key_sig TEXT NOT NULL,
+  created INTEGER NOT NULL,
+  UNIQUE(share_id, user_id)
+);
+CREATE INDEX IF NOT EXISTS members_user ON members(user_id);
 CREATE TABLE IF NOT EXISTS links(
   seq INTEGER PRIMARY KEY AUTOINCREMENT,
   id TEXT NOT NULL UNIQUE,

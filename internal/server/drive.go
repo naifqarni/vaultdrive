@@ -125,18 +125,110 @@ func optStr(p *string) any {
 	return *p
 }
 
-// ownVolume checks that the volume in the path belongs to the caller.
-func (c *ctx) ownVolume() (string, error) {
-	return c.s.checkVolume(c.userID, c.r.PathValue("volumeID"))
+const (
+	permRead  = 4
+	permWrite = 6  // read and write
+	permAdmin = 22 // read, write and manage sharing
+)
+
+// access describes what the caller may do in one volume. The owner of the
+// volume may do everything. A member of a share may read, and with the right
+// permissions change, the shared link and everything below it.
+type access struct {
+	userID, volumeID string
+	owner            bool
+	roots            map[string]int // share root link ID -> permissions
 }
 
-func (s *Server) checkVolume(userID, volumeID string) (string, error) {
+// access resolves the caller's rights in the volume named in the path.
+func (c *ctx) access() (*access, error) {
+	return c.s.volumeAccess(c.userID, c.r.PathValue("volumeID"))
+}
+
+func (s *Server) volumeAccess(userID, volumeID string) (*access, error) {
 	var owner string
 	err := s.st.DB.QueryRow(`SELECT user_id FROM volumes WHERE id=? AND state=1`, volumeID).Scan(&owner)
-	if errors.Is(err, sql.ErrNoRows) || (err == nil && owner != userID) {
-		return "", errNotFound
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, errNotFound
 	}
-	return volumeID, err
+	if err != nil {
+		return nil, err
+	}
+	a := &access{userID: userID, volumeID: volumeID, owner: owner == userID, roots: map[string]int{}}
+	if a.owner {
+		return a, nil
+	}
+	rows, err := s.st.DB.Query(`SELECT s.link_id, m.permissions FROM members m JOIN shares s ON s.id=m.share_id
+		WHERE m.user_id=? AND s.volume_id=?`, userID, volumeID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var linkID string
+		var perms int
+		if err := rows.Scan(&linkID, &perms); err != nil {
+			return nil, err
+		}
+		a.roots[linkID] |= perms
+	}
+	if len(a.roots) == 0 {
+		return nil, errNotFound // do not reveal that the volume exists
+	}
+	return a, rows.Err()
+}
+
+// perms returns the caller's permissions on a link, 0 when there are none.
+func (a *access) perms(q querier, linkID string) (int, error) {
+	if a.owner {
+		return permAdmin, nil
+	}
+	perms := 0
+	for cur, depth := linkID, 0; cur != "" && depth < 1000; depth++ {
+		perms |= a.roots[cur]
+		var parent sql.NullString
+		err := q.QueryRow(`SELECT parent_id FROM links WHERE volume_id=? AND id=?`, a.volumeID, cur).Scan(&parent)
+		if errors.Is(err, sql.ErrNoRows) {
+			return 0, nil
+		}
+		if err != nil {
+			return 0, err
+		}
+		cur = parent.String
+	}
+	return perms, nil
+}
+
+// need fails unless the caller holds all the wanted permission bits on a link.
+// A link the caller cannot see at all is reported as missing.
+func (a *access) need(q querier, linkID string, want int) error {
+	p, err := a.perms(q, linkID)
+	if err != nil {
+		return err
+	}
+	if p == 0 {
+		return errNotFound
+	}
+	if p&want != want {
+		return errf(http.StatusUnprocessableEntity, codeNotAllowed, "You do not have permission to do this")
+	}
+	return nil
+}
+
+// link loads a link after checking the caller's permissions on it.
+func (a *access) link(q querier, linkID string, want int) (*link, error) {
+	if err := a.need(q, linkID, want); err != nil {
+		return nil, err
+	}
+	return getLink(q, a.volumeID, linkID)
+}
+
+// ownerOnly fails for everyone but the owner of the volume.
+func (a *access) ownerOnly() error {
+	if !a.owner {
+		return errf(http.StatusUnprocessableEntity, codeNotAllowed, "Only the owner can do this")
+	}
+	return nil
 }
 
 func addEvent(q querier, volumeID string, typ int, l *link) error {
@@ -146,26 +238,39 @@ func addEvent(q querier, volumeID string, typ int, l *link) error {
 }
 
 // linkJSON renders a link with its folder or file details.
-func (s *Server) linkJSON(q querier, l *link, ownerEmail string) (J, error) {
-	var sharing any
+//
+// The root of a share carries the share's ID in Sharing: clients unlock such a
+// link with the share key. For a member, the shared link is the top of what
+// they can see, so its parent is hidden and their membership is attached.
+func (s *Server) linkJSON(q querier, a *access, l *link, ownerEmail string) (J, error) {
+	var sharing, membership any
 	var shareID string
-	err := q.QueryRow(`SELECT id FROM shares WHERE volume_id=? AND link_id=? AND type=2`, l.VolumeID, l.ID).Scan(&shareID)
+	err := q.QueryRow(`SELECT id FROM shares WHERE volume_id=? AND link_id=? ORDER BY type LIMIT 1`, l.VolumeID, l.ID).Scan(&shareID)
 	if err == nil {
 		sharing = J{"ShareID": shareID, "ShareURLID": nil}
 	} else if !errors.Is(err, sql.ErrNoRows) {
 		return nil, err
 	}
+	parentID := nullStr(l.ParentID)
+	var directPerms any
+	if !a.owner && a.roots[l.ID] != 0 {
+		parentID = nil
+		directPerms = a.roots[l.ID]
+		if membership, err = s.membershipJSON(q, a.userID, shareID); err != nil {
+			return nil, err
+		}
+	}
 	out := J{
 		"Link": J{
-			"LinkID": l.ID, "Type": l.Type, "ParentLinkID": nullStr(l.ParentID), "State": l.State,
+			"LinkID": l.ID, "Type": l.Type, "ParentLinkID": parentID, "State": l.State,
 			"CreateTime": l.Created, "ModifyTime": l.Modified, "TrashTime": nullInt(l.Trashed),
 			"Name": l.Name, "NameHash": nullStr(l.NameHash),
 			"NodeKey": l.NodeKey, "NodePassphrase": l.NodePass, "NodePassphraseSignature": l.NodePassSig,
 			"SignatureEmail": nullStr(l.SigEmail), "NameSignatureEmail": nullStr(l.NameSigEmail),
 			"OwnedBy":           J{"Email": ownerEmail, "Organization": nil},
-			"DirectPermissions": nil, "ThirdParty": false, "Sdk": true,
+			"DirectPermissions": directPerms, "ThirdParty": false, "Sdk": true,
 		},
-		"Sharing": sharing, "Membership": nil, "Folder": nil, "File": nil, "Album": nil,
+		"Sharing": sharing, "Membership": membership, "Folder": nil, "File": nil, "Album": nil,
 	}
 	if l.Type == linkFolder {
 		out["Folder"] = J{"NodeHashKey": nullStr(l.HashKey), "XAttr": nullStr(l.XAttr), "IsImported": false}
@@ -261,7 +366,7 @@ func (s *Server) getMyFiles(c *ctx) (J, error) {
 	if err != nil {
 		return nil, err
 	}
-	rootJSON, err := s.linkJSON(s.st.DB, root, email)
+	rootJSON, err := s.linkJSON(s.st.DB, &access{userID: c.userID, volumeID: volumeID, owner: true}, root, email)
 	if err != nil {
 		return nil, err
 	}
@@ -299,11 +404,14 @@ func (s *Server) listVolumes(c *ctx) (J, error) {
 }
 
 func (s *Server) getVolume(c *ctx) (J, error) {
-	id, err := c.ownVolume()
+	a, err := c.access()
 	if err != nil {
 		return nil, err
 	}
-	v, err := s.volumeJSON(id)
+	if err := a.ownerOnly(); err != nil {
+		return nil, err
+	}
+	v, err := s.volumeJSON(a.volumeID)
 	return J{"Volume": v}, err
 }
 
@@ -371,19 +479,43 @@ func (s *Server) shareJSON(userID, shareID string) (J, error) {
 	err := s.st.DB.QueryRow(`SELECT s.volume_id, s.type, s.link_id, s.creator, s.address_id, s.address_key_id, s.key, s.passphrase,
 		s.passphrase_sig, s.created, v.user_id, l.type FROM shares s JOIN volumes v ON v.id=s.volume_id JOIN links l ON l.id=s.link_id
 		WHERE s.id=?`, shareID).Scan(&volumeID, &typ, &linkID, &creator, &addressID, &addressKeyID, &key, &pass, &passSig, &created, &owner, &linkType)
-	if errors.Is(err, sql.ErrNoRows) || (err == nil && owner != userID) {
+	if errors.Is(err, sql.ErrNoRows) {
 		return nil, errNotFound
 	}
 	if err != nil {
 		return nil, err
 	}
+	var editorsCanShare bool
+	if err := s.st.DB.QueryRow(`SELECT editors_can_share FROM shares WHERE id=?`, shareID).Scan(&editorsCanShare); err != nil {
+		return nil, err
+	}
+	memberships := []J{}
+	perms := permAdmin
+	if owner != userID {
+		// A member sees the share through their own address and key packet.
+		var m member
+		m, err = getMember(s.st.DB, shareID, userID)
+		if err != nil {
+			return nil, err
+		}
+		if err := s.st.DB.QueryRow(`SELECT id FROM address_keys WHERE address_id=? AND is_primary=1`, m.AddressID).Scan(&addressKeyID); err != nil {
+			return nil, err
+		}
+		addressID, perms = m.AddressID, m.Permissions
+		memberships = append(memberships, J{
+			"MemberID": m.ID, "ShareID": shareID, "AddressID": m.AddressID, "AddressKeyID": addressKeyID, "Inviter": m.InviterEmail,
+			"Permissions": m.Permissions, "KeyPacket": m.KeyPacket, "KeyPacketSignature": m.KeyPacketSig,
+			"SessionKeySignature": m.SessionKeySig, "State": 1, "CreateTime": m.Created, "ModifyTime": m.Created,
+			"CreationTime": m.Created, "Unlockable": nil,
+		})
+	}
 	return J{
 		"ShareID": shareID, "VolumeID": volumeID, "Type": typ, "State": 1, "VolumeType": 1, "Creator": creator,
 		"Locked": false, "CreateTime": created, "ModifyTime": created, "CreationTime": created, "LinkID": linkID,
-		"PermissionsMask": 0, "LinkType": linkType, "Flags": map[bool]int{true: 1, false: 0}[typ == 1], "BlockSize": 4 << 20,
+		"PermissionsMask": perms, "LinkType": linkType, "Flags": map[bool]int{true: 1, false: 0}[typ == 1], "BlockSize": 4 << 20,
 		"VolumeSoftDeleted": false, "Key": key, "Passphrase": pass, "PassphraseSignature": passSig,
-		"AddressID": addressID, "AddressKeyID": addressKeyID, "Memberships": []J{}, "PossibleKeyPackets": []J{},
-		"RootLinkRecoveryPassphrase": nil, "EditorsCanShare": false,
+		"AddressID": addressID, "AddressKeyID": addressKeyID, "Memberships": memberships, "PossibleKeyPackets": []J{},
+		"RootLinkRecoveryPassphrase": nil, "EditorsCanShare": editorsCanShare,
 	}, nil
 }
 
@@ -428,28 +560,29 @@ func (c *ctx) linkIDs() ([]string, error) {
 }
 
 func (s *Server) loadLinks(c *ctx) (J, error) {
-	volumeID, err := c.ownVolume()
+	a, err := c.access()
 	if err != nil {
 		return nil, err
 	}
+	volumeID := a.volumeID
 	ids, err := c.linkIDs()
 	if err != nil {
 		return nil, err
 	}
-	email, err := s.primaryEmail(c.userID)
+	email, err := s.ownerEmail(volumeID)
 	if err != nil {
 		return nil, err
 	}
 	out := []J{}
 	for _, id := range ids {
-		l, err := getLink(s.st.DB, volumeID, id)
+		l, err := a.link(s.st.DB, id, permRead)
 		if err == errNotFound {
 			continue // unknown links are left out, not reported as an error
 		}
 		if err != nil {
 			return nil, err
 		}
-		j, err := s.linkJSON(s.st.DB, l, email)
+		j, err := s.linkJSON(s.st.DB, a, l, email)
 		if err != nil {
 			return nil, err
 		}
@@ -459,11 +592,12 @@ func (s *Server) loadLinks(c *ctx) (J, error) {
 }
 
 func (s *Server) listChildren(c *ctx) (J, error) {
-	volumeID, err := c.ownVolume()
+	a, err := c.access()
 	if err != nil {
 		return nil, err
 	}
-	parent, err := getLink(s.st.DB, volumeID, c.r.PathValue("linkID"))
+	volumeID := a.volumeID
+	parent, err := a.link(s.st.DB, c.r.PathValue("linkID"), permRead)
 	if err != nil {
 		return nil, err
 	}
@@ -539,10 +673,11 @@ func activeFolder(q querier, volumeID, id string) (*link, error) {
 }
 
 func (s *Server) createFolder(c *ctx) (J, error) {
-	volumeID, err := c.ownVolume()
+	a, err := c.access()
 	if err != nil {
 		return nil, err
 	}
+	volumeID := a.volumeID
 	var req struct {
 		ParentLinkID, NodeKey, NodeHashKey, NodePassphrase, NodePassphraseSignature, Name, Hash string
 		SignatureEmail, XAttr                                                                   *string
@@ -555,6 +690,9 @@ func (s *Server) createFolder(c *ctx) (J, error) {
 	}
 	id, now := store.NewID(), store.Now()
 	err = s.st.Tx(func(tx *sql.Tx) error {
+		if err := a.need(tx, req.ParentLinkID, permWrite); err != nil {
+			return err
+		}
 		if _, err := activeFolder(tx, volumeID, req.ParentLinkID); err != nil {
 			return err
 		}
@@ -576,10 +714,11 @@ func (s *Server) createFolder(c *ctx) (J, error) {
 }
 
 func (s *Server) renameLink(c *ctx) (J, error) {
-	volumeID, err := c.ownVolume()
+	a, err := c.access()
 	if err != nil {
 		return nil, err
 	}
+	volumeID := a.volumeID
 	var req struct {
 		Name                                             string
 		Hash, OriginalHash, NameSignatureEmail, MIMEType *string
@@ -591,7 +730,7 @@ func (s *Server) renameLink(c *ctx) (J, error) {
 		return nil, errBadInput
 	}
 	return J{}, s.st.Tx(func(tx *sql.Tx) error {
-		l, err := getLink(tx, volumeID, c.r.PathValue("linkID"))
+		l, err := a.link(tx, c.r.PathValue("linkID"), permWrite)
 		if err != nil {
 			return err
 		}
@@ -619,10 +758,11 @@ func (s *Server) renameLink(c *ctx) (J, error) {
 }
 
 func (s *Server) moveLink(c *ctx) (J, error) {
-	volumeID, err := c.ownVolume()
+	a, err := c.access()
 	if err != nil {
 		return nil, err
 	}
+	volumeID := a.volumeID
 	var req struct {
 		ParentLinkID, NodePassphrase, Name, Hash, OriginalHash      string
 		NodePassphraseSignature, SignatureEmail, NameSignatureEmail *string
@@ -634,12 +774,19 @@ func (s *Server) moveLink(c *ctx) (J, error) {
 		return nil, errBadInput
 	}
 	return J{}, s.st.Tx(func(tx *sql.Tx) error {
-		l, err := getLink(tx, volumeID, c.r.PathValue("linkID"))
+		l, err := a.link(tx, c.r.PathValue("linkID"), permWrite)
 		if err != nil {
 			return err
 		}
-		if !l.ParentID.Valid {
-			return errf(http.StatusUnprocessableEntity, codeInvalidRequirements, "The root folder cannot be moved")
+		if !l.ParentID.Valid || a.roots[l.ID] != 0 {
+			return errf(http.StatusUnprocessableEntity, codeInvalidRequirements, "This folder cannot be moved")
+		}
+		// Taking an item out of its folder needs write access there too.
+		if err := a.need(tx, l.ParentID.String, permWrite); err != nil {
+			return err
+		}
+		if err := a.need(tx, req.ParentLinkID, permWrite); err != nil {
+			return err
 		}
 		if req.OriginalHash != l.NameHash.String {
 			return errf(http.StatusUnprocessableEntity, codeInvalidRequirements, "The item was changed in the meantime")
@@ -686,10 +833,11 @@ func (s *Server) moveLink(c *ctx) (J, error) {
 }
 
 func (s *Server) checkAvailableHashes(c *ctx) (J, error) {
-	volumeID, err := c.ownVolume()
+	a, err := c.access()
 	if err != nil {
 		return nil, err
 	}
+	volumeID := a.volumeID
 	var req struct {
 		Hashes    []string
 		ClientUID []string
@@ -700,7 +848,7 @@ func (s *Server) checkAvailableHashes(c *ctx) (J, error) {
 	if len(req.Hashes) > maxBatch {
 		return nil, errBadInput
 	}
-	parent, err := getLink(s.st.DB, volumeID, c.r.PathValue("linkID"))
+	parent, err := a.link(s.st.DB, c.r.PathValue("linkID"), permRead)
 	if err != nil {
 		return nil, err
 	}
@@ -751,11 +899,12 @@ func descendants(q querier, volumeID, id string) ([]string, error) {
 }
 
 func (s *Server) folderSize(c *ctx) (J, error) {
-	volumeID, err := c.ownVolume()
+	a, err := c.access()
 	if err != nil {
 		return nil, err
 	}
-	l, err := getLink(s.st.DB, volumeID, c.r.PathValue("linkID"))
+	volumeID := a.volumeID
+	l, err := a.link(s.st.DB, c.r.PathValue("linkID"), permRead)
 	if err != nil {
 		return nil, err
 	}
@@ -775,11 +924,12 @@ func (s *Server) folderSize(c *ctx) (J, error) {
 }
 
 // perLink applies fn to each link and reports one result per link.
-func (s *Server) perLink(c *ctx, fn func(tx *sql.Tx, volumeID string, l *link) error) (J, error) {
-	volumeID, err := c.ownVolume()
+func (s *Server) perLink(c *ctx, want int, fn func(tx *sql.Tx, volumeID string, l *link) error) (J, error) {
+	a, err := c.access()
 	if err != nil {
 		return nil, err
 	}
+	volumeID := a.volumeID
 	ids, err := c.linkIDs()
 	if err != nil {
 		return nil, err
@@ -787,9 +937,18 @@ func (s *Server) perLink(c *ctx, fn func(tx *sql.Tx, volumeID string, l *link) e
 	responses := []J{}
 	for _, id := range ids {
 		err := s.st.Tx(func(tx *sql.Tx) error {
-			l, err := getLink(tx, volumeID, id)
+			l, err := a.link(tx, id, want)
 			if err != nil {
 				return err
+			}
+			if want == permAdmin {
+				if err := a.ownerOnly(); err != nil {
+					return err
+				}
+			}
+			// The folder a member was given cannot be removed by that member.
+			if a.roots[l.ID] != 0 {
+				return errf(422, codeNotAllowed, "Only the owner can remove a shared folder")
 			}
 			return fn(tx, volumeID, l)
 		})
@@ -808,7 +967,7 @@ func (s *Server) perLink(c *ctx, fn func(tx *sql.Tx, volumeID string, l *link) e
 }
 
 func (s *Server) trashLinks(c *ctx) (J, error) {
-	return s.perLink(c, func(tx *sql.Tx, volumeID string, l *link) error {
+	return s.perLink(c, permWrite, func(tx *sql.Tx, volumeID string, l *link) error {
 		if !l.ParentID.Valid {
 			return errf(422, codeInvalidRequirements, "The root folder cannot be trashed")
 		}
@@ -825,7 +984,7 @@ func (s *Server) trashLinks(c *ctx) (J, error) {
 }
 
 func (s *Server) restoreLinks(c *ctx) (J, error) {
-	return s.perLink(c, func(tx *sql.Tx, volumeID string, l *link) error {
+	return s.perLink(c, permAdmin, func(tx *sql.Tx, volumeID string, l *link) error {
 		if l.State != stateTrashed {
 			return errf(422, codeInvalidRequirements, "The item is not in the trash")
 		}
@@ -857,7 +1016,7 @@ func deleteTree(tx *sql.Tx, volumeID string, l *link) error {
 		if _, err := tx.Exec(`DELETE FROM revisions WHERE link_id=?`, id); err != nil {
 			return err
 		}
-		if _, err := tx.Exec(`DELETE FROM shares WHERE volume_id=? AND link_id=? AND type<>1`, volumeID, id); err != nil {
+		if err := deleteSharesOf(tx, volumeID, id); err != nil {
 			return err
 		}
 		if _, err := tx.Exec(`DELETE FROM links WHERE volume_id=? AND id=?`, volumeID, id); err != nil {
@@ -891,7 +1050,7 @@ func (s *Server) removeOrphanBlocks() {
 }
 
 func (s *Server) deleteTrashedLinks(c *ctx) (J, error) {
-	return s.perLink(c, func(tx *sql.Tx, volumeID string, l *link) error {
+	return s.perLink(c, permAdmin, func(tx *sql.Tx, volumeID string, l *link) error {
 		if l.State != stateTrashed {
 			return errf(422, codeInvalidRequirements, "The item is not in the trash")
 		}
@@ -901,7 +1060,7 @@ func (s *Server) deleteTrashedLinks(c *ctx) (J, error) {
 
 // deleteDraftLinks removes unfinished uploads.
 func (s *Server) deleteDraftLinks(c *ctx) (J, error) {
-	return s.perLink(c, func(tx *sql.Tx, volumeID string, l *link) error {
+	return s.perLink(c, permWrite, func(tx *sql.Tx, volumeID string, l *link) error {
 		if l.State != stateDraft {
 			return errf(422, codeInvalidRequirements, "Only unfinished uploads can be deleted this way")
 		}
@@ -910,10 +1069,14 @@ func (s *Server) deleteDraftLinks(c *ctx) (J, error) {
 }
 
 func (s *Server) listTrash(c *ctx) (J, error) {
-	volumeID, err := c.ownVolume()
+	a, err := c.access()
 	if err != nil {
 		return nil, err
 	}
+	if err := a.ownerOnly(); err != nil {
+		return nil, err
+	}
+	volumeID := a.volumeID
 	q := c.r.URL.Query()
 	page, _ := strconv.Atoi(q.Get("Page"))
 	size, _ := strconv.Atoi(q.Get("PageSize"))
@@ -948,10 +1111,14 @@ func (s *Server) listTrash(c *ctx) (J, error) {
 }
 
 func (s *Server) emptyTrash(c *ctx) (J, error) {
-	volumeID, err := c.ownVolume()
+	a, err := c.access()
 	if err != nil {
 		return nil, err
 	}
+	if err := a.ownerOnly(); err != nil {
+		return nil, err
+	}
+	volumeID := a.volumeID
 	err = s.st.Tx(func(tx *sql.Tx) error {
 		rows, err := tx.Query(`SELECT `+linkCols+` FROM links WHERE volume_id=? AND state=2`, volumeID)
 		if err != nil {
@@ -983,10 +1150,11 @@ func (s *Server) emptyTrash(c *ctx) (J, error) {
 }
 
 func (s *Server) latestEvent(c *ctx) (J, error) {
-	volumeID, err := c.ownVolume()
+	a, err := c.access()
 	if err != nil {
 		return nil, err
 	}
+	volumeID := a.volumeID
 	var id int64
 	if err := s.st.DB.QueryRow(`SELECT COALESCE(MAX(id),0) FROM events WHERE volume_id=?`, volumeID).Scan(&id); err != nil {
 		return nil, err
@@ -995,10 +1163,11 @@ func (s *Server) latestEvent(c *ctx) (J, error) {
 }
 
 func (s *Server) listEvents(c *ctx) (J, error) {
-	volumeID, err := c.ownVolume()
+	a, err := c.access()
 	if err != nil {
 		return nil, err
 	}
+	volumeID := a.volumeID
 	const pageSize = 500
 	since, perr := strconv.ParseInt(strings.TrimSpace(c.r.PathValue("eventID")), 10, 64)
 	var latest int64
@@ -1030,12 +1199,37 @@ func (s *Server) listEvents(c *ctx) (J, error) {
 		if len(events) == pageSize {
 			break
 		}
+		last = id
+		if !a.owner {
+			// Members only hear about changes inside what was shared with them.
+			p, err := a.perms(s.st.DB, linkID)
+			if err == nil && p == 0 && parent.Valid {
+				p, err = a.perms(s.st.DB, parent.String)
+			}
+			if err != nil {
+				return nil, err
+			}
+			if p == 0 {
+				continue
+			}
+			if a.roots[linkID] != 0 {
+				parent = sql.NullString{}
+			}
+		}
 		var shared int
 		s.st.DB.QueryRow(`SELECT COUNT(*) FROM shares WHERE link_id=? AND type=2`, linkID).Scan(&shared)
 		events = append(events, J{"EventID": strconv.FormatInt(id, 10), "EventType": typ,
 			"Link": J{"LinkID": linkID, "ParentLinkID": nullStr(parent), "IsShared": shared > 0, "IsTrashed": trashed}})
-		last = id
 	}
 	return J{"Events": events, "ConvertibleExternalInvitations": []J{}, "EventID": strconv.FormatInt(last, 10),
 		"More": last < latest, "Refresh": false, "DisableSdkQuotaChecks": true}, rows.Err()
+}
+
+// ownerEmail is the primary address of the owner of a volume.
+func (s *Server) ownerEmail(volumeID string) (string, error) {
+	var userID string
+	if err := s.st.DB.QueryRow(`SELECT user_id FROM volumes WHERE id=?`, volumeID).Scan(&userID); err != nil {
+		return "", err
+	}
+	return s.primaryEmail(userID)
 }
