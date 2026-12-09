@@ -32,7 +32,12 @@ browser sees a single origin: no CORS, and cookies work over plain http.
   are pinned in `webclients.lock`). The Playwright part runs on Node 22 or newer.
 - Network access to `registry.npmjs.org`, `github.com` and **`pkg.protontech.ch`**. The last one
   is Proton's own package registry: `@protontech/crypto`, the Drive SDK and about a dozen other
-  packages are published only there.
+  packages are published there. Without it, set `E2E_NO_PROTON_REGISTRY=1` for
+  `npm run build:client`: the `@protontech` packages then come from npmjs (same tarballs, the
+  lockfile hashes still hold), and `@proton/proton-foundation-search`, Drive's search engine,
+  which is only on Proton's registry, is replaced by the drop-in in
+  [`packages/proton-foundation-search`](packages/proton-foundation-search/README.md). Search
+  keeps working, in the browser.
 - The server under test, running, with one existing account.
 
 ## Run it
@@ -80,6 +85,11 @@ npm run report                       # prints results/flows.md
 | restore | Restores it and finds it back in its folder. |
 | share | Turns on the public link and reads it from the share dialog. |
 | open public link | Opens the link in a fresh browser with no session and downloads the file. |
+
+`tests/search.spec.ts` runs on its own: it signs in, uploads a file into a new folder, turns on
+Drive's in-browser search, finds the file by part of its name and by a word with a typo, checks
+that an unrelated word finds nothing and that no request carried the search terms, then deletes
+its folder.
 
 The flows share one signed-in page and build on each other, so they run in order. When one
 fails, the ones after it are reported as `not run`.
