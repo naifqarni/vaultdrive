@@ -389,4 +389,5 @@ func (s *Server) registerRoutes() {
 	s.miscRoutes()
 	s.photoRoutes()
 	s.docsRoutes()
+	s.webSharedRoutes()
 }
