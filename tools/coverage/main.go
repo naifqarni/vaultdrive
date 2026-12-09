@@ -4,7 +4,7 @@
 //
 // Run from the repository root:
 //
-//	E2EEDRIVE_RECORD_ROUTES=$PWD/docs/inventory/tested.txt go test ./internal/server/
+//	VAULTDRIVE_RECORD_ROUTES=$PWD/docs/inventory/tested.txt go test ./internal/server/
 //	go run ./tools/coverage
 package main
 
@@ -16,8 +16,8 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/naifqarni/endtoenddrive/internal/server"
-	"github.com/naifqarni/endtoenddrive/internal/store"
+	"github.com/naifqarni/vaultdrive/internal/server"
+	"github.com/naifqarni/vaultdrive/internal/store"
 )
 
 var param = regexp.MustCompile(`\{[^}]*\}`)

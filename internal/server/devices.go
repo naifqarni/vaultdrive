@@ -7,7 +7,7 @@ import (
 	"io"
 	"net/http"
 
-	"github.com/naifqarni/endtoenddrive/internal/store"
+	"github.com/naifqarni/vaultdrive/internal/store"
 )
 
 // A device ("computer") is a second root folder in the user's main volume,

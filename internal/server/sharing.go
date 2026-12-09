@@ -5,7 +5,7 @@ import (
 	"errors"
 	"net/http"
 
-	"github.com/naifqarni/endtoenddrive/internal/store"
+	"github.com/naifqarni/vaultdrive/internal/store"
 )
 
 // Sharing with other users of this server.

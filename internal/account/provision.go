@@ -18,8 +18,8 @@ import (
 	"github.com/ProtonMail/go-srp"
 	"github.com/ProtonMail/gopenpgp/v2/crypto"
 
-	"github.com/naifqarni/endtoenddrive/internal/srpmod"
-	"github.com/naifqarni/endtoenddrive/internal/store"
+	"github.com/naifqarni/vaultdrive/internal/srpmod"
+	"github.com/naifqarni/vaultdrive/internal/store"
 )
 
 // Params describes a new account.

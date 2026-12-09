@@ -3,7 +3,7 @@ package server_test
 import (
 	"testing"
 
-	"github.com/naifqarni/endtoenddrive/internal/account"
+	"github.com/naifqarni/vaultdrive/internal/account"
 )
 
 func deviceBody(c *client, typ int) J {

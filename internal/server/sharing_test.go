@@ -4,7 +4,7 @@ import (
 	"encoding/base64"
 	"testing"
 
-	"github.com/naifqarni/endtoenddrive/internal/account"
+	"github.com/naifqarni/vaultdrive/internal/account"
 )
 
 // TestSharing has alice share a folder with bob, then checks what bob can
