@@ -29,6 +29,7 @@ GET /core/v4/auth/modulus
 GET /core/v4/auth/scopes
 GET /core/v4/domains/available
 GET /core/v4/events/latest
+GET /core/v4/events/{id}
 GET /core/v4/features
 GET /core/v4/features/{code}
 GET /core/v4/keys
@@ -41,6 +42,7 @@ GET /core/v4/users
 GET /core/v4/users/available
 GET /core/v4/users/availableExternal
 GET /core/v5/events/{id}
+GET /core/v6/events/{id}
 GET /drive/devices
 GET /drive/me/active
 GET /drive/me/settings
@@ -53,6 +55,8 @@ GET /drive/search/extracted-data
 GET /drive/search/initialize
 GET /drive/shares
 GET /drive/shares/{shareID}
+GET /drive/shares/{shareID}/events/latest
+GET /drive/shares/{shareID}/events/{eventID}
 GET /drive/shares/{shareID}/urls
 GET /drive/unauth/v2/volumes/{volumeID}/folders/{linkID}/children
 GET /drive/urls/{token}/info
