@@ -7,7 +7,7 @@ import (
 
 	"github.com/ProtonMail/go-srp"
 
-	"github.com/naifqarni/endtoenddrive/internal/srpmod"
+	"github.com/naifqarni/vaultdrive/internal/srpmod"
 )
 
 // publicLogin runs the public link SRP handshake and returns the HTTP status
