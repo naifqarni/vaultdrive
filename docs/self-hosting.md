@@ -213,9 +213,12 @@ docker compose up -d --build
 docker compose ps                                    # wait for (healthy)
 ```
 
-The schema is created with `CREATE TABLE IF NOT EXISTS` and new tables are added at the end,
-so an upgrade needs no migration step. Going back to an older version is not supported: restore
-the backup taken before the upgrade instead.
+On start, the new version migrates the database schema if it needs to. Before it changes
+anything it writes a copy of the old database to `/data/migration-backups/` and logs the path;
+see [storage.md](storage.md#schema-migrations). `docker compose exec vaultdrive vaultdrive
+migrate` shows the schema version. Going back to an older version is not supported, and an
+older version refuses to open a database a newer one has migrated: restore the backup taken
+before the upgrade instead.
 
 Update Caddy with `docker compose pull caddy && docker compose up -d caddy`.
 
@@ -258,4 +261,5 @@ WantedBy=multi-user.target
 | `vaultdrive serve` | Runs the server. |
 | `vaultdrive user add -name NAME -email EMAIL [-quota-gb N]` | Creates an account. |
 | `vaultdrive backup -out DIR` | Writes a consistent backup of the data directory to `DIR`. |
+| `vaultdrive migrate [-apply]` | Shows the database schema version and pending migrations; `-apply` applies them (after a backup copy). Every other command migrates on start anyway. |
 | `vaultdrive healthcheck [-url URL]` | Exits 0 when the server answers its ping route. The image's `HEALTHCHECK` uses it. |
