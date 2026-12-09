@@ -36,6 +36,7 @@ GET /auth/v4/sessions/uuid
 GET /contacts/v4/contacts
 GET /contacts/v4/contacts/emails
 GET /contacts/v4/contacts/{id}
+GET /contacts/v4/emails
 GET /core/v4/addresses
 GET /core/v4/addresses/{id}
 GET /core/v4/auth/modulus
@@ -135,11 +136,14 @@ GET /keys/salts
 GET /kt/v1/epochs
 GET /kt/v1/verifiedepoch/{addressID}
 GET /payments/v4/methods
+GET /payments/v4/plans/default
 GET /payments/v4/status/{appVendor}
+GET /payments/v4/subscription/latest
 GET /payments/v5/methods
 GET /payments/v5/plans
 GET /payments/v5/status/{appVendor}
 GET /payments/v5/subscription
+GET /payments/v6/status/{appVendor}
 GET /users
 GET /users/available
 GET /users/availableExternal
