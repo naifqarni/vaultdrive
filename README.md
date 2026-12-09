@@ -21,30 +21,30 @@ The inventory is one route list per client in `docs/inventory/<client>-api.txt`,
 
 | Client | Routes it calls | Implemented | Contract-tested |
 |---|---:|---:|---:|
-| SDK and CLI | 211 | 180 (85%) | 163 (77%) |
-| Android | 202 | 148 (73%) | 145 (71%) |
-| Apple | 170 | 139 (81%) | 138 (81%) |
+| SDK and CLI | 211 | 187 (88%) | 166 (78%) |
+| Android | 202 | 143 (70%) | 140 (69%) |
+| Apple | 170 | 116 (68%) | 115 (67%) |
 | Web | 119 | 118 (99%) | 114 (95%) |
-| Windows | 74 | 65 (87%) | 65 (87%) |
-| **All clients (distinct routes)** | 373 | 279 (74%) | 260 (69%) |
+| Windows | 74 | 59 (79%) | 59 (79%) |
+| **All clients (distinct routes)** | 373 | 262 (70%) | 239 (64%) |
 
 **By feature area (all clients)**
 
 | Area | Routes | Implemented | Contract-tested |
 |---|---:|---:|---:|
-| Account (login, keys, sessions) | 130 | 102 (78%) | 102 (78%) |
+| Account (login, keys, sessions) | 130 | 80 (61%) | 80 (61%) |
 | Computers (sync devices) | 5 | 5 (100%) | 5 (100%) |
-| Events | 5 | 5 (100%) | 5 (100%) |
-| Files, revisions and blocks | 29 | 22 (75%) | 22 (75%) |
-| Folders and links | 21 | 19 (90%) | 18 (85%) |
-| Other | 18 | 6 (33%) | 6 (33%) |
-| Other services (payments, feature flags, telemetry, ...) | 41 | 7 (17%) | 6 (14%) |
+| Events | 5 | 3 (60%) | 3 (60%) |
+| Files, revisions and blocks | 29 | 17 (58%) | 17 (58%) |
+| Folders and links | 21 | 16 (76%) | 15 (71%) |
+| Other | 18 | 18 (100%) | 17 (94%) |
+| Other services (payments, feature flags, telemetry, ...) | 41 | 5 (12%) | 4 (9%) |
 | Photos and albums | 29 | 29 (100%) | 28 (96%) |
-| Public links | 37 | 33 (89%) | 18 (48%) |
+| Public links | 37 | 37 (100%) | 20 (54%) |
 | Search | 6 | 6 (100%) | 6 (100%) |
-| Sharing with people | 23 | 22 (95%) | 22 (95%) |
-| Trash and delete | 14 | 12 (85%) | 12 (85%) |
-| Volumes and shares | 15 | 11 (73%) | 10 (66%) |
+| Sharing with people | 23 | 23 (100%) | 23 (100%) |
+| Trash and delete | 14 | 9 (64%) | 9 (64%) |
+| Volumes and shares | 15 | 14 (93%) | 12 (80%) |
 <!-- coverage:end -->
 
 The full per-route list is in [docs/inventory/coverage.md](docs/inventory/coverage.md). What the columns mean:
