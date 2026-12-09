@@ -11,16 +11,18 @@ Each client's route list is a `docs/inventory/<client>-api.txt` file. Routes are
 | SDK and CLI | 211 | 204 (96%) | 183 (86%) |
 | Android | 202 | 201 (99%) | 175 (86%) |
 | Apple | 170 | 170 (100%) | 153 (90%) |
+| Docs | 35 | 34 (97%) | 34 (97%) |
 | Web | 144 | 143 (99%) | 139 (96%) |
 | Windows | 74 | 74 (100%) | 72 (97%) |
-| **All clients (distinct routes)** | 393 | 384 (97%) | 334 (84%) |
+| **All clients (distinct routes)** | 426 | 416 (97%) | 366 (85%) |
 
 **By feature area (all clients)**
 
 | Area | Routes | Implemented | Contract-tested |
 |---|---:|---:|---:|
-| Account (login, keys, sessions) | 150 | 149 (99%) | 135 (90%) |
+| Account (login, keys, sessions) | 151 | 149 (98%) | 135 (89%) |
 | Computers (sync devices) | 5 | 5 (100%) | 5 (100%) |
+| Docs (documents, comments, real-time) | 32 | 32 (100%) | 32 (100%) |
 | Events | 5 | 5 (100%) | 5 (100%) |
 | Files, revisions and blocks | 29 | 24 (82%) | 24 (82%) |
 | Folders and links | 21 | 19 (90%) | 18 (85%) |
@@ -96,6 +98,7 @@ Each client's route list is a `docs/inventory/<client>-api.txt` file. Routes are
 | `PUT /core/v4/features/RatingIOSDrive/value` | Account (login, keys, sessions) | Apple | yes | yes |
 | `GET /core/v4/features/{code}` | Account (login, keys, sessions) | Web, Windows | yes | yes |
 | `PUT /core/v4/features/{id}/value` | Account (login, keys, sessions) | Android, Web | yes | yes |
+| `GET /core/v4/images` | Account (login, keys, sessions) | Docs | – | – |
 | `GET /core/v4/keys` | Account (login, keys, sessions) | Android, Web | yes | yes |
 | `POST /core/v4/keys` | Account (login, keys, sessions) | Android | yes | – |
 | `POST /core/v4/keys/address` | Account (login, keys, sessions) | Android, Web | yes | yes |
@@ -192,6 +195,38 @@ Each client's route list is a `docs/inventory/<client>-api.txt` file. Routes are
 | `DELETE /drive/devices/{deviceID}` | Computers (sync devices) | SDK and CLI, Android, Apple, Windows | yes | yes |
 | `PUT /drive/devices/{deviceID}` | Computers (sync devices) | SDK and CLI, Android, Apple, Windows | yes | yes |
 | `GET /drive/v2/devices` | Computers (sync devices) | SDK and CLI | yes | yes |
+| `GET /docs/recent` | Docs (documents, comments, real-time) | Docs | yes | yes |
+| `GET /docs/urls/{token}/documents/{linkID}/commits/{commitID}` | Docs (documents, comments, real-time) | Docs | yes | yes |
+| `GET /docs/urls/{token}/documents/{linkID}/meta` | Docs (documents, comments, real-time) | Docs | yes | yes |
+| `GET /docs/urls/{token}/documents/{linkID}/threads` | Docs (documents, comments, real-time) | Docs | yes | yes |
+| `POST /docs/urls/{token}/documents/{linkID}/threads` | Docs (documents, comments, real-time) | Docs | yes | yes |
+| `GET /docs/urls/{token}/documents/{linkID}/threads/{threadID}` | Docs (documents, comments, real-time) | Docs | yes | yes |
+| `POST /docs/urls/{token}/documents/{linkID}/threads/{threadID}` | Docs (documents, comments, real-time) | Docs | yes | yes |
+| `DELETE /docs/urls/{token}/documents/{linkID}/threads/{threadID}` | Docs (documents, comments, real-time) | Docs | yes | yes |
+| `PUT /docs/urls/{token}/documents/{linkID}/threads/{threadID}/comments/{commentID}` | Docs (documents, comments, real-time) | Docs | yes | yes |
+| `DELETE /docs/urls/{token}/documents/{linkID}/threads/{threadID}/comments/{commentID}` | Docs (documents, comments, real-time) | Docs | yes | yes |
+| `PUT /docs/urls/{token}/documents/{linkID}/threads/{threadID}/resolve` | Docs (documents, comments, real-time) | Docs | yes | yes |
+| `PUT /docs/urls/{token}/documents/{linkID}/threads/{threadID}/suggestion/{action}` | Docs (documents, comments, real-time) | Docs | yes | yes |
+| `PUT /docs/urls/{token}/documents/{linkID}/threads/{threadID}/unresolve` | Docs (documents, comments, real-time) | Docs | yes | yes |
+| `POST /docs/urls/{token}/documents/{linkID}/tokens` | Docs (documents, comments, real-time) | Docs | yes | yes |
+| `GET /docs/volumes/{volumeID}/documents/{linkID}/commits/{commitID}` | Docs (documents, comments, real-time) | Docs | yes | yes |
+| `PUT /docs/volumes/{volumeID}/documents/{linkID}/commits/{commitID}/squash` | Docs (documents, comments, real-time) | Docs | yes | yes |
+| `POST /docs/volumes/{volumeID}/documents/{linkID}/lock` | Docs (documents, comments, real-time) | Docs | yes | yes |
+| `GET /docs/volumes/{volumeID}/documents/{linkID}/meta` | Docs (documents, comments, real-time) | Docs | yes | yes |
+| `POST /docs/volumes/{volumeID}/documents/{linkID}/seed-initial-commit` | Docs (documents, comments, real-time) | Docs | yes | yes |
+| `GET /docs/volumes/{volumeID}/documents/{linkID}/threads` | Docs (documents, comments, real-time) | Docs | yes | yes |
+| `POST /docs/volumes/{volumeID}/documents/{linkID}/threads` | Docs (documents, comments, real-time) | Docs | yes | yes |
+| `GET /docs/volumes/{volumeID}/documents/{linkID}/threads/{threadID}` | Docs (documents, comments, real-time) | Docs | yes | yes |
+| `POST /docs/volumes/{volumeID}/documents/{linkID}/threads/{threadID}` | Docs (documents, comments, real-time) | Docs | yes | yes |
+| `DELETE /docs/volumes/{volumeID}/documents/{linkID}/threads/{threadID}` | Docs (documents, comments, real-time) | Docs | yes | yes |
+| `PUT /docs/volumes/{volumeID}/documents/{linkID}/threads/{threadID}/comments/{commentID}` | Docs (documents, comments, real-time) | Docs | yes | yes |
+| `DELETE /docs/volumes/{volumeID}/documents/{linkID}/threads/{threadID}/comments/{commentID}` | Docs (documents, comments, real-time) | Docs | yes | yes |
+| `PUT /docs/volumes/{volumeID}/documents/{linkID}/threads/{threadID}/resolve` | Docs (documents, comments, real-time) | Docs | yes | yes |
+| `PUT /docs/volumes/{volumeID}/documents/{linkID}/threads/{threadID}/suggestion/{action}` | Docs (documents, comments, real-time) | Docs | yes | yes |
+| `PUT /docs/volumes/{volumeID}/documents/{linkID}/threads/{threadID}/unresolve` | Docs (documents, comments, real-time) | Docs | yes | yes |
+| `POST /docs/volumes/{volumeID}/documents/{linkID}/tokens` | Docs (documents, comments, real-time) | Docs | yes | yes |
+| `POST /docs/volumes/{volumeID}/documents/{linkID}/unlock` | Docs (documents, comments, real-time) | Docs | yes | yes |
+| `GET /websockets` | Docs (documents, comments, real-time) | Docs | yes | yes |
 | `GET /drive/shares/{shareID}/events/latest` | Events | SDK and CLI, Windows | yes | yes |
 | `GET /drive/shares/{shareID}/events/{eventID}` | Events | SDK and CLI, Windows | yes | yes |
 | `GET /drive/v2/volumes/{volumeID}/events/{eventID}` | Events | SDK and CLI | yes | yes |
@@ -208,7 +243,7 @@ Each client's route list is a `docs/inventory/<client>-api.txt` file. Routes are
 | `PUT /drive/shares/{shareID}/files/{linkID}/revisions/{revisionID}` | Files, revisions and blocks | SDK and CLI | yes | yes |
 | `POST /drive/shares/{shareID}/files/{linkID}/revisions/{revisionID}/restore` | Files, revisions and blocks | SDK and CLI | yes | yes |
 | `GET /drive/shares/{shareID}/files/{linkID}/revisions/{revisionID}/thumbnail` | Files, revisions and blocks | SDK and CLI, Web | yes | yes |
-| `POST /drive/v2/volumes/{volumeID}/documents` | Files, revisions and blocks | SDK and CLI | yes | yes |
+| `POST /drive/v2/volumes/{volumeID}/documents` | Files, revisions and blocks | SDK and CLI, Docs | yes | yes |
 | `POST /drive/v2/volumes/{volumeID}/files` | Files, revisions and blocks | SDK and CLI, Android, Apple, Windows | yes | yes |
 | `POST /drive/v2/volumes/{volumeID}/files/small` | Files, revisions and blocks | SDK and CLI, Android, Apple, Windows | yes | yes |
 | `POST /drive/v2/volumes/{volumeID}/files/{linkID}/revisions` | Files, revisions and blocks | SDK and CLI, Android, Apple, Windows | yes | yes |
@@ -235,7 +270,7 @@ Each client's route list is a `docs/inventory/<client>-api.txt` file. Routes are
 | `PUT /drive/shares/{enc_shareID}/links/{enc_linkID}/rename` | Folders and links | SDK and CLI, Android, Apple, Windows | yes | yes |
 | `POST /drive/v2/volumes/{volumeID}/folders` | Folders and links | SDK and CLI, Android, Apple | yes | yes |
 | `GET /drive/v2/volumes/{volumeID}/folders/{folderID}/children` | Folders and links | SDK and CLI, Apple | yes | yes |
-| `POST /drive/v2/volumes/{volumeID}/links` | Folders and links | SDK and CLI, Android, Apple, Windows | yes | yes |
+| `POST /drive/v2/volumes/{volumeID}/links` | Folders and links | SDK and CLI, Android, Apple, Docs, Windows | yes | yes |
 | `POST /drive/v2/volumes/{volumeID}/links/{linkID}/checkAvailableHashes` | Folders and links | SDK and CLI, Android, Apple | yes | yes |
 | `PUT /drive/v2/volumes/{volumeID}/links/{linkID}/move` | Folders and links | SDK and CLI | yes | yes |
 | `PUT /drive/v2/volumes/{volumeID}/links/{linkID}/rename` | Folders and links | SDK and CLI, Android, Apple | yes | yes |
