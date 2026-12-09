@@ -3,7 +3,7 @@ package cryptocompat
 import (
 	"testing"
 
-	"github.com/naifqarni/endtoenddrive/internal/account"
+	"github.com/naifqarni/vaultdrive/internal/account"
 )
 
 // TestAccountKeyPassphraseMatchesClient checks the server's own key

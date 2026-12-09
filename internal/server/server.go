@@ -19,7 +19,7 @@ import (
 
 	"github.com/ProtonMail/go-srp"
 
-	"github.com/naifqarni/endtoenddrive/internal/store"
+	"github.com/naifqarni/vaultdrive/internal/store"
 )
 
 // API result codes shared with the clients.
@@ -31,7 +31,11 @@ const (
 	codeNotAllowed          = 2011
 	codeAlreadyExists       = 2500
 	codeNotExists           = 2501
-	codeInsufficientQuota   = 200001
+	codeNotAllowedToGrant   = 2026 // also "wrong password" on public links
+	codeTooManyAttempts     = 2028
+	codeEventCursorExpired  = 2061
+	codeInsufficientQuota   = 200002 // "insufficient space": the code web and Android show as storage full
+	codeVerificationFailed  = 200501
 	codeWrongCredentials    = 8002
 	codeInvalidSession      = 10013
 )
@@ -41,6 +45,22 @@ type Config struct {
 	DataDir   string
 	PublicURL string // external base URL; derived from each request when empty
 	Logger    *slog.Logger
+
+	// AllowSignup lets anyone who can reach the server create an account.
+	AllowSignup bool
+	SignupQuota int64  // storage quota of a signed-up account, in bytes
+	Domain      string // domain of new addresses; the request host when empty
+
+	// Folder limits answered with 200300 and 200301; zero means the default.
+	MaxFolderChildren int
+	MaxFolderDepth    int
+
+	// DraftTTL is how long a draft may go without block activity before the
+	// garbage collector deletes it (rule 7.10). Zero means 3 hours.
+	DraftTTL time.Duration
+	// Now is the clock of the garbage collector and of upload activity.
+	// Tests replace it; nil means time.Now.
+	Now func() time.Time
 }
 
 // Server is the API server.
@@ -56,10 +76,11 @@ type Server struct {
 	// that was answered successfully. Tests use it to measure coverage.
 	OnSuccess func(pattern string)
 
-	mu    sync.Mutex
-	srp    map[string]*srpSession
-	fails  map[string]*failCount
-	unauth map[string]*unauthSession
+	mu  sync.Mutex
+	srp map[string]*srpSession
+	// srpPruned is when expired SRP challenges were last removed.
+	srpPruned time.Time
+	fails     map[string]*failCount
 }
 
 type srpSession struct {
@@ -93,6 +114,9 @@ func errf(status, code int, msg string) *apiError {
 var (
 	errNotFound = errf(http.StatusUnprocessableEntity, codeNotExists, "Not found")
 	errBadInput = errf(http.StatusUnprocessableEntity, codeInvalidValue, "Invalid request")
+	// errStorageGone answers block URLs whose token expired or whose block
+	// is unknown: the clients only re-request a URL on a real HTTP 404.
+	errStorageGone = errf(http.StatusNotFound, codeNotExists, "Block URL expired")
 )
 
 // New creates a server on top of an open store.
@@ -109,7 +133,7 @@ func New(cfg Config, st *store.Store) (*Server, error) {
 	}
 	s := &Server{
 		cfg: cfg, st: st, log: cfg.Logger, mux: http.NewServeMux(), secret: secret,
-		srp: map[string]*srpSession{}, fails: map[string]*failCount{}, unauth: map[string]*unauthSession{},
+		srp: map[string]*srpSession{}, fails: map[string]*failCount{},
 	}
 	s.registerRoutes()
 	return s, nil
@@ -120,7 +144,6 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	// Web clients reach the API under /api; native clients use the root.
 	if strings.HasPrefix(r.URL.Path, "/api/") {
 		r.URL.Path = strings.TrimPrefix(r.URL.Path, "/api")
-		r = withAPIPrefix(r, "/api")
 	}
 	w.Header().Set("Date", time.Now().UTC().Format(http.TimeFormat))
 	s.mux.ServeHTTP(w, r)
@@ -132,6 +155,9 @@ type ctx struct {
 	r      *http.Request
 	userID string
 	uid    string
+	// publicURL is the share URL a public-link session was opened for. It is
+	// set instead of userID for anonymous visitors of a public link.
+	publicURL string
 }
 
 type handler func(c *ctx) (J, error)
@@ -141,15 +167,29 @@ func (s *Server) handle(pattern string, auth bool, h handler) {
 	s.mux.HandleFunc(pattern, s.wrap(pattern, auth, h))
 }
 
+// handlePublic registers an endpoint for visitors of a public link. Signed-in
+// users may call it too; their own rights then apply.
+func (s *Server) handlePublic(pattern string, h handler) {
+	s.mux.HandleFunc(pattern, s.wrapWith(pattern, s.authenticateAny, h))
+}
+
 // wrap builds the HTTP handler for a JSON endpoint without registering it.
 // It is used directly for routes that Go's router cannot tell apart (see
 // dispatch).
 func (s *Server) wrap(pattern string, auth bool, h handler) http.HandlerFunc {
+	var check func(*ctx) error
+	if auth {
+		check = s.authenticate
+	}
+	return s.wrapWith(pattern, check, h)
+}
+
+func (s *Server) wrapWith(pattern string, check func(*ctx) error, h handler) http.HandlerFunc {
 	s.routes = append(s.routes, pattern)
 	return func(w http.ResponseWriter, r *http.Request) {
 		c := &ctx{s: s, w: w, r: r}
-		if auth {
-			if err := s.authenticate(c); err != nil {
+		if check != nil {
+			if err := check(c); err != nil {
 				s.writeErr(w, r, err)
 				return
 			}
@@ -293,9 +333,17 @@ func (s *Server) registerRoutes() {
 	s.handle("GET /tests/ping", false, func(c *ctx) (J, error) { return J{}, nil })
 	s.handle("GET /core/v4/tests/ping", false, func(c *ctx) (J, error) { return J{}, nil })
 	s.coreRoutes()
-	s.webSessionRoutes()
 	s.driveRoutes()
 	s.fileRoutes()
 	s.sharingRoutes()
 	s.deviceRoutes()
+	s.publicRoutes()
+	s.legacyRoutes()
+	s.compatRoutes()
+	s.publicExtraRoutes()
+	s.documentRoutes()
+	s.extraRoutes()
+	s.accountExtraRoutes()
+	s.miscRoutes()
+	s.photoRoutes()
 }

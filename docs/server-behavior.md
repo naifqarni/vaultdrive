@@ -109,6 +109,18 @@ Source: [sdk: `ProtonDriveDefaults.cs:7`](https://github.com/ProtonDriveApps/sdk
 
 Source: [sdk: `apiService.ts:15`](https://github.com/ProtonDriveApps/sdk/blob/f62d64338074b566cd5a3d1710a24fa38afacdd6/client/js/src/internal/apiService/apiService.ts#L15); [sdk: `apiService.ts:20`](https://github.com/ProtonDriveApps/sdk/blob/f62d64338074b566cd5a3d1710a24fa38afacdd6/client/js/src/internal/apiService/apiService.ts#L20); [windows: `ProtonDrive.config.json:19`](https://github.com/ProtonDriveApps/windows-drive/blob/123f65d8aa2338ee2649e4e3d21b8beb8429eb2a/src/Proton.Drive.App/ProtonDrive.config.json#L19)
 
+**1.11 Send times as Unix seconds to every client, including the Apple apps**
+
+**Confirmed.** The Apple apps decode responses with a `JSONDecoder` that sets only the key strategy, so the few fields typed `Date` (invitation and member `CreateTime`, `ShareURL.CreateTime`, photo `AddedTime`, device times) use Foundation's default and read a number as seconds since 2001-01-01. The Proton API sends Unix seconds there like everywhere else, so the apps already see those dates 31 years late. They only sort by them (newest invitation, device or share first), which an offset does not change; every time the app shows (`CreateTime`, `ModifyTime`, revision times) is a `TimeInterval` turned into a date with `timeIntervalSince1970`. This server therefore sends Unix seconds to every client and does not special-case Apple. What does matter is that these fields are JSON numbers: a string or `null` in a required `Date` fails the whole response.
+
+Source: [ios-drive: `KeyDecodingStrategy+Extension.swift:28`](https://github.com/ProtonDriveApps/ios-drive/blob/d8966b7922ee12931a33e767407a02d7d634eb10/PDClient/PDClient/Infrastructure/KeyDecodingStrategy+Extension.swift#L28); [ios-drive: `ShareMember.swift:68`](https://github.com/ProtonDriveApps/ios-drive/blob/d8966b7922ee12931a33e767407a02d7d634eb10/PDClient/PDClient/Model/ShareMember.swift#L68); [ios-drive: `StorageManager+Output.swift:448`](https://github.com/ProtonDriveApps/ios-drive/blob/d8966b7922ee12931a33e767407a02d7d634eb10/PDCore/PDCore/Storage/StorageManager/StorageManager+Output.swift#L448); [ios-drive: `CoreData+PDClient.swift:108`](https://github.com/ProtonDriveApps/ios-drive/blob/d8966b7922ee12931a33e767407a02d7d634eb10/PDCore/PDCore/CloudSlot/CoreData+PDClient.swift#L108)
+
+**1.12 Older apps call unversioned and share-scoped paths**
+
+**Confirmed.** ProtonCore on iOS and macOS sends `/users`, `/addresses`, `/keys/salts`, `/keys/setup`, `/keys/address`, `/keys/private`, `/settings/password`, `/users/available`, `/users/availableExternal`, `/users/code`, `/users/check`, `/users/external`, `/v4/users` and `/auth/modulus` without the `/core/v4` prefix. Windows, Android with its SDK flags off and the Go client use the share-scoped `drive/shares/{shareID}/...` routes for metadata, trash, events and revisions. The server registers all of these as aliases of the current routes (`internal/server/compat.go` and `legacy.go`), resolving the share to its volume. Older bodies name the signer `SignatureAddress` where current ones say `SignatureEmail` or `NameSignatureEmail`; both are accepted.
+
+Source: [inventory: apple.md](inventory/apple.md); [inventory: android.md](inventory/android.md); [inventory: windows.md](inventory/windows.md)
+
 ## 2. Error codes clients branch on
 
 The table lists every code with client-side handling that was found. "Typed" means the SDK maps the code to a user-facing validation error instead of a generic server error.

@@ -1,5 +1,5 @@
 {
-    "name": "endtoenddrive-e2e",
+    "name": "vaultdrive-e2e",
     "private": true,
     "description": "Drives Proton's open-source Drive web client against the self-hosted server",
     "type": "module",

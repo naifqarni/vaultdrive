@@ -1,0 +1,80 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: make test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: go vet
+        run: go vet ./...
+      - name: gofmt
+        run: |
+          unformatted=$(gofmt -l $(git ls-files '*.go'))
+          if [ -n "$unformatted" ]; then
+            echo "These files need gofmt:"; echo "$unformatted"; exit 1
+          fi
+      - run: make test
+
+  coverage:
+    name: make coverage
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - run: make coverage
+      - name: README and coverage.md are up to date
+        run: |
+          if ! git diff --exit-code -- README.md docs/inventory/; then
+            echo "::error::The coverage tables are stale. Run 'make coverage' and commit the result."
+            exit 1
+          fi
+
+  docker:
+    name: docker image and Caddyfile
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build the image
+        run: docker build -t vaultdrive:ci .
+      - name: Validate the Caddyfile
+        run: >
+          docker run --rm -e VAULTDRIVE_HOST=drive.example.com
+          -v "$PWD/deploy/Caddyfile:/etc/caddy/Caddyfile:ro"
+          caddy:2 caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile
+      - name: Check the compose file
+        working-directory: deploy
+        run: |
+          cp vaultdrive.env.example vaultdrive.env
+          docker compose config --quiet
+      - name: Start the image and ping it
+        run: |
+          docker run -d --name vd -p 8080:8080 vaultdrive:ci
+          for i in $(seq 30); do
+            curl -fs http://127.0.0.1:8080/tests/ping && break
+            sleep 1
+          done
+          curl -fsS http://127.0.0.1:8080/core/v4/tests/ping
+          docker exec -e VAULTDRIVE_PASSWORD='ci password' vd vaultdrive user add -name ci -email ci@example.com
+          docker exec vd vaultdrive backup -out /backups/ci
+          docker exec vd vaultdrive healthcheck
+      - name: Server log
+        if: always()
+        run: docker logs vd || true

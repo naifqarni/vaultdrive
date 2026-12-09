@@ -12,7 +12,7 @@ import (
 	"path/filepath"
 	"strconv"
 
-	"github.com/naifqarni/endtoenddrive/internal/store"
+	"github.com/naifqarni/vaultdrive/internal/store"
 )
 
 const (
@@ -130,7 +130,7 @@ type draftFileReq struct {
 }
 
 // insertDraftFile creates a file link in draft state with one draft revision.
-func insertDraftFile(tx *sql.Tx, volumeID string, req *draftFileReq) (linkID, revisionID string, err error) {
+func (s *Server) insertDraftFile(tx *sql.Tx, volumeID string, req *draftFileReq) (linkID, revisionID string, err error) {
 	if req.Name == "" || req.Hash == "" || req.NodeKey == "" || req.NodePassphrase == "" || req.NodePassphraseSignature == "" || req.ContentKeyPacket == "" {
 		return "", "", errBadInput
 	}
@@ -144,6 +144,9 @@ func insertDraftFile(tx *sql.Tx, volumeID string, req *draftFileReq) (linkID, re
 		return "", "", err
 	}
 	if err := nameConflict(tx, volumeID, req.ParentLinkID, req.Hash, ""); err != nil {
+		return "", "", err
+	}
+	if err := s.checkFolderLimits(tx, volumeID, req.ParentLinkID, "", 0); err != nil {
 		return "", "", err
 	}
 	linkID, revisionID = store.NewID(), store.NewID()
@@ -176,7 +179,7 @@ func (s *Server) createDraftFile(c *ctx) (J, error) {
 		if err := a.need(tx, req.ParentLinkID, permWrite); err != nil {
 			return err
 		}
-		linkID, revisionID, err = insertDraftFile(tx, volumeID, &req)
+		linkID, revisionID, err = s.insertDraftFile(tx, volumeID, &req)
 		return err
 	})
 	if err != nil {
@@ -281,7 +284,7 @@ func (s *Server) requestBlockUpload(c *ctx) (J, error) {
 	} else if req.ShareID != nil {
 		s.st.DB.QueryRow(`SELECT volume_id FROM shares WHERE id=?`, *req.ShareID).Scan(&volumeID)
 	}
-	a, err := s.volumeAccess(c.userID, volumeID)
+	a, err := c.accessTo(volumeID)
 	if err != nil {
 		return nil, err
 	}
@@ -289,7 +292,7 @@ func (s *Server) requestBlockUpload(c *ctx) (J, error) {
 		return nil, err
 	}
 	var email sql.NullString
-	if req.AddressID != nil && *req.AddressID != "" {
+	if req.AddressID != nil && *req.AddressID != "" && !a.public {
 		if err := s.st.DB.QueryRow(`SELECT email FROM addresses WHERE id=? AND user_id=?`, *req.AddressID, c.userID).Scan(&email); err != nil {
 			return nil, errf(422, codeInvalidValue, "Unknown address")
 		}
@@ -303,6 +306,9 @@ func (s *Server) requestBlockUpload(c *ctx) (J, error) {
 		}
 		if rev.State != revDraft {
 			return errf(422, codeInvalidRequirements, "The revision is not a draft")
+		}
+		if err := s.touchUpload(tx, rev.ID); err != nil {
+			return err
 		}
 		// Asking again for the same index replaces the earlier, unfinished block.
 		add := func(kind, idx int, encSig *string, verifier any) (string, error) {
@@ -382,7 +388,7 @@ func (s *Server) storeBlock(id string, src io.Reader) (int64, []byte, error) {
 func (s *Server) checkVerifier(id, token string, code []byte) error {
 	want, err := base64.StdEncoding.DecodeString(token)
 	if err != nil || len(want) != len(code) {
-		return errf(422, codeInvalidValue, "Invalid block verification token")
+		return errf(422, codeVerificationFailed, "Invalid block verification token")
 	}
 	f, err := os.Open(s.blockPath(id))
 	if err != nil {
@@ -395,7 +401,7 @@ func (s *Server) checkVerifier(id, token string, code []byte) error {
 	}
 	for i := range code {
 		if want[i] != code[i]^head[i] {
-			return errf(422, codeInvalidValue, "Block verification failed")
+			return errf(422, codeVerificationFailed, "Block verification failed")
 		}
 	}
 	return nil
@@ -422,7 +428,8 @@ func (s *Server) quotaLeft(volumeID string, size int64) error {
 func (s *Server) uploadBlock(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("blockID")
 	if !s.checkStorageToken("put", id, r.Header.Get("pm-storage-token")) {
-		s.writeErr(w, r, errf(http.StatusUnauthorized, 401, "Invalid storage token"))
+		// Clients ask for a fresh URL on 404, so an expired token must be 404.
+		s.writeErr(w, r, errStorageGone)
 		return
 	}
 	err := func() error {
@@ -432,13 +439,28 @@ func (s *Server) uploadBlock(w http.ResponseWriter, r *http.Request) {
 		err := s.st.DB.QueryRow(`SELECT volume_id, revision_id, kind, uploaded, verifier FROM blocks WHERE id=?`, id).
 			Scan(&volumeID, &revisionID, &kind, &uploaded, &verifier)
 		if errors.Is(err, sql.ErrNoRows) || revisionID == "" {
-			return errNotFound
+			return errStorageGone
 		}
 		if err != nil {
 			return err
 		}
+		// Blocks of a committed revision are immutable: an upload token that
+		// is still valid must not rewrite the content of an active file.
+		var revState int
+		if err := s.st.DB.QueryRow(`SELECT state FROM revisions WHERE id=?`, revisionID).Scan(&revState); err != nil {
+			if errors.Is(err, sql.ErrNoRows) {
+				return errStorageGone
+			}
+			return err
+		}
+		if revState != revDraft {
+			return errf(http.StatusUnprocessableEntity, codeInvalidRequirements, "The revision is not a draft")
+		}
+		// A block that already arrived may be sent again (a retry after a
+		// lost response); the new bytes replace the old ones.
+		var oldSize int64
 		if uploaded == 1 {
-			return errf(422, codeAlreadyExists, "Block was already uploaded")
+			s.st.DB.QueryRow(`SELECT COALESCE(size,0) FROM blocks WHERE id=?`, id).Scan(&oldSize)
 		}
 		r.Body = http.MaxBytesReader(w, r.Body, maxBlockSize+(1<<20))
 		mr, err := r.MultipartReader()
@@ -460,8 +482,12 @@ func (s *Server) uploadBlock(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			return err
 		}
-		fail := func(err error) error { os.Remove(s.blockPath(id)); return err }
-		if err := s.quotaLeft(volumeID, size); err != nil {
+		fail := func(err error) error {
+			os.Remove(s.blockPath(id))
+			s.st.DB.Exec(`UPDATE blocks SET uploaded=0 WHERE id=?`, id)
+			return err
+		}
+		if err := s.quotaLeft(volumeID, size-oldSize); err != nil {
 			return fail(err)
 		}
 		if kind == blockContent && verifier.Valid {
@@ -480,6 +506,9 @@ func (s *Server) uploadBlock(w http.ResponseWriter, r *http.Request) {
 		if _, err := s.st.DB.Exec(`UPDATE blocks SET uploaded=1, size=?, hash=? WHERE id=?`, size, base64.StdEncoding.EncodeToString(sum), id); err != nil {
 			return fail(err)
 		}
+		if err := s.touchUpload(s.st.DB, revisionID); err != nil {
+			s.log.Error("record upload activity", "revision", revisionID, "err", err)
+		}
 		return nil
 	}()
 	if err != nil {
@@ -492,12 +521,13 @@ func (s *Server) uploadBlock(w http.ResponseWriter, r *http.Request) {
 func (s *Server) downloadBlock(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("blockID")
 	if !s.checkStorageToken("get", id, r.Header.Get("pm-storage-token")) {
-		s.writeErr(w, r, errf(http.StatusUnauthorized, 401, "Invalid storage token"))
+		// Clients ask for a fresh URL on 404, so an expired token must be 404.
+		s.writeErr(w, r, errStorageGone)
 		return
 	}
 	f, err := os.Open(s.blockPath(id))
 	if err != nil {
-		s.writeErr(w, r, errNotFound)
+		s.writeErr(w, r, errStorageGone)
 		return
 	}
 	defer f.Close()
@@ -514,6 +544,7 @@ type commitReq struct {
 	ManifestSignature                       string
 	SignatureAddress, SignatureEmail, XAttr *string
 	ChecksumVerified                        bool
+	Photo                                   *photoCommit // photos volumes only
 }
 
 // commit makes a fully uploaded draft revision the active one.
@@ -561,6 +592,9 @@ func commit(tx *sql.Tx, volumeID string, l *link, rev *revision, req *commitReq)
 	typ := evUpdateContent
 	if l.State == stateDraft {
 		typ = evCreate
+	}
+	if err := savePhoto(tx, volumeID, l, req.Photo); err != nil {
+		return err
 	}
 	committed := *l
 	committed.State = stateActive
@@ -767,6 +801,7 @@ type smallMeta struct {
 	// Both.
 	SignatureEmail, XAttr, ContentBlockEncSignature, ContentBlockVerificationToken *string
 	ManifestSignature                                                              string
+	Photo                                                                          *photoCommit
 	ChecksumVerified                                                               bool
 }
 
@@ -848,7 +883,7 @@ func (s *Server) smallUpload(c *ctx, newFile bool) (J, error) {
 			if err := a.need(tx, meta.ParentLinkID, permWrite); err != nil {
 				return err
 			}
-			linkID, revisionID, err = insertDraftFile(tx, volumeID, &draftFileReq{
+			linkID, revisionID, err = s.insertDraftFile(tx, volumeID, &draftFileReq{
 				ParentLinkID: meta.ParentLinkID, Name: meta.Name, Hash: meta.NameHash, MIMEType: meta.MIMEType, NodeKey: meta.NodeKey,
 				NodePassphrase: meta.NodePassphrase, NodePassphraseSignature: meta.NodePassphraseSignature,
 				ContentKeyPacket: meta.ContentKeyPacket, ContentKeyPacketSignature: meta.ContentKeyPacketSignature,
@@ -896,7 +931,7 @@ func (s *Server) smallUpload(c *ctx, newFile bool) (J, error) {
 			return err
 		}
 		return commit(tx, volumeID, l, rev, &commitReq{ManifestSignature: meta.ManifestSignature, SignatureEmail: meta.SignatureEmail,
-			XAttr: meta.XAttr, ChecksumVerified: meta.ChecksumVerified})
+			XAttr: meta.XAttr, ChecksumVerified: meta.ChecksumVerified, Photo: meta.Photo})
 	})
 	if err != nil {
 		cleanup()
