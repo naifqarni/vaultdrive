@@ -105,8 +105,38 @@ func TestPublicLinks(t *testing.T) {
 		t.Fatal("a viewer link created a folder")
 	}
 
+	if tk := anon.ok("GET", "/drive/urls/"+token, nil)["Token"].(J); tk["LinkID"] != shared || tk["MIMEType"] != "Folder" || tk["ShareKey"] != "sk" {
+		t.Fatalf("token info: %v", tk)
+	}
+	if got := anon.ok("POST", "/drive/urls/"+token+"/links/fetch_metadata", J{"LinkIDs": []string{inner, private}})["Links"].([]any); len(got) != 1 {
+		t.Fatalf("token fetch_metadata: %v", got)
+	}
+	if res := anon.ok("POST", "/drive/urls/"+token+"/security", J{"Hashes": []string{"h1"}})["Results"].([]any); len(res) != 1 || res[0].(J)["Safe"] != true {
+		t.Fatalf("security: %v", res)
+	}
+
+	if r := anon.ok("POST", "/drive/urls/"+token+"/folders/"+shared+"/delete_multiple", J{"Links": []J{{"LinkID": inner}}})["Responses"].([]any); r[0].(J)["Response"].(J)["Code"].(float64) == 1000 {
+		t.Fatal("a viewer deleted an item through the link")
+	}
+
+	// A signed-in user can save the link for later.
+	addrKey := alice.ok("GET", "/core/v4/addresses", nil)["Addresses"].([]any)[0].(J)["Keys"].([]any)[0].(J)["ID"]
+	bm := J{"BookmarkShareURL": J{"AddressID": addr, "AddressKeyID": addrKey, "EncryptedUrlPassword": "enc-pass"}}
+	alice.ok("POST", "/drive/v2/urls/"+token+"/bookmark", bm)
+	if status, _ := alice.call("POST", "/drive/v2/urls/"+token+"/bookmark", bm); status != 422 {
+		t.Fatal("the same link was saved twice")
+	}
+	if got := alice.ok("GET", "/drive/v2/shared-bookmarks", nil)["Bookmarks"].([]any); len(got) != 1 || got[0].(J)["Token"].(J)["Token"] != token {
+		t.Fatalf("bookmarks: %v", got)
+	}
+	alice.ok("DELETE", "/drive/v2/urls/"+token+"/bookmark", nil)
+	if got := alice.ok("GET", "/drive/v2/shared-bookmarks", nil)["Bookmarks"].([]any); len(got) != 0 {
+		t.Fatalf("bookmarks after delete: %v", got)
+	}
+
 	// Raising the link to editor lets the visitor write.
 	alice.ok("PUT", sp+"/"+urlID, J{"Permissions": 6})
+	anon.ok("PUT", "/drive/urls/"+token+"/links/"+inner+"/rename", J{"Name": "enc:inner2", "Hash": "hash:inner2", "OriginalHash": "hash:inner", "NameSignatureEmail": nil})
 	if id := anon.ok("POST", up+"/folders", newFolder)["Folder"].(J)["ID"]; id == nil {
 		t.Fatal("editor link could not create a folder")
 	}
