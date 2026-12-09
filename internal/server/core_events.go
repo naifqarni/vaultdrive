@@ -1,0 +1,183 @@
+package server
+
+import (
+	"crypto/sha256"
+	"database/sql"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"strconv"
+	"strings"
+
+	"github.com/naifqarni/vaultdrive/internal/store"
+)
+
+// Account-level (core) events, served on core/v4, v5 and v6 events.
+//
+// Drive changes travel on the per-volume streams. The core stream tells a
+// user two things (docs/server-behavior.md 5.11):
+//
+//   - their User object or used space changed: the response then carries
+//     User, UsedSpace, UsedDriveSpace and ProductUsedSpace, which Windows uses
+//     for its quota display;
+//   - they gained or lost access to a share: the response then carries
+//     DriveShareRefresh {Action: 2}, which makes the SDK and Android reload
+//     the shared-with-me list.
+//
+// The fields are flat on the response, as in Proton's core events. Several
+// events in one page are folded into one response.
+
+const (
+	userEventUser  = 1 // the User object or used space changed
+	userEventShare = 2 // access to a share was gained, lost or changed
+
+	coreEventsPage = 100
+	refreshAll     = 255 // core Refresh bitmask: reload everything
+)
+
+// addUserEvent records an account-level event for a user.
+func addUserEvent(q querier, userID string, kind int) error {
+	if userID == "" {
+		return nil
+	}
+	_, err := q.Exec(`INSERT INTO user_events(user_id,kind,created) VALUES(?,?,?)`, userID, kind, store.Now())
+	return err
+}
+
+// notifyShareMembers records a share-access event for every member of the
+// shares selected by where (a condition on the shares table, aliased s).
+func notifyShareMembers(q querier, where string, args ...any) error {
+	rows, err := q.Query(`SELECT DISTINCT m.user_id FROM members m JOIN shares s ON s.id=m.share_id WHERE `+where, args...)
+	if err != nil {
+		return err
+	}
+	var users []string
+	for rows.Next() {
+		var u string
+		if err := rows.Scan(&u); err != nil {
+			rows.Close()
+			return err
+		}
+		users = append(users, u)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	for _, u := range users {
+		if err := addUserEvent(q, u, userEventShare); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// latestUserEvent is the newest core event ID of a user, as clients store it.
+func (s *Server) latestUserEvent(userID string) (string, error) {
+	var id int64
+	err := s.st.DB.QueryRow(`SELECT COALESCE(MAX(id),0) FROM user_events WHERE user_id=?`, userID).Scan(&id)
+	return strconv.FormatInt(id, 10), err
+}
+
+// checkUserChanged compares the User object with the one last announced and
+// records a user event when it differs. Used space changes through uploads,
+// deletes, copies and restores, and account settings change the User object;
+// comparing here catches all of them without hooking every write.
+func (s *Server) checkUserChanged(userID string) error {
+	u, err := s.userJSON(userID)
+	if err != nil {
+		return err
+	}
+	b, err := json.Marshal(u) // map keys are sorted, so this is stable
+	if err != nil {
+		return err
+	}
+	sum := sha256.Sum256(b)
+	hash := hex.EncodeToString(sum[:])
+	return s.st.Tx(func(tx *sql.Tx) error {
+		var old string
+		err := tx.QueryRow(`SELECT hash FROM user_snapshots WHERE user_id=?`, userID).Scan(&old)
+		if errors.Is(err, sql.ErrNoRows) {
+			// First look: the client fetched the user when it signed in.
+			_, err = tx.Exec(`INSERT INTO user_snapshots(user_id,hash) VALUES(?,?)`, userID, hash)
+			return err
+		}
+		if err != nil || old == hash {
+			return err
+		}
+		if _, err := tx.Exec(`UPDATE user_snapshots SET hash=? WHERE user_id=?`, hash, userID); err != nil {
+			return err
+		}
+		return addUserEvent(tx, userID, userEventUser)
+	})
+}
+
+func (s *Server) coreLatestEvent(c *ctx) (J, error) {
+	if err := s.checkUserChanged(c.userID); err != nil {
+		return nil, err
+	}
+	id, err := s.latestUserEvent(c.userID)
+	if err != nil {
+		return nil, err
+	}
+	return J{"EventID": id}, nil
+}
+
+func (s *Server) coreEvents(c *ctx) (J, error) {
+	latest, err := s.latestUserEvent(c.userID)
+	if err != nil {
+		return nil, err
+	}
+	since, perr := strconv.ParseInt(strings.TrimSpace(c.r.PathValue("id")), 10, 64)
+	var newest int64
+	if err := s.st.DB.QueryRow(`SELECT COALESCE(MAX(id),0) FROM user_events`).Scan(&newest); err != nil {
+		return nil, err
+	}
+	if perr != nil || since < 0 || since > newest {
+		// A cursor this server never issued: the client reloads everything.
+		return J{"EventID": latest, "More": 0, "Refresh": refreshAll}, nil
+	}
+	if err := s.checkUserChanged(c.userID); err != nil {
+		return nil, err
+	}
+	rows, err := s.st.DB.Query(`SELECT id, kind FROM user_events WHERE user_id=? AND id>? ORDER BY id LIMIT ?`,
+		c.userID, since, coreEventsPage+1)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	last, n, more := since, 0, 0
+	kinds := map[int]bool{}
+	for rows.Next() {
+		var id int64
+		var kind int
+		if err := rows.Scan(&id, &kind); err != nil {
+			return nil, err
+		}
+		if n == coreEventsPage {
+			more = 1
+			break
+		}
+		n++
+		last = id
+		kinds[kind] = true
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	res := J{"EventID": strconv.FormatInt(last, 10), "More": more, "Refresh": 0}
+	if kinds[userEventUser] {
+		u, err := s.userJSON(c.userID)
+		if err != nil {
+			return nil, err
+		}
+		res["User"] = u
+		res["UsedSpace"] = u["UsedSpace"]
+		res["UsedDriveSpace"] = u["UsedDriveSpace"]
+		res["ProductUsedSpace"] = u["ProductUsedSpace"]
+	}
+	if kinds[userEventShare] {
+		res["DriveShareRefresh"] = J{"Action": 2}
+	}
+	return res, nil
+}

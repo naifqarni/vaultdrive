@@ -6,6 +6,7 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"time"
 )
 
 // Settings come from, in order of precedence: command-line flags, environment
@@ -16,14 +17,18 @@ import (
 // configKeys are the names the config file may set. Anything else is an
 // error, so that a typo does not silently fall back to a default.
 var configKeys = map[string]bool{
-	"VAULTDRIVE_DATA":            true,
-	"VAULTDRIVE_LISTEN":          true,
-	"VAULTDRIVE_PUBLIC_URL":      true,
-	"VAULTDRIVE_ALLOW_SIGNUP":    true,
-	"VAULTDRIVE_SIGNUP_QUOTA_GB": true,
-	"VAULTDRIVE_DOMAIN":          true,
-	"VAULTDRIVE_QUOTA_GB":        true,
-	"VAULTDRIVE_HOST":            true, // used by the Caddyfile, ignored by the server
+	"VAULTDRIVE_DATA":                true,
+	"VAULTDRIVE_LISTEN":              true,
+	"VAULTDRIVE_PUBLIC_URL":          true,
+	"VAULTDRIVE_ALLOW_SIGNUP":        true,
+	"VAULTDRIVE_SIGNUP_QUOTA_GB":     true,
+	"VAULTDRIVE_DOMAIN":              true,
+	"VAULTDRIVE_QUOTA_GB":            true,
+	"VAULTDRIVE_MAX_FOLDER_CHILDREN": true,
+	"VAULTDRIVE_MAX_FOLDER_DEPTH":    true,
+	"VAULTDRIVE_DRAFT_TTL":           true,
+	"VAULTDRIVE_GC_INTERVAL":         true,
+	"VAULTDRIVE_HOST":                true, // used by the Caddyfile, ignored by the server
 }
 
 // configPath returns the config file named by -config in args, or by
@@ -106,6 +111,18 @@ func envInt(key string, def int64) int64 {
 			os.Exit(2)
 		}
 		return n
+	}
+	return def
+}
+
+func envDuration(key string, def time.Duration) time.Duration {
+	if v, ok := os.LookupEnv(key); ok && v != "" {
+		d, err := time.ParseDuration(v)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "error: %s=%q is not a duration such as 10m or 24h\n", key, v)
+			os.Exit(2)
+		}
+		return d
 	}
 	return def
 }

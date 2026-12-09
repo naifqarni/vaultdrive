@@ -89,6 +89,10 @@ The same file also works as a config file for the plain binary.
 | `VAULTDRIVE_ALLOW_SIGNUP` | `-allow-signup` | `false` | Let anyone who can reach the server create an account from a client. |
 | `VAULTDRIVE_SIGNUP_QUOTA_GB` | `-signup-quota-gb` | `5` | Storage quota of an account created by sign-up, in GiB. |
 | `VAULTDRIVE_DOMAIN` | `-domain` | the host name | Domain of new accounts' addresses (`alice@DOMAIN`). |
+| `VAULTDRIVE_MAX_FOLDER_CHILDREN` | `-max-folder-children` | `100000` | Most items one folder may hold. |
+| `VAULTDRIVE_MAX_FOLDER_DEPTH` | `-max-folder-depth` | `100` | Deepest a file or folder may be nested. |
+| `VAULTDRIVE_DRAFT_TTL` | `-draft-ttl` | `3h` | Delete an unfinished upload after this long without block activity (Go duration: `30m`, `24h`). |
+| `VAULTDRIVE_GC_INTERVAL` | `-gc-interval` | `10m` | How often abandoned upload drafts and orphan blocks are cleaned up. `0` turns it off. |
 | `VAULTDRIVE_QUOTA_GB` | `-quota-gb` (on `user add`) | `100` | Default quota for `vaultdrive user add`, in GiB. |
 | `VAULTDRIVE_CONFIG` | `-config` | | Path of a config file as described above. |
 | `VAULTDRIVE_PASSWORD` | | | Password for `user add`. When unset, it is read from standard input. Not accepted in a config file. |
