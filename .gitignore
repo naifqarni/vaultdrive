@@ -7,3 +7,4 @@ node_modules/
 /deploy/web/*
 !/deploy/web/.gitkeep
 /cover.out
+web/.cache/

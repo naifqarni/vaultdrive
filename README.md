@@ -80,7 +80,7 @@ Accounts are created on the server's command line for now. The keys are generate
 
 ## Self-hosting
 
-`deploy/` has a Docker Compose stack that runs the server behind Caddy with automatic TLS, and can serve the Proton Drive web client from the same host:
+`deploy/` has a Docker Compose stack that runs the server behind Caddy with automatic TLS. With `deploy/compose.web.yaml` it also serves production builds of Proton's Drive, Account (sign-up) and Docs web apps on your own domain, built reproducibly by `web/Dockerfile`:
 
 ```sh
 cd deploy && cp vaultdrive.env.example vaultdrive.env   # set your host name
@@ -88,7 +88,7 @@ docker compose up -d --build
 docker compose exec vaultdrive vaultdrive user add -name alice -email alice@example.com
 ```
 
-[docs/self-hosting.md](docs/self-hosting.md) covers every setting (flags, environment variables or a config file), accounts, the web client, backups and upgrades.
+[docs/self-hosting.md](docs/self-hosting.md) covers every setting (flags, environment variables or a config file), accounts, the web apps, backups and upgrades (the database schema migrates itself, after a backup copy; see [docs/storage.md](docs/storage.md)).
 
 ## Layout
 
