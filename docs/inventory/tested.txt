@@ -202,6 +202,7 @@ POST /core/v4/auth/refresh
 POST /core/v4/devices
 POST /core/v4/keys
 POST /core/v4/keys/address
+POST /core/v4/keys/migrate
 POST /core/v4/keys/setup
 POST /core/v4/labels
 POST /core/v4/reports/bug
@@ -316,6 +317,8 @@ PUT /core/v4/addresses/order
 PUT /core/v4/addresses/{id}
 PUT /core/v4/features/RatingIOSDrive/value
 PUT /core/v4/features/{code}/value
+PUT /core/v4/keys/address/active
+PUT /core/v4/keys/address/{keyID}
 PUT /core/v4/keys/private
 PUT /core/v4/labels/{id}
 PUT /core/v4/settings/2fa
@@ -338,6 +341,7 @@ PUT /core/v4/settings/logauth
 PUT /core/v4/settings/mnemonic
 PUT /core/v4/settings/mnemonic/reactivate
 PUT /core/v4/settings/password
+PUT /core/v4/settings/password/upgrade
 PUT /core/v4/settings/sessionaccountrecovery
 PUT /core/v4/settings/telemetry
 PUT /core/v4/settings/theme
