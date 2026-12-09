@@ -23,6 +23,16 @@ func TestAndroidAccountRoutes(t *testing.T) {
 		t.Fatal("reactivated an active key")
 	}
 
+	// Web user invitations (organizations have one member here).
+	if inv := c.ok("GET", "/core/v4/users/invitations", nil)["UserInvitations"].([]any); len(inv) != 0 {
+		t.Fatalf("user invitations: %v", inv)
+	}
+	for _, r := range [][2]string{{"GET", "/core/v4/users/invitations/x"}, {"POST", "/core/v4/users/invitations/x/accept"}, {"POST", "/core/v4/users/invitations/x/reject"}} {
+		if status, _ := c.call(r[0], r[1], nil); status != 422 {
+			t.Fatalf("%s %s: %d", r[0], r[1], status)
+		}
+	}
+
 	// Labels.
 	l := c.ok("POST", "/core/v4/labels", J{"Name": "Work", "Type": 1, "Color": "#ff0000"})["Label"].(J)
 	if status, _ := c.call("POST", "/core/v4/labels", J{"Name": "Work", "Type": 1, "Color": "#00ff00"}); status != 422 {
