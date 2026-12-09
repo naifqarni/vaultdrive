@@ -10,6 +10,7 @@
 //   DOCS_EDITOR_DIST  built Docs editor                       (default .cache/docs-WebClients/applications/docs-editor/dist)
 //   DOCS_DOMAIN       domain Docs is served under             (default vaultdrive.localhost)
 //   DOCS_SERVER_COMPAT "1" to also work with a server older than the Docs fixes (see below)
+//   ACCOUNT_DIST      built Account app (sign-up)             (default .cache/WebClients/applications/account/dist)
 //
 // Proton's apps find each other by host name: Drive opens a document at docs.<its domain>,
 // Docs loads its editor from docs-editor.<domain> and opens its realtime websocket at
@@ -20,7 +21,11 @@
 //
 // Those host names only work out when the domain has two labels or more: from
 // docs.localhost the editor would compute docs.docs.localhost as its parent's origin and refuse
-// to talk to it. So Docs on a shorter host (Drive at http://localhost:4173 opens
+// to talk to it.
+//
+// Sign-up lives in Proton's Account app, served for account.* hosts: open
+// http://account.vaultdrive.localhost:4173/drive/signup. It hands the new session to Drive at
+// drive.<domain>, which this server answers with the Drive build like any other host. So Docs on a shorter host (Drive at http://localhost:4173 opens
 // docs.localhost) is redirected to docs.<DOCS_DOMAIN>, keeping the path.
 import { createReadStream, existsSync, statSync } from 'node:fs';
 import http from 'node:http';
@@ -37,6 +42,7 @@ const docsDist = resolve(process.env.DOCS_DIST || join(here, '..', '.cache/docs-
 const editorDist = resolve(
     process.env.DOCS_EDITOR_DIST || join(here, '..', '.cache/docs-WebClients/applications/docs-editor/dist')
 );
+const accountDist = resolve(process.env.ACCOUNT_DIST || join(here, '..', '.cache/WebClients/applications/account/dist'));
 const docsDomain = process.env.DOCS_DOMAIN || 'vaultdrive.localhost';
 const serverCompat = process.env.DOCS_SERVER_COMPAT === '1';
 
@@ -124,8 +130,30 @@ const sendFile = (res, file) => {
     createReadStream(file).pipe(res);
 };
 
+// The same rewrites as the Account app's dev server (applications/account/webpack.config.ts):
+// signed-in pages under /u/, the lite app, and one generated page per public path
+// (/drive/signup -> drive/signup/index.html, /signup -> signup/index.html, ...).
+const accountFallback = (pathname) => {
+    if (pathname.startsWith('/u/')) {
+        return 'private.html';
+    }
+    if (pathname.startsWith('/lite')) {
+        return 'lite/index.html';
+    }
+    const page = pathname.replace(/^\/+|\/+$/g, '');
+    for (const candidate of [`${page}.html`, `${page}/index.html`]) {
+        if (page && existsSync(join(accountDist, candidate))) {
+            return candidate;
+        }
+    }
+    return 'index.html';
+};
+
 // The same rewrites as the client's own dev server (applications/drive/webpack.config.ts).
 const fallback = (pathname, root) => {
+    if (root === accountDist) {
+        return accountFallback(pathname);
+    }
     if (root !== dist) {
         // Docs and its editor: the sign-in page, then a single-page app.
         return root === docsDist && (pathname === '/login' || pathname.startsWith('/login/')) ? 'login.html' : 'index.html';
@@ -144,6 +172,9 @@ const appFor = (req) => {
     const labels = (req.headers.host || '').split(':')[0].split('.');
     if (labels[0] === 'docs-rts' || labels[0].endsWith('-api')) {
         return 'api';
+    }
+    if (labels[0] === 'account') {
+        return accountDist;
     }
     if (labels[0] === 'docs' || labels[0] === 'docs-editor') {
         return labels.length < 3 ? 'redirect' : labels[0] === 'docs' ? docsDist : editorDist;
@@ -168,7 +199,8 @@ const server = http.createServer((req, res) => {
         return;
     }
     if (!existsSync(join(root, 'index.html'))) {
-        res.writeHead(404, { 'content-type': 'text/plain' }).end(`serve-client: no build in ${root}; run "npm run build:docs".`);
+        const hint = root === accountDist ? 'E2E_BUILD_ACCOUNT=1 npm run build:client' : 'npm run build:docs';
+        res.writeHead(404, { 'content-type': 'text/plain' }).end(`serve-client: no build in ${root}; run "${hint}".`);
         return;
     }
     const file = normalize(join(root, decodeURIComponent(pathname)));
@@ -230,6 +262,7 @@ server.on('upgrade', (req, socket, head) => {
 
 server.listen(port, () => {
     console.log(`serve-client: http://127.0.0.1:${port} -> ${dist}`);
+    console.log(`serve-client: http://account.${docsDomain}:${port} -> ${accountDist}`);
     console.log(`serve-client: http://docs.${docsDomain}:${port} -> ${docsDist}`);
     console.log(`serve-client: http://docs-editor.${docsDomain}:${port} -> ${editorDist}`);
     console.log(`serve-client: /api, /storage, docs-rts.* and *-api.* -> ${target.origin}${stripPrefix ? ' (prefix stripped)' : ''}${serverCompat ? ', with old-server rewrites' : ''}`);
