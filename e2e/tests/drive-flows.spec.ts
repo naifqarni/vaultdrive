@@ -7,6 +7,7 @@
  */
 import { type BrowserContext, type Page, expect, test } from '@playwright/test';
 import { readFileSync } from 'node:fs';
+import http from 'node:http';
 
 import { ApiRecorder, deleteForever, handleOnboarding, openFolder, readDownload, row, selectItem } from './helpers';
 
@@ -57,10 +58,65 @@ test.afterEach(async ({}, testInfo) => {
     await recorder.attach(testInfo);
 });
 
-test('sign up', async () => {
-    // The standalone Drive build has no sign-up page: Proton keeps sign-up in the separate
-    // Account app. Until the rig also builds that app, the account has to exist already.
-    test.skip(true, 'Needs the Account app; not part of the standalone Drive build yet.');
+test('sign up', async ({ browser, baseURL }) => {
+    // Sign-up lives in Proton's Account app (E2E_BUILD_ACCOUNT=1), served by serve-client.mjs
+    // for account.* hosts. It hands the new session to Drive on drive.<domain>; the standalone
+    // Drive build cannot take a handed-over session, so the flow then signs in there with the
+    // new account and waits for the file list. The server must allow sign-up.
+    const { port } = new URL(baseURL || 'http://127.0.0.1:4173');
+    const accountUrl = `http://account.vaultdrive.localhost:${port}/drive/signup`;
+    // Ask the proxy on 127.0.0.1 with the account host name: Node may not resolve *.localhost.
+    const page = await new Promise<string>((resolve) => {
+        http.get({ host: '127.0.0.1', port, path: '/drive/signup', headers: { host: `account.vaultdrive.localhost:${port}` } }, (res) => {
+            let body = '';
+            res.on('data', (chunk) => (body += chunk));
+            res.on('end', () => resolve(res.statusCode === 200 ? body : ''));
+        }).on('error', () => resolve(''));
+    });
+    test.skip(!page.includes('Sign-up'), 'Account app not served (build it with E2E_BUILD_ACCOUNT=1).');
+
+    const newUser = `e2esu${run}`;
+    const newPassword = `e2e sign-up ${run}`;
+    const guestContext = await browser.newContext();
+    const guest = await guestContext.newPage();
+    const guestRecorder = new ApiRecorder();
+    guestRecorder.watch(guest);
+    try {
+        // Until the server names its sign-up domain the form offers a guessed one, which the
+        // server refuses; wait for the answer before typing.
+        const domains = guest.waitForResponse((r) => r.url().includes('/domains/available'));
+        await guest.goto(accountUrl);
+        await domains;
+        await guest.getByText('Get a new encrypted email address').click();
+        // The username field is rendered inside the anti-abuse challenge frame.
+        const username = guest.frameLocator('iframe[src*="Name=email"]').locator('#username');
+        await username.fill(newUser);
+        await guest.locator('#password').fill(newPassword);
+        // Some variants of the form ask for the password twice.
+        const confirm = guest.locator('#password-confirm');
+        if (await confirm.waitFor({ timeout: 3_000 }).then(() => true, () => false)) {
+            await confirm.fill(newPassword);
+        }
+        await guest.getByRole('button', { name: 'Start using Proton Drive now' }).click();
+
+        // Recovery phrase: acknowledge and continue.
+        await expect(guest.getByText('Save your recovery phrase to continue')).toBeVisible({ timeout: 60_000 });
+        await guest.locator('label:has(input[type="checkbox"])').first().click();
+        await guest.getByRole('button', { name: 'Continue', exact: true }).click();
+        // Display name: keep the suggested one.
+        await expect(guest.getByText('Set a display name')).toBeVisible();
+        await guest.getByRole('button', { name: 'Continue', exact: true }).click();
+
+        await guest.waitForURL(/drive\.vaultdrive\.localhost.*\/login/, { timeout: 60_000 });
+        await handleOnboarding(guest);
+        await guest.locator('#username').fill(newUser);
+        await guest.locator('#password').fill(newPassword);
+        await guest.getByRole('button', { name: 'Sign in' }).click();
+        await expect(guest.getByTestId('toolbar-new-folder')).toBeVisible({ timeout: 60_000 });
+    } finally {
+        await guestRecorder.attach(test.info());
+        await guestContext.close();
+    }
 });
 
 test('log in', async () => {
