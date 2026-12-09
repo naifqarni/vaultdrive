@@ -44,10 +44,4 @@ func (s *Server) webBootstrapRoutes() {
 	s.handle("POST /feature/v2/frontend/client/metrics", false, func(c *ctx) (J, error) {
 		return J{}, nil
 	})
-	// The public link page (no account) loads the plans and payment methods
-	// for its sign-up offer and shows "Something went wrong" on a 404.
-	s.handle("GET /payments/v4/plans", false, func(c *ctx) (J, error) {
-		return J{"Plans": []J{}}, nil
-	})
-	s.handle("GET /payments/v5/status", false, s.paymentStatus)
 }

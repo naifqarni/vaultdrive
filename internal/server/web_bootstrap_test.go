@@ -43,7 +43,7 @@ func TestWebBootstrapRoutes(t *testing.T) {
 		t.Fatalf("system config: %v", out)
 	}
 	c.uid = ""
-	// Called by the public link page, without a session.
+	// Called by the public link page, without a session (routes in web_shared.go).
 	if out := c.ok("GET", "/payments/v4/plans", nil); len(out["Plans"].([]any)) != 0 {
 		t.Fatalf("plans: %v", out)
 	}
