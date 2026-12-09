@@ -1,0 +1,111 @@
+package main
+
+import (
+	"bufio"
+	"fmt"
+	"os"
+	"strconv"
+	"strings"
+)
+
+// Settings come from, in order of precedence: command-line flags, environment
+// variables, a config file, and the built-in defaults. The config file is a
+// list of KEY=VALUE lines using the same names as the environment variables,
+// so one file works for both a plain install and docker compose's env_file.
+
+// configKeys are the names the config file may set. Anything else is an
+// error, so that a typo does not silently fall back to a default.
+var configKeys = map[string]bool{
+	"VAULTDRIVE_DATA":            true,
+	"VAULTDRIVE_LISTEN":          true,
+	"VAULTDRIVE_PUBLIC_URL":      true,
+	"VAULTDRIVE_ALLOW_SIGNUP":    true,
+	"VAULTDRIVE_SIGNUP_QUOTA_GB": true,
+	"VAULTDRIVE_DOMAIN":          true,
+	"VAULTDRIVE_QUOTA_GB":        true,
+	"VAULTDRIVE_HOST":            true, // used by the Caddyfile, ignored by the server
+}
+
+// configPath returns the config file named by -config in args, or by
+// VAULTDRIVE_CONFIG. It looks at args before flag parsing so that the file
+// can supply the flags' defaults.
+func configPath(args []string) string {
+	for i, a := range args {
+		a = strings.TrimPrefix(a, "-")
+		a = strings.TrimPrefix(a, "-")
+		if v, ok := strings.CutPrefix(a, "config="); ok {
+			return v
+		}
+		if a == "config" && i+1 < len(args) {
+			return args[i+1]
+		}
+	}
+	return os.Getenv("VAULTDRIVE_CONFIG")
+}
+
+// loadConfig reads a KEY=VALUE file and sets each variable that is not
+// already set in the environment.
+func loadConfig(path string) error {
+	if path == "" {
+		return nil
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return fmt.Errorf("config: %w", err)
+	}
+	defer f.Close()
+	sc := bufio.NewScanner(f)
+	for n := 1; sc.Scan(); n++ {
+		line := strings.TrimSpace(sc.Text())
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		key, val, ok := strings.Cut(line, "=")
+		key = strings.TrimSpace(strings.TrimPrefix(key, "export "))
+		if !ok || key == "" {
+			return fmt.Errorf("config %s:%d: expected KEY=VALUE", path, n)
+		}
+		if !configKeys[key] {
+			return fmt.Errorf("config %s:%d: unknown setting %s", path, n, key)
+		}
+		val = strings.TrimSpace(val)
+		if len(val) >= 2 && (val[0] == '"' || val[0] == '\'') && val[len(val)-1] == val[0] {
+			val = val[1 : len(val)-1]
+		}
+		if _, set := os.LookupEnv(key); !set {
+			os.Setenv(key, val)
+		}
+	}
+	return sc.Err()
+}
+
+func envString(key, def string) string {
+	if v, ok := os.LookupEnv(key); ok && v != "" {
+		return v
+	}
+	return def
+}
+
+func envBool(key string, def bool) bool {
+	if v, ok := os.LookupEnv(key); ok && v != "" {
+		b, err := strconv.ParseBool(v)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "error: %s=%q is not true or false\n", key, v)
+			os.Exit(2)
+		}
+		return b
+	}
+	return def
+}
+
+func envInt(key string, def int64) int64 {
+	if v, ok := os.LookupEnv(key); ok && v != "" {
+		n, err := strconv.ParseInt(v, 10, 64)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "error: %s=%q is not a whole number\n", key, v)
+			os.Exit(2)
+		}
+		return n
+	}
+	return def
+}

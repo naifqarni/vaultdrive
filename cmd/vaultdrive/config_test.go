@@ -1,0 +1,78 @@
+package main
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func TestConfigPath(t *testing.T) {
+	t.Setenv("VAULTDRIVE_CONFIG", "/from/env")
+	for _, tc := range []struct {
+		args []string
+		want string
+	}{
+		{[]string{"-config", "a.env"}, "a.env"},
+		{[]string{"--config", "b.env", "-data", "x"}, "b.env"},
+		{[]string{"-data", "x", "-config=c.env"}, "c.env"},
+		{[]string{"-data", "x"}, "/from/env"},
+	} {
+		if got := configPath(tc.args); got != tc.want {
+			t.Errorf("configPath(%q) = %q, want %q", tc.args, got, tc.want)
+		}
+	}
+}
+
+func TestLoadConfigPrecedence(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "vaultdrive.env")
+	os.WriteFile(path, []byte(`# comment
+VAULTDRIVE_DATA=/srv/data
+export VAULTDRIVE_PUBLIC_URL="https://drive.example.com"
+VAULTDRIVE_LISTEN = 0.0.0.0:9000
+VAULTDRIVE_ALLOW_SIGNUP=true
+`), 0o600)
+	t.Setenv("VAULTDRIVE_LISTEN", "127.0.0.1:1234") // the environment wins over the file
+	for _, k := range []string{"VAULTDRIVE_DATA", "VAULTDRIVE_PUBLIC_URL", "VAULTDRIVE_ALLOW_SIGNUP"} {
+		t.Setenv(k, "")
+		os.Unsetenv(k)
+	}
+	if err := loadConfig(path); err != nil {
+		t.Fatal(err)
+	}
+	if got := envString("VAULTDRIVE_DATA", "./data"); got != "/srv/data" {
+		t.Errorf("data = %q", got)
+	}
+	if got := envString("VAULTDRIVE_PUBLIC_URL", ""); got != "https://drive.example.com" {
+		t.Errorf("public url = %q (quotes should be removed)", got)
+	}
+	if got := envString("VAULTDRIVE_LISTEN", ""); got != "127.0.0.1:1234" {
+		t.Errorf("listen = %q, the environment should win over the file", got)
+	}
+	if !envBool("VAULTDRIVE_ALLOW_SIGNUP", false) {
+		t.Error("allow signup not read")
+	}
+	if got := envInt("VAULTDRIVE_SIGNUP_QUOTA_GB", 5); got != 5 {
+		t.Errorf("unset quota = %d, want the default", got)
+	}
+}
+
+func TestLoadConfigRejectsUnknownKeys(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "bad.env")
+	os.WriteFile(path, []byte("VAULTDRIVE_PUBLICURL=https://x\n"), 0o600)
+	err := loadConfig(path)
+	if err == nil || !strings.Contains(err.Error(), "unknown setting VAULTDRIVE_PUBLICURL") {
+		t.Fatalf("err = %v", err)
+	}
+}
+
+// The example config shipped for docker compose must load cleanly.
+func TestExampleConfigLoads(t *testing.T) {
+	for _, k := range []string{"VAULTDRIVE_DATA", "VAULTDRIVE_LISTEN", "VAULTDRIVE_PUBLIC_URL", "VAULTDRIVE_HOST", "VAULTDRIVE_ALLOW_SIGNUP", "VAULTDRIVE_DOMAIN", "VAULTDRIVE_SIGNUP_QUOTA_GB", "VAULTDRIVE_QUOTA_GB"} {
+		t.Setenv(k, "")
+		os.Unsetenv(k)
+	}
+	if err := loadConfig("../../deploy/vaultdrive.env.example"); err != nil {
+		t.Fatal(err)
+	}
+}
