@@ -25,6 +25,35 @@ var param = regexp.MustCompile(`\{[^}]*\}`)
 // key normalises a route so that parameter names do not matter.
 func key(route string) string { return param.ReplaceAllString(strings.TrimSpace(route), "{}") }
 
+// covers reports whether a server pattern (normalised by key) serves a route
+// that a client calls with a literal segment, such as status/{} for
+// status/apple.
+func covers(pattern, route string) bool {
+	ps, rs := strings.Split(pattern, "/"), strings.Split(route, "/")
+	if len(ps) != len(rs) {
+		return false
+	}
+	for i := range ps {
+		if ps[i] != rs[i] && ps[i] != "{}" {
+			return false
+		}
+	}
+	return true
+}
+
+// lookup finds a route in a set of patterns, exactly or through covers.
+func lookup(set map[string]bool, k string) bool {
+	if set[k] {
+		return true
+	}
+	for p := range set {
+		if covers(p, k) {
+			return true
+		}
+	}
+	return false
+}
+
 func readLines(path string) []string {
 	b, err := os.ReadFile(path)
 	if err != nil {
@@ -131,7 +160,7 @@ func main() {
 		for _, r := range readLines(f) {
 			k := key(r)
 			if byKey[k] == nil {
-				byKey[k] = &row{route: r, clients: map[string]bool{}, impl: implemented[k], test: tested[k]}
+				byKey[k] = &row{route: r, clients: map[string]bool{}, impl: lookup(implemented, k), test: lookup(tested, k)}
 				rows = append(rows, byKey[k])
 			}
 			byKey[k].clients[cl] = true
