@@ -444,6 +444,18 @@ func (s *Server) uploadBlock(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			return err
 		}
+		// Blocks of a committed revision are immutable: an upload token that
+		// is still valid must not rewrite the content of an active file.
+		var revState int
+		if err := s.st.DB.QueryRow(`SELECT state FROM revisions WHERE id=?`, revisionID).Scan(&revState); err != nil {
+			if errors.Is(err, sql.ErrNoRows) {
+				return errStorageGone
+			}
+			return err
+		}
+		if revState != revDraft {
+			return errf(http.StatusUnprocessableEntity, codeInvalidRequirements, "The revision is not a draft")
+		}
 		// A block that already arrived may be sent again (a retry after a
 		// lost response); the new bytes replace the old ones.
 		var oldSize int64
