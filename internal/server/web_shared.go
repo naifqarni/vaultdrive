@@ -29,12 +29,6 @@ func (s *Server) webSharedRoutes() {
 	s.handle("POST /account/v1/session-verifications/{uid}/approve", true, noVerification)
 	s.handle("POST /account/v1/session-verifications/{uid}/deny", true, noVerification)
 
-	// Accounts are never members of an organization here (Role 0). The web
-	// client only asks for admins and members; anyone else gets not-found.
-	s.handle("GET /core/v4/members/me", true, func(c *ctx) (J, error) {
-		return nil, errf(http.StatusUnprocessableEntity, codeNotExists, "You are not a member of an organization")
-	})
-
 	// Payments: no plans can be bought, every payment method is unavailable,
 	// and there is no Chargebee site to configure.
 	s.handle("GET /payments/v4/plans", false, func(c *ctx) (J, error) { return J{"Plans": []J{}}, nil })

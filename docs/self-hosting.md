@@ -104,6 +104,12 @@ The same file also works as a config file for the plain binary.
 | `VAULTDRIVE_CONFIG` | `-config` | | Path of a config file as described above. |
 | `VAULTDRIVE_PASSWORD` | | | Password for `user add`. When unset, it is read from standard input. Not accepted in a config file. |
 
+### Multi-user organizations
+
+With a paid plan (the default), any account can open **Settings → Users and addresses → Enable multi-user support** in the Proton web app. The app makes the organization key in the browser, and the server only stores it, like every other key. The admin then adds users with an address on the server's own domain, a password and a storage quota taken from the organization pool. Those users sign in with that address and password, and the admin can rename them, change their quota, make them admins, sign out their sessions, disable them or delete them.
+
+The server sends no email, so the "invite by email" options are refused: create the user with a password instead. Deleting a user signs them out, frees their address and stops their sign-in. Their encrypted files stay in the data directory, unreadable without their keys, until the account's data is removed by hand.
+
 The server logs to standard error (`docker compose logs vaultdrive`) and stops cleanly on
 `SIGTERM`, letting in-flight requests finish for up to 30 seconds.
 
