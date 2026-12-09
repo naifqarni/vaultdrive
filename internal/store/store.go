@@ -145,6 +145,61 @@ CREATE TABLE IF NOT EXISTS events(
   created INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS events_volume ON events(volume_id, id);
+CREATE TABLE IF NOT EXISTS drive_settings(
+  user_id TEXT PRIMARY KEY REFERENCES users(id),
+  settings TEXT NOT NULL           -- JSON object of the settings the user changed
+);
+CREATE TABLE IF NOT EXISTS recently_accessed(
+  user_id TEXT NOT NULL REFERENCES users(id),
+  volume_id TEXT NOT NULL,
+  link_id TEXT NOT NULL,
+  access_time INTEGER NOT NULL,
+  PRIMARY KEY(user_id, volume_id, link_id)
+);
+CREATE INDEX IF NOT EXISTS recently_accessed_time ON recently_accessed(user_id, access_time);
+CREATE TABLE IF NOT EXISTS search_keys(
+  user_id TEXT PRIMARY KEY REFERENCES users(id),
+  encrypted_key TEXT NOT NULL,
+  version INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS search_extracts(
+  volume_id TEXT NOT NULL,
+  link_id TEXT NOT NULL,
+  extractor TEXT NOT NULL,
+  version TEXT NOT NULL,           -- extractor version that made the extract
+  revision_id TEXT NOT NULL,       -- revision it was made from, '' for a folder
+  link_event INTEGER NOT NULL,     -- the link's latest event when it was made
+  blob_id TEXT NOT NULL,           -- changes whenever the data is replaced
+  data TEXT NOT NULL,
+  user_id TEXT NOT NULL,           -- who submitted it; key_user is wrapped for them
+  key_user TEXT NOT NULL,
+  key_v1 TEXT,
+  key_v2 TEXT,
+  client_uid TEXT NOT NULL,
+  created INTEGER NOT NULL,
+  PRIMARY KEY(volume_id, link_id, extractor)
+);
+CREATE TABLE IF NOT EXISTS search_issues(
+  volume_id TEXT NOT NULL,
+  link_id TEXT NOT NULL,
+  extractor TEXT NOT NULL,
+  version TEXT NOT NULL,
+  revision_id TEXT NOT NULL,
+  link_event INTEGER NOT NULL,
+  reason TEXT NOT NULL,
+  client_uid TEXT NOT NULL,
+  created INTEGER NOT NULL,
+  PRIMARY KEY(volume_id, link_id, extractor)
+);
+CREATE INDEX IF NOT EXISTS events_link ON events(volume_id, link_id, id);
+CREATE TABLE IF NOT EXISTS search_leases(
+  volume_id TEXT NOT NULL,
+  link_id TEXT NOT NULL,
+  extractor TEXT NOT NULL,
+  client_uid TEXT NOT NULL,
+  deadline INTEGER NOT NULL,
+  PRIMARY KEY(volume_id, link_id, extractor)
+);
 `
 
 // Store wraps the database handle.
