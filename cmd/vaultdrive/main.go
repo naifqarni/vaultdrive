@@ -27,7 +27,9 @@ const usage = `Usage:
                          [-draft-ttl DURATION] [-gc-interval DURATION]
                          [-trusted-proxies LIST] [-rate-limit N]
                          [-session-max-age DURATION] [-max-links N]
+                         [-session-recovery-delay DURATION]
   vaultdrive user add    [-config FILE] [-data DIR] -name NAME -email EMAIL [-quota-gb N]
+  vaultdrive user disable-2fa [-config FILE] [-data DIR] -name NAME
   vaultdrive backup      [-config FILE] [-data DIR] -out DIR
   vaultdrive healthcheck [-url URL]
 
@@ -52,6 +54,8 @@ func main() {
 		err = serve(os.Args[2:])
 	case os.Args[1] == "user" && len(os.Args) > 2 && os.Args[2] == "add":
 		err = userAdd(os.Args[3:])
+	case os.Args[1] == "user" && len(os.Args) > 2 && os.Args[2] == "disable-2fa":
+		err = userDisable2FA(os.Args[3:])
 	case os.Args[1] == "backup":
 		err = backup(os.Args[2:])
 	case os.Args[1] == "healthcheck":
@@ -93,6 +97,7 @@ func serve(args []string) error {
 	rateLimit := fs.Int("rate-limit", int(envInt("VAULTDRIVE_RATE_LIMIT", 0)), "requests per minute one address may send without a session (env VAULTDRIVE_RATE_LIMIT; default 120, -1 turns it off)")
 	sessionMaxAge := fs.Duration("session-max-age", envDuration("VAULTDRIVE_SESSION_MAX_AGE", 0), "sign sessions out this long after sign-in, however often they refresh (env VAULTDRIVE_SESSION_MAX_AGE; default 4320h, 180 days)")
 	maxLinks := fs.Int("max-links", int(envInt("VAULTDRIVE_MAX_LINKS", 0)), "most files and folders one account may have (env VAULTDRIVE_MAX_LINKS; default 1000000)")
+	recoveryDelay := fs.Duration("session-recovery-delay", envDuration("VAULTDRIVE_SESSION_RECOVERY_DELAY", 72*time.Hour), "wait before a signed-in session that started account recovery may set a new password (env VAULTDRIVE_SESSION_RECOVERY_DELAY)")
 	fs.Parse(args)
 	trusted, err := parseProxies(*proxies)
 	if err != nil {
@@ -109,8 +114,12 @@ func serve(args []string) error {
 		DataDir: *data, PublicURL: *publicURL, Logger: log,
 		AllowSignup: *allowSignup, SignupQuota: *signupQuota << 30, Domain: *domain,
 		MaxFolderChildren: *maxChildren, MaxFolderDepth: *maxDepth,
-		DraftTTL: *draftTTL, TrustedProxies: trusted, AnonRateLimit: *rateLimit,
-		SessionMaxAge: *sessionMaxAge, MaxLinks: *maxLinks,
+		DraftTTL:             *draftTTL,
+		SessionRecoveryDelay: *recoveryDelay,
+		TrustedProxies:       trusted,
+		AnonRateLimit:        *rateLimit,
+		SessionMaxAge:        *sessionMaxAge,
+		MaxLinks:             *maxLinks,
 	}, st)
 	if err != nil {
 		return err
@@ -193,5 +202,26 @@ func userAdd(args []string) error {
 		return err
 	}
 	fmt.Println("created user", id)
+	return nil
+}
+
+// userDisable2FA removes every second factor of a user who lost theirs.
+func userDisable2FA(args []string) error {
+	fs := flag.NewFlagSet("user disable-2fa", flag.ExitOnError)
+	data := fs.String("data", "./data", "data directory")
+	name := fs.String("name", "", "login name")
+	fs.Parse(args)
+	if *name == "" {
+		return fmt.Errorf("-name is required")
+	}
+	st, err := openStore(*data)
+	if err != nil {
+		return err
+	}
+	defer st.Close()
+	if err := server.DisableTwoFactor(st, *name); err != nil {
+		return err
+	}
+	fmt.Println("two-factor authentication disabled for", *name)
 	return nil
 }

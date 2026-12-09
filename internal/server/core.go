@@ -104,7 +104,9 @@ func (s *Server) authenticate(c *ctx) error {
 		return unauthorized
 	}
 	c.userID, c.uid = userID, uid
-	return nil
+	// Sessions waiting for a second factor, and recovery-phrase sign-ins,
+	// may only call a few routes (account_2fa.go).
+	return s.checkSessionLimit(c)
 }
 
 // lookupLogin finds a user by login name or by one of their addresses.
@@ -129,6 +131,7 @@ func (s *Server) authInfo(c *ctx) (J, error) {
 			return nil, err
 		}
 	}
+	reauth := c.userID != ""
 	userID, salt, verifier, err := s.lookupLogin(req.Username)
 	if errors.Is(err, sql.ErrNoRows) {
 		// Answer unknown names with stable fake parameters, so the response
@@ -159,13 +162,22 @@ func (s *Server) authInfo(c *ctx) (J, error) {
 	if err := s.putSRP(id, &srpSession{server: srv, user: userID, name: strings.ToLower(req.Username), expires: time.Now().Add(srpSessionTTL)}); err != nil {
 		return nil, err
 	}
-	return J{
+	res := J{
 		"Version":         4,
 		"Modulus":         srpmod.Signed,
 		"ServerEphemeral": base64.StdEncoding.EncodeToString(challenge),
 		"Salt":            base64.StdEncoding.EncodeToString(salt),
 		"SRPSession":      id,
-	}, nil
+	}
+	if reauth && userID == c.userID {
+		// Re-authentication asks for the second factor too.
+		tf, err := s.twoFactorChallenge(c, userID)
+		if err != nil {
+			return nil, err
+		}
+		res["2FA"] = tf
+	}
+	return res, nil
 }
 
 func (s *Server) authLogin(c *ctx) (J, error) {
@@ -194,7 +206,7 @@ func (s *Server) authLogin(c *ctx) (J, error) {
 		s.failedAll(limits)
 		return nil, wrong
 	}
-	if sess == nil || sess.expires.Before(time.Now()) {
+	if sess == nil || sess.mnemonic || sess.expires.Before(time.Now()) {
 		return fail()
 	}
 	eph, err1 := base64.StdEncoding.DecodeString(req.ClientEphemeral)
@@ -225,10 +237,20 @@ func (s *Server) authLogin(c *ctx) (J, error) {
 	res["UserID"] = sess.user
 	res["ServerProof"] = base64.StdEncoding.EncodeToString(serverProof)
 	res["PasswordMode"] = 1
-	res["2FA"] = J{"Enabled": 0, "TOTP": 0, "FIDO2": J{"AuthenticationOptions": nil, "RegisteredKeys": []any{}}}
 	res["TemporaryPassword"] = 0
 	res["LocalID"] = localID
 	if res["EventID"], err = s.latestUserEvent(sess.user); err != nil {
+		return nil, err
+	}
+	// A password sign-in proves the password is not lost, which ends a
+	// pending account recovery (account_recovery_session.go).
+	if err := s.cancelSessionRecovery(sess.user, recoveryReasonAuthentication); err != nil {
+		return nil, err
+	}
+	if err := s.addLoginTwoFactor(c, uid, sess.user, res); err != nil {
+		return nil, err
+	}
+	if err := s.addRecoveryHints(sess.user, res); err != nil {
 		return nil, err
 	}
 	return res, nil
@@ -299,6 +321,8 @@ func (s *Server) authRefresh(c *ctx) (J, error) {
 	res := sessionJSON(req.UID, access, refresh)
 	if table == "guest_sessions" {
 		res["Scope"], res["Scopes"] = "", []string{}
+	} else if kind := s.sessionLimit(req.UID); kind != "" {
+		res["Scope"], res["Scopes"] = kind, []string{kind}
 	}
 	return res, nil
 }
@@ -327,6 +351,11 @@ func (s *Server) getUser(c *ctx) (J, error) {
 	u, err := s.userJSON(c.userID)
 	if err != nil {
 		return nil, err
+	}
+	if u["AccountRecovery"] != nil {
+		if u["AccountRecovery"], err = s.accountRecoveryJSON(c.userID, c.uid); err != nil {
+			return nil, err
+		}
 	}
 	return J{"User": u}, nil
 }
@@ -361,6 +390,20 @@ func (s *Server) userJSON(userID string) (J, error) {
 		}
 		keys = append(keys, J{"ID": id, "Version": 3, "Primary": primary, "Active": 1, "PrivateKey": pk, "RecoverySecret": nil, "RecoverySecretSignature": nil})
 	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	if err := s.addRecoverySecrets(userID, keys); err != nil {
+		return nil, err
+	}
+	mnemonicStatus, err := s.mnemonicStatus(userID)
+	if err != nil {
+		return nil, err
+	}
+	accountRecovery, err := s.accountRecoveryJSON(userID, "")
+	if err != nil {
+		return nil, err
+	}
 	return J{
 		"ID": userID, "Name": name, "DisplayName": display, "Email": email,
 		"Currency": "USD", "Credit": 0, "Type": 1, "CreateTime": created,
@@ -368,9 +411,10 @@ func (s *Server) userJSON(userID string) (J, error) {
 		"ProductUsedSpace": J{"Calendar": 0, "Contact": 0, "Drive": used, "Mail": 0, "Pass": 0},
 		"MaxDriveSpace":    maxSpace, "UsedDriveSpace": used,
 		"Subscribed": 0, "Services": 4, "Role": 0, "Private": 1, "Delinquent": 0,
-		"MnemonicStatus": 0, "ToMigrate": 0, "Idle": 0,
-		"Keys": keys,
-	}, rows.Err()
+		"MnemonicStatus": mnemonicStatus, "ToMigrate": 0, "Idle": 0,
+		"AccountRecovery": accountRecovery,
+		"Keys":            keys,
+	}, nil
 }
 
 func (s *Server) getAddresses(c *ctx) (J, error) {
