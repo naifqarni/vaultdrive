@@ -558,7 +558,7 @@ func TestUserSettings(t *testing.T) {
 	c.ok("PUT", "/core/v4/settings/flags", J{"Welcomed": 1})
 	c.ok("PATCH", "/core/v4/settings/news", J{"Product": true})
 	set := c.ok("GET", "/core/v4/settings", nil)["UserSettings"].(J)
-	if set["Locale"] != "fr_FR" || set["Welcome"] != float64(1) || set["Flags"].(J)["Welcomed"] != float64(1) ||
+	if set["Locale"] != "fr_FR" || set["Welcome"] != float64(1) || set["WelcomeFlag"] != float64(1) || set["Flags"].(J)["Welcomed"] != float64(1) ||
 		set["Theme"].(J)["DarkTheme"] != float64(3) || set["Telemetry"] != float64(1) {
 		t.Fatalf("settings: %v", set)
 	}
