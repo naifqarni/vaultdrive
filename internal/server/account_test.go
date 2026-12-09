@@ -222,8 +222,10 @@ func TestSignupAndPasswordChange(t *testing.T) {
 	}
 
 	// A second address key becomes primary; the public key lookup follows.
+	// Unlike the first key, it needs the password.
 	second := addressKey(t, userKR, addr["ID"].(string), "bob@drive.test", 1)
-	key := c.ok("POST", "/core/v4/keys/address", second)["Key"].(J)
+	c.refused("POST", "/core/v4/keys/address", second, 403, 9101)
+	key := c.ok("POST", "/core/v4/keys/address", merge(second, c.proof("first password")))["Key"].(J)
 	if key["Primary"] != float64(1) {
 		t.Fatalf("new address key: %v", key)
 	}
@@ -556,7 +558,7 @@ func TestUserSettings(t *testing.T) {
 	c.ok("PUT", "/core/v4/settings/flags", J{"Welcomed": 1})
 	c.ok("PATCH", "/core/v4/settings/news", J{"Product": true})
 	set := c.ok("GET", "/core/v4/settings", nil)["UserSettings"].(J)
-	if set["Locale"] != "fr_FR" || set["Welcome"] != float64(1) || set["Flags"].(J)["Welcomed"] != float64(1) ||
+	if set["Locale"] != "fr_FR" || set["Welcome"] != float64(1) || set["WelcomeFlag"] != float64(1) || set["Flags"].(J)["Welcomed"] != float64(1) ||
 		set["Theme"].(J)["DarkTheme"] != float64(3) || set["Telemetry"] != float64(1) {
 		t.Fatalf("settings: %v", set)
 	}

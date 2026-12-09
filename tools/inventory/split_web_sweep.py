@@ -1,0 +1,108 @@
+#!/usr/bin/env python3
+"""Split the web client sweep into routes a self-hosted Drive must answer and the rest.
+
+Usage: split_web_sweep.py docs/inventory/web-sweep.txt
+
+Reads the output of sweep_web_client.py and rewrites:
+  docs/inventory/web-shared-api.txt   routes counted for the Web client by `make coverage`
+                                      (everything in scope that web-drive-api.txt and
+                                      web-account-api.txt do not already list)
+  docs/inventory/web-out-of-scope.md  reachable routes left out on purpose, with the reason
+
+A route is out of scope when it belongs to another Proton product or to a hosted-only
+service that the Drive bundle carries code for (mail settings in upsell modals,
+organization administration, billing, importers, ...). The rules are in OUT below.
+"""
+import re
+import sys
+from collections import defaultdict
+
+OUT = [
+    (r"^/mail/", "Mail settings and events (reached through mail upsell and post-subscription modals in the shared payments UI)"),
+    (r"^/calendar/", "Calendar (the shared drawer and calendar event loops for other apps)"),
+    (r"^/importer/", "Easy Switch importer (mail, calendar, contacts and drive import from other providers)"),
+    (r"^/(lumo|meet|ai)/", "Lumo, Meet and the AI assistant"),
+    (r"^/domains", "Custom and premium domains (address claiming)"),
+    (r"^/permissions/", "Organization roles and permissions"),
+    (r"^/core/v4/groups", "Organization user groups"),
+    (r"^/core/v4/organizations", "Organization administration and organization keys"),
+    (r"^/core/v4/members(?!/me$)", "Organization member administration"),
+    (r"^/members/", "Organization member keys"),
+    (r"^/core/v4/keys/user/", "Organization member unprivatization"),
+    (r"^/core/v4/keys/address/\{[^}]*\}/delete", "Organization member unprivatization"),
+    (r"^/core/v4/member/reset", "Organization member reset"),
+    (r"^/core/v4/users/invitations", "Organization invitations"),
+    (r"^/payments/(v5/(methods|invoices|credit|account|products|tokens)|\{)", "Billing: payment methods, invoices, credits, card tokens"),
+    (r"^/core/v4/reports/cancel-plan", "Billing: subscription cancellation"),
+    (r"^/core/v4/referrals", "Referral programme"),
+    (r"^/account/v4/breaches|^/core/v4/settings/(breachalerts|highsecurity)", "Dark-web breach alerts and Proton Sentinel (Security Center drawer)"),
+    (r"^/core/v4/nps", "Net Promoter Score survey"),
+    (r"^/inapp/|^/oauth-token/", "In-app campaigns and offers"),
+    (r"^/core/v4/connection-information", "VPN drawer"),
+    (r"^/core/v4/images/logo|^/core/v4/labels", "Mail labels and sender logos"),
+    (r"^/contacts/v4/contacts$|^/contacts/v4/contacts/(export|label)|^/contacts/v4/contacts/emails/(un)?label|^/contacts/v6/", "Contacts manager (edit, labels, import, export)"),
+    (r"^/core/v4/verification|^/core/v4/users/code", "Human verification by email or SMS (needs a mail or SMS service)"),
+    (r"^/core/v4/support/schedulecall", "Support call scheduling"),
+    (r"^/data:|^/sw/", "Not an API request (a data: URL or the service-worker stream)"),
+]
+
+# Routes that match a rule above but that the real client calls while starting up
+# (seen in the live run against the e2e rig), so they must be answered.
+STARTUP = {
+    "GET /importer/v1/importers",  # Easy Switch provider in MainContainer lists importers on load
+}
+
+# Generic helpers whose argument is a fixed value in every Drive call site.
+LITERAL = {
+    # useChecklist.ts only ever asks for the 'get-started' checklist.
+    "GET /drive/v2/checklist/{param}": "GET /drive/v2/checklist/get-started",
+    "POST /drive/v2/checklist/{param}/seen-completed-list": "POST /drive/v2/checklist/get-started/seen-completed-list",
+}
+
+
+def norm(r):
+    return re.sub(r"\{[^}]*\}", "{}", r)
+
+
+def lines(path):
+    return [l.strip() for l in open(path, encoding="utf-8") if l.strip() and not l.startswith("#")]
+
+
+def main():
+    sweep = [LITERAL.get(r, r) for r in lines(sys.argv[1])]
+    known = {norm(r) for f in ("docs/inventory/web-drive-api.txt", "docs/inventory/web-account-api.txt") for r in lines(f)}
+    keep, out = [], defaultdict(list)
+    for r in sweep:
+        path = r.split(" ", 1)[1]
+        why = None if r in STARTUP else next((w for rx, w in OUT if re.search(rx, path)), None)
+        if why:
+            out[why].append(r)
+        elif norm(r) not in known:
+            keep.append(r)
+    with open("docs/inventory/web-shared-api.txt", "w", encoding="utf-8") as f:
+        f.write(
+            "# Routes the Drive web app calls through Proton's shared packages (@proton/shared,\n"
+            "# @proton/account, @proton/components, @proton/payments, @proton/unleash, ...) and\n"
+            "# its own code, found by tools/inventory/sweep_web_client.py following imports from\n"
+            "# the Drive web entry points. Routes already in web-drive-api.txt or\n"
+            "# web-account-api.txt are left out. Generated by tools/inventory/split_web_sweep.py;\n"
+            "# see web-gaps.md. Out-of-scope routes are in web-out-of-scope.md.\n")
+        for r in sorted(keep, key=lambda r: (r.split(" ", 1)[1], r)):
+            f.write(r + "\n")
+    with open("docs/inventory/web-out-of-scope.md", "w", encoding="utf-8") as f:
+        f.write("# Web routes left out of the coverage count\n\n"
+                "Generated by `tools/inventory/split_web_sweep.py`. Do not edit by hand.\n\n"
+                "The Drive web bundle contains code that can reach these routes, but they belong to other "
+                "Proton products or to hosted-only services (billing, organizations, importers, ...). "
+                "A self-hosted Drive server does not need to answer them for Drive to work, so they are not "
+                "counted in `coverage.md`. Each one is reached through a shared screen, modal or drawer, "
+                "not through Drive's own file, folder, sharing or photos flows.\n\n"
+                f"{sum(len(v) for v in out.values())} routes in {len(out)} groups.\n")
+        for why in sorted(out):
+            f.write(f"\n## {why}\n\n")
+            for r in sorted(out[why], key=lambda r: (r.split(' ', 1)[1], r)):
+                f.write(f"- `{r}`\n")
+    print(f"web-shared-api.txt: {len(keep)} routes; out of scope: {sum(len(v) for v in out.values())}")
+
+
+main()
