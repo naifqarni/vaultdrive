@@ -1,0 +1,59 @@
+# vaultdrive behind a reverse proxy that already terminates TLS. Nothing is
+# published: the front proxy reaches the "vaultdrive-web" container on an
+# existing Docker network (FRONT_NETWORK) and forwards every app host name to
+# it over plain HTTP. See docs/deploy-behind-proxy.md.
+#
+#   cd deploy/proxy
+#   cp ../vaultdrive.env.example vaultdrive.env   # set VAULTDRIVE_PUBLIC_URL etc.
+#   echo FRONT_NETWORK=my_proxy_network > .env
+#   docker compose up -d
+name: vaultdrive
+
+services:
+  vaultdrive:
+    image: ${VAULTDRIVE_IMAGE:-vaultdrive:local}
+    build:
+      context: ../..
+    container_name: vaultdrive
+    restart: unless-stopped
+    env_file: vaultdrive.env
+    environment:
+      VAULTDRIVE_DATA: /data
+      VAULTDRIVE_LISTEN: 0.0.0.0:8080
+    volumes:
+      - vaultdrive-data:/data
+      - vaultdrive-backups:/backups
+    networks:
+      front:
+        aliases: [vaultdrive]
+    mem_limit: ${VAULTDRIVE_MEM_LIMIT:-512m}
+    logging:
+      driver: json-file
+      options: { max-size: 10m, max-file: "3" }
+
+  web:
+    image: caddy:2.11.9-alpine
+    container_name: vaultdrive-web
+    restart: unless-stopped
+    depends_on:
+      - vaultdrive
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      # The web app builds: web/drive, web/account, web/docs, web/docs-editor.
+      - ./web:/srv/web:ro
+    networks:
+      front:
+        aliases: [vaultdrive-web]
+    mem_limit: 256m
+    logging:
+      driver: json-file
+      options: { max-size: 10m, max-file: "3" }
+
+volumes:
+  vaultdrive-data:
+  vaultdrive-backups:
+
+networks:
+  front:
+    name: ${FRONT_NETWORK:?set FRONT_NETWORK to the reverse proxy's Docker network}
+    external: true
