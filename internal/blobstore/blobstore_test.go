@@ -5,7 +5,10 @@ import (
 	"context"
 	"errors"
 	"io"
+	"os"
+	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/naifqarni/vaultdrive/internal/blobstore"
 	"github.com/naifqarni/vaultdrive/internal/blobstore/blobtest"
@@ -83,6 +86,26 @@ func testStore(t *testing.T, s blobstore.Store) {
 	if !bytes.Equal(read("b"), data) {
 		t.Fatal("copy lost its data when the original was deleted")
 	}
+
+	if err := s.Put(ctx, "c", bytes.NewReader(data[:5]), 5); err != nil {
+		t.Fatal(err)
+	}
+	seen := map[string]bool{}
+	err := s.List(ctx, func(id string, mod time.Time) error {
+		if mod.IsZero() || time.Since(mod) > time.Hour {
+			t.Errorf("%s: modification time %v", id, mod)
+		}
+		seen[id] = true
+		return nil
+	})
+	if err != nil || len(seen) != 2 || !seen["b"] || !seen["c"] {
+		t.Fatalf("list: %v %v", seen, err)
+	}
+	stop := errors.New("stop")
+	n := 0
+	if err := s.List(ctx, func(string, time.Time) error { n++; return stop }); err != stop || n != 1 {
+		t.Fatalf("list did not stop: %v after %d", err, n)
+	}
 }
 
 func TestDir(t *testing.T) {
@@ -90,6 +113,10 @@ func TestDir(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// Files that are not blocks are not listed.
+	os.WriteFile(filepath.Join(s.Root(), "README"), []byte("x"), 0o600)
+	os.MkdirAll(filepath.Join(s.Root(), "00"), 0o700)
+	os.WriteFile(filepath.Join(s.Root(), "00", "upload-123"), []byte("x"), 0o600)
 	testStore(t, s)
 }
 

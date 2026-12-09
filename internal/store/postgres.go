@@ -66,7 +66,7 @@ func pgSchema(s string) string {
 
 var (
 	reCreate  = regexp.MustCompile(`(?i)(CREATE\s+TABLE\s+IF\s+NOT\s+EXISTS\s+\w+\s*\()`)
-	reGreat   = regexp.MustCompile(`(?i)\b(MAX|MIN)\(\s*([\w.]+)\s*,\s*([\w.]+)\s*\)`)
+	reMinMax  = regexp.MustCompile(`(?i)\b(MAX|MIN)\s*\(`)
 	reAutoinc = regexp.MustCompile(`(?i)\bINTEGER\s+PRIMARY\s+KEY\s+AUTOINCREMENT\b`)
 	reInteger = regexp.MustCompile(`(?i)\bINTEGER\b`)
 	reBlob    = regexp.MustCompile(`(?i)\bBLOB\b`)
@@ -88,14 +88,7 @@ func pgQuery(q string) string {
 		return v.(string)
 	}
 	out := placeholders(q)
-	out = reGreat.ReplaceAllStringFunc(out, func(m string) string {
-		p := reGreat.FindStringSubmatch(m)
-		f := "GREATEST"
-		if strings.EqualFold(p[1], "MIN") {
-			f = "LEAST"
-		}
-		return f + "(" + p[2] + ", " + p[3] + ")"
-	})
+	out = scalarMinMax(out)
 	if reOrIgn.MatchString(out) {
 		out = reOrIgn.ReplaceAllString(out, "$1")
 		out = strings.TrimRight(strings.TrimSpace(out), ";") + " ON CONFLICT DO NOTHING"
@@ -167,6 +160,65 @@ func pgArg(v any) any {
 		return int64(0)
 	}
 	return v
+}
+
+// scalarMinMax renames MAX and MIN calls with more than one argument (the
+// scalar functions of SQLite) to GREATEST and LEAST. The aggregates take one
+// argument and are left alone.
+func scalarMinMax(q string) string {
+	locs := reMinMax.FindAllStringIndex(q, -1)
+	if locs == nil {
+		return q
+	}
+	var b strings.Builder
+	last := 0
+	for _, loc := range locs {
+		name := strings.ToUpper(q[loc[0] : loc[0]+3])
+		if (loc[0] > 0 && isWord(q[loc[0]-1])) || !topLevelComma(q[loc[1]:]) {
+			continue
+		}
+		b.WriteString(q[last:loc[0]])
+		if name == "MAX" {
+			b.WriteString("GREATEST")
+		} else {
+			b.WriteString("LEAST")
+		}
+		last = loc[0] + 3
+	}
+	b.WriteString(q[last:])
+	return b.String()
+}
+
+func isWord(c byte) bool {
+	return c == '_' || c == '.' || c >= '0' && c <= '9' || c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z'
+}
+
+// topLevelComma reports whether the argument list that s starts (just after
+// its opening parenthesis) has a comma outside nested parentheses and quotes.
+func topLevelComma(s string) bool {
+	depth := 0
+	for i := 0; i < len(s); i++ {
+		switch c := s[i]; c {
+		case '\'', '"':
+			j := strings.IndexByte(s[i+1:], c)
+			if j < 0 {
+				return false
+			}
+			i += j + 1
+		case '(':
+			depth++
+		case ')':
+			if depth == 0 {
+				return false
+			}
+			depth--
+		case ',':
+			if depth == 0 {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 type pgConnector struct{ inner driver.Connector }

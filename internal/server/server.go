@@ -53,6 +53,17 @@ type Config struct {
 	AllowSignup bool
 	SignupQuota int64  // storage quota of a signed-up account, in bytes
 	Domain      string // domain of new addresses; the request host when empty
+
+	// Folder limits answered with 200300 and 200301; zero means the default.
+	MaxFolderChildren int
+	MaxFolderDepth    int
+
+	// DraftTTL is how long a draft may go without block activity before the
+	// garbage collector deletes it (rule 7.10). Zero means 3 hours.
+	DraftTTL time.Duration
+	// Now is the clock of the garbage collector and of upload activity.
+	// Tests replace it; nil means time.Now.
+	Now func() time.Time
 }
 
 // Server is the API server.
@@ -69,9 +80,11 @@ type Server struct {
 	// that was answered successfully. Tests use it to measure coverage.
 	OnSuccess func(pattern string)
 
-	mu    sync.Mutex
-	srp   map[string]*srpSession
-	fails map[string]*failCount
+	mu  sync.Mutex
+	srp map[string]*srpSession
+	// srpPruned is when expired SRP challenges were last removed.
+	srpPruned time.Time
+	fails     map[string]*failCount
 }
 
 type srpSession struct {
@@ -311,6 +324,9 @@ func (s *Server) checkStorageToken(op, blockID, token string) bool {
 	return hmac.Equal(raw[8:], s.storageMAC(op, blockID, raw[:8]))
 }
 
+// Blocks returns the store that holds the encrypted file blocks.
+func (s *Server) Blocks() blobstore.Store { return s.blocks }
+
 // deleteBlock removes stored block data, logging failures: the caller is
 // already cleaning up after another error or a deleted file.
 func (s *Server) deleteBlock(id string) {
@@ -335,6 +351,10 @@ func (s *Server) registerRoutes() {
 	s.sharingRoutes()
 	s.deviceRoutes()
 	s.publicRoutes()
+	s.legacyRoutes()
+	s.publicExtraRoutes()
+	s.documentRoutes()
+	s.extraRoutes()
 	s.miscRoutes()
 	s.photoRoutes()
 }

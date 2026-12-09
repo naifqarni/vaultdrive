@@ -6,10 +6,12 @@ import (
 	"encoding/hex"
 	"net/url"
 	"os"
+	"path/filepath"
 	"testing"
 
 	_ "github.com/jackc/pgx/v5/stdlib"
 
+	"github.com/naifqarni/vaultdrive/internal/blobstore"
 	"github.com/naifqarni/vaultdrive/internal/blobstore/blobtest"
 	"github.com/naifqarni/vaultdrive/internal/server"
 	"github.com/naifqarni/vaultdrive/internal/store"
@@ -62,8 +64,17 @@ func openTestStore(t *testing.T, dir string) *store.Store {
 	return st
 }
 
-// testConfig fills in the backends of a server configuration.
+// testConfig fills in the block store of a server configuration: the one
+// VAULTDRIVE_TEST_S3 picks, or else the server's default directory, set
+// explicitly so tests can reach it through Server.Blocks.
 func testConfig(t *testing.T, cfg server.Config) server.Config {
 	cfg.Blocks = blobtest.Store(t)
+	if cfg.Blocks == nil {
+		d, err := blobstore.NewDir(filepath.Join(cfg.DataDir, "blocks"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		cfg.Blocks = d
+	}
 	return cfg
 }

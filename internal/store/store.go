@@ -98,6 +98,16 @@ CREATE TABLE IF NOT EXISTS invitations(
   created INTEGER NOT NULL,
   UNIQUE(share_id, invitee_user_id)
 );
+CREATE TABLE IF NOT EXISTS external_invitations(
+  id TEXT PRIMARY KEY,
+  share_id TEXT NOT NULL REFERENCES shares(id),
+  inviter_email TEXT NOT NULL,
+  invitee_email TEXT NOT NULL COLLATE NOCASE,
+  permissions INTEGER NOT NULL,
+  signature TEXT NOT NULL,
+  created INTEGER NOT NULL,
+  UNIQUE(share_id, invitee_email)
+);
 CREATE TABLE IF NOT EXISTS members(
   id TEXT PRIMARY KEY,
   share_id TEXT NOT NULL REFERENCES shares(id),
@@ -132,6 +142,20 @@ CREATE TABLE IF NOT EXISTS share_urls(
   expires INTEGER,
   last_access INTEGER,
   created INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS bookmarks(
+  user_id TEXT NOT NULL,
+  share_url_id TEXT NOT NULL,
+  encrypted_url_password TEXT,
+  address_id TEXT NOT NULL,
+  address_key_id TEXT NOT NULL,
+  created INTEGER NOT NULL,
+  modified INTEGER NOT NULL,
+  PRIMARY KEY(user_id, share_url_id)
+);
+CREATE TABLE IF NOT EXISTS public_created(
+  link_id TEXT PRIMARY KEY,
+  uid TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS public_sessions(
   uid TEXT PRIMARY KEY,
@@ -204,6 +228,16 @@ CREATE TABLE IF NOT EXISTS events(
   created INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS events_volume ON events(volume_id, id);
+-- Account-level events served on core/v4, v5 and v6 events.
+CREATE TABLE IF NOT EXISTS user_events(
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  user_id TEXT NOT NULL,
+  kind INTEGER NOT NULL,           -- 1 user or used space changed, 2 access to a share changed
+  created INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS user_events_user ON user_events(user_id, id);
+-- The last User object announced to a user, to notice changes.
+CREATE TABLE IF NOT EXISTS user_snapshots(user_id TEXT PRIMARY KEY, hash TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS devices(
   seq INTEGER PRIMARY KEY AUTOINCREMENT,
   id TEXT NOT NULL UNIQUE,
@@ -358,6 +392,13 @@ CREATE TABLE IF NOT EXISTS session_forks(
 CREATE TABLE IF NOT EXISTS user_settings(
   user_id TEXT PRIMARY KEY REFERENCES users(id),
   data TEXT NOT NULL               -- JSON object of the values the user changed
+);
+
+-- Last block activity (block URLs requested or a block received) of a draft
+-- revision. The garbage collector deletes drafts that stay quiet too long.
+CREATE TABLE IF NOT EXISTS upload_activity(
+  revision_id TEXT PRIMARY KEY,
+  at INTEGER NOT NULL
 );
 `
 

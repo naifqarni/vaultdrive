@@ -131,7 +131,7 @@ type draftFileReq struct {
 }
 
 // insertDraftFile creates a file link in draft state with one draft revision.
-func insertDraftFile(tx *sql.Tx, volumeID string, req *draftFileReq) (linkID, revisionID string, err error) {
+func (s *Server) insertDraftFile(tx *sql.Tx, volumeID string, req *draftFileReq) (linkID, revisionID string, err error) {
 	if req.Name == "" || req.Hash == "" || req.NodeKey == "" || req.NodePassphrase == "" || req.NodePassphraseSignature == "" || req.ContentKeyPacket == "" {
 		return "", "", errBadInput
 	}
@@ -145,6 +145,9 @@ func insertDraftFile(tx *sql.Tx, volumeID string, req *draftFileReq) (linkID, re
 		return "", "", err
 	}
 	if err := nameConflict(tx, volumeID, req.ParentLinkID, req.Hash, ""); err != nil {
+		return "", "", err
+	}
+	if err := s.checkFolderLimits(tx, volumeID, req.ParentLinkID, "", 0); err != nil {
 		return "", "", err
 	}
 	linkID, revisionID = store.NewID(), store.NewID()
@@ -177,7 +180,7 @@ func (s *Server) createDraftFile(c *ctx) (J, error) {
 		if err := a.need(tx, req.ParentLinkID, permWrite); err != nil {
 			return err
 		}
-		linkID, revisionID, err = insertDraftFile(tx, volumeID, &req)
+		linkID, revisionID, err = s.insertDraftFile(tx, volumeID, &req)
 		return err
 	})
 	if err != nil {
@@ -305,6 +308,9 @@ func (s *Server) requestBlockUpload(c *ctx) (J, error) {
 		if rev.State != revDraft {
 			return errf(422, codeInvalidRequirements, "The revision is not a draft")
 		}
+		if err := s.touchUpload(tx, rev.ID); err != nil {
+			return err
+		}
 		// Asking again for the same index replaces the earlier, unfinished block.
 		add := func(kind, idx int, encSig *string, verifier any) (string, error) {
 			if _, err := tx.Exec(`UPDATE blocks SET revision_id='' WHERE revision_id=? AND kind=? AND idx=?`, rev.ID, kind, idx); err != nil {
@@ -430,6 +436,18 @@ func (s *Server) uploadBlock(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			return err
 		}
+		// Blocks of a committed revision are immutable: an upload token that
+		// is still valid must not rewrite the content of an active file.
+		var revState int
+		if err := s.st.DB.QueryRow(`SELECT state FROM revisions WHERE id=?`, revisionID).Scan(&revState); err != nil {
+			if errors.Is(err, sql.ErrNoRows) {
+				return errStorageGone
+			}
+			return err
+		}
+		if revState != revDraft {
+			return errf(http.StatusUnprocessableEntity, codeInvalidRequirements, "The revision is not a draft")
+		}
 		// A block that already arrived may be sent again (a retry after a
 		// lost response); the new bytes replace the old ones.
 		var oldSize int64
@@ -479,6 +497,9 @@ func (s *Server) uploadBlock(w http.ResponseWriter, r *http.Request) {
 		}
 		if _, err := s.st.DB.Exec(`UPDATE blocks SET uploaded=1, size=?, hash=? WHERE id=?`, size, base64.StdEncoding.EncodeToString(sum), id); err != nil {
 			return fail(err)
+		}
+		if err := s.touchUpload(s.st.DB, revisionID); err != nil {
+			s.log.Error("record upload activity", "revision", revisionID, "err", err)
 		}
 		return nil
 	}()
@@ -853,7 +874,7 @@ func (s *Server) smallUpload(c *ctx, newFile bool) (J, error) {
 			if err := a.need(tx, meta.ParentLinkID, permWrite); err != nil {
 				return err
 			}
-			linkID, revisionID, err = insertDraftFile(tx, volumeID, &draftFileReq{
+			linkID, revisionID, err = s.insertDraftFile(tx, volumeID, &draftFileReq{
 				ParentLinkID: meta.ParentLinkID, Name: meta.Name, Hash: meta.NameHash, MIMEType: meta.MIMEType, NodeKey: meta.NodeKey,
 				NodePassphrase: meta.NodePassphrase, NodePassphraseSignature: meta.NodePassphraseSignature,
 				ContentKeyPacket: meta.ContentKeyPacket, ContentKeyPacketSignature: meta.ContentKeyPacketSignature,

@@ -3,6 +3,7 @@ package main
 
 import (
 	"bufio"
+	"context"
 	"flag"
 	"fmt"
 	"log/slog"
@@ -20,6 +21,7 @@ import (
 const usage = `Usage:
   vaultdrive serve    [-data DIR] [-db URL] [-blocks URL] [-listen ADDR] [-public-url URL]
                       [-allow-signup] [-signup-quota-gb N] [-domain DOMAIN]
+                      [-draft-ttl DURATION] [-gc-interval DURATION]
   vaultdrive user add [-data DIR] [-db URL] -name NAME -email EMAIL [-quota-gb N]
 
 Storage (both default to files in the data directory):
@@ -74,6 +76,10 @@ func serve(args []string) error {
 	allowSignup := fs.Bool("allow-signup", false, "let anyone who can reach the server create an account")
 	signupQuota := fs.Int64("signup-quota-gb", 5, "storage quota of a signed-up account in GiB")
 	domain := fs.String("domain", "", "domain of new addresses (default: the server's host name)")
+	maxChildren := fs.Int("max-folder-children", 0, "most items one folder may hold (default 100000)")
+	maxDepth := fs.Int("max-folder-depth", 0, "deepest a file or folder may be nested (default 100)")
+	draftTTL := fs.Duration("draft-ttl", server.DefaultDraftTTL, "delete upload drafts after this long without block activity")
+	gcInterval := fs.Duration("gc-interval", 10*time.Minute, "how often to clean up abandoned drafts and blocks")
 	fs.Parse(args)
 
 	st, err := openStore(*data, *db)
@@ -89,9 +95,14 @@ func serve(args []string) error {
 	srv, err := server.New(server.Config{
 		DataDir: *data, Blocks: bs, PublicURL: *publicURL, Logger: log,
 		AllowSignup: *allowSignup, SignupQuota: *signupQuota << 30, Domain: *domain,
+		MaxFolderChildren: *maxChildren, MaxFolderDepth: *maxDepth,
+		DraftTTL: *draftTTL,
 	}, st)
 	if err != nil {
 		return err
+	}
+	if *gcInterval > 0 {
+		go srv.RunGC(context.Background(), *gcInterval)
 	}
 	log.Info("listening", "addr", *listen, "data", *data, "db", st.Dialect, "blocks", fmt.Sprintf("%T", bs))
 	hs := &http.Server{Addr: *listen, Handler: srv, ReadHeaderTimeout: 30 * time.Second}

@@ -312,6 +312,13 @@ func (s *Server) copyLink(c *ctx) (J, error) {
 		if err := rows.Close(); err != nil {
 			return err
 		}
+		height, err := subtreeHeight(tx, volumeID, src.ID)
+		if err != nil {
+			return err
+		}
+		if err := s.checkFolderLimits(tx, targetVolume, req.TargetParentLinkID, "", height); err != nil {
+			return err
+		}
 
 		var size, maxSpace int64
 		for _, l := range tree {
