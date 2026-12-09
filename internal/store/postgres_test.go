@@ -18,6 +18,7 @@ WHERE x=$1`},
 		{`SELECT 1 FROM r WHERE MAX(r.created, COALESCE(a.at, 0)) < ? AND max (x) > MIN(MAX(1,2), (3))`,
 			`SELECT 1 FROM r WHERE GREATEST(r.created, COALESCE(a.at, 0)) < $1 AND max (x) > LEAST(GREATEST(1,2), (3))`},
 		{`SELECT MAX(',') , xmax(a,b)`, `SELECT MAX(',') , xmax(a,b)`},
+		{`SELECT 1 WHERE lower(a) LIKE ? ESCAPE '\' OR b NOT like ?`, `SELECT 1 WHERE lower(a) COLLATE "C" ILIKE $1 ESCAPE '\' OR b COLLATE "C" NOT ILIKE $2`},
 		{`SELECT 1`, `SELECT 1`},
 	} {
 		if got := pgQuery(c[0]); got != c[1] {

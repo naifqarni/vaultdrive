@@ -66,6 +66,8 @@ func pgSchema(s string) string {
 
 var (
 	reCreate  = regexp.MustCompile(`(?i)(CREATE\s+TABLE\s+IF\s+NOT\s+EXISTS\s+\w+\s*\()`)
+	reNotLike = regexp.MustCompile(`(?i)\bNOT\s+LIKE\b`)
+	reLike    = regexp.MustCompile(`(?i)(^|[^I])\bLIKE\b`)
 	reMinMax  = regexp.MustCompile(`(?i)\b(MAX|MIN)\s*\(`)
 	reAutoinc = regexp.MustCompile(`(?i)\bINTEGER\s+PRIMARY\s+KEY\s+AUTOINCREMENT\b`)
 	reInteger = regexp.MustCompile(`(?i)\bINTEGER\b`)
@@ -85,7 +87,9 @@ var pgCache sync.Map // SQLite statement -> Postgres statement
 //   - INSERT OR IGNORE becomes INSERT ... ON CONFLICT DO NOTHING;
 //   - INSERT OR REPLACE INTO t(cols) becomes an upsert on t's primary key
 //     (other unique constraints still fail instead of replacing rows);
-//   - the scalar MAX(a, b) and MIN(a, b) become GREATEST and LEAST.
+//   - the scalar MAX(a, b) and MIN(a, b) become GREATEST and LEAST;
+//   - x LIKE y becomes x COLLATE "C" ILIKE y: SQLite's LIKE ignores case,
+//     and Postgres refuses LIKE on the case-insensitive collation.
 //
 // ON CONFLICT ... DO UPDATE with excluded.col, COALESCE, || and the
 // rest are the same in both dialects.
@@ -95,6 +99,8 @@ func pgQuery(q string) string {
 	}
 	out := placeholders(q)
 	out = scalarMinMax(out)
+	out = reNotLike.ReplaceAllString(out, `COLLATE "C" NOT ILIKE`)
+	out = reLike.ReplaceAllString(out, `${1}COLLATE "C" ILIKE`)
 	if reOrIgn.MatchString(out) {
 		out = reOrIgn.ReplaceAllString(out, "$1")
 		out = strings.TrimRight(strings.TrimSpace(out), ";") + " ON CONFLICT DO NOTHING"
