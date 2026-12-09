@@ -106,7 +106,7 @@ func (s *Server) checkSignupCode(c *ctx) (J, error) {
 // compatDriveRoutes registers the share-scoped write routes of the older
 // clients (Windows, Android and iOS with their SDK flags off, and the Go
 // client) on top of the volume handlers. The share-scoped read routes are
-// in legacy.go.
+// in legacy.go, the per-share event routes beside the other events.
 func (s *Server) compatDriveRoutes() {
 	sh := "/drive/shares/{shareID}"
 	// Older bodies name the signer SignatureAddress.
@@ -120,11 +120,6 @@ func (s *Server) compatDriveRoutes() {
 	s.handle("DELETE "+sh+"/trash", true, s.viaShare(s.emptyTrash))
 	s.handle("PUT "+sh+"/trash/restore_multiple", true, s.viaShare(s.restoreLinks))
 	s.handle("POST "+sh+"/trash/delete_multiple", true, s.viaShare(s.deleteTrashedLinks))
-
-	// Per-share events are the events of the share's volume, in the layout
-	// of the older volume event route.
-	s.handle("GET "+sh+"/events/latest", true, s.viaShare(s.latestEvent))
-	s.handle("GET "+sh+"/events/{eventID}", true, s.viaShare(s.listEventsV1))
 
 	s.handle("POST "+sh+"/files", true, s.viaShare(s.createDraftFile))
 	s.handle("GET "+sh+"/files/{linkID}/revisions", true, s.viaShare(s.listRevisions))

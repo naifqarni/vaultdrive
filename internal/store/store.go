@@ -227,6 +227,16 @@ CREATE TABLE IF NOT EXISTS events(
   created INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS events_volume ON events(volume_id, id);
+-- Account-level events served on core/v4, v5 and v6 events.
+CREATE TABLE IF NOT EXISTS user_events(
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  user_id TEXT NOT NULL,
+  kind INTEGER NOT NULL,           -- 1 user or used space changed, 2 access to a share changed
+  created INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS user_events_user ON user_events(user_id, id);
+-- The last User object announced to a user, to notice changes.
+CREATE TABLE IF NOT EXISTS user_snapshots(user_id TEXT PRIMARY KEY, hash TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS devices(
   seq INTEGER PRIMARY KEY AUTOINCREMENT,
   id TEXT NOT NULL UNIQUE,
