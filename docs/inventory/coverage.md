@@ -12,9 +12,9 @@ Each client's route list is a `docs/inventory/<client>-api.txt` file. Routes are
 | Android | 202 | 201 (99%) | 177 (87%) | 23 |
 | Apple | 170 | 170 (100%) | 153 (90%) | 17 |
 | Docs | 35 | 34 (97%) | 34 (97%) | 0 |
-| Web | 206 | 205 (99%) | 190 (92%) | 14 |
+| Web | 205 | 205 (100%) | 190 (92%) | 14 |
 | Windows | 74 | 74 (100%) | 73 (98%) | 1 |
-| **All clients (distinct routes)** | 453 | 443 (97%) | 388 (85%) | 37 |
+| **All clients (distinct routes)** | 452 | 443 (98%) | 388 (85%) | 37 |
 
 **By feature area (all clients)**
 
@@ -33,7 +33,7 @@ Each client's route list is a `docs/inventory/<client>-api.txt` file. Routes are
 | Search | 6 | 6 (100%) | 6 (100%) | 0 |
 | Sharing with people | 23 | 23 (100%) | 23 (100%) | 0 |
 | Trash and delete | 14 | 14 (100%) | 14 (100%) | 0 |
-| Volumes and shares | 15 | 14 (93%) | 12 (80%) | 2 |
+| Volumes and shares | 14 | 14 (100%) | 12 (85%) | 2 |
 
 ## All routes
 
@@ -483,7 +483,6 @@ Each client's route list is a `docs/inventory/<client>-api.txt` file. Routes are
 | `GET /drive/shares` | Volumes and shares | SDK and CLI, Android, Apple, Web, Windows | yes | yes | – |
 | `DELETE /drive/shares/{enc_shareID}` | Volumes and shares | SDK and CLI, Android, Apple, Web, Windows | yes | yes | – |
 | `GET /drive/shares/{enc_shareID}` | Volumes and shares | SDK and CLI, Android, Apple, Web, Windows | yes | yes | – |
-| `GET /drive/shares/{param}/map` | Volumes and shares | Web | – | – | – |
 | `GET /drive/v2/shares/my-files` | Volumes and shares | SDK and CLI, Android | yes | yes | – |
 | `GET /drive/v2/volumes/{volumeID}/shares` | Volumes and shares | SDK and CLI, Android, Apple, Web | yes | yes | – |
 | `GET /drive/volumes` | Volumes and shares | SDK and CLI, Android, Apple, Web, Windows | yes | yes | – |
