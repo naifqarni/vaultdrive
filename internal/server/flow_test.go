@@ -465,7 +465,7 @@ func TestUploadDownload(t *testing.T) {
 		t.Fatalf("file link: %v", f)
 	}
 	ev1 := c.ok("GET", "/drive/volumes/"+v+"/events/0", nil)["Events"].([]any)
-	if last := ev1[len(ev1)-1].(J); last["EventType"].(float64) != 1 || last["Link"].(J)["LinkID"] != linkID || last["Link"].(J)["File"].(J)["ActiveRevision"] == nil {
+	if last := ev1[len(ev1)-1].(J); last["EventType"].(float64) != 1 || last["Link"].(J)["LinkID"] != linkID || last["Link"].(J)["FileProperties"].(J)["ActiveRevision"] == nil {
 		t.Fatalf("v1 create event: %v", last)
 	}
 	if u := c.ok("GET", "/core/v4/users", nil)["User"].(J); u["UsedSpace"].(float64) != wantSize {

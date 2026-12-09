@@ -720,6 +720,9 @@ func (s *Server) createFolder(c *ctx) (J, error) {
 		if err := nameConflict(tx, volumeID, req.ParentLinkID, req.Hash, ""); err != nil {
 			return err
 		}
+		if err := s.checkFolderLimits(tx, volumeID, req.ParentLinkID, "", 0); err != nil {
+			return err
+		}
 		if _, err := tx.Exec(`INSERT INTO links(id,volume_id,parent_id,type,state,name,name_hash,node_key,node_passphrase,node_passphrase_sig,
 			signature_email,name_signature_email,node_hash_key,xattr,created,modified) VALUES(?,?,?,1,1,?,?,?,?,?,?,?,?,?,?,?)`,
 			id, volumeID, req.ParentLinkID, req.Name, req.Hash, req.NodeKey, req.NodePassphrase, req.NodePassphraseSignature,
@@ -809,7 +812,8 @@ func (s *Server) moveLink(c *ctx) (J, error) {
 		if err := a.need(tx, req.ParentLinkID, permWrite); err != nil {
 			return err
 		}
-		if req.OriginalHash != l.NameHash.String {
+		// The legacy share route sends no OriginalHash; the v2 route does.
+		if req.OriginalHash != "" && req.OriginalHash != l.NameHash.String {
 			return errf(http.StatusUnprocessableEntity, codeInvalidRequirements, "The item was changed in the meantime")
 		}
 		if _, err := activeFolder(tx, volumeID, req.ParentLinkID); err != nil {
@@ -827,6 +831,13 @@ func (s *Server) moveLink(c *ctx) (J, error) {
 			cur = parent.String
 		}
 		if err := nameConflict(tx, volumeID, req.ParentLinkID, req.Hash, l.ID); err != nil {
+			return err
+		}
+		height, err := subtreeHeight(tx, volumeID, l.ID)
+		if err != nil {
+			return err
+		}
+		if err := s.checkFolderLimits(tx, volumeID, req.ParentLinkID, l.ID, height); err != nil {
 			return err
 		}
 		// The passphrase signature and its signer stay as they were unless the client replaces them.
@@ -1219,17 +1230,11 @@ func (s *Server) listEventsV1(c *ctx) (J, error) {
 			} else if err != nil {
 				return nil, err
 			} else {
-				j, err := s.linkJSON(s.st.DB, a, l, email)
+				j, err := s.legacyLinkJSON(s.st.DB, a, l, email)
 				if err != nil {
 					return nil, err
 				}
-				flat := j["Link"].(J)
-				for k, v := range j {
-					if k != "Link" {
-						flat[k] = v
-					}
-				}
-				out["Link"] = flat
+				out["Link"] = j
 			}
 		}
 		events = append(events, out)
