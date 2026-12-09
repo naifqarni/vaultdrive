@@ -119,7 +119,7 @@ func TestAndroidAccountRoutes(t *testing.T) {
 	if status, _ := c.call("GET", "/payments/v5/resources/icons/x.svg", nil); status != 422 {
 		t.Fatal("a plan icon was served")
 	}
-	if p := c.ok("GET", "/payments/v4/plans/default", nil)["Plans"].(J); p["Name"] != "free" {
+	if p := c.ok("GET", "/payments/v4/plans/default", nil)["Plans"].(J); p["Name"] != "free" || p["MaxDriveRewardSpace"] != float64(5<<30) {
 		t.Fatalf("default plan: %v", p)
 	}
 	c.ok("GET", "/payments/v4/subscription/latest", nil)
