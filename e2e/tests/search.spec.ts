@@ -10,7 +10,7 @@
  */
 import { type BrowserContext, type Page, expect, test } from '@playwright/test';
 
-import { ApiRecorder, dismissOnboarding, openFolder, row, selectItem } from './helpers';
+import { ApiRecorder, handleOnboarding, openFolder, row, selectItem } from './helpers';
 
 const username = process.env.E2E_USERNAME || '';
 const password = process.env.E2E_PASSWORD || '';
@@ -31,6 +31,7 @@ test.beforeAll(async ({ browser }) => {
     context = await browser.newContext();
     page = await context.newPage();
     recorder.watch(page);
+    await handleOnboarding(page);
     page.on('request', (request) => {
         requestBodies.push(`${request.url()} ${request.postData() ?? ''}`);
     });
@@ -73,7 +74,7 @@ test.afterEach(async ({}, testInfo) => {
 
 /** Steps through or closes the welcome dialogs a new account gets, whatever their order. */
 const dismissWelcome = async () => {
-    await dismissOnboarding(page);
+    // The Drive welcome dialog is handled by handleOnboarding (installed in beforeAll).
     for (let i = 0; i < 8; i++) {
         const dialog = page.getByRole('dialog');
         await page.waitForTimeout(1_000);

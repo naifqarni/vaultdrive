@@ -38,6 +38,8 @@ var usernameRE = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,39}$`)
 
 func (s *Server) accountSignupRoutes() {
 	s.handle("GET /core/v4/domains/available", false, s.availableDomains)
+	// Newer clients (the Account app's sign-up) call it without the core/v4 prefix.
+	s.handle("GET /domains/available", false, s.availableDomains)
 	s.handle("GET /core/v4/users/available", false, s.usernameAvailable)
 	s.handle("GET /core/v4/users/availableExternal", false, s.emailAvailable)
 	s.handle("POST /core/v4/users", false, s.createUser)
@@ -154,7 +156,11 @@ func (a *srpAuth) decode() (salt, verifier []byte, err error) {
 type signupRequest struct {
 	Username string
 	Email    string
-	Auth     *srpAuth
+	// Domain, sent by current web clients, asks for the address
+	// Username@Domain to be created with the account, as Proton's API does.
+	// Without it the client creates the address later (addresses/setup).
+	Domain string
+	Auth   *srpAuth
 }
 
 func (s *Server) signupAllowed() error {
@@ -175,7 +181,14 @@ func (s *Server) createUser(c *ctx) (J, error) {
 	if !usernameRE.MatchString(req.Username) {
 		return nil, errf(http.StatusUnprocessableEntity, codeInvalidValue, "Invalid username")
 	}
-	return s.insertSignup(c, req.Username, "", req.Auth)
+	var address string
+	if req.Domain != "" {
+		if !strings.EqualFold(req.Domain, c.domain()) {
+			return nil, errf(http.StatusUnprocessableEntity, codeInvalidValue, "This domain is not available")
+		}
+		address = req.Username + "@" + c.domain()
+	}
+	return s.insertSignup(c, req.Username, address, req.Auth)
 }
 
 func (s *Server) createUserExternal(c *ctx) (J, error) {

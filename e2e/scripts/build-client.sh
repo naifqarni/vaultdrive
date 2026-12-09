@@ -69,7 +69,7 @@ SENTRYCLI_SKIP_DOWNLOAD="${SENTRYCLI_SKIP_DOWNLOAD:-1}" pnpm rebuild --filter 'p
 # protocol instead. Over https (any real deployment) nothing changes. sed -i writes a new file,
 # so pnpm's shared store is left alone.
 sdk_config="$(ls -d node_modules/.pnpm/@protontech+drive-sdk@*/node_modules/@protontech/drive-sdk/dist/config.js | head -1)"
-if ! grep -q 'location.protocol' "$sdk_config"; then
+if ! grep -qF 'location?.protocol' "$sdk_config"; then
     grep -q '`https://${config.baseUrl}`' "$sdk_config" || {
         echo "build-client: $sdk_config no longer has the https base URL; check the SDK patch." >&2
         exit 1
@@ -91,3 +91,23 @@ TS_NODE_PROJECT="../../tsconfig.webpack.json" pnpm exec proton-pack build \
 
 test -f dist/index.html && test -f dist/login.html && test -f dist/urls.html
 echo "build-client: built $(pwd)/dist"
+
+# Optional: E2E_BUILD_ACCOUNT=1 also builds Proton's Account app, which hosts sign-up. It is built
+# the way Proton deploys it (--app-mode=sso: public sign-in and sign-up pages, which hand the new
+# session to the Drive app on the sibling host drive.<domain>), again in development mode and
+# with the API at /api. Unlike Drive, its webpack config needs the browser-support entries, so
+# no --handle-support-and-errors. serve-client.mjs serves it for hosts named account.*.
+if [ "${E2E_BUILD_ACCOUNT:-}" = 1 ]; then
+    cd "$src"
+    CI=1 pnpm install --frozen-lockfile --ignore-scripts --filter 'proton-account...'
+    SENTRYCLI_SKIP_DOWNLOAD="${SENTRYCLI_SKIP_DOWNLOAD:-1}" pnpm rebuild --filter 'proton-account...'
+    cd applications/account
+    rm -rf dist
+    TS_NODE_PROJECT="../../tsconfig.webpack.json" pnpm exec proton-pack build \
+        --app-mode=sso \
+        --api /api \
+        --convert-logical-css \
+        --no-sri
+    test -f dist/index.html
+    echo "build-client: built $(pwd)/dist"
+fi
