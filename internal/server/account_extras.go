@@ -31,6 +31,7 @@ func (s *Server) accountExtraRoutes() {
 	s.handle("POST /contacts/v4/contacts", true, s.createContacts)
 	s.handle("PUT /contacts/v4/contacts/delete", true, s.deleteContacts)
 	s.handle("GET /contacts/v4/contacts/emails", true, s.listContactEmails)
+	s.handle("GET /contacts/v4/emails", true, s.listContactEmails)
 	s.handle("GET /contacts/v4/contacts/{id}", true, s.getContact)
 	s.handle("PUT /contacts/v4/contacts/{id}", true, s.updateContact)
 
@@ -58,9 +59,30 @@ func (s *Server) accountExtraRoutes() {
 	s.handle("GET /payments/v5/subscription", true, func(c *ctx) (J, error) {
 		return J{"Subscriptions": []J{}, "UpcomingSubscriptions": []J{}}, nil
 	})
+	s.handle("PUT /payments/v5/subscription/renew", true, noPayments)
+	s.handle("GET /payments/v6/status/{appVendor}", false, func(c *ctx) (J, error) {
+		return J{"PaymentMethods": J{"InApp": J{"State": 0, "Reason": "Payments are not available on this server"}}}, nil
+	})
+	s.handle("GET /payments/v5/resources/icons/{iconName}", false, func(c *ctx) (J, error) { return nil, errNotFound })
+	s.handle("GET /payments/v4/plans/default", true, func(c *ctx) (J, error) {
+		return J{"Plans": J{"Type": 1, "Name": "free", "Title": "Free"}}, nil
+	})
+	s.handle("GET /payments/v4/subscription/latest", true, func(c *ctx) (J, error) { return J{"LastSubscriptionEnd": 0}, nil })
 	s.handle("GET /payments/v5/plans", false, func(c *ctx) (J, error) { return J{"Plans": []J{}}, nil })
 
 	s.handle("GET /core/v4/organizations", true, s.getOrganization)
+	// Accounts are removed by the server operator (vaultdrive user commands),
+	// so the in-app deletion flow stops at its pre-check.
+	s.handle("GET /core/v4/users/delete", true, func(c *ctx) (J, error) {
+		return nil, errf(http.StatusUnprocessableEntity, codeNotAllowed, "Ask the server administrator to delete your account")
+	})
+	// This server never asks for human verification (code 9001), so the
+	// captcha page only says so.
+	s.routes = append(s.routes, "GET /core/v4/captcha")
+	s.mux.HandleFunc("GET /core/v4/captcha", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		w.Write([]byte("<!DOCTYPE html><title>Verification</title><p>This server does not use human verification.</p>"))
+	})
 	s.handle("GET /core/v4/organizations/keys", true, func(c *ctx) (J, error) { return nil, errNotFound })
 	s.handle("GET /core/v4/organizations/keys/signature", true, func(c *ctx) (J, error) { return nil, errNotFound })
 	s.handle("GET /core/v4/organizations/settings", true, func(c *ctx) (J, error) {
