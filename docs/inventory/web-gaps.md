@@ -97,8 +97,9 @@ The live run of the real client against the e2e rig confirmed that the startup p
 route; the login thread adds those. `split_web_sweep.py` keeps `importer/v1/importers` in scope
 through its `STARTUP` list even though the other importer routes are out of scope.
 
-The rest are being added in separate PRs with contract tests, starting with the ones a normal
-sign-in and Drive session reach.
+The rest were added in #37 (reminders, session verification, payments, key transparency) and in
+the key maintenance PR (`internal/server/account_keys.go`: active keys, reactivation, migration,
+legacy activation refused, password upgrade).
 
 ## Regenerating
 
