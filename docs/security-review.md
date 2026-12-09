@@ -24,10 +24,10 @@ Regression tests for every fixed finding are in `internal/server/security_test.g
 | 3 | Failed-login limit bypassed by respelling the login name | High | Fixed in #22 |
 | 4 | Unbounded in-memory SRP challenges (unauthenticated memory DoS) | Medium | Fixed in #22 |
 | 5 | Availability checks reveal accounts when sign-up is disabled | Low | Fixed with this document |
-| 6 | No rate limiting beyond per-account login counters; account lockout DoS | Medium | Open |
-| 7 | Sessions outlive a password change; refresh tokens never expire | Medium | Open |
-| 8 | New primary address key accepted without a password proof | Medium | Open |
-| 9 | Metadata is not counted against quota and fields have no size limits | Medium | Open |
+| 6 | No rate limiting beyond per-account login counters; account lockout DoS | Medium | Fixed in #32 |
+| 7 | Sessions outlive a password change; refresh tokens never expire | Medium | Fixed in #32 (reuse detection open) |
+| 8 | New primary address key accepted without a password proof | Medium | Fixed in #32 |
+| 9 | Metadata is not counted against quota and fields have no size limits | Medium | Fixed in #32 |
 | 10 | Storage tokens are reusable for 6 hours and not bound to a session | Low | Open |
 | 11 | External sign-up claims any email address without verification | Low | Open |
 | 12 | Public URLs and sign-up domain derived from the Host header | Low | Open |
@@ -89,53 +89,85 @@ takes care to answer unknown names with stable fake parameters. With
 sign-up disabled they now refuse like the sign-up routes (422, code 12087).
 With sign-up enabled the check is needed by the sign-up form and stays.
 
+### 6. Rate limiting and account lockout (Medium, fixed in #32)
+
+The only throttle was 10 failed logins (or public-link passwords) per
+account or link per 15 minutes, with no per-client limit anywhere. Anyone
+could lock any account out by sending 10 bad proofs, and unauthenticated
+routes (`/auth/info`, `/drive/urls/{token}/info`, the fork routes, sign-up)
+could be called as fast as the server answered.
+
+Now (`internal/server/ratelimit.go`):
+
+- Routes that need no session are limited per client address with a token
+  bucket (120 requests a minute by default, `VAULTDRIVE_RATE_LIMIT`).
+- A failed sign-in, re-authentication or public-link password counts
+  against three counters per 15 minutes: the account (or link) from that
+  address (10), the account from all addresses (100), and the address
+  whatever it names (30). Locking someone else out now takes failures from
+  ten addresses, and password spraying from one address stops at 30 guesses.
+  A correct password clears the account counters but not the address one.
+- The client address comes from `X-Forwarded-For` only when the request
+  arrives from a trusted proxy (loopback and private networks by default,
+  `VAULTDRIVE_TRUSTED_PROXIES`), read from the right so a client cannot
+  choose its own address. IPv6 clients are grouped by /64.
+- Every refusal is HTTP 422 with code 2028 and no `Retry-After`, which ends
+  the attempt cleanly in every client (server behaviour 4.1 and 4.2).
+
+A reverse proxy with its own limits is still worth having for everything
+else (authenticated routes and block transfers).
+
+### 7. Session lifetime (Medium, fixed in #32)
+
+Changing the login password (`PUT /core/v4/settings/password`, or
+`PUT /core/v4/keys/private` with a new verifier) left every other session
+valid, and refresh tokens had no absolute lifetime. A login-password change
+now ends every other session of the account, as Proton does, and the
+session that made the change stays. Refreshing can keep a session alive for
+at most 180 days after its sign-in (`VAULTDRIVE_SESSION_MAX_AGE`); a session
+forked from another keeps its parent's sign-in time, so forking does not
+reset the clock.
+
+Still open: reuse of an already rotated refresh token is not detected. The
+clients retry a refresh whose answer was lost, so treating reuse as theft
+would sign out people on bad networks; it needs a grace period to do safely.
+
+### 8. Address keys without a password proof (Medium, fixed in #32)
+
+`POST /core/v4/keys/address` and `POST /core/v4/keys` added a key to one of
+the user's addresses, and could make it primary, without the password scope.
+Someone holding a stolen session could add a key they control, and people
+who share with that address afterwards would encrypt to it.
+
+The first key of an address still needs no password: Proton's clients send
+it right after creating an address, and when they find an address without
+keys after sign-in (the iOS and Android apps do both). Any further key now
+needs the password scope or an inline proof (403, code 9101 otherwise). The
+web client's settings page answers 9101 by asking for the password and
+retrying, which is how Proton's own server treats key changes.
+
+### 9. Metadata size and quota (Medium, fixed in #32)
+
+Quota counts only uploaded block bytes, and every JSON body could be 8 MiB
+with most string fields unbounded. Now (`internal/server/fieldlimits.go`):
+
+- Every string in a JSON request body is limited to 64 KiB (422, code 2001
+  naming the field). Names, hashes, keys and signatures that clients send
+  are a few KB. Two fields are allowed more: `XAttr` up to 1 MiB (it lists
+  the block sizes of a file, enough for files of several hundred GB) and
+  search `ExtractedData` up to twice its 64 KiB decoded limit; Docs comment
+  `Content` keeps its own 1 MiB limit.
+- Each account may have at most 1,000,000 links (files and folders, trash
+  and drafts included, `VAULTDRIVE_MAX_LINKS`). Creating a file, folder,
+  album or device, or copying a tree, past that answers 422 with code
+  200002, the code clients show as "storage full". Search data and the
+  other per-link metadata are bounded through it.
+
+Still open: revisions are kept without a count limit. A revision with
+content uses quota through its blocks, but a stream of empty revisions of
+one file is bounded only by the field limits.
+
 ## Open
-
-### 6. Rate limiting and account lockout (Medium)
-
-The only throttle is 10 failed logins (or public-link passwords) per account
-or link per 15 minutes. There is no per-client limit anywhere, so:
-
-- anyone can lock any account out for 15 minutes by sending 10 bad proofs,
-  and keep it locked;
-- every other route, including unauthenticated ones (`/auth/info`,
-  `/drive/urls/{token}/info`, the fork routes, sign-up), can be called as
-  fast as the server answers.
-
-Recommendation: run the server behind a reverse proxy with per-IP limits
-(documented in the README), and add a per-IP failure counter next to the
-per-account one so a lockout needs the attacker to fail from many addresses.
-
-### 7. Session lifetime (Medium)
-
-- Changing the password (`PUT /core/v4/keys/private`,
-  `PUT /core/v4/settings/password`) leaves every other session valid, so a
-  stolen session survives the obvious remedy. The user can revoke sessions
-  by hand (`DELETE /auth/v4/sessions`).
-- Refresh tokens have no absolute lifetime: a session refreshed once a day
-  lives forever. Rotation happens on every refresh, but reuse of an old
-  refresh token is not detected.
-
-Recommendation: end other sessions on a login-password change (the clients
-expect this from Proton), and give sessions an absolute lifetime.
-
-### 8. Address keys without a password proof (Medium)
-
-`POST /core/v4/keys/address` (and its newer form `POST /core/v4/keys`) adds a key to one of the user's addresses and
-can make it primary without the password scope. Someone holding a stolen
-session can add a key they control; people who share with that address
-afterwards encrypt to it. Proton's own clients send this request right after
-creating an address, so whether to require the scope needs checking against
-the clients before changing it.
-
-### 9. Metadata size and quota (Medium)
-
-Quota counts only uploaded block bytes. Every JSON body may be 8 MiB and
-most string fields (names, keys, xattrs, signatures, search payloads,
-album data) have no length limit, so any account can grow the database
-without bound by creating many links or large metadata. Recommendation:
-per-field limits that match what clients send (names and keys are a few KB),
-and a per-user cap on links and on search data.
 
 ### 10. Storage tokens (Low)
 
