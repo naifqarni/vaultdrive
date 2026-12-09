@@ -112,6 +112,32 @@ CREATE TABLE IF NOT EXISTS members(
   UNIQUE(share_id, user_id)
 );
 CREATE INDEX IF NOT EXISTS members_user ON members(user_id);
+CREATE TABLE IF NOT EXISTS share_urls(
+  id TEXT PRIMARY KEY,
+  share_id TEXT NOT NULL REFERENCES shares(id),
+  token TEXT NOT NULL UNIQUE,
+  creator_email TEXT NOT NULL,
+  permissions INTEGER NOT NULL,
+  flags INTEGER NOT NULL,
+  url_password_salt TEXT NOT NULL,
+  share_password_salt TEXT NOT NULL,
+  srp_verifier TEXT NOT NULL,
+  srp_modulus_id TEXT NOT NULL,
+  share_passphrase_key_packet TEXT NOT NULL,
+  password TEXT NOT NULL,
+  name TEXT,
+  max_accesses INTEGER NOT NULL DEFAULT 0,
+  num_accesses INTEGER NOT NULL DEFAULT 0,
+  expires INTEGER,
+  last_access INTEGER,
+  created INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS public_sessions(
+  uid TEXT PRIMARY KEY,
+  share_url_id TEXT NOT NULL,
+  access_hash TEXT NOT NULL,
+  expires INTEGER NOT NULL
+);
 CREATE TABLE IF NOT EXISTS links(
   seq INTEGER PRIMARY KEY AUTOINCREMENT,
   id TEXT NOT NULL UNIQUE,

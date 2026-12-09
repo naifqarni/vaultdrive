@@ -425,16 +425,20 @@ func TestUploadDownload(t *testing.T) {
 		t.Fatal("commit before the blocks were uploaded succeeded")
 	}
 	first := links[0].(J)
-	if status, _ := c.storage("POST", first["BareURL"].(string), "bad-token", blocks[0]); status != 401 {
+	if status, _ := c.storage("POST", first["BareURL"].(string), "bad-token", blocks[0]); status != 404 {
 		t.Fatal("upload with a bad token succeeded")
 	}
-	if status, _ := c.storage("POST", first["BareURL"].(string), first["Token"].(string), randBytes(100)); status != 422 {
-		t.Fatal("upload of a block that fails verification succeeded")
+	if status, body := c.storage("POST", first["BareURL"].(string), first["Token"].(string), randBytes(100)); status != 422 || !strings.Contains(string(body), "200501") {
+		t.Fatalf("upload of a block that fails verification: %d %s", status, body)
 	}
 	for i, l := range links {
 		if status, body := c.storage("POST", l.(J)["BareURL"].(string), l.(J)["Token"].(string), blocks[i]); status != 200 {
 			t.Fatalf("upload block %d: %d %s", i+1, status, body)
 		}
+	}
+	// Re-sending a block that already arrived (a retry) must succeed.
+	if status, body := c.storage("POST", first["BareURL"].(string), first["Token"].(string), blocks[0]); status != 200 {
+		t.Fatalf("re-upload of block 1: %d %s", status, body)
 	}
 	tl := up["ThumbnailLinks"].([]any)[0].(J)
 	if status, _ := c.storage("POST", tl["BareURL"].(string), tl["Token"].(string), thumb); status != 200 {
@@ -472,7 +476,7 @@ func TestUploadDownload(t *testing.T) {
 	if status != 200 || !bytes.Equal(data, blocks[1]) {
 		t.Fatal("downloaded block differs")
 	}
-	if status, _ := c.storage("GET", got[0].(J)["BareURL"].(string), first["Token"].(string), nil); status != 401 {
+	if status, _ := c.storage("GET", got[0].(J)["BareURL"].(string), first["Token"].(string), nil); status != 404 {
 		t.Fatal("download with an upload token succeeded")
 	}
 	if nb := c.ok("GET", vp+"/files/"+linkID+"/revisions/"+revID+"?NoBlockUrls=true", nil)["Revision"].(J)["Blocks"].([]any); len(nb) != 2 || nb[0].(J)["BareURL"] != nil {
@@ -592,7 +596,7 @@ func TestSmallUploadAndQuota(t *testing.T) {
 			break
 		}
 	}
-	if last != 422 || !strings.Contains(string(body), "200001") {
+	if last != 422 || !strings.Contains(string(body), "200002") {
 		t.Fatalf("quota was not enforced: %d %s", last, body)
 	}
 }
