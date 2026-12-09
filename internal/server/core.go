@@ -198,8 +198,19 @@ func (s *Server) authLogin(c *ctx) (J, error) {
 	}
 	s.succeeded(failKey)
 
-	uid, access, refresh, err := s.newSession(sess.user)
-	if err != nil {
+	// Web clients sign in over a guest session and keep using its UID, with
+	// the tokens in cookies: the guest session becomes the signed-in one.
+	var uid, access, refresh string
+	guestCookie := false
+	if s.authenticateGuest(c) {
+		_, err := c.r.Cookie(authCookie + c.uid)
+		guestCookie = err == nil && c.r.Header.Get("Authorization") == ""
+		uid, access, refresh, err = s.newSessionWithUID(c.uid, sess.user)
+		if err != nil {
+			return nil, err
+		}
+		c.uid = ""
+	} else if uid, access, refresh, err = s.newSession(sess.user); err != nil {
 		return nil, err
 	}
 	localID, err := s.assignLocalID(c, uid, sess.user)
@@ -220,6 +231,11 @@ func (s *Server) authLogin(c *ctx) (J, error) {
 	res["LocalID"] = localID
 	if res["EventID"], err = s.latestUserEvent(sess.user); err != nil {
 		return nil, err
+	}
+	if guestCookie {
+		if err := s.setSessionCookies(c, uid, access, refresh); err != nil {
+			return nil, err
+		}
 	}
 	return res, nil
 }
