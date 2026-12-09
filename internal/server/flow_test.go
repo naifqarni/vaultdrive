@@ -31,6 +31,8 @@ type client struct {
 	t        *testing.T
 	base     string
 	uid, tok string
+	// xff, when set, is sent as X-Forwarded-For, as a proxy in front would.
+	xff string
 }
 
 // call sends a JSON request and returns the HTTP status and decoded body.
@@ -43,6 +45,9 @@ func (c *client) call(method, path string, body any) (int, J) {
 	}
 	req, _ := http.NewRequest(method, c.base+path, rd)
 	req.Header.Set("Content-Type", "application/json")
+	if c.xff != "" {
+		req.Header.Set("X-Forwarded-For", c.xff)
+	}
 	if c.uid != "" {
 		req.Header.Set("x-pm-uid", c.uid)
 		req.Header.Set("Authorization", "Bearer "+c.tok)

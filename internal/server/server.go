@@ -11,6 +11,7 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"strings"
@@ -58,6 +59,20 @@ type Config struct {
 	// DraftTTL is how long a draft may go without block activity before the
 	// garbage collector deletes it (rule 7.10). Zero means 3 hours.
 	DraftTTL time.Duration
+	// TrustedProxies are the networks whose X-Forwarded-For header names the
+	// client address used by the per-address limits. Nil means
+	// DefaultTrustedProxies; an empty list trusts no proxy.
+	TrustedProxies []netip.Prefix
+	// AnonRateLimit is how many requests without a session one client
+	// address may send per minute. Zero means 120; negative turns it off.
+	AnonRateLimit int
+	// SessionMaxAge is how long a session can be kept alive by refreshing
+	// it. Zero means 180 days.
+	SessionMaxAge time.Duration
+	// MaxLinks caps the files and folders (trashed and draft included) on
+	// one user's volumes. Zero means 1,000,000.
+	MaxLinks int
+
 	// Now is the clock of the garbage collector and of upload activity.
 	// Tests replace it; nil means time.Now.
 	Now func() time.Time
@@ -81,6 +96,7 @@ type Server struct {
 	// srpPruned is when expired SRP challenges were last removed.
 	srpPruned time.Time
 	fails     map[string]*failCount
+	buckets   map[string]*bucket
 }
 
 type srpSession struct {
@@ -133,7 +149,7 @@ func New(cfg Config, st *store.Store) (*Server, error) {
 	}
 	s := &Server{
 		cfg: cfg, st: st, log: cfg.Logger, mux: http.NewServeMux(), secret: secret,
-		srp: map[string]*srpSession{}, fails: map[string]*failCount{},
+		srp: map[string]*srpSession{}, fails: map[string]*failCount{}, buckets: map[string]*bucket{},
 	}
 	s.registerRoutes()
 	return s, nil
@@ -188,6 +204,12 @@ func (s *Server) wrapWith(pattern string, check func(*ctx) error, h handler) htt
 	s.routes = append(s.routes, pattern)
 	return func(w http.ResponseWriter, r *http.Request) {
 		c := &ctx{s: s, w: w, r: r}
+		if check == nil {
+			if err := s.allowAnon(r); err != nil {
+				s.writeErr(w, r, err)
+				return
+			}
+		}
 		if check != nil {
 			if err := check(c); err != nil {
 				s.writeErr(w, r, err)
@@ -268,7 +290,7 @@ func (c *ctx) body(v any) error {
 	if err := dec.Decode(v); err != nil {
 		return errBadInput
 	}
-	return nil
+	return checkLengths(v)
 }
 
 // baseURL is the externally visible base URL of this server.

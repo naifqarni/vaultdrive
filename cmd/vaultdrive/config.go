@@ -3,6 +3,7 @@ package main
 import (
 	"bufio"
 	"fmt"
+	"net/netip"
 	"os"
 	"strconv"
 	"strings"
@@ -28,6 +29,10 @@ var configKeys = map[string]bool{
 	"VAULTDRIVE_MAX_FOLDER_DEPTH":    true,
 	"VAULTDRIVE_DRAFT_TTL":           true,
 	"VAULTDRIVE_GC_INTERVAL":         true,
+	"VAULTDRIVE_TRUSTED_PROXIES":     true,
+	"VAULTDRIVE_RATE_LIMIT":          true,
+	"VAULTDRIVE_SESSION_MAX_AGE":     true,
+	"VAULTDRIVE_MAX_LINKS":           true,
 	"VAULTDRIVE_HOST":                true, // used by the Caddyfile, ignored by the server
 }
 
@@ -125,4 +130,33 @@ func envDuration(key string, def time.Duration) time.Duration {
 		return d
 	}
 	return def
+}
+
+// parseProxies reads a comma-separated list of networks or addresses.
+// "default" keeps the built-in list (loopback and private networks) and
+// "none" trusts no proxy.
+func parseProxies(v string) ([]netip.Prefix, error) {
+	switch strings.TrimSpace(v) {
+	case "", "default":
+		return nil, nil
+	case "none":
+		return []netip.Prefix{}, nil
+	}
+	out := []netip.Prefix{}
+	for _, f := range strings.Split(v, ",") {
+		f = strings.TrimSpace(f)
+		if f == "" {
+			continue
+		}
+		if p, err := netip.ParsePrefix(f); err == nil {
+			out = append(out, p.Masked())
+			continue
+		}
+		a, err := netip.ParseAddr(f)
+		if err != nil {
+			return nil, fmt.Errorf("trusted proxies: %q is not an address or network", f)
+		}
+		out = append(out, netip.PrefixFrom(a.Unmap(), a.Unmap().BitLen()))
+	}
+	return out, nil
 }
