@@ -25,9 +25,9 @@ The inventory is one route list per client in `docs/inventory/<client>-api.txt`,
 | Android | 202 | 201 (99%) | 177 (87%) | 23 |
 | Apple | 170 | 170 (100%) | 153 (90%) | 17 |
 | Docs | 35 | 34 (97%) | 34 (97%) | 0 |
-| Web | 206 | 205 (99%) | 190 (92%) | 14 |
+| Web | 205 | 205 (100%) | 190 (92%) | 14 |
 | Windows | 74 | 74 (100%) | 73 (98%) | 1 |
-| **All clients (distinct routes)** | 453 | 443 (97%) | 388 (85%) | 37 |
+| **All clients (distinct routes)** | 452 | 443 (98%) | 388 (85%) | 37 |
 
 **By feature area (all clients)**
 
@@ -46,7 +46,7 @@ The inventory is one route list per client in `docs/inventory/<client>-api.txt`,
 | Search | 6 | 6 (100%) | 6 (100%) | 0 |
 | Sharing with people | 23 | 23 (100%) | 23 (100%) | 0 |
 | Trash and delete | 14 | 14 (100%) | 14 (100%) | 0 |
-| Volumes and shares | 15 | 14 (93%) | 12 (80%) | 2 |
+| Volumes and shares | 14 | 14 (100%) | 12 (85%) | 2 |
 <!-- coverage:end -->
 
 The full per-route list is in [docs/inventory/coverage.md](docs/inventory/coverage.md). What the columns mean:
