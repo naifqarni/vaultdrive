@@ -406,7 +406,7 @@ func (s *Server) userJSON(userID string) (J, error) {
 		"Subscribed": 0, "Services": 4, "Role": 0, "Private": 1, "Delinquent": 0,
 		"MnemonicStatus": mnemonicStatus, "ToMigrate": 0, "Idle": 0,
 		"AccountRecovery": accountRecovery,
-		"MaxBaseSpace": maxSpace, "UsedBaseSpace": used, "NumAI": 0, "NumLumo": 0, "DriveEarlyAccess": 0,
+		"MaxBaseSpace":    maxSpace, "UsedBaseSpace": used, "NumAI": 0, "NumLumo": 0, "DriveEarlyAccess": 0,
 		// The web client reads these unconditionally (e.g. Flags.sso while
 		// starting up), so they must be present.
 		"Flags": J{

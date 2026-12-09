@@ -43,5 +43,13 @@ func TestWebBootstrapRoutes(t *testing.T) {
 		t.Fatalf("system config: %v", out)
 	}
 	c.uid = ""
+	// Called by the public link page, without a session.
+	if out := c.ok("GET", "/payments/v4/plans", nil); len(out["Plans"].([]any)) != 0 {
+		t.Fatalf("plans: %v", out)
+	}
+	if out := c.ok("GET", "/payments/v5/status", nil); out["VendorStates"] == nil {
+		t.Fatalf("payment status: %v", out)
+	}
+	c.ok("GET", "/payments/v4/plans/default", nil)
 	c.ok("POST", "/feature/v2/frontend/client/metrics", J{"metrics": []any{}})
 }

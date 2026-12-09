@@ -70,11 +70,74 @@ export const openFolder = async (page: Page, name: string) => {
     await expect(item).toBeHidden();
 };
 
-/** The client shows a welcome dialog to new accounts; it would cover the toolbar. */
-export const dismissOnboarding = async (page: Page) => {
-    const dismiss = page.getByTestId('drive-onboarding-dismiss');
-    if (await dismiss.isVisible().catch(() => false)) {
-        await dismiss.click();
+/**
+ * New accounts get a welcome dialog (several steps) over the file list. Playwright calls this
+ * handler whenever the dialog shows up in front of an action, and it steps through to the end
+ * without installing anything.
+ */
+export const handleOnboarding = async (page: Page) => {
+    const modal = page.getByTestId('drive-onboarding-v2');
+    await page.addLocatorHandler(modal, async () => {
+        for (let i = 0; i < 10 && (await modal.isVisible().catch(() => false)); i++) {
+            const button = modal
+                .getByRole('button', { name: /^(Get started|Next|Skip|Install later|Continue|Done|Close|Maybe later|Not now)$/i })
+                .last();
+            if (await button.isVisible().catch(() => false)) {
+                await button.click();
+            } else {
+                await page.keyboard.press('Escape');
+            }
+            await page.waitForTimeout(300);
+        }
+    });
+};
+
+/**
+ * Permanently deletes the named items from the root of My files: moves each to the trash,
+ * then deletes only those items from the trash (never "Empty trash", which would take the
+ * account owner's own trashed files too). Names must match exactly.
+ */
+export const deleteForever = async (page: Page, names: string[]) => {
+    const exact = (name: string) =>
+        page.getByTestId('drive-explorer-row').filter({ has: page.getByText(name, { exact: true }) });
+    // The list loads after navigation; wait until one of the items shows up (or give up:
+    // none of them is there).
+    const waitForAny = () =>
+        names
+            .map(exact)
+            .reduce((a, b) => a.or(b))
+            .first()
+            .waitFor({ timeout: 15_000 })
+            .catch(() => {});
+
+    // Close whatever a failed flow left open (a modal blocks the navigation).
+    for (let i = 0; i < 5 && (await page.getByRole('dialog').count()); i++) {
+        await page.keyboard.press('Escape');
+        await page.waitForTimeout(300);
+    }
+    await page.goto('/');
+    await waitForAny();
+    for (const name of names) {
+        const item = exact(name);
+        if (!(await item.count())) {
+            continue;
+        }
+        await item.first().click();
+        await page.getByTestId('toolbar-trash').click();
+        await expect(item).toHaveCount(0);
+    }
+
+    await page.goto('/trash');
+    await waitForAny();
+    for (const name of names) {
+        const item = exact(name);
+        if (!(await item.count())) {
+            continue;
+        }
+        await item.first().click();
+        await page.getByTestId('toolbar-delete').click();
+        await page.getByRole('dialog').getByRole('button', { name: 'Delete permanently', exact: true }).click();
+        await expect(item).toHaveCount(0);
     }
 };
 
