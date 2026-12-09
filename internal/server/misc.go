@@ -1,0 +1,1043 @@
+package server
+
+import (
+	"crypto/hmac"
+	"crypto/rand"
+	"crypto/sha256"
+	"database/sql"
+	"encoding/base64"
+	"encoding/binary"
+	"encoding/json"
+	"errors"
+	"io"
+	"net/http"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strconv"
+
+	"github.com/naifqarni/endtoenddrive/internal/store"
+)
+
+// This file holds the smaller Drive features: the per-user Drive settings,
+// copying a file or folder, the recently accessed list, and the storage side
+// of client-side search.
+//
+// Search works like everything else here: the client extracts searchable data
+// from a node, encrypts it, and the server only stores and returns the
+// ciphertext. The server's own job is bookkeeping: which recently accessed
+// nodes still need an extract, and which client is working on them.
+
+const (
+	codeInsufficientSpace = 200002
+	codeTooSmall          = 2023
+	codeTooLarge          = 2024
+	codeInvalidVersion    = 5002
+
+	recentlyAccessedKept = 1000 // newest entries kept per user
+	recentlyAccessedMax  = 500  // entries accepted in one report
+
+	extractorNodeMetadata = "drive-node-metadata"
+	searchBatchMax        = 100
+	searchQueueDefault    = 50
+	searchPageSize        = 100
+	searchLease           = 10 * 60 // seconds a client has to submit a queued extract
+	extractMinSize        = 28
+	extractMaxSize        = 64 << 10
+	clientUIDMax          = 255
+	blobKeyV1Max          = 4096 // armored text of a key packet of at most 2048 bytes
+)
+
+func (s *Server) miscRoutes() {
+	s.handle("GET /drive/me/active", true, func(c *ctx) (J, error) { return J{"Active": true}, nil })
+	s.handle("GET /drive/me/settings", true, s.getDriveSettings)
+	s.handle("PUT /drive/me/settings", true, s.putDriveSettings)
+
+	s.handle("POST /drive/volumes/{volumeID}/links/{linkID}/copy", true, s.copyLink)
+	s.handle("POST /drive/recently-accessed-items", true, s.reportRecentlyAccessed)
+
+	s.handle("GET /drive/search/initialize", true, s.getSearchKey)
+	s.handle("POST /drive/search/initialize", true, s.setSearchKey)
+	s.handle("POST /drive/search/extraction-queue", true, s.extractionQueue)
+	s.handle("GET /drive/search/extracted-data", true, s.listExtractedData)
+	s.handle("POST /drive/search/extracted-data", true, s.submitExtractedData)
+	s.handle("POST /drive/search/extraction-issues", true, s.reportExtractionIssues)
+}
+
+func badRequest(msg string) *apiError {
+	return errf(http.StatusBadRequest, codeInvalidRequirements, msg)
+}
+
+func unprocessable(code int, msg string) *apiError {
+	return errf(http.StatusUnprocessableEntity, code, msg)
+}
+
+// body400 is body for the routes that answer a malformed body with HTTP 400.
+func (c *ctx) body400(v any) error {
+	if err := c.body(v); err != nil {
+		return errf(http.StatusBadRequest, codeInvalidValue, "Invalid request")
+	}
+	return nil
+}
+
+// ---- Drive settings ----
+
+func oneOf(allowed ...int) func(json.RawMessage) (any, bool) {
+	return func(raw json.RawMessage) (any, bool) {
+		var n int
+		if json.Unmarshal(raw, &n) != nil {
+			return nil, false
+		}
+		for _, a := range allowed {
+			if a == n {
+				return n, true
+			}
+		}
+		return nil, false
+	}
+}
+
+func boolSetting(raw json.RawMessage) (any, bool) {
+	var b bool
+	if json.Unmarshal(raw, &b) == nil {
+		return b, true
+	}
+	var n int // some clients send flags as 0 or 1
+	if json.Unmarshal(raw, &n) == nil && (n == 0 || n == 1) {
+		return n == 1, true
+	}
+	return nil, false
+}
+
+// driveSettings lists the settings a user can store, each with the check for
+// a new value.
+var driveSettings = map[string]func(json.RawMessage) (any, bool){
+	"Layout":                           oneOf(0, 1),
+	"Sort":                             oneOf(-4, -2, -1, 1, 2, 4),
+	"RevisionRetentionDays":            oneOf(0, 7, 30, 180, 365, 3650),
+	"DocsCommentsNotificationsEnabled": boolSetting,
+	"DocsCommentsNotificationsIncludeDocumentName": boolSetting,
+	"ContentSearchEnabled":                         boolSetting,
+	"DocsFontPreference": func(raw json.RawMessage) (any, bool) {
+		var v string
+		return v, json.Unmarshal(raw, &v) == nil && len(v) <= 255
+	},
+	"PhotoTags": func(raw json.RawMessage) (any, bool) {
+		tags := []int{}
+		if json.Unmarshal(raw, &tags) != nil || len(tags) > 10 {
+			return nil, false
+		}
+		seen := map[int]bool{}
+		for _, t := range tags {
+			if t < 0 || t > 9 || seen[t] {
+				return nil, false
+			}
+			seen[t] = true
+		}
+		return tags, true
+	},
+}
+
+func loadDriveSettings(q querier, userID string) (J, error) {
+	var raw string
+	err := q.QueryRow(`SELECT settings FROM drive_settings WHERE user_id=?`, userID).Scan(&raw)
+	stored := J{}
+	if err == nil {
+		err = json.Unmarshal([]byte(raw), &stored)
+	} else if errors.Is(err, sql.ErrNoRows) {
+		err = nil
+	}
+	return stored, err
+}
+
+func driveSettingsJSON(stored J) J {
+	user := J{"B2BPhotosEnabled": nil}
+	for name := range driveSettings {
+		user[name] = stored[name] // nil when the user never set it
+	}
+	return J{
+		"UserSettings": user,
+		// Revisions are never purged by this server, so the default retention
+		// is the longest one the clients know.
+		"Defaults": J{
+			"B2BPhotosEnabled": true, "RevisionRetentionDays": 3650,
+			"DocsCommentsNotificationsEnabled": false, "DocsCommentsNotificationsIncludeDocumentName": false,
+			"PhotoTags": []int{0, 1, 2, 3, 4, 5, 6, 7, 8, 9}, "ContentSearchEnabled": true,
+		},
+	}
+}
+
+func (s *Server) getDriveSettings(c *ctx) (J, error) {
+	stored, err := loadDriveSettings(s.st.DB, c.userID)
+	if err != nil {
+		return nil, err
+	}
+	return driveSettingsJSON(stored), nil
+}
+
+// putDriveSettings changes the settings named in the request and leaves the
+// others as they are. A null value returns a setting to its default.
+func (s *Server) putDriveSettings(c *ctx) (J, error) {
+	var req map[string]json.RawMessage
+	if err := c.body(&req); err != nil {
+		return nil, err
+	}
+	var stored J
+	err := s.st.Tx(func(tx *sql.Tx) error {
+		var err error
+		if stored, err = loadDriveSettings(tx, c.userID); err != nil {
+			return err
+		}
+		for name, check := range driveSettings {
+			raw, sent := req[name]
+			if !sent {
+				continue
+			}
+			if string(raw) == "null" {
+				delete(stored, name)
+				continue
+			}
+			v, ok := check(raw)
+			if !ok {
+				return unprocessable(codeInvalidValue, "Invalid value for "+name)
+			}
+			stored[name] = v
+		}
+		b, err := json.Marshal(stored)
+		if err != nil {
+			return err
+		}
+		_, err = tx.Exec(`INSERT INTO drive_settings(user_id,settings) VALUES(?,?)
+			ON CONFLICT(user_id) DO UPDATE SET settings=excluded.settings`, c.userID, string(b))
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	// Render from the stored form so the answer matches a later GET exactly.
+	b, _ := json.Marshal(stored)
+	stored = J{}
+	json.Unmarshal(b, &stored)
+	return driveSettingsJSON(stored), nil
+}
+
+// ---- Copy ----
+
+// cloneBlock gives a stored block a second ID. Block files are never changed
+// in place, so a hard link is enough; the data is copied where links are not
+// possible.
+func (s *Server) cloneBlock(oldID, newID string) error {
+	src, dst := s.blockPath(oldID), s.blockPath(newID)
+	if err := os.MkdirAll(filepath.Dir(dst), 0o700); err != nil {
+		return err
+	}
+	if err := os.Link(src, dst); err == nil {
+		return nil
+	}
+	in, err := os.Open(src)
+	if err != nil {
+		return err
+	}
+	defer in.Close()
+	out, err := os.OpenFile(dst, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
+		return err
+	}
+	_, err = io.Copy(out, in)
+	if cerr := out.Close(); err == nil {
+		err = cerr
+	}
+	if err != nil {
+		os.Remove(dst)
+	}
+	return err
+}
+
+// copyLink copies a file, or a folder with everything active below it, into
+// a folder of the same or another volume of the caller.
+//
+// The copy keeps the node keys of the original. The client re-encrypts only
+// the passphrase and name of the copied item for its new parent; everything
+// below it is encrypted to keys that are copied unchanged, so the server can
+// duplicate it as it is. Only the active revision of each file is copied.
+func (s *Server) copyLink(c *ctx) (J, error) {
+	a, err := c.access()
+	if err != nil {
+		return nil, err
+	}
+	volumeID := a.volumeID
+	var req struct {
+		Name, NodePassphrase, Hash, TargetVolumeID, TargetParentLinkID string
+		NameSignatureEmail, NodePassphraseSignature, SignatureEmail    *string
+		ContentKeyPacketSignature, NodeHashKey                         *string
+	}
+	if err := c.body(&req); err != nil {
+		return nil, err
+	}
+	if req.Name == "" || req.NodePassphrase == "" || req.Hash == "" || req.TargetVolumeID == "" || req.TargetParentLinkID == "" {
+		return nil, errBadInput
+	}
+	target, err := s.volumeAccess(c.userID, req.TargetVolumeID)
+	if err != nil {
+		return nil, err
+	}
+	targetVolume := target.volumeID
+	// The copy is stored on the target volume, so it counts against the quota
+	// of that volume's owner.
+	var targetOwner string
+	if err := s.st.DB.QueryRow(`SELECT user_id FROM volumes WHERE id=?`, targetVolume).Scan(&targetOwner); err != nil {
+		return nil, err
+	}
+	pick := func(sent *string, old sql.NullString) any {
+		if sent != nil && *sent != "" {
+			return *sent
+		}
+		return nullStr(old)
+	}
+	var newRootID string
+	var cloned []string // new block IDs whose files exist on disk
+	err = s.st.Tx(func(tx *sql.Tx) error {
+		src, err := a.link(tx, c.r.PathValue("linkID"), permRead)
+		if err != nil {
+			return err
+		}
+		if !src.ParentID.Valid {
+			return unprocessable(codeInvalidRequirements, "The root folder cannot be copied")
+		}
+		if src.State != stateActive {
+			return errNotFound
+		}
+		if err := target.need(tx, req.TargetParentLinkID, permWrite); err != nil {
+			return err
+		}
+		if _, err := activeFolder(tx, targetVolume, req.TargetParentLinkID); err != nil {
+			return err
+		}
+		if err := nameConflict(tx, targetVolume, req.TargetParentLinkID, req.Hash, ""); err != nil {
+			return err
+		}
+
+		// The source tree is read in full before anything is inserted, so a
+		// folder can be copied into itself. Parents come before their children.
+		rows, err := tx.Query(`WITH RECURSIVE t(id, depth) AS (SELECT ?2, 0 UNION ALL
+			SELECT l.id, t.depth+1 FROM links l JOIN t ON l.parent_id=t.id WHERE l.volume_id=?1 AND l.state=1)
+			SELECT `+linkCols+` FROM links WHERE volume_id=?1 AND id IN (SELECT id FROM t)
+			ORDER BY (SELECT depth FROM t WHERE t.id=links.id), seq`, volumeID, src.ID)
+		if err != nil {
+			return err
+		}
+		var tree []*link
+		for rows.Next() {
+			l, err := scanLink(rows)
+			if err != nil {
+				rows.Close()
+				return err
+			}
+			tree = append(tree, l)
+		}
+		if err := rows.Close(); err != nil {
+			return err
+		}
+
+		var size, maxSpace int64
+		for _, l := range tree {
+			var n int64
+			if err := tx.QueryRow(`SELECT COALESCE(SUM(size),0) FROM blocks WHERE revision_id=? AND uploaded=1`,
+				l.ActiveRevisionID.String).Scan(&n); err != nil {
+				return err
+			}
+			size += n
+		}
+		if err := tx.QueryRow(`SELECT max_space FROM users WHERE id=?`, targetOwner).Scan(&maxSpace); err != nil {
+			return err
+		}
+		used, err := s.usedSpace(tx, targetOwner)
+		if err != nil {
+			return err
+		}
+		if used+size > maxSpace {
+			return unprocessable(codeInsufficientSpace, "Storage quota exceeded")
+		}
+
+		now := store.Now()
+		newIDs := map[string]string{}
+		for _, l := range tree {
+			newIDs[l.ID] = store.NewID()
+		}
+		newRootID = newIDs[src.ID]
+		for _, l := range tree {
+			id, parent := newIDs[l.ID], newIDs[l.ParentID.String]
+			name, hash, pass, passSig := l.Name, nullStr(l.NameHash), l.NodePass, any(l.NodePassSig)
+			sigEmail, nameSigEmail := nullStr(l.SigEmail), nullStr(l.NameSigEmail)
+			hashKey, keySig := nullStr(l.HashKey), nullStr(l.ContentKeySig)
+			if l.ID == src.ID {
+				parent, name, hash, pass = req.TargetParentLinkID, req.Name, req.Hash, req.NodePassphrase
+				passSig = pick(req.NodePassphraseSignature, sql.NullString{String: l.NodePassSig, Valid: true})
+				sigEmail, nameSigEmail = pick(req.SignatureEmail, l.SigEmail), pick(req.NameSignatureEmail, l.NameSigEmail)
+				if l.Type == linkFolder {
+					hashKey = pick(req.NodeHashKey, l.HashKey)
+				} else {
+					keySig = pick(req.ContentKeyPacketSignature, l.ContentKeySig)
+				}
+			}
+			var revID any
+			if l.Type == linkFile && l.ActiveRevisionID.Valid {
+				rev, err := getRevision(tx, l.ID, l.ActiveRevisionID.String)
+				if err != nil {
+					return err
+				}
+				newRev := store.NewID()
+				revID = newRev
+				if _, err := tx.Exec(`INSERT INTO revisions(id,link_id,volume_id,state,manifest_sig,xattr,signature_email,size,checksum_verified,created)
+					VALUES(?,?,?,1,?,?,?,?,?,?)`, newRev, id, targetVolume, nullStr(rev.ManifestSig), nullStr(rev.XAttr),
+					nullStr(rev.SigEmail), rev.Size, rev.ChecksumVerified, now); err != nil {
+					return err
+				}
+				type block struct {
+					id, hash         string
+					kind, idx        int
+					size             int64
+					sig, email, verf sql.NullString
+				}
+				brows, err := tx.Query(`SELECT id, kind, idx, hash, size, enc_signature, signature_email, verifier
+					FROM blocks WHERE revision_id=? AND uploaded=1`, rev.ID)
+				if err != nil {
+					return err
+				}
+				var blocks []block
+				for brows.Next() {
+					var b block
+					if err := brows.Scan(&b.id, &b.kind, &b.idx, &b.hash, &b.size, &b.sig, &b.email, &b.verf); err != nil {
+						brows.Close()
+						return err
+					}
+					blocks = append(blocks, b)
+				}
+				if err := brows.Close(); err != nil {
+					return err
+				}
+				for _, b := range blocks {
+					newBlock := store.NewID()
+					if err := s.cloneBlock(b.id, newBlock); err != nil {
+						return err
+					}
+					cloned = append(cloned, newBlock)
+					if _, err := tx.Exec(`INSERT INTO blocks(id,revision_id,volume_id,kind,idx,hash,size,enc_signature,signature_email,verifier,uploaded)
+						VALUES(?,?,?,?,?,?,?,?,?,?,1)`, newBlock, newRev, targetVolume, b.kind, b.idx, b.hash, b.size,
+						nullStr(b.sig), nullStr(b.email), nullStr(b.verf)); err != nil {
+						return err
+					}
+				}
+			}
+			if _, err := tx.Exec(`INSERT INTO links(id,volume_id,parent_id,type,state,name,name_hash,node_key,node_passphrase,node_passphrase_sig,
+				signature_email,name_signature_email,node_hash_key,xattr,mime,content_key_packet,content_key_packet_sig,active_revision_id,
+				created,modified) VALUES(?,?,?,?,1,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+				id, targetVolume, parent, l.Type, name, hash, l.NodeKey, pass, passSig, sigEmail, nameSigEmail, hashKey,
+				nullStr(l.XAttr), nullStr(l.MIME), nullStr(l.ContentKeyPacket), keySig, revID, now, now); err != nil {
+				return err
+			}
+			if err := addEvent(tx, targetVolume, evCreate, &link{ID: id, ParentID: sql.NullString{String: parent, Valid: true}, State: stateActive}); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		for _, id := range cloned {
+			os.Remove(s.blockPath(id))
+		}
+		return nil, err
+	}
+	return J{"LinkID": newRootID}, nil
+}
+
+// ---- Recently accessed ----
+
+// readRights caches the caller's access per volume while a request checks
+// many links; a nil entry means the caller cannot reach the volume.
+type readRights map[string]*access
+
+// canRead reports whether the caller may read a link that exists and is not
+// an unfinished upload.
+func (s *Server) canRead(rights readRights, q querier, userID, volumeID, linkID string) (bool, error) {
+	a, seen := rights[volumeID]
+	if !seen {
+		var err error
+		a, err = s.volumeAccess(userID, volumeID)
+		if err != nil && err != errNotFound {
+			return false, err
+		}
+		rights[volumeID] = a
+	}
+	if a == nil {
+		return false, nil
+	}
+	var state int
+	err := q.QueryRow(`SELECT state FROM links WHERE volume_id=? AND id=?`, volumeID, linkID).Scan(&state)
+	if errors.Is(err, sql.ErrNoRows) || (err == nil && state == stateDraft) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	p, err := a.perms(q, linkID)
+	return p&permRead == permRead, err
+}
+
+// reportRecentlyAccessed records when the caller last opened some items.
+// Items the caller cannot reach, or that no longer exist, are left out
+// without failing the rest of the report.
+func (s *Server) reportRecentlyAccessed(c *ctx) (J, error) {
+	var req struct {
+		RecentlyAccessedItems []struct {
+			VolumeID, LinkID string
+			AccessTime       int64
+		}
+	}
+	if err := c.body(&req); err != nil {
+		return nil, err
+	}
+	if len(req.RecentlyAccessedItems) > recentlyAccessedMax {
+		return nil, errBadInput
+	}
+	for _, it := range req.RecentlyAccessedItems {
+		if it.VolumeID == "" || it.LinkID == "" || it.AccessTime <= 0 {
+			return nil, errBadInput
+		}
+	}
+	rights := readRights{}
+	for _, it := range req.RecentlyAccessedItems {
+		ok, err := s.canRead(rights, s.st.DB, c.userID, it.VolumeID, it.LinkID)
+		if err != nil {
+			return nil, err
+		}
+		if !ok {
+			continue
+		}
+		at := min(it.AccessTime, store.Now()) // a clock that runs ahead must not pin an item to the top
+		if _, err := s.st.DB.Exec(`INSERT INTO recently_accessed(user_id,volume_id,link_id,access_time) VALUES(?,?,?,?)
+			ON CONFLICT(user_id,volume_id,link_id) DO UPDATE SET access_time=MAX(access_time, excluded.access_time)`,
+			c.userID, it.VolumeID, it.LinkID, at); err != nil {
+			return nil, err
+		}
+	}
+	_, err := s.st.DB.Exec(`DELETE FROM recently_accessed WHERE user_id=?1 AND rowid NOT IN
+		(SELECT rowid FROM recently_accessed WHERE user_id=?1 ORDER BY access_time DESC, link_id LIMIT ?2)`, c.userID, recentlyAccessedKept)
+	return J{}, err
+}
+
+// ---- Search ----
+
+var semverRE = regexp.MustCompile(`^(\d+)\.(\d+)\.(\d+)(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$`)
+
+// semver returns the numeric parts of a version, or false when it is not one.
+func semver(v string) ([3]int, bool) {
+	var out [3]int
+	m := semverRE.FindStringSubmatch(v)
+	if m == nil {
+		return out, false
+	}
+	for i := range out {
+		n, err := strconv.Atoi(m[i+1])
+		if err != nil {
+			return out, false
+		}
+		out[i] = n
+	}
+	return out, true
+}
+
+func semverLess(a, b string) bool {
+	x, _ := semver(a)
+	y, _ := semver(b)
+	for i := range x {
+		if x[i] != y[i] {
+			return x[i] < y[i]
+		}
+	}
+	return false
+}
+
+func decodeBase64(v string) ([]byte, bool) {
+	if b, err := base64.StdEncoding.DecodeString(v); err == nil {
+		return b, true
+	}
+	b, err := base64.RawStdEncoding.DecodeString(v)
+	return b, err == nil
+}
+
+func (s *Server) getSearchKey(c *ctx) (J, error) {
+	var key string
+	var version int
+	err := s.st.DB.QueryRow(`SELECT encrypted_key, version FROM search_keys WHERE user_id=?`, c.userID).Scan(&key, &version)
+	if errors.Is(err, sql.ErrNoRows) {
+		return J{"EncryptedSearchKey": nil, "Version": nil}, nil
+	}
+	return J{"EncryptedSearchKey": key, "Version": version}, err
+}
+
+// setSearchKey stores the user's search key, encrypted by the client. A key
+// that exists is replaced only when the client names its current version,
+// which it does after a password reset made the old key unreadable.
+func (s *Server) setSearchKey(c *ctx) (J, error) {
+	var req struct {
+		EncryptedSearchKey string
+		PreviousVersion    *int
+	}
+	if err := c.body(&req); err != nil {
+		return nil, err
+	}
+	if b, ok := decodeBase64(req.EncryptedSearchKey); !ok || len(b) == 0 || len(req.EncryptedSearchKey) > 64<<10 {
+		return nil, unprocessable(codeInvalidValue, "Invalid search key")
+	}
+	return J{}, s.st.Tx(func(tx *sql.Tx) error {
+		var version int
+		err := tx.QueryRow(`SELECT version FROM search_keys WHERE user_id=?`, c.userID).Scan(&version)
+		switch {
+		case errors.Is(err, sql.ErrNoRows):
+			if req.PreviousVersion != nil {
+				return unprocessable(codeInvalidRequirements, "Invalid previous version for updating the search key")
+			}
+		case err != nil:
+			return err
+		case req.PreviousVersion == nil:
+			return unprocessable(codeAlreadyExists, "The user search key is already set")
+		case *req.PreviousVersion != version:
+			return unprocessable(codeInvalidRequirements, "Invalid previous version for updating the search key")
+		}
+		_, err = tx.Exec(`INSERT INTO search_keys(user_id,encrypted_key,version) VALUES(?,?,?)
+			ON CONFLICT(user_id) DO UPDATE SET encrypted_key=excluded.encrypted_key, version=excluded.version`,
+			c.userID, req.EncryptedSearchKey, version+1)
+		return err
+	})
+}
+
+// extractionQueue tells a client which recently accessed nodes it should
+// extract search data from next. A node is due when it has no extract, when
+// it changed since its extract was made, or when the client has a newer
+// extractor. Nodes handed out are reserved for the asking client until the
+// deadline, so two clients do not do the same work.
+func (s *Server) extractionQueue(c *ctx) (J, error) {
+	var req struct {
+		ClientUID           string
+		ActiveSearch        bool
+		Limit               int
+		AvailableExtractors []struct{ Name, Version string }
+	}
+	if err := c.body400(&req); err != nil {
+		return nil, err
+	}
+	if req.ClientUID == "" || len(req.ClientUID) > clientUIDMax {
+		return nil, badRequest("ClientUID is required")
+	}
+	limit := req.Limit
+	if limit <= 0 {
+		limit = searchQueueDefault
+	}
+	limit = min(limit, searchBatchMax)
+	now := store.Now()
+	queue, upToDate := []J{}, []J{}
+	full := false
+	rights := readRights{}
+	for _, ex := range req.AvailableExtractors {
+		if _, ok := semver(ex.Version); !ok {
+			return nil, badRequest("Extractor Version is not a valid semver version")
+		}
+		if ex.Name != extractorNodeMetadata {
+			// Nothing is ever queued for an extractor this server does not know.
+			upToDate = append(upToDate, J{"Extractor": ex.Name, "UpToDate": true})
+			continue
+		}
+		rows, err := s.st.DB.Query(`SELECT r.volume_id, r.link_id, (SELECT COALESCE(MAX(id),0) FROM events WHERE volume_id=r.volume_id AND link_id=r.link_id), COALESCE(l.active_revision_id,''),
+			e.version, e.revision_id, e.link_event, i.version, i.revision_id, i.link_event, q.client_uid, q.deadline
+			FROM recently_accessed r
+			JOIN volumes v ON v.id=r.volume_id AND v.state=1
+			JOIN links l ON l.volume_id=r.volume_id AND l.id=r.link_id AND l.state=1
+			LEFT JOIN search_extracts e ON e.user_id=r.user_id AND e.volume_id=r.volume_id AND e.link_id=r.link_id AND e.extractor=?2
+			LEFT JOIN search_issues i ON i.user_id=r.user_id AND i.volume_id=r.volume_id AND i.link_id=r.link_id AND i.extractor=?2
+			LEFT JOIN search_leases q ON q.user_id=r.user_id AND q.volume_id=r.volume_id AND q.link_id=r.link_id AND q.extractor=?2
+			WHERE r.user_id=?1 ORDER BY r.access_time DESC, r.link_id`, c.userID, ex.Name)
+		if err != nil {
+			return nil, err
+		}
+		type item struct{ volumeID, linkID string }
+		var candidates, due []item
+		pending := false // work is left that this answer does not hand out
+		for rows.Next() {
+			var it item
+			var lastEvent int64
+			var revID string
+			var eVer, eRev, iVer, iRev, leaseUID sql.NullString
+			var eMod, iMod, deadline sql.NullInt64
+			if err := rows.Scan(&it.volumeID, &it.linkID, &lastEvent, &revID, &eVer, &eRev, &eMod, &iVer, &iRev, &iMod, &leaseUID, &deadline); err != nil {
+				rows.Close()
+				return nil, err
+			}
+			if eVer.Valid && eRev.String == revID && eMod.Int64 == lastEvent && !semverLess(eVer.String, ex.Version) {
+				continue // the extract is current
+			}
+			if iVer.Valid && iRev.String == revID && iMod.Int64 == lastEvent && !semverLess(iVer.String, ex.Version) {
+				continue // extraction failed on this very state; retrying would fail again
+			}
+			if leaseUID.Valid && leaseUID.String != req.ClientUID && deadline.Int64 > now {
+				pending = true // another client is working on it
+				continue
+			}
+			candidates = append(candidates, it)
+		}
+		if err := rows.Close(); err != nil {
+			return nil, err
+		}
+		for _, it := range candidates {
+			ok, err := s.canRead(rights, s.st.DB, c.userID, it.volumeID, it.linkID)
+			if err != nil {
+				return nil, err
+			}
+			if !ok {
+				continue // access was lost since the node was opened
+			}
+			if len(due) == limit {
+				pending, full = true, true
+				break
+			}
+			due = append(due, it)
+		}
+		for _, it := range due {
+			if _, err := s.st.DB.Exec(`INSERT INTO search_leases(user_id,volume_id,link_id,extractor,client_uid,deadline) VALUES(?,?,?,?,?,?)
+				ON CONFLICT(user_id,volume_id,link_id,extractor) DO UPDATE SET client_uid=excluded.client_uid, deadline=excluded.deadline`,
+				c.userID, it.volumeID, it.linkID, ex.Name, req.ClientUID, now+searchLease); err != nil {
+				return nil, err
+			}
+			queue = append(queue, J{"VolumeID": it.volumeID, "LinkID": it.linkID, "Extractors": []string{ex.Name}})
+		}
+		upToDate = append(upToDate, J{"Extractor": ex.Name, "UpToDate": len(due) == 0 && !pending})
+	}
+	// Both times are unix timestamps. A client that got a full queue may come
+	// back as soon as it is done; otherwise it should wait, less long while
+	// the user is searching.
+	again := now + 300
+	if req.ActiveSearch {
+		again = now + 30
+	}
+	if full {
+		again = now
+	}
+	return J{"Queue": queue, "UpToDate": upToDate, "BlockedExtractors": []any{},
+		"DeadlineBy": now + searchLease, "RequestAgainAfter": again}, nil
+}
+
+type extractedItem struct {
+	VolumeID, LinkID string
+	RevisionID       *string
+	Extractor        struct{ Name, Version string }
+	Payload          struct {
+		ExtractedData           string
+		SearchBlobKeyForUser    string
+		SearchBlobKeyForNodeKey struct {
+			SearchBlobKeyForV1NodeKey *string
+			SearchBlobKeyForV2NodeKey *string
+		}
+	} `json:"ExtractedSearchDataPayload"`
+}
+
+// extractTarget loads the node an extract or issue is about. It returns the
+// revision the extract must refer to (the active revision of a file, "" for a
+// folder) and the node's latest event ID. Every change of a node adds an
+// event, so that ID tells later whether the extract still matches the node.
+func (s *Server) extractTarget(q querier, userID, volumeID, linkID string, revisionID *string) (*link, string, int64, error) {
+	l, rev, err := s.extractNode(q, userID, volumeID, linkID, revisionID)
+	if err != nil {
+		return nil, "", 0, err
+	}
+	var lastEvent int64
+	err = q.QueryRow(`SELECT COALESCE(MAX(id),0) FROM events WHERE volume_id=? AND link_id=?`, volumeID, linkID).Scan(&lastEvent)
+	return l, rev, lastEvent, err
+}
+
+func (s *Server) extractNode(q querier, userID, volumeID, linkID string, revisionID *string) (*link, string, error) {
+	a, err := s.volumeAccess(userID, volumeID)
+	if err != nil {
+		return nil, "", err
+	}
+	l, err := a.link(q, linkID, permRead)
+	if err != nil {
+		return nil, "", err
+	}
+	if l.State != stateActive {
+		return nil, "", errNotFound
+	}
+	if l.Type == linkFolder {
+		return l, "", nil
+	}
+	if revisionID == nil || *revisionID == "" {
+		return nil, "", unprocessable(codeInvalidRequirements, "RevisionID is required for every node except folders")
+	}
+	if *revisionID != l.ActiveRevisionID.String {
+		return nil, "", unprocessable(codeInvalidRequirements, "The revision is not the current one")
+	}
+	return l, *revisionID, nil
+}
+
+// submitExtractedData stores encrypted search data for a batch of nodes and
+// answers with one result per item. A request that is malformed is refused
+// as a whole; an item whose node is gone or has changed fails on its own.
+func (s *Server) submitExtractedData(c *ctx) (J, error) {
+	var req struct {
+		ClientUID     string
+		ExtractedData []extractedItem
+	}
+	if err := c.body400(&req); err != nil {
+		return nil, err
+	}
+	if req.ClientUID == "" {
+		return nil, badRequest("ClientUID is required")
+	}
+	if len(req.ExtractedData) == 0 || len(req.ExtractedData) > searchBatchMax {
+		return nil, badRequest("ExtractedData must hold between 1 and " + strconv.Itoa(searchBatchMax) + " items")
+	}
+	for i := range req.ExtractedData {
+		it := &req.ExtractedData[i]
+		if it.VolumeID == "" || it.LinkID == "" || it.Extractor.Version == "" || it.Extractor.Name != extractorNodeMetadata {
+			return nil, badRequest("Invalid extracted data item")
+		}
+		_, okData := decodeBase64(it.Payload.ExtractedData)
+		_, okKey := decodeBase64(it.Payload.SearchBlobKeyForUser)
+		okV2 := true
+		if v2 := it.Payload.SearchBlobKeyForNodeKey.SearchBlobKeyForV2NodeKey; v2 != nil {
+			_, okV2 = decodeBase64(*v2)
+		}
+		if !okData || !okKey || !okV2 || it.Payload.SearchBlobKeyForUser == "" {
+			return nil, errf(http.StatusBadRequest, codeInvalidValue, "Invalid base64 data")
+		}
+	}
+	var n int
+	if err := s.st.DB.QueryRow(`SELECT COUNT(*) FROM search_keys WHERE user_id=?`, c.userID).Scan(&n); err != nil {
+		return nil, err
+	}
+	if n == 0 {
+		return nil, unprocessable(codeInvalidRequirements, "Search must be initialized before submitting extracted data")
+	}
+	if len(req.ClientUID) > clientUIDMax {
+		return nil, unprocessable(codeTooLarge, "ClientUID is too long")
+	}
+	for i := range req.ExtractedData {
+		it := &req.ExtractedData[i]
+		keys := it.Payload.SearchBlobKeyForNodeKey
+		v1, v2 := keys.SearchBlobKeyForV1NodeKey != nil && *keys.SearchBlobKeyForV1NodeKey != "", keys.SearchBlobKeyForV2NodeKey != nil && *keys.SearchBlobKeyForV2NodeKey != ""
+		if v1 == v2 {
+			return nil, unprocessable(codeInvalidValue, "Exactly one of SearchBlobKeyForV1NodeKey and SearchBlobKeyForV2NodeKey must be set")
+		}
+		if v1 && len(*keys.SearchBlobKeyForV1NodeKey) > blobKeyV1Max {
+			return nil, unprocessable(codeTooLarge, "SearchBlobKeyForV1NodeKey is too long")
+		}
+		if _, ok := semver(it.Extractor.Version); !ok {
+			return nil, unprocessable(codeInvalidVersion, "Extractor Version is not a valid semver version")
+		}
+		data, _ := decodeBase64(it.Payload.ExtractedData)
+		if len(data) < extractMinSize {
+			return nil, unprocessable(codeTooSmall, "Extracted data must be at least "+strconv.Itoa(extractMinSize)+" bytes")
+		}
+		if len(data) > extractMaxSize {
+			return nil, unprocessable(codeTooLarge, "Extracted data must not exceed "+strconv.Itoa(extractMaxSize)+" bytes")
+		}
+	}
+	responses := []J{}
+	for i := range req.ExtractedData {
+		it := &req.ExtractedData[i]
+		err := s.st.Tx(func(tx *sql.Tx) error {
+			l, revID, lastEvent, err := s.extractTarget(tx, c.userID, it.VolumeID, it.LinkID, it.RevisionID)
+			if err != nil {
+				return err
+			}
+			keys := it.Payload.SearchBlobKeyForNodeKey
+			if _, err := tx.Exec(`INSERT INTO search_extracts(volume_id,link_id,extractor,version,revision_id,link_event,blob_id,data,
+				user_id,key_user,key_v1,key_v2,client_uid,created) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+				ON CONFLICT(user_id,volume_id,link_id,extractor) DO UPDATE SET version=excluded.version, revision_id=excluded.revision_id,
+				link_event=excluded.link_event, blob_id=excluded.blob_id, data=excluded.data,
+				key_user=excluded.key_user, key_v1=excluded.key_v1, key_v2=excluded.key_v2, client_uid=excluded.client_uid, created=excluded.created`,
+				l.VolumeID, l.ID, it.Extractor.Name, it.Extractor.Version, revID, lastEvent, store.NewID(), it.Payload.ExtractedData,
+				c.userID, it.Payload.SearchBlobKeyForUser, optStr(keys.SearchBlobKeyForV1NodeKey), optStr(keys.SearchBlobKeyForV2NodeKey),
+				req.ClientUID, store.Now()); err != nil {
+				return err
+			}
+			for _, table := range []string{"search_issues", "search_leases"} {
+				if _, err := tx.Exec(`DELETE FROM `+table+` WHERE user_id=? AND volume_id=? AND link_id=? AND extractor=?`, c.userID, l.VolumeID, l.ID, it.Extractor.Name); err != nil {
+					return err
+				}
+			}
+			return nil
+		})
+		resp := J{"Code": codeOK}
+		if err != nil {
+			var ae *apiError
+			if !errors.As(err, &ae) {
+				return nil, err
+			}
+			resp = J{"Code": ae.Code, "Error": ae.Message, "Details": J{}}
+		}
+		responses = append(responses, J{"LinkID": it.LinkID, "VolumeID": it.VolumeID, "Extractor": it.Extractor.Name, "Response": resp})
+	}
+	return J{"Code": codeOKMany, "Responses": responses}, nil
+}
+
+// Search anchors mark a position in the recently accessed list. They are
+// signed and bound to the user so that only anchors this server issued are
+// accepted, and carry a random prefix so that clients cannot compare them.
+func (s *Server) anchorMAC(userID string, payload []byte) []byte {
+	m := hmac.New(sha256.New, s.secret)
+	m.Write([]byte("search-anchor\x00" + userID + "\x00"))
+	m.Write(payload)
+	return m.Sum(nil)
+}
+
+func (s *Server) newAnchor(userID string, accessTime int64, linkID string) string {
+	payload := make([]byte, 16, 16+len(linkID))
+	rand.Read(payload[:8])
+	binary.BigEndian.PutUint64(payload[8:], uint64(accessTime))
+	payload = append(payload, linkID...)
+	return base64.RawURLEncoding.EncodeToString(append(payload, s.anchorMAC(userID, payload)...))
+}
+
+func (s *Server) parseAnchor(userID, anchor string) (accessTime int64, linkID string, ok bool) {
+	raw, err := base64.RawURLEncoding.DecodeString(anchor)
+	if err != nil || len(raw) < 16+sha256.Size {
+		return 0, "", false
+	}
+	payload, mac := raw[:len(raw)-sha256.Size], raw[len(raw)-sha256.Size:]
+	if !hmac.Equal(mac, s.anchorMAC(userID, payload)) {
+		return 0, "", false
+	}
+	return int64(binary.BigEndian.Uint64(payload[8:16])), string(payload[16:]), true
+}
+
+// listExtractedData returns the stored extracts of the caller's recently
+// accessed nodes, most recently accessed first, one page at a time.
+func (s *Server) listExtractedData(c *ctx) (J, error) {
+	q := c.r.URL.Query()
+	if ctxName := q.Get("Context"); ctxName != "" && ctxName != "RecentlyAccessed" {
+		return nil, unprocessable(codeInvalidValue, "Context is not supported yet")
+	}
+	for _, name := range append(q["Extractor[]"], q["Extractor"]...) {
+		if name != extractorNodeMetadata {
+			return nil, unprocessable(codeInvalidValue, "Unknown extractor")
+		}
+	}
+	var anchor any
+	afterTime, afterID := int64(1)<<62, ""
+	if a := q.Get("Anchor"); a != "" && a != "null" {
+		var ok bool
+		if afterTime, afterID, ok = s.parseAnchor(c.userID, a); !ok {
+			return nil, unprocessable(codeInvalidValue, "Invalid anchor")
+		}
+		anchor = a
+	}
+	rows, err := s.st.DB.Query(`SELECT r.volume_id, r.link_id, r.access_time, e.version, e.blob_id, e.data, e.key_user, e.key_v1, e.key_v2
+		FROM recently_accessed r
+		JOIN volumes v ON v.id=r.volume_id AND v.state=1
+		JOIN links l ON l.volume_id=r.volume_id AND l.id=r.link_id AND l.state=1
+		LEFT JOIN search_extracts e ON e.user_id=r.user_id AND e.volume_id=r.volume_id AND e.link_id=r.link_id AND e.extractor=?2
+		WHERE r.user_id=?1 AND (r.access_time<?3 OR (r.access_time=?3 AND r.link_id>?4))
+		ORDER BY r.access_time DESC, r.link_id LIMIT ?5`, c.userID, extractorNodeMetadata, afterTime, afterID, searchPageSize+1)
+	if err != nil {
+		return nil, err
+	}
+	type row struct {
+		volumeID, linkID                         string
+		accessTime                               int64
+		version, blobID, data, keyUser, kV1, kV2 sql.NullString
+	}
+	var page []row
+	for rows.Next() {
+		var r row
+		if err := rows.Scan(&r.volumeID, &r.linkID, &r.accessTime, &r.version, &r.blobID, &r.data, &r.keyUser, &r.kV1, &r.kV2); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		page = append(page, r)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	more := len(page) > searchPageSize
+	if more {
+		page = page[:searchPageSize]
+	}
+	items := []J{}
+	complete := true
+	rights := readRights{}
+	for _, r := range page {
+		anchor = s.newAnchor(c.userID, r.accessTime, r.linkID)
+		ok, err := s.canRead(rights, s.st.DB, c.userID, r.volumeID, r.linkID)
+		if err != nil {
+			return nil, err
+		}
+		if !ok {
+			continue // access was lost since the node was opened
+		}
+		if !r.version.Valid {
+			complete = false
+			continue
+		}
+		items = append(items, J{
+			"VolumeID": r.volumeID, "LinkID": r.linkID, "ExtractedBlobDataID": r.blobID.String, "LastAccessedAt": r.accessTime,
+			"Extractor": J{"Name": extractorNodeMetadata, "Version": r.version.String},
+			"ExtractedSearchDataPayload": J{
+				"ExtractedData": r.data.String, "SearchBlobKeyForUser": nullStr(r.keyUser),
+				"SearchBlobKeyForNodeKey": J{"SearchBlobKeyForV1NodeKey": nullStr(r.kV1), "SearchBlobKeyForV2NodeKey": nullStr(r.kV2)},
+			},
+		})
+	}
+	return J{"ExtractedData": items, "ExtractsFullyUpToDate": complete && !more, "Anchor": anchor}, nil
+}
+
+var extractionIssueReasons = map[string]bool{
+	"DECRYPTION_KEY": true, "DECRYPTION_NAME": true, "DECRYPTION_CONTENT": true, "EXTRACTING": true, "OTHER": true,
+}
+
+// reportExtractionIssues records nodes a client could not extract, so that
+// the queue stops offering them until they change or a newer extractor asks.
+func (s *Server) reportExtractionIssues(c *ctx) (J, error) {
+	var req struct {
+		ExtractionIssues []struct {
+			ClientUID, VolumeID, LinkID string
+			RevisionID                  *string
+			Extractor                   struct{ Name, Version string }
+			Reason                      string
+		}
+	}
+	if err := c.body400(&req); err != nil {
+		return nil, err
+	}
+	if len(req.ExtractionIssues) == 0 || len(req.ExtractionIssues) > searchBatchMax {
+		return nil, badRequest("ExtractionIssues must hold between 1 and " + strconv.Itoa(searchBatchMax) + " items")
+	}
+	for _, it := range req.ExtractionIssues {
+		_, okVersion := semver(it.Extractor.Version)
+		if it.ClientUID == "" || len(it.ClientUID) > clientUIDMax || it.VolumeID == "" || it.LinkID == "" ||
+			it.Extractor.Name != extractorNodeMetadata || !okVersion || !extractionIssueReasons[it.Reason] {
+			return nil, badRequest("Invalid extraction issue")
+		}
+	}
+	return J{}, s.st.Tx(func(tx *sql.Tx) error {
+		for _, it := range req.ExtractionIssues {
+			l, revID, lastEvent, err := s.extractTarget(tx, c.userID, it.VolumeID, it.LinkID, it.RevisionID)
+			if err == errNotFound {
+				continue // the node is gone, so there is nothing left to retry
+			}
+			if err != nil {
+				return err
+			}
+			if _, err := tx.Exec(`INSERT INTO search_issues(user_id,volume_id,link_id,extractor,version,revision_id,link_event,reason,client_uid,created)
+				VALUES(?,?,?,?,?,?,?,?,?,?) ON CONFLICT(user_id,volume_id,link_id,extractor) DO UPDATE SET version=excluded.version,
+				revision_id=excluded.revision_id, link_event=excluded.link_event, reason=excluded.reason,
+				client_uid=excluded.client_uid, created=excluded.created`,
+				c.userID, l.VolumeID, l.ID, it.Extractor.Name, it.Extractor.Version, revID, lastEvent, it.Reason, it.ClientUID, store.Now()); err != nil {
+				return err
+			}
+			if _, err := tx.Exec(`DELETE FROM search_leases WHERE user_id=? AND volume_id=? AND link_id=? AND extractor=?`, c.userID, l.VolumeID, l.ID, it.Extractor.Name); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}
