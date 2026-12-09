@@ -158,8 +158,14 @@ func (s *Server) accountSettingsRoutes() {
 		}
 		return s.saveSetting(c.userID, "Theme", req)
 	})
+	// The web clients show their onboarding modal while UserSettings.WelcomeFlag
+	// is 0 and call this route when it is finished, so it must set WelcomeFlag
+	// (Welcome is the older name of the same flag).
 	s.handle("PUT /core/v4/settings/welcome", true, func(c *ctx) (J, error) {
-		return s.saveSetting(c.userID, "Welcome", 1)
+		if _, err := s.saveSetting(c.userID, "Welcome", 1); err != nil {
+			return nil, err
+		}
+		return s.saveSetting(c.userID, "WelcomeFlag", 1)
 	})
 	s.handle("PUT /core/v4/settings/flags", true, func(c *ctx) (J, error) {
 		var req map[string]any

@@ -19,40 +19,41 @@ The inventory is one route list per client in `docs/inventory/<client>-api.txt`,
 <!-- coverage:begin -->
 **By client**
 
-| Client | Routes it calls | Implemented | Contract-tested |
-|---|---:|---:|---:|
-| SDK and CLI | 211 | 204 (96%) | 183 (86%) |
-| Android | 202 | 201 (99%) | 175 (86%) |
-| Apple | 170 | 170 (100%) | 153 (90%) |
-| Docs | 35 | 34 (97%) | 34 (97%) |
-| Web | 203 | 178 (87%) | 169 (83%) |
-| Windows | 74 | 74 (100%) | 72 (97%) |
-| **All clients (distinct routes)** | 450 | 416 (92%) | 366 (81%) |
+| Client | Routes it calls | Implemented | Contract-tested | Refused on purpose |
+|---|---:|---:|---:|---:|
+| SDK and CLI | 211 | 204 (96%) | 185 (87%) | 3 |
+| Android | 202 | 201 (99%) | 177 (87%) | 23 |
+| Apple | 170 | 170 (100%) | 153 (90%) | 17 |
+| Docs | 35 | 34 (97%) | 34 (97%) | 0 |
+| Web | 206 | 200 (97%) | 186 (90%) | 13 |
+| Windows | 74 | 74 (100%) | 73 (98%) | 1 |
+| **All clients (distinct routes)** | 453 | 438 (96%) | 384 (84%) | 36 |
 
 **By feature area (all clients)**
 
-| Area | Routes | Implemented | Contract-tested |
-|---|---:|---:|---:|
-| Account (login, keys, sessions) | 165 | 149 (90%) | 135 (81%) |
-| Computers (sync devices) | 5 | 5 (100%) | 5 (100%) |
-| Docs (documents, comments, real-time) | 32 | 32 (100%) | 32 (100%) |
-| Events | 5 | 5 (100%) | 5 (100%) |
-| Files, revisions and blocks | 29 | 24 (82%) | 24 (82%) |
-| Folders and links | 21 | 19 (90%) | 18 (85%) |
-| Other | 18 | 18 (100%) | 17 (94%) |
-| Other services (payments, feature flags, telemetry, ...) | 51 | 41 (80%) | 27 (52%) |
-| Photos and albums | 29 | 29 (100%) | 28 (96%) |
-| Public links | 37 | 37 (100%) | 20 (54%) |
-| Search | 6 | 6 (100%) | 6 (100%) |
-| Sharing with people | 23 | 23 (100%) | 23 (100%) |
-| Trash and delete | 14 | 14 (100%) | 14 (100%) |
-| Volumes and shares | 15 | 14 (93%) | 12 (80%) |
+| Area | Routes | Implemented | Contract-tested | Refused on purpose |
+|---|---:|---:|---:|---:|
+| Account (login, keys, sessions) | 168 | 161 (95%) | 143 (85%) | 17 |
+| Computers (sync devices) | 5 | 5 (100%) | 5 (100%) | 0 |
+| Docs (documents, comments, real-time) | 32 | 32 (100%) | 32 (100%) | 0 |
+| Events | 5 | 5 (100%) | 5 (100%) | 0 |
+| Files, revisions and blocks | 29 | 24 (82%) | 24 (82%) | 0 |
+| Folders and links | 21 | 19 (90%) | 19 (90%) | 0 |
+| Other | 18 | 18 (100%) | 18 (100%) | 0 |
+| Other services (payments, feature flags, telemetry, ...) | 51 | 51 (100%) | 35 (68%) | 16 |
+| Photos and albums | 29 | 29 (100%) | 28 (96%) | 1 |
+| Public links | 37 | 37 (100%) | 20 (54%) | 0 |
+| Search | 6 | 6 (100%) | 6 (100%) | 0 |
+| Sharing with people | 23 | 23 (100%) | 23 (100%) | 0 |
+| Trash and delete | 14 | 14 (100%) | 14 (100%) | 0 |
+| Volumes and shares | 15 | 14 (93%) | 12 (80%) | 2 |
 <!-- coverage:end -->
 
 The full per-route list is in [docs/inventory/coverage.md](docs/inventory/coverage.md). What the columns mean:
 
 - **Implemented**: the server registers the route.
 - **Contract-tested**: a test in this repository got a successful answer from the route.
+- **Refused on purpose**: the server answers with a deliberate error the clients already handle, such as payments, organization keys, single sign-on and volume restore. The routes and reasons are in [docs/inventory/refused.txt](docs/inventory/refused.txt). These can never be contract-tested, so an implemented route that is neither contract-tested nor refused on purpose is real remaining work.
 - Verified with a real client: not tracked yet, because no client run has happened.
 
 
