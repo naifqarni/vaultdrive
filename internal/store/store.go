@@ -152,6 +152,10 @@ CREATE TABLE IF NOT EXISTS bookmarks(
   modified INTEGER NOT NULL,
   PRIMARY KEY(user_id, share_url_id)
 );
+CREATE TABLE IF NOT EXISTS public_created(
+  link_id TEXT PRIMARY KEY,
+  uid TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS public_sessions(
   uid TEXT PRIMARY KEY,
   share_url_id TEXT NOT NULL,
@@ -377,6 +381,13 @@ CREATE TABLE IF NOT EXISTS session_forks(
 CREATE TABLE IF NOT EXISTS user_settings(
   user_id TEXT PRIMARY KEY REFERENCES users(id),
   data TEXT NOT NULL               -- JSON object of the values the user changed
+);
+
+-- Last block activity (block URLs requested or a block received) of a draft
+-- revision. The garbage collector deletes drafts that stay quiet too long.
+CREATE TABLE IF NOT EXISTS upload_activity(
+  revision_id TEXT PRIMARY KEY,
+  at INTEGER NOT NULL
 );
 `
 

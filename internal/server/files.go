@@ -307,6 +307,9 @@ func (s *Server) requestBlockUpload(c *ctx) (J, error) {
 		if rev.State != revDraft {
 			return errf(422, codeInvalidRequirements, "The revision is not a draft")
 		}
+		if err := s.touchUpload(tx, rev.ID); err != nil {
+			return err
+		}
 		// Asking again for the same index replaces the earlier, unfinished block.
 		add := func(kind, idx int, encSig *string, verifier any) (string, error) {
 			if _, err := tx.Exec(`UPDATE blocks SET revision_id='' WHERE revision_id=? AND kind=? AND idx=?`, rev.ID, kind, idx); err != nil {
@@ -502,6 +505,9 @@ func (s *Server) uploadBlock(w http.ResponseWriter, r *http.Request) {
 		}
 		if _, err := s.st.DB.Exec(`UPDATE blocks SET uploaded=1, size=?, hash=? WHERE id=?`, size, base64.StdEncoding.EncodeToString(sum), id); err != nil {
 			return fail(err)
+		}
+		if err := s.touchUpload(s.st.DB, revisionID); err != nil {
+			s.log.Error("record upload activity", "revision", revisionID, "err", err)
 		}
 		return nil
 	}()

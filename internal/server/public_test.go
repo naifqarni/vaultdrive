@@ -137,8 +137,11 @@ func TestPublicLinks(t *testing.T) {
 	// Raising the link to editor lets the visitor write.
 	alice.ok("PUT", sp+"/"+urlID, J{"Permissions": 6})
 	anon.ok("PUT", "/drive/urls/"+token+"/links/"+inner+"/rename", J{"Name": "enc:inner2", "Hash": "hash:inner2", "OriginalHash": "hash:inner", "NameSignatureEmail": nil})
-	if id := anon.ok("POST", up+"/folders", newFolder)["Folder"].(J)["ID"]; id == nil {
-		t.Fatal("editor link could not create a folder")
+	created := anon.ok("POST", up+"/folders", newFolder)["Folder"].(J)["ID"].(string)
+	// The visitor can take back what they created in this session, and only that.
+	rm := anon.ok("POST", up+"/remove-mine", J{"LinkIDs": []string{created, inner}})["Responses"].([]any)
+	if rm[0].(J)["Response"].(J)["Code"].(float64) != 1000 || rm[1].(J)["Response"].(J)["Code"].(float64) == 1000 {
+		t.Fatalf("remove-mine: %v", rm)
 	}
 
 	// Revoking the link ends the visitor's session and the token.
