@@ -57,6 +57,13 @@ The walk is a static over-approximation: it lists a route if reachable code buil
 when that code only runs for some accounts, plans or feature flags. That is why the result
 is split.
 
+## Removed: `GET /drive/shares/{id}/map`
+
+`web-drive-api.txt` listed this route from the helper `queryShareMap` in
+`packages/shared/lib/api/drive/link.ts`. Nothing imports that helper at this WebClients
+commit (the old search indexer that used it is gone), and the Drive SDK does not call it
+either, so it has been dropped from the list.
+
 ## In scope versus out of scope
 
 The Drive bundle carries a lot of code for other products: the post-subscription modals in
@@ -97,8 +104,9 @@ The live run of the real client against the e2e rig confirmed that the startup p
 route; the login thread adds those. `split_web_sweep.py` keeps `importer/v1/importers` in scope
 through its `STARTUP` list even though the other importer routes are out of scope.
 
-The rest are being added in separate PRs with contract tests, starting with the ones a normal
-sign-in and Drive session reach.
+The rest were added in #37 (reminders, session verification, payments, key transparency) and in
+the key maintenance PR (`internal/server/account_keys.go`: active keys, reactivation, migration,
+legacy activation refused, password upgrade).
 
 ## Regenerating
 
