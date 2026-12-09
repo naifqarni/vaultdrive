@@ -362,6 +362,17 @@ func (s *Server) userJSON(userID string) (J, error) {
 		"MaxDriveSpace":    maxSpace, "UsedDriveSpace": used,
 		"Subscribed": 0, "Services": 4, "Role": 0, "Private": 1, "Delinquent": 0,
 		"MnemonicStatus": 0, "ToMigrate": 0, "Idle": 0,
+		"MaxBaseSpace": maxSpace, "UsedBaseSpace": used, "NumAI": 0, "NumLumo": 0, "DriveEarlyAccess": 0,
+		// The web client reads these unconditionally (e.g. Flags.sso while
+		// starting up), so they must be present.
+		"Flags": J{
+			"protected": false, "drive-early-access": false, "onboard-checklist-storage-granted": false,
+			"has-temporary-password": false, "test-account": false, "no-login": false,
+			"no-proton-address": false, "recovery-attempt": false, "pass-lifetime": false,
+			"pass-from-sl": false, "sso": false, "has-a-byoe-address": false,
+			"delegated-access": false, "org-access": false,
+		},
+		"AccountRecovery": nil, "HasMultipleSubscriptions": false, "ForbiddenProducts": []any{},
 		"Keys": keys,
 	}, rows.Err()
 }
