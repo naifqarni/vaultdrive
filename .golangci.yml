@@ -25,9 +25,15 @@ linters:
     - durationcheck
     - predeclared
     - wastedassign
+    - rowserrcheck
+    - errorlint
     - gocyclo
     - gocognit
   settings:
+    # Wrapping only the sentinel and formatting the library error with %v is
+    # deliberate: callers match the sentinel, not the library's errors.
+    errorlint:
+      errorf: false
     # Ceilings, not targets: they stop a function from growing past the
     # worst one in the baseline. Lower them as hotspots are split up.
     gocyclo:
