@@ -18,22 +18,26 @@ import (
 // configKeys are the names the config file may set. Anything else is an
 // error, so that a typo does not silently fall back to a default.
 var configKeys = map[string]bool{
-	"VAULTDRIVE_DATA":                true,
-	"VAULTDRIVE_LISTEN":              true,
-	"VAULTDRIVE_PUBLIC_URL":          true,
-	"VAULTDRIVE_ALLOW_SIGNUP":        true,
-	"VAULTDRIVE_SIGNUP_QUOTA_GB":     true,
-	"VAULTDRIVE_DOMAIN":              true,
-	"VAULTDRIVE_QUOTA_GB":            true,
-	"VAULTDRIVE_MAX_FOLDER_CHILDREN": true,
-	"VAULTDRIVE_MAX_FOLDER_DEPTH":    true,
-	"VAULTDRIVE_DRAFT_TTL":           true,
-	"VAULTDRIVE_GC_INTERVAL":         true,
-	"VAULTDRIVE_TRUSTED_PROXIES":     true,
-	"VAULTDRIVE_RATE_LIMIT":          true,
-	"VAULTDRIVE_SESSION_MAX_AGE":     true,
-	"VAULTDRIVE_MAX_LINKS":           true,
-	"VAULTDRIVE_HOST":                true, // used by the Caddyfile, ignored by the server
+	"VAULTDRIVE_DATA":                   true,
+	"VAULTDRIVE_LISTEN":                 true,
+	"VAULTDRIVE_PUBLIC_URL":             true,
+	"VAULTDRIVE_ALLOW_SIGNUP":           true,
+	"VAULTDRIVE_SIGNUP_QUOTA_GB":        true,
+	"VAULTDRIVE_DOMAIN":                 true,
+	"VAULTDRIVE_QUOTA_GB":               true,
+	"VAULTDRIVE_MAX_FOLDER_CHILDREN":    true,
+	"VAULTDRIVE_MAX_FOLDER_DEPTH":       true,
+	"VAULTDRIVE_DRAFT_TTL":              true,
+	"VAULTDRIVE_GC_INTERVAL":            true,
+	"VAULTDRIVE_TRUSTED_PROXIES":        true,
+	"VAULTDRIVE_RATE_LIMIT":             true,
+	"VAULTDRIVE_SESSION_MAX_AGE":        true,
+	"VAULTDRIVE_MAX_LINKS":              true,
+	"VAULTDRIVE_SESSION_RECOVERY_DELAY": true,
+	"VAULTDRIVE_PLAN":                   true,
+	"VAULTDRIVE_PLAN_MAX_MEMBERS":       true,
+	"VAULTDRIVE_ORG_QUOTA_GB":           true,
+	"VAULTDRIVE_HOST":                   true, // used by the Caddyfile, ignored by the server
 }
 
 // configPath returns the config file named by -config in args, or by
