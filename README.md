@@ -21,29 +21,29 @@ The inventory is one route list per client in `docs/inventory/<client>-api.txt`,
 
 | Client | Routes it calls | Implemented | Contract-tested |
 |---|---:|---:|---:|
-| SDK and CLI | 211 | 189 (89%) | 168 (79%) |
-| Android | 202 | 143 (70%) | 140 (69%) |
-| Apple | 170 | 116 (68%) | 115 (67%) |
+| SDK and CLI | 211 | 204 (96%) | 183 (86%) |
+| Android | 202 | 196 (97%) | 169 (83%) |
+| Apple | 170 | 163 (95%) | 149 (87%) |
 | Web | 119 | 118 (99%) | 114 (95%) |
-| Windows | 74 | 61 (82%) | 61 (82%) |
-| **All clients (distinct routes)** | 373 | 264 (70%) | 241 (64%) |
+| Windows | 74 | 69 (93%) | 68 (91%) |
+| **All clients (distinct routes)** | 373 | 350 (93%) | 303 (81%) |
 
 **By feature area (all clients)**
 
 | Area | Routes | Implemented | Contract-tested |
 |---|---:|---:|---:|
-| Account (login, keys, sessions) | 130 | 80 (61%) | 80 (61%) |
+| Account (login, keys, sessions) | 130 | 122 (93%) | 110 (84%) |
 | Computers (sync devices) | 5 | 5 (100%) | 5 (100%) |
 | Events | 5 | 5 (100%) | 5 (100%) |
-| Files, revisions and blocks | 29 | 17 (58%) | 17 (58%) |
-| Folders and links | 21 | 16 (76%) | 15 (71%) |
+| Files, revisions and blocks | 29 | 24 (82%) | 24 (82%) |
+| Folders and links | 21 | 19 (90%) | 18 (85%) |
 | Other | 18 | 18 (100%) | 17 (94%) |
-| Other services (payments, feature flags, telemetry, ...) | 41 | 5 (12%) | 4 (9%) |
+| Other services (payments, feature flags, telemetry, ...) | 41 | 34 (82%) | 21 (51%) |
 | Photos and albums | 29 | 29 (100%) | 28 (96%) |
 | Public links | 37 | 37 (100%) | 20 (54%) |
 | Search | 6 | 6 (100%) | 6 (100%) |
 | Sharing with people | 23 | 23 (100%) | 23 (100%) |
-| Trash and delete | 14 | 9 (64%) | 9 (64%) |
+| Trash and delete | 14 | 14 (100%) | 14 (100%) |
 | Volumes and shares | 15 | 14 (93%) | 12 (80%) |
 <!-- coverage:end -->
 
@@ -68,11 +68,24 @@ Put a TLS reverse proxy in front of it for anything other than local testing, an
 
 Accounts are created on the server's command line for now. The keys are generated the same way a client generates them at sign-up and only the locked keys and the SRP verifier are stored, but the password does pass through the `user add` process. Client-side sign-up is on the roadmap.
 
+## Self-hosting
+
+`deploy/` has a Docker Compose stack that runs the server behind Caddy with automatic TLS, and can serve the Proton Drive web client from the same host:
+
+```sh
+cd deploy && cp vaultdrive.env.example vaultdrive.env   # set your host name
+docker compose up -d --build
+docker compose exec vaultdrive vaultdrive user add -name alice -email alice@example.com
+```
+
+[docs/self-hosting.md](docs/self-hosting.md) covers every setting (flags, environment variables or a config file), accounts, the web client, backups and upgrades.
+
 ## Layout
 
 | Path | What it is |
 |---|---|
-| `cmd/vaultdrive` | The server binary and the `user add` command |
+| `cmd/vaultdrive` | The server binary and its `user add`, `backup` and `healthcheck` commands |
+| `deploy/` | Docker Compose stack, Caddyfile and example config |
 | `internal/server` | HTTP API: `core.go` (login, keys), `drive.go` (volumes, shares, folders, trash, events), `files.go` (uploads, revisions, blocks) |
 | `internal/store` | SQLite schema and helpers |
 | `internal/account` | Account and key provisioning |

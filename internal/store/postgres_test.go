@@ -24,8 +24,18 @@ WHERE x=$1`},
 			t.Errorf("pgQuery(%q)\n got %q\nwant %q", c[0], got, c[1])
 		}
 	}
-	if got := pgQuery(`INSERT OR REPLACE INTO t VALUES(?)`); !strings.Contains(got, "not supported") {
-		t.Errorf("INSERT OR REPLACE translated to %q", got)
+	for q, want := range map[string]string{
+		`INSERT OR REPLACE INTO meta(k, v) VALUES(?,?)`:              `INSERT INTO meta(k, v) VALUES($1,$2) ON CONFLICT(k) DO UPDATE SET v=excluded.v`,
+		`INSERT OR REPLACE INTO photo_tags(link_id,tag) VALUES(?,?)`: `INSERT INTO photo_tags(link_id,tag) VALUES($1,$2) ON CONFLICT(link_id, tag) DO NOTHING`,
+	} {
+		if got := pgQuery(q); got != want {
+			t.Errorf("pgQuery(%q)\n got %q\nwant %q", q, got, want)
+		}
+	}
+	for _, q := range []string{`INSERT OR REPLACE INTO meta VALUES(?,?)`, `INSERT OR REPLACE INTO nosuch(a) VALUES(?)`} {
+		if got := pgQuery(q); !strings.Contains(got, "::int") {
+			t.Errorf("%q translated to %q", q, got)
+		}
 	}
 }
 

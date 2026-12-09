@@ -1,0 +1,109 @@
+package deploy
+
+import (
+	"bufio"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/naifqarni/vaultdrive/internal/server"
+	"github.com/naifqarni/vaultdrive/internal/store"
+)
+
+// apiPrefixes reads the paths of the @api matcher in the Caddyfile. A path
+// ending in * is a prefix; any other is an exact match, as in Caddy.
+func apiPrefixes(t *testing.T) []string {
+	t.Helper()
+	f, err := os.Open("Caddyfile")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	sc := bufio.NewScanner(f)
+	for sc.Scan() {
+		fields := strings.Fields(sc.Text())
+		if len(fields) > 2 && fields[0] == "@api" && fields[1] == "path" {
+			return fields[2:]
+		}
+	}
+	t.Fatal("no `@api path ...` line in the Caddyfile")
+	return nil
+}
+
+func proxied(prefixes []string, path string) bool {
+	for _, p := range prefixes {
+		if pre, ok := strings.CutSuffix(p, "*"); ok && strings.HasPrefix(path, pre) || p == path {
+			return true
+		}
+	}
+	return false
+}
+
+// Every route the server registers must reach it through Caddy. Without
+// this, a new route would work in the tests and answer with the web
+// client's index.html in production.
+func TestCaddyForwardsServerRoutes(t *testing.T) {
+	prefixes := apiPrefixes(t)
+	dir := t.TempDir()
+	st, err := store.Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	srv, err := server.New(server.Config{DataDir: dir}, st)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(srv.Routes()) == 0 {
+		t.Fatal("server registered no routes")
+	}
+	for _, r := range srv.Routes() {
+		_, path, _ := strings.Cut(r, " ")
+		if !proxied(prefixes, path) {
+			t.Errorf("route %q is not forwarded by the @api matcher in deploy/Caddyfile", r)
+		}
+		if !proxied(prefixes, "/api"+path) {
+			t.Errorf("route %q is not forwarded under /api", r)
+		}
+	}
+}
+
+// Every route a client is known to call should reach the server too, so that
+// implementing one later needs no proxy change.
+func TestCaddyForwardsInventoryRoutes(t *testing.T) {
+	prefixes := apiPrefixes(t)
+	files, _ := filepath.Glob("../docs/inventory/*-api.txt")
+	if len(files) == 0 {
+		t.Fatal("no inventory files found")
+	}
+	for _, file := range files {
+		b, err := os.ReadFile(file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, line := range strings.Split(string(b), "\n") {
+			line = strings.TrimSpace(line)
+			if line == "" || strings.HasPrefix(line, "#") {
+				continue
+			}
+			_, path, ok := strings.Cut(line, " ")
+			if !ok || !strings.HasPrefix(path, "/") {
+				continue
+			}
+			if !proxied(prefixes, path) {
+				t.Errorf("%s: %q is not forwarded by deploy/Caddyfile", filepath.Base(file), line)
+			}
+		}
+	}
+}
+
+// The web client's pages must not be swallowed by the API matcher.
+func TestCaddyLeavesWebPagesAlone(t *testing.T) {
+	prefixes := apiPrefixes(t)
+	for _, page := range []string{"/", "/login", "/urls/abc", "/index.html", "/u/0/", "/trash", "/shared-urls", "/photos", "/devices", "/assets/app.js"} {
+		if proxied(prefixes, page) {
+			t.Errorf("web page %q would be forwarded to the API", page)
+		}
+	}
+}
