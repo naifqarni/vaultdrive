@@ -32,6 +32,8 @@ DELETE /drive/v2/volumes/{volumeID}/files/{linkID}/revisions/{revisionID}
 DELETE /drive/volumes/{volumeID}/photos/share/{shareID}
 DELETE /drive/volumes/{volumeID}/trash
 DELETE /members/{id}/sessions
+GET /account/v1/access/incoming
+GET /account/v1/access/outgoing
 GET /account/v1/session-verifications
 GET /addresses
 GET /auth/modulus
@@ -51,6 +53,7 @@ GET /contacts/v4/contacts/emails
 GET /contacts/v4/contacts/{id}
 GET /contacts/v4/emails
 GET /core/v4/addresses
+GET /core/v4/addresses/allowAddressDeletion
 GET /core/v4/addresses/{id}
 GET /core/v4/auth/modulus
 GET /core/v4/auth/scopes
@@ -61,6 +64,8 @@ GET /core/v4/events/{id}
 GET /core/v4/features
 GET /core/v4/features/RatingIOSDrive
 GET /core/v4/features/{code}
+GET /core/v4/groups
+GET /core/v4/groups/members/internal
 GET /core/v4/keys
 GET /core/v4/keys/all
 GET /core/v4/keys/salts
@@ -83,6 +88,9 @@ GET /core/v4/organizations/logo/{logoId}
 GET /core/v4/organizations/members/without-recovery/count
 GET /core/v4/organizations/settings
 GET /core/v4/pushes/active
+GET /core/v4/referrals/info
+GET /core/v4/saml/configs
+GET /core/v4/saml/sp/info
 GET /core/v4/settings
 GET /core/v4/settings/2fa/register
 GET /core/v4/settings/2fa/totp/secret
@@ -109,6 +117,8 @@ GET /docs/volumes/{volumeID}/documents/{linkID}/meta
 GET /docs/volumes/{volumeID}/documents/{linkID}/threads
 GET /docs/volumes/{volumeID}/documents/{linkID}/threads/{threadID}
 GET /domains
+GET /domains/available
+GET /domains/premium
 GET /drive/devices
 GET /drive/entitlements
 GET /drive/health/hash-check
@@ -175,6 +185,7 @@ GET /drive/volumes/{volumeID}/trash
 GET /drive/volumes/{volumeID}/urls
 GET /feature/v2/frontend
 GET /importer/v1/importers
+GET /importer/v1/sync
 GET /keys/salts
 GET /kt/epochs
 GET /kt/v1/epochs
