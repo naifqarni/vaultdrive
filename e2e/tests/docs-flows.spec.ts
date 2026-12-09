@@ -1,19 +1,18 @@
-import { type Browser, type BrowserContext, type FrameLocator, type Page, expect, test } from '@playwright/test';
+import { type Browser, type BrowserContext, type Page, expect, test } from '@playwright/test';
 
-import { ApiRecorder, dismissOnboarding } from './helpers';
+import { ApiRecorder, deleteForever, handleOnboarding } from './helpers';
 
 // Proton Docs, opened from Drive. Needs the Docs build (npm run build:docs) and is skipped
 // without E2E_DOCS=1.
 //
-// The apps find each other by host name (docs.<domain>, docs-editor.<domain>,
-// docs-rts.<domain>), and that only works out when Drive's own host has three labels, so the
-// flows use drive.vaultdrive.localhost. Browsers resolve every *.localhost name to the loopback
-// address, and serve-client.mjs picks the app by host.
+// Drive opens a document at docs.<its host>; serve-client.mjs serves Docs and its editor by host
+// name and redirects docs.localhost to docs.vaultdrive.localhost (README, "Proton Docs"). The
+// flows start where a person would, at http://localhost:<port>.
 
 const username = process.env.E2E_USERNAME;
 const password = process.env.E2E_PASSWORD;
 const port = Number(process.env.PORT || 4173);
-const driveURL = process.env.E2E_DOCS_DRIVE_URL || `http://drive.vaultdrive.localhost:${port}`;
+const driveURL = process.env.E2E_DOCS_DRIVE_URL || `http://localhost:${port}`;
 
 const text = `Hello from vaultdrive ${Date.now()}`;
 
@@ -24,6 +23,7 @@ let context: BrowserContext;
 let drive: Page;
 let doc: Page;
 let docURL = '';
+const created: string[] = [];
 const api = new ApiRecorder();
 
 const signIn = async (page: Page, url: string) => {
@@ -35,8 +35,7 @@ const signIn = async (page: Page, url: string) => {
 
 const editor = (page: Page) => page.frameLocator('iframe').locator('[contenteditable="true"]').first();
 
-const editorText = (frame: FrameLocator | Page) =>
-    ('frameLocator' in frame ? editor(frame as Page) : (frame as FrameLocator).locator('[contenteditable="true"]').first()).innerText();
+const editorText = (page: Page) => editor(page).innerText();
 
 const newDocument = async () => {
     await drive.bringToFront();
@@ -67,9 +66,16 @@ test.beforeAll(async ({ browser }) => {
     context = await browser.newContext();
     drive = await context.newPage();
     api.watch(drive);
+    await handleOnboarding(drive);
 });
 
 test.afterAll(async () => {
+    // Leave the account as it was: delete this run's documents for good (E2E_KEEP=1 keeps them).
+    if (created.length && process.env.E2E_KEEP !== '1') {
+        await drive.bringToFront();
+        await drive.reload();
+        await deleteForever(drive, created).catch((error) => console.warn(`docs: cleanup failed: ${error}`));
+    }
     await context?.close();
 });
 
@@ -81,9 +87,6 @@ test.afterEach(async ({}, testInfo) => {
 test('docs: sign in to Drive', async () => {
     await signIn(drive, `${driveURL}/login`);
     await expect(drive.getByTestId('toolbar-new-folder')).toBeVisible({ timeout: 60_000 });
-    await drive.waitForTimeout(3_000);
-    await dismissOnboarding(drive);
-    await drive.keyboard.press('Escape');
 });
 
 test('docs: new document opens Docs', async () => {
@@ -103,6 +106,9 @@ test('docs: new document opens Docs', async () => {
     await doc.waitForURL(/mode=open.*linkId=/, { timeout: 60_000 });
     docURL = doc.url();
     await expect(editor(doc)).toBeVisible({ timeout: 60_000 });
+    // The tab title is the document's name.
+    await expect.poll(() => doc.title()).toMatch(/Untitled document/);
+    created.push((await doc.title()).replace(/ [-|] Proton Docs$/, ''));
 });
 
 test('docs: type and save', async () => {
