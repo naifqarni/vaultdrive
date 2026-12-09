@@ -69,9 +69,11 @@ type Server struct {
 	// that was answered successfully. Tests use it to measure coverage.
 	OnSuccess func(pattern string)
 
-	mu    sync.Mutex
-	srp   map[string]*srpSession
-	fails map[string]*failCount
+	mu  sync.Mutex
+	srp map[string]*srpSession
+	// srpPruned is when expired SRP challenges were last removed.
+	srpPruned time.Time
+	fails     map[string]*failCount
 }
 
 type srpSession struct {
