@@ -3,3 +3,6 @@
 *.db
 *.db-*
 node_modules/
+/deploy/vaultdrive.env
+/deploy/web/*
+!/deploy/web/.gitkeep

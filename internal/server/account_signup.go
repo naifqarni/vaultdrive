@@ -84,6 +84,10 @@ func (s *Server) nameTaken(name string) (bool, error) {
 }
 
 func (s *Server) usernameAvailable(c *ctx) (J, error) {
+	// Without sign-up these checks would only tell strangers which accounts exist.
+	if err := s.signupAllowed(); err != nil {
+		return nil, err
+	}
 	name := c.r.URL.Query().Get("Name")
 	if local, dom, ok := strings.Cut(name, "@"); ok {
 		if !strings.EqualFold(dom, c.domain()) {
@@ -108,6 +112,10 @@ func (s *Server) usernameAvailable(c *ctx) (J, error) {
 }
 
 func (s *Server) emailAvailable(c *ctx) (J, error) {
+	// Without sign-up these checks would only tell strangers which accounts exist.
+	if err := s.signupAllowed(); err != nil {
+		return nil, err
+	}
 	name := strings.TrimSpace(c.r.URL.Query().Get("Name"))
 	if !strings.Contains(name, "@") {
 		return nil, errf(http.StatusUnprocessableEntity, codeInvalidValue, "Invalid email address")

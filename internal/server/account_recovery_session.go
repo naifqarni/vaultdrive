@@ -68,8 +68,9 @@ func (s *Server) sessionRecoveryOf(userID string) (*sessionRecovery, error) {
 	return &r, nil
 }
 
-func (s *Server) accountRecoveryJSON(c *ctx) (any, error) {
-	r, err := s.sessionRecoveryOf(c.userID)
+// accountRecoveryJSON is User.AccountRecovery as seen from session uid.
+func (s *Server) accountRecoveryJSON(userID, uid string) (any, error) {
+	r, err := s.sessionRecoveryOf(userID)
 	if err != nil || r == nil {
 		return nil, err
 	}
@@ -79,7 +80,7 @@ func (s *Server) accountRecoveryJSON(c *ctx) (any, error) {
 	}
 	return J{
 		"State": r.state, "StartTime": r.start, "EndTime": r.end, "Reason": reason,
-		"UID": r.uid, "IsCurrentSession": r.uid == c.uid,
+		"UID": r.uid, "IsCurrentSession": uid != "" && r.uid == uid,
 	}, nil
 }
 

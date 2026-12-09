@@ -52,17 +52,10 @@ type srpProof struct {
 // returns the server proof.
 func (s *Server) verifyReauth(c *ctx, p srpProof) (string, error) {
 	wrong := errf(http.StatusUnprocessableEntity, codeWrongCredentials, "Incorrect login credentials. Please try again")
-	s.mu.Lock()
-	sess := s.srp[p.SRPSession]
-	delete(s.srp, p.SRPSession)
-	name := ""
-	if sess != nil {
-		name = sess.name
-	}
-	fc := s.fails[name]
-	blocked := fc != nil && time.Since(fc.since) <= loginFailWindow && fc.n >= maxLoginFails
-	s.mu.Unlock()
-	if blocked {
+	sess := s.takeSRP(p.SRPSession)
+	// Re-authentication counts against the signed-in account, like a login.
+	failKey := "user:" + c.userID
+	if s.blocked(failKey) {
 		return "", errf(http.StatusUnprocessableEntity, 2028, "Too many failed login attempts. Please try again later")
 	}
 	if sess == nil || sess.user != c.userID || sess.mnemonic || sess.expires.Before(time.Now()) {
@@ -76,12 +69,7 @@ func (s *Server) verifyReauth(c *ctx, p srpProof) (string, error) {
 		serverProof, err = sess.server.VerifyProofs(eph, proof)
 	}
 	if err1 != nil || err2 != nil || err != nil {
-		s.mu.Lock()
-		if s.fails[name] == nil || time.Since(s.fails[name].since) > loginFailWindow {
-			s.fails[name] = &failCount{since: time.Now()}
-		}
-		s.fails[name].n++
-		s.mu.Unlock()
+		s.failed(failKey)
 		return "", wrong
 	}
 	return base64.StdEncoding.EncodeToString(serverProof), nil
