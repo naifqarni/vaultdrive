@@ -39,6 +39,10 @@ type Store interface {
 	Delete(ctx context.Context, id string) error
 	// Copy stores the data of block src under a second ID, dst.
 	Copy(ctx context.Context, src, dst string) error
+	// List calls fn with the ID and last write time of every stored block,
+	// in no particular order, stopping at the first error fn returns.
+	// The garbage collector uses it to find data that no block row names.
+	List(ctx context.Context, fn func(id string, modTime time.Time) error) error
 }
 
 // Open returns the store described by spec:

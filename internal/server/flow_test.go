@@ -68,9 +68,16 @@ func (c *client) ok(method, path string, body any) J {
 }
 
 func newServer(t *testing.T) (*client, *store.Store) {
+	c, st, _ := newServerWith(t, server.Config{})
+	return c, st
+}
+
+// newServerWith starts a server with cfg, filling in a fresh data directory.
+func newServerWith(t *testing.T, cfg server.Config) (*client, *store.Store, *server.Server) {
 	dir := t.TempDir()
 	st := openTestStore(t, dir)
-	srv, err := server.New(testConfig(t, server.Config{DataDir: dir}), st)
+	cfg.DataDir = dir
+	srv, err := server.New(testConfig(t, cfg), st)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -87,7 +94,7 @@ func newServer(t *testing.T) (*client, *store.Store) {
 	}
 	hs := httptest.NewServer(srv)
 	t.Cleanup(hs.Close)
-	return &client{t: t, base: hs.URL}, st
+	return &client{t: t, base: hs.URL}, st, srv
 }
 
 func (c *client) login(name, password string) (int, J) {
@@ -454,7 +461,7 @@ func TestUploadDownload(t *testing.T) {
 		t.Fatalf("file link: %v", f)
 	}
 	ev1 := c.ok("GET", "/drive/volumes/"+v+"/events/0", nil)["Events"].([]any)
-	if last := ev1[len(ev1)-1].(J); last["EventType"].(float64) != 1 || last["Link"].(J)["LinkID"] != linkID || last["Link"].(J)["File"].(J)["ActiveRevision"] == nil {
+	if last := ev1[len(ev1)-1].(J); last["EventType"].(float64) != 1 || last["Link"].(J)["LinkID"] != linkID || last["Link"].(J)["FileProperties"].(J)["ActiveRevision"] == nil {
 		t.Fatalf("v1 create event: %v", last)
 	}
 	if u := c.ok("GET", "/core/v4/users", nil)["User"].(J); u["UsedSpace"].(float64) != wantSize {

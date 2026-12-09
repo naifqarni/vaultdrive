@@ -26,6 +26,9 @@ func NewDir(root string) (*Dir, error) {
 	return &Dir{root: root}, nil
 }
 
+// Root returns the directory of the store.
+func (d *Dir) Root() string { return d.root }
+
 // Path returns the file that holds block id.
 func (d *Dir) Path(id string) string {
 	sum := sha256.Sum256([]byte(id))
@@ -113,5 +116,34 @@ func (d *Dir) Copy(_ context.Context, src, dst string) error {
 	if err != nil {
 		os.Remove(dp)
 	}
+	return err
+}
+
+// List walks the directory. Files that are not where a block of their name
+// would be (temporary uploads, anything an administrator put there) are
+// not blocks and are skipped.
+func (d *Dir) List(ctx context.Context, fn func(id string, modTime time.Time) error) error {
+	err := filepath.WalkDir(d.root, func(path string, e fs.DirEntry, err error) error {
+		if err != nil {
+			if errors.Is(err, fs.ErrNotExist) {
+				return nil
+			}
+			return err
+		}
+		if e.IsDir() || d.Path(e.Name()) != path {
+			return nil
+		}
+		info, err := e.Info()
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		return fn(e.Name(), info.ModTime())
+	})
 	return err
 }

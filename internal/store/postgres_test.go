@@ -14,7 +14,10 @@ func TestPgQuery(t *testing.T) {
 WHERE x=?`, `SELECT '?', "a?" FROM t -- what?
 WHERE x=$1`},
 		{`INSERT OR IGNORE INTO t(a) VALUES(?)`, `INSERT INTO t(a) VALUES($1) ON CONFLICT DO NOTHING`},
-		{`UPDATE t SET a=MAX(t.a, excluded.a), b=MIN(b,c), n=(SELECT MAX(x) FROM u)`, `UPDATE t SET a=GREATEST(t.a, excluded.a), b=LEAST(b, c), n=(SELECT MAX(x) FROM u)`},
+		{`UPDATE t SET a=MAX(t.a, excluded.a), b=MIN(b,c), n=(SELECT MAX(x) FROM u)`, `UPDATE t SET a=GREATEST(t.a, excluded.a), b=LEAST(b,c), n=(SELECT MAX(x) FROM u)`},
+		{`SELECT 1 FROM r WHERE MAX(r.created, COALESCE(a.at, 0)) < ? AND max (x) > MIN(MAX(1,2), (3))`,
+			`SELECT 1 FROM r WHERE GREATEST(r.created, COALESCE(a.at, 0)) < $1 AND max (x) > LEAST(GREATEST(1,2), (3))`},
+		{`SELECT MAX(',') , xmax(a,b)`, `SELECT MAX(',') , xmax(a,b)`},
 		{`SELECT 1`, `SELECT 1`},
 	} {
 		if got := pgQuery(c[0]); got != c[1] {

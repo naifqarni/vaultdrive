@@ -179,3 +179,23 @@ func (s *S3) Copy(ctx context.Context, src, dst string) error {
 	}
 	return err
 }
+
+// List lists the objects under the prefix. Keys in deeper "folders" are not
+// blocks of this store and are skipped.
+func (s *S3) List(ctx context.Context, fn func(id string, modTime time.Time) error) error {
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel() // stops the listing when fn fails
+	for obj := range s.c.ListObjects(ctx, s.bucket, minio.ListObjectsOptions{Prefix: s.prefix}) {
+		if obj.Err != nil {
+			return obj.Err
+		}
+		id := strings.TrimPrefix(obj.Key, s.prefix)
+		if id == "" || strings.Contains(id, "/") {
+			continue
+		}
+		if err := fn(id, obj.LastModified); err != nil {
+			return err
+		}
+	}
+	return nil
+}
