@@ -133,6 +133,13 @@ func (s *Server) authInfo(c *ctx) (J, error) {
 	}
 	reauth := c.userID != ""
 	userID, salt, verifier, err := s.lookupLogin(req.Username)
+	if local, domain, ok := strings.Cut(strings.TrimSpace(req.Username), "@"); errors.Is(err, sql.ErrNoRows) && ok &&
+		strings.EqualFold(domain, c.domain()) {
+		// "name@<this server's domain>" also names the account "name". The
+		// sign-up form signs in that way right after creating the account,
+		// before its address exists (POST /core/v4/addresses/setup).
+		userID, salt, verifier, err = s.lookupLogin(local)
+	}
 	if errors.Is(err, sql.ErrNoRows) {
 		// Answer unknown names with stable fake parameters, so the response
 		// does not reveal which accounts exist.
