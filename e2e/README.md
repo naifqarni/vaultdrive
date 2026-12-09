@@ -6,7 +6,7 @@ drives real user flows through it with Playwright. Each flow reports pass or fai
 the API calls the client made during it. An endpoint whose calls come from a passing flow can be
 marked "verified with a real client".
 
-> **Status:** all flows except sign up pass against `cmd/vaultdrive` with the client at the
+> **Status:** all flows pass (sign up needs the Account app, `E2E_BUILD_ACCOUNT=1`) against `cmd/vaultdrive` with the client at the
 > pinned commit, built from the public npm registry (`E2E_NO_PROTON_REGISTRY=1`, see below).
 > `results/flows.md` holds the latest run.
 
@@ -78,13 +78,15 @@ npm run report                       # prints results/flows.md
 | `E2E_ALLOW_REMOTE` | unset | `1` allows a non-loopback `API_TARGET` or `E2E_BASE_URL`. |
 | `E2E_KEEP` | unset | `1` keeps the run's `e2e-<run>` folder instead of deleting it at the end. |
 | `E2E_CLEAN_EXTRA` | unset | Comma-separated names of more root folders to delete at the end (e.g. leftovers of an aborted run). |
+| `E2E_BUILD_ACCOUNT` | unset | Build step: `1` also builds Proton's Account app (sign-up), served for `account.*` hosts. |
+| `ACCOUNT_DIST` | `.cache/WebClients/applications/account/dist` | serve-client: the built Account app. |
 | `E2E_NO_PROTON_REGISTRY` | unset | Build step: install `@protontech/*` from registry.npmjs.org instead of `pkg.protontech.ch`. |
 
 ## Flows
 
 | Flow | What it does |
 | --- | --- |
-| sign up | Skipped for now, see below. |
+| sign up | Opens `http://account.vaultdrive.localhost:4173/drive/signup` (Proton's Account app), creates a new account, saves the recovery phrase, keeps the display name, then signs in to Drive with it and waits for the file list. Skipped when the Account app is not served. The server needs sign-up enabled (`VAULTDRIVE_ALLOW_SIGNUP=1`). |
 | log in | Signs in on the client's `/login` page and waits for the file list. |
 | create folder | Creates a folder and opens it. |
 | upload | Uploads a small text file into it. |
@@ -201,8 +203,11 @@ a running server can be used before it is rebuilt.
 
 ## Known gaps
 
-- **Sign up.** The standalone Drive build has no sign-up page. Proton keeps it in the Account
-  app (`applications/account`). Covering it means building that app too and serving both.
+- **Sign up hand-over.** After sign-up the Account app hands its session to Drive on
+  `drive.<domain>`; the standalone Drive build cannot take a handed-over session and shows its
+  sign-in page, so the flow signs in there. Chromium resolves every `*.localhost` name to
+  loopback, which the Account app needs: it finds its API iframes (the anti-abuse challenge
+  frame, `/challenge/v4/html`, which the server serves) on `account-api.<domain>`.
 - **Public link host.** The rig opens a public link by its path and key on its own origin, so it
   works whatever host the client writes into the link.
 - **Search** is stubbed out (see above).
