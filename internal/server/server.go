@@ -50,6 +50,10 @@ type Config struct {
 	AllowSignup bool
 	SignupQuota int64  // storage quota of a signed-up account, in bytes
 	Domain      string // domain of new addresses; the request host when empty
+
+	// Folder limits answered with 200300 and 200301; zero means the default.
+	MaxFolderChildren int
+	MaxFolderDepth    int
 }
 
 // Server is the API server.

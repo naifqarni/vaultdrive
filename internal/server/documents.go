@@ -48,7 +48,7 @@ func (s *Server) createDocument(c *ctx) (J, error) {
 		if err := a.need(tx, req.ParentLinkID, permWrite); err != nil {
 			return err
 		}
-		linkID, revisionID, err = insertDraftFile(tx, a.volumeID, &req.draftFileReq)
+		linkID, revisionID, err = s.insertDraftFile(tx, a.volumeID, &req.draftFileReq)
 		if err != nil {
 			return err
 		}
