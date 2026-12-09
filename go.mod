@@ -1,4 +1,4 @@
-module github.com/naifqarni/endtoenddrive
+module github.com/naifqarni/vaultdrive
 
 go 1.26.0
 

@@ -5,7 +5,7 @@ import (
 	"errors"
 	"net/http"
 
-	"github.com/naifqarni/endtoenddrive/internal/store"
+	"github.com/naifqarni/vaultdrive/internal/store"
 )
 
 // Sharing with other users of this server.
@@ -120,6 +120,7 @@ func (s *Server) manageShare(q querier, userID, shareID string) (*shareRow, erro
 // deleteSharesOf removes the standard shares on a link with their members and invitations.
 func deleteSharesOf(tx *sql.Tx, volumeID, linkID string) error {
 	for _, q := range []string{
+		`DELETE FROM share_urls WHERE share_id IN (SELECT id FROM shares WHERE volume_id=? AND link_id=? AND type<>1)`,
 		`DELETE FROM members WHERE share_id IN (SELECT id FROM shares WHERE volume_id=? AND link_id=? AND type<>1)`,
 		`DELETE FROM invitations WHERE share_id IN (SELECT id FROM shares WHERE volume_id=? AND link_id=? AND type<>1)`,
 		`DELETE FROM shares WHERE volume_id=? AND link_id=? AND type<>1`,
@@ -216,7 +217,8 @@ func (s *Server) deleteShare(c *ctx) (J, error) {
 			return err
 		}
 		var n int
-		if err := tx.QueryRow(`SELECT (SELECT COUNT(*) FROM members WHERE share_id=?1) + (SELECT COUNT(*) FROM invitations WHERE share_id=?1)`, sh.ID).Scan(&n); err != nil {
+		if err := tx.QueryRow(`SELECT (SELECT COUNT(*) FROM members WHERE share_id=?1) + (SELECT COUNT(*) FROM invitations WHERE share_id=?1)
+			+ (SELECT COUNT(*) FROM share_urls WHERE share_id=?1)`, sh.ID).Scan(&n); err != nil {
 			return err
 		}
 		if n > 0 && c.r.URL.Query().Get("Force") != "1" {

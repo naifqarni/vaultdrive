@@ -8,12 +8,12 @@ Each client's route list is a `docs/inventory/<client>-api.txt` file. Routes are
 
 | Client | Routes it calls | Implemented | Contract-tested |
 |---|---:|---:|---:|
-| SDK and CLI | 211 | 113 (53%) | 112 (53%) |
-| Android | 202 | 122 (60%) | 120 (59%) |
-| Apple | 170 | 94 (55%) | 93 (54%) |
-| Web | 119 | 85 (71%) | 84 (70%) |
+| SDK and CLI | 211 | 138 (65%) | 123 (58%) |
+| Android | 202 | 127 (62%) | 125 (61%) |
+| Apple | 170 | 99 (58%) | 98 (57%) |
+| Web | 119 | 89 (74%) | 88 (73%) |
 | Windows | 74 | 52 (70%) | 52 (70%) |
-| **All clients (distinct routes)** | 373 | 183 (49%) | 181 (48%) |
+| **All clients (distinct routes)** | 373 | 208 (55%) | 192 (51%) |
 
 **By feature area (all clients)**
 
@@ -27,7 +27,7 @@ Each client's route list is a `docs/inventory/<client>-api.txt` file. Routes are
 | Other | 18 | 4 (22%) | 4 (22%) |
 | Other services (payments, feature flags, telemetry, ...) | 41 | 5 (12%) | 4 (9%) |
 | Photos and albums | 29 | 29 (100%) | 28 (96%) |
-| Public links | 37 | 0 (0%) | 0 (0%) |
+| Public links | 37 | 25 (67%) | 11 (29%) |
 | Search | 6 | 6 (100%) | 6 (100%) |
 | Sharing with people | 23 | 16 (69%) | 16 (69%) |
 | Trash and delete | 14 | 6 (42%) | 6 (42%) |
@@ -315,43 +315,43 @@ Each client's route list is a `docs/inventory/<client>-api.txt` file. Routes are
 | `POST /drive/volumes/{enc_volumeID}/photos/duplicates` | Photos and albums | SDK and CLI, Android, Apple, Windows | yes | yes |
 | `POST /drive/volumes/{enc_volumeID}/photos/share` | Photos and albums | SDK and CLI, Android, Apple, Web | yes | – |
 | `DELETE /drive/volumes/{volumeID}/photos/share/{shareID}` | Photos and albums | SDK and CLI | yes | yes |
-| `GET /drive/shares/{enc_shareID}/urls` | Public links | SDK and CLI, Android, Apple | – | – |
-| `POST /drive/shares/{enc_shareID}/urls` | Public links | SDK and CLI, Android, Apple | – | – |
-| `DELETE /drive/shares/{enc_shareID}/urls/{enc_urlID}` | Public links | SDK and CLI, Android, Apple | – | – |
-| `PUT /drive/shares/{enc_shareID}/urls/{enc_urlID}` | Public links | SDK and CLI, Android, Apple | – | – |
-| `POST /drive/shares/{shareID}/urls/delete_multiple` | Public links | SDK and CLI | – | – |
-| `POST /drive/unauth/blocks` | Public links | SDK and CLI | – | – |
+| `GET /drive/shares/{enc_shareID}/urls` | Public links | SDK and CLI, Android, Apple | yes | yes |
+| `POST /drive/shares/{enc_shareID}/urls` | Public links | SDK and CLI, Android, Apple | yes | yes |
+| `DELETE /drive/shares/{enc_shareID}/urls/{enc_urlID}` | Public links | SDK and CLI, Android, Apple | yes | yes |
+| `PUT /drive/shares/{enc_shareID}/urls/{enc_urlID}` | Public links | SDK and CLI, Android, Apple | yes | yes |
+| `POST /drive/shares/{shareID}/urls/delete_multiple` | Public links | SDK and CLI | yes | – |
+| `POST /drive/unauth/blocks` | Public links | SDK and CLI | yes | – |
 | `POST /drive/unauth/report/share` | Public links | SDK and CLI | – | – |
-| `POST /drive/unauth/v2/volumes/{volumeID}/delete_multiple` | Public links | SDK and CLI | – | – |
+| `POST /drive/unauth/v2/volumes/{volumeID}/delete_multiple` | Public links | SDK and CLI | yes | – |
 | `POST /drive/unauth/v2/volumes/{volumeID}/documents` | Public links | SDK and CLI | – | – |
-| `POST /drive/unauth/v2/volumes/{volumeID}/files` | Public links | SDK and CLI | – | – |
-| `POST /drive/unauth/v2/volumes/{volumeID}/files/small` | Public links | SDK and CLI | – | – |
-| `POST /drive/unauth/v2/volumes/{volumeID}/files/{linkID}/revisions` | Public links | SDK and CLI | – | – |
-| `POST /drive/unauth/v2/volumes/{volumeID}/files/{linkID}/revisions/small` | Public links | SDK and CLI | – | – |
-| `DELETE /drive/unauth/v2/volumes/{volumeID}/files/{linkID}/revisions/{revisionID}` | Public links | SDK and CLI | – | – |
-| `GET /drive/unauth/v2/volumes/{volumeID}/files/{linkID}/revisions/{revisionID}` | Public links | SDK and CLI | – | – |
-| `PUT /drive/unauth/v2/volumes/{volumeID}/files/{linkID}/revisions/{revisionID}` | Public links | SDK and CLI | – | – |
-| `POST /drive/unauth/v2/volumes/{volumeID}/folders` | Public links | SDK and CLI | – | – |
-| `GET /drive/unauth/v2/volumes/{volumeID}/folders/{linkID}/children` | Public links | SDK and CLI | – | – |
-| `POST /drive/unauth/v2/volumes/{volumeID}/links` | Public links | SDK and CLI | – | – |
-| `POST /drive/unauth/v2/volumes/{volumeID}/links/{linkID}/checkAvailableHashes` | Public links | SDK and CLI | – | – |
-| `PUT /drive/unauth/v2/volumes/{volumeID}/links/{linkID}/rename` | Public links | SDK and CLI | – | – |
-| `GET /drive/unauth/v2/volumes/{volumeID}/links/{linkID}/revisions/{revisionID}/verification` | Public links | SDK and CLI | – | – |
+| `POST /drive/unauth/v2/volumes/{volumeID}/files` | Public links | SDK and CLI | yes | – |
+| `POST /drive/unauth/v2/volumes/{volumeID}/files/small` | Public links | SDK and CLI | yes | – |
+| `POST /drive/unauth/v2/volumes/{volumeID}/files/{linkID}/revisions` | Public links | SDK and CLI | yes | – |
+| `POST /drive/unauth/v2/volumes/{volumeID}/files/{linkID}/revisions/small` | Public links | SDK and CLI | yes | – |
+| `DELETE /drive/unauth/v2/volumes/{volumeID}/files/{linkID}/revisions/{revisionID}` | Public links | SDK and CLI | yes | – |
+| `GET /drive/unauth/v2/volumes/{volumeID}/files/{linkID}/revisions/{revisionID}` | Public links | SDK and CLI | yes | – |
+| `PUT /drive/unauth/v2/volumes/{volumeID}/files/{linkID}/revisions/{revisionID}` | Public links | SDK and CLI | yes | – |
+| `POST /drive/unauth/v2/volumes/{volumeID}/folders` | Public links | SDK and CLI | yes | yes |
+| `GET /drive/unauth/v2/volumes/{volumeID}/folders/{linkID}/children` | Public links | SDK and CLI | yes | yes |
+| `POST /drive/unauth/v2/volumes/{volumeID}/links` | Public links | SDK and CLI | yes | yes |
+| `POST /drive/unauth/v2/volumes/{volumeID}/links/{linkID}/checkAvailableHashes` | Public links | SDK and CLI | yes | – |
+| `PUT /drive/unauth/v2/volumes/{volumeID}/links/{linkID}/rename` | Public links | SDK and CLI | yes | – |
+| `GET /drive/unauth/v2/volumes/{volumeID}/links/{linkID}/revisions/{revisionID}/verification` | Public links | SDK and CLI | yes | – |
 | `POST /drive/unauth/v2/volumes/{volumeID}/remove-mine` | Public links | SDK and CLI | – | – |
 | `POST /drive/unauth/volumes/{volumeID}/revisions/thumbnails` | Public links | SDK and CLI | – | – |
-| `POST /drive/unauth/volumes/{volumeID}/thumbnails` | Public links | SDK and CLI | – | – |
+| `POST /drive/unauth/volumes/{volumeID}/thumbnails` | Public links | SDK and CLI | yes | – |
 | `GET /drive/urls/{param}` | Public links | Web | – | – |
 | `GET /drive/urls/{param}/files/{param}` | Public links | Web | – | – |
 | `POST /drive/urls/{param}/folders/{param}/delete_multiple` | Public links | Web | – | – |
 | `POST /drive/urls/{param}/links/fetch_metadata` | Public links | Web | – | – |
 | `PUT /drive/urls/{param}/links/{param}/rename` | Public links | Web | – | – |
-| `POST /drive/urls/{token}/auth` | Public links | SDK and CLI, Web | – | – |
-| `GET /drive/urls/{token}/info` | Public links | SDK and CLI, Web | – | – |
-| `GET /drive/urls/{token}/links/{linkID}/path` | Public links | SDK and CLI, Web | – | – |
+| `POST /drive/urls/{token}/auth` | Public links | SDK and CLI, Web | yes | yes |
+| `GET /drive/urls/{token}/info` | Public links | SDK and CLI, Web | yes | yes |
+| `GET /drive/urls/{token}/links/{linkID}/path` | Public links | SDK and CLI, Web | yes | yes |
 | `POST /drive/urls/{token}/security` | Public links | SDK and CLI, Web | – | – |
 | `DELETE /drive/v2/urls/{token}/bookmark` | Public links | SDK and CLI, Apple | – | – |
 | `POST /drive/v2/urls/{token}/bookmark` | Public links | SDK and CLI, Web | – | – |
-| `GET /drive/volumes/{enc_volumeId}/urls` | Public links | SDK and CLI, Android, Apple, Web | – | – |
+| `GET /drive/volumes/{enc_volumeId}/urls` | Public links | SDK and CLI, Android, Apple, Web | yes | yes |
 | `GET /drive/search/extracted-data` | Search | SDK and CLI | yes | yes |
 | `POST /drive/search/extracted-data` | Search | SDK and CLI | yes | yes |
 | `POST /drive/search/extraction-issues` | Search | SDK and CLI | yes | yes |

@@ -11,8 +11,8 @@ import (
 
 	"github.com/ProtonMail/gopenpgp/v2/crypto"
 
-	"github.com/naifqarni/endtoenddrive/internal/srpmod"
-	"github.com/naifqarni/endtoenddrive/internal/store"
+	"github.com/naifqarni/vaultdrive/internal/srpmod"
+	"github.com/naifqarni/vaultdrive/internal/store"
 )
 
 // Client-side sign-up. The client generates the SRP verifier and every key

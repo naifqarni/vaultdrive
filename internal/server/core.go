@@ -14,8 +14,8 @@ import (
 
 	"github.com/ProtonMail/go-srp"
 
-	"github.com/naifqarni/endtoenddrive/internal/srpmod"
-	"github.com/naifqarni/endtoenddrive/internal/store"
+	"github.com/naifqarni/vaultdrive/internal/srpmod"
+	"github.com/naifqarni/vaultdrive/internal/store"
 )
 
 const (
@@ -192,8 +192,9 @@ func (s *Server) authLogin(c *ctx) (J, error) {
 	blocked := fc != nil && fc.n >= maxLoginFails
 	s.mu.Unlock()
 	if blocked {
-		c.w.Header().Set("Retry-After", "900")
-		return nil, errf(http.StatusTooManyRequests, 2028, "Too many failed login attempts. Please try again later")
+		// 422, not 429: clients retry a 429 after Retry-After (and Windows
+		// blocks the whole host), while a 422 ends the attempt cleanly.
+		return nil, errf(422, codeTooManyAttempts, "Too many failed login attempts. Please try again later")
 	}
 
 	fail := func() (J, error) {

@@ -1,4 +1,4 @@
-// Command e2eedrive runs the end-to-end encrypted drive server.
+// Command vaultdrive runs the end-to-end encrypted drive server.
 package main
 
 import (
@@ -11,17 +11,17 @@ import (
 	"strings"
 	"time"
 
-	"github.com/naifqarni/endtoenddrive/internal/account"
-	"github.com/naifqarni/endtoenddrive/internal/server"
-	"github.com/naifqarni/endtoenddrive/internal/store"
+	"github.com/naifqarni/vaultdrive/internal/account"
+	"github.com/naifqarni/vaultdrive/internal/server"
+	"github.com/naifqarni/vaultdrive/internal/store"
 )
 
 const usage = `Usage:
-  e2eedrive serve    [-data DIR] [-listen ADDR] [-public-url URL]
-                     [-allow-signup] [-signup-quota-gb N] [-domain DOMAIN]
-  e2eedrive user add [-data DIR] -name NAME -email EMAIL [-quota-gb N]
+  vaultdrive serve    [-data DIR] [-listen ADDR] [-public-url URL]
+                      [-allow-signup] [-signup-quota-gb N] [-domain DOMAIN]
+  vaultdrive user add [-data DIR] -name NAME -email EMAIL [-quota-gb N]
 
-"user add" reads the password from the E2EEDRIVE_PASSWORD environment
+"user add" reads the password from the VAULTDRIVE_PASSWORD environment
 variable, or from standard input when it is not set.
 `
 
@@ -89,7 +89,7 @@ func userAdd(args []string) error {
 	quota := fs.Int64("quota-gb", 100, "storage quota in GiB")
 	fs.Parse(args)
 
-	password := os.Getenv("E2EEDRIVE_PASSWORD")
+	password := os.Getenv("VAULTDRIVE_PASSWORD")
 	if password == "" {
 		fmt.Fprint(os.Stderr, "Password: ")
 		line, err := bufio.NewReader(os.Stdin).ReadString('\n')

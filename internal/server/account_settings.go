@@ -7,7 +7,7 @@ import (
 	"net/http"
 	"strings"
 
-	"github.com/naifqarni/endtoenddrive/internal/store"
+	"github.com/naifqarni/vaultdrive/internal/store"
 )
 
 // accountRoutes registers every account-side route outside the SRP login.

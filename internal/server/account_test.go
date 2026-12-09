@@ -16,9 +16,9 @@ import (
 	"github.com/ProtonMail/go-srp"
 	"github.com/ProtonMail/gopenpgp/v2/crypto"
 
-	"github.com/naifqarni/endtoenddrive/internal/account"
-	"github.com/naifqarni/endtoenddrive/internal/server"
-	"github.com/naifqarni/endtoenddrive/internal/store"
+	"github.com/naifqarni/vaultdrive/internal/account"
+	"github.com/naifqarni/vaultdrive/internal/server"
+	"github.com/naifqarni/vaultdrive/internal/store"
 )
 
 // newServerCfg is newServer with a custom configuration.
@@ -34,7 +34,7 @@ func newServerCfg(t *testing.T, cfg server.Config) (*client, *store.Store) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if path := os.Getenv("E2EEDRIVE_RECORD_ROUTES"); path != "" {
+	if path := os.Getenv("VAULTDRIVE_RECORD_ROUTES"); path != "" {
 		srv.OnSuccess = func(pattern string) {
 			recordMu.Lock()
 			defer recordMu.Unlock()

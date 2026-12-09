@@ -10,7 +10,7 @@ import (
 
 	"github.com/ProtonMail/go-srp"
 
-	"github.com/naifqarni/endtoenddrive/internal/srpmod"
+	"github.com/naifqarni/vaultdrive/internal/srpmod"
 )
 
 func TestSignedModuliVerifyAgainstProtonKey(t *testing.T) {
