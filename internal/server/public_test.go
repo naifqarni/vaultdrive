@@ -115,6 +115,24 @@ func TestPublicLinks(t *testing.T) {
 		t.Fatalf("security: %v", res)
 	}
 
+	// A file inside the link: the visitor reads its active revision.
+	ckp := randBytes(64)
+	block := randBytes(100)
+	status, res := alice.small("/drive/v2/volumes/"+v+"/files/small", J{"ParentLinkID": shared, "Name": "enc:f", "NameHash": "hash:f",
+		"NodePassphrase": "p", "NodePassphraseSignature": "s", "SignatureEmail": "alice@example.test", "NodeKey": "k", "MIMEType": "text/plain",
+		"ContentKeyPacket": base64.StdEncoding.EncodeToString(ckp), "ContentKeyPacketSignature": "cks", "ManifestSignature": "m",
+		"ContentBlockEncSignature": "es", "ContentBlockVerificationToken": xor32(ckp[32:], block), "XAttr": "x", "ChecksumVerified": true},
+		map[string][]byte{"ContentBlock": block})
+	if status != 200 {
+		t.Fatalf("small upload: %d %v", status, res)
+	}
+	if rev := anon.ok("GET", "/drive/urls/"+token+"/files/"+res["LinkID"].(string), nil)["Revision"].(J); rev["ID"] != res["RevisionID"] {
+		t.Fatalf("public file revision: %v", rev)
+	}
+	if status, _ := anon.call("GET", "/drive/urls/"+token+"/files/"+private, nil); status != 422 {
+		t.Fatal("public link read a file outside the link")
+	}
+
 	if r := anon.ok("POST", "/drive/urls/"+token+"/folders/"+shared+"/delete_multiple", J{"Links": []J{{"LinkID": inner}}})["Responses"].([]any); r[0].(J)["Response"].(J)["Code"].(float64) == 1000 {
 		t.Fatal("a viewer deleted an item through the link")
 	}
