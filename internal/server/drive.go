@@ -641,7 +641,17 @@ func (s *Server) getShare(c *ctx) (J, error) {
 }
 
 func (s *Server) listShares(c *ctx) (J, error) {
-	rows, err := s.st.DB.Query(`SELECT s.id FROM shares s JOIN volumes v ON v.id=s.volume_id WHERE v.user_id=? AND v.state=1 ORDER BY s.created`, c.userID)
+	// ShareType filters to one kind (1 main, 2 standard, 3 device, 4 photos);
+	// Windows and Android look up their device and main shares this way.
+	q, args := `SELECT s.id FROM shares s JOIN volumes v ON v.id=s.volume_id WHERE v.user_id=? AND v.state=1`, []any{c.userID}
+	if t := c.r.URL.Query().Get("ShareType"); t != "" {
+		n, err := strconv.Atoi(t)
+		if err != nil {
+			return nil, errBadInput
+		}
+		q, args = q+` AND s.type=?`, append(args, n)
+	}
+	rows, err := s.st.DB.Query(q+` ORDER BY s.created`, args...)
 	if err != nil {
 		return nil, err
 	}
