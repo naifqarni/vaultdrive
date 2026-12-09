@@ -1,0 +1,52 @@
+# vaultdrive behind Caddy, which gets and renews a TLS certificate by itself.
+#
+#   cd deploy
+#   cp vaultdrive.env.example vaultdrive.env    # set VAULTDRIVE_HOST and VAULTDRIVE_PUBLIC_URL
+#   docker compose up -d
+#   docker compose exec vaultdrive vaultdrive user add -name alice -email alice@example.com
+#
+# See docs/self-hosting.md.
+name: vaultdrive
+
+services:
+  vaultdrive:
+    build:
+      context: ..
+    image: vaultdrive:local
+    restart: unless-stopped
+    env_file: vaultdrive.env
+    environment:
+      VAULTDRIVE_DATA: /data
+      VAULTDRIVE_LISTEN: 0.0.0.0:8080
+    volumes:
+      - vaultdrive-data:/data
+      # Written by `vaultdrive backup -out /backups/...`; copy it off the
+      # machine with `docker compose cp`. See docs/self-hosting.md.
+      - vaultdrive-backups:/backups
+    # Not published: only Caddy talks to it.
+    expose:
+      - "8080"
+
+  caddy:
+    image: caddy:2
+    restart: unless-stopped
+    depends_on:
+      - vaultdrive
+    env_file: vaultdrive.env
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      # Optional: the patched Proton Drive web client, see docs/self-hosting.md.
+      # When the folder is empty, only the API is served.
+      - ./web:/srv/web:ro
+      - caddy-data:/data
+      - caddy-config:/config
+
+volumes:
+  vaultdrive-data:
+  vaultdrive-backups:
+  caddy-data:
+  caddy-config:
