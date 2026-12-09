@@ -9,25 +9,26 @@ Each client's route list is a `docs/inventory/<client>-api.txt` file. Routes are
 | Client | Routes it calls | Implemented | Contract-tested | Refused on purpose |
 |---|---:|---:|---:|---:|
 | SDK and CLI | 211 | 204 (96%) | 185 (87%) | 3 |
-| Android | 202 | 201 (99%) | 177 (87%) | 23 |
-| Apple | 170 | 170 (100%) | 153 (90%) | 17 |
+| Android | 202 | 201 (99%) | 178 (88%) | 20 |
+| Apple | 170 | 170 (100%) | 153 (90%) | 16 |
 | Docs | 35 | 34 (97%) | 34 (97%) | 0 |
-| Web | 206 | 200 (97%) | 186 (90%) | 13 |
-| Windows | 74 | 74 (100%) | 73 (98%) | 1 |
-| **All clients (distinct routes)** | 453 | 438 (96%) | 384 (84%) | 36 |
+| Web | 266 | 209 (78%) | 192 (72%) | 14 |
+| Windows | 74 | 74 (100%) | 74 (100%) | 0 |
+| **All clients (distinct routes)** | 507 | 441 (86%) | 388 (76%) | 33 |
 
 **By feature area (all clients)**
 
 | Area | Routes | Implemented | Contract-tested | Refused on purpose |
 |---|---:|---:|---:|---:|
-| Account (login, keys, sessions) | 168 | 161 (95%) | 143 (85%) | 17 |
+| Account (login, keys, sessions) | 157 | 150 (95%) | 140 (89%) | 9 |
 | Computers (sync devices) | 5 | 5 (100%) | 5 (100%) | 0 |
 | Docs (documents, comments, real-time) | 32 | 32 (100%) | 32 (100%) | 0 |
 | Events | 5 | 5 (100%) | 5 (100%) | 0 |
 | Files, revisions and blocks | 29 | 24 (82%) | 24 (82%) | 0 |
 | Folders and links | 21 | 19 (90%) | 19 (90%) | 0 |
+| Organizations and multi-user | 65 | 14 (21%) | 6 (9%) | 6 |
 | Other | 18 | 18 (100%) | 18 (100%) | 0 |
-| Other services (payments, feature flags, telemetry, ...) | 51 | 51 (100%) | 35 (68%) | 16 |
+| Other services (payments, feature flags, telemetry, ...) | 51 | 51 (100%) | 36 (70%) | 15 |
 | Photos and albums | 29 | 29 (100%) | 28 (96%) | 1 |
 | Public links | 37 | 37 (100%) | 20 (54%) | 0 |
 | Search | 6 | 6 (100%) | 6 (100%) | 0 |
@@ -122,14 +123,6 @@ Each client's route list is a `docs/inventory/<client>-api.txt` file. Routes are
 | `POST /core/v4/labels` | Account (login, keys, sessions) | Android | yes | yes | – |
 | `DELETE /core/v4/labels/{id}` | Account (login, keys, sessions) | Android | yes | yes | – |
 | `PUT /core/v4/labels/{id}` | Account (login, keys, sessions) | Android | yes | yes | – |
-| `GET /core/v4/members/devices/pending` | Account (login, keys, sessions) | Android, Apple | yes | yes | – |
-| `GET /core/v4/members/me` | Account (login, keys, sessions) | Web | yes | – | yes |
-| `GET /core/v4/members/me/unprivatize` | Account (login, keys, sessions) | Android, Apple | yes | – | yes |
-| `GET /core/v4/organizations` | Account (login, keys, sessions) | Android, Apple, Windows | yes | yes | – |
-| `GET /core/v4/organizations/keys` | Account (login, keys, sessions) | Android | yes | – | yes |
-| `GET /core/v4/organizations/keys/signature` | Account (login, keys, sessions) | Android, Apple | yes | – | yes |
-| `GET /core/v4/organizations/logo/{logoId}` | Account (login, keys, sessions) | Android, Apple | yes | – | yes |
-| `GET /core/v4/organizations/settings` | Account (login, keys, sessions) | Android, Apple | yes | yes | – |
 | `GET /core/v4/pushes/active` | Account (login, keys, sessions) | Android | yes | yes | – |
 | `DELETE /core/v4/pushes/{id}` | Account (login, keys, sessions) | Android | yes | yes | – |
 | `POST /core/v4/reports/bug` | Account (login, keys, sessions) | Apple, Web, Windows | yes | yes | – |
@@ -185,9 +178,6 @@ Each client's route list is a `docs/inventory/<client>-api.txt` file. Routes are
 | `GET /core/v4/users/availableExternal` | Account (login, keys, sessions) | Android, Web | yes | yes | – |
 | `GET /core/v4/users/delete` | Account (login, keys, sessions) | Apple | yes | – | yes |
 | `POST /core/v4/users/external` | Account (login, keys, sessions) | Android, Web | yes | yes | – |
-| `GET /core/v4/users/invitations/{id}` | Account (login, keys, sessions) | Web | yes | – | yes |
-| `POST /core/v4/users/invitations/{id}/accept` | Account (login, keys, sessions) | Web | yes | – | yes |
-| `POST /core/v4/users/invitations/{id}/reject` | Account (login, keys, sessions) | Web | yes | – | yes |
 | `PUT /core/v4/users/lock` | Account (login, keys, sessions) | Android, Web | yes | yes | – |
 | `PUT /core/v4/users/password` | Account (login, keys, sessions) | Android, Web | yes | yes | – |
 | `GET /core/v4/users/reset` | Account (login, keys, sessions) | Web | yes | yes | – |
@@ -299,6 +289,71 @@ Each client's route list is a `docs/inventory/<client>-api.txt` file. Routes are
 | `PUT /drive/volumes/{volumeID}/links/transfer-multiple` | Folders and links | SDK and CLI, Android, Web | yes | yes | – |
 | `GET /drive/volumes/{volumeID}/links/{linkID}/context` | Folders and links | SDK and CLI, Android, Apple, Web, Windows | yes | yes | – |
 | `POST /drive/volumes/{volumeID}/links/{linkID}/copy` | Folders and links | SDK and CLI, Android, Apple | yes | yes | – |
+| `GET /core/v4/members` | Organizations and multi-user | Web | – | – | – |
+| `POST /core/v4/members` | Organizations and multi-user | Web | – | – | – |
+| `POST /core/v4/members/addresses/available` | Organizations and multi-user | Web | – | – | – |
+| `GET /core/v4/members/devices/pending` | Organizations and multi-user | Android, Apple | yes | yes | – |
+| `POST /core/v4/members/invitations` | Organizations and multi-user | Web | – | – | – |
+| `PUT /core/v4/members/invitations/{id}` | Organizations and multi-user | Web | – | – | – |
+| `GET /core/v4/members/me` | Organizations and multi-user | Web | yes | – | yes |
+| `GET /core/v4/members/me/unprivatize` | Organizations and multi-user | Android, Apple, Web | yes | – | yes |
+| `DELETE /core/v4/members/me/unprivatize` | Organizations and multi-user | Web | – | – | – |
+| `POST /core/v4/members/me/unprivatize` | Organizations and multi-user | Web | – | – | – |
+| `POST /core/v4/members/org-key-demotions` | Organizations and multi-user | Web | – | – | – |
+| `GET /core/v4/members/organizations` | Organizations and multi-user | Web | – | – | – |
+| `GET /core/v4/members/search` | Organizations and multi-user | Web | – | – | – |
+| `GET /core/v4/members/search/summary` | Organizations and multi-user | Web | – | – | – |
+| `DELETE /core/v4/members/{id}` | Organizations and multi-user | Web | – | – | – |
+| `GET /core/v4/members/{id}` | Organizations and multi-user | Web | – | – | – |
+| `GET /core/v4/members/{id}/addresses` | Organizations and multi-user | Web | – | – | – |
+| `POST /core/v4/members/{id}/addresses` | Organizations and multi-user | Web | – | – | – |
+| `PUT /core/v4/members/{id}/addresses/order` | Organizations and multi-user | Web | – | – | – |
+| `PUT /core/v4/members/{id}/ai` | Organizations and multi-user | Web | – | – | – |
+| `POST /core/v4/members/{id}/auth` | Organizations and multi-user | Web | – | – | – |
+| `PUT /core/v4/members/{id}/disable` | Organizations and multi-user | Web | – | – | – |
+| `PUT /core/v4/members/{id}/enable` | Organizations and multi-user | Web | – | – | – |
+| `POST /core/v4/members/{id}/keys/unprivatize` | Organizations and multi-user | Web | – | – | – |
+| `PUT /core/v4/members/{id}/lumo` | Organizations and multi-user | Web | – | – | – |
+| `PUT /core/v4/members/{id}/name` | Organizations and multi-user | Web | – | – | – |
+| `PUT /core/v4/members/{id}/privatize` | Organizations and multi-user | Web | – | – | – |
+| `PUT /core/v4/members/{id}/quota` | Organizations and multi-user | Web | – | – | – |
+| `PUT /core/v4/members/{id}/role` | Organizations and multi-user | Web | – | – | – |
+| `DELETE /core/v4/members/{id}/unprivatize` | Organizations and multi-user | Web | – | – | – |
+| `POST /core/v4/members/{id}/unprivatize` | Organizations and multi-user | Web | – | – | – |
+| `POST /core/v4/members/{id}/unprivatize/resend` | Organizations and multi-user | Web | – | – | – |
+| `PUT /core/v4/members/{id}/vpn` | Organizations and multi-user | Web | – | – | – |
+| `GET /core/v4/organizations` | Organizations and multi-user | Android, Apple, Web, Windows | yes | yes | – |
+| `POST /core/v4/organizations/2fa/remind` | Organizations and multi-user | Web | – | – | – |
+| `GET /core/v4/organizations/keys` | Organizations and multi-user | Android, Web | yes | – | – |
+| `PUT /core/v4/organizations/keys` | Organizations and multi-user | Web | – | – | – |
+| `POST /core/v4/organizations/keys` | Organizations and multi-user | Web | – | – | – |
+| `PUT /core/v4/organizations/keys/activate` | Organizations and multi-user | Web | – | – | – |
+| `GET /core/v4/organizations/keys/backup` | Organizations and multi-user | Web | – | – | – |
+| `POST /core/v4/organizations/keys/backup` | Organizations and multi-user | Web | – | – | – |
+| `POST /core/v4/organizations/keys/migrate` | Organizations and multi-user | Web | – | – | – |
+| `GET /core/v4/organizations/keys/signature` | Organizations and multi-user | Android, Apple, Web | yes | – | – |
+| `PUT /core/v4/organizations/keys/signature` | Organizations and multi-user | Web | – | – | – |
+| `GET /core/v4/organizations/logo/{logoId}` | Organizations and multi-user | Android, Apple, Web | yes | – | yes |
+| `GET /core/v4/organizations/members/without-recovery/count` | Organizations and multi-user | Web | – | – | – |
+| `POST /core/v4/organizations/members/without-recovery/remind` | Organizations and multi-user | Web | – | – | – |
+| `DELETE /core/v4/organizations/membership` | Organizations and multi-user | Web | – | – | – |
+| `PUT /core/v4/organizations/name` | Organizations and multi-user | Web | yes | yes | – |
+| `DELETE /core/v4/organizations/require2fa` | Organizations and multi-user | Web | – | – | – |
+| `PUT /core/v4/organizations/require2fa` | Organizations and multi-user | Web | – | – | – |
+| `GET /core/v4/organizations/settings` | Organizations and multi-user | Android, Apple, Web | yes | yes | – |
+| `PUT /core/v4/organizations/settings` | Organizations and multi-user | Web | yes | yes | – |
+| `PUT /core/v4/organizations/settings/admin-optional-for-password-change` | Organizations and multi-user | Web | – | – | – |
+| `DELETE /core/v4/organizations/settings/logo` | Organizations and multi-user | Web | – | – | – |
+| `POST /core/v4/organizations/settings/logo` | Organizations and multi-user | Web | – | – | – |
+| `GET /core/v4/users/invitations` | Organizations and multi-user | Web | yes | yes | – |
+| `GET /core/v4/users/invitations/{id}` | Organizations and multi-user | Web | yes | – | yes |
+| `POST /core/v4/users/invitations/{id}/accept` | Organizations and multi-user | Web | yes | – | yes |
+| `POST /core/v4/users/invitations/{id}/reject` | Organizations and multi-user | Web | yes | – | yes |
+| `GET /domains` | Organizations and multi-user | Web | – | – | – |
+| `POST /members/{id}/keys` | Organizations and multi-user | Web | – | – | – |
+| `POST /members/{id}/keys/migrate` | Organizations and multi-user | Web | – | – | – |
+| `POST /members/{id}/keys/setup` | Organizations and multi-user | Web | – | – | – |
+| `DELETE /members/{id}/sessions` | Organizations and multi-user | Web | – | – | – |
 | `GET /drive/entitlements` | Other | SDK and CLI, Android, Apple | yes | yes | – |
 | `GET /drive/health/hash-check` | Other | SDK and CLI, Windows | yes | yes | – |
 | `POST /drive/health/hash-check` | Other | SDK and CLI, Windows | yes | yes | – |
@@ -341,7 +396,7 @@ Each client's route list is a `docs/inventory/<client>-api.txt` file. Routes are
 | `GET /payments/v4/plans` | Other services (payments, feature flags, telemetry, ...) | Web | yes | yes | – |
 | `GET /payments/v4/plans/default` | Other services (payments, feature flags, telemetry, ...) | Web, Windows | yes | yes | – |
 | `GET /payments/v4/status/{appVendor}` | Other services (payments, feature flags, telemetry, ...) | Android | yes | yes | – |
-| `GET /payments/v4/subscription` | Other services (payments, feature flags, telemetry, ...) | Android, Web, Windows | yes | – | yes |
+| `GET /payments/v4/subscription` | Other services (payments, feature flags, telemetry, ...) | Android, Web, Windows | yes | yes | – |
 | `POST /payments/v4/subscription` | Other services (payments, feature flags, telemetry, ...) | Android | yes | – | yes |
 | `POST /payments/v4/subscription/check` | Other services (payments, feature flags, telemetry, ...) | Android | yes | – | yes |
 | `GET /payments/v4/subscription/latest` | Other services (payments, feature flags, telemetry, ...) | Windows | yes | yes | – |

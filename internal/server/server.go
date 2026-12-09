@@ -80,6 +80,16 @@ type Config struct {
 	// one user's volumes. Zero means 1,000,000.
 	MaxLinks int
 
+	// Plan is the plan every account is subscribed to (see plan.go). Empty
+	// means DefaultPlan; "free" turns plans and organizations off.
+	Plan string
+	// PlanMaxMembers is how many members one organization may have. Zero
+	// means 100.
+	PlanMaxMembers int64
+	// OrgMaxSpace is the storage, in bytes, an organization shares out
+	// among its members. Zero means 10 TiB.
+	OrgMaxSpace int64
+
 	// Now is the clock of the garbage collector and of upload activity.
 	// Tests replace it; nil means time.Now.
 	Now func() time.Time
@@ -387,6 +397,8 @@ func (s *Server) registerRoutes() {
 	s.documentRoutes()
 	s.extraRoutes()
 	s.accountExtraRoutes()
+	s.planRoutes()
+	s.organizationRoutes()
 	s.miscRoutes()
 	s.photoRoutes()
 	s.docsRoutes()

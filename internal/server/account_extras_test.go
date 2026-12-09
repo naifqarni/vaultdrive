@@ -106,8 +106,8 @@ func TestAndroidAccountRoutes(t *testing.T) {
 			t.Fatal("a payment token was found")
 		}
 	}
-	if status, res := c.call("GET", "/payments/v4/subscription", nil); status != 422 || res["Code"].(float64) != 22110 {
-		t.Fatalf("v4 subscription: %d %v", status, res)
+	if sub := c.ok("GET", "/payments/v4/subscription", nil)["Subscription"].(J); sub["Plans"].([]any)[0].(J)["Name"] != "bundlepro2024" {
+		t.Fatalf("v4 subscription: %v", sub)
 	}
 	c.ok("GET", "/payments/v5/subscription", nil)
 	if st := c.ok("GET", "/payments/v6/status/apple", nil)["PaymentMethods"].(J)["InApp"].(J); st["State"].(float64) != 0 {
@@ -132,8 +132,9 @@ func TestAndroidAccountRoutes(t *testing.T) {
 	}
 	c.ok("GET", "/payments/v5/plans", nil)
 
-	// A plain account's organization; no org keys, logo or pending devices.
-	if o := c.ok("GET", "/core/v4/organizations", nil)["Organization"].(J); o["HasKeys"].(float64) != 0 || o["MaxMembers"].(float64) != 1 {
+	// The account's own organization, before multi-user support is
+	// enabled: no org keys, logo or pending devices.
+	if o := c.ok("GET", "/core/v4/organizations", nil)["Organization"].(J); o["HasKeys"].(float64) != 0 || o["MaxMembers"].(float64) != 100 {
 		t.Fatalf("organization: %v", o)
 	}
 	c.ok("GET", "/core/v4/organizations/settings", nil)

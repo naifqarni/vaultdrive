@@ -420,13 +420,23 @@ func (s *Server) userJSON(userID string) (J, error) {
 	if err != nil {
 		return nil, err
 	}
+	// With the server's plan, every account is subscribed to every product
+	// and is either the admin of its organization or a member of one.
+	subscribed, role, private := 0, 0, 1
+	if s.planEnabled() {
+		org, err := s.orgOf(s.st.DB, userID)
+		if err != nil {
+			return nil, err
+		}
+		subscribed, role, private = productAll, org.role, org.private
+	}
 	return J{
 		"ID": userID, "Name": name, "DisplayName": display, "Email": email,
 		"Currency": "USD", "Credit": 0, "Type": 1, "CreateTime": created,
 		"MaxSpace": maxSpace, "MaxUpload": maxSpace, "UsedSpace": used,
 		"ProductUsedSpace": J{"Calendar": 0, "Contact": 0, "Drive": used, "Mail": 0, "Pass": 0},
 		"MaxDriveSpace":    maxSpace, "UsedDriveSpace": used,
-		"Subscribed": 0, "Services": 4, "Role": 0, "Private": 1, "Delinquent": 0,
+		"Subscribed": subscribed, "Services": productAll, "Role": role, "Private": private, "Delinquent": 0,
 		"MnemonicStatus": mnemonicStatus, "ToMigrate": 0, "Idle": 0,
 		"AccountRecovery": accountRecovery,
 		"MaxBaseSpace":    maxSpace, "UsedBaseSpace": used, "NumAI": 0, "NumLumo": 0, "DriveEarlyAccess": 0,
