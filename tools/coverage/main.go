@@ -100,6 +100,7 @@ func main() {
 	sources := []struct{ file, name string }{
 		{"docs/inventory/account-api.txt", "SDK account module"},
 		{"docs/inventory/drive-api.txt", "SDK Drive API description"},
+		{"docs/inventory/web-drive-api.txt", "Web app"},
 	}
 	for _, src := range sources {
 		for _, r := range readLines(src.file) {
