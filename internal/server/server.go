@@ -20,6 +20,7 @@ import (
 
 	"github.com/ProtonMail/go-srp"
 
+	"github.com/naifqarni/vaultdrive/internal/rts"
 	"github.com/naifqarni/vaultdrive/internal/store"
 )
 
@@ -91,6 +92,10 @@ type Server struct {
 	log    *slog.Logger
 	mux    *http.ServeMux
 	secret []byte
+
+	// Proton Docs: the real-time relay and the key of its connection tokens.
+	rts        *rts.Hub
+	docsSecret []byte
 
 	routes []string
 	// OnSuccess, when set, is called with the route pattern of every request
@@ -383,4 +388,5 @@ func (s *Server) registerRoutes() {
 	s.accountExtraRoutes()
 	s.miscRoutes()
 	s.photoRoutes()
+	s.docsRoutes()
 }
