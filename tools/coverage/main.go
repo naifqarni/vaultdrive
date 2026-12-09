@@ -75,6 +75,10 @@ func area(route string) string {
 	if seg[0] == "docs" || seg[0] == "websockets" {
 		return "Docs (documents, comments, real-time)"
 	}
+	if (seg[0] == "core" && len(seg) > 2 && (seg[2] == "organizations" || seg[2] == "members" || p == "/core/v4/users/invitations" || strings.HasPrefix(p, "/core/v4/users/invitations/"))) ||
+		seg[0] == "members" || seg[0] == "domains" {
+		return "Organizations and multi-user"
+	}
 	if seg[0] != "drive" {
 		if seg[0] == "core" || seg[0] == "auth" || seg[0] == "account" || seg[0] == "users" || seg[0] == "keys" || seg[0] == "addresses" || seg[0] == "settings" {
 			return "Account (login, keys, sessions)"
@@ -132,7 +136,7 @@ func main() {
 		switch base := strings.TrimSuffix(filepath.Base(file), "-api.txt"); base {
 		case "drive", "account":
 			return "SDK and CLI"
-		case "web-drive", "web-account", "web-shared":
+		case "web-drive", "web-account", "web-shared", "web-organizations":
 			return "Web"
 		default:
 			return strings.ToUpper(base[:1]) + base[1:]

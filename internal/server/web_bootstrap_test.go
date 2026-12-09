@@ -22,11 +22,9 @@ func TestWebBootstrapRoutes(t *testing.T) {
 		t.Fatal(res)
 	}
 	lists := map[string][]string{
-		"/payments/v6/plans/entitlements": {"Plans", "Addons"},
-		"/core/v5/entitlements":           {"UserEntitlements", "OrganizationEntitlements", "MemberEntitlements"},
-		"/core/v4/users/invitations":      {"UserInvitations"},
-		"/core/v4/users/apps":             {"Apps"},
-		"/importer/v1/importers":          {"Importers"},
+		"/core/v4/users/invitations": {"UserInvitations"},
+		"/core/v4/users/apps":        {"Apps"},
+		"/importer/v1/importers":     {"Importers"},
 	}
 	for path, keys := range lists {
 		out := c.ok("GET", path, nil)

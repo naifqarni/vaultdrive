@@ -156,6 +156,7 @@ GET /kt/v1/verifiedepoch/{addressID}
 GET /payments/v4/methods
 GET /payments/v4/plans/default
 GET /payments/v4/status/{appVendor}
+GET /payments/v4/subscription
 GET /payments/v4/subscription/latest
 GET /payments/v5/methods
 GET /payments/v5/plans
@@ -310,6 +311,8 @@ PUT /core/v4/features/RatingIOSDrive/value
 PUT /core/v4/features/{code}/value
 PUT /core/v4/keys/private
 PUT /core/v4/labels/{id}
+PUT /core/v4/organizations/name
+PUT /core/v4/organizations/settings
 PUT /core/v4/settings/2fa
 PUT /core/v4/settings/2fa/totp
 PUT /core/v4/settings/2fa/{credentialID}/rename

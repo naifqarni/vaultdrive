@@ -311,7 +311,13 @@ func TestSignupDisabled(t *testing.T) {
 
 func newAlice(t *testing.T) (*client, *store.Store) {
 	t.Helper()
-	c, st := newServer(t)
+	return newAliceWith(t, server.Config{})
+}
+
+// newAliceWith is newAlice on a server with a custom configuration.
+func newAliceWith(t *testing.T, cfg server.Config) (*client, *store.Store) {
+	t.Helper()
+	c, st, _ := newServerWith(t, cfg)
 	if _, err := account.Create(st, account.Params{Name: "alice", Email: "alice@example.test", Password: []byte("correct horse"), MaxSpace: 1 << 30}); err != nil {
 		t.Fatal(err)
 	}
