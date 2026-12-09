@@ -47,6 +47,7 @@ GET /auth/v4/sessions/local
 GET /auth/v4/sessions/local/key
 GET /auth/v4/sessions/uuid
 GET /challenge/v4/html
+GET /challenge/v5/html
 GET /contacts/v4/contacts
 GET /contacts/v4/contacts/emails
 GET /contacts/v4/contacts/{id}

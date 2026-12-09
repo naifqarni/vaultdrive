@@ -58,22 +58,37 @@ test.afterEach(async ({}, testInfo) => {
     await recorder.attach(testInfo);
 });
 
-test('sign up', async ({ browser, baseURL }) => {
-    // Sign-up lives in Proton's Account app (E2E_BUILD_ACCOUNT=1), served by serve-client.mjs
-    // for account.* hosts. It hands the new session to Drive on drive.<domain>; the standalone
-    // Drive build cannot take a handed-over session, so the flow then signs in there with the
-    // new account and waits for the file list. The server must allow sign-up.
-    const { port } = new URL(baseURL || 'http://127.0.0.1:4173');
-    const accountUrl = `http://account.vaultdrive.localhost:${port}/drive/signup`;
-    // Ask the proxy on 127.0.0.1 with the account host name: Node may not resolve *.localhost.
-    const page = await new Promise<string>((resolve) => {
-        http.get({ host: '127.0.0.1', port, path: '/drive/signup', headers: { host: `account.vaultdrive.localhost:${port}` } }, (res) => {
+// The apps on sibling hosts, as Proton deploys them: the Account app (sign-in, sign-up) on
+// account.<domain> and Drive on drive.<domain>. serve-client.mjs answers both on its port.
+const domain = 'vaultdrive.localhost';
+const port = process.env.E2E_BASE_URL ? new URL(process.env.E2E_BASE_URL).port || '80' : process.env.PORT || '4173';
+const hostUrl = (app: string, path = '/') => `http://${app}.${domain}:${port}${path}`;
+
+// GET a path from the proxy for a given host name. Asks 127.0.0.1 with that Host header, since
+// Node may not resolve *.localhost the way the browser does. Resolves to '' unless 200.
+const fetchFromHost = (app: string, path: string) =>
+    new Promise<string>((resolve) => {
+        http.get({ host: '127.0.0.1', port, path, headers: { host: `${app}.${domain}:${port}` } }, (res) => {
             let body = '';
             res.on('data', (chunk) => (body += chunk));
             res.on('end', () => resolve(res.statusCode === 200 ? body : ''));
         }).on('error', () => resolve(''));
     });
-    test.skip(!page.includes('Sign-up'), 'Account app not served (build it with E2E_BUILD_ACCOUNT=1).');
+
+const accountServed = async () => (await fetchFromHost('account', '/drive/signup')).includes('Sign-up');
+// Drive built in SSO mode (E2E_APP_MODE=sso) has no sign-in page of its own; the standalone
+// build, which the proxy serves for drive.* when there is no SSO build, has one.
+const ssoDriveServed = async () => !(await fetchFromHost('drive', '/login.html')) && !!(await fetchFromHost('drive', '/'));
+
+test('sign up', async ({ browser }) => {
+    // Sign-up lives in Proton's Account app (E2E_BUILD_ACCOUNT=1), served for account.* hosts.
+    // It hands the new session to Drive on drive.<domain>. Drive built in SSO mode takes it over
+    // (a session fork through the API): the flow then expects the file list with no second
+    // sign-in. The standalone Drive build cannot, so with it the flow signs in there again.
+    // The server must allow sign-up.
+    test.skip(!(await accountServed()), 'Account app not served (build it with E2E_BUILD_ACCOUNT=1).');
+    const sso = await ssoDriveServed();
+    const accountUrl = hostUrl('account', '/drive/signup');
 
     const newUser = `e2esu${run}`;
     const newPassword = `e2e sign-up ${run}`;
@@ -107,12 +122,19 @@ test('sign up', async ({ browser, baseURL }) => {
         await expect(guest.getByText('Set a display name')).toBeVisible();
         await guest.getByRole('button', { name: 'Continue', exact: true }).click();
 
-        await guest.waitForURL(/drive\.vaultdrive\.localhost.*\/login/, { timeout: 60_000 });
         await handleOnboarding(guest);
-        await guest.locator('#username').fill(newUser);
-        await guest.locator('#password').fill(newPassword);
-        await guest.getByRole('button', { name: 'Sign in' }).click();
-        await expect(guest.getByTestId('toolbar-new-folder')).toBeVisible({ timeout: 60_000 });
+        if (sso) {
+            // Signed in on Drive's own host, without typing the password again.
+            await guest.waitForURL((url) => url.host === `drive.${domain}:${port}` && url.pathname.startsWith('/u/'), { timeout: 60_000 });
+            await expect(guest.getByTestId('toolbar-new-folder')).toBeVisible({ timeout: 60_000 });
+            expect(guest.url()).not.toContain('account.');
+        } else {
+            await guest.waitForURL(/drive\.vaultdrive\.localhost.*\/login/, { timeout: 60_000 });
+            await guest.locator('#username').fill(newUser);
+            await guest.locator('#password').fill(newPassword);
+            await guest.getByRole('button', { name: 'Sign in' }).click();
+            await expect(guest.getByTestId('toolbar-new-folder')).toBeVisible({ timeout: 60_000 });
+        }
     } finally {
         await guestRecorder.attach(test.info());
         await guestContext.close();
@@ -126,6 +148,34 @@ test('log in', async () => {
     await page.locator('#password').fill(password);
     await page.getByRole('button', { name: 'Sign in' }).click();
     await expect(page.getByTestId('toolbar-new-folder')).toBeVisible({ timeout: 60_000 });
+});
+
+test('sign in through the Account app', async ({ browser }) => {
+    // Drive in SSO mode on drive.<domain> sends the browser to account.<domain>, which signs in
+    // and hands a forked session back to Drive.
+    test.skip(!username || !password, 'Set E2E_USERNAME and E2E_PASSWORD.');
+    test.skip(!(await accountServed()) || !(await ssoDriveServed()), 'Needs the Account app and Drive built with E2E_APP_MODE=sso.');
+    const ssoContext = await browser.newContext();
+    const sso = await ssoContext.newPage();
+    const ssoRecorder = new ApiRecorder();
+    ssoRecorder.watch(sso);
+    try {
+        await handleOnboarding(sso);
+        await sso.goto(hostUrl('drive'));
+        await sso.waitForURL((url) => url.host === `account.${domain}:${port}`, { timeout: 60_000 });
+        await sso.locator('#username').fill(username);
+        // The sign-in form asks for the password on a second step.
+        if (!(await sso.locator('#password').isVisible())) {
+            await sso.getByRole('button', { name: 'Continue', exact: true }).click();
+        }
+        await sso.locator('#password').fill(password);
+        await sso.getByRole('button', { name: /^(Sign in|Continue)$/ }).click();
+        await sso.waitForURL((url) => url.host === `drive.${domain}:${port}` && url.pathname.startsWith('/u/'), { timeout: 60_000 });
+        await expect(sso.getByTestId('toolbar-new-folder')).toBeVisible({ timeout: 60_000 });
+    } finally {
+        await ssoRecorder.attach(test.info());
+        await ssoContext.close();
+    }
 });
 
 test('create folder', async () => {
