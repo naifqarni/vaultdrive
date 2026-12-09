@@ -709,7 +709,7 @@ Source: [web: `sharing.ts:79`](https://github.com/ProtonMail/WebClients/blob/901
 
 A quick read of `internal/server` against the rules above. No server code was changed in this pull request; the main thread owns these.
 
-- **Login throttling sends `Retry-After: 900`** (`internal/server/core.go`, the failed-login branch). Per 4.1 and 4.2, the SDK will sleep 15 minutes and then retry the same login, Windows will block every request to the host for 10 minutes, and the web client will fail at once without retrying. The web behaviour is the desired one. A different code with HTTP 422 (instead of 429) would end the attempt cleanly in every client.
+- **Throttling answers HTTP 422 with code 2028 and no `Retry-After`** (`internal/server/ratelimit.go`). This covers failed logins and public-link passwords, re-authentication, and the per-address limit on routes without a session. Per 4.1 and 4.2 a 429 would make the SDK sleep and retry and make Windows block every request to the host, while a 422 ends the attempt cleanly in every client.
 - **Unknown routes answer HTTP 404 with `Code` 2501.** That is fine, because the SDK treats any 404 as a plain HTTP error (1.5). Resource lookups already use 422 with 2501, which is what 2.4 needs.
 - **Multi-link replies already return `Code` 1000 with no `Error` per link and 1001 on top,** which matches 9.1 and 9.2.
 

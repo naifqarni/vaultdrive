@@ -365,6 +365,9 @@ func (s *Server) copyLink(c *ctx) (J, error) {
 		if used+size > maxSpace {
 			return unprocessable(codeInsufficientSpace, "Storage quota exceeded")
 		}
+		if err := s.checkLinkCap(tx, targetVolume, len(tree)); err != nil {
+			return err
+		}
 
 		now := store.Now()
 		newIDs := map[string]string{}

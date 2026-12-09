@@ -222,8 +222,10 @@ func TestSignupAndPasswordChange(t *testing.T) {
 	}
 
 	// A second address key becomes primary; the public key lookup follows.
+	// Unlike the first key, it needs the password.
 	second := addressKey(t, userKR, addr["ID"].(string), "bob@drive.test", 1)
-	key := c.ok("POST", "/core/v4/keys/address", second)["Key"].(J)
+	c.refused("POST", "/core/v4/keys/address", second, 403, 9101)
+	key := c.ok("POST", "/core/v4/keys/address", merge(second, c.proof("first password")))["Key"].(J)
 	if key["Primary"] != float64(1) {
 		t.Fatalf("new address key: %v", key)
 	}

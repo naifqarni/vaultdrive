@@ -46,7 +46,7 @@ func TestCompatAccountPaths(t *testing.T) {
 	if s := c.ok("GET", "/keys/salts", nil)["KeySalts"].([]any); len(s) != 1 {
 		t.Fatalf("salts: %v", s)
 	}
-	if k := c.ok("POST", "/keys/address", addressKey(t, userKR, addr["ID"].(string), "bob@drive.test", 1))["Key"].(J); k["Primary"] != float64(1) {
+	if k := c.ok("POST", "/keys/address", merge(addressKey(t, userKR, addr["ID"].(string), "bob@drive.test", 1), c.proof("first password")))["Key"].(J); k["Primary"] != float64(1) {
 		t.Fatalf("address key: %v", k)
 	}
 

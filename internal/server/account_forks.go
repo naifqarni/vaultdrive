@@ -173,6 +173,14 @@ func (s *Server) pullFork(c *ctx) (J, error) {
 	if err != nil {
 		return nil, err
 	}
+	if parentUID.Valid {
+		// A fork keeps the sign-in time of its parent, so that forking
+		// cannot stretch a session past its absolute lifetime.
+		if _, err := s.st.DB.Exec(`UPDATE sessions SET created=COALESCE((SELECT created FROM sessions WHERE uid=?1), created) WHERE uid=?2`,
+			parentUID.String, uid); err != nil {
+			return nil, err
+		}
+	}
 	if independent == 0 && parentUID.Valid {
 		if _, err := s.st.DB.Exec(`UPDATE session_info SET parent_uid=? WHERE uid=?`, parentUID.String, uid); err != nil {
 			return nil, err

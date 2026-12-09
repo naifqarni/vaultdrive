@@ -144,6 +144,9 @@ func (s *Server) createDevice(c *ctx) (J, error) {
 	}
 	deviceID, shareID, linkID, now := store.NewID(), store.NewID(), store.NewID(), store.Now()
 	err = s.st.Tx(func(tx *sql.Tx) error {
+		if err := s.checkLinkCap(tx, volumeID, 1); err != nil {
+			return err
+		}
 		if _, err := tx.Exec(`INSERT INTO shares(id,volume_id,type,link_id,creator,address_id,address_key_id,key,passphrase,passphrase_sig,created)
 			VALUES(?,?,?,?,?,?,?,?,?,?,?)`, shareID, volumeID, shareDevice, linkID, email, req.Share.AddressID, keyID,
 			req.Share.Key, req.Share.Passphrase, req.Share.PassphraseSignature, now); err != nil {
@@ -179,6 +182,9 @@ func (s *Server) updateDevice(c *ctx) (J, error) {
 	dec := json.NewDecoder(http.MaxBytesReader(c.w, c.r.Body, 1<<20))
 	if err := dec.Decode(&req); err != nil && !errors.Is(err, io.EOF) {
 		return nil, errBadInput
+	}
+	if err := checkLengths(&req); err != nil {
+		return nil, err
 	}
 	if d := req.Device; d != nil {
 		if d.SyncState != nil && *d.SyncState != 0 && *d.SyncState != 1 {

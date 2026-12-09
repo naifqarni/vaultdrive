@@ -42,7 +42,7 @@ func (c *ctx) bodyOpt(v any) error {
 	if err := dec.Decode(v); err != nil && !errors.Is(err, io.EOF) {
 		return errBadInput
 	}
-	return nil
+	return checkLengths(v)
 }
 
 // newSession stores a new session for a user and returns its tokens.
@@ -187,30 +187,35 @@ func nilIfEmpty(v string) any {
 }
 
 func (s *Server) revokeOtherSessions(c *ctx) (J, error) {
+	return J{}, s.endOtherSessions(c)
+}
+
+// endOtherSessions ends every session of the user except the current one.
+func (s *Server) endOtherSessions(c *ctx) error {
 	rows, err := s.st.DB.Query(`SELECT uid FROM sessions WHERE user_id=? AND uid<>?`, c.userID, c.uid)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	var uids []string
 	for rows.Next() {
 		var u string
 		if err := rows.Scan(&u); err != nil {
 			rows.Close()
-			return nil, err
+			return err
 		}
 		uids = append(uids, u)
 	}
 	rows.Close()
 	// The current session stays, even if it was forked from one of the others.
 	if _, err := s.st.DB.Exec(`UPDATE session_info SET parent_uid=NULL WHERE uid=?`, c.uid); err != nil {
-		return nil, err
+		return err
 	}
 	for _, u := range uids {
 		if err := s.endSession(nil, u); err != nil {
-			return nil, err
+			return err
 		}
 	}
-	return J{}, nil
+	return nil
 }
 
 func (s *Server) revokeSession(c *ctx) (J, error) {

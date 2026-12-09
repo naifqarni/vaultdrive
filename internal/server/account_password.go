@@ -46,9 +46,9 @@ func (s *Server) verifyReauth(c *ctx, p srpProof) (string, error) {
 	wrong := errf(http.StatusUnprocessableEntity, codeWrongCredentials, "Incorrect login credentials. Please try again")
 	sess := s.takeSRP(p.SRPSession)
 	// Re-authentication counts against the signed-in account, like a login.
-	failKey := "user:" + c.userID
-	if s.blocked(failKey) {
-		return "", errf(http.StatusUnprocessableEntity, 2028, "Too many failed login attempts. Please try again later")
+	limits := s.loginLimits(c.r, "user:"+c.userID)
+	if s.limited(limits) {
+		return "", errf(http.StatusUnprocessableEntity, codeTooManyAttempts, "Too many failed login attempts. Please try again later")
 	}
 	if sess == nil || sess.user != c.userID || sess.expires.Before(time.Now()) {
 		return "", wrong
@@ -61,7 +61,7 @@ func (s *Server) verifyReauth(c *ctx, p srpProof) (string, error) {
 		serverProof, err = sess.server.VerifyProofs(eph, proof)
 	}
 	if err1 != nil || err2 != nil || err != nil {
-		s.failed(failKey)
+		s.failedAll(limits)
 		return "", wrong
 	}
 	return base64.StdEncoding.EncodeToString(serverProof), nil
@@ -179,6 +179,13 @@ func (s *Server) updatePrivateKeys(c *ctx) (J, error) {
 	if err != nil {
 		return nil, err
 	}
+	if verifier != nil {
+		// A new login password ends every other session, so that changing
+		// it locks out whoever stole a session (security review, finding 7).
+		if err := s.endOtherSessions(c); err != nil {
+			return nil, err
+		}
+	}
 	return J{"ServerProof": proof}, nil
 }
 
@@ -200,6 +207,9 @@ func (s *Server) updateLoginPassword(c *ctx) (J, error) {
 		return nil, err
 	}
 	if _, err := s.st.DB.Exec(`UPDATE users SET srp_salt=?, srp_verifier=? WHERE id=?`, salt, verifier, c.userID); err != nil {
+		return nil, err
+	}
+	if err := s.endOtherSessions(c); err != nil {
 		return nil, err
 	}
 	return J{"ServerProof": proof}, nil
