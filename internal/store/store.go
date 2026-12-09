@@ -437,6 +437,63 @@ CREATE TABLE IF NOT EXISTS upload_activity(
   revision_id TEXT PRIMARY KEY,
   at INTEGER NOT NULL
 );
+-- Proton Docs. Commits and updates are docs-proto messages whose content is
+-- encrypted by the clients; comment contents are encrypted too.
+CREATE TABLE IF NOT EXISTS doc_commits(
+  id TEXT PRIMARY KEY,
+  volume_id TEXT NOT NULL,
+  link_id TEXT NOT NULL,
+  data BLOB NOT NULL,              -- serialized Commit
+  created INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS doc_commits_doc ON doc_commits(volume_id, link_id);
+CREATE TABLE IF NOT EXISTS doc_updates(
+  seq INTEGER PRIMARY KEY AUTOINCREMENT,
+  volume_id TEXT NOT NULL,
+  link_id TEXT NOT NULL,
+  data BLOB NOT NULL,              -- serialized DocumentUpdate not yet in a commit
+  created INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS doc_updates_doc ON doc_updates(volume_id, link_id, seq);
+CREATE TABLE IF NOT EXISTS doc_locks(
+  volume_id TEXT NOT NULL,
+  link_id TEXT NOT NULL,
+  lock_id TEXT NOT NULL,
+  commit_id TEXT NOT NULL,
+  expires INTEGER NOT NULL,
+  PRIMARY KEY(volume_id, link_id)
+);
+CREATE TABLE IF NOT EXISTS doc_threads(
+  id TEXT PRIMARY KEY,
+  volume_id TEXT NOT NULL,
+  link_id TEXT NOT NULL,
+  mark TEXT NOT NULL,
+  type INTEGER NOT NULL,           -- 1 comment, 2 suggestion
+  state INTEGER NOT NULL,          -- 1 active, 2 resolved, 4 accepted, 5 rejected
+  created INTEGER NOT NULL,
+  modified INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS doc_threads_doc ON doc_threads(volume_id, link_id);
+CREATE TABLE IF NOT EXISTS doc_comments(
+  id TEXT PRIMARY KEY,
+  thread_id TEXT NOT NULL REFERENCES doc_threads(id) ON DELETE CASCADE,
+  parent_id TEXT,
+  type INTEGER NOT NULL,
+  content TEXT NOT NULL,           -- encrypted by the client
+  author_email TEXT,               -- NULL for an anonymous public-link visitor
+  author_user_id TEXT,
+  author_url_id TEXT,              -- public link the anonymous author used
+  created INTEGER NOT NULL,
+  modified INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS doc_comments_thread ON doc_comments(thread_id, created);
+CREATE TABLE IF NOT EXISTS doc_recents(
+  user_id TEXT NOT NULL,
+  volume_id TEXT NOT NULL,
+  link_id TEXT NOT NULL,
+  last_open INTEGER NOT NULL,
+  PRIMARY KEY(user_id, volume_id, link_id)
+);
 `
 
 // Store wraps the database handle.

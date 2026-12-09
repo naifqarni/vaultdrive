@@ -28,7 +28,11 @@ Login, keys, first volume, folders, rename, move, trash, block upload and downlo
 
 ## Not planned unless asked
 
-Payments and plans, organisations, abuse reports, and the collaborative documents editor, which needs a separate realtime service.
+Payments and plans, organisations, abuse reports.
+
+## Proton Docs and Sheets
+
+The Docs API and the real-time relay are implemented (see [inventory/docs.md](inventory/docs.md)). Still open: the image proxy (`/core/v4/images`), comment notification e-mails, and running the real Docs client against the server.
 
 ## Work that can be done in parallel
 
