@@ -47,15 +47,9 @@ func (s *Server) coreRoutes() {
 	s.handle("GET /core/v4/keys/salts", true, s.getSalts)
 	s.handle("GET /core/v4/keys/all", true, s.getPublicKeys)
 	s.accountRoutes()
-	// The account-wide event stream carries nothing yet: drive changes are
-	// delivered through the per-volume stream.
-	for _, p := range []string{"/core/v4/events/latest", "/core/v5/events/latest", "/core/v6/events/latest"} {
-		s.handle("GET "+p, true, func(c *ctx) (J, error) { return J{"EventID": "0"}, nil })
-	}
-	for _, p := range []string{"/core/v4/events/{id}", "/core/v5/events/{id}", "/core/v6/events/{id}"} {
-		s.handle("GET "+p, true, func(c *ctx) (J, error) {
-			return J{"EventID": c.r.PathValue("id"), "More": 0, "Refresh": 0}, nil
-		})
+	for _, v := range []string{"v4", "v5", "v6"} {
+		s.handle("GET /core/"+v+"/events/latest", true, s.coreLatestEvent)
+		s.handle("GET /core/"+v+"/events/{id}", true, s.coreEvents)
 	}
 }
 
@@ -152,15 +146,9 @@ func (s *Server) authInfo(c *ctx) (J, error) {
 		return nil, err
 	}
 	id := newToken()
-	s.mu.Lock()
-	now := time.Now()
-	for k, v := range s.srp {
-		if v.expires.Before(now) {
-			delete(s.srp, k)
-		}
+	if err := s.putSRP(id, &srpSession{server: srv, user: userID, name: strings.ToLower(req.Username), expires: time.Now().Add(srpSessionTTL)}); err != nil {
+		return nil, err
 	}
-	s.srp[id] = &srpSession{server: srv, user: userID, name: strings.ToLower(req.Username), expires: now.Add(srpSessionTTL)}
-	s.mu.Unlock()
 	return J{
 		"Version":         4,
 		"Modulus":         srpmod.Signed,
@@ -181,32 +169,22 @@ func (s *Server) authLogin(c *ctx) (J, error) {
 	name := strings.ToLower(req.Username)
 	wrong := errf(http.StatusUnprocessableEntity, codeWrongCredentials, "Incorrect login credentials. Please try again")
 
-	s.mu.Lock()
-	sess := s.srp[req.SRPSession]
-	delete(s.srp, req.SRPSession)
-	fc := s.fails[name]
-	if fc != nil && time.Since(fc.since) > loginFailWindow {
-		delete(s.fails, name)
-		fc = nil
+	sess := s.takeSRP(req.SRPSession)
+	if sess != nil && sess.name != name {
+		sess = nil // a challenge for another login name
 	}
-	blocked := fc != nil && fc.n >= maxLoginFails
-	s.mu.Unlock()
-	if blocked {
+	failKey := loginFailKey(sess, req.Username)
+	if s.blocked(failKey) {
 		// 422, not 429: clients retry a 429 after Retry-After (and Windows
 		// blocks the whole host), while a 422 ends the attempt cleanly.
 		return nil, errf(422, codeTooManyAttempts, "Too many failed login attempts. Please try again later")
 	}
 
 	fail := func() (J, error) {
-		s.mu.Lock()
-		if s.fails[name] == nil {
-			s.fails[name] = &failCount{since: time.Now()}
-		}
-		s.fails[name].n++
-		s.mu.Unlock()
+		s.failed(failKey)
 		return nil, wrong
 	}
-	if sess == nil || sess.name != name || sess.expires.Before(time.Now()) {
+	if sess == nil || sess.expires.Before(time.Now()) {
 		return fail()
 	}
 	eph, err1 := base64.StdEncoding.DecodeString(req.ClientEphemeral)
@@ -218,9 +196,7 @@ func (s *Server) authLogin(c *ctx) (J, error) {
 	if err != nil || sess.user == "" {
 		return fail()
 	}
-	s.mu.Lock()
-	delete(s.fails, name)
-	s.mu.Unlock()
+	s.succeeded(failKey)
 
 	uid, access, refresh, err := s.newSession(sess.user)
 	if err != nil {
@@ -242,7 +218,9 @@ func (s *Server) authLogin(c *ctx) (J, error) {
 	res["2FA"] = J{"Enabled": 0, "TOTP": 0, "FIDO2": J{"AuthenticationOptions": nil, "RegisteredKeys": []any{}}}
 	res["TemporaryPassword"] = 0
 	res["LocalID"] = localID
-	res["EventID"] = "0"
+	if res["EventID"], err = s.latestUserEvent(sess.user); err != nil {
+		return nil, err
+	}
 	return res, nil
 }
 
@@ -323,21 +301,30 @@ func (s *Server) primaryEmail(userID string) (string, error) {
 }
 
 func (s *Server) getUser(c *ctx) (J, error) {
-	var name, display string
-	var maxSpace, created int64
-	if err := s.st.DB.QueryRow(`SELECT name, display_name, max_space, created FROM users WHERE id=?`, c.userID).
-		Scan(&name, &display, &maxSpace, &created); err != nil {
-		return nil, err
-	}
-	email, err := s.primaryEmail(c.userID)
-	if err != nil && !errors.Is(err, sql.ErrNoRows) {
-		return nil, err // a freshly signed-up user has no address yet
-	}
-	used, err := s.usedSpace(s.st.DB, c.userID)
+	u, err := s.userJSON(c.userID)
 	if err != nil {
 		return nil, err
 	}
-	rows, err := s.st.DB.Query(`SELECT id, private_key, is_primary FROM user_keys WHERE user_id=? ORDER BY is_primary DESC`, c.userID)
+	return J{"User": u}, nil
+}
+
+// userJSON is the User object of core/v4/users and of core events.
+func (s *Server) userJSON(userID string) (J, error) {
+	var name, display string
+	var maxSpace, created int64
+	if err := s.st.DB.QueryRow(`SELECT name, display_name, max_space, created FROM users WHERE id=?`, userID).
+		Scan(&name, &display, &maxSpace, &created); err != nil {
+		return nil, err
+	}
+	email, err := s.primaryEmail(userID)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return nil, err // a freshly signed-up user has no address yet
+	}
+	used, err := s.usedSpace(s.st.DB, userID)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := s.st.DB.Query(`SELECT id, private_key, is_primary FROM user_keys WHERE user_id=? ORDER BY is_primary DESC`, userID)
 	if err != nil {
 		return nil, err
 	}
@@ -351,8 +338,8 @@ func (s *Server) getUser(c *ctx) (J, error) {
 		}
 		keys = append(keys, J{"ID": id, "Version": 3, "Primary": primary, "Active": 1, "PrivateKey": pk, "RecoverySecret": nil, "RecoverySecretSignature": nil})
 	}
-	return J{"User": J{
-		"ID": c.userID, "Name": name, "DisplayName": display, "Email": email,
+	return J{
+		"ID": userID, "Name": name, "DisplayName": display, "Email": email,
 		"Currency": "USD", "Credit": 0, "Type": 1, "CreateTime": created,
 		"MaxSpace": maxSpace, "MaxUpload": maxSpace, "UsedSpace": used,
 		"ProductUsedSpace": J{"Calendar": 0, "Contact": 0, "Drive": used, "Mail": 0, "Pass": 0},
@@ -360,7 +347,7 @@ func (s *Server) getUser(c *ctx) (J, error) {
 		"Subscribed": 0, "Services": 4, "Role": 0, "Private": 1, "Delinquent": 0,
 		"MnemonicStatus": 0, "ToMigrate": 0, "Idle": 0,
 		"Keys": keys,
-	}}, rows.Err()
+	}, rows.Err()
 }
 
 func (s *Server) getAddresses(c *ctx) (J, error) {
