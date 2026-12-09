@@ -190,6 +190,7 @@ POST /contacts/v4/contacts
 POST /core/v4/addresses/setup
 POST /core/v4/auth
 POST /core/v4/auth/info
+POST /core/v4/auth/refresh
 POST /core/v4/devices
 POST /core/v4/keys/address
 POST /core/v4/keys/setup

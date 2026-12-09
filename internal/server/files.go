@@ -270,6 +270,7 @@ func (s *Server) requestBlockUpload(c *ctx) (J, error) {
 		AddressID          *string
 		BlockList          []struct {
 			Index        int
+			Size         int64
 			EncSignature *string
 			Verifier     *struct{ Token string }
 		}
@@ -280,6 +281,14 @@ func (s *Server) requestBlockUpload(c *ctx) (J, error) {
 	}
 	if len(req.BlockList)+len(req.ThumbnailList) > maxBatch {
 		return nil, errBadInput
+	}
+	seen, declared := map[int]bool{}, int64(0)
+	for _, b := range req.BlockList {
+		if seen[b.Index] || b.Size < 0 {
+			return nil, errBadInput
+		}
+		seen[b.Index] = true
+		declared += b.Size
 	}
 	volumeID := ""
 	if req.VolumeID != nil {
@@ -292,6 +301,11 @@ func (s *Server) requestBlockUpload(c *ctx) (J, error) {
 		return nil, err
 	}
 	if err := a.need(s.st.DB, req.LinkID, permWrite); err != nil {
+		return nil, err
+	}
+	// Refuse early when the declared block sizes cannot fit (clients that
+	// send no sizes are still checked when the blocks arrive).
+	if err := s.quotaLeft(volumeID, declared); err != nil {
 		return nil, err
 	}
 	var email sql.NullString
