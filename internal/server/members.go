@@ -496,7 +496,7 @@ func (s *Server) memberJSON(r memberRow, selfUserID string, withAddresses bool) 
 	}
 	out["UsedSpace"] = used
 	var twoFA int
-	s.st.DB.QueryRow(`SELECT (SELECT COUNT(*) FROM totp WHERE user_id=?1) + 2*(SELECT COUNT(*)>0 FROM fido2_keys WHERE user_id=?1)`, uid).Scan(&twoFA)
+	s.st.DB.QueryRow(`SELECT (SELECT COUNT(*) FROM totp WHERE user_id=?1) + CASE WHEN EXISTS(SELECT 1 FROM fido2_keys WHERE user_id=?1) THEN 2 ELSE 0 END`, uid).Scan(&twoFA)
 	out["2faStatus"] = twoFA
 
 	// The user keys: the organization's copy for readable members, so that
