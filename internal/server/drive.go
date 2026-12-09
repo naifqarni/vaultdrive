@@ -223,7 +223,7 @@ func (s *Server) volumeJSON(id string) (J, error) {
 	return J{
 		"ID": id, "VolumeID": id, "CreationTime": created, "CreateTime": created, "ModifyTime": modified,
 		"MaxSpace": maxSpace, "UsedSpace": used, "DownloadedBytes": 0, "UploadedBytes": used,
-		"State": state, "Type": 1, "RestoreStatus": nil,
+		"State": state, "Type": volumeType(s.st.DB, id), "RestoreStatus": nil,
 		"Share": J{"ShareID": shareID, "ID": shareID, "LinkID": linkID},
 	}, nil
 }
@@ -231,7 +231,7 @@ func (s *Server) volumeJSON(id string) (J, error) {
 // mainVolume returns the caller's active regular volume ID.
 func (s *Server) mainVolume(userID string) (string, error) {
 	var id string
-	err := s.st.DB.QueryRow(`SELECT id FROM volumes WHERE user_id=? AND state=1 ORDER BY created LIMIT 1`, userID).Scan(&id)
+	err := s.st.DB.QueryRow(`SELECT id FROM volumes WHERE user_id=? AND state=1 AND id NOT IN (SELECT volume_id FROM photo_volumes) ORDER BY created LIMIT 1`, userID).Scan(&id)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", errf(http.StatusUnprocessableEntity, codeNotExists, "Volume does not exist")
 	}
@@ -336,7 +336,7 @@ func (s *Server) createVolume(c *ctx) (J, error) {
 	volumeID, shareID, linkID, now := store.NewID(), store.NewID(), store.NewID(), store.Now()
 	err = s.st.Tx(func(tx *sql.Tx) error {
 		var n int
-		if err := tx.QueryRow(`SELECT COUNT(*) FROM volumes WHERE user_id=? AND state=1`, c.userID).Scan(&n); err != nil {
+		if err := tx.QueryRow(`SELECT COUNT(*) FROM volumes WHERE user_id=? AND state=1 AND id NOT IN (SELECT volume_id FROM photo_volumes)`, c.userID).Scan(&n); err != nil {
 			return err
 		}
 		if n > 0 {
@@ -378,7 +378,7 @@ func (s *Server) shareJSON(userID, shareID string) (J, error) {
 		return nil, err
 	}
 	return J{
-		"ShareID": shareID, "VolumeID": volumeID, "Type": typ, "State": 1, "VolumeType": 1, "Creator": creator,
+		"ShareID": shareID, "VolumeID": volumeID, "Type": typ, "State": 1, "VolumeType": volumeType(s.st.DB, volumeID), "Creator": creator,
 		"Locked": false, "CreateTime": created, "ModifyTime": created, "CreationTime": created, "LinkID": linkID,
 		"PermissionsMask": 0, "LinkType": linkType, "Flags": map[bool]int{true: 1, false: 0}[typ == 1], "BlockSize": 4 << 20,
 		"VolumeSoftDeleted": false, "Key": key, "Passphrase": pass, "PassphraseSignature": passSig,
@@ -532,7 +532,7 @@ func activeFolder(q querier, volumeID, id string) (*link, error) {
 	if err != nil {
 		return nil, err
 	}
-	if p.Type != linkFolder || p.State != stateActive {
+	if (p.Type != linkFolder && p.Type != linkAlbum) || p.State != stateActive {
 		return nil, errf(http.StatusUnprocessableEntity, codeInvalidRequirements, "The parent folder is not available")
 	}
 	return p, nil
