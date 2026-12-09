@@ -44,6 +44,8 @@ npx playwright install chromium      # skip if Chromium is already installed
 
 npm run build:client                 # about 10 minutes the first time
 
+scripts/start-server.sh              # builds the server, adds the test user, starts it on :8080
+
 API_TARGET=http://127.0.0.1:8080 \
 E2E_USERNAME=alice E2E_PASSWORD='correct horse' \
 npm test
