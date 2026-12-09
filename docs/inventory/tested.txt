@@ -47,6 +47,7 @@ GET /core/v4/addresses
 GET /core/v4/addresses/{id}
 GET /core/v4/auth/modulus
 GET /core/v4/auth/scopes
+GET /core/v4/captcha
 GET /core/v4/domains/available
 GET /core/v4/events/latest
 GET /core/v4/events/{id}
