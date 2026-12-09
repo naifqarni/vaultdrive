@@ -85,3 +85,6 @@ PUT /core/v4/settings/welcome
 PUT /core/v4/users/lock
 PUT /core/v4/users/password
 PUT /core/v4/users/unlock
+GET /core/v4/users/invitations/{id}
+POST /core/v4/users/invitations/{id}/accept
+POST /core/v4/users/invitations/{id}/reject
