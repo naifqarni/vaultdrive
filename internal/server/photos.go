@@ -45,7 +45,6 @@ const (
 	maxAlbumsPerVolume     = 10000
 	maxPhotosPerAlbum      = 100000
 	timelinePageSize       = 500
-	recentlyAccessedBatch  = 50
 	tagMigrationClientLife = 3600 // seconds a client keeps its claim on the tag migration
 )
 
@@ -82,6 +81,7 @@ func (s *Server) photoRoutes() {
 	s.handle("GET /drive/photos/albums/shared-with-me", true, s.albumsSharedWithMe)
 	s.handle("GET /drive/photos/migrate-legacy", true, s.legacyMigrationStatus)
 	s.handle("POST /drive/photos/migrate-legacy", true, s.startLegacyMigration)
+	// Same report as POST /drive/recently-accessed-items (misc.go).
 	s.handle("POST /drive/photos/recently-accessed-items", true, s.reportRecentlyAccessed)
 }
 
@@ -96,6 +96,24 @@ func volumeType(q querier, volumeID string) int {
 		return volumeTypePhotos
 	}
 	return volumeTypeRegular
+}
+
+// ownVolume checks that the caller owns the volume in the path. Photos and
+// albums are not shared between users yet, so every photo route is owner-only.
+func (c *ctx) ownVolume() (string, error) {
+	a, err := c.access()
+	if err != nil {
+		return "", err
+	}
+	if err := a.ownerOnly(); err != nil {
+		return "", err
+	}
+	return a.volumeID, nil
+}
+
+// ownerAccess is the access of a volume's owner, for rendering links.
+func ownerAccess(userID, volumeID string) *access {
+	return &access{userID: userID, volumeID: volumeID, owner: true, roots: map[string]int{}}
 }
 
 // photoVolume checks that the volume in the path is a photos volume of the caller.
@@ -451,17 +469,17 @@ func photoAlbumsOf(q querier, l *link, contentHash string) ([]J, error) {
 }
 
 // photoLinkJSON renders a link of a photos volume: a photo, an album or a folder.
-func (s *Server) photoLinkJSON(q querier, l *link, email string) (J, error) {
+func (s *Server) photoLinkJSON(q querier, a *access, l *link, email string) (J, error) {
 	switch l.Type {
 	case linkAlbum:
 		folderLike := *l
 		folderLike.Type = linkFolder
-		out, err := s.linkJSON(q, &folderLike, email)
+		out, err := s.linkJSON(q, a, &folderLike, email)
 		if err != nil {
 			return nil, err
 		}
 		out["Link"].(J)["Type"] = linkAlbum
-		_, a, err := getAlbum(q, l.VolumeID, l.ID)
+		_, al, err := getAlbum(q, l.VolumeID, l.ID)
 		if err != nil {
 			return nil, err
 		}
@@ -472,11 +490,11 @@ func (s *Server) photoLinkJSON(q querier, l *link, email string) (J, error) {
 		delete(out, "Folder")
 		delete(out, "File")
 		out["Photo"] = nil
-		out["Album"] = J{"Hidden": false, "Locked": a.Locked, "CoverLinkID": nullStr(a.Cover), "LastActivityTime": a.LastActivity,
+		out["Album"] = J{"Hidden": false, "Locked": al.Locked, "CoverLinkID": nullStr(al.Cover), "LastActivityTime": al.LastActivity,
 			"PhotoCount": count, "NodeHashKey": nullStr(l.HashKey), "XAttr": nullStr(l.XAttr)}
 		return out, nil
 	case linkFile:
-		out, err := s.linkJSON(q, l, email)
+		out, err := s.linkJSON(q, a, l, email)
 		if err != nil {
 			return nil, err
 		}
@@ -514,7 +532,7 @@ func (s *Server) photoLinkJSON(q querier, l *link, email string) (J, error) {
 		out["Photo"] = photo
 		return out, nil
 	}
-	out, err := s.linkJSON(q, l, email)
+	out, err := s.linkJSON(q, a, l, email)
 	if err != nil {
 		return nil, err
 	}
@@ -545,7 +563,7 @@ func (s *Server) loadPhotoLinks(c *ctx) (J, error) {
 		if err != nil {
 			return nil, err
 		}
-		j, err := s.photoLinkJSON(s.st.DB, l, email)
+		j, err := s.photoLinkJSON(s.st.DB, ownerAccess(c.userID, volumeID), l, email)
 		if err != nil {
 			return nil, err
 		}
@@ -580,7 +598,7 @@ func (s *Server) getPhotoShare(c *ctx) (J, error) {
 	if err != nil {
 		return nil, err
 	}
-	rootJSON, err := s.linkJSON(s.st.DB, root, email)
+	rootJSON, err := s.linkJSON(s.st.DB, ownerAccess(c.userID, volumeID), root, email)
 	if err != nil {
 		return nil, err
 	}
@@ -1797,38 +1815,4 @@ func (s *Server) findAlbumDuplicates(c *ctx) (J, error) {
 // between users is not implemented yet, so the list is empty.
 func (s *Server) albumsSharedWithMe(c *ctx) (J, error) {
 	return J{"Albums": []J{}, "AnchorID": nil, "More": false}, nil
-}
-
-// ---------------------------------------------------------------------------
-// Recently accessed
-
-func (s *Server) reportRecentlyAccessed(c *ctx) (J, error) {
-	var req struct {
-		RecentlyAccessedItems []struct {
-			VolumeID, LinkID string
-			AccessTime       int64
-		}
-	}
-	if err := c.body(&req); err != nil {
-		return nil, err
-	}
-	if len(req.RecentlyAccessedItems) == 0 || len(req.RecentlyAccessedItems) > recentlyAccessedBatch {
-		return nil, errBadInput
-	}
-	return J{}, s.st.Tx(func(tx *sql.Tx) error {
-		for _, it := range req.RecentlyAccessedItems {
-			if _, err := s.checkVolume(c.userID, it.VolumeID); err != nil {
-				continue // items the caller cannot reach are ignored
-			}
-			if _, err := getLink(tx, it.VolumeID, it.LinkID); err != nil {
-				continue
-			}
-			if _, err := tx.Exec(`INSERT INTO photo_recently_accessed(user_id,volume_id,link_id,access_time) VALUES(?,?,?,?)
-				ON CONFLICT(user_id,link_id) DO UPDATE SET access_time=MAX(access_time, excluded.access_time)`,
-				c.userID, it.VolumeID, it.LinkID, it.AccessTime); err != nil {
-				return err
-			}
-		}
-		return nil
-	})
 }

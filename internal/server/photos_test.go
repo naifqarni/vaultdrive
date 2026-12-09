@@ -78,7 +78,7 @@ func ids(list []any, field string) []string {
 func same(a []string, b ...string) bool { return fmt.Sprint(a) == fmt.Sprint(b) }
 
 // expectErr checks a failed call's status and code.
-func (c *client) expectErr(code float64, method, path string, body any) J {
+func (c *client) photoErr(code float64, method, path string, body any) J {
 	c.t.Helper()
 	status, res := c.call(method, path, body)
 	if status != 422 || res["Code"] != code {
@@ -119,14 +119,14 @@ func TestPhotoVolumeAndShare(t *testing.T) {
 		t.Fatalf("login: %v", res)
 	}
 	regular, _ := c.bootstrap()
-	c.expectErr(2501, "GET", "/drive/v2/shares/photos", nil)
-	c.expectErr(2501, "POST", "/drive/photos/migrate-legacy", nil)
+	c.photoErr(2501, "GET", "/drive/v2/shares/photos", nil)
+	c.photoErr(2501, "POST", "/drive/photos/migrate-legacy", nil)
 	if m := c.ok("GET", "/drive/photos/migrate-legacy", nil); m["OldVolumeID"] != regular || m["NewVolumeID"] != nil {
 		t.Fatalf("migration status before: %v", m)
 	}
 
 	pv, root := c.photoVolume()
-	c.expectErr(2500, "POST", "/drive/photos/volumes", J{
+	c.photoErr(2500, "POST", "/drive/photos/volumes", J{
 		"Share": J{"AddressID": c.ok("GET", "/core/v4/addresses", nil)["Addresses"].([]any)[0].(J)["ID"], "Key": "k", "Passphrase": "p", "PassphraseSignature": "s"},
 		"Link":  J{"Name": "n", "NodeKey": "k", "NodePassphrase": "p", "NodePassphraseSignature": "s", "NodeHashKey": "h"},
 	})
@@ -144,10 +144,10 @@ func TestPhotoVolumeAndShare(t *testing.T) {
 		t.Fatalf("migration status after: %v", m)
 	}
 	// Photo routes refuse a regular volume.
-	c.expectErr(2501, "GET", "/drive/volumes/"+regular+"/photos", nil)
+	c.photoErr(2501, "GET", "/drive/volumes/"+regular+"/photos", nil)
 
 	// Old clients that keep photos in a share of the regular volume are told to update.
-	c.expectErr(2000, "POST", "/drive/volumes/"+regular+"/photos/share", nil)
+	c.photoErr(2000, "POST", "/drive/volumes/"+regular+"/photos/share", nil)
 
 	// Such a share, once emptied, can be deleted.
 	if _, err := st.DB.Exec(`INSERT INTO links(id,volume_id,parent_id,type,state,name,node_key,node_passphrase,node_passphrase_sig,created,modified)
@@ -158,9 +158,9 @@ func TestPhotoVolumeAndShare(t *testing.T) {
 		VALUES('legacy-share',?,4,'legacy-root','a','a','a','k','p','s',0)`, regular); err != nil {
 		t.Fatal(err)
 	}
-	c.expectErr(2501, "DELETE", "/drive/volumes/"+regular+"/photos/share/"+share["Share"].(J)["ShareID"].(string), nil)
+	c.photoErr(2501, "DELETE", "/drive/volumes/"+regular+"/photos/share/"+share["Share"].(J)["ShareID"].(string), nil)
 	c.ok("DELETE", "/drive/volumes/"+regular+"/photos/share/legacy-share", nil)
-	c.expectErr(2501, "DELETE", "/drive/volumes/"+regular+"/photos/share/legacy-share", nil)
+	c.photoErr(2501, "DELETE", "/drive/volumes/"+regular+"/photos/share/legacy-share", nil)
 
 	c.ok("GET", "/drive/photos/albums/shared-with-me", nil)
 }
@@ -214,7 +214,7 @@ func TestPhotoTimeline(t *testing.T) {
 	c.ok("PUT", pp+"/links/"+p1+"/capture-time", J{"CaptureTime": 50})
 	c.ok("POST", pp+"/links/"+p1+"/tags", J{"Tags": []int{3, 4}})
 	c.ok("DELETE", pp+"/links/"+p1+"/tags", J{"Tags": []int{3}})
-	c.expectErr(2001, "POST", pp+"/links/"+p1+"/tags", J{"Tags": []int{12}})
+	c.photoErr(2001, "POST", pp+"/links/"+p1+"/tags", J{"Tags": []int{12}})
 	c.ok("POST", pp+"/links/"+p1+"/favorite", nil)
 	ph = c.photoLinks(pv, p1)[p1]["Photo"].(J)
 	if ph["CaptureTime"].(float64) != 50 || fmt.Sprint(ph["Tags"]) != "[0 4]" {
@@ -223,7 +223,7 @@ func TestPhotoTimeline(t *testing.T) {
 
 	rev := ph["ActiveRevision"].(J)["RevisionID"].(string)
 	c.ok("PUT", pp+"/links/"+p1+"/revisions/"+rev+"/xattr", J{"SignatureEmail": "alice@example.test", "XAttr": "new-xattr"})
-	c.expectErr(2001, "PUT", pp+"/links/"+p1+"/revisions/"+rev+"/xattr", J{"SignatureEmail": "mallory@example.test", "XAttr": "x"})
+	c.photoErr(2001, "PUT", pp+"/links/"+p1+"/revisions/"+rev+"/xattr", J{"SignatureEmail": "mallory@example.test", "XAttr": "x"})
 	if x := c.photoLinks(pv, p1)[p1]["Photo"].(J)["ActiveRevision"].(J)["XAttr"]; x != "new-xattr" {
 		t.Fatalf("xattr: %v", x)
 	}
@@ -255,7 +255,7 @@ func TestPhotoTimeline(t *testing.T) {
 	c.ok("POST", "/drive/photos/recently-accessed-items", J{"RecentlyAccessedItems": []J{
 		{"VolumeID": pv, "LinkID": p1, "AccessTime": 1000}, {"VolumeID": pv, "LinkID": "unknown", "AccessTime": 1000}}})
 	var n int
-	st.DB.QueryRow(`SELECT COUNT(*) FROM photo_recently_accessed`).Scan(&n)
+	st.DB.QueryRow(`SELECT COUNT(*) FROM recently_accessed`).Scan(&n)
 	if n != 1 {
 		t.Fatalf("recently accessed rows: %d", n)
 	}
@@ -282,7 +282,7 @@ func TestAlbums(t *testing.T) {
 			"SignatureEmail": "alice@example.test", "NodeKey": "k", "NodeHashKey": "hk:" + name, "XAttr": nil}
 	}
 	a := c.ok("POST", pp+"/albums", J{"Locked": false, "Link": albumLink("holiday")})["Album"].(J)["Link"].(J)["LinkID"].(string)
-	c.expectErr(2500, "POST", pp+"/albums", J{"Locked": false, "Link": albumLink("holiday")})
+	c.photoErr(2500, "POST", pp+"/albums", J{"Locked": false, "Link": albumLink("holiday")})
 	b := c.ok("POST", "/drive/v3/photos/volumes/"+pv+"/albums", J{"ParentLinkID": root, "NodeKey": "k", "Name": "enc:b", "NameHash": "hash:b"})["Album"].(J)["Link"].(J)["LinkID"].(string)
 	albums := c.ok("GET", pp+"/albums", nil)["Albums"].([]any)
 	if !same(ids(albums, "LinkID"), a, b) || albums[0].(J)["PhotoCount"].(float64) != 0 {
@@ -317,7 +317,7 @@ func TestAlbums(t *testing.T) {
 
 	c.ok("PUT", pp+"/albums/"+a, J{"CoverLinkID": p2, "Link": J{"Name": "enc:summer", "Hash": "hash:summer", "OriginalHash": "hash:holiday",
 		"NameSignatureEmail": "alice@example.test"}})
-	c.expectErr(2000, "PUT", pp+"/albums/"+a, J{"CoverLinkID": p3})
+	c.photoErr(2000, "PUT", pp+"/albums/"+a, J{"CoverLinkID": p3})
 
 	// A photo uploaded straight into the album is not in the timeline.
 	p4 := c.photo(pv, a, "p4", 400, "", nil)
@@ -369,7 +369,7 @@ func TestAlbums(t *testing.T) {
 
 	// Making a photo that only lives in an album a favorite moves it to the timeline.
 	p5 := c.photo(pv, b, "p5", 500, "", nil)
-	c.expectErr(2000, "POST", pp+"/links/"+p5+"/favorite", nil)
+	c.photoErr(2000, "POST", pp+"/links/"+p5+"/favorite", nil)
 	fav := c.ok("POST", pp+"/links/"+p5+"/favorite", J{"PhotoData": J{"Hash": "hash:p5", "Name": "enc:p5", "NameSignatureEmail": "alice@example.test",
 		"NodePassphrase": "p", "ContentHash": "ch:p5", "RelatedPhotos": []J{}}})
 	if fav["LinkID"] != p5 || fav["VolumeID"] != pv {
@@ -381,7 +381,7 @@ func TestAlbums(t *testing.T) {
 
 	// Deleting an album that holds uploaded photos needs DeleteAlbumPhotos=1.
 	p6 := c.photo(pv, a, "p6", 600, "", nil)
-	res = c.expectErr(200302, "DELETE", pp+"/albums/"+a, nil)
+	res = c.photoErr(200302, "DELETE", pp+"/albums/"+a, nil)
 	if !same(toStrings(res["Details"].(J)["ChildLinkIDs"]), p6) {
 		t.Fatalf("album not empty: %v", res)
 	}
