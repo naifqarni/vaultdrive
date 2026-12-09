@@ -72,6 +72,9 @@ func readLines(path string) []string {
 func area(route string) string {
 	p := strings.SplitN(route, " ", 2)[1]
 	seg := strings.Split(strings.TrimPrefix(p, "/"), "/")
+	if seg[0] == "docs" || seg[0] == "websockets" {
+		return "Docs (documents, comments, real-time)"
+	}
 	if seg[0] != "drive" {
 		if seg[0] == "core" || seg[0] == "auth" || seg[0] == "account" || seg[0] == "users" || seg[0] == "keys" || seg[0] == "addresses" || seg[0] == "settings" {
 			return "Account (login, keys, sessions)"

@@ -24,16 +24,18 @@ The inventory is one route list per client in `docs/inventory/<client>-api.txt`,
 | SDK and CLI | 211 | 204 (96%) | 183 (86%) |
 | Android | 202 | 201 (99%) | 175 (86%) |
 | Apple | 170 | 170 (100%) | 153 (90%) |
+| Docs | 35 | 34 (97%) | 34 (97%) |
 | Web | 203 | 178 (87%) | 169 (83%) |
 | Windows | 74 | 74 (100%) | 72 (97%) |
-| **All clients (distinct routes)** | 417 | 384 (92%) | 334 (80%) |
+| **All clients (distinct routes)** | 450 | 416 (92%) | 366 (81%) |
 
 **By feature area (all clients)**
 
 | Area | Routes | Implemented | Contract-tested |
 |---|---:|---:|---:|
-| Account (login, keys, sessions) | 164 | 149 (90%) | 135 (82%) |
+| Account (login, keys, sessions) | 165 | 149 (90%) | 135 (81%) |
 | Computers (sync devices) | 5 | 5 (100%) | 5 (100%) |
+| Docs (documents, comments, real-time) | 32 | 32 (100%) | 32 (100%) |
 | Events | 5 | 5 (100%) | 5 (100%) |
 | Files, revisions and blocks | 29 | 24 (82%) | 24 (82%) |
 | Folders and links | 21 | 19 (90%) | 18 (85%) |
@@ -87,6 +89,7 @@ docker compose exec vaultdrive vaultdrive user add -name alice -email alice@exam
 | `cmd/vaultdrive` | The server binary and its `user add`, `backup` and `healthcheck` commands |
 | `deploy/` | Docker Compose stack, Caddyfile and example config |
 | `internal/server` | HTTP API: `core.go` (login, keys), `drive.go` (volumes, shares, folders, trash, events), `files.go` (uploads, revisions, blocks) |
+| `internal/rts` | The Proton Docs real-time relay: protobuf framing, connection tokens, rooms |
 | `internal/store` | SQLite schema and helpers |
 | `internal/account` | Account and key provisioning |
 | `internal/srpmod` | The signed SRP modulus that clients expect |
