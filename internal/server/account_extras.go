@@ -58,8 +58,16 @@ func (s *Server) accountExtraRoutes() {
 		return J{"PaymentMethods": J{"InApp": J{"State": 0, "Reason": "Payments are not available on this server"}}}, nil
 	})
 	s.handle("GET /payments/v5/resources/icons/{iconName}", false, func(c *ctx) (J, error) { return nil, errNotFound })
+	// The free plan the apps describe at sign-up and in storage upsells: the
+	// storage a signed-up account gets, in every field the apps read.
 	s.handle("GET /payments/v4/plans/default", false, func(c *ctx) (J, error) {
-		return J{"Plans": J{"Type": 1, "Name": "free", "Title": "Free"}}, nil
+		quota := s.cfg.SignupQuota
+		if quota <= 0 {
+			quota = defaultSignupQuota
+		}
+		return J{"Plans": J{"Type": 1, "Name": "free", "Title": "Free", "State": 1, "Currency": "USD",
+			"MaxSpace": quota, "MaxBaseSpace": quota, "MaxDriveSpace": quota, "MaxRewardSpace": quota,
+			"MaxBaseRewardSpace": quota, "MaxDriveRewardSpace": quota, "MaxAddresses": 1, "MaxMembers": 1}}, nil
 	})
 	s.handle("GET /payments/v4/subscription/latest", true, func(c *ctx) (J, error) { return J{"LastSubscriptionEnd": 0}, nil })
 	s.handle("GET /payments/v5/plans", false, func(c *ctx) (J, error) { return J{"Plans": []J{}}, nil })

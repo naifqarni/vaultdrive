@@ -106,7 +106,8 @@
 		}
 		root * /srv/web/drive
 		handle /login* {
-			try_files {path} /login.html
+			# An SSO build has no login.html: index.html takes the forked session.
+			try_files {path} /login.html /index.html
 			file_server
 		}
 		handle /urls* {
