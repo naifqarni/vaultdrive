@@ -1,0 +1,15 @@
+{
+  "name": "cryptovectors",
+  "private": true,
+  "type": "module",
+  "description": "Generates internal/cryptocompat/testdata/vectors.json by running Proton's own client crypto code",
+  "scripts": {
+    "postinstall": "node apply-patch.mjs",
+    "generate": "tsx generate.mts ../../internal/cryptocompat/testdata/vectors.json"
+  },
+  "dependencies": {
+    "@protontech/crypto": "2.2.0",
+    "@protontech/drive-sdk": "0.25.0",
+    "tsx": "^4.20.0"
+  }
+}
