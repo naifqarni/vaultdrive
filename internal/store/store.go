@@ -160,6 +160,37 @@ CREATE TABLE IF NOT EXISTS devices(
   modified INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS devices_user ON devices(user_id, seq);
+
+-- Account area: per-session extras, sessions without a user, session forks
+-- and user settings.
+CREATE TABLE IF NOT EXISTS session_info(
+  uid TEXT PRIMARY KEY,
+  local_id INTEGER NOT NULL DEFAULT 0,
+  persistent INTEGER NOT NULL DEFAULT 0,
+  client_key TEXT,
+  parent_uid TEXT,                 -- set on a fork that ends with its parent
+  scope_until INTEGER NOT NULL DEFAULT 0  -- re-authenticated ("password" scope) until this time
+);
+CREATE TABLE IF NOT EXISTS guest_sessions(
+  uid TEXT PRIMARY KEY,
+  access_hash TEXT NOT NULL,
+  refresh_hash TEXT NOT NULL,
+  access_expires INTEGER NOT NULL,
+  created INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS session_forks(
+  selector TEXT PRIMARY KEY,
+  user_code TEXT UNIQUE,           -- set when the receiving device started the fork
+  user_id TEXT,                    -- NULL until a signed-in session pushes into it
+  parent_uid TEXT,
+  payload TEXT,
+  independent INTEGER NOT NULL DEFAULT 0,
+  expires INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS user_settings(
+  user_id TEXT PRIMARY KEY REFERENCES users(id),
+  data TEXT NOT NULL               -- JSON object of the values the user changed
+);
 `
 
 // Store wraps the database handle.

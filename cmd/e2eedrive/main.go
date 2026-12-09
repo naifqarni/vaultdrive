@@ -18,6 +18,7 @@ import (
 
 const usage = `Usage:
   e2eedrive serve    [-data DIR] [-listen ADDR] [-public-url URL]
+                     [-allow-signup] [-signup-quota-gb N] [-domain DOMAIN]
   e2eedrive user add [-data DIR] -name NAME -email EMAIL [-quota-gb N]
 
 "user add" reads the password from the E2EEDRIVE_PASSWORD environment
@@ -57,6 +58,9 @@ func serve(args []string) error {
 	data := fs.String("data", "./data", "data directory")
 	listen := fs.String("listen", "127.0.0.1:8080", "listen address")
 	publicURL := fs.String("public-url", "", "external base URL, e.g. https://drive.example.com (default: taken from each request)")
+	allowSignup := fs.Bool("allow-signup", false, "let anyone who can reach the server create an account")
+	signupQuota := fs.Int64("signup-quota-gb", 5, "storage quota of a signed-up account in GiB")
+	domain := fs.String("domain", "", "domain of new addresses (default: the server's host name)")
 	fs.Parse(args)
 
 	st, err := openStore(*data)
@@ -65,7 +69,10 @@ func serve(args []string) error {
 	}
 	defer st.Close()
 	log := slog.New(slog.NewTextHandler(os.Stderr, nil))
-	srv, err := server.New(server.Config{DataDir: *data, PublicURL: *publicURL, Logger: log}, st)
+	srv, err := server.New(server.Config{
+		DataDir: *data, PublicURL: *publicURL, Logger: log,
+		AllowSignup: *allowSignup, SignupQuota: *signupQuota << 30, Domain: *domain,
+	}, st)
 	if err != nil {
 		return err
 	}
