@@ -115,6 +115,10 @@ func TestPublicLinks(t *testing.T) {
 		t.Fatalf("security: %v", res)
 	}
 
+	if r := anon.ok("POST", "/drive/urls/"+token+"/folders/"+shared+"/delete_multiple", J{"Links": []J{{"LinkID": inner}}})["Responses"].([]any); r[0].(J)["Response"].(J)["Code"].(float64) == 1000 {
+		t.Fatal("a viewer deleted an item through the link")
+	}
+
 	// A signed-in user can save the link for later.
 	addrKey := alice.ok("GET", "/core/v4/addresses", nil)["Addresses"].([]any)[0].(J)["Keys"].([]any)[0].(J)["ID"]
 	bm := J{"BookmarkShareURL": J{"AddressID": addr, "AddressKeyID": addrKey, "EncryptedUrlPassword": "enc-pass"}}
