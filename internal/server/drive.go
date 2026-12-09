@@ -812,7 +812,8 @@ func (s *Server) moveLink(c *ctx) (J, error) {
 		if err := a.need(tx, req.ParentLinkID, permWrite); err != nil {
 			return err
 		}
-		if req.OriginalHash != l.NameHash.String {
+		// The legacy share route sends no OriginalHash; the v2 route does.
+		if req.OriginalHash != "" && req.OriginalHash != l.NameHash.String {
 			return errf(http.StatusUnprocessableEntity, codeInvalidRequirements, "The item was changed in the meantime")
 		}
 		if _, err := activeFolder(tx, volumeID, req.ParentLinkID); err != nil {
@@ -1229,17 +1230,11 @@ func (s *Server) listEventsV1(c *ctx) (J, error) {
 			} else if err != nil {
 				return nil, err
 			} else {
-				j, err := s.linkJSON(s.st.DB, a, l, email)
+				j, err := s.legacyLinkJSON(s.st.DB, a, l, email)
 				if err != nil {
 					return nil, err
 				}
-				flat := j["Link"].(J)
-				for k, v := range j {
-					if k != "Link" {
-						flat[k] = v
-					}
-				}
-				out["Link"] = flat
+				out["Link"] = j
 			}
 		}
 		events = append(events, out)
