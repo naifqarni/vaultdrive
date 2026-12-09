@@ -108,19 +108,19 @@ func (s *Server) revisionJSON(q querier, v *revision) (J, error) {
 }
 
 // fileLink loads the file link named in the path.
-func (c *ctx) fileLink(q querier) (string, *link, error) {
-	volumeID, err := c.ownVolume()
+func (c *ctx) fileLink(q querier, want int) (string, *link, error) {
+	a, err := c.access()
 	if err != nil {
 		return "", nil, err
 	}
-	l, err := getLink(q, volumeID, c.r.PathValue("linkID"))
+	l, err := a.link(q, c.r.PathValue("linkID"), want)
 	if err != nil {
 		return "", nil, err
 	}
 	if l.Type != linkFile {
 		return "", nil, errBadInput
 	}
-	return volumeID, l, nil
+	return a.volumeID, l, nil
 }
 
 type draftFileReq struct {
@@ -162,16 +162,20 @@ func insertDraftFile(tx *sql.Tx, volumeID string, req *draftFileReq) (linkID, re
 }
 
 func (s *Server) createDraftFile(c *ctx) (J, error) {
-	volumeID, err := c.ownVolume()
+	a, err := c.access()
 	if err != nil {
 		return nil, err
 	}
+	volumeID := a.volumeID
 	var req draftFileReq
 	if err := c.body(&req); err != nil {
 		return nil, err
 	}
 	var linkID, revisionID string
 	err = s.st.Tx(func(tx *sql.Tx) error {
+		if err := a.need(tx, req.ParentLinkID, permWrite); err != nil {
+			return err
+		}
 		linkID, revisionID, err = insertDraftFile(tx, volumeID, &req)
 		return err
 	})
@@ -215,7 +219,7 @@ func (s *Server) createDraftRevision(c *ctx) (J, error) {
 	}
 	var id string
 	err := s.st.Tx(func(tx *sql.Tx) error {
-		volumeID, l, err := c.fileLink(tx)
+		volumeID, l, err := c.fileLink(tx, permWrite)
 		if err != nil {
 			return err
 		}
@@ -239,7 +243,7 @@ func verificationCode(contentKeyPacket string) ([]byte, error) {
 }
 
 func (s *Server) getVerification(c *ctx) (J, error) {
-	_, l, err := c.fileLink(s.st.DB)
+	_, l, err := c.fileLink(s.st.DB, permWrite)
 	if err != nil {
 		return nil, err
 	}
@@ -277,7 +281,11 @@ func (s *Server) requestBlockUpload(c *ctx) (J, error) {
 	} else if req.ShareID != nil {
 		s.st.DB.QueryRow(`SELECT volume_id FROM shares WHERE id=?`, *req.ShareID).Scan(&volumeID)
 	}
-	if _, err := s.checkVolume(c.userID, volumeID); err != nil {
+	a, err := s.volumeAccess(c.userID, volumeID)
+	if err != nil {
+		return nil, err
+	}
+	if err := a.need(s.st.DB, req.LinkID, permWrite); err != nil {
 		return nil, err
 	}
 	var email sql.NullString
@@ -288,7 +296,7 @@ func (s *Server) requestBlockUpload(c *ctx) (J, error) {
 	}
 	base := c.baseURL()
 	uploadLinks, thumbLinks := []J{}, []J{}
-	err := s.st.Tx(func(tx *sql.Tx) error {
+	err = s.st.Tx(func(tx *sql.Tx) error {
 		rev, err := getRevision(tx, req.LinkID, req.RevisionID)
 		if err != nil {
 			return err
@@ -565,7 +573,7 @@ func (s *Server) commitRevision(c *ctx) (J, error) {
 		return nil, err
 	}
 	return J{}, s.st.Tx(func(tx *sql.Tx) error {
-		volumeID, l, err := c.fileLink(tx)
+		volumeID, l, err := c.fileLink(tx, permWrite)
 		if err != nil {
 			return err
 		}
@@ -581,7 +589,7 @@ func (s *Server) commitRevision(c *ctx) (J, error) {
 }
 
 func (s *Server) listRevisions(c *ctx) (J, error) {
-	_, l, err := c.fileLink(s.st.DB)
+	_, l, err := c.fileLink(s.st.DB, permRead)
 	if err != nil {
 		return nil, err
 	}
@@ -611,7 +619,7 @@ func (s *Server) listRevisions(c *ctx) (J, error) {
 }
 
 func (s *Server) getRevisionDetails(c *ctx) (J, error) {
-	_, l, err := c.fileLink(s.st.DB)
+	_, l, err := c.fileLink(s.st.DB, permRead)
 	if err != nil {
 		return nil, err
 	}
@@ -661,7 +669,7 @@ func (s *Server) getRevisionDetails(c *ctx) (J, error) {
 
 func (s *Server) deleteRevision(c *ctx) (J, error) {
 	err := s.st.Tx(func(tx *sql.Tx) error {
-		_, l, err := c.fileLink(tx)
+		_, l, err := c.fileLink(tx, permWrite)
 		if err != nil {
 			return err
 		}
@@ -685,7 +693,7 @@ func (s *Server) deleteRevision(c *ctx) (J, error) {
 // restoreRevision makes an older revision the active one again.
 func (s *Server) restoreRevision(c *ctx) (J, error) {
 	return J{}, s.st.Tx(func(tx *sql.Tx) error {
-		volumeID, l, err := c.fileLink(tx)
+		volumeID, l, err := c.fileLink(tx, permWrite)
 		if err != nil {
 			return err
 		}
@@ -710,10 +718,11 @@ func (s *Server) restoreRevision(c *ctx) (J, error) {
 }
 
 func (s *Server) getThumbnails(c *ctx) (J, error) {
-	volumeID, err := c.ownVolume()
+	a, err := c.access()
 	if err != nil {
 		return nil, err
 	}
+	volumeID := a.volumeID
 	var req struct{ ThumbnailIDs []string }
 	if err := c.body(&req); err != nil {
 		return nil, err
@@ -727,6 +736,15 @@ func (s *Server) getThumbnails(c *ctx) (J, error) {
 		var n int
 		if err := s.st.DB.QueryRow(`SELECT COUNT(*) FROM blocks WHERE id=? AND volume_id=? AND kind=1 AND uploaded=1 AND revision_id<>''`, id, volumeID).Scan(&n); err != nil {
 			return nil, err
+		}
+		if n == 1 && !a.owner {
+			var linkID string
+			if err := s.st.DB.QueryRow(`SELECT r.link_id FROM revisions r JOIN blocks b ON b.revision_id=r.id WHERE b.id=?`, id).Scan(&linkID); err != nil {
+				return nil, err
+			}
+			if a.need(s.st.DB, linkID, permRead) != nil {
+				n = 0
+			}
 		}
 		if n == 0 {
 			errs = append(errs, J{"ThumbnailID": id, "Error": "Thumbnail not found", "Code": codeNotExists})
@@ -760,10 +778,11 @@ type smallPart struct {
 }
 
 func (s *Server) smallUpload(c *ctx, newFile bool) (J, error) {
-	volumeID, err := c.ownVolume()
+	a, err := c.access()
 	if err != nil {
 		return nil, err
 	}
+	volumeID := a.volumeID
 	c.r.Body = http.MaxBytesReader(c.w, c.r.Body, maxSmallFileBody)
 	mr, err := c.r.MultipartReader()
 	if err != nil {
@@ -826,6 +845,9 @@ func (s *Server) smallUpload(c *ctx, newFile bool) (J, error) {
 	err = s.st.Tx(func(tx *sql.Tx) error {
 		var l *link
 		if newFile {
+			if err := a.need(tx, meta.ParentLinkID, permWrite); err != nil {
+				return err
+			}
 			linkID, revisionID, err = insertDraftFile(tx, volumeID, &draftFileReq{
 				ParentLinkID: meta.ParentLinkID, Name: meta.Name, Hash: meta.NameHash, MIMEType: meta.MIMEType, NodeKey: meta.NodeKey,
 				NodePassphrase: meta.NodePassphrase, NodePassphraseSignature: meta.NodePassphraseSignature,
@@ -837,7 +859,7 @@ func (s *Server) smallUpload(c *ctx, newFile bool) (J, error) {
 			}
 		} else {
 			linkID = c.r.PathValue("linkID")
-			if l, err = getLink(tx, volumeID, linkID); err != nil {
+			if l, err = a.link(tx, linkID, permWrite); err != nil {
 				return err
 			}
 			if l.Type != linkFile {

@@ -1,0 +1,597 @@
+package server
+
+import (
+	"database/sql"
+	"errors"
+	"net/http"
+
+	"github.com/naifqarni/endtoenddrive/internal/store"
+)
+
+// Sharing with other users of this server.
+//
+// The owner creates a "standard share" on a file or folder: a new key whose
+// passphrase is readable by the owner and, through one extra key packet per
+// person, by each invited user. An invitation carries that key packet. When
+// the invited user accepts, the invitation becomes a membership, and the
+// shared link with everything below it becomes reachable for them.
+
+const shareStandard = 2
+
+func (s *Server) sharingRoutes() {
+	s.handle("POST /drive/volumes/{volumeID}/shares", true, s.createShare)
+	s.handle("GET /drive/v2/volumes/{volumeID}/shares", true, s.sharedByMe)
+	s.handle("DELETE /drive/shares/{shareID}", true, s.deleteShare)
+	s.handle("PUT /drive/shares/{shareID}/editors-can-share", true, s.setEditorsCanShare)
+
+	s.handle("POST /drive/v2/shares/{shareID}/invitations", true, s.inviteUser)
+	s.handle("PUT /drive/v2/shares/{shareID}/invitations/{invitationID}", true, s.updateInvitation)
+	s.handle("DELETE /drive/v2/shares/{shareID}/invitations/{invitationID}", true, s.deleteInvitation)
+	s.handle("POST /drive/v2/shares/{shareID}/invitations/{invitationID}/sendemail", true, s.resendInvitation)
+
+	s.handle("PUT /drive/v2/shares/{shareID}/members/{memberID}", true, s.updateMember)
+	s.handle("DELETE /drive/v2/shares/{shareID}/members/{memberID}", true, s.removeMember)
+
+	s.handle("GET /drive/v2/shares/invitations", true, s.myInvitations)
+	s.handle("POST /drive/v2/shares/invitations/{invitationID}/accept", true, s.acceptInvitation)
+	s.handle("POST /drive/v2/shares/invitations/{invitationID}/reject", true, s.rejectInvitation)
+
+	// These four collide in Go's router, so one pattern serves them.
+	s.dispatch("GET /drive/v2/shares/{a}/{b}", []alt{
+		{first: "invitations", param: "invitationID", h: s.wrap("GET /drive/v2/shares/invitations/{invitationID}", true, s.getInvitation)},
+		{second: "invitations", param: "shareID", h: s.wrap("GET /drive/v2/shares/{shareID}/invitations", true, s.listShareInvitations)},
+		{second: "external-invitations", param: "shareID", h: s.wrap("GET /drive/v2/shares/{shareID}/external-invitations", true, s.listExternalInvitations)},
+		{second: "members", param: "shareID", h: s.wrap("GET /drive/v2/shares/{shareID}/members", true, s.listMembers)},
+	})
+
+	s.handle("GET /drive/v2/sharedwithme", true, s.sharedWithMe)
+	s.handle("GET /drive/v2/user-link-access", true, s.userLinkAccess)
+}
+
+type member struct {
+	ID, AddressID, Email, InviterEmail     string
+	Permissions                            int
+	KeyPacket, KeyPacketSig, SessionKeySig string
+	Created                                int64
+}
+
+func getMember(q querier, shareID, userID string) (member, error) {
+	var m member
+	err := q.QueryRow(`SELECT id, address_id, email, inviter_email, permissions, key_packet, key_packet_sig, session_key_sig, created
+		FROM members WHERE share_id=? AND user_id=?`, shareID, userID).
+		Scan(&m.ID, &m.AddressID, &m.Email, &m.InviterEmail, &m.Permissions, &m.KeyPacket, &m.KeyPacketSig, &m.SessionKeySig, &m.Created)
+	if errors.Is(err, sql.ErrNoRows) {
+		return m, errNotFound
+	}
+	return m, err
+}
+
+// membershipJSON is the membership block attached to a shared link.
+func (s *Server) membershipJSON(q querier, userID, shareID string) (J, error) {
+	m, err := getMember(q, shareID, userID)
+	if err != nil {
+		return nil, err
+	}
+	var key, pass, passSig, creator string
+	if err := q.QueryRow(`SELECT key, passphrase, passphrase_sig, creator FROM shares WHERE id=?`, shareID).Scan(&key, &pass, &passSig, &creator); err != nil {
+		return nil, err
+	}
+	return J{
+		"ShareID": shareID, "MembershipID": m.ID, "AddressID": m.AddressID, "Permissions": m.Permissions,
+		"InviteTime": m.Created, "InviterEmail": m.InviterEmail, "MemberSharePassphraseKeyPacket": m.KeyPacket,
+		"InviterSharePassphraseKeyPacketSignature": m.KeyPacketSig, "InviteeSharePassphraseSessionKeySignature": m.SessionKeySig,
+		"SharePassphrase": pass, "SharePassphraseSignature": passSig, "ShareCreatorEmail": creator, "ShareKey": key,
+	}, nil
+}
+
+func validPerms(p int) bool { return p == permRead || p == permWrite || p == permAdmin }
+
+type shareRow struct {
+	ID, VolumeID, LinkID string
+	LinkType             int
+	OwnerID              string
+}
+
+// manageShare loads a standard share that the caller may administer: the
+// owner of the volume, or a member holding admin permissions on the share.
+func (s *Server) manageShare(q querier, userID, shareID string) (*shareRow, error) {
+	sh := &shareRow{ID: shareID}
+	err := q.QueryRow(`SELECT s.volume_id, s.link_id, l.type, v.user_id FROM shares s JOIN volumes v ON v.id=s.volume_id
+		JOIN links l ON l.id=s.link_id WHERE s.id=? AND s.type=?`, shareID, shareStandard).Scan(&sh.VolumeID, &sh.LinkID, &sh.LinkType, &sh.OwnerID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, errNotFound
+	}
+	if err != nil {
+		return nil, err
+	}
+	if sh.OwnerID == userID {
+		return sh, nil
+	}
+	m, err := getMember(q, shareID, userID)
+	if err != nil {
+		return nil, err
+	}
+	if m.Permissions&permAdmin != permAdmin {
+		return nil, errf(http.StatusUnprocessableEntity, codeNotAllowed, "You do not have permission to manage this share")
+	}
+	return sh, nil
+}
+
+// deleteSharesOf removes the standard shares on a link with their members and invitations.
+func deleteSharesOf(tx *sql.Tx, volumeID, linkID string) error {
+	for _, q := range []string{
+		`DELETE FROM members WHERE share_id IN (SELECT id FROM shares WHERE volume_id=? AND link_id=? AND type<>1)`,
+		`DELETE FROM invitations WHERE share_id IN (SELECT id FROM shares WHERE volume_id=? AND link_id=? AND type<>1)`,
+		`DELETE FROM shares WHERE volume_id=? AND link_id=? AND type<>1`,
+	} {
+		if _, err := tx.Exec(q, volumeID, linkID); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (s *Server) createShare(c *ctx) (J, error) {
+	a, err := c.access()
+	if err != nil {
+		return nil, err
+	}
+	var req struct {
+		AddressID, RootLinkID, ShareKey, SharePassphrase, SharePassphraseSignature string
+		PassphraseKeyPacket, NameKeyPacket                                         string
+	}
+	if err := c.body(&req); err != nil {
+		return nil, err
+	}
+	if req.ShareKey == "" || req.SharePassphrase == "" || req.SharePassphraseSignature == "" || req.PassphraseKeyPacket == "" {
+		return nil, errBadInput
+	}
+	var email, keyID string
+	err = s.st.DB.QueryRow(`SELECT a.email, k.id FROM addresses a JOIN address_keys k ON k.address_id=a.id AND k.is_primary=1
+		WHERE a.id=? AND a.user_id=?`, req.AddressID, c.userID).Scan(&email, &keyID)
+	if err != nil {
+		return nil, errf(http.StatusUnprocessableEntity, codeInvalidValue, "Unknown address")
+	}
+	id := store.NewID()
+	err = s.st.Tx(func(tx *sql.Tx) error {
+		l, err := a.link(tx, req.RootLinkID, permAdmin)
+		if err != nil {
+			return err
+		}
+		if !l.ParentID.Valid || l.State != stateActive {
+			return errf(422, codeInvalidRequirements, "This item cannot be shared")
+		}
+		var existing string
+		if err := tx.QueryRow(`SELECT id FROM shares WHERE volume_id=? AND link_id=? AND type=?`, a.volumeID, l.ID, shareStandard).Scan(&existing); err == nil {
+			return &apiError{Status: 422, Code: codeAlreadyExists, Message: "This item is already shared", Details: J{"ShareID": existing}}
+		} else if !errors.Is(err, sql.ErrNoRows) {
+			return err
+		}
+		if _, err := tx.Exec(`INSERT INTO shares(id,volume_id,type,link_id,creator,address_id,address_key_id,key,passphrase,passphrase_sig,created,
+			passphrase_key_packet,name_key_packet) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)`, id, a.volumeID, shareStandard, l.ID, email, req.AddressID, keyID,
+			req.ShareKey, req.SharePassphrase, req.SharePassphraseSignature, store.Now(), req.PassphraseKeyPacket, req.NameKeyPacket); err != nil {
+			return err
+		}
+		return addEvent(tx, a.volumeID, evUpdateMeta, l)
+	})
+	if err != nil {
+		return nil, err
+	}
+	return J{"Share": J{"ID": id, "EditorsCanShare": false}}, nil
+}
+
+func (s *Server) sharedByMe(c *ctx) (J, error) {
+	a, err := c.access()
+	if err != nil {
+		return nil, err
+	}
+	if err := a.ownerOnly(); err != nil {
+		return nil, err
+	}
+	var mainShare string
+	if err := s.st.DB.QueryRow(`SELECT share_id FROM volumes WHERE id=?`, a.volumeID).Scan(&mainShare); err != nil {
+		return nil, err
+	}
+	rows, err := s.st.DB.Query(`SELECT s.id, s.link_id FROM shares s JOIN links l ON l.id=s.link_id
+		WHERE s.volume_id=? AND s.type=? AND l.state=1 ORDER BY s.created`, a.volumeID, shareStandard)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	links := []J{}
+	for rows.Next() {
+		var id, linkID string
+		if err := rows.Scan(&id, &linkID); err != nil {
+			return nil, err
+		}
+		links = append(links, J{"ShareID": id, "LinkID": linkID, "ContextShareID": mainShare})
+	}
+	return J{"Links": links, "AnchorID": nil, "More": false}, rows.Err()
+}
+
+func (s *Server) deleteShare(c *ctx) (J, error) {
+	return J{}, s.st.Tx(func(tx *sql.Tx) error {
+		sh, err := s.manageShare(tx, c.userID, c.r.PathValue("shareID"))
+		if err != nil {
+			return err
+		}
+		var n int
+		if err := tx.QueryRow(`SELECT (SELECT COUNT(*) FROM members WHERE share_id=?1) + (SELECT COUNT(*) FROM invitations WHERE share_id=?1)`, sh.ID).Scan(&n); err != nil {
+			return err
+		}
+		if n > 0 && c.r.URL.Query().Get("Force") != "1" {
+			return errf(422, codeInvalidRequirements, "The share still has members or invitations")
+		}
+		if err := deleteSharesOf(tx, sh.VolumeID, sh.LinkID); err != nil {
+			return err
+		}
+		l, err := getLink(tx, sh.VolumeID, sh.LinkID)
+		if err != nil {
+			return err
+		}
+		return addEvent(tx, sh.VolumeID, evUpdateMeta, l)
+	})
+}
+
+func (s *Server) setEditorsCanShare(c *ctx) (J, error) {
+	var req struct{ Value bool }
+	if err := c.body(&req); err != nil {
+		return nil, err
+	}
+	sh, err := s.manageShare(s.st.DB, c.userID, c.r.PathValue("shareID"))
+	if err != nil {
+		return nil, err
+	}
+	_, err = s.st.DB.Exec(`UPDATE shares SET editors_can_share=? WHERE id=?`, req.Value, sh.ID)
+	return J{}, err
+}
+
+func invitationJSON(id, inviter, invitee string, perms int, kp, kpSig string, created int64) J {
+	return J{"InvitationID": id, "InviterEmail": inviter, "InviteeEmail": invitee, "Permissions": perms,
+		"KeyPacket": kp, "KeyPacketSignature": kpSig, "CreateTime": created}
+}
+
+func (s *Server) inviteUser(c *ctx) (J, error) {
+	var req struct {
+		Invitation struct {
+			InviterEmail, InviteeEmail, KeyPacket, KeyPacketSignature string
+			Permissions                                               int
+		}
+	}
+	if err := c.body(&req); err != nil {
+		return nil, err
+	}
+	in := req.Invitation
+	if in.KeyPacket == "" || in.KeyPacketSignature == "" || !validPerms(in.Permissions) {
+		return nil, errBadInput
+	}
+	id, now := store.NewID(), store.Now()
+	err := s.st.Tx(func(tx *sql.Tx) error {
+		sh, err := s.manageShare(tx, c.userID, c.r.PathValue("shareID"))
+		if err != nil {
+			return err
+		}
+		var n int
+		if err := tx.QueryRow(`SELECT COUNT(*) FROM addresses WHERE user_id=? AND email=?`, c.userID, in.InviterEmail).Scan(&n); err != nil {
+			return err
+		}
+		if n == 0 {
+			return errf(422, codeInvalidValue, "The inviter address is not yours")
+		}
+		var inviteeID, inviteeAddr string
+		err = tx.QueryRow(`SELECT user_id, id FROM addresses WHERE email=?`, in.InviteeEmail).Scan(&inviteeID, &inviteeAddr)
+		if errors.Is(err, sql.ErrNoRows) {
+			return errf(422, codeNotExists, "This person does not have an account on this server")
+		}
+		if err != nil {
+			return err
+		}
+		if inviteeID == sh.OwnerID || inviteeID == c.userID {
+			return errf(422, codeInvalidRequirements, "This person already has access")
+		}
+		if err := tx.QueryRow(`SELECT (SELECT COUNT(*) FROM members WHERE share_id=?1 AND user_id=?2) +
+			(SELECT COUNT(*) FROM invitations WHERE share_id=?1 AND invitee_user_id=?2)`, sh.ID, inviteeID).Scan(&n); err != nil {
+			return err
+		}
+		if n > 0 {
+			return errf(422, codeAlreadyExists, "This person was already invited")
+		}
+		_, err = tx.Exec(`INSERT INTO invitations(id,share_id,inviter_email,invitee_email,invitee_user_id,invitee_address_id,permissions,key_packet,key_packet_sig,created)
+			VALUES(?,?,?,?,?,?,?,?,?,?)`, id, sh.ID, in.InviterEmail, in.InviteeEmail, inviteeID, inviteeAddr, in.Permissions, in.KeyPacket, in.KeyPacketSignature, now)
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	return J{"Invitation": invitationJSON(id, in.InviterEmail, in.InviteeEmail, in.Permissions, in.KeyPacket, in.KeyPacketSignature, now)}, nil
+}
+
+func (s *Server) listShareInvitations(c *ctx) (J, error) {
+	sh, err := s.manageShare(s.st.DB, c.userID, c.r.PathValue("shareID"))
+	if err != nil {
+		return nil, err
+	}
+	rows, err := s.st.DB.Query(`SELECT id, inviter_email, invitee_email, permissions, key_packet, key_packet_sig, created FROM invitations WHERE share_id=? ORDER BY created`, sh.ID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []J{}
+	for rows.Next() {
+		var id, inviter, invitee, kp, kpSig string
+		var perms int
+		var created int64
+		if err := rows.Scan(&id, &inviter, &invitee, &perms, &kp, &kpSig, &created); err != nil {
+			return nil, err
+		}
+		out = append(out, invitationJSON(id, inviter, invitee, perms, kp, kpSig, created))
+	}
+	return J{"Invitations": out}, rows.Err()
+}
+
+// changed turns "no row was affected" into a not-found error.
+func changed(res sql.Result, err error) error {
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return errNotFound
+	}
+	return nil
+}
+
+func (s *Server) updateInvitation(c *ctx) (J, error) {
+	var req struct{ Permissions int }
+	if err := c.body(&req); err != nil {
+		return nil, err
+	}
+	if !validPerms(req.Permissions) {
+		return nil, errBadInput
+	}
+	sh, err := s.manageShare(s.st.DB, c.userID, c.r.PathValue("shareID"))
+	if err != nil {
+		return nil, err
+	}
+	return J{}, changed(s.st.DB.Exec(`UPDATE invitations SET permissions=? WHERE id=? AND share_id=?`, req.Permissions, c.r.PathValue("invitationID"), sh.ID))
+}
+
+func (s *Server) deleteInvitation(c *ctx) (J, error) {
+	sh, err := s.manageShare(s.st.DB, c.userID, c.r.PathValue("shareID"))
+	if err != nil {
+		return nil, err
+	}
+	return J{}, changed(s.st.DB.Exec(`DELETE FROM invitations WHERE id=? AND share_id=?`, c.r.PathValue("invitationID"), sh.ID))
+}
+
+// resendInvitation accepts the request but sends nothing: the server has no
+// mail delivery. Invited users see the invitation in their client.
+func (s *Server) resendInvitation(c *ctx) (J, error) {
+	_, err := s.manageShare(s.st.DB, c.userID, c.r.PathValue("shareID"))
+	return J{}, err
+}
+
+// listExternalInvitations is always empty: inviting people without an account
+// on this server needs mail delivery, which the server does not have.
+func (s *Server) listExternalInvitations(c *ctx) (J, error) {
+	_, err := s.manageShare(s.st.DB, c.userID, c.r.PathValue("shareID"))
+	return J{"ExternalInvitations": []J{}}, err
+}
+
+func targetType(linkType int) int { return linkType } // 1 folder, 2 file
+
+func (s *Server) listMembers(c *ctx) (J, error) {
+	sh, err := s.manageShare(s.st.DB, c.userID, c.r.PathValue("shareID"))
+	if err != nil {
+		return nil, err
+	}
+	rows, err := s.st.DB.Query(`SELECT id, inviter_email, email, permissions, key_packet, key_packet_sig, session_key_sig, created FROM members WHERE share_id=? ORDER BY created`, sh.ID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []J{}
+	for rows.Next() {
+		var id, inviter, email, kp, kpSig, skSig string
+		var perms int
+		var created int64
+		if err := rows.Scan(&id, &inviter, &email, &perms, &kp, &kpSig, &skSig, &created); err != nil {
+			return nil, err
+		}
+		out = append(out, J{"MemberID": id, "InviterEmail": inviter, "Email": email, "Permissions": perms, "KeyPacket": kp,
+			"KeyPacketSignature": kpSig, "SessionKeySignature": skSig, "CreateTime": created, "ShareTargetType": targetType(sh.LinkType)})
+	}
+	return J{"Members": out}, rows.Err()
+}
+
+func (s *Server) updateMember(c *ctx) (J, error) {
+	var req struct{ Permissions int }
+	if err := c.body(&req); err != nil {
+		return nil, err
+	}
+	if !validPerms(req.Permissions) {
+		return nil, errBadInput
+	}
+	sh, err := s.manageShare(s.st.DB, c.userID, c.r.PathValue("shareID"))
+	if err != nil {
+		return nil, err
+	}
+	return J{}, changed(s.st.DB.Exec(`UPDATE members SET permissions=? WHERE id=? AND share_id=?`, req.Permissions, c.r.PathValue("memberID"), sh.ID))
+}
+
+// removeMember removes a member. Members may also remove themselves, which is
+// how a user leaves a share.
+func (s *Server) removeMember(c *ctx) (J, error) {
+	shareID, memberID := c.r.PathValue("shareID"), c.r.PathValue("memberID")
+	var memberUser string
+	err := s.st.DB.QueryRow(`SELECT user_id FROM members WHERE id=? AND share_id=?`, memberID, shareID).Scan(&memberUser)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, errNotFound
+	}
+	if err != nil {
+		return nil, err
+	}
+	if memberUser != c.userID {
+		if _, err := s.manageShare(s.st.DB, c.userID, shareID); err != nil {
+			return nil, err
+		}
+	}
+	return J{}, changed(s.st.DB.Exec(`DELETE FROM members WHERE id=? AND share_id=?`, memberID, shareID))
+}
+
+func (s *Server) myInvitations(c *ctx) (J, error) {
+	rows, err := s.st.DB.Query(`SELECT i.id, i.share_id, s.volume_id, l.type FROM invitations i JOIN shares s ON s.id=i.share_id
+		JOIN links l ON l.id=s.link_id WHERE i.invitee_user_id=? ORDER BY i.created`, c.userID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []J{}
+	for rows.Next() {
+		var id, shareID, volumeID string
+		var linkType int
+		if err := rows.Scan(&id, &shareID, &volumeID, &linkType); err != nil {
+			return nil, err
+		}
+		out = append(out, J{"VolumeID": volumeID, "ShareID": shareID, "InvitationID": id, "ShareTargetType": targetType(linkType)})
+	}
+	return J{"Invitations": out, "AnchorID": nil, "More": false}, rows.Err()
+}
+
+func (s *Server) getInvitation(c *ctx) (J, error) {
+	var id, shareID, inviter, invitee, kp, kpSig, volumeID, pass, key, creator, linkID, name string
+	var perms, linkType int
+	var created int64
+	var mime sql.NullString
+	err := s.st.DB.QueryRow(`SELECT i.id, i.share_id, i.inviter_email, i.invitee_email, i.permissions, i.key_packet, i.key_packet_sig, i.created,
+		s.volume_id, s.passphrase, s.key, s.creator, l.id, l.type, l.name, l.mime
+		FROM invitations i JOIN shares s ON s.id=i.share_id JOIN links l ON l.id=s.link_id WHERE i.id=? AND i.invitee_user_id=?`,
+		c.r.PathValue("invitationID"), c.userID).Scan(&id, &shareID, &inviter, &invitee, &perms, &kp, &kpSig, &created,
+		&volumeID, &pass, &key, &creator, &linkID, &linkType, &name, &mime)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, errNotFound
+	}
+	if err != nil {
+		return nil, err
+	}
+	return J{
+		"Invitation": invitationJSON(id, inviter, invitee, perms, kp, kpSig, created),
+		"Share":      J{"ShareID": shareID, "VolumeID": volumeID, "Passphrase": pass, "ShareKey": key, "CreatorEmail": creator, "ShareTargetType": targetType(linkType)},
+		"Link":       J{"Type": linkType, "LinkID": linkID, "Name": name, "MIMEType": nullStr(mime)},
+	}, nil
+}
+
+func (s *Server) acceptInvitation(c *ctx) (J, error) {
+	var req struct{ SessionKeySignature string }
+	if err := c.body(&req); err != nil {
+		return nil, err
+	}
+	if req.SessionKeySignature == "" {
+		return nil, errBadInput
+	}
+	return J{}, s.st.Tx(func(tx *sql.Tx) error {
+		var shareID, inviter, invitee, addrID, kp, kpSig string
+		var perms int
+		err := tx.QueryRow(`SELECT share_id, inviter_email, invitee_email, invitee_address_id, permissions, key_packet, key_packet_sig
+			FROM invitations WHERE id=? AND invitee_user_id=?`, c.r.PathValue("invitationID"), c.userID).
+			Scan(&shareID, &inviter, &invitee, &addrID, &perms, &kp, &kpSig)
+		if errors.Is(err, sql.ErrNoRows) {
+			return errNotFound
+		}
+		if err != nil {
+			return err
+		}
+		if _, err := tx.Exec(`INSERT INTO members(id,share_id,user_id,address_id,email,inviter_email,permissions,key_packet,key_packet_sig,session_key_sig,created)
+			VALUES(?,?,?,?,?,?,?,?,?,?,?)`, store.NewID(), shareID, c.userID, addrID, invitee, inviter, perms, kp, kpSig, req.SessionKeySignature, store.Now()); err != nil {
+			return err
+		}
+		_, err = tx.Exec(`DELETE FROM invitations WHERE id=?`, c.r.PathValue("invitationID"))
+		return err
+	})
+}
+
+func (s *Server) rejectInvitation(c *ctx) (J, error) {
+	return J{}, changed(s.st.DB.Exec(`DELETE FROM invitations WHERE id=? AND invitee_user_id=?`, c.r.PathValue("invitationID"), c.userID))
+}
+
+func (s *Server) sharedWithMe(c *ctx) (J, error) {
+	rows, err := s.st.DB.Query(`SELECT s.volume_id, s.id, s.link_id, l.type FROM members m JOIN shares s ON s.id=m.share_id
+		JOIN links l ON l.id=s.link_id JOIN volumes v ON v.id=s.volume_id
+		WHERE m.user_id=? AND l.state=1 AND v.state=1 ORDER BY m.created`, c.userID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []J{}
+	for rows.Next() {
+		var volumeID, shareID, linkID string
+		var linkType int
+		if err := rows.Scan(&volumeID, &shareID, &linkID, &linkType); err != nil {
+			return nil, err
+		}
+		out = append(out, J{"VolumeID": volumeID, "ShareID": shareID, "LinkID": linkID, "ShareTargetType": targetType(linkType)})
+	}
+	return J{"Links": out, "AnchorID": nil, "More": false}, rows.Err()
+}
+
+// userLinkAccess tells a user how they can reach a link: the share they
+// reach it through, or the invitations waiting for them on it.
+func (s *Server) userLinkAccess(c *ctx) (J, error) {
+	q := c.r.URL.Query()
+	volumeID, linkID := q.Get("VolumeID"), q.Get("LinkID")
+	if volumeID == "" {
+		s.st.DB.QueryRow(`SELECT volume_id FROM shares WHERE id=?`, q.Get("ShareID")).Scan(&volumeID)
+	}
+	invitations := []J{}
+	rows, err := s.st.DB.Query(`SELECT i.id, i.share_id, l.type FROM invitations i JOIN shares s ON s.id=i.share_id JOIN links l ON l.id=s.link_id
+		WHERE i.invitee_user_id=? AND s.volume_id=? AND s.link_id=?`, c.userID, volumeID, linkID)
+	if err != nil {
+		return nil, err
+	}
+	for rows.Next() {
+		var id, shareID string
+		var linkType int
+		if err := rows.Scan(&id, &shareID, &linkType); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		invitations = append(invitations, J{"VolumeID": volumeID, "ShareID": shareID, "InvitationID": id, "ShareTargetType": targetType(linkType)})
+	}
+	rows.Close()
+
+	var context any
+	a, err := s.volumeAccess(c.userID, volumeID)
+	if err == nil {
+		if a.owner {
+			if _, err := getLink(s.st.DB, volumeID, linkID); err == nil {
+				var shareID, rootID string
+				if err := s.st.DB.QueryRow(`SELECT s.id, s.link_id FROM shares s JOIN volumes v ON v.share_id=s.id WHERE v.id=?`, volumeID).Scan(&shareID, &rootID); err != nil {
+					return nil, err
+				}
+				context = J{"VolumeID": volumeID, "ShareID": shareID, "LinkID": rootID}
+			}
+		} else {
+			// Walk up to the nearest share the caller is a member of.
+			for cur, depth := linkID, 0; cur != "" && depth < 1000; depth++ {
+				if a.roots[cur] != 0 {
+					var shareID string
+					if err := s.st.DB.QueryRow(`SELECT s.id FROM shares s JOIN members m ON m.share_id=s.id WHERE s.link_id=? AND m.user_id=?`, cur, c.userID).Scan(&shareID); err != nil {
+						return nil, err
+					}
+					context = J{"VolumeID": volumeID, "ShareID": shareID, "LinkID": cur}
+					break
+				}
+				var parent sql.NullString
+				if s.st.DB.QueryRow(`SELECT parent_id FROM links WHERE volume_id=? AND id=?`, volumeID, cur).Scan(&parent) != nil {
+					break
+				}
+				cur = parent.String
+			}
+		}
+	} else if err != errNotFound {
+		return nil, err
+	}
+	if context == nil && len(invitations) == 0 {
+		return nil, errNotFound
+	}
+	return J{"ContextShare": context, "Invitations": invitations}, nil
+}
