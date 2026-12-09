@@ -25,22 +25,22 @@ The inventory is one route list per client in `docs/inventory/<client>-api.txt`,
 | Android | 202 | 201 (99%) | 177 (87%) | 23 |
 | Apple | 170 | 170 (100%) | 153 (90%) | 17 |
 | Docs | 35 | 34 (97%) | 34 (97%) | 0 |
-| Web | 206 | 188 (91%) | 179 (86%) | 8 |
+| Web | 206 | 200 (97%) | 186 (90%) | 13 |
 | Windows | 74 | 74 (100%) | 73 (98%) | 1 |
-| **All clients (distinct routes)** | 453 | 426 (94%) | 377 (83%) | 31 |
+| **All clients (distinct routes)** | 453 | 438 (96%) | 384 (84%) | 36 |
 
 **By feature area (all clients)**
 
 | Area | Routes | Implemented | Contract-tested | Refused on purpose |
 |---|---:|---:|---:|---:|
-| Account (login, keys, sessions) | 168 | 155 (92%) | 140 (83%) | 14 |
+| Account (login, keys, sessions) | 168 | 161 (95%) | 143 (85%) | 17 |
 | Computers (sync devices) | 5 | 5 (100%) | 5 (100%) | 0 |
 | Docs (documents, comments, real-time) | 32 | 32 (100%) | 32 (100%) | 0 |
 | Events | 5 | 5 (100%) | 5 (100%) | 0 |
 | Files, revisions and blocks | 29 | 24 (82%) | 24 (82%) | 0 |
 | Folders and links | 21 | 19 (90%) | 19 (90%) | 0 |
 | Other | 18 | 18 (100%) | 18 (100%) | 0 |
-| Other services (payments, feature flags, telemetry, ...) | 51 | 45 (88%) | 31 (60%) | 14 |
+| Other services (payments, feature flags, telemetry, ...) | 51 | 51 (100%) | 35 (68%) | 16 |
 | Photos and albums | 29 | 29 (100%) | 28 (96%) | 1 |
 | Public links | 37 | 37 (100%) | 20 (54%) | 0 |
 | Search | 6 | 6 (100%) | 6 (100%) | 0 |
