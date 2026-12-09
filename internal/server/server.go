@@ -54,6 +54,13 @@ type Config struct {
 	// Folder limits answered with 200300 and 200301; zero means the default.
 	MaxFolderChildren int
 	MaxFolderDepth    int
+
+	// DraftTTL is how long a draft may go without block activity before the
+	// garbage collector deletes it (rule 7.10). Zero means 3 hours.
+	DraftTTL time.Duration
+	// Now is the clock of the garbage collector and of upload activity.
+	// Tests replace it; nil means time.Now.
+	Now func() time.Time
 }
 
 // Server is the API server.
