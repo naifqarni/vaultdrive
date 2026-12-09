@@ -1,0 +1,37 @@
+# Proton Docs and Sheets web client (applications/docs, legacy "v0" engine in
+# packages/docs-core), WebClients commit 90196cf3. See docs.md for details.
+GET /docs/recent
+GET /docs/volumes/{volumeID}/documents/{linkID}/meta
+GET /docs/volumes/{volumeID}/documents/{linkID}/commits/{commitID}
+POST /docs/volumes/{volumeID}/documents/{linkID}/tokens
+GET /docs/volumes/{volumeID}/documents/{linkID}/threads
+POST /docs/volumes/{volumeID}/documents/{linkID}/threads
+GET /docs/volumes/{volumeID}/documents/{linkID}/threads/{threadID}
+POST /docs/volumes/{volumeID}/documents/{linkID}/threads/{threadID}
+DELETE /docs/volumes/{volumeID}/documents/{linkID}/threads/{threadID}
+PUT /docs/volumes/{volumeID}/documents/{linkID}/threads/{threadID}/resolve
+PUT /docs/volumes/{volumeID}/documents/{linkID}/threads/{threadID}/unresolve
+PUT /docs/volumes/{volumeID}/documents/{linkID}/threads/{threadID}/suggestion/{action}
+PUT /docs/volumes/{volumeID}/documents/{linkID}/threads/{threadID}/comments/{commentID}
+DELETE /docs/volumes/{volumeID}/documents/{linkID}/threads/{threadID}/comments/{commentID}
+POST /docs/volumes/{volumeID}/documents/{linkID}/seed-initial-commit
+POST /docs/volumes/{volumeID}/documents/{linkID}/lock
+POST /docs/volumes/{volumeID}/documents/{linkID}/unlock
+PUT /docs/volumes/{volumeID}/documents/{linkID}/commits/{commitID}/squash
+GET /docs/urls/{token}/documents/{linkID}/meta
+GET /docs/urls/{token}/documents/{linkID}/commits/{commitID}
+POST /docs/urls/{token}/documents/{linkID}/tokens
+GET /docs/urls/{token}/documents/{linkID}/threads
+POST /docs/urls/{token}/documents/{linkID}/threads
+GET /docs/urls/{token}/documents/{linkID}/threads/{threadID}
+POST /docs/urls/{token}/documents/{linkID}/threads/{threadID}
+DELETE /docs/urls/{token}/documents/{linkID}/threads/{threadID}
+PUT /docs/urls/{token}/documents/{linkID}/threads/{threadID}/resolve
+PUT /docs/urls/{token}/documents/{linkID}/threads/{threadID}/unresolve
+PUT /docs/urls/{token}/documents/{linkID}/threads/{threadID}/suggestion/{action}
+PUT /docs/urls/{token}/documents/{linkID}/threads/{threadID}/comments/{commentID}
+DELETE /docs/urls/{token}/documents/{linkID}/threads/{threadID}/comments/{commentID}
+POST /drive/v2/volumes/{volumeID}/documents
+POST /drive/v2/volumes/{volumeID}/links
+GET /core/v4/images
+GET /websockets
