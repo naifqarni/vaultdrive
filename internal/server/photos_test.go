@@ -5,8 +5,8 @@ import (
 	"fmt"
 	"testing"
 
-	"github.com/naifqarni/endtoenddrive/internal/account"
-	"github.com/naifqarni/endtoenddrive/internal/store"
+	"github.com/naifqarni/vaultdrive/internal/account"
+	"github.com/naifqarni/vaultdrive/internal/store"
 )
 
 // photosSetup logs alice in and creates her regular volume and her photos volume.
