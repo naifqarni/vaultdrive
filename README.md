@@ -21,25 +21,25 @@ The inventory is one route list per client in `docs/inventory/<client>-api.txt`,
 
 | Client | Routes it calls | Implemented | Contract-tested | Refused on purpose |
 |---|---:|---:|---:|---:|
-| SDK and CLI | 211 | 204 (96%) | 183 (86%) | 3 |
-| Android | 202 | 201 (99%) | 175 (86%) | 23 |
+| SDK and CLI | 211 | 204 (96%) | 185 (87%) | 3 |
+| Android | 202 | 201 (99%) | 177 (87%) | 23 |
 | Apple | 170 | 170 (100%) | 153 (90%) | 17 |
 | Docs | 35 | 34 (97%) | 34 (97%) | 0 |
-| Web | 206 | 188 (91%) | 176 (85%) | 8 |
+| Web | 206 | 188 (91%) | 179 (86%) | 8 |
 | Windows | 74 | 74 (100%) | 73 (98%) | 1 |
-| **All clients (distinct routes)** | 453 | 426 (94%) | 374 (82%) | 31 |
+| **All clients (distinct routes)** | 453 | 426 (94%) | 377 (83%) | 31 |
 
 **By feature area (all clients)**
 
 | Area | Routes | Implemented | Contract-tested | Refused on purpose |
 |---|---:|---:|---:|---:|
-| Account (login, keys, sessions) | 168 | 155 (92%) | 139 (82%) | 14 |
+| Account (login, keys, sessions) | 168 | 155 (92%) | 140 (83%) | 14 |
 | Computers (sync devices) | 5 | 5 (100%) | 5 (100%) | 0 |
 | Docs (documents, comments, real-time) | 32 | 32 (100%) | 32 (100%) | 0 |
 | Events | 5 | 5 (100%) | 5 (100%) | 0 |
 | Files, revisions and blocks | 29 | 24 (82%) | 24 (82%) | 0 |
-| Folders and links | 21 | 19 (90%) | 18 (85%) | 0 |
-| Other | 18 | 18 (100%) | 17 (94%) | 0 |
+| Folders and links | 21 | 19 (90%) | 19 (90%) | 0 |
+| Other | 18 | 18 (100%) | 18 (100%) | 0 |
 | Other services (payments, feature flags, telemetry, ...) | 51 | 45 (88%) | 31 (60%) | 14 |
 | Photos and albums | 29 | 29 (100%) | 28 (96%) | 1 |
 | Public links | 37 | 37 (100%) | 20 (54%) | 0 |
