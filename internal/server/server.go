@@ -295,4 +295,5 @@ func (s *Server) registerRoutes() {
 	s.fileRoutes()
 	s.sharingRoutes()
 	s.deviceRoutes()
+	s.miscRoutes()
 }

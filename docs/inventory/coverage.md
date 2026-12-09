@@ -8,11 +8,11 @@ Each client's route list is a `docs/inventory/<client>-api.txt` file. Routes are
 
 | Client | Routes it calls | Implemented | Contract-tested |
 |---|---:|---:|---:|
-| SDK and CLI | 211 | 70 (33%) | 70 (33%) |
-| Android | 202 | 64 (31%) | 59 (29%) |
-| Web | 65 | 26 (40%) | 26 (40%) |
-| Windows | 74 | 38 (51%) | 35 (47%) |
-| **All clients (distinct routes)** | 320 | 77 (24%) | 72 (22%) |
+| SDK and CLI | 211 | 81 (38%) | 81 (38%) |
+| Android | 202 | 67 (33%) | 62 (30%) |
+| Web | 65 | 29 (44%) | 29 (44%) |
+| Windows | 74 | 39 (52%) | 36 (48%) |
+| **All clients (distinct routes)** | 320 | 88 (27%) | 83 (25%) |
 
 **By feature area (all clients)**
 
@@ -22,12 +22,12 @@ Each client's route list is a `docs/inventory/<client>-api.txt` file. Routes are
 | Computers (sync devices) | 5 | 5 (100%) | 5 (100%) |
 | Events | 5 | 3 (60%) | 3 (60%) |
 | Files, revisions and blocks | 29 | 12 (41%) | 12 (41%) |
-| Folders and links | 21 | 7 (33%) | 7 (33%) |
-| Other | 18 | 0 (0%) | 0 (0%) |
+| Folders and links | 21 | 8 (38%) | 8 (38%) |
+| Other | 18 | 4 (22%) | 4 (22%) |
 | Other services (payments, feature flags, telemetry, ...) | 35 | 2 (5%) | 1 (2%) |
 | Photos and albums | 29 | 0 (0%) | 0 (0%) |
 | Public links | 37 | 0 (0%) | 0 (0%) |
-| Search | 6 | 0 (0%) | 0 (0%) |
+| Search | 6 | 6 (100%) | 6 (100%) |
 | Sharing with people | 23 | 16 (69%) | 16 (69%) |
 | Trash and delete | 14 | 6 (42%) | 6 (42%) |
 | Volumes and shares | 15 | 9 (60%) | 9 (60%) |
@@ -178,16 +178,16 @@ Each client's route list is a `docs/inventory/<client>-api.txt` file. Routes are
 | `PUT /drive/volumes/{volumeID}/links/move-multiple` | Folders and links | SDK and CLI, Android | – | – |
 | `PUT /drive/volumes/{volumeID}/links/transfer-multiple` | Folders and links | SDK and CLI, Android, Web | – | – |
 | `GET /drive/volumes/{volumeID}/links/{linkID}/context` | Folders and links | SDK and CLI, Android, Web, Windows | – | – |
-| `POST /drive/volumes/{volumeID}/links/{linkID}/copy` | Folders and links | SDK and CLI, Android | – | – |
+| `POST /drive/volumes/{volumeID}/links/{linkID}/copy` | Folders and links | SDK and CLI, Android | yes | yes |
 | `GET /drive/entitlements` | Other | SDK and CLI, Android | – | – |
 | `GET /drive/health/hash-check` | Other | SDK and CLI, Windows | – | – |
 | `POST /drive/health/hash-check` | Other | SDK and CLI, Windows | – | – |
-| `GET /drive/me/active` | Other | SDK and CLI, Android, Web, Windows | – | – |
-| `GET /drive/me/settings` | Other | SDK and CLI, Web | – | – |
-| `PUT /drive/me/settings` | Other | SDK and CLI, Web | – | – |
+| `GET /drive/me/active` | Other | SDK and CLI, Android, Web, Windows | yes | yes |
+| `GET /drive/me/settings` | Other | SDK and CLI, Web | yes | yes |
+| `PUT /drive/me/settings` | Other | SDK and CLI, Web | yes | yes |
 | `POST /drive/migrations/shareaccesswithnode` | Other | SDK and CLI, Android, Web | – | – |
 | `GET /drive/migrations/shareaccesswithnode/unmigrated` | Other | SDK and CLI, Android, Web | – | – |
-| `POST /drive/recently-accessed-items` | Other | SDK and CLI, Android | – | – |
+| `POST /drive/recently-accessed-items` | Other | SDK and CLI, Android | yes | yes |
 | `POST /drive/report/share` | Other | SDK and CLI | – | – |
 | `POST /drive/report/url` | Other | SDK and CLI | – | – |
 | `GET /drive/sanitization/mhk` | Other | SDK and CLI | – | – |
@@ -298,12 +298,12 @@ Each client's route list is a `docs/inventory/<client>-api.txt` file. Routes are
 | `DELETE /drive/v2/urls/{token}/bookmark` | Public links | SDK and CLI | – | – |
 | `POST /drive/v2/urls/{token}/bookmark` | Public links | SDK and CLI, Web | – | – |
 | `GET /drive/volumes/{enc_volumeId}/urls` | Public links | SDK and CLI, Android, Web | – | – |
-| `GET /drive/search/extracted-data` | Search | SDK and CLI | – | – |
-| `POST /drive/search/extracted-data` | Search | SDK and CLI | – | – |
-| `POST /drive/search/extraction-issues` | Search | SDK and CLI | – | – |
-| `POST /drive/search/extraction-queue` | Search | SDK and CLI | – | – |
-| `GET /drive/search/initialize` | Search | SDK and CLI | – | – |
-| `POST /drive/search/initialize` | Search | SDK and CLI | – | – |
+| `GET /drive/search/extracted-data` | Search | SDK and CLI | yes | yes |
+| `POST /drive/search/extracted-data` | Search | SDK and CLI | yes | yes |
+| `POST /drive/search/extraction-issues` | Search | SDK and CLI | yes | yes |
+| `POST /drive/search/extraction-queue` | Search | SDK and CLI | yes | yes |
+| `GET /drive/search/initialize` | Search | SDK and CLI | yes | yes |
+| `POST /drive/search/initialize` | Search | SDK and CLI | yes | yes |
 | `PUT /drive/shares/{shareID}/editors-can-share` | Sharing with people | SDK and CLI, Android | yes | yes |
 | `GET /drive/v2/shared-bookmarks` | Sharing with people | SDK and CLI, Web | – | – |
 | `GET /drive/v2/sharedwithme` | Sharing with people | SDK and CLI, Android, Web, Windows | yes | yes |
