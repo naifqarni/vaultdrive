@@ -52,14 +52,23 @@ func (s *Server) memberRoutes() {
 	s.handle("GET /core/v4/members/{id}/addresses", true, s.listMemberAddresses)
 	s.handle("POST /core/v4/members/{id}/addresses", true, s.createMemberAddress)
 	s.handle("PUT /core/v4/members/{id}/addresses/order", true, s.orderMemberAddresses)
-	s.handle("PUT /core/v4/members/{id}/name", true, s.setMemberName)
-	s.handle("PUT /core/v4/members/{id}/quota", true, s.setMemberQuota)
-	s.handle("PUT /core/v4/members/{id}/role", true, s.setMemberRole)
-	s.handle("PUT /core/v4/members/{id}/vpn", true, s.setMemberLimit("max_vpn", "MaxVPN"))
-	s.handle("PUT /core/v4/members/{id}/ai", true, s.setMemberLimit("max_ai", "MaxAI"))
-	s.handle("PUT /core/v4/members/{id}/lumo", true, s.setMemberLimit("max_lumo", "MaxLumo"))
-	s.handle("PUT /core/v4/members/{id}/disable", true, s.setMemberState(memberStateDisabled))
-	s.handle("PUT /core/v4/members/{id}/enable", true, s.setMemberState(memberStateEnabled))
+	// "/members/invitations/{id}" and "/members/{id}/name" overlap in Go's
+	// router, so one pattern serves every PUT on a member.
+	put := func(name string, h handler) alt {
+		return alt{second: name, param: "id", h: s.wrap("PUT /core/v4/members/{id}/"+name, true, h)}
+	}
+	s.dispatch("PUT /core/v4/members/{a}/{b}", []alt{
+		{first: "invitations", param: "id", h: s.wrap("PUT /core/v4/members/invitations/{id}", true, s.editMemberInvitation)},
+		put("name", s.setMemberName),
+		put("quota", s.setMemberQuota),
+		put("role", s.setMemberRole),
+		put("vpn", s.setMemberLimit("max_vpn", "MaxVPN")),
+		put("ai", s.setMemberLimit("max_ai", "MaxAI")),
+		put("lumo", s.setMemberLimit("max_lumo", "MaxLumo")),
+		put("disable", s.setMemberState(memberStateDisabled)),
+		put("enable", s.setMemberState(memberStateEnabled)),
+		put("privatize", s.privatizeMember),
+	})
 	s.handle("POST /members/{id}/keys/setup", true, s.setupMemberKeys)
 	s.handle("POST /members/{id}/keys", true, s.createMemberAddressKey)
 	s.handle("DELETE /members/{id}/sessions", true, s.revokeMemberSessions)
@@ -124,6 +133,10 @@ func (s *Server) setOrganizationKeys(c *ctx) (J, error) {
 		return nil, err
 	}
 	passwordless := req.Token != "" && req.Signature != ""
+	migrate := strings.HasSuffix(c.r.URL.Path, "/keys/migrate")
+	if migrate && !passwordless {
+		return nil, errf(http.StatusUnprocessableEntity, codeInvalidRequirements, "The migrated organization key needs a token and a signature")
+	}
 	if !passwordless && req.BackupPrivateKey == "" {
 		return nil, errf(http.StatusUnprocessableEntity, codeInvalidRequirements, "The organization key needs a token and a signature")
 	}
@@ -141,10 +154,15 @@ func (s *Server) setOrganizationKeys(c *ctx) (J, error) {
 	}
 	err = s.st.Tx(func(tx *sql.Tx) error {
 		var had sql.NullString
-		if err := tx.QueryRow(`SELECT private_key FROM organizations WHERE id=?`, m.id).Scan(&had); err != nil {
+		var wasPasswordless int
+		if err := tx.QueryRow(`SELECT private_key, passwordless FROM organizations WHERE id=?`, m.id).Scan(&had, &wasPasswordless); err != nil {
 			return err
 		}
-		if c.r.Method == http.MethodPost && had.Valid && !req.IsKeyReset {
+		if migrate {
+			if !had.Valid || wasPasswordless == 1 {
+				return errf(http.StatusUnprocessableEntity, codeNotAllowed, "Only a legacy organization key can be migrated")
+			}
+		} else if c.r.Method == http.MethodPost && had.Valid && !req.IsKeyReset {
 			return errf(http.StatusUnprocessableEntity, codeAlreadyExists, "The organization key is already set up")
 		}
 		if c.r.Method == http.MethodPut && !had.Valid {
@@ -360,11 +378,13 @@ func (s *Server) leaveOrganization(c *ctx) (J, error) {
 		return nil, errf(http.StatusUnprocessableEntity, codeNotAllowed, "The owner cannot leave their own organization")
 	}
 	err = s.st.Tx(func(tx *sql.Tx) error {
-		if _, err := tx.Exec(`DELETE FROM org_member_keys WHERE key_id IN (SELECT id FROM user_keys WHERE user_id=?)`, c.userID); err != nil {
+		if err := stripOrgAccess(tx, m.id, c.userID); err != nil {
 			return err
 		}
-		if _, err := tx.Exec(`DELETE FROM org_members WHERE id=?`, m.memberID); err != nil {
-			return err
+		for _, q := range []string{`DELETE FROM org_members WHERE id=?`, `DELETE FROM org_unprivatizations WHERE member_id=?`, `DELETE FROM org_invited_members WHERE member_id=?`} {
+			if _, err := tx.Exec(q, m.memberID); err != nil {
+				return err
+			}
 		}
 		if err := s.notifyOrg(tx, m.id); err != nil {
 			return err
@@ -451,7 +471,10 @@ func (s *Server) memberJSON(r memberRow, selfUserID string, withAddresses bool) 
 		"ID": r.id, "Role": r.role, "Private": r.private, "Type": 0, "AccessToOrgKey": r.orgKeyState, "ToMigrate": 0,
 		"MaxSpace": maxSpace, "MaxVPN": r.maxVPN, "MaxAI": r.maxAI, "MaxLumo": r.maxLumo, "NumAI": r.maxAI, "NumLumo": r.maxLumo,
 		"Name": name, "UsedSpace": 0, "Self": 0, "Subscriber": 0, "Keys": []J{}, "PublicKey": "", "BrokenSKL": 0,
-		"2faStatus": 0, "State": r.state, "TwoFactorRequiredTime": nil, "SSO": 0, "Unprivatization": nil, "Flags": 0,
+		"2faStatus": 0, "State": r.state, "TwoFactorRequiredTime": nil, "SSO": 0, "Unprivatization": unprivatizationJSON(s.st.DB, r.id), "Flags": 0,
+	}
+	if req, since := s.twoFactorRequired(r.orgID); req == 2 || (req == 1 && r.role == memberRoleAdmin) {
+		out["TwoFactorRequiredTime"] = since
 	}
 	if r.owner {
 		out["Subscriber"] = 1
@@ -1203,7 +1226,23 @@ func (s *Server) deleteMember(c *ctx) (J, error) {
 		return nil, errf(http.StatusUnprocessableEntity, codeNotAllowed, "You cannot delete yourself or the organization's owner")
 	}
 	err = s.st.Tx(func(tx *sql.Tx) error {
-		if r.userID.Valid {
+		invited := joinedByInvitation(tx, r.id)
+		for _, q := range []string{`DELETE FROM org_unprivatizations WHERE member_id=?`, `DELETE FROM org_invited_members WHERE member_id=?`} {
+			if _, err := tx.Exec(q, r.id); err != nil {
+				return err
+			}
+		}
+		if r.userID.Valid && invited {
+			// A member who joined with their own account keeps it: they are
+			// only taken out of the organization.
+			uid := r.userID.String
+			if err := stripOrgAccess(tx, org.id, uid); err != nil {
+				return err
+			}
+			if err := addUserEvent(tx, uid, userEventOrg); err != nil {
+				return err
+			}
+		} else if r.userID.Valid {
 			uid := r.userID.String
 			for _, q := range []string{
 				`DELETE FROM sessions WHERE user_id=?`,
