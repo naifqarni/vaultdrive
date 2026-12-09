@@ -1,0 +1,258 @@
+// Package server implements the HTTP API.
+package server
+
+import (
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/binary"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"log/slog"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/ProtonMail/go-srp"
+
+	"github.com/naifqarni/endtoenddrive/internal/store"
+)
+
+// API result codes shared with the clients.
+const (
+	codeOK                  = 1000
+	codeOKMany              = 1001
+	codeInvalidRequirements = 2000
+	codeInvalidValue        = 2001
+	codeNotAllowed          = 2011
+	codeAlreadyExists       = 2500
+	codeNotExists           = 2501
+	codeInsufficientQuota   = 200001
+	codeWrongCredentials    = 8002
+	codeInvalidSession      = 10013
+)
+
+// Config holds the server settings.
+type Config struct {
+	DataDir   string
+	PublicURL string // external base URL; derived from each request when empty
+	Logger    *slog.Logger
+}
+
+// Server is the API server.
+type Server struct {
+	cfg    Config
+	st     *store.Store
+	log    *slog.Logger
+	mux    *http.ServeMux
+	secret []byte
+
+	routes []string
+	// OnSuccess, when set, is called with the route pattern of every request
+	// that was answered successfully. Tests use it to measure coverage.
+	OnSuccess func(pattern string)
+
+	mu    sync.Mutex
+	srp   map[string]*srpSession
+	fails map[string]*failCount
+}
+
+type srpSession struct {
+	server  *srp.Server
+	user    string // user ID, empty for an unknown login name
+	name    string
+	expires time.Time
+}
+
+type failCount struct {
+	n     int
+	since time.Time
+}
+
+// J is a JSON object.
+type J = map[string]any
+
+type apiError struct {
+	Status  int
+	Code    int
+	Message string
+	Details any
+}
+
+func (e *apiError) Error() string { return e.Message }
+
+func errf(status, code int, msg string) *apiError {
+	return &apiError{Status: status, Code: code, Message: msg}
+}
+
+var (
+	errNotFound = errf(http.StatusUnprocessableEntity, codeNotExists, "Not found")
+	errBadInput = errf(http.StatusUnprocessableEntity, codeInvalidValue, "Invalid request")
+)
+
+// New creates a server on top of an open store.
+func New(cfg Config, st *store.Store) (*Server, error) {
+	if cfg.Logger == nil {
+		cfg.Logger = slog.Default()
+	}
+	secret, err := st.Secret("storage-token-key")
+	if err != nil {
+		return nil, err
+	}
+	if err := os.MkdirAll(filepath.Join(cfg.DataDir, "blocks"), 0o700); err != nil {
+		return nil, err
+	}
+	s := &Server{
+		cfg: cfg, st: st, log: cfg.Logger, mux: http.NewServeMux(), secret: secret,
+		srp: map[string]*srpSession{}, fails: map[string]*failCount{},
+	}
+	s.registerRoutes()
+	return s, nil
+}
+
+// ServeHTTP makes Server an http.Handler.
+func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	// Web clients reach the API under /api; native clients use the root.
+	if strings.HasPrefix(r.URL.Path, "/api/") {
+		r.URL.Path = strings.TrimPrefix(r.URL.Path, "/api")
+	}
+	w.Header().Set("Date", time.Now().UTC().Format(http.TimeFormat))
+	s.mux.ServeHTTP(w, r)
+}
+
+type ctx struct {
+	s      *Server
+	w      http.ResponseWriter
+	r      *http.Request
+	userID string
+	uid    string
+}
+
+type handler func(c *ctx) (J, error)
+
+// handle registers a JSON endpoint. Authenticated endpoints require a valid session.
+func (s *Server) handle(pattern string, auth bool, h handler) {
+	s.routes = append(s.routes, pattern)
+	s.mux.HandleFunc(pattern, func(w http.ResponseWriter, r *http.Request) {
+		c := &ctx{s: s, w: w, r: r}
+		if auth {
+			if err := s.authenticate(c); err != nil {
+				s.writeErr(w, r, err)
+				return
+			}
+		}
+		res, err := h(c)
+		if err != nil {
+			s.writeErr(w, r, err)
+			return
+		}
+		if res == nil {
+			res = J{}
+		}
+		if _, ok := res["Code"]; !ok {
+			res["Code"] = codeOK
+		}
+		if s.OnSuccess != nil {
+			s.OnSuccess(pattern)
+		}
+		writeJSON(w, http.StatusOK, res)
+	})
+}
+
+func writeJSON(w http.ResponseWriter, status int, v any) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	json.NewEncoder(w).Encode(v)
+}
+
+func (s *Server) writeErr(w http.ResponseWriter, r *http.Request, err error) {
+	var ae *apiError
+	if !errors.As(err, &ae) {
+		s.log.Error("internal error", "method", r.Method, "path", r.URL.Path, "err", err)
+		ae = errf(http.StatusInternalServerError, 0, "Internal error")
+	}
+	body := J{"Code": ae.Code, "Error": ae.Message}
+	if ae.Details != nil {
+		body["Details"] = ae.Details
+	}
+	writeJSON(w, ae.Status, body)
+}
+
+// body decodes the JSON request body into v.
+func (c *ctx) body(v any) error {
+	dec := json.NewDecoder(http.MaxBytesReader(c.w, c.r.Body, 8<<20))
+	if err := dec.Decode(v); err != nil {
+		return errBadInput
+	}
+	return nil
+}
+
+// baseURL is the externally visible base URL of this server.
+func (c *ctx) baseURL() string {
+	if c.s.cfg.PublicURL != "" {
+		return strings.TrimRight(c.s.cfg.PublicURL, "/")
+	}
+	scheme := "http"
+	if c.r.TLS != nil {
+		scheme = "https"
+	}
+	if p := c.r.Header.Get("X-Forwarded-Proto"); p == "https" || p == "http" {
+		scheme = p
+	}
+	return scheme + "://" + c.r.Host
+}
+
+// Storage tokens authorise one upload or download of one block. They are an
+// expiry time plus an HMAC, so no token state is kept.
+const storageTokenTTL = 6 * time.Hour
+
+func (s *Server) storageToken(op, blockID string) string {
+	exp := make([]byte, 8)
+	binary.BigEndian.PutUint64(exp, uint64(time.Now().Add(storageTokenTTL).Unix()))
+	return base64.RawURLEncoding.EncodeToString(append(exp, s.storageMAC(op, blockID, exp)...))
+}
+
+func (s *Server) storageMAC(op, blockID string, exp []byte) []byte {
+	m := hmac.New(sha256.New, s.secret)
+	m.Write([]byte(op))
+	m.Write([]byte{0})
+	m.Write([]byte(blockID))
+	m.Write([]byte{0})
+	m.Write(exp)
+	return m.Sum(nil)
+}
+
+func (s *Server) checkStorageToken(op, blockID, token string) bool {
+	raw, err := base64.RawURLEncoding.DecodeString(token)
+	if err != nil || len(raw) != 8+sha256.Size {
+		return false
+	}
+	if int64(binary.BigEndian.Uint64(raw[:8])) < time.Now().Unix() {
+		return false
+	}
+	return hmac.Equal(raw[8:], s.storageMAC(op, blockID, raw[:8]))
+}
+
+func (s *Server) blockPath(id string) string {
+	sum := sha256.Sum256([]byte(id))
+	return filepath.Join(s.cfg.DataDir, "blocks", hex.EncodeToString(sum[:1]), id)
+}
+
+// Routes lists the "METHOD /path" patterns of all JSON endpoints.
+func (s *Server) Routes() []string { return s.routes }
+
+func (s *Server) registerRoutes() {
+	s.mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+		s.log.Warn("unimplemented endpoint", "method", r.Method, "path", r.URL.Path)
+		writeJSON(w, http.StatusNotFound, J{"Code": codeNotExists, "Error": "Unknown endpoint"})
+	})
+	s.handle("GET /tests/ping", false, func(c *ctx) (J, error) { return J{}, nil })
+	s.handle("GET /core/v4/tests/ping", false, func(c *ctx) (J, error) { return J{}, nil })
+	s.coreRoutes()
+	s.driveRoutes()
+	s.fileRoutes()
+}

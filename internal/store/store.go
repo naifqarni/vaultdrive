@@ -1,0 +1,219 @@
+// Package store owns the SQLite database that holds all server metadata.
+//
+// Everything the server stores about files is ciphertext produced by the
+// client: names, keys, passphrases, extended attributes and blocks. The
+// server never holds a key that can decrypt any of it.
+package store
+
+import (
+	"crypto/rand"
+	"database/sql"
+	"encoding/base64"
+	"errors"
+	"fmt"
+	"path/filepath"
+	"time"
+
+	_ "modernc.org/sqlite"
+)
+
+const schema = `
+CREATE TABLE IF NOT EXISTS meta(k TEXT PRIMARY KEY, v BLOB NOT NULL);
+
+CREATE TABLE IF NOT EXISTS users(
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL UNIQUE COLLATE NOCASE,
+  display_name TEXT NOT NULL DEFAULT '',
+  srp_salt BLOB NOT NULL,
+  srp_verifier BLOB NOT NULL,
+  key_salt TEXT NOT NULL,
+  max_space INTEGER NOT NULL,
+  created INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS user_keys(
+  id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL REFERENCES users(id),
+  private_key TEXT NOT NULL,
+  is_primary INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS addresses(
+  id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL REFERENCES users(id),
+  email TEXT NOT NULL UNIQUE COLLATE NOCASE,
+  ord INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS address_keys(
+  id TEXT PRIMARY KEY,
+  address_id TEXT NOT NULL REFERENCES addresses(id),
+  private_key TEXT NOT NULL,
+  public_key TEXT NOT NULL,
+  token TEXT NOT NULL,
+  signature TEXT NOT NULL,
+  is_primary INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS sessions(
+  uid TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL REFERENCES users(id),
+  access_hash TEXT NOT NULL,
+  refresh_hash TEXT NOT NULL,
+  access_expires INTEGER NOT NULL,
+  created INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS volumes(
+  id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL REFERENCES users(id),
+  state INTEGER NOT NULL,
+  share_id TEXT NOT NULL,
+  created INTEGER NOT NULL,
+  modified INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS shares(
+  id TEXT PRIMARY KEY,
+  volume_id TEXT NOT NULL REFERENCES volumes(id),
+  type INTEGER NOT NULL,
+  link_id TEXT NOT NULL,
+  creator TEXT NOT NULL,
+  address_id TEXT NOT NULL,
+  address_key_id TEXT NOT NULL,
+  key TEXT NOT NULL,
+  passphrase TEXT NOT NULL,
+  passphrase_sig TEXT NOT NULL,
+  created INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS links(
+  seq INTEGER PRIMARY KEY AUTOINCREMENT,
+  id TEXT NOT NULL UNIQUE,
+  volume_id TEXT NOT NULL REFERENCES volumes(id),
+  parent_id TEXT,
+  type INTEGER NOT NULL,           -- 1 folder, 2 file
+  state INTEGER NOT NULL,          -- 0 draft, 1 active, 2 trashed
+  name TEXT NOT NULL,
+  name_hash TEXT,
+  node_key TEXT NOT NULL,
+  node_passphrase TEXT NOT NULL,
+  node_passphrase_sig TEXT NOT NULL,
+  signature_email TEXT,
+  name_signature_email TEXT,
+  node_hash_key TEXT,
+  xattr TEXT,
+  mime TEXT,
+  content_key_packet TEXT,
+  content_key_packet_sig TEXT,
+  active_revision_id TEXT,
+  client_uid TEXT,
+  created INTEGER NOT NULL,
+  modified INTEGER NOT NULL,
+  trashed INTEGER
+);
+CREATE INDEX IF NOT EXISTS links_parent ON links(volume_id, parent_id, state);
+CREATE INDEX IF NOT EXISTS links_hash ON links(volume_id, parent_id, name_hash);
+CREATE TABLE IF NOT EXISTS revisions(
+  id TEXT PRIMARY KEY,
+  link_id TEXT NOT NULL,
+  volume_id TEXT NOT NULL,
+  state INTEGER NOT NULL,          -- 0 draft, 1 active, 2 obsolete
+  manifest_sig TEXT,
+  xattr TEXT,
+  signature_email TEXT,
+  size INTEGER NOT NULL DEFAULT 0,
+  checksum_verified INTEGER NOT NULL DEFAULT 0,
+  client_uid TEXT,
+  created INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS revisions_link ON revisions(link_id);
+CREATE TABLE IF NOT EXISTS blocks(
+  id TEXT PRIMARY KEY,
+  revision_id TEXT NOT NULL,
+  volume_id TEXT NOT NULL,
+  kind INTEGER NOT NULL,           -- 0 content block, 1 thumbnail
+  idx INTEGER NOT NULL,            -- block index, or thumbnail type
+  hash TEXT NOT NULL DEFAULT '',
+  size INTEGER NOT NULL DEFAULT 0,
+  enc_signature TEXT,
+  signature_email TEXT,
+  verifier TEXT,
+  uploaded INTEGER NOT NULL DEFAULT 0,
+  UNIQUE(revision_id, kind, idx)
+);
+CREATE TABLE IF NOT EXISTS events(
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  volume_id TEXT NOT NULL,
+  type INTEGER NOT NULL,           -- 0 delete, 1 create, 2 update content, 3 update metadata
+  link_id TEXT NOT NULL,
+  parent_id TEXT,
+  trashed INTEGER NOT NULL,
+  created INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS events_volume ON events(volume_id, id);
+`
+
+// Store wraps the database handle.
+type Store struct {
+	DB *sql.DB
+}
+
+// Open opens (and creates if needed) the database in dataDir.
+func Open(dataDir string) (*Store, error) {
+	dsn := "file:" + filepath.Join(dataDir, "drive.db") +
+		"?_txlock=immediate&_pragma=journal_mode(WAL)&_pragma=busy_timeout(10000)&_pragma=foreign_keys(1)&_pragma=synchronous(NORMAL)"
+	db, err := sql.Open("sqlite", dsn)
+	if err != nil {
+		return nil, err
+	}
+	// Write transactions take the write lock up front (_txlock=immediate), so
+	// concurrent writers queue on the busy timeout instead of failing.
+	db.SetMaxOpenConns(8)
+	if _, err := db.Exec(schema); err != nil {
+		db.Close()
+		return nil, fmt.Errorf("create schema: %w", err)
+	}
+	return &Store{DB: db}, nil
+}
+
+func (s *Store) Close() error { return s.DB.Close() }
+
+// NewID returns a random URL-safe identifier. It never contains '~', which
+// clients use to join identifiers into composite UIDs.
+func NewID() string {
+	b := make([]byte, 24)
+	if _, err := rand.Read(b); err != nil {
+		panic(err)
+	}
+	return base64.RawURLEncoding.EncodeToString(b)
+}
+
+// Now returns the current unix time in seconds.
+func Now() int64 { return time.Now().Unix() }
+
+// Secret returns a persistent random server secret, creating it on first use.
+func (s *Store) Secret(name string) ([]byte, error) {
+	var v []byte
+	err := s.DB.QueryRow(`SELECT v FROM meta WHERE k=?`, name).Scan(&v)
+	if err == nil {
+		return v, nil
+	}
+	if !errors.Is(err, sql.ErrNoRows) {
+		return nil, err
+	}
+	v = make([]byte, 32)
+	if _, err := rand.Read(v); err != nil {
+		return nil, err
+	}
+	if _, err := s.DB.Exec(`INSERT INTO meta(k,v) VALUES(?,?)`, name, v); err != nil {
+		return nil, err
+	}
+	return v, nil
+}
+
+// Tx runs fn in a transaction.
+func (s *Store) Tx(fn func(tx *sql.Tx) error) error {
+	tx, err := s.DB.Begin()
+	if err != nil {
+		return err
+	}
+	if err := fn(tx); err != nil {
+		tx.Rollback()
+		return err
+	}
+	return tx.Commit()
+}

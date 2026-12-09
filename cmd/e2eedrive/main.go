@@ -1,0 +1,105 @@
+// Command e2eedrive runs the end-to-end encrypted drive server.
+package main
+
+import (
+	"bufio"
+	"flag"
+	"fmt"
+	"log/slog"
+	"net/http"
+	"os"
+	"strings"
+	"time"
+
+	"github.com/naifqarni/endtoenddrive/internal/account"
+	"github.com/naifqarni/endtoenddrive/internal/server"
+	"github.com/naifqarni/endtoenddrive/internal/store"
+)
+
+const usage = `Usage:
+  e2eedrive serve    [-data DIR] [-listen ADDR] [-public-url URL]
+  e2eedrive user add [-data DIR] -name NAME -email EMAIL [-quota-gb N]
+
+"user add" reads the password from the E2EEDRIVE_PASSWORD environment
+variable, or from standard input when it is not set.
+`
+
+func main() {
+	if len(os.Args) < 2 {
+		fmt.Fprint(os.Stderr, usage)
+		os.Exit(2)
+	}
+	var err error
+	switch {
+	case os.Args[1] == "serve":
+		err = serve(os.Args[2:])
+	case os.Args[1] == "user" && len(os.Args) > 2 && os.Args[2] == "add":
+		err = userAdd(os.Args[3:])
+	default:
+		fmt.Fprint(os.Stderr, usage)
+		os.Exit(2)
+	}
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "error:", err)
+		os.Exit(1)
+	}
+}
+
+func openStore(dir string) (*store.Store, error) {
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return nil, err
+	}
+	return store.Open(dir)
+}
+
+func serve(args []string) error {
+	fs := flag.NewFlagSet("serve", flag.ExitOnError)
+	data := fs.String("data", "./data", "data directory")
+	listen := fs.String("listen", "127.0.0.1:8080", "listen address")
+	publicURL := fs.String("public-url", "", "external base URL, e.g. https://drive.example.com (default: taken from each request)")
+	fs.Parse(args)
+
+	st, err := openStore(*data)
+	if err != nil {
+		return err
+	}
+	defer st.Close()
+	log := slog.New(slog.NewTextHandler(os.Stderr, nil))
+	srv, err := server.New(server.Config{DataDir: *data, PublicURL: *publicURL, Logger: log}, st)
+	if err != nil {
+		return err
+	}
+	log.Info("listening", "addr", *listen, "data", *data)
+	hs := &http.Server{Addr: *listen, Handler: srv, ReadHeaderTimeout: 30 * time.Second}
+	return hs.ListenAndServe()
+}
+
+func userAdd(args []string) error {
+	fs := flag.NewFlagSet("user add", flag.ExitOnError)
+	data := fs.String("data", "./data", "data directory")
+	name := fs.String("name", "", "login name")
+	email := fs.String("email", "", "email address")
+	quota := fs.Int64("quota-gb", 100, "storage quota in GiB")
+	fs.Parse(args)
+
+	password := os.Getenv("E2EEDRIVE_PASSWORD")
+	if password == "" {
+		fmt.Fprint(os.Stderr, "Password: ")
+		line, err := bufio.NewReader(os.Stdin).ReadString('\n')
+		if err != nil && line == "" {
+			return fmt.Errorf("read password: %w", err)
+		}
+		password = strings.TrimRight(line, "\r\n")
+	}
+	st, err := openStore(*data)
+	if err != nil {
+		return err
+	}
+	defer st.Close()
+	id, err := account.Create(st, account.Params{Name: *name, Email: *email, Password: []byte(password), MaxSpace: *quota << 30})
+	if err != nil {
+		return err
+	}
+	fmt.Println("created user", id)
+	return nil
+}

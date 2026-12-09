@@ -1,0 +1,15 @@
+DELETE /core/v4/auth
+GET /auth/v4/sessions/forks
+GET /auth/v4/sessions/forks/{selector}
+GET /core/v4/addresses
+GET /core/v4/auth/modulus
+GET /core/v4/events/latest
+GET /core/v4/keys/all
+GET /core/v4/keys/salts
+GET /core/v4/settings
+GET /core/v4/users
+GET /core/v5/events/{id}
+POST /auth/v4/refresh
+POST /auth/v4/sessions
+POST /core/v4/auth
+POST /core/v4/auth/info

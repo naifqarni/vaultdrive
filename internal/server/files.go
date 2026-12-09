@@ -1,0 +1,887 @@
+package server
+
+import (
+	"crypto/sha256"
+	"database/sql"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"io"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strconv"
+
+	"github.com/naifqarni/endtoenddrive/internal/store"
+)
+
+const (
+	blockContent = 0
+	blockThumb   = 1
+
+	maxBlockSize     = 8 << 20  // encrypted blocks are 4 MiB plus overhead
+	maxSmallFileBody = 16 << 20 // metadata, one block and thumbnails
+)
+
+func (s *Server) fileRoutes() {
+	v2 := "/drive/v2/volumes/{volumeID}"
+	s.handle("POST "+v2+"/files", true, s.createDraftFile)
+	s.handle("POST "+v2+"/files/small", true, s.uploadSmallFile)
+	s.handle("POST "+v2+"/files/{linkID}/revisions", true, s.createDraftRevision)
+	s.handle("POST "+v2+"/files/{linkID}/revisions/small", true, s.uploadSmallRevision)
+	s.handle("GET "+v2+"/files/{linkID}/revisions", true, s.listRevisions)
+	s.handle("GET "+v2+"/files/{linkID}/revisions/{revisionID}", true, s.getRevisionDetails)
+	s.handle("PUT "+v2+"/files/{linkID}/revisions/{revisionID}", true, s.commitRevision)
+	s.handle("DELETE "+v2+"/files/{linkID}/revisions/{revisionID}", true, s.deleteRevision)
+	s.handle("POST "+v2+"/files/{linkID}/revisions/{revisionID}/restore", true, s.restoreRevision)
+	s.handle("GET "+v2+"/links/{linkID}/revisions/{revisionID}/verification", true, s.getVerification)
+	s.handle("POST /drive/blocks", true, s.requestBlockUpload)
+	s.handle("POST /drive/volumes/{volumeID}/thumbnails", true, s.getThumbnails)
+
+	// Block transfer is authorised by the storage token alone.
+	s.mux.HandleFunc("POST /storage/blocks/{blockID}", s.uploadBlock)
+	s.mux.HandleFunc("GET /storage/blocks/{blockID}", s.downloadBlock)
+}
+
+type revision struct {
+	ID, LinkID                   string
+	State                        int
+	ManifestSig, XAttr, SigEmail sql.NullString
+	Size                         int64
+	ChecksumVerified             bool
+	ClientUID                    sql.NullString
+	Created                      int64
+}
+
+const revCols = `id, link_id, state, manifest_sig, xattr, signature_email, size, checksum_verified, client_uid, created`
+
+func scanRevision(r scanner) (*revision, error) {
+	v := &revision{}
+	err := r.Scan(&v.ID, &v.LinkID, &v.State, &v.ManifestSig, &v.XAttr, &v.SigEmail, &v.Size, &v.ChecksumVerified, &v.ClientUID, &v.Created)
+	return v, err
+}
+
+func getRevision(q querier, linkID, revisionID string) (*revision, error) {
+	v, err := scanRevision(q.QueryRow(`SELECT `+revCols+` FROM revisions WHERE link_id=? AND id=?`, linkID, revisionID))
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, errNotFound
+	}
+	return v, err
+}
+
+// thumbnailsJSON lists the uploaded thumbnails of a revision. The size field
+// has a different name in link and revision responses.
+func (s *Server) thumbnailsJSON(q querier, revisionID, sizeField string) ([]J, error) {
+	rows, err := q.Query(`SELECT id, idx, hash, size FROM blocks WHERE revision_id=? AND kind=1 AND uploaded=1 ORDER BY idx`, revisionID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []J{}
+	for rows.Next() {
+		var id, hash string
+		var typ int
+		var size int64
+		if err := rows.Scan(&id, &typ, &hash, &size); err != nil {
+			return nil, err
+		}
+		out = append(out, J{"ThumbnailID": id, "Type": typ, "Hash": hash, sizeField: size})
+	}
+	return out, rows.Err()
+}
+
+func (s *Server) revisionJSON(q querier, v *revision) (J, error) {
+	thumbs, err := s.thumbnailsJSON(q, v.ID, "Size")
+	if err != nil {
+		return nil, err
+	}
+	out := J{
+		"ID": v.ID, "ManifestSignature": nullStr(v.ManifestSig), "Size": v.Size, "State": v.State, "XAttr": nullStr(v.XAttr),
+		"Thumbnail": 0, "ThumbnailHash": nil, "ThumbnailSize": 0, "Thumbnails": thumbs,
+		"ChecksumVerified": v.ChecksumVerified, "ClientUID": nullStr(v.ClientUID), "IsImported": false, "ThirdParty": false, "Sdk": true,
+		"CreateTime": v.Created, "SignatureEmail": nullStr(v.SigEmail), "SignatureAddress": nullStr(v.SigEmail), "Photo": nil,
+	}
+	if len(thumbs) > 0 {
+		out["Thumbnail"], out["ThumbnailHash"], out["ThumbnailSize"] = 1, thumbs[0]["Hash"], thumbs[0]["Size"]
+	}
+	return out, nil
+}
+
+// fileLink loads the file link named in the path.
+func (c *ctx) fileLink(q querier) (string, *link, error) {
+	volumeID, err := c.ownVolume()
+	if err != nil {
+		return "", nil, err
+	}
+	l, err := getLink(q, volumeID, c.r.PathValue("linkID"))
+	if err != nil {
+		return "", nil, err
+	}
+	if l.Type != linkFile {
+		return "", nil, errBadInput
+	}
+	return volumeID, l, nil
+}
+
+type draftFileReq struct {
+	ParentLinkID, Name, Hash, MIMEType, NodeKey, NodePassphrase, NodePassphraseSignature string
+	ContentKeyPacket                                                                     string
+	ContentKeyPacketSignature, SignatureAddress, ClientUID                               *string
+}
+
+// insertDraftFile creates a file link in draft state with one draft revision.
+func insertDraftFile(tx *sql.Tx, volumeID string, req *draftFileReq) (linkID, revisionID string, err error) {
+	if req.Name == "" || req.Hash == "" || req.NodeKey == "" || req.NodePassphrase == "" || req.NodePassphraseSignature == "" || req.ContentKeyPacket == "" {
+		return "", "", errBadInput
+	}
+	if raw, err := base64.StdEncoding.DecodeString(req.ContentKeyPacket); err != nil || len(raw) < 32 {
+		return "", "", errBadInput
+	}
+	if req.MIMEType == "" {
+		req.MIMEType = "application/octet-stream"
+	}
+	if _, err := activeFolder(tx, volumeID, req.ParentLinkID); err != nil {
+		return "", "", err
+	}
+	if err := nameConflict(tx, volumeID, req.ParentLinkID, req.Hash, ""); err != nil {
+		return "", "", err
+	}
+	linkID, revisionID = store.NewID(), store.NewID()
+	now := store.Now()
+	if _, err := tx.Exec(`INSERT INTO links(id,volume_id,parent_id,type,state,name,name_hash,node_key,node_passphrase,node_passphrase_sig,
+		signature_email,name_signature_email,mime,content_key_packet,content_key_packet_sig,client_uid,created,modified)
+		VALUES(?,?,?,2,0,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+		linkID, volumeID, req.ParentLinkID, req.Name, req.Hash, req.NodeKey, req.NodePassphrase, req.NodePassphraseSignature,
+		optStr(req.SignatureAddress), optStr(req.SignatureAddress), req.MIMEType, req.ContentKeyPacket,
+		optStr(req.ContentKeyPacketSignature), optStr(req.ClientUID), now, now); err != nil {
+		return "", "", err
+	}
+	_, err = tx.Exec(`INSERT INTO revisions(id,link_id,volume_id,state,client_uid,created) VALUES(?,?,?,0,?,?)`,
+		revisionID, linkID, volumeID, optStr(req.ClientUID), now)
+	return linkID, revisionID, err
+}
+
+func (s *Server) createDraftFile(c *ctx) (J, error) {
+	volumeID, err := c.ownVolume()
+	if err != nil {
+		return nil, err
+	}
+	var req draftFileReq
+	if err := c.body(&req); err != nil {
+		return nil, err
+	}
+	var linkID, revisionID string
+	err = s.st.Tx(func(tx *sql.Tx) error {
+		linkID, revisionID, err = insertDraftFile(tx, volumeID, &req)
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	return J{"File": J{"ID": linkID, "RevisionID": revisionID, "ClientUID": optStr(req.ClientUID)}}, nil
+}
+
+// insertDraftRevision adds a draft revision to an existing active file.
+func insertDraftRevision(tx *sql.Tx, volumeID string, l *link, currentRevisionID string, clientUID *string) (string, error) {
+	if l.State != stateActive || !l.ActiveRevisionID.Valid {
+		return "", errf(422, codeInvalidRequirements, "The file is not active")
+	}
+	if currentRevisionID != "" && currentRevisionID != l.ActiveRevisionID.String {
+		return "", errf(422, codeInvalidRequirements, "The file was changed in the meantime")
+	}
+	var draftID string
+	var draftClient sql.NullString
+	err := tx.QueryRow(`SELECT id, client_uid FROM revisions WHERE link_id=? AND state=0 LIMIT 1`, l.ID).Scan(&draftID, &draftClient)
+	if err == nil {
+		return "", &apiError{Status: 422, Code: codeAlreadyExists, Message: "An upload of a new version is already in progress",
+			Details: J{"ConflictLinkID": l.ID, "ConflictDraftRevisionID": draftID, "ConflictDraftClientUID": nullStr(draftClient)}}
+	}
+	if !errors.Is(err, sql.ErrNoRows) {
+		return "", err
+	}
+	id := store.NewID()
+	_, err = tx.Exec(`INSERT INTO revisions(id,link_id,volume_id,state,client_uid,created) VALUES(?,?,?,0,?,?)`,
+		id, l.ID, volumeID, optStr(clientUID), store.Now())
+	return id, err
+}
+
+func (s *Server) createDraftRevision(c *ctx) (J, error) {
+	var req struct {
+		CurrentRevisionID string
+		ClientUID         *string
+	}
+	if err := c.body(&req); err != nil {
+		return nil, err
+	}
+	var id string
+	err := s.st.Tx(func(tx *sql.Tx) error {
+		volumeID, l, err := c.fileLink(tx)
+		if err != nil {
+			return err
+		}
+		id, err = insertDraftRevision(tx, volumeID, l, req.CurrentRevisionID, req.ClientUID)
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	return J{"Revision": J{"ID": id}}, nil
+}
+
+// verificationCode is the value clients combine with the start of each
+// encrypted block to prove they encrypted it with the file's content key.
+func verificationCode(contentKeyPacket string) ([]byte, error) {
+	raw, err := base64.StdEncoding.DecodeString(contentKeyPacket)
+	if err != nil || len(raw) < 32 {
+		return nil, errBadInput
+	}
+	return raw[len(raw)-32:], nil
+}
+
+func (s *Server) getVerification(c *ctx) (J, error) {
+	_, l, err := c.fileLink(s.st.DB)
+	if err != nil {
+		return nil, err
+	}
+	if _, err := getRevision(s.st.DB, l.ID, c.r.PathValue("revisionID")); err != nil {
+		return nil, err
+	}
+	code, err := verificationCode(l.ContentKeyPacket.String)
+	if err != nil {
+		return nil, err
+	}
+	return J{"VerificationCode": base64.StdEncoding.EncodeToString(code), "ContentKeyPacket": l.ContentKeyPacket.String}, nil
+}
+
+func (s *Server) requestBlockUpload(c *ctx) (J, error) {
+	var req struct {
+		LinkID, RevisionID string
+		VolumeID, ShareID  *string
+		AddressID          *string
+		BlockList          []struct {
+			Index        int
+			EncSignature *string
+			Verifier     *struct{ Token string }
+		}
+		ThumbnailList []struct{ Type int }
+	}
+	if err := c.body(&req); err != nil {
+		return nil, err
+	}
+	if len(req.BlockList)+len(req.ThumbnailList) > maxBatch {
+		return nil, errBadInput
+	}
+	volumeID := ""
+	if req.VolumeID != nil {
+		volumeID = *req.VolumeID
+	} else if req.ShareID != nil {
+		s.st.DB.QueryRow(`SELECT volume_id FROM shares WHERE id=?`, *req.ShareID).Scan(&volumeID)
+	}
+	if _, err := s.checkVolume(c.userID, volumeID); err != nil {
+		return nil, err
+	}
+	var email sql.NullString
+	if req.AddressID != nil && *req.AddressID != "" {
+		if err := s.st.DB.QueryRow(`SELECT email FROM addresses WHERE id=? AND user_id=?`, *req.AddressID, c.userID).Scan(&email); err != nil {
+			return nil, errf(422, codeInvalidValue, "Unknown address")
+		}
+	}
+	base := c.baseURL()
+	uploadLinks, thumbLinks := []J{}, []J{}
+	err := s.st.Tx(func(tx *sql.Tx) error {
+		rev, err := getRevision(tx, req.LinkID, req.RevisionID)
+		if err != nil {
+			return err
+		}
+		if rev.State != revDraft {
+			return errf(422, codeInvalidRequirements, "The revision is not a draft")
+		}
+		// Asking again for the same index replaces the earlier, unfinished block.
+		add := func(kind, idx int, encSig *string, verifier any) (string, error) {
+			if _, err := tx.Exec(`UPDATE blocks SET revision_id='' WHERE revision_id=? AND kind=? AND idx=?`, rev.ID, kind, idx); err != nil {
+				return "", err
+			}
+			id := store.NewID()
+			_, err := tx.Exec(`INSERT INTO blocks(id,revision_id,volume_id,kind,idx,enc_signature,signature_email,verifier) VALUES(?,?,?,?,?,?,?,?)`,
+				id, rev.ID, volumeID, kind, idx, optStr(encSig), nullStr(email), verifier)
+			return id, err
+		}
+		for _, b := range req.BlockList {
+			if b.Index < 1 {
+				return errBadInput
+			}
+			var verifier any
+			if b.Verifier != nil {
+				verifier = b.Verifier.Token
+			}
+			id, err := add(blockContent, b.Index, b.EncSignature, verifier)
+			if err != nil {
+				return err
+			}
+			url := base + "/storage/blocks/" + id
+			uploadLinks = append(uploadLinks, J{"Index": b.Index, "BareURL": url, "URL": url, "Token": s.storageToken("put", id)})
+		}
+		for _, t := range req.ThumbnailList {
+			if t.Type < 1 || t.Type > 3 {
+				return errBadInput
+			}
+			id, err := add(blockThumb, t.Type, nil, nil)
+			if err != nil {
+				return err
+			}
+			url := base + "/storage/blocks/" + id
+			thumbLinks = append(thumbLinks, J{"ThumbnailType": t.Type, "BareURL": url, "URL": url, "Token": s.storageToken("put", id)})
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	s.removeOrphanBlocks()
+	return J{"UploadLinks": uploadLinks, "ThumbnailLinks": thumbLinks, "ThumbnailLink": nil}, nil
+}
+
+// storeBlock writes block data to disk and returns its size and SHA-256.
+func (s *Server) storeBlock(id string, src io.Reader) (int64, []byte, error) {
+	path := s.blockPath(id)
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		return 0, nil, err
+	}
+	tmp, err := os.CreateTemp(filepath.Dir(path), "upload-*")
+	if err != nil {
+		return 0, nil, err
+	}
+	defer os.Remove(tmp.Name())
+	h := sha256.New()
+	n, err := io.Copy(io.MultiWriter(tmp, h), io.LimitReader(src, maxBlockSize+1))
+	if cerr := tmp.Close(); err == nil {
+		err = cerr
+	}
+	if err != nil {
+		return 0, nil, err
+	}
+	if n > maxBlockSize {
+		return 0, nil, errf(http.StatusRequestEntityTooLarge, codeInvalidValue, "Block is too large")
+	}
+	if err := os.Rename(tmp.Name(), path); err != nil {
+		return 0, nil, err
+	}
+	return n, h.Sum(nil), nil
+}
+
+// checkVerifier confirms the token the client sent for a block matches the
+// stored data: token = code XOR the first 32 bytes of the encrypted block.
+func (s *Server) checkVerifier(id, token string, code []byte) error {
+	want, err := base64.StdEncoding.DecodeString(token)
+	if err != nil || len(want) != len(code) {
+		return errf(422, codeInvalidValue, "Invalid block verification token")
+	}
+	f, err := os.Open(s.blockPath(id))
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	head := make([]byte, len(code))
+	if _, err := io.ReadFull(f, head); err != nil && err != io.ErrUnexpectedEOF && err != io.EOF {
+		return err
+	}
+	for i := range code {
+		if want[i] != code[i]^head[i] {
+			return errf(422, codeInvalidValue, "Block verification failed")
+		}
+	}
+	return nil
+}
+
+// quotaLeft fails when storing size more bytes would exceed the owner's quota.
+func (s *Server) quotaLeft(volumeID string, size int64) error {
+	var userID string
+	var maxSpace int64
+	if err := s.st.DB.QueryRow(`SELECT u.id, u.max_space FROM users u JOIN volumes v ON v.user_id=u.id WHERE v.id=?`, volumeID).
+		Scan(&userID, &maxSpace); err != nil {
+		return err
+	}
+	used, err := s.usedSpace(s.st.DB, userID)
+	if err != nil {
+		return err
+	}
+	if used+size > maxSpace {
+		return errf(422, codeInsufficientQuota, "Storage quota exceeded")
+	}
+	return nil
+}
+
+func (s *Server) uploadBlock(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("blockID")
+	if !s.checkStorageToken("put", id, r.Header.Get("pm-storage-token")) {
+		s.writeErr(w, r, errf(http.StatusUnauthorized, 401, "Invalid storage token"))
+		return
+	}
+	err := func() error {
+		var volumeID, revisionID string
+		var kind, uploaded int
+		var verifier sql.NullString
+		err := s.st.DB.QueryRow(`SELECT volume_id, revision_id, kind, uploaded, verifier FROM blocks WHERE id=?`, id).
+			Scan(&volumeID, &revisionID, &kind, &uploaded, &verifier)
+		if errors.Is(err, sql.ErrNoRows) || revisionID == "" {
+			return errNotFound
+		}
+		if err != nil {
+			return err
+		}
+		if uploaded == 1 {
+			return errf(422, codeAlreadyExists, "Block was already uploaded")
+		}
+		r.Body = http.MaxBytesReader(w, r.Body, maxBlockSize+(1<<20))
+		mr, err := r.MultipartReader()
+		if err != nil {
+			return errBadInput
+		}
+		var part io.Reader
+		for {
+			p, err := mr.NextPart()
+			if err != nil {
+				return errBadInput
+			}
+			if p.FormName() == "Block" {
+				part = p
+				break
+			}
+		}
+		size, sum, err := s.storeBlock(id, part)
+		if err != nil {
+			return err
+		}
+		fail := func(err error) error { os.Remove(s.blockPath(id)); return err }
+		if err := s.quotaLeft(volumeID, size); err != nil {
+			return fail(err)
+		}
+		if kind == blockContent && verifier.Valid {
+			var ckp string
+			if err := s.st.DB.QueryRow(`SELECT l.content_key_packet FROM links l JOIN revisions r ON r.link_id=l.id WHERE r.id=?`, revisionID).Scan(&ckp); err != nil {
+				return fail(err)
+			}
+			code, err := verificationCode(ckp)
+			if err != nil {
+				return fail(err)
+			}
+			if err := s.checkVerifier(id, verifier.String, code); err != nil {
+				return fail(err)
+			}
+		}
+		if _, err := s.st.DB.Exec(`UPDATE blocks SET uploaded=1, size=?, hash=? WHERE id=?`, size, base64.StdEncoding.EncodeToString(sum), id); err != nil {
+			return fail(err)
+		}
+		return nil
+	}()
+	if err != nil {
+		s.writeErr(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, J{"Code": codeOK})
+}
+
+func (s *Server) downloadBlock(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("blockID")
+	if !s.checkStorageToken("get", id, r.Header.Get("pm-storage-token")) {
+		s.writeErr(w, r, errf(http.StatusUnauthorized, 401, "Invalid storage token"))
+		return
+	}
+	f, err := os.Open(s.blockPath(id))
+	if err != nil {
+		s.writeErr(w, r, errNotFound)
+		return
+	}
+	defer f.Close()
+	fi, err := f.Stat()
+	if err != nil {
+		s.writeErr(w, r, err)
+		return
+	}
+	w.Header().Set("Content-Type", "application/octet-stream")
+	http.ServeContent(w, r, "", fi.ModTime(), f)
+}
+
+type commitReq struct {
+	ManifestSignature                       string
+	SignatureAddress, SignatureEmail, XAttr *string
+	ChecksumVerified                        bool
+}
+
+// commit makes a fully uploaded draft revision the active one.
+func commit(tx *sql.Tx, volumeID string, l *link, rev *revision, req *commitReq) error {
+	if rev.State != revDraft {
+		return errf(422, codeInvalidRequirements, "The revision is not a draft")
+	}
+	if req.ManifestSignature == "" {
+		return errBadInput
+	}
+	var missing int
+	if err := tx.QueryRow(`SELECT COUNT(*) FROM blocks WHERE revision_id=? AND uploaded=0`, rev.ID).Scan(&missing); err != nil {
+		return err
+	}
+	if missing > 0 {
+		return errf(422, codeInvalidRequirements, "Some blocks were not uploaded")
+	}
+	// Content block indexes must be consecutive, starting at 1.
+	var n, maxIdx sql.NullInt64
+	var size int64
+	if err := tx.QueryRow(`SELECT COUNT(*), MAX(idx) FROM blocks WHERE revision_id=? AND kind=0`, rev.ID).Scan(&n, &maxIdx); err != nil {
+		return err
+	}
+	if n.Int64 != maxIdx.Int64 {
+		return errf(422, codeInvalidRequirements, "Block indexes are not consecutive")
+	}
+	if err := tx.QueryRow(`SELECT COALESCE(SUM(size),0) FROM blocks WHERE revision_id=?`, rev.ID).Scan(&size); err != nil {
+		return err
+	}
+	email := req.SignatureEmail
+	if email == nil {
+		email = req.SignatureAddress
+	}
+	now := store.Now()
+	if _, err := tx.Exec(`UPDATE revisions SET state=2 WHERE link_id=? AND state=1`, l.ID); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(`UPDATE revisions SET state=1, manifest_sig=?, xattr=?, signature_email=?, size=?, checksum_verified=?, created=? WHERE id=?`,
+		req.ManifestSignature, optStr(req.XAttr), optStr(email), size, req.ChecksumVerified, now, rev.ID); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(`UPDATE links SET state=1, active_revision_id=?, modified=? WHERE id=?`, rev.ID, now, l.ID); err != nil {
+		return err
+	}
+	typ := evUpdateContent
+	if l.State == stateDraft {
+		typ = evCreate
+	}
+	committed := *l
+	committed.State = stateActive
+	return addEvent(tx, volumeID, typ, &committed)
+}
+
+func (s *Server) commitRevision(c *ctx) (J, error) {
+	var req commitReq
+	if err := c.body(&req); err != nil {
+		return nil, err
+	}
+	return J{}, s.st.Tx(func(tx *sql.Tx) error {
+		volumeID, l, err := c.fileLink(tx)
+		if err != nil {
+			return err
+		}
+		if l.State == stateTrashed {
+			return errf(422, codeInvalidRequirements, "The file is in the trash")
+		}
+		rev, err := getRevision(tx, l.ID, c.r.PathValue("revisionID"))
+		if err != nil {
+			return err
+		}
+		return commit(tx, volumeID, l, rev, &req)
+	})
+}
+
+func (s *Server) listRevisions(c *ctx) (J, error) {
+	_, l, err := c.fileLink(s.st.DB)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := s.st.DB.Query(`SELECT `+revCols+` FROM revisions WHERE link_id=? ORDER BY created DESC, rowid DESC`, l.ID)
+	if err != nil {
+		return nil, err
+	}
+	var revs []*revision
+	for rows.Next() {
+		v, err := scanRevision(rows)
+		if err != nil {
+			rows.Close()
+			return nil, err
+		}
+		revs = append(revs, v)
+	}
+	rows.Close()
+	out := []J{}
+	for _, v := range revs {
+		j, err := s.revisionJSON(s.st.DB, v)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, j)
+	}
+	return J{"Revisions": out}, nil
+}
+
+func (s *Server) getRevisionDetails(c *ctx) (J, error) {
+	_, l, err := c.fileLink(s.st.DB)
+	if err != nil {
+		return nil, err
+	}
+	rev, err := getRevision(s.st.DB, l.ID, c.r.PathValue("revisionID"))
+	if err != nil {
+		return nil, err
+	}
+	out, err := s.revisionJSON(s.st.DB, rev)
+	if err != nil {
+		return nil, err
+	}
+	q := c.r.URL.Query()
+	from, _ := strconv.Atoi(q.Get("FromBlockIndex"))
+	if from < 1 {
+		from = 1
+	}
+	size, _ := strconv.Atoi(q.Get("PageSize"))
+	if size < 1 || size > 500 {
+		size = 500
+	}
+	noURLs := q.Get("NoBlockUrls") == "true" || q.Get("NoBlockUrls") == "1"
+	rows, err := s.st.DB.Query(`SELECT id, idx, hash, enc_signature, signature_email FROM blocks
+		WHERE revision_id=? AND kind=0 AND uploaded=1 AND idx>=? ORDER BY idx LIMIT ?`, rev.ID, from, size)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	base := c.baseURL()
+	blocks := []J{}
+	for rows.Next() {
+		var id, hash string
+		var idx int
+		var encSig, email sql.NullString
+		if err := rows.Scan(&id, &idx, &hash, &encSig, &email); err != nil {
+			return nil, err
+		}
+		b := J{"Index": idx, "Hash": hash, "Token": nil, "URL": nil, "BareURL": nil, "EncSignature": nullStr(encSig), "SignatureEmail": nullStr(email)}
+		if !noURLs {
+			url := base + "/storage/blocks/" + id
+			b["Token"], b["URL"], b["BareURL"] = s.storageToken("get", id), url, url
+		}
+		blocks = append(blocks, b)
+	}
+	out["Blocks"] = blocks
+	return J{"Revision": out}, rows.Err()
+}
+
+func (s *Server) deleteRevision(c *ctx) (J, error) {
+	err := s.st.Tx(func(tx *sql.Tx) error {
+		_, l, err := c.fileLink(tx)
+		if err != nil {
+			return err
+		}
+		rev, err := getRevision(tx, l.ID, c.r.PathValue("revisionID"))
+		if err != nil {
+			return err
+		}
+		if rev.State == revActive {
+			return errf(422, codeInvalidRequirements, "The active revision cannot be deleted")
+		}
+		if _, err := tx.Exec(`UPDATE blocks SET revision_id='' WHERE revision_id=?`, rev.ID); err != nil {
+			return err
+		}
+		_, err = tx.Exec(`DELETE FROM revisions WHERE id=?`, rev.ID)
+		return err
+	})
+	s.removeOrphanBlocks()
+	return J{}, err
+}
+
+// restoreRevision makes an older revision the active one again.
+func (s *Server) restoreRevision(c *ctx) (J, error) {
+	return J{}, s.st.Tx(func(tx *sql.Tx) error {
+		volumeID, l, err := c.fileLink(tx)
+		if err != nil {
+			return err
+		}
+		rev, err := getRevision(tx, l.ID, c.r.PathValue("revisionID"))
+		if err != nil {
+			return err
+		}
+		if rev.State != revObsolete || l.State != stateActive {
+			return errf(422, codeInvalidRequirements, "Only an older revision of an active file can be restored")
+		}
+		if _, err := tx.Exec(`UPDATE revisions SET state=2 WHERE link_id=? AND state=1`, l.ID); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(`UPDATE revisions SET state=1 WHERE id=?`, rev.ID); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(`UPDATE links SET active_revision_id=?, modified=? WHERE id=?`, rev.ID, store.Now(), l.ID); err != nil {
+			return err
+		}
+		return addEvent(tx, volumeID, evUpdateContent, l)
+	})
+}
+
+func (s *Server) getThumbnails(c *ctx) (J, error) {
+	volumeID, err := c.ownVolume()
+	if err != nil {
+		return nil, err
+	}
+	var req struct{ ThumbnailIDs []string }
+	if err := c.body(&req); err != nil {
+		return nil, err
+	}
+	if len(req.ThumbnailIDs) > maxBatch {
+		return nil, errBadInput
+	}
+	base := c.baseURL()
+	thumbs, errs := []J{}, []J{}
+	for _, id := range req.ThumbnailIDs {
+		var n int
+		if err := s.st.DB.QueryRow(`SELECT COUNT(*) FROM blocks WHERE id=? AND volume_id=? AND kind=1 AND uploaded=1 AND revision_id<>''`, id, volumeID).Scan(&n); err != nil {
+			return nil, err
+		}
+		if n == 0 {
+			errs = append(errs, J{"ThumbnailID": id, "Error": "Thumbnail not found", "Code": codeNotExists})
+			continue
+		}
+		url := base + "/storage/blocks/" + id
+		thumbs = append(thumbs, J{"ThumbnailID": id, "BareURL": url, "Token": s.storageToken("get", id)})
+	}
+	return J{"Thumbnails": thumbs, "Errors": errs}, nil
+}
+
+// Small uploads send the metadata, the single content block and thumbnails in
+// one multipart request, and are committed in the same step.
+type smallMeta struct {
+	// New file.
+	ParentLinkID, Name, NameHash, NodePassphrase, NodePassphraseSignature, NodeKey, MIMEType, ContentKeyPacket string
+	ContentKeyPacketSignature                                                                                  *string
+	// New revision of an existing file.
+	CurrentRevisionID string
+	// Both.
+	SignatureEmail, XAttr, ContentBlockEncSignature, ContentBlockVerificationToken *string
+	ManifestSignature                                                              string
+	ChecksumVerified                                                               bool
+}
+
+type smallPart struct {
+	kind, idx int
+	id        string
+	size      int64
+	hash      []byte
+}
+
+func (s *Server) smallUpload(c *ctx, newFile bool) (J, error) {
+	volumeID, err := c.ownVolume()
+	if err != nil {
+		return nil, err
+	}
+	c.r.Body = http.MaxBytesReader(c.w, c.r.Body, maxSmallFileBody)
+	mr, err := c.r.MultipartReader()
+	if err != nil {
+		return nil, errBadInput
+	}
+	var meta *smallMeta
+	var parts []smallPart
+	cleanup := func() {
+		for _, p := range parts {
+			os.Remove(s.blockPath(p.id))
+		}
+	}
+	for {
+		p, err := mr.NextPart()
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			cleanup()
+			return nil, errBadInput
+		}
+		name := p.FormName()
+		if name == "Metadata" {
+			meta = &smallMeta{}
+			if err := json.NewDecoder(p).Decode(meta); err != nil {
+				cleanup()
+				return nil, errBadInput
+			}
+			continue
+		}
+		part := smallPart{id: store.NewID()}
+		switch name {
+		case "ContentBlock":
+			part.kind, part.idx = blockContent, 1
+		case "ThumbnailBlockType_1", "ThumbnailBlockType_2", "ThumbnailBlockType_3":
+			part.kind, part.idx = blockThumb, int(name[len(name)-1]-'0')
+		default:
+			continue
+		}
+		if part.size, part.hash, err = s.storeBlock(part.id, p); err != nil {
+			cleanup()
+			return nil, err
+		}
+		parts = append(parts, part)
+	}
+	if meta == nil {
+		cleanup()
+		return nil, errBadInput
+	}
+	var total int64
+	for _, p := range parts {
+		total += p.size
+	}
+	if err := s.quotaLeft(volumeID, total); err != nil {
+		cleanup()
+		return nil, err
+	}
+
+	var linkID, revisionID string
+	err = s.st.Tx(func(tx *sql.Tx) error {
+		var l *link
+		if newFile {
+			linkID, revisionID, err = insertDraftFile(tx, volumeID, &draftFileReq{
+				ParentLinkID: meta.ParentLinkID, Name: meta.Name, Hash: meta.NameHash, MIMEType: meta.MIMEType, NodeKey: meta.NodeKey,
+				NodePassphrase: meta.NodePassphrase, NodePassphraseSignature: meta.NodePassphraseSignature,
+				ContentKeyPacket: meta.ContentKeyPacket, ContentKeyPacketSignature: meta.ContentKeyPacketSignature,
+				SignatureAddress: meta.SignatureEmail,
+			})
+			if err != nil {
+				return err
+			}
+		} else {
+			linkID = c.r.PathValue("linkID")
+			if l, err = getLink(tx, volumeID, linkID); err != nil {
+				return err
+			}
+			if l.Type != linkFile {
+				return errBadInput
+			}
+			if revisionID, err = insertDraftRevision(tx, volumeID, l, meta.CurrentRevisionID, nil); err != nil {
+				return err
+			}
+		}
+		if l, err = getLink(tx, volumeID, linkID); err != nil {
+			return err
+		}
+		for _, p := range parts {
+			var encSig *string
+			if p.kind == blockContent {
+				encSig = meta.ContentBlockEncSignature
+				if meta.ContentBlockVerificationToken != nil {
+					code, err := verificationCode(l.ContentKeyPacket.String)
+					if err != nil {
+						return err
+					}
+					if err := s.checkVerifier(p.id, *meta.ContentBlockVerificationToken, code); err != nil {
+						return err
+					}
+				}
+			}
+			if _, err := tx.Exec(`INSERT INTO blocks(id,revision_id,volume_id,kind,idx,hash,size,enc_signature,signature_email,uploaded) VALUES(?,?,?,?,?,?,?,?,?,1)`,
+				p.id, revisionID, volumeID, p.kind, p.idx, base64.StdEncoding.EncodeToString(p.hash), p.size, optStr(encSig), optStr(meta.SignatureEmail)); err != nil {
+				return err
+			}
+		}
+		rev, err := getRevision(tx, linkID, revisionID)
+		if err != nil {
+			return err
+		}
+		return commit(tx, volumeID, l, rev, &commitReq{ManifestSignature: meta.ManifestSignature, SignatureEmail: meta.SignatureEmail,
+			XAttr: meta.XAttr, ChecksumVerified: meta.ChecksumVerified})
+	})
+	if err != nil {
+		cleanup()
+		return nil, err
+	}
+	return J{"LinkID": linkID, "RevisionID": revisionID}, nil
+}
+
+func (s *Server) uploadSmallFile(c *ctx) (J, error)     { return s.smallUpload(c, true) }
+func (s *Server) uploadSmallRevision(c *ctx) (J, error) { return s.smallUpload(c, false) }
