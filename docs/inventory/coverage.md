@@ -9,11 +9,11 @@ Each client's route list is a `docs/inventory/<client>-api.txt` file. Routes are
 | Client | Routes it calls | Implemented | Contract-tested |
 |---|---:|---:|---:|
 | SDK and CLI | 211 | 204 (96%) | 183 (86%) |
-| Android | 202 | 201 (99%) | 174 (86%) |
+| Android | 202 | 201 (99%) | 175 (86%) |
 | Apple | 170 | 165 (97%) | 151 (88%) |
 | Web | 144 | 143 (99%) | 139 (96%) |
 | Windows | 74 | 70 (94%) | 69 (93%) |
-| **All clients (distinct routes)** | 393 | 375 (95%) | 328 (83%) |
+| **All clients (distinct routes)** | 393 | 375 (95%) | 329 (83%) |
 
 **By feature area (all clients)**
 
@@ -25,7 +25,7 @@ Each client's route list is a `docs/inventory/<client>-api.txt` file. Routes are
 | Files, revisions and blocks | 29 | 24 (82%) | 24 (82%) |
 | Folders and links | 21 | 19 (90%) | 18 (85%) |
 | Other | 18 | 18 (100%) | 17 (94%) |
-| Other services (payments, feature flags, telemetry, ...) | 41 | 34 (82%) | 21 (51%) |
+| Other services (payments, feature flags, telemetry, ...) | 41 | 34 (82%) | 22 (53%) |
 | Photos and albums | 29 | 29 (100%) | 28 (96%) |
 | Public links | 37 | 37 (100%) | 20 (54%) |
 | Search | 6 | 6 (100%) | 6 (100%) |
@@ -303,7 +303,7 @@ Each client's route list is a `docs/inventory/<client>-api.txt` file. Routes are
 | `GET /payments/v5/tokens/{token}` | Other services (payments, feature flags, telemetry, ...) | Android, Apple | yes | – |
 | `GET /payments/v6/status/apple` | Other services (payments, feature flags, telemetry, ...) | Apple | – | – |
 | `POST /reports/bug` | Other services (payments, feature flags, telemetry, ...) | Android | yes | yes |
-| `GET /tests/ping` | Other services (payments, feature flags, telemetry, ...) | Android | yes | – |
+| `GET /tests/ping` | Other services (payments, feature flags, telemetry, ...) | Android | yes | yes |
 | `POST /v4/users` | Other services (payments, feature flags, telemetry, ...) | Apple | yes | yes |
 | `POST /vpn/v1/business/mdm-login` | Other services (payments, feature flags, telemetry, ...) | Android | yes | – |
 | `GET /drive/photos/albums/shared-with-me` | Photos and albums | SDK and CLI, Android, Apple | yes | yes |

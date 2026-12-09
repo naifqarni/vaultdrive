@@ -550,7 +550,7 @@ type commitReq struct {
 // commit makes a fully uploaded draft revision the active one.
 func commit(tx *sql.Tx, volumeID string, l *link, rev *revision, req *commitReq) error {
 	if rev.State != revDraft {
-		return errf(422, codeInvalidRequirements, "The revision is not a draft")
+		return errf(422, codeNotDraft, "The revision is not a draft")
 	}
 	if req.ManifestSignature == "" {
 		return errBadInput
@@ -627,7 +627,7 @@ func (s *Server) listRevisions(c *ctx) (J, error) {
 	if err != nil {
 		return nil, err
 	}
-	rows, err := s.st.DB.Query(`SELECT `+revCols+` FROM revisions WHERE link_id=? ORDER BY created DESC, rowid DESC`, l.ID)
+	rows, err := s.st.DB.Query(`SELECT `+revCols+` FROM revisions WHERE link_id=? AND state IN (1,2) ORDER BY created DESC, rowid DESC`, l.ID)
 	if err != nil {
 		return nil, err
 	}

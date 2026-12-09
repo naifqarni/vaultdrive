@@ -30,6 +30,7 @@ const (
 	codeInvalidValue        = 2001
 	codeNotAllowed          = 2011
 	codeAlreadyExists       = 2500
+	codeNotDraft            = 2511 // commit reached a revision that is no longer a draft
 	codeNotExists           = 2501
 	codeNotAllowedToGrant   = 2026 // also "wrong password" on public links
 	codeTooManyAttempts     = 2028
