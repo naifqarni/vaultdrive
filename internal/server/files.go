@@ -523,6 +523,7 @@ type commitReq struct {
 	ManifestSignature                       string
 	SignatureAddress, SignatureEmail, XAttr *string
 	ChecksumVerified                        bool
+	Photo                                   *photoCommit // photos volumes only
 }
 
 // commit makes a fully uploaded draft revision the active one.
@@ -570,6 +571,9 @@ func commit(tx *sql.Tx, volumeID string, l *link, rev *revision, req *commitReq)
 	typ := evUpdateContent
 	if l.State == stateDraft {
 		typ = evCreate
+	}
+	if err := savePhoto(tx, volumeID, l, req.Photo); err != nil {
+		return err
 	}
 	committed := *l
 	committed.State = stateActive
@@ -776,6 +780,7 @@ type smallMeta struct {
 	// Both.
 	SignatureEmail, XAttr, ContentBlockEncSignature, ContentBlockVerificationToken *string
 	ManifestSignature                                                              string
+	Photo                                                                          *photoCommit
 	ChecksumVerified                                                               bool
 }
 
@@ -905,7 +910,7 @@ func (s *Server) smallUpload(c *ctx, newFile bool) (J, error) {
 			return err
 		}
 		return commit(tx, volumeID, l, rev, &commitReq{ManifestSignature: meta.ManifestSignature, SignatureEmail: meta.SignatureEmail,
-			XAttr: meta.XAttr, ChecksumVerified: meta.ChecksumVerified})
+			XAttr: meta.XAttr, ChecksumVerified: meta.ChecksumVerified, Photo: meta.Photo})
 	})
 	if err != nil {
 		cleanup()

@@ -8,26 +8,27 @@ Each client's route list is a `docs/inventory/<client>-api.txt` file. Routes are
 
 | Client | Routes it calls | Implemented | Contract-tested |
 |---|---:|---:|---:|
-| SDK and CLI | 211 | 95 (45%) | 81 (38%) |
-| Android | 202 | 69 (34%) | 64 (31%) |
-| Web | 65 | 30 (46%) | 30 (46%) |
-| Windows | 74 | 38 (51%) | 35 (47%) |
-| **All clients (distinct routes)** | 320 | 102 (31%) | 83 (25%) |
+| SDK and CLI | 211 | 135 (63%) | 120 (56%) |
+| Android | 202 | 92 (45%) | 86 (42%) |
+| Apple | 170 | 87 (51%) | 84 (49%) |
+| Web | 65 | 35 (53%) | 34 (52%) |
+| Windows | 74 | 45 (60%) | 42 (56%) |
+| **All clients (distinct routes)** | 345 | 142 (41%) | 122 (35%) |
 
 **By feature area (all clients)**
 
 | Area | Routes | Implemented | Contract-tested |
 |---|---:|---:|---:|
-| Account (login, keys, sessions) | 83 | 17 (20%) | 13 (15%) |
+| Account (login, keys, sessions) | 102 | 17 (16%) | 13 (12%) |
 | Computers (sync devices) | 5 | 5 (100%) | 5 (100%) |
 | Events | 5 | 3 (60%) | 3 (60%) |
 | Files, revisions and blocks | 29 | 12 (41%) | 12 (41%) |
-| Folders and links | 21 | 7 (33%) | 7 (33%) |
-| Other | 18 | 0 (0%) | 0 (0%) |
-| Other services (payments, feature flags, telemetry, ...) | 35 | 2 (5%) | 1 (2%) |
-| Photos and albums | 29 | 0 (0%) | 0 (0%) |
+| Folders and links | 21 | 8 (38%) | 8 (38%) |
+| Other | 18 | 4 (22%) | 4 (22%) |
+| Other services (payments, feature flags, telemetry, ...) | 41 | 2 (4%) | 1 (2%) |
+| Photos and albums | 29 | 29 (100%) | 28 (96%) |
 | Public links | 37 | 25 (67%) | 11 (29%) |
-| Search | 6 | 0 (0%) | 0 (0%) |
+| Search | 6 | 6 (100%) | 6 (100%) |
 | Sharing with people | 23 | 16 (69%) | 16 (69%) |
 | Trash and delete | 14 | 6 (42%) | 6 (42%) |
 | Volumes and shares | 15 | 9 (60%) | 9 (60%) |
@@ -37,29 +38,32 @@ Each client's route list is a `docs/inventory/<client>-api.txt` file. Routes are
 | Route | Area | Used by | Implemented | Contract-tested |
 |---|---|---|:-:|:-:|
 | `POST /account/v1/recovery/session` | Account (login, keys, sessions) | Android | – | – |
-| `POST /account/v1/recovery/session/abort` | Account (login, keys, sessions) | Android | – | – |
+| `POST /account/v1/recovery/session/abort` | Account (login, keys, sessions) | Android, Apple | – | – |
 | `POST /account/v1/recovery/session/consume` | Account (login, keys, sessions) | Android | – | – |
-| `DELETE /auth/v4` | Account (login, keys, sessions) | Android, Windows | yes | – |
-| `POST /auth/v4` | Account (login, keys, sessions) | Android, Windows | yes | – |
-| `POST /auth/v4/2fa` | Account (login, keys, sessions) | Android, Windows | – | – |
+| `GET /addresses` | Account (login, keys, sessions) | Apple | – | – |
+| `GET /auth/modulus` | Account (login, keys, sessions) | Apple | – | – |
+| `DELETE /auth/v4` | Account (login, keys, sessions) | Android, Apple, Windows | yes | – |
+| `POST /auth/v4` | Account (login, keys, sessions) | Android, Apple, Windows | yes | – |
+| `POST /auth/v4/2fa` | Account (login, keys, sessions) | Android, Apple, Windows | – | – |
 | `POST /auth/v4/credentialless` | Account (login, keys, sessions) | Android | – | – |
-| `GET /auth/v4/devices` | Account (login, keys, sessions) | Android | – | – |
-| `POST /auth/v4/devices` | Account (login, keys, sessions) | Android | – | – |
-| `DELETE /auth/v4/devices/{deviceId}` | Account (login, keys, sessions) | Android | – | – |
-| `POST /auth/v4/devices/{deviceId}` | Account (login, keys, sessions) | Android | – | – |
-| `PUT /auth/v4/devices/{deviceId}/admin` | Account (login, keys, sessions) | Android | – | – |
-| `POST /auth/v4/devices/{deviceId}/associate` | Account (login, keys, sessions) | Android | – | – |
-| `PUT /auth/v4/devices/{deviceId}/reject` | Account (login, keys, sessions) | Android | – | – |
+| `GET /auth/v4/devices` | Account (login, keys, sessions) | Android, Apple | – | – |
+| `POST /auth/v4/devices` | Account (login, keys, sessions) | Android, Apple | – | – |
+| `DELETE /auth/v4/devices/{deviceId}` | Account (login, keys, sessions) | Android, Apple | – | – |
+| `POST /auth/v4/devices/{deviceId}` | Account (login, keys, sessions) | Android, Apple | – | – |
+| `PUT /auth/v4/devices/{deviceId}/admin` | Account (login, keys, sessions) | Android, Apple | – | – |
+| `POST /auth/v4/devices/{deviceId}/associate` | Account (login, keys, sessions) | Android, Apple | – | – |
+| `PUT /auth/v4/devices/{deviceId}/reject` | Account (login, keys, sessions) | Android, Apple | – | – |
 | `POST /auth/v4/info` | Account (login, keys, sessions) | Android, Windows | yes | – |
 | `GET /auth/v4/modulus` | Account (login, keys, sessions) | Android | yes | – |
-| `GET /auth/v4/password-policies` | Account (login, keys, sessions) | Android | – | – |
-| `POST /auth/v4/refresh` | Account (login, keys, sessions) | SDK and CLI, Android, Windows | yes | yes |
+| `GET /auth/v4/password-policies` | Account (login, keys, sessions) | Android, Apple | – | – |
+| `POST /auth/v4/refresh` | Account (login, keys, sessions) | SDK and CLI, Android, Apple, Windows | yes | yes |
 | `GET /auth/v4/scopes` | Account (login, keys, sessions) | Android, Windows | yes | yes |
-| `POST /auth/v4/sessions` | Account (login, keys, sessions) | SDK and CLI, Android, Windows | – | – |
-| `GET /auth/v4/sessions/forks` | Account (login, keys, sessions) | SDK and CLI, Android | – | – |
-| `POST /auth/v4/sessions/forks` | Account (login, keys, sessions) | Android, Windows | – | – |
-| `GET /auth/v4/sessions/forks/{selector}` | Account (login, keys, sessions) | SDK and CLI, Android | – | – |
+| `POST /auth/v4/sessions` | Account (login, keys, sessions) | SDK and CLI, Android, Apple, Windows | – | – |
+| `GET /auth/v4/sessions/forks` | Account (login, keys, sessions) | SDK and CLI, Android, Apple | – | – |
+| `POST /auth/v4/sessions/forks` | Account (login, keys, sessions) | Android, Apple, Windows | – | – |
+| `GET /auth/v4/sessions/forks/{selector}` | Account (login, keys, sessions) | SDK and CLI, Android, Apple | – | – |
 | `DELETE /auth/v4/sessions/forks/{selector}` | Account (login, keys, sessions) | Windows | – | – |
+| `GET /auth/v4/sessions/uuid` | Account (login, keys, sessions) | Apple | – | – |
 | `GET /core/v4/addresses` | Account (login, keys, sessions) | SDK and CLI, Android, Windows | yes | yes |
 | `PUT /core/v4/addresses/order` | Account (login, keys, sessions) | Android | – | – |
 | `POST /core/v4/addresses/setup` | Account (login, keys, sessions) | Android | – | – |
@@ -67,146 +71,163 @@ Each client's route list is a `docs/inventory/<client>-api.txt` file. Routes are
 | `PUT /core/v4/addresses/{id}` | Account (login, keys, sessions) | Android | – | – |
 | `DELETE /core/v4/auth` | Account (login, keys, sessions) | SDK and CLI | yes | yes |
 | `POST /core/v4/auth` | Account (login, keys, sessions) | SDK and CLI | yes | yes |
-| `POST /core/v4/auth/info` | Account (login, keys, sessions) | SDK and CLI | yes | yes |
+| `POST /core/v4/auth/info` | Account (login, keys, sessions) | SDK and CLI, Apple | yes | yes |
 | `GET /core/v4/auth/modulus` | Account (login, keys, sessions) | SDK and CLI | yes | yes |
 | `GET /core/v4/captcha` | Account (login, keys, sessions) | Windows | – | – |
-| `GET /core/v4/domains/available` | Account (login, keys, sessions) | Android | – | – |
-| `GET /core/v4/events/latest` | Account (login, keys, sessions) | SDK and CLI, Android, Windows | yes | yes |
+| `POST /core/v4/devices` | Account (login, keys, sessions) | Apple | – | – |
+| `GET /core/v4/domains/available` | Account (login, keys, sessions) | Android, Apple | – | – |
+| `GET /core/v4/events/latest` | Account (login, keys, sessions) | SDK and CLI, Android, Apple, Windows | yes | yes |
 | `GET /core/v4/features` | Account (login, keys, sessions) | Android | – | – |
+| `GET /core/v4/features/RatingIOSDrive` | Account (login, keys, sessions) | Apple | – | – |
+| `PUT /core/v4/features/RatingIOSDrive/value` | Account (login, keys, sessions) | Apple | – | – |
 | `GET /core/v4/features/{featureCode}` | Account (login, keys, sessions) | Windows | – | – |
 | `PUT /core/v4/features/{id}/value` | Account (login, keys, sessions) | Android | – | – |
 | `GET /core/v4/keys` | Account (login, keys, sessions) | Android | – | – |
 | `POST /core/v4/keys` | Account (login, keys, sessions) | Android | – | – |
 | `POST /core/v4/keys/address` | Account (login, keys, sessions) | Android | – | – |
-| `GET /core/v4/keys/all` | Account (login, keys, sessions) | SDK and CLI, Android, Windows | yes | yes |
+| `GET /core/v4/keys/all` | Account (login, keys, sessions) | SDK and CLI, Android, Apple, Windows | yes | yes |
 | `PUT /core/v4/keys/private` | Account (login, keys, sessions) | Android | – | – |
 | `GET /core/v4/keys/salts` | Account (login, keys, sessions) | SDK and CLI, Android, Windows | yes | yes |
 | `POST /core/v4/keys/setup` | Account (login, keys, sessions) | Android | – | – |
 | `GET /core/v4/keys/signedkeylist` | Account (login, keys, sessions) | Android | – | – |
 | `GET /core/v4/keys/signedkeylists` | Account (login, keys, sessions) | Android | – | – |
 | `PUT /core/v4/keys/user/{userKeyId}` | Account (login, keys, sessions) | Android | – | – |
-| `GET /core/v4/labels` | Account (login, keys, sessions) | Android | – | – |
+| `GET /core/v4/labels` | Account (login, keys, sessions) | Android, Apple | – | – |
 | `POST /core/v4/labels` | Account (login, keys, sessions) | Android | – | – |
 | `DELETE /core/v4/labels/{id}` | Account (login, keys, sessions) | Android | – | – |
 | `PUT /core/v4/labels/{id}` | Account (login, keys, sessions) | Android | – | – |
-| `GET /core/v4/members/devices/pending` | Account (login, keys, sessions) | Android | – | – |
-| `GET /core/v4/members/me/unprivatize` | Account (login, keys, sessions) | Android | – | – |
-| `GET /core/v4/organizations` | Account (login, keys, sessions) | Android, Windows | – | – |
+| `GET /core/v4/members/devices/pending` | Account (login, keys, sessions) | Android, Apple | – | – |
+| `GET /core/v4/members/me/unprivatize` | Account (login, keys, sessions) | Android, Apple | – | – |
+| `GET /core/v4/organizations` | Account (login, keys, sessions) | Android, Apple, Windows | – | – |
 | `GET /core/v4/organizations/keys` | Account (login, keys, sessions) | Android | – | – |
-| `GET /core/v4/organizations/keys/signature` | Account (login, keys, sessions) | Android | – | – |
-| `GET /core/v4/organizations/logo/{logoId}` | Account (login, keys, sessions) | Android | – | – |
-| `GET /core/v4/organizations/settings` | Account (login, keys, sessions) | Android | – | – |
+| `GET /core/v4/organizations/keys/signature` | Account (login, keys, sessions) | Android, Apple | – | – |
+| `GET /core/v4/organizations/logo/{logoId}` | Account (login, keys, sessions) | Android, Apple | – | – |
+| `GET /core/v4/organizations/settings` | Account (login, keys, sessions) | Android, Apple | – | – |
 | `GET /core/v4/pushes/active` | Account (login, keys, sessions) | Android | – | – |
 | `DELETE /core/v4/pushes/{id}` | Account (login, keys, sessions) | Android | – | – |
-| `POST /core/v4/reports/bug` | Account (login, keys, sessions) | Windows | – | – |
+| `POST /core/v4/reports/bug` | Account (login, keys, sessions) | Apple, Windows | – | – |
 | `POST /core/v4/reports/sentry/api/{projectID}/envelope` | Account (login, keys, sessions) | Windows | – | – |
 | `POST /core/v4/reports/tls` | Account (login, keys, sessions) | Windows | – | – |
-| `GET /core/v4/settings` | Account (login, keys, sessions) | SDK and CLI, Android, Windows | yes | yes |
+| `GET /core/v4/settings` | Account (login, keys, sessions) | SDK and CLI, Android, Apple, Windows | yes | yes |
 | `PUT /core/v4/settings/crashreports` | Account (login, keys, sessions) | Android | – | – |
 | `PUT /core/v4/settings/email` | Account (login, keys, sessions) | Android | – | – |
 | `PUT /core/v4/settings/password` | Account (login, keys, sessions) | Android | – | – |
 | `POST /core/v4/settings/recovery/secret` | Account (login, keys, sessions) | Android | – | – |
 | `PUT /core/v4/settings/telemetry` | Account (login, keys, sessions) | Android | – | – |
 | `PUT /core/v4/settings/username` | Account (login, keys, sessions) | Android | – | – |
+| `HEAD /core/v4/tests/ping` | Account (login, keys, sessions) | Apple | – | – |
 | `GET /core/v4/users` | Account (login, keys, sessions) | SDK and CLI, Android, Windows | yes | yes |
 | `POST /core/v4/users` | Account (login, keys, sessions) | Android | – | – |
 | `GET /core/v4/users/available` | Account (login, keys, sessions) | Android | – | – |
 | `GET /core/v4/users/availableExternal` | Account (login, keys, sessions) | Android | – | – |
+| `GET /core/v4/users/delete` | Account (login, keys, sessions) | Apple | – | – |
 | `POST /core/v4/users/external` | Account (login, keys, sessions) | Android | – | – |
 | `PUT /core/v4/users/lock` | Account (login, keys, sessions) | Android | – | – |
 | `PUT /core/v4/users/password` | Account (login, keys, sessions) | Android | – | – |
 | `PUT /core/v4/users/unlock` | Account (login, keys, sessions) | Android | – | – |
-| `POST /core/v4/validate/email` | Account (login, keys, sessions) | Android | – | – |
-| `POST /core/v4/validate/phone` | Account (login, keys, sessions) | Android | – | – |
-| `GET /core/v5/events/{id}` | Account (login, keys, sessions) | SDK and CLI, Android, Windows | yes | yes |
-| `GET /drive/devices` | Computers (sync devices) | SDK and CLI, Android, Windows | yes | yes |
+| `POST /core/v4/validate/email` | Account (login, keys, sessions) | Android, Apple | – | – |
+| `POST /core/v4/validate/phone` | Account (login, keys, sessions) | Android, Apple | – | – |
+| `GET /core/v5/events/{id}` | Account (login, keys, sessions) | SDK and CLI, Android, Apple, Windows | yes | yes |
+| `POST /keys/address` | Account (login, keys, sessions) | Apple | – | – |
+| `PUT /keys/private` | Account (login, keys, sessions) | Apple | – | – |
+| `GET /keys/salts` | Account (login, keys, sessions) | Apple | – | – |
+| `POST /keys/setup` | Account (login, keys, sessions) | Apple | – | – |
+| `PUT /settings/password` | Account (login, keys, sessions) | Apple | – | – |
+| `GET /users` | Account (login, keys, sessions) | Apple | – | – |
+| `GET /users/available` | Account (login, keys, sessions) | Apple | – | – |
+| `GET /users/availableExternal` | Account (login, keys, sessions) | Apple | – | – |
+| `PUT /users/check` | Account (login, keys, sessions) | Apple | – | – |
+| `POST /users/code` | Account (login, keys, sessions) | Apple | – | – |
+| `POST /users/external` | Account (login, keys, sessions) | Apple | – | – |
+| `GET /drive/devices` | Computers (sync devices) | SDK and CLI, Android, Apple, Windows | yes | yes |
 | `POST /drive/devices` | Computers (sync devices) | SDK and CLI, Windows | yes | yes |
-| `DELETE /drive/devices/{deviceID}` | Computers (sync devices) | SDK and CLI, Android, Windows | yes | yes |
-| `PUT /drive/devices/{deviceID}` | Computers (sync devices) | SDK and CLI, Android, Windows | yes | yes |
+| `DELETE /drive/devices/{deviceID}` | Computers (sync devices) | SDK and CLI, Android, Apple, Windows | yes | yes |
+| `PUT /drive/devices/{deviceID}` | Computers (sync devices) | SDK and CLI, Android, Apple, Windows | yes | yes |
 | `GET /drive/v2/devices` | Computers (sync devices) | SDK and CLI | yes | yes |
 | `GET /drive/shares/{shareID}/events/latest` | Events | SDK and CLI, Windows | – | – |
 | `GET /drive/shares/{shareID}/events/{eventID}` | Events | SDK and CLI, Windows | – | – |
 | `GET /drive/v2/volumes/{volumeID}/events/{eventID}` | Events | SDK and CLI | yes | yes |
-| `GET /drive/volumes/{volumeID}/events/latest` | Events | SDK and CLI, Android, Web, Windows | yes | yes |
-| `GET /drive/volumes/{volumeID}/events/{eventID}` | Events | SDK and CLI, Android, Windows | yes | yes |
-| `POST /drive/blocks` | Files, revisions and blocks | SDK and CLI, Android, Windows | yes | yes |
+| `GET /drive/volumes/{volumeID}/events/latest` | Events | SDK and CLI, Android, Apple, Web, Windows | yes | yes |
+| `GET /drive/volumes/{volumeID}/events/{eventID}` | Events | SDK and CLI, Android, Apple, Windows | yes | yes |
+| `POST /drive/blocks` | Files, revisions and blocks | SDK and CLI, Android, Apple, Windows | yes | yes |
 | `GET /drive/shares/{enc_shareID}/links/{enc_linkID}/revisions/{enc_revisionID}/verification` | Files, revisions and blocks | SDK and CLI, Android | – | – |
-| `POST /drive/shares/{shareID}/documents` | Files, revisions and blocks | SDK and CLI, Android, Web | – | – |
+| `POST /drive/shares/{shareID}/documents` | Files, revisions and blocks | SDK and CLI, Android, Apple, Web | – | – |
 | `POST /drive/shares/{shareID}/files` | Files, revisions and blocks | SDK and CLI | – | – |
+| `GET /drive/shares/{shareID}/files/{fileID}/revisions/{revisionID}` | Files, revisions and blocks | SDK and CLI, Apple, Web | – | – |
 | `GET /drive/shares/{shareID}/files/{linkID}/revisions` | Files, revisions and blocks | SDK and CLI | – | – |
 | `POST /drive/shares/{shareID}/files/{linkID}/revisions` | Files, revisions and blocks | SDK and CLI | – | – |
 | `DELETE /drive/shares/{shareID}/files/{linkID}/revisions/{revisionID}` | Files, revisions and blocks | SDK and CLI, Windows | – | – |
-| `GET /drive/shares/{shareID}/files/{linkID}/revisions/{revisionID}` | Files, revisions and blocks | SDK and CLI, Web | – | – |
 | `PUT /drive/shares/{shareID}/files/{linkID}/revisions/{revisionID}` | Files, revisions and blocks | SDK and CLI | – | – |
 | `POST /drive/shares/{shareID}/files/{linkID}/revisions/{revisionID}/restore` | Files, revisions and blocks | SDK and CLI | – | – |
 | `GET /drive/shares/{shareID}/files/{linkID}/revisions/{revisionID}/thumbnail` | Files, revisions and blocks | SDK and CLI, Web | – | – |
 | `POST /drive/v2/volumes/{volumeID}/documents` | Files, revisions and blocks | SDK and CLI | – | – |
-| `POST /drive/v2/volumes/{volumeID}/files` | Files, revisions and blocks | SDK and CLI, Android, Windows | yes | yes |
-| `POST /drive/v2/volumes/{volumeID}/files/small` | Files, revisions and blocks | SDK and CLI, Android, Windows | yes | yes |
-| `POST /drive/v2/volumes/{volumeID}/files/{linkID}/revisions` | Files, revisions and blocks | SDK and CLI, Android, Windows | yes | yes |
+| `POST /drive/v2/volumes/{volumeID}/files` | Files, revisions and blocks | SDK and CLI, Android, Apple, Windows | yes | yes |
+| `POST /drive/v2/volumes/{volumeID}/files/small` | Files, revisions and blocks | SDK and CLI, Android, Apple, Windows | yes | yes |
+| `POST /drive/v2/volumes/{volumeID}/files/{linkID}/revisions` | Files, revisions and blocks | SDK and CLI, Android, Apple, Windows | yes | yes |
 | `GET /drive/v2/volumes/{volumeID}/files/{linkID}/revisions` | Files, revisions and blocks | SDK and CLI | yes | yes |
-| `POST /drive/v2/volumes/{volumeID}/files/{linkID}/revisions/small` | Files, revisions and blocks | SDK and CLI, Android, Windows | yes | yes |
-| `DELETE /drive/v2/volumes/{volumeID}/files/{linkID}/revisions/{revisionID}` | Files, revisions and blocks | SDK and CLI, Android, Windows | yes | yes |
-| `GET /drive/v2/volumes/{volumeID}/files/{linkID}/revisions/{revisionID}` | Files, revisions and blocks | SDK and CLI, Android, Windows | yes | yes |
-| `PUT /drive/v2/volumes/{volumeID}/files/{linkID}/revisions/{revisionID}` | Files, revisions and blocks | SDK and CLI, Android, Windows | yes | yes |
+| `POST /drive/v2/volumes/{volumeID}/files/{linkID}/revisions/small` | Files, revisions and blocks | SDK and CLI, Android, Apple, Windows | yes | yes |
+| `DELETE /drive/v2/volumes/{volumeID}/files/{linkID}/revisions/{revisionID}` | Files, revisions and blocks | SDK and CLI, Android, Apple, Windows | yes | yes |
+| `GET /drive/v2/volumes/{volumeID}/files/{linkID}/revisions/{revisionID}` | Files, revisions and blocks | SDK and CLI, Android, Apple, Windows | yes | yes |
+| `PUT /drive/v2/volumes/{volumeID}/files/{linkID}/revisions/{revisionID}` | Files, revisions and blocks | SDK and CLI, Android, Apple, Windows | yes | yes |
 | `POST /drive/v2/volumes/{volumeID}/files/{linkID}/revisions/{revisionID}/restore` | Files, revisions and blocks | SDK and CLI | yes | yes |
-| `GET /drive/v2/volumes/{volumeID}/links/{linkID}/revisions/{revisionID}/verification` | Files, revisions and blocks | SDK and CLI, Android, Windows | yes | yes |
+| `GET /drive/v2/volumes/{volumeID}/links/{linkID}/revisions/{revisionID}/verification` | Files, revisions and blocks | SDK and CLI, Android, Apple, Windows | yes | yes |
 | `POST /drive/v3/volumes/{volumeID}/documents` | Files, revisions and blocks | SDK and CLI | – | – |
 | `POST /drive/v3/volumes/{volumeID}/files` | Files, revisions and blocks | SDK and CLI | – | – |
 | `POST /drive/v3/volumes/{volumeID}/files/small` | Files, revisions and blocks | SDK and CLI | – | – |
 | `POST /drive/v3/volumes/{volumeID}/files/{linkID}/revisions/small` | Files, revisions and blocks | SDK and CLI | – | – |
 | `PUT /drive/v3/volumes/{volumeID}/files/{linkID}/revisions/{revisionID}` | Files, revisions and blocks | SDK and CLI | – | – |
 | `POST /drive/volumes/{volumeID}/revisions/thumbnails` | Files, revisions and blocks | SDK and CLI | – | – |
-| `POST /drive/volumes/{volumeID}/thumbnails` | Files, revisions and blocks | SDK and CLI, Android | yes | yes |
-| `POST /drive/shares/{enc_shareID}/folders` | Folders and links | SDK and CLI, Android, Windows | – | – |
-| `GET /drive/shares/{enc_shareID}/folders/{enc_linkID}/children` | Folders and links | SDK and CLI, Android, Web, Windows | – | – |
-| `POST /drive/shares/{enc_shareID}/links/fetch_metadata` | Folders and links | SDK and CLI, Android, Web, Windows | – | – |
-| `GET /drive/shares/{enc_shareID}/links/{enc_linkID}` | Folders and links | SDK and CLI, Android, Web, Windows | – | – |
+| `POST /drive/volumes/{volumeID}/thumbnails` | Files, revisions and blocks | SDK and CLI, Android, Apple | yes | yes |
+| `POST /drive/shares/{enc_shareID}/folders` | Folders and links | SDK and CLI, Android, Apple, Windows | – | – |
+| `GET /drive/shares/{enc_shareID}/folders/{enc_linkID}/children` | Folders and links | SDK and CLI, Android, Apple, Web, Windows | – | – |
+| `POST /drive/shares/{enc_shareID}/links/fetch_metadata` | Folders and links | SDK and CLI, Android, Apple, Web, Windows | – | – |
+| `GET /drive/shares/{enc_shareID}/links/{enc_linkID}` | Folders and links | SDK and CLI, Android, Apple, Web, Windows | – | – |
 | `POST /drive/shares/{enc_shareID}/links/{enc_linkID}/checkAvailableHashes` | Folders and links | SDK and CLI, Android, Web | – | – |
-| `PUT /drive/shares/{enc_shareID}/links/{enc_linkID}/move` | Folders and links | SDK and CLI, Android, Web, Windows | – | – |
-| `PUT /drive/shares/{enc_shareID}/links/{enc_linkID}/rename` | Folders and links | SDK and CLI, Android, Windows | – | – |
-| `POST /drive/v2/volumes/{volumeID}/folders` | Folders and links | SDK and CLI, Android | yes | yes |
-| `GET /drive/v2/volumes/{volumeID}/folders/{linkID}/children` | Folders and links | SDK and CLI | yes | yes |
-| `POST /drive/v2/volumes/{volumeID}/links` | Folders and links | SDK and CLI, Android, Windows | yes | yes |
-| `POST /drive/v2/volumes/{volumeID}/links/{linkID}/checkAvailableHashes` | Folders and links | SDK and CLI, Android | yes | yes |
+| `PUT /drive/shares/{enc_shareID}/links/{enc_linkID}/move` | Folders and links | SDK and CLI, Android, Apple, Web, Windows | – | – |
+| `PUT /drive/shares/{enc_shareID}/links/{enc_linkID}/rename` | Folders and links | SDK and CLI, Android, Apple, Windows | – | – |
+| `POST /drive/v2/volumes/{volumeID}/folders` | Folders and links | SDK and CLI, Android, Apple | yes | yes |
+| `GET /drive/v2/volumes/{volumeID}/folders/{folderID}/children` | Folders and links | SDK and CLI, Apple | yes | yes |
+| `POST /drive/v2/volumes/{volumeID}/links` | Folders and links | SDK and CLI, Android, Apple, Windows | yes | yes |
+| `POST /drive/v2/volumes/{volumeID}/links/{linkID}/checkAvailableHashes` | Folders and links | SDK and CLI, Android, Apple | yes | yes |
 | `PUT /drive/v2/volumes/{volumeID}/links/{linkID}/move` | Folders and links | SDK and CLI | yes | yes |
-| `PUT /drive/v2/volumes/{volumeID}/links/{linkID}/rename` | Folders and links | SDK and CLI, Android | yes | yes |
+| `PUT /drive/v2/volumes/{volumeID}/links/{linkID}/rename` | Folders and links | SDK and CLI, Android, Apple | yes | yes |
 | `POST /drive/v3/volumes/{volumeID}/folders` | Folders and links | SDK and CLI | – | – |
 | `POST /drive/v3/volumes/{volumeID}/links/hybrid-keys` | Folders and links | SDK and CLI | – | – |
 | `GET /drive/volumes/{volumeID}/folders/{linkID}/calculate-descendents-size` | Folders and links | SDK and CLI | yes | yes |
-| `POST /drive/volumes/{volumeID}/links/fetch_metadata` | Folders and links | SDK and CLI, Web | – | – |
-| `PUT /drive/volumes/{volumeID}/links/move-multiple` | Folders and links | SDK and CLI, Android | – | – |
+| `POST /drive/volumes/{volumeID}/links/fetch_metadata` | Folders and links | SDK and CLI, Apple, Web | – | – |
+| `PUT /drive/volumes/{volumeID}/links/move-multiple` | Folders and links | SDK and CLI, Android, Apple | – | – |
 | `PUT /drive/volumes/{volumeID}/links/transfer-multiple` | Folders and links | SDK and CLI, Android, Web | – | – |
-| `GET /drive/volumes/{volumeID}/links/{linkID}/context` | Folders and links | SDK and CLI, Android, Web, Windows | – | – |
-| `POST /drive/volumes/{volumeID}/links/{linkID}/copy` | Folders and links | SDK and CLI, Android | – | – |
-| `GET /drive/entitlements` | Other | SDK and CLI, Android | – | – |
+| `GET /drive/volumes/{volumeID}/links/{linkID}/context` | Folders and links | SDK and CLI, Android, Apple, Web, Windows | – | – |
+| `POST /drive/volumes/{volumeID}/links/{linkID}/copy` | Folders and links | SDK and CLI, Android, Apple | yes | yes |
+| `GET /drive/entitlements` | Other | SDK and CLI, Android, Apple | – | – |
 | `GET /drive/health/hash-check` | Other | SDK and CLI, Windows | – | – |
 | `POST /drive/health/hash-check` | Other | SDK and CLI, Windows | – | – |
-| `GET /drive/me/active` | Other | SDK and CLI, Android, Web, Windows | – | – |
-| `GET /drive/me/settings` | Other | SDK and CLI, Web | – | – |
-| `PUT /drive/me/settings` | Other | SDK and CLI, Web | – | – |
+| `GET /drive/me/active` | Other | SDK and CLI, Android, Apple, Web, Windows | yes | yes |
+| `GET /drive/me/settings` | Other | SDK and CLI, Apple, Web | yes | yes |
+| `PUT /drive/me/settings` | Other | SDK and CLI, Apple, Web | yes | yes |
 | `POST /drive/migrations/shareaccesswithnode` | Other | SDK and CLI, Android, Web | – | – |
 | `GET /drive/migrations/shareaccesswithnode/unmigrated` | Other | SDK and CLI, Android, Web | – | – |
-| `POST /drive/recently-accessed-items` | Other | SDK and CLI, Android | – | – |
+| `POST /drive/recently-accessed-items` | Other | SDK and CLI, Android | yes | yes |
 | `POST /drive/report/share` | Other | SDK and CLI | – | – |
 | `POST /drive/report/url` | Other | SDK and CLI | – | – |
 | `GET /drive/sanitization/mhk` | Other | SDK and CLI | – | – |
 | `POST /drive/sanitization/mhk` | Other | SDK and CLI | – | – |
-| `GET /drive/v2/checklist/get-started` | Other | SDK and CLI | – | – |
+| `GET /drive/v2/checklist/get-started` | Other | SDK and CLI, Apple | – | – |
 | `POST /drive/v2/checklist/get-started/seen-completed-list` | Other | SDK and CLI | – | – |
 | `GET /drive/v2/onboarding` | Other | SDK and CLI | – | – |
 | `GET /drive/v2/onboarding/fresh-account` | Other | SDK and CLI | – | – |
 | `POST /drive/v2/onboarding/fresh-account` | Other | SDK and CLI | – | – |
-| `GET /contacts/v4/contacts` | Other services (payments, feature flags, telemetry, ...) | Android | – | – |
+| `GET /contacts/v4/contacts` | Other services (payments, feature flags, telemetry, ...) | Android, Apple | – | – |
 | `POST /contacts/v4/contacts` | Other services (payments, feature flags, telemetry, ...) | Android | – | – |
 | `PUT /contacts/v4/contacts/delete` | Other services (payments, feature flags, telemetry, ...) | Android | – | – |
-| `GET /contacts/v4/contacts/emails` | Other services (payments, feature flags, telemetry, ...) | Android | – | – |
+| `GET /contacts/v4/contacts/emails` | Other services (payments, feature flags, telemetry, ...) | Android, Apple | – | – |
 | `GET /contacts/v4/contacts/{id}` | Other services (payments, feature flags, telemetry, ...) | Android | – | – |
 | `PUT /contacts/v4/contacts/{id}` | Other services (payments, feature flags, telemetry, ...) | Android | – | – |
 | `GET /contacts/v4/emails` | Other services (payments, feature flags, telemetry, ...) | Windows | – | – |
-| `POST /data/v1/metrics` | Other services (payments, feature flags, telemetry, ...) | Android, Windows | – | – |
-| `POST /data/v1/stats/multiple` | Other services (payments, feature flags, telemetry, ...) | Android, Windows | – | – |
-| `GET /feature/v2/frontend` | Other services (payments, feature flags, telemetry, ...) | Android, Windows | yes | yes |
+| `POST /data/v1/metrics` | Other services (payments, feature flags, telemetry, ...) | Android, Apple, Windows | – | – |
+| `POST /data/v1/stats` | Other services (payments, feature flags, telemetry, ...) | Apple | – | – |
+| `POST /data/v1/stats/multiple` | Other services (payments, feature flags, telemetry, ...) | Android, Apple, Windows | – | – |
+| `GET /feature/v2/frontend` | Other services (payments, feature flags, telemetry, ...) | Android, Apple, Windows | yes | yes |
 | `GET /kt/v1/epochs` | Other services (payments, feature flags, telemetry, ...) | Android | – | – |
 | `GET /kt/v1/epochs/{epochID}` | Other services (payments, feature flags, telemetry, ...) | Android | – | – |
 | `GET /kt/v1/epochs/{epochID}/proof/{email}` | Other services (payments, feature flags, telemetry, ...) | Android | – | – |
@@ -221,50 +242,55 @@ Each client's route list is a `docs/inventory/<client>-api.txt` file. Routes are
 | `GET /payments/v4/subscription/latest` | Other services (payments, feature flags, telemetry, ...) | Windows | – | – |
 | `POST /payments/v4/tokens` | Other services (payments, feature flags, telemetry, ...) | Android | – | – |
 | `GET /payments/v4/tokens/{token}` | Other services (payments, feature flags, telemetry, ...) | Android | – | – |
-| `GET /payments/v5/methods` | Other services (payments, feature flags, telemetry, ...) | Android | – | – |
-| `GET /payments/v5/plans` | Other services (payments, feature flags, telemetry, ...) | Android | – | – |
+| `GET /payments/v5/methods` | Other services (payments, feature flags, telemetry, ...) | Android, Apple | – | – |
+| `GET /payments/v5/plans` | Other services (payments, feature flags, telemetry, ...) | Android, Apple | – | – |
+| `GET /payments/v5/resources/icons/{iconName}` | Other services (payments, feature flags, telemetry, ...) | Apple | – | – |
+| `GET /payments/v5/status/apple` | Other services (payments, feature flags, telemetry, ...) | Apple | – | – |
 | `GET /payments/v5/status/{appVendor}` | Other services (payments, feature flags, telemetry, ...) | Android | – | – |
-| `GET /payments/v5/subscription` | Other services (payments, feature flags, telemetry, ...) | Android | – | – |
-| `POST /payments/v5/subscription` | Other services (payments, feature flags, telemetry, ...) | Android | – | – |
-| `POST /payments/v5/subscription/check` | Other services (payments, feature flags, telemetry, ...) | Android | – | – |
-| `POST /payments/v5/tokens` | Other services (payments, feature flags, telemetry, ...) | Android | – | – |
-| `GET /payments/v5/tokens/{token}` | Other services (payments, feature flags, telemetry, ...) | Android | – | – |
+| `GET /payments/v5/subscription` | Other services (payments, feature flags, telemetry, ...) | Android, Apple | – | – |
+| `POST /payments/v5/subscription` | Other services (payments, feature flags, telemetry, ...) | Android, Apple | – | – |
+| `POST /payments/v5/subscription/check` | Other services (payments, feature flags, telemetry, ...) | Android, Apple | – | – |
+| `PUT /payments/v5/subscription/renew` | Other services (payments, feature flags, telemetry, ...) | Apple | – | – |
+| `POST /payments/v5/tokens` | Other services (payments, feature flags, telemetry, ...) | Android, Apple | – | – |
+| `GET /payments/v5/tokens/{token}` | Other services (payments, feature flags, telemetry, ...) | Android, Apple | – | – |
+| `GET /payments/v6/status/apple` | Other services (payments, feature flags, telemetry, ...) | Apple | – | – |
 | `POST /reports/bug` | Other services (payments, feature flags, telemetry, ...) | Android | – | – |
 | `GET /tests/ping` | Other services (payments, feature flags, telemetry, ...) | Android | yes | – |
+| `POST /v4/users` | Other services (payments, feature flags, telemetry, ...) | Apple | – | – |
 | `POST /vpn/v1/business/mdm-login` | Other services (payments, feature flags, telemetry, ...) | Android | – | – |
-| `GET /drive/photos/albums/shared-with-me` | Photos and albums | SDK and CLI, Android | – | – |
-| `GET /drive/photos/migrate-legacy` | Photos and albums | SDK and CLI | – | – |
-| `POST /drive/photos/migrate-legacy` | Photos and albums | SDK and CLI | – | – |
-| `POST /drive/photos/recently-accessed-items` | Photos and albums | SDK and CLI, Android | – | – |
-| `POST /drive/photos/volumes` | Photos and albums | SDK and CLI, Android, Windows | – | – |
-| `GET /drive/photos/volumes/{volumeID}/albums` | Photos and albums | SDK and CLI, Android, Windows | – | – |
-| `POST /drive/photos/volumes/{volumeID}/albums` | Photos and albums | SDK and CLI, Android, Windows | – | – |
-| `DELETE /drive/photos/volumes/{volumeID}/albums/{linkID}` | Photos and albums | SDK and CLI, Android | – | – |
-| `PUT /drive/photos/volumes/{volumeID}/albums/{linkID}` | Photos and albums | SDK and CLI, Android | – | – |
-| `POST /drive/photos/volumes/{volumeID}/albums/{linkID}/add-multiple` | Photos and albums | SDK and CLI, Android, Windows | – | – |
-| `GET /drive/photos/volumes/{volumeID}/albums/{linkID}/children` | Photos and albums | SDK and CLI, Android | – | – |
-| `POST /drive/photos/volumes/{volumeID}/albums/{linkID}/duplicates` | Photos and albums | SDK and CLI | – | – |
-| `POST /drive/photos/volumes/{volumeID}/albums/{linkID}/remove-multiple` | Photos and albums | SDK and CLI, Android | – | – |
-| `POST /drive/photos/volumes/{volumeID}/links` | Photos and albums | SDK and CLI, Android | – | – |
-| `PUT /drive/photos/volumes/{volumeID}/links/transfer-multiple` | Photos and albums | SDK and CLI | – | – |
-| `PUT /drive/photos/volumes/{volumeID}/links/{linkID}/capture-time` | Photos and albums | SDK and CLI | – | – |
-| `POST /drive/photos/volumes/{volumeID}/links/{linkID}/favorite` | Photos and albums | SDK and CLI, Android | – | – |
-| `PUT /drive/photos/volumes/{volumeID}/links/{linkID}/revisions/{revisionID}/xattr` | Photos and albums | SDK and CLI | – | – |
-| `DELETE /drive/photos/volumes/{volumeID}/links/{linkID}/tags` | Photos and albums | SDK and CLI, Android | – | – |
-| `POST /drive/photos/volumes/{volumeID}/links/{linkID}/tags` | Photos and albums | SDK and CLI, Android | – | – |
-| `PUT /drive/photos/volumes/{volumeID}/recover-multiple` | Photos and albums | SDK and CLI, Web | – | – |
-| `GET /drive/photos/volumes/{volumeID}/tags-migration` | Photos and albums | SDK and CLI, Android | – | – |
-| `POST /drive/photos/volumes/{volumeID}/tags-migration` | Photos and albums | SDK and CLI, Android | – | – |
-| `GET /drive/v2/shares/photos` | Photos and albums | SDK and CLI, Android, Windows | – | – |
-| `POST /drive/v3/photos/volumes/{volumeID}/albums` | Photos and albums | SDK and CLI | – | – |
-| `GET /drive/volumes/{enc_volumeID}/photos` | Photos and albums | SDK and CLI, Android | – | – |
-| `POST /drive/volumes/{enc_volumeID}/photos/duplicates` | Photos and albums | SDK and CLI, Android, Windows | – | – |
-| `POST /drive/volumes/{enc_volumeID}/photos/share` | Photos and albums | SDK and CLI, Android, Web | – | – |
-| `DELETE /drive/volumes/{volumeID}/photos/share/{shareID}` | Photos and albums | SDK and CLI | – | – |
-| `GET /drive/shares/{enc_shareID}/urls` | Public links | SDK and CLI, Android | yes | yes |
-| `POST /drive/shares/{enc_shareID}/urls` | Public links | SDK and CLI, Android | yes | yes |
-| `DELETE /drive/shares/{enc_shareID}/urls/{enc_urlID}` | Public links | SDK and CLI, Android | yes | yes |
-| `PUT /drive/shares/{enc_shareID}/urls/{enc_urlID}` | Public links | SDK and CLI, Android | yes | yes |
+| `GET /drive/photos/albums/shared-with-me` | Photos and albums | SDK and CLI, Android, Apple | yes | yes |
+| `GET /drive/photos/migrate-legacy` | Photos and albums | SDK and CLI | yes | yes |
+| `POST /drive/photos/migrate-legacy` | Photos and albums | SDK and CLI | yes | yes |
+| `POST /drive/photos/recently-accessed-items` | Photos and albums | SDK and CLI, Android | yes | yes |
+| `POST /drive/photos/volumes` | Photos and albums | SDK and CLI, Android, Apple, Windows | yes | yes |
+| `GET /drive/photos/volumes/{volumeID}/albums` | Photos and albums | SDK and CLI, Android, Apple, Windows | yes | yes |
+| `POST /drive/photos/volumes/{volumeID}/albums` | Photos and albums | SDK and CLI, Android, Apple, Windows | yes | yes |
+| `POST /drive/photos/volumes/{volumeID}/albums/{albumID}/duplicates` | Photos and albums | SDK and CLI, Apple | yes | yes |
+| `DELETE /drive/photos/volumes/{volumeID}/albums/{linkID}` | Photos and albums | SDK and CLI, Android, Apple | yes | yes |
+| `PUT /drive/photos/volumes/{volumeID}/albums/{linkID}` | Photos and albums | SDK and CLI, Android, Apple | yes | yes |
+| `POST /drive/photos/volumes/{volumeID}/albums/{linkID}/add-multiple` | Photos and albums | SDK and CLI, Android, Apple, Windows | yes | yes |
+| `GET /drive/photos/volumes/{volumeID}/albums/{linkID}/children` | Photos and albums | SDK and CLI, Android, Apple | yes | yes |
+| `POST /drive/photos/volumes/{volumeID}/albums/{linkID}/remove-multiple` | Photos and albums | SDK and CLI, Android, Apple | yes | yes |
+| `POST /drive/photos/volumes/{volumeID}/links` | Photos and albums | SDK and CLI, Android, Apple | yes | yes |
+| `PUT /drive/photos/volumes/{volumeID}/links/transfer-multiple` | Photos and albums | SDK and CLI, Apple | yes | yes |
+| `PUT /drive/photos/volumes/{volumeID}/links/{linkID}/capture-time` | Photos and albums | SDK and CLI | yes | yes |
+| `POST /drive/photos/volumes/{volumeID}/links/{linkID}/favorite` | Photos and albums | SDK and CLI, Android, Apple | yes | yes |
+| `PUT /drive/photos/volumes/{volumeID}/links/{linkID}/revisions/{revisionID}/xattr` | Photos and albums | SDK and CLI, Apple | yes | yes |
+| `DELETE /drive/photos/volumes/{volumeID}/links/{linkID}/tags` | Photos and albums | SDK and CLI, Android, Apple | yes | yes |
+| `POST /drive/photos/volumes/{volumeID}/links/{linkID}/tags` | Photos and albums | SDK and CLI, Android, Apple | yes | yes |
+| `PUT /drive/photos/volumes/{volumeID}/recover-multiple` | Photos and albums | SDK and CLI, Web | yes | yes |
+| `GET /drive/photos/volumes/{volumeID}/tags-migration` | Photos and albums | SDK and CLI, Android, Apple | yes | yes |
+| `POST /drive/photos/volumes/{volumeID}/tags-migration` | Photos and albums | SDK and CLI, Android, Apple | yes | yes |
+| `GET /drive/v2/shares/photos` | Photos and albums | SDK and CLI, Android, Windows | yes | yes |
+| `POST /drive/v3/photos/volumes/{volumeID}/albums` | Photos and albums | SDK and CLI | yes | yes |
+| `GET /drive/volumes/{enc_volumeID}/photos` | Photos and albums | SDK and CLI, Android, Apple | yes | yes |
+| `POST /drive/volumes/{enc_volumeID}/photos/duplicates` | Photos and albums | SDK and CLI, Android, Apple, Windows | yes | yes |
+| `POST /drive/volumes/{enc_volumeID}/photos/share` | Photos and albums | SDK and CLI, Android, Apple, Web | yes | – |
+| `DELETE /drive/volumes/{volumeID}/photos/share/{shareID}` | Photos and albums | SDK and CLI | yes | yes |
+| `GET /drive/shares/{enc_shareID}/urls` | Public links | SDK and CLI, Android, Apple | yes | yes |
+| `POST /drive/shares/{enc_shareID}/urls` | Public links | SDK and CLI, Android, Apple | yes | yes |
+| `DELETE /drive/shares/{enc_shareID}/urls/{enc_urlID}` | Public links | SDK and CLI, Android, Apple | yes | yes |
+| `PUT /drive/shares/{enc_shareID}/urls/{enc_urlID}` | Public links | SDK and CLI, Android, Apple | yes | yes |
 | `POST /drive/shares/{shareID}/urls/delete_multiple` | Public links | SDK and CLI | yes | – |
 | `POST /drive/unauth/blocks` | Public links | SDK and CLI | yes | – |
 | `POST /drive/unauth/report/share` | Public links | SDK and CLI | – | – |
@@ -295,64 +321,64 @@ Each client's route list is a `docs/inventory/<client>-api.txt` file. Routes are
 | `GET /drive/urls/{token}/info` | Public links | SDK and CLI, Web | yes | yes |
 | `GET /drive/urls/{token}/links/{linkID}/path` | Public links | SDK and CLI, Web | yes | yes |
 | `POST /drive/urls/{token}/security` | Public links | SDK and CLI, Web | – | – |
-| `DELETE /drive/v2/urls/{token}/bookmark` | Public links | SDK and CLI | – | – |
+| `DELETE /drive/v2/urls/{token}/bookmark` | Public links | SDK and CLI, Apple | – | – |
 | `POST /drive/v2/urls/{token}/bookmark` | Public links | SDK and CLI, Web | – | – |
-| `GET /drive/volumes/{enc_volumeId}/urls` | Public links | SDK and CLI, Android, Web | yes | yes |
-| `GET /drive/search/extracted-data` | Search | SDK and CLI | – | – |
-| `POST /drive/search/extracted-data` | Search | SDK and CLI | – | – |
-| `POST /drive/search/extraction-issues` | Search | SDK and CLI | – | – |
-| `POST /drive/search/extraction-queue` | Search | SDK and CLI | – | – |
-| `GET /drive/search/initialize` | Search | SDK and CLI | – | – |
-| `POST /drive/search/initialize` | Search | SDK and CLI | – | – |
-| `PUT /drive/shares/{shareID}/editors-can-share` | Sharing with people | SDK and CLI, Android | yes | yes |
-| `GET /drive/v2/shared-bookmarks` | Sharing with people | SDK and CLI, Web | – | – |
-| `GET /drive/v2/sharedwithme` | Sharing with people | SDK and CLI, Android, Web, Windows | yes | yes |
+| `GET /drive/volumes/{enc_volumeId}/urls` | Public links | SDK and CLI, Android, Apple, Web | yes | yes |
+| `GET /drive/search/extracted-data` | Search | SDK and CLI | yes | yes |
+| `POST /drive/search/extracted-data` | Search | SDK and CLI | yes | yes |
+| `POST /drive/search/extraction-issues` | Search | SDK and CLI | yes | yes |
+| `POST /drive/search/extraction-queue` | Search | SDK and CLI | yes | yes |
+| `GET /drive/search/initialize` | Search | SDK and CLI | yes | yes |
+| `POST /drive/search/initialize` | Search | SDK and CLI | yes | yes |
+| `PUT /drive/shares/{shareID}/editors-can-share` | Sharing with people | SDK and CLI, Android, Apple | yes | yes |
+| `GET /drive/v2/shared-bookmarks` | Sharing with people | SDK and CLI, Apple, Web | – | – |
+| `GET /drive/v2/sharedwithme` | Sharing with people | SDK and CLI, Android, Apple, Web, Windows | yes | yes |
 | `GET /drive/v2/shares/external-invitations` | Sharing with people | SDK and CLI, Web | – | – |
-| `GET /drive/v2/shares/invitations` | Sharing with people | SDK and CLI, Android, Web | yes | yes |
-| `GET /drive/v2/shares/invitations/{invitationId}` | Sharing with people | SDK and CLI, Android, Web | yes | yes |
-| `POST /drive/v2/shares/invitations/{invitationId}/accept` | Sharing with people | SDK and CLI, Android, Web | yes | yes |
-| `POST /drive/v2/shares/invitations/{invitationId}/reject` | Sharing with people | SDK and CLI, Android, Web | yes | yes |
+| `GET /drive/v2/shares/invitations` | Sharing with people | SDK and CLI, Android, Apple, Web | yes | yes |
+| `GET /drive/v2/shares/invitations/{invitationId}` | Sharing with people | SDK and CLI, Android, Apple, Web | yes | yes |
+| `POST /drive/v2/shares/invitations/{invitationId}/accept` | Sharing with people | SDK and CLI, Android, Apple, Web | yes | yes |
+| `POST /drive/v2/shares/invitations/{invitationId}/reject` | Sharing with people | SDK and CLI, Android, Apple, Web | yes | yes |
 | `POST /drive/v2/shares/{shareID}/security` | Sharing with people | SDK and CLI | – | – |
-| `GET /drive/v2/shares/{shareId}/external-invitations` | Sharing with people | SDK and CLI, Android, Web | yes | yes |
-| `POST /drive/v2/shares/{shareId}/external-invitations` | Sharing with people | SDK and CLI, Android, Web | – | – |
-| `DELETE /drive/v2/shares/{shareId}/external-invitations/{invitationId}` | Sharing with people | SDK and CLI, Android, Web | – | – |
-| `PUT /drive/v2/shares/{shareId}/external-invitations/{invitationId}` | Sharing with people | SDK and CLI, Android, Web | – | – |
-| `POST /drive/v2/shares/{shareId}/external-invitations/{invitationId}/sendemail` | Sharing with people | SDK and CLI, Android, Web | – | – |
-| `GET /drive/v2/shares/{shareId}/invitations` | Sharing with people | SDK and CLI, Android, Web | yes | yes |
-| `POST /drive/v2/shares/{shareId}/invitations` | Sharing with people | SDK and CLI, Android, Web | yes | yes |
-| `DELETE /drive/v2/shares/{shareId}/invitations/{invitationId}` | Sharing with people | SDK and CLI, Android, Web | yes | yes |
-| `PUT /drive/v2/shares/{shareId}/invitations/{invitationId}` | Sharing with people | SDK and CLI, Android, Web | yes | yes |
-| `POST /drive/v2/shares/{shareId}/invitations/{invitationId}/sendemail` | Sharing with people | SDK and CLI, Android, Web | yes | yes |
-| `GET /drive/v2/shares/{shareId}/members` | Sharing with people | SDK and CLI, Android | yes | yes |
-| `DELETE /drive/v2/shares/{shareId}/members/{shareMemberId}` | Sharing with people | SDK and CLI, Android, Windows | yes | yes |
-| `PUT /drive/v2/shares/{shareId}/members/{shareMemberId}` | Sharing with people | SDK and CLI, Android | yes | yes |
+| `GET /drive/v2/shares/{shareId}/external-invitations` | Sharing with people | SDK and CLI, Android, Apple, Web | yes | yes |
+| `POST /drive/v2/shares/{shareId}/external-invitations` | Sharing with people | SDK and CLI, Android, Apple, Web | – | – |
+| `DELETE /drive/v2/shares/{shareId}/external-invitations/{invitationId}` | Sharing with people | SDK and CLI, Android, Apple, Web | – | – |
+| `PUT /drive/v2/shares/{shareId}/external-invitations/{invitationId}` | Sharing with people | SDK and CLI, Android, Apple, Web | – | – |
+| `POST /drive/v2/shares/{shareId}/external-invitations/{invitationId}/sendemail` | Sharing with people | SDK and CLI, Android, Apple, Web | – | – |
+| `GET /drive/v2/shares/{shareId}/invitations` | Sharing with people | SDK and CLI, Android, Apple, Web | yes | yes |
+| `POST /drive/v2/shares/{shareId}/invitations` | Sharing with people | SDK and CLI, Android, Apple, Web | yes | yes |
+| `DELETE /drive/v2/shares/{shareId}/invitations/{invitationId}` | Sharing with people | SDK and CLI, Android, Apple, Web | yes | yes |
+| `PUT /drive/v2/shares/{shareId}/invitations/{invitationId}` | Sharing with people | SDK and CLI, Android, Apple, Web | yes | yes |
+| `POST /drive/v2/shares/{shareId}/invitations/{invitationId}/sendemail` | Sharing with people | SDK and CLI, Android, Apple, Web | yes | yes |
+| `GET /drive/v2/shares/{shareId}/members` | Sharing with people | SDK and CLI, Android, Apple | yes | yes |
+| `DELETE /drive/v2/shares/{shareId}/members/{shareMemberId}` | Sharing with people | SDK and CLI, Android, Apple, Windows | yes | yes |
+| `PUT /drive/v2/shares/{shareId}/members/{shareMemberId}` | Sharing with people | SDK and CLI, Android, Apple | yes | yes |
 | `GET /drive/v2/user-link-access` | Sharing with people | SDK and CLI, Web | yes | yes |
-| `POST /drive/shares/{enc_shareID}/folders/{enc_linkID}/delete_multiple` | Trash and delete | SDK and CLI, Android, Web | – | – |
-| `POST /drive/shares/{shareID}/folders/{linkID}/trash_multiple` | Trash and delete | SDK and CLI, Windows | – | – |
+| `POST /drive/shares/{enc_shareID}/folders/{enc_linkID}/delete_multiple` | Trash and delete | SDK and CLI, Android, Apple, Web | – | – |
+| `POST /drive/shares/{shareID}/folders/{parentLinkID}/trash_multiple` | Trash and delete | SDK and CLI, Apple, Windows | – | – |
 | `DELETE /drive/shares/{shareID}/trash` | Trash and delete | SDK and CLI | – | – |
 | `GET /drive/shares/{shareID}/trash` | Trash and delete | SDK and CLI | – | – |
-| `POST /drive/shares/{shareID}/trash/delete_multiple` | Trash and delete | SDK and CLI | – | – |
+| `POST /drive/shares/{shareID}/trash/delete_multiple` | Trash and delete | SDK and CLI, Apple | – | – |
 | `PUT /drive/shares/{shareID}/trash/restore_multiple` | Trash and delete | SDK and CLI | – | – |
-| `POST /drive/v2/volumes/{volumeID}/delete_multiple` | Trash and delete | SDK and CLI, Android, Windows | yes | yes |
+| `POST /drive/v2/volumes/{volumeID}/delete_multiple` | Trash and delete | SDK and CLI, Android, Apple, Windows | yes | yes |
 | `POST /drive/v2/volumes/{volumeID}/remove-mine` | Trash and delete | SDK and CLI | – | – |
 | `GET /drive/v2/volumes/{volumeID}/trash` | Trash and delete | SDK and CLI | – | – |
-| `POST /drive/v2/volumes/{volumeID}/trash/delete_multiple` | Trash and delete | SDK and CLI, Android, Web | yes | yes |
-| `PUT /drive/v2/volumes/{volumeID}/trash/restore_multiple` | Trash and delete | SDK and CLI, Android, Web | yes | yes |
-| `POST /drive/v2/volumes/{volumeID}/trash_multiple` | Trash and delete | SDK and CLI, Android, Web | yes | yes |
-| `GET /drive/volumes/{enc_volumeId}/trash` | Trash and delete | SDK and CLI, Android, Web | yes | yes |
-| `DELETE /drive/volumes/{volumeId}/trash` | Trash and delete | SDK and CLI, Android, Web | yes | yes |
+| `POST /drive/v2/volumes/{volumeID}/trash/delete_multiple` | Trash and delete | SDK and CLI, Android, Apple, Web | yes | yes |
+| `PUT /drive/v2/volumes/{volumeID}/trash/restore_multiple` | Trash and delete | SDK and CLI, Android, Apple, Web | yes | yes |
+| `POST /drive/v2/volumes/{volumeID}/trash_multiple` | Trash and delete | SDK and CLI, Android, Apple, Web | yes | yes |
+| `GET /drive/volumes/{enc_volumeId}/trash` | Trash and delete | SDK and CLI, Android, Apple, Web | yes | yes |
+| `DELETE /drive/volumes/{volumeId}/trash` | Trash and delete | SDK and CLI, Android, Apple, Web | yes | yes |
 | `GET /drive/organization/volumes` | Volumes and shares | SDK and CLI | – | – |
 | `POST /drive/organization/volumes` | Volumes and shares | SDK and CLI | – | – |
 | `GET /drive/organization/volumes/admin` | Volumes and shares | SDK and CLI | – | – |
-| `GET /drive/shares` | Volumes and shares | SDK and CLI, Android, Web, Windows | yes | yes |
-| `DELETE /drive/shares/{enc_shareID}` | Volumes and shares | SDK and CLI, Android, Web, Windows | yes | yes |
-| `GET /drive/shares/{enc_shareID}` | Volumes and shares | SDK and CLI, Android, Web, Windows | yes | yes |
+| `GET /drive/shares` | Volumes and shares | SDK and CLI, Android, Apple, Web, Windows | yes | yes |
+| `DELETE /drive/shares/{enc_shareID}` | Volumes and shares | SDK and CLI, Android, Apple, Web, Windows | yes | yes |
+| `GET /drive/shares/{enc_shareID}` | Volumes and shares | SDK and CLI, Android, Apple, Web, Windows | yes | yes |
 | `GET /drive/shares/{param}/map` | Volumes and shares | Web | – | – |
 | `GET /drive/v2/shares/my-files` | Volumes and shares | SDK and CLI, Android | yes | yes |
-| `GET /drive/v2/volumes/{volumeID}/shares` | Volumes and shares | SDK and CLI, Android, Web | yes | yes |
-| `GET /drive/volumes` | Volumes and shares | SDK and CLI, Android, Web, Windows | yes | yes |
-| `POST /drive/volumes` | Volumes and shares | SDK and CLI, Android, Web, Windows | yes | yes |
-| `POST /drive/volumes/{enc_volumeID}/shares` | Volumes and shares | SDK and CLI, Android, Web | yes | yes |
+| `GET /drive/v2/volumes/{volumeID}/shares` | Volumes and shares | SDK and CLI, Android, Apple, Web | yes | yes |
+| `GET /drive/volumes` | Volumes and shares | SDK and CLI, Android, Apple, Web, Windows | yes | yes |
+| `POST /drive/volumes` | Volumes and shares | SDK and CLI, Android, Apple, Web, Windows | yes | yes |
+| `POST /drive/volumes/{enc_volumeID}/shares` | Volumes and shares | SDK and CLI, Android, Apple, Web | yes | yes |
 | `GET /drive/volumes/{enc_volumeId}` | Volumes and shares | SDK and CLI, Android, Web, Windows | yes | yes |
 | `PUT /drive/volumes/{volumeID}/delete_locked` | Volumes and shares | SDK and CLI, Web | – | – |
 | `PUT /drive/volumes/{volumeID}/restore` | Volumes and shares | SDK and CLI, Web | – | – |
