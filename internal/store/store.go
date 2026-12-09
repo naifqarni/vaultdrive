@@ -12,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"strings"
 	"time"
 
 	_ "modernc.org/sqlite"
@@ -363,6 +364,22 @@ CREATE TABLE IF NOT EXISTS user_settings(
 // Store wraps the database handle.
 type Store struct {
 	DB *sql.DB
+	// Dialect is "sqlite" or "postgres". Queries are written for SQLite;
+	// a Postgres DB translates them (see postgres.go).
+	Dialect string
+}
+
+// OpenURL opens the metadata database named by spec: the SQLite file in
+// dataDir when spec is empty, or Postgres for a postgres:// or
+// postgresql:// URL.
+func OpenURL(spec, dataDir string) (*Store, error) {
+	switch {
+	case spec == "" || spec == "sqlite":
+		return Open(dataDir)
+	case strings.HasPrefix(spec, "postgres://"), strings.HasPrefix(spec, "postgresql://"):
+		return OpenPostgres(spec)
+	}
+	return nil, fmt.Errorf("unknown database %q (want empty for SQLite, or a postgres:// URL)", spec)
 }
 
 // Open opens (and creates if needed) the database in dataDir.
@@ -380,7 +397,7 @@ func Open(dataDir string) (*Store, error) {
 		db.Close()
 		return nil, fmt.Errorf("create schema: %w", err)
 	}
-	return &Store{DB: db}, nil
+	return &Store{DB: db, Dialect: "sqlite"}, nil
 }
 
 func (s *Store) Close() error { return s.DB.Close() }

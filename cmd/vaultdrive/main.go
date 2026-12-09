@@ -12,14 +12,25 @@ import (
 	"time"
 
 	"github.com/naifqarni/vaultdrive/internal/account"
+	"github.com/naifqarni/vaultdrive/internal/blobstore"
 	"github.com/naifqarni/vaultdrive/internal/server"
 	"github.com/naifqarni/vaultdrive/internal/store"
 )
 
 const usage = `Usage:
-  vaultdrive serve    [-data DIR] [-listen ADDR] [-public-url URL]
+  vaultdrive serve    [-data DIR] [-db URL] [-blocks URL] [-listen ADDR] [-public-url URL]
                       [-allow-signup] [-signup-quota-gb N] [-domain DOMAIN]
-  vaultdrive user add [-data DIR] -name NAME -email EMAIL [-quota-gb N]
+  vaultdrive user add [-data DIR] [-db URL] -name NAME -email EMAIL [-quota-gb N]
+
+Storage (both default to files in the data directory):
+  -db       metadata database: empty for SQLite in DIR/drive.db, or a
+            postgres:// URL. Default: $VAULTDRIVE_DB.
+  -blocks   encrypted file blocks: empty for DIR/blocks, a directory, or an
+            S3-compatible bucket as
+            s3://BUCKET/PREFIX?endpoint=HOST:PORT&region=R&path-style=1&insecure=1&create=1
+            with credentials in VAULTDRIVE_S3_ACCESS_KEY_ID and
+            VAULTDRIVE_S3_SECRET_ACCESS_KEY (or the usual AWS sources).
+            Default: $VAULTDRIVE_BLOCKS.
 
 "user add" reads the password from the VAULTDRIVE_PASSWORD environment
 variable, or from standard input when it is not set.
@@ -46,16 +57,18 @@ func main() {
 	}
 }
 
-func openStore(dir string) (*store.Store, error) {
+func openStore(dir, db string) (*store.Store, error) {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return nil, err
 	}
-	return store.Open(dir)
+	return store.OpenURL(db, dir)
 }
 
 func serve(args []string) error {
 	fs := flag.NewFlagSet("serve", flag.ExitOnError)
 	data := fs.String("data", "./data", "data directory")
+	db := fs.String("db", os.Getenv("VAULTDRIVE_DB"), "metadata database: empty for SQLite in the data directory, or a postgres:// URL")
+	blocks := fs.String("blocks", os.Getenv("VAULTDRIVE_BLOCKS"), "block store: empty for the data directory, a directory, or s3://BUCKET/PREFIX?endpoint=...")
 	listen := fs.String("listen", "127.0.0.1:8080", "listen address")
 	publicURL := fs.String("public-url", "", "external base URL, e.g. https://drive.example.com (default: taken from each request)")
 	allowSignup := fs.Bool("allow-signup", false, "let anyone who can reach the server create an account")
@@ -63,20 +76,24 @@ func serve(args []string) error {
 	domain := fs.String("domain", "", "domain of new addresses (default: the server's host name)")
 	fs.Parse(args)
 
-	st, err := openStore(*data)
+	st, err := openStore(*data, *db)
 	if err != nil {
 		return err
 	}
 	defer st.Close()
+	bs, err := blobstore.Open(*blocks, *data)
+	if err != nil {
+		return err
+	}
 	log := slog.New(slog.NewTextHandler(os.Stderr, nil))
 	srv, err := server.New(server.Config{
-		DataDir: *data, PublicURL: *publicURL, Logger: log,
+		DataDir: *data, Blocks: bs, PublicURL: *publicURL, Logger: log,
 		AllowSignup: *allowSignup, SignupQuota: *signupQuota << 30, Domain: *domain,
 	}, st)
 	if err != nil {
 		return err
 	}
-	log.Info("listening", "addr", *listen, "data", *data)
+	log.Info("listening", "addr", *listen, "data", *data, "db", st.Dialect, "blocks", fmt.Sprintf("%T", bs))
 	hs := &http.Server{Addr: *listen, Handler: srv, ReadHeaderTimeout: 30 * time.Second}
 	return hs.ListenAndServe()
 }
@@ -84,6 +101,7 @@ func serve(args []string) error {
 func userAdd(args []string) error {
 	fs := flag.NewFlagSet("user add", flag.ExitOnError)
 	data := fs.String("data", "./data", "data directory")
+	db := fs.String("db", os.Getenv("VAULTDRIVE_DB"), "metadata database: empty for SQLite in the data directory, or a postgres:// URL")
 	name := fs.String("name", "", "login name")
 	email := fs.String("email", "", "email address")
 	quota := fs.Int64("quota-gb", 100, "storage quota in GiB")
@@ -98,7 +116,7 @@ func userAdd(args []string) error {
 		}
 		password = strings.TrimRight(line, "\r\n")
 	}
-	st, err := openStore(*data)
+	st, err := openStore(*data, *db)
 	if err != nil {
 		return err
 	}
