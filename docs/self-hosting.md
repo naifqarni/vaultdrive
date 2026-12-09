@@ -18,7 +18,7 @@ README), so treat a deployment as a test install and keep backups.
 ## Quick start with Docker Compose
 
 ```sh
-git clone https://github.com/naifqarni/endtoenddrive.git vaultdrive
+git clone https://github.com/naifqarni/vaultdrive.git
 cd vaultdrive/deploy
 cp vaultdrive.env.example vaultdrive.env
 $EDITOR vaultdrive.env          # set VAULTDRIVE_HOST and VAULTDRIVE_PUBLIC_URL
