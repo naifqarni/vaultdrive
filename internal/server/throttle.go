@@ -16,6 +16,9 @@ var (
 	maxFailEntries = 50000
 )
 
+// errBusy is a sign-in limit, so it answers 422/2028 rather than 429: an
+// automatic retry cannot help and a 429 makes Windows pause every request to
+// the host (docs/server-behavior.md 4.6).
 var errBusy = errf(422, codeTooManyAttempts, "Too many sign-in attempts in progress. Please try again later")
 
 // putSRP stores a new SRP challenge.
