@@ -358,6 +358,13 @@ CREATE TABLE IF NOT EXISTS user_settings(
   user_id TEXT PRIMARY KEY REFERENCES users(id),
   data TEXT NOT NULL               -- JSON object of the values the user changed
 );
+
+-- Last block activity (block URLs requested or a block received) of a draft
+-- revision. The garbage collector deletes drafts that stay quiet too long.
+CREATE TABLE IF NOT EXISTS upload_activity(
+  revision_id TEXT PRIMARY KEY,
+  at INTEGER NOT NULL
+);
 `
 
 // Store wraps the database handle.

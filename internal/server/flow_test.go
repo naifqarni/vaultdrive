@@ -68,13 +68,20 @@ func (c *client) ok(method, path string, body any) J {
 }
 
 func newServer(t *testing.T) (*client, *store.Store) {
+	c, st, _ := newServerWith(t, server.Config{})
+	return c, st
+}
+
+// newServerWith starts a server with cfg, filling in a fresh data directory.
+func newServerWith(t *testing.T, cfg server.Config) (*client, *store.Store, *server.Server) {
 	dir := t.TempDir()
 	st, err := store.Open(dir)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { st.Close() })
-	srv, err := server.New(server.Config{DataDir: dir}, st)
+	cfg.DataDir = dir
+	srv, err := server.New(cfg, st)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -91,7 +98,7 @@ func newServer(t *testing.T) (*client, *store.Store) {
 	}
 	hs := httptest.NewServer(srv)
 	t.Cleanup(hs.Close)
-	return &client{t: t, base: hs.URL}, st
+	return &client{t: t, base: hs.URL}, st, srv
 }
 
 func (c *client) login(name, password string) (int, J) {
