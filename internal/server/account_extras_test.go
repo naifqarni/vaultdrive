@@ -104,6 +104,26 @@ func TestAndroidAccountRoutes(t *testing.T) {
 		t.Fatalf("v4 subscription: %d %v", status, res)
 	}
 	c.ok("GET", "/payments/v5/subscription", nil)
+	if st := c.ok("GET", "/payments/v6/status/apple", nil)["PaymentMethods"].(J)["InApp"].(J); st["State"].(float64) != 0 {
+		t.Fatalf("v6 status: %v", st)
+	}
+	if status, _ := c.call("PUT", "/payments/v5/subscription/renew", J{}); status != 422 {
+		t.Fatal("subscription renewed")
+	}
+	if status, _ := c.call("GET", "/payments/v5/resources/icons/x.svg", nil); status != 422 {
+		t.Fatal("a plan icon was served")
+	}
+	if p := c.ok("GET", "/payments/v4/plans/default", nil)["Plans"].(J); p["Name"] != "free" {
+		t.Fatalf("default plan: %v", p)
+	}
+	c.ok("GET", "/payments/v4/subscription/latest", nil)
+	c.ok("GET", "/contacts/v4/emails", nil)
+	if status, _ := c.call("GET", "/core/v4/users/delete", nil); status != 422 {
+		t.Fatal("account deletion pre-check passed")
+	}
+	if status, _ := c.call("GET", "/core/v4/captcha?Token=x", nil); status != 200 {
+		t.Fatal("captcha page missing")
+	}
 	c.ok("GET", "/payments/v5/plans", nil)
 
 	// A plain account's organization; no org keys, logo or pending devices.
