@@ -3,6 +3,7 @@ package main
 
 import (
 	"bufio"
+	"context"
 	"flag"
 	"fmt"
 	"log/slog"
@@ -19,6 +20,7 @@ import (
 const usage = `Usage:
   vaultdrive serve    [-data DIR] [-listen ADDR] [-public-url URL]
                       [-allow-signup] [-signup-quota-gb N] [-domain DOMAIN]
+                      [-draft-ttl DURATION] [-gc-interval DURATION]
   vaultdrive user add [-data DIR] -name NAME -email EMAIL [-quota-gb N]
 
 "user add" reads the password from the VAULTDRIVE_PASSWORD environment
@@ -63,6 +65,8 @@ func serve(args []string) error {
 	domain := fs.String("domain", "", "domain of new addresses (default: the server's host name)")
 	maxChildren := fs.Int("max-folder-children", 0, "most items one folder may hold (default 100000)")
 	maxDepth := fs.Int("max-folder-depth", 0, "deepest a file or folder may be nested (default 100)")
+	draftTTL := fs.Duration("draft-ttl", server.DefaultDraftTTL, "delete upload drafts after this long without block activity")
+	gcInterval := fs.Duration("gc-interval", 10*time.Minute, "how often to clean up abandoned drafts and blocks")
 	fs.Parse(args)
 
 	st, err := openStore(*data)
@@ -75,9 +79,13 @@ func serve(args []string) error {
 		DataDir: *data, PublicURL: *publicURL, Logger: log,
 		AllowSignup: *allowSignup, SignupQuota: *signupQuota << 30, Domain: *domain,
 		MaxFolderChildren: *maxChildren, MaxFolderDepth: *maxDepth,
+		DraftTTL: *draftTTL,
 	}, st)
 	if err != nil {
 		return err
+	}
+	if *gcInterval > 0 {
+		go srv.RunGC(context.Background(), *gcInterval)
 	}
 	log.Info("listening", "addr", *listen, "data", *data)
 	hs := &http.Server{Addr: *listen, Handler: srv, ReadHeaderTimeout: 30 * time.Second}

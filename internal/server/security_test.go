@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/naifqarni/vaultdrive/internal/account"
+	"github.com/naifqarni/vaultdrive/internal/server"
 )
 
 // Regression tests for the findings in docs/security-review.md.
@@ -78,5 +79,44 @@ func TestCommittedBlocksAreImmutable(t *testing.T) {
 	b := rev["Blocks"].([]any)[0].(J)
 	if status, data := c.storage("GET", b["BareURL"].(string), b["Token"].(string), nil); status != 200 || string(data) != string(block) {
 		t.Fatal("committed block content changed")
+	}
+}
+
+// Failed logins count against the account, not against the exact text
+// typed: changing case, adding spaces or using the address instead of the
+// username must not reset the limit.
+func TestLoginLimitPerAccount(t *testing.T) {
+	c, st := newServer(t)
+	if _, err := account.Create(st, account.Params{Name: "alice", Email: "alice@example.test", Password: []byte("correct horse"), MaxSpace: 1 << 20}); err != nil {
+		t.Fatal(err)
+	}
+	variants := []string{"alice", "Alice", " alice", "alice ", "ALICE", "alice@example.test", "Alice@Example.test", "  alice", "alice  ", " alice "}
+	for _, name := range variants {
+		if status, res := c.login(name, "wrong guess"); status != 422 || code(res) != 8002 {
+			t.Fatalf("wrong password as %q: %d %v", name, status, res)
+		}
+	}
+	if status, res := c.login("alice", "correct horse"); status != 422 || code(res) != 2028 {
+		t.Fatalf("login after 10 failures under other spellings: %d %v", status, res)
+	}
+	// Another account is not affected.
+	if _, err := account.Create(st, account.Params{Name: "bob", Email: "bob@example.test", Password: []byte("password bob"), MaxSpace: 1 << 20}); err != nil {
+		t.Fatal(err)
+	}
+	if status, res := (&client{t: t, base: c.base}).login("bob", "password bob"); status != 200 {
+		t.Fatalf("bob login: %d %v", status, res)
+	}
+}
+
+// Unauthenticated SRP challenges are bounded, so a flood of /auth/info
+// requests cannot grow memory without limit.
+func TestPendingSRPChallengesAreBounded(t *testing.T) {
+	defer server.SetMaxPendingSRP(3)()
+	c, _ := newServer(t)
+	for i := 0; i < 3; i++ {
+		c.ok("POST", "/core/v4/auth/info", J{"Username": "nobody"})
+	}
+	if status, res := c.call("POST", "/core/v4/auth/info", J{"Username": "nobody"}); status != 422 || code(res) != 2028 {
+		t.Fatalf("challenge past the cap: %d %v", status, res)
 	}
 }
