@@ -55,6 +55,17 @@ type Config struct {
 	// starting account recovery before it may set a new password. Zero
 	// means the default of 72 hours.
 	SessionRecoveryDelay time.Duration
+
+	// Folder limits answered with 200300 and 200301; zero means the default.
+	MaxFolderChildren int
+	MaxFolderDepth    int
+
+	// DraftTTL is how long a draft may go without block activity before the
+	// garbage collector deletes it (rule 7.10). Zero means 3 hours.
+	DraftTTL time.Duration
+	// Now is the clock of the garbage collector and of upload activity.
+	// Tests replace it; nil means time.Now.
+	Now func() time.Time
 }
 
 // Server is the API server.
@@ -70,9 +81,11 @@ type Server struct {
 	// that was answered successfully. Tests use it to measure coverage.
 	OnSuccess func(pattern string)
 
-	mu    sync.Mutex
-	srp   map[string]*srpSession
-	fails map[string]*failCount
+	mu  sync.Mutex
+	srp map[string]*srpSession
+	// srpPruned is when expired SRP challenges were last removed.
+	srpPruned time.Time
+	fails     map[string]*failCount
 	// twoFAFails counts wrong second factors per session.
 	twoFAFails map[string]*failCount
 	// usedChallenges holds WebAuthn challenges that were already answered,
@@ -339,6 +352,12 @@ func (s *Server) registerRoutes() {
 	s.sharingRoutes()
 	s.deviceRoutes()
 	s.publicRoutes()
+	s.legacyRoutes()
+	s.compatRoutes()
+	s.publicExtraRoutes()
+	s.documentRoutes()
+	s.extraRoutes()
+	s.accountExtraRoutes()
 	s.miscRoutes()
 	s.photoRoutes()
 }

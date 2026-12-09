@@ -1,0 +1,55 @@
+# Caddy in front of vaultdrive: automatic TLS, the API, and optionally the
+# Proton Drive web client from the same host. VAULTDRIVE_HOST comes from
+# vaultdrive.env.
+
+{$VAULTDRIVE_HOST} {
+	encode zstd gzip
+
+	# The API. The web client calls it under /api; the native apps, the SDK
+	# and the CLI call it at the root. deploy/caddyfile_test.go checks that
+	# every route the server registers and every route a client calls is
+	# covered by one of these prefixes.
+	@api path /api/* /internal-api/* /account/* /addresses /addresses/* /auth/* /contacts/* /core/* /data/* /drive/* /feature/* /keys/* /kt/* /payments/* /reports/* /settings/* /storage/* /tests/* /users /users/* /v4/* /vpn/*
+
+	route {
+		handle @api {
+			reverse_proxy vaultdrive:8080 {
+				# Block uploads and downloads stream; do not buffer them.
+				flush_interval -1
+			}
+		}
+
+		# Without a web client build in /srv/web, say what this host is.
+		@noweb not file {
+			root /srv/web
+			try_files /index.html
+		}
+		handle @noweb {
+			respond "vaultdrive is running. Point a Proton Drive client at https://{host}" 200
+		}
+
+		# The web client, with the same page rewrites as its own dev server:
+		# /login to login.html, /urls/* (public links) to urls.html, every
+		# other page to index.html.
+		root * /srv/web
+		@html path / /login /login/* /urls /urls/* *.html
+		header @html Cache-Control "no-cache"
+		handle /login* {
+			try_files {path} /login.html
+			file_server
+		}
+		handle /urls* {
+			try_files {path} /urls.html
+			file_server
+		}
+		# A missing script or image is a 404, not the app page.
+		@asset path_regexp \.[A-Za-z0-9]+$
+		handle @asset {
+			file_server
+		}
+		handle {
+			try_files {path} /index.html
+			file_server
+		}
+	}
+}

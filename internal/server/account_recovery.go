@@ -106,15 +106,9 @@ func (s *Server) newSRPChallenge(userID, name string, salt, verifier []byte, mne
 		return nil, err
 	}
 	id := newToken()
-	now := time.Now()
-	s.mu.Lock()
-	for k, v := range s.srp {
-		if v.expires.Before(now) {
-			delete(s.srp, k)
-		}
+	if err := s.putSRP(id, &srpSession{server: srv, user: userID, name: name, expires: time.Now().Add(srpSessionTTL), mnemonic: mnemonic}); err != nil {
+		return nil, err
 	}
-	s.srp[id] = &srpSession{server: srv, user: userID, name: name, expires: now.Add(srpSessionTTL), mnemonic: mnemonic}
-	s.mu.Unlock()
 	return J{
 		"Version":         4,
 		"Modulus":         srpmod.Signed,
@@ -160,28 +154,21 @@ func (s *Server) mnemonicInfo(c *ctx) (J, error) {
 // user the proof must belong to.
 func (s *Server) checkMnemonicProof(name, userID string, p srpProof) (string, string, error) {
 	wrong := errf(http.StatusUnprocessableEntity, codeWrongCredentials, "Incorrect recovery phrase. Please try again")
-	s.mu.Lock()
-	sess := s.srp[p.SRPSession]
-	delete(s.srp, p.SRPSession)
+	sess := s.takeSRP(p.SRPSession)
 	if sess != nil && name == "" {
 		name = sess.name
 	}
-	fc := s.fails[name]
-	if fc != nil && time.Since(fc.since) > loginFailWindow {
-		delete(s.fails, name)
-		fc = nil
+	// Phrase attempts have their own counter per account, so they cannot
+	// lock out password sign-in, nor the reverse.
+	failKey := "mnemonic:" + name
+	if sess != nil && sess.user != "" {
+		failKey = "mnemonic-user:" + sess.user
 	}
-	s.mu.Unlock()
-	if fc != nil && fc.n >= maxLoginFails {
+	if s.blocked(failKey) {
 		return "", "", errf(http.StatusUnprocessableEntity, codeTooManyAttempts, "Too many failed attempts. Please try again later")
 	}
 	fail := func() (string, string, error) {
-		s.mu.Lock()
-		if s.fails[name] == nil {
-			s.fails[name] = &failCount{since: time.Now()}
-		}
-		s.fails[name].n++
-		s.mu.Unlock()
+		s.failed(failKey)
 		return "", "", wrong
 	}
 	if sess == nil || !sess.mnemonic || sess.name != name || sess.expires.Before(time.Now()) ||
@@ -197,9 +184,7 @@ func (s *Server) checkMnemonicProof(name, userID string, p srpProof) (string, st
 	if err != nil {
 		return fail()
 	}
-	s.mu.Lock()
-	delete(s.fails, name)
-	s.mu.Unlock()
+	s.succeeded(failKey)
 	return sess.user, base64.StdEncoding.EncodeToString(serverProof), nil
 }
 
