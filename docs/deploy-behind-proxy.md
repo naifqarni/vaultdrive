@@ -18,8 +18,9 @@ With apps under `example.com` you need these names, all pointing at the front pr
 | `docs.example.com` | Docs |
 | `docs-editor.example.com` | the Docs editor, framed by Docs |
 | `docs-rts.example.com` | Docs' real-time relay (websockets) |
+| `account-api.example.com`, `drive-api.example.com`, `docs-api.example.com` | the API; the Account app loads its sign-up anti-abuse frame from `account-api` |
 
-A wildcard DNS record (`*.example.com`) covers them all. One certificate with all five names
+A wildcard DNS record (`*.example.com`) covers them all. One certificate with all eight names
 is enough.
 
 ## Build the web apps
@@ -87,7 +88,7 @@ can stay unset here. Check mail with
 [`deploy/proxy/nginx.conf.example`](../deploy/proxy/nginx.conf.example) is a complete nginx
 server block. What any front proxy must do:
 
-- forward all five host names to `vaultdrive-web:80`, keeping the `Host` header;
+- forward all eight host names to `vaultdrive-web:80`, keeping the `Host` header;
 - set `X-Forwarded-Proto: https` (vaultdrive builds its block and share URLs from it);
 - pass websocket upgrades (Docs);
 - neither buffer nor cap request bodies (file blocks stream through).
