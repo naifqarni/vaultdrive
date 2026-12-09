@@ -121,7 +121,7 @@ expect this from Proton), and give sessions an absolute lifetime.
 
 ### 8. Address keys without a password proof (Medium)
 
-`POST /core/v4/keys/address` adds a key to one of the user's addresses and
+`POST /core/v4/keys/address` (and its newer form `POST /core/v4/keys`) adds a key to one of the user's addresses and
 can make it primary without the password scope. Someone holding a stolen
 session can add a key they control; people who share with that address
 afterwards encrypt to it. Proton's own clients send this request right after
