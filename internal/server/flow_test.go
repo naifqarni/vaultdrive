@@ -187,6 +187,8 @@ func TestLoginAndKeys(t *testing.T) {
 		t.Fatal("old access token still works after refresh")
 	}
 	c.ok("GET", "/core/v4/settings", nil)
+	c.ok("GET", "/auth/v4/scopes", nil)
+	c.ok("GET", "/feature/v2/frontend", nil)
 	c.ok("GET", "/core/v4/auth/modulus", nil)
 	c.ok("GET", "/core/v5/events/"+c.ok("GET", "/core/v4/events/latest", nil)["EventID"].(string), nil)
 	c.ok("DELETE", "/core/v4/auth", nil)
@@ -367,6 +369,10 @@ func TestFoldersTrashAndEvents(t *testing.T) {
 	if again := c.ok("GET", vp+"/events/"+ev["EventID"].(string), nil); len(again["Events"].([]any)) != 0 {
 		t.Fatal("events were delivered twice")
 	}
+	v1 := c.ok("GET", "/drive/volumes/"+v+"/events/"+start, nil)
+	if ev1 := v1["Events"].([]any); len(ev1) != len(events) || v1["More"].(float64) != 0 || ev1[0].(J)["Link"].(J)["LinkID"] != a || ev1[0].(J)["EventType"].(float64) != 0 {
+		t.Fatalf("v1 events: %v", v1)
+	}
 	if far := c.ok("GET", vp+"/events/999999", nil); far["Refresh"] != true {
 		t.Fatal("unknown event position did not ask for a refresh")
 	}
@@ -446,6 +452,10 @@ func TestUploadDownload(t *testing.T) {
 	if f["Link"].(J)["State"].(float64) != 1 || active["RevisionID"] != revID || active["EncryptedSize"].(float64) != wantSize ||
 		active["XAttr"] != "xattr" || f["File"].(J)["MediaType"] != "text/plain" || len(active["Thumbnails"].([]any)) != 1 {
 		t.Fatalf("file link: %v", f)
+	}
+	ev1 := c.ok("GET", "/drive/volumes/"+v+"/events/0", nil)["Events"].([]any)
+	if last := ev1[len(ev1)-1].(J); last["EventType"].(float64) != 1 || last["Link"].(J)["LinkID"] != linkID || last["Link"].(J)["File"].(J)["ActiveRevision"] == nil {
+		t.Fatalf("v1 create event: %v", last)
 	}
 	if u := c.ok("GET", "/core/v4/users", nil)["User"].(J); u["UsedSpace"].(float64) != wantSize {
 		t.Fatalf("used space: %v", u["UsedSpace"])

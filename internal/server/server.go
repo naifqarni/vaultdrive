@@ -294,4 +294,5 @@ func (s *Server) registerRoutes() {
 	s.driveRoutes()
 	s.fileRoutes()
 	s.sharingRoutes()
+	s.deviceRoutes()
 }
