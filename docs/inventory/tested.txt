@@ -1,5 +1,6 @@
 DELETE /auth/v4
 DELETE /auth/v4/sessions
+DELETE /auth/v4/sessions/forks/{selector}
 DELETE /auth/v4/sessions/{uid}
 DELETE /core/v4/auth
 DELETE /drive/devices/{deviceID}
@@ -9,6 +10,7 @@ DELETE /drive/v2/shares/{shareID}/members/{memberID}
 DELETE /drive/v2/volumes/{volumeID}/files/{linkID}/revisions/{revisionID}
 DELETE /drive/volumes/{volumeID}/trash
 GET /auth/v4/devices
+GET /auth/v4/modulus
 GET /auth/v4/password-policies
 GET /auth/v4/scopes
 GET /auth/v4/sessions

@@ -9,16 +9,16 @@ Each client's route list is a `docs/inventory/<client>-api.txt` file. Routes are
 | Client | Routes it calls | Implemented | Contract-tested |
 |---|---:|---:|---:|
 | SDK and CLI | 211 | 84 (39%) | 84 (39%) |
-| Android | 202 | 102 (50%) | 100 (49%) |
+| Android | 202 | 102 (50%) | 101 (50%) |
 | Web | 119 | 83 (69%) | 83 (69%) |
-| Windows | 74 | 45 (60%) | 45 (60%) |
-| **All clients (distinct routes)** | 348 | 153 (43%) | 151 (43%) |
+| Windows | 74 | 46 (62%) | 46 (62%) |
+| **All clients (distinct routes)** | 348 | 154 (44%) | 153 (43%) |
 
 **By feature area (all clients)**
 
 | Area | Routes | Implemented | Contract-tested |
 |---|---:|---:|---:|
-| Account (login, keys, sessions) | 111 | 79 (71%) | 78 (70%) |
+| Account (login, keys, sessions) | 111 | 80 (72%) | 80 (72%) |
 | Computers (sync devices) | 5 | 5 (100%) | 5 (100%) |
 | Events | 5 | 3 (60%) | 3 (60%) |
 | Files, revisions and blocks | 29 | 12 (41%) | 12 (41%) |
@@ -53,7 +53,7 @@ Each client's route list is a `docs/inventory/<client>-api.txt` file. Routes are
 | `POST /auth/v4/devices/{deviceId}/associate` | Account (login, keys, sessions) | Android | – | – |
 | `PUT /auth/v4/devices/{deviceId}/reject` | Account (login, keys, sessions) | Android | – | – |
 | `POST /auth/v4/info` | Account (login, keys, sessions) | Android, Windows | yes | yes |
-| `GET /auth/v4/modulus` | Account (login, keys, sessions) | Android | yes | – |
+| `GET /auth/v4/modulus` | Account (login, keys, sessions) | Android | yes | yes |
 | `GET /auth/v4/password-policies` | Account (login, keys, sessions) | Android | yes | yes |
 | `POST /auth/v4/refresh` | Account (login, keys, sessions) | SDK and CLI, Android, Windows | yes | yes |
 | `GET /auth/v4/scopes` | Account (login, keys, sessions) | Android, Windows | yes | yes |
@@ -64,7 +64,7 @@ Each client's route list is a `docs/inventory/<client>-api.txt` file. Routes are
 | `POST /auth/v4/sessions/forks` | Account (login, keys, sessions) | Android, Web, Windows | yes | yes |
 | `GET /auth/v4/sessions/forks/code/{code}` | Account (login, keys, sessions) | Web | yes | yes |
 | `GET /auth/v4/sessions/forks/{selector}` | Account (login, keys, sessions) | SDK and CLI, Android | yes | yes |
-| `DELETE /auth/v4/sessions/forks/{selector}` | Account (login, keys, sessions) | Windows | – | – |
+| `DELETE /auth/v4/sessions/forks/{selector}` | Account (login, keys, sessions) | Windows | yes | yes |
 | `GET /auth/v4/sessions/local` | Account (login, keys, sessions) | Web | yes | yes |
 | `GET /auth/v4/sessions/local/key` | Account (login, keys, sessions) | Web | yes | yes |
 | `PUT /auth/v4/sessions/local/key` | Account (login, keys, sessions) | Web | yes | yes |
