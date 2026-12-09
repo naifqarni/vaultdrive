@@ -1,0 +1,615 @@
+package server
+
+import (
+	"crypto/hmac"
+	"crypto/sha256"
+	"database/sql"
+	"encoding/base64"
+	"errors"
+	"net/http"
+	"strings"
+	"time"
+
+	"github.com/ProtonMail/go-srp"
+	"github.com/ProtonMail/gopenpgp/v2/crypto"
+
+	"github.com/naifqarni/vaultdrive/internal/srpmod"
+)
+
+// Account recovery without a password.
+//
+// Recovery phrase (mnemonic): the client derives a secret from the phrase,
+// locks a copy of every user key with it, and registers an SRP verifier for
+// it. Signing in with the phrase (POST /auth/v4/mnemonic) gives a session
+// that can only fetch those key copies and set a new password with them.
+// A signed-in user can also re-authenticate with the phrase, which is how
+// the web client switches off a lost second factor.
+//
+// Recovery file: the client stores a random secret signed with the primary
+// user key; it encrypts the keys to it on the device, and the server only
+// keeps the secret and signature to hand them back.
+//
+// Email and SMS resets need a mail or SMS service, which a self-hosted
+// server does not have, so only the phrase is offered as a reset method.
+
+const (
+	mnemonicDisabled = 0
+	mnemonicEnabled  = 1 // enabled but not set
+	mnemonicSet      = 3
+
+	codeNoResetMethods = 2029
+)
+
+func (s *Server) accountRecoveryRoutes() {
+	s.handle("POST /auth/v4/mnemonic/info", false, s.mnemonicInfo)
+	s.handle("POST /auth/v4/mnemonic", false, s.mnemonicLogin)
+	s.handle("POST /auth/v4/mnemonic/reauth", true, s.mnemonicReauth)
+	s.handle("GET /core/v4/settings/mnemonic", true, s.getMnemonicKeys)
+	s.handle("PUT /core/v4/settings/mnemonic", true, s.setMnemonic(false))
+	s.handle("PUT /core/v4/settings/mnemonic/reactivate", true, s.setMnemonic(true))
+	s.handle("POST /core/v4/settings/mnemonic/disable", true, s.disableMnemonic)
+	s.handle("GET /core/v4/settings/mnemonic/reset", true, s.getMnemonicReset)
+	s.handle("POST /core/v4/settings/mnemonic/reset", true, s.mnemonicResetPassword)
+	s.handle("GET /core/v4/users/reset", false, s.recoveryMethods)
+	s.handle("POST /core/v4/settings/recovery/secret", true, s.setRecoverySecret)
+	s.handle("DELETE /core/v4/settings/recovery/secret", true, s.deleteRecoverySecrets)
+	s.sessionRecoveryRoutes()
+}
+
+func (s *Server) mnemonicStatus(userID string) (int, error) {
+	var status int
+	err := s.st.DB.QueryRow(`SELECT status FROM mnemonics WHERE user_id=?`, userID).Scan(&status)
+	if errors.Is(err, sql.ErrNoRows) {
+		return mnemonicEnabled, nil
+	}
+	return status, err
+}
+
+// addRecoveryHints adds the Has* recovery fields of a sign-in answer.
+func (s *Server) addRecoveryHints(userID string, res J) error {
+	status, err := s.mnemonicStatus(userID)
+	if err != nil {
+		return err
+	}
+	st, err := s.loadSettings(userID)
+	if err != nil {
+		return err
+	}
+	email, _ := st["Email"].(map[string]any)
+	res["HasRecoveryPhrase"] = status == mnemonicSet
+	res["HasRecoveryEmail"] = email != nil && email["Value"] != nil
+	res["HasRecoveryPhone"] = false
+	return nil
+}
+
+// newSRPChallenge starts an SRP exchange. Unknown users get stable fake
+// parameters, so the answer does not reveal which accounts exist.
+func (s *Server) newSRPChallenge(userID, name string, salt, verifier []byte, mnemonic bool) (J, error) {
+	if userID == "" {
+		m := hmac.New(sha256.New, s.secret)
+		m.Write([]byte("fake-mnemonic:" + name))
+		seed := m.Sum(nil)
+		salt = seed[:10]
+		verifier = make([]byte, 256)
+		for i := 0; i < 255; i += sha256.Size {
+			block := sha256.Sum256(append(seed, byte(i)))
+			copy(verifier[i:], block[:])
+		}
+		verifier[255] = 0
+	}
+	srv, err := srp.NewServerFromSigned(srpmod.Signed, verifier, 2048)
+	if err != nil {
+		return nil, err
+	}
+	challenge, err := srv.GenerateChallenge()
+	if err != nil {
+		return nil, err
+	}
+	id := newToken()
+	now := time.Now()
+	s.mu.Lock()
+	for k, v := range s.srp {
+		if v.expires.Before(now) {
+			delete(s.srp, k)
+		}
+	}
+	s.srp[id] = &srpSession{server: srv, user: userID, name: name, expires: now.Add(srpSessionTTL), mnemonic: mnemonic}
+	s.mu.Unlock()
+	return J{
+		"Version":         4,
+		"Modulus":         srpmod.Signed,
+		"ServerEphemeral": base64.StdEncoding.EncodeToString(challenge),
+		"Salt":            base64.StdEncoding.EncodeToString(salt),
+		"SRPSession":      id,
+	}, nil
+}
+
+func (s *Server) mnemonicInfo(c *ctx) (J, error) {
+	var req struct{ Username string }
+	if err := c.bodyOpt(&req); err != nil {
+		return nil, err
+	}
+	if req.Username == "" {
+		if err := s.authenticate(c); err != nil {
+			return nil, errBadInput
+		}
+		if err := s.st.DB.QueryRow(`SELECT name FROM users WHERE id=?`, c.userID).Scan(&req.Username); err != nil {
+			return nil, err
+		}
+	}
+	name := strings.ToLower(strings.TrimSpace(req.Username))
+	userID, _, _, err := s.lookupLogin(req.Username)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return nil, err
+	}
+	var salt, verifier []byte
+	if userID != "" {
+		err := s.st.DB.QueryRow(`SELECT srp_salt, srp_verifier FROM mnemonics WHERE user_id=? AND status=? AND srp_verifier IS NOT NULL`,
+			userID, mnemonicSet).Scan(&salt, &verifier)
+		if errors.Is(err, sql.ErrNoRows) {
+			userID = ""
+		} else if err != nil {
+			return nil, err
+		}
+	}
+	return s.newSRPChallenge(userID, "mnemonic:"+name, salt, verifier, true)
+}
+
+// checkMnemonicProof verifies an SRP proof made with the recovery phrase
+// and returns the user and the server proof. userID, when not empty, is the
+// user the proof must belong to.
+func (s *Server) checkMnemonicProof(name, userID string, p srpProof) (string, string, error) {
+	wrong := errf(http.StatusUnprocessableEntity, codeWrongCredentials, "Incorrect recovery phrase. Please try again")
+	s.mu.Lock()
+	sess := s.srp[p.SRPSession]
+	delete(s.srp, p.SRPSession)
+	if sess != nil && name == "" {
+		name = sess.name
+	}
+	fc := s.fails[name]
+	if fc != nil && time.Since(fc.since) > loginFailWindow {
+		delete(s.fails, name)
+		fc = nil
+	}
+	s.mu.Unlock()
+	if fc != nil && fc.n >= maxLoginFails {
+		return "", "", errf(http.StatusUnprocessableEntity, codeTooManyAttempts, "Too many failed attempts. Please try again later")
+	}
+	fail := func() (string, string, error) {
+		s.mu.Lock()
+		if s.fails[name] == nil {
+			s.fails[name] = &failCount{since: time.Now()}
+		}
+		s.fails[name].n++
+		s.mu.Unlock()
+		return "", "", wrong
+	}
+	if sess == nil || !sess.mnemonic || sess.name != name || sess.expires.Before(time.Now()) ||
+		sess.user == "" || (userID != "" && sess.user != userID) {
+		return fail()
+	}
+	eph, err1 := base64.StdEncoding.DecodeString(p.ClientEphemeral)
+	proof, err2 := base64.StdEncoding.DecodeString(p.ClientProof)
+	if err1 != nil || err2 != nil {
+		return fail()
+	}
+	serverProof, err := sess.server.VerifyProofs(eph, proof)
+	if err != nil {
+		return fail()
+	}
+	s.mu.Lock()
+	delete(s.fails, name)
+	s.mu.Unlock()
+	return sess.user, base64.StdEncoding.EncodeToString(serverProof), nil
+}
+
+func (s *Server) mnemonicLogin(c *ctx) (J, error) {
+	var req struct {
+		srpProof
+		Username          string
+		PersistentCookies int
+	}
+	if err := c.body(&req); err != nil {
+		return nil, err
+	}
+	userID, serverProof, err := s.checkMnemonicProof("mnemonic:"+strings.ToLower(strings.TrimSpace(req.Username)), "", req.srpProof)
+	if err != nil {
+		return nil, err
+	}
+	uid, access, refresh, err := s.newSession(userID)
+	if err != nil {
+		return nil, err
+	}
+	if err := s.setSessionLimit(uid, limitMnemonic); err != nil {
+		return nil, err
+	}
+	localID, err := s.assignLocalID(c, uid, userID)
+	if err != nil {
+		return nil, err
+	}
+	if req.PersistentCookies == 1 {
+		if _, err := s.st.DB.Exec(`UPDATE session_info SET persistent=1 WHERE uid=?`, uid); err != nil {
+			return nil, err
+		}
+	}
+	res := sessionJSON(uid, access, refresh)
+	res["Scope"], res["Scopes"] = limitMnemonic, []string{limitMnemonic}
+	res["UserID"] = userID
+	res["ServerProof"] = serverProof
+	res["PasswordMode"] = 1
+	res["TemporaryPassword"] = 0
+	res["LocalID"] = localID
+	res["EventID"] = "0"
+	res["TwoFactor"] = 0
+	res["2FA"] = J{"Enabled": 0, "TOTP": 0, "FIDO2": J{"AuthenticationOptions": nil, "RegisteredKeys": []J{}}}
+	return res, nil
+}
+
+// mnemonicReauth proves the recovery phrase for the signed-in user. It
+// completes a sign-in that waits for a lost second factor and grants the
+// password scope, so the factor can be switched off.
+func (s *Server) mnemonicReauth(c *ctx) (J, error) {
+	var req struct {
+		srpProof
+		Username string
+	}
+	if err := c.body(&req); err != nil {
+		return nil, err
+	}
+	_, serverProof, err := s.checkMnemonicProof("", c.userID, req.srpProof)
+	if err != nil {
+		return nil, err
+	}
+	if s.sessionLimit(c.uid) == limitTwoFactor {
+		if err := s.setSessionLimit(c.uid, ""); err != nil {
+			return nil, err
+		}
+	}
+	until := time.Now().Add(passwordScopeTTL).Unix()
+	if _, err := s.st.DB.Exec(`UPDATE session_info SET scope_until=? WHERE uid=?`, until, c.uid); err != nil {
+		return nil, err
+	}
+	if err := s.grantTwoFactorScope(c.uid, until); err != nil {
+		return nil, err
+	}
+	return J{"ServerProof": serverProof}, nil
+}
+
+func (s *Server) mnemonicKeys(userID string) ([]J, error) {
+	rows, err := s.st.DB.Query(`SELECT k.key_id, k.private_key, m.key_salt FROM mnemonic_keys k
+		JOIN mnemonics m ON m.user_id=k.user_id WHERE k.user_id=? ORDER BY k.key_id`, userID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []J{}
+	for rows.Next() {
+		var id, pk, salt string
+		if err := rows.Scan(&id, &pk, &salt); err != nil {
+			return nil, err
+		}
+		out = append(out, J{"ID": id, "PrivateKey": pk, "Salt": salt})
+	}
+	return out, rows.Err()
+}
+
+func (s *Server) getMnemonicKeys(c *ctx) (J, error) {
+	keys, err := s.mnemonicKeys(c.userID)
+	return J{"MnemonicUserKeys": keys}, err
+}
+
+func (s *Server) getMnemonicReset(c *ctx) (J, error) {
+	status, err := s.mnemonicStatus(c.userID)
+	if err != nil {
+		return nil, err
+	}
+	keys, err := s.mnemonicKeys(c.userID)
+	return J{"MnemonicStatus": status, "MnemonicUserKeys": keys}, err
+}
+
+// checkAllUserKeys checks that keys names every user key exactly once.
+func checkAllUserKeys(tx *sql.Tx, userID string, keys []userKeyInput) error {
+	var n int
+	if err := tx.QueryRow(`SELECT COUNT(*) FROM user_keys WHERE user_id=?`, userID).Scan(&n); err != nil {
+		return err
+	}
+	seen := map[string]bool{}
+	for _, k := range keys {
+		var owner string
+		err := tx.QueryRow(`SELECT user_id FROM user_keys WHERE id=?`, k.ID).Scan(&owner)
+		if errors.Is(err, sql.ErrNoRows) || (err == nil && owner != userID) || seen[k.ID] {
+			return errf(http.StatusUnprocessableEntity, codeNotExists, "Unknown key "+k.ID)
+		}
+		if err != nil {
+			return err
+		}
+		seen[k.ID] = true
+	}
+	if len(seen) != n || n == 0 {
+		return errf(http.StatusUnprocessableEntity, codeInvalidRequirements, "All user keys must be included")
+	}
+	return nil
+}
+
+func validKeySalt(salt string) bool {
+	b, err := base64.StdEncoding.DecodeString(salt)
+	return err == nil && len(b) == 16
+}
+
+// setMnemonic stores a new recovery phrase. Setting one needs the password
+// scope; reactivating it (at sign-up) needs the locked scope.
+func (s *Server) setMnemonic(reactivate bool) handler {
+	return func(c *ctx) (J, error) {
+		var req struct {
+			srpProof
+			MnemonicUserKeys []userKeyInput
+			MnemonicSalt     string
+			MnemonicAuth     *srpAuth
+		}
+		if err := c.body(&req); err != nil {
+			return nil, err
+		}
+		if !validKeySalt(req.MnemonicSalt) {
+			return nil, errf(http.StatusUnprocessableEntity, codeInvalidValue, "Invalid key salt")
+		}
+		salt, verifier, err := req.MnemonicAuth.decode()
+		if err != nil {
+			return nil, err
+		}
+		for _, k := range req.MnemonicUserKeys {
+			if _, err := parseLockedKey(k.PrivateKey); err != nil {
+				return nil, err
+			}
+		}
+		proof := ""
+		if reactivate && req.SRPSession == "" {
+			if !s.hasPasswordScope(c) {
+				return nil, errf(http.StatusForbidden, codeMissingScope, "Please enter your password to continue")
+			}
+		} else if proof, err = s.requirePassword(c, req.srpProof); err != nil {
+			return nil, err
+		}
+		err = s.st.Tx(func(tx *sql.Tx) error {
+			if err := checkAllUserKeys(tx, c.userID, req.MnemonicUserKeys); err != nil {
+				return err
+			}
+			if _, err := tx.Exec(`DELETE FROM mnemonic_keys WHERE user_id=?`, c.userID); err != nil {
+				return err
+			}
+			for _, k := range req.MnemonicUserKeys {
+				if _, err := tx.Exec(`INSERT INTO mnemonic_keys(key_id,user_id,private_key) VALUES(?,?,?)`, k.ID, c.userID, k.PrivateKey); err != nil {
+					return err
+				}
+			}
+			_, err := tx.Exec(`INSERT INTO mnemonics(user_id,status,key_salt,srp_salt,srp_verifier) VALUES(?,?,?,?,?)
+				ON CONFLICT(user_id) DO UPDATE SET status=excluded.status, key_salt=excluded.key_salt,
+				srp_salt=excluded.srp_salt, srp_verifier=excluded.srp_verifier`,
+				c.userID, mnemonicSet, req.MnemonicSalt, salt, verifier)
+			return err
+		})
+		if err != nil {
+			return nil, err
+		}
+		res := J{}
+		if proof != "" {
+			res["ServerProof"] = proof
+		}
+		return res, nil
+	}
+}
+
+func (s *Server) disableMnemonic(c *ctx) (J, error) {
+	var req srpProof
+	if err := c.bodyOpt(&req); err != nil {
+		return nil, err
+	}
+	proof, err := s.requirePassword(c, req)
+	if err != nil {
+		return nil, err
+	}
+	err = s.st.Tx(func(tx *sql.Tx) error {
+		if _, err := tx.Exec(`DELETE FROM mnemonic_keys WHERE user_id=?`, c.userID); err != nil {
+			return err
+		}
+		_, err := tx.Exec(`INSERT INTO mnemonics(user_id,status) VALUES(?,?)
+			ON CONFLICT(user_id) DO UPDATE SET status=excluded.status, key_salt=NULL, srp_salt=NULL, srp_verifier=NULL`,
+			c.userID, mnemonicDisabled)
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	res := J{}
+	if proof != "" {
+		res["ServerProof"] = proof
+	}
+	return res, nil
+}
+
+// mnemonicResetPassword sets a new password from a recovery-phrase sign-in:
+// the user keys relocked with it, its key salt and its SRP verifier. Other
+// sessions are signed out.
+func (s *Server) mnemonicResetPassword(c *ctx) (J, error) {
+	if s.sessionLimit(c.uid) != limitMnemonic {
+		return nil, errf(http.StatusForbidden, codeMissingScope, "Sign in with the recovery phrase first")
+	}
+	var req struct {
+		UserKeys []userKeyInput
+		KeysSalt string
+		Auth     *srpAuth
+	}
+	if err := c.body(&req); err != nil {
+		return nil, err
+	}
+	if err := s.resetPassword(c, req.UserKeys, req.KeysSalt, req.Auth); err != nil {
+		return nil, err
+	}
+	if err := s.setSessionLimit(c.uid, ""); err != nil {
+		return nil, err
+	}
+	return J{}, nil
+}
+
+// resetPassword replaces the user keys, key salt and SRP verifier, then
+// ends every other session of the user and any pending account recovery.
+func (s *Server) resetPassword(c *ctx, keys []userKeyInput, keySalt string, auth *srpAuth) error {
+	if !validKeySalt(keySalt) {
+		return errf(http.StatusUnprocessableEntity, codeInvalidValue, "Invalid key salt")
+	}
+	salt, verifier, err := auth.decode()
+	if err != nil {
+		return err
+	}
+	for _, k := range keys {
+		if _, err := parseLockedKey(k.PrivateKey); err != nil {
+			return err
+		}
+	}
+	err = s.st.Tx(func(tx *sql.Tx) error {
+		if err := checkAllUserKeys(tx, c.userID, keys); err != nil {
+			return err
+		}
+		for _, k := range keys {
+			if _, err := tx.Exec(`UPDATE user_keys SET private_key=? WHERE id=? AND user_id=?`, k.PrivateKey, k.ID, c.userID); err != nil {
+				return err
+			}
+		}
+		if _, err := tx.Exec(`DELETE FROM session_recovery WHERE user_id=?`, c.userID); err != nil {
+			return err
+		}
+		_, err := tx.Exec(`UPDATE users SET key_salt=?, srp_salt=?, srp_verifier=? WHERE id=?`, keySalt, salt, verifier, c.userID)
+		return err
+	})
+	if err != nil {
+		return err
+	}
+	rows, err := s.st.DB.Query(`SELECT uid FROM sessions WHERE user_id=? AND uid<>?`, c.userID, c.uid)
+	if err != nil {
+		return err
+	}
+	var others []string
+	for rows.Next() {
+		var u string
+		if err := rows.Scan(&u); err != nil {
+			rows.Close()
+			return err
+		}
+		others = append(others, u)
+	}
+	rows.Close()
+	if _, err := s.st.DB.Exec(`UPDATE session_info SET parent_uid=NULL WHERE uid=?`, c.uid); err != nil {
+		return err
+	}
+	for _, u := range others {
+		if err := s.endSession(nil, u); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (s *Server) recoveryMethods(c *ctx) (J, error) {
+	name := c.r.URL.Query().Get("Username")
+	none := errf(http.StatusUnprocessableEntity, codeNoResetMethods, "This account has no recovery method that works on this server")
+	userID, _, _, err := s.lookupLogin(name)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, none
+	}
+	if err != nil {
+		return nil, err
+	}
+	status, err := s.mnemonicStatus(userID)
+	if err != nil {
+		return nil, err
+	}
+	if status != mnemonicSet {
+		return nil, none
+	}
+	return J{"Type": "internal", "Methods": []string{"mnemonic"}, "Email": "", "Phone": "", "HasEmergencyContacts": false}, nil
+}
+
+// setRecoverySecret stores the recovery file secret of the primary user
+// key. The web client sets it right after sign-in without asking for the
+// password again; the signature by the primary key is the proof.
+func (s *Server) setRecoverySecret(c *ctx) (J, error) {
+	var req struct {
+		RecoverySecret string
+		Signature      string
+	}
+	if err := c.body(&req); err != nil {
+		return nil, err
+	}
+	raw, err := base64.StdEncoding.DecodeString(req.RecoverySecret)
+	if err != nil || len(raw) < 16 || len(raw) > 128 || len(req.Signature) > 8<<10 {
+		return nil, errf(http.StatusUnprocessableEntity, codeInvalidValue, "Invalid recovery secret")
+	}
+	var keyID, armored string
+	if err := s.st.DB.QueryRow(`SELECT id, private_key FROM user_keys WHERE user_id=? AND is_primary=1`, c.userID).Scan(&keyID, &armored); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil, errf(http.StatusUnprocessableEntity, codeNotExists, "The account has no keys")
+		}
+		return nil, err
+	}
+	if !verifyDetached(armored, req.RecoverySecret, req.Signature) {
+		return nil, errf(http.StatusUnprocessableEntity, codeVerificationFailed, "The recovery secret signature is invalid")
+	}
+	if _, err := s.st.DB.Exec(`INSERT INTO recovery_secrets(key_id,user_id,secret,signature) VALUES(?,?,?,?)
+		ON CONFLICT(key_id) DO UPDATE SET secret=excluded.secret, signature=excluded.signature`,
+		keyID, c.userID, req.RecoverySecret, req.Signature); err != nil {
+		return nil, err
+	}
+	return J{}, nil
+}
+
+// verifyDetached checks an armored detached signature over text made by the
+// key whose (locked) private key is given.
+func verifyDetached(armoredKey, text, armoredSig string) bool {
+	k, err := crypto.NewKeyFromArmored(armoredKey)
+	if err != nil {
+		return false
+	}
+	pubArm, err := k.GetArmoredPublicKey()
+	if err != nil {
+		return false
+	}
+	pub, err := crypto.NewKeyFromArmored(pubArm)
+	if err != nil {
+		return false
+	}
+	kr, err := crypto.NewKeyRing(pub)
+	if err != nil {
+		return false
+	}
+	sig, err := crypto.NewPGPSignatureFromArmored(armoredSig)
+	if err != nil {
+		return false
+	}
+	return kr.VerifyDetached(crypto.NewPlainMessageFromString(text), sig, 0) == nil
+}
+
+func (s *Server) deleteRecoverySecrets(c *ctx) (J, error) {
+	_, err := s.st.DB.Exec(`DELETE FROM recovery_secrets WHERE user_id=?`, c.userID)
+	return J{}, err
+}
+
+// addRecoverySecrets fills RecoverySecret and RecoverySecretSignature of the
+// user keys.
+func (s *Server) addRecoverySecrets(userID string, keys []J) error {
+	rows, err := s.st.DB.Query(`SELECT key_id, secret, signature FROM recovery_secrets WHERE user_id=?`, userID)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id, secret, sig string
+		if err := rows.Scan(&id, &secret, &sig); err != nil {
+			return err
+		}
+		for _, k := range keys {
+			if k["ID"] == id {
+				k["RecoverySecret"], k["RecoverySecretSignature"] = secret, sig
+			}
+		}
+	}
+	return rows.Err()
+}

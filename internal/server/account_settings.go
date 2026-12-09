@@ -19,6 +19,8 @@ func (s *Server) accountRoutes() {
 	s.accountSettingsRoutes()
 	s.accountKeyRoutes()
 	s.accountMiscRoutes()
+	s.account2FARoutes()
+	s.accountRecoveryRoutes()
 }
 
 // User settings are the defaults below, overlaid with the values the user
@@ -36,7 +38,7 @@ func defaultSettings() J {
 		"Flags":    J{"Welcomed": 0, "SupportPgpV6Keys": 0, "EdmOptOut": 0},
 		"Referral": nil, "DeviceRecovery": 0, "Telemetry": 0, "CrashReports": 0, "HideSidePanel": 0,
 		"HighSecurity":           J{"Eligible": 0, "Value": 0},
-		"SessionAccountRecovery": 0, "AIAssistantFlags": 0, "Checklists": []any{}, "UsedClientFlags": 0,
+		"SessionAccountRecovery": 1, "AIAssistantFlags": 0, "Checklists": []any{}, "UsedClientFlags": 0,
 		"ProductDisabled": J{"Mail": 0, "Calendar": 0, "Drive": 0, "Pass": 0, "Wallet": 0},
 	}
 }
@@ -45,19 +47,24 @@ func (s *Server) loadSettings(userID string) (J, error) {
 	out := defaultSettings()
 	var raw string
 	err := s.st.DB.QueryRow(`SELECT data FROM user_settings WHERE user_id=?`, userID).Scan(&raw)
-	if errors.Is(err, sql.ErrNoRows) {
-		return out, nil
-	}
-	if err != nil {
+	saved := J{}
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return nil, err
 	}
-	var saved J
-	if err := json.Unmarshal([]byte(raw), &saved); err != nil {
-		return nil, err
+	if err == nil {
+		if err := json.Unmarshal([]byte(raw), &saved); err != nil {
+			return nil, err
+		}
 	}
 	for k, v := range saved {
 		out[k] = v
 	}
+	// Two-factor state lives in its own tables (account_2fa.go).
+	tf, err := s.twoFactorSettings(userID)
+	if err != nil {
+		return nil, err
+	}
+	out["2FA"] = tf
 	return out, nil
 }
 
