@@ -28,7 +28,7 @@ type J = map[string]any
 var recordMu sync.Mutex
 
 type client struct {
-	t        *testing.T
+	t        testing.TB
 	base     string
 	uid, tok string
 	// xff, when set, is sent as X-Forwarded-For, as a proxy in front would.
@@ -72,13 +72,13 @@ func (c *client) ok(method, path string, body any) J {
 	return out
 }
 
-func newServer(t *testing.T) (*client, *store.Store) {
+func newServer(t testing.TB) (*client, *store.Store) {
 	c, st, _ := newServerWith(t, server.Config{})
 	return c, st
 }
 
 // newServerWith starts a server with cfg, filling in a fresh data directory.
-func newServerWith(t *testing.T, cfg server.Config) (*client, *store.Store, *server.Server) {
+func newServerWith(t testing.TB, cfg server.Config) (*client, *store.Store, *server.Server) {
 	dir := t.TempDir()
 	st, err := store.Open(dir)
 	if err != nil {
@@ -292,7 +292,7 @@ func randBytes(n int) []byte {
 	return b
 }
 
-func setup(t *testing.T) (*client, string, string) {
+func setup(t testing.TB) (*client, string, string) {
 	c, st := newServer(t)
 	if _, err := account.Create(st, account.Params{Name: "alice", Email: "alice@example.test", Password: []byte("correct horse"), MaxSpace: 64 << 20}); err != nil {
 		t.Fatal(err)
