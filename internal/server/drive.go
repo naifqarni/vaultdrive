@@ -720,6 +720,9 @@ func (s *Server) createFolder(c *ctx) (J, error) {
 		if err := nameConflict(tx, volumeID, req.ParentLinkID, req.Hash, ""); err != nil {
 			return err
 		}
+		if err := s.checkFolderLimits(tx, volumeID, req.ParentLinkID, "", 0); err != nil {
+			return err
+		}
 		if _, err := tx.Exec(`INSERT INTO links(id,volume_id,parent_id,type,state,name,name_hash,node_key,node_passphrase,node_passphrase_sig,
 			signature_email,name_signature_email,node_hash_key,xattr,created,modified) VALUES(?,?,?,1,1,?,?,?,?,?,?,?,?,?,?,?)`,
 			id, volumeID, req.ParentLinkID, req.Name, req.Hash, req.NodeKey, req.NodePassphrase, req.NodePassphraseSignature,
@@ -828,6 +831,13 @@ func (s *Server) moveLink(c *ctx) (J, error) {
 			cur = parent.String
 		}
 		if err := nameConflict(tx, volumeID, req.ParentLinkID, req.Hash, l.ID); err != nil {
+			return err
+		}
+		height, err := subtreeHeight(tx, volumeID, l.ID)
+		if err != nil {
+			return err
+		}
+		if err := s.checkFolderLimits(tx, volumeID, req.ParentLinkID, l.ID, height); err != nil {
 			return err
 		}
 		// The passphrase signature and its signer stay as they were unless the client replaces them.
