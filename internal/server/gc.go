@@ -145,7 +145,7 @@ func (s *Server) removeStrayFiles(cutoff time.Time) (int, error) {
 		}
 		info, err := d.Info()
 		if err != nil || !info.ModTime().Before(cutoff) {
-			return nil
+			return nil //nolint:nilerr // vanished while we walked, or too young to collect
 		}
 		id := d.Name()
 		if s.blockPath(id) != path {

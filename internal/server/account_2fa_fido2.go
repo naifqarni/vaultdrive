@@ -279,7 +279,7 @@ func originAllowed(origin, rp string) bool {
 		return false
 	}
 	host := u.Hostname()
-	if u.Scheme != "https" && !(u.Scheme == "http" && (host == "localhost" || net.ParseIP(host) != nil || host == rp)) {
+	if u.Scheme != "https" && (u.Scheme != "http" || (host != "localhost" && net.ParseIP(host) == nil && host != rp)) {
 		return false
 	}
 	return host == rp || strings.HasSuffix(host, "."+rp)
@@ -379,7 +379,7 @@ func (s *Server) fido2Register(c *ctx) (J, error) {
 			return errf(http.StatusUnprocessableEntity, codeAlreadyExists, "This security key is already registered")
 		}
 		_, err := tx.Exec(`INSERT INTO fido2_keys(id,user_id,public_key,name,format,sign_count,created) VALUES(?,?,?,?,?,?,?)`,
-			id, c.userID, []byte(ad.coseKey), req.Name, format, ad.signCount, store.Now())
+			id, c.userID, ad.coseKey, req.Name, format, ad.signCount, store.Now())
 		return err
 	})
 	if err != nil {
@@ -503,8 +503,9 @@ func parseCOSEKey(raw []byte) (*coseKey, error) {
 		if len(x) != 32 || len(y) != 32 {
 			return nil, errFIDO2
 		}
-		pub := &ecdsa.PublicKey{Curve: elliptic.P256(), X: new(big.Int).SetBytes(x), Y: new(big.Int).SetBytes(y)}
-		if !pub.Curve.IsOnCurve(pub.X, pub.Y) {
+		// ParseUncompressedPublicKey rejects points that are not on the curve.
+		pub, err := ecdsa.ParseUncompressedPublicKey(elliptic.P256(), append(append([]byte{4}, x...), y...))
+		if err != nil {
 			return nil, errFIDO2
 		}
 		return &coseKey{ec: pub}, nil
