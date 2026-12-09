@@ -118,6 +118,7 @@ GET /drive/shares/{shareID}/trash
 GET /drive/shares/{shareID}/urls
 GET /drive/unauth/v2/volumes/{volumeID}/folders/{linkID}/children
 GET /drive/urls/{token}
+GET /drive/urls/{token}/files/{linkID}
 GET /drive/urls/{token}/info
 GET /drive/urls/{token}/links/{linkID}/path
 GET /drive/v2/checklist/get-started
