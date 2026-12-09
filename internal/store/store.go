@@ -358,6 +358,60 @@ CREATE TABLE IF NOT EXISTS user_settings(
   user_id TEXT PRIMARY KEY REFERENCES users(id),
   data TEXT NOT NULL               -- JSON object of the values the user changed
 );
+CREATE TABLE IF NOT EXISTS session_limits(
+  uid TEXT PRIMARY KEY,
+  kind TEXT NOT NULL               -- 'twofactor' until the second factor, 'mnemonic' for a recovery-phrase sign-in
+);
+CREATE TABLE IF NOT EXISTS session_scope_2fa(
+  uid TEXT PRIMARY KEY,
+  until INTEGER NOT NULL           -- password scope proven with the second factor too
+);
+CREATE TABLE IF NOT EXISTS totp(
+  user_id TEXT PRIMARY KEY REFERENCES users(id),
+  secret TEXT,                     -- base32; NULL while only a pending secret exists
+  pending TEXT,                    -- secret handed out for setup, not confirmed yet
+  last_step INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS totp_recovery_codes(
+  user_id TEXT NOT NULL REFERENCES users(id),
+  code_hash TEXT NOT NULL,
+  PRIMARY KEY(user_id, code_hash)
+);
+CREATE TABLE IF NOT EXISTS fido2_keys(
+  id TEXT PRIMARY KEY,             -- credential ID, base64url without padding
+  user_id TEXT NOT NULL REFERENCES users(id),
+  public_key BLOB NOT NULL,        -- COSE key
+  name TEXT NOT NULL,
+  format TEXT NOT NULL,
+  sign_count INTEGER NOT NULL DEFAULT 0,
+  created INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS mnemonics(
+  user_id TEXT PRIMARY KEY REFERENCES users(id),
+  status INTEGER NOT NULL,         -- MnemonicStatus: 0 disabled, 1 enabled but not set, 3 set
+  key_salt TEXT,
+  srp_salt BLOB,
+  srp_verifier BLOB
+);
+CREATE TABLE IF NOT EXISTS mnemonic_keys(
+  key_id TEXT PRIMARY KEY REFERENCES user_keys(id),
+  user_id TEXT NOT NULL REFERENCES users(id),
+  private_key TEXT NOT NULL        -- user key locked with the phrase
+);
+CREATE TABLE IF NOT EXISTS recovery_secrets(
+  key_id TEXT PRIMARY KEY REFERENCES user_keys(id),
+  user_id TEXT NOT NULL REFERENCES users(id),
+  secret TEXT NOT NULL,
+  signature TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS session_recovery(
+  user_id TEXT PRIMARY KEY REFERENCES users(id),
+  state INTEGER NOT NULL,          -- 1 grace period, 2 cancelled, 3 insecure (computed from end_time)
+  reason INTEGER,
+  start_time INTEGER NOT NULL,
+  end_time INTEGER NOT NULL,
+  uid TEXT NOT NULL
+);
 `
 
 // Store wraps the database handle.

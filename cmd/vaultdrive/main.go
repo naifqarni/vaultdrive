@@ -19,7 +19,9 @@ import (
 const usage = `Usage:
   vaultdrive serve    [-data DIR] [-listen ADDR] [-public-url URL]
                       [-allow-signup] [-signup-quota-gb N] [-domain DOMAIN]
+                      [-session-recovery-delay DURATION]
   vaultdrive user add [-data DIR] -name NAME -email EMAIL [-quota-gb N]
+  vaultdrive user disable-2fa [-data DIR] -name NAME
 
 "user add" reads the password from the VAULTDRIVE_PASSWORD environment
 variable, or from standard input when it is not set.
@@ -36,6 +38,8 @@ func main() {
 		err = serve(os.Args[2:])
 	case os.Args[1] == "user" && len(os.Args) > 2 && os.Args[2] == "add":
 		err = userAdd(os.Args[3:])
+	case os.Args[1] == "user" && len(os.Args) > 2 && os.Args[2] == "disable-2fa":
+		err = userDisable2FA(os.Args[3:])
 	default:
 		fmt.Fprint(os.Stderr, usage)
 		os.Exit(2)
@@ -61,6 +65,7 @@ func serve(args []string) error {
 	allowSignup := fs.Bool("allow-signup", false, "let anyone who can reach the server create an account")
 	signupQuota := fs.Int64("signup-quota-gb", 5, "storage quota of a signed-up account in GiB")
 	domain := fs.String("domain", "", "domain of new addresses (default: the server's host name)")
+	recoveryDelay := fs.Duration("session-recovery-delay", 72*time.Hour, "wait before a signed-in session that started account recovery may set a new password")
 	fs.Parse(args)
 
 	st, err := openStore(*data)
@@ -72,6 +77,7 @@ func serve(args []string) error {
 	srv, err := server.New(server.Config{
 		DataDir: *data, PublicURL: *publicURL, Logger: log,
 		AllowSignup: *allowSignup, SignupQuota: *signupQuota << 30, Domain: *domain,
+		SessionRecoveryDelay: *recoveryDelay,
 	}, st)
 	if err != nil {
 		return err
@@ -108,5 +114,26 @@ func userAdd(args []string) error {
 		return err
 	}
 	fmt.Println("created user", id)
+	return nil
+}
+
+// userDisable2FA removes every second factor of a user who lost theirs.
+func userDisable2FA(args []string) error {
+	fs := flag.NewFlagSet("user disable-2fa", flag.ExitOnError)
+	data := fs.String("data", "./data", "data directory")
+	name := fs.String("name", "", "login name")
+	fs.Parse(args)
+	if *name == "" {
+		return fmt.Errorf("-name is required")
+	}
+	st, err := openStore(*data)
+	if err != nil {
+		return err
+	}
+	defer st.Close()
+	if err := server.DisableTwoFactor(st, *name); err != nil {
+		return err
+	}
+	fmt.Println("two-factor authentication disabled for", *name)
 	return nil
 }

@@ -125,6 +125,11 @@ func (s *Server) endSession(c *ctx, uid string) error {
 			if _, err := tx.Exec(`DELETE FROM session_info WHERE uid=?`, u); err != nil {
 				return err
 			}
+			for _, t := range []string{"session_limits", "session_scope_2fa"} {
+				if _, err := tx.Exec(`DELETE FROM `+t+` WHERE uid=?`, u); err != nil {
+					return err
+				}
+			}
 		}
 		return nil
 	})
