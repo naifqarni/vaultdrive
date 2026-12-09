@@ -11,21 +11,21 @@ Each client's route list is a `docs/inventory/<client>-api.txt` file. Routes are
 | SDK and CLI | 211 | 204 (96%) | 183 (86%) |
 | Android | 202 | 201 (99%) | 174 (86%) |
 | Apple | 170 | 165 (97%) | 151 (88%) |
-| Web | 144 | 143 (99%) | 139 (96%) |
+| Web | 201 | 177 (88%) | 167 (83%) |
 | Windows | 74 | 70 (94%) | 69 (93%) |
-| **All clients (distinct routes)** | 393 | 375 (95%) | 328 (83%) |
+| **All clients (distinct routes)** | 415 | 375 (90%) | 328 (79%) |
 
 **By feature area (all clients)**
 
 | Area | Routes | Implemented | Contract-tested |
 |---|---:|---:|---:|
-| Account (login, keys, sessions) | 150 | 147 (98%) | 135 (90%) |
+| Account (login, keys, sessions) | 163 | 147 (90%) | 135 (82%) |
 | Computers (sync devices) | 5 | 5 (100%) | 5 (100%) |
 | Events | 5 | 5 (100%) | 5 (100%) |
 | Files, revisions and blocks | 29 | 24 (82%) | 24 (82%) |
 | Folders and links | 21 | 19 (90%) | 18 (85%) |
 | Other | 18 | 18 (100%) | 17 (94%) |
-| Other services (payments, feature flags, telemetry, ...) | 41 | 34 (82%) | 21 (51%) |
+| Other services (payments, feature flags, telemetry, ...) | 50 | 34 (68%) | 21 (42%) |
 | Photos and albums | 29 | 29 (100%) | 28 (96%) |
 | Public links | 37 | 37 (100%) | 20 (54%) |
 | Search | 6 | 6 (100%) | 6 (100%) |
@@ -40,6 +40,9 @@ Each client's route list is a `docs/inventory/<client>-api.txt` file. Routes are
 | `POST /account/v1/recovery/session` | Account (login, keys, sessions) | Android, Web | yes | yes |
 | `POST /account/v1/recovery/session/abort` | Account (login, keys, sessions) | Android, Apple, Web | yes | yes |
 | `POST /account/v1/recovery/session/consume` | Account (login, keys, sessions) | Android, Web | yes | yes |
+| `GET /account/v1/session-verifications` | Account (login, keys, sessions) | Web | – | – |
+| `POST /account/v1/session-verifications/{param}/approve` | Account (login, keys, sessions) | Web | – | – |
+| `POST /account/v1/session-verifications/{param}/deny` | Account (login, keys, sessions) | Web | – | – |
 | `GET /addresses` | Account (login, keys, sessions) | Apple | yes | yes |
 | `GET /auth/modulus` | Account (login, keys, sessions) | Apple | yes | yes |
 | `POST /auth/refresh` | Account (login, keys, sessions) | Web | yes | yes |
@@ -55,21 +58,23 @@ Each client's route list is a `docs/inventory/<client>-api.txt` file. Routes are
 | `PUT /auth/v4/devices/{deviceId}/admin` | Account (login, keys, sessions) | Android, Apple | yes | – |
 | `POST /auth/v4/devices/{deviceId}/associate` | Account (login, keys, sessions) | Android, Apple | yes | – |
 | `PUT /auth/v4/devices/{deviceId}/reject` | Account (login, keys, sessions) | Android, Apple | yes | – |
-| `POST /auth/v4/info` | Account (login, keys, sessions) | Android, Windows | yes | yes |
+| `POST /auth/v4/info` | Account (login, keys, sessions) | Android, Web, Windows | yes | yes |
 | `POST /auth/v4/mnemonic` | Account (login, keys, sessions) | Web | yes | yes |
 | `POST /auth/v4/mnemonic/info` | Account (login, keys, sessions) | Web | yes | yes |
 | `POST /auth/v4/mnemonic/reauth` | Account (login, keys, sessions) | Web | yes | yes |
 | `GET /auth/v4/modulus` | Account (login, keys, sessions) | Android | yes | yes |
-| `GET /auth/v4/password-policies` | Account (login, keys, sessions) | Android, Apple | yes | yes |
+| `GET /auth/v4/password-policies` | Account (login, keys, sessions) | Android, Apple, Web | yes | yes |
 | `POST /auth/v4/refresh` | Account (login, keys, sessions) | SDK and CLI, Android, Apple, Windows | yes | yes |
+| `DELETE /auth/v4/reminder` | Account (login, keys, sessions) | Web | – | – |
+| `POST /auth/v4/reminder` | Account (login, keys, sessions) | Web | – | – |
 | `GET /auth/v4/scopes` | Account (login, keys, sessions) | Android, Windows | yes | yes |
-| `POST /auth/v4/sessions` | Account (login, keys, sessions) | SDK and CLI, Android, Apple, Windows | yes | yes |
+| `POST /auth/v4/sessions` | Account (login, keys, sessions) | SDK and CLI, Android, Apple, Web, Windows | yes | yes |
 | `DELETE /auth/v4/sessions` | Account (login, keys, sessions) | Web | yes | yes |
 | `GET /auth/v4/sessions` | Account (login, keys, sessions) | Web | yes | yes |
 | `GET /auth/v4/sessions/forks` | Account (login, keys, sessions) | SDK and CLI, Android, Apple | yes | yes |
 | `POST /auth/v4/sessions/forks` | Account (login, keys, sessions) | Android, Apple, Web, Windows | yes | yes |
 | `GET /auth/v4/sessions/forks/code/{code}` | Account (login, keys, sessions) | Web | yes | yes |
-| `GET /auth/v4/sessions/forks/{selector}` | Account (login, keys, sessions) | SDK and CLI, Android, Apple | yes | yes |
+| `GET /auth/v4/sessions/forks/{selector}` | Account (login, keys, sessions) | SDK and CLI, Android, Apple, Web | yes | yes |
 | `DELETE /auth/v4/sessions/forks/{selector}` | Account (login, keys, sessions) | Windows | yes | yes |
 | `GET /auth/v4/sessions/local` | Account (login, keys, sessions) | Web | yes | yes |
 | `GET /auth/v4/sessions/local/key` | Account (login, keys, sessions) | Web | yes | yes |
@@ -77,40 +82,45 @@ Each client's route list is a `docs/inventory/<client>-api.txt` file. Routes are
 | `POST /auth/v4/sessions/payload` | Account (login, keys, sessions) | Web | yes | yes |
 | `GET /auth/v4/sessions/uuid` | Account (login, keys, sessions) | Apple | yes | yes |
 | `DELETE /auth/v4/sessions/{uid}` | Account (login, keys, sessions) | Web | yes | yes |
-| `GET /core/v4/addresses` | Account (login, keys, sessions) | SDK and CLI, Android, Windows | yes | yes |
+| `GET /core/v4/addresses` | Account (login, keys, sessions) | SDK and CLI, Android, Web, Windows | yes | yes |
 | `PUT /core/v4/addresses/order` | Account (login, keys, sessions) | Android, Web | yes | yes |
 | `POST /core/v4/addresses/setup` | Account (login, keys, sessions) | Android, Web | yes | yes |
 | `GET /core/v4/addresses/{id}` | Account (login, keys, sessions) | Android, Web | yes | yes |
 | `PUT /core/v4/addresses/{id}` | Account (login, keys, sessions) | Android | yes | yes |
-| `DELETE /core/v4/auth` | Account (login, keys, sessions) | SDK and CLI | yes | yes |
-| `POST /core/v4/auth` | Account (login, keys, sessions) | SDK and CLI | yes | yes |
+| `DELETE /core/v4/auth` | Account (login, keys, sessions) | SDK and CLI, Web | yes | yes |
+| `POST /core/v4/auth` | Account (login, keys, sessions) | SDK and CLI, Web | yes | yes |
 | `POST /core/v4/auth/info` | Account (login, keys, sessions) | SDK and CLI, Apple | yes | yes |
-| `GET /core/v4/auth/modulus` | Account (login, keys, sessions) | SDK and CLI | yes | yes |
+| `GET /core/v4/auth/modulus` | Account (login, keys, sessions) | SDK and CLI, Web | yes | yes |
 | `GET /core/v4/auth/scopes` | Account (login, keys, sessions) | Web | yes | yes |
 | `GET /core/v4/captcha` | Account (login, keys, sessions) | Windows | – | – |
 | `POST /core/v4/devices` | Account (login, keys, sessions) | Apple | yes | yes |
 | `GET /core/v4/domains/available` | Account (login, keys, sessions) | Android, Apple, Web | yes | yes |
-| `GET /core/v4/events/latest` | Account (login, keys, sessions) | SDK and CLI, Android, Apple, Windows | yes | yes |
+| `GET /core/v4/events/latest` | Account (login, keys, sessions) | SDK and CLI, Android, Apple, Web, Windows | yes | yes |
 | `GET /core/v4/features` | Account (login, keys, sessions) | Android, Web | yes | yes |
 | `GET /core/v4/features/RatingIOSDrive` | Account (login, keys, sessions) | Apple | yes | yes |
 | `PUT /core/v4/features/RatingIOSDrive/value` | Account (login, keys, sessions) | Apple | yes | yes |
 | `GET /core/v4/features/{code}` | Account (login, keys, sessions) | Web, Windows | yes | yes |
 | `PUT /core/v4/features/{id}/value` | Account (login, keys, sessions) | Android, Web | yes | yes |
 | `GET /core/v4/keys` | Account (login, keys, sessions) | Android, Web | yes | yes |
-| `POST /core/v4/keys` | Account (login, keys, sessions) | Android | yes | – |
+| `POST /core/v4/keys` | Account (login, keys, sessions) | Android, Web | yes | – |
 | `POST /core/v4/keys/address` | Account (login, keys, sessions) | Android, Web | yes | yes |
-| `GET /core/v4/keys/all` | Account (login, keys, sessions) | SDK and CLI, Android, Apple, Windows | yes | yes |
+| `PUT /core/v4/keys/address/active` | Account (login, keys, sessions) | Web | – | – |
+| `PUT /core/v4/keys/address/{param}` | Account (login, keys, sessions) | Web | – | – |
+| `GET /core/v4/keys/all` | Account (login, keys, sessions) | SDK and CLI, Android, Apple, Web, Windows | yes | yes |
+| `POST /core/v4/keys/migrate` | Account (login, keys, sessions) | Web | – | – |
 | `PUT /core/v4/keys/private` | Account (login, keys, sessions) | Android, Web | yes | yes |
-| `GET /core/v4/keys/salts` | Account (login, keys, sessions) | SDK and CLI, Android, Windows | yes | yes |
+| `GET /core/v4/keys/salts` | Account (login, keys, sessions) | SDK and CLI, Android, Web, Windows | yes | yes |
 | `POST /core/v4/keys/setup` | Account (login, keys, sessions) | Android, Web | yes | yes |
 | `GET /core/v4/keys/signedkeylist` | Account (login, keys, sessions) | Android | yes | yes |
 | `GET /core/v4/keys/signedkeylists` | Account (login, keys, sessions) | Android, Web | yes | yes |
 | `PUT /core/v4/keys/user/{userKeyId}` | Account (login, keys, sessions) | Android | yes | – |
+| `PUT /core/v4/keys/{param}/activate` | Account (login, keys, sessions) | Web | – | – |
 | `GET /core/v4/labels` | Account (login, keys, sessions) | Android, Apple | yes | yes |
 | `POST /core/v4/labels` | Account (login, keys, sessions) | Android | yes | yes |
 | `DELETE /core/v4/labels/{id}` | Account (login, keys, sessions) | Android | yes | yes |
 | `PUT /core/v4/labels/{id}` | Account (login, keys, sessions) | Android | yes | yes |
 | `GET /core/v4/members/devices/pending` | Account (login, keys, sessions) | Android, Apple | yes | yes |
+| `GET /core/v4/members/me` | Account (login, keys, sessions) | Web | – | – |
 | `GET /core/v4/members/me/unprivatize` | Account (login, keys, sessions) | Android, Apple | yes | – |
 | `GET /core/v4/organizations` | Account (login, keys, sessions) | Android, Apple, Windows | yes | yes |
 | `GET /core/v4/organizations/keys` | Account (login, keys, sessions) | Android | yes | – |
@@ -119,10 +129,10 @@ Each client's route list is a `docs/inventory/<client>-api.txt` file. Routes are
 | `GET /core/v4/organizations/settings` | Account (login, keys, sessions) | Android, Apple | yes | yes |
 | `GET /core/v4/pushes/active` | Account (login, keys, sessions) | Android | yes | yes |
 | `DELETE /core/v4/pushes/{id}` | Account (login, keys, sessions) | Android | yes | yes |
-| `POST /core/v4/reports/bug` | Account (login, keys, sessions) | Apple, Windows | yes | yes |
+| `POST /core/v4/reports/bug` | Account (login, keys, sessions) | Apple, Web, Windows | yes | yes |
 | `POST /core/v4/reports/sentry/api/{projectID}/envelope` | Account (login, keys, sessions) | Windows | yes | yes |
 | `POST /core/v4/reports/tls` | Account (login, keys, sessions) | Windows | yes | yes |
-| `GET /core/v4/settings` | Account (login, keys, sessions) | SDK and CLI, Android, Apple, Windows | yes | yes |
+| `GET /core/v4/settings` | Account (login, keys, sessions) | SDK and CLI, Android, Apple, Web, Windows | yes | yes |
 | `PUT /core/v4/settings/2fa` | Account (login, keys, sessions) | Web | yes | yes |
 | `GET /core/v4/settings/2fa/register` | Account (login, keys, sessions) | Web | yes | yes |
 | `POST /core/v4/settings/2fa/register` | Account (login, keys, sessions) | Web | yes | yes |
@@ -153,6 +163,7 @@ Each client's route list is a `docs/inventory/<client>-api.txt` file. Routes are
 | `POST /core/v4/settings/mnemonic/reset` | Account (login, keys, sessions) | Web | yes | yes |
 | `PATCH /core/v4/settings/news` | Account (login, keys, sessions) | Web | yes | yes |
 | `PUT /core/v4/settings/password` | Account (login, keys, sessions) | Android, Web | yes | yes |
+| `PUT /core/v4/settings/password/upgrade` | Account (login, keys, sessions) | Web | – | – |
 | `POST /core/v4/settings/recovery/secret` | Account (login, keys, sessions) | Android, Web | yes | yes |
 | `DELETE /core/v4/settings/recovery/secret` | Account (login, keys, sessions) | Web | yes | yes |
 | `PUT /core/v4/settings/sessionaccountrecovery` | Account (login, keys, sessions) | Web | yes | yes |
@@ -163,8 +174,9 @@ Each client's route list is a `docs/inventory/<client>-api.txt` file. Routes are
 | `PUT /core/v4/settings/weekstart` | Account (login, keys, sessions) | Web | yes | yes |
 | `PUT /core/v4/settings/welcome` | Account (login, keys, sessions) | Web | yes | yes |
 | `HEAD /core/v4/tests/ping` | Account (login, keys, sessions) | Apple | yes | yes |
-| `GET /core/v4/users` | Account (login, keys, sessions) | SDK and CLI, Android, Windows | yes | yes |
+| `GET /core/v4/users` | Account (login, keys, sessions) | SDK and CLI, Android, Web, Windows | yes | yes |
 | `POST /core/v4/users` | Account (login, keys, sessions) | Android, Web | yes | yes |
+| `GET /core/v4/users/apps` | Account (login, keys, sessions) | Web | – | – |
 | `GET /core/v4/users/available` | Account (login, keys, sessions) | Android, Web | yes | yes |
 | `GET /core/v4/users/availableExternal` | Account (login, keys, sessions) | Android, Web | yes | yes |
 | `GET /core/v4/users/delete` | Account (login, keys, sessions) | Apple | – | – |
@@ -175,7 +187,8 @@ Each client's route list is a `docs/inventory/<client>-api.txt` file. Routes are
 | `PUT /core/v4/users/unlock` | Account (login, keys, sessions) | Android, Web | yes | yes |
 | `POST /core/v4/validate/email` | Account (login, keys, sessions) | Android, Apple | yes | yes |
 | `POST /core/v4/validate/phone` | Account (login, keys, sessions) | Android, Apple | yes | yes |
-| `GET /core/v5/events/{id}` | Account (login, keys, sessions) | SDK and CLI, Android, Apple, Windows | yes | yes |
+| `GET /core/v5/entitlements` | Account (login, keys, sessions) | Web | – | – |
+| `GET /core/v5/events/{id}` | Account (login, keys, sessions) | SDK and CLI, Android, Apple, Web, Windows | yes | yes |
 | `POST /keys/address` | Account (login, keys, sessions) | Apple | yes | yes |
 | `PUT /keys/private` | Account (login, keys, sessions) | Apple | yes | yes |
 | `GET /keys/salts` | Account (login, keys, sessions) | Apple | yes | yes |
@@ -187,7 +200,7 @@ Each client's route list is a `docs/inventory/<client>-api.txt` file. Routes are
 | `PUT /users/check` | Account (login, keys, sessions) | Apple | yes | yes |
 | `POST /users/code` | Account (login, keys, sessions) | Apple | yes | yes |
 | `POST /users/external` | Account (login, keys, sessions) | Apple | yes | yes |
-| `GET /drive/devices` | Computers (sync devices) | SDK and CLI, Android, Apple, Windows | yes | yes |
+| `GET /drive/devices` | Computers (sync devices) | SDK and CLI, Android, Apple, Web, Windows | yes | yes |
 | `POST /drive/devices` | Computers (sync devices) | SDK and CLI, Windows | yes | yes |
 | `DELETE /drive/devices/{deviceID}` | Computers (sync devices) | SDK and CLI, Android, Apple, Windows | yes | yes |
 | `PUT /drive/devices/{deviceID}` | Computers (sync devices) | SDK and CLI, Android, Apple, Windows | yes | yes |
@@ -258,52 +271,61 @@ Each client's route list is a `docs/inventory/<client>-api.txt` file. Routes are
 | `POST /drive/recently-accessed-items` | Other | SDK and CLI, Android | yes | yes |
 | `POST /drive/report/share` | Other | SDK and CLI | yes | yes |
 | `POST /drive/report/url` | Other | SDK and CLI | yes | yes |
-| `GET /drive/sanitization/mhk` | Other | SDK and CLI | yes | yes |
-| `POST /drive/sanitization/mhk` | Other | SDK and CLI | yes | – |
-| `GET /drive/v2/checklist/get-started` | Other | SDK and CLI, Apple | yes | yes |
-| `POST /drive/v2/checklist/get-started/seen-completed-list` | Other | SDK and CLI | yes | yes |
+| `GET /drive/sanitization/mhk` | Other | SDK and CLI, Web | yes | yes |
+| `POST /drive/sanitization/mhk` | Other | SDK and CLI, Web | yes | – |
+| `GET /drive/v2/checklist/get-started` | Other | SDK and CLI, Apple, Web | yes | yes |
+| `POST /drive/v2/checklist/get-started/seen-completed-list` | Other | SDK and CLI, Web | yes | yes |
 | `GET /drive/v2/onboarding` | Other | SDK and CLI | yes | yes |
 | `GET /drive/v2/onboarding/fresh-account` | Other | SDK and CLI | yes | yes |
 | `POST /drive/v2/onboarding/fresh-account` | Other | SDK and CLI | yes | yes |
 | `GET /contacts/v4/contacts` | Other services (payments, feature flags, telemetry, ...) | Android, Apple | yes | yes |
 | `POST /contacts/v4/contacts` | Other services (payments, feature flags, telemetry, ...) | Android | yes | yes |
-| `PUT /contacts/v4/contacts/delete` | Other services (payments, feature flags, telemetry, ...) | Android | yes | yes |
-| `GET /contacts/v4/contacts/emails` | Other services (payments, feature flags, telemetry, ...) | Android, Apple | yes | yes |
-| `GET /contacts/v4/contacts/{id}` | Other services (payments, feature flags, telemetry, ...) | Android | yes | yes |
-| `PUT /contacts/v4/contacts/{id}` | Other services (payments, feature flags, telemetry, ...) | Android | yes | yes |
+| `PUT /contacts/v4/contacts/delete` | Other services (payments, feature flags, telemetry, ...) | Android, Web | yes | yes |
+| `GET /contacts/v4/contacts/emails` | Other services (payments, feature flags, telemetry, ...) | Android, Apple, Web | yes | yes |
+| `GET /contacts/v4/contacts/{id}` | Other services (payments, feature flags, telemetry, ...) | Android, Web | yes | yes |
+| `PUT /contacts/v4/contacts/{id}` | Other services (payments, feature flags, telemetry, ...) | Android, Web | yes | yes |
 | `GET /contacts/v4/emails` | Other services (payments, feature flags, telemetry, ...) | Windows | – | – |
 | `POST /data/v1/metrics` | Other services (payments, feature flags, telemetry, ...) | Android, Apple, Windows | yes | yes |
-| `POST /data/v1/stats` | Other services (payments, feature flags, telemetry, ...) | Apple | yes | yes |
-| `POST /data/v1/stats/multiple` | Other services (payments, feature flags, telemetry, ...) | Android, Apple, Windows | yes | yes |
+| `POST /data/v1/stats` | Other services (payments, feature flags, telemetry, ...) | Apple, Web | yes | yes |
+| `POST /data/v1/stats/multiple` | Other services (payments, feature flags, telemetry, ...) | Android, Apple, Web, Windows | yes | yes |
 | `GET /feature/v2/frontend` | Other services (payments, feature flags, telemetry, ...) | Android, Apple, Web, Windows | yes | yes |
+| `POST /feature/v2/frontend/client/metrics` | Other services (payments, feature flags, telemetry, ...) | Web | – | – |
+| `GET /kt/epochs` | Other services (payments, feature flags, telemetry, ...) | Web | – | – |
 | `GET /kt/v1/epochs` | Other services (payments, feature flags, telemetry, ...) | Android | yes | yes |
 | `GET /kt/v1/epochs/{epochID}` | Other services (payments, feature flags, telemetry, ...) | Android | yes | – |
 | `GET /kt/v1/epochs/{epochID}/proof/{email}` | Other services (payments, feature flags, telemetry, ...) | Android | yes | – |
+| `GET /kt/v1/epochs/{param}/proof` | Other services (payments, feature flags, telemetry, ...) | Web | – | – |
 | `GET /kt/v1/verifiedepoch/{addressID}` | Other services (payments, feature flags, telemetry, ...) | Android | yes | yes |
 | `PUT /kt/v1/verifiedepoch/{addressID}` | Other services (payments, feature flags, telemetry, ...) | Android | yes | yes |
 | `GET /payments/v4/methods` | Other services (payments, feature flags, telemetry, ...) | Android | yes | yes |
-| `GET /payments/v4/plans/default` | Other services (payments, feature flags, telemetry, ...) | Windows | – | – |
+| `GET /payments/v4/plans` | Other services (payments, feature flags, telemetry, ...) | Web | – | – |
+| `GET /payments/v4/plans/default` | Other services (payments, feature flags, telemetry, ...) | Web, Windows | – | – |
 | `GET /payments/v4/status/{appVendor}` | Other services (payments, feature flags, telemetry, ...) | Android | yes | yes |
-| `GET /payments/v4/subscription` | Other services (payments, feature flags, telemetry, ...) | Android, Windows | yes | – |
+| `GET /payments/v4/subscription` | Other services (payments, feature flags, telemetry, ...) | Android, Web, Windows | yes | – |
 | `POST /payments/v4/subscription` | Other services (payments, feature flags, telemetry, ...) | Android | yes | – |
 | `POST /payments/v4/subscription/check` | Other services (payments, feature flags, telemetry, ...) | Android | yes | – |
 | `GET /payments/v4/subscription/latest` | Other services (payments, feature flags, telemetry, ...) | Windows | – | – |
 | `POST /payments/v4/tokens` | Other services (payments, feature flags, telemetry, ...) | Android | yes | – |
 | `GET /payments/v4/tokens/{token}` | Other services (payments, feature flags, telemetry, ...) | Android | yes | – |
+| `GET /payments/v5/init` | Other services (payments, feature flags, telemetry, ...) | Web | – | – |
 | `GET /payments/v5/methods` | Other services (payments, feature flags, telemetry, ...) | Android, Apple | yes | yes |
 | `GET /payments/v5/plans` | Other services (payments, feature flags, telemetry, ...) | Android, Apple | yes | yes |
 | `GET /payments/v5/resources/icons/{iconName}` | Other services (payments, feature flags, telemetry, ...) | Apple | – | – |
+| `GET /payments/v5/status` | Other services (payments, feature flags, telemetry, ...) | Web | – | – |
 | `GET /payments/v5/status/apple` | Other services (payments, feature flags, telemetry, ...) | Apple | – | – |
 | `GET /payments/v5/status/{appVendor}` | Other services (payments, feature flags, telemetry, ...) | Android | yes | yes |
-| `GET /payments/v5/subscription` | Other services (payments, feature flags, telemetry, ...) | Android, Apple | yes | yes |
-| `POST /payments/v5/subscription` | Other services (payments, feature flags, telemetry, ...) | Android, Apple | yes | – |
-| `POST /payments/v5/subscription/check` | Other services (payments, feature flags, telemetry, ...) | Android, Apple | yes | – |
+| `GET /payments/v5/subscription` | Other services (payments, feature flags, telemetry, ...) | Android, Apple, Web | yes | yes |
+| `POST /payments/v5/subscription` | Other services (payments, feature flags, telemetry, ...) | Android, Apple, Web | yes | – |
+| `POST /payments/v5/subscription/check` | Other services (payments, feature flags, telemetry, ...) | Android, Apple, Web | yes | – |
 | `PUT /payments/v5/subscription/renew` | Other services (payments, feature flags, telemetry, ...) | Apple | – | – |
 | `POST /payments/v5/tokens` | Other services (payments, feature flags, telemetry, ...) | Android, Apple | yes | – |
 | `GET /payments/v5/tokens/{token}` | Other services (payments, feature flags, telemetry, ...) | Android, Apple | yes | – |
+| `GET /payments/v5/web-configuration` | Other services (payments, feature flags, telemetry, ...) | Web | – | – |
+| `GET /payments/v6/plans/entitlements` | Other services (payments, feature flags, telemetry, ...) | Web | – | – |
 | `GET /payments/v6/status/apple` | Other services (payments, feature flags, telemetry, ...) | Apple | – | – |
+| `GET /payments/v6/subscription/latest` | Other services (payments, feature flags, telemetry, ...) | Web | – | – |
 | `POST /reports/bug` | Other services (payments, feature flags, telemetry, ...) | Android | yes | yes |
-| `GET /tests/ping` | Other services (payments, feature flags, telemetry, ...) | Android | yes | – |
+| `GET /tests/ping` | Other services (payments, feature flags, telemetry, ...) | Android, Web | yes | – |
 | `POST /v4/users` | Other services (payments, feature flags, telemetry, ...) | Apple | yes | yes |
 | `POST /vpn/v1/business/mdm-login` | Other services (payments, feature flags, telemetry, ...) | Android | yes | – |
 | `GET /drive/photos/albums/shared-with-me` | Photos and albums | SDK and CLI, Android, Apple | yes | yes |
@@ -322,7 +344,7 @@ Each client's route list is a `docs/inventory/<client>-api.txt` file. Routes are
 | `POST /drive/photos/volumes/{volumeID}/links` | Photos and albums | SDK and CLI, Android, Apple | yes | yes |
 | `PUT /drive/photos/volumes/{volumeID}/links/transfer-multiple` | Photos and albums | SDK and CLI, Apple | yes | yes |
 | `PUT /drive/photos/volumes/{volumeID}/links/{linkID}/capture-time` | Photos and albums | SDK and CLI | yes | yes |
-| `POST /drive/photos/volumes/{volumeID}/links/{linkID}/favorite` | Photos and albums | SDK and CLI, Android, Apple | yes | yes |
+| `POST /drive/photos/volumes/{volumeID}/links/{linkID}/favorite` | Photos and albums | SDK and CLI, Android, Apple, Web | yes | yes |
 | `PUT /drive/photos/volumes/{volumeID}/links/{linkID}/revisions/{revisionID}/xattr` | Photos and albums | SDK and CLI, Apple | yes | yes |
 | `DELETE /drive/photos/volumes/{volumeID}/links/{linkID}/tags` | Photos and albums | SDK and CLI, Android, Apple | yes | yes |
 | `POST /drive/photos/volumes/{volumeID}/links/{linkID}/tags` | Photos and albums | SDK and CLI, Android, Apple | yes | yes |
@@ -334,7 +356,7 @@ Each client's route list is a `docs/inventory/<client>-api.txt` file. Routes are
 | `GET /drive/volumes/{enc_volumeID}/photos` | Photos and albums | SDK and CLI, Android, Apple | yes | yes |
 | `POST /drive/volumes/{enc_volumeID}/photos/duplicates` | Photos and albums | SDK and CLI, Android, Apple, Windows | yes | yes |
 | `POST /drive/volumes/{enc_volumeID}/photos/share` | Photos and albums | SDK and CLI, Android, Apple, Web | yes | – |
-| `DELETE /drive/volumes/{volumeID}/photos/share/{shareID}` | Photos and albums | SDK and CLI | yes | yes |
+| `DELETE /drive/volumes/{volumeID}/photos/share/{shareID}` | Photos and albums | SDK and CLI, Web | yes | yes |
 | `GET /drive/shares/{enc_shareID}/urls` | Public links | SDK and CLI, Android, Apple | yes | yes |
 | `POST /drive/shares/{enc_shareID}/urls` | Public links | SDK and CLI, Android, Apple | yes | yes |
 | `DELETE /drive/shares/{enc_shareID}/urls/{enc_urlID}` | Public links | SDK and CLI, Android, Apple | yes | yes |
