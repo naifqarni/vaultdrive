@@ -19,7 +19,7 @@ import (
 
 	"github.com/ProtonMail/go-srp"
 
-	"github.com/naifqarni/endtoenddrive/internal/store"
+	"github.com/naifqarni/vaultdrive/internal/store"
 )
 
 // API result codes shared with the clients.

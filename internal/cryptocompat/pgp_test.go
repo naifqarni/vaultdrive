@@ -9,7 +9,7 @@ import (
 
 	"github.com/ProtonMail/gopenpgp/v3/crypto"
 
-	"github.com/naifqarni/endtoenddrive/internal/srpmod"
+	"github.com/naifqarni/vaultdrive/internal/srpmod"
 )
 
 func TestAccountKeysAsStoredByServer(t *testing.T) {

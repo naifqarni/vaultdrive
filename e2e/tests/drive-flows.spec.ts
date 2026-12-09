@@ -18,7 +18,7 @@ const folderName = `e2e-${run}`;
 const destinationName = `dest-${run}`;
 const fileName = `hello-${run}.txt`;
 const renamedName = `renamed-${run}.txt`;
-const fileContent = `endtoenddrive e2e ${run}\n`;
+const fileContent = `vaultdrive e2e ${run}\n`;
 
 test.describe.configure({ mode: 'serial' });
 

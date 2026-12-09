@@ -1,5 +1,5 @@
 /data/
-/e2eedrive
+/vaultdrive
 *.db
 *.db-*
 node_modules/
