@@ -97,6 +97,9 @@ The same file also works as a config file for the plain binary.
 | `VAULTDRIVE_RATE_LIMIT` | `-rate-limit` | `120` | Requests per minute one client address may send to routes that need no session (sign-in, public-link info, sign-up, session forks). Past it the server answers 422 with code 2028. `-1` turns it off. |
 | `VAULTDRIVE_SESSION_MAX_AGE` | `-session-max-age` | `4320h` (180 days) | A session ends this long after its sign-in, however often it is refreshed; the app then asks to sign in again. |
 | `VAULTDRIVE_MAX_LINKS` | `-max-links` | `1000000` | Most files and folders (trash and unfinished uploads included) one account may have. Past it, creating one answers the "storage full" code. |
+| `VAULTDRIVE_PLAN` | `-plan` | `bundlepro2024` | Plan every account is subscribed to. There are no payments: the apps simply see a paid plan with every feature this server supports switched on, so they show no upgrade prompts, and each account can enable multi-user support (an organization with sub-users). `free` turns plans and organizations off. Any Proton plan name works; the apps decide some wording from it (`visionary2022` and `family2022` show family wording). |
+| `VAULTDRIVE_PLAN_MAX_MEMBERS` | `-plan-max-members` | `100` | Most users one organization may have, its admin included. |
+| `VAULTDRIVE_ORG_QUOTA_GB` | `-org-quota-gb` | `10240` | Storage in GiB an organization admin can share out among the organization's users. Each user's own quota, the admin's included, is set from this pool in the app. |
 | `VAULTDRIVE_QUOTA_GB` | `-quota-gb` (on `user add`) | `100` | Default quota for `vaultdrive user add`, in GiB. |
 | `VAULTDRIVE_CONFIG` | `-config` | | Path of a config file as described above. |
 | `VAULTDRIVE_PASSWORD` | | | Password for `user add`. When unset, it is read from standard input. Not accepted in a config file. |

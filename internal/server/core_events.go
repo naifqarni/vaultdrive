@@ -30,6 +30,7 @@ import (
 const (
 	userEventUser  = 1 // the User object or used space changed
 	userEventShare = 2 // access to a share was gained, lost or changed
+	userEventOrg   = 3 // the organization or its members changed
 
 	coreEventsPage = 100
 	refreshAll     = 255 // core Refresh bitmask: reload everything
@@ -175,6 +176,13 @@ func (s *Server) coreEvents(c *ctx) (J, error) {
 		res["UsedSpace"] = u["UsedSpace"]
 		res["UsedDriveSpace"] = u["UsedDriveSpace"]
 		res["ProductUsedSpace"] = u["ProductUsedSpace"]
+	}
+	if kinds[userEventOrg] && s.planEnabled() {
+		o, err := s.organizationJSON(c.userID)
+		if err != nil {
+			return nil, err
+		}
+		res["Organization"] = o
 	}
 	if kinds[userEventShare] {
 		res["DriveShareRefresh"] = J{"Action": 2}

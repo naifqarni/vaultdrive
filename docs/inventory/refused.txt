@@ -11,10 +11,8 @@ POST /auth/v4/devices/{deviceId}/associate
 PUT /auth/v4/devices/{deviceId}/admin
 PUT /auth/v4/devices/{deviceId}/reject
 POST /vpn/v1/business/mdm-login
-# Organizations have one member and no organization keys.
+# No organization logos or member unprivatization yet.
 GET /core/v4/members/me/unprivatize
-GET /core/v4/organizations/keys
-GET /core/v4/organizations/keys/signature
 GET /core/v4/organizations/logo/{logoId}
 GET /core/v4/users/invitations/{id}
 POST /core/v4/users/invitations/{id}/accept
@@ -25,8 +23,8 @@ GET /core/v4/users/delete
 # Key transparency: the server publishes no epochs.
 GET /kt/v1/epochs/{epochID}
 GET /kt/v1/epochs/{epochID}/proof/{email}
-# Payments: nothing is sold, so there is no subscription, token or checkout.
-GET /payments/v4/subscription
+# Payments: nothing is sold (every account has the server's plan), so there is no
+# checkout, token or renewal.
 GET /payments/v4/tokens/{token}
 GET /payments/v5/resources/icons/{iconName}
 GET /payments/v5/tokens/{token}

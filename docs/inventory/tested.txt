@@ -162,6 +162,7 @@ GET /payments/v4/methods
 GET /payments/v4/plans
 GET /payments/v4/plans/default
 GET /payments/v4/status/{appVendor}
+GET /payments/v4/subscription
 GET /payments/v4/subscription/latest
 GET /payments/v5/init
 GET /payments/v5/methods
@@ -322,6 +323,8 @@ PUT /core/v4/keys/address/active
 PUT /core/v4/keys/address/{keyID}
 PUT /core/v4/keys/private
 PUT /core/v4/labels/{id}
+PUT /core/v4/organizations/name
+PUT /core/v4/organizations/settings
 PUT /core/v4/settings/2fa
 PUT /core/v4/settings/2fa/totp
 PUT /core/v4/settings/2fa/{credentialID}/rename
