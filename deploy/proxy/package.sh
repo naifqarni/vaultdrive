@@ -1,0 +1,48 @@
+#!/usr/bin/env bash
+# Packages a release of the behind-a-proxy stack for a machine too small to
+# build it: the server image and the web app builds, ready to copy over.
+#
+#   deploy/proxy/package.sh v0.1.0-alpha.1
+#
+# Build the web apps first (branded, if you want; see docs/deploy-behind-proxy.md):
+#   cd e2e && BRAND_DOMAIN=example.com E2E_BUILD_ACCOUNT=1 npm run build:client && npm run build:docs
+#
+# Output in dist/:
+#   vaultdrive-<version>-image.tar.gz   docker load < it
+#   vaultdrive-<version>-deploy.tar.gz  compose.yaml, Caddyfile, examples and web/
+#
+# E2E_CACHE_DIR points at the build cache when it is not e2e/.cache.
+set -euo pipefail
+
+version="${1:?usage: package.sh VERSION}"
+here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+repo="$(cd "$here/../.." && pwd)"
+cache="${E2E_CACHE_DIR:-$repo/e2e/.cache}"
+out="$repo/dist"
+
+declare -A apps=(
+    [drive]="$cache/WebClients/applications/drive/dist"
+    [account]="$cache/WebClients/applications/account/dist"
+    [docs]="$cache/docs-WebClients/applications/docs/dist"
+    [docs-editor]="$cache/docs-WebClients/applications/docs-editor/dist"
+)
+for app in "${!apps[@]}"; do
+    test -f "${apps[$app]}/index.html" || { echo "package: no $app build in ${apps[$app]}" >&2; exit 1; }
+done
+
+stage="$(mktemp -d)"
+trap 'rm -rf "$stage"' EXIT
+mkdir -p "$stage/vaultdrive/web" "$out"
+for app in "${!apps[@]}"; do
+    cp -r "${apps[$app]}" "$stage/vaultdrive/web/$app"
+done
+cp "$here/compose.yaml" "$here/Caddyfile" "$here/nginx.conf.example" "$stage/vaultdrive/"
+cp "$repo/deploy/vaultdrive.env.example" "$stage/vaultdrive/vaultdrive.env.example"
+echo "$version" > "$stage/vaultdrive/VERSION"
+tar -C "$stage" -czf "$out/vaultdrive-$version-deploy.tar.gz" vaultdrive
+
+docker build -t "vaultdrive:$version" --label "org.opencontainers.image.version=$version" \
+    --label "org.opencontainers.image.revision=$(git -C "$repo" rev-parse HEAD)" "$repo"
+docker save "vaultdrive:$version" | gzip > "$out/vaultdrive-$version-image.tar.gz"
+
+ls -lh "$out"/vaultdrive-"$version"-*
