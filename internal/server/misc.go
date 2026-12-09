@@ -32,7 +32,6 @@ const (
 	codeInsufficientSpace = 200002
 	codeTooSmall          = 2023
 	codeTooLarge          = 2024
-	codeInvalidVersion    = 5002
 
 	recentlyAccessedKept = 1000 // newest entries kept per user
 	recentlyAccessedMax  = 500  // entries accepted in one report
@@ -838,7 +837,7 @@ func (s *Server) submitExtractedData(c *ctx) (J, error) {
 			return nil, unprocessable(codeTooLarge, "SearchBlobKeyForV1NodeKey is too long")
 		}
 		if _, ok := semver(it.Extractor.Version); !ok {
-			return nil, unprocessable(codeInvalidVersion, "Extractor Version is not a valid semver version")
+			return nil, unprocessable(codeInvalidValue, "Extractor Version is not a valid semver version")
 		}
 		data, _ := decodeBase64(it.Payload.ExtractedData)
 		if len(data) < extractMinSize {
