@@ -493,6 +493,7 @@ CREATE TABLE IF NOT EXISTS doc_recents(
   link_id TEXT NOT NULL,
   last_open INTEGER NOT NULL,
   PRIMARY KEY(user_id, volume_id, link_id)
+);
 CREATE TABLE IF NOT EXISTS session_limits(
   uid TEXT PRIMARY KEY,
   kind TEXT NOT NULL               -- 'twofactor' until the second factor, 'mnemonic' for a recovery-phrase sign-in
