@@ -341,8 +341,10 @@ func (s *Server) updateShareURL(c *ctx) (J, error) {
 			return err
 		}
 		if newPassword {
-			// Visitors who signed in with the old password lose access.
-			_, err := tx.Exec(`DELETE FROM public_sessions WHERE share_url_id=?`, u.ID)
+			// Visitors who signed in with the old password lose access. The
+			// session stays so that it answers 2501 rather than 401: a 401
+			// makes clients try a token refresh that public sessions lack.
+			_, err := tx.Exec(`UPDATE public_sessions SET share_url_id='' WHERE share_url_id=?`, u.ID)
 			return err
 		}
 		return nil
@@ -357,9 +359,7 @@ func (s *Server) updateShareURL(c *ctx) (J, error) {
 }
 
 func (s *Server) removeShareURL(tx *sql.Tx, shareID, urlID string) error {
-	if _, err := tx.Exec(`DELETE FROM public_sessions WHERE share_url_id=?`, urlID); err != nil {
-		return err
-	}
+	// Open sessions stay until they expire and answer 2501 from then on.
 	return changed(tx.Exec(`DELETE FROM share_urls WHERE id=? AND share_id=?`, urlID, shareID))
 }
 
