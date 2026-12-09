@@ -61,6 +61,8 @@ func serve(args []string) error {
 	allowSignup := fs.Bool("allow-signup", false, "let anyone who can reach the server create an account")
 	signupQuota := fs.Int64("signup-quota-gb", 5, "storage quota of a signed-up account in GiB")
 	domain := fs.String("domain", "", "domain of new addresses (default: the server's host name)")
+	maxChildren := fs.Int("max-folder-children", 0, "most items one folder may hold (default 100000)")
+	maxDepth := fs.Int("max-folder-depth", 0, "deepest a file or folder may be nested (default 100)")
 	fs.Parse(args)
 
 	st, err := openStore(*data)
@@ -72,6 +74,7 @@ func serve(args []string) error {
 	srv, err := server.New(server.Config{
 		DataDir: *data, PublicURL: *publicURL, Logger: log,
 		AllowSignup: *allowSignup, SignupQuota: *signupQuota << 30, Domain: *domain,
+		MaxFolderChildren: *maxChildren, MaxFolderDepth: *maxDepth,
 	}, st)
 	if err != nil {
 		return err
