@@ -39,6 +39,8 @@ func TestExternalInvitations(t *testing.T) {
 	if status, _ := alice.call("POST", ep, ext("dave@example.test")); status != 422 {
 		t.Fatal("the same person was invited twice")
 	}
+	other := alice.ok("POST", ep, ext("erin@example.test"))["ExternalInvitation"].(J)["ExternalInvitationID"].(string)
+	alice.ok("DELETE", ep+"/"+other, nil)
 	alice.ok("PUT", ep+"/"+id, J{"Permissions": 6})
 	alice.ok("POST", ep+"/"+id+"/sendemail", nil)
 	if got := alice.ok("GET", "/drive/v2/shares/external-invitations", nil)["ExternalInvitations"].([]any); len(got) != 0 {
