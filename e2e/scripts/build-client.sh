@@ -36,10 +36,18 @@ if [ "$(git -C "$src" rev-parse -q --verify HEAD 2>/dev/null || true)" != "$WEBC
     git -C "$src" checkout -q -f FETCH_HEAD
 fi
 
+# Optional: BRAND_DOMAIN=example.com (and BRAND_NAME, default vaultdrive) rebrands the apps for a
+# real deployment: names, logos, favicons, and links to Proton sites pointed at that domain.
+# brand.mjs explains. Sources are reset first so an unbranded build stays unbranded.
+git -C "$src" checkout -q -- applications packages
+
 # Patch 1 of 2: drop Proton-internal test packages that only exist on Proton's private GitLab.
 # prune-internal-deps.mjs explains why. Nothing in the Drive app uses them.
 git -C "$src" checkout -q -- pnpm-lock.yaml pnpm-workspace.yaml .npmrc applications/drive/package.json
 node "$here/scripts/prune-internal-deps.mjs" "$src"
+if [ -n "${BRAND_DOMAIN:-}" ]; then
+    node "$here/scripts/brand.mjs" "$src"
+fi
 
 # Optional: E2E_NO_PROTON_REGISTRY=1 builds without pkg.protontech.ch, which is not reachable from
 # every network.
