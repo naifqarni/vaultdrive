@@ -21,11 +21,11 @@ The inventory is one route list per client in `docs/inventory/<client>-api.txt`,
 
 | Client | Routes it calls | Implemented | Contract-tested |
 |---|---:|---:|---:|
-| SDK and CLI | 211 | 70 (33%) | 70 (33%) |
-| Android | 202 | 64 (31%) | 59 (29%) |
-| Web | 65 | 26 (40%) | 26 (40%) |
+| SDK and CLI | 211 | 95 (45%) | 81 (38%) |
+| Android | 202 | 69 (34%) | 64 (31%) |
+| Web | 65 | 30 (46%) | 30 (46%) |
 | Windows | 74 | 38 (51%) | 35 (47%) |
-| **All clients (distinct routes)** | 320 | 77 (24%) | 72 (22%) |
+| **All clients (distinct routes)** | 320 | 102 (31%) | 83 (25%) |
 
 **By feature area (all clients)**
 
@@ -39,7 +39,7 @@ The inventory is one route list per client in `docs/inventory/<client>-api.txt`,
 | Other | 18 | 0 (0%) | 0 (0%) |
 | Other services (payments, feature flags, telemetry, ...) | 35 | 2 (5%) | 1 (2%) |
 | Photos and albums | 29 | 0 (0%) | 0 (0%) |
-| Public links | 37 | 0 (0%) | 0 (0%) |
+| Public links | 37 | 25 (67%) | 11 (29%) |
 | Search | 6 | 0 (0%) | 0 (0%) |
 | Sharing with people | 23 | 16 (69%) | 16 (69%) |
 | Trash and delete | 14 | 6 (42%) | 6 (42%) |
