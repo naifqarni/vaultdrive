@@ -33,8 +33,19 @@ fi
 
 # Patch 1 of 1: drop Proton-internal test packages that only exist on Proton's private GitLab.
 # prune-internal-deps.mjs explains why. Nothing in the Drive app uses them.
-git -C "$src" checkout -q -- pnpm-lock.yaml pnpm-workspace.yaml
+git -C "$src" checkout -q -- pnpm-lock.yaml pnpm-workspace.yaml .npmrc applications/drive/package.json
 node "$here/scripts/prune-internal-deps.mjs" "$src"
+
+# Optional: E2E_NO_PROTON_REGISTRY=1 builds without pkg.protontech.ch, which is not reachable from
+# every network.
+#  - Every @protontech package Drive needs is also on registry.npmjs.org with byte-identical
+#    tarballs, so that scope is installed from npmjs and the lockfile's hashes still check out.
+#  - @proton/proton-foundation-search (Drive's in-browser search engine) exists only on Proton's
+#    registry. It is replaced by a stub; search is then unavailable, nothing else changes.
+if [ "${E2E_NO_PROTON_REGISTRY:-}" = 1 ]; then
+    sed -i 's#^@protontech:registry=.*#@protontech:registry=https://registry.npmjs.org/#' "$src/.npmrc"
+    node "$here/scripts/stub-unpublished-deps.mjs" "$src"
+fi
 
 cd "$src"
 # --ignore-scripts: the root preinstall hook runs utilities/repo-rules/..., a directory that is
