@@ -10,7 +10,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/naifqarni/endtoenddrive/internal/store"
+	"github.com/naifqarni/vaultdrive/internal/store"
 )
 
 // Sessions beyond the plain SRP login: sessions without a user (for sign-up),

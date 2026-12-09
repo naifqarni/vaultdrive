@@ -8,7 +8,7 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/naifqarni/endtoenddrive/internal/store"
+	"github.com/naifqarni/vaultdrive/internal/store"
 )
 
 // Session forks hand a signed-in session to another app or device.

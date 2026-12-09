@@ -5,7 +5,7 @@ import (
 	"encoding/base64"
 	"testing"
 
-	"github.com/naifqarni/endtoenddrive/internal/account"
+	"github.com/naifqarni/vaultdrive/internal/account"
 )
 
 // smallFile uploads a one-block file and returns its link ID, revision ID and content.

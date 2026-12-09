@@ -7,12 +7,12 @@ repo="$(cd "$(dirname "$0")/../.." && pwd)"
 data="${E2E_DATA:-/tmp/e2edata}"
 user="${E2E_USERNAME:-alice}"
 pass="${E2E_PASSWORD:-correct horse battery}"
-bin="$data/e2eedrive"
+bin="$data/vaultdrive"
 
 mkdir -p "$data"
-(cd "$repo" && go build -o "$bin" ./cmd/e2eedrive)
+(cd "$repo" && go build -o "$bin" ./cmd/vaultdrive)
 if [ ! -f "$data/.user-$user" ]; then
-  E2EEDRIVE_PASSWORD="$pass" "$bin" user add -data "$data" -name "$user" -email "$user@example.test"
+  VAULTDRIVE_PASSWORD="$pass" "$bin" user add -data "$data" -name "$user" -email "$user@example.test"
   touch "$data/.user-$user"
 fi
 if ! curl -fs -o /dev/null http://127.0.0.1:8080/core/v4/auth/modulus; then

@@ -1,4 +1,4 @@
-# endtoenddrive
+# vaultdrive
 
 A self-hosted, end-to-end encrypted drive server that speaks the API used by the open-source Proton Drive clients, so those clients can be pointed at a server you run yourself.
 
@@ -21,12 +21,12 @@ The inventory is one route list per client in `docs/inventory/<client>-api.txt`,
 
 | Client | Routes it calls | Implemented | Contract-tested |
 |---|---:|---:|---:|
-| SDK and CLI | 211 | 113 (53%) | 112 (53%) |
-| Android | 202 | 122 (60%) | 120 (59%) |
-| Apple | 170 | 94 (55%) | 93 (54%) |
-| Web | 119 | 85 (71%) | 84 (70%) |
+| SDK and CLI | 211 | 138 (65%) | 123 (58%) |
+| Android | 202 | 127 (62%) | 125 (61%) |
+| Apple | 170 | 99 (58%) | 98 (57%) |
+| Web | 119 | 89 (74%) | 88 (73%) |
 | Windows | 74 | 52 (70%) | 52 (70%) |
-| **All clients (distinct routes)** | 373 | 183 (49%) | 181 (48%) |
+| **All clients (distinct routes)** | 373 | 208 (55%) | 192 (51%) |
 
 **By feature area (all clients)**
 
@@ -40,7 +40,7 @@ The inventory is one route list per client in `docs/inventory/<client>-api.txt`,
 | Other | 18 | 4 (22%) | 4 (22%) |
 | Other services (payments, feature flags, telemetry, ...) | 41 | 5 (12%) | 4 (9%) |
 | Photos and albums | 29 | 29 (100%) | 28 (96%) |
-| Public links | 37 | 0 (0%) | 0 (0%) |
+| Public links | 37 | 25 (67%) | 11 (29%) |
 | Search | 6 | 6 (100%) | 6 (100%) |
 | Sharing with people | 23 | 16 (69%) | 16 (69%) |
 | Trash and delete | 14 | 6 (42%) | 6 (42%) |
@@ -59,9 +59,9 @@ The full per-route list is in [docs/inventory/coverage.md](docs/inventory/covera
 Needs Go 1.24 or newer.
 
 ```sh
-go build -o e2eedrive ./cmd/e2eedrive
-./e2eedrive user add -name alice -email alice@example.com    # asks for a password
-./e2eedrive serve -listen 127.0.0.1:8080 -data ./data
+go build -o vaultdrive ./cmd/vaultdrive
+./vaultdrive user add -name alice -email alice@example.com    # asks for a password
+./vaultdrive serve -listen 127.0.0.1:8080 -data ./data
 ```
 
 Put a TLS reverse proxy in front of it for anything other than local testing, and pass `-public-url https://your.host` so upload and download links point at the right address.
@@ -72,7 +72,7 @@ Accounts are created on the server's command line for now. The keys are generate
 
 | Path | What it is |
 |---|---|
-| `cmd/e2eedrive` | The server binary and the `user add` command |
+| `cmd/vaultdrive` | The server binary and the `user add` command |
 | `internal/server` | HTTP API: `core.go` (login, keys), `drive.go` (volumes, shares, folders, trash, events), `files.go` (uploads, revisions, blocks) |
 | `internal/store` | SQLite schema and helpers |
 | `internal/account` | Account and key provisioning |

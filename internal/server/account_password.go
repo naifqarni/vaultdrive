@@ -6,7 +6,7 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/naifqarni/endtoenddrive/internal/store"
+	"github.com/naifqarni/vaultdrive/internal/store"
 )
 
 // Password change and re-authentication.
@@ -55,7 +55,7 @@ func (s *Server) verifyReauth(c *ctx, p srpProof) (string, error) {
 	blocked := fc != nil && time.Since(fc.since) <= loginFailWindow && fc.n >= maxLoginFails
 	s.mu.Unlock()
 	if blocked {
-		return "", errf(http.StatusTooManyRequests, 2028, "Too many failed login attempts. Please try again later")
+		return "", errf(http.StatusUnprocessableEntity, 2028, "Too many failed login attempts. Please try again later")
 	}
 	if sess == nil || sess.user != c.userID || sess.expires.Before(time.Now()) {
 		return "", wrong
