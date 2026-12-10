@@ -701,10 +701,7 @@ func (s *Server) createMember(c *ctx) (J, error) {
 		MaxLumo           int64
 		TemporaryPassword bool
 		Auth              *srpAuth
-		Invitation        *struct {
-			Email, Data, Signature string
-			PrivateIntent          bool
-		}
+		Invitation        *memberInvitation
 		srpProof
 	}
 	if err := c.body(&req); err != nil {
@@ -717,13 +714,16 @@ func (s *Server) createMember(c *ctx) (J, error) {
 	if err := c.requirePasswordScope(req.srpProof); err != nil {
 		return nil, err
 	}
-	if req.Invitation != nil || req.Auth == nil {
-		return nil, errf(http.StatusUnprocessableEntity, codeNotAllowed,
-			"This server sends no email, so users are created with a password rather than invited by email or login link")
+	name, err := validMemberName(req.Name)
+	if err != nil {
+		return nil, err
 	}
-	name := strings.TrimSpace(req.Name)
-	if name == "" || utf8.RuneCountInString(name) > maxMemberNameLength {
-		return nil, errf(http.StatusUnprocessableEntity, codeInvalidValue, "Invalid name")
+	if req.Invitation != nil {
+		return s.inviteNewMember(c, org, name, req.MaxSpace, req.MaxVPN, req.MaxAI, req.MaxLumo, req.Invitation)
+	}
+	if req.Auth == nil {
+		return nil, errf(http.StatusUnprocessableEntity, codeNotAllowed,
+			"Login links are not supported: create the user with a password, or invite them by email")
 	}
 	if req.Private != 0 && req.Private != 1 {
 		return nil, errBadInput
