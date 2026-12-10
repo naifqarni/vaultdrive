@@ -382,6 +382,10 @@ func (s *Server) wrapWith(pattern string, check func(*ctx) error, h handler) htt
 		}
 		res, err := h(c)
 		if err != nil {
+			var rf *auditedRefusal
+			if errors.As(err, &rf) {
+				s.auditEvent(c, rf.tenant, rf.action, rf.target)
+			}
 			s.writeErr(w, r, err)
 			return
 		}

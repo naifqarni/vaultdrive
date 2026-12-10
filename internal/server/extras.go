@@ -87,10 +87,9 @@ func (s *Server) removeMine(c *ctx) (J, error) {
 			}
 		} else {
 			var n int
-			if err := tx.QueryRow(`SELECT COUNT(*) FROM addresses WHERE user_id=? AND email=?`, c.userID, l.SigEmail.String).Scan(&n); err != nil {
+			if mine, err := ownsAddress(tx, c.userID, l.SigEmail.String); err != nil {
 				return err
-			}
-			if n == 0 {
+			} else if !mine {
 				return notMine
 			}
 			if err := tx.QueryRow(`SELECT COUNT(*) FROM revisions WHERE link_id=? AND signature_email IS NOT NULL

@@ -12,6 +12,8 @@ DELETE /core/v4/labels/{id}
 DELETE /core/v4/members/me/unprivatize
 DELETE /core/v4/members/{id}
 DELETE /core/v4/members/{id}/unprivatize
+DELETE /core/v4/organizations/guests/{guestID}
+DELETE /core/v4/organizations/links/{linkID}
 DELETE /core/v4/organizations/membership
 DELETE /core/v4/organizations/require2fa
 DELETE /core/v4/organizations/settings/logo
@@ -107,12 +109,15 @@ GET /core/v4/members/{id}
 GET /core/v4/members/{id}/addresses
 GET /core/v4/members/{id}/{deviceId}
 GET /core/v4/organizations
+GET /core/v4/organizations/guests
 GET /core/v4/organizations/keys
 GET /core/v4/organizations/keys/backup
 GET /core/v4/organizations/keys/signature
+GET /core/v4/organizations/links
 GET /core/v4/organizations/logo/{logoId}
 GET /core/v4/organizations/members/without-recovery/count
 GET /core/v4/organizations/settings
+GET /core/v4/organizations/sharing-policy
 GET /core/v4/pushes/active
 GET /core/v4/referrals/info
 GET /core/v4/saml/configs
@@ -302,6 +307,8 @@ POST /core/v4/organizations/2fa/remind
 POST /core/v4/organizations/keys
 POST /core/v4/organizations/keys/backup
 POST /core/v4/organizations/keys/migrate
+POST /core/v4/organizations/links
+POST /core/v4/organizations/links/accept
 POST /core/v4/organizations/members/without-recovery/remind
 POST /core/v4/organizations/settings/logo
 POST /core/v4/reports/bug
@@ -455,6 +462,7 @@ PUT /core/v4/organizations/require2fa
 PUT /core/v4/organizations/settings
 PUT /core/v4/organizations/settings/admin-optional-for-password-change
 PUT /core/v4/organizations/settings/logauth
+PUT /core/v4/organizations/sharing-policy
 PUT /core/v4/settings/2fa
 PUT /core/v4/settings/2fa/totp
 PUT /core/v4/settings/2fa/{credentialID}/rename

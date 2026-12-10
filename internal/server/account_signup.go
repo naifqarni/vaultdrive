@@ -129,6 +129,12 @@ func (s *Server) usernameAvailable(c *ctx) (J, error) {
 
 func (s *Server) emailAvailable(c *ctx) (J, error) {
 	name := strings.TrimSpace(c.r.URL.Query().Get("Name"))
+	// An address a real organization shared with may become its guest.
+	if host, err := s.guestHostFor(c, name); err != nil {
+		return nil, err
+	} else if host != "" {
+		return J{}, nil
+	}
 	// Without sign-up these checks would only tell strangers which accounts exist.
 	if err := s.signupAllowed(c, name); err != nil {
 		return nil, err
@@ -212,8 +218,24 @@ func (s *Server) createUserExternal(c *ctx) (J, error) {
 		return nil, err
 	}
 	email := strings.TrimSpace(req.Email)
-	if !strings.Contains(email, "@") || len(email) > 254 {
+	if !strings.Contains(email, "@") || len(email) > 254 || strings.HasPrefix(strings.ToLower(email), guestPrefix) {
 		return nil, errf(http.StatusUnprocessableEntity, codeInvalidValue, "Invalid email address")
+	}
+	// Someone a real organization shared with becomes its guest (guests.go),
+	// whatever the sign-up mode: the invitation lets them in. Only with a
+	// verified address: the guest gets what was shared with that address.
+	host, err := s.guestHostFor(c, email)
+	if err != nil {
+		return nil, err
+	}
+	if host != "" {
+		if !s.emailVerificationOn() {
+			return nil, errf(http.StatusUnprocessableEntity, codeNotAllowed, "Guest accounts need email on this server. Ask its administrator to set up mail")
+		}
+		if err := s.requireEmailVerification(c, email, req.Token, req.TokenType); err != nil {
+			return nil, err
+		}
+		return s.signupGuest(c, host, email, req.Auth)
 	}
 	if err := s.signupAllowed(c, email); err != nil {
 		return nil, err

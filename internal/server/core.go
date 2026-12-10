@@ -146,13 +146,13 @@ func (s *Server) authInfo(c *ctx) (J, error) {
 		}
 	}
 	reauth := c.userID != ""
-	userID, salt, verifier, err := s.lookupLogin(req.Username)
+	userID, salt, verifier, err := s.lookupLoginFor(c, req.Username)
 	if local, domain, ok := strings.Cut(strings.TrimSpace(req.Username), "@"); errors.Is(err, sql.ErrNoRows) && ok &&
 		strings.EqualFold(domain, c.domain()) {
 		// "name@<this server's domain>" also names the account "name". The
 		// sign-up form signs in that way right after creating the account,
 		// before its address exists (POST /core/v4/addresses/setup).
-		userID, salt, verifier, err = s.lookupLogin(local)
+		userID, salt, verifier, err = s.lookupLoginFor(c, local)
 	}
 	if err == nil && !reauth {
 		// On an organization's custom domain only its own accounts sign in
@@ -423,7 +423,7 @@ func (s *Server) volumeSpace(q interface {
 func (s *Server) primaryEmail(userID string) (string, error) {
 	var email string
 	err := s.st.DB.QueryRow(`SELECT email FROM addresses WHERE user_id=? ORDER BY ord LIMIT 1`, userID).Scan(&email)
-	return email, err
+	return publicEmail(email), err
 }
 
 func (s *Server) getUser(c *ctx) (J, error) {
@@ -495,7 +495,7 @@ func (s *Server) userJSON(userID string) (J, error) {
 		subscribed, role, private = productAll, org.role, org.private
 	}
 	return J{
-		"ID": userID, "Name": name, "DisplayName": display, "Email": email,
+		"ID": userID, "Name": publicEmail(name), "DisplayName": display, "Email": email,
 		"Currency": "USD", "Credit": 0, "Type": 1, "CreateTime": created,
 		"MaxSpace": maxSpace, "MaxUpload": maxSpace, "UsedSpace": used,
 		"ProductUsedSpace": J{"Calendar": 0, "Contact": 0, "Drive": used, "Mail": 0, "Pass": 0},
@@ -542,7 +542,7 @@ func (s *Server) getAddresses(c *ctx) (J, error) {
 		a := byID[id]
 		if a == nil {
 			a = J{
-				"ID": id, "Email": email, "Send": 1, "Receive": 1, "Status": 1, "Type": 1, "Order": ord, "Priority": ord,
+				"ID": id, "Email": publicEmail(email), "Send": 1, "Receive": 1, "Status": 1, "Type": 1, "Order": ord, "Priority": ord,
 				"DisplayName": display, "Signature": addrSig, "HasKeys": 0, "ProtonMX": false, "ConfirmationState": 1,
 				"DomainID": nil, "CatchAll": false, "SignedKeyList": nil, "Keys": []J{},
 			}
@@ -607,12 +607,22 @@ func (s *Server) getSalts(c *ctx) (J, error) {
 	return J{"KeySalts": salts}, rows.Err()
 }
 
-// getPublicKeys returns the public address keys of any user on this server.
+// getPublicKeys returns the public address keys of an account the caller may
+// reach: in their own organization (with its guests), in a linked one, or
+// between personal accounts (org_links.go). Any other address answers as one
+// that does not exist, so sharing with it goes the way of a guest.
 func (s *Server) getPublicKeys(c *ctx) (J, error) {
 	email := c.r.URL.Query().Get("Email")
-	rows, err := s.st.DB.Query(`SELECT k.public_key, ik.key_id IS NULL FROM address_keys k JOIN addresses a ON a.id=k.address_id
+	_, addrID, found, err := s.addressFor(s.st.DB, c.tenantID, email)
+	if err != nil {
+		return nil, err
+	}
+	if !found {
+		return nil, errf(http.StatusUnprocessableEntity, 33102, "This address does not exist")
+	}
+	rows, err := s.st.DB.Query(`SELECT k.public_key, ik.key_id IS NULL FROM address_keys k
 		LEFT JOIN inactive_address_keys ik ON ik.key_id=k.id
-		WHERE a.email=? ORDER BY k.is_primary DESC`, email)
+		WHERE k.address_id=? ORDER BY k.is_primary DESC`, addrID)
 	if err != nil {
 		return nil, err
 	}

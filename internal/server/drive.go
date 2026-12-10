@@ -611,6 +611,7 @@ func (s *Server) createVolume(c *ctx) (J, error) {
 	var email, keyID string
 	err := s.st.DB.QueryRow(`SELECT a.email, k.id FROM addresses a JOIN address_keys k ON k.address_id=a.id AND k.is_primary=1
 		WHERE a.id=? AND a.user_id=?`, req.AddressID, c.userID).Scan(&email, &keyID)
+	email = publicEmail(email)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, errf(http.StatusUnprocessableEntity, codeInvalidValue, "Unknown address")
 	}
@@ -1674,25 +1675,37 @@ func (s *Server) convertibleExternal(a *access) ([]J, error) {
 	if a.public {
 		return out, nil
 	}
-	rows, err := s.st.DB.Query(`SELECT DISTINCT s.id, s.link_id FROM external_invitations e JOIN shares s ON s.id=e.share_id
-		WHERE s.volume_id=? AND EXISTS(SELECT 1 FROM addresses ad WHERE ad.email=e.invitee_email COLLATE NOCASE)
-		ORDER BY s.link_id LIMIT 500`, a.volumeID)
+	rows, err := s.st.DB.Query(`SELECT s.id, s.link_id, v.tenant_id, e.invitee_email FROM external_invitations e JOIN shares s ON s.id=e.share_id
+		JOIN volumes v ON v.id=s.volume_id
+		WHERE s.volume_id=? ORDER BY s.link_id LIMIT 2000`, a.volumeID)
 	if err != nil {
 		return nil, err
 	}
-	type pair struct{ share, link string }
-	var found []pair
+	type pair struct{ share, link, tenant, email string }
+	var all []pair
 	for rows.Next() {
 		var p pair
-		if err := rows.Scan(&p.share, &p.link); err != nil {
+		if err := rows.Scan(&p.share, &p.link, &p.tenant, &p.email); err != nil {
 			rows.Close()
 			return nil, err
 		}
-		found = append(found, p)
+		all = append(all, p)
 	}
 	rows.Close()
 	if err := rows.Err(); err != nil {
 		return nil, err
+	}
+	// Only invitees who now have an account the volume's organization can
+	// share with (external.go, externalState).
+	var found []pair
+	for _, p := range all {
+		st, err := s.externalState(s.st.DB, p.tenant, p.email)
+		if err != nil {
+			return nil, err
+		}
+		if st == extRegistered && len(found) < 500 {
+			found = append(found, p)
+		}
 	}
 	seen := map[string]bool{}
 	for _, p := range found {
