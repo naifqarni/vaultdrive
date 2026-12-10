@@ -78,6 +78,13 @@ type Config struct {
 	// SessionMaxAge is how long a session can be kept alive by refreshing
 	// it. Zero means 180 days.
 	SessionMaxAge time.Duration
+	// SessionRateLimit is how many requests one signed-in session may send
+	// per minute, with bursts of half that. Zero means 1200; negative turns
+	// it off.
+	SessionRateLimit int
+	// SessionIdleTimeout ends a session that has not refreshed for this
+	// long. Zero means 90 days.
+	SessionIdleTimeout time.Duration
 	// MaxLinks caps the files and folders (trashed and draft included) on
 	// one user's volumes. Zero means 1,000,000.
 	MaxLinks int
@@ -97,6 +104,10 @@ type Config struct {
 	// BrandName is the product name used in emails; empty means vaultdrive.
 	BrandName string
 
+	// AccessLog writes one log line per request (docs/architecture.md,
+	// section 4).
+	AccessLog bool
+
 	// Now is the clock of the garbage collector and of upload activity.
 	// Tests replace it; nil means time.Now.
 	Now func() time.Time
@@ -109,6 +120,11 @@ type Server struct {
 	log    *slog.Logger
 	mux    *http.ServeMux
 	secret []byte
+	m      *metrics
+	// sessionKey derives refreshed session tokens (session_tokens.go).
+	sessionKey []byte
+	// sessionLimiter holds the per-session request buckets (limiter.go).
+	sessionLimiter *limiter
 
 	// Proton Docs: the real-time relay and the key of its connection tokens.
 	rts        *rts.Hub
@@ -188,12 +204,26 @@ func New(cfg Config, st *store.Store) (*Server, error) {
 		srp: map[string]*srpSession{}, fails: map[string]*failCount{}, buckets: map[string]*bucket{},
 		twoFAFails: map[string]*failCount{}, usedChallenges: map[string]time.Time{},
 	}
+	if s.sessionKey, err = st.Secret("session-token-key"); err != nil {
+		return nil, err
+	}
+	s.m = newMetrics(s)
+	switch {
+	case cfg.SessionRateLimit == 0:
+		s.sessionLimiter = newLimiter(defaultSessionRate)
+	case cfg.SessionRateLimit > 0:
+		s.sessionLimiter = newLimiter(cfg.SessionRateLimit)
+	}
 	s.registerRoutes()
 	return s, nil
 }
 
 // ServeHTTP makes Server an http.Handler.
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	s.observe(w, r, s.serve)
+}
+
+func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
 	// A handler bug answers this request with an internal error and is
 	// logged with its stack, instead of dropping the connection.
 	defer func() {
@@ -204,7 +234,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if p == http.ErrAbortHandler { //nolint:errorlint // a sentinel passed to panic, not a returned error
 			panic(p)
 		}
-		s.log.Error("handler panic", "method", r.Method, "path", r.URL.Path, "panic", p, "stack", string(debug.Stack()))
+		s.log.Error("handler panic", "request_id", requestID(r), "method", r.Method, "path", r.URL.Path, "panic", p, "stack", string(debug.Stack()))
 		writeJSON(w, http.StatusInternalServerError, J{"Code": 0, "Error": "Internal error"})
 	}()
 	// Web clients reach the API under /api; native clients use the root.
@@ -224,6 +254,9 @@ type ctx struct {
 	// publicURL is the share URL a public-link session was opened for. It is
 	// set instead of userID for anonymous visitors of a public link.
 	publicURL string
+	// serverProof is the SRP server proof of a password proof the request
+	// carried inline; it is returned as ServerProof.
+	serverProof string
 }
 
 type handler func(c *ctx) (J, error)
@@ -254,6 +287,7 @@ func (s *Server) wrapWith(pattern string, check func(*ctx) error, h handler) htt
 	s.routes = append(s.routes, pattern)
 	return func(w http.ResponseWriter, r *http.Request) {
 		c := &ctx{s: s, w: w, r: r}
+		defer func() { infoOf(r).userID = c.userID }()
 		if check == nil {
 			if err := s.allowAnon(r); err != nil {
 				s.writeErr(w, r, err)
@@ -262,6 +296,10 @@ func (s *Server) wrapWith(pattern string, check func(*ctx) error, h handler) htt
 		}
 		if check != nil {
 			if err := check(c); err != nil {
+				s.writeErr(w, r, err)
+				return
+			}
+			if err := s.allowSession(c); err != nil {
 				s.writeErr(w, r, err)
 				return
 			}
@@ -276,6 +314,13 @@ func (s *Server) wrapWith(pattern string, check func(*ctx) error, h handler) htt
 		}
 		if _, ok := res["Code"]; !ok {
 			res["Code"] = codeOK
+		}
+		if _, ok := res["ServerProof"]; !ok && c.serverProof != "" {
+			res["ServerProof"] = c.serverProof
+		}
+		ri := infoOf(r)
+		if code, ok := res["Code"].(int); ok {
+			ri.code = code
 		}
 		if s.OnSuccess != nil {
 			s.OnSuccess(pattern)
@@ -324,9 +369,10 @@ func writeJSON(w http.ResponseWriter, status int, v any) {
 func (s *Server) writeErr(w http.ResponseWriter, r *http.Request, err error) {
 	var ae *apiError
 	if !errors.As(err, &ae) {
-		s.log.Error("internal error", "method", r.Method, "path", r.URL.Path, "err", err)
+		s.log.Error("internal error", "request_id", requestID(r), "method", r.Method, "path", r.URL.Path, "err", err)
 		ae = errf(http.StatusInternalServerError, 0, "Internal error")
 	}
+	infoOf(r).code = ae.Code
 	body := J{"Code": ae.Code, "Error": ae.Message}
 	if ae.Details != nil {
 		body["Details"] = ae.Details
@@ -402,6 +448,7 @@ func (s *Server) registerRoutes() {
 		s.log.Warn("unimplemented endpoint", "method", r.Method, "path", r.URL.Path)
 		writeJSON(w, http.StatusNotFound, J{"Code": codeNotExists, "Error": "Unknown endpoint"})
 	})
+	s.healthRoutes()
 	s.handle("GET /tests/ping", false, func(c *ctx) (J, error) { return J{}, nil })
 	s.handle("GET /core/v4/tests/ping", false, func(c *ctx) (J, error) { return J{}, nil })
 	s.coreRoutes()

@@ -398,9 +398,11 @@ func (s *Server) accountMiscRoutes() {
 	s.handle("PUT /core/v4/features/{code}/value", true, func(c *ctx) (J, error) {
 		return J{"Feature": featureJSON(c.r.PathValue("code"))}, nil
 	})
-	// Unleash-style frontend toggles: every toggle is off.
+	// Unleash-style frontend toggles: every toggle is off. (With
+	// SyncOwnerRoleClientKillSwitch off, the Account app keeps the Owner role
+	// of permissions/v1 in step with member roles, as org_roles.go serves.)
 	s.handle("GET /feature/v2/frontend", false, func(c *ctx) (J, error) {
-		return J{"toggles": []any{}}, nil
+		return J{"toggles": []J{}}, nil
 	})
 	s.handle("GET /core/v4/pushes/active", true, func(c *ctx) (J, error) {
 		return J{"Pushes": []any{}}, nil

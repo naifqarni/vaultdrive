@@ -195,6 +195,9 @@ func TestLoginAndKeys(t *testing.T) {
 	ref := c.ok("POST", "/auth/v4/refresh", J{"UID": c.uid, "RefreshToken": loginRes["RefreshToken"], "GrantType": "refresh_token"})
 	c.tok = ref["AccessToken"].(string)
 	c.ok("GET", "/core/v4/users", nil)
+	if _, err := st.DB.Exec(`UPDATE sessions SET rotated_at=rotated_at-3600 WHERE uid=?`, c.uid); err != nil {
+		t.Fatal(err)
+	}
 	if status, _ := old.call("GET", "/core/v4/users", nil); status != 401 {
 		t.Fatal("old access token still works after refresh")
 	}
