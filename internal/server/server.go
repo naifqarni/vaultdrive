@@ -83,6 +83,11 @@ type Config struct {
 	// per minute, with bursts of half that. Zero means 1200; negative turns
 	// it off.
 	SessionRateLimit int
+	// TenantRateLimit is how many requests all sessions of one tenant (an
+	// organization, or an account outside one) may send per minute to this
+	// node, with bursts of half that. Zero means 30,000; negative turns it
+	// off.
+	TenantRateLimit int
 	// SessionIdleTimeout ends a session that has not refreshed for this
 	// long. Zero means 90 days.
 	SessionIdleTimeout time.Duration
@@ -126,6 +131,8 @@ type Server struct {
 	sessionKey []byte
 	// sessionLimiter holds the per-session request buckets (limiter.go).
 	sessionLimiter *limiter
+	// tenantLimiter holds the per-tenant request buckets (limiter.go).
+	tenantLimiter *limiter
 
 	// Proton Docs: the real-time relay and the key of its connection tokens.
 	rts        *rts.Hub
@@ -218,6 +225,12 @@ func New(cfg Config, st *store.Store) (*Server, error) {
 	case cfg.SessionRateLimit > 0:
 		s.sessionLimiter = newLimiter(cfg.SessionRateLimit)
 	}
+	switch {
+	case cfg.TenantRateLimit == 0:
+		s.tenantLimiter = newLimiter(defaultTenantRate)
+	case cfg.TenantRateLimit > 0:
+		s.tenantLimiter = newLimiter(cfg.TenantRateLimit)
+	}
 	s.registerRoutes()
 	if cfg.PublicURL == "" {
 		s.log.Warn("no public URL set: block and public-link URLs are built from each request's Host header; set VAULTDRIVE_PUBLIC_URL in production")
@@ -261,6 +274,9 @@ type ctx struct {
 	r      *http.Request
 	userID string
 	uid    string
+	// tenantID is the signed-in user's tenant: their organization, or the
+	// user themselves outside one (docs/architecture.md, section 3a).
+	tenantID string
 	// publicURL is the share URL a public-link session was opened for. It is
 	// set instead of userID for anonymous visitors of a public link.
 	publicURL string
@@ -318,6 +334,10 @@ func (s *Server) wrapWith(pattern string, check func(*ctx) error, h handler) htt
 				s.writeErr(w, r, err)
 				return
 			}
+			if err := s.allowTenant(c); err != nil {
+				s.writeErr(w, r, err)
+				return
+			}
 		}
 		res, err := h(c)
 		if err != nil {
@@ -337,6 +357,7 @@ func (s *Server) wrapWith(pattern string, check func(*ctx) error, h handler) htt
 		if code, ok := res["Code"].(int); ok {
 			ri.code = code
 		}
+		s.audit(c, pattern, res)
 		if s.OnSuccess != nil {
 			s.OnSuccess(pattern)
 		}
