@@ -53,9 +53,10 @@ type Stats struct {
 
 // statsCache keeps the last snapshot.
 type statsCache struct {
-	mu   sync.Mutex
-	last Stats
-	err  error
+	mu    sync.Mutex
+	last  Stats
+	err   error     // of the last attempt
+	tried time.Time // when the last attempt ran
 }
 
 // Stats returns a snapshot of the server's totals, at most statsMaxAge old.
@@ -64,9 +65,12 @@ func (s *Server) Stats(ctx context.Context) (Stats, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	now := s.now()
-	if !c.last.At.IsZero() && now.Sub(c.last.At) < statsMaxAge && c.err == nil {
-		return c.last, nil
+	// A failure is remembered as long as a success, so that a broken
+	// database is not asked a dozen times per scrape.
+	if !c.tried.IsZero() && now.Sub(c.tried) < statsMaxAge {
+		return c.last, c.err
 	}
+	c.tried = now
 	st, err := s.collectStats(ctx, now)
 	if err != nil {
 		c.err = err
