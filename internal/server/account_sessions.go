@@ -187,7 +187,7 @@ func (s *Server) guestSession(c *ctx) (J, error) {
 }
 
 func (s *Server) listSessions(c *ctx) (J, error) {
-	rows, err := s.st.DB.QueryContext(c.Context(), `SELECT s.uid, s.created, COALESCE(i.parent_uid,'') FROM sessions s
+	rows, err := s.st.DB.QueryContext(c.Context(), `SELECT s.uid, s.created, COALESCE(i.parent_uid,''), COALESCE(i.app_version,'') FROM sessions s
 		LEFT JOIN session_info i ON i.uid=s.uid WHERE s.user_id=? ORDER BY s.created DESC`, c.userID)
 	if err != nil {
 		return nil, err
@@ -195,17 +195,18 @@ func (s *Server) listSessions(c *ctx) (J, error) {
 	defer rows.Close()
 	out := []J{}
 	for rows.Next() {
-		var uid, parent string
+		var uid, parent, appVersion string
 		var created int64
-		if err := rows.Scan(&uid, &created, &parent); err != nil {
+		if err := rows.Scan(&uid, &created, &parent, &appVersion); err != nil {
 			return nil, err
 		}
 		revocable := 1
 		if uid == c.uid {
 			revocable = 0
 		}
+		clientID, clientName := clientName(appVersion)
 		out = append(out, J{
-			"UID": uid, "CreateTime": created, "ClientID": "", "LocalizedClientName": "",
+			"UID": uid, "CreateTime": created, "ClientID": clientID, "LocalizedClientName": clientName,
 			"MemberID": nil, "Revocable": revocable, "Current": uid == c.uid, "ParentUID": nilIfEmpty(parent),
 		})
 	}
