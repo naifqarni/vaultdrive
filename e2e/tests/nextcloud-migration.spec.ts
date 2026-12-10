@@ -77,7 +77,7 @@ const ocsForm = (data: Record<string, string>) => ({
 test.beforeAll(async ({ browser }) => {
     context = await browser.newContext({ deviceScaleFactor: 2, viewport: { width: 1280, height: 860 } });
     page = await context.newPage();
-    await handleOnboarding(page);
+    await handleOnboarding(page, { keepNextcloudPrompt: true });
 });
 
 test.afterAll(async () => {
