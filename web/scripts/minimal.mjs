@@ -132,6 +132,11 @@ patch(`packages/atoms/${existsSync(join(src, 'packages/atoms/Href/Href.tsx')) ? 
     ],
 ]);
 
+hide('applications/account/src/app/public-app/signup/SignupSupportDropdown.tsx', 'need help on sign-up', 'const SignupSupportDropdown = ({ isDarkBg }: Props) => {');
+patch('applications/account/src/app/public-app/sign-in/steps/credentials/fields/TroubleSigningInDropdown.tsx', 'Lumo and help center under trouble signing in', [
+    [/\s*<button type="button" onClick=\{\(\) => openTroubleshootWithLumo\(\)\}[\s\S]*?<\/button>\s*<hr className="m-0" \/>/, ''],
+]);
+
 // 3. Plans, upgrades and offers.
 patch('packages/components/containers/heading/useUserDropdownInfo.ts', 'plan name and Upgrade in the account menu', [
     [/planNames: [^\n]*(?:\n[^\n]*){0,3}getSubscriptionPlanTitles[\s\S]*?,\n(\s+)name: nameToDisplay,/, 'planNames: [] as string[],\n$1name: nameToDisplay,'],
@@ -189,7 +194,16 @@ patch('packages/components/containers/layout/helper.ts', 'settings pages the ser
     ],
 ]);
 
-// 5. Mobile and desktop app promotions.
+// 5. Mobile and desktop app promotions, and Proton's selling points on sign-up ("Email,
+//    calendar, password manager, and VPN included", "Join over 100 million people").
+patch('applications/account/src/app/public-app/single-signup-v2/Step1.tsx', 'benefits box on sign-up', [
+    ['const hasBenefits = !hasUserStep;', 'const hasBenefits = false;'],
+]);
+hide(
+    'packages/components/containers/account/authenticatorPromotion/AuthenticatorPromotionBanner.tsx',
+    'Proton Authenticator promotion',
+    /const AuthenticatorPromotionBanner = \(\{[\s\S]*?\}\) => \{/
+);
 patch('applications/drive/src/app/legacy/components/layout/header/DriveHeaderPrivate.tsx', 'get the apps button', [
     ['downloadAppButton={<DownloadAppButton />}', 'downloadAppButton={null}'],
 ]);
