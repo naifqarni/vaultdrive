@@ -441,7 +441,11 @@ func (s *Server) accountMiscRoutes() {
 // Proton's private fork of the commercial @rowsncolumns spreadsheet packages.
 // The web build stubs that package (e2e/scripts/stub-docs-deps.mjs), so a
 // sheet would fail to open. See docs/inventory/docs.md.
-var frontendToggles = []string{"DocsSheetsDisabled"}
+//
+// DriveWebRecentlyAccessed has the Drive web app report the files a person
+// opens (POST /drive/recently-accessed-items), which the Recent view of the
+// Files page lists (GET /drive/v2/recent, favorites.go).
+var frontendToggles = []string{"DocsSheetsDisabled", "DriveWebRecentlyAccessed"}
 
 func featureJSON(code string) J {
 	return J{"Code": code, "Type": "boolean", "Global": false, "DefaultValue": false, "Value": false,

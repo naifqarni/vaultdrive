@@ -15268,6 +15268,36 @@
 ],
 "Apps": [
 "التطبيقات"
+],
+"Recent": [
+"الأخيرة"
+],
+"Favorites": [
+"المفضلة"
+],
+"Add to favorites": [
+"إضافة إلى المفضلة"
+],
+"Remove from favorites": [
+"إزالة من المفضلة"
+],
+"Could not change favorites": [
+"تعذّر تغيير المفضلة"
+],
+"Favorite": [
+"مفضّل"
+],
+"No recent files": [
+"لا توجد ملفات حديثة"
+],
+"Files you upload, change or open show up here.": [
+"تظهر هنا الملفات التي ترفعها أو تعدّلها أو تفتحها."
+],
+"No favorites yet": [
+"لا توجد مفضلات بعد"
+],
+"Files and folders you mark as favorite show up here. Right-click an item and choose Add to favorites.": [
+"تظهر هنا الملفات والمجلدات التي تضعها في المفضلة. انقر بزر الفأرة الأيمن على عنصر واختر «إضافة إلى المفضلة»."
 ]
 }
 },
