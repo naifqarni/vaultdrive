@@ -78,3 +78,20 @@ tests:
             exp_annotations:
               summary: A request handler panicked
               description: The server recovered from a panic in a handler; it is a bug. The log line "handler panic" has the stack.
+
+  - name: a probed URL failing for five minutes
+    interval: 1m
+    input_series:
+      - series: 'probe_success{job="probe",instance="https://sso.example.com/realms/vaultdrive/.well-known/openid-configuration",service="sso"}'
+        values: 1 1 0 0 0 0 0 0 0
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: ProbeFailing
+        exp_alerts: []
+      - eval_time: 8m
+        alertname: ProbeFailing
+        exp_alerts:
+          - exp_labels: { severity: critical, job: probe, service: sso, instance: "https://sso.example.com/realms/vaultdrive/.well-known/openid-configuration" }
+            exp_annotations:
+              summary: https://sso.example.com/realms/vaultdrive/.well-known/openid-configuration is not answering
+              description: The check of this URL from the outside has failed for 5 minutes (no answer, an error status, or a bad certificate). If it is the sign-in provider, people cannot sign in through it.

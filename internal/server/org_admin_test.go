@@ -180,6 +180,39 @@ func TestOrganizationAdministration(t *testing.T) {
 	alice.refused("POST", "/core/v4/members/"+aliceMember+"/auth", J{}, 422, 2011)
 	carol.refused("POST", "/core/v4/members/"+aliceMember+"/auth", J{}, 403, 2011)
 
+	// "Change password" on a user: the app's password prompt sends the
+	// admin's proof inline with Unlock, and checks the server proof. Without
+	// a proof or the password scope the answer asks for the password (the
+	// prompt opens only when MissingScopes says so), and no session is made.
+	countSessions := func() int {
+		var n int
+		if err := st.DB.QueryRow(`SELECT COUNT(*) FROM sessions s JOIN org_members m ON m.user_id=s.user_id WHERE m.id=?`, carolID).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	alice.ok("PUT", "/core/v4/users/lock", nil)
+	before := countSessions()
+	if st, res := alice.call("POST", "/core/v4/members/"+carolID+"/auth", J{"Unlock": true}); st != 403 || res["Code"] != 9101.0 ||
+		res["Details"].(J)["MissingScopes"].([]any)[0] != "password" {
+		t.Fatalf("unlock without a proof: %d %v", st, res)
+	}
+	if n := countSessions(); n != before {
+		t.Fatalf("a refused sign-in as the member left %d sessions, had %d", n, before)
+	}
+	wrongProof, _ := inlineProof(t, alice, "not the password")
+	alice.refused("POST", "/core/v4/members/"+carolID+"/auth", merge(wrongProof, J{"Unlock": true}), 422, 8002)
+	proof, serverProof := inlineProof(t, alice, "correct horse")
+	unlocked := alice.ok("POST", "/core/v4/members/"+carolID+"/auth", merge(proof, J{"Unlock": true}))
+	if unlocked["ServerProof"] != serverProof {
+		t.Fatalf("server proof: %v", unlocked)
+	}
+	asCarol = alice.as(unlocked["UID"].(string), unlocked["AccessToken"].(string))
+	if s := asCarol.ok("GET", "/auth/v4/scopes", nil); !hasScope(s, "password") {
+		t.Fatalf("member session for a password change: %v", s)
+	}
+	alice.ok("PUT", "/core/v4/users/unlock", alice.proof("correct horse"))
+
 	// Migrating Carol's address key to a new token, done by the admin.
 	addrToken := decryptToken(t, ak["Token"].(string), carolKR)
 	akLocked, _ := crypto.NewKeyFromArmored(ak["PrivateKey"].(string))

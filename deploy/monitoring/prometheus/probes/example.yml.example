@@ -1,0 +1,10 @@
+# URLs Prometheus checks from the outside every 30 seconds. Copy to a file
+# ending in .yml in this folder (those are not tracked by git); Prometheus
+# picks changes up within a minute, with no restart.
+#
+# For a sign-in provider, the discovery document is a good target: it only
+# answers when the proxy, the certificate, the provider and the realm all work.
+- targets:
+    - https://sso.example.com/realms/vaultdrive/.well-known/openid-configuration
+  labels:
+    service: sso
