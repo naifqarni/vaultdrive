@@ -500,7 +500,23 @@ func (s *Server) getAddresses(c *ctx) (J, error) {
 			})
 		}
 	}
-	return J{"Addresses": out, "Total": len(out)}, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	// Addresses on the server's domain belong to the organization's domain
+	// (GET /domains). Without a DomainID the Account app marks them
+	// "orphan" in Users and addresses.
+	if s.planEnabled() {
+		if org, err := s.findOrg(s.st.DB, c.userID); err == nil {
+			suffix := "@" + strings.ToLower(c.domain())
+			for _, a := range out {
+				if strings.HasSuffix(strings.ToLower(a["Email"].(string)), suffix) {
+					a["DomainID"] = "domain-" + org.id
+				}
+			}
+		}
+	}
+	return J{"Addresses": out, "Total": len(out)}, nil
 }
 
 func (s *Server) getSalts(c *ctx) (J, error) {

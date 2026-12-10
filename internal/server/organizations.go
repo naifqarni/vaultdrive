@@ -102,6 +102,15 @@ func (s *Server) organizationRoutes() {
 	s.handle("PUT /core/v4/organizations/settings", true, s.putOrganizationSettings)
 	s.handle("GET /core/v4/organizations/keys", true, s.getOrganizationKeys)
 	s.handle("GET /core/v4/organizations/keys/signature", true, s.getOrganizationIdentity)
+	// Single sign-on is not offered: no identity providers, and no service
+	// provider details. The Account app loads both for every paid account
+	// before Users and addresses renders.
+	s.handle("GET /core/v4/saml/configs", true, func(c *ctx) (J, error) {
+		return J{"Configs": []J{}}, nil
+	})
+	s.handle("GET /core/v4/saml/sp/info", true, func(c *ctx) (J, error) {
+		return J{"EntityID": "", "CallbackURL": ""}, nil
+	})
 	s.orgAdminRoutes()
 	s.memberRoutes()
 }
