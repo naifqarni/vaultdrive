@@ -34,7 +34,7 @@ const (
 	userEventOrg   = 3 // the organization or its members changed
 	// userEventContacts = 4 is in contact_groups.go.
 
-	coreEventsPage = 100
+	coreEventsPage  = 100
 	refreshAll      = 255 // core Refresh bitmask: reload everything
 	refreshContacts = 2   // core Refresh bit: reload contacts
 )

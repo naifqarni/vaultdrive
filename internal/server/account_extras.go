@@ -26,8 +26,12 @@ func (s *Server) accountExtraRoutes() {
 	s.handle("POST /core/v4/labels", true, s.createLabel)
 	s.handle("PUT /core/v4/labels/{id}", true, s.updateLabel)
 	s.handle("DELETE /core/v4/labels/{id}", true, s.deleteLabel)
+	s.handle("DELETE /core/v4/labels", true, s.deleteLabels)
+	s.handle("GET /core/v4/labels/available", true, s.labelAvailable)
 
 	s.handle("GET /contacts/v4/contacts", true, s.listContacts)
+	s.handle("GET /contacts/v4/contacts/export", true, s.exportContacts)
+	s.handle("DELETE /contacts/v4/contacts", true, s.clearContacts)
 	s.handle("POST /contacts/v4/contacts", true, s.createContacts)
 	s.handle("PUT /contacts/v4/contacts/delete", true, s.deleteContacts)
 	s.handle("GET /contacts/v4/contacts/emails", true, s.listContactEmails)
@@ -331,11 +335,38 @@ func (s *Server) updateLabel(c *ctx) (J, error) {
 }
 
 func (s *Server) deleteLabel(c *ctx) (J, error) {
-	id := c.r.PathValue("id")
-	if strings.HasPrefix(id, orgGroupPrefix) {
-		return nil, errOrgContactReadOnly
+	return J{}, s.deleteOneLabel(c, c.r.PathValue("id"))
+}
+
+// deleteLabels deletes several labels; the Contacts panel deletes contact
+// groups this way.
+func (s *Server) deleteLabels(c *ctx) (J, error) {
+	var req struct{ LabelIDs []string }
+	if err := c.body(&req); err != nil {
+		return nil, err
 	}
-	return J{}, s.st.TxContext(c.Context(), func(tx *sql.Tx) error {
+	if len(req.LabelIDs) == 0 || len(req.LabelIDs) > maxBatch {
+		return nil, errBadInput
+	}
+	responses := []J{}
+	for _, id := range req.LabelIDs {
+		resp := J{"Code": codeOK}
+		var ae *apiError
+		if err := s.deleteOneLabel(c, id); errors.As(err, &ae) {
+			resp = J{"Code": ae.Code, "Error": ae.Message}
+		} else if err != nil {
+			return nil, err
+		}
+		responses = append(responses, J{"ID": id, "Response": resp})
+	}
+	return J{"Code": codeOKMany, "Responses": responses}, nil
+}
+
+func (s *Server) deleteOneLabel(c *ctx, id string) error {
+	if strings.HasPrefix(id, orgGroupPrefix) {
+		return errOrgContactReadOnly
+	}
+	return s.st.TxContext(c.Context(), func(tx *sql.Tx) error {
 		owner := c.userID
 		var typ int
 		if err := tx.QueryRow(`SELECT type FROM labels WHERE id=?`, id).Scan(&typ); err != nil && !errors.Is(err, sql.ErrNoRows) {
@@ -354,6 +385,24 @@ func (s *Server) deleteLabel(c *ctx) (J, error) {
 		}
 		return changed(tx.Exec(`DELETE FROM labels WHERE id=? AND user_id=?`, id, owner))
 	})
+}
+
+// labelAvailable says whether the caller may create a label of that name
+// and type.
+func (s *Server) labelAvailable(c *ctx) (J, error) {
+	q := c.r.URL.Query()
+	name := strings.TrimSpace(q.Get("Name"))
+	if name == "" {
+		return nil, errBadInput
+	}
+	var n int
+	if err := s.st.DB.QueryRow(`SELECT COUNT(*) FROM labels WHERE user_id=? AND type=? AND name=?`, c.userID, q.Get("Type"), name).Scan(&n); err != nil {
+		return nil, err
+	}
+	if n > 0 {
+		return nil, errf(http.StatusUnprocessableEntity, codeAlreadyExists, "A label with this name already exists")
+	}
+	return J{}, nil
 }
 
 // ---- Contacts ----
@@ -516,7 +565,27 @@ func orgWindow(org []orgContact, personal, page, size int) []orgContact {
 
 // listContacts lists the caller's own contacts, then their organization's
 // members (org_contacts.go); with LabelID, only those in that contact group.
-func (s *Server) listContacts(c *ctx) (J, error) {
+func (s *Server) listContacts(c *ctx) (J, error) { return s.contactsPage(c, false) }
+
+// exportContacts is listContacts with each contact's cards, for exporting
+// them as vCards.
+func (s *Server) exportContacts(c *ctx) (J, error) { return s.contactsPage(c, true) }
+
+// clearContacts deletes all of the caller's own contacts. The members of
+// their organization stay.
+func (s *Server) clearContacts(c *ctx) (J, error) {
+	return J{}, s.st.TxContext(c.Context(), func(tx *sql.Tx) error {
+		if _, err := tx.Exec(`DELETE FROM contact_emails WHERE user_id=?`, c.userID); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(`DELETE FROM contacts WHERE user_id=?`, c.userID); err != nil {
+			return err
+		}
+		return addUserEventTarget(tx, c.userID, userEventContacts, "")
+	})
+}
+
+func (s *Server) contactsPage(c *ctx, withCards bool) (J, error) {
 	page, size := paging(c, 100)
 	labelID := c.r.URL.Query().Get("LabelID")
 	labels, err := groupLabels(s.st.DB, c.userID)
@@ -555,7 +624,7 @@ func (s *Server) listContacts(c *ctx) (J, error) {
 	}
 	out := []J{}
 	for _, id := range ids {
-		j, err := s.contactJSON(s.st.DB, c.userID, id, false)
+		j, err := s.contactJSON(s.st.DB, c.userID, id, withCards)
 		if err != nil {
 			return nil, err
 		}
@@ -564,14 +633,14 @@ func (s *Server) listContacts(c *ctx) (J, error) {
 	}
 	if labelID == "" {
 		for _, o := range orgWindow(org, total, page, size) {
-			j := o.contactJSON(false)
+			j := o.contactJSON(withCards)
 			applyContactGroupLabels(j, labels)
 			out = append(out, j)
 		}
 		return J{"Total": total + len(org), "Contacts": out}, nil
 	}
 	for _, o := range org {
-		j := o.contactJSON(false)
+		j := o.contactJSON(withCards)
 		applyContactGroupLabels(j, labels)
 		out = append(out, j)
 	}
