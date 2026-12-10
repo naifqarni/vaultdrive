@@ -38,44 +38,37 @@ func keycloakSignIn(t *testing.T, start, user, password string) *url.URL {
 	}
 	jar, _ := cookiejar.New(nil)
 	hc := &http.Client{Jar: jar, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
-	follow := func(res *http.Response) *http.Response {
-		for i := 0; i < 10 && res.StatusCode >= 300 && res.StatusCode < 400; i++ {
-			loc, err := res.Location()
-			if err != nil {
-				t.Fatal(err)
-			}
-			if loc.Path == "/sso/login" {
-				return res
-			}
-			res.Body.Close()
-			if res, err = hc.Get(loc.String()); err != nil {
-				t.Fatal(err)
-			}
+	fetch := func(do func() (*http.Response, error)) (int, []byte, *url.URL) {
+		res, err := do()
+		if err != nil {
+			t.Fatal(err)
 		}
-		return res
+		defer res.Body.Close()
+		body, _ := io.ReadAll(res.Body)
+		loc, _ := res.Location()
+		return res.StatusCode, body, loc
 	}
-	res, err := hc.Get(start)
-	if err != nil {
-		t.Fatal(err)
+	// walk follows redirects from one request until the server sends the
+	// browser back to the app, and returns the last page and that address.
+	walk := func(do func() (*http.Response, error)) (int, []byte, *url.URL) {
+		status, body, loc := fetch(do)
+		for i := 0; i < 10 && status >= 300 && status < 400 && loc != nil && loc.Path != "/sso/login"; i++ {
+			next := loc.String()
+			status, body, loc = fetch(func() (*http.Response, error) { return hc.Get(next) })
+		}
+		return status, body, loc
 	}
-	res = follow(res)
-	page, _ := io.ReadAll(res.Body)
-	res.Body.Close()
+	status, page, _ := walk(func() (*http.Response, error) { return hc.Get(start) })
 	m := keycloakFormAction.FindSubmatch(page)
 	if m == nil {
-		t.Fatalf("no Keycloak login form (status %d): %.300s", res.StatusCode, page)
+		t.Fatalf("no Keycloak login form (status %d): %.300s", status, page)
 	}
 	action := strings.ReplaceAll(string(m[1]), "&amp;", "&")
-	res, err = hc.PostForm(action, url.Values{"username": {user}, "password": {password}, "credentialId": {""}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	res = follow(res)
-	defer res.Body.Close()
-	loc, err := res.Location()
-	if err != nil {
-		body, _ := io.ReadAll(res.Body)
-		t.Fatalf("after the Keycloak form (status %d): %.300s", res.StatusCode, body)
+	status, page, loc := walk(func() (*http.Response, error) {
+		return hc.PostForm(action, url.Values{"username": {user}, "password": {password}, "credentialId": {""}})
+	})
+	if loc == nil {
+		t.Fatalf("after the Keycloak form (status %d): %.300s", status, page)
 	}
 	return loc
 }
