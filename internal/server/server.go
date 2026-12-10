@@ -170,6 +170,9 @@ type Server struct {
 	// emailCodes holds sign-up email verification codes by address
 	// (email_verify.go).
 	emailCodes map[string]*emailCode
+	// answered keeps recently accepted or rejected invitations readable for
+	// a moment (see invitation_answered.go).
+	answered answeredInvitations
 }
 
 type srpSession struct {

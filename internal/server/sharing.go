@@ -491,14 +491,28 @@ func (s *Server) myInvitations(c *ctx) (J, error) {
 }
 
 func (s *Server) getInvitation(c *ctx) (J, error) {
+	id := c.r.PathValue("invitationID")
+	res, err := invitationDetail(s.st.DB, id, c.userID)
+	if errors.Is(err, errNotFound) {
+		// The client lists invitations, then loads each one; one answered in
+		// between still loads for a moment instead of failing the list.
+		if res, ok := s.answered.get(id, c.userID); ok {
+			return res, nil
+		}
+	}
+	return res, err
+}
+
+// invitationDetail is an invitation as its invitee loads it.
+func invitationDetail(q querier, invitationID, userID string) (J, error) {
 	var id, shareID, inviter, invitee, kp, kpSig, volumeID, pass, key, creator, linkID, name string
 	var perms, linkType int
 	var created int64
 	var mime, nameKP sql.NullString
-	err := s.st.DB.QueryRow(`SELECT i.id, i.share_id, i.inviter_email, i.invitee_email, i.permissions, i.key_packet, i.key_packet_sig, i.created,
+	err := q.QueryRow(`SELECT i.id, i.share_id, i.inviter_email, i.invitee_email, i.permissions, i.key_packet, i.key_packet_sig, i.created,
 		s.volume_id, s.passphrase, s.key, s.creator, s.name_key_packet, l.id, l.type, l.name, l.mime
 		FROM invitations i JOIN shares s ON s.id=i.share_id JOIN links l ON l.id=s.link_id WHERE i.id=? AND i.invitee_user_id=?`,
-		c.r.PathValue("invitationID"), c.userID).Scan(&id, &shareID, &inviter, &invitee, &perms, &kp, &kpSig, &created,
+		invitationID, userID).Scan(&id, &shareID, &inviter, &invitee, &perms, &kp, &kpSig, &created,
 		&volumeID, &pass, &key, &creator, &nameKP, &linkID, &linkType, &name, &mime)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, errNotFound
@@ -524,10 +538,16 @@ func (s *Server) acceptInvitation(c *ctx) (J, error) {
 	if req.SessionKeySignature == "" {
 		return nil, errBadInput
 	}
-	return J{}, s.st.TxContext(c.Context(), func(tx *sql.Tx) error {
+	id := c.r.PathValue("invitationID")
+	var detail J
+	err := s.st.TxContext(c.Context(), func(tx *sql.Tx) error {
+		var err error
+		if detail, err = invitationDetail(tx, id, c.userID); err != nil {
+			return err
+		}
 		var shareID, inviter, invitee, addrID, kp, kpSig string
 		var perms int
-		err := tx.QueryRow(`SELECT share_id, inviter_email, invitee_email, invitee_address_id, permissions, key_packet, key_packet_sig
+		err = tx.QueryRow(`SELECT share_id, inviter_email, invitee_email, invitee_address_id, permissions, key_packet, key_packet_sig
 			FROM invitations WHERE id=? AND invitee_user_id=?`, c.r.PathValue("invitationID"), c.userID).
 			Scan(&shareID, &inviter, &invitee, &addrID, &perms, &kp, &kpSig)
 		if errors.Is(err, sql.ErrNoRows) {
@@ -545,10 +565,28 @@ func (s *Server) acceptInvitation(c *ctx) (J, error) {
 		}
 		return addUserEvent(tx, c.userID, userEventShare)
 	})
+	if err != nil {
+		return nil, err
+	}
+	s.answered.put(id, c.userID, detail)
+	return J{}, nil
 }
 
 func (s *Server) rejectInvitation(c *ctx) (J, error) {
-	return J{}, changed(s.st.DB.Exec(`DELETE FROM invitations WHERE id=? AND invitee_user_id=?`, c.r.PathValue("invitationID"), c.userID))
+	id := c.r.PathValue("invitationID")
+	var detail J
+	err := s.st.TxContext(c.Context(), func(tx *sql.Tx) error {
+		var err error
+		if detail, err = invitationDetail(tx, id, c.userID); err != nil {
+			return err
+		}
+		return changed(tx.Exec(`DELETE FROM invitations WHERE id=? AND invitee_user_id=?`, id, c.userID))
+	})
+	if err != nil {
+		return nil, err
+	}
+	s.answered.put(id, c.userID, detail)
+	return J{}, nil
 }
 
 func (s *Server) sharedWithMe(c *ctx) (J, error) {
