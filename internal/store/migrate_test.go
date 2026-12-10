@@ -279,7 +279,7 @@ func TestBeforeMigrateErrorLeavesDatabase(t *testing.T) {
 	}
 	raw, _ = sql.Open("sqlite", "file:"+filepath.Join(dir, "drive.db"))
 	defer raw.Close()
-	if ok, _ := tableExists(raw, "schema_migrations"); ok {
+	if ok, _ := tableExists(raw, "sqlite", "schema_migrations"); ok {
 		t.Fatal("migrations ran although BeforeMigrate failed")
 	}
 }
