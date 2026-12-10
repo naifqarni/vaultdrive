@@ -205,6 +205,16 @@ func (s *Server) listLabels(c *ctx) (J, error) {
 		}
 		out = append(out, l)
 	}
+	// The organization's contact group (org_contacts.go).
+	if t := c.r.URL.Query().Get("Type"); t == "" || t == strconv.Itoa(contactGroupLabelType) {
+		g, err := s.orgContactGroup(s.st.DB, c.userID)
+		if err != nil {
+			return nil, err
+		}
+		if g != nil {
+			out = append(out, g)
+		}
+	}
 	return J{"Labels": out}, nil
 }
 
@@ -414,10 +424,28 @@ func paging(c *ctx, def int) (page, size int) {
 	return page, size
 }
 
+// orgWindow is the part of the organization contacts that falls on a page
+// that lists personal ones first: personal holds the number of personal
+// entries in the whole listing.
+func orgWindow(org []orgContact, personal, page, size int) []orgContact {
+	start := max(page*size-personal, 0)
+	end := min((page+1)*size-personal, len(org))
+	if start >= end {
+		return nil
+	}
+	return org[start:end]
+}
+
+// listContacts lists the caller's own contacts, then their organization's
+// members (org_contacts.go).
 func (s *Server) listContacts(c *ctx) (J, error) {
 	page, size := paging(c, 100)
 	var total int
 	if err := s.st.DB.QueryRow(`SELECT COUNT(*) FROM contacts WHERE user_id=?`, c.userID).Scan(&total); err != nil {
+		return nil, err
+	}
+	org, err := orgContacts(s.st.DB, c.userID, "")
+	if err != nil {
 		return nil, err
 	}
 	rows, err := s.st.DB.Query(`SELECT id FROM contacts WHERE user_id=? ORDER BY name, id LIMIT ? OFFSET ?`, c.userID, size, page*size)
@@ -445,29 +473,50 @@ func (s *Server) listContacts(c *ctx) (J, error) {
 		}
 		out = append(out, j)
 	}
-	return J{"Total": total, "Contacts": out}, nil
+	for _, o := range orgWindow(org, total, page, size) {
+		out = append(out, o.contactJSON(false))
+	}
+	return J{"Total": total + len(org), "Contacts": out}, nil
 }
 
+// listContactEmails lists the addresses of the caller's own contacts, then
+// those of their organization's members, which the share dialog's people
+// autocomplete searches.
 func (s *Server) listContactEmails(c *ctx) (J, error) {
 	page, size := paging(c, 100)
-	var total int
-	if err := s.st.DB.QueryRow(`SELECT COUNT(*) FROM contact_emails WHERE user_id=?`, c.userID).Scan(&total); err != nil {
-		return nil, err
-	}
 	where := `user_id=?`
 	args := []any{c.userID}
-	if e := c.r.URL.Query().Get("Email"); e != "" {
+	email := c.r.URL.Query().Get("Email")
+	if email != "" {
 		where += ` AND email=? COLLATE NOCASE`
-		args = append(args, e)
+		args = append(args, email)
+	}
+	var total int
+	if err := s.st.DB.QueryRow(`SELECT COUNT(*) FROM contact_emails WHERE `+where, args...).Scan(&total); err != nil {
+		return nil, err
+	}
+	org, err := orgContacts(s.st.DB, c.userID, email)
+	if err != nil {
+		return nil, err
 	}
 	emails, err := s.contactEmailsJSON(s.st.DB, where+` ORDER BY name, ord LIMIT ? OFFSET ?`, append(args, size, page*size)...)
 	if err != nil {
 		return nil, err
 	}
-	return J{"Total": total, "ContactEmails": emails}, nil
+	for _, o := range orgWindow(org, total, page, size) {
+		emails = append(emails, o.emailJSON())
+	}
+	return J{"Total": total + len(org), "ContactEmails": emails}, nil
 }
 
 func (s *Server) getContact(c *ctx) (J, error) {
+	if id := c.r.PathValue("id"); isOrgContactID(id) {
+		o, err := orgContactByID(s.st.DB, c.userID, id)
+		if err != nil {
+			return nil, err
+		}
+		return J{"Contact": o.contactJSON(true)}, nil
+	}
 	j, err := s.contactJSON(s.st.DB, c.userID, c.r.PathValue("id"), true)
 	if err != nil {
 		return nil, err
@@ -513,6 +562,12 @@ func (s *Server) updateContact(c *ctx) (J, error) {
 		return nil, errBadInput
 	}
 	id := c.r.PathValue("id")
+	if isOrgContactID(id) {
+		if _, err := orgContactByID(s.st.DB, c.userID, id); err != nil {
+			return nil, err
+		}
+		return nil, errOrgContactReadOnly
+	}
 	if err := s.st.TxContext(c.Context(), func(tx *sql.Tx) error { return storeContact(tx, c.userID, id, req.Cards, false) }); err != nil {
 		return nil, err
 	}
@@ -534,6 +589,12 @@ func (s *Server) deleteContacts(c *ctx) (J, error) {
 	responses := []J{}
 	for _, id := range req.IDs {
 		err := s.st.TxContext(c.Context(), func(tx *sql.Tx) error {
+			if isOrgContactID(id) {
+				if _, err := orgContactByID(tx, c.userID, id); err != nil {
+					return err
+				}
+				return errOrgContactReadOnly
+			}
 			if err := changed(tx.Exec(`DELETE FROM contacts WHERE id=? AND user_id=?`, id, c.userID)); err != nil {
 				return err
 			}
