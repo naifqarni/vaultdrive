@@ -60,7 +60,7 @@ func (s *Server) createDocument(c *ctx) (J, error) {
 		if err != nil {
 			return err
 		}
-		return commit(tx, a.volumeID, l, rev, &commitReq{ManifestSignature: req.ManifestSignature, SignatureAddress: req.SignatureAddress})
+		return commit(tx, a.volumeID, c.userID, l, rev, &commitReq{ManifestSignature: req.ManifestSignature, SignatureAddress: req.SignatureAddress})
 	})
 	if err != nil {
 		return nil, err

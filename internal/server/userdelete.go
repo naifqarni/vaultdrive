@@ -147,6 +147,7 @@ var userColumns = map[string]string{
 	"fido2_keys.user_id": "user", "mnemonics.user_id": "user", "mnemonic_keys.user_id": "user",
 	"recovery_secrets.user_id": "user", "session_recovery.user_id": "user", "doc_recents.user_id": "user",
 	"members.user_id": "user", "invitations.invitee_user_id": "user", "org_join_tokens.user_id": "user", "doc_comments.author_user_id": "user",
+	"activity_settings.user_id": "user",
 
 	"volumes.id": "volume", "shares.volume_id": "volume", "links.volume_id": "volume", "revisions.volume_id": "volume",
 	"blocks.volume_id": "volume", "events.volume_id": "volume", "devices.volume_id": "volume",
@@ -154,7 +155,7 @@ var userColumns = map[string]string{
 	"search_leases.volume_id": "volume", "photo_volumes.volume_id": "volume", "photos.volume_id": "volume",
 	"albums.volume_id": "volume", "photo_tag_migrations.volume_id": "volume", "doc_commits.volume_id": "volume",
 	"doc_updates.volume_id": "volume", "doc_locks.volume_id": "volume", "doc_threads.volume_id": "volume",
-	"doc_recents.volume_id": "volume", "volume_usage.volume_id": "volume",
+	"doc_recents.volume_id": "volume", "volume_usage.volume_id": "volume", "activity.volume_id": "volume",
 
 	"invitations.share_id": "share", "external_invitations.share_id": "share", "members.share_id": "share",
 	"share_urls.share_id": "share", "devices.share_id": "share",
@@ -184,7 +185,7 @@ var userColumnsIgnored = map[string]bool{
 	"guest_sessions.uid": true, "public_created.uid": true, "public_sessions.uid": true,
 	"org_address_keys.key_id": true, "org_member_keys.key_id": true,
 	"bookmarks.address_key_id": true, "shares.address_id": true, "shares.address_key_id": true,
-	"shares.link_id": true, "devices.link_id": true, "events.link_id": true, "revisions.link_id": true,
+	"shares.link_id": true, "devices.link_id": true, "events.link_id": true, "activity.link_id": true, "revisions.link_id": true,
 	"recently_accessed.link_id": true, "search_extracts.link_id": true, "search_issues.link_id": true,
 	"search_leases.link_id": true, "doc_commits.link_id": true, "doc_updates.link_id": true,
 	"doc_locks.link_id": true, "doc_threads.link_id": true, "doc_recents.link_id": true,
