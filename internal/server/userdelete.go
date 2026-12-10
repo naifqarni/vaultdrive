@@ -106,7 +106,7 @@ var userColumns = map[string]string{
 	"user_settings.user_id": "user", "totp.user_id": "user", "totp_recovery_codes.user_id": "user",
 	"fido2_keys.user_id": "user", "mnemonics.user_id": "user", "mnemonic_keys.user_id": "user",
 	"recovery_secrets.user_id": "user", "session_recovery.user_id": "user", "doc_recents.user_id": "user",
-	"members.user_id": "user", "invitations.invitee_user_id": "user", "doc_comments.author_user_id": "user",
+	"members.user_id": "user", "invitations.invitee_user_id": "user", "org_join_tokens.user_id": "user", "doc_comments.author_user_id": "user",
 
 	"volumes.id": "volume", "shares.volume_id": "volume", "links.volume_id": "volume", "revisions.volume_id": "volume",
 	"blocks.volume_id": "volume", "events.volume_id": "volume", "devices.volume_id": "volume",
