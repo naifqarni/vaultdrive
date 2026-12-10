@@ -76,6 +76,9 @@ const names = [
     // Proton's selling points that are not true of a self-hosted server.
     [/Protected by Swiss privacy laws?\b/g, 'Hosted on your own server'],
     [/\bSwiss based\b/g, 'Self-hosted'],
+    [/\bSwiss-based\b/g, 'Self-hosted'],
+    [/open-source code, and Swiss privacy laws\./g, 'open-source code, and a server you control.'],
+    [/TLS encryption and Swiss privacy laws\./g, 'TLS encryption.'],
 ];
 // proton.me, protonmail.com and friends, keeping any subdomain: account.proton.me becomes
 // account.<domain>; support@proton.me becomes support@<domain>.
