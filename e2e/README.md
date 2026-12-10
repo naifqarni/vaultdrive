@@ -109,6 +109,18 @@ its folder.
 The flows share one signed-in page and build on each other, so they run in order. When one
 fails, the ones after it are reported as `not run`.
 
+`tests/multi-user.spec.ts` drives multi-user support (organizations) through Proton's Account
+app, served on `account.vaultdrive.localhost`: the admin turns on multi-user support (name,
+storage, organization key), adds a user with a password, edits it (name, storage, admin and
+back), the user signs in to Drive and makes a folder, and the admin removes the user, who then
+cannot sign in. It needs a built Account app (`ACCOUNT_DIST`) and an admin on the server's own
+domain, and writes `results/multi-user.md` and screenshots in `test-results/multi-user/`:
+
+```sh
+PORT=4173 E2E_BASE_URL=http://127.0.0.1:4173 E2E_USERNAME=admin E2E_PASSWORD='...' \
+npx playwright test tests/multi-user.spec.ts --reporter=list
+```
+
 ## Report
 
 `results/flows.json` and `results/flows.md` are written after every run:
