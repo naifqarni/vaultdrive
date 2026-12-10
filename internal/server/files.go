@@ -678,7 +678,10 @@ func (s *Server) listRevisions(c *ctx) (J, error) {
 	if err != nil {
 		return nil, err
 	}
-	rows, err := s.st.DB.Query(`SELECT `+revCols+` FROM revisions WHERE link_id=? AND state IN (1,2) ORDER BY created DESC, rowid DESC`, l.ID)
+	// The active revision first: Proton's clients (web RevisionsModal, the SDK) take the first
+	// entry as the current version. After a restore the active one is older than the
+	// revision it replaced, so creation order alone would show the wrong one as current.
+	rows, err := s.st.DB.Query(`SELECT `+revCols+` FROM revisions WHERE link_id=? AND state IN (1,2) ORDER BY CASE WHEN state=1 THEN 0 ELSE 1 END, created DESC, rowid DESC`, l.ID)
 	if err != nil {
 		return nil, err
 	}
