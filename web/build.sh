@@ -27,6 +27,8 @@
 #   - Error reports: the Sentry DSN compiled into each app is emptied, so nothing is reported.
 #   - Arabic: Account's ar_SA is completed and Drive and Docs get one, from Proton's Arabic plus
 #     our own translation of the rest in web/locales/ar_SA.json (web/scripts/add-arabic.mjs).
+#   - Teams: one checkbox in the contact group editor makes a group a team
+#     (web/scripts/teams.mjs, internal/server/contact_groups.go).
 #   - Layout: a few fixes for phone-sized screens and right-to-left text
 #     (web/scripts/layout-fixes.mjs).
 #   - Optional branding: with BRAND_DOMAIN (and BRAND_NAME) set, e2e/scripts/brand.mjs replaces
@@ -128,6 +130,7 @@ build_drive() {
     no_sentry "$src/applications/account"
     brand "$src"
     minimal "$src" drive account
+    node "$repo/web/scripts/teams.mjs" "$src"
     node "$repo/web/scripts/layout-fixes.mjs" "$src"
     node "$repo/web/scripts/add-arabic.mjs" "$src" account drive
 
