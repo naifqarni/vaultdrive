@@ -15556,6 +15556,80 @@
 "The address you open Nextcloud at in your browser.": [
 "العنوان الذي تفتح به Nextcloud في متصفحك."
 ]
+},
+"vd:OutsideSharing": {
+"Outside sharing": [
+"المشاركة الخارجية"
+],
+"Who members can share with": [
+"مع من يمكن للأعضاء المشاركة"
+],
+"People outside the organization get a guest account here that can only view what was shared with them. Linked organizations share with each other directly.": [
+"يحصل الأشخاص من خارج المؤسسة على حساب ضيف هنا لا يتيح لهم سوى عرض ما شورك معهم. المؤسسات المرتبطة تتشارك فيما بينها مباشرة."
+],
+"Guests and linked organizations": [
+"الضيوف والمؤسسات المرتبطة"
+],
+"Linked organizations only": [
+"المؤسسات المرتبطة فقط"
+],
+"Nobody outside the organization": [
+"لا أحد من خارج المؤسسة"
+],
+"Sharing policy saved": [
+"تم حفظ سياسة المشاركة"
+],
+"Organizations linked": [
+"تم ربط المؤسستين"
+],
+"Linked organizations": [
+"المؤسسات المرتبطة"
+],
+"To link with another organization, create a link code and give it to their administrator. The link starts when they enter it. Either side can remove it.": [
+"للارتباط بمؤسسة أخرى، أنشئ رمز ربط وأعطه لمسؤولها. يبدأ الارتباط عندما يُدخله. يمكن لأي من الطرفين إزالته."
+],
+"Create link code": [
+"إنشاء رمز ربط"
+],
+"Link code from another organization": [
+"رمز ربط من مؤسسة أخرى"
+],
+"Link": [
+"ربط"
+],
+"Organization": [
+"مؤسسة"
+],
+"Waiting for the other administrator": [
+"بانتظار المسؤول الآخر"
+],
+"Linked": [
+"مرتبطة"
+],
+"Code expires ${ expires }": [
+"ينتهي الرمز في ${ expires }"
+],
+"Unlink": [
+"إلغاء الربط"
+],
+"Cancel": [
+"إلغاء"
+],
+"Guests": [
+"الضيوف"
+],
+"No guests yet.": [
+"لا يوجد ضيوف بعد."
+],
+"Since ${ since }": [
+"منذ ${ since }"
+],
+"${ shares } shared items, ${ invitations } invitations": [
+"${ shares } عناصر مشتركة، ${ invitations } دعوات"
+],
+"Remove": [
+"إزالة"
+]
 }
 },
 "headers": {

@@ -113,6 +113,17 @@ func TestOrganizationLinksAndSharingPolicy(t *testing.T) {
 	mallory.ok("GET", "/core/v4/keys/all?Email=alice@acme.test", nil)
 	alice.refused("GET", "/core/v4/keys/all?Email=carol@home.test", nil, 422, 33102)
 	alice.ok("POST", "/drive/v2/shares/"+share+"/invitations", inviteBody("alice@acme.test", "mallory@rival.test", 4))
+	// The share dialog suggests them, outside the organization's own group.
+	found := alice.ok("GET", "/contacts/v4/contacts/emails?Email=mallory@rival.test", nil)["ContactEmails"].([]any)
+	if len(found) != 1 || len(found[0].(J)["LabelIDs"].([]any)) != 0 {
+		t.Fatalf("linked member in contacts: %v", found)
+	}
+	if g := alice.ok("GET", "/core/v4/labels?Type=2", nil)["Labels"].([]any); len(g) != 0 {
+		t.Fatalf("a linked member made an organization group: %v", g)
+	}
+	if got := carol.ok("GET", "/contacts/v4/contacts/emails?Email=mallory@rival.test", nil)["ContactEmails"].([]any); len(got) != 0 {
+		t.Fatalf("an unlinked account sees Rival's member: %v", got)
+	}
 
 	// The sharing policy.
 	policy := "/core/v4/organizations/sharing-policy"
@@ -147,6 +158,9 @@ func TestOrganizationLinksAndSharingPolicy(t *testing.T) {
 		t.Fatalf("unlink in Acme's log: %v", ev)
 	}
 	alice.refused("GET", "/core/v4/keys/all?Email=mallory@rival.test", nil, 422, 33102)
+	if got := alice.ok("GET", "/contacts/v4/contacts/emails?Email=mallory@rival.test", nil)["ContactEmails"].([]any); len(got) != 0 {
+		t.Fatalf("contacts after unlinking: %v", got)
+	}
 	if got := alice.ok("GET", links, nil)["Links"].([]any); len(got) != 0 {
 		t.Fatalf("links after unlinking: %v", got)
 	}
