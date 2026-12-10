@@ -81,7 +81,7 @@ func (s *Server) membershipJSON(q querier, userID, shareID string) (J, error) {
 	return J{
 		"ShareID": shareID, "MembershipID": m.ID, "AddressID": m.AddressID, "Permissions": m.Permissions,
 		"InviteTime": m.Created, "InviterEmail": m.InviterEmail, "MemberSharePassphraseKeyPacket": m.KeyPacket,
-		"InviterSharePassphraseKeyPacketSignature": m.KeyPacketSig, "InviteeSharePassphraseSessionKeySignature": m.SessionKeySig,
+		"InviterSharePassphraseKeyPacketSignature": armoredSignature(m.KeyPacketSig), "InviteeSharePassphraseSessionKeySignature": armoredSignature(m.SessionKeySig),
 		"SharePassphrase": withKeyPacket(pass, m.KeyPacket), "SharePassphraseSignature": passSig, "ShareCreatorEmail": creator, "ShareKey": key,
 	}, nil
 }
