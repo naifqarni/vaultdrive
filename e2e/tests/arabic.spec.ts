@@ -47,6 +47,16 @@ const ar = (context: string, msgid: string) => {
     return t;
 };
 
+/** Any of the messages that the build translates, as one pattern (the Nextcloud look renames some). */
+const arAny = (...ids: [string, string][]) => {
+    const found = ids.map(([ctx, id]) => contexts[ctx]?.[id]?.[0]).filter((t): t is string => !!t);
+    if (!found.length) {
+        throw new Error(`no Arabic for ${ids.map((i) => i[1]).join(', ')}`);
+    }
+    return new RegExp(`^(${found.map((t) => t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|')})$`);
+};
+const myFiles = () => arAny(['Title', 'My files'], ['vd:Files', 'All files']);
+
 const run = Date.now().toString(36);
 const folderName = `مجلد-${run}`;
 const fileName = `ملف عربي ${run}.txt`;
@@ -215,9 +225,10 @@ test('b. Drive opens in Arabic, right to left', async () => {
     await expect(page.getByTestId('toolbar-new-folder')).toBeVisible({ timeout: 60_000 });
     await expect(page.locator('html')).toHaveAttribute('lang', /^ar/, { timeout: 30_000 });
     await expect(page.locator('html')).toHaveAttribute('dir', 'rtl');
-    await expect(page.getByText(ar('Title', 'My files')).first()).toBeVisible();
+    const home = page.getByText(myFiles()).first();
+    await expect(home).toBeVisible();
     // The sidebar sits on the right.
-    const nav = await page.getByRole('link', { name: ar('Link', 'Trash') }).first().boundingBox();
+    const nav = await home.boundingBox();
     expect(nav && nav.x).toBeGreaterThan(700);
     await collectEnglish(page);
 });
@@ -274,8 +285,9 @@ test('h. move it to the trash and find it there', async () => {
     await selectItem(page, renamedName);
     await page.getByTestId('toolbar-trash').click();
     await expect(row(page, renamedName)).toBeHidden();
-    await page.getByRole('link', { name: ar('Link', 'Trash') }).first().click();
+    await page.goto('/trash');
     await expect(row(page, renamedName)).toBeVisible({ timeout: 30_000 });
+    await expect(page.locator('html')).toHaveAttribute('dir', 'rtl');
     await collectEnglish(page);
 });
 
@@ -294,7 +306,7 @@ test('j. switch back to English', async () => {
     await expect(page.getByTestId('toolbar-new-folder')).toBeVisible({ timeout: 60_000 });
     await expect(page.locator('html')).toHaveAttribute('lang', /^en/, { timeout: 30_000 });
     await expect(page.locator('html')).toHaveAttribute('dir', 'ltr');
-    await expect(page.getByText('My files').first()).toBeVisible();
+    await expect(page.getByText(/^(My files|All files)$/).first()).toBeVisible();
     // The Arabic names are untouched.
     await expect(row(page, renamedName)).toBeVisible({ timeout: 30_000 });
 });

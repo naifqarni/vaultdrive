@@ -135,6 +135,22 @@ PORT=4173 E2E_BASE_URL=http://127.0.0.1:4173 E2E_USERNAME=admin E2E_PASSWORD='..
 npx playwright test tests/multi-user.spec.ts --reporter=list
 ```
 
+`tests/org-admin.spec.ts` goes further with the same admin: it changes a member's storage and
+the member sees it in Drive, the member's upload over quota is refused ("Out of storage space")
+with nothing kept, the member is made an admin and manages users themselves, the admin revokes
+the member's sessions and sets their password. Then the member's own settings: password change
+(the old one refused, the new one works), sessions (revoke one, then all others, then sign out),
+two-factor authentication with an authenticator app (the test computes the codes), the security
+log; and the admin's recovery phrase, checked by the app against the server. It writes
+`results/org-admin.md` (failing calls and console errors per step).
+
+`tests/arabic.spec.ts` switches the language to Arabic in the Account app, then checks that
+Drive is right to left and in Arabic, and that create folder, upload, rename, download, share,
+trash and restore work with Arabic names; then it switches back to English. Button names come
+from the build's own `ar_SA.json`. `results/arabic.md` lists interface text still in English.
+Chromium names a download "download" when the system has no UTF-8 locale, so the spec sets
+`LC_ALL=C.UTF-8` for the browser if needed.
+
 ## Report
 
 `results/flows.json` and `results/flows.md` are written after every run:
