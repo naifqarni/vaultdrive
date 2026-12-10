@@ -1,4 +1,6 @@
 DELETE /auth/v4
+DELETE /auth/v4/devices
+DELETE /auth/v4/devices/{deviceId}
 DELETE /auth/v4/reminder
 DELETE /auth/v4/sessions
 DELETE /auth/v4/sessions/forks/{selector}
@@ -40,6 +42,7 @@ GET /account/v1/session-verifications
 GET /addresses
 GET /auth/modulus
 GET /auth/v4/devices
+GET /auth/v4/devices/{deviceId}
 GET /auth/v4/modulus
 GET /auth/v4/password-policies
 GET /auth/v4/scopes
@@ -99,6 +102,7 @@ GET /core/v4/members/organizations
 GET /core/v4/members/search/summary
 GET /core/v4/members/{id}
 GET /core/v4/members/{id}/addresses
+GET /core/v4/members/{id}/{deviceId}
 GET /core/v4/organizations
 GET /core/v4/organizations/keys
 GET /core/v4/organizations/keys/backup
@@ -255,6 +259,9 @@ POST /auth/refresh
 POST /auth/v4
 POST /auth/v4/2fa
 POST /auth/v4/cookies
+POST /auth/v4/devices
+POST /auth/v4/devices/{deviceId}
+POST /auth/v4/devices/{deviceId}/associate
 POST /auth/v4/info
 POST /auth/v4/mnemonic
 POST /auth/v4/mnemonic/info
@@ -284,6 +291,7 @@ POST /core/v4/members/me/unprivatize
 POST /core/v4/members/org-key-demotions
 POST /core/v4/members/{id}/addresses
 POST /core/v4/members/{id}/auth
+POST /core/v4/members/{id}/devices/reset
 POST /core/v4/members/{id}/keys/unprivatize
 POST /core/v4/members/{id}/unprivatize
 POST /core/v4/members/{id}/unprivatize/resend
@@ -406,6 +414,8 @@ POST /reports/bug
 POST /users/code
 POST /users/external
 POST /v4/users
+PUT /auth/v4/devices/{deviceId}/admin
+PUT /auth/v4/devices/{deviceId}/reject
 PUT /auth/v4/sessions/local/key
 PUT /contacts/v4/contacts/delete
 PUT /contacts/v4/contacts/emails/label
@@ -424,6 +434,7 @@ PUT /core/v4/labels/{id}
 PUT /core/v4/members/invitations/{id}
 PUT /core/v4/members/{id}/addresses/order
 PUT /core/v4/members/{id}/ai
+PUT /core/v4/members/{id}/devices/{deviceId}/reject
 PUT /core/v4/members/{id}/disable
 PUT /core/v4/members/{id}/enable
 PUT /core/v4/members/{id}/lumo

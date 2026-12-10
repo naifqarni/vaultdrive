@@ -91,18 +91,11 @@ func (s *Server) accountExtraRoutes() {
 			s.OnSuccess("GET /core/v4/captcha")
 		}
 	})
-	s.handle("GET /core/v4/members/devices/pending", true, func(c *ctx) (J, error) { return J{"AuthDevices": []J{}}, nil })
-
-	// Device sign-in is for organizations with single sign-on.
+	// Device sign-in for single sign-on members is in auth_devices.go.
+	s.authDeviceRoutes()
 	noDevices := func(c *ctx) (J, error) {
-		return nil, errf(http.StatusUnprocessableEntity, codeNotAllowed, "Device sign-in is not available on this server")
+		return nil, errf(http.StatusUnprocessableEntity, codeNotAllowed, "Managed device sign-in is not available on this server")
 	}
-	s.handle("POST /auth/v4/devices", true, noDevices)
-	s.handle("POST /auth/v4/devices/{deviceId}", true, noDevices)
-	s.handle("POST /auth/v4/devices/{deviceId}/associate", true, noDevices)
-	s.handle("PUT /auth/v4/devices/{deviceId}/admin", true, noDevices)
-	s.handle("PUT /auth/v4/devices/{deviceId}/reject", true, noDevices)
-	s.handle("DELETE /auth/v4/devices/{deviceId}", true, func(c *ctx) (J, error) { return nil, errNotFound })
 	s.handle("POST /vpn/v1/business/mdm-login", false, noDevices)
 }
 
