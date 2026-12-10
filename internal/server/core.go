@@ -380,8 +380,9 @@ func (s *Server) getUser(c *ctx) (J, error) {
 func (s *Server) userJSON(userID string) (J, error) {
 	var name, display string
 	var maxSpace, created int64
-	if err := s.st.DB.QueryRow(`SELECT name, display_name, max_space, created FROM users WHERE id=?`, userID).
-		Scan(&name, &display, &maxSpace, &created); err != nil {
+	var sso, ssoTemporary bool
+	if err := s.st.DB.QueryRow(`SELECT name, display_name, max_space, created, sso, sso_temporary FROM users WHERE id=?`, userID).
+		Scan(&name, &display, &maxSpace, &created, &sso, &ssoTemporary); err != nil {
 		return nil, err
 	}
 	email, err := s.primaryEmail(userID)
@@ -444,9 +445,9 @@ func (s *Server) userJSON(userID string) (J, error) {
 		// starting up), so they must be present.
 		"Flags": J{
 			"protected": false, "drive-early-access": false, "onboard-checklist-storage-granted": false,
-			"has-temporary-password": false, "test-account": false, "no-login": false,
+			"has-temporary-password": ssoTemporary, "test-account": false, "no-login": false,
 			"no-proton-address": false, "recovery-attempt": false, "pass-lifetime": false,
-			"pass-from-sl": false, "sso": false, "has-a-byoe-address": false,
+			"pass-from-sl": false, "sso": sso, "has-a-byoe-address": false,
 			"delegated-access": false, "org-access": false,
 		},
 		"HasMultipleSubscriptions": false, "ForbiddenProducts": []any{},

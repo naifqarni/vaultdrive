@@ -3,13 +3,7 @@
 # can only get the refusal; behaviour tests pin the status and code instead.
 # The coverage report shows them in their own column.
 #
-# Single sign-on devices and MDM login: no SSO or managed devices here.
-DELETE /auth/v4/devices/{deviceId}
-POST /auth/v4/devices
-POST /auth/v4/devices/{deviceId}
-POST /auth/v4/devices/{deviceId}/associate
-PUT /auth/v4/devices/{deviceId}/admin
-PUT /auth/v4/devices/{deviceId}/reject
+# MDM login: no managed devices here.
 POST /vpn/v1/business/mdm-login
 # Organization shared volumes: not offered yet (docs/system-map.md, step 12).
 POST /drive/organization/volumes

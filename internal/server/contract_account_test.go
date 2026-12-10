@@ -172,11 +172,13 @@ func TestContractAccountAuthDevicesAndMDM(t *testing.T) {
 		wantCode     float64
 	}{
 		{"POST", "/auth/v4/devices", J{"Name": "Android Phone", "ActivationToken": "tok"}, 2011},
-		{"DELETE", "/auth/v4/devices/dev-1", nil, 2501},
-		{"POST", "/auth/v4/devices/dev-1", J{"EncryptedSecret": secret}, 2011},
-		{"PUT", "/auth/v4/devices/dev-1/admin", nil, 2011},
-		{"POST", "/auth/v4/devices/dev-1/associate", J{"DeviceToken": "dev-tok"}, 2011},
-		{"PUT", "/auth/v4/devices/dev-1/reject", nil, 2011},
+		// An account without single sign-on has no devices: 10300, which
+		// the clients read as "forget this device".
+		{"DELETE", "/auth/v4/devices/dev-1", nil, 10300},
+		{"POST", "/auth/v4/devices/dev-1", J{"EncryptedSecret": secret}, 10300},
+		{"PUT", "/auth/v4/devices/dev-1/admin", nil, 10300},
+		{"POST", "/auth/v4/devices/dev-1/associate", J{"DeviceToken": "dev-tok"}, 10300},
+		{"PUT", "/auth/v4/devices/dev-1/reject", nil, 10300},
 	}
 	for _, tc := range authCases {
 		caRefused(anon, tc.method, tc.path, tc.body, 401, 401)

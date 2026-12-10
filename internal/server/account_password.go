@@ -166,6 +166,9 @@ func (s *Server) updatePrivateKeys(c *ctx) (J, error) {
 		Keys     []userKeyInput // v1 name
 		UserKeys []userKeyInput
 		Auth     *srpAuth
+		// From a single sign-on member changing their backup password: the
+		// new key passphrase, encrypted with this browser's device secret.
+		EncryptedSecret string
 	}
 	if err := c.body(&req); err != nil {
 		return nil, err
@@ -188,30 +191,29 @@ func (s *Server) updatePrivateKeys(c *ctx) (J, error) {
 			return nil, err
 		}
 	}
-	proof, err := s.requirePassword(c, req.srpProof)
+	sso, err := isSSO(s.st.DB, c.userID)
 	if err != nil {
 		return nil, err
 	}
+	var proof string
+	if sso {
+		// No password to prove: the identity provider signed this session
+		// in. The verifier the client derives from the backup password is
+		// not kept either, so that password can never sign in by itself.
+		srpSalt, verifier = nil, nil
+	} else if proof, err = s.requirePassword(c, req.srpProof); err != nil {
+		return nil, err
+	}
 	err = s.st.TxContext(c.Context(), func(tx *sql.Tx) error {
-		var n int
-		if err := tx.QueryRow(`SELECT COUNT(*) FROM user_keys WHERE user_id=?`, c.userID).Scan(&n); err != nil {
-			return err
-		}
 		// Every key must be relocked, or the ones left out could no longer
 		// be unlocked with the new password.
-		seen := map[string]bool{}
-		for _, k := range req.UserKeys {
-			res, err := tx.Exec(`UPDATE user_keys SET private_key=? WHERE id=? AND user_id=?`, k.PrivateKey, k.ID, c.userID)
-			if err != nil {
+		if err := replaceUserKeys(tx, c.userID, req.UserKeys); err != nil {
+			return err
+		}
+		if sso {
+			if err := setSessionDeviceSecret(tx, c.userID, c.uid, req.EncryptedSecret); err != nil {
 				return err
 			}
-			if m, _ := res.RowsAffected(); m == 0 || seen[k.ID] {
-				return errf(http.StatusUnprocessableEntity, codeNotExists, "Unknown key "+k.ID)
-			}
-			seen[k.ID] = true
-		}
-		if len(seen) != n {
-			return errf(http.StatusUnprocessableEntity, codeInvalidRequirements, "All user keys must be updated together")
 		}
 		if _, err := tx.Exec(`UPDATE users SET key_salt=? WHERE id=?`, req.KeySalt, c.userID); err != nil {
 			return err

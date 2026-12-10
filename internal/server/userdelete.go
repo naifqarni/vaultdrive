@@ -192,7 +192,7 @@ var userColumns = map[string]string{
 	"fido2_keys.user_id": "user", "mnemonics.user_id": "user", "mnemonic_keys.user_id": "user",
 	"recovery_secrets.user_id": "user", "session_recovery.user_id": "user", "doc_recents.user_id": "user",
 	"members.user_id": "user", "invitations.invitee_user_id": "user", "org_join_tokens.user_id": "user", "doc_comments.author_user_id": "user",
-	"activity_settings.user_id": "user",
+	"activity_settings.user_id": "user", "auth_devices.user_id": "user",
 
 	"volumes.id": "volume", "shares.volume_id": "volume", "links.volume_id": "volume", "revisions.volume_id": "volume",
 	"blocks.volume_id": "volume", "events.volume_id": "volume", "devices.volume_id": "volume",
@@ -224,8 +224,10 @@ var userColumns = map[string]string{
 // of the deleted account's (or hold ids that are not the account's to delete).
 var userColumnsIgnored = map[string]bool{
 	"org_members.user_id": true, // refused below
-	"links.id":            true, // covered by links.volume_id
-	"shares.id":           true, "share_urls.id": true, "addresses.id": true, "user_keys.id": true,
+	// Rows of auth_devices go by user_id.
+	"auth_devices.activation_address_id": true, "auth_devices.session_uid": true,
+	"links.id":  true, // covered by links.volume_id
+	"shares.id": true, "share_urls.id": true, "addresses.id": true, "user_keys.id": true,
 	"address_keys.id": true, "sessions.uid": true, "revisions.id": true, "doc_threads.id": true,
 	"guest_sessions.uid": true, "public_created.uid": true, "public_sessions.uid": true,
 	"org_address_keys.key_id": true, "org_member_keys.key_id": true,

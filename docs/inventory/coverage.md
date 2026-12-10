@@ -9,18 +9,18 @@ Each client's route list is a `docs/inventory/<client>-api.txt` file. Routes are
 | Client | Routes it calls | Implemented | Contract-tested | Refused on purpose |
 |---|---:|---:|---:|---:|
 | SDK and CLI | 211 | 204 (96%) | 186 (88%) | 3 |
-| Android | 202 | 201 (99%) | 182 (90%) | 18 |
-| Apple | 170 | 170 (100%) | 156 (91%) | 14 |
+| Android | 202 | 201 (99%) | 188 (93%) | 12 |
+| Apple | 170 | 170 (100%) | 162 (95%) | 8 |
 | Docs | 35 | 34 (97%) | 34 (97%) | 0 |
 | Web | 287 | 287 (100%) | 278 (96%) | 9 |
 | Windows | 74 | 74 (100%) | 74 (100%) | 0 |
-| **All clients (distinct routes)** | 523 | 514 (98%) | 470 (89%) | 28 |
+| **All clients (distinct routes)** | 523 | 514 (98%) | 476 (91%) | 22 |
 
 **By feature area (all clients)**
 
 | Area | Routes | Implemented | Contract-tested | Refused on purpose |
 |---|---:|---:|---:|---:|
-| Account (login, keys, sessions) | 162 | 160 (98%) | 149 (91%) | 10 |
+| Account (login, keys, sessions) | 162 | 160 (98%) | 155 (95%) | 4 |
 | Computers (sync devices) | 5 | 5 (100%) | 5 (100%) | 0 |
 | Docs (documents, comments, real-time) | 32 | 32 (100%) | 32 (100%) | 0 |
 | Events | 5 | 5 (100%) | 5 (100%) | 0 |
@@ -55,12 +55,12 @@ Each client's route list is a `docs/inventory/<client>-api.txt` file. Routes are
 | `POST /auth/v4/cookies` | Account (login, keys, sessions) | Web | yes | yes | – |
 | `POST /auth/v4/credentialless` | Account (login, keys, sessions) | Android | – | – | – |
 | `GET /auth/v4/devices` | Account (login, keys, sessions) | Android, Apple | yes | yes | – |
-| `POST /auth/v4/devices` | Account (login, keys, sessions) | Android, Apple | yes | – | yes |
-| `DELETE /auth/v4/devices/{deviceId}` | Account (login, keys, sessions) | Android, Apple | yes | – | yes |
-| `POST /auth/v4/devices/{deviceId}` | Account (login, keys, sessions) | Android, Apple | yes | – | yes |
-| `PUT /auth/v4/devices/{deviceId}/admin` | Account (login, keys, sessions) | Android, Apple | yes | – | yes |
-| `POST /auth/v4/devices/{deviceId}/associate` | Account (login, keys, sessions) | Android, Apple | yes | – | yes |
-| `PUT /auth/v4/devices/{deviceId}/reject` | Account (login, keys, sessions) | Android, Apple | yes | – | yes |
+| `POST /auth/v4/devices` | Account (login, keys, sessions) | Android, Apple | yes | yes | – |
+| `DELETE /auth/v4/devices/{deviceId}` | Account (login, keys, sessions) | Android, Apple | yes | yes | – |
+| `POST /auth/v4/devices/{deviceId}` | Account (login, keys, sessions) | Android, Apple | yes | yes | – |
+| `PUT /auth/v4/devices/{deviceId}/admin` | Account (login, keys, sessions) | Android, Apple | yes | yes | – |
+| `POST /auth/v4/devices/{deviceId}/associate` | Account (login, keys, sessions) | Android, Apple | yes | yes | – |
+| `PUT /auth/v4/devices/{deviceId}/reject` | Account (login, keys, sessions) | Android, Apple | yes | yes | – |
 | `POST /auth/v4/info` | Account (login, keys, sessions) | Android, Web, Windows | yes | yes | – |
 | `POST /auth/v4/mnemonic` | Account (login, keys, sessions) | Web | yes | yes | – |
 | `POST /auth/v4/mnemonic/info` | Account (login, keys, sessions) | Web | yes | yes | – |
