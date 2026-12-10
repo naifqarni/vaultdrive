@@ -42,6 +42,8 @@
 #   - Moving from Nextcloud: a question at first sign-in and a page that copies a user's Nextcloud
 #     files into Drive, encrypted in the browser, when the server names a Nextcloud server
 #     (web/scripts/nextcloud-migration.mjs, web/nextcloud, docs/nextcloud-migration.md).
+#   - Outside sharing: an Account app page for organization admins, with the sharing policy,
+#     linked organizations and guests (web/scripts/outside-sharing.mjs, web/outside-sharing).
 #   - Optional branding: with BRAND_DOMAIN (and BRAND_NAME) set, e2e/scripts/brand.mjs replaces
 #     Proton's names, logos and links.
 #   - Minimal UI: web/scripts/minimal.mjs takes out Proton's other products (app switcher, footer
@@ -147,6 +149,7 @@ build_drive() {
     node "$repo/web/scripts/office.mjs" "$src"
     node "$repo/web/scripts/files-look.mjs" "$src"
     node "$repo/web/scripts/nextcloud-migration.mjs" "$src"
+    node "$repo/web/scripts/outside-sharing.mjs" "$src"
     node "$repo/web/scripts/add-arabic.mjs" "$src" account drive
 
     local filters=(--filter 'proton-drive...' --filter 'proton-account...')
