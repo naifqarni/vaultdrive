@@ -2,6 +2,7 @@
 package server
 
 import (
+	"context"
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/base64"
@@ -78,6 +79,10 @@ type Config struct {
 	// SessionMaxAge is how long a session can be kept alive by refreshing
 	// it. Zero means 180 days.
 	SessionMaxAge time.Duration
+	// SessionRateLimit is how many requests one signed-in session may send
+	// per minute, with bursts of half that. Zero means 1200; negative turns
+	// it off.
+	SessionRateLimit int
 	// SessionIdleTimeout ends a session that has not refreshed for this
 	// long. Zero means 90 days.
 	SessionIdleTimeout time.Duration
@@ -124,6 +129,8 @@ type Server struct {
 	m      *metrics
 	// sessionKey derives refreshed session tokens (session_tokens.go).
 	sessionKey []byte
+	// sessionLimiter holds the per-session request buckets (limiter.go).
+	sessionLimiter *limiter
 
 	// Proton Docs: the real-time relay and the key of its connection tokens.
 	rts        *rts.Hub
@@ -145,6 +152,9 @@ type Server struct {
 	// usedChallenges holds WebAuthn challenges that were already answered,
 	// until they expire.
 	usedChallenges map[string]time.Time
+	// emailCodes holds sign-up email verification codes by address
+	// (email_verify.go).
+	emailCodes map[string]*emailCode
 }
 
 type srpSession struct {
@@ -207,7 +217,19 @@ func New(cfg Config, st *store.Store) (*Server, error) {
 		return nil, err
 	}
 	s.m = newMetrics(s)
+	switch {
+	case cfg.SessionRateLimit == 0:
+		s.sessionLimiter = newLimiter(defaultSessionRate)
+	case cfg.SessionRateLimit > 0:
+		s.sessionLimiter = newLimiter(cfg.SessionRateLimit)
+	}
 	s.registerRoutes()
+	if cfg.PublicURL == "" {
+		s.log.Warn("no public URL set: block and public-link URLs are built from each request's Host header; set VAULTDRIVE_PUBLIC_URL in production")
+		if cfg.AllowSignup && cfg.Domain == "" {
+			s.log.Warn("sign-up is on but no address domain is set: visitors cannot create addresses until VAULTDRIVE_DOMAIN or VAULTDRIVE_PUBLIC_URL is set")
+		}
+	}
 	return s, nil
 }
 
@@ -252,6 +274,11 @@ type ctx struct {
 	serverProof string
 }
 
+// Context is the request's context: it ends when the client goes away or
+// the server shuts down. Pass it to every database call (QueryContext,
+// ExecContext, TxContext) so abandoned work stops.
+func (c *ctx) Context() context.Context { return c.r.Context() }
+
 type handler func(c *ctx) (J, error)
 
 // handle registers a JSON endpoint. Authenticated endpoints require a valid session.
@@ -289,6 +316,10 @@ func (s *Server) wrapWith(pattern string, check func(*ctx) error, h handler) htt
 		}
 		if check != nil {
 			if err := check(c); err != nil {
+				s.writeErr(w, r, err)
+				return
+			}
+			if err := s.allowSession(c); err != nil {
 				s.writeErr(w, r, err)
 				return
 			}
@@ -393,35 +424,79 @@ func (c *ctx) baseURL() string {
 	return scheme + "://" + c.r.Host
 }
 
-// Storage tokens authorise one upload or download of one block. They are an
-// expiry time plus an HMAC, so no token state is kept.
-const storageTokenTTL = 6 * time.Hour
+// Storage tokens authorise uploads or downloads of one block. They carry an
+// expiry time and the session that asked for them, under an HMAC, so no token
+// state is kept. A token stops working when it expires or when its session
+// ends (sign-out, revocation, or a public link that was revoked).
+const (
+	storageGetTTL = time.Hour
+	storagePutTTL = 2 * time.Hour
+)
 
-func (s *Server) storageToken(op, blockID string) string {
-	exp := make([]byte, 8)
-	binary.BigEndian.PutUint64(exp, uint64(time.Now().Add(storageTokenTTL).Unix()))
-	return base64.RawURLEncoding.EncodeToString(append(exp, s.storageMAC(op, blockID, exp)...))
+func (s *Server) storageToken(c *ctx, op, blockID string) string {
+	ttl := storageGetTTL
+	if op == "put" {
+		ttl = storagePutTTL
+	}
+	head := make([]byte, 9, 9+len(c.uid)+sha256.Size)
+	binary.BigEndian.PutUint64(head, uint64(time.Now().Add(ttl).Unix()))
+	head[8] = byte(len(c.uid))
+	head = append(head, c.uid...)
+	return base64.RawURLEncoding.EncodeToString(append(head, s.storageMAC(op, blockID, head)...))
 }
 
-func (s *Server) storageMAC(op, blockID string, exp []byte) []byte {
+func (s *Server) storageMAC(op, blockID string, head []byte) []byte {
 	m := hmac.New(sha256.New, s.secret)
 	m.Write([]byte(op))
 	m.Write([]byte{0})
 	m.Write([]byte(blockID))
 	m.Write([]byte{0})
-	m.Write(exp)
+	m.Write(head)
 	return m.Sum(nil)
 }
 
 func (s *Server) checkStorageToken(op, blockID, token string) bool {
+	uid, ok := s.verifyStorageToken(op, blockID, token)
+	return ok && s.sessionAlive(uid)
+}
+
+// verifyStorageToken checks a token's MAC and expiry and returns the session
+// it was issued to.
+func (s *Server) verifyStorageToken(op, blockID, token string) (string, bool) {
 	raw, err := base64.RawURLEncoding.DecodeString(token)
-	if err != nil || len(raw) != 8+sha256.Size {
+	if err != nil || len(raw) < 9+sha256.Size {
+		return "", false
+	}
+	n := int(raw[8])
+	if len(raw) != 9+n+sha256.Size {
+		return "", false
+	}
+	head, mac := raw[:9+n], raw[9+n:]
+	if int64(binary.BigEndian.Uint64(head[:8])) < time.Now().Unix() || !hmac.Equal(mac, s.storageMAC(op, blockID, head)) {
+		return "", false
+	}
+	return string(head[9:]), true
+}
+
+// sessionAlive reports whether a signed-in session, or a public-link session
+// whose link has not been revoked, still exists.
+func (s *Server) sessionAlive(uid string) bool {
+	if uid == "" {
 		return false
 	}
-	if int64(binary.BigEndian.Uint64(raw[:8])) < time.Now().Unix() {
+	var n int
+	s.st.DB.QueryRow(`SELECT COUNT(*) FROM sessions WHERE uid=?`, uid).Scan(&n)
+	if n > 0 {
+		return true
+	}
+	var urlID string
+	var expires int64
+	if err := s.st.DB.QueryRow(`SELECT share_url_id, expires FROM public_sessions WHERE uid=?`, uid).Scan(&urlID, &expires); err != nil ||
+		urlID == "" || expires < store.Now() {
 		return false
 	}
-	return hmac.Equal(raw[8:], s.storageMAC(op, blockID, raw[:8]))
+	_, err := s.activeURL(urlID)
+	return err == nil
 }
 
 func (s *Server) blockPath(id string) string {

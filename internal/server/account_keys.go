@@ -47,7 +47,12 @@ func (s *Server) addressKeyMaintenanceRoutes() {
 // ownAddressKey returns the address and public key of one of the user's
 // address keys.
 func (s *Server) ownAddressKey(userID, keyID string) (addressID, publicKey string, err error) {
-	err = s.st.DB.QueryRow(`SELECT k.address_id, k.public_key FROM address_keys k JOIN addresses a ON a.id=k.address_id
+	return s.ownAddressKeyIn(s.st.DB, userID, keyID)
+}
+
+// ownAddressKeyIn is ownAddressKey reading through q (a transaction).
+func (s *Server) ownAddressKeyIn(q querier, userID, keyID string) (addressID, publicKey string, err error) {
+	err = q.QueryRow(`SELECT k.address_id, k.public_key FROM address_keys k JOIN addresses a ON a.id=k.address_id
 		WHERE k.id=? AND a.user_id=?`, keyID, userID).Scan(&addressID, &publicKey)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", "", errf(http.StatusUnprocessableEntity, codeNotExists, "Key not found")

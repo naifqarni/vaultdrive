@@ -111,7 +111,7 @@ func FuzzOriginAllowed(f *testing.F) {
 
 func FuzzStorageToken(f *testing.F) {
 	s := &Server{secret: []byte("fuzz secret")}
-	valid := s.storageToken("upload", "block")
+	valid := s.storageToken(&ctx{uid: "session"}, "upload", "block")
 	validRaw, _ := base64.RawURLEncoding.DecodeString(valid)
 	f.Add("upload", "block", valid)
 	f.Add("download", "block", valid)
@@ -119,8 +119,12 @@ func FuzzStorageToken(f *testing.F) {
 	f.Add("upload", "block", "")
 	f.Add("upload", "block", valid[:len(valid)-1]+"A")
 	f.Fuzz(func(t *testing.T, op, blockID, token string) {
-		if !s.checkStorageToken(op, blockID, token) {
+		uid, ok := s.verifyStorageToken(op, blockID, token)
+		if !ok {
 			return
+		}
+		if uid != "session" {
+			t.Fatalf("token %q accepted for session %q", token, uid)
 		}
 		// Only the token minted for exactly this operation and block passes.
 		raw, _ := base64.RawURLEncoding.DecodeString(token)

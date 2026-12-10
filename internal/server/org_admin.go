@@ -1104,7 +1104,7 @@ func (s *Server) migrateMemberAddressKeys(c *ctx) (J, error) {
 				return errf(http.StatusUnprocessableEntity, codeInvalidRequirements, "A key is listed twice")
 			}
 			seen[k.ID] = true
-			addressID, pub, err := s.ownAddressKey(r.userID.String, k.ID)
+			addressID, pub, err := s.ownAddressKeyIn(tx, r.userID.String, k.ID)
 			if err != nil {
 				return err
 			}

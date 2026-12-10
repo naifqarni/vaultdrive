@@ -354,6 +354,9 @@ func (s *Server) updateMemberRoles(c *ctx) (J, error) {
 	if !r.userID.Valid {
 		return nil, errf(http.StatusUnprocessableEntity, codeNotAllowed, "The user has not joined yet")
 	}
+	// Read before the transaction: a read through s.st.DB inside it would
+	// need a second connection.
+	passwordScope := s.hasPasswordScope(c)
 	err = s.st.Tx(func(tx *sql.Tx) error {
 		held, err := s.memberRoles(tx, r.id)
 		if err != nil {
@@ -383,7 +386,7 @@ func (s *Server) updateMemberRoles(c *ctx) (J, error) {
 			return err
 		}
 		if r.role == memberRoleAdmin && !holdsOrgKeyRole(stored) {
-			if !proved && !s.hasPasswordScope(c) {
+			if !proved && !passwordScope {
 				return errNeedPassword()
 			}
 			if err := demoteMember(tx, r.id); err != nil {
