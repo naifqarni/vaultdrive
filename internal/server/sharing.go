@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"errors"
 	"net/http"
+	"strconv"
 
 	"github.com/naifqarni/vaultdrive/internal/store"
 )
@@ -57,10 +58,18 @@ type member struct {
 	Created                                int64
 }
 
+// memberPermsSQL is the permissions a member holds, for a query that joins
+// members as m and their share as s. When the owner lets editors manage
+// access (EditorsCanShare), editors are administrators of the share, as in
+// Proton: the clients then offer them the share dialog, and the server lets
+// them invite and manage people. Turning the setting off makes them editors
+// again, since what is stored stays the editor role.
+const memberPermsSQL = `CASE WHEN m.permissions=6 AND s.editors_can_share<>0 THEN 22 ELSE m.permissions END`
+
 func getMember(q querier, shareID, userID string) (member, error) {
 	var m member
-	err := q.QueryRow(`SELECT id, address_id, email, inviter_email, permissions, key_packet, key_packet_sig, session_key_sig, created
-		FROM members WHERE share_id=? AND user_id=?`, shareID, userID).
+	err := q.QueryRow(`SELECT m.id, m.address_id, m.email, m.inviter_email, `+memberPermsSQL+`, m.key_packet, m.key_packet_sig, m.session_key_sig, m.created
+		FROM members m JOIN shares s ON s.id=m.share_id WHERE m.share_id=? AND m.user_id=?`, shareID, userID).
 		Scan(&m.ID, &m.AddressID, &m.Email, &m.InviterEmail, &m.Permissions, &m.KeyPacket, &m.KeyPacketSig, &m.SessionKeySig, &m.Created)
 	if errors.Is(err, sql.ErrNoRows) {
 		return m, errNotFound
@@ -255,12 +264,18 @@ func (s *Server) setEditorsCanShare(c *ctx) (J, error) {
 	if err := c.body(&req); err != nil {
 		return nil, err
 	}
-	sh, err := s.manageShare(s.st.DB, c.userID, c.r.PathValue("shareID"))
-	if err != nil {
-		return nil, err
-	}
-	_, err = s.st.DB.Exec(`UPDATE shares SET editors_can_share=? WHERE id=?`, req.Value, sh.ID)
-	return J{}, err
+	return J{}, s.st.TxContext(c.Context(), func(tx *sql.Tx) error {
+		sh, err := s.manageShare(tx, c.userID, c.r.PathValue("shareID"))
+		if err != nil {
+			return err
+		}
+		if _, err := tx.Exec(`UPDATE shares SET editors_can_share=? WHERE id=?`, req.Value, sh.ID); err != nil {
+			return err
+		}
+		// Editors become administrators of the share, or stop being ones:
+		// their apps reload what is shared with them.
+		return notifyShareMembers(tx, `s.id=? AND m.permissions=?`, sh.ID, permWrite)
+	})
 }
 
 func invitationJSON(id, inviter, invitee string, perms int, kp, kpSig string, created int64) J {
@@ -418,7 +433,8 @@ func (s *Server) listMembers(c *ctx) (J, error) {
 	if err != nil {
 		return nil, err
 	}
-	rows, err := s.st.DB.Query(`SELECT id, inviter_email, email, permissions, key_packet, key_packet_sig, session_key_sig, created FROM members WHERE share_id=? ORDER BY created`, sh.ID)
+	rows, err := s.st.DB.Query(`SELECT m.id, m.inviter_email, m.email, `+memberPermsSQL+`, m.key_packet, m.key_packet_sig, m.session_key_sig, m.created
+		FROM members m JOIN shares s ON s.id=m.share_id WHERE m.share_id=? ORDER BY m.created`, sh.ID)
 	if err != nil {
 		return nil, err
 	}
@@ -489,23 +505,73 @@ func (s *Server) removeMember(c *ctx) (J, error) {
 	})
 }
 
+// myInvitations lists the caller's pending invitations, oldest first.
+//
+// ShareTargetTypes[] (repeated) keeps only invitations to those kinds of
+// share; without it every invitation is listed. PageSize limits a page and
+// AnchorID, the last invitation of the previous page, continues after it.
+// More is true only together with an AnchorID: iOS starts over from the first
+// page when More comes without one. An anchor that is gone (answered or
+// withdrawn in between) also starts over; clients collect the IDs in a set.
 func (s *Server) myInvitations(c *ctx) (J, error) {
+	q := c.r.URL.Query()
+	var types map[int]bool
+	for _, key := range []string{"ShareTargetTypes[]", "ShareTargetTypes"} {
+		for _, v := range q[key] {
+			n, err := strconv.Atoi(v)
+			if err != nil {
+				return nil, errBadInput
+			}
+			if types == nil {
+				types = map[int]bool{}
+			}
+			types[n] = true
+		}
+	}
+	size := childrenPageSize
+	if v := q.Get("PageSize"); v != "" {
+		n, err := strconv.Atoi(v)
+		if err != nil || n < 1 {
+			return nil, errBadInput
+		}
+		size = min(n, childrenPageSize)
+	}
 	rows, err := s.st.DB.Query(`SELECT i.id, i.share_id, s.volume_id, l.type FROM invitations i JOIN shares s ON s.id=i.share_id
-		JOIN links l ON l.id=s.link_id WHERE i.invitee_user_id=? ORDER BY i.created`, c.userID)
+		JOIN links l ON l.id=s.link_id WHERE i.invitee_user_id=? ORDER BY i.created, i.id`, c.userID)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	out := []J{}
+	all := []J{}
 	for rows.Next() {
 		var id, shareID, volumeID string
 		var linkType int
 		if err := rows.Scan(&id, &shareID, &volumeID, &linkType); err != nil {
 			return nil, err
 		}
-		out = append(out, J{"VolumeID": volumeID, "ShareID": shareID, "InvitationID": id, "ShareTargetType": targetType(linkType)})
+		if types != nil && !types[targetType(linkType)] {
+			continue
+		}
+		all = append(all, J{"VolumeID": volumeID, "ShareID": shareID, "InvitationID": id, "ShareTargetType": targetType(linkType)})
 	}
-	return J{"Invitations": out, "AnchorID": nil, "More": false}, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	if anchor := q.Get("AnchorID"); anchor != "" {
+		for i, inv := range all {
+			if inv["InvitationID"] == anchor {
+				all = all[i+1:]
+				break
+			}
+		}
+	}
+	out, more := all, len(all) > size
+	var next any
+	if more {
+		out = all[:size]
+		next = out[size-1]["InvitationID"]
+	}
+	return J{"Invitations": out, "AnchorID": next, "More": more}, nil
 }
 
 func (s *Server) getInvitation(c *ctx) (J, error) {

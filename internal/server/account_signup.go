@@ -26,10 +26,13 @@ import (
 //  4. POST /core/v4/keys/setup uploads the locked user key and address keys.
 
 const (
-	defaultSignupQuota  = 5 << 30
-	codeUsernameTaken   = 12106
-	codeEmailTaken      = 12107
-	codeSignupDisabled  = 12087
+	defaultSignupQuota = 5 << 30
+	codeUsernameTaken  = 12106
+	codeEmailTaken     = 12107
+	codeSignupDisabled = 12087
+	// codeTokenInvalid is Proton's USER_CREATE_TOKEN_INVALID: a wrong or
+	// expired verification code. ProtonCore iOS branches on it at /users/check.
+	codeTokenInvalid    = 12087
 	codeKeysAlreadySet  = 2500
 	maxArmoredKeyLength = 64 << 10
 )
