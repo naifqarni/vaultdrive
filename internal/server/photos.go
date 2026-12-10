@@ -324,9 +324,10 @@ func relatedPhotoIDs(q querier, mainID string) ([]string, error) {
 }
 
 // relatedItems renders the secondary photos of a main photo for listings.
-// Inside an album the name hash is the album copy when there is one.
+// Inside an album the name and content hashes are the album copy's when there
+// is one: added photos carry hashes keyed with the album's NodeHashKey.
 func relatedItems(q querier, mainID, albumID string) ([]J, error) {
-	rows, err := q.Query(`SELECT l.id, p.capture_time, p.content_hash, COALESCE(ap.name_hash, l.name_hash, '')
+	rows, err := q.Query(`SELECT l.id, p.capture_time, COALESCE(ap.content_hash, p.content_hash), COALESCE(ap.name_hash, l.name_hash, '')
 		FROM photos p JOIN links l ON l.id=p.link_id LEFT JOIN album_photos ap ON ap.link_id=l.id AND ap.album_id=?
 		WHERE p.main_link_id=? AND l.state=1 ORDER BY l.seq`, albumID, mainID)
 	if err != nil {
@@ -544,6 +545,58 @@ func (s *Server) photoLinkJSON(q querier, a *access, l *link, email string) (J, 
 	out["Photo"] = nil
 	delete(out, "File")
 	return out, nil
+}
+
+// albumMIMEType is the MIME type albums carry (ALBUM_MEDIA_TYPE in the SDK).
+// The iOS Link model requires a string, so an album never sends null.
+const albumMIMEType = "Album"
+
+// legacyAlbumProperties fills the album fields of a flat (legacy) link:
+// AlbumProperties and the album MIME type, with no file or folder properties.
+func legacyAlbumProperties(q querier, l *link, out J) error {
+	_, al, err := getAlbum(q, l.VolumeID, l.ID)
+	if err != nil {
+		return err
+	}
+	count, err := albumPhotoCount(q, l.ID)
+	if err != nil {
+		return err
+	}
+	out["MIMEType"], out["XAttr"] = albumMIMEType, nullStr(l.XAttr)
+	out["AlbumProperties"] = J{"Locked": al.Locked, "CoverLinkID": nullStr(al.Cover), "LastActivityTime": al.LastActivity,
+		"PhotoCount": count, "NodeHashKey": nullStr(l.HashKey)}
+	return nil
+}
+
+// legacyPhotoProperties fills the photo fields of a flat (legacy) file link
+// on a photos volume: PhotoProperties and the Photo of the active revision.
+// Files without photo metadata (drafts, regular volumes) are left as they are.
+func legacyPhotoProperties(q querier, l *link, out, fileProps J) error {
+	p, err := getPhoto(q, l.ID)
+	if errors.Is(err, errNotFound) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	albums, err := photoAlbumsOf(q, l, p.ContentHash)
+	if err != nil {
+		return err
+	}
+	tags, err := photoTags(q, l.ID)
+	if err != nil {
+		return err
+	}
+	out["PhotoProperties"] = J{"Albums": albums, "Tags": tags}
+	if rev, ok := fileProps["ActiveRevision"].(J); ok {
+		related, err := relatedPhotoIDs(q, l.ID)
+		if err != nil {
+			return err
+		}
+		rev["Photo"] = J{"LinkID": l.ID, "CaptureTime": p.CaptureTime, "MainPhotoLinkID": nullStr(p.Main),
+			"RelatedPhotosLinkIDs": related, "Hash": l.NameHash.String, "ContentHash": p.ContentHash, "Exif": nil}
+	}
+	return nil
 }
 
 func (s *Server) loadPhotoLinks(c *ctx) (J, error) {
@@ -1345,7 +1398,7 @@ func (s *Server) insertAlbum(volumeID, parentID string, a *newAlbum) (J, error) 
 		if n >= maxAlbumsPerVolume {
 			return errf(http.StatusUnprocessableEntity, codeAlbumLimit, "Limit of albums per volume reached")
 		}
-		if err := nameConflict(tx, volumeID, root, a.Hash, ""); err != nil {
+		if err := albumLinkNameConflict(tx, volumeID, root, a.Hash, ""); err != nil {
 			return err
 		}
 		if err := s.checkLinkCap(tx, volumeID, 1); err != nil {
@@ -1460,7 +1513,7 @@ func (s *Server) updateAlbum(c *ctx) (J, error) {
 				if ln.OriginalHash == nil || *ln.OriginalHash != l.NameHash.String {
 					return errf(http.StatusUnprocessableEntity, codeInvalidRequirements, "The item was changed in the meantime")
 				}
-				if err := nameConflict(tx, volumeID, l.ParentID.String, *ln.Hash, l.ID); err != nil {
+				if err := albumLinkNameConflict(tx, volumeID, l.ParentID.String, *ln.Hash, l.ID); err != nil {
 					return err
 				}
 				nameSig := nullStr(l.NameSigEmail)
@@ -1545,7 +1598,7 @@ func (s *Server) listAlbumChildren(c *ctx) (J, error) {
 		tag = t
 	}
 	rows, err := s.st.DB.Query(`
-		SELECT l.id, COALESCE(l.active_revision_id,''), l.state, p.capture_time, p.content_hash, ap.name_hash, ap.added, 0, l.seq
+		SELECT l.id, COALESCE(l.active_revision_id,''), l.state, p.capture_time, ap.content_hash, ap.name_hash, ap.added, 0, l.seq
 		FROM album_photos ap JOIN links l ON l.id=ap.link_id JOIN photos p ON p.link_id=l.id
 		WHERE ap.album_id=?1 AND p.main_link_id IS NULL AND l.state IN (1,2)
 		UNION ALL
@@ -1711,6 +1764,25 @@ func (s *Server) addToAlbum(c *ctx) (J, error) {
 		responses = append(responses, r)
 	}
 	return J{"Code": codeOKMany, "Responses": responses}, nil
+}
+
+// albumLinkNameConflict checks the name hash of an album being created or
+// renamed. Album names may repeat: the iOS app's UpdateAlbumRequest says
+// duplicate album names are allowed, and Proton's API lists no 2500 for
+// creating or updating an album. An album still may not take the name of a
+// photo or folder beside it in the photos root.
+func albumLinkNameConflict(q querier, volumeID, parentID, hash, exceptID string) error {
+	var id string
+	err := q.QueryRow(`SELECT id FROM links WHERE volume_id=? AND parent_id=? AND name_hash=? AND state IN (0,1) AND id<>? AND type<>? LIMIT 1`,
+		volumeID, parentID, hash, exceptID, linkAlbum).Scan(&id)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	return &apiError{Status: http.StatusUnprocessableEntity, Code: codeAlreadyExists,
+		Message: "A file or folder with that name already exists", Details: J{"ConflictLinkID": id}}
 }
 
 // albumNameConflict reports a name hash already used in an album, by an
