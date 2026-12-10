@@ -45,7 +45,7 @@ server only ever receives encrypted blocks, through the same upload path as any 
 | `install.sh` | downloads the editor and x2t at pinned versions and checksums into a built app |
 
 `web/build.sh` and `e2e/scripts/build-client.sh` run `office.mjs` and `install.sh`. The editor
-adds about 600 MB to the vaultdrive-web image (300 MB plus Brotli copies, which Caddy serves to
+adds about 850 MB to the vaultdrive-web image (550 MB with the dictionaries, plus Brotli copies, which Caddy serves to
 browsers that accept them).
 
 ## Licensing
@@ -59,7 +59,14 @@ parts, which the links in LICENSE.md do as long as the versions are unchanged.
 
 - One editor at a time per file: there is no co-editing yet. Two people saving the same file
   make two revisions, and the later one wins.
-- x2t imports spreadsheet cells stored as inline strings (as some generators, e.g. openpyxl,
-  write them) wrongly: every such cell shows the sheet's first string. Excel, LibreOffice and
-  ONLYOFFICE write shared strings, which import correctly.
-- Spell checking is off (the dictionaries are not installed).
+- x2t imports spreadsheet cells stored as inline strings (as openpyxl, pandas and many exporters
+  write them) wrongly: every such cell shows the sheet's first string. editor.js rewrites such
+  cells as shared strings before the import (`fixInlineStrings`), so they open correctly.
+
+## Spell check
+
+The editor checks spelling in the browser (Hunspell in WebAssembly) with the dictionaries
+installed under `oo/dictionaries`. Nothing is sent anywhere. All of CryptPad's languages are
+installed by default (about 260 MB with their Brotli copies); set `OFFICE_DICTIONARIES` for
+`install.sh` (or as a build argument) to a space-separated list such as `"en_US ar fr_FR"` to keep
+only those, or to `none`.
