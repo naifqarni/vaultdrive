@@ -66,6 +66,8 @@ node "$here/../web/scripts/office.mjs" "$src"
 node "$here/../web/scripts/org-sso.mjs" "$src"
 # Teams: the contact group editor's "Share with members as a team" checkbox.
 node "$here/../web/scripts/teams.mjs" "$src"
+# Post-quantum keys by default (web/scripts/pqc-default.mjs).
+node "$here/../web/scripts/pqc-default.mjs" "$src"
 # The production patches web/build.sh also applies: layout fixes, the Files page look, Arabic.
 node "$here/../web/scripts/layout-fixes.mjs" "$src"
 node "$here/../web/scripts/files-look.mjs" "$src"

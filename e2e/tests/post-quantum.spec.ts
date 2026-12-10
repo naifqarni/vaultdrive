@@ -1,14 +1,14 @@
 /**
  * Post-quantum keys (docs/crypto.md, section 10), end to end:
- *  - the Account app's Encryption and keys page offers "Enable post-quantum protection";
- *  - the opt-in asks for the password, turns SupportPgpV6Keys on, adds a v6 user key, re-encrypts
- *    the address key tokens to it and adds a v6 address key;
- *  - the address then lists the v6 key first, next to the v4 one;
- *  - Drive, signed in as that user, creates a folder, uploads a file and downloads it intact.
+ *  - a new account's first Drive sign-in gives it post-quantum keys without any prompt
+ *    (web/scripts/pqc-default.mjs): SupportPgpV6Keys, a v6 user key, the address key tokens
+ *    re-encrypted to it and a v6 address key, listed first next to the v4 one;
+ *  - the Account app's Encryption and keys page says post-quantum protection is on;
+ *  - Drive creates a folder, uploads a file and downloads it intact.
  *
- * The opt-in cannot be undone, so it runs on its own account: E2E_PQ_USERNAME and
- * E2E_PQ_PASSWORD, a fresh user (scripts/pq-user.sh makes one). Without them it is skipped.
- * Screenshots: results/post-quantum-*.png.
+ * It needs an account without post-quantum keys: E2E_PQ_USERNAME and E2E_PQ_PASSWORD, a fresh
+ * user (scripts/pq-user.sh makes one). Without them it is skipped.
+ * Screenshots: results/post-quantum-*.png. The Account app part needs E2E_BUILD_ACCOUNT=1.
  */
 import { type Page, expect, test } from '@playwright/test';
 import { readFileSync } from 'node:fs';
@@ -54,36 +54,22 @@ test.beforeEach(() => {
     test.skip(!username || !password, 'Set E2E_PQ_USERNAME and E2E_PQ_PASSWORD (a fresh user: scripts/pq-user.sh).');
 });
 
-test('enable post-quantum protection', async ({ page }) => {
+test('Drive gives a new account post-quantum keys at its first sign-in', async ({ page }) => {
     const recorder = new ApiRecorder();
     recorder.watch(page);
     try {
-        await signIn(page, `${accountURL}/login`);
-        await page.waitForURL(/\/u\/\d|\/apps/, { timeout: 60_000 });
-        await page.goto(`${accountURL}/u/0/mail/encryption-keys`);
-        const optIn = page.getByTestId('postQuantumOptIn');
-        await expect(optIn).toBeVisible({ timeout: 60_000 });
-        await page.screenshot({ path: 'results/post-quantum-settings.png' });
-        await optIn.click();
+        await handleOnboarding(page);
+        // Every addresses answer; the last one is read once the upgrade's calls are done.
+        const addressAnswers: Promise<any>[] = [];
+        page.on('response', (r) => {
+            if (r.url().includes('/core/v4/addresses') && r.request().method() === 'GET' && r.ok()) {
+                addressAnswers.push(r.json().catch(() => undefined));
+            }
+        });
+        await signIn(page, '/login');
+        await expect(page.getByTestId('toolbar-new-folder')).toBeVisible({ timeout: 90_000 });
 
-        const confirm = page.locator('.modal-two-dialog').last();
-        await expect(confirm).toContainText('Enable post-quantum protection?');
-        // "I understand that I will no longer be able to sign in to older versions of Proton apps."
-        await confirm.getByRole('checkbox').check();
-        await confirm.getByRole('button', { name: 'Enable and generate keys' }).click();
-        // The password prompt.
-        const auth = page.locator('.modal-two-dialog').last();
-        await expect(auth).toContainText('Verify it’s you');
-        await auth.locator('input[type=password]').fill(password);
-        await page.keyboard.press('Enter');
-
-        const addresses = page.waitForResponse(
-            (r) => r.url().includes('/core/v4/addresses') && r.request().method() === 'GET' && recorder.find('POST', '/core/v4/keys/address').length > 0,
-            { timeout: 120_000 }
-        );
-        await expect(page.getByText('Post-quantum protection is on')).toBeVisible({ timeout: 120_000 });
-        await page.screenshot({ path: 'results/post-quantum-enabled.png' });
-
+        // No prompt: the server takes the first post-quantum keys right after a sign-in.
         for (const [method, path] of [
             ['PUT', '/core/v4/settings/flags'],
             ['POST', '/core/v4/keys/user'],
@@ -94,16 +80,25 @@ test('enable post-quantum protection', async ({ page }) => {
             expect(calls.length, `${method} ${path} called`).toBeGreaterThan(0);
             expect(calls.every((c) => c.status === 200), `${method} ${path} answered 200`).toBe(true);
         }
+        expect(recorder.find('PUT', '/core/v4/users/password')).toHaveLength(0);
 
-        // The address now has a v6 primary key, listed first, and keeps its v4 primary key.
-        const { Addresses } = await (await addresses).json();
-        const keys = Addresses[0].Keys as { Primary: number; PublicKey: string }[];
+        // The address has a v6 primary key, listed first, and keeps its v4 primary key.
+        const answers = (await Promise.all(addressAnswers)).filter(Boolean);
+        const keys = answers[answers.length - 1].Addresses[0].Keys as { Primary: number; PublicKey: string }[];
         expect(keys.map((k) => armoredKeyVersion(k.PublicKey))).toEqual([6, 4]);
         expect(keys.map((k) => k.Primary)).toEqual([1, 1]);
-        await page.getByRole('button', { name: 'Done' }).click();
     } finally {
         await recorder.attach(test.info());
     }
+});
+
+test('the Account app shows post-quantum protection on', async ({ page }) => {
+    await signIn(page, `${accountURL}/login`);
+    await page.waitForURL(/\/u\/\d|\/apps/, { timeout: 60_000 });
+    await page.goto(`${accountURL}/u/0/mail/encryption-keys`);
+    await expect(page.getByText('Support for post-quantum keys is enabled for your account.')).toBeVisible({ timeout: 60_000 });
+    await expect(page.getByTestId('postQuantumResumeKeyGeneration')).toHaveCount(0);
+    await page.screenshot({ path: 'results/post-quantum-settings.png' });
 });
 
 test('Drive works with post-quantum keys', async ({ page }) => {

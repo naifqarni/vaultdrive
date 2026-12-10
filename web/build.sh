@@ -29,6 +29,8 @@
 #     our own translation of the rest in web/locales/ar_SA.json (web/scripts/add-arabic.mjs).
 #   - Teams: one checkbox in the contact group editor makes a group a team
 #     (web/scripts/teams.mjs, internal/server/contact_groups.go).
+#   - Post-quantum keys by default: Drive and the Account app give an account without them
+#     post-quantum keys in the background after sign-in (web/scripts/pqc-default.mjs).
 #   - Layout: a few fixes for phone-sized screens and right-to-left text
 #     (web/scripts/layout-fixes.mjs).
 #   - Activity: one page Proton's Drive does not have, who did what and when, with its own
@@ -150,6 +152,7 @@ build_drive() {
     brand "$src"
     minimal "$src" drive account
     node "$repo/web/scripts/teams.mjs" "$src"
+    node "$repo/web/scripts/pqc-default.mjs" "$src"
     node "$repo/web/scripts/layout-fixes.mjs" "$src"
     node "$repo/web/scripts/activity.mjs" "$src"
     node "$repo/web/scripts/watermark.mjs" "$src"

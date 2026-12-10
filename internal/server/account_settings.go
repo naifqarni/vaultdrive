@@ -355,7 +355,11 @@ func (s *Server) createAddressKey(c *ctx) (J, error) {
 		return nil, err
 	}
 	if existing > 0 {
-		if _, err := s.requirePassword(c, body.srpProof); err != nil {
+		version := 0
+		if k, err := parseLockedKey(req.PrivateKey); err == nil {
+			version = keyVersion(k)
+		}
+		if err := s.passwordOrPQUpgrade(c, body.srpProof, version, req.AddressID); err != nil {
 			return nil, err
 		}
 	}

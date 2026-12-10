@@ -1,0 +1,90 @@
+#!/usr/bin/env node
+// Post-quantum keys by default (docs/crypto.md, section 10).
+//
+//   node web/scripts/pqc-default.mjs <WebClients checkout>
+//
+// Proton's web apps make post-quantum keys only when a user opts in on the Encryption and keys
+// page. A vaultdrive server gives every account those keys: this adds web/pqc/pqcAutoUpgrade.ts
+// to the checkout and runs it when Drive or the Account app has loaded. Accounts that already
+// have the keys are left as they are; new accounts get them at their first sign-in, right after
+// sign-up, before Drive makes their first volume.
+//
+// Like the other scripts in this folder, every patch is a plain text replacement that warns and
+// is skipped when the upstream code has moved, and it edits tracked files only (plus the one new
+// file), so `git checkout -- . && git clean -f packages` undoes it.
+import { copyFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const src = process.argv[2];
+if (!src || !existsSync(join(src, 'packages'))) {
+    console.error('usage: node web/scripts/pqc-default.mjs <WebClients checkout>');
+    process.exit(2);
+}
+const here = dirname(fileURLToPath(import.meta.url));
+
+let applied = 0;
+let warnings = 0;
+
+function patch(file, why, edits) {
+    const path = join(src, file);
+    if (!existsSync(path)) {
+        return;
+    }
+    let text = readFileSync(path, 'utf8');
+    for (const [find, to] of edits) {
+        if (text.includes(to)) {
+            continue; // already applied
+        }
+        if (!text.includes(find)) {
+            console.warn(`pqc-default: warning: ${file}: ${why}: ${find.slice(0, 80)} not found, skipped`);
+            warnings++;
+            continue;
+        }
+        text = text.replace(find, to);
+        applied++;
+    }
+    writeFileSync(path, text);
+}
+
+copyFileSync(join(here, '../pqc/pqcAutoUpgrade.ts'), join(src, 'packages/account/addressKeys/pqcAutoUpgrade.ts'));
+
+// The new file is reached through @proton/account's exports map.
+patch('packages/account/package.json', 'export the upgrade', [
+    [
+        '        "./addressKeys/pqcActions": "./addressKeys/pqcActions.ts",\n',
+        '        "./addressKeys/pqcActions": "./addressKeys/pqcActions.ts",\n        "./addressKeys/pqcAutoUpgrade": "./addressKeys/pqcAutoUpgrade.ts",\n',
+    ],
+]);
+
+const postLoad = '        await bootstrap.postLoad({ appName, authentication, ...userData, history });\n';
+const importLine = ["import { ", "import { autoUpgradePqc } from '@proton/account/addressKeys/pqcAutoUpgrade';\nimport { "];
+// Drive waits for it (20 seconds at most), once its event loop runs and before it shows any files: a new account's
+// first volume is then made with the post-quantum address key. Later sign-ins find the keys in
+// place and wait for nothing.
+const started = '        eventManager.start();\n';
+patch('applications/drive/src/app/bootstrap.ts', 'upgrade to post-quantum keys before Drive starts', [
+    [
+        started,
+        started +
+            '        // vaultdrive: post-quantum keys by default (web/scripts/pqc-default.mjs).\n' +
+            '        await Promise.race([\n' +
+            "            store.dispatch(autoUpgradePqc()).catch((e: unknown) => console.warn('post-quantum keys', e)),\n" +
+            '            new Promise((resolve) => setTimeout(resolve, 20_000)),\n' +
+            '        ]);\n',
+    ],
+    importLine,
+]);
+// The Account app runs it in the background, once its event managers are in the store.
+const complete = "        dispatch(bootstrapEvent({ type: 'complete' }));\n";
+patch('applications/account/src/app/private-app/bootstrap.ts', 'start the post-quantum upgrade after the app loads', [
+    [
+        complete,
+        complete +
+            '        // vaultdrive: post-quantum keys by default (web/scripts/pqc-default.mjs).\n' +
+            "        void store.dispatch(autoUpgradePqc()).catch((e: unknown) => console.warn('post-quantum keys', e));\n",
+    ],
+    importLine,
+]);
+
+console.log(`pqc-default: ${applied} patches applied${warnings ? `, ${warnings} warnings` : ''}`);

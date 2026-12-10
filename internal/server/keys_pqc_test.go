@@ -79,6 +79,57 @@ func keyVersionOf(t *testing.T, armored string) int {
 	return k.GetVersion()
 }
 
+// TestPostQuantumDefaultUpgrade is the web apps' background upgrade
+// (web/pqc/pqcAutoUpgrade.ts): right after a sign-in the account's first v6
+// keys are taken without the password, and nothing more is.
+func TestPostQuantumDefaultUpgrade(t *testing.T) {
+	c, st := newAlice(t)
+	const email = "alice@example.test"
+	const password = "correct horse"
+	salts := c.ok("GET", "/core/v4/keys/salts", nil)["KeySalts"].([]any)
+	keySalt, _ := base64.StdEncoding.DecodeString(salts[0].(J)["KeySalt"].(string))
+	keyPass, err := account.KeyPassphrase([]byte(password), keySalt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	addrID := c.ok("GET", "/core/v4/addresses", nil)["Addresses"].([]any)[0].(J)["ID"].(string)
+	userKey, err := c.unlockUserKey(password)
+	if err != nil {
+		t.Fatal(err)
+	}
+	userKR, _ := crypto.NewKeyRing(userKey)
+	pqUser := pqKey(t, email)
+
+	// Outside the window (signed in long ago) the password is needed.
+	if _, err := st.DB.Exec(`UPDATE users SET pq_upgrade_until=0`); err != nil {
+		t.Fatal(err)
+	}
+	c.ok("PUT", "/core/v4/settings/flags", J{"SupportPgpV6Keys": 1})
+	c.refused("POST", "/core/v4/keys/user", J{"Primary": 1, "PrivateKey": lockPQ(t, pqUser, keyPass)}, 403, 9101)
+
+	// A sign-in opens it.
+	if status, res := c.login("alice", password); status != 200 {
+		t.Fatalf("login: %v", res)
+	}
+	c.ok("POST", "/core/v4/keys/user", J{"Primary": 1, "PrivateKey": lockPQ(t, pqUser, keyPass)})
+	c.refused("POST", "/core/v4/keys/user", J{"Primary": 1, "PrivateKey": lockPQ(t, pqKey(t, email), keyPass)}, 403, 9101)
+	c.refused("POST", "/core/v4/keys/user", J{"Primary": 1, "PrivateKey": lockedKeyArm(t, email, keyPass)}, 403, 9101)
+	c.ok("PUT", "/core/v4/keys/tokens", J{"AddressKeyTokens": []J{}})
+	c.ok("POST", "/core/v4/keys/address", pqAddressKey(t, pqUser, addrID, email, 1))
+	c.refused("POST", "/core/v4/keys/address", pqAddressKey(t, pqUser, addrID, email, 1), 403, 9101)
+	c.refused("POST", "/core/v4/keys/address", addressKey(t, userKR, addrID, email, 1), 403, 9101)
+	keys := c.ok("GET", "/core/v4/addresses/"+addrID, nil)["Address"].(J)["Keys"].([]any)
+	if len(keys) != 2 || keyVersionOf(t, keys[0].(J)["PublicKey"].(string)) != 6 {
+		t.Fatalf("address keys after the upgrade: %v", keys)
+	}
+}
+
+func lockedKeyArm(t *testing.T, email string, pass []byte) string {
+	t.Helper()
+	_, arm := lockedKey(t, email, pass)
+	return arm
+}
+
 // TestPostQuantumOptIn runs the Account app's post-quantum opt-in
 // (@proton/account/addressKeys/pqcActions.ts) against the server: the toggle
 // and session checks that show it, the flag, a v6 user key, the address key
@@ -146,13 +197,14 @@ func TestPostQuantumOptIn(t *testing.T) {
 	c.refused("POST", "/core/v4/keys/user", J{"Primary": 1, "PrivateKey": pqUserArm}, 422, 2011)
 	c.refused("POST", "/core/v4/keys/address", pqAddressKey(t, pqUser, addrID, email, 1), 422, 2011)
 
-	// The flag is refused while an app that cannot read v6 keys is signed in.
-	c.refused("PUT", "/core/v4/settings/flags", J{"SupportPgpV6Keys": 1}, 422, 2011)
+	// Post-quantum keys are the default: an app that cannot read v6 keys
+	// is reported, and does not hold the flag back.
 	c.refused("PUT", "/core/v4/settings/flags", J{"SupportPgpV6Keys": 2}, 422, 2001)
 	setApp("web-account@5.0.999.0")
 	if v := session()["PgpV6Capable"]; v != true {
 		t.Fatalf("web session: PgpV6Capable %v, want true", v)
 	}
+	setApp("ios-drive@1.30.0")
 	flags := c.ok("PUT", "/core/v4/settings/flags", J{"SupportPgpV6Keys": 1})["UserSettings"].(J)["Flags"].(J)
 	if flags["SupportPgpV6Keys"] != float64(1) {
 		t.Fatalf("flags: %v", flags)

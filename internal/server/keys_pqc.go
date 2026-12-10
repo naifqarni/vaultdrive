@@ -7,6 +7,7 @@ import (
 	"errors"
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/ProtonMail/gopenpgp/v2/crypto"
 
@@ -34,6 +35,13 @@ import (
 //
 // The server refuses v6 keys from accounts that did not opt in, so that a
 // client which cannot read them never finds one on its own account.
+//
+// On this server post-quantum keys are the default: the web apps run the same
+// steps in the background after every sign-in until the account has its keys
+// (web/scripts/pqc-default.mjs). The app has the key password then but not
+// the login password, so for pqUpgradeWindow after a sign-in the server takes
+// the account's first v6 user key, the token re-encryption and each address's
+// first v6 key without the password. Further keys still need it.
 
 func (s *Server) postQuantumRoutes() {
 	s.handle("POST /core/v4/keys/user", true, s.createUserKey)
@@ -47,6 +55,56 @@ func (s *Server) postQuantumRoutes() {
 	s.handle("GET /mail/v4/forwardings/incoming", true, func(c *ctx) (J, error) {
 		return J{"IncomingAddressForwardings": []any{}, "Total": 0}, nil
 	})
+}
+
+// pqUpgradeWindow is how long after a sign-in the account's first
+// post-quantum keys are taken without the password.
+const pqUpgradeWindow = 15 * time.Minute
+
+// openPQUpgrade starts the window after a sign-in.
+func (s *Server) openPQUpgrade(userID string) error {
+	_, err := s.st.DB.Exec(`UPDATE users SET pq_upgrade_until=? WHERE id=?`, time.Now().Add(pqUpgradeWindow).Unix(), userID)
+	return err
+}
+
+// pqUpgradeOpen reports whether the user signed in within pqUpgradeWindow.
+func pqUpgradeOpen(q querier, userID string) (bool, error) {
+	var until int64
+	if err := q.QueryRow(`SELECT pq_upgrade_until FROM users WHERE id=?`, userID).Scan(&until); err != nil {
+		return false, err
+	}
+	return until >= time.Now().Unix(), nil
+}
+
+// firstV6Key reports whether a v6 key would be the first of its kind: the
+// user's first v6 user key (addressID "") or an address's first v6 key, so
+// that the sign-in window lets in the upgrade and nothing more.
+func firstV6Key(q querier, userID, addressID string) (bool, error) {
+	var n int
+	var err error
+	if addressID == "" {
+		err = q.QueryRow(`SELECT COUNT(*) FROM user_keys WHERE user_id=? AND key_version=6`, userID).Scan(&n)
+	} else {
+		err = q.QueryRow(`SELECT COUNT(*) FROM address_keys WHERE address_id=? AND key_version=6`, addressID).Scan(&n)
+	}
+	return n == 0, err
+}
+
+// passwordOrPQUpgrade is requirePassword, except that during the sign-in
+// window a first v6 key (firstV6Key) passes without it.
+func (s *Server) passwordOrPQUpgrade(c *ctx, p srpProof, version int, addressID string) error {
+	_, perr := s.requirePassword(c, p)
+	if perr == nil || version != 6 || p.SRPSession != "" {
+		return perr
+	}
+	open, err := pqUpgradeOpen(s.st.DB, c.userID)
+	if err != nil || !open {
+		return perr
+	}
+	if first, err := firstV6Key(s.st.DB, c.userID, addressID); err != nil || !first {
+		return perr
+	}
+	return nil
 }
 
 // addressKeyOrder lists an address's keys primary first and, of the two
@@ -110,44 +168,28 @@ func pgpV6Capable(appVersion string) any {
 	return strings.HasPrefix(app, "web-")
 }
 
-// checkV6Opt validates a change of Flags.SupportPgpV6Keys. Turning it on
-// needs every session of the user on an app that reads v6 keys; turning it
-// off is refused once the account holds v6 keys, which only clients that
-// read them can use.
+// checkV6Opt validates a change of Flags.SupportPgpV6Keys: 0 or 1, and not
+// back to 0 once the account holds v6 keys, which only clients that read them
+// can use. Apps that cannot read v6 keys (PgpV6Capable false) do not hold it
+// back: post-quantum keys are this server's default.
 func (s *Server) checkV6Opt(c *ctx, value any) error {
 	v, ok := value.(float64)
 	if !ok || (v != 0 && v != 1) {
 		return errf(http.StatusUnprocessableEntity, codeInvalidValue, "SupportPgpV6Keys must be 0 or 1")
 	}
-	if v == 0 {
-		var n int
-		if err := s.st.DB.QueryRow(`SELECT (SELECT COUNT(*) FROM user_keys WHERE user_id=? AND key_version=6) +
-			(SELECT COUNT(*) FROM address_keys k JOIN addresses a ON a.id=k.address_id WHERE a.user_id=? AND k.key_version=6)`,
-			c.userID, c.userID).Scan(&n); err != nil {
-			return err
-		}
-		if n > 0 {
-			return errf(http.StatusUnprocessableEntity, codeNotAllowed, "The account already has post-quantum keys")
-		}
+	if v == 1 {
 		return nil
 	}
-	rows, err := s.st.DB.QueryContext(c.Context(), `SELECT COALESCE(i.app_version,'') FROM sessions s
-		LEFT JOIN session_info i ON i.uid=s.uid WHERE s.user_id=?`, c.userID)
-	if err != nil {
+	var n int
+	if err := s.st.DB.QueryRow(`SELECT (SELECT COUNT(*) FROM user_keys WHERE user_id=? AND key_version=6) +
+		(SELECT COUNT(*) FROM address_keys k JOIN addresses a ON a.id=k.address_id WHERE a.user_id=? AND k.key_version=6)`,
+		c.userID, c.userID).Scan(&n); err != nil {
 		return err
 	}
-	defer rows.Close()
-	for rows.Next() {
-		var ver string
-		if err := rows.Scan(&ver); err != nil {
-			return err
-		}
-		if pgpV6Capable(ver) == false {
-			return errf(http.StatusUnprocessableEntity, codeNotAllowed,
-				"An app signed in to this account cannot use post-quantum keys: sign it out first")
-		}
+	if n > 0 {
+		return errf(http.StatusUnprocessableEntity, codeNotAllowed, "The account already has post-quantum keys")
 	}
-	return rows.Err()
+	return nil
 }
 
 // createUserKey adds a user key, as the post-quantum opt-in does. It needs
@@ -163,14 +205,14 @@ func (s *Server) createUserKey(c *ctx) (J, error) {
 	if err := c.body(&body); err != nil {
 		return nil, err
 	}
-	if _, err := s.requirePassword(c, body.srpProof); err != nil {
-		return nil, err
-	}
 	k, err := parseLockedKey(body.PrivateKey)
 	if err != nil {
 		return nil, err
 	}
 	version := keyVersion(k)
+	if err := s.passwordOrPQUpgrade(c, body.srpProof, version, ""); err != nil {
+		return nil, err
+	}
 	id := store.NewID()
 	primary := body.Primary
 	err = s.st.TxContext(c.Context(), func(tx *sql.Tx) error {
@@ -209,7 +251,7 @@ func (s *Server) createUserKey(c *ctx) (J, error) {
 // user key. Each entry carries a new key packet for the token's data packet,
 // which does not change, and a new signature over the token. A bad key
 // packet would leave the address key unreadable, so this needs the password
-// as well.
+// as well, or the sign-in window once the account has its v6 user key.
 func (s *Server) replaceAddressKeyTokens(c *ctx) (J, error) {
 	var body struct {
 		AddressKeyTokens []struct{ AddressKeyID, KeyPacket, Signature string }
@@ -219,7 +261,12 @@ func (s *Server) replaceAddressKeyTokens(c *ctx) (J, error) {
 		return nil, err
 	}
 	if _, err := s.requirePassword(c, body.srpProof); err != nil {
-		return nil, err
+		// The upgrade re-encrypts the tokens to the v6 user key it just made.
+		open, oerr := pqUpgradeOpen(s.st.DB, c.userID)
+		noV6, ferr := firstV6Key(s.st.DB, c.userID, "")
+		if oerr != nil || ferr != nil || !open || noV6 || body.SRPSession != "" {
+			return nil, err
+		}
 	}
 	for _, t := range body.AddressKeyTokens {
 		if _, err := cryptocompat.ValidateKeyPacket(t.KeyPacket); err != nil {
