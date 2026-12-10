@@ -16,7 +16,8 @@ It shows:
   cannot go below what the organization already uses. A user's quota in an organization
   comes out of that storage, whether the organization's admin or the operator sets it.
   *Suspend* locks every account of the organization out at once: sessions end, sign-in is
-  refused and public links stop working, and the data is kept. *Delete* removes the
+  refused and public links stop working, and the data is kept. Unsuspending it lifts the
+  suspension of every account in it, also of one you had suspended by itself before. *Delete* removes the
   organization with all of its accounts and their files, after you type its name; it
   cannot be undone.
 - **Audit log**: security-relevant actions, newest first: sign-ins, password and two-factor
