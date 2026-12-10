@@ -186,6 +186,7 @@ type access struct {
 	userID, volumeID string
 	owner            bool
 	public           bool              // a visitor of a public link
+	orgDrive         bool              // the volume is an organization's shared drive
 	roots            map[string]int    // share root link ID -> permissions
 	rootShares       map[string]string // share root link ID -> the member's share ID
 }
@@ -221,19 +222,19 @@ func (s *Server) volumeAccess(userID, volumeID string) (*access, error) {
 }
 
 func (s *Server) volumeAccessIn(q querier, userID, volumeID string) (*access, error) {
-	var owner string
-	err := q.QueryRow(`SELECT user_id FROM volumes WHERE id=? AND state=1`, volumeID).Scan(&owner)
+	var owner, orgID string
+	err := q.QueryRow(`SELECT user_id, org_id FROM volumes WHERE id=? AND state=1`, volumeID).Scan(&owner, &orgID)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, errNotFound
 	}
 	if err != nil {
 		return nil, err
 	}
-	a := &access{userID: userID, volumeID: volumeID, owner: owner == userID, roots: map[string]int{}, rootShares: map[string]string{}}
+	a := &access{userID: userID, volumeID: volumeID, owner: owner == userID, orgDrive: orgID != "", roots: map[string]int{}, rootShares: map[string]string{}}
 	if a.owner {
 		return a, nil
 	}
-	rows, err := q.Query(`SELECT s.link_id, s.id, m.permissions FROM members m JOIN shares s ON s.id=m.share_id
+	rows, err := q.Query(`SELECT s.link_id, s.id, `+memberPermsSQL+` FROM members m JOIN shares s ON s.id=m.share_id
 		WHERE m.user_id=? AND s.volume_id=? ORDER BY s.created, s.id`, userID, volumeID)
 	if err != nil {
 		return nil, err
@@ -413,6 +414,15 @@ func (s *Server) linkJSONFrom(q querier, a *access, l *link, ownerEmail string, 
 				return nil, err
 			}
 		}
+	}
+	if a.owner && a.orgDrive && !l.ParentID.Valid && sharing != nil {
+		// The holder of a shared drive is its administrator, and clients
+		// only see that as a membership: they take a volume other than "My
+		// files" without one for a synced computer, which is read-only.
+		if membership, err = s.holderMembershipJSON(q, shareID); err != nil {
+			return nil, err
+		}
+		directPerms = permAdmin
 	}
 	if sharing != nil && b != nil {
 		if urlID, ok := b.urlOf[shareID]; ok {
@@ -685,7 +695,7 @@ func (s *Server) shareJSON(userID, shareID string) (J, error) {
 		addressID, perms = m.AddressID, m.Permissions
 		// The stored passphrase is encrypted to the owner; the member opens it
 		// with the key packet the inviter made for them.
-		pass = withKeyPacket(pass, m.KeyPacket)
+		pass = withExtraKeyPacket(pass, m.KeyPacket)
 		memberships = []J{{
 			"MemberID": m.ID, "ShareID": shareID, "AddressID": m.AddressID, "AddressKeyID": addressKeyID, "Inviter": m.InviterEmail,
 			"Permissions": m.Permissions, "KeyPacket": m.KeyPacket, "KeyPacketSignature": m.KeyPacketSig,
@@ -719,6 +729,25 @@ func ownerMembership(shareID, addressID, addressKeyID, creator, passphrase strin
 		"Permissions": permAdmin, "KeyPacket": keyPacket, "KeyPacketSignature": nil, "SessionKeySignature": nil, "State": 1,
 		"CreateTime": created, "ModifyTime": created, "CreationTime": created, "Unlockable": true,
 	}
+}
+
+// holderMembershipJSON is the membership block on the root folder of an
+// organization's shared drive for the administrator who holds it: the
+// share passphrase as it is, encrypted to their own address key.
+func (s *Server) holderMembershipJSON(q querier, shareID string) (J, error) {
+	var addressID, key, pass, passSig, creator string
+	var created int64
+	if err := q.QueryRow(`SELECT address_id, key, passphrase, passphrase_sig, creator, created FROM shares WHERE id=?`, shareID).
+		Scan(&addressID, &key, &pass, &passSig, &creator, &created); err != nil {
+		return nil, err
+	}
+	owner := ownerMembership(shareID, addressID, "", creator, pass, created)
+	return J{
+		"ShareID": shareID, "MembershipID": owner["MemberID"], "AddressID": addressID, "Permissions": permAdmin,
+		"InviteTime": created, "InviterEmail": creator, "MemberSharePassphraseKeyPacket": owner["KeyPacket"],
+		"InviterSharePassphraseKeyPacketSignature": nil, "InviteeSharePassphraseSessionKeySignature": nil,
+		"SharePassphrase": pass, "SharePassphraseSignature": passSig, "ShareCreatorEmail": creator, "ShareKey": key,
+	}, nil
 }
 
 func (s *Server) getShare(c *ctx) (J, error) {
@@ -1012,6 +1041,8 @@ func (s *Server) moveLink(c *ctx) (J, error) {
 	var req struct {
 		ParentLinkID, NodePassphrase, Name, Hash, OriginalHash      string
 		NodePassphraseSignature, SignatureEmail, NameSignatureEmail *string
+		// ContentHash comes for photos only: the content hash re-keyed with the new parent's hash key.
+		ContentHash *string
 	}
 	if err := c.body(&req); err != nil {
 		return nil, err
@@ -1077,6 +1108,12 @@ func (s *Server) moveLink(c *ctx) (J, error) {
 			name_signature_email=?, name_hash=?, modified=? WHERE id=?`,
 			req.ParentLinkID, req.NodePassphrase, sig, sigEmail, req.Name, nameSigEmail, req.Hash, store.Now(), l.ID); err != nil {
 			return err
+		}
+		// A photo's content hash is keyed with its parent's hash key, so the client re-keys it on a move.
+		if req.ContentHash != nil && *req.ContentHash != "" {
+			if _, err := tx.Exec(`UPDATE photos SET content_hash=? WHERE link_id=?`, *req.ContentHash, l.ID); err != nil {
+				return err
+			}
 		}
 		// Clients drop the node from the old folder on the delete event of the old parent.
 		if err := addEvent(tx, volumeID, evUpdateMeta, &link{ID: l.ID, ParentID: sql.NullString{String: req.ParentLinkID, Valid: true}, State: l.State}); err != nil {
