@@ -9,6 +9,7 @@ DELETE /contacts/v4/contacts
 DELETE /core/v4/auth
 DELETE /core/v4/labels
 DELETE /core/v4/labels/{id}
+DELETE /core/v4/logs/auth
 DELETE /core/v4/members/me/unprivatize
 DELETE /core/v4/members/{id}
 DELETE /core/v4/members/{id}/unprivatize
@@ -44,6 +45,8 @@ GET /account/organization/events/organization/event-types
 GET /account/v1/access/incoming
 GET /account/v1/access/outgoing
 GET /account/v1/session-verifications
+GET /account/v4/breaches
+GET /account/v4/breaches/unread/count
 GET /addresses
 GET /auth/modulus
 GET /auth/v4/devices
@@ -99,6 +102,7 @@ GET /core/v4/keys/signedkeylist
 GET /core/v4/keys/signedkeylists
 GET /core/v4/labels
 GET /core/v4/labels/available
+GET /core/v4/logs/auth
 GET /core/v4/members
 GET /core/v4/members/devices/pending
 GET /core/v4/members/me
@@ -118,6 +122,7 @@ GET /core/v4/organizations/logo/{logoId}
 GET /core/v4/organizations/members/without-recovery/count
 GET /core/v4/organizations/settings
 GET /core/v4/organizations/sharing-policy
+GET /core/v4/organizations/sso
 GET /core/v4/pushes/active
 GET /core/v4/referrals/info
 GET /core/v4/saml/configs
@@ -471,6 +476,7 @@ PUT /core/v4/organizations/settings
 PUT /core/v4/organizations/settings/admin-optional-for-password-change
 PUT /core/v4/organizations/settings/logauth
 PUT /core/v4/organizations/sharing-policy
+PUT /core/v4/organizations/sso
 PUT /core/v4/settings/2fa
 PUT /core/v4/settings/2fa/totp
 PUT /core/v4/settings/2fa/{credentialID}/rename

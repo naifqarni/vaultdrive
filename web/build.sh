@@ -33,10 +33,14 @@
 #     (web/scripts/layout-fixes.mjs).
 #   - Activity: one page Proton's Drive does not have, who did what and when, with its own
 #     sidebar entry and route (web/scripts/activity.mjs, web/activity).
+#   - Shared drives: one more page of our own, the drives that belong to the organization
+#     (web/scripts/shared-drives.mjs, web/shared-drives).
 #   - Office: .xlsx, .docx and .pptx open in an editor that runs in the browser (ONLYOFFICE as
 #     built by CryptPad, AGPL-3.0), with "New spreadsheet", "New document" and "New presentation"
 #     (web/scripts/office.mjs, web/office). The editor's files are downloaded at pinned versions
 #     and checksums by web/office/install.sh into drive/assets/office.
+#   - the Account app's Single sign-on page shows the organization's OpenID Connect
+#     sign-in (web/scripts/org-sso.mjs, web/org-sso).
 #   - Files look: Drive's file pages laid out like Nextcloud Files, for people moving from
 #     Nextcloud; styles only (web/scripts/files-look.mjs, web/files-look).
 #   - Moving from Nextcloud: a question at first sign-in and a page that copies a user's Nextcloud
@@ -144,7 +148,9 @@ build_drive() {
     node "$repo/web/scripts/teams.mjs" "$src"
     node "$repo/web/scripts/layout-fixes.mjs" "$src"
     node "$repo/web/scripts/activity.mjs" "$src"
+    node "$repo/web/scripts/shared-drives.mjs" "$src"
     node "$repo/web/scripts/office.mjs" "$src"
+    node "$repo/web/scripts/org-sso.mjs" "$src"
     node "$repo/web/scripts/files-look.mjs" "$src"
     node "$repo/web/scripts/nextcloud-migration.mjs" "$src"
     node "$repo/web/scripts/add-arabic.mjs" "$src" account drive

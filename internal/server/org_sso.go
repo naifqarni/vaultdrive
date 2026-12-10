@@ -1,0 +1,111 @@
+package server
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"net/http"
+	"strings"
+)
+
+// Single sign-on as an organization's administrators see it in the web app
+// (sso.go has the sign-in itself, admin.go the server operator's side).
+//
+// The operator decides which email domain an organization signs in, since
+// nothing here proves that an organization owns a domain. Within that, the
+// organization's administrators see the state of their sign-in and keep the
+// provider's details: its issuer, the client and its secret, and whether
+// sign-in through it is on.
+func (s *Server) orgSSORoutes() {
+	s.handle("GET /core/v4/organizations/sso", true, s.getOrgSSO)
+	s.handle("PUT /core/v4/organizations/sso", true, s.putOrgSSO)
+}
+
+// ssoStatus is an organization's identity provider, without its secret,
+// and what is needed to finish setting it up. A nil SSO means that the
+// operator has not given the organization a domain to sign in.
+func (s *Server) ssoStatus(ctx context.Context, orgID string) (J, error) {
+	var orgKey, fpSig sql.NullString
+	err := s.st.DB.QueryRowContext(ctx, `SELECT private_key, fingerprint_signature FROM organizations WHERE id=?`, orgID).Scan(&orgKey, &fpSig)
+	if err != nil {
+		return nil, err
+	}
+	out := J{"SSO": nil, "Ready": orgKey.Valid && fpSig.Valid, "CallbackPath": "/api/auth/sso/callback", "CallbackURL": ""}
+	if s.cfg.PublicURL != "" {
+		out["CallbackURL"] = ssoRedirectURI(appURLFrom(strings.TrimRight(s.cfg.PublicURL, "/"), "account"))
+	}
+	p, err := scanSSOProvider(s.st.DB.QueryRowContext(ctx, `SELECT `+ssoProviderColumns+` FROM sso_providers WHERE org_id=?`, orgID))
+	if errors.Is(err, sql.ErrNoRows) {
+		return out, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	var members int64
+	if err := s.st.DB.QueryRowContext(ctx, `SELECT COUNT(*) FROM users WHERE tenant_id=? AND sso=1`, orgID).Scan(&members); err != nil {
+		return nil, err
+	}
+	out["SSO"] = J{"Domain": p.domain, "Issuer": p.issuer, "ClientID": p.clientID, "Enabled": p.enabled, "Members": members}
+	return out, nil
+}
+
+func (s *Server) getOrgSSO(c *ctx) (J, error) {
+	org, err := c.requireOrgAdmin()
+	if err != nil {
+		return nil, err
+	}
+	return s.ssoStatus(c.r.Context(), org.id)
+}
+
+// putOrgSSO changes the provider of the caller's organization. The domain
+// stays the operator's: there has to be a provider already, and its domain
+// is not in the request. As for the operator, the provider is asked for its
+// metadata first, and an empty secret keeps the stored one.
+func (s *Server) putOrgSSO(c *ctx) (J, error) {
+	org, err := c.requireOrgAdmin()
+	if err != nil {
+		return nil, err
+	}
+	var req struct {
+		Issuer, ClientID, ClientSecret string
+		Enabled                        *bool
+	}
+	if err := c.body(&req); err != nil {
+		return nil, err
+	}
+	issuer := strings.TrimRight(strings.TrimSpace(req.Issuer), "/")
+	clientID := strings.TrimSpace(req.ClientID)
+	switch {
+	case !validIssuer(issuer):
+		return nil, errf(http.StatusUnprocessableEntity, codeInvalidValue, "The issuer must be the provider's https URL, such as https://keycloak.example.com/realms/acme")
+	case clientID == "" || len(clientID) > 255 || len(req.ClientSecret) > 1024:
+		return nil, errf(http.StatusUnprocessableEntity, codeInvalidValue, "The client ID is required")
+	}
+	current, err := scanSSOProvider(s.st.DB.QueryRowContext(c.r.Context(), `SELECT `+ssoProviderColumns+` FROM sso_providers WHERE org_id=?`, org.id))
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, errf(http.StatusUnprocessableEntity, codeNotAllowed, "Single sign-on is not set up for your organization. Ask the server's operator to set its email domain first")
+	}
+	if err != nil {
+		return nil, err
+	}
+	if _, err := s.oidc.discover(c.r.Context(), issuer); err != nil {
+		return nil, errf(http.StatusUnprocessableEntity, codeInvalidValue, "The provider did not answer as an OpenID Connect issuer: "+err.Error())
+	}
+	enabled := current.enabled
+	if req.Enabled != nil {
+		enabled = *req.Enabled
+	}
+	secret := req.ClientSecret
+	if secret == "" {
+		secret = current.clientSecret
+	}
+	res, err := s.st.DB.ExecContext(c.r.Context(), `UPDATE sso_providers SET issuer=?, client_id=?, client_secret=?, enabled=? WHERE org_id=?`,
+		issuer, clientID, secret, boolInt(enabled), org.id)
+	if err != nil {
+		return nil, err
+	}
+	if n, _ := res.RowsAffected(); n == 0 { // the operator removed it meanwhile
+		return nil, errf(http.StatusUnprocessableEntity, codeNotAllowed, "Single sign-on is not set up for your organization")
+	}
+	return s.ssoStatus(c.r.Context(), org.id)
+}
