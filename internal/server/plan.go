@@ -1,6 +1,8 @@
 package server
 
 import (
+	"database/sql"
+	"errors"
 	"net/http"
 	"strings"
 
@@ -117,11 +119,38 @@ type entitlement struct {
 	Scope    int
 }
 
+// orgPlan is the plan as it applies to one organization: the server's plan
+// with the organization's own storage pool and member limit, where the
+// operator set them (admin.go). An unknown organization gets the defaults.
+func (s *Server) orgPlan(q querier, orgID string) (planInfo, error) {
+	p := s.plan()
+	var maxSpace, maxMembers int64
+	err := q.QueryRow(`SELECT max_space, max_members FROM organizations WHERE id=?`, orgID).Scan(&maxSpace, &maxMembers)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return p, err
+	}
+	if maxSpace > 0 {
+		p.OrgMaxSpace = maxSpace
+	}
+	if maxMembers > 0 {
+		p.MaxMembers = maxMembers
+	}
+	return p, nil
+}
+
+// callerPlan is the plan of the caller's organization.
+func (s *Server) callerPlan(c *ctx) (planInfo, error) {
+	org, err := s.orgOf(s.st.DB, c.userID)
+	if err != nil {
+		return planInfo{}, err
+	}
+	return s.orgPlan(s.st.DB, org.id)
+}
+
 // planEntitlements are what the plan grants, by name. Only features this
 // server serves are switched on: a page for an entitlement the server cannot
 // back (single sign-on, groups, admin roles, ...) would only fail.
-func (s *Server) planEntitlements() []entitlement {
-	p := s.plan()
+func (s *Server) planEntitlements(p planInfo) []entitlement {
 	sw := func(name string) entitlement {
 		return entitlement{Name: name, Type: entSwitch, Quantity: 1, Scope: scopeOrganization}
 	}
@@ -168,8 +197,12 @@ func (s *Server) planRoutes() {
 	s.handle("GET /payments/v6/plans/entitlements", true, func(c *ctx) (J, error) {
 		plans := []J{}
 		if s.planEnabled() {
+			p, err := s.callerPlan(c)
+			if err != nil {
+				return nil, err
+			}
 			ents := []J{}
-			for _, e := range s.planEntitlements() {
+			for _, e := range s.planEntitlements(p) {
 				merge := mergeMax
 				if e.Type == entValue {
 					merge = mergeSum
@@ -215,7 +248,11 @@ func (s *Server) accountEntitlements(c *ctx) (J, error) {
 		if err := s.st.DB.QueryRow(`SELECT max_space FROM users WHERE id=?`, c.userID).Scan(&maxSpace); err != nil {
 			return nil, err
 		}
-		for _, e := range s.planEntitlements() {
+		p, err := s.callerPlan(c)
+		if err != nil {
+			return nil, err
+		}
+		for _, e := range s.planEntitlements(p) {
 			org = append(org, J{"Name": e.Name, "Type": e.Type, "Quantity": e.Quantity, "Scope": e.Scope})
 			if e.Scope == scopeMemberAssignable {
 				member = append(member, J{"Name": e.Name, "Type": e.Type, "Quantity": maxSpace, "Scope": e.Scope})
@@ -238,7 +275,10 @@ func (s *Server) subscriptionJSON(c *ctx) (J, error) {
 	if org.role != memberRoleAdmin {
 		return nil, nil // members cannot see their organization's subscription
 	}
-	p := s.plan()
+	p, err := s.orgPlan(s.st.DB, org.id)
+	if err != nil {
+		return nil, err
+	}
 	const year = 365 * 24 * 3600
 	// The subscription started with the organization and renews itself; its
 	// period end is always a year ahead.

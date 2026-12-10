@@ -682,8 +682,12 @@ func (s *Server) listUserOrganizations(c *ctx) (J, error) {
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
+	p, err := s.orgPlan(s.st.DB, org.id)
+	if err != nil {
+		return nil, err
+	}
 	return J{"Organizations": []J{{
-		"MemberRole": org.role, "MemberState": memberStateEnabled, "MaxMembers": s.plan().MaxMembers, "Status": 1,
+		"MemberRole": org.role, "MemberState": memberStateEnabled, "MaxMembers": p.MaxMembers, "Status": 1,
 		"UsedMembers": members, "OrganizationID": org.id, "OrganizationName": name, "IsPrimary": true, "AddressIDs": addrIDs,
 	}}}, nil
 }
@@ -761,7 +765,10 @@ func (s *Server) checkOrgCapacity(tx *sql.Tx, orgID string, maxSpace int64, exce
 	if err := store.Lock(tx, "org:"+orgID); err != nil {
 		return err
 	}
-	p := s.plan()
+	p, err := s.orgPlan(tx, orgID)
+	if err != nil {
+		return err
+	}
 	if maxSpace < 0 {
 		return errf(http.StatusUnprocessableEntity, codeInvalidValue, "Invalid storage")
 	}

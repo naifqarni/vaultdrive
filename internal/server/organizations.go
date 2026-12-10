@@ -211,7 +211,10 @@ func (s *Server) organizationJSON(userID string) (J, error) {
 	if err != nil {
 		return nil, err
 	}
-	p := s.plan()
+	p, err := s.orgPlan(s.st.DB, m.id)
+	if err != nil {
+		return nil, err
+	}
 	var name string
 	var hasKey int
 	if err := s.st.DB.QueryRow(`SELECT name, private_key IS NOT NULL FROM organizations WHERE id=?`, m.id).Scan(&name, &hasKey); err != nil {
