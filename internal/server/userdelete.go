@@ -106,6 +106,7 @@ func deleteOrganizationTx(tx *sql.Tx, orgID string) error {
 		`DELETE FROM org_address_keys WHERE key_id IN (SELECT k.id FROM address_keys k JOIN addresses a ON a.id=k.address_id WHERE a.user_id IN ` + memberUsers + `)`,
 		`DELETE FROM sso_logins WHERE org_id=?`,
 		`DELETE FROM sso_providers WHERE org_id=?`,
+		`DELETE FROM org_domains WHERE org_id=?`,
 		`DELETE FROM org_members WHERE org_id=?`,
 		`DELETE FROM organizations WHERE id=?`,
 	} {
@@ -197,6 +198,7 @@ var userColumns = map[string]string{
 	"recovery_secrets.user_id": "user", "session_recovery.user_id": "user", "doc_recents.user_id": "user",
 	"members.user_id": "user", "invitations.invitee_user_id": "user", "org_join_tokens.user_id": "user", "doc_comments.author_user_id": "user",
 	"activity_settings.user_id": "user", "auth_devices.user_id": "user", "sso_logins.user_id": "user",
+	"nextcloud_migrations.user_id": "user",
 
 	"volumes.id": "volume", "shares.volume_id": "volume", "links.volume_id": "volume", "revisions.volume_id": "volume",
 	"blocks.volume_id": "volume", "events.volume_id": "volume", "devices.volume_id": "volume",

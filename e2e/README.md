@@ -114,6 +114,12 @@ renames it, then checks that the Activity page (vaultdrive's own addition, `web/
 the three with their decrypted names, that clicking an item opens it, the filters, and the
 settings dialog. It writes `results/activity.png` and `results/activity-settings.png`.
 
+`tests/office.spec.ts` runs on its own: it makes a spreadsheet with "New spreadsheet", and
+uploads a .docx and a .pptx, opens each in the office editor (`web/office`), types into the
+spreadsheet and the document and saves, then downloads both files and finds the text in them.
+With `E2E_DATA` set to the server's data directory it also checks that the server stored none of
+that text. It writes `results/office-*.png`.
+
 The flows share one signed-in page and build on each other, so they run in order. When one
 fails, the ones after it are reported as `not run`.
 

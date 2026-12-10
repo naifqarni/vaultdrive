@@ -80,7 +80,15 @@ export const openFolder = async (page: Page, name: string) => {
  * handler whenever the dialog shows up in front of an action, and it steps through to the end
  * without installing anything.
  */
-export const handleOnboarding = async (page: Page) => {
+export const handleOnboarding = async (page: Page, { keepNextcloudPrompt = false } = {}) => {
+    // With a Nextcloud server configured, a new account is asked whether to move its files
+    // (web/nextcloud): flows other than that one answer "Not now".
+    if (!keepNextcloudPrompt) {
+        const nextcloud = page.getByTestId('nextcloud-prompt');
+        await page.addLocatorHandler(nextcloud, async () => {
+            await nextcloud.getByRole('button', { name: 'Not now' }).click();
+        });
+    }
     const modal = page.getByTestId('drive-onboarding-v2');
     await page.addLocatorHandler(modal, async () => {
         for (let i = 0; i < 10 && (await modal.isVisible().catch(() => false)); i++) {
