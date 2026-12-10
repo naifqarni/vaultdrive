@@ -26,4 +26,3 @@ func TestShareOwnerMembership(t *testing.T) {
 		t.Fatalf("share root %v, want %s", sh["LinkID"], root)
 	}
 }
-
