@@ -124,9 +124,17 @@ func (s *Server) lookupLogin(name string) (id string, salt, verifier []byte, err
 }
 
 func (s *Server) authInfo(c *ctx) (J, error) {
-	var req struct{ Username string }
+	var req struct{ Username, Intent string }
 	if err := c.body(&req); err != nil {
 		return nil, errBadInput
+	}
+	// An address that signs in through its organization's identity provider
+	// gets a challenge for that provider in place of a password challenge
+	// (sso.go).
+	if req.Username != "" && req.Intent != "" && req.Intent != "Proton" {
+		if res, err := s.ssoInfo(c, req.Username, req.Intent); res != nil || err != nil {
+			return res, err
+		}
 	}
 	if req.Username == "" {
 		// A signed-in session asks for a challenge to prove its password again.
@@ -196,10 +204,14 @@ func (s *Server) authInfo(c *ctx) (J, error) {
 func (s *Server) authLogin(c *ctx) (J, error) {
 	var req struct {
 		Username, ClientEphemeral, ClientProof, SRPSession string
+		SSOResponseToken                                   string
 		PersistentCookies                                  int
 	}
 	if err := c.body(&req); err != nil {
 		return nil, err
+	}
+	if req.SSOResponseToken != "" {
+		return s.ssoLogin(c, req.SSOResponseToken, req.PersistentCookies == 1)
 	}
 	name := strings.ToLower(req.Username)
 	wrong := errf(http.StatusUnprocessableEntity, codeWrongCredentials, "Incorrect login credentials. Please try again")
@@ -233,42 +245,19 @@ func (s *Server) authLogin(c *ctx) (J, error) {
 	if err != nil || sess.user == "" {
 		return fail()
 	}
+	// An account that signs in through an identity provider has no sign-in
+	// password, whatever verifier its row holds.
+	if sso, err := isSSO(s.st.DB, sess.user); err != nil || sso {
+		return fail()
+	}
 	s.succeededAll(limits)
 	s.m.signIns.With("ok").Inc()
 
-	// Web clients sign in over a guest session and keep using its UID, with
-	// the tokens in cookies: the guest session becomes the signed-in one.
-	var uid, access, refresh string
-	guestCookie := false
-	if s.authenticateGuest(c) {
-		_, err := c.r.Cookie(authCookie + c.uid)
-		guestCookie = err == nil && c.r.Header.Get("Authorization") == ""
-		uid, access, refresh, err = s.newSessionWithUID(c.uid, sess.user)
-		if err != nil {
-			return nil, err
-		}
-		c.uid = ""
-	} else if uid, access, refresh, err = s.newSession(sess.user); err != nil {
-		return nil, err
-	}
-	localID, err := s.assignLocalID(c, uid, sess.user)
+	res, uid, err := s.startSession(c, sess.user, req.PersistentCookies == 1)
 	if err != nil {
 		return nil, err
 	}
-	if req.PersistentCookies == 1 {
-		if _, err := s.st.DB.Exec(`UPDATE session_info SET persistent=1 WHERE uid=?`, uid); err != nil {
-			return nil, err
-		}
-	}
-	res := sessionJSON(uid, access, refresh)
-	res["UserID"] = sess.user
 	res["ServerProof"] = base64.StdEncoding.EncodeToString(serverProof)
-	res["PasswordMode"] = 1
-	res["TemporaryPassword"] = 0
-	res["LocalID"] = localID
-	if res["EventID"], err = s.latestUserEvent(sess.user); err != nil {
-		return nil, err
-	}
 	// A password sign-in proves the password is not lost, which ends a
 	// pending account recovery (account_recovery_session.go).
 	if err := s.cancelSessionRecovery(sess.user, recoveryReasonAuthentication); err != nil {
@@ -277,15 +266,54 @@ func (s *Server) authLogin(c *ctx) (J, error) {
 	if err := s.addLoginTwoFactor(c, uid, sess.user, res); err != nil {
 		return nil, err
 	}
-	if err := s.addRecoveryHints(sess.user, res); err != nil {
-		return nil, err
+	return res, nil
+}
+
+// startSession signs userID in and builds the sign-in answer, without the
+// parts that depend on how they proved who they are.
+func (s *Server) startSession(c *ctx, userID string, persistent bool) (J, string, error) {
+	var err error
+	// Web clients sign in over a guest session and keep using its UID, with
+	// the tokens in cookies: the guest session becomes the signed-in one.
+	var uid, access, refresh string
+	guestCookie := false
+	if s.authenticateGuest(c) {
+		_, err := c.r.Cookie(authCookie + c.uid)
+		guestCookie = err == nil && c.r.Header.Get("Authorization") == ""
+		uid, access, refresh, err = s.newSessionWithUID(c.uid, userID)
+		if err != nil {
+			return nil, "", err
+		}
+		c.uid = ""
+	} else if uid, access, refresh, err = s.newSession(userID); err != nil {
+		return nil, "", err
+	}
+	localID, err := s.assignLocalID(c, uid, userID)
+	if err != nil {
+		return nil, "", err
+	}
+	if persistent {
+		if _, err := s.st.DB.Exec(`UPDATE session_info SET persistent=1 WHERE uid=?`, uid); err != nil {
+			return nil, "", err
+		}
+	}
+	res := sessionJSON(uid, access, refresh)
+	res["UserID"] = userID
+	res["PasswordMode"] = 1
+	res["TemporaryPassword"] = 0
+	res["LocalID"] = localID
+	if res["EventID"], err = s.latestUserEvent(userID); err != nil {
+		return nil, "", err
+	}
+	if err := s.addRecoveryHints(userID, res); err != nil {
+		return nil, "", err
 	}
 	if guestCookie {
 		if err := s.setSessionCookies(c, uid, access, refresh); err != nil {
-			return nil, err
+			return nil, "", err
 		}
 	}
-	return res, nil
+	return res, uid, nil
 }
 
 func sessionJSON(uid, access, refresh string) J {

@@ -421,8 +421,10 @@ func (s *Server) setupKeys(c *ctx) (J, error) {
 			return err
 		}
 		// A user invited by email also chooses their password here.
-		_, err := s.finishJoin(tx, c.userID, req.joinRequest)
-		return err
+		if joined, err := s.finishJoin(tx, c.userID, req.joinRequest); err != nil || joined {
+			return err
+		}
+		return s.finishSSOJoin(tx, c.userID, req.joinRequest)
 	})
 	if err != nil {
 		return nil, err

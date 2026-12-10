@@ -311,7 +311,42 @@ function orgDetail(o) {
   );
   const info = el("div", { class: "sub" }, "Leave a field empty to use the server's default. Storage is what the organization's admins can share out among its users.");
   info.style.marginTop = "10px";
-  return el("tr", { class: "detail" }, el("td", { colspan: 5 }, actions, info));
+  const sso = el("div", {});
+  sso.style.marginTop = "14px";
+  run(() => ssoControl(o, sso));
+  return el("tr", { class: "detail" }, el("td", { colspan: 5 }, actions, info, sso));
+}
+
+// Single sign-on: the organization's OpenID Connect provider (Keycloak and
+// the like). The secret is never sent back; an empty field keeps it.
+async function ssoControl(o, box) {
+  const path = "api/organizations/" + encodeURIComponent(o.ID) + "/sso";
+  const res = await api("GET", path);
+  const cur = res.SSO || {};
+  const field = (label, value, placeholder, type) => el("input", { type: type || "text", value: value || "", placeholder, "aria-label": label, size: "28" });
+  const domain = field("Email domain", cur.Domain, "example.com");
+  const issuer = field("Issuer URL", cur.Issuer, "https://keycloak.example.com/realms/acme");
+  issuer.style.minWidth = "22rem";
+  const client = field("Client ID", cur.ClientID, "client ID");
+  const secret = field("Client secret", "", res.SSO ? "unchanged" : "client secret", "password");
+  secret.setAttribute("autocomplete", "off");
+  const save = (enabled) => run(async () => {
+    await api("PUT", path, { Domain: domain.value, Issuer: issuer.value, ClientID: client.value, ClientSecret: secret.value, Enabled: enabled });
+    await load();
+  });
+  const status = !res.SSO ? "Not set up." : (cur.Enabled ? "On" : "Off") + " for addresses on " + cur.Domain + " · " + cur.Members + " users sign in this way.";
+  box.replaceChildren(
+    el("div", {}, el("strong", {}, "Single sign-on"), " ", el("span", { class: "sub" }, status)),
+    el("form", { class: "row", onsubmit: (ev) => { ev.preventDefault(); save(true); } },
+      domain, issuer, client, secret,
+      el("button", { type: "submit" }, res.SSO && cur.Enabled ? "Save" : "Turn on"),
+      res.SSO && cur.Enabled ? el("button", { type: "button", onclick: () => save(false) }, "Turn off") : null,
+      res.SSO ? el("button", { type: "button", class: "danger", onclick: () => run(async () => { await api("DELETE", path); await load(); }) }, "Remove") : null),
+    el("div", { class: "sub" },
+      "In the provider, register a confidential client with the redirect URI ",
+      el("code", {}, res.CallbackURL || "https://account.<your domain>" + res.CallbackPath),
+      ". New addresses on the domain get an account the first time they sign in; accounts that already have a password keep it.",
+      res.Ready ? "" : " An administrator of this organization still has to set up its key and identity in the web app before new users can join."));
 }
 
 async function loadSignup() {
