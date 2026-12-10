@@ -20,6 +20,8 @@ COPY web/build.sh web/
 COPY web/scripts web/scripts
 COPY web/locales web/locales
 COPY web/activity web/activity
+COPY web/shared-drives web/shared-drives
+COPY web/org-sso web/org-sso
 COPY web/files-look web/files-look
 COPY web/nextcloud web/nextcloud
 COPY web/office web/office

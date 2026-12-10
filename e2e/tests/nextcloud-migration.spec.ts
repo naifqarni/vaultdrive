@@ -11,7 +11,11 @@
  *   docker run -d --name nc -p 127.0.0.1:8081:80 -e SQLITE_DATABASE=nc \
  *     -e NEXTCLOUD_ADMIN_USER=ncadmin -e NEXTCLOUD_ADMIN_PASSWORD=nc-admin-pass-123 \
  *     -e NEXTCLOUD_TRUSTED_DOMAINS='127.0.0.1 localhost' nextcloud:stable
- *   VAULTDRIVE_NEXTCLOUD_URL=http://127.0.0.1:8081 scripts/start-server.sh
+ *   VAULTDRIVE_NEXTCLOUD_URL=http://127.0.0.1:8081 scripts/start-server.sh       # a default the page pre-fills
+ *   # or, as a VPN-only Nextcloud the person types in (and NC_TYPED_URL, NC_HOST_MAP below):
+ *   #   docker exec -u www-data nc php occ config:system:set trusted_domains 5 --value=cloud.ranlab.test
+ *   #   VAULTDRIVE_NEXTCLOUD_UPSTREAMS=cloud.ranlab.test=http://127.0.0.1:8081 scripts/start-server.sh
+ *   #   NC_TYPED_URL=https://cloud.ranlab.test NC_HOST_MAP='MAP cloud.ranlab.test 127.0.0.1:8081'
  *   VAULTDRIVE_PASSWORD='password bob' /tmp/e2edata/vaultdrive user add -data /tmp/e2edata -name bob -email bob@example.test
  *   NC_URL=http://127.0.0.1:8081 NC_ADMIN=ncadmin NC_ADMIN_PASSWORD=nc-admin-pass-123 E2E_DATA=/tmp/e2edata \
  *     API_TARGET=http://127.0.0.1:8080 E2E_USERNAME=alice E2E_PASSWORD='correct horse battery' \
@@ -30,6 +34,20 @@ const ncURL = (process.env.NC_URL || '').replace(/\/$/, '');
 const ncAdmin = process.env.NC_ADMIN || '';
 const ncAdminPassword = process.env.NC_ADMIN_PASSWORD || '';
 const dataDir = process.env.E2E_DATA || '';
+// The address the person types in the migration page. With the server's mapping
+// (VAULTDRIVE_NEXTCLOUD_UPSTREAMS=cloud.ranlab.test=http://127.0.0.1:8081) and NC_HOST_MAP
+// pointing the browser's Nextcloud window at the container, this runs the VPN-only setup.
+const ncTyped = process.env.NC_TYPED_URL || '';
+const hostMap = process.env.NC_HOST_MAP || '';
+
+if (hostMap) {
+    test.use({
+        launchOptions: {
+            ...(process.env.E2E_CHROMIUM_PATH ? { executablePath: process.env.E2E_CHROMIUM_PATH } : {}),
+            args: [`--host-resolver-rules=${hostMap}`],
+        },
+    });
+}
 
 const run = Date.now().toString(36);
 const ncUser = `${username}-${run}`.replace(/[^a-zA-Z0-9_.@-]/g, '');
@@ -156,6 +174,9 @@ test('nextcloud: first sign-in asks to move', async () => {
 
 test('nextcloud: sign in to Nextcloud with Login Flow v2', async () => {
     test.skip(!username || !password || !ncURL, 'Not configured.');
+    if (ncTyped) {
+        await page.getByTestId('nextcloud-server').fill(ncTyped);
+    }
     const [popup] = await Promise.all([context.waitForEvent('page'), page.getByTestId('nextcloud-signin').click()]);
     await popup.waitForURL(/\/login\/v2\/flow/, { timeout: 30_000 });
     await popup.getByRole('button', { name: /log in/i }).first().click();
@@ -228,6 +249,10 @@ test('nextcloud: a second run skips what is there', async () => {
     const app = await nc('GET', `${ncURL}/ocs/v2.php/core/getapppassword?format=json`);
     const appPassword = (await app.json()).ocs.data.apppassword as string;
     await page.getByTestId('nextcloud-manual').click();
+    // The address typed last time is remembered.
+    if (ncTyped) {
+        await expect(page.getByTestId('nextcloud-server')).toHaveValue(new URL(ncTyped).origin);
+    }
     await page.getByTestId('nextcloud-login').fill(ncUser);
     await page.getByTestId('nextcloud-password').fill(appPassword);
     await page.getByTestId('nextcloud-connect').click();
