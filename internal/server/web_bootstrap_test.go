@@ -30,6 +30,9 @@ func TestWebBootstrapRoutes(t *testing.T) {
 		"/account/v1/access/outgoing":      {"DelegatedAccesses"},
 		"/core/v4/groups":                  {"Groups"},
 		"/core/v4/groups/members/internal": {"Memberships"},
+		"/payments/v4/invoices":            {"Invoices"},
+		"/payments/v5/invoices":            {"Invoices"},
+		"/calendar/v1":                     {"Calendars"},
 	}
 	for path, keys := range lists {
 		out := c.ok("GET", path, nil)
@@ -61,4 +64,32 @@ func TestWebBootstrapRoutes(t *testing.T) {
 	}
 	c.ok("GET", "/payments/v4/plans/default", nil)
 	c.ok("POST", "/feature/v2/frontend/client/metrics", J{"metrics": []any{}})
+}
+
+// The Account app polls the event loops of Mail, Contacts and Calendar. They
+// answer with a cursor that never has news.
+func TestOtherAppEventLoops(t *testing.T) {
+	c, st := newServer(t)
+	if _, err := account.Create(st, account.Params{Name: "alice", Email: "alice@example.test", Password: []byte("correct horse"), MaxSpace: 1 << 30}); err != nil {
+		t.Fatal(err)
+	}
+	if status, _ := c.call("GET", "/mail/v6/events/latest", nil); status != 401 {
+		t.Fatalf("without a session: %d", status)
+	}
+	if status, res := c.login("alice", "correct horse"); status != 200 {
+		t.Fatal(res)
+	}
+	for _, app := range []string{"mail", "contacts", "calendar"} {
+		for _, v := range []string{"v4", "v5", "v6"} {
+			latest := c.ok("GET", "/"+app+"/"+v+"/events/latest", nil)
+			id, _ := latest["EventID"].(string)
+			if id == "" {
+				t.Fatalf("%s %s latest: %v", app, v, latest)
+			}
+			next := c.ok("GET", "/"+app+"/"+v+"/events/"+id, nil)
+			if next["EventID"] != id || next["More"].(float64) != 0 || next["Refresh"].(float64) != 0 {
+				t.Fatalf("%s %s events: %v", app, v, next)
+			}
+		}
+	}
 }

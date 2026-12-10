@@ -61,7 +61,7 @@ func (s *Server) tokenJSON(u *shareURL) (J, error) {
 	}
 	return J{
 		"Token": u.Token, "LinkType": l.Type, "VolumeID": u.VolumeID, "LinkID": u.LinkID,
-		"SharePasswordSalt": u.SharePasswordSalt, "SharePassphrase": u.SharePassphrase, "ShareKey": u.ShareKey,
+		"SharePasswordSalt": u.SharePasswordSalt, "SharePassphrase": withKeyPacket(u.SharePassphrase, u.KeyPacket), "ShareKey": u.ShareKey,
 		"NodePassphrase": l.NodePass, "NodeKey": l.NodeKey, "Name": l.Name, "ContentKeyPacket": nullStr(l.ContentKeyPacket),
 		"MIMEType": mime, "Permissions": u.Permissions, "Size": size, "ThumbnailURLInfo": nil,
 		"NodeHashKey": nullStr(l.HashKey), "SignatureEmail": nullStr(l.SigEmail), "NodePassphraseSignature": l.NodePassSig,
