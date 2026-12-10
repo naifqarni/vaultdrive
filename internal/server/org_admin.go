@@ -401,7 +401,7 @@ func nullString(v sql.NullString) any {
 func primaryEmail(q querier, userID string) string {
 	var email string
 	q.QueryRow(`SELECT email FROM addresses WHERE user_id=? ORDER BY ord LIMIT 1`, userID).Scan(&email)
-	return email
+	return publicEmail(email)
 }
 
 // requestUnprivatization: an admin asks a private member to let the

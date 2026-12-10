@@ -69,6 +69,11 @@ func (s *Server) orgOf(q querier, userID string) (orgMembership, error) {
 		}
 		return m, err
 	}
+	// A guest stays in the organization that hosts it (guests.go): the
+	// organization of one the apps need does not become its tenant.
+	if _, err := q.Exec(`UPDATE users SET tenant_id=guest_of WHERE id=? AND guest_of<>''`, userID); err != nil {
+		return m, err
+	}
 	return orgMembership{id: orgID, memberID: memberID, role: memberRoleAdmin, private: 1, owner: true, created: now}, nil
 }
 
@@ -92,6 +97,9 @@ func (c *ctx) requireOrgAdmin() (orgMembership, error) {
 	if m.role != memberRoleAdmin {
 		return m, errf(http.StatusForbidden, codeNotAllowed, "Only organization administrators can do this")
 	}
+	if err := c.notGuest(); err != nil {
+		return m, err
+	}
 	return m, nil
 }
 
@@ -112,6 +120,8 @@ func (s *Server) organizationRoutes() {
 		return J{"EntityID": "", "CallbackURL": ""}, nil
 	})
 	s.orgAdminRoutes()
+	s.orgLinkRoutes()
+	s.guestRoutes()
 	s.orgRoleRoutes()
 	s.memberRoutes()
 }

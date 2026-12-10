@@ -167,12 +167,16 @@ func (s *Server) createShare(c *ctx) (J, error) {
 	if req.ShareKey == "" || req.SharePassphrase == "" || req.SharePassphraseSignature == "" || req.PassphraseKeyPacket == "" {
 		return nil, errBadInput
 	}
+	if err := c.notGuest(); err != nil {
+		return nil, err
+	}
 	var email, keyID string
 	err = s.st.DB.QueryRow(`SELECT a.email, k.id FROM addresses a JOIN address_keys k ON k.address_id=a.id AND k.is_primary=1
 		WHERE a.id=? AND a.user_id=?`, req.AddressID, c.userID).Scan(&email, &keyID)
 	if err != nil {
 		return nil, errf(http.StatusUnprocessableEntity, codeInvalidValue, "Unknown address")
 	}
+	email = publicEmail(email)
 	id := store.NewID()
 	err = s.st.TxContext(c.Context(), func(tx *sql.Tx) error {
 		l, err := a.link(tx, req.RootLinkID, permAdmin)
@@ -285,6 +289,8 @@ func invitationJSON(id, inviter, invitee string, perms int, kp, kpSig string, cr
 		"KeyPacket": kp, "KeyPacketSignature": kpSig, "CreateTime": created}
 }
 
+var errNoAccount = errf(422, codeNotExists, "This person does not have an account on this server")
+
 func (s *Server) inviteUser(c *ctx) (J, error) {
 	var req struct {
 		Invitation struct {
@@ -301,27 +307,46 @@ func (s *Server) inviteUser(c *ctx) (J, error) {
 	if in.KeyPacket == "" || in.KeyPacketSignature == "" || !validPerms(in.Permissions) {
 		return nil, errBadInput
 	}
+	if err := c.notGuest(); err != nil {
+		return nil, err
+	}
 	id, now := store.NewID(), store.Now()
 	err := s.st.TxContext(c.Context(), func(tx *sql.Tx) error {
 		sh, err := s.manageShare(tx, c.userID, c.r.PathValue("shareID"))
 		if err != nil {
 			return err
 		}
-		var n int
-		if err := tx.QueryRow(`SELECT COUNT(*) FROM addresses WHERE user_id=? AND email=?`, c.userID, in.InviterEmail).Scan(&n); err != nil {
+		if mine, err := ownsAddress(tx, c.userID, in.InviterEmail); err != nil {
 			return err
-		}
-		if n == 0 {
+		} else if !mine {
 			return errf(422, codeInvalidValue, "The inviter address is not yours")
 		}
-		var inviteeID, inviteeAddr string
-		err = tx.QueryRow(`SELECT user_id, id FROM addresses WHERE email=?`, in.InviteeEmail).Scan(&inviteeID, &inviteeAddr)
-		if errors.Is(err, sql.ErrNoRows) {
-			return errf(422, codeNotExists, "This person does not have an account on this server")
-		}
+		// Seen from the caller's organization: its own guest for the
+		// address, or an account it may reach (org_links.go).
+		inviteeID, inviteeAddr, found, err := s.addressFor(tx, c.tenantID, in.InviteeEmail)
 		if err != nil {
 			return err
 		}
+		if !found {
+			if _, _, exists, err := s.addressFor(tx, "", in.InviteeEmail); err != nil {
+				return err
+			} else if exists {
+				// The account exists, outside what the caller may reach. It
+				// answers as unknown, as the key lookup did: isolation does
+				// not tell who has an account elsewhere.
+				return refuse(c.tenantID, "drive.share_outside_refused", "shareID="+sh.ID, errNoAccount)
+			}
+			return errNoAccount
+		}
+		if err := s.checkDirectShare(c, tx, inviteeID, sh.ID); err != nil {
+			return err
+		}
+		if g, err := guestHost(tx, inviteeID); err != nil {
+			return err
+		} else if g != "" {
+			in.Permissions = permRead // guests only view
+		}
+		var n int
 		if inviteeID == sh.OwnerID || inviteeID == c.userID {
 			return errf(422, codeInvalidRequirements, "This person already has access")
 		}
@@ -468,6 +493,14 @@ func (s *Server) updateMember(c *ctx) (J, error) {
 		return nil, err
 	}
 	return J{}, s.st.TxContext(c.Context(), func(tx *sql.Tx) error {
+		var guest int
+		if err := tx.QueryRow(`SELECT COUNT(*) FROM members m JOIN users u ON u.id=m.user_id WHERE m.id=? AND m.share_id=? AND u.guest_of<>''`,
+			c.r.PathValue("memberID"), sh.ID).Scan(&guest); err != nil {
+			return err
+		}
+		if guest > 0 && req.Permissions != permRead {
+			return errGuestReadOnly
+		}
 		if err := changed(tx.Exec(`UPDATE members SET permissions=? WHERE id=? AND share_id=?`, req.Permissions, c.r.PathValue("memberID"), sh.ID)); err != nil {
 			return err
 		}

@@ -1,0 +1,313 @@
+package server_test
+
+import (
+	"encoding/base64"
+	"testing"
+
+	"github.com/naifqarni/vaultdrive/internal/account"
+	"github.com/naifqarni/vaultdrive/internal/server"
+	"github.com/naifqarni/vaultdrive/internal/store"
+)
+
+// newPerson creates an account and signs it in on a client of its own.
+func newPerson(t *testing.T, st *store.Store, base *client, name, email string) *client {
+	t.Helper()
+	if _, err := account.Create(st, account.Params{Name: name, Email: email, Password: []byte("password " + name), MaxSpace: 64 << 20}); err != nil {
+		t.Fatal(err)
+	}
+	c := base.as("", "")
+	if status, res := c.login(name, "password "+name); status != 200 {
+		t.Fatalf("login %s: %v", name, res)
+	}
+	return c
+}
+
+var drives = map[*client][2]string{}
+
+// sharedFolder makes a folder in the caller's drive and shares it.
+func sharedFolder(c *client, name string) string {
+	c.t.Helper()
+	d, ok := drives[c]
+	if !ok {
+		v, root := c.bootstrap()
+		d = [2]string{v, root}
+		drives[c] = d
+	}
+	return c.newShare(d[0], c.folder(d[0], d[1], name))
+}
+
+func inviteBody(from, to string, perms int) J {
+	return J{"Invitation": J{"InviterEmail": from, "InviteeEmail": to, "Permissions": perms,
+		"KeyPacket": base64.StdEncoding.EncodeToString([]byte("kp")), "KeyPacketSignature": "kps"}}
+}
+
+func orgEventTypes(c *client) map[string]int {
+	c.t.Helper()
+	out := map[string]int{}
+	for _, it := range c.ok("GET", "/account/organization/events/organization", nil)["Items"].([]any) {
+		out[it.(J)["EventType"].(string)]++
+	}
+	return out
+}
+
+// Organizations are isolated by default; their administrators link them by
+// agreement, and choose how far members may share outside.
+func TestOrganizationLinksAndSharingPolicy(t *testing.T) {
+	base, st, _ := newServerWith(t, server.Config{})
+	alice := newPerson(t, st, base, "alice", "alice@acme.test")
+	mallory := newPerson(t, st, base, "mallory", "mallory@rival.test")
+	carol := newPerson(t, st, base, "carol", "carol@home.test")
+	dave := newPerson(t, st, base, "dave", "dave@home.test")
+	giveOrgKey(t, alice, "password alice", "Acme")
+	giveOrgKey(t, mallory, "password mallory", "Rival")
+
+	// Personal accounts find each other and share as before.
+	carol.ok("GET", "/core/v4/keys/all?Email=dave@home.test", nil)
+	carolShare := sharedFolder(carol, "family")
+	carol.ok("POST", "/drive/v2/shares/"+carolShare+"/invitations", inviteBody("carol@home.test", "dave@home.test", 4))
+	_ = dave
+
+	// Two organizations do not see each other's accounts, nor a personal one.
+	alice.refused("GET", "/core/v4/keys/all?Email=mallory@rival.test", nil, 422, 33102)
+	alice.refused("GET", "/core/v4/keys?Email=mallory@rival.test", nil, 422, 33102)
+	alice.refused("GET", "/core/v4/keys/all?Email=carol@home.test", nil, 422, 33102)
+	carol.refused("GET", "/core/v4/keys/all?Email=alice@acme.test", nil, 422, 33102)
+	mallory.refused("GET", "/core/v4/keys/all?Email=alice@acme.test", nil, 422, 33102)
+	alice.ok("GET", "/core/v4/keys/all?Email=alice@acme.test", nil)
+	share := sharedFolder(alice, "plans")
+	alice.refused("POST", "/drive/v2/shares/"+share+"/invitations", inviteBody("alice@acme.test", "mallory@rival.test", 4), 422, 2501)
+	if orgEventTypes(alice)["drive.share_outside_refused"] != 1 {
+		t.Fatalf("the refused share is not in Acme's audit log: %v", orgEventTypes(alice))
+	}
+
+	// Only administrators of real organizations link.
+	carol.refused("POST", "/core/v4/organizations/links", nil, 422, 2011)
+	links := "/core/v4/organizations/links"
+	req := alice.ok("POST", links, nil)
+	code := req["LinkCode"].(string)
+	if req["Link"].(J)["State"] != float64(1) || code == "" {
+		t.Fatalf("link request: %v", req)
+	}
+	alice.refused("POST", links+"/accept", J{"LinkCode": code}, 422, 2011)
+	mallory.refused("POST", links+"/accept", J{"LinkCode": "vdlink-wrong"}, 422, 2001)
+	carol.refused("POST", links+"/accept", J{"LinkCode": code}, 422, 2011)
+	acc := mallory.ok("POST", links+"/accept", J{"LinkCode": code})["Link"].(J)
+	if acc["State"] != float64(2) || acc["PeerOrganizationName"] != "Acme" {
+		t.Fatalf("accepted link: %v", acc)
+	}
+	mallory.refused("POST", links+"/accept", J{"LinkCode": code}, 422, 2001) // one use
+	list := alice.ok("GET", links, nil)["Links"].([]any)
+	if len(list) != 1 || list[0].(J)["PeerOrganizationName"] != "Rival" || list[0].(J)["RequestedByUs"] != true {
+		t.Fatalf("Acme's links: %v", list)
+	}
+	linkID := list[0].(J)["LinkID"].(string)
+	if ev := orgEventTypes(alice); ev["organization.link_request"] != 1 || ev["organization.link_accepted"] != 1 {
+		t.Fatalf("link events in Acme's log: %v", ev)
+	}
+	if ev := orgEventTypes(mallory); ev["organization.link_accept"] != 1 {
+		t.Fatalf("link events in Rival's log: %v", ev)
+	}
+
+	// Linked: members find and share with each other; others still don't.
+	alice.ok("GET", "/core/v4/keys/all?Email=mallory@rival.test", nil)
+	mallory.ok("GET", "/core/v4/keys/all?Email=alice@acme.test", nil)
+	alice.refused("GET", "/core/v4/keys/all?Email=carol@home.test", nil, 422, 33102)
+	alice.ok("POST", "/drive/v2/shares/"+share+"/invitations", inviteBody("alice@acme.test", "mallory@rival.test", 4))
+
+	// The sharing policy.
+	policy := "/core/v4/organizations/sharing-policy"
+	if p := alice.ok("GET", policy, nil); p["ExternalSharing"] != float64(0) {
+		t.Fatalf("default policy: %v", p)
+	}
+	alice.refused("PUT", policy, J{"ExternalSharing": 3}, 422, 2001)
+	alice.ok("PUT", policy, J{"ExternalSharing": 2})
+	other := sharedFolder(alice, "budget")
+	alice.refused("POST", "/drive/v2/shares/"+other+"/invitations", inviteBody("alice@acme.test", "mallory@rival.test", 4), 422, 2011)
+	ext := "/drive/v2/shares/" + other + "/external-invitations"
+	addr := alice.ok("GET", "/core/v4/addresses", nil)["Addresses"].([]any)[0].(J)["ID"]
+	extBody := J{"ExternalInvitation": J{"InviterAddressID": addr, "InviteeEmail": "gina@outside.test", "Permissions": 4, "ExternalInvitationSignature": "sig"}}
+	alice.refused("POST", ext, extBody, 422, 2011)
+	alice.ok("PUT", policy, J{"ExternalSharing": 1})
+	alice.ok("POST", "/drive/v2/shares/"+other+"/invitations", inviteBody("alice@acme.test", "mallory@rival.test", 4))
+	alice.refused("POST", ext, extBody, 422, 2011) // no guests with linked-only
+	// The receiving organization's policy counts too.
+	alice.ok("PUT", policy, J{"ExternalSharing": 0})
+	mallory.ok("PUT", policy, J{"ExternalSharing": 2})
+	third := sharedFolder(alice, "third")
+	alice.refused("POST", "/drive/v2/shares/"+third+"/invitations", inviteBody("alice@acme.test", "mallory@rival.test", 4), 422, 2011)
+	mallory.ok("PUT", policy, J{"ExternalSharing": 0})
+	if ev := orgEventTypes(alice); ev["organization.sharing_policy"] != 3 || ev["drive.share_outside_refused"] < 4 {
+		t.Fatalf("policy events: %v", ev)
+	}
+
+	// Either side unlinks; isolation is back.
+	mallory.ok("DELETE", links+"/"+linkID, nil)
+	alice.refused("DELETE", links+"/"+linkID, nil, 422, 2501)
+	if ev := orgEventTypes(alice); ev["organization.link_removed"] != 1 {
+		t.Fatalf("unlink in Acme's log: %v", ev)
+	}
+	alice.refused("GET", "/core/v4/keys/all?Email=mallory@rival.test", nil, 422, 33102)
+	if got := alice.ok("GET", links, nil)["Links"].([]any); len(got) != 0 {
+		t.Fatalf("links after unlinking: %v", got)
+	}
+	// A pending request can be withdrawn.
+	pending := alice.ok("POST", links, nil)["Link"].(J)["LinkID"].(string)
+	mallory.refused("DELETE", links+"/"+pending, nil, 422, 2501)
+	alice.ok("DELETE", links+"/"+pending, nil)
+}
+
+// codeFor asks for a sign-up code for addr and returns it from the mail,
+// skipping other mail (invitations) on the way.
+func codeFor(t *testing.T, c *client, mails fakeMailer, addr string) string {
+	t.Helper()
+	c.ok("POST", "/core/v4/users/code", J{"Type": "email", "Destination": J{"Address": addr}})
+	for i := 0; i < 10; i++ {
+		m := mails.next(t)
+		if m.to == addr {
+			if code := sixDigits.FindString(m.subject); code != "" {
+				return code
+			}
+		}
+	}
+	t.Fatalf("no code mailed to %s", addr)
+	return ""
+}
+
+// signupAs signs up an external address on a browser session (a session
+// before sign-in, as the web apps use) and returns that browser.
+func signupAs(t *testing.T, base *client, mails fakeMailer, email, password string) (*client, J) {
+	t.Helper()
+	s := base.ok("POST", "/auth/v4/sessions", nil)
+	b := base.as(s["UID"].(string), s["AccessToken"].(string))
+	b.ok("GET", "/core/v4/users/availableExternal?Name="+email, nil)
+	code := codeFor(t, b, mails, email)
+	status, _, res, _ := b.callJSON("POST", "/core/v4/users/external", J{"Email": email, "Type": 1, "Auth": verifierFor(t, b, password)},
+		map[string]string{"x-pm-human-verification-token": email + ":" + code, "x-pm-human-verification-token-type": "email"})
+	if status != 200 {
+		t.Fatalf("sign-up of %s: %d %v", email, status, res)
+	}
+	return b, res["User"].(J)
+}
+
+// Sharing outside an organization makes a view-only guest account inside it,
+// even for someone who has an account in another organization here.
+func TestGuestAccounts(t *testing.T) {
+	mails := make(fakeMailer, 64)
+	base, st, _ := newServerWith(t, server.Config{Mailer: mails, Domain: "drive.test"}) // sign-up closed
+	alice := newPerson(t, st, base, "alice", "alice@acme.test")
+	mallory := newPerson(t, st, base, "mallory", "mallory@rival.test")
+	giveOrgKey(t, alice, "password alice", "Acme")
+	giveOrgKey(t, mallory, "password mallory", "Rival")
+	var malloryID string
+	st.DB.QueryRow(`SELECT id FROM users WHERE name='mallory'`).Scan(&malloryID)
+
+	share := sharedFolder(alice, "plans")
+	addr := alice.ok("GET", "/core/v4/addresses", nil)["Addresses"].([]any)[0].(J)["ID"]
+	ext := "/drive/v2/shares/" + share + "/external-invitations"
+	invite := func(email string) string {
+		return alice.ok("POST", ext, J{"ExternalInvitation": J{"InviterAddressID": addr, "InviteeEmail": email, "Permissions": 6,
+			"ExternalInvitationSignature": "sig"}})["ExternalInvitation"].(J)["ExternalInvitationID"].(string)
+	}
+	ginaInv := invite("gina@outside.test")
+	// Mallory has an account, but not one Acme can reach: an external
+	// invitation it is.
+	invite("mallory@rival.test")
+
+	// Sign-up is closed, yet the invited address may sign up, as a guest.
+	stranger := base.ok("POST", "/auth/v4/sessions", nil)
+	base.as(stranger["UID"].(string), stranger["AccessToken"].(string)).refused("GET", "/core/v4/users/availableExternal?Name=nobody@outside.test", nil, 422, 12087)
+	_, gUser := signupAs(t, base, mails, "gina@outside.test", "gina's password")
+	if gUser["Name"] != "gina@outside.test" || gUser["MaxSpace"] != float64(0) {
+		t.Fatalf("guest user: %v", gUser)
+	}
+	var host, tenant string
+	st.DB.QueryRow(`SELECT guest_of, tenant_id FROM users WHERE id=?`, gUser["ID"]).Scan(&host, &tenant)
+	var acme string
+	st.DB.QueryRow(`SELECT tenant_id FROM users WHERE name='alice'`).Scan(&acme)
+	if host != acme || tenant != acme {
+		t.Fatalf("guest of %q in tenant %q, want Acme %q", host, tenant, acme)
+	}
+
+	// Gina signs in with her address anywhere: nobody else has it.
+	gina := base.as("", "")
+	if status, res := gina.login("gina@outside.test", "gina's password"); status != 200 {
+		t.Fatalf("guest sign-in: %v", res)
+	}
+	if a := gina.ok("GET", "/core/v4/addresses", nil)["Addresses"].([]any); len(a) != 1 || a[0].(J)["Email"] != "gina@outside.test" {
+		t.Fatalf("guest addresses: %v", a)
+	}
+	if u := gina.ok("GET", "/core/v4/users", nil)["User"].(J); u["Name"] != "gina@outside.test" || u["Email"] != "gina@outside.test" {
+		t.Fatalf("guest user: %v", u)
+	}
+
+	// Acme sees her as registered and invites her; she only ever views.
+	if st := alice.ok("GET", ext, nil)["ExternalInvitations"].([]any); len(st) != 2 {
+		t.Fatalf("external invitations: %v", st)
+	}
+	conv := alice.ok("GET", "/drive/v2/shares/external-invitations", nil)["ExternalInvitations"].([]any)
+	if len(conv) != 1 || conv[0].(J)["ExternalInvitationID"] != ginaInv {
+		t.Fatalf("convertible invitations: %v", conv)
+	}
+	body := inviteBody("alice@acme.test", "gina@outside.test", 6)
+	body["Invitation"].(J)["ExternalInvitationID"] = ginaInv
+	alice.ok("POST", "/drive/v2/shares/"+share+"/invitations", body)
+	var perms int
+	st.DB.QueryRow(`SELECT permissions FROM invitations WHERE invitee_user_id=?`, gUser["ID"]).Scan(&perms)
+	if perms != 4 {
+		t.Fatalf("a guest was invited with permissions %d", perms)
+	}
+	if inv := gina.ok("GET", "/drive/v2/shares/invitations", nil)["Invitations"].([]any); len(inv) != 1 {
+		t.Fatalf("guest's invitations: %v", inv)
+	}
+	// Guests share nothing, administer nothing, and Rival cannot find them.
+	gina.refused("POST", "/drive/v2/shares/"+share+"/invitations", inviteBody("gina@outside.test", "alice@acme.test", 4), 422, 2011)
+	gina.refused("GET", "/core/v4/organizations/guests", nil, 422, 2011)
+	gina.refused("POST", "/core/v4/organizations/links", nil, 422, 2011)
+	mallory.refused("GET", "/core/v4/keys/all?Email=gina@outside.test", nil, 422, 33102)
+
+	// Mallory becomes Acme's guest too, under the address of her Rival
+	// account. Signing in right after sign-up, the browser gets the guest.
+	browser, mUser := signupAs(t, base, mails, "mallory@rival.test", "guest password")
+	if mUser["ID"] == malloryID || mUser["Name"] != "mallory@rival.test" {
+		t.Fatalf("guest for an address that has an account: %v", mUser)
+	}
+	if status, res := browser.login("mallory@rival.test", "guest password"); status != 200 || res["UserID"] != mUser["ID"] {
+		t.Fatalf("first sign-in of the guest: %d %v", status, res)
+	}
+	// Elsewhere the address still signs in to her own account.
+	if status, res := base.as("", "").login("mallory@rival.test", "password mallory"); status != 200 || res["UserID"] != malloryID {
+		t.Fatalf("Rival account sign-in: %d %v", status, res)
+	}
+	if status, _ := base.as("", "").login("mallory@rival.test", "guest password"); status != 422 {
+		t.Fatal("the guest's password opened the Rival account")
+	}
+	// Her Rival colleagues still don't see Acme's guest, and Acme does.
+	mallory.refused("GET", "/core/v4/keys/all?Email=gina@outside.test", nil, 422, 33102)
+	if conv := alice.ok("GET", "/drive/v2/shares/external-invitations", nil)["ExternalInvitations"].([]any); len(conv) != 1 {
+		t.Fatalf("convertible after Mallory's guest sign-up: %v", conv)
+	}
+
+	// Acme's administrator lists and removes guests; Rival's cannot.
+	guests := alice.ok("GET", "/core/v4/organizations/guests", nil)["Guests"].([]any)
+	if len(guests) != 2 || guests[0].(J)["Email"] != "gina@outside.test" || guests[0].(J)["PendingInvitations"] != float64(1) {
+		t.Fatalf("guests: %v", guests)
+	}
+	if g := mallory.ok("GET", "/core/v4/organizations/guests", nil)["Guests"].([]any); len(g) != 0 {
+		t.Fatalf("Rival sees guests: %v", g)
+	}
+	mallory.refused("DELETE", "/core/v4/organizations/guests/"+gUser["ID"].(string), nil, 422, 2501)
+	alice.ok("DELETE", "/core/v4/organizations/guests/"+gUser["ID"].(string), nil)
+	if status, _ := gina.call("GET", "/core/v4/users", nil); status != 401 {
+		t.Fatalf("a removed guest still signed in: %d", status)
+	}
+	alice.refused("DELETE", "/core/v4/organizations/guests/"+malloryID, nil, 422, 2501)
+	if ev := orgEventTypes(alice); ev["organization.guest_create"] != 2 || ev["organization.guest_remove"] != 1 {
+		t.Fatalf("guest events: %v", ev)
+	}
+
+	// With guests turned off, an outside address signs up as anyone else
+	// would (here: not at all, sign-up being closed).
+	alice.ok("PUT", "/core/v4/organizations/sharing-policy", J{"ExternalSharing": 1})
+	s := base.ok("POST", "/auth/v4/sessions", nil)
+	base.as(s["UID"].(string), s["AccessToken"].(string)).refused("GET", "/core/v4/users/availableExternal?Name=gina@outside.test", nil, 422, 12087)
+}
