@@ -107,6 +107,7 @@ func (s *Server) AdminHandler(token string) (http.Handler, error) {
 	a.handle(mux, "PUT /api/users/{id}/quota", a.quota)
 	a.handle(mux, "DELETE /api/users/{id}", a.deleteUser)
 	a.handle(mux, "GET /api/organizations", a.organizations)
+	a.handle(mux, "POST /api/organizations", a.createOrg)
 	a.handle(mux, "PUT /api/organizations/{id}/limits", a.orgLimits)
 	a.handle(mux, "POST /api/organizations/{id}/suspend", a.orgSuspend(true))
 	a.handle(mux, "POST /api/organizations/{id}/unsuspend", a.orgSuspend(false))

@@ -58,6 +58,27 @@ in as a user.
 
 Every action is written to the audit log (`audit_events`, actor `operator`).
 
+## Creating an organization
+
+**Organizations, Create organization** makes a company's organization in one step: its
+name, how many users it may have, its storage pool, and its first administrator's email.
+The administrator gets an account with a one-time password, which the panel shows once.
+Pass it on; they then:
+
+1. sign in to the web app with their email and that password, and change the password;
+2. open Settings, Multi-user support, and enable it, which makes the organization's key in
+   their browser (the server cannot make it for them);
+3. add users, or ask you to set up single sign-on below.
+
+An account that already exists can also start an organization by itself, from the same
+Multi-user support page; it then appears in the panel.
+
+The organization's administrators read their own audit log in the web app under
+Organization, Activity monitor: the "Organization" tab lists what was done to users,
+sharing and settings, including what you did from this panel, and the "Accounts" tab the
+sign-ins and security changes of the users they pick. The log is always on, holds only
+their organization, and cannot be wiped from the web app.
+
 ## Single sign-on
 
 An organization can sign its members in through its own identity provider over OpenID

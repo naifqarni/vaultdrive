@@ -91,9 +91,13 @@ func (s *Server) audit(c *ctx, pattern string, res J) {
 		return
 	}
 	ctx := context.WithoutCancel(c.Context())
-	tenant := c.tenantID
-	if tenant == "" {
-		if err := s.st.DB.QueryRowContext(ctx, `SELECT tenant_id FROM users WHERE id=?`, user).Scan(&tenant); err != nil {
+	// The tenant as it is after the request: the request itself may have
+	// put the user in an organization (their own, made on first use, or one
+	// they joined), and the action belongs in that organization's log.
+	var tenant string
+	if err := s.st.DB.QueryRowContext(ctx, `SELECT tenant_id FROM users WHERE id=?`, user).Scan(&tenant); err != nil {
+		tenant = c.tenantID // the account is gone, as after leaving
+		if tenant == "" {
 			s.log.Error("audit: tenant", "err", err, "action", action)
 			return
 		}

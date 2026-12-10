@@ -330,7 +330,10 @@ func (s *Server) orgSettings(orgID string) (J, error) {
 	json.Unmarshal([]byte(raw), &stored)
 	out := J{
 		"LogoID": nil, "AllowedProducts": []string{"All"}, "InvoiceEmail": nil, "InvoiceEmailState": 0,
-		"PasswordPolicies": []J{}, "LogAuth": 0, "HighSecurity": 0, "OrganizationPolicy": J{"Enforced": 0},
+		"PasswordPolicies": []J{}, "HighSecurity": 0,
+		// The audit log is always kept (org_events.go): the Activity monitor
+		// shows it without asking to be switched on.
+		"LogAuth": 1, "OrganizationPolicy": J{"Enforced": 1},
 	}
 	if logoID.Valid {
 		out["LogoID"] = logoID.String

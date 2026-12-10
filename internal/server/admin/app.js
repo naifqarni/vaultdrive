@@ -265,6 +265,45 @@ async function loadOrgs() {
   pager($("orgs-pager"), res, state.orgs, loadOrgs);
 }
 
+// Create organization: the organization, its limits and its first
+// administrator in one form. The one-time password is shown once.
+function showOrgCreate() {
+  const box = $("org-create");
+  if (box.firstChild) { box.replaceChildren(); return; }
+  const field = (label, attrs) => {
+    const input = el("input", Object.assign({ "aria-label": label }, attrs));
+    return [el("label", { class: "field" }, el("span", { class: "sub" }, label), input), input];
+  };
+  const [nameL, name] = field("Organization name", { required: "", maxlength: "40", placeholder: "Acme" });
+  const [emailL, email] = field("First administrator's email", { type: "email", required: "", placeholder: "admin@acme.com" });
+  const [adminL, admin] = field("Administrator's name (optional)", { maxlength: "100" });
+  const [seatsL, seats] = field("Users (seats)", { type: "number", min: "1", step: "1", placeholder: "default" });
+  const [spaceL, space] = field("Storage for the organization, GB", { type: "number", min: "1", step: "1", placeholder: "default" });
+  const form = el("form", { class: "card", onsubmit: (ev) => { ev.preventDefault(); run(async () => {
+    const res = await api("POST", "api/organizations", { Name: name.value, AdminEmail: email.value, AdminName: admin.value,
+      MaxMembers: Math.round(Number(seats.value || 0)), MaxSpace: Math.round(Number(space.value || 0) * GiB) });
+    const pass = el("code", { class: "secret" }, res.TemporaryPassword);
+    box.replaceChildren(el("div", { class: "card" },
+      el("strong", {}, res.Name + " is created."),
+      el("p", {}, "Give ", el("strong", {}, res.AdminEmail), " this one-time password. It is shown only now: ", pass),
+      el("ol", {},
+        el("li", {}, "They sign in to the web app with their email and this password, and change the password under Settings."),
+        el("li", {}, "They open Settings, Multi-user support, and enable it. That makes the organization's key in their browser."),
+        el("li", {}, "They add users, or you set up single sign-on for the organization below.")),
+      el("button", { onclick: () => box.replaceChildren() }, "Done")));
+    state.openOrg = res.ID;
+    await load();
+  }); } },
+    el("strong", {}, "Create organization"),
+    el("div", { class: "row" }, nameL, emailL, adminL),
+    el("div", { class: "row" }, seatsL, spaceL),
+    el("div", { class: "sub" }, "Leave users or storage empty to use the server's default. The administrator gets an account with a one-time password, shown after you create."),
+    el("div", { class: "row" }, el("button", { type: "submit" }, "Create"), el("button", { type: "button", class: "link", onclick: () => box.replaceChildren() }, "Cancel")));
+  box.replaceChildren(form);
+  name.focus();
+}
+$("org-new").addEventListener("click", showOrgCreate);
+
 function deleteOrgControl(o) {
   const want = o.Name || o.ID;
   const box = el("span", { class: "row" });
