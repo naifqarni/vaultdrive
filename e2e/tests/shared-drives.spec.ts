@@ -425,8 +425,12 @@ test('what happens in the drive shows on the Activity page', async () => {
         await expect(entries.first()).toBeVisible({ timeout: 30_000 });
         await expect(entries.filter({ hasText: `${bob.name} created ${folder}` }).first()).toBeVisible({ timeout: 30_000 });
         await expect(entries.filter({ hasText: `${bob.name} renamed ${renamedFile}` }).first()).toBeVisible();
-        await expect(entries.filter({ hasText: `${bob.name} moved ${scratch} to the trash` }).first()).toBeVisible();
-        await expect(entries.filter({ hasText: `deleted a deleted file permanently` }).first()).toBeVisible();
+        // The file bob trashed was deleted for good since: it has no name any more.
+        await expect(entries.filter({ hasText: `${bob.name} moved a deleted file to the trash` }).first()).toBeVisible();
+        await expect(entries.filter({ hasText: `${admin} restored a deleted file from the trash` }).first().or(
+            entries.filter({ hasText: 'You restored a deleted file from the trash' }).first()
+        )).toBeVisible();
+        await expect(entries.filter({ hasText: 'deleted a deleted file permanently' }).first()).toBeVisible();
         await shot(p, '07-activity');
         // Asking the photos API about anything in the drive is a client bug (422).
         expect(p.failures.filter((f) => f.includes('/drive/photos/volumes/'))).toEqual([]);
