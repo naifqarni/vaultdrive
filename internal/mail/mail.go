@@ -1,8 +1,9 @@
 // Package mail sends plain-text notification emails over SMTP.
 //
-// The server sends very little mail: invitation notices when a file or folder
-// is shared. Message bodies never carry file contents or keys; the clients
-// encrypt everything, and the server has nothing else to send.
+// The server's mail is notices: invitations to a share or an organization,
+// sign-up verification codes, activity digests and operator alerts (the
+// first four through the outbox, internal/server/mail_outbox.go). Message
+// bodies never carry file contents or keys; the clients encrypt everything.
 package mail
 
 import (
