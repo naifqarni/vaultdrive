@@ -23,8 +23,10 @@ services:
     volumes:
       - vaultdrive-data:/data
       - vaultdrive-backups:/backups
+    # Only the web container can reach the API: it sits on a private network
+    # of its own, which still has outbound access for email.
     networks:
-      front:
+      backend:
         aliases: [vaultdrive]
     mem_limit: ${VAULTDRIVE_MEM_LIMIT:-512m}
     logging:
@@ -42,6 +44,7 @@ services:
       # The web app builds: web/drive, web/account, web/docs, web/docs-editor.
       - ./web:/srv/web:ro
     networks:
+      backend: {}
       front:
         aliases: [vaultdrive-web]
     mem_limit: 256m
@@ -54,6 +57,10 @@ volumes:
   vaultdrive-backups:
 
 networks:
+  backend:
+    name: vaultdrive-backend
+  # The front proxy's network. Only vaultdrive-web joins it: other containers
+  # on that network reach the web apps (as anyone online can), never the API.
   front:
     name: ${FRONT_NETWORK:?set FRONT_NETWORK to the reverse proxy's Docker network}
     external: true
