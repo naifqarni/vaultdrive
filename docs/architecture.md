@@ -409,7 +409,7 @@ list folders, upload and download blocks, rename, share. It reports
 throughput and p50/p95/p99 per route, and fails if a route exceeds the
 service levels. CI runs it at a small scale against SQLite on every PR to
 catch regressions; the full run is manual, against Postgres and S3, and its
-results are recorded in `docs/performance.md`.
+results are recorded in [performance.md](performance.md).
 
 ## 11. Delivery
 
