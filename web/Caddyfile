@@ -1,0 +1,137 @@
+# Caddy for vaultdrive with Proton's web apps (the vaultdrive-web image, see
+# web/Dockerfile and docs/self-hosting.md). Automatic TLS for every host.
+#
+# Proton's apps find each other by host name, as on proton.me, so each one
+# has its own host under VAULTDRIVE_APPS_DOMAIN (example.com below):
+#
+#   drive.example.com        Drive, and the API for every client
+#   account.example.com      sign-in, sign-up, account settings
+#   docs.example.com         Docs
+#   docs-editor.example.com  the Docs editor, framed by Docs
+#   docs-rts.example.com     Docs' real-time relay (websocket)
+#   drive-api.example.com,   API hosts the apps load a few frames from
+#   account-api.example.com, (the anti-abuse challenge)
+#   docs-api.example.com
+#
+# All of them need DNS records pointing at this machine.
+#
+# The rewrites follow the .htaccess files Proton ships in each build.
+# deploy/caddyfile_test.go checks that the @api matcher here forwards every
+# server route.
+
+(api) {
+	reverse_proxy vaultdrive:8080 {
+		# Block uploads and downloads stream; do not buffer them.
+		flush_interval -1
+	}
+}
+
+# Pages are revalidated on every load, so a new build is picked up at once;
+# hashed scripts and styles are cached.
+(caching) {
+	@pages path / *.html /assets/version.json
+	header @pages Cache-Control "no-cache, no-store, must-revalidate"
+	@hashed path *.js *.css *.wasm *.woff *.woff2
+	header @hashed Cache-Control "public, max-age=1209600"
+}
+
+# A static app with the API under /api on its own host.
+(app) {
+	encode zstd gzip
+	import caching
+	@sameapi path /api/* /internal-api/*
+	handle @sameapi {
+		import api
+	}
+	root * /srv/apps/{args[0]}
+	# A missing script or image is a 404, not the app page.
+	handle /assets/* {
+		file_server
+	}
+}
+
+drive.{$VAULTDRIVE_APPS_DOMAIN} {
+	encode zstd gzip
+	import caching
+
+	# The API, for the web apps under /api and for the SDK, the CLI and the
+	# native apps at the root. Same list as deploy/Caddyfile.
+	@api path /api/* /internal-api/* /account/* /addresses /addresses/* /auth/* /challenge/* /contacts/* /core/* /data/* /docs/* /domains /domains/* /drive/* /feature/* /importer/* /keys/* /kt/* /members/* /payments/* /reports/* /settings/* /storage/* /tests/* /users /users/* /v4/* /vpn/* /websockets /websockets/*
+
+	route {
+		handle @api {
+			import api
+		}
+		root * /srv/apps/drive
+		handle /assets/* {
+			file_server
+		}
+		# The download service worker must control the whole origin.
+		@sw path /downloadSW*
+		header @sw Service-Worker-Allowed "/"
+		@urls path /urls /urls/*
+		header @urls X-Robots-Tag "noindex"
+		handle @urls {
+			rewrite * /urls.html
+			file_server
+		}
+		handle /oauth/callback* {
+			rewrite * /oauth.html
+			file_server
+		}
+		handle {
+			try_files {path} /index.html
+			file_server
+		}
+	}
+}
+
+account.{$VAULTDRIVE_APPS_DOMAIN} {
+	import app account
+	route {
+		handle /oauth/callback* {
+			rewrite * /oauth.html
+			file_server
+		}
+		# Signed-in pages (/u/0/...).
+		handle /u/* {
+			rewrite * /private.html
+			file_server
+		}
+		@lite {
+			path /lite /lite/*
+			not file
+		}
+		handle @lite {
+			rewrite * /lite/index.html
+			file_server
+		}
+		# One page per public path: /drive/signup is drive/signup/index.html,
+		# /ar/login is ar/login/index.html. Anything else is the sign-in app.
+		handle {
+			try_files {path} {path}/index.html /index.html
+			file_server
+		}
+	}
+}
+
+docs.{$VAULTDRIVE_APPS_DOMAIN} {
+	import app docs
+	handle {
+		try_files {path} /index.html
+		file_server
+	}
+}
+
+docs-editor.{$VAULTDRIVE_APPS_DOMAIN} {
+	import app docs-editor
+	handle {
+		try_files {path} /index.html
+		file_server
+	}
+}
+
+# Docs' real-time relay, and the API hosts: everything goes to the server.
+docs-rts.{$VAULTDRIVE_APPS_DOMAIN}, drive-api.{$VAULTDRIVE_APPS_DOMAIN}, account-api.{$VAULTDRIVE_APPS_DOMAIN}, docs-api.{$VAULTDRIVE_APPS_DOMAIN} {
+	import api
+}

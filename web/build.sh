@@ -1,0 +1,168 @@
+#!/usr/bin/env bash
+# Production build of Proton's open-source web apps for a vaultdrive server.
+#
+#   web/build.sh <out-dir> [drive|docs|all]
+#
+# Builds, from ProtonMail/WebClients at the commits pinned in e2e/webclients.lock (Drive,
+# Account) and e2e/docs-webclients.lock (Docs, Docs editor):
+#
+#   <out-dir>/drive        drive.<domain>        Proton Drive
+#   <out-dir>/account      account.<domain>      sign-in, sign-up and account settings
+#   <out-dir>/docs         docs.<domain>         Proton Docs
+#   <out-dir>/docs-editor  docs-editor.<domain>  the Docs editor (loaded by Docs in a frame)
+#
+# These are Proton's own production builds (NODE_ENV=production and the flags of each app's
+# "build:web" script, which sign in through the Account app), with the API at the same-origin path /api. The apps find each
+# other by host name, the way they do on proton.me, so they must be served on sibling hosts;
+# deploy/Caddyfile.web does that. See docs/self-hosting.md.
+#
+# Changes to the upstream checkout, all made by this script and all needed only to install
+# without Proton's private registry or to keep data at home:
+#   - Proton-internal test packages are dropped (e2e/scripts/prune-internal-deps.mjs).
+#   - @protontech packages come from registry.npmjs.org (byte-identical tarballs, so the
+#     lockfile's integrity hashes still hold), and Drive's search engine, published only on
+#     Proton's registry, is replaced by the drop-in in e2e/packages/proton-foundation-search.
+#   - Docs: the three @proton-docs packages are replaced by stubs; the pinned commit uses them
+#     only behind feature flags the server keeps off (e2e/scripts/stub-docs-deps.mjs).
+#   - Error reports: the Sentry DSN compiled into each app is emptied, so nothing is reported.
+#   - Arabic: Drive and Docs get an ar_SA translation from Account's (web/scripts/add-arabic.mjs).
+#   - Optional branding: with BRAND_DOMAIN (and BRAND_NAME) set, e2e/scripts/brand.mjs replaces
+#     Proton's names, logos and links.
+# The http-only patches the e2e rig applies (SDK and websocket protocol) are not applied: a
+# production deployment is https.
+#
+# Needs: git, and Node.js at the versions in the lock files (the part's major version is
+# checked). pnpm is run through npx at the pinned version. Network: github.com and
+# registry.npmjs.org. web/Dockerfile runs this in containers with the right Node versions.
+set -euo pipefail
+
+repo="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+out="${1:?usage: web/build.sh <out-dir> [drive|docs|all]}"
+part="${2:-all}"
+mkdir -p "$out"
+out="$(cd "$out" && pwd)"
+cache="${WEB_BUILD_CACHE:-$repo/web/.cache}"
+export NODE_OPTIONS="${NODE_OPTIONS:---max-old-space-size=8192}"
+# The build never uploads source maps to Sentry, so @sentry/cli need not fetch its binary.
+export SENTRYCLI_SKIP_DOWNLOAD=1
+
+checkout() { # <dir> <commit>
+    local src="$1" commit="$2"
+    if [ ! -d "$src/.git" ]; then
+        git init -q "$src"
+        git -C "$src" remote add origin https://github.com/ProtonMail/WebClients.git
+    fi
+    if [ "$(git -C "$src" rev-parse -q --verify HEAD 2>/dev/null || true)" != "$commit" ]; then
+        git -C "$src" fetch -q --depth 1 origin "$commit"
+    fi
+    # Start from the pristine commit every time, so the patches below apply exactly once.
+    git -C "$src" checkout -q -f "$commit"
+    git -C "$src" clean -q -fdx -e node_modules -e '**/node_modules'
+}
+
+check_node() { # <version>
+    local want="${1%%.*}" have
+    have="$(node -p 'process.versions.node.split(".")[0]')"
+    if [ "$have" != "$want" ]; then
+        echo "web/build.sh: Node $1 is required for this part (found $(node -v))." >&2
+        exit 1
+    fi
+}
+
+no_sentry() { # <app dir>: empty the DSNs in appConfig.ts
+    sed -i -E "s#(sentry(Desktop)?: )'[^']*'#\1''#" "$1/appConfig.ts"
+    if grep -qE "sentry(Desktop)?: '[^']+'" "$1/appConfig.ts"; then
+        echo "web/build.sh: could not remove the Sentry DSN from $1/appConfig.ts" >&2
+        exit 1
+    fi
+}
+
+brand() { # <checkout>: optional rebranding, see e2e/scripts/brand.mjs
+    if [ -n "${BRAND_DOMAIN:-}" ]; then
+        node "$repo/e2e/scripts/brand.mjs" "$1"
+    fi
+}
+
+npmjs_protontech() { # <checkout>
+    sed -i 's#^@protontech:registry=.*#@protontech:registry=https://registry.npmjs.org/#' "$1/.npmrc"
+}
+
+build_app() { # <checkout> <app> <extra proton-pack flags...>
+    local src="$1" app="$2"
+    shift 2
+    (
+        cd "$src/applications/$app"
+        NODE_ENV=production TS_NODE_PROJECT="../../tsconfig.webpack.json" \
+            "${pnpm[@]}" exec proton-pack build --api /api "$@"
+        test -f dist/index.html
+        rm -rf "${out:?}/$app"
+        cp -a dist "$out/$app"
+    )
+    echo "web/build.sh: built $app -> $out/$app"
+}
+
+build_drive() {
+    # shellcheck disable=SC1091
+    source "$repo/e2e/webclients.lock"
+    check_node "$NODE_VERSION"
+    pnpm=(npx -y "pnpm@$PNPM_VERSION")
+    local src="$cache/WebClients"
+    mkdir -p "$cache"
+    checkout "$src" "$WEBCLIENTS_COMMIT"
+    node "$repo/e2e/scripts/prune-internal-deps.mjs" "$src"
+    npmjs_protontech "$src"
+    node "$repo/e2e/scripts/replace-unpublished-deps.mjs" "$src"
+    no_sentry "$src/applications/drive"
+    no_sentry "$src/applications/account"
+    node "$repo/web/scripts/add-arabic.mjs" "$src" drive
+    brand "$src"
+
+    local filters=(--filter 'proton-drive...' --filter 'proton-account...')
+    (cd "$src" && CI=1 "${pnpm[@]}" install --frozen-lockfile --ignore-scripts "${filters[@]}")
+    (cd "$src" && "${pnpm[@]}" rebuild "${filters[@]}")
+
+    # The flags of each app's own "build:web" script.
+    build_app "$src" drive --app-mode=sso --handle-support-and-errors --convert-logical-css
+    build_app "$src" account --app-mode=sso --version-scheme=semver
+}
+
+build_docs() {
+    # shellcheck disable=SC1091
+    source "$repo/e2e/docs-webclients.lock"
+    check_node "$NODE_VERSION"
+    pnpm=(npx -y "pnpm@$PNPM_VERSION")
+    local src="$cache/docs-WebClients"
+    mkdir -p "$cache"
+    checkout "$src" "$WEBCLIENTS_COMMIT"
+    node "$repo/e2e/scripts/prune-internal-deps.mjs" "$src"
+    node "$repo/e2e/scripts/stub-docs-deps.mjs" "$src"
+    npmjs_protontech "$src"
+    no_sentry "$src/applications/docs"
+    no_sentry "$src/applications/docs-editor"
+    node "$repo/web/scripts/add-arabic.mjs" "$src" docs docs-editor
+    brand "$src"
+
+    # @proton/activation is imported by @proton/components without being declared, so a
+    # filtered install would skip it. Name it too.
+    local filters=(--filter 'proton-docs...' --filter 'proton-docs-editor...' --filter '@proton/activation...')
+    (cd "$src" && CI=1 "${pnpm[@]}" install --frozen-lockfile --ignore-scripts "${filters[@]}")
+    (cd "$src" && "${pnpm[@]}" rebuild "${filters[@]}")
+
+    # The flags of each app's own "build:web" script (this older proton-pack spells them in
+    # camelCase).
+    build_app "$src" docs --appMode=sso --handleSupportAndErrors --optimizeAssets --babelLoader --noLogicalScss
+    build_app "$src" docs-editor --appMode=sso --babelLoader --noLogicalScss
+}
+
+case "$part" in
+    drive) build_drive ;;
+    docs) build_docs ;;
+    all)
+        build_drive
+        build_docs
+        ;;
+    *)
+        echo "web/build.sh: unknown part '$part' (want drive, docs or all)" >&2
+        exit 2
+        ;;
+esac
