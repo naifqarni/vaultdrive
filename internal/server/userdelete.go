@@ -72,6 +72,51 @@ func deleteAccountTx(tx *sql.Tx, userID string) error {
 	return deleteUserTx(tx, userID)
 }
 
+// deleteOrganizationTx deletes an organization with every account in it and
+// everything those accounts own, and its pending invitations. It is the
+// operator's way to close an organization (admin.go).
+func deleteOrganizationTx(tx *sql.Tx, orgID string) error {
+	rows, err := tx.Query(`SELECT user_id FROM org_members WHERE org_id=? AND user_id IS NOT NULL`, orgID)
+	if err != nil {
+		return err
+	}
+	var users []string
+	for rows.Next() {
+		var u string
+		if err := rows.Scan(&u); err != nil {
+			rows.Close()
+			return err
+		}
+		users = append(users, u)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	const members = `(SELECT id FROM org_members WHERE org_id=?)`
+	const memberUsers = `(SELECT user_id FROM org_members WHERE org_id=? AND user_id IS NOT NULL)`
+	for _, q := range []string{
+		`DELETE FROM org_role_assignments WHERE member_id IN ` + members,
+		`DELETE FROM org_invited_members WHERE member_id IN ` + members,
+		`DELETE FROM org_unprivatizations WHERE member_id IN ` + members,
+		`DELETE FROM org_join_tokens WHERE member_id IN ` + members,
+		`DELETE FROM org_member_keys WHERE key_id IN (SELECT id FROM user_keys WHERE user_id IN ` + memberUsers + `)`,
+		`DELETE FROM org_address_keys WHERE key_id IN (SELECT k.id FROM address_keys k JOIN addresses a ON a.id=k.address_id WHERE a.user_id IN ` + memberUsers + `)`,
+		`DELETE FROM org_members WHERE org_id=?`,
+		`DELETE FROM organizations WHERE id=?`,
+	} {
+		if _, err := tx.Exec(q, orgID); err != nil {
+			return err
+		}
+	}
+	for _, u := range users {
+		if err := deleteUserTx(tx, u); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // PruneUsers deletes every account whose name starts with prefix and that was
 // created more than olderThan ago, and returns their names. The prefix may
 // not be empty.
