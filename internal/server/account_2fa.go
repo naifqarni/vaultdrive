@@ -391,7 +391,7 @@ func (s *Server) enableTOTP(c *ctx) (J, error) {
 		return nil, errf(http.StatusUnprocessableEntity, codeTOTPWrong, "Incorrect code. Please try again")
 	}
 	codes := make([]string, recoveryCodeCount)
-	err = s.st.Tx(func(tx *sql.Tx) error {
+	err = s.st.TxContext(c.Context(), func(tx *sql.Tx) error {
 		if _, err := tx.Exec(`UPDATE totp SET secret=pending, pending=NULL, last_step=? WHERE user_id=?`, step, c.userID); err != nil {
 			return err
 		}
@@ -454,7 +454,7 @@ func (s *Server) disableTOTP(c *ctx) (J, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := s.st.Tx(func(tx *sql.Tx) error { return s.removeTOTP(tx, c.userID) }); err != nil {
+	if err := s.st.TxContext(c.Context(), func(tx *sql.Tx) error { return s.removeTOTP(tx, c.userID) }); err != nil {
 		return nil, err
 	}
 	return s.settingsResponse(c.userID, proof)
@@ -471,7 +471,7 @@ func (s *Server) disableTwoFactor(c *ctx) (J, error) {
 	if err != nil {
 		return nil, err
 	}
-	err = s.st.Tx(func(tx *sql.Tx) error {
+	err = s.st.TxContext(c.Context(), func(tx *sql.Tx) error {
 		if err := s.removeTOTP(tx, c.userID); err != nil {
 			return err
 		}

@@ -4,6 +4,8 @@ import (
 	"context"
 	"database/sql"
 	"time"
+
+	"github.com/naifqarni/vaultdrive/internal/store"
 )
 
 // Garbage collection of abandoned uploads (docs/server-behavior.md, rule 7.10).
@@ -72,18 +74,15 @@ func (s *Server) RunGC(ctx context.Context, interval time.Duration) {
 func (s *Server) CollectGarbage() (GCStats, error) {
 	var st GCStats
 	cutoff := s.now().Add(-s.draftTTL()).Unix()
-	err := s.st.Tx(func(tx *sql.Tx) error {
+	// One collection at a time, across every node.
+	err := s.st.TxContext(store.WithLocks(context.Background(), "gc"), func(tx *sql.Tx) error {
 		// A draft is quiet when neither its creation nor its last block
-		// activity is newer than the cutoff.
-		_, err := tx.Exec(`UPDATE blocks SET revision_id='' WHERE revision_id IN (
-			SELECT r.id FROM revisions r LEFT JOIN upload_activity a ON a.revision_id=r.id
-			WHERE r.state=0 AND MAX(r.created, COALESCE(a.at, 0)) < ?)`, cutoff)
-		if err != nil {
-			return err
-		}
-		res, err := tx.Exec(`DELETE FROM revisions WHERE id IN (
-			SELECT r.id FROM revisions r LEFT JOIN upload_activity a ON a.revision_id=r.id
-			WHERE r.state=0 AND MAX(r.created, COALESCE(a.at, 0)) < ?)`, cutoff)
+		// activity is newer than the cutoff. Each statement re-checks the
+		// draft state of the row it deletes, so a revision committed
+		// meanwhile on another connection is left alone; the blocks of the
+		// deleted ones are detached below, with every other orphan.
+		res, err := tx.Exec(`DELETE FROM revisions WHERE state=0
+			AND MAX(created, COALESCE((SELECT at FROM upload_activity a WHERE a.revision_id=revisions.id), 0)) < ?`, cutoff)
 		if err != nil {
 			return err
 		}

@@ -3,14 +3,15 @@ package server_test
 import (
 	"net/http"
 
-	"github.com/naifqarni/vaultdrive/internal/account"
-	"github.com/naifqarni/vaultdrive/internal/server"
-	"github.com/naifqarni/vaultdrive/internal/store"
 	"net/http/cookiejar"
 	"strings"
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/naifqarni/vaultdrive/internal/account"
+	"github.com/naifqarni/vaultdrive/internal/server"
+	"github.com/naifqarni/vaultdrive/internal/store"
 )
 
 // Tests of the session model in docs/architecture.md, section 3.

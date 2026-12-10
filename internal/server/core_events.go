@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"crypto/sha256"
 	"database/sql"
 	"encoding/hex"
@@ -40,6 +41,10 @@ const (
 func addUserEvent(q querier, userID string, kind int) error {
 	if userID == "" {
 		return nil
+	}
+	// Readers page by event ID, so one user's events commit in ID order.
+	if err := store.Lock(q, "user_events:"+userID); err != nil {
+		return err
 	}
 	_, err := q.Exec(`INSERT INTO user_events(user_id,kind,created) VALUES(?,?,?)`, userID, kind, store.Now())
 	return err
@@ -102,7 +107,7 @@ func (s *Server) checkUserChanged(userID string) error {
 	if err := s.st.DB.QueryRow(`SELECT hash FROM user_snapshots WHERE user_id=?`, userID).Scan(&seen); err == nil && seen == hash {
 		return nil
 	}
-	return s.st.Tx(func(tx *sql.Tx) error {
+	return s.st.TxContext(store.WithLocks(context.Background(), "user:"+userID), func(tx *sql.Tx) error {
 		var old string
 		err := tx.QueryRow(`SELECT hash FROM user_snapshots WHERE user_id=?`, userID).Scan(&old)
 		if errors.Is(err, sql.ErrNoRows) {

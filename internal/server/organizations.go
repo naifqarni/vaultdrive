@@ -361,7 +361,7 @@ func (s *Server) putOrganizationSettings(c *ctx) (J, error) {
 	if err != nil {
 		return nil, err
 	}
-	err = s.st.Tx(func(tx *sql.Tx) error {
+	err = s.st.TxContext(c.Context(), func(tx *sql.Tx) error {
 		var raw string
 		if err := tx.QueryRow(`SELECT settings FROM organizations WHERE id=?`, m.id).Scan(&raw); err != nil {
 			return err

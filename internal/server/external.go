@@ -74,7 +74,7 @@ func (s *Server) inviteExternal(c *ctx) (J, error) {
 		return nil, errBadInput
 	}
 	id := store.NewID()
-	err := s.st.Tx(func(tx *sql.Tx) error {
+	err := s.st.TxContext(c.Context(), func(tx *sql.Tx) error {
 		sh, err := s.manageShare(tx, c.userID, c.r.PathValue("shareID"))
 		if err != nil {
 			return err

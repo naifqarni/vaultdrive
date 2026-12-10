@@ -218,7 +218,7 @@ func (s *Server) createThread(c *ctx) (J, error) {
 		return nil, err
 	}
 	var out J
-	err = s.st.Tx(func(tx *sql.Tx) error {
+	err = s.st.TxContext(c.Context(), func(tx *sql.Tx) error {
 		now := store.Now()
 		t := &threadRow{ID: store.NewID(), Mark: req.Mark, Type: req.Type, State: threadActive, Created: now, Modified: now}
 		if _, err := tx.Exec(`INSERT INTO doc_threads(id,volume_id,link_id,mark,type,state,created,modified) VALUES(?,?,?,?,?,?,?,?)`,
@@ -270,7 +270,7 @@ func (s *Server) addComment(c *ctx) (J, error) {
 		return nil, err
 	}
 	var out J
-	err = s.st.Tx(func(tx *sql.Tx) error {
+	err = s.st.TxContext(c.Context(), func(tx *sql.Tx) error {
 		t, err := thread(tx, d, c.r.PathValue("threadID"))
 		if err != nil {
 			return err
@@ -316,7 +316,7 @@ func (s *Server) editComment(c *ctx) (J, error) {
 		return nil, err
 	}
 	var out J
-	err = s.st.Tx(func(tx *sql.Tx) error {
+	err = s.st.TxContext(c.Context(), func(tx *sql.Tx) error {
 		t, err := thread(tx, d, c.r.PathValue("threadID"))
 		if err != nil {
 			return err
@@ -352,7 +352,7 @@ func (s *Server) deleteComment(c *ctx) (J, error) {
 	if err != nil {
 		return nil, err
 	}
-	return J{}, s.st.Tx(func(tx *sql.Tx) error {
+	return J{}, s.st.TxContext(c.Context(), func(tx *sql.Tx) error {
 		t, err := thread(tx, d, c.r.PathValue("threadID"))
 		if err != nil {
 			return err
@@ -382,7 +382,7 @@ func (s *Server) deleteThread(c *ctx) (J, error) {
 	if err != nil {
 		return nil, err
 	}
-	return J{}, s.st.Tx(func(tx *sql.Tx) error {
+	return J{}, s.st.TxContext(c.Context(), func(tx *sql.Tx) error {
 		t, err := thread(tx, d, c.r.PathValue("threadID"))
 		if err != nil {
 			return err

@@ -354,6 +354,7 @@ func (s *Server) wrapWith(pattern string, check func(*ctx) error, h handler) htt
 				s.writeErr(w, r, err)
 				return
 			}
+			c.r = c.r.WithContext(store.WithLocks(c.r.Context(), requestLocks(c)...))
 		}
 		res, err := h(c)
 		if err != nil {
@@ -574,4 +575,19 @@ func (s *Server) registerRoutes() {
 	s.webSharedRoutes()
 	s.challengeRoutes()
 	s.addressKeyMaintenanceRoutes()
+}
+
+// requestLocks names what a signed-in request's transactions lock first on
+// Postgres (store.TxContext): the user, so one user's concurrent writes run
+// one after the other as they do on SQLite, and the volume the route names.
+// Drive writes also lock their volume when they read a link (lockVolume).
+func requestLocks(c *ctx) []string {
+	var keys []string
+	if c.userID != "" {
+		keys = append(keys, "user:"+c.userID)
+	}
+	if v := c.r.PathValue("volumeID"); v != "" {
+		keys = append(keys, "volume:"+v)
+	}
+	return keys
 }

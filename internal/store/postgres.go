@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"database/sql/driver"
+	"errors"
 	"fmt"
 	"regexp"
 	"strconv"
@@ -11,6 +12,7 @@ import (
 	"sync"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/stdlib"
 )
 
@@ -23,9 +25,10 @@ import (
 // translation is small because the code keeps to SQL that both databases share; the parts
 // it covers are listed on each function.
 //
-// Store.Tx serialises transactions with an advisory lock, as SQLite's
-// write lock does. Differences that remain: case-insensitive columns compare with
-// a Unicode collation where SQLite's NOCASE folds only ASCII.
+// Store.Tx runs transactions at SERIALIZABLE isolation and retries those
+// Postgres aborts (see TxContext). Differences that remain: case-insensitive
+// columns compare with a Unicode collation where SQLite's NOCASE folds only
+// ASCII.
 
 // OpenPostgres opens the Postgres database at dsn (a postgres:// URL or a
 // "key=value" string) and brings its schema up to date by running the
@@ -35,11 +38,30 @@ func OpenPostgres(dsn string) (*Store, error) {
 	if err != nil {
 		return nil, err
 	}
+	if _, err := s.DB.Exec(pgLockFunc); err != nil {
+		s.Close()
+		return nil, fmt.Errorf("postgres: %w", err)
+	}
 	if err := s.migrate(Options{}); err != nil {
 		s.Close()
 		return nil, err
 	}
 	return s, nil
+}
+
+// pgLockFunc defines vd_lock(key): a lock on key held until the transaction
+// ends. On SQLite, where transactions run one at a time, it does nothing
+// (see Lock).
+const pgLockFunc = `CREATE OR REPLACE FUNCTION vd_lock(k text) RETURNS bigint LANGUAGE sql AS $$
+  SELECT pg_advisory_xact_lock(hashtextextended(k, 0));
+  SELECT 0::bigint;
+$$`
+
+// retryable reports a serialization failure or deadlock: the transaction
+// was aborted only because of another one, and may run again.
+func retryable(err error) bool {
+	var pe *pgconn.PgError
+	return errors.As(err, &pe) && (pe.Code == "40001" || pe.Code == "40P01")
 }
 
 // OpenPostgresReadOnly opens the Postgres database at dsn without changing

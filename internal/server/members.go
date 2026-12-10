@@ -163,7 +163,7 @@ func (s *Server) setOrganizationKeys(c *ctx) (J, error) {
 		}
 		dataPacket = split.GetBinaryDataPacket()
 	}
-	err = s.st.Tx(func(tx *sql.Tx) error {
+	err = s.st.TxContext(c.Context(), func(tx *sql.Tx) error {
 		var had sql.NullString
 		var wasPasswordless int
 		if err := tx.QueryRow(`SELECT private_key, passwordless FROM organizations WHERE id=?`, m.id).Scan(&had, &wasPasswordless); err != nil {
@@ -291,7 +291,7 @@ func (s *Server) activateOrganizationKey(c *ctx) (J, error) {
 	if err != nil {
 		return nil, err
 	}
-	err = s.st.Tx(func(tx *sql.Tx) error {
+	err = s.st.TxContext(c.Context(), func(tx *sql.Tx) error {
 		var token sql.NullString
 		if err := tx.QueryRow(`SELECT token FROM organizations WHERE id=?`, m.id).Scan(&token); err != nil {
 			return err
@@ -388,7 +388,7 @@ func (s *Server) leaveOrganization(c *ctx) (J, error) {
 	if m.owner {
 		return nil, errf(http.StatusUnprocessableEntity, codeNotAllowed, "The owner cannot leave their own organization")
 	}
-	err = s.st.Tx(func(tx *sql.Tx) error {
+	err = s.st.TxContext(c.Context(), func(tx *sql.Tx) error {
 		if err := stripOrgAccess(tx, m.id, c.userID); err != nil {
 			return err
 		}
@@ -733,7 +733,7 @@ func (s *Server) createMember(c *ctx) (J, error) {
 		return nil, err
 	}
 	memberID, userID := store.NewID(), store.NewID()
-	err = s.st.Tx(func(tx *sql.Tx) error {
+	err = s.st.TxContext(c.Context(), func(tx *sql.Tx) error {
 		if err := s.checkOrgCapacity(tx, org.id, req.MaxSpace, ""); err != nil {
 			return err
 		}
@@ -757,6 +757,10 @@ func (s *Server) createMember(c *ctx) (J, error) {
 // checkOrgCapacity checks that the organization has room for one more
 // member (when exceptMember is empty) and for maxSpace more storage.
 func (s *Server) checkOrgCapacity(tx *sql.Tx, orgID string, maxSpace int64, exceptMember string) error {
+	// Two admins sharing out storage at once must see each other's shares.
+	if err := store.Lock(tx, "org:"+orgID); err != nil {
+		return err
+	}
 	p := s.plan()
 	if maxSpace < 0 {
 		return errf(http.StatusUnprocessableEntity, codeInvalidValue, "Invalid storage")
@@ -893,7 +897,7 @@ func (s *Server) createMemberAddress(c *ctx) (J, error) {
 	}
 	uid := r.userID.String
 	addrID := store.NewID()
-	err = s.st.Tx(func(tx *sql.Tx) error {
+	err = s.st.TxContext(c.Context(), func(tx *sql.Tx) error {
 		var n int
 		if err := tx.QueryRow(`SELECT COUNT(*) FROM users WHERE name=?1`, email).Scan(&n); err != nil || n > 0 {
 			if err == nil {
@@ -941,7 +945,7 @@ func (s *Server) orderMemberAddresses(c *ctx) (J, error) {
 	if !r.userID.Valid {
 		return nil, errNotFound
 	}
-	err = s.st.Tx(func(tx *sql.Tx) error {
+	err = s.st.TxContext(c.Context(), func(tx *sql.Tx) error {
 		for i, id := range req.AddressIDs {
 			res, err := tx.Exec(`UPDATE addresses SET ord=? WHERE id=? AND user_id=?`, i+1, id, r.userID.String)
 			if err != nil {
@@ -1000,7 +1004,7 @@ func (s *Server) setupMemberKeys(c *ctx) (J, error) {
 		}
 	}
 	uid := r.userID.String
-	err = s.st.Tx(func(tx *sql.Tx) error {
+	err = s.st.TxContext(c.Context(), func(tx *sql.Tx) error {
 		var n int
 		if err := tx.QueryRow(`SELECT COUNT(*) FROM user_keys WHERE user_id=?`, uid).Scan(&n); err != nil {
 			return err
@@ -1062,7 +1066,7 @@ func (s *Server) createMemberAddressKey(c *ctx) (J, error) {
 		return nil, errf(http.StatusUnprocessableEntity, codeNotAllowed, "Keys of this user are set up by the user")
 	}
 	var id string
-	err = s.st.Tx(func(tx *sql.Tx) error {
+	err = s.st.TxContext(c.Context(), func(tx *sql.Tx) error {
 		var err error
 		if id, err = s.insertAddressKey(tx, r.userID.String, addressKeyInput{AddressID: req.AddressID, PrivateKey: req.PrivateKey, Token: req.Token, Signature: req.Signature, Primary: req.Primary}); err != nil {
 			return err
@@ -1226,7 +1230,7 @@ func (s *Server) updateOrgMember(c *ctx, fn func(*sql.Tx, orgMembership, memberR
 	if err != nil {
 		return nil, err
 	}
-	err = s.st.Tx(func(tx *sql.Tx) error {
+	err = s.st.TxContext(c.Context(), func(tx *sql.Tx) error {
 		if err := fn(tx, org, r); err != nil {
 			return err
 		}
@@ -1262,7 +1266,7 @@ func (s *Server) deleteMember(c *ctx) (J, error) {
 	if r.owner || r.id == org.memberID {
 		return nil, errf(http.StatusUnprocessableEntity, codeNotAllowed, "You cannot delete yourself or the organization's owner")
 	}
-	err = s.st.Tx(func(tx *sql.Tx) error {
+	err = s.st.TxContext(c.Context(), func(tx *sql.Tx) error {
 		invited := joinedByInvitation(tx, r.id)
 		for _, q := range []string{`DELETE FROM org_unprivatizations WHERE member_id=?`, `DELETE FROM org_invited_members WHERE member_id=?`, `DELETE FROM org_role_assignments WHERE member_id=?`} {
 			if _, err := tx.Exec(q, r.id); err != nil {

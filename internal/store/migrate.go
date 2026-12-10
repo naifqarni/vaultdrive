@@ -245,7 +245,7 @@ func (s *Store) migrate(opts Options) error {
 
 // apply runs one migration and records it, in one transaction. Another
 // process may have applied it meanwhile (two commands started together), so
-// it checks again inside the transaction.
+// it checks again inside the transaction, under a lock on Postgres.
 func (s *Store) apply(m Migration) error {
 	return s.Tx(func(tx *sql.Tx) error {
 		run := func(sql string) error {
@@ -257,6 +257,12 @@ func (s *Store) apply(m Migration) error {
 		}
 		if err := run(migrationsTable); err != nil {
 			return err
+		}
+		// Nodes starting together take turns; the others find it applied.
+		if s.Dialect == "postgres" {
+			if err := Lock(tx, "schema_migrations"); err != nil {
+				return err
+			}
 		}
 		var n int
 		if err := tx.QueryRow(`SELECT COUNT(*) FROM schema_migrations WHERE version=?`, m.Version).Scan(&n); err != nil {

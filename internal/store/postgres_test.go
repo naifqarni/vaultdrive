@@ -1,9 +1,14 @@
 package store
 
 import (
+	"context"
+	"database/sql"
 	"os"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
+	"time"
 )
 
 func TestPgQuery(t *testing.T) {
@@ -156,5 +161,67 @@ END;`)
 		if !strings.Contains(got, want) {
 			t.Errorf("translation lacks %q:\n%s", want, got)
 		}
+	}
+}
+
+// Transactions that lock different keys run at the same time; transactions
+// that lock the same key run one after the other.
+func TestPostgresTransactionLocks(t *testing.T) {
+	dsn := os.Getenv("VAULTDRIVE_TEST_POSTGRES")
+	if dsn == "" {
+		t.Skip("VAULTDRIVE_TEST_POSTGRES is not set")
+	}
+	st, err := OpenPostgres(dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	// Two transactions, each holding its lock until the other has started:
+	// with different keys both finish; with the same key the second waits.
+	run := func(k1, k2 string) (overlapped bool) {
+		started := make(chan struct{}, 2)
+		release := make(chan struct{})
+		var wg sync.WaitGroup
+		var inside atomic.Int32
+		var maxInside atomic.Int32
+		for _, k := range []string{k1, k2} {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				err := st.TxContext(WithLocks(context.Background(), k), func(tx *sql.Tx) error {
+					n := inside.Add(1)
+					for {
+						m := maxInside.Load()
+						if n <= m || maxInside.CompareAndSwap(m, n) {
+							break
+						}
+					}
+					started <- struct{}{}
+					select {
+					case <-release:
+					case <-time.After(300 * time.Millisecond):
+					}
+					inside.Add(-1)
+					return nil
+				})
+				if err != nil {
+					t.Error(err)
+				}
+			}()
+		}
+		<-started
+		select {
+		case <-started:
+		case <-time.After(200 * time.Millisecond):
+		}
+		close(release)
+		wg.Wait()
+		return maxInside.Load() == 2
+	}
+	if !run("volume:a", "volume:b") {
+		t.Error("transactions on different volumes did not run at the same time")
+	}
+	if run("volume:a", "volume:a") {
+		t.Error("transactions on the same volume ran at the same time")
 	}
 }

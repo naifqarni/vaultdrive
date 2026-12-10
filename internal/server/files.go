@@ -179,7 +179,7 @@ func (s *Server) createDraftFile(c *ctx) (J, error) {
 		return nil, err
 	}
 	var linkID, revisionID string
-	err = s.st.Tx(func(tx *sql.Tx) error {
+	err = s.st.TxContext(c.Context(), func(tx *sql.Tx) error {
 		if err := a.need(tx, req.ParentLinkID, permWrite); err != nil {
 			return err
 		}
@@ -225,7 +225,7 @@ func (s *Server) createDraftRevision(c *ctx) (J, error) {
 		return nil, err
 	}
 	var id string
-	err := s.st.Tx(func(tx *sql.Tx) error {
+	err := s.st.TxContext(c.Context(), func(tx *sql.Tx) error {
 		volumeID, l, err := c.fileLink(tx, permWrite)
 		if err != nil {
 			return err
@@ -316,8 +316,9 @@ func (s *Server) requestBlockUpload(c *ctx) (J, error) {
 		}
 	}
 	base := c.baseURL()
-	uploadLinks, thumbLinks := []J{}, []J{}
-	err = s.st.Tx(func(tx *sql.Tx) error {
+	var uploadLinks, thumbLinks []J
+	err = s.st.TxContext(c.Context(), func(tx *sql.Tx) error {
+		uploadLinks, thumbLinks = []J{}, []J{} // a retry starts again
 		rev, err := getRevision(tx, req.LinkID, req.RevisionID)
 		if err != nil {
 			return err
@@ -646,7 +647,7 @@ func (s *Server) commitRevision(c *ctx) (J, error) {
 	if err := c.body(&req); err != nil {
 		return nil, err
 	}
-	return J{}, s.st.Tx(func(tx *sql.Tx) error {
+	return J{}, s.st.TxContext(c.Context(), func(tx *sql.Tx) error {
 		volumeID, l, err := c.fileLink(tx, permWrite)
 		if err != nil {
 			return err
@@ -745,7 +746,7 @@ func (s *Server) getRevisionDetails(c *ctx) (J, error) {
 }
 
 func (s *Server) deleteRevision(c *ctx) (J, error) {
-	err := s.st.Tx(func(tx *sql.Tx) error {
+	err := s.st.TxContext(c.Context(), func(tx *sql.Tx) error {
 		_, l, err := c.fileLink(tx, permWrite)
 		if err != nil {
 			return err
@@ -769,7 +770,7 @@ func (s *Server) deleteRevision(c *ctx) (J, error) {
 
 // restoreRevision makes an older revision the active one again.
 func (s *Server) restoreRevision(c *ctx) (J, error) {
-	return J{}, s.st.Tx(func(tx *sql.Tx) error {
+	return J{}, s.st.TxContext(c.Context(), func(tx *sql.Tx) error {
 		volumeID, l, err := c.fileLink(tx, permWrite)
 		if err != nil {
 			return err
@@ -924,7 +925,7 @@ func (s *Server) smallUpload(c *ctx, newFile bool) (J, error) {
 	}
 
 	var linkID, revisionID string
-	err = s.st.Tx(func(tx *sql.Tx) error {
+	err = s.st.TxContext(c.Context(), func(tx *sql.Tx) error {
 		var l *link
 		if newFile {
 			if err := a.need(tx, meta.ParentLinkID, permWrite); err != nil {
