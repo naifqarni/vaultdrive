@@ -119,6 +119,19 @@ patch('packages/components/components/drawer/views/quickSettings/DefaultQuickSet
 
 hide('packages/components/containers/credentialLeak/CredentialLeakSection.tsx', 'dark web monitoring', 'const CredentialLeakSection = () => {');
 
+// "Learn more" and blog links: Proton's help center and blog are not part of this server. The
+// two URL helpers return '' and a link with an empty address renders nothing.
+patch('packages/shared/lib/helpers/url.ts', 'help center and blog links', [
+    ['return getStaticURL(`/support${path}`);', "return '';"],
+    ['return getStaticURL(`/blog${path}`);', "return '';"],
+]);
+patch(`packages/atoms/${existsSync(join(src, 'packages/atoms/Href/Href.tsx')) ? '' : 'src/'}Href/Href.tsx`, 'links without an address', [
+    [
+        /(\{ href = '#',[^}]*\}: HrefProps,\s*ref: Ref<HTMLAnchorElement>\s*\) => )\(\s*(<a [\s\S]*?<\/a>)\s*\);/,
+        "$1(href === '' ? null : (\n    $2\n));",
+    ],
+]);
+
 // 3. Plans, upgrades and offers.
 patch('packages/components/containers/heading/useUserDropdownInfo.ts', 'plan name and Upgrade in the account menu', [
     [/planNames: [^\n]*(?:\n[^\n]*){0,3}getSubscriptionPlanTitles[\s\S]*?,\n(\s+)name: nameToDisplay,/, 'planNames: [] as string[],\n$1name: nameToDisplay,'],
@@ -129,6 +142,9 @@ hide(
     'get more storage button',
     /const SidebarStorageUpsell = \([^)]*\)(: [\w.]+)? => \{/
 );
+patch('packages/components/components/sidebar/Sidebar.tsx', 'storage meter links to plans', [
+    ['const canAddStorage = getCanAddStorage({ user, subscription });', 'const canAddStorage = false;'],
+]);
 patch('applications/account/src/app/public-app/components/PublicFooter.tsx', 'Swiss privacy and 100 million users blurb', [
     ['{includeDescription && (', '{false && includeDescription && ('],
 ]);
@@ -180,6 +196,13 @@ patch('applications/drive/src/app/legacy/components/layout/header/DriveHeaderPri
 patch('applications/drive/src/app/modals/DriveOnboardingModal/useDriveOnboardingModalState.ts', 'app steps in onboarding', [
     ['showDesktopAppStep && [', 'false && ['],
     ['[MobileAppStep, MobileAppStepButtons],', '/* minimal: no mobile app step */'],
+]);
+
+patch('applications/drive/src/app/photos/PhotosWithAlbums/EmptyPhotos.tsx', 'app store badges', [
+    [/"mt-10 mb-4 flex items-center justify-center gap-5"(\s*data-testid="photos-empty-page:mobile-apps")/, '"hidden"$1'],
+]);
+patch('applications/drive/src/app/sections/sidebar/DriveSidebar.tsx', 'Contacts in the mobile menu', [
+    ['{displayContactsInHeader && <SidebarDrawerItems', '{false && displayContactsInHeader && <SidebarDrawerItems'],
 ]);
 
 console.log(`minimal: ${applied} patches applied, ${warnings} warnings`);
