@@ -29,6 +29,7 @@ const usage = `Usage:
                          [-session-max-age DURATION] [-max-links N]
                          [-session-recovery-delay DURATION] [-plan NAME]
                          [-plan-max-members N] [-org-quota-gb N]
+                         [-log-format text|json] [-access-log] [-metrics-addr ADDR]
   vaultdrive user add    [-config FILE] [-data DIR] -name NAME -email EMAIL [-quota-gb N]
   vaultdrive user disable-2fa [-config FILE] [-data DIR] -name NAME
   vaultdrive backup      [-config FILE] [-data DIR] -out DIR
@@ -105,7 +106,14 @@ func serve(args []string) error {
 	planMembers := fs.Int64("plan-max-members", envInt("VAULTDRIVE_PLAN_MAX_MEMBERS", 100), "most users one organization may have (env VAULTDRIVE_PLAN_MAX_MEMBERS)")
 	orgQuota := fs.Int64("org-quota-gb", envInt("VAULTDRIVE_ORG_QUOTA_GB", 10240), "storage in GiB an organization admin can share out among its users (env VAULTDRIVE_ORG_QUOTA_GB)")
 	recoveryDelay := fs.Duration("session-recovery-delay", envDuration("VAULTDRIVE_SESSION_RECOVERY_DELAY", 72*time.Hour), "wait before a signed-in session that started account recovery may set a new password (env VAULTDRIVE_SESSION_RECOVERY_DELAY)")
+	logFormat := fs.String("log-format", envString("VAULTDRIVE_LOG_FORMAT", "text"), "log format, text or json (env VAULTDRIVE_LOG_FORMAT)")
+	accessLog := fs.Bool("access-log", envBool("VAULTDRIVE_ACCESS_LOG", false), "log one line per request (env VAULTDRIVE_ACCESS_LOG)")
+	metricsAddr := fs.String("metrics-addr", envString("VAULTDRIVE_METRICS_ADDR", ""), "serve Prometheus metrics on this address, e.g. 127.0.0.1:9090; keep it off the public network (env VAULTDRIVE_METRICS_ADDR; default off)")
 	fs.Parse(args)
+	log, err := newLogger(*logFormat)
+	if err != nil {
+		return err
+	}
 	trusted, err := parseProxies(*proxies)
 	if err != nil {
 		return err
@@ -124,7 +132,6 @@ func serve(args []string) error {
 		return err
 	}
 	defer st.Close()
-	log := slog.New(slog.NewTextHandler(os.Stderr, nil))
 	srv, err := server.New(server.Config{
 		DataDir: *data, PublicURL: *publicURL, Logger: log,
 		AllowSignup: *allowSignup, SignupQuota: *signupQuota << 30, Domain: *domain,
@@ -140,6 +147,7 @@ func serve(args []string) error {
 		OrgMaxSpace:          *orgQuota << 30,
 		Mailer:               mailer,
 		BrandName:            envString("VAULTDRIVE_BRAND_NAME", ""),
+		AccessLog:            *accessLog,
 	}, st)
 	if err != nil {
 		return err
@@ -155,8 +163,16 @@ func serve(args []string) error {
 	if *gcInterval > 0 {
 		go srv.RunGC(ctx, *gcInterval)
 	}
-	errc := make(chan error, 1)
+	errc := make(chan error, 2)
 	go func() { errc <- hs.ListenAndServe() }()
+	var ms *http.Server
+	if *metricsAddr != "" {
+		mux := http.NewServeMux()
+		mux.Handle("GET /metrics", srv.MetricsHandler())
+		ms = &http.Server{Addr: *metricsAddr, Handler: mux, ReadHeaderTimeout: 10 * time.Second}
+		log.Info("serving metrics", "addr", *metricsAddr)
+		go func() { errc <- ms.ListenAndServe() }()
+	}
 	select {
 	case err := <-errc:
 		return err
@@ -165,10 +181,24 @@ func serve(args []string) error {
 	log.Info("shutting down")
 	sctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
+	if ms != nil {
+		ms.Close()
+	}
 	if err := hs.Shutdown(sctx); err != nil && !errors.Is(err, http.ErrServerClosed) {
 		return err
 	}
 	return nil
+}
+
+// newLogger makes the server's logger in the given format.
+func newLogger(format string) (*slog.Logger, error) {
+	switch format {
+	case "", "text":
+		return slog.New(slog.NewTextHandler(os.Stderr, nil)), nil
+	case "json":
+		return slog.New(slog.NewJSONHandler(os.Stderr, nil)), nil
+	}
+	return nil, fmt.Errorf("unknown log format %q (want text or json)", format)
 }
 
 // healthcheck asks a running server for its ping route. It exists so that

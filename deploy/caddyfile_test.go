@@ -37,6 +37,15 @@ func apiPrefixesOf(t *testing.T, file string) []string {
 	return nil
 }
 
+// web/Caddyfile (the vaultdrive-web image) serves the API on the Drive host
+// with the same matcher, so the route tests above cover it too.
+func TestWebCaddyfileForwardsSameRoutes(t *testing.T) {
+	want := strings.Join(apiPrefixes(t), " ")
+	if got := strings.Join(apiPrefixesOf(t, "../web/Caddyfile"), " "); got != want {
+		t.Fatalf("web/Caddyfile @api matcher differs from deploy/Caddyfile:\n web:    %s\n deploy: %s", got, want)
+	}
+}
+
 func proxied(prefixes []string, path string) bool {
 	for _, p := range prefixes {
 		if pre, ok := strings.CutSuffix(p, "*"); ok && strings.HasPrefix(path, pre) || p == path {
