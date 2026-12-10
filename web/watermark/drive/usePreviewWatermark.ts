@@ -1,0 +1,112 @@
+// vaultdrive: watermarks in Drive's file preview (docs/watermark.md, "Web client").
+//  - Images and PDFs are stamped before they are shown, so the browser's own "save image", PDF
+//    download and PDF print buttons carry the watermark too.
+//  - Everything else (text, video, audio, office files, the thumbnail while loading) gets the
+//    overlay, which also prints.
+//  - The view is reported once per file, and a print when the page is printed.
+import { type RefObject, useEffect, useRef, useState } from 'react';
+
+import {
+    type Overlay,
+    type Watermark,
+    canStamp,
+    mountOverlay,
+    stampFile,
+} from '@proton/components/containers/vdWatermark/sdk';
+
+import { report, watermarkFor } from './watermark';
+
+type Contents = Uint8Array<ArrayBuffer>[] | undefined;
+
+export function usePreviewWatermark({
+    nodeUid,
+    fileName,
+    mimeType,
+    contents,
+    rootRef,
+}: {
+    nodeUid: string;
+    fileName?: string;
+    mimeType?: string;
+    contents: Contents;
+    rootRef: RefObject<HTMLDivElement>;
+}): { contents: Contents; stamping: boolean } {
+    const [wm, setWm] = useState<Watermark>();
+    const [stamped, setStamped] = useState<{ src: Contents; out: Contents }>();
+
+    useEffect(() => {
+        let alive = true;
+        setWm(undefined);
+        void watermarkFor(nodeUid).then((w) => alive && setWm(w));
+        return () => {
+            alive = false;
+        };
+    }, [nodeUid]);
+
+    const type = (mimeType || '').toLowerCase();
+    const surface = wm && (['preview', 'download', 'print'] as const).find((s) => wm.applies(s));
+    const stampable = !!surface && !!contents && canStamp(type);
+
+    useEffect(() => {
+        if (!wm || !surface || !stampable || !contents || stamped?.src === contents) {
+            return;
+        }
+        let alive = true;
+        void stampFile(wm, surface, contents, type, fileName || '').then(async (r) => {
+            const out = r.watermarked ? [new Uint8Array(await r.data.arrayBuffer())] : contents;
+            if (alive) {
+                setStamped({ src: contents, out: out as Contents });
+            }
+        });
+        return () => {
+            alive = false;
+        };
+    }, [wm, surface, stampable, contents, type, fileName]);
+
+    const ready = stampable && stamped?.src === contents;
+    const burnt = ready && stamped?.out !== contents;
+
+    // The overlay: on screen for previews, on paper for prints, unless the file itself is stamped.
+    const overlay = useRef<Overlay>();
+    const screen = !!wm?.applies('preview');
+    const print = !!wm?.applies('print');
+    useEffect(() => {
+        const root = rootRef.current;
+        if (!wm || burnt || (!screen && !print) || !root) {
+            return;
+        }
+        const host = root.querySelector<HTMLElement>(':scope > .flex.flex-nowrap.flex-1') ?? root;
+        overlay.current = mountOverlay(host, wm.lines(fileName || ''), wm.policy, { screen, print });
+        return () => {
+            overlay.current?.destroy();
+            overlay.current = undefined;
+        };
+    }, [wm, burnt, screen, print, fileName, rootRef.current]);
+
+    // One view per file, once its contents are shown.
+    const reported = useRef<string>();
+    useEffect(() => {
+        if (wm && contents && reported.current !== nodeUid) {
+            reported.current = nodeUid;
+            report(nodeUid, 'view', screen);
+        }
+    }, [wm, contents, nodeUid, screen]);
+
+    useEffect(() => {
+        if (!wm) {
+            return;
+        }
+        const onPrint = () => report(nodeUid, 'print', print);
+        window.addEventListener('beforeprint', onPrint);
+        return () => window.removeEventListener('beforeprint', onPrint);
+    }, [wm, nodeUid, print]);
+
+    if (!wm) {
+        // Nothing is shown before the policy is known.
+        return { contents: undefined, stamping: true };
+    }
+    if (stampable) {
+        return ready ? { contents: stamped!.out, stamping: false } : { contents: undefined, stamping: true };
+    }
+    return { contents, stamping: false };
+}
