@@ -36,6 +36,9 @@ DELETE /drive/v2/volumes/{volumeID}/files/{linkID}/revisions/{revisionID}
 DELETE /drive/volumes/{volumeID}/photos/share/{shareID}
 DELETE /drive/volumes/{volumeID}/trash
 DELETE /members/{id}/sessions
+GET /account/organization/events/auth
+GET /account/organization/events/organization
+GET /account/organization/events/organization/event-types
 GET /account/v1/access/incoming
 GET /account/v1/access/outgoing
 GET /account/v1/session-verifications
@@ -451,6 +454,7 @@ PUT /core/v4/organizations/name
 PUT /core/v4/organizations/require2fa
 PUT /core/v4/organizations/settings
 PUT /core/v4/organizations/settings/admin-optional-for-password-change
+PUT /core/v4/organizations/settings/logauth
 PUT /core/v4/settings/2fa
 PUT /core/v4/settings/2fa/totp
 PUT /core/v4/settings/2fa/{credentialID}/rename

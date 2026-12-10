@@ -1,0 +1,70 @@
+// vaultdrive: Nextcloud's app bar across the top of Drive: the apps on the left (Files, Activity,
+// Contacts, Photos, Shared), search on the right. The account menu stays where Proton puts it.
+import type { ComponentType } from 'react';
+import { NavLink, useLocation } from 'react-router-dom-v5-compat';
+
+import { c } from 'ttag';
+
+import { Tooltip } from '@proton/atoms/Tooltip/Tooltip';
+import useDrawer from '@proton/components/hooks/drawer/useDrawer';
+import { IcBoltFilled } from '@proton/icons/icons/IcBoltFilled';
+import { IcFolderFilled } from '@proton/icons/icons/IcFolderFilled';
+import { IcImage } from '@proton/icons/icons/IcImage';
+import { IcLink } from '@proton/icons/icons/IcLink';
+import { IcMagnifier } from '@proton/icons/icons/IcMagnifier';
+import { IcUsers } from '@proton/icons/icons/IcUsers';
+import { DRAWER_NATIVE_APPS } from '@proton/shared/lib/drawer/interfaces';
+import clsx from '@proton/utils/clsx';
+
+type Icon = ComponentType<{ className?: string; size?: number }>;
+
+const AppLink = ({ to, title, icon: Icon, active }: { to: string; title: string; icon: Icon; active?: boolean }) => (
+    <Tooltip title={title} originalPlacement="bottom">
+        <NavLink
+            to={to}
+            className={({ isActive }) => clsx('vd-appbar-item', (active ?? isActive) && 'is-active')}
+        >
+            <Icon size={5} />
+            <span className="sr-only">{title}</span>
+        </NavLink>
+    </Tooltip>
+);
+
+export const VdAppBar = () => {
+    const { toggleDrawerApp } = useDrawer();
+    const { pathname } = useLocation();
+    // Files is every page that is not one of the other apps.
+    const inOtherApp = /\/(activity|photos|shared-urls)(\/|$)/.test(pathname);
+    const files = c('vd:Files').t`Files`;
+    const contacts = c('Title').t`Contacts`;
+    const search = c('Action').t`Search`;
+    return (
+        <nav className="vd-appbar flex flex-nowrap items-center w-full" aria-label={c('vd:Files').t`Apps`}>
+            <AppLink to="/" title={files} icon={IcFolderFilled} active={!inOtherApp} />
+            <AppLink to="/activity" title={c('vd:Activity').t`Activity`} icon={IcBoltFilled} active={/\/activity(\/|$)/.test(pathname)} />
+            <Tooltip title={contacts} originalPlacement="bottom">
+                <button
+                    type="button"
+                    className="vd-appbar-item"
+                    onClick={() => toggleDrawerApp({ app: DRAWER_NATIVE_APPS.CONTACTS })()}
+                >
+                    <IcUsers size={5} />
+                    <span className="sr-only">{contacts}</span>
+                </button>
+            </Tooltip>
+            <AppLink to="/photos" title={c('Link').t`Photos`} icon={IcImage} active={/\/photos(\/|$)/.test(pathname)} />
+            <AppLink to="/shared-urls" title={c('Link').t`Shared`} icon={IcLink} active={/\/shared-urls(\/|$)/.test(pathname)} />
+            <span className="flex-1" />
+            <Tooltip title={search} originalPlacement="bottom">
+                <button
+                    type="button"
+                    className="vd-appbar-item"
+                    onClick={() => document.querySelector<HTMLInputElement>('.vd-sidebar-search input')?.focus()}
+                >
+                    <IcMagnifier size={5} />
+                    <span className="sr-only">{search}</span>
+                </button>
+            </Tooltip>
+        </nav>
+    );
+};

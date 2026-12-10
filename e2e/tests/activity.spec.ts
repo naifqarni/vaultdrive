@@ -40,7 +40,7 @@ test.afterAll(async () => {
                 await item.click();
                 await page.getByTestId('toolbar-trash').click();
                 await expect(item).toBeHidden();
-                await page.getByRole('link', { name: 'Trash' }).click();
+                await page.getByRole('link', { name: 'Deleted files' }).click();
                 await selectItem(page, folderName);
                 await page.getByTestId('toolbar-delete').click();
                 await page.getByRole('dialog').getByRole('button', { name: 'Delete permanently' }).click();
@@ -91,7 +91,7 @@ test('activity: set up', async () => {
 });
 
 test('activity: the page lists what happened, with decrypted names', async () => {
-    await page.getByRole('link', { name: 'Activity' }).click();
+    await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Activity' }).click();
     await expect(page).toHaveURL(/\/activity/);
     await expect(entries().first()).toBeVisible({ timeout: 30_000 });
     // Newest first: the rename, the upload (under the file's current name), the folder.
