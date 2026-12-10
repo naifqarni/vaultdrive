@@ -427,7 +427,7 @@ func (s *Server) copyLink(c *ctx) (J, error) {
 				return err
 			}
 		}
-		return nil
+		return addActivity(tx, targetVolume, activity{Action: actCopy, Actor: c.userID, LinkID: newRootID, ParentID: req.TargetParentLinkID, LinkType: src.Type})
 	})
 	for _, id := range orphans {
 		s.deleteBlock(id)
