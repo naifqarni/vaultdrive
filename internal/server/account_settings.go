@@ -19,6 +19,7 @@ func (s *Server) accountRoutes() {
 	s.accountPasswordRoutes()
 	s.accountSettingsRoutes()
 	s.accountKeyRoutes()
+	s.postQuantumRoutes()
 	s.accountMiscRoutes()
 	s.account2FARoutes()
 	s.accountRecoveryRoutes()
@@ -195,6 +196,11 @@ func (s *Server) accountSettingsRoutes() {
 		flags, _ := cur["Flags"].(map[string]any)
 		if flags == nil {
 			flags = J{}
+		}
+		if v, ok := req["SupportPgpV6Keys"]; ok {
+			if err := s.checkV6Opt(c, v); err != nil {
+				return nil, err
+			}
 		}
 		for k, v := range req {
 			if _, ok := v.(float64); ok && k != "PersistPasswordScope" {
@@ -437,6 +443,9 @@ func (s *Server) accountMiscRoutes() {
 
 // frontendToggles are the Unleash toggles the server turns on.
 //
+// CryptoPostQuantumOptIn shows the post-quantum keys opt-in in the Account
+// app's Encryption and keys settings (keys_pqc.go).
+//
 // DocsSheetsDisabled is Proton's kill switch for Sheets: with it on, Drive
 // offers no "New spreadsheet" and does not open spreadsheets in Docs, and Docs
 // does not create them. Proton Sheets cannot run on this server: its editor is
@@ -445,7 +454,7 @@ func (s *Server) accountMiscRoutes() {
 // Proton's private fork of the commercial @rowsncolumns spreadsheet packages.
 // The web build stubs that package (e2e/scripts/stub-docs-deps.mjs), so a
 // sheet would fail to open. See docs/inventory/docs.md.
-var frontendToggles = []string{"DocsSheetsDisabled"}
+var frontendToggles = []string{"DocsSheetsDisabled", "CryptoPostQuantumOptIn"}
 
 func featureJSON(code string) J {
 	return J{"Code": code, "Type": "boolean", "Global": false, "DefaultValue": false, "Value": false,

@@ -593,9 +593,10 @@ func TestAccountMisc(t *testing.T) {
 		t.Fatalf("feature: %v", f)
 	}
 	c.ok("PUT", "/core/v4/features/SomeFlag/value", J{"Value": true})
-	// Only the Sheets kill switch is on: the Sheets editor cannot be built from public source.
+	// Only the Sheets kill switch (the Sheets editor cannot be built from
+	// public source) and the post-quantum keys opt-in (keys_pqc.go) are on.
 	tg := c.ok("GET", "/feature/v2/frontend", nil)["toggles"].([]any)
-	if len(tg) != 1 {
+	if len(tg) != 2 || tg[1].(J)["name"] != "CryptoPostQuantumOptIn" {
 		t.Fatalf("toggles: %v", tg)
 	}
 	if g := tg[0].(J); g["name"] != "DocsSheetsDisabled" || g["enabled"] != true {

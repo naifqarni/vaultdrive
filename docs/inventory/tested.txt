@@ -240,6 +240,8 @@ GET /kt/v1/epochs
 GET /kt/v1/verifiedepoch/{addressID}
 GET /mail/v4/events/latest
 GET /mail/v4/events/{id}
+GET /mail/v4/forwardings/incoming
+GET /mail/v4/forwardings/outgoing
 GET /mail/v4/settings
 GET /mail/v5/events/latest
 GET /mail/v5/events/{id}
@@ -305,6 +307,7 @@ POST /core/v4/keys
 POST /core/v4/keys/address
 POST /core/v4/keys/migrate
 POST /core/v4/keys/setup
+POST /core/v4/keys/user
 POST /core/v4/labels
 POST /core/v4/members
 POST /core/v4/members/addresses/available
@@ -465,6 +468,7 @@ PUT /core/v4/features/{code}/value
 PUT /core/v4/keys/address/active
 PUT /core/v4/keys/address/{keyID}
 PUT /core/v4/keys/private
+PUT /core/v4/keys/tokens
 PUT /core/v4/labels/{id}
 PUT /core/v4/members/invitations/{id}
 PUT /core/v4/members/{id}/addresses/order

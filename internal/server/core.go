@@ -536,7 +536,7 @@ func (s *Server) getAddresses(c *ctx) (J, error) {
 		COALESCE(st.display_name,''), COALESCE(st.signature,''), ik.key_id IS NULL
 		FROM addresses a LEFT JOIN address_keys k ON k.address_id=a.id LEFT JOIN address_settings st ON st.address_id=a.id
 		LEFT JOIN inactive_address_keys ik ON ik.key_id=k.id
-		WHERE a.user_id=? ORDER BY a.ord, k.is_primary DESC`, c.userID)
+		WHERE a.user_id=? ORDER BY a.ord, `+addressKeyOrder, c.userID)
 	if err != nil {
 		return nil, err
 	}
@@ -635,7 +635,7 @@ func (s *Server) getPublicKeys(c *ctx) (J, error) {
 	}
 	rows, err := s.st.DB.Query(`SELECT k.public_key, ik.key_id IS NULL FROM address_keys k
 		LEFT JOIN inactive_address_keys ik ON ik.key_id=k.id
-		WHERE k.address_id=? ORDER BY k.is_primary DESC`, addrID)
+		WHERE k.address_id=? ORDER BY `+addressKeyOrder, addrID)
 	if err != nil {
 		return nil, err
 	}

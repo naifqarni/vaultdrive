@@ -179,6 +179,13 @@ stamped, the text preview carries the overlay (which comes back when removed), a
 stamped. With a built Account app it also turns on an organization watermark, locked and applied
 to owners, and checks that views reach the Activity monitor. It writes `results/watermark-*.png`.
 
+`tests/post-quantum.spec.ts` turns on post-quantum keys (docs/crypto.md, section 10) through the
+Account app's Encryption and keys page: the opt-in asks for the password, and the address then
+lists a v6 key first next to its v4 key. Drive, signed in as that user, makes a folder, uploads a
+file and downloads it intact. The opt-in cannot be undone, so it runs on a fresh user that
+`scripts/pq-user.sh` adds and prints as `E2E_PQ_USERNAME` and `E2E_PQ_PASSWORD`; without them it
+is skipped. It needs the Account app (`E2E_BUILD_ACCOUNT=1`) and writes `results/post-quantum-*.png`.
+
 `tests/multi-user.spec.ts` drives multi-user support (organizations) through Proton's Account
 app, served on `account.vaultdrive.localhost`: the admin turns on multi-user support (name,
 storage, organization key), adds a user with a password, edits it (name, storage, admin and
