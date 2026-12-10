@@ -233,6 +233,11 @@ func (s *Server) cloneBlock(oldID, newID string) error {
 // the passphrase and name of the copied item for its new parent; everything
 // below it is encrypted to keys that are copied unchanged, so the server can
 // duplicate it as it is. Only the active revision of each file is copied.
+//
+// A photo copied to a photos volume with the Photos object (the iOS app's
+// "save to timeline" and copy into an album) also gets its photo metadata,
+// with the ContentHash sent for the target, and its related photos are
+// copied beside it as its secondary photos.
 func (s *Server) copyLink(c *ctx) (J, error) {
 	a, err := c.access()
 	if err != nil {
@@ -243,11 +248,15 @@ func (s *Server) copyLink(c *ctx) (J, error) {
 		Name, NodePassphrase, Hash, TargetVolumeID, TargetParentLinkID string
 		NameSignatureEmail, NodePassphraseSignature, SignatureEmail    *string
 		ContentKeyPacketSignature, NodeHashKey                         *string
+		// Photos is sent by the iOS app when it copies a photo into a photos
+		// root or an album: the content hash under the target's hash key and
+		// the related photos (live photo videos, bursts) copied with it.
+		Photos *copyPhotosReq
 	}
 	if err := c.body(&req); err != nil {
 		return nil, err
 	}
-	if req.Name == "" || req.NodePassphrase == "" || req.Hash == "" || req.TargetVolumeID == "" || req.TargetParentLinkID == "" {
+	if req.Name == "" || req.NodePassphrase == "" || req.Hash == "" || req.TargetVolumeID == "" || req.TargetParentLinkID == "" || !req.Photos.valid() {
 		return nil, errBadInput
 	}
 	target, err := s.volumeAccess(c.userID, req.TargetVolumeID)
@@ -257,12 +266,6 @@ func (s *Server) copyLink(c *ctx) (J, error) {
 	targetVolume := target.volumeID
 	// The copy is stored on the target volume, so it counts against that
 	// volume's quota (volumeSpace).
-	pick := func(sent *string, old sql.NullString) any {
-		if sent != nil && *sent != "" {
-			return *sent
-		}
-		return nullStr(old)
-	}
 	var newRootID string
 	var cloned []string  // new block IDs whose files exist on disk
 	var orphans []string // clones from an attempt that was rolled back
@@ -283,142 +286,105 @@ func (s *Server) copyLink(c *ctx) (J, error) {
 		if err := target.need(tx, req.TargetParentLinkID, permWrite); err != nil {
 			return err
 		}
-		if _, err := activeFolder(tx, targetVolume, req.TargetParentLinkID); err != nil {
-			return err
-		}
-		if err := nameConflict(tx, targetVolume, req.TargetParentLinkID, req.Hash, ""); err != nil {
-			return err
-		}
-
-		// The source tree is read in full before anything is inserted, so a
-		// folder can be copied into itself. Parents come before their children.
-		rows, err := tx.Query(`WITH RECURSIVE t(id, depth) AS (SELECT ?2, 0 UNION ALL
-			SELECT l.id, t.depth+1 FROM links l JOIN t ON l.parent_id=t.id WHERE l.volume_id=?1 AND l.state=1)
-			SELECT `+linkCols+` FROM links WHERE volume_id=?1 AND id IN (SELECT id FROM t)
-			ORDER BY (SELECT depth FROM t WHERE t.id=links.id), seq`, volumeID, src.ID)
+		parentLink, err := activeFolder(tx, targetVolume, req.TargetParentLinkID)
 		if err != nil {
 			return err
 		}
-		var tree []*link
-		for rows.Next() {
-			l, err := scanLink(rows)
+		// conflict checks a name hash in the target parent; an album also
+		// holds the photos added to it from the timeline.
+		conflict := func(hash string) error {
+			if parentLink.Type == linkAlbum {
+				return albumNameConflict(tx, targetVolume, parentLink.ID, hash)
+			}
+			return nameConflict(tx, targetVolume, parentLink.ID, hash, "")
+		}
+		if err := conflict(req.Hash); err != nil {
+			return err
+		}
+		photo := req.Photos != nil && src.Type == linkFile && volumeType(tx, targetVolume) == volumeTypePhotos
+		if !photo {
+			newRootID, err = s.copyTree(tx, volumeID, targetVolume, src, copyTop{
+				parent: req.TargetParentLinkID, name: req.Name, hash: req.Hash, pass: req.NodePassphrase,
+				passSig: req.NodePassphraseSignature, sigEmail: req.SignatureEmail, nameSigEmail: req.NameSignatureEmail,
+				keySig: req.ContentKeyPacketSignature, hashKey: req.NodeHashKey}, &cloned)
 			if err != nil {
-				rows.Close()
 				return err
 			}
-			tree = append(tree, l)
+			return addActivity(tx, targetVolume, activity{Action: actCopy, Actor: c.userID, LinkID: newRootID, ParentID: req.TargetParentLinkID, LinkType: src.Type})
 		}
-		if err := errors.Join(rows.Err(), rows.Close()); err != nil {
+
+		// A photo is copied with its photo metadata, so it shows on the
+		// target timeline or album, and with its related photos. A plain
+		// Drive file saved to Photos becomes a photo of its own.
+		srcPhoto, err := getPhoto(tx, src.ID)
+		if err != nil && !errors.Is(err, errNotFound) {
 			return err
 		}
-		height, err := subtreeHeight(tx, volumeID, src.ID)
+		if srcPhoto != nil && srcPhoto.Main.Valid {
+			return unprocessable(codeInvalidRequirements, "Only a main photo can be copied with its related photos")
+		}
+		if parentLink.Type == linkAlbum {
+			n, err := albumPhotoCount(tx, parentLink.ID)
+			if err != nil {
+				return err
+			}
+			if n >= maxPhotosPerAlbum {
+				return unprocessable(codeAlbumLimit, "Album has reached the limit of photos")
+			}
+		}
+		related := make([]*link, len(req.Photos.RelatedPhotos))
+		for i, r := range req.Photos.RelatedPhotos {
+			rl, err := a.link(tx, r.LinkID, permRead)
+			if err != nil {
+				return err
+			}
+			rp, err := getPhoto(tx, rl.ID)
+			if err != nil && !errors.Is(err, errNotFound) {
+				return err
+			}
+			if rl.Type != linkFile || rl.State != stateActive || rp == nil || rp.Main.String != src.ID {
+				return unprocessable(codeInvalidRequirements, "The related photo does not belong to the main photo")
+			}
+			if err := conflict(r.Hash); err != nil {
+				return err
+			}
+			related[i] = rl
+		}
+		copyPhoto := func(from *link, top copyTop, contentHash string, main any) (string, error) {
+			id, err := s.copyTree(tx, volumeID, targetVolume, from, top, &cloned)
+			if err != nil {
+				return "", err
+			}
+			captured, err := captureTimeOf(tx, from)
+			if err != nil {
+				return "", err
+			}
+			if _, err := tx.Exec(`INSERT INTO photos(link_id,volume_id,capture_time,content_hash,main_link_id) VALUES(?,?,?,?,?)`,
+				id, targetVolume, captured, contentHash, main); err != nil {
+				return "", err
+			}
+			// Tags that describe the content come along; being a favorite does not.
+			if _, err := tx.Exec(`INSERT INTO photo_tags(link_id,tag) SELECT ?, tag FROM photo_tags WHERE link_id=? AND tag<>?`,
+				id, from.ID, tagFavorite); err != nil {
+				return "", err
+			}
+			return id, nil
+		}
+		newRootID, err = copyPhoto(src, copyTop{
+			parent: req.TargetParentLinkID, name: req.Name, hash: req.Hash, pass: req.NodePassphrase,
+			passSig: req.NodePassphraseSignature, sigEmail: req.SignatureEmail, nameSigEmail: req.NameSignatureEmail,
+			keySig: req.ContentKeyPacketSignature}, req.Photos.ContentHash, nil)
 		if err != nil {
 			return err
 		}
-		if err := s.checkFolderLimits(tx, targetVolume, req.TargetParentLinkID, "", height); err != nil {
-			return err
-		}
-
-		var size int64
-		for _, l := range tree {
-			var n int64
-			if err := tx.QueryRow(`SELECT COALESCE(SUM(size),0) FROM blocks WHERE revision_id=? AND uploaded=1`,
-				l.ActiveRevisionID.String).Scan(&n); err != nil {
+		for i, r := range req.Photos.RelatedPhotos {
+			if _, err := copyPhoto(related[i], copyTop{parent: req.TargetParentLinkID, name: r.Name, hash: r.Hash,
+				pass: r.NodePassphrase, nameSigEmail: req.NameSignatureEmail}, r.ContentHash, newRootID); err != nil {
 				return err
 			}
-			size += n
 		}
-		used, maxSpace, err := s.volumeSpace(tx, targetVolume)
-		if err != nil {
+		if err := touchAlbum(tx, req.TargetParentLinkID); err != nil {
 			return err
-		}
-		if used+size > maxSpace {
-			return unprocessable(codeInsufficientSpace, "Storage quota exceeded")
-		}
-		if err := s.checkLinkCap(tx, targetVolume, len(tree)); err != nil {
-			return err
-		}
-
-		now := store.Now()
-		newIDs := map[string]string{}
-		for _, l := range tree {
-			newIDs[l.ID] = store.NewID()
-		}
-		newRootID = newIDs[src.ID]
-		for _, l := range tree {
-			id, parent := newIDs[l.ID], newIDs[l.ParentID.String]
-			name, hash, pass, passSig := l.Name, nullStr(l.NameHash), l.NodePass, any(l.NodePassSig)
-			sigEmail, nameSigEmail := nullStr(l.SigEmail), nullStr(l.NameSigEmail)
-			hashKey, keySig := nullStr(l.HashKey), nullStr(l.ContentKeySig)
-			if l.ID == src.ID {
-				parent, name, hash, pass = req.TargetParentLinkID, req.Name, req.Hash, req.NodePassphrase
-				passSig = pick(req.NodePassphraseSignature, sql.NullString{String: l.NodePassSig, Valid: true})
-				sigEmail, nameSigEmail = pick(req.SignatureEmail, l.SigEmail), pick(req.NameSignatureEmail, l.NameSigEmail)
-				if l.Type == linkFolder {
-					hashKey = pick(req.NodeHashKey, l.HashKey)
-				} else {
-					keySig = pick(req.ContentKeyPacketSignature, l.ContentKeySig)
-				}
-			}
-			var revID any
-			if l.Type == linkFile && l.ActiveRevisionID.Valid {
-				rev, err := getRevision(tx, l.ID, l.ActiveRevisionID.String)
-				if err != nil {
-					return err
-				}
-				newRev := store.NewID()
-				revID = newRev
-				if _, err := tx.Exec(`INSERT INTO revisions(id,link_id,volume_id,state,manifest_sig,xattr,signature_email,size,checksum_verified,created)
-					VALUES(?,?,?,1,?,?,?,?,?,?)`, newRev, id, targetVolume, nullStr(rev.ManifestSig), nullStr(rev.XAttr),
-					nullStr(rev.SigEmail), rev.Size, rev.ChecksumVerified, now); err != nil {
-					return err
-				}
-				type block struct {
-					id, hash         string
-					kind, idx        int
-					size             int64
-					sig, email, verf sql.NullString
-				}
-				brows, err := tx.Query(`SELECT id, kind, idx, hash, size, enc_signature, signature_email, verifier
-					FROM blocks WHERE revision_id=? AND uploaded=1`, rev.ID)
-				if err != nil {
-					return err
-				}
-				var blocks []block
-				for brows.Next() {
-					var b block
-					if err := brows.Scan(&b.id, &b.kind, &b.idx, &b.hash, &b.size, &b.sig, &b.email, &b.verf); err != nil {
-						brows.Close()
-						return err
-					}
-					blocks = append(blocks, b)
-				}
-				if err := errors.Join(brows.Err(), brows.Close()); err != nil {
-					return err
-				}
-				for _, b := range blocks {
-					newBlock := store.NewID()
-					if err := s.cloneBlock(b.id, newBlock); err != nil {
-						return err
-					}
-					cloned = append(cloned, newBlock)
-					if _, err := tx.Exec(`INSERT INTO blocks(id,revision_id,volume_id,kind,idx,hash,size,enc_signature,signature_email,verifier,uploaded)
-						VALUES(?,?,?,?,?,?,?,?,?,?,1)`, newBlock, newRev, targetVolume, b.kind, b.idx, b.hash, b.size,
-						nullStr(b.sig), nullStr(b.email), nullStr(b.verf)); err != nil {
-						return err
-					}
-				}
-			}
-			if _, err := tx.Exec(`INSERT INTO links(id,volume_id,parent_id,type,state,name,name_hash,node_key,node_passphrase,node_passphrase_sig,
-				signature_email,name_signature_email,node_hash_key,xattr,mime,content_key_packet,content_key_packet_sig,active_revision_id,
-				created,modified) VALUES(?,?,?,?,1,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
-				id, targetVolume, parent, l.Type, name, hash, l.NodeKey, pass, passSig, sigEmail, nameSigEmail, hashKey,
-				nullStr(l.XAttr), nullStr(l.MIME), nullStr(l.ContentKeyPacket), keySig, revID, now, now); err != nil {
-				return err
-			}
-			if err := addEvent(tx, targetVolume, evCreate, &link{ID: id, ParentID: sql.NullString{String: parent, Valid: true}, State: stateActive}); err != nil {
-				return err
-			}
 		}
 		return addActivity(tx, targetVolume, activity{Action: actCopy, Actor: c.userID, LinkID: newRootID, ParentID: req.TargetParentLinkID, LinkType: src.Type})
 	})
@@ -432,6 +398,192 @@ func (s *Server) copyLink(c *ctx) (J, error) {
 		return nil, err
 	}
 	return J{"LinkID": newRootID}, nil
+}
+
+// captureTimeOf is a photo's capture time, or for a plain Drive file the
+// time it was created, which stands in until the client sets one.
+func captureTimeOf(q querier, l *link) (int64, error) {
+	p, err := getPhoto(q, l.ID)
+	if errors.Is(err, errNotFound) {
+		return l.Created, nil
+	}
+	if err != nil {
+		return 0, err
+	}
+	return p.CaptureTime, nil
+}
+
+// copyPhotosReq is the Photos object of a copy request.
+type copyPhotosReq struct {
+	ContentHash   string
+	RelatedPhotos []struct{ LinkID, Name, NodePassphrase, Hash, ContentHash string }
+}
+
+// valid reports whether every required field is set; a nil object is valid.
+func (p *copyPhotosReq) valid() bool {
+	if p == nil {
+		return true
+	}
+	if p.ContentHash == "" {
+		return false
+	}
+	for _, r := range p.RelatedPhotos {
+		if r.LinkID == "" || r.Name == "" || r.NodePassphrase == "" || r.Hash == "" || r.ContentHash == "" {
+			return false
+		}
+	}
+	return true
+}
+
+// copyTop is what the client sends for the top item of a copy: the item is
+// re-encrypted for its new parent, everything below it is copied as it is.
+// Optional values left nil or empty keep the original's.
+type copyTop struct {
+	parent, name, hash, pass                         string
+	passSig, sigEmail, nameSigEmail, keySig, hashKey *string
+}
+
+// copyTree copies a file, or a folder with everything active below it, to a
+// new parent on targetVolume and returns the new top link ID. The IDs of the
+// cloned blocks are appended to cloned so a caller can remove them when its
+// transaction does not commit.
+func (s *Server) copyTree(tx *sql.Tx, volumeID, targetVolume string, src *link, top copyTop, cloned *[]string) (string, error) {
+	pick := func(sent *string, old sql.NullString) any {
+		if sent != nil && *sent != "" {
+			return *sent
+		}
+		return nullStr(old)
+	}
+	// The source tree is read in full before anything is inserted, so a
+	// folder can be copied into itself. Parents come before their children.
+	rows, err := tx.Query(`WITH RECURSIVE t(id, depth) AS (SELECT ?2, 0 UNION ALL
+		SELECT l.id, t.depth+1 FROM links l JOIN t ON l.parent_id=t.id WHERE l.volume_id=?1 AND l.state=1)
+		SELECT `+linkCols+` FROM links WHERE volume_id=?1 AND id IN (SELECT id FROM t)
+		ORDER BY (SELECT depth FROM t WHERE t.id=links.id), seq`, volumeID, src.ID)
+	if err != nil {
+		return "", err
+	}
+	var tree []*link
+	for rows.Next() {
+		l, err := scanLink(rows)
+		if err != nil {
+			rows.Close()
+			return "", err
+		}
+		tree = append(tree, l)
+	}
+	if err := errors.Join(rows.Err(), rows.Close()); err != nil {
+		return "", err
+	}
+	height, err := subtreeHeight(tx, volumeID, src.ID)
+	if err != nil {
+		return "", err
+	}
+	if err := s.checkFolderLimits(tx, targetVolume, top.parent, "", height); err != nil {
+		return "", err
+	}
+
+	var size int64
+	for _, l := range tree {
+		var n int64
+		if err := tx.QueryRow(`SELECT COALESCE(SUM(size),0) FROM blocks WHERE revision_id=? AND uploaded=1`,
+			l.ActiveRevisionID.String).Scan(&n); err != nil {
+			return "", err
+		}
+		size += n
+	}
+	used, maxSpace, err := s.volumeSpace(tx, targetVolume)
+	if err != nil {
+		return "", err
+	}
+	if used+size > maxSpace {
+		return "", unprocessable(codeInsufficientSpace, "Storage quota exceeded")
+	}
+	if err := s.checkLinkCap(tx, targetVolume, len(tree)); err != nil {
+		return "", err
+	}
+
+	now := store.Now()
+	newIDs := map[string]string{}
+	for _, l := range tree {
+		newIDs[l.ID] = store.NewID()
+	}
+	for _, l := range tree {
+		id, parent := newIDs[l.ID], newIDs[l.ParentID.String]
+		name, hash, pass, passSig := l.Name, nullStr(l.NameHash), l.NodePass, any(l.NodePassSig)
+		sigEmail, nameSigEmail := nullStr(l.SigEmail), nullStr(l.NameSigEmail)
+		hashKey, keySig := nullStr(l.HashKey), nullStr(l.ContentKeySig)
+		if l.ID == src.ID {
+			parent, name, hash, pass = top.parent, top.name, top.hash, top.pass
+			passSig = pick(top.passSig, sql.NullString{String: l.NodePassSig, Valid: true})
+			sigEmail, nameSigEmail = pick(top.sigEmail, l.SigEmail), pick(top.nameSigEmail, l.NameSigEmail)
+			if l.Type == linkFolder {
+				hashKey = pick(top.hashKey, l.HashKey)
+			} else {
+				keySig = pick(top.keySig, l.ContentKeySig)
+			}
+		}
+		var revID any
+		if l.Type == linkFile && l.ActiveRevisionID.Valid {
+			rev, err := getRevision(tx, l.ID, l.ActiveRevisionID.String)
+			if err != nil {
+				return "", err
+			}
+			newRev := store.NewID()
+			revID = newRev
+			if _, err := tx.Exec(`INSERT INTO revisions(id,link_id,volume_id,state,manifest_sig,xattr,signature_email,size,checksum_verified,created)
+				VALUES(?,?,?,1,?,?,?,?,?,?)`, newRev, id, targetVolume, nullStr(rev.ManifestSig), nullStr(rev.XAttr),
+				nullStr(rev.SigEmail), rev.Size, rev.ChecksumVerified, now); err != nil {
+				return "", err
+			}
+			type block struct {
+				id, hash         string
+				kind, idx        int
+				size             int64
+				sig, email, verf sql.NullString
+			}
+			brows, err := tx.Query(`SELECT id, kind, idx, hash, size, enc_signature, signature_email, verifier
+				FROM blocks WHERE revision_id=? AND uploaded=1`, rev.ID)
+			if err != nil {
+				return "", err
+			}
+			var blocks []block
+			for brows.Next() {
+				var b block
+				if err := brows.Scan(&b.id, &b.kind, &b.idx, &b.hash, &b.size, &b.sig, &b.email, &b.verf); err != nil {
+					brows.Close()
+					return "", err
+				}
+				blocks = append(blocks, b)
+			}
+			if err := errors.Join(brows.Err(), brows.Close()); err != nil {
+				return "", err
+			}
+			for _, b := range blocks {
+				newBlock := store.NewID()
+				if err := s.cloneBlock(b.id, newBlock); err != nil {
+					return "", err
+				}
+				*cloned = append(*cloned, newBlock)
+				if _, err := tx.Exec(`INSERT INTO blocks(id,revision_id,volume_id,kind,idx,hash,size,enc_signature,signature_email,verifier,uploaded)
+					VALUES(?,?,?,?,?,?,?,?,?,?,1)`, newBlock, newRev, targetVolume, b.kind, b.idx, b.hash, b.size,
+					nullStr(b.sig), nullStr(b.email), nullStr(b.verf)); err != nil {
+					return "", err
+				}
+			}
+		}
+		if _, err := tx.Exec(`INSERT INTO links(id,volume_id,parent_id,type,state,name,name_hash,node_key,node_passphrase,node_passphrase_sig,
+			signature_email,name_signature_email,node_hash_key,xattr,mime,content_key_packet,content_key_packet_sig,active_revision_id,
+			created,modified) VALUES(?,?,?,?,1,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+			id, targetVolume, parent, l.Type, name, hash, l.NodeKey, pass, passSig, sigEmail, nameSigEmail, hashKey,
+			nullStr(l.XAttr), nullStr(l.MIME), nullStr(l.ContentKeyPacket), keySig, revID, now, now); err != nil {
+			return "", err
+		}
+		if err := addEvent(tx, targetVolume, evCreate, &link{ID: id, ParentID: sql.NullString{String: parent, Valid: true}, State: stateActive}); err != nil {
+			return "", err
+		}
+	}
+	return newIDs[src.ID], nil
 }
 
 // ---- Recently accessed ----
