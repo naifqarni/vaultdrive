@@ -357,9 +357,24 @@ func addEvent(q querier, volumeID string, typ int, l *link) error {
 // link with the share key. For a member, the shared link is the top of what
 // they can see, so its parent is hidden and their membership is attached.
 func (s *Server) linkJSON(q querier, a *access, l *link, ownerEmail string) (J, error) {
+	return s.linkJSONFrom(q, a, l, ownerEmail, nil)
+}
+
+// linkJSONFrom is linkJSON reading what it can from a batch loaded with
+// loadLinkBatch; b may be nil.
+func (s *Server) linkJSONFrom(q querier, a *access, l *link, ownerEmail string, b *linkBatch) (J, error) {
 	var sharing, membership any
 	var shareID string
-	err := q.QueryRow(`SELECT id FROM shares WHERE volume_id=? AND link_id=? ORDER BY type LIMIT 1`, l.VolumeID, l.ID).Scan(&shareID)
+	var err error
+	if b != nil {
+		if id, ok := b.shareOf[l.ID]; ok {
+			shareID = id
+		} else {
+			err = sql.ErrNoRows
+		}
+	} else {
+		err = q.QueryRow(`SELECT id FROM shares WHERE volume_id=? AND link_id=? ORDER BY type LIMIT 1`, l.VolumeID, l.ID).Scan(&shareID)
+	}
 	if err == nil {
 		sharing = J{"ShareID": shareID, "ShareURLID": nil}
 	} else if !errors.Is(err, sql.ErrNoRows) {
@@ -390,7 +405,11 @@ func (s *Server) linkJSON(q querier, a *access, l *link, ownerEmail string) (J, 
 			}
 		}
 	}
-	if sharing != nil {
+	if sharing != nil && b != nil {
+		if urlID, ok := b.urlOf[shareID]; ok {
+			sharing.(J)["ShareURLID"] = urlID
+		}
+	} else if sharing != nil {
 		var urlID string
 		if err := q.QueryRow(`SELECT id FROM share_urls WHERE share_id=? LIMIT 1`, shareID).Scan(&urlID); err == nil {
 			sharing.(J)["ShareURLID"] = urlID
@@ -415,7 +434,9 @@ func (s *Server) linkJSON(q querier, a *access, l *link, ownerEmail string) (J, 
 		return out, nil
 	}
 	var total int64
-	if err := q.QueryRow(`SELECT COALESCE(SUM(size),0) FROM revisions WHERE link_id=? AND state IN (1,2)`, l.ID).Scan(&total); err != nil {
+	if b != nil {
+		total = b.totalSize[l.ID]
+	} else if err := q.QueryRow(`SELECT COALESCE(SUM(size),0) FROM revisions WHERE link_id=? AND state IN (1,2)`, l.ID).Scan(&total); err != nil {
 		return nil, err
 	}
 	file := J{
@@ -424,13 +445,22 @@ func (s *Server) linkJSON(q querier, a *access, l *link, ownerEmail string) (J, 
 		"ContentKeyPacketSignature": nullStr(l.ContentKeySig),
 	}
 	if l.ActiveRevisionID.Valid {
-		rev, err := getRevision(q, l.ID, l.ActiveRevisionID.String)
-		if err != nil {
-			return nil, err
-		}
-		thumbs, err := s.thumbnailsJSON(q, rev.ID, "EncryptedSize")
-		if err != nil {
-			return nil, err
+		var rev *revision
+		var thumbs []J
+		if b != nil {
+			if rev = b.revisions[l.ActiveRevisionID.String]; rev == nil || rev.LinkID != l.ID {
+				return nil, errNotFound
+			}
+			if thumbs = b.thumbs[rev.ID]; thumbs == nil {
+				thumbs = []J{}
+			}
+		} else {
+			if rev, err = getRevision(q, l.ID, l.ActiveRevisionID.String); err != nil {
+				return nil, err
+			}
+			if thumbs, err = s.thumbnailsJSON(q, rev.ID, "EncryptedSize"); err != nil {
+				return nil, err
+			}
 		}
 		file["ActiveRevision"] = J{
 			"RevisionID": rev.ID, "CreateTime": rev.Created, "EncryptedSize": rev.Size,
@@ -733,19 +763,29 @@ func (s *Server) loadLinks(c *ctx) (J, error) {
 	if err != nil {
 		return nil, err
 	}
+	batch, err := loadLinkBatch(s.st.DB, volumeID, ids)
+	if err != nil {
+		return nil, err
+	}
 	out := []J{}
 	for _, id := range ids {
-		l, err := a.link(s.st.DB, id, permRead)
-		if errors.Is(err, errNotFound) {
+		l := batch.links[id]
+		if l == nil {
 			continue // unknown links are left out, not reported as an error
 		}
-		if err != nil {
-			return nil, err
+		if !a.owner {
+			// Owners may read every link of the volume (the batch holds
+			// only those); members need rights on the link.
+			if err := a.need(s.st.DB, id, permRead); errors.Is(err, errNotFound) {
+				continue
+			} else if err != nil {
+				return nil, err
+			}
 		}
 		if l.State == stateDraft {
 			continue // clients reject draft nodes in link details
 		}
-		j, err := s.linkJSON(s.st.DB, a, l, email)
+		j, err := s.linkJSONFrom(s.st.DB, a, l, email, batch)
 		if err != nil {
 			return nil, err
 		}
