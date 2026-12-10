@@ -185,6 +185,14 @@ func TestContractAccountAuthDevicesAndMDM(t *testing.T) {
 		caRefused(c, tc.method, tc.path, tc.body, 422, tc.wantCode)
 	}
 
+	// The subscription check is answered without a session too: public-link
+	// pages ask it, and a 401 sends them into token refreshes they cannot make.
+	for _, v := range []string{"v4", "v5"} {
+		body := J{"Currency": "USD", "Cycle": 12, "Plans": J{"drive2022": 1}, "Codes": []string{}}
+		caRefused(anon, "POST", "/payments/"+v+"/subscription/check", body, 422, 2011)
+		caRefused(c, "POST", "/payments/"+v+"/subscription/check", body, 422, 2011)
+	}
+
 	// MDM login is unauthenticated (auth=false) and deliberately refused with 2011.
 	mdmBody := J{"MdmToken": "mdm-tok", "Group": "corp", "DeviceUniqId": "dev-1"}
 	caRefused(anon, "POST", "/vpn/v1/business/mdm-login", mdmBody, 422, 2011)
@@ -237,11 +245,9 @@ func TestContractAccountPayments(t *testing.T) {
 		wantCode     float64
 	}{
 		{"POST", "/payments/v4/subscription", J{"Currency": "USD", "Cycle": 12, "Plans": J{"drive2022": 1}, "PaymentToken": "tok"}, 2011},
-		{"POST", "/payments/v4/subscription/check", J{"Currency": "USD", "Cycle": 12, "Plans": J{"drive2022": 1}, "Codes": []string{}}, 2011},
 		{"POST", "/payments/v4/tokens", J{"Amount": 499, "Currency": "USD", "Payment": J{"Type": "card"}}, 2011},
 		{"GET", "/payments/v4/tokens/tok-1", nil, 2501},
 		{"POST", "/payments/v5/subscription", J{"Amount": 499, "Currency": "USD", "Cycle": 12, "External": 1, "Plans": J{"drive2022": 1}, "PaymentToken": "tok"}, 2011},
-		{"POST", "/payments/v5/subscription/check", J{"Currency": "USD", "Cycle": 12, "Plans": J{"drive2022": 1}, "Codes": []string{}}, 2011},
 		{"PUT", "/payments/v5/subscription/renew", J{"RenewalState": 1}, 2011},
 		{"POST", "/payments/v5/tokens", J{"Amount": 499, "Currency": "USD", "Payment": J{"Type": "apple-iap", "Details": J{"Jws": "jws-token"}}}, 2011},
 		{"GET", "/payments/v5/tokens/tok-1", nil, 2501},
@@ -249,6 +255,14 @@ func TestContractAccountPayments(t *testing.T) {
 	for _, tc := range authCases {
 		caRefused(anon, tc.method, tc.path, tc.body, 401, 401)
 		caRefused(c, tc.method, tc.path, tc.body, 422, tc.wantCode)
+	}
+
+	// The subscription check is answered without a session too: public-link
+	// pages ask it, and a 401 sends them into token refreshes they cannot make.
+	for _, v := range []string{"v4", "v5"} {
+		body := J{"Currency": "USD", "Cycle": 12, "Plans": J{"drive2022": 1}, "Codes": []string{}}
+		caRefused(anon, "POST", "/payments/"+v+"/subscription/check", body, 422, 2011)
+		caRefused(c, "POST", "/payments/"+v+"/subscription/check", body, 422, 2011)
 	}
 
 	// Without a plan there is no subscription to read.
