@@ -109,6 +109,24 @@ Drive's in-browser search, finds the file by part of its name and by a word with
 that an unrelated word finds nothing and that no request carried the search terms, then deletes
 its folder.
 
+`tests/sharing.spec.ts` runs on its own: sharing with people and teams in one organization,
+with the owner and two colleagues each in their own browser. The owner shares a folder (with
+nested folders) as a viewer, then an editor; the colleague accepts it in Shared with me,
+previews, downloads, goes deep, uploads, makes folders, renames, moves, trashes and copies to
+their own drive, sees the owner's changes without reloading, and is refused by the server what
+the role does not allow. It also covers sharing a single file, removing access, leaving and
+declining a share, letting editors manage access, trashing and restoring a shared folder, a
+team (contact group), and an address with no account yet that later signs up. Every 5xx fails
+the test; 4xx answers and console errors are printed:
+
+```sh
+E2E_DATA=/tmp/e2edata scripts/start-server.sh
+E2E_DATA=/tmp/e2edata scripts/sharing-users.sh       # bob and carol, in alice's organization
+API_TARGET=http://127.0.0.1:8080 E2E_USERNAME=alice E2E_PASSWORD='correct horse battery' \
+E2E_SHARE_MEMBER=bob E2E_VAULTDRIVE_BIN=/tmp/e2edata/vaultdrive E2E_DATA=/tmp/e2edata \
+npx playwright test tests/sharing.spec.ts --reporter=list
+```
+
 `tests/activity.spec.ts` runs on its own too: it signs in, makes a folder, uploads a file and
 renames it, then checks that the Activity page (vaultdrive's own addition, `web/activity`) lists
 the three with their decrypted names, that clicking an item opens it, the filters, and the

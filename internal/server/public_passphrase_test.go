@@ -130,3 +130,59 @@ func TestArmoredSignature(t *testing.T) {
 		t.Fatal("armored, empty and non-base64 values should pass through")
 	}
 }
+
+// A member loads a share (GET drive/shares/{id}) and finds the passphrase
+// open both with their own key, through the key packet of their membership,
+// and with the shared folder's node key, as it was made: Proton's apps open
+// it with the node key to manage the share (an editor allowed to manage
+// access), and failed with "Failed to fetch sharing info" when the server
+// replaced the node key's packet with the member's.
+func TestMemberSharePassphraseOpensWithNodeKey(t *testing.T) {
+	ring := func(name string) *crypto.KeyRing {
+		key, err := crypto.GenerateKey(name, name+"@example.test", "x25519", 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		r, err := crypto.NewKeyRing(key)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return r
+	}
+	node, owner, member := ring("node"), ring("owner"), ring("member")
+	both, err := node.Copy()
+	if err != nil {
+		t.Fatal(err)
+	}
+	ownerKey, _ := owner.GetKey(0)
+	if err := both.AddKey(ownerKey); err != nil {
+		t.Fatal(err)
+	}
+	enc, err := both.Encrypt(crypto.NewPlainMessageFromString("share passphrase"), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	armored, _ := enc.GetArmored()
+	split, _ := enc.SplitMessage()
+	sk, err := node.DecryptSessionKey(split.GetBinaryKeyPacket())
+	if err != nil {
+		t.Fatal(err)
+	}
+	pkesk, err := member.EncryptSessionKey(sk)
+	if err != nil {
+		t.Fatal(err)
+	}
+	msg, err := crypto.NewPGPMessageFromArmored(withExtraKeyPacket(armored, base64.StdEncoding.EncodeToString(pkesk)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, r := range map[string]*crypto.KeyRing{"member": member, "node": node, "owner": owner} {
+		plain, err := r.Decrypt(msg, nil, 0)
+		if err != nil || plain.GetString() != "share passphrase" {
+			t.Fatalf("decrypt with the %s key: %v", name, err)
+		}
+	}
+	if got := withExtraKeyPacket("sp", "kp"); got != "sp" {
+		t.Fatalf("non-OpenPGP values should pass through, got %q", got)
+	}
+}
