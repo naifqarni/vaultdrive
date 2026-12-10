@@ -121,8 +121,9 @@ func (s *Server) listOrgVolumes(c *ctx) (J, error) {
 	if err != nil {
 		return nil, err
 	}
-	rows, err := s.st.DB.Query(`SELECT v.share_id, v.id, v.name, CASE WHEN v.user_id=? THEN v.created ELSE m.created END
-		FROM volumes v LEFT JOIN members m ON m.share_id=v.share_id AND m.user_id=?
+	rows, err := s.st.DB.Query(`SELECT v.share_id, v.id, v.name, CASE WHEN v.user_id=? THEN v.created ELSE m.created END,
+			sh.link_id, v.user_id
+		FROM volumes v JOIN shares sh ON sh.id=v.share_id LEFT JOIN members m ON m.share_id=v.share_id AND m.user_id=?
 		WHERE v.org_id=? AND v.state=1 AND (v.user_id=? OR m.id IS NOT NULL) ORDER BY v.created, v.id`,
 		c.userID, c.userID, org.id, c.userID)
 	if err != nil {
@@ -130,12 +131,15 @@ func (s *Server) listOrgVolumes(c *ctx) (J, error) {
 	}
 	defer rows.Close()
 	for rows.Next() {
-		var shareID, volumeID, name string
+		var shareID, volumeID, name, rootLink, holder string
 		var created int64
-		if err := rows.Scan(&shareID, &volumeID, &name, &created); err != nil {
+		if err := rows.Scan(&shareID, &volumeID, &name, &created, &rootLink, &holder); err != nil {
 			return nil, err
 		}
-		out = append(out, J{"ShareID": shareID, "VolumeID": volumeID, "Name": name, "CreateTime": created})
+		// LinkID is the drive's root folder, which is what a client opens;
+		// Holder tells it whether to offer sharing the drive itself.
+		out = append(out, J{"ShareID": shareID, "VolumeID": volumeID, "LinkID": rootLink, "Name": name, "CreateTime": created,
+			"Holder": holder == c.userID})
 	}
 	return J{"Volumes": out}, rows.Err()
 }
