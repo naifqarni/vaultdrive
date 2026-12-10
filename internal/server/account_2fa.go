@@ -132,7 +132,7 @@ func (s *Server) twoFactorSettings(userID string) (J, error) {
 	if err != nil {
 		return nil, err
 	}
-	return J{"Enabled": enabled, "Allowed": twoFactorTOTP | twoFactorFIDO2, "ExpirationTime": nil, "RegisteredKeys": keys}, nil
+	return J{"Enabled": enabled, "Allowed": twoFactorTOTP | twoFactorFIDO2, "ExpirationTime": nil, "U2FKeys": []J{}, "RegisteredKeys": keys}, nil
 }
 
 // twoFactorChallenge is the 2FA object of a sign-in or re-authentication
