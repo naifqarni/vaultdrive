@@ -152,4 +152,7 @@ func TestDeleteUserCoversSchema(t *testing.T) {
 			t.Errorf("%s.%s is not handled by DeleteUser", table, col)
 		}
 	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
 }
