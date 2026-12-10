@@ -436,13 +436,15 @@ func (s *Server) publicURLByToken(token string) (*shareURL, error) {
 	return s.activeURL(u.ID)
 }
 
+var errAccessLimit = errf(422, codeNotExists, "This link has reached its access limit")
+
 func (s *Server) publicInfo(c *ctx) (J, error) {
 	u, err := s.publicURLByToken(c.r.PathValue("token"))
 	if err != nil {
 		return nil, err
 	}
 	if u.MaxAccesses > 0 && u.NumAccesses >= u.MaxAccesses {
-		return nil, errf(422, codeNotExists, "This link has reached its access limit")
+		return nil, errAccessLimit
 	}
 	verifier, err := base64.StdEncoding.DecodeString(u.Verifier)
 	if err != nil {
@@ -515,14 +517,23 @@ func (s *Server) publicAuth(c *ctx) (J, error) {
 
 	uid, access := newToken(), newToken()
 	err = s.st.Tx(func(tx *sql.Tx) error {
+		// Count the access and check the limit in one statement, so visitors
+		// who all fetched /info before anyone signed in cannot pass it.
+		res, err := tx.Exec(`UPDATE share_urls SET num_accesses=num_accesses+1, last_access=? WHERE id=? AND (max_accesses<=0 OR num_accesses<max_accesses)`,
+			store.Now(), u.ID)
+		if err != nil {
+			return err
+		}
+		if n, err := res.RowsAffected(); err != nil {
+			return err
+		} else if n == 0 {
+			return errAccessLimit
+		}
 		if _, err := tx.Exec(`DELETE FROM public_sessions WHERE expires<?`, store.Now()); err != nil {
 			return err
 		}
-		if _, err := tx.Exec(`INSERT INTO public_sessions(uid,share_url_id,access_hash,expires) VALUES(?,?,?,?)`,
-			uid, u.ID, hashToken(access), time.Now().Add(publicSessionTTL).Unix()); err != nil {
-			return err
-		}
-		_, err := tx.Exec(`UPDATE share_urls SET num_accesses=num_accesses+1, last_access=? WHERE id=?`, store.Now(), u.ID)
+		_, err = tx.Exec(`INSERT INTO public_sessions(uid,share_url_id,access_hash,expires) VALUES(?,?,?,?)`,
+			uid, u.ID, hashToken(access), time.Now().Add(publicSessionTTL).Unix())
 		return err
 	})
 	if err != nil {
@@ -587,10 +598,17 @@ func (s *Server) publicPath(c *ctx) (J, error) {
 	ids := []string{}
 	for cur, depth := linkID, 0; cur != "" && depth < 1000; depth++ {
 		var parent sql.NullString
-		if err := s.st.DB.QueryRow(`SELECT parent_id FROM links WHERE volume_id=? AND id=?`, u.VolumeID, cur).Scan(&parent); err != nil {
+		err := s.st.DB.QueryRow(`SELECT parent_id FROM links WHERE volume_id=? AND id=?`, u.VolumeID, cur).Scan(&parent)
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil, errNotFound
+		}
+		if err != nil {
 			return nil, err
 		}
-		if cur == u.LinkID || !parent.Valid {
+		// Stop at the public link, the volume root, or, for someone who is
+		// not the owner, the top of whatever was shared with them: the IDs
+		// above it are folders they cannot see.
+		if cur == u.LinkID || !parent.Valid || (!a.owner && a.roots[cur] != 0) {
 			break
 		}
 		ids = append(ids, parent.String)

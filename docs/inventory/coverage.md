@@ -8,13 +8,13 @@ Each client's route list is a `docs/inventory/<client>-api.txt` file. Routes are
 
 | Client | Routes it calls | Implemented | Contract-tested | Refused on purpose |
 |---|---:|---:|---:|---:|
-| SDK and CLI | 211 | 204 (96%) | 185 (87%) | 3 |
+| SDK and CLI | 211 | 204 (96%) | 186 (88%) | 3 |
 | Android | 202 | 201 (99%) | 182 (90%) | 18 |
 | Apple | 170 | 170 (100%) | 156 (91%) | 14 |
 | Docs | 35 | 34 (97%) | 34 (97%) | 0 |
 | Web | 265 | 265 (100%) | 253 (95%) | 12 |
 | Windows | 74 | 74 (100%) | 74 (100%) | 0 |
-| **All clients (distinct routes)** | 506 | 497 (98%) | 449 (88%) | 31 |
+| **All clients (distinct routes)** | 506 | 497 (98%) | 450 (88%) | 31 |
 
 **By feature area (all clients)**
 
@@ -30,7 +30,7 @@ Each client's route list is a `docs/inventory/<client>-api.txt` file. Routes are
 | Other | 18 | 18 (100%) | 18 (100%) | 0 |
 | Other services (payments, feature flags, telemetry, ...) | 51 | 51 (100%) | 36 (70%) | 15 |
 | Photos and albums | 29 | 29 (100%) | 28 (96%) | 1 |
-| Public links | 37 | 37 (100%) | 21 (56%) | 0 |
+| Public links | 37 | 37 (100%) | 22 (59%) | 0 |
 | Search | 6 | 6 (100%) | 6 (100%) | 0 |
 | Sharing with people | 23 | 23 (100%) | 23 (100%) | 0 |
 | Trash and delete | 14 | 14 (100%) | 14 (100%) | 0 |
@@ -466,7 +466,7 @@ Each client's route list is a `docs/inventory/<client>-api.txt` file. Routes are
 | `POST /drive/unauth/v2/volumes/{volumeID}/files/{linkID}/revisions` | Public links | SDK and CLI | yes | – | – |
 | `POST /drive/unauth/v2/volumes/{volumeID}/files/{linkID}/revisions/small` | Public links | SDK and CLI | yes | – | – |
 | `DELETE /drive/unauth/v2/volumes/{volumeID}/files/{linkID}/revisions/{revisionID}` | Public links | SDK and CLI | yes | – | – |
-| `GET /drive/unauth/v2/volumes/{volumeID}/files/{linkID}/revisions/{revisionID}` | Public links | SDK and CLI | yes | – | – |
+| `GET /drive/unauth/v2/volumes/{volumeID}/files/{linkID}/revisions/{revisionID}` | Public links | SDK and CLI | yes | yes | – |
 | `PUT /drive/unauth/v2/volumes/{volumeID}/files/{linkID}/revisions/{revisionID}` | Public links | SDK and CLI | yes | – | – |
 | `POST /drive/unauth/v2/volumes/{volumeID}/folders` | Public links | SDK and CLI | yes | yes | – |
 | `GET /drive/unauth/v2/volumes/{volumeID}/folders/{linkID}/children` | Public links | SDK and CLI | yes | yes | – |

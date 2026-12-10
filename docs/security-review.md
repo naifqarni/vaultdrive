@@ -28,13 +28,13 @@ Regression tests for every fixed finding are in `internal/server/security_test.g
 | 7 | Sessions outlive a password change; refresh tokens never expire | Medium | Fixed in #32 (reuse detection open) |
 | 8 | New primary address key accepted without a password proof | Medium | Fixed in #32 |
 | 9 | Metadata is not counted against quota and fields have no size limits | Medium | Fixed in #32 |
-| 10 | Storage tokens are reusable for 6 hours and not bound to a session | Low | Open |
+| 10 | Storage tokens are reusable for 6 hours and not bound to a session | Low | Fixed with the low-risk fixes PR |
 | 11 | External sign-up claims any email address without verification | Low | Open |
-| 12 | Public URLs and sign-up domain derived from the Host header | Low | Open |
-| 13 | Members keep access to a shared folder after the owner trashes it | Low | Open |
-| 14 | Public-link path walk can return IDs above a member's share | Low | Open |
-| 15 | Public-link access limit checked at `/info` only | Low | Open |
-| 16 | Device-flow user codes can be probed by any signed-in user | Low | Open |
+| 12 | Public URLs and sign-up domain derived from the Host header | Low | Fixed with the low-risk fixes PR |
+| 13 | Members keep access to a shared folder after the owner trashes it | Low | Fixed with the low-risk fixes PR |
+| 14 | Public-link path walk can return IDs above a member's share | Low | Fixed with the low-risk fixes PR |
+| 15 | Public-link access limit checked at `/info` only | Low | Fixed with the low-risk fixes PR |
+| 16 | Device-flow user codes can be probed by any signed-in user | Low | Fixed with the low-risk fixes PR |
 | 17 | HTTP server has no body or idle timeouts | Info | Open |
 | 18 | Metadata the protocol itself exposes to the server | Info | By design |
 
@@ -169,15 +169,16 @@ one file is bounded only by the field limits.
 
 ## Open
 
-### 10. Storage tokens (Low)
+### 10. Storage tokens (Low, fixed)
 
-`docs/architecture.md` describes block tokens as one-time, but they are an
-HMAC over block ID and expiry: valid for 6 hours, reusable, and not bound to
-the session that asked for them. A download URL keeps working after the
-member or public-link visitor who received it loses access. The data is
-ciphertext the holder could already decrypt, so the impact is small.
-Recommendation: shorter download lifetime (for example 1 hour), and fix the
-architecture document.
+Block tokens are no longer reusable for 6 hours by anyone who holds them.
+Download tokens last 1 hour and upload tokens 2 hours. Each token carries the
+session that asked for it under its HMAC, and the storage routes check that
+the session still exists: signing out, a revoked session, or a revoked,
+expired or trashed public link ends every token it was given. A member who
+loses access keeps a download URL only until it expires (at most an hour),
+and only for ciphertext they could already decrypt. Test:
+`TestStorageTokenLifetimeAndSession`.
 
 ### 11. Unverified external sign-up (Low)
 
@@ -188,43 +189,41 @@ share with that address. There is no mail service to verify with; the
 safest default is to leave external sign-up off unless the operator trusts
 the people who can reach the server.
 
-### 12. Host header (Low)
+### 12. Host header (Low, fixed)
 
-When `PublicURL` (and `Domain`) are not set, the server builds block URLs,
-public-link URLs and the domain of new addresses from the request's `Host`
-and `X-Forwarded-Proto` headers. Block URLs are only returned to the
-requester, so a forged header mostly harms the sender, but a sign-up can
-choose its address domain this way. Recommendation: require `PublicURL` in
-production, and warn at start-up when it is missing.
+A sign-up, or an external account setting up its first address, can no
+longer pick its address domain through the `Host` header. Without
+`VAULTDRIVE_DOMAIN` or `VAULTDRIVE_PUBLIC_URL`, creating an address is
+refused with a message for the administrator. The server logs a warning at
+start-up when no public URL is set, since block and public-link URLs then
+follow the request's host (they are only returned to the requester).
+Test: `TestSignupNeedsConfiguredDomain`.
 
-### 13. Trashed shared folders (Low)
+### 13. Trashed shared folders (Low, fixed)
 
-`access.perms` ignores link state. When the owner trashes a shared folder,
-members no longer see it in "shared with me", but can still list and read
-it by ID until it is deleted for good. Proton hides trashed shares.
+`access.perms` now ignores a share whose root link is in the trash, so
+members can neither list nor read a shared folder while the owner has it
+trashed; restoring it gives access back, as on Proton. Test:
+`TestTrashedShareHidesFromMembers`.
 
-### 14. Public-link path walk (Low)
+### 14. Public-link path walk (Low, fixed)
 
-`GET /drive/urls/{token}/links/{linkID}/path` for a signed-in user walks
-parent IDs until it reaches the public link or the volume root. For a link
-the user reaches through another share, the walk continues above that share
-and returns the IDs of folders the user cannot see (IDs only, no names), and
-a walk that leaves the volume answers 500.
+The walk stops at the public link, the volume root, or, for anyone who is
+not the owner, the top of the share they reach the link through, so it no
+longer returns IDs above a member's share. A walk that loses its way answers
+2501 instead of 500. Test: `TestPublicPathStopsAtMemberShare`.
 
-### 15. Public-link access limit (Low)
+### 15. Public-link access limit (Low, fixed)
 
-`MaxAccesses` is checked in `/info` but `num_accesses` is only increased in
-`/auth`, so several visitors who fetch `/info` at the same time can all get
-in past the limit.
+`/auth` now counts the access and checks `MaxAccesses` in one conditional
+update, so visitors who all fetched `/info` first cannot pass the limit.
+Test: `TestPublicLinkAccessLimitAtAuth`.
 
-### 16. Device-flow codes (Low)
+### 16. Device-flow codes (Low, fixed)
 
-User codes are 8 characters from a 32-letter alphabet (40 bits) valid for 10
-minutes. Any signed-in user may probe codes with
-`GET /auth/v4/sessions/forks/code/{code}` without a limit, and approving a
-code someone else's device is waiting on signs that device into the
-attacker's account. The search space makes a hit unlikely; a per-session
-attempt limit would close it.
+Looking up or approving a device code allows 10 unknown codes per account per
+15 minutes; after that both answer 422 with code 2028 until the window ends.
+Test: `TestDeviceCodeGuessLimit`.
 
 ### 17. HTTP timeouts (Info)
 
