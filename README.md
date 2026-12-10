@@ -61,7 +61,7 @@ The full per-route list is in [docs/inventory/coverage.md](docs/inventory/covera
 - **Refused on purpose**: the server answers with a deliberate error the clients already handle, such as payments, organization keys, single sign-on and volume restore. The routes and reasons are in [docs/inventory/refused.txt](docs/inventory/refused.txt). These can never be contract-tested, so an implemented route that is neither contract-tested nor refused on purpose is real remaining work.
 - Verified with a real client: not a column yet. The web apps are exercised by the browser tests in `e2e/`, which cover flows, not single routes.
 
-vaultdrive's own routes, which no Proton client calls, are not in these tables: the Activity feed (`/drive/v2/activity`, [docs/activity.md](docs/activity.md)), moving from Nextcloud (`/drive/v2/migration/nextcloud`, [docs/nextcloud-migration.md](docs/nextcloud-migration.md)), watermark policies and view reports ([docs/watermark.md](docs/watermark.md)) and the operator admin API. They have contract tests all the same.
+vaultdrive's own routes, which no Proton client calls, are not in these tables: the Activity feed (`/drive/v2/activity`, [docs/activity.md](docs/activity.md)), moving from Nextcloud (`/drive/v2/migration/nextcloud`, [docs/nextcloud-migration.md](docs/nextcloud-migration.md)), the office co-editing relay (`/drive/v2/office/ws` and `.../links/{linkID}/office/token`, [docs/office-relay.md](docs/office-relay.md)), watermark policies and view reports ([docs/watermark.md](docs/watermark.md)) and the operator admin API. They have contract tests all the same.
 
 
 ## Quality
@@ -102,8 +102,9 @@ docker compose exec vaultdrive vaultdrive user add -name alice -email alice@exam
 |---|---|
 | `cmd/vaultdrive` | The server binary and its `user add`, `backup` and `healthcheck` commands |
 | `deploy/` | Docker Compose stack, Caddyfile and example config |
-| `internal/server` | HTTP API, by part: accounts and sessions (`core.go`, `account_*.go`), organizations (`organizations.go`, `members.go`, `org_*.go`), Drive (`drive.go`, `files.go`, `photos.go`), sharing (`sharing.go`, `public.go`), Docs (`docs*.go`), activity and audit (`activity*.go`, `audit.go`), email (`mail_outbox.go`, `notify.go`), the operator panel (`admin.go`) and monitoring (`monitor.go`) |
+| `internal/server` | HTTP API, by part: accounts and sessions (`core.go`, `account_*.go`), organizations (`organizations.go`, `members.go`, `org_*.go`), Drive (`drive.go`, `files.go`, `photos.go`), sharing (`sharing.go`, `public.go`), Docs (`docs*.go`), office co-editing (`office.go`), activity and audit (`activity*.go`, `audit.go`), email (`mail_outbox.go`, `notify.go`), the operator panel (`admin.go`) and monitoring (`monitor.go`) |
 | `internal/rts` | The Proton Docs real-time relay: protobuf framing, connection tokens, rooms |
+| `internal/officerelay` | The office co-editing relay: orders and forwards the editors' encrypted messages, in memory |
 | `internal/store` | Database access for SQLite and Postgres, and the schema migrations |
 | `internal/account` | Account and key provisioning |
 | `internal/srpmod` | The signed SRP modulus that clients expect |

@@ -51,6 +51,7 @@ flowchart TB
 | Drive | Volumes, folders, files, revisions, blocks, trash, photos, devices | `drive.go`, `files.go`, `photos.go`, `devices.go`, `misc.go` | The most complete part. |
 | Sharing | Shares with people, invitations, public links, bookmarks | `sharing.go`, `public.go`, `external.go`, `bookmarks.go` | Works. Knows nothing of the organization. |
 | Docs | Documents, comments, the real-time relay | `docs.go`, `docs_comments.go`, `internal/rts` | Works on one node. |
+| Office co-editing | The relay between browsers editing one .xlsx, .docx or .pptx ([office-relay.md](office-relay.md)) | `office.go`, `internal/officerelay` | Memory only, one node. |
 | Activity, notifications, email | Activity feed, digests, invitation and verification mail | `activity.go`, `activity_mail.go`, `notify.go`, `email_verify.go`, `internal/mail` | Each feature writes and sends its own mail. |
 | Operator | Admin panel, sign-up mode, suspend, quotas, the command line | `admin.go`, `signup_mode.go`, `userdelete.go`, `cmd/vaultdrive` | Works on users, barely on organizations. |
 | Storage | Database, block storage, migrations, clean-up of abandoned uploads | `internal/store`, `internal/blobstore`, `gc.go` | Good. SQL is inline in handlers. |

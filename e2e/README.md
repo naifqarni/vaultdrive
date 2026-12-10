@@ -153,6 +153,11 @@ spreadsheet and the document and saves, then downloads both files and finds the 
 With `E2E_DATA` set to the server's data directory it also checks that the server stored none of
 that text. It writes `results/office-*.png`.
 
+`tests/office-coedit.spec.ts` runs on its own: two browsers signed in as the same user open one
+new spreadsheet, each types into it and sees the other's text appear, then the saved file must
+hold both. With `E2E_DATA` set it checks the server stored neither text. It writes
+`results/office-coedit-*.png`.
+
 `tests/files-deep.spec.ts` goes deeper into files, in a folder `e2e-deep-<run>` it deletes at
 the end: a same-name upload as a new version, as "keep both" and skipped; version history
 (list, download, preview and details of an old version, restore, delete; versions survive
