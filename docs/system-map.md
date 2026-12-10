@@ -86,7 +86,7 @@ exists in one part and not in the next.
 | The audit log has no reader | Two `INSERT`s into `audit_events`; nothing reads it |
 | No log is ever trimmed | No clean-up of `events`, `user_events`, `activity`, `audit_events` |
 | No single sign-on | `GET /core/v4/saml/configs` answers an empty list; `/auth/v4/devices` is refused on purpose |
-| No directory provisioning (SCIM) | Not implemented |
+| Directory provisioning (SCIM) | Users only: assign, deactivate, remove (docs/admin.md). No groups |
 | Custom domains are checked once | An organization's base domain (`org_domains.go`) is verified by an operator-run DNS check; nothing re-checks it, and sessions are not tied to the host they signed in on, only sign-in is (`mayUseHost`) |
 | No groups | `GET /core/v4/groups` answers an empty list |
 | No organization sharing policy | Sharing code never reads the tenant |
@@ -206,7 +206,7 @@ Each step is one pull request with contract tests.
 | 2. Single sign-on | 6 | Inventory the single sign-on, device and SCIM routes from the pinned client |
 | | 7 | Device routes, admin approval, backup password |
 | | 8 | SAML service provider per organization, domain claim, redirect; tested in the e2e rig against a test identity provider |
-| | 9 | SCIM, and "require single sign-on" as organization policy ("require single sign-on" is done) |
+| | 9 | SCIM, and "require single sign-on" as organization policy (both done; SCIM for users, not groups) |
 | | 10 | Start the WebClients fork and move the patches into it |
 | 3. One workspace | 11 | Teams and the directory on the groups routes |
 | | 12 | Organization shared drives |
