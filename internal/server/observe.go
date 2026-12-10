@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"errors"
+	"io"
 	"net"
 	"net/http"
 	"net/netip"
@@ -29,6 +30,13 @@ type metrics struct {
 	refreshes     *obs.CounterVec // result
 	sessionsEnded *obs.CounterVec // reason
 	rateLimited   *obs.CounterVec // limit
+	// Traffic and failures (monitor.go).
+	reqBytes       *obs.CounterVec // route
+	respBytes      *obs.CounterVec // route
+	internalErrors *obs.CounterVec // route
+	panics         *obs.CounterVec // route
+	gcRuns         *obs.CounterVec // result
+	gcLastSuccess  *obs.Gauge
 }
 
 func newMetrics(s *Server) *metrics {
@@ -61,6 +69,19 @@ func newMetrics(s *Server) *metrics {
 	reg.NewGaugeFunc("vaultdrive_db_tx_retries_total", "Transactions run again after a serialization failure (Postgres).", func() float64 {
 		return float64(s.st.TxRetries.Load())
 	})
+	m.reqBytes = reg.NewCounterVec("vaultdrive_http_request_bytes_total",
+		"Request body bytes read, by route pattern. Block uploads are POST /storage/blocks/{blockID}.", "route")
+	m.respBytes = reg.NewCounterVec("vaultdrive_http_response_bytes_total",
+		"Response body bytes written, by route pattern. Block downloads are GET /storage/blocks/{blockID}.", "route")
+	m.internalErrors = reg.NewCounterVec("vaultdrive_internal_errors_total",
+		"Requests answered with an internal error (a bug or a failing database or block store), by route pattern.", "route")
+	m.panics = reg.NewCounterVec("vaultdrive_http_panics_total",
+		"Handler panics recovered, by route pattern.", "route")
+	m.gcRuns = reg.NewCounterVec("vaultdrive_gc_runs_total",
+		"Garbage collection runs by result (ok, error).", "result")
+	m.gcLastSuccess = reg.NewGauge("vaultdrive_gc_last_success_timestamp_seconds",
+		"Unix time of the last garbage collection run that succeeded; 0 before the first.")
+	s.registerMonitorMetrics(reg)
 	return m
 }
 
@@ -131,6 +152,27 @@ func (w *statusWriter) Hijack() (net.Conn, *bufio.ReadWriter, error) {
 
 func (w *statusWriter) Unwrap() http.ResponseWriter { return w.ResponseWriter }
 
+// routeLabel is the metrics label of a request: its route pattern, never its
+// path, so that no file, share or user ID reaches the metrics.
+func routeLabel(r *http.Request) string {
+	if r.Pattern == "" || r.Pattern == "/" {
+		return "unmatched"
+	}
+	return r.Pattern
+}
+
+// countingBody counts the bytes a handler reads from a request body.
+type countingBody struct {
+	io.ReadCloser
+	n int64
+}
+
+func (b *countingBody) Read(p []byte) (int, error) {
+	n, err := b.ReadCloser.Read(p)
+	b.n += int64(n)
+	return n, err
+}
+
 // peerTrusted reports whether the direct peer of a request is a trusted
 // proxy, whose X-Request-ID is reused.
 func (s *Server) peerTrusted(r *http.Request) bool {
@@ -154,14 +196,16 @@ func (s *Server) observe(w http.ResponseWriter, r *http.Request, next func(http.
 	r = r.WithContext(ctx)
 	w.Header().Set("X-Request-ID", id)
 	sw := &statusWriter{ResponseWriter: w}
+	var body *countingBody
+	if r.Body != nil && r.Body != http.NoBody {
+		body = &countingBody{ReadCloser: r.Body}
+		r.Body = body
+	}
 
 	s.m.inFlight.Add(1)
 	defer func() {
 		s.m.inFlight.Add(-1)
-		route := r.Pattern
-		if route == "" || route == "/" {
-			route = "unmatched"
-		}
+		route := routeLabel(r)
 		status := sw.status
 		if status == 0 {
 			status = http.StatusOK
@@ -169,6 +213,12 @@ func (s *Server) observe(w http.ResponseWriter, r *http.Request, next func(http.
 		d := time.Since(start)
 		s.m.requests.With(route, strconv.Itoa(status/100)+"xx", strconv.Itoa(ri.code)).Inc()
 		s.m.duration.With(route).Observe(d.Seconds())
+		if body != nil && body.n > 0 {
+			s.m.reqBytes.With(route).Add(uint64(body.n))
+		}
+		if sw.bytes > 0 {
+			s.m.respBytes.With(route).Add(uint64(sw.bytes))
+		}
 		if s.cfg.AccessLog {
 			s.log.Info("request", "request_id", id, "method", r.Method, "route", route,
 				"status", status, "code", ri.code, "duration_ms", float64(d.Microseconds())/1000,
