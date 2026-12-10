@@ -1,0 +1,65 @@
+# Moving from Nextcloud
+
+An organization that runs Nextcloud today can move its people to vaultdrive one at a time. When the server names the Nextcloud server (`VAULTDRIVE_NEXTCLOUD_URL`), the Drive web app asks each person, the first time they open it, whether they want to bring their files over. If they say yes, the browser signs in to Nextcloud, copies every file and folder into a folder named "Nextcloud" in My files, encrypting each file and name on the device as any upload is, and shares the copies again the way they were shared in Nextcloud.
+
+Proton's apps have nothing like it, so this is a vaultdrive addition: a few routes on the server (`internal/server/nextcloud.go`) and one page in the Drive web app (`web/nextcloud`, added by `web/scripts/nextcloud-migration.mjs`). Other clients are unaffected.
+
+## Turning it on
+
+```sh
+VAULTDRIVE_NEXTCLOUD_URL=https://cloud.example.com   # or -nextcloud-url; the address people use for Nextcloud
+```
+
+Nothing changes in Nextcloud. Nextcloud's Login Flow v2 and WebDAV are on by default. If Nextcloud signs in through single sign-on (Keycloak, for example), people sign in to it the same way during the move.
+
+Without the setting the question, the page and the sidebar entry don't show, and the routes answer 404.
+
+## What the person sees
+
+1. **The question**, once the app is up and no other dialog is open: "Move my files", "Not now" (asked again after a week) or "I don't use Nextcloud" (never asked again). A move that did not finish is offered again at the next visit. The page stays in the sidebar ("Move from Nextcloud") until they say they don't use Nextcloud.
+2. **The recovery phrase.** Someone without a recovery phrase is told to set one up first, with a link to it: their files are about to depend on keys only they hold. They can go on without one, after ticking "I'll do it later".
+3. **Signing in to Nextcloud.** A Nextcloud window opens (Login Flow v2): they sign in as they always do and grant access, and the page carries on. Or they paste an app password they created in Nextcloud.
+4. **Looking through the files**, a folder at a time, with a running count.
+5. **Copying**, three files at a time, with a progress bar, the files in flight, and a Stop button. Each file is retried three times; what still fails is listed with the reason and a "Try these again" button.
+6. **Shares made again**, then a summary. The app password is deleted in Nextcloud at the end, so the move leaves no access behind.
+
+## Encryption
+
+The server never sees a file in the clear in a way it could keep. Nextcloud does not answer cross-origin requests, so the browser can't reach it directly: the server relays each request to the one configured Nextcloud server and streams the answer back as it comes, storing nothing. The browser then encrypts the file and its name with the user's keys (the Drive SDK, as for any upload) and uploads it. The relay is a pass-through for what Nextcloud already held in the clear; what vaultdrive stores is ciphertext only, and the browser test checks that no stored file holds a copied file's text.
+
+The server keeps, per user, the state of the move and the counts the browser reports (`nextcloud_migrations`): no paths, names or credentials. The Nextcloud credentials stay in the browser tab (sessionStorage) and travel with each relayed request in the `X-Nextcloud-Auth` header.
+
+## Resuming and copying again
+
+Nothing is remembered about which files were copied. Each run walks the Nextcloud tree again and, for each file, looks in Drive: a file of the same name and size is skipped, a file of the same name and another size (changed in Nextcloud since) gets a new revision, and anything else is uploaded. An upload a closed tab left unfinished is replaced. So Stop and Continue, a closed tab, a lost connection and "Copy again" a week later all come down to the same thing, and copy only what is missing or changed.
+
+## Shares
+
+| In Nextcloud | In vaultdrive |
+|---|---|
+| Shared with a user | Shared with the same person, by email address: Nextcloud's address for them, or else the address of the vaultdrive account with the same user name. Viewer if they could only read, editor otherwise. They get the usual invitation. |
+| Shared by email | Shared with that address (an invitation to someone without an account). |
+| Public link without a password | A new public link, view only, with the same expiry date. The address is new. |
+| Public link with a password | Not made: Nextcloud keeps only a hash of the password, and the link must not become open to anyone. Listed, to make again by hand. |
+| Group, circle, federated and other shares | Not made: share with a team instead. Listed. |
+
+## Routes
+
+All need a signed-in session. Relayed routes take `X-Nextcloud-Auth: base64(login:app-password)`.
+
+| Route | What it does |
+|---|---|
+| `GET /drive/v2/migration/nextcloud` | The state: `Available`, `ServerURL`, `Prompt` (whether the app should ask now), `State` (`""`, `later`, `declined`, `in_progress`, `done`) and the counts. |
+| `PUT /drive/v2/migration/nextcloud` | Records the answer (`State`) and the progress counts. |
+| `POST .../login`, `POST .../login/poll` | Start Nextcloud's Login Flow v2 (`LoginURL`, `Token`) and ask whether it is done (`Done`, then `LoginName` and `AppPassword`, once). |
+| `POST .../connect` | Checks the credentials; answers the Nextcloud user (`ID`, `DisplayName`, `Email`, `UsedSpace`). |
+| `POST .../list` | One folder, one level down (`User`, `Path`): `Items` with `Path`, `Name`, `IsFolder`, `Size`, `ModifyTime`, `MIMEType`, `ETag`. |
+| `GET .../file?User=&Path=` | One file, streamed; `Range` is passed on. |
+| `POST .../shares` | What the user shared (`Shares`), with the email address to share with. |
+| `POST .../disconnect` | Deletes the app password in Nextcloud. |
+
+The relay reaches only the configured server, and only the user's own WebDAV folder there: paths with `..` and user names with slashes are refused, and redirects are not followed.
+
+## Testing
+
+`internal/server/nextcloud_test.go` covers the routes against a fake Nextcloud. `e2e/tests/nextcloud-migration.spec.ts` runs the whole move in the browser against a real, throwaway Nextcloud container: the question, Login Flow v2, Stop and Continue, the tree and contents byte for byte (a 21 MiB file among them), the shares, a second run that skips everything, and a scan of the server's data for plain text. Its header says how to run it.

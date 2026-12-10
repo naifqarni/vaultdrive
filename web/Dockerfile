@@ -21,6 +21,7 @@ COPY web/scripts web/scripts
 COPY web/locales web/locales
 COPY web/activity web/activity
 COPY web/files-look web/files-look
+COPY web/nextcloud web/nextcloud
 COPY web/office web/office
 # Spell-check languages for the office editor: all by default, or e.g. "en_US ar" (web/office/README.md).
 ARG OFFICE_DICTIONARIES=all

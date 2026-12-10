@@ -109,6 +109,24 @@ Drive's in-browser search, finds the file by part of its name and by a word with
 that an unrelated word finds nothing and that no request carried the search terms, then deletes
 its folder.
 
+`tests/sharing.spec.ts` runs on its own: sharing with people and teams in one organization,
+with the owner and two colleagues each in their own browser. The owner shares a folder (with
+nested folders) as a viewer, then an editor; the colleague accepts it in Shared with me,
+previews, downloads, goes deep, uploads, makes folders, renames, moves, trashes and copies to
+their own drive, sees the owner's changes without reloading, and is refused by the server what
+the role does not allow. It also covers sharing a single file, removing access, leaving and
+declining a share, letting editors manage access, trashing and restoring a shared folder, a
+team (contact group), and an address with no account yet that later signs up. Every 5xx fails
+the test; 4xx answers and console errors are printed:
+
+```sh
+E2E_DATA=/tmp/e2edata scripts/start-server.sh
+E2E_DATA=/tmp/e2edata scripts/sharing-users.sh       # bob and carol, in alice's organization
+API_TARGET=http://127.0.0.1:8080 E2E_USERNAME=alice E2E_PASSWORD='correct horse battery' \
+E2E_SHARE_MEMBER=bob E2E_VAULTDRIVE_BIN=/tmp/e2edata/vaultdrive E2E_DATA=/tmp/e2edata \
+npx playwright test tests/sharing.spec.ts --reporter=list
+```
+
 `tests/activity.spec.ts` runs on its own too: it signs in, makes a folder, uploads a file and
 renames it, then checks that the Activity page (vaultdrive's own addition, `web/activity`) lists
 the three with their decrypted names, that clicking an item opens it, the filters, and the
@@ -139,6 +157,22 @@ domain, and writes `results/multi-user.md` and screenshots in `test-results/mult
 PORT=4173 E2E_BASE_URL=http://127.0.0.1:4173 E2E_USERNAME=admin E2E_PASSWORD='...' \
 npx playwright test tests/multi-user.spec.ts --reporter=list
 ```
+
+`tests/org-admin.spec.ts` goes further with the same admin: it changes a member's storage and
+the member sees it in Drive, the member's upload over quota is refused ("Out of storage space")
+with nothing kept, the member is made an admin and manages users themselves, the admin revokes
+the member's sessions and sets their password. Then the member's own settings: password change
+(the old one refused, the new one works), sessions (revoke one, then all others, then sign out),
+two-factor authentication with an authenticator app (the test computes the codes), the security
+log; and the admin's recovery phrase, checked by the app against the server. It writes
+`results/org-admin.md` (failing calls and console errors per step).
+
+`tests/arabic.spec.ts` switches the language to Arabic in the Account app, then checks that
+Drive is right to left and in Arabic, and that create folder, upload, rename, download, share,
+trash and restore work with Arabic names; then it switches back to English. Button names come
+from the build's own `ar_SA.json`. `results/arabic.md` lists interface text still in English.
+Chromium names a download "download" when the system has no UTF-8 locale, so the spec sets
+`LC_ALL=C.UTF-8` for the browser if needed.
 
 ## Report
 

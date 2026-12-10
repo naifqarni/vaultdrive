@@ -9,6 +9,7 @@ DELETE /contacts/v4/contacts
 DELETE /core/v4/auth
 DELETE /core/v4/labels
 DELETE /core/v4/labels/{id}
+DELETE /core/v4/logs/auth
 DELETE /core/v4/members/me/unprivatize
 DELETE /core/v4/members/{id}
 DELETE /core/v4/members/{id}/unprivatize
@@ -42,6 +43,8 @@ GET /account/organization/events/organization/event-types
 GET /account/v1/access/incoming
 GET /account/v1/access/outgoing
 GET /account/v1/session-verifications
+GET /account/v4/breaches
+GET /account/v4/breaches/unread/count
 GET /addresses
 GET /auth/modulus
 GET /auth/v4/devices
@@ -97,6 +100,7 @@ GET /core/v4/keys/signedkeylist
 GET /core/v4/keys/signedkeylists
 GET /core/v4/labels
 GET /core/v4/labels/available
+GET /core/v4/logs/auth
 GET /core/v4/members
 GET /core/v4/members/devices/pending
 GET /core/v4/members/me
@@ -183,6 +187,8 @@ GET /drive/v2/activity
 GET /drive/v2/activity/settings
 GET /drive/v2/checklist/get-started
 GET /drive/v2/devices
+GET /drive/v2/migration/nextcloud
+GET /drive/v2/migration/nextcloud/file
 GET /drive/v2/office/ws
 GET /drive/v2/onboarding
 GET /drive/v2/onboarding/fresh-account
@@ -378,6 +384,12 @@ POST /drive/urls/{token}/folders/{parentID}/delete_multiple
 POST /drive/urls/{token}/links/fetch_metadata
 POST /drive/urls/{token}/security
 POST /drive/v2/checklist/get-started/seen-completed-list
+POST /drive/v2/migration/nextcloud/connect
+POST /drive/v2/migration/nextcloud/disconnect
+POST /drive/v2/migration/nextcloud/list
+POST /drive/v2/migration/nextcloud/login
+POST /drive/v2/migration/nextcloud/login/poll
+POST /drive/v2/migration/nextcloud/shares
 POST /drive/v2/onboarding/fresh-account
 POST /drive/v2/shares/invitations/{invitationID}/accept
 POST /drive/v2/shares/invitations/{invitationID}/reject
@@ -513,6 +525,7 @@ PUT /drive/shares/{shareID}/trash/restore_multiple
 PUT /drive/shares/{shareID}/urls/{urlID}
 PUT /drive/urls/{token}/links/{linkID}/rename
 PUT /drive/v2/activity/settings
+PUT /drive/v2/migration/nextcloud
 PUT /drive/v2/shares/{shareID}/external-invitations/{invitationID}
 PUT /drive/v2/shares/{shareID}/invitations/{invitationID}
 PUT /drive/v2/shares/{shareID}/members/{memberID}
