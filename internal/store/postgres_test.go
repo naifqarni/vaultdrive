@@ -108,7 +108,7 @@ func TestPostgresReopen(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if v, err := st.Version(); err != nil || v != len(all) {
+		if v, err := st.Version(); err != nil || v != all[len(all)-1].Version {
 			t.Fatalf("schema version %d of %d: %v", v, len(all), err)
 		}
 		if p, err := st.Pending(); err != nil || len(p) != 0 {

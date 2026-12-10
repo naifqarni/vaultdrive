@@ -87,13 +87,13 @@ func migrate(args []string) error {
 		if err != nil {
 			return err
 		}
-		fmt.Printf("schema version %d of %d\n", v, len(all))
 		pending, err := st.Pending()
 		if err != nil {
 			return err
 		}
+		fmt.Printf("schema version %d: %d of %d migrations applied\n", v, len(all)-len(pending), len(all))
 		for _, m := range pending {
-			fmt.Printf("pending: %04d_%s\n", m.Version, m.Name)
+			fmt.Printf("pending: %s\n", m.File())
 		}
 		return nil
 	}
@@ -106,6 +106,6 @@ func migrate(args []string) error {
 	if err != nil {
 		return err
 	}
-	fmt.Printf("schema version %d of %d\n", v, len(all))
+	fmt.Printf("schema version %d: all %d migrations applied\n", v, len(all))
 	return nil
 }

@@ -35,8 +35,8 @@ func TestOpenStoreBacksUpBeforeMigrating(t *testing.T) {
 		t.Fatal(err)
 	}
 	all, _ := store.Migrations()
-	if v, _ := st.Version(); v != len(all) {
-		t.Fatalf("version %d, want %d", v, len(all))
+	if v, _ := st.Version(); v != all[len(all)-1].Version {
+		t.Fatalf("version %d, want %d", v, all[len(all)-1].Version)
 	}
 	st.Close()
 
