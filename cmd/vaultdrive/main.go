@@ -18,7 +18,6 @@ import (
 	"github.com/naifqarni/vaultdrive/internal/account"
 	"github.com/naifqarni/vaultdrive/internal/mail"
 	"github.com/naifqarni/vaultdrive/internal/server"
-	"github.com/naifqarni/vaultdrive/internal/store"
 )
 
 const usage = `Usage:
@@ -33,6 +32,7 @@ const usage = `Usage:
   vaultdrive user add    [-config FILE] [-data DIR] -name NAME -email EMAIL [-quota-gb N]
   vaultdrive user disable-2fa [-config FILE] [-data DIR] -name NAME
   vaultdrive backup      [-config FILE] [-data DIR] -out DIR
+  vaultdrive migrate     [-config FILE] [-data DIR] [-apply]
   vaultdrive mail-test   [-config FILE] -to ADDRESS
   vaultdrive healthcheck [-url URL]
 
@@ -65,6 +65,8 @@ func main() {
 		err = userDisable2FA(os.Args[3:])
 	case os.Args[1] == "backup":
 		err = backup(os.Args[2:])
+	case os.Args[1] == "migrate":
+		err = migrate(os.Args[2:])
 	case os.Args[1] == "mail-test":
 		err = mailTest(os.Args[2:])
 	case os.Args[1] == "healthcheck":
@@ -77,13 +79,6 @@ func main() {
 		fmt.Fprintln(os.Stderr, "error:", err)
 		os.Exit(1)
 	}
-}
-
-func openStore(dir string) (*store.Store, error) {
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return nil, err
-	}
-	return store.Open(dir)
 }
 
 func serve(args []string) error {
