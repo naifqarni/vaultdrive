@@ -75,14 +75,29 @@ jobs:
             ${{ steps.name.outputs.image }}:latest
             ${{ steps.name.outputs.image }}:${{ github.sha }}
       - name: Check the image serves every app
+        # Caddy's own CA (local_certs) instead of Let's Encrypt, on *.vaultdrive.localhost.
         run: |
           img=${{ steps.name.outputs.image }}:${{ github.sha }}
-          docker run -d --name web -e VAULTDRIVE_APPS_DOMAIN=example.com --add-host vaultdrive:127.0.0.1 "$img"
+          printf '{\n\tlocal_certs\n}\nimport /etc/caddy/Caddyfile\n' > /tmp/Caddyfile.ci
+          docker run -d --name web --network host --add-host vaultdrive:127.0.0.1 \
+            -e VAULTDRIVE_APPS_DOMAIN=vaultdrive.localhost -v /tmp/Caddyfile.ci:/etc/caddy/ci:ro \
+            "$img" caddy run --config /etc/caddy/ci --adapter caddyfile
           sleep 5
-          for app in drive account docs docs-editor; do
-            docker exec web test -f /srv/apps/$app/index.html
-          done
-          docker logs web 2>&1 | grep -i '"level":"error"' && exit 1 || true
+          check() { # host path expected-text
+            body=$(curl -fsk --resolve "$1:443:127.0.0.1" "https://$1$2")
+            echo "$body" | grep -q "$3" || { echo "https://$1$2 does not contain $3"; exit 1; }
+            echo "ok https://$1$2"
+          }
+          check drive.vaultdrive.localhost / '<html'
+          check drive.vaultdrive.localhost /urls/abc '<html'
+          check account.vaultdrive.localhost /drive/signup '<html'
+          check account.vaultdrive.localhost /ar/login 'lang="ar-SA"'
+          check docs.vaultdrive.localhost / '<html'
+          check docs-editor.vaultdrive.localhost / '<html'
+          test "$(curl -sk -o /dev/null -w '%{http_code}' --resolve drive.vaultdrive.localhost:443:127.0.0.1 https://drive.vaultdrive.localhost/assets/missing.js)" = 404
+      - name: Caddy log
+        if: always()
+        run: docker logs web 2>&1 | tail -50 || true
       - name: Push
         if: github.event_name != 'pull_request'
         run: |
