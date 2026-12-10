@@ -81,6 +81,9 @@ type Config struct {
 	// SessionMaxAge is how long a session can be kept alive by refreshing
 	// it. Zero means 180 days.
 	SessionMaxAge time.Duration
+	// SessionIdleTimeout ends a session that has not refreshed for this
+	// long. Zero means 90 days.
+	SessionIdleTimeout time.Duration
 	// MaxLinks caps the files and folders (trashed and draft included) on
 	// one user's volumes. Zero means 1,000,000.
 	MaxLinks int
@@ -118,6 +121,8 @@ type Server struct {
 	mux    *http.ServeMux
 	secret []byte
 	m      *metrics
+	// sessionKey derives refreshed session tokens (session_tokens.go).
+	sessionKey []byte
 
 	// Proton Docs: the real-time relay and the key of its connection tokens.
 	rts        *rts.Hub
@@ -199,6 +204,9 @@ func New(cfg Config, st *store.Store) (*Server, error) {
 		cfg: cfg, st: st, blocks: blocks, log: cfg.Logger, mux: http.NewServeMux(), secret: secret,
 		srp: map[string]*srpSession{}, fails: map[string]*failCount{}, buckets: map[string]*bucket{},
 		twoFAFails: map[string]*failCount{}, usedChallenges: map[string]time.Time{},
+	}
+	if s.sessionKey, err = st.Secret("session-token-key"); err != nil {
+		return nil, err
 	}
 	s.m = newMetrics(s)
 	s.registerRoutes()

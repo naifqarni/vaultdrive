@@ -94,8 +94,8 @@ func (s *Server) setSessionLimit(uid, kind string) error {
 	return err
 }
 
-func (s *Server) checkSessionLimit(c *ctx) error {
-	kind := s.sessionLimit(c.uid)
+// checkLimit refuses a route that a limited session may not call.
+func (s *Server) checkLimit(c *ctx, kind string) error {
 	if kind == "" || sessionLimitRoutes[kind][c.r.Method+" "+c.r.URL.Path] {
 		return nil
 	}
@@ -233,7 +233,8 @@ func (s *Server) verifySecondFactor(c *ctx, userID, code string, fido *fido2Asse
 		// A sign-in that keeps failing its second factor is ended, so a
 		// guessed password does not allow unlimited code guesses.
 		if n >= maxTwoFactorFails && s.sessionLimit(c.uid) == limitTwoFactor {
-			if err := s.endSession(c, c.uid); err != nil {
+			s.m.sessionsEnded.With("twofactor").Inc()
+			if err := s.endSession(c, c.uid, false); err != nil {
 				return false, err
 			}
 		}
