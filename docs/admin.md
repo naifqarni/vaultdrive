@@ -154,3 +154,23 @@ Scripts can use the same API with `Authorization: Bearer <token>` (plus
 | `GET /api/signup`, `PUT /api/signup` | `{"Mode": "open" \| "invite" \| "closed"}` |
 | `POST /api/signup/invites`, `DELETE /api/signup/invites/{pattern}` | `{"Pattern": "alice@example.com" \| "@example.com"}` |
 | `POST /api/login`, `POST /api/logout` | `{"Token": "..."}`: the browser sign-in. |
+
+## Shared drives of an organization
+
+An organization administrator can make shared drives
+(`POST /drive/organization/volumes`): volumes that belong to the
+organization and not to a person.
+
+- Each drive has a name and a storage allowance. The allowance comes out of
+  the organization's storage pool, next to what is given to members, and the
+  drive's files count against it and not against anyone's own storage.
+- The drive's keys are encrypted to the administrator who made it. Other
+  people open it as members of its main share, invited like to any shared
+  folder. An administrator who is not a member sees the drive's name only.
+- When the administrator who holds a drive is removed or leaves, the drive
+  goes to another administrator who is a member of it. If there is none,
+  the removal is refused until one is added.
+- A member who leaves the organization loses their membership of its drives.
+- The web client pinned in `e2e/` has no screen for shared drives yet; a
+  member reaches a drive they were invited to under "Shared with me".
+- There is no route to delete a shared drive or change its allowance yet.

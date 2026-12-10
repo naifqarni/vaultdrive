@@ -60,6 +60,7 @@ var auditActions = map[string]string{
 	"DELETE /core/v4/organizations/require2fa":    "organization.require_2fa_off",
 	"PUT /core/v4/organizations/keys/activate":    "organization.key_activate",
 
+	"POST /drive/organization/volumes":                        "drive.org_volume_create",
 	"POST /drive/volumes/{volumeID}/shares":                   "drive.share_create",
 	"DELETE /drive/shares/{shareID}":                          "drive.share_delete",
 	"POST /drive/v2/shares/{shareID}/invitations":             "drive.share_invite",

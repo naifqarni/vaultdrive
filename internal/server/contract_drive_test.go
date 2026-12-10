@@ -529,48 +529,62 @@ func TestContractLegacyPhotoShare(t *testing.T) {
 	cdExpectErr(bob, 422, 2011, "POST", "/drive/volumes/"+regular+"/photos/share", body)
 }
 
-// TestContractOrganizationVolumes covers POST /drive/organization/volumes.
-// Organizations are not supported on this server, so the handler always
-// answers authenticated callers with 422 / Code 2011.
+// TestContractOrganizationVolumes covers the shared drives of an
+// organization: POST /drive/organization/volumes and its two lists
+// (CreateOrgVolumeRequestDto, GetVolumeResponseDto, ListOrgVolumesResponseDto
+// and ListOrgVolumesForAdminResponseDto in the SDK's driveTypes.ts).
 func TestContractOrganizationVolumes(t *testing.T) {
 	anon, st := newServer(t)
 	alice := cdNewUser(t, st, anon.base, "alice")
 	bob := cdNewUser(t, st, anon.base, "bob")
+	body := orgVolumeBody(alice, "org-vol", 1<<20)
 
-	addr := alice.ok("GET", "/core/v4/addresses", nil)["Addresses"].([]any)[0].(J)
-	body := J{
-		"AddressID":                 addr["ID"],
-		"AddressKeyID":              addr["Keys"].([]any)[0].(J)["ID"],
-		"ShareKey":                  "org-share-key",
-		"SharePassphrase":           "org-share-pass",
-		"SharePassphraseSignature":  "org-share-sig",
-		"FolderName":                "org-root",
-		"FolderKey":                 "org-root-key",
-		"FolderPassphrase":          "org-root-pass",
-		"FolderPassphraseSignature": "org-root-sig",
-		"FolderHashKey":             "org-root-hk",
-		"VolumeName":                "org-vol",
-	}
-
-	// Unauthenticated request is 401 (rule 3.1).
+	// Unauthenticated requests are 401 (rule 3.1).
 	cdExpectErr(anon, 401, 401, "POST", "/drive/organization/volumes", body)
+	cdExpectErr(anon, 401, 401, "GET", "/drive/organization/volumes", nil)
+	cdExpectErr(anon, 401, 401, "GET", "/drive/organization/volumes/admin", nil)
 
-	// Refused with 422 / 2011 both before and after the user has a regular volume,
-	// including through the web client's /api prefix (rule 1.9).
-	cdExpectErr(alice, 422, 2011, "POST", "/drive/organization/volumes", body)
+	// A request without the key material, a name or an allowance is invalid.
+	cdExpectErr(alice, 422, 2001, "POST", "/drive/organization/volumes", nil)
+	cdExpectErr(alice, 422, 2001, "POST", "/drive/organization/volumes", J{"VolumeName": "org-vol"})
+
+	// The answer is a volume of type 3 with its own allowance, and it works
+	// through the web client's /api prefix too (rule 1.9).
 	alice.bootstrap()
-	cdExpectErr(alice, 422, 2011, "POST", "/drive/organization/volumes", body)
-	cdExpectErr(alice, 422, 2011, "POST", "/api/drive/organization/volumes", body)
-	cdExpectErr(alice, 422, 2011, "POST", "/drive/organization/volumes", nil)
+	vol := alice.ok("POST", "/api/drive/organization/volumes", body)["Volume"].(J)
+	for _, k := range []string{"ID", "VolumeID", "CreateTime", "ModifyTime", "MaxSpace", "UsedSpace", "State", "Type", "Share"} {
+		if _, ok := vol[k]; !ok {
+			t.Fatalf("Volume lacks %s: %v", k, vol)
+		}
+	}
+	share := vol["Share"].(J)
+	if vol["Type"].(float64) != 3 || vol["MaxSpace"].(float64) != 1<<20 || share["ShareID"] == "" || share["LinkID"] == "" {
+		t.Fatalf("Volume: %v", vol)
+	}
+	cdExpectErr(alice, 422, 2500, "POST", "/drive/organization/volumes", body)
 
-	// Another user is refused the same way and no volumes are created.
-	cdExpectErr(bob, 422, 2011, "POST", "/drive/organization/volumes", body)
-	if got := alice.ok("GET", "/drive/organization/volumes", nil)["Volumes"].([]any); len(got) != 0 {
-		t.Fatalf("organization volumes: %v", got)
+	// Lists: ShareID, VolumeID, Name and CreateTime for the people who can
+	// open the drive; VolumeID and Name for administrators.
+	mine := alice.ok("GET", "/drive/organization/volumes", nil)["Volumes"].([]any)
+	if len(mine) != 1 {
+		t.Fatalf("organization volumes: %v", mine)
 	}
-	if got := alice.ok("GET", "/drive/organization/volumes/admin", nil)["Volumes"].([]any); len(got) != 0 {
-		t.Fatalf("admin organization volumes: %v", got)
+	if v := mine[0].(J); v["ShareID"] != share["ShareID"] || v["VolumeID"] != vol["VolumeID"] || v["Name"] != "org-vol" || v["CreateTime"].(float64) <= 0 {
+		t.Fatalf("organization volume: %v", v)
 	}
+	all := alice.ok("GET", "/drive/organization/volumes/admin", nil)["Volumes"].([]any)
+	if len(all) != 1 || all[0].(J)["VolumeID"] != vol["VolumeID"] || all[0].(J)["Name"] != "org-vol" || len(all[0].(J)) != 2 {
+		t.Fatalf("admin organization volumes: %v", all)
+	}
+
+	// Another organization sees none of it, and the personal volume list
+	// does not include shared drives.
+	for _, path := range []string{"/drive/organization/volumes", "/drive/organization/volumes/admin"} {
+		if got := bob.ok("GET", path, nil)["Volumes"].([]any); len(got) != 0 {
+			t.Fatalf("bob sees %s: %v", path, got)
+		}
+	}
+	cdExpectErr(bob, 422, 2501, "GET", "/drive/volumes/"+vol["VolumeID"].(string), nil)
 	if got := alice.ok("GET", "/drive/volumes", nil)["Volumes"].([]any); len(got) != 1 {
 		t.Fatalf("alice volumes: got %d, want 1", len(got))
 	}

@@ -374,15 +374,38 @@ func (s *Server) authLogout(c *ctx) (J, error) {
 	return J{}, s.endSession(c, c.uid, true)
 }
 
-// usedSpace is the number of stored bytes on all volumes of a user.
+// usedSpace is the number of stored bytes on all volumes of a user. An
+// organization's shared drive has its own allowance and is not counted,
+// whoever holds it.
 func (s *Server) usedSpace(q interface {
 	QueryRow(string, ...any) *sql.Row
 }, userID string) (int64, error) {
 	var n int64
 	// volume_usage is kept by triggers on blocks (migration 0006).
 	err := q.QueryRow(`SELECT COALESCE(SUM(u.bytes),0) FROM volume_usage u JOIN volumes v ON v.id=u.volume_id
-		WHERE v.user_id=?`, userID).Scan(&n)
+		WHERE v.user_id=? AND v.org_id=''`, userID).Scan(&n)
 	return n, err
+}
+
+// volumeSpace is the storage used and allowed where a volume's bytes are
+// counted: the volume itself for an organization's shared drive, and
+// otherwise everything its owner stores.
+func (s *Server) volumeSpace(q interface {
+	QueryRow(string, ...any) *sql.Row
+}, volumeID string) (used, maxSpace int64, err error) {
+	var userID, orgID string
+	if err := q.QueryRow(`SELECT user_id, org_id, max_space FROM volumes WHERE id=?`, volumeID).Scan(&userID, &orgID, &maxSpace); err != nil {
+		return 0, 0, err
+	}
+	if orgID != "" {
+		err := q.QueryRow(`SELECT COALESCE(SUM(bytes),0) FROM volume_usage WHERE volume_id=?`, volumeID).Scan(&used)
+		return used, maxSpace, err
+	}
+	if err := q.QueryRow(`SELECT max_space FROM users WHERE id=?`, userID).Scan(&maxSpace); err != nil {
+		return 0, 0, err
+	}
+	used, err = s.usedSpace(q, userID)
+	return used, maxSpace, err
 }
 
 func (s *Server) primaryEmail(userID string) (string, error) {

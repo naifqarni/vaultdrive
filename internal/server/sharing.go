@@ -94,12 +94,14 @@ type shareRow struct {
 	OwnerID              string
 }
 
-// manageShare loads a standard share that the caller may administer: the
-// owner of the volume, or a member holding admin permissions on the share.
+// manageShare loads a share that the caller may administer: the owner of
+// the volume, or a member holding admin permissions on the share. It is a
+// standard share, or the main share of an organization's shared drive,
+// whose members are the people who can open the drive.
 func (s *Server) manageShare(q querier, userID, shareID string) (*shareRow, error) {
 	sh := &shareRow{ID: shareID}
 	err := q.QueryRow(`SELECT s.volume_id, s.link_id, l.type, v.user_id FROM shares s JOIN volumes v ON v.id=s.volume_id
-		JOIN links l ON l.id=s.link_id WHERE s.id=? AND s.type=?`, shareID, shareStandard).Scan(&sh.VolumeID, &sh.LinkID, &sh.LinkType, &sh.OwnerID)
+		JOIN links l ON l.id=s.link_id WHERE s.id=? AND (s.type=? OR (s.type=1 AND v.org_id<>''))`, shareID, shareStandard).Scan(&sh.VolumeID, &sh.LinkID, &sh.LinkType, &sh.OwnerID)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, errNotFound
 	}
