@@ -226,7 +226,8 @@ const signInAccount = async (page: Page, user: string, pass: string, totpSecret 
 const signInDrive = async (page: Page, user: string, pass: string) => {
     await page.goto(`${driveURL}/login`);
     await fillSignIn(page, user, pass);
-    await expect(page.getByText('My files').first()).toBeVisible({ timeout: 60_000 });
+    // "All files" with the Nextcloud look (web/scripts/files-look.mjs).
+    await expect(page.getByText(/^(My files|All files)$/).first()).toBeVisible({ timeout: 60_000 });
 };
 
 const openUsers = async (page: Page) => {
@@ -445,7 +446,7 @@ test('d. the member fills their storage: the upload is refused and nothing is ke
     const m = members.find((x) => x.Name === carol.name);
     expect(m?.UsedSpace ?? -1).toBeLessThan(1024 * 1024);
     await carolDrive.goto(`${driveURL}/`);
-    await expect(carolDrive.getByText('My files').first()).toBeVisible({ timeout: 60_000 });
+    await expect(carolDrive.getByText(/^(My files|All files)$/).first()).toBeVisible({ timeout: 60_000 });
     await carolDrive.waitForTimeout(2000);
     await expect(row(carolDrive, `vaultdrive-quota-${run}.bin`)).toHaveCount(0);
 
@@ -537,7 +538,7 @@ test('g. the member changes their password and signs in with the new one', async
     const refused = fresh.waitForResponse((r) => /\/api\/(core|auth)\/v4\/auth$/.test(new URL(r.url()).pathname));
     await fillSignIn(fresh, carol.email, carol.password);
     expect((await refused).status()).toBeGreaterThanOrEqual(400);
-    await expect(fresh.getByText('My files')).toHaveCount(0);
+    await expect(fresh.getByText(/^(My files|All files)$/)).toHaveCount(0);
     await signInDrive(fresh, carol.email, carol.newPassword);
     await expect(row(fresh, `fits-${run}.txt`)).toBeVisible({ timeout: 60_000 });
     carolDrive = fresh;
