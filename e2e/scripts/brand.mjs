@@ -323,6 +323,139 @@ const LogoBase = ({
     }
 }
 
+// File-type icons for Docs documents and spreadsheets (Drive's file list and its "New document"
+// and "New spreadsheet" buttons): the brand's Docs and Sheets glyphs instead of Proton's.
+for (const [icon, app] of [
+    ['MimeProtonDoc', 'docs'],
+    ['MimeProtonSheet', 'sheets'],
+]) {
+    const file = `packages/file-icons/icons/${icon}.tsx`;
+    let text;
+    try {
+        text = read(file);
+    } catch {
+        continue;
+    }
+    const next = text.replace(
+        /\{title \? <title>\{title\}<\/title> : null\}[\s\S]*?<\/svg>/,
+        `{title ? <title>{title}</title> : null}
+                <g transform={\`scale(\${asset === 'sm' ? 16 / 36 : asset === 'md' ? 24 / 36 : 48 / 36})\`} fill="none">
+                    <rect x="1" y="1" width="34" height="34" rx="9" fill="${jade}" />
+                    ${glyphs[app].body}
+                </g>
+            </svg>`
+    );
+    if (next === text) {
+        warn(`${file}: icon not replaced`);
+    }
+    write(file, next);
+}
+
+// Docs: its accent is the brand's jade, not Docs' blue, and the start page's picture (Proton's,
+// with "Proton Docs" and "Proton Drive" set in it) is replaced by a plain one in the brand's look.
+patch('applications/docs/src/app/app.scss', '--docs-blue-color: #4695f3;', `--docs-blue-color: ${jade};`, 'Docs accent');
+patch('applications/docs/src/app/app.scss', '--primary-rgb: 109 74 255;', '--primary-rgb: 11 125 94;', 'Docs primary');
+patch('applications/docs/src/app/app.scss', '--logo-text-proton-color: #1b1340;', '--logo-text-proton-color: #101614;', 'Docs logo text');
+patch('applications/docs/src/app/app.scss', '--logo-text-product-color: #1b1340;', '--logo-text-product-color: #101614;', 'Docs logo text');
+{
+    const file = 'applications/docs/src/app/homepage/HomepageContent/empty-state-recents.svg';
+    try {
+        read(file);
+        const card = (x, y, app, lines) => `<g transform="translate(${x} ${y})">
+    <rect width="150" height="190" rx="14" fill="#fff" stroke="#E2E6E4" />
+    <g transform="translate(16 16) scale(0.9)"><rect x="1" y="1" width="34" height="34" rx="9" fill="${jade}" />${glyphs[app].body.replace(/([a-z])([A-Z])(\w*)=/g, (_, a, b, c) => `${a}-${b.toLowerCase()}${c}=`)}</g>
+    ${lines}
+</g>`;
+        const docLines = [70, 90, 110, 130, 150].map((y, i) => `<rect x="16" y="${y}" width="${i === 4 ? 70 : 118}" height="8" rx="4" fill="#E3F2EC" />`).join('');
+        const sheetLines = [70, 98, 126, 154]
+            .map((y) => `<rect x="16" y="${y}" width="36" height="20" rx="3" fill="#E3F2EC" /><rect x="57" y="${y}" width="36" height="20" rx="3" fill="#F1F4F3" /><rect x="98" y="${y}" width="36" height="20" rx="3" fill="#F1F4F3" />`)
+            .join('');
+        write(
+            file,
+            `<svg xmlns="http://www.w3.org/2000/svg" width="360" height="240" viewBox="0 0 360 240" fill="none">
+<rect x="20" y="30" width="320" height="200" rx="28" fill="#F1F7F4" />
+${card(24, 18, 'docs', docLines)}
+${card(186, 32, 'sheets', sheetLines)}
+</svg>
+`
+        );
+    } catch {
+        // Not in this checkout (Drive's pin builds no Docs home page).
+    }
+}
+
+// The loading screen's animated logo (ProtonLoader): the brand's Drive glyph with the same light
+// sweeping across it, instead of Proton's "P".
+{
+    const file = 'packages/atoms/src/ProtonLoader/ProtonLoader.tsx';
+    let text;
+    try {
+        text = read(file);
+    } catch {
+        text = null;
+    }
+    if (!text || !text.includes('export const ProtonLoader = (') || !text.includes('export enum ProtonLoaderType')) {
+        warn(`${file}: loader not replaced, the code changed`);
+    } else {
+        const keyhole = /d="([^"]+)"/.exec(glyphs.drive.body)[1];
+        write(
+            file,
+            `import type { ComponentPropsWithoutRef } from 'react';
+
+import clsx from '@proton/utils/clsx';
+
+import './ProtonLoader.scss';
+
+// Drawn by the vaultdrive build (e2e/scripts/brand.mjs), not Proton's artwork.
+export enum ProtonLoaderType {
+    Default = 'default',
+    Negative = 'negative',
+}
+
+export interface ProtonLoaderProps extends ComponentPropsWithoutRef<'svg'> {
+    type?: ProtonLoaderType;
+}
+
+export const ProtonLoader = ({ className, type = ProtonLoaderType.Default, ...rest }: ProtonLoaderProps) => {
+    const negative = type === 'negative';
+    const tileId = \`vd-loader-tile-\${type}\`;
+    const lightGradientId = \`vd-loader-light-gradient-\${type}\`;
+    const lightMaskId = \`vd-loader-light-mask-\${type}\`;
+    return (
+        <svg
+            xmlns="http://www.w3.org/2000/svg"
+            width="56"
+            height="56"
+            fill="none"
+            viewBox="0 0 56 56"
+            aria-hidden="true"
+            data-proton-loader
+            className={clsx(['w-custom', className])}
+            style={{ '--w-custom': '5em' }}
+            {...rest}
+        >
+            <rect id={tileId} x="1.5" y="1.5" width="53" height="53" rx="14" fill={negative ? '#fff' : '${jade}'} />
+            <path transform="scale(1.5556)" d="${keyhole}" fill={negative ? '${jade}' : '#fff'} />
+            <mask id={lightMaskId} style={{ maskType: 'alpha' }}>
+                <use href={\`#\${tileId}\`} />
+            </mask>
+            <g mask={\`url(#\${lightMaskId})\`}>
+                <circle className="proton-loader-light" cx="40" cy="-52" r="50" fill={\`url(#\${lightGradientId})\`} />
+            </g>
+            <defs>
+                <radialGradient id={lightGradientId}>
+                    <stop stopColor="#fff" stopOpacity=".35" />
+                    <stop stopColor="#fff" stopOpacity="0" offset="1" />
+                </radialGradient>
+            </defs>
+        </svg>
+    );
+};
+`
+        );
+    }
+}
+
 // 4. Favicons and install icons.
 const glyph = (size, padding, app = 'drive') => {
     const g = glyphs[app === 'docs' || app === 'docs-editor' ? 'docs' : app in glyphs ? app : 'drive'];
@@ -391,7 +524,7 @@ for (const app of apps) {
     const [Lj, Cj, hj] = toLch(hex(jade));
     const recolor = (rgb) => {
         const [L, C, h] = toLch(rgb);
-        if (C < 0.012 || h < 262 || h > 325) {
+        if (C < 0.012 || h < 270 || h > 325) {
             return null;
         }
         const weight = Math.min(1, C / C0);
@@ -424,10 +557,11 @@ for (const app of apps) {
                 const out = recolor([+r, +g, +b]);
                 return out ? `${prop}${out.join(' ')};` : all;
             });
-    // Proton's own violet themes: Proton (duotone), Carbon, Snow and Ivory (contrast-light). The
-    // others (Classic, Legacy, Ebony, Monokai) have colours of their own and keep them.
+    // Proton's own violet themes: Proton (duotone), Carbon, Snow and Ivory (contrast-light), and
+    // storefront, which the sign-up pages use. The others (Classic, Legacy, Ebony, Monokai) have
+    // colours of their own and keep them.
     const violetThemes = ['Proton', 'Carbon', 'Snow', 'Ivory'];
-    const themes = ['duotone', 'carbon', 'snow', 'contrast-light'].map(
+    const themes = ['duotone', 'carbon', 'snow', 'contrast-light', 'storefront'].map(
         (name) => `packages/colors/themes/dist/${name}.theme.css`
     );
     // The theme picker's thumbnails, and the default theme carries the brand's name, not Proton's.
@@ -461,6 +595,8 @@ for (const app of apps) {
         ...themes,
         'applications/account/src/app/public-app/layout/Layout.scss',
         'packages/pack/webpack/favicon.config.js',
+        // Drive's welcome screen illustration.
+        'packages/styles/assets/img/onboarding/drive-v2-welcome.svg',
     ]) {
         let text;
         try {
