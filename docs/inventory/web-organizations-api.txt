@@ -11,6 +11,7 @@
 # group roles because there are no groups). Single sign-on
 # (members/{id}/saml), groups and VPN business usage are left out: this
 # server does not offer them and does not grant their entitlements.
+POST /core/v4/auth/jwt
 GET /core/v4/members/organizations
 PUT /core/v4/organizations/keys
 GET /domains
