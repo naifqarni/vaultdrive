@@ -109,6 +109,11 @@ Drive's in-browser search, finds the file by part of its name and by a word with
 that an unrelated word finds nothing and that no request carried the search terms, then deletes
 its folder.
 
+`tests/activity.spec.ts` runs on its own too: it signs in, makes a folder, uploads a file and
+renames it, then checks that the Activity page (vaultdrive's own addition, `web/activity`) lists
+the three with their decrypted names, that clicking an item opens it, the filters, and the
+settings dialog. It writes `results/activity.png` and `results/activity-settings.png`.
+
 The flows share one signed-in page and build on each other, so they run in order. When one
 fails, the ones after it are reported as `not run`.
 

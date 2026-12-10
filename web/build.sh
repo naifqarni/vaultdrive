@@ -31,6 +31,8 @@
 #     (web/scripts/teams.mjs, internal/server/contact_groups.go).
 #   - Layout: a few fixes for phone-sized screens and right-to-left text
 #     (web/scripts/layout-fixes.mjs).
+#   - Activity: one page Proton's Drive does not have, who did what and when, with its own
+#     sidebar entry and route (web/scripts/activity.mjs, web/activity).
 #   - Optional branding: with BRAND_DOMAIN (and BRAND_NAME) set, e2e/scripts/brand.mjs replaces
 #     Proton's names, logos and links.
 #   - Minimal UI: web/scripts/minimal.mjs takes out Proton's other products (app switcher, footer
@@ -132,6 +134,7 @@ build_drive() {
     minimal "$src" drive account
     node "$repo/web/scripts/teams.mjs" "$src"
     node "$repo/web/scripts/layout-fixes.mjs" "$src"
+    node "$repo/web/scripts/activity.mjs" "$src"
     node "$repo/web/scripts/add-arabic.mjs" "$src" account drive
 
     local filters=(--filter 'proton-drive...' --filter 'proton-account...')

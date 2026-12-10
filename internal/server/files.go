@@ -588,8 +588,9 @@ type commitReq struct {
 	Photo                                   *photoCommit // photos volumes only
 }
 
-// commit makes a fully uploaded draft revision the active one.
-func commit(tx *sql.Tx, volumeID string, l *link, rev *revision, req *commitReq) error {
+// commit makes a fully uploaded draft revision the active one. actor is the
+// user who uploaded it, for the activity feed ("" for a public-link visitor).
+func commit(tx *sql.Tx, volumeID, actor string, l *link, rev *revision, req *commitReq) error {
 	if rev.State != revDraft {
 		return errf(422, codeNotDraft, "The revision is not a draft")
 	}
@@ -639,7 +640,14 @@ func commit(tx *sql.Tx, volumeID string, l *link, rev *revision, req *commitReq)
 	}
 	committed := *l
 	committed.State = stateActive
-	return addEvent(tx, volumeID, typ, &committed)
+	if err := addEvent(tx, volumeID, typ, &committed); err != nil {
+		return err
+	}
+	action := actFileEdit
+	if typ == evCreate {
+		action = actFileUpload
+	}
+	return linkActivity(tx, volumeID, actor, action, &committed)
 }
 
 func (s *Server) commitRevision(c *ctx) (J, error) {
@@ -659,7 +667,7 @@ func (s *Server) commitRevision(c *ctx) (J, error) {
 		if err != nil {
 			return err
 		}
-		return commit(tx, volumeID, l, rev, &req)
+		return commit(tx, volumeID, c.userID, l, rev, &req)
 	})
 }
 
@@ -791,7 +799,10 @@ func (s *Server) restoreRevision(c *ctx) (J, error) {
 		if _, err := tx.Exec(`UPDATE links SET active_revision_id=?, modified=? WHERE id=?`, rev.ID, store.Now(), l.ID); err != nil {
 			return err
 		}
-		return addEvent(tx, volumeID, evUpdateContent, l)
+		if err := addEvent(tx, volumeID, evUpdateContent, l); err != nil {
+			return err
+		}
+		return linkActivity(tx, volumeID, c.userID, actRevisionRestore, l)
 	})
 }
 
@@ -978,7 +989,7 @@ func (s *Server) smallUpload(c *ctx, newFile bool) (J, error) {
 		if err != nil {
 			return err
 		}
-		return commit(tx, volumeID, l, rev, &commitReq{ManifestSignature: meta.ManifestSignature, SignatureEmail: meta.SignatureEmail,
+		return commit(tx, volumeID, c.userID, l, rev, &commitReq{ManifestSignature: meta.ManifestSignature, SignatureEmail: meta.SignatureEmail,
 			XAttr: meta.XAttr, ChecksumVerified: meta.ChecksumVerified, Photo: meta.Photo})
 	})
 	if err != nil {

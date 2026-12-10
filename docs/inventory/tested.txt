@@ -172,6 +172,8 @@ GET /drive/urls/{token}
 GET /drive/urls/{token}/files/{linkID}
 GET /drive/urls/{token}/info
 GET /drive/urls/{token}/links/{linkID}/path
+GET /drive/v2/activity
+GET /drive/v2/activity/settings
 GET /drive/v2/checklist/get-started
 GET /drive/v2/devices
 GET /drive/v2/onboarding
@@ -490,6 +492,7 @@ PUT /drive/shares/{shareID}/links/{linkID}/rename
 PUT /drive/shares/{shareID}/trash/restore_multiple
 PUT /drive/shares/{shareID}/urls/{urlID}
 PUT /drive/urls/{token}/links/{linkID}/rename
+PUT /drive/v2/activity/settings
 PUT /drive/v2/shares/{shareID}/external-invitations/{invitationID}
 PUT /drive/v2/shares/{shareID}/invitations/{invitationID}
 PUT /drive/v2/shares/{shareID}/members/{memberID}
