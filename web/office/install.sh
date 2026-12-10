@@ -12,7 +12,7 @@
 # The editor and x2t are CryptPad's release builds, at the versions CryptPad's own
 # install-office.sh pins, checked against the same SHA-512 sums. Their sources:
 # https://github.com/cryptpad/onlyoffice-editor and https://github.com/cryptpad/onlyoffice-x2t-wasm.
-# Help pages and spell-check dictionaries are left out (about 300 MB).
+# Help pages are left out; which spell-check dictionaries stay is up to OFFICE_DICTIONARIES.
 #
 # Downloads are cached in $OFFICE_CACHE (default web/.cache/office). Needs curl, unzip, sha512sum.
 set -euo pipefail
@@ -52,7 +52,23 @@ rm -rf "$out"
 mkdir -p "$out/oo" "$out/x2t" "$out/templates"
 unzip -q "$editor_zip" -d "$out/oo"
 unzip -q "$x2t_zip" -d "$out/x2t"
-rm -rf "$out/oo/dictionaries"
+# Spell-check dictionaries (Hunspell, run by the editor in the browser): all of them by default,
+# about 260 MB. OFFICE_DICTIONARIES="en_US ar de_DE" keeps only those; "none" drops them all.
+# Thesauruses are not used by the editor and are always dropped.
+find "$out/oo/dictionaries" -name '*_thes*' -delete
+case "${OFFICE_DICTIONARIES:-all}" in
+all) ;;
+none) rm -rf "$out/oo/dictionaries" ;;
+*)
+    for d in "$out"/oo/dictionaries/*/; do
+        lang="$(basename "$d")"
+        case " $OFFICE_DICTIONARIES " in
+        *" $lang "*) ;;
+        *) rm -rf "$d" ;;
+        esac
+    done
+    ;;
+esac
 find "$out/oo" -type d -name help -path '*/resources/help' -prune -exec rm -rf {} +
 
 # Cache busting: the assets are not content-hashed, so the page asks for them with ?v=<version
