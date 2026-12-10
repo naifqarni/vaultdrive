@@ -15377,9 +15377,6 @@
 "Move your files from Nextcloud?": [
 "هل تريد نقل ملفاتك من Nextcloud؟"
 ],
-"You started moving your files from ${ host } and the move did not finish. Continue where it stopped: what is already here is skipped.": [
-"بدأت نقل ملفاتك من ${ host } ولم يكتمل النقل. تابع من حيث توقف: ما نُقل من قبل يُتخطّى."
-],
 "If you used Nextcloud at ${ host }, your files and folders can be copied here, as they are.": [
 "إذا كنت تستخدم Nextcloud على ${ host }، فيمكن نسخ ملفاتك ومجلداتك إلى هنا كما هي."
 ],
@@ -15427,9 +15424,6 @@
 ],
 "Group and other shares are not moved: share with a team instead": [
 "مشاركات المجموعات وغيرها لا تُنقل: شارك مع فريق بدلًا منها"
-],
-"Copy your files and folders from Nextcloud at ${ host } into a folder named \"${ destName }\" in My files. Each file is encrypted on this device before it is stored. Nothing is changed or deleted in Nextcloud.": [
-"انسخ ملفاتك ومجلداتك من Nextcloud على ${ host } إلى مجلد باسم \"${ destName }\" في ملفاتي. يُشفَّر كل ملف على هذا الجهاز قبل حفظه. لا يُغيَّر أو يُحذف شيء في Nextcloud."
 ],
 "Keep this tab open while it runs. You can stop at any time and continue later: what was already copied is skipped.": [
 "أبقِ هذه الصفحة مفتوحة أثناء النقل. يمكنك الإيقاف في أي وقت والمتابعة لاحقًا: ما نُسخ من قبل يُتخطّى."
@@ -15534,6 +15528,21 @@
 "${ doneCount } من ${ fileCount } ملفات",
 "${ doneCount } من ${ fileCount } ملفًا",
 "${ doneCount } من ${ fileCount } ملف"
+],
+"You started moving your files from Nextcloud and the move did not finish. Continue where it stopped: what is already here is skipped.": [
+"بدأت نقل ملفاتك من Nextcloud ولم يكتمل النقل. تابع من حيث توقف: ما نُقل من قبل يُتخطّى."
+],
+"If you used Nextcloud, your files and folders can be copied here, as they are.": [
+"إذا كنت تستخدم Nextcloud، فيمكن نسخ ملفاتك ومجلداتك إلى هنا كما هي."
+],
+"Copy your files and folders from Nextcloud into a folder named \"${ destName }\" in My files. Each file is encrypted on this device before it is stored. Nothing is changed or deleted in Nextcloud.": [
+"انسخ ملفاتك ومجلداتك من Nextcloud إلى مجلد باسم \"${ destName }\" في ملفاتي. يُشفَّر كل ملف على هذا الجهاز قبل حفظه. لا يُغيَّر أو يُحذف شيء في Nextcloud."
+],
+"Your Nextcloud address": [
+"عنوان Nextcloud الخاص بك"
+],
+"The address you open Nextcloud at in your browser.": [
+"العنوان الذي تفتح به Nextcloud في متصفحك."
 ]
 },
 "vd:OutsideSharing": {

@@ -477,6 +477,8 @@ Source: [sdk: `apiService.ts:642`](https://github.com/ProtonDriveApps/sdk/blob/f
 
 **Confirmed.** `POST .../revisions/{id}/restore` returns 1000 when done or 1002 when it will finish in the background; the result then arrives through events. This is the only place a client type names 1002 explicitly.
 
+**Observed.** The web client's version history (`RevisionsModal`) shows the first revision `GET .../files/{l}/revisions` returns as the current version and the rest as older ones. A restored revision is older than the one it replaced, so vaultdrive lists the active revision first and the others newest first.
+
 Source: [web: `file.ts:108`](https://github.com/ProtonMail/WebClients/blob/90196cf3ca48e3913f5eff4f48fc29f64854d9ff/packages/shared/lib/interfaces/drive/file.ts#L108); [sdk: `apiService.ts:616`](https://github.com/ProtonDriveApps/sdk/blob/f62d64338074b566cd5a3d1710a24fa38afacdd6/client/js/src/internal/nodes/apiService.ts#L616)
 
 **7.13 File links embed their active revision**

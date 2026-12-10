@@ -127,6 +127,21 @@ E2E_SHARE_MEMBER=bob E2E_VAULTDRIVE_BIN=/tmp/e2edata/vaultdrive E2E_DATA=/tmp/e2
 npx playwright test tests/sharing.spec.ts --reporter=list
 ```
 
+`tests/trash-links.spec.ts` runs on its own: trash in depth (a folder with nested children leaves
+the listings and the search index and comes back whole, several items at once, a child whose
+parent is also in the trash, delete permanently and the sidebar's storage figure going down) and
+public link options (a folder link browsed and downloaded logged out, file and whole folder; a
+password, with a wrong one refused; an expiry date; a file link with its preview; upload through
+an editor link; a deleted link stops working). "Empty trash" empties the whole trash of the
+account, so it runs only with `E2E_EMPTY_TRASH=1`, on a throwaway server.
+
+`tests/photos.spec.ts` runs on its own: it uploads the JPEGs in `tests/fixtures` (EXIF capture
+dates in May 2023 and August 2021), checks the timeline groups them by month with thumbnails,
+previews one, marks one as a favourite, then creates an album, adds photos, removes one, renames
+the album, shares it with a second user (`E2E_SECOND_USER`, default `bob`, with
+`E2E_SECOND_PASSWORD`, default the first user's password), who joins it and sees its photos, and
+deletes it. This client offers no public link for albums.
+
 `tests/activity.spec.ts` runs on its own too: it signs in, makes a folder, uploads a file and
 renames it, then checks that the Activity page (vaultdrive's own addition, `web/activity`) lists
 the three with their decrypted names, that clicking an item opens it, the filters, and the
@@ -138,8 +153,31 @@ spreadsheet and the document and saves, then downloads both files and finds the 
 With `E2E_DATA` set to the server's data directory it also checks that the server stored none of
 that text. It writes `results/office-*.png`.
 
+`tests/office-coedit.spec.ts` runs on its own: two browsers signed in as the same user open one
+new spreadsheet, each types into it and sees the other's text appear, then the saved file must
+hold both. With `E2E_DATA` set it checks the server stored neither text. It writes
+`results/office-coedit-*.png`.
+
+`tests/files-deep.spec.ts` goes deeper into files, in a folder `e2e-deep-<run>` it deletes at
+the end: a same-name upload as a new version, as "keep both" and skipped; version history
+(list, download, preview and details of an old version, restore, delete; versions survive
+trash and restore); the details dialog (signature, SHA1, sizes); a 22 MiB multi-block file and a
+multi-block second version, compared by SHA-256; an empty file; Arabic, emoji and spaced names
+(download and rename); image thumbnails (also after copy and after a new version) and the
+image, text and PDF previews; a nested folder upload, the folder as a zip, several files as a
+zip, and a folder uploaded again over itself (merge); copying a file and a
+folder; and an upload cancelled midway and started again. Each flow fails on an API answer of
+500 or more, and the last one on any API error but the expected name-conflict 422s.
+
 The flows share one signed-in page and build on each other, so they run in order. When one
 fails, the ones after it are reported as `not run`.
+
+`tests/watermark.spec.ts` checks watermarking (docs/watermark.md): it uploads an image, a PDF and
+a text file into a new folder, shares it, sets a custom watermark in the sharing settings, checks
+that the owner sees none, then opens the public link in a fresh browser, where the image is
+stamped, the text preview carries the overlay (which comes back when removed), and downloads are
+stamped. With a built Account app it also turns on an organization watermark, locked and applied
+to owners, and checks that views reach the Activity monitor. It writes `results/watermark-*.png`.
 
 `tests/multi-user.spec.ts` drives multi-user support (organizations) through Proton's Account
 app, served on `account.vaultdrive.localhost`: the admin turns on multi-user support (name,
@@ -161,6 +199,14 @@ the member's sessions and sets their password. Then the member's own settings: p
 two-factor authentication with an authenticator app (the test computes the codes), the security
 log; and the admin's recovery phrase, checked by the app against the server. It writes
 `results/org-admin.md` (failing calls and console errors per step).
+
+`tests/org-onboarding.spec.ts` follows a new organization from the operator's panel to a user
+working in a shared drive, with nothing set up beforehand: the operator creates the organization
+(admin port), its first administrator opens the emailed link and chooses a password, enables
+multi-user support and adds a user; then makes a shared drive on the Shared drives page, shares
+it with the user, and the user accepts, opens it from their own Shared drives page and adds a
+folder the administrator sees. It needs the admin port, a public URL and the mail sink (the
+command is in the file's header): `E2E_ADMIN_URL`, `E2E_ADMIN_TOKEN`, `E2E_SMTP_PORT`.
 
 `tests/arabic.spec.ts` switches the language to Arabic in the Account app, then checks that
 Drive is right to left and in Arabic, and that create folder, upload, rename, download, share,

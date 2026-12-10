@@ -279,25 +279,39 @@ function showOrgCreate() {
   const [adminL, admin] = field("Administrator's name (optional)", { maxlength: "100" });
   const [seatsL, seats] = field("Users (seats)", { type: "number", min: "1", step: "1", placeholder: "default" });
   const [spaceL, space] = field("Storage for the organization, GB", { type: "number", min: "1", step: "1", placeholder: "default" });
+  const invite = el("input", { type: "checkbox", id: "org-invite", checked: "" });
   const form = el("form", { class: "card", onsubmit: (ev) => { ev.preventDefault(); run(async () => {
     const res = await api("POST", "api/organizations", { Name: name.value, AdminEmail: email.value, AdminName: admin.value,
-      MaxMembers: Math.round(Number(seats.value || 0)), MaxSpace: Math.round(Number(space.value || 0) * GiB) });
-    const pass = el("code", { class: "secret" }, res.TemporaryPassword);
-    box.replaceChildren(el("div", { class: "card" },
-      el("strong", {}, res.Name + " is created."),
-      el("p", {}, "Give ", el("strong", {}, res.AdminEmail), " this one-time password. It is shown only now: ", pass),
-      el("ol", {},
-        el("li", {}, "They sign in to the web app with their email and this password, and change the password under Settings."),
-        el("li", {}, "They open Settings, Multi-user support, and enable it. That makes the organization's key in their browser."),
-        el("li", {}, "They add users, or you set up single sign-on for the organization below.")),
-      el("button", { onclick: () => box.replaceChildren() }, "Done")));
+      MaxMembers: Math.round(Number(seats.value || 0)), MaxSpace: Math.round(Number(space.value || 0) * GiB),
+      Invite: invite.checked ? undefined : false });
+    const steps = (first) => el("ol", {},
+      el("li", {}, first),
+      el("li", {}, "They open Settings, Multi-user support, and enable it. That makes the organization's key in their browser."),
+      el("li", {}, "They add users, or you set up single sign-on for the organization below."));
+    const done = el("button", { onclick: () => box.replaceChildren() }, "Done");
+    if (res.Invited) {
+      box.replaceChildren(el("div", { class: "card" },
+        el("strong", {}, res.Name + " is created."),
+        el("p", {}, "An email with a link is on its way to ", el("strong", {}, res.AdminEmail), ". The link works for 7 days; you can send a new one from the organization's row."),
+        steps("They open the link and choose their own password."),
+        done));
+    } else {
+      const pass = el("code", { class: "secret" }, res.TemporaryPassword);
+      box.replaceChildren(el("div", { class: "card" },
+        el("strong", {}, res.Name + " is created."),
+        res.InviteUnavailable && invite.checked ? el("p", { class: "sub" }, "No invitation was emailed: " + res.InviteUnavailable + ".") : null,
+        el("p", {}, "Give ", el("strong", {}, res.AdminEmail), " this one-time password. It is shown only now: ", pass),
+        steps("They sign in to the web app with their email and this password, and change the password under Settings."),
+        done));
+    }
     state.openOrg = res.ID;
     await load();
   }); } },
     el("strong", {}, "Create organization"),
     el("div", { class: "row" }, nameL, emailL, adminL),
     el("div", { class: "row" }, seatsL, spaceL),
-    el("div", { class: "sub" }, "Leave users or storage empty to use the server's default. The administrator gets an account with a one-time password, shown after you create."),
+    el("label", { class: "row" }, invite, el("span", {}, "Email the administrator a link to choose their own password")),
+    el("div", { class: "sub" }, "Leave users or storage empty to use the server's default. Without the email, or when this server cannot send one, the administrator gets a one-time password, shown after you create."),
     el("div", { class: "row" }, el("button", { type: "submit" }, "Create"), el("button", { type: "button", class: "link", onclick: () => box.replaceChildren() }, "Cancel")));
   box.replaceChildren(form);
   name.focus();
@@ -346,6 +360,13 @@ function orgDetail(o) {
     o.Suspended
       ? el("button", { onclick: () => run(async () => { await api("POST", "api/organizations/" + encodeURIComponent(o.ID) + "/unsuspend"); await load(); }) }, "Unsuspend all users")
       : el("button", { onclick: () => run(async () => { await api("POST", "api/organizations/" + encodeURIComponent(o.ID) + "/suspend"); await load(); }) }, "Suspend"),
+    o.OwnerPending
+      ? el("button", { onclick: (ev) => run(async () => {
+          const res = await api("POST", "api/organizations/" + encodeURIComponent(o.ID) + "/invite");
+          ev.target.textContent = "A new link was emailed to " + res.AdminEmail;
+          ev.target.disabled = true;
+        }) }, "Send the administrator's invitation again")
+      : null,
     deleteOrgControl(o),
   );
   const info = el("div", { class: "sub" }, "Leave a field empty to use the server's default. Storage is what the organization's admins can share out among its users.");

@@ -83,11 +83,18 @@ var orgEventNames = map[string]struct {
 	"drive.public_link_delete":  {"Public link deleted", 0},
 	"drive.delete_permanently":  {"Items deleted permanently", 0},
 	"drive.empty_trash":         {"Trash emptied", 0},
+	"drive.watermark_change":    {"Watermark of a shared item changed", 0},
+	"drive.file_view":           {"File viewed", 0},
+	"drive.file_download":       {"File downloaded", 0},
+	"drive.file_print":          {"File printed", 0},
 
-	"operator.org_create":      {"Organization created by the server operator", 0},
-	"operator.org_limits":      {"Limits changed by the server operator", 0},
-	"operator.org_sso":         {"Single sign-on set by the server operator", 0},
-	"operator.org_sso_removed": {"Single sign-on removed by the server operator", 0},
+	"organization.watermark_change": {"Organization watermark changed", 0},
+
+	"operator.org_create":        {"Organization created by the server operator", 0},
+	"operator.org_invite_resent": {"Administrator's invitation sent again by the server operator", 0},
+	"operator.org_limits":        {"Limits changed by the server operator", 0},
+	"operator.org_sso":           {"Single sign-on set by the server operator", 0},
+	"operator.org_sso_removed":   {"Single sign-on removed by the server operator", 0},
 }
 
 // orgEventName is the name of an action, also of one added after this list.

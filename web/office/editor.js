@@ -7,20 +7,31 @@
 //   - x2t, ONLYOFFICE's converter compiled to WebAssembly, turns the .xlsx/.docx/.pptx into the
 //     editor's internal "Editor.bin" format, and back again when saving;
 //   - the editor's server connection is replaced by a mock (connectMockServer in CryptPad's
-//     build of api.js) that answers for a single user: locks are granted at once and changes
-//     are kept locally;
+//     build of api.js). Its lock and change messages go through a transport that orders them:
+//     the server's co-editing relay (docs/office-relay.md), with every message encrypted under
+//     a key the parent derives from the file's content key, or, for one editor alone, a loop
+//     in this page. Every editor applies the ordered messages the same way, so they agree on
+//     who holds which lock; one of them (the lowest connection id) saves for all;
 //   - the file comes from, and goes back to, the parent page (the Drive app) over postMessage.
 //     The Drive app decrypts it before and encrypts it after; this page never talks to the
 //     server and never sees a key.
 //
 // Messages, all {vdOffice: <type>, ...}, only from and to the same-origin parent:
-//   parent -> editor  open {name, bytes, readOnly, user: {id, name}, lang, dark}
+//   parent -> editor  open {name, bytes, readOnly, user: {id, name}, lang, dark,
+//                           rev, collab: {url, key}}   rev: the revision bytes are from;
+//                                             collab: the relay's websocket URL and AES key
 //                     save                      save now (a Save button, or before leaving)
-//                     saved {id} / saveFailed {id, message}
+//                     saved {id, rev} / saveFailed {id, message}
+//                     revision {rev, bytes} / revisionFailed {rev, message}
+//                     close                     leave the relay
 //   editor -> parent  loaded                    this page is ready for "open"
 //                     ready                     the document is open
 //                     dirty {dirty}             there are changes not yet handed back
 //                     save {id, bytes, name}    the edited file; answer with saved/saveFailed
+//                     idle                      nothing for this editor to store
+//                     needRevision {rev}        the other editors started from revision rev
+//                     members {members}         who has the file open
+//                     offline                   the relay connection was lost
 //                     error {message}
 (function () {
     'use strict';
@@ -49,7 +60,6 @@
         doc: null, // {name, ext, type, readOnly}
         docEditor: null,
         media: {}, // image name -> {bytes: Uint8Array, url}
-        locks: {}, // single user: every lock is ours
         dirty: false,
         saving: null, // id of the save in flight
         saveAgain: false,
@@ -487,44 +497,382 @@
         }
     };
 
-    // The mock server, for one user.
-    var send = function (obj) {
-        state.docEditor.sendMessageToOO(obj);
-    };
+    // Sessions ---------------------------------------------------------------------------------
+    //
+    // Everything the editor would send to its document server goes through a "transport", which
+    // gives each message a place in one order that every editor of the file sees:
+    //   - alone: a local loop that hands each message straight back;
+    //   - together: the server's relay (docs/office-relay.md). Messages are encrypted here with
+    //     AES-GCM under a key the Drive app derives from the file's content key, so the server
+    //     only orders opaque blobs. Its frames: welcome, m (ordered, echoed to the sender too),
+    //     p (passing, to the others), join, leave, cp (a saved revision), error.
+    //
+    // Every editor applies the ordered messages the same way, so they agree on who holds which
+    // lock without asking the server. The messages (k):
+    //   base {rev}                   the revision a new room starts from
+    //   lock {uid, lock}             a lock request; granted unless another user holds that block
+    //   unlock {uids}                locks given back
+    //   changes {changes, excel, end} a batch of edits; gives back the sender's locks
+    // and, passing, cursor {cursor}.
+
     var now = function () {
         return Date.now();
     };
-    var myId = '1';
-    var myName = 'Me';
+    var HISTORY_INDEX = 1; // a member that is always there, so the editor stays in co-editing mode
+
+    var session = {
+        transport: null,
+        me: 0, // this connection's id
+        write: false,
+        members: {}, // id -> {id, user, name, write}
+        locks: {}, // uid -> {lock: {time, user, block}, owner: member id}
+        lastSeq: 0, // the last message applied
+        changeSeq: 0, // the last message with edits
+        cpSeq: 0, // the last message the saved revision has
+        pending: {}, // nonce -> true: our messages not yet back in the order
+        ready: false, // the editor has the document
+        queue: [], // messages that came before that
+        initialChanges: [],
+        nonce: 0,
+    };
+
+    var ooUser = function (id) {
+        return String(1000 + Number(id));
+    };
+    var ooUnique = function (id) {
+        return ooUser(id) + (Number(id) + 2);
+    };
+    var send = function (obj) {
+        state.docEditor.sendMessageToOO(obj);
+    };
+    var isSheet = function () {
+        return state.doc.type.kind === 'sheet';
+    };
 
     var lockList = function () {
-        var all = Object.keys(state.locks).map(function (k) {
-            return state.locks[k];
-        });
-        if (state.doc.type.kind === 'sheet') {
-            return all;
+        var uids = Object.keys(session.locks);
+        if (isSheet()) {
+            return uids.map(function (u) {
+                return session.locks[u].lock;
+            });
         }
         var res = {};
-        Object.keys(state.locks).forEach(function (k) {
-            res[k] = state.locks[k];
+        uids.forEach(function (u) {
+            res[u] = session.locks[u].lock;
         });
         return res;
     };
+    var locksOf = function (owner) {
+        return Object.keys(session.locks).filter(function (u) {
+            return session.locks[u].owner === owner;
+        });
+    };
+    var releaseLocks = function (uids, tell) {
+        var released = uids
+            .filter(function (u) {
+                return session.locks[u];
+            })
+            .map(function (u) {
+                var l = session.locks[u].lock;
+                delete session.locks[u];
+                return l;
+            });
+        if (tell && released.length && session.ready) {
+            send({ type: 'releaseLock', locks: released });
+        }
+        return released;
+    };
 
-    var setDirty = function (dirty) {
-        if (state.dirty !== dirty) {
-            state.dirty = dirty;
-            post({ vdOffice: 'dirty', dirty: dirty });
+    var participants = function () {
+        var list = [
+            {
+                id: 'h0',
+                idOriginal: 'h0',
+                username: 'History',
+                indexUser: HISTORY_INDEX,
+                connectionId: 'h0',
+                isCloseCoAuthoring: false,
+                view: false,
+            },
+        ];
+        Object.keys(session.members).forEach(function (k) {
+            var m = session.members[k];
+            list.push({
+                id: ooUnique(m.id),
+                idOriginal: ooUser(m.id),
+                username: m.name || 'Guest',
+                indexUser: Number(m.id) + 2,
+                connectionId: 'c' + m.id,
+                isCloseCoAuthoring: false,
+                view: !m.write,
+            });
+        });
+        return list;
+    };
+    var postMembers = function () {
+        post({
+            vdOffice: 'members',
+            me: session.me,
+            members: Object.keys(session.members).map(function (k) {
+                var m = session.members[k];
+                return { id: m.id, name: m.name, write: m.write, me: m.id === session.me };
+            }),
+        });
+    };
+    var membersChanged = function () {
+        postMembers();
+        if (session.ready) {
+            send({ type: 'connectState', participantsTimestamp: now(), participants: participants(), waitAuth: false });
+        }
+        scheduleAutosave();
+    };
+
+    // The writer with the lowest id saves the file for everyone.
+    var isSaver = function () {
+        if (!session.write) {
+            return false;
+        }
+        var ids = Object.keys(session.members)
+            .map(function (k) {
+                return session.members[k];
+            })
+            .filter(function (m) {
+                return m.write;
+            })
+            .map(function (m) {
+                return Number(m.id);
+            });
+        return ids.length > 0 && Math.min.apply(null, ids) === Number(session.me);
+    };
+
+    // Applies one message of the order. `from` is the member id that sent it.
+    var apply = function (seq, from, msg) {
+        session.lastSeq = Math.max(session.lastSeq, seq);
+        var mine = from === session.me;
+        if (mine && msg.n) {
+            delete session.pending[msg.n];
+        }
+        switch (msg.k) {
+            case 'base':
+                break;
+            case 'lock': {
+                var key = JSON.stringify(msg.lock.block);
+                var taken = Object.keys(session.locks).some(function (u) {
+                    var l = session.locks[u];
+                    return l.owner !== from && JSON.stringify(l.lock.block) === key;
+                });
+                if (!taken) {
+                    session.locks[msg.uid] = { lock: msg.lock, owner: from };
+                }
+                // The asking editor learns whether it got the lock from whose name is on the block.
+                if (session.ready && (mine || !taken)) {
+                    send({ type: 'getLock', locks: lockList() });
+                }
+                break;
+            }
+            case 'unlock':
+                releaseLocks(
+                    (msg.uids || []).filter(function (u) {
+                        return session.locks[u] && session.locks[u].owner === from;
+                    }),
+                    !mine
+                );
+                break;
+            case 'changes': {
+                session.changeSeq = Math.max(session.changeSeq, seq);
+                var theirs = locksOf(from);
+                if (mine) {
+                    releaseLocks(theirs, false);
+                    if (session.ready) {
+                        if (msg.end === false) {
+                            send({ type: 'savePartChanges', changesIndex: -1, time: now() });
+                        } else {
+                            send({ type: 'unSaveLock', index: seq, time: now() });
+                        }
+                    }
+                } else if (session.ready) {
+                    var released = theirs.map(function (u) {
+                        return session.locks[u].lock;
+                    });
+                    send({
+                        type: 'saveChanges',
+                        changes: msg.changes,
+                        changesIndex: seq,
+                        locks: released,
+                        excelAdditionalInfo: msg.excel,
+                        // The editor buffers a message until one says it ends the set.
+                        startSaveChanges: msg.start !== false,
+                        endSaveChanges: msg.end !== false,
+                    });
+                    releaseLocks(theirs, true);
+                } else {
+                    Array.prototype.push.apply(session.initialChanges, msg.changes || []);
+                    releaseLocks(theirs, false);
+                }
+                if (!mine) {
+                    setDirty(true);
+                }
+                scheduleAutosave();
+                break;
+            }
         }
     };
 
-    var scheduleAutosave = function () {
-        clearTimeout(state.autosaveTimer);
-        state.autosaveTimer = setTimeout(function () {
-            save().catch(function () {});
-        }, AUTOSAVE_MS);
+    var publish = function (msg) {
+        msg.n = String(++session.nonce);
+        session.pending[msg.n] = true;
+        session.transport.send(msg);
     };
 
+    // A transport for one editor alone: every message comes straight back.
+    var localTransport = function (handlers) {
+        var seq = 0;
+        var t = {
+            send: function (msg) {
+                var s = ++seq;
+                Promise.resolve().then(function () {
+                    handlers.message(s, 1, msg);
+                });
+            },
+            passing: function () {},
+            checkpoint: function () {},
+            close: function () {},
+        };
+        setTimeout(function () {
+            handlers.welcome({ you: 1, write: true, members: [{ id: 1, name: myName, write: true }], cp: { rev: '', seq: 0 }, log: [], seq: 0 });
+        });
+        return t;
+    };
+
+    // The relay: a websocket, with every message encrypted.
+    var b64 = function (bytes) {
+        var s = '';
+        for (var i = 0; i < bytes.length; i += 0x8000) {
+            s += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
+        }
+        return btoa(s);
+    };
+    var unb64 = function (s) {
+        var bin = atob(s);
+        var out = new Uint8Array(bin.length);
+        for (var i = 0; i < bin.length; i++) {
+            out[i] = bin.charCodeAt(i);
+        }
+        return out;
+    };
+    var seal = function (key, obj) {
+        var iv = crypto.getRandomValues(new Uint8Array(12));
+        return crypto.subtle
+            .encrypt({ name: 'AES-GCM', iv: iv }, key, new TextEncoder().encode(JSON.stringify(obj)))
+            .then(function (ct) {
+                var out = new Uint8Array(12 + ct.byteLength);
+                out.set(iv, 0);
+                out.set(new Uint8Array(ct), 12);
+                return b64(out);
+            });
+    };
+    var open_ = function (key, s) {
+        var data = unb64(s);
+        return crypto.subtle
+            .decrypt({ name: 'AES-GCM', iv: data.subarray(0, 12) }, key, data.subarray(12))
+            .then(function (pt) {
+                return JSON.parse(new TextDecoder().decode(pt));
+            });
+    };
+
+    var relayTransport = function (opts, handlers) {
+        var key = opts.key;
+        var ws = new WebSocket(opts.url);
+        // Frames are handled one at a time, in order: decryption is asynchronous.
+        var chain = Promise.resolve();
+        var outChain = Promise.resolve();
+        var t = {
+            send: function (msg) {
+                outChain = outChain.then(function () {
+                    return seal(key, msg).then(function (d) {
+                        ws.send(JSON.stringify({ t: 'm', d: d }));
+                    });
+                });
+            },
+            passing: function (msg) {
+                seal(key, msg).then(function (d) {
+                    if (ws.readyState === 1) {
+                        ws.send(JSON.stringify({ t: 'p', d: d }));
+                    }
+                });
+            },
+            checkpoint: function (rev, seq) {
+                ws.send(JSON.stringify({ t: 'cp', rev: rev, seq: seq }));
+            },
+            close: function () {
+                ws.close();
+            },
+        };
+        var decryptLog = function (log) {
+            return Promise.all(
+                (log || []).map(function (e) {
+                    return open_(key, e.d).then(
+                        function (msg) {
+                            return { seq: e.seq, from: e.from, msg: msg };
+                        },
+                        function () {
+                            return { seq: e.seq, from: e.from, msg: { k: 'unreadable' } };
+                        }
+                    );
+                })
+            );
+        };
+        ws.onmessage = function (ev) {
+            var f;
+            try {
+                f = JSON.parse(ev.data);
+            } catch (e) {
+                return;
+            }
+            chain = chain.then(function () {
+                switch (f.t) {
+                    case 'welcome':
+                        return decryptLog(f.log).then(function (log) {
+                            f.log = log;
+                            return handlers.welcome(f);
+                        });
+                    case 'm':
+                        return open_(key, f.d).then(
+                            function (msg) {
+                                return handlers.message(f.seq, f.from, msg);
+                            },
+                            function () {
+                                handlers.message(f.seq, f.from, { k: 'unreadable' });
+                            }
+                        );
+                    case 'p':
+                        return open_(key, f.d).then(
+                            function (msg) {
+                                handlers.passing(f.from, msg);
+                            },
+                            function () {}
+                        );
+                    case 'join':
+                        return handlers.join(f.member);
+                    case 'leave':
+                        return handlers.leave(f.id);
+                    case 'cp':
+                        return handlers.checkpoint(f.rev, f.seq);
+                    case 'error':
+                        console.warn('relay:', f.code, f.message || '');
+                        return handlers.error(f.code);
+                }
+            }).catch(function (e) {
+                console.error(e);
+            });
+        };
+        ws.onclose = function () {
+            handlers.closed();
+        };
+        return t;
+    };
+
+    // The editor's messages to its server.
     var fromOO = function (obj) {
         switch (obj.type) {
             case 'auth':
@@ -534,36 +882,46 @@
                 break;
             case 'getLock': {
                 var b = obj.block && obj.block[0];
-                var msg = { time: now(), user: myId, block: b };
-                var key = state.doc.type.kind === 'sheet' || typeof b !== 'string' ? 'l' + now() + Math.random() : b;
-                state.locks[key] = msg;
-                send({ type: 'getLock', locks: lockList() });
+                var uid = session.me + '-' + now() + '-' + Math.random().toString(36).slice(2);
+                publish({ k: 'lock', uid: uid, lock: { time: now(), user: ooUnique(session.me), block: b } });
                 break;
             }
             case 'getMessages':
                 send({ type: 'message' });
                 break;
-            case 'saveChanges':
-                state.locks = {};
-                if (obj.endSaveChanges === false) {
-                    send({ type: 'savePartChanges', changesIndex: -1, time: now() });
-                } else {
-                    send({ type: 'unSaveLock', index: -1, time: now() });
+            case 'saveChanges': {
+                var list = [];
+                try {
+                    list = JSON.parse(obj.changes);
+                } catch (e) {
+                    /* none */
                 }
+                var changes = list.map(function (c) {
+                    return {
+                        docid: 'fresh',
+                        change: '"' + c + '"',
+                        time: now(),
+                        user: ooUnique(session.me),
+                        useridoriginal: ooUser(session.me),
+                    };
+                });
+                publish({ k: 'changes', changes: changes, excel: obj.excelAdditionalInfo, start: obj.startSaveChanges, end: obj.endSaveChanges });
                 setDirty(true);
-                scheduleAutosave();
                 break;
+            }
             case 'unLockDocument':
-                if (obj.releaseLocks && Object.keys(state.locks).length) {
-                    var mine = Object.keys(state.locks).map(function (k) {
-                        return state.locks[k];
-                    });
-                    state.locks = {};
-                    send({ type: 'releaseLock', locks: mine });
+                if (obj.releaseLocks) {
+                    var mine = locksOf(session.me);
+                    if (mine.length) {
+                        publish({ k: 'unlock', uids: mine });
+                    }
                 }
                 if (obj.isSave) {
                     send({ type: 'unSaveLock', time: -1, index: -1 });
                 }
+                break;
+            case 'cursor':
+                session.transport.passing({ k: 'cursor', cursor: obj.cursor });
                 break;
             case 'forceSaveStart':
                 save().catch(function () {});
@@ -591,24 +949,29 @@
         }
     };
 
-    var getParticipants = function () {
-        return {
-            index: 1,
-            list: [
-                {
-                    id: myId + '1',
-                    idOriginal: myId,
-                    username: myName,
-                    indexUser: 1,
-                    connectionId: 'c' + myId,
-                    isCloseCoAuthoring: false,
-                    view: false,
-                },
-            ],
-        };
+    // Saving -----------------------------------------------------------------------------------
+
+    var setDirty = function (dirty) {
+        if (state.dirty !== dirty) {
+            state.dirty = dirty;
+            post({ vdOffice: 'dirty', dirty: dirty });
+        }
     };
 
-    // Saving -----------------------------------------------------------------------------------
+    // Only the saver writes revisions, and only when the order has moved on since the last one.
+    var scheduleAutosave = function () {
+        clearTimeout(state.autosaveTimer);
+        if (!session.ready || !isSaver() || session.changeSeq <= session.cpSeq) {
+            if (session.ready && !isSaver() && Object.keys(session.pending).length === 0) {
+                // Someone else saves; our edits are in the relay's order already.
+                setDirty(false);
+            }
+            return;
+        }
+        state.autosaveTimer = setTimeout(function () {
+            save().catch(function () {});
+        }, AUTOSAVE_MS);
+    };
 
     // Collects the images the document refers to, by name, for the export.
     var collectMedia = function () {
@@ -663,18 +1026,44 @@
         });
     };
 
-    // Hands the file back to the Drive app. Resolves once the Drive app says it is stored.
+
+    var waitIdle = function () {
+        return new Promise(function (resolve) {
+            var tries = 0;
+            (function check() {
+                var ed = getEditor();
+                var busy =
+                    Object.keys(session.pending).length > 0 ||
+                    !!(ed && typeof ed.isDocumentModified === 'function' && ed.isDocumentModified());
+                if (!busy || tries++ > 150) {
+                    resolve();
+                } else {
+                    setTimeout(check, 100);
+                }
+            })();
+        });
+    };
+
+    // Hands the file back to the Drive app to store as a new revision, if this editor is the one
+    // that saves. Resolves once it is stored, or at once when there is nothing to store here.
     var save = function () {
-        if (!state.doc || state.doc.readOnly) {
+        if (!state.doc || state.doc.readOnly || !session.ready) {
             return Promise.resolve();
         }
         clearTimeout(state.autosaveTimer);
+        if (!isSaver() || session.changeSeq <= session.cpSeq) {
+            return waitIdle().then(function () {
+                if (Object.keys(session.pending).length === 0 && (!isSaver() || session.changeSeq <= session.cpSeq)) {
+                    setDirty(false);
+                    post({ vdOffice: 'idle' });
+                }
+            });
+        }
         if (state.saving) {
             state.saveAgain = true;
             return state.saving.promise;
         }
         var id = String(++state.saveSeq);
-        var hadChanges = state.dirty;
         var entry = {};
         entry.promise = new Promise(function (resolve, reject) {
             entry.resolve = resolve;
@@ -682,31 +1071,36 @@
         });
         state.saving = entry;
         state.pendingSaves[id] = entry;
-        setDirty(false);
-        exportFile()
+        var seq = 0;
+        waitIdle()
+            .then(function () {
+                // Everything up to here is in the file: nothing of ours is in flight and the
+                // editor has applied what it received.
+                seq = session.lastSeq;
+                return exportFile();
+            })
             .then(function (bytes) {
                 var buf = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength);
-                var name = state.doc.name;
-                if (state.doc.type.saveAs) {
-                    name = name.replace(/\.[^.]*$/, '') + '.' + state.doc.type.saveAs;
-                }
-                post({ vdOffice: 'save', id: id, bytes: buf, name: name }, [buf]);
+                post({ vdOffice: 'save', id: id, bytes: buf, name: state.doc.name }, [buf]);
             })
             .catch(function (e) {
                 delete state.pendingSaves[id];
-                state.saving = null;
-                if (hadChanges) {
-                    setDirty(true);
-                }
                 fail('Could not save: ' + e.message, e);
                 entry.reject(e);
             });
         return entry.promise.then(
-            function () {
+            function (rev) {
                 state.saving = null;
-                if (state.saveAgain) {
+                session.cpSeq = Math.max(session.cpSeq, seq);
+                if (rev) {
+                    session.transport.checkpoint(rev, seq);
+                }
+                if (session.changeSeq <= session.cpSeq && Object.keys(session.pending).length === 0) {
+                    setDirty(false);
+                }
+                if (state.saveAgain || session.changeSeq > session.cpSeq) {
                     state.saveAgain = false;
-                    return save();
+                    scheduleAutosave();
                 }
             },
             function (e) {
@@ -719,6 +1113,109 @@
 
     // Opening ----------------------------------------------------------------------------------
 
+    var revisionWaiters = {};
+    var requestRevision = function (rev) {
+        return new Promise(function (resolve, reject) {
+            revisionWaiters[rev] = { resolve: resolve, reject: reject };
+            post({ vdOffice: 'needRevision', rev: rev });
+        });
+    };
+
+    var myName = 'Me';
+
+    var startEditor = function (msg, bytes) {
+        var ext = state.doc.ext;
+        var type = state.doc.type;
+        return (ext === 'xlsx' || ext === 'xlsm' ? fixInlineStrings(bytes) : Promise.resolve(bytes))
+            .then(function (b) {
+                return convert(b, ext, 'bin');
+            })
+            .then(function (r) {
+                Object.keys(r.images).forEach(function (n) {
+                    addMedia(n, r.images[n]);
+                });
+                var url = URL.createObjectURL(new Blob([r.bytes], { type: 'application/octet-stream' }));
+                var lang = (msg.lang || 'en').replace('_', '-');
+                var readOnly = state.doc.readOnly;
+                var config = {
+                    document: {
+                        fileType: ext,
+                        key: 'vd' + now(),
+                        title: state.doc.name,
+                        url: url,
+                        permissions: {
+                            download: false,
+                            print: true,
+                            edit: !readOnly,
+                            comment: !readOnly,
+                        },
+                    },
+                    documentType: type.documentType,
+                    width: '100%',
+                    height: '100%',
+                    editorConfig: {
+                        mode: readOnly ? 'view' : 'edit',
+                        lang: lang,
+                        user: { id: ooUser(session.me), name: myName, firstname: myName },
+                        coEditing: { mode: 'fast', change: false },
+                        customization: {
+                            compactHeader: true,
+                            chat: false,
+                            comments: !readOnly,
+                            hideRightMenu: true,
+                            forcesave: true,
+                            uiTheme: msg.dark ? 'theme-dark' : 'theme-classic-light',
+                        },
+                    },
+                    events: {
+                        onAppReady: function () {
+                            try {
+                                state.docEditor.injectCSS(
+                                    '#title-user-name, #fm-btn-info, #panel-info, #left-btn-about, ' +
+                                        '#image-button-from-url, #textart-button-from-url, .cp-from-url, ' +
+                                        'div.btn-users.dropdown-toggle { display: none !important; }'
+                                );
+                            } catch (e) {
+                                /* ignore */
+                            }
+                        },
+                        onDocumentReady: function () {
+                            session.ready = true;
+                            var queued = session.queue;
+                            session.queue = [];
+                            queued.forEach(function (q) {
+                                apply(q.seq, q.from, q.msg);
+                            });
+                            if (Object.keys(session.locks).length) {
+                                send({ type: 'getLock', locks: lockList() });
+                            }
+                            status('');
+                            post({ vdOffice: 'ready' });
+                            membersChanged();
+                        },
+                        onError: function (e) {
+                            fail('The editor reported an error.', e);
+                        },
+                    },
+                };
+                session.started = true;
+                state.docEditor = new window.DocsAPI.DocEditor('placeholder', config);
+                state.docEditor.connectMockServer({
+                    onMessage: fromOO,
+                    getParticipants: function () {
+                        return { index: Number(session.me) + 2, list: participants() };
+                    },
+                    getImageURL: getImageURL,
+                    getInitialChanges: function () {
+                        var c = session.initialChanges;
+                        session.initialChanges = [];
+                        return c;
+                    },
+                    onAuth: function () {},
+                });
+            });
+    };
+
     var open = function (msg) {
         if (state.doc) {
             return;
@@ -729,85 +1226,106 @@
         if (!type) {
             return fail('This kind of file cannot be edited here.');
         }
-        myId = String((msg.user && msg.user.id) || '1').replace(/[^A-Za-z0-9]/g, '').slice(0, 16) || '1';
         myName = (msg.user && msg.user.name) || 'Me';
         state.doc = { name: name, ext: ext, type: type, readOnly: !!msg.readOnly };
         status('Opening…');
-        var bytes = new Uint8Array(msg.bytes);
-        var load = bytes.byteLength
-            ? (ext === 'xlsx' || ext === 'xlsm' ? fixInlineStrings(bytes) : Promise.resolve(bytes)).then(function (b) {
-                  return convert(b, ext, 'bin');
-              })
-            : Promise.reject(new Error('the file is empty'));
-        load.then(function (r) {
-            Object.keys(r.images).forEach(function (n) {
-                addMedia(n, r.images[n]);
-            });
-            var url = URL.createObjectURL(new Blob([r.bytes], { type: 'application/octet-stream' }));
-            var lang = (msg.lang || 'en').replace('_', '-');
-            var config = {
-                document: {
-                    fileType: ext,
-                    key: 'vd' + now(),
-                    title: name,
-                    url: url,
-                    permissions: {
-                        download: false,
-                        print: true,
-                        edit: !msg.readOnly,
-                        comment: !msg.readOnly,
-                    },
-                },
-                documentType: type.documentType,
-                width: '100%',
-                height: '100%',
-                editorConfig: {
-                    mode: msg.readOnly ? 'view' : 'edit',
-                    lang: lang,
-                    user: { id: myId, name: myName, firstname: myName },
-                    customization: {
-                        compactHeader: true,
-                        chat: false,
-                        comments: !msg.readOnly,
-                        hideRightMenu: true,
-                        forcesave: true,
-                        uiTheme: msg.dark ? 'theme-dark' : 'theme-classic-light',
-                    },
-                },
-                events: {
-                    onAppReady: function () {
-                        try {
-                            state.docEditor.injectCSS(
-                                '#title-user-name, #fm-btn-info, #panel-info, #left-btn-about, ' +
-                                    '#image-button-from-url, #textart-button-from-url, .cp-from-url, ' +
-                                    'div.btn-users.dropdown-toggle { display: none !important; }'
-                            );
-                        } catch (e) {
-                            /* ignore */
+        var given = new Uint8Array(msg.bytes);
+        var handlers = {
+            welcome: function (f) {
+                session.me = f.you;
+                session.write = !!f.write && !state.doc.readOnly;
+                (f.members || []).forEach(function (m) {
+                    session.members[m.id] = m;
+                });
+                if (!session.members[f.you]) {
+                    session.members[f.you] = { id: f.you, name: myName, write: session.write };
+                }
+                session.cpSeq = (f.cp && f.cp.seq) || 0;
+                session.lastSeq = session.cpSeq;
+                var log = f.log || [];
+                var baseRev = f.cp && f.cp.rev;
+                if (!baseRev && log.length && log[0].msg.k === 'base') {
+                    baseRev = log[0].msg.rev;
+                }
+                if (!baseRev && f.seq === 0 && session.write && msg.rev && msg.collab) {
+                    // A new room: it starts from the revision we have.
+                    publish({ k: 'base', rev: msg.rev });
+                }
+                var bytes =
+                    !baseRev || baseRev === msg.rev
+                        ? Promise.resolve(given)
+                        : requestRevision(baseRev).then(function (b) {
+                              return new Uint8Array(b);
+                          });
+                return bytes
+                    .then(function (b) {
+                        if (!b.byteLength) {
+                            throw new Error('the file is empty');
                         }
-                    },
-                    onDocumentReady: function () {
-                        status('');
-                        post({ vdOffice: 'ready' });
-                    },
-                    onError: function (e) {
-                        fail('The editor reported an error.', e);
-                    },
-                },
-            };
-            state.docEditor = new window.DocsAPI.DocEditor('placeholder', config);
-            state.docEditor.connectMockServer({
-                onMessage: fromOO,
-                getParticipants: getParticipants,
-                getImageURL: getImageURL,
-                getInitialChanges: function () {
-                    return [];
-                },
-                onAuth: function () {},
-            });
-        }).catch(function (e) {
-            fail('Could not open this file: ' + e.message, e);
-        });
+                        log.forEach(function (e) {
+                            apply(e.seq, e.from, e.msg);
+                        });
+                        session.lastSeq = Math.max(session.lastSeq, f.seq || 0);
+                        return startEditor(msg, b);
+                    })
+                    .catch(function (e) {
+                        fail('Could not open this file: ' + e.message, e);
+                    });
+            },
+            message: function (seq, from, m) {
+                if (m.k === 'base' && from === session.me && session.cpSeq === 0 && session.transport) {
+                    // Our base is in the order: the room's first checkpoint is the revision we have.
+                    session.transport.checkpoint(m.rev, seq);
+                }
+                if (session.started && !session.ready) {
+                    session.queue.push({ seq: seq, from: from, msg: m });
+                    return;
+                }
+                apply(seq, from, m);
+            },
+            passing: function (from, m) {
+                if (session.ready && m.k === 'cursor') {
+                    send({
+                        type: 'cursor',
+                        messages: [{ cursor: m.cursor, time: now(), user: ooUnique(from), useridoriginal: ooUser(from) }],
+                    });
+                }
+            },
+            join: function (m) {
+                session.members[m.id] = m;
+                membersChanged();
+            },
+            leave: function (id) {
+                delete session.members[id];
+                releaseLocks(locksOf(id), true);
+                membersChanged();
+            },
+            checkpoint: function (rev, seq) {
+                session.cpSeq = Math.max(session.cpSeq, seq);
+                if (!isSaver() && Object.keys(session.pending).length === 0) {
+                    setDirty(false);
+                }
+            },
+            error: function (code) {
+                if (code === 'log-full' || code === 'too-large') {
+                    fail('This change is too large to share with the other editors.');
+                }
+            },
+            closed: function () {
+                if (!state.closing) {
+                    try {
+                        var ed = getEditor();
+                        if (ed && ed.asc_setViewMode) {
+                            ed.asc_setViewMode(true);
+                        }
+                    } catch (e) {
+                        /* ignore */
+                    }
+                    post({ vdOffice: 'offline' });
+                }
+            },
+        };
+        session.transport = msg.collab ? relayTransport(msg.collab, handlers) : localTransport(handlers);
     };
 
     window.addEventListener('message', function (ev) {
@@ -822,6 +1340,25 @@
             case 'save':
                 save().catch(function () {});
                 break;
+            case 'close':
+                state.closing = true;
+                if (session.transport) {
+                    session.transport.close();
+                }
+                break;
+            case 'revision':
+            case 'revisionFailed': {
+                var w = revisionWaiters[msg.rev];
+                if (w) {
+                    delete revisionWaiters[msg.rev];
+                    if (msg.vdOffice === 'revision') {
+                        w.resolve(msg.bytes);
+                    } else {
+                        w.reject(new Error(msg.message || 'could not load the saved version'));
+                    }
+                }
+                break;
+            }
             case 'saved':
             case 'saveFailed': {
                 var entry = state.pendingSaves[msg.id];
@@ -830,7 +1367,7 @@
                 }
                 delete state.pendingSaves[msg.id];
                 if (msg.vdOffice === 'saved') {
-                    entry.resolve();
+                    entry.resolve(msg.rev);
                 } else {
                     entry.reject(new Error(msg.message || 'save failed'));
                 }
@@ -847,6 +1384,7 @@
         fixInlineStrings: fixInlineStrings,
         getEditor: getEditor,
         state: state,
+        session: session,
     };
 
     // Warm up the converter while the parent fetches the file.
