@@ -178,7 +178,7 @@ func TestMultiUser(t *testing.T) {
 	alice.refused("POST", "/core/v4/members", J{"Name": "Bob", "Private": 0, "MaxSpace": 1 << 50, "Auth": bobAuth}, 422, 2011)
 	alice.refused("POST", "/core/v4/members", J{"Name": " ", "Private": 0, "MaxSpace": 1 << 30, "Auth": bobAuth}, 422, 2001)
 	alice.ok("POST", "/core/v4/members/addresses/available", J{"Local": "bob", "Domain": dom})
-	alice.refused("POST", "/core/v4/members/addresses/available", J{"Local": "bob", "Domain": "elsewhere.test"}, 422, 2001)
+	alice.refused("POST", "/core/v4/members/addresses/available", J{"Local": "bob@", "Domain": "elsewhere.test"}, 422, 2001)
 	bob := alice.ok("POST", "/core/v4/members", J{"Name": "Bob", "Private": 0, "MaxSpace": 1 << 30, "MaxVPN": 0, "MaxAI": 0, "TemporaryPassword": false, "Auth": bobAuth})["Member"].(J)
 	bobID := bob["ID"].(string)
 	if bob["Role"].(float64) != 1 || bob["State"].(float64) != 1 || bob["Self"].(float64) != 0 || len(bob["Keys"].([]any)) != 0 || bob["MaxSpace"].(float64) != 1<<30 {
@@ -364,6 +364,22 @@ func TestMultiUser(t *testing.T) {
 	if r := alice.ok("GET", "/permissions/v1/members/"+bobID+"/roles", nil)["RoleAssignments"].([]any); len(r) != 2 {
 		t.Fatalf("roles after legacy promotion: %v", r)
 	}
+	// Without the password scope, the demotion asks for it, and the app
+	// sends the same request again with the password proof in the body.
+	rolesFresh := alice.as("", "")
+	if status, res := rolesFresh.login("alice", "correct horse"); status != 200 {
+		t.Fatalf("login: %v", res)
+	}
+	removeOwner := J{"Add": []string{}, "Remove": []string{ownerRole}}
+	rolesFresh.refused("PUT", "/permissions/v1/members/"+bobID+"/roles", removeOwner, 403, 9101)
+	rolesProof, wantRolesProof := inlineProof(t, rolesFresh, "correct horse")
+	if res := rolesFresh.ok("PUT", "/permissions/v1/members/"+bobID+"/roles", merge(removeOwner, rolesProof)); res["ServerProof"] != wantRolesProof {
+		t.Fatalf("server proof: %v", res)
+	}
+	if m := alice.ok("GET", "/core/v4/members/"+bobID, nil)["Member"].(J); m["Role"].(float64) != 1 {
+		t.Fatalf("demoted with an inline password proof: %v", m)
+	}
+	alice.ok("PUT", "/core/v4/members/"+bobID+"/role", J{"Role": 2, "OrganizationKeyActivation": act})
 	alice.ok("PUT", "/core/v4/members/"+bobID+"/role", J{"Role": 1})
 	if r := alice.ok("GET", "/permissions/v1/members/"+bobID+"/roles", nil)["RoleAssignments"].([]any); len(r) != 1 || r[0].(J)["Role"].(J)["Name"] != "Security Admin" {
 		t.Fatalf("roles after legacy demotion: %v", r)

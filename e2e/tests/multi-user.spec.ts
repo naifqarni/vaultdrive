@@ -46,8 +46,10 @@ const member = {
     local: `bob-${run}`,
     password: process.env.E2E_MEMBER_PASSWORD || `member-${run}-${Math.random().toString(36).slice(2)}`,
 };
-let domain = '';
-const memberEmail = () => `${member.local}@${domain}`;
+// Users are named by their own email address, such as a work address, not by a new
+// address on the server's domain.
+const memberDomain = process.env.E2E_MEMBER_DOMAIN || 'example.com';
+const memberEmail = () => `${member.local}@${memberDomain}`;
 
 const here = dirname(fileURLToPath(import.meta.url));
 const shotsDir = join(here, '..', 'test-results', 'multi-user');
@@ -139,8 +141,6 @@ const signInAccount = async (page: Page, user: string, pass: string) => {
     await page.waitForURL(/\/u\/\d|\/apps/, { timeout: 60_000 });
 };
 
-let orgSetUpThisRun = false;
-const adminStorageChecked = () => orgSetUpThisRun;
 
 const openUsers = async (page: Page) => {
     await page.goto(`${accountURL}/u/0/drive/users-addresses`);
@@ -191,7 +191,7 @@ test.afterAll(async () => {
     const lines = [
         '# Multi-user support with the Account web app',
         '',
-        `Run ${new Date().toISOString()} by \`e2e/tests/multi-user.spec.ts\`. Sub-user: \`${member.local}@${domain || '…'}\`.`,
+        `Run ${new Date().toISOString()} by \`e2e/tests/multi-user.spec.ts\`. Sub-user: \`${memberEmail()}\`.`,
         '',
         '| Step | Result | Notes |',
         '| --- | --- | --- |',
@@ -228,50 +228,37 @@ test.afterAll(async () => {
 
 test('a. admin signs in', async () => {
     await signInAccount(page, username, password);
-    // The server's domain, which new users' addresses go on.
-    // (Asked from the page: Node does not resolve *.localhost names.)
-    domain = await page.evaluate(async () => {
-        const res = await fetch('/api/core/v4/domains/available?Type=login', { headers: { 'x-pm-appversion': 'web-account@5.0.999.999' } });
-        return (await res.json()).Domains[0];
-    });
-    expect(domain).toBeTruthy();
 });
 
 test('b. set up the organization', async () => {
     await page.goto(`${accountURL}/u/0/drive/multi-user-support`);
     const enable = page.getByRole('button', { name: 'Enable multi-user support' });
-    const users = page.getByRole('link', { name: 'Users and addresses' });
+    const users = page.getByRole('link', { name: /^Users( and addresses)?$/ });
     await expect(enable.or(users).first()).toBeVisible({ timeout: 30_000 });
     if (await enable.isVisible()) {
-        orgSetUpThisRun = true;
         await enable.click();
         await reauth(page);
         await page.locator('#organization-name').fill(`Vault Org ${run}`);
         await page.getByRole('dialog').getByRole('button', { name: 'Submit' }).click();
-        // Storage for the admin: 7 GB of the organization's pool. The app saves it with
-        // PUT core/v4/members/{id}/quota before it says the organization is active, so wait
-        // for that before leaving the page.
-        const storage = page.getByRole('dialog').filter({ hasText: 'Allocate storage' });
-        await expect(storage).toBeVisible();
-        await storage.locator('input[id^=id-]').first().fill('7');
-        await storage.getByRole('button', { name: 'Submit' }).click();
+        // Plans whose users bring their own email skip the admin's storage step: the admin
+        // keeps their storage, and shares it out per user below.
         await expect(page.getByText('Organization activated')).toBeVisible({ timeout: 30_000 });
-        await expect(storage).toBeHidden({ timeout: 30_000 });
     }
     await openUsers(page);
     const self = page.getByRole('row').filter({ hasText: username });
     await expect(self).toBeVisible();
-    if (adminStorageChecked()) {
-        await expect(self).toContainText('7.00 GB');
-    }
 });
 
 test('c. add a user', async () => {
     await page.getByRole('button', { name: 'Add user', exact: true }).click();
     const dialog = page.getByRole('dialog').filter({ hasText: 'Add new user' });
     await dialog.locator('#name').fill(member.name);
-    await dialog.locator('#address').fill(member.local);
+    // One field for the user's own email, with no domain after it and no new address
+    // on a mail domain.
     await dialog.getByRole('button', { name: 'Create password instead' }).click();
+    await expect(dialog.getByText(/New .* email address/)).toHaveCount(0);
+    await expect(dialog.locator('label[for=address]')).toHaveText('Email');
+    await dialog.locator('#address').fill(memberEmail());
     await dialog.locator('#password').fill(member.password);
     await dialog.locator('#password-repeat').fill(member.password);
     await dialog.locator('input[id^=id-]').first().fill('2');
@@ -297,11 +284,12 @@ test('d. edit the user (name, storage, admin and back)', async () => {
     await expect(memberRow(page)).toContainText('Admin', { timeout: 30_000 });
     await expect(memberRow(page)).toContainText(member.renamed);
     await expect(memberRow(page)).toContainText('3.00 GB');
-    // The address is on the organization's domain, not "orphan".
+    // The user's own email is their address: "External", not "Orphan".
     await memberAction(page, /^Edit/);
     dialog = page.getByRole('dialog').filter({ hasText: 'Edit user' });
     await expect(dialog.getByText(memberEmail())).toBeVisible();
     await expect(dialog.getByText('Orphan', { exact: false })).toHaveCount(0);
+    await expect(dialog.getByText('External', { exact: true })).toBeVisible();
 
     // Back to a plain member: the app asks to confirm, then for the password.
     await dialog.locator('label[for=admin-toggle]').first().click();

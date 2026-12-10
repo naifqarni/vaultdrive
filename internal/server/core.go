@@ -497,20 +497,30 @@ func (s *Server) getAddresses(c *ctx) (J, error) {
 		return nil, err
 	}
 	// Addresses on the server's domain belong to the organization's domain
-	// (GET /domains). Without a DomainID the Account app marks them
-	// "orphan" in Users and addresses.
+	// (GET /domains). Other addresses are a user's own email, such as a work
+	// address (memberEmail): external addresses, as Proton calls them. The
+	// Account app marks an address with neither "orphan".
+	suffix := "@" + strings.ToLower(c.domain())
+	var orgID string
 	if s.planEnabled() {
 		if org, err := s.findOrg(s.st.DB, c.userID); err == nil {
-			suffix := "@" + strings.ToLower(c.domain())
-			for _, a := range out {
-				if strings.HasSuffix(strings.ToLower(a["Email"].(string)), suffix) {
-					a["DomainID"] = "domain-" + org.id
-				}
-			}
+			orgID = org.id
+		}
+	}
+	for _, a := range out {
+		switch {
+		case !strings.HasSuffix(strings.ToLower(a["Email"].(string)), suffix):
+			a["Type"] = addressTypeExternal
+		case orgID != "":
+			a["DomainID"] = "domain-" + orgID
 		}
 	}
 	return J{"Addresses": out, "Total": len(out)}, nil
 }
+
+// addressTypeExternal is the Type of an address that is not on the server's
+// domain: a user's own email address.
+const addressTypeExternal = 5
 
 func (s *Server) getSalts(c *ctx) (J, error) {
 	var keySalt string
