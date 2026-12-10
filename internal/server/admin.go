@@ -115,6 +115,7 @@ func (s *Server) AdminHandler(token string) (http.Handler, error) {
 	a.handle(mux, "GET /api/organizations/{id}/sso", a.orgSSO)
 	a.handle(mux, "PUT /api/organizations/{id}/sso", a.setOrgSSO)
 	a.handle(mux, "DELETE /api/organizations/{id}/sso", a.deleteOrgSSO)
+	a.domainRoutes(mux)
 	a.handle(mux, "GET /api/audit", a.auditLog)
 	a.handle(mux, "GET /api/signup", a.signup)
 	a.handle(mux, "PUT /api/signup", a.setSignup)

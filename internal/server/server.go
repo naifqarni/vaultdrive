@@ -136,6 +136,10 @@ type Config struct {
 	// Now is the clock of the garbage collector and of upload activity.
 	// Tests replace it; nil means time.Now.
 	Now func() time.Time
+
+	// Resolver answers the DNS check of organizations' custom domains
+	// (org_domains.go). Nil means net.DefaultResolver.
+	Resolver DomainResolver
 }
 
 // Server is the API server.
@@ -149,6 +153,8 @@ type Server struct {
 	m      *metrics
 	// oidc caches identity providers' metadata (oidc.go).
 	oidc oidcCache
+	// orgHosts holds the verified custom domains (org_domains.go).
+	orgHosts orgHostCache
 	// sessionKey derives refreshed session tokens (session_tokens.go).
 	sessionKey []byte
 	// sessionLimiter holds the per-session request buckets (limiter.go).
@@ -298,6 +304,7 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
 		r.URL.Path = strings.TrimPrefix(r.URL.Path, "/api")
 	}
 	w.Header().Set("Date", time.Now().UTC().Format(http.TimeFormat))
+	s.refreshOrgHostsIfStale(r.Context())
 	s.mux.ServeHTTP(w, r)
 }
 
@@ -462,8 +469,18 @@ func (c *ctx) body(v any) error {
 	return checkLengths(v)
 }
 
-// baseURL is the externally visible base URL of this server.
+// baseURL is the externally visible base URL of this server: the
+// organization's own host when the request came on its custom domain
+// (org_domains.go), else the server's.
 func (c *ctx) baseURL() string {
+	if u, ok := c.orgBaseURL(); ok {
+		return u
+	}
+	return c.serverBaseURL()
+}
+
+// serverBaseURL is the server's own base URL, whatever host the request used.
+func (c *ctx) serverBaseURL() string {
 	if c.s.cfg.PublicURL != "" {
 		return strings.TrimRight(c.s.cfg.PublicURL, "/")
 	}
@@ -601,6 +618,7 @@ func (s *Server) registerRoutes() {
 	s.webSharedRoutes()
 	s.challengeRoutes()
 	s.addressKeyMaintenanceRoutes()
+	s.orgDomainRoutes()
 }
 
 // requestLocks names what a signed-in request's transactions lock first on

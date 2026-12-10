@@ -212,7 +212,8 @@ The build machine needs `github.com` and `registry.npmjs.org`; nothing from Prot
 registry. Without Docker: `web/build.sh OUT_DIR` (Node versions as in the lock files; `drive` or
 `docs` as a second argument builds one half), then serve `OUT_DIR/<app>` with `web/Caddyfile`.
 To try it on one machine, `VAULTDRIVE_APPS_DOMAIN=vaultdrive.localhost` with Caddy's
-`local_certs` global option works in Chromium, which resolves `*.localhost` to the machine.
+`local_certs` added to the global options block at the top of `web/Caddyfile` works in
+Chromium, which resolves `*.localhost` to the machine.
 
 What to know:
 
@@ -350,6 +351,43 @@ sign up (`https://account.ranlab.dev/drive/signup`), and back to Drive already s
 
 The standalone build above (its own `/login` page, one host) keeps working; use one or the
 other.
+
+## Custom domains for organizations
+
+An organization can use its own domain, such as `drive.acme.com` and `account.acme.com`
+([admin.md, "Custom domains"](admin.md#custom-domains)).
+
+**What the organization does.** It creates DNS records pointing its hosts at the server's
+public host, for example with the server at `drive.example.net`:
+
+```
+drive.acme.com.      CNAME  drive.example.net.
+account.acme.com.    CNAME  drive.example.net.
+docs.acme.com.       CNAME  drive.example.net.
+docs-rts.acme.com.   CNAME  drive.example.net.
+```
+
+With the separate-hosts web apps (`vaultdrive-web`), also `docs-editor`, `drive-api`,
+`account-api` and `docs-api`. A single wildcard record (`*.acme.com. CNAME
+drive.example.net.`) covers them all. A records with the server's addresses work too.
+
+**What the operator does.**
+
+1. Set `VAULTDRIVE_PUBLIC_URL`; the DNS check compares the organization's hosts with its host.
+2. In the admin panel, set the organization's domain and run **Check DNS** once the records
+   are in place.
+3. Certificates. `deploy/Caddyfile` and `web/Caddyfile` have a catch-all `https://` site with
+   on-demand TLS: Caddy gets a certificate for a new host on its first visit, after asking
+   the server at `http://vaultdrive:8080/internal/tls/ask?domain=<host>`, which says yes only
+   for the server's own hosts and the app hosts of verified domains. That route is not
+   forwarded from outside, and the server refuses it under `/api` or through a proxy
+   (`X-Forwarded-For`).
+   With another proxy, such as nginx, add server blocks (or a `server_name` pattern) for the
+   organization's hosts like the ones above, with certificates for them; a wildcard
+   `*.ranlab.dev` does not cover `drive.acme.ranlab.dev`, which needs `*.acme.ranlab.dev`.
+   Pass the `Host` header on unchanged: the server tells organizations apart by it.
+4. With single sign-on, add `https://account.<domain>/api/auth/sso/callback` to the
+   provider client's redirect URIs.
 
 ## Monitoring
 

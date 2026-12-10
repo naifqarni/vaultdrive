@@ -84,7 +84,7 @@ func (s *Server) ssoInfo(c *ctx, username, intent string) (J, error) {
 		}
 		return nil, nil
 	}
-	p, ok, err := ssoProviderFor(s.st.DB, email)
+	p, ok, err := s.ssoProviderOnHost(c, email)
 	if err != nil {
 		return nil, err
 	}
@@ -95,7 +95,7 @@ func (s *Server) ssoInfo(c *ctx, username, intent string) (J, error) {
 	// organization's own administrator must not be locked out by turning
 	// the provider on.
 	var sso bool
-	err = s.st.DB.QueryRowContext(c.Context(), `SELECT sso FROM users WHERE id IN (SELECT user_id FROM addresses WHERE email=?)`, email).Scan(&sso)
+	err = s.st.DB.QueryRowContext(c.Context(), `SELECT sso FROM users WHERE name=?1 OR id IN (SELECT user_id FROM addresses WHERE email=?1)`, email).Scan(&sso)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return nil, err
 	}
@@ -391,6 +391,11 @@ func (s *Server) ssoLogin(c *ctx, token string, persistent bool) (J, error) {
 		return nil, invalid
 	} else if err != nil {
 		return nil, err
+	}
+	if ok, err := s.mayUseHost(c.r, userID.String); err != nil {
+		return nil, err
+	} else if !ok {
+		return nil, invalid
 	}
 	out, _, err := s.startSession(c, userID.String, persistent)
 	if err != nil {
