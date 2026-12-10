@@ -42,6 +42,20 @@ func TestLegacyShareRoutes(t *testing.T) {
 		t.Fatalf("legacy file link: %v", f)
 	}
 
+	// The iOS app decodes the root folder (fetched by ID while it boots) into
+	// PDClient's Link, where Hash, SignatureEmail and the URL counts are
+	// required: a null Hash on the root made it sign out.
+	rl := c.ok("POST", sp+"/links/fetch_metadata", J{"LinkIDs": []string{root}})["Links"].([]any)[0].(J)
+	for _, k := range []string{"LinkID", "Type", "Name", "Hash", "State", "Size", "MIMEType", "Attributes", "Permissions", "NodeKey",
+		"NodePassphrase", "NodePassphraseSignature", "SignatureEmail", "CreateTime", "ModifyTime", "NbUrls", "ActiveUrls", "UrlsExpired"} {
+		if rl[k] == nil {
+			t.Errorf("root link %s is missing or null", k)
+		}
+	}
+	if rl["Hash"] != "" || rl["ParentLinkID"] != nil {
+		t.Errorf("root link Hash %v, ParentLinkID %v", rl["Hash"], rl["ParentLinkID"])
+	}
+
 	// Metadata by ID leaves unknown links out.
 	for _, path := range []string{sp + "/links/fetch_metadata", "/drive/volumes/" + v + "/links/fetch_metadata"} {
 		got := c.ok("POST", path, J{"LinkIDs": []string{a, "nope", file}, "Thumbnails": 0})
