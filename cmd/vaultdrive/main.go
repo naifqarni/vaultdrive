@@ -121,6 +121,8 @@ func serve(args []string) error {
 	maxChildren := fs.Int("max-folder-children", int(envInt("VAULTDRIVE_MAX_FOLDER_CHILDREN", 0)), "most items one folder may hold (env VAULTDRIVE_MAX_FOLDER_CHILDREN; default 100000)")
 	maxDepth := fs.Int("max-folder-depth", int(envInt("VAULTDRIVE_MAX_FOLDER_DEPTH", 0)), "deepest a file or folder may be nested (env VAULTDRIVE_MAX_FOLDER_DEPTH; default 100)")
 	draftTTL := fs.Duration("draft-ttl", envDuration("VAULTDRIVE_DRAFT_TTL", server.DefaultDraftTTL), "delete upload drafts after this long without block activity (env VAULTDRIVE_DRAFT_TTL)")
+	auditRetention := fs.Duration("audit-retention", envDuration("VAULTDRIVE_AUDIT_RETENTION", server.DefaultAuditRetention), "keep audit events this long; negative keeps them forever (env VAULTDRIVE_AUDIT_RETENTION)")
+	activityRetention := fs.Duration("activity-retention", envDuration("VAULTDRIVE_ACTIVITY_RETENTION", server.DefaultActivityRetention), "keep activity entries this long; negative keeps them forever (env VAULTDRIVE_ACTIVITY_RETENTION)")
 	gcInterval := fs.Duration("gc-interval", envDuration("VAULTDRIVE_GC_INTERVAL", 10*time.Minute), "how often to clean up abandoned drafts and blocks (env VAULTDRIVE_GC_INTERVAL; 0 turns it off)")
 	proxies := fs.String("trusted-proxies", envString("VAULTDRIVE_TRUSTED_PROXIES", "default"), "comma-separated proxies whose X-Forwarded-For is believed; \"default\" is loopback and private networks, \"none\" trusts none (env VAULTDRIVE_TRUSTED_PROXIES)")
 	rateLimit := fs.Int("rate-limit", int(envInt("VAULTDRIVE_RATE_LIMIT", 0)), "requests per minute one address may send without a session (env VAULTDRIVE_RATE_LIMIT; default 120, -1 turns it off)")
@@ -176,6 +178,8 @@ func serve(args []string) error {
 		AllowSignup: *allowSignup, SignupQuota: *signupQuota << 30, Domain: *domain,
 		MaxFolderChildren: *maxChildren, MaxFolderDepth: *maxDepth,
 		DraftTTL:             *draftTTL,
+		AuditRetention:       *auditRetention,
+		ActivityRetention:    *activityRetention,
 		SessionRecoveryDelay: *recoveryDelay,
 		TrustedProxies:       trusted,
 		AnonRateLimit:        *rateLimit,

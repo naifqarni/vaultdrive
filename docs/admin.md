@@ -15,6 +15,11 @@ It shows:
   An empty field uses the server's default (`-org-quota-gb`, `-plan-max-members`). A limit
   cannot go below what the organization already uses. A user's quota in an organization
   comes out of that storage, whether the organization's admin or the operator sets it.
+- **Audit log**: security-relevant actions, newest first: sign-ins, password and two-factor
+  changes, changes to users and roles, sharing, public links, permanent deletions and
+  everything done in this panel. It shows who did it, in which organization, from which
+  address and to which IDs; names of files are encrypted and never appear. Events are
+  kept for a year (`-audit-retention`).
 - **Sign-up**: who may create an account.
   - *Open*: anyone who can reach the server.
   - *Invite only*: only the addresses and domains on the list. `alice@example.com` lets in
@@ -100,6 +105,7 @@ Scripts can use the same API with `Authorization: Bearer <token>` (plus
 | `DELETE /api/users/{id}?confirm=<login name>` | |
 | `GET /api/organizations?q=&offset=` | 50 organizations per page. |
 | `PUT /api/organizations/{id}/limits` | `{"MaxSpace": bytes, "MaxMembers": n}`; 0 means the server's default. |
+| `GET /api/audit?q=&offset=` | 50 audit events per page, newest first. `q` is an organization ID, a user ID, a login name or the start of an action. |
 | `GET /api/signup`, `PUT /api/signup` | `{"Mode": "open" \| "invite" \| "closed"}` |
 | `POST /api/signup/invites`, `DELETE /api/signup/invites/{pattern}` | `{"Pattern": "alice@example.com" \| "@example.com"}` |
 | `POST /api/login`, `POST /api/logout` | `{"Token": "..."}`: the browser sign-in. |

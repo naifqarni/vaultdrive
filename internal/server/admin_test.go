@@ -2,6 +2,7 @@ package server_test
 
 import (
 	"bytes"
+	"context"
 	"crypto/rand"
 	"encoding/base64"
 	"encoding/json"
@@ -12,6 +13,7 @@ import (
 	"net/url"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/ProtonMail/go-srp"
 
@@ -462,5 +464,65 @@ func TestAdminSuspendedPublicLinks(t *testing.T) {
 	a.ok("POST", "/api/users/"+id+"/unsuspend", nil)
 	if status, res := publicLogin(anon, token, password); status != 200 {
 		t.Fatalf("public link after unsuspension: %d %v", status, res)
+	}
+}
+
+func TestAdminAuditLog(t *testing.T) {
+	c, st, _, a := newAdminServer(t, server.Config{})
+	if _, err := account.Create(st, account.Params{Name: "alice", Email: "alice@example.test", Password: []byte("correct horse"), MaxSpace: 1 << 30}); err != nil {
+		t.Fatal(err)
+	}
+	if status, res := c.login("alice", "correct horse"); status != 200 {
+		t.Fatalf("sign-in: %d %v", status, res)
+	}
+	var id string
+	st.DB.QueryRow(`SELECT id FROM users WHERE name='alice'`).Scan(&id)
+	a.ok("PUT", "/api/users/"+id+"/quota", J{"MaxSpace": 2 << 30})
+
+	res := a.ok("GET", "/api/audit", nil)
+	evs := res["Events"].([]any)
+	if res["Total"] != float64(3) || len(evs) != 3 {
+		t.Fatalf("audit log: %v", res)
+	}
+	// Newest first: the operator's quota change, alice's sign-in, then the
+	// operator's own sign-in to the panel.
+	if e := evs[0].(J); e["Action"] != "operator.user_quota" || e["ActorID"] != "operator" || e["Target"] != "user="+id+",max_space=2147483648" {
+		t.Fatalf("operator event: %v", e)
+	}
+	if e := evs[1].(J); e["Actor"] != "alice" || e["ActorID"] != id || e["Time"].(float64) == 0 {
+		t.Fatalf("sign-in event: %v", e)
+	}
+	if e := evs[2].(J); e["Action"] != "operator.sign_in" || e["TenantID"] != "operator" {
+		t.Fatalf("panel sign-in event: %v", e)
+	}
+	for q, want := range map[string]int{"alice": 1, id: 2, "operator.": 2, "OPERATOR.user": 1, "nothing": 0, "%": 0} {
+		if got := a.ok("GET", "/api/audit?q="+url.QueryEscape(q), nil)["Events"].([]any); len(got) != want {
+			t.Fatalf("search %q: %d events, want %d", q, len(got), want)
+		}
+	}
+}
+
+func TestLogRetention(t *testing.T) {
+	now := time.Unix(2_000_000_000, 0)
+	_, st, srv := newServerWith(t, server.Config{Now: func() time.Time { return now }, ActivityRetention: 24 * time.Hour})
+	old, recent := now.Add(-366*24*time.Hour).Unix(), now.Add(-2*time.Hour).Unix()
+	for _, at := range []int64{old, old, recent} {
+		if _, err := st.DB.Exec(`INSERT INTO audit_events(tenant_id,time,action) VALUES('t',?,'x')`, at); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, at := range []int64{now.Add(-25 * time.Hour).Unix(), recent} {
+		if _, err := st.DB.Exec(`INSERT INTO activity(volume_id,link_id,action,created) VALUES('v','l','rename',?)`, at); err != nil {
+			t.Fatal(err)
+		}
+	}
+	audit, activity, err := srv.PruneLogs(context.Background())
+	if err != nil || audit != 2 || activity != 1 {
+		t.Fatalf("pruned %d audit, %d activity: %v", audit, activity, err)
+	}
+	var n int
+	st.DB.QueryRow(`SELECT (SELECT COUNT(*) FROM audit_events) + (SELECT COUNT(*) FROM activity)`).Scan(&n)
+	if n != 2 {
+		t.Fatalf("rows left: %d", n)
 	}
 }
