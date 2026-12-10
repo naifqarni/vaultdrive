@@ -28,6 +28,7 @@ DELETE /drive/shares/{shareID}
 DELETE /drive/shares/{shareID}/files/{linkID}/revisions/{revisionID}
 DELETE /drive/shares/{shareID}/trash
 DELETE /drive/shares/{shareID}/urls/{urlID}
+DELETE /drive/v2/favorites/{volumeID}/{linkID}
 DELETE /drive/v2/shares/{shareID}/external-invitations/{invitationID}
 DELETE /drive/v2/shares/{shareID}/invitations/{invitationID}
 DELETE /drive/v2/shares/{shareID}/members/{memberID}
@@ -183,8 +184,10 @@ GET /drive/v2/activity
 GET /drive/v2/activity/settings
 GET /drive/v2/checklist/get-started
 GET /drive/v2/devices
+GET /drive/v2/favorites
 GET /drive/v2/onboarding
 GET /drive/v2/onboarding/fresh-account
+GET /drive/v2/recent
 GET /drive/v2/shared-bookmarks
 GET /drive/v2/sharedwithme
 GET /drive/v2/shares/external-invitations
@@ -511,6 +514,7 @@ PUT /drive/shares/{shareID}/trash/restore_multiple
 PUT /drive/shares/{shareID}/urls/{urlID}
 PUT /drive/urls/{token}/links/{linkID}/rename
 PUT /drive/v2/activity/settings
+PUT /drive/v2/favorites/{volumeID}/{linkID}
 PUT /drive/v2/shares/{shareID}/external-invitations/{invitationID}
 PUT /drive/v2/shares/{shareID}/invitations/{invitationID}
 PUT /drive/v2/shares/{shareID}/members/{memberID}
