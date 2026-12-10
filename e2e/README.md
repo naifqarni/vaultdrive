@@ -172,6 +172,20 @@ folder; and an upload cancelled midway and started again. Each flow fails on an 
 The flows share one signed-in page and build on each other, so they run in order. When one
 fails, the ones after it are reported as `not run`.
 
+`tests/concurrency.spec.ts` covers large and interrupted uploads and concurrent edits, in a folder
+`e2e-cc-<run>` it deletes at the end. Uploads: a large file (`E2E_CC_LARGE_MB`, default 300 MiB)
+compared by SHA-256 after download; an upload with the browser offline for 8 s mid-way; block
+uploads answered with an injected 500; an upload across a server restart (needs
+`E2E_VAULTDRIVE_BIN` and `E2E_DATA`; the user presses Retry once, as the client gives up when the
+server is unreachable); 50 files at once, none lost or listed twice; an upload into a folder that a
+second tab moves meanwhile, and into one a second tab deletes for good (the used space comes back
+to what it was). Concurrency, with two tabs of one user: both rename one file, both create a
+folder of one name (one gets 422/2500 with `ConflictLinkID`), one trashes while the other
+renames, both upload a new version of one file (both versions are kept), and changes show up in
+the other tab without a reload. With `E2E_SHARE_MEMBER` (scripts/sharing-users.sh), the owner
+shares a folder with an editor and moves it while the editor uploads into it, both rename one
+file, and the editor trashes while the owner renames. Every 5xx fails the flow it happened in.
+
 `tests/watermark.spec.ts` checks watermarking (docs/watermark.md): it uploads an image, a PDF and
 a text file into a new folder, shares it, sets a custom watermark in the sharing settings, checks
 that the owner sees none, then opens the public link in a fresh browser, where the image is
