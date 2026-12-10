@@ -163,6 +163,16 @@ func (s *Server) authInfo(c *ctx) (J, error) {
 			err = sql.ErrNoRows
 		}
 	}
+	if err == nil && !reauth {
+		// An organization that requires single sign-on: its members'
+		// passwords stop signing them in (sso.go).
+		if refused, rerr := s.passwordRefusedBySSO(s.st.DB, userID); rerr != nil {
+			return nil, rerr
+		} else if refused {
+			return nil, errf(http.StatusUnprocessableEntity, codeNotAllowed,
+				"Your organization requires single sign-on. Enter your email address and sign in through your organization")
+		}
+	}
 	if errors.Is(err, sql.ErrNoRows) {
 		// Answer unknown names with stable fake parameters, so the response
 		// does not reveal which accounts exist.
