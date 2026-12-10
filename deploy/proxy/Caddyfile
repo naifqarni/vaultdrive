@@ -122,6 +122,12 @@
 			try_files {path} /urls.html
 			file_server
 		}
+		# The office editor (web/office): its build ships Brotli copies of its large scripts.
+		handle /assets/office/* {
+			file_server {
+				precompressed br
+			}
+		}
 		handle @asset {
 			file_server
 		}

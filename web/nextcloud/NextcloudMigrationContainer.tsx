@@ -1,0 +1,1097 @@
+// Moving from Nextcloud: a vaultdrive addition, copied into the Drive app by
+// web/scripts/nextcloud-migration.mjs. See docs/nextcloud-migration.md.
+//
+// - NextcloudMigrationPrompt asks, the first time someone opens Drive, whether they want to bring
+//   their files over from the organization's Nextcloud server (when the server names one).
+// - NextcloudMigrationSidebarItem is the way back to the page later.
+// - The page signs in to Nextcloud, lists the files, downloads each one through the vaultdrive
+//   server's relay (GET /drive/v2/migration/nextcloud/file, which keeps nothing) and uploads it
+//   with the Drive SDK, which encrypts the file and its name on this device as every upload is.
+//   Folders are made as they were, and shares are made again where they can be.
+//
+// Resuming: what is already in Drive with the same name and size is skipped, so a move that was
+// stopped, or a tab that was closed, picks up where it was by starting again. A file that changed
+// in Nextcloud since gets a new revision. The Nextcloud sign-in is kept in this tab only
+// (sessionStorage) and the app password is deleted in Nextcloud when the move is done.
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Navigate, Route, Routes, useNavigate } from 'react-router-dom-v5-compat';
+
+import { c, msgid, ngettext } from 'ttag';
+
+import { useUser } from '@proton/account/user/hooks';
+import { useApi } from '@proton/app-context/useApi';
+import { Button } from '@proton/atoms/Button/Button';
+import { CircleLoader } from '@proton/atoms/CircleLoader/CircleLoader';
+import SettingsLink from '@proton/components/components/link/SettingsLink';
+import ModalTwo from '@proton/components/components/modalTwo/Modal';
+import ModalTwoContent from '@proton/components/components/modalTwo/ModalContent';
+import ModalTwoFooter from '@proton/components/components/modalTwo/ModalFooter';
+import ModalTwoHeader from '@proton/components/components/modalTwo/ModalHeader';
+import useAppTitle from '@proton/components/hooks/useAppTitle';
+import useAuthentication from '@proton/components/hooks/useAuthentication';
+import {
+    MemberRole,
+    type NodeEntity,
+    NodeType,
+    NodeWithSameNameExistsValidationError,
+    getDrive,
+} from '@proton/drive/sdk';
+import { IcArrowsSwitch } from '@proton/icons/icons/IcArrowsSwitch';
+import humanSize from '@proton/shared/lib/helpers/humanSize';
+import { MNEMONIC_STATUS } from '@proton/shared/lib/interfaces/User';
+
+import { ToolbarRow } from '../statelessComponents/ToolbarRow/ToolbarRow';
+
+const BASE = 'drive/v2/migration/nextcloud';
+const API_PREFIX = '/api/';
+const AUTH_KEY = 'vd-nextcloud-auth';
+const FILE_CONCURRENCY = 3;
+const LIST_CONCURRENCY = 4;
+const RETRIES = 3;
+const DEST_NAME = 'Nextcloud';
+
+type MigrationState = {
+    Available: boolean;
+    ServerURL: string;
+    Prompt: boolean;
+    State: '' | 'later' | 'declined' | 'in_progress' | 'done';
+    Folders: number;
+    Files: number;
+    Bytes: number;
+    DoneFiles: number;
+    DoneBytes: number;
+    FailedFiles: number;
+    SharesDone: number;
+    SharesSkipped: number;
+    Finished: number;
+};
+
+type NCAuth = { login: string; password: string; user: string; displayName: string; fromLoginFlow: boolean };
+
+type NCItem = {
+    Path: string;
+    Name: string;
+    IsFolder: boolean;
+    Size: number;
+    ModifyTime: number;
+    MIMEType: string;
+};
+
+type NCShare = {
+    Path: string;
+    IsFolder: boolean;
+    ShareType: number;
+    ShareWith: string;
+    DisplayName: string;
+    Email: string;
+    Permissions: number;
+    ExpireTime: number;
+    HasPassword: boolean;
+};
+
+type Failure = { path: string; error: string };
+
+const SHARE_USER = 0;
+const SHARE_PUBLIC_LINK = 3;
+const SHARE_EMAIL = 4;
+const PERMISSION_UPDATE = 2;
+
+const authHeader = (a: { login: string; password: string }) => ({
+    'X-Nextcloud-Auth': btoa(String.fromCharCode(...new TextEncoder().encode(`${a.login}:${a.password}`))),
+});
+
+const loadAuth = (): NCAuth | undefined => {
+    try {
+        const raw = sessionStorage.getItem(AUTH_KEY);
+        return raw ? (JSON.parse(raw) as NCAuth) : undefined;
+    } catch {
+        return undefined;
+    }
+};
+
+const saveAuth = (a: NCAuth | undefined) => {
+    try {
+        if (a) {
+            sessionStorage.setItem(AUTH_KEY, JSON.stringify(a));
+        } else {
+            sessionStorage.removeItem(AUTH_KEY);
+        }
+    } catch {
+        // Private windows may refuse storage; the sign-in then lasts as long as the page.
+    }
+};
+
+const errorText = (e: unknown): string => {
+    const anyE = e as { data?: { Error?: string }; message?: string };
+    return anyE?.data?.Error || anyE?.message || String(e);
+};
+
+const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+const hostOf = (url: string) => {
+    try {
+        return new URL(url).host;
+    } catch {
+        return url;
+    }
+};
+
+const nodeName = (n: NodeEntity) => (n.name.ok ? n.name.value : undefined);
+
+/** Runs fn over items, at most `limit` at a time, until done or the signal aborts. */
+const pool = async <T,>(items: T[], limit: number, signal: AbortSignal, fn: (item: T) => Promise<void>) => {
+    let next = 0;
+    const worker = async () => {
+        while (!signal.aborted && next < items.length) {
+            const item = items[next++];
+            await fn(item);
+        }
+    };
+    await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker));
+};
+
+const useMigrationApi = () => {
+    const api = useApi();
+    const getState = useCallback(
+        () => api<{ Migration: MigrationState }>({ url: BASE, method: 'get', silence: true }).then((r) => r.Migration),
+        [api]
+    );
+    const putState = useCallback(
+        (data: Partial<MigrationState>) =>
+            api<{ Migration: MigrationState }>({ url: BASE, method: 'put', data, silence: true }).then((r) => r.Migration),
+        [api]
+    );
+    return { api, getState, putState };
+};
+
+// ---- First sign-in prompt ----
+
+export const NextcloudMigrationPrompt = () => {
+    const { getState, putState } = useMigrationApi();
+    const navigate = useNavigate();
+    const [state, setState] = useState<MigrationState>();
+    const [open, setOpen] = useState(false);
+
+    useEffect(() => {
+        if (window.location.pathname.includes('/migrate-nextcloud')) {
+            return;
+        }
+        let cancelled = false;
+        let timer: ReturnType<typeof setTimeout>;
+        // Once the app is up and no other dialog (such as Drive's welcome) is open, so the question
+        // doesn't fight them for attention.
+        const ask = () => {
+            if (cancelled) {
+                return;
+            }
+            if (document.querySelector('.modal-two')) {
+                timer = setTimeout(ask, 1500);
+                return;
+            }
+            void getState()
+                .then((s) => {
+                    if (!cancelled && s.Prompt) {
+                        setState(s);
+                        setOpen(true);
+                    }
+                })
+                .catch(() => undefined);
+        };
+        timer = setTimeout(ask, 1500);
+        return () => {
+            cancelled = true;
+            clearTimeout(timer);
+        };
+    }, [getState]);
+
+    if (!state || !open) {
+        return null;
+    }
+    const host = hostOf(state.ServerURL);
+    const resuming = state.State === 'in_progress';
+    const answer = (s: MigrationState['State']) => {
+        setOpen(false);
+        void putState({ State: s }).catch(() => undefined);
+    };
+
+    return (
+        <ModalTwo open={open} onClose={() => answer('later')} size="medium" data-testid="nextcloud-prompt">
+            <ModalTwoHeader
+                title={
+                    resuming
+                        ? c('vd:Migration').t`Finish moving your files from Nextcloud?`
+                        : c('vd:Migration').t`Move your files from Nextcloud?`
+                }
+            />
+            <ModalTwoContent>
+                {resuming ? (
+                    <p className="mt-0">
+                        {c('vd:Migration')
+                            .t`You started moving your files from ${host} and the move did not finish. Continue where it stopped: what is already here is skipped.`}
+                    </p>
+                ) : (
+                    <>
+                        <p className="mt-0">
+                            {c('vd:Migration')
+                                .t`If you used Nextcloud at ${host}, your files and folders can be copied here, as they are.`}
+                        </p>
+                        <p className="color-weak">
+                            {c('vd:Migration')
+                                .t`Each file is encrypted on this device before it is stored, like everything in your drive. Nothing is deleted from Nextcloud.`}
+                        </p>
+                    </>
+                )}
+            </ModalTwoContent>
+            <ModalTwoFooter>
+                {resuming ? (
+                    <Button onClick={() => answer('in_progress')}>{c('vd:Migration').t`Later`}</Button>
+                ) : (
+                    <div className="flex gap-2">
+                        <Button onClick={() => answer('declined')} data-testid="nextcloud-prompt-never">
+                            {c('vd:Migration').t`I don't use Nextcloud`}
+                        </Button>
+                        <Button onClick={() => answer('later')}>{c('vd:Migration').t`Not now`}</Button>
+                    </div>
+                )}
+                <Button
+                    color="norm"
+                    data-testid="nextcloud-prompt-yes"
+                    onClick={() => {
+                        setOpen(false);
+                        navigate('/migrate-nextcloud');
+                    }}
+                >
+                    {resuming ? c('vd:Migration').t`Continue` : c('vd:Migration').t`Move my files`}
+                </Button>
+            </ModalTwoFooter>
+        </ModalTwo>
+    );
+};
+
+// ---- Sidebar entry ----
+
+export const NextcloudMigrationSidebarItem = ({
+    render,
+}: {
+    render: (label: string) => JSX.Element;
+}) => {
+    const { getState } = useMigrationApi();
+    const [available, setAvailable] = useState(false);
+    useEffect(() => {
+        void getState()
+            .then((s) => setAvailable(s.Available && s.State !== 'declined'))
+            .catch(() => undefined);
+    }, [getState]);
+    return available ? render(c('vd:Migration').t`Move from Nextcloud`) : null;
+};
+
+export const NextcloudMigrationIcon = IcArrowsSwitch;
+
+// ---- The page ----
+
+type Phase = 'intro' | 'connect' | 'scan' | 'ready' | 'moving' | 'paused' | 'shares' | 'done';
+
+type Progress = {
+    folders: number;
+    files: number;
+    bytes: number;
+    doneFiles: number;
+    doneBytes: number;
+    skippedFiles: number;
+    sharesDone: number;
+    sharesSkipped: number;
+    current: string[];
+};
+
+const emptyProgress = (): Progress => ({
+    folders: 0,
+    files: 0,
+    bytes: 0,
+    doneFiles: 0,
+    doneBytes: 0,
+    skippedFiles: 0,
+    sharesDone: 0,
+    sharesSkipped: 0,
+    current: [],
+});
+
+const MigrationView = () => {
+    useAppTitle(c('vd:Migration').t`Move from Nextcloud`);
+    const { api, getState, putState } = useMigrationApi();
+    const authentication = useAuthentication();
+    const [user] = useUser();
+    const navigate = useNavigate();
+
+    const [server, setServer] = useState<MigrationState>();
+    const [phase, setPhase] = useState<Phase>('intro');
+    const [auth, setAuth] = useState<NCAuth | undefined>(loadAuth);
+    const [error, setError] = useState<string>();
+    const [busy, setBusy] = useState(false);
+    const [manual, setManual] = useState(false);
+    const [login, setLogin] = useState('');
+    const [password, setPassword] = useState('');
+    const [recoveryAck, setRecoveryAck] = useState(false);
+    const [progress, setProgress] = useState<Progress>(emptyProgress);
+    const [failures, setFailures] = useState<Failure[]>([]);
+    const [skippedShares, setSkippedShares] = useState<{ path: string; reason: string }[]>([]);
+    const [destUid, setDestUid] = useState<string>();
+
+    const items = useRef<NCItem[]>([]);
+    const nodeByPath = useRef(new Map<string, string>()); // Nextcloud path -> Drive node UID
+    const childrenCache = useRef(new Map<string, Map<string, NodeEntity>>()); // folder UID -> name -> node
+    const abort = useRef<AbortController>();
+    const prog = useRef<Progress>(emptyProgress());
+    const lastReport = useRef(0);
+
+    const hasRecoveryPhrase = user?.MnemonicStatus === MNEMONIC_STATUS.SET;
+
+    useEffect(() => {
+        void getState()
+            .then((s) => {
+                setServer(s);
+                if (s.State === 'done') {
+                    setPhase('done');
+                    setProgress((p) => ({ ...p, files: s.Files, doneFiles: s.DoneFiles, doneBytes: s.DoneBytes, bytes: s.Bytes, sharesDone: s.SharesDone, sharesSkipped: s.SharesSkipped }));
+                }
+            })
+            .catch((e) => setError(errorText(e)));
+        return () => abort.current?.abort();
+    }, [getState]);
+
+    const bump = useCallback((change: (p: Progress) => void) => {
+        change(prog.current);
+        setProgress({ ...prog.current, current: [...prog.current.current] });
+    }, []);
+
+    const report = useCallback(
+        async (force = false, extra: Partial<MigrationState> = {}) => {
+            const now = Date.now();
+            if (!force && now - lastReport.current < 5000) {
+                return;
+            }
+            lastReport.current = now;
+            const p = prog.current;
+            await putState({
+                Folders: p.folders,
+                Files: p.files,
+                Bytes: p.bytes,
+                DoneFiles: p.doneFiles,
+                DoneBytes: p.doneBytes,
+                SharesDone: p.sharesDone,
+                SharesSkipped: p.sharesSkipped,
+                ...extra,
+            })
+                .then(setServer)
+                .catch(() => undefined);
+        },
+        [putState]
+    );
+
+    const relay = useCallback(
+        <T,>(path: string, data: object = {}) =>
+            api<T>({ url: `${BASE}/${path}`, method: 'post', data, headers: auth ? authHeader(auth) : {}, silence: true }),
+        [api, auth]
+    );
+
+    // ---- Connecting ----
+
+    const connected = async (a: Omit<NCAuth, 'user' | 'displayName'>) => {
+        const r = await api<{ User: { ID: string; DisplayName: string } }>({
+            url: `${BASE}/connect`,
+            method: 'post',
+            data: {},
+            headers: authHeader(a),
+            silence: true,
+        });
+        const full = { ...a, user: r.User.ID, displayName: r.User.DisplayName };
+        saveAuth(full);
+        setAuth(full);
+        return full;
+    };
+
+    const signInWithNextcloud = async () => {
+        setError(undefined);
+        setBusy(true);
+        // Open the window now, in the click, so the browser doesn't block it.
+        const popup = window.open('about:blank', '_blank');
+        try {
+            const start = await api<{ LoginURL: string; Token: string }>({
+                url: `${BASE}/login`,
+                method: 'post',
+                data: {},
+                silence: true,
+            });
+            if (popup) {
+                popup.location.href = start.LoginURL;
+            } else {
+                window.open(start.LoginURL, '_blank');
+            }
+            const until = Date.now() + 20 * 60 * 1000;
+            while (Date.now() < until) {
+                await sleep(2000);
+                const r = await api<{ Done: boolean; LoginName?: string; AppPassword?: string }>({
+                    url: `${BASE}/login/poll`,
+                    method: 'post',
+                    data: { Token: start.Token },
+                    silence: true,
+                });
+                if (r.Done && r.LoginName && r.AppPassword) {
+                    popup?.close();
+                    await connected({ login: r.LoginName, password: r.AppPassword, fromLoginFlow: true });
+                    setPhase('scan');
+                    return;
+                }
+                if (popup?.closed) {
+                    // The person may have finished just as they closed it: one last look.
+                    continue;
+                }
+            }
+            setError(c('vd:Migration').t`The Nextcloud sign-in took too long. Try again.`);
+        } catch (e) {
+            popup?.close();
+            setError(errorText(e));
+        } finally {
+            setBusy(false);
+        }
+    };
+
+    const signInWithAppPassword = async () => {
+        setError(undefined);
+        setBusy(true);
+        try {
+            await connected({ login: login.trim(), password: password.trim(), fromLoginFlow: false });
+            setPassword('');
+            setPhase('scan');
+        } catch (e) {
+            setError(errorText(e));
+        } finally {
+            setBusy(false);
+        }
+    };
+
+    // ---- Scanning ----
+
+    const scan = useCallback(async () => {
+        if (!auth) {
+            setPhase('connect');
+            return;
+        }
+        setError(undefined);
+        const ac = new AbortController();
+        abort.current = ac;
+        prog.current = emptyProgress();
+        bump(() => undefined);
+        const found: NCItem[] = [];
+        let queue = ['/'];
+        try {
+            while (queue.length && !ac.signal.aborted) {
+                const next: string[] = [];
+                await pool(queue, LIST_CONCURRENCY, ac.signal, async (folder) => {
+                    const r = await relay<{ Items: NCItem[] }>('list', { User: auth.user, Path: folder });
+                    for (const it of r.Items) {
+                        found.push(it);
+                        if (it.IsFolder) {
+                            next.push(it.Path);
+                        }
+                    }
+                    bump((p) => {
+                        for (const it of r.Items) {
+                            if (it.IsFolder) {
+                                p.folders++;
+                            } else {
+                                p.files++;
+                                p.bytes += it.Size;
+                            }
+                        }
+                    });
+                });
+                queue = next;
+            }
+            // Parents before children, so every folder exists before what goes in it.
+            found.sort((a, b) => a.Path.split('/').length - b.Path.split('/').length || a.Path.localeCompare(b.Path));
+            items.current = found;
+            if (!ac.signal.aborted) {
+                setPhase('ready');
+            }
+        } catch (e) {
+            const msg = errorText(e);
+            setError(msg);
+            if ((e as { data?: { Code?: number } })?.data?.Code === 8002) {
+                saveAuth(undefined);
+                setAuth(undefined);
+                setPhase('connect');
+            }
+        }
+    }, [auth, bump, relay]);
+
+    useEffect(() => {
+        if (phase === 'scan') {
+            void scan();
+        }
+    }, [phase, scan]);
+
+    // ---- Moving ----
+
+    const children = async (folderUid: string) => {
+        let m = childrenCache.current.get(folderUid);
+        if (!m) {
+            m = new Map();
+            for await (const n of getDrive().iterateFolderChildren(folderUid)) {
+                const name = nodeName(n);
+                if (name !== undefined && !n.trashTime) {
+                    m.set(name, n);
+                }
+            }
+            childrenCache.current.set(folderUid, m);
+        }
+        return m;
+    };
+
+    const ensureFolder = async (parentUid: string, name: string) => {
+        const kids = await children(parentUid);
+        const existing = kids.get(name);
+        if (existing && existing.type === NodeType.Folder) {
+            return existing.uid;
+        }
+        let folderName = name;
+        if (existing) {
+            // A file of that name is in the way: keep both.
+            folderName = await getDrive().getAvailableName(parentUid, name, NodeType.Folder);
+        }
+        const node = await getDrive().createFolder(parentUid, folderName);
+        kids.set(folderName, node);
+        return node.uid;
+    };
+
+    // fetchFile gets one file from Nextcloud through the relay, refreshing the session once if it expired.
+    const fetchFile = async (item: NCItem, signal: AbortSignal) => {
+        const url = `${API_PREFIX}${BASE}/file?User=${encodeURIComponent(auth!.user)}&Path=${encodeURIComponent(item.Path)}`;
+        const go = () =>
+            fetch(url, {
+                headers: { 'x-pm-uid': authentication.UID, ...authHeader(auth!) },
+                credentials: 'include',
+                signal,
+            });
+        let resp = await go();
+        if (resp.status === 401) {
+            await getState(); // lets the app refresh its access token
+            resp = await go();
+        }
+        if (!resp.ok || !resp.body) {
+            let msg = `${resp.status}`;
+            try {
+                msg = (await resp.json()).Error || msg;
+            } catch {
+                // not JSON
+            }
+            throw new Error(msg);
+        }
+        return resp;
+    };
+
+    const uploadOne = async (item: NCItem, parentUid: string, signal: AbortSignal) => {
+        const kids = await children(parentUid);
+        const existing = kids.get(item.Name);
+        if (existing && existing.type === NodeType.File && existing.activeRevision?.claimedSize === item.Size) {
+            nodeByPath.current.set(item.Path, existing.uid);
+            return 'skipped' as const;
+        }
+        const metadata = {
+            mediaType: item.MIMEType || 'application/octet-stream',
+            expectedSize: item.Size,
+            modificationTime: new Date((item.ModifyTime || Date.now() / 1000) * 1000),
+        };
+        let started = 0;
+        const run = async (overrideDraft: boolean) => {
+            const resp = await fetchFile(item, signal);
+            const drive = getDrive();
+            const uploader =
+                existing && existing.type === NodeType.File
+                    ? await drive.getFileRevisionUploader(existing.uid, metadata, signal)
+                    : await drive.getFileUploader(
+                          parentUid,
+                          existing ? await drive.getAvailableName(parentUid, item.Name, NodeType.File) : item.Name,
+                          { ...metadata, overrideExistingDraftByOtherClient: overrideDraft },
+                          signal
+                      );
+            const controller = await uploader.uploadFromStream(resp.body!, [], (uploaded) => {
+                bump((p) => {
+                    p.doneBytes += uploaded - started;
+                });
+                started = uploaded;
+            });
+            return controller.completion();
+        };
+        try {
+            const { nodeUid } = await run(false).catch(async (e) => {
+                // An upload of this file that a closed tab left unfinished: replace it.
+                if (e instanceof NodeWithSameNameExistsValidationError && e.isUnfinishedUpload) {
+                    bump((p) => {
+                        p.doneBytes -= started;
+                    });
+                    started = 0;
+                    return run(true);
+                }
+                throw e;
+            });
+            nodeByPath.current.set(item.Path, nodeUid);
+            return 'uploaded' as const;
+        } catch (e) {
+            bump((p) => {
+                p.doneBytes -= started;
+            });
+            throw e;
+        }
+    };
+
+    const destination = async () => {
+        if (destUid) {
+            return destUid;
+        }
+        const root = await getDrive().getMyFilesRootFolder();
+        const uid = await ensureFolder(root.uid, DEST_NAME);
+        setDestUid(uid);
+        return uid;
+    };
+
+    const move = async (only?: Set<string>) => {
+        if (!auth) {
+            setPhase('connect');
+            return;
+        }
+        setError(undefined);
+        setPhase('moving');
+        const ac = new AbortController();
+        abort.current = ac;
+        childrenCache.current.clear();
+        const all = items.current;
+        const p = prog.current;
+        p.files = all.filter((i) => !i.IsFolder).length;
+        p.folders = all.length - p.files;
+        p.bytes = all.reduce((n, i) => n + (i.IsFolder ? 0 : i.Size), 0);
+        if (!only) {
+            p.doneFiles = 0;
+            p.doneBytes = 0;
+            p.skippedFiles = 0;
+            p.sharesDone = 0;
+            p.sharesSkipped = 0;
+        }
+        bump(() => undefined);
+        await report(true, { State: 'in_progress' });
+        const failed: Failure[] = only ? failures.filter((f) => !only.has(f.path)) : [];
+        try {
+            const dest = await destination();
+            nodeByPath.current.set('', dest);
+            // Folders first, level by level.
+            for (const folder of all.filter((i) => i.IsFolder)) {
+                if (ac.signal.aborted) {
+                    break;
+                }
+                const parent = nodeByPath.current.get(folder.Path.slice(0, folder.Path.lastIndexOf('/')));
+                if (!parent) {
+                    failed.push({ path: folder.Path, error: c('vd:Migration').t`Its folder could not be made` });
+                    continue;
+                }
+                try {
+                    nodeByPath.current.set(folder.Path, await ensureFolder(parent, folder.Name));
+                } catch (e) {
+                    failed.push({ path: folder.Path, error: errorText(e) });
+                }
+            }
+            const files = all.filter((i) => !i.IsFolder && (!only || only.has(i.Path)));
+            await pool(files, FILE_CONCURRENCY, ac.signal, async (item) => {
+                const parent = nodeByPath.current.get(item.Path.slice(0, item.Path.lastIndexOf('/')));
+                if (!parent) {
+                    failed.push({ path: item.Path, error: c('vd:Migration').t`Its folder could not be made` });
+                    return;
+                }
+                bump((q) => q.current.push(item.Path));
+                try {
+                    for (let attempt = 1; ; attempt++) {
+                        try {
+                            const result = await uploadOne(item, parent, ac.signal);
+                            bump((q) => {
+                                q.doneFiles++;
+                                if (result === 'skipped') {
+                                    q.skippedFiles++;
+                                    q.doneBytes += item.Size;
+                                }
+                            });
+                            break;
+                        } catch (e) {
+                            if (ac.signal.aborted) {
+                                return;
+                            }
+                            if (attempt >= RETRIES) {
+                                failed.push({ path: item.Path, error: errorText(e) });
+                                break;
+                            }
+                            await sleep(1000 * 2 ** attempt);
+                        }
+                    }
+                } finally {
+                    bump((q) => {
+                        q.current = q.current.filter((x) => x !== item.Path);
+                    });
+                    void report();
+                }
+            });
+        } catch (e) {
+            setError(errorText(e));
+        }
+        setFailures(failed);
+        await report(true, { FailedFiles: failed.length });
+        if (ac.signal.aborted) {
+            setPhase('paused');
+            return;
+        }
+        await recreateShares();
+    };
+
+    // ---- Shares ----
+
+    const recreateShares = async () => {
+        if (!auth) {
+            return;
+        }
+        setPhase('shares');
+        const skipped: { path: string; reason: string }[] = [];
+        let shares: NCShare[] = [];
+        try {
+            shares = (await relay<{ Shares: NCShare[] }>('shares')).Shares;
+        } catch (e) {
+            const why = errorText(e);
+            skipped.push({ path: '', reason: c('vd:Migration').t`The list of shares could not be read: ${why}` });
+        }
+        const drive = getDrive();
+        for (const sh of shares) {
+            const uid = nodeByPath.current.get(sh.Path.replace(/\/+$/, ''));
+            const role = sh.Permissions & PERMISSION_UPDATE ? MemberRole.Editor : MemberRole.Viewer;
+            let reason: string | undefined;
+            try {
+                if (!uid) {
+                    reason = c('vd:Migration').t`Not moved`;
+                } else if ((sh.ShareType === SHARE_USER || sh.ShareType === SHARE_EMAIL) && sh.Email) {
+                    if (sh.Email.toLowerCase() === (user?.Email || '').toLowerCase()) {
+                        reason = c('vd:Migration').t`Shared with yourself`;
+                    } else {
+                        await drive.shareNode(uid, { users: [{ email: sh.Email, role }] });
+                    }
+                } else if (sh.ShareType === SHARE_USER) {
+                    const name = sh.DisplayName || sh.ShareWith;
+                    reason = c('vd:Migration').t`No email address for ${name}`;
+                } else if (sh.ShareType === SHARE_PUBLIC_LINK) {
+                    if (sh.HasPassword) {
+                        // Nextcloud keeps only a hash of the password: it can't be carried over, and
+                        // the link must not become open to anyone.
+                        reason = c('vd:Migration').t`Public link with a password: make it again by hand`;
+                    } else {
+                        await drive.shareNode(uid, {
+                            urlAccess: {
+                                role: MemberRole.Viewer,
+                                expiration: sh.ExpireTime ? new Date(sh.ExpireTime * 1000) : undefined,
+                            },
+                        });
+                    }
+                } else {
+                    reason = c('vd:Migration').t`Group and other shares are not moved: share with a team instead`;
+                }
+            } catch (e) {
+                reason = errorText(e);
+            }
+            if (reason) {
+                const who = sh.ShareType === SHARE_USER || sh.ShareType === SHARE_EMAIL ? sh.Email || sh.ShareWith : '';
+                skipped.push({ path: sh.Path, reason: who ? `${who}: ${reason}` : reason });
+                bump((p) => p.sharesSkipped++);
+            } else {
+                bump((p) => p.sharesDone++);
+            }
+        }
+        setSkippedShares(skipped);
+        await report(true, { State: 'done' });
+        // Leave no access to Nextcloud behind.
+        if (auth.fromLoginFlow) {
+            await relay('disconnect').catch(() => undefined);
+        }
+        saveAuth(undefined);
+        setAuth(undefined);
+        setPhase('done');
+    };
+
+    const stop = () => abort.current?.abort();
+
+    const pct = progress.bytes ? Math.min(100, Math.round((progress.doneBytes / progress.bytes) * 100)) : 0;
+    const host = server ? hostOf(server.ServerURL) : '';
+    const failedPaths = useMemo(() => new Set(failures.map((f) => f.path)), [failures]);
+
+    if (!server) {
+        return (
+            <div className="flex justify-center py-8">
+                {error ? <p className="color-danger">{error}</p> : <CircleLoader />}
+            </div>
+        );
+    }
+    if (!server.Available) {
+        return <Navigate to="/" replace />;
+    }
+
+    const folderCount = progress.folders;
+    const fileCount = progress.files;
+    const doneCount = progress.doneFiles;
+    const skippedCount = progress.skippedFiles;
+    const sharesDone = progress.sharesDone;
+    const totalSize = humanSize({ bytes: progress.bytes });
+    const doneSize = humanSize({ bytes: progress.doneBytes });
+    const lastDone = server.DoneFiles;
+    const lastTotal = server.Files;
+    const ncName = auth?.displayName || auth?.login || '';
+    const destName = DEST_NAME;
+    const doneText = ngettext(msgid`${doneCount} of ${fileCount} file`, `${doneCount} of ${fileCount} files`, fileCount);
+
+    return (
+        <>
+            <ToolbarRow titleArea={<span className="text-strong pl-1">{c('vd:Migration').t`Move from Nextcloud`}</span>} toolbar={null} />
+            <div className="flex-1 overflow-auto px-4 pb-4" data-testid="nextcloud-migration">
+                <div style={{ maxWidth: '44rem' }}>
+                    {error && (
+                        <p className="color-danger" role="alert" data-testid="nextcloud-error">
+                            {error}
+                        </p>
+                    )}
+
+                    {phase === 'intro' && (
+                        <section>
+                            <p>
+                                {c('vd:Migration')
+                                    .t`Copy your files and folders from Nextcloud at ${host} into a folder named "${destName}" in My files. Each file is encrypted on this device before it is stored. Nothing is changed or deleted in Nextcloud.`}
+                            </p>
+                            <p className="color-weak">
+                                {c('vd:Migration')
+                                    .t`Keep this tab open while it runs. You can stop at any time and continue later: what was already copied is skipped.`}
+                            </p>
+                            {!hasRecoveryPhrase && (
+                                <div className="border border-warning rounded p-3 my-4" data-testid="nextcloud-recovery">
+                                    <p className="text-bold mt-0">{c('vd:Migration').t`First, save your recovery phrase`}</p>
+                                    <p>
+                                        {c('vd:Migration')
+                                            .t`Your files are encrypted with keys only you hold. If you forget your password, the recovery phrase is the only way to get your files back. Nobody else, not even the administrators, can.`}
+                                    </p>
+                                    <div className="flex gap-2 items-center">
+                                        <SettingsLink path="/recovery" className="button button-medium button-solid-norm">
+                                            {c('vd:Migration').t`Set up the recovery phrase`}
+                                        </SettingsLink>
+                                        <label className="flex items-center gap-2">
+                                            <input
+                                                type="checkbox"
+                                                checked={recoveryAck}
+                                                onChange={(e) => setRecoveryAck(e.target.checked)}
+                                                data-testid="nextcloud-recovery-ack"
+                                            />
+                                            {c('vd:Migration').t`I'll do it later`}
+                                        </label>
+                                    </div>
+                                </div>
+                            )}
+                            {server.State === 'in_progress' && server.Files > 0 && (
+                                <p data-testid="nextcloud-resume-note">
+                                    {c('vd:Migration')
+                                        .t`Last time, ${lastDone} of ${lastTotal} files were copied. Continue to copy the rest.`}
+                                </p>
+                            )}
+                            <Button
+                                color="norm"
+                                disabled={!hasRecoveryPhrase && !recoveryAck}
+                                onClick={() => setPhase(auth ? 'scan' : 'connect')}
+                                data-testid="nextcloud-start"
+                            >
+                                {server.State === 'in_progress' ? c('vd:Migration').t`Continue` : c('vd:Migration').t`Start`}
+                            </Button>
+                        </section>
+                    )}
+
+                    {phase === 'connect' && (
+                        <section>
+                            <h2 className="text-lg text-bold">{c('vd:Migration').t`Sign in to Nextcloud`}</h2>
+                            <p>
+                                {c('vd:Migration')
+                                    .t`A Nextcloud window opens: sign in there as you always do and grant access. This window then carries on by itself.`}
+                            </p>
+                            <Button color="norm" loading={busy && !manual} disabled={busy} onClick={() => void signInWithNextcloud()} data-testid="nextcloud-signin">
+                                {c('vd:Migration').t`Sign in to Nextcloud`}
+                            </Button>
+                            <p className="mt-6">
+                                <Button shape="underline" color="norm" onClick={() => setManual((m) => !m)} data-testid="nextcloud-manual">
+                                    {c('vd:Migration').t`Use an app password instead`}
+                                </Button>
+                            </p>
+                            {manual && (
+                                <form
+                                    className="flex flex-column gap-2"
+                                    style={{ maxWidth: '24rem' }}
+                                    onSubmit={(e) => {
+                                        e.preventDefault();
+                                        void signInWithAppPassword();
+                                    }}
+                                >
+                                    <p className="color-weak m-0">
+                                        {c('vd:Migration')
+                                            .t`In Nextcloud, open Personal settings, Security, and create an app password under "Devices & sessions".`}
+                                    </p>
+                                    <label>
+                                        {c('vd:Migration').t`Nextcloud user name`}
+                                        <input
+                                            className="w-full"
+                                            value={login}
+                                            onChange={(e) => setLogin(e.target.value)}
+                                            autoComplete="off"
+                                            data-testid="nextcloud-login"
+                                        />
+                                    </label>
+                                    <label>
+                                        {c('vd:Migration').t`App password`}
+                                        <input
+                                            className="w-full"
+                                            type="password"
+                                            value={password}
+                                            onChange={(e) => setPassword(e.target.value)}
+                                            autoComplete="off"
+                                            data-testid="nextcloud-password"
+                                        />
+                                    </label>
+                                    <Button type="submit" color="norm" loading={busy && manual} disabled={!login || !password} data-testid="nextcloud-connect">
+                                        {c('vd:Migration').t`Connect`}
+                                    </Button>
+                                </form>
+                            )}
+                        </section>
+                    )}
+
+                    {phase === 'scan' && (
+                        <section data-testid="nextcloud-scanning">
+                            <h2 className="text-lg text-bold">{c('vd:Migration').t`Looking through your Nextcloud files`}</h2>
+                            <div className="flex items-center gap-2">
+                                <CircleLoader />
+                                <span>
+                                    {c('vd:Migration')
+                                        .t`${folderCount} folders and ${fileCount} files found so far (${totalSize})`}
+                                </span>
+                            </div>
+                            <Button className="mt-4" onClick={stop}>{c('vd:Migration').t`Stop`}</Button>
+                        </section>
+                    )}
+
+                    {phase === 'ready' && (
+                        <section>
+                            <h2 className="text-lg text-bold">{c('vd:Migration').t`Ready to copy`}</h2>
+                            <p data-testid="nextcloud-found">
+                                {c('vd:Migration')
+                                    .t`${folderCount} folders and ${fileCount} files, ${totalSize} in all, signed in as ${ncName}.`}
+                            </p>
+                            <Button color="norm" onClick={() => void move()} data-testid="nextcloud-move">
+                                {c('vd:Migration').t`Copy everything`}
+                            </Button>
+                        </section>
+                    )}
+
+                    {(phase === 'moving' || phase === 'paused' || phase === 'shares') && (
+                        <section data-testid="nextcloud-progress">
+                            <h2 className="text-lg text-bold">
+                                {phase === 'paused'
+                                    ? c('vd:Migration').t`Stopped`
+                                    : phase === 'shares'
+                                      ? c('vd:Migration').t`Sharing as in Nextcloud`
+                                      : c('vd:Migration').t`Copying your files`}
+                            </h2>
+                            <progress className="w-full" max={100} value={pct} aria-label={c('vd:Migration').t`Progress`} />
+                            <p>
+                                {doneText} · {humanSize({ bytes: progress.doneBytes })} / {humanSize({ bytes: progress.bytes })} · {pct}%
+                            </p>
+                            {progress.current.length > 0 && (
+                                <ul className="color-weak text-sm unstyled m-0">
+                                    {progress.current.map((p) => (
+                                        <li key={p} className="text-ellipsis">
+                                            {p}
+                                        </li>
+                                    ))}
+                                </ul>
+                            )}
+                            {phase === 'moving' && (
+                                <Button className="mt-4" onClick={stop} data-testid="nextcloud-stop">
+                                    {c('vd:Migration').t`Stop`}
+                                </Button>
+                            )}
+                            {phase === 'paused' && (
+                                <Button className="mt-4" color="norm" onClick={() => void move()} data-testid="nextcloud-continue">
+                                    {c('vd:Migration').t`Continue`}
+                                </Button>
+                            )}
+                        </section>
+                    )}
+
+                    {phase === 'done' && (
+                        <section data-testid="nextcloud-done">
+                            <h2 className="text-lg text-bold">{c('vd:Migration').t`Your files are here`}</h2>
+                            <p>
+                                {c('vd:Migration')
+                                    .t`${doneCount} of ${fileCount} files copied (${doneSize}), ${sharesDone} shares made again.`}
+                            </p>
+                            {progress.skippedFiles > 0 && (
+                                <p className="color-weak">
+                                    {c('vd:Migration').t`${skippedCount} files were already here and were skipped.`}
+                                </p>
+                            )}
+                            <div className="flex gap-2">
+                                <Button color="norm" onClick={() => navigate('/')} data-testid="nextcloud-open">
+                                    {c('vd:Migration').t`Go to My files`}
+                                </Button>
+                                <Button onClick={() => setPhase(auth ? 'scan' : 'connect')} data-testid="nextcloud-again">
+                                    {c('vd:Migration').t`Copy again`}
+                                </Button>
+                            </div>
+                        </section>
+                    )}
+
+                    {failures.length > 0 && phase !== 'moving' && (
+                        <section className="mt-6" data-testid="nextcloud-failures">
+                            <h3 className="text-bold">{c('vd:Migration').t`Not copied`}</h3>
+                            <ul className="text-sm">
+                                {failures.map((f) => (
+                                    <li key={f.path}>
+                                        {f.path}: <span className="color-weak">{f.error}</span>
+                                    </li>
+                                ))}
+                            </ul>
+                            {auth && (
+                                <Button onClick={() => void move(failedPaths)} data-testid="nextcloud-retry">
+                                    {c('vd:Migration').t`Try these again`}
+                                </Button>
+                            )}
+                        </section>
+                    )}
+
+                    {skippedShares.length > 0 && (
+                        <section className="mt-6" data-testid="nextcloud-skipped-shares">
+                            <h3 className="text-bold">{c('vd:Migration').t`Shares to make again by hand`}</h3>
+                            <ul className="text-sm">
+                                {skippedShares.map((s, i) => (
+                                    <li key={`${s.path}-${i}`}>
+                                        {s.path}: <span className="color-weak">{s.reason}</span>
+                                    </li>
+                                ))}
+                            </ul>
+                        </section>
+                    )}
+                </div>
+            </div>
+        </>
+    );
+};
+
+const NextcloudMigrationContainer = () => (
+    <Routes>
+        <Route path="" element={<MigrationView />} />
+        <Route path="*" element={<Navigate to="/migrate-nextcloud" replace />} />
+    </Routes>
+);
+
+export default NextcloudMigrationContainer;
