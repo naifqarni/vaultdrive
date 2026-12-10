@@ -16,3 +16,6 @@ func AuditedRoutes() []string {
 	}
 	return out
 }
+
+// ClientName exposes clientName to the tests.
+var ClientName = clientName
