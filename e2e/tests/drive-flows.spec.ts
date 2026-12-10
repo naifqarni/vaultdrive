@@ -245,7 +245,7 @@ test('trash', async () => {
     await page.getByTestId('toolbar-trash').click();
     await expect(row(page, renamedName)).toBeHidden();
 
-    await page.getByRole('link', { name: 'Trash' }).click();
+    await page.getByRole('link', { name: 'Deleted files' }).click();
     await expect(row(page, renamedName)).toBeVisible();
 });
 

@@ -389,7 +389,7 @@ test('e. the user signs in to Drive', async () => {
         }
         await bobPage.locator('#password').fill(member.password);
         await bobPage.keyboard.press('Enter');
-        await expect(bobPage.getByText('My files').first()).toBeVisible({ timeout: 60_000 });
+        await expect(bobPage.getByText('All files').first()).toBeVisible({ timeout: 60_000 });
         await expect(bobPage.getByText(member.renamed).first()).toBeVisible();
         await expect(bobPage.getByText(/3\.00 GB/).first()).toBeVisible();
         // Keys unlocked: no warning, and a folder can be made (it needs the address key).
@@ -426,7 +426,7 @@ test('f. remove the user; they can no longer sign in', async () => {
         await bobPage.keyboard.press('Enter');
         await auth;
         await bobPage.waitForTimeout(2000);
-        await expect(bobPage.getByText('My files')).toHaveCount(0);
+        await expect(bobPage.getByText('All files')).toHaveCount(0);
         await bobPage.screenshot({ path: join(shotsDir, '06-removed-member-login.png') });
     } finally {
         await bob.close();
@@ -490,7 +490,7 @@ test('g. invite a user by email; they join with their own password and stay priv
         }
         await againPage.locator('#password').fill(invitee.password);
         await againPage.keyboard.press('Enter');
-        await expect(againPage.getByText('My files').first()).toBeVisible({ timeout: 60_000 });
+        await expect(againPage.getByText('All files').first()).toBeVisible({ timeout: 60_000 });
         await againPage.getByTestId('toolbar-new-folder').click();
         await againPage.getByTestId('input-new-folder-name').fill(`invitee-${run}`);
         await againPage.getByRole('button', { name: 'Create', exact: true }).click();

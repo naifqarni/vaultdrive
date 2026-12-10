@@ -15247,6 +15247,29 @@
 "مجلد"
 ]
 },
+"vd:Files": {
+"All files": [
+"كل الملفات"
+],
+"Deleted files": [
+"الملفات المحذوفة"
+],
+"Files settings": [
+"إعدادات الملفات"
+],
+"of": [
+"من"
+],
+"used": [
+"مستخدمة"
+],
+"Files": [
+"الملفات"
+],
+"Apps": [
+"التطبيقات"
+]
+},
 "vd:Migration": {
 "Finish moving your files from Nextcloud?": [
 "هل تريد إكمال نقل ملفاتك من Nextcloud؟"
