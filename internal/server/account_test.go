@@ -567,6 +567,13 @@ func TestUserSettings(t *testing.T) {
 		set["Theme"].(J)["DarkTheme"] != float64(3) || set["Telemetry"] != float64(1) {
 		t.Fatalf("settings: %v", set)
 	}
+	// The Security page reads OrganizationPolicy.Enforced and fails without it.
+	if p, ok := set["OrganizationPolicy"].(J); !ok || p["Enforced"] != float64(0) {
+		t.Fatalf("OrganizationPolicy: %v", set["OrganizationPolicy"])
+	}
+	if b, ok := set["BreachAlerts"].(J); !ok || b["Eligible"] != float64(0) {
+		t.Fatalf("BreachAlerts: %v", set["BreachAlerts"])
+	}
 
 	// The recovery email needs the password.
 	c.refused("PUT", "/core/v4/settings/email", J{"Email": "alice@recovery.test"}, 403, 9101)
