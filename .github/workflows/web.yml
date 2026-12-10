@@ -95,6 +95,12 @@ jobs:
           check docs.vaultdrive.localhost / '<html'
           check docs-editor.vaultdrive.localhost / '<html'
           test "$(curl -sk -o /dev/null -w '%{http_code}' --resolve drive.vaultdrive.localhost:443:127.0.0.1 https://drive.vaultdrive.localhost/assets/missing.js)" = 404
+          # The office editor (web/office): its page, the editor, x2t, a template, and Brotli copies.
+          check drive.vaultdrive.localhost /assets/office/editor.html 'api.js?v='
+          check drive.vaultdrive.localhost /assets/office/oo/web-apps/apps/api/documents/api.js 'connectMockServer'
+          test "$(curl -sk -o /dev/null -w '%{http_code}' --resolve drive.vaultdrive.localhost:443:127.0.0.1 https://drive.vaultdrive.localhost/assets/office/x2t/x2t.wasm)" = 200
+          test "$(curl -sk -o /dev/null -w '%{http_code}' --resolve drive.vaultdrive.localhost:443:127.0.0.1 https://drive.vaultdrive.localhost/assets/office/templates/blank.xlsx)" = 200
+          curl -sk -o /dev/null -D - -H 'Accept-Encoding: br' --resolve drive.vaultdrive.localhost:443:127.0.0.1 https://drive.vaultdrive.localhost/assets/office/x2t/x2t.wasm | grep -qi '^content-encoding: br'
       - name: Caddy log
         if: always()
         run: docker logs web 2>&1 | tail -50 || true

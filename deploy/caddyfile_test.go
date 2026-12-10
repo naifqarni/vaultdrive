@@ -116,7 +116,7 @@ func TestCaddyForwardsInventoryRoutes(t *testing.T) {
 // The web client's pages must not be swallowed by the API matcher.
 func TestCaddyLeavesWebPagesAlone(t *testing.T) {
 	prefixes := apiPrefixes(t)
-	for _, page := range []string{"/", "/login", "/urls/abc", "/index.html", "/u/0/", "/trash", "/shared-urls", "/photos", "/devices", "/assets/app.js"} {
+	for _, page := range []string{"/", "/login", "/urls/abc", "/index.html", "/u/0/", "/trash", "/shared-urls", "/photos", "/devices", "/assets/app.js", "/office/vol/link", "/assets/office/editor.html"} {
 		if proxied(prefixes, page) {
 			t.Errorf("web page %q would be forwarded to the API", page)
 		}

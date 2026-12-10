@@ -11,7 +11,7 @@
 # apps (e2e/scripts/brand.mjs).
 
 FROM node:26.13.1-bookworm AS drive
-RUN apt-get update && apt-get install -y --no-install-recommends git ca-certificates && rm -rf /var/lib/apt/lists/*
+RUN apt-get update && apt-get install -y --no-install-recommends git ca-certificates curl unzip && rm -rf /var/lib/apt/lists/*
 WORKDIR /src
 COPY e2e/webclients.lock e2e/docs-webclients.lock e2e/
 COPY e2e/scripts e2e/scripts
@@ -22,6 +22,7 @@ COPY web/locales web/locales
 COPY web/activity web/activity
 COPY web/shared-drives web/shared-drives
 COPY web/files-look web/files-look
+COPY web/office web/office
 ARG BRAND_DOMAIN=
 ARG BRAND_NAME=
 # The checkout and its node_modules (several GB) are removed in the same step, so

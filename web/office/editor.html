@@ -1,0 +1,48 @@
+<!doctype html>
+<!--
+  vaultdrive office editor: ONLYOFFICE's editors (as modified by CryptPad and Euro-Office) running
+  entirely in this page, with x2t compiled to WebAssembly for the file conversions. There is no
+  document server: the Drive app hands this page the decrypted file over postMessage and gets
+  the edited file back the same way, then encrypts and uploads it itself. See web/office/README.md.
+  SPDX-License-Identifier: AGPL-3.0-or-later
+-->
+<html>
+    <head>
+        <meta charset="utf-8" />
+        <meta name="referrer" content="no-referrer" />
+        <title>Editor</title>
+        <style>
+            html,
+            body {
+                margin: 0;
+                height: 100%;
+                width: 100%;
+                overflow: hidden;
+            }
+            #placeholder {
+                height: 100%;
+                width: 100%;
+            }
+            #status {
+                position: absolute;
+                inset: 0;
+                display: flex;
+                align-items: center;
+                justify-content: center;
+                font: 14px system-ui, sans-serif;
+                color: #555;
+                pointer-events: none;
+            }
+        </style>
+        <script>
+            // The CryptPad build of the editor reads window.APP (getImageURL and friends).
+            window.APP = {};
+        </script>
+        <script src="oo/web-apps/apps/api/documents/api.js?v=@VERSION@"></script>
+        <script src="editor.js?v=@VERSION@"></script>
+    </head>
+    <body>
+        <div id="status"></div>
+        <div id="placeholder"></div>
+    </body>
+</html>

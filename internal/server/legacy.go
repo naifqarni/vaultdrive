@@ -118,6 +118,10 @@ func (s *Server) legacyLinkJSON(q querier, a *access, l *link, ownerEmail string
 		out["Size"], out["XAttr"] = rev.Size, nullStr(rev.XAttr)
 	}
 	out["FileProperties"] = props
+	if isDocument(l) {
+		// iOS decodes DocumentProperties{Size Int req} on Proton Docs/Sheets links.
+		out["DocumentProperties"] = J{"Size": out["Size"]}
+	}
 	return out, nil
 }
 
