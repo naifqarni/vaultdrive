@@ -1,0 +1,135 @@
+#!/usr/bin/env node
+// Adds the office editor to the Drive web app: .xlsx, .docx and .pptx files open in an editor
+// that runs in the browser (web/office), and "New spreadsheet", "New document" and "New
+// presentation" create such files. Edits are encrypted by the Drive app like any upload.
+//
+//   - one page and route, /office/:volumeId/:linkId (web/office/drive/OfficeContainer.tsx);
+//   - opening an office file from a folder, Shared with me, Shared by me or search goes there
+//     instead of the previewer;
+//   - the sidebar's "New" menu and a folder's right-click menu get the three "New" entries.
+//
+// The editor's own files are installed next to the built app by web/office/install.sh.
+//
+// Usage: node web/scripts/office.mjs <path-to-WebClients>
+//
+// Like the other patch scripts, a patch whose upstream code moved is skipped with a warning.
+import { copyFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const root = process.argv[2];
+if (!root) {
+    console.error('usage: office.mjs <path-to-WebClients>');
+    process.exit(2);
+}
+const app = join(root, 'applications/drive/src/app');
+if (!existsSync(app)) {
+    console.log('office: no Drive app in this checkout');
+    process.exit(0);
+}
+const here = dirname(fileURLToPath(import.meta.url));
+const src = join(here, '../office/drive');
+
+let applied = 0;
+let missed = 0;
+const patch = (file, from, to, what) => {
+    const path = join(app, file);
+    const text = readFileSync(path, 'utf8');
+    if (text.includes(to)) {
+        return; // already applied
+    }
+    if (!text.includes(from)) {
+        console.warn(`office: ${file}: ${what} not patched, the code changed`);
+        missed++;
+        return;
+    }
+    writeFileSync(path, text.replace(from, to));
+    applied++;
+};
+// Imports go first in the file: ES imports are hoisted, so their place does not matter.
+const addImport = (file, line) => {
+    const path = join(app, file);
+    const text = readFileSync(path, 'utf8');
+    if (!text.includes(line)) {
+        writeFileSync(path, `${line}\n${text}`);
+    }
+};
+
+copyFileSync(join(src, 'OfficeContainer.tsx'), join(app, 'containers/OfficeContainer.tsx'));
+copyFileSync(join(src, 'officeFiles.ts'), join(app, 'utils/officeFiles.ts'));
+copyFileSync(join(src, 'OfficeNewButtons.tsx'), join(app, 'containers/OfficeNewButtons.tsx'));
+
+// The page.
+addImport('containers/MainContainer.tsx', "import OfficeContainer from './OfficeContainer';");
+patch(
+    'containers/MainContainer.tsx',
+    '<Route path="trash/*" element={<TrashContainer />} />',
+    '<Route path="trash/*" element={<TrashContainer />} />\n            <Route path="office/:volumeId/:linkId" element={<OfficeContainer />} />',
+    'route'
+);
+
+// Opening a file.
+const open = (file, anchor, uidExpr, mimeExpr, nameExpr, indent) => {
+    addImport(file, "import { isOfficeFile, openInOffice } from '" + '../'.repeat(file.split('/').length - 1) + "utils/officeFiles';");
+    patch(
+        file,
+        anchor,
+        `if (${mimeExpr} && isOfficeFile(${mimeExpr}, ${nameExpr})) {\n${indent}    return openInOffice(${uidExpr});\n${indent}}\n${indent}${anchor}`,
+        `opening office files (${file})`
+    );
+};
+open(
+    'sections/folders/FolderView/FolderBrowser.tsx',
+    'const openInDocsInfo = getOpenInDocsInfo(item.mimeType);',
+    'item.uid',
+    'item.isFile && item.mimeType',
+    'item.name',
+    '            '
+);
+open(
+    'sections/sharedWith/hooks/useSharedWithMeItems.ts',
+    'if (item.mediaType && isNativeProtonDocsAppFile(item.mediaType)) {',
+    'item.nodeUid',
+    'item.mediaType',
+    "('name' in item ? String(item.name) : '')",
+    '            '
+);
+open(
+    'sections/sharedby/SharedByMe.tsx',
+    'if (storeItem.mediaType && isNativeProtonDocsAppFile(storeItem.mediaType)) {',
+    'storeItem.nodeUid',
+    'storeItem.mediaType',
+    "('name' in storeItem ? String(storeItem.name) : '')",
+    '        '
+);
+open(
+    'sections/search/searchView/hooks/useSearchResultItems.ts',
+    'if (item.mediaType) {\n                const openInDocInfo',
+    'node.uid',
+    'item.mediaType',
+    "('name' in item ? String(item.name) : '')",
+    '            '
+);
+
+// "New" entries.
+addImport('sections/sidebar/ActionMenu/ActionMenuButton.tsx', "import { OfficeNewDropdownItems } from '../../../containers/OfficeNewButtons';");
+patch(
+    'sections/sidebar/ActionMenu/ActionMenuButton.tsx',
+    '                </DropdownMenu>',
+    '                    <OfficeNewDropdownItems />\n                </DropdownMenu>',
+    'sidebar "New" entries'
+);
+addImport('sections/folders/menus/FolderContextMenu.tsx', "import { OfficeNewContextItems } from '../../../containers/OfficeNewButtons';");
+patch(
+    'sections/folders/menus/FolderContextMenu.tsx',
+    `            {permissions.canCreateSheets && (
+                <CreateNewSheetButton type="context" close={close} onClick={createNewSheet} />
+            )}`,
+    `            {permissions.canCreateSheets && (
+                <CreateNewSheetButton type="context" close={close} onClick={createNewSheet} />
+            )}
+            {permissions.canCreateNode && <OfficeNewContextItems close={close} />}`,
+    'context menu "New" entries'
+);
+
+console.log(`office: editor page added, ${applied} patches applied${missed ? `, ${missed} skipped` : ''}`);
