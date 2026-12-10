@@ -366,7 +366,7 @@ The API has two parts:
 - **Account** (`/core/v4/...`, `/auth/v4/...`): SRP login, token refresh, the user's keys, addresses and key salts, and public keys of other users.
 - **Drive** (`/drive/...`): volumes, shares, links (files and folders), revisions, blocks, trash, sharing and events.
 
-File data does not go through the JSON API. The server hands out a URL and a one-time token per block, and the client sends or fetches the encrypted block there with a `pm-storage-token` header.
+File data does not go through the JSON API. The server hands out a URL and a short-lived token per block (1 hour to download, 2 hours to upload, and only while the session that asked for it lasts), and the client sends or fetches the encrypted block there with a `pm-storage-token` header.
 
 ### The encryption model, from the server's side
 
