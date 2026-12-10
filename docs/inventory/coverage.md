@@ -12,9 +12,9 @@ Each client's route list is a `docs/inventory/<client>-api.txt` file. Routes are
 | Android | 202 | 201 (99%) | 182 (90%) | 18 |
 | Apple | 170 | 170 (100%) | 156 (91%) | 14 |
 | Docs | 35 | 34 (97%) | 34 (97%) | 0 |
-| Web | 265 | 265 (100%) | 253 (95%) | 12 |
+| Web | 272 | 272 (100%) | 260 (95%) | 12 |
 | Windows | 74 | 74 (100%) | 74 (100%) | 0 |
-| **All clients (distinct routes)** | 506 | 497 (98%) | 449 (88%) | 31 |
+| **All clients (distinct routes)** | 513 | 504 (98%) | 456 (88%) | 31 |
 
 **By feature area (all clients)**
 
@@ -26,7 +26,7 @@ Each client's route list is a `docs/inventory/<client>-api.txt` file. Routes are
 | Events | 5 | 5 (100%) | 5 (100%) | 0 |
 | Files, revisions and blocks | 29 | 24 (82%) | 24 (82%) | 0 |
 | Folders and links | 21 | 19 (90%) | 19 (90%) | 0 |
-| Organizations and multi-user | 65 | 65 (100%) | 62 (95%) | 3 |
+| Organizations and multi-user | 72 | 72 (100%) | 69 (95%) | 3 |
 | Other | 18 | 18 (100%) | 18 (100%) | 0 |
 | Other services (payments, feature flags, telemetry, ...) | 51 | 51 (100%) | 36 (70%) | 15 |
 | Photos and albums | 29 | 29 (100%) | 28 (96%) | 1 |
@@ -354,6 +354,13 @@ Each client's route list is a `docs/inventory/<client>-api.txt` file. Routes are
 | `POST /members/{id}/keys/migrate` | Organizations and multi-user | Web | yes | yes | – |
 | `POST /members/{id}/keys/setup` | Organizations and multi-user | Web | yes | yes | – |
 | `DELETE /members/{id}/sessions` | Organizations and multi-user | Web | yes | yes | – |
+| `GET /permissions/v1/catalog` | Organizations and multi-user | Web | yes | yes | – |
+| `GET /permissions/v1/me` | Organizations and multi-user | Web | yes | yes | – |
+| `POST /permissions/v1/members/roles` | Organizations and multi-user | Web | yes | yes | – |
+| `GET /permissions/v1/members/{id}/roles` | Organizations and multi-user | Web | yes | yes | – |
+| `PUT /permissions/v1/members/{id}/roles` | Organizations and multi-user | Web | yes | yes | – |
+| `GET /permissions/v1/roles` | Organizations and multi-user | Web | yes | yes | – |
+| `GET /permissions/v1/roles/details` | Organizations and multi-user | Web | yes | yes | – |
 | `GET /drive/entitlements` | Other | SDK and CLI, Android, Apple | yes | yes | – |
 | `GET /drive/health/hash-check` | Other | SDK and CLI, Windows | yes | yes | – |
 | `POST /drive/health/hash-check` | Other | SDK and CLI, Windows | yes | yes | – |
