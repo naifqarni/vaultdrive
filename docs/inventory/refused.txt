@@ -11,8 +11,7 @@ POST /auth/v4/devices/{deviceId}/associate
 PUT /auth/v4/devices/{deviceId}/admin
 PUT /auth/v4/devices/{deviceId}/reject
 POST /vpn/v1/business/mdm-login
-# Reminder emails to organization members: this server sends no email.
-POST /core/v4/members/{id}/unprivatize/resend
+# Reminder emails to organization members: not sent.
 POST /core/v4/organizations/2fa/remind
 POST /core/v4/organizations/members/without-recovery/remind
 POST /drive/organization/volumes
