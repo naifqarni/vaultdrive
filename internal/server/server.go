@@ -147,6 +147,8 @@ type Server struct {
 	mux    *http.ServeMux
 	secret []byte
 	m      *metrics
+	// oidc caches identity providers' metadata (oidc.go).
+	oidc oidcCache
 	// sessionKey derives refreshed session tokens (session_tokens.go).
 	sessionKey []byte
 	// sessionLimiter holds the per-session request buckets (limiter.go).
@@ -573,6 +575,7 @@ func (s *Server) registerRoutes() {
 	s.handle("GET /tests/ping", false, func(c *ctx) (J, error) { return J{}, nil })
 	s.handle("GET /core/v4/tests/ping", false, func(c *ctx) (J, error) { return J{}, nil })
 	s.coreRoutes()
+	s.ssoRoutes()
 	s.webBootstrapRoutes()
 	s.driveRoutes()
 	s.fileRoutes()

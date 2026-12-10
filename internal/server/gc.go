@@ -70,6 +70,9 @@ func (s *Server) RunGC(ctx context.Context, interval time.Duration) {
 		} else if audit+activity > 0 {
 			s.log.Info("log retention", "audit_events", audit, "activity", activity)
 		}
+		if err := s.pruneSSOLogins(); err != nil {
+			s.log.Error("single sign-on: pruning unfinished sign-ins", "err", err)
+		}
 		select {
 		case <-ctx.Done():
 			return

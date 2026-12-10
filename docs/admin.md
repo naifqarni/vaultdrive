@@ -58,6 +58,41 @@ in as a user.
 
 Every action is written to the audit log (`audit_events`, actor `operator`).
 
+## Single sign-on
+
+An organization can sign its members in through its own identity provider over OpenID
+Connect. Keycloak is the provider this is tested against; any provider that publishes
+`/.well-known/openid-configuration` and signs ID tokens with RS256 should work.
+
+Open the organization in the Organizations tab and fill in **Single sign-on**:
+
+| Field | What to enter |
+| --- | --- |
+| Email domain | The domain of the members' addresses, such as `example.com`. One organization per domain. |
+| Issuer URL | The provider's issuer, such as `https://keycloak.example.com/realms/acme`. It must be https. The server reads its metadata when you save, so a wrong URL fails at once. |
+| Client ID, client secret | A confidential client you registered at the provider, with the standard (authorization code) flow. The secret is stored in the database and never shown again; leave the field empty to keep it. |
+
+In the provider, set the client's redirect URI to the one the panel shows:
+`https://account.<your domain>/api/auth/sso/callback`.
+
+What happens then:
+
+- Someone types an address on that domain on the sign-in page and is sent to the provider.
+  The provider must confirm that address as verified (`email_verified`).
+- An address with no account yet gets one in the organization on its first sign-in, inside
+  the organization's user limit and with the server's sign-up quota. The organization needs
+  its key and identity set up first (an administrator does that in the web app, under
+  Organization); until then the panel says so and new members are refused.
+- An account that already has a password keeps signing in with it. That includes the
+  organization's own administrators, so turning the provider on cannot lock them out.
+- A single sign-on member has no password. Each of their browsers keeps a device secret that
+  unlocks their keys; a new browser is let in with their backup password, from another
+  browser they are signed in on, or by an administrator. The server never sees the secret
+  ([docs/inventory/sso.md](inventory/sso.md)).
+- **Turn off** stops sign-in through the provider and keeps the settings; **Remove** deletes
+  them. The members' accounts and files stay, but they cannot sign in until a provider is
+  set again.
+
 ## Turning it on
 
 The panel is off by default. It needs two settings:
@@ -112,6 +147,9 @@ Scripts can use the same API with `Authorization: Bearer <token>` (plus
 | `PUT /api/organizations/{id}/limits` | `{"MaxSpace": bytes, "MaxMembers": n}`; 0 means the server's default. |
 | `POST /api/organizations/{id}/suspend`, `.../unsuspend` | Suspends, or unsuspends, every account of the organization. |
 | `DELETE /api/organizations/{id}?confirm=<name>` | Deletes the organization with all of its accounts and their data. `confirm` is its name, or its ID while it has none. |
+| `GET /api/organizations/{id}/sso` | The organization's identity provider, without its secret, and the redirect URI to register. |
+| `PUT /api/organizations/{id}/sso` | `{"Domain", "Issuer", "ClientID", "ClientSecret", "Enabled"}`; an empty secret keeps the stored one. |
+| `DELETE /api/organizations/{id}/sso` | Removes the provider. |
 | `GET /api/audit?q=&offset=` | 50 audit events per page, newest first. `q` is an organization ID, a user ID, a login name or the start of an action. |
 | `GET /api/signup`, `PUT /api/signup` | `{"Mode": "open" \| "invite" \| "closed"}` |
 | `POST /api/signup/invites`, `DELETE /api/signup/invites/{pattern}` | `{"Pattern": "alice@example.com" \| "@example.com"}` |

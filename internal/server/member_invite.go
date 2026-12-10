@@ -269,23 +269,49 @@ func (s *Server) finishJoin(tx *sql.Tx, userID string, req joinRequest) (bool, e
 		if _, err := tx.Exec(`UPDATE org_members SET private=1 WHERE id=?`, memberID); err != nil {
 			return false, err
 		}
-	} else {
-		if req.OrgActivationToken == "" || req.OrgPrimaryUserKey == "" {
-			return false, errf(http.StatusUnprocessableEntity, codeInvalidRequirements, "The organization's copy of the key is missing")
-		}
-		if _, err := parseLockedKey(req.OrgPrimaryUserKey); err != nil {
-			return false, err
-		}
-		keys, _ := json.Marshal([]string{req.OrgPrimaryUserKey})
-		if _, err := tx.Exec(`UPDATE org_unprivatizations SET state=?, private_keys=?, activation_token=? WHERE member_id=?`,
-			unprivReady, string(keys), req.OrgActivationToken, memberID); err != nil {
-			return false, err
-		}
+	} else if err := storeOrgKeyCopy(tx, memberID, req); err != nil {
+		return false, err
 	}
 	if _, err := tx.Exec(`DELETE FROM org_join_tokens WHERE member_id=?`, memberID); err != nil {
 		return false, err
 	}
 	return true, s.notifyOrg(tx, orgID)
+}
+
+// storeOrgKeyCopy keeps the copy of a new member's key that their browser
+// made for the organization, until an administrator's browser takes it.
+func storeOrgKeyCopy(tx *sql.Tx, memberID string, req joinRequest) error {
+	if req.OrgActivationToken == "" || req.OrgPrimaryUserKey == "" {
+		return errf(http.StatusUnprocessableEntity, codeInvalidRequirements, "The organization's copy of the key is missing")
+	}
+	if _, err := parseLockedKey(req.OrgPrimaryUserKey); err != nil {
+		return err
+	}
+	keys, _ := json.Marshal([]string{req.OrgPrimaryUserKey})
+	_, err := tx.Exec(`UPDATE org_unprivatizations SET state=?, private_keys=?, activation_token=? WHERE member_id=?`,
+		unprivReady, string(keys), req.OrgActivationToken, memberID)
+	return err
+}
+
+// finishSSOJoin completes the first key setup of a member who was created
+// by signing in through the identity provider: no password to choose, only
+// the organization's copy of the key to keep. It does nothing for anyone
+// else.
+func (s *Server) finishSSOJoin(tx *sql.Tx, userID string, req joinRequest) error {
+	var memberID, orgID string
+	err := tx.QueryRow(`SELECT m.id, m.org_id FROM org_members m JOIN users u ON u.id=m.user_id
+		JOIN org_unprivatizations p ON p.member_id=m.id WHERE u.id=? AND u.sso=1 AND p.state=? AND p.private_intent=0`, userID, unprivPending).
+		Scan(&memberID, &orgID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if err := storeOrgKeyCopy(tx, memberID, req); err != nil {
+		return err
+	}
+	return s.notifyOrg(tx, orgID)
 }
 
 func validMemberName(name string) (string, error) {

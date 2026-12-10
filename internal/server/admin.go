@@ -111,6 +111,9 @@ func (s *Server) AdminHandler(token string) (http.Handler, error) {
 	a.handle(mux, "POST /api/organizations/{id}/suspend", a.orgSuspend(true))
 	a.handle(mux, "POST /api/organizations/{id}/unsuspend", a.orgSuspend(false))
 	a.handle(mux, "DELETE /api/organizations/{id}", a.deleteOrg)
+	a.handle(mux, "GET /api/organizations/{id}/sso", a.orgSSO)
+	a.handle(mux, "PUT /api/organizations/{id}/sso", a.setOrgSSO)
+	a.handle(mux, "DELETE /api/organizations/{id}/sso", a.deleteOrgSSO)
 	a.handle(mux, "GET /api/audit", a.auditLog)
 	a.handle(mux, "GET /api/signup", a.signup)
 	a.handle(mux, "PUT /api/signup", a.setSignup)
@@ -667,6 +670,127 @@ func (a *adminAPI) organizations(r *http.Request) (any, error) {
 		return nil, err
 	}
 	return J{"Organizations": list, "Total": total, "Offset": offset, "PageSize": adminPageSize}, nil
+}
+
+// ---- Single sign-on (sso.go) ----
+
+// orgSSO shows an organization's identity provider, without its secret,
+// and what the operator needs to finish setting it up.
+func (a *adminAPI) orgSSO(r *http.Request) (any, error) {
+	id := r.PathValue("id")
+	var orgKey, fpSig sql.NullString
+	err := a.s.st.DB.QueryRowContext(r.Context(), `SELECT private_key, fingerprint_signature FROM organizations WHERE id=?`, id).Scan(&orgKey, &fpSig)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, adminErr(http.StatusNotFound, "No such organization")
+	}
+	if err != nil {
+		return nil, err
+	}
+	out := J{"SSO": nil, "Ready": orgKey.Valid && fpSig.Valid, "CallbackPath": "/api/auth/sso/callback", "CallbackURL": ""}
+	if a.s.cfg.PublicURL != "" {
+		out["CallbackURL"] = ssoRedirectURI(appURLFrom(strings.TrimRight(a.s.cfg.PublicURL, "/"), "account"))
+	}
+	p, err := scanSSOProvider(a.s.st.DB.QueryRowContext(r.Context(), `SELECT `+ssoProviderColumns+` FROM sso_providers WHERE org_id=?`, id))
+	if errors.Is(err, sql.ErrNoRows) {
+		return out, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	var members int64
+	if err := a.s.st.DB.QueryRowContext(r.Context(), `SELECT COUNT(*) FROM users WHERE tenant_id=? AND sso=1`, id).Scan(&members); err != nil {
+		return nil, err
+	}
+	out["SSO"] = J{"Domain": p.domain, "Issuer": p.issuer, "ClientID": p.clientID, "Enabled": p.enabled, "Members": members}
+	return out, nil
+}
+
+// setOrgSSO sets an organization's OpenID Connect provider. The provider
+// is asked for its metadata first, so a wrong issuer fails here and not at
+// the first sign-in. An empty secret keeps the one already stored.
+func (a *adminAPI) setOrgSSO(r *http.Request) (any, error) {
+	id := r.PathValue("id")
+	var req struct {
+		Domain, Issuer, ClientID, ClientSecret string
+		Enabled                                *bool
+	}
+	if err := json.NewDecoder(http.MaxBytesReader(nil, r.Body, 16<<10)).Decode(&req); err != nil {
+		return nil, adminErr(http.StatusBadRequest, "Invalid request")
+	}
+	domain := strings.ToLower(strings.TrimSpace(req.Domain))
+	issuer := strings.TrimRight(strings.TrimSpace(req.Issuer), "/")
+	clientID := strings.TrimSpace(req.ClientID)
+	switch {
+	case domain == "" || len(domain) > 253 || strings.ContainsAny(domain, "@/ :") || !strings.Contains(domain, "."):
+		return nil, adminErr(http.StatusBadRequest, "Domain must be an email domain, such as example.com")
+	case !validIssuer(issuer):
+		return nil, adminErr(http.StatusBadRequest, "Issuer must be the provider's https URL, such as https://keycloak.example.com/realms/acme")
+	case clientID == "" || len(clientID) > 255 || len(req.ClientSecret) > 1024:
+		return nil, adminErr(http.StatusBadRequest, "The client ID is required")
+	}
+	if _, err := a.s.oidc.discover(r.Context(), issuer); err != nil {
+		return nil, adminErr(http.StatusBadGateway, "The provider did not answer as an OpenID Connect issuer: "+err.Error())
+	}
+	enabled := req.Enabled == nil || *req.Enabled
+	err := a.s.st.TxContext(r.Context(), func(tx *sql.Tx) error {
+		var found int
+		if err := tx.QueryRow(`SELECT COUNT(*) FROM organizations WHERE id=?`, id).Scan(&found); err != nil {
+			return err
+		}
+		if found == 0 {
+			return adminErr(http.StatusNotFound, "No such organization")
+		}
+		var other int
+		if err := tx.QueryRow(`SELECT COUNT(*) FROM sso_providers WHERE domain=? AND org_id<>?`, domain, id).Scan(&other); err != nil {
+			return err
+		}
+		if other > 0 {
+			return adminErr(http.StatusConflict, "Another organization already signs in addresses on that domain")
+		}
+		secret := req.ClientSecret
+		if secret == "" {
+			err := tx.QueryRow(`SELECT client_secret FROM sso_providers WHERE org_id=?`, id).Scan(&secret)
+			if errors.Is(err, sql.ErrNoRows) {
+				return adminErr(http.StatusBadRequest, "The client secret is required")
+			}
+			if err != nil {
+				return err
+			}
+		}
+		_, err := tx.Exec(`INSERT INTO sso_providers(org_id,domain,issuer,client_id,client_secret,enabled,created) VALUES(?,?,?,?,?,?,?)
+			ON CONFLICT(org_id) DO UPDATE SET domain=excluded.domain, issuer=excluded.issuer, client_id=excluded.client_id,
+			client_secret=excluded.client_secret, enabled=excluded.enabled`, id, domain, issuer, clientID, secret, boolInt(enabled), store.Now())
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	a.record(r, id, "operator.org_sso", "organization="+id+",domain="+domain+",issuer="+issuer+",enabled="+strconv.FormatBool(enabled))
+	return a.orgSSO(r)
+}
+
+// deleteOrgSSO removes the provider. Members who signed in through it keep
+// their accounts but cannot sign in until a provider is set again.
+func (a *adminAPI) deleteOrgSSO(r *http.Request) (any, error) {
+	id := r.PathValue("id")
+	err := a.s.st.TxContext(r.Context(), func(tx *sql.Tx) error {
+		if _, err := tx.Exec(`DELETE FROM sso_logins WHERE org_id=?`, id); err != nil {
+			return err
+		}
+		res, err := tx.Exec(`DELETE FROM sso_providers WHERE org_id=?`, id)
+		if err != nil {
+			return err
+		}
+		if n, _ := res.RowsAffected(); n == 0 {
+			return adminErr(http.StatusNotFound, "This organization has no identity provider")
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	a.record(r, id, "operator.org_sso_removed", "organization="+id)
+	return J{}, nil
 }
 
 func (a *adminAPI) signup(r *http.Request) (any, error) {
