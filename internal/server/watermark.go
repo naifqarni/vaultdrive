@@ -209,12 +209,19 @@ func effectiveWatermark(q querier, volumeID, linkID, topLinkID string) (p waterm
 // server knows.
 func (s *Server) watermarkJSON(c *ctx, p watermarkPolicy, source, shareID string, exempt bool, viewer J) J {
 	p.Locked = false // an organization detail, not for viewers
+	w := J{"Source": source, "ShareID": shareID, "Exempt": exempt}
 	if exempt {
+		// The owner sees no watermark, but a client may show them what others
+		// see, marked as a sample, so they can tell it works.
+		if p.Enabled {
+			w["OwnerSample"] = p
+		}
 		p.Enabled = false
 	}
+	w["Policy"] = p
 	viewer["IP"] = s.clientIP(c.r)
 	viewer["Time"] = store.Now()
-	return J{"Watermark": J{"Policy": p, "Source": source, "ShareID": shareID, "Exempt": exempt}, "Viewer": viewer}
+	return J{"Watermark": w, "Viewer": viewer}
 }
 
 // viewerJSON names the signed-in caller for the {email} and {name} placeholders.

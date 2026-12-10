@@ -85,6 +85,13 @@ func TestWatermarkPolicies(t *testing.T) {
 	if p, _, _, exempt := wmEffective(alice, v, file); p["Enabled"] != false || !exempt {
 		t.Fatalf("owner: %v exempt %v", p, exempt)
 	}
+	// ...but is shown a sample of what others see.
+	if res := alice.ok("GET", "/drive/v2/volumes/"+v+"/links/"+file+"/watermark", nil); res["Watermark"].(J)["OwnerSample"].(J)["Enabled"] != true {
+		t.Fatalf("owner sample: %v", res)
+	}
+	if res := carol.ok("GET", "/drive/v2/volumes/"+v+"/links/"+file+"/watermark", nil); res["Watermark"].(J)["OwnerSample"] != nil {
+		t.Fatalf("a viewer gets an owner sample: %v", res)
+	}
 	alice.ok("PUT", "/drive/v2/organization/watermark", J{"Policy": wmPolicy(J{"IncludeOwner": true})})
 	if p, _, _, exempt := wmEffective(alice, v, outside); p["Enabled"] != true || exempt {
 		t.Fatalf("owner included: %v", p)
