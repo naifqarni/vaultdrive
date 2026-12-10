@@ -2,7 +2,19 @@
 # Proton Drive web client from the same host. VAULTDRIVE_HOST comes from
 # vaultdrive.env.
 
-{$VAULTDRIVE_HOST} {
+# Organizations' custom domains (docs/self-hosting.md, "Custom domains"):
+# Caddy gets a certificate for a host it has no site for only after the
+# server says the host is one of its own or of a verified organization
+# domain. /internal/tls/ask is not forwarded from outside (see @api below).
+{
+	on_demand_tls {
+		ask http://vaultdrive:8080/internal/tls/ask
+	}
+}
+
+# The site: the API and the web client. Served on the main host and on
+# organizations' custom domains alike.
+(vaultdrive_site) {
 	encode zstd gzip
 
 	# The API. The web client calls it under /api; the native apps, the SDK
@@ -52,6 +64,19 @@
 			file_server
 		}
 	}
+}
+
+{$VAULTDRIVE_HOST} {
+	import vaultdrive_site
+}
+
+# Any other host, such as drive.acme.com for an organization with its own
+# domain, with a certificate obtained on demand.
+https:// {
+	tls {
+		on_demand
+	}
+	import vaultdrive_site
 }
 
 # Proton Docs' real-time relay. The Docs client opens

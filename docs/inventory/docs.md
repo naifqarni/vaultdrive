@@ -30,6 +30,8 @@ The spreadsheet editor is not open source:
 
 So Sheets can come back only with Proton's package or a Rows n' Columns license.
 
+Spreadsheets came back another way: Drive's "New spreadsheet" now makes an .xlsx file that opens in vaultdrive's office editor, ONLYOFFICE running entirely in the browser and still end-to-end encrypted (web/office/README.md). Proton Sheets stays switched off.
+
 Besides the routes below, the Docs app signs in and loads node keys and metadata like the Drive web app, through the account routes and the Drive SDK, which are already in `web-account-api.txt` and `drive-api.txt`.
 
 ## Routes

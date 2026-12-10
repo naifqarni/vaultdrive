@@ -106,6 +106,7 @@ func deleteOrganizationTx(tx *sql.Tx, orgID string) error {
 		`DELETE FROM org_address_keys WHERE key_id IN (SELECT k.id FROM address_keys k JOIN addresses a ON a.id=k.address_id WHERE a.user_id IN ` + memberUsers + `)`,
 		`DELETE FROM sso_logins WHERE org_id=?`,
 		`DELETE FROM sso_providers WHERE org_id=?`,
+		`DELETE FROM org_domains WHERE org_id=?`,
 		`DELETE FROM org_members WHERE org_id=?`,
 		`DELETE FROM organizations WHERE id=?`,
 	} {

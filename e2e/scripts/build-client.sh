@@ -54,6 +54,8 @@ fi
 node "$here/../web/scripts/activity.mjs" "$src"
 # Moving from Nextcloud (web/scripts/nextcloud-migration.mjs).
 node "$here/../web/scripts/nextcloud-migration.mjs" "$src"
+# The office editor's page and entries (web/scripts/office.mjs; its files: web/office/install.sh).
+node "$here/../web/scripts/office.mjs" "$src"
 # Teams: the contact group editor's "Share with members as a team" checkbox.
 node "$here/../web/scripts/teams.mjs" "$src"
 # The production patches web/build.sh also applies: layout fixes, the Files page look, Arabic.
@@ -116,6 +118,9 @@ TS_NODE_PROJECT="../../tsconfig.webpack.json" pnpm exec proton-pack build \
     --handle-support-and-errors \
     --convert-logical-css \
     --no-sri
+
+# The office editor's own files, under dist/assets/office.
+"$here/../web/office/install.sh" dist
 
 if [ "$app_mode" = sso ]; then
     test -f dist/index.html

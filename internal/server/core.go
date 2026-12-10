@@ -154,6 +154,15 @@ func (s *Server) authInfo(c *ctx) (J, error) {
 		// before its address exists (POST /core/v4/addresses/setup).
 		userID, salt, verifier, err = s.lookupLogin(local)
 	}
+	if err == nil && !reauth {
+		// On an organization's custom domain only its own accounts sign in
+		// (org_domains.go).
+		if hide, herr := s.loginHostRefusal(c, userID); herr != nil {
+			return nil, herr
+		} else if hide {
+			err = sql.ErrNoRows
+		}
+	}
 	if errors.Is(err, sql.ErrNoRows) {
 		// Answer unknown names with stable fake parameters, so the response
 		// does not reveal which accounts exist.
@@ -248,6 +257,9 @@ func (s *Server) authLogin(c *ctx) (J, error) {
 	// An account that signs in through an identity provider has no sign-in
 	// password, whatever verifier its row holds.
 	if sso, err := isSSO(s.st.DB, sess.user); err != nil || sso {
+		return fail()
+	}
+	if ok, err := s.mayUseHost(c.r, sess.user); err != nil || !ok {
 		return fail()
 	}
 	s.succeededAll(limits)
