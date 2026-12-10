@@ -194,19 +194,59 @@ patch(
                     sharedFileName: fileName,`,
     'settings node'
 );
+// A labelled "Watermark" button beside the gear, so the setting is visible from the Share dialog.
+patch(
+    'packages/drive/modals/sharingModal/internal/SharingModalView.tsx',
+    `                        {isSettingsVisible && (
+                            <Tooltip title={c('Tooltip').t\`Change shared item settings\`}>{settingsButton}</Tooltip>
+                        )}`,
+    `                        {isSettingsVisible && (
+                            <Button
+                                shape="ghost"
+                                size="small"
+                                className="mr-1"
+                                onClick={settingsButton.props.onClick}
+                                data-testid="share-modal-watermark"
+                            >
+                                {c('vd:Watermark').t\`Watermark\`}
+                            </Button>
+                        )}
+                        {isSettingsVisible && (
+                            <Tooltip title={c('Tooltip').t\`Change shared item settings\`}>{settingsButton}</Tooltip>
+                        )}`,
+    'share dialog button'
+);
 
 // ---- Organization settings (Account) ----
+// A page of its own in the organization part of the settings sidebar, right after
+// "Multi-user support", so admins find it by name.
+const orgRoutes = 'packages/settings/src/containers/organization/routes.ts';
 patch(
-    'packages/settings/src/containers/organization/routes.ts',
+    orgRoutes,
+    "import { IcBuildings } from '@proton/icons/icons/IcBuildings';",
+    "import { IcBuildings } from '@proton/icons/icons/IcBuildings';\nimport { IcFileLines } from '@proton/icons/icons/IcFileLines';",
+    'organization icon'
+);
+patch(
+    orgRoutes,
     `                        c('Action').t\`Change password\`,
                     ],
                 },
             ],
         },
-        gateways: {`,
+`,
     `                        c('Action').t\`Change password\`,
                     ],
                 },
+            ],
+        },
+        vdWatermark: {
+            id: 'vd-watermark-page',
+            text: c('vd:Watermark').t\`Watermark\`,
+            to: '/watermark',
+            icon: IcFileLines,
+            available: organizationKeysPageAvailability.organizationKeys,
+            subsections: [
                 {
                     text: c('vd:Watermark').t\`Watermark\`,
                     id: 'vd-watermark',
@@ -214,20 +254,29 @@ patch(
                 },
             ],
         },
-        gateways: {`,
-    'organization subsection'
-);
-patch(
-    'packages/settings/src/containers/organization/OrganizationSettingsRouter.tsx',
-    `                        <OrganizationPasswordSection organization={organization} onceRef={onceRef} />
 `,
-    `                        <OrganizationPasswordSection organization={organization} onceRef={onceRef} />
+    'organization page'
+);
+const orgRouter = 'packages/settings/src/containers/organization/OrganizationSettingsRouter.tsx';
+patch(orgRouter, `            orgKeys,
+            users,`, `            orgKeys,
+            vdWatermark,
+            users,`, 'organization page name');
+patch(
+    orgRouter,
+    `            {getIsSectionAvailable(users) && (`,
+    `            {getIsSectionAvailable(vdWatermark) && (
+                <Route path={getSectionPath(path, vdWatermark)}>
+                    <PrivateMainSettingsArea config={vdWatermark}>
                         <OrgWatermarkSection />
-`,
-    'organization section'
+                    </PrivateMainSettingsArea>
+                </Route>
+            )}
+            {getIsSectionAvailable(users) && (`,
+    'organization page route'
 );
 patch(
-    'packages/settings/src/containers/organization/OrganizationSettingsRouter.tsx',
+    orgRouter,
     "import OrganizationAccountRecoverySection from '@proton/account-recovery/organization/OrganizationAccountRecoverySection';",
     "import OrganizationAccountRecoverySection from '@proton/account-recovery/organization/OrganizationAccountRecoverySection';\nimport OrgWatermarkSection from '@proton/components/containers/vdWatermark/OrgWatermarkSection';",
     'organization import'

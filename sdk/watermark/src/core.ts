@@ -40,7 +40,14 @@ export interface Viewer {
 
 /** The server's answer to GET .../watermark. */
 export interface WatermarkResponse {
-    Watermark: { Policy: Partial<WatermarkPolicy>; Source: 'org' | 'share' | 'none'; ShareID: string; Exempt: boolean };
+    Watermark: {
+        Policy: Partial<WatermarkPolicy>;
+        Source: 'org' | 'share' | 'none';
+        ShareID: string;
+        Exempt: boolean;
+        /** For an exempt owner: the policy others see, to show as a sample. */
+        OwnerSample?: Partial<WatermarkPolicy>;
+    };
     Viewer: Viewer;
 }
 

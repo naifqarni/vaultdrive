@@ -4,7 +4,10 @@
 //  - Everything else (text, video, audio, office files, the thumbnail while loading) gets the
 //    overlay, which also prints.
 //  - The view is reported once per file, and a print when the page is printed.
+//  - An exempt owner sees a labelled sample on screen (docs/watermark.md, "Owner sample").
 import { type RefObject, useEffect, useRef, useState } from 'react';
+
+import { c } from 'ttag';
 
 import {
     type Overlay,
@@ -82,6 +85,43 @@ export function usePreviewWatermark({
             overlay.current = undefined;
         };
     }, [wm, burnt, screen, print, fileName, rootRef.current]);
+
+    // The owner is exempt, but sees a labelled sample on screen so they can tell what others see.
+    // Never stamped into the file and never printed.
+    const sample = wm && !screen && !print && wm.ownerSample?.applies('preview') ? wm.ownerSample : undefined;
+    useEffect(() => {
+        const root = rootRef.current;
+        if (!sample || !root) {
+            return;
+        }
+        const host = root.querySelector<HTMLElement>(':scope > .flex.flex-nowrap.flex-1') ?? root;
+        const layer = mountOverlay(host, sample.lines(fileName || ''), sample.policy, { screen: true, print: false });
+        const note = document.createElement('div');
+        note.className = 'vd-watermark-sample-note';
+        note.dataset.testid = 'watermark-owner-sample';
+        note.textContent = c('vd:Watermark')
+            .t`Watermark sample: people you share with see this, with their own details. You don't, as the owner.`;
+        Object.assign(note.style, {
+            position: 'absolute',
+            insetBlockStart: '0.75rem',
+            insetInlineStart: '50%',
+            transform: 'translateX(-50%)',
+            zIndex: '3',
+            padding: '0.375rem 0.75rem',
+            borderRadius: '999px',
+            background: 'rgba(0, 0, 0, 0.72)',
+            color: '#fff',
+            fontSize: '0.8125rem',
+            pointerEvents: 'none',
+            maxInlineSize: '90%',
+            textAlign: 'center',
+        });
+        host.appendChild(note);
+        return () => {
+            layer.destroy();
+            note.remove();
+        };
+    }, [sample, fileName, rootRef.current]);
 
     // One view per file, once its contents are shown.
     const reported = useRef<string>();

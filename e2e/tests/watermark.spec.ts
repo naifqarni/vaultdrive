@@ -207,7 +207,11 @@ test('watermark: set up and share', async () => {
 });
 
 test('watermark: set a custom watermark in the sharing settings', async () => {
-    await page.getByTestId('share-modal-settings').click();
+    // The Share dialog shows a labelled Watermark button once the item is shared.
+    const button = page.getByTestId('share-modal-watermark');
+    await expect(button).toBeVisible({ timeout: 30_000 });
+    await page.screenshot({ path: 'results/watermark-share-dialog.png' });
+    await button.click();
     const watermark = page.getByTestId('share-modal-settings-watermarkSection');
     await expect(watermark).toBeVisible({ timeout: 30_000 });
     await expect(watermark.getByText('Organization default')).toBeVisible({ timeout: 30_000 });
@@ -226,14 +230,19 @@ test('watermark: set a custom watermark in the sharing settings', async () => {
     await page.keyboard.press('Escape');
 });
 
-test('watermark: the owner sees no watermark', async () => {
+test('watermark: the owner sees a labelled sample, not a watermark', async () => {
     await page.goto('/');
     await openFolder(page, folderName);
     await row(page, imageName).dblclick();
     await expect(page.getByTestId('file-preview')).toBeVisible({ timeout: 30_000 });
     await expect(page.locator('[data-testid="file-preview"] img').first()).toBeVisible({ timeout: 30_000 });
     expect(await stampedPixels(page)).toBe(0);
-    await expect(page.locator('.vd-watermark')).toHaveCount(0);
+    // Not stamped into the file, but a sample of what others see, labelled as one.
+    await expect(page.getByTestId('watermark-owner-sample')).toBeVisible({ timeout: 15_000 });
+    await expect(page.locator('[data-testid="file-preview"] .vd-watermark text').first()).toContainText('CONFIDENTIAL');
+    await expect(page.locator('[data-testid="file-preview"] .vd-watermark[data-print="1"]')).toHaveCount(0);
+    await page.waitForTimeout(400);
+    await page.screenshot({ path: 'results/watermark-owner-sample.png' });
     await expect.poll(() => watermarkCalls(recorder, 'POST', '/watermark/events').length, { timeout: 15_000 }).toBeGreaterThan(0);
     await page.keyboard.press('Escape');
 });
@@ -332,7 +341,9 @@ test('watermark: the organization locks one in, owners included', async () => {
             await admin.getByRole('dialog').getByRole('button', { name: 'Submit' }).click();
             await expect(admin.getByText('Organization activated')).toBeVisible({ timeout: 30_000 });
         }
-        await admin.goto(`${accountURL}/u/0/drive/organization-keys#vd-watermark`);
+        // Admins find it by name in the settings sidebar.
+        await admin.getByRole('link', { name: 'Watermark', exact: true }).click();
+        await expect(admin).toHaveURL(/\/drive\/watermark/);
         const section = admin.getByTestId('org-watermark');
         await expect(section).toBeVisible({ timeout: 30_000 });
         if (!(await section.locator('#vd-wm-org-enabled').isChecked())) {
@@ -369,7 +380,7 @@ test('watermark: the organization locks one in, owners included', async () => {
     } finally {
         // Back off, so reruns start from no organization watermark.
         try {
-            await admin.goto(`${accountURL}/u/0/drive/organization-keys#vd-watermark`);
+            await admin.goto(`${accountURL}/u/0/drive/watermark`);
             const section = admin.getByTestId('org-watermark');
             await expect(section).toBeVisible({ timeout: 30_000 });
             if (await section.locator('#vd-wm-org-enabled').isChecked()) {
@@ -474,7 +485,7 @@ const accountPage = async (browser: Browser): Promise<Page | undefined> => {
 
 /** Sets the organization's watermark in Account → Organization, as an administrator would. */
 const setOrgWatermark = async (p: Page, want: { enabled: boolean; text?: string; locked?: boolean; owner?: boolean }) => {
-    await p.goto(`${accountURL}/u/0/drive/organization-keys#vd-watermark`);
+    await p.goto(`${accountURL}/u/0/drive/watermark`);
     const section = p.getByTestId('org-watermark');
     await expect(section).toBeVisible({ timeout: 30_000 });
     await expect(section.locator('#vd-wm-org-enabled')).toBeAttached({ timeout: 30_000 });
