@@ -6,12 +6,18 @@
 // the browser, see web/office/README.md) in a same-origin frame, and encrypts and uploads what
 // the editor hands back as a new revision of the same file. The server only ever sees
 // encrypted blocks, as for any other upload.
+//
+// Co-editing: when the server has the office relay (docs/office-relay.md), the editor also
+// exchanges its edits with the other people who have the file open. This page gets the relay's
+// token and derives the messages' AES key from the file's content session key, which only the
+// people with access to the file can decrypt; the server never has it.
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom-v5-compat';
 
 import { c } from 'ttag';
 
 import { useUser } from '@proton/account/user/hooks';
+import { useApi } from '@proton/app-context/useApi';
 import { Button } from '@proton/atoms/Button/Button';
 import { CircleLoader } from '@proton/atoms/CircleLoader/CircleLoader';
 import useAppTitle from '@proton/components/hooks/useAppTitle';
@@ -23,24 +29,71 @@ import { localeCode } from '@proton/shared/lib/i18n';
 import { useTheme } from '@proton/theme/ThemeProvider';
 
 import { downloadContent } from '../modals/preview/content';
-import { getNodeMimeType } from '../modals/preview/nodeUtils';
+import { getNodeActiveRevisionUid, getNodeMimeType } from '../modals/preview/nodeUtils';
 import { bufferToStream } from '../utils/stream';
 import { OFFICE_EDITOR_URL, isOfficeEditable } from '../utils/officeFiles';
 
-type Status = 'loading' | 'ready' | 'saving' | 'saved' | 'unsaved' | 'error';
+type Status = 'loading' | 'ready' | 'saving' | 'saved' | 'unsaved' | 'offline' | 'error';
+
+type Member = { id: number; name: string; write: boolean; me: boolean };
+
+// The AES-GCM key for the co-editing messages, from the file's content session key.
+async function relayKey(sessionKey: Uint8Array, volumeId: string, linkId: string) {
+    const base = await crypto.subtle.importKey('raw', sessionKey as BufferSource, 'HKDF', false, ['deriveKey']);
+    return crypto.subtle.deriveKey(
+        {
+            name: 'HKDF',
+            hash: 'SHA-256',
+            salt: new TextEncoder().encode('vaultdrive-office-relay-v1'),
+            info: new TextEncoder().encode(`${volumeId}/${linkId}`),
+        },
+        base,
+        { name: 'AES-GCM', length: 256 },
+        false,
+        ['encrypt', 'decrypt']
+    );
+}
+
+// Connection details for the relay, or undefined when the server has none (then the editor
+// works alone, as before).
+async function relayFor(api: ReturnType<typeof useApi>, nodeUid: string, volumeId: string, linkId: string) {
+    try {
+        const r = await api<{ Token: string; Write: boolean; Path: string }>({
+            url: `drive/v2/volumes/${volumeId}/links/${linkId}/office/token`,
+            method: 'post',
+            silence: true,
+        });
+        const sessionKey = await getDrive().experimental.getDocsKey(nodeUid);
+        const key = await relayKey(sessionKey.data, volumeId, linkId);
+        const origin = window.location.origin.replace(/^http/, 'ws');
+        return { url: `${origin}/api${r.Path}?token=${encodeURIComponent(r.Token)}`, key, write: r.Write };
+    } catch (e) {
+        console.warn('office: no co-editing', e);
+        return undefined;
+    }
+}
 
 export function OfficeContainer() {
     const { volumeId, linkId } = useParams<{ volumeId: string; linkId: string }>();
     const nodeUid = volumeId && linkId ? generateNodeUid(volumeId, linkId) : undefined;
     const navigate = useNavigate();
+    const api = useApi();
     const [user] = useUser();
+    const [members, setMembers] = useState<Member[]>([]);
     const theme = useTheme();
     const frame = useRef<HTMLIFrameElement>(null);
     const [name, setName] = useState('');
     const [status, setStatus] = useState<Status>('loading');
     const [error, setError] = useState('');
     const [readOnly, setReadOnly] = useState(false);
-    const file = useRef<{ bytes: ArrayBuffer; name: string; mimeType: string; readOnly: boolean }>();
+    const file = useRef<{
+        bytes: ArrayBuffer;
+        name: string;
+        mimeType: string;
+        readOnly: boolean;
+        rev?: string;
+        collab?: { url: string; key: CryptoKey; write: boolean };
+    }>();
     const editorLoaded = useRef(false);
     const opened = useRef(false);
     const dirty = useRef(false);
@@ -58,13 +111,15 @@ export function OfficeContainer() {
             return;
         }
         opened.current = true;
-        const { bytes, name, readOnly } = file.current;
+        const { bytes, name, readOnly, rev, collab } = file.current;
         post(
             {
                 vdOffice: 'open',
                 name,
                 bytes,
                 readOnly,
+                rev,
+                collab: collab && { url: collab.url, key: collab.key },
                 user: { id: user?.ID, name: user?.DisplayName || user?.Name || user?.Email },
                 lang: localeCode,
                 dark: !!theme.information?.dark,
@@ -98,9 +153,11 @@ export function OfficeContainer() {
                 const role = await getNodeEffectiveRole(node, drive);
                 const ro = role === MemberRole.Viewer || !isOfficeEditable(nodeName);
                 setReadOnly(ro);
-                const { contents } = await downloadContent(drive, nodeUid, ac.signal);
+                const rev = getNodeActiveRevisionUid(node);
+                const collab = ro && role === MemberRole.Viewer ? undefined : await relayFor(api, nodeUid, volumeId!, linkId!);
+                const { contents } = await downloadContent(drive, nodeUid, ac.signal, rev);
                 const bytes = await new Blob(contents).arrayBuffer();
-                file.current = { bytes, name: nodeName, mimeType, readOnly: ro };
+                file.current = { bytes, name: nodeName, mimeType, readOnly: ro, rev, collab };
                 recentlyAccessed.report(drive, [nodeUid]);
                 openInEditor();
             } catch (e) {
@@ -133,11 +190,44 @@ export function OfficeContainer() {
                     dirty.current = !!msg.dirty;
                     if (msg.dirty && !saving.current) {
                         setStatus('unsaved');
+                    } else if (!msg.dirty && !saving.current) {
+                        // The editor clears this once the stored revision holds every change.
+                        setStatus((s) => (s === 'unsaved' ? 'saved' : s));
                     }
                     break;
                 case 'error':
                     setError(String(msg.message || ''));
                     break;
+                case 'members':
+                    setMembers(Array.isArray(msg.members) ? msg.members : []);
+                    break;
+                case 'offline':
+                    setStatus('offline');
+                    setError(c('vd:Office').t`The connection to the other editors was lost. Reopen the file to keep editing.`);
+                    break;
+                case 'idle':
+                    // Nothing for this editor to store: alone and unchanged, or another editor saves.
+                    if (!saving.current) {
+                        setStatus(file.current?.readOnly ? 'ready' : 'saved');
+                        if (closeAfterSave.current) {
+                            close();
+                        }
+                    }
+                    break;
+                case 'needRevision': {
+                    // The other editors started from another revision: the editor needs that one.
+                    if (!nodeUid) {
+                        return;
+                    }
+                    const rev = String(msg.rev);
+                    void downloadContent(getDrive(), nodeUid, new AbortController().signal, rev)
+                        .then(({ contents }) => new Blob(contents).arrayBuffer())
+                        .then(
+                            (bytes) => post({ vdOffice: 'revision', rev, bytes }, [bytes]),
+                            (e) => post({ vdOffice: 'revisionFailed', rev, message: String(e) })
+                        );
+                    break;
+                }
                 case 'save': {
                     if (!nodeUid || !file.current || file.current.readOnly) {
                         post({ vdOffice: 'saveFailed', id: msg.id, message: 'read only' });
@@ -155,8 +245,8 @@ export function OfficeContainer() {
                                 modificationTime: new Date(),
                             });
                             const controller = await uploader.uploadFromStream(bufferToStream([bytes]), []);
-                            await controller.completion();
-                            post({ vdOffice: 'saved', id: msg.id });
+                            const { nodeRevisionUid } = await controller.completion();
+                            post({ vdOffice: 'saved', id: msg.id, rev: nodeRevisionUid });
                             saving.current--;
                             setError('');
                             setStatus(dirty.current ? 'unsaved' : 'saved');
@@ -179,6 +269,9 @@ export function OfficeContainer() {
         window.addEventListener('message', onMessage);
         return () => window.removeEventListener('message', onMessage);
     }, [nodeUid, openInEditor, post, close]);
+
+    // Leave the relay when the page goes away.
+    useEffect(() => () => post({ vdOffice: 'close' }), [post]);
 
     // Warn before leaving with changes that are not stored yet.
     useEffect(() => {
@@ -208,6 +301,7 @@ export function OfficeContainer() {
         saving: c('vd:Office').t`Saving…`,
         saved: c('vd:Office').t`Saved, end-to-end encrypted`,
         unsaved: c('vd:Office').t`Unsaved changes`,
+        offline: c('vd:Office').t`Offline`,
         error: '',
     }[status];
 
@@ -229,6 +323,19 @@ export function OfficeContainer() {
                     </span>
                 )}
                 <span className="flex-1" />
+                {members.length > 1 && (
+                    <span className="flex flex-nowrap items-center gap-1" data-testid="office-members" title={members.map((m) => m.name).join(', ')}>
+                        {members.map((m) => (
+                            <span
+                                key={m.id}
+                                className="rounded-full bg-weak text-xs px-2 py-0.5 text-ellipsis"
+                                style={{ maxWidth: '8rem' }}
+                            >
+                                {m.me ? c('vd:Office').t`You` : m.name}
+                            </span>
+                        ))}
+                    </span>
+                )}
                 {!readOnly && status !== 'loading' && status !== 'error' && (
                     <Button
                         size="small"
