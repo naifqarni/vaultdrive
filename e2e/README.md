@@ -120,6 +120,11 @@ spreadsheet and the document and saves, then downloads both files and finds the 
 With `E2E_DATA` set to the server's data directory it also checks that the server stored none of
 that text. It writes `results/office-*.png`.
 
+`tests/office-coedit.spec.ts` runs on its own: two browsers signed in as the same user open one
+new spreadsheet, each types into it and sees the other's text appear, then the saved file must
+hold both. With `E2E_DATA` set it checks the server stored neither text. It writes
+`results/office-coedit-*.png`.
+
 The flows share one signed-in page and build on each other, so they run in order. When one
 fails, the ones after it are reported as `not run`.
 
