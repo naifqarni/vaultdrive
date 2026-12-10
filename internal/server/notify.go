@@ -1,7 +1,6 @@
 package server
 
 import (
-	"context"
 	"database/sql"
 	"errors"
 	"fmt"
@@ -12,8 +11,9 @@ import (
 // Invitation emails. With Config.Mailer set, the server tells people about
 // shares: an invitation to someone with an account (rule 11.4) and an
 // external invitation to someone without one (rule 11.5), on creation and on
-// "send again". Mail goes out after the request is answered; a failure is
-// logged and never fails the request, the invitation itself stands.
+// "send again". Mail goes through the outbox (mail_outbox.go): it is sent
+// after the request is answered and tried again if the mail provider
+// fails; a failure never fails the request, the invitation itself stands.
 //
 // No mail goes to addresses on the server's own domain, which receive no
 // mail. Item names appear only when the client sends one in EmailDetails, as
@@ -38,16 +38,23 @@ func (s *Server) mailable(c *ctx, addr string) bool {
 	if s.cfg.Mailer == nil {
 		return false
 	}
+	return s.outsideAddress(addr, c.baseURL())
+}
+
+// outsideAddress reports whether addr is an address mail can go to: not one
+// on this server's own domain (Config.Domain, or else the host of base),
+// whose addresses receive no mail. It is the one rule for every email the
+// server sends.
+func (s *Server) outsideAddress(addr, base string) bool {
 	at := strings.LastIndexByte(addr, '@')
 	if at < 0 {
 		return false
 	}
-	domain := strings.ToLower(addr[at+1:])
 	own := strings.ToLower(s.cfg.Domain)
 	if own == "" {
-		own = strings.ToLower(hostOnly(c.baseURL()))
+		own = strings.ToLower(hostOnly(base))
 	}
-	return domain != own
+	return own == "" || strings.ToLower(addr[at+1:]) != own
 }
 
 func hostOnly(base string) string {
@@ -63,16 +70,6 @@ func hostOnly(base string) string {
 // (drive.example.com -> account.example.com). A host with fewer than three
 // labels is kept as it is.
 func (c *ctx) appURL(app string) string { return appURLFrom(c.baseURL(), app) }
-
-// send delivers one message in the background.
-func (s *Server) send(to, subject, body string) {
-	m := s.cfg.Mailer
-	go func() {
-		if err := m.Send(context.Background(), to, subject, body); err != nil {
-			s.log.Warn("invitation email not sent", "err", err)
-		}
-	}()
-}
 
 func quoteMessage(msg string) string {
 	msg = strings.TrimSpace(msg)
@@ -96,7 +93,7 @@ func (s *Server) mailInvitation(c *ctx, inviter, invitee string, d emailDetails)
 		return
 	}
 	brand := s.brand()
-	s.send(invitee, fmt.Sprintf("%s shared %s with you", inviter, itemPhrase(d.ItemName)), fmt.Sprintf(
+	s.queueMail(mailShareInvite, invitee, fmt.Sprintf("%s shared %s with you", inviter, itemPhrase(d.ItemName)), fmt.Sprintf(
 		`%s shared %s with you on %s.
 %s
 Open it here, signed in as %s:
@@ -113,7 +110,7 @@ func (s *Server) mailExternalInvitation(c *ctx, inviter, invitee string, d email
 		return
 	}
 	brand := s.brand()
-	s.send(invitee, fmt.Sprintf("%s wants to share %s with you", inviter, itemPhrase(d.ItemName)), fmt.Sprintf(
+	s.queueMail(mailExternalInvite, invitee, fmt.Sprintf("%s wants to share %s with you", inviter, itemPhrase(d.ItemName)), fmt.Sprintf(
 		`%s wants to share %s with you on %s, an end-to-end encrypted drive.
 %s
 To open it, create an account with this email address (%s):

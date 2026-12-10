@@ -167,7 +167,7 @@ func (s *Server) mailJoinLink(c *ctx, orgID, invitee, token string) {
 	} else {
 		org = fmt.Sprintf("%q", org)
 	}
-	s.send(invitee, fmt.Sprintf("You are invited to join %s on %s", org, brand), fmt.Sprintf(
+	s.queueMail(mailOrgInvite, invitee, fmt.Sprintf("You are invited to join %s on %s", org, brand), fmt.Sprintf(
 		`%s invited you to join %s on %s.
 
 Choose your password here to activate your account:
