@@ -138,11 +138,18 @@ func (s *Server) activeURLIn(q querier, id string) (*shareURL, error) {
 	if u.Expires.Valid && u.Expires.Int64 < store.Now() {
 		return nil, errf(422, codeNotExists, "This link has expired")
 	}
-	// The link must be active and its owner not suspended (admin.go).
+	// The link must be active, its owner not suspended (admin.go), and the
+	// organization of its volume must allow public links (org_links.go).
 	var state int
 	var suspended int64
-	if err := q.QueryRow(`SELECT l.state, u.suspended FROM links l JOIN volumes v ON v.id=l.volume_id JOIN users u ON u.id=v.user_id
-		WHERE l.id=?`, u.LinkID).Scan(&state, &suspended); err != nil || state != stateActive || suspended != 0 {
+	var tenant string
+	if err := q.QueryRow(`SELECT l.state, u.suspended, v.tenant_id FROM links l JOIN volumes v ON v.id=l.volume_id JOIN users u ON u.id=v.user_id
+		WHERE l.id=?`, u.LinkID).Scan(&state, &suspended, &tenant); err != nil || state != stateActive || suspended != 0 {
+		return nil, errNotFound
+	}
+	if on, err := publicLinksAllowed(q, tenant); err != nil {
+		return nil, err
+	} else if !on {
 		return nil, errNotFound
 	}
 	return u, nil
@@ -262,6 +269,9 @@ func (s *Server) createShareURL(c *ctx) (J, error) {
 		return nil, err
 	}
 	if err := c.notGuest(); err != nil {
+		return nil, err
+	}
+	if err := s.checkPublicLink(c, s.st.DB, sh.ID); err != nil {
 		return nil, err
 	}
 	if mine, err := ownsAddress(s.st.DB, c.userID, req.CreatorEmail); err != nil || !mine {
