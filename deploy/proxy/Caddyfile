@@ -63,6 +63,8 @@
 				# under /u/, the lite app, one page per public path.
 				@private path /u/*
 				rewrite @private /private.html
+				@oauth path /oauth/callback*
+				rewrite @oauth /oauth.html
 				@lite path /lite /lite/*
 				rewrite @lite /lite/index.html
 				@page not path_regexp \.[A-Za-z0-9]+$
@@ -77,8 +79,8 @@
 					flush_interval -1
 				}
 				root * /srv/web/docs
-				@login path /login /login/*
-				rewrite @login /login.html
+				# Every page, /login included, is index.html: a production
+				# (SSO) build takes the session forked from Account there.
 				@page not path_regexp \.[A-Za-z0-9]+$
 				rewrite @page /index.html
 				file_server
@@ -106,7 +108,14 @@
 		}
 		root * /srv/web/drive
 		handle /login* {
-			try_files {path} /login.html
+			# An SSO build has no login.html: index.html takes the forked session.
+			try_files {path} /login.html /index.html
+			file_server
+		}
+		@sw path /downloadSW*
+		header @sw Service-Worker-Allowed "/"
+		handle /oauth/callback* {
+			rewrite * /oauth.html
 			file_server
 		}
 		handle /urls* {

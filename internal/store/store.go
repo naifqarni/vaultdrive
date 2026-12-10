@@ -14,8 +14,10 @@ import (
 	"database/sql"
 	"encoding/base64"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	_ "modernc.org/sqlite"
@@ -24,6 +26,22 @@ import (
 // Store wraps the database handle.
 type Store struct {
 	DB *sql.DB
+	// Dialect is "sqlite" or "postgres". Queries are written for SQLite;
+	// a Postgres DB translates them (see postgres.go).
+	Dialect string
+}
+
+// OpenURL opens the metadata database named by spec: the SQLite file in
+// dataDir when spec is empty, or Postgres for a postgres:// or
+// postgresql:// URL.
+func OpenURL(spec, dataDir string) (*Store, error) {
+	switch {
+	case spec == "" || spec == "sqlite":
+		return Open(dataDir)
+	case strings.HasPrefix(spec, "postgres://"), strings.HasPrefix(spec, "postgresql://"):
+		return OpenPostgres(spec)
+	}
+	return nil, fmt.Errorf("unknown database %q (want empty for SQLite, or a postgres:// URL)", spec)
 }
 
 // Open opens (and creates if needed) the database in dataDir and brings its
@@ -51,7 +69,7 @@ func OpenReadOnly(dataDir string) (*Store, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Store{DB: db}, nil
+	return &Store{DB: db, Dialect: "sqlite"}, nil
 }
 
 // OpenWith is Open with options.
@@ -65,7 +83,7 @@ func OpenWith(dataDir string, opts Options) (*Store, error) {
 	// Write transactions take the write lock up front (_txlock=immediate), so
 	// concurrent writers queue on the busy timeout instead of failing.
 	db.SetMaxOpenConns(8)
-	s := &Store{DB: db}
+	s := &Store{DB: db, Dialect: "sqlite"}
 	if err := s.migrate(opts); err != nil {
 		db.Close()
 		return nil, err
@@ -130,6 +148,16 @@ func (s *Store) TxContext(ctx context.Context, fn func(tx *sql.Tx) error) error 
 			_ = tx.Rollback()
 		}
 	}()
+	if s.Dialect == "postgres" {
+		// SQLite takes the write lock when a transaction begins
+		// (_txlock=immediate), so transactions never interleave, and the
+		// handlers' read-then-write logic relies on it. Postgres's READ
+		// COMMITTED would let two of them interleave; a transaction-wide
+		// advisory lock serialises them the same way, across processes too.
+		if _, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(7262434716)`); err != nil {
+			return err
+		}
+	}
 	if err := fn(tx); err != nil {
 		return err
 	}

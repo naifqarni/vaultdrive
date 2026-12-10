@@ -10,13 +10,21 @@ import (
 	"github.com/naifqarni/vaultdrive/internal/store"
 )
 
-// openStore opens the database in dir, creating the directory if needed,
-// and migrates its schema. Before a database that already holds data is
-// migrated, a copy of it is written to dir/migration-backups, so an upgrade
-// that goes wrong can be undone by putting the copy back as drive.db.
-func openStore(dir string) (*store.Store, error) {
+// openStore opens the metadata database, creating the data directory if
+// needed, and migrates its schema. db is empty for SQLite in dir, or a
+// postgres:// URL.
+//
+// Before a SQLite database that already holds data is migrated, a copy of
+// it is written to dir/migration-backups, so an upgrade that goes wrong can
+// be undone by putting the copy back as drive.db. Postgres is migrated in
+// place, each migration in its own transaction; back it up with pg_dump
+// before upgrading (docs/storage.md).
+func openStore(dir, db string) (*store.Store, error) {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return nil, err
+	}
+	if db != "" {
+		return store.OpenURL(db, dir)
 	}
 	return store.OpenWith(dir, store.Options{BeforeMigrate: func(s *store.Store, pending []store.Migration) error {
 		_, err := backupBeforeMigrate(s, dir, pending)
@@ -55,6 +63,7 @@ func migrate(args []string) error {
 	fset := flag.NewFlagSet("migrate", flag.ExitOnError)
 	fset.String("config", "", "KEY=VALUE config file (env VAULTDRIVE_CONFIG)")
 	data := fset.String("data", envString("VAULTDRIVE_DATA", "./data"), "data directory (env VAULTDRIVE_DATA)")
+	db := fset.String("db", envString("VAULTDRIVE_DB", ""), "metadata database: empty for SQLite in the data directory, or a postgres:// URL (env VAULTDRIVE_DB)")
 	apply := fset.Bool("apply", false, "apply pending migrations (after a backup copy) instead of only listing them")
 	fset.Parse(args)
 
@@ -64,7 +73,12 @@ func migrate(args []string) error {
 	}
 	if !*apply {
 		// Look without changing anything: a read-only open runs no migration.
-		st, err := store.OpenReadOnly(*data)
+		var st *store.Store
+		if *db != "" {
+			st, err = store.OpenPostgresReadOnly(*db)
+		} else {
+			st, err = store.OpenReadOnly(*data)
+		}
 		if err != nil {
 			return err
 		}
@@ -73,17 +87,17 @@ func migrate(args []string) error {
 		if err != nil {
 			return err
 		}
-		fmt.Printf("schema version %d of %d\n", v, len(all))
 		pending, err := st.Pending()
 		if err != nil {
 			return err
 		}
+		fmt.Printf("schema version %d: %d of %d migrations applied\n", v, len(all)-len(pending), len(all))
 		for _, m := range pending {
-			fmt.Printf("pending: %04d_%s\n", m.Version, m.Name)
+			fmt.Printf("pending: %s\n", m.File())
 		}
 		return nil
 	}
-	st, err := openStore(*data)
+	st, err := openStore(*data, *db)
 	if err != nil {
 		return err
 	}
@@ -92,6 +106,6 @@ func migrate(args []string) error {
 	if err != nil {
 		return err
 	}
-	fmt.Printf("schema version %d of %d\n", v, len(all))
+	fmt.Printf("schema version %d: all %d migrations applied\n", v, len(all))
 	return nil
 }

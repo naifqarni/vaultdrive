@@ -7,13 +7,11 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/binary"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"log/slog"
 	"net/http"
 	"net/netip"
-	"os"
 	"path/filepath"
 	"runtime/debug"
 	"strings"
@@ -22,6 +20,7 @@ import (
 
 	"github.com/ProtonMail/go-srp"
 
+	"github.com/naifqarni/vaultdrive/internal/blobstore"
 	"github.com/naifqarni/vaultdrive/internal/mail"
 	"github.com/naifqarni/vaultdrive/internal/rts"
 	"github.com/naifqarni/vaultdrive/internal/store"
@@ -48,7 +47,10 @@ const (
 
 // Config holds the server settings.
 type Config struct {
-	DataDir   string
+	DataDir string
+	// Blocks keeps the encrypted file blocks; DataDir/blocks on the local
+	// disk when nil.
+	Blocks    blobstore.Store
 	PublicURL string // external base URL; derived from each request when empty
 	Logger    *slog.Logger
 
@@ -83,6 +85,11 @@ type Config struct {
 	// per minute, with bursts of half that. Zero means 1200; negative turns
 	// it off.
 	SessionRateLimit int
+	// TenantRateLimit is how many requests all sessions of one tenant (an
+	// organization, or an account outside one) may send per minute to this
+	// node, with bursts of half that. Zero means 30,000; negative turns it
+	// off.
+	TenantRateLimit int
 	// SessionIdleTimeout ends a session that has not refreshed for this
 	// long. Zero means 90 days.
 	SessionIdleTimeout time.Duration
@@ -99,6 +106,16 @@ type Config struct {
 	// OrgMaxSpace is the storage, in bytes, an organization shares out
 	// among its members. Zero means 10 TiB.
 	OrgMaxSpace int64
+	// MemberAddresses is how admins name new users: "email" (or empty) for
+	// any email address, such as a work address, and "domain" for an
+	// address on Domain. Only "domain" lets admins make users private,
+	// because the Account app ties both choices to the same plan feature.
+	MemberAddresses string
+	// InvitedUsers is whether users invited by email are "private" (or
+	// empty: their keys stay their own, so admins cannot read their files)
+	// or "managed" (the organization gets a copy of their key, unless the
+	// admin made them private).
+	InvitedUsers string
 
 	// Mailer sends invitation emails (see notify.go); nil sends none.
 	Mailer mail.Sender
@@ -118,6 +135,7 @@ type Config struct {
 type Server struct {
 	cfg    Config
 	st     *store.Store
+	blocks blobstore.Store
 	log    *slog.Logger
 	mux    *http.ServeMux
 	secret []byte
@@ -126,6 +144,8 @@ type Server struct {
 	sessionKey []byte
 	// sessionLimiter holds the per-session request buckets (limiter.go).
 	sessionLimiter *limiter
+	// tenantLimiter holds the per-tenant request buckets (limiter.go).
+	tenantLimiter *limiter
 
 	// Proton Docs: the real-time relay and the key of its connection tokens.
 	rts        *rts.Hub
@@ -200,11 +220,14 @@ func New(cfg Config, st *store.Store) (*Server, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := os.MkdirAll(filepath.Join(cfg.DataDir, "blocks"), 0o700); err != nil {
-		return nil, err
+	blocks := cfg.Blocks
+	if blocks == nil {
+		if blocks, err = blobstore.NewDir(filepath.Join(cfg.DataDir, "blocks")); err != nil {
+			return nil, err
+		}
 	}
 	s := &Server{
-		cfg: cfg, st: st, log: cfg.Logger, mux: http.NewServeMux(), secret: secret,
+		cfg: cfg, st: st, blocks: blocks, log: cfg.Logger, mux: http.NewServeMux(), secret: secret,
 		srp: map[string]*srpSession{}, fails: map[string]*failCount{}, buckets: map[string]*bucket{},
 		twoFAFails: map[string]*failCount{}, usedChallenges: map[string]time.Time{},
 	}
@@ -217,6 +240,12 @@ func New(cfg Config, st *store.Store) (*Server, error) {
 		s.sessionLimiter = newLimiter(defaultSessionRate)
 	case cfg.SessionRateLimit > 0:
 		s.sessionLimiter = newLimiter(cfg.SessionRateLimit)
+	}
+	switch {
+	case cfg.TenantRateLimit == 0:
+		s.tenantLimiter = newLimiter(defaultTenantRate)
+	case cfg.TenantRateLimit > 0:
+		s.tenantLimiter = newLimiter(cfg.TenantRateLimit)
 	}
 	s.registerRoutes()
 	if cfg.PublicURL == "" {
@@ -261,6 +290,9 @@ type ctx struct {
 	r      *http.Request
 	userID string
 	uid    string
+	// tenantID is the signed-in user's tenant: their organization, or the
+	// user themselves outside one (docs/architecture.md, section 3a).
+	tenantID string
 	// publicURL is the share URL a public-link session was opened for. It is
 	// set instead of userID for anonymous visitors of a public link.
 	publicURL string
@@ -318,6 +350,10 @@ func (s *Server) wrapWith(pattern string, check func(*ctx) error, h handler) htt
 				s.writeErr(w, r, err)
 				return
 			}
+			if err := s.allowTenant(c); err != nil {
+				s.writeErr(w, r, err)
+				return
+			}
 		}
 		res, err := h(c)
 		if err != nil {
@@ -337,6 +373,7 @@ func (s *Server) wrapWith(pattern string, check func(*ctx) error, h handler) htt
 		if code, ok := res["Code"].(int); ok {
 			ri.code = code
 		}
+		s.audit(c, pattern, res)
 		if s.OnSuccess != nil {
 			s.OnSuccess(pattern)
 		}
@@ -494,9 +531,15 @@ func (s *Server) sessionAlive(uid string) bool {
 	return err == nil
 }
 
-func (s *Server) blockPath(id string) string {
-	sum := sha256.Sum256([]byte(id))
-	return filepath.Join(s.cfg.DataDir, "blocks", hex.EncodeToString(sum[:1]), id)
+// Blocks returns the store that holds the encrypted file blocks.
+func (s *Server) Blocks() blobstore.Store { return s.blocks }
+
+// deleteBlock removes stored block data, logging failures: the caller is
+// already cleaning up after another error or a deleted file.
+func (s *Server) deleteBlock(id string) {
+	if err := s.blocks.Delete(context.Background(), id); err != nil {
+		s.log.Error("remove block", "id", id, "err", err)
+	}
 }
 
 // Routes lists the "METHOD /path" patterns of all JSON endpoints.

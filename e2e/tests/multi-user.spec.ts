@@ -17,6 +17,7 @@
  */
 import { type Browser, type BrowserContext, type Page, expect, test } from '@playwright/test';
 import { mkdirSync, writeFileSync } from 'node:fs';
+import { type Server as NetServer, createServer } from 'node:net';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -46,8 +47,79 @@ const member = {
     local: `bob-${run}`,
     password: process.env.E2E_MEMBER_PASSWORD || `member-${run}-${Math.random().toString(36).slice(2)}`,
 };
-let domain = '';
-const memberEmail = () => `${member.local}@${domain}`;
+// Users are named by their own email address, such as a work address, not by a new
+// address on the server's domain.
+const memberDomain = process.env.E2E_MEMBER_DOMAIN || 'example.com';
+const memberEmail = () => `${member.local}@${memberDomain}`;
+
+// The invited user (steps g and h): emailed a link by the server, through a mail sink this
+// test runs on E2E_SMTP_PORT. Start the server with VAULTDRIVE_SMTP_HOST=127.0.0.1,
+// VAULTDRIVE_SMTP_PORT=<that port>, VAULTDRIVE_SMTP_SECURITY=none and VAULTDRIVE_SMTP_FROM.
+const smtpPort = Number(process.env.E2E_SMTP_PORT || 0);
+const invitee = {
+    name: `Ivy ${run}`,
+    email: `ivy-${run}@${memberDomain}`,
+    password: `invitee-${run}-${Math.random().toString(36).slice(2)}`,
+};
+const inbox: string[] = [];
+let smtp: NetServer | undefined;
+
+/** A mail sink: just enough SMTP to take messages from the server, kept in inbox. */
+const startSmtp = () =>
+    new Promise<void>((resolve, reject) => {
+        smtp = createServer((sock) => {
+            let buf = '';
+            let inData = false;
+            sock.write('220 e2e ESMTP\r\n');
+            sock.on('data', (chunk) => {
+                buf += chunk.toString('utf8');
+                for (;;) {
+                    if (inData) {
+                        const end = buf.indexOf('\r\n.\r\n');
+                        if (end < 0) {
+                            return;
+                        }
+                        inbox.push(buf.slice(0, end));
+                        buf = buf.slice(end + 5);
+                        inData = false;
+                        sock.write('250 OK\r\n');
+                        continue;
+                    }
+                    const eol = buf.indexOf('\r\n');
+                    if (eol < 0) {
+                        return;
+                    }
+                    const cmd = buf.slice(0, eol).slice(0, 4).toUpperCase();
+                    buf = buf.slice(eol + 2);
+                    if (cmd === 'DATA') {
+                        inData = true;
+                        sock.write('354 go ahead\r\n');
+                    } else if (cmd === 'QUIT') {
+                        sock.end('221 bye\r\n');
+                        return;
+                    } else {
+                        sock.write(cmd === 'EHLO' || cmd === 'HELO' ? '250 e2e\r\n' : '250 OK\r\n');
+                    }
+                }
+            });
+            sock.on('error', () => {});
+        });
+        smtp.once('error', reject);
+        smtp.listen(smtpPort, '127.0.0.1', () => resolve());
+    });
+
+/** The join link in the newest email to an address. */
+const waitForJoinToken = async (to: string) => {
+    for (let i = 0; i < 60; i++) {
+        const mail = [...inbox].reverse().find((m) => m.toLowerCase().includes(`to: <${to.toLowerCase()}>`) || m.toLowerCase().includes(`to: ${to.toLowerCase()}`));
+        const token = mail?.match(/\/join#token=([A-Za-z0-9_-]+)/)?.[1];
+        if (token) {
+            return token;
+        }
+        await new Promise((r) => setTimeout(r, 500));
+    }
+    throw new Error(`no invitation email to ${to}`);
+};
 
 const here = dirname(fileURLToPath(import.meta.url));
 const shotsDir = join(here, '..', 'test-results', 'multi-user');
@@ -139,8 +211,6 @@ const signInAccount = async (page: Page, user: string, pass: string) => {
     await page.waitForURL(/\/u\/\d|\/apps/, { timeout: 60_000 });
 };
 
-let orgSetUpThisRun = false;
-const adminStorageChecked = () => orgSetUpThisRun;
 
 const openUsers = async (page: Page) => {
     await page.goto(`${accountURL}/u/0/drive/users-addresses`);
@@ -167,6 +237,9 @@ test.beforeAll(async ({ browser: b }) => {
     context = await browser.newContext({ viewport: { width: 1400, height: 900 } });
     page = await context.newPage();
     watch(page);
+    if (smtpPort) {
+        await startSmtp();
+    }
 });
 
 test.beforeEach(() => {
@@ -188,10 +261,11 @@ test.afterEach(async ({}, testInfo) => {
 
 test.afterAll(async () => {
     await context?.close();
+    smtp?.close();
     const lines = [
         '# Multi-user support with the Account web app',
         '',
-        `Run ${new Date().toISOString()} by \`e2e/tests/multi-user.spec.ts\`. Sub-user: \`${member.local}@${domain || '…'}\`.`,
+        `Run ${new Date().toISOString()} by \`e2e/tests/multi-user.spec.ts\`. Sub-user: \`${memberEmail()}\`.`,
         '',
         '| Step | Result | Notes |',
         '| --- | --- | --- |',
@@ -228,50 +302,37 @@ test.afterAll(async () => {
 
 test('a. admin signs in', async () => {
     await signInAccount(page, username, password);
-    // The server's domain, which new users' addresses go on.
-    // (Asked from the page: Node does not resolve *.localhost names.)
-    domain = await page.evaluate(async () => {
-        const res = await fetch('/api/core/v4/domains/available?Type=login', { headers: { 'x-pm-appversion': 'web-account@5.0.999.999' } });
-        return (await res.json()).Domains[0];
-    });
-    expect(domain).toBeTruthy();
 });
 
 test('b. set up the organization', async () => {
     await page.goto(`${accountURL}/u/0/drive/multi-user-support`);
     const enable = page.getByRole('button', { name: 'Enable multi-user support' });
-    const users = page.getByRole('link', { name: 'Users and addresses' });
+    const users = page.getByRole('link', { name: /^Users( and addresses)?$/ });
     await expect(enable.or(users).first()).toBeVisible({ timeout: 30_000 });
     if (await enable.isVisible()) {
-        orgSetUpThisRun = true;
         await enable.click();
         await reauth(page);
         await page.locator('#organization-name').fill(`Vault Org ${run}`);
         await page.getByRole('dialog').getByRole('button', { name: 'Submit' }).click();
-        // Storage for the admin: 7 GB of the organization's pool. The app saves it with
-        // PUT core/v4/members/{id}/quota before it says the organization is active, so wait
-        // for that before leaving the page.
-        const storage = page.getByRole('dialog').filter({ hasText: 'Allocate storage' });
-        await expect(storage).toBeVisible();
-        await storage.locator('input[id^=id-]').first().fill('7');
-        await storage.getByRole('button', { name: 'Submit' }).click();
+        // Plans whose users bring their own email skip the admin's storage step: the admin
+        // keeps their storage, and shares it out per user below.
         await expect(page.getByText('Organization activated')).toBeVisible({ timeout: 30_000 });
-        await expect(storage).toBeHidden({ timeout: 30_000 });
     }
     await openUsers(page);
     const self = page.getByRole('row').filter({ hasText: username });
     await expect(self).toBeVisible();
-    if (adminStorageChecked()) {
-        await expect(self).toContainText('7.00 GB');
-    }
 });
 
 test('c. add a user', async () => {
     await page.getByRole('button', { name: 'Add user', exact: true }).click();
     const dialog = page.getByRole('dialog').filter({ hasText: 'Add new user' });
     await dialog.locator('#name').fill(member.name);
-    await dialog.locator('#address').fill(member.local);
+    // One field for the user's own email, with no domain after it and no new address
+    // on a mail domain.
     await dialog.getByRole('button', { name: 'Create password instead' }).click();
+    await expect(dialog.getByText(/New .* email address/)).toHaveCount(0);
+    await expect(dialog.locator('label[for=address]')).toHaveText('Email');
+    await dialog.locator('#address').fill(memberEmail());
     await dialog.locator('#password').fill(member.password);
     await dialog.locator('#password-repeat').fill(member.password);
     await dialog.locator('input[id^=id-]').first().fill('2');
@@ -297,11 +358,12 @@ test('d. edit the user (name, storage, admin and back)', async () => {
     await expect(memberRow(page)).toContainText('Admin', { timeout: 30_000 });
     await expect(memberRow(page)).toContainText(member.renamed);
     await expect(memberRow(page)).toContainText('3.00 GB');
-    // The address is on the organization's domain, not "orphan".
+    // The user's own email is their address: "External", not "Orphan".
     await memberAction(page, /^Edit/);
     dialog = page.getByRole('dialog').filter({ hasText: 'Edit user' });
     await expect(dialog.getByText(memberEmail())).toBeVisible();
     await expect(dialog.getByText('Orphan', { exact: false })).toHaveCount(0);
+    await expect(dialog.getByText('External', { exact: true })).toBeVisible();
 
     // Back to a plain member: the app asks to confirm, then for the password.
     await dialog.locator('label[for=admin-toggle]').first().click();
@@ -369,4 +431,96 @@ test('f. remove the user; they can no longer sign in', async () => {
     } finally {
         await bob.close();
     }
+});
+
+const inviteeRow = (p: Page) => p.getByRole('row').filter({ hasText: invitee.email });
+
+test('g. invite a user by email; they join with their own password and stay private', async () => {
+    test.skip(!smtpPort, 'set E2E_SMTP_PORT, and point the server at it');
+    await openUsers(page);
+    await page.getByRole('button', { name: 'Add user', exact: true }).click();
+    const dialog = page.getByRole('dialog').filter({ hasText: 'Add new user' });
+    await dialog.locator('#name').fill(invitee.name);
+    // Invitation is the form's default: one field, the user's email.
+    await dialog.locator('#invitation-email').fill(invitee.email);
+    await dialog.locator('input[id^=id-]').first().fill('1');
+    await dialog.getByRole('button', { name: 'Save' }).click();
+    await reauth(page);
+    await expect(inviteeRow(page)).toBeVisible({ timeout: 60_000 });
+    await expect(inviteeRow(page)).toContainText('Invited');
+
+    // Send again: the newest link replaces the first.
+    const first = await waitForJoinToken(invitee.email);
+    await inviteeRow(page).getByRole('button', { name: /actions/i }).click();
+    await page.getByRole('button', { name: /Resend invite link/ }).click();
+    await page.getByRole('dialog').filter({ hasText: 'Send new invite?' }).getByRole('button', { name: 'Send new invite' }).click();
+    let token = first;
+    for (let i = 0; i < 30 && token === first; i++) {
+        await page.waitForTimeout(500);
+        token = await waitForJoinToken(invitee.email);
+    }
+    expect(token).not.toBe(first);
+
+    const ivy = await browser.newContext({ viewport: { width: 1400, height: 900 } });
+    const ivyPage = await ivy.newPage();
+    watch(ivyPage);
+    await handleOnboarding(ivyPage);
+    try {
+        await ivyPage.goto(`${accountURL}/join#token=${token}`);
+        await expect(ivyPage.locator('#username')).toHaveValue(invitee.email, { timeout: 60_000 });
+        await ivyPage.locator('#password').fill(invitee.password);
+        await ivyPage.locator('#password-repeat').fill(invitee.password);
+        await ivyPage.locator('form[name=loginForm] button[type=submit]').click();
+        await ivyPage.waitForURL((u) => !u.pathname.startsWith('/join'), { timeout: 60_000 });
+        await ivyPage.screenshot({ path: join(shotsDir, '07-invitee-joined.png') });
+    } finally {
+        await ivy.close();
+    }
+
+    // They sign in to Drive with their own password, and their keys work.
+    const again = await browser.newContext({ viewport: { width: 1400, height: 900 } });
+    const againPage = await again.newPage();
+    watch(againPage);
+    await handleOnboarding(againPage);
+    try {
+        await againPage.goto(`${driveURL}/login`);
+        await againPage.locator('#username').fill(invitee.email);
+        if (!(await againPage.locator('#password').isVisible())) {
+            await againPage.keyboard.press('Enter');
+        }
+        await againPage.locator('#password').fill(invitee.password);
+        await againPage.keyboard.press('Enter');
+        await expect(againPage.getByText('My files').first()).toBeVisible({ timeout: 60_000 });
+        await againPage.getByTestId('toolbar-new-folder').click();
+        await againPage.getByTestId('input-new-folder-name').fill(`invitee-${run}`);
+        await againPage.getByRole('button', { name: 'Create', exact: true }).click();
+        await expect(row(againPage, `invitee-${run}`)).toBeVisible();
+        await againPage.screenshot({ path: join(shotsDir, '08-invitee-drive.png') });
+    } finally {
+        await again.close();
+    }
+
+    // The admin's app: no longer invited, and private: the organization holds no copy of
+    // the user's key (a key with a Token is one the organization can unlock).
+    const membersResponse = page.waitForResponse((r) => /\/api\/core\/v4\/members(\?|$)/.test(r.url()) && r.status() === 200);
+    await openUsers(page);
+    const { Members } = (await (await membersResponse).json()) as {
+        Members: { Name: string; Private: number; Unprivatization: unknown; Keys: { Token?: string }[] }[];
+    };
+    const ivyMember = Members.find((m) => m.Name === invitee.name);
+    expect(ivyMember?.Private).toBe(1);
+    expect(ivyMember?.Unprivatization).toBeNull();
+    expect(ivyMember?.Keys.length).toBeGreaterThan(0);
+    expect(ivyMember?.Keys.filter((k) => k.Token)).toHaveLength(0);
+    await expect(inviteeRow(page)).not.toContainText('Invited');
+});
+
+test('h. remove the invited user', async () => {
+    test.skip(!smtpPort, 'set E2E_SMTP_PORT, and point the server at it');
+    await openUsers(page);
+    await inviteeRow(page).getByRole('button', { name: /actions/i }).click();
+    await page.getByRole('button', { name: /^Remove/ }).first().click();
+    await page.getByRole('dialog').filter({ hasText: 'Remove user?' }).getByRole('button', { name: 'Remove' }).click();
+    await reauth(page);
+    await expect(inviteeRow(page)).toHaveCount(0, { timeout: 30_000 });
 });

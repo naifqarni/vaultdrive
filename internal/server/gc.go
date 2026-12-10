@@ -3,9 +3,6 @@ package server
 import (
 	"context"
 	"database/sql"
-	"io/fs"
-	"os"
-	"path/filepath"
 	"time"
 )
 
@@ -45,7 +42,7 @@ func (s *Server) draftTTL() time.Duration {
 // touchUpload records block activity on a draft revision.
 func (s *Server) touchUpload(q querier, revisionID string) error {
 	_, err := q.Exec(`INSERT INTO upload_activity(revision_id, at) VALUES(?,?)
-		ON CONFLICT(revision_id) DO UPDATE SET at=MAX(at, excluded.at)`, revisionID, s.now().Unix())
+		ON CONFLICT(revision_id) DO UPDATE SET at=MAX(upload_activity.at, excluded.at)`, revisionID, s.now().Unix())
 	return err
 }
 
@@ -127,29 +124,15 @@ func (s *Server) CollectGarbage() (GCStats, error) {
 	return st, err
 }
 
-// removeStrayFiles deletes block files that no block row names and that were
-// last written before cutoff. The age check leaves alone files whose row is
-// still being written, such as those of a small upload in progress.
+// removeStrayFiles deletes stored blocks that no block row names and that
+// were last written before cutoff. The age check leaves alone blocks whose
+// row is still being written, such as those of a small upload in progress.
 func (s *Server) removeStrayFiles(cutoff time.Time) (int, error) {
-	root := filepath.Join(s.cfg.DataDir, "blocks")
-	removed := 0
-	err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
-		if err != nil {
-			if os.IsNotExist(err) {
-				return nil
-			}
-			return err
-		}
-		if d.IsDir() {
+	ctx := context.Background()
+	var stray []string
+	err := s.blocks.List(ctx, func(id string, mod time.Time) error {
+		if !mod.Before(cutoff) {
 			return nil
-		}
-		info, err := d.Info()
-		if err != nil || !info.ModTime().Before(cutoff) {
-			return nil //nolint:nilerr // vanished while we walked, or too young to collect
-		}
-		id := d.Name()
-		if s.blockPath(id) != path {
-			return nil // not a block file
 		}
 		var one int
 		if err := s.st.DB.QueryRow(`SELECT 1 FROM blocks WHERE id=?`, id).Scan(&one); err == nil {
@@ -157,11 +140,15 @@ func (s *Server) removeStrayFiles(cutoff time.Time) (int, error) {
 		} else if err != sql.ErrNoRows {
 			return err
 		}
-		if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
-			return err
-		}
-		removed++
+		stray = append(stray, id)
 		return nil
 	})
+	removed := 0
+	for _, id := range stray {
+		if err := s.blocks.Delete(ctx, id); err != nil {
+			return removed, err
+		}
+		removed++
+	}
 	return removed, err
 }

@@ -5,11 +5,14 @@ import (
 	"database/sql"
 	"encoding/hex"
 	"errors"
+	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
+	"testing/fstest"
 )
 
 // The hash of migrations/0001_baseline.sql. Existing databases are adopted
@@ -25,7 +28,7 @@ func TestBaselineUnchanged(t *testing.T) {
 	sum := sha256.Sum256(b)
 	if got := hex.EncodeToString(sum[:]); got != baselineSHA256 {
 		t.Fatalf("migrations/0001_baseline.sql changed (sha256 %s). Never edit an applied migration: "+
-			"put the change in a new file, migrations/%04d_<name>.sql. See docs/storage.md.", got, mustLatest(t)+1)
+			"put the change in a new file, migrations/YYYYMMDDHHMMSS_<name>.sql. See docs/storage.md.", got)
 	}
 }
 
@@ -36,6 +39,16 @@ func mustLatest(t *testing.T) int {
 		t.Fatal(err)
 	}
 	return len(all)
+}
+
+// mustNewest is the ID of the newest migration.
+func mustNewest(t *testing.T) int64 {
+	t.Helper()
+	all, err := Migrations()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return all[len(all)-1].Version
 }
 
 func TestMigrationsNumbered(t *testing.T) {
@@ -64,8 +77,8 @@ func TestFreshDatabase(t *testing.T) {
 	if called {
 		t.Error("BeforeMigrate ran for a new, empty database")
 	}
-	if v, _ := s.Version(); v != mustLatest(t) {
-		t.Fatalf("version %d, want %d", v, mustLatest(t))
+	if v, _ := s.Version(); v != mustNewest(t) {
+		t.Fatalf("version %d, want %d", v, mustNewest(t))
 	}
 	if p, _ := s.Pending(); len(p) != 0 {
 		t.Fatalf("pending after open: %+v", p)
@@ -133,8 +146,8 @@ func TestUpgradeLegacyDatabase(t *testing.T) {
 	if len(gotPending) != mustLatest(t) || gotPending[0].Version != 1 {
 		t.Fatalf("BeforeMigrate got %d migrations, want all %d", len(gotPending), mustLatest(t))
 	}
-	if v, _ := s.Version(); v != mustLatest(t) {
-		t.Fatalf("version %d after upgrade, want %d", v, mustLatest(t))
+	if v, _ := s.Version(); v != mustNewest(t) {
+		t.Fatalf("version %d after upgrade, want %d", v, mustNewest(t))
 	}
 
 	// Same tables, columns and indexes as a database created today.
@@ -257,7 +270,7 @@ func TestNewerDatabaseRefused(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.DB.Exec(`INSERT INTO schema_migrations VALUES(?, 'from_the_future', 0)`, mustLatest(t)+1); err != nil {
+	if _, err := s.DB.Exec(`INSERT INTO schema_migrations VALUES(?, 'from_the_future', 0)`, int64(99991231235959)); err != nil {
 		t.Fatal(err)
 	}
 	s.Close()
@@ -279,7 +292,7 @@ func TestBeforeMigrateErrorLeavesDatabase(t *testing.T) {
 	}
 	raw, _ = sql.Open("sqlite", "file:"+filepath.Join(dir, "drive.db"))
 	defer raw.Close()
-	if ok, _ := tableExists(raw, "schema_migrations"); ok {
+	if ok, _ := tableExists(raw, "sqlite", "schema_migrations"); ok {
 		t.Fatal("migrations ran although BeforeMigrate failed")
 	}
 }
@@ -289,5 +302,52 @@ func TestSplitColumnDefs(t *testing.T) {
 	want := []string{"a TEXT", "b INTEGER NOT NULL DEFAULT 0", "UNIQUE(a, b)"}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("got %q", got)
+	}
+}
+
+// Timestamp IDs: a migration merged after a newer one was applied still
+// runs, numbered migrations stop at 0008, and IDs must not repeat.
+func TestMigrationIDs(t *testing.T) {
+	files := fstest.MapFS{}
+	for i := 1; i <= lastNumbered; i++ {
+		files[fmt.Sprintf("m/%04d_n%d.sql", i, i)] = &fstest.MapFile{Data: []byte("SELECT 1;")}
+	}
+	files["m/20261210021600_later.sql"] = &fstest.MapFile{Data: []byte("SELECT 1;")}
+	files["m/20261210010000_earlier.sql"] = &fstest.MapFile{Data: []byte("SELECT 1;")}
+	all, err := parseMigrations(files, "m")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(all) != 10 || all[8].Name != "earlier" || all[9].Name != "later" || all[9].File() != "20261210021600_later.sql" || all[0].File() != "0001_n1.sql" {
+		t.Fatalf("order: %+v", all)
+	}
+
+	// A live database at the old schema version 8 has rows 1..8: nothing of
+	// them runs again.
+	done := map[int64]bool{}
+	for i := int64(1); i <= lastNumbered; i++ {
+		done[i] = true
+	}
+	done[20261210021600] = true // the later one was applied first
+	p, err := pendingFrom(all, done)
+	if err != nil || len(p) != 1 || p[0].Name != "earlier" {
+		t.Fatalf("pending %+v, %v", p, err)
+	}
+	done[30000101000000] = true
+	if _, err := pendingFrom(all, done); err == nil || !strings.Contains(err.Error(), "newer vaultdrive") {
+		t.Fatalf("unknown applied migration: %v", err)
+	}
+
+	for name, want := range map[string]string{
+		"m/0009_numbered.sql":        "numbered migrations end at 0008",
+		"m/20261310000000_month.sql": "not a YYYYMMDDHHMMSS time",
+		"m/20261210021600_dup.sql":   "the same ID",
+		"m/2026121002_short.sql":     "name must be",
+	} {
+		bad := fstest.MapFS{name: &fstest.MapFile{Data: []byte("SELECT 1;")}}
+		maps.Copy(bad, files)
+		if _, err := parseMigrations(bad, "m"); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%s: %v, want %q", name, err, want)
+		}
 	}
 }

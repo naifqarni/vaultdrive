@@ -30,13 +30,13 @@ func TestOpenStoreBacksUpBeforeMigrating(t *testing.T) {
 	}
 	raw.Close()
 
-	st, err := openStore(data)
+	st, err := openStore(data, "")
 	if err != nil {
 		t.Fatal(err)
 	}
 	all, _ := store.Migrations()
-	if v, _ := st.Version(); v != len(all) {
-		t.Fatalf("version %d, want %d", v, len(all))
+	if v, _ := st.Version(); v != all[len(all)-1].Version {
+		t.Fatalf("version %d, want %d", v, all[len(all)-1].Version)
 	}
 	st.Close()
 
@@ -60,7 +60,7 @@ func TestOpenStoreBacksUpBeforeMigrating(t *testing.T) {
 	}
 
 	// Opening again migrates nothing and writes no second copy.
-	st, err = openStore(data)
+	st, err = openStore(data, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -73,7 +73,7 @@ func TestOpenStoreBacksUpBeforeMigrating(t *testing.T) {
 // A new data directory gets no backup: there is nothing to keep.
 func TestOpenStoreNewDatabaseNoBackup(t *testing.T) {
 	data := t.TempDir()
-	st, err := openStore(data)
+	st, err := openStore(data, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -85,7 +85,7 @@ func TestOpenStoreNewDatabaseNoBackup(t *testing.T) {
 
 func TestMigrateCommand(t *testing.T) {
 	data := t.TempDir()
-	st, err := openStore(data)
+	st, err := openStore(data, "")
 	if err != nil {
 		t.Fatal(err)
 	}

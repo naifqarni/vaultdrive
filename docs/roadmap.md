@@ -47,4 +47,4 @@ Each of these touches its own handler file and its own tables, so separate branc
 | Computers (devices) | new `internal/server/devices.go` | nothing |
 | Copy, search, recently accessed, user settings (`/drive/me`) | new `internal/server/misc.go` | nothing |
 
-Rules that keep parallel work mergeable: add tables with `CREATE TABLE IF NOT EXISTS` at the end of the schema, do not reformat existing files, and do not edit `README.md` or `docs/inventory/coverage.md` by hand (run `make coverage`).
+Rules that keep parallel work mergeable: add tables with `CREATE TABLE IF NOT EXISTS` at the end of the schema, do not reformat existing files, and do not edit `README.md` or `docs/inventory/coverage.md` by hand (run `make coverage`). New SQL must also run on Postgres; see [storage](storage.md#writing-sql-that-runs-on-both).
