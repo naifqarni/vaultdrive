@@ -219,6 +219,12 @@ patch('applications/account/src/app/public-app/forgotUsername/ForgotUsernameCont
 hide('applications/account/src/app/public-app/signup/SignupSupportDropdown.tsx', 'need help on sign-up', 'const SignupSupportDropdown = ({ isDarkBg }: Props) => {');
 patch('applications/account/src/app/public-app/sign-in/steps/credentials/fields/TroubleSigningInDropdown.tsx', 'Lumo and help center under trouble signing in', [
     [/\s*<button type="button" onClick=\{\(\) => openTroubleshootWithLumo\(\)\}[\s\S]*?<\/button>\s*<hr className="m-0" \/>/, ''],
+    // Signing in with a QR code needs Proton's mobile apps.
+    ['paths.signinAnotherDevice && (', 'false && paths.signinAnotherDevice && ('],
+]);
+
+patch('applications/account/src/app/public-app/sign-in/SigninHelpContainer.tsx', 'QR code sign-in on the forgot password page', [
+    [/(<Link\s+className="[^"]*"\s+to=\{paths\.signinAnotherDevice\}\s*>[\s\S]*?<\/Link>)/, '{false && ($1)}'],
 ]);
 
 // Recovery phone: the server sends no text messages and has no route to store a phone number
