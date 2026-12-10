@@ -63,6 +63,12 @@ drive.{$VAULTDRIVE_APPS_DOMAIN} {
 			import api
 		}
 		root * /srv/apps/drive
+		# The office editor (web/office): its build ships Brotli copies of its large scripts.
+		handle /assets/office/* {
+			file_server {
+				precompressed br
+			}
+		}
 		handle /assets/* {
 			file_server
 		}
