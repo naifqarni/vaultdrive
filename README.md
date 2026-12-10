@@ -98,7 +98,7 @@ docker compose exec vaultdrive vaultdrive user add -name alice -email alice@exam
 | `deploy/` | Docker Compose stack, Caddyfile and example config |
 | `internal/server` | HTTP API: `core.go` (login, keys), `drive.go` (volumes, shares, folders, trash, events), `files.go` (uploads, revisions, blocks) |
 | `internal/rts` | The Proton Docs real-time relay: protobuf framing, connection tokens, rooms |
-| `internal/store` | SQLite schema and helpers |
+| `internal/store` | SQLite schema migrations and helpers |
 | `internal/account` | Account and key provisioning |
 | `internal/srpmod` | The signed SRP modulus that clients expect |
 | `docs/` | Architecture, roadmap and the endpoint inventory |
