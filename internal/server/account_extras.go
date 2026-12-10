@@ -53,7 +53,10 @@ func (s *Server) accountExtraRoutes() {
 		s.handle("GET "+p+"/methods", true, func(c *ctx) (J, error) { return J{"PaymentMethods": []J{}}, nil })
 		s.handle("GET "+p+"/status/{appVendor}", false, s.paymentStatus)
 		s.handle("POST "+p+"/subscription", true, noPayments)
-		s.handle("POST "+p+"/subscription/check", true, noPayments)
+		// Public-link pages ask too (for their upsell), with no session of
+		// a user: answer them the same, as a 401 sends the page into
+		// token refresh attempts that a public session cannot make.
+		s.handle("POST "+p+"/subscription/check", false, noPayments)
 		s.handle("POST "+p+"/tokens", true, noPayments)
 		s.handle("GET "+p+"/tokens/{token}", true, func(c *ctx) (J, error) { return nil, errNotFound })
 	}
