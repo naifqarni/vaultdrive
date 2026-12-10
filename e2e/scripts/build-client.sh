@@ -54,6 +54,10 @@ fi
 node "$here/../web/scripts/activity.mjs" "$src"
 # Teams: the contact group editor's "Share with members as a team" checkbox.
 node "$here/../web/scripts/teams.mjs" "$src"
+# The production patches web/build.sh also applies: layout fixes, the Files page look, Arabic.
+node "$here/../web/scripts/layout-fixes.mjs" "$src"
+node "$here/../web/scripts/files-look.mjs" "$src"
+node "$here/../web/scripts/add-arabic.mjs" "$src" drive
 
 # Optional: E2E_NO_PROTON_REGISTRY=1 builds without pkg.protontech.ch, which is not reachable from
 # every network.

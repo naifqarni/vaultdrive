@@ -224,6 +224,12 @@ What to know:
   Arabic translation made from Account's: shared parts (menus, dialogs, settings, about 60% of
   Drive's text) are Arabic, and texts that exist only in Drive or Docs stay English. A user picks
   the language on the sign-in page or in Settings.
+- **Files page look.** Drive's file pages are laid out like Nextcloud Files, so people moving
+  from Nextcloud find their way: the brand colour as a band with the logo, search and account
+  on it, the sidebar and file list as one rounded card, Nextcloud's navigation entries, and its
+  column order (name, actions, size, modified) with checkboxes always shown. It is a stylesheet
+  only (`web/files-look/files-look.scss`, added by `web/scripts/files-look.mjs`), it follows
+  the theme picker (light, dark) and right-to-left text, and a phone keeps Proton's own layout.
 - **Outside requests.** Drive asks `proton.me` for the latest desktop app versions (to offer the
   download); nothing else in the tested flows leaves your server.
 - **Upgrading the apps:** bump the commits in the lock files, rebuild, and run the e2e rig.
