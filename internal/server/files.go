@@ -410,18 +410,28 @@ func (s *Server) requestBlockUpload(c *ctx) (J, error) {
 // limit is checked before anything is stored, and stores that need the length
 // up front (S3) get it.
 func (s *Server) storeBlock(id string, src io.Reader) (int64, []byte, error) {
-	data, err := io.ReadAll(io.LimitReader(clientReader{src}, maxBlockSize+1))
+	data, err := readBlock(src)
 	if err != nil {
-		return 0, nil, clientReadError(err)
-	}
-	if len(data) > maxBlockSize {
-		return 0, nil, errf(http.StatusRequestEntityTooLarge, codeInvalidValue, "Block is too large")
+		return 0, nil, err
 	}
 	sum := sha256.Sum256(data)
 	if err := s.blocks.Put(context.Background(), id, bytes.NewReader(data), int64(len(data))); err != nil {
 		return 0, nil, err
 	}
 	return int64(len(data)), sum[:], nil
+}
+
+// readBlock reads one block of a request into memory, refusing one over the
+// block size limit.
+func readBlock(src io.Reader) ([]byte, error) {
+	data, err := io.ReadAll(io.LimitReader(clientReader{src}, maxBlockSize+1))
+	if err != nil {
+		return nil, clientReadError(err)
+	}
+	if len(data) > maxBlockSize {
+		return nil, errf(http.StatusRequestEntityTooLarge, codeInvalidValue, "Block is too large")
+	}
+	return data, nil
 }
 
 // clientReader marks errors from reading a request body, such as a body cut
@@ -459,21 +469,32 @@ func clientReadError(err error) error {
 // checkVerifier confirms the token the client sent for a block matches the
 // stored data: token = code XOR the first 32 bytes of the encrypted block.
 func (s *Server) checkVerifier(id, token string, code []byte) error {
-	want, err := base64.StdEncoding.DecodeString(token)
-	if err != nil || len(want) != len(code) {
-		return errf(422, codeVerificationFailed, "Invalid block verification token")
-	}
 	f, err := s.blocks.Open(context.Background(), id)
 	if err != nil {
 		return err
 	}
 	defer f.Close()
 	head := make([]byte, len(code))
-	if _, err := io.ReadFull(f, head); err != nil && err != io.ErrUnexpectedEOF && err != io.EOF {
+	n, err := io.ReadFull(f, head)
+	if err != nil && err != io.ErrUnexpectedEOF && err != io.EOF {
 		return err
 	}
+	return verifyBlockHead(head[:n], token, code)
+}
+
+// verifyBlockHead checks a block's verification token against the start of
+// its data (shorter blocks count as zero-padded).
+func verifyBlockHead(data []byte, token string, code []byte) error {
+	want, err := base64.StdEncoding.DecodeString(token)
+	if err != nil || len(want) != len(code) {
+		return errf(422, codeVerificationFailed, "Invalid block verification token")
+	}
 	for i := range code {
-		if want[i] != code[i]^head[i] {
+		var b byte
+		if i < len(data) {
+			b = data[i]
+		}
+		if want[i] != code[i]^b {
 			return errf(422, codeVerificationFailed, "Block verification failed")
 		}
 	}
@@ -527,8 +548,9 @@ func (s *Server) uploadBlock(w http.ResponseWriter, r *http.Request) {
 		// A block that already arrived may be sent again (a retry after a
 		// lost response); the new bytes replace the old ones.
 		var oldSize int64
+		var oldHash string
 		if uploaded == 1 {
-			s.st.DB.QueryRow(`SELECT COALESCE(size,0) FROM blocks WHERE id=?`, id).Scan(&oldSize)
+			s.st.DB.QueryRow(`SELECT COALESCE(size,0), hash FROM blocks WHERE id=?`, id).Scan(&oldSize, &oldHash)
 		}
 		r.Body = http.MaxBytesReader(w, r.Body, maxBlockSize+(1<<20))
 		mr, err := r.MultipartReader()
@@ -546,33 +568,55 @@ func (s *Server) uploadBlock(w http.ResponseWriter, r *http.Request) {
 				break
 			}
 		}
-		size, sum, err := s.storeBlock(id, part)
+		// Everything is checked on the data in memory before it is stored:
+		// a refused attempt must leave a block that already arrived as it
+		// was, because the client was told that one is stored (several
+		// attempts of one block can be in flight at once, and a commit may
+		// already rely on it).
+		data, err := readBlock(part)
 		if err != nil {
 			return err
 		}
-		fail := func(err error) error {
-			s.deleteBlock(id)
-			s.st.DB.Exec(`UPDATE blocks SET uploaded=0 WHERE id=?`, id)
-			return err
+		sum := sha256.Sum256(data)
+		hash := base64.StdEncoding.EncodeToString(sum[:])
+		if uploaded == 1 && hash == oldHash {
+			// The same bytes again: nothing to write.
+			return s.touchUpload(s.st.DB, revisionID)
 		}
+		size := int64(len(data))
 		if err := s.quotaLeft(volumeID, size-oldSize); err != nil {
-			return fail(err)
+			return err
 		}
 		if kind == blockContent && verifier.Valid {
 			var ckp string
 			if err := s.st.DB.QueryRow(`SELECT l.content_key_packet FROM links l JOIN revisions r ON r.link_id=l.id WHERE r.id=?`, revisionID).Scan(&ckp); err != nil {
-				return fail(err)
+				return err
 			}
 			code, err := verificationCode(ckp)
 			if err != nil {
-				return fail(err)
+				return err
 			}
-			if err := s.checkVerifier(id, verifier.String, code); err != nil {
-				return fail(err)
+			if err := verifyBlockHead(data, verifier.String, code); err != nil {
+				return err
 			}
 		}
-		if _, err := s.st.DB.Exec(`UPDATE blocks SET uploaded=1, size=?, hash=? WHERE id=?`, size, base64.StdEncoding.EncodeToString(sum), id); err != nil {
-			return fail(err)
+		if err := s.blocks.Put(context.Background(), id, bytes.NewReader(data), size); err != nil {
+			return err
+		}
+		// Only a block of a draft that still exists is marked as arrived.
+		// Stored data that ends up without a row is never deleted here:
+		// another attempt of the same block may have arrived and been
+		// committed meanwhile. Orphans go with removeOrphanBlocks and the
+		// garbage collection of stray files.
+		res, err := s.st.DB.Exec(`UPDATE blocks SET uploaded=1, size=?, hash=? WHERE id=?
+			AND EXISTS (SELECT 1 FROM revisions r WHERE r.id=blocks.revision_id AND r.state=0)`, size, hash, id)
+		if err != nil {
+			return err
+		}
+		if n, _ := res.RowsAffected(); n == 0 {
+			// The draft was committed or deleted, or the block declared
+			// again, while the data arrived.
+			return errStorageGone
 		}
 		if err := s.touchUpload(s.st.DB, revisionID); err != nil {
 			s.log.Error("record upload activity", "revision", revisionID, "err", err)
