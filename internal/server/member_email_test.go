@@ -34,8 +34,13 @@ func TestMemberWithEmail(t *testing.T) {
 	m := alice.ok("POST", "/core/v4/members", J{"Name": "Ali", "Private": 0, "MaxSpace": 1 << 20, "Auth": verifierFor(t, alice, "ali password")})["Member"].(J)
 	id := m["ID"].(string)
 	addr := alice.ok("POST", "/core/v4/members/"+id+"/addresses", J{"Local": "Ali.Hassan", "Domain": "Company.Example"})["Address"].(J)
-	if addr["Email"] != "ali.hassan@company.example" {
+	// An external address, as Proton calls a user's own email: not on a
+	// domain of the organization, and not "orphan" either.
+	if addr["Email"] != "ali.hassan@company.example" || addr["Type"].(float64) != 5 || addr["DomainID"] != nil {
 		t.Fatalf("member address: %v", addr)
+	}
+	if l := alice.ok("GET", "/core/v4/members/"+id+"/addresses", nil)["Addresses"].([]any); len(l) != 1 || l[0].(J)["Type"].(float64) != 5 {
+		t.Fatalf("member addresses: %v", l)
 	}
 	alice.refused("POST", "/core/v4/members/addresses/available", J{"Local": "ali.hassan", "Domain": "company.example"}, 409, 12107)
 	alice.refused("POST", "/core/v4/members/"+id+"/addresses", J{"Local": "ALI.hassan", "Domain": "company.example"}, 409, 12107)
