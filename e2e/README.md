@@ -127,6 +127,21 @@ E2E_SHARE_MEMBER=bob E2E_VAULTDRIVE_BIN=/tmp/e2edata/vaultdrive E2E_DATA=/tmp/e2
 npx playwright test tests/sharing.spec.ts --reporter=list
 ```
 
+`tests/trash-links.spec.ts` runs on its own: trash in depth (a folder with nested children leaves
+the listings and the search index and comes back whole, several items at once, a child whose
+parent is also in the trash, delete permanently and the sidebar's storage figure going down) and
+public link options (a folder link browsed and downloaded logged out, file and whole folder; a
+password, with a wrong one refused; an expiry date; a file link with its preview; upload through
+an editor link; a deleted link stops working). "Empty trash" empties the whole trash of the
+account, so it runs only with `E2E_EMPTY_TRASH=1`, on a throwaway server.
+
+`tests/photos.spec.ts` runs on its own: it uploads the JPEGs in `tests/fixtures` (EXIF capture
+dates in May 2023 and August 2021), checks the timeline groups them by month with thumbnails,
+previews one, marks one as a favourite, then creates an album, adds photos, removes one, renames
+the album, shares it with a second user (`E2E_SECOND_USER`, default `bob`, with
+`E2E_SECOND_PASSWORD`, default the first user's password), who joins it and sees its photos, and
+deletes it. This client offers no public link for albums.
+
 `tests/activity.spec.ts` runs on its own too: it signs in, makes a folder, uploads a file and
 renames it, then checks that the Activity page (vaultdrive's own addition, `web/activity`) lists
 the three with their decrypted names, that clicking an item opens it, the filters, and the
@@ -156,6 +171,13 @@ folder; and an upload cancelled midway and started again. Each flow fails on an 
 
 The flows share one signed-in page and build on each other, so they run in order. When one
 fails, the ones after it are reported as `not run`.
+
+`tests/watermark.spec.ts` checks watermarking (docs/watermark.md): it uploads an image, a PDF and
+a text file into a new folder, shares it, sets a custom watermark in the sharing settings, checks
+that the owner sees none, then opens the public link in a fresh browser, where the image is
+stamped, the text preview carries the overlay (which comes back when removed), and downloads are
+stamped. With a built Account app it also turns on an organization watermark, locked and applied
+to owners, and checks that views reach the Activity monitor. It writes `results/watermark-*.png`.
 
 `tests/multi-user.spec.ts` drives multi-user support (organizations) through Proton's Account
 app, served on `account.vaultdrive.localhost`: the admin turns on multi-user support (name,

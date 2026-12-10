@@ -33,6 +33,8 @@
 #     (web/scripts/layout-fixes.mjs).
 #   - Activity: one page Proton's Drive does not have, who did what and when, with its own
 #     sidebar entry and route (web/scripts/activity.mjs, web/activity).
+#   - Watermarks: previews, downloads and prints carry the viewer's name, set per shared item and
+#     per organization (web/scripts/watermark.mjs, web/watermark, sdk/watermark, docs/watermark.md).
 #   - Shared drives: one more page of our own, the drives that belong to the organization
 #     (web/scripts/shared-drives.mjs, web/shared-drives).
 #   - Office: .xlsx, .docx and .pptx open in an editor that runs in the browser (ONLYOFFICE as
@@ -148,6 +150,7 @@ build_drive() {
     node "$repo/web/scripts/teams.mjs" "$src"
     node "$repo/web/scripts/layout-fixes.mjs" "$src"
     node "$repo/web/scripts/activity.mjs" "$src"
+    node "$repo/web/scripts/watermark.mjs" "$src"
     node "$repo/web/scripts/shared-drives.mjs" "$src"
     node "$repo/web/scripts/office.mjs" "$src"
     node "$repo/web/scripts/org-sso.mjs" "$src"

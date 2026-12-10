@@ -52,6 +52,8 @@ if [ -n "${BRAND_DOMAIN:-}" ]; then
 fi
 # The Activity page (web/scripts/activity.mjs).
 node "$here/../web/scripts/activity.mjs" "$src"
+# Watermarks: previews, downloads, sharing and organization settings (web/scripts/watermark.mjs).
+node "$here/../web/scripts/watermark.mjs" "$src"
 # The Shared drives page (web/scripts/shared-drives.mjs).
 node "$here/../web/scripts/shared-drives.mjs" "$src"
 # Moving from Nextcloud (web/scripts/nextcloud-migration.mjs).
