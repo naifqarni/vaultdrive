@@ -104,28 +104,51 @@ for (const file of files) {
 //    per app: Drive, Docs, Sheets, Account) and, for the wordmark variants, the logo's title as
 //    text. The SVG is sized to its text and always laid out left to right, so the wordmark
 //    neither overflows nor runs back over the glyph on a right-to-left page.
+//    The look ("Seal"): a flat jade tile with a white keyhole for Drive, and the same tile with a
+//    page, a grid or a person for the other apps. The wordmark is Manrope, outlined into paths
+//    (brand-wordmark.json) so it does not depend on the fonts the browser has.
+const jade = '#0B7D5E';
 const glyphs = {
     drive: {
-        from: '#14B8A6',
-        to: '#4F46E5',
-        body: `<circle cx="18" cy="18" r="8.5" stroke="#fff" strokeWidth="2.5" /><circle cx="18" cy="18" r="2.75" fill="#fff" /><path d="M18 6.5v3M18 26.5v3M6.5 18h3M26.5 18h3" stroke="#fff" strokeWidth="2.5" strokeLinecap="round" />`,
+        from: jade,
+        to: jade,
+        body: `<path d="M13 15a5 5 0 1 0 10 0a5 5 0 1 0-10 0zM16.2 18.5h3.6l1.2 8h-6z" fill="#fff" />`,
     },
     docs: {
-        from: '#38BDF8',
-        to: '#2563EB',
-        body: `<path d="M11 7.5h9.5l5.5 5.5v15.5H11z" fill="#fff" /><path d="M20.5 7.5V13H26" fill="#BFDBFE" /><path d="M14 17.5h8M14 21h8M14 24.5h5" stroke="#2563EB" strokeWidth="1.8" strokeLinecap="round" />`,
+        from: jade,
+        to: jade,
+        body: `<path d="M11 7.5h9.5l5.5 5.5v15.5H11z" fill="#fff" /><path d="M20.5 7.5V13H26" fill="#CDEBE0" /><path d="M14 17.5h8M14 21h8M14 24.5h5" stroke="${jade}" strokeWidth="1.8" strokeLinecap="round" />`,
     },
     sheets: {
-        from: '#34D399',
-        to: '#059669',
-        body: `<rect x="9.5" y="9.5" width="17" height="17" rx="2" fill="#fff" /><path d="M9.5 15.5h17M9.5 21h17M15.5 9.5v17" stroke="#059669" strokeWidth="1.8" />`,
+        from: jade,
+        to: jade,
+        body: `<rect x="9.5" y="9.5" width="17" height="17" rx="2" fill="#fff" /><path d="M9.5 15.5h17M9.5 21h17M15.5 9.5v17" stroke="${jade}" strokeWidth="1.8" />`,
     },
     account: {
-        from: '#818CF8',
-        to: '#7C3AED',
+        from: jade,
+        to: jade,
         body: `<circle cx="18" cy="14" r="5" fill="#fff" /><path d="M9.5 27c.8-4.6 4.3-7 8.5-7s7.7 2.4 8.5 7" fill="#fff" />`,
     },
 };
+const wordmark = JSON.parse(readFileSync(new URL('./brand-wordmark.json', import.meta.url), 'utf8'));
+// Outlined labels the logos can show: the name alone and with each app's suffix. Any other
+// label (another BRAND_NAME) falls back to text.
+const wordmarks =
+    wordmark.brand === brand
+        ? Object.fromEntries([
+              [brand, { width: wordmark.name.width, paths: [{ x: 0, d: wordmark.name.d }] }],
+              ...Object.entries(wordmark.suffixes).map(([suffix, s]) => [
+                  brand + suffix,
+                  {
+                      width: +(wordmark.name.width + s.width).toFixed(2),
+                      paths: [
+                          { x: 0, d: wordmark.name.d },
+                          { x: wordmark.name.width, d: s.d },
+                      ],
+                  },
+              ]),
+          ])
+        : {};
 
 // Smaller source patches. Each is skipped with a warning when the upstream code moved.
 const patch = (file, from, to, what) => {
@@ -219,6 +242,9 @@ ${glyphCases}
     return glyphs[app];
 };
 
+// The wordmark, outlined (brand-wordmark.json), in 36-unit logo space.
+const brandWordmarks: Record<string, { width: number; paths: { x: number; d: string }[] }> = ${JSON.stringify(wordmarks)};
+
 const LogoBase = ({
     title,
     logoWidth: _protonWidth,
@@ -232,11 +258,14 @@ const LogoBase = ({
     ...rest
 }: Props) => {
     const label = title || ${JSON.stringify(brand)};
+    const outlined = brandWordmarks[label];
+    const unit = logoHeight / 36;
     const fontSize = logoHeight * 0.46;
-    const textX = variant === 'wordmark-only' ? 0 : logoHeight * 1.22;
-    // About 0.6 em per character for the system UI font at weight 600, plus a little air.
-    const logoWidth =
-        variant === 'glyph-only' ? logoHeight : Math.ceil(textX + label.length * fontSize * 0.6 + fontSize * 0.3);
+    const textX = variant === 'wordmark-only' ? 0 : logoHeight * 1.28;
+    // Outlined: its own width. Text: about 0.6 em per character for the system UI font at
+    // weight 600. Plus a little air either way.
+    const textWidth = outlined ? outlined.width * unit : label.length * fontSize * 0.6;
+    const logoWidth = variant === 'glyph-only' ? logoHeight : Math.ceil(textX + textWidth + fontSize * 0.3);
     const logoWidthScaled = Math.ceil(logoWidth * scale);
     const logoHeightScaled = Math.ceil(logoHeight * scale);
 
@@ -263,7 +292,14 @@ const LogoBase = ({
             {variant !== 'wordmark-only' && (
                 <g transform={\`scale(\${logoHeight / 36})\`}>{brandGlyph(uid, title)}</g>
             )}
-            {variant !== 'glyph-only' && (
+            {variant !== 'glyph-only' && outlined && (
+                <g transform={\`translate(\${textX} 0) scale(\${unit})\`} fill="currentColor">
+                    {outlined.paths.map((p) => (
+                        <path key={p.x} transform={\`translate(\${p.x} 0)\`} d={p.d} />
+                    ))}
+                </g>
+            )}
+            {variant !== 'glyph-only' && !outlined && (
                 <text
                     x={textX}
                     y={logoHeight * 0.66}
@@ -289,7 +325,7 @@ const LogoBase = ({
 
 // 4. Favicons and install icons.
 const glyph = (size, padding, app = 'drive') => {
-    const g = glyphs[app === 'docs' || app === 'docs-editor' ? 'docs' : app === 'account' ? 'account' : 'drive'];
+    const g = glyphs[app === 'docs' || app === 'docs-editor' ? 'docs' : app in glyphs ? app : 'drive'];
     const body = g.body.replace(/([a-z])([A-Z])(\w*)=/g, (_, a, b, c) => `${a}-${b.toLowerCase()}${c}=`);
     const box = padding ? `x="${-padding}" y="${-padding}" width="${36 + 2 * padding}" height="${36 + 2 * padding}" rx="0"` : 'x="1" y="1" width="34" height="34" rx="9"';
     return `<svg xmlns="http://www.w3.org/2000/svg" width="${size}" height="${size}" viewBox="${-padding} ${-padding} ${36 + 2 * padding} ${36 + 2 * padding}" fill="none">
@@ -308,6 +344,8 @@ for (const app of apps) {
     for (const [file, svg] of [
         [`applications/${app}/src/favicon.svg`, glyph(16, 0, app)],
         [`applications/${app}/src/icon-maskable.svg`, glyph(512, 8, app)],
+        // Docs shows this one in the tab while a spreadsheet is open.
+        [`applications/${app}/src/app/hooks/sheets-favicon.svg`, glyph(16, 0, 'sheets')],
     ]) {
         try {
             read(file);
@@ -315,6 +353,123 @@ for (const app of apps) {
         } catch {
             // Not every app has both.
         }
+    }
+}
+
+// 5. Accent colour. Proton's violet becomes the brand's jade everywhere the themes use it:
+//    every colour in the theme stylesheets (and the few other places that hard-code the violet)
+//    whose hue is violet is moved to jade's hue in OKLCH, keeping its lightness and scaling its
+//    chroma, so tints, shades, the dark sidebar and focus rings keep their roles and contrast.
+//    Proton's violet itself lands on jade exactly; other hues (red, amber, blue) are untouched.
+{
+    const lin = (c) => (c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4);
+    const gam = (c) => (c <= 0.0031308 ? 12.92 * c : 1.055 * c ** (1 / 2.4) - 0.055);
+    const toLch = ([r, g, b]) => {
+        [r, g, b] = [r, g, b].map((v) => lin(v / 255));
+        const l = Math.cbrt(0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b);
+        const m = Math.cbrt(0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b);
+        const s = Math.cbrt(0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b);
+        const L = 0.2104542553 * l + 0.793617785 * m - 0.0040720468 * s;
+        const A = 1.9779984951 * l - 2.428592205 * m + 0.4505937099 * s;
+        const B = 0.0259040371 * l + 0.7827717662 * m - 0.808675766 * s;
+        return [L, Math.hypot(A, B), ((Math.atan2(B, A) * 180) / Math.PI + 360) % 360];
+    };
+    const fromLch = ([L, C, h]) => {
+        const A = C * Math.cos((h * Math.PI) / 180);
+        const B = C * Math.sin((h * Math.PI) / 180);
+        const l = (L + 0.3963377774 * A + 0.2158037573 * B) ** 3;
+        const m = (L - 0.1055613458 * A - 0.0638541728 * B) ** 3;
+        const s = (L - 0.0894841775 * A - 1.291485548 * B) ** 3;
+        return [
+            4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * s,
+            -1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * s,
+            -0.0041960863 * l - 0.7034186147 * m + 1.707614701 * s,
+        ].map(gam);
+    };
+    const hex = (h) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16));
+    const [L0, C0] = toLch(hex('#6d4aff'));
+    const [Lj, Cj, hj] = toLch(hex(jade));
+    const recolor = (rgb) => {
+        const [L, C, h] = toLch(rgb);
+        if (C < 0.012 || h < 262 || h > 325) {
+            return null;
+        }
+        const weight = Math.min(1, C / C0);
+        let lch = [Math.min(1, Math.max(0, L + (Lj - L0) * weight)), (C * Cj) / C0, hj];
+        // Into the sRGB gamut by lowering chroma.
+        let out = fromLch(lch);
+        while (out.some((v) => v < -0.0005 || v > 1.0005) && lch[1] > 0.001) {
+            lch = [lch[0], lch[1] * 0.95, lch[2]];
+            out = fromLch(lch);
+        }
+        return out.map((v) => Math.round(Math.min(1, Math.max(0, v)) * 255));
+    };
+    const toHex = (rgb) => '#' + rgb.map((v) => v.toString(16).padStart(2, '0')).join('');
+    const recolorText = (text) =>
+        text
+            .replace(/#([0-9a-fA-F]{6})([0-9a-fA-F]{2})?\b/g, (all, h, alpha) => {
+                const out = recolor(hex('#' + h));
+                return out ? toHex(out) + (alpha || '') : all;
+            })
+            .replace(/#([0-9a-fA-F]{3})\b/g, (all, h) => {
+                const out = recolor([...h].map((c) => parseInt(c + c, 16)));
+                return out ? toHex(out) : all;
+            })
+            .replace(/rgba?\(\s*(\d+)[\s,]+(\d+)[\s,]+(\d+)(\s*[,/][^)]*)?\)/g, (all, r, g, b, rest) => {
+                const out = recolor([+r, +g, +b]);
+                return out ? `rgb(${out.join(' ')}${(rest || '').replace(/^\s*,/, ' /')})` : all;
+            })
+            // Bare channel triplets, as in --optional-shadow-primary-color: 109 74 255;
+            .replace(/(-color:\s*)(\d+) (\d+) (\d+);/g, (all, prop, r, g, b) => {
+                const out = recolor([+r, +g, +b]);
+                return out ? `${prop}${out.join(' ')};` : all;
+            });
+    // Proton's own violet themes: Proton (duotone), Carbon, Snow and Ivory (contrast-light). The
+    // others (Classic, Legacy, Ebony, Monokai) have colours of their own and keep them.
+    const violetThemes = ['Proton', 'Carbon', 'Snow', 'Ivory'];
+    const themes = ['duotone', 'carbon', 'snow', 'contrast-light'].map(
+        (name) => `packages/colors/themes/dist/${name}.theme.css`
+    );
+    // The theme picker's thumbnails, and the default theme carries the brand's name, not Proton's.
+    // packages/theme in newer checkouts (Drive's pin), packages/shared/lib/themes in older ones (Docs').
+    const themeList = ['packages/theme/themes.ts', 'packages/shared/lib/themes/themes.ts'].find((file) => {
+        try {
+            read(file);
+            return true;
+        } catch {
+            return false;
+        }
+    });
+    try {
+        const text = read(themeList);
+        const next = text
+            .split(/(?=\n    \[ThemeTypes\.)/)
+            .map((entry) => {
+                const label = /label: '([^']+)'/.exec(entry)?.[1];
+                return violetThemes.includes(label) ? recolorText(entry) : entry;
+            })
+            .join('')
+            .replace("label: 'Proton',", `label: ${JSON.stringify(brand)},`);
+        if (next === text) {
+            warn(`${themeList}: theme thumbnails not recoloured, the code changed`);
+        }
+        write(themeList, next);
+    } catch {
+        warn('packages/theme/themes.ts: not found, theme thumbnails not recoloured');
+    }
+    for (const file of [
+        ...themes,
+        'applications/account/src/app/public-app/layout/Layout.scss',
+        'packages/pack/webpack/favicon.config.js',
+    ]) {
+        let text;
+        try {
+            text = read(file);
+        } catch {
+            warn(`${file}: not found, accent colour not changed there`);
+            continue;
+        }
+        write(file, recolorText(text));
     }
 }
 
