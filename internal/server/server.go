@@ -375,6 +375,7 @@ func (s *Server) wrapWith(pattern string, check func(*ctx) error, h handler) htt
 			ri.code = code
 		}
 		s.audit(c, pattern, res)
+		s.recordSessionClient(c, res)
 		if s.OnSuccess != nil {
 			s.OnSuccess(pattern)
 		}
