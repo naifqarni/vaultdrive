@@ -72,8 +72,14 @@ func (s *Server) sendSignupCode(c *ctx) (J, error) {
 		return nil, err
 	}
 	addr := normEmail(req.Destination.Address)
-	if err := s.signupAllowed(c, addr); err != nil {
+	host, err := s.guestHostFor(c, addr)
+	if err != nil {
 		return nil, err
+	}
+	if host == "" {
+		if err := s.signupAllowed(c, addr); err != nil {
+			return nil, err
+		}
 	}
 	if req.Type != "email" || !strings.Contains(addr, "@") || len(addr) > 254 || strings.ContainsAny(addr, "\r\n") {
 		return nil, errf(http.StatusUnprocessableEntity, codeInvalidValue, "Codes can only be sent to an email address")

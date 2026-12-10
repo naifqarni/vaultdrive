@@ -153,6 +153,35 @@ Sign-up, password sign-in, recovery phrase, personal drive, sharing and public
 links are unchanged. Its organization of one has no admin screens, no pool to
 divide and no policy, and it can be invited into a company as today.
 
+### Between organizations
+
+Organizations are isolated by default (`org_links.go`, `guests.go`):
+
+- **Not found across organizations.** A member's public key lookup and direct
+  invitations only reach their own organization, its guests and linked
+  organizations. Anyone else answers as an address without an account, so the
+  share dialog sends an external invitation. Personal accounts (no
+  organization key) are not isolated from one another.
+- **Guests.** When the invitee of an external invitation from a real
+  organization signs up (email code required, whatever the sign-up mode), they
+  get a view-only guest account inside that organization: no storage, every
+  invitation forced to viewer, no sharing, public links or administration. The
+  same address may also have an ordinary account in another organization, so a
+  guest's login and address are stored as `guest:<org>:<email>` and shown
+  without the scope. A guest signs in with the plain address on the
+  organization's domain, anywhere when no other account has the address, or on
+  the browser it signed up on. Admins list and remove guests
+  (`/core/v4/organizations/guests`).
+- **Links.** One admin asks (`POST /core/v4/organizations/links`, which returns
+  a one-time `LinkCode`, valid 7 days), the other organization's admin accepts
+  with it (`POST .../links/accept`). Linked members find and share with each
+  other directly. Either side removes the link (`DELETE .../links/{linkID}`).
+- **Policy.** `PUT /core/v4/organizations/sharing-policy` with
+  `ExternalSharing` 0 (guests and linked organizations, the default), 1 (linked
+  organizations only) or 2 (nobody outside). Both the sharer's and the
+  recipient's policies apply. Changes, links, guests and every refused attempt
+  are in the organization's audit log.
+
 ### Frontend
 
 Keep building Proton's web apps with patches (`web/`, `e2e/scripts`, about
