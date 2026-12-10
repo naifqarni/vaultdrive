@@ -567,6 +567,25 @@ func withKeyPacket(armored, keyPacketB64 string) string {
 	return out
 }
 
+// armoredSignature returns a detached signature in armored form. Clients
+// send invitation and acceptance signatures as base64 binary, and the
+// membership on a link carries them armored, as Proton's API does. A value
+// that is already armored, or is not a signature, is returned unchanged.
+func armoredSignature(sig string) string {
+	if sig == "" || strings.HasPrefix(sig, "-----BEGIN") {
+		return sig
+	}
+	raw, err := base64.StdEncoding.DecodeString(sig)
+	if err != nil || len(raw) == 0 {
+		return sig
+	}
+	out, err := crypto.NewPGPSignature(raw).GetArmored()
+	if err != nil {
+		return sig
+	}
+	return out
+}
+
 // publicPath lists the IDs from a link up to the top of the public link.
 func (s *Server) publicPath(c *ctx) (J, error) {
 	u, err := s.publicURLByToken(c.r.PathValue("token"))
