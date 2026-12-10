@@ -23,6 +23,7 @@ COPY web/activity web/activity
 COPY web/files-look web/files-look
 COPY web/nextcloud web/nextcloud
 COPY web/office web/office
+COPY web/outside-sharing web/outside-sharing
 ARG BRAND_DOMAIN=
 ARG BRAND_NAME=
 # The checkout and its node_modules (several GB) are removed in the same step, so
