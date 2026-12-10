@@ -102,7 +102,7 @@ func (s *Server) updateActiveAddressKeys(c *ctx) (J, error) {
 		return nil, err
 	}
 	invalid := func(msg string) error { return errf(http.StatusUnprocessableEntity, codeInvalidRequirements, msg) }
-	err := s.st.Tx(func(tx *sql.Tx) error {
+	err := s.st.TxContext(c.Context(), func(tx *sql.Tx) error {
 		rows, err := tx.Query(`SELECT k.id, k.is_primary FROM address_keys k JOIN addresses a ON a.id=k.address_id
 			WHERE a.id=? AND a.user_id=?`, req.AddressID, c.userID)
 		if err != nil {
@@ -180,7 +180,7 @@ func (s *Server) reactivateAddressKey(c *ctx) (J, error) {
 	if err := sameKey(req.PrivateKey, pub); err != nil {
 		return nil, err
 	}
-	err = s.st.Tx(func(tx *sql.Tx) error {
+	err = s.st.TxContext(c.Context(), func(tx *sql.Tx) error {
 		if _, err := tx.Exec(`UPDATE address_keys SET private_key=?, token=?, signature=? WHERE id=?`,
 			req.PrivateKey, req.Token, req.Signature, keyID); err != nil {
 			return err
@@ -227,7 +227,7 @@ func (s *Server) migrateAddressKeys(c *ctx) (J, error) {
 			return nil, err
 		}
 	}
-	err := s.st.Tx(func(tx *sql.Tx) error {
+	err := s.st.TxContext(c.Context(), func(tx *sql.Tx) error {
 		for _, k := range req.AddressKeys {
 			if _, err := tx.Exec(`UPDATE address_keys SET private_key=?, token=?, signature=? WHERE id=?`,
 				k.PrivateKey, k.Token, k.Signature, k.ID); err != nil {

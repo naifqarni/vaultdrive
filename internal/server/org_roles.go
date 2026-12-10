@@ -357,7 +357,7 @@ func (s *Server) updateMemberRoles(c *ctx) (J, error) {
 	// Read before the transaction: a read through s.st.DB inside it would
 	// need a second connection.
 	passwordScope := s.hasPasswordScope(c)
-	err = s.st.Tx(func(tx *sql.Tx) error {
+	err = s.st.TxContext(c.Context(), func(tx *sql.Tx) error {
 		held, err := s.memberRoles(tx, r.id)
 		if err != nil {
 			return err

@@ -180,7 +180,7 @@ func (s *Server) putDriveSettings(c *ctx) (J, error) {
 		return nil, err
 	}
 	var stored J
-	err := s.st.Tx(func(tx *sql.Tx) error {
+	err := s.st.TxContext(c.Context(), func(tx *sql.Tx) error {
 		var err error
 		if stored, err = loadDriveSettings(tx, c.userID); err != nil {
 			return err
@@ -268,8 +268,12 @@ func (s *Server) copyLink(c *ctx) (J, error) {
 		return nullStr(old)
 	}
 	var newRootID string
-	var cloned []string // new block IDs whose files exist on disk
-	err = s.st.Tx(func(tx *sql.Tx) error {
+	var cloned []string  // new block IDs whose files exist on disk
+	var orphans []string // clones from an attempt that was rolled back
+	err = s.st.TxContext(c.Context(), func(tx *sql.Tx) error {
+		// A retried transaction starts again; the earlier attempt's clones
+		// belong to nothing.
+		orphans, cloned, newRootID = append(orphans, cloned...), nil, ""
 		src, err := a.link(tx, c.r.PathValue("linkID"), permRead)
 		if err != nil {
 			return err
@@ -425,6 +429,9 @@ func (s *Server) copyLink(c *ctx) (J, error) {
 		}
 		return nil
 	})
+	for _, id := range orphans {
+		s.deleteBlock(id)
+	}
 	if err != nil {
 		for _, id := range cloned {
 			s.deleteBlock(id)
@@ -573,7 +580,7 @@ func (s *Server) setSearchKey(c *ctx) (J, error) {
 	if b, ok := decodeBase64(req.EncryptedSearchKey); !ok || len(b) == 0 || len(req.EncryptedSearchKey) > 64<<10 {
 		return nil, unprocessable(codeInvalidValue, "Invalid search key")
 	}
-	return J{}, s.st.Tx(func(tx *sql.Tx) error {
+	return J{}, s.st.TxContext(c.Context(), func(tx *sql.Tx) error {
 		var version int
 		err := tx.QueryRow(`SELECT version FROM search_keys WHERE user_id=?`, c.userID).Scan(&version)
 		switch {
@@ -827,7 +834,7 @@ func (s *Server) submitExtractedData(c *ctx) (J, error) {
 	responses := []J{}
 	for i := range req.ExtractedData {
 		it := &req.ExtractedData[i]
-		err := s.st.Tx(func(tx *sql.Tx) error {
+		err := s.st.TxContext(c.Context(), func(tx *sql.Tx) error {
 			l, revID, lastEvent, err := s.extractTarget(tx, c.userID, it.VolumeID, it.LinkID, it.RevisionID)
 			if err != nil {
 				return err
@@ -1001,7 +1008,7 @@ func (s *Server) reportExtractionIssues(c *ctx) (J, error) {
 			return nil, badRequest("Invalid extraction issue")
 		}
 	}
-	return J{}, s.st.Tx(func(tx *sql.Tx) error {
+	return J{}, s.st.TxContext(c.Context(), func(tx *sql.Tx) error {
 		for _, it := range req.ExtractionIssues {
 			l, revID, lastEvent, err := s.extractTarget(tx, c.userID, it.VolumeID, it.LinkID, it.RevisionID)
 			if errors.Is(err, errNotFound) {

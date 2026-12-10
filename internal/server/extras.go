@@ -237,7 +237,7 @@ func (s *Server) fixMissingHashKeys(c *ctx) (J, error) {
 	if err := c.body(&req); err != nil {
 		return nil, err
 	}
-	return J{}, s.st.Tx(func(tx *sql.Tx) error {
+	return J{}, s.st.TxContext(c.Context(), func(tx *sql.Tx) error {
 		for _, n := range req.NodesWithMissingNodeHashKey {
 			if n.PGPArmoredEncryptedNodeHashKey == "" {
 				return errBadInput

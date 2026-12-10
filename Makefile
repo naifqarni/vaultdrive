@@ -30,9 +30,11 @@ coverage:
 # The server tests with a single database connection: a handler that holds
 # a connection (an open transaction or rows) and asks for another blocks,
 # and a watchdog fails the run with every goroutine's stack. Under load such
-# a handler exhausts the pool and freezes the server.
+# a handler exhausts the pool and freezes the server. The same run replays
+# every transaction (runs it twice, the first time rolled back), which fails
+# a transaction function that is not safe to retry (docs/storage.md).
 test-one-conn:
-	GOTRACEBACK=all VAULTDRIVE_TEST_ONE_CONN=1 go test -count=1 ./internal/server/
+	GOTRACEBACK=all VAULTDRIVE_TEST_ONE_CONN=1 VAULTDRIVE_TEST_TX_REPLAY=1 go test -count=1 ./internal/server/
 
 lint:
 	$(GOLANGCI_LINT) run ./...

@@ -20,7 +20,7 @@ The schema is created and migrated on start, like SQLite's (see [Schema migratio
 
 Notes:
 
-- Transactions (`Store.Tx`) take one advisory lock (`pg_advisory_xact_lock`) on Postgres, so they run one at a time, as SQLite's write lock makes them do; the handlers' read-then-write steps rely on that. Statements outside a transaction run concurrently at READ COMMITTED.
+- Transactions run concurrently at READ COMMITTED; see "Transactions" below. Statements outside a transaction run concurrently too.
 - Login names and emails compare case-insensitively under Unicode rules on Postgres, and under ASCII rules on SQLite.
 - There is no tool yet to move an existing SQLite database to Postgres.
 
@@ -70,6 +70,35 @@ vaultdrive migrate -data /data            # "schema version 3 of 3", then any pe
 vaultdrive migrate -data /data -apply     # apply now (backup first), instead of on next start
 vaultdrive migrate -db postgres://...     # the same for Postgres
 ```
+
+### Transactions
+
+On SQLite a transaction holds the database's write lock from its start, so transactions run one
+at a time. On Postgres they run in parallel, and each one first locks the resources it works on
+(`pg_advisory_xact_lock`, held until it ends), so that read-then-write steps on the same resource
+still run one after the other:
+
+| Lock | Taken by |
+|---|---|
+| `user:<id>` | every transaction of a signed-in request, for its user |
+| `volume:<id>` | every transaction of a request whose route names a volume, and every transaction that reads a link (`getLink`), whoever sent it |
+| `org:<id>` | sharing out organization storage (`checkOrgCapacity`) and changing organization settings |
+| `session:<uid>` | token refresh |
+| `events:<volume>`, `user_events:<user>`, `doc_updates:<doc>` | appending to an event log, so its rows commit in ID order (readers page by ID) |
+| `gc` | the garbage collector, so one runs at a time across nodes |
+| `schema_migrations` | applying a migration, so nodes starting together take turns |
+
+Rules for new code:
+
+- Start a handler's transaction with `s.st.TxContext(c.Context(), ...)`, not `s.st.Tx`, so it takes
+  the request's locks.
+- If a transaction reads something, decides, then writes, and no lock above covers what it read
+  (another user's rows, an organization, a share), call `store.Lock(tx, "<kind>:<id>")` before
+  the read. Unique constraints are the other safe tool: insert and handle the conflict.
+- Transaction functions may run more than once (a deadlock between two transactions is retried
+  from the start): change only the database and the function's own variables, and reset any
+  slice or map it fills at its top. `VAULTDRIVE_TEST_TX_REPLAY=1 go test ./internal/server`
+  runs every transaction twice and catches functions that are not.
 
 ### Changing the schema
 

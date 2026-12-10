@@ -12,15 +12,19 @@ import (
 	"context"
 	"crypto/rand"
 	"database/sql"
+	"database/sql/driver"
 	"encoding/base64"
 	"errors"
 	"fmt"
+	mrand "math/rand/v2"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
+	"sync/atomic"
 	"time"
 
-	_ "modernc.org/sqlite"
+	"modernc.org/sqlite"
 )
 
 // Store wraps the database handle.
@@ -29,6 +33,13 @@ type Store struct {
 	// Dialect is "sqlite" or "postgres". Queries are written for SQLite;
 	// a Postgres DB translates them (see postgres.go).
 	Dialect string
+	// ReplayTx makes every transaction run its function twice: once in a
+	// transaction that is rolled back, then for real. Tests set it to prove
+	// that transaction functions are safe to retry (see TxContext).
+	ReplayTx bool
+	// TxRetries counts transactions retried after a deadlock or
+	// serialization failure.
+	TxRetries atomic.Int64
 }
 
 // OpenURL opens the metadata database named by spec: the SQLite file in
@@ -137,7 +148,46 @@ func (s *Store) Tx(fn func(tx *sql.Tx) error) error {
 // TxContext is Tx bound to a context: when the context is cancelled (the
 // client went away, or a deadline passed) the transaction's statements
 // stop and it rolls back.
+//
+// On SQLite a transaction takes the write lock when it begins
+// (_txlock=immediate), so transactions run one at a time. On Postgres they
+// run concurrently at READ COMMITTED, and a transaction first takes the locks
+// named in ctx (WithLocks): transactions that name the same resource (a
+// user, a volume) run one after the other, so their read-then-write steps
+// see each other's results, while transactions on different resources run
+// in parallel. Code that reads then writes something no key covers takes
+// its own lock with Lock (docs/storage.md, "Transactions").
+//
+// A transaction that fails with a deadlock or serialization error runs
+// again from the start, so fn must be safe to run more than once: it may
+// only change the database and its own local variables (ReplayTx tests
+// this).
 func (s *Store) TxContext(ctx context.Context, fn func(tx *sql.Tx) error) error {
+	if s.ReplayTx {
+		if err := s.txOnce(ctx, fn, false); err != nil {
+			return err
+		}
+	}
+	for attempt := 0; ; attempt++ {
+		err := s.txOnce(ctx, fn, true)
+		if err == nil || !retryable(err) || attempt >= maxTxRetries {
+			return err
+		}
+		s.TxRetries.Add(1)
+		// Back off with jitter so the conflicting transactions do not
+		// collide again: 1-2 ms, doubling up to about 100 ms.
+		d := time.Millisecond << min(attempt, 7)
+		select {
+		case <-time.After(d + time.Duration(mrand.Int64N(int64(d)))):
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+}
+
+const maxTxRetries = 20
+
+func (s *Store) txOnce(ctx context.Context, fn func(tx *sql.Tx) error, commit bool) error {
 	tx, err := s.DB.BeginTx(ctx, nil)
 	if err != nil {
 		return err
@@ -149,18 +199,53 @@ func (s *Store) TxContext(ctx context.Context, fn func(tx *sql.Tx) error) error 
 		}
 	}()
 	if s.Dialect == "postgres" {
-		// SQLite takes the write lock when a transaction begins
-		// (_txlock=immediate), so transactions never interleave, and the
-		// handlers' read-then-write logic relies on it. Postgres's READ
-		// COMMITTED would let two of them interleave; a transaction-wide
-		// advisory lock serialises them the same way, across processes too.
-		if _, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(7262434716)`); err != nil {
-			return err
+		// Sorted, so two transactions that share keys cannot deadlock.
+		for _, k := range locksOf(ctx) {
+			if err := Lock(tx, k); err != nil {
+				return err
+			}
 		}
 	}
 	if err := fn(tx); err != nil {
 		return err
 	}
+	if !commit {
+		return nil
+	}
 	committed = true
 	return tx.Commit()
+}
+
+// Lock takes a lock on key, held until q's transaction ends, so that
+// transactions taking the same key run one after the other. Event logs use
+// it: their IDs come from a sequence, and readers page by ID, so the rows of
+// one log must commit in ID order. On SQLite, where transactions already run
+// one at a time, the function does nothing.
+func Lock(q interface {
+	Exec(string, ...any) (sql.Result, error)
+}, key string) error {
+	_, err := q.Exec(`SELECT vd_lock(?)`, key)
+	return err
+}
+
+func init() {
+	sqlite.MustRegisterDeterministicScalarFunction("vd_lock", 1, func(*sqlite.FunctionContext, []driver.Value) (driver.Value, error) {
+		return int64(0), nil
+	})
+}
+
+type locksKey struct{}
+
+// WithLocks returns ctx naming keys that every transaction run with it
+// locks first (see TxContext). Keys added to a context that already names
+// some are kept with them.
+func WithLocks(ctx context.Context, keys ...string) context.Context {
+	all := append(append([]string(nil), locksOf(ctx)...), keys...)
+	slices.Sort(all)
+	return context.WithValue(ctx, locksKey{}, slices.Compact(all))
+}
+
+func locksOf(ctx context.Context) []string {
+	keys, _ := ctx.Value(locksKey{}).([]string)
+	return keys
 }

@@ -192,7 +192,7 @@ func (s *Server) updatePrivateKeys(c *ctx) (J, error) {
 	if err != nil {
 		return nil, err
 	}
-	err = s.st.Tx(func(tx *sql.Tx) error {
+	err = s.st.TxContext(c.Context(), func(tx *sql.Tx) error {
 		var n int
 		if err := tx.QueryRow(`SELECT COUNT(*) FROM user_keys WHERE user_id=?`, c.userID).Scan(&n); err != nil {
 			return err

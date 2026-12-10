@@ -2,6 +2,7 @@ package server
 
 import (
 	"bytes"
+	"context"
 	"database/sql"
 	"encoding/base64"
 	"encoding/json"
@@ -140,7 +141,7 @@ func (s *Server) inviteMember(c *ctx) (J, error) {
 		return nil, errf(http.StatusUnprocessableEntity, codeInvalidValue, "Invalid email address")
 	}
 	memberID := store.NewID()
-	err = s.st.Tx(func(tx *sql.Tx) error {
+	err = s.st.TxContext(c.Context(), func(tx *sql.Tx) error {
 		uid, err := userByEmail(tx, email)
 		if err != nil {
 			return err
@@ -290,7 +291,7 @@ func (s *Server) getUserInvitation(c *ctx) (J, error) {
 }
 
 func (s *Server) acceptUserInvitation(c *ctx) (J, error) {
-	err := s.st.Tx(func(tx *sql.Tx) error {
+	err := s.st.TxContext(c.Context(), func(tx *sql.Tx) error {
 		inv, err := s.oneInvitation(tx, c)
 		if err != nil {
 			return err
@@ -332,7 +333,7 @@ func (s *Server) acceptUserInvitation(c *ctx) (J, error) {
 }
 
 func (s *Server) rejectUserInvitation(c *ctx) (J, error) {
-	err := s.st.Tx(func(tx *sql.Tx) error {
+	err := s.st.TxContext(c.Context(), func(tx *sql.Tx) error {
 		inv, err := s.oneInvitation(tx, c)
 		if err != nil {
 			return err
@@ -515,7 +516,7 @@ func (s *Server) acceptUnprivatization(c *ctx) (J, error) {
 		}
 	}
 	keys, _ := json.Marshal(req.OrgUserKeys)
-	err = s.st.Tx(func(tx *sql.Tx) error {
+	err = s.st.TxContext(c.Context(), func(tx *sql.Tx) error {
 		if _, err := tx.Exec(`UPDATE org_unprivatizations SET state=?, private_keys=?, activation_token=? WHERE member_id=?`,
 			unprivReady, string(keys), req.OrgActivationToken, m.memberID); err != nil {
 			return err
@@ -566,7 +567,7 @@ func (s *Server) rejectUnprivatization(c *ctx) (J, error) {
 	if err != nil {
 		return nil, err
 	}
-	err = s.st.Tx(func(tx *sql.Tx) error {
+	err = s.st.TxContext(c.Context(), func(tx *sql.Tx) error {
 		if _, err := tx.Exec(`DELETE FROM org_unprivatizations WHERE member_id=?`, m.memberID); err != nil {
 			return err
 		}
@@ -900,7 +901,7 @@ func (s *Server) orgKeyDemotions(c *ctx) (J, error) {
 // orgState reads the organization's own fields kept in its settings JSON
 // (two-factor requirement) next to the client-visible settings.
 func (s *Server) updateOrgSettings(orgID string, fn func(J) error) error {
-	return s.st.Tx(func(tx *sql.Tx) error {
+	return s.st.TxContext(store.WithLocks(context.Background(), "org:"+orgID), func(tx *sql.Tx) error {
 		var raw string
 		if err := tx.QueryRow(`SELECT settings FROM organizations WHERE id=?`, orgID).Scan(&raw); err != nil {
 			return err
@@ -1027,7 +1028,7 @@ func (s *Server) setOrganizationLogo(c *ctx) (J, error) {
 		return nil, errf(http.StatusUnprocessableEntity, codeInvalidValue, "The logo is too large")
 	}
 	id := store.NewID()
-	err = s.st.Tx(func(tx *sql.Tx) error {
+	err = s.st.TxContext(c.Context(), func(tx *sql.Tx) error {
 		if _, err := tx.Exec(`UPDATE organizations SET logo=?, logo_id=? WHERE id=?`, img, id, org.id); err != nil {
 			return err
 		}
@@ -1044,7 +1045,7 @@ func (s *Server) deleteOrganizationLogo(c *ctx) (J, error) {
 	if err != nil {
 		return nil, err
 	}
-	err = s.st.Tx(func(tx *sql.Tx) error {
+	err = s.st.TxContext(c.Context(), func(tx *sql.Tx) error {
 		if _, err := tx.Exec(`UPDATE organizations SET logo=NULL, logo_id=NULL WHERE id=?`, org.id); err != nil {
 			return err
 		}

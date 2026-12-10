@@ -271,7 +271,7 @@ func (s *Server) createShareURL(c *ctx) (J, error) {
 		maxAcc = *req.MaxAccesses
 	}
 	id := store.NewID()
-	err = s.st.Tx(func(tx *sql.Tx) error {
+	err = s.st.TxContext(c.Context(), func(tx *sql.Tx) error {
 		if _, err := tx.Exec(`INSERT INTO share_urls(id,share_id,token,creator_email,permissions,flags,url_password_salt,share_password_salt,
 			srp_verifier,srp_modulus_id,share_passphrase_key_packet,password,name,max_accesses,expires,created) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
 			id, sh.ID, newURLToken(), req.CreatorEmail, *req.Permissions, *req.Flags, *req.UrlPasswordSalt, *req.SharePasswordSalt,
@@ -343,7 +343,7 @@ func (s *Server) updateShareURL(c *ctx) (J, error) {
 	if req.Name != nil {
 		u.Name = sql.NullString{String: *req.Name, Valid: *req.Name != ""}
 	}
-	err = s.st.Tx(func(tx *sql.Tx) error {
+	err = s.st.TxContext(c.Context(), func(tx *sql.Tx) error {
 		if _, err := tx.Exec(`UPDATE share_urls SET permissions=?, flags=?, max_accesses=?, url_password_salt=?, share_password_salt=?, srp_verifier=?,
 			share_passphrase_key_packet=?, password=?, name=?, expires=? WHERE id=?`, u.Permissions, u.Flags, u.MaxAccesses, u.URLPasswordSalt,
 			u.SharePasswordSalt, u.Verifier, u.KeyPacket, u.Password, nullStr(u.Name), exp, u.ID); err != nil {
@@ -373,7 +373,7 @@ func (s *Server) removeShareURL(tx *sql.Tx, shareID, urlID string) error {
 }
 
 func (s *Server) deleteShareURL(c *ctx) (J, error) {
-	return J{}, s.st.Tx(func(tx *sql.Tx) error {
+	return J{}, s.st.TxContext(c.Context(), func(tx *sql.Tx) error {
 		sh, err := s.manageShare(tx, c.userID, c.r.PathValue("shareID"))
 		if err != nil {
 			return err
@@ -393,7 +393,7 @@ func (s *Server) deleteShareURLs(c *ctx) (J, error) {
 	}
 	responses := []J{}
 	for _, id := range req.ShareURLIDs {
-		err := s.st.Tx(func(tx *sql.Tx) error { return s.removeShareURL(tx, sh.ID, id) })
+		err := s.st.TxContext(c.Context(), func(tx *sql.Tx) error { return s.removeShareURL(tx, sh.ID, id) })
 		resp := J{"Code": codeOK}
 		var ae *apiError
 		if errors.As(err, &ae) {
@@ -524,7 +524,7 @@ func (s *Server) publicAuth(c *ctx) (J, error) {
 	s.succeededAll(limits)
 
 	uid, access := newToken(), newToken()
-	err = s.st.Tx(func(tx *sql.Tx) error {
+	err = s.st.TxContext(c.Context(), func(tx *sql.Tx) error {
 		// Count the access and check the limit in one statement, so visitors
 		// who all fetched /info before anyone signed in cannot pass it.
 		res, err := tx.Exec(`UPDATE share_urls SET num_accesses=num_accesses+1, last_access=? WHERE id=? AND (max_accesses<=0 OR num_accesses<max_accesses)`,

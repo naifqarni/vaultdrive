@@ -117,7 +117,7 @@ func (s *Server) updateAddress(c *ctx) (J, error) {
 	if n == 0 {
 		return nil, errNotFound
 	}
-	return J{}, s.st.Tx(func(tx *sql.Tx) error {
+	return J{}, s.st.TxContext(c.Context(), func(tx *sql.Tx) error {
 		if _, err := tx.Exec(`INSERT OR IGNORE INTO address_settings(address_id, display_name, signature) VALUES(?, '', '')`, id); err != nil {
 			return err
 		}
@@ -224,7 +224,7 @@ func (s *Server) createLabel(c *ctx) (J, error) {
 		return nil, errBadInput
 	}
 	id := store.NewID()
-	err := s.st.Tx(func(tx *sql.Tx) error {
+	err := s.st.TxContext(c.Context(), func(tx *sql.Tx) error {
 		var n int
 		if err := tx.QueryRow(`SELECT COUNT(*) FROM labels WHERE user_id=? AND type=? AND name=?`, c.userID, req.Type, req.Name).Scan(&n); err != nil {
 			return err
@@ -492,7 +492,7 @@ func (s *Server) createContacts(c *ctx) (J, error) {
 			continue
 		}
 		id := store.NewID()
-		if err := s.st.Tx(func(tx *sql.Tx) error { return storeContact(tx, c.userID, id, ct.Cards, true) }); err != nil {
+		if err := s.st.TxContext(c.Context(), func(tx *sql.Tx) error { return storeContact(tx, c.userID, id, ct.Cards, true) }); err != nil {
 			return nil, err
 		}
 		j, err := s.contactJSON(s.st.DB, c.userID, id, false)
@@ -513,7 +513,7 @@ func (s *Server) updateContact(c *ctx) (J, error) {
 		return nil, errBadInput
 	}
 	id := c.r.PathValue("id")
-	if err := s.st.Tx(func(tx *sql.Tx) error { return storeContact(tx, c.userID, id, req.Cards, false) }); err != nil {
+	if err := s.st.TxContext(c.Context(), func(tx *sql.Tx) error { return storeContact(tx, c.userID, id, req.Cards, false) }); err != nil {
 		return nil, err
 	}
 	j, err := s.contactJSON(s.st.DB, c.userID, id, false)
@@ -533,7 +533,7 @@ func (s *Server) deleteContacts(c *ctx) (J, error) {
 	}
 	responses := []J{}
 	for _, id := range req.IDs {
-		err := s.st.Tx(func(tx *sql.Tx) error {
+		err := s.st.TxContext(c.Context(), func(tx *sql.Tx) error {
 			if err := changed(tx.Exec(`DELETE FROM contacts WHERE id=? AND user_id=?`, id, c.userID)); err != nil {
 				return err
 			}

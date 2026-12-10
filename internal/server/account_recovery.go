@@ -355,7 +355,7 @@ func (s *Server) setMnemonic(reactivate bool) handler {
 		} else if proof, err = s.requirePassword(c, req.srpProof); err != nil {
 			return nil, err
 		}
-		err = s.st.Tx(func(tx *sql.Tx) error {
+		err = s.st.TxContext(c.Context(), func(tx *sql.Tx) error {
 			if err := checkAllUserKeys(tx, c.userID, req.MnemonicUserKeys); err != nil {
 				return err
 			}
@@ -393,7 +393,7 @@ func (s *Server) disableMnemonic(c *ctx) (J, error) {
 	if err != nil {
 		return nil, err
 	}
-	err = s.st.Tx(func(tx *sql.Tx) error {
+	err = s.st.TxContext(c.Context(), func(tx *sql.Tx) error {
 		if _, err := tx.Exec(`DELETE FROM mnemonic_keys WHERE user_id=?`, c.userID); err != nil {
 			return err
 		}
@@ -451,7 +451,7 @@ func (s *Server) resetPassword(c *ctx, keys []userKeyInput, keySalt string, auth
 			return err
 		}
 	}
-	err = s.st.Tx(func(tx *sql.Tx) error {
+	err = s.st.TxContext(c.Context(), func(tx *sql.Tx) error {
 		if err := checkAllUserKeys(tx, c.userID, keys); err != nil {
 			return err
 		}

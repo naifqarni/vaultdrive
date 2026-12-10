@@ -41,6 +41,7 @@ jobs:
           go-version-file: go.mod
       # A handler that asks for a second connection while it holds one
       # deadlocks a busy server; with one connection it blocks at once.
+      # Every transaction also runs twice, to prove it is safe to retry.
       - run: make test-one-conn
 
   lint:
