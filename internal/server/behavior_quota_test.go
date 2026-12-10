@@ -1362,6 +1362,11 @@ func TestBehavior7_12_RevisionRestore(t *testing.T) {
 		if len(revs) != 2 || states[rev1] != 1 || states[rev2] != 2 {
 			t.Fatalf("revision states after restore: got %v, want rev1=1 rev2=2", states)
 		}
+		// The active revision is listed first: the web client shows the first entry as the
+		// current version, even though rev1 is older than rev2.
+		if revs[0].(J)["ID"] != rev1 {
+			t.Fatalf("revision list after restore: first entry %v, want the restored rev1 %s", revs[0].(J)["ID"], rev1)
+		}
 		// Both revisions remain downloadable with their original bytes.
 		for _, tc := range []struct {
 			id   string

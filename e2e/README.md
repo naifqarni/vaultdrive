@@ -138,6 +138,17 @@ spreadsheet and the document and saves, then downloads both files and finds the 
 With `E2E_DATA` set to the server's data directory it also checks that the server stored none of
 that text. It writes `results/office-*.png`.
 
+`tests/files-deep.spec.ts` goes deeper into files, in a folder `e2e-deep-<run>` it deletes at
+the end: a same-name upload as a new version, as "keep both" and skipped; version history
+(list, download, preview and details of an old version, restore, delete; versions survive
+trash and restore); the details dialog (signature, SHA1, sizes); a 22 MiB multi-block file and a
+multi-block second version, compared by SHA-256; an empty file; Arabic, emoji and spaced names
+(download and rename); image thumbnails (also after copy and after a new version) and the
+image, text and PDF previews; a nested folder upload, the folder as a zip, several files as a
+zip, and a folder uploaded again over itself (merge); copying a file and a
+folder; and an upload cancelled midway and started again. Each flow fails on an API answer of
+500 or more, and the last one on any API error but the expected name-conflict 422s.
+
 The flows share one signed-in page and build on each other, so they run in order. When one
 fails, the ones after it are reported as `not run`.
 
