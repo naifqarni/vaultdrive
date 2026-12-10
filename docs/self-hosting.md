@@ -212,7 +212,8 @@ The build machine needs `github.com` and `registry.npmjs.org`; nothing from Prot
 registry. Without Docker: `web/build.sh OUT_DIR` (Node versions as in the lock files; `drive` or
 `docs` as a second argument builds one half), then serve `OUT_DIR/<app>` with `web/Caddyfile`.
 To try it on one machine, `VAULTDRIVE_APPS_DOMAIN=vaultdrive.localhost` with Caddy's
-`local_certs` global option works in Chromium, which resolves `*.localhost` to the machine.
+`local_certs` added to the global options block at the top of `web/Caddyfile` works in
+Chromium, which resolves `*.localhost` to the machine.
 
 What to know:
 
