@@ -207,6 +207,11 @@ GET /payments/v5/subscription
 GET /payments/v6/plans/entitlements
 GET /payments/v6/status/{appVendor}
 GET /payments/v6/subscription/latest
+GET /permissions/v1/catalog
+GET /permissions/v1/me
+GET /permissions/v1/members/{id}/roles
+GET /permissions/v1/roles
+GET /permissions/v1/roles/details
 GET /tests/ping
 GET /users
 GET /users/available
@@ -362,6 +367,7 @@ POST /keys/setup
 POST /members/{id}/keys
 POST /members/{id}/keys/migrate
 POST /members/{id}/keys/setup
+POST /permissions/v1/members/roles
 POST /reports/bug
 POST /users/code
 POST /users/external
@@ -461,5 +467,6 @@ PUT /drive/volumes/{volumeID}/links/move-multiple
 PUT /drive/volumes/{volumeID}/links/transfer-multiple
 PUT /keys/private
 PUT /kt/v1/verifiedepoch/{addressID}
+PUT /permissions/v1/members/{id}/roles
 PUT /settings/password
 PUT /users/check
