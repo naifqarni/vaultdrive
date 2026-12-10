@@ -1,0 +1,69 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>vaultdrive admin</title>
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<main id="signin" hidden>
+  <form id="signin-form" class="signin">
+    <h1>vaultdrive admin</h1>
+    <label for="token">Admin token</label>
+    <input id="token" type="password" autocomplete="current-password" required autofocus>
+    <button type="submit">Sign in</button>
+    <p class="error" id="signin-error"></p>
+  </form>
+</main>
+
+<div id="app" hidden>
+  <header>
+    <strong>vaultdrive admin</strong>
+    <nav>
+      <button data-tab="users" class="on">Users</button>
+      <button data-tab="orgs">Organizations</button>
+      <button data-tab="signup">Sign-up</button>
+    </nav>
+    <button id="signout" class="link">Sign out</button>
+  </header>
+  <p class="summary" id="summary"></p>
+
+  <section id="tab-users">
+    <input id="user-search" type="search" placeholder="Search by name or email">
+    <table>
+      <thead><tr><th>User</th><th>Storage</th><th class="wide">Organization</th><th class="wide">Created</th><th>Status</th></tr></thead>
+      <tbody id="users"></tbody>
+    </table>
+    <div class="pager" id="users-pager"></div>
+  </section>
+
+  <section id="tab-orgs" hidden>
+    <input id="org-search" type="search" placeholder="Search by name">
+    <table>
+      <thead><tr><th>Organization</th><th>Users</th><th>Storage</th><th class="wide">Owner</th><th class="wide">Created</th></tr></thead>
+      <tbody id="orgs"></tbody>
+    </table>
+    <div class="pager" id="orgs-pager"></div>
+  </section>
+
+  <section id="tab-signup" hidden>
+    <div class="modes" id="modes">
+      <label><input type="radio" name="mode" value="open"> <b>Open</b><span>Anyone who can reach the server can create an account.</span></label>
+      <label><input type="radio" name="mode" value="invite"> <b>Invite only</b><span>Only the addresses and domains below can create an account.</span></label>
+      <label><input type="radio" name="mode" value="closed"> <b>Closed</b><span>Nobody can sign up. Organization admins can still add users.</span></label>
+    </div>
+    <p class="note" id="verify-note"></p>
+    <h2>Invitations</h2>
+    <form id="invite-form" class="row">
+      <input id="invite" placeholder="name@example.com or @example.com" required>
+      <button type="submit">Invite</button>
+    </form>
+    <ul id="invites" class="invites"></ul>
+  </section>
+  <p class="error" id="error"></p>
+</div>
+<script src="app.js"></script>
+</body>
+</html>

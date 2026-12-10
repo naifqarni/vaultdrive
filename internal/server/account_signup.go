@@ -100,16 +100,16 @@ func (s *Server) nameTaken(name string) (bool, error) {
 }
 
 func (s *Server) usernameAvailable(c *ctx) (J, error) {
-	// Without sign-up these checks would only tell strangers which accounts exist.
-	if err := s.signupAllowed(); err != nil {
-		return nil, err
-	}
 	name := c.r.URL.Query().Get("Name")
 	if local, dom, ok := strings.Cut(name, "@"); ok {
 		if !strings.EqualFold(dom, c.domain()) {
 			return nil, errf(http.StatusUnprocessableEntity, codeInvalidValue, "This domain is not available")
 		}
 		name = local
+	}
+	// Without sign-up these checks would only tell strangers which accounts exist.
+	if err := s.signupAllowed(c, name+"@"+c.domain()); err != nil {
+		return nil, err
 	}
 	if !usernameRE.MatchString(name) {
 		return nil, errf(http.StatusUnprocessableEntity, codeInvalidValue, "Invalid username")
@@ -128,11 +128,11 @@ func (s *Server) usernameAvailable(c *ctx) (J, error) {
 }
 
 func (s *Server) emailAvailable(c *ctx) (J, error) {
+	name := strings.TrimSpace(c.r.URL.Query().Get("Name"))
 	// Without sign-up these checks would only tell strangers which accounts exist.
-	if err := s.signupAllowed(); err != nil {
+	if err := s.signupAllowed(c, name); err != nil {
 		return nil, err
 	}
-	name := strings.TrimSpace(c.r.URL.Query().Get("Name"))
 	if !strings.Contains(name, "@") {
 		return nil, errf(http.StatusUnprocessableEntity, codeInvalidValue, "Invalid email address")
 	}
@@ -180,23 +180,17 @@ type signupRequest struct {
 	Token, TokenType string
 }
 
-func (s *Server) signupAllowed() error {
-	if !s.cfg.AllowSignup {
-		return errf(http.StatusUnprocessableEntity, codeSignupDisabled, "Sign-up is disabled on this server")
-	}
-	return nil
-}
-
 func (s *Server) createUser(c *ctx) (J, error) {
-	if err := s.signupAllowed(); err != nil {
-		return nil, err
-	}
 	var req signupRequest
 	if err := c.body(&req); err != nil {
 		return nil, err
 	}
 	if !usernameRE.MatchString(req.Username) {
 		return nil, errf(http.StatusUnprocessableEntity, codeInvalidValue, "Invalid username")
+	}
+	// The account's address will be Username@domain, now or at address setup.
+	if err := s.signupAllowed(c, req.Username+"@"+c.domain()); err != nil {
+		return nil, err
 	}
 	var address string
 	if req.Domain != "" {
@@ -213,9 +207,6 @@ func (s *Server) createUser(c *ctx) (J, error) {
 }
 
 func (s *Server) createUserExternal(c *ctx) (J, error) {
-	if err := s.signupAllowed(); err != nil {
-		return nil, err
-	}
 	var req signupRequest
 	if err := c.body(&req); err != nil {
 		return nil, err
@@ -223,6 +214,9 @@ func (s *Server) createUserExternal(c *ctx) (J, error) {
 	email := strings.TrimSpace(req.Email)
 	if !strings.Contains(email, "@") || len(email) > 254 {
 		return nil, errf(http.StatusUnprocessableEntity, codeInvalidValue, "Invalid email address")
+	}
+	if err := s.signupAllowed(c, email); err != nil {
+		return nil, err
 	}
 	if err := s.requireEmailVerification(c, email, req.Token, req.TokenType); err != nil {
 		return nil, err
@@ -256,10 +250,17 @@ func (s *Server) insertSignup(c *ctx, name, email string, auth *srpAuth) (J, err
 			return err
 		}
 		if email != "" {
-			_, err := tx.Exec(`INSERT INTO addresses(id,user_id,email,ord) VALUES(?,?,?,1)`, store.NewID(), userID, email)
-			return err
+			if _, err := tx.Exec(`INSERT INTO addresses(id,user_id,email,ord) VALUES(?,?,?,1)`, store.NewID(), userID, email); err != nil {
+				return err
+			}
 		}
-		return nil
+		// An invitation for this one address is used up (signup_mode.go).
+		addr := email
+		if addr == "" {
+			addr = name + "@" + c.domain()
+		}
+		_, err := tx.Exec(`DELETE FROM signup_invites WHERE pattern=?`, normEmail(addr))
+		return err
 	})
 	if err != nil {
 		if strings.Contains(err.Error(), "UNIQUE") {
