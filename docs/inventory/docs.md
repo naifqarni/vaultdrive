@@ -19,6 +19,17 @@ Nothing here was verified against a running client yet.
 
 The text editor has two engines. **v0** (`packages/docs-core`, all open source) and **v1** ("doc2"), built on `@proton-docs/realtime-sdk`, which is published only on Proton's own registry and whose source is not in WebClients. The client picks v1 only when the feature flag `DocsRealtimeSdkEnabled` is on (`applications/docs/src/app/utils/engine.ts`). Sheets always use v0. This server does not turn that flag on, so every document opens on v0, and this inventory covers v0. v1 also uses the Docs API through `createDocsApiFetch`, but its exact calls cannot be read from source.
 
+### Sheets
+
+The server answers Sheets the same as documents (`DocumentType` 2, media type `application/vnd.proton.sheet`), but no build of the web client can open one, so `GET /feature/v2/frontend` turns on Proton's kill switch `DocsSheetsDisabled`: Drive then hides "New spreadsheet" and does not open sheets in Docs, and Docs creates none.
+
+The spreadsheet editor is not open source:
+
+- Since WebClients `cdbdcb49` (2026-11-09) `applications/docs-editor` loads it only from `@proton-docs/sheets-editor`, on Proton's private registry (`pkg.protontech.ch`). The web build replaces that package with a stub (`e2e/scripts/stub-docs-deps.mjs`) that throws.
+- Before that, the in-tree editor (`applications/docs-editor/src/app/Containers/Spreadsheet`) imported `@rowsncolumns/*` from `vendor/rowsncolumns`, Proton's fork of the Rows n' Columns spreadsheet, which has never been in the public repository (since `09cf8226`, 2025-05-27). The `@rowsncolumns/*` packages on npm are commercial: without a license key they may be used only for evaluation, not in production.
+
+So Sheets can come back only with Proton's package or a Rows n' Columns license.
+
 Besides the routes below, the Docs app signs in and loads node keys and metadata like the Drive web app, through the account routes and the Drive SDK, which are already in `web-account-api.txt` and `drive-api.txt`.
 
 ## Routes

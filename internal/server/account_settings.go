@@ -410,11 +410,17 @@ func (s *Server) accountMiscRoutes() {
 	s.handle("PUT /core/v4/features/{code}/value", true, func(c *ctx) (J, error) {
 		return J{"Feature": featureJSON(c.r.PathValue("code"))}, nil
 	})
-	// Unleash-style frontend toggles: every toggle is off. (With
-	// SyncOwnerRoleClientKillSwitch off, the Account app keeps the Owner role
-	// of permissions/v1 in step with member roles, as org_roles.go serves.)
+	// Unleash-style frontend toggles: every toggle is off except the ones in
+	// frontendToggles. (With SyncOwnerRoleClientKillSwitch off, the Account app
+	// keeps the Owner role of permissions/v1 in step with member roles, as
+	// org_roles.go serves.)
 	s.handle("GET /feature/v2/frontend", false, func(c *ctx) (J, error) {
-		return J{"toggles": []J{}}, nil
+		toggles := make([]J, 0, len(frontendToggles))
+		for _, name := range frontendToggles {
+			toggles = append(toggles, J{"name": name, "enabled": true, "impressionData": false,
+				"variant": J{"name": "disabled", "enabled": false}})
+		}
+		return J{"toggles": toggles}, nil
 	})
 	s.handle("GET /core/v4/pushes/active", true, func(c *ctx) (J, error) {
 		return J{"Pushes": []any{}}, nil
@@ -424,6 +430,18 @@ func (s *Server) accountMiscRoutes() {
 		s.handle(p, false, func(c *ctx) (J, error) { return J{}, nil })
 	}
 }
+
+// frontendToggles are the Unleash toggles the server turns on.
+//
+// DocsSheetsDisabled is Proton's kill switch for Sheets: with it on, Drive
+// offers no "New spreadsheet" and does not open spreadsheets in Docs, and Docs
+// does not create them. Proton Sheets cannot run on this server: its editor is
+// only in @proton-docs/sheets-editor, a package on Proton's private registry,
+// and the in-tree editor it replaced (WebClients before cdbdcb49) needs
+// Proton's private fork of the commercial @rowsncolumns spreadsheet packages.
+// The web build stubs that package (e2e/scripts/stub-docs-deps.mjs), so a
+// sheet would fail to open. See docs/inventory/docs.md.
+var frontendToggles = []string{"DocsSheetsDisabled"}
 
 func featureJSON(code string) J {
 	return J{"Code": code, "Type": "boolean", "Global": false, "DefaultValue": false, "Value": false,
