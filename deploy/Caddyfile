@@ -12,6 +12,23 @@
 	}
 }
 
+# The office editor (web/office/README.md, "Security"): the page that holds decrypted files.
+# Its own host, office.<domain>, so it shares no storage or cookies with Drive; nothing it
+# loads may come from, or go to, anywhere but that host. {args[0]} is who else may frame it ('self': ONLYOFFICE frames its own pages).
+# deploy/proxy/Caddyfile and deploy/Caddyfile carry the same snippet (deploy/caddyfile_test.go
+# checks), and e2e/scripts/serve-client.mjs sends the same headers, read from here.
+(office_headers) {
+	header {
+		Content-Security-Policy "default-src 'none'; script-src 'self' 'unsafe-inline' 'unsafe-eval' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; font-src 'self' blob: data:; media-src 'self' blob: data:; connect-src 'self' blob: data:; worker-src 'self' blob:; frame-src 'self' blob:; child-src 'self' blob:; manifest-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'self' {args[0]}"
+		Referrer-Policy "no-referrer"
+		X-Content-Type-Options "nosniff"
+		Cross-Origin-Resource-Policy "same-origin"
+		Permissions-Policy "camera=(), microphone=(), geolocation=(), payment=(), usb=(), serial=(), hid=(), display-capture=(), publickey-credentials-get=()"
+	}
+	# The editor's service worker would cache it; nothing registers it here.
+	respond /assets/office/oo/document_editor_service_worker.js 404
+}
+
 # The site: the API and the web client. Served on the main host and on
 # organizations' custom domains alike.
 (vaultdrive_site) {
@@ -53,6 +70,14 @@
 		handle /urls* {
 			try_files {path} /urls.html
 			file_server
+		}
+		# The office editor (web/office), if the web client has it. One host here, so Drive
+		# frames it from its own origin; the separate-hosts setups give it office.<domain>.
+		handle /assets/office/* {
+			import office_headers "'self'"
+			file_server {
+				precompressed br
+			}
 		}
 		# A missing script or image is a 404, not the app page.
 		@asset path_regexp \.[A-Za-z0-9]+$

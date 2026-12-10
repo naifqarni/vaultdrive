@@ -87,11 +87,22 @@ const waitForEditor = async (page: Page) => {
     await page.keyboard.press('Escape');
 };
 
+const relayURLs: string[] = [];
+const relayFrames: string[] = [];
+
 test.beforeAll(async ({ browser }) => {
     contextA = await browser.newContext({ viewport: { width: 1280, height: 800 } });
     contextB = await browser.newContext({ viewport: { width: 1280, height: 800 } });
     a = await contextA.newPage();
     b = await contextB.newPage();
+    // Everything that goes over the relay, both ways, to check that none of it is readable.
+    for (const page of [a, b]) {
+        page.on('websocket', (ws) => {
+            relayURLs.push(ws.url());
+            ws.on('framesent', (f) => relayFrames.push(String(f.payload)));
+            ws.on('framereceived', (f) => relayFrames.push(String(f.payload)));
+        });
+    }
     await handleOnboarding(a);
     await handleOnboarding(b);
 });
@@ -170,6 +181,33 @@ test('co-editing: the saved file has both edits', async () => {
     expect(text).toContain(textB);
 });
 
+test('co-editing: the relay carried none of the text', async () => {
+    // The editors used the relay, from the editor's origin (office.<domain>, or Drive's own).
+    expect(relayURLs.length).toBeGreaterThan(0);
+    for (const url of relayURLs) {
+        expect(url).toContain('/api/drive/v2/office/ws');
+    }
+    expect(relayFrames.length).toBeGreaterThan(10);
+    const decoded = relayFrames.flatMap((f) => {
+        const out = [f];
+        try {
+            const msg = JSON.parse(f);
+            const items = [msg, ...(Array.isArray(msg.log) ? msg.log : [])];
+            for (const item of items) {
+                if (typeof item.d === 'string') {
+                    out.push(Buffer.from(item.d, 'base64').toString('latin1'));
+                }
+            }
+        } catch {
+            /* not JSON */
+        }
+        return out;
+    });
+    for (const t of [textA, textB]) {
+        expect(decoded.filter((f) => f.includes(t)), `relay frames containing ${t}`).toEqual([]);
+    }
+});
+
 test('co-editing: the server stored none of the text', async () => {
     const data = process.env.E2E_DATA;
     test.skip(!data, 'Set E2E_DATA to the server data directory to check what it stored.');
@@ -178,10 +216,8 @@ test('co-editing: the server stored none of the text', async () => {
             const p = join(dir, f);
             return statSync(p).isDirectory() ? walk(p) : [p];
         });
+    // Its database, blocks and logs alike.
     for (const file of walk(data!)) {
-        if (file.endsWith('.log')) {
-            continue;
-        }
         const bytes = readFileSync(file);
         for (const t of [textA, textB]) {
             expect(bytes.includes(Buffer.from(t)), `${file} contains ${t}`).toBe(false);

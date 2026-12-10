@@ -10,6 +10,14 @@
     <head>
         <meta charset="utf-8" />
         <meta name="referrer" content="no-referrer" />
+        <!--
+          The same policy as the Caddy configs send (office_headers in web/Caddyfile), here too in
+          case this page is served without them. A <meta> policy cannot say who may frame the page.
+        -->
+        <meta
+            http-equiv="Content-Security-Policy"
+            content="default-src 'none'; script-src 'self' 'unsafe-inline' 'unsafe-eval' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; font-src 'self' blob: data:; media-src 'self' blob: data:; connect-src 'self' blob: data:; worker-src 'self' blob:; frame-src 'self' blob:; child-src 'self' blob:; manifest-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'"
+        />
         <title>Editor</title>
         <style>
             html,
