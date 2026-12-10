@@ -267,6 +267,7 @@ func (s *Server) inviteUser(c *ctx) (J, error) {
 			Permissions                                               int
 			ExternalInvitationID                                      *string
 		}
+		EmailDetails emailDetails
 	}
 	if err := c.body(&req); err != nil {
 		return nil, err
@@ -323,6 +324,7 @@ func (s *Server) inviteUser(c *ctx) (J, error) {
 	if err != nil {
 		return nil, err
 	}
+	s.mailInvitation(c, in.InviterEmail, in.InviteeEmail, req.EmailDetails)
 	return J{"Invitation": invitationJSON(id, in.InviterEmail, in.InviteeEmail, in.Permissions, in.KeyPacket, in.KeyPacketSignature, now)}, nil
 }
 
@@ -386,12 +388,17 @@ func (s *Server) deleteInvitation(c *ctx) (J, error) {
 // resendInvitation accepts the request but sends nothing: the server has no
 // mail delivery. Invited users see the invitation in their client.
 func (s *Server) resendInvitation(c *ctx) (J, error) {
-	_, err := s.manageShare(s.st.DB, c.userID, c.r.PathValue("shareID"))
-	return J{}, err
+	sh, err := s.manageShare(s.st.DB, c.userID, c.r.PathValue("shareID"))
+	if err != nil {
+		return nil, err
+	}
+	inviter, invitee, err := s.invitationEmails(s.st.DB, "invitations", c.r.PathValue("invitationID"), sh.ID)
+	if err != nil {
+		return nil, err
+	}
+	s.mailInvitation(c, inviter, invitee, emailDetails{})
+	return J{}, nil
 }
-
-// listExternalInvitations is always empty: inviting people without an account
-// on this server needs mail delivery, which the server does not have.
 
 func targetType(linkType int) int { return linkType } // 1 folder, 2 file
 

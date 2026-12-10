@@ -7,3 +7,7 @@ node_modules/
 /deploy/web/*
 !/deploy/web/.gitkeep
 /cover.out
+/deploy/proxy/vaultdrive.env
+/deploy/proxy/.env
+/deploy/proxy/web/
+/dist/

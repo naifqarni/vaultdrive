@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/naifqarni/vaultdrive/internal/account"
+	"github.com/naifqarni/vaultdrive/internal/mail"
 	"github.com/naifqarni/vaultdrive/internal/server"
 )
 
@@ -32,6 +33,7 @@ const usage = `Usage:
   vaultdrive user disable-2fa [-config FILE] [-data DIR] -name NAME
   vaultdrive backup      [-config FILE] [-data DIR] -out DIR
   vaultdrive migrate     [-config FILE] [-data DIR] [-apply]
+  vaultdrive mail-test   [-config FILE] -to ADDRESS
   vaultdrive healthcheck [-url URL]
 
 Every flag can also be set with an environment variable named VAULTDRIVE_
@@ -39,6 +41,10 @@ plus the flag name in capitals with dashes as underscores (-public-url is
 VAULTDRIVE_PUBLIC_URL), or in a KEY=VALUE config file named by -config or
 VAULTDRIVE_CONFIG. Flags win over the environment, and the environment wins
 over the file.
+
+Mail is sent only when VAULTDRIVE_SMTP_HOST is set; the other SMTP settings
+(VAULTDRIVE_SMTP_PORT, _USERNAME, _PASSWORD, _FROM, _SECURITY) and
+VAULTDRIVE_BRAND_NAME are read from the environment or the config file only.
 
 "user add" reads the password from the VAULTDRIVE_PASSWORD environment
 variable, or from standard input when it is not set.
@@ -61,6 +67,8 @@ func main() {
 		err = backup(os.Args[2:])
 	case os.Args[1] == "migrate":
 		err = migrate(os.Args[2:])
+	case os.Args[1] == "mail-test":
+		err = mailTest(os.Args[2:])
 	case os.Args[1] == "healthcheck":
 		err = healthcheck(os.Args[2:])
 	default:
@@ -102,6 +110,14 @@ func serve(args []string) error {
 	if err != nil {
 		return err
 	}
+	smtpSender, err := smtpFromEnv()
+	if err != nil {
+		return err
+	}
+	var mailer mail.Sender
+	if smtpSender != nil {
+		mailer = smtpSender
+	}
 
 	st, err := openStore(*data)
 	if err != nil {
@@ -122,11 +138,13 @@ func serve(args []string) error {
 		Plan:                 *plan,
 		PlanMaxMembers:       *planMembers,
 		OrgMaxSpace:          *orgQuota << 30,
+		Mailer:               mailer,
+		BrandName:            envString("VAULTDRIVE_BRAND_NAME", ""),
 	}, st)
 	if err != nil {
 		return err
 	}
-	log.Info("listening", "addr", *listen, "data", *data, "public_url", *publicURL, "allow_signup", *allowSignup)
+	log.Info("listening", "addr", *listen, "data", *data, "public_url", *publicURL, "allow_signup", *allowSignup, "mail", mailer != nil)
 	// No read or write timeout: block uploads and downloads can be slow.
 	hs := &http.Server{Addr: *listen, Handler: srv, ReadHeaderTimeout: 30 * time.Second, IdleTimeout: 2 * time.Minute}
 
