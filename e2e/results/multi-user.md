@@ -1,6 +1,6 @@
 # Multi-user support with the Account web app
 
-Run 2026-12-09T23:57:47.322Z by `e2e/tests/multi-user.spec.ts`. Sub-user: `bob-mxgsexfc@vaultdrive.localhost`.
+Run 2026-12-10T00:17:49.773Z by `e2e/tests/multi-user.spec.ts`. Sub-user: `bob-mxgt4x9e@vaultdrive.localhost`.
 
 | Step | Result | Notes |
 | --- | --- | --- |
@@ -38,17 +38,17 @@ Run 2026-12-09T23:57:47.322Z by `e2e/tests/multi-user.spec.ts`. Sub-user: `bob-m
 | `GET /feature/v2/frontend` | 200 | 2 |
 | `GET /core/v4/users` | 200 | 2 |
 | `GET /core/v4/settings` | 200 | 2 |
-| `GET /core/v4/features` | 200 | 4 |
+| `GET /core/v4/features` | 200 | 5 |
 | `GET /mail/v6/events/latest` | 404 | 2 |
 | `GET /core/v6/events/latest` | 200 | 2 |
-| `GET /contacts/v6/events/latest` | 404 | 2 |
 | `GET /calendar/v6/events/latest` | 404 | 2 |
+| `GET /contacts/v6/events/latest` | 404 | 2 |
 | `GET /core/v5/entitlements` | 200 | 2 |
 | `GET /core/v4/addresses` | 200 | 2 |
 | `GET /auth/v4/sessions/local` | 200 | 2 |
 | `GET /core/v4/users/apps` | 200 | 2 |
-| `GET /core/v4/organizations` | 200 | 2 |
-| `GET /core/v4/organizations/settings` | 200 | 2 |
+| `GET /core/v4/organizations/settings` | 200 | 3 |
+| `GET /core/v4/organizations` | 200 | 3 |
 | `GET /core/v4/users/invitations` | 200 | 2 |
 | `GET /contacts/v4/contacts/emails` | 200 | 2 |
 | `GET /account/v1/access/incoming` | 200 | 2 |
@@ -68,6 +68,8 @@ Run 2026-12-09T23:57:47.322Z by `e2e/tests/multi-user.spec.ts`. Sub-user: `bob-m
 | `POST /core/v4/organizations/keys` | 200 | 1 |
 | `GET /core/v4/organizations/keys` | 200 | 3 |
 | `PUT /core/v4/organizations/keys/signature` | 200 | 1 |
+| `PUT /core/v4/members/{id}/quota` | 200 | 1 |
+| `GET /core/v4/members/{id}` | 200 | 1 |
 | `GET /domains/premium` | 200 | 1 |
 | `GET /domains/available` | 200 | 1 |
 | `GET /core/v4/saml/configs` | 200 | 1 |
@@ -76,11 +78,11 @@ Run 2026-12-09T23:57:47.322Z by `e2e/tests/multi-user.spec.ts`. Sub-user: `bob-m
 Failing responses:
 
 - `GET /mail/v6/events/latest` 404: `{"Code":2501,"Error":"Unknown endpoint"}`
-- `GET /contacts/v6/events/latest` 404: `{"Code":2501,"Error":"Unknown endpoint"}`
 - `GET /calendar/v6/events/latest` 404: `{"Code":2501,"Error":"Unknown endpoint"}`
+- `GET /contacts/v6/events/latest` 404: `{"Code":2501,"Error":"Unknown endpoint"}`
 - `GET /mail/v6/events/latest` 404: `{"Code":2501,"Error":"Unknown endpoint"}`
-- `GET /contacts/v6/events/latest` 404: `{"Code":2501,"Error":"Unknown endpoint"}`
 - `GET /calendar/v6/events/latest` 404: `{"Code":2501,"Error":"Unknown endpoint"}`
+- `GET /contacts/v6/events/latest` 404: `{"Code":2501,"Error":"Unknown endpoint"}`
 
 ## c. add a user: pass
 
@@ -103,10 +105,12 @@ Failing responses:
 | Call | Status | Count |
 | --- | --- | --- |
 | `GET /importer/v1/sync` | 200 | 2 |
+| `GET /permissions/v1/roles` | 200 | 1 |
 | `GET /core/v4/addresses/{id}` | 200 | 1 |
 | `GET /core/v4/system/config` | 200 | 1 |
-| `PUT /core/v4/members/{id}/role` | 200 | 2 |
-| `GET /core/v4/members/{id}` | 200 | 3 |
+| `PUT /permissions/v1/members/{id}/roles` | 200 | 2 |
+| `PUT /core/v4/members/{id}/role` | 200 | 1 |
+| `GET /core/v4/members/{id}` | 200 | 5 |
 | `GET /core/v4/organizations` | 200 | 3 |
 | `GET /core/v4/organizations/settings` | 200 | 3 |
 | `PUT /core/v4/members/{id}/name` | 200 | 1 |
@@ -117,22 +121,26 @@ Failing responses:
 | Call | Status | Count |
 | --- | --- | --- |
 | `POST /auth/v4/sessions` | 200 | 1 |
-| `POST /auth/v4/cookies` | 200 | 1 |
+| `POST /auth/v4/cookies` | 200 | 2 |
 | `GET /feature/v2/frontend` | 200 | 2 |
+| `GET /domains/available` | 200 | 1 |
 | `POST /auth/v4/info` | 200 | 1 |
 | `POST /core/v4/auth` | 200 | 1 |
-| `GET /core/v4/users` | 200 | 2 |
 | `GET /core/v4/keys/salts` | 200 | 1 |
-| `PUT /auth/v4/sessions/local/key` | 200 | 1 |
+| `GET /core/v4/users` | 200 | 2 |
+| `GET /core/v4/addresses` | 200 | 2 |
+| `PUT /auth/v4/sessions/local/key` | 200 | 2 |
+| `POST /auth/v4/sessions/forks` | 200 | 1 |
+| `GET /auth/v4/sessions/forks/{id}` | 200 | 1 |
 | `GET /core/v4/settings` | 200 | 1 |
 | `GET /core/v4/features` | 200 | 4 |
 | `GET /drive/me/settings` | 200 | 1 |
 | `GET /core/v4/events/latest` | 200 | 1 |
 | `GET /core/v5/entitlements` | 200 | 1 |
-| `GET /core/v4/addresses` | 200 | 1 |
+| `GET /auth/v4/sessions/local` | 200 | 1 |
 | `GET /core/v4/users/apps` | 200 | 1 |
-| `GET /core/v4/organizations/settings` | 200 | 1 |
 | `GET /core/v4/organizations` | 200 | 1 |
+| `GET /core/v4/organizations/settings` | 200 | 1 |
 | `GET /core/v4/users/invitations` | 200 | 1 |
 | `GET /drive/v2/shares/my-files` | 422 | 1 |
 | `POST /drive/volumes` | 200 | 1 |
@@ -174,8 +182,8 @@ Failing responses:
 | `GET /core/v4/users` | 200 | 1 |
 | `GET /core/v4/settings` | 200 | 1 |
 | `GET /core/v4/features` | 200 | 2 |
-| `GET /mail/v6/events/latest` | 404 | 1 |
 | `GET /core/v6/events/latest` | 200 | 1 |
+| `GET /mail/v6/events/latest` | 404 | 1 |
 | `GET /contacts/v6/events/latest` | 404 | 1 |
 | `GET /calendar/v6/events/latest` | 404 | 1 |
 | `GET /core/v5/entitlements` | 200 | 1 |
@@ -186,17 +194,17 @@ Failing responses:
 | `GET /core/v4/organizations/settings` | 200 | 2 |
 | `GET /payments/v6/plans/entitlements` | 200 | 1 |
 | `GET /core/v4/referrals/info` | 200 | 2 |
+| `GET /core/v4/groups/members/internal` | 200 | 1 |
 | `GET /core/v4/users/invitations` | 200 | 1 |
 | `GET /payments/v5/init` | 200 | 1 |
-| `GET /core/v4/groups/members/internal` | 200 | 1 |
 | `GET /domains/premium` | 200 | 1 |
-| `GET /domains/available` | 200 | 1 |
+| `GET /domains/available` | 200 | 2 |
 | `GET /payments/v4/subscription` | 200 | 1 |
 | `GET /domains` | 200 | 1 |
-| `GET /core/v4/organizations/keys` | 200 | 1 |
 | `GET /core/v4/members/me` | 200 | 1 |
-| `GET /core/v4/saml/sp/info` | 200 | 1 |
+| `GET /core/v4/organizations/keys` | 200 | 1 |
 | `GET /core/v4/saml/configs` | 200 | 1 |
+| `GET /core/v4/saml/sp/info` | 200 | 1 |
 | `GET /core/v4/members` | 200 | 1 |
 | `GET /contacts/v4/contacts/emails` | 200 | 1 |
 | `GET /account/v1/access/incoming` | 200 | 1 |
@@ -213,4 +221,4 @@ Failing responses:
 - `GET /mail/v6/events/latest` 404: `{"Code":2501,"Error":"Unknown endpoint"}`
 - `GET /contacts/v6/events/latest` 404: `{"Code":2501,"Error":"Unknown endpoint"}`
 - `GET /calendar/v6/events/latest` 404: `{"Code":2501,"Error":"Unknown endpoint"}`
-- `POST /core/v4/auth` 422: `{"Code":8002,"Error":"Incorrect login credentials. Please try again"}` (request `{"ClientProof":"…","ClientEphemeral":"…","SRPSession":"…","Username":"bob-mxgsexfc@vaultdrive.localhost","PersistentCookies":1}`)
+- `POST /core/v4/auth` 422: `{"Code":8002,"Error":"Incorrect login credentials. Please try again"}` (request `{"ClientProof":"…","ClientEphemeral":"…","SRPSession":"…","Username":"bob-mxgt4x9e@vaultdrive.localhost","Payload":{"login":""},"PersistentCookies":1}`)
