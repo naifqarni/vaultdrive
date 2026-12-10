@@ -13,6 +13,7 @@ import { useApi } from '@proton/app-context/useApi';
 import { useNotifications } from '@proton/app-context/useNotifications';
 import { Button } from '@proton/atoms/Button/Button';
 import { CircleLoader } from '@proton/atoms/CircleLoader/CircleLoader';
+import Radio from '@proton/components/components/input/Radio';
 import { InputField as InputFieldTwo } from '@proton/components/components/v2/field/InputField';
 import SettingsParagraph from '@proton/components/containers/account/SettingsParagraph';
 import SettingsSectionWide from '@proton/components/containers/account/SettingsSectionWide';
@@ -120,18 +121,18 @@ const OutsideSharingPage = (_: { app: APP_NAMES }) => {
                     {c('vd:OutsideSharing')
                         .t`People outside the organization get a guest account here that can only view what was shared with them. Linked organizations share with each other directly.`}
                 </SettingsParagraph>
-                <div className="flex flex-column gap-2" data-testid="outside-sharing-policy">
+                <div className="flex flex-column gap-2 mb-8" data-testid="outside-sharing-policy">
                     {choices.map((choice) => (
-                        <label key={choice.value} className="flex items-center gap-2">
-                            <input
-                                type="radio"
-                                name="external-sharing"
-                                checked={policy === choice.value}
-                                disabled={busy}
-                                onChange={() => void savePolicy(choice.value)}
-                            />
-                            <span>{choice.label}</span>
-                        </label>
+                        <Radio
+                            key={choice.value}
+                            id={`external-sharing-${choice.value}`}
+                            name="external-sharing"
+                            checked={policy === choice.value}
+                            disabled={busy}
+                            onChange={() => void savePolicy(choice.value)}
+                        >
+                            {choice.label}
+                        </Radio>
                     ))}
                 </div>
             </SettingsSectionWide>
