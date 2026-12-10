@@ -3,7 +3,7 @@
 // the server is inserted with textContent, never as HTML.
 
 const $ = (id) => document.getElementById(id);
-const state = { tab: "users", users: { offset: 0, q: "" }, orgs: { offset: 0, q: "" }, open: null };
+const state = { tab: "users", users: { offset: 0, q: "" }, orgs: { offset: 0, q: "" }, audit: { offset: 0, q: "" }, open: null };
 
 async function api(method, path, body) {
   const opts = { method, headers: { "X-Vaultdrive-Admin": "1" }, credentials: "same-origin" };
@@ -78,7 +78,7 @@ for (const b of document.querySelectorAll("nav button")) {
 function switchTab(tab) {
   state.tab = tab;
   for (const b of document.querySelectorAll("nav button")) b.classList.toggle("on", b.dataset.tab === tab);
-  for (const t of ["users", "orgs", "signup"]) $("tab-" + t).hidden = t !== tab;
+  for (const t of ["users", "orgs", "audit", "signup"]) $("tab-" + t).hidden = t !== tab;
   error("");
   run(load);
 }
@@ -93,6 +93,7 @@ async function load() {
   await summary();
   if (state.tab === "users") await loadUsers();
   else if (state.tab === "orgs") await loadOrgs();
+  else if (state.tab === "audit") await loadAudit();
   else await loadSignup();
 }
 
@@ -122,6 +123,36 @@ $("org-search").addEventListener("input", debounce((ev) => {
   state.orgs = { offset: 0, q: ev.target.value.trim() };
   run(loadOrgs);
 }, 250));
+
+$("audit-search").addEventListener("input", debounce((ev) => {
+  state.audit = { offset: 0, q: ev.target.value.trim() };
+  run(loadAudit);
+}, 250));
+
+function when(t) {
+  return t ? new Date(t * 1000).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" }) : "—";
+}
+
+// The audit log: security-relevant actions, newest first. It holds IDs and
+// addresses, never names of files.
+async function loadAudit() {
+  const q = new URLSearchParams({ offset: state.audit.offset, q: state.audit.q });
+  const res = await api("GET", "api/audit?" + q);
+  const body = $("audit");
+  body.replaceChildren();
+  if (!res.Events.length) body.append(el("tr", {}, el("td", { colspan: 5, class: "sub" }, "No events")));
+  for (const e of res.Events) {
+    const org = e.TenantID === "operator" ? "server" : (e.Organization || "");
+    body.append(el("tr", {},
+      el("td", {}, when(e.Time)),
+      el("td", {}, e.ActorID === "operator" ? "Operator" : (e.Actor || e.ActorID), org ? el("div", { class: "sub" }, org) : null),
+      el("td", {}, e.Action),
+      el("td", { class: "wide sub" }, e.Target.replaceAll(",", ", ")),
+      el("td", { class: "wide sub" }, e.ClientIP),
+    ));
+  }
+  pager($("audit-pager"), res, state.audit, loadAudit);
+}
 
 function pager(box, res, st, reload) {
   box.replaceChildren();
