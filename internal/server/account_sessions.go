@@ -234,6 +234,7 @@ func (s *Server) endOtherSessions(c *ctx) error {
 		return err
 	}
 	for _, u := range uids {
+		s.m.sessionsEnded.With("revoked").Inc()
 		if err := s.endSession(nil, u); err != nil {
 			return err
 		}
@@ -251,6 +252,7 @@ func (s *Server) revokeSession(c *ctx) (J, error) {
 	if err != nil {
 		return nil, err
 	}
+	s.m.sessionsEnded.With("revoked").Inc()
 	return J{}, s.endSession(c, uid)
 }
 
