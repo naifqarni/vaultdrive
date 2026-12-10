@@ -212,6 +212,8 @@ func serve(args []string) error {
 	}
 	// Activity emails (internal/server/activity_mail.go); nothing without a mailer.
 	go srv.RunActivityMail(ctx, time.Minute)
+	// The mail outbox: messages the mail provider did not take at first (internal/server/mail_outbox.go).
+	go srv.RunMail(ctx, time.Minute)
 	errc := make(chan error, 3)
 	go func() { errc <- hs.ListenAndServe() }()
 	var ms *http.Server

@@ -111,7 +111,7 @@ The same file also works as a config file for the plain binary.
 | `VAULTDRIVE_ORG_QUOTA_GB` | `-org-quota-gb` | `10240` | Storage in GiB an organization admin can share out among the organization's users. Each user's own quota, the admin's included, is set from this pool in the app. |
 | `VAULTDRIVE_QUOTA_GB` | `-quota-gb` (on `user add`) | `100` | Default quota for `vaultdrive user add`, in GiB. |
 | `VAULTDRIVE_CONFIG` | `-config` | | Path of a config file as described above. |
-| `VAULTDRIVE_SMTP_HOST` | | | SMTP server for invitation emails (sent when someone shares a file or folder with a person) and the activity emails people turn on in Drive's Activity page ([docs/activity.md](activity.md)). Unset: no mail is sent. |
+| `VAULTDRIVE_SMTP_HOST` | | | SMTP server for invitation emails (sent when someone shares a file or folder with a person) and the activity emails people turn on in Drive's Activity page ([docs/activity.md](activity.md)), invitations to an organization and sign-up verification codes. Mail the server could not hand over is kept and tried again for about nine hours (after 1, 5 and 30 minutes, then 2 and 6 hours) before it is given up; `vaultdrive_mail_total` counts both. Unset: no mail is sent. |
 | `VAULTDRIVE_SMTP_PORT` | | `587` | SMTP port. |
 | `VAULTDRIVE_SMTP_SECURITY` | | `starttls` (`tls` on port 465) | `starttls`, `tls` or `none`. |
 | `VAULTDRIVE_SMTP_USERNAME`, `VAULTDRIVE_SMTP_PASSWORD` | | | SMTP sign-in. Environment or config file only. |

@@ -29,7 +29,9 @@ import (
 //     in the body.
 //
 // The verified address must be the one being registered. Codes last 10
-// minutes, are stored hashed in memory only, and are spent by the sign-up.
+// minutes, are checked against a hash kept in memory, and are spent by the
+// sign-up. The email itself waits in the outbox until it is sent, and its
+// text is erased from there once it is.
 // Without a mailer nothing changes: codes are not checked, as before.
 
 const (
@@ -102,7 +104,7 @@ func (s *Server) sendSignupCode(c *ctx) (J, error) {
 	s.emailCodes[addr] = &emailCode{hash: s.emailCodeHash(addr, code), expires: now.Add(emailCodeTTL)}
 	s.mu.Unlock()
 	brand := s.brand()
-	s.send(addr, fmt.Sprintf("Your %s verification code: %s", brand, code), fmt.Sprintf(
+	s.queueMail(mailSignupCode, addr, fmt.Sprintf("Your %s verification code: %s", brand, code), fmt.Sprintf(
 		"Your verification code is:\n\n    %s\n\nEnter it to finish creating your %s account. It expires in 10 minutes.\n\nIf you did not ask for this, ignore this email.\n",
 		code, brand))
 	return J{}, nil

@@ -1,5 +1,7 @@
 package server
 
+import "context"
+
 // SetMaxPendingSRP lowers the cap on pending SRP challenges for a test and
 // returns a function that restores it.
 func SetMaxPendingSRP(n int) (restore func()) {
@@ -19,3 +21,8 @@ func AuditedRoutes() []string {
 
 // ClientName exposes clientName to the tests.
 var ClientName = clientName
+
+// EnqueueMail stores a message in the mail outbox without sending it.
+func (s *Server) EnqueueMail(ctx context.Context, kind, to, subject, body string) (int64, error) {
+	return s.enqueueMail(ctx, kind, to, subject, body)
+}
