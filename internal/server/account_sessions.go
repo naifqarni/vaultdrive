@@ -1,7 +1,6 @@
 package server
 
 import (
-	"crypto/hmac"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -80,13 +79,13 @@ func (s *Server) browserSessions(r *http.Request) map[string]string {
 		if !ok || len(out) >= maxBrowserSession {
 			continue
 		}
-		var userID, accessHash string
-		var expires int64
-		if err := s.st.DB.QueryRow(`SELECT user_id, access_hash, access_expires FROM sessions WHERE uid=?`, uid).
-			Scan(&userID, &accessHash, &expires); err != nil {
+		var userID string
+		var t sessionTokens
+		if err := s.st.DB.QueryRow(`SELECT user_id, access_hash, access_expires, prev_access_hash, rotated_at FROM sessions WHERE uid=?`, uid).
+			Scan(&userID, &t.accessHash, &t.accessExpires, &t.prevAccessHash, &t.rotatedAt); err != nil {
 			continue
 		}
-		if hmac.Equal([]byte(accessHash), []byte(hashToken(ck.Value))) && expires >= store.Now() {
+		if ok, _ := t.checkAccess(ck.Value, store.Now()); ok {
 			out[uid] = userID
 		}
 	}
@@ -111,11 +110,14 @@ func (s *Server) assignLocalID(c *ctx, uid, userID string) (int, error) {
 	return id, err
 }
 
-// endSession removes a session, the forks that depend on it, and its cookies.
-func (s *Server) endSession(c *ctx, uid string) error {
+// endSession removes a session and its cookies. With cascade, which is for
+// a user who signs out or revokes the session, the sessions forked from it
+// (the other apps opened from it) end too; a session that ends by itself,
+// by expiring or idling, ends alone.
+func (s *Server) endSession(c *ctx, uid string, cascade bool) error {
 	err := s.st.Tx(func(tx *sql.Tx) error {
 		children := []string{uid}
-		for i := 0; i < len(children); i++ {
+		for i := 0; cascade && i < len(children); i++ {
 			rows, err := tx.Query(`SELECT uid FROM session_info WHERE parent_uid=?`, children[i])
 			if err != nil {
 				return err
@@ -130,6 +132,12 @@ func (s *Server) endSession(c *ctx, uid string) error {
 			}
 			rows.Close()
 			if err := rows.Err(); err != nil {
+				return err
+			}
+		}
+		if !cascade {
+			// Forks outlive a parent that ended by itself.
+			if _, err := tx.Exec(`UPDATE session_info SET parent_uid=NULL WHERE parent_uid=?`, uid); err != nil {
 				return err
 			}
 		}
@@ -235,7 +243,7 @@ func (s *Server) endOtherSessions(c *ctx) error {
 	}
 	for _, u := range uids {
 		s.m.sessionsEnded.With("revoked").Inc()
-		if err := s.endSession(nil, u); err != nil {
+		if err := s.endSession(nil, u, true); err != nil {
 			return err
 		}
 	}
@@ -253,7 +261,7 @@ func (s *Server) revokeSession(c *ctx) (J, error) {
 		return nil, err
 	}
 	s.m.sessionsEnded.With("revoked").Inc()
-	return J{}, s.endSession(c, uid)
+	return J{}, s.endSession(c, uid, true)
 }
 
 func (c *ctx) secure() bool {
@@ -319,18 +327,12 @@ func (s *Server) setCookies(c *ctx) (J, error) {
 	if req.UID != c.uid {
 		return nil, errBadInput
 	}
-	invalid := errf(http.StatusUnprocessableEntity, codeInvalidSession, "Invalid refresh token")
-	var refreshHash string
-	if err := s.st.DB.QueryRow(`SELECT refresh_hash FROM `+table+` WHERE uid=?`, c.uid).Scan(&refreshHash); err != nil {
+	access, refresh, result, err := s.rotateSession(table, c.uid, req.RefreshToken)
+	if err != nil {
 		return nil, err
 	}
-	if !hmac.Equal([]byte(refreshHash), []byte(hashToken(req.RefreshToken))) {
-		return nil, invalid
-	}
-	access, refresh := newToken(), newToken()
-	if _, err := s.st.DB.Exec(`UPDATE `+table+` SET access_hash=?, refresh_hash=?, access_expires=? WHERE uid=?`,
-		hashToken(access), hashToken(refresh), time.Now().Add(accessTokenTTL).Unix(), c.uid); err != nil {
-		return nil, err
+	if result != refreshRotated && result != refreshReplayed {
+		return nil, s.refreshFailed(c, table, c.uid, result)
 	}
 	if table == "sessions" {
 		if _, err := s.st.DB.Exec(`UPDATE session_info SET persistent=? WHERE uid=?`, boolInt(req.Persistent == 1), c.uid); err != nil {
@@ -359,14 +361,17 @@ func (s *Server) authenticateGuest(c *ctx) bool {
 	if uid == "" || !ok || token == "" {
 		return false
 	}
-	var accessHash string
-	var expires int64
-	if err := s.st.DB.QueryRow(`SELECT access_hash, access_expires FROM guest_sessions WHERE uid=?`, uid).
-		Scan(&accessHash, &expires); err != nil {
+	var t sessionTokens
+	if err := s.st.DB.QueryRow(`SELECT access_hash, access_expires, prev_access_hash, rotated_at, current_used FROM guest_sessions WHERE uid=?`, uid).
+		Scan(&t.accessHash, &t.accessExpires, &t.prevAccessHash, &t.rotatedAt, &t.currentUsed); err != nil {
 		return false
 	}
-	if !hmac.Equal([]byte(accessHash), []byte(hashToken(token))) || expires < store.Now() {
+	ok, current := t.checkAccess(token, store.Now())
+	if !ok {
 		return false
+	}
+	if current {
+		s.markUsed("guest_sessions", uid, t)
 	}
 	c.uid = uid
 	return true
