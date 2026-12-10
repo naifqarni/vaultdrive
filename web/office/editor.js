@@ -1145,7 +1145,8 @@
                         url: url,
                         permissions: {
                             download: false,
-                            print: true,
+                            // No printing when prints must carry a watermark (docs/watermark.md).
+                            print: !state.doc.noPrint,
                             edit: !readOnly,
                             comment: !readOnly,
                         },
@@ -1227,7 +1228,7 @@
             return fail('This kind of file cannot be edited here.');
         }
         myName = (msg.user && msg.user.name) || 'Me';
-        state.doc = { name: name, ext: ext, type: type, readOnly: !!msg.readOnly };
+        state.doc = { name: name, ext: ext, type: type, readOnly: !!msg.readOnly, noPrint: !!msg.noPrint };
         status('Opening…');
         var given = new Uint8Array(msg.bytes);
         var handlers = {
