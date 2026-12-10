@@ -351,8 +351,9 @@ func (s *Server) usedSpace(q interface {
 	QueryRow(string, ...any) *sql.Row
 }, userID string) (int64, error) {
 	var n int64
-	err := q.QueryRow(`SELECT COALESCE(SUM(b.size),0) FROM blocks b JOIN volumes v ON v.id=b.volume_id
-		WHERE v.user_id=? AND b.uploaded=1`, userID).Scan(&n)
+	// volume_usage is kept by triggers on blocks (migration 0006).
+	err := q.QueryRow(`SELECT COALESCE(SUM(u.bytes),0) FROM volume_usage u JOIN volumes v ON v.id=u.volume_id
+		WHERE v.user_id=?`, userID).Scan(&n)
 	return n, err
 }
 

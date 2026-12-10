@@ -309,7 +309,9 @@ func parseVCard(cards []contactCard) (name string, emails []string) {
 }
 
 func (s *Server) contactEmailsJSON(q querier, where string, args ...any) ([]J, error) {
-	rows, err := q.Query(`SELECT id, contact_id, name, email, ord FROM contact_emails WHERE `+where, args...)
+	rows, err := q.Query(`SELECT id, contact_id, name, email, ord,
+		EXISTS(SELECT 1 FROM addresses a WHERE a.email=contact_emails.email COLLATE NOCASE)
+		FROM contact_emails WHERE `+where, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -317,12 +319,10 @@ func (s *Server) contactEmailsJSON(q querier, where string, args ...any) ([]J, e
 	out := []J{}
 	for rows.Next() {
 		var id, contactID, name, email string
-		var ord int
-		if err := rows.Scan(&id, &contactID, &name, &email, &ord); err != nil {
+		var ord, proton int
+		if err := rows.Scan(&id, &contactID, &name, &email, &ord, &proton); err != nil {
 			return nil, err
 		}
-		var proton int
-		q.QueryRow(`SELECT COUNT(*) FROM addresses WHERE email=? COLLATE NOCASE`, email).Scan(&proton)
 		defaults := 0
 		if ord == 1 {
 			defaults = 1

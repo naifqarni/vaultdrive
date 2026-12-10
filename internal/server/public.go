@@ -116,12 +116,20 @@ func scanShareURL(r scanner) (*shareURL, error) {
 }
 
 func (s *Server) getShareURL(where string, args ...any) (*shareURL, error) {
-	return scanShareURL(s.st.DB.QueryRow(`SELECT `+shareURLCols+` FROM share_urls u JOIN shares s ON s.id=u.share_id WHERE `+where, args...))
+	return s.getShareURLIn(s.st.DB, where, args...)
+}
+
+func (s *Server) getShareURLIn(q querier, where string, args ...any) (*shareURL, error) {
+	return scanShareURL(q.QueryRow(`SELECT `+shareURLCols+` FROM share_urls u JOIN shares s ON s.id=u.share_id WHERE `+where, args...))
 }
 
 // activeURL loads a share URL that can still be used.
 func (s *Server) activeURL(id string) (*shareURL, error) {
-	u, err := s.getShareURL(`u.id=?`, id)
+	return s.activeURLIn(s.st.DB, id)
+}
+
+func (s *Server) activeURLIn(q querier, id string) (*shareURL, error) {
+	u, err := s.getShareURLIn(q, `u.id=?`, id)
 	if err != nil {
 		return nil, err
 	}
@@ -129,15 +137,15 @@ func (s *Server) activeURL(id string) (*shareURL, error) {
 		return nil, errf(422, codeNotExists, "This link has expired")
 	}
 	var state int
-	if err := s.st.DB.QueryRow(`SELECT state FROM links WHERE id=?`, u.LinkID).Scan(&state); err != nil || state != stateActive {
+	if err := q.QueryRow(`SELECT state FROM links WHERE id=?`, u.LinkID).Scan(&state); err != nil || state != stateActive {
 		return nil, errNotFound
 	}
 	return u, nil
 }
 
-// publicAccess gives a public-link session the URL's rights below its link.
-func (s *Server) publicAccess(urlID, volumeID string) (*access, error) {
-	u, err := s.activeURL(urlID)
+// publicAccessIn gives a public-link session the URL's rights below its link.
+func (s *Server) publicAccessIn(q querier, urlID, volumeID string) (*access, error) {
+	u, err := s.activeURLIn(q, urlID)
 	if err != nil {
 		return nil, err
 	}
