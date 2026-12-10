@@ -81,8 +81,10 @@ function hide(file, why, signature) {
     patch(file, why, [[signature, (m) => `${m}\n    return null;`]]);
 }
 
-// 1. Other Proton products: the app switcher, the footer row of product logos, the drawer
-//    (Contacts, Calendar, Lumo, referral) and the "explore apps" page after sign-in.
+// 1. Other Proton products: the app switcher, the footer row of product logos, the drawer apps
+//    other than Contacts (Calendar, Lumo, referral) and the "explore apps" page after sign-in.
+//    Contacts stays: it lists the organization's members and manages contact groups and teams
+//    (internal/server/contact_groups.go), but without Easy Switch's import from other providers.
 patch('packages/account/availableApps/apps.ts', 'app switcher lists Drive and Docs only', [
     [
         ['({ id }) => getAppForProduct(id) ?? []', "({ id }) => (id === 'Drive' || id === 'Docs' ? (getAppForProduct(id) ?? []) : [])"],
@@ -104,7 +106,8 @@ patch('applications/account/src/app/public-app/actions/getLoginResult.ts', 'sign
     ['const maybeToApp = appIntent?.app || maybePreAppIntent;', 'const maybeToApp = appIntent?.app || maybePreAppIntent || APPS.PROTONDRIVE;'],
 ]);
 patch('applications/drive/src/app/legacy/components/layout/DriveWindow.tsx', 'drawer apps and offers', [
-    [/(const drawerSidebarButtons = \[[\s\S]*?\]\.filter\(isTruthy\))/, '$1.filter(() => false)'],
+    [/(const drawerSidebarButtons = \[[\s\S]*?\]\.filter\(isTruthy\))/, '$1.filter((button) => button.type === ContactDrawerAppButton)'],
+    ['importDropdown={<ContactsTabImportDropdown />}', 'importDropdown={null}'],
     ['<OfferTopBanner />', '{/* minimal: no offers */}'],
 ]);
 
@@ -214,9 +217,6 @@ patch('applications/drive/src/app/modals/DriveOnboardingModal/useDriveOnboarding
 
 patch('applications/drive/src/app/photos/PhotosWithAlbums/EmptyPhotos.tsx', 'app store badges', [
     [/"mt-10 mb-4 flex items-center justify-center gap-5"(\s*data-testid="photos-empty-page:mobile-apps")/, '"hidden"$1'],
-]);
-patch('applications/drive/src/app/sections/sidebar/DriveSidebar.tsx', 'Contacts in the mobile menu', [
-    ['{displayContactsInHeader && <SidebarDrawerItems', '{false && displayContactsInHeader && <SidebarDrawerItems'],
 ]);
 
 console.log(`minimal: ${applied} patches applied, ${warnings} warnings`);

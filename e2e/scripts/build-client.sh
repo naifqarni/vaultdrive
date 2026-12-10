@@ -50,6 +50,8 @@ if [ -n "${BRAND_DOMAIN:-}" ]; then
     # A branded build is a deployment: take out Proton's other products, plans and support links.
     node "$here/../web/scripts/minimal.mjs" "$src" drive account
 fi
+# Teams: the contact group editor's "Share with members as a team" checkbox.
+node "$here/../web/scripts/teams.mjs" "$src"
 
 # Optional: E2E_NO_PROTON_REGISTRY=1 builds without pkg.protontech.ch, which is not reachable from
 # every network.
