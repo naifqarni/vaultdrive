@@ -78,6 +78,9 @@ npm run report                       # prints results/flows.md
 | `E2E_ALLOW_REMOTE` | unset | `1` allows a non-loopback `API_TARGET` or `E2E_BASE_URL`. |
 | `E2E_KEEP` | unset | `1` keeps the run's `e2e-<run>` folder instead of deleting it at the end. |
 | `E2E_CLEAN_EXTRA` | unset | Comma-separated names of more root folders to delete at the end (e.g. leftovers of an aborted run). |
+| `E2E_UPLOAD_BENCH` | unset | `1` runs `tests/upload-speed.spec.ts`, which uploads large files and reports MiB/s (docs/performance.md, "Uploads"). |
+| `E2E_UPLOAD_MB`, `E2E_UPLOAD_FILES` | `256`, `10` | Size of the upload test's large file, and how many 8 MiB files it uploads together after it. |
+| `E2E_IGNORE_HTTPS_ERRORS` | unset | `1` accepts a self-signed certificate, for a local TLS proxy in front of the client. |
 | `E2E_BUILD_ACCOUNT` | unset | Build step: `1` also builds Proton's Account app (sign-up), served for `account.*` hosts. |
 | `E2E_APP_MODE` | `standalone` | Build step: `sso` builds Drive as Proton deploys it, without its own sign-in page, into `dist-sso`. serve-client.mjs serves it for `drive.*` hosts. |
 | `DRIVE_SSO_DIST` | `dist-sso` next to `CLIENT_DIST` | serve-client: Drive built with `E2E_APP_MODE=sso`. |

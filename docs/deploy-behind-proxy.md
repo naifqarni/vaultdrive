@@ -95,7 +95,10 @@ server block. What any front proxy must do:
 - forward all eight host names to `vaultdrive-web:80`, keeping the `Host` header;
 - set `X-Forwarded-Proto: https` (vaultdrive builds its block and share URLs from it);
 - pass websocket upgrades (Docs);
-- neither buffer nor cap request bodies (file blocks stream through).
+- neither buffer nor cap request bodies (file blocks stream through);
+- over HTTP/2, let an upload have megabytes in flight. nginx's default HTTP/2 window is 64 KB
+  per request, which holds a 4 MiB block to 64 KB per round trip; the example sets
+  `client_body_buffer_size 2m` and `http2_body_preread_size 1m` (performance.md, "Uploads").
 
 The stack's Caddy trusts forwarded headers from private networks only, and vaultdrive's
 default `VAULTDRIVE_TRUSTED_PROXIES` does the same.
