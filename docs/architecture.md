@@ -375,7 +375,7 @@ polling dominates.
 |---|---|---|---|
 | Requests without a session | client address | 120/min | `422 2028` (exists) |
 | Failed sign-ins | address, account | 30 and 100 per 15 min (exists) | `422 2028` |
-| Requests with a session | session | 600/min, burst 300 | `429` with `Retry-After` |
+| Requests with a session | session | 1,200/min, burst 600 (`-session-rate-limit`), per node | `429` with `Retry-After` |
 | Requests per tenant | organization | 50 x members per minute | `429` with `Retry-After` |
 | Writes per user | user | 120/min | `429` with `Retry-After` |
 | Block uploads per user | user | 50 GB/day | `422` quota code |
