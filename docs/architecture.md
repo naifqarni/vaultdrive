@@ -254,7 +254,7 @@ nothing below the handler enforces them. That is the gap.
 
 ### Status
 
-- `users.tenant_id` and `volumes.tenant_id` exist (migration 0007). Database
+- `users.tenant_id` and `volumes.tenant_id` exist (migration 0008). Database
   triggers set them on insert and move a user and all of their volumes when
   they join, change or leave an organization, whichever code path does it.
   Every drive row belongs to one volume, so the volume's tenant is the row's.
