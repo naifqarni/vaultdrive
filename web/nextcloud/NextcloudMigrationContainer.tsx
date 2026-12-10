@@ -45,6 +45,7 @@ import { ToolbarRow } from '../statelessComponents/ToolbarRow/ToolbarRow';
 const BASE = 'drive/v2/migration/nextcloud';
 const API_PREFIX = '/api/';
 const AUTH_KEY = 'vd-nextcloud-auth';
+const SERVER_KEY = 'vd-nextcloud-server';
 const FILE_CONCURRENCY = 3;
 const LIST_CONCURRENCY = 4;
 const RETRIES = 3;
@@ -66,7 +67,14 @@ type MigrationState = {
     Finished: number;
 };
 
-type NCAuth = { login: string; password: string; user: string; displayName: string; fromLoginFlow: boolean };
+type NCAuth = {
+    server: string;
+    login: string;
+    password: string;
+    user: string;
+    displayName: string;
+    fromLoginFlow: boolean;
+};
 
 type NCItem = {
     Path: string;
@@ -96,9 +104,20 @@ const SHARE_PUBLIC_LINK = 3;
 const SHARE_EMAIL = 4;
 const PERMISSION_UPDATE = 2;
 
-const authHeader = (a: { login: string; password: string }) => ({
+const serverHeader = (server: string): Record<string, string> => (server ? { 'X-Nextcloud-Server': server } : {});
+
+const authHeader = (a: { server: string; login: string; password: string }) => ({
+    ...serverHeader(a.server),
     'X-Nextcloud-Auth': btoa(String.fromCharCode(...new TextEncoder().encode(`${a.login}:${a.password}`))),
 });
+
+const loadServer = () => {
+    try {
+        return localStorage.getItem(SERVER_KEY) || '';
+    } catch {
+        return '';
+    }
+};
 
 const loadAuth = (): NCAuth | undefined => {
     try {
@@ -207,7 +226,7 @@ export const NextcloudMigrationPrompt = () => {
     if (!state || !open) {
         return null;
     }
-    const host = hostOf(state.ServerURL);
+    const host = hostOf(loadServer() || state.ServerURL);
     const resuming = state.State === 'in_progress';
     const answer = (s: MigrationState['State']) => {
         setOpen(false);
@@ -227,13 +246,16 @@ export const NextcloudMigrationPrompt = () => {
                 {resuming ? (
                     <p className="mt-0">
                         {c('vd:Migration')
-                            .t`You started moving your files from ${host} and the move did not finish. Continue where it stopped: what is already here is skipped.`}
+                            .t`You started moving your files from Nextcloud and the move did not finish. Continue where it stopped: what is already here is skipped.`}
                     </p>
                 ) : (
                     <>
                         <p className="mt-0">
-                            {c('vd:Migration')
-                                .t`If you used Nextcloud at ${host}, your files and folders can be copied here, as they are.`}
+                            {host
+                                ? c('vd:Migration')
+                                      .t`If you used Nextcloud at ${host}, your files and folders can be copied here, as they are.`
+                                : c('vd:Migration')
+                                      .t`If you used Nextcloud, your files and folders can be copied here, as they are.`}
                         </p>
                         <p className="color-weak">
                             {c('vd:Migration')
@@ -325,6 +347,7 @@ const MigrationView = () => {
     const [server, setServer] = useState<MigrationState>();
     const [phase, setPhase] = useState<Phase>('intro');
     const [auth, setAuth] = useState<NCAuth | undefined>(loadAuth);
+    const [ncServer, setNcServer] = useState(loadServer);
     const [error, setError] = useState<string>();
     const [busy, setBusy] = useState(false);
     const [manual, setManual] = useState(false);
@@ -349,6 +372,7 @@ const MigrationView = () => {
         void getState()
             .then((s) => {
                 setServer(s);
+                setNcServer((v) => v || s.ServerURL);
                 if (s.State === 'done') {
                     setPhase('done');
                     setProgress((p) => ({ ...p, files: s.Files, doneFiles: s.DoneFiles, doneBytes: s.DoneBytes, bytes: s.Bytes, sharesDone: s.SharesDone, sharesSkipped: s.SharesSkipped }));
@@ -395,6 +419,24 @@ const MigrationView = () => {
 
     // ---- Connecting ----
 
+    // checkServer makes sure a Nextcloud answers at the address typed in, and keeps its tidy form.
+    const checkServer = async () => {
+        const r = await api<{ Server: { URL: string } }>({
+            url: `${BASE}/server`,
+            method: 'post',
+            data: {},
+            headers: serverHeader(ncServer.trim()),
+            silence: true,
+        });
+        setNcServer(r.Server.URL);
+        try {
+            localStorage.setItem(SERVER_KEY, r.Server.URL);
+        } catch {
+            // remembered for this page only
+        }
+        return r.Server.URL;
+    };
+
     const connected = async (a: Omit<NCAuth, 'user' | 'displayName'>) => {
         const r = await api<{ User: { ID: string; DisplayName: string } }>({
             url: `${BASE}/connect`,
@@ -415,10 +457,12 @@ const MigrationView = () => {
         // Open the window now, in the click, so the browser doesn't block it.
         const popup = window.open('about:blank', '_blank');
         try {
+            const srv = await checkServer();
             const start = await api<{ LoginURL: string; Token: string }>({
                 url: `${BASE}/login`,
                 method: 'post',
                 data: {},
+                headers: serverHeader(srv),
                 silence: true,
             });
             if (popup) {
@@ -433,11 +477,12 @@ const MigrationView = () => {
                     url: `${BASE}/login/poll`,
                     method: 'post',
                     data: { Token: start.Token },
+                    headers: serverHeader(srv),
                     silence: true,
                 });
                 if (r.Done && r.LoginName && r.AppPassword) {
                     popup?.close();
-                    await connected({ login: r.LoginName, password: r.AppPassword, fromLoginFlow: true });
+                    await connected({ server: srv, login: r.LoginName, password: r.AppPassword, fromLoginFlow: true });
                     setPhase('scan');
                     return;
                 }
@@ -459,7 +504,8 @@ const MigrationView = () => {
         setError(undefined);
         setBusy(true);
         try {
-            await connected({ login: login.trim(), password: password.trim(), fromLoginFlow: false });
+            const srv = await checkServer();
+            await connected({ server: srv, login: login.trim(), password: password.trim(), fromLoginFlow: false });
             setPassword('');
             setPhase('scan');
         } catch (e) {
@@ -821,7 +867,6 @@ const MigrationView = () => {
     const stop = () => abort.current?.abort();
 
     const pct = progress.bytes ? Math.min(100, Math.round((progress.doneBytes / progress.bytes) * 100)) : 0;
-    const host = server ? hostOf(server.ServerURL) : '';
     const failedPaths = useMemo(() => new Set(failures.map((f) => f.path)), [failures]);
 
     if (!server) {
@@ -863,7 +908,7 @@ const MigrationView = () => {
                         <section>
                             <p>
                                 {c('vd:Migration')
-                                    .t`Copy your files and folders from Nextcloud at ${host} into a folder named "${destName}" in My files. Each file is encrypted on this device before it is stored. Nothing is changed or deleted in Nextcloud.`}
+                                    .t`Copy your files and folders from Nextcloud into a folder named "${destName}" in My files. Each file is encrypted on this device before it is stored. Nothing is changed or deleted in Nextcloud.`}
                             </p>
                             <p className="color-weak">
                                 {c('vd:Migration')
@@ -912,11 +957,27 @@ const MigrationView = () => {
                     {phase === 'connect' && (
                         <section>
                             <h2 className="text-lg text-bold">{c('vd:Migration').t`Sign in to Nextcloud`}</h2>
+                            <label className="flex flex-column gap-1 mb-4" style={{ maxWidth: '24rem' }}>
+                                {c('vd:Migration').t`Your Nextcloud address`}
+                                <input
+                                    className="w-full"
+                                    type="url"
+                                    inputMode="url"
+                                    placeholder="https://cloud.example.com"
+                                    value={ncServer}
+                                    onChange={(e) => setNcServer(e.target.value)}
+                                    autoComplete="url"
+                                    data-testid="nextcloud-server"
+                                />
+                                <span className="color-weak text-sm">
+                                    {c('vd:Migration').t`The address you open Nextcloud at in your browser.`}
+                                </span>
+                            </label>
                             <p>
                                 {c('vd:Migration')
                                     .t`A Nextcloud window opens: sign in there as you always do and grant access. This window then carries on by itself.`}
                             </p>
-                            <Button color="norm" loading={busy && !manual} disabled={busy} onClick={() => void signInWithNextcloud()} data-testid="nextcloud-signin">
+                            <Button color="norm" loading={busy && !manual} disabled={busy || !ncServer.trim()} onClick={() => void signInWithNextcloud()} data-testid="nextcloud-signin">
                                 {c('vd:Migration').t`Sign in to Nextcloud`}
                             </Button>
                             <p className="mt-6">
@@ -958,7 +1019,7 @@ const MigrationView = () => {
                                             data-testid="nextcloud-password"
                                         />
                                     </label>
-                                    <Button type="submit" color="norm" loading={busy && manual} disabled={!login || !password} data-testid="nextcloud-connect">
+                                    <Button type="submit" color="norm" loading={busy && manual} disabled={!login || !password || !ncServer.trim()} data-testid="nextcloud-connect">
                                         {c('vd:Migration').t`Connect`}
                                     </Button>
                                 </form>

@@ -8,26 +8,31 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"path"
 	"slices"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 )
 
 // Moving from Nextcloud (docs/nextcloud-migration.md), a vaultdrive extension
 // no Proton client calls. When a user first opens Drive, the web app asks
 // whether they want to bring their files over from the organization's
-// Nextcloud server (Config.NextcloudURL). If they do, the browser signs in to
+// Nextcloud server: the one they type in, or the server's default
+// (Config.NextcloudURL). If they do, the browser signs in to
 // Nextcloud (Nextcloud's Login Flow v2, so single sign-on works, or an app
 // password), lists the user's files, downloads each one, encrypts it and its
 // name with the user's keys and uploads it into Drive, as any upload is.
 //
 // The routes below only relay between the browser and Nextcloud, because
-// Nextcloud answers no cross-origin requests by default. The relay reaches
-// the one Nextcloud server the operator named, and nothing else. It keeps
+// Nextcloud answers no cross-origin requests by default. A server typed in
+// is reached only at a public address and only once it answers as Nextcloud
+// (status.php), so the relay can't be turned on the server's own network. It keeps
 // nothing: no credentials (the browser sends the app password with each
 // request), no names and no file contents, which pass through as a stream.
 // What the server stores is the state of the move and the counts the
@@ -53,18 +58,59 @@ const ncHeader = "X-Nextcloud-Auth"
 // ncMaxListing bounds a folder listing the relay reads from Nextcloud.
 const ncMaxListing = 64 << 20
 
-var ncHTTP = &http.Client{
-	Timeout: 0, // file downloads can be long; each request carries the caller's context
-	CheckRedirect: func(*http.Request, []*http.Request) error {
-		return http.ErrUseLastResponse // never follow Nextcloud elsewhere
-	},
+// ncServerHeader names the Nextcloud server the person typed in, as its
+// address (https://cloud.example.com). Without it the server's own default
+// (Config.NextcloudURL) is used.
+const ncServerHeader = "X-Nextcloud-Server"
+
+func ncClient(guard func(netip.Addr) bool) *http.Client {
+	dialer := &net.Dialer{Timeout: 15 * time.Second, KeepAlive: 30 * time.Second}
+	if guard != nil {
+		// Checked on the address actually dialled, so a name that resolves
+		// to a public address and then to a private one gets nowhere.
+		dialer.Control = func(_, address string, _ syscall.RawConn) error {
+			ap, err := netip.ParseAddrPort(address)
+			if err != nil || !guard(ap.Addr().Unmap()) {
+				return errNCPrivate
+			}
+			return nil
+		}
+	}
+	tr := http.DefaultTransport.(*http.Transport).Clone()
+	tr.Proxy = nil // the address check must see the real destination
+	tr.DialContext = dialer.DialContext
+	return &http.Client{
+		Transport: tr,
+		Timeout:   0, // file downloads can be long; each request carries the caller's context
+		CheckRedirect: func(*http.Request, []*http.Request) error {
+			return http.ErrUseLastResponse // never follow Nextcloud elsewhere
+		},
+	}
 }
 
-var errNCOff = errf(http.StatusNotFound, codeNotExists, "Moving from Nextcloud is not set up on this server")
+var (
+	// ncTrusted reaches the operator's own default server, wherever it is.
+	ncTrusted = ncClient(nil)
+	// ncGuarded reaches a server the person typed in: public addresses only,
+	// so the relay can't be pointed at the server's own network.
+	ncGuarded = ncClient(ncPublicAddr)
+)
+
+var (
+	errNCPrivate     = errors.New("not a public address")
+	errNCPrivateAddr = errf(http.StatusUnprocessableEntity, codeNotAllowed, "That address is on a private network, which this server does not reach")
+)
+
+var ncCGNAT = netip.MustParsePrefix("100.64.0.0/10")
+
+func ncPublicAddr(a netip.Addr) bool {
+	return a.IsValid() && a.IsGlobalUnicast() && !a.IsPrivate() && !ncCGNAT.Contains(a)
+}
 
 func (s *Server) nextcloudRoutes() {
 	s.handle("GET /drive/v2/migration/nextcloud", true, s.ncGetState)
 	s.handle("PUT /drive/v2/migration/nextcloud", true, s.ncPutState)
+	s.handle("POST /drive/v2/migration/nextcloud/server", true, s.ncServer)
 	s.handle("POST /drive/v2/migration/nextcloud/login", true, s.ncLoginStart)
 	s.handle("POST /drive/v2/migration/nextcloud/login/poll", true, s.ncLoginPoll)
 	s.handle("POST /drive/v2/migration/nextcloud/connect", true, s.ncConnect)
@@ -97,10 +143,86 @@ func (s *Server) rawAuthRoute(pattern string, h func(c *ctx) error) {
 	})
 }
 
-// nextcloudBase is the configured Nextcloud URL without a trailing slash, or
-// "" when moving from Nextcloud is off.
+// nextcloudBase is the configured default Nextcloud URL without a trailing
+// slash, or "" when there is none and each person types theirs in.
 func (s *Server) nextcloudBase() string {
 	return strings.TrimRight(s.cfg.NextcloudURL, "/")
+}
+
+// ncNormalize checks and tidies a Nextcloud address typed in by a person:
+// https (added when left out), a host, maybe a path for a Nextcloud served
+// under one, and nothing else.
+func ncNormalize(raw string) (string, *url.URL, error) {
+	bad := errf(http.StatusUnprocessableEntity, codeInvalidValue, "Enter the address of your Nextcloud, such as https://cloud.example.com")
+	raw = strings.TrimSpace(raw)
+	if !strings.Contains(raw, "://") {
+		raw = "https://" + raw
+	}
+	u, err := url.Parse(raw)
+	if err != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil ||
+		u.RawQuery != "" || u.Fragment != "" || len(raw) > 2048 {
+		return "", nil, bad
+	}
+	p := strings.TrimRight(path.Clean("/"+u.Path), "/")
+	// A page of Nextcloud's pasted in, such as .../index.php/apps/files.
+	if i := strings.Index(p+"/", "/index.php/"); i >= 0 {
+		p = p[:i]
+	}
+	for _, suffix := range []string{"/apps/files", "/login"} {
+		p = strings.TrimSuffix(p, suffix)
+	}
+	u.Host = strings.ToLower(u.Host)
+	u.Path = p
+	return u.Scheme + "://" + u.Host + p, u, nil
+}
+
+// ncDest is where a relayed request goes.
+type ncDest struct {
+	base string // the Nextcloud address, as the person knows it
+	dial string // where the request is sent: base, or the operator's upstream for its host
+	host string // the Host header to send, when dial is an upstream
+	hc   *http.Client
+}
+
+// ncTarget is the Nextcloud server a request is for: the address typed in
+// (X-Nextcloud-Server), else the server's default. A host the operator
+// mapped (Config.NextcloudUpstreams) goes to its upstream, such as a
+// Nextcloud container on the same Docker network for a Nextcloud only
+// reachable over a VPN. Any other typed-in host is reached at public
+// addresses only (ncGuarded), unless the operator allows private ones.
+func (s *Server) ncTarget(c *ctx) (ncDest, error) {
+	raw := c.r.Header.Get(ncServerHeader)
+	typed := raw != ""
+	if !typed {
+		raw = s.nextcloudBase()
+		if raw == "" {
+			return ncDest{}, errf(http.StatusUnprocessableEntity, codeInvalidValue, "Enter the address of your Nextcloud")
+		}
+	}
+	base, u, err := ncNormalize(raw)
+	if err != nil {
+		if typed {
+			return ncDest{}, err
+		}
+		// The operator's own default may be plain http on a private network.
+		b := strings.TrimRight(raw, "/")
+		return ncDest{base: b, dial: b, hc: ncTrusted}, nil
+	}
+	if up, ok := s.cfg.NextcloudUpstreams[u.Hostname()]; ok {
+		return ncDest{base: base, dial: strings.TrimRight(up, "/") + u.Path, host: u.Host, hc: ncTrusted}, nil
+	}
+	if def := s.nextcloudBase(); typed && def != "" {
+		if d, _, err := ncNormalize(def); err == nil && d == base {
+			typed = false
+		}
+	}
+	if !typed || s.cfg.NextcloudAllowPrivate {
+		return ncDest{base: base, dial: base, hc: ncTrusted}, nil
+	}
+	if ip, err := netip.ParseAddr(u.Hostname()); err == nil && !ncPublicAddr(ip.Unmap()) {
+		return ncDest{}, errNCPrivateAddr
+	}
+	return ncDest{base: base, dial: base, hc: ncGuarded}, nil
 }
 
 type ncState struct {
@@ -123,13 +245,12 @@ func loadNCState(q querier, userID string) (ncState, error) {
 }
 
 func (s *Server) ncStateJSON(st ncState) J {
-	available := s.nextcloudBase() != ""
 	// Ask when the user has not answered yet, again a while after "Not now",
 	// and offer to go on with a move that did not finish.
-	prompt := available && (st.State == ncNotAsked || st.State == ncInProgress ||
-		(st.State == ncLater && s.now().Sub(time.Unix(st.Updated, 0)) >= ncAskAgainAfter))
+	prompt := st.State == ncNotAsked || st.State == ncInProgress ||
+		(st.State == ncLater && s.now().Sub(time.Unix(st.Updated, 0)) >= ncAskAgainAfter)
 	return J{"Migration": J{
-		"Available": available, "ServerURL": s.nextcloudBase(), "Prompt": prompt,
+		"Available": true, "ServerURL": s.nextcloudBase(), "Prompt": prompt,
 		"State": st.State, "Folders": st.Folders, "Files": st.Files, "Bytes": st.Bytes,
 		"DoneFiles": st.DoneFiles, "DoneBytes": st.DoneBytes, "FailedFiles": st.FailedFiles,
 		"SharesDone": st.SharesDone, "SharesSkipped": st.SharesSkipped,
@@ -230,16 +351,23 @@ func ncCredentials(c *ctx) (ncCreds, error) {
 	return ncCreds{login, pw}, nil
 }
 
-// ncRequest sends one request to the configured Nextcloud server. ref is
-// relative to its base URL and must already be escaped.
+// ncRequest sends one request to the request's Nextcloud server (ncTarget).
+// ref is relative to its base URL and must already be escaped.
 func (s *Server) ncRequest(c *ctx, method, ref string, body io.Reader, creds *ncCreds, hdr map[string]string) (*http.Response, error) {
-	base := s.nextcloudBase()
-	if base == "" {
-		return nil, errNCOff
-	}
-	req, err := http.NewRequestWithContext(c.Context(), method, base+ref, body)
+	dest, err := s.ncTarget(c)
 	if err != nil {
 		return nil, err
+	}
+	req, err := http.NewRequestWithContext(c.Context(), method, dest.dial+ref, body)
+	if err != nil {
+		return nil, err
+	}
+	if dest.host != "" {
+		// Nextcloud names itself by the Host header (in the sign-in link, and
+		// in its list of trusted domains), so it must be the public name.
+		req.Host = dest.host
+		req.Header.Set("X-Forwarded-Proto", "https")
+		req.Header.Set("X-Forwarded-Host", dest.host)
 	}
 	if creds != nil {
 		req.SetBasicAuth(creds.login, creds.password)
@@ -249,10 +377,13 @@ func (s *Server) ncRequest(c *ctx, method, ref string, body io.Reader, creds *nc
 	for k, v := range hdr {
 		req.Header.Set(k, v)
 	}
-	resp, err := ncHTTP.Do(req)
+	resp, err := dest.hc.Do(req)
 	if err != nil {
 		if c.Context().Err() != nil {
 			return nil, c.Context().Err()
+		}
+		if errors.Is(err, errNCPrivate) {
+			return nil, errNCPrivateAddr
 		}
 		s.log.Warn("nextcloud unreachable", "err", err)
 		return nil, errf(http.StatusBadGateway, codeInvalidRequirements, "The Nextcloud server can't be reached")
@@ -273,10 +404,50 @@ func ncFail(resp *http.Response) error {
 	return errf(http.StatusBadGateway, codeInvalidRequirements, fmt.Sprintf("Nextcloud answered %d", resp.StatusCode))
 }
 
+// ncCheckServer makes sure the address is a Nextcloud server before anything
+// is sent to it, and answers its address and version.
+func (s *Server) ncCheckServer(c *ctx) (J, error) {
+	resp, err := s.ncRequest(c, "GET", "/status.php", nil, nil, nil)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	var st struct {
+		Installed   bool   `json:"installed"`
+		Maintenance bool   `json:"maintenance"`
+		Version     string `json:"versionstring"`
+		Product     string `json:"productname"`
+	}
+	notNC := errf(http.StatusUnprocessableEntity, codeNotExists, "No Nextcloud server answers at that address")
+	if resp.StatusCode != http.StatusOK || json.NewDecoder(io.LimitReader(resp.Body, 1<<16)).Decode(&st) != nil || !st.Installed || st.Version == "" {
+		if resp.StatusCode >= 300 && resp.StatusCode < 400 {
+			return nil, errf(http.StatusUnprocessableEntity, codeNotExists, "That address sends elsewhere; enter the address you open Nextcloud at, starting with https://")
+		}
+		return nil, notNC
+	}
+	if st.Maintenance {
+		return nil, errf(http.StatusUnprocessableEntity, codeInvalidRequirements, "Nextcloud is in maintenance mode; try again later")
+	}
+	dest, _ := s.ncTarget(c)
+	return J{"URL": dest.base, "Version": st.Version, "ProductName": st.Product}, nil
+}
+
+// ncServer checks an address typed in: whether a Nextcloud server answers there.
+func (s *Server) ncServer(c *ctx) (J, error) {
+	srv, err := s.ncCheckServer(c)
+	if err != nil {
+		return nil, err
+	}
+	return J{"Server": srv}, nil
+}
+
 // ncLoginStart starts Nextcloud's Login Flow v2: the browser opens LoginURL,
 // the person signs in to Nextcloud (through single sign-on if it has it) and
 // grants access, and ncLoginPoll then collects an app password.
 func (s *Server) ncLoginStart(c *ctx) (J, error) {
+	if _, err := s.ncCheckServer(c); err != nil {
+		return nil, err
+	}
 	resp, err := s.ncRequest(c, "POST", "/index.php/login/v2", nil, nil, nil)
 	if err != nil {
 		return nil, err

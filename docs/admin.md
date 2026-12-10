@@ -146,6 +146,26 @@ address typed on the sign-in page, Keycloak's login page, the "Join organization
 with a backup password, and Drive; then, on a browser the account has not used, the device
 approval screen and the backup password. The header of the script lists what it needs.
 
+### What the organization's administrators see
+
+In the web app, an administrator of the organization opens **Settings,
+Organization, Single sign-on** (`web/org-sso`, patched in by
+`web/scripts/org-sso.mjs`; `GET` and `PUT /core/v4/organizations/sso`).
+
+- Before the operator has set the organization's email domain, the page
+  says that single sign-on is not set up and to ask the operator.
+- After that it shows whether sign-in is on, the domain, how many people
+  have signed in through the provider, and the redirect URI to enter in the
+  provider. The administrator can switch sign-in on and off and change the
+  issuer, the client ID and the client secret. The secret is never shown; an
+  empty field keeps the stored one. A new issuer is asked for its metadata
+  before it is saved.
+- The email domain stays with the operator, here in the panel: nothing
+  proves that an organization owns a domain, and whoever holds a domain's
+  sign-in gets every new address on it.
+- A change is in the organization's audit log as "Single sign-on settings
+  changed".
+
 ## Custom domains
 
 An organization can have its own base domain, such as `acme.com`, so that its people use
@@ -263,6 +283,21 @@ organization and not to a person.
   goes to another administrator who is a member of it. If there is none,
   the removal is refused until one is added.
 - A member who leaves the organization loses their membership of its drives.
-- The web client pinned in `e2e/` has no screen for shared drives yet; a
-  member reaches a drive they were invited to under "Shared with me".
+- The web client has a **Shared drives** page in the sidebar
+  (`web/shared-drives`, patched in by `web/scripts/shared-drives.mjs`). It
+  lists the drives a person can open. Administrators also see the drives
+  they are not a member of, by name, and get **New shared drive** (name and
+  size in GB). The administrator who holds a drive gets **Share** on it,
+  which is the same dialog as for any folder: add people, choose view or
+  edit. Opening a drive shows it like any shared folder.
+- A drive made on that page has its share passphrase encrypted to the root
+  folder's key as well as to the administrator, like any shared folder.
+  Proton's Share dialog needs that. A drive made straight through the route
+  with the passphrase encrypted to the administrator only still works, but
+  has to be shared through the invitation routes.
+- The list (`GET /drive/organization/volumes`) gives each drive's root
+  folder as `LinkID`, and `Holder` for the administrator who holds it. The
+  root folder of a drive carries a `Membership` block for its holder, since
+  clients take a volume that is not "My files" and has no membership for a
+  synced computer, which is read-only.
 - There is no route to delete a shared drive or change its allowance yet.
