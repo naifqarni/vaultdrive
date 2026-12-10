@@ -2,6 +2,7 @@
 package server
 
 import (
+	"context"
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/base64"
@@ -258,6 +259,11 @@ type ctx struct {
 	// carried inline; it is returned as ServerProof.
 	serverProof string
 }
+
+// Context is the request's context: it ends when the client goes away or
+// the server shuts down. Pass it to every database call (QueryContext,
+// ExecContext, TxContext) so abandoned work stops.
+func (c *ctx) Context() context.Context { return c.r.Context() }
 
 type handler func(c *ctx) (J, error)
 
