@@ -201,7 +201,7 @@ func (s *Server) activityEmailAddress(userID string) (string, error) {
 			rows.Close()
 			return "", err
 		}
-		emails = append(emails, e)
+		emails = append(emails, publicEmail(e))
 	}
 	if err := errors.Join(rows.Err(), rows.Close()); err != nil {
 		return "", err
@@ -357,7 +357,9 @@ func (s *Server) feed(fq feedQuery) (rows []activityRow, more bool, last int64, 
 			args = append(args, v)
 		}
 	}
-	where += `)`
+	// A deleted shared drive takes its history with it: nothing in it can
+	// be opened or named any more, not even by the people it was shared with.
+	where += `) AND volume_id NOT IN (SELECT id FROM volumes WHERE state<>1)`
 	if fq.volume != "" {
 		where += ` AND volume_id=?`
 		args = append(args, fq.volume)
@@ -554,7 +556,10 @@ func (s *Server) activityActor(cache map[string]J, userID string) (J, error) {
 	if display == "" {
 		display = name
 	}
-	cache[userID] = J{"DisplayName": display, "Email": email.String}
+	if display == name {
+		display = publicEmail(name)
+	}
+	cache[userID] = J{"DisplayName": display, "Email": publicEmail(email.String)}
 	return cache[userID], nil
 }
 
@@ -582,15 +587,24 @@ func (s *Server) listActivity(c *ctx) (J, error) {
 		return nil, err
 	}
 	actors := map[string]J{}
+	// VolumeType tells a client which API reads the item: a photos
+	// volume's items are read through the photos routes, which refuse
+	// any other volume.
+	types := map[string]int{}
 	out := []J{}
 	for _, r := range rows {
+		vt, ok := types[r.VolumeID]
+		if !ok {
+			vt = volumeType(s.st.DB, r.VolumeID)
+			types[r.VolumeID] = vt
+		}
 		actor, err := s.activityActor(actors, r.Actor)
 		if err != nil {
 			return nil, err
 		}
 		out = append(out, J{
 			"ID": strconv.FormatInt(r.ID, 10), "Time": r.Created, "Action": r.Act, "Type": activityType(r.Act),
-			"VolumeID": r.VolumeID, "LinkID": r.LinkID, "LinkType": r.LinkType,
+			"VolumeID": r.VolumeID, "VolumeType": vt, "LinkID": r.LinkID, "LinkType": r.LinkType,
 			"ParentLinkID": r.ParentID, "FromParentLinkID": r.FromParentID,
 			"Actor": actor, "IsSelf": r.Actor != "" && r.Actor == c.userID, "IsTarget": r.Target == c.userID,
 			"Detail": r.Detail,

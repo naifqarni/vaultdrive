@@ -101,14 +101,14 @@ const download = async (name: string) => {
     return path!;
 };
 
-const upload = async (name: string, template: string, mimeType: string) => {
+const upload = async (name: string, template: string, mimeType: string, dir = templates) => {
     // The sidebar's "New" menu: the toolbar shows file actions while a file is selected.
-    await page.getByRole('button', { name: /^New/ }).first().click();
+    await page.getByRole('button', { name: 'New', exact: true }).first().click();
     const [chooser] = await Promise.all([
         page.waitForEvent('filechooser'),
         page.getByTestId('dropdown-upload-file').click(),
     ]);
-    await chooser.setFiles({ name, mimeType, buffer: readFileSync(join(templates, template)) });
+    await chooser.setFiles({ name, mimeType, buffer: readFileSync(join(dir, template)) });
     await expect(row(page, name)).toBeVisible({ timeout: 60_000 });
 };
 
@@ -129,7 +129,7 @@ test.afterAll(async () => {
                 await item.click();
                 await page.getByTestId('toolbar-trash').click();
                 await expect(item).toBeHidden();
-                await page.getByRole('link', { name: 'Trash' }).click();
+                await page.getByRole('link', { name: /^(Trash|Deleted files)$/ }).click();
                 await selectItem(page, folderName);
                 await page.getByTestId('toolbar-delete').click();
                 await page.getByRole('dialog').getByRole('button', { name: 'Delete permanently' }).click();
@@ -164,7 +164,7 @@ test('office: set up', async () => {
 });
 
 test('office: new spreadsheet from the New menu, edited and saved', async () => {
-    await page.getByRole('button', { name: /^New/ }).first().click();
+    await page.getByRole('button', { name: 'New', exact: true }).first().click();
     await page.getByTestId('dropdown-office-new-spreadsheet').click();
     await waitForEditor();
     await page.screenshot({ path: 'results/office-sheet-open.png' });
@@ -193,6 +193,22 @@ test('office: an uploaded presentation opens', async () => {
     await waitForEditor();
     await page.screenshot({ path: 'results/office-slides.png' });
     await closeEditor();
+});
+
+test('office: a spreadsheet with inline strings keeps its text', async () => {
+    // Written by openpyxl, which stores text as inline strings; x2t alone would show every
+    // such cell as the sheet's first string (web/office/README.md, "Known limits").
+    const name = `inline-${run}.xlsx`;
+    const fixtures = join(dirname(fileURLToPath(import.meta.url)), 'fixtures');
+    await upload(name, 'inline-strings.xlsx', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', fixtures);
+    await row(page, name).dblclick();
+    await waitForEditor();
+    await typeAndSave(400, 300, `Inline${run}`);
+    await closeEditor();
+    const text = zipText(await download(name));
+    for (const word of ['Item', 'Cost', 'Rent', 'Food', 'Total', `Inline${run}`]) {
+        expect(text).toContain(word);
+    }
 });
 
 test('office: the server stored none of the text', async () => {

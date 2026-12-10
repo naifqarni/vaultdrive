@@ -477,6 +477,8 @@ Source: [sdk: `apiService.ts:642`](https://github.com/ProtonDriveApps/sdk/blob/f
 
 **Confirmed.** `POST .../revisions/{id}/restore` returns 1000 when done or 1002 when it will finish in the background; the result then arrives through events. This is the only place a client type names 1002 explicitly.
 
+**Observed.** The web client's version history (`RevisionsModal`) shows the first revision `GET .../files/{l}/revisions` returns as the current version and the rest as older ones. A restored revision is older than the one it replaced, so vaultdrive lists the active revision first and the others newest first.
+
 Source: [web: `file.ts:108`](https://github.com/ProtonMail/WebClients/blob/90196cf3ca48e3913f5eff4f48fc29f64854d9ff/packages/shared/lib/interfaces/drive/file.ts#L108); [sdk: `apiService.ts:616`](https://github.com/ProtonDriveApps/sdk/blob/f62d64338074b566cd5a3d1710a24fa38afacdd6/client/js/src/internal/nodes/apiService.ts#L616)
 
 **7.13 File links embed their active revision**
@@ -669,7 +671,7 @@ Source: [android: `ShareDto.kt:75`](https://github.com/ProtonDriveApps/android-d
 
 **11.2 Permissions are a bitmask and only 4, 6 and 22 are understood**
 
-**Confirmed.** Write 2, read 4, admin 16. Viewer is 4, editor 6, admin 22; Android also names owner as 55. The SDK downgrades any other value to viewer, and a missing value means "inherited". Store and return these integers unchanged.
+**Confirmed.** Write 2, read 4, admin 16. Viewer is 4, editor 6, admin 22; Android also names owner as 55. The SDK downgrades any other value to viewer, and a missing value means "inherited". Store and return these integers unchanged. With `EditorsCanShare` on (`PUT drive/shares/{id}/editors-can-share`), the editors of that share are served and treated as admins (22), as the web client expects ("if editors can manage access they are actually admins"); the stored 6 stays, so turning it off makes them editors again.
 
 Source: [sdk: `transformers.ts:37`](https://github.com/ProtonDriveApps/sdk/blob/f62d64338074b566cd5a3d1710a24fa38afacdd6/client/js/src/internal/apiService/transformers.ts#L37); [sdk: `transformers.ts:41`](https://github.com/ProtonDriveApps/sdk/blob/f62d64338074b566cd5a3d1710a24fa38afacdd6/client/js/src/internal/apiService/transformers.ts#L41); [web: `permissions.ts:19`](https://github.com/ProtonMail/WebClients/blob/90196cf3ca48e3913f5eff4f48fc29f64854d9ff/packages/shared/lib/drive/permissions.ts#L19); [windows: `SharedWithMeClient.cs:87`](https://github.com/ProtonDriveApps/windows-drive/blob/123f65d8aa2338ee2649e4e3d21b8beb8429eb2a/sync/cs/src/Proton.Drive.Sdk.Sync.Client/Shares/SharedWithMe/SharedWithMeClient.cs#L87)
 
@@ -693,7 +695,7 @@ Source: [sdk: `apiService.ts:728`](https://github.com/ProtonDriveApps/sdk/blob/f
 
 **11.6 Shared-with-me needs the caller's membership on the share**
 
-**Confirmed.** `GET drive/shares/{id}` for a shared item must include `Memberships[0]` for the current user with `Permissions`, `MemberID`, `Inviter` and `CreateTime`. Windows skips the item without it or without the read bit, and makes it read-only without the write bit.
+**Confirmed.** `GET drive/shares/{id}` for a shared item must include `Memberships[0]` for the current user with `Permissions`, `MemberID`, `Inviter` and `CreateTime`. Windows skips the item without it or without the read bit, and makes it read-only without the write bit. Its `Passphrase` keeps the key packets it was made with (the shared folder's node key and the creator's address key) and adds the member's: the web SDK opens it with the node key when an admin member manages the share.
 
 Source: [windows: `SharedWithMeClient.cs:128`](https://github.com/ProtonDriveApps/windows-drive/blob/123f65d8aa2338ee2649e4e3d21b8beb8429eb2a/sync/cs/src/Proton.Drive.Sdk.Sync.Client/Shares/SharedWithMe/SharedWithMeClient.cs#L128)
 

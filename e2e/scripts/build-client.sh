@@ -52,8 +52,18 @@ if [ -n "${BRAND_DOMAIN:-}" ]; then
 fi
 # The Activity page (web/scripts/activity.mjs).
 node "$here/../web/scripts/activity.mjs" "$src"
+# Watermarks: previews, downloads, sharing and organization settings (web/scripts/watermark.mjs).
+node "$here/../web/scripts/watermark.mjs" "$src"
+# The Shared drives page (web/scripts/shared-drives.mjs).
+node "$here/../web/scripts/shared-drives.mjs" "$src"
+# Moving from Nextcloud (web/scripts/nextcloud-migration.mjs).
+node "$here/../web/scripts/nextcloud-migration.mjs" "$src"
+# The Outside sharing page for organization admins (web/scripts/outside-sharing.mjs).
+node "$here/../web/scripts/outside-sharing.mjs" "$src"
 # The office editor's page and entries (web/scripts/office.mjs; its files: web/office/install.sh).
 node "$here/../web/scripts/office.mjs" "$src"
+# The organization's Single sign-on page in the Account app (web/scripts/org-sso.mjs).
+node "$here/../web/scripts/org-sso.mjs" "$src"
 # Teams: the contact group editor's "Share with members as a team" checkbox.
 node "$here/../web/scripts/teams.mjs" "$src"
 # The production patches web/build.sh also applies: layout fixes, the Files page look, Arabic.

@@ -5,6 +5,8 @@ import (
 	"database/sql"
 	"encoding/base32"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"net/http"
 	"net/mail"
 	"strconv"
@@ -28,6 +30,10 @@ func (a *adminAPI) createOrg(r *http.Request) (any, error) {
 		Name, AdminEmail, AdminName string
 		MaxSpace, MaxMembers        int64
 		AdminMaxSpace               int64
+		// Invite emails the administrator a link to choose their own
+		// password, in place of the one-time password. Left out, it is
+		// used whenever the server can send the email.
+		Invite *bool
 	}
 	if err := json.NewDecoder(http.MaxBytesReader(nil, r.Body, 4096)).Decode(&req); err != nil {
 		return nil, adminErr(http.StatusBadRequest, "Invalid request")
@@ -72,6 +78,14 @@ func (a *adminAPI) createOrg(r *http.Request) (any, error) {
 		return nil, adminErr(http.StatusConflict, "An organization with this name already exists")
 	}
 
+	canInvite, why := a.canInviteAdmin(email)
+	if req.Invite != nil && *req.Invite && !canInvite {
+		return nil, adminErr(http.StatusBadRequest, why)
+	}
+	if canInvite && (req.Invite == nil || *req.Invite) {
+		return a.createOrgInvited(r, name, email, strings.TrimSpace(req.AdminName), req.MaxSpace, req.MaxMembers, quota)
+	}
+
 	raw := make([]byte, 10)
 	if _, err := rand.Read(raw); err != nil {
 		return nil, err
@@ -104,5 +118,118 @@ func (a *adminAPI) createOrg(r *http.Request) (any, error) {
 		return nil, err
 	}
 	a.record(r, orgID, "operator.org_create", "organization="+orgID+",admin="+email)
-	return J{"ID": orgID, "Name": name, "AdminEmail": email, "AdminUserID": userID, "TemporaryPassword": password}, nil
+	return J{"ID": orgID, "Name": name, "AdminEmail": email, "AdminUserID": userID, "TemporaryPassword": password,
+		"Invited": false, "InviteUnavailable": why}, nil
+}
+
+// canInviteAdmin reports whether the first administrator can be invited by
+// email, and why not otherwise.
+func (a *adminAPI) canInviteAdmin(email string) (bool, string) {
+	base := strings.TrimRight(a.s.cfg.PublicURL, "/")
+	switch {
+	case a.s.cfg.Mailer == nil:
+		return false, "This server has no email set up (SMTP), so it cannot send the invitation"
+	case base == "":
+		return false, "The server's public URL is not set (VAULTDRIVE_PUBLIC_URL), so the invitation's link cannot be made"
+	case !a.s.outsideAddress(email, base):
+		return false, "This server cannot send email to addresses on its own domain"
+	}
+	return true, ""
+}
+
+// createOrgInvited makes the organization with an administrator who has no
+// password yet, and emails them a link to the Account app's /join page.
+// There they choose their password and their browser makes their keys, as
+// for a user an administrator invites by email (member_invite.go); the
+// operator never sees a password of theirs.
+func (a *adminAPI) createOrgInvited(r *http.Request, name, email, display string, maxSpace, maxMembers, quota int64) (any, error) {
+	if display == "" || len(display) > maxMemberNameLength {
+		display = email
+	}
+	orgID, memberID, userID, now := store.NewID(), store.NewID(), store.NewID(), store.Now()
+	token := newToken()
+	// No password yet: a random verifier nobody can sign in with, replaced
+	// when the administrator joins.
+	salt, verifier := make([]byte, 10), make([]byte, 256)
+	if _, err := rand.Read(salt); err != nil {
+		return nil, err
+	}
+	if _, err := rand.Read(verifier); err != nil {
+		return nil, err
+	}
+	verifier[255] = 0
+	err := a.s.st.TxContext(r.Context(), func(tx *sql.Tx) error {
+		if _, err := tx.Exec(`INSERT INTO users(id,name,display_name,srp_salt,srp_verifier,key_salt,max_space,created) VALUES(?,?,?,?,?,'',?,?)`,
+			userID, email, display, salt, verifier, quota, now); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(`INSERT INTO addresses(id,user_id,email,ord) VALUES(?,?,?,1)`, store.NewID(), userID, email); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(`INSERT INTO organizations(id,name,created,max_space,max_members) VALUES(?,?,?,?,?)`,
+			orgID, name, now, maxSpace, maxMembers); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(`INSERT INTO org_members(id,org_id,user_id,role,private,state,owner,max_vpn,created) VALUES(?,?,?,?,1,1,1,?,?)`,
+			memberID, orgID, userID, memberRoleAdmin, planMaxVPN, now); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(`INSERT INTO org_unprivatizations(member_id,state,admin_email,invitation_email,private_intent,created) VALUES(?,?,'',?,1,?)`,
+			memberID, unprivPending, email, now); err != nil {
+			return err
+		}
+		return setJoinToken(tx, memberID, userID, token)
+	})
+	if err != nil {
+		return nil, err
+	}
+	a.mailAdminJoinLink(name, email, token)
+	a.record(r, orgID, "operator.org_create", "organization="+orgID+",admin="+email+",invited=true")
+	return J{"ID": orgID, "Name": name, "AdminEmail": email, "AdminUserID": userID, "Invited": true}, nil
+}
+
+// mailAdminJoinLink emails a new organization's first administrator the
+// link that lets them choose their password.
+func (a *adminAPI) mailAdminJoinLink(orgName, email, token string) {
+	brand := a.s.brand()
+	org := fmt.Sprintf("%q", strings.TrimSpace(strings.NewReplacer("\r", " ", "\n", " ").Replace(orgName)))
+	a.s.queueMail(mailOrgInvite, email, fmt.Sprintf("Set up %s on %s", org, brand), fmt.Sprintf(
+		`An organization, %s, was created for you on %s, and you are its administrator.
+
+Choose your password here to activate your account:
+
+%s/join#token=%s
+
+The link works for 7 days. Your account is %s, and you sign in with this email address.
+
+After that, open Settings, Multi-user support, and enable it. Then you can add your users.
+
+If you did not expect this, you can ignore this email.
+`, org, brand, appURLFrom(strings.TrimRight(a.s.cfg.PublicURL, "/"), "account"), token, email))
+}
+
+// resendOrgInvite emails a new link to an organization's first
+// administrator who has not chosen a password yet.
+func (a *adminAPI) resendOrgInvite(r *http.Request) (any, error) {
+	id := r.PathValue("id")
+	var name, memberID, userID, email string
+	err := a.s.st.DB.QueryRowContext(r.Context(), `SELECT o.name, m.id, m.user_id, p.invitation_email FROM organizations o
+		JOIN org_members m ON m.org_id=o.id AND m.owner=1 JOIN org_join_tokens t ON t.member_id=m.id
+		JOIN org_unprivatizations p ON p.member_id=m.id WHERE o.id=?`, id).Scan(&name, &memberID, &userID, &email)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, adminErr(http.StatusConflict, "This organization's administrator has no invitation waiting")
+	}
+	if err != nil {
+		return nil, err
+	}
+	if ok, why := a.canInviteAdmin(email); !ok {
+		return nil, adminErr(http.StatusBadRequest, why)
+	}
+	token := newToken()
+	if err := a.s.st.TxContext(r.Context(), func(tx *sql.Tx) error { return setJoinToken(tx, memberID, userID, token) }); err != nil {
+		return nil, err
+	}
+	a.mailAdminJoinLink(name, email, token)
+	a.record(r, id, "operator.org_invite_resent", "organization="+id+",admin="+email)
+	return J{"AdminEmail": email}, nil
 }

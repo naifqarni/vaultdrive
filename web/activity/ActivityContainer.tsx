@@ -30,6 +30,7 @@ import { IcCogWheel } from '@proton/icons/icons/IcCogWheel';
 import { dateLocale } from '@proton/shared/lib/i18n';
 
 import useDriveNavigation from '../legacy/hooks/drive/useNavigate';
+import { type NodeRefs, nodeRefs, photoLookups } from './activityNodes';
 import { ToolbarRow } from '../statelessComponents/ToolbarRow/ToolbarRow';
 
 type Actor = { DisplayName: string; Email: string } | null;
@@ -40,6 +41,7 @@ type Activity = {
     Action: string;
     Type: string;
     VolumeID: string;
+    VolumeType?: number;
     LinkID: string;
     LinkType: number;
     ParentLinkID: string;
@@ -88,13 +90,19 @@ const actorName = (a: Activity) => {
     return a.Actor.DisplayName || a.Actor.Email || c('vd:Activity').t`A deleted account`;
 };
 
-// Decrypts the names of the items the entries mention, a batch at a time.
-const resolveNodes = async (uids: string[]): Promise<Map<string, NodeInfo>> => {
+// Decrypts the names of the items the entries mention, a batch at a time. Photos are asked
+// about through the photos client too, but only items in a photos volume: the photos API refuses
+// any other volume, so a deleted item elsewhere would only make it log an error.
+const resolveNodes = async (refs: NodeRefs): Promise<Map<string, NodeInfo>> => {
     const out = new Map<string, NodeInfo>();
-    for (const drive of [getDrive(), getDriveForPhotos()]) {
-        const missing = uids.filter((uid) => !out.has(uid));
+    const lookups: [ReturnType<typeof getDrive> | ReturnType<typeof getDriveForPhotos>, () => string[]][] = [
+        [getDrive(), () => refs.uids],
+        [getDriveForPhotos(), () => photoLookups(refs, out)],
+    ];
+    for (const [drive, pending] of lookups) {
+        const missing = pending();
         if (!missing.length) {
-            break;
+            continue;
         }
         try {
             for await (const node of drive.iterateNodes(missing)) {
@@ -387,15 +395,7 @@ const ActivityView = () => {
                 });
                 setEntries((old) => (after ? [...old, ...r.Activities] : r.Activities));
                 setAnchor(r.More ? r.AnchorID : undefined);
-                const uids = new Set<string>();
-                for (const a of r.Activities) {
-                    for (const id of [a.LinkID, a.ParentLinkID, a.FromParentLinkID]) {
-                        if (id) {
-                            uids.add(generateNodeUid(a.VolumeID, id));
-                        }
-                    }
-                }
-                const resolved = await resolveNodes([...uids]);
+                const resolved = await resolveNodes(nodeRefs(r.Activities, generateNodeUid));
                 setNodes((old) => new Map([...old, ...resolved]));
             } finally {
                 setLoading(false);

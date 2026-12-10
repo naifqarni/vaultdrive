@@ -62,13 +62,22 @@ Every action is written to the audit log (`audit_events`, actor `operator`).
 
 **Organizations, Create organization** makes a company's organization in one step: its
 name, how many users it may have, its storage pool, and its first administrator's email.
-The administrator gets an account with a one-time password, which the panel shows once.
-Pass it on; they then:
 
-1. sign in to the web app with their email and that password, and change the password;
-2. open Settings, Multi-user support, and enable it, which makes the organization's key in
+With email set up (SMTP and `VAULTDRIVE_PUBLIC_URL`), the administrator is **invited**: they
+get an email with a link that works for 7 days, open it, and choose their own password. Their
+browser makes their keys then, and you never hold a password of theirs. Until they do, the
+organization's row offers **Send the administrator's invitation again**, which emails a new
+link and stops the old one (`POST /api/organizations/{id}/invite`).
+
+Without email, for an address on the server's own domain (which receives no mail), or when
+you untick the invitation, the administrator gets an account with a **one-time password**
+instead, which the panel shows once. Pass it on; they sign in with it and change it.
+
+Either way, they then:
+
+1. open Settings, Multi-user support, and enable it, which makes the organization's key in
    their browser (the server cannot make it for them);
-3. add users, or ask you to set up single sign-on below.
+2. add users, or ask you to set up single sign-on below.
 
 An account that already exists can also start an organization by itself, from the same
 Multi-user support page; it then appears in the panel.
@@ -110,6 +119,15 @@ What happens then:
   unlocks their keys; a new browser is let in with their backup password, from another
   browser they are signed in on, or by an administrator. The server never sees the secret
   ([docs/inventory/sso.md](inventory/sso.md)).
+- **Require single sign-on** (off by default) ends that exception for the organization's
+  users. A user with a password and an address on the organization's domain is sent to the
+  provider like everyone else. On their first sign-in through it they are asked for their
+  password once more: it unlocks their keys in that browser and becomes their backup
+  password. From then on the server refuses the password for sign-in. The move is in the
+  organization's audit log as "User moved to single sign-on". The organization's owner is
+  left out, so there is always one account that can sign in if the provider is down; so is
+  anyone whose address is not on the organization's domain. Switching the policy off does
+  not move anyone back: a moved account stays a single sign-on account.
 - **Turn off** stops sign-in through the provider and keeps the settings; **Remove** deletes
   them. The members' accounts and files stay, but they cannot sign in until a provider is
   set again.
@@ -145,6 +163,27 @@ Keycloak's form in place of a headless browser.
 address typed on the sign-in page, Keycloak's login page, the "Join organization" screen
 with a backup password, and Drive; then, on a browser the account has not used, the device
 approval screen and the backup password. The header of the script lists what it needs.
+
+### What the organization's administrators see
+
+In the web app, an administrator of the organization opens **Settings,
+Organization, Single sign-on** (`web/org-sso`, patched in by
+`web/scripts/org-sso.mjs`; `GET` and `PUT /core/v4/organizations/sso`).
+
+- Before the operator has set the organization's email domain, the page
+  says that single sign-on is not set up and to ask the operator.
+- After that it shows whether sign-in is on, the domain, how many people
+  have signed in through the provider, and the redirect URI to enter in the
+  provider. The administrator can switch sign-in on and off and change the
+  issuer, the client ID and the client secret. The secret is never shown; an
+  empty field keeps the stored one. A new issuer is asked for its metadata
+  before it is saved.
+- **Require single sign-on** is on the same page, for the policy described above.
+- The email domain stays with the operator, here in the panel: nothing
+  proves that an organization owns a domain, and whoever holds a domain's
+  sign-in gets every new address on it.
+- A change is in the organization's audit log as "Single sign-on settings
+  changed".
 
 ## Custom domains
 
@@ -240,7 +279,7 @@ Scripts can use the same API with `Authorization: Bearer <token>` (plus
 | `POST /api/organizations/{id}/suspend`, `.../unsuspend` | Suspends, or unsuspends, every account of the organization. |
 | `DELETE /api/organizations/{id}?confirm=<name>` | Deletes the organization with all of its accounts and their data. `confirm` is its name, or its ID while it has none. |
 | `GET /api/organizations/{id}/sso` | The organization's identity provider, without its secret, and the redirect URI to register. |
-| `PUT /api/organizations/{id}/sso` | `{"Domain", "Issuer", "ClientID", "ClientSecret", "Enabled"}`; an empty secret keeps the stored one. |
+| `PUT /api/organizations/{id}/sso` | `{"Domain", "Issuer", "ClientID", "ClientSecret", "Enabled", "Required"}`; an empty secret keeps the stored one, and `Required` left out keeps the stored policy. |
 | `DELETE /api/organizations/{id}/sso` | Removes the provider. |
 | `GET /api/audit?q=&offset=` | 50 audit events per page, newest first. `q` is an organization ID, a user ID, a login name or the start of an action. |
 | `GET /api/signup`, `PUT /api/signup` | `{"Mode": "open" \| "invite" \| "closed"}` |
@@ -263,6 +302,31 @@ organization and not to a person.
   goes to another administrator who is a member of it. If there is none,
   the removal is refused until one is added.
 - A member who leaves the organization loses their membership of its drives.
-- The web client pinned in `e2e/` has no screen for shared drives yet; a
-  member reaches a drive they were invited to under "Shared with me".
-- There is no route to delete a shared drive or change its allowance yet.
+- The web client has a **Shared drives** page in the sidebar
+  (`web/shared-drives`, patched in by `web/scripts/shared-drives.mjs`). It
+  lists the drives a person can open. Administrators also see the drives
+  they are not a member of, by name, and get **New shared drive** (name and
+  size in GB). The administrator who holds a drive gets **Share** on it,
+  which is the same dialog as for any folder: add people, choose view or
+  edit. Opening a drive shows it like any shared folder.
+- A drive made on that page has its share passphrase encrypted to the root
+  folder's key as well as to the administrator, like any shared folder.
+  Proton's Share dialog needs that. A drive made straight through the route
+  with the passphrase encrypted to the administrator only still works, but
+  has to be shared through the invitation routes.
+- The list (`GET /drive/organization/volumes`) gives each drive's root
+  folder as `LinkID`, and `Holder` for the administrator who holds it. The
+  root folder of a drive carries a `Membership` block for its holder, since
+  clients take a volume that is not "My files" and has no membership for a
+  synced computer, which is read-only.
+- The administrators who manage a drive (its holder, or an organization
+  administrator who is a member of it with full rights) rename it
+  (`PUT /drive/organization/volumes/{volumeID}` with `VolumeName`, and the
+  root folder's new name encrypted to the share key as `Name`) and delete it
+  (`DELETE /drive/organization/volumes/{volumeID}`). Deleting removes
+  everything in it for every member at once, its history on the Activity
+  page included, and gives its allowance back to the organization. The
+  Shared drives page offers both to the holder, next to **Share**.
+- Items moved to the trash inside a drive are restored with the **Undo** of
+  the notification; the **Deleted files** page lists "My files" only.
+- There is no route to change a drive's allowance yet.

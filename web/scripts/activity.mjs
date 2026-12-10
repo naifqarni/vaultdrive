@@ -40,6 +40,7 @@ const patch = (file, from, to, what) => {
 };
 
 copyFileSync(join(here, '../activity/ActivityContainer.tsx'), join(app, 'containers/ActivityContainer.tsx'));
+copyFileSync(join(here, '../activity/activityNodes.ts'), join(app, 'containers/activityNodes.ts'));
 
 patch(
     'containers/MainContainer.tsx',

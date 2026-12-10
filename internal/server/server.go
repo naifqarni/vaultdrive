@@ -23,6 +23,7 @@ import (
 
 	"github.com/naifqarni/vaultdrive/internal/blobstore"
 	"github.com/naifqarni/vaultdrive/internal/mail"
+	"github.com/naifqarni/vaultdrive/internal/officerelay"
 	"github.com/naifqarni/vaultdrive/internal/rts"
 	"github.com/naifqarni/vaultdrive/internal/store"
 )
@@ -54,6 +55,17 @@ type Config struct {
 	Blocks    blobstore.Store
 	PublicURL string // external base URL; derived from each request when empty
 	Logger    *slog.Logger
+
+	// NextcloudURL is the Nextcloud server people move their files from by
+	// default (nextcloud.go, docs/nextcloud-migration.md); without it each
+	// person types theirs in. NextcloudAllowPrivate lets a typed-in address
+	// be on a private network, for a Nextcloud on the same LAN.
+	NextcloudURL          string
+	NextcloudAllowPrivate bool
+	// NextcloudUpstreams maps a Nextcloud host name people type in to where
+	// the server reaches it instead, e.g. "cloud.example.com" to
+	// "http://nextcloud:80" for a Nextcloud only reachable over a VPN.
+	NextcloudUpstreams map[string]string
 
 	// AllowSignup lets anyone who can reach the server create an account.
 	AllowSignup bool
@@ -165,6 +177,10 @@ type Server struct {
 	// Proton Docs: the real-time relay and the key of its connection tokens.
 	rts        *rts.Hub
 	docsSecret []byte
+	// Office co-editing: the relay and the key of its connection tokens
+	// (office.go).
+	office       *officerelay.Hub
+	officeSecret []byte
 
 	routes []string
 	// stats and errs feed the operations listener (monitor.go).
@@ -382,6 +398,10 @@ func (s *Server) wrapWith(pattern string, check func(*ctx) error, h handler) htt
 		}
 		res, err := h(c)
 		if err != nil {
+			var rf *auditedRefusal
+			if errors.As(err, &rf) {
+				s.auditEvent(c, rf.tenant, rf.action, rf.target)
+			}
 			s.writeErr(w, r, err)
 			return
 		}
@@ -597,8 +617,10 @@ func (s *Server) registerRoutes() {
 	s.driveRoutes()
 	s.fileRoutes()
 	s.sharingRoutes()
-	s.activityRoutes() // a vaultdrive extension, see activity.go
-	s.favoriteRoutes() // a vaultdrive extension, see favorites.go
+	s.activityRoutes()  // a vaultdrive extension, see activity.go
+	s.watermarkRoutes() // a vaultdrive extension, see watermark.go
+	s.nextcloudRoutes() // a vaultdrive extension, see nextcloud.go
+	s.favoriteRoutes()  // a vaultdrive extension, see favorites.go
 	s.deviceRoutes()
 	s.publicRoutes()
 	s.legacyRoutes()
@@ -612,9 +634,11 @@ func (s *Server) registerRoutes() {
 	s.organizationRoutes()
 	s.orgVolumeRoutes()
 	s.orgEventRoutes()
+	s.orgSSORoutes()
 	s.miscRoutes()
 	s.photoRoutes()
 	s.docsRoutes()
+	s.officeRoutes() // a vaultdrive extension, see office.go
 	s.webSharedRoutes()
 	s.challengeRoutes()
 	s.addressKeyMaintenanceRoutes()

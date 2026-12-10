@@ -33,12 +33,23 @@
 #     (web/scripts/layout-fixes.mjs).
 #   - Activity: one page Proton's Drive does not have, who did what and when, with its own
 #     sidebar entry and route (web/scripts/activity.mjs, web/activity).
+#   - Watermarks: previews, downloads and prints carry the viewer's name, set per shared item and
+#     per organization (web/scripts/watermark.mjs, web/watermark, sdk/watermark, docs/watermark.md).
+#   - Shared drives: one more page of our own, the drives that belong to the organization
+#     (web/scripts/shared-drives.mjs, web/shared-drives).
 #   - Office: .xlsx, .docx and .pptx open in an editor that runs in the browser (ONLYOFFICE as
 #     built by CryptPad, AGPL-3.0), with "New spreadsheet", "New document" and "New presentation"
 #     (web/scripts/office.mjs, web/office). The editor's files are downloaded at pinned versions
 #     and checksums by web/office/install.sh into drive/assets/office.
+#   - the Account app's Single sign-on page shows the organization's OpenID Connect
+#     sign-in (web/scripts/org-sso.mjs, web/org-sso).
 #   - Files look: Drive's file pages laid out like Nextcloud Files, for people moving from
 #     Nextcloud, with Recent and Favorites (web/scripts/files-look.mjs, web/files-look).
+#   - Moving from Nextcloud: a question at first sign-in and a page that copies a user's Nextcloud
+#     files into Drive, encrypted in the browser, when the server names a Nextcloud server
+#     (web/scripts/nextcloud-migration.mjs, web/nextcloud, docs/nextcloud-migration.md).
+#   - Outside sharing: an Account app page for organization admins, with the sharing policy,
+#     linked organizations and guests (web/scripts/outside-sharing.mjs, web/outside-sharing).
 #   - Optional branding: with BRAND_DOMAIN (and BRAND_NAME) set, e2e/scripts/brand.mjs replaces
 #     Proton's names, logos and links.
 #   - Minimal UI: web/scripts/minimal.mjs takes out Proton's other products (app switcher, footer
@@ -141,8 +152,13 @@ build_drive() {
     node "$repo/web/scripts/teams.mjs" "$src"
     node "$repo/web/scripts/layout-fixes.mjs" "$src"
     node "$repo/web/scripts/activity.mjs" "$src"
+    node "$repo/web/scripts/watermark.mjs" "$src"
+    node "$repo/web/scripts/shared-drives.mjs" "$src"
     node "$repo/web/scripts/office.mjs" "$src"
+    node "$repo/web/scripts/org-sso.mjs" "$src"
     node "$repo/web/scripts/files-look.mjs" "$src"
+    node "$repo/web/scripts/nextcloud-migration.mjs" "$src"
+    node "$repo/web/scripts/outside-sharing.mjs" "$src"
     node "$repo/web/scripts/add-arabic.mjs" "$src" account drive
 
     local filters=(--filter 'proton-drive...' --filter 'proton-account...')

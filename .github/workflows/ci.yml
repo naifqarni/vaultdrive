@@ -146,6 +146,30 @@ jobs:
         working-directory: e2e/packages/proton-foundation-search
         run: node --test
 
+  watermark-sdk:
+    name: watermark SDK
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: node --test
+        working-directory: sdk/watermark
+        run: node --test --experimental-strip-types test/*.test.ts
+
+  web-pages:
+    name: web client pages
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: node --test
+        working-directory: web
+        run: node --test --experimental-strip-types activity/test/*.test.ts
+
   docker:
     name: docker image and Caddyfile
     runs-on: ubuntu-latest

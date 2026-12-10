@@ -1362,6 +1362,11 @@ func TestBehavior7_12_RevisionRestore(t *testing.T) {
 		if len(revs) != 2 || states[rev1] != 1 || states[rev2] != 2 {
 			t.Fatalf("revision states after restore: got %v, want rev1=1 rev2=2", states)
 		}
+		// The active revision is listed first: the web client shows the first entry as the
+		// current version, even though rev1 is older than rev2.
+		if revs[0].(J)["ID"] != rev1 {
+			t.Fatalf("revision list after restore: first entry %v, want the restored rev1 %s", revs[0].(J)["ID"], rev1)
+		}
 		// Both revisions remain downloadable with their original bytes.
 		for _, tc := range []struct {
 			id   string
@@ -1768,4 +1773,34 @@ func TestBehavior8_12_SmallFileAndRevisionUpload(t *testing.T) {
 		"ContentBlockVerificationToken": xor32(ckp[32:], b3),
 	}, map[string][]byte{"ContentBlock": b3})
 	quotaExpectErr(t, "small revision on trashed file", status, res, http.StatusUnprocessableEntity, 2000)
+}
+
+// Proton's SDK announces the file's size (IntendedUploadSize) when it makes
+// the draft so that an upload that cannot fit is refused before any block is
+// sent; the web client shows "Out of storage space" only for that answer.
+// Without this check a 110 MB upload into 100 MB went block by block until
+// the quota ran out.
+func TestBehavior10_1b_IntendedUploadSizeRefusedEarly(t *testing.T) {
+	c, _, v, root := quotaSetupUser(t, 1_000_000)
+	vp := "/drive/v2/volumes/" + v
+
+	body := quotaDraftBody(root, "too-big.bin", randBytes(96), "client-1")
+	body["IntendedUploadSize"] = 1_100_000
+	status, res := c.call("POST", vp+"/files", body)
+	quotaExpectErr(t, "draft larger than the quota", status, res, http.StatusUnprocessableEntity, 200002)
+	// Nothing was made: the same name is free, and an upload that fits goes through.
+	body = quotaDraftBody(root, "too-big.bin", randBytes(96), "client-1")
+	body["IntendedUploadSize"] = 900_000
+	c.ok("POST", vp+"/files", body)
+	// No size (older clients, small files: the SDK sends null below 100 kB) is checked by blocks only.
+	body = quotaDraftBody(root, "no-size.bin", randBytes(96), "client-1")
+	body["IntendedUploadSize"] = nil
+	c.ok("POST", vp+"/files", body)
+
+	// A new revision of an existing file is checked the same way.
+	linkID, revID, verCode := quotaCreateDraft(c, v, root, "small.bin", "client-1")
+	quotaUploadAndCommit(c, v, linkID, revID, verCode, [][]byte{randBytes(1000)}, nil, "m", "x")
+	status, res = c.call("POST", vp+"/files/"+linkID+"/revisions", J{"IntendedUploadSize": 1_000_000})
+	quotaExpectErr(t, "revision larger than what is left", status, res, http.StatusUnprocessableEntity, 200002)
+	c.ok("POST", vp+"/files/"+linkID+"/revisions", J{"IntendedUploadSize": 500_000})
 }

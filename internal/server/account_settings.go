@@ -22,6 +22,7 @@ func (s *Server) accountRoutes() {
 	s.accountMiscRoutes()
 	s.account2FARoutes()
 	s.accountRecoveryRoutes()
+	s.accountLogRoutes()
 }
 
 // User settings are the defaults below, overlaid with the values the user
@@ -66,7 +67,10 @@ func (s *Server) loadSettings(userID string) (J, error) {
 		}
 	}
 	for k, v := range saved {
-		out[k] = v
+		// Keys starting with "_" are the server's own (account_logs.go).
+		if !strings.HasPrefix(k, "_") {
+			out[k] = v
+		}
 	}
 	// Two-factor state lives in its own tables (account_2fa.go).
 	tf, err := s.twoFactorSettings(userID)
