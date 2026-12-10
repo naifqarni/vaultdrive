@@ -25,6 +25,12 @@ server {
     client_max_body_size 0;
     proxy_buffering off;
     proxy_request_buffering off;
+    # Let each HTTP/2 upload have megabytes in flight. nginx's defaults (64k
+    # preread, 16k body buffer) are also its HTTP/2 flow-control window, so a
+    # 4 MiB block crawls at 64 KB per round trip: 5.4 s per block at 80 ms,
+    # 0.3 s with these. docs/performance.md, "Uploads", has the numbers.
+    client_body_buffer_size 2m;
+    http2_body_preread_size 1m;
 
     # Docker's DNS, so nginx starts even while the stack is down.
     resolver 127.0.0.11 valid=10s ipv6=off;

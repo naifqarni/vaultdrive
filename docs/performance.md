@@ -139,3 +139,55 @@ building the User object to compare it with the last one sent), JSON encoding
 8%. The next gains are structural rather than local: Postgres for the
 metadata, and marking a user as changed when it changes instead of
 rebuilding the User object on every poll.
+
+## Uploads
+
+Uploads through the real Drive web client (the `e2e/` rig), 2026-12-10. The
+client encrypts each 4 MiB block in the browser and sends up to five blocks at
+once, each as one `POST /storage/blocks/{id}`.
+
+### How to run
+
+```sh
+cd e2e
+scripts/start-server.sh                       # vaultdrive on :8080
+node scripts/serve-client.mjs &               # the client on :4173
+# nginx with TLS and HTTP/2 on :8443, proxying to :4173, as in
+# deploy/proxy/nginx.conf.example; then add a round trip in front of it:
+go run ../tools/netdelay -listen 127.0.0.1:9443 -to 127.0.0.1:8443 -rtt 80ms &
+E2E_BASE_URL=https://localhost:9443 E2E_IGNORE_HTTPS_ERRORS=1 E2E_UPLOAD_BENCH=1 \
+E2E_UPLOAD_MB=64 E2E_UPLOAD_FILES=5 E2E_USERNAME=alice E2E_PASSWORD='correct horse battery' \
+  npx playwright test tests/upload-speed.spec.ts
+```
+
+`tools/netdelay` holds every byte for half the round trip in each direction,
+so HTTP/2 flow-control updates arrive as late as they would from a client far
+away. Leave it out (and use `http://127.0.0.1:4173`) to measure the client and
+server alone.
+
+### Results
+
+| Path | Round trip | 1 file of 64 MiB | 5 files of 8 MiB | One 4 MiB block |
+|---|---:|---:|---:|---:|
+| Browser to server, no proxy, no delay | 0 | 24.9 MiB/s | 30.2 MiB/s | 0.04 s |
+| nginx, HTTP/2, default body settings | 80 ms | 5.5 MiB/s | 6.0 MiB/s | 5.35 s |
+| nginx, HTTP/2, `client_body_buffer_size 2m`, `http2_body_preread_size 1m` | 80 ms | **19.3 MiB/s** | **22.7 MiB/s** | 0.30 s |
+| nginx, HTTP/2, default body settings | 150 ms | 3.0 MiB/s | 3.4 MiB/s | 9.92 s |
+| nginx, HTTP/2, `client_body_buffer_size 2m`, `http2_body_preread_size 1m` | 150 ms | **16.5 MiB/s** | **18.3 MiB/s** | 0.50 s |
+
+With no delay the server stores a block in 40 ms and the browser's encryption
+is the limit (about 25 to 30 MiB/s on this 4-core box). Behind nginx over
+HTTP/2, nginx's default `http2_body_preread_size` (64k) and
+`client_body_buffer_size` (16k) are also the flow-control window of each
+upload: the browser may send only 64 KB, then waits a round trip for nginx to
+allow more, so a 4 MiB block took 5.4 s at 80 ms whatever the line's
+bandwidth. A window of megabytes lets a block go in a few round trips, and
+uploads become 3.5 times (80 ms) to 5.5 times (150 ms) faster, close to the
+no-delay ceiling. `deploy/nginx_test.go` keeps the examples at 1m or more.
+
+The same 4 MiB `curl --http2` upload at 80 ms, to a sink behind each proxy:
+nginx defaults 5.4 s, nginx with the settings above 0.34 s, HTTP/1.1 0.26 s,
+and Caddy (`deploy/Caddyfile`, Go's HTTP/2 server with its 1 MiB windows)
+0.50 s. Caddy's window is shared by every upload on a connection, so a Caddy
+front end tops out near 1 MiB per round trip in total (about 12 MiB/s at
+80 ms); put nginx with the settings above in front for more.

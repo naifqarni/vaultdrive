@@ -31,6 +31,8 @@ export default defineConfig({
     use: {
         baseURL,
         acceptDownloads: true,
+        // A local TLS proxy in front of the server (docs/performance.md, "Uploads") has a self-signed certificate.
+        ignoreHTTPSErrors: process.env.E2E_IGNORE_HTTPS_ERRORS === '1',
         screenshot: 'only-on-failure',
         trace: 'off',
         permissions: ['clipboard-read', 'clipboard-write'],
