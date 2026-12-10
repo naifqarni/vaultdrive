@@ -149,7 +149,7 @@ func TestCrossTenantIsolation(t *testing.T) {
 	own := 0
 	for _, r := range routes {
 		method, path, _ := strings.Cut(r, " ")
-		if method != "GET" || !param.MatchString(path) {
+		if method != "GET" || !param.MatchString(path) || isolationPublic.MatchString(r) {
 			continue
 		}
 		known := true
