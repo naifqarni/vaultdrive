@@ -81,6 +81,9 @@ func (s *Server) pushFork(c *ctx) (J, error) {
 	s.pruneForks()
 	if req.UserCode != "" {
 		// Device flow: fill the fork the child started.
+		if err := s.checkCodeGuesses(c); err != nil {
+			return nil, err
+		}
 		res, err := s.st.DB.Exec(`UPDATE session_forks SET user_id=?, parent_uid=?, payload=?, independent=?
 			WHERE user_code=? AND user_id IS NULL AND expires>=?`,
 			c.userID, c.uid, req.Payload, boolInt(req.Independent == 1), normalizeUserCode(req.UserCode), store.Now())
@@ -88,6 +91,7 @@ func (s *Server) pushFork(c *ctx) (J, error) {
 			return nil, err
 		}
 		if n, _ := res.RowsAffected(); n == 0 {
+			s.failed(codeGuessKey(c))
 			return nil, errf(http.StatusUnprocessableEntity, codeNotExists, "This code is invalid or has expired")
 		}
 		var sel string
@@ -131,11 +135,28 @@ func (s *Server) startDeviceFork(c *ctx) (J, error) {
 	return nil, errors.New("could not allocate a fork user code")
 }
 
+// maxCodeGuesses is how many unknown device codes one account may try per
+// login-limit window. A code has 40 bits, so this keeps a hit out of reach.
+const maxCodeGuesses = 10
+
+func codeGuessKey(c *ctx) string { return "forkcode:" + c.userID }
+
+func (s *Server) checkCodeGuesses(c *ctx) error {
+	if s.blocked(codeGuessKey(c), maxCodeGuesses) {
+		return errf(http.StatusUnprocessableEntity, codeTooManyAttempts, "Too many wrong codes. Please try again later")
+	}
+	return nil
+}
+
 func (s *Server) forkCodeLocation(c *ctx) (J, error) {
+	if err := s.checkCodeGuesses(c); err != nil {
+		return nil, err
+	}
 	var sel string
 	err := s.st.DB.QueryRow(`SELECT selector FROM session_forks WHERE user_code=? AND user_id IS NULL AND expires>=?`,
 		normalizeUserCode(c.r.PathValue("code")), store.Now()).Scan(&sel)
 	if errors.Is(err, sql.ErrNoRows) {
+		s.failed(codeGuessKey(c))
 		return nil, errNotFound
 	}
 	if err != nil {

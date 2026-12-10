@@ -409,7 +409,7 @@ list folders, upload and download blocks, rename, share. It reports
 throughput and p50/p95/p99 per route, and fails if a route exceeds the
 service levels. CI runs it at a small scale against SQLite on every PR to
 catch regressions; the full run is manual, against Postgres and S3, and its
-results are recorded in `docs/performance.md`.
+results are recorded in [performance.md](performance.md).
 
 ## 11. Delivery
 
@@ -448,7 +448,7 @@ The API has two parts:
 - **Account** (`/core/v4/...`, `/auth/v4/...`): SRP login, token refresh, the user's keys, addresses and key salts, and public keys of other users.
 - **Drive** (`/drive/...`): volumes, shares, links (files and folders), revisions, blocks, trash, sharing and events.
 
-File data does not go through the JSON API. The server hands out a URL and a one-time token per block, and the client sends or fetches the encrypted block there with a `pm-storage-token` header.
+File data does not go through the JSON API. The server hands out a URL and a short-lived token per block (1 hour to download, 2 hours to upload, and only while the session that asked for it lasts), and the client sends or fetches the encrypted block there with a `pm-storage-token` header.
 
 ### The encryption model, from the server's side
 

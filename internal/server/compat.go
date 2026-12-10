@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
-	"strings"
 
 	"github.com/naifqarni/vaultdrive/internal/srpmod"
 )
@@ -48,10 +47,10 @@ func (s *Server) compatAccountRoutes() {
 	s.handle("GET /auth/modulus", false, func(c *ctx) (J, error) {
 		return J{"Modulus": srpmod.Signed, "ModulusID": srpmod.ID}, nil
 	})
-	// Sign-up email codes: this server sends no mail, so any code is
-	// accepted. The check still refuses an address that is already taken,
+	// Sign-up email codes (email_verify.go). Without a mailer any code is
+	// accepted. The check also refuses an address that is already taken,
 	// which is the one answer (2500) the apps act on.
-	s.handle("POST /users/code", false, func(c *ctx) (J, error) { return J{}, nil })
+	s.handle("POST /users/code", false, s.sendSignupCode)
 	s.handle("PUT /users/check", false, s.checkSignupCode)
 
 	// HEAD is how the Apple apps test reachability.
@@ -87,11 +86,11 @@ func (s *Server) compatAccountRoutes() {
 }
 
 func (s *Server) checkSignupCode(c *ctx) (J, error) {
-	var req struct{ Token string }
+	var req struct{ Token, TokenType string }
 	if err := c.body(&req); err != nil {
 		return nil, err
 	}
-	email, _, _ := strings.Cut(req.Token, ":")
+	email, _, _ := emailToken(req.Token)
 	if email != "" {
 		taken, err := s.nameTaken(email)
 		if err != nil {
@@ -99,6 +98,11 @@ func (s *Server) checkSignupCode(c *ctx) (J, error) {
 		}
 		if taken {
 			return nil, errf(422, codeAlreadyExists, "Email address already used")
+		}
+	}
+	if s.emailVerificationOn() && (req.TokenType == "" || req.TokenType == "email") {
+		if err := s.checkEmailCode(email, req.Token, false); err != nil {
+			return nil, err
 		}
 	}
 	return J{}, nil
