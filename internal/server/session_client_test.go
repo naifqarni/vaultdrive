@@ -36,25 +36,31 @@ func TestSessionListNamesApp(t *testing.T) {
 		map[string]string{"x-pm-appversion": "web-drive@5.2.0.4"})
 	c.tok = ref["AccessToken"].(string)
 	s := sessions()
-	if s["LocalizedClientName"] != "Proton Drive for web" || s["ClientID"] != "WebDrive" {
+	if s["LocalizedClientName"] != "vaultdrive Drive for web" || s["ClientID"] != "WebDrive" {
 		t.Fatalf("after drive refresh: %v", s)
 	}
 }
 
 func TestClientName(t *testing.T) {
 	for in, want := range map[string][2]string{
-		"web-account@5.0.300.1": {"WebAccount", "Proton Account for web"},
-		"windows-drive@1.12.0":  {"WindowsDrive", "Proton Drive for Windows"},
-		"macos-drive@2.0.1":     {"macOSDrive", "Proton Drive for macOS"},
-		"ios-drive@1.70.0":      {"iOSDrive", "Proton Drive for iOS"},
-		"android-drive@2.20.0":  {"AndroidDrive", "Proton Drive for Android"},
-		"web-docs@5.0.0":        {"WebDocs", "Proton Docs for web"},
+		"web-account@5.0.300.1": {"WebAccount", "vaultdrive Account for web"},
+		"windows-drive@1.12.0":  {"WindowsDrive", "vaultdrive Drive for Windows"},
+		"macos-drive@2.0.1":     {"macOSDrive", "vaultdrive Drive for macOS"},
+		"ios-drive@1.70.0":      {"iOSDrive", "vaultdrive Drive for iOS"},
+		"android-drive@2.20.0":  {"AndroidDrive", "vaultdrive Drive for Android"},
+		"web-docs@5.0.0":        {"WebDocs", "vaultdrive Docs for web"},
 		"rclone@1.0":            {"", "rclone"},
 		"Other":                 {"", "Other"},
 	} {
-		id, name := server.ClientName(in)
+		id, name := server.ClientName("vaultdrive", in)
 		if id != want[0] || name != want[1] {
 			t.Errorf("%s: got %q %q, want %q %q", in, id, name, want[0], want[1])
 		}
+	}
+}
+
+func TestClientNameBrand(t *testing.T) {
+	if _, name := server.ClientName("Acme Cloud", "web-drive@5.0"); name != "Acme Cloud Drive for web" {
+		t.Fatal(name)
 	}
 }
