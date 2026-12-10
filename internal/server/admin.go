@@ -1,0 +1,519 @@
+package server
+
+import (
+	"context"
+	"crypto/hmac"
+	"crypto/sha256"
+	"crypto/subtle"
+	"database/sql"
+	"embed"
+	"encoding/base64"
+	"encoding/binary"
+	"encoding/json"
+	"errors"
+	"io/fs"
+	"net/http"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/naifqarni/vaultdrive/internal/obs"
+	"github.com/naifqarni/vaultdrive/internal/store"
+)
+
+// The operator's admin panel (docs/admin.md).
+//
+// It is for whoever runs the server, not for the organizations on it (those
+// manage their users in the Account app). It lists accounts and
+// organizations with their storage, suspends, deletes and resizes accounts,
+// and sets who may sign up. It only ever sees what the server already
+// stores in the clear: login names, addresses, sizes and dates. Files,
+// names of files and keys stay encrypted, and nothing here can decrypt them.
+//
+// It is off unless the operator gives it an address (-admin-addr) and a
+// token (VAULTDRIVE_ADMIN_TOKEN), and it is served on that address only,
+// never on the public API listener. The token signs in the browser, which
+// then holds a short-lived signed cookie; scripts may send the token as a
+// bearer token instead. Changing the token signs every browser out.
+
+//go:embed admin
+var adminFiles embed.FS
+
+// sharedOrg selects, on organizations aliased o, the organizations the panel
+// lists: every account that has used the apps has one of its own (orgOf), so
+// only those with a name or more than one user are shown as organizations.
+const sharedOrg = `(o.name<>'' OR (SELECT COUNT(*) FROM org_members x WHERE x.org_id=o.id) > 1)`
+
+const (
+	adminCookie     = "vd_admin"
+	adminSessionTTL = 12 * time.Hour
+	// adminHeader must be on every request that changes something. A page
+	// on another site cannot add it without a CORS preflight, which this
+	// handler never answers, so it stops cross-site request forgery even if
+	// a browser ignores SameSite.
+	adminHeader = "X-Vaultdrive-Admin"
+	// Wrong tokens allowed per address, and in total, per loginFailWindow.
+	adminFailsPerIP = 10
+	adminFailsTotal = 100
+	// minAdminToken is the shortest token accepted, in bytes.
+	minAdminToken = 24
+	adminPageSize = 50
+	maxAdminQuota = int64(1) << 50 // 1 PiB
+)
+
+var errSuspended = errf(http.StatusUnprocessableEntity, codeAccountSuspended, "This account has been suspended by the server administrator")
+
+// codeAccountSuspended is the code of Proton's "account disabled" answer.
+const codeAccountSuspended = 10003
+
+// adminError is an admin API failure: an HTTP status and a message.
+type adminError struct {
+	status int
+	msg    string
+}
+
+func (e *adminError) Error() string { return e.msg }
+
+func adminErr(status int, msg string) error { return &adminError{status, msg} }
+
+// AdminHandler serves the admin panel and its API. token is the operator's
+// secret; it must be at least 24 characters long.
+func (s *Server) AdminHandler(token string) (http.Handler, error) {
+	if len(token) < minAdminToken {
+		return nil, errors.New("the admin token (VAULTDRIVE_ADMIN_TOKEN) must be at least 24 characters long")
+	}
+	key, err := s.st.Secret("admin-session-key")
+	if err != nil {
+		return nil, err
+	}
+	a := &adminAPI{s: s, key: key}
+	a.tokenHash = sha256.Sum256([]byte(token))
+	static, err := fs.Sub(adminFiles, "admin")
+	if err != nil {
+		return nil, err
+	}
+	mux := http.NewServeMux()
+	files := http.FileServer(http.FS(static))
+	mux.Handle("GET /{$}", files)
+	mux.Handle("GET /app.js", files)
+	mux.Handle("GET /app.css", files)
+	mux.HandleFunc("POST /api/login", a.login)
+	mux.HandleFunc("POST /api/logout", a.logout)
+	a.handle(mux, "GET /api/overview", a.overview)
+	a.handle(mux, "GET /api/users", a.users)
+	a.handle(mux, "POST /api/users/{id}/suspend", a.suspend)
+	a.handle(mux, "POST /api/users/{id}/unsuspend", a.unsuspend)
+	a.handle(mux, "PUT /api/users/{id}/quota", a.quota)
+	a.handle(mux, "DELETE /api/users/{id}", a.deleteUser)
+	a.handle(mux, "GET /api/organizations", a.organizations)
+	a.handle(mux, "GET /api/signup", a.signup)
+	a.handle(mux, "PUT /api/signup", a.setSignup)
+	a.handle(mux, "POST /api/signup/invites", a.addInvite)
+	a.handle(mux, "DELETE /api/signup/invites/{pattern}", a.removeInvite)
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		h := w.Header()
+		h.Set("Content-Security-Policy", "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data:; form-action 'self'; frame-ancestors 'none'; base-uri 'none'")
+		h.Set("X-Frame-Options", "DENY")
+		h.Set("X-Content-Type-Options", "nosniff")
+		h.Set("Referrer-Policy", "no-referrer")
+		h.Set("Cache-Control", "no-store")
+		mux.ServeHTTP(w, r)
+	}), nil
+}
+
+type adminAPI struct {
+	s         *Server
+	key       []byte
+	tokenHash [sha256.Size]byte
+}
+
+type adminHandler func(r *http.Request) (any, error)
+
+// handle registers an API route that needs a signed-in operator.
+func (a *adminAPI) handle(mux *http.ServeMux, pattern string, h adminHandler) {
+	mux.HandleFunc(pattern, func(w http.ResponseWriter, r *http.Request) {
+		if !a.authorized(r) {
+			writeJSON(w, http.StatusUnauthorized, J{"Error": "Sign in with the admin token"})
+			return
+		}
+		if r.Method != http.MethodGet && r.Header.Get(adminHeader) != "1" {
+			writeJSON(w, http.StatusForbidden, J{"Error": "Missing " + adminHeader + " header"})
+			return
+		}
+		res, err := h(r)
+		if err != nil {
+			var ae *adminError
+			if !errors.As(err, &ae) {
+				a.s.log.Error("admin: internal error", "method", r.Method, "path", r.URL.Path, "err", err)
+				ae = &adminError{http.StatusInternalServerError, "Internal error"}
+			}
+			writeJSON(w, ae.status, J{"Error": ae.msg})
+			return
+		}
+		if res == nil {
+			res = J{}
+		}
+		writeJSON(w, http.StatusOK, res)
+	})
+}
+
+// authorized checks the bearer token or the session cookie.
+func (a *adminAPI) authorized(r *http.Request) bool {
+	if t, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer "); ok {
+		return a.tokenOK(t)
+	}
+	ck, err := r.Cookie(adminCookie)
+	if err != nil {
+		return false
+	}
+	raw, err := base64.RawURLEncoding.DecodeString(ck.Value)
+	if err != nil || len(raw) != 8+sha256.Size {
+		return false
+	}
+	exp := int64(binary.BigEndian.Uint64(raw[:8]))
+	return exp > time.Now().Unix() && hmac.Equal(raw[8:], a.cookieMAC(raw[:8]))
+}
+
+func (a *adminAPI) tokenOK(t string) bool {
+	h := sha256.Sum256([]byte(t))
+	return subtle.ConstantTimeCompare(h[:], a.tokenHash[:]) == 1
+}
+
+// cookieMAC signs a cookie's expiry together with the token's hash, so a new
+// token ends every cookie made with the old one.
+func (a *adminAPI) cookieMAC(exp []byte) []byte {
+	m := hmac.New(sha256.New, a.key)
+	m.Write([]byte("admin-session\x00"))
+	m.Write(exp)
+	m.Write(a.tokenHash[:])
+	return m.Sum(nil)
+}
+
+func (a *adminAPI) login(w http.ResponseWriter, r *http.Request) {
+	if r.Header.Get(adminHeader) != "1" {
+		writeJSON(w, http.StatusForbidden, J{"Error": "Missing " + adminHeader + " header"})
+		return
+	}
+	ip := "admin-ip:" + a.s.clientIP(r)
+	if a.s.blocked(ip, adminFailsPerIP) || a.s.blocked("admin-all", adminFailsTotal) {
+		writeJSON(w, http.StatusTooManyRequests, J{"Error": "Too many wrong tokens. Try again later"})
+		return
+	}
+	var req struct{ Token string }
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&req); err != nil || !a.tokenOK(req.Token) {
+		a.s.failed(ip)
+		a.s.failed("admin-all")
+		a.s.log.Warn("admin: wrong token", "client_ip", a.s.clientIP(r))
+		writeJSON(w, http.StatusUnauthorized, J{"Error": "Wrong token"})
+		return
+	}
+	exp := make([]byte, 8)
+	binary.BigEndian.PutUint64(exp, uint64(time.Now().Add(adminSessionTTL).Unix()))
+	http.SetCookie(w, &http.Cookie{
+		Name: adminCookie, Value: base64.RawURLEncoding.EncodeToString(append(exp, a.cookieMAC(exp)...)),
+		Path: "/", MaxAge: int(adminSessionTTL.Seconds()), HttpOnly: true, SameSite: http.SameSiteStrictMode,
+		Secure: isHTTPS(r),
+	})
+	a.record(r, "", "operator.sign_in", "")
+	writeJSON(w, http.StatusOK, J{})
+}
+
+func (a *adminAPI) logout(w http.ResponseWriter, r *http.Request) {
+	http.SetCookie(w, &http.Cookie{Name: adminCookie, Value: "", Path: "/", MaxAge: -1, HttpOnly: true,
+		SameSite: http.SameSiteStrictMode, Secure: isHTTPS(r)})
+	writeJSON(w, http.StatusOK, J{})
+}
+
+func isHTTPS(r *http.Request) bool {
+	return r.TLS != nil || r.Header.Get("X-Forwarded-Proto") == "https"
+}
+
+// record writes an operator action to the audit log, under the tenant of
+// the account it touched ("operator" for server-wide actions).
+func (a *adminAPI) record(r *http.Request, tenant, action, target string) {
+	if tenant == "" {
+		tenant = "operator"
+	}
+	ctx := context.WithoutCancel(r.Context())
+	if _, err := a.s.st.DB.ExecContext(ctx, `INSERT INTO audit_events(tenant_id,time,actor_user,actor_session,action,target,client_ip,request_id)
+		VALUES(?,?,?,?,?,?,?,?)`, tenant, store.Now(), "operator", "", action, target, a.s.clientIP(r), obs.RequestID(ctx)); err != nil {
+		a.s.log.Error("admin: audit", "err", err, "action", action)
+	}
+}
+
+func (a *adminAPI) overview(r *http.Request) (any, error) {
+	ctx := r.Context()
+	var users, suspended, orgs, sessions, used, allocated, invites int64
+	err := a.s.st.DB.QueryRowContext(ctx, `SELECT
+		(SELECT COUNT(*) FROM users),
+		(SELECT COUNT(*) FROM users WHERE suspended<>0),
+		(SELECT COUNT(*) FROM organizations o WHERE `+sharedOrg+`),
+		(SELECT COUNT(*) FROM sessions),
+		COALESCE((SELECT SUM(bytes) FROM volume_usage),0),
+		COALESCE((SELECT SUM(max_space) FROM users),0),
+		(SELECT COUNT(*) FROM signup_invites)`).
+		Scan(&users, &suspended, &orgs, &sessions, &used, &allocated, &invites)
+	if err != nil {
+		return nil, err
+	}
+	mode, err := a.s.signupMode(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return J{"Users": users, "Suspended": suspended, "Organizations": orgs, "Sessions": sessions,
+		"UsedSpace": used, "AllocatedSpace": allocated, "SignupMode": mode, "Invites": invites}, nil
+}
+
+// page reads the offset and the search text of a list request.
+func page(r *http.Request) (offset int, q string) {
+	offset, _ = strconv.Atoi(r.URL.Query().Get("offset"))
+	if offset < 0 {
+		offset = 0
+	}
+	return offset, strings.ToLower(strings.TrimSpace(r.URL.Query().Get("q")))
+}
+
+func likePattern(q string) string {
+	return "%" + strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`).Replace(q) + "%"
+}
+
+func (a *adminAPI) users(r *http.Request) (any, error) {
+	offset, q := page(r)
+	where, args := "", []any{}
+	if q != "" {
+		// A name or address containing q, or an exact user or organization ID.
+		where = `WHERE LOWER(u.name) LIKE ? ESCAPE '\' OR u.id=? OR u.tenant_id=? OR u.id IN (SELECT user_id FROM addresses WHERE LOWER(email) LIKE ? ESCAPE '\')`
+		args = append(args, likePattern(q), r.URL.Query().Get("q"), r.URL.Query().Get("q"), likePattern(q))
+	}
+	var total int64
+	if err := a.s.st.DB.QueryRowContext(r.Context(), `SELECT COUNT(*) FROM users u `+where, args...).Scan(&total); err != nil {
+		return nil, err
+	}
+	rows, err := a.s.st.DB.QueryContext(r.Context(), `SELECT u.id, u.name, u.max_space, u.created, u.suspended,
+		COALESCE((SELECT email FROM addresses a WHERE a.user_id=u.id ORDER BY a.ord LIMIT 1),''),
+		COALESCE((SELECT SUM(vu.bytes) FROM volume_usage vu JOIN volumes v ON v.id=vu.volume_id WHERE v.user_id=u.id),0),
+		COALESCE((SELECT o.id FROM org_members m JOIN organizations o ON o.id=m.org_id WHERE m.user_id=u.id AND `+sharedOrg+`),''),
+		COALESCE((SELECT o.name FROM org_members m JOIN organizations o ON o.id=m.org_id WHERE m.user_id=u.id),''),
+		COALESCE((SELECT m.role FROM org_members m JOIN organizations o ON o.id=m.org_id WHERE m.user_id=u.id AND `+sharedOrg+`),0),
+		(SELECT COUNT(*) FROM sessions s WHERE s.user_id=u.id),
+		COALESCE((SELECT MAX(s.created) FROM sessions s WHERE s.user_id=u.id),0)
+		FROM users u `+where+` ORDER BY u.created DESC, u.id LIMIT ? OFFSET ?`, append(args, adminPageSize, offset)...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	list := []J{}
+	for rows.Next() {
+		var id, name, email, orgID, orgName string
+		var maxSpace, created, suspended, used, role, sessions, lastLogin int64
+		if err := rows.Scan(&id, &name, &maxSpace, &created, &suspended, &email, &used, &orgID, &orgName, &role, &sessions, &lastLogin); err != nil {
+			return nil, err
+		}
+		list = append(list, J{"ID": id, "Name": name, "Email": email, "MaxSpace": maxSpace, "UsedSpace": used,
+			"CreateTime": created, "Suspended": suspended, "OrganizationID": orgID, "Organization": orgName,
+			"OrgAdmin": role == 2, "Sessions": sessions, "LastSignIn": lastLogin})
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return J{"Users": list, "Total": total, "Offset": offset, "PageSize": adminPageSize}, nil
+}
+
+// target loads the account a user route names.
+func (a *adminAPI) target(r *http.Request) (id, name, tenant string, err error) {
+	id = r.PathValue("id")
+	err = a.s.st.DB.QueryRowContext(r.Context(), `SELECT name, tenant_id FROM users WHERE id=?`, id).Scan(&name, &tenant)
+	if errors.Is(err, sql.ErrNoRows) {
+		err = adminErr(http.StatusNotFound, "No such user")
+	}
+	return
+}
+
+func (a *adminAPI) suspend(r *http.Request) (any, error) {
+	id, _, tenant, err := a.target(r)
+	if err != nil {
+		return nil, err
+	}
+	err = a.s.st.TxContext(r.Context(), func(tx *sql.Tx) error {
+		if _, err := tx.Exec(`UPDATE users SET suspended=? WHERE id=? AND suspended=0`, store.Now(), id); err != nil {
+			return err
+		}
+		// Signed out everywhere; their block URLs stop working with the sessions.
+		for _, q := range []string{
+			`DELETE FROM session_limits WHERE uid IN (SELECT uid FROM sessions WHERE user_id=?)`,
+			`DELETE FROM session_scope_2fa WHERE uid IN (SELECT uid FROM sessions WHERE user_id=?)`,
+			`DELETE FROM session_info WHERE uid IN (SELECT uid FROM sessions WHERE user_id=?)`,
+			`DELETE FROM sessions WHERE user_id=?`,
+		} {
+			if _, err := tx.Exec(q, id); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	a.record(r, tenant, "operator.user_suspend", "user="+id)
+	return J{}, nil
+}
+
+func (a *adminAPI) unsuspend(r *http.Request) (any, error) {
+	id, _, tenant, err := a.target(r)
+	if err != nil {
+		return nil, err
+	}
+	if _, err := a.s.st.DB.ExecContext(r.Context(), `UPDATE users SET suspended=0 WHERE id=?`, id); err != nil {
+		return nil, err
+	}
+	a.record(r, tenant, "operator.user_unsuspend", "user="+id)
+	return J{}, nil
+}
+
+func (a *adminAPI) quota(r *http.Request) (any, error) {
+	id, _, tenant, err := a.target(r)
+	if err != nil {
+		return nil, err
+	}
+	var req struct{ MaxSpace int64 }
+	if err := json.NewDecoder(http.MaxBytesReader(nil, r.Body, 4096)).Decode(&req); err != nil || req.MaxSpace < 0 || req.MaxSpace > maxAdminQuota {
+		return nil, adminErr(http.StatusBadRequest, "MaxSpace must be a number of bytes between 0 and 1 PiB")
+	}
+	err = a.s.st.TxContext(r.Context(), func(tx *sql.Tx) error {
+		if _, err := tx.Exec(`UPDATE users SET max_space=? WHERE id=?`, req.MaxSpace, id); err != nil {
+			return err
+		}
+		// The apps reload the user, and with it the quota, on this event.
+		return addUserEvent(tx, id, userEventUser)
+	})
+	if err != nil {
+		return nil, err
+	}
+	a.record(r, tenant, "operator.user_quota", "user="+id+",max_space="+strconv.FormatInt(req.MaxSpace, 10))
+	return J{}, nil
+}
+
+func (a *adminAPI) deleteUser(r *http.Request) (any, error) {
+	id, name, tenant, err := a.target(r)
+	if err != nil {
+		return nil, err
+	}
+	// The name must be confirmed, so a stale page cannot delete the wrong account.
+	if r.URL.Query().Get("confirm") != name {
+		return nil, adminErr(http.StatusBadRequest, "Confirm the deletion with the account's login name")
+	}
+	if err := a.s.st.TxContext(r.Context(), func(tx *sql.Tx) error { return deleteAccountTx(tx, id) }); err != nil {
+		if errors.Is(err, errInOrganization) {
+			return nil, adminErr(http.StatusConflict, "This user shares an organization with other users. An organization admin must remove them first, or suspend them instead")
+		}
+		return nil, err
+	}
+	a.record(r, tenant, "operator.user_delete", "user="+id)
+	return J{}, nil
+}
+
+func (a *adminAPI) organizations(r *http.Request) (any, error) {
+	offset, q := page(r)
+	where, args := "WHERE "+sharedOrg, []any{}
+	if q != "" {
+		where += ` AND (LOWER(o.name) LIKE ? ESCAPE '\' OR o.id=?)`
+		args = append(args, likePattern(q), r.URL.Query().Get("q"))
+	}
+	var total int64
+	if err := a.s.st.DB.QueryRowContext(r.Context(), `SELECT COUNT(*) FROM organizations o `+where, args...).Scan(&total); err != nil {
+		return nil, err
+	}
+	rows, err := a.s.st.DB.QueryContext(r.Context(), `SELECT o.id, o.name, o.created,
+		(SELECT COUNT(*) FROM org_members m WHERE m.org_id=o.id AND m.user_id IS NOT NULL),
+		(SELECT COUNT(*) FROM org_members m WHERE m.org_id=o.id AND m.user_id IS NULL),
+		COALESCE((SELECT SUM(vu.bytes) FROM volume_usage vu JOIN volumes v ON v.id=vu.volume_id WHERE v.tenant_id=o.id),0),
+		COALESCE((SELECT SUM(u.max_space) FROM users u WHERE u.tenant_id=o.id),0),
+		COALESCE((SELECT a.email FROM org_members m JOIN addresses a ON a.user_id=m.user_id WHERE m.org_id=o.id AND m.owner=1 ORDER BY a.ord LIMIT 1),'')
+		FROM organizations o `+where+` ORDER BY o.created DESC, o.id LIMIT ? OFFSET ?`, append(args, adminPageSize, offset)...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	list := []J{}
+	for rows.Next() {
+		var id, name, owner string
+		var created, members, invited, used, allocated int64
+		if err := rows.Scan(&id, &name, &created, &members, &invited, &used, &allocated, &owner); err != nil {
+			return nil, err
+		}
+		list = append(list, J{"ID": id, "Name": name, "CreateTime": created, "Members": members, "Invited": invited,
+			"UsedSpace": used, "AllocatedSpace": allocated, "MaxSpace": a.s.plan().OrgMaxSpace, "Owner": owner})
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return J{"Organizations": list, "Total": total, "Offset": offset, "PageSize": adminPageSize}, nil
+}
+
+func (a *adminAPI) signup(r *http.Request) (any, error) {
+	mode, err := a.s.signupMode(r.Context())
+	if err != nil {
+		return nil, err
+	}
+	rows, err := a.s.st.DB.QueryContext(r.Context(), `SELECT pattern, created FROM signup_invites ORDER BY created DESC, pattern`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	invites := []J{}
+	for rows.Next() {
+		var p string
+		var created int64
+		if err := rows.Scan(&p, &created); err != nil {
+			return nil, err
+		}
+		invites = append(invites, J{"Pattern": p, "CreateTime": created})
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return J{"Mode": mode, "Invites": invites, "EmailVerification": a.s.emailVerificationOn()}, nil
+}
+
+func (a *adminAPI) setSignup(r *http.Request) (any, error) {
+	var req struct{ Mode string }
+	if err := json.NewDecoder(http.MaxBytesReader(nil, r.Body, 4096)).Decode(&req); err != nil || !validSignupMode(req.Mode) {
+		return nil, adminErr(http.StatusBadRequest, "Mode must be open, invite or closed")
+	}
+	if _, err := a.s.st.DB.ExecContext(r.Context(), `INSERT INTO operator_settings(k,v) VALUES(?,?)
+		ON CONFLICT(k) DO UPDATE SET v=excluded.v`, settingSignupMode, req.Mode); err != nil {
+		return nil, err
+	}
+	a.record(r, "", "operator.signup_mode", "mode="+req.Mode)
+	return J{"Mode": req.Mode}, nil
+}
+
+func (a *adminAPI) addInvite(r *http.Request) (any, error) {
+	var req struct{ Pattern string }
+	if err := json.NewDecoder(http.MaxBytesReader(nil, r.Body, 4096)).Decode(&req); err != nil {
+		return nil, adminErr(http.StatusBadRequest, "Invalid request")
+	}
+	p, ok := normInvitePattern(req.Pattern)
+	if !ok {
+		return nil, adminErr(http.StatusBadRequest, "Enter an email address, or @domain for a whole domain")
+	}
+	if _, err := a.s.st.DB.ExecContext(r.Context(), `INSERT INTO signup_invites(pattern,created) VALUES(?,?)
+		ON CONFLICT(pattern) DO NOTHING`, p, store.Now()); err != nil {
+		return nil, err
+	}
+	a.record(r, "", "operator.signup_invite_add", "pattern="+p)
+	return J{"Pattern": p}, nil
+}
+
+func (a *adminAPI) removeInvite(r *http.Request) (any, error) {
+	p := normEmail(r.PathValue("pattern"))
+	res, err := a.s.st.DB.ExecContext(r.Context(), `DELETE FROM signup_invites WHERE pattern=?`, p)
+	if err != nil {
+		return nil, err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return nil, adminErr(http.StatusNotFound, "No such invitation")
+	}
+	a.record(r, "", "operator.signup_invite_remove", "pattern="+p)
+	return J{}, nil
+}
