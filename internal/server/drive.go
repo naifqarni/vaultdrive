@@ -625,6 +625,9 @@ func (s *Server) shareJSON(userID, shareID string) (J, error) {
 			return nil, err
 		}
 		addressID, perms = m.AddressID, m.Permissions
+		// The stored passphrase is encrypted to the owner; the member opens it
+		// with the key packet the inviter made for them.
+		pass = withKeyPacket(pass, m.KeyPacket)
 		memberships = append(memberships, J{
 			"MemberID": m.ID, "ShareID": shareID, "AddressID": m.AddressID, "AddressKeyID": addressKeyID, "Inviter": m.InviterEmail,
 			"Permissions": m.Permissions, "KeyPacket": m.KeyPacket, "KeyPacketSignature": m.KeyPacketSig,
