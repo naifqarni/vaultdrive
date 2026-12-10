@@ -103,7 +103,7 @@ const download = async (name: string) => {
 
 const upload = async (name: string, template: string, mimeType: string, dir = templates) => {
     // The sidebar's "New" menu: the toolbar shows file actions while a file is selected.
-    await page.getByRole('button', { name: /^New/ }).first().click();
+    await page.getByRole('button', { name: 'New', exact: true }).first().click();
     const [chooser] = await Promise.all([
         page.waitForEvent('filechooser'),
         page.getByTestId('dropdown-upload-file').click(),
@@ -129,7 +129,7 @@ test.afterAll(async () => {
                 await item.click();
                 await page.getByTestId('toolbar-trash').click();
                 await expect(item).toBeHidden();
-                await page.getByRole('link', { name: 'Trash' }).click();
+                await page.getByRole('link', { name: /^(Trash|Deleted files)$/ }).click();
                 await selectItem(page, folderName);
                 await page.getByTestId('toolbar-delete').click();
                 await page.getByRole('dialog').getByRole('button', { name: 'Delete permanently' }).click();
@@ -164,7 +164,7 @@ test('office: set up', async () => {
 });
 
 test('office: new spreadsheet from the New menu, edited and saved', async () => {
-    await page.getByRole('button', { name: /^New/ }).first().click();
+    await page.getByRole('button', { name: 'New', exact: true }).first().click();
     await page.getByTestId('dropdown-office-new-spreadsheet').click();
     await waitForEditor();
     await page.screenshot({ path: 'results/office-sheet-open.png' });
