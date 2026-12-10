@@ -62,24 +62,7 @@ func hostOnly(base string) string {
 // its first label replaced, the way the apps find each other
 // (drive.example.com -> account.example.com). A host with fewer than three
 // labels is kept as it is.
-func (c *ctx) appURL(app string) string {
-	base := c.baseURL()
-	u, err := url.Parse(base)
-	if err != nil {
-		return base
-	}
-	labels := strings.Split(u.Hostname(), ".")
-	if len(labels) >= 3 {
-		labels[0] = app
-		host := strings.Join(labels, ".")
-		if p := u.Port(); p != "" {
-			host += ":" + p
-		}
-		u.Host = host
-	}
-	u.Path = ""
-	return strings.TrimRight(u.String(), "/")
-}
+func (c *ctx) appURL(app string) string { return appURLFrom(c.baseURL(), app) }
 
 // send delivers one message in the background.
 func (s *Server) send(to, subject, body string) {

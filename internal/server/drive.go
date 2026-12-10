@@ -946,7 +946,10 @@ func (s *Server) createFolder(c *ctx) (J, error) {
 			optStr(req.SignatureEmail), optStr(req.SignatureEmail), req.NodeHashKey, optStr(req.XAttr), now, now); err != nil {
 			return err
 		}
-		return addEvent(tx, volumeID, evCreate, &link{ID: id, ParentID: sql.NullString{String: req.ParentLinkID, Valid: true}, State: stateActive})
+		if err := addEvent(tx, volumeID, evCreate, &link{ID: id, ParentID: sql.NullString{String: req.ParentLinkID, Valid: true}, State: stateActive}); err != nil {
+			return err
+		}
+		return addActivity(tx, volumeID, activity{Action: actFolderCreate, Actor: c.userID, LinkID: id, ParentID: req.ParentLinkID, LinkType: linkFolder})
 	})
 	if err != nil {
 		return nil, err
@@ -994,7 +997,10 @@ func (s *Server) renameLink(c *ctx) (J, error) {
 			req.Name, optStr(req.Hash), optStr(req.NameSignatureEmail), nullStr(mime), store.Now(), l.ID); err != nil {
 			return err
 		}
-		return addEvent(tx, volumeID, evUpdateMeta, l)
+		if err := addEvent(tx, volumeID, evUpdateMeta, l); err != nil {
+			return err
+		}
+		return linkActivity(tx, volumeID, c.userID, actRename, l)
 	})
 }
 
@@ -1077,7 +1083,8 @@ func (s *Server) moveLink(c *ctx) (J, error) {
 		if err := addEvent(tx, volumeID, evUpdateMeta, &link{ID: l.ID, ParentID: sql.NullString{String: req.ParentLinkID, Valid: true}, State: l.State}); err != nil {
 			return err
 		}
-		return nil
+		return addActivity(tx, volumeID, activity{Action: actMove, Actor: c.userID, LinkID: l.ID, ParentID: req.ParentLinkID,
+			FromParentID: l.ParentID.String, LinkType: l.Type})
 	})
 }
 
@@ -1228,7 +1235,10 @@ func (s *Server) trashLinks(c *ctx) (J, error) {
 			return err
 		}
 		l.State = stateTrashed
-		return addEvent(tx, volumeID, evUpdateMeta, l)
+		if err := addEvent(tx, volumeID, evUpdateMeta, l); err != nil {
+			return err
+		}
+		return linkActivity(tx, volumeID, c.userID, actTrash, l)
 	})
 }
 
@@ -1247,7 +1257,10 @@ func (s *Server) restoreLinks(c *ctx) (J, error) {
 			return err
 		}
 		l.State = stateActive
-		return addEvent(tx, volumeID, evUpdateMeta, l)
+		if err := addEvent(tx, volumeID, evUpdateMeta, l); err != nil {
+			return err
+		}
+		return linkActivity(tx, volumeID, c.userID, actRestore, l)
 	})
 }
 
@@ -1323,7 +1336,10 @@ func (s *Server) deleteTrashedLinks(c *ctx) (J, error) {
 		if l.State != stateTrashed {
 			return errf(422, codeInvalidRequirements, "The item is not in the trash")
 		}
-		return deleteTree(tx, volumeID, l)
+		if err := deleteTree(tx, volumeID, l); err != nil {
+			return err
+		}
+		return linkActivity(tx, volumeID, c.userID, actDelete, l)
 	})
 }
 
@@ -1418,6 +1434,9 @@ func (s *Server) emptyTrash(c *ctx) (J, error) {
 				continue
 			}
 			if err := deleteTree(tx, volumeID, l); err != nil {
+				return err
+			}
+			if err := linkActivity(tx, volumeID, c.userID, actDelete, l); err != nil {
 				return err
 			}
 		}

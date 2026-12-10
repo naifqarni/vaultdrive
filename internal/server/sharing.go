@@ -238,7 +238,13 @@ func (s *Server) deleteShare(c *ctx) (J, error) {
 		if err != nil {
 			return err
 		}
-		return addEvent(tx, sh.VolumeID, evUpdateMeta, l)
+		if err := addEvent(tx, sh.VolumeID, evUpdateMeta, l); err != nil {
+			return err
+		}
+		if n == 0 {
+			return nil // an empty share going away changes nothing for anyone
+		}
+		return linkActivity(tx, sh.VolumeID, c.userID, actShareStop, l)
 	})
 }
 
@@ -317,6 +323,9 @@ func (s *Server) inviteUser(c *ctx) (J, error) {
 			if _, err := tx.Exec(`DELETE FROM external_invitations WHERE id=? AND share_id=?`, *in.ExternalInvitationID, sh.ID); err != nil {
 				return err
 			}
+		}
+		if err := shareActivity(tx, sh.ID, activity{Action: actShareInvite, Actor: c.userID, Target: inviteeID, Detail: in.InviteeEmail}); err != nil {
+			return err
 		}
 		// The invitee's shared-with-me view lists pending invitations too.
 		return addUserEvent(tx, inviteeID, userEventShare)
@@ -464,7 +473,14 @@ func (s *Server) removeMember(c *ctx) (J, error) {
 		}
 	}
 	return J{}, s.st.TxContext(c.Context(), func(tx *sql.Tx) error {
+		var email string
+		if err := tx.QueryRow(`SELECT email FROM members WHERE id=? AND share_id=?`, memberID, shareID).Scan(&email); err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return err
+		}
 		if err := changed(tx.Exec(`DELETE FROM members WHERE id=? AND share_id=?`, memberID, shareID)); err != nil {
+			return err
+		}
+		if err := shareActivity(tx, shareID, activity{Action: actShareRemove, Actor: c.userID, Target: memberUser, Detail: email}); err != nil {
 			return err
 		}
 		return addUserEvent(tx, memberUser, userEventShare)
@@ -561,6 +577,9 @@ func (s *Server) acceptInvitation(c *ctx) (J, error) {
 			return err
 		}
 		if _, err := tx.Exec(`DELETE FROM invitations WHERE id=?`, c.r.PathValue("invitationID")); err != nil {
+			return err
+		}
+		if err := shareActivity(tx, shareID, activity{Action: actShareJoin, Actor: c.userID, Detail: invitee}); err != nil {
 			return err
 		}
 		return addUserEvent(tx, c.userID, userEventShare)
