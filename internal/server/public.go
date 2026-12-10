@@ -600,6 +600,29 @@ func withKeyPacket(armored, keyPacketB64 string) string {
 	return out
 }
 
+// withExtraKeyPacket adds keyPacketB64 to the key packets of an armored message,
+// keeping the ones it has. See shareJSON for why.
+func withExtraKeyPacket(armored, keyPacketB64 string) string {
+	keyPacket, err := base64.StdEncoding.DecodeString(keyPacketB64)
+	if err != nil || len(keyPacket) == 0 {
+		return armored
+	}
+	msg, err := crypto.NewPGPMessageFromArmored(armored)
+	if err != nil {
+		return armored
+	}
+	split, err := msg.SplitMessage()
+	if err != nil {
+		return armored
+	}
+	packets := append(append([]byte{}, keyPacket...), split.GetBinaryKeyPacket()...)
+	out, err := crypto.NewPGPSplitMessage(packets, split.GetBinaryDataPacket()).GetPGPMessage().GetArmored()
+	if err != nil {
+		return armored
+	}
+	return out
+}
+
 // armoredSignature returns a detached signature in armored form. Clients
 // send invitation and acceptance signatures as base64 binary, and the
 // membership on a link carries them armored, as Proton's API does. A value

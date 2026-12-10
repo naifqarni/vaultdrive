@@ -259,3 +259,72 @@ func TestBehavior11_8_PublicLinkSRP(t *testing.T) {
 	status, res = stranger.call("GET", "/drive/urls/"+token+"/info", nil)
 	expectAPIError(t, "revoked token", status, res, 422, 2501)
 }
+
+// When the owner lets editors manage access (PUT editors-can-share), editors
+// are administrators of the share, as Proton's apps expect ("Can edit and
+// manage access"): their membership and the member list say 22, and they may
+// invite and list people. Turned off, they are editors again.
+func TestEditorsCanShareMakesEditorsAdmins(t *testing.T) {
+	alice, bob, carol, mallory, _, _ := newOrgWithMembers(t)
+	v, root := alice.bootstrap()
+	bob.bootstrap()
+	carol.bootstrap()
+	mallory.bootstrap()
+	shareID := alice.newShare(v, alice.folder(v, root, "team"))
+	sp := "/drive/v2/shares/" + shareID
+	bob.ok("POST", "/drive/v2/shares/invitations/"+alice.invite(shareID, "bob@example.test", 6)+"/accept", J{"SessionKeySignature": "sks"})
+
+	inviteAs := func(c *client, from, to string) (int, J) {
+		return c.call("POST", sp+"/invitations", J{"Invitation": J{"InviterEmail": from, "InviteeEmail": to,
+			"Permissions": 4, "KeyPacket": base64.StdEncoding.EncodeToString([]byte("kp")), "KeyPacketSignature": "kps"}})
+	}
+	memberPerms := func() float64 {
+		for _, m := range alice.ok("GET", sp+"/members", nil)["Members"].([]any) {
+			if m.(J)["Email"] == "bob@example.test" {
+				return m.(J)["Permissions"].(float64)
+			}
+		}
+		return 0
+	}
+	rootPerms := func() float64 {
+		for _, l := range bob.ok("GET", "/drive/v2/sharedwithme", nil)["Links"].([]any) {
+			if l.(J)["ShareID"] == shareID {
+				s := bob.ok("GET", "/drive/shares/"+shareID, nil)
+				if m, ok := s["Memberships"].([]any); ok && len(m) > 0 {
+					return m[0].(J)["Permissions"].(float64)
+				}
+			}
+		}
+		return 0
+	}
+
+	status, res := inviteAs(bob, "bob@example.test", "carol@example.test")
+	expectAPIError(t, "editor invites", status, res, 422, 2011)
+	if status, _ := bob.call("GET", sp+"/members", nil); status != 422 {
+		t.Fatalf("an editor listed the members: %d", status)
+	}
+
+	alice.ok("PUT", "/drive/shares/"+shareID+"/editors-can-share", J{"Value": true})
+	if got := memberPerms(); got != 22 {
+		t.Fatalf("member permissions with editors managing access: %v, want 22", got)
+	}
+	if got := rootPerms(); got != 22 {
+		t.Fatalf("editor's own membership with editors managing access: %v, want 22", got)
+	}
+	inv := bob.ok("POST", sp+"/invitations", J{"Invitation": J{"InviterEmail": "bob@example.test", "InviteeEmail": "carol@example.test",
+		"Permissions": 4, "KeyPacket": base64.StdEncoding.EncodeToString([]byte("kp")), "KeyPacketSignature": "kps"}})["Invitation"].(J)["InvitationID"].(string)
+	carol.ok("POST", "/drive/v2/shares/invitations/"+inv+"/accept", J{"SessionKeySignature": "sks"})
+	if got := len(bob.ok("GET", sp+"/members", nil)["Members"].([]any)); got != 2 {
+		t.Fatalf("members the editor sees: %d, want 2", got)
+	}
+	// A viewer stays a viewer.
+	status, res = inviteAs(carol, "carol@example.test", "mallory@example.test")
+	expectAPIError(t, "viewer invites", status, res, 422, 2011)
+
+	alice.ok("PUT", "/drive/shares/"+shareID+"/editors-can-share", J{"Value": false})
+	if got := memberPerms(); got != 6 {
+		t.Fatalf("member permissions after turning it off: %v, want 6", got)
+	}
+	status, res = inviteAs(bob, "bob@example.test", "mallory@example.test")
+	expectAPIError(t, "editor invites after turning it off", status, res, 422, 2011)
+}
