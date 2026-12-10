@@ -4,12 +4,34 @@ import (
 	"crypto/rand"
 	"encoding/base64"
 	"encoding/hex"
+	"fmt"
 	"testing"
 
+	"github.com/ProtonMail/go-srp"
 	"github.com/ProtonMail/gopenpgp/v2/crypto"
 
 	"github.com/naifqarni/vaultdrive/internal/account"
 )
+
+// inlineProof is a password proof sent next to a change, with the server
+// proof the answer must carry.
+func inlineProof(t *testing.T, c *client, password string) (J, string) {
+	t.Helper()
+	info := c.ok("POST", "/auth/v4/info", J{"Intent": "Proton"})
+	auth, err := srp.NewAuth(4, "", []byte(password), info["Salt"].(string), info["Modulus"].(string), info["ServerEphemeral"].(string))
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, err := auth.GenerateProofs(2048)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return J{
+		"SRPSession":      info["SRPSession"],
+		"ClientEphemeral": base64.StdEncoding.EncodeToString(p.ClientEphemeral),
+		"ClientProof":     base64.StdEncoding.EncodeToString(p.ClientProof),
+	}, base64.StdEncoding.EncodeToString(p.ExpectedServerProof)
+}
 
 // randomToken is a key token as clients make them: 32 random bytes, hex.
 func randomToken() []byte {
@@ -89,6 +111,11 @@ func TestMultiUser(t *testing.T) {
 	keys := J{"PrivateKey": orgArm, "Signature": tokenSig, "Token": tokenArm, "Members": []J{}, "AdminInvitations": []J{},
 		"AdminActivations": []J{}, "GroupAddressKeyTokens": []J{}, "IsKeyReset": false}
 	alice.refused("POST", "/core/v4/organizations/keys", keys, 403, 9101)
+	// The web client only prompts for the password (and retries) when the
+	// error names the missing scope.
+	if _, res := alice.call("POST", "/core/v4/organizations/keys", keys); fmt.Sprint(res["Details"]) != "map[MissingScopes:[password]]" {
+		t.Fatalf("missing scope details: %v", res)
+	}
 	alice.ok("PUT", "/core/v4/users/unlock", alice.proof("correct horse"))
 	alice.refused("PUT", "/core/v4/organizations/keys", keys, 422, 2501)
 	alice.refused("POST", "/core/v4/organizations/keys", merge(keys, J{"Token": "", "Signature": ""}), 422, 2000)
@@ -129,6 +156,21 @@ func TestMultiUser(t *testing.T) {
 		t.Fatalf("domains: %v", domains)
 	}
 	dom := domain["DomainName"].(string)
+	// The Account app's domain store loads these two before Users and
+	// addresses renders anything.
+	if got := alice.ok("GET", "/domains/available", nil)["Domains"].([]any); len(got) != 1 || got[0] != dom {
+		t.Fatalf("available domains: %v", got)
+	}
+	if got := alice.ok("GET", "/domains/premium", nil)["Domains"].([]any); len(got) != 0 {
+		t.Fatalf("premium domains: %v", got)
+	}
+	// So does the single sign-on store, which is empty here.
+	if got := alice.ok("GET", "/core/v4/saml/configs", nil)["Configs"].([]any); len(got) != 0 {
+		t.Fatalf("saml configs: %v", got)
+	}
+	if got := alice.ok("GET", "/core/v4/saml/sp/info", nil); got["EntityID"] != "" || got["CallbackURL"] != "" {
+		t.Fatalf("saml sp info: %v", got)
+	}
 
 	// Create the sub-user, with a password.
 	bobAuth := verifierFor(t, alice, "bob password")
@@ -200,6 +242,10 @@ func TestMultiUser(t *testing.T) {
 	if len(ma) != 1 || ma[0].(J)["Keys"].([]any)[0].(J)["OrgSignature"] != "org-signature" {
 		t.Fatalf("member address keys: %v", ma)
 	}
+	// Member addresses are on the organization's domain (not "orphan").
+	if ma[0].(J)["DomainID"] != domain["ID"] {
+		t.Fatalf("member address domain: %v, want %v", ma[0].(J)["DomainID"], domain["ID"])
+	}
 	if m := alice.ok("GET", "/core/v4/members/me", nil)["Member"].(J); m["Self"].(float64) != 1 || m["Role"].(float64) != 2 {
 		t.Fatalf("self member: %v", m)
 	}
@@ -262,6 +308,40 @@ func TestMultiUser(t *testing.T) {
 		}
 	}
 
+	// Organization roles: the predefined ones, Owner held by admins.
+	aliceID := members[0].(J)["ID"].(string)
+	if r := alice.ok("GET", "/permissions/v1/roles", nil)["Roles"].([]any); len(r) != 3 || r[0].(J)["Name"] != "Owner" || r[0].(J)["Type"] != "predefined" {
+		t.Fatalf("roles: %v", r)
+	}
+	ownerRole := "predefined-owner"
+	if d := alice.ok("GET", "/permissions/v1/roles/details?Page=0&PageSize=2", nil); d["Total"].(float64) != 3 || len(d["RoleDetails"].([]any)) != 2 ||
+		d["RoleDetails"].([]any)[0].(J)["AssignmentUserCount"].(float64) != 1 {
+		t.Fatalf("role details: %v", d)
+	}
+	if cat := alice.ok("GET", "/permissions/v1/catalog", nil)["Catalog"].([]any); len(cat) < 10 {
+		t.Fatalf("catalog: %v", cat)
+	}
+	if me := alice.ok("GET", "/permissions/v1/me", nil); len(me["Roles"].([]any)) != 1 || len(me["Permissions"].([]any)) < 10 {
+		t.Fatalf("own permissions: %v", me)
+	}
+	if me := bobc.ok("GET", "/permissions/v1/me", nil); len(me["Roles"].([]any)) != 0 {
+		t.Fatalf("member permissions: %v", me)
+	}
+	bobc.refused("GET", "/permissions/v1/roles", nil, 403, 2011)
+	if r := alice.ok("GET", "/permissions/v1/members/"+aliceID+"/roles", nil)["RoleAssignments"].([]any); len(r) != 1 || r[0].(J)["Role"].(J)["OrganizationRoleID"] != ownerRole {
+		t.Fatalf("admin's roles: %v", r)
+	}
+	if b := alice.ok("POST", "/permissions/v1/members/roles", J{"MemberIDs": []string{aliceID, bobID}})["Members"].([]any); len(b) != 2 ||
+		len(b[1].(J)["RoleAssignments"].([]any)) != 0 {
+		t.Fatalf("members' roles: %v", b)
+	}
+	alice.refused("PUT", "/permissions/v1/members/"+bobID+"/roles", J{"Add": []string{"nope"}}, 422, 2501)
+	alice.refused("PUT", "/permissions/v1/members/"+aliceID+"/roles", J{"Remove": []string{ownerRole}}, 422, 2011)
+	// Adding Owner to a member: they still need the organization key.
+	if r := alice.ok("PUT", "/permissions/v1/members/"+bobID+"/roles", J{"Add": []string{ownerRole}}); r["RequiresOrgKeyPromotion"] != true {
+		t.Fatalf("owner role before promotion: %v", r)
+	}
+
 	// Promote to admin with a copy of the organization key token.
 	act := J{"TokenKeyPacket": keyPacketFor(t, tokenArm, aliceKR, bobKR), "Signature": "activation-signature"}
 	if m := alice.ok("PUT", "/core/v4/members/"+bobID+"/role", J{"Role": 2, "OrganizationKeyActivation": act})["Member"].(J); m["Role"].(float64) != 2 || m["AccessToOrgKey"].(float64) != 1 {
@@ -271,7 +351,23 @@ func TestMultiUser(t *testing.T) {
 	if bk2["Signature"] != "activation-signature" || decryptToken(t, bk2["Token"].(string), bobKR) != string(orgToken) {
 		t.Fatalf("new admin's organization key: %v", bk2)
 	}
+	if r := alice.ok("GET", "/permissions/v1/members/"+bobID+"/roles", nil); r["RequiresOrgKeyPromotion"] != false || len(r["RoleAssignments"].([]any)) != 1 {
+		t.Fatalf("owner role after promotion: %v", r)
+	}
+	// Removing Owner, the only role that needs the organization key, demotes.
+	alice.ok("PUT", "/permissions/v1/members/"+bobID+"/roles", J{"Add": []string{"predefined-security-admin"}, "Remove": []string{ownerRole}})
+	if m := alice.ok("GET", "/core/v4/members/"+bobID, nil)["Member"].(J); m["Role"].(float64) != 1 || m["AccessToOrgKey"].(float64) != 0 {
+		t.Fatalf("demoted by role removal: %v", m)
+	}
+	// The legacy role route keeps roles in step: promote adds Owner, demote removes it.
+	alice.ok("PUT", "/core/v4/members/"+bobID+"/role", J{"Role": 2, "OrganizationKeyActivation": act})
+	if r := alice.ok("GET", "/permissions/v1/members/"+bobID+"/roles", nil)["RoleAssignments"].([]any); len(r) != 2 {
+		t.Fatalf("roles after legacy promotion: %v", r)
+	}
 	alice.ok("PUT", "/core/v4/members/"+bobID+"/role", J{"Role": 1})
+	if r := alice.ok("GET", "/permissions/v1/members/"+bobID+"/roles", nil)["RoleAssignments"].([]any); len(r) != 1 || r[0].(J)["Role"].(J)["Name"] != "Security Admin" {
+		t.Fatalf("roles after legacy demotion: %v", r)
+	}
 	alice.refused("PUT", "/core/v4/members/"+members[0].(J)["ID"].(string)+"/role", J{"Role": 1}, 422, 2011)
 
 	// The admin re-activates their own copy (after accepting an invitation).
@@ -307,7 +403,18 @@ func TestMultiUser(t *testing.T) {
 
 	// Removing the member closes their account.
 	alice.refused("DELETE", "/core/v4/members/"+members[0].(J)["ID"].(string), nil, 422, 2011)
-	alice.ok("DELETE", "/core/v4/members/"+bobID, nil)
+	// A session without the password scope proves the password inline, as
+	// the web client does after its password prompt, and checks the server
+	// proof in the answer.
+	fresh := alice.as("", "")
+	if status, res := fresh.login("alice", "correct horse"); status != 200 {
+		t.Fatalf("login: %v", res)
+	}
+	fresh.refused("DELETE", "/core/v4/members/"+bobID, nil, 403, 9101)
+	proof, wantServerProof := inlineProof(t, fresh, "correct horse")
+	if res := fresh.ok("DELETE", "/core/v4/members/"+bobID, proof); res["ServerProof"] != wantServerProof {
+		t.Fatalf("server proof: %v", res)
+	}
 	alice.refused("GET", "/core/v4/members/"+bobID, nil, 422, 2501)
 	if status, _ := bobc.login(bobEmail, "bob password"); status == 200 {
 		t.Fatal("a removed member signed in")

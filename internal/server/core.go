@@ -90,23 +90,29 @@ func (s *Server) authenticate(c *ctx) error {
 	if uid == "" || !ok || token == "" {
 		return unauthorized
 	}
-	var userID, accessHash string
-	var expires int64
-	err := s.st.DB.QueryRow(`SELECT user_id, access_hash, access_expires FROM sessions WHERE uid=?`, uid).
-		Scan(&userID, &accessHash, &expires)
+	// One read: the session, its previous token pair, and its limit.
+	var userID, limit string
+	var t sessionTokens
+	err := s.st.DB.QueryRow(`SELECT s.user_id, s.access_hash, s.access_expires, s.prev_access_hash, s.rotated_at, s.current_used,
+		COALESCE(l.kind,'') FROM sessions s LEFT JOIN session_limits l ON l.uid=s.uid WHERE s.uid=?`, uid).
+		Scan(&userID, &t.accessHash, &t.accessExpires, &t.prevAccessHash, &t.rotatedAt, &t.currentUsed, &limit)
 	if errors.Is(err, sql.ErrNoRows) {
 		return unauthorized
 	}
 	if err != nil {
 		return err
 	}
-	if !hmac.Equal([]byte(accessHash), []byte(hashToken(token))) || expires < store.Now() {
+	ok, current := t.checkAccess(token, store.Now())
+	if !ok {
 		return unauthorized
+	}
+	if current {
+		s.markUsed("sessions", uid, t)
 	}
 	c.userID, c.uid = userID, uid
 	// Sessions waiting for a second factor, and recovery-phrase sign-ins,
 	// may only call a few routes (account_2fa.go).
-	return s.checkSessionLimit(c)
+	return s.checkLimit(c, limit)
 }
 
 // lookupLogin finds a user by login name or by one of their addresses.
@@ -206,10 +212,12 @@ func (s *Server) authLogin(c *ctx) (J, error) {
 	if s.limited(limits) {
 		// 422, not 429: clients retry a 429 after Retry-After (and Windows
 		// blocks the whole host), while a 422 ends the attempt cleanly.
+		s.m.signIns.With("limited").Inc()
 		return nil, errf(422, codeTooManyAttempts, "Too many failed login attempts. Please try again later")
 	}
 
 	fail := func() (J, error) {
+		s.m.signIns.With("wrong").Inc()
 		s.failedAll(limits)
 		return nil, wrong
 	}
@@ -226,6 +234,7 @@ func (s *Server) authLogin(c *ctx) (J, error) {
 		return fail()
 	}
 	s.succeededAll(limits)
+	s.m.signIns.With("ok").Inc()
 
 	// Web clients sign in over a guest session and keep using its UID, with
 	// the tokens in cookies: the guest session becomes the signed-in one.
@@ -299,41 +308,22 @@ func (s *Server) authRefresh(c *ctx) (J, error) {
 	if req.RefreshToken == "" {
 		req.RefreshToken, fromCookie = refreshCookieToken(c.r, req.UID), true
 	}
-	invalid := errf(http.StatusUnprocessableEntity, codeInvalidSession, "Invalid refresh token")
 	table := "sessions"
-	var refreshHash string
-	var created int64
-	err := s.st.DB.QueryRow(`SELECT refresh_hash, created FROM sessions WHERE uid=?`, req.UID).Scan(&refreshHash, &created)
-	if errors.Is(err, sql.ErrNoRows) {
+	var n int
+	if err := s.st.DB.QueryRow(`SELECT COUNT(*) FROM guest_sessions WHERE uid=?`, req.UID).Scan(&n); err != nil {
+		return nil, err
+	}
+	if n > 0 {
 		table = "guest_sessions"
-		err = s.st.DB.QueryRow(`SELECT refresh_hash, created FROM guest_sessions WHERE uid=?`, req.UID).Scan(&refreshHash, &created)
 	}
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil, invalid
-	}
+	access, refresh, result, err := s.rotateSession(table, req.UID, req.RefreshToken)
 	if err != nil {
 		return nil, err
 	}
-	if req.RefreshToken == "" || !hmac.Equal([]byte(refreshHash), []byte(hashToken(req.RefreshToken))) {
-		return nil, invalid
+	if result != refreshRotated && result != refreshReplayed {
+		return nil, s.refreshFailed(c, table, req.UID, result)
 	}
-	// Refreshing cannot keep a session alive past its absolute lifetime
-	// (security review, finding 7); the client then signs in again.
-	if time.Unix(created, 0).Add(s.sessionMaxAge()).Before(time.Now()) {
-		if table == "sessions" {
-			if err := s.endSession(c, req.UID); err != nil {
-				return nil, err
-			}
-		} else if _, err := s.st.DB.Exec(`DELETE FROM guest_sessions WHERE uid=?`, req.UID); err != nil {
-			return nil, err
-		}
-		return nil, invalid
-	}
-	access, refresh := newToken(), newToken()
-	if _, err := s.st.DB.Exec(`UPDATE `+table+` SET access_hash=?, refresh_hash=?, access_expires=? WHERE uid=?`,
-		hashToken(access), hashToken(refresh), time.Now().Add(accessTokenTTL).Unix(), req.UID); err != nil {
-		return nil, err
-	}
+	s.m.refreshes.With(string(result)).Inc()
 	if fromCookie {
 		// A cookie session gets its new tokens as cookies only.
 		if err := s.setSessionCookies(c, req.UID, access, refresh); err != nil {
@@ -351,7 +341,9 @@ func (s *Server) authRefresh(c *ctx) (J, error) {
 }
 
 func (s *Server) authLogout(c *ctx) (J, error) {
-	return J{}, s.endSession(c, c.uid)
+	s.m.sessionsEnded.With("signout").Inc()
+	// Signing out also signs out the apps opened from this session.
+	return J{}, s.endSession(c, c.uid, true)
 }
 
 // usedSpace is the number of stored bytes on all volumes of a user.
@@ -500,7 +492,23 @@ func (s *Server) getAddresses(c *ctx) (J, error) {
 			})
 		}
 	}
-	return J{"Addresses": out, "Total": len(out)}, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	// Addresses on the server's domain belong to the organization's domain
+	// (GET /domains). Without a DomainID the Account app marks them
+	// "orphan" in Users and addresses.
+	if s.planEnabled() {
+		if org, err := s.findOrg(s.st.DB, c.userID); err == nil {
+			suffix := "@" + strings.ToLower(c.domain())
+			for _, a := range out {
+				if strings.HasSuffix(strings.ToLower(a["Email"].(string)), suffix) {
+					a["DomainID"] = "domain-" + org.id
+				}
+			}
+		}
+	}
+	return J{"Addresses": out, "Total": len(out)}, nil
 }
 
 func (s *Server) getSalts(c *ctx) (J, error) {
