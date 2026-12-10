@@ -1,0 +1,391 @@
+package server
+
+import (
+	"database/sql"
+	"encoding/csv"
+	"net/http"
+	"sort"
+	"strconv"
+	"strings"
+	"time"
+)
+
+// The audit log of an organization, for its administrators.
+//
+// The Account app's Activity monitor page has two tabs this serves:
+// "Organization" (what was done to members, sharing and settings) and
+// "Accounts" (sign-ins and security changes of chosen members). Both read
+// audit_events (audit.go), limited to the caller's organization. The log
+// is always on and cannot be wiped from here: it is the record an
+// organization keeps of itself.
+
+// orgEventNames names every audited action for people. Actions that are
+// about one account's sign-in and security are shown on the Accounts tab,
+// with the client's own event number.
+var orgEventNames = map[string]struct {
+	name string
+	auth int // AUTH_LOG_EVENTS in the web client; 0 for an organization event
+}{
+	"auth.login":                      {"Sign in success", 1},
+	"auth.logout":                     {"Sign out", 2},
+	"auth.second_factor":              {"Authentication success", 12},
+	"session.revoke_others":           {"Other sessions signed out", 70},
+	"session.revoke":                  {"Session signed out", 71},
+	"account.password_change":         {"Account password change", 20},
+	"account.password_upgrade":        {"Account password change", 20},
+	"account.keys_change":             {"Key password change", 21},
+	"account.recovery_reset":          {"Password reset with recovery phrase", 24},
+	"account.recovery_phrase_set":     {"Recovery phrase change", 23},
+	"account.recovery_phrase_disable": {"Recovery phrase disabled", 36},
+	"account.2fa_totp_enable":         {"Authenticator app enabled", 32},
+	"account.2fa_totp_disable":        {"Authenticator app disabled", 33},
+	"account.2fa_disable":             {"Two-factor authentication disabled", 33},
+	"account.2fa_key_add":             {"Security key added", 34},
+	"account.2fa_key_remove":          {"Security key removed", 35},
+
+	"member.create":                {"User added", 0},
+	"member.delete":                {"User removed", 0},
+	"member.invite":                {"User invited", 0},
+	"member.role_change":           {"User role changed", 0},
+	"member.quota_change":          {"User storage changed", 0},
+	"member.disable":               {"User disabled", 0},
+	"member.enable":                {"User enabled", 0},
+	"member.roles_change":          {"User permissions changed", 0},
+	"member.admin_sign_in":         {"Administrator signed in as user", 0},
+	"member.revoke_sessions":       {"User's sessions signed out", 0},
+	"member.unprivatize_request":   {"Asked a user to give the organization access", 0},
+	"member.unprivatize_accept":    {"User gave the organization access", 0},
+	"organization.join":            {"User joined", 0},
+	"organization.leave":           {"User left", 0},
+	"organization.require_2fa":     {"Two-factor authentication required", 0},
+	"organization.require_2fa_off": {"Two-factor authentication no longer required", 0},
+	"organization.key_activate":    {"Organization key activated", 0},
+	"sso.member_created":           {"User created by single sign-on", 0},
+
+	"drive.org_volume_create":   {"Shared drive created", 0},
+	"drive.share_create":        {"Item shared", 0},
+	"drive.share_delete":        {"Sharing stopped", 0},
+	"drive.share_invite":        {"Person invited to a shared item", 0},
+	"drive.share_member_change": {"Access to a shared item changed", 0},
+	"drive.share_member_remove": {"Person removed from a shared item", 0},
+	"drive.public_link_create":  {"Public link created", 0},
+	"drive.public_link_change":  {"Public link changed", 0},
+	"drive.public_link_delete":  {"Public link deleted", 0},
+	"drive.delete_permanently":  {"Items deleted permanently", 0},
+	"drive.empty_trash":         {"Trash emptied", 0},
+
+	"operator.org_create":      {"Organization created by the server operator", 0},
+	"operator.org_limits":      {"Limits changed by the server operator", 0},
+	"operator.org_sso":         {"Single sign-on set by the server operator", 0},
+	"operator.org_sso_removed": {"Single sign-on removed by the server operator", 0},
+}
+
+// orgEventName is the name of an action, also of one added after this list.
+func orgEventName(action string) string {
+	if n, ok := orgEventNames[action]; ok {
+		return n.name
+	}
+	if strings.HasPrefix(action, "operator.") {
+		return "Change by the server operator (" + strings.TrimPrefix(action, "operator.") + ")"
+	}
+	return action
+}
+
+const (
+	orgEventsPageSize  = 50
+	orgEventsExportMax = 10000
+)
+
+func (s *Server) orgEventRoutes() {
+	s.handle("GET /account/organization/events/organization", true, s.listOrgEvents)
+	s.handle("GET /account/organization/events/organization/event-types", true, s.orgEventTypes)
+	s.rawRoute("GET /account/organization/events/export/organization", s.exportOrgEvents)
+	s.handle("GET /account/organization/events/auth", true, s.listOrgAuthEvents)
+	s.handle("PUT /core/v4/organizations/settings/logauth", true, s.setOrgLogAuth)
+	s.handle("DELETE /logs/organization/auth", true, func(c *ctx) (J, error) {
+		if _, err := c.requireOrgAdmin(); err != nil {
+			return nil, err
+		}
+		return nil, errf(http.StatusUnprocessableEntity, codeNotAllowed, "The audit log of an organization cannot be wiped. Entries are removed when they pass the server's retention time.")
+	})
+}
+
+// setOrgLogAuth is the Activity monitor's switch. The log is always kept,
+// so turning it on changes nothing and turning it off is refused.
+func (s *Server) setOrgLogAuth(c *ctx) (J, error) {
+	org, err := c.requireOrgAdmin()
+	if err != nil {
+		return nil, err
+	}
+	var req struct{ LogAuth int }
+	if err := c.body(&req); err != nil {
+		return nil, err
+	}
+	if req.LogAuth != 1 && req.LogAuth != 2 {
+		return nil, errf(http.StatusUnprocessableEntity, codeNotAllowed, "The audit log of an organization is always on")
+	}
+	return s.orgSettings(org.id)
+}
+
+// orgEventTime reads a time filter: RFC 3339, as the web client sends it,
+// or Unix seconds.
+func orgEventTime(v string) (int64, bool) {
+	if v == "" {
+		return 0, false
+	}
+	if t, err := time.Parse(time.RFC3339, v); err == nil {
+		return t.Unix(), true
+	}
+	n, err := strconv.ParseInt(v, 10, 64)
+	return n, err == nil
+}
+
+type orgEventRow struct {
+	at                                 int64
+	action, target, ip, email, display string
+}
+
+// orgEventQuery builds the WHERE clause both tabs share: the caller's
+// organization, one of the given actions, and the time range.
+func orgEventQuery(c *ctx, orgID string, actions []string) (string, []any) {
+	q := c.r.URL.Query()
+	where := ` WHERE e.tenant_id=? AND e.action IN (` + strings.TrimSuffix(strings.Repeat("?,", len(actions)), ",") + `)`
+	args := []any{orgID}
+	for _, a := range actions {
+		args = append(args, a)
+	}
+	if t, ok := orgEventTime(q.Get("StartTime")); ok {
+		where, args = where+` AND e.time>=?`, append(args, t)
+	}
+	if t, ok := orgEventTime(q.Get("EndTime")); ok {
+		where, args = where+` AND e.time<=?`, append(args, t)
+	}
+	return where, args
+}
+
+const orgEventFrom = ` FROM audit_events e LEFT JOIN users u ON u.id=e.actor_user
+	LEFT JOIN addresses a ON a.user_id=e.actor_user AND a.ord=(SELECT MIN(ord) FROM addresses WHERE user_id=e.actor_user)`
+
+func (s *Server) orgEventRows(c *ctx, where string, args []any, asc bool, limit, offset int) ([]orgEventRow, int64, error) {
+	var total int64
+	if err := s.st.DB.QueryRowContext(c.Context(), `SELECT COUNT(*)`+orgEventFrom+where, args...).Scan(&total); err != nil {
+		return nil, 0, err
+	}
+	order := ` ORDER BY e.id DESC`
+	if asc {
+		order = ` ORDER BY e.id`
+	}
+	rows, err := s.st.DB.QueryContext(c.Context(), `SELECT e.time, e.action, e.target, e.client_ip, COALESCE(a.email,''),
+		COALESCE(NULLIF(u.display_name,''), u.name, '')`+orgEventFrom+where+order+` LIMIT ? OFFSET ?`, append(args, limit, offset)...)
+	if err != nil {
+		return nil, 0, err
+	}
+	defer rows.Close()
+	var out []orgEventRow
+	for rows.Next() {
+		var r orgEventRow
+		if err := rows.Scan(&r.at, &r.action, &r.target, &r.ip, &r.email, &r.display); err != nil {
+			return nil, 0, err
+		}
+		out = append(out, r)
+	}
+	return out, total, rows.Err()
+}
+
+// orgActions lists the organization-tab actions the request asks for: all
+// of them, or the ones named in EventTypes[].
+func orgActions(c *ctx) []string {
+	asked := map[string]bool{}
+	q := c.r.URL.Query()
+	for _, t := range append(q["EventTypes[]"], q["EventTypes"]...) {
+		asked[t] = true
+	}
+	var out []string
+	for a, n := range orgEventNames {
+		if n.auth == 0 && (len(asked) == 0 || asked[a]) {
+			out = append(out, a)
+		}
+	}
+	sort.Strings(out)
+	return out
+}
+
+// orgEvents runs the Organization tab's query for one page or an export.
+func (s *Server) orgEvents(c *ctx, orgID string, limit, offset int) ([]orgEventRow, int64, error) {
+	actions := orgActions(c)
+	if len(actions) == 0 {
+		return nil, 0, nil
+	}
+	q := c.r.URL.Query()
+	where, args := orgEventQuery(c, orgID, actions)
+	if email := strings.ToLower(strings.TrimSpace(q.Get("Email"))); email != "" {
+		where, args = where+` AND LOWER(a.email)=?`, append(args, email)
+	}
+	if search := strings.TrimSpace(q.Get("Search")); search != "" {
+		where, args = where+` AND LOWER(e.target) LIKE ? ESCAPE '\'`, append(args, likePattern(strings.ToLower(search)))
+	}
+	rows, total, err := s.orgEventRows(c, where, args, strings.EqualFold(q.Get("Sort"), "asc"), limit, offset)
+	if err != nil {
+		return nil, 0, err
+	}
+	s.nameOrgEventTargets(c, orgID, rows)
+	return rows, total, nil
+}
+
+// nameOrgEventTargets puts an address in place of the member ID in the
+// detail of member events, where the member still exists.
+func (s *Server) nameOrgEventTargets(c *ctx, orgID string, rows []orgEventRow) {
+	for i, r := range rows {
+		for _, key := range []string{"id=", "member="} {
+			if !strings.HasPrefix(r.target, key) || !(strings.HasPrefix(r.action, "member.") || strings.HasPrefix(r.action, "sso.")) {
+				continue
+			}
+			id, _, _ := strings.Cut(strings.TrimPrefix(r.target, key), ",")
+			var email sql.NullString
+			err := s.st.DB.QueryRowContext(c.Context(), `SELECT COALESCE((SELECT email FROM addresses WHERE user_id=m.user_id ORDER BY ord LIMIT 1), m.invite_email)
+				FROM org_members m WHERE m.id=? AND m.org_id=?`, id, orgID).Scan(&email)
+			if err == nil && email.String != "" {
+				rows[i].target = email.String
+			}
+		}
+	}
+}
+
+func pageParam(c *ctx) int {
+	n, _ := strconv.Atoi(c.r.URL.Query().Get("Page"))
+	if n < 0 {
+		n = 0
+	}
+	return n
+}
+
+func (r orgEventRow) actor() (email, name string) {
+	if r.email == "" && strings.HasPrefix(r.action, "operator.") {
+		return "", "Server operator"
+	}
+	return r.email, r.display
+}
+
+func (s *Server) listOrgEvents(c *ctx) (J, error) {
+	org, err := c.requireOrgAdmin()
+	if err != nil {
+		return nil, err
+	}
+	rows, total, err := s.orgEvents(c, org.id, orgEventsPageSize, pageParam(c)*orgEventsPageSize)
+	if err != nil {
+		return nil, err
+	}
+	items := []J{}
+	for _, r := range rows {
+		email, name := r.actor()
+		items = append(items, J{"Time": time.Unix(r.at, 0).UTC().Format(time.RFC3339), "EventType": r.action,
+			"EventTypeName": orgEventName(r.action), "EventDetail": r.target, "User": email, "UserName": name})
+	}
+	return J{"Items": items, "Total": total}, nil
+}
+
+func (s *Server) orgEventTypes(c *ctx) (J, error) {
+	if _, err := c.requireOrgAdmin(); err != nil {
+		return nil, err
+	}
+	items := []J{}
+	for a, n := range orgEventNames {
+		if n.auth == 0 {
+			items = append(items, J{"EventType": a, "EventTypeName": n.name})
+		}
+	}
+	sort.Slice(items, func(i, j int) bool { return items[i]["EventType"].(string) < items[j]["EventType"].(string) })
+	return J{"Items": items}, nil
+}
+
+// exportOrgEvents answers the Organization tab's download with a CSV file
+// of the events the filters match, up to orgEventsExportMax.
+func (s *Server) exportOrgEvents(c *ctx) {
+	if err := s.authenticate(c); err != nil {
+		s.writeErr(c.w, c.r, err)
+		return
+	}
+	org, err := c.requireOrgAdmin()
+	if err != nil {
+		s.writeErr(c.w, c.r, err)
+		return
+	}
+	rows, total, err := s.orgEvents(c, org.id, orgEventsExportMax, 0)
+	if err != nil {
+		s.writeErr(c.w, c.r, err)
+		return
+	}
+	code := "1000"
+	if total > orgEventsExportMax {
+		code = strconv.Itoa(codeNotAllowed) // the client then says the download was cut
+	}
+	c.w.Header().Set("Content-Type", "text/csv; charset=utf-8")
+	c.w.Header().Set("Content-Disposition", "attachment; filename=organization-events.csv")
+	c.w.Header().Set("X-Pm-Code", code)
+	w := csv.NewWriter(c.w)
+	w.Write([]string{"Time", "User", "User name", "Event", "Details", "IP"})
+	for _, r := range rows {
+		email, name := r.actor()
+		w.Write([]string{time.Unix(r.at, 0).UTC().Format(time.RFC3339), csvSafe(email), csvSafe(name), orgEventName(r.action), csvSafe(r.target), r.ip})
+	}
+	w.Flush()
+}
+
+// csvSafe keeps a spreadsheet from reading a value as a formula.
+func csvSafe(v string) string {
+	if v != "" && strings.ContainsRune("=+-@\t\r", rune(v[0])) {
+		return "'" + v
+	}
+	return v
+}
+
+// listOrgAuthEvents is the Accounts tab: sign-ins and security changes of
+// the members whose addresses are in Emails[].
+func (s *Server) listOrgAuthEvents(c *ctx) (J, error) {
+	org, err := c.requireOrgAdmin()
+	if err != nil {
+		return nil, err
+	}
+	q := c.r.URL.Query()
+	var emails []any
+	for _, e := range append(q["Emails[]"], q["Emails"]...) {
+		if e = strings.ToLower(strings.TrimSpace(e)); e != "" {
+			emails = append(emails, e)
+		}
+	}
+	if len(emails) == 0 {
+		return J{"Items": []J{}, "Total": 0}, nil
+	}
+	var actions []string
+	for a, n := range orgEventNames {
+		if n.auth != 0 {
+			actions = append(actions, a)
+		}
+	}
+	sort.Strings(actions)
+	where, args := orgEventQuery(c, org.id, actions)
+	// Only members of this organization, whatever addresses are asked for.
+	where += ` AND e.actor_user IN (SELECT m.user_id FROM org_members m JOIN addresses ma ON ma.user_id=m.user_id
+		WHERE m.org_id=? AND LOWER(ma.email) IN (` + strings.TrimSuffix(strings.Repeat("?,", len(emails)), ",") + `))`
+	args = append(append(args, org.id), emails...)
+	if ip := strings.TrimSpace(q.Get("IP")); ip != "" {
+		where, args = where+` AND e.client_ip=?`, append(args, ip)
+	}
+	size, _ := strconv.Atoi(q.Get("PageSize"))
+	if size <= 0 || size > 100 {
+		size = orgEventsPageSize
+	}
+	rows, total, err := s.orgEventRows(c, where, args, false, size, pageParam(c)*size)
+	if err != nil {
+		return nil, err
+	}
+	items := []J{}
+	for _, r := range rows {
+		items = append(items, J{"Data": J{
+			"Time": r.at, "Event": orgEventNames[r.action].auth, "Description": orgEventName(r.action), "Status": nil,
+			"User": J{"Email": r.email, "Name": r.display}, "IP": r.ip, "Location": nil, "InternetProvider": nil,
+			"AppVersion": nil, "Device": "", "ProtectionDesc": nil, "Protection": nil, "UserID": 0,
+		}})
+	}
+	return J{"Items": items, "Total": total}, nil
+}
