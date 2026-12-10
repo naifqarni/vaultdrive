@@ -168,3 +168,39 @@ func TestPlanConfigured(t *testing.T) {
 		t.Fatalf("plan: %v", p)
 	}
 }
+
+// An organization's own limits, set by the operator, replace the server's
+// defaults everywhere the apps read them.
+func TestOrganizationOwnLimits(t *testing.T) {
+	c, st := newAlice(t)
+	o := c.ok("GET", "/core/v4/organizations", nil)["Organization"].(J)
+	if _, err := st.DB.Exec(`UPDATE organizations SET max_space=?, max_members=? WHERE id=?`, int64(7<<30), 12, o["ID"]); err != nil {
+		t.Fatal(err)
+	}
+	o = c.ok("GET", "/core/v4/organizations", nil)["Organization"].(J)
+	if o["MaxSpace"].(float64) != 7<<30 || o["MaxMembers"].(float64) != 12 {
+		t.Fatalf("organization: max space %v, max members %v", o["MaxSpace"], o["MaxMembers"])
+	}
+	p := c.ok("GET", "/payments/v4/subscription", nil)["Subscription"].(J)["Plans"].([]any)[0].(J)
+	if p["MaxSpace"].(float64) != 7<<30 || p["MaxMembers"].(float64) != 12 {
+		t.Fatalf("subscription plan: %v", p)
+	}
+	found := 0
+	for _, e := range c.ok("GET", "/core/v5/entitlements", nil)["OrganizationEntitlements"].([]any) {
+		switch e := e.(J); e["Name"] {
+		case "max-members":
+			found++
+			if e["Quantity"].(float64) != 12 {
+				t.Fatalf("max-members: %v", e)
+			}
+		case "max-space":
+			found++
+			if e["Quantity"].(float64) != 7<<30 {
+				t.Fatalf("max-space: %v", e)
+			}
+		}
+	}
+	if found != 2 {
+		t.Fatalf("entitlements found: %d", found)
+	}
+}

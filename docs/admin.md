@@ -10,7 +10,11 @@ It shows:
   Click a user to change their quota, suspend or unsuspend them, or delete them.
 - **Organizations**: organizations with a name or more than one user (every account that
   has used the apps also has a private organization of its own; those are not listed),
-  with their users, pending invitations, storage and owner. Click one to see its users.
+  with their users, pending invitations, storage and owner. Click one to set its limits:
+  the storage its admins can share out among its users, and how many users it may have.
+  An empty field uses the server's default (`-org-quota-gb`, `-plan-max-members`). A limit
+  cannot go below what the organization already uses. A user's quota in an organization
+  comes out of that storage, whether the organization's admin or the operator sets it.
 - **Sign-up**: who may create an account.
   - *Open*: anyone who can reach the server.
   - *Invite only*: only the addresses and domains on the list. `alice@example.com` lets in
@@ -95,6 +99,7 @@ Scripts can use the same API with `Authorization: Bearer <token>` (plus
 | `POST /api/users/{id}/suspend`, `.../unsuspend` | |
 | `DELETE /api/users/{id}?confirm=<login name>` | |
 | `GET /api/organizations?q=&offset=` | 50 organizations per page. |
+| `PUT /api/organizations/{id}/limits` | `{"MaxSpace": bytes, "MaxMembers": n}`; 0 means the server's default. |
 | `GET /api/signup`, `PUT /api/signup` | `{"Mode": "open" \| "invite" \| "closed"}` |
 | `POST /api/signup/invites`, `DELETE /api/signup/invites/{pattern}` | `{"Pattern": "alice@example.com" \| "@example.com"}` |
 | `POST /api/login`, `POST /api/logout` | `{"Token": "..."}`: the browser sign-in. |

@@ -217,20 +217,47 @@ async function loadOrgs() {
   for (const o of res.Organizations) {
     const row = el("tr", {},
       el("td", {}, o.Name || "(unnamed)", el("div", { class: "sub" }, o.ID)),
-      el("td", {}, String(o.Members), o.Invited ? el("div", { class: "sub" }, o.Invited + " invited") : null),
-      el("td", {}, size(o.UsedSpace) + " of " + size(o.MaxSpace), bar(o.UsedSpace, o.MaxSpace)),
+      el("td", {}, o.Members + " of " + o.MaxMembers, o.Invited ? el("div", { class: "sub" }, o.Invited + " invited") : null),
+      el("td", {}, size(o.UsedSpace) + " of " + size(o.MaxSpace), bar(o.UsedSpace, o.MaxSpace),
+        el("div", { class: "sub" }, size(o.AllocatedSpace) + " given to users")),
       el("td", { class: "wide" }, o.Owner || "—"),
       el("td", { class: "wide" }, date(o.CreateTime)),
     );
     row.addEventListener("click", () => {
-      state.users = { offset: 0, q: o.ID };
-      $("user-search").value = o.ID;
-      switchTab("users");
+      state.openOrg = state.openOrg === o.ID ? null : o.ID;
+      run(loadOrgs);
     });
     row.className = "item";
     body.append(row);
+    if (state.openOrg === o.ID) body.append(orgDetail(o));
   }
   pager($("orgs-pager"), res, state.orgs, loadOrgs);
+}
+
+// An organization's limits. An empty field means the server's default.
+function orgDetail(o) {
+  const space = el("input", { type: "number", min: "1", step: "1", placeholder: "default",
+    value: o.CustomLimits.MaxSpace ? String(Math.round(o.MaxSpace / GiB)) : "", "aria-label": "Storage in GB" });
+  const seats = el("input", { type: "number", min: "1", step: "1", placeholder: "default",
+    value: o.CustomLimits.MaxMembers ? String(o.MaxMembers) : "", "aria-label": "Most users" });
+  const actions = el("div", { class: "actions" },
+    el("form", { class: "row", onsubmit: (ev) => { ev.preventDefault(); run(async () => {
+      await api("PUT", "api/organizations/" + encodeURIComponent(o.ID) + "/limits", {
+        MaxSpace: Math.round(Number(space.value || 0) * GiB), MaxMembers: Math.round(Number(seats.value || 0)) });
+      await load();
+    }); } },
+      el("span", { class: "sub" }, "Storage"), space, el("span", { class: "sub" }, "GB"),
+      el("span", { class: "sub" }, "Users"), seats,
+      el("button", { type: "submit" }, "Set limits")),
+    el("button", { onclick: () => {
+      state.users = { offset: 0, q: o.ID };
+      $("user-search").value = o.ID;
+      switchTab("users");
+    } }, "Show users"),
+  );
+  const info = el("div", { class: "sub" }, "Leave a field empty to use the server's default. Storage is what the organization's admins can share out among its users.");
+  info.style.marginTop = "10px";
+  return el("tr", { class: "detail" }, el("td", { colspan: 5 }, actions, info));
 }
 
 async function loadSignup() {
