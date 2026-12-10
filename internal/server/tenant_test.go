@@ -26,6 +26,9 @@ func tenantOf(t *testing.T, st *store.Store, userID string) (user string, volume
 		}
 		volumes = append(volumes, v)
 	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
 	return user, volumes
 }
 
@@ -161,6 +164,9 @@ func TestAuditLog(t *testing.T) {
 			t.Errorf("%s: tenant %q user %q session %q request %q", action, tenant, user, session, reqID)
 		}
 		actions = append(actions, action)
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
 	}
 	if len(actions) != 2 || actions[0] != "auth.login" || actions[1] != "auth.logout" {
 		t.Fatalf("audit actions %v, want [auth.login auth.logout]", actions)
