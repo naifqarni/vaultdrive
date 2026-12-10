@@ -12,9 +12,9 @@ Each client's route list is a `docs/inventory/<client>-api.txt` file. Routes are
 | Android | 202 | 201 (99%) | 182 (90%) | 18 |
 | Apple | 170 | 170 (100%) | 156 (91%) | 14 |
 | Docs | 35 | 34 (97%) | 34 (97%) | 0 |
-| Web | 287 | 287 (100%) | 276 (96%) | 11 |
+| Web | 287 | 287 (100%) | 278 (96%) | 9 |
 | Windows | 74 | 74 (100%) | 74 (100%) | 0 |
-| **All clients (distinct routes)** | 523 | 514 (98%) | 468 (89%) | 30 |
+| **All clients (distinct routes)** | 523 | 514 (98%) | 470 (89%) | 28 |
 
 **By feature area (all clients)**
 
@@ -26,7 +26,7 @@ Each client's route list is a `docs/inventory/<client>-api.txt` file. Routes are
 | Events | 5 | 5 (100%) | 5 (100%) | 0 |
 | Files, revisions and blocks | 29 | 24 (82%) | 24 (82%) | 0 |
 | Folders and links | 21 | 19 (90%) | 19 (90%) | 0 |
-| Organizations and multi-user | 72 | 72 (100%) | 70 (97%) | 2 |
+| Organizations and multi-user | 72 | 72 (100%) | 72 (100%) | 0 |
 | Other | 18 | 18 (100%) | 18 (100%) | 0 |
 | Other services (payments, feature flags, telemetry, ...) | 56 | 56 (100%) | 41 (73%) | 15 |
 | Photos and albums | 29 | 29 (100%) | 28 (96%) | 1 |
@@ -328,7 +328,7 @@ Each client's route list is a `docs/inventory/<client>-api.txt` file. Routes are
 | `POST /core/v4/members/{id}/unprivatize/resend` | Organizations and multi-user | Web | yes | yes | – |
 | `PUT /core/v4/members/{id}/vpn` | Organizations and multi-user | Web | yes | yes | – |
 | `GET /core/v4/organizations` | Organizations and multi-user | Android, Apple, Web, Windows | yes | yes | – |
-| `POST /core/v4/organizations/2fa/remind` | Organizations and multi-user | Web | yes | – | yes |
+| `POST /core/v4/organizations/2fa/remind` | Organizations and multi-user | Web | yes | yes | – |
 | `GET /core/v4/organizations/keys` | Organizations and multi-user | Android, Web | yes | yes | – |
 | `PUT /core/v4/organizations/keys` | Organizations and multi-user | Web | yes | yes | – |
 | `POST /core/v4/organizations/keys` | Organizations and multi-user | Web | yes | yes | – |
@@ -340,7 +340,7 @@ Each client's route list is a `docs/inventory/<client>-api.txt` file. Routes are
 | `PUT /core/v4/organizations/keys/signature` | Organizations and multi-user | Web | yes | yes | – |
 | `GET /core/v4/organizations/logo/{logoId}` | Organizations and multi-user | Android, Apple, Web | yes | yes | – |
 | `GET /core/v4/organizations/members/without-recovery/count` | Organizations and multi-user | Web | yes | yes | – |
-| `POST /core/v4/organizations/members/without-recovery/remind` | Organizations and multi-user | Web | yes | – | yes |
+| `POST /core/v4/organizations/members/without-recovery/remind` | Organizations and multi-user | Web | yes | yes | – |
 | `DELETE /core/v4/organizations/membership` | Organizations and multi-user | Web | yes | yes | – |
 | `PUT /core/v4/organizations/name` | Organizations and multi-user | Web | yes | yes | – |
 | `DELETE /core/v4/organizations/require2fa` | Organizations and multi-user | Web | yes | yes | – |

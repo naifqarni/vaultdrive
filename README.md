@@ -25,9 +25,9 @@ The inventory is one route list per client in `docs/inventory/<client>-api.txt`,
 | Android | 202 | 201 (99%) | 182 (90%) | 18 |
 | Apple | 170 | 170 (100%) | 156 (91%) | 14 |
 | Docs | 35 | 34 (97%) | 34 (97%) | 0 |
-| Web | 287 | 287 (100%) | 276 (96%) | 11 |
+| Web | 287 | 287 (100%) | 278 (96%) | 9 |
 | Windows | 74 | 74 (100%) | 74 (100%) | 0 |
-| **All clients (distinct routes)** | 523 | 514 (98%) | 468 (89%) | 30 |
+| **All clients (distinct routes)** | 523 | 514 (98%) | 470 (89%) | 28 |
 
 **By feature area (all clients)**
 
@@ -39,7 +39,7 @@ The inventory is one route list per client in `docs/inventory/<client>-api.txt`,
 | Events | 5 | 5 (100%) | 5 (100%) | 0 |
 | Files, revisions and blocks | 29 | 24 (82%) | 24 (82%) | 0 |
 | Folders and links | 21 | 19 (90%) | 19 (90%) | 0 |
-| Organizations and multi-user | 72 | 72 (100%) | 70 (97%) | 2 |
+| Organizations and multi-user | 72 | 72 (100%) | 72 (100%) | 0 |
 | Other | 18 | 18 (100%) | 18 (100%) | 0 |
 | Other services (payments, feature flags, telemetry, ...) | 56 | 56 (100%) | 41 (73%) | 15 |
 | Photos and albums | 29 | 29 (100%) | 28 (96%) | 1 |
