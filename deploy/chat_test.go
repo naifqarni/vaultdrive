@@ -43,15 +43,15 @@ func TestChatHomeserverIsolated(t *testing.T) {
 func TestChatGatewayBlocksFederation(t *testing.T) {
 	gw := readChat(t, "gateway/chat.conf.template")
 	for _, path := range []string{"/_matrix/federation", "/_matrix/key", "/.well-known/matrix/server"} {
-		if !regexp.MustCompile(`location ` + regexp.QuoteMeta(path) + ` \{ return 404; \}`).MatchString(gw) {
+		if !regexp.MustCompile(`location \^~ ` + regexp.QuoteMeta(path) + ` \{ return 404; \}`).MatchString(gw) {
 			t.Errorf("gateway: %s is not answered with 404", path)
 		}
 	}
 	if !strings.Contains(gw, "location ~ ^/(_matrix|_synapse/client)") {
 		t.Error("gateway: the client API does not reach Synapse")
 	}
-	if strings.Contains(gw, "_synapse/admin") {
-		t.Error("gateway: the admin API must not be public")
+	if !strings.Contains(gw, "location /_synapse { return 404; }") {
+		t.Error("gateway: /_synapse (the admin API) is not closed")
 	}
 }
 

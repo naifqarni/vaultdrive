@@ -17,10 +17,14 @@ server {
     proxy_set_header X-Forwarded-Proto https;
     proxy_set_header X-Real-IP $remote_addr;
 
-    # No federation: the server-to-server API is not served at all.
-    location /_matrix/federation { return 404; }
-    location /_matrix/key { return 404; }
-    location /.well-known/matrix/server { return 404; }
+    # No federation: the server-to-server API is not served at all. ^~ keeps
+    # the client-API regex below from taking these paths.
+    location ^~ /_matrix/federation { return 404; }
+    location ^~ /_matrix/key { return 404; }
+    location ^~ /.well-known/matrix/server { return 404; }
+    # Synapse's admin API and its other /_synapse pages stay private; only
+    # /_synapse/client (SSO) matches the regex below.
+    location /_synapse { return 404; }
 
     location ~ ^/(_matrix|_synapse/client) {
         set $up vaultdrive-synapse:8008;
