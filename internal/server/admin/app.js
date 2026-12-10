@@ -314,7 +314,40 @@ function orgDetail(o) {
   const sso = el("div", {});
   sso.style.marginTop = "14px";
   run(() => ssoControl(o, sso));
-  return el("tr", { class: "detail" }, el("td", { colspan: 5 }, actions, info, sso));
+  const domain = el("div", {});
+  domain.style.marginTop = "14px";
+  run(() => domainControl(o, domain));
+  return el("tr", { class: "detail" }, el("td", { colspan: 5 }, actions, info, sso, domain));
+}
+
+// Custom domain: the organization's own base domain (drive.<domain>,
+// account.<domain>, ...), used once its DNS points here.
+async function domainControl(o, box) {
+  const path = "api/organizations/" + encodeURIComponent(o.ID) + "/domain";
+  const res = await api("GET", path);
+  const cur = res.Domain || {};
+  const input = el("input", { type: "text", value: cur.Domain || "", placeholder: "acme.com", "aria-label": "Custom domain", size: "28" });
+  input.style.width = "16rem";
+  const check = () => run(async () => { await api("POST", path + "/check"); await load(); });
+  let status = "Not set up. People sign in on this server's own address.";
+  if (res.Domain) {
+    status = cur.Verified
+      ? "Verified · people of this organization sign in at " + cur.SignInURL + ", and only they can sign in there."
+      : (cur.CheckTime ? "Not verified: " + cur.CheckError : "Not checked yet.") + " The domain is not used until the check passes.";
+  }
+  const target = res.Target || "this server's host";
+  box.replaceChildren(
+    el("div", {}, el("strong", {}, "Custom domain"), " ", el("span", { class: "sub" + (res.Domain && !cur.Verified ? " bad" : "") }, status)),
+    el("form", { class: "row", onsubmit: (ev) => { ev.preventDefault(); run(async () => { await api("PUT", path, { Domain: input.value }); await load(); }); } },
+      input,
+      el("button", { type: "submit" }, "Save"),
+      res.Domain ? el("button", { type: "button", onclick: check }, "Check DNS") : null,
+      res.Domain ? el("button", { type: "button", class: "danger", onclick: () => run(async () => { await api("DELETE", path); await load(); }) }, "Remove") : null),
+    el("div", { class: "sub" },
+      "The organization creates CNAME records to ", el("code", {}, target), " for ",
+      el("code", {}, (cur.Hosts || ["drive", "account", "docs", "docs-rts"].map((h) => h + ".<domain>")).join(", ")),
+      " (or one wildcard record), then Check DNS.",
+      res.Domain ? el("span", {}, " With single sign-on, also add the redirect URI ", el("code", {}, cur.SSOCallbackURL), " in the provider.") : null));
 }
 
 // Single sign-on: the organization's OpenID Connect provider (Keycloak and
