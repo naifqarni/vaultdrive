@@ -181,6 +181,7 @@ their own (here `example.com`) with these DNS records pointing at the machine:
 | `account.example.com` | sign-in, sign-up (`/drive/signup`), account settings |
 | `docs.example.com`, `docs-editor.example.com` | Docs and its editor |
 | `docs-rts.example.com` | Docs' real-time relay (websocket) |
+| `office.example.com` | the office editor, framed by Drive, on a host of its own so it shares no storage with Drive ([web/office/README.md](../web/office/README.md#security)) |
 | `drive-api.example.com`, `account-api.example.com`, `docs-api.example.com` | API hosts the apps load the anti-abuse frame from |
 
 A wildcard record (`*.example.com`) covers them all. Caddy gets a certificate for each host.
@@ -278,7 +279,9 @@ E2E_APP_MODE=sso E2E_BUILD_ACCOUNT=1 npm run build:client
 Example with nginx in front, for `ranlab.dev`:
 
 - **DNS:** point `drive`, `account` and `account-api` at the host. Add `docs`, `docs-editor`
-  and `docs-rts` if you serve Docs.
+  and `docs-rts` if you serve Docs, and `office` for the office editor: serve the Drive build's
+  `/assets/office/` there, with the headers of `office_headers` in `web/Caddyfile`, and forward
+  `/api/drive/v2/office/ws` to the server ([web/office/README.md](../web/office/README.md#security)).
 - **TLS:** one certificate for those names, or a wildcard `*.ranlab.dev`.
 - **Server settings:**
   - `VAULTDRIVE_DOMAIN=ranlab.dev`, so new accounts get `name@ranlab.dev`.
@@ -370,7 +373,7 @@ docs.acme.com.       CNAME  drive.example.net.
 docs-rts.acme.com.   CNAME  drive.example.net.
 ```
 
-With the separate-hosts web apps (`vaultdrive-web`), also `docs-editor`, `drive-api`,
+With the separate-hosts web apps (`vaultdrive-web`), also `docs-editor`, `office`, `drive-api`,
 `account-api` and `docs-api`. A single wildcard record (`*.acme.com. CNAME
 drive.example.net.`) covers them all. A records with the server's addresses work too.
 

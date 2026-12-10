@@ -18,10 +18,12 @@ With apps under `example.com` you need these names, all pointing at the front pr
 | `docs.example.com` | Docs |
 | `docs-editor.example.com` | the Docs editor, framed by Docs |
 | `docs-rts.example.com` | Docs' real-time relay (websockets) |
+| `office.example.com` | the office editor, framed by Drive from its own host ([web/office/README.md](../web/office/README.md#security)) |
 | `account-api.example.com`, `drive-api.example.com`, `docs-api.example.com` | the API; the Account app loads its sign-up anti-abuse frame from `account-api` |
 
-A wildcard DNS record (`*.example.com`) covers them all. One certificate with all eight names
-is enough.
+A wildcard DNS record (`*.example.com`) covers them all. One certificate with all nine names
+is enough. Without `office`, the office editor does not open (Drive on `drive.` frames it from
+`office.`).
 
 ## Build the web apps
 
