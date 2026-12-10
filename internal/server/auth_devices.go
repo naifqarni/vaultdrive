@@ -257,6 +257,12 @@ func (s *Server) activateAuthDevice(c *ctx) (J, error) {
 func activateDevice(q querier, id, secret string) error {
 	_, err := q.Exec(`UPDATE auth_devices SET state=?, encrypted_secret=?, activation_token=NULL, activated=?, rejected=0 WHERE id=?`,
 		authDeviceActive, secret, store.Now(), id)
+	if err != nil {
+		return err
+	}
+	// A member moved to single sign-on has now opened their keys on a
+	// device: the welcome that explains the move is not needed again.
+	_, err = q.Exec(`UPDATE users SET sso_converted=0 WHERE sso_converted<>0 AND id=(SELECT user_id FROM auth_devices WHERE id=?)`, id)
 	return err
 }
 

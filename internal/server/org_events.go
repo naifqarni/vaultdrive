@@ -61,6 +61,7 @@ var orgEventNames = map[string]struct {
 	"organization.require_2fa_off": {"Two-factor authentication no longer required", 0},
 	"organization.key_activate":    {"Organization key activated", 0},
 	"organization.sso_change":      {"Single sign-on settings changed", 0},
+	"sso.member_converted":         {"User moved to single sign-on", 0},
 	"sso.member_created":           {"User created by single sign-on", 0},
 
 	"drive.org_volume_create":   {"Shared drive created", 0},

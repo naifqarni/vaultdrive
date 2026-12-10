@@ -45,7 +45,8 @@ func (s *Server) ssoStatus(ctx context.Context, orgID string) (J, error) {
 	if err := s.st.DB.QueryRowContext(ctx, `SELECT COUNT(*) FROM users WHERE tenant_id=? AND sso=1`, orgID).Scan(&members); err != nil {
 		return nil, err
 	}
-	out["SSO"] = J{"Domain": p.domain, "Issuer": p.issuer, "ClientID": p.clientID, "Enabled": p.enabled, "Members": members}
+	out["SSO"] = J{"Domain": p.domain, "Issuer": p.issuer, "ClientID": p.clientID, "Enabled": p.enabled, "Members": members,
+		"Required": p.required}
 	return out, nil
 }
 
@@ -69,6 +70,9 @@ func (s *Server) putOrgSSO(c *ctx) (J, error) {
 	var req struct {
 		Issuer, ClientID, ClientSecret string
 		Enabled                        *bool
+		// Required: everyone on the domain signs in through the provider,
+		// accounts that had a password too (sso.go, ssoConverts).
+		Required *bool
 	}
 	if err := c.body(&req); err != nil {
 		return nil, err
@@ -95,12 +99,16 @@ func (s *Server) putOrgSSO(c *ctx) (J, error) {
 	if req.Enabled != nil {
 		enabled = *req.Enabled
 	}
+	required := current.required
+	if req.Required != nil {
+		required = *req.Required
+	}
 	secret := req.ClientSecret
 	if secret == "" {
 		secret = current.clientSecret
 	}
-	res, err := s.st.DB.ExecContext(c.r.Context(), `UPDATE sso_providers SET issuer=?, client_id=?, client_secret=?, enabled=? WHERE org_id=?`,
-		issuer, clientID, secret, boolInt(enabled), org.id)
+	res, err := s.st.DB.ExecContext(c.r.Context(), `UPDATE sso_providers SET issuer=?, client_id=?, client_secret=?, enabled=?, required=? WHERE org_id=?`,
+		issuer, clientID, secret, boolInt(enabled), boolInt(required), org.id)
 	if err != nil {
 		return nil, err
 	}

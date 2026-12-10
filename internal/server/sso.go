@@ -38,13 +38,16 @@ type ssoProvider struct {
 	orgID, domain                  string
 	issuer, clientID, clientSecret string
 	enabled                        bool
+	// required: accounts on the domain that have a password are moved to
+	// the provider too (ssoConverts).
+	required bool
 }
 
-const ssoProviderColumns = `org_id, domain, issuer, client_id, client_secret, enabled`
+const ssoProviderColumns = `org_id, domain, issuer, client_id, client_secret, enabled, required`
 
 func scanSSOProvider(row interface{ Scan(...any) error }) (ssoProvider, error) {
 	var p ssoProvider
-	err := row.Scan(&p.orgID, &p.domain, &p.issuer, &p.clientID, &p.clientSecret, &p.enabled)
+	err := row.Scan(&p.orgID, &p.domain, &p.issuer, &p.clientID, &p.clientSecret, &p.enabled, &p.required)
 	return p, err
 }
 
@@ -59,6 +62,53 @@ func ssoProviderFor(q querier, email string) (ssoProvider, bool, error) {
 		return p, false, nil
 	}
 	return p, err == nil, err
+}
+
+// ssoConverts reports whether an account that signs in with a password is
+// moved to the provider: the organization requires single sign-on, the
+// account is one of its members with an address on the provider's domain,
+// and it is not the organization's owner, who keeps a password so that a
+// broken provider cannot lock the organization out.
+func ssoConverts(q querier, p ssoProvider, userID, email string) (bool, error) {
+	if _, domain, ok := cutLastAt(email); !p.required || !ok || !strings.EqualFold(domain, p.domain) {
+		return false, nil
+	}
+	var member int
+	err := q.QueryRow(`SELECT COUNT(*) FROM org_members WHERE org_id=? AND user_id=? AND state=1 AND owner=0`, p.orgID, userID).Scan(&member)
+	return member > 0, err
+}
+
+// passwordRefusedBySSO reports whether an account's password no longer
+// signs it in because its organization requires single sign-on. The web
+// client is sent to the provider before it gets here; this is for a client
+// that asks for a password sign-in anyway.
+func (s *Server) passwordRefusedBySSO(q querier, userID string) (bool, error) {
+	p, err := scanSSOProvider(q.QueryRow(`SELECT `+ssoProviderColumns+` FROM sso_providers
+		WHERE enabled=1 AND required=1 AND org_id IN (SELECT org_id FROM org_members WHERE user_id=? AND state=1 AND owner=0)`, userID))
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	if sso, err := isSSO(q, userID); err != nil || sso {
+		return false, err // nothing to refuse: it has no password
+	}
+	rows, err := q.Query(`SELECT email FROM addresses WHERE user_id=?`, userID)
+	if err != nil {
+		return false, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var email string
+		if err := rows.Scan(&email); err != nil {
+			return false, err
+		}
+		if _, domain, ok := cutLastAt(email); ok && strings.EqualFold(domain, p.domain) {
+			return true, nil
+		}
+	}
+	return false, rows.Err()
 }
 
 func (s *Server) ssoRoutes() {
@@ -93,14 +143,22 @@ func (s *Server) ssoInfo(c *ctx, username, intent string) (J, error) {
 	}
 	// An account that already signs in with a password keeps doing so: the
 	// organization's own administrator must not be locked out by turning
-	// the provider on.
+	// the provider on. That changes for members when the organization
+	// requires single sign-on.
+	var userID string
 	var sso bool
-	err = s.st.DB.QueryRowContext(c.Context(), `SELECT sso FROM users WHERE name=?1 OR id IN (SELECT user_id FROM addresses WHERE email=?1)`, email).Scan(&sso)
+	err = s.st.DB.QueryRowContext(c.Context(), `SELECT id, sso FROM users WHERE name=?1 OR id IN (SELECT user_id FROM addresses WHERE email=?1)`, email).Scan(&userID, &sso)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return nil, err
 	}
 	if err == nil && !sso {
-		return none()
+		converts, err := ssoConverts(s.st.DB, p, userID, email)
+		if err != nil {
+			return nil, err
+		}
+		if !converts {
+			return none()
+		}
 	}
 	guest := ""
 	if s.authenticateGuest(c) {
@@ -297,8 +355,20 @@ func (s *Server) ssoUser(tx *sql.Tx, p ssoProvider, email, name string) (string,
 		if err := tx.QueryRow(`SELECT COUNT(*) FROM org_members WHERE org_id=? AND user_id=? AND state=1`, p.orgID, userID).Scan(&member); err != nil {
 			return "", err
 		}
-		if !sso || member == 0 {
+		if member == 0 {
 			return "", errf(http.StatusForbidden, codeNotAllowed, "This account signs in with its password, not through the identity provider.")
+		}
+		if !sso {
+			converts, err := ssoConverts(tx, p, userID, email)
+			if err != nil {
+				return "", err
+			}
+			if !converts {
+				return "", errf(http.StatusForbidden, codeNotAllowed, "This account signs in with its password, not through the identity provider.")
+			}
+			if err := s.convertToSSO(tx, p.orgID, userID); err != nil {
+				return "", err
+			}
 		}
 		return userID, nil
 	}
@@ -406,8 +476,34 @@ func (s *Server) ssoLogin(c *ctx, token string, persistent bool) (J, error) {
 	out["2FA"] = J{"Enabled": 0, "FIDO2": nil, "TOTP": 0}
 	out["TwoFactor"] = 0
 	out["SSOBackupPasswordDisabled"] = false
-	out["FirstLoginAfterConversion"] = false
+	var converted bool
+	if err := s.st.DB.QueryRowContext(c.Context(), `SELECT sso_converted FROM users WHERE id=?`, userID.String).Scan(&converted); err != nil {
+		return nil, err
+	}
+	out["FirstLoginAfterConversion"] = converted
 	return out, nil
+}
+
+// convertToSSO moves a member who had a password to the provider, because
+// their organization requires it. The password stops signing them in: its
+// verifier is replaced by one nobody can use. Their keys do not change, so
+// the old password still opens them, as the backup password the web client
+// asks for on a new browser.
+func (s *Server) convertToSSO(tx *sql.Tx, orgID, userID string) error {
+	salt, verifier := make([]byte, 10), make([]byte, 256)
+	if _, err := rand.Read(salt); err != nil {
+		return err
+	}
+	if _, err := rand.Read(verifier); err != nil {
+		return err
+	}
+	verifier[255] = 0
+	if _, err := tx.Exec(`UPDATE users SET sso=1, sso_converted=1, srp_salt=?, srp_verifier=? WHERE id=?`, salt, verifier, userID); err != nil {
+		return err
+	}
+	_, err := tx.Exec(`INSERT INTO audit_events(tenant_id,time,actor_user,actor_session,action,target,client_ip,request_id) VALUES(?,?,?,'',?,?,'','')`,
+		orgID, store.Now(), userID, "sso.member_converted", "user="+userID)
+	return err
 }
 
 // pruneSSOLogins removes sign-ins nobody finished.

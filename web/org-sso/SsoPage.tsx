@@ -25,7 +25,7 @@ import SettingsSectionWide from '@proton/components/containers/account/SettingsS
 import useLoading from '@proton/hooks/useLoading';
 import type { APP_NAMES } from '@proton/shared/lib/constants';
 
-type Provider = { Domain: string; Issuer: string; ClientID: string; Enabled: boolean; Members: number };
+type Provider = { Domain: string; Issuer: string; ClientID: string; Enabled: boolean; Required: boolean; Members: number };
 type Status = { SSO: Provider | null; Ready: boolean; CallbackURL: string; CallbackPath: string };
 
 const Row = ({ label, children }: { label: string; children: React.ReactNode }) => (
@@ -46,6 +46,7 @@ const SsoPage = (_: { app: APP_NAMES }) => {
     const [secret, setSecret] = useState('');
     const [saving, withSaving] = useLoading();
     const [toggling, withToggling] = useLoading();
+    const [requiring, withRequiring] = useLoading();
 
     const show = (next: Status) => {
         setStatus(next);
@@ -84,7 +85,7 @@ const SsoPage = (_: { app: APP_NAMES }) => {
         );
     }
 
-    const put = (data: { Issuer: string; ClientID: string; ClientSecret: string; Enabled?: boolean }) =>
+    const put = (data: { Issuer: string; ClientID: string; ClientSecret: string; Enabled?: boolean; Required?: boolean }) =>
         api<Status>({ url: 'core/v4/organizations/sso', method: 'put', data });
 
     const save = async (e: FormEvent) => {
@@ -97,6 +98,15 @@ const SsoPage = (_: { app: APP_NAMES }) => {
         show(await put({ Issuer: sso.Issuer, ClientID: sso.ClientID, ClientSecret: '', Enabled }));
         createNotification({
             text: Enabled ? c('vd:OrgSSO').t`Single sign-on is on` : c('vd:OrgSSO').t`Single sign-on is off`,
+        });
+    };
+
+    const require = async (Required: boolean) => {
+        show(await put({ Issuer: sso.Issuer, ClientID: sso.ClientID, ClientSecret: '', Required }));
+        createNotification({
+            text: Required
+                ? c('vd:OrgSSO').t`Single sign-on is now required`
+                : c('vd:OrgSSO').t`Single sign-on is no longer required`,
         });
     };
 
@@ -125,6 +135,23 @@ const SsoPage = (_: { app: APP_NAMES }) => {
                     <label htmlFor="org-sso-enabled" data-testid="org-sso-status">
                         {sso.Enabled ? c('vd:OrgSSO').t`On` : c('vd:OrgSSO').t`Off`}
                     </label>
+                </div>
+            </Row>
+            <Row label={c('vd:OrgSSO').t`Require single sign-on`}>
+                <div className="flex items-center gap-2">
+                    <Toggle
+                        id="org-sso-required"
+                        checked={sso.Required}
+                        loading={requiring}
+                        onChange={(e) => void withRequiring(require(e.target.checked)).catch(() => undefined)}
+                    />
+                    <label htmlFor="org-sso-required" data-testid="org-sso-required-status">
+                        {sso.Required ? c('vd:OrgSSO').t`On` : c('vd:OrgSSO').t`Off`}
+                    </label>
+                </div>
+                <div className="color-weak text-sm mt-1">
+                    {c('vd:OrgSSO')
+                        .t`When on, people in your organization with an address on this domain can no longer sign in with a password: at their next sign-in they go through your identity provider, and their old password becomes the backup password that opens their files on a new device. This cannot be undone for someone who has been moved. The organization's owner keeps a password.`}
                 </div>
             </Row>
             <Row label={c('vd:OrgSSO').t`Email domain`}>

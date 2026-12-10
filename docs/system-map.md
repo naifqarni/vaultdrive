@@ -176,7 +176,7 @@ Each step is one pull request with contract tests.
 | 2. Single sign-on | 6 | Inventory the single sign-on, device and SCIM routes from the pinned client |
 | | 7 | Device routes, admin approval, backup password |
 | | 8 | SAML service provider per organization, domain claim, redirect; tested in the e2e rig against a test identity provider |
-| | 9 | SCIM, and "require single sign-on" as organization policy |
+| | 9 | SCIM, and "require single sign-on" as organization policy ("require single sign-on" is done) |
 | | 10 | Start the WebClients fork and move the patches into it |
 | 3. One workspace | 11 | Teams and the directory on the groups routes |
 | | 12 | Organization shared drives |
