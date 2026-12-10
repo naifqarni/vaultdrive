@@ -106,6 +106,11 @@ type Config struct {
 	// address on Domain. Only "domain" lets admins make users private,
 	// because the Account app ties both choices to the same plan feature.
 	MemberAddresses string
+	// InvitedUsers is whether users invited by email are "private" (or
+	// empty: their keys stay their own, so admins cannot read their files)
+	// or "managed" (the organization gets a copy of their key, unless the
+	// admin made them private).
+	InvitedUsers string
 
 	// Mailer sends invitation emails (see notify.go); nil sends none.
 	Mailer mail.Sender
