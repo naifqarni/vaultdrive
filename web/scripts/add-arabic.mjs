@@ -34,10 +34,14 @@ const LOCALE = 'ar_SA';
 const here = dirname(fileURLToPath(import.meta.url));
 const readJSON = (path) => JSON.parse(readFileSync(path, 'utf8'));
 
-const brand = process.env.BRAND_DOMAIN ? process.env.BRAND_NAME || 'vaultdrive' : '';
+const domain = process.env.BRAND_DOMAIN || '';
+const brand = domain ? process.env.BRAND_NAME || 'vaultdrive' : '';
+// The same host rewrite as brand.mjs: pm.me, proton.me and friends become the brand's domain.
+const hosts = /(?<![\w.-])((?:[a-z0-9-]+\.)*)(?:proton\.me|protonmail\.com|protonmail\.ch|protonvpn\.com|pm\.me)\b/g;
 const rebrand = (s) =>
     brand
         ? s
+              .replace(hosts, (_, sub) => `${sub}${domain}`)
               .replace(/\bProton Drive\b/g, brand)
               .replace(/\bProton Docs\b/g, `${brand} Docs`)
               .replace(/\bProton Sheets\b/g, `${brand} Sheets`)
