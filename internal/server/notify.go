@@ -38,7 +38,7 @@ func (s *Server) mailable(c *ctx, addr string) bool {
 	if s.cfg.Mailer == nil {
 		return false
 	}
-	return s.outsideAddress(addr, c.baseURL())
+	return s.outsideAddress(addr, c.serverBaseURL())
 }
 
 // outsideAddress reports whether addr is an address mail can go to: not one

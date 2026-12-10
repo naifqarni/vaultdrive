@@ -78,7 +78,9 @@ jobs:
         # Caddy's own CA (local_certs) instead of Let's Encrypt, on *.vaultdrive.localhost.
         run: |
           img=${{ steps.name.outputs.image }}:${{ github.sha }}
-          printf '{\n\tlocal_certs\n}\nimport /etc/caddy/Caddyfile\n' > /tmp/Caddyfile.ci
+          # web/Caddyfile with local_certs added to its global options block.
+          sed 's/^{$/{\n\tlocal_certs/' web/Caddyfile > /tmp/Caddyfile.ci
+          grep -q local_certs /tmp/Caddyfile.ci
           docker run -d --name web --network host --add-host vaultdrive:127.0.0.1 \
             -e VAULTDRIVE_APPS_DOMAIN=vaultdrive.localhost -v /tmp/Caddyfile.ci:/etc/caddy/ci:ro \
             "$img" caddy run --config /etc/caddy/ci --adapter caddyfile
