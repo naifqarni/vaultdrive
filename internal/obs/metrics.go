@@ -288,3 +288,45 @@ func formatFloat(f float64) string {
 	}
 	return strconv.FormatFloat(f, 'g', -1, 64)
 }
+
+// CounterFunc reads a monotonically increasing value when scraped, such as a
+// total kept elsewhere (the Go runtime's GC count).
+type CounterFunc struct {
+	fname, help string
+	f           func() float64
+}
+
+func (c *CounterFunc) name() string { return c.fname }
+func (c *CounterFunc) write(w io.Writer) {
+	fmt.Fprintf(w, "# HELP %s %s\n# TYPE %s counter\n%s %s\n", c.fname, escapeHelp(c.help), c.fname, c.fname, formatFloat(c.f()))
+}
+
+// NewCounterFunc registers a counter whose value f returns at scrape time.
+func (r *Registry) NewCounterFunc(name, help string, f func() float64) {
+	r.add(&CounterFunc{fname: name, help: help, f: f})
+}
+
+// info is a gauge fixed at 1 whose labels carry the information.
+type info struct {
+	fname, help string
+	labels      string
+}
+
+func (i *info) name() string { return i.fname }
+func (i *info) write(w io.Writer) {
+	fmt.Fprintf(w, "# HELP %s %s\n# TYPE %s gauge\n%s%s 1\n", i.fname, escapeHelp(i.help), i.fname, i.fname, i.labels)
+}
+
+// NewInfo registers a gauge of value 1 with constant labels, given as name,
+// value pairs: the usual shape of a build_info metric.
+func (r *Registry) NewInfo(name, help string, pairs ...string) {
+	if len(pairs)%2 != 0 {
+		panic("obs: NewInfo takes name, value pairs")
+	}
+	var names, values []string
+	for i := 0; i < len(pairs); i += 2 {
+		names = append(names, pairs[i])
+		values = append(values, pairs[i+1])
+	}
+	r.add(&info{fname: name, help: help, labels: labelString(names, values)})
+}

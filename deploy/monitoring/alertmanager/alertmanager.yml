@@ -1,0 +1,29 @@
+# Alertmanager for vaultdrive (docs/monitoring.md). Every alert goes to
+# vaultdrive's /alerts receiver, which emails VAULTDRIVE_ALERT_EMAIL with the
+# server's own mail settings.
+route:
+  receiver: vaultdrive-email
+  group_by: [alertname]
+  group_wait: 30s
+  group_interval: 5m
+  repeat_interval: 12h
+  routes:
+    - matchers: [severity="critical"]
+      receiver: vaultdrive-email
+      repeat_interval: 2h
+
+receivers:
+  - name: vaultdrive-email
+    webhook_configs:
+      - url: http://vaultdrive:9090/alerts
+        send_resolved: true
+        http_config:
+          authorization:
+            type: Bearer
+            credentials_file: /etc/alertmanager/alert-token
+
+inhibit_rules:
+  # When the server is down, its other alerts are noise.
+  - source_matchers: [alertname="VaultdriveDown"]
+    target_matchers: [job="vaultdrive", alertname!="VaultdriveDown"]
+    equal: [job]

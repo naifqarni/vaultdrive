@@ -9,6 +9,7 @@ import (
 	"encoding/binary"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"net/netip"
@@ -152,6 +153,9 @@ type Server struct {
 	docsSecret []byte
 
 	routes []string
+	// stats and errs feed the operations listener (monitor.go).
+	stats statsCache
+	errs  errorRing
 	// OnSuccess, when set, is called with the route pattern of every request
 	// that was answered successfully. Tests use it to measure coverage.
 	OnSuccess func(pattern string)
@@ -276,6 +280,8 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
 		if p == http.ErrAbortHandler { //nolint:errorlint // a sentinel passed to panic, not a returned error
 			panic(p)
 		}
+		s.m.panics.With(routeLabel(r)).Inc()
+		s.recordError(r, "panic", fmt.Sprint(p))
 		s.log.Error("handler panic", "request_id", requestID(r), "method", r.Method, "path", r.URL.Path, "panic", p, "stack", string(debug.Stack()))
 		writeJSON(w, http.StatusInternalServerError, J{"Code": 0, "Error": "Internal error"})
 	}()
@@ -427,6 +433,8 @@ func (s *Server) writeErr(w http.ResponseWriter, r *http.Request, err error) {
 	var ae *apiError
 	if !errors.As(err, &ae) {
 		s.log.Error("internal error", "request_id", requestID(r), "method", r.Method, "path", r.URL.Path, "err", err)
+		s.m.internalErrors.With(routeLabel(r)).Inc()
+		s.recordError(r, "error", err.Error())
 		ae = errf(http.StatusInternalServerError, 0, "Internal error")
 	}
 	infoOf(r).code = ae.Code

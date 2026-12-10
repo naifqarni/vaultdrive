@@ -38,10 +38,12 @@ for app in "${!apps[@]}"; do
 done
 cp "$here/compose.yaml" "$here/Caddyfile" "$here/nginx.conf.example" "$stage/vaultdrive/"
 cp "$repo/deploy/vaultdrive.env.example" "$stage/vaultdrive/vaultdrive.env.example"
+# The monitoring stack (docs/monitoring.md), without secrets.
+cp -r "$repo/deploy/monitoring" "$stage/vaultdrive/monitoring"
 echo "$version" > "$stage/vaultdrive/VERSION"
 tar -C "$stage" -czf "$out/vaultdrive-$version-deploy.tar.gz" vaultdrive
 
-docker build -t "vaultdrive:$version" --label "org.opencontainers.image.version=$version" \
+docker build -t "vaultdrive:$version" --build-arg "VERSION=$version" --label "org.opencontainers.image.version=$version" \
     --label "org.opencontainers.image.revision=$(git -C "$repo" rev-parse HEAD)" "$repo"
 docker save "vaultdrive:$version" | gzip > "$out/vaultdrive-$version-image.tar.gz"
 

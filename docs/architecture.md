@@ -417,8 +417,10 @@ reaches them.
   `vaultdrive_http_request_duration_seconds{route}`,
   `vaultdrive_http_in_flight`, database pool stats, block bytes in and out,
   sign-ins, refreshes, refresh-grace hits and reuse detections, sessions
-  ended by reason. The refresh and session-end counters are what would have
-  shown the logout bug in production.
+  ended by reason, totals (users, sessions, stored bytes, data disk), Go
+  runtime, internal errors and panics by route. The refresh and session-end
+  counters are what would have shown the logout bug in production. The
+  monitoring stack, dashboard and alerts are in docs/monitoring.md.
 - **Tracing**: OpenTelemetry spans per request and per store method, exported
   over OTLP when `OTEL_EXPORTER_OTLP_ENDPOINT` is set; a no-op otherwise.
 - **Health**: `/healthz` (process up) and `/readyz` (database and blob store

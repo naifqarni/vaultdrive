@@ -1,0 +1,80 @@
+# Unit tests for alerts.yml: promtool test rules prometheus/alerts_test.yml
+rule_files: [alerts.yml]
+evaluation_interval: 1m
+
+tests:
+  - name: server down for two minutes
+    interval: 1m
+    input_series:
+      - series: 'up{job="vaultdrive",instance="vaultdrive:9090"}'
+        values: 1 1 0 0 0 0
+    alert_rule_test:
+      - eval_time: 3m
+        alertname: VaultdriveDown
+        exp_alerts: []
+      - eval_time: 5m
+        alertname: VaultdriveDown
+        exp_alerts:
+          - exp_labels: { severity: critical, job: vaultdrive, instance: "vaultdrive:9090" }
+            exp_annotations:
+              summary: vaultdrive is not answering
+              description: Prometheus could not scrape the vaultdrive container for 2 minutes. Check `docker compose ps` and `docker compose logs vaultdrive` in /opt/vaultdrive.
+
+  - name: error rate above five percent, with enough traffic
+    interval: 1m
+    input_series:
+      - series: 'vaultdrive_http_requests_total{route="GET /core/v4/users",status="2xx",code="1000"}'
+        values: 0+60x30
+      - series: 'vaultdrive_http_requests_total{route="GET /core/v4/users",status="5xx",code="0"}'
+        values: 0+10x30
+    alert_rule_test:
+      - eval_time: 20m
+        alertname: VaultdriveHighErrorRate
+        exp_alerts:
+          - exp_labels: { severity: critical }
+            exp_annotations:
+              summary: "14.29% of requests fail with a server error"
+              description: More than 5% of requests have answered 5xx for 10 minutes. The Errors panel of the dashboard names the routes.
+
+  - name: a quiet server with one failed request does not page
+    interval: 1m
+    input_series:
+      - series: 'vaultdrive_http_requests_total{route="GET /core/v4/users",status="5xx",code="0"}'
+        values: 0 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1
+    alert_rule_test:
+      - eval_time: 19m
+        alertname: VaultdriveHighErrorRate
+        exp_alerts: []
+
+  - name: data disk almost full
+    interval: 1m
+    input_series:
+      - series: 'vaultdrive_data_disk_free_bytes{job="vaultdrive",instance="vaultdrive:9090"}'
+        values: 2e9x30
+      - series: 'vaultdrive_data_disk_size_bytes{job="vaultdrive",instance="vaultdrive:9090"}'
+        values: 40e9x30
+    alert_rule_test:
+      - eval_time: 20m
+        alertname: VaultdriveDataDiskLow
+        exp_alerts:
+          - exp_labels: { severity: warning, job: vaultdrive, instance: "vaultdrive:9090" }
+            exp_annotations:
+              summary: "Data disk 5% free"
+              description: The disk holding vaultdrive's data has less than 10% free. Uploads fail when it fills.
+      - eval_time: 20m
+        alertname: VaultdriveDataDiskCritical
+        exp_alerts: []
+
+  - name: a panic warns at once
+    interval: 1m
+    input_series:
+      - series: 'vaultdrive_http_panics_total{route="POST /drive/blocks"}'
+        values: 0 0 1 1 1
+    alert_rule_test:
+      - eval_time: 3m
+        alertname: VaultdrivePanics
+        exp_alerts:
+          - exp_labels: { severity: warning }
+            exp_annotations:
+              summary: A request handler panicked
+              description: The server recovered from a panic in a handler; it is a bug. The log line "handler panic" has the stack.

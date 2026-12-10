@@ -98,3 +98,27 @@ func TestRequestID(t *testing.T) {
 		t.Error("context round trip")
 	}
 }
+
+func TestCounterFuncAndInfo(t *testing.T) {
+	r := NewRegistry()
+	n := 0.0
+	r.NewCounterFunc("test_gc_total", "GCs.", func() float64 { n++; return n })
+	r.NewInfo("test_build_info", "Build.", "version", `v1 "x"`, "go", "go1.26")
+	var b strings.Builder
+	r.Write(&b)
+	out := b.String()
+	for _, want := range []string{
+		"# TYPE test_gc_total counter\ntest_gc_total 1\n",
+		"# TYPE test_build_info gauge\n" + `test_build_info{version="v1 \"x\"",go="go1.26"} 1` + "\n",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("missing %q in\n%s", want, out)
+		}
+	}
+	defer func() {
+		if recover() == nil {
+			t.Error("odd label pairs did not panic")
+		}
+	}()
+	r.NewInfo("test_bad_info", "Bad.", "version") //nolint:staticcheck // odd pairs on purpose
+}
