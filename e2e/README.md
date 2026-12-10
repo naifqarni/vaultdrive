@@ -109,6 +109,39 @@ Drive's in-browser search, finds the file by part of its name and by a word with
 that an unrelated word finds nothing and that no request carried the search terms, then deletes
 its folder.
 
+`tests/sharing.spec.ts` runs on its own: sharing with people and teams in one organization,
+with the owner and two colleagues each in their own browser. The owner shares a folder (with
+nested folders) as a viewer, then an editor; the colleague accepts it in Shared with me,
+previews, downloads, goes deep, uploads, makes folders, renames, moves, trashes and copies to
+their own drive, sees the owner's changes without reloading, and is refused by the server what
+the role does not allow. It also covers sharing a single file, removing access, leaving and
+declining a share, letting editors manage access, trashing and restoring a shared folder, a
+team (contact group), and an address with no account yet that later signs up. Every 5xx fails
+the test; 4xx answers and console errors are printed:
+
+```sh
+E2E_DATA=/tmp/e2edata scripts/start-server.sh
+E2E_DATA=/tmp/e2edata scripts/sharing-users.sh       # bob and carol, in alice's organization
+API_TARGET=http://127.0.0.1:8080 E2E_USERNAME=alice E2E_PASSWORD='correct horse battery' \
+E2E_SHARE_MEMBER=bob E2E_VAULTDRIVE_BIN=/tmp/e2edata/vaultdrive E2E_DATA=/tmp/e2edata \
+npx playwright test tests/sharing.spec.ts --reporter=list
+```
+
+`tests/trash-links.spec.ts` runs on its own: trash in depth (a folder with nested children leaves
+the listings and the search index and comes back whole, several items at once, a child whose
+parent is also in the trash, delete permanently and the sidebar's storage figure going down) and
+public link options (a folder link browsed and downloaded logged out, file and whole folder; a
+password, with a wrong one refused; an expiry date; a file link with its preview; upload through
+an editor link; a deleted link stops working). "Empty trash" empties the whole trash of the
+account, so it runs only with `E2E_EMPTY_TRASH=1`, on a throwaway server.
+
+`tests/photos.spec.ts` runs on its own: it uploads the JPEGs in `tests/fixtures` (EXIF capture
+dates in May 2023 and August 2021), checks the timeline groups them by month with thumbnails,
+previews one, marks one as a favourite, then creates an album, adds photos, removes one, renames
+the album, shares it with a second user (`E2E_SECOND_USER`, default `bob`, with
+`E2E_SECOND_PASSWORD`, default the first user's password), who joins it and sees its photos, and
+deletes it. This client offers no public link for albums.
+
 `tests/activity.spec.ts` runs on its own too: it signs in, makes a folder, uploads a file and
 renames it, then checks that the Activity page (vaultdrive's own addition, `web/activity`) lists
 the three with their decrypted names, that clicking an item opens it, the filters, and the
@@ -120,8 +153,45 @@ spreadsheet and the document and saves, then downloads both files and finds the 
 With `E2E_DATA` set to the server's data directory it also checks that the server stored none of
 that text. It writes `results/office-*.png`.
 
+`tests/office-coedit.spec.ts` runs on its own: two browsers signed in as the same user open one
+new spreadsheet, each types into it and sees the other's text appear, then the saved file must
+hold both. With `E2E_DATA` set it checks the server stored neither text. It writes
+`results/office-coedit-*.png`.
+
+`tests/files-deep.spec.ts` goes deeper into files, in a folder `e2e-deep-<run>` it deletes at
+the end: a same-name upload as a new version, as "keep both" and skipped; version history
+(list, download, preview and details of an old version, restore, delete; versions survive
+trash and restore); the details dialog (signature, SHA1, sizes); a 22 MiB multi-block file and a
+multi-block second version, compared by SHA-256; an empty file; Arabic, emoji and spaced names
+(download and rename); image thumbnails (also after copy and after a new version) and the
+image, text and PDF previews; a nested folder upload, the folder as a zip, several files as a
+zip, and a folder uploaded again over itself (merge); copying a file and a
+folder; and an upload cancelled midway and started again. Each flow fails on an API answer of
+500 or more, and the last one on any API error but the expected name-conflict 422s.
+
 The flows share one signed-in page and build on each other, so they run in order. When one
 fails, the ones after it are reported as `not run`.
+
+`tests/concurrency.spec.ts` covers large and interrupted uploads and concurrent edits, in a folder
+`e2e-cc-<run>` it deletes at the end. Uploads: a large file (`E2E_CC_LARGE_MB`, default 300 MiB)
+compared by SHA-256 after download; an upload with the browser offline for 8 s mid-way; block
+uploads answered with an injected 500; an upload across a server restart (needs
+`E2E_VAULTDRIVE_BIN` and `E2E_DATA`; the user presses Retry once, as the client gives up when the
+server is unreachable); 50 files at once, none lost or listed twice; an upload into a folder that a
+second tab moves meanwhile, and into one a second tab deletes for good (the used space comes back
+to what it was). Concurrency, with two tabs of one user: both rename one file, both create a
+folder of one name (one gets 422/2500 with `ConflictLinkID`), one trashes while the other
+renames, both upload a new version of one file (both versions are kept), and changes show up in
+the other tab without a reload. With `E2E_SHARE_MEMBER` (scripts/sharing-users.sh), the owner
+shares a folder with an editor and moves it while the editor uploads into it, both rename one
+file, and the editor trashes while the owner renames. Every 5xx fails the flow it happened in.
+
+`tests/watermark.spec.ts` checks watermarking (docs/watermark.md): it uploads an image, a PDF and
+a text file into a new folder, shares it, sets a custom watermark in the sharing settings, checks
+that the owner sees none, then opens the public link in a fresh browser, where the image is
+stamped, the text preview carries the overlay (which comes back when removed), and downloads are
+stamped. With a built Account app it also turns on an organization watermark, locked and applied
+to owners, and checks that views reach the Activity monitor. It writes `results/watermark-*.png`.
 
 `tests/multi-user.spec.ts` drives multi-user support (organizations) through Proton's Account
 app, served on `account.vaultdrive.localhost`: the admin turns on multi-user support (name,
@@ -134,6 +204,30 @@ domain, and writes `results/multi-user.md` and screenshots in `test-results/mult
 PORT=4173 E2E_BASE_URL=http://127.0.0.1:4173 E2E_USERNAME=admin E2E_PASSWORD='...' \
 npx playwright test tests/multi-user.spec.ts --reporter=list
 ```
+
+`tests/org-admin.spec.ts` goes further with the same admin: it changes a member's storage and
+the member sees it in Drive, the member's upload over quota is refused ("Out of storage space")
+with nothing kept, the member is made an admin and manages users themselves, the admin revokes
+the member's sessions and sets their password. Then the member's own settings: password change
+(the old one refused, the new one works), sessions (revoke one, then all others, then sign out),
+two-factor authentication with an authenticator app (the test computes the codes), the security
+log; and the admin's recovery phrase, checked by the app against the server. It writes
+`results/org-admin.md` (failing calls and console errors per step).
+
+`tests/org-onboarding.spec.ts` follows a new organization from the operator's panel to a user
+working in a shared drive, with nothing set up beforehand: the operator creates the organization
+(admin port), its first administrator opens the emailed link and chooses a password, enables
+multi-user support and adds a user; then makes a shared drive on the Shared drives page, shares
+it with the user, and the user accepts, opens it from their own Shared drives page and adds a
+folder the administrator sees. It needs the admin port, a public URL and the mail sink (the
+command is in the file's header): `E2E_ADMIN_URL`, `E2E_ADMIN_TOKEN`, `E2E_SMTP_PORT`.
+
+`tests/arabic.spec.ts` switches the language to Arabic in the Account app, then checks that
+Drive is right to left and in Arabic, and that create folder, upload, rename, download, share,
+trash and restore work with Arabic names; then it switches back to English. Button names come
+from the build's own `ar_SA.json`. `results/arabic.md` lists interface text still in English.
+Chromium names a download "download" when the system has no UTF-8 locale, so the spec sets
+`LC_ALL=C.UTF-8` for the browser if needed.
 
 ## Report
 

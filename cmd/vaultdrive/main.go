@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"os"
 	"os/signal"
 	"strings"
@@ -136,6 +137,9 @@ func serve(args []string) error {
 	invitedUsers := fs.String("invited-users", envString("VAULTDRIVE_INVITED_USERS", "private"), "users an organization admin invites by email: \"private\", their keys stay their own and admins cannot read their files, or \"managed\", the organization gets a copy of their key (env VAULTDRIVE_INVITED_USERS)")
 	orgQuota := fs.Int64("org-quota-gb", envInt("VAULTDRIVE_ORG_QUOTA_GB", 10240), "storage in GiB an organization admin can share out among its users (env VAULTDRIVE_ORG_QUOTA_GB)")
 	recoveryDelay := fs.Duration("session-recovery-delay", envDuration("VAULTDRIVE_SESSION_RECOVERY_DELAY", 72*time.Hour), "wait before a signed-in session that started account recovery may set a new password (env VAULTDRIVE_SESSION_RECOVERY_DELAY)")
+	nextcloudURL := fs.String("nextcloud-url", envString("VAULTDRIVE_NEXTCLOUD_URL", ""), "the Nextcloud server people move their files from, pre-filled in the migration page, e.g. https://cloud.example.com (env VAULTDRIVE_NEXTCLOUD_URL; default: each person types theirs; see docs/nextcloud-migration.md)")
+	nextcloudUpstreams := fs.String("nextcloud-upstreams", envString("VAULTDRIVE_NEXTCLOUD_UPSTREAMS", ""), "comma-separated host=URL pairs: a Nextcloud host people type in, and where this server reaches it instead, e.g. cloud.example.com=http://nextcloud (env VAULTDRIVE_NEXTCLOUD_UPSTREAMS)")
+	nextcloudPrivate := fs.Bool("nextcloud-allow-private", envBool("VAULTDRIVE_NEXTCLOUD_ALLOW_PRIVATE", false), "let people move from a Nextcloud they type in at a private-network address (env VAULTDRIVE_NEXTCLOUD_ALLOW_PRIVATE)")
 	logFormat := fs.String("log-format", envString("VAULTDRIVE_LOG_FORMAT", "text"), "log format, text or json (env VAULTDRIVE_LOG_FORMAT)")
 	accessLog := fs.Bool("access-log", envBool("VAULTDRIVE_ACCESS_LOG", false), "log one line per request (env VAULTDRIVE_ACCESS_LOG)")
 	metricsAddr := fs.String("metrics-addr", envString("VAULTDRIVE_METRICS_ADDR", ""), "serve Prometheus metrics, /stats, /errors and the Alertmanager webhook /alerts on this address, e.g. 127.0.0.1:9090; keep it off the public network (env VAULTDRIVE_METRICS_ADDR; default off; see docs/monitoring.md)")
@@ -150,6 +154,10 @@ func serve(args []string) error {
 	}
 	if *invitedUsers != "private" && *invitedUsers != server.InvitedUsersManaged {
 		return fmt.Errorf("-invited-users must be private or managed, not %q", *invitedUsers)
+	}
+	upstreams, err := parseUpstreams(*nextcloudUpstreams)
+	if err != nil {
+		return err
 	}
 	trusted, err := parseProxies(*proxies)
 	if err != nil {
@@ -177,24 +185,27 @@ func serve(args []string) error {
 		DataDir: *data, Blocks: bs, PublicURL: *publicURL, Logger: log,
 		AllowSignup: *allowSignup, SignupQuota: *signupQuota << 30, Domain: *domain,
 		MaxFolderChildren: *maxChildren, MaxFolderDepth: *maxDepth,
-		DraftTTL:             *draftTTL,
-		AuditRetention:       *auditRetention,
-		ActivityRetention:    *activityRetention,
-		SessionRecoveryDelay: *recoveryDelay,
-		TrustedProxies:       trusted,
-		AnonRateLimit:        *rateLimit,
-		SessionMaxAge:        *sessionMaxAge,
-		SessionRateLimit:     *sessionRate,
-		TenantRateLimit:      *tenantRate,
-		MaxLinks:             *maxLinks,
-		Plan:                 *plan,
-		PlanMaxMembers:       *planMembers,
-		OrgMaxSpace:          *orgQuota << 30,
-		MemberAddresses:      *memberAddresses,
-		InvitedUsers:         *invitedUsers,
-		Mailer:               mailer,
-		BrandName:            envString("VAULTDRIVE_BRAND_NAME", ""),
-		AccessLog:            *accessLog,
+		DraftTTL:              *draftTTL,
+		AuditRetention:        *auditRetention,
+		ActivityRetention:     *activityRetention,
+		SessionRecoveryDelay:  *recoveryDelay,
+		TrustedProxies:        trusted,
+		AnonRateLimit:         *rateLimit,
+		SessionMaxAge:         *sessionMaxAge,
+		SessionRateLimit:      *sessionRate,
+		TenantRateLimit:       *tenantRate,
+		MaxLinks:              *maxLinks,
+		Plan:                  *plan,
+		PlanMaxMembers:        *planMembers,
+		OrgMaxSpace:           *orgQuota << 30,
+		MemberAddresses:       *memberAddresses,
+		InvitedUsers:          *invitedUsers,
+		Mailer:                mailer,
+		BrandName:             envString("VAULTDRIVE_BRAND_NAME", ""),
+		NextcloudURL:          *nextcloudURL,
+		NextcloudAllowPrivate: *nextcloudPrivate,
+		NextcloudUpstreams:    upstreams,
+		AccessLog:             *accessLog,
 	}, st)
 	if err != nil {
 		return err
@@ -399,4 +410,23 @@ func userPrune(args []string) error {
 	}
 	fmt.Printf("%d accounts deleted\n", len(deleted))
 	return nil
+}
+
+// parseUpstreams reads -nextcloud-upstreams: "host=URL,host=URL".
+func parseUpstreams(v string) (map[string]string, error) {
+	out := map[string]string{}
+	for _, pair := range strings.Split(v, ",") {
+		pair = strings.TrimSpace(pair)
+		if pair == "" {
+			continue
+		}
+		host, target, ok := strings.Cut(pair, "=")
+		host = strings.ToLower(strings.TrimSpace(host))
+		u, err := url.Parse(strings.TrimSpace(target))
+		if !ok || host == "" || strings.ContainsAny(host, "/:") || err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+			return nil, fmt.Errorf("-nextcloud-upstreams: want host=http://address, not %q", pair)
+		}
+		out[host] = strings.TrimRight(u.String(), "/")
+	}
+	return out, nil
 }

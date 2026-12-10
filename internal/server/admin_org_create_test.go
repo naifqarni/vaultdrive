@@ -1,6 +1,7 @@
 package server_test
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/naifqarni/vaultdrive/internal/server"
@@ -86,4 +87,92 @@ func TestAdminCreateOrganization(t *testing.T) {
 	// With plans off there are no organizations to create.
 	_, _, _, off := newAdminServer(t, server.Config{Plan: server.PlanFree})
 	off.want(409, "POST", "/api/organizations", body)
+}
+
+// With email set up, the first administrator gets a link to choose their
+// own password, and the operator never holds a password of theirs.
+func TestAdminCreateOrganizationInvite(t *testing.T) {
+	mails := make(fakeMailer, 8)
+	c, st, _, a := newAdminServer(t, server.Config{SignupQuota: 1 << 30, Mailer: mails, PublicURL: "https://drive.example.test",
+		Domain: "example.test", BrandName: "Vault"})
+	body := J{"Name": "Acme", "AdminEmail": "dana@acme.test", "AdminName": "Dana"}
+
+	// An address on the server's own domain receives no mail: asking for
+	// the invitation is refused, and without asking it falls back to the
+	// one-time password, saying why.
+	a.want(400, "POST", "/api/organizations", merge(body, J{"AdminEmail": "dana@example.test", "Invite": true}))
+	local := a.ok("POST", "/api/organizations", merge(body, J{"Name": "Local", "AdminEmail": "dana@example.test"}))
+	if local["Invited"] != false || local["TemporaryPassword"] == nil || local["InviteUnavailable"] == "" {
+		t.Fatalf("an address mail cannot reach: %v", local)
+	}
+	// The operator can still choose the one-time password.
+	if asked := a.ok("POST", "/api/organizations", merge(body, J{"Name": "Asked", "AdminEmail": "erin@acme.test", "Invite": false})); asked["Invited"] != false || asked["TemporaryPassword"] == nil {
+		t.Fatalf("password asked for: %v", asked)
+	}
+
+	res := a.ok("POST", "/api/organizations", body)
+	if res["Invited"] != true || res["TemporaryPassword"] != nil || res["AdminEmail"] != "dana@acme.test" {
+		t.Fatalf("created: %v", res)
+	}
+	orgID := res["ID"].(string)
+	first := mails.next(t)
+	if first.to != "dana@acme.test" || first.subject != `Set up "Acme" on Vault` || !strings.Contains(first.body, "https://account.example.test/join#token=") {
+		t.Fatalf("invitation email: %+v", first)
+	}
+	a.want(409, "POST", "/api/organizations", merge(body, J{"Name": "Again"})) // the address is taken
+	pending := func() any {
+		for _, o := range a.ok("GET", "/api/organizations", nil)["Organizations"].([]any) {
+			if o.(J)["ID"] == orgID {
+				if o.(J)["Owner"] != "dana@acme.test" || o.(J)["Members"].(float64) != 1 {
+					t.Fatalf("listed: %v", o)
+				}
+				return o.(J)["OwnerPending"]
+			}
+		}
+		t.Fatal("the organization is not listed")
+		return nil
+	}
+	if pending() != true {
+		t.Fatal("the invited administrator is not shown as pending")
+	}
+
+	// Nobody can sign in to the account before the link is used.
+	anon := c.as("", "")
+	if status, _ := anon.login("dana@acme.test", "anything at all"); status == 200 {
+		t.Fatal("signed in to an account that has no password yet")
+	}
+
+	// Send again: a new link, and the old one stops working.
+	a.want(409, "POST", "/api/organizations/"+local["ID"].(string)+"/invite", nil)
+	a.want(409, "POST", "/api/organizations/nope/invite", nil)
+	if again := a.ok("POST", "/api/organizations/"+orgID+"/invite", nil); again["AdminEmail"] != "dana@acme.test" {
+		t.Fatalf("sent again: %v", again)
+	}
+	token := joinToken(t, mails.next(t))
+	anon.refused("POST", "/core/v4/auth/jwt", J{"Token": joinToken(t, first)}, 422, 2001)
+
+	// The administrator chooses a password; their browser makes the keys.
+	if status, r := joinWith(t, anon, token, "dana's own password", nil); status != 200 {
+		t.Fatalf("join: %d %v", status, r)
+	}
+	anon.refused("POST", "/core/v4/auth/jwt", J{"Token": token}, 422, 2001)
+	a.want(409, "POST", "/api/organizations/"+orgID+"/invite", nil)
+	if pending() != false {
+		t.Fatal("still pending after joining")
+	}
+	dana := c.as("", "")
+	if status, r := dana.login("dana@acme.test", "dana's own password"); status != 200 {
+		t.Fatalf("sign in after joining: %v", r)
+	}
+	if org := dana.ok("GET", "/core/v4/organizations", nil)["Organization"].(J); org["Name"] != "Acme" {
+		t.Fatalf("organization: %v", org)
+	}
+	if u := dana.ok("GET", "/core/v4/users", nil)["User"].(J); u["Role"].(float64) != 2 || u["Private"].(float64) != 1 {
+		t.Fatalf("user: %v", u)
+	}
+	var tenant string
+	st.DB.QueryRow(`SELECT tenant_id FROM users WHERE name='dana@acme.test'`).Scan(&tenant)
+	if tenant != orgID {
+		t.Fatalf("tenant %q, want %q", tenant, orgID)
+	}
 }

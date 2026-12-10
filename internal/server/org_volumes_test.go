@@ -72,7 +72,7 @@ func newOrgWithMembers(t *testing.T) (alice, bob, carol, mallory *client, st *st
 // organization's pool, and is listed to the people who can open it.
 func TestOrganizationSharedDrive(t *testing.T) {
 	alice, bob, carol, mallory, st, orgID := newOrgWithMembers(t)
-	personal, _ := alice.bootstrap()
+	personal, myRoot := alice.bootstrap()
 
 	// Only administrators, with a name and an allowance that fits the pool.
 	body := orgVolumeBody(alice, "Projects", 2000)
@@ -112,8 +112,23 @@ func TestOrganizationSharedDrive(t *testing.T) {
 	bob.bootstrap() // a shared drive does not stand in for "My files"
 
 	// Who sees it: the holder, and every administrator by name.
-	if got := orgVolumeNames(alice, "/drive/organization/volumes"); len(got) != 1 || got["Projects"]["ShareID"] != share || got["Projects"]["VolumeID"] != drive {
+	if got := orgVolumeNames(alice, "/drive/organization/volumes"); len(got) != 1 || got["Projects"]["ShareID"] != share || got["Projects"]["VolumeID"] != drive ||
+		got["Projects"]["LinkID"] != root || got["Projects"]["Holder"] != true {
 		t.Fatalf("holder's shared drives: %v", got)
+	}
+	// The holder is the drive's administrator. Clients read that from a
+	// membership on the root folder; without one they take the drive for a
+	// synced computer, which is read-only. Their own "My files" has none.
+	holderRoot := alice.ok("POST", "/drive/v2/volumes/"+drive+"/links", J{"LinkIDs": []string{root}})["Links"].([]any)[0].(J)
+	if m, _ := holderRoot["Membership"].(J); m == nil || m["ShareID"] != share || m["Permissions"].(float64) != 22 ||
+		m["SharePassphrase"] != "org-share-pass" || m["ShareKey"] != "org-share-key" || m["AddressID"] != body["AddressID"] {
+		t.Fatalf("holder's membership on the drive's root: %v", holderRoot["Membership"])
+	}
+	if holderRoot["Sharing"] == nil {
+		t.Fatalf("drive root has no sharing block: %v", holderRoot)
+	}
+	if own := alice.ok("POST", "/drive/v2/volumes/"+personal+"/links", J{"LinkIDs": []string{myRoot}})["Links"].([]any)[0].(J); own["Membership"] != nil {
+		t.Fatalf("own root folder got a membership: %v", own["Membership"])
 	}
 	if got := orgVolumeNames(bob, "/drive/organization/volumes"); len(got) != 1 || got["Ops"] == nil {
 		t.Fatalf("bob's shared drives: %v", got)
@@ -139,7 +154,7 @@ func TestOrganizationSharedDrive(t *testing.T) {
 	// People join it as members of its main share.
 	joinDrive(alice, "alice@example.test", share, carol, "carol@example.test", 6)
 	got := orgVolumeNames(carol, "/drive/organization/volumes")
-	if len(got) != 1 || got["Projects"]["ShareID"] != share {
+	if len(got) != 1 || got["Projects"]["ShareID"] != share || got["Projects"]["LinkID"] != root || got["Projects"]["Holder"] != false {
 		t.Fatalf("carol's shared drives: %v", got)
 	}
 	if sh := carol.ok("GET", "/drive/shares/"+share, nil); sh["VolumeID"] != drive || sh["VolumeType"].(float64) != 3 || sh["AddressID"] != carol.primaryAddressID() {
@@ -222,4 +237,111 @@ func TestOrganizationSharedDriveNeedsPlans(t *testing.T) {
 			t.Fatalf("%s: %v", path, got)
 		}
 	}
+}
+
+// The managers of a shared drive rename and delete it. Renaming changes the
+// listed name and, when the client sends one, the root folder's encrypted
+// name. Deleting it ends every member's access, removes its contents and
+// gives its allowance back to the organization.
+func TestOrganizationSharedDriveRenameAndDelete(t *testing.T) {
+	alice, bob, carol, mallory, st, orgID := newOrgWithMembers(t)
+	alice.bootstrap()
+	vol := alice.ok("POST", "/drive/organization/volumes", orgVolumeBody(alice, "Projects", 2000))["Volume"].(J)
+	drive, share := vol["VolumeID"].(string), vol["Share"].(J)["ShareID"].(string)
+	root := vol["Share"].(J)["LinkID"].(string)
+	alice.ok("POST", "/drive/organization/volumes", orgVolumeBody(alice, "Ops", 1000))
+	joinDrive(alice, "alice@example.test", share, carol, "carol@example.test", 6)
+	joinDrive(alice, "alice@example.test", share, bob, "bob@example.test", 22)
+	path := "/drive/organization/volumes/" + drive
+
+	// Who may: an administrator of the organization who manages the drive.
+	rename := J{"VolumeName": "Plans", "Name": "enc:plans", "NameSignatureEmail": "alice@example.test"}
+	alice.as("", "").refused("PUT", path, rename, 401, 401)
+	carol.refused("PUT", path, rename, 403, 2011)   // a member, but not an administrator
+	mallory.refused("PUT", path, rename, 422, 2501) // another organization's administrator
+	alice.refused("PUT", "/drive/organization/volumes/nope", rename, 422, 2501)
+	alice.refused("PUT", path, J{"VolumeName": "  "}, 422, 2001)
+	alice.refused("PUT", path, J{"VolumeName": "Plans", "Name": ""}, 422, 2001)
+	alice.refused("PUT", path, J{"VolumeName": "Ops"}, 422, 2500)
+
+	v := alice.ok("PUT", path, rename)["Volume"].(J)
+	if v["VolumeID"] != drive {
+		t.Fatalf("renamed drive: %v", v)
+	}
+	if got := orgVolumeNames(carol, "/drive/organization/volumes"); got["Plans"] == nil || got["Projects"] != nil {
+		t.Fatalf("carol's drives after the rename: %v", got)
+	}
+	l := alice.ok("POST", "/drive/v2/volumes/"+drive+"/links", J{"LinkIDs": []string{root}})["Links"].([]any)[0].(J)["Link"].(J)
+	if l["Name"] != "enc:plans" {
+		t.Fatalf("root folder after the rename: %v", l)
+	}
+	// Bob manages it as a member with full rights; the name only is fine.
+	bob.ok("PUT", path, J{"VolumeName": "Plans 2026"})
+	if got := orgVolumeNames(alice, "/drive/organization/volumes"); got["Plans 2026"] == nil {
+		t.Fatalf("alice's drives after bob's rename: %v", got)
+	}
+	var acts int
+	st.DB.QueryRow(`SELECT COUNT(*) FROM activity WHERE volume_id=? AND action='rename'`, drive).Scan(&acts)
+	if acts != 1 {
+		t.Fatalf("rename activities: %d", acts)
+	}
+	// The members' activity shows what happens in the drive.
+	alice.folder(drive, root, "minutes")
+	found := map[string]bool{}
+	for _, a := range carol.ok("GET", "/drive/v2/activity", nil)["Activities"].([]any) {
+		if a := a.(J); a["VolumeID"] == drive && a["VolumeType"].(float64) == 3 {
+			found[a["Action"].(string)] = true
+		}
+	}
+	if !found["rename"] || !found["folder.create"] {
+		t.Fatalf("carol's activity in the drive: %v", found)
+	}
+
+	// Deleting it.
+	alice.smallFile(drive, root, "report")
+	carol.folder(drive, root, "notes")
+	carol.refused("DELETE", path, nil, 403, 2011)
+	mallory.refused("DELETE", path, nil, 422, 2501)
+	alice.ok("DELETE", path, nil)
+	alice.refused("DELETE", path, nil, 422, 2501)
+	alice.refused("PUT", path, J{"VolumeName": "Back"}, 422, 2501)
+	for _, c := range []*client{alice, bob, carol} {
+		if got := orgVolumeNames(c, "/drive/organization/volumes"); got["Plans 2026"] != nil {
+			t.Fatalf("a deleted drive is still listed: %v", got)
+		}
+		c.refused("GET", "/drive/volumes/"+drive, nil, 422, 2501)
+		c.refused("GET", "/drive/shares/"+share, nil, 422, 2501)
+	}
+	// Its history goes with it, also the invitations addressed to people.
+	for _, c := range []*client{alice, bob, carol} {
+		for _, a := range c.ok("GET", "/drive/v2/activity", nil)["Activities"].([]any) {
+			if a.(J)["VolumeID"] == drive {
+				t.Fatalf("activity of a deleted drive: %v", a)
+			}
+		}
+	}
+	if got := orgVolumeNames(alice, "/drive/organization/volumes/admin"); len(got) != 1 || got["Ops"] == nil {
+		t.Fatalf("administrator's list after the delete: %v", got)
+	}
+	var links, members, blocks int
+	st.DB.QueryRow(`SELECT COUNT(*) FROM links WHERE volume_id=?`, drive).Scan(&links)
+	st.DB.QueryRow(`SELECT COUNT(*) FROM members WHERE share_id=?`, share).Scan(&members)
+	st.DB.QueryRow(`SELECT COUNT(*) FROM blocks WHERE revision_id=''`).Scan(&blocks)
+	if links != 0 || members != 0 || blocks != 0 {
+		t.Fatalf("left behind: %d links, %d members, %d blocks", links, members, blocks)
+	}
+	var allowance int64
+	st.DB.QueryRow(`SELECT COALESCE(SUM(max_space),0) FROM volumes WHERE org_id=? AND state=1`, orgID).Scan(&allowance)
+	if allowance != 1000 {
+		t.Fatalf("allowance still taken by the organization's drives: %d", allowance)
+	}
+	// Its name is free again.
+	alice.ok("POST", "/drive/organization/volumes", orgVolumeBody(alice, "Plans 2026", 2000))
+
+	// A deleted drive does not keep its holder in the organization: there
+	// is nothing left to hand over.
+	bobs := bob.ok("POST", "/drive/organization/volumes", orgVolumeBody(bob, "Bob's", 1000))["Volume"].(J)
+	bob.ok("DELETE", "/drive/organization/volumes/"+bobs["VolumeID"].(string), nil)
+	alice.ok("PUT", "/core/v4/users/unlock", alice.proof("correct horse"))
+	alice.ok("DELETE", "/core/v4/members/m-bob", nil)
 }

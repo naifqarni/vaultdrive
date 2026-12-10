@@ -112,6 +112,7 @@ func (s *Server) AdminHandler(token string) (http.Handler, error) {
 	a.handle(mux, "POST /api/organizations/{id}/suspend", a.orgSuspend(true))
 	a.handle(mux, "POST /api/organizations/{id}/unsuspend", a.orgSuspend(false))
 	a.handle(mux, "DELETE /api/organizations/{id}", a.deleteOrg)
+	a.handle(mux, "POST /api/organizations/{id}/invite", a.resendOrgInvite)
 	a.handle(mux, "GET /api/organizations/{id}/sso", a.orgSSO)
 	a.handle(mux, "PUT /api/organizations/{id}/sso", a.setOrgSSO)
 	a.handle(mux, "DELETE /api/organizations/{id}/sso", a.deleteOrgSSO)
@@ -641,7 +642,8 @@ func (a *adminAPI) organizations(r *http.Request) (any, error) {
 		(SELECT COUNT(*) FROM org_members m JOIN users u ON u.id=m.user_id WHERE m.org_id=o.id AND u.suspended<>0),
 		COALESCE((SELECT SUM(vu.bytes) FROM volume_usage vu JOIN volumes v ON v.id=vu.volume_id WHERE v.tenant_id=o.id),0),
 		COALESCE((SELECT SUM(u.max_space) FROM users u WHERE u.tenant_id=o.id),0),
-		COALESCE((SELECT a.email FROM org_members m JOIN addresses a ON a.user_id=m.user_id WHERE m.org_id=o.id AND m.owner=1 ORDER BY a.ord LIMIT 1),'')
+		COALESCE((SELECT a.email FROM org_members m JOIN addresses a ON a.user_id=m.user_id WHERE m.org_id=o.id AND m.owner=1 ORDER BY a.ord LIMIT 1),''),
+		(SELECT COUNT(*) FROM org_members m JOIN org_join_tokens t ON t.member_id=m.id WHERE m.org_id=o.id AND m.owner=1)
 		FROM organizations o `+where+` ORDER BY o.created DESC, o.id LIMIT ? OFFSET ?`, append(args, adminPageSize, offset)...)
 	if err != nil {
 		return nil, err
@@ -650,8 +652,8 @@ func (a *adminAPI) organizations(r *http.Request) (any, error) {
 	list := []J{}
 	for rows.Next() {
 		var id, name, owner string
-		var created, maxSpace, maxMembers, members, invited, suspended, used, allocated int64
-		if err := rows.Scan(&id, &name, &created, &maxSpace, &maxMembers, &members, &invited, &suspended, &used, &allocated, &owner); err != nil {
+		var created, maxSpace, maxMembers, members, invited, suspended, used, allocated, ownerPending int64
+		if err := rows.Scan(&id, &name, &created, &maxSpace, &maxMembers, &members, &invited, &suspended, &used, &allocated, &owner, &ownerPending); err != nil {
 			return nil, err
 		}
 		// CustomLimits tells the panel which limits are the organization's
@@ -666,7 +668,10 @@ func (a *adminAPI) organizations(r *http.Request) (any, error) {
 		list = append(list, J{"ID": id, "Name": name, "CreateTime": created, "Members": members, "Invited": invited,
 			"SuspendedMembers": suspended, "Suspended": members > 0 && suspended == members,
 			"UsedSpace": used, "AllocatedSpace": allocated, "MaxSpace": maxSpace, "MaxMembers": maxMembers,
-			"CustomLimits": custom, "Owner": owner})
+			"CustomLimits": custom, "Owner": owner,
+			// OwnerPending: the first administrator was invited by email and
+			// has not chosen a password yet.
+			"OwnerPending": ownerPending > 0})
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
@@ -679,32 +684,11 @@ func (a *adminAPI) organizations(r *http.Request) (any, error) {
 // orgSSO shows an organization's identity provider, without its secret,
 // and what the operator needs to finish setting it up.
 func (a *adminAPI) orgSSO(r *http.Request) (any, error) {
-	id := r.PathValue("id")
-	var orgKey, fpSig sql.NullString
-	err := a.s.st.DB.QueryRowContext(r.Context(), `SELECT private_key, fingerprint_signature FROM organizations WHERE id=?`, id).Scan(&orgKey, &fpSig)
+	out, err := a.s.ssoStatus(r.Context(), r.PathValue("id"))
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, adminErr(http.StatusNotFound, "No such organization")
 	}
-	if err != nil {
-		return nil, err
-	}
-	out := J{"SSO": nil, "Ready": orgKey.Valid && fpSig.Valid, "CallbackPath": "/api/auth/sso/callback", "CallbackURL": ""}
-	if a.s.cfg.PublicURL != "" {
-		out["CallbackURL"] = ssoRedirectURI(appURLFrom(strings.TrimRight(a.s.cfg.PublicURL, "/"), "account"))
-	}
-	p, err := scanSSOProvider(a.s.st.DB.QueryRowContext(r.Context(), `SELECT `+ssoProviderColumns+` FROM sso_providers WHERE org_id=?`, id))
-	if errors.Is(err, sql.ErrNoRows) {
-		return out, nil
-	}
-	if err != nil {
-		return nil, err
-	}
-	var members int64
-	if err := a.s.st.DB.QueryRowContext(r.Context(), `SELECT COUNT(*) FROM users WHERE tenant_id=? AND sso=1`, id).Scan(&members); err != nil {
-		return nil, err
-	}
-	out["SSO"] = J{"Domain": p.domain, "Issuer": p.issuer, "ClientID": p.clientID, "Enabled": p.enabled, "Members": members}
-	return out, nil
+	return out, err
 }
 
 // setOrgSSO sets an organization's OpenID Connect provider. The provider
@@ -714,7 +698,7 @@ func (a *adminAPI) setOrgSSO(r *http.Request) (any, error) {
 	id := r.PathValue("id")
 	var req struct {
 		Domain, Issuer, ClientID, ClientSecret string
-		Enabled                                *bool
+		Enabled, Required                      *bool
 	}
 	if err := json.NewDecoder(http.MaxBytesReader(nil, r.Body, 16<<10)).Decode(&req); err != nil {
 		return nil, adminErr(http.StatusBadRequest, "Invalid request")
@@ -759,9 +743,18 @@ func (a *adminAPI) setOrgSSO(r *http.Request) (any, error) {
 				return err
 			}
 		}
-		_, err := tx.Exec(`INSERT INTO sso_providers(org_id,domain,issuer,client_id,client_secret,enabled,created) VALUES(?,?,?,?,?,?,?)
+		// Left out, the policy stays as it is (off for a new provider).
+		var required bool
+		if err := tx.QueryRow(`SELECT required FROM sso_providers WHERE org_id=?`, id).Scan(&required); err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return err
+		}
+		if req.Required != nil {
+			required = *req.Required
+		}
+		_, err := tx.Exec(`INSERT INTO sso_providers(org_id,domain,issuer,client_id,client_secret,enabled,required,created) VALUES(?,?,?,?,?,?,?,?)
 			ON CONFLICT(org_id) DO UPDATE SET domain=excluded.domain, issuer=excluded.issuer, client_id=excluded.client_id,
-			client_secret=excluded.client_secret, enabled=excluded.enabled`, id, domain, issuer, clientID, secret, boolInt(enabled), store.Now())
+			client_secret=excluded.client_secret, enabled=excluded.enabled, required=excluded.required`,
+			id, domain, issuer, clientID, secret, boolInt(enabled), boolInt(required), store.Now())
 		return err
 	})
 	if err != nil {

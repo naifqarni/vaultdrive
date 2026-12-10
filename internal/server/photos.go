@@ -121,6 +121,19 @@ func ownerAccess(userID, volumeID string) *access {
 	return &access{userID: userID, volumeID: volumeID, owner: true, roots: map[string]int{}}
 }
 
+// photoAccess resolves the caller's rights in the photos volume in the path:
+// its owner, or a member of an album shared from it.
+func (c *ctx) photoAccess() (*access, error) {
+	a, err := c.access()
+	if err != nil {
+		return nil, err
+	}
+	if volumeType(c.s.st.DB, a.volumeID) != volumeTypePhotos {
+		return nil, errf(http.StatusUnprocessableEntity, codeNotExists, "Volume does not exist, or is not photo volume")
+	}
+	return a, nil
+}
+
 // photoVolume checks that the volume in the path is a photos volume of the caller.
 func (c *ctx) photoVolume() (string, error) {
 	volumeID, err := c.ownVolume()
@@ -324,9 +337,10 @@ func relatedPhotoIDs(q querier, mainID string) ([]string, error) {
 }
 
 // relatedItems renders the secondary photos of a main photo for listings.
-// Inside an album the name hash is the album copy when there is one.
+// Inside an album the name and content hashes are the album copy's when there
+// is one: added photos carry hashes keyed with the album's NodeHashKey.
 func relatedItems(q querier, mainID, albumID string) ([]J, error) {
-	rows, err := q.Query(`SELECT l.id, p.capture_time, p.content_hash, COALESCE(ap.name_hash, l.name_hash, '')
+	rows, err := q.Query(`SELECT l.id, p.capture_time, COALESCE(ap.content_hash, p.content_hash), COALESCE(ap.name_hash, l.name_hash, '')
 		FROM photos p JOIN links l ON l.id=p.link_id LEFT JOIN album_photos ap ON ap.link_id=l.id AND ap.album_id=?
 		WHERE p.main_link_id=? AND l.state=1 ORDER BY l.seq`, albumID, mainID)
 	if err != nil {
@@ -473,6 +487,64 @@ func photoAlbumsOf(q querier, l *link, contentHash string) ([]J, error) {
 	return out, nil
 }
 
+// memberPhotoView adapts a photo's details for an album member, who cannot
+// see the owner's photos root. A photo that was added to a shared album
+// (not uploaded into it) is shown as Proton does: with no parent, and with
+// the name and passphrase that were encrypted to the album's key when it was
+// added, so that the client unlocks it through the album (Photo.Albums).
+// Albums the member is not in are left out of the list.
+func (s *Server) memberPhotoView(q querier, a *access, l *link, link J, albums []J) ([]J, error) {
+	parentVisible := false
+	if l.ParentID.Valid {
+		p, err := a.perms(q, l.ParentID.String)
+		if err != nil {
+			return nil, err
+		}
+		parentVisible = p != 0
+	}
+	shared, err := a.sharedAlbumsOf(q, l.ID)
+	if err != nil {
+		return nil, err
+	}
+	keep := map[string]bool{}
+	for _, id := range shared {
+		keep[id] = true
+	}
+	if parentVisible {
+		keep[l.ParentID.String] = true
+	}
+	visible := []J{}
+	for _, al := range albums {
+		if keep[al["AlbumLinkID"].(string)] {
+			visible = append(visible, al)
+		}
+	}
+	if parentVisible || len(shared) == 0 {
+		return visible, nil
+	}
+	var name, hash, pass string
+	var passSig, sigEmail, nameSigEmail sql.NullString
+	if err := q.QueryRow(`SELECT name, name_hash, node_passphrase, node_passphrase_sig, signature_email, name_signature_email
+		FROM album_photos WHERE album_id=? AND link_id=?`, shared[0], l.ID).
+		Scan(&name, &hash, &pass, &passSig, &sigEmail, &nameSigEmail); err != nil {
+		return nil, err
+	}
+	link["ParentLinkID"], link["Name"], link["NameHash"], link["NodePassphrase"] = nil, name, hash, pass
+	link["NameSignatureEmail"] = nullStr(nameSigEmail)
+	// Re-encrypting the passphrase to the album's key keeps its plaintext, so
+	// the photo's own passphrase signature still holds unless one was sent.
+	if passSig.Valid && passSig.String != "" {
+		link["NodePassphraseSignature"], link["SignatureEmail"] = passSig.String, nullStr(sigEmail)
+	}
+	// The album the client unlocks the photo with comes first.
+	for i, al := range visible {
+		if al["AlbumLinkID"] == shared[0] {
+			visible[0], visible[i] = visible[i], visible[0]
+		}
+	}
+	return visible, nil
+}
+
 // photoLinkJSON renders a link of a photos volume: a photo, an album or a folder.
 func (s *Server) photoLinkJSON(q querier, a *access, l *link, email string) (J, error) {
 	switch l.Type {
@@ -532,6 +604,11 @@ func (s *Server) photoLinkJSON(q querier, a *access, l *link, email string) (J, 
 		if err != nil {
 			return nil, err
 		}
+		if !a.owner {
+			if albums, err = s.memberPhotoView(q, a, l, out["Link"].(J), albums); err != nil {
+				return nil, err
+			}
+		}
 		photo["CaptureTime"], photo["MainPhotoLinkID"], photo["ContentHash"] = p.CaptureTime, nullStr(p.Main), p.ContentHash
 		photo["RelatedPhotosLinkIDs"], photo["Albums"], photo["Tags"] = related, albums, tags
 		out["Photo"] = photo
@@ -546,16 +623,71 @@ func (s *Server) photoLinkJSON(q querier, a *access, l *link, email string) (J, 
 	return out, nil
 }
 
+// albumMIMEType is the MIME type albums carry (ALBUM_MEDIA_TYPE in the SDK).
+// The iOS Link model requires a string, so an album never sends null.
+const albumMIMEType = "Album"
+
+// legacyAlbumProperties fills the album fields of a flat (legacy) link:
+// AlbumProperties and the album MIME type, with no file or folder properties.
+func legacyAlbumProperties(q querier, l *link, out J) error {
+	_, al, err := getAlbum(q, l.VolumeID, l.ID)
+	if err != nil {
+		return err
+	}
+	count, err := albumPhotoCount(q, l.ID)
+	if err != nil {
+		return err
+	}
+	out["MIMEType"], out["XAttr"] = albumMIMEType, nullStr(l.XAttr)
+	out["AlbumProperties"] = J{"Locked": al.Locked, "CoverLinkID": nullStr(al.Cover), "LastActivityTime": al.LastActivity,
+		"PhotoCount": count, "NodeHashKey": nullStr(l.HashKey)}
+	return nil
+}
+
+// legacyPhotoProperties fills the photo fields of a flat (legacy) file link
+// on a photos volume: PhotoProperties and the Photo of the active revision.
+// Files without photo metadata (drafts, regular volumes) are left as they are.
+func legacyPhotoProperties(q querier, l *link, out, fileProps J) error {
+	p, err := getPhoto(q, l.ID)
+	if errors.Is(err, errNotFound) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	albums, err := photoAlbumsOf(q, l, p.ContentHash)
+	if err != nil {
+		return err
+	}
+	tags, err := photoTags(q, l.ID)
+	if err != nil {
+		return err
+	}
+	out["PhotoProperties"] = J{"Albums": albums, "Tags": tags}
+	if rev, ok := fileProps["ActiveRevision"].(J); ok {
+		related, err := relatedPhotoIDs(q, l.ID)
+		if err != nil {
+			return err
+		}
+		rev["Photo"] = J{"LinkID": l.ID, "CaptureTime": p.CaptureTime, "MainPhotoLinkID": nullStr(p.Main),
+			"RelatedPhotosLinkIDs": related, "Hash": l.NameHash.String, "ContentHash": p.ContentHash, "Exif": nil}
+	}
+	return nil
+}
+
 func (s *Server) loadPhotoLinks(c *ctx) (J, error) {
-	volumeID, err := c.photoVolume()
+	a, err := c.photoAccess()
 	if err != nil {
 		return nil, err
 	}
+	volumeID := a.volumeID
 	ids, err := c.linkIDs()
 	if err != nil {
 		return nil, err
 	}
-	email, err := s.primaryEmail(c.userID)
+	// Members of an album shared from this volume read its album and photos
+	// too (memberPhotoView); links carry the owner's address either way.
+	email, err := s.ownerEmail(volumeID)
 	if err != nil {
 		return nil, err
 	}
@@ -568,7 +700,17 @@ func (s *Server) loadPhotoLinks(c *ctx) (J, error) {
 		if err != nil {
 			return nil, err
 		}
-		j, err := s.photoLinkJSON(s.st.DB, ownerAccess(c.userID, volumeID), l, email)
+		if !a.owner {
+			if err := a.need(s.st.DB, id, permRead); errors.Is(err, errNotFound) {
+				continue
+			} else if err != nil {
+				return nil, err
+			}
+			if l.State == stateDraft {
+				continue
+			}
+		}
+		j, err := s.photoLinkJSON(s.st.DB, a, l, email)
 		if err != nil {
 			return nil, err
 		}
@@ -1345,7 +1487,7 @@ func (s *Server) insertAlbum(volumeID, parentID string, a *newAlbum) (J, error) 
 		if n >= maxAlbumsPerVolume {
 			return errf(http.StatusUnprocessableEntity, codeAlbumLimit, "Limit of albums per volume reached")
 		}
-		if err := nameConflict(tx, volumeID, root, a.Hash, ""); err != nil {
+		if err := albumLinkNameConflict(tx, volumeID, root, a.Hash, ""); err != nil {
 			return err
 		}
 		if err := s.checkLinkCap(tx, volumeID, 1); err != nil {
@@ -1460,7 +1602,7 @@ func (s *Server) updateAlbum(c *ctx) (J, error) {
 				if ln.OriginalHash == nil || *ln.OriginalHash != l.NameHash.String {
 					return errf(http.StatusUnprocessableEntity, codeInvalidRequirements, "The item was changed in the meantime")
 				}
-				if err := nameConflict(tx, volumeID, l.ParentID.String, *ln.Hash, l.ID); err != nil {
+				if err := albumLinkNameConflict(tx, volumeID, l.ParentID.String, *ln.Hash, l.ID); err != nil {
 					return err
 				}
 				nameSig := nullStr(l.NameSigEmail)
@@ -1520,9 +1662,15 @@ func (s *Server) deleteAlbum(c *ctx) (J, error) {
 }
 
 func (s *Server) listAlbumChildren(c *ctx) (J, error) {
-	volumeID, err := c.photoVolume()
+	a, err := c.photoAccess()
 	if err != nil {
 		return nil, err
+	}
+	volumeID := a.volumeID
+	if !a.owner {
+		if err := a.need(s.st.DB, c.r.PathValue("linkID"), permRead); err != nil {
+			return nil, err
+		}
 	}
 	album, _, err := getAlbum(s.st.DB, volumeID, c.r.PathValue("linkID"))
 	if err != nil {
@@ -1545,7 +1693,7 @@ func (s *Server) listAlbumChildren(c *ctx) (J, error) {
 		tag = t
 	}
 	rows, err := s.st.DB.Query(`
-		SELECT l.id, COALESCE(l.active_revision_id,''), l.state, p.capture_time, p.content_hash, ap.name_hash, ap.added, 0, l.seq
+		SELECT l.id, COALESCE(l.active_revision_id,''), l.state, p.capture_time, ap.content_hash, ap.name_hash, ap.added, 0, l.seq
 		FROM album_photos ap JOIN links l ON l.id=ap.link_id JOIN photos p ON p.link_id=l.id
 		WHERE ap.album_id=?1 AND p.main_link_id IS NULL AND l.state IN (1,2)
 		UNION ALL
@@ -1713,6 +1861,25 @@ func (s *Server) addToAlbum(c *ctx) (J, error) {
 	return J{"Code": codeOKMany, "Responses": responses}, nil
 }
 
+// albumLinkNameConflict checks the name hash of an album being created or
+// renamed. Album names may repeat: the iOS app's UpdateAlbumRequest says
+// duplicate album names are allowed, and Proton's API lists no 2500 for
+// creating or updating an album. An album still may not take the name of a
+// photo or folder beside it in the photos root.
+func albumLinkNameConflict(q querier, volumeID, parentID, hash, exceptID string) error {
+	var id string
+	err := q.QueryRow(`SELECT id FROM links WHERE volume_id=? AND parent_id=? AND name_hash=? AND state IN (0,1) AND id<>? AND type<>? LIMIT 1`,
+		volumeID, parentID, hash, exceptID, linkAlbum).Scan(&id)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	return &apiError{Status: http.StatusUnprocessableEntity, Code: codeAlreadyExists,
+		Message: "A file or folder with that name already exists", Details: J{"ConflictLinkID": id}}
+}
+
 // albumNameConflict reports a name hash already used in an album, by an
 // added photo or by one uploaded into it.
 func albumNameConflict(q querier, volumeID, albumID, hash string) error {
@@ -1825,6 +1992,63 @@ func (s *Server) findAlbumDuplicates(c *ctx) (J, error) {
 
 // albumsSharedWithMe lists albums other users shared with the caller. Sharing
 // between users is not implemented yet, so the list is empty.
+// albumsSharedWithMe lists the albums other people shared with the caller
+// (a membership of the album's share), as listAlbums does for one's own.
+// Pages follow the membership order; AnchorID is the last album's LinkID.
 func (s *Server) albumsSharedWithMe(c *ctx) (J, error) {
-	return J{"Albums": []J{}, "AnchorID": nil, "More": false}, nil
+	var after int64
+	if anchor := c.r.URL.Query().Get("AnchorID"); anchor != "" {
+		if err := s.st.DB.QueryRow(`SELECT m.rowid FROM members m JOIN shares sh ON sh.id=m.share_id
+			WHERE m.user_id=? AND sh.link_id=? ORDER BY m.rowid LIMIT 1`, c.userID, anchor).Scan(&after); err != nil {
+			return nil, errBadInput
+		}
+	}
+	rows, err := s.st.DB.Query(`SELECT l.volume_id, l.id, MIN(m.rowid) FROM members m
+		JOIN shares sh ON sh.id=m.share_id
+		JOIN links l ON l.id=sh.link_id AND l.volume_id=sh.volume_id
+		JOIN albums al ON al.link_id=l.id
+		JOIN volumes v ON v.id=l.volume_id
+		WHERE m.user_id=? AND v.user_id<>? AND v.state=1 AND l.state=1
+		GROUP BY l.volume_id, l.id HAVING MIN(m.rowid)>? ORDER BY MIN(m.rowid) LIMIT ?`,
+		c.userID, c.userID, after, childrenPageSize+1)
+	if err != nil {
+		return nil, err
+	}
+	type ref struct{ volumeID, linkID string }
+	var refs []ref
+	for rows.Next() {
+		var r ref
+		var seq int64
+		if err := rows.Scan(&r.volumeID, &r.linkID, &seq); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		refs = append(refs, r)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	more := len(refs) > childrenPageSize
+	var anchor any
+	if more {
+		refs = refs[:childrenPageSize]
+		anchor = refs[len(refs)-1].linkID
+	}
+	albums := []J{}
+	for _, r := range refs {
+		l, al, err := getAlbum(s.st.DB, r.volumeID, r.linkID)
+		if errors.Is(err, errNotFound) {
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		j, err := albumSummary(s.st.DB, l, al)
+		if err != nil {
+			return nil, err
+		}
+		albums = append(albums, j)
+	}
+	return J{"Albums": albums, "AnchorID": anchor, "More": more}, nil
 }

@@ -60,6 +60,17 @@ var orgEventNames = map[string]struct {
 	"organization.require_2fa":     {"Two-factor authentication required", 0},
 	"organization.require_2fa_off": {"Two-factor authentication no longer required", 0},
 	"organization.key_activate":    {"Organization key activated", 0},
+	"organization.link_request":    {"Link with another organization requested", 0},
+	"organization.link_accept":     {"Link with another organization accepted", 0},
+	"organization.link_accepted":   {"Other organization accepted the link", 0},
+	"organization.link_remove":     {"Link with another organization removed", 0},
+	"organization.link_removed":    {"Other organization removed the link", 0},
+	"organization.sharing_policy":  {"Sharing outside the organization changed", 0},
+	"organization.guest_create":    {"Guest account created", 0},
+	"organization.guest_remove":    {"Guest account removed", 0},
+	"drive.share_outside_refused":  {"Sharing outside the organization refused", 0},
+	"organization.sso_change":      {"Single sign-on settings changed", 0},
+	"sso.member_converted":         {"User moved to single sign-on", 0},
 	"sso.member_created":           {"User created by single sign-on", 0},
 
 	"drive.org_volume_create":   {"Shared drive created", 0},
@@ -73,11 +84,18 @@ var orgEventNames = map[string]struct {
 	"drive.public_link_delete":  {"Public link deleted", 0},
 	"drive.delete_permanently":  {"Items deleted permanently", 0},
 	"drive.empty_trash":         {"Trash emptied", 0},
+	"drive.watermark_change":    {"Watermark of a shared item changed", 0},
+	"drive.file_view":           {"File viewed", 0},
+	"drive.file_download":       {"File downloaded", 0},
+	"drive.file_print":          {"File printed", 0},
 
-	"operator.org_create":      {"Organization created by the server operator", 0},
-	"operator.org_limits":      {"Limits changed by the server operator", 0},
-	"operator.org_sso":         {"Single sign-on set by the server operator", 0},
-	"operator.org_sso_removed": {"Single sign-on removed by the server operator", 0},
+	"organization.watermark_change": {"Organization watermark changed", 0},
+
+	"operator.org_create":        {"Organization created by the server operator", 0},
+	"operator.org_invite_resent": {"Administrator's invitation sent again by the server operator", 0},
+	"operator.org_limits":        {"Limits changed by the server operator", 0},
+	"operator.org_sso":           {"Single sign-on set by the server operator", 0},
+	"operator.org_sso_removed":   {"Single sign-on removed by the server operator", 0},
 }
 
 // orgEventName is the name of an action, also of one added after this list.
