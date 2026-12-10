@@ -112,6 +112,7 @@ func (s *Server) AdminHandler(token string) (http.Handler, error) {
 	a.handle(mux, "POST /api/organizations/{id}/suspend", a.orgSuspend(true))
 	a.handle(mux, "POST /api/organizations/{id}/unsuspend", a.orgSuspend(false))
 	a.handle(mux, "DELETE /api/organizations/{id}", a.deleteOrg)
+	a.handle(mux, "POST /api/organizations/{id}/invite", a.resendOrgInvite)
 	a.handle(mux, "GET /api/organizations/{id}/sso", a.orgSSO)
 	a.handle(mux, "PUT /api/organizations/{id}/sso", a.setOrgSSO)
 	a.handle(mux, "DELETE /api/organizations/{id}/sso", a.deleteOrgSSO)
@@ -641,7 +642,8 @@ func (a *adminAPI) organizations(r *http.Request) (any, error) {
 		(SELECT COUNT(*) FROM org_members m JOIN users u ON u.id=m.user_id WHERE m.org_id=o.id AND u.suspended<>0),
 		COALESCE((SELECT SUM(vu.bytes) FROM volume_usage vu JOIN volumes v ON v.id=vu.volume_id WHERE v.tenant_id=o.id),0),
 		COALESCE((SELECT SUM(u.max_space) FROM users u WHERE u.tenant_id=o.id),0),
-		COALESCE((SELECT a.email FROM org_members m JOIN addresses a ON a.user_id=m.user_id WHERE m.org_id=o.id AND m.owner=1 ORDER BY a.ord LIMIT 1),'')
+		COALESCE((SELECT a.email FROM org_members m JOIN addresses a ON a.user_id=m.user_id WHERE m.org_id=o.id AND m.owner=1 ORDER BY a.ord LIMIT 1),''),
+		(SELECT COUNT(*) FROM org_members m JOIN org_join_tokens t ON t.member_id=m.id WHERE m.org_id=o.id AND m.owner=1)
 		FROM organizations o `+where+` ORDER BY o.created DESC, o.id LIMIT ? OFFSET ?`, append(args, adminPageSize, offset)...)
 	if err != nil {
 		return nil, err
@@ -650,8 +652,8 @@ func (a *adminAPI) organizations(r *http.Request) (any, error) {
 	list := []J{}
 	for rows.Next() {
 		var id, name, owner string
-		var created, maxSpace, maxMembers, members, invited, suspended, used, allocated int64
-		if err := rows.Scan(&id, &name, &created, &maxSpace, &maxMembers, &members, &invited, &suspended, &used, &allocated, &owner); err != nil {
+		var created, maxSpace, maxMembers, members, invited, suspended, used, allocated, ownerPending int64
+		if err := rows.Scan(&id, &name, &created, &maxSpace, &maxMembers, &members, &invited, &suspended, &used, &allocated, &owner, &ownerPending); err != nil {
 			return nil, err
 		}
 		// CustomLimits tells the panel which limits are the organization's
@@ -666,7 +668,10 @@ func (a *adminAPI) organizations(r *http.Request) (any, error) {
 		list = append(list, J{"ID": id, "Name": name, "CreateTime": created, "Members": members, "Invited": invited,
 			"SuspendedMembers": suspended, "Suspended": members > 0 && suspended == members,
 			"UsedSpace": used, "AllocatedSpace": allocated, "MaxSpace": maxSpace, "MaxMembers": maxMembers,
-			"CustomLimits": custom, "Owner": owner})
+			"CustomLimits": custom, "Owner": owner,
+			// OwnerPending: the first administrator was invited by email and
+			// has not chosen a password yet.
+			"OwnerPending": ownerPending > 0})
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
