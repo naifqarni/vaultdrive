@@ -42,7 +42,11 @@
   </section>
 
   <section id="tab-orgs" hidden>
-    <input id="org-search" type="search" placeholder="Search by name">
+    <div class="row">
+      <input id="org-search" type="search" placeholder="Search by name">
+      <button id="org-new">Create organization</button>
+    </div>
+    <div id="org-create"></div>
     <table>
       <thead><tr><th>Organization</th><th>Users</th><th>Storage</th><th class="wide">Owner</th><th class="wide">Created</th></tr></thead>
       <tbody id="orgs"></tbody>
