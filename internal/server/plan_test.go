@@ -66,7 +66,7 @@ func TestPlanDefault(t *testing.T) {
 	}
 	s4 := sub["Subscription"].(J)
 	p := s4["Plans"].([]any)[0].(J)
-	if p["Name"] != server.DefaultPlan || p["Type"].(float64) != 1 || p["Title"] != "Proton Business Suite" || s4["Amount"].(float64) != 0 {
+	if p["Name"] != server.DefaultPlan || p["Type"].(float64) != 1 || p["Title"] != "vaultdrive Business Suite" || s4["Amount"].(float64) != 0 {
 		t.Fatalf("v4 subscription: %v", s4)
 	}
 	if s4["PeriodEnd"].(float64) <= s4["PeriodStart"].(float64) {
@@ -164,7 +164,7 @@ func TestPlanConfigured(t *testing.T) {
 		t.Fatalf("organization: %v", o)
 	}
 	p := c.ok("GET", "/payments/v4/subscription", nil)["Subscription"].(J)["Plans"].([]any)[0].(J)
-	if p["Name"] != "visionary2022" || p["Title"] != "Proton Visionary" {
+	if p["Name"] != "visionary2022" || p["Title"] != "vaultdrive Visionary" {
 		t.Fatalf("plan: %v", p)
 	}
 }

@@ -35,8 +35,9 @@ var clientPlatforms = map[string]string{
 
 // clientName turns an app version such as "web-drive@5.0.12" into the
 // ClientID and display name the Account app shows ("WebDrive",
-// "Proton Drive for web"). Unknown apps show the raw name.
-func clientName(appVersion string) (id, name string) {
+// "vaultdrive Drive for web", with the server's brand name). Unknown apps
+// show the raw name.
+func clientName(brand, appVersion string) (id, name string) {
 	app, _, _ := strings.Cut(appVersion, "@")
 	platform, product, ok := strings.Cut(strings.ToLower(app), "-")
 	if !ok {
@@ -54,5 +55,5 @@ func clientName(appVersion string) (id, name string) {
 	case "browser":
 		idPlat = "Browser"
 	}
-	return idPlat + prod, "Proton " + prod + " for " + plat
+	return idPlat + prod, brand + " " + prod + " for " + plat
 }
