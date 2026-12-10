@@ -102,6 +102,12 @@ The same file also works as a config file for the plain binary.
 | `VAULTDRIVE_ORG_QUOTA_GB` | `-org-quota-gb` | `10240` | Storage in GiB an organization admin can share out among the organization's users. Each user's own quota, the admin's included, is set from this pool in the app. |
 | `VAULTDRIVE_QUOTA_GB` | `-quota-gb` (on `user add`) | `100` | Default quota for `vaultdrive user add`, in GiB. |
 | `VAULTDRIVE_CONFIG` | `-config` | | Path of a config file as described above. |
+| `VAULTDRIVE_SMTP_HOST` | | | SMTP server for invitation emails (sent when someone shares a file or folder with a person). Unset: no mail is sent. |
+| `VAULTDRIVE_SMTP_PORT` | | `587` | SMTP port. |
+| `VAULTDRIVE_SMTP_SECURITY` | | `starttls` (`tls` on port 465) | `starttls`, `tls` or `none`. |
+| `VAULTDRIVE_SMTP_USERNAME`, `VAULTDRIVE_SMTP_PASSWORD` | | | SMTP sign-in. Environment or config file only. |
+| `VAULTDRIVE_SMTP_FROM` | | | Sender, such as `vaultdrive <noreply@example.com>`. Required with a host. |
+| `VAULTDRIVE_BRAND_NAME` | | `vaultdrive` | Product name used in emails. |
 | `VAULTDRIVE_PASSWORD` | | | Password for `user add`. When unset, it is read from standard input. Not accepted in a config file. |
 
 ### Multi-user organizations
@@ -114,6 +120,17 @@ Admins can also sign in as a user whose keys the organization manages, require t
 
 The server logs to standard error (`docker compose logs vaultdrive`) and stops cleanly on
 `SIGTERM`, letting in-flight requests finish for up to 30 seconds.
+
+### Email
+
+With `VAULTDRIVE_SMTP_HOST` set, sharing a file or folder emails the person: a link to the
+Drive app when they have an account, or a sign-up link on the Account app when they do not.
+Mail is sent after the request is answered; a delivery failure is logged and never fails the
+share. Addresses on the server's own domain (`VAULTDRIVE_DOMAIN`) receive no mail. Check the
+settings with `vaultdrive mail-test -to you@example.com`.
+
+To run behind a reverse proxy you already have instead of this Caddy, see
+[deploy-behind-proxy.md](deploy-behind-proxy.md).
 
 ## Pointing clients at the server
 
@@ -155,13 +172,123 @@ Things to know about this build:
 - It is a **development build**. The client's standalone sign-in page is only included in
   non-production builds (see `e2e/README.md`), so it is larger and slower than Proton's
   production bundle.
-- There is **no sign-up page**: Proton keeps it in a separate Account app. Create accounts
-  with `user add`.
+- There is **no sign-up page** in this build: Proton keeps it in a separate Account app. Create
+  accounts with `user add`, or serve both apps on sibling hosts (next section).
 - Public links created in the web client show Proton's own host name; replace it with yours
   when sharing the link. The token and key in the link work on your host.
 
 When `deploy/web` has no `index.html`, Caddy answers every non-API path with a short
 "vaultdrive is running" message.
+
+## Drive and Account on sibling hosts (sign-in and sign-up, as Proton deploys)
+
+Proton runs each web app on its own host: Drive on `drive.proton.me` and sign-in and sign-up
+(the Account app) on `account.proton.me`. Drive built in **SSO mode** has no sign-in page.
+When there is no session, Drive sends the browser to `account.<its parent domain>/authorize`.
+The Account app signs in or signs up there, then hands the session back by forking it through
+the API:
+
+1. The Account app calls `POST /api/auth/v4/sessions/forks`. The payload is Drive's key
+   password, encrypted.
+2. It redirects to `drive.<domain>/login#selector=...&sk=...`.
+3. Drive pulls the fork with `GET /api/auth/v4/sessions/forks/{selector}` and moves the new
+   session into its own cookies (`POST /api/auth/v4/cookies`).
+
+Each host keeps its own cookies (`Path=/api/`). No cookie is shared across the domain and no
+CORS is involved, because every call is same-origin.
+
+The app hosts are found from the page's own host name: everything after its first label is
+the parent domain. `drive.ranlab.dev` therefore pairs with `account.ranlab.dev`, and
+`drive.vaultdrive.localhost:4173` with `account.vaultdrive.localhost:4173`, the port kept.
+The Account app also loads its anti-abuse frames (`/challenge/v4/html`, `/challenge/v5/html`)
+from `account-api.<domain>`, so that host must reach the server too.
+
+Build both apps in SSO mode. Use the same version and network requirements as above:
+
+```sh
+cd e2e
+E2E_APP_MODE=sso E2E_BUILD_ACCOUNT=1 npm run build:client
+# Drive:   .cache/WebClients/applications/drive/dist-sso
+# Account: .cache/WebClients/applications/account/dist
+```
+
+Example with nginx in front, for `ranlab.dev`:
+
+- **DNS:** point `drive`, `account` and `account-api` at the host. Add `docs`, `docs-editor`
+  and `docs-rts` if you serve Docs.
+- **TLS:** one certificate for those names, or a wildcard `*.ranlab.dev`.
+- **Server settings:**
+  - `VAULTDRIVE_DOMAIN=ranlab.dev`, so new accounts get `name@ranlab.dev`.
+  - `VAULTDRIVE_PUBLIC_URL=https://drive.ranlab.dev`.
+  - `VAULTDRIVE_ALLOW_SIGNUP=1`, if people may sign up themselves.
+
+```nginx
+# The API, on every app host. The server keeps the Host header to build its links.
+map $http_upgrade $connection_upgrade { default upgrade; '' close; }
+upstream vaultdrive { server 127.0.0.1:8080; }
+
+server {
+    listen 443 ssl; http2 on;
+    server_name drive.ranlab.dev;
+    ssl_certificate     /etc/ssl/ranlab.dev/fullchain.pem;
+    ssl_certificate_key /etc/ssl/ranlab.dev/privkey.pem;
+    client_max_body_size 0;               # file blocks
+
+    location ~ ^/(api|internal-api|storage)/ {
+        proxy_pass http://vaultdrive;
+        proxy_set_header Host $host;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection $connection_upgrade;
+        proxy_request_buffering off;
+        proxy_buffering off;
+    }
+    root /srv/web/drive;                  # drive/dist-sso
+    location ~ \.[a-z0-9]+$ { try_files $uri =404; }
+    location /urls { try_files /urls.html =404; }
+    location / { add_header Cache-Control no-cache; try_files /index.html =404; }
+}
+
+server {
+    listen 443 ssl; http2 on;
+    server_name account.ranlab.dev;
+    ssl_certificate     /etc/ssl/ranlab.dev/fullchain.pem;
+    ssl_certificate_key /etc/ssl/ranlab.dev/privkey.pem;
+
+    location ~ ^/api/ {
+        proxy_pass http://vaultdrive;
+        proxy_set_header Host $host;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+    }
+    root /srv/web/account;                # account/dist
+    location ~ \.[a-z0-9]+$ { try_files $uri =404; }
+    location /u/ { add_header Cache-Control no-cache; try_files /private.html =404; }
+    location /lite { try_files /lite/index.html =404; }
+    # One generated page per public path: /drive/signup -> drive/signup/index.html.
+    location / { add_header Cache-Control no-cache; try_files $uri.html $uri/index.html /index.html; }
+}
+
+server {
+    listen 443 ssl; http2 on;
+    server_name account-api.ranlab.dev;   # the anti-abuse frames
+    ssl_certificate     /etc/ssl/ranlab.dev/fullchain.pem;
+    ssl_certificate_key /etc/ssl/ranlab.dev/privkey.pem;
+    location / {
+        proxy_pass http://vaultdrive;
+        proxy_set_header Host $host;
+    }
+}
+```
+
+Open `https://drive.ranlab.dev`. It sends you to `https://account.ranlab.dev` to sign in, or to
+sign up (`https://account.ranlab.dev/drive/signup`), and back to Drive already signed in.
+`e2e/scripts/serve-client.mjs` does the same locally on one port: `drive.*` → Drive (SSO),
+`account.*` → Account, `*-api.*` → the server.
+
+The standalone build above (its own `/login` page, one host) keeps working; use one or the
+other.
 
 ## Backups
 
