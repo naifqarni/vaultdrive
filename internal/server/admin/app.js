@@ -247,7 +247,7 @@ async function loadOrgs() {
   if (!res.Organizations.length) body.append(el("tr", {}, el("td", { colspan: 5, class: "sub" }, "No organizations")));
   for (const o of res.Organizations) {
     const row = el("tr", {},
-      el("td", {}, o.Name || "(unnamed)", el("div", { class: "sub" }, o.ID)),
+      el("td", {}, o.Name || "(unnamed)", o.Suspended ? el("span", { class: "tag bad" }, "Suspended") : null, el("div", { class: "sub" }, o.ID)),
       el("td", {}, o.Members + " of " + o.MaxMembers, o.Invited ? el("div", { class: "sub" }, o.Invited + " invited") : null),
       el("td", {}, size(o.UsedSpace) + " of " + size(o.MaxSpace), bar(o.UsedSpace, o.MaxSpace),
         el("div", { class: "sub" }, size(o.AllocatedSpace) + " given to users")),
@@ -263,6 +263,25 @@ async function loadOrgs() {
     if (state.openOrg === o.ID) body.append(orgDetail(o));
   }
   pager($("orgs-pager"), res, state.orgs, loadOrgs);
+}
+
+function deleteOrgControl(o) {
+  const want = o.Name || o.ID;
+  const box = el("span", { class: "row" });
+  const ask = el("button", { class: "danger" }, "Delete…");
+  ask.addEventListener("click", () => {
+    const name = el("input", { placeholder: "Type " + want, "aria-label": "Type the organization's name to confirm" });
+    name.style.width = "180px";
+    const go = el("button", { class: "danger", onclick: () => run(async () => {
+      await api("DELETE", "api/organizations/" + encodeURIComponent(o.ID) + "?confirm=" + encodeURIComponent(name.value));
+      state.openOrg = null;
+      await load();
+    }) }, "Delete with all " + o.Members + " users");
+    box.replaceChildren(name, go);
+    name.focus();
+  });
+  box.append(ask);
+  return box;
 }
 
 // An organization's limits. An empty field means the server's default.
@@ -285,6 +304,10 @@ function orgDetail(o) {
       $("user-search").value = o.ID;
       switchTab("users");
     } }, "Show users"),
+    o.Suspended
+      ? el("button", { onclick: () => run(async () => { await api("POST", "api/organizations/" + encodeURIComponent(o.ID) + "/unsuspend"); await load(); }) }, "Unsuspend all users")
+      : el("button", { onclick: () => run(async () => { await api("POST", "api/organizations/" + encodeURIComponent(o.ID) + "/suspend"); await load(); }) }, "Suspend"),
+    deleteOrgControl(o),
   );
   const info = el("div", { class: "sub" }, "Leave a field empty to use the server's default. Storage is what the organization's admins can share out among its users.");
   info.style.marginTop = "10px";
