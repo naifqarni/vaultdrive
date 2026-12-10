@@ -44,6 +44,8 @@ func (s *Server) accountSignupRoutes() {
 	s.handle("GET /core/v4/users/availableExternal", false, s.emailAvailable)
 	s.handle("POST /core/v4/users", false, s.createUser)
 	s.handle("POST /core/v4/users/external", false, s.createUserExternal)
+	s.handle("POST /core/v4/users/code", false, s.sendSignupCode)
+	s.handle("PUT /core/v4/users/check", false, s.checkSignupCode)
 	s.handle("POST /core/v4/addresses/setup", true, s.setupAddress)
 	s.handle("POST /core/v4/keys/setup", true, s.setupKeys)
 	s.handle("POST /core/v4/validate/email", false, func(c *ctx) (J, error) {
@@ -70,6 +72,17 @@ func (c *ctx) domain() string {
 		host = h
 	}
 	return strings.ToLower(host)
+}
+
+// addressDomain is the domain for an address a visitor creates for
+// themselves. It must come from the configuration: taken from the Host
+// header, a sign-up could pick any domain it likes.
+func (c *ctx) addressDomain() (string, error) {
+	if c.s.cfg.Domain == "" && c.s.cfg.PublicURL == "" {
+		return "", errf(http.StatusUnprocessableEntity, codeInvalidValue,
+			"This server has no address domain. Ask the administrator to set VAULTDRIVE_DOMAIN or VAULTDRIVE_PUBLIC_URL")
+	}
+	return c.domain(), nil
 }
 
 func (s *Server) availableDomains(c *ctx) (J, error) {
@@ -161,6 +174,9 @@ type signupRequest struct {
 	// Without it the client creates the address later (addresses/setup).
 	Domain string
 	Auth   *srpAuth
+	// Token and TokenType carry a human verification token in the body;
+	// for email it is "address:code" (email_verify.go).
+	Token, TokenType string
 }
 
 func (s *Server) signupAllowed() error {
@@ -183,10 +199,14 @@ func (s *Server) createUser(c *ctx) (J, error) {
 	}
 	var address string
 	if req.Domain != "" {
-		if !strings.EqualFold(req.Domain, c.domain()) {
+		domain, err := c.addressDomain()
+		if err != nil {
+			return nil, err
+		}
+		if !strings.EqualFold(req.Domain, domain) {
 			return nil, errf(http.StatusUnprocessableEntity, codeInvalidValue, "This domain is not available")
 		}
-		address = req.Username + "@" + c.domain()
+		address = req.Username + "@" + domain
 	}
 	return s.insertSignup(c, req.Username, address, req.Auth)
 }
@@ -202,6 +222,9 @@ func (s *Server) createUserExternal(c *ctx) (J, error) {
 	email := strings.TrimSpace(req.Email)
 	if !strings.Contains(email, "@") || len(email) > 254 {
 		return nil, errf(http.StatusUnprocessableEntity, codeInvalidValue, "Invalid email address")
+	}
+	if err := s.requireEmailVerification(c, email, req.Token, req.TokenType); err != nil {
+		return nil, err
 	}
 	return s.insertSignup(c, email, email, req.Auth)
 }
@@ -251,7 +274,11 @@ func (s *Server) setupAddress(c *ctx) (J, error) {
 	if err := c.body(&req); err != nil {
 		return nil, err
 	}
-	if !strings.EqualFold(req.Domain, c.domain()) {
+	domain, err := c.addressDomain()
+	if err != nil {
+		return nil, err
+	}
+	if !strings.EqualFold(req.Domain, domain) {
 		return nil, errf(http.StatusUnprocessableEntity, codeInvalidValue, "This domain is not available")
 	}
 	var name string
@@ -263,7 +290,7 @@ func (s *Server) setupAddress(c *ctx) (J, error) {
 		return nil, errf(http.StatusUnprocessableEntity, codeAlreadyExists, "The account already has an address")
 	}
 	addrID := store.NewID()
-	if _, err := s.st.DB.Exec(`INSERT INTO addresses(id,user_id,email,ord) VALUES(?,?,?,1)`, addrID, c.userID, name+"@"+c.domain()); err != nil {
+	if _, err := s.st.DB.Exec(`INSERT INTO addresses(id,user_id,email,ord) VALUES(?,?,?,1)`, addrID, c.userID, name+"@"+domain); err != nil {
 		if strings.Contains(err.Error(), "UNIQUE") {
 			return nil, errf(http.StatusConflict, codeEmailTaken, "Email address already used")
 		}
