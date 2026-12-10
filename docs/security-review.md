@@ -28,13 +28,13 @@ Regression tests for every fixed finding are in `internal/server/security_test.g
 | 7 | Sessions outlive a password change; refresh tokens never expire | Medium | Fixed in #32 (reuse detection open) |
 | 8 | New primary address key accepted without a password proof | Medium | Fixed in #32 |
 | 9 | Metadata is not counted against quota and fields have no size limits | Medium | Fixed in #32 |
-| 10 | Storage tokens are reusable for 6 hours and not bound to a session | Low | Fixed with the low-risk fixes PR |
+| 10 | Storage tokens are reusable for 6 hours and not bound to a session | Low | Fixed in #65 |
 | 11 | External sign-up claims any email address without verification | Low | Open |
-| 12 | Public URLs and sign-up domain derived from the Host header | Low | Fixed with the low-risk fixes PR |
-| 13 | Members keep access to a shared folder after the owner trashes it | Low | Fixed with the low-risk fixes PR |
-| 14 | Public-link path walk can return IDs above a member's share | Low | Fixed with the low-risk fixes PR |
-| 15 | Public-link access limit checked at `/info` only | Low | Fixed with the low-risk fixes PR |
-| 16 | Device-flow user codes can be probed by any signed-in user | Low | Fixed with the low-risk fixes PR |
+| 12 | Public URLs and sign-up domain derived from the Host header | Low | Fixed in #65 |
+| 13 | Members keep access to a shared folder after the owner trashes it | Low | Fixed in #65 |
+| 14 | Public-link path walk can return IDs above a member's share | Low | Fixed in #65 |
+| 15 | Public-link access limit checked at `/info` only | Low | Fixed in #65 |
+| 16 | Device-flow user codes can be probed by any signed-in user | Low | Fixed in #65 |
 | 17 | HTTP server has no body or idle timeouts | Info | Open |
 | 18 | Metadata the protocol itself exposes to the server | Info | By design |
 
