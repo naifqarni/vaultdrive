@@ -82,7 +82,7 @@ func (s *Server) membershipJSON(q querier, userID, shareID string) (J, error) {
 		"ShareID": shareID, "MembershipID": m.ID, "AddressID": m.AddressID, "Permissions": m.Permissions,
 		"InviteTime": m.Created, "InviterEmail": m.InviterEmail, "MemberSharePassphraseKeyPacket": m.KeyPacket,
 		"InviterSharePassphraseKeyPacketSignature": m.KeyPacketSig, "InviteeSharePassphraseSessionKeySignature": m.SessionKeySig,
-		"SharePassphrase": pass, "SharePassphraseSignature": passSig, "ShareCreatorEmail": creator, "ShareKey": key,
+		"SharePassphrase": withKeyPacket(pass, m.KeyPacket), "SharePassphraseSignature": passSig, "ShareCreatorEmail": creator, "ShareKey": key,
 	}, nil
 }
 
@@ -494,22 +494,25 @@ func (s *Server) getInvitation(c *ctx) (J, error) {
 	var id, shareID, inviter, invitee, kp, kpSig, volumeID, pass, key, creator, linkID, name string
 	var perms, linkType int
 	var created int64
-	var mime sql.NullString
+	var mime, nameKP sql.NullString
 	err := s.st.DB.QueryRow(`SELECT i.id, i.share_id, i.inviter_email, i.invitee_email, i.permissions, i.key_packet, i.key_packet_sig, i.created,
-		s.volume_id, s.passphrase, s.key, s.creator, l.id, l.type, l.name, l.mime
+		s.volume_id, s.passphrase, s.key, s.creator, s.name_key_packet, l.id, l.type, l.name, l.mime
 		FROM invitations i JOIN shares s ON s.id=i.share_id JOIN links l ON l.id=s.link_id WHERE i.id=? AND i.invitee_user_id=?`,
 		c.r.PathValue("invitationID"), c.userID).Scan(&id, &shareID, &inviter, &invitee, &perms, &kp, &kpSig, &created,
-		&volumeID, &pass, &key, &creator, &linkID, &linkType, &name, &mime)
+		&volumeID, &pass, &key, &creator, &nameKP, &linkID, &linkType, &name, &mime)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, errNotFound
 	}
 	if err != nil {
 		return nil, err
 	}
+	// The invitee cannot reach the parent yet: the passphrase opens with their
+	// key through the invitation's key packet, and the name with the share key
+	// through the share's name key packet.
 	return J{
 		"Invitation": invitationJSON(id, inviter, invitee, perms, kp, kpSig, created),
-		"Share":      J{"ShareID": shareID, "VolumeID": volumeID, "Passphrase": pass, "ShareKey": key, "CreatorEmail": creator, "ShareTargetType": targetType(linkType)},
-		"Link":       J{"Type": linkType, "LinkID": linkID, "Name": name, "MIMEType": nullStr(mime)},
+		"Share":      J{"ShareID": shareID, "VolumeID": volumeID, "Passphrase": withKeyPacket(pass, kp), "ShareKey": key, "CreatorEmail": creator, "ShareTargetType": targetType(linkType)},
+		"Link":       J{"Type": linkType, "LinkID": linkID, "Name": withKeyPacket(name, nameKP.String), "MIMEType": nullStr(mime)},
 	}, nil
 }
 
