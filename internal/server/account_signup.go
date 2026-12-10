@@ -384,6 +384,9 @@ func (s *Server) setupKeys(c *ctx) (J, error) {
 		PrimaryKey  string
 		KeySalt     string
 		AddressKeys []addressKeyInput
+		// A single sign-on member's first device: the new key passphrase,
+		// encrypted with the device secret (auth_devices.go).
+		EncryptedSecret string
 		joinRequest
 	}
 	if err := c.body(&req); err != nil {
@@ -413,6 +416,9 @@ func (s *Server) setupKeys(c *ctx) (J, error) {
 			if _, err := s.insertAddressKey(tx, c.userID, ak); err != nil {
 				return err
 			}
+		}
+		if err := setSessionDeviceSecret(tx, c.userID, c.uid, req.EncryptedSecret); err != nil {
+			return err
 		}
 		// A user invited by email also chooses their password here.
 		_, err := s.finishJoin(tx, c.userID, req.joinRequest)

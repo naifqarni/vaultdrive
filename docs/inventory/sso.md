@@ -2,8 +2,8 @@
 
 Read from Proton's WebClients at the commit in `e2e/webclients.lock`. This is the contract
 the server has to meet for an organization to sign its members in through an identity
-provider (Keycloak first, over OpenID Connect) with **no change to the client**. Nothing
-here is built yet unless a route is marked "served".
+provider (Keycloak first, over OpenID Connect) with **no change to the client**. Section 2 (devices) is
+served: `internal/server/auth_devices.go`. Sections 1 and 3 are not built yet.
 
 Source files, all under that commit:
 
@@ -90,7 +90,15 @@ inactive, `1` active, `2` pending, `3` pending an admin, `4` rejected, `5` no se
 Other device routes: `GET /auth/v4/devices/{id}`, `DELETE /auth/v4/devices/{id}`,
 `DELETE /auth/v4/devices` (all others), and a recovery pair
 (`POST /auth/v4/recovery/devices`, `.../{id}/associate`,
-`POST /core/v4/members/{id}/recovery/devices/reset`).
+`POST /core/v4/members/{id}/recovery/devices/reset`), which is not served.
+
+Two key routes carry the ciphertext too: `POST /core/v4/keys/setup` (first sign-in) and
+`PUT /core/v4/keys/private` (a new backup password) take `EncryptedSecret` for the device
+of the calling session. The passphrase changes with both, so every other device of the
+account is removed. An administrator's reset does the same and also ends the member's
+other sessions and sets `Flags.has-temporary-password` until the member picks a new
+backup password. The verifier the client derives from a backup password is never stored:
+it must not work as a sign-in password.
 
 ## 3. The admin's settings page
 
