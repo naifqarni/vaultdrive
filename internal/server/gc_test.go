@@ -2,16 +2,17 @@ package server_test
 
 import (
 	"context"
-	"crypto/sha256"
 	"encoding/base64"
-	"encoding/hex"
+	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/naifqarni/vaultdrive/internal/account"
+	"github.com/naifqarni/vaultdrive/internal/blobstore"
 	"github.com/naifqarni/vaultdrive/internal/server"
 	"github.com/naifqarni/vaultdrive/internal/store"
 )
@@ -40,7 +41,7 @@ type gcEnv struct {
 	srv     *server.Server
 	clock   *fakeClock
 	start   time.Time
-	dataDir string
+	blocks  blobstore.Store
 	v, root string
 	addr    any
 }
@@ -56,10 +57,8 @@ func newGCEnv(t *testing.T) *gcEnv {
 		t.Fatalf("login: %v", res)
 	}
 	v, root := c.bootstrap()
-	var dir string
-	st.DB.QueryRow(`PRAGMA database_list`).Scan(new(int), new(string), &dir)
 	addr := c.ok("GET", "/core/v4/addresses", nil)["Addresses"].([]any)[0].(J)["ID"]
-	return &gcEnv{client: c, st: st, srv: srv, clock: clock, start: start, dataDir: filepath.Dir(dir), v: v, root: root, addr: addr}
+	return &gcEnv{client: c, st: st, srv: srv, clock: clock, start: start, blocks: srv.Blocks(), v: v, root: root, addr: addr}
 }
 
 // at moves the clock to start+d.
@@ -83,9 +82,25 @@ func (e *gcEnv) count(query string, args ...any) int {
 	return n
 }
 
-func (e *gcEnv) blockFile(id string) string {
-	sum := sha256.Sum256([]byte(id))
-	return filepath.Join(e.dataDir, "blocks", hex.EncodeToString(sum[:1]), id)
+// stored reports whether the block store holds data for block id.
+func (e *gcEnv) stored(id string) bool {
+	e.t.Helper()
+	o, err := e.blocks.Open(context.Background(), id)
+	if errors.Is(err, blobstore.ErrNotExist) {
+		return false
+	}
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	o.Close()
+	return true
+}
+
+func (e *gcEnv) put(id string) {
+	e.t.Helper()
+	if err := e.blocks.Put(context.Background(), id, strings.NewReader("x"), 1); err != nil {
+		e.t.Fatal(err)
+	}
 }
 
 // draft creates a draft file and returns its link, revision and verification code.
@@ -125,7 +140,7 @@ func TestGCAbandonedDraftFile(t *testing.T) {
 	e := newGCEnv(t)
 	linkID, revID, code, _ := e.draft("file")
 	ids := e.upload(linkID, revID, code, randBytes(1000))
-	if _, err := os.Stat(e.blockFile(ids[0])); err != nil {
+	if !e.stored(ids[0]) {
 		t.Fatal("block file missing after upload")
 	}
 
@@ -162,7 +177,7 @@ func TestGCAbandonedDraftFile(t *testing.T) {
 		t.Fatal("upload activity survived")
 	}
 	for _, id := range ids {
-		if _, err := os.Stat(e.blockFile(id)); !os.IsNotExist(err) {
+		if e.stored(id) {
 			t.Fatal("block file survived")
 		}
 	}
@@ -210,7 +225,7 @@ func TestGCDraftRevisionKeepsFile(t *testing.T) {
 	if n := e.count(`SELECT COUNT(*) FROM revisions WHERE id=?`, rev2); n != 0 {
 		t.Fatal("draft revision survived")
 	}
-	if _, err := os.Stat(e.blockFile(draftIDs[0])); !os.IsNotExist(err) {
+	if e.stored(draftIDs[0]) {
 		t.Fatal("draft block file survived")
 	}
 	// The committed file is untouched and still downloads.
@@ -225,7 +240,7 @@ func TestGCDraftRevisionKeepsFile(t *testing.T) {
 	if st, body := e.storage("GET", b["BareURL"].(string), b["Token"].(string), nil); st != 200 || string(body) != string(data) {
 		t.Fatalf("download after collection: %d", st)
 	}
-	if _, err := os.Stat(e.blockFile(activeIDs[0])); err != nil {
+	if !e.stored(activeIDs[0]) {
 		t.Fatal("active block file removed")
 	}
 	// A new revision can be started now that the draft is gone.
@@ -239,41 +254,55 @@ func TestGCOrphanBlocksAndStrayFiles(t *testing.T) {
 
 	// A block row whose revision vanished without detaching it.
 	e.st.DB.Exec(`INSERT INTO blocks(id,revision_id,volume_id,kind,idx,uploaded) VALUES('dangling','no-such-revision',?,0,1,1)`, e.v)
-	dangling := e.blockFile("dangling")
-	os.MkdirAll(filepath.Dir(dangling), 0o700)
-	os.WriteFile(dangling, []byte("x"), 0o600)
+	e.put("dangling")
 
-	// Files on disk that no row knows: an old one and one just written.
-	old, fresh := e.blockFile("stray-old"), e.blockFile("stray-fresh")
-	for _, p := range []string{old, fresh} {
-		os.MkdirAll(filepath.Dir(p), 0o700)
-		os.WriteFile(p, []byte("x"), 0o600)
+	// Blocks that no row knows: an old one and one just written. Only the
+	// local directory lets the test back-date a block; other stores write
+	// the old one too, as a fresh one.
+	e.put("stray-old")
+	e.put("stray-fresh")
+	wantStray := 0
+	var other string
+	if d, ok := e.blocks.(*blobstore.Dir); ok {
+		past := e.start.Add(-4 * time.Hour)
+		os.Chtimes(d.Path("stray-old"), past, past)
+		wantStray = 1
+		// A file that is not named like a block is not the collector's business.
+		other = filepath.Join(d.Root(), "README")
+		os.WriteFile(other, []byte("x"), 0o600)
+		os.Chtimes(other, past, past)
 	}
-	past := e.start.Add(-4 * time.Hour)
-	os.Chtimes(old, past, past)
-	// A file that is not named like a block is not the collector's business.
-	other := filepath.Join(e.dataDir, "blocks", "README")
-	os.WriteFile(other, []byte("x"), 0o600)
-	os.Chtimes(other, past, past)
 
 	st := e.gc()
-	if st.Blocks != 1 || st.StrayFiles != 1 || st.DraftRevisions != 0 {
+	if st.Blocks != 1 || st.StrayFiles != wantStray || st.DraftRevisions != 0 {
 		t.Fatalf("collection: %+v", st)
 	}
-	if _, err := os.Stat(dangling); !os.IsNotExist(err) {
-		t.Fatal("dangling block file survived")
+	if e.stored("dangling") {
+		t.Fatal("dangling block data survived")
 	}
-	if _, err := os.Stat(old); !os.IsNotExist(err) {
-		t.Fatal("old stray file survived")
+	if wantStray == 1 && e.stored("stray-old") {
+		t.Fatal("old stray block survived")
 	}
-	for _, p := range []string{fresh, other} {
-		if _, err := os.Stat(p); err != nil {
-			t.Fatalf("%s removed", filepath.Base(p))
+	if !e.stored("stray-fresh") {
+		t.Fatal("fresh stray block removed")
+	}
+	if other != "" {
+		if _, err := os.Stat(other); err != nil {
+			t.Fatal("README removed")
 		}
 	}
 	// The live draft and its block are kept.
 	if n := e.count(`SELECT COUNT(*) FROM blocks WHERE revision_id=?`, revID); n != 1 {
 		t.Fatal("live draft lost its block")
+	}
+
+	// Once the draft TTL has passed, the remaining strays go as well.
+	e.at(4 * time.Hour)
+	if st := e.gc(); st.StrayFiles != 2-wantStray {
+		t.Fatalf("second collection: %+v", st)
+	}
+	if e.stored("stray-old") || e.stored("stray-fresh") {
+		t.Fatal("stray blocks survived the TTL")
 	}
 }
 

@@ -1,7 +1,28 @@
-# Storage
+# Storage backends
 
-The server keeps its metadata (accounts, keys, links, revisions, events, ...) in SQLite at
-`DATA/drive.db`, and the encrypted file blocks in `DATA/blocks/`.
+The server keeps two kinds of data, and each has a pluggable backend. The defaults need nothing but a data directory.
+
+| Data | Default | Alternative | Flag (env) |
+|---|---|---|---|
+| Metadata (accounts, links, revisions, events...) | SQLite in `DATA/drive.db` | Postgres 12+ | `-db` (`VAULTDRIVE_DB`) |
+| Encrypted file blocks | files in `DATA/blocks/` | any S3-compatible bucket | `-blocks` (`VAULTDRIVE_BLOCKS`) |
+
+The API behaves the same on every combination: CI runs the full contract suite on SQLite with local blocks, and again on Postgres with a real S3-compatible service (SeaweedFS) and with an in-process fake S3.
+
+## Postgres
+
+```sh
+vaultdrive serve -db 'postgres://vault:secret@db:5432/vault?sslmode=require'
+vaultdrive user add -db 'postgres://...' -name alice -email alice@example.com
+```
+
+The schema is created and migrated on start, like SQLite's (see [Schema migrations](#schema-migrations)). It uses a case-insensitive ICU collation (`CREATE COLLATION nocase`), which needs a Postgres built with ICU (the official images and most distributions are). No extensions or superuser rights are needed; the user needs `CREATE` on its schema. Use `search_path` in the URL to put the tables in a schema other than `public`.
+
+Notes:
+
+- Transactions (`Store.Tx`) take one advisory lock (`pg_advisory_xact_lock`) on Postgres, so they run one at a time, as SQLite's write lock makes them do; the handlers' read-then-write steps rely on that. Statements outside a transaction run concurrently at READ COMMITTED.
+- Login names and emails compare case-insensitively under Unicode rules on Postgres, and under ASCII rules on SQLite.
+- There is no tool yet to move an existing SQLite database to Postgres.
 
 ## Schema migrations
 
@@ -18,12 +39,16 @@ Each migration runs once, inside a transaction that also records it in the
 database at the version before it. Every command that opens the database (`serve`, `user add`,
 `backup`, ...) brings it up to date first.
 
-**Backup before migrating.** When there is anything to apply to a database that already has
+**Backup before migrating (SQLite).** When there is anything to apply to a SQLite database that already has
 data, the command first writes a copy of it to `DATA/migration-backups/drive-v<old version>-<UTC
 time>.db` (one consistent snapshot, made with `VACUUM INTO`) and logs the path. To undo an
 upgrade, stop the server, put that file back as `DATA/drive.db` (removing `drive.db-wal` and
 `drive.db-shm`), and run the previous vaultdrive version. Blocks are not copied: migrations never
 touch them. Delete old copies when you no longer need them.
+
+**On Postgres** the same migration files run, translated by `pgSchema` (see below), each in
+its own transaction with `schema_migrations` in the current schema. There is no automatic
+copy: take a `pg_dump` before upgrading. Adoption of pre-migration databases is SQLite-only.
 
 **Databases from before migrations** have the baseline's tables but no `schema_migrations`.
 They are adopted as version 1: missing tables and indexes are created, columns that were added
@@ -42,6 +67,7 @@ To see where a database stands without changing it:
 ```sh
 vaultdrive migrate -data /data            # "schema version 3 of 3", then any pending ones
 vaultdrive migrate -data /data -apply     # apply now (backup first), instead of on next start
+vaultdrive migrate -db postgres://...     # the same for Postgres
 ```
 
 ### Changing the schema
@@ -50,15 +76,59 @@ Never edit `0001_baseline.sql` or any migration that is on `main`: installed dat
 ran it. `TestBaselineUnchanged` fails if the baseline changes. Instead:
 
 1. Add the next file, `internal/store/migrations/NNNN_short_name.sql` (four digits, lower snake
-   case). Write plain SQLite SQL; several statements are fine.
+   case). Write plain SQLite SQL that also runs on Postgres after translation (see
+   "Writing SQL that runs on both" below); several statements are fine.
 2. New tables: `CREATE TABLE IF NOT EXISTS ...` and `CREATE INDEX IF NOT EXISTS ...`.
 3. New columns: `ALTER TABLE t ADD COLUMN c ...`. SQLite only adds a `NOT NULL` column with a
    `DEFAULT`, and cannot add a `PRIMARY KEY` or `UNIQUE` column; for those, create a new table,
    copy the rows, drop the old one and rename the new one, all in the same file.
 4. Data changes (backfills) go in the same file as the schema change they need.
 5. `go test ./internal/store/` checks the numbering (no duplicates or gaps) and that every
-   migration applies to a fresh database.
+   migration applies to a fresh database; with `VAULTDRIVE_TEST_POSTGRES` set,
+   `make test-backends` applies them to Postgres too.
 
 Two branches that each add "the next" migration end up with the same number after a merge, and
 the server refuses to start (`numbers must be unique and without gaps`). The branch that merges
 second renumbers its file.
+
+## S3-compatible block storage
+
+```sh
+export VAULTDRIVE_S3_ACCESS_KEY_ID=... VAULTDRIVE_S3_SECRET_ACCESS_KEY=...
+vaultdrive serve -blocks 's3://my-bucket/vaultdrive?endpoint=minio:9000&path-style=1&insecure=1'
+```
+
+URL parameters:
+
+| Parameter | Meaning |
+|---|---|
+| host part | the bucket |
+| path | an optional key prefix |
+| `endpoint` | the service host and port; `s3.amazonaws.com` when empty. R2: `ACCOUNT.r2.cloudflarestorage.com`; B2: `s3.REGION.backblazeb2.com` |
+| `region` | the bucket region, where the service needs one (`auto` for R2) |
+| `path-style=1` | path-style requests, for MinIO, Ceph, Garage and most self-hosted services |
+| `insecure=1` | plain HTTP, for a MinIO on a private network |
+| `create=1` | create the bucket when it does not exist |
+
+Credentials never go in the URL. Without the `VAULTDRIVE_S3_*` variables the usual AWS sources apply: `AWS_ACCESS_KEY_ID`/`AWS_SECRET_ACCESS_KEY`, the shared credentials file, then the instance or task role.
+
+Blocks are still uploaded to and downloaded from this server (clients only know its storage URLs and tokens); the server streams them to and from the bucket. Copies (`/drive/.../copy`) are server-side copies inside the bucket. Each block is one object named by its block ID; objects hold only client-side ciphertext.
+
+## Writing SQL that runs on both
+
+Handlers write SQLite SQL against `Store.DB`. On Postgres, the driver in `internal/store/postgres.go` translates each statement: `?` and `?N` placeholders, `INSERT OR IGNORE`, `INSERT OR REPLACE` (as an upsert on the primary key), `LIKE` (as a case-insensitive `ILIKE`), and the two-argument `MAX(a, b)`/`MIN(a, b)`. Each migration gets `BIGINT` for `INTEGER`, `BYTEA` for `BLOB`, identity columns for `AUTOINCREMENT`, and a `rowid` identity column on every table. Beyond that, keep to SQL both databases share:
+
+- Qualify columns in `ON CONFLICT ... DO UPDATE SET` with the table name when the right-hand side names them (`MAX(t.col, excluded.col)`).
+- `INSERT OR REPLACE` needs a column list, and replaces only on a primary-key conflict on Postgres; prefer `ON CONFLICT(...) DO UPDATE`.
+- Don't rely on SQLite's loose typing: pass integers for integer columns (Go booleans are converted), and don't mix bare-column aggregates with `GROUP BY`.
+- Run `VAULTDRIVE_TEST_POSTGRES=postgres://... make test-backends` before merging new queries. A local Postgres is enough: each test gets its own schema.
+
+## Running the tests on other backends
+
+| Variable | Effect |
+|---|---|
+| `VAULTDRIVE_TEST_POSTGRES=postgres://...` | metadata on Postgres; each test uses a fresh schema, dropped afterwards |
+| `VAULTDRIVE_TEST_S3=fake` | blocks in an in-process fake S3 (no service needed) |
+| `VAULTDRIVE_TEST_S3=s3://...` | blocks in a real bucket, with `VAULTDRIVE_S3_*` credentials; each test uses its own key prefix |
+
+`make test-backends` runs the store, block store and contract tests with these (the fake S3 by default).
