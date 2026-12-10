@@ -75,6 +75,9 @@ func (s *Server) webBootstrapRoutes() {
 				return J{"EventID": noProductEvents}, nil
 			})
 			s.handle("GET /"+app+"/"+v+"/events/{id}", true, func(c *ctx) (J, error) {
+				if c.r.PathValue("id") != noProductEvents {
+					return nil, errNotFound
+				}
 				return J{"EventID": noProductEvents, "More": 0, "Refresh": 0}, nil
 			})
 		}
