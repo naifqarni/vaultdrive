@@ -279,6 +279,8 @@ server {
     ssl_certificate     /etc/ssl/ranlab.dev/fullchain.pem;
     ssl_certificate_key /etc/ssl/ranlab.dev/privkey.pem;
     client_max_body_size 0;               # file blocks
+    client_body_buffer_size 2m;           # HTTP/2 upload window; nginx's default
+    http2_body_preread_size 1m;           # makes uploads 15x slower (performance.md)
 
     location ~ ^/(api|internal-api|storage)/ {
         proxy_pass http://vaultdrive;
