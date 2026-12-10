@@ -93,6 +93,38 @@ What happens then:
   them. The members' accounts and files stay, but they cannot sign in until a provider is
   set again.
 
+### Setting up Keycloak
+
+In the Keycloak admin console, in the realm your people are in:
+
+1. **Clients, Create client.** Client type OpenID Connect, a client ID such as `vaultdrive`.
+2. Turn **Client authentication** on (a confidential client) and leave **Standard flow** on.
+3. **Valid redirect URIs**: `https://account.<your domain>/api/auth/sso/callback`.
+4. Save, open the **Credentials** tab and copy the client secret.
+5. The issuer URL is `https://<keycloak host>/realms/<realm>`.
+
+Each person needs an email on the organization's domain, marked as verified in Keycloak.
+
+`TestKeycloakSignIn` runs the whole sign-in against a real Keycloak. It is skipped unless a
+realm is named:
+
+```sh
+VAULTDRIVE_TEST_KEYCLOAK_ISSUER=http://127.0.0.1:8089/realms/acme \
+VAULTDRIVE_TEST_KEYCLOAK_BROWSER=$PWD/e2e/scripts/keycloak-login.mjs \
+go test -run TestKeycloakSignIn ./internal/server/
+```
+
+The realm needs a client `vaultdrive` with the secret `kc-test-secret` that accepts
+`http://127.0.0.1:*` as redirect URI, and a user `bob` (password `bob-password`) with the
+verified address `bob@acme.test`; `VAULTDRIVE_TEST_KEYCLOAK_CLIENT_ID`, `_CLIENT_SECRET`,
+`_USER`, `_PASSWORD` and `_EMAIL` change those. Without `_BROWSER` an HTTP client fills in
+Keycloak's form in place of a headless browser.
+
+`e2e/scripts/keycloak-account-flow.mjs` does the same through Proton's real Account app: the
+address typed on the sign-in page, Keycloak's login page, the "Join organization" screen
+with a backup password, and Drive; then, on a browser the account has not used, the device
+approval screen and the backup password. The header of the script lists what it needs.
+
 ## Turning it on
 
 The panel is off by default. It needs two settings:
