@@ -81,16 +81,12 @@ func newServer(t testing.TB) (*client, *store.Store) {
 // newServerWith starts a server with cfg, filling in a fresh data directory.
 func newServerWith(t testing.TB, cfg server.Config) (*client, *store.Store, *server.Server) {
 	dir := t.TempDir()
-	st, err := store.Open(dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { st.Close() })
+	st := openTestStore(t, dir)
 	// Every test also checks that the used-space counters kept by triggers
 	// (migration 0006) match the blocks, whatever the test did.
 	t.Cleanup(func() { checkUsageCounters(t, st) })
 	cfg.DataDir = dir
-	srv, err := server.New(cfg, st)
+	srv, err := server.New(testConfig(t, cfg), st)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -142,6 +138,7 @@ func checkUsageCounters(t testing.TB, st *store.Store) {
 			t.Errorf("volume %s: used-space counter %d, blocks hold %d", id, counted, actual)
 		}
 	}
+	_ = rows.Err() // an error here means the test closed the database
 }
 
 func (c *client) login(name, password string) (int, J) {

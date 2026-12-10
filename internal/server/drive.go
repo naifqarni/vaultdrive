@@ -1,10 +1,10 @@
 package server
 
 import (
+	"context"
 	"database/sql"
 	"errors"
 	"net/http"
-	"os"
 	"strconv"
 	"strings"
 
@@ -1272,7 +1272,7 @@ func (s *Server) removeOrphanBlocks() {
 		return
 	}
 	for _, id := range ids {
-		if err := os.Remove(s.blockPath(id)); err != nil && !os.IsNotExist(err) {
+		if err := s.blocks.Delete(context.Background(), id); err != nil {
 			s.log.Error("remove block", "id", id, "err", err)
 			continue
 		}

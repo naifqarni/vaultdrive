@@ -62,7 +62,8 @@ func (s *Server) recordCreator(h handler) handler {
 			id = res["LinkID"]
 		}
 		if linkID, ok := id.(string); ok && linkID != "" {
-			if _, err := s.st.DB.Exec(`INSERT OR REPLACE INTO public_created(link_id, uid) VALUES(?,?)`, linkID, c.uid); err != nil {
+			if _, err := s.st.DB.Exec(`INSERT INTO public_created(link_id, uid) VALUES(?,?)
+				ON CONFLICT(link_id) DO UPDATE SET uid=excluded.uid`, linkID, c.uid); err != nil {
 				return nil, err
 			}
 		}
