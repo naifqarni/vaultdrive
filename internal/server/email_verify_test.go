@@ -44,10 +44,10 @@ func TestExternalSignupEmailVerification(t *testing.T) {
 	}
 
 	// A wrong code, or a code for another address, does not pass.
-	c.refused("PUT", "/core/v4/users/check", J{"Token": "carol@mail.test:000000", "TokenType": "email", "Type": 1}, 422, 2001)
+	c.refused("PUT", "/core/v4/users/check", J{"Token": "carol@mail.test:000000", "TokenType": "email", "Type": 1}, 422, 12087)
 	if code6 != "000000" {
 		hv := map[string]string{"x-pm-human-verification-token": "mallory@mail.test:" + code6, "x-pm-human-verification-token-type": "email"}
-		if status, res := signup("carol@mail.test", hv); status != 422 || code(res) != 2001 {
+		if status, res := signup("carol@mail.test", hv); status != 422 || code(res) != 12087 {
 			t.Fatalf("token for another address: %d %v", status, res)
 		}
 	}
@@ -76,7 +76,7 @@ func TestExternalSignupEmailVerification(t *testing.T) {
 		wrong = "222222"
 	}
 	for i := 0; i < 5; i++ {
-		c.refused("PUT", "/core/v4/users/check", J{"Token": "erin@mail.test:" + wrong, "TokenType": "email", "Type": 1}, 422, 2001)
+		c.refused("PUT", "/core/v4/users/check", J{"Token": "erin@mail.test:" + wrong, "TokenType": "email", "Type": 1}, 422, 12087)
 	}
 	c.refused("PUT", "/core/v4/users/check", J{"Token": "erin@mail.test:" + erin, "TokenType": "email", "Type": 1}, 422, 2028)
 }
