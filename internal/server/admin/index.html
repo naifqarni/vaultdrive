@@ -25,6 +25,7 @@
     <nav>
       <button data-tab="users" class="on">Users</button>
       <button data-tab="orgs">Organizations</button>
+      <button data-tab="audit">Audit log</button>
       <button data-tab="signup">Sign-up</button>
     </nav>
     <button id="signout" class="link">Sign out</button>
@@ -47,6 +48,15 @@
       <tbody id="orgs"></tbody>
     </table>
     <div class="pager" id="orgs-pager"></div>
+  </section>
+
+  <section id="tab-audit" hidden>
+    <input id="audit-search" type="search" placeholder="Search by user, organization ID or action">
+    <table>
+      <thead><tr><th>When</th><th>Who</th><th>Action</th><th class="wide">Details</th><th class="wide">Address</th></tr></thead>
+      <tbody id="audit"></tbody>
+    </table>
+    <div class="pager" id="audit-pager"></div>
   </section>
 
   <section id="tab-signup" hidden>

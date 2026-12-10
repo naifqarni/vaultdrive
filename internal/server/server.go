@@ -127,6 +127,12 @@ type Config struct {
 	// section 4).
 	AccessLog bool
 
+	// AuditRetention and ActivityRetention are how long audit events and
+	// activity entries are kept (logs.go). Zero means a year; negative keeps
+	// them forever.
+	AuditRetention    time.Duration
+	ActivityRetention time.Duration
+
 	// Now is the clock of the garbage collector and of upload activity.
 	// Tests replace it; nil means time.Now.
 	Now func() time.Time

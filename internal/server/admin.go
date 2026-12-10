@@ -108,6 +108,7 @@ func (s *Server) AdminHandler(token string) (http.Handler, error) {
 	a.handle(mux, "DELETE /api/users/{id}", a.deleteUser)
 	a.handle(mux, "GET /api/organizations", a.organizations)
 	a.handle(mux, "PUT /api/organizations/{id}/limits", a.orgLimits)
+	a.handle(mux, "GET /api/audit", a.auditLog)
 	a.handle(mux, "GET /api/signup", a.signup)
 	a.handle(mux, "PUT /api/signup", a.setSignup)
 	a.handle(mux, "POST /api/signup/invites", a.addInvite)
@@ -431,6 +432,45 @@ func (a *adminAPI) deleteUser(r *http.Request) (any, error) {
 	}
 	a.record(r, tenant, "operator.user_delete", "user="+id)
 	return J{}, nil
+}
+
+// auditLog lists the audit log, newest first: what was done, when, by whom
+// and in which organization (audit.go). It holds IDs and addresses only,
+// never names of files. q matches an organization ID, a user ID, a login
+// name, or the start of an action such as "operator." or "share".
+func (a *adminAPI) auditLog(r *http.Request) (any, error) {
+	offset, q := page(r)
+	where, args := "", []any{}
+	if q != "" {
+		raw := strings.TrimSpace(r.URL.Query().Get("q"))
+		where = `WHERE e.tenant_id=? OR e.actor_user=? OR LOWER(e.action) LIKE ? ESCAPE '\' OR LOWER(COALESCE(u.name,'')) LIKE ? ESCAPE '\'`
+		args = append(args, raw, raw, strings.TrimPrefix(likePattern(q), "%"), likePattern(q))
+	}
+	const from = ` FROM audit_events e LEFT JOIN users u ON u.id=e.actor_user LEFT JOIN organizations o ON o.id=e.tenant_id `
+	var total int64
+	if err := a.s.st.DB.QueryRowContext(r.Context(), `SELECT COUNT(*)`+from+where, args...).Scan(&total); err != nil {
+		return nil, err
+	}
+	rows, err := a.s.st.DB.QueryContext(r.Context(), `SELECT e.id, e.time, e.tenant_id, COALESCE(o.name,''), e.actor_user, COALESCE(u.name,''),
+		e.action, e.target, e.client_ip, e.request_id`+from+where+` ORDER BY e.id DESC LIMIT ? OFFSET ?`, append(args, adminPageSize, offset)...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	list := []J{}
+	for rows.Next() {
+		var id, at int64
+		var tenant, org, actor, actorName, action, target, ip, reqID string
+		if err := rows.Scan(&id, &at, &tenant, &org, &actor, &actorName, &action, &target, &ip, &reqID); err != nil {
+			return nil, err
+		}
+		list = append(list, J{"ID": id, "Time": at, "TenantID": tenant, "Organization": org, "ActorID": actor, "Actor": actorName,
+			"Action": action, "Target": target, "ClientIP": ip, "RequestID": reqID})
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return J{"Events": list, "Total": total, "Offset": offset, "PageSize": adminPageSize}, nil
 }
 
 // orgLimits sets an organization's storage pool and member limit. Zero puts
