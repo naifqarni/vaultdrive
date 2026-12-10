@@ -237,7 +237,7 @@ func (s *Server) orgEvents(c *ctx, orgID string, limit, offset int) ([]orgEventR
 func (s *Server) nameOrgEventTargets(c *ctx, orgID string, rows []orgEventRow) {
 	for i, r := range rows {
 		for _, key := range []string{"id=", "member="} {
-			if !strings.HasPrefix(r.target, key) || !(strings.HasPrefix(r.action, "member.") || strings.HasPrefix(r.action, "sso.")) {
+			if !strings.HasPrefix(r.target, key) || (!strings.HasPrefix(r.action, "member.") && !strings.HasPrefix(r.action, "sso.")) {
 				continue
 			}
 			id, _, _ := strings.Cut(strings.TrimPrefix(r.target, key), ",")

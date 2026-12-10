@@ -31,7 +31,7 @@ func TestAdminCreateOrganization(t *testing.T) {
 	if res["Name"] != "Acme" || res["AdminEmail"] != "dana@acme.test" || len(password) < 12 || res["ID"] == "" {
 		t.Fatalf("created: %v", res)
 	}
-	a.want(409, "POST", "/api/organizations", body)                                               // the address is taken
+	a.want(409, "POST", "/api/organizations", body)                                            // the address is taken
 	a.want(409, "POST", "/api/organizations", merge(body, J{"AdminEmail": "other@acme.test"})) // so is the name
 	if n := countUsers(t, st); n != 1 {
 		t.Fatalf("%d accounts", n)
