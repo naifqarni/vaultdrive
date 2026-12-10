@@ -71,8 +71,9 @@ The policy for an item is resolved by the server:
 3. Otherwise the organization's policy applies, if it has one.
 4. Otherwise there is no watermark.
 
-The owner of the drive sees no watermark unless the policy has `IncludeOwner`. Visitors of a
-public link always see it.
+The owner of the drive sees no watermark unless the policy has `IncludeOwner`. A shared drive
+belongs to its organization and has no owner, so everyone sees it there, including the
+administrator who made the drive. Visitors of a public link always see it.
 
 Stopping sharing deletes the share and its policy.
 
@@ -156,7 +157,9 @@ person, action, item and address per minute. Reports go to the audit log of the 
 owns the file (`drive.file_view`, `drive.file_download`, `drive.file_print`), which its
 administrators read in the Account app's Activity monitor, with the item, the person (or the public
 link), the address and the time. Changes to policies are audited too
-(`organization.watermark_change`, `drive.watermark_change`).
+(`organization.watermark_change`, `drive.watermark_change`); a change made by someone outside
+the organization who manages a share is also recorded in the log of the organization that owns
+the item.
 
 Clients report whether or not a watermark applies: the audit log of who opened what is useful
 without one.
