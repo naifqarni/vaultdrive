@@ -5,7 +5,9 @@ import (
 	"crypto/rand"
 	"database/sql"
 	"encoding/base64"
+	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"strings"
 	"time"
@@ -301,10 +303,25 @@ func (s *Server) createShareURL(c *ctx) (J, error) {
 }
 
 func (s *Server) updateShareURL(c *ctx) (J, error) {
+	raw, err := io.ReadAll(http.MaxBytesReader(c.w, c.r.Body, 8<<20))
+	if err != nil {
+		return nil, errBadInput
+	}
 	var req shareURLReq
-	if err := c.body(&req); err != nil {
+	var fields map[string]json.RawMessage
+	if json.Unmarshal(raw, &req) != nil || json.Unmarshal(raw, &fields) != nil {
+		return nil, errBadInput
+	}
+	if err := checkLengths(&req); err != nil {
 		return nil, err
 	}
+	// The expiration changes only when the request names it. The web client
+	// always sends ExpirationTime (null for "never"); iOS sends
+	// ExpirationDuration (null for "never") only when the expiration is edited,
+	// and leaves it out of a permissions-only or password-only update.
+	_, hasTime := fields["ExpirationTime"]
+	_, hasDuration := fields["ExpirationDuration"]
+	editExpiry := hasTime || hasDuration
 	sh, err := s.manageShare(s.st.DB, c.userID, c.r.PathValue("shareID"))
 	if err != nil {
 		return nil, err
@@ -313,9 +330,11 @@ func (s *Server) updateShareURL(c *ctx) (J, error) {
 	if err != nil {
 		return nil, err
 	}
-	exp, err := req.expiry()
-	if err != nil {
-		return nil, err
+	exp := nullInt(u.Expires)
+	if editExpiry {
+		if exp, err = req.expiry(); err != nil {
+			return nil, err
+		}
 	}
 	set := func(dst *string, p *string) {
 		if p != nil && *p != "" {

@@ -115,6 +115,8 @@ var driveSettings = map[string]func(json.RawMessage) (any, bool){
 	"DocsCommentsNotificationsEnabled": boolSetting,
 	"DocsCommentsNotificationsIncludeDocumentName": boolSetting,
 	"ContentSearchEnabled":                         boolSetting,
+	// The iOS Photos settings screen sends only this one.
+	"B2BPhotosEnabled": boolSetting,
 	"DocsFontPreference": func(raw json.RawMessage) (any, bool) {
 		var v string
 		return v, json.Unmarshal(raw, &v) == nil && len(v) <= 255
@@ -148,7 +150,7 @@ func loadDriveSettings(q querier, userID string) (J, error) {
 }
 
 func driveSettingsJSON(stored J) J {
-	user := J{"B2BPhotosEnabled": nil}
+	user := J{}
 	for name := range driveSettings {
 		user[name] = stored[name] // nil when the user never set it
 	}
