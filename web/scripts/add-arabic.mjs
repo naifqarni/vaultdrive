@@ -1,19 +1,28 @@
 #!/usr/bin/env node
-// Adds an Arabic (ar_SA) translation to Proton apps that do not ship one.
+// Completes the Arabic (ar_SA) translation of the Proton apps we build.
 //
-// At the pinned WebClients commits only the Account app (and a few apps we do not build) has
-// ar_SA. Drive and Docs reuse most of their interface from shared packages (@proton/components,
-// @proton/shared, ...) whose strings Account's ar_SA.json already translates. This script
-// builds ar_SA.json for an app from Account's Arabic: every message that also appears in the
-// app's own catalogue gets Account's translation; the app's own messages stay English. It
-// then lists ar_SA in the app's locales.json so the language picker offers it.
+// At the pinned WebClients commits only the Account app (and a few apps we do not build) ships
+// ar_SA, and even Account's leaves about 1,500 messages in English. This script gives every app
+// named on the command line an ar_SA.json made from two sources:
 //
-// Right-to-left layout needs nothing from us: @proton/components sets <html dir="rtl"> for ar*
-// languages and the stylesheets use logical properties.
+//   1. web/locales/ar_SA.json, our translation of every message the apps use that (2) leaves
+//      in English, plus a few corrections of (2). Keys are Proton's message IDs, by context;
+//      plural messages have the six Arabic plural forms. Where it has a message, it wins.
+//   2. Account's own ar_SA.json from Proton's translators. Drive and Docs share most of their
+//      interface with it through @proton/components and @proton/shared.
+//
+// It also lists ar_SA in each app's locales.json so the language pickers offer it.
+//
+// Run it after brand.mjs: with BRAND_DOMAIN set, the names brand.mjs puts in the message IDs
+// ("Proton Drive" -> BRAND_NAME) are put in web/locales' keys and texts too.
+//
+// Right-to-left layout comes from @proton/components, which sets <html dir="rtl"> for ar*
+// languages; the stylesheets use logical properties.
 //
 // Usage: node add-arabic.mjs <path-to-WebClients> <app> [<app> ...]
 import { existsSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 const [root, ...apps] = process.argv.slice(2);
 if (!root || apps.length === 0) {
@@ -22,23 +31,55 @@ if (!root || apps.length === 0) {
 }
 
 const LOCALE = 'ar_SA';
-const source = JSON.parse(readFileSync(join(root, 'applications/account/locales', `${LOCALE}.json`), 'utf8'));
-const sourceContexts = source.contexts || {};
+const here = dirname(fileURLToPath(import.meta.url));
+const readJSON = (path) => JSON.parse(readFileSync(path, 'utf8'));
+
+const domain = process.env.BRAND_DOMAIN || '';
+const brand = domain ? process.env.BRAND_NAME || 'vaultdrive' : '';
+// The same host rewrite as brand.mjs: pm.me, proton.me and friends become the brand's domain.
+const hosts = /(?<![\w.-])((?:[a-z0-9-]+\.)*)(?:proton\.me|protonmail\.com|protonmail\.ch|protonvpn\.com|pm\.me)\b/g;
+const rebrand = (s) =>
+    brand
+        ? s
+              .replace(hosts, (_, sub) => `${sub}${domain}`)
+              .replace(/\bProton Drive\b/g, brand)
+              .replace(/\bProton Docs\b/g, `${brand} Docs`)
+              .replace(/\bProton Sheets\b/g, `${brand} Sheets`)
+              .replace(/\bProton Account\b/g, `${brand} Account`)
+              .replace(/\bProton AG\b/g, brand)
+        : s;
+
+const accountPath = join(root, 'applications/account/locales', `${LOCALE}.json`);
+const proton = readJSON(accountPath);
+const ours = readJSON(join(here, '..', 'locales', `${LOCALE}.json`));
+const label = readJSON(join(root, 'applications/account/locales/config/locales.json'))[LOCALE];
+
+// The two sources merged: ours wins, so web/locales can also correct one of Proton's messages
+// (for example a sentence whose word order breaks in right-to-left text).
+const merged = {};
+const oursHas = new Set();
+for (const [ctx, msgs] of Object.entries(proton.contexts || {})) {
+    for (const [id, forms] of Object.entries(msgs)) {
+        if (forms.some((f) => f)) {
+            (merged[ctx] ||= {})[id] = forms;
+        }
+    }
+}
+for (const [ctx, msgs] of Object.entries(ours.contexts)) {
+    for (const [id, forms] of Object.entries(msgs)) {
+        (merged[rebrand(ctx)] ||= {})[rebrand(id)] = forms.map(rebrand);
+        oursHas.add(`${rebrand(ctx)}\u0004${rebrand(id)}`);
+    }
+}
 
 for (const app of apps) {
     const dir = join(root, 'applications', app, 'locales');
     const configPath = join(dir, 'config', 'locales.json');
-    const config = JSON.parse(readFileSync(configPath, 'utf8'));
-    if (existsSync(join(dir, `${LOCALE}.json`))) {
-        console.log(`add-arabic: ${app} already ships ${LOCALE}; left as is`);
-        continue;
-    }
 
     // The app's catalogue: the union of message IDs in its other translations.
     const wanted = new Map();
-    for (const file of readdirSync(dir).filter((f) => f.endsWith('.json'))) {
-        const catalogue = JSON.parse(readFileSync(join(dir, file), 'utf8'));
-        for (const [ctx, msgs] of Object.entries(catalogue.contexts || {})) {
+    for (const file of readdirSync(dir).filter((f) => f.endsWith('.json') && f !== `${LOCALE}.json`)) {
+        for (const [ctx, msgs] of Object.entries(readJSON(join(dir, file)).contexts || {})) {
             if (!wanted.has(ctx)) {
                 wanted.set(ctx, new Set());
             }
@@ -49,22 +90,32 @@ for (const app of apps) {
     }
 
     let total = 0;
-    let translated = 0;
+    let fromProton = 0;
+    let fromUs = 0;
     const contexts = {};
     for (const [ctx, ids] of wanted) {
         for (const id of ids) {
             total++;
-            const msg = sourceContexts[ctx]?.[id];
+            const msg = merged[ctx]?.[id];
             if (msg) {
                 (contexts[ctx] ||= {})[id] = msg;
-                translated++;
+                if (oursHas.has(`${ctx}\u0004${id}`)) {
+                    fromUs++;
+                } else {
+                    fromProton++;
+                }
             }
         }
     }
 
-    writeFileSync(join(dir, `${LOCALE}.json`), JSON.stringify({ headers: source.headers, contexts }));
-    config[LOCALE] = JSON.parse(readFileSync(join(root, 'applications/account/locales/config/locales.json'), 'utf8'))[LOCALE];
-    writeFileSync(configPath, JSON.stringify(config, null, 2) + '\n');
-    const pct = total ? Math.round((100 * translated) / total) : 0;
-    console.log(`add-arabic: ${app}: ${translated} of ${total} messages in Arabic (${pct}%), the rest in English`);
+    writeFileSync(join(dir, `${LOCALE}.json`), JSON.stringify({ headers: proton.headers, contexts }));
+    const config = readJSON(configPath);
+    if (!config[LOCALE]) {
+        config[LOCALE] = label;
+        writeFileSync(configPath, JSON.stringify(config, null, 2) + '\n');
+    }
+    const missing = total - fromProton - fromUs;
+    console.log(
+        `add-arabic: ${app}: ${total} messages, ${fromProton} from Proton's Arabic, ${fromUs} from web/locales, ${missing} left in English`
+    );
 }
