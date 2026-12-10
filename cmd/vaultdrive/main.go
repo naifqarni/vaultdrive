@@ -32,6 +32,7 @@ const usage = `Usage:
                          [-session-recovery-delay DURATION] [-plan NAME]
                          [-plan-max-members N] [-org-quota-gb N]
                          [-log-format text|json] [-access-log] [-metrics-addr ADDR]
+                         [-admin-addr ADDR]
   vaultdrive user add    [-config FILE] [-data DIR] [-db URL] -name NAME -email EMAIL [-quota-gb N]
   vaultdrive user disable-2fa [-config FILE] [-data DIR] [-db URL] -name NAME
   vaultdrive user delete [-config FILE] [-data DIR] [-db URL] -name NAME
@@ -59,6 +60,10 @@ Storage (both default to files in the data directory; see docs/storage.md):
 Mail is sent only when VAULTDRIVE_SMTP_HOST is set; the other SMTP settings
 (VAULTDRIVE_SMTP_PORT, _USERNAME, _PASSWORD, _FROM, _SECURITY) and
 VAULTDRIVE_BRAND_NAME are read from the environment or the config file only.
+
+The operator's admin panel is served only when -admin-addr is set, on that
+address, and needs VAULTDRIVE_ADMIN_TOKEN (at least 24 characters, from the
+environment or the config file only) to sign in. See docs/admin.md.
 
 "user add" reads the password from the VAULTDRIVE_PASSWORD environment
 variable, or from standard input when it is not set.
@@ -132,6 +137,7 @@ func serve(args []string) error {
 	logFormat := fs.String("log-format", envString("VAULTDRIVE_LOG_FORMAT", "text"), "log format, text or json (env VAULTDRIVE_LOG_FORMAT)")
 	accessLog := fs.Bool("access-log", envBool("VAULTDRIVE_ACCESS_LOG", false), "log one line per request (env VAULTDRIVE_ACCESS_LOG)")
 	metricsAddr := fs.String("metrics-addr", envString("VAULTDRIVE_METRICS_ADDR", ""), "serve Prometheus metrics on this address, e.g. 127.0.0.1:9090; keep it off the public network (env VAULTDRIVE_METRICS_ADDR; default off)")
+	adminAddr := fs.String("admin-addr", envString("VAULTDRIVE_ADMIN_ADDR", ""), "serve the operator's admin panel on this address, e.g. 127.0.0.1:8081; needs VAULTDRIVE_ADMIN_TOKEN (env VAULTDRIVE_ADMIN_ADDR; default off)")
 	fs.Parse(args)
 	log, err := newLogger(*logFormat)
 	if err != nil {
@@ -200,7 +206,7 @@ func serve(args []string) error {
 	if *gcInterval > 0 {
 		go srv.RunGC(ctx, *gcInterval)
 	}
-	errc := make(chan error, 2)
+	errc := make(chan error, 3)
 	go func() { errc <- hs.ListenAndServe() }()
 	var ms *http.Server
 	if *metricsAddr != "" {
@@ -209,6 +215,16 @@ func serve(args []string) error {
 		ms = &http.Server{Addr: *metricsAddr, Handler: mux, ReadHeaderTimeout: 10 * time.Second}
 		log.Info("serving metrics", "addr", *metricsAddr)
 		go func() { errc <- ms.ListenAndServe() }()
+	}
+	var as *http.Server
+	if *adminAddr != "" {
+		h, err := srv.AdminHandler(os.Getenv("VAULTDRIVE_ADMIN_TOKEN"))
+		if err != nil {
+			return err
+		}
+		as = &http.Server{Addr: *adminAddr, Handler: h, ReadHeaderTimeout: 10 * time.Second}
+		log.Info("serving the admin panel", "addr", *adminAddr)
+		go func() { errc <- as.ListenAndServe() }()
 	}
 	select {
 	case err := <-errc:
@@ -220,6 +236,9 @@ func serve(args []string) error {
 	defer cancel()
 	if ms != nil {
 		ms.Close()
+	}
+	if as != nil {
+		as.Close()
 	}
 	if err := hs.Shutdown(sctx); err != nil && !errors.Is(err, http.ErrServerClosed) {
 		return err

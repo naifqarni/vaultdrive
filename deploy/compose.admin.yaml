@@ -1,0 +1,16 @@
+# Turns on the operator's admin panel (docs/admin.md). Use it on top of
+# compose.yaml (and compose.web.yaml, if you use it):
+#
+#   docker compose -f compose.yaml -f compose.admin.yaml up -d
+#
+# Set VAULTDRIVE_ADMIN_TOKEN in vaultdrive.env first (openssl rand -hex 32).
+# The panel is published on this machine's loopback address only, so it is
+# not reachable from the internet. Open it through an SSH tunnel:
+#
+#   ssh -L 8081:127.0.0.1:8081 you@your-server    # then open http://localhost:8081
+services:
+  vaultdrive:
+    environment:
+      VAULTDRIVE_ADMIN_ADDR: 0.0.0.0:8081
+    ports:
+      - "127.0.0.1:8081:8081"
