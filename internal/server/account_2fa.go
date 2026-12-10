@@ -177,6 +177,10 @@ func (s *Server) authSecondFactor(c *ctx) (J, error) {
 	}
 	if s.sessionLimit(c.uid) == limitTwoFactor {
 		if _, err := s.verifySecondFactor(c, c.userID, req.TwoFactorCode, req.FIDO2, true); err != nil {
+			var ae *apiError
+			if errors.As(err, &ae) && ae.Message == twoFactorWrongText {
+				s.auditFailure(c, c.userID, "auth.second_factor_failed")
+			}
 			return nil, err
 		}
 		if err := s.setSessionLimit(c.uid, ""); err != nil {

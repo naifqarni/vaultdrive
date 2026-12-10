@@ -85,6 +85,7 @@ Upload and download speed is the rate of the block byte counters:
 | Alertmanager | prom/alertmanager v0.35.1 | 96 MB | groups alerts and posts them to vaultdrive's `/alerts` |
 | Grafana | grafana/grafana 13.3.3 | 384 MB | the "vaultdrive overview" dashboard, as the home page |
 | node exporter | prom/node-exporter v1.13.1 | 48 MB | CPU, memory, disk and network of the machine |
+| blackbox exporter | prom/blackbox-exporter v0.30.0 | 48 MB | checks URLs from the outside, such as the sign-in provider |
 
 Measured on a live server: Grafana about 230 MB, Prometheus 75 MB,
 Alertmanager 50 MB, node exporter 15 MB.
@@ -124,6 +125,30 @@ docker exec vaultdrive-alertmanager amtool alert add TestAlert severity=warning 
 The email arrives within a minute (`group_wait`), and a "Resolved" one when
 the alert expires.
 
+## Checking a URL from the outside
+
+Prometheus's `probe` job asks the blackbox exporter to fetch each URL listed
+in `deploy/monitoring/prometheus/probes/*.yml` every 30 seconds: it must
+answer 2xx over HTTPS with a valid certificate within 10 seconds. The files
+belong to the deployment and are not tracked by git; with none, nothing is
+probed. For a sign-in provider such as Keycloak, probe the realm's discovery
+document, which only answers when the proxy, the certificate, Keycloak and
+the realm all work:
+
+```sh
+cd deploy/monitoring/prometheus/probes
+cat > sso.yml <<'EOF'
+- targets:
+    - https://sso.example.com/realms/vaultdrive/.well-known/openid-configuration
+  labels:
+    service: sso
+EOF
+```
+
+Prometheus reads the folder again every minute, so no restart is needed
+once the blackbox container runs (`docker compose up -d`). `probe_success`
+and `probe_duration_seconds` are the series to graph.
+
 ## Alerts
 
 `deploy/monitoring/prometheus/alerts.yml`, unit-tested in `alerts_test.yml`
@@ -147,6 +172,8 @@ warnings every 12.
 | VaultdriveMemoryHigh | warning | the process uses over 420 MB (the container limit is 512 MB) |
 | HostMemoryLow, HostDiskLow, HostHighLoad | warning | the machine runs short of memory, disk or CPU |
 | MonitoringTargetDown | warning | the node exporter or Alertmanager stops answering |
+| ProbeFailing | critical | a URL in `prometheus/probes/` fails its check for 5 minutes |
+| ProbeCertificateExpiring | warning | the certificate of a probed URL expires within 7 days |
 
 A test (`TestMonitoringConfigNamesRealMetrics`) fails when an alert or a
 dashboard panel names a vaultdrive metric the server does not export, so a
