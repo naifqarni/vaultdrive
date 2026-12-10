@@ -206,6 +206,8 @@ func serve(args []string) error {
 	if *gcInterval > 0 {
 		go srv.RunGC(ctx, *gcInterval)
 	}
+	// Activity emails (internal/server/activity_mail.go); nothing without a mailer.
+	go srv.RunActivityMail(ctx, time.Minute)
 	errc := make(chan error, 3)
 	go func() { errc <- hs.ListenAndServe() }()
 	var ms *http.Server

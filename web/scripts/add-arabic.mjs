@@ -108,6 +108,16 @@ for (const app of apps) {
         }
     }
 
+    // vaultdrive's own pages (context "vd:...", such as the Activity page from activity.mjs) are in
+    // no Proton catalogue, so they are added as they are.
+    for (const [ctx, msgs] of Object.entries(ours.contexts)) {
+        if (ctx.startsWith('vd:') && app === 'drive') {
+            contexts[ctx] = msgs;
+            fromUs += Object.keys(msgs).length;
+            total += Object.keys(msgs).length;
+        }
+    }
+
     writeFileSync(join(dir, `${LOCALE}.json`), JSON.stringify({ headers: proton.headers, contexts }));
     const config = readJSON(configPath);
     if (!config[LOCALE]) {

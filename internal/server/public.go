@@ -285,7 +285,10 @@ func (s *Server) createShareURL(c *ctx) (J, error) {
 		if err != nil {
 			return err
 		}
-		return addEvent(tx, sh.VolumeID, evUpdateMeta, l)
+		if err := addEvent(tx, sh.VolumeID, evUpdateMeta, l); err != nil {
+			return err
+		}
+		return linkActivity(tx, sh.VolumeID, c.userID, actPublicLink, l)
 	})
 	if err != nil {
 		return nil, err
@@ -381,7 +384,10 @@ func (s *Server) deleteShareURL(c *ctx) (J, error) {
 		if err != nil {
 			return err
 		}
-		return s.removeShareURL(tx, sh.ID, c.r.PathValue("urlID"))
+		if err := s.removeShareURL(tx, sh.ID, c.r.PathValue("urlID")); err != nil {
+			return err
+		}
+		return shareActivity(tx, sh.ID, activity{Action: actPublicLinkStop, Actor: c.userID})
 	})
 }
 
@@ -396,7 +402,12 @@ func (s *Server) deleteShareURLs(c *ctx) (J, error) {
 	}
 	responses := []J{}
 	for _, id := range req.ShareURLIDs {
-		err := s.st.TxContext(c.Context(), func(tx *sql.Tx) error { return s.removeShareURL(tx, sh.ID, id) })
+		err := s.st.TxContext(c.Context(), func(tx *sql.Tx) error {
+			if err := s.removeShareURL(tx, sh.ID, id); err != nil {
+				return err
+			}
+			return shareActivity(tx, sh.ID, activity{Action: actPublicLinkStop, Actor: c.userID})
+		})
 		resp := J{"Code": codeOK}
 		var ae *apiError
 		if errors.As(err, &ae) {
