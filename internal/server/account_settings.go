@@ -415,7 +415,7 @@ func (s *Server) accountMiscRoutes() {
 		return J{"Devices": []any{}}, nil
 	})
 	// Bug reports and metrics are accepted and dropped: nothing leaves the server.
-	for _, p := range []string{"POST /core/v4/reports/bug", "POST /reports/bug", "POST /data/v1/metrics", "POST /data/v1/stats/multiple"} {
+	for _, p := range []string{"POST /core/v4/reports/bug", "POST /reports/bug", "POST /data/v1/metrics", "POST /data/v1/stats/multiple", "POST /data/v1/telemetry"} {
 		s.handle(p, false, func(c *ctx) (J, error) { return J{}, nil })
 	}
 }

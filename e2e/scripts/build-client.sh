@@ -4,6 +4,11 @@
 #
 # Output: e2e/.cache/WebClients/applications/drive/dist
 #
+# E2E_APP_MODE=sso builds Drive the way Proton deploys it instead: no sign-in page of its own;
+# Drive sends the browser to account.<its parent domain> (the Account app, E2E_BUILD_ACCOUNT=1),
+# which signs in or signs up and hands a forked session back. That build goes to dist-sso, next
+# to the standalone one, so both can be served (see serve-client.mjs).
+#
 # Needs: git, Node.js and pnpm at the versions in webclients.lock, and network access to
 # registry.npmjs.org and pkg.protontech.ch (Proton's public package registry).
 set -euo pipefail
@@ -31,10 +36,18 @@ if [ "$(git -C "$src" rev-parse -q --verify HEAD 2>/dev/null || true)" != "$WEBC
     git -C "$src" checkout -q -f FETCH_HEAD
 fi
 
+# Optional: BRAND_DOMAIN=example.com (and BRAND_NAME, default vaultdrive) rebrands the apps for a
+# real deployment: names, logos, favicons, and links to Proton sites pointed at that domain.
+# brand.mjs explains. Sources are reset first so an unbranded build stays unbranded.
+git -C "$src" checkout -q -- applications packages
+
 # Patch 1 of 2: drop Proton-internal test packages that only exist on Proton's private GitLab.
 # prune-internal-deps.mjs explains why. Nothing in the Drive app uses them.
 git -C "$src" checkout -q -- pnpm-lock.yaml pnpm-workspace.yaml .npmrc applications/drive/package.json
 node "$here/scripts/prune-internal-deps.mjs" "$src"
+if [ -n "${BRAND_DOMAIN:-}" ]; then
+    node "$here/scripts/brand.mjs" "$src"
+fi
 
 # Optional: E2E_NO_PROTON_REGISTRY=1 builds without pkg.protontech.ch, which is not reachable from
 # every network.
@@ -61,7 +74,7 @@ SENTRYCLI_SKIP_DOWNLOAD="${SENTRYCLI_SKIP_DOWNLOAD:-1}" pnpm rebuild --filter 'p
 # protocol instead. Over https (any real deployment) nothing changes. sed -i writes a new file,
 # so pnpm's shared store is left alone.
 sdk_config="$(ls -d node_modules/.pnpm/@protontech+drive-sdk@*/node_modules/@protontech/drive-sdk/dist/config.js | head -1)"
-if ! grep -q 'location.protocol' "$sdk_config"; then
+if ! grep -qF 'location?.protocol' "$sdk_config"; then
     grep -q '`https://${config.baseUrl}`' "$sdk_config" || {
         echo "build-client: $sdk_config no longer has the https base URL; check the SDK patch." >&2
         exit 1
@@ -70,16 +83,53 @@ if ! grep -q 'location.protocol' "$sdk_config"; then
 fi
 
 cd applications/drive
+app_mode="${E2E_APP_MODE:-standalone}"
+case "$app_mode" in
+standalone | sso) ;;
+*) echo "build-client: E2E_APP_MODE must be standalone or sso" >&2; exit 1 ;;
+esac
+if [ "$app_mode" = sso ]; then
+    # proton-pack always writes dist; keep the standalone build out of its way.
+    rm -rf dist-sso dist.standalone
+    if [ -d dist ]; then mv dist dist.standalone; fi
+    trap '[ -d dist.standalone ] && { rm -rf dist; mv dist.standalone dist; }' EXIT
+fi
 rm -rf dist
 # Development mode on purpose: the standalone sign-in page (/login) is only added to
 # non-production builds. --api /api keeps API_URL relative, so the same build can be pointed
 # at any server by the proxy in serve-client.mjs.
 TS_NODE_PROJECT="../../tsconfig.webpack.json" pnpm exec proton-pack build \
-    --app-mode=standalone \
+    --app-mode="$app_mode" \
     --api /api \
     --handle-support-and-errors \
     --convert-logical-css \
     --no-sri
 
-test -f dist/index.html && test -f dist/login.html && test -f dist/urls.html
-echo "build-client: built $(pwd)/dist"
+if [ "$app_mode" = sso ]; then
+    test -f dist/index.html
+    mv dist dist-sso
+    echo "build-client: built $(pwd)/dist-sso"
+else
+    test -f dist/index.html && test -f dist/login.html && test -f dist/urls.html
+    echo "build-client: built $(pwd)/dist"
+fi
+
+# Optional: E2E_BUILD_ACCOUNT=1 also builds Proton's Account app, which hosts sign-up. It is built
+# the way Proton deploys it (--app-mode=sso: public sign-in and sign-up pages, which hand the new
+# session to the Drive app on the sibling host drive.<domain>), again in development mode and
+# with the API at /api. Unlike Drive, its webpack config needs the browser-support entries, so
+# no --handle-support-and-errors. serve-client.mjs serves it for hosts named account.*.
+if [ "${E2E_BUILD_ACCOUNT:-}" = 1 ]; then
+    cd "$src"
+    CI=1 pnpm install --frozen-lockfile --ignore-scripts --filter 'proton-account...'
+    SENTRYCLI_SKIP_DOWNLOAD="${SENTRYCLI_SKIP_DOWNLOAD:-1}" pnpm rebuild --filter 'proton-account...'
+    cd applications/account
+    rm -rf dist
+    TS_NODE_PROJECT="../../tsconfig.webpack.json" pnpm exec proton-pack build \
+        --app-mode=sso \
+        --api /api \
+        --convert-logical-css \
+        --no-sri
+    test -f dist/index.html
+    echo "build-client: built $(pwd)/dist"
+fi

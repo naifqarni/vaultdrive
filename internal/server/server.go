@@ -21,6 +21,7 @@ import (
 
 	"github.com/ProtonMail/go-srp"
 
+	"github.com/naifqarni/vaultdrive/internal/mail"
 	"github.com/naifqarni/vaultdrive/internal/rts"
 	"github.com/naifqarni/vaultdrive/internal/store"
 )
@@ -90,6 +91,11 @@ type Config struct {
 	// OrgMaxSpace is the storage, in bytes, an organization shares out
 	// among its members. Zero means 10 TiB.
 	OrgMaxSpace int64
+
+	// Mailer sends invitation emails (see notify.go); nil sends none.
+	Mailer mail.Sender
+	// BrandName is the product name used in emails; empty means vaultdrive.
+	BrandName string
 
 	// Now is the clock of the garbage collector and of upload activity.
 	// Tests replace it; nil means time.Now.
@@ -423,5 +429,6 @@ func (s *Server) registerRoutes() {
 	s.photoRoutes()
 	s.docsRoutes()
 	s.webSharedRoutes()
+	s.challengeRoutes()
 	s.addressKeyMaintenanceRoutes()
 }

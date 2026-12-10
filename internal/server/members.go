@@ -76,10 +76,9 @@ func (s *Server) memberRoutes() {
 	// The organization's domain is the server's own: member addresses are
 	// made on it. It is always verified.
 	s.handle("GET /domains", true, s.listDomains)
-	// The same domain under the unprefixed paths the Account app's domain
-	// store loads before Users and addresses renders. Premium domains are
-	// Proton's own short domains: this server has none.
-	s.handle("GET /domains/available", false, s.availableDomains)
+	// Premium domains are Proton's own short domains, which the Account
+	// app's domain store loads before Users and addresses renders: none.
+	// (GET /domains/available is served with sign-up.)
 	s.handle("GET /domains/premium", true, func(c *ctx) (J, error) {
 		return J{"Domains": []string{}}, nil
 	})

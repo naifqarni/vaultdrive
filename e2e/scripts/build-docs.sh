@@ -39,12 +39,19 @@ if [ "$(git -C "$src" rev-parse -q --verify HEAD 2>/dev/null || true)" != "$WEBC
     git -C "$src" checkout -q -f FETCH_HEAD
 fi
 
+# Optional: BRAND_DOMAIN=example.com (and BRAND_NAME, default vaultdrive) rebrands the apps for a
+# real deployment: names, logos, favicons, and links to Proton sites pointed at that domain.
+# brand.mjs explains. Sources are reset first so an unbranded build stays unbranded.
+git -C "$src" checkout -q -- applications packages
 # Install-only patches, reset first so the script can run again.
 git -C "$src" checkout -q -- pnpm-lock.yaml pnpm-workspace.yaml .npmrc \
     applications/docs/package.json applications/docs-editor/package.json \
     packages/docs-core/lib/Realtime/getWebSocketServerURL.ts
 node "$here/scripts/prune-internal-deps.mjs" "$src"
 node "$here/scripts/stub-docs-deps.mjs" "$src"
+if [ -n "${BRAND_DOMAIN:-}" ]; then
+    node "$here/scripts/brand.mjs" "$src"
+fi
 # Every @protontech package Docs needs is on registry.npmjs.org too, byte for byte the same,
 # so the lockfile's hashes still check out.
 sed -i 's#^@protontech:registry=.*#@protontech:registry=https://registry.npmjs.org/#' "$src/.npmrc"
