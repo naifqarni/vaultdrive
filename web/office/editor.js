@@ -166,6 +166,221 @@
         });
     };
 
+    // Inline strings -----------------------------------------------------------------------------
+    //
+    // x2t imports spreadsheet cells stored as inline strings (<c t="inlineStr"><is>...</is></c>,
+    // as written by openpyxl, pandas and many exporters) wrongly: each shows the sheet's first
+    // string. Shared strings import fine, so such files are rewritten to use them first.
+
+    var u16 = function (b, o) {
+        return b[o] | (b[o + 1] << 8);
+    };
+    var u32 = function (b, o) {
+        return (b[o] | (b[o + 1] << 8) | (b[o + 2] << 16) | (b[o + 3] << 24)) >>> 0;
+    };
+    var inflate = function (data) {
+        var ds = new DecompressionStream('deflate-raw');
+        return new Response(new Blob([data]).stream().pipeThrough(ds)).arrayBuffer().then(function (b) {
+            return new Uint8Array(b);
+        });
+    };
+    // Reads a zip file: [{name, data}] in order.
+    var readZip = function (buf) {
+        var eocd = buf.length - 22;
+        while (eocd >= 0 && u32(buf, eocd) !== 0x06054b50) {
+            eocd--;
+        }
+        if (eocd < 0) {
+            return Promise.reject(new Error('not a zip file'));
+        }
+        var count = u16(buf, eocd + 10);
+        var p = u32(buf, eocd + 16);
+        var jobs = [];
+        var dec = new TextDecoder();
+        for (var i = 0; i < count; i++) {
+            var method = u16(buf, p + 10);
+            var size = u32(buf, p + 20);
+            var nameLen = u16(buf, p + 28);
+            var local = u32(buf, p + 42);
+            var name = dec.decode(buf.subarray(p + 46, p + 46 + nameLen));
+            var start = local + 30 + u16(buf, local + 26) + u16(buf, local + 28);
+            var data = buf.subarray(start, start + size);
+            jobs.push(
+                (function (name, data, method) {
+                    if (method === 0) {
+                        return Promise.resolve({ name: name, data: data });
+                    }
+                    if (method !== 8) {
+                        return Promise.reject(new Error('unsupported zip method ' + method));
+                    }
+                    return inflate(data).then(function (d) {
+                        return { name: name, data: d };
+                    });
+                })(name, data, method)
+            );
+            p += 46 + nameLen + u16(buf, p + 30) + u16(buf, p + 32);
+        }
+        return Promise.all(jobs);
+    };
+    var crcTable = null;
+    var crc32 = function (data) {
+        if (!crcTable) {
+            crcTable = new Uint32Array(256);
+            for (var n = 0; n < 256; n++) {
+                var c = n;
+                for (var k = 0; k < 8; k++) {
+                    c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+                }
+                crcTable[n] = c >>> 0;
+            }
+        }
+        var crc = 0xffffffff;
+        for (var i = 0; i < data.length; i++) {
+            crc = crcTable[(crc ^ data[i]) & 0xff] ^ (crc >>> 8);
+        }
+        return (crc ^ 0xffffffff) >>> 0;
+    };
+    // Writes a zip file with the entries stored (x2t reads it straight away; nothing keeps it).
+    var writeZip = function (entries) {
+        var enc = new TextEncoder();
+        var parts = [];
+        var central = [];
+        var offset = 0;
+        var w16 = function (a, v) {
+            a.push(v & 0xff, (v >>> 8) & 0xff);
+        };
+        var w32 = function (a, v) {
+            a.push(v & 0xff, (v >>> 8) & 0xff, (v >>> 16) & 0xff, (v >>> 24) & 0xff);
+        };
+        entries.forEach(function (e) {
+            var name = enc.encode(e.name);
+            var crc = crc32(e.data);
+            var h = [];
+            w32(h, 0x04034b50); w16(h, 20); w16(h, 0x0800); w16(h, 0); w16(h, 0); w16(h, 0x21);
+            w32(h, crc); w32(h, e.data.length); w32(h, e.data.length); w16(h, name.length); w16(h, 0);
+            parts.push(new Uint8Array(h), name, e.data);
+            var c = [];
+            w32(c, 0x02014b50); w16(c, 20); w16(c, 20); w16(c, 0x0800); w16(c, 0); w16(c, 0); w16(c, 0x21);
+            w32(c, crc); w32(c, e.data.length); w32(c, e.data.length); w16(c, name.length);
+            w16(c, 0); w16(c, 0); w16(c, 0); w16(c, 0); w32(c, 0); w32(c, offset);
+            central.push(new Uint8Array(c), name);
+            offset += h.length + name.length + e.data.length;
+        });
+        var size = central.reduce(function (n, a) {
+            return n + a.length;
+        }, 0);
+        var end = [];
+        w32(end, 0x06054b50); w16(end, 0); w16(end, 0); w16(end, entries.length); w16(end, entries.length);
+        w32(end, size); w32(end, offset); w16(end, 0);
+        var all = parts.concat(central, [new Uint8Array(end)]);
+        var out = new Uint8Array(offset + size + end.length);
+        var at = 0;
+        all.forEach(function (a) {
+            out.set(a, at);
+            at += a.length;
+        });
+        return out;
+    };
+
+    var SST_TYPE = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships/sharedStrings';
+    var SST_CT = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sharedStrings+xml';
+    var INLINE_CELL = /<c\b([^>]*?)\s+t="inlineStr"([^>/]*)>([\s\S]*?)<\/c>/g;
+
+    // Rewrites inline-string cells as shared strings. Resolves to the bytes to open: the input
+    // itself when it has none, or when anything about it is unexpected.
+    var fixInlineStrings = function (bytes) {
+        return readZip(bytes)
+            .then(function (entries) {
+                var dec = new TextDecoder();
+                var enc = new TextEncoder();
+                var byName = {};
+                entries.forEach(function (e) {
+                    byName[e.name] = e;
+                });
+                var sheets = entries.filter(function (e) {
+                    return /^xl\/worksheets\/[^/]+\.xml$/.test(e.name);
+                });
+                var texts = {};
+                var any = false;
+                sheets.forEach(function (e) {
+                    var t = dec.decode(e.data);
+                    texts[e.name] = t;
+                    if (t.indexOf('t="inlineStr"') !== -1) {
+                        any = true;
+                    }
+                });
+                if (!any) {
+                    return bytes;
+                }
+                var rels = byName['xl/_rels/workbook.xml.rels'];
+                var types = byName['[Content_Types].xml'];
+                if (!rels || !types) {
+                    return bytes;
+                }
+                var relsText = dec.decode(rels.data);
+                var sstPath = 'xl/sharedStrings.xml';
+                var m = relsText.match(new RegExp('<Relationship\\b[^>]*Type="' + SST_TYPE + '"[^>]*>'));
+                if (m) {
+                    var target = (m[0].match(/Target="([^"]+)"/) || [])[1] || 'sharedStrings.xml';
+                    sstPath = target.charAt(0) === '/' ? target.slice(1) : 'xl/' + target;
+                }
+                var sst = byName[sstPath];
+                var sstText = sst
+                    ? dec.decode(sst.data)
+                    : '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n' +
+                      '<sst xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"></sst>';
+                if (/<sst\b[^>]*\/>/.test(sstText)) {
+                    sstText = sstText.replace(/<sst\b([^>]*)\/>/, '<sst$1></sst>');
+                }
+                var count = (sstText.match(/<si[\s>]/g) || []).length;
+                var added = [];
+                sheets.forEach(function (e) {
+                    var t = texts[e.name];
+                    if (t.indexOf('t="inlineStr"') === -1) {
+                        return;
+                    }
+                    t = t.replace(INLINE_CELL, function (all, a1, a2, inner) {
+                        var is = inner.match(/<is>([\s\S]*?)<\/is>/);
+                        if (!is) {
+                            return all;
+                        }
+                        added.push('<si>' + is[1] + '</si>');
+                        return '<c' + a1 + ' t="s"' + a2 + '><v>' + (count + added.length - 1) + '</v></c>';
+                    });
+                    e.data = enc.encode(t);
+                });
+                sstText = sstText
+                    .replace(/(<sst\b[^>]*?)\s+(count|uniqueCount)="\d+"/g, '$1')
+                    .replace(/(<sst\b[^>]*?)\s+(count|uniqueCount)="\d+"/g, '$1')
+                    .replace('</sst>', added.join('') + '</sst>');
+                if (sst) {
+                    sst.data = enc.encode(sstText);
+                } else {
+                    entries.push({ name: sstPath, data: enc.encode(sstText) });
+                    rels.data = enc.encode(
+                        relsText.replace(
+                            '</Relationships>',
+                            '<Relationship Id="rIdVdSst" Type="' + SST_TYPE + '" Target="sharedStrings.xml"/></Relationships>'
+                        )
+                    );
+                    var typesText = dec.decode(types.data);
+                    if (typesText.indexOf('/' + sstPath + '"') === -1) {
+                        types.data = enc.encode(
+                            typesText.replace(
+                                '</Types>',
+                                '<Override PartName="/' + sstPath + '" ContentType="' + SST_CT + '"/></Types>'
+                            )
+                        );
+                    }
+                }
+                return writeZip(entries);
+            })
+            .catch(function (e) {
+                console.warn('inline strings not rewritten', e);
+                return bytes;
+            });
+    };
+
     // The editor -------------------------------------------------------------------------------
 
     var getEditorWindow = function () {
@@ -520,7 +735,9 @@
         status('Opening…');
         var bytes = new Uint8Array(msg.bytes);
         var load = bytes.byteLength
-            ? convert(bytes, ext, 'bin')
+            ? (ext === 'xlsx' || ext === 'xlsm' ? fixInlineStrings(bytes) : Promise.resolve(bytes)).then(function (b) {
+                  return convert(b, ext, 'bin');
+              })
             : Promise.reject(new Error('the file is empty'));
         load.then(function (r) {
             Object.keys(r.images).forEach(function (n) {
@@ -627,6 +844,7 @@
         save: save,
         exportFile: exportFile,
         convert: convert,
+        fixInlineStrings: fixInlineStrings,
         getEditor: getEditor,
         state: state,
     };

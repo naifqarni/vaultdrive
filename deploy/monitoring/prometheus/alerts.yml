@@ -147,3 +147,21 @@ groups:
         annotations:
           summary: "{{ $labels.job }} is not answering Prometheus"
           description: Part of the monitoring stack is down, so some alerts cannot fire.
+
+  - name: probes
+    rules:
+      - alert: ProbeFailing
+        expr: probe_success == 0
+        for: 5m
+        labels: { severity: critical }
+        annotations:
+          summary: "{{ $labels.instance }} is not answering"
+          description: The check of this URL from the outside has failed for 5 minutes (no answer, an error status, or a bad certificate). If it is the sign-in provider, people cannot sign in through it.
+
+      - alert: ProbeCertificateExpiring
+        expr: probe_ssl_earliest_cert_expiry - time() < 7 * 86400
+        for: 1h
+        labels: { severity: warning }
+        annotations:
+          summary: "The certificate of {{ $labels.instance }} expires in {{ $value | humanizeDuration }}"
+          description: The proxy should have renewed it by now. Check the proxy's logs.

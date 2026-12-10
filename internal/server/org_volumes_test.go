@@ -72,7 +72,7 @@ func newOrgWithMembers(t *testing.T) (alice, bob, carol, mallory *client, st *st
 // organization's pool, and is listed to the people who can open it.
 func TestOrganizationSharedDrive(t *testing.T) {
 	alice, bob, carol, mallory, st, orgID := newOrgWithMembers(t)
-	personal, _ := alice.bootstrap()
+	personal, myRoot := alice.bootstrap()
 
 	// Only administrators, with a name and an allowance that fits the pool.
 	body := orgVolumeBody(alice, "Projects", 2000)
@@ -112,8 +112,23 @@ func TestOrganizationSharedDrive(t *testing.T) {
 	bob.bootstrap() // a shared drive does not stand in for "My files"
 
 	// Who sees it: the holder, and every administrator by name.
-	if got := orgVolumeNames(alice, "/drive/organization/volumes"); len(got) != 1 || got["Projects"]["ShareID"] != share || got["Projects"]["VolumeID"] != drive {
+	if got := orgVolumeNames(alice, "/drive/organization/volumes"); len(got) != 1 || got["Projects"]["ShareID"] != share || got["Projects"]["VolumeID"] != drive ||
+		got["Projects"]["LinkID"] != root || got["Projects"]["Holder"] != true {
 		t.Fatalf("holder's shared drives: %v", got)
+	}
+	// The holder is the drive's administrator. Clients read that from a
+	// membership on the root folder; without one they take the drive for a
+	// synced computer, which is read-only. Their own "My files" has none.
+	holderRoot := alice.ok("POST", "/drive/v2/volumes/"+drive+"/links", J{"LinkIDs": []string{root}})["Links"].([]any)[0].(J)
+	if m, _ := holderRoot["Membership"].(J); m == nil || m["ShareID"] != share || m["Permissions"].(float64) != 22 ||
+		m["SharePassphrase"] != "org-share-pass" || m["ShareKey"] != "org-share-key" || m["AddressID"] != body["AddressID"] {
+		t.Fatalf("holder's membership on the drive's root: %v", holderRoot["Membership"])
+	}
+	if holderRoot["Sharing"] == nil {
+		t.Fatalf("drive root has no sharing block: %v", holderRoot)
+	}
+	if own := alice.ok("POST", "/drive/v2/volumes/"+personal+"/links", J{"LinkIDs": []string{myRoot}})["Links"].([]any)[0].(J); own["Membership"] != nil {
+		t.Fatalf("own root folder got a membership: %v", own["Membership"])
 	}
 	if got := orgVolumeNames(bob, "/drive/organization/volumes"); len(got) != 1 || got["Ops"] == nil {
 		t.Fatalf("bob's shared drives: %v", got)
@@ -139,7 +154,7 @@ func TestOrganizationSharedDrive(t *testing.T) {
 	// People join it as members of its main share.
 	joinDrive(alice, "alice@example.test", share, carol, "carol@example.test", 6)
 	got := orgVolumeNames(carol, "/drive/organization/volumes")
-	if len(got) != 1 || got["Projects"]["ShareID"] != share {
+	if len(got) != 1 || got["Projects"]["ShareID"] != share || got["Projects"]["LinkID"] != root || got["Projects"]["Holder"] != false {
 		t.Fatalf("carol's shared drives: %v", got)
 	}
 	if sh := carol.ok("GET", "/drive/shares/"+share, nil); sh["VolumeID"] != drive || sh["VolumeType"].(float64) != 3 || sh["AddressID"] != carol.primaryAddressID() {

@@ -27,7 +27,14 @@ type Link = {
     CreateTime: number;
     ExpireTime: number | null;
 };
-type Guest = { GuestID: string; Email: string; CreateTime: number; Shares: number; PendingInvitations: number; Activated: number };
+type Guest = {
+    GuestID: string;
+    Email: string;
+    CreateTime: number;
+    Shares: number;
+    PendingInvitations: number;
+    Activated: number;
+};
 
 const date = (t: number) => new Date(t * 1000).toLocaleDateString();
 
@@ -72,10 +79,12 @@ const OutsideSharingPage = (_: { app: APP_NAMES }) => {
 
     const savePolicy = (value: number) =>
         withBusy(
-            api({ url: 'core/v4/organizations/sharing-policy', method: 'put', data: { ExternalSharing: value } }).then(() => {
-                setPolicy(value);
-                createNotification({ text: c('vd:OutsideSharing').t`Sharing policy saved` });
-            })
+            api({ url: 'core/v4/organizations/sharing-policy', method: 'put', data: { ExternalSharing: value } }).then(
+                () => {
+                    setPolicy(value);
+                    createNotification({ text: c('vd:OutsideSharing').t`Sharing policy saved` });
+                },
+            ),
         );
 
     const requestLink = () =>
@@ -83,7 +92,7 @@ const OutsideSharingPage = (_: { app: APP_NAMES }) => {
             api<{ LinkCode: string }>({ url: 'core/v4/organizations/links', method: 'post' }).then(async (res) => {
                 setNewCode(res.LinkCode);
                 await load();
-            })
+            }),
         );
 
     const acceptLink = () =>
@@ -93,8 +102,8 @@ const OutsideSharingPage = (_: { app: APP_NAMES }) => {
                     setCode('');
                     createNotification({ text: c('vd:OutsideSharing').t`Organizations linked` });
                     await load();
-                }
-            )
+                },
+            ),
         );
 
     const removeLink = (id: string) =>
@@ -134,7 +143,12 @@ const OutsideSharingPage = (_: { app: APP_NAMES }) => {
                         .t`To link with another organization, create a link code and give it to their administrator. The link starts when they enter it. Either side can remove it.`}
                 </SettingsParagraph>
                 <div className="flex gap-2 items-end mb-4">
-                    <Button color="norm" loading={busy} onClick={() => void requestLink()} data-testid="outside-sharing-new-code">
+                    <Button
+                        color="norm"
+                        loading={busy}
+                        onClick={() => void requestLink()}
+                        data-testid="outside-sharing-new-code"
+                    >
                         {c('vd:OutsideSharing').t`Create link code`}
                     </Button>
                     {newCode && (
@@ -157,25 +171,34 @@ const OutsideSharingPage = (_: { app: APP_NAMES }) => {
                 {links.length > 0 && (
                     <table className="simple-table" data-testid="outside-sharing-links">
                         <tbody>
-                            {links.map((l) => (
-                                <tr key={l.LinkID}>
-                                    <td>
-                                        {l.State === 2
-                                            ? l.PeerOrganizationName || c('vd:OutsideSharing').t`Organization`
-                                            : c('vd:OutsideSharing').t`Waiting for the other administrator`}
-                                    </td>
-                                    <td>
-                                        {l.State === 2
-                                            ? c('vd:OutsideSharing').t`Linked`
-                                            : c('vd:OutsideSharing').t`Code expires ${date(l.ExpireTime || 0)}`}
-                                    </td>
-                                    <td className="text-right">
-                                        <Button size="small" shape="outline" onClick={() => void removeLink(l.LinkID)}>
-                                            {l.State === 2 ? c('vd:OutsideSharing').t`Unlink` : c('vd:OutsideSharing').t`Cancel`}
-                                        </Button>
-                                    </td>
-                                </tr>
-                            ))}
+                            {links.map((l) => {
+                                const expires = date(l.ExpireTime || 0);
+                                return (
+                                    <tr key={l.LinkID}>
+                                        <td>
+                                            {l.State === 2
+                                                ? l.PeerOrganizationName || c('vd:OutsideSharing').t`Organization`
+                                                : c('vd:OutsideSharing').t`Waiting for the other administrator`}
+                                        </td>
+                                        <td>
+                                            {l.State === 2
+                                                ? c('vd:OutsideSharing').t`Linked`
+                                                : c('vd:OutsideSharing').t`Code expires ${expires}`}
+                                        </td>
+                                        <td className="text-right">
+                                            <Button
+                                                size="small"
+                                                shape="outline"
+                                                onClick={() => void removeLink(l.LinkID)}
+                                            >
+                                                {l.State === 2
+                                                    ? c('vd:OutsideSharing').t`Unlink`
+                                                    : c('vd:OutsideSharing').t`Cancel`}
+                                            </Button>
+                                        </td>
+                                    </tr>
+                                );
+                            })}
                         </tbody>
                     </table>
                 )}
@@ -188,21 +211,32 @@ const OutsideSharingPage = (_: { app: APP_NAMES }) => {
                 ) : (
                     <table className="simple-table" data-testid="outside-sharing-guests">
                         <tbody>
-                            {guests.map((g) => (
-                                <tr key={g.GuestID}>
-                                    <td>{g.Email}</td>
-                                    <td>
-                                        {c('vd:OutsideSharing').t`Since ${date(g.CreateTime)}`}
-                                        {' · '}
-                                        {c('vd:OutsideSharing').t`${g.Shares} shared items, ${g.PendingInvitations} invitations`}
-                                    </td>
-                                    <td className="text-right">
-                                        <Button size="small" shape="outline" color="danger" onClick={() => void removeGuest(g.GuestID)}>
-                                            {c('vd:OutsideSharing').t`Remove`}
-                                        </Button>
-                                    </td>
-                                </tr>
-                            ))}
+                            {guests.map((g) => {
+                                const since = date(g.CreateTime);
+                                const shares = g.Shares;
+                                const invitations = g.PendingInvitations;
+                                return (
+                                    <tr key={g.GuestID}>
+                                        <td>{g.Email}</td>
+                                        <td>
+                                            {c('vd:OutsideSharing').t`Since ${since}`}
+                                            {' · '}
+                                            {c('vd:OutsideSharing')
+                                                .t`${shares} shared items, ${invitations} invitations`}
+                                        </td>
+                                        <td className="text-right">
+                                            <Button
+                                                size="small"
+                                                shape="outline"
+                                                color="danger"
+                                                onClick={() => void removeGuest(g.GuestID)}
+                                            >
+                                                {c('vd:OutsideSharing').t`Remove`}
+                                            </Button>
+                                        </td>
+                                    </tr>
+                                );
+                            })}
                         </tbody>
                     </table>
                 )}
