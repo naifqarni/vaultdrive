@@ -1,6 +1,6 @@
 # Monitoring for vaultdrive: Prometheus, Alertmanager, Grafana and the
-# Prometheus node exporter, sized for a small machine (about 450 MB of RAM in
-# all, most of it Grafana and Prometheus). See docs/monitoring.md.
+# Prometheus node exporter, sized for a small machine (limits about 600 MB; on a live
+# server they used about 360 MB, most of it Grafana). See docs/monitoring.md.
 #
 #   cd deploy/monitoring
 #   cp monitoring.env.example .env          # Grafana admin password, front network
@@ -50,7 +50,7 @@ services:
     # On the backend network to reach vaultdrive's webhook, which mails the
     # alert with vaultdrive's own SMTP settings.
     networks: [backend, monitoring]
-    mem_limit: 64m
+    mem_limit: 96m
     logging: *logging
 
   grafana:
@@ -80,7 +80,8 @@ services:
       monitoring: {}
       front:
         aliases: [vaultdrive-grafana]
-    mem_limit: 256m
+    # Grafana settles at about 230 MB on ranlab.dev; leave room for spikes.
+    mem_limit: 384m
     logging: *logging
 
   node-exporter:
