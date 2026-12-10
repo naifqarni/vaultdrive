@@ -108,6 +108,9 @@ func (s *Server) AdminHandler(token string) (http.Handler, error) {
 	a.handle(mux, "DELETE /api/users/{id}", a.deleteUser)
 	a.handle(mux, "GET /api/organizations", a.organizations)
 	a.handle(mux, "PUT /api/organizations/{id}/limits", a.orgLimits)
+	a.handle(mux, "POST /api/organizations/{id}/suspend", a.orgSuspend(true))
+	a.handle(mux, "POST /api/organizations/{id}/unsuspend", a.orgSuspend(false))
+	a.handle(mux, "DELETE /api/organizations/{id}", a.deleteOrg)
 	a.handle(mux, "GET /api/audit", a.auditLog)
 	a.handle(mux, "GET /api/signup", a.signup)
 	a.handle(mux, "PUT /api/signup", a.setSignup)
@@ -337,23 +340,8 @@ func (a *adminAPI) suspend(r *http.Request) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	err = a.s.st.TxContext(r.Context(), func(tx *sql.Tx) error {
-		if _, err := tx.Exec(`UPDATE users SET suspended=? WHERE id=? AND suspended=0`, store.Now(), id); err != nil {
-			return err
-		}
-		// Signed out everywhere; their block URLs stop working with the sessions.
-		for _, q := range []string{
-			`DELETE FROM session_limits WHERE uid IN (SELECT uid FROM sessions WHERE user_id=?)`,
-			`DELETE FROM session_scope_2fa WHERE uid IN (SELECT uid FROM sessions WHERE user_id=?)`,
-			`DELETE FROM session_info WHERE uid IN (SELECT uid FROM sessions WHERE user_id=?)`,
-			`DELETE FROM sessions WHERE user_id=?`,
-		} {
-			if _, err := tx.Exec(q, id); err != nil {
-				return err
-			}
-		}
-		return nil
-	})
+	// Signed out everywhere; their block URLs stop working with the sessions.
+	err = a.s.st.TxContext(r.Context(), func(tx *sql.Tx) error { return suspendUserTx(tx, id) })
 	if err != nil {
 		return nil, err
 	}
@@ -473,6 +461,108 @@ func (a *adminAPI) auditLog(r *http.Request) (any, error) {
 	return J{"Events": list, "Total": total, "Offset": offset, "PageSize": adminPageSize}, nil
 }
 
+// suspendUserTx suspends an account and ends its sessions.
+func suspendUserTx(tx *sql.Tx, id string) error {
+	if _, err := tx.Exec(`UPDATE users SET suspended=? WHERE id=? AND suspended=0`, store.Now(), id); err != nil {
+		return err
+	}
+	for _, q := range []string{
+		`DELETE FROM session_limits WHERE uid IN (SELECT uid FROM sessions WHERE user_id=?)`,
+		`DELETE FROM session_scope_2fa WHERE uid IN (SELECT uid FROM sessions WHERE user_id=?)`,
+		`DELETE FROM session_info WHERE uid IN (SELECT uid FROM sessions WHERE user_id=?)`,
+		`DELETE FROM sessions WHERE user_id=?`,
+	} {
+		if _, err := tx.Exec(q, id); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// orgName loads the organization a route names.
+func (a *adminAPI) orgName(r *http.Request) (id, name string, err error) {
+	id = r.PathValue("id")
+	err = a.s.st.DB.QueryRowContext(r.Context(), `SELECT name FROM organizations WHERE id=?`, id).Scan(&name)
+	if errors.Is(err, sql.ErrNoRows) {
+		err = adminErr(http.StatusNotFound, "No such organization")
+	}
+	return
+}
+
+// orgSuspend suspends, or unsuspends, every account of an organization.
+// Suspended, none of them can sign in, their sessions end and their public
+// links stop working; with its admins locked out, nobody can add users
+// either. Unsuspending lifts the suspension of every account in it, also of
+// one the operator had suspended by itself before.
+func (a *adminAPI) orgSuspend(on bool) adminHandler {
+	return func(r *http.Request) (any, error) {
+		id, _, err := a.orgName(r)
+		if err != nil {
+			return nil, err
+		}
+		err = a.s.st.TxContext(r.Context(), func(tx *sql.Tx) error {
+			if !on {
+				_, err := tx.Exec(`UPDATE users SET suspended=0 WHERE id IN (SELECT user_id FROM org_members WHERE org_id=? AND user_id IS NOT NULL)`, id)
+				return err
+			}
+			rows, err := tx.Query(`SELECT user_id FROM org_members WHERE org_id=? AND user_id IS NOT NULL`, id)
+			if err != nil {
+				return err
+			}
+			var users []string
+			for rows.Next() {
+				var u string
+				if err := rows.Scan(&u); err != nil {
+					rows.Close()
+					return err
+				}
+				users = append(users, u)
+			}
+			rows.Close()
+			if err := rows.Err(); err != nil {
+				return err
+			}
+			for _, u := range users {
+				if err := suspendUserTx(tx, u); err != nil {
+					return err
+				}
+			}
+			return nil
+		})
+		if err != nil {
+			return nil, err
+		}
+		action := "operator.org_unsuspend"
+		if on {
+			action = "operator.org_suspend"
+		}
+		a.record(r, id, action, "organization="+id)
+		return J{}, nil
+	}
+}
+
+// deleteOrg deletes an organization with all of its accounts and their
+// data. The organization's name (its ID while it has none) must be
+// confirmed, so a stale page cannot delete the wrong one.
+func (a *adminAPI) deleteOrg(r *http.Request) (any, error) {
+	id, name, err := a.orgName(r)
+	if err != nil {
+		return nil, err
+	}
+	want := name
+	if want == "" {
+		want = id
+	}
+	if r.URL.Query().Get("confirm") != want {
+		return nil, adminErr(http.StatusBadRequest, "Confirm the deletion with the organization's name")
+	}
+	if err := a.s.st.TxContext(r.Context(), func(tx *sql.Tx) error { return deleteOrganizationTx(tx, id) }); err != nil {
+		return nil, err
+	}
+	a.record(r, id, "operator.org_delete", "organization="+id)
+	return J{}, nil
+}
+
 // orgLimits sets an organization's storage pool and member limit. Zero puts
 // a limit back to the server's default. Neither may go below what the
 // organization already uses: the storage shared out among its members, and
@@ -543,6 +633,7 @@ func (a *adminAPI) organizations(r *http.Request) (any, error) {
 	rows, err := a.s.st.DB.QueryContext(r.Context(), `SELECT o.id, o.name, o.created, o.max_space, o.max_members,
 		(SELECT COUNT(*) FROM org_members m WHERE m.org_id=o.id AND m.user_id IS NOT NULL),
 		(SELECT COUNT(*) FROM org_members m WHERE m.org_id=o.id AND m.user_id IS NULL),
+		(SELECT COUNT(*) FROM org_members m JOIN users u ON u.id=m.user_id WHERE m.org_id=o.id AND u.suspended<>0),
 		COALESCE((SELECT SUM(vu.bytes) FROM volume_usage vu JOIN volumes v ON v.id=vu.volume_id WHERE v.tenant_id=o.id),0),
 		COALESCE((SELECT SUM(u.max_space) FROM users u WHERE u.tenant_id=o.id),0),
 		COALESCE((SELECT a.email FROM org_members m JOIN addresses a ON a.user_id=m.user_id WHERE m.org_id=o.id AND m.owner=1 ORDER BY a.ord LIMIT 1),'')
@@ -554,8 +645,8 @@ func (a *adminAPI) organizations(r *http.Request) (any, error) {
 	list := []J{}
 	for rows.Next() {
 		var id, name, owner string
-		var created, maxSpace, maxMembers, members, invited, used, allocated int64
-		if err := rows.Scan(&id, &name, &created, &maxSpace, &maxMembers, &members, &invited, &used, &allocated, &owner); err != nil {
+		var created, maxSpace, maxMembers, members, invited, suspended, used, allocated int64
+		if err := rows.Scan(&id, &name, &created, &maxSpace, &maxMembers, &members, &invited, &suspended, &used, &allocated, &owner); err != nil {
 			return nil, err
 		}
 		// CustomLimits tells the panel which limits are the organization's
@@ -568,6 +659,7 @@ func (a *adminAPI) organizations(r *http.Request) (any, error) {
 			maxMembers = def.MaxMembers
 		}
 		list = append(list, J{"ID": id, "Name": name, "CreateTime": created, "Members": members, "Invited": invited,
+			"SuspendedMembers": suspended, "Suspended": members > 0 && suspended == members,
 			"UsedSpace": used, "AllocatedSpace": allocated, "MaxSpace": maxSpace, "MaxMembers": maxMembers,
 			"CustomLimits": custom, "Owner": owner})
 	}

@@ -15,6 +15,11 @@ It shows:
   An empty field uses the server's default (`-org-quota-gb`, `-plan-max-members`). A limit
   cannot go below what the organization already uses. A user's quota in an organization
   comes out of that storage, whether the organization's admin or the operator sets it.
+  *Suspend* locks every account of the organization out at once: sessions end, sign-in is
+  refused and public links stop working, and the data is kept. Unsuspending it lifts the
+  suspension of every account in it, also of one you had suspended by itself before. *Delete* removes the
+  organization with all of its accounts and their files, after you type its name; it
+  cannot be undone.
 - **Audit log**: security-relevant actions, newest first: sign-ins, password and two-factor
   changes, changes to users and roles, sharing, public links, permanent deletions and
   everything done in this panel. It shows who did it, in which organization, from which
@@ -105,6 +110,8 @@ Scripts can use the same API with `Authorization: Bearer <token>` (plus
 | `DELETE /api/users/{id}?confirm=<login name>` | |
 | `GET /api/organizations?q=&offset=` | 50 organizations per page. |
 | `PUT /api/organizations/{id}/limits` | `{"MaxSpace": bytes, "MaxMembers": n}`; 0 means the server's default. |
+| `POST /api/organizations/{id}/suspend`, `.../unsuspend` | Suspends, or unsuspends, every account of the organization. |
+| `DELETE /api/organizations/{id}?confirm=<name>` | Deletes the organization with all of its accounts and their data. `confirm` is its name, or its ID while it has none. |
 | `GET /api/audit?q=&offset=` | 50 audit events per page, newest first. `q` is an organization ID, a user ID, a login name or the start of an action. |
 | `GET /api/signup`, `PUT /api/signup` | `{"Mode": "open" \| "invite" \| "closed"}` |
 | `POST /api/signup/invites`, `DELETE /api/signup/invites/{pattern}` | `{"Pattern": "alice@example.com" \| "@example.com"}` |

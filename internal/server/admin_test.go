@@ -526,3 +526,75 @@ func TestLogRetention(t *testing.T) {
 		t.Fatalf("rows left: %d", n)
 	}
 }
+
+func TestAdminOrganizationSuspendAndDelete(t *testing.T) {
+	c, st, _, a := newAdminServer(t, server.Config{})
+	ids := map[string]string{}
+	for _, name := range []string{"owner", "member", "outsider"} {
+		if _, err := account.Create(st, account.Params{Name: name, Email: name + "@acme.test", Password: []byte("password"), MaxSpace: 1 << 30}); err != nil {
+			t.Fatal(err)
+		}
+		var id string
+		st.DB.QueryRow(`SELECT id FROM users WHERE name=?`, name).Scan(&id)
+		ids[name] = id
+	}
+	for _, q := range []string{
+		`INSERT INTO organizations(id,name,created) VALUES('org1','Acme',100)`,
+		`INSERT INTO org_members(id,org_id,user_id,role,private,owner,created) VALUES('m1','org1','` + ids["owner"] + `',2,0,1,100)`,
+		`INSERT INTO org_members(id,org_id,user_id,role,private,owner,created) VALUES('m2','org1','` + ids["member"] + `',1,0,0,100)`,
+		`INSERT INTO org_members(id,org_id,user_id,role,private,state,invite_email,created) VALUES('m3','org1',NULL,1,1,2,'new@acme.test',100)`,
+	} {
+		if _, err := st.DB.Exec(q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if status, res := c.login("member", "password"); status != 200 {
+		t.Fatalf("sign-in: %d %v", status, res)
+	}
+	count := func(q string, args ...any) (n int) {
+		t.Helper()
+		if err := st.DB.QueryRow(q, args...).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+
+	// Suspend: every account of the organization, and only those.
+	a.ok("POST", "/api/organizations/org1/suspend", nil)
+	if n := count(`SELECT COUNT(*) FROM users WHERE suspended<>0`); n != 2 {
+		t.Fatalf("suspended accounts: %d", n)
+	}
+	if n := count(`SELECT COUNT(*) FROM sessions WHERE user_id=?`, ids["member"]); n != 0 {
+		t.Fatalf("sessions left after suspending: %d", n)
+	}
+	if status, res := c.login("member", "password"); status == 200 {
+		t.Fatalf("a suspended organization's user signed in: %v", res)
+	}
+	if status, res := c.login("outsider", "password"); status != 200 {
+		t.Fatalf("an account outside the organization: %d %v", status, res)
+	}
+	if o := a.ok("GET", "/api/organizations", nil)["Organizations"].([]any)[0].(J); o["Suspended"] != true || o["SuspendedMembers"] != float64(2) {
+		t.Fatalf("organization: %v", o)
+	}
+	a.ok("POST", "/api/organizations/org1/unsuspend", nil)
+	if status, res := c.login("member", "password"); status != 200 {
+		t.Fatalf("after unsuspending: %d %v", status, res)
+	}
+	a.want(http.StatusNotFound, "POST", "/api/organizations/nope/suspend", nil)
+
+	// Delete: the name must be confirmed; then the organization, its
+	// accounts and its invitation are gone, and nobody else's.
+	a.want(http.StatusBadRequest, "DELETE", "/api/organizations/org1?confirm=acme", nil)
+	a.ok("DELETE", "/api/organizations/org1?confirm=Acme", nil)
+	if n := count(`SELECT (SELECT COUNT(*) FROM organizations WHERE id='org1') + (SELECT COUNT(*) FROM org_members WHERE org_id='org1')
+		+ (SELECT COUNT(*) FROM users WHERE name IN ('owner','member')) + (SELECT COUNT(*) FROM sessions WHERE user_id IN (?,?))`, ids["owner"], ids["member"]); n != 0 {
+		t.Fatalf("rows left after deleting the organization: %d", n)
+	}
+	if n := count(`SELECT COUNT(*) FROM users WHERE name='outsider'`); n != 1 {
+		t.Fatal("deleting an organization deleted an account outside it")
+	}
+	a.want(http.StatusNotFound, "DELETE", "/api/organizations/org1?confirm=Acme", nil)
+	if n := count(`SELECT COUNT(*) FROM audit_events WHERE action IN ('operator.org_suspend','operator.org_unsuspend','operator.org_delete')`); n != 3 {
+		t.Fatalf("audit rows: %d", n)
+	}
+}
