@@ -59,7 +59,7 @@ func (s *Server) legacyLinkJSON(q querier, a *access, l *link, ownerEmail string
 	}
 	out := J{
 		"LinkID": l.ID, "ParentLinkID": base["ParentLinkID"], "VolumeID": l.VolumeID, "Type": l.Type,
-		"Name": base["Name"], "NameSignatureEmail": nullStr(l.NameSigEmail), "Hash": nullStr(l.NameHash), "State": l.State,
+		"Name": base["Name"], "NameSignatureEmail": nullStr(l.NameSigEmail), "Hash": l.NameHash.String, "State": l.State,
 		"ExpirationTime": nil, "Size": int64(0), "TotalSize": int64(0), "MIMEType": nullStr(l.MIME), "Attributes": 1,
 		"Permissions": perms, "NodeKey": l.NodeKey, "NodePassphrase": base["NodePassphrase"], "NodePassphraseSignature": l.NodePassSig,
 		"SignatureEmail": nullStr(l.SigEmail), "SignatureAddress": nullStr(l.SigEmail),
