@@ -10,5 +10,5 @@ export * from './client.ts';
 export { drawWatermark, measureBlock, stampScale } from './draw.ts';
 export { canStampImage, rasterizeWatermark, stampImage, STAMPABLE_IMAGES } from './image.ts';
 export { stampPdf } from './pdf.ts';
-export { mountOverlay, type Overlay, type OverlayOptions } from './dom.ts';
+export { mountOverlay, mountSample, type Overlay, type OverlayOptions } from './dom.ts';
 export { stampFile, canStamp, type StampResult } from './stamp.ts';

@@ -9,6 +9,7 @@ import {
     WatermarkClient,
     canStamp,
     mountOverlay,
+    mountSample,
     stampFile,
 } from '@proton/components/containers/vdWatermark/sdk';
 import { c } from 'ttag';
@@ -154,37 +155,15 @@ export function mayStamp(node: { uid: string; mediaType?: string }): boolean {
     return canStamp((node.mediaType || '').toLowerCase()) && stampsDownloads.get(node.uid) !== false;
 }
 
-/**
- * The on-screen sample an exempt owner sees: the overlay others would get, with a label saying
- * so. Never printed (docs/watermark.md, "Owner sample").
- */
+/** The owner sample, labelled (docs/watermark.md, "Owner sample"). Never printed. */
 export function mountOwnerSample(host: HTMLElement, sample: Watermark, fileName: string): () => void {
-    const layer = mountOverlay(host, sample.lines(fileName), sample.policy, { screen: true, print: false });
-    const note = host.ownerDocument.createElement('div');
-    note.className = 'vd-watermark-sample-note';
-    note.dataset.testid = 'watermark-owner-sample';
-    note.textContent = c('vd:Watermark')
-        .t`Watermark sample: people you share with see this, with their own details. You don't, as the owner.`;
-    Object.assign(note.style, {
-        position: 'absolute',
-        insetBlockStart: '0.75rem',
-        insetInlineStart: '50%',
-        transform: 'translateX(-50%)',
-        zIndex: '3',
-        padding: '0.375rem 0.75rem',
-        borderRadius: '999px',
-        background: 'rgba(0, 0, 0, 0.72)',
-        color: '#fff',
-        fontSize: '0.8125rem',
-        pointerEvents: 'none',
-        maxInlineSize: '90%',
-        textAlign: 'center',
-    });
-    host.appendChild(note);
-    return () => {
-        layer.destroy();
-        note.remove();
-    };
+    const layer = mountSample(
+        host,
+        sample.lines(fileName),
+        sample.policy,
+        c('vd:Watermark').t`Watermark sample: people you share with see this, with their own details. You don't, as the owner.`
+    );
+    return () => layer.destroy();
 }
 
 /**

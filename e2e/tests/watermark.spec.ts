@@ -381,6 +381,53 @@ test('watermark: folder downloads and the office editor, for an owner who asks f
 const port = Number(process.env.PORT || 4173);
 const accountURL = process.env.E2E_ACCOUNT_URL || `http://account.vaultdrive.localhost:${port}`;
 
+/** Opens a new document in Proton Docs, as the owner, and checks the organization's watermark over it. */
+const checkDocs = async () => {
+    const driveURL = process.env.E2E_DOCS_DRIVE_URL || `http://localhost:${port}`;
+    const ctx = await page.context().browser()!.newContext({ viewport: { width: 1280, height: 860 } });
+    try {
+        const drive = await ctx.newPage();
+        const signIn = async (p: Page) => {
+            await p.locator('#username').fill(username);
+            await p.locator('#password').fill(password);
+            await p.getByRole('button', { name: 'Sign in' }).click();
+        };
+        await drive.goto(`${driveURL}/login`);
+        await signIn(drive);
+        await expect(drive.getByTestId('toolbar-new-folder')).toBeVisible({ timeout: 60_000 });
+        const newDocument = async () => {
+            const [doc] = await Promise.all([
+                ctx.waitForEvent('page'),
+                (async () => {
+                    await drive.getByRole('button', { name: 'New', exact: true }).first().click();
+                    await drive.getByText('New document', { exact: true }).first().click();
+                })(),
+            ]);
+            return doc;
+        };
+        // Docs keeps its own session: the first document asks to sign in there.
+        let doc = await newDocument();
+        await doc.waitForURL(/\/login|mode=open/, { timeout: 60_000 });
+        if (new URL(doc.url()).pathname.startsWith('/login')) {
+            await signIn(doc);
+            await doc.waitForURL((url) => !url.pathname.startsWith('/login'), { timeout: 60_000 });
+            await doc.close();
+            doc = await newDocument();
+        }
+        await doc.waitForURL(/mode=open.*linkId=/, { timeout: 60_000 });
+        await expect(doc.frameLocator('iframe').locator('[contenteditable="true"]').first()).toBeVisible({ timeout: 60_000 });
+        const overlay = doc.locator('.vd-watermark');
+        await expect(overlay).toHaveCount(1, { timeout: 30_000 });
+        await expect(overlay.locator('text').first()).toContainText(`${username}@`);
+        await doc.waitForTimeout(500);
+        await doc.screenshot({ path: 'results/watermark-docs.png' });
+        const title = (await doc.title()).replace(/ [-|] Proton Docs$/, '');
+        await deleteForever(drive, [title]).catch((error) => console.warn(`watermark: docs cleanup failed: ${error}`));
+    } finally {
+        await ctx.close();
+    }
+};
+
 test('watermark: the organization locks one in, owners included', async () => {
     const admin = await context.newPage();
     const served = await admin.goto(`${accountURL}/login`).then((r) => !!r?.ok() && !r.url().includes('/urls'), () => false);
@@ -445,6 +492,12 @@ test('watermark: the organization locks one in, owners included', async () => {
         await expect(overlay.locator('text').first()).toContainText(`${username}@`);
         await page.screenshot({ path: 'results/watermark-owner-text.png' });
         await page.keyboard.press('Escape');
+
+        // Proton Docs (E2E_DOCS=1, with a built Docs app): the overlay over a new document.
+        if (process.env.E2E_DOCS === '1') {
+            test.setTimeout(300_000);
+            await checkDocs();
+        }
 
         // The Activity monitor lists the views.
         await admin.goto(`${accountURL}/u/0/drive/activity-monitor`);

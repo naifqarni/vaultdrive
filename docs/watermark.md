@@ -277,6 +277,9 @@ client.report(item, 'download', out.watermarked);
   stamped). The editor never offers downloads; Drive's download of the file is stamped only if
   the format can carry a watermark, so office files download as they are.
 
-Not covered yet: Proton Docs and Sheets (a separate app, the editor shows documents in its own
-frame), and stamping office files themselves.
+- Proton Docs: an overlay over the document viewer (the editor runs in its own frame, on another
+  origin), the owner sample, and the view reported (`web/scripts/watermark-docs.mjs`,
+  `web/watermark/docs/useDocsWatermark.ts`). Docs' own print and export are not watermarked.
+
+Not covered yet: Docs' print and export, and stamping office files themselves.
 
