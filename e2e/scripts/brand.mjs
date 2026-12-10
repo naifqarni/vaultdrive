@@ -358,29 +358,36 @@ patch('applications/docs/src/app/app.scss', '--primary-rgb: 109 74 255;', '--pri
 patch('applications/docs/src/app/app.scss', '--logo-text-proton-color: #1b1340;', '--logo-text-proton-color: #101614;', 'Docs logo text');
 patch('applications/docs/src/app/app.scss', '--logo-text-product-color: #1b1340;', '--logo-text-product-color: #101614;', 'Docs logo text');
 {
-    const file = 'applications/docs/src/app/homepage/HomepageContent/empty-state-recents.svg';
-    try {
-        read(file);
+    const dir = 'applications/docs/src/app/homepage/HomepageContent';
+    // Light and dark versions: [file, backdrop, card, card border, accent line, plain line].
+    for (const [name, back, paper, edge, tint, plain] of [
+        ['empty-state-recents.svg', '#F1F7F4', '#fff', '#E2E6E4', '#E3F2EC', '#F1F4F3'],
+        ['emptyStateRecentsDark.svg', '#1A211E', '#242B28', '#343C39', '#21423A', '#2E3532'],
+    ]) {
+        const file = `${dir}/${name}`;
+        try {
+            read(file);
+        } catch {
+            continue; // not in this checkout
+        }
         const card = (x, y, app, lines) => `<g transform="translate(${x} ${y})">
-    <rect width="150" height="190" rx="14" fill="#fff" stroke="#E2E6E4" />
+    <rect width="150" height="190" rx="14" fill="${paper}" stroke="${edge}" />
     <g transform="translate(16 16) scale(0.9)"><rect x="1" y="1" width="34" height="34" rx="9" fill="${jade}" />${glyphs[app].body.replace(/([a-z])([A-Z])(\w*)=/g, (_, a, b, c) => `${a}-${b.toLowerCase()}${c}=`)}</g>
     ${lines}
 </g>`;
-        const docLines = [70, 90, 110, 130, 150].map((y, i) => `<rect x="16" y="${y}" width="${i === 4 ? 70 : 118}" height="8" rx="4" fill="#E3F2EC" />`).join('');
+        const docLines = [70, 90, 110, 130, 150].map((y, i) => `<rect x="16" y="${y}" width="${i === 4 ? 70 : 118}" height="8" rx="4" fill="${tint}" />`).join('');
         const sheetLines = [70, 98, 126, 154]
-            .map((y) => `<rect x="16" y="${y}" width="36" height="20" rx="3" fill="#E3F2EC" /><rect x="57" y="${y}" width="36" height="20" rx="3" fill="#F1F4F3" /><rect x="98" y="${y}" width="36" height="20" rx="3" fill="#F1F4F3" />`)
+            .map((y) => `<rect x="16" y="${y}" width="36" height="20" rx="3" fill="${tint}" /><rect x="57" y="${y}" width="36" height="20" rx="3" fill="${plain}" /><rect x="98" y="${y}" width="36" height="20" rx="3" fill="${plain}" />`)
             .join('');
         write(
             file,
             `<svg xmlns="http://www.w3.org/2000/svg" width="360" height="240" viewBox="0 0 360 240" fill="none">
-<rect x="20" y="30" width="320" height="200" rx="28" fill="#F1F7F4" />
+<rect x="20" y="30" width="320" height="200" rx="28" fill="${back}" />
 ${card(24, 18, 'docs', docLines)}
 ${card(186, 32, 'sheets', sheetLines)}
 </svg>
 `
         );
-    } catch {
-        // Not in this checkout (Drive's pin builds no Docs home page).
     }
 }
 
@@ -552,6 +559,13 @@ for (const app of apps) {
                 const out = recolor([+r, +g, +b]);
                 return out ? `rgb(${out.join(' ')}${(rest || '').replace(/^\s*,/, ' /')})` : all;
             })
+            // Coloured shadows in SVG filters: feColorMatrix values="0 0 0 0 r 0 0 0 0 g 0 0 0 0 b 0 0 0 a 0".
+            .replace(/values="0 0 0 0 ([\d.]+) 0 0 0 0 ([\d.]+) 0 0 0 0 ([\d.]+) 0 0 0 ([\d.]+) 0"/g, (all, r, g, b, a) => {
+                const out = recolor([r, g, b].map((v) => Math.round(+v * 255)));
+                return out
+                    ? `values="0 0 0 0 ${(out[0] / 255).toFixed(4)} 0 0 0 0 ${(out[1] / 255).toFixed(4)} 0 0 0 0 ${(out[2] / 255).toFixed(4)} 0 0 0 ${a} 0"`
+                    : all;
+            })
             // Bare channel triplets, as in --optional-shadow-primary-color: 109 74 255;
             .replace(/(-color:\s*)(\d+) (\d+) (\d+);/g, (all, prop, r, g, b) => {
                 const out = recolor([+r, +g, +b]);
@@ -595,8 +609,13 @@ for (const app of apps) {
         ...themes,
         'applications/account/src/app/public-app/layout/Layout.scss',
         'packages/pack/webpack/favicon.config.js',
-        // Drive's welcome screen illustration.
-        'packages/styles/assets/img/onboarding/drive-v2-welcome.svg',
+        // Illustrations (empty folders, trash, sharing, onboarding, ...) and the stylesheets that
+        // still hard-code Proton's violet. Only violet hues move, so other colours stay.
+        ...execFileSync('git', ['-C', src, 'ls-files', '-z', '--', ...roots], { maxBuffer: 1 << 28 })
+            .toString()
+            .split('\0')
+            .filter((file) => /\.(svg|scss)$/.test(file) && !/(^|\/)(__tests__|tests?)\//.test(file))
+            .filter((file) => file.endsWith('.svg') || /#6d4aff|#8a6eff|rgb\(109 74 255/i.test(read(file))),
     ]) {
         let text;
         try {
