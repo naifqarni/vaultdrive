@@ -147,6 +147,14 @@ renames it, then checks that the Activity page (vaultdrive's own addition, `web/
 the three with their decrypted names, that clicking an item opens it, the filters, and the
 settings dialog. It writes `results/activity.png` and `results/activity-settings.png`.
 
+`tests/link-email-codes.spec.ts` runs on its own and needs mail: it runs a mail sink on
+`E2E_SMTP_PORT`, so start the server with `VAULTDRIVE_SMTP_HOST=127.0.0.1`,
+`VAULTDRIVE_SMTP_PORT=<that port>`, `VAULTDRIVE_SMTP_SECURITY=none` and `VAULTDRIVE_SMTP_FROM`. The
+owner restricts a folder's public link to one email address in the sharing dialog; a visitor
+opens the link, asks for a code, is refused a wrong one, opens the folder with the emailed one and
+keeps access after a reload; a second visitor with the forwarded link gets no code. Screenshots go
+to `results/link-email-codes-*.png` ([docs/public-link-email-codes.md](../docs/public-link-email-codes.md)).
+
 `tests/office.spec.ts` runs on its own: it makes a spreadsheet with "New spreadsheet", and
 uploads a .docx and a .pptx, opens each in the office editor (`web/office`), types into the
 spreadsheet and the document and saves, then downloads both files and finds the text in them.
