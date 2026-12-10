@@ -232,7 +232,7 @@ func (s *Server) listExternalInvitations(c *ctx) (J, error) {
 func (s *Server) listConvertibleInvitations(c *ctx) (J, error) {
 	rows, err := s.st.DB.Query(`SELECT e.id, s.id, s.volume_id, v.tenant_id, e.invitee_email FROM external_invitations e JOIN shares s ON s.id=e.share_id
 		JOIN volumes v ON v.id=s.volume_id
-		WHERE (v.user_id=?1 OR EXISTS (SELECT 1 FROM members m WHERE m.share_id=s.id AND m.user_id=?1 AND (m.permissions & ?2)=?2))
+		WHERE (v.user_id=?1 OR EXISTS (SELECT 1 FROM members m WHERE m.share_id=s.id AND m.user_id=?1 AND (`+memberPermsSQL+` & ?2)=?2))
 		ORDER BY e.created`, c.userID, permAdmin)
 	if err != nil {
 		return nil, err

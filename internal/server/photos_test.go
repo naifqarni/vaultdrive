@@ -282,7 +282,13 @@ func TestAlbums(t *testing.T) {
 			"SignatureEmail": "alice@example.test", "NodeKey": "k", "NodeHashKey": "hk:" + name, "XAttr": nil}
 	}
 	a := c.ok("POST", pp+"/albums", J{"Locked": false, "Link": albumLink("holiday")})["Album"].(J)["Link"].(J)["LinkID"].(string)
-	c.photoErr(2500, "POST", pp+"/albums", J{"Locked": false, "Link": albumLink("holiday")})
+	// Album names may repeat: Proton's API lists no 2500 for album create or
+	// update, and the iOS app says duplicate album names are allowed.
+	if dup := c.ok("POST", pp+"/albums", J{"Locked": false, "Link": albumLink("holiday")})["Album"].(J)["Link"].(J)["LinkID"].(string); dup == a {
+		t.Fatalf("duplicate album name reused the album %s", a)
+	} else {
+		c.ok("DELETE", pp+"/albums/"+dup, nil)
+	}
 	b := c.ok("POST", "/drive/v3/photos/volumes/"+pv+"/albums", J{"ParentLinkID": root, "NodeKey": "k", "Name": "enc:b", "NameHash": "hash:b"})["Album"].(J)["Link"].(J)["LinkID"].(string)
 	albums := c.ok("GET", pp+"/albums", nil)["Albums"].([]any)
 	if !same(ids(albums, "LinkID"), a, b) || albums[0].(J)["PhotoCount"].(float64) != 0 {

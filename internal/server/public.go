@@ -5,7 +5,9 @@ import (
 	"crypto/rand"
 	"database/sql"
 	"encoding/base64"
+	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"strings"
 	"time"
@@ -304,10 +306,25 @@ func (s *Server) createShareURL(c *ctx) (J, error) {
 }
 
 func (s *Server) updateShareURL(c *ctx) (J, error) {
+	raw, err := io.ReadAll(http.MaxBytesReader(c.w, c.r.Body, 8<<20))
+	if err != nil {
+		return nil, errBadInput
+	}
 	var req shareURLReq
-	if err := c.body(&req); err != nil {
+	var fields map[string]json.RawMessage
+	if json.Unmarshal(raw, &req) != nil || json.Unmarshal(raw, &fields) != nil {
+		return nil, errBadInput
+	}
+	if err := checkLengths(&req); err != nil {
 		return nil, err
 	}
+	// The expiration changes only when the request names it. The web client
+	// always sends ExpirationTime (null for "never"); iOS sends
+	// ExpirationDuration (null for "never") only when the expiration is edited,
+	// and leaves it out of a permissions-only or password-only update.
+	_, hasTime := fields["ExpirationTime"]
+	_, hasDuration := fields["ExpirationDuration"]
+	editExpiry := hasTime || hasDuration
 	sh, err := s.manageShare(s.st.DB, c.userID, c.r.PathValue("shareID"))
 	if err != nil {
 		return nil, err
@@ -316,9 +333,11 @@ func (s *Server) updateShareURL(c *ctx) (J, error) {
 	if err != nil {
 		return nil, err
 	}
-	exp, err := req.expiry()
-	if err != nil {
-		return nil, err
+	exp := nullInt(u.Expires)
+	if editExpiry {
+		if exp, err = req.expiry(); err != nil {
+			return nil, err
+		}
 	}
 	set := func(dst *string, p *string) {
 		if p != nil && *p != "" {
@@ -597,6 +616,29 @@ func withKeyPacket(armored, keyPacketB64 string) string {
 		return armored
 	}
 	out, err := crypto.NewPGPSplitMessage(keyPacket, split.GetBinaryDataPacket()).GetPGPMessage().GetArmored()
+	if err != nil {
+		return armored
+	}
+	return out
+}
+
+// withExtraKeyPacket adds keyPacketB64 to the key packets of an armored message,
+// keeping the ones it has. See shareJSON for why.
+func withExtraKeyPacket(armored, keyPacketB64 string) string {
+	keyPacket, err := base64.StdEncoding.DecodeString(keyPacketB64)
+	if err != nil || len(keyPacket) == 0 {
+		return armored
+	}
+	msg, err := crypto.NewPGPMessageFromArmored(armored)
+	if err != nil {
+		return armored
+	}
+	split, err := msg.SplitMessage()
+	if err != nil {
+		return armored
+	}
+	packets := append(append([]byte{}, keyPacket...), split.GetBinaryKeyPacket()...)
+	out, err := crypto.NewPGPSplitMessage(packets, split.GetBinaryDataPacket()).GetPGPMessage().GetArmored()
 	if err != nil {
 		return armored
 	}
