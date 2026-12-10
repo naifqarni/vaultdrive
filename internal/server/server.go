@@ -55,9 +55,16 @@ type Config struct {
 	PublicURL string // external base URL; derived from each request when empty
 	Logger    *slog.Logger
 
-	// NextcloudURL is the Nextcloud server users may move their files from
-	// (nextcloud.go, docs/nextcloud-migration.md); empty turns that off.
-	NextcloudURL string
+	// NextcloudURL is the Nextcloud server people move their files from by
+	// default (nextcloud.go, docs/nextcloud-migration.md); without it each
+	// person types theirs in. NextcloudAllowPrivate lets a typed-in address
+	// be on a private network, for a Nextcloud on the same LAN.
+	NextcloudURL          string
+	NextcloudAllowPrivate bool
+	// NextcloudUpstreams maps a Nextcloud host name people type in to where
+	// the server reaches it instead, e.g. "cloud.example.com" to
+	// "http://nextcloud:80" for a Nextcloud only reachable over a VPN.
+	NextcloudUpstreams map[string]string
 
 	// AllowSignup lets anyone who can reach the server create an account.
 	AllowSignup bool

@@ -18,6 +18,7 @@ import (
 // root, as a Nextcloud served at https://host/cloud would.
 type fakeNextcloud struct {
 	mu       sync.Mutex
+	hosts    []string
 	polls    int
 	deleted  bool
 	requests []string
@@ -33,9 +34,12 @@ func (f *fakeNextcloud) handler(t *testing.T) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		f.mu.Lock()
 		f.requests = append(f.requests, r.Method+" "+r.URL.RequestURI())
+		f.hosts = append(f.hosts, r.Host)
 		f.mu.Unlock()
 		p := strings.TrimPrefix(r.URL.EscapedPath(), "/cloud")
 		switch {
+		case r.Method == "GET" && p == "/status.php":
+			fmt.Fprint(w, `{"installed":true,"maintenance":false,"versionstring":"34.0.6","productname":"Nextcloud"}`)
 		case r.Method == "POST" && p == "/index.php/login/v2":
 			fmt.Fprint(w, `{"poll":{"token":"poll-token","endpoint":"http://elsewhere/poll"},"login":"https://nc.test/cloud/login/v2/flow/abc"}`)
 		case r.Method == "POST" && p == "/index.php/login/v2/poll":
@@ -154,16 +158,60 @@ func TestNextcloudMigrationState(t *testing.T) {
 	}
 }
 
-// Without a Nextcloud server configured the feature is off: no prompt, and
-// the relay refuses.
-func TestNextcloudMigrationOff(t *testing.T) {
+// Without a default Nextcloud server, people type theirs in: the question
+// is still asked, and a relayed request without an address is refused.
+func TestNextcloudMigrationNoDefault(t *testing.T) {
 	alice, _ := newAliceWith(t, server.Config{})
 	m := alice.ok("GET", "/drive/v2/migration/nextcloud", nil)["Migration"].(J)
-	if m["Available"] != false || m["Prompt"] != false {
-		t.Fatalf("off: %v", m)
+	if m["Available"] != true || m["Prompt"] != true || m["ServerURL"] != "" {
+		t.Fatalf("no default: %v", m)
 	}
-	if status, _, res, _ := alice.callJSON("POST", "/drive/v2/migration/nextcloud/connect", J{}, ncAuth()); status != 404 {
-		t.Fatalf("connect while off: %d %v", status, res)
+	if status, _, res, _ := alice.callJSON("POST", "/drive/v2/migration/nextcloud/connect", J{}, ncAuth()); status != 422 {
+		t.Fatalf("connect without an address: %d %v", status, res)
+	}
+}
+
+// An address typed in: https only, public addresses only, and a host the
+// operator mapped goes to its upstream under its own name.
+func TestNextcloudTypedAddress(t *testing.T) {
+	fake := &fakeNextcloud{}
+	nc := httptest.NewServer(fake.handler(t))
+	t.Cleanup(nc.Close)
+	alice, _ := newAliceWith(t, server.Config{NextcloudUpstreams: map[string]string{"cloud.vpn.test": nc.URL}})
+	typed := func(addr string) map[string]string {
+		h := ncAuth()
+		h["X-Nextcloud-Server"] = addr
+		return h
+	}
+	for _, addr := range []string{"http://cloud.vpn.test", "ftp://x", "https://user:pw@cloud.vpn.test", "https://cloud.vpn.test/?x=1", "https://"} {
+		if status, _, res, _ := alice.callJSON("POST", "/drive/v2/migration/nextcloud/server", J{}, typed(addr)); status != 422 || res["Code"] != float64(2001) {
+			t.Fatalf("address %q: %d %v", addr, status, res)
+		}
+	}
+	// Private, loopback and link-local addresses are refused, whatever the name.
+	for _, addr := range []string{"https://127.0.0.1:1", "https://localhost:1", "https://10.0.0.1", "https://169.254.169.254", "https://[::1]:1", "https://100.64.0.1"} {
+		if status, _, res, _ := alice.callJSON("POST", "/drive/v2/migration/nextcloud/server", J{}, typed(addr)); status != 422 || res["Code"] != float64(2011) {
+			t.Fatalf("private address %q: %d %v", addr, status, res)
+		}
+	}
+	if len(fake.requests) != 0 {
+		t.Fatalf("refused addresses reached a server: %v", fake.requests)
+	}
+
+	// A mapped host, as pasted from the browser's address bar.
+	status, _, res, _ := alice.callJSON("POST", "/drive/v2/migration/nextcloud/server", J{}, typed("Cloud.VPN.test/cloud/index.php/apps/files"))
+	srv, _ := res["Server"].(J)
+	if status != 200 || srv["URL"] != "https://cloud.vpn.test/cloud" || srv["Version"] != "34.0.6" {
+		t.Fatalf("mapped server: %d %v", status, res)
+	}
+	status, _, res, _ = alice.callJSON("POST", "/drive/v2/migration/nextcloud/connect", J{}, typed("https://cloud.vpn.test/cloud"))
+	if status != 200 || res["User"].(J)["ID"] != ncUser {
+		t.Fatalf("connect through the mapping: %d %v", status, res)
+	}
+	for _, h := range fake.hosts {
+		if h != "cloud.vpn.test" {
+			t.Fatalf("upstream got Host %q, want the public name", h)
+		}
 	}
 }
 
