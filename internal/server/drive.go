@@ -271,7 +271,13 @@ func (a *access) perms(q querier, linkID string) (int, error) {
 		}
 		return permAdmin, nil
 	}
-	perms := 0
+	// A photo added to an album shared with the caller can be read through
+	// the album, though its parent is the owner's photos root. Read only:
+	// album members do not get to change the owner's photos.
+	perms, err := a.albumPerms(q, linkID)
+	if err != nil {
+		return 0, err
+	}
 	for cur, depth := linkID, 0; cur != "" && depth < 1000; depth++ {
 		var parent sql.NullString
 		var state int
@@ -290,6 +296,36 @@ func (a *access) perms(q querier, linkID string) (int, error) {
 		cur = parent.String
 	}
 	return perms, nil
+}
+
+// sharedAlbumsOf lists the albums shared with the (non-owner) caller that a
+// photo was added to (album_photos), and that the owner has not trashed.
+func (a *access) sharedAlbumsOf(q querier, linkID string) ([]string, error) {
+	if a.owner || len(a.roots) == 0 {
+		return nil, nil
+	}
+	albums, err := scanStrings(q.Query(`SELECT ap.album_id FROM album_photos ap JOIN links al ON al.id=ap.album_id
+		WHERE ap.link_id=? AND al.volume_id=? AND al.state=1 ORDER BY ap.added`, linkID, a.volumeID))
+	if err != nil {
+		return nil, err
+	}
+	shared := albums[:0]
+	for _, id := range albums {
+		if a.roots[id] != 0 {
+			shared = append(shared, id)
+		}
+	}
+	return shared, nil
+}
+
+// albumPerms is what the caller may do with a photo through the shared
+// albums it was added to: read it.
+func (a *access) albumPerms(q querier, linkID string) (int, error) {
+	albums, err := a.sharedAlbumsOf(q, linkID)
+	if err != nil || len(albums) == 0 {
+		return 0, err
+	}
+	return permRead, nil
 }
 
 // linkContextShare is the share through which the caller sees a link: the
