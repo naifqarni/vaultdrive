@@ -73,14 +73,45 @@ func TestCaddyForwardsServerRoutes(t *testing.T) {
 	if len(srv.Routes()) == 0 {
 		t.Fatal("server registered no routes")
 	}
+	internal := 0
 	for _, r := range srv.Routes() {
 		_, path, _ := strings.Cut(r, " ")
+		// Routes under /internal/ are for the proxy itself (Caddy's
+		// on-demand TLS question) and must not be reachable from outside.
+		if strings.HasPrefix(path, "/internal/") {
+			internal++
+			if proxied(prefixes, path) {
+				t.Errorf("internal route %q is forwarded by the @api matcher in deploy/Caddyfile", r)
+			}
+			continue
+		}
 		if !proxied(prefixes, path) {
 			t.Errorf("route %q is not forwarded by the @api matcher in deploy/Caddyfile", r)
 		}
 		if !proxied(prefixes, "/api"+path) {
 			t.Errorf("route %q is not forwarded under /api", r)
 		}
+	}
+	if internal == 0 {
+		t.Error("no /internal/ route found; the on-demand TLS check (GET /internal/tls/ask) is missing")
+	}
+}
+
+// Caddy asks the server before it gets a certificate for a host it has no
+// site for (organizations' custom domains), at a route it does not forward.
+func TestCaddyOnDemandTLSAsksTheServer(t *testing.T) {
+	b, err := os.ReadFile("Caddyfile")
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := string(b)
+	for _, want := range []string{"ask http://vaultdrive:8080/internal/tls/ask", "https:// {", "on_demand\n", "import vaultdrive_site"} {
+		if !strings.Contains(text, want) {
+			t.Errorf("deploy/Caddyfile lacks %q", want)
+		}
+	}
+	if strings.Count(text, "import vaultdrive_site") != 2 {
+		t.Error("the main site and the on-demand site must serve the same snippet")
 	}
 }
 

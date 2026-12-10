@@ -34,6 +34,8 @@ type client struct {
 	uid, tok string
 	// xff, when set, is sent as X-Forwarded-For, as a proxy in front would.
 	xff string
+	// host, when set, is sent as the Host header (custom domains).
+	host string
 }
 
 // call sends a JSON request and returns the HTTP status and decoded body.
@@ -46,6 +48,9 @@ func (c *client) call(method, path string, body any) (int, J) {
 	}
 	req, _ := http.NewRequest(method, c.base+path, rd)
 	req.Header.Set("Content-Type", "application/json")
+	if c.host != "" {
+		req.Host = c.host
+	}
 	if c.xff != "" {
 		req.Header.Set("X-Forwarded-For", c.xff)
 	}

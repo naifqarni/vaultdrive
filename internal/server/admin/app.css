@@ -38,7 +38,7 @@ tbody tr.item:hover { background: var(--soft); }
 .bar i { display: block; height: 100%; background: var(--accent); }
 .bar i.full { background: var(--danger); }
 .tag { font-size: 12px; padding: 1px 8px; border-radius: 10px; background: var(--soft); color: var(--muted); }
-.tag.bad { color: var(--danger); }
+.tag.bad, .sub.bad { color: var(--danger); }
 tr.detail td { background: var(--soft); }
 .actions { display: flex; flex-wrap: wrap; gap: 18px; align-items: center; }
 .row { display: flex; gap: 8px; align-items: center; }

@@ -125,6 +125,45 @@ address typed on the sign-in page, Keycloak's login page, the "Join organization
 with a backup password, and Drive; then, on a browser the account has not used, the device
 approval screen and the backup password. The header of the script lists what it needs.
 
+## Custom domains
+
+An organization can have its own base domain, such as `acme.com`, so that its people use
+`https://drive.acme.com`, `https://account.acme.com` and so on. A subdomain of the server's
+own domain works too: `acme.ranlab.dev` (apps at `drive.acme.ranlab.dev`, ...) for a server at
+`drive.ranlab.dev`. One domain per organization.
+
+Open the organization in the Organizations tab and fill in **Custom domain**:
+
+1. Enter the base domain (`acme.com`, without `drive.` or `https://`) and **Save**. The
+   server's own hosts and domain are refused, and so is a domain inside another
+   organization's.
+2. The organization creates DNS records for its hosts, pointing at the server's public host
+   (the panel names it): CNAMEs for `drive`, `account`, `docs` and `docs-rts` (and
+   `docs-editor`, `drive-api`, `account-api`, `docs-api` with the separate-hosts web apps), or
+   one wildcard `*.acme.com`.
+3. **Check DNS**. The server looks up `drive.<domain>` and `account.<domain>` and accepts a
+   CNAME to its public host or the same addresses as that host. The panel shows what it found
+   wrong. The domain is used only once a check passed; run it again after any DNS change.
+   It needs `VAULTDRIVE_PUBLIC_URL`.
+
+Once verified:
+
+- **Only the organization's own accounts sign in on its hosts.** Anyone else gets the answer
+  an unknown name gets, or, if their own organization has a custom domain, a message that
+  sends them there. The organization's people can still use the server's main host.
+- **Sign-in goes straight to the organization's identity provider** when it has one
+  (Single sign-on above), whatever name is typed, except for accounts that have a password.
+  Add `https://account.<domain>/api/auth/sso/callback` to the client's redirect URIs; the
+  panel shows it.
+- **Links use the organization's hosts**: public links, block URLs and links in mail sent
+  for actions taken there.
+- Session cookies stay host-only, as on the main host.
+- With `deploy/Caddyfile` or the `vaultdrive-web` image, Caddy gets the certificates on
+  demand ([self-hosting.md](self-hosting.md#custom-domains-for-organizations)).
+
+**Remove** stops using the domain at once. Each node reads the verified domains every 30
+seconds, so on several nodes a change shows up everywhere within that time.
+
 ## Turning it on
 
 The panel is off by default. It needs two settings:

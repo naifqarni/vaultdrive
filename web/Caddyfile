@@ -18,6 +18,14 @@
 # The rewrites follow the .htaccess files Proton ships in each build.
 # deploy/caddyfile_test.go checks that the @api matcher here forwards every
 # server route.
+#
+# Organizations' custom domains get certificates on demand, once the server
+# says a host is one of a verified domain (the https:// site at the end).
+{
+	on_demand_tls {
+		ask http://vaultdrive:8080/internal/tls/ask
+	}
+}
 
 (api) {
 	reverse_proxy vaultdrive:8080 {
@@ -50,7 +58,7 @@
 	}
 }
 
-drive.{$VAULTDRIVE_APPS_DOMAIN} {
+(drive_site) {
 	encode zstd gzip
 	import caching
 
@@ -86,7 +94,11 @@ drive.{$VAULTDRIVE_APPS_DOMAIN} {
 	}
 }
 
-account.{$VAULTDRIVE_APPS_DOMAIN} {
+drive.{$VAULTDRIVE_APPS_DOMAIN} {
+	import drive_site
+}
+
+(account_site) {
 	import app account
 	route {
 		handle /oauth/callback* {
@@ -115,7 +127,11 @@ account.{$VAULTDRIVE_APPS_DOMAIN} {
 	}
 }
 
-docs.{$VAULTDRIVE_APPS_DOMAIN} {
+account.{$VAULTDRIVE_APPS_DOMAIN} {
+	import account_site
+}
+
+(docs_site) {
 	import app docs
 	handle {
 		try_files {path} /index.html
@@ -123,7 +139,11 @@ docs.{$VAULTDRIVE_APPS_DOMAIN} {
 	}
 }
 
-docs-editor.{$VAULTDRIVE_APPS_DOMAIN} {
+docs.{$VAULTDRIVE_APPS_DOMAIN} {
+	import docs_site
+}
+
+(docs_editor_site) {
 	import app docs-editor
 	handle {
 		try_files {path} /index.html
@@ -131,7 +151,40 @@ docs-editor.{$VAULTDRIVE_APPS_DOMAIN} {
 	}
 }
 
+docs-editor.{$VAULTDRIVE_APPS_DOMAIN} {
+	import docs_editor_site
+}
+
 # Docs' real-time relay, and the API hosts: everything goes to the server.
 docs-rts.{$VAULTDRIVE_APPS_DOMAIN}, drive-api.{$VAULTDRIVE_APPS_DOMAIN}, account-api.{$VAULTDRIVE_APPS_DOMAIN}, docs-api.{$VAULTDRIVE_APPS_DOMAIN} {
 	import api
+}
+
+# Organizations' custom domains (docs/self-hosting.md, "Custom domains"):
+# drive.acme.com, account.acme.com, ... serve the same apps, with
+# certificates obtained on demand once the server says the host is a
+# verified organization domain. The app is the host's first label.
+https:// {
+	tls {
+		on_demand
+	}
+	@drive expression `{host}.startsWith("drive.")`
+	handle @drive {
+		import drive_site
+	}
+	@account expression `{host}.startsWith("account.")`
+	handle @account {
+		import account_site
+	}
+	@docs expression `{host}.startsWith("docs.")`
+	handle @docs {
+		import docs_site
+	}
+	@editor expression `{host}.startsWith("docs-editor.")`
+	handle @editor {
+		import docs_editor_site
+	}
+	handle {
+		import api
+	}
 }
