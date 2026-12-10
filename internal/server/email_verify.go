@@ -62,9 +62,6 @@ func (s *Server) sendSignupCode(c *ctx) (J, error) {
 	if !s.emailVerificationOn() {
 		return J{}, nil // nothing to send; any code is accepted
 	}
-	if err := s.signupAllowed(); err != nil {
-		return nil, err
-	}
 	var req struct {
 		Type        string
 		Destination struct{ Address, Phone string }
@@ -73,6 +70,9 @@ func (s *Server) sendSignupCode(c *ctx) (J, error) {
 		return nil, err
 	}
 	addr := normEmail(req.Destination.Address)
+	if err := s.signupAllowed(c, addr); err != nil {
+		return nil, err
+	}
 	if req.Type != "email" || !strings.Contains(addr, "@") || len(addr) > 254 || strings.ContainsAny(addr, "\r\n") {
 		return nil, errf(http.StatusUnprocessableEntity, codeInvalidValue, "Codes can only be sent to an email address")
 	}

@@ -29,7 +29,47 @@ func DeleteUser(st *store.Store, userName string) error {
 		}
 		return err
 	}
-	return st.Tx(func(tx *sql.Tx) error { return deleteUserTx(tx, userID) })
+	return st.Tx(func(tx *sql.Tx) error { return deleteAccountTx(tx, userID) })
+}
+
+// errInOrganization refuses to delete a user who shares an organization with
+// others: an organization admin removes them first.
+var errInOrganization = errors.New("the user is in an organization with other users; an organization admin must remove them first")
+
+// deleteAccountTx deletes an account. Every account that has used the apps
+// has an organization of its own (orgOf makes one, with the account as its
+// only member); that organization is deleted with it. An account that
+// shares its organization with other users is refused.
+func deleteAccountTx(tx *sql.Tx, userID string) error {
+	var orgID, memberID string
+	err := tx.QueryRow(`SELECT org_id, id FROM org_members WHERE user_id=?`, userID).Scan(&orgID, &memberID)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return err
+	}
+	if err == nil {
+		var others int
+		if err := tx.QueryRow(`SELECT COUNT(*) FROM org_members WHERE org_id=? AND id<>?`, orgID, memberID).Scan(&others); err != nil {
+			return err
+		}
+		if others > 0 {
+			return errInOrganization
+		}
+		for _, q := range []struct{ sql, arg string }{
+			{`DELETE FROM org_role_assignments WHERE member_id=?`, memberID},
+			{`DELETE FROM org_invited_members WHERE member_id=?`, memberID},
+			{`DELETE FROM org_unprivatizations WHERE member_id=?`, memberID},
+			{`DELETE FROM org_join_tokens WHERE member_id=?`, memberID},
+			{`DELETE FROM org_member_keys WHERE key_id IN (SELECT id FROM user_keys WHERE user_id=?)`, userID},
+			{`DELETE FROM org_address_keys WHERE key_id IN (SELECT k.id FROM address_keys k JOIN addresses a ON a.id=k.address_id WHERE a.user_id=?)`, userID},
+			{`DELETE FROM org_members WHERE org_id=?`, orgID},
+			{`DELETE FROM organizations WHERE id=?`, orgID},
+		} {
+			if _, err := tx.Exec(q.sql, q.arg); err != nil {
+				return err
+			}
+		}
+	}
+	return deleteUserTx(tx, userID)
 }
 
 // PruneUsers deletes every account whose name starts with prefix and that was

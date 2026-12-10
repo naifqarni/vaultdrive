@@ -65,7 +65,9 @@ while and let people sign up from a client.
 
 There is no admin user in the server itself: whoever can run `docker compose exec` on the
 machine is the admin. `vaultdrive user delete -name alice` removes an account (see
-[Commands](#commands)).
+[Commands](#commands)). The optional [admin panel](admin.md) does the same from a browser:
+it lists accounts and organizations with their storage, suspends, deletes and resizes
+accounts, and switches sign-up between open, invite only and closed.
 
 ## Settings
 
@@ -87,7 +89,9 @@ The same file also works as a config file for the plain binary.
 | `VAULTDRIVE_PUBLIC_URL` | `-public-url` | taken from each request | The external address, such as `https://drive.example.com`. Block upload and download URLs and public share links are built from it. Set it whenever there is a proxy in front. |
 | `VAULTDRIVE_DATA` | `-data` | `./data` (`/data` in the image) | Directory for `drive.db` and `blocks/`. |
 | `VAULTDRIVE_LISTEN` | `-listen` | `127.0.0.1:8080` (`0.0.0.0:8080` in the image) | Address and port the server listens on. |
-| `VAULTDRIVE_ALLOW_SIGNUP` | `-allow-signup` | `false` | Let anyone who can reach the server create an account from a client. |
+| `VAULTDRIVE_ALLOW_SIGNUP` | `-allow-signup` | `false` | Let anyone who can reach the server create an account from a client. The [admin panel](admin.md) can override it at run time (open, invite only or closed). |
+| `VAULTDRIVE_ADMIN_ADDR` | `-admin-addr` | off | Serve the operator's [admin panel](admin.md) on this address, such as `127.0.0.1:8081`. Never on the public API listener. |
+| `VAULTDRIVE_ADMIN_TOKEN` | | | The admin panel's sign-in token, at least 24 characters. Environment or config file only. |
 | `VAULTDRIVE_SIGNUP_QUOTA_GB` | `-signup-quota-gb` | `5` | Storage quota of an account created by sign-up, in GiB. |
 | `VAULTDRIVE_DOMAIN` | `-domain` | the host name | Domain of new accounts' addresses (`alice@DOMAIN`). |
 | `VAULTDRIVE_MAX_FOLDER_CHILDREN` | `-max-folder-children` | `100000` | Most items one folder may hold. |
@@ -449,7 +453,7 @@ WantedBy=multi-user.target
 |---|---|
 | `vaultdrive serve` | Runs the server. |
 | `vaultdrive user add -name NAME -email EMAIL [-quota-gb N]` | Creates an account. |
-| `vaultdrive user delete -name NAME` | Deletes an account and everything it owns: files, shares, public links, sessions, and its memberships in other people's shares. Its blocks are removed by the next garbage collection. A member of an organization is refused. |
+| `vaultdrive user delete -name NAME` | Deletes an account and everything it owns: files, shares, public links, sessions, and its memberships in other people's shares. Its blocks are removed by the next garbage collection. An account alone in its own organization is deleted with it; one that shares an organization with other users is refused. |
 | `vaultdrive user prune -prefix PREFIX [-older-than 24h]` | Deletes every account whose login name starts with `PREFIX` and that is at least that old. For throwaway test accounts: the iOS client test runs sign up `ci-ios-<run>` accounts, so `user prune -prefix ci-ios- -older-than 6h` from cron cleans them up. |
 | `vaultdrive user disable-2fa -name NAME` | Removes every second factor of an account. |
 | `vaultdrive backup -out DIR` | Writes a consistent backup of the data directory to `DIR`. |

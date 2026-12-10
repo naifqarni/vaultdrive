@@ -1,0 +1,273 @@
+"use strict";
+// The operator's admin panel. Plain DOM, no dependencies; every text from
+// the server is inserted with textContent, never as HTML.
+
+const $ = (id) => document.getElementById(id);
+const state = { tab: "users", users: { offset: 0, q: "" }, orgs: { offset: 0, q: "" }, open: null };
+
+async function api(method, path, body) {
+  const opts = { method, headers: { "X-Vaultdrive-Admin": "1" }, credentials: "same-origin" };
+  if (body !== undefined) {
+    opts.headers["Content-Type"] = "application/json";
+    opts.body = JSON.stringify(body);
+  }
+  const res = await fetch(path, opts);
+  const data = await res.json().catch(() => ({}));
+  if (res.status === 401 && path !== "api/login") {
+    showSignin();
+    throw new Error("Signed out");
+  }
+  if (!res.ok) throw new Error(data.Error || "Request failed (" + res.status + ")");
+  return data;
+}
+
+function el(tag, attrs, ...children) {
+  const e = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs || {})) {
+    if (k === "class") e.className = v;
+    else if (k.startsWith("on")) e.addEventListener(k.slice(2), v);
+    else e.setAttribute(k, v);
+  }
+  for (const c of children) if (c !== null && c !== undefined) e.append(c);
+  return e;
+}
+
+const GiB = 1024 ** 3;
+function size(n) {
+  if (n < 1024) return n + " B";
+  const units = ["KB", "MB", "GB", "TB", "PB"];
+  let i = -1;
+  do { n /= 1024; i++; } while (n >= 1024 && i < units.length - 1);
+  return (n >= 100 ? n.toFixed(0) : n >= 10 ? n.toFixed(1) : n.toFixed(2)).replace(/\.0+$/, "") + " " + units[i];
+}
+const date = (t) => (t ? new Date(t * 1000).toLocaleDateString(undefined, { year: "numeric", month: "short", day: "numeric" }) : "never");
+
+function error(msg) { $("error").textContent = msg || ""; }
+async function run(fn) {
+  error("");
+  try { await fn(); } catch (e) { if (e.message !== "Signed out") error(e.message); }
+}
+
+function showSignin() {
+  $("app").hidden = true;
+  $("signin").hidden = false;
+  $("token").focus();
+}
+
+$("signin-form").addEventListener("submit", async (ev) => {
+  ev.preventDefault();
+  $("signin-error").textContent = "";
+  try {
+    await api("POST", "api/login", { Token: $("token").value });
+    $("token").value = "";
+    start();
+  } catch (e) {
+    $("signin-error").textContent = e.message;
+  }
+});
+
+$("signout").addEventListener("click", async () => {
+  await api("POST", "api/logout").catch(() => {});
+  showSignin();
+});
+
+for (const b of document.querySelectorAll("nav button")) {
+  b.addEventListener("click", () => switchTab(b.dataset.tab));
+}
+
+function switchTab(tab) {
+  state.tab = tab;
+  for (const b of document.querySelectorAll("nav button")) b.classList.toggle("on", b.dataset.tab === tab);
+  for (const t of ["users", "orgs", "signup"]) $("tab-" + t).hidden = t !== tab;
+  error("");
+  run(load);
+}
+
+async function start() {
+  $("signin").hidden = true;
+  $("app").hidden = false;
+  await run(load);
+}
+
+async function load() {
+  await summary();
+  if (state.tab === "users") await loadUsers();
+  else if (state.tab === "orgs") await loadOrgs();
+  else await loadSignup();
+}
+
+const modeNames = { open: "open", invite: "invite only", closed: "closed" };
+async function summary() {
+  const o = await api("GET", "api/overview");
+  const parts = [
+    o.Users + (o.Users === 1 ? " user" : " users"),
+    o.Organizations + (o.Organizations === 1 ? " organization" : " organizations"),
+    size(o.UsedSpace) + " stored of " + size(o.AllocatedSpace) + " allotted",
+    "sign-up " + (modeNames[o.SignupMode] || o.SignupMode),
+  ];
+  if (o.Suspended) parts.splice(1, 0, o.Suspended + " suspended");
+  $("summary").textContent = parts.join(" · ");
+}
+
+function debounce(fn, ms) {
+  let t;
+  return (...a) => { clearTimeout(t); t = setTimeout(() => fn(...a), ms); };
+}
+
+$("user-search").addEventListener("input", debounce((ev) => {
+  state.users = { offset: 0, q: ev.target.value.trim() };
+  run(loadUsers);
+}, 250));
+$("org-search").addEventListener("input", debounce((ev) => {
+  state.orgs = { offset: 0, q: ev.target.value.trim() };
+  run(loadOrgs);
+}, 250));
+
+function pager(box, res, st, reload) {
+  box.replaceChildren();
+  if (res.Total <= res.PageSize) return;
+  const from = res.Offset + 1, to = Math.min(res.Offset + res.PageSize, res.Total);
+  box.append(
+    el("span", {}, from + "–" + to + " of " + res.Total),
+    el("button", { onclick: () => { st.offset = Math.max(0, st.offset - res.PageSize); run(reload); } }, "Previous"),
+    el("button", { onclick: () => { st.offset += res.PageSize; run(reload); } }, "Next"),
+  );
+  box.children[1].disabled = res.Offset === 0;
+  box.children[2].disabled = to >= res.Total;
+}
+
+function bar(used, max) {
+  const pct = max > 0 ? Math.min(100, (used / max) * 100) : 100;
+  const i = el("i", { class: pct >= 95 ? "full" : "" });
+  i.style.width = pct + "%";
+  return el("div", { class: "bar" }, i);
+}
+
+async function loadUsers() {
+  const q = new URLSearchParams({ offset: state.users.offset, q: state.users.q });
+  const res = await api("GET", "api/users?" + q);
+  const body = $("users");
+  body.replaceChildren();
+  if (!res.Users.length) body.append(el("tr", {}, el("td", { colspan: 5, class: "sub" }, "No users")));
+  for (const u of res.Users) {
+    const status = u.Suspended
+      ? el("span", { class: "tag bad" }, "Suspended")
+      : el("span", { class: "tag" }, u.Sessions ? "Signed in" : "Active");
+    const row = el("tr", { class: "item" },
+      el("td", {}, u.Name, el("div", { class: "sub" }, u.Email && u.Email !== u.Name ? u.Email : "")),
+      el("td", {}, size(u.UsedSpace) + " of " + size(u.MaxSpace), bar(u.UsedSpace, u.MaxSpace)),
+      el("td", { class: "wide" }, u.Organization || (u.OrganizationID ? "(unnamed)" : "—"), u.OrgAdmin ? el("div", { class: "sub" }, "admin") : null),
+      el("td", { class: "wide" }, date(u.CreateTime)),
+      el("td", {}, status),
+    );
+    row.addEventListener("click", () => {
+      state.open = state.open === u.ID ? null : u.ID;
+      run(loadUsers);
+    });
+    body.append(row);
+    if (state.open === u.ID) body.append(userDetail(u));
+  }
+  pager($("users-pager"), res, state.users, loadUsers);
+}
+
+function userDetail(u) {
+  const quota = el("input", { type: "number", min: "0", step: "1", value: String(Math.round(u.MaxSpace / GiB)), "aria-label": "Quota in GB" });
+  const actions = el("div", { class: "actions" },
+    el("form", { class: "row", onsubmit: (ev) => { ev.preventDefault(); run(async () => {
+      await api("PUT", "api/users/" + encodeURIComponent(u.ID) + "/quota", { MaxSpace: Math.round(Number(quota.value) * GiB) });
+      await load();
+    }); } }, quota, el("span", { class: "sub" }, "GB"), el("button", { type: "submit" }, "Set quota")),
+    u.Suspended
+      ? el("button", { onclick: () => run(async () => { await api("POST", "api/users/" + encodeURIComponent(u.ID) + "/unsuspend"); await load(); }) }, "Unsuspend")
+      : el("button", { onclick: () => run(async () => { await api("POST", "api/users/" + encodeURIComponent(u.ID) + "/suspend"); await load(); }) }, "Suspend"),
+    deleteControl(u),
+  );
+  const info = el("div", { class: "sub" },
+    "ID " + u.ID + " · last sign-in " + date(u.LastSignIn) + " · " + u.Sessions + (u.Sessions === 1 ? " session" : " sessions") +
+    (u.Suspended ? " · suspended " + date(u.Suspended) : ""));
+  const td = el("td", { colspan: 5 }, actions, info);
+  info.style.marginTop = "10px";
+  return el("tr", { class: "detail" }, td);
+}
+
+function deleteControl(u) {
+  const box = el("span", { class: "row" });
+  const ask = el("button", { class: "danger" }, "Delete…");
+  ask.addEventListener("click", () => {
+    const name = el("input", { placeholder: "Type " + u.Name, "aria-label": "Type the login name to confirm" });
+    name.style.width = "180px";
+    const go = el("button", { class: "danger", onclick: () => run(async () => {
+      await api("DELETE", "api/users/" + encodeURIComponent(u.ID) + "?confirm=" + encodeURIComponent(name.value));
+      state.open = null;
+      await load();
+    }) }, "Delete forever");
+    box.replaceChildren(name, go);
+    name.focus();
+  });
+  box.append(ask);
+  return box;
+}
+
+async function loadOrgs() {
+  const q = new URLSearchParams({ offset: state.orgs.offset, q: state.orgs.q });
+  const res = await api("GET", "api/organizations?" + q);
+  const body = $("orgs");
+  body.replaceChildren();
+  if (!res.Organizations.length) body.append(el("tr", {}, el("td", { colspan: 5, class: "sub" }, "No organizations")));
+  for (const o of res.Organizations) {
+    const row = el("tr", {},
+      el("td", {}, o.Name || "(unnamed)", el("div", { class: "sub" }, o.ID)),
+      el("td", {}, String(o.Members), o.Invited ? el("div", { class: "sub" }, o.Invited + " invited") : null),
+      el("td", {}, size(o.UsedSpace) + " of " + size(o.MaxSpace), bar(o.UsedSpace, o.MaxSpace)),
+      el("td", { class: "wide" }, o.Owner || "—"),
+      el("td", { class: "wide" }, date(o.CreateTime)),
+    );
+    row.addEventListener("click", () => {
+      state.users = { offset: 0, q: o.ID };
+      $("user-search").value = o.ID;
+      switchTab("users");
+    });
+    row.className = "item";
+    body.append(row);
+  }
+  pager($("orgs-pager"), res, state.orgs, loadOrgs);
+}
+
+async function loadSignup() {
+  const res = await api("GET", "api/signup");
+  for (const r of document.querySelectorAll("input[name=mode]")) r.checked = r.value === res.Mode;
+  $("verify-note").textContent = res.EmailVerification
+    ? ""
+    : "Email is not set up on this server, so sign-up cannot check that people own the address they type. With invite only, anyone who knows an invited address could use it.";
+  const list = $("invites");
+  list.replaceChildren();
+  if (!res.Invites.length) list.append(el("li", { class: "sub" }, "No invitations"));
+  for (const i of res.Invites) {
+    list.append(el("li", {},
+      el("span", {}, i.Pattern, el("span", { class: "sub" }, i.Pattern.startsWith("@") ? "  · whole domain" : "  · one account")),
+      el("button", { class: "link", onclick: () => run(async () => {
+        await api("DELETE", "api/signup/invites/" + encodeURIComponent(i.Pattern));
+        await load();
+      }) }, "Remove"),
+    ));
+  }
+}
+
+for (const r of document.querySelectorAll("input[name=mode]")) {
+  r.addEventListener("change", () => run(async () => {
+    await api("PUT", "api/signup", { Mode: r.value });
+    await load();
+  }));
+}
+
+$("invite-form").addEventListener("submit", (ev) => {
+  ev.preventDefault();
+  run(async () => {
+    await api("POST", "api/signup/invites", { Pattern: $("invite").value });
+    $("invite").value = "";
+    await load();
+  });
+});
+
+// Signed in already (a cookie from earlier)?
+api("GET", "api/overview").then(start, () => showSignin());

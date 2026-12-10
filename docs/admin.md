@@ -1,0 +1,100 @@
+# Admin panel
+
+A small web page for whoever runs the server: the **operator**, not the admins of the
+organizations on it (they manage their users in the Account app, as on Proton).
+
+It shows:
+
+- **Users**: login name, address, storage used of its quota, organization, creation date and
+  whether it is signed in or suspended. Search by name, address, user ID or organization ID.
+  Click a user to change their quota, suspend or unsuspend them, or delete them.
+- **Organizations**: organizations with a name or more than one user (every account that
+  has used the apps also has a private organization of its own; those are not listed),
+  with their users, pending invitations, storage and owner. Click one to see its users.
+- **Sign-up**: who may create an account.
+  - *Open*: anyone who can reach the server.
+  - *Invite only*: only the addresses and domains on the list. `alice@example.com` lets in
+    one account and is used up by it; `@example.com` lets in any address on that domain
+    and stays. A username sign-up on the server's own domain counts as
+    `name@<domain>`. This relies on email verification (SMTP, see
+    [self-hosting.md](self-hosting.md#email)): without it, anyone who knows an invited
+    address could use it.
+  - *Closed*: nobody. The operator (`vaultdrive user add`) and organization admins can still
+    add users.
+
+  Until the mode is first changed here, `VAULTDRIVE_ALLOW_SIGNUP` decides between open and
+  closed.
+
+## What it can and cannot see
+
+Only what the server already stores in the clear: login names, addresses, sizes, dates and
+organization names. File and folder names, file contents and keys are encrypted by the
+clients and stay that way: nothing in the panel can decrypt them, and it has no way to sign
+in as a user.
+
+## Suspending, deleting, quotas
+
+- **Suspend** signs the account out everywhere, refuses every new sign-in (the apps show
+  "This account has been suspended by the server administrator"), and stops its public
+  links. Nothing is deleted; **Unsuspend** restores everything.
+- **Delete** removes the account and everything it owns, like `vaultdrive user delete`.
+  Type the login name to confirm. An account that shares an organization with other users
+  is refused: an organization admin removes it first (or suspend it instead).
+- **Quota** sets the account's storage limit. The apps pick it up at their next event poll.
+
+Every action is written to the audit log (`audit_events`, actor `operator`).
+
+## Turning it on
+
+The panel is off by default. It needs two settings:
+
+- `VAULTDRIVE_ADMIN_ADDR` (`-admin-addr`): the address it listens on. It is served only
+  there, never on the public API listener.
+- `VAULTDRIVE_ADMIN_TOKEN`: the sign-in token, at least 24 characters, from the environment
+  or the config file only. Make one with `openssl rand -hex 32`.
+
+With Docker Compose, add the token to `vaultdrive.env` and start with `compose.admin.yaml`,
+which publishes the panel on the machine's loopback address only:
+
+```sh
+docker compose -f compose.yaml -f compose.admin.yaml up -d                      # API-only stack
+docker compose -f compose.yaml -f compose.web.yaml -f compose.admin.yaml up -d  # with the web apps
+```
+
+Then open it through an SSH tunnel from your computer:
+
+```sh
+ssh -L 8081:127.0.0.1:8081 you@your-server
+# and browse to http://localhost:8081
+```
+
+## Security
+
+- Separate listener, off unless configured; keep it off the internet. If you do put it
+  behind your reverse proxy, use its own host name over HTTPS, and preferably restrict it
+  to your own addresses.
+- The token is compared in constant time. Ten wrong tokens from one address (100 from
+  everywhere) lock sign-in for 15 minutes.
+- A correct token gives the browser a signed, `HttpOnly`, `SameSite=Strict` cookie valid for
+  12 hours (`Secure` over HTTPS). Changing the token signs every browser out.
+- Every request that changes something must carry the `X-Vaultdrive-Admin: 1` header,
+  which another site cannot add, so cross-site request forgery is refused.
+- The page has a strict Content Security Policy (no inline scripts, no framing) and never
+  inserts server text as HTML.
+
+## API
+
+Scripts can use the same API with `Authorization: Bearer <token>` (plus
+`X-Vaultdrive-Admin: 1` on changes). Errors are an HTTP status with `{"Error": "..."}`.
+
+| Route | What it does |
+|---|---|
+| `GET /api/overview` | Counts: users, suspended, organizations, sessions, used and allotted bytes, sign-up mode, invitations. |
+| `GET /api/users?q=&offset=` | 50 users per page, newest first. |
+| `PUT /api/users/{id}/quota` | `{"MaxSpace": bytes}` |
+| `POST /api/users/{id}/suspend`, `.../unsuspend` | |
+| `DELETE /api/users/{id}?confirm=<login name>` | |
+| `GET /api/organizations?q=&offset=` | 50 organizations per page. |
+| `GET /api/signup`, `PUT /api/signup` | `{"Mode": "open" \| "invite" \| "closed"}` |
+| `POST /api/signup/invites`, `DELETE /api/signup/invites/{pattern}` | `{"Pattern": "alice@example.com" \| "@example.com"}` |
+| `POST /api/login`, `POST /api/logout` | `{"Token": "..."}`: the browser sign-in. |
