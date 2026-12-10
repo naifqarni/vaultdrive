@@ -2,8 +2,10 @@
 
 Read from Proton's WebClients at the commit in `e2e/webclients.lock`. This is the contract
 the server has to meet for an organization to sign its members in through an identity
-provider (Keycloak first, over OpenID Connect) with **no change to the client**. Section 2 (devices) is
-served: `internal/server/auth_devices.go`. Sections 1 and 3 are not built yet.
+provider (Keycloak first, over OpenID Connect) with **no change to the client**. Sections 1 (sign-in, over
+OpenID Connect: `internal/server/sso.go`, `oidc.go`) and 2 (devices:
+`internal/server/auth_devices.go`) are served. Section 3 is not: the provider is set in the
+operator's admin panel ([docs/admin.md](../admin.md)).
 
 Source files, all under that commit:
 

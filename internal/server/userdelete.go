@@ -61,6 +61,8 @@ func deleteAccountTx(tx *sql.Tx, userID string) error {
 			{`DELETE FROM org_join_tokens WHERE member_id=?`, memberID},
 			{`DELETE FROM org_member_keys WHERE key_id IN (SELECT id FROM user_keys WHERE user_id=?)`, userID},
 			{`DELETE FROM org_address_keys WHERE key_id IN (SELECT k.id FROM address_keys k JOIN addresses a ON a.id=k.address_id WHERE a.user_id=?)`, userID},
+			{`DELETE FROM sso_logins WHERE org_id=?`, orgID},
+			{`DELETE FROM sso_providers WHERE org_id=?`, orgID},
 			{`DELETE FROM org_members WHERE org_id=?`, orgID},
 			{`DELETE FROM organizations WHERE id=?`, orgID},
 		} {
@@ -102,6 +104,8 @@ func deleteOrganizationTx(tx *sql.Tx, orgID string) error {
 		`DELETE FROM org_join_tokens WHERE member_id IN ` + members,
 		`DELETE FROM org_member_keys WHERE key_id IN (SELECT id FROM user_keys WHERE user_id IN ` + memberUsers + `)`,
 		`DELETE FROM org_address_keys WHERE key_id IN (SELECT k.id FROM address_keys k JOIN addresses a ON a.id=k.address_id WHERE a.user_id IN ` + memberUsers + `)`,
+		`DELETE FROM sso_logins WHERE org_id=?`,
+		`DELETE FROM sso_providers WHERE org_id=?`,
 		`DELETE FROM org_members WHERE org_id=?`,
 		`DELETE FROM organizations WHERE id=?`,
 	} {
@@ -192,7 +196,7 @@ var userColumns = map[string]string{
 	"fido2_keys.user_id": "user", "mnemonics.user_id": "user", "mnemonic_keys.user_id": "user",
 	"recovery_secrets.user_id": "user", "session_recovery.user_id": "user", "doc_recents.user_id": "user",
 	"members.user_id": "user", "invitations.invitee_user_id": "user", "org_join_tokens.user_id": "user", "doc_comments.author_user_id": "user",
-	"activity_settings.user_id": "user", "auth_devices.user_id": "user",
+	"activity_settings.user_id": "user", "auth_devices.user_id": "user", "sso_logins.user_id": "user",
 
 	"volumes.id": "volume", "shares.volume_id": "volume", "links.volume_id": "volume", "revisions.volume_id": "volume",
 	"blocks.volume_id": "volume", "events.volume_id": "volume", "devices.volume_id": "volume",
@@ -226,8 +230,9 @@ var userColumnsIgnored = map[string]bool{
 	"org_members.user_id": true, // refused below
 	// Rows of auth_devices go by user_id.
 	"auth_devices.activation_address_id": true, "auth_devices.session_uid": true,
-	"links.id":  true, // covered by links.volume_id
-	"shares.id": true, "share_urls.id": true, "addresses.id": true, "user_keys.id": true,
+	"sso_logins.guest_uid": true, // an unfinished sign-in, gone within the hour
+	"links.id":             true, // covered by links.volume_id
+	"shares.id":            true, "share_urls.id": true, "addresses.id": true, "user_keys.id": true,
 	"address_keys.id": true, "sessions.uid": true, "revisions.id": true, "doc_threads.id": true,
 	"guest_sessions.uid": true, "public_created.uid": true, "public_sessions.uid": true,
 	"org_address_keys.key_id": true, "org_member_keys.key_id": true,

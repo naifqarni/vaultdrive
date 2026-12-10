@@ -33,6 +33,24 @@ func newSSOAlice(t *testing.T) (*client, *store.Store) {
 	return alice, st
 }
 
+// anotherSession is a second browser of alice. She has no password to sign
+// in with once she is a single sign-on account, so the mark comes off for
+// the moment it takes.
+func anotherSession(t *testing.T, st *store.Store, alice *client) *client {
+	t.Helper()
+	other := &client{t: t, base: alice.base}
+	if _, err := st.DB.Exec(`UPDATE users SET sso=0 WHERE name='alice'`); err != nil {
+		t.Fatal(err)
+	}
+	if status, _ := other.login("alice", "correct horse"); status != 200 {
+		t.Fatal("second session")
+	}
+	if _, err := st.DB.Exec(`UPDATE users SET sso=1 WHERE name='alice'`); err != nil {
+		t.Fatal(err)
+	}
+	return other
+}
+
 func deviceStates(t *testing.T, c *client) map[string]float64 {
 	t.Helper()
 	out := map[string]float64{}
@@ -85,8 +103,7 @@ func TestAuthDeviceActivatedByAnotherDevice(t *testing.T) {
 	}
 
 	// A second browser waits; the first one sees it and lets it in.
-	other := &client{t: t, base: alice.base}
-	other.login("alice", "correct horse")
+	other := anotherSession(t, st, alice)
 	second := other.ok("POST", "/auth/v4/devices", J{"Name": "Safari, macOS", "ActivationToken": "pgp-message-2", "ConfirmationCodeVersion": 2})["AuthDevice"].(J)
 	id2, token2 := second["ID"].(string), second["DeviceToken"].(string)
 	other.refused("POST", "/auth/v4/devices/"+id2+"/associate", J{"DeviceToken": token2}, 422, 10301)
@@ -145,8 +162,7 @@ func TestAuthDeviceApprovedByAdmin(t *testing.T) {
 	keyID := user["Keys"].([]any)[0].(J)["ID"].(string)
 
 	// The new browser asks an administrator.
-	browser := &client{t: t, base: alice.base}
-	browser.login("alice", "correct horse")
+	browser := anotherSession(t, st, alice)
 	dev := browser.ok("POST", "/auth/v4/devices", J{"Name": "Edge, Windows", "ActivationToken": "pgp-message", "ConfirmationCodeVersion": 1})["AuthDevice"].(J)
 	id, token := dev["ID"].(string), dev["DeviceToken"].(string)
 	if p := alice.ok("GET", "/core/v4/members/devices/pending", nil)["MemberAuthDevices"].([]any); len(p) != 0 {
