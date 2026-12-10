@@ -36,8 +36,12 @@ func defaultSettings() J {
 		"News":     0, "Locale": "en_US", "LogAuth": 0, "InvoiceText": "", "Density": 0,
 		"Theme": nil, "ThemeType": 0, "WeekStart": 0, "DateFormat": 0, "TimeFormat": 0,
 		"Welcome": 0, "WelcomeFlag": 0, "EarlyAccess": 0,
-		"Flags":    J{"Welcomed": 0, "SupportPgpV6Keys": 0, "EdmOptOut": 0},
-		"Referral": nil, "DeviceRecovery": 0, "Telemetry": 0, "CrashReports": 0, "HideSidePanel": 0,
+		"Flags": J{"Welcomed": 0, "SupportPgpV6Keys": 0, "EdmOptOut": 0},
+		// The Apple clients decode Referral, TOTP and PasswordMode as required
+		// fields (PMEventsManager UserSettings); a null or missing one fails
+		// the whole settings response.
+		"Referral": J{"Link": "", "Eligible": false}, "TOTP": 0, "PasswordMode": 1,
+		"DeviceRecovery": 0, "Telemetry": 0, "CrashReports": 0, "HideSidePanel": 0,
 		"HighSecurity":           J{"Eligible": 0, "Value": 0},
 		"SessionAccountRecovery": 1, "AIAssistantFlags": 0, "Checklists": []any{}, "UsedClientFlags": 0,
 		"ProductDisabled": J{"Mail": 0, "Calendar": 0, "Drive": 0, "Pass": 0, "Wallet": 0},
@@ -70,6 +74,9 @@ func (s *Server) loadSettings(userID string) (J, error) {
 		return nil, err
 	}
 	out["2FA"] = tf
+	if e, ok := tf["Enabled"].(int); ok {
+		out["TOTP"] = e & twoFactorTOTP
+	}
 	return out, nil
 }
 

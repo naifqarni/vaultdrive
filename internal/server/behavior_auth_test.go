@@ -800,6 +800,9 @@ func TestBehavior3_6_PasswordMode2FAScopesAndDelinquent(t *testing.T) {
 		a := authWithT(t, c)
 		step := totpStep()
 		secret, _ := enableTOTP(t, a, step-1)
+		if v := a.ok("GET", "/core/v4/settings", nil)["UserSettings"].(J)["TOTP"]; v != float64(1) {
+			t.Errorf("UserSettings.TOTP with TOTP on = %v, want 1", v)
+		}
 		l := a.as("", "")
 		st2, res := l.login("alice", "correct horse")
 		if st2 != http.StatusOK {

@@ -616,3 +616,30 @@ func TestLegacyCookiesPath(t *testing.T) {
 		t.Fatalf("cookies on the legacy path: %d %v", status, out)
 	}
 }
+
+// The iOS Drive app decodes GET /core/v4/settings into PMEventsManager's
+// UserSettings, where every field but Theme is required: a null or missing
+// one fails the request and the app signs the user out.
+func TestUserSettingsAppleFields(t *testing.T) {
+	c, _ := newAlice(t)
+	set := c.ok("GET", "/core/v4/settings", nil)["UserSettings"].(J)
+	for _, k := range []string{"Password", "2FA", "News", "Locale", "LogAuth", "InvoiceText", "Density",
+		"ThemeType", "WeekStart", "DateFormat", "TimeFormat", "Welcome", "WelcomeFlag", "EarlyAccess",
+		"Flags", "Referral", "Telemetry", "CrashReports", "PasswordMode", "DeviceRecovery", "TOTP"} {
+		if set[k] == nil {
+			t.Errorf("UserSettings.%s missing or null", k)
+		}
+	}
+	if r, ok := set["Referral"].(J); !ok || r["Link"] != "" || r["Eligible"] != false {
+		t.Errorf("Referral: %v", set["Referral"])
+	}
+	tf := set["2FA"].(J)
+	for _, k := range []string{"Enabled", "Allowed", "U2FKeys", "RegisteredKeys"} {
+		if tf[k] == nil {
+			t.Errorf("UserSettings.2FA.%s missing or null", k)
+		}
+	}
+	if set["PasswordMode"] != 1.0 || set["TOTP"] != 0.0 {
+		t.Errorf("PasswordMode %v, TOTP %v", set["PasswordMode"], set["TOTP"])
+	}
+}
