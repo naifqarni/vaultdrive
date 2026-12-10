@@ -82,9 +82,12 @@ Upload and download speed is the rate of the block byte counters:
 | Service | Image | Memory limit | Role |
 |---|---|---|---|
 | Prometheus | prom/prometheus v3.16.0 | 256 MB | scrapes every 15 s, keeps 30 days or 2 GB, evaluates the alert rules |
-| Alertmanager | prom/alertmanager v0.35.1 | 64 MB | groups alerts and posts them to vaultdrive's `/alerts` |
-| Grafana | grafana/grafana 13.3.3 | 256 MB | the "vaultdrive overview" dashboard, as the home page |
+| Alertmanager | prom/alertmanager v0.35.1 | 96 MB | groups alerts and posts them to vaultdrive's `/alerts` |
+| Grafana | grafana/grafana 13.3.3 | 384 MB | the "vaultdrive overview" dashboard, as the home page |
 | node exporter | prom/node-exporter v1.13.1 | 48 MB | CPU, memory, disk and network of the machine |
+
+Measured on a live server: Grafana about 230 MB, Prometheus 75 MB,
+Alertmanager 50 MB, node exporter 15 MB.
 
 Prometheus was chosen over lighter stores (VictoriaMetrics) because its
 alert rules, `promtool` unit tests and Grafana support need nothing extra,
