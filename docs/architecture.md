@@ -6,6 +6,10 @@ change that touches sessions, data access, the schema, scaling or operations.
 The [protocol notes](#what-the-clients-expect) at the end describe what the
 Proton clients expect and do not change with the design.
 
+How the product's parts relate (accounts, organizations, administrators,
+sharing, logs, email, the web apps), and the organization-first target, are in
+[system-map.md](system-map.md).
+
 vaultdrive started route by route: every call the web, Android, Windows and
 SDK clients make has a handler and a contract test. That made the clients work,
 but the server around those handlers was never designed as a whole. The result

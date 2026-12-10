@@ -28,7 +28,7 @@ Login, keys, first volume, folders, rename, move, trash, block upload and downlo
 
 ## Not planned unless asked
 
-Payments and plans, organisations, abuse reports.
+Payments, abuse reports. (Organizations were built and are now the main direction: see [system-map.md](system-map.md).)
 
 ## Proton Docs and Sheets
 
