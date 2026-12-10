@@ -180,6 +180,8 @@ GET /drive/v2/activity
 GET /drive/v2/activity/settings
 GET /drive/v2/checklist/get-started
 GET /drive/v2/devices
+GET /drive/v2/migration/nextcloud
+GET /drive/v2/migration/nextcloud/file
 GET /drive/v2/onboarding
 GET /drive/v2/onboarding/fresh-account
 GET /drive/v2/shared-bookmarks
@@ -374,6 +376,12 @@ POST /drive/urls/{token}/folders/{parentID}/delete_multiple
 POST /drive/urls/{token}/links/fetch_metadata
 POST /drive/urls/{token}/security
 POST /drive/v2/checklist/get-started/seen-completed-list
+POST /drive/v2/migration/nextcloud/connect
+POST /drive/v2/migration/nextcloud/disconnect
+POST /drive/v2/migration/nextcloud/list
+POST /drive/v2/migration/nextcloud/login
+POST /drive/v2/migration/nextcloud/login/poll
+POST /drive/v2/migration/nextcloud/shares
 POST /drive/v2/onboarding/fresh-account
 POST /drive/v2/shares/invitations/{invitationID}/accept
 POST /drive/v2/shares/invitations/{invitationID}/reject
@@ -507,6 +515,7 @@ PUT /drive/shares/{shareID}/trash/restore_multiple
 PUT /drive/shares/{shareID}/urls/{urlID}
 PUT /drive/urls/{token}/links/{linkID}/rename
 PUT /drive/v2/activity/settings
+PUT /drive/v2/migration/nextcloud
 PUT /drive/v2/shares/{shareID}/external-invitations/{invitationID}
 PUT /drive/v2/shares/{shareID}/invitations/{invitationID}
 PUT /drive/v2/shares/{shareID}/members/{memberID}
