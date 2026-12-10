@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"errors"
 	"net/http"
+	"strconv"
 
 	"github.com/naifqarni/vaultdrive/internal/store"
 )
@@ -489,23 +490,73 @@ func (s *Server) removeMember(c *ctx) (J, error) {
 	})
 }
 
+// myInvitations lists the caller's pending invitations, oldest first.
+//
+// ShareTargetTypes[] (repeated) keeps only invitations to those kinds of
+// share; without it every invitation is listed. PageSize limits a page and
+// AnchorID, the last invitation of the previous page, continues after it.
+// More is true only together with an AnchorID: iOS starts over from the first
+// page when More comes without one. An anchor that is gone (answered or
+// withdrawn in between) also starts over; clients collect the IDs in a set.
 func (s *Server) myInvitations(c *ctx) (J, error) {
+	q := c.r.URL.Query()
+	var types map[int]bool
+	for _, key := range []string{"ShareTargetTypes[]", "ShareTargetTypes"} {
+		for _, v := range q[key] {
+			n, err := strconv.Atoi(v)
+			if err != nil {
+				return nil, errBadInput
+			}
+			if types == nil {
+				types = map[int]bool{}
+			}
+			types[n] = true
+		}
+	}
+	size := childrenPageSize
+	if v := q.Get("PageSize"); v != "" {
+		n, err := strconv.Atoi(v)
+		if err != nil || n < 1 {
+			return nil, errBadInput
+		}
+		size = min(n, childrenPageSize)
+	}
 	rows, err := s.st.DB.Query(`SELECT i.id, i.share_id, s.volume_id, l.type FROM invitations i JOIN shares s ON s.id=i.share_id
-		JOIN links l ON l.id=s.link_id WHERE i.invitee_user_id=? ORDER BY i.created`, c.userID)
+		JOIN links l ON l.id=s.link_id WHERE i.invitee_user_id=? ORDER BY i.created, i.id`, c.userID)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	out := []J{}
+	all := []J{}
 	for rows.Next() {
 		var id, shareID, volumeID string
 		var linkType int
 		if err := rows.Scan(&id, &shareID, &volumeID, &linkType); err != nil {
 			return nil, err
 		}
-		out = append(out, J{"VolumeID": volumeID, "ShareID": shareID, "InvitationID": id, "ShareTargetType": targetType(linkType)})
+		if types != nil && !types[targetType(linkType)] {
+			continue
+		}
+		all = append(all, J{"VolumeID": volumeID, "ShareID": shareID, "InvitationID": id, "ShareTargetType": targetType(linkType)})
 	}
-	return J{"Invitations": out, "AnchorID": nil, "More": false}, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	if anchor := q.Get("AnchorID"); anchor != "" {
+		for i, inv := range all {
+			if inv["InvitationID"] == anchor {
+				all = all[i+1:]
+				break
+			}
+		}
+	}
+	out, more := all, len(all) > size
+	var next any
+	if more {
+		out = all[:size]
+		next = out[size-1]["InvitationID"]
+	}
+	return J{"Invitations": out, "AnchorID": next, "More": more}, nil
 }
 
 func (s *Server) getInvitation(c *ctx) (J, error) {

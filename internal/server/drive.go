@@ -1041,6 +1041,8 @@ func (s *Server) moveLink(c *ctx) (J, error) {
 	var req struct {
 		ParentLinkID, NodePassphrase, Name, Hash, OriginalHash      string
 		NodePassphraseSignature, SignatureEmail, NameSignatureEmail *string
+		// ContentHash comes for photos only: the content hash re-keyed with the new parent's hash key.
+		ContentHash *string
 	}
 	if err := c.body(&req); err != nil {
 		return nil, err
@@ -1106,6 +1108,12 @@ func (s *Server) moveLink(c *ctx) (J, error) {
 			name_signature_email=?, name_hash=?, modified=? WHERE id=?`,
 			req.ParentLinkID, req.NodePassphrase, sig, sigEmail, req.Name, nameSigEmail, req.Hash, store.Now(), l.ID); err != nil {
 			return err
+		}
+		// A photo's content hash is keyed with its parent's hash key, so the client re-keys it on a move.
+		if req.ContentHash != nil && *req.ContentHash != "" {
+			if _, err := tx.Exec(`UPDATE photos SET content_hash=? WHERE link_id=?`, *req.ContentHash, l.ID); err != nil {
+				return err
+			}
 		}
 		// Clients drop the node from the old folder on the delete event of the old parent.
 		if err := addEvent(tx, volumeID, evUpdateMeta, &link{ID: l.ID, ParentID: sql.NullString{String: req.ParentLinkID, Valid: true}, State: l.State}); err != nil {

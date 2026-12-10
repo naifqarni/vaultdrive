@@ -23,6 +23,7 @@ COPY web/activity web/activity
 COPY web/shared-drives web/shared-drives
 COPY web/org-sso web/org-sso
 COPY web/files-look web/files-look
+COPY web/nextcloud web/nextcloud
 COPY web/office web/office
 ARG BRAND_DOMAIN=
 ARG BRAND_NAME=

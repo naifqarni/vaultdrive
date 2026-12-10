@@ -97,6 +97,9 @@ func (s *Server) legacyLinkJSON(q querier, a *access, l *link, ownerEmail string
 		}
 		out["SharingDetails"] = details
 	}
+	if l.Type == linkAlbum {
+		return out, legacyAlbumProperties(q, l, out)
+	}
 	if f, ok := j["Folder"].(J); ok {
 		out["FolderProperties"] = J{"NodeHashKey": f["NodeHashKey"], "Imported": false}
 		out["XAttr"] = f["XAttr"]
@@ -121,6 +124,9 @@ func (s *Server) legacyLinkJSON(q querier, a *access, l *link, ownerEmail string
 	if isDocument(l) {
 		// iOS decodes DocumentProperties{Size Int req} on Proton Docs/Sheets links.
 		out["DocumentProperties"] = J{"Size": out["Size"]}
+	}
+	if err := legacyPhotoProperties(q, l, out, props); err != nil {
+		return nil, err
 	}
 	return out, nil
 }
