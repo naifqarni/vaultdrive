@@ -15269,6 +15269,172 @@
 "Apps": [
 "التطبيقات"
 ]
+},
+"vd:Migration": {
+"Finish moving your files from Nextcloud?": [
+"هل تريد إكمال نقل ملفاتك من Nextcloud؟"
+],
+"Move your files from Nextcloud?": [
+"هل تريد نقل ملفاتك من Nextcloud؟"
+],
+"You started moving your files from ${ host } and the move did not finish. Continue where it stopped: what is already here is skipped.": [
+"بدأت نقل ملفاتك من ${ host } ولم يكتمل النقل. تابع من حيث توقف: ما نُقل من قبل يُتخطّى."
+],
+"If you used Nextcloud at ${ host }, your files and folders can be copied here, as they are.": [
+"إذا كنت تستخدم Nextcloud على ${ host }، فيمكن نسخ ملفاتك ومجلداتك إلى هنا كما هي."
+],
+"Each file is encrypted on this device before it is stored, like everything in your drive. Nothing is deleted from Nextcloud.": [
+"يُشفَّر كل ملف على هذا الجهاز قبل حفظه، مثل كل ما في مساحتك. لا يُحذف شيء من Nextcloud."
+],
+"Later": [
+"لاحقًا"
+],
+"I don't use Nextcloud": [
+"لا أستخدم Nextcloud"
+],
+"Not now": [
+"ليس الآن"
+],
+"Continue": [
+"متابعة"
+],
+"Move my files": [
+"انقل ملفاتي"
+],
+"Move from Nextcloud": [
+"النقل من Nextcloud"
+],
+"The Nextcloud sign-in took too long. Try again.": [
+"استغرق تسجيل الدخول إلى Nextcloud وقتًا طويلًا. حاول مرة أخرى."
+],
+"Its folder could not be made": [
+"تعذّر إنشاء المجلد الذي يحتويه"
+],
+"The list of shares could not be read: ${ why }": [
+"تعذّرت قراءة قائمة المشاركات: ${ why }"
+],
+"Not moved": [
+"لم يُنقل"
+],
+"Shared with yourself": [
+"مشاركة مع نفسك"
+],
+"No email address for ${ name }": [
+"لا يوجد بريد إلكتروني لـ ${ name }"
+],
+"Public link with a password: make it again by hand": [
+"رابط عام بكلمة مرور: أنشئه من جديد يدويًا"
+],
+"Group and other shares are not moved: share with a team instead": [
+"مشاركات المجموعات وغيرها لا تُنقل: شارك مع فريق بدلًا منها"
+],
+"Copy your files and folders from Nextcloud at ${ host } into a folder named \"${ destName }\" in My files. Each file is encrypted on this device before it is stored. Nothing is changed or deleted in Nextcloud.": [
+"انسخ ملفاتك ومجلداتك من Nextcloud على ${ host } إلى مجلد باسم \"${ destName }\" في ملفاتي. يُشفَّر كل ملف على هذا الجهاز قبل حفظه. لا يُغيَّر أو يُحذف شيء في Nextcloud."
+],
+"Keep this tab open while it runs. You can stop at any time and continue later: what was already copied is skipped.": [
+"أبقِ هذه الصفحة مفتوحة أثناء النقل. يمكنك الإيقاف في أي وقت والمتابعة لاحقًا: ما نُسخ من قبل يُتخطّى."
+],
+"First, save your recovery phrase": [
+"أولًا، احفظ عبارة الاسترداد"
+],
+"Your files are encrypted with keys only you hold. If you forget your password, the recovery phrase is the only way to get your files back. Nobody else, not even the administrators, can.": [
+"ملفاتك مشفّرة بمفاتيح لا يملكها غيرك. إذا نسيت كلمة المرور فعبارة الاسترداد هي الطريقة الوحيدة لاستعادة ملفاتك. لا يستطيع أحد غيرك ذلك، ولا حتى المسؤولون."
+],
+"Set up the recovery phrase": [
+"إعداد عبارة الاسترداد"
+],
+"I'll do it later": [
+"سأفعل ذلك لاحقًا"
+],
+"Last time, ${ lastDone } of ${ lastTotal } files were copied. Continue to copy the rest.": [
+"في المرة السابقة نُسخ ${ lastDone } من ${ lastTotal } ملفات. تابع لنسخ الباقي."
+],
+"Start": [
+"ابدأ"
+],
+"Sign in to Nextcloud": [
+"تسجيل الدخول إلى Nextcloud"
+],
+"A Nextcloud window opens: sign in there as you always do and grant access. This window then carries on by itself.": [
+"ستُفتح نافذة Nextcloud: سجّل الدخول فيها كالمعتاد وامنح الإذن. بعدها تكمل هذه الصفحة وحدها."
+],
+"Use an app password instead": [
+"استخدم كلمة مرور تطبيق بدلًا من ذلك"
+],
+"In Nextcloud, open Personal settings, Security, and create an app password under \"Devices & sessions\".": [
+"في Nextcloud افتح الإعدادات الشخصية ثم الأمان، وأنشئ كلمة مرور تطبيق تحت \"الأجهزة والجلسات\"."
+],
+"Nextcloud user name": [
+"اسم المستخدم في Nextcloud"
+],
+"App password": [
+"كلمة مرور التطبيق"
+],
+"Connect": [
+"اتصال"
+],
+"Looking through your Nextcloud files": [
+"جارٍ استعراض ملفاتك في Nextcloud"
+],
+"${ folderCount } folders and ${ fileCount } files found so far (${ totalSize })": [
+"عُثر حتى الآن على ${ folderCount } مجلد و${ fileCount } ملف (${ totalSize })"
+],
+"Stop": [
+"إيقاف"
+],
+"Ready to copy": [
+"جاهز للنسخ"
+],
+"${ folderCount } folders and ${ fileCount } files, ${ totalSize } in all, signed in as ${ ncName }.": [
+"${ folderCount } مجلد و${ fileCount } ملف، ${ totalSize } إجمالًا، مسجّل الدخول باسم ${ ncName }."
+],
+"Copy everything": [
+"انسخ الكل"
+],
+"Stopped": [
+"متوقف"
+],
+"Sharing as in Nextcloud": [
+"المشاركة كما في Nextcloud"
+],
+"Copying your files": [
+"جارٍ نسخ ملفاتك"
+],
+"Progress": [
+"التقدّم"
+],
+"Your files are here": [
+"ملفاتك هنا"
+],
+"${ doneCount } of ${ fileCount } files copied (${ doneSize }), ${ sharesDone } shares made again.": [
+"نُسخ ${ doneCount } من ${ fileCount } ملف (${ doneSize })، وأُعيد إنشاء ${ sharesDone } مشاركة."
+],
+"${ skippedCount } files were already here and were skipped.": [
+"${ skippedCount } ملف كانت موجودة هنا فتم تخطيها."
+],
+"Go to My files": [
+"الذهاب إلى ملفاتي"
+],
+"Copy again": [
+"النسخ مرة أخرى"
+],
+"Not copied": [
+"لم يُنسخ"
+],
+"Try these again": [
+"أعد المحاولة لهذه"
+],
+"Shares to make again by hand": [
+"مشاركات تُنشأ من جديد يدويًا"
+],
+"${ doneCount } of ${ fileCount } file": [
+"${ doneCount } من ${ fileCount } ملف",
+"${ doneCount } من ملف واحد",
+"${ doneCount } من ملفين",
+"${ doneCount } من ${ fileCount } ملفات",
+"${ doneCount } من ${ fileCount } ملفًا",
+"${ doneCount } من ${ fileCount } ملف"
+]
 }
 },
 "headers": {

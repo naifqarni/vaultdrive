@@ -52,6 +52,8 @@ if [ -n "${BRAND_DOMAIN:-}" ]; then
 fi
 # The Activity page (web/scripts/activity.mjs).
 node "$here/../web/scripts/activity.mjs" "$src"
+# Moving from Nextcloud (web/scripts/nextcloud-migration.mjs).
+node "$here/../web/scripts/nextcloud-migration.mjs" "$src"
 # The office editor's page and entries (web/scripts/office.mjs; its files: web/office/install.sh).
 node "$here/../web/scripts/office.mjs" "$src"
 # Teams: the contact group editor's "Share with members as a team" checkbox.
