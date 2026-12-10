@@ -95,6 +95,13 @@ func (s *Server) checkUserChanged(userID string) error {
 	}
 	sum := sha256.Sum256(b)
 	hash := hex.EncodeToString(sum[:])
+	// Most polls find nothing changed: answer those with a read, since a
+	// transaction takes the database's write lock and every poll would
+	// queue behind every write.
+	var seen string
+	if err := s.st.DB.QueryRow(`SELECT hash FROM user_snapshots WHERE user_id=?`, userID).Scan(&seen); err == nil && seen == hash {
+		return nil
+	}
 	return s.st.Tx(func(tx *sql.Tx) error {
 		var old string
 		err := tx.QueryRow(`SELECT hash FROM user_snapshots WHERE user_id=?`, userID).Scan(&old)

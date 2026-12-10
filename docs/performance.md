@@ -50,7 +50,23 @@ its CI guard are described under "Changes" below.
 
 0 errors in 41,827 requests.
 
-### 200 clients
+### After batch link loading, 50 clients
+
+| Operation | req/s | p50 | p95 | p99 |
+|---|---:|---:|---:|---:|
+| poll core events | 666 | 41 ms | 67 ms | 82 ms |
+| poll volume events | 656 | 11 ms | 23 ms | 30 ms |
+| list folder | 225 | 34 ms | 54 ms | 64 ms |
+| get user | 159 | 17 ms | 32 ms | 39 ms |
+| create folder | 94 | 11 ms | 42 ms | 111 ms |
+| upload small file | 96 | 17 ms | 47 ms | 95 ms |
+| **total** | **1,896** | | | |
+
+0 errors in 56,954 requests. Folder listings went from a p50 of 210 ms to 34
+ms. Total throughput is up 36% over the table above, and every operation's p99
+is now under the 100 ms read target except the two writes.
+
+### 200 clients (before batch link loading)
 
 | Operation | req/s | p50 | p95 | p99 |
 |---|---:|---:|---:|---:|
@@ -81,15 +97,15 @@ for.
 | No handler holds two database connections; `make test-one-conn` runs the suite with a single connection in CI | the server no longer freezes under concurrent event polls |
 | Used space kept per volume by triggers (migration 0006) instead of summing every block | `usedSpace` fell from 24% of server CPU to out of the profile's top entries; total throughput went from about 1,300 to 1,400–1,600 req/s across runs at 50 clients |
 | Volume events read the page, then check permissions; the "is shared" flag joined into the same query | one query per poll instead of one plus two per event |
+| Folder listings load a batch of links with one query per table (links, shares, public URLs, revision sizes, revisions, thumbnails) instead of about eight per link | `list folder` p50 210 ms to 34 ms; total throughput 1,391 to 1,896 req/s |
+| Core event polls compare the user snapshot with a read and take the write lock only when it changed | polls no longer queue behind every write on SQLite |
 
 ## Where the time goes now
 
-CPU profile at 50 clients: `loadLinks` (folder listings) 37%, of which per-link
-`getLink` and `linkJSON` lookups are most; core event polls 17%, mostly
-`checkUserChanged`, which rebuilds the whole User object on every poll to see
-whether it changed. Next steps, in order of gain:
-
-1. Load a batch of links with one query per table instead of one per link
-   (the data-access layer step in architecture.md).
-2. Mark users as changed when they change, instead of rebuilding and hashing
-   the User object on every core event poll.
+CPU profile at 50 clients after the changes above: SQLite statement
+preparation and stepping take about 40% (the pure-Go driver prepares every
+statement again; Postgres with pgx caches them), core event polls 23% (mostly
+building the User object to compare it with the last one sent), JSON encoding
+8%. The next gains are structural rather than local: Postgres for the
+metadata, and marking a user as changed when it changes instead of
+rebuilding the User object on every poll.
