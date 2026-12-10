@@ -287,9 +287,11 @@ POST /core/v4/members/{id}/auth
 POST /core/v4/members/{id}/keys/unprivatize
 POST /core/v4/members/{id}/unprivatize
 POST /core/v4/members/{id}/unprivatize/resend
+POST /core/v4/organizations/2fa/remind
 POST /core/v4/organizations/keys
 POST /core/v4/organizations/keys/backup
 POST /core/v4/organizations/keys/migrate
+POST /core/v4/organizations/members/without-recovery/remind
 POST /core/v4/organizations/settings/logo
 POST /core/v4/reports/bug
 POST /core/v4/reports/sentry/api/{projectID}/envelope

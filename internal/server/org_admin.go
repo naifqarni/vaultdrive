@@ -39,9 +39,8 @@ import (
 //   - Moving a legacy (password-locked) organization key to the passwordless
 //     format, and migrating member address keys to token-based keys.
 //
-// Reminder emails (two-factor, recovery method, unprivatization link) are
-// still refused: they date from before the server could send email
-// (mail_outbox.go) and are on the plan in docs/system-map.md.
+// Reminder emails to members without two-factor authentication or without a
+// recovery method are in org_remind.go.
 
 const (
 	unprivPending = 1
@@ -86,15 +85,8 @@ func (s *Server) orgAdminRoutes() {
 	s.handle("POST /core/v4/organizations/keys/migrate", true, s.setOrganizationKeys)
 	s.handle("POST /members/{id}/keys/migrate", true, s.migrateMemberAddressKeys)
 
-	// Reminder emails.
-	noMail := func(c *ctx) (J, error) {
-		if _, err := c.requireOrgAdmin(); err != nil {
-			return nil, err
-		}
-		return nil, errf(http.StatusUnprocessableEntity, codeNotAllowed, "This server sends no email, so it cannot send reminders")
-	}
-	s.handle("POST /core/v4/organizations/2fa/remind", true, noMail)
-	s.handle("POST /core/v4/organizations/members/without-recovery/remind", true, noMail)
+	// Reminder emails (org_remind.go).
+	s.remindRoutes()
 	s.handle("POST /core/v4/members/{id}/unprivatize/resend", true, s.resendJoinLink)
 }
 
