@@ -15017,6 +15017,224 @@
 "Wallet": [
 "المحفظة"
 ]
+},
+"vd:Activity": {
+"${ who } changed ${ item }": [
+"غيّر ${ who } ${ item }"
+],
+"${ who } copied ${ item } to ${ folder }": [
+"نسخ ${ who } ${ item } إلى ${ folder }"
+],
+"${ who } created ${ item } in ${ folder }": [
+"أنشأ ${ who } ${ item } في ${ folder }"
+],
+"${ who } created a public link to ${ item }": [
+"أنشأ ${ who } رابطًا عامًا إلى ${ item }"
+],
+"${ who } deleted ${ item } permanently": [
+"حذف ${ who } ${ item } نهائيًا"
+],
+"${ who } deleted the public link to ${ item }": [
+"حذف ${ who } الرابط العام إلى ${ item }"
+],
+"${ who } joined ${ item }": [
+"انضم ${ who } إلى ${ item }"
+],
+"${ who } left ${ item }": [
+"غادر ${ who } ${ item }"
+],
+"${ who } moved ${ item } from ${ from } to ${ folder }": [
+"نقل ${ who } ${ item } من ${ from } إلى ${ folder }"
+],
+"${ who } moved ${ item } to the trash": [
+"نقل ${ who } ${ item } إلى سلة المهملات"
+],
+"${ who } removed ${ person } from ${ item }": [
+"أزال ${ who } ${ person } من ${ item }"
+],
+"${ who } removed you from ${ item }": [
+"أزالك ${ who } من ${ item }"
+],
+"${ who } renamed ${ item }": [
+"أعاد ${ who } تسمية ${ item }"
+],
+"${ who } restored ${ item } from the trash": [
+"استعاد ${ who } ${ item } من سلة المهملات"
+],
+"${ who } restored an earlier version of ${ item }": [
+"استعاد ${ who } نسخة سابقة من ${ item }"
+],
+"${ who } shared ${ item } with ${ person }": [
+"شارك ${ who } ${ item } مع ${ person }"
+],
+"${ who } shared ${ item } with you": [
+"شارك ${ who } ${ item } معك"
+],
+"${ who } stopped sharing ${ item }": [
+"أوقف ${ who } مشاركة ${ item }"
+],
+"${ who } uploaded ${ item } to ${ folder }": [
+"رفع ${ who } ${ item } إلى ${ folder }"
+],
+"A deleted account": [
+"حساب محذوف"
+],
+"A file or folder was added, changed, moved or deleted": [
+"أُضيف ملف أو مجلد أو تغيّر أو نُقل أو حُذف"
+],
+"A file or folder was shared, or someone joined or left": [
+"شورك ملف أو مجلد، أو انضم أحد أو غادر"
+],
+"A public link was created or deleted": [
+"أُنشئ رابط عام أو حُذف"
+],
+"Activity": [
+"النشاط"
+],
+"Activity settings": [
+"إعدادات النشاط"
+],
+"Activity settings saved": [
+"حُفظت إعدادات النشاط"
+],
+"Add a recovery email in your account settings to receive activity emails.": [
+"أضف بريدًا إلكترونيًا للاسترداد في إعدادات حسابك لتصلك رسائل النشاط."
+],
+"All activities": [
+"كل الأنشطة"
+],
+"As soon as possible": [
+"في أقرب وقت"
+],
+"By others": [
+"من الآخرين"
+],
+"By you": [
+"منك"
+],
+"Daily": [
+"يوميًا"
+],
+"Email": [
+"البريد"
+],
+"Email about your own actions": [
+"راسلني عن إجراءاتي أنا"
+],
+"Emails go to ${ address }. File and folder names are end-to-end encrypted, so emails say who did what and link here, without names.": [
+"تُرسل الرسائل إلى ${ address }. أسماء الملفات والمجلدات مشفرة من طرف إلى طرف، لذا تذكر الرسائل من فعل ماذا وترتبط بهذه الصفحة، دون أسماء."
+],
+"File changes": [
+"تغييرات الملفات"
+],
+"Hourly": [
+"كل ساعة"
+],
+"List your own actions in the stream": [
+"اعرض إجراءاتي في السجل"
+],
+"My files": [
+"ملفاتي"
+],
+"No activity yet. When you or people you share with add, change or share files, it shows up here.": [
+"لا يوجد نشاط بعد. عندما تضيف أنت أو من تشاركهم ملفات أو تغيّرونها أو تشاركونها، يظهر ذلك هنا."
+],
+"Public links": [
+"الروابط العامة"
+],
+"Send activity emails": [
+"إرسال رسائل النشاط"
+],
+"Sharing": [
+"المشاركة"
+],
+"Show more": [
+"عرض المزيد"
+],
+"Show when": [
+"اعرض عندما"
+],
+"Someone with a public link": [
+"شخص لديه رابط عام"
+],
+"Stream": [
+"السجل"
+],
+"This server does not send email.": [
+"هذا الخادم لا يرسل بريدًا إلكترونيًا."
+],
+"Today": [
+"اليوم"
+],
+"Weekly": [
+"أسبوعيًا"
+],
+"Yesterday": [
+"أمس"
+],
+"You changed ${ item }": [
+"غيّرتَ ${ item }"
+],
+"You copied ${ item } to ${ folder }": [
+"نسختَ ${ item } إلى ${ folder }"
+],
+"You created ${ item } in ${ folder }": [
+"أنشأتَ ${ item } في ${ folder }"
+],
+"You created a public link to ${ item }": [
+"أنشأتَ رابطًا عامًا إلى ${ item }"
+],
+"You deleted ${ item } permanently": [
+"حذفتَ ${ item } نهائيًا"
+],
+"You deleted the public link to ${ item }": [
+"حذفتَ الرابط العام إلى ${ item }"
+],
+"You joined ${ item }": [
+"انضممتَ إلى ${ item }"
+],
+"You left ${ item }": [
+"غادرتَ ${ item }"
+],
+"You moved ${ item } from ${ from } to ${ folder }": [
+"نقلتَ ${ item } من ${ from } إلى ${ folder }"
+],
+"You moved ${ item } to the trash": [
+"نقلتَ ${ item } إلى سلة المهملات"
+],
+"You removed ${ person } from ${ item }": [
+"أزلتَ ${ person } من ${ item }"
+],
+"You renamed ${ item }": [
+"أعدتَ تسمية ${ item }"
+],
+"You restored ${ item } from the trash": [
+"استعدتَ ${ item } من سلة المهملات"
+],
+"You restored an earlier version of ${ item }": [
+"استعدتَ نسخة سابقة من ${ item }"
+],
+"You shared ${ item } with ${ person }": [
+"شاركتَ ${ item } مع ${ person }"
+],
+"You stopped sharing ${ item }": [
+"أوقفتَ مشاركة ${ item }"
+],
+"You uploaded ${ item } to ${ folder }": [
+"رفعتَ ${ item } إلى ${ folder }"
+],
+"a deleted file": [
+"ملف محذوف"
+],
+"a deleted folder": [
+"مجلد محذوف"
+],
+"a file": [
+"ملف"
+],
+"a folder": [
+"مجلد"
+]
 }
 },
 "headers": {

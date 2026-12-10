@@ -50,6 +50,8 @@ if [ -n "${BRAND_DOMAIN:-}" ]; then
     # A branded build is a deployment: take out Proton's other products, plans and support links.
     node "$here/../web/scripts/minimal.mjs" "$src" drive account
 fi
+# The Activity page, vaultdrive's one addition to Drive's UI (web/scripts/activity.mjs).
+node "$here/../web/scripts/activity.mjs" "$src"
 
 # Optional: E2E_NO_PROTON_REGISTRY=1 builds without pkg.protontech.ch, which is not reachable from
 # every network.
