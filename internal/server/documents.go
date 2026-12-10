@@ -44,7 +44,7 @@ func (s *Server) createDocument(c *ctx) (J, error) {
 	}
 	req.MIMEType = mime
 	var linkID, revisionID string
-	err = s.st.Tx(func(tx *sql.Tx) error {
+	err = s.st.TxContext(c.Context(), func(tx *sql.Tx) error {
 		if err := a.need(tx, req.ParentLinkID, permWrite); err != nil {
 			return err
 		}

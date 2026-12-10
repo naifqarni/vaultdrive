@@ -8,6 +8,8 @@ import (
 	"encoding/base64"
 	"errors"
 	"time"
+
+	"github.com/naifqarni/vaultdrive/internal/store"
 )
 
 // Session tokens (docs/architecture.md, section 3).
@@ -119,7 +121,7 @@ func (s *Server) rotateSession(ctx context.Context, table, uid, presented string
 	nowUnix := now.Unix()
 	presentedHash := hashToken(presented)
 	access, refresh = s.nextTokens(uid, presented)
-	err = s.st.TxContext(ctx, func(tx *sql.Tx) error {
+	err = s.st.TxContext(store.WithLocks(ctx, "session:"+uid), func(tx *sql.Tx) error {
 		var curRefresh, prevRefresh string
 		var created, rotatedAt int64
 		var used bool

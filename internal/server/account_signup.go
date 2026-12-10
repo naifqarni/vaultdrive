@@ -250,7 +250,7 @@ func (s *Server) insertSignup(c *ctx, name, email string, auth *srpAuth) (J, err
 		quota = defaultSignupQuota
 	}
 	userID := store.NewID()
-	err = s.st.Tx(func(tx *sql.Tx) error {
+	err = s.st.TxContext(c.Context(), func(tx *sql.Tx) error {
 		if _, err := tx.Exec(`INSERT INTO users(id,name,display_name,srp_salt,srp_verifier,key_salt,max_space,created) VALUES(?,?,?,?,?,'',?,?)`,
 			userID, name, strings.SplitN(name, "@", 2)[0], salt, verifier, quota, store.Now()); err != nil {
 			return err
@@ -394,7 +394,7 @@ func (s *Server) setupKeys(c *ctx) (J, error) {
 	if _, err := parseLockedKey(req.PrimaryKey); err != nil {
 		return nil, err
 	}
-	err := s.st.Tx(func(tx *sql.Tx) error {
+	err := s.st.TxContext(c.Context(), func(tx *sql.Tx) error {
 		var n int
 		if err := tx.QueryRow(`SELECT COUNT(*) FROM user_keys WHERE user_id=?`, c.userID).Scan(&n); err != nil {
 			return err

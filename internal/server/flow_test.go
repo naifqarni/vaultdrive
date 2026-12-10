@@ -82,6 +82,9 @@ func newServer(t testing.TB) (*client, *store.Store) {
 func newServerWith(t testing.TB, cfg server.Config) (*client, *store.Store, *server.Server) {
 	dir := t.TempDir()
 	st := openTestStore(t, dir)
+	// Run every transaction function twice (the first time rolled back) to
+	// prove it is safe to retry, as Postgres serialization failures need.
+	st.ReplayTx = os.Getenv("VAULTDRIVE_TEST_TX_REPLAY") != ""
 	// Every test also checks that the used-space counters kept by triggers
 	// (migration 0006) match the blocks, whatever the test did.
 	t.Cleanup(func() { checkUsageCounters(t, st) })

@@ -7,6 +7,7 @@ Measured numbers for one vaultdrive node, from `tools/loadtest`
 
 ```sh
 go run ./tools/loadtest -clients 50 -duration 30s            # in-process server on SQLite
+go run ./tools/loadtest -clients 200 -db 'postgres://user:pass@localhost/load?sslmode=disable'  # on Postgres
 go run ./tools/loadtest -url https://drive.example.com -clients 200 -prefix load -password '...'
 ```
 
@@ -81,6 +82,33 @@ is now under the 100 ms read target except the two writes.
 0 errors in 51,021 requests. The CPUs are saturated (server and load
 generator together), so latency grows with the queue.
 
+### Postgres: one global lock versus per-resource locks, 200 clients
+
+Postgres 16 on the same 4-core box as the server and the load generator, an
+empty database per run, 30 s each.
+
+| Transactions | req/s | create folder p50 / p99 | upload p50 / p99 | core poll p50 | errors |
+|---|---|---|---|---|---|
+| One at a time (global advisory lock) | 2,210 | 52 / 109 ms | 69 / 138 ms | 149 ms | 0 |
+| SERIALIZABLE with retries (tried, rejected) | 1,720 at 50 clients | 15 / 123 ms | 32 ms / 1.6 s | 36 ms | 2 |
+| READ COMMITTED, locks per user, volume, organization and document | **2,718** | 23 / 62 ms | 39 / 91 ms | 123 ms | 0 |
+
+SERIALIZABLE isolation keeps every read-then-write step correct without
+naming what it touches, but Postgres's conflict detection works on index pages:
+with 10 clients, each on its own volume, 651 of about 560 writes had to be
+retried, and the slowest uploads waited seconds. The design that shipped
+locks what a transaction works on (docs/storage.md, "Transactions"), so writes
+to different volumes run in parallel on one node and across nodes, which the
+global lock made impossible. On this box the gain is bounded by four cores
+shared with Postgres and the load generator; with separate database and API
+machines it grows with the number of nodes.
+
+Running the mix with `options=-c enable_seqscan=off` in the URL makes every
+query that has no usable index stand out (`pg_stat_user_tables.seq_scan`): it
+found six per-user lookups (addresses, user keys, address keys, recovery
+secrets, security keys, public links per share) that read whole tables on
+every `GET /core/v4/users` and core poll, now indexed.
+
 ### What it means for the targets
 
 At one poll pair per 30 s, the 1,690 req/s one node sustains here is about
@@ -99,6 +127,8 @@ for.
 | Volume events read the page, then check permissions; the "is shared" flag joined into the same query | one query per poll instead of one plus two per event |
 | Folder listings load a batch of links with one query per table (links, shares, public URLs, revision sizes, revisions, thumbnails) instead of about eight per link | `list folder` p50 210 ms to 34 ms; total throughput 1,391 to 1,896 req/s |
 | Core event polls compare the user snapshot with a read and take the write lock only when it changed | polls no longer queue behind every write on SQLite |
+| Postgres transactions lock their user, volume, organization or document instead of one global lock | 2,210 to 2,718 req/s at 200 clients; write p50 halved; writes scale across nodes |
+| Indexes on six per-user and per-share lookups | no sequential scans left in the load-test mix |
 
 ## Where the time goes now
 

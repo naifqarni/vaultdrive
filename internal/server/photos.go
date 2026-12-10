@@ -15,6 +15,7 @@ package server
 
 import (
 	"bytes"
+	"context"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -643,7 +644,7 @@ func (s *Server) createPhotoVolume(c *ctx) (J, error) {
 		return nil, errf(http.StatusUnprocessableEntity, codeInvalidValue, "The address key is not the primary key of the address")
 	}
 	volumeID, shareID, linkID, now := store.NewID(), store.NewID(), store.NewID(), store.Now()
-	err = s.st.Tx(func(tx *sql.Tx) error {
+	err = s.st.TxContext(c.Context(), func(tx *sql.Tx) error {
 		var n int
 		if err := tx.QueryRow(`SELECT COUNT(*) FROM photo_volumes p JOIN volumes v ON v.id=p.volume_id WHERE p.user_id=? AND v.state=1`,
 			c.userID).Scan(&n); err != nil {
@@ -694,7 +695,7 @@ func (s *Server) deleteLegacyPhotoShare(c *ctx) (J, error) {
 		return nil, err
 	}
 	shareID := c.r.PathValue("shareID")
-	err = s.st.Tx(func(tx *sql.Tx) error {
+	err = s.st.TxContext(c.Context(), func(tx *sql.Tx) error {
 		var linkID string
 		err := tx.QueryRow(`SELECT s.link_id FROM shares s JOIN volumes v ON v.id=s.volume_id
 			WHERE s.id=? AND s.volume_id=? AND s.type=? AND v.share_id<>s.id`, shareID, volumeID, shareTypePhotos).Scan(&linkID)
@@ -1022,7 +1023,7 @@ func (s *Server) transferPhotos(c *ctx, restore bool) (J, error) {
 			m.OriginalHash = &empty
 		}
 		m.SignatureEmail, m.NameSignatureEmail = req.SignatureEmail, &req.NameSignatureEmail
-		err := s.st.Tx(func(tx *sql.Tx) error {
+		err := s.st.TxContext(c.Context(), func(tx *sql.Tx) error {
 			l, p, err := photoLink(tx, volumeID, m.LinkID)
 			if err != nil {
 				return err
@@ -1058,7 +1059,7 @@ func (s *Server) setCaptureTime(c *ctx) (J, error) {
 	if req.CaptureTime == nil {
 		return nil, errBadInput
 	}
-	return J{}, s.st.Tx(func(tx *sql.Tx) error {
+	return J{}, s.st.TxContext(c.Context(), func(tx *sql.Tx) error {
 		l, _, err := photoLink(tx, volumeID, c.r.PathValue("linkID"))
 		if err != nil {
 			return err
@@ -1085,7 +1086,7 @@ func (s *Server) changeTags(c *ctx, add bool) (J, error) {
 	if err := validTags(req.Tags); err != nil {
 		return nil, err
 	}
-	return J{}, s.st.Tx(func(tx *sql.Tx) error {
+	return J{}, s.st.TxContext(c.Context(), func(tx *sql.Tx) error {
 		l, _, err := photoLink(tx, volumeID, c.r.PathValue("linkID"))
 		if err != nil {
 			return err
@@ -1121,8 +1122,9 @@ func (s *Server) favoritePhoto(c *ctx) (J, error) {
 		return nil, err
 	}
 	linkID := c.r.PathValue("linkID")
-	related := []J{}
-	err = s.st.Tx(func(tx *sql.Tx) error {
+	var related []J
+	err = s.st.TxContext(c.Context(), func(tx *sql.Tx) error {
+		related = []J{} // a retry starts again
 		l, p, err := photoLink(tx, volumeID, linkID)
 		if err != nil {
 			return err
@@ -1194,7 +1196,7 @@ func (s *Server) updatePhotoXAttr(c *ctx) (J, error) {
 	if req.SignatureEmail == "" || req.XAttr == "" {
 		return nil, errBadInput
 	}
-	return J{}, s.st.Tx(func(tx *sql.Tx) error {
+	return J{}, s.st.TxContext(c.Context(), func(tx *sql.Tx) error {
 		l, err := getLink(tx, volumeID, c.r.PathValue("linkID"))
 		if err != nil {
 			return err
@@ -1324,7 +1326,7 @@ type newAlbum struct {
 
 func (s *Server) insertAlbum(volumeID, parentID string, a *newAlbum) (J, error) {
 	id, now := store.NewID(), store.Now()
-	err := s.st.Tx(func(tx *sql.Tx) error {
+	err := s.st.TxContext(store.WithLocks(context.Background(), "volume:"+volumeID), func(tx *sql.Tx) error {
 		root, err := volumeRoot(tx, volumeID)
 		if err != nil {
 			return err
@@ -1426,7 +1428,7 @@ func (s *Server) updateAlbum(c *ctx) (J, error) {
 	if err := c.body(&req); err != nil {
 		return nil, err
 	}
-	return J{}, s.st.Tx(func(tx *sql.Tx) error {
+	return J{}, s.st.TxContext(c.Context(), func(tx *sql.Tx) error {
 		l, _, err := getAlbum(tx, volumeID, c.r.PathValue("linkID"))
 		if err != nil {
 			return err
@@ -1491,7 +1493,7 @@ func (s *Server) deleteAlbum(c *ctx) (J, error) {
 		return nil, err
 	}
 	force := queryBool(c.r.URL.Query().Get("DeleteAlbumPhotos"), false)
-	err = s.st.Tx(func(tx *sql.Tx) error {
+	err = s.st.TxContext(c.Context(), func(tx *sql.Tx) error {
 		l, _, err := getAlbum(tx, volumeID, c.r.PathValue("linkID"))
 		if err != nil {
 			return err
@@ -1657,7 +1659,7 @@ func (s *Server) addToAlbum(c *ctx) (J, error) {
 	responses := []J{}
 	for i := range req.AlbumData {
 		d := &req.AlbumData[i]
-		err := s.st.Tx(func(tx *sql.Tx) error {
+		err := s.st.TxContext(c.Context(), func(tx *sql.Tx) error {
 			if d.Hash == "" || d.Name == "" || d.NodePassphrase == "" || d.ContentHash == nil || *d.ContentHash == "" {
 				return errBadInput
 			}
@@ -1737,7 +1739,7 @@ func (s *Server) removeFromAlbum(c *ctx) (J, error) {
 	}
 	responses := []J{}
 	for _, id := range ids {
-		err := s.st.Tx(func(tx *sql.Tx) error {
+		err := s.st.TxContext(c.Context(), func(tx *sql.Tx) error {
 			l, err := getLink(tx, volumeID, id)
 			if err != nil {
 				return err

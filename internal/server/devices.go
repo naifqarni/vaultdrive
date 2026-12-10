@@ -143,7 +143,7 @@ func (s *Server) createDevice(c *ctx) (J, error) {
 		name = *req.Share.Name
 	}
 	deviceID, shareID, linkID, now := store.NewID(), store.NewID(), store.NewID(), store.Now()
-	err = s.st.Tx(func(tx *sql.Tx) error {
+	err = s.st.TxContext(c.Context(), func(tx *sql.Tx) error {
 		if err := s.checkLinkCap(tx, volumeID, 1); err != nil {
 			return err
 		}
@@ -194,7 +194,7 @@ func (s *Server) updateDevice(c *ctx) (J, error) {
 			return nil, errBadInput
 		}
 	}
-	return J{}, s.st.Tx(func(tx *sql.Tx) error {
+	return J{}, s.st.TxContext(c.Context(), func(tx *sql.Tx) error {
 		id := c.r.PathValue("deviceID")
 		var seq int64
 		err := tx.QueryRow(`SELECT seq FROM devices WHERE id=? AND user_id=?`, id, c.userID).Scan(&seq)
@@ -228,7 +228,7 @@ func (s *Server) updateDevice(c *ctx) (J, error) {
 
 // deleteDevice removes the device, its share and everything synced into it.
 func (s *Server) deleteDevice(c *ctx) (J, error) {
-	err := s.st.Tx(func(tx *sql.Tx) error {
+	err := s.st.TxContext(c.Context(), func(tx *sql.Tx) error {
 		var volumeID, shareID, linkID string
 		err := tx.QueryRow(`SELECT volume_id, share_id, link_id FROM devices WHERE id=? AND user_id=?`, c.r.PathValue("deviceID"), c.userID).
 			Scan(&volumeID, &shareID, &linkID)

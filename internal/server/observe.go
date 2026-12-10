@@ -58,6 +58,9 @@ func newMetrics(s *Server) *metrics {
 	reg.NewGaugeFunc("vaultdrive_db_wait_seconds_total", "Total time spent waiting for a database connection.", func() float64 {
 		return s.st.DB.Stats().WaitDuration.Seconds()
 	})
+	reg.NewGaugeFunc("vaultdrive_db_tx_retries_total", "Transactions run again after a serialization failure (Postgres).", func() float64 {
+		return float64(s.st.TxRetries.Load())
+	})
 	return m
 }
 
