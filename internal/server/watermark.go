@@ -164,31 +164,21 @@ func effectiveWatermark(q querier, volumeID, linkID, topLinkID string) (p waterm
 		return org, wmScopeOrg, "", nil
 	}
 	for cur, depth := linkID, 0; cur != "" && depth < 1000; depth++ {
-		rows, err := q.Query(`SELECT w.scope_id, w.mode, w.data FROM shares s JOIN watermark_policies w ON w.scope='share' AND w.scope_id=s.id
-			WHERE s.volume_id=? AND s.link_id=? ORDER BY s.created, s.id`, volumeID, cur)
-		if err != nil {
-			return p, "", "", err
-		}
-		var found bool
-		for rows.Next() && !found {
-			var mode, data string
-			if err := rows.Scan(&shareID, &mode, &data); err != nil {
-				rows.Close()
-				return p, "", "", err
-			}
+		var mode, data string
+		err := q.QueryRow(`SELECT w.scope_id, w.mode, w.data FROM shares s JOIN watermark_policies w ON w.scope='share' AND w.scope_id=s.id
+			WHERE s.volume_id=? AND s.link_id=? ORDER BY s.created, s.id LIMIT 1`, volumeID, cur).Scan(&shareID, &mode, &data)
+		if err == nil {
 			p = defaultWatermark()
 			if err := json.Unmarshal([]byte(data), &p); err != nil {
-				rows.Close()
 				return p, "", "", err
 			}
 			if mode == wmModeOff {
 				p.Enabled = false
 			}
-			found = true
-		}
-		rows.Close()
-		if found {
 			return p, wmScopeShare, shareID, nil
+		}
+		if !errors.Is(err, sql.ErrNoRows) {
+			return p, "", "", err
 		}
 		if cur == topLinkID {
 			break
