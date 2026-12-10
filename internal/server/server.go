@@ -55,6 +55,10 @@ type Config struct {
 	PublicURL string // external base URL; derived from each request when empty
 	Logger    *slog.Logger
 
+	// NextcloudURL is the Nextcloud server users may move their files from
+	// (nextcloud.go, docs/nextcloud-migration.md); empty turns that off.
+	NextcloudURL string
+
 	// AllowSignup lets anyone who can reach the server create an account.
 	AllowSignup bool
 	SignupQuota int64  // storage quota of a signed-up account, in bytes
@@ -601,7 +605,8 @@ func (s *Server) registerRoutes() {
 	s.driveRoutes()
 	s.fileRoutes()
 	s.sharingRoutes()
-	s.activityRoutes() // a vaultdrive extension, see activity.go
+	s.activityRoutes()  // a vaultdrive extension, see activity.go
+	s.nextcloudRoutes() // a vaultdrive extension, see nextcloud.go
 	s.deviceRoutes()
 	s.publicRoutes()
 	s.legacyRoutes()
