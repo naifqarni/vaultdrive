@@ -1,0 +1,95 @@
+/* vaultdrive Chat: the vaultdrive look on top of Element's Compound theme.
+ * Linked from index.html by scripts/install-element.sh. Only colour tokens and a
+ * few chrome details change; Element's layout and behaviour stay as they are. */
+
+:root,
+.cpd-theme-light,
+.cpd-theme-light-hc {
+    --vd-jade: #0b7d5e;
+    --vd-jade-hover: #096a50;
+    --vd-jade-pressed: #075842;
+    --vd-jade-subtle: #e3f2ec;
+    --vd-jade-faint: #f1f7f4;
+
+    --cpd-color-text-action-accent: var(--vd-jade);
+    --cpd-color-icon-accent-primary: var(--vd-jade);
+    --cpd-color-icon-accent-tertiary: var(--vd-jade);
+    --cpd-color-bg-accent-rest: var(--vd-jade);
+    --cpd-color-bg-accent-hovered: var(--vd-jade-hover);
+    --cpd-color-bg-accent-pressed: var(--vd-jade-pressed);
+    --cpd-color-bg-accent-selected: var(--vd-jade-subtle);
+    --cpd-color-bg-accent-subtle: var(--vd-jade-faint);
+    --cpd-color-border-accent: var(--vd-jade);
+    --cpd-color-border-accent-primary: var(--vd-jade);
+    --cpd-color-border-accent-subtle: #b5ddcd;
+    --cpd-color-bg-badge-accent: var(--vd-jade-subtle);
+    --cpd-color-text-badge-accent: var(--vd-jade-pressed);
+    --cpd-color-border-focused: var(--vd-jade);
+    --cpd-color-bg-action-primary-rest: #101614;
+    --cpd-color-bg-subtle-secondary: var(--vd-jade-faint);
+    --cpd-color-bg-canvas-default: #ffffff;
+}
+
+.cpd-theme-dark,
+.cpd-theme-dark-hc {
+    --vd-jade: #3fbf93;
+    --vd-jade-hover: #5ccca4;
+    --vd-jade-pressed: #7bd8b6;
+    --vd-jade-subtle: #21423a;
+    --vd-jade-faint: #1a211e;
+
+    --cpd-color-text-action-accent: var(--vd-jade);
+    --cpd-color-icon-accent-primary: var(--vd-jade);
+    --cpd-color-icon-accent-tertiary: var(--vd-jade);
+    --cpd-color-bg-accent-rest: #0b7d5e;
+    --cpd-color-bg-accent-hovered: #0d9370;
+    --cpd-color-bg-accent-pressed: #10a57e;
+    --cpd-color-bg-accent-selected: var(--vd-jade-subtle);
+    --cpd-color-bg-accent-subtle: var(--vd-jade-faint);
+    --cpd-color-border-accent: var(--vd-jade);
+    --cpd-color-border-accent-primary: var(--vd-jade);
+    --cpd-color-border-accent-subtle: #2e5a4d;
+    --cpd-color-bg-badge-accent: var(--vd-jade-subtle);
+    --cpd-color-text-badge-accent: var(--vd-jade-pressed);
+    --cpd-color-border-focused: var(--vd-jade);
+    --cpd-color-bg-canvas-default: #101614;
+}
+
+/* The space bar reads as the workspace switcher, like Drive's sidebar. */
+.mx_SpacePanel {
+    background-color: var(--vd-jade-faint) !important;
+}
+.cpd-theme-dark .mx_SpacePanel,
+.cpd-theme-dark-hc .mx_SpacePanel {
+    background-color: #0c110f !important;
+}
+
+/* Sign-in screen: the vaultdrive card on the brand background. */
+.mx_AuthPage_modal {
+    border-radius: 16px;
+    box-shadow: 0 8px 32px rgb(16 22 20 / 12%);
+}
+.mx_AuthHeaderLogo img {
+    max-width: 230px;
+}
+.mx_AuthPage .mx_Dropdown_option a,
+.mx_AuthFooter a {
+    color: var(--vd-jade);
+}
+
+/* Home page (vaultdrive/home.html). */
+.vd_home {
+    max-width: 560px;
+    margin: 12vh auto 0;
+    padding: 0 24px;
+    text-align: center;
+    color: var(--cpd-color-text-primary);
+}
+.vd_home h1 {
+    font: var(--cpd-font-heading-lg-semibold);
+    margin: 16px 0 8px;
+}
+.vd_home p {
+    font: var(--cpd-font-body-md-regular);
+    color: var(--cpd-color-text-secondary);
+}

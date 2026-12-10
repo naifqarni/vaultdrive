@@ -1,0 +1,36 @@
+# vaultdrive Chat at chat.ranlab.dev. Copy to
+# /opt/nextcloud/zt/nginx/templates/vaultdrive-chat.conf.template; see ../README.md.
+# Matrix client API and the SSO callback go to Synapse, everything else to Element.
+server {
+    listen 443 ssl;
+    listen 8443 ssl;
+    http2 on;
+    server_name chat.ranlab.dev;
+
+    ssl_certificate     /etc/letsencrypt/live/vaultdrive-chat/fullchain.pem;
+    ssl_certificate_key /etc/letsencrypt/live/vaultdrive-chat/privkey.pem;
+
+    client_max_body_size 50m;
+    proxy_http_version 1.1;
+    proxy_set_header Host $host;
+    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+    proxy_set_header X-Forwarded-Proto https;
+    proxy_set_header X-Real-IP $remote_addr;
+
+    # No federation: the server-to-server API is not served at all.
+    location /_matrix/federation { return 404; }
+    location /_matrix/key { return 404; }
+    location /.well-known/matrix/server { return 404; }
+
+    location ~ ^/(_matrix|_synapse/client) {
+        set $up vaultdrive-synapse:8008;
+        proxy_pass http://$up;
+        proxy_read_timeout 120s;
+        proxy_buffering off;
+    }
+
+    location / {
+        set $up vaultdrive-element:80;
+        proxy_pass http://$up;
+    }
+}
