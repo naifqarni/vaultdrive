@@ -122,7 +122,7 @@ func emailToken(token string) (addr, code string, ok bool) {
 // checkEmailCode reports whether token proves ownership of addr, and spends
 // the code when spend is set. Wrong codes count against the address.
 func (s *Server) checkEmailCode(addr, token string, spend bool) error {
-	wrong := errf(http.StatusUnprocessableEntity, codeInvalidValue, "Invalid verification code")
+	wrong := errf(http.StatusUnprocessableEntity, codeTokenInvalid, "Invalid verification code")
 	tAddr, code, ok := emailToken(token)
 	if !ok || normEmail(tAddr) != normEmail(addr) {
 		return wrong
