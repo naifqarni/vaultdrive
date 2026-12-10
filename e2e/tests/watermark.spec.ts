@@ -5,16 +5,23 @@
  *  - the owner's own preview has none (owners are left out by default);
  *  - a visitor of the public link sees the image stamped and the text file overlaid, with
  *    "Anonymous" in the text, and downloads a stamped image and a stamped PDF;
- *  - every view and download is reported to the server.
+ *  - every view and download is reported to the server;
+ *  - the organization locks one in, owners included (Account app);
+ *  - with a member (E2E_WM_MEMBER): an administrator turns the organization's watermark on, a
+ *    member sees their own address and the date on previews and in downloaded images and PDFs,
+ *    the owner does not, the audit log names the member; the member cannot change or read
+ *    the policy or report items not shared with them (direct API calls); a share's "No
+ *    watermark" removes it for that folder until the organization locks it; turning the
+ *    organization's watermark off removes it from previews and downloads.
  *
  * Independent of the other specs: it signs in by itself and deletes its folder at the end.
  * Screenshots: results/watermark-*.png.
  */
-import { type BrowserContext, type Page, expect, test } from '@playwright/test';
+import { type Browser, type BrowserContext, type Page, expect, test } from '@playwright/test';
 import { readFileSync } from 'node:fs';
 import { deflateSync } from 'node:zlib';
 
-import { ApiRecorder, handleOnboarding, openFolder, readDownload, row, selectItem } from './helpers';
+import { ApiRecorder, deleteForever, handleOnboarding, openFolder, readDownload, row, selectItem } from './helpers';
 
 const username = process.env.E2E_USERNAME || '';
 const password = process.env.E2E_PASSWORD || '';
@@ -98,6 +105,7 @@ test.describe.configure({ mode: 'serial' });
 let context: BrowserContext;
 let page: Page;
 let publicUrl = '';
+let madeFolder = false;
 const recorder = new ApiRecorder();
 
 test.beforeAll(async ({ browser }) => {
@@ -109,7 +117,7 @@ test.beforeAll(async ({ browser }) => {
 
 test.afterAll(async () => {
     try {
-        if (page && !page.isClosed()) {
+        if (madeFolder && page && !page.isClosed()) {
             await page.goto('/');
             await expect(page.getByTestId('toolbar-new-folder')).toBeVisible({ timeout: 60_000 });
             const item = row(page, folderName);
@@ -175,6 +183,7 @@ test('watermark: set up and share', async () => {
     await page.getByTestId('toolbar-new-folder').click();
     await page.getByTestId('input-new-folder-name').fill(folderName);
     await page.getByRole('button', { name: 'Create', exact: true }).click();
+    madeFolder = true;
     await openFolder(page, folderName);
     const [chooser] = await Promise.all([page.waitForEvent('filechooser'), page.getByTestId('toolbar-upload-file').click()]);
     await chooser.setFiles([
@@ -373,4 +382,393 @@ test('watermark: the organization locks one in, owners included', async () => {
         await adminRecorder.attach(test.info());
         await admin.close();
     }
+});
+
+// ---- An organization and its members ----
+//
+// The organization's administrator (E2E_USERNAME) turns a watermark on in the Account app and
+// shares a folder with a member (E2E_WM_MEMBER or E2E_SHARE_MEMBER, in the same organization
+// and with the same password: scripts/sharing-users.sh makes bob; skipped when neither is set). The member sees their own address and the date on the
+// preview and in the files they download; the owner does not; the member can neither change
+// the policy nor read or report items that are not theirs to see; a share's manager can turn
+// it off for one folder unless the organization locks it; turning it off removes it.
+
+const memberName = process.env.E2E_WM_MEMBER || process.env.E2E_SHARE_MEMBER || '';
+const emailDomain = process.env.E2E_EMAIL_DOMAIN || 'example.test';
+const teamFolder = `e2e-wm-team-${run}`;
+const teamText = `team-notes-${run}.txt`;
+const teamTextBody = 'Board minutes\nDo not forward.\n';
+const teamImage = `team-photo-${run}.png`;
+const teamPdf = `team-report-${run}.pdf`;
+
+interface Person {
+    context: BrowserContext;
+    page: Page;
+    uid: string;
+    recorder: ApiRecorder;
+}
+
+let owner: Person | undefined;
+let member: Person | undefined;
+let admin: Page | undefined;
+
+const track = (context: BrowserContext, page: Page): Person => {
+    const person: Person = { context, page, uid: '', recorder: new ApiRecorder() };
+    person.recorder.watch(page);
+    page.on('request', (r) => {
+        const uid = r.headers()['x-pm-uid'];
+        if (uid && new URL(r.url()).pathname.startsWith('/api/')) {
+            person.uid = uid;
+        }
+    });
+    return person;
+};
+
+/** Calls the API with a person's session, as a client that skips the UI would. */
+const api = async (p: Person, method: string, path: string, data?: unknown) => {
+    const response = await p.context.request.fetch(`/api/${path}`, {
+        method,
+        data,
+        headers: { 'x-pm-uid': p.uid, 'x-pm-appversion': 'web-drive@5.0.0' },
+    });
+    const body = await response.json().catch(() => ({}));
+    return { status: response.status(), body };
+};
+
+const signIn = async (context: BrowserContext, name: string) => {
+    const page = await context.newPage();
+    const person = track(context, page);
+    await handleOnboarding(page);
+    await page.goto('/login');
+    await page.locator('#username').fill(name);
+    await page.locator('#password').fill(password);
+    await page.getByRole('button', { name: 'Sign in' }).click();
+    await expect(page.getByTestId('toolbar-new-folder')).toBeVisible({ timeout: 60_000 });
+    // One API call, so the session's UID is known.
+    await expect.poll(() => person.uid, { timeout: 30_000 }).not.toBe('');
+    return person;
+};
+
+/** The Account app, signed in as the administrator; undefined when it is not served. */
+const accountPage = async (browser: Browser): Promise<Page | undefined> => {
+    if (admin && !admin.isClosed()) {
+        return admin;
+    }
+    // A context of its own: the Account app signs in by itself.
+    const p = await (await browser.newContext()).newPage();
+    const served = await p.goto(`${accountURL}/login`).then((r) => !!r?.ok() && !r.url().includes('/urls'), () => false);
+    if (!served) {
+        await p.context().close();
+        return undefined;
+    }
+    await p.locator('#username').fill(username);
+    if (!(await p.locator('#password').isVisible())) {
+        await p.keyboard.press('Enter');
+    }
+    await p.locator('#password').fill(password);
+    await p.keyboard.press('Enter');
+    await p.waitForURL(/\/u\/\d|\/apps/, { timeout: 60_000 });
+    admin = p;
+    return p;
+};
+
+/** Sets the organization's watermark in Account → Organization, as an administrator would. */
+const setOrgWatermark = async (p: Page, want: { enabled: boolean; text?: string; locked?: boolean; owner?: boolean }) => {
+    await p.goto(`${accountURL}/u/0/drive/organization-keys#vd-watermark`);
+    const section = p.getByTestId('org-watermark');
+    await expect(section).toBeVisible({ timeout: 30_000 });
+    await expect(section.locator('#vd-wm-org-enabled')).toBeAttached({ timeout: 30_000 });
+    const enabled = await section.locator('#vd-wm-org-enabled').isChecked();
+    if (!want.enabled) {
+        if (enabled) {
+            await section.getByText('Watermark shared files').click(); // saves by itself
+            await expect(p.getByText('Organization watermark saved').first()).toBeVisible({ timeout: 30_000 });
+        }
+        return section;
+    }
+    if (!enabled) {
+        await section.getByText('Watermark shared files').click();
+    }
+    if (want.text !== undefined) {
+        await section.getByTestId('watermark-text').fill(want.text);
+    }
+    for (const [id, on] of [
+        ['vd-wm-locked', !!want.locked],
+        ['vd-wm-owner', !!want.owner],
+    ] as const) {
+        if ((await section.locator(`#${id}`).isChecked()) !== on) {
+            await section.locator(`label[for="${id}"]`).click();
+        }
+    }
+    await section.getByTestId('org-watermark-save').click();
+    await expect(p.getByText('Organization watermark saved').first()).toBeVisible({ timeout: 30_000 });
+    return section;
+};
+
+/** The overlay on the open preview. */
+const overlayOf = (p: Page) => p.locator('[data-testid="file-preview"] .vd-watermark');
+
+/** Opens a file's preview from the current listing. */
+const preview = async (p: Page, name: string) => {
+    await row(p, name).dblclick();
+    await expect(p.getByTestId('file-preview')).toBeVisible({ timeout: 30_000 });
+};
+
+const closePreview = async (p: Page) => {
+    for (let i = 0; i < 3 && (await p.getByTestId('file-preview').isVisible()); i++) {
+        await p.keyboard.press('Escape');
+        await p.waitForTimeout(300);
+    }
+};
+
+/** The member opens the shared folder afresh (a reload, so no policy is kept from before). */
+const memberOpensTeamFolder = async (p: Page) => {
+    await p.goto('/shared-with-me');
+    const item = row(p, teamFolder);
+    await expect(item).toBeVisible({ timeout: 60_000 });
+    const accept = item.getByTestId('share-accept-button');
+    if (await accept.isVisible().catch(() => false)) {
+        await accept.click();
+        await expect(accept).toBeHidden({ timeout: 30_000 });
+    }
+    await openFolder(p, teamFolder);
+    await expect(row(p, teamText)).toBeVisible({ timeout: 60_000 });
+};
+
+const download = async (p: Page, name: string) => {
+    await selectItem(p, name);
+    const d = await readDownload(p, () => p.getByTestId('toolbar-download').click());
+    return readFileSync(d.path);
+};
+
+/** The member's IDs of the shared folder. */
+const teamLink = async (p: Person) => {
+    const { body } = await api(p, 'GET', 'drive/v2/sharedwithme');
+    const links = body.Links as { VolumeID: string; ShareID: string; LinkID: string }[];
+    expect(links.length).toBeGreaterThan(0);
+    return links[links.length - 1]; // oldest first: this run's share is the last
+};
+
+const today = () => new Date().toISOString().slice(0, 10);
+
+test('watermark: an administrator turns it on and a member sees their own name', async ({ browser }) => {
+    test.skip(!username || !password || !memberName, 'Set E2E_USERNAME, E2E_PASSWORD and E2E_WM_MEMBER.');
+    const adminPage = await accountPage(browser);
+    test.skip(!adminPage, 'the Account app is not served');
+
+    // The owner makes a folder and shares it with a colleague, as a viewer.
+    owner = await signIn(await browser.newContext({ acceptDownloads: true }), username);
+    const p = owner.page;
+    await p.getByTestId('toolbar-new-folder').click();
+    await p.getByTestId('input-new-folder-name').fill(teamFolder);
+    await p.getByRole('button', { name: 'Create', exact: true }).click();
+    await openFolder(p, teamFolder);
+    const [chooser] = await Promise.all([p.waitForEvent('filechooser'), p.getByTestId('toolbar-upload-file').click()]);
+    await chooser.setFiles([
+        { name: teamText, mimeType: 'text/plain', buffer: Buffer.from(teamTextBody) },
+        { name: teamImage, mimeType: 'image/png', buffer: imageBytes },
+        { name: teamPdf, mimeType: 'application/pdf', buffer: pdfBytes },
+    ]);
+    for (const n of [teamText, teamImage, teamPdf]) {
+        await expect(row(p, n)).toBeVisible({ timeout: 60_000 });
+    }
+    await p.goBack();
+    await selectItem(p, teamFolder);
+    await p.getByTestId('toolbar-share-link').click();
+    const dialog = p.getByRole('dialog');
+    const input = dialog.getByPlaceholder(/Add people/).first();
+    await expect(input).toBeVisible({ timeout: 30_000 });
+    await input.fill(`${memberName}@${emailDomain}`);
+    await input.press('Enter');
+    await dialog.getByRole('button', { name: 'Share', exact: true }).click();
+    await expect(dialog.getByTestId('share-members').filter({ hasText: `${memberName}@${emailDomain}` })).toBeVisible({ timeout: 60_000 });
+    for (let i = 0; i < 4 && (await p.getByRole('dialog').count()); i++) {
+        await p.keyboard.press('Escape');
+        await p.waitForTimeout(300);
+    }
+
+    // The administrator turns the organization's watermark on: the viewer's address and the date.
+    await setOrgWatermark(adminPage!, { enabled: true, text: '{email} · {date}' });
+
+    // The member sees it on the text file's preview, with their own address and today's date.
+    member = await signIn(await browser.newContext({ acceptDownloads: true, deviceScaleFactor: 2 }), memberName);
+    const m = member.page;
+    await memberOpensTeamFolder(m);
+    await preview(m, teamText);
+    await expect(m.getByText('Do not forward.')).toBeVisible({ timeout: 30_000 });
+    await expect(overlayOf(m)).toHaveCount(1, { timeout: 30_000 });
+    await expect(overlayOf(m).locator('text').first()).toHaveText(`${memberName}@${emailDomain} · ${today()}`);
+    await m.screenshot({ path: 'results/watermark-member-text.png' });
+    await closePreview(m);
+
+    // The image is stamped before it is shown.
+    await preview(m, teamImage);
+    await expect.poll(() => stampedPixels(m), { timeout: 30_000 }).toBeGreaterThan(1000);
+    await m.screenshot({ path: 'results/watermark-member-image.png' });
+    await closePreview(m);
+
+    // Downloads: the image and the PDF carry it, the text file cannot and is saved as it is.
+    const image = await download(m, teamImage);
+    expect(image.subarray(0, 8)).toEqual(imageBytes.subarray(0, 8));
+    expect(image.equals(imageBytes)).toBe(false);
+    const doc = await download(m, teamPdf);
+    expect(doc.subarray(0, pdfBytes.length).equals(pdfBytes)).toBe(true);
+    expect(doc.toString('latin1')).toContain('/VDWm Do');
+    expect((await download(m, teamText)).toString()).toBe(teamTextBody);
+
+    // Every view and download was reported, and accepted.
+    await expect
+        .poll(() => member!.recorder.find('POST', '/watermark/events').length, { timeout: 15_000 })
+        .toBeGreaterThanOrEqual(5);
+    expect(member.recorder.find('POST', '/watermark/events').every((e) => e.status === 200)).toBe(true);
+
+    // The owner of the drive is left out by default.
+    await p.goto('/');
+    await openFolder(p, teamFolder);
+    await preview(p, teamText);
+    await expect(p.getByText('Do not forward.')).toBeVisible({ timeout: 30_000 });
+    await expect(overlayOf(p)).toHaveCount(0);
+    await closePreview(p);
+
+    // The organization's audit log names the member, the files and whether they were stamped.
+    const events = async (type: string) => {
+        const { status, body } = await api(owner!, 'GET', `account/organization/events/organization?Page=0&EventTypes[]=${type}`);
+        expect(status).toBe(200);
+        return (body.Items as { User: string; EventDetail: string }[]).filter((e) => e.User === `${memberName}@${emailDomain}`);
+    };
+    await expect.poll(async () => (await events('drive.file_view')).length, { timeout: 15_000 }).toBeGreaterThanOrEqual(2);
+    const downloads = await events('drive.file_download');
+    expect(downloads.length).toBeGreaterThanOrEqual(3);
+    expect(downloads.filter((e) => e.EventDetail.includes('watermarked=1')).length).toBeGreaterThanOrEqual(2);
+    expect(downloads.filter((e) => !e.EventDetail.includes('watermarked=1')).length).toBeGreaterThanOrEqual(1);
+});
+
+test('watermark: a member can neither change it nor reach what is not shared with them', async () => {
+    test.skip(!owner || !member, 'needs the organization scenario');
+    const team = await teamLink(member!);
+    const base = `drive/v2/volumes/${team.VolumeID}/links/${team.LinkID}/watermark`;
+
+    // What the member's client is told: the organization's policy, with their own identity.
+    const mine = await api(member!, 'GET', base);
+    expect(mine.status).toBe(200);
+    expect(mine.body.Watermark.Source).toBe('org');
+    expect(mine.body.Watermark.Policy.Enabled).toBe(true);
+    expect(mine.body.Watermark.Exempt).toBe(false);
+    expect(mine.body.Viewer.Email).toBe(`${memberName}@${emailDomain}`);
+    expect(mine.body.Viewer.Time).toBeGreaterThan(0);
+
+    // Only administrators read or change the organization's policy.
+    expect((await api(member!, 'GET', 'drive/v2/organization/watermark')).status).toBe(403);
+    const put = await api(member!, 'PUT', 'drive/v2/organization/watermark', {
+        Policy: { ...mine.body.Watermark.Policy, Enabled: false },
+    });
+    expect(put.status).toBe(403);
+    // A viewer does not manage the share, so cannot turn its watermark off.
+    for (const path of [`${base}/settings`, `drive/v2/shares/${team.ShareID}/watermark`]) {
+        expect((await api(member!, 'GET', path)).status).not.toBe(200);
+        expect((await api(member!, 'PUT', path, { Mode: 'off' })).status).not.toBe(200);
+    }
+    // Items of the owner's that are not shared with them: no policy, no reports.
+    const ownerRoot = (await api(owner!, 'GET', 'drive/v2/shares/my-files')).body;
+    const rootLink = `drive/v2/volumes/${ownerRoot.Volume.VolumeID}/links/${ownerRoot.Link.Link.LinkID}/watermark`;
+    expect((await api(member!, 'GET', rootLink)).status).toBe(422);
+    expect((await api(member!, 'POST', `${rootLink}/events`, { Action: 'view' })).status).toBe(422);
+    expect((await api(member!, 'POST', `${base}/events`, { Action: 'copy' })).status).toBe(422);
+    // The policy is still on.
+    expect((await api(member!, 'GET', base)).body.Watermark.Policy.Enabled).toBe(true);
+});
+
+test('watermark: a share turns it off for one folder, unless the organization locks it', async () => {
+    test.skip(!owner || !member || !admin, 'needs the organization scenario');
+    const p = owner!.page;
+    const m = member!.page;
+
+    // The owner picks "No watermark" in the shared folder's settings.
+    await p.goto('/');
+    await selectItem(p, teamFolder);
+    await p.getByTestId('toolbar-share-link').click();
+    await p.getByTestId('share-modal-settings').click();
+    const section = p.getByTestId('share-modal-settings-watermarkSection');
+    await expect(section).toBeVisible({ timeout: 30_000 });
+    await expect(section.getByText('Your organization’s watermark').or(section.getByText("Your organization's watermark"))).toBeVisible({
+        timeout: 30_000,
+    });
+    await section.locator('label[for="vd-wm-mode-off"]').click();
+    await section.getByTestId('watermark-save').click();
+    await expect(p.getByText('Watermark settings saved').first()).toBeVisible({ timeout: 30_000 });
+    for (let i = 0; i < 4 && (await p.getByRole('dialog').count()); i++) {
+        await p.keyboard.press('Escape');
+        await p.waitForTimeout(300);
+    }
+
+    // The member no longer sees it in that folder.
+    await memberOpensTeamFolder(m);
+    await preview(m, teamText);
+    await expect(m.getByText('Do not forward.')).toBeVisible({ timeout: 30_000 });
+    await expect(overlayOf(m)).toHaveCount(0);
+    await closePreview(m);
+
+    // The administrator locks the organization's watermark: it wins over the folder's "off".
+    await setOrgWatermark(admin!, { enabled: true, text: '{email} · {date}', locked: true });
+    await memberOpensTeamFolder(m);
+    await preview(m, teamText);
+    await expect(overlayOf(m)).toHaveCount(1, { timeout: 30_000 });
+    await expect(overlayOf(m).locator('text').first()).toContainText(`${memberName}@${emailDomain}`);
+    await closePreview(m);
+
+    // The folder's settings say so, and the server refuses a change.
+    await p.goto('/');
+    await selectItem(p, teamFolder);
+    await p.getByTestId('toolbar-share-link').click();
+    await p.getByTestId('share-modal-settings').click();
+    await expect(p.getByTestId('watermark-locked')).toBeVisible({ timeout: 30_000 });
+    for (let i = 0; i < 4 && (await p.getByRole('dialog').count()); i++) {
+        await p.keyboard.press('Escape');
+        await p.waitForTimeout(300);
+    }
+    const team = await teamLink(member!);
+    const refused = await api(owner!, 'PUT', `drive/v2/volumes/${team.VolumeID}/links/${team.LinkID}/watermark/settings`, { Mode: 'off' });
+    expect(refused.status).toBe(422);
+    expect(refused.body.Code).toBe(2011);
+});
+
+test('watermark: turning it off removes it', async () => {
+    test.skip(!owner || !member || !admin, 'needs the organization scenario');
+    const m = member!.page;
+    await setOrgWatermark(admin!, { enabled: false });
+
+    await memberOpensTeamFolder(m);
+    await preview(m, teamText);
+    await expect(m.getByText('Do not forward.')).toBeVisible({ timeout: 30_000 });
+    await expect(overlayOf(m)).toHaveCount(0);
+    await closePreview(m);
+    await preview(m, teamImage);
+    await expect.poll(() => stampedPixels(m), { timeout: 30_000 }).toBe(0);
+    await closePreview(m);
+    expect((await download(m, teamImage)).equals(imageBytes)).toBe(true);
+    expect((await download(m, teamPdf)).equals(pdfBytes)).toBe(true);
+
+    const team = await teamLink(member!);
+    const wm = await api(member!, 'GET', `drive/v2/volumes/${team.VolumeID}/links/${team.LinkID}/watermark`);
+    expect(wm.body.Watermark.Policy.Enabled).toBe(false);
+});
+
+test.afterAll(async () => {
+    try {
+        if (admin && !admin.isClosed()) {
+            await setOrgWatermark(admin, { enabled: false });
+        }
+    } catch (error) {
+        console.warn(`watermark flow: could not turn the organization watermark off: ${String(error)}`);
+    }
+    try {
+        if (owner && !owner.page.isClosed()) {
+            await deleteForever(owner.page, [teamFolder]);
+        }
+    } catch (error) {
+        console.warn(`watermark flow: could not delete ${teamFolder}: ${String(error)}`);
+    }
+    await owner?.context.close();
+    await member?.context.close();
+    await admin?.context().close();
 });
