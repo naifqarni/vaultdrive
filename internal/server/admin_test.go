@@ -331,6 +331,33 @@ func TestAdminOrganizations(t *testing.T) {
 	if ov := a.ok("GET", "/api/overview", nil); ov["Organizations"] != float64(1) {
 		t.Fatalf("overview: %v", ov)
 	}
+
+	// Limits: the server's defaults until the operator sets the organization's own.
+	if o["MaxSpace"] != float64(10<<40) || o["MaxMembers"] != float64(100) || o["CustomLimits"].(J)["MaxSpace"] != false {
+		t.Fatalf("default limits: %v", o)
+	}
+	a.ok("PUT", "/api/organizations/org1/limits", J{"MaxSpace": 6 << 30, "MaxMembers": 3})
+	o = a.ok("GET", "/api/organizations", nil)["Organizations"].([]any)[0].(J)
+	if o["MaxSpace"] != float64(6<<30) || o["MaxMembers"] != float64(3) || o["CustomLimits"].(J)["MaxMembers"] != true {
+		t.Fatalf("own limits: %v", o)
+	}
+	// Not below what the organization already uses: 4 GiB shared out, 3 users and invitations.
+	a.want(http.StatusConflict, "PUT", "/api/organizations/org1/limits", J{"MaxSpace": 3 << 30, "MaxMembers": 3})
+	a.want(http.StatusConflict, "PUT", "/api/organizations/org1/limits", J{"MaxSpace": 6 << 30, "MaxMembers": 2})
+	a.want(http.StatusBadRequest, "PUT", "/api/organizations/org1/limits", J{"MaxSpace": -1})
+	a.want(http.StatusNotFound, "PUT", "/api/organizations/nope/limits", J{"MaxSpace": 1 << 30})
+	// The operator's quota change comes out of the organization's pool too:
+	// 2 GiB is with the other user, so 4 GiB fits and 5 GiB does not.
+	a.ok("PUT", "/api/users/"+ids["member"]+"/quota", J{"MaxSpace": 4 << 30})
+	a.want(http.StatusConflict, "PUT", "/api/users/"+ids["member"]+"/quota", J{"MaxSpace": 5 << 30})
+	// Zero goes back to the defaults.
+	a.ok("PUT", "/api/organizations/org1/limits", J{})
+	a.ok("PUT", "/api/users/"+ids["member"]+"/quota", J{"MaxSpace": 5 << 30})
+	var n int
+	st.DB.QueryRow(`SELECT COUNT(*) FROM audit_events WHERE action='operator.org_limits' AND tenant_id='org1'`).Scan(&n)
+	if n != 2 {
+		t.Fatalf("audit rows for limits: %d", n)
+	}
 }
 
 func TestAdminSignupModes(t *testing.T) {

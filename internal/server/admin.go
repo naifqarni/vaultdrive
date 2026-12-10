@@ -56,9 +56,10 @@ const (
 	adminFailsPerIP = 10
 	adminFailsTotal = 100
 	// minAdminToken is the shortest token accepted, in bytes.
-	minAdminToken = 24
-	adminPageSize = 50
-	maxAdminQuota = int64(1) << 50 // 1 PiB
+	minAdminToken   = 24
+	adminPageSize   = 50
+	maxAdminQuota   = int64(1) << 50 // 1 PiB
+	maxAdminMembers = 1_000_000
 )
 
 var errSuspended = errf(http.StatusUnprocessableEntity, codeAccountSuspended, "This account has been suspended by the server administrator")
@@ -106,6 +107,7 @@ func (s *Server) AdminHandler(token string) (http.Handler, error) {
 	a.handle(mux, "PUT /api/users/{id}/quota", a.quota)
 	a.handle(mux, "DELETE /api/users/{id}", a.deleteUser)
 	a.handle(mux, "GET /api/organizations", a.organizations)
+	a.handle(mux, "PUT /api/organizations/{id}/limits", a.orgLimits)
 	a.handle(mux, "GET /api/signup", a.signup)
 	a.handle(mux, "PUT /api/signup", a.setSignup)
 	a.handle(mux, "POST /api/signup/invites", a.addInvite)
@@ -380,6 +382,25 @@ func (a *adminAPI) quota(r *http.Request) (any, error) {
 		return nil, adminErr(http.StatusBadRequest, "MaxSpace must be a number of bytes between 0 and 1 PiB")
 	}
 	err = a.s.st.TxContext(r.Context(), func(tx *sql.Tx) error {
+		// In an organization the quota comes out of the organization's
+		// pool, as when its own admin sets it (checkOrgCapacity). An
+		// account on its own has no pool to share.
+		var orgID, memberID string
+		err := tx.QueryRow(`SELECT o.id, m.id FROM org_members m JOIN organizations o ON o.id=m.org_id
+			WHERE m.user_id=? AND `+sharedOrg, id).Scan(&orgID, &memberID)
+		switch {
+		case errors.Is(err, sql.ErrNoRows):
+		case err != nil:
+			return err
+		default:
+			if err := a.s.checkOrgCapacity(tx, orgID, req.MaxSpace, memberID); err != nil {
+				var ae *apiError
+				if errors.As(err, &ae) {
+					return adminErr(http.StatusConflict, "The user's organization has too little storage left for this quota. Raise the organization's storage first")
+				}
+				return err
+			}
+		}
 		if _, err := tx.Exec(`UPDATE users SET max_space=? WHERE id=?`, req.MaxSpace, id); err != nil {
 			return err
 		}
@@ -412,6 +433,61 @@ func (a *adminAPI) deleteUser(r *http.Request) (any, error) {
 	return J{}, nil
 }
 
+// orgLimits sets an organization's storage pool and member limit. Zero puts
+// a limit back to the server's default. Neither may go below what the
+// organization already uses: the storage shared out among its members, and
+// its members and pending invitations.
+func (a *adminAPI) orgLimits(r *http.Request) (any, error) {
+	id := r.PathValue("id")
+	var req struct{ MaxSpace, MaxMembers int64 }
+	if err := json.NewDecoder(http.MaxBytesReader(nil, r.Body, 4096)).Decode(&req); err != nil ||
+		req.MaxSpace < 0 || req.MaxSpace > maxAdminQuota || req.MaxMembers < 0 || req.MaxMembers > maxAdminMembers {
+		return nil, adminErr(http.StatusBadRequest, "MaxSpace must be a number of bytes between 0 and 1 PiB, and MaxMembers a number between 0 and 1,000,000")
+	}
+	err := a.s.st.TxContext(r.Context(), func(tx *sql.Tx) error {
+		// The same lock as an admin sharing out storage (checkOrgCapacity).
+		if err := store.Lock(tx, "org:"+id); err != nil {
+			return err
+		}
+		var members, assigned int64
+		var found int
+		if err := tx.QueryRow(`SELECT COUNT(*) FROM organizations WHERE id=?`, id).Scan(&found); err != nil {
+			return err
+		}
+		if found == 0 {
+			return adminErr(http.StatusNotFound, "No such organization")
+		}
+		if err := tx.QueryRow(`SELECT COUNT(*), COALESCE(SUM(COALESCE(u.max_space, m.invite_max_space, 0)),0) FROM org_members m
+			LEFT JOIN users u ON u.id=m.user_id WHERE m.org_id=?`, id).Scan(&members, &assigned); err != nil {
+			return err
+		}
+		def := a.s.plan()
+		space, seats := req.MaxSpace, req.MaxMembers
+		if space == 0 {
+			space = def.OrgMaxSpace
+		}
+		if seats == 0 {
+			seats = def.MaxMembers
+		}
+		if space < assigned {
+			return adminErr(http.StatusConflict, "The organization's users already have more storage than that between them")
+		}
+		if seats < members {
+			return adminErr(http.StatusConflict, "The organization already has more users and invitations than that")
+		}
+		if _, err := tx.Exec(`UPDATE organizations SET max_space=?, max_members=? WHERE id=?`, req.MaxSpace, req.MaxMembers, id); err != nil {
+			return err
+		}
+		// The apps reload the organization, and with it its limits, on this event.
+		return a.s.notifyOrg(tx, id)
+	})
+	if err != nil {
+		return nil, err
+	}
+	a.record(r, id, "operator.org_limits", "organization="+id+",max_space="+strconv.FormatInt(req.MaxSpace, 10)+",max_members="+strconv.FormatInt(req.MaxMembers, 10))
+	return J{}, nil
+}
+
 func (a *adminAPI) organizations(r *http.Request) (any, error) {
 	offset, q := page(r)
 	where, args := "WHERE "+sharedOrg, []any{}
@@ -423,7 +499,8 @@ func (a *adminAPI) organizations(r *http.Request) (any, error) {
 	if err := a.s.st.DB.QueryRowContext(r.Context(), `SELECT COUNT(*) FROM organizations o `+where, args...).Scan(&total); err != nil {
 		return nil, err
 	}
-	rows, err := a.s.st.DB.QueryContext(r.Context(), `SELECT o.id, o.name, o.created,
+	def := a.s.plan()
+	rows, err := a.s.st.DB.QueryContext(r.Context(), `SELECT o.id, o.name, o.created, o.max_space, o.max_members,
 		(SELECT COUNT(*) FROM org_members m WHERE m.org_id=o.id AND m.user_id IS NOT NULL),
 		(SELECT COUNT(*) FROM org_members m WHERE m.org_id=o.id AND m.user_id IS NULL),
 		COALESCE((SELECT SUM(vu.bytes) FROM volume_usage vu JOIN volumes v ON v.id=vu.volume_id WHERE v.tenant_id=o.id),0),
@@ -437,12 +514,22 @@ func (a *adminAPI) organizations(r *http.Request) (any, error) {
 	list := []J{}
 	for rows.Next() {
 		var id, name, owner string
-		var created, members, invited, used, allocated int64
-		if err := rows.Scan(&id, &name, &created, &members, &invited, &used, &allocated, &owner); err != nil {
+		var created, maxSpace, maxMembers, members, invited, used, allocated int64
+		if err := rows.Scan(&id, &name, &created, &maxSpace, &maxMembers, &members, &invited, &used, &allocated, &owner); err != nil {
 			return nil, err
 		}
+		// CustomLimits tells the panel which limits are the organization's
+		// own and which are the server's defaults.
+		custom := J{"MaxSpace": maxSpace > 0, "MaxMembers": maxMembers > 0}
+		if maxSpace == 0 {
+			maxSpace = def.OrgMaxSpace
+		}
+		if maxMembers == 0 {
+			maxMembers = def.MaxMembers
+		}
 		list = append(list, J{"ID": id, "Name": name, "CreateTime": created, "Members": members, "Invited": invited,
-			"UsedSpace": used, "AllocatedSpace": allocated, "MaxSpace": a.s.plan().OrgMaxSpace, "Owner": owner})
+			"UsedSpace": used, "AllocatedSpace": allocated, "MaxSpace": maxSpace, "MaxMembers": maxMembers,
+			"CustomLimits": custom, "Owner": owner})
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
