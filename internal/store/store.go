@@ -618,6 +618,14 @@ CREATE TABLE IF NOT EXISTS org_unprivatizations(
   activation_token TEXT,           -- that token, encrypted to the organization key
   created INTEGER NOT NULL
 );
+-- Organization roles held by members (permissions/v1); only predefined
+-- roles exist, so role_id is one of their fixed IDs.
+CREATE TABLE IF NOT EXISTS org_role_assignments(
+  member_id TEXT NOT NULL,
+  role_id TEXT NOT NULL,
+  created INTEGER NOT NULL,
+  PRIMARY KEY(member_id, role_id)
+);
 CREATE TABLE IF NOT EXISTS org_address_keys(
   key_id TEXT PRIMARY KEY,         -- address_keys.id
   org_signature TEXT NOT NULL

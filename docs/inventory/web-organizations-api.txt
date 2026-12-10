@@ -5,10 +5,12 @@
 # GET domains from packages/shared/lib/api/domains.ts (the organization's
 # domains, offered for member addresses), GET core/v4/members/organizations
 # (packages/account/userOrganizations) and PUT core/v4/organizations/keys
-# (packages/account/organizationKey/actions.ts). Single sign-on
-# (members/{id}/saml), groups, admin roles (permissions/v1) and VPN business
-# usage are left out: this server does not offer them and does not grant
-# their entitlements.
+# (packages/account/organizationKey/actions.ts), and the organization roles
+# the "Edit user" dialog assigns (packages/shared/lib/api/organizationRoles.ts,
+# userPermissions.ts: predefined roles only, so no custom-role editing, and no
+# group roles because there are no groups). Single sign-on
+# (members/{id}/saml), groups and VPN business usage are left out: this
+# server does not offer them and does not grant their entitlements.
 GET /core/v4/members/organizations
 PUT /core/v4/organizations/keys
 GET /domains
@@ -73,3 +75,10 @@ POST /members/{id}/keys
 POST /members/{id}/keys/migrate
 POST /members/{id}/keys/setup
 DELETE /members/{id}/sessions
+GET /permissions/v1/roles
+GET /permissions/v1/roles/details
+GET /permissions/v1/catalog
+GET /permissions/v1/me
+GET /permissions/v1/members/{id}/roles
+PUT /permissions/v1/members/{id}/roles
+POST /permissions/v1/members/roles

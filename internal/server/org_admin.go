@@ -309,6 +309,9 @@ func (s *Server) acceptUserInvitation(c *ctx) (J, error) {
 			return errf(http.StatusUnprocessableEntity, codeNotAllowed, "Remove the users of your own organization before joining another one")
 		}
 		// The account's own organization had nobody else in it: it goes.
+		if _, err := tx.Exec(`DELETE FROM org_role_assignments WHERE member_id=?`, own.memberID); err != nil {
+			return err
+		}
 		for _, q := range []string{`DELETE FROM org_members WHERE org_id=?`, `DELETE FROM organizations WHERE id=?`} {
 			if _, err := tx.Exec(q, own.id); err != nil {
 				return err
