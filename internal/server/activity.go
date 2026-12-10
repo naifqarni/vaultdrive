@@ -201,7 +201,7 @@ func (s *Server) activityEmailAddress(userID string) (string, error) {
 			rows.Close()
 			return "", err
 		}
-		emails = append(emails, e)
+		emails = append(emails, publicEmail(e))
 	}
 	if err := errors.Join(rows.Err(), rows.Close()); err != nil {
 		return "", err
@@ -554,7 +554,10 @@ func (s *Server) activityActor(cache map[string]J, userID string) (J, error) {
 	if display == "" {
 		display = name
 	}
-	cache[userID] = J{"DisplayName": display, "Email": email.String}
+	if display == name {
+		display = publicEmail(name)
+	}
+	cache[userID] = J{"DisplayName": display, "Email": publicEmail(email.String)}
 	return cache[userID], nil
 }
 
