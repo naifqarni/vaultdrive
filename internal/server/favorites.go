@@ -138,7 +138,8 @@ func (s *Server) listRecent(c *ctx) (J, error) {
 	}
 	var items []item
 	seen := map[[2]string]int{}
-	add := func(rows *sql.Rows, err error) error {
+	add := func(query string, args ...any) error {
+		rows, err := s.st.DB.Query(query, args...)
 		if err != nil {
 			return err
 		}
@@ -158,9 +159,9 @@ func (s *Server) listRecent(c *ctx) (J, error) {
 		}
 		return rows.Err()
 	}
-	if err := add(s.st.DB.Query(`SELECT r.volume_id, r.link_id, r.access_time FROM recently_accessed r
+	if err := add(`SELECT r.volume_id, r.link_id, r.access_time FROM recently_accessed r
 		JOIN links l ON l.volume_id=r.volume_id AND l.id=r.link_id AND l.state=?2 AND l.type=?3
-		WHERE r.user_id=?1 ORDER BY r.access_time DESC, r.link_id LIMIT ?4`, c.userID, stateActive, linkFile, recentMax)); err != nil {
+		WHERE r.user_id=?1 ORDER BY r.access_time DESC, r.link_id LIMIT ?4`, c.userID, stateActive, linkFile, recentMax); err != nil {
 		return nil, err
 	}
 	var volumeID string
@@ -169,8 +170,8 @@ func (s *Server) listRecent(c *ctx) (J, error) {
 		return nil, err
 	}
 	if volumeID != "" {
-		if err := add(s.st.DB.Query(`SELECT volume_id, id, modified FROM links
-			WHERE volume_id=? AND state=? AND type=? ORDER BY modified DESC, id LIMIT ?`, volumeID, stateActive, linkFile, recentMax)); err != nil {
+		if err := add(`SELECT volume_id, id, modified FROM links
+			WHERE volume_id=? AND state=? AND type=? ORDER BY modified DESC, id LIMIT ?`, volumeID, stateActive, linkFile, recentMax); err != nil {
 			return nil, err
 		}
 	}
