@@ -1,5 +1,9 @@
 # Roadmap
 
+> The phases below are the original route-by-route plan and are done except where noted.
+> The current plan, organization and business first, is in
+> [system-map.md](system-map.md#plan).
+
 Progress is measured by [the coverage table](inventory/coverage.md). A route moves through three stages: implemented, contract-tested, verified with a real client.
 
 ## Phase 1: core (done at API level)

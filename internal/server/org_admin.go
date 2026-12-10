@@ -40,7 +40,8 @@ import (
 //     format, and migrating member address keys to token-based keys.
 //
 // Reminder emails (two-factor, recovery method, unprivatization link) are
-// refused: this server sends no email.
+// still refused: they date from before the server could send email
+// (mail_outbox.go) and are on the plan in docs/system-map.md.
 
 const (
 	unprivPending = 1

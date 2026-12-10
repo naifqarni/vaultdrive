@@ -8,9 +8,9 @@ This is an independent project. It is not affiliated with or endorsed by Proton 
 
 ## Status
 
-Early. The core works at the API level: login, account keys, the first volume, folders, rename, move, trash, file upload and download in blocks, small-file upload, revisions, thumbnails, quota and the event stream.
+Alpha. Proton's Drive, Account and Docs web apps run against the server, built from Proton's source and driven by the headless-browser tests in `e2e/` (sign-up and sign-in, files and folders, sharing, public links, Docs, multi-user organizations, contacts and teams). The native clients are covered at the API level: the contract tests replay the calls each client makes, with shapes taken from the client's own source.
 
-**No real client has been run against the server yet.** The tests in this repository replay the calls the official SDK makes, with the request and response shapes taken from the SDK's own API description. Running the real web client and CLI against it is the next verification step.
+Beyond Proton's API the server has parts of its own: organizations with their own limits, an operator admin panel, an audit log, an Activity feed with email digests, and monitoring. [docs/system-map.md](docs/system-map.md) says how these fit together and where the design is going: organization and business first, with single sign-on next.
 
 ## Coverage
 
@@ -55,7 +55,7 @@ The full per-route list is in [docs/inventory/coverage.md](docs/inventory/covera
 - **Implemented**: the server registers the route.
 - **Contract-tested**: a test in this repository got a successful answer from the route.
 - **Refused on purpose**: the server answers with a deliberate error the clients already handle, such as payments, organization keys, single sign-on and volume restore. The routes and reasons are in [docs/inventory/refused.txt](docs/inventory/refused.txt). These can never be contract-tested, so an implemented route that is neither contract-tested nor refused on purpose is real remaining work.
-- Verified with a real client: not tracked yet, because no client run has happened.
+- Verified with a real client: not a column yet. The web apps are exercised by the browser tests in `e2e/`, which cover flows, not single routes.
 
 vaultdrive's own routes, which no Proton client calls, are not in these tables: the Activity feed (`/drive/v2/activity`, [docs/activity.md](docs/activity.md)) and the operator admin API. They have contract tests all the same.
 
@@ -68,7 +68,7 @@ Every pull request must pass `go vet`, `golangci-lint` (`.golangci.yml`), the ra
 
 ## Run it
 
-Needs Go 1.24 or newer.
+Needs Go 1.26 or newer.
 
 ```sh
 go build -o vaultdrive ./cmd/vaultdrive
@@ -78,7 +78,7 @@ go build -o vaultdrive ./cmd/vaultdrive
 
 Put a TLS reverse proxy in front of it for anything other than local testing, and pass `-public-url https://your.host` so upload and download links point at the right address.
 
-Accounts are created on the server's command line for now. The keys are generated the same way a client generates them at sign-up and only the locked keys and the SRP verifier are stored, but the password does pass through the `user add` process. Client-side sign-up is on the roadmap.
+Accounts are made in three ways: people sign up in the Account app when the operator allows it (open, or by invitation; see [docs/admin.md](docs/admin.md)), an organization's admin adds or invites users, or the operator runs `user add`. With `user add` the keys are generated the same way a client generates them and only the locked keys and the SRP verifier are stored, but the password does pass through that process.
 
 ## Self-hosting
 
@@ -98,9 +98,9 @@ docker compose exec vaultdrive vaultdrive user add -name alice -email alice@exam
 |---|---|
 | `cmd/vaultdrive` | The server binary and its `user add`, `backup` and `healthcheck` commands |
 | `deploy/` | Docker Compose stack, Caddyfile and example config |
-| `internal/server` | HTTP API: `core.go` (login, keys), `drive.go` (volumes, shares, folders, trash, events), `files.go` (uploads, revisions, blocks) |
+| `internal/server` | HTTP API, by part: accounts and sessions (`core.go`, `account_*.go`), organizations (`organizations.go`, `members.go`, `org_*.go`), Drive (`drive.go`, `files.go`, `photos.go`), sharing (`sharing.go`, `public.go`), Docs (`docs*.go`), activity and audit (`activity*.go`, `audit.go`), email (`mail_outbox.go`, `notify.go`), the operator panel (`admin.go`) and monitoring (`monitor.go`) |
 | `internal/rts` | The Proton Docs real-time relay: protobuf framing, connection tokens, rooms |
-| `internal/store` | SQLite schema migrations and helpers |
+| `internal/store` | Database access for SQLite and Postgres, and the schema migrations |
 | `internal/account` | Account and key provisioning |
 | `internal/srpmod` | The signed SRP modulus that clients expect |
 | `docs/` | Architecture, roadmap and the endpoint inventory |
