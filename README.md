@@ -10,6 +10,8 @@ This is an independent project. It is not affiliated with or endorsed by Proton 
 
 Alpha. Proton's Drive, Account and Docs web apps run against the server, built from Proton's source and driven by the headless-browser tests in `e2e/` (sign-up and sign-in, files and folders, sharing, public links, Docs, multi-user organizations, contacts and teams). The native clients are covered at the API level: the contract tests replay the calls each client makes, with shapes taken from the client's own source.
 
+Proton Sheets does not work, and the server switches it off (the `DocsSheetsDisabled` flag), so Drive offers no spreadsheets. Its editor is not in Proton's public source: it ships only in `@proton-docs/sheets-editor` on Proton's private registry, built on the commercial Rows n' Columns spreadsheet. See "Sheets" in [docs/inventory/docs.md](docs/inventory/docs.md).
+
 Beyond Proton's API the server has parts of its own: organizations with their own limits, an operator admin panel, an audit log, an Activity feed with email digests, and monitoring. [docs/system-map.md](docs/system-map.md) says how these fit together and where the design is going: organization and business first, with single sign-on next.
 
 ## Coverage
