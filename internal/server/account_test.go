@@ -593,8 +593,13 @@ func TestAccountMisc(t *testing.T) {
 		t.Fatalf("feature: %v", f)
 	}
 	c.ok("PUT", "/core/v4/features/SomeFlag/value", J{"Value": true})
-	if tg := c.ok("GET", "/feature/v2/frontend", nil)["toggles"].([]any); len(tg) != 0 {
+	// Only the Sheets kill switch is on: the Sheets editor cannot be built from public source.
+	tg := c.ok("GET", "/feature/v2/frontend", nil)["toggles"].([]any)
+	if len(tg) != 1 {
 		t.Fatalf("toggles: %v", tg)
+	}
+	if g := tg[0].(J); g["name"] != "DocsSheetsDisabled" || g["enabled"] != true {
+		t.Fatalf("toggle: %v", g)
 	}
 	c.ok("GET", "/core/v4/pushes/active", nil)
 	c.ok("GET", "/auth/v4/devices", nil)
