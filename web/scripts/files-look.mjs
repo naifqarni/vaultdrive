@@ -1,12 +1,21 @@
 #!/usr/bin/env node
-// Gives Drive's file pages a Nextcloud Files look (web/files-look/files-look.scss): the brand
-// band with the sidebar and list as one card, Nextcloud's navigation entries and its file list
-// columns. Styles only; nothing in the app's behaviour changes.
+// Lays out Drive's file pages the way Nextcloud Files is, for people moving from Nextcloud:
+//
+//   - Sidebar: the logo (a file-sharing mark) centred at the top, the search field under it, the
+//     navigation ("All files" for My files), and at the bottom "Deleted files", the storage
+//     meter ("1.4 GB of 5 GB used") and "Files settings". "New" moves next to the folder path.
+//   - Top: an app bar with Files, Activity, Contacts, Photos and Shared, and search.
+//   - File list: name with the extension dimmed, a share button on every row ("Shared" on shared
+//     ones), the actions menu, size, then the date, relative when recent ("2 hours ago").
+//
+// The look is web/files-look/files-look.scss; the new pieces are the small components in
+// web/files-look/components, copied to applications/drive/src/app/vaultdrive. The patches below
+// only place those pieces and change a few labels: no encryption, API or data logic changes.
 //
 // Usage: node web/scripts/files-look.mjs <path-to-WebClients>
 //
 // Like the other patch scripts, a patch whose upstream code moved is skipped with a warning.
-import { copyFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -21,18 +30,274 @@ if (!existsSync(app)) {
     process.exit(0);
 }
 const here = dirname(fileURLToPath(import.meta.url));
+const look = join(here, '../files-look');
 
-copyFileSync(join(here, '../files-look/files-look.scss'), join(app, '_vaultdrive-files-look.scss'));
+let applied = 0;
+let skipped = 0;
+const patch = (file, from, to, what, { all = false } = {}) => {
+    const path = join(root, file);
+    const text = readFileSync(path, 'utf8');
+    if (text.includes(to)) {
+        return; // already applied
+    }
+    if (!text.includes(from)) {
+        console.warn(`files-look: ${file}: ${what} not patched, the code changed`);
+        skipped++;
+        return;
+    }
+    writeFileSync(path, all ? text.replaceAll(from, to) : text.replace(from, to));
+    applied++;
+};
 
-const scss = join(app, 'app.scss');
-const text = readFileSync(scss, 'utf8');
-const line = "@use './vaultdrive-files-look';";
-const after = "@use './legacy/components/sections/sections';";
-if (text.includes(line)) {
-    console.log('files-look: already applied');
-} else if (!text.includes(after)) {
-    console.warn('files-look: app.scss: stylesheet not added, the code changed');
-} else {
-    writeFileSync(scss, text.replace(after, `${after}\n${line}`));
-    console.log('files-look: stylesheet added');
+// The stylesheet and the components.
+copyFileSync(join(look, 'files-look.scss'), join(app, '_vaultdrive-files-look.scss'));
+mkdirSync(join(app, 'vaultdrive'), { recursive: true });
+for (const name of readdirSync(join(look, 'components'))) {
+    copyFileSync(join(look, 'components', name), join(app, 'vaultdrive', name));
 }
+
+const drive = 'applications/drive/src/app';
+
+patch(
+    `${drive}/app.scss`,
+    "@use './legacy/components/sections/sections';",
+    "@use './legacy/components/sections/sections';\n@use './vaultdrive-files-look';",
+    'stylesheet'
+);
+
+// Sidebar: logo, search instead of New, Deleted files and Files settings at the bottom.
+const sidebar = `${drive}/sections/sidebar/DriveSidebar.tsx`;
+patch(
+    sidebar,
+    "import { useSidebarStore } from './hooks/useSidebar.store';",
+    `import { useSidebarStore } from './hooks/useSidebar.store';
+import { VdLogo } from '../../vaultdrive/VdLogo';
+import { VdDeletedFiles, VdFilesSettings, VdSidebarSearch } from '../../vaultdrive/VdSidebarParts';`,
+    'sidebar imports'
+);
+patch(
+    sidebar,
+    'const logo = <SidebarLogo collapsed={collapsed} to="/drive" app={APPS.PROTONDRIVE} />;',
+    'const logo = <VdLogo collapsed={collapsed} />;',
+    'logo'
+);
+patch(
+    sidebar,
+    `            primary={
+                <ActionMenuButton className="hidden md:flex" collapsed={collapsed} disabled={isNewUploadDisabled} />
+            }`,
+    '            primary={<VdSidebarSearch collapsed={collapsed} />}',
+    'search in place of New'
+);
+patch(
+    sidebar,
+    '            postFooter={showStorage ? <SidebarStorageUpsell storageRef={storageRef} app={APPS.PROTONDRIVE} /> : null}',
+    `            preFooter={<VdDeletedFiles shareId={activeShareId} collapsed={collapsed} />}
+            postFooter={
+                <>
+                    {showStorage ? <SidebarStorageUpsell storageRef={storageRef} app={APPS.PROTONDRIVE} /> : null}
+                    <VdFilesSettings collapsed={collapsed} />
+                </>
+            }`,
+    'sidebar bottom'
+);
+
+// Trash is "Deleted files" at the bottom; a collapsed sidebar has no bottom block, so it keeps
+// the entry in the list.
+patch(
+    `${drive}/sections/sidebar/DriveSidebarList.tsx`,
+    `            <DriveSidebarListItem to="/trash" icon={IcTrash} shareId={shareId} collapsed={isCollapsed}>
+                <span className={clsx('text-ellipsis', isCollapsed && 'sr-only')} title={c('Link').t\`Trash\`}>{c('Link')
+                    .t\`Trash\`}</span>
+            </DriveSidebarListItem>`,
+    `            {isCollapsed && (
+                <DriveSidebarListItem to="/trash" icon={IcTrash} shareId={shareId} collapsed={isCollapsed}>
+                    <span className="sr-only">{c('vd:Files').t\`Deleted files\`}</span>
+                </DriveSidebarListItem>
+            )}`,
+    'trash entry'
+);
+
+// "My files" is "All files", as in Nextcloud, in the sidebar and the breadcrumbs.
+patch(
+    `${drive}/sections/sidebar/DriveSidebarFolders/DriveSidebarFoldersRoot.tsx`,
+    "{c('Title').t`My files`}",
+    "{c('vd:Files').t`All files`}",
+    'All files in the sidebar'
+);
+
+patch(
+    `${drive}/sections/folders/FolderViewBreadcrumbs/useFolderViewBreadcrumbs.ts`,
+    "pathItems[0].name = c('Title').t`My files`;",
+    "pathItems[0].name = c('vd:Files').t`All files`;",
+    'All files in the breadcrumbs'
+);
+
+// Storage: "1.4 GB of 5 GB used".
+patch(
+    'packages/components/components/sidebar/Sidebar.tsx',
+    '&nbsp;/&nbsp;<span className="max-space">{humanMaxSpace}</span>',
+    `{' '}
+            {c('vd:Files').t\`of\`} <span className="max-space">{humanMaxSpace}</span> {c('vd:Files').t\`used\`}`,
+    'storage text'
+);
+
+// Header: the app bar on wide screens; phones keep Proton's search field.
+const header = `${drive}/legacy/components/layout/header/DriveHeaderPrivate.tsx`;
+patch(
+    header,
+    "import { DownloadAppButton } from './DownloadAppButton';",
+    "import { DownloadAppButton } from './DownloadAppButton';\nimport { VdAppBar } from '../../../../vaultdrive/VdAppBar';",
+    'app bar import'
+);
+patch(
+    header,
+    'actionArea={<OptionalSearchField />}',
+    "actionArea={viewportWidth['<=small'] ? <OptionalSearchField /> : <VdAppBar />}",
+    'app bar'
+);
+
+// "New" next to the folder path.
+const browser = `${drive}/sections/folders/FolderView/FolderBrowser.tsx`;
+patch(
+    browser,
+    "import { ToolbarRow } from '../../../statelessComponents/ToolbarRow/ToolbarRow';",
+    "import { ToolbarRow } from '../../../statelessComponents/ToolbarRow/ToolbarRow';\nimport { VdNewButton } from '../../../vaultdrive/VdNewButton';",
+    'New button import'
+);
+patch(
+    browser,
+    'titleArea={breadcrumbs}',
+    'titleArea={<>{breadcrumbs}<VdNewButton disabled={!permissions.canEdit} /></>}',
+    'New button',
+    { all: true }
+);
+
+// Names: the extension in a second span, so the stylesheet can dim it.
+patch(
+    `${drive}/sections/commonDriveExplorerCells/NameCell.tsx`,
+    `                data-testid={'name-cell'}
+                splitOnlyTooLong`,
+    `                data-testid={'name-cell'}
+                splitOnlyTooLong={!hasExtension}`,
+    'name extension'
+);
+
+// Dates: relative when recent ("2 hours ago", "3 days ago"), else "November 3".
+patch(
+    `${drive}/sections/commonDriveExplorerCells/DateCell.tsx`,
+    `            <TimeIntl
+                options={{
+                    year: 'numeric',
+                    day: 'numeric',
+                    month: 'short',
+                    hour: 'numeric',
+                    minute: 'numeric',
+                }}
+            >
+                {dateToLegacyTimestamp(date)}
+            </TimeIntl>`,
+    '            {vdFriendlyDate(date)}',
+    'relative dates'
+);
+patch(
+    `${drive}/sections/commonDriveExplorerCells/DateCell.tsx`,
+    '// Generic date presenter',
+    `// vaultdrive: Nextcloud's dates. Within a month relative to now, older ones as a day and month.
+const vdFriendlyDate = (date: Date) => {
+    const locale = dateLocale.code || 'en-US';
+    const seconds = (date.getTime() - Date.now()) / 1000;
+    const abs = Math.abs(seconds);
+    const relative = new Intl.RelativeTimeFormat(locale, { numeric: 'auto' });
+    if (abs < 60) {
+        return relative.format(0, 'second');
+    }
+    if (abs < 3600) {
+        return relative.format(Math.round(seconds / 60), 'minute');
+    }
+    if (abs < 86400) {
+        return relative.format(Math.round(seconds / 3600), 'hour');
+    }
+    if (abs < 7 * 86400) {
+        return relative.format(Math.round(seconds / 86400), 'day');
+    }
+    if (abs < 30 * 86400) {
+        return relative.format(Math.round(seconds / (7 * 86400)), 'week');
+    }
+    const sameYear = date.getFullYear() === new Date().getFullYear();
+    return date.toLocaleDateString(locale, { month: 'long', day: 'numeric', ...(sameYear ? {} : { year: 'numeric' }) });
+};
+
+// Generic date presenter`,
+    'relative date helper'
+);
+
+// Share button on every row the user may share, labelled "Shared" when it is.
+patch(
+    `${drive}/sections/folders/FolderDriveExplorerCells.tsx`,
+    `    if (!isShared || !volumeId || !linkId || trashed || role !== MemberRole.Admin) {
+        return null;
+    }
+
+    return <ShareOptionsCell nodeUid={uid} drive={getDrive()} />;`,
+    `    if (!volumeId || !linkId || trashed || role !== MemberRole.Admin) {
+        return null;
+    }
+
+    return <ShareOptionsCell nodeUid={uid} drive={getDrive()} isShared={!!isShared} />;`,
+    'share button on every row'
+);
+const shareCell = `${drive}/sections/commonDriveExplorerCells/ShareOptionsCell.tsx`;
+patch(
+    shareCell,
+    "import { IcUsers } from '@proton/icons/icons/IcUsers';",
+    "import { IcUsers } from '@proton/icons/icons/IcUsers';\nimport { IcUserPlus } from '@proton/icons/icons/IcUserPlus';",
+    'share icon import'
+);
+patch(
+    shareCell,
+    `    className?: string;
+}
+
+export function ShareOptionsCell({ nodeUid, drive, className }: ShareOptionsCellProps) {`,
+    `    className?: string;
+    /** vaultdrive: set on folder rows; false shows a "Share" button, true a "Shared" label. */
+    isShared?: boolean;
+}
+
+export function ShareOptionsCell({ nodeUid, drive, className, isShared }: ShareOptionsCellProps) {`,
+    'share cell prop'
+);
+patch(
+    shareCell,
+    `            <Tooltip title={c('Action').t\`Manage share\`}>
+                <Button
+                    icon
+                    shape="ghost"
+                    size="small"
+                    className={className}
+                    onClick={() => showSharingModal({ nodeUid, drive })}
+                >
+                    <IcUsers alt={c('Action').t\`Manage share\`} />
+                </Button>
+            </Tooltip>`,
+    `            <Tooltip title={isShared === false ? c('Action').t\`Share\` : c('Action').t\`Manage share\`}>
+                <Button
+                    icon={isShared !== true}
+                    shape="ghost"
+                    size="small"
+                    className={className ?? (isShared === undefined ? undefined : 'vd-share-button')}
+                    onClick={() => showSharingModal({ nodeUid, drive })}
+                >
+                    {isShared === true && <span className="vd-shared-label">{c('Link').t\`Shared\`}</span>}
+                    {isShared === false ? (
+                        <IcUserPlus alt={c('Action').t\`Share\`} />
+                    ) : (
+                        <IcUsers alt={c('Action').t\`Manage share\`} />
+                    )}
+                </Button>
+            </Tooltip>`,
+    'share cell label'
+);
+
+console.log(`files-look: ${applied} patches applied${skipped ? `, ${skipped} skipped` : ''}`);
