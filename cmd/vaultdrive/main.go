@@ -118,6 +118,7 @@ func serve(args []string) error {
 	maxLinks := fs.Int("max-links", int(envInt("VAULTDRIVE_MAX_LINKS", 0)), "most files and folders one account may have (env VAULTDRIVE_MAX_LINKS; default 1000000)")
 	plan := fs.String("plan", envString("VAULTDRIVE_PLAN", server.DefaultPlan), "plan every account is subscribed to; \"free\" turns plans and multi-user support off (env VAULTDRIVE_PLAN)")
 	planMembers := fs.Int64("plan-max-members", envInt("VAULTDRIVE_PLAN_MAX_MEMBERS", 100), "most users one organization may have (env VAULTDRIVE_PLAN_MAX_MEMBERS)")
+	memberAddresses := fs.String("member-addresses", envString("VAULTDRIVE_MEMBER_ADDRESSES", "email"), "how organization admins name new users: \"email\", any email address such as a work address, or \"domain\", a new address on -domain, which also lets admins make users private (env VAULTDRIVE_MEMBER_ADDRESSES)")
 	orgQuota := fs.Int64("org-quota-gb", envInt("VAULTDRIVE_ORG_QUOTA_GB", 10240), "storage in GiB an organization admin can share out among its users (env VAULTDRIVE_ORG_QUOTA_GB)")
 	recoveryDelay := fs.Duration("session-recovery-delay", envDuration("VAULTDRIVE_SESSION_RECOVERY_DELAY", 72*time.Hour), "wait before a signed-in session that started account recovery may set a new password (env VAULTDRIVE_SESSION_RECOVERY_DELAY)")
 	logFormat := fs.String("log-format", envString("VAULTDRIVE_LOG_FORMAT", "text"), "log format, text or json (env VAULTDRIVE_LOG_FORMAT)")
@@ -127,6 +128,9 @@ func serve(args []string) error {
 	log, err := newLogger(*logFormat)
 	if err != nil {
 		return err
+	}
+	if *memberAddresses != "email" && *memberAddresses != server.MemberAddressesDomain {
+		return fmt.Errorf("-member-addresses must be email or domain, not %q", *memberAddresses)
 	}
 	trusted, err := parseProxies(*proxies)
 	if err != nil {
@@ -164,6 +168,7 @@ func serve(args []string) error {
 		Plan:                 *plan,
 		PlanMaxMembers:       *planMembers,
 		OrgMaxSpace:          *orgQuota << 30,
+		MemberAddresses:      *memberAddresses,
 		Mailer:               mailer,
 		BrandName:            envString("VAULTDRIVE_BRAND_NAME", ""),
 		AccessLog:            *accessLog,

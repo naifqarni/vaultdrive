@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"errors"
 	"net/http"
+	"regexp"
 	"strconv"
 	"strings"
 	"unicode/utf8"
@@ -812,17 +813,34 @@ func (s *Server) memberAddressAvailable(c *ctx) (J, error) {
 	return J{}, nil
 }
 
-// memberEmail checks and joins the parts of a new member address.
+// memberEmail checks and joins the parts of a new member address: any email
+// address (memberEmails), or one on the server's domain.
 func (c *ctx) memberEmail(local, domain string) (string, error) {
-	local = strings.TrimSpace(local)
-	if !strings.EqualFold(strings.TrimSpace(domain), c.domain()) {
+	local, domain = strings.TrimSpace(local), strings.ToLower(strings.TrimSpace(domain))
+	if strings.EqualFold(domain, c.domain()) {
+		if !usernameRE.MatchString(local) {
+			return "", errf(http.StatusUnprocessableEntity, codeInvalidValue, "Invalid address")
+		}
+		return strings.ToLower(local) + "@" + strings.ToLower(c.domain()), nil
+	}
+	if !c.s.memberEmails() {
 		return "", errf(http.StatusUnprocessableEntity, codeInvalidValue, "This domain is not available")
 	}
-	if !usernameRE.MatchString(local) {
+	email := strings.ToLower(local) + "@" + domain
+	if !emailLocalRE.MatchString(local) || !emailDomainRE.MatchString(domain) || len(email) > maxEmailLength {
 		return "", errf(http.StatusUnprocessableEntity, codeInvalidValue, "Invalid address")
 	}
-	return strings.ToLower(local) + "@" + c.domain(), nil
+	return email, nil
 }
+
+// The parts of an email address a member may be named by: a dot-atom local
+// part and a host name with a top-level domain.
+var (
+	emailLocalRE  = regexp.MustCompile(`^[A-Za-z0-9!#$%&'*+/=?^_{|}~-]+(\.[A-Za-z0-9!#$%&'*+/=?^_{|}~-]+)*$`)
+	emailDomainRE = regexp.MustCompile(`^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$`)
+)
+
+const maxEmailLength = 254
 
 func (s *Server) listMemberAddresses(c *ctx) (J, error) {
 	_, r, err := c.memberOf(c.r.PathValue("id"), false)
