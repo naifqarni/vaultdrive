@@ -679,32 +679,11 @@ func (a *adminAPI) organizations(r *http.Request) (any, error) {
 // orgSSO shows an organization's identity provider, without its secret,
 // and what the operator needs to finish setting it up.
 func (a *adminAPI) orgSSO(r *http.Request) (any, error) {
-	id := r.PathValue("id")
-	var orgKey, fpSig sql.NullString
-	err := a.s.st.DB.QueryRowContext(r.Context(), `SELECT private_key, fingerprint_signature FROM organizations WHERE id=?`, id).Scan(&orgKey, &fpSig)
+	out, err := a.s.ssoStatus(r.Context(), r.PathValue("id"))
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, adminErr(http.StatusNotFound, "No such organization")
 	}
-	if err != nil {
-		return nil, err
-	}
-	out := J{"SSO": nil, "Ready": orgKey.Valid && fpSig.Valid, "CallbackPath": "/api/auth/sso/callback", "CallbackURL": ""}
-	if a.s.cfg.PublicURL != "" {
-		out["CallbackURL"] = ssoRedirectURI(appURLFrom(strings.TrimRight(a.s.cfg.PublicURL, "/"), "account"))
-	}
-	p, err := scanSSOProvider(a.s.st.DB.QueryRowContext(r.Context(), `SELECT `+ssoProviderColumns+` FROM sso_providers WHERE org_id=?`, id))
-	if errors.Is(err, sql.ErrNoRows) {
-		return out, nil
-	}
-	if err != nil {
-		return nil, err
-	}
-	var members int64
-	if err := a.s.st.DB.QueryRowContext(r.Context(), `SELECT COUNT(*) FROM users WHERE tenant_id=? AND sso=1`, id).Scan(&members); err != nil {
-		return nil, err
-	}
-	out["SSO"] = J{"Domain": p.domain, "Issuer": p.issuer, "ClientID": p.clientID, "Enabled": p.enabled, "Members": members}
-	return out, nil
+	return out, err
 }
 
 // setOrgSSO sets an organization's OpenID Connect provider. The provider

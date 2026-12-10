@@ -20,16 +20,20 @@ COPY web/build.sh web/
 COPY web/scripts web/scripts
 COPY web/locales web/locales
 COPY web/activity web/activity
+COPY web/shared-drives web/shared-drives
+COPY web/org-sso web/org-sso
 COPY web/files-look web/files-look
 COPY web/nextcloud web/nextcloud
 COPY web/office web/office
 COPY web/outside-sharing web/outside-sharing
+# Spell-check languages for the office editor: all by default, or e.g. "en_US ar" (web/office/README.md).
+ARG OFFICE_DICTIONARIES=all
 ARG BRAND_DOMAIN=
 ARG BRAND_NAME=
 # The checkout and its node_modules (several GB) are removed in the same step, so
 # they never become a layer.
 RUN BRAND_DOMAIN="$BRAND_DOMAIN" BRAND_NAME="$BRAND_NAME" WEB_BUILD_CACHE=/tmp/webclients \
-    web/build.sh /out drive \
+    OFFICE_DICTIONARIES="$OFFICE_DICTIONARIES" web/build.sh /out drive \
  && rm -rf /tmp/webclients /root/.local/share/pnpm /root/.cache /root/.npm
 
 FROM node:24.22.2-bookworm AS docs

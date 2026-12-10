@@ -785,7 +785,10 @@ func (s *Server) privatizeMember(c *ctx) (J, error) {
 // the organization key. The session is a child of the admin's, so it ends
 // with it.
 func (s *Server) authAsMember(c *ctx) (J, error) {
-	var req struct{ Unlock bool }
+	var req struct {
+		Unlock bool
+		srpProof
+	}
 	if err := c.bodyOpt(&req); err != nil {
 		return nil, err
 	}
@@ -799,6 +802,15 @@ func (s *Server) authAsMember(c *ctx) (J, error) {
 	if r.userID.String == c.userID {
 		return nil, errf(http.StatusUnprocessableEntity, codeNotAllowed, "This is your own account")
 	}
+	// Changing the member's password needs the password scope, which the
+	// admin proves for their own session: inline, as the app's password
+	// prompt sends it with this very call ("Change password" on a user), or
+	// beforehand. Checked before any session is made.
+	if req.Unlock {
+		if err := c.requirePasswordScope(req.srpProof); err != nil {
+			return nil, err
+		}
+	}
 	uid, access, refresh, err := s.newSession(r.userID.String)
 	if err != nil {
 		return nil, err
@@ -810,11 +822,6 @@ func (s *Server) authAsMember(c *ctx) (J, error) {
 		return nil, err
 	}
 	if req.Unlock {
-		// Changing the member's password needs the password scope, which
-		// the admin proved for their own session.
-		if !s.hasPasswordScope(c) {
-			return nil, errf(http.StatusForbidden, codeMissingScope, "Please enter your password to continue")
-		}
 		if _, err := s.st.DB.Exec(`UPDATE session_info SET scope_until=? WHERE uid=?`, time.Now().Add(passwordScopeTTL).Unix(), uid); err != nil {
 			return nil, err
 		}
