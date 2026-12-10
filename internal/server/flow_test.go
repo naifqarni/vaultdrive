@@ -14,6 +14,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/ProtonMail/go-srp"
 	"github.com/ProtonMail/gopenpgp/v2/crypto"
@@ -81,6 +82,9 @@ func newServer(t testing.TB) (*client, *store.Store) {
 func newServerWith(t testing.TB, cfg server.Config) (*client, *store.Store, *server.Server) {
 	dir := t.TempDir()
 	st := openTestStore(t, dir)
+	// Every test also checks that the used-space counters kept by triggers
+	// (migration 0006) match the blocks, whatever the test did.
+	t.Cleanup(func() { checkUsageCounters(t, st) })
 	cfg.DataDir = dir
 	srv, err := server.New(testConfig(t, cfg), st)
 	if err != nil {
@@ -97,9 +101,44 @@ func newServerWith(t testing.TB, cfg server.Config) (*client, *store.Store, *ser
 			}
 		}
 	}
-	hs := httptest.NewServer(srv)
+	var h http.Handler = srv
+	if os.Getenv("VAULTDRIVE_TEST_ONE_CONN") != "" {
+		// Find handlers that hold a database connection while asking for
+		// another (a query inside a rows loop or a transaction): with one
+		// connection they block, and the watchdog panics with every
+		// goroutine's stack after a few seconds.
+		st.DB.SetMaxOpenConns(1)
+		h = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			path := r.Method + " " + r.URL.Path
+			timer := time.AfterFunc(5*time.Second, func() { panic("handler holds two database connections: " + path) })
+			defer timer.Stop()
+			srv.ServeHTTP(w, r)
+		})
+	}
+	hs := httptest.NewServer(h)
 	t.Cleanup(hs.Close)
 	return &client{t: t, base: hs.URL}, st, srv
+}
+
+func checkUsageCounters(t testing.TB, st *store.Store) {
+	rows, err := st.DB.Query(`SELECT v.id, COALESCE(u.bytes,0),
+		(SELECT COALESCE(SUM(size),0) FROM blocks b WHERE b.volume_id=v.id AND b.uploaded=1)
+		FROM volumes v LEFT JOIN volume_usage u ON u.volume_id=v.id`)
+	if err != nil {
+		return // the test closed the database
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id string
+		var counted, actual int64
+		if err := rows.Scan(&id, &counted, &actual); err != nil {
+			return
+		}
+		if counted != actual {
+			t.Errorf("volume %s: used-space counter %d, blocks hold %d", id, counted, actual)
+		}
+	}
+	_ = rows.Err() // an error here means the test closed the database
 }
 
 func (c *client) login(name, password string) (int, J) {

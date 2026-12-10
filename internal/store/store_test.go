@@ -1,6 +1,7 @@
 package store
 
 import (
+	"context"
 	"database/sql"
 	"errors"
 	"testing"
@@ -62,5 +63,36 @@ func TestNewIDHasNoTilde(t *testing.T) {
 				t.Fatalf("ID %q contains ~", id)
 			}
 		}
+	}
+}
+
+func TestTxContextCancelled(t *testing.T) {
+	st, err := Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	ctx, cancel := context.WithCancel(context.Background())
+	err = st.TxContext(ctx, func(tx *sql.Tx) error {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO meta(k,v) VALUES('cancelled','x')`); err != nil {
+			return err
+		}
+		cancel()
+		_, err := tx.ExecContext(ctx, `INSERT INTO meta(k,v) VALUES('after','x')`)
+		return err
+	})
+	if err == nil {
+		t.Fatal("transaction went on after its context was cancelled")
+	}
+	var n int
+	if err := st.DB.QueryRow(`SELECT COUNT(*) FROM meta WHERE k IN ('cancelled','after')`).Scan(&n); err != nil || n != 0 {
+		t.Fatalf("rows kept after a cancelled transaction: %d %v", n, err)
+	}
+	// The write lock was released: a later transaction commits.
+	if err := st.Tx(func(tx *sql.Tx) error {
+		_, err := tx.Exec(`INSERT INTO meta(k,v) VALUES('later','x')`)
+		return err
+	}); err != nil {
+		t.Fatal(err)
 	}
 }

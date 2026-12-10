@@ -173,3 +173,42 @@ func TestConcurrentCookieRefresh(t *testing.T) {
 		t.Fatalf("after concurrent cookie refresh: %d %v", status, out)
 	}
 }
+
+// A session that sends far more than any client does is slowed down with 429
+// and Retry-After; other sessions are not affected.
+func TestSessionRateLimit(t *testing.T) {
+	c, st, _ := newServerWith(t, server.Config{SessionRateLimit: 60})
+	for _, name := range []string{"alice", "bob"} {
+		if _, err := account.Create(st, account.Params{Name: name, Email: name + "@example.test", Password: []byte("correct horse"), MaxSpace: 1 << 20}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if status, res := c.login("alice", "correct horse"); status != 200 {
+		t.Fatalf("login: %v", res)
+	}
+	limited := 0
+	for range 40 {
+		req, _ := http.NewRequest("GET", c.base+"/core/v4/users", nil)
+		req.Header.Set("x-pm-uid", c.uid)
+		req.Header.Set("Authorization", "Bearer "+c.tok)
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		if resp.StatusCode == http.StatusTooManyRequests {
+			limited++
+			if resp.Header.Get("Retry-After") == "" {
+				t.Fatal("429 without Retry-After")
+			}
+		}
+	}
+	if limited == 0 || limited > 15 {
+		t.Fatalf("%d of 40 requests limited, want about 10", limited)
+	}
+	bob := c.as("", "")
+	if status, res := bob.login("bob", "correct horse"); status != 200 {
+		t.Fatalf("login: %v", res)
+	}
+	bob.ok("GET", "/core/v4/users", nil)
+}

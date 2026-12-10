@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -98,7 +99,7 @@ func (s *Server) assignLocalID(c *ctx, uid, userID string) (int, error) {
 	used := map[int]bool{}
 	for other := range s.browserSessions(c.r) {
 		var id int
-		if s.st.DB.QueryRow(`SELECT local_id FROM session_info WHERE uid=?`, other).Scan(&id) == nil {
+		if s.st.DB.QueryRowContext(c.Context(), `SELECT local_id FROM session_info WHERE uid=?`, other).Scan(&id) == nil {
 			used[id] = true
 		}
 	}
@@ -106,7 +107,7 @@ func (s *Server) assignLocalID(c *ctx, uid, userID string) (int, error) {
 	for used[id] {
 		id++
 	}
-	_, err := s.st.DB.Exec(`UPDATE session_info SET local_id=? WHERE uid=?`, id, uid)
+	_, err := s.st.DB.ExecContext(c.Context(), `UPDATE session_info SET local_id=? WHERE uid=?`, id, uid)
 	return id, err
 }
 
@@ -115,10 +116,14 @@ func (s *Server) assignLocalID(c *ctx, uid, userID string) (int, error) {
 // (the other apps opened from it) end too; a session that ends by itself,
 // by expiring or idling, ends alone.
 func (s *Server) endSession(c *ctx, uid string, cascade bool) error {
-	err := s.st.Tx(func(tx *sql.Tx) error {
+	ctx := context.Background()
+	if c != nil {
+		ctx = c.Context()
+	}
+	err := s.st.TxContext(ctx, func(tx *sql.Tx) error {
 		children := []string{uid}
 		for i := 0; cascade && i < len(children); i++ {
-			rows, err := tx.Query(`SELECT uid FROM session_info WHERE parent_uid=?`, children[i])
+			rows, err := tx.QueryContext(ctx, `SELECT uid FROM session_info WHERE parent_uid=?`, children[i])
 			if err != nil {
 				return err
 			}
@@ -137,19 +142,19 @@ func (s *Server) endSession(c *ctx, uid string, cascade bool) error {
 		}
 		if !cascade {
 			// Forks outlive a parent that ended by itself.
-			if _, err := tx.Exec(`UPDATE session_info SET parent_uid=NULL WHERE parent_uid=?`, uid); err != nil {
+			if _, err := tx.ExecContext(ctx, `UPDATE session_info SET parent_uid=NULL WHERE parent_uid=?`, uid); err != nil {
 				return err
 			}
 		}
 		for _, u := range children {
-			if _, err := tx.Exec(`DELETE FROM sessions WHERE uid=?`, u); err != nil {
+			if _, err := tx.ExecContext(ctx, `DELETE FROM sessions WHERE uid=?`, u); err != nil {
 				return err
 			}
-			if _, err := tx.Exec(`DELETE FROM session_info WHERE uid=?`, u); err != nil {
+			if _, err := tx.ExecContext(ctx, `DELETE FROM session_info WHERE uid=?`, u); err != nil {
 				return err
 			}
 			for _, t := range []string{"session_limits", "session_scope_2fa"} {
-				if _, err := tx.Exec(`DELETE FROM `+t+` WHERE uid=?`, u); err != nil {
+				if _, err := tx.ExecContext(ctx, `DELETE FROM `+t+` WHERE uid=?`, u); err != nil {
 					return err
 				}
 			}
@@ -171,7 +176,7 @@ func (s *Server) guestSession(c *ctx) (J, error) {
 		return nil, err
 	}
 	uid, access, refresh := newToken(), newToken(), newToken()
-	if _, err := s.st.DB.Exec(`INSERT INTO guest_sessions(uid,access_hash,refresh_hash,access_expires,created) VALUES(?,?,?,?,?)`,
+	if _, err := s.st.DB.ExecContext(c.Context(), `INSERT INTO guest_sessions(uid,access_hash,refresh_hash,access_expires,created) VALUES(?,?,?,?,?)`,
 		uid, hashToken(access), hashToken(refresh), time.Now().Add(accessTokenTTL).Unix(), store.Now()); err != nil {
 		return nil, err
 	}
@@ -182,7 +187,7 @@ func (s *Server) guestSession(c *ctx) (J, error) {
 }
 
 func (s *Server) listSessions(c *ctx) (J, error) {
-	rows, err := s.st.DB.Query(`SELECT s.uid, s.created, COALESCE(i.parent_uid,'') FROM sessions s
+	rows, err := s.st.DB.QueryContext(c.Context(), `SELECT s.uid, s.created, COALESCE(i.parent_uid,'') FROM sessions s
 		LEFT JOIN session_info i ON i.uid=s.uid WHERE s.user_id=? ORDER BY s.created DESC`, c.userID)
 	if err != nil {
 		return nil, err
@@ -220,7 +225,7 @@ func (s *Server) revokeOtherSessions(c *ctx) (J, error) {
 
 // endOtherSessions ends every session of the user except the current one.
 func (s *Server) endOtherSessions(c *ctx) error {
-	rows, err := s.st.DB.Query(`SELECT uid FROM sessions WHERE user_id=? AND uid<>?`, c.userID, c.uid)
+	rows, err := s.st.DB.QueryContext(c.Context(), `SELECT uid FROM sessions WHERE user_id=? AND uid<>?`, c.userID, c.uid)
 	if err != nil {
 		return err
 	}
@@ -238,7 +243,7 @@ func (s *Server) endOtherSessions(c *ctx) error {
 		return err
 	}
 	// The current session stays, even if it was forked from one of the others.
-	if _, err := s.st.DB.Exec(`UPDATE session_info SET parent_uid=NULL WHERE uid=?`, c.uid); err != nil {
+	if _, err := s.st.DB.ExecContext(c.Context(), `UPDATE session_info SET parent_uid=NULL WHERE uid=?`, c.uid); err != nil {
 		return err
 	}
 	for _, u := range uids {
@@ -253,7 +258,7 @@ func (s *Server) endOtherSessions(c *ctx) error {
 func (s *Server) revokeSession(c *ctx) (J, error) {
 	uid := c.r.PathValue("uid")
 	var owner string
-	err := s.st.DB.QueryRow(`SELECT user_id FROM sessions WHERE uid=?`, uid).Scan(&owner)
+	err := s.st.DB.QueryRowContext(c.Context(), `SELECT user_id FROM sessions WHERE uid=?`, uid).Scan(&owner)
 	if errors.Is(err, sql.ErrNoRows) || owner != c.userID {
 		return nil, errNotFound
 	}
@@ -270,7 +275,7 @@ func (c *ctx) secure() bool {
 
 func (s *Server) setSessionCookies(c *ctx, uid, access, refresh string) error {
 	var persistent int
-	s.st.DB.QueryRow(`SELECT persistent FROM session_info WHERE uid=?`, uid).Scan(&persistent)
+	s.st.DB.QueryRowContext(c.Context(), `SELECT persistent FROM session_info WHERE uid=?`, uid).Scan(&persistent)
 	maxAge := 0
 	if persistent == 1 {
 		maxAge = int(persistentMaxAge.Seconds())
@@ -327,7 +332,7 @@ func (s *Server) setCookies(c *ctx) (J, error) {
 	if req.UID != c.uid {
 		return nil, errBadInput
 	}
-	access, refresh, result, err := s.rotateSession(table, c.uid, req.RefreshToken)
+	access, refresh, result, err := s.rotateSession(c.Context(), table, c.uid, req.RefreshToken)
 	if err != nil {
 		return nil, err
 	}
@@ -335,7 +340,7 @@ func (s *Server) setCookies(c *ctx) (J, error) {
 		return nil, s.refreshFailed(c, table, c.uid, result)
 	}
 	if table == "sessions" {
-		if _, err := s.st.DB.Exec(`UPDATE session_info SET persistent=? WHERE uid=?`, boolInt(req.Persistent == 1), c.uid); err != nil {
+		if _, err := s.st.DB.ExecContext(c.Context(), `UPDATE session_info SET persistent=? WHERE uid=?`, boolInt(req.Persistent == 1), c.uid); err != nil {
 			return nil, err
 		}
 	}
@@ -343,7 +348,7 @@ func (s *Server) setCookies(c *ctx) (J, error) {
 		return nil, err
 	}
 	var localID int
-	s.st.DB.QueryRow(`SELECT local_id FROM session_info WHERE uid=?`, c.uid).Scan(&localID)
+	s.st.DB.QueryRowContext(c.Context(), `SELECT local_id FROM session_info WHERE uid=?`, c.uid).Scan(&localID)
 	return J{"UID": c.uid, "LocalID": localID, "RefreshCounter": 0, "State": req.State}, nil
 }
 
@@ -362,7 +367,7 @@ func (s *Server) authenticateGuest(c *ctx) bool {
 		return false
 	}
 	var t sessionTokens
-	if err := s.st.DB.QueryRow(`SELECT access_hash, access_expires, prev_access_hash, rotated_at, current_used FROM guest_sessions WHERE uid=?`, uid).
+	if err := s.st.DB.QueryRowContext(c.Context(), `SELECT access_hash, access_expires, prev_access_hash, rotated_at, current_used FROM guest_sessions WHERE uid=?`, uid).
 		Scan(&t.accessHash, &t.accessExpires, &t.prevAccessHash, &t.rotatedAt, &t.currentUsed); err != nil {
 		return false
 	}
@@ -371,7 +376,7 @@ func (s *Server) authenticateGuest(c *ctx) bool {
 		return false
 	}
 	if current {
-		s.markUsed("guest_sessions", uid, t)
+		s.markUsed(c.Context(), "guest_sessions", uid, t)
 	}
 	c.uid = uid
 	return true
@@ -391,7 +396,7 @@ func (s *Server) localSessions(c *ctx) (J, error) {
 	for uid, userID := range s.browserSessions(c.r) {
 		var name, display string
 		var localID int
-		if err := s.st.DB.QueryRow(`SELECT u.name, u.display_name, COALESCE(i.local_id,0) FROM users u
+		if err := s.st.DB.QueryRowContext(c.Context(), `SELECT u.name, u.display_name, COALESCE(i.local_id,0) FROM users u
 			LEFT JOIN session_info i ON i.uid=? WHERE u.id=?`, uid, userID).Scan(&name, &display, &localID); err != nil {
 			return nil, err
 		}
@@ -409,7 +414,7 @@ func (s *Server) localSessions(c *ctx) (J, error) {
 
 func (s *Server) getLocalKey(c *ctx) (J, error) {
 	var key sql.NullString
-	if err := s.st.DB.QueryRow(`SELECT client_key FROM session_info WHERE uid=?`, c.uid).Scan(&key); err != nil && !errors.Is(err, sql.ErrNoRows) {
+	if err := s.st.DB.QueryRowContext(c.Context(), `SELECT client_key FROM session_info WHERE uid=?`, c.uid).Scan(&key); err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return nil, err
 	}
 	if !key.Valid {
@@ -423,7 +428,7 @@ func (s *Server) setLocalKey(c *ctx) (J, error) {
 	if err := c.body(&req); err != nil || req.Key == "" || len(req.Key) > 4096 {
 		return nil, errBadInput
 	}
-	_, err := s.st.DB.Exec(`INSERT INTO session_info(uid,client_key) VALUES(?,?)
+	_, err := s.st.DB.ExecContext(c.Context(), `INSERT INTO session_info(uid,client_key) VALUES(?,?)
 		ON CONFLICT(uid) DO UPDATE SET client_key=excluded.client_key`, c.uid, req.Key)
 	return J{}, err
 }

@@ -28,6 +28,7 @@ type metrics struct {
 	signIns       *obs.CounterVec // result
 	refreshes     *obs.CounterVec // result
 	sessionsEnded *obs.CounterVec // reason
+	rateLimited   *obs.CounterVec // limit
 }
 
 func newMetrics(s *Server) *metrics {
@@ -43,6 +44,8 @@ func newMetrics(s *Server) *metrics {
 			"SRP sign-ins by result (ok, wrong, limited).", "result"),
 		refreshes: reg.NewCounterVec("vaultdrive_auth_refreshes_total",
 			"Session refreshes by result (ok, invalid, expired).", "result"),
+		rateLimited: reg.NewCounterVec("vaultdrive_rate_limited_total",
+			"Requests refused by a rate limit, by limit (session).", "limit"),
 		sessionsEnded: reg.NewCounterVec("vaultdrive_sessions_ended_total",
 			"Sessions ended, by reason (signout, revoked, expired, other).", "reason"),
 	}

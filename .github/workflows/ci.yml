@@ -31,6 +31,18 @@ jobs:
           fi
       - run: make test
 
+  one-conn:
+    name: one database connection
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      # A handler that asks for a second connection while it holds one
+      # deadlocks a busy server; with one connection it blocks at once.
+      - run: make test-one-conn
+
   lint:
     name: golangci-lint
     runs-on: ubuntu-latest
