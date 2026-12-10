@@ -30,13 +30,16 @@ func backup(args []string) error {
 	if *out == "" {
 		return errors.New("backup: -out is required")
 	}
+	if envString("VAULTDRIVE_DB", "") != "" || envString("VAULTDRIVE_BLOCKS", "") != "" {
+		return errors.New("backup: copies the SQLite database and block directory only; with Postgres or S3, back up those services (pg_dump, bucket replication); see docs/storage.md")
+	}
 	if _, err := os.Stat(filepath.Join(*data, "drive.db")); err != nil {
 		return fmt.Errorf("backup: no database in %s: %w", *data, err)
 	}
 	if err := os.MkdirAll(*out, 0o700); err != nil {
 		return err
 	}
-	st, err := openStore(*data)
+	st, err := openStore(*data, "")
 	if err != nil {
 		return err
 	}

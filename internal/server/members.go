@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"errors"
 	"net/http"
+	"regexp"
 	"strconv"
 	"strings"
 	"unicode/utf8"
@@ -506,7 +507,7 @@ func (s *Server) memberJSON(r memberRow, selfUserID string, withAddresses bool) 
 	}
 	out["UsedSpace"] = used
 	var twoFA int
-	s.st.DB.QueryRow(`SELECT (SELECT COUNT(*) FROM totp WHERE user_id=?1) + 2*(SELECT COUNT(*)>0 FROM fido2_keys WHERE user_id=?1)`, uid).Scan(&twoFA)
+	s.st.DB.QueryRow(`SELECT (SELECT COUNT(*) FROM totp WHERE user_id=?1) + CASE WHEN EXISTS(SELECT 1 FROM fido2_keys WHERE user_id=?1) THEN 2 ELSE 0 END`, uid).Scan(&twoFA)
 	out["2faStatus"] = twoFA
 
 	// The user keys: the organization's copy for readable members, so that
@@ -812,17 +813,34 @@ func (s *Server) memberAddressAvailable(c *ctx) (J, error) {
 	return J{}, nil
 }
 
-// memberEmail checks and joins the parts of a new member address.
+// memberEmail checks and joins the parts of a new member address: any email
+// address (memberEmails), or one on the server's domain.
 func (c *ctx) memberEmail(local, domain string) (string, error) {
-	local = strings.TrimSpace(local)
-	if !strings.EqualFold(strings.TrimSpace(domain), c.domain()) {
+	local, domain = strings.TrimSpace(local), strings.ToLower(strings.TrimSpace(domain))
+	if strings.EqualFold(domain, c.domain()) {
+		if !usernameRE.MatchString(local) {
+			return "", errf(http.StatusUnprocessableEntity, codeInvalidValue, "Invalid address")
+		}
+		return strings.ToLower(local) + "@" + strings.ToLower(c.domain()), nil
+	}
+	if !c.s.memberEmails() {
 		return "", errf(http.StatusUnprocessableEntity, codeInvalidValue, "This domain is not available")
 	}
-	if !usernameRE.MatchString(local) {
+	email := strings.ToLower(local) + "@" + domain
+	if !emailLocalRE.MatchString(local) || !emailDomainRE.MatchString(domain) || len(email) > maxEmailLength {
 		return "", errf(http.StatusUnprocessableEntity, codeInvalidValue, "Invalid address")
 	}
-	return strings.ToLower(local) + "@" + c.domain(), nil
+	return email, nil
 }
+
+// The parts of an email address a member may be named by: a dot-atom local
+// part and a host name with a top-level domain.
+var (
+	emailLocalRE  = regexp.MustCompile(`^[A-Za-z0-9!#$%&'*+/=?^_{|}~-]+(\.[A-Za-z0-9!#$%&'*+/=?^_{|}~-]+)*$`)
+	emailDomainRE = regexp.MustCompile(`^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$`)
+)
+
+const maxEmailLength = 254
 
 func (s *Server) listMemberAddresses(c *ctx) (J, error) {
 	_, r, err := c.memberOf(c.r.PathValue("id"), false)
@@ -1277,7 +1295,7 @@ func (s *Server) deleteMember(c *ctx) (J, error) {
 			}
 			// The account can no longer sign in: its name is freed and its
 			// verifier replaced with one no password matches.
-			if _, err := tx.Exec(`UPDATE users SET name=?, srp_verifier=zeroblob(256) WHERE id=?`, "deleted-"+uid, uid); err != nil {
+			if _, err := tx.Exec(`UPDATE users SET name=?, srp_verifier=? WHERE id=?`, "deleted-"+uid, make([]byte, 256), uid); err != nil {
 				return err
 			}
 		}

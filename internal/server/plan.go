@@ -19,6 +19,10 @@ import (
 // DefaultPlan is the plan reported when Config.Plan is empty.
 const DefaultPlan = "bundlepro2024"
 
+// MemberAddressesDomain (Config.MemberAddresses) names new users by an
+// address on the server's domain instead of by any email address.
+const MemberAddressesDomain = "domain"
+
 // PlanFree turns plans off: accounts look like free accounts without an
 // organization.
 const PlanFree = "free"
@@ -83,6 +87,12 @@ func (s *Server) plan() planInfo {
 	return p
 }
 
+// memberEmails reports whether new users are named by any email address
+// (Config.MemberAddresses) rather than by an address on the server's domain.
+func (s *Server) memberEmails() bool {
+	return !strings.EqualFold(strings.TrimSpace(s.cfg.MemberAddresses), MemberAddressesDomain)
+}
+
 // planEnabled reports whether accounts have the paid plan.
 func (s *Server) planEnabled() bool { return !strings.EqualFold(s.plan().Name, PlanFree) }
 
@@ -117,13 +127,20 @@ func (s *Server) planEntitlements() []entitlement {
 	val := func(name string, q int64, scope int) entitlement {
 		return entitlement{Name: name, Type: entValue, Quantity: q, Scope: scope}
 	}
+	// The Account app asks for a user's own email address, rather than a
+	// new address on the organization's domain, when the plan has external
+	// members and no mail domain.
+	members := sw("external-managed-members")
+	if !s.memberEmails() {
+		members = sw("custom-domain-addresses")
+	}
 	return []entitlement{
 		sw("business"),
 		sw("multi-user"),
 		sw("full-members"),
 		sw("managed-members"),
 		sw("private-members"),
-		sw("custom-domain-addresses"),
+		members,
 		sw("custom-organization-name"),
 		sw("public-collaboration"),
 		sw("flags-drive"),

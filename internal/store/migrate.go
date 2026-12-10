@@ -71,15 +71,15 @@ func Migrations() ([]Migration, error) {
 // Version reports the schema version the database is at: 0 for an empty
 // database, and also 0 for a database made before migrations existed.
 func (s *Store) Version() (int, error) {
-	return schemaVersion(s.DB)
+	return schemaVersion(s.DB, s.Dialect)
 }
 
 type querier interface {
 	QueryRow(query string, args ...any) *sql.Row
 }
 
-func schemaVersion(q querier) (int, error) {
-	has, err := tableExists(q, "schema_migrations")
+func schemaVersion(q querier, dialect string) (int, error) {
+	has, err := tableExists(q, dialect, "schema_migrations")
 	if err != nil || !has {
 		return 0, err
 	}
@@ -90,9 +90,23 @@ func schemaVersion(q querier) (int, error) {
 	return int(v.Int64), nil
 }
 
-func tableExists(q querier, name string) (bool, error) {
+// tableQuery counts tables, of one name when it is given one argument.
+func tableQuery(dialect string, named bool) string {
+	q := `SELECT COUNT(*) FROM sqlite_master WHERE type='table'`
+	if dialect == "postgres" {
+		q = `SELECT COUNT(*) FROM information_schema.tables WHERE table_schema=current_schema()`
+		if named {
+			q += ` AND table_name=?`
+		}
+	} else if named {
+		q += ` AND name=?`
+	}
+	return q
+}
+
+func tableExists(q querier, dialect, name string) (bool, error) {
 	var n int
-	err := q.QueryRow(`SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name=?`, name).Scan(&n)
+	err := q.QueryRow(tableQuery(dialect, true), name).Scan(&n)
 	return n > 0, err
 }
 
@@ -101,7 +115,7 @@ func tableExists(q querier, name string) (bool, error) {
 // on.
 func (s *Store) HasData() (bool, error) {
 	var n int
-	err := s.DB.QueryRow(`SELECT COUNT(*) FROM sqlite_master WHERE type='table'`).Scan(&n)
+	err := s.DB.QueryRow(tableQuery(s.Dialect, false)).Scan(&n)
 	return n > 0, err
 }
 
@@ -159,10 +173,17 @@ func (s *Store) migrate(opts Options) error {
 // version is checked again under the write lock.
 func (s *Store) apply(m Migration) error {
 	return s.Tx(func(tx *sql.Tx) error {
-		if _, err := tx.Exec(migrationsTable); err != nil {
+		run := func(sql string) error {
+			if s.Dialect == "postgres" {
+				sql = pgSchema(sql)
+			}
+			_, err := tx.Exec(sql)
 			return err
 		}
-		v, err := schemaVersion(tx)
+		if err := run(migrationsTable); err != nil {
+			return err
+		}
+		v, err := schemaVersion(tx, s.Dialect)
 		if err != nil {
 			return err
 		}
@@ -172,14 +193,15 @@ func (s *Store) apply(m Migration) error {
 		if v != m.Version-1 {
 			return fmt.Errorf("database is at version %d, cannot apply %d", v, m.Version)
 		}
-		if m.Version == 1 {
+		if m.Version == 1 && s.Dialect != "postgres" {
 			// A database from before migrations: its tables may lack
-			// columns added since they were created.
+			// columns added since they were created. (Postgres support
+			// came after migrations, so there is nothing to adopt.)
 			if err := adopt(tx, m.SQL); err != nil {
 				return err
 			}
 		}
-		if _, err := tx.Exec(m.SQL); err != nil {
+		if err := run(m.SQL); err != nil {
 			return err
 		}
 		_, err = tx.Exec(`INSERT INTO schema_migrations(version, name, applied) VALUES(?,?,?)`, m.Version, m.Name, Now())

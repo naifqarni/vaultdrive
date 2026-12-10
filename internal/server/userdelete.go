@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"sort"
 	"strings"
 	"time"
 
@@ -73,16 +74,23 @@ func PruneUsers(st *store.Store, prefix string, olderThan time.Duration) ([]stri
 // userOwned names, for each kind of id an account owns, the query that lists
 // them. Every table column listed in userColumns is then cleared of those ids.
 var userOwned = []struct{ set, query string }{
-	{"user", `SELECT ?1`},
-	{"volume", `SELECT id FROM volumes WHERE user_id=?1`},
-	{"share", `SELECT id FROM shares WHERE volume_id IN (SELECT id FROM volumes WHERE user_id=?1)`},
-	{"shareurl", `SELECT id FROM share_urls WHERE share_id IN (SELECT id FROM shares WHERE volume_id IN (SELECT id FROM volumes WHERE user_id=?1))`},
-	{"address", `SELECT id FROM addresses WHERE user_id=?1`},
-	{"key", `SELECT id FROM user_keys WHERE user_id=?1 UNION SELECT id FROM address_keys WHERE address_id IN (SELECT id FROM addresses WHERE user_id=?1)`},
-	{"session", `SELECT uid FROM sessions WHERE user_id=?1`},
-	{"revision", `SELECT id FROM revisions WHERE volume_id IN (SELECT id FROM volumes WHERE user_id=?1)`},
-	{"link", `SELECT id FROM links WHERE volume_id IN (SELECT id FROM volumes WHERE user_id=?1)`},
-	{"docthread", `SELECT id FROM doc_threads WHERE volume_id IN (SELECT id FROM volumes WHERE user_id=?1)`},
+	{"volume", `SELECT id FROM volumes WHERE user_id=?`},
+	{"share", `SELECT id FROM shares WHERE volume_id IN (SELECT id FROM volumes WHERE user_id=?)`},
+	{"shareurl", `SELECT id FROM share_urls WHERE share_id IN (SELECT id FROM shares WHERE volume_id IN (SELECT id FROM volumes WHERE user_id=?))`},
+	{"address", `SELECT id FROM addresses WHERE user_id=?`},
+	{"key", `SELECT id FROM user_keys WHERE user_id=? UNION SELECT id FROM address_keys WHERE address_id IN (SELECT id FROM addresses WHERE user_id=?)`},
+	{"session", `SELECT uid FROM sessions WHERE user_id=?`},
+	{"revision", `SELECT id FROM revisions WHERE volume_id IN (SELECT id FROM volumes WHERE user_id=?)`},
+	{"link", `SELECT id FROM links WHERE volume_id IN (SELECT id FROM volumes WHERE user_id=?)`},
+	{"docthread", `SELECT id FROM doc_threads WHERE volume_id IN (SELECT id FROM volumes WHERE user_id=?)`},
+}
+
+// deleteRank orders the deletes so that a row goes before the rows its
+// foreign keys point at (Postgres checks them per statement). Unlisted
+// tables reference nothing that is deleted later.
+var deleteRank = map[string]int{
+	"links": 5, "share_urls": 5, "address_keys": 5, "user_keys": 5, "sessions": 5,
+	"shares": 6, "addresses": 7, "volumes": 8, "users": 9,
 }
 
 // userColumns maps "table.column" to the id set whose rows are removed. A
@@ -153,9 +161,13 @@ func deleteUserTx(tx *sql.Tx, userID string) error {
 	if orgs > 0 {
 		return errors.New("the user is in an organization; remove them from it first")
 	}
-	sets := map[string][]any{}
+	sets := map[string][]any{"user": {userID}}
 	for _, o := range userOwned {
-		rows, err := tx.Query(o.query, userID)
+		args := make([]any, strings.Count(o.query, "?"))
+		for i := range args {
+			args[i] = userID
+		}
+		rows, err := tx.Query(o.query, args...)
 		if err != nil {
 			return fmt.Errorf("%s ids: %w", o.set, err)
 		}
@@ -172,14 +184,20 @@ func deleteUserTx(tx *sql.Tx, userID string) error {
 			return err
 		}
 	}
-	if _, err := tx.Exec(`PRAGMA defer_foreign_keys=ON`); err != nil {
-		return err
+	cols := make([]string, 0, len(userColumns))
+	for tc := range userColumns {
+		cols = append(cols, tc)
 	}
-	for tc, set := range userColumns {
-		ids := sets[set]
-		if len(ids) == 0 {
-			continue
+	sort.Slice(cols, func(i, j int) bool {
+		ti, _, _ := strings.Cut(cols[i], ".")
+		tj, _, _ := strings.Cut(cols[j], ".")
+		if deleteRank[ti] != deleteRank[tj] {
+			return deleteRank[ti] < deleteRank[tj]
 		}
+		return cols[i] < cols[j]
+	})
+	for _, tc := range cols {
+		ids := sets[userColumns[tc]]
 		table, col, _ := strings.Cut(tc, ".")
 		for len(ids) > 0 {
 			n := min(len(ids), 500)

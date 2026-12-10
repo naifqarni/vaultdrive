@@ -24,13 +24,9 @@ import (
 // newServerCfg is newServer with a custom configuration.
 func newServerCfg(t *testing.T, cfg server.Config) (*client, *store.Store) {
 	dir := t.TempDir()
-	st, err := store.Open(dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { st.Close() })
+	st := openTestStore(t, dir)
 	cfg.DataDir = dir
-	srv, err := server.New(cfg, st)
+	srv, err := server.New(testConfig(t, cfg), st)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -16,12 +16,14 @@ import (
 	"time"
 
 	"github.com/naifqarni/vaultdrive/internal/account"
+	"github.com/naifqarni/vaultdrive/internal/blobstore"
 	"github.com/naifqarni/vaultdrive/internal/mail"
 	"github.com/naifqarni/vaultdrive/internal/server"
 )
 
 const usage = `Usage:
-  vaultdrive serve       [-config FILE] [-data DIR] [-listen ADDR] [-public-url URL]
+  vaultdrive serve       [-config FILE] [-data DIR] [-db URL] [-blocks URL]
+                         [-listen ADDR] [-public-url URL]
                          [-allow-signup] [-signup-quota-gb N] [-domain DOMAIN]
                          [-max-folder-children N] [-max-folder-depth N]
                          [-draft-ttl DURATION] [-gc-interval DURATION]
@@ -30,12 +32,12 @@ const usage = `Usage:
                          [-session-recovery-delay DURATION] [-plan NAME]
                          [-plan-max-members N] [-org-quota-gb N]
                          [-log-format text|json] [-access-log] [-metrics-addr ADDR]
-  vaultdrive user add    [-config FILE] [-data DIR] -name NAME -email EMAIL [-quota-gb N]
-  vaultdrive user disable-2fa [-config FILE] [-data DIR] -name NAME
-  vaultdrive user delete [-config FILE] [-data DIR] -name NAME
-  vaultdrive user prune  [-config FILE] [-data DIR] -prefix PREFIX [-older-than DURATION]
+  vaultdrive user add    [-config FILE] [-data DIR] [-db URL] -name NAME -email EMAIL [-quota-gb N]
+  vaultdrive user disable-2fa [-config FILE] [-data DIR] [-db URL] -name NAME
+  vaultdrive user delete [-config FILE] [-data DIR] [-db URL] -name NAME
+  vaultdrive user prune  [-config FILE] [-data DIR] [-db URL] -prefix PREFIX [-older-than DURATION]
   vaultdrive backup      [-config FILE] [-data DIR] -out DIR
-  vaultdrive migrate     [-config FILE] [-data DIR] [-apply]
+  vaultdrive migrate     [-config FILE] [-data DIR] [-db URL] [-apply]
   vaultdrive mail-test   [-config FILE] -to ADDRESS
   vaultdrive healthcheck [-url URL]
 
@@ -44,6 +46,15 @@ plus the flag name in capitals with dashes as underscores (-public-url is
 VAULTDRIVE_PUBLIC_URL), or in a KEY=VALUE config file named by -config or
 VAULTDRIVE_CONFIG. Flags win over the environment, and the environment wins
 over the file.
+
+Storage (both default to files in the data directory; see docs/storage.md):
+  -db       metadata database: empty for SQLite in DIR/drive.db, or a
+            postgres:// URL.
+  -blocks   encrypted file blocks: empty for DIR/blocks, a directory, or an
+            S3-compatible bucket as
+            s3://BUCKET/PREFIX?endpoint=HOST:PORT&region=R&path-style=1&insecure=1&create=1
+            with credentials in VAULTDRIVE_S3_ACCESS_KEY_ID and
+            VAULTDRIVE_S3_SECRET_ACCESS_KEY (or the usual AWS sources).
 
 Mail is sent only when VAULTDRIVE_SMTP_HOST is set; the other SMTP settings
 (VAULTDRIVE_SMTP_PORT, _USERNAME, _PASSWORD, _FROM, _SECURITY) and
@@ -95,6 +106,8 @@ func serve(args []string) error {
 	fs := flag.NewFlagSet("serve", flag.ExitOnError)
 	fs.String("config", "", "KEY=VALUE config file (env VAULTDRIVE_CONFIG)")
 	data := fs.String("data", envString("VAULTDRIVE_DATA", "./data"), "data directory (env VAULTDRIVE_DATA)")
+	db := fs.String("db", envString("VAULTDRIVE_DB", ""), "metadata database: empty for SQLite in the data directory, or a postgres:// URL (env VAULTDRIVE_DB)")
+	blocks := fs.String("blocks", envString("VAULTDRIVE_BLOCKS", ""), "block store: empty for the data directory, a directory, or s3://BUCKET/PREFIX?endpoint=... (env VAULTDRIVE_BLOCKS)")
 	listen := fs.String("listen", envString("VAULTDRIVE_LISTEN", "127.0.0.1:8080"), "listen address (env VAULTDRIVE_LISTEN)")
 	publicURL := fs.String("public-url", envString("VAULTDRIVE_PUBLIC_URL", ""), "external base URL, e.g. https://drive.example.com (env VAULTDRIVE_PUBLIC_URL; default: taken from each request)")
 	allowSignup := fs.Bool("allow-signup", envBool("VAULTDRIVE_ALLOW_SIGNUP", false), "let anyone who can reach the server create an account (env VAULTDRIVE_ALLOW_SIGNUP)")
@@ -111,6 +124,7 @@ func serve(args []string) error {
 	maxLinks := fs.Int("max-links", int(envInt("VAULTDRIVE_MAX_LINKS", 0)), "most files and folders one account may have (env VAULTDRIVE_MAX_LINKS; default 1000000)")
 	plan := fs.String("plan", envString("VAULTDRIVE_PLAN", server.DefaultPlan), "plan every account is subscribed to; \"free\" turns plans and multi-user support off (env VAULTDRIVE_PLAN)")
 	planMembers := fs.Int64("plan-max-members", envInt("VAULTDRIVE_PLAN_MAX_MEMBERS", 100), "most users one organization may have (env VAULTDRIVE_PLAN_MAX_MEMBERS)")
+	memberAddresses := fs.String("member-addresses", envString("VAULTDRIVE_MEMBER_ADDRESSES", "email"), "how organization admins name new users: \"email\", any email address such as a work address, or \"domain\", a new address on -domain, which also lets admins make users private (env VAULTDRIVE_MEMBER_ADDRESSES)")
 	orgQuota := fs.Int64("org-quota-gb", envInt("VAULTDRIVE_ORG_QUOTA_GB", 10240), "storage in GiB an organization admin can share out among its users (env VAULTDRIVE_ORG_QUOTA_GB)")
 	recoveryDelay := fs.Duration("session-recovery-delay", envDuration("VAULTDRIVE_SESSION_RECOVERY_DELAY", 72*time.Hour), "wait before a signed-in session that started account recovery may set a new password (env VAULTDRIVE_SESSION_RECOVERY_DELAY)")
 	logFormat := fs.String("log-format", envString("VAULTDRIVE_LOG_FORMAT", "text"), "log format, text or json (env VAULTDRIVE_LOG_FORMAT)")
@@ -120,6 +134,9 @@ func serve(args []string) error {
 	log, err := newLogger(*logFormat)
 	if err != nil {
 		return err
+	}
+	if *memberAddresses != "email" && *memberAddresses != server.MemberAddressesDomain {
+		return fmt.Errorf("-member-addresses must be email or domain, not %q", *memberAddresses)
 	}
 	trusted, err := parseProxies(*proxies)
 	if err != nil {
@@ -134,13 +151,17 @@ func serve(args []string) error {
 		mailer = smtpSender
 	}
 
-	st, err := openStore(*data)
+	st, err := openStore(*data, *db)
 	if err != nil {
 		return err
 	}
 	defer st.Close()
+	bs, err := blobstore.Open(*blocks, *data)
+	if err != nil {
+		return err
+	}
 	srv, err := server.New(server.Config{
-		DataDir: *data, PublicURL: *publicURL, Logger: log,
+		DataDir: *data, Blocks: bs, PublicURL: *publicURL, Logger: log,
 		AllowSignup: *allowSignup, SignupQuota: *signupQuota << 30, Domain: *domain,
 		MaxFolderChildren: *maxChildren, MaxFolderDepth: *maxDepth,
 		DraftTTL:             *draftTTL,
@@ -153,6 +174,7 @@ func serve(args []string) error {
 		Plan:                 *plan,
 		PlanMaxMembers:       *planMembers,
 		OrgMaxSpace:          *orgQuota << 30,
+		MemberAddresses:      *memberAddresses,
 		Mailer:               mailer,
 		BrandName:            envString("VAULTDRIVE_BRAND_NAME", ""),
 		AccessLog:            *accessLog,
@@ -160,7 +182,7 @@ func serve(args []string) error {
 	if err != nil {
 		return err
 	}
-	log.Info("listening", "addr", *listen, "data", *data, "public_url", *publicURL, "allow_signup", *allowSignup, "mail", mailer != nil)
+	log.Info("listening", "addr", *listen, "data", *data, "db", st.Dialect, "blocks", fmt.Sprintf("%T", bs), "public_url", *publicURL, "allow_signup", *allowSignup, "mail", mailer != nil)
 	// No read or write timeout: block uploads and downloads can be slow.
 	hs := &http.Server{Addr: *listen, Handler: srv, ReadHeaderTimeout: 30 * time.Second, IdleTimeout: 2 * time.Minute}
 
@@ -237,6 +259,7 @@ func userAdd(args []string) error {
 	fs := flag.NewFlagSet("user add", flag.ExitOnError)
 	fs.String("config", "", "KEY=VALUE config file (env VAULTDRIVE_CONFIG)")
 	data := fs.String("data", envString("VAULTDRIVE_DATA", "./data"), "data directory (env VAULTDRIVE_DATA)")
+	db := fs.String("db", envString("VAULTDRIVE_DB", ""), "metadata database: empty for SQLite in the data directory, or a postgres:// URL (env VAULTDRIVE_DB)")
 	name := fs.String("name", "", "login name")
 	email := fs.String("email", "", "email address")
 	quota := fs.Int64("quota-gb", envInt("VAULTDRIVE_QUOTA_GB", 100), "storage quota in GiB (env VAULTDRIVE_QUOTA_GB)")
@@ -251,7 +274,7 @@ func userAdd(args []string) error {
 		}
 		password = strings.TrimRight(line, "\r\n")
 	}
-	st, err := openStore(*data)
+	st, err := openStore(*data, *db)
 	if err != nil {
 		return err
 	}
@@ -268,12 +291,13 @@ func userAdd(args []string) error {
 func userDisable2FA(args []string) error {
 	fs := flag.NewFlagSet("user disable-2fa", flag.ExitOnError)
 	data := fs.String("data", "./data", "data directory")
+	db := fs.String("db", envString("VAULTDRIVE_DB", ""), "metadata database: empty for SQLite in the data directory, or a postgres:// URL (env VAULTDRIVE_DB)")
 	name := fs.String("name", "", "login name")
 	fs.Parse(args)
 	if *name == "" {
 		return fmt.Errorf("-name is required")
 	}
-	st, err := openStore(*data)
+	st, err := openStore(*data, *db)
 	if err != nil {
 		return err
 	}
@@ -293,12 +317,13 @@ func userDelete(args []string) error {
 	fs := flag.NewFlagSet("user delete", flag.ExitOnError)
 	fs.String("config", "", "KEY=VALUE config file (env VAULTDRIVE_CONFIG)")
 	data := fs.String("data", envString("VAULTDRIVE_DATA", "./data"), "data directory (env VAULTDRIVE_DATA)")
+	db := fs.String("db", envString("VAULTDRIVE_DB", ""), "metadata database: empty for SQLite in the data directory, or a postgres:// URL (env VAULTDRIVE_DB)")
 	name := fs.String("name", "", "login name")
 	fs.Parse(args)
 	if *name == "" {
 		return fmt.Errorf("-name is required")
 	}
-	st, err := openStore(*data)
+	st, err := openStore(*data, *db)
 	if err != nil {
 		return err
 	}
@@ -320,10 +345,11 @@ func userPrune(args []string) error {
 	fs := flag.NewFlagSet("user prune", flag.ExitOnError)
 	fs.String("config", "", "KEY=VALUE config file (env VAULTDRIVE_CONFIG)")
 	data := fs.String("data", envString("VAULTDRIVE_DATA", "./data"), "data directory (env VAULTDRIVE_DATA)")
+	db := fs.String("db", envString("VAULTDRIVE_DB", ""), "metadata database: empty for SQLite in the data directory, or a postgres:// URL (env VAULTDRIVE_DB)")
 	prefix := fs.String("prefix", "", "delete accounts whose login name starts with this (required)")
 	olderThan := fs.Duration("older-than", 24*time.Hour, "only accounts created at least this long ago")
 	fs.Parse(args)
-	st, err := openStore(*data)
+	st, err := openStore(*data, *db)
 	if err != nil {
 		return err
 	}

@@ -65,11 +65,11 @@ func TestDeleteUser(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, q := range []string{
-		`SELECT COUNT(*) FROM users WHERE id=?1`,
-		`SELECT COUNT(*) FROM volumes WHERE user_id=?1`,
-		`SELECT COUNT(*) FROM sessions WHERE user_id=?1`,
-		`SELECT COUNT(*) FROM addresses WHERE user_id=?1`,
-		`SELECT COUNT(*) FROM members WHERE user_id=?1`,
+		`SELECT COUNT(*) FROM users WHERE id=?`,
+		`SELECT COUNT(*) FROM volumes WHERE user_id=?`,
+		`SELECT COUNT(*) FROM sessions WHERE user_id=?`,
+		`SELECT COUNT(*) FROM addresses WHERE user_id=?`,
+		`SELECT COUNT(*) FROM members WHERE user_id=?`,
 		`SELECT COUNT(*) FROM links WHERE volume_id NOT IN (SELECT id FROM volumes)`,
 		`SELECT COUNT(*) FROM shares WHERE volume_id NOT IN (SELECT id FROM volumes)`,
 		`SELECT COUNT(*) FROM share_urls WHERE share_id NOT IN (SELECT id FROM shares)`,
@@ -79,7 +79,11 @@ func TestDeleteUser(t *testing.T) {
 		`SELECT COUNT(*) FROM user_keys WHERE user_id NOT IN (SELECT id FROM users)`,
 		`SELECT COUNT(*) FROM invitations WHERE share_id NOT IN (SELECT id FROM shares)`,
 	} {
-		if n := countRows(t, st, q, userID); n != 0 {
+		var args []any
+		if strings.Contains(q, "?") {
+			args = append(args, userID)
+		}
+		if n := countRows(t, st, q, args...); n != 0 {
 			t.Errorf("%s: %d rows left", q, n)
 		}
 	}
@@ -88,8 +92,10 @@ func TestDeleteUser(t *testing.T) {
 	}
 	bob.ok("GET", "/drive/shares/"+bobShare, nil)
 	bob.ok("GET", "/core/v4/users", nil)
-	if fk := countRows(t, st, `SELECT COUNT(*) FROM pragma_foreign_key_check`); fk != 0 {
-		t.Fatalf("%d foreign key violations", fk)
+	if st.Dialect == "sqlite" {
+		if fk := countRows(t, st, `SELECT COUNT(*) FROM pragma_foreign_key_check`); fk != 0 {
+			t.Fatalf("%d foreign key violations", fk)
+		}
 	}
 	if err := server.DeleteUser(st, "alice"); err == nil || !strings.Contains(err.Error(), "no user") {
 		t.Fatalf("second delete: %v", err)
@@ -120,6 +126,9 @@ func TestPruneUsers(t *testing.T) {
 // until it is added to one of the two lists.
 func TestDeleteUserCoversSchema(t *testing.T) {
 	_, st := usersWithStore(t, "alice")
+	if st.Dialect != "sqlite" {
+		t.Skip("reads the schema through SQLite pragmas")
+	}
 	rows, err := st.DB.Query(`SELECT m.name, p.name FROM sqlite_master m, pragma_table_info(m.name) p WHERE m.type='table'`)
 	if err != nil {
 		t.Fatal(err)

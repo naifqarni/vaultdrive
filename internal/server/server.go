@@ -7,13 +7,11 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/binary"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"log/slog"
 	"net/http"
 	"net/netip"
-	"os"
 	"path/filepath"
 	"runtime/debug"
 	"strings"
@@ -22,6 +20,7 @@ import (
 
 	"github.com/ProtonMail/go-srp"
 
+	"github.com/naifqarni/vaultdrive/internal/blobstore"
 	"github.com/naifqarni/vaultdrive/internal/mail"
 	"github.com/naifqarni/vaultdrive/internal/rts"
 	"github.com/naifqarni/vaultdrive/internal/store"
@@ -48,7 +47,10 @@ const (
 
 // Config holds the server settings.
 type Config struct {
-	DataDir   string
+	DataDir string
+	// Blocks keeps the encrypted file blocks; DataDir/blocks on the local
+	// disk when nil.
+	Blocks    blobstore.Store
 	PublicURL string // external base URL; derived from each request when empty
 	Logger    *slog.Logger
 
@@ -99,6 +101,11 @@ type Config struct {
 	// OrgMaxSpace is the storage, in bytes, an organization shares out
 	// among its members. Zero means 10 TiB.
 	OrgMaxSpace int64
+	// MemberAddresses is how admins name new users: "email" (or empty) for
+	// any email address, such as a work address, and "domain" for an
+	// address on Domain. Only "domain" lets admins make users private,
+	// because the Account app ties both choices to the same plan feature.
+	MemberAddresses string
 
 	// Mailer sends invitation emails (see notify.go); nil sends none.
 	Mailer mail.Sender
@@ -118,6 +125,7 @@ type Config struct {
 type Server struct {
 	cfg    Config
 	st     *store.Store
+	blocks blobstore.Store
 	log    *slog.Logger
 	mux    *http.ServeMux
 	secret []byte
@@ -200,11 +208,14 @@ func New(cfg Config, st *store.Store) (*Server, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := os.MkdirAll(filepath.Join(cfg.DataDir, "blocks"), 0o700); err != nil {
-		return nil, err
+	blocks := cfg.Blocks
+	if blocks == nil {
+		if blocks, err = blobstore.NewDir(filepath.Join(cfg.DataDir, "blocks")); err != nil {
+			return nil, err
+		}
 	}
 	s := &Server{
-		cfg: cfg, st: st, log: cfg.Logger, mux: http.NewServeMux(), secret: secret,
+		cfg: cfg, st: st, blocks: blocks, log: cfg.Logger, mux: http.NewServeMux(), secret: secret,
 		srp: map[string]*srpSession{}, fails: map[string]*failCount{}, buckets: map[string]*bucket{},
 		twoFAFails: map[string]*failCount{}, usedChallenges: map[string]time.Time{},
 	}
@@ -494,9 +505,15 @@ func (s *Server) sessionAlive(uid string) bool {
 	return err == nil
 }
 
-func (s *Server) blockPath(id string) string {
-	sum := sha256.Sum256([]byte(id))
-	return filepath.Join(s.cfg.DataDir, "blocks", hex.EncodeToString(sum[:1]), id)
+// Blocks returns the store that holds the encrypted file blocks.
+func (s *Server) Blocks() blobstore.Store { return s.blocks }
+
+// deleteBlock removes stored block data, logging failures: the caller is
+// already cleaning up after another error or a deleted file.
+func (s *Server) deleteBlock(id string) {
+	if err := s.blocks.Delete(context.Background(), id); err != nil {
+		s.log.Error("remove block", "id", id, "err", err)
+	}
 }
 
 // Routes lists the "METHOD /path" patterns of all JSON endpoints.
