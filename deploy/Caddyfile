@@ -9,7 +9,7 @@
 	# and the CLI call it at the root. deploy/caddyfile_test.go checks that
 	# every route the server registers and every route a client calls is
 	# covered by one of these prefixes.
-	@api path /api/* /internal-api/* /account/* /addresses /addresses/* /auth/* /challenge/* /contacts/* /core/* /data/* /docs/* /domains /domains/* /drive/* /feature/* /importer/* /keys/* /kt/* /members/* /payments/* /reports/* /settings/* /storage/* /tests/* /users /users/* /v4/* /vpn/* /websockets /websockets/*
+	@api path /api/* /internal-api/* /account/* /addresses /addresses/* /auth/* /challenge/* /contacts/* /core/* /data/* /docs/* /domains /domains/* /drive/* /feature/* /importer/* /keys/* /kt/* /members/* /payments/* /permissions/* /reports/* /settings/* /storage/* /tests/* /users /users/* /v4/* /vpn/* /websockets /websockets/*
 
 	route {
 		handle @api {
