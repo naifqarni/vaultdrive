@@ -36,7 +36,7 @@ var errOrgContactReadOnly = errf(http.StatusUnprocessableEntity, codeNotAllowed,
 	"This contact comes from your organization and can't be changed or deleted")
 
 type orgContact struct {
-	MemberID, OrgID, Name, Email string
+	MemberID, OrgID, UserID, Name, Email string
 	Created                      int64
 }
 
@@ -52,7 +52,7 @@ func orgContacts(q querier, userID, email string) ([]orgContact, error) {
 		where = ` AND a.email=? COLLATE NOCASE`
 		args = append(args, email)
 	}
-	rows, err := q.Query(`SELECT m.id, m.org_id, COALESCE(NULLIF(s.display_name,''), NULLIF(u.display_name,''), u.name), a.email, m.created
+	rows, err := q.Query(`SELECT m.id, m.org_id, m.user_id, COALESCE(NULLIF(s.display_name,''), NULLIF(u.display_name,''), u.name), a.email, m.created
 		FROM org_members me
 		JOIN org_members m ON m.org_id=me.org_id AND m.id<>me.id AND m.state=1
 		JOIN users u ON u.id=m.user_id AND u.suspended=0
@@ -67,7 +67,7 @@ func orgContacts(q querier, userID, email string) ([]orgContact, error) {
 	var out []orgContact
 	for rows.Next() {
 		var o orgContact
-		if err := rows.Scan(&o.MemberID, &o.OrgID, &o.Name, &o.Email, &o.Created); err != nil {
+		if err := rows.Scan(&o.MemberID, &o.OrgID, &o.UserID, &o.Name, &o.Email, &o.Created); err != nil {
 			return nil, err
 		}
 		out = append(out, o)
