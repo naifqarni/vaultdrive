@@ -16,13 +16,80 @@ vaultdrive serve -db 'postgres://vault:secret@db:5432/vault?sslmode=require'
 vaultdrive user add -db 'postgres://...' -name alice -email alice@example.com
 ```
 
-The schema is created on start, like SQLite's. It uses a case-insensitive ICU collation (`CREATE COLLATION nocase`), which needs a Postgres built with ICU (the official images and most distributions are). No extensions or superuser rights are needed; the user needs `CREATE` on its schema. Use `search_path` in the URL to put the tables in a schema other than `public`.
+The schema is created and migrated on start, like SQLite's (see [Schema migrations](#schema-migrations)). It uses a case-insensitive ICU collation (`CREATE COLLATION nocase`), which needs a Postgres built with ICU (the official images and most distributions are). No extensions or superuser rights are needed; the user needs `CREATE` on its schema. Use `search_path` in the URL to put the tables in a schema other than `public`.
 
 Notes:
 
 - Postgres runs transactions at READ COMMITTED, where SQLite takes the write lock for the whole transaction. Racing requests on the same folder can therefore interleave differently; unique constraints still hold.
 - Login names and emails compare case-insensitively under Unicode rules on Postgres, and under ASCII rules on SQLite.
-- There is no migration from an existing SQLite database yet.
+- There is no tool yet to move an existing SQLite database to Postgres.
+
+## Schema migrations
+
+The database schema is built by numbered migrations in
+[`internal/store/migrations/`](../internal/store/migrations):
+
+| File | What it is |
+|---|---|
+| `0001_baseline.sql` | The schema as it stood when migrations were introduced. Frozen. |
+| `0002_<name>.sql`, ... | Every later change, applied in order. |
+
+Each migration runs once, inside a transaction that also records it in the
+`schema_migrations` table (`version`, `name`, `applied`), so a migration that fails leaves the
+database at the version before it. Every command that opens the database (`serve`, `user add`,
+`backup`, ...) brings it up to date first.
+
+**Backup before migrating (SQLite).** When there is anything to apply to a SQLite database that already has
+data, the command first writes a copy of it to `DATA/migration-backups/drive-v<old version>-<UTC
+time>.db` (one consistent snapshot, made with `VACUUM INTO`) and logs the path. To undo an
+upgrade, stop the server, put that file back as `DATA/drive.db` (removing `drive.db-wal` and
+`drive.db-shm`), and run the previous vaultdrive version. Blocks are not copied: migrations never
+touch them. Delete old copies when you no longer need them.
+
+**On Postgres** the same migration files run, translated by `pgSchema` (see below), each in
+its own transaction with `schema_migrations` in the current schema. There is no automatic
+copy: take a `pg_dump` before upgrading. Adoption of pre-migration databases is SQLite-only.
+
+**Databases from before migrations** have the baseline's tables but no `schema_migrations`.
+They are adopted as version 1: missing tables and indexes are created, columns that were added
+to existing tables since that database was made are added with `ALTER TABLE` (a `NOT NULL`
+column without a default gets its type's zero value for old rows), and the database is
+recorded at version 1. `TestUpgradeLegacyDatabase` checks this on a database made with the
+schema of the project's first commit: afterwards it has exactly the tables, columns and indexes
+of a new database, and its rows are intact.
+
+**Downgrades are refused.** A database at a version newer than the binary knows is not opened
+(`the database is at schema version N, but this vaultdrive only knows versions up to M`): run
+the newer version, or restore the copy from `migration-backups/`.
+
+To see where a database stands without changing it:
+
+```sh
+vaultdrive migrate -data /data            # "schema version 3 of 3", then any pending ones
+vaultdrive migrate -data /data -apply     # apply now (backup first), instead of on next start
+vaultdrive migrate -db postgres://...     # the same for Postgres
+```
+
+### Changing the schema
+
+Never edit `0001_baseline.sql` or any migration that is on `main`: installed databases already
+ran it. `TestBaselineUnchanged` fails if the baseline changes. Instead:
+
+1. Add the next file, `internal/store/migrations/NNNN_short_name.sql` (four digits, lower snake
+   case). Write plain SQLite SQL that also runs on Postgres after translation (see
+   "Writing SQL that runs on both" below); several statements are fine.
+2. New tables: `CREATE TABLE IF NOT EXISTS ...` and `CREATE INDEX IF NOT EXISTS ...`.
+3. New columns: `ALTER TABLE t ADD COLUMN c ...`. SQLite only adds a `NOT NULL` column with a
+   `DEFAULT`, and cannot add a `PRIMARY KEY` or `UNIQUE` column; for those, create a new table,
+   copy the rows, drop the old one and rename the new one, all in the same file.
+4. Data changes (backfills) go in the same file as the schema change they need.
+5. `go test ./internal/store/` checks the numbering (no duplicates or gaps) and that every
+   migration applies to a fresh database; with `VAULTDRIVE_TEST_POSTGRES` set,
+   `make test-backends` applies them to Postgres too.
+
+Two branches that each add "the next" migration end up with the same number after a merge, and
+the server refuses to start (`numbers must be unique and without gaps`). The branch that merges
+second renumbers its file.
 
 ## S3-compatible block storage
 
@@ -49,7 +116,7 @@ Blocks are still uploaded to and downloaded from this server (clients only know 
 
 ## Writing SQL that runs on both
 
-Handlers write SQLite SQL against `Store.DB`. On Postgres, the driver in `internal/store/postgres.go` translates each statement: `?` and `?N` placeholders, `INSERT OR IGNORE`, `INSERT OR REPLACE` (as an upsert on the primary key), `LIKE` (as a case-insensitive `ILIKE`), and the two-argument `MAX(a, b)`/`MIN(a, b)`. The schema gets `BIGINT` for `INTEGER`, `BYTEA` for `BLOB`, identity columns for `AUTOINCREMENT`, and a `rowid` identity column on every table. Beyond that, keep to SQL both databases share:
+Handlers write SQLite SQL against `Store.DB`. On Postgres, the driver in `internal/store/postgres.go` translates each statement: `?` and `?N` placeholders, `INSERT OR IGNORE`, `INSERT OR REPLACE` (as an upsert on the primary key), `LIKE` (as a case-insensitive `ILIKE`), and the two-argument `MAX(a, b)`/`MIN(a, b)`. Each migration gets `BIGINT` for `INTEGER`, `BYTEA` for `BLOB`, identity columns for `AUTOINCREMENT`, and a `rowid` identity column on every table. Beyond that, keep to SQL both databases share:
 
 - Qualify columns in `ON CONFLICT ... DO UPDATE SET` with the table name when the right-hand side names them (`MAX(t.col, excluded.col)`).
 - `INSERT OR REPLACE` needs a column list, and replaces only on a primary-key conflict on Postgres; prefer `ON CONFLICT(...) DO UPDATE`.

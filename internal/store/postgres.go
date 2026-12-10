@@ -19,8 +19,8 @@ import (
 // The handlers write SQL in the SQLite dialect against Store.DB. Instead of
 // a second copy of every query, a Postgres Store hands out a *sql.DB whose
 // driver translates each statement on the way through (see pgQuery), and
-// the schema is translated once at start (see pgSchema). The translation is
-// small because the code keeps to SQL that both databases share; the parts
+// each schema migration is translated before it runs (see pgSchema). The
+// translation is small because the code keeps to SQL that both databases share; the parts
 // it covers are listed on each function.
 //
 // Differences that remain: Postgres runs transactions at READ COMMITTED
@@ -28,8 +28,23 @@ import (
 // a Unicode collation where SQLite's NOCASE folds only ASCII.
 
 // OpenPostgres opens the Postgres database at dsn (a postgres:// URL or a
-// "key=value" string) and creates the schema in it if needed.
+// "key=value" string) and brings its schema up to date by running the
+// migrations (see migrate.go) through pgSchema.
 func OpenPostgres(dsn string) (*Store, error) {
+	s, err := OpenPostgresReadOnly(dsn)
+	if err != nil {
+		return nil, err
+	}
+	if err := s.migrate(Options{}); err != nil {
+		s.Close()
+		return nil, err
+	}
+	return s, nil
+}
+
+// OpenPostgresReadOnly opens the Postgres database at dsn without changing
+// its schema. For inspecting the schema version.
+func OpenPostgresReadOnly(dsn string) (*Store, error) {
 	cfg, err := pgx.ParseConfig(dsn)
 	if err != nil {
 		return nil, fmt.Errorf("postgres: %w", err)
@@ -40,14 +55,10 @@ func OpenPostgres(dsn string) (*Store, error) {
 		db.Close()
 		return nil, fmt.Errorf("postgres: %w", err)
 	}
-	if _, err := db.Exec(pgSchema(schema)); err != nil {
-		db.Close()
-		return nil, fmt.Errorf("create schema: %w", err)
-	}
 	return &Store{DB: db, Dialect: "postgres"}, nil
 }
 
-// pgSchema translates the SQLite schema:
+// pgSchema translates schema SQL (a migration) from SQLite's dialect:
 //   - every table gets a rowid identity column, standing in for the
 //     implicit rowid of SQLite tables (queries order by it);
 //   - INTEGER becomes BIGINT (sizes and quotas pass 2^31), and an INTEGER
@@ -114,13 +125,18 @@ func pgQuery(q string) string {
 
 var (
 	pkOnce sync.Once
-	pkCols map[string][]string // table -> primary key columns, from the schema
+	pkCols map[string][]string // table -> primary key columns, from the migrations
 )
 
 func primaryKeys() map[string][]string {
 	pkOnce.Do(func() {
 		pkCols = map[string][]string{}
-		for _, m := range reTable.FindAllStringSubmatch(schema, -1) {
+		all, _ := Migrations()
+		var schema strings.Builder
+		for _, m := range all {
+			schema.WriteString(m.SQL + "\n")
+		}
+		for _, m := range reTable.FindAllStringSubmatch(schema.String(), -1) {
 			if t := reTablePK.FindStringSubmatch(m[2]); t != nil {
 				pkCols[m[1]] = splitCols(t[1])
 			} else if c := reColPK.FindStringSubmatch(m[2]); c != nil {

@@ -104,6 +104,19 @@ func TestPostgresReopen(t *testing.T) {
 		if err != nil {
 			t.Fatalf("open %d: %v", i, err)
 		}
+		all, err := Migrations()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if v, err := st.Version(); err != nil || v != len(all) {
+			t.Fatalf("schema version %d of %d: %v", v, len(all), err)
+		}
+		if p, err := st.Pending(); err != nil || len(p) != 0 {
+			t.Fatalf("pending after open: %v %v", p, err)
+		}
+		if has, err := st.HasData(); err != nil || !has {
+			t.Fatalf("HasData: %v %v", has, err)
+		}
 		a, err := st.Secret("x")
 		if err != nil {
 			t.Fatal(err)

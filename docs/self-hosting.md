@@ -290,6 +290,18 @@ sign up (`https://account.ranlab.dev/drive/signup`), and back to Drive already s
 The standalone build above (its own `/login` page, one host) keeps working; use one or the
 other.
 
+## Monitoring
+
+| Flag (env) | Effect |
+|---|---|
+| `-log-format json` (`VAULTDRIVE_LOG_FORMAT`) | structured JSON logs for a log collector; `text` by default |
+| `-access-log` (`VAULTDRIVE_ACCESS_LOG`) | one line per request: request ID, route pattern, status, API code, duration, bytes, user ID, client address. Raw paths are never logged, since they can hold public-link tokens |
+| `-metrics-addr 127.0.0.1:9090` (`VAULTDRIVE_METRICS_ADDR`) | Prometheus metrics at `/metrics` on their own listener; keep it off the public network |
+
+Every response carries an `X-Request-ID` header. A request ID sent by a trusted proxy (`-trusted-proxies`) is kept, so one ID follows a request from the proxy's log to the server's. Load balancers can probe `GET /healthz` (the process is up) and `GET /readyz` (the database answers).
+
+The main metrics are `vaultdrive_http_requests_total{route,status,code}`, `vaultdrive_http_request_duration_seconds{route}`, `vaultdrive_http_in_flight`, `vaultdrive_auth_logins_total{result}`, `vaultdrive_auth_refreshes_total{result}`, `vaultdrive_sessions_ended_total{reason}` and database pool gauges. A rise in refreshes with `result="invalid"` is what unexpected sign-outs look like.
+
 ## Backups
 
 All state is in the data volume: `drive.db` (SQLite in WAL mode) and `blocks/`, the encrypted
@@ -342,9 +354,12 @@ docker compose up -d --build
 docker compose ps                                    # wait for (healthy)
 ```
 
-The schema is created with `CREATE TABLE IF NOT EXISTS` and new tables are added at the end,
-so an upgrade needs no migration step. Going back to an older version is not supported: restore
-the backup taken before the upgrade instead.
+On start, the new version migrates the database schema if it needs to. Before it changes
+anything it writes a copy of the old database to `/data/migration-backups/` and logs the path;
+see [storage.md](storage.md#schema-migrations). `docker compose exec vaultdrive vaultdrive
+migrate` shows the schema version. Going back to an older version is not supported, and an
+older version refuses to open a database a newer one has migrated: restore the backup taken
+before the upgrade instead.
 
 Update Caddy with `docker compose pull caddy && docker compose up -d caddy`.
 
@@ -387,4 +402,5 @@ WantedBy=multi-user.target
 | `vaultdrive serve` | Runs the server. |
 | `vaultdrive user add -name NAME -email EMAIL [-quota-gb N]` | Creates an account. |
 | `vaultdrive backup -out DIR` | Writes a consistent backup of the data directory to `DIR`. |
+| `vaultdrive migrate [-apply]` | Shows the database schema version and pending migrations; `-apply` applies them (after a backup copy). Every other command migrates on start anyway. |
 | `vaultdrive healthcheck [-url URL]` | Exits 0 when the server answers its ping route. The image's `HEALTHCHECK` uses it. |
