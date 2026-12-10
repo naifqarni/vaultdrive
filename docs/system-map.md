@@ -87,7 +87,7 @@ exists in one part and not in the next.
 | No single sign-on | `GET /core/v4/saml/configs` answers an empty list; `/auth/v4/devices` is refused on purpose |
 | No directory provisioning (SCIM) | Not implemented |
 | No groups | `GET /core/v4/groups` answers an empty list |
-| No organization shared drives | `POST /drive/organization/volumes` is refused; clients call three routes for it |
+| Organization shared drives have no screen | The three `/drive/organization/volumes` routes work (`internal/server/org_volumes.go`); the pinned web client never calls them |
 | No organization sharing policy | Sharing code never reads the tenant |
 | The tenant boundary is enforced one handler at a time | `tenant_id` is on `users` and `volumes` only, used by the rate limit and the audit log |
 | No password reset by email, no admin reminder emails | Both refused, from before the mailer existed |
@@ -143,7 +143,7 @@ source before any code, like every other route.
 |---|---|---|
 | Directory | Members and address keys | Contacts routes |
 | Teams | Groups plus share membership | `/core/v4/groups` |
-| Shared drives owned by the organization | A volume owned by the organization, its key under the organization key | `/drive/organization/volumes` |
+| Shared drives owned by the organization | A volume with `org_id` set and its own allowance; its main share is encrypted to the administrator who holds it, and people join as members of that share | `/drive/organization/volumes` (built on the server) |
 | Organization activity, and an audit page for admins | The record of facts in rule 4 | The Activity page is ours; the audit page is new |
 
 ### The account on its own

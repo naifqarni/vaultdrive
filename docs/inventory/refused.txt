@@ -6,7 +6,6 @@
 # MDM login: no managed devices here.
 POST /vpn/v1/business/mdm-login
 # Organization shared volumes: not offered yet (docs/system-map.md, step 12).
-POST /drive/organization/volumes
 # Accounts are deleted by the server operator.
 GET /core/v4/users/delete
 # Key transparency: the server publishes no epochs.

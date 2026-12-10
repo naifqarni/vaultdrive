@@ -449,15 +449,10 @@ func (s *Server) checkVerifier(id, token string, code []byte) error {
 	return nil
 }
 
-// quotaLeft fails when storing size more bytes would exceed the owner's quota.
+// quotaLeft fails when storing size more bytes would exceed the quota the
+// volume counts against (volumeSpace).
 func (s *Server) quotaLeft(volumeID string, size int64) error {
-	var userID string
-	var maxSpace int64
-	if err := s.st.DB.QueryRow(`SELECT u.id, u.max_space FROM users u JOIN volumes v ON v.user_id=u.id WHERE v.id=?`, volumeID).
-		Scan(&userID, &maxSpace); err != nil {
-		return err
-	}
-	used, err := s.usedSpace(s.st.DB, userID)
+	used, maxSpace, err := s.volumeSpace(s.st.DB, volumeID)
 	if err != nil {
 		return err
 	}

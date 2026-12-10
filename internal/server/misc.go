@@ -255,12 +255,8 @@ func (s *Server) copyLink(c *ctx) (J, error) {
 		return nil, err
 	}
 	targetVolume := target.volumeID
-	// The copy is stored on the target volume, so it counts against the quota
-	// of that volume's owner.
-	var targetOwner string
-	if err := s.st.DB.QueryRow(`SELECT user_id FROM volumes WHERE id=?`, targetVolume).Scan(&targetOwner); err != nil {
-		return nil, err
-	}
+	// The copy is stored on the target volume, so it counts against that
+	// volume's quota (volumeSpace).
 	pick := func(sent *string, old sql.NullString) any {
 		if sent != nil && *sent != "" {
 			return *sent
@@ -323,7 +319,7 @@ func (s *Server) copyLink(c *ctx) (J, error) {
 			return err
 		}
 
-		var size, maxSpace int64
+		var size int64
 		for _, l := range tree {
 			var n int64
 			if err := tx.QueryRow(`SELECT COALESCE(SUM(size),0) FROM blocks WHERE revision_id=? AND uploaded=1`,
@@ -332,10 +328,7 @@ func (s *Server) copyLink(c *ctx) (J, error) {
 			}
 			size += n
 		}
-		if err := tx.QueryRow(`SELECT max_space FROM users WHERE id=?`, targetOwner).Scan(&maxSpace); err != nil {
-			return err
-		}
-		used, err := s.usedSpace(tx, targetOwner)
+		used, maxSpace, err := s.volumeSpace(tx, targetVolume)
 		if err != nil {
 			return err
 		}

@@ -334,6 +334,7 @@ POST /drive/blocks
 POST /drive/devices
 POST /drive/health/hash-check
 POST /drive/migrations/shareaccesswithnode
+POST /drive/organization/volumes
 POST /drive/photos/migrate-legacy
 POST /drive/photos/recently-accessed-items
 POST /drive/photos/volumes
