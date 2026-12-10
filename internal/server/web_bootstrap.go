@@ -6,6 +6,9 @@ package server
 // some of them as required: a 404 from payments/v6/plans/entitlements, for
 // one, crashes the app ("Something went wrong"). Each answers with the
 // empty value the client expects.
+// noProductEvents is the event cursor of the apps this server does not serve.
+const noProductEvents = "vaultdrive-none"
+
 func (s *Server) webBootstrapRoutes() {
 	// The last cancelled subscription, for win-back offers: none.
 	s.handle("GET /payments/v6/subscription/latest", true, func(c *ctx) (J, error) {
@@ -53,6 +56,29 @@ func (s *Server) webBootstrapRoutes() {
 	s.handle("GET /core/v4/addresses/allowAddressDeletion", true, func(c *ctx) (J, error) {
 		return J{"AddressDeletion": J{"Allow": false}}, nil
 	})
+	// Invoices: none, nothing is ever billed. The Account dashboard shows
+	// "Unknown endpoint" when this is missing (found on the live alpha).
+	for _, v := range []string{"v4", "v5"} {
+		s.handle("GET /payments/"+v+"/invoices", true, func(c *ctx) (J, error) {
+			return J{"Invoices": []J{}, "Total": 0}, nil
+		})
+	}
+	// Calendars: none, Calendar is not served.
+	s.handle("GET /calendar/v1", true, func(c *ctx) (J, error) {
+		return J{"Calendars": []J{}}, nil
+	})
+	// Event loops of Mail, Contacts and Calendar, which this server does not
+	// serve: a fixed cursor that never has news.
+	for _, app := range []string{"mail", "contacts", "calendar"} {
+		for _, v := range []string{"v4", "v5", "v6"} {
+			s.handle("GET /"+app+"/"+v+"/events/latest", true, func(c *ctx) (J, error) {
+				return J{"EventID": noProductEvents}, nil
+			})
+			s.handle("GET /"+app+"/"+v+"/events/{id}", true, func(c *ctx) (J, error) {
+				return J{"EventID": noProductEvents, "More": 0, "Refresh": 0}, nil
+			})
+		}
+	}
 	// Client-side usage metrics: accepted and dropped.
 	s.handle("POST /feature/v2/frontend/client/metrics", false, func(c *ctx) (J, error) {
 		return J{}, nil
