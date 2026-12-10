@@ -331,7 +331,7 @@ func (s *Server) requestBlockUpload(c *ctx) (J, error) {
 		}
 		// Asking again for the same index replaces the earlier, unfinished block.
 		add := func(kind, idx int, encSig *string, verifier any) (string, error) {
-			if _, err := tx.Exec(`UPDATE blocks SET revision_id='' WHERE revision_id=? AND kind=? AND idx=?`, rev.ID, kind, idx); err != nil {
+			if _, err := tx.Exec(detachBlocks+`revision_id=? AND kind=? AND idx=?`, rev.ID, kind, idx); err != nil {
 				return "", err
 			}
 			id := store.NewID()
@@ -758,7 +758,7 @@ func (s *Server) deleteRevision(c *ctx) (J, error) {
 		if rev.State == revActive {
 			return errf(422, codeInvalidRequirements, "The active revision cannot be deleted")
 		}
-		if _, err := tx.Exec(`UPDATE blocks SET revision_id='' WHERE revision_id=?`, rev.ID); err != nil {
+		if _, err := tx.Exec(detachBlocks+`revision_id=?`, rev.ID); err != nil {
 			return err
 		}
 		_, err = tx.Exec(`DELETE FROM revisions WHERE id=?`, rev.ID)

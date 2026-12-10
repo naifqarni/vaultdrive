@@ -109,7 +109,7 @@ func (s *Server) CollectGarbage() (GCStats, error) {
 			return err
 		}
 		// Blocks of revisions that disappeared without detaching them.
-		_, err = tx.Exec(`UPDATE blocks SET revision_id='' WHERE revision_id<>''
+		_, err = tx.Exec(detachBlocks + `revision_id<>''
 			AND NOT EXISTS (SELECT 1 FROM revisions r WHERE r.id=blocks.revision_id)`)
 		return err
 	})
