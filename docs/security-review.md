@@ -29,7 +29,7 @@ Regression tests for every fixed finding are in `internal/server/security_test.g
 | 8 | New primary address key accepted without a password proof | Medium | Fixed in #32 |
 | 9 | Metadata is not counted against quota and fields have no size limits | Medium | Fixed in #32 |
 | 10 | Storage tokens are reusable for 6 hours and not bound to a session | Low | Fixed in #65 |
-| 11 | External sign-up claims any email address without verification | Low | Open |
+| 11 | External sign-up claims any email address without verification | Low | Fixed in #65 (when mail is configured) |
 | 12 | Public URLs and sign-up domain derived from the Host header | Low | Fixed in #65 |
 | 13 | Members keep access to a shared folder after the owner trashes it | Low | Fixed in #65 |
 | 14 | Public-link path walk can return IDs above a member's share | Low | Fixed in #65 |
@@ -180,14 +180,20 @@ loses access keeps a download URL only until it expires (at most an hour),
 and only for ciphertext they could already decrypt. Test:
 `TestStorageTokenLifetimeAndSession`.
 
-### 11. Unverified external sign-up (Low)
+### 11. Unverified external sign-up (Low, fixed when mail is configured)
 
-With `AllowSignup`, `POST /core/v4/users/external` creates an account for any
-email address without proving ownership. Invitations are addressed by email,
-so someone who registers `victim@example.com` first receives what others
-share with that address. There is no mail service to verify with; the
-safest default is to leave external sign-up off unless the operator trusts
-the people who can reach the server.
+With a mailer configured (`VAULTDRIVE_SMTP_*`), `POST /core/v4/users/external`
+needs proof that the person owns the address. It uses Proton's human
+verification by email, which the apps implement: sign-up answers 9001 with
+the `email` method, `POST /core/v4/users/code` mails a 6-digit code to the
+address, and the retried sign-up carries `address:code` in the
+`x-pm-human-verification-token` headers (or `Token` and `TokenType` in the
+body). The verified address must be the one registered. Codes last 10
+minutes, are kept hashed in memory and are spent by the sign-up. An address
+gets at most 5 codes and 5 wrong guesses per 15 minutes. Without a mailer
+nothing is verified, as before, so external sign-up should stay off on such
+servers unless the operator trusts everyone who can reach them. Test:
+`TestExternalSignupEmailVerification`.
 
 ### 12. Host header (Low, fixed)
 

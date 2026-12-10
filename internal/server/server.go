@@ -140,6 +140,9 @@ type Server struct {
 	// usedChallenges holds WebAuthn challenges that were already answered,
 	// until they expire.
 	usedChallenges map[string]time.Time
+	// emailCodes holds sign-up email verification codes by address
+	// (email_verify.go).
+	emailCodes map[string]*emailCode
 }
 
 type srpSession struct {

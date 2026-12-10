@@ -44,6 +44,8 @@ func (s *Server) accountSignupRoutes() {
 	s.handle("GET /core/v4/users/availableExternal", false, s.emailAvailable)
 	s.handle("POST /core/v4/users", false, s.createUser)
 	s.handle("POST /core/v4/users/external", false, s.createUserExternal)
+	s.handle("POST /core/v4/users/code", false, s.sendSignupCode)
+	s.handle("PUT /core/v4/users/check", false, s.checkSignupCode)
 	s.handle("POST /core/v4/addresses/setup", true, s.setupAddress)
 	s.handle("POST /core/v4/keys/setup", true, s.setupKeys)
 	s.handle("POST /core/v4/validate/email", false, func(c *ctx) (J, error) {
@@ -172,6 +174,9 @@ type signupRequest struct {
 	// Without it the client creates the address later (addresses/setup).
 	Domain string
 	Auth   *srpAuth
+	// Token and TokenType carry a human verification token in the body;
+	// for email it is "address:code" (email_verify.go).
+	Token, TokenType string
 }
 
 func (s *Server) signupAllowed() error {
@@ -217,6 +222,9 @@ func (s *Server) createUserExternal(c *ctx) (J, error) {
 	email := strings.TrimSpace(req.Email)
 	if !strings.Contains(email, "@") || len(email) > 254 {
 		return nil, errf(http.StatusUnprocessableEntity, codeInvalidValue, "Invalid email address")
+	}
+	if err := s.requireEmailVerification(c, email, req.Token, req.TokenType); err != nil {
+		return nil, err
 	}
 	return s.insertSignup(c, email, email, req.Auth)
 }
