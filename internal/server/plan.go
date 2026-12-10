@@ -37,15 +37,16 @@ const (
 )
 
 // planTitles are the names the apps show for the plans an operator is likely
-// to pick. Others are shown by their plan name.
+// to pick. Others are shown by their plan name. "{brand}" is replaced by the
+// server's brand name (Config.BrandName).
 var planTitles = map[string]string{
-	"bundlepro2024": "Proton Business Suite",
-	"bundlebiz2025": "Proton Business",
+	"bundlepro2024": "{brand} Business Suite",
+	"bundlebiz2025": "{brand} Business",
 	"drivebiz2024":  "Drive Professional",
-	"visionary2022": "Proton Visionary",
-	"family2022":    "Proton Family",
-	"duo2024":       "Proton Duo",
-	"bundle2022":    "Proton Unlimited",
+	"visionary2022": "{brand} Visionary",
+	"family2022":    "{brand} Family",
+	"duo2024":       "{brand} Duo",
+	"bundle2022":    "{brand} Unlimited",
 	"drive2022":     "Drive Plus 200 GB",
 }
 
@@ -81,7 +82,7 @@ func (s *Server) plan() planInfo {
 	if p.OrgMaxSpace <= 0 {
 		p.OrgMaxSpace = defaultOrgMaxSpace
 	}
-	if p.Title = planTitles[name]; p.Title == "" {
+	if p.Title = strings.ReplaceAll(planTitles[name], "{brand}", s.brand()); p.Title == "" {
 		p.Title = name
 	}
 	return p
