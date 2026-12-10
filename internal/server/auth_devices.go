@@ -447,13 +447,9 @@ func (p prefixScan) Scan(dest ...any) error {
 	return p.row.Scan(append([]any{p.first}, dest...)...)
 }
 
-// memberDevice loads a device of a member of the caller's organization,
-// for an administrator.
-func (c *ctx) memberDevice(q querier, deviceID, memberID string) (orgMembership, authDevice, string, error) {
-	org, err := c.requireOrgAdmin()
-	if err != nil {
-		return org, authDevice{}, "", err
-	}
+// memberDevice loads a device of a member of an administrator's
+// organization. With a member ID the device must be that member's.
+func memberDevice(q querier, org orgMembership, deviceID, memberID string) (authDevice, string, error) {
 	query := `SELECT m.id, ` + prefixColumns("d", authDeviceColumns) + ` FROM auth_devices d
 		JOIN org_members m ON m.user_id=d.user_id WHERE d.id=? AND m.org_id=?`
 	args := []any{deviceID, org.id}
@@ -464,16 +460,20 @@ func (c *ctx) memberDevice(q querier, deviceID, memberID string) (orgMembership,
 	var found string
 	d, err := scanAuthDevice(prefixScan{q.QueryRow(query, args...), &found})
 	if errors.Is(err, sql.ErrNoRows) {
-		return org, d, "", errAuthDeviceNotFound
+		return d, "", errAuthDeviceNotFound
 	}
-	return org, d, found, err
+	return d, found, err
 }
 
 func (s *Server) getMemberAuthDevice(c *ctx) (J, error) {
 	if c.r.PathValue("id") != "devices" {
 		return nil, errNotFound
 	}
-	_, d, memberID, err := c.memberDevice(s.st.DB, c.r.PathValue("deviceId"), "")
+	org, err := c.requireOrgAdmin()
+	if err != nil {
+		return nil, err
+	}
+	d, memberID, err := memberDevice(s.st.DB, org, c.r.PathValue("deviceId"), "")
 	if err != nil {
 		return nil, err
 	}
@@ -503,9 +503,13 @@ func (s *Server) resetMemberAuthDevice(c *ctx) (J, error) {
 			return nil, err
 		}
 	}
+	org, err := c.requireOrgAdmin()
+	if err != nil {
+		return nil, err
+	}
 	var userID, keep string
-	err := s.st.TxContext(c.Context(), func(tx *sql.Tx) error {
-		org, d, _, err := c.memberDevice(tx, req.AuthDeviceID, c.r.PathValue("id"))
+	err = s.st.TxContext(c.Context(), func(tx *sql.Tx) error {
+		d, _, err := memberDevice(tx, org, req.AuthDeviceID, c.r.PathValue("id"))
 		if err != nil {
 			return err
 		}
@@ -596,7 +600,11 @@ func (s *Server) endUserSessionsExcept(c *ctx, userID, keep string) error {
 }
 
 func (s *Server) rejectMemberAuthDevice(c *ctx) (J, error) {
-	org, d, _, err := c.memberDevice(s.st.DB, c.r.PathValue("deviceId"), c.r.PathValue("id"))
+	org, err := c.requireOrgAdmin()
+	if err != nil {
+		return nil, err
+	}
+	d, _, err := memberDevice(s.st.DB, org, c.r.PathValue("deviceId"), c.r.PathValue("id"))
 	if err != nil {
 		return nil, err
 	}
