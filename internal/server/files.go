@@ -476,7 +476,7 @@ func (s *Server) checkVerifier(id, token string, code []byte) error {
 	defer f.Close()
 	head := make([]byte, len(code))
 	n, err := io.ReadFull(f, head)
-	if err != nil && err != io.ErrUnexpectedEOF && err != io.EOF {
+	if err != nil && !errors.Is(err, io.ErrUnexpectedEOF) && !errors.Is(err, io.EOF) {
 		return err
 	}
 	return verifyBlockHead(head[:n], token, code)
