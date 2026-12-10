@@ -38,7 +38,7 @@
 #     (web/scripts/office.mjs, web/office). The editor's files are downloaded at pinned versions
 #     and checksums by web/office/install.sh into drive/assets/office.
 #   - Files look: Drive's file pages laid out like Nextcloud Files, for people moving from
-#     Nextcloud; styles only (web/scripts/files-look.mjs, web/files-look).
+#     Nextcloud, with Recent and Favorites (web/scripts/files-look.mjs, web/files-look).
 #   - Optional branding: with BRAND_DOMAIN (and BRAND_NAME) set, e2e/scripts/brand.mjs replaces
 #     Proton's names, logos and links.
 #   - Minimal UI: web/scripts/minimal.mjs takes out Proton's other products (app switcher, footer
