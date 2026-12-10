@@ -178,7 +178,7 @@ func TestMultiUser(t *testing.T) {
 	alice.refused("POST", "/core/v4/members", J{"Name": "Bob", "Private": 0, "MaxSpace": 1 << 50, "Auth": bobAuth}, 422, 2011)
 	alice.refused("POST", "/core/v4/members", J{"Name": " ", "Private": 0, "MaxSpace": 1 << 30, "Auth": bobAuth}, 422, 2001)
 	alice.ok("POST", "/core/v4/members/addresses/available", J{"Local": "bob", "Domain": dom})
-	alice.refused("POST", "/core/v4/members/addresses/available", J{"Local": "bob", "Domain": "elsewhere.test"}, 422, 2001)
+	alice.refused("POST", "/core/v4/members/addresses/available", J{"Local": "bob@", "Domain": "elsewhere.test"}, 422, 2001)
 	bob := alice.ok("POST", "/core/v4/members", J{"Name": "Bob", "Private": 0, "MaxSpace": 1 << 30, "MaxVPN": 0, "MaxAI": 0, "TemporaryPassword": false, "Auth": bobAuth})["Member"].(J)
 	bobID := bob["ID"].(string)
 	if bob["Role"].(float64) != 1 || bob["State"].(float64) != 1 || bob["Self"].(float64) != 0 || len(bob["Keys"].([]any)) != 0 || bob["MaxSpace"].(float64) != 1<<30 {

@@ -94,6 +94,11 @@ type Config struct {
 	// OrgMaxSpace is the storage, in bytes, an organization shares out
 	// among its members. Zero means 10 TiB.
 	OrgMaxSpace int64
+	// MemberAddresses is how admins name new users: "email" (or empty) for
+	// any email address, such as a work address, and "domain" for an
+	// address on Domain. Only "domain" lets admins make users private,
+	// because the Account app ties both choices to the same plan feature.
+	MemberAddresses string
 
 	// Mailer sends invitation emails (see notify.go); nil sends none.
 	Mailer mail.Sender
