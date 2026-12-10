@@ -33,6 +33,8 @@
 #     (web/scripts/layout-fixes.mjs).
 #   - Activity: one page Proton's Drive does not have, who did what and when, with its own
 #     sidebar entry and route (web/scripts/activity.mjs, web/activity).
+#   - Shared drives: one more page of our own, the drives that belong to the organization
+#     (web/scripts/shared-drives.mjs, web/shared-drives).
 #   - Files look: Drive's file pages laid out like Nextcloud Files, for people moving from
 #     Nextcloud; styles only (web/scripts/files-look.mjs, web/files-look).
 #   - Optional branding: with BRAND_DOMAIN (and BRAND_NAME) set, e2e/scripts/brand.mjs replaces
@@ -137,6 +139,7 @@ build_drive() {
     node "$repo/web/scripts/teams.mjs" "$src"
     node "$repo/web/scripts/layout-fixes.mjs" "$src"
     node "$repo/web/scripts/activity.mjs" "$src"
+    node "$repo/web/scripts/shared-drives.mjs" "$src"
     node "$repo/web/scripts/files-look.mjs" "$src"
     node "$repo/web/scripts/add-arabic.mjs" "$src" account drive
 

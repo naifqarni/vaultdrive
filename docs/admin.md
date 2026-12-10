@@ -224,6 +224,21 @@ organization and not to a person.
   goes to another administrator who is a member of it. If there is none,
   the removal is refused until one is added.
 - A member who leaves the organization loses their membership of its drives.
-- The web client pinned in `e2e/` has no screen for shared drives yet; a
-  member reaches a drive they were invited to under "Shared with me".
+- The web client has a **Shared drives** page in the sidebar
+  (`web/shared-drives`, patched in by `web/scripts/shared-drives.mjs`). It
+  lists the drives a person can open. Administrators also see the drives
+  they are not a member of, by name, and get **New shared drive** (name and
+  size in GB). The administrator who holds a drive gets **Share** on it,
+  which is the same dialog as for any folder: add people, choose view or
+  edit. Opening a drive shows it like any shared folder.
+- A drive made on that page has its share passphrase encrypted to the root
+  folder's key as well as to the administrator, like any shared folder.
+  Proton's Share dialog needs that. A drive made straight through the route
+  with the passphrase encrypted to the administrator only still works, but
+  has to be shared through the invitation routes.
+- The list (`GET /drive/organization/volumes`) gives each drive's root
+  folder as `LinkID`, and `Holder` for the administrator who holds it. The
+  root folder of a drive carries a `Membership` block for its holder, since
+  clients take a volume that is not "My files" and has no membership for a
+  synced computer, which is read-only.
 - There is no route to delete a shared drive or change its allowance yet.

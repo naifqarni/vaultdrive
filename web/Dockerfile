@@ -20,6 +20,7 @@ COPY web/build.sh web/
 COPY web/scripts web/scripts
 COPY web/locales web/locales
 COPY web/activity web/activity
+COPY web/shared-drives web/shared-drives
 COPY web/files-look web/files-look
 ARG BRAND_DOMAIN=
 ARG BRAND_NAME=

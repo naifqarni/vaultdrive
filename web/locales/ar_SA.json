@@ -15269,6 +15269,44 @@
 "Apps": [
 "التطبيقات"
 ]
+},
+"vd:SharedDrives": {
+"Shared drives": [
+"الأقراص المشتركة"
+],
+"New shared drive": [
+"قرص مشترك جديد"
+],
+"Shared drive created": [
+"تم إنشاء القرص المشترك"
+],
+"Name": [
+"الاسم"
+],
+"Storage (GB)": [
+"مساحة التخزين (جيجابايت)"
+],
+"Taken from your organization's storage.": [
+"تُخصم من مساحة تخزين مؤسستك."
+],
+"Cancel": [
+"إلغاء"
+],
+"Create": [
+"إنشاء"
+],
+"You are not a member": [
+"لست عضوًا"
+],
+"Share": [
+"مشاركة"
+],
+"No shared drives yet. A shared drive belongs to your organization, not to one person. Create one, open it, and share it with the people who need it.": [
+"لا توجد أقراص مشتركة بعد. القرص المشترك ملك لمؤسستك وليس لشخص واحد. أنشئ قرصًا وافتحه وشاركه مع من يحتاجه."
+],
+"No shared drives yet. Drives your organization shares with you show up here.": [
+"لا توجد أقراص مشتركة بعد. تظهر هنا الأقراص التي تشاركها مؤسستك معك."
+]
 }
 },
 "headers": {

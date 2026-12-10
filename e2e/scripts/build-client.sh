@@ -52,6 +52,8 @@ if [ -n "${BRAND_DOMAIN:-}" ]; then
 fi
 # The Activity page (web/scripts/activity.mjs).
 node "$here/../web/scripts/activity.mjs" "$src"
+# The Shared drives page (web/scripts/shared-drives.mjs).
+node "$here/../web/scripts/shared-drives.mjs" "$src"
 # Teams: the contact group editor's "Share with members as a team" checkbox.
 node "$here/../web/scripts/teams.mjs" "$src"
 # The production patches web/build.sh also applies: layout fixes, the Files page look, Arabic.

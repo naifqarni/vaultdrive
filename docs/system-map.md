@@ -87,7 +87,6 @@ exists in one part and not in the next.
 | No single sign-on | `GET /core/v4/saml/configs` answers an empty list; `/auth/v4/devices` is refused on purpose |
 | No directory provisioning (SCIM) | Not implemented |
 | No groups | `GET /core/v4/groups` answers an empty list |
-| Organization shared drives have no screen | The three `/drive/organization/volumes` routes work (`internal/server/org_volumes.go`); the pinned web client never calls them |
 | No organization sharing policy | Sharing code never reads the tenant |
 | The tenant boundary is enforced one handler at a time | `tenant_id` is on `users` and `volumes` only, used by the rate limit and the audit log |
 | No password reset by email, no admin reminder emails | Both refused, from before the mailer existed |
