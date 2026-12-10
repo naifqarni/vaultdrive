@@ -284,11 +284,12 @@ test('d. edit the user (name, storage, admin and back)', async () => {
     await expect(memberRow(page)).toContainText('Admin', { timeout: 30_000 });
     await expect(memberRow(page)).toContainText(member.renamed);
     await expect(memberRow(page)).toContainText('3.00 GB');
-    // The user's own email is their address.
+    // The user's own email is their address: "External", not "Orphan".
     await memberAction(page, /^Edit/);
     dialog = page.getByRole('dialog').filter({ hasText: 'Edit user' });
     await expect(dialog.getByText(memberEmail())).toBeVisible();
     await expect(dialog.getByText('Orphan', { exact: false })).toHaveCount(0);
+    await expect(dialog.getByText('External', { exact: true })).toBeVisible();
 
     // Back to a plain member: the app asks to confirm, then for the password.
     await dialog.locator('label[for=admin-toggle]').first().click();
