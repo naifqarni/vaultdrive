@@ -32,6 +32,11 @@ export interface Watermark {
     applies(surface: Surface): boolean;
     /** The text to draw, one string per line. */
     lines(fileName?: string): string[];
+    /**
+     * For an exempt owner, what others see, to show as a clearly labelled sample on screen. Never
+     * burn it into files or prints.
+     */
+    ownerSample?: Watermark;
 }
 
 const enc = encodeURIComponent;
@@ -45,7 +50,11 @@ function basePath(item: ItemRef): string {
 export function toWatermark(res: WatermarkResponse): Watermark {
     const policy = normalizePolicy(res.Watermark?.Policy);
     const viewer = res.Viewer;
+    const sample = res.Watermark?.Exempt ? res.Watermark.OwnerSample : undefined;
     return {
+        ownerSample: sample
+            ? toWatermark({ Watermark: { Policy: sample, Source: res.Watermark.Source, ShareID: res.Watermark.ShareID, Exempt: false }, Viewer: viewer })
+            : undefined,
         policy,
         viewer,
         source: res.Watermark?.Source ?? 'none',
