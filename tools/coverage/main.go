@@ -76,7 +76,7 @@ func area(route string) string {
 		return "Docs (documents, comments, real-time)"
 	}
 	if (seg[0] == "core" && len(seg) > 2 && (seg[2] == "organizations" || seg[2] == "members" || p == "/core/v4/users/invitations" || strings.HasPrefix(p, "/core/v4/users/invitations/"))) ||
-		seg[0] == "members" || seg[0] == "domains" {
+		seg[0] == "members" || seg[0] == "domains" || seg[0] == "permissions" {
 		return "Organizations and multi-user"
 	}
 	if seg[0] != "drive" {

@@ -71,10 +71,12 @@ def main():
     keep, out = [], defaultdict(list)
     for r in sweep:
         path = r.split(" ", 1)[1]
+        if norm(r) in known:
+            continue  # listed for the Web client already, so in scope
         why = None if r in STARTUP else next((w for rx, w in OUT if re.search(rx, path)), None)
         if why:
             out[why].append(r)
-        elif norm(r) not in known:
+        else:
             keep.append(r)
     with open("docs/inventory/web-shared-api.txt", "w", encoding="utf-8") as f:
         f.write(

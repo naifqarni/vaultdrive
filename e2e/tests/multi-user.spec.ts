@@ -139,6 +139,9 @@ const signInAccount = async (page: Page, user: string, pass: string) => {
     await page.waitForURL(/\/u\/\d|\/apps/, { timeout: 60_000 });
 };
 
+let orgSetUpThisRun = false;
+const adminStorageChecked = () => orgSetUpThisRun;
+
 const openUsers = async (page: Page) => {
     await page.goto(`${accountURL}/u/0/drive/users-addresses`);
     await expect(page.getByRole('button', { name: 'Add user', exact: true })).toBeVisible({ timeout: 30_000 });
@@ -240,16 +243,27 @@ test('b. set up the organization', async () => {
     const users = page.getByRole('link', { name: 'Users and addresses' });
     await expect(enable.or(users).first()).toBeVisible({ timeout: 30_000 });
     if (await enable.isVisible()) {
+        orgSetUpThisRun = true;
         await enable.click();
         await reauth(page);
         await page.locator('#organization-name').fill(`Vault Org ${run}`);
         await page.getByRole('dialog').getByRole('button', { name: 'Submit' }).click();
-        // Storage for the admin: the default share.
-        await expect(page.getByText('Allocate storage')).toBeVisible();
-        await page.getByRole('dialog').getByRole('button', { name: 'Submit' }).click();
+        // Storage for the admin: 7 GB of the organization's pool. The app saves it with
+        // PUT core/v4/members/{id}/quota before it says the organization is active, so wait
+        // for that before leaving the page.
+        const storage = page.getByRole('dialog').filter({ hasText: 'Allocate storage' });
+        await expect(storage).toBeVisible();
+        await storage.locator('input[id^=id-]').first().fill('7');
+        await storage.getByRole('button', { name: 'Submit' }).click();
+        await expect(page.getByText('Organization activated')).toBeVisible({ timeout: 30_000 });
+        await expect(storage).toBeHidden({ timeout: 30_000 });
     }
     await openUsers(page);
-    await expect(page.getByRole('row').filter({ hasText: username })).toBeVisible();
+    const self = page.getByRole('row').filter({ hasText: username });
+    await expect(self).toBeVisible();
+    if (adminStorageChecked()) {
+        await expect(self).toContainText('7.00 GB');
+    }
 });
 
 test('c. add a user', async () => {

@@ -391,7 +391,7 @@ func (s *Server) leaveOrganization(c *ctx) (J, error) {
 		if err := stripOrgAccess(tx, m.id, c.userID); err != nil {
 			return err
 		}
-		for _, q := range []string{`DELETE FROM org_members WHERE id=?`, `DELETE FROM org_unprivatizations WHERE member_id=?`, `DELETE FROM org_invited_members WHERE member_id=?`} {
+		for _, q := range []string{`DELETE FROM org_members WHERE id=?`, `DELETE FROM org_unprivatizations WHERE member_id=?`, `DELETE FROM org_invited_members WHERE member_id=?`, `DELETE FROM org_role_assignments WHERE member_id=?`} {
 			if _, err := tx.Exec(q, m.memberID); err != nil {
 				return err
 			}
@@ -1163,9 +1163,11 @@ func (s *Server) setMemberRole(c *ctx) (J, error) {
 		if !r.userID.Valid {
 			return errf(http.StatusUnprocessableEntity, codeNotAllowed, "The user has not joined yet")
 		}
+		if err := syncRolesWithAdmin(tx, r.id, req.Role == memberRoleAdmin); err != nil {
+			return err
+		}
 		if req.Role == memberRoleMember {
-			_, err := tx.Exec(`UPDATE org_members SET role=1, org_key_state=0, org_key_token=NULL, org_key_signature=NULL,
-				org_key_signature_address_id=NULL, org_key_encryption_address_id=NULL WHERE id=?`, r.id)
+			err := demoteMember(tx, r.id)
 			if err == nil {
 				err = addUserEvent(tx, r.userID.String, userEventUser)
 			}
@@ -1244,7 +1246,7 @@ func (s *Server) deleteMember(c *ctx) (J, error) {
 	}
 	err = s.st.Tx(func(tx *sql.Tx) error {
 		invited := joinedByInvitation(tx, r.id)
-		for _, q := range []string{`DELETE FROM org_unprivatizations WHERE member_id=?`, `DELETE FROM org_invited_members WHERE member_id=?`} {
+		for _, q := range []string{`DELETE FROM org_unprivatizations WHERE member_id=?`, `DELETE FROM org_invited_members WHERE member_id=?`, `DELETE FROM org_role_assignments WHERE member_id=?`} {
 			if _, err := tx.Exec(q, r.id); err != nil {
 				return err
 			}
