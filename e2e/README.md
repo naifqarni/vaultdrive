@@ -117,6 +117,13 @@ settings dialog. It writes `results/activity.png` and `results/activity-settings
 The flows share one signed-in page and build on each other, so they run in order. When one
 fails, the ones after it are reported as `not run`.
 
+`tests/watermark.spec.ts` checks watermarking (docs/watermark.md): it uploads an image, a PDF and
+a text file into a new folder, shares it, sets a custom watermark in the sharing settings, checks
+that the owner sees none, then opens the public link in a fresh browser, where the image is
+stamped, the text preview carries the overlay (which comes back when removed), and downloads are
+stamped. With a built Account app it also turns on an organization watermark, locked and applied
+to owners, and checks that views reach the Activity monitor. It writes `results/watermark-*.png`.
+
 `tests/multi-user.spec.ts` drives multi-user support (organizations) through Proton's Account
 app, served on `account.vaultdrive.localhost`: the admin turns on multi-user support (name,
 storage, organization key), adds a user with a password, edits it (name, storage, admin and

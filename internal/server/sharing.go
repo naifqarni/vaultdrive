@@ -44,6 +44,7 @@ func (s *Server) sharingRoutes() {
 		{second: "invitations", param: "shareID", h: s.wrap("GET /drive/v2/shares/{shareID}/invitations", true, s.listShareInvitations)},
 		{second: "external-invitations", param: "shareID", h: s.wrap("GET /drive/v2/shares/{shareID}/external-invitations", true, s.listExternalInvitations)},
 		{second: "members", param: "shareID", h: s.wrap("GET /drive/v2/shares/{shareID}/members", true, s.listMembers)},
+		{second: "watermark", param: "shareID", h: s.wrap("GET /drive/v2/shares/{shareID}/watermark", true, s.shareWatermark)},
 	})
 
 	s.handle("GET /drive/v2/sharedwithme", true, s.sharedWithMe)
@@ -132,6 +133,7 @@ func deleteSharesOf(tx *sql.Tx, volumeID, linkID string) error {
 		`DELETE FROM members WHERE share_id IN (SELECT id FROM shares WHERE volume_id=? AND link_id=? AND type<>1)`,
 		`DELETE FROM invitations WHERE share_id IN (SELECT id FROM shares WHERE volume_id=? AND link_id=? AND type<>1)`,
 		`DELETE FROM external_invitations WHERE share_id IN (SELECT id FROM shares WHERE volume_id=? AND link_id=? AND type<>1)`,
+		`DELETE FROM watermark_policies WHERE scope='share' AND scope_id IN (SELECT id FROM shares WHERE volume_id=? AND link_id=? AND type<>1)`,
 		`DELETE FROM shares WHERE volume_id=? AND link_id=? AND type<>1`,
 	} {
 		if _, err := tx.Exec(q, volumeID, linkID); err != nil {

@@ -36,6 +36,11 @@ export class ApiRecorder {
         this.calls = [];
     }
 
+    /** The calls with this method whose path contains part. */
+    find(method: string, part: string): ApiCall[] {
+        return this.calls.filter((c) => c.method === method && c.path.includes(part));
+    }
+
     async attach(testInfo: TestInfo) {
         const unique = new Map<string, ApiCall & { count: number }>();
         for (const call of this.calls) {

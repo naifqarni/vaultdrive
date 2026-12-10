@@ -9,6 +9,7 @@ on:
   pull_request:
     paths:
       - web/**
+      - sdk/watermark/**
       - e2e/webclients.lock
       - e2e/docs-webclients.lock
       - e2e/scripts/prune-internal-deps.mjs
@@ -20,6 +21,7 @@ on:
     branches: [main]
     paths:
       - web/**
+      - sdk/watermark/**
       - e2e/webclients.lock
       - e2e/docs-webclients.lock
       - e2e/scripts/prune-internal-deps.mjs

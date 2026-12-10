@@ -580,7 +580,8 @@ func (s *Server) registerRoutes() {
 	s.driveRoutes()
 	s.fileRoutes()
 	s.sharingRoutes()
-	s.activityRoutes() // a vaultdrive extension, see activity.go
+	s.activityRoutes()  // a vaultdrive extension, see activity.go
+	s.watermarkRoutes() // a vaultdrive extension, see watermark.go
 	s.deviceRoutes()
 	s.publicRoutes()
 	s.legacyRoutes()
