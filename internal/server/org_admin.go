@@ -93,13 +93,7 @@ func (s *Server) orgAdminRoutes() {
 	}
 	s.handle("POST /core/v4/organizations/2fa/remind", true, noMail)
 	s.handle("POST /core/v4/organizations/members/without-recovery/remind", true, noMail)
-	s.handle("POST /core/v4/members/{id}/unprivatize/resend", true, func(c *ctx) (J, error) {
-		if _, _, err := c.memberOf(c.r.PathValue("id"), true); err != nil {
-			return nil, err
-		}
-		return nil, errf(http.StatusUnprocessableEntity, codeNotAllowed,
-			"This server sends no email: the user sees the request in their account settings when they sign in")
-	})
+	s.handle("POST /core/v4/members/{id}/unprivatize/resend", true, s.resendJoinLink)
 }
 
 // ---- Invitations ----
@@ -369,13 +363,14 @@ type unprivRow struct {
 	adminEmail, invitationEmail   string
 	invitationData, invitationSig sql.NullString
 	privateKeys, activationToken  sql.NullString
+	privateIntent                 bool
 }
 
 func getUnpriv(q querier, memberID string) (unprivRow, bool, error) {
 	var u unprivRow
-	err := q.QueryRow(`SELECT state, admin_email, invitation_email, invitation_data, invitation_signature, private_keys, activation_token
+	err := q.QueryRow(`SELECT state, admin_email, invitation_email, invitation_data, invitation_signature, private_keys, activation_token, private_intent
 		FROM org_unprivatizations WHERE member_id=?`, memberID).
-		Scan(&u.state, &u.adminEmail, &u.invitationEmail, &u.invitationData, &u.invitationSig, &u.privateKeys, &u.activationToken)
+		Scan(&u.state, &u.adminEmail, &u.invitationEmail, &u.invitationData, &u.invitationSig, &u.privateKeys, &u.activationToken, &u.privateIntent)
 	if errors.Is(err, sql.ErrNoRows) {
 		return u, false, nil
 	}
@@ -395,7 +390,7 @@ func unprivatizationJSON(q querier, memberID string) any {
 		keys = list
 	}
 	return J{
-		"State": u.state, "PrivateKeys": keys, "ActivationToken": nullString(u.activationToken), "PrivateIntent": false,
+		"State": u.state, "PrivateKeys": keys, "ActivationToken": nullString(u.activationToken), "PrivateIntent": u.privateIntent,
 		"InvitationData": nullString(u.invitationData), "InvitationSignature": nullString(u.invitationSig),
 		"InvitationEmail": u.invitationEmail,
 	}
@@ -471,6 +466,13 @@ func (s *Server) getOwnUnprivatization(c *ctx) (J, error) {
 	m, u, err := s.ownUnpriv(c)
 	if err != nil {
 		return nil, err
+	}
+	if u.privateIntent {
+		// A private invitation: nothing for the user's app to check or give.
+		return J{
+			"State": u.state, "InvitationData": nil, "InvitationSignature": nil, "InvitationEmail": u.invitationEmail,
+			"AdminEmail": u.adminEmail, "OrgKeyFingerprintSignature": nil, "OrgPublicKey": nil, "PrivateIntent": true,
+		}, nil
 	}
 	var orgKey, fpSig sql.NullString
 	s.st.DB.QueryRow(`SELECT private_key, fingerprint_signature FROM organizations WHERE id=?`, m.id).Scan(&orgKey, &fpSig)

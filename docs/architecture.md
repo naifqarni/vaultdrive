@@ -252,6 +252,29 @@ nothing below the handler enforces them. That is the gap.
    the application's own filters stubbed out, to prove the second guard holds
    by itself.
 
+### Status
+
+- `users.tenant_id` and `volumes.tenant_id` exist (migration 0008). Database
+  triggers set them on insert and move a user and all of their volumes when
+  they join, change or leave an organization, whichever code path does it.
+  Every drive row belongs to one volume, so the volume's tenant is the row's.
+  An account outside any organization is its own tenant until the server
+  creates its organization of one; that, like joining an organization, is a
+  tenant move done in the membership's transaction.
+- The authenticated request carries its tenant (`ctx.tenantID`), read in the
+  same query as the session, at no extra cost.
+- The per-tenant rate limit (section 8) is on.
+- The audit log records sign-in, sign-out, the second factor, session
+  revocation, password, key and recovery changes, 2FA changes, member
+  creation, deletion, invitation, role, quota and state changes, admin
+  sign-in as a member, joining and leaving an organization, sharing,
+  public links and permanent deletion. Audited routes are one table in
+  `internal/server/audit.go`, recorded after the handler succeeds, and a test
+  checks every entry is a registered route.
+- Quotas: an organization's pool (`OrgMaxSpace`) is shared out as per-member
+  quotas whose sum is checked on every assignment, and each upload is checked
+  against its member's quota, so the pool cannot be exceeded.
+
 ## 4. Request pipeline
 
 Every request goes through the same middleware, in this order:
@@ -376,7 +399,7 @@ polling dominates.
 | Requests without a session | client address | 120/min | `422 2028` (exists) |
 | Failed sign-ins | address, account | 30 and 100 per 15 min (exists) | `422 2028` |
 | Requests with a session | session | 1,200/min, burst 600 (`-session-rate-limit`), per node | `429` with `Retry-After` |
-| Requests per tenant | organization | 50 x members per minute | `429` with `Retry-After` |
+| Requests per tenant | organization (or an account outside one) | 30,000/min, burst 15,000 (`-tenant-rate-limit`), per node | `429` with `Retry-After` |
 | Writes per user | user | 120/min | `429` with `Retry-After` |
 | Block uploads per user | user | 50 GB/day | `422` quota code |
 
@@ -430,10 +453,10 @@ Each step is one pull request with tests, merged when CI passes.
 | 11 | Docs relay across nodes | PR 28 |
 | 12 | Tracing | 2, 3 |
 | 13 | Cross-tenant isolation test suite over every route | |
-| 14 | Tenant ID on every row, scoped store methods | 9 |
+| 14 | Tenant ID on users and volumes, kept by triggers (done); scoped store methods and the column on the remaining tables | 9 |
 | 15 | Postgres row-level security policies | 14, PR 28 |
 | 16 | Tenant-prefixed block keys, per-tenant bucket and SSE key | PR 28 |
-| 17 | Audit log and its admin route | 14 |
+| 17 | Audit log (recording done); its admin route | 14 |
 | 18 | Tenant routing for dedicated deployments | 14, 16 |
 
 Ownership: the storage thread owns the Postgres driver and S3 (PR 28) and the

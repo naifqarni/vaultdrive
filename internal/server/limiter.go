@@ -19,8 +19,11 @@ import (
 
 const (
 	defaultSessionRate = 1200 // requests per minute per session
-	limiterShards      = 64
-	maxShardBuckets    = 4096
+	// defaultTenantRate is per tenant and node: 25 sessions of one
+	// organization at their own limit, or a few hundred at a normal pace.
+	defaultTenantRate = 30000
+	limiterShards     = 64
+	maxShardBuckets   = 4096
 )
 
 type limiter struct {
@@ -83,6 +86,21 @@ func (s *Server) allowSession(c *ctx) error {
 		return nil
 	}
 	s.m.rateLimited.With("session").Inc()
+	c.w.Header().Set("Retry-After", strconv.Itoa(int(math.Ceil(wait.Seconds()))))
+	return errf(http.StatusTooManyRequests, codeTooManyAttempts, "Too many requests. Please try again later")
+}
+
+// allowTenant charges a signed-in request to its tenant, so one
+// organization's runaway sync clients cannot starve the others.
+func (s *Server) allowTenant(c *ctx) error {
+	if s.tenantLimiter == nil || c.tenantID == "" {
+		return nil
+	}
+	ok, wait := s.tenantLimiter.take(c.tenantID, time.Now())
+	if ok {
+		return nil
+	}
+	s.m.rateLimited.With("tenant").Inc()
 	c.w.Header().Set("Retry-After", strconv.Itoa(int(math.Ceil(wait.Seconds()))))
 	return errf(http.StatusTooManyRequests, codeTooManyAttempts, "Too many requests. Please try again later")
 }

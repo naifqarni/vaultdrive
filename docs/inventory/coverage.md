@@ -12,21 +12,21 @@ Each client's route list is a `docs/inventory/<client>-api.txt` file. Routes are
 | Android | 202 | 201 (99%) | 182 (90%) | 18 |
 | Apple | 170 | 170 (100%) | 156 (91%) | 14 |
 | Docs | 35 | 34 (97%) | 34 (97%) | 0 |
-| Web | 274 | 274 (100%) | 262 (95%) | 12 |
+| Web | 275 | 275 (100%) | 264 (96%) | 11 |
 | Windows | 74 | 74 (100%) | 74 (100%) | 0 |
-| **All clients (distinct routes)** | 515 | 506 (98%) | 459 (89%) | 31 |
+| **All clients (distinct routes)** | 516 | 507 (98%) | 461 (89%) | 30 |
 
 **By feature area (all clients)**
 
 | Area | Routes | Implemented | Contract-tested | Refused on purpose |
 |---|---:|---:|---:|---:|
-| Account (login, keys, sessions) | 159 | 157 (98%) | 146 (91%) | 10 |
+| Account (login, keys, sessions) | 160 | 158 (98%) | 147 (91%) | 10 |
 | Computers (sync devices) | 5 | 5 (100%) | 5 (100%) | 0 |
 | Docs (documents, comments, real-time) | 32 | 32 (100%) | 32 (100%) | 0 |
 | Events | 5 | 5 (100%) | 5 (100%) | 0 |
 | Files, revisions and blocks | 29 | 24 (82%) | 24 (82%) | 0 |
 | Folders and links | 21 | 19 (90%) | 19 (90%) | 0 |
-| Organizations and multi-user | 72 | 72 (100%) | 69 (95%) | 3 |
+| Organizations and multi-user | 72 | 72 (100%) | 70 (97%) | 2 |
 | Other | 18 | 18 (100%) | 18 (100%) | 0 |
 | Other services (payments, feature flags, telemetry, ...) | 51 | 51 (100%) | 36 (70%) | 15 |
 | Photos and albums | 29 | 29 (100%) | 28 (96%) | 1 |
@@ -93,6 +93,7 @@ Each client's route list is a `docs/inventory/<client>-api.txt` file. Routes are
 | `DELETE /core/v4/auth` | Account (login, keys, sessions) | SDK and CLI, Web | yes | yes | – |
 | `POST /core/v4/auth` | Account (login, keys, sessions) | SDK and CLI, Web | yes | yes | – |
 | `POST /core/v4/auth/info` | Account (login, keys, sessions) | SDK and CLI, Apple | yes | yes | – |
+| `POST /core/v4/auth/jwt` | Account (login, keys, sessions) | Web | yes | yes | – |
 | `GET /core/v4/auth/modulus` | Account (login, keys, sessions) | SDK and CLI, Web | yes | yes | – |
 | `GET /core/v4/auth/scopes` | Account (login, keys, sessions) | Web | yes | yes | – |
 | `GET /core/v4/captcha` | Account (login, keys, sessions) | Windows | yes | yes | – |
@@ -322,7 +323,7 @@ Each client's route list is a `docs/inventory/<client>-api.txt` file. Routes are
 | `PUT /core/v4/members/{id}/role` | Organizations and multi-user | Web | yes | yes | – |
 | `DELETE /core/v4/members/{id}/unprivatize` | Organizations and multi-user | Web | yes | yes | – |
 | `POST /core/v4/members/{id}/unprivatize` | Organizations and multi-user | Web | yes | yes | – |
-| `POST /core/v4/members/{id}/unprivatize/resend` | Organizations and multi-user | Web | yes | – | yes |
+| `POST /core/v4/members/{id}/unprivatize/resend` | Organizations and multi-user | Web | yes | yes | – |
 | `PUT /core/v4/members/{id}/vpn` | Organizations and multi-user | Web | yes | yes | – |
 | `GET /core/v4/organizations` | Organizations and multi-user | Android, Apple, Web, Windows | yes | yes | – |
 | `POST /core/v4/organizations/2fa/remind` | Organizations and multi-user | Web | yes | – | yes |

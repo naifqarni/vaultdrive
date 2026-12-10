@@ -47,6 +47,8 @@ git -C "$src" checkout -q -- pnpm-lock.yaml pnpm-workspace.yaml .npmrc applicati
 node "$here/scripts/prune-internal-deps.mjs" "$src"
 if [ -n "${BRAND_DOMAIN:-}" ]; then
     node "$here/scripts/brand.mjs" "$src"
+    # A branded build is a deployment: take out Proton's other products, plans and support links.
+    node "$here/../web/scripts/minimal.mjs" "$src" drive account
 fi
 
 # Optional: E2E_NO_PROTON_REGISTRY=1 builds without pkg.protontech.ch, which is not reachable from
