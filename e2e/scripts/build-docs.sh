@@ -51,6 +51,8 @@ node "$here/scripts/prune-internal-deps.mjs" "$src"
 node "$here/scripts/stub-docs-deps.mjs" "$src"
 if [ -n "${BRAND_DOMAIN:-}" ]; then
     node "$here/scripts/brand.mjs" "$src"
+    # A branded build is a deployment: take out Proton's other products, plans and support links.
+    node "$here/../web/scripts/minimal.mjs" "$src" docs docs-editor
 fi
 # Every @protontech package Docs needs is on registry.npmjs.org too, byte for byte the same,
 # so the lockfile's hashes still check out.

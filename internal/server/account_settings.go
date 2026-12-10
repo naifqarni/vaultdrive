@@ -40,6 +40,10 @@ func defaultSettings() J {
 		"HighSecurity":           J{"Eligible": 0, "Value": 0},
 		"SessionAccountRecovery": 1, "AIAssistantFlags": 0, "Checklists": []any{}, "UsedClientFlags": 0,
 		"ProductDisabled": J{"Mail": 0, "Calendar": 0, "Drive": 0, "Pass": 0, "Wallet": 0},
+		// Read by the Security page; 0 means no organization policy is enforced.
+		"OrganizationPolicy": J{"Enforced": 0},
+		// Dark web monitoring, a Proton service this server does not run.
+		"BreachAlerts": J{"Eligible": 0, "Value": 0, "EmailNotifications": 0},
 	}
 }
 
