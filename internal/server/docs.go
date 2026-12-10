@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"database/sql"
 	"errors"
 	"io"
@@ -223,7 +224,7 @@ func (b docsBackend) PendingUpdates(d rts.Doc) ([][]byte, error) {
 }
 
 func (b docsBackend) AddUpdates(d rts.Doc, updates [][]byte) error {
-	return b.s.st.Tx(func(tx *sql.Tx) error {
+	return b.s.st.TxContext(store.WithLocks(context.Background(), "volume:"+d.VolumeID), func(tx *sql.Tx) error {
 		// The document may have been deleted since the connection opened.
 		var n int
 		if err := tx.QueryRow(`SELECT COUNT(*) FROM links WHERE volume_id=? AND id=? AND state=?`, d.VolumeID, d.LinkID, stateActive).Scan(&n); err != nil {
@@ -231,6 +232,11 @@ func (b docsBackend) AddUpdates(d rts.Doc, updates [][]byte) error {
 		}
 		if n == 0 {
 			return errNotFound
+		}
+		// Readers page by update ID, so one document's updates commit in
+		// ID order.
+		if err := store.Lock(tx, "doc_updates:"+d.LinkID); err != nil {
+			return err
 		}
 		for _, u := range updates {
 			if _, err := tx.Exec(`INSERT INTO doc_updates(volume_id,link_id,data,created) VALUES(?,?,?,?)`, d.VolumeID, d.LinkID, u, store.Now()); err != nil {
@@ -243,7 +249,7 @@ func (b docsBackend) AddUpdates(d rts.Doc, updates [][]byte) error {
 
 func (b docsBackend) Commit(d rts.Doc) (string, error) {
 	var id string
-	err := b.s.st.Tx(func(tx *sql.Tx) error {
+	err := b.s.st.TxContext(store.WithLocks(context.Background(), "volume:"+d.VolumeID), func(tx *sql.Tx) error {
 		if locked, err := docLocked(tx, d); err != nil || locked {
 			return err
 		}
@@ -391,7 +397,7 @@ func (s *Server) seedInitialCommit(c *ctx) (J, error) {
 		return nil, errBadInput
 	}
 	var id string
-	err = s.st.Tx(func(tx *sql.Tx) error {
+	err = s.st.TxContext(c.Context(), func(tx *sql.Tx) error {
 		latest, _, _, err := latestCommit(tx, d.doc)
 		if err != nil {
 			return err
@@ -425,7 +431,7 @@ func (s *Server) lockDocument(c *ctx) ([]byte, error) {
 	expires := time.Now().Add(docLockTTL)
 	var commitID string
 	var data []byte
-	err = s.st.Tx(func(tx *sql.Tx) error {
+	err = s.st.TxContext(c.Context(), func(tx *sql.Tx) error {
 		if locked, err := docLocked(tx, d.doc); err != nil {
 			return err
 		} else if locked {
@@ -490,7 +496,7 @@ func (s *Server) squashCommit(c *ctx) (J, error) {
 	}
 	commitID := c.r.PathValue("commitID")
 	var id string
-	err = s.st.Tx(func(tx *sql.Tx) error {
+	err = s.st.TxContext(c.Context(), func(tx *sql.Tx) error {
 		var lockID, lockedCommit string
 		var expires int64
 		err := tx.QueryRow(`SELECT lock_id, commit_id, expires FROM doc_locks WHERE volume_id=? AND link_id=?`,

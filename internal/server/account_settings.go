@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -75,7 +76,7 @@ func (s *Server) loadSettings(userID string) (J, error) {
 // saveSetting changes one top-level setting and returns all settings.
 func (s *Server) saveSetting(userID, key string, value any) (J, error) {
 	var res J
-	err := s.st.Tx(func(tx *sql.Tx) error {
+	err := s.st.TxContext(store.WithLocks(context.Background(), "user:"+userID), func(tx *sql.Tx) error {
 		var raw string
 		saved := J{}
 		err := tx.QueryRow(`SELECT data FROM user_settings WHERE user_id=?`, userID).Scan(&raw)
@@ -342,7 +343,7 @@ func (s *Server) createAddressKey(c *ctx) (J, error) {
 		}
 	}
 	var id string
-	err := s.st.Tx(func(tx *sql.Tx) error {
+	err := s.st.TxContext(c.Context(), func(tx *sql.Tx) error {
 		var err error
 		id, err = s.insertAddressKey(tx, c.userID, req)
 		return err
@@ -367,7 +368,7 @@ func (s *Server) orderAddresses(c *ctx) (J, error) {
 	if err := c.body(&req); err != nil {
 		return nil, err
 	}
-	err := s.st.Tx(func(tx *sql.Tx) error {
+	err := s.st.TxContext(c.Context(), func(tx *sql.Tx) error {
 		var n int
 		if err := tx.QueryRow(`SELECT COUNT(*) FROM addresses WHERE user_id=?`, c.userID).Scan(&n); err != nil {
 			return err

@@ -139,6 +139,9 @@ func scanLink(r scanner) (*link, error) {
 }
 
 func getLink(q querier, volumeID, linkID string) (*link, error) {
+	if err := lockVolume(q, volumeID); err != nil {
+		return nil, err
+	}
 	l, err := scanLink(q.QueryRow(`SELECT `+linkCols+` FROM links WHERE volume_id=? AND id=?`, volumeID, linkID))
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, errNotFound
@@ -346,6 +349,10 @@ func (a *access) ownerOnly() error {
 }
 
 func addEvent(q querier, volumeID string, typ int, l *link) error {
+	// Readers page by event ID, so one volume's events commit in ID order.
+	if err := store.Lock(q, "events:"+volumeID); err != nil {
+		return err
+	}
 	_, err := q.Exec(`INSERT INTO events(volume_id,type,link_id,parent_id,trashed,created) VALUES(?,?,?,?,?,?)`,
 		volumeID, typ, l.ID, nullStr(l.ParentID), l.State == stateTrashed, store.Now())
 	return err
@@ -616,7 +623,7 @@ func (s *Server) createVolume(c *ctx) (J, error) {
 		return nil, errf(http.StatusUnprocessableEntity, codeInvalidValue, "The address key is not the primary key of the address")
 	}
 	volumeID, shareID, linkID, now := store.NewID(), store.NewID(), store.NewID(), store.Now()
-	err = s.st.Tx(func(tx *sql.Tx) error {
+	err = s.st.TxContext(c.Context(), func(tx *sql.Tx) error {
 		var n int
 		if err := tx.QueryRow(`SELECT COUNT(*) FROM volumes WHERE user_id=? AND state=1 AND id NOT IN (SELECT volume_id FROM photo_volumes)`, c.userID).Scan(&n); err != nil {
 			return err
@@ -895,7 +902,7 @@ func (s *Server) createFolder(c *ctx) (J, error) {
 		return nil, errBadInput
 	}
 	id, now := store.NewID(), store.Now()
-	err = s.st.Tx(func(tx *sql.Tx) error {
+	err = s.st.TxContext(c.Context(), func(tx *sql.Tx) error {
 		if err := a.need(tx, req.ParentLinkID, permWrite); err != nil {
 			return err
 		}
@@ -941,7 +948,7 @@ func (s *Server) renameLink(c *ctx) (J, error) {
 	if req.Name == "" {
 		return nil, errBadInput
 	}
-	return J{}, s.st.Tx(func(tx *sql.Tx) error {
+	return J{}, s.st.TxContext(c.Context(), func(tx *sql.Tx) error {
 		l, err := a.link(tx, c.r.PathValue("linkID"), permWrite)
 		if err != nil {
 			return err
@@ -985,7 +992,7 @@ func (s *Server) moveLink(c *ctx) (J, error) {
 	if req.ParentLinkID == "" || req.NodePassphrase == "" || req.Name == "" || req.Hash == "" {
 		return nil, errBadInput
 	}
-	return J{}, s.st.Tx(func(tx *sql.Tx) error {
+	return J{}, s.st.TxContext(c.Context(), func(tx *sql.Tx) error {
 		l, err := a.link(tx, c.r.PathValue("linkID"), permWrite)
 		if err != nil {
 			return err
@@ -1156,7 +1163,7 @@ func (s *Server) perLink(c *ctx, want int, fn func(tx *sql.Tx, volumeID string, 
 	}
 	responses := []J{}
 	for _, id := range ids {
-		err := s.st.Tx(func(tx *sql.Tx) error {
+		err := s.st.TxContext(c.Context(), func(tx *sql.Tx) error {
 			l, err := a.link(tx, id, want)
 			if err != nil {
 				return err
@@ -1356,7 +1363,7 @@ func (s *Server) emptyTrash(c *ctx) (J, error) {
 		return nil, err
 	}
 	volumeID := a.volumeID
-	err = s.st.Tx(func(tx *sql.Tx) error {
+	err = s.st.TxContext(c.Context(), func(tx *sql.Tx) error {
 		rows, err := tx.Query(`SELECT `+linkCols+` FROM links WHERE volume_id=? AND state=2`, volumeID)
 		if err != nil {
 			return err
@@ -1665,4 +1672,16 @@ func (s *Server) ownerEmail(volumeID string) (string, error) {
 		return "", err
 	}
 	return s.primaryEmail(userID)
+}
+
+// lockVolume locks a volume for the rest of q's transaction when q is one
+// (see store.TxContext): reading a link inside a transaction is how drive
+// writes start, so every such write sees the volume as the previous one
+// left it, whichever route or session it came from. Outside a transaction
+// it does nothing.
+func lockVolume(q querier, volumeID string) error {
+	if tx, ok := q.(*sql.Tx); ok {
+		return store.Lock(tx, "volume:"+volumeID)
+	}
+	return nil
 }

@@ -53,6 +53,7 @@ func main() {
 	url := flag.String("url", "", "target server; empty starts one in-process")
 	password := flag.String("password", "loadtest password", "password of the load-test users")
 	prefix := flag.String("prefix", "load", "user names are PREFIX0, PREFIX1, ...")
+	db := flag.String("db", "", "metadata database of the in-process server: empty for SQLite, or a postgres:// URL")
 	maxP99 := flag.Duration("max-p99", 0, "fail when any operation's p99 exceeds this (0: report only)")
 	flag.Parse()
 
@@ -60,7 +61,7 @@ func main() {
 	if base == "" {
 		var stop func()
 		var err error
-		base, stop, err = startServer(*clients, *prefix, *password)
+		base, stop, err = startServer(*clients, *prefix, *password, *db)
 		if err != nil {
 			fmt.Fprintln(os.Stderr, "error:", err)
 			os.Exit(1)
@@ -83,17 +84,17 @@ func main() {
 }
 
 // startServer starts an in-process server with n users.
-func startServer(n int, prefix, password string) (string, func(), error) {
+func startServer(n int, prefix, password, db string) (string, func(), error) {
 	dir, err := os.MkdirTemp("", "vaultdrive-load-")
 	if err != nil {
 		return "", nil, err
 	}
-	st, err := store.Open(dir)
+	st, err := store.OpenURL(db, dir)
 	if err != nil {
 		return "", nil, err
 	}
-	srv, err := server.New(server.Config{DataDir: dir, AnonRateLimit: -1, SessionRateLimit: -1,
-		Logger: slog.New(slog.NewTextHandler(io.Discard, nil))}, st)
+	srv, err := server.New(server.Config{DataDir: dir, AnonRateLimit: -1, SessionRateLimit: -1, TenantRateLimit: -1,
+		Logger: logger()}, st)
 	if err != nil {
 		return "", nil, err
 	}
@@ -115,7 +116,14 @@ func startServer(n int, prefix, password string) (string, func(), error) {
 		}
 	}
 	hs := httptest.NewServer(srv)
-	return hs.URL, func() { hs.Close(); st.Close(); os.RemoveAll(dir) }, nil
+	return hs.URL, func() {
+		hs.Close()
+		if st.Dialect == "postgres" {
+			fmt.Printf("transactions retried after a serialization failure: %d\n", st.TxRetries.Load())
+		}
+		st.Close()
+		os.RemoveAll(dir)
+	}, nil
 }
 
 // op is one kind of operation in the mix, with its weight.
@@ -448,4 +456,13 @@ func run(base string, n int, duration, think time.Duration, prefix, password str
 	wg.Wait()
 	rep.elapsed = time.Since(start)
 	return rep, nil
+}
+
+// logger discards the server's log unless LOADTEST_LOG is set, when errors
+// go to standard error.
+func logger() *slog.Logger {
+	if os.Getenv("LOADTEST_LOG") == "" {
+		return slog.New(slog.NewTextHandler(io.Discard, nil))
+	}
+	return slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelError}))
 }

@@ -161,7 +161,7 @@ func (s *Server) createShare(c *ctx) (J, error) {
 		return nil, errf(http.StatusUnprocessableEntity, codeInvalidValue, "Unknown address")
 	}
 	id := store.NewID()
-	err = s.st.Tx(func(tx *sql.Tx) error {
+	err = s.st.TxContext(c.Context(), func(tx *sql.Tx) error {
 		l, err := a.link(tx, req.RootLinkID, permAdmin)
 		if err != nil {
 			return err
@@ -218,7 +218,7 @@ func (s *Server) sharedByMe(c *ctx) (J, error) {
 }
 
 func (s *Server) deleteShare(c *ctx) (J, error) {
-	return J{}, s.st.Tx(func(tx *sql.Tx) error {
+	return J{}, s.st.TxContext(c.Context(), func(tx *sql.Tx) error {
 		sh, err := s.manageShare(tx, c.userID, c.r.PathValue("shareID"))
 		if err != nil {
 			return err
@@ -277,7 +277,7 @@ func (s *Server) inviteUser(c *ctx) (J, error) {
 		return nil, errBadInput
 	}
 	id, now := store.NewID(), store.Now()
-	err := s.st.Tx(func(tx *sql.Tx) error {
+	err := s.st.TxContext(c.Context(), func(tx *sql.Tx) error {
 		sh, err := s.manageShare(tx, c.userID, c.r.PathValue("shareID"))
 		if err != nil {
 			return err
@@ -438,7 +438,7 @@ func (s *Server) updateMember(c *ctx) (J, error) {
 	if err != nil {
 		return nil, err
 	}
-	return J{}, s.st.Tx(func(tx *sql.Tx) error {
+	return J{}, s.st.TxContext(c.Context(), func(tx *sql.Tx) error {
 		if err := changed(tx.Exec(`UPDATE members SET permissions=? WHERE id=? AND share_id=?`, req.Permissions, c.r.PathValue("memberID"), sh.ID)); err != nil {
 			return err
 		}
@@ -463,7 +463,7 @@ func (s *Server) removeMember(c *ctx) (J, error) {
 			return nil, err
 		}
 	}
-	return J{}, s.st.Tx(func(tx *sql.Tx) error {
+	return J{}, s.st.TxContext(c.Context(), func(tx *sql.Tx) error {
 		if err := changed(tx.Exec(`DELETE FROM members WHERE id=? AND share_id=?`, memberID, shareID)); err != nil {
 			return err
 		}
@@ -524,7 +524,7 @@ func (s *Server) acceptInvitation(c *ctx) (J, error) {
 	if req.SessionKeySignature == "" {
 		return nil, errBadInput
 	}
-	return J{}, s.st.Tx(func(tx *sql.Tx) error {
+	return J{}, s.st.TxContext(c.Context(), func(tx *sql.Tx) error {
 		var shareID, inviter, invitee, addrID, kp, kpSig string
 		var perms int
 		err := tx.QueryRow(`SELECT share_id, inviter_email, invitee_email, invitee_address_id, permissions, key_packet, key_packet_sig
