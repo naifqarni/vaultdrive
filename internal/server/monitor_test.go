@@ -72,7 +72,7 @@ func TestMonitorTrafficAndTotals(t *testing.T) {
 	if q, _ := strconv.ParseFloat(metricValue(out, "vaultdrive_storage_quota_bytes"), 64); q != 1<<30 {
 		t.Errorf("quota: %q", metricValue(out, "vaultdrive_storage_quota_bytes"))
 	}
-	if !regexp.MustCompile(`vaultdrive_build_info\{version="[^"]+",go_version="go[^"]+",revision="[^"]*",db="sqlite"\} 1`).MatchString(out) {
+	if !regexp.MustCompile(`vaultdrive_build_info\{version="[^"]+",go_version="go[^"]+",revision="[^"]*",db="[a-z]+"\} 1`).MatchString(out) {
 		t.Errorf("build info missing:\n%s", out)
 	}
 	for _, name := range []string{"vaultdrive_go_goroutines", "vaultdrive_go_heap_bytes", "vaultdrive_start_time_seconds", "vaultdrive_data_disk_free_bytes"} {

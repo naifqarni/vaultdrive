@@ -120,5 +120,5 @@ func TestCounterFuncAndInfo(t *testing.T) {
 			t.Error("odd label pairs did not panic")
 		}
 	}()
-	r.NewInfo("test_bad_info", "Bad.", "version")
+	r.NewInfo("test_bad_info", "Bad.", "version") //nolint:staticcheck // odd pairs on purpose
 }

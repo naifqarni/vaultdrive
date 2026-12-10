@@ -198,7 +198,7 @@ jobs:
       - name: Alertmanager config
         run: |
           echo token > /tmp/alert-token
-          docker run --rm --entrypoint /bin/amtool -v "$PWD/deploy/monitoring/alertmanager:/etc/alertmanager:ro" \
+          docker run --rm --entrypoint /bin/amtool -v "$PWD/deploy/monitoring/alertmanager/alertmanager.yml:/etc/alertmanager/alertmanager.yml:ro" \
             -v /tmp/alert-token:/etc/alertmanager/alert-token:ro \
             prom/alertmanager:v0.35.1 check-config /etc/alertmanager/alertmanager.yml
       - name: Compose file
