@@ -35,8 +35,10 @@ OUT = [
     (r"^/core/v4/nps", "Net Promoter Score survey"),
     (r"^/inapp/|^/oauth-token/", "In-app campaigns and offers"),
     (r"^/core/v4/connection-information", "VPN drawer"),
-    (r"^/core/v4/images/logo|^/core/v4/labels", "Mail labels and sender logos"),
-    (r"^/contacts/v4/contacts$|^/contacts/v4/contacts/(export|label)|^/contacts/v4/contacts/emails/(un)?label|^/contacts/v6/", "Contacts manager (edit, labels, import, export)"),
+    (r"^/core/v4/images/logo", "Mail sender logos"),
+    # Contacts (contacts/v4) and contact groups (core/v4/labels) are served: the Contacts panel
+    # lists the organization's members and manages groups and teams. Only the v6 sync is not.
+    (r"^/contacts/v6/", "Contacts v6 sync"),
     (r"^/core/v4/verification|^/core/v4/users/code", "Human verification by email or SMS (needs a mail or SMS service)"),
     (r"^/core/v4/support/schedulecall", "Support call scheduling"),
     (r"^/data:|^/sw/", "Not an API request (a data: URL or the service-worker stream)"),

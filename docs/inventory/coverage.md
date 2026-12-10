@@ -12,15 +12,15 @@ Each client's route list is a `docs/inventory/<client>-api.txt` file. Routes are
 | Android | 202 | 201 (99%) | 182 (90%) | 18 |
 | Apple | 170 | 170 (100%) | 156 (91%) | 14 |
 | Docs | 35 | 34 (97%) | 34 (97%) | 0 |
-| Web | 275 | 275 (100%) | 264 (96%) | 11 |
+| Web | 287 | 287 (100%) | 276 (96%) | 11 |
 | Windows | 74 | 74 (100%) | 74 (100%) | 0 |
-| **All clients (distinct routes)** | 516 | 507 (98%) | 461 (89%) | 30 |
+| **All clients (distinct routes)** | 523 | 514 (98%) | 468 (89%) | 30 |
 
 **By feature area (all clients)**
 
 | Area | Routes | Implemented | Contract-tested | Refused on purpose |
 |---|---:|---:|---:|---:|
-| Account (login, keys, sessions) | 160 | 158 (98%) | 147 (91%) | 10 |
+| Account (login, keys, sessions) | 162 | 160 (98%) | 149 (91%) | 10 |
 | Computers (sync devices) | 5 | 5 (100%) | 5 (100%) | 0 |
 | Docs (documents, comments, real-time) | 32 | 32 (100%) | 32 (100%) | 0 |
 | Events | 5 | 5 (100%) | 5 (100%) | 0 |
@@ -28,7 +28,7 @@ Each client's route list is a `docs/inventory/<client>-api.txt` file. Routes are
 | Folders and links | 21 | 19 (90%) | 19 (90%) | 0 |
 | Organizations and multi-user | 72 | 72 (100%) | 70 (97%) | 2 |
 | Other | 18 | 18 (100%) | 18 (100%) | 0 |
-| Other services (payments, feature flags, telemetry, ...) | 51 | 51 (100%) | 36 (70%) | 15 |
+| Other services (payments, feature flags, telemetry, ...) | 56 | 56 (100%) | 41 (73%) | 15 |
 | Photos and albums | 29 | 29 (100%) | 28 (96%) | 1 |
 | Public links | 37 | 37 (100%) | 22 (59%) | 0 |
 | Search | 6 | 6 (100%) | 6 (100%) | 0 |
@@ -120,10 +120,12 @@ Each client's route list is a `docs/inventory/<client>-api.txt` file. Routes are
 | `GET /core/v4/keys/signedkeylists` | Account (login, keys, sessions) | Android, Web | yes | yes | – |
 | `PUT /core/v4/keys/user/{userKeyId}` | Account (login, keys, sessions) | Android | yes | – | – |
 | `PUT /core/v4/keys/{param}/activate` | Account (login, keys, sessions) | Web | yes | – | yes |
-| `GET /core/v4/labels` | Account (login, keys, sessions) | Android, Apple | yes | yes | – |
-| `POST /core/v4/labels` | Account (login, keys, sessions) | Android | yes | yes | – |
+| `GET /core/v4/labels` | Account (login, keys, sessions) | Android, Apple, Web | yes | yes | – |
+| `POST /core/v4/labels` | Account (login, keys, sessions) | Android, Web | yes | yes | – |
+| `DELETE /core/v4/labels` | Account (login, keys, sessions) | Web | yes | yes | – |
+| `GET /core/v4/labels/available` | Account (login, keys, sessions) | Web | yes | yes | – |
 | `DELETE /core/v4/labels/{id}` | Account (login, keys, sessions) | Android | yes | yes | – |
-| `PUT /core/v4/labels/{id}` | Account (login, keys, sessions) | Android | yes | yes | – |
+| `PUT /core/v4/labels/{id}` | Account (login, keys, sessions) | Android, Web | yes | yes | – |
 | `GET /core/v4/pushes/active` | Account (login, keys, sessions) | Android | yes | yes | – |
 | `DELETE /core/v4/pushes/{id}` | Account (login, keys, sessions) | Android | yes | yes | – |
 | `POST /core/v4/reports/bug` | Account (login, keys, sessions) | Apple, Web, Windows | yes | yes | – |
@@ -382,10 +384,15 @@ Each client's route list is a `docs/inventory/<client>-api.txt` file. Routes are
 | `GET /drive/v2/onboarding` | Other | SDK and CLI | yes | yes | – |
 | `GET /drive/v2/onboarding/fresh-account` | Other | SDK and CLI | yes | yes | – |
 | `POST /drive/v2/onboarding/fresh-account` | Other | SDK and CLI | yes | yes | – |
-| `GET /contacts/v4/contacts` | Other services (payments, feature flags, telemetry, ...) | Android, Apple | yes | yes | – |
-| `POST /contacts/v4/contacts` | Other services (payments, feature flags, telemetry, ...) | Android | yes | yes | – |
+| `GET /contacts/v4/contacts` | Other services (payments, feature flags, telemetry, ...) | Android, Apple, Web | yes | yes | – |
+| `POST /contacts/v4/contacts` | Other services (payments, feature flags, telemetry, ...) | Android, Web | yes | yes | – |
+| `DELETE /contacts/v4/contacts` | Other services (payments, feature flags, telemetry, ...) | Web | yes | yes | – |
 | `PUT /contacts/v4/contacts/delete` | Other services (payments, feature flags, telemetry, ...) | Android, Web | yes | yes | – |
 | `GET /contacts/v4/contacts/emails` | Other services (payments, feature flags, telemetry, ...) | Android, Apple, Web | yes | yes | – |
+| `PUT /contacts/v4/contacts/emails/label` | Other services (payments, feature flags, telemetry, ...) | Web | yes | yes | – |
+| `PUT /contacts/v4/contacts/emails/unlabel` | Other services (payments, feature flags, telemetry, ...) | Web | yes | yes | – |
+| `GET /contacts/v4/contacts/export` | Other services (payments, feature flags, telemetry, ...) | Web | yes | yes | – |
+| `PUT /contacts/v4/contacts/label` | Other services (payments, feature flags, telemetry, ...) | Web | yes | yes | – |
 | `GET /contacts/v4/contacts/{id}` | Other services (payments, feature flags, telemetry, ...) | Android, Web | yes | yes | – |
 | `PUT /contacts/v4/contacts/{id}` | Other services (payments, feature flags, telemetry, ...) | Android, Web | yes | yes | – |
 | `GET /contacts/v4/emails` | Other services (payments, feature flags, telemetry, ...) | Windows | yes | yes | – |

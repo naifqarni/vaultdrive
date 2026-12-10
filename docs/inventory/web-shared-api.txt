@@ -14,8 +14,15 @@ DELETE /auth/v4/reminder
 POST /auth/v4/reminder
 POST /auth/v4/sessions
 GET /auth/v4/sessions/forks/{param}
+DELETE /contacts/v4/contacts
+GET /contacts/v4/contacts
+POST /contacts/v4/contacts
 PUT /contacts/v4/contacts/delete
 GET /contacts/v4/contacts/emails
+PUT /contacts/v4/contacts/emails/label
+PUT /contacts/v4/contacts/emails/unlabel
+GET /contacts/v4/contacts/export
+PUT /contacts/v4/contacts/label
 GET /contacts/v4/contacts/{param}
 PUT /contacts/v4/contacts/{param}
 GET /core/v4/addresses
@@ -30,6 +37,11 @@ GET /core/v4/keys/all
 POST /core/v4/keys/migrate
 GET /core/v4/keys/salts
 PUT /core/v4/keys/{param}/activate
+DELETE /core/v4/labels
+GET /core/v4/labels
+POST /core/v4/labels
+GET /core/v4/labels/available
+PUT /core/v4/labels/{param}
 POST /core/v4/reports/bug
 GET /core/v4/settings
 PUT /core/v4/settings/password/upgrade
