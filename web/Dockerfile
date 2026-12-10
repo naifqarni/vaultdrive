@@ -20,7 +20,11 @@ COPY web/build.sh web/
 COPY web/scripts web/scripts
 ARG BRAND_DOMAIN=
 ARG BRAND_NAME=
-RUN BRAND_DOMAIN="$BRAND_DOMAIN" BRAND_NAME="$BRAND_NAME" web/build.sh /out drive
+# The checkout and its node_modules (several GB) are removed in the same step, so
+# they never become a layer.
+RUN BRAND_DOMAIN="$BRAND_DOMAIN" BRAND_NAME="$BRAND_NAME" WEB_BUILD_CACHE=/tmp/webclients \
+    web/build.sh /out drive \
+ && rm -rf /tmp/webclients /root/.local/share/pnpm /root/.cache /root/.npm
 
 FROM node:24.22.2-bookworm AS docs
 RUN apt-get update && apt-get install -y --no-install-recommends git ca-certificates && rm -rf /var/lib/apt/lists/*
@@ -32,7 +36,11 @@ COPY web/build.sh web/
 COPY web/scripts web/scripts
 ARG BRAND_DOMAIN=
 ARG BRAND_NAME=
-RUN BRAND_DOMAIN="$BRAND_DOMAIN" BRAND_NAME="$BRAND_NAME" web/build.sh /out docs
+# The checkout and its node_modules (several GB) are removed in the same step, so
+# they never become a layer.
+RUN BRAND_DOMAIN="$BRAND_DOMAIN" BRAND_NAME="$BRAND_NAME" WEB_BUILD_CACHE=/tmp/webclients \
+    web/build.sh /out docs \
+ && rm -rf /tmp/webclients /root/.local/share/pnpm /root/.cache /root/.npm
 
 FROM caddy:2
 COPY --from=drive /out/drive /srv/apps/drive
