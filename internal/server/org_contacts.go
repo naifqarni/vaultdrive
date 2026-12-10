@@ -38,6 +38,9 @@ var errOrgContactReadOnly = errf(http.StatusUnprocessableEntity, codeNotAllowed,
 type orgContact struct {
 	MemberID, OrgID, UserID, Name, Email string
 	Created                              int64
+	// Linked is set for a member of a linked organization (org_links.go),
+	// listed so the share dialog finds them, outside the organization's group.
+	Linked bool
 }
 
 func isOrgContactID(id string) bool { return strings.HasPrefix(id, orgContactPrefix) }
@@ -52,9 +55,14 @@ func orgContacts(q querier, userID, email string) ([]orgContact, error) {
 		where = ` AND a.email=? COLLATE NOCASE`
 		args = append(args, email)
 	}
-	rows, err := q.Query(`SELECT m.id, m.org_id, m.user_id, COALESCE(NULLIF(s.display_name,''), NULLIF(u.display_name,''), u.name), a.email, m.created
+	rows, err := q.Query(`SELECT m.id, m.org_id, m.user_id, COALESCE(NULLIF(s.display_name,''), NULLIF(u.display_name,''), u.name), a.email, m.created,
+		m.org_id<>me.org_id
 		FROM org_members me
-		JOIN org_members m ON m.org_id=me.org_id AND m.id<>me.id AND m.state=1
+		JOIN org_members m ON m.id<>me.id AND m.state=1 AND (m.org_id=me.org_id OR (
+			EXISTS(SELECT 1 FROM org_links l WHERE l.state=2 AND
+				((l.org_a=me.org_id AND l.org_b=m.org_id) OR (l.org_b=me.org_id AND l.org_a=m.org_id)))
+			AND (SELECT external_sharing FROM organizations WHERE id=me.org_id) < 2
+			AND (SELECT external_sharing FROM organizations WHERE id=m.org_id) < 2))
 		JOIN users u ON u.id=m.user_id AND u.suspended=0
 		JOIN addresses a ON a.user_id=u.id AND a.ord=(SELECT MIN(ord) FROM addresses WHERE user_id=u.id)
 		LEFT JOIN address_settings s ON s.address_id=a.id
@@ -67,7 +75,7 @@ func orgContacts(q querier, userID, email string) ([]orgContact, error) {
 	var out []orgContact
 	for rows.Next() {
 		var o orgContact
-		if err := rows.Scan(&o.MemberID, &o.OrgID, &o.UserID, &o.Name, &o.Email, &o.Created); err != nil {
+		if err := rows.Scan(&o.MemberID, &o.OrgID, &o.UserID, &o.Name, &o.Email, &o.Created, &o.Linked); err != nil {
 			return nil, err
 		}
 		out = append(out, o)
@@ -101,16 +109,25 @@ func orgContactByID(q querier, userID, id string) (orgContact, error) {
 
 func (o orgContact) groupID() string { return orgGroupPrefix + o.OrgID }
 
+// labels are the contact groups the contact is in: their organization's,
+// when it is the caller's.
+func (o orgContact) labels() []string {
+	if o.Linked {
+		return []string{}
+	}
+	return []string{o.groupID()}
+}
+
 func (o orgContact) emailJSON() J {
 	return J{"ID": orgContactEmailPrefix + o.MemberID, "Name": o.Name, "Email": o.Email, "Defaults": 1, "Order": 1,
 		"ContactID": orgContactPrefix + o.MemberID, "CanonicalEmail": strings.ToLower(o.Email),
-		"LabelIDs": []string{o.groupID()}, "IsProton": 1, "LastUsedTime": 0, "Type": []string{}}
+		"LabelIDs": o.labels(), "IsProton": 1, "LastUsedTime": 0, "Type": []string{}}
 }
 
 func (o orgContact) contactJSON(withCards bool) J {
 	card := o.vCard()
 	out := J{"ID": orgContactPrefix + o.MemberID, "Name": o.Name, "UID": orgContactPrefix + o.MemberID, "Size": len(card),
-		"CreateTime": o.Created, "ModifyTime": o.Created, "ContactEmails": []J{o.emailJSON()}, "LabelIDs": []string{o.groupID()}}
+		"CreateTime": o.Created, "ModifyTime": o.Created, "ContactEmails": []J{o.emailJSON()}, "LabelIDs": o.labels()}
 	if withCards {
 		out["Cards"] = []contactCard{{Type: 0, Data: card}}
 	}
@@ -131,9 +148,18 @@ func vCardEscape(s string) string {
 // orgContactGroup is the contact group of the caller's organization, or nil
 // when nobody else is in it.
 func (s *Server) orgContactGroup(q querier, userID string) (J, error) {
-	list, err := orgContacts(q, userID, "")
-	if err != nil || len(list) == 0 {
+	all, err := orgContacts(q, userID, "")
+	if err != nil {
 		return nil, err
+	}
+	var list []orgContact
+	for _, o := range all {
+		if !o.Linked {
+			list = append(list, o)
+		}
+	}
+	if len(list) == 0 {
+		return nil, nil
 	}
 	var name string
 	if err := q.QueryRow(`SELECT name FROM organizations WHERE id=?`, list[0].OrgID).Scan(&name); err != nil {

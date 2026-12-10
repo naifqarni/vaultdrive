@@ -13,6 +13,8 @@ DELETE /core/v4/logs/auth
 DELETE /core/v4/members/me/unprivatize
 DELETE /core/v4/members/{id}
 DELETE /core/v4/members/{id}/unprivatize
+DELETE /core/v4/organizations/guests/{guestID}
+DELETE /core/v4/organizations/links/{linkID}
 DELETE /core/v4/organizations/membership
 DELETE /core/v4/organizations/require2fa
 DELETE /core/v4/organizations/settings/logo
@@ -23,6 +25,7 @@ DELETE /docs/urls/{token}/documents/{linkID}/threads/{threadID}/comments/{commen
 DELETE /docs/volumes/{volumeID}/documents/{linkID}/threads/{threadID}
 DELETE /docs/volumes/{volumeID}/documents/{linkID}/threads/{threadID}/comments/{commentID}
 DELETE /drive/devices/{deviceID}
+DELETE /drive/organization/volumes/{volumeID}
 DELETE /drive/photos/volumes/{volumeID}/albums/{linkID}
 DELETE /drive/photos/volumes/{volumeID}/links/{linkID}/tags
 DELETE /drive/shares/{shareID}
@@ -111,12 +114,15 @@ GET /core/v4/members/{id}
 GET /core/v4/members/{id}/addresses
 GET /core/v4/members/{id}/{deviceId}
 GET /core/v4/organizations
+GET /core/v4/organizations/guests
 GET /core/v4/organizations/keys
 GET /core/v4/organizations/keys/backup
 GET /core/v4/organizations/keys/signature
+GET /core/v4/organizations/links
 GET /core/v4/organizations/logo/{logoId}
 GET /core/v4/organizations/members/without-recovery/count
 GET /core/v4/organizations/settings
+GET /core/v4/organizations/sharing-policy
 GET /core/v4/organizations/sso
 GET /core/v4/pushes/active
 GET /core/v4/referrals/info
@@ -315,6 +321,8 @@ POST /core/v4/organizations/2fa/remind
 POST /core/v4/organizations/keys
 POST /core/v4/organizations/keys/backup
 POST /core/v4/organizations/keys/migrate
+POST /core/v4/organizations/links
+POST /core/v4/organizations/links/accept
 POST /core/v4/organizations/members/without-recovery/remind
 POST /core/v4/organizations/settings/logo
 POST /core/v4/reports/bug
@@ -478,6 +486,7 @@ PUT /core/v4/organizations/require2fa
 PUT /core/v4/organizations/settings
 PUT /core/v4/organizations/settings/admin-optional-for-password-change
 PUT /core/v4/organizations/settings/logauth
+PUT /core/v4/organizations/sharing-policy
 PUT /core/v4/organizations/sso
 PUT /core/v4/settings/2fa
 PUT /core/v4/settings/2fa/totp
@@ -522,6 +531,7 @@ PUT /docs/volumes/{volumeID}/documents/{linkID}/threads/{threadID}/suggestion/{a
 PUT /docs/volumes/{volumeID}/documents/{linkID}/threads/{threadID}/unresolve
 PUT /drive/devices/{deviceID}
 PUT /drive/me/settings
+PUT /drive/organization/volumes/{volumeID}
 PUT /drive/photos/volumes/{volumeID}/albums/{linkID}
 PUT /drive/photos/volumes/{volumeID}/links/transfer-multiple
 PUT /drive/photos/volumes/{volumeID}/links/{linkID}/capture-time

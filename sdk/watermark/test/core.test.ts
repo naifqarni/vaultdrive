@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
 import { DEFAULT_POLICY, applies, layout, normalizePolicy, renderTemplate, templateValues } from '../src/core.ts';
-import { NO_WATERMARK, WatermarkClient } from '../src/client.ts';
+import { NO_WATERMARK, WatermarkClient, toWatermark } from '../src/client.ts';
 
 const viewer = { Email: 'carol@example.test', DisplayName: 'Carol', Anonymous: false, IP: '203.0.113.7', Time: 1765400000 };
 
@@ -106,4 +106,17 @@ test('client: policy, cache, missing routes, reports', async () => {
     assert.equal(await client.get({ volumeId: 'missing', linkId: 'l' }), NO_WATERMARK);
     await client.report({ token: 'TOK', linkId: 'f' }, 'download', true); // does not throw
     assert.deepEqual(calls.at(-1), { method: 'POST', path: 'drive/urls/TOK/watermark/events', body: { Action: 'download', Watermarked: true, LinkID: 'f' } });
+});
+
+test('an exempt owner gets a sample, never a watermark', () => {
+    const owner_ = { Email: 'alice@example.com', DisplayName: 'Alice', Anonymous: false, IP: '203.0.113.7', Time: 1765400000 };
+    const owner = toWatermark({
+        Watermark: { Policy: { Enabled: false }, Source: 'share', ShareID: 's', Exempt: true, OwnerSample: { Enabled: true, Template: 'CONFIDENTIAL {email}' } },
+        Viewer: owner_,
+    });
+    assert.equal(owner.applies('preview'), false);
+    assert.equal(owner.ownerSample?.applies('preview'), true);
+    assert.deepEqual(owner.ownerSample?.lines(), ['CONFIDENTIAL alice@example.com']);
+    const other = toWatermark({ Watermark: { Policy: { Enabled: true }, Source: 'org', ShareID: '', Exempt: false, OwnerSample: { Enabled: true } }, Viewer: owner_ });
+    assert.equal(other.ownerSample, undefined);
 });

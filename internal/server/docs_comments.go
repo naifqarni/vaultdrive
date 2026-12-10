@@ -54,11 +54,11 @@ func (c *ctx) commentAuthor(d *docAccess, claimed *string) (author, error) {
 		a.email = email
 		return a, nil
 	}
-	var n int
-	if err := c.s.st.DB.QueryRow(`SELECT COUNT(*) FROM addresses WHERE user_id=? AND email=?`, d.userID, *claimed).Scan(&n); err != nil {
+	mine, err := ownsAddress(c.s.st.DB, d.userID, *claimed)
+	if err != nil {
 		return a, err
 	}
-	if n == 0 {
+	if !mine {
 		return a, errf(http.StatusUnprocessableEntity, codeNotAllowed, "The author address is not yours")
 	}
 	a.email = *claimed

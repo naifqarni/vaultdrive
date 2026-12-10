@@ -138,9 +138,12 @@ func (s *Server) writeWatermark(c *ctx, scope, id, mode string, p watermarkPolic
 }
 
 // volumeTenant is the organization (tenant) whose data a volume holds: the
-// organization of a shared drive, else its owner's tenant.
+// organization of a shared drive, else its owner's tenant. owner is the
+// person whose drive it is, for the owner exemption; a shared drive belongs
+// to its organization, not to the administrator who made it (who is only
+// its volume's user_id), so it has none.
 func volumeTenant(q querier, volumeID string) (tenant, owner string, err error) {
-	err = q.QueryRow(`SELECT CASE WHEN v.org_id<>'' THEN v.org_id ELSE u.tenant_id END, v.user_id
+	err = q.QueryRow(`SELECT CASE WHEN v.org_id<>'' THEN v.org_id ELSE u.tenant_id END, CASE WHEN v.org_id<>'' THEN '' ELSE v.user_id END
 		FROM volumes v JOIN users u ON u.id=v.user_id WHERE v.id=?`, volumeID).Scan(&tenant, &owner)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", "", errNotFound
@@ -206,12 +209,19 @@ func effectiveWatermark(q querier, volumeID, linkID, topLinkID string) (p waterm
 // server knows.
 func (s *Server) watermarkJSON(c *ctx, p watermarkPolicy, source, shareID string, exempt bool, viewer J) J {
 	p.Locked = false // an organization detail, not for viewers
+	w := J{"Source": source, "ShareID": shareID, "Exempt": exempt}
 	if exempt {
+		// The owner sees no watermark, but a client may show them what others
+		// see, marked as a sample, so they can tell it works.
+		if p.Enabled {
+			w["OwnerSample"] = p
+		}
 		p.Enabled = false
 	}
+	w["Policy"] = p
 	viewer["IP"] = s.clientIP(c.r)
 	viewer["Time"] = store.Now()
-	return J{"Watermark": J{"Policy": p, "Source": source, "ShareID": shareID, "Exempt": exempt}, "Viewer": viewer}
+	return J{"Watermark": w, "Viewer": viewer}
 }
 
 // viewerJSON names the signed-in caller for the {email} and {name} placeholders.
@@ -243,7 +253,7 @@ func (s *Server) linkWatermark(c *ctx) (J, error) {
 	if err != nil {
 		return nil, err
 	}
-	return s.watermarkJSON(c, p, source, shareID, owner == c.userID && !p.IncludeOwner, s.viewerJSON(c)), nil
+	return s.watermarkJSON(c, p, source, shareID, owner != "" && owner == c.userID && !p.IncludeOwner, s.viewerJSON(c)), nil
 }
 
 // publicWatermark serves GET /drive/urls/{token}/watermark for visitors of
@@ -493,6 +503,13 @@ func (s *Server) setShareWatermark(c *ctx) (J, error) {
 	}
 	if err := s.writeWatermark(c, wmScopeShare, sh.ID, req.Mode, req.Policy); err != nil {
 		return nil, err
+	}
+	// The route's own audit entry (audit.go) goes to the log of the person
+	// who made the change. When that is not the organization that owns the
+	// item (someone from outside who manages the share), its administrators
+	// must still see that the watermark of their file changed.
+	if tenant != c.tenantID {
+		s.auditAccess(c, tenant, c.userID, c.uid, "drive.watermark_change", "shareID="+sh.ID+",mode="+req.Mode)
 	}
 	return s.shareWatermark(c)
 }

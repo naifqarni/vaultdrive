@@ -261,10 +261,13 @@ func (s *Server) createShareURL(c *ctx) (J, error) {
 	if err != nil {
 		return nil, err
 	}
-	var n int
-	if err := s.st.DB.QueryRow(`SELECT COUNT(*) FROM addresses WHERE user_id=? AND email=?`, c.userID, req.CreatorEmail).Scan(&n); err != nil || n == 0 {
+	if err := c.notGuest(); err != nil {
+		return nil, err
+	}
+	if mine, err := ownsAddress(s.st.DB, c.userID, req.CreatorEmail); err != nil || !mine {
 		return nil, errf(422, codeInvalidValue, "The creator address is not yours")
 	}
+	var n int
 	if err := s.st.DB.QueryRow(`SELECT COUNT(*) FROM share_urls WHERE share_id=?`, sh.ID).Scan(&n); err != nil {
 		return nil, err
 	}

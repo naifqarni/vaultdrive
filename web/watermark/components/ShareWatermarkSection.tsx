@@ -8,6 +8,7 @@ import { useApi } from '@proton/app-context/useApi';
 import { useNotifications } from '@proton/app-context/useNotifications';
 import { Button } from '@proton/atoms/Button/Button';
 import { CircleLoader } from '@proton/atoms/CircleLoader/CircleLoader';
+import Checkbox from '@proton/components/components/input/Checkbox';
 import Radio from '@proton/components/components/input/Radio';
 
 import { WatermarkEditor, watermarkHonestyNote, useWatermarkStyles } from './WatermarkEditor';
@@ -95,7 +96,19 @@ export const ShareWatermarkSection = ({ nodeUid }: { nodeUid: string }) => {
                             {c('vd:Watermark').t`No watermark`}
                         </Radio>
                     </div>
-                    {mode === 'custom' && <WatermarkEditor value={policy} onChange={setPolicy} />}
+                    {mode === 'custom' && (
+                        <>
+                            <WatermarkEditor value={policy} onChange={setPolicy} />
+                            <Checkbox
+                                id="vd-wm-share-owner"
+                                className="mt-3"
+                                checked={!!policy.IncludeOwner}
+                                onChange={(e) => setPolicy({ ...policy, IncludeOwner: e.target.checked })}
+                            >
+                                {c('vd:Watermark').t`Also show it to me, the owner`}
+                            </Checkbox>
+                        </>
+                    )}
                     <p className="vd-wm-note">{watermarkHonestyNote()}</p>
                     <Button color="norm" loading={saving} onClick={save} data-testid="watermark-save">
                         {c('vd:Watermark').t`Save watermark`}

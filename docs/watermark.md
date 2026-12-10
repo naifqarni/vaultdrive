@@ -71,8 +71,9 @@ The policy for an item is resolved by the server:
 3. Otherwise the organization's policy applies, if it has one.
 4. Otherwise there is no watermark.
 
-The owner of the drive sees no watermark unless the policy has `IncludeOwner`. Visitors of a
-public link always see it.
+The owner of the drive sees no watermark unless the policy has `IncludeOwner`. A shared drive
+belongs to its organization and has no owner, so everyone sees it there, including the
+administrator who made the drive. Visitors of a public link always see it.
 
 Stopping sharing deletes the share and its policy.
 
@@ -156,7 +157,9 @@ person, action, item and address per minute. Reports go to the audit log of the 
 owns the file (`drive.file_view`, `drive.file_download`, `drive.file_print`), which its
 administrators read in the Account app's Activity monitor, with the item, the person (or the public
 link), the address and the time. Changes to policies are audited too
-(`organization.watermark_change`, `drive.watermark_change`).
+(`organization.watermark_change`, `drive.watermark_change`); a change made by someone outside
+the organization who manages a share is also recorded in the log of the organization that owns
+the item.
 
 Clients report whether or not a watermark applies: the audit log of who opened what is useful
 without one.
@@ -189,6 +192,12 @@ inside the link, or empty for the link's own item):
 
 `Source` is `org`, `share` or `none`. `Exempt` is true for the drive's owner when the policy leaves
 owners out; `Policy.Enabled` is then false.
+
+**Owner sample.** When the caller is exempt and the policy is on, the answer also carries
+`Watermark.OwnerSample`: the policy others see. A client may draw it on screen, with the owner's
+own details and a visible label saying it is a sample ("people you share with see this"), so the
+owner can tell the watermark works. A client must never burn the sample into a file or a print,
+and must report the view as not watermarked.
 
 `POST /drive/v2/volumes/{volumeID}/links/{linkID}/watermark/events` and
 `POST /drive/urls/{token}/watermark/events`:
@@ -253,10 +262,12 @@ client.report(item, 'download', out.watermarked);
 - Drive's downloads, from the list and from the preview: images and PDFs stamped, every download
   reported (`web/watermark/drive/watermark.ts`, in the download manager).
 - Public link pages: the same, as an anonymous viewer.
-- Sharing: the shared item's settings dialog (the gear in the sharing dialog) has a Watermark
-  section: organization default, custom, or none, with a live sample.
-- Organization: Account → Organization → the organization page has a Watermark section, with
-  "Lock" and "Also show it to the owner".
+- Owners: an exempt owner sees the owner sample in previews, labelled as a sample.
+- Sharing: once an item is shared, the Share dialog has a Watermark button (beside the gear) that
+  opens the item's settings at the Watermark section: organization default, custom, or none, with
+  a live sample and "Also show it to me, the owner".
+- Organization: Account settings → Watermark (in the organization part of the sidebar, after
+  Multi-user support), with "Lock" and "Also show it to the owner". Organization admins only.
 - The Activity monitor (Account → Activity monitor, Organization tab) lists views, downloads,
   prints and policy changes.
 

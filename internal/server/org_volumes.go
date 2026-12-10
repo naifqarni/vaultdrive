@@ -32,6 +32,176 @@ func (s *Server) orgVolumeRoutes() {
 	s.handle("GET /drive/organization/volumes", true, s.listOrgVolumes)
 	s.handle("GET /drive/organization/volumes/admin", true, s.listOrgVolumesForAdmin)
 	s.handle("POST /drive/organization/volumes", true, s.createOrgVolume)
+	s.handle("PUT /drive/organization/volumes/{volumeID}", true, s.renameOrgVolume)
+	s.handle("DELETE /drive/organization/volumes/{volumeID}", true, s.deleteOrgVolume)
+}
+
+// volumeStateDeleted marks a shared drive that was deleted. The row stays
+// so that the activity and events that mention it still resolve; nothing in
+// it does.
+const volumeStateDeleted = 2
+
+// manageOrgVolume finds a shared drive of the caller's organization that the
+// caller may rename or delete: an administrator of the organization who
+// holds the drive or manages it as a member with full rights. Anyone else
+// is told the drive does not exist, as the drive routes do.
+// The organization comes from requireOrgAdmin, called before the transaction.
+func (c *ctx) manageOrgVolume(tx *sql.Tx, org orgMembership) (volumeID, shareID, rootID string, err error) {
+	volumeID = c.r.PathValue("volumeID")
+	var holder string
+	err = tx.QueryRow(`SELECT v.user_id, v.share_id, s.link_id FROM volumes v JOIN shares s ON s.id=v.share_id
+		WHERE v.id=? AND v.org_id=? AND v.state=1`, volumeID, org.id).Scan(&holder, &shareID, &rootID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", "", "", errVolumeNotFound
+	}
+	if err != nil {
+		return "", "", "", err
+	}
+	if holder == c.userID {
+		return volumeID, shareID, rootID, nil
+	}
+	var perms int
+	err = tx.QueryRow(`SELECT permissions FROM members WHERE share_id=? AND user_id=?`, shareID, c.userID).Scan(&perms)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", "", "", errVolumeNotFound
+	}
+	if err != nil {
+		return "", "", "", err
+	}
+	if perms&permAdmin != permAdmin {
+		return "", "", "", errf(http.StatusForbidden, codeNotAllowed, "Only the managers of a shared drive can do this")
+	}
+	return volumeID, shareID, rootID, nil
+}
+
+var errVolumeNotFound = errf(http.StatusUnprocessableEntity, codeNotExists, "Volume does not exist")
+
+// renameOrgVolume renames a shared drive. VolumeName is the name the server
+// lists; Name, when given, is the drive's root folder name encrypted to the
+// share key, which is what clients show inside the drive.
+func (s *Server) renameOrgVolume(c *ctx) (J, error) {
+	var req struct {
+		VolumeName               string
+		Name, NameSignatureEmail *string
+	}
+	if err := c.body(&req); err != nil {
+		return nil, err
+	}
+	req.VolumeName = strings.TrimSpace(req.VolumeName)
+	if req.VolumeName == "" || len(req.VolumeName) > maxVolumeNameLength || (req.Name != nil && *req.Name == "") {
+		return nil, errBadInput
+	}
+	org, err := c.requireOrgAdmin()
+	if err != nil {
+		return nil, err
+	}
+	var volumeID string
+	err = s.st.TxContext(c.Context(), func(tx *sql.Tx) error {
+		var rootID string
+		var err error
+		volumeID, _, rootID, err = c.manageOrgVolume(tx, org)
+		if err != nil {
+			return err
+		}
+		var n int
+		if err := tx.QueryRow(`SELECT COUNT(*) FROM volumes WHERE org_id=(SELECT org_id FROM volumes WHERE id=?) AND state=1 AND name=? AND id<>?`,
+			volumeID, req.VolumeName, volumeID).Scan(&n); err != nil {
+			return err
+		}
+		if n > 0 {
+			return errf(http.StatusUnprocessableEntity, codeAlreadyExists, "A shared drive with this name already exists")
+		}
+		now := store.Now()
+		if _, err := tx.Exec(`UPDATE volumes SET name=?, modified=? WHERE id=?`, req.VolumeName, now, volumeID); err != nil {
+			return err
+		}
+		if req.Name == nil {
+			return nil
+		}
+		l, err := getLink(tx, volumeID, rootID)
+		if err != nil {
+			return err
+		}
+		if _, err := tx.Exec(`UPDATE links SET name=?, name_signature_email=COALESCE(?, name_signature_email), modified=? WHERE id=?`,
+			*req.Name, optStr(req.NameSignatureEmail), now, rootID); err != nil {
+			return err
+		}
+		if err := addEvent(tx, volumeID, evUpdateMeta, l); err != nil {
+			return err
+		}
+		return linkActivity(tx, volumeID, c.userID, actRename, l)
+	})
+	if err != nil {
+		return nil, err
+	}
+	v, err := s.volumeJSON(volumeID)
+	return J{"Volume": v}, err
+}
+
+// deleteOrgVolume deletes a shared drive and everything in it, for every
+// member at once. Its storage allowance goes back to the organization.
+func (s *Server) deleteOrgVolume(c *ctx) (J, error) {
+	org, err := c.requireOrgAdmin()
+	if err != nil {
+		return nil, err
+	}
+	err = s.st.TxContext(c.Context(), func(tx *sql.Tx) error {
+		volumeID, shareID, rootID, err := c.manageOrgVolume(tx, org)
+		if err != nil {
+			return err
+		}
+		// The members' lists of drives and shared items change.
+		rows, err := tx.Query(`SELECT DISTINCT m.user_id FROM members m JOIN shares s ON s.id=m.share_id WHERE s.volume_id=?
+			UNION SELECT user_id FROM volumes WHERE id=?`, volumeID, volumeID)
+		if err != nil {
+			return err
+		}
+		var users []string
+		for rows.Next() {
+			var u string
+			if err := rows.Scan(&u); err != nil {
+				rows.Close()
+				return err
+			}
+			users = append(users, u)
+		}
+		rows.Close()
+		if err := rows.Err(); err != nil {
+			return err
+		}
+		root, err := getLink(tx, volumeID, rootID)
+		if err != nil {
+			return err
+		}
+		// deleteTree leaves the main share alone, as it does for "My files".
+		if err := deleteTree(tx, volumeID, root); err != nil {
+			return err
+		}
+		for _, q := range []string{
+			`DELETE FROM share_urls WHERE share_id=?`,
+			`DELETE FROM members WHERE share_id=?`,
+			`DELETE FROM invitations WHERE share_id=?`,
+			`DELETE FROM external_invitations WHERE share_id=?`,
+		} {
+			if _, err := tx.Exec(q, shareID); err != nil {
+				return err
+			}
+		}
+		if _, err := tx.Exec(`UPDATE volumes SET state=?, modified=? WHERE id=?`, volumeStateDeleted, store.Now(), volumeID); err != nil {
+			return err
+		}
+		for _, u := range users {
+			if err := addUserEvent(tx, u, userEventOrg); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	s.removeOrphanBlocks()
+	return J{}, nil
 }
 
 func (s *Server) createOrgVolume(c *ctx) (J, error) {
@@ -181,7 +351,7 @@ var errHoldsSharedDrive = errf(http.StatusUnprocessableEntity, codeNotAllowed,
 // longest. That member's key packet becomes the one on the main share, as
 // the holder's was before.
 func handOverOrgVolumes(tx *sql.Tx, orgID, userID string) error {
-	rows, err := tx.Query(`SELECT id, share_id FROM volumes WHERE org_id=? AND user_id=? ORDER BY created, id`, orgID, userID)
+	rows, err := tx.Query(`SELECT id, share_id FROM volumes WHERE org_id=? AND user_id=? AND state=1 ORDER BY created, id`, orgID, userID)
 	if err != nil {
 		return err
 	}

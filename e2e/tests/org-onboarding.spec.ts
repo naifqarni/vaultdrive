@@ -49,8 +49,14 @@ if (process.env.E2E_ALLOW_REMOTE !== '1') {
 const run = Date.now().toString(36);
 const secret = () => `pw-${run}-${Math.random().toString(36).slice(2)}`;
 const org = `Onboard ${run}`;
-const admin = { name: `Dana ${run}`, email: `dana-${run}@${mailDomain}`, password: secret() };
-const member = { name: `Milo ${run}`, email: `milo-${run}@${mailDomain}`, password: secret() };
+const admin = { name: `Dana ${run}`, email: `dana-${run}@${mailDomain}`, password: process.env.E2E_PASSWORD || secret() };
+// E2E_MEMBER_EMAIL and E2E_MEMBER_PASSWORD name the user, for a run whose accounts are used
+// afterwards (the single sign-on flow in scripts/keycloak-account-flow.mjs, say).
+const member = {
+    name: `Milo ${run}`,
+    email: process.env.E2E_MEMBER_EMAIL || `milo-${run}@${mailDomain}`,
+    password: process.env.E2E_MEMBER_PASSWORD || secret(),
+};
 const drive = `Projects ${run}`;
 const adminFolder = `plans-${run}`;
 const memberFolder = `notes-${run}`;

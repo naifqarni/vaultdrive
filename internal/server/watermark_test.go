@@ -85,6 +85,13 @@ func TestWatermarkPolicies(t *testing.T) {
 	if p, _, _, exempt := wmEffective(alice, v, file); p["Enabled"] != false || !exempt {
 		t.Fatalf("owner: %v exempt %v", p, exempt)
 	}
+	// ...but is shown a sample of what others see.
+	if res := alice.ok("GET", "/drive/v2/volumes/"+v+"/links/"+file+"/watermark", nil); res["Watermark"].(J)["OwnerSample"].(J)["Enabled"] != true {
+		t.Fatalf("owner sample: %v", res)
+	}
+	if res := carol.ok("GET", "/drive/v2/volumes/"+v+"/links/"+file+"/watermark", nil); res["Watermark"].(J)["OwnerSample"] != nil {
+		t.Fatalf("a viewer gets an owner sample: %v", res)
+	}
 	alice.ok("PUT", "/drive/v2/organization/watermark", J{"Policy": wmPolicy(J{"IncludeOwner": true})})
 	if p, _, _, exempt := wmEffective(alice, v, outside); p["Enabled"] != true || exempt {
 		t.Fatalf("owner included: %v", p)
@@ -191,5 +198,58 @@ func TestWatermarkPolicies(t *testing.T) {
 	alice.ok("DELETE", "/drive/shares/"+shareID+"?Force=1", nil)
 	if p, _, source, _ := wmEffective(alice, v, file); source != "org" || p["Enabled"] != false {
 		t.Fatalf("after unsharing: %s %v", source, p)
+	}
+}
+
+// A shared drive belongs to its organization, not to the administrator who
+// made it: the owner exemption must not leave that administrator out of the
+// organization's watermark on the whole drive (the volume's user_id is only
+// who holds it). And a change of a share's watermark by someone from outside
+// the organization who manages the share lands in the owning organization's
+// audit log, not only in the outsider's own.
+func TestWatermarkSharedDriveAndOutsideManager(t *testing.T) {
+	alice, bob, _, mallory, _, orgID := newOrgWithMembers(t)
+	v, root := alice.bootstrap()
+	bob.bootstrap()
+	mallory.bootstrap()
+	alice.ok("PUT", "/drive/v2/organization/watermark", J{"Policy": wmPolicy(nil)})
+
+	// The holder of a shared drive is watermarked there like everyone else,
+	// and still left out on their own drive.
+	vol := alice.ok("POST", "/drive/organization/volumes", merge(orgVolumeBody(alice, "Projects", 2000), J{"OrganizationID": orgID}))["Volume"].(J)
+	drive, driveRoot := vol["VolumeID"].(string), vol["Share"].(J)["LinkID"].(string)
+	if p, _, source, exempt := wmEffective(alice, drive, driveRoot); p["Enabled"] != true || exempt || source != "org" {
+		t.Fatalf("holder of a shared drive: %s %v exempt %v", source, p, exempt)
+	}
+	own, _, _ := alice.smallFile(v, root, "mine.txt")
+	if p, _, _, exempt := wmEffective(alice, v, own); p["Enabled"] != false || !exempt {
+		t.Fatalf("owner on their own drive: %v exempt %v", p, exempt)
+	}
+
+	// Someone outside the organization who manages a share turns its watermark off.
+	folder := alice.folder(v, root, "with partner")
+	shareID := alice.newShare(v, folder)
+	inv := alice.invite(shareID, "mallory@example.test", 22)
+	mallory.ok("POST", "/drive/v2/shares/invitations/"+inv+"/accept", J{"SessionKeySignature": "sks"})
+	mallory.ok("PUT", "/drive/v2/shares/"+shareID+"/watermark", J{"Mode": "off"})
+	var found bool
+	for _, e := range orgEventsOf(alice, "drive.watermark_change") {
+		if e["User"] == "mallory@example.test" && strings.Contains(e["EventDetail"].(string), shareID) {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("an outsider's change is not in the organization's audit log: %v", orgEventsOf(alice, "drive.watermark_change"))
+	}
+	// A member's change is recorded once, by the route's own audit.
+	alice.ok("PUT", "/drive/v2/shares/"+shareID+"/watermark", J{"Mode": "inherit"})
+	n := 0
+	for _, e := range orgEventsOf(alice, "drive.watermark_change") {
+		if e["User"] == "alice@example.test" {
+			n++
+		}
+	}
+	if n != 1 {
+		t.Fatalf("a member's change recorded %d times", n)
 	}
 }

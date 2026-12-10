@@ -27,30 +27,44 @@ func (s *Server) externalInvitationRoutes() {
 	// GET /drive/v2/shares/external-invitations below.
 }
 
-func (s *Server) externalState(q querier, email string) (int, error) {
-	var n int
-	if err := q.QueryRow(`SELECT COUNT(*) FROM addresses WHERE email=? COLLATE NOCASE`, email).Scan(&n); err != nil {
+// externalState says whether the invitee of an external invitation of
+// tenant's share now has an account the tenant can share with: its own
+// guest for the address, or an account it may reach (org_links.go).
+func (s *Server) externalState(q querier, tenant, email string) (int, error) {
+	_, _, ok, err := s.addressFor(q, tenant, email)
+	if err != nil {
 		return 0, err
 	}
-	if n > 0 {
+	if ok {
 		return extRegistered, nil
 	}
 	return extPending, nil
 }
 
+// shareTenant is the tenant of the volume a share is in.
+func shareTenant(q querier, shareID string) (string, error) {
+	var t string
+	err := q.QueryRow(`SELECT v.tenant_id FROM shares s JOIN volumes v ON v.id=s.volume_id WHERE s.id=?`, shareID).Scan(&t)
+	return t, err
+}
+
 func (s *Server) externalJSON(q querier, id string) (J, error) {
-	var inviter, invitee, sig string
+	var inviter, invitee, sig, shareID string
 	var perms int
 	var created int64
-	err := q.QueryRow(`SELECT inviter_email, invitee_email, permissions, signature, created FROM external_invitations WHERE id=?`, id).
-		Scan(&inviter, &invitee, &perms, &sig, &created)
+	err := q.QueryRow(`SELECT inviter_email, invitee_email, permissions, signature, created, share_id FROM external_invitations WHERE id=?`, id).
+		Scan(&inviter, &invitee, &perms, &sig, &created, &shareID)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, errNotFound
 	}
 	if err != nil {
 		return nil, err
 	}
-	state, err := s.externalState(q, invitee)
+	tenant, err := shareTenant(q, shareID)
+	if err != nil {
+		return nil, err
+	}
+	state, err := s.externalState(q, tenant, invitee)
 	if err != nil {
 		return nil, err
 	}
@@ -79,15 +93,23 @@ func (s *Server) inviteExternal(c *ctx) (J, error) {
 		if err != nil {
 			return err
 		}
+		if err := s.checkGuestShare(c, tx, sh.ID); err != nil {
+			return err
+		}
+		tenant, err := shareTenant(tx, sh.ID)
+		if err != nil {
+			return err
+		}
 		var inviter string
 		err = tx.QueryRow(`SELECT email FROM addresses WHERE id=? AND user_id=?`, in.InviterAddressID, c.userID).Scan(&inviter)
+		inviter = publicEmail(inviter)
 		if errors.Is(err, sql.ErrNoRows) {
 			return errf(422, codeInvalidValue, "The inviter address is not yours")
 		}
 		if err != nil {
 			return err
 		}
-		if state, err := s.externalState(tx, in.InviteeEmail); err != nil {
+		if state, err := s.externalState(tx, tenant, in.InviteeEmail); err != nil {
 			return err
 		} else if state == extRegistered {
 			return errf(422, codeInvalidValue, "This person has an account; invite them directly")
@@ -208,22 +230,35 @@ func (s *Server) listExternalInvitations(c *ctx) (J, error) {
 // listConvertibleInvitations lists, across the shares the caller can manage,
 // the external invitations whose invitee now has an account.
 func (s *Server) listConvertibleInvitations(c *ctx) (J, error) {
-	rows, err := s.st.DB.Query(`SELECT e.id, s.id, s.volume_id FROM external_invitations e JOIN shares s ON s.id=e.share_id
+	rows, err := s.st.DB.Query(`SELECT e.id, s.id, s.volume_id, v.tenant_id, e.invitee_email FROM external_invitations e JOIN shares s ON s.id=e.share_id
 		JOIN volumes v ON v.id=s.volume_id
 		WHERE (v.user_id=?1 OR EXISTS (SELECT 1 FROM members m WHERE m.share_id=s.id AND m.user_id=?1 AND (`+memberPermsSQL+` & ?2)=?2))
-		AND EXISTS (SELECT 1 FROM addresses a WHERE a.email=e.invitee_email COLLATE NOCASE)
 		ORDER BY e.created`, c.userID, permAdmin)
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
-	out := []J{}
+	type row struct{ id, shareID, volumeID, tenant, email string }
+	var found []row
 	for rows.Next() {
-		var id, shareID, volumeID string
-		if err := rows.Scan(&id, &shareID, &volumeID); err != nil {
+		var x row
+		if err := rows.Scan(&x.id, &x.shareID, &x.volumeID, &x.tenant, &x.email); err != nil {
+			rows.Close()
 			return nil, err
 		}
-		out = append(out, J{"VolumeID": volumeID, "ShareID": shareID, "ExternalInvitationID": id})
+		found = append(found, x)
 	}
-	return J{"ExternalInvitations": out, "AnchorID": nil, "More": false}, rows.Err()
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	out := []J{}
+	for _, x := range found {
+		if st, err := s.externalState(s.st.DB, x.tenant, x.email); err != nil {
+			return nil, err
+		} else if st != extRegistered {
+			continue
+		}
+		out = append(out, J{"VolumeID": x.volumeID, "ShareID": x.shareID, "ExternalInvitationID": x.id})
+	}
+	return J{"ExternalInvitations": out, "AnchorID": nil, "More": false}, nil
 }
