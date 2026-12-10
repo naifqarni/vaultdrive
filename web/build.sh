@@ -33,6 +33,10 @@
 #     (web/scripts/layout-fixes.mjs).
 #   - Activity: one page Proton's Drive does not have, who did what and when, with its own
 #     sidebar entry and route (web/scripts/activity.mjs, web/activity).
+#   - Office: .xlsx, .docx and .pptx open in an editor that runs in the browser (ONLYOFFICE as
+#     built by CryptPad, AGPL-3.0), with "New spreadsheet", "New document" and "New presentation"
+#     (web/scripts/office.mjs, web/office). The editor's files are downloaded at pinned versions
+#     and checksums by web/office/install.sh into drive/assets/office.
 #   - Files look: Drive's file pages laid out like Nextcloud Files, for people moving from
 #     Nextcloud; styles only (web/scripts/files-look.mjs, web/files-look).
 #   - Optional branding: with BRAND_DOMAIN (and BRAND_NAME) set, e2e/scripts/brand.mjs replaces
@@ -137,6 +141,7 @@ build_drive() {
     node "$repo/web/scripts/teams.mjs" "$src"
     node "$repo/web/scripts/layout-fixes.mjs" "$src"
     node "$repo/web/scripts/activity.mjs" "$src"
+    node "$repo/web/scripts/office.mjs" "$src"
     node "$repo/web/scripts/files-look.mjs" "$src"
     node "$repo/web/scripts/add-arabic.mjs" "$src" account drive
 
@@ -146,6 +151,7 @@ build_drive() {
 
     # The flags of each app's own "build:web" script.
     build_app "$src" drive --app-mode=sso --handle-support-and-errors --convert-logical-css
+    "$repo/web/office/install.sh" "$out/drive"
     build_app "$src" account --app-mode=sso --version-scheme=semver
 }
 
