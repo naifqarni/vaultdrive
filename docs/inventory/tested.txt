@@ -149,6 +149,7 @@ GET /drive/shares/{shareID}/links/{linkID}
 GET /drive/shares/{shareID}/links/{linkID}/revisions/{revisionID}/verification
 GET /drive/shares/{shareID}/trash
 GET /drive/shares/{shareID}/urls
+GET /drive/unauth/v2/volumes/{volumeID}/files/{linkID}/revisions/{revisionID}
 GET /drive/unauth/v2/volumes/{volumeID}/folders/{linkID}/children
 GET /drive/urls/{token}
 GET /drive/urls/{token}/files/{linkID}
@@ -270,6 +271,7 @@ POST /core/v4/settings/mnemonic/disable
 POST /core/v4/settings/mnemonic/reset
 POST /core/v4/settings/recovery/secret
 POST /core/v4/users
+POST /core/v4/users/code
 POST /core/v4/users/external
 POST /core/v4/users/invitations/{id}/accept
 POST /core/v4/users/invitations/{id}/reject
@@ -429,6 +431,7 @@ PUT /core/v4/settings/timeformat
 PUT /core/v4/settings/username
 PUT /core/v4/settings/weekstart
 PUT /core/v4/settings/welcome
+PUT /core/v4/users/check
 PUT /core/v4/users/lock
 PUT /core/v4/users/password
 PUT /core/v4/users/unlock

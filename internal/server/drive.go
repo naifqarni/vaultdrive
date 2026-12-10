@@ -267,14 +267,19 @@ func (a *access) perms(q querier, linkID string) (int, error) {
 	}
 	perms := 0
 	for cur, depth := linkID, 0; cur != "" && depth < 1000; depth++ {
-		perms |= a.roots[cur]
 		var parent sql.NullString
-		err := q.QueryRow(`SELECT parent_id FROM links WHERE volume_id=? AND id=?`, a.volumeID, cur).Scan(&parent)
+		var state int
+		err := q.QueryRow(`SELECT parent_id, state FROM links WHERE volume_id=? AND id=?`, a.volumeID, cur).Scan(&parent, &state)
 		if errors.Is(err, sql.ErrNoRows) {
 			return 0, nil
 		}
 		if err != nil {
 			return 0, err
+		}
+		// A shared folder the owner has trashed grants nothing until it is
+		// restored, as Proton hides trashed shares from members.
+		if state != stateTrashed {
+			perms |= a.roots[cur]
 		}
 		cur = parent.String
 	}
