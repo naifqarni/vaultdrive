@@ -3,11 +3,13 @@ package server
 import (
 	"context"
 	"database/sql"
+	"encoding/base64"
 	"errors"
 	"net/http"
 	"strconv"
 	"strings"
 
+	"github.com/ProtonMail/gopenpgp/v2/crypto"
 	"github.com/naifqarni/vaultdrive/internal/store"
 )
 
@@ -670,7 +672,9 @@ func (s *Server) shareJSON(userID, shareID string) (J, error) {
 	if err := s.st.DB.QueryRow(`SELECT editors_can_share FROM shares WHERE id=?`, shareID).Scan(&editorsCanShare); err != nil {
 		return nil, err
 	}
-	memberships := []J{}
+	// The owner is a member of their own shares too, as in Proton's API: the
+	// iOS app refuses a main share without members.
+	memberships := []J{ownerMembership(shareID, addressID, addressKeyID, creator, pass, created)}
 	perms := permAdmin
 	if owner != userID {
 		// A member sees the share through their own address and key packet.
@@ -686,12 +690,12 @@ func (s *Server) shareJSON(userID, shareID string) (J, error) {
 		// The stored passphrase is encrypted to the owner; the member opens it
 		// with the key packet the inviter made for them.
 		pass = withKeyPacket(pass, m.KeyPacket)
-		memberships = append(memberships, J{
+		memberships = []J{{
 			"MemberID": m.ID, "ShareID": shareID, "AddressID": m.AddressID, "AddressKeyID": addressKeyID, "Inviter": m.InviterEmail,
 			"Permissions": m.Permissions, "KeyPacket": m.KeyPacket, "KeyPacketSignature": m.KeyPacketSig,
 			"SessionKeySignature": m.SessionKeySig, "State": 1, "CreateTime": m.Created, "ModifyTime": m.Created,
 			"CreationTime": m.Created, "Unlockable": nil,
-		})
+		}}
 	}
 	return J{
 		"ShareID": shareID, "VolumeID": volumeID, "Type": typ, "State": 1, "VolumeType": volumeType(s.st.DB, volumeID), "Creator": creator,
@@ -701,6 +705,24 @@ func (s *Server) shareJSON(userID, shareID string) (J, error) {
 		"AddressID": addressID, "AddressKeyID": addressKeyID, "Memberships": memberships, "PossibleKeyPackets": []J{},
 		"RootLinkRecoveryPassphrase": nil, "EditorsCanShare": editorsCanShare,
 	}, nil
+}
+
+// ownerMembership is the owner's own membership of a share. Its key packet
+// is the one in the share passphrase, which is encrypted to the owner's
+// address key; the ID is derived from the share, since owners have no row
+// in members.
+func ownerMembership(shareID, addressID, addressKeyID, creator, passphrase string, created int64) J {
+	var keyPacket any
+	if msg, err := crypto.NewPGPMessageFromArmored(passphrase); err == nil {
+		if split, err := msg.SplitMessage(); err == nil {
+			keyPacket = base64.StdEncoding.EncodeToString(split.GetBinaryKeyPacket())
+		}
+	}
+	return J{
+		"MemberID": "owner-" + shareID, "ShareID": shareID, "AddressID": addressID, "AddressKeyID": addressKeyID, "Inviter": creator,
+		"Permissions": permAdmin, "KeyPacket": keyPacket, "KeyPacketSignature": nil, "SessionKeySignature": nil, "State": 1,
+		"CreateTime": created, "ModifyTime": created, "CreationTime": created, "Unlockable": true,
+	}
 }
 
 func (s *Server) getShare(c *ctx) (J, error) {
