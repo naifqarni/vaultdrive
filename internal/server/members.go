@@ -76,16 +76,25 @@ func (s *Server) memberRoutes() {
 	// The organization's domain is the server's own: member addresses are
 	// made on it. It is always verified.
 	s.handle("GET /domains", true, s.listDomains)
+	// Premium domains are Proton's own short domains, which the Account
+	// app's domain store loads before Users and addresses renders: none.
+	// (GET /domains/available is served with sign-up.)
+	s.handle("GET /domains/premium", true, func(c *ctx) (J, error) {
+		return J{"Domains": []string{}}, nil
+	})
 }
 
 // requirePasswordScope asks for the password before a sensitive
 // organization change, as Proton's API does; the client then shows its
 // password prompt and retries.
-func (c *ctx) requirePasswordScope() error {
-	if c.s.hasPasswordScope(c) {
-		return nil
+func (c *ctx) requirePasswordScope(p srpProof) error {
+	proof, err := c.s.requirePassword(c, p)
+	if err != nil {
+		return err
 	}
-	return errf(http.StatusForbidden, codeMissingScope, "Please enter your password to continue")
+	// The client checks the server proof of an inline password proof.
+	c.serverProof = proof
+	return nil
 }
 
 // ---- Organization key ----
@@ -118,6 +127,7 @@ func (s *Server) setOrganizationKeys(c *ctx) (J, error) {
 		AdminInvitations []orgKeyToken
 		AdminActivations []orgKeyToken
 		IsKeyReset       bool
+		srpProof
 	}
 	if err := c.body(&req); err != nil {
 		return nil, err
@@ -126,7 +136,7 @@ func (s *Server) setOrganizationKeys(c *ctx) (J, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := c.requirePasswordScope(); err != nil {
+	if err := c.requirePasswordScope(req.srpProof); err != nil {
 		return nil, err
 	}
 	if _, err := parseLockedKey(req.PrivateKey); err != nil {
@@ -381,7 +391,7 @@ func (s *Server) leaveOrganization(c *ctx) (J, error) {
 		if err := stripOrgAccess(tx, m.id, c.userID); err != nil {
 			return err
 		}
-		for _, q := range []string{`DELETE FROM org_members WHERE id=?`, `DELETE FROM org_unprivatizations WHERE member_id=?`, `DELETE FROM org_invited_members WHERE member_id=?`} {
+		for _, q := range []string{`DELETE FROM org_members WHERE id=?`, `DELETE FROM org_unprivatizations WHERE member_id=?`, `DELETE FROM org_invited_members WHERE member_id=?`, `DELETE FROM org_role_assignments WHERE member_id=?`} {
 			if _, err := tx.Exec(q, m.memberID); err != nil {
 				return err
 			}
@@ -694,6 +704,7 @@ func (s *Server) createMember(c *ctx) (J, error) {
 			Email, Data, Signature string
 			PrivateIntent          bool
 		}
+		srpProof
 	}
 	if err := c.body(&req); err != nil {
 		return nil, err
@@ -702,7 +713,7 @@ func (s *Server) createMember(c *ctx) (J, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := c.requirePasswordScope(); err != nil {
+	if err := c.requirePasswordScope(req.srpProof); err != nil {
 		return nil, err
 	}
 	if req.Invitation != nil || req.Auth == nil {
@@ -1134,6 +1145,7 @@ func (s *Server) setMemberRole(c *ctx) (J, error) {
 		Role                      int
 		OrganizationKeyActivation *orgKeyToken
 		OrganizationKeyInvitation *orgKeyToken
+		srpProof
 	}
 	if err := c.body(&req); err != nil {
 		return nil, err
@@ -1141,7 +1153,7 @@ func (s *Server) setMemberRole(c *ctx) (J, error) {
 	if req.Role != memberRoleMember && req.Role != memberRoleAdmin {
 		return nil, errBadInput
 	}
-	if err := c.requirePasswordScope(); err != nil {
+	if err := c.requirePasswordScope(req.srpProof); err != nil {
 		return nil, err
 	}
 	return s.updateOrgMember(c, func(tx *sql.Tx, org orgMembership, r memberRow) error {
@@ -1151,9 +1163,11 @@ func (s *Server) setMemberRole(c *ctx) (J, error) {
 		if !r.userID.Valid {
 			return errf(http.StatusUnprocessableEntity, codeNotAllowed, "The user has not joined yet")
 		}
+		if err := syncRolesWithAdmin(tx, r.id, req.Role == memberRoleAdmin); err != nil {
+			return err
+		}
 		if req.Role == memberRoleMember {
-			_, err := tx.Exec(`UPDATE org_members SET role=1, org_key_state=0, org_key_token=NULL, org_key_signature=NULL,
-				org_key_signature_address_id=NULL, org_key_encryption_address_id=NULL WHERE id=?`, r.id)
+			err := demoteMember(tx, r.id)
 			if err == nil {
 				err = addUserEvent(tx, r.userID.String, userEventUser)
 			}
@@ -1219,7 +1233,12 @@ func (s *Server) deleteMember(c *ctx) (J, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := c.requirePasswordScope(); err != nil {
+	// The password proof, if any, comes in the body of the DELETE.
+	var proof srpProof
+	if c.r.ContentLength != 0 {
+		_ = c.body(&proof)
+	}
+	if err := c.requirePasswordScope(proof); err != nil {
 		return nil, err
 	}
 	if r.owner || r.id == org.memberID {
@@ -1227,7 +1246,7 @@ func (s *Server) deleteMember(c *ctx) (J, error) {
 	}
 	err = s.st.Tx(func(tx *sql.Tx) error {
 		invited := joinedByInvitation(tx, r.id)
-		for _, q := range []string{`DELETE FROM org_unprivatizations WHERE member_id=?`, `DELETE FROM org_invited_members WHERE member_id=?`} {
+		for _, q := range []string{`DELETE FROM org_unprivatizations WHERE member_id=?`, `DELETE FROM org_invited_members WHERE member_id=?`, `DELETE FROM org_role_assignments WHERE member_id=?`} {
 			if _, err := tx.Exec(q, r.id); err != nil {
 				return err
 			}

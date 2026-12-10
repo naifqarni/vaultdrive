@@ -206,10 +206,12 @@ func (s *Server) authLogin(c *ctx) (J, error) {
 	if s.limited(limits) {
 		// 422, not 429: clients retry a 429 after Retry-After (and Windows
 		// blocks the whole host), while a 422 ends the attempt cleanly.
+		s.m.signIns.With("limited").Inc()
 		return nil, errf(422, codeTooManyAttempts, "Too many failed login attempts. Please try again later")
 	}
 
 	fail := func() (J, error) {
+		s.m.signIns.With("wrong").Inc()
 		s.failedAll(limits)
 		return nil, wrong
 	}
@@ -226,6 +228,7 @@ func (s *Server) authLogin(c *ctx) (J, error) {
 		return fail()
 	}
 	s.succeededAll(limits)
+	s.m.signIns.With("ok").Inc()
 
 	// Web clients sign in over a guest session and keep using its UID, with
 	// the tokens in cookies: the guest session becomes the signed-in one.
@@ -309,18 +312,22 @@ func (s *Server) authRefresh(c *ctx) (J, error) {
 		err = s.st.DB.QueryRow(`SELECT refresh_hash, created FROM guest_sessions WHERE uid=?`, req.UID).Scan(&refreshHash, &created)
 	}
 	if errors.Is(err, sql.ErrNoRows) {
+		s.m.refreshes.With("unknown_session").Inc()
 		return nil, invalid
 	}
 	if err != nil {
 		return nil, err
 	}
 	if req.RefreshToken == "" || !hmac.Equal([]byte(refreshHash), []byte(hashToken(req.RefreshToken))) {
+		s.m.refreshes.With("invalid").Inc()
 		return nil, invalid
 	}
 	// Refreshing cannot keep a session alive past its absolute lifetime
 	// (security review, finding 7); the client then signs in again.
 	if time.Unix(created, 0).Add(s.sessionMaxAge()).Before(time.Now()) {
+		s.m.refreshes.With("expired").Inc()
 		if table == "sessions" {
+			s.m.sessionsEnded.With("expired").Inc()
 			if err := s.endSession(c, req.UID); err != nil {
 				return nil, err
 			}
@@ -334,6 +341,7 @@ func (s *Server) authRefresh(c *ctx) (J, error) {
 		hashToken(access), hashToken(refresh), time.Now().Add(accessTokenTTL).Unix(), req.UID); err != nil {
 		return nil, err
 	}
+	s.m.refreshes.With("ok").Inc()
 	if fromCookie {
 		// A cookie session gets its new tokens as cookies only.
 		if err := s.setSessionCookies(c, req.UID, access, refresh); err != nil {
@@ -351,6 +359,7 @@ func (s *Server) authRefresh(c *ctx) (J, error) {
 }
 
 func (s *Server) authLogout(c *ctx) (J, error) {
+	s.m.sessionsEnded.With("signout").Inc()
 	return J{}, s.endSession(c, c.uid)
 }
 
@@ -500,7 +509,23 @@ func (s *Server) getAddresses(c *ctx) (J, error) {
 			})
 		}
 	}
-	return J{"Addresses": out, "Total": len(out)}, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	// Addresses on the server's domain belong to the organization's domain
+	// (GET /domains). Without a DomainID the Account app marks them
+	// "orphan" in Users and addresses.
+	if s.planEnabled() {
+		if org, err := s.findOrg(s.st.DB, c.userID); err == nil {
+			suffix := "@" + strings.ToLower(c.domain())
+			for _, a := range out {
+				if strings.HasSuffix(strings.ToLower(a["Email"].(string)), suffix) {
+					a["DomainID"] = "domain-" + org.id
+				}
+			}
+		}
+	}
+	return J{"Addresses": out, "Total": len(out)}, nil
 }
 
 func (s *Server) getSalts(c *ctx) (J, error) {

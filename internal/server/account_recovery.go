@@ -350,7 +350,7 @@ func (s *Server) setMnemonic(reactivate bool) handler {
 		proof := ""
 		if reactivate && req.SRPSession == "" {
 			if !s.hasPasswordScope(c) {
-				return nil, errf(http.StatusForbidden, codeMissingScope, "Please enter your password to continue")
+				return nil, errNeedPassword()
 			}
 		} else if proof, err = s.requirePassword(c, req.srpProof); err != nil {
 			return nil, err
