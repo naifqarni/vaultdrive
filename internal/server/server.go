@@ -78,6 +78,10 @@ type Config struct {
 	// SessionMaxAge is how long a session can be kept alive by refreshing
 	// it. Zero means 180 days.
 	SessionMaxAge time.Duration
+	// SessionRateLimit is how many requests one signed-in session may send
+	// per minute, with bursts of half that. Zero means 1200; negative turns
+	// it off.
+	SessionRateLimit int
 	// SessionIdleTimeout ends a session that has not refreshed for this
 	// long. Zero means 90 days.
 	SessionIdleTimeout time.Duration
@@ -119,6 +123,8 @@ type Server struct {
 	m      *metrics
 	// sessionKey derives refreshed session tokens (session_tokens.go).
 	sessionKey []byte
+	// sessionLimiter holds the per-session request buckets (limiter.go).
+	sessionLimiter *limiter
 
 	// Proton Docs: the real-time relay and the key of its connection tokens.
 	rts        *rts.Hub
@@ -205,6 +211,12 @@ func New(cfg Config, st *store.Store) (*Server, error) {
 		return nil, err
 	}
 	s.m = newMetrics(s)
+	switch {
+	case cfg.SessionRateLimit == 0:
+		s.sessionLimiter = newLimiter(defaultSessionRate)
+	case cfg.SessionRateLimit > 0:
+		s.sessionLimiter = newLimiter(cfg.SessionRateLimit)
+	}
 	s.registerRoutes()
 	if cfg.PublicURL == "" {
 		s.log.Warn("no public URL set: block and public-link URLs are built from each request's Host header; set VAULTDRIVE_PUBLIC_URL in production")
@@ -293,6 +305,10 @@ func (s *Server) wrapWith(pattern string, check func(*ctx) error, h handler) htt
 		}
 		if check != nil {
 			if err := check(c); err != nil {
+				s.writeErr(w, r, err)
+				return
+			}
+			if err := s.allowSession(c); err != nil {
 				s.writeErr(w, r, err)
 				return
 			}
