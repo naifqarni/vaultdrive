@@ -64,7 +64,8 @@ accounts whose password the admin should never see, set `VAULTDRIVE_ALLOW_SIGNUP
 while and let people sign up from a client.
 
 There is no admin user in the server itself: whoever can run `docker compose exec` on the
-machine is the admin.
+machine is the admin. `vaultdrive user delete -name alice` removes an account (see
+[Commands](#commands)).
 
 ## Settings
 
@@ -446,6 +447,9 @@ WantedBy=multi-user.target
 |---|---|
 | `vaultdrive serve` | Runs the server. |
 | `vaultdrive user add -name NAME -email EMAIL [-quota-gb N]` | Creates an account. |
+| `vaultdrive user delete -name NAME` | Deletes an account and everything it owns: files, shares, public links, sessions, and its memberships in other people's shares. Its blocks are removed by the next garbage collection. A member of an organization is refused. |
+| `vaultdrive user prune -prefix PREFIX [-older-than 24h]` | Deletes every account whose login name starts with `PREFIX` and that is at least that old. For throwaway test accounts: the iOS client test runs sign up `ci-ios-<run>` accounts, so `user prune -prefix ci-ios- -older-than 6h` from cron cleans them up. |
+| `vaultdrive user disable-2fa -name NAME` | Removes every second factor of an account. |
 | `vaultdrive backup -out DIR` | Writes a consistent backup of the data directory to `DIR`. |
 | `vaultdrive migrate [-apply]` | Shows the database schema version and pending migrations; `-apply` applies them (after a backup copy). Every other command migrates on start anyway. |
 | `vaultdrive healthcheck [-url URL]` | Exits 0 when the server answers its ping route. The image's `HEALTHCHECK` uses it. |
