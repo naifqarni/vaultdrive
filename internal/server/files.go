@@ -10,6 +10,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"net/url"
 	"strconv"
 
 	"github.com/naifqarni/vaultdrive/internal/blobstore"
@@ -557,7 +558,13 @@ func (s *Server) uploadBlock(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) downloadBlock(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("blockID")
-	if !s.checkStorageToken("get", id, r.Header.Get("pm-storage-token")) {
+	tok := r.Header.Get("pm-storage-token")
+	if tok == "" {
+		// Revision.Blocks[].URL embeds the token for clients that GET it
+		// verbatim (legacy iOS/macOS DownloadBlockEndpoint).
+		tok = r.URL.Query().Get("Token")
+	}
+	if !s.checkStorageToken("get", id, tok) {
 		// Clients ask for a fresh URL on 404, so an expired token must be 404.
 		s.writeErr(w, r, errStorageGone)
 		return
@@ -739,8 +746,11 @@ func (s *Server) getRevisionDetails(c *ctx) (J, error) {
 		}
 		b := J{"Index": idx, "Hash": hash, "Token": nil, "URL": nil, "BareURL": nil, "EncSignature": nullStr(encSig), "SignatureEmail": nullStr(email)}
 		if !noURLs {
-			url := base + "/storage/blocks/" + id
-			b["Token"], b["URL"], b["BareURL"] = s.storageToken(c, "get", id), url, url
+			// The SDK and web send Token in pm-storage-token to BareURL. The
+			// legacy Swift downloader GETs URL verbatim with no storage header,
+			// so URL carries the same token in its query string.
+			bare, tok := base+"/storage/blocks/"+id, s.storageToken(c, "get", id)
+			b["Token"], b["URL"], b["BareURL"] = tok, bare+"?Token="+url.QueryEscape(tok), bare
 		}
 		blocks = append(blocks, b)
 	}
