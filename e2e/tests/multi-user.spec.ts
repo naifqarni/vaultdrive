@@ -453,7 +453,7 @@ test('g. invite a user by email; they join with their own password and stay priv
     const first = await waitForJoinToken(invitee.email);
     await inviteeRow(page).getByRole('button', { name: /actions/i }).click();
     await page.getByRole('button', { name: /Resend invite link/ }).click();
-    await page.getByRole('dialog').getByRole('button', { name: /Resend/ }).click();
+    await page.getByRole('dialog').filter({ hasText: 'Send new invite?' }).getByRole('button', { name: 'Send new invite' }).click();
     let token = first;
     for (let i = 0; i < 30 && token === first; i++) {
         await page.waitForTimeout(500);
