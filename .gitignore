@@ -12,3 +12,4 @@ web/.cache/
 /deploy/proxy/.env
 /deploy/proxy/web/
 /dist/
+/deploy/monitoring/prometheus/probes/*.yml

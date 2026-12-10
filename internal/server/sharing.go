@@ -58,10 +58,18 @@ type member struct {
 	Created                                int64
 }
 
+// memberPermsSQL is the permissions a member holds, for a query that joins
+// members as m and their share as s. When the owner lets editors manage
+// access (EditorsCanShare), editors are administrators of the share, as in
+// Proton: the clients then offer them the share dialog, and the server lets
+// them invite and manage people. Turning the setting off makes them editors
+// again, since what is stored stays the editor role.
+const memberPermsSQL = `CASE WHEN m.permissions=6 AND s.editors_can_share<>0 THEN 22 ELSE m.permissions END`
+
 func getMember(q querier, shareID, userID string) (member, error) {
 	var m member
-	err := q.QueryRow(`SELECT id, address_id, email, inviter_email, permissions, key_packet, key_packet_sig, session_key_sig, created
-		FROM members WHERE share_id=? AND user_id=?`, shareID, userID).
+	err := q.QueryRow(`SELECT m.id, m.address_id, m.email, m.inviter_email, `+memberPermsSQL+`, m.key_packet, m.key_packet_sig, m.session_key_sig, m.created
+		FROM members m JOIN shares s ON s.id=m.share_id WHERE m.share_id=? AND m.user_id=?`, shareID, userID).
 		Scan(&m.ID, &m.AddressID, &m.Email, &m.InviterEmail, &m.Permissions, &m.KeyPacket, &m.KeyPacketSig, &m.SessionKeySig, &m.Created)
 	if errors.Is(err, sql.ErrNoRows) {
 		return m, errNotFound
@@ -256,12 +264,18 @@ func (s *Server) setEditorsCanShare(c *ctx) (J, error) {
 	if err := c.body(&req); err != nil {
 		return nil, err
 	}
-	sh, err := s.manageShare(s.st.DB, c.userID, c.r.PathValue("shareID"))
-	if err != nil {
-		return nil, err
-	}
-	_, err = s.st.DB.Exec(`UPDATE shares SET editors_can_share=? WHERE id=?`, req.Value, sh.ID)
-	return J{}, err
+	return J{}, s.st.TxContext(c.Context(), func(tx *sql.Tx) error {
+		sh, err := s.manageShare(tx, c.userID, c.r.PathValue("shareID"))
+		if err != nil {
+			return err
+		}
+		if _, err := tx.Exec(`UPDATE shares SET editors_can_share=? WHERE id=?`, req.Value, sh.ID); err != nil {
+			return err
+		}
+		// Editors become administrators of the share, or stop being ones:
+		// their apps reload what is shared with them.
+		return notifyShareMembers(tx, `s.id=? AND m.permissions=?`, sh.ID, permWrite)
+	})
 }
 
 func invitationJSON(id, inviter, invitee string, perms int, kp, kpSig string, created int64) J {
@@ -419,7 +433,8 @@ func (s *Server) listMembers(c *ctx) (J, error) {
 	if err != nil {
 		return nil, err
 	}
-	rows, err := s.st.DB.Query(`SELECT id, inviter_email, email, permissions, key_packet, key_packet_sig, session_key_sig, created FROM members WHERE share_id=? ORDER BY created`, sh.ID)
+	rows, err := s.st.DB.Query(`SELECT m.id, m.inviter_email, m.email, `+memberPermsSQL+`, m.key_packet, m.key_packet_sig, m.session_key_sig, m.created
+		FROM members m JOIN shares s ON s.id=m.share_id WHERE m.share_id=? ORDER BY m.created`, sh.ID)
 	if err != nil {
 		return nil, err
 	}

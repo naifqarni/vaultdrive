@@ -109,9 +109,10 @@ for (const app of apps) {
     }
 
     // vaultdrive's own pages (context "vd:...", such as the Activity page from activity.mjs) are in
-    // no Proton catalogue, so they are added as they are.
+    // no Proton catalogue, so they are added as they are, each to the app its page is in.
+    const accountPages = ['vd:OrgSSO'];
     for (const [ctx, msgs] of Object.entries(ours.contexts)) {
-        if (ctx.startsWith('vd:') && app === 'drive') {
+        if (ctx.startsWith('vd:') && app === (accountPages.includes(ctx) ? 'account' : 'drive')) {
             contexts[ctx] = msgs;
             fromUs += Object.keys(msgs).length;
             total += Object.keys(msgs).length;
