@@ -1,0 +1,201 @@
+package server
+
+import (
+	"database/sql"
+	"errors"
+	"fmt"
+	"strings"
+	"time"
+
+	"github.com/naifqarni/vaultdrive/internal/store"
+)
+
+// DeleteUser removes an account and everything it owns: keys, addresses,
+// sessions, volumes with their files, shares and public links, and its
+// memberships, invitations and bookmarks in other people's shares. The
+// encrypted blocks become stray files that the garbage collector deletes
+// (removeStrayFiles). A member of an organization is refused: remove them
+// from the organization first.
+//
+// It is the operator's command (vaultdrive user delete / user prune), used
+// among other things to clean up the throwaway accounts that client test
+// runs sign up.
+func DeleteUser(st *store.Store, userName string) error {
+	var userID string
+	if err := st.DB.QueryRow(`SELECT id FROM users WHERE name=?`, userName).Scan(&userID); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return fmt.Errorf("no user %q", userName)
+		}
+		return err
+	}
+	return st.Tx(func(tx *sql.Tx) error { return deleteUserTx(tx, userID) })
+}
+
+// PruneUsers deletes every account whose name starts with prefix and that was
+// created more than olderThan ago, and returns their names. The prefix may
+// not be empty.
+func PruneUsers(st *store.Store, prefix string, olderThan time.Duration) ([]string, error) {
+	if strings.TrimSpace(prefix) == "" {
+		return nil, errors.New("a name prefix is required")
+	}
+	cutoff := store.Now() - int64(olderThan/time.Second)
+	pattern := strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`).Replace(prefix) + "%"
+	rows, err := st.DB.Query(`SELECT name FROM users WHERE name LIKE ? ESCAPE '\' AND created<=? ORDER BY name`, pattern, cutoff)
+	if err != nil {
+		return nil, err
+	}
+	var names []string
+	for rows.Next() {
+		var n string
+		if err := rows.Scan(&n); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		// LIKE ignores case; the prefix must match exactly.
+		if strings.HasPrefix(n, prefix) {
+			names = append(names, n)
+		}
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	var deleted []string
+	for _, n := range names {
+		if err := DeleteUser(st, n); err != nil {
+			return deleted, fmt.Errorf("delete %s: %w", n, err)
+		}
+		deleted = append(deleted, n)
+	}
+	return deleted, nil
+}
+
+// userOwned names, for each kind of id an account owns, the query that lists
+// them. Every table column listed in userColumns is then cleared of those ids.
+var userOwned = []struct{ set, query string }{
+	{"user", `SELECT ?1`},
+	{"volume", `SELECT id FROM volumes WHERE user_id=?1`},
+	{"share", `SELECT id FROM shares WHERE volume_id IN (SELECT id FROM volumes WHERE user_id=?1)`},
+	{"shareurl", `SELECT id FROM share_urls WHERE share_id IN (SELECT id FROM shares WHERE volume_id IN (SELECT id FROM volumes WHERE user_id=?1))`},
+	{"address", `SELECT id FROM addresses WHERE user_id=?1`},
+	{"key", `SELECT id FROM user_keys WHERE user_id=?1 UNION SELECT id FROM address_keys WHERE address_id IN (SELECT id FROM addresses WHERE user_id=?1)`},
+	{"session", `SELECT uid FROM sessions WHERE user_id=?1`},
+	{"revision", `SELECT id FROM revisions WHERE volume_id IN (SELECT id FROM volumes WHERE user_id=?1)`},
+	{"link", `SELECT id FROM links WHERE volume_id IN (SELECT id FROM volumes WHERE user_id=?1)`},
+	{"docthread", `SELECT id FROM doc_threads WHERE volume_id IN (SELECT id FROM volumes WHERE user_id=?1)`},
+}
+
+// userColumns maps "table.column" to the id set whose rows are removed. A
+// test checks that every table with one of these column names is listed, so
+// a new table can't be forgotten.
+var userColumns = map[string]string{
+	"users.id": "user", "user_keys.user_id": "user", "addresses.user_id": "user", "sessions.user_id": "user",
+	"volumes.user_id": "user", "bookmarks.user_id": "user", "labels.user_id": "user", "contacts.user_id": "user",
+	"contact_emails.user_id": "user", "user_events.user_id": "user", "user_snapshots.user_id": "user",
+	"devices.user_id": "user", "drive_settings.user_id": "user", "recently_accessed.user_id": "user",
+	"search_keys.user_id": "user", "search_extracts.user_id": "user", "search_issues.user_id": "user",
+	"search_leases.user_id": "user", "photo_volumes.user_id": "user", "session_forks.user_id": "user",
+	"user_settings.user_id": "user", "totp.user_id": "user", "totp_recovery_codes.user_id": "user",
+	"fido2_keys.user_id": "user", "mnemonics.user_id": "user", "mnemonic_keys.user_id": "user",
+	"recovery_secrets.user_id": "user", "session_recovery.user_id": "user", "doc_recents.user_id": "user",
+	"members.user_id": "user", "invitations.invitee_user_id": "user", "doc_comments.author_user_id": "user",
+
+	"volumes.id": "volume", "shares.volume_id": "volume", "links.volume_id": "volume", "revisions.volume_id": "volume",
+	"blocks.volume_id": "volume", "events.volume_id": "volume", "devices.volume_id": "volume",
+	"recently_accessed.volume_id": "volume", "search_extracts.volume_id": "volume", "search_issues.volume_id": "volume",
+	"search_leases.volume_id": "volume", "photo_volumes.volume_id": "volume", "photos.volume_id": "volume",
+	"albums.volume_id": "volume", "photo_tag_migrations.volume_id": "volume", "doc_commits.volume_id": "volume",
+	"doc_updates.volume_id": "volume", "doc_locks.volume_id": "volume", "doc_threads.volume_id": "volume",
+	"doc_recents.volume_id": "volume", "volume_usage.volume_id": "volume",
+
+	"invitations.share_id": "share", "external_invitations.share_id": "share", "members.share_id": "share",
+	"share_urls.share_id": "share", "devices.share_id": "share",
+	"public_sessions.share_url_id": "shareurl", "bookmarks.share_url_id": "shareurl",
+
+	"address_keys.address_id": "address", "address_settings.address_id": "address", "kt_verified_epochs.address_id": "address",
+	"members.address_id": "address", "invitations.invitee_address_id": "address", "bookmarks.address_id": "address",
+
+	"inactive_address_keys.key_id": "key", "recovery_secrets.key_id": "key", "mnemonic_keys.key_id": "key",
+
+	"session_info.uid": "session", "session_limits.uid": "session", "session_scope_2fa.uid": "session",
+	"session_recovery.uid": "session",
+
+	"upload_activity.revision_id": "revision", "blocks.revision_id": "revision", "search_extracts.revision_id": "revision",
+	"photo_tags.link_id": "link", "public_created.link_id": "link", "album_photos.album_id": "link",
+	"album_photos.link_id": "link", "photos.link_id": "link", "photos.main_link_id": "link", "albums.link_id": "link",
+	"albums.cover_link_id": "link", "doc_comments.thread_id": "docthread",
+}
+
+// userColumnsIgnored are columns with a checked name that never hold an id
+// of the deleted account's (or hold ids that are not the account's to delete).
+var userColumnsIgnored = map[string]bool{
+	"org_members.user_id": true, // refused below
+	"links.id":            true, // covered by links.volume_id
+	"shares.id":           true, "share_urls.id": true, "addresses.id": true, "user_keys.id": true,
+	"address_keys.id": true, "sessions.uid": true, "revisions.id": true, "doc_threads.id": true,
+	"guest_sessions.uid": true, "public_created.uid": true, "public_sessions.uid": true,
+	"org_address_keys.key_id": true, "org_member_keys.key_id": true,
+	"bookmarks.address_key_id": true, "shares.address_id": true, "shares.address_key_id": true,
+	"shares.link_id": true, "devices.link_id": true, "events.link_id": true, "revisions.link_id": true,
+	"recently_accessed.link_id": true, "search_extracts.link_id": true, "search_issues.link_id": true,
+	"search_leases.link_id": true, "doc_commits.link_id": true, "doc_updates.link_id": true,
+	"doc_locks.link_id": true, "doc_threads.link_id": true, "doc_recents.link_id": true,
+	"photo_tag_migrations.last_link_id": true, "volumes.share_id": true, "links.active_revision_id": true,
+	"search_issues.revision_id": true, "org_members.org_key_signature_address_id": true,
+	"org_members.org_key_encryption_address_id": true, "session_info.parent_uid": true, "session_forks.parent_uid": true,
+}
+
+func deleteUserTx(tx *sql.Tx, userID string) error {
+	var orgs int
+	if err := tx.QueryRow(`SELECT COUNT(*) FROM org_members WHERE user_id=?`, userID).Scan(&orgs); err != nil {
+		return err
+	}
+	if orgs > 0 {
+		return errors.New("the user is in an organization; remove them from it first")
+	}
+	sets := map[string][]any{}
+	for _, o := range userOwned {
+		rows, err := tx.Query(o.query, userID)
+		if err != nil {
+			return fmt.Errorf("%s ids: %w", o.set, err)
+		}
+		for rows.Next() {
+			var id string
+			if err := rows.Scan(&id); err != nil {
+				rows.Close()
+				return err
+			}
+			sets[o.set] = append(sets[o.set], id)
+		}
+		rows.Close()
+		if err := rows.Err(); err != nil {
+			return err
+		}
+	}
+	if _, err := tx.Exec(`PRAGMA defer_foreign_keys=ON`); err != nil {
+		return err
+	}
+	for tc, set := range userColumns {
+		ids := sets[set]
+		if len(ids) == 0 {
+			continue
+		}
+		table, col, _ := strings.Cut(tc, ".")
+		for len(ids) > 0 {
+			n := min(len(ids), 500)
+			q := fmt.Sprintf(`DELETE FROM %s WHERE %s IN (?%s)`, table, col, strings.Repeat(",?", n-1))
+			if _, err := tx.Exec(q, ids[:n]...); err != nil {
+				return fmt.Errorf("%s: %w", tc, err)
+			}
+			ids = ids[n:]
+		}
+	}
+	return nil
+}
+
+// UserColumnCovered reports whether DeleteUser clears or deliberately skips
+// table.column (for the schema coverage test).
+func UserColumnCovered(tableColumn string) bool {
+	_, ok := userColumns[tableColumn]
+	return ok || userColumnsIgnored[tableColumn]
+}

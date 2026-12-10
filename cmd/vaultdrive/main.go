@@ -32,6 +32,8 @@ const usage = `Usage:
                          [-log-format text|json] [-access-log] [-metrics-addr ADDR]
   vaultdrive user add    [-config FILE] [-data DIR] -name NAME -email EMAIL [-quota-gb N]
   vaultdrive user disable-2fa [-config FILE] [-data DIR] -name NAME
+  vaultdrive user delete [-config FILE] [-data DIR] -name NAME
+  vaultdrive user prune  [-config FILE] [-data DIR] -prefix PREFIX [-older-than DURATION]
   vaultdrive backup      [-config FILE] [-data DIR] -out DIR
   vaultdrive migrate     [-config FILE] [-data DIR] [-apply]
   vaultdrive mail-test   [-config FILE] -to ADDRESS
@@ -64,6 +66,10 @@ func main() {
 		err = userAdd(os.Args[3:])
 	case os.Args[1] == "user" && len(os.Args) > 2 && os.Args[2] == "disable-2fa":
 		err = userDisable2FA(os.Args[3:])
+	case os.Args[1] == "user" && len(os.Args) > 2 && os.Args[2] == "delete":
+		err = userDelete(os.Args[3:])
+	case os.Args[1] == "user" && len(os.Args) > 2 && os.Args[2] == "prune":
+		err = userPrune(os.Args[3:])
 	case os.Args[1] == "backup":
 		err = backup(os.Args[2:])
 	case os.Args[1] == "migrate":
@@ -276,5 +282,59 @@ func userDisable2FA(args []string) error {
 		return err
 	}
 	fmt.Println("two-factor authentication disabled for", *name)
+	return nil
+}
+
+// userDelete removes one account and everything it owns.
+func userDelete(args []string) error {
+	if err := loadConfig(configPath(args)); err != nil {
+		return err
+	}
+	fs := flag.NewFlagSet("user delete", flag.ExitOnError)
+	fs.String("config", "", "KEY=VALUE config file (env VAULTDRIVE_CONFIG)")
+	data := fs.String("data", envString("VAULTDRIVE_DATA", "./data"), "data directory (env VAULTDRIVE_DATA)")
+	name := fs.String("name", "", "login name")
+	fs.Parse(args)
+	if *name == "" {
+		return fmt.Errorf("-name is required")
+	}
+	st, err := openStore(*data)
+	if err != nil {
+		return err
+	}
+	defer st.Close()
+	if err := server.DeleteUser(st, *name); err != nil {
+		return err
+	}
+	fmt.Println("deleted user", *name, "(its blocks are removed by the next garbage collection)")
+	return nil
+}
+
+// userPrune removes every account whose login name starts with a prefix and
+// that is older than a duration: the cleanup for throwaway test accounts
+// (for example ci-ios- from the iOS client test runs).
+func userPrune(args []string) error {
+	if err := loadConfig(configPath(args)); err != nil {
+		return err
+	}
+	fs := flag.NewFlagSet("user prune", flag.ExitOnError)
+	fs.String("config", "", "KEY=VALUE config file (env VAULTDRIVE_CONFIG)")
+	data := fs.String("data", envString("VAULTDRIVE_DATA", "./data"), "data directory (env VAULTDRIVE_DATA)")
+	prefix := fs.String("prefix", "", "delete accounts whose login name starts with this (required)")
+	olderThan := fs.Duration("older-than", 24*time.Hour, "only accounts created at least this long ago")
+	fs.Parse(args)
+	st, err := openStore(*data)
+	if err != nil {
+		return err
+	}
+	defer st.Close()
+	deleted, err := server.PruneUsers(st, *prefix, *olderThan)
+	for _, n := range deleted {
+		fmt.Println("deleted user", n)
+	}
+	if err != nil {
+		return err
+	}
+	fmt.Printf("%d accounts deleted\n", len(deleted))
 	return nil
 }
