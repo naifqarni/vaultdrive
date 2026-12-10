@@ -19,6 +19,14 @@ import (
 
 const codeMissingScope = 9101
 
+// errNeedPassword asks for the password scope. The web clients only show
+// their password prompt (and retry the call) when Details.MissingScopes
+// names "password"; a bare 9101 is shown as an error instead.
+func errNeedPassword() *apiError {
+	return &apiError{Status: http.StatusForbidden, Code: codeMissingScope, Message: "Please enter your password to continue",
+		Details: J{"MissingScopes": []string{"password"}}}
+}
+
 func (s *Server) accountPasswordRoutes() {
 	for _, p := range []string{"/core/v4/users/unlock", "/core/v4/users/password"} {
 		s.handle("PUT "+p, true, s.unlockScope)
@@ -99,7 +107,7 @@ func (s *Server) requirePassword(c *ctx, p srpProof) (string, error) {
 	if s.hasPasswordScope(c) && s.hasTwoFactorScope(c) {
 		return "", nil
 	}
-	return "", errf(http.StatusForbidden, codeMissingScope, "Please enter your password to continue")
+	return "", errNeedPassword()
 }
 
 // unlockScope grants the "locked" scope for a proof of the password, and
