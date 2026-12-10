@@ -93,7 +93,7 @@ func (s *Server) authenticate(c *ctx) error {
 	// One read: the session, its previous token pair, and its limit.
 	var userID, limit string
 	var t sessionTokens
-	err := s.st.DB.QueryRow(`SELECT s.user_id, s.access_hash, s.access_expires, s.prev_access_hash, s.rotated_at, s.current_used,
+	err := s.st.DB.QueryRowContext(c.Context(), `SELECT s.user_id, s.access_hash, s.access_expires, s.prev_access_hash, s.rotated_at, s.current_used,
 		COALESCE(l.kind,'') FROM sessions s LEFT JOIN session_limits l ON l.uid=s.uid WHERE s.uid=?`, uid).
 		Scan(&userID, &t.accessHash, &t.accessExpires, &t.prevAccessHash, &t.rotatedAt, &t.currentUsed, &limit)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -107,7 +107,7 @@ func (s *Server) authenticate(c *ctx) error {
 		return unauthorized
 	}
 	if current {
-		s.markUsed("sessions", uid, t)
+		s.markUsed(c.Context(), "sessions", uid, t)
 	}
 	c.userID, c.uid = userID, uid
 	// Sessions waiting for a second factor, and recovery-phrase sign-ins,
@@ -310,13 +310,13 @@ func (s *Server) authRefresh(c *ctx) (J, error) {
 	}
 	table := "sessions"
 	var n int
-	if err := s.st.DB.QueryRow(`SELECT COUNT(*) FROM guest_sessions WHERE uid=?`, req.UID).Scan(&n); err != nil {
+	if err := s.st.DB.QueryRowContext(c.Context(), `SELECT COUNT(*) FROM guest_sessions WHERE uid=?`, req.UID).Scan(&n); err != nil {
 		return nil, err
 	}
 	if n > 0 {
 		table = "guest_sessions"
 	}
-	access, refresh, result, err := s.rotateSession(table, req.UID, req.RefreshToken)
+	access, refresh, result, err := s.rotateSession(c.Context(), table, req.UID, req.RefreshToken)
 	if err != nil {
 		return nil, err
 	}
@@ -351,8 +351,9 @@ func (s *Server) usedSpace(q interface {
 	QueryRow(string, ...any) *sql.Row
 }, userID string) (int64, error) {
 	var n int64
-	err := q.QueryRow(`SELECT COALESCE(SUM(b.size),0) FROM blocks b JOIN volumes v ON v.id=b.volume_id
-		WHERE v.user_id=? AND b.uploaded=1`, userID).Scan(&n)
+	// volume_usage is kept by triggers on blocks (migration 0006).
+	err := q.QueryRow(`SELECT COALESCE(SUM(u.bytes),0) FROM volume_usage u JOIN volumes v ON v.id=u.volume_id
+		WHERE v.user_id=?`, userID).Scan(&n)
 	return n, err
 }
 

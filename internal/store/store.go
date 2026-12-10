@@ -9,6 +9,7 @@
 package store
 
 import (
+	"context"
 	"crypto/rand"
 	"database/sql"
 	"encoding/base64"
@@ -112,7 +113,14 @@ func (s *Store) Secret(name string) ([]byte, error) {
 // panic continues: transactions take the write lock up front, so one left
 // open would stall every later write.
 func (s *Store) Tx(fn func(tx *sql.Tx) error) error {
-	tx, err := s.DB.Begin()
+	return s.TxContext(context.Background(), fn)
+}
+
+// TxContext is Tx bound to a context: when the context is cancelled (the
+// client went away, or a deadline passed) the transaction's statements
+// stop and it rolls back.
+func (s *Store) TxContext(ctx context.Context, fn func(tx *sql.Tx) error) error {
+	tx, err := s.DB.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
