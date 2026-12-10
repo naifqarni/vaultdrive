@@ -472,7 +472,7 @@ func (s *Server) canRead(rights readRights, q querier, userID, volumeID, linkID 
 	a, seen := rights[volumeID]
 	if !seen {
 		var err error
-		a, err = s.volumeAccess(userID, volumeID)
+		a, err = s.volumeAccessIn(q, userID, volumeID)
 		if err != nil && !errors.Is(err, errNotFound) {
 			return false, err
 		}
@@ -764,7 +764,7 @@ func (s *Server) extractTarget(q querier, userID, volumeID, linkID string, revis
 }
 
 func (s *Server) extractNode(q querier, userID, volumeID, linkID string, revisionID *string) (*link, string, error) {
-	a, err := s.volumeAccess(userID, volumeID)
+	a, err := s.volumeAccessIn(q, userID, volumeID)
 	if err != nil {
 		return nil, "", err
 	}

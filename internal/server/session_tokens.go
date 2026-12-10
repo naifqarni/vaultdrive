@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"crypto/hmac"
 	"crypto/sha256"
 	"database/sql"
@@ -84,11 +85,11 @@ func (t sessionTokens) checkAccess(token string, now int64) (ok, current bool) {
 
 // markUsed records that the current token pair of a session reached the
 // client. It writes only once per refresh.
-func (s *Server) markUsed(table, uid string, t sessionTokens) {
+func (s *Server) markUsed(ctx context.Context, table, uid string, t sessionTokens) {
 	if t.currentUsed {
 		return
 	}
-	if _, err := s.st.DB.Exec(`UPDATE `+table+` SET current_used=1 WHERE uid=? AND current_used=0`, uid); err != nil {
+	if _, err := s.st.DB.ExecContext(ctx, `UPDATE `+table+` SET current_used=1 WHERE uid=? AND current_used=0`, uid); err != nil {
 		s.log.Warn("mark session used", "err", err)
 	}
 }
@@ -110,7 +111,7 @@ const (
 // guest_sessions) with the refresh token presented. On success it returns
 // the new pair. Otherwise the result says why, and for refreshReused,
 // refreshExpired and refreshIdle the caller ends the session.
-func (s *Server) rotateSession(table, uid, presented string) (access, refresh string, res refreshResult, err error) {
+func (s *Server) rotateSession(ctx context.Context, table, uid, presented string) (access, refresh string, res refreshResult, err error) {
 	if presented == "" {
 		return "", "", refreshInvalid, nil
 	}
@@ -118,11 +119,11 @@ func (s *Server) rotateSession(table, uid, presented string) (access, refresh st
 	nowUnix := now.Unix()
 	presentedHash := hashToken(presented)
 	access, refresh = s.nextTokens(uid, presented)
-	err = s.st.Tx(func(tx *sql.Tx) error {
+	err = s.st.TxContext(ctx, func(tx *sql.Tx) error {
 		var curRefresh, prevRefresh string
 		var created, rotatedAt int64
 		var used bool
-		err := tx.QueryRow(`SELECT refresh_hash, prev_refresh_hash, created, rotated_at, current_used FROM `+table+` WHERE uid=?`, uid).
+		err := tx.QueryRowContext(ctx, `SELECT refresh_hash, prev_refresh_hash, created, rotated_at, current_used FROM `+table+` WHERE uid=?`, uid).
 			Scan(&curRefresh, &prevRefresh, &created, &rotatedAt, &used)
 		if errors.Is(err, sql.ErrNoRows) {
 			res = refreshUnknown
@@ -149,7 +150,7 @@ func (s *Server) rotateSession(table, uid, presented string) (access, refresh st
 			return nil
 		}
 		if isCurrent {
-			r, err := tx.Exec(`UPDATE `+table+` SET prev_access_hash=access_hash, prev_refresh_hash=refresh_hash,
+			r, err := tx.ExecContext(ctx, `UPDATE `+table+` SET prev_access_hash=access_hash, prev_refresh_hash=refresh_hash,
 				access_hash=?, refresh_hash=?, access_expires=?, rotated_at=?, current_used=0
 				WHERE uid=? AND refresh_hash=?`,
 				hashToken(access), hashToken(refresh), now.Add(accessTokenTTL).Unix(), nowUnix, uid, curRefresh)
@@ -162,7 +163,7 @@ func (s *Server) rotateSession(table, uid, presented string) (access, refresh st
 			}
 			// Rotated concurrently (possible under READ COMMITTED):
 			// the token is now the previous one.
-			if err := tx.QueryRow(`SELECT refresh_hash, rotated_at, current_used FROM `+table+` WHERE uid=?`, uid).
+			if err := tx.QueryRowContext(ctx, `SELECT refresh_hash, rotated_at, current_used FROM `+table+` WHERE uid=?`, uid).
 				Scan(&curRefresh, &rotatedAt, &used); err != nil {
 				return err
 			}
@@ -189,11 +190,12 @@ func (s *Server) rotateSession(table, uid, presented string) (access, refresh st
 // refreshFailed ends the session when a refresh result calls for it, counts
 // the result, and returns the error the client gets.
 func (s *Server) refreshFailed(c *ctx, table, uid string, res refreshResult) error {
+	ctx := c.Context()
 	s.m.refreshes.With(string(res)).Inc()
 	switch res {
 	case refreshExpired, refreshIdle, refreshReused:
 		if table == "guest_sessions" {
-			if _, err := s.st.DB.Exec(`DELETE FROM guest_sessions WHERE uid=?`, uid); err != nil {
+			if _, err := s.st.DB.ExecContext(ctx, `DELETE FROM guest_sessions WHERE uid=?`, uid); err != nil {
 				return err
 			}
 			break

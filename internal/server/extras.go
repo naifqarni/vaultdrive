@@ -190,7 +190,7 @@ func (s *Server) revisionThumbnails(c *ctx) (J, error) {
 		if err != nil {
 			return nil, err
 		}
-		thumbs = append(thumbs, J{"RevisionID": revID, "BareURL": base + "/storage/blocks/" + blockID, "Token": s.storageToken("get", blockID)})
+		thumbs = append(thumbs, J{"RevisionID": revID, "BareURL": base + "/storage/blocks/" + blockID, "Token": s.storageToken(c, "get", blockID)})
 	}
 	return J{"Thumbnails": thumbs, "Errors": errs}, nil
 }
