@@ -389,6 +389,7 @@ POST /drive/v2/migration/nextcloud/disconnect
 POST /drive/v2/migration/nextcloud/list
 POST /drive/v2/migration/nextcloud/login
 POST /drive/v2/migration/nextcloud/login/poll
+POST /drive/v2/migration/nextcloud/server
 POST /drive/v2/migration/nextcloud/shares
 POST /drive/v2/onboarding/fresh-account
 POST /drive/v2/shares/invitations/{invitationID}/accept
