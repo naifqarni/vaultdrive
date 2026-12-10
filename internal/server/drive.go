@@ -1237,7 +1237,7 @@ func deleteTree(tx *sql.Tx, volumeID string, l *link) error {
 		return err
 	}
 	for _, id := range ids {
-		if _, err := tx.Exec(`UPDATE blocks SET revision_id='' WHERE revision_id IN (SELECT id FROM revisions WHERE link_id=?)`, id); err != nil {
+		if _, err := tx.Exec(detachBlocks+`revision_id IN (SELECT id FROM revisions WHERE link_id=?)`, id); err != nil {
 			return err
 		}
 		if _, err := tx.Exec(`DELETE FROM revisions WHERE link_id=?`, id); err != nil {
@@ -1255,6 +1255,15 @@ func deleteTree(tx *sql.Tx, volumeID string, l *link) error {
 	}
 	return addEvent(tx, volumeID, evDelete, l)
 }
+
+// detachBlocks starts a statement that detaches blocks from their revision,
+// marking them for removeOrphanBlocks: revision_id becomes empty. blocks has
+// UNIQUE(revision_id, kind, idx), so idx becomes -rowid, unique to the row and
+// never a real index (those start at 1 and thumbnail types at 0): detaching
+// two blocks with the same kind and index, in one statement or while an
+// earlier detached block is still waiting for removal, must not collide.
+// Postgres tables have a rowid column too (see store.pgSchema).
+const detachBlocks = `UPDATE blocks SET revision_id='', idx=-rowid WHERE `
 
 // removeOrphanBlocks deletes the stored data of blocks whose revision is gone.
 func (s *Server) removeOrphanBlocks() {
