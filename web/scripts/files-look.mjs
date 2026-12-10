@@ -7,10 +7,13 @@
 //   - Top: an app bar with Files, Activity, Contacts, Photos and Shared, and search.
 //   - File list: name with the extension dimmed, a share button on every row ("Shared" on shared
 //     ones), the actions menu, size, then the date, relative when recent ("2 hours ago").
+//   - Recent and Favorites under All files, "Add to favorites" in the item menu, and a star after
+//     the name of a favorite. These read vaultdrive's /drive/v2/recent and /drive/v2/favorites
+//     (internal/server/favorites.go); the names are decrypted in the browser as everywhere else.
 //
 // The look is web/files-look/files-look.scss; the new pieces are the small components in
 // web/files-look/components, copied to applications/drive/src/app/vaultdrive. The patches below
-// only place those pieces and change a few labels: no encryption, API or data logic changes.
+// only place those pieces and change a few labels: no encryption or data logic changes.
 //
 // Usage: node web/scripts/files-look.mjs <path-to-WebClients>
 //
@@ -298,6 +301,90 @@ patch(
                 </Button>
             </Tooltip>`,
     'share cell label'
+);
+
+// Recent and Favorites: two views (web/files-look/components/VdNodeList.tsx) over vaultdrive's
+// GET /drive/v2/recent and /drive/v2/favorites, their sidebar entries under All files, "Add to
+// favorites" in the item menu, and a star after the name of a favorite.
+const main = `${drive}/containers/MainContainer.tsx`;
+patch(
+    main,
+    "import TrashContainer from './TrashContainer';",
+    "import TrashContainer from './TrashContainer';\nimport { VdFavoritesView, VdRecentView } from '../vaultdrive/VdNodeList';",
+    'recent and favorites imports'
+);
+patch(
+    main,
+    '<Route path="trash/*" element={<TrashContainer />} />',
+    '<Route path="trash/*" element={<TrashContainer />} />\n            <Route path="recent" element={<VdRecentView />} />\n            <Route path="favorites" element={<VdFavoritesView />} />',
+    'recent and favorites routes'
+);
+const sidebarList = `${drive}/sections/sidebar/DriveSidebarList.tsx`;
+patch(
+    sidebarList,
+    "import { IcTrash } from '@proton/icons/icons/IcTrash';",
+    "import { IcTrash } from '@proton/icons/icons/IcTrash';\nimport { IcClock } from '@proton/icons/icons/IcClock';\nimport { IcStar } from '@proton/icons/icons/IcStar';",
+    'recent and favorites icons'
+);
+patch(
+    sidebarList,
+    `            {devicesRoot && (
+                <DevicesSidebar`,
+    `            <DriveSidebarListItem to="/recent" icon={IcClock} collapsed={isCollapsed}>
+                <span className={clsx('text-ellipsis', isCollapsed && 'sr-only')} title={c('vd:Files').t\`Recent\`}>
+                    {c('vd:Files').t\`Recent\`}
+                </span>
+            </DriveSidebarListItem>
+
+            <DriveSidebarListItem to="/favorites" icon={IcStar} collapsed={isCollapsed}>
+                <span className={clsx('text-ellipsis', isCollapsed && 'sr-only')} title={c('vd:Files').t\`Favorites\`}>
+                    {c('vd:Files').t\`Favorites\`}
+                </span>
+            </DriveSidebarListItem>
+
+            {devicesRoot && (
+                <DevicesSidebar`,
+    'recent and favorites entries'
+);
+const itemMenu = `${drive}/sections/folders/menus/FolderItemContextMenu.tsx`;
+patch(
+    itemMenu,
+    "import { TrashButton } from '../buttons/TrashButton';",
+    "import { TrashButton } from '../buttons/TrashButton';\nimport { VdFavoriteButton } from '../../../vaultdrive/VdFavoriteParts';",
+    'favorite menu import'
+);
+patch(
+    itemMenu,
+    '<DetailsButton type="context" selectedItems={selectedItems} onClick={showDetailsModal} close={close} />',
+    '<DetailsButton type="context" selectedItems={selectedItems} onClick={showDetailsModal} close={close} />\n            <VdFavoriteButton selectedItems={selectedItems} close={close} />',
+    'favorite menu entry'
+);
+const nameCell = `${drive}/sections/commonDriveExplorerCells/NameCell.tsx`;
+patch(
+    nameCell,
+    "import { rtlSanitize } from '@proton/shared/lib/helpers/string';",
+    "import { rtlSanitize } from '@proton/shared/lib/helpers/string';\n\nimport { VdFavoriteStar } from '../../vaultdrive/VdFavoriteParts';",
+    'favorite star import'
+);
+patch(
+    nameCell,
+    `export const NameCell = ({
+    name,`,
+    `export const NameCell = ({
+    uid,
+    name,`,
+    'favorite star uid'
+);
+patch(
+    nameCell,
+    `                splitOnlyTooLong={!hasExtension}
+            />
+        </span>`,
+    `                splitOnlyTooLong={!hasExtension}
+            />
+            {!isInvitation && <VdFavoriteStar uid={uid} />}
+        </span>`,
+    'favorite star'
 );
 
 console.log(`files-look: ${applied} patches applied${skipped ? `, ${skipped} skipped` : ''}`);

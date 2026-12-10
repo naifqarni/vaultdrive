@@ -232,7 +232,10 @@ What to know:
   from Nextcloud find their way: the logo, search and navigation ("All files", with "Deleted
   files", storage used and "Files settings" at the bottom) in the sidebar, an app bar with Files,
   Activity, Contacts, Photos and Shared, "New" next to the folder path, and Nextcloud's list
-  (dimmed extensions, a share button on every row, size, relative dates). It is placed by
+  (dimmed extensions, a share button on every row, size, relative dates). "Recent" lists the
+  files you opened or that changed lately, and "Favorites" what you starred with "Add to
+  favorites" in an item's menu (a gold star marks it in the list); both read vaultdrive's own
+  `/drive/v2/recent` and `/drive/v2/favorites`. It is placed by
   `web/scripts/files-look.mjs` from `web/files-look` (a stylesheet and a few small components);
   it follows the theme picker and right-to-left text, and a phone keeps Proton's own layout.
 - **Outside requests.** Drive asks `proton.me` for the latest desktop app versions (to offer the
