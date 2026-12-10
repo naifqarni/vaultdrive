@@ -64,7 +64,7 @@ func TestActivityFeed(t *testing.T) {
 		t.Fatalf("owner's feed: %v", all)
 	}
 	move := all["Activities"].([]any)[5].(J)
-	if move["LinkID"] != file || move["ParentLinkID"] != sub || move["FromParentLinkID"] != shared || move["IsSelf"] != true || move["VolumeID"] != v {
+	if move["VolumeType"].(float64) != 1 || move["LinkID"] != file || move["ParentLinkID"] != sub || move["FromParentLinkID"] != shared || move["IsSelf"] != true || move["VolumeID"] != v {
 		t.Fatalf("move entry: %v", move)
 	}
 
@@ -252,4 +252,32 @@ func TestActivityEmails(t *testing.T) {
 		t.Fatal("email sent with emails off")
 	}
 	mails.none(t)
+}
+
+// Each entry says which kind of volume its item is in, so that a client asks
+// the photos routes only about photos: they refuse any other volume, and an
+// item deleted since is not found through either.
+func TestActivityVolumeType(t *testing.T) {
+	alice, _ := twoUsers(t)
+	v, root := alice.bootstrap()
+	pv, proot := alice.photoVolume()
+	doc, _, _ := alice.smallFile(v, root, "doc.txt")
+	alice.ok("POST", "/drive/v2/volumes/"+v+"/trash_multiple", J{"LinkIDs": []string{doc}})
+	alice.ok("POST", "/drive/v2/volumes/"+v+"/trash/delete_multiple", J{"LinkIDs": []string{doc}})
+	pic := alice.photo(pv, proot, "pic.jpg", 1700000000, "", nil)
+
+	types := map[string]float64{}
+	for _, a := range alice.ok("GET", "/drive/v2/activity", nil)["Activities"].([]any) {
+		a := a.(J)
+		types[a["LinkID"].(string)] = a["VolumeType"].(float64)
+		if (a["VolumeID"] == v) != (a["VolumeType"].(float64) == 1) {
+			t.Fatalf("entry with the wrong volume type: %v", a)
+		}
+	}
+	if types[doc] != 1 || types[pic] != 2 {
+		t.Fatalf("volume types: %v", types)
+	}
+	// The deleted file is not in the photos volume: the photos route refuses
+	// the volume itself, which is why the client must not ask it.
+	alice.refused("POST", "/drive/photos/volumes/"+v+"/links", J{"LinkIDs": []string{doc}}, 422, 2501)
 }
