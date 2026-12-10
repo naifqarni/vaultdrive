@@ -195,6 +195,14 @@ two-factor authentication with an authenticator app (the test computes the codes
 log; and the admin's recovery phrase, checked by the app against the server. It writes
 `results/org-admin.md` (failing calls and console errors per step).
 
+`tests/org-onboarding.spec.ts` follows a new organization from the operator's panel to a user
+working in a shared drive, with nothing set up beforehand: the operator creates the organization
+(admin port), its first administrator opens the emailed link and chooses a password, enables
+multi-user support and adds a user; then makes a shared drive on the Shared drives page, shares
+it with the user, and the user accepts, opens it from their own Shared drives page and adds a
+folder the administrator sees. It needs the admin port, a public URL and the mail sink (the
+command is in the file's header): `E2E_ADMIN_URL`, `E2E_ADMIN_TOKEN`, `E2E_SMTP_PORT`.
+
 `tests/arabic.spec.ts` switches the language to Arabic in the Account app, then checks that
 Drive is right to left and in Arabic, and that create folder, upload, rename, download, share,
 trash and restore work with Arabic names; then it switches back to English. Button names come

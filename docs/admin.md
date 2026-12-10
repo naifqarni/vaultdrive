@@ -62,13 +62,22 @@ Every action is written to the audit log (`audit_events`, actor `operator`).
 
 **Organizations, Create organization** makes a company's organization in one step: its
 name, how many users it may have, its storage pool, and its first administrator's email.
-The administrator gets an account with a one-time password, which the panel shows once.
-Pass it on; they then:
 
-1. sign in to the web app with their email and that password, and change the password;
-2. open Settings, Multi-user support, and enable it, which makes the organization's key in
+With email set up (SMTP and `VAULTDRIVE_PUBLIC_URL`), the administrator is **invited**: they
+get an email with a link that works for 7 days, open it, and choose their own password. Their
+browser makes their keys then, and you never hold a password of theirs. Until they do, the
+organization's row offers **Send the administrator's invitation again**, which emails a new
+link and stops the old one (`POST /api/organizations/{id}/invite`).
+
+Without email, for an address on the server's own domain (which receives no mail), or when
+you untick the invitation, the administrator gets an account with a **one-time password**
+instead, which the panel shows once. Pass it on; they sign in with it and change it.
+
+Either way, they then:
+
+1. open Settings, Multi-user support, and enable it, which makes the organization's key in
    their browser (the server cannot make it for them);
-3. add users, or ask you to set up single sign-on below.
+2. add users, or ask you to set up single sign-on below.
 
 An account that already exists can also start an organization by itself, from the same
 Multi-user support page; it then appears in the panel.
