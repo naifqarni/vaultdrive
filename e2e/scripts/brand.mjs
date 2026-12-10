@@ -73,6 +73,12 @@ const names = [
     [/\bProton Sheets\b/g, `${brand} Sheets`],
     [/\bProton Account\b/g, `${brand} Account`],
     [/\bProton AG\b/g, brand],
+    // Proton's selling points that are not true of a self-hosted server.
+    [/Protected by Swiss privacy laws?\b/g, 'Hosted on your own server'],
+    [/\bSwiss based\b/g, 'Self-hosted'],
+    [/\bSwiss-based\b/g, 'Self-hosted'],
+    [/open-source code, and Swiss privacy laws\./g, 'open-source code, and a server you control.'],
+    [/TLS encryption and Swiss privacy laws\./g, 'TLS encryption.'],
 ];
 // proton.me, protonmail.com and friends, keeping any subdomain: account.proton.me becomes
 // account.<domain>; support@proton.me becomes support@<domain>.
@@ -81,7 +87,7 @@ const hosts = /(?<![\w.-])((?:[a-z0-9-]+\.)*)(?:proton\.me|protonmail\.com|proto
 let changed = 0;
 for (const file of files) {
     const text = read(file);
-    if (!/Proton (Drive|Docs|Sheets|Account|AG)|proton\.me|protonmail\.c|protonvpn\.com|pm\.me/.test(text)) {
+    if (!/Proton (Drive|Docs|Sheets|Account|AG)|Swiss|proton\.me|protonmail\.c|protonvpn\.com|pm\.me/.test(text)) {
         continue;
     }
     let next = text.replace(hosts, (_, sub) => `${sub}${domain}`);
@@ -92,6 +98,58 @@ for (const file of files) {
         write(file, next);
         changed++;
     }
+}
+
+// Smaller source patches. Each is skipped with a warning when the upstream code moved.
+const patch = (file, from, to, what) => {
+    let text;
+    try {
+        text = read(file);
+    } catch {
+        return; // not in this checkout (Account is not in the Docs pin, and so on)
+    }
+    if (!text.includes(from)) {
+        if (!text.includes(to)) {
+            warn(`${file}: ${what} not patched, the code changed`);
+        }
+        return;
+    }
+    write(file, text.replace(from, to));
+};
+const signup = 'applications/account/src/app/public-app/single-signup-v2';
+// Sign-up: there is nothing to buy, so no plan selector (it showed a free plan with a price).
+patch(`${signup}/Step1.tsx`, 'let hasPlanSelector =\n        !model.planParameters?.defined &&', 'let hasPlanSelector =\n        false &&\n        !model.planParameters?.defined &&', 'plan selector');
+// Sign-up's feature strip: a shield instead of the Swiss flag.
+patch(`${signup}/configuration/helper.tsx`, '<img width="24" alt="" src={swissFlag} className="rounded-sm" />', '<IcShield size={6} className="color-primary" />', 'Swiss flag');
+
+// Brand icons (the Docs and Sheets document headers, the app switcher): the brand's glyph.
+const iconGlyph = `{title ? <title>{title}</title> : null}
+                <defs>
+                    <linearGradient id="vd-glyph" x1="0" y1="0" x2="36" y2="36" gradientUnits="userSpaceOnUse">
+                        <stop stopColor="#14B8A6" />
+                        <stop offset="1" stopColor="#4F46E5" />
+                    </linearGradient>
+                </defs>
+                <g transform="scale(0.4444)">
+                    <rect x="1" y="1" width="34" height="34" rx="9" fill="url(#vd-glyph)" />
+                    <circle cx="18" cy="18" r="8.5" stroke="#fff" strokeWidth="2.5" fill="none" />
+                    <circle cx="18" cy="18" r="2.75" fill="#fff" />
+                    <path d="M18 6.5v3M18 26.5v3M6.5 18h3M26.5 18h3" stroke="#fff" strokeWidth="2.5" strokeLinecap="round" />
+                </g>
+            </svg>`;
+for (const icon of ['IcBrandProton', 'IcBrandProtonDrive', 'IcBrandProtonDriveFilled', 'IcBrandProtonDocs', 'IcBrandProtonSheets', 'IcBrandProtonSheetsFilled']) {
+    const file = `packages/icons/icons/${icon}.tsx`;
+    let text;
+    try {
+        text = read(file);
+    } catch {
+        continue;
+    }
+    const next = text.replace(/\{title \? <title>\{title\}<\/title> : null\}[\s\S]*?<\/svg>/, iconGlyph);
+    if (next === text) {
+        warn(`${file}: icon not replaced`);
+    }
+    write(file, next);
 }
 
 // 3. Logos. Every product logo is drawn by LogoBase; it now draws the brand's glyph and, for
