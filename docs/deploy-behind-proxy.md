@@ -39,7 +39,11 @@ BRAND_DOMAIN=example.com npm run build:docs
 Branding ([`e2e/scripts/brand.mjs`](../e2e/scripts/brand.mjs)) replaces the product names
 ("Proton Drive" becomes the brand), every logo and favicon, and points every link to Proton's
 sites (`proton.me`, `account.proton.me`, `protonmail.com`, ...) at `BRAND_DOMAIN`, keeping the
-subdomain. Those pages need not exist. To use your own logo, edit the glyph in `brand.mjs`.
+subdomain. Those pages need not exist. It also swaps Proton's violet for the brand's jade in the
+Proton, Carbon, Snow and Ivory themes. The logo is a jade tile with a keyhole and the name set in
+Manrope, outlined into paths (`e2e/scripts/brand-wordmark.json`). To use your own logo, edit the
+glyphs and `jade` in `brand.mjs`; with another `BRAND_NAME`, rerun `brand-wordmark.mjs` (or the
+name is drawn as plain text).
 
 Without `BRAND_DOMAIN` the builds stay unbranded, as the e2e tests expect.
 
