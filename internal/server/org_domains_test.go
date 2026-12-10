@@ -413,6 +413,7 @@ func TestOrgDomainTLSAsk(t *testing.T) {
 	}
 	for host, want := range map[string]int{
 		"acme.test": 200, "drive.acme.test": 200, "ACCOUNT.ACME.TEST": 200, "docs-rts.acme.test": 200, "docs-editor.acme.test": 200,
+		"office.acme.test": 200,
 		"drive.vault.test": 200, "account.vault.test": 200,
 		"evil.acme.test": 404, "drive.eu.acme.test": 404, "drive.rival.test": 404, "rival.test": 404, "vault.test": 404,
 		"example.com": 404, "": 404,

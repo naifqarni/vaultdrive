@@ -9,6 +9,7 @@
 #   docs.example.com         Docs
 #   docs-editor.example.com  the Docs editor, framed by Docs
 #   docs-rts.example.com     Docs' real-time relay (websocket)
+#   office.example.com       the office editor, framed by Drive (web/office)
 #   drive-api.example.com,   API hosts the apps load a few frames from
 #   account-api.example.com, (the anti-abuse challenge)
 #   docs-api.example.com
@@ -43,6 +44,30 @@
 	header @hashed Cache-Control "public, max-age=1209600"
 }
 
+# The office editor (web/office/README.md, "Security"): the page that holds decrypted files.
+# Its own host, office.<domain>, so it shares no storage or cookies with Drive; nothing it
+# loads may come from, or go to, anywhere but that host. {args[0]} is who else may frame it ('self': ONLYOFFICE frames its own pages).
+# deploy/proxy/Caddyfile and deploy/Caddyfile carry the same snippet (deploy/caddyfile_test.go
+# checks), and e2e/scripts/serve-client.mjs sends the same headers, read from here.
+(office_headers) {
+	header {
+		Content-Security-Policy "default-src 'none'; script-src 'self' 'unsafe-inline' 'unsafe-eval' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; font-src 'self' blob: data:; media-src 'self' blob: data:; connect-src 'self' blob: data:; worker-src 'self' blob:; frame-src 'self' blob:; child-src 'self' blob:; manifest-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'self' {args[0]}"
+		Referrer-Policy "no-referrer"
+		X-Content-Type-Options "nosniff"
+		Cross-Origin-Resource-Policy "same-origin"
+		Permissions-Policy "camera=(), microphone=(), geolocation=(), payment=(), usb=(), serial=(), hid=(), display-capture=(), publickey-credentials-get=()"
+	}
+	# The editor's service worker would cache it; nothing registers it here.
+	respond /assets/office/oo/document_editor_service_worker.js 404
+}
+
+# Drive may frame only its own hosts (the office editor, the anti-abuse frame): a frame that
+# navigates itself elsewhere, such as a compromised editor taking a document with it, is blocked.
+(drive_frames) {
+	@drivehost header_regexp drivebase Host ^drive\.([^:]+)(:[0-9]+)?$
+	header @drivehost Content-Security-Policy "frame-src 'self' blob: data: *.{re.drivebase.1}{re.drivebase.2}"
+}
+
 # A static app with the API under /api on its own host.
 (app) {
 	encode zstd gzip
@@ -61,6 +86,7 @@
 (drive_site) {
 	encode zstd gzip
 	import caching
+	import drive_frames
 
 	# The API, for the web apps under /api and for the SDK, the CLI and the
 	# native apps at the root. Same list as deploy/Caddyfile.
@@ -71,8 +97,10 @@
 			import api
 		}
 		root * /srv/apps/drive
-		# The office editor (web/office): its build ships Brotli copies of its large scripts.
+		# The office editor (web/office) is served from office.<domain> (office_site). Drive
+		# keeps a copy for hosts that have no office host, framed by Drive itself.
 		handle /assets/office/* {
+			import office_headers "'self'"
 			file_server {
 				precompressed br
 			}
@@ -102,6 +130,34 @@
 
 drive.{$VAULTDRIVE_APPS_DOMAIN} {
 	import drive_site
+}
+
+# office.<domain>: the office editor alone, and the co-editing relay's websocket (the editor
+# connects to its own host; connect-src 'self'). Everything else is a 404.
+(office_site) {
+	encode zstd gzip
+	import caching
+	@officefiles {
+		path /assets/office/*
+		header_regexp officebase Host ^office\.([^:]+)(:[0-9]+)?$
+	}
+	route {
+		handle /api/drive/v2/office/ws {
+			import api
+		}
+		handle @officefiles {
+			root * /srv/apps/drive
+			import office_headers drive.{re.officebase.1}{re.officebase.2}
+			file_server {
+				precompressed br
+			}
+		}
+		respond 404
+	}
+}
+
+office.{$VAULTDRIVE_APPS_DOMAIN} {
+	import office_site
 }
 
 (account_site) {
@@ -189,6 +245,10 @@ https:// {
 	@editor expression `{host}.startsWith("docs-editor.")`
 	handle @editor {
 		import docs_editor_site
+	}
+	@office expression `{host}.startsWith("office.")`
+	handle @office {
+		import office_site
 	}
 	handle {
 		import api
