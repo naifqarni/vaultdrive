@@ -321,15 +321,39 @@ func TestContactGroupsAndTeams(t *testing.T) {
 		t.Fatalf("dave's view of the team: %s", got)
 	}
 
-	// The owner deletes it; members are told.
+	// Export: the contacts in the group, with their cards.
+	exp := alice.ok("GET", "/contacts/v4/contacts/export?LabelID="+gid+"&Page=0&PageSize=50", nil)
+	if exp["Total"].(float64) != 2 || len(exp["Contacts"].([]any)[0].(J)["Cards"].([]any)) == 0 {
+		t.Fatalf("export: %v", exp)
+	}
+	alice.ok("PUT", "/contacts/v4/contacts/unlabel", J{"LabelID": gid, "ContactIDs": []string{zed["ID"].(string)}})
+	if got := inGroup(alice, gid); got != "frank@example.test" {
+		t.Fatalf("after unlabel: %s", got)
+	}
+	// Names are checked before a group is made.
+	if status, _ := alice.call("GET", "/core/v4/labels/available?Name=Design+team&Type=2", nil); status != 422 {
+		t.Fatalf("taken name: %d", status)
+	}
+	alice.ok("GET", "/core/v4/labels/available?Name=Other&Type=2", nil)
+
+	// The owner deletes it (as the Contacts panel does, in bulk); members are told.
 	frankSince := latest(frank)
-	alice.ok("DELETE", "/core/v4/labels/"+gid, nil)
+	del := alice.ok("DELETE", "/core/v4/labels", J{"LabelIDs": []string{gid, "org-g-org-acme"}})["Responses"].([]any)
+	if del[0].(J)["Response"].(J)["Code"].(float64) != 1000 || del[1].(J)["Response"].(J)["Code"].(float64) == 1000 {
+		t.Fatalf("bulk delete: %v", del)
+	}
 	if _, ev := groupEvent(frank, frankSince, gid); ev == nil || ev["Action"].(float64) != 0 {
 		t.Fatalf("frank's deletion event: %v", ev)
 	}
 	var n int
 	if err := st.DB.QueryRow(`SELECT COUNT(*) FROM contact_group_members WHERE label_id=?`, gid).Scan(&n); err != nil || n != 0 {
 		t.Fatalf("members outlived their group: %d %v", n, err)
+	}
+
+	// Clearing contacts removes the caller's own, not the organization's.
+	alice.ok("DELETE", "/contacts/v4/contacts", nil)
+	if got := alice.ok("GET", "/contacts/v4/contacts", nil)["Total"].(float64); got != 2 {
+		t.Fatalf("contacts after clearing: %v", got)
 	}
 }
 

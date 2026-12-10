@@ -25,15 +25,15 @@ The inventory is one route list per client in `docs/inventory/<client>-api.txt`,
 | Android | 202 | 201 (99%) | 182 (90%) | 18 |
 | Apple | 170 | 170 (100%) | 156 (91%) | 14 |
 | Docs | 35 | 34 (97%) | 34 (97%) | 0 |
-| Web | 275 | 275 (100%) | 264 (96%) | 11 |
+| Web | 287 | 287 (100%) | 276 (96%) | 11 |
 | Windows | 74 | 74 (100%) | 74 (100%) | 0 |
-| **All clients (distinct routes)** | 516 | 507 (98%) | 461 (89%) | 30 |
+| **All clients (distinct routes)** | 523 | 514 (98%) | 468 (89%) | 30 |
 
 **By feature area (all clients)**
 
 | Area | Routes | Implemented | Contract-tested | Refused on purpose |
 |---|---:|---:|---:|---:|
-| Account (login, keys, sessions) | 160 | 158 (98%) | 147 (91%) | 10 |
+| Account (login, keys, sessions) | 162 | 160 (98%) | 149 (91%) | 10 |
 | Computers (sync devices) | 5 | 5 (100%) | 5 (100%) | 0 |
 | Docs (documents, comments, real-time) | 32 | 32 (100%) | 32 (100%) | 0 |
 | Events | 5 | 5 (100%) | 5 (100%) | 0 |
@@ -41,7 +41,7 @@ The inventory is one route list per client in `docs/inventory/<client>-api.txt`,
 | Folders and links | 21 | 19 (90%) | 19 (90%) | 0 |
 | Organizations and multi-user | 72 | 72 (100%) | 70 (97%) | 2 |
 | Other | 18 | 18 (100%) | 18 (100%) | 0 |
-| Other services (payments, feature flags, telemetry, ...) | 51 | 51 (100%) | 36 (70%) | 15 |
+| Other services (payments, feature flags, telemetry, ...) | 56 | 56 (100%) | 41 (73%) | 15 |
 | Photos and albums | 29 | 29 (100%) | 28 (96%) | 1 |
 | Public links | 37 | 37 (100%) | 22 (59%) | 0 |
 | Search | 6 | 6 (100%) | 6 (100%) | 0 |
@@ -88,7 +88,7 @@ docker compose up -d --build
 docker compose exec vaultdrive vaultdrive user add -name alice -email alice@example.com
 ```
 
-[docs/self-hosting.md](docs/self-hosting.md) covers every setting (flags, environment variables or a config file), accounts, the web apps, backups and upgrades (the database schema migrates itself, after a backup copy; see [docs/storage.md](docs/storage.md)).
+[docs/self-hosting.md](docs/self-hosting.md) covers every setting (flags, environment variables or a config file), accounts, the web apps, backups and upgrades (the database schema migrates itself, after a backup copy; see [docs/storage.md](docs/storage.md)). [docs/contacts-and-teams.md](docs/contacts-and-teams.md) explains how colleagues show up as contacts and how teams work.
 
 ## Layout
 

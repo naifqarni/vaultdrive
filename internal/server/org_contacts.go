@@ -37,7 +37,7 @@ var errOrgContactReadOnly = errf(http.StatusUnprocessableEntity, codeNotAllowed,
 
 type orgContact struct {
 	MemberID, OrgID, UserID, Name, Email string
-	Created                      int64
+	Created                              int64
 }
 
 func isOrgContactID(id string) bool { return strings.HasPrefix(id, orgContactPrefix) }
