@@ -136,7 +136,7 @@ func serve(args []string) error {
 	recoveryDelay := fs.Duration("session-recovery-delay", envDuration("VAULTDRIVE_SESSION_RECOVERY_DELAY", 72*time.Hour), "wait before a signed-in session that started account recovery may set a new password (env VAULTDRIVE_SESSION_RECOVERY_DELAY)")
 	logFormat := fs.String("log-format", envString("VAULTDRIVE_LOG_FORMAT", "text"), "log format, text or json (env VAULTDRIVE_LOG_FORMAT)")
 	accessLog := fs.Bool("access-log", envBool("VAULTDRIVE_ACCESS_LOG", false), "log one line per request (env VAULTDRIVE_ACCESS_LOG)")
-	metricsAddr := fs.String("metrics-addr", envString("VAULTDRIVE_METRICS_ADDR", ""), "serve Prometheus metrics on this address, e.g. 127.0.0.1:9090; keep it off the public network (env VAULTDRIVE_METRICS_ADDR; default off)")
+	metricsAddr := fs.String("metrics-addr", envString("VAULTDRIVE_METRICS_ADDR", ""), "serve Prometheus metrics, /stats, /errors and the Alertmanager webhook /alerts on this address, e.g. 127.0.0.1:9090; keep it off the public network (env VAULTDRIVE_METRICS_ADDR; default off; see docs/monitoring.md)")
 	adminAddr := fs.String("admin-addr", envString("VAULTDRIVE_ADMIN_ADDR", ""), "serve the operator's admin panel on this address, e.g. 127.0.0.1:8081; needs VAULTDRIVE_ADMIN_TOKEN (env VAULTDRIVE_ADMIN_ADDR; default off)")
 	fs.Parse(args)
 	log, err := newLogger(*logFormat)
@@ -210,10 +210,12 @@ func serve(args []string) error {
 	go func() { errc <- hs.ListenAndServe() }()
 	var ms *http.Server
 	if *metricsAddr != "" {
-		mux := http.NewServeMux()
-		mux.Handle("GET /metrics", srv.MetricsHandler())
-		ms = &http.Server{Addr: *metricsAddr, Handler: mux, ReadHeaderTimeout: 10 * time.Second}
-		log.Info("serving metrics", "addr", *metricsAddr)
+		ops := srv.OpsHandler(server.OpsConfig{
+			AlertEmail: envString("VAULTDRIVE_ALERT_EMAIL", ""),
+			AlertToken: envString("VAULTDRIVE_ALERT_TOKEN", ""),
+		})
+		ms = &http.Server{Addr: *metricsAddr, Handler: ops, ReadHeaderTimeout: 10 * time.Second}
+		log.Info("serving metrics and operations endpoints", "addr", *metricsAddr, "alert_email", envString("VAULTDRIVE_ALERT_EMAIL", "") != "")
 		go func() { errc <- ms.ListenAndServe() }()
 	}
 	var as *http.Server

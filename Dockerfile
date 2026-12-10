@@ -12,7 +12,8 @@ COPY go.mod go.sum ./
 RUN go mod download
 COPY . .
 # modernc.org/sqlite is pure Go, so the binary needs no C library.
-RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/vaultdrive ./cmd/vaultdrive \
+ARG VERSION=dev
+RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w -X github.com/naifqarni/vaultdrive/internal/server.Version=${VERSION}" -o /out/vaultdrive ./cmd/vaultdrive \
  && mkdir -p /out/data /out/backups
 
 FROM gcr.io/distroless/static-debian12:nonroot

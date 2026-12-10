@@ -55,8 +55,13 @@ func (s *Server) RunGC(ctx context.Context, interval time.Duration) {
 	for {
 		st, err := s.CollectGarbage()
 		if err != nil {
+			s.m.gcRuns.With("error").Inc()
 			s.log.Error("garbage collection", "err", err)
-		} else if st != (GCStats{}) {
+		} else {
+			s.m.gcRuns.With("ok").Inc()
+			s.m.gcLastSuccess.Set(s.now().Unix())
+		}
+		if err == nil && st != (GCStats{}) {
 			s.log.Info("garbage collection", "draft_revisions", st.DraftRevisions, "draft_links", st.DraftLinks,
 				"blocks", st.Blocks, "stray_files", st.StrayFiles)
 		}

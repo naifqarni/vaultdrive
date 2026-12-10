@@ -1,0 +1,149 @@
+# Alert rules for vaultdrive (docs/monitoring.md). Each alert says what is
+# wrong and where to look; severity critical repeats every 2 hours, warning
+# every 12.
+groups:
+  - name: vaultdrive
+    rules:
+      - alert: VaultdriveDown
+        expr: up{job="vaultdrive"} == 0
+        for: 2m
+        labels: { severity: critical }
+        annotations:
+          summary: vaultdrive is not answering
+          description: Prometheus could not scrape the vaultdrive container for 2 minutes. Check `docker compose ps` and `docker compose logs vaultdrive` in /opt/vaultdrive.
+
+      - alert: VaultdriveDatabaseFailing
+        expr: vaultdrive_stats_up == 0
+        for: 5m
+        labels: { severity: critical }
+        annotations:
+          summary: vaultdrive cannot read its database
+          description: The totals query has failed for 5 minutes. GET /errors on the operations listener shows the error.
+
+      - alert: VaultdriveHighErrorRate
+        expr: |
+          sum(rate(vaultdrive_http_requests_total{status="5xx"}[5m]))
+            / sum(rate(vaultdrive_http_requests_total[5m])) > 0.05
+          and sum(rate(vaultdrive_http_requests_total[5m])) > 0.2
+        for: 10m
+        labels: { severity: critical }
+        annotations:
+          summary: "{{ $value | humanizePercentage }} of requests fail with a server error"
+          description: More than 5% of requests have answered 5xx for 10 minutes. The Errors panel of the dashboard names the routes.
+
+      - alert: VaultdriveInternalErrors
+        expr: sum(increase(vaultdrive_internal_errors_total[15m])) > 5
+        labels: { severity: warning }
+        annotations:
+          summary: "{{ $value | humanize }} internal errors in 15 minutes"
+          description: Requests answered with an internal error (a bug, or a failing database or block store). GET /errors on the operations listener lists the latest.
+
+      - alert: VaultdrivePanics
+        expr: sum(increase(vaultdrive_http_panics_total[15m])) > 0
+        labels: { severity: warning }
+        annotations:
+          summary: A request handler panicked
+          description: The server recovered from a panic in a handler; it is a bug. The log line "handler panic" has the stack.
+
+      - alert: VaultdriveSlowRequests
+        expr: |
+          histogram_quantile(0.95, sum by (le) (rate(vaultdrive_http_request_duration_seconds_bucket{route!~".*storage/blocks.*|GET /websockets.*|unmatched"}[10m]))) > 1
+          and sum(rate(vaultdrive_http_request_duration_seconds_count[10m])) > 0.2
+        for: 15m
+        labels: { severity: warning }
+        annotations:
+          summary: "API p95 latency is {{ $value | humanizeDuration }}"
+          description: The slowest 5% of API requests (block transfers and WebSockets excluded) have taken over a second for 15 minutes.
+
+      - alert: VaultdriveDatabasePoolWaiting
+        expr: rate(vaultdrive_db_wait_seconds_total[5m]) > 0.5
+        for: 10m
+        labels: { severity: warning }
+        annotations:
+          summary: Requests are waiting for database connections
+          description: Requests spent over half a second per second waiting for a free database connection. The server may be overloaded or a handler holds connections (docs/performance.md).
+
+      - alert: VaultdriveSignOutSpike
+        expr: |
+          sum(rate(vaultdrive_auth_refreshes_total{result!="ok"}[15m]))
+            / sum(rate(vaultdrive_auth_refreshes_total[15m])) > 0.2
+          and sum(rate(vaultdrive_auth_refreshes_total[15m])) > 0.01
+        for: 15m
+        labels: { severity: warning }
+        annotations:
+          summary: "{{ $value | humanizePercentage }} of session refreshes fail"
+          description: Clients whose refresh fails are signed out. A rise here is what a sign-out bug looks like.
+
+      - alert: VaultdrivePasswordGuessing
+        expr: sum(increase(vaultdrive_auth_logins_total{result="wrong"}[10m])) > 50
+        labels: { severity: warning }
+        annotations:
+          summary: "{{ $value | humanize }} wrong passwords in 10 minutes"
+          description: Someone may be guessing passwords. The rate limits slow them down; check the access log for the addresses.
+
+      - alert: VaultdriveGarbageCollectionFailing
+        expr: increase(vaultdrive_gc_runs_total{result="error"}[1h]) >= 3
+        labels: { severity: warning }
+        annotations:
+          summary: Cleanup of abandoned uploads keeps failing
+          description: The garbage collector failed {{ $value | humanize }} times in an hour, so abandoned uploads are not freed. The log line "garbage collection" has the error.
+
+      - alert: VaultdriveDataDiskLow
+        expr: vaultdrive_data_disk_free_bytes / vaultdrive_data_disk_size_bytes < 0.10 and vaultdrive_data_disk_size_bytes > 0
+        for: 15m
+        labels: { severity: warning }
+        annotations:
+          summary: "Data disk {{ $value | humanizePercentage }} free"
+          description: The disk holding vaultdrive's data has less than 10% free. Uploads fail when it fills.
+
+      - alert: VaultdriveDataDiskCritical
+        expr: vaultdrive_data_disk_free_bytes / vaultdrive_data_disk_size_bytes < 0.03 and vaultdrive_data_disk_size_bytes > 0
+        for: 5m
+        labels: { severity: critical }
+        annotations:
+          summary: "Data disk {{ $value | humanizePercentage }} free"
+          description: The disk holding vaultdrive's data is nearly full; uploads are about to fail.
+
+      - alert: VaultdriveMemoryHigh
+        expr: vaultdrive_go_sys_bytes > 420e6
+        for: 15m
+        labels: { severity: warning }
+        annotations:
+          summary: "vaultdrive uses {{ $value | humanize1024 }}B of memory"
+          description: The process is close to the container's 512 MB limit and may be killed. Raise VAULTDRIVE_MEM_LIMIT or look for a leak (the Go heap panel).
+
+  - name: host
+    rules:
+      - alert: HostMemoryLow
+        expr: node_memory_MemAvailable_bytes < 300e6
+        for: 10m
+        labels: { severity: warning }
+        annotations:
+          summary: "Only {{ $value | humanize1024 }}B of memory available on the server"
+          description: The machine is low on memory; containers may be killed by the kernel.
+
+      - alert: HostDiskLow
+        expr: |
+          node_filesystem_avail_bytes{mountpoint="/",fstype!~"tmpfs|overlay"}
+            / node_filesystem_size_bytes{mountpoint="/",fstype!~"tmpfs|overlay"} < 0.10
+        for: 15m
+        labels: { severity: warning }
+        annotations:
+          summary: "Root disk {{ $value | humanizePercentage }} free"
+          description: The server's disk is almost full.
+
+      - alert: HostHighLoad
+        expr: node_load5 / count(node_cpu_seconds_total{mode="idle"}) > 2
+        for: 15m
+        labels: { severity: warning }
+        annotations:
+          summary: "Load is {{ $value | humanize }} per CPU"
+          description: The server has been overloaded for 15 minutes.
+
+      - alert: MonitoringTargetDown
+        expr: up{job=~"node|alertmanager"} == 0
+        for: 5m
+        labels: { severity: warning }
+        annotations:
+          summary: "{{ $labels.job }} is not answering Prometheus"
+          description: Part of the monitoring stack is down, so some alerts cannot fire.

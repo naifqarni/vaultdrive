@@ -1,0 +1,114 @@
+# Monitoring for vaultdrive: Prometheus, Alertmanager, Grafana and the
+# Prometheus node exporter, sized for a small machine (about 450 MB of RAM in
+# all, most of it Grafana and Prometheus). See docs/monitoring.md.
+#
+#   cd deploy/monitoring
+#   cp monitoring.env.example .env          # Grafana admin password, front network
+#   openssl rand -hex 32 > alert-token      # also VAULTDRIVE_ALERT_TOKEN in vaultdrive.env
+#   chmod 600 .env alert-token
+#   docker compose up -d
+#
+# The vaultdrive container must serve its operations endpoints on its private
+# network: VAULTDRIVE_METRICS_ADDR=0.0.0.0:9090 in vaultdrive.env. Nothing in
+# this stack publishes a port. Grafana joins the front proxy's network so the
+# proxy can serve it on a host name of its own, behind Grafana's sign-in.
+name: vaultdrive-monitoring
+
+services:
+  prometheus:
+    image: prom/prometheus:v3.16.0
+    container_name: vaultdrive-prometheus
+    restart: unless-stopped
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+      # Thirty days or 2 GB, whichever comes first.
+      - --storage.tsdb.retention.time=30d
+      - --storage.tsdb.retention.size=2GB
+      - --web.enable-lifecycle
+    volumes:
+      - ./prometheus:/etc/prometheus:ro
+      - prometheus-data:/prometheus
+    networks: [backend, monitoring]
+    mem_limit: 256m
+    logging: &logging
+      driver: json-file
+      options: { max-size: 10m, max-file: "3" }
+
+  alertmanager:
+    image: prom/alertmanager:v0.35.1
+    container_name: vaultdrive-alertmanager
+    restart: unless-stopped
+    command:
+      - --config.file=/etc/alertmanager/alertmanager.yml
+      - --storage.path=/alertmanager
+    volumes:
+      - ./alertmanager/alertmanager.yml:/etc/alertmanager/alertmanager.yml:ro
+      # The bearer token vaultdrive's /alerts receiver expects.
+      - ./alert-token:/etc/alertmanager/alert-token:ro
+      - alertmanager-data:/alertmanager
+    # On the backend network to reach vaultdrive's webhook, which mails the
+    # alert with vaultdrive's own SMTP settings.
+    networks: [backend, monitoring]
+    mem_limit: 64m
+    logging: *logging
+
+  grafana:
+    image: grafana/grafana:13.3.3
+    container_name: vaultdrive-grafana
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      GF_SERVER_ROOT_URL: ${GRAFANA_ROOT_URL:-http://localhost:3000}
+      GF_SECURITY_ADMIN_USER: admin
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:?set GRAFANA_ADMIN_PASSWORD in .env}
+      GF_SECURITY_COOKIE_SECURE: "true"
+      GF_SECURITY_DISABLE_GRAVATAR: "true"
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      GF_AUTH_ANONYMOUS_ENABLED: "false"
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
+      GF_ANALYTICS_CHECK_FOR_PLUGIN_UPDATES: "false"
+      GF_NEWS_NEWS_FEED_ENABLED: "false"
+      GF_PLUGINS_PREINSTALL_DISABLED: "true"
+      GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /var/lib/grafana/dashboards/vaultdrive.json
+    volumes:
+      - ./grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./grafana/dashboards:/var/lib/grafana/dashboards:ro
+      - grafana-data:/var/lib/grafana
+    networks:
+      monitoring: {}
+      front:
+        aliases: [vaultdrive-grafana]
+    mem_limit: 256m
+    logging: *logging
+
+  node-exporter:
+    image: prom/node-exporter:v1.13.1
+    container_name: vaultdrive-node-exporter
+    restart: unless-stopped
+    command:
+      - --path.rootfs=/host
+      - --collector.filesystem.mount-points-exclude=^/(dev|proc|sys|run|var/lib/docker/.+)($|/)
+    pid: host
+    volumes:
+      - /:/host:ro,rslave
+    networks: [monitoring]
+    mem_limit: 48m
+    logging: *logging
+
+volumes:
+  prometheus-data:
+  alertmanager-data:
+  grafana-data:
+
+networks:
+  # vaultdrive's private network (deploy/proxy/compose.yaml).
+  backend:
+    name: vaultdrive-backend
+    external: true
+  monitoring:
+    name: vaultdrive-monitoring
+  front:
+    name: ${FRONT_NETWORK:?set FRONT_NETWORK to the reverse proxy's Docker network}
+    external: true

@@ -175,6 +175,36 @@ jobs:
           docker exec -e VAULTDRIVE_PASSWORD='ci password' vd vaultdrive user add -name ci -email ci@example.com
           docker exec vd vaultdrive backup -out /backups/ci
           docker exec vd vaultdrive healthcheck
+      - name: Operations listener serves metrics and stats
+        run: |
+          docker run -d --name vdops -e VAULTDRIVE_METRICS_ADDR=0.0.0.0:9090 -p 9090:9090 vaultdrive:ci
+          for i in $(seq 30); do curl -fs http://127.0.0.1:9090/healthz && break; sleep 1; done
+          curl -fsS http://127.0.0.1:9090/metrics | grep -q '^vaultdrive_build_info'
+          curl -fsS http://127.0.0.1:9090/stats | grep -q '"users": 0'
       - name: Server log
         if: always()
         run: docker logs vd || true
+
+  monitoring:
+    name: monitoring config (promtool, amtool)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Prometheus config and alert rules, with their unit tests
+        run: >
+          docker run --rm --entrypoint /bin/sh -v "$PWD/deploy/monitoring/prometheus:/etc/prometheus:ro"
+          -w /etc/prometheus prom/prometheus:v3.16.0 -c
+          'promtool check config --syntax-only prometheus.yml && promtool check rules alerts.yml && promtool test rules alerts_test.yml'
+      - name: Alertmanager config
+        run: |
+          echo token > /tmp/alert-token
+          docker run --rm --entrypoint /bin/amtool -v "$PWD/deploy/monitoring/alertmanager/alertmanager.yml:/etc/alertmanager/alertmanager.yml:ro" \
+            -v /tmp/alert-token:/etc/alertmanager/alert-token:ro \
+            prom/alertmanager:v0.35.1 check-config /etc/alertmanager/alertmanager.yml
+      - name: Compose file
+        working-directory: deploy/monitoring
+        run: |
+          cp monitoring.env.example .env
+          sed -i 's/^GRAFANA_ADMIN_PASSWORD=$/GRAFANA_ADMIN_PASSWORD=ci/' .env
+          touch alert-token
+          docker compose config --quiet
