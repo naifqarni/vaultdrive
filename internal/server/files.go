@@ -109,7 +109,7 @@ func (s *Server) revisionJSON(q querier, v *revision) (J, error) {
 
 // fileLink loads the file link named in the path.
 func (c *ctx) fileLink(q querier, want int) (string, *link, error) {
-	a, err := c.access()
+	a, err := c.accessIn(q)
 	if err != nil {
 		return "", nil, err
 	}

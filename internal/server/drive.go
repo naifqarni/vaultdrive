@@ -190,18 +190,34 @@ func (c *ctx) access() (*access, error) {
 	return c.accessTo(c.r.PathValue("volumeID"))
 }
 
+// accessIn is access with its reads made through q. Inside a transaction,
+// pass the transaction: a read through s.st.DB would need a second
+// connection while the transaction holds one, and enough such requests at
+// once exhaust the pool and deadlock.
+func (c *ctx) accessIn(q querier) (*access, error) {
+	return c.accessToIn(q, c.r.PathValue("volumeID"))
+}
+
 // accessTo resolves the caller's rights in a volume, for a user session or a
 // public-link session.
 func (c *ctx) accessTo(volumeID string) (*access, error) {
+	return c.accessToIn(c.s.st.DB, volumeID)
+}
+
+func (c *ctx) accessToIn(q querier, volumeID string) (*access, error) {
 	if c.publicURL != "" {
-		return c.s.publicAccess(c.publicURL, volumeID)
+		return c.s.publicAccessIn(q, c.publicURL, volumeID)
 	}
-	return c.s.volumeAccess(c.userID, volumeID)
+	return c.s.volumeAccessIn(q, c.userID, volumeID)
 }
 
 func (s *Server) volumeAccess(userID, volumeID string) (*access, error) {
+	return s.volumeAccessIn(s.st.DB, userID, volumeID)
+}
+
+func (s *Server) volumeAccessIn(q querier, userID, volumeID string) (*access, error) {
 	var owner string
-	err := s.st.DB.QueryRow(`SELECT user_id FROM volumes WHERE id=? AND state=1`, volumeID).Scan(&owner)
+	err := q.QueryRow(`SELECT user_id FROM volumes WHERE id=? AND state=1`, volumeID).Scan(&owner)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, errNotFound
 	}
@@ -212,7 +228,7 @@ func (s *Server) volumeAccess(userID, volumeID string) (*access, error) {
 	if a.owner {
 		return a, nil
 	}
-	rows, err := s.st.DB.Query(`SELECT s.link_id, s.id, m.permissions FROM members m JOIN shares s ON s.id=m.share_id
+	rows, err := q.Query(`SELECT s.link_id, s.id, m.permissions FROM members m JOIN shares s ON s.id=m.share_id
 		WHERE m.user_id=? AND s.volume_id=? ORDER BY s.created, s.id`, userID, volumeID)
 	if err != nil {
 		return nil, err
@@ -1481,31 +1497,46 @@ func (s *Server) listEvents(c *ctx) (J, error) {
 		return J{"Events": []J{}, "ConvertibleExternalInvitations": conv, "EventID": strconv.FormatInt(latest, 10),
 			"More": false, "Refresh": true, "DisableSdkQuotaChecks": true}, nil
 	}
-	rows, err := s.st.DB.Query(`SELECT id, type, link_id, parent_id, trashed, created FROM events WHERE volume_id=? AND id>? ORDER BY id LIMIT ?`,
-		volumeID, since, pageSize+1)
+	// Read the page first and close the rows before checking permissions:
+	// a query while the rows are open needs a second connection, and
+	// enough concurrent polls would exhaust the pool and deadlock.
+	type event struct {
+		id       int64
+		typ      int
+		linkID   string
+		parent   sql.NullString
+		trashed  bool
+		created  int64
+		isShared bool
+	}
+	rows, err := s.st.DB.Query(`SELECT e.id, e.type, e.link_id, e.parent_id, e.trashed, e.created,
+		EXISTS(SELECT 1 FROM shares sh WHERE sh.link_id=e.link_id AND sh.type=2)
+		FROM events e WHERE e.volume_id=? AND e.id>? ORDER BY e.id LIMIT ?`,
+		volumeID, since, pageSize)
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
-	events := []J{}
-	last := since
+	var page []event
 	for rows.Next() {
-		var id int64
-		var typ int
-		var linkID string
-		var parent sql.NullString
-		var trashed bool
-		var created int64
-		if err := rows.Scan(&id, &typ, &linkID, &parent, &trashed, &created); err != nil {
+		var e event
+		if err := rows.Scan(&e.id, &e.typ, &e.linkID, &e.parent, &e.trashed, &e.created, &e.isShared); err != nil {
+			rows.Close()
 			return nil, err
 		}
-		if len(events) == pageSize {
-			break
-		}
-		last = id
+		page = append(page, e)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	events := []J{}
+	last := since
+	for _, e := range page {
+		last = e.id
+		parent := e.parent
 		if !a.owner {
 			// Members only hear about changes inside what was shared with them.
-			p, err := a.perms(s.st.DB, linkID)
+			p, err := a.perms(s.st.DB, e.linkID)
 			if err == nil && p == 0 && parent.Valid {
 				p, err = a.perms(s.st.DB, parent.String)
 			}
@@ -1515,25 +1546,19 @@ func (s *Server) listEvents(c *ctx) (J, error) {
 			if p == 0 {
 				continue
 			}
-			if a.roots[linkID] != 0 {
+			if a.roots[e.linkID] != 0 {
 				parent = sql.NullString{}
 			}
 		}
-		var shared int
-		s.st.DB.QueryRow(`SELECT COUNT(*) FROM shares WHERE link_id=? AND type=2`, linkID).Scan(&shared)
-		events = append(events, J{"EventID": strconv.FormatInt(id, 10), "EventType": typ, "CreateTime": created,
-			"Link": J{"LinkID": linkID, "ParentLinkID": nullStr(parent), "IsShared": shared > 0, "IsTrashed": trashed}})
+		events = append(events, J{"EventID": strconv.FormatInt(e.id, 10), "EventType": e.typ, "CreateTime": e.created,
+			"Link": J{"LinkID": e.linkID, "ParentLinkID": nullStr(parent), "IsShared": e.isShared, "IsTrashed": e.trashed}})
 	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	rows.Close()
 	conv, err := s.convertibleExternal(a)
 	if err != nil {
 		return nil, err
 	}
 	return J{"Events": events, "ConvertibleExternalInvitations": conv, "EventID": strconv.FormatInt(last, 10),
-		"More": last < latest, "Refresh": false, "DisableSdkQuotaChecks": true}, rows.Err()
+		"More": last < latest, "Refresh": false, "DisableSdkQuotaChecks": true}, nil
 }
 
 // convertibleExternal lists the shared links in the volume with an external
