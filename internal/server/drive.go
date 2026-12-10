@@ -233,7 +233,7 @@ func (s *Server) volumeAccessIn(q querier, userID, volumeID string) (*access, er
 	if a.owner {
 		return a, nil
 	}
-	rows, err := q.Query(`SELECT s.link_id, s.id, m.permissions FROM members m JOIN shares s ON s.id=m.share_id
+	rows, err := q.Query(`SELECT s.link_id, s.id, `+memberPermsSQL+` FROM members m JOIN shares s ON s.id=m.share_id
 		WHERE m.user_id=? AND s.volume_id=? ORDER BY s.created, s.id`, userID, volumeID)
 	if err != nil {
 		return nil, err
@@ -685,7 +685,7 @@ func (s *Server) shareJSON(userID, shareID string) (J, error) {
 		addressID, perms = m.AddressID, m.Permissions
 		// The stored passphrase is encrypted to the owner; the member opens it
 		// with the key packet the inviter made for them.
-		pass = withKeyPacket(pass, m.KeyPacket)
+		pass = withExtraKeyPacket(pass, m.KeyPacket)
 		memberships = []J{{
 			"MemberID": m.ID, "ShareID": shareID, "AddressID": m.AddressID, "AddressKeyID": addressKeyID, "Inviter": m.InviterEmail,
 			"Permissions": m.Permissions, "KeyPacket": m.KeyPacket, "KeyPacketSignature": m.KeyPacketSig,
