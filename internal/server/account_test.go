@@ -478,6 +478,9 @@ func TestCookieSessions(t *testing.T) {
 	if status != 200 || out["State"] != "s1" || out["UID"] != c.uid {
 		t.Fatalf("cookies: %d %v", status, out)
 	}
+	if _, err := st.DB.Exec(`UPDATE sessions SET rotated_at=rotated_at-3600 WHERE uid=?`, c.uid); err != nil {
+		t.Fatal(err)
+	}
 	if status, _ := c.call("GET", "/core/v4/users", nil); status != 401 {
 		t.Fatal("the bearer token still works after the switch to cookies")
 	}

@@ -134,6 +134,15 @@ func authExpireAccess(t *testing.T, st *store.Store, uid string) {
 	}
 }
 
+// authAgeRotation moves a session's last refresh past the grace window and
+// marks its current tokens as used, as if time had passed since the refresh.
+func authAgeRotation(t *testing.T, st *store.Store, uid string) {
+	t.Helper()
+	if _, err := st.DB.Exec(`UPDATE sessions SET rotated_at=rotated_at-3600, current_used=1 WHERE uid=?`, uid); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func authSRPChallenge(t *testing.T, base, path, username string) authResp {
 	t.Helper()
 	return authJSON(t, base, "POST", path, J{"Username": username, "Intent": "Proton"}, nil)
@@ -401,17 +410,18 @@ func TestBehavior3_3_RefreshRotationAndErrors(t *testing.T) {
 			t.Fatalf("RefreshToken did not rotate: old=%q new=%q", refresh1, refresh2)
 		}
 
-		// New access token works; old access token and old refresh token fail.
+		// Within the grace window the old access token still works, and a
+		// concurrent refresh with the old refresh token gets the same pair.
 		a.as(uid, access2).ok("GET", "/core/v4/users", nil)
+		a.as(uid, access1).ok("GET", "/core/v4/users", nil)
+		rAgain := authJSON(t, c.base, "POST", "/auth/v4/refresh", J{"UID": uid, "RefreshToken": refresh1, "GrantType": "refresh_token"}, nil)
+		if rAgain.status != http.StatusOK || rAgain.body["AccessToken"] != access2 || rAgain.body["RefreshToken"] != refresh2 {
+			t.Fatalf("concurrent refresh in the grace window: status %d body %s", rAgain.status, rAgain.raw)
+		}
+		// After the window the old access token fails.
+		authAgeRotation(t, st, uid)
 		if stOld, _ := a.as(uid, access1).call("GET", "/core/v4/users", nil); stOld != http.StatusUnauthorized {
-			t.Errorf("old AccessToken after refresh: status %d, want 401", stOld)
-		}
-		rOld := authJSON(t, c.base, "POST", "/auth/v4/refresh", J{"UID": uid, "RefreshToken": refresh1, "GrantType": "refresh_token"}, nil)
-		if rOld.status != http.StatusBadRequest && rOld.status != http.StatusUnprocessableEntity {
-			t.Errorf("reused RefreshToken: status %d, want 400 or 422 (body %s)", rOld.status, rOld.raw)
-		}
-		if code(rOld.body) != 10013 {
-			t.Errorf("reused RefreshToken: code %v, want 10013 (body %s)", rOld.body["Code"], rOld.raw)
+			t.Errorf("old AccessToken after the grace window: status %d, want 401", stOld)
 		}
 
 		// A second consecutive refresh rotates again under the same UID.
@@ -425,8 +435,22 @@ func TestBehavior3_3_RefreshRotationAndErrors(t *testing.T) {
 			t.Fatalf("second refresh did not rotate both tokens: %s", r2.raw)
 		}
 		a.as(uid, access3).ok("GET", "/core/v4/users", nil)
+		authAgeRotation(t, st, uid)
 		if stOld2, _ := a.as(uid, access2).call("GET", "/core/v4/users", nil); stOld2 != http.StatusUnauthorized {
 			t.Errorf("previous AccessToken after second refresh: status %d, want 401", stOld2)
+		}
+
+		// The previous refresh token presented after its window is a copy:
+		// it fails with 10013 and ends the session.
+		rOld := authJSON(t, c.base, "POST", "/auth/v4/refresh", J{"UID": uid, "RefreshToken": refresh2, "GrantType": "refresh_token"}, nil)
+		if rOld.status != http.StatusBadRequest && rOld.status != http.StatusUnprocessableEntity {
+			t.Errorf("reused RefreshToken: status %d, want 400 or 422 (body %s)", rOld.status, rOld.raw)
+		}
+		if code(rOld.body) != 10013 {
+			t.Errorf("reused RefreshToken: code %v, want 10013 (body %s)", rOld.body["Code"], rOld.raw)
+		}
+		if stNew, _ := a.as(uid, access3).call("GET", "/core/v4/users", nil); stNew != http.StatusUnauthorized {
+			t.Errorf("session after refresh-token reuse: status %d, want 401", stNew)
 		}
 	})
 
