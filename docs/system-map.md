@@ -86,6 +86,7 @@ exists in one part and not in the next.
 | No log is ever trimmed | No clean-up of `events`, `user_events`, `activity`, `audit_events` |
 | No single sign-on | `GET /core/v4/saml/configs` answers an empty list; `/auth/v4/devices` is refused on purpose |
 | No directory provisioning (SCIM) | Not implemented |
+| Custom domains are checked once | An organization's base domain (`org_domains.go`) is verified by an operator-run DNS check; nothing re-checks it, and sessions are not tied to the host they signed in on, only sign-in is (`mayUseHost`) |
 | No groups | `GET /core/v4/groups` answers an empty list |
 | Organization shared drives have no screen | The three `/drive/organization/volumes` routes work (`internal/server/org_volumes.go`); the pinned web client never calls them |
 | No organization sharing policy | Sharing code never reads the tenant |
