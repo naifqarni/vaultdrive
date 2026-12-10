@@ -129,6 +129,29 @@ type draftFileReq struct {
 	ParentLinkID, Name, Hash, MIMEType, NodeKey, NodePassphrase, NodePassphraseSignature string
 	ContentKeyPacket                                                                     string
 	ContentKeyPacketSignature, SignatureAddress, ClientUID                               *string
+	// IntendedUploadSize is the file's size rounded down (to 100 kB by
+	// Proton's SDK), sent so that an upload that cannot fit is refused
+	// before any block is sent.
+	IntendedUploadSize *int64
+}
+
+// intendedSizeFits refuses a draft whose announced size would not fit in
+// what is left of the quota the volume counts against. The blocks are still
+// checked as they arrive; this only spares the client from sending them.
+func (s *Server) intendedSizeFits(q interface {
+	QueryRow(string, ...any) *sql.Row
+}, volumeID string, size *int64) error {
+	if size == nil || *size <= 0 {
+		return nil
+	}
+	used, maxSpace, err := s.volumeSpace(q, volumeID)
+	if err != nil {
+		return err
+	}
+	if used+*size > maxSpace {
+		return errf(422, codeInsufficientQuota, "Storage quota exceeded")
+	}
+	return nil
 }
 
 // insertDraftFile creates a file link in draft state with one draft revision.
@@ -179,6 +202,9 @@ func (s *Server) createDraftFile(c *ctx) (J, error) {
 	if err := c.body(&req); err != nil {
 		return nil, err
 	}
+	if err := s.intendedSizeFits(s.st.DB, volumeID, req.IntendedUploadSize); err != nil {
+		return nil, err
+	}
 	var linkID, revisionID string
 	err = s.st.TxContext(c.Context(), func(tx *sql.Tx) error {
 		if err := a.need(tx, req.ParentLinkID, permWrite); err != nil {
@@ -219,8 +245,9 @@ func insertDraftRevision(tx *sql.Tx, volumeID string, l *link, currentRevisionID
 
 func (s *Server) createDraftRevision(c *ctx) (J, error) {
 	var req struct {
-		CurrentRevisionID string
-		ClientUID         *string
+		CurrentRevisionID  string
+		ClientUID          *string
+		IntendedUploadSize *int64
 	}
 	if err := c.body(&req); err != nil {
 		return nil, err
@@ -229,6 +256,9 @@ func (s *Server) createDraftRevision(c *ctx) (J, error) {
 	err := s.st.TxContext(c.Context(), func(tx *sql.Tx) error {
 		volumeID, l, err := c.fileLink(tx, permWrite)
 		if err != nil {
+			return err
+		}
+		if err := s.intendedSizeFits(tx, volumeID, req.IntendedUploadSize); err != nil {
 			return err
 		}
 		id, err = insertDraftRevision(tx, volumeID, l, req.CurrentRevisionID, req.ClientUID)
