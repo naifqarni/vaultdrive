@@ -23,6 +23,7 @@ import (
 
 	"github.com/naifqarni/vaultdrive/internal/blobstore"
 	"github.com/naifqarni/vaultdrive/internal/mail"
+	"github.com/naifqarni/vaultdrive/internal/officerelay"
 	"github.com/naifqarni/vaultdrive/internal/rts"
 	"github.com/naifqarni/vaultdrive/internal/store"
 )
@@ -176,6 +177,10 @@ type Server struct {
 	// Proton Docs: the real-time relay and the key of its connection tokens.
 	rts        *rts.Hub
 	docsSecret []byte
+	// Office co-editing: the relay and the key of its connection tokens
+	// (office.go).
+	office       *officerelay.Hub
+	officeSecret []byte
 
 	routes []string
 	// stats and errs feed the operations listener (monitor.go).
@@ -628,6 +633,7 @@ func (s *Server) registerRoutes() {
 	s.miscRoutes()
 	s.photoRoutes()
 	s.docsRoutes()
+	s.officeRoutes() // a vaultdrive extension, see office.go
 	s.webSharedRoutes()
 	s.challengeRoutes()
 	s.addressKeyMaintenanceRoutes()
