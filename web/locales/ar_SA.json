@@ -15309,6 +15309,18 @@
 ]
 },
 "vd:OrgSSO": {
+"Single sign-on is now required": [
+"أصبح تسجيل الدخول الموحد إلزاميًا"
+],
+"Single sign-on is no longer required": [
+"لم يعد تسجيل الدخول الموحد إلزاميًا"
+],
+"Require single sign-on": [
+"فرض تسجيل الدخول الموحد"
+],
+"When on, people in your organization with an address on this domain can no longer sign in with a password: at their next sign-in they go through your identity provider, and their old password becomes the backup password that opens their files on a new device. This cannot be undone for someone who has been moved. The organization's owner keeps a password.": [
+"عند التفعيل، لا يستطيع أعضاء مؤسستك أصحاب العناوين على هذا النطاق تسجيل الدخول بكلمة مرور: عند تسجيل دخولهم التالي يمرّون عبر مزوّد الهوية، وتصبح كلمة مرورهم القديمة كلمة المرور الاحتياطية التي تفتح ملفاتهم على جهاز جديد. لا يمكن التراجع عن ذلك لمن تم نقله. يحتفظ مالك المؤسسة بكلمة مرور."
+],
 "Single sign-on is not set up for your organization. With it, people sign in with your company's own identity provider, such as Keycloak, instead of a password here. Ask the operator of this server to set your organization's email domain; after that you can manage the provider's details on this page.": [
 "تسجيل الدخول الموحد غير مُعدّ لمؤسستك. به يسجّل الأشخاص دخولهم عبر مزوّد الهوية الخاص بشركتك، مثل Keycloak، بدلًا من كلمة مرور هنا. اطلب من مشغّل هذا الخادم تحديد نطاق البريد الإلكتروني لمؤسستك؛ بعدها يمكنك إدارة تفاصيل المزوّد من هذه الصفحة."
 ],

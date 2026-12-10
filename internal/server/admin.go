@@ -698,7 +698,7 @@ func (a *adminAPI) setOrgSSO(r *http.Request) (any, error) {
 	id := r.PathValue("id")
 	var req struct {
 		Domain, Issuer, ClientID, ClientSecret string
-		Enabled                                *bool
+		Enabled, Required                      *bool
 	}
 	if err := json.NewDecoder(http.MaxBytesReader(nil, r.Body, 16<<10)).Decode(&req); err != nil {
 		return nil, adminErr(http.StatusBadRequest, "Invalid request")
@@ -743,9 +743,18 @@ func (a *adminAPI) setOrgSSO(r *http.Request) (any, error) {
 				return err
 			}
 		}
-		_, err := tx.Exec(`INSERT INTO sso_providers(org_id,domain,issuer,client_id,client_secret,enabled,created) VALUES(?,?,?,?,?,?,?)
+		// Left out, the policy stays as it is (off for a new provider).
+		var required bool
+		if err := tx.QueryRow(`SELECT required FROM sso_providers WHERE org_id=?`, id).Scan(&required); err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return err
+		}
+		if req.Required != nil {
+			required = *req.Required
+		}
+		_, err := tx.Exec(`INSERT INTO sso_providers(org_id,domain,issuer,client_id,client_secret,enabled,required,created) VALUES(?,?,?,?,?,?,?,?)
 			ON CONFLICT(org_id) DO UPDATE SET domain=excluded.domain, issuer=excluded.issuer, client_id=excluded.client_id,
-			client_secret=excluded.client_secret, enabled=excluded.enabled`, id, domain, issuer, clientID, secret, boolInt(enabled), store.Now())
+			client_secret=excluded.client_secret, enabled=excluded.enabled, required=excluded.required`,
+			id, domain, issuer, clientID, secret, boolInt(enabled), boolInt(required), store.Now())
 		return err
 	})
 	if err != nil {
