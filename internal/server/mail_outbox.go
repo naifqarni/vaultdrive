@@ -57,6 +57,7 @@ const (
 	mailOrgInvite      = "organization_invitation"
 	mailSignupCode     = "signup_code"
 	mailActivity       = "activity_digest"
+	mailLinkCode       = "public_link_code"
 )
 
 // queueMail stores a message and sends it in the background. A failure to

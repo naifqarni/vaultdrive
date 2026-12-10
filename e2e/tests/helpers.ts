@@ -159,3 +159,64 @@ export const readDownload = async (page: Page, trigger: () => Promise<void>) => 
     const path = await download.path();
     return { name: download.suggestedFilename(), path };
 };
+
+/**
+ * A mail sink on 127.0.0.1:port: just enough SMTP to take the server's messages. waitFor
+ * returns the newest message to an address, waiting up to 30 seconds for one.
+ */
+export const startMailSink = async (port: number) => {
+    const { createServer } = await import('node:net');
+    const messages: string[] = [];
+    const server = createServer((sock) => {
+        let buf = '';
+        let inData = false;
+        sock.write('220 e2e ESMTP\r\n');
+        sock.on('data', (chunk) => {
+            buf += chunk.toString('utf8');
+            for (;;) {
+                if (inData) {
+                    const end = buf.indexOf('\r\n.\r\n');
+                    if (end < 0) {
+                        return;
+                    }
+                    messages.push(buf.slice(0, end));
+                    buf = buf.slice(end + 5);
+                    inData = false;
+                    sock.write('250 OK\r\n');
+                    continue;
+                }
+                const eol = buf.indexOf('\r\n');
+                if (eol < 0) {
+                    return;
+                }
+                const cmd = buf.slice(0, eol).slice(0, 4).toUpperCase();
+                buf = buf.slice(eol + 2);
+                if (cmd === 'DATA') {
+                    inData = true;
+                    sock.write('354 go ahead\r\n');
+                } else if (cmd === 'QUIT') {
+                    sock.end('221 bye\r\n');
+                    return;
+                } else {
+                    sock.write(cmd === 'EHLO' || cmd === 'HELO' ? '250 e2e\r\n' : '250 OK\r\n');
+                }
+            }
+        });
+        sock.on('error', () => {});
+    });
+    await new Promise<void>((resolve, reject) => {
+        server.once('error', reject);
+        server.listen(port, '127.0.0.1', () => resolve());
+    });
+    const waitFor = async (to: string) => {
+        for (let i = 0; i < 60; i++) {
+            const found = [...messages].reverse().find((m) => m.toLowerCase().includes(to.toLowerCase()));
+            if (found) {
+                return found;
+            }
+            await new Promise((r) => setTimeout(r, 500));
+        }
+        throw new Error(`no email to ${to}`);
+    };
+    return { messages, waitFor, close: () => server.close() };
+};

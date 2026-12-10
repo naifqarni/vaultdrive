@@ -216,6 +216,7 @@ var userColumns = map[string]string{
 	"invitations.share_id": "share", "external_invitations.share_id": "share", "members.share_id": "share",
 	"share_urls.share_id": "share", "devices.share_id": "share",
 	"public_sessions.share_url_id": "shareurl", "bookmarks.share_url_id": "shareurl",
+	"share_url_emails.share_url_id": "shareurl", "share_url_codes.share_url_id": "shareurl", "share_url_grants.share_url_id": "shareurl",
 
 	"address_keys.address_id": "address", "address_settings.address_id": "address", "kt_verified_epochs.address_id": "address",
 	"members.address_id": "address", "invitations.invitee_address_id": "address", "bookmarks.address_id": "address",

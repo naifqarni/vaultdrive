@@ -189,6 +189,8 @@ GET /drive/shares/{shareID}/urls
 GET /drive/unauth/v2/volumes/{volumeID}/files/{linkID}/revisions/{revisionID}
 GET /drive/unauth/v2/volumes/{volumeID}/folders/{linkID}/children
 GET /drive/urls/{token}
+GET /drive/urls/{token}/email-code
+GET /drive/urls/{token}/emails
 GET /drive/urls/{token}/files/{linkID}
 GET /drive/urls/{token}/info
 GET /drive/urls/{token}/links/{linkID}/path
@@ -399,6 +401,8 @@ POST /drive/unauth/v2/volumes/{volumeID}/folders
 POST /drive/unauth/v2/volumes/{volumeID}/links
 POST /drive/unauth/v2/volumes/{volumeID}/remove-mine
 POST /drive/urls/{token}/auth
+POST /drive/urls/{token}/email-code
+POST /drive/urls/{token}/email-code/verify
 POST /drive/urls/{token}/folders/{parentID}/delete_multiple
 POST /drive/urls/{token}/links/fetch_metadata
 POST /drive/urls/{token}/security
@@ -549,6 +553,7 @@ PUT /drive/shares/{shareID}/links/{linkID}/move
 PUT /drive/shares/{shareID}/links/{linkID}/rename
 PUT /drive/shares/{shareID}/trash/restore_multiple
 PUT /drive/shares/{shareID}/urls/{urlID}
+PUT /drive/urls/{token}/emails
 PUT /drive/urls/{token}/links/{linkID}/rename
 PUT /drive/v2/activity/settings
 PUT /drive/v2/favorites/{volumeID}/{linkID}
