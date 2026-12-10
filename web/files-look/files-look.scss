@@ -1,32 +1,30 @@
-// vaultdrive: the Drive app's file pages, laid out the way Nextcloud Files is, so people moving
-// from Nextcloud find their way around at once. Styles only: no component, route or behaviour
-// changes, and every colour comes from the active theme, so light, dark and the brand's jade all
-// follow the theme picker. Added to applications/drive/src/app/app.scss by
-// web/scripts/files-look.mjs.
+// vaultdrive: Drive's file pages laid out like Nextcloud Files, so people moving from Nextcloud
+// find their way at once. Placed by web/scripts/files-look.mjs, together with the small
+// components in web/files-look/components. Every colour comes from the active theme, so light,
+// dark and the brand's jade all follow the theme picker.
 //
-// What it does, against Nextcloud 35's Files app:
-//   - The app sits on a band of the brand colour, like Nextcloud's coloured header: logo, search
-//     and account on the band, and the sidebar and file list in one rounded card below it.
-//   - Sidebar: Nextcloud's navigation entries (rounded, a tinted active entry with a bar at its
-//     start), a compact "New" button, and the storage meter at the bottom.
-//   - File list: Nextcloud's column order (name, share and actions, size, modified), checkboxes
-//     always shown, quiet column headers, primary-coloured folders, larger icons, dimmed sizes
-//     and dates.
-// Only from the md breakpoint up; on a phone Proton's own mobile layout stays.
+//   - Sidebar: the logo centred at the top, search, the navigation, and Deleted files, storage
+//     and Files settings at the bottom, in the same palette as the file list.
+//   - The page: an app bar in a rounded strip, the folder path with "New" beside it, and the list
+//     on a rounded panel.
+//   - The list: Nextcloud's column order (name, sharing, actions, size, modified), checkboxes and
+//     actions always shown, dimmed extensions, folders in the brand colour.
+//
+// Wide screens only (above 680px) for the layout; the list details apply on phones too.
+//
+// Drive is built with --convert-logical-css, which turns logical properties into left-to-right
+// ones, so in Arabic they would land on the wrong side. Side-dependent values are therefore
+// written as left/right, with a [dir='rtl'] variant.
 
-$vd-band: color-mix(in srgb, var(--primary) 78%, black);
-$vd-band-end: color-mix(in srgb, var(--primary) 52%, black);
-$vd-on-band: #fff;
-$vd-radius-card: 16px;
+$vd-radius-panel: 12px;
 $vd-radius-item: 8px;
-$vd-gap: 8px;
-$vd-tint: color-mix(in srgb, var(--primary) 16%, transparent);
-$vd-tint-strong: color-mix(in srgb, var(--primary) 24%, transparent);
+$vd-tint: color-mix(in srgb, var(--primary) 18%, transparent);
+$vd-tint-strong: color-mix(in srgb, var(--primary) 26%, transparent);
 
-// Proton draws the sidebar in the theme's "prominent" palette (dark, in the default theme).
-// Nextcloud's navigation is in the same palette as the file list, so the sidebar's card takes
-// the standard one: each variable is captured at the root, where it has its standard value, and
-// handed back to the card.
+// Proton draws the sidebar in the theme's "prominent" palette (dark green in the default theme).
+// Nextcloud's navigation is in the same palette as the file list, so the sidebar takes the
+// standard one: each variable is captured at the root, where it has its standard value, and
+// handed back to the sidebar.
 $vd-palette: background-norm background-strong background-weak border-norm border-weak
 	field-disabled field-hover field-norm focus-outline focus-ring interaction-default
 	interaction-default-active interaction-default-hover interaction-norm interaction-norm-contrast
@@ -49,19 +47,12 @@ $vd-palette: background-norm background-strong background-weak border-norm borde
 	}
 }
 
-// Drive is built with --convert-logical-css, which turns logical properties into left-to-right
-// ones, so in Arabic they would land on the wrong side. Side-dependent values are therefore
-// written as left/right, with a right-to-left variant.
-@mixin vd-start($prop, $value, $end-value: null) {
+@mixin vd-start($prop, $value) {
 	#{$prop}-left: $value;
-
-	@if $end-value != null {
-		#{$prop}-right: $end-value;
-	}
 
 	[dir='rtl'] & {
 		#{$prop}-right: $value;
-		#{$prop}-left: if($end-value != null, $end-value, revert-layer);
+		#{$prop}-left: revert-layer;
 	}
 }
 
@@ -74,154 +65,167 @@ $vd-palette: background-norm background-strong background-weak border-norm borde
 	}
 }
 
+// A small icon drawn in the current text colour, from an SVG path.
+@mixin vd-mask-icon($svg, $size: 18px) {
+	content: '';
+	display: inline-block;
+	flex: none;
+	inline-size: $size;
+	block-size: $size;
+	background-color: currentColor;
+	mask: url('data:image/svg+xml;utf8,#{$svg}') center / contain no-repeat;
+}
+
+$vd-icon-folder: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>';
+$vd-icon-pie: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="black" stroke-width="2"><circle cx="12" cy="12" r="8.5"/><path d="M12 3.5V12h8.5" fill="black"/></svg>';
+
 @media (min-width: 681px) {
-	// The band behind everything. Proton's sidebar holds the logo, so the band is the shell's
-	// background and the sidebar and main area are laid on it as one card.
 	.content.ui-prominent:has(> div > .sidebar) {
-		background:
-			radial-gradient(120% 90% at 85% -10%, color-mix(in srgb, var(--primary) 60%, white 10%) 0%, transparent 55%),
-			linear-gradient(135deg, $vd-band 0%, $vd-band-end 100%);
-		background-attachment: fixed;
+		@include vd-standard-palette;
 
-		// Sidebar: the logo sits on the band, everything below it on the card. The card is drawn
-		// behind the sidebar's blocks, so Proton's own margins between them stay inside it.
+		background: var(--background-weak);
+
+		// Sidebar
 		> div > .sidebar {
-			position: relative;
-			isolation: isolate;
-			background: transparent;
+			background: var(--background-norm);
+			color: var(--text-norm);
 			border: 0;
-			padding-bottom: $vd-gap;
-			@include vd-start(padding, $vd-gap, 0);
+			@include vd-end(border, 1px solid var(--border-weak));
+		}
 
-			&::before {
-				@include vd-standard-palette;
+		.logo-container {
+			justify-content: center;
+			min-block-size: 72px;
 
-				content: '';
-				position: absolute;
-				z-index: -1;
-				top: 60px;
-				bottom: $vd-gap;
-				left: $vd-gap;
-				right: 0;
-				background: color-mix(in srgb, var(--background-norm) 90%, transparent);
-				backdrop-filter: blur(12px);
-				border-radius: $vd-radius-card 0 0 $vd-radius-card;
-
-				[dir='rtl'] & {
-					left: 0;
-					right: $vd-gap;
-					border-radius: 0 $vd-radius-card $vd-radius-card 0;
-				}
-			}
-
-			// The logo is drawn in the theme's text colour; on the band it is white, with the
-			// mark on a white tile.
-			.logo-container {
-				color: $vd-on-band;
-
-				svg,
-				svg * {
-					fill: currentColor;
-				}
-
-				svg rect {
-					fill: $vd-on-band;
-				}
-
-				svg rect + * {
-					fill: var(--primary);
-				}
-			}
-
-			.logo-container ~ * {
-				@include vd-standard-palette;
-
-				color: var(--text-norm);
-			}
-
-			.logo-container + * {
-				padding-top: 12px;
+			// Proton's apps menu has nothing to offer here.
+			> :not(.vd-logo) {
+				display: none;
 			}
 		}
 
-		// The main column: header on the band, then the file area as the rest of the card.
 		.main.ui-standard {
 			background: transparent;
 			border: 0;
 		}
 
+		// The app bar: Proton's header as Nextcloud's rounded strip.
 		.header {
-			background: transparent;
-			color: $vd-on-band;
+			block-size: 48px;
+			margin-block: 14px 0;
+			margin-left: 34px;
+			margin-right: 22px;
+			padding-inline: 10px;
+			border-radius: $vd-radius-panel;
+			background: var(--background-norm);
+			box-shadow: 0 1px 2px rgb(0 0 0 / 0.06);
 
-			// Search: Nextcloud's translucent field on the header.
-			.searchbox [data-testid='input-root'] {
-				background: color-mix(in srgb, white 16%, transparent);
-				border-color: transparent;
-				border-radius: $vd-radius-item;
-				color: $vd-on-band;
-
-				input,
-				svg {
-					color: $vd-on-band;
-				}
-
-				input::placeholder {
-					color: color-mix(in srgb, white 80%, transparent);
-				}
-
-				&:hover,
-				&:focus-within {
-					background: color-mix(in srgb, white 24%, transparent);
-				}
+			[dir='rtl'] & {
+				margin-left: 22px;
+				margin-right: 34px;
 			}
 
-			.topnav-list {
-				color: $vd-on-band;
+			// Just the avatar, as in Nextcloud; the name and address are in its menu.
+			.user-dropdown-button > span:not(.user-initials) {
+				display: none;
+			}
 
-				button,
-				.button,
-				[class*='color-weak'],
-				[class*='color-norm'] {
-					color: inherit;
-				}
+			.user-initials {
+				border-radius: 50%;
+				background: var(--primary);
+				color: var(--primary-contrast);
+				border: 0;
 			}
 		}
 
 		.main-area {
-			padding-bottom: $vd-gap;
-			@include vd-end(padding, $vd-gap);
 			background: transparent;
+			padding-left: 34px;
+			padding-right: 22px;
+
+			[dir='rtl'] & {
+				padding-left: 22px;
+				padding-right: 34px;
+			}
 		}
 
 		.main-area-border {
 			border: 0;
-			border-radius: 0 $vd-radius-card $vd-radius-card 0;
-
-			[dir='rtl'] & {
-				border-radius: $vd-radius-card 0 0 $vd-radius-card;
-			}
-			background: var(--background-norm);
+			border-radius: 0;
+			background: transparent;
 		}
 
-		// Proton's drawer rail at the end of the main area sits on the card's colour.
+		// Proton's drawer rail: Contacts is in the app bar instead.
 		.drawer-sidebar,
 		.drawer-visibility-control {
 			display: none !important;
 		}
 	}
 
-	// Sidebar entries, as Nextcloud's app navigation.
-	.sidebar {
-		// "New": Nextcloud's primary button, compact.
-		.button-large.button-solid-norm {
-			min-block-size: 36px;
-			padding-block: 6px;
-			border-radius: $vd-radius-item;
-			font-weight: 600;
+	.vd-appbar {
+		gap: 4px;
+	}
+
+	.vd-appbar-item {
+		position: relative;
+		display: grid;
+		place-items: center;
+		inline-size: 40px;
+		block-size: 36px;
+		border-radius: $vd-radius-item;
+		color: var(--text-weak);
+		background: none;
+		border: 0;
+
+		&:hover {
+			background: var(--interaction-default-hover);
+			color: var(--text-norm);
 		}
 
-		.navigation-link {
+		&.is-active {
+			color: var(--primary);
+
+			&::after {
+				content: '';
+				position: absolute;
+				inset-block-end: 3px;
+				inline-size: 8px;
+				block-size: 3px;
+				border-radius: 2px;
+				background: var(--primary);
+			}
+		}
+	}
+
+	// Sidebar: search, entries, bottom block.
+	.sidebar .vd-sidebar-search {
+		.searchfield-container {
+			inline-size: 100%;
+			min-inline-size: 0;
+			max-inline-size: 100%;
+		}
+
+		.searchbox .input,
+		.searchbox [data-testid='input-root'] {
+			border: 1.5px solid var(--border-norm);
+			border-radius: $vd-radius-item;
+			background: var(--field-norm);
+			color: var(--text-norm);
+		}
+	}
+
+	// Collapse: a small button on the logo row instead of over the storage block.
+	.sidebar-collapse-button-container--not-collapsed-no-storage {
+		position: absolute;
+		inset-block: 24px auto;
+	}
+
+	.sidebar {
+		position: relative;
+	}
+
+	.sidebar {
+		.navigation-link,
+		.vd-files-settings {
 			min-block-size: 36px;
 			border-radius: $vd-radius-item;
 			color: var(--text-norm);
@@ -229,68 +233,154 @@ $vd-palette: background-norm background-strong background-weak border-norm borde
 			&:hover {
 				background: var(--interaction-default-hover);
 			}
+		}
 
-			&.active,
-			&[aria-current='page'] {
-				position: relative;
-				background: $vd-tint;
-				color: var(--text-norm);
-				font-weight: 600;
+		.navigation-link.active,
+		.navigation-link[aria-current='page'] {
+			background: $vd-tint;
+			color: var(--text-norm);
+			font-weight: 600;
 
-				// Nextcloud's bar at the start of the active entry.
-				&::before {
-					content: '';
-					position: absolute;
-					top: 8px;
-					bottom: 8px;
-					left: 0;
+			&:hover {
+				background: $vd-tint-strong;
+			}
 
-					[dir='rtl'] & {
-						left: auto;
-						right: 0;
-					}
-					inline-size: 3px;
-					border-radius: 3px;
-					background: var(--primary);
-				}
-
-				&:hover {
-					background: $vd-tint-strong;
-				}
-
-				svg {
-					color: var(--primary);
-				}
+			svg {
+				color: var(--primary);
 			}
 		}
 
-		// Storage: Nextcloud shows only how much is used, with the bar. The version number is not
-		// something Nextcloud people expect there.
+		// Bottom: Deleted files, storage used with its bar, Files settings.
 		.app-infos {
-			padding-top: $vd-gap;
+			display: flex;
+			flex-direction: column;
+			padding-inline: 0;
+			padding-block-end: 8px;
+			border: 0;
 		}
 
-		.sidebar-meter-storage .meter-bar-thumb--success {
-			background-color: var(--primary);
+		.vd-sidebar-bottom {
+			order: 1;
+			padding-inline: 0;
+		}
+
+		.app-infos > div.flex {
+			order: 2;
+			padding-inline: 22px;
+			padding-block: 6px 0;
+		}
+
+		.app-infos > div.flex > span:first-child {
+			display: flex;
+			align-items: center;
+			gap: 10px;
+
+			&::before {
+				@include vd-mask-icon($vd-icon-pie, 16px);
+			}
+		}
+
+		.app-infos-storage {
+			font-size: 0.875rem;
+			color: var(--text-norm);
+
+			.used-space {
+				font-weight: normal;
+				color: inherit !important;
+			}
+		}
+
+		.sidebar-meter-storage {
+			order: 3;
+			inline-size: auto;
+			margin: 6px 22px 6px 48px;
+
+			[dir='rtl'] & {
+				margin: 6px 48px 6px 22px;
+			}
+
+			.meter-bar-thumb--success {
+				background-color: var(--primary);
+			}
 		}
 
 		.app-infos-compact {
 			display: none;
 		}
+
+		.vd-files-settings {
+			order: 4;
+			gap: 10px;
+			margin-inline: 12px;
+			padding-inline: 10px;
+			inline-size: auto;
+			background: none;
+			border: 0;
+			text-align: start;
+		}
 	}
 
-	// Title row: breadcrumbs as Nextcloud's ("All files" > folder), in normal weight.
+	// The folder path, with a folder icon and "New" beside it.
 	.toolbar-row {
-		min-block-size: 52px;
-		border-block-end-color: transparent !important;
+		min-block-size: 62px;
+		border-block-end: 1px solid var(--border-weak) !important;
+		background: transparent;
+
+		.toolbar-row-toolbar,
+		nav.toolbar {
+			background: transparent;
+		}
+
+		.toolbar-row-titleArea {
+			gap: 12px;
+			flex-wrap: nowrap;
+		}
 
 		.collapsing-breadcrumbs {
-			font-size: 1.0625rem;
+			display: flex;
+			align-items: center;
+			font-weight: 600;
+
+			&::before {
+				@include vd-mask-icon($vd-icon-folder);
+				color: var(--text-weak);
+				@include vd-end(margin, 4px);
+			}
 		}
+	}
+
+	.vd-new-button .button {
+		inline-size: auto;
+		min-block-size: 0;
+		block-size: 32px;
+		padding-block: 0;
+		padding-left: 10px;
+		padding-right: 14px;
+		border-radius: 16px;
+		font-size: 0.875rem;
+		font-weight: 600;
+
+		[dir='rtl'] & {
+			padding-left: 14px;
+			padding-right: 10px;
+		}
+
+		svg {
+			margin: 0;
+			@include vd-end(margin, 6px);
+		}
+	}
+
+	// The list on a rounded panel below the path.
+	.drive-explorer {
+		margin-block-start: 22px;
+		background: var(--background-norm);
+		border-radius: $vd-radius-panel $vd-radius-panel 0 0;
+		overflow: hidden;
 	}
 }
 
-// The file list. Not limited to wide screens: these read the same on a phone.
+// The file list.
 .drive-explorer {
 	// Nextcloud's order: name, then sharing and actions, then size, then modified. The header and
 	// body cells of a column carry the same width classes, which is what the order keys on, so
@@ -298,6 +388,8 @@ $vd-palette: background-norm background-strong background-weak border-norm borde
 	.simple-table tr {
 		> .file-browser-list--context-menu-column {
 			order: 2;
+			inline-size: 8rem;
+			justify-content: flex-end;
 		}
 
 		> :last-child {
@@ -315,23 +407,17 @@ $vd-palette: background-norm background-strong background-weak border-norm borde
 		}
 	}
 
-	// Column headers: quiet, like Nextcloud's.
 	.simple-table thead th {
 		color: var(--text-weak);
 		font-weight: normal;
 		border-block-end: 1px solid var(--border-weak);
 	}
 
-	// Rows: a hairline between them, Nextcloud's hover and selected colours.
 	.simple-table tbody tr {
 		border-block-end: 1px solid var(--border-weak);
 
 		&:hover {
 			background: var(--interaction-default-hover);
-		}
-
-		&:has(.checkbox-input:checked) {
-			background: $vd-tint;
 		}
 	}
 
@@ -339,30 +425,53 @@ $vd-palette: background-norm background-strong background-weak border-norm borde
 		border: 0;
 	}
 
-	// Checkboxes are always there in Nextcloud, not only on hover.
-	[data-testid='checkbox'] .mouse\:group-hover\:opacity-100 {
+	// Checkboxes and the actions menu are always there in Nextcloud, not only on hover.
+	[data-testid='checkbox'] .mouse\:group-hover\:opacity-100,
+	[data-testid='column-options'] .mouse\:group-hover\:opacity-100,
+	[data-testid='column-options'] button {
 		opacity: 1 !important;
 	}
 
-	// Size and date in the secondary text colour, sizes right-aligned as in Nextcloud.
+	[data-testid='column-options'] svg {
+		transform: rotate(90deg);
+	}
+
+	.checkbox-fakecheck {
+		border-color: var(--primary);
+		border-width: 2px;
+	}
+
+	// Name: the extension dimmed.
+	[data-testid='name-cell'] > span + span {
+		color: var(--text-weak);
+	}
+
+	// Sharing: the share button in the brand colour, "Shared" next to it when shared.
+	.vd-share-button {
+		color: var(--primary);
+		gap: 6px;
+		display: inline-flex;
+		align-items: center;
+	}
+
+	.vd-shared-label {
+		font-size: 0.875rem;
+	}
+
 	[data-testid='column-size'],
 	[data-testid='column-modified'] {
 		color: var(--text-weak);
 	}
 
-	// Bigger file and folder icons, folders in the brand colour.
 	.file-browser-list-item--icon {
 		inline-size: 24px;
 		block-size: 24px;
-		@include vd-end(margin, 12px);
-	}
-
-	.file-browser-list-item--icon path[fill='#F5A623'] {
-		fill: var(--primary);
+		margin: 0;
+		@include vd-end(margin, 14px);
 	}
 }
 
-// Folders in the brand colour in grid view, in the details and move dialogs too.
+// Folders in the brand colour, in the list, the grid and the dialogs.
 .file-browser-grid-item svg path[fill='#F5A623'],
 .file-browser-list-item--icon path[fill='#F5A623'] {
 	fill: var(--primary);
