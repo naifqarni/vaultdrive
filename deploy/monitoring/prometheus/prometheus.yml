@@ -25,3 +25,21 @@ scrape_configs:
   - job_name: alertmanager
     static_configs:
       - targets: ["vaultdrive-alertmanager:9093"]
+  # Checks of URLs from the outside, through the blackbox exporter. The
+  # targets are the files in probes/, one deployment's own (see
+  # probes/example.yml.example); with none, this job does nothing.
+  - job_name: probe
+    scrape_interval: 30s
+    metrics_path: /probe
+    params:
+      module: [http_2xx]
+    file_sd_configs:
+      - files: ["/etc/prometheus/probes/*.yml"]
+        refresh_interval: 1m
+    relabel_configs:
+      - source_labels: [__address__]
+        target_label: __param_target
+      - source_labels: [__param_target]
+        target_label: instance
+      - target_label: __address__
+        replacement: vaultdrive-blackbox:9115

@@ -113,6 +113,7 @@ GET /core/v4/organizations/keys/signature
 GET /core/v4/organizations/logo/{logoId}
 GET /core/v4/organizations/members/without-recovery/count
 GET /core/v4/organizations/settings
+GET /core/v4/organizations/sso
 GET /core/v4/pushes/active
 GET /core/v4/referrals/info
 GET /core/v4/saml/configs
@@ -455,6 +456,7 @@ PUT /core/v4/organizations/require2fa
 PUT /core/v4/organizations/settings
 PUT /core/v4/organizations/settings/admin-optional-for-password-change
 PUT /core/v4/organizations/settings/logauth
+PUT /core/v4/organizations/sso
 PUT /core/v4/settings/2fa
 PUT /core/v4/settings/2fa/totp
 PUT /core/v4/settings/2fa/{credentialID}/rename

@@ -146,6 +146,26 @@ address typed on the sign-in page, Keycloak's login page, the "Join organization
 with a backup password, and Drive; then, on a browser the account has not used, the device
 approval screen and the backup password. The header of the script lists what it needs.
 
+### What the organization's administrators see
+
+In the web app, an administrator of the organization opens **Settings,
+Organization, Single sign-on** (`web/org-sso`, patched in by
+`web/scripts/org-sso.mjs`; `GET` and `PUT /core/v4/organizations/sso`).
+
+- Before the operator has set the organization's email domain, the page
+  says that single sign-on is not set up and to ask the operator.
+- After that it shows whether sign-in is on, the domain, how many people
+  have signed in through the provider, and the redirect URI to enter in the
+  provider. The administrator can switch sign-in on and off and change the
+  issuer, the client ID and the client secret. The secret is never shown; an
+  empty field keeps the stored one. A new issuer is asked for its metadata
+  before it is saved.
+- The email domain stays with the operator, here in the panel: nothing
+  proves that an organization owns a domain, and whoever holds a domain's
+  sign-in gets every new address on it.
+- A change is in the organization's audit log as "Single sign-on settings
+  changed".
+
 ## Turning it on
 
 The panel is off by default. It needs two settings:

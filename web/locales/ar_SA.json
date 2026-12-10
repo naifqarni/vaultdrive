@@ -15307,6 +15307,68 @@
 "No shared drives yet. Drives your organization shares with you show up here.": [
 "لا توجد أقراص مشتركة بعد. تظهر هنا الأقراص التي تشاركها مؤسستك معك."
 ]
+},
+"vd:OrgSSO": {
+"Single sign-on is not set up for your organization. With it, people sign in with your company's own identity provider, such as Keycloak, instead of a password here. Ask the operator of this server to set your organization's email domain; after that you can manage the provider's details on this page.": [
+"تسجيل الدخول الموحد غير مُعدّ لمؤسستك. به يسجّل الأشخاص دخولهم عبر مزوّد الهوية الخاص بشركتك، مثل Keycloak، بدلًا من كلمة مرور هنا. اطلب من مشغّل هذا الخادم تحديد نطاق البريد الإلكتروني لمؤسستك؛ بعدها يمكنك إدارة تفاصيل المزوّد من هذه الصفحة."
+],
+"Single sign-on settings saved": [
+"تم حفظ إعدادات تسجيل الدخول الموحد"
+],
+"Single sign-on is on": [
+"تسجيل الدخول الموحد مفعّل"
+],
+"Single sign-on is off": [
+"تسجيل الدخول الموحد معطّل"
+],
+"People whose email address ends in @${ domain } sign in with your organization's identity provider. Their accounts are created the first time they sign in.": [
+"الأشخاص الذين ينتهي بريدهم الإلكتروني بـ @${ domain } يسجّلون الدخول عبر مزوّد الهوية الخاص بمؤسستك. تُنشأ حساباتهم عند أول تسجيل دخول."
+],
+"Your organization has no key yet, so new people cannot be added when they sign in. Activate multi-user support under Users and addresses first.": [
+"ليس لمؤسستك مفتاح بعد، لذا لا يمكن إضافة أشخاص جدد عند تسجيل دخولهم. فعّل دعم تعدد المستخدمين من «المستخدمون والعناوين» أولًا."
+],
+"Status": [
+"الحالة"
+],
+"On": [
+"مفعّل"
+],
+"Off": [
+"معطّل"
+],
+"Email domain": [
+"نطاق البريد الإلكتروني"
+],
+"Set by the operator of this server.": [
+"يحدده مشغّل هذا الخادم."
+],
+"People who signed in": [
+"الأشخاص الذين سجّلوا الدخول"
+],
+"Redirect URI": [
+"عنوان إعادة التوجيه"
+],
+"Enter this as the valid redirect URI of the client in your identity provider.": [
+"أدخل هذا كعنوان إعادة التوجيه الصالح للعميل في مزوّد الهوية."
+],
+"Issuer": [
+"المُصدِر"
+],
+"The OpenID Connect issuer URL of your identity provider.": [
+"عنوان مُصدِر OpenID Connect لمزوّد الهوية."
+],
+"Client ID": [
+"معرّف العميل"
+],
+"Client secret": [
+"سر العميل"
+],
+"Leave empty to keep the current secret.": [
+"اتركه فارغًا للإبقاء على السر الحالي."
+],
+"Save": [
+"حفظ"
+]
 }
 },
 "headers": {
