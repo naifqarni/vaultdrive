@@ -17,6 +17,7 @@ import (
 
 	"github.com/naifqarni/vaultdrive/internal/account"
 	"github.com/naifqarni/vaultdrive/internal/blobstore"
+	"github.com/naifqarni/vaultdrive/internal/mail"
 	"github.com/naifqarni/vaultdrive/internal/server"
 	"github.com/naifqarni/vaultdrive/internal/store"
 )
@@ -34,6 +35,7 @@ const usage = `Usage:
   vaultdrive user add    [-config FILE] [-data DIR] [-db URL] -name NAME -email EMAIL [-quota-gb N]
   vaultdrive user disable-2fa [-config FILE] [-data DIR] [-db URL] -name NAME
   vaultdrive backup      [-config FILE] [-data DIR] -out DIR
+  vaultdrive mail-test   [-config FILE] -to ADDRESS
   vaultdrive healthcheck [-url URL]
 
 Every flag can also be set with an environment variable named VAULTDRIVE_
@@ -50,6 +52,10 @@ Storage (both default to files in the data directory; see docs/storage.md):
             s3://BUCKET/PREFIX?endpoint=HOST:PORT&region=R&path-style=1&insecure=1&create=1
             with credentials in VAULTDRIVE_S3_ACCESS_KEY_ID and
             VAULTDRIVE_S3_SECRET_ACCESS_KEY (or the usual AWS sources).
+
+Mail is sent only when VAULTDRIVE_SMTP_HOST is set; the other SMTP settings
+(VAULTDRIVE_SMTP_PORT, _USERNAME, _PASSWORD, _FROM, _SECURITY) and
+VAULTDRIVE_BRAND_NAME are read from the environment or the config file only.
 
 "user add" reads the password from the VAULTDRIVE_PASSWORD environment
 variable, or from standard input when it is not set.
@@ -70,6 +76,8 @@ func main() {
 		err = userDisable2FA(os.Args[3:])
 	case os.Args[1] == "backup":
 		err = backup(os.Args[2:])
+	case os.Args[1] == "mail-test":
+		err = mailTest(os.Args[2:])
 	case os.Args[1] == "healthcheck":
 		err = healthcheck(os.Args[2:])
 	default:
@@ -120,6 +128,14 @@ func serve(args []string) error {
 	if err != nil {
 		return err
 	}
+	smtpSender, err := smtpFromEnv()
+	if err != nil {
+		return err
+	}
+	var mailer mail.Sender
+	if smtpSender != nil {
+		mailer = smtpSender
+	}
 
 	st, err := openStore(*data, *db)
 	if err != nil {
@@ -144,11 +160,13 @@ func serve(args []string) error {
 		Plan:                 *plan,
 		PlanMaxMembers:       *planMembers,
 		OrgMaxSpace:          *orgQuota << 30,
+		Mailer:               mailer,
+		BrandName:            envString("VAULTDRIVE_BRAND_NAME", ""),
 	}, st)
 	if err != nil {
 		return err
 	}
-	log.Info("listening", "addr", *listen, "data", *data, "db", st.Dialect, "blocks", fmt.Sprintf("%T", bs), "public_url", *publicURL, "allow_signup", *allowSignup)
+	log.Info("listening", "addr", *listen, "data", *data, "db", st.Dialect, "blocks", fmt.Sprintf("%T", bs), "public_url", *publicURL, "allow_signup", *allowSignup, "mail", mailer != nil)
 	// No read or write timeout: block uploads and downloads can be slow.
 	hs := &http.Server{Addr: *listen, Handler: srv, ReadHeaderTimeout: 30 * time.Second, IdleTimeout: 2 * time.Minute}
 

@@ -1,0 +1,124 @@
+# vaultdrive behind a reverse proxy that already terminates TLS (nginx,
+# Traefik, a load balancer). This Caddy speaks plain HTTP on port 80 inside
+# the Docker network and serves every web app plus the API, picking the app by
+# the first label of the Host header, the way Proton's apps find each other:
+#
+#   drive.<domain>        Drive web app; the API at /api and at the root
+#   account.<domain>      Account app (sign-in, sign-up)
+#   docs.<domain>         Docs
+#   docs-editor.<domain>  the Docs editor, framed by Docs
+#   docs-rts.<domain>     Docs' real-time relay (websockets), all to the API
+#   <app>-api.<domain>    all to the API
+#
+# The builds go in ./web/{drive,account,docs,docs-editor}; see
+# docs/deploy-behind-proxy.md. deploy/caddyfile_test.go checks that the @api
+# line below matches the one in deploy/Caddyfile.
+
+{
+	auto_https off
+	admin off
+	servers {
+		# The front proxy's X-Forwarded-Proto and X-Forwarded-For pass through
+		# to vaultdrive, which builds https URLs and per-client limits from them.
+		trusted_proxies static private_ranges
+	}
+}
+
+:80 {
+	encode zstd gzip
+
+	@api path /api/* /internal-api/* /account/* /addresses /addresses/* /auth/* /challenge/* /contacts/* /core/* /data/* /docs/* /domains /domains/* /drive/* /feature/* /importer/* /keys/* /kt/* /members/* /payments/* /reports/* /settings/* /storage/* /tests/* /users /users/* /v4/* /vpn/* /websockets /websockets/*
+	# On the other apps' hosts only these reach the API: their own pages use
+	# paths such as /drive/signup that the root API list would swallow.
+	@appapi path /api/* /internal-api/* /storage/*
+
+	@apihost header_regexp apihost Host ^(docs-rts|[a-z0-9-]+-api)\.
+	@account header_regexp account Host ^account\.
+	@docs header_regexp docs Host ^docs\.
+	@editor header_regexp editor Host ^docs-editor\.
+
+	@html path / *.html
+	header @html Cache-Control "no-cache"
+	# Hashed build assets never change.
+	header /assets/* Cache-Control "public, max-age=31536000, immutable"
+
+	# A missing script or image is a 404, not an app page.
+	@asset path_regexp \.[A-Za-z0-9]+$
+
+	route {
+		handle @apihost {
+			reverse_proxy vaultdrive:8080 {
+				flush_interval -1
+			}
+		}
+
+		handle @account {
+			route {
+				reverse_proxy @appapi vaultdrive:8080 {
+					flush_interval -1
+				}
+				root * /srv/web/account
+				header Cache-Control "no-cache"
+				# The Account app's own dev-server rewrites: signed-in pages
+				# under /u/, the lite app, one page per public path.
+				@private path /u/*
+				rewrite @private /private.html
+				@lite path /lite /lite/*
+				rewrite @lite /lite/index.html
+				@page not path_regexp \.[A-Za-z0-9]+$
+				try_files @page {path} {path}.html {path}/index.html /index.html
+				file_server
+			}
+		}
+
+		handle @docs {
+			route {
+				reverse_proxy @appapi vaultdrive:8080 {
+					flush_interval -1
+				}
+				root * /srv/web/docs
+				@login path /login /login/*
+				rewrite @login /login.html
+				@page not path_regexp \.[A-Za-z0-9]+$
+				rewrite @page /index.html
+				file_server
+			}
+		}
+
+		handle @editor {
+			route {
+				reverse_proxy @appapi vaultdrive:8080 {
+					flush_interval -1
+				}
+				root * /srv/web/docs-editor
+				@page not path_regexp \.[A-Za-z0-9]+$
+				rewrite @page /index.html
+				file_server
+			}
+		}
+
+		# Drive, and any other host name: the API at /api and at the root
+		# (native apps, SDK, CLI), then the Drive web app.
+		handle @api {
+			reverse_proxy vaultdrive:8080 {
+				flush_interval -1
+			}
+		}
+		root * /srv/web/drive
+		handle /login* {
+			try_files {path} /login.html
+			file_server
+		}
+		handle /urls* {
+			try_files {path} /urls.html
+			file_server
+		}
+		handle @asset {
+			file_server
+		}
+		handle {
+			try_files {path} /index.html
+			file_server
+		}
+	}
+}
