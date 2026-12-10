@@ -240,6 +240,9 @@ func (s *Server) authLogin(c *ctx) (J, error) {
 	fail := func() (J, error) {
 		s.m.signIns.With("wrong").Inc()
 		s.failedAll(limits)
+		if sess != nil && sess.user != "" {
+			s.auditFailure(c, sess.user, "auth.login_failed")
+		}
 		return nil, wrong
 	}
 	if sess == nil || sess.mnemonic || sess.expires.Before(time.Now()) {
