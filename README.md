@@ -12,6 +12,8 @@ Alpha. Proton's Drive, Account and Docs web apps run against the server, built f
 
 Proton Sheets does not work, and the server switches it off (the `DocsSheetsDisabled` flag), so Drive offers no spreadsheets. Its editor is not in Proton's public source: it ships only in `@proton-docs/sheets-editor` on Proton's private registry, built on the commercial Rows n' Columns spreadsheet. See "Sheets" in [docs/inventory/docs.md](docs/inventory/docs.md).
 
+Instead, spreadsheets, documents and presentations (.xlsx, .docx, .pptx) open in an office editor of vaultdrive's own: ONLYOFFICE's editors running entirely in the browser, as CryptPad runs them, so the files stay end-to-end encrypted and the server never sees them. Drive's "New" menu makes new ones. See [web/office/README.md](web/office/README.md).
+
 Beyond Proton's API the server has parts of its own: organizations with their own limits, an operator admin panel, an audit log, an Activity feed with email digests, and monitoring. [docs/system-map.md](docs/system-map.md) says how these fit together and where the design is going: organization and business first, with single sign-on next.
 
 ## Coverage
