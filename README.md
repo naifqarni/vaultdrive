@@ -21,13 +21,13 @@ The inventory is one route list per client in `docs/inventory/<client>-api.txt`,
 
 | Client | Routes it calls | Implemented | Contract-tested | Refused on purpose |
 |---|---:|---:|---:|---:|
-| SDK and CLI | 211 | 204 (96%) | 186 (88%) | 3 |
+| SDK and CLI | 211 | 204 (96%) | 185 (87%) | 3 |
 | Android | 202 | 201 (99%) | 182 (90%) | 18 |
 | Apple | 170 | 170 (100%) | 156 (91%) | 14 |
 | Docs | 35 | 34 (97%) | 34 (97%) | 0 |
-| Web | 265 | 265 (100%) | 253 (95%) | 12 |
+| Web | 272 | 272 (100%) | 260 (95%) | 12 |
 | Windows | 74 | 74 (100%) | 74 (100%) | 0 |
-| **All clients (distinct routes)** | 506 | 497 (98%) | 450 (88%) | 31 |
+| **All clients (distinct routes)** | 513 | 504 (98%) | 456 (88%) | 31 |
 
 **By feature area (all clients)**
 
@@ -39,11 +39,11 @@ The inventory is one route list per client in `docs/inventory/<client>-api.txt`,
 | Events | 5 | 5 (100%) | 5 (100%) | 0 |
 | Files, revisions and blocks | 29 | 24 (82%) | 24 (82%) | 0 |
 | Folders and links | 21 | 19 (90%) | 19 (90%) | 0 |
-| Organizations and multi-user | 65 | 65 (100%) | 62 (95%) | 3 |
+| Organizations and multi-user | 72 | 72 (100%) | 69 (95%) | 3 |
 | Other | 18 | 18 (100%) | 18 (100%) | 0 |
 | Other services (payments, feature flags, telemetry, ...) | 51 | 51 (100%) | 36 (70%) | 15 |
 | Photos and albums | 29 | 29 (100%) | 28 (96%) | 1 |
-| Public links | 37 | 37 (100%) | 22 (59%) | 0 |
+| Public links | 37 | 37 (100%) | 21 (56%) | 0 |
 | Search | 6 | 6 (100%) | 6 (100%) | 0 |
 | Sharing with people | 23 | 23 (100%) | 23 (100%) | 0 |
 | Trash and delete | 14 | 14 (100%) | 14 (100%) | 0 |
@@ -80,7 +80,7 @@ Accounts are created on the server's command line for now. The keys are generate
 
 ## Self-hosting
 
-`deploy/` has a Docker Compose stack that runs the server behind Caddy with automatic TLS, and can serve the Proton Drive web client from the same host:
+`deploy/` has a Docker Compose stack that runs the server behind Caddy with automatic TLS. With `deploy/compose.web.yaml` it also serves production builds of Proton's Drive, Account (sign-up) and Docs web apps on your own domain, built reproducibly by `web/Dockerfile`:
 
 ```sh
 cd deploy && cp vaultdrive.env.example vaultdrive.env   # set your host name
@@ -88,7 +88,7 @@ docker compose up -d --build
 docker compose exec vaultdrive vaultdrive user add -name alice -email alice@example.com
 ```
 
-[docs/self-hosting.md](docs/self-hosting.md) covers every setting (flags, environment variables or a config file), accounts, the web client, backups and upgrades.
+[docs/self-hosting.md](docs/self-hosting.md) covers every setting (flags, environment variables or a config file), accounts, the web apps, backups and upgrades (the database schema migrates itself, after a backup copy; see [docs/storage.md](docs/storage.md)).
 
 ## Layout
 

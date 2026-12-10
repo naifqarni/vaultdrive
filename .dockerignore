@@ -10,6 +10,7 @@ e2e/results
 e2e/test-results
 deploy/web
 deploy/vaultdrive.env
+web/.cache
 deploy/proxy/web
 deploy/proxy/vaultdrive.env
 deploy/proxy/.env

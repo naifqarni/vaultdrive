@@ -72,7 +72,7 @@ share is measured, and the total is reached by adding nodes.
 | Blobs | files in `data/blocks/`; S3 in PR 28 | none once PR 28 lands |
 | Data access | ~580 SQL statements inline in handlers | no layer, no reuse, no unit seam |
 | Context | no request context reaches the database (`noctx`: 425 call sites) | cancellations and deadlines are lost |
-| Sessions | one token pair per session, rotated on every refresh, no grace | the logout bugs (section 3) |
+| Sessions | idempotent refresh with a grace window, reuse detection, idle lifetime, forks that outlive an expired parent (migration 0004) | session list metadata (client name), shared SRP state |
 | In-memory state | SRP challenges, sign-in failure counters, rate-limit buckets, used WebAuthn challenges, Docs rooms | breaks with two nodes |
 | Quota | `SUM(size)` over every block of the user on every `GET /core/v4/users` | linear in a user's data, on a hot route |
 | Background work | garbage collector ticker in every process | duplicated work with several nodes |
@@ -131,34 +131,36 @@ desktop install, one phone. It has:
 |---|---|---|
 | Access token | 24 h | refreshed by the client on 401 |
 | Refresh token | until the session ends | rotated on each use |
-| Idle lifetime | 30 days without a request | then the session ends; a persistent ("keep me signed in") session gets 180 days |
-| Absolute lifetime | 180 days from the sign-in | refreshing cannot extend it; `SessionMaxAge` |
+| Idle lifetime | 90 days without a refresh | `SessionIdleTimeout`; a client in use refreshes at least daily |
+| Absolute lifetime | 180 days from the sign-in | refreshing cannot extend it; forks keep the sign-in time of their parent; `SessionMaxAge` |
 | Refresh grace window | 2 minutes | see below |
 | Password scope | 10 minutes | after re-entering the password |
 | Fork selector | 10 minutes, single use | |
 
-**Refresh with a grace window.** A refresh that presents the *current*
-refresh token rotates the pair as today and keeps the replaced pair as
-`prev_*`. A refresh that presents the *previous* refresh token within the grace
-window is a concurrent refresh, not an attack: it is answered with a new pair
-as well, so both callers end with working tokens (with cookies, whichever
-response arrives last sets the cookie the browser keeps, and both are valid).
-The previous access token also stays valid until the grace window closes, so
-requests already in flight with it do not fail.
+**Idempotent refresh.** The new token pair is an HMAC, under a server key,
+of the refresh token presented. Every caller that presents the same refresh
+token therefore gets the *same* new pair: two tabs, Drive and Docs sharing the
+`REFRESH-` cookie, or a client retrying after a lost response all end with
+tokens that work, and with cookies it does not matter which response the
+browser stores last. The replaced pair is kept as `prev_*`. The previous
+access token works for the 2-minute grace window, so requests in flight when
+the refresh lands do not fail. The previous refresh token can be replayed
+during the window, or later as long as the new pair has never been used
+(`current_used`), which covers a response that never reached the client.
 
-**Reuse detection.** A refresh that presents the previous refresh token *after*
-the grace window, or any older one, means the token was copied. The session
-is ended, and the client gets `10013`. This is the standard refresh-rotation
-rule (OAuth 2.0 Security BCP, section 4.14) with the grace window real clients
-need.
+**Reuse detection.** The previous refresh token presented after the window,
+once the new pair has been used, means someone else holds a copy. The session
+and the sessions forked from it end, and the client gets `10013`. This is the
+refresh-rotation rule of the OAuth 2.0 Security BCP (section 4.14), made safe
+for real clients by the replay rule above. A token that was never issued is
+refused with `10013` and changes nothing.
 
-**Forks.** A fork creates an independent session in the same family. It gets
-its own lifetimes, counted from the fork. Ending a session ends its forks only
-when the user asked for it: signing out (`DELETE /auth/v4`) and revoking a
-session in the session list end the session and its descendants, because the
-user means "sign me out here and in the apps I opened from here". A session
-that expires, idles out or fails a refresh ends alone. Revoking all other
-sessions keeps the current session and its own descendants.
+**Forks.** A fork creates an independent session with its own tokens. Ending
+a session ends its forks only when the user asked for it: signing out
+(`DELETE /auth/v4`) and revoking a session in the session list end the session
+and its descendants, because the user means "sign me out here and in the apps
+I opened from here". A session that expires, idles out or fails its second
+factor ends alone, and its forks are detached and keep working.
 
 **Revocation** is immediate: the session row is deleted, and every node checks
 the row on each request (or a cache entry that is invalidated on delete, see
@@ -169,13 +171,86 @@ created by a fork from the Account app, with cookies scoped to its own host.
 No cookie is shared between hosts. Signing in on one host and opening another
 goes through the fork hand-over, never through a second password prompt.
 
-**Per-request cost.** The session check is a primary-key read of `sessions`
-joined with nothing. Session limits (`session_limits`, two-factor scope)
-move into the same row as `scopes`, so the check is one read. At the target
+**Per-request cost.** The session check is one primary-key read of `sessions`
+joined with `session_limits`, plus one write per refresh the first time the
+new pair is used. At the target
 rate (~4,000 req/s) that is one indexed read per request, which Postgres serves
 from memory. A per-node cache of verified sessions (5 s TTL, keyed by UID and
 token hash) is added only if the load tests show the read matters; revocation
 latency is then at most the TTL.
+
+## 3a. Organizations and tenant isolation
+
+vaultdrive is sold mainly to organizations. An **organization is the tenant**:
+every user belongs to exactly one tenant (a user who signs up alone gets a
+tenant of one), and no request may read or change another tenant's data unless
+a share explicitly crosses the boundary.
+
+### What isolates tenants today
+
+The encryption model already does most of the work. Every file, folder name
+and key is ciphertext under keys only the members hold, so a server bug that
+leaked a row from another tenant would leak ciphertext, not content. The
+server's access checks (`checkVolume`, share membership, public-link sessions)
+decide who may *read and change* those rows. They are correct per route and
+pinned by the contract tests, but they are written once per handler, and
+nothing below the handler enforces them. That is the gap.
+
+### Target
+
+1. **A tenant ID on every row.** `users` gets `tenant_id`; every table that
+   holds tenant data (`volumes`, `shares`, `links`, `revisions`, `blocks`,
+   `events`, `members`, `invitations`, `share_urls`, Docs tables, sessions)
+   carries `tenant_id`, set on insert from the owning volume or user and never
+   changed. Existing data is backfilled from the volume owner's organization.
+2. **Enforced in the data-access layer.** Every store method takes a `Scope`
+   (tenant ID, user ID) from the authenticated session and adds
+   `tenant_id = $scope` to its queries. A handler cannot reach the database
+   without one; the few cross-tenant reads (a share to a user of another
+   tenant, public links, public keys of an address) are separate, named
+   methods that check the share or link first, so every crossing is in one
+   reviewable place.
+3. **Postgres row-level security as a second guard.** Each connection runs
+   `SET LOCAL app.tenant_id = ...` at the start of its transaction, and every
+   tenant table has a policy `USING (tenant_id = current_setting('app.tenant_id'))`.
+   The application role is not the table owner and has no `BYPASSRLS`, so a
+   query that forgot its tenant filter returns nothing instead of another
+   tenant's rows. Cross-tenant methods run as a separate role whose policies
+   allow only the share and link joins they need. (SQLite, the single-node
+   mode, has one tenant in practice and relies on the layer alone.)
+4. **Per-tenant storage.** Block object keys are prefixed with the tenant ID
+   (`t/<tenant>/<block>`), so a tenant's data can be listed, exported, moved or
+   deleted as a unit. A tenant can be given its own bucket, and its own
+   server-side encryption key (S3 SSE-KMS key ID per tenant), for customers
+   that require it. Blocks are already client-side encrypted, so this is
+   defence in depth and data-residency control, not the primary protection.
+5. **Per-tenant quotas and rate limits.** The organization's storage pool
+   (already `OrgMaxSpace`) is enforced from the used-space counters of its
+   volumes, in the same transaction as each commit. Rate limits gain a tenant
+   key (section 8), so one tenant's runaway sync client cannot starve the
+   others.
+6. **A tenant-scoped audit log.** An append-only `audit_events` table
+   (tenant, time, actor user and session, action, target IDs, client address,
+   request ID) records security-relevant actions: sign-in and sign-out,
+   session revocation, password and 2FA changes, member invite and removal,
+   role changes, sharing and public-link changes, and deletions. Organization
+   admins read their own tenant's log through an admin route; nobody reads
+   another tenant's. Names and contents stay encrypted, so the log holds IDs,
+   not file names. Retention is per tenant (default one year).
+7. **Dedicated deployments.** Because every query is tenant-scoped and every
+   object key is tenant-prefixed, a large or regulated customer can be moved to
+   its own database and bucket by copying its rows and objects and pointing a
+   routing table (`tenant_id -> database URL, bucket`) at the new place. The
+   API nodes stay shared or are dedicated too; the clients see no difference,
+   since a tenant's users all sign in on the same host names.
+8. **Cross-tenant isolation tests.** A test suite creates two tenants with
+   members, shares, public links, Docs and photos, then calls every route as a
+   member of tenant A with the IDs of tenant B's objects, and asserts each call
+   is refused with the same answer as for an ID that does not exist (no
+   existence oracle). The route list comes from the server, so a new route is
+   covered automatically, and the suite runs again on Postgres with RLS on and
+   the application's own filters stubbed out, to prove the second guard holds
+   by itself.
 
 ## 4. Request pipeline
 
@@ -301,6 +376,7 @@ polling dominates.
 | Requests without a session | client address | 120/min | `422 2028` (exists) |
 | Failed sign-ins | address, account | 30 and 100 per 15 min (exists) | `422 2028` |
 | Requests with a session | session | 600/min, burst 300 | `429` with `Retry-After` |
+| Requests per tenant | organization | 50 x members per minute | `429` with `Retry-After` |
 | Writes per user | user | 120/min | `429` with `Retry-After` |
 | Block uploads per user | user | 50 GB/day | `422` quota code |
 
@@ -344,7 +420,7 @@ Each step is one pull request with tests, merged when CI passes.
 | 1 | This document | |
 | 2 | Request pipeline: request IDs, access log, JSON logs, Prometheus metrics, health and readiness | |
 | 3 | Context propagation through the store (`ctx.Context()`, `*Context` calls), first for sessions | |
-| 4 | Session model: grace window, reuse detection, idle lifetime, forks that end alone on expiry, one-read session check, indexes | PR 52 (migrations) |
+| 4 | Session model: idempotent refresh, grace window, reuse detection, idle lifetime, forks that end alone on expiry, one-read session check, session indexes | PR 52 (migrations) |
 | 5 | Shared ephemeral state: SRP challenges, failure counters, WebAuthn challenges in the database | PR 52 |
 | 6 | Used-space counter and missing indexes | PR 52 |
 | 7 | Per-session and per-user rate limits | 2 |
@@ -353,6 +429,12 @@ Each step is one pull request with tests, merged when CI passes.
 | 10 | GC leader lock, event retention | PR 28 (Postgres) |
 | 11 | Docs relay across nodes | PR 28 |
 | 12 | Tracing | 2, 3 |
+| 13 | Cross-tenant isolation test suite over every route | |
+| 14 | Tenant ID on every row, scoped store methods | 9 |
+| 15 | Postgres row-level security policies | 14, PR 28 |
+| 16 | Tenant-prefixed block keys, per-tenant bucket and SSE key | PR 28 |
+| 17 | Audit log and its admin route | 14 |
+| 18 | Tenant routing for dedicated deployments | 14, 16 |
 
 Ownership: the storage thread owns the Postgres driver and S3 (PR 28) and the
 migration runner (PR 52); this plan builds on both and does not change them.

@@ -308,6 +308,40 @@ func TestMultiUser(t *testing.T) {
 		}
 	}
 
+	// Organization roles: the predefined ones, Owner held by admins.
+	aliceID := members[0].(J)["ID"].(string)
+	if r := alice.ok("GET", "/permissions/v1/roles", nil)["Roles"].([]any); len(r) != 3 || r[0].(J)["Name"] != "Owner" || r[0].(J)["Type"] != "predefined" {
+		t.Fatalf("roles: %v", r)
+	}
+	ownerRole := "predefined-owner"
+	if d := alice.ok("GET", "/permissions/v1/roles/details?Page=0&PageSize=2", nil); d["Total"].(float64) != 3 || len(d["RoleDetails"].([]any)) != 2 ||
+		d["RoleDetails"].([]any)[0].(J)["AssignmentUserCount"].(float64) != 1 {
+		t.Fatalf("role details: %v", d)
+	}
+	if cat := alice.ok("GET", "/permissions/v1/catalog", nil)["Catalog"].([]any); len(cat) < 10 {
+		t.Fatalf("catalog: %v", cat)
+	}
+	if me := alice.ok("GET", "/permissions/v1/me", nil); len(me["Roles"].([]any)) != 1 || len(me["Permissions"].([]any)) < 10 {
+		t.Fatalf("own permissions: %v", me)
+	}
+	if me := bobc.ok("GET", "/permissions/v1/me", nil); len(me["Roles"].([]any)) != 0 {
+		t.Fatalf("member permissions: %v", me)
+	}
+	bobc.refused("GET", "/permissions/v1/roles", nil, 403, 2011)
+	if r := alice.ok("GET", "/permissions/v1/members/"+aliceID+"/roles", nil)["RoleAssignments"].([]any); len(r) != 1 || r[0].(J)["Role"].(J)["OrganizationRoleID"] != ownerRole {
+		t.Fatalf("admin's roles: %v", r)
+	}
+	if b := alice.ok("POST", "/permissions/v1/members/roles", J{"MemberIDs": []string{aliceID, bobID}})["Members"].([]any); len(b) != 2 ||
+		len(b[1].(J)["RoleAssignments"].([]any)) != 0 {
+		t.Fatalf("members' roles: %v", b)
+	}
+	alice.refused("PUT", "/permissions/v1/members/"+bobID+"/roles", J{"Add": []string{"nope"}}, 422, 2501)
+	alice.refused("PUT", "/permissions/v1/members/"+aliceID+"/roles", J{"Remove": []string{ownerRole}}, 422, 2011)
+	// Adding Owner to a member: they still need the organization key.
+	if r := alice.ok("PUT", "/permissions/v1/members/"+bobID+"/roles", J{"Add": []string{ownerRole}}); r["RequiresOrgKeyPromotion"] != true {
+		t.Fatalf("owner role before promotion: %v", r)
+	}
+
 	// Promote to admin with a copy of the organization key token.
 	act := J{"TokenKeyPacket": keyPacketFor(t, tokenArm, aliceKR, bobKR), "Signature": "activation-signature"}
 	if m := alice.ok("PUT", "/core/v4/members/"+bobID+"/role", J{"Role": 2, "OrganizationKeyActivation": act})["Member"].(J); m["Role"].(float64) != 2 || m["AccessToOrgKey"].(float64) != 1 {
@@ -317,7 +351,23 @@ func TestMultiUser(t *testing.T) {
 	if bk2["Signature"] != "activation-signature" || decryptToken(t, bk2["Token"].(string), bobKR) != string(orgToken) {
 		t.Fatalf("new admin's organization key: %v", bk2)
 	}
+	if r := alice.ok("GET", "/permissions/v1/members/"+bobID+"/roles", nil); r["RequiresOrgKeyPromotion"] != false || len(r["RoleAssignments"].([]any)) != 1 {
+		t.Fatalf("owner role after promotion: %v", r)
+	}
+	// Removing Owner, the only role that needs the organization key, demotes.
+	alice.ok("PUT", "/permissions/v1/members/"+bobID+"/roles", J{"Add": []string{"predefined-security-admin"}, "Remove": []string{ownerRole}})
+	if m := alice.ok("GET", "/core/v4/members/"+bobID, nil)["Member"].(J); m["Role"].(float64) != 1 || m["AccessToOrgKey"].(float64) != 0 {
+		t.Fatalf("demoted by role removal: %v", m)
+	}
+	// The legacy role route keeps roles in step: promote adds Owner, demote removes it.
+	alice.ok("PUT", "/core/v4/members/"+bobID+"/role", J{"Role": 2, "OrganizationKeyActivation": act})
+	if r := alice.ok("GET", "/permissions/v1/members/"+bobID+"/roles", nil)["RoleAssignments"].([]any); len(r) != 2 {
+		t.Fatalf("roles after legacy promotion: %v", r)
+	}
 	alice.ok("PUT", "/core/v4/members/"+bobID+"/role", J{"Role": 1})
+	if r := alice.ok("GET", "/permissions/v1/members/"+bobID+"/roles", nil)["RoleAssignments"].([]any); len(r) != 1 || r[0].(J)["Role"].(J)["Name"] != "Security Admin" {
+		t.Fatalf("roles after legacy demotion: %v", r)
+	}
 	alice.refused("PUT", "/core/v4/members/"+members[0].(J)["ID"].(string)+"/role", J{"Role": 1}, 422, 2011)
 
 	// The admin re-activates their own copy (after accepting an invitation).
