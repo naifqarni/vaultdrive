@@ -136,3 +136,41 @@ test('activity: settings', async () => {
     await page.getByRole('dialog').getByRole('button', { name: 'Close' }).last().click();
     await expect(entries().first()).toBeVisible({ timeout: 30_000 });
 });
+
+test('activity: a file deleted for good is "a deleted file", and the photos API is not asked about it', async () => {
+    const gone = `gone-${run}.txt`;
+    const consoleErrors: string[] = [];
+    const onConsole = (m: { type(): string; text(): string }) => {
+        if (m.type() === 'error') {
+            consoleErrors.push(m.text());
+        }
+    };
+    await page.goto('/');
+    await expect(page.getByTestId('toolbar-new-folder')).toBeVisible({ timeout: 60_000 });
+    await openFolder(page, folderName);
+    const [chooser] = await Promise.all([page.waitForEvent('filechooser'), page.getByTestId('toolbar-upload-file').click()]);
+    await chooser.setFiles({ name: gone, mimeType: 'text/plain', buffer: Buffer.from('gone\n') });
+    await expect(row(page, gone)).toBeVisible({ timeout: 60_000 });
+    await selectItem(page, gone);
+    await page.getByTestId('toolbar-trash').click();
+    await expect(row(page, gone)).toBeHidden();
+    await page.getByRole('link', { name: 'Deleted files' }).click();
+    await selectItem(page, gone);
+    await page.getByTestId('toolbar-delete').click();
+    await page.getByRole('dialog').getByRole('button', { name: 'Delete permanently' }).click();
+    await expect(row(page, gone)).toBeHidden();
+
+    recorder.reset();
+    page.on('console', onConsole);
+    try {
+        await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Activity' }).click();
+        await expect(entries().first()).toContainText('You deleted a deleted file permanently', { timeout: 30_000 });
+        await expect(entries().filter({ hasText: `You renamed ${renamed}` })).toBeVisible();
+    } finally {
+        page.off('console', onConsole);
+    }
+    // The item is in the regular volume: asking the photos API about it was refused (422) and
+    // logged an error before the page knew each entry's volume type.
+    expect(recorder.find('POST', '/drive/photos/volumes/')).toEqual([]);
+    expect(consoleErrors.filter((e) => /photo volume|photos\/volumes/i.test(e))).toEqual([]);
+});

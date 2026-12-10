@@ -309,4 +309,14 @@ organization and not to a person.
   root folder of a drive carries a `Membership` block for its holder, since
   clients take a volume that is not "My files" and has no membership for a
   synced computer, which is read-only.
-- There is no route to delete a shared drive or change its allowance yet.
+- The administrators who manage a drive (its holder, or an organization
+  administrator who is a member of it with full rights) rename it
+  (`PUT /drive/organization/volumes/{volumeID}` with `VolumeName`, and the
+  root folder's new name encrypted to the share key as `Name`) and delete it
+  (`DELETE /drive/organization/volumes/{volumeID}`). Deleting removes
+  everything in it for every member at once, its history on the Activity
+  page included, and gives its allowance back to the organization. The
+  Shared drives page offers both to the holder, next to **Share**.
+- Items moved to the trash inside a drive are restored with the **Undo** of
+  the notification; the **Deleted files** page lists "My files" only.
+- There is no route to change a drive's allowance yet.
