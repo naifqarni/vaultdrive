@@ -18,8 +18,9 @@ import (
 // to the Activity page, where the app decrypts the names.
 //
 // The mailer runs in the background (RunActivityMail). Each email moves the
-// user's mailed_id with a compare-and-set before it is sent, so two server
-// instances never send the same email.
+// user's mailed_id with a compare-and-set before it is queued, so two server
+// instances never send the same email; the outbox (mail_outbox.go) sends it
+// and tries again if the mail provider fails.
 
 const activityMailMax = 200 // entries per email; the rest follow in the next one
 
@@ -35,18 +36,10 @@ func batchDelay(batch int) int64 {
 	return 3600
 }
 
-// externalAddress reports whether mail to addr can be delivered: the address
-// is not on this server's own domain, whose addresses receive no mail.
+// externalAddress reports whether mail to addr can be delivered
+// (outsideAddress, with the server's public URL as its own host).
 func (s *Server) externalAddress(addr string) bool {
-	at := strings.LastIndexByte(addr, '@')
-	if at < 0 {
-		return false
-	}
-	own := strings.ToLower(s.cfg.Domain)
-	if own == "" {
-		own = strings.ToLower(hostOnly(s.cfg.PublicURL))
-	}
-	return own == "" || strings.ToLower(addr[at+1:]) != own
+	return s.outsideAddress(addr, s.cfg.PublicURL)
 }
 
 // RunActivityMail sends the activity emails that are due every interval until
@@ -147,8 +140,14 @@ func (s *Server) sendActivityEmail(ctx context.Context, userID string, mailed in
 	if err != nil {
 		return false, err
 	}
-	if err := s.cfg.Mailer.Send(ctx, addr, subject, body); err != nil {
-		return false, fmt.Errorf("send: %w", err)
+	// Through the outbox, so a digest the mail provider refuses is tried
+	// again instead of being lost with the entries it claimed.
+	id, err := s.enqueueMail(ctx, mailActivity, addr, subject, body)
+	if err != nil {
+		return false, fmt.Errorf("queue: %w", err)
+	}
+	if _, err := s.deliverMail(ctx, id); err != nil {
+		return false, err
 	}
 	return true, nil
 }
