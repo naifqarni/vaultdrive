@@ -26,8 +26,12 @@ func (s *Server) accountExtraRoutes() {
 	s.handle("POST /core/v4/labels", true, s.createLabel)
 	s.handle("PUT /core/v4/labels/{id}", true, s.updateLabel)
 	s.handle("DELETE /core/v4/labels/{id}", true, s.deleteLabel)
+	s.handle("DELETE /core/v4/labels", true, s.deleteLabels)
+	s.handle("GET /core/v4/labels/available", true, s.labelAvailable)
 
 	s.handle("GET /contacts/v4/contacts", true, s.listContacts)
+	s.handle("GET /contacts/v4/contacts/export", true, s.exportContacts)
+	s.handle("DELETE /contacts/v4/contacts", true, s.clearContacts)
 	s.handle("POST /contacts/v4/contacts", true, s.createContacts)
 	s.handle("PUT /contacts/v4/contacts/delete", true, s.deleteContacts)
 	s.handle("GET /contacts/v4/contacts/emails", true, s.listContactEmails)
@@ -155,28 +159,36 @@ type labelReq struct {
 	Name, Color              string
 	Type                     int
 	Notify, Expanded, Sticky *int
+	Team                     *int // contact groups: shared with their members (contact_groups.go)
 }
 
 func (s *Server) labelJSON(id string) (J, error) {
 	var parent sql.NullString
 	var name, color string
-	var typ, ord, notify, expanded, sticky int
-	err := s.st.DB.QueryRow(`SELECT parent_id, name, type, color, ord, notify, expanded, sticky FROM labels WHERE id=?`, id).
-		Scan(&parent, &name, &typ, &color, &ord, &notify, &expanded, &sticky)
+	var typ, ord, notify, expanded, sticky, team int
+	err := s.st.DB.QueryRow(`SELECT parent_id, name, type, color, ord, notify, expanded, sticky, team FROM labels WHERE id=?`, id).
+		Scan(&parent, &name, &typ, &color, &ord, &notify, &expanded, &sticky, &team)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, errNotFound
 	}
 	if err != nil {
 		return nil, err
 	}
-	return J{"ID": id, "ParentID": nullStr(parent), "Name": name, "Path": name, "Type": typ, "Color": color, "Order": ord,
-		"Notify": notify, "Expanded": expanded, "Sticky": sticky}, nil
+	out := J{"ID": id, "ParentID": nullStr(parent), "Name": name, "Path": name, "Type": typ, "Color": color, "Order": ord,
+		"Notify": notify, "Expanded": expanded, "Sticky": sticky}
+	if typ == contactGroupLabelType {
+		out["Team"] = team
+	}
+	return out, nil
 }
 
 func (s *Server) listLabels(c *ctx) (J, error) {
-	q := `SELECT id FROM labels WHERE user_id=?`
+	// Contact groups come from visibleGroups (the caller's and colleagues'
+	// teams), every other type from the caller's own labels.
+	q := `SELECT id FROM labels WHERE user_id=? AND type<>2`
 	args := []any{c.userID}
-	if t := c.r.URL.Query().Get("Type"); t != "" {
+	t := c.r.URL.Query().Get("Type")
+	if t != "" {
 		q += ` AND type=?`
 		args = append(args, t)
 	}
@@ -197,6 +209,15 @@ func (s *Server) listLabels(c *ctx) (J, error) {
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
+	if t == "" || t == strconv.Itoa(contactGroupLabelType) {
+		groups, err := visibleGroups(s.st.DB, c.userID)
+		if err != nil {
+			return nil, err
+		}
+		for _, g := range groups {
+			ids = append(ids, g.ID)
+		}
+	}
 	out := []J{}
 	for _, id := range ids {
 		l, err := s.labelJSON(id)
@@ -204,6 +225,16 @@ func (s *Server) listLabels(c *ctx) (J, error) {
 			return nil, err
 		}
 		out = append(out, l)
+	}
+	// The organization's contact group (org_contacts.go).
+	if t := c.r.URL.Query().Get("Type"); t == "" || t == strconv.Itoa(contactGroupLabelType) {
+		g, err := s.orgContactGroup(s.st.DB, c.userID)
+		if err != nil {
+			return nil, err
+		}
+		if g != nil {
+			out = append(out, g)
+		}
 	}
 	return J{"Labels": out}, nil
 }
@@ -236,9 +267,18 @@ func (s *Server) createLabel(c *ctx) (J, error) {
 		if err := tx.QueryRow(`SELECT COALESCE(MAX(ord),0)+1 FROM labels WHERE user_id=?`, c.userID).Scan(&ord); err != nil {
 			return err
 		}
-		_, err := tx.Exec(`INSERT INTO labels(id,user_id,parent_id,name,type,color,ord,notify,expanded,sticky) VALUES(?,?,?,?,?,?,?,?,?,?)`,
-			id, c.userID, optStr(req.ParentID), req.Name, req.Type, req.Color, ord, intOr(req.Notify, 1), intOr(req.Expanded, 0), intOr(req.Sticky, 0))
-		return err
+		team := 0
+		if req.Type == contactGroupLabelType && intOr(req.Team, 0) == 1 {
+			team = 1
+		}
+		if _, err := tx.Exec(`INSERT INTO labels(id,user_id,parent_id,name,type,color,ord,notify,expanded,sticky,team) VALUES(?,?,?,?,?,?,?,?,?,?,?)`,
+			id, c.userID, optStr(req.ParentID), req.Name, req.Type, req.Color, ord, intOr(req.Notify, 1), intOr(req.Expanded, 0), intOr(req.Sticky, 0), team); err != nil {
+			return err
+		}
+		if req.Type == contactGroupLabelType {
+			return addUserEventTarget(tx, c.userID, userEventContacts, id)
+		}
+		return nil
 	})
 	if err != nil {
 		return nil, err
@@ -256,9 +296,38 @@ func (s *Server) updateLabel(c *ctx) (J, error) {
 		return nil, errBadInput
 	}
 	id := c.r.PathValue("id")
-	res, err := s.st.DB.Exec(`UPDATE labels SET parent_id=?, name=?, color=?, notify=COALESCE(?,notify), expanded=COALESCE(?,expanded),
-		sticky=COALESCE(?,sticky) WHERE id=? AND user_id=?`, optStr(req.ParentID), req.Name, req.Color, req.Notify, req.Expanded, req.Sticky, id, c.userID)
-	if err := changed(res, err); err != nil {
+	if strings.HasPrefix(id, orgGroupPrefix) {
+		return nil, errOrgContactReadOnly
+	}
+	err := s.st.TxContext(c.Context(), func(tx *sql.Tx) error {
+		owner := c.userID
+		var typ int
+		if err := tx.QueryRow(`SELECT type FROM labels WHERE id=?`, id).Scan(&typ); err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return err
+		}
+		if typ == contactGroupLabelType {
+			g, err := manageGroup(tx, c.userID, id)
+			if err != nil {
+				return err
+			}
+			owner = g.OwnerID
+		}
+		var team *int
+		if typ == contactGroupLabelType && req.Team != nil {
+			t := min(max(*req.Team, 0), 1)
+			team = &t
+		}
+		if err := changed(tx.Exec(`UPDATE labels SET parent_id=?, name=?, color=?, notify=COALESCE(?,notify), expanded=COALESCE(?,expanded),
+			sticky=COALESCE(?,sticky), team=COALESCE(?,team) WHERE id=? AND user_id=?`,
+			optStr(req.ParentID), req.Name, req.Color, req.Notify, req.Expanded, req.Sticky, team, id, owner)); err != nil {
+			return err
+		}
+		if typ == contactGroupLabelType {
+			return notifyGroupOf(tx, id, owner)
+		}
+		return nil
+	})
+	if err != nil {
 		return nil, err
 	}
 	l, err := s.labelJSON(id)
@@ -266,7 +335,74 @@ func (s *Server) updateLabel(c *ctx) (J, error) {
 }
 
 func (s *Server) deleteLabel(c *ctx) (J, error) {
-	return J{}, changed(s.st.DB.Exec(`DELETE FROM labels WHERE id=? AND user_id=?`, c.r.PathValue("id"), c.userID))
+	return J{}, s.deleteOneLabel(c, c.r.PathValue("id"))
+}
+
+// deleteLabels deletes several labels; the Contacts panel deletes contact
+// groups this way.
+func (s *Server) deleteLabels(c *ctx) (J, error) {
+	var req struct{ LabelIDs []string }
+	if err := c.body(&req); err != nil {
+		return nil, err
+	}
+	if len(req.LabelIDs) == 0 || len(req.LabelIDs) > maxBatch {
+		return nil, errBadInput
+	}
+	responses := []J{}
+	for _, id := range req.LabelIDs {
+		resp := J{"Code": codeOK}
+		var ae *apiError
+		if err := s.deleteOneLabel(c, id); errors.As(err, &ae) {
+			resp = J{"Code": ae.Code, "Error": ae.Message}
+		} else if err != nil {
+			return nil, err
+		}
+		responses = append(responses, J{"ID": id, "Response": resp})
+	}
+	return J{"Code": codeOKMany, "Responses": responses}, nil
+}
+
+func (s *Server) deleteOneLabel(c *ctx, id string) error {
+	if strings.HasPrefix(id, orgGroupPrefix) {
+		return errOrgContactReadOnly
+	}
+	return s.st.TxContext(c.Context(), func(tx *sql.Tx) error {
+		owner := c.userID
+		var typ int
+		if err := tx.QueryRow(`SELECT type FROM labels WHERE id=?`, id).Scan(&typ); err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return err
+		}
+		if typ == contactGroupLabelType {
+			g, err := manageGroup(tx, c.userID, id)
+			if err != nil {
+				return err
+			}
+			owner = g.OwnerID
+			// Announce first, while the members are still known.
+			if err := notifyGroupOf(tx, id, owner); err != nil {
+				return err
+			}
+		}
+		return changed(tx.Exec(`DELETE FROM labels WHERE id=? AND user_id=?`, id, owner))
+	})
+}
+
+// labelAvailable says whether the caller may create a label of that name
+// and type.
+func (s *Server) labelAvailable(c *ctx) (J, error) {
+	q := c.r.URL.Query()
+	name := strings.TrimSpace(q.Get("Name"))
+	if name == "" {
+		return nil, errBadInput
+	}
+	var n int
+	if err := s.st.DB.QueryRow(`SELECT COUNT(*) FROM labels WHERE user_id=? AND type=? AND name=?`, c.userID, q.Get("Type"), name).Scan(&n); err != nil {
+		return nil, err
+	}
+	if n > 0 {
+		return nil, errf(http.StatusUnprocessableEntity, codeAlreadyExists, "A label with this name already exists")
+	}
+	return J{}, nil
 }
 
 // ---- Contacts ----
@@ -386,7 +522,8 @@ func storeContact(tx *sql.Tx, userID, id string, cards []contactCard, create boo
 			return err
 		}
 	}
-	return nil
+	// The user's other apps reload their contacts.
+	return addUserEventTarget(tx, userID, userEventContacts, "")
 }
 
 func validCards(cards []contactCard) bool {
@@ -414,13 +551,61 @@ func paging(c *ctx, def int) (page, size int) {
 	return page, size
 }
 
-func (s *Server) listContacts(c *ctx) (J, error) {
+// orgWindow is the part of the organization contacts that falls on a page
+// that lists personal ones first: personal holds the number of personal
+// entries in the whole listing.
+func orgWindow(org []orgContact, personal, page, size int) []orgContact {
+	start := max(page*size-personal, 0)
+	end := min((page+1)*size-personal, len(org))
+	if start >= end {
+		return nil
+	}
+	return org[start:end]
+}
+
+// listContacts lists the caller's own contacts, then their organization's
+// members (org_contacts.go); with LabelID, only those in that contact group.
+func (s *Server) listContacts(c *ctx) (J, error) { return s.contactsPage(c, false) }
+
+// exportContacts is listContacts with each contact's cards, for exporting
+// them as vCards.
+func (s *Server) exportContacts(c *ctx) (J, error) { return s.contactsPage(c, true) }
+
+// clearContacts deletes all of the caller's own contacts. The members of
+// their organization stay.
+func (s *Server) clearContacts(c *ctx) (J, error) {
+	return J{}, s.st.TxContext(c.Context(), func(tx *sql.Tx) error {
+		if _, err := tx.Exec(`DELETE FROM contact_emails WHERE user_id=?`, c.userID); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(`DELETE FROM contacts WHERE user_id=?`, c.userID); err != nil {
+			return err
+		}
+		return addUserEventTarget(tx, c.userID, userEventContacts, "")
+	})
+}
+
+func (s *Server) contactsPage(c *ctx, withCards bool) (J, error) {
 	page, size := paging(c, 100)
+	labelID := c.r.URL.Query().Get("LabelID")
+	labels, err := groupLabels(s.st.DB, c.userID)
+	if err != nil {
+		return nil, err
+	}
 	var total int
 	if err := s.st.DB.QueryRow(`SELECT COUNT(*) FROM contacts WHERE user_id=?`, c.userID).Scan(&total); err != nil {
 		return nil, err
 	}
-	rows, err := s.st.DB.Query(`SELECT id FROM contacts WHERE user_id=? ORDER BY name, id LIMIT ? OFFSET ?`, c.userID, size, page*size)
+	org, err := orgContacts(s.st.DB, c.userID, "")
+	if err != nil {
+		return nil, err
+	}
+	q, args := `SELECT id FROM contacts WHERE user_id=? ORDER BY name, id`, []any{c.userID}
+	if labelID == "" {
+		q += ` LIMIT ? OFFSET ?`
+		args = append(args, size, page*size)
+	}
+	rows, err := s.st.DB.Query(q, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -439,40 +624,113 @@ func (s *Server) listContacts(c *ctx) (J, error) {
 	}
 	out := []J{}
 	for _, id := range ids {
-		j, err := s.contactJSON(s.st.DB, c.userID, id, false)
+		j, err := s.contactJSON(s.st.DB, c.userID, id, withCards)
 		if err != nil {
 			return nil, err
 		}
+		applyContactGroupLabels(j, labels)
 		out = append(out, j)
 	}
-	return J{"Total": total, "Contacts": out}, nil
+	if labelID == "" {
+		for _, o := range orgWindow(org, total, page, size) {
+			j := o.contactJSON(withCards)
+			applyContactGroupLabels(j, labels)
+			out = append(out, j)
+		}
+		return J{"Total": total + len(org), "Contacts": out}, nil
+	}
+	for _, o := range org {
+		j := o.contactJSON(withCards)
+		applyContactGroupLabels(j, labels)
+		out = append(out, j)
+	}
+	return pageOf(out, labelID, page, size, "Contacts"), nil
 }
 
+// pageOf keeps the entries of list in contact group labelID and returns one
+// page of them under key.
+func pageOf(list []J, labelID string, page, size int, key string) J {
+	kept := []J{}
+	for _, j := range list {
+		if hasLabel(j, labelID) {
+			kept = append(kept, j)
+		}
+	}
+	start, end := min(page*size, len(kept)), min((page+1)*size, len(kept))
+	return J{"Total": len(kept), key: kept[start:end]}
+}
+
+// listContactEmails lists the addresses of the caller's own contacts, then
+// those of their organization's members, which the share dialog's people
+// autocomplete searches; with LabelID, only those in that contact group.
 func (s *Server) listContactEmails(c *ctx) (J, error) {
 	page, size := paging(c, 100)
-	var total int
-	if err := s.st.DB.QueryRow(`SELECT COUNT(*) FROM contact_emails WHERE user_id=?`, c.userID).Scan(&total); err != nil {
+	labelID := c.r.URL.Query().Get("LabelID")
+	labels, err := groupLabels(s.st.DB, c.userID)
+	if err != nil {
 		return nil, err
 	}
 	where := `user_id=?`
 	args := []any{c.userID}
-	if e := c.r.URL.Query().Get("Email"); e != "" {
+	email := c.r.URL.Query().Get("Email")
+	if email != "" {
 		where += ` AND email=? COLLATE NOCASE`
-		args = append(args, e)
+		args = append(args, email)
 	}
-	emails, err := s.contactEmailsJSON(s.st.DB, where+` ORDER BY name, ord LIMIT ? OFFSET ?`, append(args, size, page*size)...)
+	var total int
+	if err := s.st.DB.QueryRow(`SELECT COUNT(*) FROM contact_emails WHERE `+where, args...).Scan(&total); err != nil {
+		return nil, err
+	}
+	org, err := orgContacts(s.st.DB, c.userID, email)
 	if err != nil {
 		return nil, err
 	}
-	return J{"Total": total, "ContactEmails": emails}, nil
+	order := where + ` ORDER BY name, ord`
+	if labelID == "" {
+		order += ` LIMIT ? OFFSET ?`
+		args = append(args, size, page*size)
+	}
+	emails, err := s.contactEmailsJSON(s.st.DB, order, args...)
+	if err != nil {
+		return nil, err
+	}
+	window := org
+	if labelID == "" {
+		window = orgWindow(org, total, page, size)
+	}
+	for _, o := range window {
+		emails = append(emails, o.emailJSON())
+	}
+	applyGroupLabels(emails, labels)
+	if labelID != "" {
+		return pageOf(emails, labelID, page, size, "ContactEmails"), nil
+	}
+	return J{"Total": total + len(org), "ContactEmails": emails}, nil
 }
 
 func (s *Server) getContact(c *ctx) (J, error) {
+	if id := c.r.PathValue("id"); isOrgContactID(id) {
+		o, err := orgContactByID(s.st.DB, c.userID, id)
+		if err != nil {
+			return nil, err
+		}
+		j := o.contactJSON(true)
+		return J{"Contact": j}, s.labelContact(c.userID, j)
+	}
 	j, err := s.contactJSON(s.st.DB, c.userID, c.r.PathValue("id"), true)
 	if err != nil {
 		return nil, err
 	}
-	return J{"Contact": j}, nil
+	return J{"Contact": j}, s.labelContact(c.userID, j)
+}
+
+// labelContact adds the contact groups to a contact.
+func (s *Server) labelContact(userID string, j J) error {
+	labels, err := groupLabels(s.st.DB, userID)
+	if err == nil {
+		applyContactGroupLabels(j, labels)
+	}
+	return err
 }
 
 func (s *Server) createContacts(c *ctx) (J, error) {
@@ -513,6 +771,12 @@ func (s *Server) updateContact(c *ctx) (J, error) {
 		return nil, errBadInput
 	}
 	id := c.r.PathValue("id")
+	if isOrgContactID(id) {
+		if _, err := orgContactByID(s.st.DB, c.userID, id); err != nil {
+			return nil, err
+		}
+		return nil, errOrgContactReadOnly
+	}
 	if err := s.st.TxContext(c.Context(), func(tx *sql.Tx) error { return storeContact(tx, c.userID, id, req.Cards, false) }); err != nil {
 		return nil, err
 	}
@@ -534,11 +798,19 @@ func (s *Server) deleteContacts(c *ctx) (J, error) {
 	responses := []J{}
 	for _, id := range req.IDs {
 		err := s.st.TxContext(c.Context(), func(tx *sql.Tx) error {
+			if isOrgContactID(id) {
+				if _, err := orgContactByID(tx, c.userID, id); err != nil {
+					return err
+				}
+				return errOrgContactReadOnly
+			}
 			if err := changed(tx.Exec(`DELETE FROM contacts WHERE id=? AND user_id=?`, id, c.userID)); err != nil {
 				return err
 			}
-			_, err := tx.Exec(`DELETE FROM contact_emails WHERE contact_id=?`, id)
-			return err
+			if _, err := tx.Exec(`DELETE FROM contact_emails WHERE contact_id=?`, id); err != nil {
+				return err
+			}
+			return addUserEventTarget(tx, c.userID, userEventContacts, "")
 		})
 		resp := J{"Code": codeOK}
 		var ae *apiError

@@ -1,5 +1,10 @@
 {
 "contexts": {
+"Label for contact group team": {
+"Team": [
+"الفريق"
+]
+},
 "Action": {
 "A) B) C) D)": [
 "أ) ب) ج) د)"
@@ -2954,6 +2959,9 @@
 ]
 },
 "Info": {
+"Members from your organization see the team and can share with all of it.": [
+"يرى أعضاء مؤسستك الفريق ويمكنهم المشاركة معه كاملًا."
+],
 "\"${ documentTitle }\" has been moved to the trash. It will stay there until you restore it or delete it permanently.": [
 "نُقل \"${ documentTitle }\" إلى سلة المهملات. سيبقى هناك حتى تستعيده أو تحذفه نهائيًا."
 ],
@@ -5950,6 +5958,9 @@
 ]
 },
 "Label": {
+"Share with members as a team": [
+"مشاركة مع الأعضاء كفريق"
+],
 "# of downloads": [
 "عدد التنزيلات"
 ],

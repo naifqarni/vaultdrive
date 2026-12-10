@@ -32,13 +32,20 @@ const (
 	userEventUser  = 1 // the User object or used space changed
 	userEventShare = 2 // access to a share was gained, lost or changed
 	userEventOrg   = 3 // the organization or its members changed
+	// userEventContacts = 4 is in contact_groups.go.
 
-	coreEventsPage = 100
-	refreshAll     = 255 // core Refresh bitmask: reload everything
+	coreEventsPage  = 100
+	refreshAll      = 255 // core Refresh bitmask: reload everything
+	refreshContacts = 2   // core Refresh bit: reload contacts
 )
 
 // addUserEvent records an account-level event for a user.
 func addUserEvent(q querier, userID string, kind int) error {
+	return addUserEventTarget(q, userID, kind, "")
+}
+
+// addUserEventTarget records an account-level event about one object.
+func addUserEventTarget(q querier, userID string, kind int, target string) error {
 	if userID == "" {
 		return nil
 	}
@@ -46,7 +53,7 @@ func addUserEvent(q querier, userID string, kind int) error {
 	if err := store.Lock(q, "user_events:"+userID); err != nil {
 		return err
 	}
-	_, err := q.Exec(`INSERT INTO user_events(user_id,kind,created) VALUES(?,?,?)`, userID, kind, store.Now())
+	_, err := q.Exec(`INSERT INTO user_events(user_id,kind,target,created) VALUES(?,?,?,?)`, userID, kind, target, store.Now())
 	return err
 }
 
@@ -153,7 +160,7 @@ func (s *Server) coreEvents(c *ctx) (J, error) {
 	if err := s.checkUserChanged(c.userID); err != nil {
 		return nil, err
 	}
-	rows, err := s.st.DB.Query(`SELECT id, kind FROM user_events WHERE user_id=? AND id>? ORDER BY id LIMIT ?`,
+	rows, err := s.st.DB.Query(`SELECT id, kind, target FROM user_events WHERE user_id=? AND id>? ORDER BY id LIMIT ?`,
 		c.userID, since, coreEventsPage+1)
 	if err != nil {
 		return nil, err
@@ -161,10 +168,12 @@ func (s *Server) coreEvents(c *ctx) (J, error) {
 	defer rows.Close()
 	last, n, more := since, 0, 0
 	kinds := map[int]bool{}
+	var groups []string
 	for rows.Next() {
 		var id int64
 		var kind int
-		if err := rows.Scan(&id, &kind); err != nil {
+		var target string
+		if err := rows.Scan(&id, &kind, &target); err != nil {
 			return nil, err
 		}
 		if n == coreEventsPage {
@@ -174,10 +183,14 @@ func (s *Server) coreEvents(c *ctx) (J, error) {
 		n++
 		last = id
 		kinds[kind] = true
+		if kind == userEventContacts && target != "" {
+			groups = append(groups, target)
+		}
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
+	rows.Close()
 	res := J{"EventID": strconv.FormatInt(last, 10), "More": more, "Refresh": 0}
 	if kinds[userEventUser] {
 		u, err := s.userJSON(c.userID)
@@ -198,6 +211,18 @@ func (s *Server) coreEvents(c *ctx) (J, error) {
 	}
 	if kinds[userEventShare] {
 		res["DriveShareRefresh"] = J{"Action": 2}
+	}
+	if kinds[userEventContacts] {
+		// The apps reload contacts and contact emails, and update the
+		// contact groups named (contact_groups.go).
+		res["Refresh"] = refreshContacts
+		labels, err := s.contactGroupEvents(c.userID, groups)
+		if err != nil {
+			return nil, err
+		}
+		if len(labels) > 0 {
+			res["Labels"] = labels
+		}
 	}
 	return res, nil
 }

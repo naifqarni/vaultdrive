@@ -42,6 +42,9 @@ func TestWebBootstrapRoutes(t *testing.T) {
 			}
 		}
 	}
+	if ms := c.ok("GET", "/mail/v4/settings", nil)["MailSettings"].(J); ms["RecipientLimit"].(float64) != 100 {
+		t.Fatalf("mail settings: %v", ms)
+	}
 	if out := c.ok("GET", "/payments/v6/subscription/latest", nil); out["Subscription"] != nil {
 		t.Fatalf("latest subscription: %v", out)
 	}
