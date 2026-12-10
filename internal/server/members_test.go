@@ -364,6 +364,22 @@ func TestMultiUser(t *testing.T) {
 	if r := alice.ok("GET", "/permissions/v1/members/"+bobID+"/roles", nil)["RoleAssignments"].([]any); len(r) != 2 {
 		t.Fatalf("roles after legacy promotion: %v", r)
 	}
+	// Without the password scope, the demotion asks for it, and the app
+	// sends the same request again with the password proof in the body.
+	rolesFresh := alice.as("", "")
+	if status, res := rolesFresh.login("alice", "correct horse"); status != 200 {
+		t.Fatalf("login: %v", res)
+	}
+	removeOwner := J{"Add": []string{}, "Remove": []string{ownerRole}}
+	rolesFresh.refused("PUT", "/permissions/v1/members/"+bobID+"/roles", removeOwner, 403, 9101)
+	rolesProof, wantRolesProof := inlineProof(t, rolesFresh, "correct horse")
+	if res := rolesFresh.ok("PUT", "/permissions/v1/members/"+bobID+"/roles", merge(removeOwner, rolesProof)); res["ServerProof"] != wantRolesProof {
+		t.Fatalf("server proof: %v", res)
+	}
+	if m := alice.ok("GET", "/core/v4/members/"+bobID, nil)["Member"].(J); m["Role"].(float64) != 1 {
+		t.Fatalf("demoted with an inline password proof: %v", m)
+	}
+	alice.ok("PUT", "/core/v4/members/"+bobID+"/role", J{"Role": 2, "OrganizationKeyActivation": act})
 	alice.ok("PUT", "/core/v4/members/"+bobID+"/role", J{"Role": 1})
 	if r := alice.ok("GET", "/permissions/v1/members/"+bobID+"/roles", nil)["RoleAssignments"].([]any); len(r) != 1 || r[0].(J)["Role"].(J)["Name"] != "Security Admin" {
 		t.Fatalf("roles after legacy demotion: %v", r)

@@ -325,7 +325,10 @@ func (s *Server) getMembersRoles(c *ctx) (J, error) {
 // updateMemberRoles adds and removes a member's roles. Removing the last
 // role that needs the organization key demotes the member.
 func (s *Server) updateMemberRoles(c *ctx) (J, error) {
-	var req struct{ Add, Remove []string }
+	var req struct {
+		Add, Remove []string
+		srpProof
+	}
 	if err := c.body(&req); err != nil {
 		return nil, err
 	}
@@ -337,6 +340,16 @@ func (s *Server) updateMemberRoles(c *ctx) (J, error) {
 		if _, ok := findRole(id); !ok {
 			return nil, errf(http.StatusUnprocessableEntity, codeNotExists, "Role not found")
 		}
+	}
+	// After a 9101 the app sends the same request again with the password
+	// proof in the body, which grants the password scope (and is checked
+	// before the transaction, as it writes the session).
+	proved := false
+	if req.ClientProof != "" {
+		if err := c.requirePasswordScope(req.srpProof); err != nil {
+			return nil, err
+		}
+		proved = true
 	}
 	if !r.userID.Valid {
 		return nil, errf(http.StatusUnprocessableEntity, codeNotAllowed, "The user has not joined yet")
@@ -370,7 +383,7 @@ func (s *Server) updateMemberRoles(c *ctx) (J, error) {
 			return err
 		}
 		if r.role == memberRoleAdmin && !holdsOrgKeyRole(stored) {
-			if !s.hasPasswordScope(c) {
+			if !proved && !s.hasPasswordScope(c) {
 				return errNeedPassword()
 			}
 			if err := demoteMember(tx, r.id); err != nil {
