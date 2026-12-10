@@ -8,13 +8,13 @@ Each client's route list is a `docs/inventory/<client>-api.txt` file. Routes are
 
 | Client | Routes it calls | Implemented | Contract-tested | Refused on purpose |
 |---|---:|---:|---:|---:|
-| SDK and CLI | 211 | 204 (96%) | 186 (88%) | 3 |
+| SDK and CLI | 211 | 204 (96%) | 187 (88%) | 2 |
 | Android | 202 | 201 (99%) | 188 (93%) | 12 |
 | Apple | 170 | 170 (100%) | 162 (95%) | 8 |
 | Docs | 35 | 34 (97%) | 34 (97%) | 0 |
 | Web | 287 | 287 (100%) | 278 (96%) | 9 |
 | Windows | 74 | 74 (100%) | 74 (100%) | 0 |
-| **All clients (distinct routes)** | 523 | 514 (98%) | 476 (91%) | 22 |
+| **All clients (distinct routes)** | 523 | 514 (98%) | 477 (91%) | 21 |
 
 **By feature area (all clients)**
 
@@ -34,7 +34,7 @@ Each client's route list is a `docs/inventory/<client>-api.txt` file. Routes are
 | Search | 6 | 6 (100%) | 6 (100%) | 0 |
 | Sharing with people | 23 | 23 (100%) | 23 (100%) | 0 |
 | Trash and delete | 14 | 14 (100%) | 14 (100%) | 0 |
-| Volumes and shares | 14 | 14 (100%) | 12 (85%) | 2 |
+| Volumes and shares | 14 | 14 (100%) | 13 (92%) | 1 |
 
 ## All routes
 
@@ -550,7 +550,7 @@ Each client's route list is a `docs/inventory/<client>-api.txt` file. Routes are
 | `GET /drive/volumes/{enc_volumeId}/trash` | Trash and delete | SDK and CLI, Android, Apple, Web | yes | yes | – |
 | `DELETE /drive/volumes/{volumeId}/trash` | Trash and delete | SDK and CLI, Android, Apple, Web | yes | yes | – |
 | `GET /drive/organization/volumes` | Volumes and shares | SDK and CLI | yes | yes | – |
-| `POST /drive/organization/volumes` | Volumes and shares | SDK and CLI | yes | – | yes |
+| `POST /drive/organization/volumes` | Volumes and shares | SDK and CLI | yes | yes | – |
 | `GET /drive/organization/volumes/admin` | Volumes and shares | SDK and CLI | yes | yes | – |
 | `GET /drive/shares` | Volumes and shares | SDK and CLI, Android, Apple, Web, Windows | yes | yes | – |
 | `DELETE /drive/shares/{enc_shareID}` | Volumes and shares | SDK and CLI, Android, Apple, Web, Windows | yes | yes | – |

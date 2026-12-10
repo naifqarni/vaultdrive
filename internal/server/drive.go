@@ -483,22 +483,18 @@ func (s *Server) linkJSONFrom(q querier, a *access, l *link, ownerEmail string, 
 }
 
 func (s *Server) volumeJSON(id string) (J, error) {
-	var userID, shareID string
+	var shareID string
 	var state int
 	var created, modified int64
-	if err := s.st.DB.QueryRow(`SELECT user_id, state, share_id, created, modified FROM volumes WHERE id=?`, id).
-		Scan(&userID, &state, &shareID, &created, &modified); err != nil {
+	if err := s.st.DB.QueryRow(`SELECT state, share_id, created, modified FROM volumes WHERE id=?`, id).
+		Scan(&state, &shareID, &created, &modified); err != nil {
 		return nil, err
 	}
 	var linkID string
 	if err := s.st.DB.QueryRow(`SELECT link_id FROM shares WHERE id=?`, shareID).Scan(&linkID); err != nil {
 		return nil, err
 	}
-	var maxSpace int64
-	if err := s.st.DB.QueryRow(`SELECT max_space FROM users WHERE id=?`, userID).Scan(&maxSpace); err != nil {
-		return nil, err
-	}
-	used, err := s.usedSpace(s.st.DB, userID)
+	used, maxSpace, err := s.volumeSpace(s.st.DB, id)
 	if err != nil {
 		return nil, err
 	}
@@ -513,7 +509,7 @@ func (s *Server) volumeJSON(id string) (J, error) {
 // mainVolume returns the caller's active regular volume ID.
 func (s *Server) mainVolume(userID string) (string, error) {
 	var id string
-	err := s.st.DB.QueryRow(`SELECT id FROM volumes WHERE user_id=? AND state=1 AND id NOT IN (SELECT volume_id FROM photo_volumes) ORDER BY created LIMIT 1`, userID).Scan(&id)
+	err := s.st.DB.QueryRow(`SELECT id FROM volumes WHERE user_id=? AND state=1 AND org_id='' AND id NOT IN (SELECT volume_id FROM photo_volumes) ORDER BY created LIMIT 1`, userID).Scan(&id)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", errf(http.StatusUnprocessableEntity, codeNotExists, "Volume does not exist")
 	}
@@ -558,7 +554,7 @@ func (s *Server) getMyFiles(c *ctx) (J, error) {
 }
 
 func (s *Server) listVolumes(c *ctx) (J, error) {
-	rows, err := s.st.DB.Query(`SELECT id FROM volumes WHERE user_id=? AND state=1 ORDER BY created`, c.userID)
+	rows, err := s.st.DB.Query(`SELECT id FROM volumes WHERE user_id=? AND state=1 AND org_id='' ORDER BY created`, c.userID)
 	if err != nil {
 		return nil, err
 	}
@@ -627,7 +623,7 @@ func (s *Server) createVolume(c *ctx) (J, error) {
 	volumeID, shareID, linkID, now := store.NewID(), store.NewID(), store.NewID(), store.Now()
 	err = s.st.TxContext(c.Context(), func(tx *sql.Tx) error {
 		var n int
-		if err := tx.QueryRow(`SELECT COUNT(*) FROM volumes WHERE user_id=? AND state=1 AND id NOT IN (SELECT volume_id FROM photo_volumes)`, c.userID).Scan(&n); err != nil {
+		if err := tx.QueryRow(`SELECT COUNT(*) FROM volumes WHERE user_id=? AND state=1 AND org_id='' AND id NOT IN (SELECT volume_id FROM photo_volumes)`, c.userID).Scan(&n); err != nil {
 			return err
 		}
 		if n > 0 {
@@ -732,7 +728,10 @@ func (s *Server) getShare(c *ctx) (J, error) {
 func (s *Server) listShares(c *ctx) (J, error) {
 	// ShareType filters to one kind (1 main, 2 standard, 3 device, 4 photos);
 	// Windows and Android look up their device and main shares this way.
-	q, args := `SELECT s.id FROM shares s JOIN volumes v ON v.id=s.volume_id WHERE v.user_id=? AND v.state=1`, []any{c.userID}
+	// The shares of an organization's shared drives are not listed: clients
+	// take the one main share here to be "My files", and find shared drives
+	// through /drive/organization/volumes.
+	q, args := `SELECT s.id FROM shares s JOIN volumes v ON v.id=s.volume_id WHERE v.user_id=? AND v.state=1 AND v.org_id=''`, []any{c.userID}
 	if t := c.r.URL.Query().Get("ShareType"); t != "" {
 		n, err := strconv.Atoi(t)
 		if err != nil {

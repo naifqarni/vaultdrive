@@ -36,11 +36,6 @@ func (s *Server) extraRoutes() {
 	s.handle("POST /drive/report/share", true, s.reportAbuse)
 	s.handle("POST /drive/report/url", false, s.reportAbuse)
 	s.handle("POST /drive/unauth/report/share", false, s.reportAbuse)
-	s.handle("GET /drive/organization/volumes", true, func(c *ctx) (J, error) { return J{"Volumes": []J{}}, nil })
-	s.handle("GET /drive/organization/volumes/admin", true, func(c *ctx) (J, error) { return J{"Volumes": []J{}}, nil })
-	s.handle("POST /drive/organization/volumes", true, func(c *ctx) (J, error) {
-		return nil, errf(422, codeNotAllowed, "Organizations are not available on this server")
-	})
 }
 
 // recordCreator remembers which public-link session created a node, so that

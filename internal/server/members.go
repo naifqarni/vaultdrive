@@ -389,6 +389,9 @@ func (s *Server) leaveOrganization(c *ctx) (J, error) {
 		return nil, errf(http.StatusUnprocessableEntity, codeNotAllowed, "The owner cannot leave their own organization")
 	}
 	err = s.st.TxContext(c.Context(), func(tx *sql.Tx) error {
+		if err := handOverOrgVolumes(tx, m.id, c.userID); err != nil {
+			return err
+		}
 		if err := stripOrgAccess(tx, m.id, c.userID); err != nil {
 			return err
 		}
@@ -758,8 +761,14 @@ func (s *Server) createMember(c *ctx) (J, error) {
 	return s.getMember(c.withPath("id", memberID))
 }
 
+// noMember is passed to checkOrgCapacity as exceptMember when storage is
+// shared out to something other than a member: no member is left out of the
+// sum, and no seat is taken.
+const noMember = "-"
+
 // checkOrgCapacity checks that the organization has room for one more
-// member (when exceptMember is empty) and for maxSpace more storage.
+// member (when exceptMember is empty) and for maxSpace more storage. The
+// pool is shared between the members and the organization's shared drives.
 func (s *Server) checkOrgCapacity(tx *sql.Tx, orgID string, maxSpace int64, exceptMember string) error {
 	// Two admins sharing out storage at once must see each other's shares.
 	if err := store.Lock(tx, "org:"+orgID); err != nil {
@@ -777,6 +786,11 @@ func (s *Server) checkOrgCapacity(tx *sql.Tx, orgID string, maxSpace int64, exce
 		LEFT JOIN users u ON u.id=m.user_id WHERE m.org_id=? AND m.id<>?`, orgID, exceptMember).Scan(&members, &assigned); err != nil {
 		return err
 	}
+	var drives int64
+	if err := tx.QueryRow(`SELECT COALESCE(SUM(max_space),0) FROM volumes WHERE org_id=? AND state=1`, orgID).Scan(&drives); err != nil {
+		return err
+	}
+	assigned += drives
 	if exceptMember == "" && members >= p.MaxMembers {
 		return errf(http.StatusUnprocessableEntity, codeNotAllowed, "The organization has no users left")
 	}
@@ -1275,6 +1289,11 @@ func (s *Server) deleteMember(c *ctx) (J, error) {
 	}
 	err = s.st.TxContext(c.Context(), func(tx *sql.Tx) error {
 		invited := joinedByInvitation(tx, r.id)
+		if r.userID.Valid {
+			if err := handOverOrgVolumes(tx, org.id, r.userID.String); err != nil {
+				return err
+			}
+		}
 		for _, q := range []string{`DELETE FROM org_unprivatizations WHERE member_id=?`, `DELETE FROM org_invited_members WHERE member_id=?`, `DELETE FROM org_role_assignments WHERE member_id=?`} {
 			if _, err := tx.Exec(q, r.id); err != nil {
 				return err

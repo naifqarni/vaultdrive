@@ -300,7 +300,7 @@ func (a *adminAPI) users(r *http.Request) (any, error) {
 	}
 	rows, err := a.s.st.DB.QueryContext(r.Context(), `SELECT u.id, u.name, u.max_space, u.created, u.suspended,
 		COALESCE((SELECT email FROM addresses a WHERE a.user_id=u.id ORDER BY a.ord LIMIT 1),''),
-		COALESCE((SELECT SUM(vu.bytes) FROM volume_usage vu JOIN volumes v ON v.id=vu.volume_id WHERE v.user_id=u.id),0),
+		COALESCE((SELECT SUM(vu.bytes) FROM volume_usage vu JOIN volumes v ON v.id=vu.volume_id WHERE v.user_id=u.id AND v.org_id=''),0),
 		COALESCE((SELECT o.id FROM org_members m JOIN organizations o ON o.id=m.org_id WHERE m.user_id=u.id AND `+sharedOrg+`),''),
 		COALESCE((SELECT o.name FROM org_members m JOIN organizations o ON o.id=m.org_id WHERE m.user_id=u.id),''),
 		COALESCE((SELECT m.role FROM org_members m JOIN organizations o ON o.id=m.org_id WHERE m.user_id=u.id AND `+sharedOrg+`),0),

@@ -96,6 +96,10 @@ func volumeType(q querier, volumeID string) int {
 	if n > 0 {
 		return volumeTypePhotos
 	}
+	var orgID string
+	if q.QueryRow(`SELECT org_id FROM volumes WHERE id=?`, volumeID).Scan(&orgID); orgID != "" {
+		return volumeTypeOrganization
+	}
 	return volumeTypeRegular
 }
 
