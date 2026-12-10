@@ -64,6 +64,7 @@ func (s *Server) inviteExternal(c *ctx) (J, error) {
 			InviterAddressID, InviteeEmail, ExternalInvitationSignature string
 			Permissions                                                 int
 		}
+		EmailDetails emailDetails
 	}
 	if err := c.body(&req); err != nil {
 		return nil, err
@@ -109,6 +110,7 @@ func (s *Server) inviteExternal(c *ctx) (J, error) {
 	if err != nil {
 		return nil, err
 	}
+	s.mailExternalInvitation(c, j["InviterEmail"].(string), in.InviteeEmail, req.EmailDetails)
 	return J{"ExternalInvitation": j}, nil
 }
 
@@ -154,11 +156,20 @@ func (s *Server) deleteExternalInvitation(c *ctx) (J, error) {
 	return J{}, err
 }
 
-// resendExternalInvitation is accepted without sending anything: this server
-// has no mail delivery, so the inviter shares the link themselves.
+// resendExternalInvitation sends the invitation email again. Without a
+// mailer it is accepted without sending anything, and the inviter tells the
+// person themselves.
 func (s *Server) resendExternalInvitation(c *ctx) (J, error) {
-	_, err := s.externalOf(s.st.DB, c)
-	return J{}, err
+	id, err := s.externalOf(s.st.DB, c)
+	if err != nil {
+		return nil, err
+	}
+	inviter, invitee, err := s.invitationEmails(s.st.DB, "external_invitations", id, c.r.PathValue("shareID"))
+	if err != nil {
+		return nil, err
+	}
+	s.mailExternalInvitation(c, inviter, invitee, emailDetails{})
+	return J{}, nil
 }
 
 func (s *Server) listExternalInvitations(c *ctx) (J, error) {
