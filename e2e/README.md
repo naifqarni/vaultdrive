@@ -109,6 +109,21 @@ Drive's in-browser search, finds the file by part of its name and by a word with
 that an unrelated word finds nothing and that no request carried the search terms, then deletes
 its folder.
 
+`tests/trash-links.spec.ts` runs on its own: trash in depth (a folder with nested children leaves
+the listings and the search index and comes back whole, several items at once, a child whose
+parent is also in the trash, delete permanently and the sidebar's storage figure going down) and
+public link options (a folder link browsed and downloaded logged out, file and whole folder; a
+password, with a wrong one refused; an expiry date; a file link with its preview; upload through
+an editor link; a deleted link stops working). "Empty trash" empties the whole trash of the
+account, so it runs only with `E2E_EMPTY_TRASH=1`, on a throwaway server.
+
+`tests/photos.spec.ts` runs on its own: it uploads the JPEGs in `tests/fixtures` (EXIF capture
+dates in May 2023 and August 2021), checks the timeline groups them by month with thumbnails,
+previews one, marks one as a favourite, then creates an album, adds photos, removes one, renames
+the album, shares it with a second user (`E2E_SECOND_USER`, default `bob`, with
+`E2E_SECOND_PASSWORD`, default the first user's password), who joins it and sees its photos, and
+deletes it. This client offers no public link for albums.
+
 `tests/activity.spec.ts` runs on its own too: it signs in, makes a folder, uploads a file and
 renames it, then checks that the Activity page (vaultdrive's own addition, `web/activity`) lists
 the three with their decrypted names, that clicking an item opens it, the filters, and the
