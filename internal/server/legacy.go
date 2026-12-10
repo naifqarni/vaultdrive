@@ -288,7 +288,7 @@ func (s *Server) legacyThumbnail(c *ctx) (J, error) {
 		return nil, err
 	}
 	url := c.baseURL() + "/storage/blocks/" + id
-	return J{"ThumbnailLink": url, "ThumbnailBareURL": url, "ThumbnailToken": s.storageToken("get", id)}, nil
+	return J{"ThumbnailLink": url, "ThumbnailBareURL": url, "ThumbnailToken": s.storageToken(c, "get", id)}, nil
 }
 
 // contextShare names the share closest to the root through which the caller

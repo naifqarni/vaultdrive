@@ -110,7 +110,7 @@ func (s *Server) revisionJSON(q querier, v *revision) (J, error) {
 
 // fileLink loads the file link named in the path.
 func (c *ctx) fileLink(q querier, want int) (string, *link, error) {
-	a, err := c.access()
+	a, err := c.accessIn(q)
 	if err != nil {
 		return "", nil, err
 	}
@@ -351,7 +351,7 @@ func (s *Server) requestBlockUpload(c *ctx) (J, error) {
 				return err
 			}
 			url := base + "/storage/blocks/" + id
-			uploadLinks = append(uploadLinks, J{"Index": b.Index, "BareURL": url, "URL": url, "Token": s.storageToken("put", id)})
+			uploadLinks = append(uploadLinks, J{"Index": b.Index, "BareURL": url, "URL": url, "Token": s.storageToken(c, "put", id)})
 		}
 		for _, t := range req.ThumbnailList {
 			if t.Type < 1 || t.Type > 3 {
@@ -362,7 +362,7 @@ func (s *Server) requestBlockUpload(c *ctx) (J, error) {
 				return err
 			}
 			url := base + "/storage/blocks/" + id
-			thumbLinks = append(thumbLinks, J{"ThumbnailType": t.Type, "BareURL": url, "URL": url, "Token": s.storageToken("put", id)})
+			thumbLinks = append(thumbLinks, J{"ThumbnailType": t.Type, "BareURL": url, "URL": url, "Token": s.storageToken(c, "put", id)})
 		}
 		return nil
 	})
@@ -736,7 +736,7 @@ func (s *Server) getRevisionDetails(c *ctx) (J, error) {
 		b := J{"Index": idx, "Hash": hash, "Token": nil, "URL": nil, "BareURL": nil, "EncSignature": nullStr(encSig), "SignatureEmail": nullStr(email)}
 		if !noURLs {
 			url := base + "/storage/blocks/" + id
-			b["Token"], b["URL"], b["BareURL"] = s.storageToken("get", id), url, url
+			b["Token"], b["URL"], b["BareURL"] = s.storageToken(c, "get", id), url, url
 		}
 		blocks = append(blocks, b)
 	}
@@ -828,7 +828,7 @@ func (s *Server) getThumbnails(c *ctx) (J, error) {
 			continue
 		}
 		url := base + "/storage/blocks/" + id
-		thumbs = append(thumbs, J{"ThumbnailID": id, "BareURL": url, "Token": s.storageToken("get", id)})
+		thumbs = append(thumbs, J{"ThumbnailID": id, "BareURL": url, "Token": s.storageToken(c, "get", id)})
 	}
 	return J{"Thumbnails": thumbs, "Errors": errs}, nil
 }

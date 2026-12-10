@@ -1,4 +1,4 @@
-.PHONY: test test-backends coverage lint race race-pr cover fuzz quality
+.PHONY: test test-backends test-one-conn coverage lint race race-pr cover fuzz quality
 
 # Statement coverage may not fall below this (see docs/quality.md). Raise it
 # when coverage rises; never lower it to make a PR pass.
@@ -27,6 +27,13 @@ coverage:
 	go run ./tools/coverage
 
 # Lint with .golangci.yml. CI installs the version named in ci.yml.
+# The server tests with a single database connection: a handler that holds
+# a connection (an open transaction or rows) and asks for another blocks,
+# and a watchdog fails the run with every goroutine's stack. Under load such
+# a handler exhausts the pool and freezes the server.
+test-one-conn:
+	GOTRACEBACK=all VAULTDRIVE_TEST_ONE_CONN=1 go test -count=1 ./internal/server/
+
 lint:
 	$(GOLANGCI_LINT) run ./...
 

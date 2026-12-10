@@ -20,7 +20,7 @@ The schema is created and migrated on start, like SQLite's (see [Schema migratio
 
 Notes:
 
-- Postgres runs transactions at READ COMMITTED, where SQLite takes the write lock for the whole transaction. Racing requests on the same folder can therefore interleave differently; unique constraints still hold.
+- Transactions (`Store.Tx`) take one advisory lock (`pg_advisory_xact_lock`) on Postgres, so they run one at a time, as SQLite's write lock makes them do; the handlers' read-then-write steps rely on that. Statements outside a transaction run concurrently at READ COMMITTED.
 - Login names and emails compare case-insensitively under Unicode rules on Postgres, and under ASCII rules on SQLite.
 - There is no tool yet to move an existing SQLite database to Postgres.
 

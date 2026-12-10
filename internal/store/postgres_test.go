@@ -137,3 +137,24 @@ func TestPostgresReopen(t *testing.T) {
 		st.Close()
 	}
 }
+
+func TestPgTriggers(t *testing.T) {
+	got := pgSchema(`CREATE TRIGGER IF NOT EXISTS t_ins AFTER INSERT ON blocks WHEN NEW.uploaded=1
+BEGIN
+  UPDATE u SET n=n+NEW.size;
+END;
+CREATE TRIGGER IF NOT EXISTS t_upd AFTER UPDATE OF a, b ON blocks
+BEGIN
+  SELECT 1;
+END;`)
+	for _, want := range []string{
+		"CREATE OR REPLACE FUNCTION t_ins_fn() RETURNS trigger LANGUAGE plpgsql AS $vd$\nBEGIN\nUPDATE u SET n=n+NEW.size;\nRETURN NULL;\nEND\n$vd$;",
+		"DROP TRIGGER IF EXISTS t_ins ON blocks;",
+		"CREATE TRIGGER t_ins AFTER INSERT ON blocks FOR EACH ROW WHEN (NEW.uploaded=1) EXECUTE FUNCTION t_ins_fn();",
+		"CREATE TRIGGER t_upd AFTER UPDATE OF a, b ON blocks FOR EACH ROW EXECUTE FUNCTION t_upd_fn();",
+	} {
+		if !strings.Contains(got, want) {
+			t.Errorf("translation lacks %q:\n%s", want, got)
+		}
+	}
+}
