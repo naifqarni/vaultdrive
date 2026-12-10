@@ -122,6 +122,8 @@ To bring in someone who already has an account on this server, use **Invite user
 
 When a user is created with a password, nobody proves they own the email address, so an admin could name a user after someone else's address. An invitation proves it: only someone who can read that mailbox can join. With `-member-addresses domain` admins instead give each new user an address on the server's own domain (`-domain`), and the app then also offers to make users private, so that admins cannot read their data. The Proton apps tie both choices to one plan feature, so a server offers one or the other.
 
+The email address only names the user: nothing is sent to it and nobody proves they own it, so an admin could name a user after someone else's address. With `-member-addresses domain` admins instead give each new user an address on the server's own domain (`-domain`), and the app then also offers to make users private, so that admins cannot read their data. The Proton apps tie both choices to one plan feature, so a server offers one or the other.
+
 Admins can also sign in as a user whose keys the organization manages, require two-factor authentication (the apps then ask members to set it up; the server itself does not lock anyone out), and upload an organization logo. Deleting a user the admin created signs them out, frees their address and stops their sign-in. Removing an invited user only takes them out of the organization: their account stays. Their encrypted files stay in the data directory, unreadable without their keys, until the account's data is removed by hand.
 
 The server logs to standard error (`docker compose logs vaultdrive`) and stops cleanly on
