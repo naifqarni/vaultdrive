@@ -7,3 +7,12 @@ func SetMaxPendingSRP(n int) (restore func()) {
 	maxPendingSRP = n
 	return func() { maxPendingSRP = old }
 }
+
+// AuditedRoutes lists the route patterns the audit log records.
+func AuditedRoutes() []string {
+	out := make([]string, 0, len(auditActions))
+	for p := range auditActions {
+		out = append(out, p)
+	}
+	return out
+}

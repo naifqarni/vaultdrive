@@ -262,6 +262,7 @@ POST /core/v4/addresses/setup
 POST /core/v4/auth
 POST /core/v4/auth/cookies
 POST /core/v4/auth/info
+POST /core/v4/auth/jwt
 POST /core/v4/auth/refresh
 POST /core/v4/devices
 POST /core/v4/keys
@@ -278,6 +279,7 @@ POST /core/v4/members/{id}/addresses
 POST /core/v4/members/{id}/auth
 POST /core/v4/members/{id}/keys/unprivatize
 POST /core/v4/members/{id}/unprivatize
+POST /core/v4/members/{id}/unprivatize/resend
 POST /core/v4/organizations/keys
 POST /core/v4/organizations/keys/backup
 POST /core/v4/organizations/keys/migrate

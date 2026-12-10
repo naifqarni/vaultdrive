@@ -31,6 +31,9 @@
 #     (web/scripts/layout-fixes.mjs).
 #   - Optional branding: with BRAND_DOMAIN (and BRAND_NAME) set, e2e/scripts/brand.mjs replaces
 #     Proton's names, logos and links.
+#   - Minimal UI: web/scripts/minimal.mjs takes out Proton's other products (app switcher, footer
+#     logos, drawer), plans and upgrades, support and feedback links, and mobile app promotions.
+#     WEB_FULL_UI=1 skips it.
 # The http-only patches the e2e rig applies (SDK and websocket protocol) are not applied: a
 # production deployment is https.
 #
@@ -86,6 +89,12 @@ brand() { # <checkout>: optional rebranding, see e2e/scripts/brand.mjs
     fi
 }
 
+minimal() { # <checkout> <app...>: take out Proton's other products, plans and support (web/scripts/minimal.mjs)
+    if [ "${WEB_FULL_UI:-}" != 1 ]; then
+        node "$repo/web/scripts/minimal.mjs" "$@"
+    fi
+}
+
 npmjs_protontech() { # <checkout>
     sed -i 's#^@protontech:registry=.*#@protontech:registry=https://registry.npmjs.org/#' "$1/.npmrc"
 }
@@ -118,6 +127,7 @@ build_drive() {
     no_sentry "$src/applications/drive"
     no_sentry "$src/applications/account"
     brand "$src"
+    minimal "$src" drive account
     node "$repo/web/scripts/layout-fixes.mjs" "$src"
     node "$repo/web/scripts/add-arabic.mjs" "$src" account drive
 
@@ -144,6 +154,7 @@ build_docs() {
     no_sentry "$src/applications/docs"
     no_sentry "$src/applications/docs-editor"
     brand "$src"
+    minimal "$src" docs docs-editor
     node "$repo/web/scripts/layout-fixes.mjs" "$src"
     node "$repo/web/scripts/add-arabic.mjs" "$src" docs docs-editor
 

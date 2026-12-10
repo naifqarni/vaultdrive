@@ -1,0 +1,127 @@
+package server
+
+import (
+	"context"
+	"log/slog"
+	"strings"
+
+	"github.com/naifqarni/vaultdrive/internal/obs"
+	"github.com/naifqarni/vaultdrive/internal/store"
+)
+
+// Tenant-scoped audit log (docs/architecture.md, section 3a, point 6).
+//
+// Security-relevant actions are recorded in one place, after the handler
+// succeeded, from this table of routes, so a handler cannot forget to: a
+// route is audited by being listed here, and TestAuditActionsAreRoutes keeps
+// the list in step with the router. Each event holds the tenant, the actor's
+// user and session, the action, the route's path parameters (IDs, never
+// names: those are encrypted), the client address and the request ID.
+var auditActions = map[string]string{
+	"POST /core/v4/auth":   "auth.login",
+	"POST /auth/v4":        "auth.login",
+	"DELETE /core/v4/auth": "auth.logout",
+	"DELETE /auth/v4":      "auth.logout",
+	"POST /auth/v4/2fa":    "auth.second_factor",
+
+	"DELETE /auth/v4/sessions":       "session.revoke_others",
+	"DELETE /auth/v4/sessions/{uid}": "session.revoke",
+	"DELETE /members/{id}/sessions":  "member.revoke_sessions",
+
+	"PUT /core/v4/settings/password":          "account.password_change",
+	"PUT /settings/password":                  "account.password_change",
+	"PUT /core/v4/settings/password/upgrade":  "account.password_upgrade",
+	"PUT /core/v4/keys/private":               "account.keys_change",
+	"PUT /keys/private":                       "account.keys_change",
+	"POST /core/v4/settings/mnemonic/reset":   "account.recovery_reset",
+	"PUT /core/v4/settings/mnemonic":          "account.recovery_phrase_set",
+	"POST /core/v4/settings/mnemonic/disable": "account.recovery_phrase_disable",
+
+	"POST /core/v4/settings/2fa/totp":                  "account.2fa_totp_enable",
+	"PUT /core/v4/settings/2fa/totp":                   "account.2fa_totp_disable",
+	"PUT /core/v4/settings/2fa":                        "account.2fa_disable",
+	"POST /core/v4/settings/2fa/register":              "account.2fa_key_add",
+	"POST /core/v4/settings/2fa/{credentialID}/remove": "account.2fa_key_remove",
+
+	"POST /core/v4/members":                       "member.create",
+	"DELETE /core/v4/members/{id}":                "member.delete",
+	"POST /core/v4/members/invitations":           "member.invite",
+	"PUT /core/v4/members/{id}/role":              "member.role_change",
+	"PUT /core/v4/members/{id}/quota":             "member.quota_change",
+	"PUT /core/v4/members/{id}/disable":           "member.disable",
+	"PUT /core/v4/members/{id}/enable":            "member.enable",
+	"PUT /permissions/v1/members/{id}/roles":      "member.roles_change",
+	"POST /core/v4/members/{id}/auth":             "member.admin_sign_in",
+	"POST /core/v4/members/{id}/unprivatize":      "member.unprivatize_request",
+	"POST /core/v4/members/me/unprivatize":        "member.unprivatize_accept",
+	"POST /core/v4/users/invitations/{id}/accept": "organization.join",
+	"DELETE /core/v4/organizations/membership":    "organization.leave",
+	"PUT /core/v4/organizations/require2fa":       "organization.require_2fa",
+	"DELETE /core/v4/organizations/require2fa":    "organization.require_2fa_off",
+	"PUT /core/v4/organizations/keys/activate":    "organization.key_activate",
+
+	"POST /drive/volumes/{volumeID}/shares":                   "drive.share_create",
+	"DELETE /drive/shares/{shareID}":                          "drive.share_delete",
+	"POST /drive/v2/shares/{shareID}/invitations":             "drive.share_invite",
+	"PUT /drive/v2/shares/{shareID}/members/{memberID}":       "drive.share_member_change",
+	"DELETE /drive/v2/shares/{shareID}/members/{memberID}":    "drive.share_member_remove",
+	"POST /drive/shares/{shareID}/urls":                       "drive.public_link_create",
+	"PUT /drive/shares/{shareID}/urls/{urlID}":                "drive.public_link_change",
+	"DELETE /drive/shares/{shareID}/urls/{urlID}":             "drive.public_link_delete",
+	"POST /drive/shares/{shareID}/urls/delete_multiple":       "drive.public_link_delete",
+	"POST /drive/v2/volumes/{volumeID}/trash/delete_multiple": "drive.delete_permanently",
+	"DELETE /drive/volumes/{volumeID}/trash":                  "drive.empty_trash",
+}
+
+// audit records the action of a successful request on an audited route.
+// It never fails the request: the action already happened, and a lost
+// audit row is logged instead.
+func (s *Server) audit(c *ctx, pattern string, res J) {
+	action, ok := auditActions[pattern]
+	if !ok {
+		return
+	}
+	user, session := c.userID, c.uid
+	if user == "" { // a sign-in: the session is in the answer
+		user, _ = res["UserID"].(string)
+		session, _ = res["UID"].(string)
+	}
+	if user == "" {
+		return
+	}
+	ctx := context.WithoutCancel(c.Context())
+	tenant := c.tenantID
+	if tenant == "" {
+		if err := s.st.DB.QueryRowContext(ctx, `SELECT tenant_id FROM users WHERE id=?`, user).Scan(&tenant); err != nil {
+			s.log.Error("audit: tenant", "err", err, "action", action)
+			return
+		}
+	}
+	if _, err := s.st.DB.ExecContext(ctx, `INSERT INTO audit_events(tenant_id,time,actor_user,actor_session,action,target,client_ip,request_id)
+		VALUES(?,?,?,?,?,?,?,?)`, tenant, store.Now(), user, session, action, pathParams(c, pattern),
+		s.clientIP(c.r), obs.RequestID(c.Context())); err != nil {
+		s.log.Error("audit: insert", "err", err, "action", action, slog.String("request_id", obs.RequestID(c.Context())))
+	}
+}
+
+// pathParams renders a route's path parameters as "name=value,...".
+func pathParams(c *ctx, pattern string) string {
+	var b strings.Builder
+	for rest := pattern; ; {
+		i := strings.IndexByte(rest, '{')
+		if i < 0 {
+			break
+		}
+		j := strings.IndexByte(rest[i:], '}')
+		if j < 0 {
+			break
+		}
+		name := rest[i+1 : i+j]
+		rest = rest[i+j+1:]
+		if b.Len() > 0 {
+			b.WriteByte(',')
+		}
+		b.WriteString(name + "=" + c.r.PathValue(name))
+	}
+	return b.String()
+}

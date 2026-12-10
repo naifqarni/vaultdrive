@@ -91,11 +91,11 @@ func (s *Server) authenticate(c *ctx) error {
 		return unauthorized
 	}
 	// One read: the session, its previous token pair, and its limit.
-	var userID, limit string
+	var userID, tenantID, limit string
 	var t sessionTokens
-	err := s.st.DB.QueryRowContext(c.Context(), `SELECT s.user_id, s.access_hash, s.access_expires, s.prev_access_hash, s.rotated_at, s.current_used,
-		COALESCE(l.kind,'') FROM sessions s LEFT JOIN session_limits l ON l.uid=s.uid WHERE s.uid=?`, uid).
-		Scan(&userID, &t.accessHash, &t.accessExpires, &t.prevAccessHash, &t.rotatedAt, &t.currentUsed, &limit)
+	err := s.st.DB.QueryRowContext(c.Context(), `SELECT s.user_id, u.tenant_id, s.access_hash, s.access_expires, s.prev_access_hash, s.rotated_at, s.current_used,
+		COALESCE(l.kind,'') FROM sessions s JOIN users u ON u.id=s.user_id LEFT JOIN session_limits l ON l.uid=s.uid WHERE s.uid=?`, uid).
+		Scan(&userID, &tenantID, &t.accessHash, &t.accessExpires, &t.prevAccessHash, &t.rotatedAt, &t.currentUsed, &limit)
 	if errors.Is(err, sql.ErrNoRows) {
 		return unauthorized
 	}
@@ -109,7 +109,7 @@ func (s *Server) authenticate(c *ctx) error {
 	if current {
 		s.markUsed(c.Context(), "sessions", uid, t)
 	}
-	c.userID, c.uid = userID, uid
+	c.userID, c.uid, c.tenantID = userID, uid, tenantID
 	// Sessions waiting for a second factor, and recovery-phrase sign-ins,
 	// may only call a few routes (account_2fa.go).
 	return s.checkLimit(c, limit)
@@ -497,20 +497,30 @@ func (s *Server) getAddresses(c *ctx) (J, error) {
 		return nil, err
 	}
 	// Addresses on the server's domain belong to the organization's domain
-	// (GET /domains). Without a DomainID the Account app marks them
-	// "orphan" in Users and addresses.
+	// (GET /domains). Other addresses are a user's own email, such as a work
+	// address (memberEmail): external addresses, as Proton calls them. The
+	// Account app marks an address with neither "orphan".
+	suffix := "@" + strings.ToLower(c.domain())
+	var orgID string
 	if s.planEnabled() {
 		if org, err := s.findOrg(s.st.DB, c.userID); err == nil {
-			suffix := "@" + strings.ToLower(c.domain())
-			for _, a := range out {
-				if strings.HasSuffix(strings.ToLower(a["Email"].(string)), suffix) {
-					a["DomainID"] = "domain-" + org.id
-				}
-			}
+			orgID = org.id
+		}
+	}
+	for _, a := range out {
+		switch {
+		case !strings.HasSuffix(strings.ToLower(a["Email"].(string)), suffix):
+			a["Type"] = addressTypeExternal
+		case orgID != "":
+			a["DomainID"] = "domain-" + orgID
 		}
 	}
 	return J{"Addresses": out, "Total": len(out)}, nil
 }
+
+// addressTypeExternal is the Type of an address that is not on the server's
+// domain: a user's own email address.
+const addressTypeExternal = 5
 
 func (s *Server) getSalts(c *ctx) (J, error) {
 	var keySalt string

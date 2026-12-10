@@ -11,7 +11,7 @@ import (
 
 func TestBackupCopiesDatabaseAndBlocks(t *testing.T) {
 	data, out := t.TempDir(), filepath.Join(t.TempDir(), "backup")
-	st, err := openStore(data)
+	st, err := openStore(data, "")
 	if err != nil {
 		t.Fatal(err)
 	}

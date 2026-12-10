@@ -79,6 +79,44 @@ jobs:
         if: always()
         run: go run ./tools/covercheck -profile cover.out >> "$GITHUB_STEP_SUMMARY" || true
 
+  # The contract suite on the other storage backends: Postgres metadata with
+  # S3 blocks (SeaweedFS), and the in-process fake S3 (docs/storage.md).
+  backends:
+    name: Postgres and S3 backends
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: vault
+          POSTGRES_PASSWORD: vault
+          POSTGRES_DB: vault
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U vault" --health-interval 2s --health-timeout 5s --health-retries 20
+    env:
+      VAULTDRIVE_TEST_POSTGRES: postgres://vault:vault@127.0.0.1:5432/vault?sslmode=disable
+      VAULTDRIVE_S3_ACCESS_KEY_ID: test
+      VAULTDRIVE_S3_SECRET_ACCESS_KEY: test-secret
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      # MinIO no longer publishes images on Docker Hub; SeaweedFS's S3
+      # gateway stands in as the real S3-compatible service.
+      - name: Start SeaweedFS S3
+        run: |
+          docker run -d --name s3 -p 8333:8333 chrislusf/seaweedfs:latest server -s3
+          for i in $(seq 60); do curl -s -o /dev/null http://127.0.0.1:8333/ && break; sleep 1; done
+      - name: Postgres + SeaweedFS S3
+        run: make test-backends VAULTDRIVE_TEST_S3='s3://vaultdrive-test?endpoint=127.0.0.1:8333&insecure=1&path-style=1&create=1'
+      - name: S3 server log
+        if: failure()
+        run: docker logs s3 2>&1 | tail -50
+      - name: Postgres + fake S3
+        run: make test-backends
+
   coverage:
     name: make coverage
     runs-on: ubuntu-latest

@@ -24,13 +24,9 @@ import (
 // newServerCfg is newServer with a custom configuration.
 func newServerCfg(t *testing.T, cfg server.Config) (*client, *store.Store) {
 	dir := t.TempDir()
-	st, err := store.Open(dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { st.Close() })
+	st := openTestStore(t, dir)
 	cfg.DataDir = dir
-	srv, err := server.New(cfg, st)
+	srv, err := server.New(testConfig(t, cfg), st)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -570,6 +566,13 @@ func TestUserSettings(t *testing.T) {
 	if set["Locale"] != "fr_FR" || set["Welcome"] != float64(1) || set["WelcomeFlag"] != float64(1) || set["Flags"].(J)["Welcomed"] != float64(1) ||
 		set["Theme"].(J)["DarkTheme"] != float64(3) || set["Telemetry"] != float64(1) {
 		t.Fatalf("settings: %v", set)
+	}
+	// The Security page reads OrganizationPolicy.Enforced and fails without it.
+	if p, ok := set["OrganizationPolicy"].(J); !ok || p["Enforced"] != float64(0) {
+		t.Fatalf("OrganizationPolicy: %v", set["OrganizationPolicy"])
+	}
+	if b, ok := set["BreachAlerts"].(J); !ok || b["Eligible"] != float64(0) {
+		t.Fatalf("BreachAlerts: %v", set["BreachAlerts"])
 	}
 
 	// The recovery email needs the password.

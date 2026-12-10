@@ -48,6 +48,7 @@ func (s *Server) accountSignupRoutes() {
 	s.handle("PUT /core/v4/users/check", false, s.checkSignupCode)
 	s.handle("POST /core/v4/addresses/setup", true, s.setupAddress)
 	s.handle("POST /core/v4/keys/setup", true, s.setupKeys)
+	s.handle("POST /core/v4/auth/jwt", false, s.authJoinLink)
 	s.handle("POST /core/v4/validate/email", false, func(c *ctx) (J, error) {
 		var req struct{ Email string }
 		if err := c.body(&req); err != nil || !strings.Contains(req.Email, "@") {
@@ -382,6 +383,7 @@ func (s *Server) setupKeys(c *ctx) (J, error) {
 		PrimaryKey  string
 		KeySalt     string
 		AddressKeys []addressKeyInput
+		joinRequest
 	}
 	if err := c.body(&req); err != nil {
 		return nil, err
@@ -411,7 +413,9 @@ func (s *Server) setupKeys(c *ctx) (J, error) {
 				return err
 			}
 		}
-		return nil
+		// A user invited by email also chooses their password here.
+		_, err := s.finishJoin(tx, c.userID, req.joinRequest)
+		return err
 	})
 	if err != nil {
 		return nil, err
