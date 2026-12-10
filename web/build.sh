@@ -25,7 +25,10 @@
 #   - Docs: the three @proton-docs packages are replaced by stubs; the pinned commit uses them
 #     only behind feature flags the server keeps off (e2e/scripts/stub-docs-deps.mjs).
 #   - Error reports: the Sentry DSN compiled into each app is emptied, so nothing is reported.
-#   - Arabic: Drive and Docs get an ar_SA translation from Account's (web/scripts/add-arabic.mjs).
+#   - Arabic: Account's ar_SA is completed and Drive and Docs get one, from Proton's Arabic plus
+#     our own translation of the rest in web/locales/ar_SA.json (web/scripts/add-arabic.mjs).
+#   - Layout: a few fixes for phone-sized screens and right-to-left text
+#     (web/scripts/layout-fixes.mjs).
 #   - Optional branding: with BRAND_DOMAIN (and BRAND_NAME) set, e2e/scripts/brand.mjs replaces
 #     Proton's names, logos and links.
 #   - Minimal UI: web/scripts/minimal.mjs takes out Proton's other products (app switcher, footer
@@ -125,7 +128,8 @@ build_drive() {
     no_sentry "$src/applications/account"
     brand "$src"
     minimal "$src" drive account
-    node "$repo/web/scripts/add-arabic.mjs" "$src" drive
+    node "$repo/web/scripts/layout-fixes.mjs" "$src"
+    node "$repo/web/scripts/add-arabic.mjs" "$src" account drive
 
     local filters=(--filter 'proton-drive...' --filter 'proton-account...')
     (cd "$src" && CI=1 "${pnpm[@]}" install --frozen-lockfile --ignore-scripts "${filters[@]}")
@@ -151,6 +155,7 @@ build_docs() {
     no_sentry "$src/applications/docs-editor"
     brand "$src"
     minimal "$src" docs docs-editor
+    node "$repo/web/scripts/layout-fixes.mjs" "$src"
     node "$repo/web/scripts/add-arabic.mjs" "$src" docs docs-editor
 
     # @proton/activation is imported by @proton/components without being declared, so a

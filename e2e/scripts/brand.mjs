@@ -100,6 +100,33 @@ for (const file of files) {
     }
 }
 
+// 3. Logos. Every product logo is drawn by LogoBase; it now draws the brand's own glyph (one
+//    per app: Drive, Docs, Sheets, Account) and, for the wordmark variants, the logo's title as
+//    text. The SVG is sized to its text and always laid out left to right, so the wordmark
+//    neither overflows nor runs back over the glyph on a right-to-left page.
+const glyphs = {
+    drive: {
+        from: '#14B8A6',
+        to: '#4F46E5',
+        body: `<circle cx="18" cy="18" r="8.5" stroke="#fff" strokeWidth="2.5" /><circle cx="18" cy="18" r="2.75" fill="#fff" /><path d="M18 6.5v3M18 26.5v3M6.5 18h3M26.5 18h3" stroke="#fff" strokeWidth="2.5" strokeLinecap="round" />`,
+    },
+    docs: {
+        from: '#38BDF8',
+        to: '#2563EB',
+        body: `<path d="M11 7.5h9.5l5.5 5.5v15.5H11z" fill="#fff" /><path d="M20.5 7.5V13H26" fill="#BFDBFE" /><path d="M14 17.5h8M14 21h8M14 24.5h5" stroke="#2563EB" strokeWidth="1.8" strokeLinecap="round" />`,
+    },
+    sheets: {
+        from: '#34D399',
+        to: '#059669',
+        body: `<rect x="9.5" y="9.5" width="17" height="17" rx="2" fill="#fff" /><path d="M9.5 15.5h17M9.5 21h17M15.5 9.5v17" stroke="#059669" strokeWidth="1.8" />`,
+    },
+    account: {
+        from: '#818CF8',
+        to: '#7C3AED',
+        body: `<circle cx="18" cy="14" r="5" fill="#fff" /><path d="M9.5 27c.8-4.6 4.3-7 8.5-7s7.7 2.4 8.5 7" fill="#fff" />`,
+    },
+};
+
 // Smaller source patches. Each is skipped with a warning when the upstream code moved.
 const patch = (file, from, to, what) => {
     let text;
@@ -122,19 +149,17 @@ patch(`${signup}/Step1.tsx`, 'let hasPlanSelector =\n        !model.planParamete
 // Sign-up's feature strip: a shield instead of the Swiss flag.
 patch(`${signup}/configuration/helper.tsx`, '<img width="24" alt="" src={swissFlag} className="rounded-sm" />', '<IcShield size={6} className="color-primary" />', 'Swiss flag');
 
-// Brand icons (the Docs and Sheets document headers, the app switcher): the brand's glyph.
-const iconGlyph = `{title ? <title>{title}</title> : null}
+// Brand icons (the Docs and Sheets document headers, the app switcher): each app's own glyph.
+const iconGlyph = (g) => `{title ? <title>{title}</title> : null}
                 <defs>
-                    <linearGradient id="vd-glyph" x1="0" y1="0" x2="36" y2="36" gradientUnits="userSpaceOnUse">
-                        <stop stopColor="#14B8A6" />
-                        <stop offset="1" stopColor="#4F46E5" />
+                    <linearGradient id="vd-glyph-${g.from.slice(1)}" x1="0" y1="0" x2="36" y2="36" gradientUnits="userSpaceOnUse">
+                        <stop stopColor="${g.from}" />
+                        <stop offset="1" stopColor="${g.to}" />
                     </linearGradient>
                 </defs>
-                <g transform="scale(0.4444)">
-                    <rect x="1" y="1" width="34" height="34" rx="9" fill="url(#vd-glyph)" />
-                    <circle cx="18" cy="18" r="8.5" stroke="#fff" strokeWidth="2.5" fill="none" />
-                    <circle cx="18" cy="18" r="2.75" fill="#fff" />
-                    <path d="M18 6.5v3M18 26.5v3M6.5 18h3M26.5 18h3" stroke="#fff" strokeWidth="2.5" strokeLinecap="round" />
+                <g transform="scale(0.4444)" fill="none">
+                    <rect x="1" y="1" width="34" height="34" rx="9" fill="url(#vd-glyph-${g.from.slice(1)})" />
+                    ${g.body}
                 </g>
             </svg>`;
 for (const icon of ['IcBrandProton', 'IcBrandProtonDrive', 'IcBrandProtonDriveFilled', 'IcBrandProtonDocs', 'IcBrandProtonSheets', 'IcBrandProtonSheetsFilled']) {
@@ -145,74 +170,144 @@ for (const icon of ['IcBrandProton', 'IcBrandProtonDrive', 'IcBrandProtonDriveFi
     } catch {
         continue;
     }
-    const next = text.replace(/\{title \? <title>\{title\}<\/title> : null\}[\s\S]*?<\/svg>/, iconGlyph);
+    const g = /Docs/.test(icon) ? glyphs.docs : /Sheets/.test(icon) ? glyphs.sheets : glyphs.drive;
+    const next = text.replace(/\{title \? <title>\{title\}<\/title> : null\}[\s\S]*?<\/svg>/, iconGlyph(g));
     if (next === text) {
         warn(`${file}: icon not replaced`);
     }
     write(file, next);
 }
 
-// 3. Logos. Every product logo is drawn by LogoBase; it now draws the brand's glyph and, for
-//    the wordmark variants, the logo's title as text.
 const logoBase = 'packages/components/components/logo/LogoBase.tsx';
 {
     let text = read(logoBase);
-    const marker = '{title && <title id={`${uid}-title`}>{title}</title>}\n            {children}';
-    if (!text.includes(marker)) {
+    const start = text.indexOf('const LogoBase = (');
+    const end = text.indexOf('export default LogoBase;');
+    if (start < 0 || end < 0 || !text.includes('logoWidth: number;')) {
         warn(`${logoBase}: layout changed, logos not replaced`);
     } else {
-        text = text.replace(
-            marker,
-            `{title && <title id={\`\${uid}-title\`}>{title}</title>}
+        const glyphCases = Object.entries(glyphs)
+            .map(
+                ([name, g]) => `        ${JSON.stringify(name)}: (
+            <>
+                <defs>
+                    <linearGradient id={\`\${uid}-vd\`} x1="0" y1="0" x2="36" y2="36" gradientUnits="userSpaceOnUse">
+                        <stop stopColor="${g.from}" />
+                        <stop offset="1" stopColor="${g.to}" />
+                    </linearGradient>
+                </defs>
+                <rect x="1" y="1" width="34" height="34" rx="9" fill={\`url(#\${uid}-vd)\`} />
+                ${g.body}
+            </>
+        ),`
+            )
+            .join('\n');
+        text =
+            text.slice(0, start) +
+            `// Drawn by the vaultdrive build (e2e/scripts/brand.mjs), not Proton's artwork.
+const brandGlyph = (uid: string, title?: string) => {
+    const app = /docs/i.test(title || '')
+        ? 'docs'
+        : /sheets/i.test(title || '')
+          ? 'sheets'
+          : /account/i.test(title || '')
+            ? 'account'
+            : 'drive';
+    const glyphs = {
+${glyphCases}
+    };
+    return glyphs[app];
+};
+
+const LogoBase = ({
+    title,
+    logoWidth: _protonWidth,
+    logoHeight,
+    className,
+    variant,
+    size,
+    uid,
+    children: _protonArtwork,
+    scale = 1,
+    ...rest
+}: Props) => {
+    const label = title || ${JSON.stringify(brand)};
+    const fontSize = logoHeight * 0.46;
+    const textX = variant === 'wordmark-only' ? 0 : logoHeight * 1.22;
+    // About 0.6 em per character for the system UI font at weight 600, plus a little air.
+    const logoWidth =
+        variant === 'glyph-only' ? logoHeight : Math.ceil(textX + label.length * fontSize * 0.6 + fontSize * 0.3);
+    const logoWidthScaled = Math.ceil(logoWidth * scale);
+    const logoHeightScaled = Math.ceil(logoHeight * scale);
+
+    const hasIconSize = size && variant === 'glyph-only';
+    const logoWidthStyles =
+        !hasIconSize && variant === 'with-wordmark' ? getLogoWidthStyles(logoWidthScaled) : undefined;
+
+    return (
+        // eslint-disable-next-line jsx-a11y/prefer-tag-over-role
+        <svg
+            xmlns="http://www.w3.org/2000/svg"
+            viewBox={\`0 0 \${logoWidth} \${logoHeight}\`}
+            width={logoWidthScaled}
+            height={logoHeightScaled}
+            fill="none"
+            role="img"
+            direction="ltr"
+            className={clsx('logo', hasIconSize && \`icon-size-\${size}\`, variant, className)}
+            aria-labelledby={\`\${uid}-title\`}
+            {...rest}
+            style={{ direction: 'ltr', ...logoWidthStyles, ...rest?.style }}
+        >
+            {title && <title id={\`\${uid}-title\`}>{title}</title>}
             {variant !== 'wordmark-only' && (
-                <g transform={\`scale(\${logoHeight / 36})\`}>
-                    <defs>
-                        <linearGradient id={\`\${uid}-vd\`} x1="0" y1="0" x2="36" y2="36" gradientUnits="userSpaceOnUse">
-                            <stop stopColor="#14B8A6" />
-                            <stop offset="1" stopColor="#4F46E5" />
-                        </linearGradient>
-                    </defs>
-                    <rect x="1" y="1" width="34" height="34" rx="9" fill={\`url(#\${uid}-vd)\`} />
-                    <circle cx="18" cy="18" r="8.5" stroke="#fff" strokeWidth="2.5" />
-                    <circle cx="18" cy="18" r="2.75" fill="#fff" />
-                    <path d="M18 6.5v3M18 26.5v3M6.5 18h3M26.5 18h3" stroke="#fff" strokeWidth="2.5" strokeLinecap="round" />
-                </g>
+                <g transform={\`scale(\${logoHeight / 36})\`}>{brandGlyph(uid, title)}</g>
             )}
             {variant !== 'glyph-only' && (
                 <text
-                    x={variant === 'wordmark-only' ? 0 : logoHeight * 1.2}
-                    y={logoHeight * 0.68}
-                    fontFamily="system-ui, -apple-system, 'Segoe UI', sans-serif"
-                    fontSize={logoHeight * 0.46}
+                    x={textX}
+                    y={logoHeight * 0.66}
+                    direction="ltr"
+                    textAnchor="start"
+                    fontFamily="system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif"
+                    fontSize={fontSize}
                     fontWeight="600"
                     fill="currentColor"
                 >
-                    {title || ${JSON.stringify(brand)}}
+                    {label}
                 </text>
-            )}`
-        );
+            )}
+        </svg>
+    );
+};
+
+` +
+            text.slice(end);
         write(logoBase, text);
     }
 }
 
 // 4. Favicons and install icons.
-const glyph = (size, padding) => `<svg xmlns="http://www.w3.org/2000/svg" width="${size}" height="${size}" viewBox="${-padding} ${-padding} ${36 + 2 * padding} ${36 + 2 * padding}" fill="none">
+const glyph = (size, padding, app = 'drive') => {
+    const g = glyphs[app === 'docs' || app === 'docs-editor' ? 'docs' : app === 'account' ? 'account' : 'drive'];
+    const body = g.body.replace(/([a-z])([A-Z])(\w*)=/g, (_, a, b, c) => `${a}-${b.toLowerCase()}${c}=`);
+    const box = padding ? `x="${-padding}" y="${-padding}" width="${36 + 2 * padding}" height="${36 + 2 * padding}" rx="0"` : 'x="1" y="1" width="34" height="34" rx="9"';
+    return `<svg xmlns="http://www.w3.org/2000/svg" width="${size}" height="${size}" viewBox="${-padding} ${-padding} ${36 + 2 * padding} ${36 + 2 * padding}" fill="none">
     <defs>
         <linearGradient id="a" x1="0" y1="0" x2="36" y2="36" gradientUnits="userSpaceOnUse">
-            <stop stop-color="#14B8A6" />
-            <stop offset="1" stop-color="#4F46E5" />
+            <stop stop-color="${g.from}" />
+            <stop offset="1" stop-color="${g.to}" />
         </linearGradient>
     </defs>
-    <rect x="${padding ? -padding : 1}" y="${padding ? -padding : 1}" width="${padding ? 36 + 2 * padding : 34}" height="${padding ? 36 + 2 * padding : 34}" rx="${padding ? 0 : 9}" fill="url(#a)" />
-    <circle cx="18" cy="18" r="8.5" stroke="#fff" stroke-width="2.5" />
-    <circle cx="18" cy="18" r="2.75" fill="#fff" />
-    <path d="M18 6.5v3M18 26.5v3M6.5 18h3M26.5 18h3" stroke="#fff" stroke-width="2.5" stroke-linecap="round" />
+    <rect ${box} fill="url(#a)" />
+    ${body}
 </svg>
 `;
+};
 for (const app of apps) {
     for (const [file, svg] of [
-        [`applications/${app}/src/favicon.svg`, glyph(16, 0)],
-        [`applications/${app}/src/icon-maskable.svg`, glyph(512, 8)],
+        [`applications/${app}/src/favicon.svg`, glyph(16, 0, app)],
+        [`applications/${app}/src/icon-maskable.svg`, glyph(512, 8, app)],
     ]) {
         try {
             read(file);
