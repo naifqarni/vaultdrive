@@ -1,9 +1,280 @@
 "use strict";
-// The operator's admin panel. Plain DOM, no dependencies; every text from
-// the server is inserted with textContent, never as HTML.
+// The operator console. Plain DOM, no dependencies; every text from the
+// server is inserted with textContent, never as HTML. Pages are routed by
+// the location hash: #/overview, #/orgs, #/orgs/<id>, #/users, #/audit,
+// #/signup. Texts go through t(), in English or Arabic.
 
 const $ = (id) => document.getElementById(id);
-const state = { tab: "users", users: { offset: 0, q: "" }, orgs: { offset: 0, q: "" }, audit: { offset: 0, q: "" }, open: null };
+const state = { users: { offset: 0, q: "" }, orgs: { offset: 0, q: "" }, audit: { offset: 0, q: "" }, openUser: null, overview: null };
+
+// ---- Language and theme ----------------------------------------------------
+
+const AR = {
+  "vaultdrive": "vaultdrive",
+  "Operator": "المشغّل",
+  "Operator console": "لوحة المشغّل",
+  "Sign in with the server's operator token.": "سجّل الدخول برمز المشغّل الخاص بالخادم.",
+  "Operator token": "رمز المشغّل",
+  "Sign in": "تسجيل الدخول",
+  "Sign out": "تسجيل الخروج",
+  "Overview": "نظرة عامة",
+  "Organizations": "المؤسسات",
+  "Users": "المستخدمون",
+  "Audit log": "سجل التدقيق",
+  "Sign-up": "التسجيل",
+  "Theme": "المظهر",
+  "Automatic": "تلقائي",
+  "Light": "فاتح",
+  "Dark": "داكن",
+  "Language": "اللغة",
+  "Create organization": "إنشاء مؤسسة",
+  "Organization": "المؤسسة",
+  "Storage": "التخزين",
+  "Owner": "المالك",
+  "Created": "تاريخ الإنشاء",
+  "Status": "الحالة",
+  "User": "المستخدم",
+  "Search by name or email": "ابحث بالاسم أو البريد",
+  "Search by name or ID": "ابحث بالاسم أو المعرّف",
+  "Search by user, organization ID or action": "ابحث بالمستخدم أو معرّف المؤسسة أو الإجراء",
+  "No users": "لا يوجد مستخدمون",
+  "No organizations yet": "لا توجد مؤسسات بعد",
+  "No events": "لا توجد أحداث",
+  "Previous": "السابق",
+  "Next": "التالي",
+  "{from}–{to} of {total}": "{from}–{to} من {total}",
+  "Suspended": "موقوف",
+  "Active": "نشط",
+  "Signed in": "متصل",
+  "admin": "مسؤول",
+  "never": "أبدًا",
+  "Organizations served": "المؤسسات المخدومة",
+  "Users in total": "إجمالي المستخدمين",
+  "{n} suspended": "{n} موقوف",
+  "Stored": "المخزّن",
+  "{size} allotted": "{size} مخصّص",
+  "Sign-in sessions": "جلسات الدخول",
+  "Sign-up is {mode}": "التسجيل {mode}",
+  "open": "مفتوح",
+  "invite only": "بالدعوة فقط",
+  "closed": "مغلق",
+  "Our sign-in": "تسجيل الدخول لدينا",
+  "On": "مفعّل",
+  "Off": "متوقف",
+  "Customer web addresses": "عناوين العملاء",
+  "under {domain}": "تحت {domain}",
+  "not set up": "غير مُعدّ",
+  "Recent activity": "آخر النشاطات",
+  "See all": "عرض الكل",
+  "When": "الوقت",
+  "Who": "من",
+  "Action": "الإجراء",
+  "Details": "التفاصيل",
+  "Address": "العنوان",
+  "Operator": "المشغّل",
+  "server": "الخادم",
+  "{used} of {max}": "{used} من {max}",
+  "{n} invited": "{n} مدعو",
+  "{size} given to users": "{size} موزّع على المستخدمين",
+  "(unnamed)": "(بدون اسم)",
+  "Set quota": "تعيين الحصة",
+  "Quota in GB": "الحصة بالجيجابايت",
+  "Suspend": "إيقاف",
+  "Unsuspend": "إلغاء الإيقاف",
+  "Delete…": "حذف…",
+  "Delete forever": "حذف نهائي",
+  "Type {name} to confirm": "اكتب {name} للتأكيد",
+  "ID": "المعرّف",
+  "Last sign-in": "آخر دخول",
+  "Sessions": "الجلسات",
+  "Copy": "نسخ",
+  "Copied": "تم النسخ",
+  "Organization not found.": "لم يتم العثور على المؤسسة.",
+  "Back to organizations": "العودة إلى المؤسسات",
+  "Members": "الأعضاء",
+  "Web address": "عنوان الويب",
+  "Not set up": "غير مُعدّ",
+  "Working": "يعمل",
+  "Waiting": "بانتظار",
+  "Needs attention": "يحتاج إلى متابعة",
+  "Name": "الاسم",
+  "Save": "حفظ",
+  "Check now": "تحقق الآن",
+  "Remove": "إزالة",
+  "People use {drive} and sign in at {account}.": "يستخدم الأشخاص {drive} ويسجّلون الدخول عبر {account}.",
+  "Give the organization its own address under {domain}. Its people then use drive.<name>.{domain} and see only their company's sign-in.": "امنح المؤسسة عنوانًا خاصًا تحت {domain}. يستخدم موظفوها عندها drive.<name>.{domain} ولا يرون إلا صفحة دخول شركتهم.",
+  "This server has no domain for customer addresses (set VAULTDRIVE_PUBLIC_URL, or VAULTDRIVE_CUSTOMER_DOMAIN).": "لا يملك هذا الخادم نطاقًا لعناوين العملاء (اضبط VAULTDRIVE_PUBLIC_URL أو VAULTDRIVE_CUSTOMER_DOMAIN).",
+  "Address points here": "العنوان يشير إلى هذا الخادم",
+  "Checked {when}.": "آخر فحص {when}.",
+  "Not checked yet.": "لم يُفحص بعد.",
+  "Checked again every few minutes for a week.": "يُعاد الفحص كل بضع دقائق لمدة أسبوع.",
+  "Security certificate": "شهادة الأمان",
+  "Valid for every host until {date}.": "صالحة لكل العناوين حتى {date}.",
+  "Being issued. This usually takes a minute or two after the address points here.": "قيد الإصدار. يستغرق ذلك عادة دقيقة أو دقيقتين بعد أن يشير العنوان إلى الخادم.",
+  "Missing for: {hosts}": "مفقودة لـ: {hosts}",
+  "Comes after the address points here.": "تأتي بعد أن يشير العنوان إلى الخادم.",
+  "Sign-in follows": "تسجيل الدخول يتبع العنوان",
+  "Their sign-in realm sends people back to this address.": "يعيد نطاق تسجيل الدخول الأشخاص إلى هذا العنوان.",
+  "Without our sign-in, people sign in with a password at this address.": "بدون تسجيل الدخول لدينا، يسجّل الأشخاص الدخول بكلمة مرور على هذا العنوان.",
+  "This organization uses its own domain, {domain}. Customer domains are no longer offered: remove it and give it an address under {parent}.": "تستخدم هذه المؤسسة نطاقها الخاص {domain}. لم تعد نطاقات العملاء الخاصة متاحة: أزله وامنحها عنوانًا تحت {parent}.",
+  "Letters, digits and hyphens.": "أحرف وأرقام وشرطات.",
+  "Sign-in": "تسجيل الدخول",
+  "Realm {name}": "النطاق {name}",
+  "Open console": "فتح وحدة التحكم",
+  "Sync now": "مزامنة الآن",
+  "Two-factor required": "التحقق بخطوتين مطلوب",
+  "Two-factor optional": "التحقق بخطوتين اختياري",
+  "Require two-factor": "اشتراط التحقق بخطوتين",
+  "Stop requiring two-factor": "إلغاء اشتراط التحقق بخطوتين",
+  "People": "الأشخاص",
+  "Deactivated": "معطّلون",
+  "Last sync": "آخر مزامنة",
+  "not yet": "ليس بعد",
+  "Last sync failed: {err}": "فشلت آخر مزامنة: {err}",
+  "Realm administrator": "مسؤول النطاق",
+  "Reset password or add administrator": "إعادة تعيين كلمة المرور أو إضافة مسؤول",
+  "New realm administrator {email}:": "مسؤول نطاق جديد {email}:",
+  "New temporary password for {email}:": "كلمة مرور مؤقتة جديدة لـ {email}:",
+  "Shown only now.": "تظهر الآن فقط.",
+  "Synced: {d} deactivated, {r} reactivated.": "تمت المزامنة: {d} معطّل، {r} أعيد تفعيله.",
+  "Give this organization its own realm in our single sign-on. Its people sign in there; you set the password rules and two-factor.": "امنح هذه المؤسسة نطاقًا خاصًا في نظام الدخول الموحّد لدينا. يسجّل موظفوها الدخول هناك، وأنت تحدد قواعد كلمات المرور والتحقق بخطوتين.",
+  "Email domain": "نطاق البريد",
+  "Realm name (optional)": "اسم النطاق (اختياري)",
+  "Administrator (default: the owner)": "المسؤول (الافتراضي: المالك)",
+  "Two-factor for everyone": "التحقق بخطوتين للجميع",
+  "Create realm": "إنشاء النطاق",
+  "Our single sign-on is not set up on this server (VAULTDRIVE_KEYCLOAK_URL).": "نظام الدخول الموحّد غير مُعدّ على هذا الخادم (VAULTDRIVE_KEYCLOAK_URL).",
+  "Sign-in realm {realm} is ready.": "نطاق تسجيل الدخول {realm} جاهز.",
+  "Give {email} this temporary password for the realm's console. It is shown only now:": "أعطِ {email} كلمة المرور المؤقتة هذه لوحدة تحكم النطاق. تظهر الآن فقط:",
+  "They sign in at {url} and choose a new password.": "يسجّلون الدخول عبر {url} ويختارون كلمة مرور جديدة.",
+  "They set up an authenticator app (two-factor is on).": "يُعدّون تطبيق مصادقة (التحقق بخطوتين مفعّل).",
+  "They add their people in Drive's Users page, or in the realm's console, with addresses on {domain}.": "يضيفون موظفيهم من صفحة المستخدمين في Drive، أو من وحدة تحكم النطاق، بعناوين على {domain}.",
+  "External identity provider": "مزوّد هوية خارجي",
+  "Use the customer's own identity provider instead (advanced)": "استخدام مزوّد الهوية الخاص بالعميل بدلًا من ذلك (متقدم)",
+  "Issuer URL": "عنوان المُصدِر",
+  "Client ID": "معرّف العميل",
+  "Client secret": "سر العميل",
+  "unchanged": "دون تغيير",
+  "Turn on": "تشغيل",
+  "Turn off": "إيقاف",
+  "Not set up.": "غير مُعدّ.",
+  "{state} for addresses on {domain} · {n} people sign in this way.": "{state} للعناوين على {domain} · {n} أشخاص يسجّلون الدخول بهذه الطريقة.",
+  "In the provider, register a confidential client with the redirect URI {uri}.": "في المزوّد، سجّل عميلًا سريًا بعنوان إعادة التوجيه {uri}.",
+  "The organization's administrator still has to turn on multi-user support in the web app (Settings, Multi-user support) before new people can join.": "ما زال على مسؤول المؤسسة تفعيل دعم تعدد المستخدمين في تطبيق الويب (الإعدادات، دعم تعدد المستخدمين) قبل أن ينضم أشخاص جدد.",
+  "Limits": "الحدود",
+  "Storage, GB": "التخزين، جيجابايت",
+  "Most users": "أقصى عدد للمستخدمين",
+  "default": "افتراضي",
+  "Leave a field empty to use the server's default. Storage is what the organization's admins share out among its users.": "اترك الحقل فارغًا لاستخدام القيمة الافتراضية للخادم. التخزين هو ما يوزّعه مسؤولو المؤسسة على مستخدميها.",
+  "Show users": "عرض المستخدمين",
+  "Watermark": "العلامة المائية",
+  "Watermark on": "العلامة المائية مفعّلة",
+  "Text": "النص",
+  "Opacity %": "الشفافية %",
+  "Preview": "المعاينة",
+  "Download": "التنزيل",
+  "Print": "الطباعة",
+  "Also for the drive's owner": "أيضًا لمالك المساحة",
+  "Locked (shares cannot turn it off)": "مقفلة (لا يمكن للمشاركات إيقافها)",
+  "Applies to": "تُطبَّق على",
+  "Placeholders: {email} {name} {date} {time} {ip} {file}. The viewer's apps draw it after decrypting; the server never sees the files.": "العناصر: {email} {name} {date} {time} {ip} {file}. ترسمها تطبيقات المشاهد بعد فك التشفير، ولا يرى الخادم الملفات أبدًا.",
+  "{n} shares have their own setting": "{n} مشاركة لها إعدادها الخاص",
+  "Locked": "مقفلة",
+  "Danger zone": "منطقة الخطر",
+  "Suspend the organization": "إيقاف المؤسسة",
+  "Its people cannot sign in until you unsuspend it. Nothing is deleted.": "لا يستطيع موظفوها الدخول حتى تلغي الإيقاف. لا يُحذف شيء.",
+  "Unsuspend all users": "إلغاء إيقاف جميع المستخدمين",
+  "Delete the organization": "حذف المؤسسة",
+  "Deletes it with all its users, files, sign-in realm and web address. This cannot be undone.": "يحذفها مع كل مستخدميها وملفاتها ونطاق الدخول وعنوان الويب. لا يمكن التراجع عن ذلك.",
+  "Delete with all {n} users": "حذف مع كل المستخدمين ({n})",
+  "Send the administrator's invitation again": "إرسال دعوة المسؤول مرة أخرى",
+  "A new link was emailed to {email}": "أُرسل رابط جديد إلى {email}",
+  "Delete the realm": "حذف النطاق",
+  "Its people can no longer sign in until it is made again. Their files stay.": "لن يتمكن موظفوها من تسجيل الدخول حتى يُنشأ النطاق من جديد. تبقى ملفاتهم.",
+  "Deletes the realm and everyone in it. People of this organization then sign in with a password.": "يحذف النطاق وكل من فيه. يسجّل موظفو المؤسسة بعدها الدخول بكلمة مرور.",
+  "Organization name": "اسم المؤسسة",
+  "First administrator's email": "بريد المسؤول الأول",
+  "Administrator's name (optional)": "اسم المسؤول (اختياري)",
+  "Users (seats)": "المستخدمون (المقاعد)",
+  "Storage for the organization, GB": "تخزين المؤسسة، جيجابايت",
+  "Email domain for our sign-in": "نطاق البريد لتسجيل الدخول لدينا",
+  "Optional. People with addresses on it sign in through the organization's own realm.": "اختياري. يسجّل الأشخاص ذوو العناوين على هذا النطاق الدخول عبر نطاق المؤسسة الخاص.",
+  "Email the administrator a link to choose their own password": "أرسل للمسؤول رابطًا لاختيار كلمة مروره",
+  "Leave users or storage empty to use the server's default.": "اترك المستخدمين أو التخزين فارغًا لاستخدام القيمة الافتراضية.",
+  "Create": "إنشاء",
+  "Cancel": "إلغاء",
+  "Close": "إغلاق",
+  "Done": "تم",
+  "Creating…": "جارٍ الإنشاء…",
+  "The organization": "المؤسسة",
+  "Its web address": "عنوان الويب",
+  "Its sign-in realm": "نطاق تسجيل الدخول",
+  "{name} is created.": "تم إنشاء {name}.",
+  "An email with a link is on its way to {email}. It works for 7 days.": "رسالة برابط في طريقها إلى {email}. يعمل الرابط 7 أيام.",
+  "Give {email} this one-time password. It is shown only now:": "أعطِ {email} كلمة المرور لمرة واحدة هذه. تظهر الآن فقط:",
+  "No invitation was emailed: {why}.": "لم تُرسل دعوة: {why}.",
+  "Next, the administrator turns on multi-user support in the web app (Settings, Multi-user support); that makes the organization's key in their browser.": "بعد ذلك يفعّل المسؤول دعم تعدد المستخدمين في تطبيق الويب (الإعدادات، دعم تعدد المستخدمين)، فيُنشأ مفتاح المؤسسة في متصفحه.",
+  "{url} is set up. Its certificate is issued within a minute or two.": "تم إعداد {url}. تصدر شهادته خلال دقيقة أو دقيقتين.",
+  "{host} does not point here yet ({why}). It is checked again every few minutes.": "{host} لا يشير إلى هذا الخادم بعد ({why}). يُعاد الفحص كل بضع دقائق.",
+  "The web address was not set: {err}. Set it from the organization's page.": "لم يُضبط عنوان الويب: {err}. اضبطه من صفحة المؤسسة.",
+  "The sign-in realm was not made: {err}. Try again from the organization's page.": "لم يُنشأ نطاق تسجيل الدخول: {err}. حاول مجددًا من صفحة المؤسسة.",
+  "Open the organization": "فتح المؤسسة",
+  "Who can create an account": "من يمكنه إنشاء حساب",
+  "Open": "مفتوح",
+  "Anyone who can reach the server can create an account.": "يمكن لأي شخص يصل إلى الخادم إنشاء حساب.",
+  "Invite only": "بالدعوة فقط",
+  "Only the addresses and domains below can create an account.": "يمكن فقط للعناوين والنطاقات أدناه إنشاء حساب.",
+  "Closed": "مغلق",
+  "Nobody can sign up. Organization admins can still add users.": "لا يمكن لأحد التسجيل. لا يزال بإمكان مسؤولي المؤسسات إضافة مستخدمين.",
+  "Email is not set up on this server, so sign-up cannot check that people own the address they type. With invite only, anyone who knows an invited address could use it.": "البريد غير مُعدّ على هذا الخادم، لذا لا يمكن للتسجيل التحقق من ملكية العنوان. مع الدعوة فقط، يمكن لمن يعرف عنوانًا مدعوًا استخدامه.",
+  "Invitations": "الدعوات",
+  "name@example.com or @example.com": "name@example.com أو @example.com",
+  "Invite": "دعوة",
+  "No invitations": "لا توجد دعوات",
+  "whole domain": "النطاق كاملًا",
+  "one account": "حساب واحد",
+  "Signed out": "تم تسجيل الخروج",
+  "Request failed ({status})": "فشل الطلب ({status})",
+  "Quick actions": "إجراءات سريعة",
+};
+
+const prefs = {
+  get lang() { return localStorage.getItem("vd-op-lang") || (navigator.language || "").startsWith("ar") && "ar" || "en"; },
+  get theme() { return localStorage.getItem("vd-op-theme") || "auto"; },
+};
+
+function t(s, vars) {
+  let out = prefs.lang === "ar" && AR[s] !== undefined ? AR[s] : s;
+  if (vars) out = out.replace(/\{(\w+)\}/g, (m, k) => (vars[k] !== undefined ? String(vars[k]) : m));
+  return out;
+}
+
+function applyPrefs() {
+  const lang = prefs.lang;
+  document.documentElement.lang = lang;
+  document.documentElement.dir = lang === "ar" ? "rtl" : "ltr";
+  const theme = prefs.theme;
+  if (theme === "auto") document.documentElement.removeAttribute("data-theme");
+  else document.documentElement.dataset.theme = theme;
+  for (const n of document.querySelectorAll("[data-t]")) {
+    if (!n.dataset.en) n.dataset.en = n.textContent;
+    n.textContent = t(n.dataset.en);
+  }
+  $("token").placeholder = "";
+  for (const box of [$("prefs"), $("signin-prefs")]) fill(box, ...prefControls());
+}
+
+function prefControls() {
+  const lang = el("select", { "aria-label": t("Language"), onchange: (ev) => { localStorage.setItem("vd-op-lang", ev.target.value); applyPrefs(); route(); } },
+    el("option", { value: "en" }, "English"), el("option", { value: "ar" }, "عربي"));
+  lang.value = prefs.lang;
+  const theme = el("select", { "aria-label": t("Theme"), onchange: (ev) => { localStorage.setItem("vd-op-theme", ev.target.value); applyPrefs(); } },
+    el("option", { value: "auto" }, t("Automatic")), el("option", { value: "light" }, t("Light")), el("option", { value: "dark" }, t("Dark")));
+  theme.value = prefs.theme;
+  return [lang, theme];
+}
+
+// ---- Helpers ----------------------------------------------------------------
 
 async function api(method, path, body) {
   const opts = { method, headers: { "X-Vaultdrive-Admin": "1" }, credentials: "same-origin" };
@@ -17,20 +288,60 @@ async function api(method, path, body) {
     showSignin();
     throw new Error("Signed out");
   }
-  if (!res.ok) throw new Error(data.Error || "Request failed (" + res.status + ")");
+  if (!res.ok) throw new Error(data.Error || t("Request failed ({status})", { status: res.status }));
   return data;
+}
+
+// fill replaces node's children, skipping empty ones (null, false).
+function fill(node, ...children) {
+  node.replaceChildren(...children.flat().filter((c) => c !== null && c !== undefined && c !== false));
 }
 
 function el(tag, attrs, ...children) {
   const e = document.createElement(tag);
   for (const [k, v] of Object.entries(attrs || {})) {
+    if (v === undefined || v === null || v === false) continue;
     if (k === "class") e.className = v;
     else if (k.startsWith("on")) e.addEventListener(k.slice(2), v);
-    else e.setAttribute(k, v);
+    else e.setAttribute(k, v === true ? "" : v);
   }
-  for (const c of children) if (c !== null && c !== undefined) e.append(c);
+  for (const c of children.flat()) if (c !== null && c !== undefined && c !== false) e.append(c);
   return e;
 }
+
+// Fill a translated sentence with elements: t("Give {email} ...", ...)
+// with {email} replaced by a node.
+function rich(s, nodes) {
+  const parts = t(s).split(/(\{\w+\})/);
+  return parts.map((p) => {
+    const m = p.match(/^\{(\w+)\}$/);
+    return m && nodes[m[1]] !== undefined ? nodes[m[1]] : p;
+  });
+}
+
+const svg = (d) => {
+  const s = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  s.setAttribute("viewBox", "0 0 24 24");
+  s.setAttribute("fill", "none");
+  s.setAttribute("stroke", "currentColor");
+  s.setAttribute("stroke-width", "1.8");
+  s.setAttribute("stroke-linecap", "round");
+  s.setAttribute("stroke-linejoin", "round");
+  s.setAttribute("aria-hidden", "true");
+  for (const part of d.split("|")) {
+    const p = document.createElementNS("http://www.w3.org/2000/svg", "path");
+    p.setAttribute("d", part);
+    s.append(p);
+  }
+  return s;
+};
+const icons = {
+  overview: "M4 13h6V4H4zM14 20h6v-9h-6zM4 20h6v-3H4zM14 7h6V4h-6z",
+  orgs: "M4 20V6l8-3 8 3v14|M9 20v-4h6v4|M8 9h.01|M12 9h.01|M16 9h.01|M8 13h.01|M12 13h.01|M16 13h.01",
+  users: "M16 19v-1a4 4 0 0 0-4-4H7a4 4 0 0 0-4 4v1|M9.5 10a3.5 3.5 0 1 0 0-7a3.5 3.5 0 0 0 0 7|M21 19v-1a4 4 0 0 0-3-3.9|M15 3.1a3.5 3.5 0 0 1 0 6.8",
+  audit: "M9 4h6|M8 4H6a1 1 0 0 0-1 1v15a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V5a1 1 0 0 0-1-1h-2|M8.5 11h7|M8.5 15h5",
+  signup: "M15 19v-1a4 4 0 0 0-4-4H7a4 4 0 0 0-4 4v1|M9 10a3.5 3.5 0 1 0 0-7a3.5 3.5 0 0 0 0 7|M19 8v6|M16 11h6",
+};
 
 const GiB = 1024 ** 3;
 function size(n) {
@@ -40,13 +351,75 @@ function size(n) {
   do { n /= 1024; i++; } while (n >= 1024 && i < units.length - 1);
   return (n >= 100 ? n.toFixed(0) : n >= 10 ? n.toFixed(1) : n.toFixed(2)).replace(/\.0+$/, "") + " " + units[i];
 }
-const date = (t) => (t ? new Date(t * 1000).toLocaleDateString(undefined, { year: "numeric", month: "short", day: "numeric" }) : "never");
+const locale = () => (prefs.lang === "ar" ? "ar" : undefined);
+const date = (s) => (s ? new Date(s * 1000).toLocaleDateString(locale(), { year: "numeric", month: "short", day: "numeric" }) : t("never"));
+const when = (s) => (s ? new Date(s * 1000).toLocaleString(locale(), { dateStyle: "medium", timeStyle: "short" }) : "—");
 
-function error(msg) { $("error").textContent = msg || ""; }
-async function run(fn) {
-  error("");
-  try { await fn(); } catch (e) { if (e.message !== "Signed out") error(e.message); }
+function bar(used, max) {
+  const pct = max > 0 ? Math.min(100, (used / max) * 100) : 100;
+  const i = el("i", { class: pct >= 95 ? "full" : "" });
+  i.style.width = pct + "%";
+  return el("div", { class: "bar" }, i);
 }
+
+const chip = (text, kind) => el("span", { class: "chip " + (kind || "") }, text);
+
+function card(title, extra, ...body) {
+  return el("section", { class: "card" },
+    el("div", { class: "head" }, el("div", { class: "title" }, el("h2", {}, title), extra || null)),
+    el("div", { class: "body" }, ...body));
+}
+
+function field(label, input, hint) {
+  return el("label", { class: "field" }, el("span", {}, label), input, hint ? el("span", { class: "hint" }, hint) : null);
+}
+
+function copyable(text) {
+  const c = el("code", { class: "copy", title: t("Copy") }, text);
+  c.addEventListener("click", () => { navigator.clipboard?.writeText(text); c.title = t("Copied"); });
+  return c;
+}
+
+function debounce(fn, ms) {
+  let tm;
+  return (...a) => { clearTimeout(tm); tm = setTimeout(() => fn(...a), ms); };
+}
+
+function showError(msg) {
+  const b = $("error");
+  b.textContent = msg || "";
+  b.hidden = !msg;
+}
+async function run(fn) {
+  showError("");
+  try { await fn(); } catch (e) { if (e.message !== "Signed out") showError(e.message); }
+}
+
+// A button that runs an action once at a time.
+function action(label, fn, cls) {
+  const b = el("button", { type: "button", class: cls || "" }, label);
+  b.addEventListener("click", () => run(async () => {
+    b.disabled = true;
+    try { await fn(b); } finally { b.disabled = false; }
+  }));
+  return b;
+}
+
+function pager(res, st, reload) {
+  if (res.Total <= res.PageSize) return null;
+  const from = res.Offset + 1, to = Math.min(res.Offset + res.PageSize, res.Total);
+  const prev = el("button", { class: "small", onclick: () => { st.offset = Math.max(0, st.offset - res.PageSize); run(reload); } }, t("Previous"));
+  const next = el("button", { class: "small", onclick: () => { st.offset += res.PageSize; run(reload); } }, t("Next"));
+  prev.disabled = res.Offset === 0;
+  next.disabled = to >= res.Total;
+  return el("div", { class: "pager" }, el("span", {}, t("{from}–{to} of {total}", { from, to, total: res.Total })), prev, next);
+}
+
+// ---- Shell, sign-in and routing -----------------------------------------
+
+const pages = [
+  ["overview", "Overview"], ["orgs", "Organizations"], ["users", "Users"], ["audit", "Audit log"], ["signup", "Sign-up"],
+];
 
 function showSignin() {
   $("app").hidden = true;
@@ -71,562 +444,606 @@ $("signout").addEventListener("click", async () => {
   showSignin();
 });
 
-for (const b of document.querySelectorAll("nav button")) {
-  b.addEventListener("click", () => switchTab(b.dataset.tab));
-}
-
-function switchTab(tab) {
-  state.tab = tab;
-  for (const b of document.querySelectorAll("nav button")) b.classList.toggle("on", b.dataset.tab === tab);
-  for (const t of ["users", "orgs", "audit", "signup"]) $("tab-" + t).hidden = t !== tab;
-  error("");
-  run(load);
-}
-
-async function start() {
+function start() {
   $("signin").hidden = true;
   $("app").hidden = false;
-  await run(load);
+  route();
 }
 
-async function load() {
-  await summary();
-  if (state.tab === "users") await loadUsers();
-  else if (state.tab === "orgs") await loadOrgs();
-  else if (state.tab === "audit") await loadAudit();
-  else await loadSignup();
+window.addEventListener("hashchange", route);
+
+function go(hash) {
+  if (location.hash === hash) route();
+  else location.hash = hash;
 }
 
-const modeNames = { open: "open", invite: "invite only", closed: "closed" };
-async function summary() {
-  const o = await api("GET", "api/overview");
-  state.sso = !!o.SingleSignOnService;
-  state.customerDomain = o.CustomerDomain || "";
-  const parts = [
-    o.Users + (o.Users === 1 ? " user" : " users"),
-    o.Organizations + (o.Organizations === 1 ? " organization" : " organizations"),
-    size(o.UsedSpace) + " stored of " + size(o.AllocatedSpace) + " allotted",
-    "sign-up " + (modeNames[o.SignupMode] || o.SignupMode),
-  ];
-  if (o.Suspended) parts.splice(1, 0, o.Suspended + " suspended");
-  $("summary").textContent = parts.join(" · ");
+function setPage(id, title, crumbs, actions) {
+  $("nav").replaceChildren(...pages.map(([p, label]) =>
+    el("a", { href: "#/" + p, class: p === id ? "on" : "" }, svg(icons[p]), el("span", {}, t(label)))));
+  $("title").textContent = title;
+  $("crumbs").replaceChildren(...(crumbs || []));
+  $("top-actions").replaceChildren(...(actions || []));
+  document.title = title + " · " + t("Operator console");
 }
 
-function debounce(fn, ms) {
-  let t;
-  return (...a) => { clearTimeout(t); t = setTimeout(() => fn(...a), ms); };
-}
-
-$("user-search").addEventListener("input", debounce((ev) => {
-  state.users = { offset: 0, q: ev.target.value.trim() };
-  run(loadUsers);
-}, 250));
-$("org-search").addEventListener("input", debounce((ev) => {
-  state.orgs = { offset: 0, q: ev.target.value.trim() };
-  run(loadOrgs);
-}, 250));
-
-$("audit-search").addEventListener("input", debounce((ev) => {
-  state.audit = { offset: 0, q: ev.target.value.trim() };
-  run(loadAudit);
-}, 250));
-
-function when(t) {
-  return t ? new Date(t * 1000).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" }) : "—";
-}
-
-// The audit log: security-relevant actions, newest first. It holds IDs and
-// addresses, never names of files.
-async function loadAudit() {
-  const q = new URLSearchParams({ offset: state.audit.offset, q: state.audit.q });
-  const res = await api("GET", "api/audit?" + q);
-  const body = $("audit");
-  body.replaceChildren();
-  if (!res.Events.length) body.append(el("tr", {}, el("td", { colspan: 5, class: "sub" }, "No events")));
-  for (const e of res.Events) {
-    const org = e.TenantID === "operator" ? "server" : (e.Organization || "");
-    body.append(el("tr", {},
-      el("td", {}, when(e.Time)),
-      el("td", {}, e.ActorID === "operator" ? "Operator" : (e.Actor || e.ActorID), org ? el("div", { class: "sub" }, org) : null),
-      el("td", {}, e.Action),
-      el("td", { class: "wide sub" }, e.Target.replaceAll(",", ", ")),
-      el("td", { class: "wide sub" }, e.ClientIP),
-    ));
-  }
-  pager($("audit-pager"), res, state.audit, loadAudit);
-}
-
-function pager(box, res, st, reload) {
-  box.replaceChildren();
-  if (res.Total <= res.PageSize) return;
-  const from = res.Offset + 1, to = Math.min(res.Offset + res.PageSize, res.Total);
-  box.append(
-    el("span", {}, from + "–" + to + " of " + res.Total),
-    el("button", { onclick: () => { st.offset = Math.max(0, st.offset - res.PageSize); run(reload); } }, "Previous"),
-    el("button", { onclick: () => { st.offset += res.PageSize; run(reload); } }, "Next"),
-  );
-  box.children[1].disabled = res.Offset === 0;
-  box.children[2].disabled = to >= res.Total;
-}
-
-function bar(used, max) {
-  const pct = max > 0 ? Math.min(100, (used / max) * 100) : 100;
-  const i = el("i", { class: pct >= 95 ? "full" : "" });
-  i.style.width = pct + "%";
-  return el("div", { class: "bar" }, i);
-}
-
-async function loadUsers() {
-  const q = new URLSearchParams({ offset: state.users.offset, q: state.users.q });
-  const res = await api("GET", "api/users?" + q);
-  const body = $("users");
-  body.replaceChildren();
-  if (!res.Users.length) body.append(el("tr", {}, el("td", { colspan: 5, class: "sub" }, "No users")));
-  for (const u of res.Users) {
-    const status = u.Suspended
-      ? el("span", { class: "tag bad" }, "Suspended")
-      : el("span", { class: "tag" }, u.Sessions ? "Signed in" : "Active");
-    const row = el("tr", { class: "item" },
-      el("td", {}, u.Name, el("div", { class: "sub" }, u.Email && u.Email !== u.Name ? u.Email : "")),
-      el("td", {}, size(u.UsedSpace) + " of " + size(u.MaxSpace), bar(u.UsedSpace, u.MaxSpace)),
-      el("td", { class: "wide" }, u.Organization || (u.OrganizationID ? "(unnamed)" : "—"), u.OrgAdmin ? el("div", { class: "sub" }, "admin") : null),
-      el("td", { class: "wide" }, date(u.CreateTime)),
-      el("td", {}, status),
-    );
-    row.addEventListener("click", () => {
-      state.open = state.open === u.ID ? null : u.ID;
-      run(loadUsers);
-    });
-    body.append(row);
-    if (state.open === u.ID) body.append(userDetail(u));
-  }
-  pager($("users-pager"), res, state.users, loadUsers);
-}
-
-function userDetail(u) {
-  const quota = el("input", { type: "number", min: "0", step: "1", value: String(Math.round(u.MaxSpace / GiB)), "aria-label": "Quota in GB" });
-  const actions = el("div", { class: "actions" },
-    el("form", { class: "row", onsubmit: (ev) => { ev.preventDefault(); run(async () => {
-      await api("PUT", "api/users/" + encodeURIComponent(u.ID) + "/quota", { MaxSpace: Math.round(Number(quota.value) * GiB) });
-      await load();
-    }); } }, quota, el("span", { class: "sub" }, "GB"), el("button", { type: "submit" }, "Set quota")),
-    u.Suspended
-      ? el("button", { onclick: () => run(async () => { await api("POST", "api/users/" + encodeURIComponent(u.ID) + "/unsuspend"); await load(); }) }, "Unsuspend")
-      : el("button", { onclick: () => run(async () => { await api("POST", "api/users/" + encodeURIComponent(u.ID) + "/suspend"); await load(); }) }, "Suspend"),
-    deleteControl(u),
-  );
-  const info = el("div", { class: "sub" },
-    "ID " + u.ID + " · last sign-in " + date(u.LastSignIn) + " · " + u.Sessions + (u.Sessions === 1 ? " session" : " sessions") +
-    (u.Suspended ? " · suspended " + date(u.Suspended) : ""));
-  const td = el("td", { colspan: 5 }, actions, info);
-  info.style.marginTop = "10px";
-  return el("tr", { class: "detail" }, td);
-}
-
-function deleteControl(u) {
-  const box = el("span", { class: "row" });
-  const ask = el("button", { class: "danger" }, "Delete…");
-  ask.addEventListener("click", () => {
-    const name = el("input", { placeholder: "Type " + u.Name, "aria-label": "Type the login name to confirm" });
-    name.style.width = "180px";
-    const go = el("button", { class: "danger", onclick: () => run(async () => {
-      await api("DELETE", "api/users/" + encodeURIComponent(u.ID) + "?confirm=" + encodeURIComponent(name.value));
-      state.open = null;
-      await load();
-    }) }, "Delete forever");
-    box.replaceChildren(name, go);
-    name.focus();
-  });
-  box.append(ask);
-  return box;
-}
-
-async function loadOrgs() {
-  const q = new URLSearchParams({ offset: state.orgs.offset, q: state.orgs.q });
-  const res = await api("GET", "api/organizations?" + q);
-  const body = $("orgs");
-  body.replaceChildren();
-  if (!res.Organizations.length) body.append(el("tr", {}, el("td", { colspan: 5, class: "sub" }, "No organizations")));
-  for (const o of res.Organizations) {
-    const row = el("tr", {},
-      el("td", {}, o.Name || "(unnamed)", o.Suspended ? el("span", { class: "tag bad" }, "Suspended") : null, el("div", { class: "sub" }, o.ID)),
-      el("td", {}, o.Members + " of " + o.MaxMembers, o.Invited ? el("div", { class: "sub" }, o.Invited + " invited") : null),
-      el("td", {}, size(o.UsedSpace) + " of " + size(o.MaxSpace), bar(o.UsedSpace, o.MaxSpace),
-        el("div", { class: "sub" }, size(o.AllocatedSpace) + " given to users")),
-      el("td", { class: "wide" }, o.Owner || "—"),
-      el("td", { class: "wide" }, date(o.CreateTime)),
-    );
-    row.addEventListener("click", () => {
-      state.openOrg = state.openOrg === o.ID ? null : o.ID;
-      run(loadOrgs);
-    });
-    row.className = "item";
-    body.append(row);
-    if (state.openOrg === o.ID) body.append(orgDetail(o));
-  }
-  pager($("orgs-pager"), res, state.orgs, loadOrgs);
-}
-
-// Create organization: the organization, its limits and its first
-// administrator in one form. The one-time password is shown once.
-function showOrgCreate() {
-  const box = $("org-create");
-  if (box.firstChild) { box.replaceChildren(); return; }
-  const field = (label, attrs) => {
-    const input = el("input", Object.assign({ "aria-label": label }, attrs));
-    return [el("label", { class: "field" }, el("span", { class: "sub" }, label), input), input];
-  };
-  const [nameL, name] = field("Organization name", { required: "", maxlength: "40", placeholder: "Acme" });
-  const [emailL, email] = field("First administrator's email", { type: "email", required: "", placeholder: "admin@acme.com" });
-  const [adminL, admin] = field("Administrator's name (optional)", { maxlength: "100" });
-  const [seatsL, seats] = field("Users (seats)", { type: "number", min: "1", step: "1", placeholder: "default" });
-  const [spaceL, space] = field("Storage for the organization, GB", { type: "number", min: "1", step: "1", placeholder: "default" });
-  const invite = el("input", { type: "checkbox", id: "org-invite", checked: "" });
-  const [domainL, domain] = field("Email domain for our sign-in (optional)", { placeholder: "acme.com", maxlength: "253" });
-  // The customer's own web address under ours: drive.<name>.<our domain>.
-  const [subL, sub] = field("Web address: drive.<name>." + state.customerDomain, { placeholder: "acme", maxlength: "32", pattern: "[a-z0-9]([a-z0-9-]*[a-z0-9])?" });
-  let subEdited = false;
-  sub.addEventListener("input", () => { subEdited = true; });
-  name.addEventListener("input", () => {
-    if (!subEdited) sub.value = name.value.toLowerCase().normalize("NFKD").replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 32).replace(/-+$/, "");
-  });
-  const form = el("form", { class: "card", onsubmit: (ev) => { ev.preventDefault(); run(async () => {
-    const res = await api("POST", "api/organizations", { Name: name.value, AdminEmail: email.value, AdminName: admin.value,
-      MaxMembers: Math.round(Number(seats.value || 0)), MaxSpace: Math.round(Number(space.value || 0) * GiB),
-      Invite: invite.checked ? undefined : false });
-    const steps = (first) => el("ol", {},
-      el("li", {}, first),
-      el("li", {}, "They open Settings, Multi-user support, and enable it. That makes the organization's key in their browser."),
-      el("li", {}, "They add users, or you set up single sign-on for the organization below."));
-    const done = el("button", { onclick: () => box.replaceChildren() }, "Done");
-    if (res.Invited) {
-      box.replaceChildren(el("div", { class: "card" },
-        el("strong", {}, res.Name + " is created."),
-        el("p", {}, "An email with a link is on its way to ", el("strong", {}, res.AdminEmail), ". The link works for 7 days; you can send a new one from the organization's row."),
-        steps("They open the link and choose their own password."),
-        done));
-    } else {
-      const pass = el("code", { class: "secret" }, res.TemporaryPassword);
-      box.replaceChildren(el("div", { class: "card" },
-        el("strong", {}, res.Name + " is created."),
-        res.InviteUnavailable && invite.checked ? el("p", { class: "sub" }, "No invitation was emailed: " + res.InviteUnavailable + ".") : null,
-        el("p", {}, "Give ", el("strong", {}, res.AdminEmail), " this one-time password. It is shown only now: ", pass),
-        steps("They sign in to the web app with their email and this password, and change the password under Settings."),
-        done));
+async function route() {
+  if ($("app").hidden) return;
+  showError("");
+  const parts = location.hash.replace(/^#\/?/, "").split("/");
+  const page = $("page");
+  await run(async () => {
+    state.overview = await api("GET", "api/overview");
+    switch (parts[0]) {
+      case "orgs":
+        if (parts[1]) await orgPage(page, decodeURIComponent(parts[1]));
+        else await orgsPage(page);
+        break;
+      case "users": await usersPage(page); break;
+      case "audit": await auditPage(page); break;
+      case "signup": await signupPage(page); break;
+      default: await overviewPage(page);
     }
-    const card = box.firstChild;
-    // Their web address, before the realm, so the realm's sign-in addresses include it.
-    if (state.customerDomain && sub.value.trim()) {
-      const base = sub.value.trim().toLowerCase() + "." + state.customerDomain;
-      const orgPath = "api/organizations/" + encodeURIComponent(res.ID) + "/domain";
-      try {
-        await api("PUT", orgPath, { Domain: base });
-        const d = (await api("POST", orgPath + "/check")).Domain || {};
-        card.insertBefore(el("p", {}, d.Verified
-          ? el("span", {}, "Their people use ", el("code", {}, "https://drive." + base), " and sign in at ", el("code", {}, "https://account." + base), ".")
-          : el("span", { class: "bad" }, "drive." + base + " does not point here yet (" + d.CheckError + "). It is checked again every few minutes.")), done);
-      } catch (e) {
-        card.insertBefore(el("p", { class: "bad" }, "The web address was not set: " + e.message + ". Set it from the organization's row."), done);
-      }
-    }
-    // Our single sign-on: the customer's realm, made in the same step.
-    if (state.sso && domain.value.trim()) {
-      try {
-        const realm = await api("POST", "api/organizations/" + encodeURIComponent(res.ID) + "/realm",
-          { EmailDomain: domain.value.trim(), AdminName: admin.value });
-        card.insertBefore(realmCreated(realm), done);
-      } catch (e) {
-        card.insertBefore(el("p", { class: "bad" }, "The organization is created, but its sign-in realm is not: " + e.message + ". Try again from the organization's row."), done);
-      }
-    }
-    state.openOrg = res.ID;
-    await load();
-  }); } },
-    el("strong", {}, "Create organization"),
-    el("div", { class: "row" }, nameL, emailL, adminL),
-    el("div", { class: "row" }, seatsL, spaceL),
-    el("div", { class: "row" }, state.customerDomain ? subL : null, state.sso ? domainL : null),
-    el("label", { class: "row" }, invite, el("span", {}, "Email the administrator a link to choose their own password")),
-    state.sso ? el("div", { class: "sub" }, "With an email domain, the organization also gets its own realm in our single sign-on, and its people sign in there.") : null,
-    el("div", { class: "sub" }, "Leave users or storage empty to use the server's default. Without the email, or when this server cannot send one, the administrator gets a one-time password, shown after you create."),
-    el("div", { class: "row" }, el("button", { type: "submit" }, "Create"), el("button", { type: "button", class: "link", onclick: () => box.replaceChildren() }, "Cancel")));
-  box.replaceChildren(form);
-  name.focus();
-}
-$("org-new").addEventListener("click", showOrgCreate);
-
-function deleteOrgControl(o) {
-  const want = o.Name || o.ID;
-  const box = el("span", { class: "row" });
-  const ask = el("button", { class: "danger" }, "Delete…");
-  ask.addEventListener("click", () => {
-    const name = el("input", { placeholder: "Type " + want, "aria-label": "Type the organization's name to confirm" });
-    name.style.width = "180px";
-    const go = el("button", { class: "danger", onclick: () => run(async () => {
-      await api("DELETE", "api/organizations/" + encodeURIComponent(o.ID) + "?confirm=" + encodeURIComponent(name.value));
-      state.openOrg = null;
-      await load();
-    }) }, "Delete with all " + o.Members + " users");
-    box.replaceChildren(name, go);
-    name.focus();
   });
-  box.append(ask);
-  return box;
 }
 
-// An organization's limits. An empty field means the server's default.
-function orgDetail(o) {
-  const space = el("input", { type: "number", min: "1", step: "1", placeholder: "default",
-    value: o.CustomLimits.MaxSpace ? String(Math.round(o.MaxSpace / GiB)) : "", "aria-label": "Storage in GB" });
-  const seats = el("input", { type: "number", min: "1", step: "1", placeholder: "default",
-    value: o.CustomLimits.MaxMembers ? String(o.MaxMembers) : "", "aria-label": "Most users" });
-  const actions = el("div", { class: "actions" },
-    el("form", { class: "row", onsubmit: (ev) => { ev.preventDefault(); run(async () => {
-      await api("PUT", "api/organizations/" + encodeURIComponent(o.ID) + "/limits", {
-        MaxSpace: Math.round(Number(space.value || 0) * GiB), MaxMembers: Math.round(Number(seats.value || 0)) });
-      await load();
-    }); } },
-      el("span", { class: "sub" }, "Storage"), space, el("span", { class: "sub" }, "GB"),
-      el("span", { class: "sub" }, "Users"), seats,
-      el("button", { type: "submit" }, "Set limits")),
-    el("button", { onclick: () => {
-      state.users = { offset: 0, q: o.ID };
-      $("user-search").value = o.ID;
-      switchTab("users");
-    } }, "Show users"),
-    o.Suspended
-      ? el("button", { onclick: () => run(async () => { await api("POST", "api/organizations/" + encodeURIComponent(o.ID) + "/unsuspend"); await load(); }) }, "Unsuspend all users")
-      : el("button", { onclick: () => run(async () => { await api("POST", "api/organizations/" + encodeURIComponent(o.ID) + "/suspend"); await load(); }) }, "Suspend"),
-    o.OwnerPending
-      ? el("button", { onclick: (ev) => run(async () => {
-          const res = await api("POST", "api/organizations/" + encodeURIComponent(o.ID) + "/invite");
-          ev.target.textContent = "A new link was emailed to " + res.AdminEmail;
-          ev.target.disabled = true;
-        }) }, "Send the administrator's invitation again")
-      : null,
-    deleteOrgControl(o),
-  );
-  const info = el("div", { class: "sub" }, "Leave a field empty to use the server's default. Storage is what the organization's admins can share out among its users.");
-  info.style.marginTop = "10px";
-  const sso = el("div", {});
-  sso.style.marginTop = "14px";
-  run(() => ssoControl(o, sso));
-  const domain = el("div", {});
-  domain.style.marginTop = "14px";
-  run(() => domainControl(o, domain));
-  const realm = el("div", {});
-  realm.style.marginTop = "14px";
-  run(() => realmControl(o, realm, sso));
-  const wm = el("div", {});
-  wm.style.marginTop = "14px";
-  run(() => watermarkControl(o, wm));
-  return el("tr", { class: "detail" }, el("td", { colspan: 5 }, actions, info, realm, sso, domain, wm));
+const newOrgButton = () => el("button", { class: "primary", onclick: openCreateOrg }, "+ " + t("Create organization"));
+
+// ---- Overview ------------------------------------------------------------
+
+async function overviewPage(page) {
+  const o = state.overview;
+  setPage("overview", t("Overview"), null, [newOrgButton()]);
+  const tile = (label, value, note) => el("div", { class: "card tile" },
+    el("div", { class: "label" }, label), el("div", { class: "value" }, value), note ? el("div", { class: "note" }, note) : null);
+  const modes = { open: t("open"), invite: t("invite only"), closed: t("closed") };
+  const audit = await api("GET", "api/audit?offset=0&q=");
+  fill(page, 
+    el("div", { class: "tiles" },
+      tile(t("Organizations served"), String(o.Organizations)),
+      tile(t("Users in total"), String(o.Users), o.Suspended ? t("{n} suspended", { n: o.Suspended }) : null),
+      tile(t("Stored"), size(o.UsedSpace), t("{size} allotted", { size: size(o.AllocatedSpace) })),
+      tile(t("Sign-in sessions"), String(o.Sessions)),
+      tile(t("Our sign-in"), o.SingleSignOnService ? t("On") : t("Off")),
+      tile(t("Customer web addresses"), o.CustomerDomain ? "*." + o.CustomerDomain : t("not set up"),
+        t("Sign-up is {mode}", { mode: modes[o.SignupMode] || o.SignupMode }))),
+    el("section", { class: "card" },
+      el("div", { class: "head" }, el("h2", {}, t("Recent activity")), el("a", { href: "#/audit" }, t("See all"))),
+      el("div", { class: "body flush" }, auditTable(audit.Events.slice(0, 8)))));
 }
 
-// Custom domain: the organization's own base domain (drive.<domain>,
-// account.<domain>, ...), used once its DNS points here.
-async function domainControl(o, box) {
-  const path = "api/organizations/" + encodeURIComponent(o.ID) + "/domain";
-  const res = await api("GET", path);
-  const cur = res.Domain || {};
-  const input = el("input", { type: "text", value: cur.Domain || "", placeholder: "acme.com", "aria-label": "Custom domain", size: "28" });
-  input.style.width = "16rem";
-  const check = () => run(async () => { await api("POST", path + "/check"); await load(); });
-  let status = "Not set up. People sign in on this server's own address.";
-  if (res.Domain) {
-    status = cur.Verified
-      ? "Verified · people of this organization sign in at " + cur.SignInURL + ", and only they can sign in there."
-      : (cur.CheckTime ? "Not verified: " + cur.CheckError : "Not checked yet.") + " The domain is not used until the check passes.";
+// ---- Organizations list -------------------------------------------------
+
+async function orgsPage(page) {
+  setPage("orgs", t("Organizations"), null, [newOrgButton()]);
+  const search = el("input", { type: "search", placeholder: t("Search by name or ID"), value: state.orgs.q, "aria-label": t("Search by name or ID") });
+  const holder = el("div", {});
+  search.addEventListener("input", debounce(() => { state.orgs = { offset: 0, q: search.value.trim() }; run(load); }, 250));
+  fill(page, el("section", { class: "card" }, el("div", { class: "toolbar" }, search), holder));
+  async function load() {
+    const q = new URLSearchParams({ offset: state.orgs.offset, q: state.orgs.q });
+    const res = await api("GET", "api/organizations?" + q);
+    if (!res.Organizations.length) { fill(holder, el("div", { class: "empty" }, t("No organizations yet"))); return; }
+    fill(holder, 
+      el("table", {},
+        el("thead", {}, el("tr", {}, el("th", {}, t("Organization")), el("th", {}, t("Users")), el("th", {}, t("Storage")),
+          el("th", { class: "wide" }, t("Owner")), el("th", { class: "wide" }, t("Created")))),
+        el("tbody", {}, res.Organizations.map((o) => {
+          const tr = el("tr", { class: "link" },
+            el("td", {}, el("div", { class: "row" }, el("span", { class: "name" }, o.Name || t("(unnamed)")), o.Suspended ? chip(t("Suspended"), "bad") : null)),
+            el("td", {}, t("{used} of {max}", { used: o.Members, max: o.MaxMembers }), o.Invited ? el("div", { class: "sub" }, t("{n} invited", { n: o.Invited })) : null),
+            el("td", {}, t("{used} of {max}", { used: size(o.UsedSpace), max: size(o.MaxSpace) }), bar(o.UsedSpace, o.MaxSpace)),
+            el("td", { class: "wide" }, o.Owner || "—"),
+            el("td", { class: "wide" }, date(o.CreateTime)));
+          tr.addEventListener("click", () => go("#/orgs/" + encodeURIComponent(o.ID)));
+          return tr;
+        }))),
+      pager(res, state.orgs, load));
   }
-  const target = res.Target || "this server's host";
-  box.replaceChildren(
-    el("div", {}, el("strong", {}, "Custom domain"), " ", el("span", { class: "sub" + (res.Domain && !cur.Verified ? " bad" : "") }, status)),
-    el("form", { class: "row", onsubmit: (ev) => { ev.preventDefault(); run(async () => { await api("PUT", path, { Domain: input.value }); await load(); }); } },
-      input,
-      el("button", { type: "submit" }, "Save"),
-      res.Domain ? el("button", { type: "button", onclick: check }, "Check DNS") : null,
-      res.Domain ? el("button", { type: "button", class: "danger", onclick: () => run(async () => { await api("DELETE", path); await load(); }) }, "Remove") : null),
-    el("div", { class: "sub" },
-      "The organization creates CNAME records to ", el("code", {}, target), " for ",
-      el("code", {}, (cur.Hosts || ["drive", "account", "docs", "docs-rts"].map((h) => h + ".<domain>")).join(", ")),
-      " (or one wildcard record), then Check DNS.",
-      res.Domain ? el("span", {}, " With single sign-on, also add the redirect URI ", el("code", {}, cur.SSOCallbackURL), " in the provider.") : null));
+  await load();
 }
 
-// Single sign-on: the organization's OpenID Connect provider (Keycloak and
-// the like). The secret is never sent back; an empty field keeps it.
-async function ssoControl(o, box) {
-  const path = "api/organizations/" + encodeURIComponent(o.ID) + "/sso";
-  const res = await api("GET", path);
-  const cur = res.SSO || {};
-  const field = (label, value, placeholder, type) => el("input", { type: type || "text", value: value || "", placeholder, "aria-label": label, size: "28" });
-  const domain = field("Email domain", cur.Domain, "example.com");
-  const issuer = field("Issuer URL", cur.Issuer, "https://keycloak.example.com/realms/acme");
-  issuer.style.minWidth = "22rem";
-  const client = field("Client ID", cur.ClientID, "client ID");
-  const secret = field("Client secret", "", res.SSO ? "unchanged" : "client secret", "password");
-  secret.setAttribute("autocomplete", "off");
-  const save = (enabled) => run(async () => {
-    await api("PUT", path, { Domain: domain.value, Issuer: issuer.value, ClientID: client.value, ClientSecret: secret.value, Enabled: enabled });
-    await load();
-  });
-  const status = !res.SSO ? "Not set up." : (cur.Enabled ? "On" : "Off") + " for addresses on " + cur.Domain + " · " + cur.Members + " users sign in this way.";
-  box.replaceChildren(
-    el("div", {}, el("strong", {}, "Single sign-on"), " ", el("span", { class: "sub" }, status)),
-    el("form", { class: "row", onsubmit: (ev) => { ev.preventDefault(); save(true); } },
-      domain, issuer, client, secret,
-      el("button", { type: "submit" }, res.SSO && cur.Enabled ? "Save" : "Turn on"),
-      res.SSO && cur.Enabled ? el("button", { type: "button", onclick: () => save(false) }, "Turn off") : null,
-      res.SSO ? el("button", { type: "button", class: "danger", onclick: () => run(async () => { await api("DELETE", path); await load(); }) }, "Remove") : null),
-    el("div", { class: "sub" },
-      "In the provider, register a confidential client with the redirect URI ",
-      el("code", {}, res.CallbackURL || "https://account.<your domain>" + res.CallbackPath),
-      ". New addresses on the domain get an account the first time they sign in; accounts that already have a password keep it.",
-      res.Ready ? "" : " An administrator of this organization still has to set up its key and identity in the web app before new users can join."));
-}
+// ---- One organization ----------------------------------------------------
 
-// What the operator passes on to the customer once their realm is made.
-function realmCreated(r) {
-  return el("div", { class: "card" },
-    el("strong", {}, "Sign-in realm " + r.Realm + " is ready."),
-    el("p", {}, "Give ", el("strong", {}, r.AdminEmail), " this temporary password for the realm's console. It is shown only now: ",
-      el("code", { class: "secret" }, r.TemporaryPassword)),
-    el("ol", {},
-      el("li", {}, "They sign in at ", el("code", {}, r.ConsoleURL), ", choose a new password", r.TwoFactor ? " and set up an authenticator app" : "", "."),
-      el("li", {}, "In Users, they add their people with addresses on " + r.EmailDomain + ". Each person signs in to Drive with that address."),
-      el("li", {}, "Disabling someone there signs them out of Drive within a minute.")));
-}
-
-// Our single sign-on: the organization's own realm in the server's Keycloak.
-async function realmControl(o, box, ssoBox) {
-  const path = "api/organizations/" + encodeURIComponent(o.ID) + "/realm";
-  const res = await api("GET", path);
-  if (!res.Available && !res.Realm) { box.replaceChildren(); return; }
-  const title = el("strong", {}, "Our sign-in");
-  if (!res.Realm) {
-    const domain = el("input", { type: "text", placeholder: "acme.com", "aria-label": "Email domain" });
-    const realm = el("input", { type: "text", placeholder: "realm name (optional)", "aria-label": "Realm name" });
-    const adminEmail = el("input", { type: "email", class: "wide", placeholder: "administrator (default: the owner)", "aria-label": "Realm administrator" });
-    const twoFactor = el("input", { type: "checkbox", checked: "" });
-    const out = el("div", {});
-    box.replaceChildren(
-      el("div", {}, title, " ", el("span", { class: "sub" }, "Not set up. Give this organization its own realm in our single sign-on, in one step.")),
-      el("form", { class: "row", onsubmit: (ev) => { ev.preventDefault(); run(async () => {
-        const r = await api("POST", path, { EmailDomain: domain.value, Realm: realm.value, AdminEmail: adminEmail.value, TwoFactor: twoFactor.checked });
-        out.replaceChildren(realmCreated(r));
-        run(() => ssoControl(o, ssoBox));
-        // Keep the password on screen: redraw only the status line.
-        box.firstChild.replaceChildren(title, " ", el("span", { class: "sub" }, "Realm " + r.Realm + " is set up."));
-        box.querySelector("form").remove();
-      }); } },
-        domain, realm, adminEmail,
-        el("label", { class: "check" }, twoFactor, el("span", {}, "Two-factor for everyone")),
-        el("button", { type: "submit" }, "Create realm")),
-      out);
+async function orgPage(page, id) {
+  const res = await api("GET", "api/organizations?" + new URLSearchParams({ offset: 0, q: id }));
+  const o = res.Organizations.find((x) => x.ID === id);
+  const back = el("a", { href: "#/orgs" }, t("Organizations"));
+  if (!o) {
+    setPage("orgs", t("Organization not found."), [back]);
+    fill(page, el("a", { href: "#/orgs" }, t("Back to organizations")));
     return;
   }
-  const r = res.Realm;
-  const synced = r.SyncTime ? "synced " + when(r.SyncTime) : "not synced yet";
-  const status = el("span", { class: "sub" + (r.SyncError ? " bad" : "") },
-    "Realm " + r.Name + " · " + r.Members + " people signed in through it · " + r.Deactivated + " deactivated · " + synced +
-    (r.SyncError ? " · last sync failed: " + r.SyncError : ""));
-  const out = el("div", {});
-  const resetEmail = el("input", { type: "email", class: "wide", placeholder: "admin@" + ((o.Owner || "").split("@")[1] || "acme.com"), "aria-label": "Administrator's email" });
-  const confirm = el("input", { class: "wide", placeholder: "Type " + r.Name + " to delete", "aria-label": "Type the realm's name to confirm" });
-  box.replaceChildren(
-    el("div", {}, title, " ", status),
-    el("div", { class: "row" },
-      r.ConsoleURL ? el("a", { href: r.ConsoleURL, target: "_blank", rel: "noopener" }, "Open the realm's console") : null,
-      el("button", { type: "button", onclick: () => run(async () => {
-        const s = await api("POST", path + "/sync");
-        out.replaceChildren(el("p", { class: "sub" }, "Synced: " + s.Deactivated + " deactivated, " + s.Reactivated + " reactivated. Sign-in addresses: " + s.RedirectURIs.join(", ")));
-        await realmControl(o, box, ssoBox);
-        box.append(out);
-      }) }, "Sync now"),
-      r.TwoFactor !== undefined
-        ? el("button", { type: "button", onclick: () => run(async () => { await api("PUT", path, { TwoFactor: !r.TwoFactor }); await realmControl(o, box, ssoBox); }) },
-          r.TwoFactor ? "Stop requiring two-factor" : "Require two-factor")
-        : null),
-    el("form", { class: "row", onsubmit: (ev) => { ev.preventDefault(); run(async () => {
-      const a = await api("POST", path + "/admin", { Email: resetEmail.value });
-      out.replaceChildren(el("p", {}, (a.Created ? "New realm administrator " : "New temporary password for ") , el("strong", {}, a.AdminEmail), ": ",
-        el("code", { class: "secret" }, a.TemporaryPassword), el("span", { class: "sub" }, " Shown only now.")));
-    }); } },
-      resetEmail, el("button", { type: "submit" }, "Reset or add a realm administrator")),
-    el("form", { class: "row", onsubmit: (ev) => { ev.preventDefault(); run(async () => {
-      await api("DELETE", path + "?confirm=" + encodeURIComponent(confirm.value));
-      await load();
-    }); } },
-      confirm, el("button", { type: "submit", class: "danger" }, "Delete the realm and its sign-in")),
-    out);
+  const name = o.Name || t("(unnamed)");
+  setPage("orgs", name, [back, " / ", el("span", {}, name)], [o.Suspended ? chip(t("Suspended"), "bad") : chip(t("Active"), "ok")]);
+  const reload = () => orgPage(page, id);
+  const tile = (label, value, extra) => el("div", { class: "card tile" }, el("div", { class: "label" }, label), el("div", { class: "value" }, value), extra || null);
+  const address = el("div", {}), signin = el("div", {}), limits = el("div", {}), wm = el("div", {}), danger = el("div", {});
+  fill(page, 
+    el("div", { class: "tiles" },
+      tile(t("Members"), t("{used} of {max}", { used: o.Members, max: o.MaxMembers }), o.Invited ? el("div", { class: "note" }, t("{n} invited", { n: o.Invited })) : null),
+      tile(t("Storage"), size(o.UsedSpace), el("div", {}, el("div", { class: "note" }, t("{used} of {max}", { used: size(o.UsedSpace), max: size(o.MaxSpace) })), bar(o.UsedSpace, o.MaxSpace))),
+      tile(t("Owner"), el("span", { class: "sub" }, o.Owner || "—"), el("div", { class: "note" }, t("Created") + " " + date(o.CreateTime))),
+      tile(t("ID"), el("span", { class: "sub" }, copyable(o.ID)))),
+    el("div", { class: "stack" }, address, signin, el("div", { class: "grid2" }, limits, wm), danger));
+  // Sections load on their own, so a slow one (the certificate check) does
+  // not hold up the rest.
+  run(() => addressSection(o, address, reload));
+  run(() => signinSection(o, signin, reload));
+  limitsSection(o, limits, reload);
+  run(() => watermarkSection(o, wm));
+  dangerSection(o, danger, reload);
 }
 
-// The organization's watermark, as its administrators set it in the web app.
-async function watermarkControl(o, box) {
+// Web address: acme.<customer domain>, whose people use drive.acme... Its
+// three steps: DNS, certificate, and the realm's sign-in addresses.
+async function addressSection(o, box, reload) {
+  const path = "api/organizations/" + encodeURIComponent(o.ID) + "/domain";
+  fill(box, card(t("Web address"), null, el("p", { class: "muted" }, "…")));
+  const res = await api("GET", path);
+  const cur = res.Domain;
+  const parent = res.CustomerParent || "";
+  const status = !cur ? chip(t("Not set up")) : !cur.Verified ? chip(t("Waiting"), "warn")
+    : cur.Certificate && cur.Certificate.State === "valid" ? chip(t("Working"), "ok") : chip(t("Waiting"), "warn");
+  const body = [];
+  if (!parent) {
+    body.push(el("p", { class: "muted" }, t("This server has no domain for customer addresses (set VAULTDRIVE_PUBLIC_URL, or VAULTDRIVE_CUSTOMER_DOMAIN).")));
+  } else if (cur && !cur.Ours) {
+    body.push(el("div", { class: "callout warn" }, el("p", {}, t("This organization uses its own domain, {domain}. Customer domains are no longer offered: remove it and give it an address under {parent}.", { domain: cur.Domain, parent }))),
+      el("div", { class: "row" }, action(t("Remove"), async () => { await api("DELETE", path); await reload(); }, "danger")));
+  } else {
+    const label = cur ? cur.Domain.slice(0, -(parent.length + 1)) : slug(o.Name || "");
+    const input = el("input", { value: label, maxlength: "32", pattern: "[a-z0-9]([a-z0-9-]*[a-z0-9])?", "aria-label": t("Name"), required: true });
+    const preview = el("span", { class: "hint" });
+    const show = () => { preview.textContent = "https://drive." + (input.value || "<name>") + "." + parent; };
+    input.addEventListener("input", show);
+    show();
+    body.push(el("p", { class: "muted" }, t("Give the organization its own address under {domain}. Its people then use drive.<name>.{domain} and see only their company's sign-in.", { domain: parent })));
+    body.push(el("form", { class: "row", onsubmit: (ev) => { ev.preventDefault(); run(async () => {
+      await api("PUT", path, { Domain: input.value.trim().toLowerCase() + "." + parent });
+      await api("POST", path + "/check");
+      await addressSection(o, box, reload);
+    }); } },
+      el("div", { class: "address" }, input, el("span", {}, "." + parent)),
+      el("button", { type: "submit", class: cur ? "" : "primary" }, t("Save")),
+      cur ? action(t("Check now"), async () => { await api("POST", path + "/check"); await addressSection(o, box, reload); }) : null,
+      cur ? action(t("Remove"), async () => { await api("DELETE", path); await addressSection(o, box, reload); }, "danger") : null));
+    body.push(preview);
+    if (cur) {
+      const cert = cur.Certificate;
+      const dns = cur.Verified
+        ? ["ok", "✓", t("Address points here"), cur.CheckTime ? t("Checked {when}.", { when: when(cur.CheckTime) }) : ""]
+        : ["warn", "1", t("Address points here"), (cur.CheckTime ? cur.CheckError + " " : t("Not checked yet.") + " ") + t("Checked again every few minutes for a week.")];
+      const certStep = !cur.Verified ? ["", "2", t("Security certificate"), t("Comes after the address points here.")]
+        : cert && cert.State === "valid" ? ["ok", "✓", t("Security certificate"), t("Valid for every host until {date}.", { date: date(cert.Expires) })]
+        : ["warn", "2", t("Security certificate"), t("Being issued. This usually takes a minute or two after the address points here.") +
+          (cert && cert.Missing && cert.Missing.length < 11 ? " " + t("Missing for: {hosts}", { hosts: cert.Missing.join(", ") }) : "")];
+      const signinStep = [cur.Verified ? "ok" : "", cur.Verified ? "✓" : "3", t("Sign-in follows"),
+        state.overview.SingleSignOnService ? t("Their sign-in realm sends people back to this address.") : t("Without our sign-in, people sign in with a password at this address.")];
+      body.push(el("ol", { class: "steps" }, [dns, certStep, signinStep].map(([k, n, title, text]) =>
+        el("li", {}, el("span", { class: "dot " + k }, n), el("div", {}, el("b", {}, title), el("span", { class: "sub" }, text))))));
+      if (cur.Verified && cert && cert.State === "valid") {
+        body.push(el("div", { class: "callout ok" }, el("p", {}, rich("People use {drive} and sign in at {account}.", {
+          drive: el("a", { href: cur.DriveURL, target: "_blank", rel: "noopener" }, cur.DriveURL),
+          account: el("a", { href: cur.SignInURL, target: "_blank", rel: "noopener" }, cur.SignInURL) }))));
+      }
+    }
+  }
+  fill(box, card(t("Web address"), status, ...body));
+}
+
+function slug(s) {
+  return s.toLowerCase().normalize("NFKD").replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 32).replace(/-+$/, "");
+}
+
+// Sign-in: the organization's realm in our single sign-on, and, folded
+// away, an external OpenID Connect provider.
+async function signinSection(o, box, reload) {
+  const path = "api/organizations/" + encodeURIComponent(o.ID) + "/realm";
+  const [res, sso] = await Promise.all([api("GET", path), api("GET", "api/organizations/" + encodeURIComponent(o.ID) + "/sso")]);
+  const body = [];
+  let status = chip(t("Not set up"));
+  const out = el("div", {});
+  if (res.Realm) {
+    const r = res.Realm;
+    status = r.SyncError ? chip(t("Needs attention"), "bad") : chip(t("Realm {name}", { name: r.Name }), "ok");
+    body.push(el("dl", { class: "kv" },
+      el("dt", {}, t("People")), el("dd", {}, String(r.Members)),
+      el("dt", {}, t("Deactivated")), el("dd", {}, String(r.Deactivated)),
+      el("dt", {}, t("Last sync")), el("dd", {}, r.SyncTime ? when(r.SyncTime) : t("not yet")),
+      r.TwoFactor !== undefined ? [el("dt", {}, t("Two-factor required")), el("dd", {}, r.TwoFactor ? t("On") : t("Off"))] : null));
+    if (r.SyncError) body.push(el("div", { class: "callout bad" }, el("p", {}, t("Last sync failed: {err}", { err: r.SyncError }))));
+    body.push(el("div", { class: "row" },
+      r.ConsoleURL ? el("a", { href: r.ConsoleURL, target: "_blank", rel: "noopener" }, el("button", { type: "button" }, t("Open console"))) : null,
+      action(t("Sync now"), async () => {
+        const s = await api("POST", path + "/sync");
+        await signinSection(o, box, reload);
+        box.querySelector(".body").append(el("p", { class: "sub" }, t("Synced: {d} deactivated, {r} reactivated.", { d: s.Deactivated, r: s.Reactivated })));
+      }),
+      r.TwoFactor !== undefined ? action(r.TwoFactor ? t("Stop requiring two-factor") : t("Require two-factor"), async () => {
+        await api("PUT", path, { TwoFactor: !r.TwoFactor });
+        await signinSection(o, box, reload);
+      }) : null));
+    const email = el("input", { type: "email", placeholder: "admin@" + ((o.Owner || "").split("@")[1] || "acme.com"), "aria-label": t("Realm administrator") });
+    body.push(el("form", { class: "row", onsubmit: (ev) => { ev.preventDefault(); run(async () => {
+      const a = await api("POST", path + "/admin", { Email: email.value });
+      fill(out, el("div", { class: "callout" }, el("p", {},
+        t(a.Created ? "New realm administrator {email}:" : "New temporary password for {email}:", { email: a.AdminEmail }), " ",
+        el("code", { class: "secret" }, a.TemporaryPassword), " ", el("span", { class: "sub" }, t("Shown only now.")))));
+    }); } }, field(t("Realm administrator"), email), el("button", { type: "submit" }, t("Reset password or add administrator"))));
+    body.push(out);
+    const confirmRealm = el("input", { placeholder: r.Name, "aria-label": t("Type {name} to confirm", { name: r.Name }) });
+    body.push(el("details", { class: "advanced" }, el("summary", {}, t("Delete the realm")),
+      el("p", { class: "muted" }, t("Its people can no longer sign in until it is made again. Their files stay.")),
+      el("form", { class: "row", onsubmit: (ev) => { ev.preventDefault(); run(async () => {
+        await api("DELETE", path + "?confirm=" + encodeURIComponent(confirmRealm.value.trim()));
+        await signinSection(o, box, reload);
+      }); } }, field(t("Type {name} to confirm", { name: r.Name }), confirmRealm), el("button", { type: "submit", class: "danger" }, t("Delete the realm")))));
+  } else if (res.Available) {
+    const domain = el("input", { placeholder: "acme.com", required: true, "aria-label": t("Email domain") });
+    const realm = el("input", { placeholder: slug(o.Name || "") || "acme", "aria-label": t("Realm name (optional)") });
+    const admin = el("input", { type: "email", placeholder: o.Owner || "", "aria-label": t("Administrator (default: the owner)") });
+    const twoFactor = el("input", { type: "checkbox", checked: true });
+    body.push(el("p", { class: "muted" }, t("Give this organization its own realm in our single sign-on. Its people sign in there; you set the password rules and two-factor.")));
+    body.push(el("form", { class: "stack", onsubmit: (ev) => { ev.preventDefault(); run(async () => {
+      const r = await api("POST", path, { EmailDomain: domain.value, Realm: realm.value, AdminEmail: admin.value, TwoFactor: twoFactor.checked });
+      await signinSection(o, box, reload);
+      box.querySelector(".body").prepend(realmCreated(r));
+    }); } },
+      el("div", { class: "fields" }, field(t("Email domain"), domain), field(t("Realm name (optional)"), realm), field(t("Administrator (default: the owner)"), admin)),
+      el("div", { class: "row" }, el("label", { class: "check" }, twoFactor, t("Two-factor for everyone")), el("span", { class: "spacer" }),
+        el("button", { type: "submit", class: "primary" }, t("Create realm")))));
+  } else {
+    body.push(el("p", { class: "muted" }, t("Our single sign-on is not set up on this server (VAULTDRIVE_KEYCLOAK_URL).")));
+  }
+  body.push(ssoDetails(o, sso, !!res.Realm, () => signinSection(o, box, reload)));
+  fill(box, card(t("Sign-in"), status, ...body));
+}
+
+function realmCreated(r) {
+  return el("div", { class: "callout ok" },
+    el("b", {}, t("Sign-in realm {realm} is ready.", { realm: r.Realm })),
+    el("p", {}, t("Give {email} this temporary password for the realm's console. It is shown only now:", { email: r.AdminEmail }), " ",
+      el("code", { class: "secret" }, r.TemporaryPassword)),
+    el("ol", {},
+      el("li", {}, rich("They sign in at {url} and choose a new password.", { url: el("a", { href: r.ConsoleURL, target: "_blank", rel: "noopener" }, r.ConsoleURL) })),
+      r.TwoFactor ? el("li", {}, t("They set up an authenticator app (two-factor is on).")) : null,
+      el("li", {}, t("They add their people in Drive's Users page, or in the realm's console, with addresses on {domain}.", { domain: r.EmailDomain }))));
+}
+
+// An external OpenID Connect provider. With our realm it shows what the
+// realm set up; the secret is never sent back.
+function ssoDetails(o, res, hasRealm, redraw) {
+  const path = "api/organizations/" + encodeURIComponent(o.ID) + "/sso";
+  const cur = res.SSO || {};
+  const domain = el("input", { value: cur.Domain || "", placeholder: "example.com", "aria-label": t("Email domain") });
+  const issuer = el("input", { value: cur.Issuer || "", placeholder: "https://keycloak.example.com/realms/acme", "aria-label": t("Issuer URL") });
+  const client = el("input", { value: cur.ClientID || "", placeholder: "vaultdrive", "aria-label": t("Client ID") });
+  const secret = el("input", { type: "password", autocomplete: "off", placeholder: res.SSO ? t("unchanged") : "", "aria-label": t("Client secret") });
+  const save = (enabled) => run(async () => {
+    await api("PUT", path, { Domain: domain.value, Issuer: issuer.value, ClientID: client.value, ClientSecret: secret.value, Enabled: enabled });
+    await redraw();
+  });
+  const status = !res.SSO ? t("Not set up.") : t("{state} for addresses on {domain} · {n} people sign in this way.",
+    { state: cur.Enabled ? t("On") : t("Off"), domain: cur.Domain, n: cur.Members });
+  const d = el("details", { class: "advanced" },
+    el("summary", {}, hasRealm ? t("External identity provider") : t("Use the customer's own identity provider instead (advanced)")),
+    el("div", { class: "stack" },
+      el("p", { class: "sub" }, status),
+      el("form", { class: "stack", onsubmit: (ev) => { ev.preventDefault(); save(true); } },
+        el("div", { class: "fields" }, field(t("Email domain"), domain), field(t("Issuer URL"), issuer), field(t("Client ID"), client), field(t("Client secret"), secret)),
+        el("p", { class: "hint" }, rich("In the provider, register a confidential client with the redirect URI {uri}.", { uri: copyable(res.CallbackURL || res.CallbackPath || "") })),
+        el("div", { class: "row" },
+          el("button", { type: "submit" }, res.SSO && cur.Enabled ? t("Save") : t("Turn on")),
+          res.SSO && cur.Enabled ? el("button", { type: "button", onclick: () => save(false) }, t("Turn off")) : null,
+          res.SSO ? action(t("Remove"), async () => { await api("DELETE", path); await redraw(); }, "danger") : null))));
+  const notReady = res.SSO && !res.Ready
+    ? el("div", { class: "callout warn" }, el("p", {}, t("The organization's administrator still has to turn on multi-user support in the web app (Settings, Multi-user support) before new people can join."))) : null;
+  return el("div", { class: "stack" }, notReady, d);
+}
+
+function limitsSection(o, box, reload) {
+  const space = el("input", { type: "number", min: "1", step: "1", placeholder: t("default"),
+    value: o.CustomLimits.MaxSpace ? String(Math.round(o.MaxSpace / GiB)) : "", "aria-label": t("Storage, GB") });
+  const seats = el("input", { type: "number", min: "1", step: "1", placeholder: t("default"),
+    value: o.CustomLimits.MaxMembers ? String(o.MaxMembers) : "", "aria-label": t("Most users") });
+  fill(box, card(t("Limits"), null,
+    el("form", { class: "stack", onsubmit: (ev) => { ev.preventDefault(); run(async () => {
+      await api("PUT", "api/organizations/" + encodeURIComponent(o.ID) + "/limits", {
+        MaxSpace: Math.round(Number(space.value || 0) * GiB), MaxMembers: Math.round(Number(seats.value || 0)) });
+      await reload();
+    }); } },
+      el("div", { class: "fields" }, field(t("Storage, GB"), space), field(t("Most users"), seats)),
+      el("p", { class: "hint" }, t("Leave a field empty to use the server's default. Storage is what the organization's admins share out among its users.")),
+      el("div", { class: "row" }, el("button", { type: "submit", class: "primary" }, t("Save")),
+        el("button", { type: "button", onclick: () => { state.users = { offset: 0, q: o.ID }; go("#/users"); } }, t("Show users"))))));
+}
+
+async function watermarkSection(o, box) {
   const path = "api/organizations/" + encodeURIComponent(o.ID) + "/watermark";
   const res = await api("GET", path);
   const p = res.Set ? res.Policy : Object.assign({}, res.Default, { Enabled: false });
-  const check = (label, on) => { const i = el("input", { type: "checkbox" }); i.checked = !!on; return [el("label", { class: "check" }, i, el("span", {}, label)), i]; };
-  const [enabledL, enabled] = check("On", p.Enabled);
-  const [lockedL, locked] = check("Locked (shares cannot turn it off)", p.Locked);
-  const [ownerL, owner] = check("Also for the drive's owner", p.IncludeOwner);
-  const [previewL, preview] = check("Preview", p.Apply && p.Apply.Preview);
-  const [downloadL, download] = check("Download", p.Apply && p.Apply.Download);
-  const [printL, print] = check("Print", p.Apply && p.Apply.Print);
-  const template = el("input", { type: "text", class: "wide", value: p.Template || "", maxlength: "200", "aria-label": "Watermark text" });
-  const opacity = el("input", { type: "number", min: "2", max: "100", step: "1", value: String(Math.round((p.Opacity || 0.18) * 100)), "aria-label": "Opacity in percent" });
-  opacity.style.width = "5rem";
-  const status = !res.Set || !p.Enabled ? "Off." : "On" + (p.Locked ? ", locked" : "") + ": " + p.Template;
-  box.replaceChildren(
-    el("div", {}, el("strong", {}, "Watermark"), " ", el("span", { class: "sub" }, status),
-      res.ShareOverrides ? el("span", { class: "sub" }, " · " + res.ShareOverrides + " shares have their own setting") : null),
-    el("form", { class: "row", onsubmit: (ev) => { ev.preventDefault(); run(async () => {
+  const check = (label, on) => { const i = el("input", { type: "checkbox" }); i.checked = !!on; return [el("label", { class: "check" }, i, label), i]; };
+  const [enabledL, enabled] = check(t("Watermark on"), p.Enabled);
+  const [lockedL, locked] = check(t("Locked (shares cannot turn it off)"), p.Locked);
+  const [ownerL, owner] = check(t("Also for the drive's owner"), p.IncludeOwner);
+  const [previewL, preview] = check(t("Preview"), p.Apply && p.Apply.Preview);
+  const [downloadL, download] = check(t("Download"), p.Apply && p.Apply.Download);
+  const [printL, print] = check(t("Print"), p.Apply && p.Apply.Print);
+  const template = el("input", { value: p.Template || "", maxlength: "200", "aria-label": t("Text") });
+  const opacity = el("input", { type: "number", min: "2", max: "100", step: "1", value: String(Math.round((p.Opacity || 0.18) * 100)), "aria-label": t("Opacity %") });
+  const status = !res.Set || !p.Enabled ? chip(t("Off")) : chip(p.Locked ? t("Locked") : t("On"), "blue");
+  fill(box, card(t("Watermark"), status,
+    el("form", { class: "stack", onsubmit: (ev) => { ev.preventDefault(); run(async () => {
       const policy = Object.assign({}, p, { Enabled: enabled.checked, Locked: locked.checked, IncludeOwner: owner.checked, Template: template.value,
         Opacity: Number(opacity.value) / 100, Apply: { Preview: preview.checked, Download: download.checked, Print: print.checked } });
       await api("PUT", path, { Policy: policy });
-      await watermarkControl(o, box);
+      await watermarkSection(o, box);
     }); } },
-      enabledL, template, el("span", { class: "sub" }, "Opacity %"), opacity,
-      el("span", { class: "sub" }, "Applies to"), previewL, downloadL, printL, ownerL, lockedL,
-      el("button", { type: "submit" }, "Save")),
-    el("div", { class: "sub" }, "Placeholders: {email} {name} {date} {time} {ip} {file}. The viewer's apps draw it after decrypting; the server never sees the files."));
+      enabledL,
+      el("div", { class: "fields" }, field(t("Text"), template), field(t("Opacity %"), opacity)),
+      el("div", { class: "row" }, el("span", { class: "sub" }, t("Applies to")), previewL, downloadL, printL),
+      ownerL, lockedL,
+      res.ShareOverrides ? el("p", { class: "sub" }, t("{n} shares have their own setting", { n: res.ShareOverrides })) : null,
+      el("p", { class: "hint" }, t("Placeholders: {email} {name} {date} {time} {ip} {file}. The viewer's apps draw it after decrypting; the server never sees the files.")),
+      el("div", { class: "row" }, el("button", { type: "submit", class: "primary" }, t("Save"))))));
 }
 
-async function loadSignup() {
-  const res = await api("GET", "api/signup");
-  for (const r of document.querySelectorAll("input[name=mode]")) r.checked = r.value === res.Mode;
-  $("verify-note").textContent = res.EmailVerification
-    ? ""
-    : "Email is not set up on this server, so sign-up cannot check that people own the address they type. With invite only, anyone who knows an invited address could use it.";
-  const list = $("invites");
-  list.replaceChildren();
-  if (!res.Invites.length) list.append(el("li", { class: "sub" }, "No invitations"));
-  for (const i of res.Invites) {
-    list.append(el("li", {},
-      el("span", {}, i.Pattern, el("span", { class: "sub" }, i.Pattern.startsWith("@") ? "  · whole domain" : "  · one account")),
-      el("button", { class: "link", onclick: () => run(async () => {
-        await api("DELETE", "api/signup/invites/" + encodeURIComponent(i.Pattern));
-        await load();
-      }) }, "Remove"),
-    ));
+function dangerSection(o, box, reload) {
+  const id = encodeURIComponent(o.ID);
+  const want = o.Name || o.ID;
+  const confirm = el("input", { placeholder: t("Type {name} to confirm", { name: want }), "aria-label": t("Type {name} to confirm", { name: want }) });
+  const del = el("button", { type: "button", class: "danger solid" }, t("Delete with all {n} users", { n: o.Members }));
+  del.disabled = true;
+  confirm.addEventListener("input", () => { del.disabled = confirm.value.trim().toLowerCase() !== want.toLowerCase(); });
+  del.addEventListener("click", () => run(async () => {
+    del.disabled = true;
+    await api("DELETE", "api/organizations/" + id + "?confirm=" + encodeURIComponent(confirm.value.trim()));
+    go("#/orgs");
+  }));
+  const item = (title, text, ...controls) => el("div", { class: "item" }, el("div", {}, el("b", {}, title), el("p", { class: "sub" }, text)), el("div", { class: "row" }, ...controls));
+  fill(box, el("section", { class: "card danger-zone" },
+    el("div", { class: "head" }, el("h2", { class: "bad" }, t("Danger zone"))),
+    el("div", { class: "body" },
+      o.OwnerPending ? item(t("Send the administrator's invitation again"), "", action(t("Send the administrator's invitation again"), async (b) => {
+        const res = await api("POST", "api/organizations/" + id + "/invite");
+        b.textContent = t("A new link was emailed to {email}", { email: res.AdminEmail });
+      })) : null,
+      item(t("Suspend the organization"), t("Its people cannot sign in until you unsuspend it. Nothing is deleted."),
+        o.Suspended
+          ? action(t("Unsuspend all users"), async () => { await api("POST", "api/organizations/" + id + "/unsuspend"); await reload(); })
+          : action(t("Suspend"), async () => { await api("POST", "api/organizations/" + id + "/suspend"); await reload(); }, "danger")),
+      el("div", { class: "divider" }),
+      item(t("Delete the organization"), t("Deletes it with all its users, files, sign-in realm and web address. This cannot be undone."), confirm, del))));
+}
+
+// ---- Create organization -------------------------------------------------
+
+function openCreateOrg() {
+  const dlg = $("dialog");
+  const o = state.overview || {};
+  const name = el("input", { required: true, maxlength: "40", placeholder: "Acme" });
+  const sub = el("input", { maxlength: "32", pattern: "[a-z0-9]([a-z0-9-]*[a-z0-9])?", placeholder: "acme" });
+  const email = el("input", { type: "email", required: true, placeholder: "admin@acme.com" });
+  const admin = el("input", { maxlength: "100" });
+  const seats = el("input", { type: "number", min: "1", step: "1", placeholder: t("default") });
+  const space = el("input", { type: "number", min: "1", step: "1", placeholder: t("default") });
+  const domain = el("input", { placeholder: "acme.com", maxlength: "253" });
+  const twoFactor = el("input", { type: "checkbox", checked: true });
+  const invite = el("input", { type: "checkbox", checked: true });
+  let subEdited = false;
+  sub.addEventListener("input", () => { subEdited = true; });
+  name.addEventListener("input", () => { if (!subEdited) sub.value = slug(name.value); });
+  email.addEventListener("input", () => { if (!domain.dataset.edited) domain.value = (email.value.split("@")[1] || ""); });
+  domain.addEventListener("input", () => { domain.dataset.edited = "1"; });
+  const close = () => dlg.close();
+  const submit = el("button", { type: "submit", class: "primary" }, t("Create"));
+  const form = el("form", { onsubmit: (ev) => { ev.preventDefault(); createOrg(); } },
+    el("div", { class: "head" }, el("h2", {}, t("Create organization")), el("button", { type: "button", class: "ghost", onclick: close, "aria-label": t("Close") }, "✕")),
+    el("div", { class: "body" },
+      el("div", { class: "fields" }, field(t("Organization name"), name), o.CustomerDomain ? field(t("Web address"),
+        el("div", { class: "address" }, sub, el("span", {}, "." + o.CustomerDomain))) : null),
+      el("div", { class: "fields" }, field(t("First administrator's email"), email), field(t("Administrator's name (optional)"), admin)),
+      el("div", { class: "fields" }, field(t("Users (seats)"), seats), field(t("Storage for the organization, GB"), space)),
+      o.SingleSignOnService ? el("div", { class: "stack" },
+        field(t("Email domain for our sign-in"), domain, t("Optional. People with addresses on it sign in through the organization's own realm.")),
+        el("label", { class: "check" }, twoFactor, t("Two-factor for everyone"))) : null,
+      el("label", { class: "check" }, invite, t("Email the administrator a link to choose their own password")),
+      el("p", { class: "hint" }, t("Leave users or storage empty to use the server's default."))),
+    el("div", { class: "foot" }, el("button", { type: "button", onclick: close }, t("Cancel")), submit));
+  fill(dlg, form);
+  dlg.showModal();
+  name.focus();
+
+  async function createOrg() {
+    submit.disabled = true;
+    submit.textContent = t("Creating…");
+    const result = [];
+    let res;
+    // The web address is set with the organization, so the invitation's
+    // link and the realm's sign-in addresses use it.
+    const base = o.CustomerDomain && sub.value.trim() ? sub.value.trim().toLowerCase() + "." + o.CustomerDomain : "";
+    try {
+      res = await api("POST", "api/organizations", { Name: name.value, AdminEmail: email.value, AdminName: admin.value,
+        MaxMembers: Math.round(Number(seats.value || 0)), MaxSpace: Math.round(Number(space.value || 0) * GiB),
+        Invite: invite.checked ? undefined : false, Domain: base || undefined });
+    } catch (e) {
+      submit.disabled = false;
+      submit.textContent = t("Create");
+      showDialogError(form, e.message);
+      return;
+    }
+    result.push(el("div", { class: "callout ok" }, el("b", {}, t("{name} is created.", { name: res.Name })),
+      res.Invited ? el("p", {}, t("An email with a link is on its way to {email}. It works for 7 days.", { email: res.AdminEmail }))
+        : el("p", {}, t("Give {email} this one-time password. It is shown only now:", { email: res.AdminEmail }), " ", el("code", { class: "secret" }, res.TemporaryPassword)),
+      res.InviteUnavailable && invite.checked ? el("p", { class: "sub" }, t("No invitation was emailed: {why}.", { why: res.InviteUnavailable })) : null,
+      el("p", { class: "sub" }, t("Next, the administrator turns on multi-user support in the web app (Settings, Multi-user support); that makes the organization's key in their browser."))));
+    const orgPath = "api/organizations/" + encodeURIComponent(res.ID);
+    if (base) {
+      if (res.DomainError) {
+        result.push(el("div", { class: "callout bad" }, el("p", {}, t("The web address was not set: {err}. Set it from the organization's page.", { err: res.DomainError }))));
+      } else if (res.DomainVerified) {
+        result.push(el("div", { class: "callout" }, el("p", {}, t("{url} is set up. Its certificate is issued within a minute or two.", { url: "https://drive." + base }))));
+      } else {
+        const d = (await api("GET", orgPath + "/domain?certificate=0").catch(() => ({}))).Domain || {};
+        result.push(el("div", { class: "callout warn" }, el("p", {}, t("{host} does not point here yet ({why}). It is checked again every few minutes.", { host: "drive." + base, why: d.CheckError || "" }))));
+      }
+    }
+    if (o.SingleSignOnService && domain.value.trim()) {
+      try {
+        const realm = await api("POST", orgPath + "/realm", { EmailDomain: domain.value.trim(), AdminName: admin.value, TwoFactor: twoFactor.checked });
+        result.push(realmCreated(realm));
+      } catch (e) {
+        result.push(el("div", { class: "callout bad" }, el("p", {}, t("The sign-in realm was not made: {err}. Try again from the organization's page.", { err: e.message }))));
+      }
+    }
+    fill(dlg, el("div", {},
+      el("div", { class: "head" }, el("h2", {}, t("{name} is created.", { name: res.Name }))),
+      el("div", { class: "body" }, ...result),
+      el("div", { class: "foot" }, el("button", { type: "button", class: "primary", onclick: () => { dlg.close(); go("#/orgs/" + encodeURIComponent(res.ID)); } }, t("Open the organization")))));
   }
 }
 
-for (const r of document.querySelectorAll("input[name=mode]")) {
-  r.addEventListener("change", () => run(async () => {
-    await api("PUT", "api/signup", { Mode: r.value });
-    await load();
-  }));
+function showDialogError(form, msg) {
+  let e = form.querySelector(".dialog-error");
+  if (!e) {
+    e = el("div", { class: "callout bad dialog-error", role: "alert" });
+    form.querySelector(".body").prepend(e);
+  }
+  fill(e, el("p", {}, msg));
 }
 
-$("invite-form").addEventListener("submit", (ev) => {
-  ev.preventDefault();
-  run(async () => {
-    await api("POST", "api/signup/invites", { Pattern: $("invite").value });
-    $("invite").value = "";
-    await load();
-  });
-});
+// ---- Users ----------------------------------------------------------------
 
+async function usersPage(page) {
+  setPage("users", t("Users"));
+  const search = el("input", { type: "search", placeholder: t("Search by name or email"), value: state.users.q, "aria-label": t("Search by name or email") });
+  const holder = el("div", {});
+  search.addEventListener("input", debounce(() => { state.users = { offset: 0, q: search.value.trim() }; run(load); }, 250));
+  fill(page, el("section", { class: "card" }, el("div", { class: "toolbar" }, search), holder));
+  async function load() {
+    const q = new URLSearchParams({ offset: state.users.offset, q: state.users.q });
+    const res = await api("GET", "api/users?" + q);
+    if (!res.Users.length) { fill(holder, el("div", { class: "empty" }, t("No users"))); return; }
+    const rows = [];
+    for (const u of res.Users) {
+      const status = u.Suspended ? chip(t("Suspended"), "bad") : u.Sessions ? chip(t("Signed in"), "ok") : chip(t("Active"));
+      const tr = el("tr", { class: "link" + (state.openUser === u.ID ? " open" : "") },
+        el("td", {}, el("div", { class: "name" }, u.Name), u.Email && u.Email !== u.Name ? el("div", { class: "sub" }, u.Email) : null),
+        el("td", {}, t("{used} of {max}", { used: size(u.UsedSpace), max: size(u.MaxSpace) }), bar(u.UsedSpace, u.MaxSpace)),
+        el("td", { class: "wide" }, u.OrganizationID ? el("a", { href: "#/orgs/" + encodeURIComponent(u.OrganizationID), onclick: (ev) => ev.stopPropagation() }, u.Organization || t("(unnamed)")) : "—",
+          u.OrgAdmin ? el("div", { class: "sub" }, t("admin")) : null),
+        el("td", { class: "wide" }, date(u.CreateTime)),
+        el("td", {}, status));
+      tr.addEventListener("click", () => { state.openUser = state.openUser === u.ID ? null : u.ID; run(load); });
+      rows.push(tr);
+      if (state.openUser === u.ID) rows.push(userDetail(u, load));
+    }
+    fill(holder, 
+      el("table", {},
+        el("thead", {}, el("tr", {}, el("th", {}, t("User")), el("th", {}, t("Storage")), el("th", { class: "wide" }, t("Organization")),
+          el("th", { class: "wide" }, t("Created")), el("th", {}, t("Status")))),
+        el("tbody", {}, rows)),
+      pager(res, state.users, load));
+  }
+  await load();
+}
+
+function userDetail(u, reload) {
+  const id = encodeURIComponent(u.ID);
+  const quota = el("input", { type: "number", min: "0", step: "1", value: String(Math.round(u.MaxSpace / GiB)), "aria-label": t("Quota in GB") });
+  quota.style.width = "100px";
+  const confirm = el("input", { placeholder: t("Type {name} to confirm", { name: u.Name }), "aria-label": t("Type {name} to confirm", { name: u.Name }) });
+  const del = el("button", { type: "button", class: "danger solid" }, t("Delete forever"));
+  del.disabled = true;
+  confirm.addEventListener("input", () => { del.disabled = confirm.value.trim() !== u.Name; });
+  del.addEventListener("click", () => run(async () => {
+    await api("DELETE", "api/users/" + id + "?confirm=" + encodeURIComponent(confirm.value.trim()));
+    state.openUser = null;
+    await reload();
+  }));
+  return el("tr", { class: "detail" }, el("td", { colspan: "5" }, el("div", { class: "stack" },
+    el("dl", { class: "kv" },
+      el("dt", {}, t("ID")), el("dd", {}, copyable(u.ID)),
+      el("dt", {}, t("Last sign-in")), el("dd", {}, date(u.LastSignIn)),
+      el("dt", {}, t("Sessions")), el("dd", {}, String(u.Sessions)),
+      u.Suspended ? [el("dt", {}, t("Suspended")), el("dd", {}, date(u.Suspended))] : null),
+    el("div", { class: "row" },
+      el("form", { class: "row", onsubmit: (ev) => { ev.preventDefault(); run(async () => {
+        await api("PUT", "api/users/" + id + "/quota", { MaxSpace: Math.round(Number(quota.value) * GiB) });
+        await reload();
+      }); } }, quota, el("span", { class: "sub" }, "GB"), el("button", { type: "submit" }, t("Set quota"))),
+      u.Suspended
+        ? action(t("Unsuspend"), async () => { await api("POST", "api/users/" + id + "/unsuspend"); await reload(); })
+        : action(t("Suspend"), async () => { await api("POST", "api/users/" + id + "/suspend"); await reload(); }, "danger")),
+    el("div", { class: "row" }, confirm, del))));
+}
+
+// ---- Audit log -------------------------------------------------------------
+
+function auditTable(events) {
+  if (!events.length) return el("div", { class: "empty" }, t("No events"));
+  return el("table", {},
+    el("thead", {}, el("tr", {}, el("th", {}, t("When")), el("th", {}, t("Who")), el("th", {}, t("Action")),
+      el("th", { class: "wide" }, t("Details")), el("th", { class: "wide" }, t("Address")))),
+    el("tbody", {}, events.map((e) => {
+      const org = e.TenantID === "operator" ? t("server") : (e.Organization || "");
+      return el("tr", {},
+        el("td", { class: "sub" }, when(e.Time)),
+        el("td", {}, e.ActorID === "operator" ? t("Operator") : (e.Actor || e.ActorID), org ? el("div", { class: "sub" }, org) : null),
+        el("td", {}, el("code", {}, e.Action)),
+        el("td", { class: "wide sub" }, (e.Target || "").replaceAll(",", ", ")),
+        el("td", { class: "wide sub" }, e.ClientIP));
+    })));
+}
+
+async function auditPage(page) {
+  setPage("audit", t("Audit log"));
+  const search = el("input", { type: "search", placeholder: t("Search by user, organization ID or action"), value: state.audit.q, "aria-label": t("Search by user, organization ID or action") });
+  const holder = el("div", {});
+  search.addEventListener("input", debounce(() => { state.audit = { offset: 0, q: search.value.trim() }; run(load); }, 250));
+  fill(page, el("section", { class: "card" }, el("div", { class: "toolbar" }, search), holder));
+  async function load() {
+    const q = new URLSearchParams({ offset: state.audit.offset, q: state.audit.q });
+    const res = await api("GET", "api/audit?" + q);
+    fill(holder, auditTable(res.Events), pager(res, state.audit, load));
+  }
+  await load();
+}
+
+// ---- Sign-up --------------------------------------------------------------
+
+async function signupPage(page) {
+  setPage("signup", t("Sign-up"));
+  const res = await api("GET", "api/signup");
+  const mode = (value, title, text) => {
+    const r = el("input", { type: "radio", name: "mode", value });
+    r.checked = res.Mode === value;
+    r.addEventListener("change", () => run(async () => { await api("PUT", "api/signup", { Mode: value }); await route(); }));
+    return el("label", {}, r, el("b", {}, title), el("span", {}, text));
+  };
+  const invite = el("input", { placeholder: t("name@example.com or @example.com"), required: true, "aria-label": t("Invitations") });
+  invite.style.flex = "1";
+  fill(page, el("div", { class: "grid2" },
+    card(t("Who can create an account"), null,
+      el("div", { class: "modes" },
+        mode("open", t("Open"), t("Anyone who can reach the server can create an account.")),
+        mode("invite", t("Invite only"), t("Only the addresses and domains below can create an account.")),
+        mode("closed", t("Closed"), t("Nobody can sign up. Organization admins can still add users."))),
+      res.EmailVerification ? null : el("div", { class: "callout warn" }, el("p", {}, t("Email is not set up on this server, so sign-up cannot check that people own the address they type. With invite only, anyone who knows an invited address could use it.")))),
+    el("section", { class: "card" },
+      el("div", { class: "head" }, el("h2", {}, t("Invitations"))),
+      el("div", { class: "body" }, el("form", { class: "row", onsubmit: (ev) => { ev.preventDefault(); run(async () => {
+        await api("POST", "api/signup/invites", { Pattern: invite.value });
+        await route();
+      }); } }, invite, el("button", { type: "submit", class: "primary" }, t("Invite")))),
+      el("ul", { class: "list" }, res.Invites.length ? res.Invites.map((i) => el("li", {},
+        el("span", {}, el("span", { class: "name" }, i.Pattern), " ", chip(i.Pattern.startsWith("@") ? t("whole domain") : t("one account"))),
+        action(t("Remove"), async () => { await api("DELETE", "api/signup/invites/" + encodeURIComponent(i.Pattern)); await route(); }, "ghost small")))
+        : el("li", { class: "muted" }, t("No invitations"))))));
+}
+
+// ---- Start ----------------------------------------------------------------
+
+applyPrefs();
 // Signed in already (a cookie from earlier)?
 api("GET", "api/overview").then(start, () => showSignin());

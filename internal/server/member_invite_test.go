@@ -21,6 +21,7 @@ func newOrgAdmin(t *testing.T, cfg server.Config) *client {
 	return alice
 }
 
+// newOrgAdminStore is newOrgAdmin with the server's store.
 func newOrgAdminStore(t *testing.T, cfg server.Config) (*client, *store.Store) {
 	t.Helper()
 	alice, st := newAliceWith(t, cfg)
@@ -178,49 +179,68 @@ func TestMemberInvitationWithoutMailer(t *testing.T) {
 		"Invitation": J{"Email": "ali@company.example", "Data": `{"Address":"ali@company.example"}`, "Signature": "s"}}, 422, 2011)
 }
 
-// An invitation names two things: the address the new account gets, and
-// the mailbox the link goes to. Only joining from a link sent to the
-// address itself proves the address: an admin who has the link sent to a
-// mailbox of their own does not get an account that stands for someone
-// else's address outside their organization.
-func TestInvitationProvesOnlyItsOwnMailbox(t *testing.T) {
+// The address of an invited user is the admin's choice; the link goes to
+// the invitation email. An admin who invites someone under an outside
+// address but has the link sent elsewhere has not shown that the mailbox
+// agreed: the account does not stand in for it, so an email-restricted
+// public link still asks it for a code. An invitation sent to the address
+// itself does prove it.
+func TestMemberInvitationOutsideAddress(t *testing.T) {
 	mails := make(fakeMailer, 8)
-	alice, st := newOrgAdminStore(t, server.Config{Mailer: mails, Domain: "drive.test"})
-	// Carol, on her own, restricts a public link to two outside people.
-	if _, err := account.Create(st, account.Params{Name: "carol", Email: "carol@drive.test", Password: []byte("password carol"), MaxSpace: 64 << 20}); err != nil {
+	alice, st := newOrgAdminStore(t, server.Config{Mailer: mails, Domain: "drive.test", BrandName: "Vault"})
+	alice.ok("PUT", "/core/v4/organizations/name", J{"Name": "Acme"})
+
+	// Olga, outside Acme, restricts a public link to two mailboxes.
+	if _, err := account.Create(st, account.Params{Name: "olga", Email: "olga@drive.test", Password: []byte("password olga"), MaxSpace: 1 << 30}); err != nil {
 		t.Fatal(err)
 	}
-	carol := alice.as("", "")
-	if status, res := carol.login("carol", "password carol"); status != 200 {
-		t.Fatalf("carol login: %v", res)
+	olga := alice.as("", "")
+	if status, res := olga.login("olga", "password olga"); status != 200 {
+		t.Fatalf("olga login: %v", res)
 	}
-	v, root := carol.bootstrap()
-	_, _, link := newPublicURL(t, carol, v, carol.folder(v, root, "restricted"), "abcdefghijkl")
-	carol.ok("PUT", "/drive/urls/"+link+"/emails", J{"Emails": []string{"victim@mail.test", "ali@company.example"}})
+	v, root := olga.bootstrap()
+	_, _, token := newPublicURL(t, olga, v, olga.folder(v, root, "restricted"), "abcdefghijkl")
+	olga.ok("PUT", "/drive/urls/"+token+"/emails", J{"Emails": []string{"frank@mail.test", "gina@mail.test"}})
 
-	join := func(email, address, password string) *client {
+	invited := func(email, address, password string) *client {
 		t.Helper()
-		alice.ok("POST", "/core/v4/members", J{"Name": "New", "MaxSpace": 1 << 20, "MaxVPN": 0, "MaxAI": 0, "TemporaryPassword": false,
+		alice.ok("POST", "/core/v4/members", J{"Name": "New", "MaxSpace": 1 << 20, "TemporaryPassword": false,
 			"Invitation": J{"Email": email, "Data": `{"Address":"` + address + `","Revision":1}`, "Signature": "sig", "PrivateIntent": false}})
 		m := mails.next(t)
 		if m.to != email {
-			t.Fatalf("invitation went to %s", m.to)
+			t.Fatalf("join link went to %q, not %q", m.to, email)
 		}
-		anon := alice.as("", "")
-		if status, res := joinWith(t, anon, joinToken(t, m), password, nil); status != 200 {
+		if status, res := joinWith(t, alice.as("", ""), joinToken(t, m), password, nil); status != 200 {
 			t.Fatalf("join: %d %v", status, res)
 		}
-		u := alice.as("", "")
-		if status, res := u.login(address, password); status != 200 {
+		c := alice.as("", "")
+		if status, res := c.login(address, password); status != 200 {
 			t.Fatalf("sign in as %s: %v", address, res)
 		}
-		return u
+		return c
 	}
-	// The link for victim@mail.test goes to the admin's other mailbox.
-	planted := join("mallory@evil.example", "victim@mail.test", "mallory's password")
-	planted.refused("GET", "/drive/urls/"+link, nil, 422, 200700)
-	planted.refused("GET", "/drive/urls/"+link+"/info", nil, 422, 200700)
-	// Ali is invited at his own address, and joins from his own mailbox.
-	ali := join("ali@company.example", "ali@company.example", "ali's own password")
-	ali.ok("GET", "/drive/urls/"+link, nil)
+	unvouched := func(address string) (n int) {
+		t.Helper()
+		if err := st.SystemQ("test").QueryRow(`SELECT unvouched FROM addresses WHERE email=?`, address).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+
+	// Alice names a new user frank@mail.test and has the link sent to a
+	// mailbox of her own: the account is not frank's mailbox.
+	frank := invited("helper@elsewhere.example", "frank@mail.test", "password of the helper")
+	if unvouched("frank@mail.test") != 1 {
+		t.Fatal("an address invited through another mailbox counts as proven")
+	}
+	frank.refused("GET", "/drive/urls/"+token, nil, 422, 200700)
+	frank.refused("GET", "/drive/urls/"+token+"/info", nil, 422, 200700)
+
+	// Gina is invited at her own address: joining from the link proves it.
+	gina := invited("gina@mail.test", "gina@mail.test", "gina's own password")
+	if unvouched("gina@mail.test") != 0 {
+		t.Fatal("an address proven by its invitation counts as unproven")
+	}
+	gina.ok("GET", "/drive/urls/"+token, nil)
+	gina.ok("GET", "/drive/urls/"+token+"/info", nil)
 }

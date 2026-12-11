@@ -199,6 +199,14 @@ type Config struct {
 	// Resolver answers the DNS check of organizations' custom domains
 	// (org_domains.go). Nil means net.DefaultResolver.
 	Resolver DomainResolver
+	// CustomerDomain is the domain customers' web addresses go under
+	// (acme.<CustomerDomain>, whose people use drive.acme.<CustomerDomain>).
+	// Empty means the server's own app domain.
+	CustomerDomain string
+	// CertCheck dials a customer host over TLS and returns when its
+	// certificate expires, for the operator panel's certificate status. nil
+	// uses a real TLS connection to the host's port 443.
+	CertCheck func(ctx context.Context, host string) (time.Time, error)
 }
 
 // Server is the API server.
@@ -206,10 +214,13 @@ type Server struct {
 	cfg    Config
 	st     *store.Store
 	blocks blobstore.Store
-	log    *slog.Logger
-	mux    *http.ServeMux
-	secret []byte
-	m      *metrics
+	// mirrorSync is what the last periodic sync of a mirrored block
+	// store found (mirror_sync.go).
+	mirrorSync mirrorSyncState
+	log        *slog.Logger
+	mux        *http.ServeMux
+	secret     []byte
+	m          *metrics
 	// oidc caches identity providers' metadata (oidc.go).
 	oidc oidcCache
 	// orgHosts holds the verified custom domains (org_domains.go).
