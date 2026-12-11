@@ -125,4 +125,17 @@ func TestBackupScriptsKeepStdin(t *testing.T) {
 			t.Errorf("backup.sh does not write %s", want)
 		}
 	}
+	// A test restore must never fall back to the live Keycloak database.
+	if r := readFile(t, "keycloak/restore.sh"); !strings.Contains(r, "${KC_DB_CONTAINER:?") {
+		t.Error("keycloak/restore.sh must require KC_DB_CONTAINER, with no default")
+	}
+}
+
+func readFile(t *testing.T, name string) string {
+	t.Helper()
+	b, err := os.ReadFile(name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(b)
 }
