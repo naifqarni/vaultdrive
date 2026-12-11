@@ -731,6 +731,9 @@ func (s *Server) shareJSON(q querier, userID, shareID string) (J, error) {
 		// A member sees the share through their own address and key packet.
 		var m member
 		m, err = getMember(q, shareID, userID)
+		if errors.Is(err, errNotFound) {
+			return nil, s.noShareAccess(q, userID, volumeID)
+		}
 		if err != nil {
 			return nil, err
 		}
@@ -793,6 +796,25 @@ func (s *Server) holderMembershipJSON(q querier, shareID string) (J, error) {
 		"InviterSharePassphraseKeyPacketSignature": nil, "InviteeSharePassphraseSessionKeySignature": nil,
 		"SharePassphrase": pass, "SharePassphraseSignature": passSig, "ShareCreatorEmail": creator, "ShareKey": key,
 	}, nil
+}
+
+// noShareAccess is the error for a share of volumeID that userID is not a
+// member of. Someone who reaches part of that volume through another share,
+// or has an invitation waiting there, is told they are not allowed (2011),
+// as Proton does: the web app then asks user-link-access how they reach the
+// item, which opens a link to the owner's view of it (/{share}/folder/{link})
+// through their own share, or accepts their invitation. Anyone else does not
+// learn that the share exists.
+func (s *Server) noShareAccess(q querier, userID, volumeID string) error {
+	var n int
+	if err := q.QueryRow(`SELECT (SELECT COUNT(*) FROM members m JOIN shares s ON s.id=m.share_id WHERE s.volume_id=?1 AND m.user_id=?2)
+		+ (SELECT COUNT(*) FROM invitations i JOIN shares s ON s.id=i.share_id WHERE s.volume_id=?1 AND i.invitee_user_id=?2)`, volumeID, userID).Scan(&n); err != nil {
+		return err
+	}
+	if n == 0 {
+		return errNotFound
+	}
+	return errf(http.StatusUnprocessableEntity, codeNotAllowed, "You do not have access to this share")
 }
 
 func (s *Server) getShare(c *ctx) (J, error) {
