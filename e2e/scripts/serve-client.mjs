@@ -25,12 +25,18 @@
 // to talk to it. So Docs on a shorter host (Drive at http://localhost:4173 opens
 // docs.localhost) is redirected to docs.<DOCS_DOMAIN>, keeping the path.
 //
+// The office editor (web/office) runs on office.<domain> next to drive.<domain>, and Drive on
+// localhost frames office.localhost; that host serves only /assets/office/* and the co-editing
+// relay's websocket. Its pages get the headers web/Caddyfile gives them (office_headers, read
+// from there), and Drive's pages the frame-src policy (drive_frames), so the tests run under the
+// same policies as production. On 127.0.0.1 Drive frames the editor from its own origin.
+//
 // Sign-in and sign-up live in Proton's Account app, served for account.* hosts. Drive built in
 // SSO mode (E2E_APP_MODE=sso, DRIVE_SSO_DIST) is served for drive.* hosts: it sends the browser
 // to account.<domain> to sign in or sign up, and the Account app hands a forked session back to
 // drive.<domain>/login. Open http://drive.vaultdrive.localhost:4173. Any other host (localhost,
 // 127.0.0.1) gets the standalone build in CLIENT_DIST, with its own sign-in page.
-import { createReadStream, existsSync, statSync } from 'node:fs';
+import { createReadStream, existsSync, readFileSync, statSync } from 'node:fs';
 import http from 'node:http';
 import https from 'node:https';
 import { dirname, extname, join, normalize, resolve } from 'node:path';
@@ -59,6 +65,29 @@ if (!existsSync(join(dist, 'index.html'))) {
     console.error(`serve-client: no build found in ${dist}. Run "npm run build:client" first.`);
     process.exit(1);
 }
+
+// The headers web/Caddyfile sends: office_headers for the editor, drive_frames for Drive.
+const caddyfile = readFileSync(join(here, '../../web/Caddyfile'), 'utf8');
+const officeHeaderLines = (caddyfile.match(/\(office_headers\) \{\n\theader \{\n([\s\S]*?)\n\t\}/) || [])[1];
+const driveFrameSrc = (caddyfile.match(/\(drive_frames\) \{[\s\S]*?Content-Security-Policy "([^"]*)"/) || [])[1];
+if (!officeHeaderLines || !driveFrameSrc) {
+    console.error('serve-client: no office_headers or drive_frames snippet in web/Caddyfile');
+    process.exit(1);
+}
+const officeHeaders = (frameAncestors) =>
+    Object.fromEntries(
+        officeHeaderLines
+            .split('\n')
+            .map((line) => line.trim().match(/^(\S+) "(.*)"$/))
+            .filter(Boolean)
+            .map(([, name, value]) => [name.toLowerCase(), value.replace('{args[0]}', frameAncestors)])
+    );
+// The base domain (with port) Drive's office host hangs off: drive.<base>, or localhost.
+const driveBase = (host) => (host.startsWith('drive.') ? host.slice('drive.'.length) : /^localhost(:\d+)?$/.test(host) ? host : '');
+const driveHeaders = (host) => {
+    const base = driveBase(host);
+    return base ? { 'content-security-policy': driveFrameSrc.replace(/\*\.\{re\.drivebase\.1\}\{re\.drivebase\.2\}/, `*.${base}`) } : {};
+};
 
 const types = {
     '.html': 'text/html; charset=utf-8',
@@ -126,10 +155,11 @@ const proxy = (req, res) => {
     req.pipe(upstream);
 };
 
-const sendFile = (res, file) => {
+const sendFile = (res, file, headers = {}) => {
     res.writeHead(200, {
         'content-type': types[extname(file)] || 'application/octet-stream',
         'cache-control': 'no-store',
+        ...headers,
     });
     createReadStream(file).pipe(res);
 };
@@ -181,6 +211,9 @@ const appFor = (req) => {
     if (labels[0] === 'docs-rts' || labels[0].endsWith('-api')) {
         return 'api';
     }
+    if (labels[0] === 'office') {
+        return 'office';
+    }
     if (labels[0] === 'account') {
         return accountDist;
     }
@@ -196,9 +229,38 @@ const appFor = (req) => {
 const isApi = (pathname) =>
     pathname.startsWith('/api/') || pathname === '/api' || pathname.startsWith('/internal-api/') || pathname.startsWith('/storage/');
 
+const officeRelay = '/api/drive/v2/office/ws';
+
+// office.<base>: the editor's files and the relay, framed by drive.<base> (or localhost).
+const serveOffice = (req, res, pathname) => {
+    const host = req.headers.host || '';
+    const base = host.slice('office.'.length);
+    const ancestors = `drive.${base}` + (/^localhost(:\d+)?$/.test(base) ? ` ${base}` : '');
+    const file = normalize(join(dist, decodeURIComponent(pathname)));
+    if (
+        pathname.startsWith('/assets/office/') &&
+        !pathname.endsWith('/document_editor_service_worker.js') &&
+        file.startsWith(join(dist, 'assets/office')) &&
+        existsSync(file) &&
+        statSync(file).isFile()
+    ) {
+        sendFile(res, file, officeHeaders(ancestors));
+        return;
+    }
+    res.writeHead(404, { 'content-type': 'text/plain', ...officeHeaders(ancestors) }).end('Not found');
+};
+
 const server = http.createServer((req, res) => {
     const { pathname } = new URL(req.url, 'http://localhost');
     const root = appFor(req);
+    if (root === 'office') {
+        if (pathname === officeRelay) {
+            proxy(req, res);
+        } else {
+            serveOffice(req, res, pathname);
+        }
+        return;
+    }
     // /storage/* carries file blocks. The server hands out absolute block URLs on this origin.
     if (root === 'api' || isApi(pathname)) {
         proxy(req, res);
@@ -215,15 +277,21 @@ const server = http.createServer((req, res) => {
         return;
     }
     const file = normalize(join(root, decodeURIComponent(pathname)));
+    // The editor framed by Drive on Drive's own origin (no office host, as on 127.0.0.1).
+    const headers = pathname.startsWith('/assets/office/') ? officeHeaders("'self'") : driveHeaders(req.headers.host || '');
+    if (pathname.endsWith('/document_editor_service_worker.js')) {
+        res.writeHead(404, headers).end();
+        return;
+    }
     if (file.startsWith(root) && existsSync(file) && statSync(file).isFile()) {
-        sendFile(res, file);
+        sendFile(res, file, headers);
         return;
     }
     if (extname(pathname) && !pathname.startsWith('/urls')) {
         res.writeHead(404).end();
         return;
     }
-    sendFile(res, join(root, fallback(pathname, root)));
+    sendFile(res, join(root, fallback(pathname, root)), headers);
 });
 
 const rawHead = (res) => {
@@ -237,7 +305,8 @@ const rawHead = (res) => {
 // Websockets: the Docs realtime connection (docs-rts.<domain>/websockets/) and anything under /api.
 server.on('upgrade', (req, socket, head) => {
     const { pathname } = new URL(req.url, 'http://localhost');
-    if (appFor(req) !== 'api' && !isApi(pathname)) {
+    const app = appFor(req);
+    if (app === 'office' ? pathname !== officeRelay : app !== 'api' && !isApi(pathname)) {
         socket.destroy();
         return;
     }
@@ -277,5 +346,6 @@ server.listen(port, () => {
     console.log(`serve-client: http://account.${docsDomain}:${port} -> ${accountDist}`);
     console.log(`serve-client: http://docs.${docsDomain}:${port} -> ${docsDist}`);
     console.log(`serve-client: http://docs-editor.${docsDomain}:${port} -> ${editorDist}`);
+    console.log(`serve-client: http://office.localhost:${port}, office.* -> ${join(dist, 'assets/office')} (the office editor)`);
     console.log(`serve-client: /api, /storage, docs-rts.* and *-api.* -> ${target.origin}${stripPrefix ? ' (prefix stripped)' : ''}${serverCompat ? ', with old-server rewrites' : ''}`);
 });

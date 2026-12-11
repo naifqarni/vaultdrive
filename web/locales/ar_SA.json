@@ -15268,6 +15268,36 @@
 ],
 "Apps": [
 "التطبيقات"
+],
+"Recent": [
+"الأخيرة"
+],
+"Favorites": [
+"المفضلة"
+],
+"Add to favorites": [
+"إضافة إلى المفضلة"
+],
+"Remove from favorites": [
+"إزالة من المفضلة"
+],
+"Could not change favorites": [
+"تعذّر تغيير المفضلة"
+],
+"Favorite": [
+"مفضّل"
+],
+"No recent files": [
+"لا توجد ملفات حديثة"
+],
+"Files you upload, change or open show up here.": [
+"تظهر هنا الملفات التي ترفعها أو تعدّلها أو تفتحها."
+],
+"No favorites yet": [
+"لا توجد مفضلات بعد"
+],
+"Files and folders you mark as favorite show up here. Right-click an item and choose Add to favorites.": [
+"تظهر هنا الملفات والمجلدات التي تضعها في المفضلة. انقر بزر الفأرة الأيمن على عنصر واختر «إضافة إلى المفضلة»."
 ]
 },
 "vd:SharedDrives": {
@@ -15309,6 +15339,42 @@
 ]
 },
 "vd:OrgSSO": {
+"User provisioning is on": [
+"تم تشغيل تزويد المستخدمين"
+],
+"User provisioning is off": [
+"تم إيقاف تزويد المستخدمين"
+],
+"User provisioning (SCIM)": [
+"تزويد المستخدمين (SCIM)"
+],
+"Let your identity provider manage who has an account. While this is on, only people your provider has assigned get an account when they first sign in, and deactivating someone there ends their access here at once. Their files are kept until an administrator deletes the user.": [
+"دع مزوّد الهوية لديك يدير من يملك حسابًا. ما دام هذا الخيار مشغّلًا، لا يحصل على حساب عند أول تسجيل دخول إلا من عيّنهم المزوّد، وتعطيل شخص هناك ينهي وصوله هنا فورًا. تبقى ملفاته محفوظة إلى أن يحذف أحد المسؤولين المستخدم."
+],
+"SCIM base URL": [
+"عنوان SCIM الأساسي"
+],
+"SCIM token": [
+"رمز SCIM"
+],
+"Copy the token into your identity provider now. It is not shown again.": [
+"انسخ الرمز إلى مزوّد الهوية الآن. لن يُعرض مرة أخرى."
+],
+"The token is hidden. If you lost it, make a new one and update your identity provider.": [
+"الرمز مخفي. إذا فقدته فأنشئ رمزًا جديدًا وحدّث مزوّد الهوية."
+],
+"People in the directory": [
+"الأشخاص في الدليل"
+],
+"Make a new token": [
+"إنشاء رمز جديد"
+],
+"Turn on provisioning": [
+"تشغيل التزويد"
+],
+"Turn off provisioning": [
+"إيقاف التزويد"
+],
 "Single sign-on is now required": [
 "أصبح تسجيل الدخول الموحد إلزاميًا"
 ],

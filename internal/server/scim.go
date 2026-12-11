@@ -1,0 +1,883 @@
+package server
+
+import (
+	"crypto/subtle"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/naifqarni/vaultdrive/internal/obs"
+	"github.com/naifqarni/vaultdrive/internal/store"
+)
+
+// SCIM 2.0 user provisioning (RFC 7643, RFC 7644): an organization's
+// identity provider tells this server who its users are.
+//
+// What a provider can do here follows from what the server can do without a
+// user's keys:
+//
+//   - Provision a user. The server keeps the entry; the account and its
+//     keys are made in the user's browser on their first single sign-on
+//     (sso.go), as for any new single sign-on member. While provisioning is
+//     on, only a provisioned, active address gets a new account that way.
+//   - Deactivate a user: the account is suspended and its sessions end at
+//     once. Reactivating lifts that suspension. Deleting the entry
+//     deactivates too; the account and its files stay until an
+//     administrator deletes the user, since nobody could bring encrypted
+//     files back.
+//   - Read the directory, so that the provider can match the users it has
+//     to those who are members already.
+//
+// The provider's agent sends the bearer token that the organization's
+// administrator made in the web app (GET, POST and PUT
+// /core/v4/organizations/scim, the Account app's own routes). The token
+// names the organization: a request can only ever see and change that
+// organization's users. Groups are not provisioned: GET /scim/v2/Groups
+// answers an empty list for providers that ask.
+func (s *Server) scimRoutes() {
+	s.handle("GET /core/v4/organizations/scim", true, s.getOrgSCIM)
+	s.handle("POST /core/v4/organizations/scim", true, s.setupOrgSCIM)
+	s.handle("PUT /core/v4/organizations/scim", true, s.updateOrgSCIM)
+
+	s.scimRoute("GET /scim/v2/ServiceProviderConfig", s.scimServiceProviderConfig)
+	s.scimRoute("GET /scim/v2/ResourceTypes", s.scimResourceTypes)
+	s.scimRoute("GET /scim/v2/Schemas", s.scimSchemas)
+	s.scimRoute("GET /scim/v2/Users", s.scimListUsers)
+	s.scimRoute("POST /scim/v2/Users", s.scimCreateUser)
+	s.scimRoute("GET /scim/v2/Users/{id}", s.scimGetUser)
+	s.scimRoute("PUT /scim/v2/Users/{id}", s.scimReplaceUser)
+	s.scimRoute("PATCH /scim/v2/Users/{id}", s.scimPatchUser)
+	s.scimRoute("DELETE /scim/v2/Users/{id}", s.scimDeleteUser)
+	s.scimRoute("GET /scim/v2/Groups", s.scimListGroups)
+}
+
+const (
+	scimUserSchema  = "urn:ietf:params:scim:schemas:core:2.0:User"
+	scimListSchema  = "urn:ietf:params:scim:api:messages:2.0:ListResponse"
+	scimErrorSchema = "urn:ietf:params:scim:api:messages:2.0:Error"
+
+	scimPageSize    = 100
+	scimMaxPageSize = 200
+	// scimMinTokenLength: the Account app sends 20 random bytes in
+	// base64; anything shorter is not a token to trust.
+	scimMinTokenLength = 24
+	scimMaxNameLength  = 255
+)
+
+// ---- The administrator's settings ----
+
+// scimBaseURL is where the organization's provider sends SCIM requests.
+func (c *ctx) scimBaseURL() string {
+	origin := strings.TrimRight(c.s.cfg.PublicURL, "/")
+	if origin == "" {
+		origin = c.requestOrigin()
+	}
+	return origin + "/api/scim/v2"
+}
+
+func (s *Server) scimStatus(c *ctx, orgID string) (J, error) {
+	var enabled bool
+	err := s.st.DB.QueryRowContext(c.Context(), `SELECT enabled FROM scim_tokens WHERE org_id=?`, orgID).Scan(&enabled)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return nil, err
+	}
+	var users int64
+	if err := s.st.DB.QueryRowContext(c.Context(), `SELECT COUNT(*) FROM scim_users WHERE org_id=?`, orgID).Scan(&users); err != nil {
+		return nil, err
+	}
+	return J{"State": boolInt(enabled), "SCIMBaseURL": c.scimBaseURL(), "Users": users}, nil
+}
+
+func (s *Server) getOrgSCIM(c *ctx) (J, error) {
+	org, err := c.requireOrgAdmin()
+	if err != nil {
+		return nil, err
+	}
+	return s.scimStatus(c, org.id)
+}
+
+// setScimToken stores a new token for the organization and turns
+// provisioning on. The token is the client's: it shows it to the
+// administrator once, and the server keeps its hash.
+func (s *Server) setScimToken(c *ctx, orgID, token string) error {
+	if len(token) < scimMinTokenLength || len(token) > 512 {
+		return errf(http.StatusUnprocessableEntity, codeInvalidValue, "The SCIM token is too short")
+	}
+	var provider int
+	if err := s.st.DB.QueryRowContext(c.Context(), `SELECT COUNT(*) FROM sso_providers WHERE org_id=?`, orgID).Scan(&provider); err != nil {
+		return err
+	}
+	if provider == 0 {
+		return errf(http.StatusUnprocessableEntity, codeNotAllowed, "Set up single sign-on first: provisioning creates users who sign in through your identity provider")
+	}
+	_, err := s.st.DB.ExecContext(c.Context(), `INSERT INTO scim_tokens(org_id,token_hash,enabled,created) VALUES(?,?,1,?)
+		ON CONFLICT(org_id) DO UPDATE SET token_hash=excluded.token_hash, enabled=1, created=excluded.created`,
+		orgID, hashToken(token), store.Now())
+	return err
+}
+
+func (s *Server) setupOrgSCIM(c *ctx) (J, error) {
+	org, err := c.requireOrgAdmin()
+	if err != nil {
+		return nil, err
+	}
+	var req struct{ Password string }
+	if err := c.body(&req); err != nil {
+		return nil, err
+	}
+	if err := s.setScimToken(c, org.id, req.Password); err != nil {
+		return nil, err
+	}
+	return s.scimStatus(c, org.id)
+}
+
+// updateOrgSCIM turns provisioning off (State 0: the token stops working,
+// the directory is kept) or sets a new token (State 1 with Password).
+func (s *Server) updateOrgSCIM(c *ctx) (J, error) {
+	org, err := c.requireOrgAdmin()
+	if err != nil {
+		return nil, err
+	}
+	var req struct {
+		State    int
+		Password string
+	}
+	if err := c.body(&req); err != nil {
+		return nil, err
+	}
+	switch req.State {
+	case 0:
+		if _, err := s.st.DB.ExecContext(c.Context(), `UPDATE scim_tokens SET enabled=0 WHERE org_id=?`, org.id); err != nil {
+			return nil, err
+		}
+	case 1:
+		if err := s.setScimToken(c, org.id, req.Password); err != nil {
+			return nil, err
+		}
+	default:
+		return nil, errf(http.StatusUnprocessableEntity, codeInvalidValue, "Invalid state")
+	}
+	return s.scimStatus(c, org.id)
+}
+
+// scimEnabled reports whether an organization's users are provisioned by
+// its identity provider.
+func scimEnabled(q querier, orgID string) (bool, error) {
+	var n int
+	err := q.QueryRow(`SELECT COUNT(*) FROM scim_tokens WHERE org_id=? AND enabled=1`, orgID).Scan(&n)
+	return n > 0, err
+}
+
+// scimAllowsNewMember is asked before single sign-on makes an account for a
+// new address (sso.go): with provisioning on, the provider must have
+// provisioned that address and left it active. It returns the name the
+// provider gave, if any.
+func scimAllowsNewMember(q querier, orgID, email string) (name string, err error) {
+	on, err := scimEnabled(q, orgID)
+	if err != nil || !on {
+		return "", err
+	}
+	var active bool
+	var given, family, display string
+	err = q.QueryRow(`SELECT active, given_name, family_name, display_name FROM scim_users WHERE org_id=? AND user_name=?`, orgID, email).
+		Scan(&active, &given, &family, &display)
+	if errors.Is(err, sql.ErrNoRows) || (err == nil && !active) {
+		return "", errf(http.StatusForbidden, codeNotAllowed, "Your organization has not given this address access yet. Ask your administrator.")
+	}
+	if err != nil {
+		return "", err
+	}
+	return scimName(given, family, display), nil
+}
+
+func scimName(given, family, display string) string {
+	if display = strings.TrimSpace(display); display != "" {
+		return display
+	}
+	return strings.TrimSpace(given + " " + family)
+}
+
+// ---- The SCIM endpoint ----
+
+// scimError is a refusal in SCIM's own shape.
+type scimError struct {
+	status   int
+	scimType string
+	detail   string
+}
+
+func (e *scimError) Error() string { return e.detail }
+
+func scimErr(status int, scimType, detail string) error {
+	return &scimError{status: status, scimType: scimType, detail: detail}
+}
+
+var errScimNotFound = scimErr(http.StatusNotFound, "", "No such resource")
+
+// scimCtx is a SCIM request: the organization its token names.
+type scimCtx struct {
+	*ctx
+	orgID  string
+	domain string // the organization's single sign-on domain
+	base   string
+}
+
+// scimRoute registers a SCIM route: bearer token instead of a session, and
+// SCIM's media type and error shape instead of the API's.
+func (s *Server) scimRoute(pattern string, h func(c *scimCtx) (int, any, error)) {
+	s.rawRoute(pattern, func(c *ctx) {
+		status, body, err := func() (int, any, error) {
+			sc, err := s.scimAuth(c)
+			if err != nil {
+				return 0, nil, err
+			}
+			return h(sc)
+		}()
+		if err != nil {
+			var se *scimError
+			if !errors.As(err, &se) {
+				s.log.Error("scim", "route", pattern, "err", err, "request_id", obs.RequestID(c.Context()))
+				se = &scimError{status: http.StatusInternalServerError, detail: "Internal error"}
+			}
+			out := J{"schemas": []string{scimErrorSchema}, "status": strconv.Itoa(se.status), "detail": se.detail}
+			if se.scimType != "" {
+				out["scimType"] = se.scimType
+			}
+			if se.status == http.StatusUnauthorized {
+				c.w.Header().Set("WWW-Authenticate", `Bearer realm="scim"`)
+			}
+			status, body = se.status, out
+		}
+		if body == nil {
+			c.w.WriteHeader(status)
+			return
+		}
+		c.w.Header().Set("Content-Type", "application/scim+json")
+		c.w.WriteHeader(status)
+		_ = json.NewEncoder(c.w).Encode(body)
+	})
+}
+
+func (s *Server) scimAuth(c *ctx) (*scimCtx, error) {
+	unauthorized := scimErr(http.StatusUnauthorized, "", "A valid SCIM token is required")
+	token, ok := strings.CutPrefix(c.r.Header.Get("Authorization"), "Bearer ")
+	if token = strings.TrimSpace(token); !ok || token == "" {
+		return nil, unauthorized
+	}
+	hash := hashToken(token)
+	sc := &scimCtx{ctx: c, base: c.scimBaseURL()}
+	var stored string
+	err := s.st.DB.QueryRowContext(c.Context(), `SELECT t.org_id, t.token_hash, COALESCE(p.domain,'') FROM scim_tokens t
+		LEFT JOIN sso_providers p ON p.org_id=t.org_id WHERE t.token_hash=? AND t.enabled=1`, hash).Scan(&sc.orgID, &stored, &sc.domain)
+	if errors.Is(err, sql.ErrNoRows) || (err == nil && subtle.ConstantTimeCompare([]byte(stored), []byte(hash)) != 1) {
+		return nil, unauthorized
+	}
+	if err != nil {
+		return nil, err
+	}
+	if sc.domain == "" {
+		return nil, scimErr(http.StatusForbidden, "", "Single sign-on is not set up for this organization")
+	}
+	return sc, nil
+}
+
+func (c *scimCtx) audit(action, target string) {
+	// The actor is the provider: no user, no session.
+	if _, err := c.s.st.DB.ExecContext(c.Context(), `INSERT INTO audit_events(tenant_id,time,actor_user,actor_session,action,target,client_ip,request_id)
+		VALUES(?,?,'','',?,?,?,?)`, c.orgID, store.Now(), action, target, c.s.clientIP(c.r), obs.RequestID(c.Context())); err != nil {
+		c.s.log.Error("audit: insert", "err", err, "action", action)
+	}
+}
+
+// scimUser is a directory entry and the account behind it, if any.
+type scimUser struct {
+	id, userName, externalID       string
+	givenName, familyName, display string
+	active                         bool
+	created, modified              int64
+}
+
+const scimUserColumns = `id, user_name, external_id, given_name, family_name, display_name, active, created, modified`
+
+func scanScimUser(row interface{ Scan(...any) error }) (scimUser, error) {
+	var u scimUser
+	err := row.Scan(&u.id, &u.userName, &u.externalID, &u.givenName, &u.familyName, &u.display, &u.active, &u.created, &u.modified)
+	return u, err
+}
+
+func (c *scimCtx) userJSON(u scimUser) J {
+	stamp := func(t int64) string { return time.Unix(t, 0).UTC().Format(time.RFC3339) }
+	out := J{
+		"schemas":  []string{scimUserSchema},
+		"id":       u.id,
+		"userName": u.userName,
+		"name":     J{"givenName": u.givenName, "familyName": u.familyName},
+		"active":   u.active,
+		"emails":   []J{{"value": u.userName, "type": "work", "primary": true}},
+		"meta": J{"resourceType": "User", "created": stamp(u.created), "lastModified": stamp(u.modified),
+			"location": c.base + "/Users/" + u.id},
+	}
+	if u.display != "" {
+		out["displayName"] = u.display
+	}
+	if u.externalID != "" {
+		out["externalId"] = u.externalID
+	}
+	return out
+}
+
+// sync adds an entry for each member of the organization who has an
+// address on its domain and none yet, so that the provider finds the people
+// who were here before it and matches them instead of failing to create
+// them.
+func (c *scimCtx) sync(tx *sql.Tx) error {
+	rows, err := tx.Query(`SELECT a.email, u.display_name, u.suspended FROM org_members m
+		JOIN users u ON u.id=m.user_id
+		JOIN addresses a ON a.user_id=u.id
+		WHERE m.org_id=? AND NOT EXISTS (SELECT 1 FROM scim_users s WHERE s.user_name=LOWER(a.email))`, c.orgID)
+	if err != nil {
+		return err
+	}
+	type missing struct {
+		email, name string
+		suspended   int64
+	}
+	var list []missing
+	for rows.Next() {
+		var m missing
+		if err := rows.Scan(&m.email, &m.name, &m.suspended); err != nil {
+			rows.Close()
+			return err
+		}
+		if _, domain, ok := cutLastAt(m.email); ok && strings.EqualFold(domain, c.domain) {
+			list = append(list, m)
+		}
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	now := store.Now()
+	for _, m := range list {
+		if _, err := tx.Exec(`INSERT INTO scim_users(id,org_id,user_name,display_name,active,created,modified) VALUES(?,?,?,?,?,?,?)
+			ON CONFLICT(user_name) DO NOTHING`, store.NewID(), c.orgID, strings.ToLower(m.email), m.name, boolInt(m.suspended == 0), now, now); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// account finds the member account behind an entry: the member of this
+// organization who has the entry's address.
+func (c *scimCtx) account(tx *sql.Tx, userName string) (userID string, owner bool, err error) {
+	err = tx.QueryRow(`SELECT m.user_id, m.owner FROM org_members m JOIN addresses a ON a.user_id=m.user_id
+		WHERE m.org_id=? AND LOWER(a.email)=?`, c.orgID, userName).Scan(&userID, &owner)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", false, nil
+	}
+	return
+}
+
+// apply makes the account behind an entry follow it: suspended while the
+// entry is inactive, named as the provider names it.
+func (c *scimCtx) apply(tx *sql.Tx, u scimUser) error {
+	userID, owner, err := c.account(tx, u.userName)
+	if err != nil || userID == "" {
+		return err
+	}
+	var suspended int64
+	var bySCIM bool
+	if err := tx.QueryRow(`SELECT suspended, scim_suspended FROM users WHERE id=?`, userID).Scan(&suspended, &bySCIM); err != nil {
+		return err
+	}
+	switch {
+	case !u.active && owner:
+		// The owner is the one account that must outlive a broken or
+		// mistaken provider.
+		return scimErr(http.StatusBadRequest, "mutability", "The organization's owner cannot be deactivated through SCIM")
+	case !u.active && suspended == 0:
+		if err := suspendUserTx(tx, userID); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(`UPDATE users SET scim_suspended=1 WHERE id=?`, userID); err != nil {
+			return err
+		}
+	case u.active && bySCIM:
+		if _, err := tx.Exec(`UPDATE users SET suspended=0, scim_suspended=0 WHERE id=?`, userID); err != nil {
+			return err
+		}
+	}
+	if name := scimName(u.givenName, u.familyName, u.display); name != "" && len(name) <= maxMemberNameLength {
+		// Only a single sign-on account takes its name from the provider.
+		if _, err := tx.Exec(`UPDATE users SET display_name=? WHERE id=? AND sso=1`, name, userID); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (c *scimCtx) load(tx *sql.Tx, id string) (scimUser, error) {
+	u, err := scanScimUser(tx.QueryRow(`SELECT `+scimUserColumns+` FROM scim_users WHERE org_id=? AND id=?`, c.orgID, id))
+	if errors.Is(err, sql.ErrNoRows) {
+		return u, errScimNotFound
+	}
+	return u, err
+}
+
+// scimUserBody is a User as a provider sends it. Only what this server
+// keeps is read; the rest of the core schema is accepted and dropped.
+type scimUserBody struct {
+	UserName   *string `json:"userName"`
+	ExternalID *string `json:"externalId"`
+	Name       *struct {
+		GivenName  *string `json:"givenName"`
+		FamilyName *string `json:"familyName"`
+		Formatted  *string `json:"formatted"`
+	} `json:"name"`
+	DisplayName *string `json:"displayName"`
+	Active      any     `json:"active"`
+}
+
+func (c *scimCtx) readBody(v any) error {
+	if err := json.NewDecoder(http.MaxBytesReader(c.w, c.r.Body, 1<<20)).Decode(v); err != nil {
+		return scimErr(http.StatusBadRequest, "invalidSyntax", "The request body is not valid JSON")
+	}
+	return nil
+}
+
+// scimBool reads a boolean that some providers send as a string.
+func scimBool(v any) (b, ok bool) {
+	switch t := v.(type) {
+	case bool:
+		return t, true
+	case string:
+		switch strings.ToLower(t) {
+		case "true":
+			return true, true
+		case "false":
+			return false, true
+		}
+	}
+	return false, false
+}
+
+func scimText(dst *string, v *string) error {
+	if v == nil {
+		return nil
+	}
+	t := strings.TrimSpace(*v)
+	if len(t) > scimMaxNameLength {
+		return scimErr(http.StatusBadRequest, "invalidValue", "A value is too long")
+	}
+	*dst = t
+	return nil
+}
+
+// merge applies what a body carries to an entry. replace is PUT: what the
+// body leaves out is cleared.
+func (u *scimUser) merge(b scimUserBody, replace bool) error {
+	if b.UserName != nil && !strings.EqualFold(strings.TrimSpace(*b.UserName), u.userName) {
+		// The address is the account: its keys and shares hang on it.
+		return scimErr(http.StatusBadRequest, "mutability", "userName cannot be changed")
+	}
+	if replace {
+		u.externalID, u.givenName, u.familyName, u.display, u.active = "", "", "", "", true
+	}
+	if err := scimText(&u.externalID, b.ExternalID); err != nil {
+		return err
+	}
+	if err := scimText(&u.display, b.DisplayName); err != nil {
+		return err
+	}
+	if b.Name != nil {
+		if err := scimText(&u.givenName, b.Name.GivenName); err != nil {
+			return err
+		}
+		if err := scimText(&u.familyName, b.Name.FamilyName); err != nil {
+			return err
+		}
+		if u.display == "" && b.Name.GivenName == nil && b.Name.FamilyName == nil {
+			if err := scimText(&u.display, b.Name.Formatted); err != nil {
+				return err
+			}
+		}
+	}
+	if b.Active != nil {
+		active, ok := scimBool(b.Active)
+		if !ok {
+			return scimErr(http.StatusBadRequest, "invalidValue", "active must be true or false")
+		}
+		u.active = active
+	}
+	return nil
+}
+
+func (c *scimCtx) save(tx *sql.Tx, u *scimUser) error {
+	u.modified = store.Now()
+	if _, err := tx.Exec(`UPDATE scim_users SET external_id=?, given_name=?, family_name=?, display_name=?, active=?, modified=? WHERE org_id=? AND id=?`,
+		u.externalID, u.givenName, u.familyName, u.display, boolInt(u.active), u.modified, c.orgID, u.id); err != nil {
+		return err
+	}
+	return c.apply(tx, *u)
+}
+
+// change runs an update of one entry and records what it did to access.
+func (c *scimCtx) change(id string, fn func(u *scimUser) error) (int, any, error) {
+	var u scimUser
+	var was bool
+	err := c.s.st.TxContext(c.Context(), func(tx *sql.Tx) error {
+		if err := store.Lock(tx, "org:"+c.orgID); err != nil {
+			return err
+		}
+		var err error
+		if u, err = c.load(tx, id); err != nil {
+			return err
+		}
+		was = u.active
+		if err := fn(&u); err != nil {
+			return err
+		}
+		return c.save(tx, &u)
+	})
+	if err != nil {
+		return 0, nil, err
+	}
+	switch {
+	case was && !u.active:
+		c.audit("scim.user_deactivate", "user="+u.userName)
+	case !was && u.active:
+		c.audit("scim.user_reactivate", "user="+u.userName)
+	}
+	return http.StatusOK, c.userJSON(u), nil
+}
+
+func (s *Server) scimCreateUser(c *scimCtx) (int, any, error) {
+	var b scimUserBody
+	if err := c.readBody(&b); err != nil {
+		return 0, nil, err
+	}
+	if b.UserName == nil {
+		return 0, nil, scimErr(http.StatusBadRequest, "invalidValue", "userName is required")
+	}
+	email := strings.ToLower(strings.TrimSpace(*b.UserName))
+	local, domain, ok := cutLastAt(email)
+	if !ok || local == "" || len(email) > 254 || strings.ContainsAny(email, " \t\r\n<>\"") {
+		return 0, nil, scimErr(http.StatusBadRequest, "invalidValue", "userName must be the user's email address")
+	}
+	if !strings.EqualFold(domain, c.domain) {
+		return 0, nil, scimErr(http.StatusBadRequest, "invalidValue", "userName must be an address on "+c.domain+", the organization's single sign-on domain")
+	}
+	now := store.Now()
+	u := scimUser{id: store.NewID(), userName: email, active: true, created: now, modified: now}
+	if err := u.merge(b, false); err != nil {
+		return 0, nil, err
+	}
+	err := s.st.TxContext(c.Context(), func(tx *sql.Tx) error {
+		if err := store.Lock(tx, "org:"+c.orgID); err != nil {
+			return err
+		}
+		if err := c.sync(tx); err != nil {
+			return err
+		}
+		taken := scimErr(http.StatusConflict, "uniqueness", "A user with this userName exists already")
+		var n int
+		if err := tx.QueryRow(`SELECT COUNT(*) FROM scim_users WHERE user_name=?`, email).Scan(&n); err != nil {
+			return err
+		}
+		if n > 0 {
+			return taken
+		}
+		// An account with this address that is not this organization's
+		// member (sync would have listed it) is somebody else's.
+		if err := tx.QueryRow(`SELECT COUNT(*) FROM users WHERE LOWER(name)=?1 OR id IN (SELECT user_id FROM addresses WHERE LOWER(email)=?1)`, email).Scan(&n); err != nil {
+			return err
+		}
+		if n > 0 {
+			return taken
+		}
+		_, err := tx.Exec(`INSERT INTO scim_users(id,org_id,user_name,external_id,given_name,family_name,display_name,active,created,modified)
+			VALUES(?,?,?,?,?,?,?,?,?,?)`, u.id, c.orgID, u.userName, u.externalID, u.givenName, u.familyName, u.display, boolInt(u.active), now, now)
+		return err
+	})
+	if err != nil {
+		return 0, nil, err
+	}
+	c.audit("scim.user_provision", "user="+u.userName)
+	c.w.Header().Set("Location", c.base+"/Users/"+u.id)
+	return http.StatusCreated, c.userJSON(u), nil
+}
+
+func (s *Server) scimGetUser(c *scimCtx) (int, any, error) {
+	var u scimUser
+	err := s.st.TxContext(c.Context(), func(tx *sql.Tx) (err error) {
+		u, err = c.load(tx, c.r.PathValue("id"))
+		return err
+	})
+	if err != nil {
+		return 0, nil, err
+	}
+	return http.StatusOK, c.userJSON(u), nil
+}
+
+func (s *Server) scimReplaceUser(c *scimCtx) (int, any, error) {
+	var b scimUserBody
+	if err := c.readBody(&b); err != nil {
+		return 0, nil, err
+	}
+	return c.change(c.r.PathValue("id"), func(u *scimUser) error { return u.merge(b, true) })
+}
+
+// scimPatchUser applies a PatchOp. Providers send two shapes: a path with a
+// value ({"op":"replace","path":"active","value":false}) and no path with
+// an object of attributes ({"op":"replace","value":{"active":false}}).
+func (s *Server) scimPatchUser(c *scimCtx) (int, any, error) {
+	var req struct {
+		Operations []struct {
+			Op    string          `json:"op"`
+			Path  string          `json:"path"`
+			Value json.RawMessage `json:"value"`
+		} `json:"Operations"`
+	}
+	if err := c.readBody(&req); err != nil {
+		return 0, nil, err
+	}
+	if len(req.Operations) == 0 {
+		return 0, nil, scimErr(http.StatusBadRequest, "invalidSyntax", "Operations is required")
+	}
+	return c.change(c.r.PathValue("id"), func(u *scimUser) error {
+		for _, op := range req.Operations {
+			kind := strings.ToLower(op.Op)
+			if kind != "replace" && kind != "add" && kind != "remove" {
+				return scimErr(http.StatusBadRequest, "invalidSyntax", "Unknown operation "+op.Op)
+			}
+			var b scimUserBody
+			if op.Path == "" {
+				if kind == "remove" {
+					return scimErr(http.StatusBadRequest, "noTarget", "remove needs a path")
+				}
+				if err := json.Unmarshal(op.Value, &b); err != nil {
+					return scimErr(http.StatusBadRequest, "invalidValue", "The value must be an object of attributes")
+				}
+			} else {
+				var text *string
+				var raw any
+				if kind != "remove" {
+					if err := json.Unmarshal(op.Value, &raw); err != nil {
+						return scimErr(http.StatusBadRequest, "invalidValue", "Invalid value")
+					}
+					if t, ok := raw.(string); ok {
+						text = &t
+					}
+				} else {
+					empty := ""
+					text = &empty
+				}
+				name := func(given, family *string) {
+					b.Name = &struct {
+						GivenName  *string `json:"givenName"`
+						FamilyName *string `json:"familyName"`
+						Formatted  *string `json:"formatted"`
+					}{GivenName: given, FamilyName: family}
+				}
+				switch strings.ToLower(strings.TrimPrefix(op.Path, scimUserSchema+":")) {
+				case "active":
+					if kind == "remove" {
+						return scimErr(http.StatusBadRequest, "mutability", "active cannot be removed")
+					}
+					b.Active = raw
+				case "username":
+					if text == nil || kind == "remove" {
+						return scimErr(http.StatusBadRequest, "mutability", "userName cannot be changed")
+					}
+					b.UserName = text
+				case "externalid":
+					b.ExternalID = text
+				case "displayname":
+					b.DisplayName = text
+				case "name.givenname":
+					name(text, nil)
+				case "name.familyname":
+					name(nil, text)
+				default:
+					// An attribute this server does not keep (title, phone
+					// numbers, a second email): nothing to change.
+					continue
+				}
+				if b.Active == nil && text == nil {
+					return scimErr(http.StatusBadRequest, "invalidValue", "The value must be a string")
+				}
+			}
+			if err := u.merge(b, false); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}
+
+// scimDeleteUser removes an entry. The account behind it is suspended, not
+// deleted: its files are encrypted to keys nobody else holds, so a delete
+// the provider sent by mistake could not be undone. An administrator
+// deletes the user in the web app when that is meant.
+func (s *Server) scimDeleteUser(c *scimCtx) (int, any, error) {
+	var u scimUser
+	err := s.st.TxContext(c.Context(), func(tx *sql.Tx) error {
+		if err := store.Lock(tx, "org:"+c.orgID); err != nil {
+			return err
+		}
+		var err error
+		if u, err = c.load(tx, c.r.PathValue("id")); err != nil {
+			return err
+		}
+		u.active = false
+		if err := c.apply(tx, u); err != nil {
+			return err
+		}
+		_, err = tx.Exec(`DELETE FROM scim_users WHERE org_id=? AND id=?`, c.orgID, u.id)
+		return err
+	})
+	if err != nil {
+		return 0, nil, err
+	}
+	c.audit("scim.user_remove", "user="+u.userName)
+	return http.StatusNoContent, nil, nil
+}
+
+// scimFilter reads the one kind of filter providers use to match users:
+// `userName eq "x"` or `externalId eq "x"`.
+func scimFilter(f string) (column, value string, err error) {
+	f = strings.TrimSpace(f)
+	if f == "" {
+		return "", "", nil
+	}
+	bad := scimErr(http.StatusBadRequest, "invalidFilter", `Only userName eq "..." and externalId eq "..." filters are supported`)
+	parts := strings.SplitN(f, " ", 3)
+	if len(parts) != 3 || !strings.EqualFold(parts[1], "eq") {
+		return "", "", bad
+	}
+	value = strings.TrimSpace(parts[2])
+	if len(value) < 2 || value[0] != '"' || value[len(value)-1] != '"' {
+		return "", "", bad
+	}
+	if err := json.Unmarshal([]byte(value), &value); err != nil {
+		return "", "", bad
+	}
+	switch strings.ToLower(strings.TrimPrefix(parts[0], scimUserSchema+":")) {
+	case "username":
+		return "user_name", strings.ToLower(value), nil
+	case "externalid":
+		return "external_id", value, nil
+	}
+	return "", "", bad
+}
+
+func scimPage(r *http.Request) (start, count int) {
+	start, count = 1, scimPageSize
+	if n, err := strconv.Atoi(r.URL.Query().Get("startIndex")); err == nil && n > 1 {
+		start = n
+	}
+	if n, err := strconv.Atoi(r.URL.Query().Get("count")); err == nil && n >= 0 {
+		count = min(n, scimMaxPageSize)
+	}
+	return
+}
+
+func (s *Server) scimListUsers(c *scimCtx) (int, any, error) {
+	column, value, err := scimFilter(c.r.URL.Query().Get("filter"))
+	if err != nil {
+		return 0, nil, err
+	}
+	start, count := scimPage(c.r)
+	where, args := `org_id=?`, []any{c.orgID}
+	if column != "" {
+		where += ` AND ` + column + `=?`
+		args = append(args, value)
+	}
+	list := []J{}
+	var total int
+	err = s.st.TxContext(c.Context(), func(tx *sql.Tx) error {
+		if err := store.Lock(tx, "org:"+c.orgID); err != nil {
+			return err
+		}
+		if err := c.sync(tx); err != nil {
+			return err
+		}
+		list = list[:0] // the transaction may run again
+		if err := tx.QueryRow(`SELECT COUNT(*) FROM scim_users WHERE `+where, args...).Scan(&total); err != nil {
+			return err
+		}
+		rows, err := tx.Query(`SELECT `+scimUserColumns+` FROM scim_users WHERE `+where+` ORDER BY created, id LIMIT ? OFFSET ?`,
+			append(args, count, start-1)...)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			u, err := scanScimUser(rows)
+			if err != nil {
+				return err
+			}
+			list = append(list, c.userJSON(u))
+		}
+		return rows.Err()
+	})
+	if err != nil {
+		return 0, nil, err
+	}
+	return http.StatusOK, J{"schemas": []string{scimListSchema}, "totalResults": total, "startIndex": start,
+		"itemsPerPage": len(list), "Resources": list}, nil
+}
+
+// scimListGroups answers providers that ask for groups before pushing
+// users: there are none to manage here.
+func (s *Server) scimListGroups(c *scimCtx) (int, any, error) {
+	start, _ := scimPage(c.r)
+	return http.StatusOK, J{"schemas": []string{scimListSchema}, "totalResults": 0, "startIndex": start,
+		"itemsPerPage": 0, "Resources": []J{}}, nil
+}
+
+func (s *Server) scimServiceProviderConfig(c *scimCtx) (int, any, error) {
+	off := J{"supported": false}
+	return http.StatusOK, J{
+		"schemas":        []string{"urn:ietf:params:scim:schemas:core:2.0:ServiceProviderConfig"},
+		"patch":          J{"supported": true},
+		"bulk":           J{"supported": false, "maxOperations": 0, "maxPayloadSize": 0},
+		"filter":         J{"supported": true, "maxResults": scimMaxPageSize},
+		"changePassword": off, "sort": off, "etag": off,
+		"authenticationSchemes": []J{{"type": "oauthbearertoken", "name": "Bearer token",
+			"description": "The token made on the organization's Single sign-on page", "primary": true}},
+		"meta": J{"resourceType": "ServiceProviderConfig", "location": c.base + "/ServiceProviderConfig"},
+	}, nil
+}
+
+func (s *Server) scimResourceTypes(c *scimCtx) (int, any, error) {
+	user := J{
+		"schemas": []string{"urn:ietf:params:scim:schemas:core:2.0:ResourceType"},
+		"id":      "User", "name": "User", "endpoint": "/Users", "description": "A user of the organization",
+		"schema": scimUserSchema,
+		"meta":   J{"resourceType": "ResourceType", "location": c.base + "/ResourceTypes/User"},
+	}
+	return http.StatusOK, J{"schemas": []string{scimListSchema}, "totalResults": 1, "startIndex": 1, "itemsPerPage": 1, "Resources": []J{user}}, nil
+}
+
+func (s *Server) scimSchemas(c *scimCtx) (int, any, error) {
+	attr := func(name, kind, mutability string, required bool) J {
+		return J{"name": name, "type": kind, "multiValued": false, "required": required, "caseExact": false,
+			"mutability": mutability, "returned": "default", "uniqueness": "none"}
+	}
+	userName := attr("userName", "string", "immutable", true)
+	userName["uniqueness"] = "server"
+	name := attr("name", "complex", "readWrite", false)
+	name["subAttributes"] = []J{attr("givenName", "string", "readWrite", false), attr("familyName", "string", "readWrite", false)}
+	user := J{
+		"schemas": []string{"urn:ietf:params:scim:schemas:core:2.0:Schema"},
+		"id":      scimUserSchema, "name": "User", "description": "A user of the organization",
+		"attributes": []J{userName, name, attr("displayName", "string", "readWrite", false), attr("active", "boolean", "readWrite", false)},
+		"meta":       J{"resourceType": "Schema", "location": c.base + "/Schemas/" + scimUserSchema},
+	}
+	return http.StatusOK, J{"schemas": []string{scimListSchema}, "totalResults": 1, "startIndex": 1, "itemsPerPage": 1, "Resources": []J{user}}, nil
+}

@@ -105,6 +105,13 @@ jobs:
           test "$(curl -sk -o /dev/null -w '%{http_code}' --resolve drive.vaultdrive.localhost:443:127.0.0.1 https://drive.vaultdrive.localhost/assets/office/x2t/x2t.wasm)" = 200
           test "$(curl -sk -o /dev/null -w '%{http_code}' --resolve drive.vaultdrive.localhost:443:127.0.0.1 https://drive.vaultdrive.localhost/assets/office/templates/blank.xlsx)" = 200
           curl -sk -o /dev/null -D - -H 'Accept-Encoding: br' --resolve drive.vaultdrive.localhost:443:127.0.0.1 https://drive.vaultdrive.localhost/assets/office/x2t/x2t.wasm | grep -qi '^content-encoding: br'
+          # Its own host, office.<domain>, with its policy (web/office/README.md, "Security").
+          o=office.vaultdrive.localhost
+          check $o /assets/office/editor.html 'api.js?v='
+          curl -sk -o /dev/null -D - --resolve $o:443:127.0.0.1 https://$o/assets/office/editor.html | grep -i '^content-security-policy:' | grep -q "connect-src 'self' blob: data:;.*frame-ancestors 'self' drive.vaultdrive.localhost"
+          test "$(curl -sk -o /dev/null -w '%{http_code}' --resolve $o:443:127.0.0.1 https://$o/)" = 404
+          test "$(curl -sk -o /dev/null -w '%{http_code}' --resolve $o:443:127.0.0.1 https://$o/assets/office/oo/document_editor_service_worker.js)" = 404
+          curl -sk -o /dev/null -D - --resolve drive.vaultdrive.localhost:443:127.0.0.1 https://drive.vaultdrive.localhost/ | grep -i '^content-security-policy:' | grep -q 'frame-src .*\*\.vaultdrive\.localhost'
       - name: Caddy log
         if: always()
         run: docker logs web 2>&1 | tail -50 || true

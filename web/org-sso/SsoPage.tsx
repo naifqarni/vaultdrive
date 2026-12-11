@@ -37,6 +37,124 @@ const Row = ({ label, children }: { label: string; children: React.ReactNode }) 
     </SettingsLayout>
 );
 
+interface ScimStatus {
+    State: 0 | 1;
+    SCIMBaseURL: string;
+    Users: number;
+}
+
+// User provisioning (SCIM): the identity provider tells the server who the organization's
+// users are. The token is made here, in the browser, and shown once; the server keeps a hash.
+const ScimSection = () => {
+    const api = useApi();
+    const { createNotification } = useNotifications();
+    const [scim, setScim] = useState<ScimStatus>();
+    const [token, setToken] = useState('');
+    const [working, withWorking] = useLoading();
+
+    useEffect(() => {
+        const ac = new AbortController();
+        void api<ScimStatus>({ url: 'core/v4/organizations/scim', method: 'get', signal: ac.signal })
+            .then(setScim)
+            .catch(() => undefined);
+        return () => ac.abort();
+    }, []);
+
+    if (!scim) {
+        return null;
+    }
+
+    const generate = async () => {
+        const bytes = crypto.getRandomValues(new Uint8Array(32));
+        const Password = btoa(String.fromCharCode(...bytes))
+            .replace(/\+/g, '-')
+            .replace(/\//g, '_')
+            .replace(/=+$/, '');
+        setScim(
+            await api<ScimStatus>(
+                scim.State
+                    ? { url: 'core/v4/organizations/scim', method: 'put', data: { State: 1, Password } }
+                    : { url: 'core/v4/organizations/scim', method: 'post', data: { Password } }
+            )
+        );
+        setToken(Password);
+        createNotification({ text: c('vd:OrgSSO').t`User provisioning is on` });
+    };
+
+    const turnOff = async () => {
+        setScim(await api<ScimStatus>({ url: 'core/v4/organizations/scim', method: 'put', data: { State: 0 } }));
+        setToken('');
+        createNotification({ text: c('vd:OrgSSO').t`User provisioning is off` });
+    };
+
+    return (
+        <div className="mt-8" data-testid="org-scim">
+            <h3 className="text-bold text-rg mb-2">{c('vd:OrgSSO').t`User provisioning (SCIM)`}</h3>
+            <SettingsParagraph>
+                {c('vd:OrgSSO')
+                    .t`Let your identity provider manage who has an account. While this is on, only people your provider has assigned get an account when they first sign in, and deactivating someone there ends their access here at once. Their files are kept until an administrator deletes the user.`}
+            </SettingsParagraph>
+            <Row label={c('vd:OrgSSO').t`Status`}>
+                <span data-testid="org-scim-status">{scim.State ? c('vd:OrgSSO').t`On` : c('vd:OrgSSO').t`Off`}</span>
+            </Row>
+            {!!scim.State && (
+                <>
+                    <Row label={c('vd:OrgSSO').t`SCIM base URL`}>
+                        <code className="user-select text-break" data-testid="org-scim-url">
+                            {scim.SCIMBaseURL}
+                        </code>
+                    </Row>
+                    <Row label={c('vd:OrgSSO').t`SCIM token`}>
+                        {token ? (
+                            <>
+                                <code className="user-select text-break" data-testid="org-scim-token">
+                                    {token}
+                                </code>
+                                <div className="color-weak text-sm">
+                                    {c('vd:OrgSSO')
+                                        .t`Copy the token into your identity provider now. It is not shown again.`}
+                                </div>
+                            </>
+                        ) : (
+                            <span className="color-weak" data-testid="org-scim-token-hidden">
+                                {c('vd:OrgSSO')
+                                    .t`The token is hidden. If you lost it, make a new one and update your identity provider.`}
+                            </span>
+                        )}
+                    </Row>
+                    <Row label={c('vd:OrgSSO').t`People in the directory`}>
+                        <span data-testid="org-scim-users">{scim.Users}</span>
+                    </Row>
+                </>
+            )}
+            <Row label="">
+                <div className="flex gap-2">
+                    <Button
+                        color="norm"
+                        shape={scim.State ? 'outline' : 'solid'}
+                        loading={working}
+                        onClick={() => void withWorking(generate()).catch(() => undefined)}
+                        data-testid="org-scim-generate"
+                    >
+                        {scim.State ? c('vd:OrgSSO').t`Make a new token` : c('vd:OrgSSO').t`Turn on provisioning`}
+                    </Button>
+                    {!!scim.State && (
+                        <Button
+                            color="danger"
+                            shape="outline"
+                            disabled={working}
+                            onClick={() => void withWorking(turnOff()).catch(() => undefined)}
+                            data-testid="org-scim-off"
+                        >
+                            {c('vd:OrgSSO').t`Turn off provisioning`}
+                        </Button>
+                    )}
+                </div>
+            </Row>
+        </div>
+    );
+};
+
 const SsoPage = (_: { app: APP_NAMES }) => {
     const api = useApi();
     const { createNotification } = useNotifications();
@@ -199,6 +317,7 @@ const SsoPage = (_: { app: APP_NAMES }) => {
                     </Button>
                 </Row>
             </form>
+            <ScimSection />
         </SettingsSectionWide>
     );
 };

@@ -11,7 +11,7 @@ Drive app (Proton's, patched by web/scripts/office.mjs)
      | 1. downloads and decrypts the file with the Drive SDK
      | 2. postMessage: the plain bytes                      ^ 4. postMessage: the edited file
      v                                                      |
-  /assets/office/editor.html       editor.js (same origin, in a frame)
+  office.<domain>/assets/office/editor.html   editor.js (its own origin, in a sandboxed frame)
      3. x2t (WebAssembly) converts .xlsx to the editor's own format, ONLYOFFICE edits it,
         x2t converts it back
      5. the Drive app encrypts and uploads it as a new revision of the same file
@@ -50,6 +50,96 @@ relay's encrypted messages (below).
 `web/build.sh` and `e2e/scripts/build-client.sh` run `office.mjs` and `install.sh`. The editor
 adds about 850 MB to the vaultdrive-web image (550 MB with the dictionaries, plus Brotli copies, which Caddy serves to
 browsers that accept them).
+
+## Security
+
+The editor holds every file it opens decrypted, so it is the most sensitive part of the web
+app. What protects that plaintext:
+
+- **Its own origin.** Drive at `drive.<domain>` frames the editor from `office.<domain>`
+  (`officeEditorOrigin` in `drive/officeFiles.ts`; Drive on `localhost` frames
+  `office.localhost`). The editor shares no localStorage, IndexedDB, cookies or keys with Drive
+  and cannot read Drive's page: the session, the user's keys and other files stay out of its
+  reach. The office host serves only `/assets/office/*` and the co-editing relay's websocket;
+  everything else there is a 404. A host that has no office host (the single-host
+  `deploy/Caddyfile`, Drive on an IP address) frames the editor from Drive's own origin; the
+  network rules below still hold there, the storage separation does not.
+- **No way out.** Every response for `/assets/office/*` carries a Content-Security-Policy
+  (`office_headers` in `web/Caddyfile`, the same in `deploy/Caddyfile` and
+  `deploy/proxy/Caddyfile`, checked by `deploy/caddyfile_test.go`; `editor.html` repeats it in a
+  `<meta>`): scripts, styles, fonts, images, media, frames, workers and connections only from the
+  editor's own host, `blob:` and `data:`; no objects, forms or base URL; `frame-ancestors` names
+  Drive's host. So neither the editor nor a document can fetch or send anything elsewhere: no
+  third-party fonts, analytics or update checks, no tracking pixels. Drive's own pages carry
+  `frame-src` for its own hosts only (`drive_frames`), so even a compromised editor cannot
+  navigate its frame to another site with a document in the URL.
+- **A sandboxed frame.** `sandbox="allow-scripts allow-same-origin allow-modals"`: no popups,
+  downloads, top-level navigation or form submissions. `referrerpolicy="no-referrer"`;
+  only `clipboard-write` is delegated.
+- **Checked messages.** The editor answers only the Drive origin named in its URL
+  (`#parent=<origin>`), and only if that is `drive.<same domain>` (or its own origin on a single
+  host); it posts only to that origin. Drive accepts messages only from the editor's origin and
+  frame.
+- **Nothing extra switched on.** Plugins, macros (and the macro editor, which `install.sh` leaves
+  out), help, feedback and "about" are off; "image from URL" is hidden and the mock server
+  answers no address it does not hold. Links in a document open only when the person clicks one:
+  the editor asks Drive, which shows the address and asks before opening it in a new tab
+  (`noopener`, `noreferrer`).
+- **Linked content dropped.** Pictures, templates, frames, objects and media that an .docx, .xlsx
+  or .pptx links to by address (external relationships) are removed before the import
+  (`dropExternalLinks`). The CSP would block them anyway, but x2t hangs for good on a linked
+  picture, so such a file froze the tab.
+- **Nothing left behind.** ONLYOFFICE keeps settings and a few recent items in localStorage. On
+  its own origin the editor clears all of that origin's storage (localStorage, sessionStorage,
+  IndexedDB, Cache Storage, service workers) when it starts and when it closes; on Drive's origin
+  it removes only the keys it added. Its service worker is never registered (the file is left
+  out and answered with a 404). The file itself lives only in memory and `blob:` URLs, and x2t's
+  in-memory working directory is emptied after each conversion.
+- **The server sees ciphertext only.** Saves are encrypted by Drive before upload; co-editing
+  messages are AES-GCM encrypted under a key derived from the file's content key (see
+  "Co-editing" and docs/office-relay.md). The server's access log records route patterns, never
+  query strings or bodies.
+
+`e2e/tests/office-isolation.spec.ts` checks all of this in the real web client, on both setups:
+it opens .docx, .xlsx and .pptx files that point at a canary web server in every way the formats
+allow, then runs, inside the editor's frames, what an exploit would (fetch, XHR, beacons,
+images, websockets, scripts, styles, fonts, frames, workers, popups, prefetch, navigating away),
+and fails on any request outside Drive's and the editor's origins, any request from the editor
+to another origin, any hit on the canary, a missing policy, an editor that can read Drive's
+storage, or plaintext left in either origin's storage after closing. `office-coedit.spec.ts`
+checks that no frame on the relay and no file the server writes (database, blocks, logs) holds
+the typed text.
+
+Known limits:
+
+- **The editor is not ours.** It is CryptPad's build of ONLYOFFICE (about 300 MB of minified
+  JavaScript and WebAssembly) and runs with the plaintext. The CSP, the separate origin and the
+  sandbox limit what a bug or a malicious build could do with it: it could still show or save
+  wrong content, or put the open document into the co-editing relay as plaintext (which other
+  editors of the same file, and the server, would then see), but it cannot reach other files,
+  the session or another host. `script-src` allows `'unsafe-inline'` and `'unsafe-eval'`, which
+  ONLYOFFICE needs.
+- **Co-editing integrity.** The relay cannot read or forge messages, but it orders them, so it
+  could drop, delay or replay them within one file's room. The messages are not bound to a
+  sequence number.
+- **Clipboard.** Copying from a document puts its text on the system clipboard, as in any editor.
+- **The single-host setup** (one host for everything) has no storage separation, as above.
+
+## Updating the editor
+
+`install.sh` downloads CryptPad's release builds of the editor and x2t and refuses them unless
+their SHA-512 matches the pinned sums. We do not build them ourselves, so a new version is
+trusted at the moment its sums are pinned. When bumping:
+
+1. Take the versions and sums from CryptPad's own installer for the same release
+   (`install-onlyoffice.sh` in https://github.com/cryptpad/cryptpad), and check that the release
+   tags in cryptpad/onlyoffice-editor and cryptpad/onlyoffice-x2t-wasm point at commits in those
+   repositories' history.
+2. Compare the new build with the old for new network code: `grep -rhoE "https?://[a-z0-9.-]+"`
+   over `oo/web-apps/apps` and `oo/sdkjs`, and look for new `serviceWorker`, `WebSocket`,
+   `sendBeacon` and `fetch(` uses.
+3. Run `e2e/tests/office-isolation.spec.ts`, `office.spec.ts` and `office-coedit.spec.ts`. The
+   CSP still blocks anything new at run time, and the isolation tests fail if the editor tries.
 
 ## Licensing
 

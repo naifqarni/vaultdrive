@@ -61,6 +61,7 @@ var orgHostLabels = map[string]bool{
 	"sheets": true, "photos": true, "calendar": true, "mail": true, "contacts": true,
 	"pass": true, "vpn": true, "wallet": true, "lumo": true,
 	"drive-api": true, "account-api": true, "docs-api": true,
+	"office": true, // the office editor, web/office
 }
 
 // orgHostCache is this node's copy of the verified domains, so that
