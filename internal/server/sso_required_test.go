@@ -1,12 +1,10 @@
 package server_test
 
 import (
-	"encoding/base64"
 	"net/url"
 	"strings"
 	"testing"
 
-	"github.com/ProtonMail/go-srp"
 	"github.com/naifqarni/vaultdrive/internal/account"
 	"github.com/naifqarni/vaultdrive/internal/server"
 )
@@ -63,6 +61,13 @@ func TestRequireSingleSignOn(t *testing.T) {
 		}
 	}
 
+	phrase := setPhrase(t, carol, "/core/v4/settings/mnemonic", carol.proof("correct horse"))
+	// Dave's session is not about the policy and stays.
+	dave := c.as("", "")
+	if status, res := dave.login("dave", "correct horse"); status != 200 {
+		t.Fatalf("login dave: %v", res)
+	}
+
 	// An administrator turns the policy on; the other settings stay.
 	change := J{"Issuer": idp.URL, "ClientID": "vaultdrive", "ClientSecret": ""}
 	carol.refused("PUT", "/core/v4/organizations/sso", merge(change, J{"Required": true}), 403, 2011)
@@ -76,6 +81,9 @@ func TestRequireSingleSignOn(t *testing.T) {
 		t.Fatalf("the operator's change dropped the policy: %v", set)
 	}
 
+	dave.ok("GET", "/core/v4/users", nil)
+	alice.ok("GET", "/core/v4/users", nil)
+
 	// Who it is about: carol, and nobody else.
 	for _, email := range []string{"alice@acme.test", "dave@contractor.test", "mallory@acme.test"} {
 		if !password(email) {
@@ -88,26 +96,9 @@ func TestRequireSingleSignOn(t *testing.T) {
 	// A client that insists on a password is refused, with the reason.
 	anon.refused("POST", "/core/v4/auth/info", J{"Username": "carol", "Intent": "Proton"}, 422, 2011)
 	anon.refused("POST", "/core/v4/auth/info", J{"Username": "carol@acme.test", "Intent": "Proton"}, 422, 2011)
-	// Her open session can still prove its password, to finish what it was doing.
-	reauth := carol.ok("POST", "/core/v4/auth/info", J{"Intent": "Proton"})
-	if reauth["Modulus"] == nil {
-		t.Fatal("a signed-in member cannot confirm their password")
-	}
-	// But that challenge does not start a new password session.
-	auth, err := srp.NewAuth(int(reauth["Version"].(float64)), "carol", []byte("correct horse"),
-		reauth["Salt"].(string), reauth["Modulus"].(string), reauth["ServerEphemeral"].(string))
-	if err != nil {
-		t.Fatal(err)
-	}
-	proofs, err := auth.GenerateProofs(2048)
-	if err != nil {
-		t.Fatal(err)
-	}
-	carol.refused("POST", "/core/v4/auth", J{"Username": "carol", "SRPSession": reauth["SRPSession"],
-		"ClientEphemeral": base64.StdEncoding.EncodeToString(proofs.ClientEphemeral),
-		"ClientProof":     base64.StdEncoding.EncodeToString(proofs.ClientProof)}, 422, 2011)
+	// Her open password session ended when the policy came on.
+	carol.refused("GET", "/core/v4/users", nil, 401, 401)
 	// Nor does a recovery phrase she set while she still had a password.
-	phrase := setPhrase(t, carol, "/core/v4/settings/mnemonic", carol.proof("correct horse"))
 	minfo := anon.ok("POST", "/auth/v4/mnemonic/info", J{"Username": "carol"})
 	anon.refused("POST", "/auth/v4/mnemonic", merge(srpAnswer(t, minfo, "carol", phrase), J{"Username": "carol"}), 422, 2011)
 	// The provider vouching for someone in another organization changes nothing.
