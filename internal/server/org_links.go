@@ -617,3 +617,31 @@ func (s *Server) putSharingPolicy(c *ctx) (J, error) {
 	}
 	return s.sharingPolicyJSON(m.id)
 }
+
+// checkCalendarShare is checkDirectShare for a calendar or its events: the
+// rules come from the caller's tenant and from the tenant of the calendar's
+// owner when that is another one (an admin member from a linked
+// organization), since a calendar is not a share of a volume.
+func (s *Server) checkCalendarShare(c *ctx, q querier, inviteeID, calendarID string) error {
+	tenants := []string{c.tenantID}
+	var owner string
+	err := q.QueryRow(`SELECT owner_user_id FROM calendars WHERE id=?`, calendarID).Scan(&owner)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return err
+	}
+	if owner != "" {
+		t, err := tenantOf(q, owner)
+		if err != nil {
+			return err
+		}
+		if t != c.tenantID {
+			tenants = append(tenants, t)
+		}
+	}
+	for _, from := range tenants {
+		if err := s.checkDirectShareFrom(q, from, inviteeID, calendarID); err != nil {
+			return err
+		}
+	}
+	return nil
+}

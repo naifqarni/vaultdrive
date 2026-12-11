@@ -360,7 +360,7 @@ func (s *Server) inviteCalendarMember(c *ctx, tx *sql.Tx, me *calMember, calID, 
 		}
 		return nil, errNoAccount
 	}
-	if err := s.checkDirectShare(c, tx, inviteeID, calID); err != nil {
+	if err := s.checkCalendarShare(c, tx, inviteeID, calID); err != nil {
 		return nil, err
 	}
 	if g, err := guestHost(tx, inviteeID); err != nil {
