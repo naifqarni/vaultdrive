@@ -15699,6 +15699,86 @@
 ],
 "Cancel": [
 "إلغاء"
+],
+"Move paused": [
+"توقف النقل مؤقتًا"
+],
+"Moving files from your old drive": [
+"نقل الملفات من محركك القديم"
+],
+"Files are encrypted on this device. What was already moved is kept: continue at any time.": [
+"تُشفَّر الملفات على هذا الجهاز. ما نُقل يبقى محفوظًا: تابع متى شئت."
+],
+"Files are encrypted on this device. Keep this tab open until the move is complete.": [
+"تُشفَّر الملفات على هذا الجهاز. أبقِ هذه الصفحة مفتوحة حتى يكتمل النقل."
+],
+"Name": [
+"الاسم"
+],
+"Status": [
+"الحالة"
+],
+"Size": [
+"الحجم"
+],
+"Encrypting ${ filePct }%": [
+"تشفير ${ filePct }%"
+],
+"Waiting": [
+"بالانتظار"
+],
+"Already here": [
+"موجود مسبقًا"
+],
+"Done": [
+"تم"
+],
+"and ${ olderDone } more done": [
+"و${ olderDone } ملفات أخرى تمت"
+],
+"Move complete": [
+"اكتمل النقل"
+],
+"Your files are in My files, in the same folders as in your old drive.": [
+"ملفاتك في ملفاتي، في المجلدات نفسها كما في محركك القديم."
+],
+"Open My files": [
+"افتح ملفاتي"
+],
+"Files": [
+"الملفات"
+],
+"Folders": [
+"المجلدات"
+],
+"Total size": [
+"الحجم الكلي"
+],
+"Shares made again": [
+"مشاركات أُعيدت"
+],
+"All files were encrypted on this device. The access to your old drive was removed.": [
+"شُفّرت كل الملفات على هذا الجهاز. وأُزيل الوصول إلى محركك القديم."
+],
+"less than a minute left": [
+"أقل من دقيقة متبقية"
+],
+"about ${ minutes } minute left": [
+"أقل من دقيقة متبقية",
+"نحو دقيقة متبقية",
+"نحو دقيقتين متبقيتين",
+"نحو ${ minutes } دقائق متبقية",
+"نحو ${ minutes } دقيقة متبقية",
+"نحو ${ minutes } دقيقة متبقية"
+],
+"about ${ hours } h ${ rest } min left": [
+"نحو ${ hours } س ${ rest } د متبقية"
+],
+"Pause": [
+"إيقاف مؤقت"
+],
+"Encrypting": [
+"تشفير"
 ]
 },
 "vd:OutsideSharing": {
