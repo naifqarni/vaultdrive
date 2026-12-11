@@ -272,7 +272,16 @@ func (s *Server) ncGetState(c *ctx) (J, error) {
 	if err != nil {
 		return nil, err
 	}
-	return s.ncStateJSON(st), nil
+	out := s.ncStateJSON(st)
+	// A guest has no storage of its own to move files into (guests.go):
+	// neither asked at first sign-in nor offered the page.
+	if g, err := guestHost(c.db(), c.userID); err != nil {
+		return nil, err
+	} else if g != "" {
+		m := out["Migration"].(J)
+		m["Available"], m["Prompt"] = false, false
+	}
+	return out, nil
 }
 
 // ncPutState records the user's answer and the progress the browser reports.

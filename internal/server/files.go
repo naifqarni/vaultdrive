@@ -345,6 +345,7 @@ func (s *Server) requestBlockUpload(c *ctx) (J, error) {
 		if err := c.db().QueryRow(`SELECT email FROM addresses WHERE id=? AND user_id=?`, *req.AddressID, c.userID).Scan(&email); err != nil {
 			return nil, errf(422, codeInvalidValue, "Unknown address")
 		}
+		email.String = publicEmail(email.String)
 	}
 	base := c.baseURL()
 	var uploadLinks, thumbLinks []J

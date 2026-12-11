@@ -70,14 +70,16 @@ var orgEventNames = map[string]struct {
 	"organization.guest_create":           {"Guest account created", 0},
 	"organization.guest_remove":           {"Guest account removed", 0},
 	"drive.share_outside_refused":         {"Sharing outside the organization refused", 0},
+	"drive.public_link_refused":           {"Public link refused by the organization's policy", 0},
+	"organization.link_access_revoked":    {"Access between unlinked organizations removed", 0},
 	"organization.sso_change":             {"Single sign-on settings changed", 0},
 	"sso.member_converted":                {"User moved to single sign-on", 0},
+	"sso.member_created":                  {"User created by single sign-on", 0},
 	"organization.scim_change":            {"User provisioning (SCIM) settings changed", 0},
 	"scim.user_provision":                 {"User provisioned by the identity provider", 0},
 	"scim.user_deactivate":                {"User deactivated by the identity provider", 0},
 	"scim.user_reactivate":                {"User reactivated by the identity provider", 0},
 	"scim.user_remove":                    {"User removed by the identity provider", 0},
-	"sso.member_created":                  {"User created by single sign-on", 0},
 
 	"drive.org_volume_create":   {"Shared drive created", 0},
 	"drive.share_create":        {"Item shared", 0},
@@ -217,6 +219,7 @@ func (s *Server) orgEventRows(c *ctx, where string, args []any, asc bool, limit,
 		if err := rows.Scan(&r.at, &r.action, &r.target, &r.ip, &r.email, &r.display); err != nil {
 			return nil, 0, err
 		}
+		r.email, r.display = publicEmail(r.email), publicEmail(r.display)
 		out = append(out, r)
 	}
 	return out, total, rows.Err()

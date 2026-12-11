@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net"
 	"net/url"
 	"strings"
 	"time"
@@ -257,7 +258,9 @@ func appURLFrom(base, app string) string {
 		return base
 	}
 	labels := strings.Split(u.Hostname(), ".")
-	if len(labels) >= 3 {
+	// An IP address has no app label to swap: http://192.168.1.5 must not
+	// become http://drive.168.1.5.
+	if len(labels) >= 3 && net.ParseIP(u.Hostname()) == nil {
 		labels[0] = app
 		host := strings.Join(labels, ".")
 		if p := u.Port(); p != "" {
