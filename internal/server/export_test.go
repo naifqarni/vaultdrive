@@ -3,6 +3,8 @@ package server
 import (
 	"context"
 	"database/sql"
+
+	"github.com/naifqarni/vaultdrive/internal/officerelay"
 )
 
 // SetMaxPendingSRP lowers the cap on pending SRP challenges for a test and
@@ -43,3 +45,7 @@ func (s *Server) VerifyAuditChain(tenant string) (intact bool, firstSeq, lastSeq
 	r, err := s.verifyAuditChain(context.Background(), tenant)
 	return r.Intact, r.FirstSeq, r.LastSeq, r.Problem, err
 }
+
+// OfficeHub exposes the office co-editing relay, for tests to shorten its
+// timings before the first connection.
+func (s *Server) OfficeHub() *officerelay.Hub { return s.office }

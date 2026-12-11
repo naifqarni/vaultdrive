@@ -33,6 +33,12 @@ the profile in force when it first signs in: the post-quantum upgrade (docs/cryp
 makes its v6 user and address keys of that profile, and the server takes those first keys without
 the password only when they are of that profile. There is no re-encryption of existing data.
 
+The server enforces the profile for account keys: a new v6 user or address key that is not of
+the account's profile (the other profile, or a v6 key with no post-quantum algorithm) is refused
+with 422, code 2011, whether or not the password was given. It does not check share, folder and
+file keys, which other clients still make as v4 keys; the web client follows the profile for
+those, and falls back to `standard` when it cannot read the profile.
+
 ## What changed where
 
 | Part | Change |

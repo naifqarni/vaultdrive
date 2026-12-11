@@ -422,6 +422,55 @@ func ValidateLockedPrivateKey(armored string) (KeyInfo, error) {
 	return info, nil
 }
 
+// KeyPacketRecipients returns the key IDs that the public-key session key
+// packets in binary OpenPGP data are addressed to, in order; 0 stands for an
+// anonymous recipient. Packets after the session key packets (the encrypted
+// data of a whole message) are not read.
+func KeyPacketRecipients(data []byte) ([]uint64, error) {
+	reader := packet.NewOpaqueReader(bytes.NewReader(data))
+	var ids []uint64
+	for {
+		opaque, err := reader.Next()
+		if errors.Is(err, io.EOF) {
+			break
+		}
+		if err != nil {
+			return nil, fmt.Errorf("cryptocompat: malformed OpenPGP data: %w", err)
+		}
+		if int(opaque.Tag) != tagPKESK {
+			if int(opaque.Tag) == tagSKESK {
+				continue
+			}
+			break
+		}
+		parsed, err := opaque.Parse()
+		if err != nil {
+			return nil, fmt.Errorf("cryptocompat: session key packet: %w", err)
+		}
+		pkesk, ok := parsed.(*packet.EncryptedKey)
+		if !ok {
+			return nil, errors.New("cryptocompat: unsupported session key packet")
+		}
+		ids = append(ids, pkesk.KeyId)
+	}
+	return ids, nil
+}
+
+// KeyIDs returns the OpenPGP key IDs of an armored key: its primary key and
+// every subkey.
+func KeyIDs(armored string) ([]uint64, error) {
+	key, err := crypto.NewKeyFromArmored(armored)
+	if err != nil {
+		return nil, fmt.Errorf("cryptocompat: key: %w", err)
+	}
+	entity := key.GetEntity()
+	ids := []uint64{entity.PrimaryKey.KeyId}
+	for _, subkey := range entity.Subkeys {
+		ids = append(ids, subkey.PublicKey.KeyId)
+	}
+	return ids, nil
+}
+
 // ErrSignature means a signature did not verify.
 var ErrSignature = errors.New("cryptocompat: signature verification failed")
 
