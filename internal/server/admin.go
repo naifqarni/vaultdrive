@@ -123,6 +123,8 @@ func (s *Server) AdminHandler(token string) (http.Handler, error) {
 	a.handle(mux, "DELETE /api/organizations/{id}/networks", a.disableOrgNetworks)
 	a.domainRoutes(mux)
 	a.licenseRoutes(mux)
+	a.realmRoutes(mux)
+	a.watermarkRoutes(mux)
 	a.handle(mux, "GET /api/audit", a.auditLog)
 	a.handle(mux, "GET /api/signup", a.signup)
 	a.handle(mux, "PUT /api/signup", a.setSignup)
@@ -277,7 +279,8 @@ func (a *adminAPI) overview(r *http.Request) (any, error) {
 		return nil, err
 	}
 	return J{"Users": users, "Suspended": suspended, "Organizations": orgs, "Sessions": sessions,
-		"UsedSpace": used, "AllocatedSpace": allocated, "SignupMode": mode, "Invites": invites}, nil
+		"UsedSpace": used, "AllocatedSpace": allocated, "SignupMode": mode, "Invites": invites,
+		"SingleSignOnService": a.s.cfg.Keycloak != nil, "CustomerDomain": a.s.customerParent()}, nil
 }
 
 // page reads the offset and the search text of a list request.
@@ -629,8 +632,18 @@ func (a *adminAPI) deleteOrg(r *http.Request) (any, error) {
 	if r.URL.Query().Get("confirm") != want {
 		return nil, adminErr(http.StatusBadRequest, "Confirm the deletion with the organization's name")
 	}
+	var realm string
+	if err := a.s.st.DB.QueryRowContext(r.Context(), `SELECT realm FROM org_realms WHERE org_id=?`, id).Scan(&realm); err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return nil, err
+	}
 	if err := a.s.st.TxContext(r.Context(), func(tx *sql.Tx) error { return deleteOrganizationTx(tx, id) }); err != nil {
 		return nil, err
+	}
+	// Its realm in our single sign-on goes with it.
+	if realm != "" && a.s.cfg.Keycloak != nil {
+		if err := a.s.cfg.Keycloak.DeleteRealm(context.WithoutCancel(r.Context()), realm); err != nil {
+			a.s.log.Error("our single sign-on: deleting a deleted organization's realm", "realm", realm, "err", err)
+		}
 	}
 	a.record(r, id, "operator.org_delete", "organization="+id)
 	return J{}, nil

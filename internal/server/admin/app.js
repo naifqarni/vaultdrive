@@ -100,6 +100,8 @@ async function load() {
 const modeNames = { open: "open", invite: "invite only", closed: "closed" };
 async function summary() {
   const o = await api("GET", "api/overview");
+  state.sso = !!o.SingleSignOnService;
+  state.customerDomain = o.CustomerDomain || "";
   const parts = [
     o.Users + (o.Users === 1 ? " user" : " users"),
     o.Organizations + (o.Organizations === 1 ? " organization" : " organizations"),
@@ -308,6 +310,14 @@ function showOrgCreate() {
   const [seatsL, seats] = field("Users (seats)", { type: "number", min: "1", step: "1", placeholder: "default" });
   const [spaceL, space] = field("Storage for the organization, GB", { type: "number", min: "1", step: "1", placeholder: "default" });
   const invite = el("input", { type: "checkbox", id: "org-invite", checked: "" });
+  const [domainL, domain] = field("Email domain for our sign-in (optional)", { placeholder: "acme.com", maxlength: "253" });
+  // The customer's own web address under ours: drive.<name>.<our domain>.
+  const [subL, sub] = field("Web address: drive.<name>." + state.customerDomain, { placeholder: "acme", maxlength: "32", pattern: "[a-z0-9]([a-z0-9-]*[a-z0-9])?" });
+  let subEdited = false;
+  sub.addEventListener("input", () => { subEdited = true; });
+  name.addEventListener("input", () => {
+    if (!subEdited) sub.value = name.value.toLowerCase().normalize("NFKD").replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 32).replace(/-+$/, "");
+  });
   const form = el("form", { class: "card", onsubmit: (ev) => { ev.preventDefault(); run(async () => {
     const res = await api("POST", "api/organizations", { Name: name.value, AdminEmail: email.value, AdminName: admin.value,
       MaxMembers: Math.round(Number(seats.value || 0)), MaxSpace: Math.round(Number(space.value || 0) * GiB),
@@ -332,13 +342,40 @@ function showOrgCreate() {
         steps("They sign in to the web app with their email and this password, and change the password under Settings."),
         done));
     }
+    const card = box.firstChild;
+    // Their web address, before the realm, so the realm's sign-in addresses include it.
+    if (state.customerDomain && sub.value.trim()) {
+      const base = sub.value.trim().toLowerCase() + "." + state.customerDomain;
+      const orgPath = "api/organizations/" + encodeURIComponent(res.ID) + "/domain";
+      try {
+        await api("PUT", orgPath, { Domain: base });
+        const d = (await api("POST", orgPath + "/check")).Domain || {};
+        card.insertBefore(el("p", {}, d.Verified
+          ? el("span", {}, "Their people use ", el("code", {}, "https://drive." + base), " and sign in at ", el("code", {}, "https://account." + base), ".")
+          : el("span", { class: "bad" }, "drive." + base + " does not point here yet (" + d.CheckError + "). It is checked again every few minutes.")), done);
+      } catch (e) {
+        card.insertBefore(el("p", { class: "bad" }, "The web address was not set: " + e.message + ". Set it from the organization's row."), done);
+      }
+    }
+    // Our single sign-on: the customer's realm, made in the same step.
+    if (state.sso && domain.value.trim()) {
+      try {
+        const realm = await api("POST", "api/organizations/" + encodeURIComponent(res.ID) + "/realm",
+          { EmailDomain: domain.value.trim(), AdminName: admin.value });
+        card.insertBefore(realmCreated(realm), done);
+      } catch (e) {
+        card.insertBefore(el("p", { class: "bad" }, "The organization is created, but its sign-in realm is not: " + e.message + ". Try again from the organization's row."), done);
+      }
+    }
     state.openOrg = res.ID;
     await load();
   }); } },
     el("strong", {}, "Create organization"),
     el("div", { class: "row" }, nameL, emailL, adminL),
     el("div", { class: "row" }, seatsL, spaceL),
+    el("div", { class: "row" }, state.customerDomain ? subL : null, state.sso ? domainL : null),
     el("label", { class: "row" }, invite, el("span", {}, "Email the administrator a link to choose their own password")),
+    state.sso ? el("div", { class: "sub" }, "With an email domain, the organization also gets its own realm in our single sign-on, and its people sign in there.") : null,
     el("div", { class: "sub" }, "Leave users or storage empty to use the server's default. Without the email, or when this server cannot send one, the administrator gets a one-time password, shown after you create."),
     el("div", { class: "row" }, el("button", { type: "submit" }, "Create"), el("button", { type: "button", class: "link", onclick: () => box.replaceChildren() }, "Cancel")));
   box.replaceChildren(form);
@@ -405,7 +442,13 @@ function orgDetail(o) {
   const domain = el("div", {});
   domain.style.marginTop = "14px";
   run(() => domainControl(o, domain));
-  return el("tr", { class: "detail" }, el("td", { colspan: 5 }, actions, info, sso, domain));
+  const realm = el("div", {});
+  realm.style.marginTop = "14px";
+  run(() => realmControl(o, realm, sso));
+  const wm = el("div", {});
+  wm.style.marginTop = "14px";
+  run(() => watermarkControl(o, wm));
+  return el("tr", { class: "detail" }, el("td", { colspan: 5 }, actions, info, realm, sso, domain, wm));
 }
 
 // Custom domain: the organization's own base domain (drive.<domain>,
@@ -468,6 +511,113 @@ async function ssoControl(o, box) {
       el("code", {}, res.CallbackURL || "https://account.<your domain>" + res.CallbackPath),
       ". New addresses on the domain get an account the first time they sign in; accounts that already have a password keep it.",
       res.Ready ? "" : " An administrator of this organization still has to set up its key and identity in the web app before new users can join."));
+}
+
+// What the operator passes on to the customer once their realm is made.
+function realmCreated(r) {
+  return el("div", { class: "card" },
+    el("strong", {}, "Sign-in realm " + r.Realm + " is ready."),
+    el("p", {}, "Give ", el("strong", {}, r.AdminEmail), " this temporary password for the realm's console. It is shown only now: ",
+      el("code", { class: "secret" }, r.TemporaryPassword)),
+    el("ol", {},
+      el("li", {}, "They sign in at ", el("code", {}, r.ConsoleURL), ", choose a new password", r.TwoFactor ? " and set up an authenticator app" : "", "."),
+      el("li", {}, "In Users, they add their people with addresses on " + r.EmailDomain + ". Each person signs in to Drive with that address."),
+      el("li", {}, "Disabling someone there signs them out of Drive within a minute.")));
+}
+
+// Our single sign-on: the organization's own realm in the server's Keycloak.
+async function realmControl(o, box, ssoBox) {
+  const path = "api/organizations/" + encodeURIComponent(o.ID) + "/realm";
+  const res = await api("GET", path);
+  if (!res.Available && !res.Realm) { box.replaceChildren(); return; }
+  const title = el("strong", {}, "Our sign-in");
+  if (!res.Realm) {
+    const domain = el("input", { type: "text", placeholder: "acme.com", "aria-label": "Email domain" });
+    const realm = el("input", { type: "text", placeholder: "realm name (optional)", "aria-label": "Realm name" });
+    const adminEmail = el("input", { type: "email", class: "wide", placeholder: "administrator (default: the owner)", "aria-label": "Realm administrator" });
+    const twoFactor = el("input", { type: "checkbox", checked: "" });
+    const out = el("div", {});
+    box.replaceChildren(
+      el("div", {}, title, " ", el("span", { class: "sub" }, "Not set up. Give this organization its own realm in our single sign-on, in one step.")),
+      el("form", { class: "row", onsubmit: (ev) => { ev.preventDefault(); run(async () => {
+        const r = await api("POST", path, { EmailDomain: domain.value, Realm: realm.value, AdminEmail: adminEmail.value, TwoFactor: twoFactor.checked });
+        out.replaceChildren(realmCreated(r));
+        run(() => ssoControl(o, ssoBox));
+        // Keep the password on screen: redraw only the status line.
+        box.firstChild.replaceChildren(title, " ", el("span", { class: "sub" }, "Realm " + r.Realm + " is set up."));
+        box.querySelector("form").remove();
+      }); } },
+        domain, realm, adminEmail,
+        el("label", { class: "check" }, twoFactor, el("span", {}, "Two-factor for everyone")),
+        el("button", { type: "submit" }, "Create realm")),
+      out);
+    return;
+  }
+  const r = res.Realm;
+  const synced = r.SyncTime ? "synced " + when(r.SyncTime) : "not synced yet";
+  const status = el("span", { class: "sub" + (r.SyncError ? " bad" : "") },
+    "Realm " + r.Name + " · " + r.Members + " people signed in through it · " + r.Deactivated + " deactivated · " + synced +
+    (r.SyncError ? " · last sync failed: " + r.SyncError : ""));
+  const out = el("div", {});
+  const resetEmail = el("input", { type: "email", class: "wide", placeholder: "admin@" + ((o.Owner || "").split("@")[1] || "acme.com"), "aria-label": "Administrator's email" });
+  const confirm = el("input", { class: "wide", placeholder: "Type " + r.Name + " to delete", "aria-label": "Type the realm's name to confirm" });
+  box.replaceChildren(
+    el("div", {}, title, " ", status),
+    el("div", { class: "row" },
+      r.ConsoleURL ? el("a", { href: r.ConsoleURL, target: "_blank", rel: "noopener" }, "Open the realm's console") : null,
+      el("button", { type: "button", onclick: () => run(async () => {
+        const s = await api("POST", path + "/sync");
+        out.replaceChildren(el("p", { class: "sub" }, "Synced: " + s.Deactivated + " deactivated, " + s.Reactivated + " reactivated. Sign-in addresses: " + s.RedirectURIs.join(", ")));
+        await realmControl(o, box, ssoBox);
+        box.append(out);
+      }) }, "Sync now"),
+      r.TwoFactor !== undefined
+        ? el("button", { type: "button", onclick: () => run(async () => { await api("PUT", path, { TwoFactor: !r.TwoFactor }); await realmControl(o, box, ssoBox); }) },
+          r.TwoFactor ? "Stop requiring two-factor" : "Require two-factor")
+        : null),
+    el("form", { class: "row", onsubmit: (ev) => { ev.preventDefault(); run(async () => {
+      const a = await api("POST", path + "/admin", { Email: resetEmail.value });
+      out.replaceChildren(el("p", {}, (a.Created ? "New realm administrator " : "New temporary password for ") , el("strong", {}, a.AdminEmail), ": ",
+        el("code", { class: "secret" }, a.TemporaryPassword), el("span", { class: "sub" }, " Shown only now.")));
+    }); } },
+      resetEmail, el("button", { type: "submit" }, "Reset or add a realm administrator")),
+    el("form", { class: "row", onsubmit: (ev) => { ev.preventDefault(); run(async () => {
+      await api("DELETE", path + "?confirm=" + encodeURIComponent(confirm.value));
+      await load();
+    }); } },
+      confirm, el("button", { type: "submit", class: "danger" }, "Delete the realm and its sign-in")),
+    out);
+}
+
+// The organization's watermark, as its administrators set it in the web app.
+async function watermarkControl(o, box) {
+  const path = "api/organizations/" + encodeURIComponent(o.ID) + "/watermark";
+  const res = await api("GET", path);
+  const p = res.Set ? res.Policy : Object.assign({}, res.Default, { Enabled: false });
+  const check = (label, on) => { const i = el("input", { type: "checkbox" }); i.checked = !!on; return [el("label", { class: "check" }, i, el("span", {}, label)), i]; };
+  const [enabledL, enabled] = check("On", p.Enabled);
+  const [lockedL, locked] = check("Locked (shares cannot turn it off)", p.Locked);
+  const [ownerL, owner] = check("Also for the drive's owner", p.IncludeOwner);
+  const [previewL, preview] = check("Preview", p.Apply && p.Apply.Preview);
+  const [downloadL, download] = check("Download", p.Apply && p.Apply.Download);
+  const [printL, print] = check("Print", p.Apply && p.Apply.Print);
+  const template = el("input", { type: "text", class: "wide", value: p.Template || "", maxlength: "200", "aria-label": "Watermark text" });
+  const opacity = el("input", { type: "number", min: "2", max: "100", step: "1", value: String(Math.round((p.Opacity || 0.18) * 100)), "aria-label": "Opacity in percent" });
+  opacity.style.width = "5rem";
+  const status = !res.Set || !p.Enabled ? "Off." : "On" + (p.Locked ? ", locked" : "") + ": " + p.Template;
+  box.replaceChildren(
+    el("div", {}, el("strong", {}, "Watermark"), " ", el("span", { class: "sub" }, status),
+      res.ShareOverrides ? el("span", { class: "sub" }, " · " + res.ShareOverrides + " shares have their own setting") : null),
+    el("form", { class: "row", onsubmit: (ev) => { ev.preventDefault(); run(async () => {
+      const policy = Object.assign({}, p, { Enabled: enabled.checked, Locked: locked.checked, IncludeOwner: owner.checked, Template: template.value,
+        Opacity: Number(opacity.value) / 100, Apply: { Preview: preview.checked, Download: download.checked, Print: print.checked } });
+      await api("PUT", path, { Policy: policy });
+      await watermarkControl(o, box);
+    }); } },
+      enabledL, template, el("span", { class: "sub" }, "Opacity %"), opacity,
+      el("span", { class: "sub" }, "Applies to"), previewL, downloadL, printL, ownerL, lockedL,
+      el("button", { type: "submit" }, "Save")),
+    el("div", { class: "sub" }, "Placeholders: {email} {name} {date} {time} {ip} {file}. The viewer's apps draw it after decrypting; the server never sees the files."));
 }
 
 async function loadSignup() {

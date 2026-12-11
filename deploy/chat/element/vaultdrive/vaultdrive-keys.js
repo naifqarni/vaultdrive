@@ -78,6 +78,19 @@
         };
     }
 
+    // Element decides on its "set up recovery" and "verify this device" prompts when chat
+    // starts, before Drive's key is in; have it look again now that recovery is set up.
+    function recheck() {
+        try {
+            const listener = window.mxDeviceListener;
+            if (listener && listener.recheck) {
+                listener.recheck();
+            }
+        } catch (e) {
+            log('recheck failed', e && e.message);
+        }
+    }
+
     async function setUp(client) {
         const crypto = client.getCrypto();
         const recovery = await crypto.createRecoveryKeyFromPassphrase();
@@ -94,6 +107,7 @@
             setTimeout(() => resolve(false), 30000);
         });
         log(ok ? 'recovery key set up and kept by Drive' : 'Drive did not keep the recovery key');
+        recheck();
     }
 
     async function unlock(client, keyId, key) {
@@ -122,6 +136,7 @@
             log('message backup not restored', e && e.message);
         }
         log('chat unlocked with the key from Drive');
+        recheck();
         // Element still shows its "Confirm your digital identity" screen. Its second button,
         // "Use recovery key", asks the callbacks above for the key (answered with Drive's, no
         // prompt) and moves on to "Device verified", whose single button closes it.

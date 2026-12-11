@@ -84,6 +84,11 @@ var configKeys = map[string]bool{
 	"VAULTDRIVE_DOCS_RTS_HOST":           true, // used by the Caddyfile, ignored by the server
 	"VAULTDRIVE_LANDING_HOSTS":           true, // used by web/Caddyfile, ignored by the server
 	"VAULTDRIVE_CONTACT_EMAIL":           true, // used by web/Caddyfile (the landing page), ignored by the server
+	"VAULTDRIVE_KEYCLOAK_URL":            true,
+	"VAULTDRIVE_KEYCLOAK_PUBLIC_URL":     true,
+	"VAULTDRIVE_KEYCLOAK_CLIENT_ID":      true,
+	"VAULTDRIVE_KEYCLOAK_CLIENT_SECRET":  true,
+	"VAULTDRIVE_KEYCLOAK_LOGIN_THEME":    true,
 }
 
 // configPath returns the config file named by -config in args, or by

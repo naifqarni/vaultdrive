@@ -71,3 +71,10 @@ h2 { font-size: 15px; margin: 26px 0 10px; }
 .card ol { padding-left: 20px; }
 #tab-orgs > .row { margin-bottom: 10px; }
 #tab-orgs > .row input { width: 260px; }
+/* Our sign-in and watermark sections of an organization. */
+form button.danger[type=submit] { background: var(--soft); border-color: var(--line); color: var(--danger); }
+.detail .row { flex-wrap: wrap; margin-top: 6px; }
+.row input[type=checkbox] { width: auto; }
+.row input.wide { width: 18rem; }
+.check { display: inline-flex; gap: 6px; align-items: center; white-space: nowrap; }
+p.bad, .sub.bad { color: var(--danger); }
