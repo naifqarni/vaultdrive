@@ -71,6 +71,10 @@ func (s *Server) tokenJSON(u *shareURL) (J, error) {
 	}, nil
 }
 
+// tokenInfoBudget is how many links' keys one account, or one address, may
+// fetch without opening them, per limiter window.
+const tokenInfoBudget = 60
+
 func (s *Server) publicTokenInfo(c *ctx) (J, error) {
 	u, err := s.publicURLByToken(c.r.PathValue("token"))
 	if err != nil {
@@ -81,6 +85,23 @@ func (s *Server) publicTokenInfo(c *ctx) (J, error) {
 	}
 	if err := s.tokenGate(c, u); err != nil {
 		return nil, err
+	}
+	// A signed-in user who has not opened the link (a bookmark, or saving
+	// it to their drive) gets its keys without the link's password proof.
+	// The keys are still locked by that password, but each answer is one
+	// offline guess against it, so the same access limit applies as to
+	// opening the link, and each account and address gets only so many.
+	if c.publicURL != u.ID {
+		if _, err := s.manageShare(s.st.DB, c.userID, u.ShareID); err != nil {
+			if u.MaxAccesses > 0 && u.NumAccesses >= u.MaxAccesses {
+				return nil, errAccessLimit
+			}
+			limits := []failLimit{{"urlkeys-user:" + c.userID, tokenInfoBudget}, {"urlkeys-ip:" + s.clientIP(c.r), tokenInfoBudget}}
+			if s.limited(limits) {
+				return nil, errf(422, codeTooManyAttempts, "Too many links opened. Please try again later")
+			}
+			s.failedAll(limits)
+		}
 	}
 	t, err := s.tokenJSON(u)
 	if err != nil {

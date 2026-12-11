@@ -69,3 +69,21 @@ func TestLentAdminCannotEscalate(t *testing.T) {
 		t.Fatalf("bob after carol's change: %v, want 4", got)
 	}
 }
+
+// A signed-in user who has not opened a link gets its keys only within the
+// link's access limit, and only so many links at a time.
+func TestTokenInfoLimits(t *testing.T) {
+	alice, bob, _, _, _, _ := newOrgWithMembers(t)
+	v, root := alice.bootstrap()
+	bob.bootstrap()
+	shareID := alice.newShare(v, alice.folder(v, root, "team"))
+	token, urlID := alice.publicURL(shareID, "link password", 0)
+	bob.ok("GET", "/drive/urls/"+token, nil)
+	alice.ok("PUT", "/drive/shares/"+shareID+"/urls/"+urlID, J{"MaxAccesses": 1})
+	// Opening it once uses the one access.
+	if status, res := publicLogin(&client{t: t, base: alice.base}, token, "link password"); status != 200 {
+		t.Fatalf("open the link: %d %v", status, res)
+	}
+	bob.refused("GET", "/drive/urls/"+token, nil, 422, 2501)
+	alice.ok("GET", "/drive/urls/"+token, nil) // the owner still can
+}
