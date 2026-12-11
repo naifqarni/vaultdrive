@@ -43,6 +43,13 @@ jobs:
       - name: Pull request head
         id: head
         run: echo "sha=$(git -C pr rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+      - name: Arabic in the Account app too
+        # The e2e rig adds the Arabic translation to Drive only; web/build.sh, which makes the
+        # deployed image, adds it to Account as well, where these pages live.
+        run: |
+          grep -q 'add-arabic.mjs" "$src" drive$' pr/e2e/scripts/build-client.sh
+          sed -i 's#add-arabic.mjs" "$src" drive$#add-arabic.mjs" "$src" account drive#' pr/e2e/scripts/build-client.sh
+          grep -n 'add-arabic.mjs' pr/e2e/scripts/build-client.sh
       - name: Cache key
         id: key
         run: |

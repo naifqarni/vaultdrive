@@ -84,14 +84,16 @@ const shoot = async (page: Page, lang: string) => {
         await page.waitForLoadState('networkidle').catch(() => {});
         // Let the last requests render and any toast fade.
         await page.waitForTimeout(1500);
-        await page.screenshot({ path: join(shots, `${p.name}-${lang}.png`), fullPage: true });
+        // The settings pages scroll inside their own panel, so a full-page shot is only the
+        // window: the tall window above is what fits the whole page in.
+        await page.screenshot({ path: join(shots, `${p.name}-${lang}.png`) });
     }
 };
 
 test('organization console pages in English and Arabic', async ({ browser }) => {
     test.setTimeout(300_000);
     mkdirSync(shots, { recursive: true });
-    const context = await browser.newContext({ viewport: { width: 1400, height: 900 } });
+    const context = await browser.newContext({ viewport: { width: 1400, height: 1700 } });
     const page = await context.newPage();
 
     await signIn(page);
