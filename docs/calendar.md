@@ -21,7 +21,7 @@ sent (migration `20261210234500_calendar_core.sql`):
 | `calendar_user_settings` | the account's Calendar settings, as changes over the defaults |
 | `calendar_events` | encrypted event cards, with the cleartext the server needs to answer queries: start, end, time zones, full day, RRULE, recurrence ID, exdates, UID |
 | `calendar_model_events` | each calendar's own event loop (`modelevents`) |
-| `calendar_invitations` | invitations to share a calendar with an address hosted here (migration `20261211010100_calendar_sharing.sql`): the invitee's copy of the passphrase, permissions, status (pending, accepted, declined) and expiry |
+| `calendar_invitations` | invitations to share a calendar with an address hosted here (migration `20261211010000_calendar_sharing.sql`): the invitee's copy of the passphrase, permissions, status (pending, accepted, declined) and expiry |
 | `calendar_event_attendees`, `calendar_shared_events` | an event's attendees and their answers (token, status, answer time, comment), once per `SharedEventID` so that every copy shows them, and which row is the organizer's copy (migration `20261211020000_calendar_attendees.sql`) |
 
 Changes to calendars, members and the Calendar user settings travel on the

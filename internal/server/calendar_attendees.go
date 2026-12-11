@@ -382,7 +382,7 @@ func (s *Server) inviteAttendee(c *ctx, q querier, e *calEvent, email, keyPacket
 	if g, err := guestHost(q, userID); err != nil || g != "" {
 		return err
 	}
-	if err := s.checkDirectShareFrom(q, c.tenantID, userID, e.SharedEventID); err != nil {
+	if err := s.checkDirectShare(c, q, userID, e.SharedEventID); err != nil {
 		var ae *apiError
 		if errors.As(err, &ae) {
 			return nil // outside the organization: the email invitation is all they get
