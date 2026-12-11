@@ -48,7 +48,8 @@ one JSON object per line with every hashed field (`Seq`, `Tenant`, `Time`,
 `ActorUser`, `ActorSession`, `Action`, `Target`, `IP`, `RequestID`,
 `PrevHash`, `Hash`) plus the readable `EventName`, oldest first, and a last
 line `{"Head": {...}}`. `StartTime` and `EndTime` narrow it; the first line of
-a narrowed download links to an event outside it. Without `Format` the
+a narrowed download links to an event outside it, and one narrowed with
+`EndTime` ends before the head, so only its events are checked. Without `Format` the
 download is the CSV the Account app offers. Every download is itself recorded
 as `organization.audit_export`.
 
@@ -63,7 +64,10 @@ prev, seq = None, None
 for line in open(sys.argv[1]):
     ev = json.loads(line)
     if "Head" in ev:
-        assert ev["Head"]["Hash"] == prev, "head does not match the last event"
+        # A download narrowed with EndTime stops before the newest event:
+        # only a download that reaches the head can be checked against it.
+        if ev["Head"]["Seq"] == seq:
+            assert ev["Head"]["Hash"] == prev, "head does not match the last event"
         break
     if prev is not None:
         assert ev["PrevHash"] == prev and ev["Seq"] == seq + 1, f"break at {ev['Seq']}"
