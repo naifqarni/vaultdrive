@@ -1,4 +1,6 @@
 package server
 
 // See calendar.go for what this file serves.
-func (s *Server) calendarCollabRoutes() {}
+func (s *Server) calendarCollabRoutes() {
+	s.calendarBusyRoutes()
+}
