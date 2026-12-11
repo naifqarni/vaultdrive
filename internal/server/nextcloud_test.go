@@ -318,6 +318,22 @@ func TestNextcloudRelay(t *testing.T) {
 		t.Fatalf("group share: %v", group)
 	}
 
+	// Once bob's account is an organization of its own, isolated from
+	// alice, a share list from the server alice chose no longer turns his
+	// name into his address.
+	bob := alice.as("", "")
+	if status, _ := bob.login("bob", "password bob"); status != 200 {
+		t.Fatal("bob login")
+	}
+	giveOrgKey(t, bob, "password bob", "Bob's company")
+	status, _, res, _ = alice.callJSON("POST", "/drive/v2/migration/nextcloud/shares", J{}, ncAuth())
+	if status != 200 {
+		t.Fatalf("shares: %d %v", status, res)
+	}
+	if toBob := res["Shares"].([]any)[0].(J); toBob["Email"] != "" {
+		t.Fatalf("share with bob in an isolated organization: %v", toBob)
+	}
+
 	status, _, res, _ = alice.callJSON("POST", "/drive/v2/migration/nextcloud/disconnect", J{}, ncAuth())
 	if status != 200 || res["Deleted"] != true || !fake.deleted {
 		t.Fatalf("disconnect: %d %v", status, res)

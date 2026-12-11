@@ -184,6 +184,16 @@ func (c *ctx) requestOrigin() string {
 	if p := c.r.Header.Get("X-Forwarded-Proto"); p == "https" || p == "http" {
 		scheme = p
 	}
+	// The Host header is the client's to choose. Use it only when it names
+	// one of this server's own hosts or a verified organization domain;
+	// otherwise the provider's redirect, and the response token after it,
+	// could be sent to a host the client picked.
+	host := hostName(c.r.Host)
+	if c.s.cfg.PublicURL != "" && !c.s.isOwnHost(host) {
+		if _, _, ok := c.s.hostOrgBase(c.r); !ok {
+			return strings.TrimRight(c.s.cfg.PublicURL, "/")
+		}
+	}
 	return scheme + "://" + c.r.Host
 }
 

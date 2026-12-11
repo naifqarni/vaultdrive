@@ -93,7 +93,11 @@ func (s *Server) putOrgSSO(c *ctx) (J, error) {
 		return nil, err
 	}
 	if _, err := s.oidc.discover(c.r.Context(), issuer); err != nil {
-		return nil, errf(http.StatusUnprocessableEntity, codeInvalidValue, "The provider did not answer as an OpenID Connect issuer: "+err.Error())
+		// The reason goes to the log, not to the caller: the error text
+		// (status codes, connection errors) would tell an organization's
+		// administrator what answers at addresses of their choosing.
+		s.log.Info("single sign-on: issuer check failed", "org", org.id, "issuer", issuer, "err", err)
+		return nil, errf(http.StatusUnprocessableEntity, codeInvalidValue, "The provider did not answer as an OpenID Connect issuer at "+issuer+"/.well-known/openid-configuration")
 	}
 	enabled := current.enabled
 	if req.Enabled != nil {

@@ -25,7 +25,15 @@ import (
 
 // oidcHTTP talks to identity providers. Their answers are small, so a slow
 // or huge one is an error, not something to wait for.
-var oidcHTTP = &http.Client{Timeout: 15 * time.Second}
+// Redirects are not followed: a provider's metadata, keys and token
+// endpoints answer directly, and following one would let whoever set the
+// issuer send the server's requests anywhere, plain http included.
+var oidcHTTP = &http.Client{
+	Timeout: 15 * time.Second,
+	CheckRedirect: func(*http.Request, []*http.Request) error {
+		return http.ErrUseLastResponse
+	},
+}
 
 const maxOIDCBody = 1 << 20
 

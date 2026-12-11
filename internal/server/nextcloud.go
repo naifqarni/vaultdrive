@@ -777,15 +777,25 @@ func (s *Server) ncShares(c *ctx) (J, error) {
 }
 
 // ncLocalEmail is the first address of the vaultdrive account called name,
-// or "" when there is none.
+// or "" when there is none or the caller may not find it. The share list
+// comes from a server the caller chose, so it may name anyone: only an
+// account the caller could reach anyway (userReachable: the same
+// organization, a linked one, or another personal account) is looked up,
+// never one in an organization isolated from them.
 func (s *Server) ncLocalEmail(c *ctx, name string) (string, error) {
-	var email string
-	err := s.st.DB.QueryRowContext(c.Context(), `SELECT a.email FROM addresses a JOIN users u ON u.id=a.user_id
-		WHERE u.name=? ORDER BY a.ord LIMIT 1`, name).Scan(&email)
+	var userID, email string
+	err := s.st.DB.QueryRowContext(c.Context(), `SELECT u.id, a.email FROM addresses a JOIN users u ON u.id=a.user_id
+		WHERE u.name=? ORDER BY a.ord LIMIT 1`, name).Scan(&userID, &email)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", nil
 	}
-	return email, err
+	if err != nil {
+		return "", err
+	}
+	if ok, err := s.userReachable(s.st.DB, c.tenantID, userID); err != nil || !ok {
+		return "", err
+	}
+	return email, nil
 }
 
 // ncDisconnect deletes the app password in Nextcloud once the move is over,
