@@ -308,6 +308,8 @@ const hiddenSubsections = [
     'breaches', // dark web monitoring, a Proton service
     'logs', // the account monitor: this server keeps no sign-in log
     'third-party', // video conferencing integrations (Proton Meet, Zoom)
+    'pmme', // Identity and addresses: the short-domain address, a paid Proton Mail address
+    'alias-promotion', // Identity and addresses: "Try Proton Pass" for email aliases
 ];
 patch('packages/components/containers/layout/helper.ts', 'settings pages the server lacks', [
     [
@@ -347,6 +349,23 @@ patch('packages/account-recovery/recovery/RecoveryScoreBanner/recoveryScoreCopy.
 //    delete one, so the key table doesn't offer it.
 patch('packages/settings/src/containers/keys/shared/getPermissions.ts', 'no Delete on user keys', [
     ['            if (isUserKey) {\n                return !isDecrypted;\n            }', '            if (isUserKey) {\n                return false;\n            }'],
+]);
+// 4b. Identity and addresses > My addresses: no "Get more addresses" upsell (it opens a Mail plan
+//    offer), a description that fits this server, and no Edit on an address: renaming one needs a
+//    route the server lacks, and the display name is edited just above, under Display name and
+//    signature.
+patch('packages/settings/src/containers/addresses/MyAddresses.tsx', 'Get more addresses upsell', [
+    ['        !user.hasPaidMail && !showClaimProtonAddressButton && (', '        false && !user.hasPaidMail && !showClaimProtonAddressButton && ('],
+]);
+patch('packages/settings/src/containers/addresses/AddressesSection.tsx', 'Mail description and help link', [
+    [
+        "{c('Info')\n                        .t`Use multiple email addresses with ${MAIL_APP_NAME}. Add a new ${BRAND_NAME} address or connect another email account to manage everything from one inbox.`}{' '}\n                    <Href href={getKnowledgeBaseUrl('/addresses-and-aliases')}>{c('Link').t`Learn more`}</Href>",
+        "{c('Info').t`The addresses on your account. People share files, folders and calendars with you at these addresses.`}",
+    ],
+    ["import { Href } from '@proton/atoms/Href/Href';\nimport { BRAND_NAME, MAIL_APP_NAME } from '@proton/shared/lib/constants';\nimport { getKnowledgeBaseUrl } from '@proton/shared/lib/helpers/url';\n", ''],
+]);
+patch('packages/mail-settings/addresses/helper.ts', 'no Edit on an address', [
+    ['    const canEditInternalAddress = Type !== ADDRESS_TYPE.TYPE_EXTERNAL;', '    const canEditInternalAddress = false;'],
 ]);
 
 // 5. Mobile and desktop app promotions, and Proton's selling points on sign-up ("Email,
