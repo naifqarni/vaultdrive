@@ -5,6 +5,11 @@ which gets and renews a TLS certificate by itself. It also covers running the pl
 every setting, creating accounts, Proton's web apps (Drive, sign-up, Calendar and Docs) on your
 own domain, backups and upgrades.
 
+To install for an organization on its own servers (one command, offline bundles for
+machines without internet access, certificates from your own CA, a Helm chart), use the
+on-premises bundle in [install.md](install.md) instead. This page is the from-source setup and
+the background behind it. Every setting is in [configuration.md](configuration.md).
+
 vaultdrive is early software. Proton's web apps are tested against it with a headless browser
 (`e2e/`), but treat a deployment as a test install and keep backups.
 

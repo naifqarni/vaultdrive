@@ -24,14 +24,29 @@
 #
 # Organizations' custom domains get certificates on demand, once the server
 # says a host is one of a verified domain (the https:// site at the end).
+#
+# Installers (deploy/onprem, deploy/helm) adjust this file without editing it:
+#   VAULTDRIVE_UPSTREAM          the server's address (default vaultdrive:8080)
+#   VAULTDRIVE_SCHEME            https (default), or http behind a Kubernetes ingress that ends TLS
+#   /etc/caddy/global.d/*.caddy  extra global options, such as `auto_https off`
+#   /etc/caddy/tls.d/*.caddy     a tls directive for every named site: your own certificate
+#                                (`tls /certs/fullchain.pem /certs/privkey.pem`), an internal
+#                                CA (`tls internal`) or a private ACME server
+# With none of them set, it behaves as before: public ACME certificates for every host.
 {
+	import /etc/caddy/global.d/*.caddy
 	on_demand_tls {
-		ask http://vaultdrive:8080/internal/tls/ask
+		ask http://{$VAULTDRIVE_UPSTREAM:vaultdrive:8080}/internal/tls/ask
 	}
 }
 
+# The TLS policy of every named site; see above. Nothing by default (automatic ACME).
+(site_tls) {
+	import /etc/caddy/tls.d/*.caddy
+}
+
 (api) {
-	reverse_proxy vaultdrive:8080 {
+	reverse_proxy {$VAULTDRIVE_UPSTREAM:vaultdrive:8080} {
 		# Block uploads and downloads stream; do not buffer them.
 		flush_interval -1
 	}
@@ -130,7 +145,8 @@
 	}
 }
 
-drive.{$VAULTDRIVE_APPS_DOMAIN} {
+{$VAULTDRIVE_SCHEME:https}://drive.{$VAULTDRIVE_APPS_DOMAIN} {
+	import site_tls
 	import drive_site
 }
 
@@ -158,7 +174,8 @@ drive.{$VAULTDRIVE_APPS_DOMAIN} {
 	}
 }
 
-office.{$VAULTDRIVE_APPS_DOMAIN} {
+{$VAULTDRIVE_SCHEME:https}://office.{$VAULTDRIVE_APPS_DOMAIN} {
+	import site_tls
 	import office_site
 }
 
@@ -191,7 +208,8 @@ office.{$VAULTDRIVE_APPS_DOMAIN} {
 	}
 }
 
-account.{$VAULTDRIVE_APPS_DOMAIN} {
+{$VAULTDRIVE_SCHEME:https}://account.{$VAULTDRIVE_APPS_DOMAIN} {
+	import site_tls
 	import account_site
 }
 
@@ -215,7 +233,8 @@ account.{$VAULTDRIVE_APPS_DOMAIN} {
 	}
 }
 
-calendar.{$VAULTDRIVE_APPS_DOMAIN} {
+{$VAULTDRIVE_SCHEME:https}://calendar.{$VAULTDRIVE_APPS_DOMAIN} {
+	import site_tls
 	import calendar_site
 }
 
@@ -227,7 +246,8 @@ calendar.{$VAULTDRIVE_APPS_DOMAIN} {
 	}
 }
 
-docs.{$VAULTDRIVE_APPS_DOMAIN} {
+{$VAULTDRIVE_SCHEME:https}://docs.{$VAULTDRIVE_APPS_DOMAIN} {
+	import site_tls
 	import docs_site
 }
 
@@ -239,12 +259,14 @@ docs.{$VAULTDRIVE_APPS_DOMAIN} {
 	}
 }
 
-docs-editor.{$VAULTDRIVE_APPS_DOMAIN} {
+{$VAULTDRIVE_SCHEME:https}://docs-editor.{$VAULTDRIVE_APPS_DOMAIN} {
+	import site_tls
 	import docs_editor_site
 }
 
 # Docs' real-time relay, and the API hosts: everything goes to the server.
-docs-rts.{$VAULTDRIVE_APPS_DOMAIN}, drive-api.{$VAULTDRIVE_APPS_DOMAIN}, account-api.{$VAULTDRIVE_APPS_DOMAIN}, calendar-api.{$VAULTDRIVE_APPS_DOMAIN}, docs-api.{$VAULTDRIVE_APPS_DOMAIN} {
+{$VAULTDRIVE_SCHEME:https}://docs-rts.{$VAULTDRIVE_APPS_DOMAIN}, {$VAULTDRIVE_SCHEME:https}://drive-api.{$VAULTDRIVE_APPS_DOMAIN}, {$VAULTDRIVE_SCHEME:https}://account-api.{$VAULTDRIVE_APPS_DOMAIN}, {$VAULTDRIVE_SCHEME:https}://calendar-api.{$VAULTDRIVE_APPS_DOMAIN}, {$VAULTDRIVE_SCHEME:https}://docs-api.{$VAULTDRIVE_APPS_DOMAIN} {
+	import site_tls
 	import api
 }
 
@@ -252,7 +274,7 @@ docs-rts.{$VAULTDRIVE_APPS_DOMAIN}, drive-api.{$VAULTDRIVE_APPS_DOMAIN}, account
 # drive.acme.com, account.acme.com, ... serve the same apps, with
 # certificates obtained on demand once the server says the host is a
 # verified organization domain. The app is the host's first label.
-https:// {
+{$VAULTDRIVE_SCHEME:https}:// {
 	tls {
 		on_demand
 	}
