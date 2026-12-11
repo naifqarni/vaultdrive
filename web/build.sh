@@ -65,6 +65,8 @@
 #     (more calendars, event colours, sharing). The API is internal/server's /calendar routes.
 #   - No request to proton.me from Drive's welcome dialog for desktop app versions
 #     (web/scripts/no-desktop-check.mjs).
+#   - A dialog opened again while it is still closing stays open, so a second "Duplicate found"
+#     question during an upload is not lost (web/scripts/modal-reopen.mjs).
 #   - Minimal UI: web/scripts/minimal.mjs takes out Proton's other products (app switcher, footer
 #     logos, drawer), plans and upgrades, support and feedback links, and mobile app promotions.
 #     WEB_FULL_UI=1 skips it.
@@ -165,6 +167,7 @@ build_drive() {
     minimal "$src" drive account calendar
     node "$repo/web/scripts/teams.mjs" "$src"
     node "$repo/web/scripts/layout-fixes.mjs" "$src"
+    node "$repo/web/scripts/modal-reopen.mjs" "$src"
     node "$repo/web/scripts/account-settings.mjs" "$src"
     node "$repo/web/scripts/activity.mjs" "$src"
     node "$repo/web/scripts/watermark.mjs" "$src"
@@ -212,6 +215,7 @@ build_docs() {
     brand "$src"
     minimal "$src" docs docs-editor
     node "$repo/web/scripts/layout-fixes.mjs" "$src"
+    node "$repo/web/scripts/modal-reopen.mjs" "$src"
     node "$repo/web/scripts/add-arabic.mjs" "$src" docs docs-editor
     node "$repo/web/scripts/watermark-docs.mjs" "$src"
 
