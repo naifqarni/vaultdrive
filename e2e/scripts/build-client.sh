@@ -60,6 +60,8 @@ node "$here/../web/scripts/shared-drives.mjs" "$src"
 node "$here/../web/scripts/nextcloud-migration.mjs" "$src"
 # The Outside sharing page for organization admins (web/scripts/outside-sharing.mjs).
 node "$here/../web/scripts/outside-sharing.mjs" "$src"
+# The organization Overview page for organization admins (web/scripts/org-overview.mjs).
+node "$here/../web/scripts/org-overview.mjs" "$src"
 # The office editor's page and entries (web/scripts/office.mjs; its files: web/office/install.sh).
 node "$here/../web/scripts/office.mjs" "$src"
 # The organization's Single sign-on page in the Account app (web/scripts/org-sso.mjs).

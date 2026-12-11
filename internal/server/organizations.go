@@ -120,6 +120,7 @@ func (s *Server) organizationRoutes() {
 		return J{"EntityID": "", "CallbackURL": ""}, nil
 	})
 	s.orgAdminRoutes()
+	s.orgOverviewRoutes()
 	s.orgLinkRoutes()
 	s.guestRoutes()
 	s.orgRoleRoutes()

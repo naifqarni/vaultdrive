@@ -15446,6 +15446,27 @@
 ],
 "Save": [
 "حفظ"
+],
+"Copied": [
+"تم النسخ"
+],
+"Copy": [
+"نسخ"
+],
+"Everyone on this domain will have to sign in through your identity provider from their next sign-in. Someone who has been moved cannot go back to signing in with a password. Check that your identity provider works for everyone first.": [
+"سيتعيّن على كل من في هذا النطاق تسجيل الدخول عبر مزوّد الهوية بدءًا من دخوله التالي. من نُقل لا يمكنه العودة إلى تسجيل الدخول بكلمة المرور. تأكد أولًا من أن مزوّد الهوية يعمل للجميع."
+],
+"Require": [
+"إلزام"
+],
+"The current token stops working at once. Provisioning pauses until you paste the new token into your identity provider.": [
+"سيتوقف الرمز الحالي عن العمل فورًا. يتوقف التزويد مؤقتًا حتى تلصق الرمز الجديد في مزوّد الهوية."
+],
+"Turn off": [
+"إيقاف"
+],
+"Your identity provider can no longer add or deactivate people here. Accounts stay as they are, and you can turn it on again with a new token.": [
+"لن يتمكن مزوّد الهوية بعد الآن من إضافة الموظفين أو تعطيلهم هنا. تبقى الحسابات كما هي، ويمكنك تفعيله مجددًا برمز جديد."
 ]
 },
 "vd:Migration": {
@@ -15733,11 +15754,322 @@
 "Since ${ since }": [
 "منذ ${ since }"
 ],
-"${ shares } shared items, ${ invitations } invitations": [
-"${ shares } عناصر مشتركة، ${ invitations } دعوات"
-],
 "Remove": [
 "إزالة"
+],
+"${ email } loses access to everything shared with them and their guest account is deleted. Your members' files are not touched.": [
+"سيفقد ${ email } الوصول إلى كل ما شورك معه، وسيُحذف حساب الضيف الخاص به. لن تتأثر ملفات أعضائك."
+],
+"A guest is someone outside the organization a member shared with. Guests can only view what was shared with them.": [
+"الضيف شخص من خارج المؤسسة شارك معه أحد الأعضاء. لا يمكن للضيوف سوى عرض ما شورك معهم."
+],
+"Access": [
+"الوصول"
+],
+"Actions": [
+"الإجراءات"
+],
+"Cancel code": [
+"إلغاء الرمز"
+],
+"Cancel link code": [
+"إلغاء رمز الربط"
+],
+"Copy": [
+"نسخ"
+],
+"Email": [
+"البريد الإلكتروني"
+],
+"Link code copied": [
+"تم نسخ رمز الربط"
+],
+"Members of both organizations stop finding each other, and new shares with ${ name } are refused. What is already shared stays shared until its owner stops sharing it.": [
+"لن يعود أعضاء المؤسستين يجدون بعضهم، وستُرفض المشاركات الجديدة مع ${ name }. يبقى ما شورك سابقًا مشتركًا حتى يوقف مالكه المشاركة."
+],
+"Not linked with any organization yet.": [
+"لا يوجد ارتباط بأي مؤسسة بعد."
+],
+"Not signed in yet": [
+"لم يسجّل الدخول بعد"
+],
+"Remove guest": [
+"إزالة الضيف"
+],
+"Status": [
+"الحالة"
+],
+"The code stops working. You can create a new one at any time.": [
+"سيتوقف الرمز عن العمل. يمكنك إنشاء رمز جديد في أي وقت."
+],
+"Unlink organization": [
+"إلغاء ربط المؤسسة"
+],
+"the other organization": [
+"المؤسسة الأخرى"
+],
+"${ invitations } invitation not accepted": [
+"لا توجد دعوات معلّقة",
+"دعوة واحدة لم تُقبل",
+"دعوتان لم تُقبلا",
+"${ invitations } دعوات لم تُقبل",
+"${ invitations } دعوة لم تُقبل",
+"${ invitations } دعوة لم تُقبل"
+],
+"${ shares } shared item": [
+"لا توجد عناصر مشتركة",
+"عنصر مشترك واحد",
+"عنصران مشتركان",
+"${ shares } عناصر مشتركة",
+"${ shares } عنصرًا مشتركًا",
+"${ shares } عنصر مشترك"
+]
+},
+"vd:OrgOverview": {
+"Overview": [
+"نظرة عامة"
+],
+"${ assigned } assigned to users": [
+"${ assigned } مخصّصة للمستخدمين"
+],
+"${ domain } is verified and in use.": [
+"تم التحقق من ${ domain } وهو قيد الاستخدام."
+],
+"${ domain } waits for its DNS records to be checked by your server operator.": [
+"ينتظر ${ domain } أن يتحقق مشغّل الخادم من سجلات DNS الخاصة به."
+],
+"${ doneText } of ${ totalText } done": [
+"اكتمل ${ doneText } من ${ totalText }"
+],
+"${ seatsLeft } seats left": [
+"المقاعد المتبقية: ${ seatsLeft }"
+],
+"${ seatsUsed } of ${ seatsMax }": [
+"${ seatsUsed } من ${ seatsMax }"
+],
+"${ usedSpace } of ${ maxSpace }": [
+"${ usedSpace } من ${ maxSpace }"
+],
+"Account recovery": [
+"استرداد الحساب"
+],
+"Accounts that can be recovered": [
+"الحسابات القابلة للاسترداد"
+],
+"Accounts with two-factor sign-in": [
+"الحسابات المحمية بالتحقق بخطوتين"
+],
+"Active accounts": [
+"الحسابات النشطة"
+],
+"Administrators": [
+"المسؤولون"
+],
+"Ask your server operator to give the organization its own domain, so your people sign in at your address.": [
+"اطلب من مشغّل الخادم منح المؤسسة نطاقها الخاص، ليسجّل موظفوك الدخول عبر عنوانكم."
+],
+"Ask your server operator to turn on single sign-on for your email domain. Then connect your identity provider here.": [
+"اطلب من مشغّل الخادم تفعيل تسجيل الدخول الموحّد لنطاق بريدكم الإلكتروني، ثم اربط مزوّد الهوية من هنا."
+],
+"At a glance": [
+"لمحة سريعة"
+],
+"Connect": [
+"ربط"
+],
+"Connect your identity provider, such as Keycloak, Entra ID or Okta, so people sign in with their work account.": [
+"اربط مزوّد الهوية مثل Keycloak أو Entra ID أو Okta، ليسجّل الموظفون الدخول بحساب العمل."
+],
+"Done": [
+"مكتمل"
+],
+"Every account has a recovery phrase or file.": [
+"لكل حساب عبارة استرداد أو ملف استرداد."
+],
+"Every account is covered.": [
+"جميع الحسابات محمية."
+],
+"Everyone must sign in with a second factor.": [
+"يجب على الجميع تسجيل الدخول بعامل تحقق ثانٍ."
+],
+"Guests": [
+"الضيوف"
+],
+"Guests and linked organizations": [
+"الضيوف والمؤسسات المرتبطة"
+],
+"How full your organization is, how well its accounts are protected, and what is left to set up. Files stay end-to-end encrypted: none of this reads them.": [
+"مدى امتلاء مؤسستك، ومستوى حماية حساباتها، وما تبقّى من الإعداد. تبقى الملفات مشفّرة من طرف إلى طرف: لا شيء من هذا يقرؤها."
+],
+"Let your identity provider add people and end their access when they leave.": [
+"دع مزوّد الهوية يضيف الموظفين وينهي وصولهم عند مغادرتهم."
+],
+"Linked organizations": [
+"المؤسسات المرتبطة"
+],
+"Linked organizations only": [
+"المؤسسات المرتبطة فقط"
+],
+"Members may share with guests and linked organizations, the default. Choose what fits your organization.": [
+"يمكن للأعضاء المشاركة مع الضيوف والمؤسسات المرتبطة، وهو الإعداد الافتراضي. اختر ما يناسب مؤسستك."
+],
+"Members may share with: ${ policy }.": [
+"يمكن للأعضاء المشاركة مع: ${ policy }."
+],
+"Needs attention": [
+"يحتاج إلى انتباه"
+],
+"Nobody outside the organization": [
+"لا أحد من خارج المؤسسة"
+],
+"Not required yet. Require it so a stolen password is not enough.": [
+"غير مطلوب بعد. اجعله إلزاميًا حتى لا تكفي كلمة مرور مسروقة."
+],
+"Not set up yet. Without it you cannot add users or recover their accounts.": [
+"لم يُعدّ بعد. بدونه لا يمكنك إضافة مستخدمين أو استرداد حساباتهم."
+],
+"On and required: everyone signs in through your identity provider.": [
+"مفعّل وإلزامي: يسجّل الجميع الدخول عبر مزوّد الهوية."
+],
+"On. People can sign in through your identity provider.": [
+"مفعّل. يمكن للموظفين تسجيل الدخول عبر مزوّد الهوية."
+],
+"On. Your identity provider adds and removes users.": [
+"مفعّل. يضيف مزوّد الهوية المستخدمين ويزيلهم."
+],
+"Organization key": [
+"مفتاح المؤسسة"
+],
+"Reminder sent": [
+"تم إرسال التذكير"
+],
+"Require": [
+"إلزام"
+],
+"Required of administrators only. Require it of everyone.": [
+"مطلوب من المسؤولين فقط. اجعله إلزاميًا للجميع."
+],
+"Review": [
+"مراجعة"
+],
+"Seats used": [
+"المقاعد المستخدمة"
+],
+"Send": [
+"إرسال"
+],
+"Send a reminder": [
+"إرسال تذكير"
+],
+"Set up": [
+"إعداد"
+],
+"Set up by the server operator": [
+"يُعدّه مشغّل الخادم"
+],
+"Set up. You can add users and help them recover their accounts.": [
+"تم الإعداد. يمكنك إضافة مستخدمين ومساعدتهم على استرداد حساباتهم."
+],
+"Setup": [
+"الإعداد"
+],
+"Setup progress": [
+"تقدّم الإعداد"
+],
+"Shared drives": [
+"المساحات المشتركة"
+],
+"Sharing outside the organization": [
+"المشاركة خارج المؤسسة"
+],
+"Sign-in goes through your identity provider, which asks for the second factor.": [
+"يمرّ تسجيل الدخول عبر مزوّد الهوية، الذي يطلب عامل التحقق الثاني."
+],
+"Signed in with single sign-on": [
+"سجّلوا الدخول الموحّد"
+],
+"Single sign-on": [
+"تسجيل الدخول الموحّد"
+],
+"Storage": [
+"التخزين"
+],
+"Storage used": [
+"التخزين المستخدم"
+],
+"Suspended": [
+"موقوفون"
+],
+"The DNS records of ${ domain } are not right yet: ${ checkError }": [
+"سجلات DNS للنطاق ${ domain } غير صحيحة بعد: ${ checkError }"
+],
+"The overview could not be loaded.": [
+"تعذّر تحميل النظرة العامة."
+],
+"To do": [
+"قيد الانتظار"
+],
+"Try again": [
+"إعادة المحاولة"
+],
+"Turn on": [
+"تفعيل"
+],
+"Two-factor sign-in": [
+"التحقق بخطوتين"
+],
+"Two-factor sign-in required": [
+"التحقق بخطوتين إلزامي"
+],
+"User provisioning (SCIM)": [
+"تزويد المستخدمين (SCIM)"
+],
+"Users": [
+"المستخدمون"
+],
+"Your organization": [
+"مؤسستك"
+],
+"Your own domain": [
+"نطاقكم الخاص"
+],
+"of active accounts": [
+"من الحسابات النشطة"
+],
+"of active accounts can be recovered": [
+"من الحسابات النشطة قابلة للاسترداد"
+],
+"${ invited } invitation not accepted yet": [
+"لا توجد دعوات معلّقة",
+"دعوة واحدة لم تُقبل بعد",
+"دعوتان لم تُقبلا بعد",
+"${ invited } دعوات لم تُقبل بعد",
+"${ invited } دعوة لم تُقبل بعد",
+"${ invited } دعوة لم تُقبل بعد"
+],
+"${ n } account has no way to recover its data after a lost password.": [
+"لا توجد حسابات بلا وسيلة استرداد",
+"حساب واحد ليس لديه وسيلة لاسترداد بياناته إذا فُقدت كلمة المرور.",
+"حسابان ليس لديهما وسيلة لاسترداد بياناتهما إذا فُقدت كلمة المرور.",
+"${ n } حسابات ليس لديها وسيلة لاسترداد بياناتها إذا فُقدت كلمة المرور.",
+"${ n } حسابًا ليس لديها وسيلة لاسترداد بياناتها إذا فُقدت كلمة المرور.",
+"${ n } حساب ليس لديها وسيلة لاسترداد بياناتها إذا فُقدت كلمة المرور."
+],
+"${ n } account signs in with a password alone.": [
+"لا توجد حسابات تعتمد على كلمة المرور وحدها",
+"حساب واحد يسجّل الدخول بكلمة المرور وحدها.",
+"حسابان يسجّلان الدخول بكلمة المرور وحدها.",
+"${ n } حسابات تسجّل الدخول بكلمة المرور وحدها.",
+"${ n } حسابًا تسجّل الدخول بكلمة المرور وحدها.",
+"${ n } حساب تسجّل الدخول بكلمة المرور وحدها."
+],
+"An email goes to the ${ n } account concerned, asking them to set this up in their account settings.": [
+"لن تُرسل أي رسالة.",
+"تُرسل رسالة إلى الحساب المعني، تطلب منه إعداد ذلك في إعدادات حسابه.",
+"تُرسل رسالة إلى الحسابين المعنيين، تطلب منهما إعداد ذلك في إعدادات حسابيهما.",
+"تُرسل رسالة إلى ${ n } حسابات معنية، تطلب منها إعداد ذلك في إعدادات حساباتها.",
+"تُرسل رسالة إلى ${ n } حسابًا معنيًا، تطلب منها إعداد ذلك في إعدادات حساباتها.",
+"تُرسل رسالة إلى ${ n } حساب معني، تطلب منها إعداد ذلك في إعدادات حساباتها."
 ]
 }
 },
