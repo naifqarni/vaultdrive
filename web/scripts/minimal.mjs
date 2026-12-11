@@ -439,7 +439,11 @@ patch('applications/account/src/app/public-app/layout/Layout.tsx', 'logo is not 
 // 7e. Documents are made in the office suite; Proton Docs opens the documents people already
 //    have, from Drive, and is not listed in the app switcher.
 patch('packages/components/containers/app/AppsDropdown.tsx', 'Docs not in the app switcher', [
-    ['        const isNgc = useIsNgc();\n', '        const isNgc = useIsNgc();\n        availableApps = availableApps.filter((name) => name !== APPS.PROTONDOCS);\n'],
+    [
+        ['        const isNgc = useIsNgc();\n', '        const isNgc = useIsNgc();\n        availableApps = availableApps.filter((name) => name !== APPS.PROTONDOCS);\n'],
+        // The Docs pin has no useIsNgc.
+        ['        const { APP_NAME } = useConfig();\n\n        if (availableApps.length <= 1) {', '        const { APP_NAME } = useConfig();\n        availableApps = availableApps.filter((name) => name !== APPS.PROTONDOCS);\n\n        if (availableApps.length <= 1) {'],
+    ],
 ]);
 
 // 7f. The email code at sign-up goes to the address typed on the form: the verification step shows
