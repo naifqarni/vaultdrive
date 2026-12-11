@@ -62,10 +62,18 @@ func (s *Server) tokenJSON(q querier, u *shareURL) (J, error) {
 	if l.Type == linkFolder {
 		mime = "Folder"
 	}
+	// Whoever reads the token has the share key but not the parent of the
+	// link: give the passphrase and name the key packets made for the share
+	// (withKeyPacket), as the public link's root gets in linkJSON. The SDK
+	// decrypts a saved link's name this way.
+	var passKP, nameKP sql.NullString
+	if err := s.st.DB.QueryRow(`SELECT passphrase_key_packet, name_key_packet FROM shares WHERE id=?`, u.ShareID).Scan(&passKP, &nameKP); err != nil {
+		return nil, err
+	}
 	return J{
 		"Token": u.Token, "LinkType": l.Type, "VolumeID": u.VolumeID, "LinkID": u.LinkID,
 		"SharePasswordSalt": u.SharePasswordSalt, "SharePassphrase": withKeyPacket(u.SharePassphrase, u.KeyPacket), "ShareKey": u.ShareKey,
-		"NodePassphrase": l.NodePass, "NodeKey": l.NodeKey, "Name": l.Name, "ContentKeyPacket": nullStr(l.ContentKeyPacket),
+		"NodePassphrase": withKeyPacket(l.NodePass, passKP.String), "NodeKey": l.NodeKey, "Name": withKeyPacket(l.Name, nameKP.String), "ContentKeyPacket": nullStr(l.ContentKeyPacket),
 		"MIMEType": mime, "Permissions": u.Permissions, "Size": size, "ThumbnailURLInfo": nil,
 		"NodeHashKey": nullStr(l.HashKey), "SignatureEmail": nullStr(l.SigEmail), "NodePassphraseSignature": l.NodePassSig,
 	}, nil
