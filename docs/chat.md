@@ -52,10 +52,12 @@ People have the same name in chat as in Contacts: the Drive server sets each cha
 display name from the person's primary address display name, falling back to their account
 name, and corrects it on every sync. Contacts shows a **Message in Conversations** button on
 each email that belongs to a Drive user the caller may reach (someone in their organization,
-or a personal contact who has a Drive account). It calls `POST /drive/v2/chat/people`
+or a personal contact who has a Drive account their organization may share with: the same
+reach as a Drive invitation). It calls `POST /drive/v2/chat/people`
 (`{"Email": ...}` → `{"UserID", "Name"}`), which makes sure that person's chat account exists
 and returns its Matrix ID, and then opens a direct conversation with them in Conversations.
-Guests, suspended accounts, yourself and unknown addresses get 422 "This person is not on
+Guests, suspended accounts, yourself, people of an organization the caller's may not share
+with and unknown addresses get 422 "This person is not on
 Drive yet". The chat page also hides Element's room directory (Explore), and has an **Open in
 full window** button in the room list header that opens the same session in its own tab.
 
@@ -75,7 +77,9 @@ own SSO mapping): `naif` is `@naif`, `ann@acme.com` is `@ann=40acme.com`. When t
 account in a browser is not the Drive account (someone else signed in to Drive), chat signs it
 out first. Synapse gives each person one login token a minute, so a second browser signing in
 within that minute waits for it. Opened on its own, signed out, `chat.<domain>` sends people
-to Chat in Drive, with company SSO (Keycloak) as the other way in. Element's "download the
+to Chat in Drive. Company SSO (Keycloak) as a second way in is optional and off by default,
+because it signs people in without Drive's checks (`deploy/chat/README.md`, "Company SSO";
+test `TestChatCompanySSOIsOffByDefault`). Element's "download the
 mobile app" page is turned off: chat runs in phone browsers.
 
 Contract test: `TestChatSession`.
@@ -94,3 +98,8 @@ so unlocking Drive also unlocks chat and nobody keeps a second recovery phrase:
 
 The server stores the message as is and cannot read it (`internal/server/chat.go`,
 contract test `TestChatRecovery`).
+
+The browser signs the message with the user key when it keeps it, and checks that signature
+when it reads it back (`web/chat/ChatContainer.tsx`). A message that is not signed by one of
+the person's own user keys is not handed to chat: whoever can write to the server cannot plant
+a recovery key they know.

@@ -196,6 +196,24 @@ func TestChatOrganizationSync(t *testing.T) {
 	f.mu.Lock()
 	delete(f.users, "@dave:chat.test")
 	f.mu.Unlock()
+	// A personal contact reaches no further than a Drive invitation: once
+	// Dave belongs to a real organization that is not linked to Alice's, his
+	// address in her Contacts finds nobody and makes no chat account.
+	var daveTenant string
+	if err := st.DB.QueryRow(`SELECT tenant_id FROM users WHERE id=?`, ids["dave"]).Scan(&daveTenant); err != nil {
+		t.Fatal(err)
+	}
+	exec(`INSERT INTO organizations(id,name,created,private_key) VALUES(?,'Initech',1,'key')
+		ON CONFLICT(id) DO UPDATE SET private_key='key'`, daveTenant)
+	if status, res := alice.call("POST", "/drive/v2/chat/people", J{"Email": "dave@example.test"}); status != 422 || res["Code"] != 2501.0 {
+		t.Errorf("dave in another organization: %d %v, want 422", status, res)
+	}
+	f.mu.Lock()
+	if _, ok := f.users["@dave:chat.test"]; ok {
+		t.Error("a chat account was made for someone of another organization")
+	}
+	f.mu.Unlock()
+	exec(`UPDATE organizations SET private_key=NULL WHERE id=?`, daveTenant)
 
 	// Dave, in no organization, signs in without any of it.
 	dave := &client{t: t, base: c.base}

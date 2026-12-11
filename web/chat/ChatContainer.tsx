@@ -35,7 +35,7 @@ import { useGetUserKeys } from '@proton/account/userKeys/hooks';
 import { useApi } from '@proton/app-context/useApi';
 import { useNotifications } from '@proton/app-context/useNotifications';
 import useAppTitle from '@proton/components/hooks/useAppTitle';
-import { CryptoProxy } from '@protontech/crypto';
+import { CryptoProxy, VERIFICATION_STATUS } from '@protontech/crypto';
 
 /** chat.<domain> for drive.<domain>; a chat. label in front of anything else. */
 export const chatOrigin = (location: Location = window.location) => {
@@ -203,10 +203,19 @@ export const ChatHost = () => {
                     return;
                 }
                 const userKeys = await getUserKeys();
-                const { data } = await CryptoProxy.decryptMessage({
+                // The key was signed with this person's own user key when it was kept (storeKey).
+                // One that is not is not theirs: whoever can write to the server could otherwise
+                // plant a recovery key they know. It is not handed to chat, and chat gets no
+                // answer at all, so it does not make a new key over the real one either.
+                const { data, verificationStatus } = await CryptoProxy.decryptMessage({
                     armoredMessage: Recovery.Blob,
                     decryptionKeys: userKeys.map(({ privateKey }) => privateKey),
+                    verificationKeys: userKeys.map(({ publicKey }) => publicKey),
                 });
+                if (verificationStatus !== VERIFICATION_STATUS.SIGNED_AND_VALID) {
+                    console.warn('chat: the kept recovery key is not signed by this account; not used');
+                    return;
+                }
                 post({ type: 'vd-chat-key', keyId: Recovery.KeyID, key: data });
             } catch (e) {
                 console.warn('chat: no recovery key for chat', e);

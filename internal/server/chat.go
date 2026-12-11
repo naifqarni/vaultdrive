@@ -53,9 +53,9 @@ func (s *Server) chatRoutes() {
 
 // postChatPerson finds the chat account of someone in the caller's Contacts
 // (a member of their organization or a linked one, or a personal contact who
-// has a Drive account), making it if needed, so Contacts can start a chat
-// with them. Anyone else is "not found": the route does not reveal who has
-// an account.
+// has a Drive account the caller's organization may share with), making it
+// if needed, so Contacts can start a chat with them. Anyone else is "not
+// found": the route does not reveal who has an account.
 //
 //	POST /drive/v2/chat/people {Email}  ->  {UserID, Name}
 func (s *Server) postChatPerson(c *ctx) (J, error) {
@@ -85,6 +85,19 @@ func (s *Server) postChatPerson(c *ctx) (J, error) {
 			WHERE ce.user_id=? AND ce.email=? COLLATE NOCASE LIMIT 1`, c.userID, email).Scan(&personID)
 		if err != nil && !errors.Is(err, sql.ErrNoRows) {
 			return nil, err
+		}
+		// A personal contact is only an address the caller typed in: it
+		// reaches no further than a Drive invitation would (org_links.go),
+		// or adding any address to Contacts would tell who has an account
+		// and make a chat account for people of another organization.
+		if personID != "" {
+			reach, err := s.userReachable(s.st.DB, c.tenantID, personID)
+			if err != nil {
+				return nil, err
+			}
+			if !reach {
+				personID = ""
+			}
 		}
 	}
 	var login string

@@ -27,10 +27,13 @@ mkdir -p "$webroot.new"
 tar -xzf "$cache" -C "$webroot.new" --strip-components=1
 cp -R "$here/element/vaultdrive" "$webroot.new/vaultdrive"
 
+# Company SSO is offered on the sign-in page only when it is on (OIDC_ISSUER in .env).
+if [ -n "${OIDC_ISSUER:-}" ]; then sso=on; else sso=off; fi
 esc() { printf '%s' "$1" | sed -e 's/[\\&|]/\\&/g'; }
 render() {
     sed -e "s|@CHAT_HOST@|$(esc "$CHAT_HOST")|g" \
         -e "s|@CHAT_URL@|$(esc "$CHAT_URL")|g" \
+        -e "s|@CHAT_SSO@|$sso|g" \
         -e "s|@DRIVE_URL@|$(esc "$DRIVE_URL")|g" "$1"
 }
 render "$here/element/config.json.in" > "$webroot.new/config.json"
