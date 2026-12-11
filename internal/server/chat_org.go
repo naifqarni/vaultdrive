@@ -176,7 +176,7 @@ func (s *Server) chatSyncOrg(ctx context.Context, a *chatAdmin, orgID string, fo
 	want := map[string]bool{bot.UserID: true}
 	var members []chatMember
 	for i, id := range ids {
-		display, err := s.officeName(id)
+		display, err := s.chatName(ctx, id)
 		if err != nil {
 			return err
 		}
@@ -236,16 +236,31 @@ func (a *chatAdmin) createOrgRooms(ctx context.Context, orgName string) (space, 
 	return space, room, err
 }
 
-// ensureUser makes the chat account if it does not exist yet, named after
-// the Drive user. An existing account is left as it is.
+// ensureUser makes the chat account if it does not exist yet, and keeps its
+// name the one Drive's Contacts show.
 func (a *chatAdmin) ensureUser(ctx context.Context, m chatMember) error {
 	path := "/_synapse/admin/v2/users/" + url.PathEscape(a.userID(m.localpart))
-	status, err := a.call(ctx, "GET", path, nil, nil, http.StatusOK, http.StatusNotFound)
-	if err != nil || status == http.StatusOK {
+	var cur struct {
+		DisplayName string `json:"displayname"`
+	}
+	status, err := a.call(ctx, "GET", path, nil, &cur, http.StatusOK, http.StatusNotFound)
+	if err != nil || (status == http.StatusOK && cur.DisplayName == m.name) {
 		return err
 	}
 	_, err = a.call(ctx, "PUT", path, map[string]any{"displayname": m.name}, nil, http.StatusOK, http.StatusCreated)
 	return err
+}
+
+// chatName is the name a Drive user has in chat: the one Drive's Contacts
+// show for them (org_contacts.go), so both list people the same way.
+func (s *Server) chatName(ctx context.Context, userID string) (string, error) {
+	var name string
+	err := s.st.DB.QueryRowContext(ctx, `SELECT COALESCE(NULLIF(st.display_name,''), NULLIF(u.display_name,''), u.name)
+		FROM users u
+		LEFT JOIN addresses a ON a.user_id=u.id AND a.ord=(SELECT MIN(ord) FROM addresses WHERE user_id=u.id)
+		LEFT JOIN address_settings st ON st.address_id=a.id
+		WHERE u.id=?`, userID).Scan(&name)
+	return name, err
 }
 
 // syncMembers joins everyone in want to the room and removes anyone else.

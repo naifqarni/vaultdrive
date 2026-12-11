@@ -15030,6 +15030,12 @@
 ]
 },
 "vd:Chat": {
+"Could not start a conversation with this person": [
+"تعذّر بدء محادثة مع هذا الشخص"
+],
+"Message in Conversations": [
+"مراسلة في المحادثات"
+],
 "Chat": [
 "المحادثة"
 ],

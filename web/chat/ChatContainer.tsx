@@ -19,6 +19,8 @@
 //   chat -> Drive  vd-chat-notify {id, title, body}    Drive shows it (frames may not notify)
 //   Drive -> chat  vd-chat-notify-click {id}
 //   chat -> Drive  vd-chat-unread {count, dot}   the badge on Chat in the app bar
+//   Drive -> chat  vd-chat-open {hash}           show this Element screen, e.g. a chat with
+//                                                someone picked in Contacts ("Message")
 //
 // Chat signs people in as their Drive account (POST /drive/v2/chat/session): no second login.
 // The recovery key is kept on the server encrypted to the user's primary user key
@@ -31,6 +33,7 @@ import { c } from 'ttag';
 
 import { useGetUserKeys } from '@proton/account/userKeys/hooks';
 import { useApi } from '@proton/app-context/useApi';
+import { useNotifications } from '@proton/app-context/useNotifications';
 import useAppTitle from '@proton/components/hooks/useAppTitle';
 import { CryptoProxy } from '@protontech/crypto';
 
@@ -93,9 +96,51 @@ export const ChatHost = () => {
     const [used, setUsed] = useState(() => localStorage.getItem(USED) === '1');
     const origin = useMemo(() => chatOrigin(), []);
     const frame = useRef<HTMLIFrameElement>(null);
+    const { createNotification } = useNotifications();
+    // The first screen when the frame is made: what Contacts asked for, or the page's own.
+    const firstHash = useRef('');
     const [slot, setSlot] = useState<{ top: number; left: number; width: number; height: number } | null>(null);
     // /chat#/room/!id:host opens that room, the same fragment Element itself uses.
-    const src = useMemo(() => `${origin}/${onChat && hash && hash.startsWith('#/') ? hash : ''}`, [origin]);
+    const src = useMemo(
+        () => `${origin}/${firstHash.current || (onChat && hash && hash.startsWith('#/') ? hash : '')}`,
+        [origin, used]
+    );
+
+    // Contacts' "Message" (web/scripts/chat.mjs): the person's chat account from Drive, then
+    // Element opens or makes the conversation with them (#/user/<id>?action=chat).
+    useEffect(() => {
+        (window as any).vdChatHost = true;
+        const onMessagePerson = async (event: Event) => {
+            const email = String((event as CustomEvent).detail || '');
+            try {
+                const { UserID } = await api<{ UserID: string }>({
+                    url: 'drive/v2/chat/people',
+                    method: 'post',
+                    data: { Email: email },
+                    silence: true,
+                });
+                const target = `#/user/${UserID}?action=chat`;
+                if (frame.current?.contentWindow) {
+                    frame.current.contentWindow.postMessage({ type: 'vd-chat-open', hash: target }, origin);
+                } else {
+                    firstHash.current = target;
+                    localStorage.setItem(USED, '1');
+                    setUsed(true);
+                }
+                navigate('/chat');
+            } catch (e: any) {
+                createNotification({
+                    type: 'error',
+                    text: e?.data?.Error || c('vd:Chat').t`Could not start a conversation with this person`,
+                });
+            }
+        };
+        window.addEventListener('vd-chat-message', onMessagePerson);
+        return () => {
+            window.removeEventListener('vd-chat-message', onMessagePerson);
+            delete (window as any).vdChatHost;
+        };
+    }, [origin]);
 
     useEffect(() => {
         if (onChat && !used) {
