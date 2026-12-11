@@ -5,11 +5,11 @@
 :root,
 .cpd-theme-light,
 .cpd-theme-light-hc {
-    --vd-jade: #0b7d5e;
-    --vd-jade-hover: #096a50;
-    --vd-jade-pressed: #075842;
-    --vd-jade-subtle: #e3f2ec;
-    --vd-jade-faint: #f1f7f4;
+    --vd-jade: #2563eb;
+    --vd-jade-hover: #1d4fd8;
+    --vd-jade-pressed: #1e40af;
+    --vd-jade-subtle: #e0eafd;
+    --vd-jade-faint: #f2f6fe;
 
     --cpd-color-text-action-accent: var(--vd-jade);
     --cpd-color-icon-accent-primary: var(--vd-jade);
@@ -21,38 +21,38 @@
     --cpd-color-bg-accent-subtle: var(--vd-jade-faint);
     --cpd-color-border-accent: var(--vd-jade);
     --cpd-color-border-accent-primary: var(--vd-jade);
-    --cpd-color-border-accent-subtle: #b5ddcd;
+    --cpd-color-border-accent-subtle: #bfd3fb;
     --cpd-color-bg-badge-accent: var(--vd-jade-subtle);
     --cpd-color-text-badge-accent: var(--vd-jade-pressed);
     --cpd-color-border-focused: var(--vd-jade);
-    --cpd-color-bg-action-primary-rest: #101614;
+    --cpd-color-bg-action-primary-rest: #10141c;
     --cpd-color-bg-subtle-secondary: var(--vd-jade-faint);
     --cpd-color-bg-canvas-default: #ffffff;
 }
 
 .cpd-theme-dark,
 .cpd-theme-dark-hc {
-    --vd-jade: #3fbf93;
-    --vd-jade-hover: #5ccca4;
-    --vd-jade-pressed: #7bd8b6;
-    --vd-jade-subtle: #21423a;
-    --vd-jade-faint: #1a211e;
+    --vd-jade: #5b8def;
+    --vd-jade-hover: #7aa5f3;
+    --vd-jade-pressed: #9bbcf6;
+    --vd-jade-subtle: #1e2c4a;
+    --vd-jade-faint: #161c2a;
 
     --cpd-color-text-action-accent: var(--vd-jade);
     --cpd-color-icon-accent-primary: var(--vd-jade);
     --cpd-color-icon-accent-tertiary: var(--vd-jade);
-    --cpd-color-bg-accent-rest: #0b7d5e;
-    --cpd-color-bg-accent-hovered: #0d9370;
-    --cpd-color-bg-accent-pressed: #10a57e;
+    --cpd-color-bg-accent-rest: #2563eb;
+    --cpd-color-bg-accent-hovered: #1d4fd8;
+    --cpd-color-bg-accent-pressed: #3b74ee;
     --cpd-color-bg-accent-selected: var(--vd-jade-subtle);
     --cpd-color-bg-accent-subtle: var(--vd-jade-faint);
     --cpd-color-border-accent: var(--vd-jade);
     --cpd-color-border-accent-primary: var(--vd-jade);
-    --cpd-color-border-accent-subtle: #2e5a4d;
+    --cpd-color-border-accent-subtle: #2b3f6b;
     --cpd-color-bg-badge-accent: var(--vd-jade-subtle);
     --cpd-color-text-badge-accent: var(--vd-jade-pressed);
     --cpd-color-border-focused: var(--vd-jade);
-    --cpd-color-bg-canvas-default: #101614;
+    --cpd-color-bg-canvas-default: #10141c;
 }
 
 /* The space bar reads as the workspace switcher, like Drive's sidebar. */
@@ -61,7 +61,7 @@
 }
 .cpd-theme-dark .mx_SpacePanel,
 .cpd-theme-dark-hc .mx_SpacePanel {
-    background-color: #0c110f !important;
+    background-color: #0d111a !important;
 }
 
 /* Sign-in screen: the vaultdrive card on the brand background. */
@@ -92,4 +92,14 @@
 .vd_home p {
     font: var(--cpd-font-body-md-regular);
     color: var(--cpd-color-text-secondary);
+}
+
+/* Inside Drive (vaultdrive-theme.js marks the page): Drive's own bars are the navigation,
+ * so Element's space bar goes, and the room list sits on Drive's sidebar colour. */
+.vd-framed .mx_SpacePanel {
+    display: none !important;
+}
+.vd-framed .mx_LeftPanel,
+.vd-framed .mx_RoomListPanel {
+    background-color: var(--cpd-color-bg-subtle-secondary) !important;
 }

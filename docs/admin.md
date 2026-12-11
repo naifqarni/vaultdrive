@@ -89,6 +89,100 @@ sharing and settings, including what you did from this panel, and the "Accounts"
 sign-ins and security changes of the users they pick. The log is always on, holds only
 their organization, and cannot be wiped from the web app.
 
+## Our single sign-on
+
+For hosted customers, the server can run sign-in itself: each organization gets its own realm
+in **our** Keycloak, and its people sign in there. The customer needs no identity provider of
+their own, and we set the security rules (password policy, brute-force protection,
+two-factor). Set `VAULTDRIVE_KEYCLOAK_URL`, `VAULTDRIVE_KEYCLOAK_CLIENT_ID` and
+`VAULTDRIVE_KEYCLOAK_CLIENT_SECRET` ([self-hosting.md](self-hosting.md)); the service account is
+a client of Keycloak's master realm with client credentials and the `admin` role.
+
+**One step for a new customer.** In **Create organization**, fill in *Email domain for our
+sign-in* (`acme.com`). Besides the organization and its first administrator, the server then:
+
+1. makes the realm (named after the organization, such as `acme-holding`): sign-in by email
+   address, no self-registration, brute-force protection, a 12-character password policy,
+   English and Arabic, and its frontend address set to the public one;
+2. registers the `vaultdrive` client in it, with the redirect address
+   `https://account.<domain>/api/auth/sso/callback` (and the organization's custom domain, once
+   verified), PKCE and the back-channel logout address;
+3. makes the customer's first realm administrator (the organization's owner by default) with
+   a temporary password, shown once, and the right to manage the realm's users (not its
+   clients or settings);
+4. sets the organization's single sign-on to the realm for the email domain, with **Require
+   single sign-on** on.
+
+An organization made before can get its realm from its row, under **Our sign-in**. If any step
+fails, the realm is deleted again, so trying again starts clean.
+
+**Their web address.** *Create organization* also offers *Web address*, filled in from the
+organization's name: `acme` gives the organization the custom domain `acme.<our domain>`, so
+its people use `https://drive.acme.<our domain>` and sign in at `https://account.acme.<our
+domain>` (the apps find each other by their first label, so the customer's name comes second).
+Names the server or its neighbours use (`drive`, `sso`, `www`, ...) are refused. With a
+wildcard DNS record for our domain the check passes at once; otherwise the server checks
+unverified domains again every five minutes for a week, so the address starts working as
+soon as its records do. Whenever a domain becomes verified or is removed, the realm's
+sign-in addresses follow. A customer's own domain (`acme.com`) still works the same way, from
+the organization's row.
+
+Each customer's hosts need a certificate. The all-in-one image gets them on its own
+(on-demand TLS, `web/Caddyfile`). Behind another proxy, issue one for the customer's hosts
+(`drive`, `account`, `docs`, `docs-rts`, `docs-editor`, `calendar`, `office` and the `-api`
+hosts under `acme.<our domain>`), or a wildcard `*.acme.<our domain>`, and route them to the
+web container with the `Host` header unchanged.
+
+**What the customer's administrator does.** They sign in to the realm's console
+(`https://<keycloak>/admin/<realm>/console/`) with the temporary password, choose their own,
+and set up an authenticator app when two-factor is on. Under **Users** they add their people,
+with addresses on the domain; each person then signs in to Drive with that address. As with
+any single sign-on, a person's keys are made and unlocked in their own browser; the realm only
+says who they are.
+
+**People leaving.** Disabling or deleting a user in the realm suspends their account here and
+ends their sessions at the next sync, within a minute (the server syncs every realm each
+minute; **Sync now** does it at once). Enabling them again lifts that suspension. The
+organization's owner is never suspended this way, and a realm that answers with no users at
+all changes nothing, so a broken realm cannot lock a company out. When a user's session ends in
+Keycloak (they sign out, or an administrator signs them out), Keycloak calls the back-channel
+logout address and their sessions here end at once.
+
+**From the organization's row:**
+
+| Control | What it does |
+| --- | --- |
+| Open the realm's console | Keycloak's own console for the realm. |
+| Sync now | Sets the client's redirect addresses again (after a custom domain is verified) and syncs the members. |
+| Require / Stop requiring two-factor | Whether new users must set up an authenticator app. |
+| Reset or add a realm administrator | A new temporary password for an administrator who lost theirs, or a new administrator on the domain. |
+| Delete the realm and its sign-in | After you type the realm's name: the realm with its users, and the organization's single sign-on. Accounts and files stay; people cannot sign in until single sign-on is set up again. |
+
+Every change is in the audit log (`operator.org_realm_*`, `sso.member_deactivated`,
+`sso.member_reactivated`, `sso.backchannel_logout`).
+
+**In front of Keycloak.** The reverse proxy must pass `/realms/` (sign-in), `/resources/` and,
+for customers' administrators, `/admin/` (the realm consoles and their API) to Keycloak.
+
+| Admin API route | |
+| --- | --- |
+| `GET /api/organizations/{id}/realm` | `{Available, Realm}`: whether the service is set up, and the realm with its console, issuer, member counts, two-factor and last sync. |
+| `POST /api/organizations/{id}/realm` | `{EmailDomain, Realm?, AdminEmail?, AdminName?, TwoFactor?, RequireSingleSignOn?}` makes it all; the answer carries the `TemporaryPassword` once. |
+| `PUT /api/organizations/{id}/realm` | `{TwoFactor}`. |
+| `POST /api/organizations/{id}/realm/sync` | Sync now. |
+| `POST /api/organizations/{id}/realm/admin` | `{Email, Name?}`: reset or add a realm administrator. |
+| `DELETE /api/organizations/{id}/realm?confirm=<realm>` | Delete the realm and the organization's single sign-on. |
+| `POST /api/auth/sso/backchannel-logout` (public) | OpenID Connect back-channel logout, for any provider set on an organization. |
+
+## Watermark
+
+An organization's watermark (docs/watermark.md) can also be set from its row: on or off, the
+text with its placeholders, opacity, whether it applies to previews, downloads and printing,
+whether the drive's owner sees it too, and **Locked**, so shares cannot turn it off or replace
+it. It is the same policy the organization's administrators set in the web app, and the
+change is in the audit log (`operator.org_watermark`). `GET` and `PUT
+/api/organizations/{id}/watermark` with `{Policy}`.
+
 ## Single sign-on
 
 An organization can sign its members in through its own identity provider over OpenID

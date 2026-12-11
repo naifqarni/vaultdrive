@@ -31,13 +31,21 @@
     // never loaded.
     function takeOver() {
         window.stop();
+        // Drive's colours when it sent them before (vaultdrive-theme.js keeps them).
+        let t = {};
+        try {
+            t = (JSON.parse(localStorage.getItem('vd-chat-theme') || 'null') || {}).colors || {};
+        } catch (e) {
+            // light
+        }
+        const ok = (v, d) => (typeof v === 'string' && /^[#(),.%\w\s-]{1,64}$/.test(v) ? v : d);
         const body = document.body || document.documentElement.appendChild(document.createElement('body'));
         body.replaceChildren();
         body.style.cssText =
-            'margin:0;height:100%;display:flex;align-items:center;justify-content:center;background:#f7f9f8;' +
-            'font:16px/1.5 Inter,system-ui,-apple-system,"Segoe UI",sans-serif;color:#1b1d1c';
+            `margin:0;height:100%;display:flex;align-items:center;justify-content:center;background:${ok(t.bgWeak, '#f7f9f8')};` +
+            `font:16px/1.5 Inter,system-ui,-apple-system,"Segoe UI",sans-serif;color:${ok(t.text, '#1b1d1c')}`;
         const card = document.createElement('main');
-        card.style.cssText = 'max-width:380px;margin:24px;padding:32px 28px;background:#fff;border-radius:16px;' +
+        card.style.cssText = `max-width:380px;margin:24px;padding:32px 28px;background:${ok(t.bg, '#fff')};border-radius:16px;` +
             'box-shadow:0 2px 12px rgba(0,0,0,.08);text-align:center';
         body.appendChild(card);
         return card;
@@ -49,7 +57,7 @@
         parent.appendChild(e);
         return e;
     }
-    const button = 'display:block;margin:20px auto 0;padding:12px 20px;border:0;border-radius:10px;background:#0B7D5E;' +
+    const button = 'display:block;margin:20px auto 0;padding:12px 20px;border:0;border-radius:10px;background:#2563eb;' +
         'color:#fff;font:600 16px/1.2 inherit;text-decoration:none;cursor:pointer';
     function page(title, text) {
         const card = takeOver();
@@ -58,7 +66,7 @@
         logo.alt = '';
         logo.width = logo.height = 48;
         el(card, 'h1', title, 'font-size:20px;margin:16px 0 8px');
-        const p = el(card, 'p', text, 'margin:0;color:#5c615f');
+        const p = el(card, 'p', text, 'margin:0;opacity:.75');
         return { card, p };
     }
 
@@ -112,7 +120,7 @@
     }
 
     async function signInWithDrive() {
-        const { p, card } = page('Opening Chat', 'Signing you in with your Drive account…');
+        const { p, card } = page('Opening Conversations', 'Signing you in with your Drive account…');
         try {
             if (sessionStorage.getItem(WIPE)) {
                 await wipe();
@@ -134,7 +142,7 @@
                     if (!e.retryAfter || tries >= 2) {
                         throw e;
                     }
-                    p.textContent = 'Almost there: chat signs you in again in a moment…';
+                    p.textContent = 'Almost there: signing you in again in a moment…';
                     await new Promise((r) => setTimeout(r, Math.min(e.retryAfter, 65000) + 500));
                 }
             }
@@ -143,7 +151,7 @@
             location.replace(location.pathname + '?loginToken=' + encodeURIComponent(loginToken) + (location.hash || '#/home'));
         } catch (e) {
             log('sign-in failed', e);
-            p.textContent = 'Chat could not sign you in with your Drive account (' + (e && e.message) + ').';
+            p.textContent = 'Conversations could not sign you in with your Drive account (' + (e && e.message) + ').';
             const again = el(card, 'button', 'Try again', button);
             again.onclick = () => location.reload();
         }
@@ -168,11 +176,11 @@
     if (signedIn() || params.get('vd') === 'sso') {
         return; // Element as usual (with vd=sso it goes straight to company SSO)
     }
-    const { card } = page('vaultdrive Chat', 'Chat is part of vaultdrive Drive. Open it there and you are signed in with your Drive account.');
+    const { card } = page('Conversations', 'Conversations is part of vaultdrive Drive. Open it there and you are signed in with your Drive account.');
     if (DRIVE.startsWith('http')) {
-        const open = el(card, 'a', 'Open Chat in Drive', button);
+        const open = el(card, 'a', 'Open Conversations in Drive', button);
         open.href = DRIVE + '/u/0/chat';
     }
-    const sso = el(card, 'a', 'Sign in with company SSO instead', 'display:inline-block;margin-top:16px;color:#0B7D5E;font-size:14px');
+    const sso = el(card, 'a', 'Sign in with company SSO instead', 'display:inline-block;margin-top:16px;color:#2563eb;font-size:14px');
     sso.href = location.pathname + '?vd=sso' + location.hash;
 })();

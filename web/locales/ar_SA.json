@@ -15032,6 +15032,21 @@
 "vd:Chat": {
 "Chat": [
 "المحادثة"
+],
+"Conversations": [
+"المحادثات"
+],
+"Get a notification when a new message arrives.": [
+"احصل على إشعار عند وصول رسالة جديدة."
+],
+"Not now": [
+"ليس الآن"
+],
+"Turn on notifications": [
+"تفعيل الإشعارات"
+],
+"Unread": [
+"غير مقروءة"
 ]
 },
 "vd:Activity": {
