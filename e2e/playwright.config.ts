@@ -38,6 +38,9 @@ export default defineConfig({
         permissions: ['clipboard-read', 'clipboard-write'],
         // Use an already installed Chromium instead of the one `npx playwright install` fetches.
         launchOptions: process.env.E2E_CHROMIUM_PATH ? { executablePath: process.env.E2E_CHROMIUM_PATH } : {},
+        // Otherwise full Chromium in its headless mode, not Playwright's smaller headless shell:
+        // the shell has no PDF viewer, so Drive offers no PDF preview there (files-deep.spec.ts).
+        ...(process.env.E2E_CHROMIUM_PATH ? {} : { channel: 'chromium' }),
     },
     // Set E2E_BASE_URL to test a client that is already being served somewhere else.
     webServer: process.env.E2E_BASE_URL

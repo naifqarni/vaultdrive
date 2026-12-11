@@ -205,7 +205,7 @@ test('watermark: set up and share', async () => {
     const section = page.getByTestId('share-modal-shareWithAnyoneSection');
     await expect(section).toBeVisible();
     await section.locator('label:has(input[type="checkbox"])').first().click();
-    await expect(section.getByRole('checkbox')).toBeChecked({ timeout: 60_000 });
+    await expect(section.getByRole('checkbox').first()).toBeChecked({ timeout: 60_000 });
     const link = page.getByTestId('share-anyone-url');
     await expect(link).toHaveValue(/\/urls\/[^#]+#.+/);
     publicUrl = await link.inputValue();

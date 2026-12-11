@@ -33,7 +33,14 @@ const signIn = async (page: Page, name: string) => {
 };
 
 const openContacts = async (page: Page) => {
-    await page.getByRole('button', { name: /Toggle Contacts app/ }).first().click();
+    // The app bar's Contacts button (web/files-look), or Proton's drawer button without it.
+    await page
+        .getByRole('navigation', { name: 'Apps' })
+        .getByRole('button', { name: 'Contacts', exact: true })
+        .or(page.getByRole('button', { name: /Toggle Contacts app/ }))
+        .filter({ visible: true })
+        .first()
+        .click();
     await expect(page.getByTestId('drawer-app-header').or(page.getByRole('tab', { name: /Contacts/ })).first()).toBeVisible();
 };
 
