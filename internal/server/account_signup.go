@@ -240,6 +240,16 @@ func (s *Server) createUserExternal(c *ctx) (J, error) {
 		}
 		return s.signupGuest(c, host, email, req.Auth)
 	}
+	// An address on a domain an organization claimed belongs to that
+	// organization: its accounts come from the organization (members it
+	// adds, its identity provider, its directory), never from sign-up.
+	if _, domain, ok := cutLastAt(normEmail(email)); ok {
+		if taken, err := domainClaimedByOther(c.db(), domain, ""); err != nil {
+			return nil, err
+		} else if taken {
+			return nil, errf(http.StatusUnprocessableEntity, codeNotAllowed, "Accounts with addresses on this domain are created by their organization")
+		}
+	}
 	if err := s.signupAllowed(c, email); err != nil {
 		return nil, err
 	}
@@ -293,7 +303,11 @@ func (s *Server) insertSignup(c *ctx, name, email string, auth *srpAuth) (J, err
 		}
 		return nil, err
 	}
-	return s.getUser(&ctx{s: s, w: c.w, r: c.r, userID: userID})
+	uc, err := s.asUser(c, userID)
+	if err != nil {
+		return nil, err
+	}
+	return s.getUser(uc)
 }
 
 func (s *Server) setupAddress(c *ctx) (J, error) {
@@ -310,21 +324,21 @@ func (s *Server) setupAddress(c *ctx) (J, error) {
 	}
 	var name string
 	var n int
-	if err := s.st.DB.QueryRow(`SELECT name, (SELECT COUNT(*) FROM addresses WHERE user_id=?1) FROM users WHERE id=?1`, c.userID).Scan(&name, &n); err != nil {
+	if err := c.db().QueryRow(`SELECT name, (SELECT COUNT(*) FROM addresses WHERE user_id=?1) FROM users WHERE id=?1`, c.userID).Scan(&name, &n); err != nil {
 		return nil, err
 	}
 	if n > 0 {
 		return nil, errf(http.StatusUnprocessableEntity, codeAlreadyExists, "The account already has an address")
 	}
 	addrID := store.NewID()
-	if _, err := s.st.DB.Exec(`INSERT INTO addresses(id,user_id,email,ord) VALUES(?,?,?,1)`, addrID, c.userID, name+"@"+domain); err != nil {
+	if _, err := c.db().Exec(`INSERT INTO addresses(id,user_id,email,ord) VALUES(?,?,?,1)`, addrID, c.userID, name+"@"+domain); err != nil {
 		if strings.Contains(err.Error(), "UNIQUE") {
 			return nil, errf(http.StatusConflict, codeEmailTaken, "Email address already used")
 		}
 		return nil, err
 	}
 	if req.DisplayName != "" {
-		if _, err := s.st.DB.Exec(`UPDATE users SET display_name=? WHERE id=?`, req.DisplayName, c.userID); err != nil {
+		if _, err := c.db().Exec(`UPDATE users SET display_name=? WHERE id=?`, req.DisplayName, c.userID); err != nil {
 			return nil, err
 		}
 	}

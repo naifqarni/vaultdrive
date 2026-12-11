@@ -36,11 +36,11 @@ func calendarUsers(t *testing.T) (alice, bob *client, st *store.Store) {
 func addCalendarMember(t *testing.T, st *store.Store, bob *client, calendarID string) string {
 	t.Helper()
 	var userID string
-	if err := st.DB.QueryRow(`SELECT id FROM users WHERE name='bob'`).Scan(&userID); err != nil {
+	if err := st.SystemQ("test").QueryRow(`SELECT id FROM users WHERE name='bob'`).Scan(&userID); err != nil {
 		t.Fatal(err)
 	}
 	id := store.NewID()
-	if _, err := st.DB.Exec(`INSERT INTO calendar_members(id,calendar_id,user_id,address_id,email,permissions,name,color,flags,created)
+	if _, err := st.SystemQ("test").Exec(`INSERT INTO calendar_members(id,calendar_id,user_id,address_id,email,permissions,name,color,flags,created)
 		VALUES(?,?,?,?,?,?,?,?,?,?)`, id, calendarID, userID, bob.firstAddressID(), "bob@example.test", 96, "Alice's", "#DB60D6", 1, store.Now()); err != nil {
 		t.Fatal(err)
 	}
@@ -224,7 +224,7 @@ func TestCalendarKeysResetAndReactivate(t *testing.T) {
 
 	// Reactivation: the old key, unlocked with the old passphrase, locked
 	// with the new one.
-	if _, err := st.DB.Exec(`UPDATE calendar_members SET flags=3 WHERE id=?`, memberID); err != nil {
+	if _, err := st.SystemQ("test").Exec(`UPDATE calendar_members SET flags=3 WHERE id=?`, memberID); err != nil {
 		t.Fatal(err)
 	}
 	relocked, err := oldKey.Lock(newPass)

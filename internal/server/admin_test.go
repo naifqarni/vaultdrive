@@ -169,7 +169,7 @@ func TestAdminSignIn(t *testing.T) {
 
 	// Sign-ins are audited.
 	var n int
-	if err := st.DB.QueryRow(`SELECT COUNT(*) FROM audit_events WHERE action='operator.sign_in'`).Scan(&n); err != nil || n < 2 {
+	if err := st.SystemQ("test").QueryRow(`SELECT COUNT(*) FROM audit_events WHERE action='operator.sign_in'`).Scan(&n); err != nil || n < 2 {
 		t.Fatalf("audited operator sign-ins: %d %v", n, err)
 	}
 }
@@ -253,7 +253,7 @@ func TestAdminUsers(t *testing.T) {
 	// is not listed. Once she shares it, she cannot be deleted; alone in it
 	// again, she is deleted with it.
 	var orgID string
-	if err := st.DB.QueryRow(`SELECT org_id FROM org_members WHERE user_id=?`, id).Scan(&orgID); err != nil {
+	if err := st.SystemQ("test").QueryRow(`SELECT org_id FROM org_members WHERE user_id=?`, id).Scan(&orgID); err != nil {
 		t.Fatalf("alice's own organization: %v", err)
 	}
 	if o := a.ok("GET", "/api/organizations", nil); o["Total"] != float64(0) {
@@ -263,25 +263,25 @@ func TestAdminUsers(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := st.DB.Exec(`INSERT INTO org_members(id,org_id,user_id,role,private,created) VALUES('m-carol',?,?,1,1,1)`, orgID, carol); err != nil {
+	if _, err := st.SystemQ("test").Exec(`INSERT INTO org_members(id,org_id,user_id,role,private,created) VALUES('m-carol',?,?,1,1,1)`, orgID, carol); err != nil {
 		t.Fatal(err)
 	}
 	if o := a.ok("GET", "/api/organizations", nil); o["Total"] != float64(1) {
 		t.Fatalf("a shared organization is not listed: %v", o)
 	}
 	a.want(409, "DELETE", "/api/users/"+id+"?confirm=alice", nil)
-	if _, err := st.DB.Exec(`DELETE FROM org_members WHERE id='m-carol'`); err != nil {
+	if _, err := st.SystemQ("test").Exec(`DELETE FROM org_members WHERE id='m-carol'`); err != nil {
 		t.Fatal(err)
 	}
 	a.ok("DELETE", "/api/users/"+id+"?confirm=alice", nil)
 	var orgs int
-	if err := st.DB.QueryRow(`SELECT COUNT(*) FROM organizations WHERE id=?`, orgID).Scan(&orgs); err != nil || orgs != 0 {
+	if err := st.SystemQ("test").QueryRow(`SELECT COUNT(*) FROM organizations WHERE id=?`, orgID).Scan(&orgs); err != nil || orgs != 0 {
 		t.Fatalf("alice's organization outlived her: %d %v", orgs, err)
 	}
 
 	// Every change is in the audit log under the user's tenant.
 	var n int
-	if err := st.DB.QueryRow(`SELECT COUNT(*) FROM audit_events WHERE actor_user='operator' AND action IN
+	if err := st.SystemQ("test").QueryRow(`SELECT COUNT(*) FROM audit_events WHERE actor_user='operator' AND action IN
 		('operator.user_quota','operator.user_suspend','operator.user_unsuspend','operator.user_delete')`).Scan(&n); err != nil || n != 5 {
 		t.Fatalf("audit events: %d %v", n, err)
 	}
@@ -297,7 +297,7 @@ func TestAdminOrganizations(t *testing.T) {
 	ids := map[string]string{}
 	for _, name := range []string{"owner", "member"} {
 		var id string
-		st.DB.QueryRow(`SELECT id FROM users WHERE name=?`, name).Scan(&id)
+		st.SystemQ("test").QueryRow(`SELECT id FROM users WHERE name=?`, name).Scan(&id)
 		ids[name] = id
 	}
 	for _, q := range []string{
@@ -306,7 +306,7 @@ func TestAdminOrganizations(t *testing.T) {
 		`INSERT INTO org_members(id,org_id,user_id,role,private,owner,created) VALUES('m2','org1','` + ids["member"] + `',1,0,0,100)`,
 		`INSERT INTO org_members(id,org_id,user_id,role,private,state,invite_email,created) VALUES('m3','org1',NULL,1,1,2,'new@acme.test',100)`,
 	} {
-		if _, err := st.DB.Exec(q); err != nil {
+		if _, err := st.SystemQ("test").Exec(q); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -356,7 +356,7 @@ func TestAdminOrganizations(t *testing.T) {
 	a.ok("PUT", "/api/organizations/org1/limits", J{})
 	a.ok("PUT", "/api/users/"+ids["member"]+"/quota", J{"MaxSpace": 5 << 30})
 	var n int
-	st.DB.QueryRow(`SELECT COUNT(*) FROM audit_events WHERE action='operator.org_limits' AND tenant_id='org1'`).Scan(&n)
+	st.SystemQ("test").QueryRow(`SELECT COUNT(*) FROM audit_events WHERE action='operator.org_limits' AND tenant_id='org1'`).Scan(&n)
 	if n != 2 {
 		t.Fatalf("audit rows for limits: %d", n)
 	}
@@ -476,7 +476,7 @@ func TestAdminAuditLog(t *testing.T) {
 		t.Fatalf("sign-in: %d %v", status, res)
 	}
 	var id string
-	st.DB.QueryRow(`SELECT id FROM users WHERE name='alice'`).Scan(&id)
+	st.SystemQ("test").QueryRow(`SELECT id FROM users WHERE name='alice'`).Scan(&id)
 	a.ok("PUT", "/api/users/"+id+"/quota", J{"MaxSpace": 2 << 30})
 
 	res := a.ok("GET", "/api/audit", nil)
@@ -507,12 +507,12 @@ func TestLogRetention(t *testing.T) {
 	_, st, srv := newServerWith(t, server.Config{Now: func() time.Time { return now }, ActivityRetention: 24 * time.Hour})
 	old, recent := now.Add(-366*24*time.Hour).Unix(), now.Add(-2*time.Hour).Unix()
 	for _, at := range []int64{old, old, recent} {
-		if _, err := st.DB.Exec(`INSERT INTO audit_events(tenant_id,time,action) VALUES('t',?,'x')`, at); err != nil {
+		if _, err := st.SystemQ("test").Exec(`INSERT INTO audit_events(tenant_id,time,action) VALUES('t',?,'x')`, at); err != nil {
 			t.Fatal(err)
 		}
 	}
 	for _, at := range []int64{now.Add(-25 * time.Hour).Unix(), recent} {
-		if _, err := st.DB.Exec(`INSERT INTO activity(volume_id,link_id,action,created) VALUES('v','l','rename',?)`, at); err != nil {
+		if _, err := st.SystemQ("test").Exec(`INSERT INTO activity(volume_id,link_id,action,created) VALUES('v','l','rename',?)`, at); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -521,7 +521,7 @@ func TestLogRetention(t *testing.T) {
 		t.Fatalf("pruned %d audit, %d activity: %v", audit, activity, err)
 	}
 	var n int
-	st.DB.QueryRow(`SELECT (SELECT COUNT(*) FROM audit_events) + (SELECT COUNT(*) FROM activity)`).Scan(&n)
+	st.SystemQ("test").QueryRow(`SELECT (SELECT COUNT(*) FROM audit_events) + (SELECT COUNT(*) FROM activity)`).Scan(&n)
 	if n != 2 {
 		t.Fatalf("rows left: %d", n)
 	}
@@ -535,7 +535,7 @@ func TestAdminOrganizationSuspendAndDelete(t *testing.T) {
 			t.Fatal(err)
 		}
 		var id string
-		st.DB.QueryRow(`SELECT id FROM users WHERE name=?`, name).Scan(&id)
+		st.SystemQ("test").QueryRow(`SELECT id FROM users WHERE name=?`, name).Scan(&id)
 		ids[name] = id
 	}
 	for _, q := range []string{
@@ -544,7 +544,7 @@ func TestAdminOrganizationSuspendAndDelete(t *testing.T) {
 		`INSERT INTO org_members(id,org_id,user_id,role,private,owner,created) VALUES('m2','org1','` + ids["member"] + `',1,0,0,100)`,
 		`INSERT INTO org_members(id,org_id,user_id,role,private,state,invite_email,created) VALUES('m3','org1',NULL,1,1,2,'new@acme.test',100)`,
 	} {
-		if _, err := st.DB.Exec(q); err != nil {
+		if _, err := st.SystemQ("test").Exec(q); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -553,7 +553,7 @@ func TestAdminOrganizationSuspendAndDelete(t *testing.T) {
 	}
 	count := func(q string, args ...any) (n int) {
 		t.Helper()
-		if err := st.DB.QueryRow(q, args...).Scan(&n); err != nil {
+		if err := st.SystemQ("test").QueryRow(q, args...).Scan(&n); err != nil {
 			t.Fatal(err)
 		}
 		return n

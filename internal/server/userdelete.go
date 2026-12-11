@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"database/sql"
 	"errors"
 	"fmt"
@@ -29,7 +30,7 @@ func DeleteUser(st *store.Store, userName string) error {
 		}
 		return err
 	}
-	return st.Tx(func(tx *sql.Tx) error { return deleteAccountTx(tx, userID) })
+	return st.TxContext(store.System(context.Background(), "operator: delete an account"), func(tx *sql.Tx) error { return deleteAccountTx(tx, userID) })
 }
 
 // errInOrganization refuses to delete a user who shares an organization with
@@ -41,6 +42,9 @@ var errInOrganization = errors.New("the user is in an organization with other us
 // only member); that organization is deleted with it. An account that
 // shares its organization with other users is refused.
 func deleteAccountTx(tx *sql.Tx, userID string) error {
+	if err := refuseIfUserHeld(tx, userID); err != nil { // org_holds.go
+		return err
+	}
 	var orgID, memberID string
 	err := tx.QueryRow(`SELECT org_id, id FROM org_members WHERE user_id=?`, userID).Scan(&orgID, &memberID)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
@@ -245,6 +249,9 @@ var userColumns = map[string]string{
 // of the deleted account's (or hold ids that are not the account's to delete).
 var userColumnsIgnored = map[string]bool{
 	"org_members.user_id": true, // refused below
+	// A hold on the account refuses the delete (org_holds.go); the hold
+	// itself stays in the organization's list.
+	"legal_holds.member_user_id": true,
 	// Rows of auth_devices go by user_id.
 	"auth_devices.activation_address_id": true, "auth_devices.session_uid": true,
 	"sso_logins.guest_uid": true, // an unfinished sign-in, gone within the hour
@@ -269,6 +276,9 @@ var userColumnsIgnored = map[string]bool{
 }
 
 func deleteUserTx(tx *sql.Tx, userID string) error {
+	if err := refuseIfUserHeld(tx, userID); err != nil {
+		return err
+	}
 	var orgs int
 	if err := tx.QueryRow(`SELECT COUNT(*) FROM org_members WHERE user_id=?`, userID).Scan(&orgs); err != nil {
 		return err

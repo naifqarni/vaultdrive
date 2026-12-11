@@ -1,6 +1,7 @@
 package store
 
 import (
+	"context"
 	"database/sql"
 	"embed"
 	"fmt"
@@ -247,7 +248,7 @@ func (s *Store) migrate(opts Options) error {
 // process may have applied it meanwhile (two commands started together), so
 // it checks again inside the transaction, under a lock on Postgres.
 func (s *Store) apply(m Migration) error {
-	return s.Tx(func(tx *sql.Tx) error {
+	return s.TxContext(System(context.Background(), "schema migration"), func(tx *sql.Tx) error {
 		run := func(sql string) error {
 			if s.Dialect == "postgres" {
 				sql = pgSchema(sql)

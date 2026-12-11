@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"crypto/rand"
 	"database/sql"
 	"encoding/base32"
@@ -64,14 +65,14 @@ func (a *adminAPI) createOrg(r *http.Request) (any, error) {
 		return nil, adminErr(http.StatusBadRequest, "The administrator's storage is more than the organization's")
 	}
 	var taken int
-	if err := a.s.st.DB.QueryRowContext(r.Context(), `SELECT COUNT(*) FROM users WHERE LOWER(name)=?1 OR id IN (SELECT user_id FROM addresses WHERE LOWER(email)=?1)`,
+	if err := a.s.st.SystemQ("operator console").QueryRowContext(r.Context(), `SELECT COUNT(*) FROM users WHERE LOWER(name)=?1 OR id IN (SELECT user_id FROM addresses WHERE LOWER(email)=?1)`,
 		email).Scan(&taken); err != nil {
 		return nil, err
 	}
 	if taken > 0 {
 		return nil, adminErr(http.StatusConflict, "An account with this email address already exists. Its owner can set up an organization from the web app")
 	}
-	if err := a.s.st.DB.QueryRowContext(r.Context(), `SELECT COUNT(*) FROM organizations WHERE LOWER(name)=?`, strings.ToLower(name)).Scan(&taken); err != nil {
+	if err := a.s.st.SystemQ("operator console").QueryRowContext(r.Context(), `SELECT COUNT(*) FROM organizations WHERE LOWER(name)=?`, strings.ToLower(name)).Scan(&taken); err != nil {
 		return nil, err
 	}
 	if taken > 0 {
@@ -112,7 +113,7 @@ func (a *adminAPI) createOrg(r *http.Request) (any, error) {
 	})
 	if err != nil {
 		// Do not leave an account nobody knows the password of.
-		if derr := a.s.st.Tx(func(tx *sql.Tx) error { return deleteUserTx(tx, userID) }); derr != nil {
+		if derr := a.s.st.TxContext(store.System(context.Background(), "operator console"), func(tx *sql.Tx) error { return deleteUserTx(tx, userID) }); derr != nil {
 			a.s.log.Error("create organization: removing the administrator's account", "err", derr, "user", userID)
 		}
 		return nil, err
@@ -213,7 +214,7 @@ If you did not expect this, you can ignore this email.
 func (a *adminAPI) resendOrgInvite(r *http.Request) (any, error) {
 	id := r.PathValue("id")
 	var name, memberID, userID, email string
-	err := a.s.st.DB.QueryRowContext(r.Context(), `SELECT o.name, m.id, m.user_id, p.invitation_email FROM organizations o
+	err := a.s.st.SystemQ("operator console").QueryRowContext(r.Context(), `SELECT o.name, m.id, m.user_id, p.invitation_email FROM organizations o
 		JOIN org_members m ON m.org_id=o.id AND m.owner=1 JOIN org_join_tokens t ON t.member_id=m.id
 		JOIN org_unprivatizations p ON p.member_id=m.id WHERE o.id=?`, id).Scan(&name, &memberID, &userID, &email)
 	if errors.Is(err, sql.ErrNoRows) {

@@ -165,7 +165,7 @@ func (s *Server) legacyTrash(c *ctx) (J, error) {
 	if err != nil {
 		return nil, err
 	}
-	email, err := s.ownerEmail(a.volumeID)
+	email, err := s.ownerEmail(c.db(), a.volumeID)
 	if err != nil {
 		return nil, err
 	}
@@ -180,14 +180,14 @@ func (s *Server) legacyTrash(c *ctx) (J, error) {
 				if x.parent && (x.id == "" || parents[x.id] != nil) {
 					continue
 				}
-				l, err := getLink(s.st.DB, a.volumeID, x.id)
+				l, err := getLink(c.db(), a.volumeID, x.id)
 				if errors.Is(err, errNotFound) {
 					continue
 				}
 				if err != nil {
 					return nil, err
 				}
-				j, err := s.legacyLinkJSON(s.st.DB, a, l, email)
+				j, err := s.legacyLinkJSON(c.db(), a, l, email)
 				if err != nil {
 					return nil, err
 				}

@@ -27,10 +27,10 @@ const (
 	memberRoleMember = 1
 	memberRoleAdmin  = 2
 
-	// Member states as the clients read them. Disabled and Invited are not referenced yet.
-	memberStateDisabled = 0 //nolint:unused // protocol value, kept for reference
+	// Member states as the clients read them.
+	memberStateDisabled = 0 // signed out, and refused any new session (signInRefusal)
 	memberStateEnabled  = 1
-	memberStateInvited  = 2 //nolint:unused // protocol value, kept for reference
+	memberStateInvited  = 2 // an invitation to an existing account, not yet accepted
 
 	orgKeyNone    = 0
 	orgKeyActive  = 1
@@ -48,6 +48,7 @@ type orgMembership struct {
 	private  int
 	owner    bool
 	created  int64 // organization creation time
+	state    int   // the member's state (memberState*)
 }
 
 // orgOf returns the organization of a user, creating the user's own one if
@@ -74,27 +75,82 @@ func (s *Server) orgOf(q querier, userID string) (orgMembership, error) {
 	if _, err := q.Exec(`UPDATE users SET tenant_id=guest_of WHERE id=? AND guest_of<>''`, userID); err != nil {
 		return m, err
 	}
-	return orgMembership{id: orgID, memberID: memberID, role: memberRoleAdmin, private: 1, owner: true, created: now}, nil
+	tenantMoved(q)
+	return orgMembership{id: orgID, memberID: memberID, role: memberRoleAdmin, private: 1, owner: true, created: now, state: memberStateEnabled}, nil
 }
 
 func (s *Server) findOrg(q querier, userID string) (orgMembership, error) {
 	var m orgMembership
-	err := q.QueryRow(`SELECT o.id, m.id, m.role, m.private, m.owner, o.created FROM org_members m
+	err := q.QueryRow(`SELECT o.id, m.id, m.role, m.private, m.owner, o.created, m.state FROM org_members m
 		JOIN organizations o ON o.id=m.org_id WHERE m.user_id=?`, userID).
-		Scan(&m.id, &m.memberID, &m.role, &m.private, &m.owner, &m.created)
+		Scan(&m.id, &m.memberID, &m.role, &m.private, &m.owner, &m.created, &m.state)
 	return m, err
 }
 
 // requireOrgAdmin returns the caller's organization when they administer it.
+// requireOrgAdmin admits an administrator who holds the Owner role (held
+// implicitly by an admin with no stored role at all): everything an
+// administrator does that no narrower role grants (docs/org-roles.md).
 func (c *ctx) requireOrgAdmin() (orgMembership, error) {
-	if !c.s.planEnabled() {
-		return orgMembership{}, errf(http.StatusUnprocessableEntity, codeNotAllowed, "Multi-user support is not enabled on this server")
-	}
-	m, err := c.s.orgOf(c.s.st.DB, c.userID)
+	return c.requireOrgAdminFor(permOwner)
+}
+
+// permOwner, as the permission of requireOrgAdminFor, means the Owner role.
+const permOwner = ""
+
+// requireOrgAdminFor admits an enabled administrator whose roles grant perm
+// (a name from permissionCatalog), or who holds the Owner role. Roles narrow
+// what an administrator may do; they never make a plain member an
+// administrator.
+func (c *ctx) requireOrgAdminFor(perm string) (orgMembership, error) {
+	m, err := c.requireAnyOrgAdmin()
 	if err != nil {
 		return m, err
 	}
-	if m.role != memberRoleAdmin {
+	ok, err := c.s.memberGrants(c.s.st.DB, m.memberID, perm)
+	if err != nil {
+		return m, err
+	}
+	if !ok {
+		return m, errf(http.StatusForbidden, codeNotAllowed, "Your administrator role does not allow this")
+	}
+	return m, nil
+}
+
+// memberGrants reports whether a member's roles grant perm; the Owner role
+// grants everything, and permOwner is granted by the Owner role alone.
+func (s *Server) memberGrants(q querier, memberID, perm string) (bool, error) {
+	roles, err := s.memberRoles(q, memberID)
+	if err != nil {
+		return false, err
+	}
+	if _, ok := roles[roleOwner]; ok {
+		return true, nil
+	}
+	if perm == permOwner {
+		return false, nil
+	}
+	for id := range roles {
+		r, _ := findRole(id)
+		for _, p := range r.permissions {
+			if p == perm {
+				return true, nil
+			}
+		}
+	}
+	return false, nil
+}
+
+// requireAnyOrgAdmin admits an enabled administrator, whatever their roles.
+func (c *ctx) requireAnyOrgAdmin() (orgMembership, error) {
+	if !c.s.planEnabled() {
+		return orgMembership{}, errf(http.StatusUnprocessableEntity, codeNotAllowed, "Multi-user support is not enabled on this server")
+	}
+	m, err := c.s.orgOf(c.db(), c.userID)
+	if err != nil {
+		return m, err
+	}
+	if m.role != memberRoleAdmin || m.state == memberStateDisabled {
 		return m, errf(http.StatusForbidden, codeNotAllowed, "Only organization administrators can do this")
 	}
 	if err := c.notGuest(); err != nil {
@@ -132,13 +188,13 @@ func (s *Server) getOrganizationKeys(c *ctx) (J, error) {
 	if !s.planEnabled() {
 		return nil, errNotFound
 	}
-	m, err := s.orgOf(s.st.DB, c.userID)
+	m, err := s.orgOf(c.db(), c.userID)
 	if err != nil {
 		return nil, err
 	}
 	var pk, token, sig, fpSig, fpAddr sql.NullString
 	var passwordless int
-	if err := s.st.DB.QueryRow(`SELECT private_key, token, signature, passwordless, fingerprint_signature, fingerprint_signature_address
+	if err := c.db().QueryRow(`SELECT private_key, token, signature, passwordless, fingerprint_signature, fingerprint_signature_address
 		FROM organizations WHERE id=?`, m.id).Scan(&pk, &token, &sig, &passwordless, &fpSig, &fpAddr); err != nil {
 		return nil, err
 	}
@@ -164,7 +220,7 @@ func (s *Server) getOrganizationKeys(c *ctx) (J, error) {
 	// admin has their own copy, encrypted to one of their addresses.
 	var mToken, mSig, mSigAddr, mEncAddr sql.NullString
 	var state int
-	if err := s.st.DB.QueryRow(`SELECT org_key_token, org_key_signature, org_key_signature_address_id, org_key_encryption_address_id, org_key_state
+	if err := c.db().QueryRow(`SELECT org_key_token, org_key_signature, org_key_signature_address_id, org_key_encryption_address_id, org_key_state
 		FROM org_members WHERE id=?`, m.memberID).Scan(&mToken, &mSig, &mSigAddr, &mEncAddr, &state); err != nil {
 		return nil, err
 	}
@@ -186,12 +242,12 @@ func (s *Server) getOrganizationIdentity(c *ctx) (J, error) {
 	if !s.planEnabled() {
 		return nil, errNotFound
 	}
-	m, err := s.orgOf(s.st.DB, c.userID)
+	m, err := s.orgOf(c.db(), c.userID)
 	if err != nil {
 		return nil, err
 	}
 	var pk, fpSig, fpAddr sql.NullString
-	if err := s.st.DB.QueryRow(`SELECT private_key, fingerprint_signature, fingerprint_signature_address FROM organizations WHERE id=?`, m.id).
+	if err := c.db().QueryRow(`SELECT private_key, fingerprint_signature, fingerprint_signature_address FROM organizations WHERE id=?`, m.id).
 		Scan(&pk, &fpSig, &fpAddr); err != nil {
 		return nil, err
 	}
@@ -216,36 +272,36 @@ func armoredPublicKey(armored string) (string, error) {
 
 // organizationJSON is the Organization object of core/v4/organizations and
 // of core events.
-func (s *Server) organizationJSON(userID string) (J, error) {
-	m, err := s.orgOf(s.st.DB, userID)
+func (s *Server) organizationJSON(q querier, userID string) (J, error) {
+	m, err := s.orgOf(q, userID)
 	if err != nil {
 		return nil, err
 	}
-	p, err := s.orgPlan(s.st.DB, m.id)
+	p, err := s.orgPlan(q, m.id)
 	if err != nil {
 		return nil, err
 	}
 	var name string
 	var hasKey int
-	if err := s.st.DB.QueryRow(`SELECT name, private_key IS NOT NULL FROM organizations WHERE id=?`, m.id).Scan(&name, &hasKey); err != nil {
+	if err := q.QueryRow(`SELECT name, private_key IS NOT NULL FROM organizations WHERE id=?`, m.id).Scan(&name, &hasKey); err != nil {
 		return nil, err
 	}
 	var members, addresses, assigned int64
-	if err := s.st.DB.QueryRow(`SELECT COUNT(*), COALESCE(SUM(u.max_space),0) FROM org_members m LEFT JOIN users u ON u.id=m.user_id
+	if err := q.QueryRow(`SELECT COUNT(*), COALESCE(SUM(u.max_space),0) FROM org_members m LEFT JOIN users u ON u.id=m.user_id
 		WHERE m.org_id=?`, m.id).Scan(&members, &assigned); err != nil {
 		return nil, err
 	}
-	if err := s.st.DB.QueryRow(`SELECT COUNT(*) FROM addresses a JOIN org_members m ON m.user_id=a.user_id WHERE m.org_id=?`, m.id).Scan(&addresses); err != nil {
+	if err := q.QueryRow(`SELECT COUNT(*) FROM addresses a JOIN org_members m ON m.user_id=a.user_id WHERE m.org_id=?`, m.id).Scan(&addresses); err != nil {
 		return nil, err
 	}
-	used, err := s.orgUsedSpace(m.id)
+	used, err := s.orgUsedSpace(q, m.id)
 	if err != nil {
 		return nil, err
 	}
-	twoFA, twoFASince := s.twoFactorRequired(m.id)
+	twoFA, twoFAGrace := s.orgTwoFactorJSON(m.id)
 	return J{
 		"ID": m.id, "Name": name, "DisplayName": name, "PlanName": p.Name, "VPNPlanName": nil,
-		"TwoFactorRequired": twoFA, "TwoFactorGracePeriod": twoFASince, "Theme": nil, "ToMigrate": 0, "BrokenSKL": 0, "Email": nil,
+		"TwoFactorRequired": twoFA, "TwoFactorGracePeriod": twoFAGrace, "Theme": nil, "ToMigrate": 0, "BrokenSKL": 0, "Email": nil,
 		"MaxDomains": planMaxDomains, "MaxAddresses": planMaxAddresses, "MaxCalendars": planMaxCalendars,
 		"MaxSpace": p.OrgMaxSpace, "MaxMembers": p.MaxMembers, "MaxAI": 0, "MaxVPN": planMaxVPN * p.MaxMembers,
 		"MaxLumo": 0, "MaxMeet": 0, "MaxWallets": 0, "MaxSubWallets": 0, "MaxDedicatedIPs": 0,
@@ -262,9 +318,9 @@ func (s *Server) organizationJSON(userID string) (J, error) {
 }
 
 // orgUsedSpace is the storage used by all members of an organization.
-func (s *Server) orgUsedSpace(orgID string) (int64, error) {
+func (s *Server) orgUsedSpace(q querier, orgID string) (int64, error) {
 	var n int64
-	err := s.st.DB.QueryRow(`SELECT COALESCE(SUM(b.size),0) FROM blocks b JOIN volumes v ON v.id=b.volume_id
+	err := q.QueryRow(`SELECT COALESCE(SUM(b.size),0) FROM blocks b JOIN volumes v ON v.id=b.volume_id
 		JOIN org_members m ON m.user_id=v.user_id WHERE m.org_id=? AND b.uploaded=1`, orgID).Scan(&n)
 	return n, err
 }
@@ -273,7 +329,7 @@ func (s *Server) getOrganization(c *ctx) (J, error) {
 	if !s.planEnabled() {
 		return s.singleUserOrganization(c)
 	}
-	o, err := s.organizationJSON(c.userID)
+	o, err := s.organizationJSON(c.db(), c.userID)
 	if err != nil {
 		return nil, err
 	}
@@ -284,10 +340,10 @@ func (s *Server) getOrganization(c *ctx) (J, error) {
 // when plans are off: no members, domains or organization keys.
 func (s *Server) singleUserOrganization(c *ctx) (J, error) {
 	var maxSpace int64
-	if err := s.st.DB.QueryRow(`SELECT max_space FROM users WHERE id=?`, c.userID).Scan(&maxSpace); err != nil {
+	if err := c.db().QueryRow(`SELECT max_space FROM users WHERE id=?`, c.userID).Scan(&maxSpace); err != nil {
 		return nil, err
 	}
-	used, err := s.usedSpace(s.st.DB, c.userID)
+	used, err := s.usedSpace(c.db(), c.userID)
 	if err != nil {
 		return nil, err
 	}
@@ -312,10 +368,10 @@ func (s *Server) setOrganizationName(c *ctx) (J, error) {
 	if err != nil {
 		return nil, err
 	}
-	if _, err := s.st.DB.Exec(`UPDATE organizations SET name=? WHERE id=?`, name, m.id); err != nil {
+	if _, err := c.db().Exec(`UPDATE organizations SET name=? WHERE id=?`, name, m.id); err != nil {
 		return nil, err
 	}
-	if err := s.notifyOrg(s.st.DB, m.id); err != nil {
+	if err := s.notifyOrg(c.db(), m.id); err != nil {
 		return nil, err
 	}
 	return s.getOrganization(c)
@@ -328,12 +384,22 @@ var orgSettingDefaults = J{
 	"MailCategoryViewEnabled": true, "SSOBackupPasswordDisabled": false, "PersonalAccessTokenCreationDisabled": false,
 	"PasswordReminderEnforced": false, "LumoApiEnabled": false, "ImpersonationDisabledForPasswordChange": false,
 	"AdminOptionalForPasswordChange": false,
+	// An administrator may not add an outside address (one on no domain the
+	// server or the organization vouches for) to their own account, so no
+	// one claims someone else's mail address and the shares sent to it.
+	// Admins still add such addresses for other members.
+	"SelfOutsideAddressesDisabled": true,
+	// Ours: lock members out, rather than let them set up a second factor,
+	// once the two-factor requirement's grace period is over
+	// (org_2fa_enforce.go).
+	"TwoFactorLockout": false,
 }
 
 func (s *Server) orgSettings(orgID string) (J, error) {
 	var raw string
 	var logoID sql.NullString
-	if err := s.st.DB.QueryRow(`SELECT settings, logo_id FROM organizations WHERE id=?`, orgID).Scan(&raw, &logoID); err != nil {
+	var auditDays int64
+	if err := s.st.DB.QueryRow(`SELECT settings, logo_id, audit_retention_days FROM organizations WHERE id=?`, orgID).Scan(&raw, &logoID, &auditDays); err != nil {
 		return nil, err
 	}
 	stored := J{}
@@ -344,6 +410,9 @@ func (s *Server) orgSettings(orgID string) (J, error) {
 		// The audit log is always kept (org_events.go): the Activity monitor
 		// shows it without asking to be switched on.
 		"LogAuth": 1, "OrganizationPolicy": J{"Enforced": 1},
+		// How long it is kept (retention.go): the organization's choice in
+		// days (0 the server's, -1 forever) and the server's, in days.
+		"AuditRetentionDays": auditDays, "ServerAuditRetentionDays": s.serverAuditRetentionDays(),
 	}
 	if logoID.Valid {
 		out["LogoID"] = logoID.String
@@ -357,11 +426,21 @@ func (s *Server) orgSettings(orgID string) (J, error) {
 	return out, nil
 }
 
+// orgSettingOn reads one of an organization's switches (orgSettingDefaults).
+func (s *Server) orgSettingOn(orgID, key string) (bool, error) {
+	all, err := s.orgSettings(orgID)
+	if err != nil {
+		return false, err
+	}
+	on, _ := all[key].(bool)
+	return on, nil
+}
+
 func (s *Server) getOrganizationSettings(c *ctx) (J, error) {
 	if !s.planEnabled() {
 		return J{"LogoID": nil, "AllowedProducts": []string{}}, nil
 	}
-	m, err := s.orgOf(s.st.DB, c.userID)
+	m, err := s.orgOf(c.db(), c.userID)
 	if err != nil {
 		return nil, err
 	}
@@ -377,6 +456,13 @@ func (s *Server) putOrganizationSettings(c *ctx) (J, error) {
 	if err != nil {
 		return nil, err
 	}
+	// Read before the transaction, as it reads through s.st.DB.
+	passwordScope := s.hasPasswordScope(c)
+	if on, _ := req["TwoFactorLockout"].(bool); on {
+		if err := s.checkTwoFactorLockout(c, on); err != nil {
+			return nil, err
+		}
+	}
 	err = s.st.TxContext(c.Context(), func(tx *sql.Tx) error {
 		var raw string
 		if err := tx.QueryRow(`SELECT settings FROM organizations WHERE id=?`, m.id).Scan(&raw); err != nil {
@@ -391,6 +477,9 @@ func (s *Server) putOrganizationSettings(c *ctx) (J, error) {
 			b, ok := v.(bool)
 			if !ok {
 				return errf(http.StatusUnprocessableEntity, codeInvalidValue, "Invalid value for "+k)
+			}
+			if k == "SelfOutsideAddressesDisabled" && !b && !passwordScope {
+				return errNeedPassword()
 			}
 			stored[k] = b
 		}

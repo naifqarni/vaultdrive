@@ -37,6 +37,7 @@ type metrics struct {
 	panics         *obs.CounterVec // route
 	gcRuns         *obs.CounterVec // result
 	gcLastSuccess  *obs.Gauge
+	retained       *obs.CounterVec // table
 	mail           *obs.CounterVec // kind, result
 }
 
@@ -82,6 +83,8 @@ func newMetrics(s *Server) *metrics {
 		"Garbage collection runs by result (ok, error).", "result")
 	m.gcLastSuccess = reg.NewGauge("vaultdrive_gc_last_success_timestamp_seconds",
 		"Unix time of the last garbage collection run that succeeded; 0 before the first.")
+	m.retained = reg.NewCounterVec("vaultdrive_retention_deleted_total",
+		"Rows deleted by the retention run, by table (expired counts codes, grants, join tokens and leases together).", "table")
 	m.mail = reg.NewCounterVec("vaultdrive_mail_total",
 		"Emails by kind and result (sent, retry, gave_up).", "kind", "result")
 	s.registerMonitorMetrics(reg)

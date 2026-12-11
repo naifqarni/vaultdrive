@@ -64,6 +64,9 @@ func main() {
 	prefix := flag.String("prefix", "load", "user names are PREFIX0, PREFIX1, ...")
 	db := flag.String("db", "", "metadata database of the in-process server: empty for SQLite, or a postgres:// URL")
 	maxP99 := flag.Duration("max-p99", 0, "fail when any operation's p99 exceeds this (0: report only)")
+	maxErrors := flag.Int("max-errors", 0, "fail when more requests than this failed (-1: report only)")
+	jsonOut := flag.String("json", "", "also write the report as JSON to this file")
+	mdOut := flag.String("markdown", "", "also write the report as a Markdown table to this file (appended, for $GITHUB_STEP_SUMMARY)")
 	blocksSpec := flag.String("blocks", "", "block store of the in-process server (or, with -create-users, unused): empty for the data directory, or s3://...")
 	flag.StringVar(&opts.scenario, "scenario", "web", "what clients do: web, signin, blocks, share, chat, office or active (see scenarios.go)")
 	levels := flag.String("levels", "", "comma-separated client counts to run one after another (default: -clients)")
@@ -141,12 +144,18 @@ func main() {
 		rep.setup = setup
 		rep.print(os.Stdout)
 		fmt.Println()
+		// The JSON file holds the last level; the Markdown file gets each.
+		if err := rep.writeFiles(*jsonOut, *mdOut); err != nil {
+			fmt.Fprintln(os.Stderr, "error:", err)
+			os.Exit(1)
+		}
 		curve = append(curve, rep)
 		if bad := rep.over(*maxP99); *maxP99 > 0 && len(bad) > 0 {
 			fmt.Fprintf(os.Stderr, "p99 over %v: %s\n", *maxP99, strings.Join(bad, ", "))
 			failed = true
 		}
-		if rep.errors() > 0 {
+		if n := rep.errors(); *maxErrors >= 0 && n > *maxErrors {
+			fmt.Fprintf(os.Stderr, "%d requests failed (at most %d allowed)\n", n, *maxErrors)
 			failed = true
 		}
 	}

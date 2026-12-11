@@ -1,0 +1,289 @@
+name: Browser tests
+
+# The e2e/ rig: Proton's real Drive, Account, Calendar and Docs web apps, built
+# from the commits pinned in e2e/webclients.lock and e2e/docs-webclients.lock,
+# driven by Playwright against a fresh vaultdrive server per spec
+# (e2e/scripts/ci-run.sh). Everything runs on the runner's loopback address;
+# nothing reaches a deployed server.
+#
+# The client builds are slow (30-40 minutes), so they are cached by the files
+# that go into them and only rebuilt when one of those changes. Each shard's
+# results (server logs, flows.md, screenshots, traces, junit.xml, an HTML
+# report) are kept as the artifact e2e-<shard>.
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  schedule:
+    - cron: "41 2 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: e2e-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # Bump to throw away the cached client builds.
+  CLIENT_CACHE_VERSION: v2
+
+jobs:
+  clients:
+    name: build web clients
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    outputs:
+      key: ${{ steps.key.outputs.key }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - name: Cache key
+        id: key
+        run: |
+          echo "key=e2e-clients-${CLIENT_CACHE_VERSION}-${{ hashFiles('e2e/webclients.lock', 'e2e/scripts/build-client.sh', 'e2e/scripts/*.mjs', 'e2e/scripts/*.json', 'e2e/packages/**', 'web/**', 'sdk/**') }}" >> "$GITHUB_OUTPUT"
+      - name: Look for a cached build
+        id: cache
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          key: ${{ steps.key.outputs.key }}
+          lookup-only: true
+          path: |
+            e2e/.cache/WebClients/applications/drive/dist
+            e2e/.cache/WebClients/applications/drive/dist-sso
+            e2e/.cache/WebClients/applications/drive/locales/ar_SA.json
+            e2e/.cache/WebClients/applications/account/dist
+            e2e/.cache/WebClients/applications/calendar/dist
+      - name: Free disk space
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL /usr/local/share/boost
+          df -h /
+      - name: Node and pnpm versions
+        if: steps.cache.outputs.cache-hit != 'true'
+        id: versions
+        run: |
+          source e2e/webclients.lock
+          echo "node=$NODE_VERSION" >> "$GITHUB_OUTPUT"
+          echo "pnpm=$PNPM_VERSION" >> "$GITHUB_OUTPUT"
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        if: steps.cache.outputs.cache-hit != 'true'
+        with:
+          node-version: ${{ steps.versions.outputs.node }}
+      - name: Build Drive, Account and Calendar
+        if: steps.cache.outputs.cache-hit != 'true'
+        working-directory: e2e
+        env:
+          # pkg.protontech.ch does not answer GitHub's runners; npmjs has the same
+          # tarballs, as in web/build.sh (README, "Requirements").
+          E2E_NO_PROTON_REGISTRY: "1"
+        run: |
+          npm install -g "pnpm@${{ steps.versions.outputs.pnpm }}"
+          # Drive standalone (its own /login page), the Account app and Calendar.
+          E2E_BUILD_ACCOUNT=1 E2E_BUILD_CALENDAR=1 bash scripts/build-client.sh
+          # Drive as Proton deploys it, signing in through the Account app (dist-sso).
+          E2E_APP_MODE=sso bash scripts/build-client.sh
+          du -sh .cache/WebClients/applications/{drive/dist,drive/dist-sso,account/dist,calendar/dist}
+      - name: Save the build
+        if: steps.cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          key: ${{ steps.key.outputs.key }}
+          path: |
+            e2e/.cache/WebClients/applications/drive/dist
+            e2e/.cache/WebClients/applications/drive/dist-sso
+            e2e/.cache/WebClients/applications/drive/locales/ar_SA.json
+            e2e/.cache/WebClients/applications/account/dist
+            e2e/.cache/WebClients/applications/calendar/dist
+
+  docs-clients:
+    name: build Docs web apps
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    outputs:
+      key: ${{ steps.key.outputs.key }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - name: Cache key
+        id: key
+        run: echo "key=e2e-docs-${CLIENT_CACHE_VERSION}-${{ hashFiles('e2e/docs-webclients.lock', 'e2e/scripts/build-docs.sh', 'e2e/scripts/stub-docs-deps.mjs', 'e2e/scripts/prune-internal-deps.mjs', 'web/scripts/watermark-docs.mjs', 'web/scripts/docs-create-once.mjs') }}" >> "$GITHUB_OUTPUT"
+      - name: Look for a cached build
+        id: cache
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          key: ${{ steps.key.outputs.key }}
+          lookup-only: true
+          path: |
+            e2e/.cache/docs-WebClients/applications/docs/dist
+            e2e/.cache/docs-WebClients/applications/docs-editor/dist
+      - name: Free disk space
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL /usr/local/share/boost
+          df -h /
+      - name: Node version
+        if: steps.cache.outputs.cache-hit != 'true'
+        id: versions
+        run: |
+          source e2e/docs-webclients.lock
+          echo "node=$NODE_VERSION" >> "$GITHUB_OUTPUT"
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        if: steps.cache.outputs.cache-hit != 'true'
+        with:
+          node-version: ${{ steps.versions.outputs.node }}
+      - name: Build Docs and its editor
+        if: steps.cache.outputs.cache-hit != 'true'
+        working-directory: e2e
+        run: bash scripts/build-docs.sh
+      - name: Save the build
+        if: steps.cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          key: ${{ steps.key.outputs.key }}
+          path: |
+            e2e/.cache/docs-WebClients/applications/docs/dist
+            e2e/.cache/docs-WebClients/applications/docs-editor/dist
+
+  browser:
+    name: e2e ${{ matrix.shard }}
+    needs: [clients, docs-clients]
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # Each name is tests/<name>.spec.ts, run on its own fresh server;
+          # a+b runs b on the server a left behind.
+          - { shard: drive, specs: "drive-flows activity favorites search" }
+          - { shard: files, specs: "files-deep trash-links" }
+          - { shard: photos-office, specs: "photos office office-coedit office-isolation" }
+          - { shard: sharing, specs: "sharing contacts-teams shared-drives" }
+          - { shard: concurrency, specs: "concurrency" }
+          - { shard: organizations, specs: "multi-user+org-admin org-onboarding outside-sharing guests-orgs" }
+          - { shard: watermark-mail, specs: "watermark link-email-codes" }
+          - { shard: apps, specs: "arabic calendar docs-flows" }
+          - { shard: nextcloud, specs: "nextcloud-migration", nextcloud: true }
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: e2e/package-lock.json
+      - name: Restore the client build
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          key: ${{ needs.clients.outputs.key }}
+          fail-on-cache-miss: true
+          path: |
+            e2e/.cache/WebClients/applications/drive/dist
+            e2e/.cache/WebClients/applications/drive/dist-sso
+            e2e/.cache/WebClients/applications/drive/locales/ar_SA.json
+            e2e/.cache/WebClients/applications/account/dist
+            e2e/.cache/WebClients/applications/calendar/dist
+      - name: Restore the Docs build
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          key: ${{ needs.docs-clients.outputs.key }}
+          fail-on-cache-miss: true
+          path: |
+            e2e/.cache/docs-WebClients/applications/docs/dist
+            e2e/.cache/docs-WebClients/applications/docs-editor/dist
+      - name: Install Playwright and Chromium
+        working-directory: e2e
+        run: |
+          npm ci
+          npx playwright install --with-deps chromium
+      - name: Start Nextcloud
+        if: matrix.nextcloud
+        run: |
+          docker run -d --name nc -p 127.0.0.1:8081:80 -e SQLITE_DATABASE=nc \
+            -e NEXTCLOUD_ADMIN_USER=ncadmin -e NEXTCLOUD_ADMIN_PASSWORD=nc-admin-pass-123 \
+            -e NEXTCLOUD_TRUSTED_DOMAINS='127.0.0.1 localhost' nextcloud:stable
+          for i in $(seq 120); do
+            curl -fs http://127.0.0.1:8081/status.php | grep -q '"installed":true' && break
+            sleep 2
+          done
+          curl -fsS http://127.0.0.1:8081/status.php
+      - name: Run ${{ matrix.specs }}
+        run: e2e/scripts/ci-run.sh ${{ matrix.specs }}
+      - name: Summary
+        if: always()
+        run: |
+          {
+            echo "### e2e ${{ matrix.shard }}"
+            echo
+            echo "| Spec | Result | Tests |"
+            echo "| --- | --- | --- |"
+            cat e2e/ci-out/summary.md 2>/dev/null || true
+            for f in e2e/ci-out/*/results/flows.md; do
+              [ -f "$f" ] || continue
+              echo; echo "<details><summary>$(basename "$(dirname "$(dirname "$f")")")</summary>"; echo
+              sed -n '/^| Flow/,/^$/p' "$f"
+              echo "</details>"
+            done
+          } >> "$GITHUB_STEP_SUMMARY"
+      - name: Nextcloud log
+        if: failure() && matrix.nextcloud
+        run: docker logs nc 2>&1 | tail -100
+      - name: Keep the results
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: e2e-${{ matrix.shard }}
+          path: e2e/ci-out
+          retention-days: 14
+          if-no-files-found: warn
+
+  # Upload throughput through the real client (docs/performance.md, "Uploads"):
+  # it moves hundreds of MiB, so not on pull requests.
+  upload-speed:
+    name: e2e upload speed
+    if: github.event_name != 'pull_request'
+    needs: [clients]
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: e2e/package-lock.json
+      - uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          key: ${{ needs.clients.outputs.key }}
+          fail-on-cache-miss: true
+          path: |
+            e2e/.cache/WebClients/applications/drive/dist
+            e2e/.cache/WebClients/applications/drive/dist-sso
+            e2e/.cache/WebClients/applications/drive/locales/ar_SA.json
+            e2e/.cache/WebClients/applications/account/dist
+            e2e/.cache/WebClients/applications/calendar/dist
+      - name: Install Playwright and Chromium
+        working-directory: e2e
+        run: |
+          npm ci
+          npx playwright install --with-deps chromium
+      - run: e2e/scripts/ci-run.sh upload-speed
+      - name: Summary
+        if: always()
+        run: |
+          echo '### Upload speed' >> "$GITHUB_STEP_SUMMARY"
+          echo '```json' >> "$GITHUB_STEP_SUMMARY"
+          cat e2e/ci-out/upload-speed/results/upload-speed.json >> "$GITHUB_STEP_SUMMARY" 2>/dev/null || true
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: always()
+        with:
+          name: e2e-upload-speed
+          path: e2e/ci-out
+          retention-days: 30

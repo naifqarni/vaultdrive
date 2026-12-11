@@ -150,11 +150,11 @@ func TestPhotoVolumeAndShare(t *testing.T) {
 	c.photoErr(2000, "POST", "/drive/volumes/"+regular+"/photos/share", nil)
 
 	// Such a share, once emptied, can be deleted.
-	if _, err := st.DB.Exec(`INSERT INTO links(id,volume_id,parent_id,type,state,name,node_key,node_passphrase,node_passphrase_sig,created,modified)
+	if _, err := st.SystemQ("test").Exec(`INSERT INTO links(id,volume_id,parent_id,type,state,name,node_key,node_passphrase,node_passphrase_sig,created,modified)
 		VALUES('legacy-root',?,NULL,1,1,'n','k','p','s',0,0)`, regular); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := st.DB.Exec(`INSERT INTO shares(id,volume_id,type,link_id,creator,address_id,address_key_id,key,passphrase,passphrase_sig,created)
+	if _, err := st.SystemQ("test").Exec(`INSERT INTO shares(id,volume_id,type,link_id,creator,address_id,address_key_id,key,passphrase,passphrase_sig,created)
 		VALUES('legacy-share',?,4,'legacy-root','a','a','a','k','p','s',0)`, regular); err != nil {
 		t.Fatal(err)
 	}
@@ -255,7 +255,7 @@ func TestPhotoTimeline(t *testing.T) {
 	c.ok("POST", "/drive/photos/recently-accessed-items", J{"RecentlyAccessedItems": []J{
 		{"VolumeID": pv, "LinkID": p1, "AccessTime": 1000}, {"VolumeID": pv, "LinkID": "unknown", "AccessTime": 1000}}})
 	var n int
-	st.DB.QueryRow(`SELECT COUNT(*) FROM recently_accessed`).Scan(&n)
+	st.SystemQ("test").QueryRow(`SELECT COUNT(*) FROM recently_accessed`).Scan(&n)
 	if n != 1 {
 		t.Fatalf("recently accessed rows: %d", n)
 	}

@@ -1,7 +1,8 @@
 // The "Outside sharing" page of an organization's settings: how far members may share outside
 // the organization, the organizations it is linked with, and its guest accounts. It reads and
 // changes them through vaultdrive's own routes (internal/server/org_links.go, guests.go):
-//   GET/PUT /core/v4/organizations/sharing-policy
+//   GET/PUT /core/v4/organizations/sharing-policy (a stricter policy that removes access people
+//     outside have now is refused with the counts, and confirmed by sending the total back)
 //   GET/POST /core/v4/organizations/links, POST .../links/accept, DELETE .../links/{id}
 //   GET /core/v4/organizations/guests, DELETE .../guests/{id}
 // web/scripts/outside-sharing.mjs adds the page to the Account app.
@@ -14,6 +15,11 @@ import { useNotifications } from '@proton/app-context/useNotifications';
 import { Button } from '@proton/atoms/Button/Button';
 import { CircleLoader } from '@proton/atoms/CircleLoader/CircleLoader';
 import Radio from '@proton/components/components/input/Radio';
+import ModalTwo from '@proton/components/components/modalTwo/Modal';
+import ModalTwoContent from '@proton/components/components/modalTwo/ModalContent';
+import ModalTwoFooter from '@proton/components/components/modalTwo/ModalFooter';
+import ModalTwoHeader from '@proton/components/components/modalTwo/ModalHeader';
+import useModalState from '@proton/components/components/modalTwo/useModalState';
 import { InputField as InputFieldTwo } from '@proton/components/components/v2/field/InputField';
 import SettingsParagraph from '@proton/components/containers/account/SettingsParagraph';
 import SettingsSectionWide from '@proton/components/containers/account/SettingsSectionWide';
@@ -37,6 +43,9 @@ type Guest = {
     Activated: number;
 };
 
+// What a stricter policy would remove (internal/server/sharing_policy_cut.go).
+type Removal = { Members: number; Invitations: number; ExternalInvitations: number; Total: number };
+
 const date = (t: number) => new Date(t * 1000).toLocaleDateString();
 
 const OutsideSharingPage = (_: { app: APP_NAMES }) => {
@@ -48,6 +57,8 @@ const OutsideSharingPage = (_: { app: APP_NAMES }) => {
     const [newCode, setNewCode] = useState('');
     const [code, setCode] = useState('');
     const [busy, withBusy] = useLoading();
+    const [pendingPolicy, setPendingPolicy] = useState<{ value: number; removal: Removal }>();
+    const [confirmProps, setConfirmOpen, renderConfirm] = useModalState();
 
     const load = async () => {
         const [p, l, g] = await Promise.all([
@@ -78,12 +89,35 @@ const OutsideSharingPage = (_: { app: APP_NAMES }) => {
         { value: 2, label: c('vd:OutsideSharing').t`Nobody outside the organization` },
     ];
 
-    const savePolicy = (value: number) =>
+    const savePolicy = (value: number, confirmTotal?: number) =>
         withBusy(
-            api({ url: 'core/v4/organizations/sharing-policy', method: 'put', data: { ExternalSharing: value } }).then(
-                () => {
+            api<{ Removed: Removal }>({
+                url: 'core/v4/organizations/sharing-policy',
+                method: 'put',
+                data: { ExternalSharing: value, RemoveOutsideAccess: confirmTotal },
+                silence: true,
+            }).then(
+                (res) => {
                     setPolicy(value);
-                    createNotification({ text: c('vd:OutsideSharing').t`Sharing policy saved` });
+                    setConfirmOpen(false);
+                    const n = res.Removed?.Total ?? 0;
+                    createNotification({
+                        text: n
+                            ? c('vd:OutsideSharing').t`Sharing policy saved. Access removed: ${n}`
+                            : c('vd:OutsideSharing').t`Sharing policy saved`,
+                    });
+                },
+                (e: { status?: number; data?: { Error?: string; Details?: Removal } }) => {
+                    if (e?.status === 409 && e.data?.Details) {
+                        // People outside have access this policy no longer allows: say how much goes.
+                        setPendingPolicy({ value, removal: e.data.Details });
+                        setConfirmOpen(true);
+                        return;
+                    }
+                    createNotification({
+                        type: 'error',
+                        text: e?.data?.Error || c('vd:OutsideSharing').t`The sharing policy could not be saved`,
+                    });
                 },
             ),
         );
@@ -136,6 +170,40 @@ const OutsideSharingPage = (_: { app: APP_NAMES }) => {
                     ))}
                 </div>
             </SettingsSectionWide>
+            {renderConfirm && pendingPolicy && (
+                <ModalTwo size="small" {...confirmProps} data-testid="outside-sharing-confirm">
+                    <ModalTwoHeader title={c('vd:OutsideSharing').t`Remove access from people outside?`} />
+                    <ModalTwoContent>
+                        <p className="mt-0">
+                            {c('vd:OutsideSharing')
+                                .t`This policy doesn't allow some of the sharing your members have now. Saving it removes:`}
+                        </p>
+                        <ul className="mb-2">
+                            {pendingPolicy.removal.Members > 0 && (
+                                <li>{c('vd:OutsideSharing').t`People outside who can open shared items: ${pendingPolicy.removal.Members}`}</li>
+                            )}
+                            {pendingPolicy.removal.Invitations > 0 && (
+                                <li>{c('vd:OutsideSharing').t`Invitations to people outside: ${pendingPolicy.removal.Invitations}`}</li>
+                            )}
+                            {pendingPolicy.removal.ExternalInvitations > 0 && (
+                                <li>{c('vd:OutsideSharing').t`Invitations by email: ${pendingPolicy.removal.ExternalInvitations}`}</li>
+                            )}
+                        </ul>
+                        <p className="mb-0">{c('vd:OutsideSharing').t`They lose access at once. Public links are not affected.`}</p>
+                    </ModalTwoContent>
+                    <ModalTwoFooter>
+                        <Button onClick={() => setConfirmOpen(false)}>{c('vd:OutsideSharing').t`Cancel`}</Button>
+                        <Button
+                            color="danger"
+                            loading={busy}
+                            data-testid="outside-sharing-confirm-remove"
+                            onClick={() => void savePolicy(pendingPolicy.value, pendingPolicy.removal.Total)}
+                        >
+                            {c('vd:OutsideSharing').t`Remove and save`}
+                        </Button>
+                    </ModalTwoFooter>
+                </ModalTwo>
+            )}
 
             <SettingsSectionWide>
                 <h2 className="text-bold text-xl mb-2">{c('vd:OutsideSharing').t`Linked organizations`}</h2>

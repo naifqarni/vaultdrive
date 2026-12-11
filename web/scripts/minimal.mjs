@@ -182,7 +182,8 @@ const hiddenSections = [
     '/notifications', // Proton's newsletters
     '/user-groups', // paid Proton feature
     '/gateways', // VPN
-    // '/activity-monitor' stays: organization admins read their audit log there (docs/admin.md).
+    // '/activity-monitor' stays: it is where organization admins read their audit log
+    // (internal/server/org_events.go, docs/admin.md).
 ];
 // Parts of a page, by subsection id.
 const hiddenSubsections = [

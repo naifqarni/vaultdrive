@@ -90,12 +90,20 @@ func (s *Server) authenticate(c *ctx) error {
 	if uid == "" || !ok || token == "" {
 		return unauthorized
 	}
-	// One read: the session, its previous token pair, and its limit.
+	// One read: the session, its previous token pair, its limit, and what
+	// the organization's two-factor requirement needs (org_2fa_enforce.go).
 	var userID, tenantID, limit string
+	var suspended, memberState int64
 	var t sessionTokens
+	var p twoFactorPolicyRow
+	var st sessionState
 	err := s.st.DB.QueryRowContext(c.Context(), `SELECT s.user_id, u.tenant_id, s.access_hash, s.access_expires, s.prev_access_hash, s.rotated_at, s.current_used,
-		COALESCE(l.kind,'') FROM sessions s JOIN users u ON u.id=s.user_id LEFT JOIN session_limits l ON l.uid=s.uid WHERE s.uid=?`, uid).
-		Scan(&userID, &tenantID, &t.accessHash, &t.accessExpires, &t.prevAccessHash, &t.rotatedAt, &t.currentUsed, &limit)
+		s.created, s.last_seen, COALESCE(l.kind,''), u.suspended, COALESCE((SELECT md.state FROM org_members md WHERE md.user_id=s.user_id AND md.state=? LIMIT 1), ?),
+		`+twoFactorPolicyColumns+`
+		FROM sessions s JOIN users u ON u.id=s.user_id LEFT JOIN session_limits l ON l.uid=s.uid
+		LEFT JOIN org_members m ON m.user_id=s.user_id AND m.state=1 LEFT JOIN organizations o ON o.id=m.org_id
+		WHERE s.uid=?`, memberStateDisabled, memberStateEnabled, uid).
+		Scan(append([]any{&userID, &tenantID, &t.accessHash, &t.accessExpires, &t.prevAccessHash, &t.rotatedAt, &t.currentUsed, &st.created, &st.lastSeen, &limit, &suspended, &memberState}, p.dest()...)...)
 	if errors.Is(err, sql.ErrNoRows) {
 		return unauthorized
 	}
@@ -106,13 +114,42 @@ func (s *Server) authenticate(c *ctx) error {
 	if !ok {
 		return unauthorized
 	}
+	// Suspending or disabling ends the account's sessions; one made in
+	// that very moment stops working here (session_tokens.go ends it at
+	// its next refresh).
+	if err := refusalFor(suspended, memberState); err != nil {
+		return err
+	}
+	// The organization's session rules (org_sessions.go).
+	st.rotatedAt = t.rotatedAt
+	if err := s.checkSessionPolicy(c, uid, userID, tenantID, st); err != nil {
+		return err
+	}
 	if current {
 		s.markUsed(c.Context(), "sessions", uid, t)
 	}
 	c.userID, c.uid, c.tenantID = userID, uid, tenantID
-	// Sessions waiting for a second factor, and recovery-phrase sign-ins,
-	// may only call a few routes (account_2fa.go).
-	return s.checkLimit(c, limit)
+	// An organization may only be reached from its own networks
+	// (org_networks.go).
+	if err := s.checkNetwork(c.r, userID, tenantID); err != nil {
+		return err
+	}
+	if limit == "" {
+		if limit, err = s.twoFactorLimit(c.Context(), uid, userID, p); err != nil {
+			return err
+		}
+	}
+	c.limit = limit
+	// Sessions waiting for a second factor, recovery-phrase sign-ins, and
+	// members who must set up a second factor may only call a few routes
+	// (account_2fa.go, org_2fa_enforce.go).
+	if err := s.checkLimit(c, limit); err != nil {
+		if limit == limitTwoFactorSetup || limit == limitTwoFactorLocked {
+			s.auditTwoFactorRefusal(c)
+		}
+		return err
+	}
+	return nil
 }
 
 // lookupLogin finds a user by login name or by one of their addresses.
@@ -141,7 +178,7 @@ func (s *Server) authInfo(c *ctx) (J, error) {
 		if s.authenticate(c) != nil {
 			return nil, errBadInput
 		}
-		if err := s.st.DB.QueryRow(`SELECT name FROM users WHERE id=?`, c.userID).Scan(&req.Username); err != nil {
+		if err := c.db().QueryRow(`SELECT name FROM users WHERE id=?`, c.userID).Scan(&req.Username); err != nil {
 			return nil, err
 		}
 	}
@@ -166,7 +203,7 @@ func (s *Server) authInfo(c *ctx) (J, error) {
 	if err == nil && !reauth {
 		// An organization that requires single sign-on: its members'
 		// passwords stop signing them in (sso.go).
-		if refused, rerr := s.passwordRefusedBySSO(s.st.DB, userID); rerr != nil {
+		if refused, rerr := s.passwordRefusedBySSO(c.db(), userID); rerr != nil {
 			return nil, rerr
 		} else if refused {
 			return nil, errf(http.StatusUnprocessableEntity, codeNotAllowed,
@@ -269,11 +306,39 @@ func (s *Server) authLogin(c *ctx) (J, error) {
 	}
 	// An account that signs in through an identity provider has no sign-in
 	// password, whatever verifier its row holds.
-	if sso, err := isSSO(s.st.DB, sess.user); err != nil || sso {
+	if sso, err := isSSO(c.db(), sess.user); err != nil || sso {
 		return fail()
 	}
 	if ok, err := s.mayUseHost(c.r, sess.user); err != nil || !ok {
 		return fail()
+	}
+	// authInfo skips the single sign-on check for a re-authentication
+	// challenge, so check again here: a password must never start a new
+	// session for a member whose organization requires single sign-on,
+	// however the challenge was obtained.
+	if refused, err := s.passwordRefusedBySSO(s.st.DB, sess.user); err != nil {
+		return nil, err
+	} else if refused {
+		return nil, errf(http.StatusUnprocessableEntity, codeNotAllowed,
+			"Your organization requires single sign-on. Enter your email address and sign in through your organization")
+	}
+	// A member locked out under their organization's two-factor
+	// requirement gets no session (org_2fa_enforce.go).
+	if kind, err := s.twoFactorLimit(c.Context(), "", sess.user, s.twoFactorPolicyOf(c.Context(), sess.user)); err != nil {
+		return nil, err
+	} else if kind == limitTwoFactorLocked {
+		s.succeededAll(limits)
+		s.auditFailure(c, sess.user, "auth.login_two_factor_locked")
+		return nil, errf(http.StatusUnprocessableEntity, codeNotAllowed, twoFactorLockedText)
+	}
+	// The password step is refused outside the organization's allowed
+	// networks too, not only the requests after it (org_networks.go).
+	var tenant string
+	if err := s.st.DB.QueryRowContext(c.Context(), `SELECT tenant_id FROM users WHERE id=?`, sess.user).Scan(&tenant); err != nil {
+		return nil, err
+	}
+	if err := s.checkNetwork(c.r, sess.user, tenant); err != nil {
+		return nil, err
 	}
 	s.succeededAll(limits)
 	s.m.signIns.With("ok").Inc()
@@ -290,6 +355,15 @@ func (s *Server) authLogin(c *ctx) (J, error) {
 	}
 	if err := s.addLoginTwoFactor(c, uid, sess.user, res); err != nil {
 		return nil, err
+	}
+	if res["TwoFactor"] == 0 {
+		// Past the grace period of an organization's two-factor
+		// requirement, a member with no factor can only set one up.
+		if kind, err := s.effectiveLimit(c.Context(), uid); err != nil {
+			return nil, err
+		} else if kind == limitTwoFactorSetup {
+			res["Scope"], res["Scopes"] = kind, []string{kind}
+		}
 	}
 	return res, nil
 }
@@ -321,7 +395,7 @@ func (s *Server) startSession(c *ctx, userID string, persistent bool) (J, string
 		return nil, "", err
 	}
 	if persistent {
-		if _, err := s.st.DB.Exec(`UPDATE session_info SET persistent=1 WHERE uid=?`, uid); err != nil {
+		if _, err := c.db().Exec(`UPDATE session_info SET persistent=1 WHERE uid=?`, uid); err != nil {
 			return nil, "", err
 		}
 	}
@@ -366,7 +440,7 @@ func (s *Server) authRefresh(c *ctx) (J, error) {
 	}
 	table := "sessions"
 	var n int
-	if err := s.st.DB.QueryRowContext(c.Context(), `SELECT COUNT(*) FROM guest_sessions WHERE uid=?`, req.UID).Scan(&n); err != nil {
+	if err := c.db().QueryRowContext(c.Context(), `SELECT COUNT(*) FROM guest_sessions WHERE uid=?`, req.UID).Scan(&n); err != nil {
 		return nil, err
 	}
 	if n > 0 {
@@ -390,7 +464,9 @@ func (s *Server) authRefresh(c *ctx) (J, error) {
 	res := sessionJSON(req.UID, access, refresh)
 	if table == "guest_sessions" {
 		res["Scope"], res["Scopes"] = "", []string{}
-	} else if kind := s.sessionLimit(req.UID); kind != "" {
+	} else if kind, err := s.effectiveLimit(c.Context(), req.UID); err != nil {
+		return nil, err
+	} else if kind != "" {
 		res["Scope"], res["Scopes"] = kind, []string{kind}
 	}
 	return res, nil
@@ -443,7 +519,7 @@ func (s *Server) primaryEmail(userID string) (string, error) {
 }
 
 func (s *Server) getUser(c *ctx) (J, error) {
-	u, err := s.userJSON(c.userID)
+	u, err := s.userJSON(c.db(), c.userID)
 	if err != nil {
 		return nil, err
 	}
@@ -456,11 +532,11 @@ func (s *Server) getUser(c *ctx) (J, error) {
 }
 
 // userJSON is the User object of core/v4/users and of core events.
-func (s *Server) userJSON(userID string) (J, error) {
+func (s *Server) userJSON(q querier, userID string) (J, error) {
 	var name, display string
 	var maxSpace, created int64
 	var sso, ssoTemporary bool
-	if err := s.st.DB.QueryRow(`SELECT name, display_name, max_space, created, sso, sso_temporary FROM users WHERE id=?`, userID).
+	if err := q.QueryRow(`SELECT name, display_name, max_space, created, sso, sso_temporary FROM users WHERE id=?`, userID).
 		Scan(&name, &display, &maxSpace, &created, &sso, &ssoTemporary); err != nil {
 		return nil, err
 	}
@@ -468,11 +544,11 @@ func (s *Server) userJSON(userID string) (J, error) {
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return nil, err // a freshly signed-up user has no address yet
 	}
-	used, err := s.usedSpace(s.st.DB, userID)
+	used, err := s.usedSpace(q, userID)
 	if err != nil {
 		return nil, err
 	}
-	rows, err := s.st.DB.Query(`SELECT id, private_key, is_primary FROM user_keys WHERE user_id=? ORDER BY is_primary DESC`, userID)
+	rows, err := q.Query(`SELECT id, private_key, is_primary FROM user_keys WHERE user_id=? ORDER BY is_primary DESC`, userID)
 	if err != nil {
 		return nil, err
 	}
@@ -504,7 +580,7 @@ func (s *Server) userJSON(userID string) (J, error) {
 	// and is either the admin of its organization or a member of one.
 	subscribed, role, private := 0, 0, 1
 	if s.planEnabled() {
-		org, err := s.orgOf(s.st.DB, userID)
+		org, err := s.orgOf(q, userID)
 		if err != nil {
 			return nil, err
 		}
@@ -535,7 +611,7 @@ func (s *Server) userJSON(userID string) (J, error) {
 }
 
 func (s *Server) getAddresses(c *ctx) (J, error) {
-	rows, err := s.st.DB.Query(`SELECT a.id, a.email, a.ord, k.id, k.private_key, k.public_key, k.token, k.signature, k.is_primary,
+	rows, err := c.db().Query(`SELECT a.id, a.email, a.ord, k.id, k.private_key, k.public_key, k.token, k.signature, k.is_primary,
 		COALESCE(st.display_name,''), COALESCE(st.signature,''), ik.key_id IS NULL
 		FROM addresses a LEFT JOIN address_keys k ON k.address_id=a.id LEFT JOIN address_settings st ON st.address_id=a.id
 		LEFT JOIN inactive_address_keys ik ON ik.key_id=k.id
@@ -589,7 +665,7 @@ func (s *Server) getAddresses(c *ctx) (J, error) {
 	suffix := "@" + strings.ToLower(c.domain())
 	var orgID string
 	if s.planEnabled() {
-		if org, err := s.findOrg(s.st.DB, c.userID); err == nil {
+		if org, err := s.findOrg(c.db(), c.userID); err == nil {
 			orgID = org.id
 		}
 	}
@@ -610,10 +686,10 @@ const addressTypeExternal = 5
 
 func (s *Server) getSalts(c *ctx) (J, error) {
 	var keySalt string
-	if err := s.st.DB.QueryRow(`SELECT key_salt FROM users WHERE id=?`, c.userID).Scan(&keySalt); err != nil {
+	if err := c.db().QueryRow(`SELECT key_salt FROM users WHERE id=?`, c.userID).Scan(&keySalt); err != nil {
 		return nil, err
 	}
-	rows, err := s.st.DB.Query(`SELECT id FROM user_keys WHERE user_id=? ORDER BY is_primary DESC`, c.userID)
+	rows, err := c.db().Query(`SELECT id FROM user_keys WHERE user_id=? ORDER BY is_primary DESC`, c.userID)
 	if err != nil {
 		return nil, err
 	}
@@ -635,14 +711,14 @@ func (s *Server) getSalts(c *ctx) (J, error) {
 // that does not exist, so sharing with it goes the way of a guest.
 func (s *Server) getPublicKeys(c *ctx) (J, error) {
 	email := c.r.URL.Query().Get("Email")
-	_, addrID, found, err := s.addressFor(s.st.DB, c.tenantID, email)
+	_, addrID, found, err := s.addressFor(c.db(), c.tenantID, email)
 	if err != nil {
 		return nil, err
 	}
 	if !found {
 		return nil, errf(http.StatusUnprocessableEntity, 33102, "This address does not exist")
 	}
-	rows, err := s.st.DB.Query(`SELECT k.public_key, ik.key_id IS NULL FROM address_keys k
+	rows, err := c.db().Query(`SELECT k.public_key, ik.key_id IS NULL FROM address_keys k
 		LEFT JOIN inactive_address_keys ik ON ik.key_id=k.id
 		WHERE k.address_id=? ORDER BY `+addressKeyOrder, addrID)
 	if err != nil {
