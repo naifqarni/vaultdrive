@@ -329,3 +329,52 @@ func TestCalendarShareEmail(t *testing.T) {
 		t.Fatalf("share email: %+v (want link %s)", m, link)
 	}
 }
+
+// Someone who leaves an organization loses the calendars colleagues shared
+// with them, and their pending invitations to those, as they lose the
+// organization's Drive shares.
+func TestLeaverLosesSharedCalendars(t *testing.T) {
+	alice, carol, _, st, _ := newAcme(t, server.Config{})
+	addr := alice.firstAddressID()
+	calID, _ := alice.newCalendar("Team")
+	pending, _ := alice.newCalendar("Board")
+	own, _ := carol.newCalendar("Carol's own")
+	cal := "/calendar/v1/" + calID
+	alice.ok("POST", cal+"/members", shareCalendarBody(addr, 112, "carol@example.test"))
+	carol.ok("PUT", cal+"/invitations/"+carol.firstAddressID()+"/accept", J{"Signature": "s"})
+	alice.ok("POST", "/calendar/v1/"+pending+"/members", shareCalendarBody(addr, 96, "carol@example.test"))
+	if _, ok := carol.calendarIDs()[calID]; !ok {
+		t.Fatal("carol does not have the shared calendar")
+	}
+	latest := carol.ok("GET", "/core/v4/events/latest", nil)["EventID"].(string)
+
+	carol.ok("DELETE", "/core/v4/organizations/membership", nil)
+
+	ids := carol.calendarIDs()
+	if _, ok := ids[calID]; ok {
+		t.Fatal("carol kept a colleague's calendar after leaving")
+	}
+	if _, ok := ids[own]; !ok {
+		t.Fatal("carol lost her own calendar by leaving")
+	}
+	carol.refused("GET", cal, nil, 422, 2501)
+	carol.refused("GET", cal+"/events?Start=0&End=1&Timezone=UTC&Type=0", nil, 422, 2501)
+	if inv := listOf(carol.ok("GET", "/calendar/v1/invitations", nil), "Invitations"); len(inv) != 0 {
+		t.Fatalf("carol's invitations after leaving: %v", inv)
+	}
+	carol.refused("PUT", "/calendar/v1/"+pending+"/invitations/"+carol.firstAddressID()+"/accept", J{"Signature": "s"}, 422, 2501)
+	gone := false
+	for _, e := range listOf(carol.ok("GET", "/calendar/v6/events/"+latest, nil), "Calendars") {
+		gone = gone || (e.(J)["ID"] == calID && e.(J)["Action"] == float64(0))
+	}
+	if !gone {
+		t.Fatal("carol's apps were not told that the calendar is gone")
+	}
+	var members int
+	if err := st.SystemQ("test").QueryRow(`SELECT COUNT(*) FROM calendar_members WHERE calendar_id=?`, calID).Scan(&members); err != nil || members != 1 {
+		t.Fatalf("members of alice's calendar after carol left: %d %v", members, err)
+	}
+	if _, ok := alice.calendarIDs()[calID]; !ok {
+		t.Fatal("alice lost her calendar")
+	}
+}
