@@ -33,6 +33,12 @@
 #     our own translation of the rest in web/locales/ar_SA.json (web/scripts/add-arabic.mjs).
 #   - Teams: one checkbox in the contact group editor makes a group a team
 #     (web/scripts/teams.mjs, internal/server/contact_groups.go).
+#   - Post-quantum keys by default: Drive and the Account app give an account without them
+#     post-quantum keys in the background after sign-in (web/scripts/pqc-default.mjs).
+#   - Post-quantum profiles: every key (user, address, share, folder, file) is a post-quantum key of
+#     the server's profile, Proton's standard one or CNSA 2.0 (ML-KEM-1024 / ML-DSA-87 with P-521).
+#     OpenPGP.js is rebuilt from source with those algorithms (web/scripts/crypto-profile.mjs,
+#     web/openpgp, docs/crypto-cnsa.md).
 #   - Layout: a few fixes for phone-sized screens and right-to-left text
 #     (web/scripts/layout-fixes.mjs).
 #   - Activity: one page Proton's Drive does not have, who did what and when, with its own
@@ -170,6 +176,8 @@ build_drive() {
     brand "$src"
     minimal "$src" drive account calendar
     node "$repo/web/scripts/teams.mjs" "$src"
+    node "$repo/web/scripts/pqc-default.mjs" "$src"
+    node "$repo/web/scripts/crypto-profile.mjs" "$src"
     node "$repo/web/scripts/layout-fixes.mjs" "$src"
     node "$repo/web/scripts/modal-reopen.mjs" "$src"
     node "$repo/web/scripts/account-settings.mjs" "$src"
@@ -189,6 +197,7 @@ build_drive() {
     local filters=(--filter 'proton-drive...' --filter 'proton-account...' --filter 'proton-calendar...')
     (cd "$src" && CI=1 "${pnpm[@]}" install --frozen-lockfile --ignore-scripts "${filters[@]}")
     (cd "$src" && "${pnpm[@]}" rebuild "${filters[@]}")
+    node "$repo/web/scripts/crypto-profile.mjs" "$src" --deps
 
     # The flags of each app's own "build:web" script.
     local apps=" ${WEB_APPS:-drive account calendar} "
@@ -219,6 +228,7 @@ build_docs() {
     no_sentry "$src/applications/docs-editor"
     brand "$src"
     minimal "$src" docs docs-editor
+    node "$repo/web/scripts/crypto-profile.mjs" "$src"
     node "$repo/web/scripts/layout-fixes.mjs" "$src"
     node "$repo/web/scripts/modal-reopen.mjs" "$src"
     node "$repo/web/scripts/docs-create-once.mjs" "$src"
@@ -230,6 +240,7 @@ build_docs() {
     local filters=(--filter 'proton-docs...' --filter 'proton-docs-editor...' --filter '@proton/activation...')
     (cd "$src" && CI=1 "${pnpm[@]}" install --frozen-lockfile --ignore-scripts "${filters[@]}")
     (cd "$src" && "${pnpm[@]}" rebuild "${filters[@]}")
+    node "$repo/web/scripts/crypto-profile.mjs" "$src" --deps
 
     # The flags of each app's own "build:web" script (this older proton-pack spells them in
     # camelCase).

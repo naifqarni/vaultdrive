@@ -68,6 +68,10 @@ node "$here/../web/scripts/office.mjs" "$src"
 node "$here/../web/scripts/org-sso.mjs" "$src"
 # Teams: the contact group editor's "Share with members as a team" checkbox.
 node "$here/../web/scripts/teams.mjs" "$src"
+# Post-quantum keys by default (web/scripts/pqc-default.mjs).
+node "$here/../web/scripts/pqc-default.mjs" "$src"
+# Post-quantum profiles, standard or CNSA, for every key (web/scripts/crypto-profile.mjs).
+node "$here/../web/scripts/crypto-profile.mjs" "$src"
 # Email codes on public links (web/scripts/link-email-codes.mjs).
 node "$here/../web/scripts/link-email-codes.mjs" "$src"
 # Encryption and keys stays reachable in the Account app (web/scripts/account-settings.mjs).
@@ -100,6 +104,9 @@ CI=1 pnpm install --frozen-lockfile --ignore-scripts --filter 'proton-drive...'
 # Run the dependency build scripts the workspace allow-lists (swc, esbuild, ...). The rig never
 # uploads to Sentry, so @sentry/cli need not download its binary (from a CDN some networks block).
 SENTRYCLI_SKIP_DOWNLOAD="${SENTRYCLI_SKIP_DOWNLOAD:-1}" pnpm rebuild --filter 'proton-drive...'
+# OpenPGP.js with the CNSA algorithms, and the installed packages that make keys
+# (web/scripts/crypto-profile.mjs).
+node "$here/../web/scripts/crypto-profile.mjs" "$src" --deps
 
 # Patch 2 of 2: the Drive SDK turns the API host into "https://<host>/api", whatever the page's
 # own protocol. The rig serves the client over plain http, so let the SDK follow the page's
@@ -158,6 +165,7 @@ if [ "${E2E_BUILD_ACCOUNT:-}" = 1 ]; then
     cd "$src"
     CI=1 pnpm install --frozen-lockfile --ignore-scripts --filter 'proton-account...'
     SENTRYCLI_SKIP_DOWNLOAD="${SENTRYCLI_SKIP_DOWNLOAD:-1}" pnpm rebuild --filter 'proton-account...'
+    node "$here/../web/scripts/crypto-profile.mjs" "$src" --deps
     cd applications/account
     rm -rf dist
     TS_NODE_PROJECT="../../tsconfig.webpack.json" pnpm exec proton-pack build \

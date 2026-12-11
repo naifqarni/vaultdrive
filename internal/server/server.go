@@ -128,6 +128,12 @@ type Config struct {
 	// one user's volumes. Zero means 1,000,000.
 	MaxLinks int
 
+	// CryptoProfile is the post-quantum profile of new keys: "standard"
+	// (ML-KEM-768 + X25519, ML-DSA-65 + Ed25519) or "cnsa" (ML-KEM-1024 +
+	// P-521, ML-DSA-87 + P-521). Empty means standard. Organizations may
+	// choose their own (crypto_profile.go).
+	CryptoProfile string
+
 	// Plan is the plan every account is subscribed to (see plan.go). Empty
 	// means DefaultPlan; "free" turns plans and organizations off.
 	Plan string
@@ -152,6 +158,11 @@ type Config struct {
 	// vaultdrive Chat (chat.go, deploy/chat): Synapse's jwt_config holds the
 	// same secret. Empty turns that sign-in off.
 	ChatSecret string
+	// ChatAdminURL, ChatAdminToken and ChatServerName let the server keep each
+	// organization's people and rooms on the chat server (chat_org.go):
+	// Synapse's address from here (e.g. http://vaultdrive-synapse:8008), its
+	// admin bot's access token, and its server_name. Any empty turns that off.
+	ChatAdminURL, ChatAdminToken, ChatServerName string
 
 	// Keycloak, when set, is our own single sign-on service: the operator
 	// gives each hosted customer a realm there (org_realm.go).

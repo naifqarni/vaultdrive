@@ -85,3 +85,30 @@ func TestNginxExamplesKeepUploadsFast(t *testing.T) {
 		t.Fatalf("checked %d nginx upload server blocks, want one in each example", checked)
 	}
 }
+
+// Every example nginx config that terminates TLS offers the hybrid
+// post-quantum key exchange X25519MLKEM768 first (docs/crypto-cnsa.md,
+// "Transport"). Browsers have sent it by default since 2024.
+func TestNginxExamplesOfferPostQuantumTLS(t *testing.T) {
+	re := regexp.MustCompile(`(?m)^\s*ssl_ecdh_curve\s+([^;]+);`)
+	for _, file := range []string{"proxy/nginx.conf.example", "../docs/self-hosting.md"} {
+		b, err := os.ReadFile(file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(string(b), "listen 443 ssl") {
+			continue
+		}
+		m := re.FindStringSubmatch(string(b))
+		if m == nil {
+			t.Errorf("%s terminates TLS but sets no ssl_ecdh_curve", file)
+			continue
+		}
+		if first := strings.Split(strings.TrimSpace(m[1]), ":")[0]; first != "X25519MLKEM768" {
+			t.Errorf("%s: ssl_ecdh_curve starts with %s, want X25519MLKEM768", file, first)
+		}
+		if !strings.Contains(m[1], "X25519:") {
+			t.Errorf("%s: ssl_ecdh_curve drops X25519, which older browsers need", file)
+		}
+	}
+}

@@ -122,6 +122,7 @@ GET /core/v4/addresses/{id}
 GET /core/v4/auth/modulus
 GET /core/v4/auth/scopes
 GET /core/v4/captcha
+GET /core/v4/crypto/profile
 GET /core/v4/domains/available
 GET /core/v4/events/latest
 GET /core/v4/events/{id}
@@ -357,6 +358,7 @@ POST /core/v4/keys
 POST /core/v4/keys/address
 POST /core/v4/keys/migrate
 POST /core/v4/keys/setup
+POST /core/v4/keys/user
 POST /core/v4/labels
 POST /core/v4/members
 POST /core/v4/members/addresses/available
@@ -531,11 +533,13 @@ PUT /contacts/v4/contacts/unlabel
 PUT /contacts/v4/contacts/{id}
 PUT /core/v4/addresses/order
 PUT /core/v4/addresses/{id}
+PUT /core/v4/crypto/profile
 PUT /core/v4/features/RatingIOSDrive/value
 PUT /core/v4/features/{code}/value
 PUT /core/v4/keys/address/active
 PUT /core/v4/keys/address/{keyID}
 PUT /core/v4/keys/private
+PUT /core/v4/keys/tokens
 PUT /core/v4/labels/{id}
 PUT /core/v4/members/invitations/{id}
 PUT /core/v4/members/{id}/2fa-grace

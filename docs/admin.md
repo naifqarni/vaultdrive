@@ -140,6 +140,23 @@ with addresses on the domain; each person then signs in to Drive with that addre
 any single sign-on, a person's keys are made and unlocked in their own browser; the realm only
 says who they are.
 
+**Managing people from Drive.** The customer's administrators can also do all of this from
+the web app they already use: **Users and addresses** in the Account app, signed in to Drive
+with their own account. The realm follows:
+
+| In the Users page | In the realm |
+| --- | --- |
+| **Add user** with an address on the sign-in domain (the app's invitation) | The person is made with no password, and the realm emails them a link to choose one (and to set up two-factor when it is on). The link works for 7 days and ends in Drive. Their account here is made at once, as at a first sign-in, so they show in the list; their keys are still made in their own browser. No join link is sent. |
+| **Add user** with an address elsewhere | Nothing: they are invited by email as before. |
+| An address on the domain given to a user with a password, when single sign-on is required | The person is added and emailed the link; at their first sign-in there they move to single sign-on. |
+| **Disable** / **Enable** | The person is disabled / enabled there too. Enabling also lifts a suspension the sync had copied here. |
+| **Delete** | The person is deleted there first, so they cannot sign in again and come back as a new member. If the realm cannot be reached, nothing is deleted and the app shows the error. |
+
+The realm emails through the server's own mail settings (`VAULTDRIVE_SMTP_*`), which it is
+given when it is made and again before each email. Without them, adding a person on the
+domain is refused with a message saying so. People added in the realm's console still get
+their account at their first sign-in.
+
 **People leaving.** Disabling or deleting a user in the realm suspends their account here and
 ends their sessions at the next sync, within a minute (the server syncs every realm each
 minute; **Sync now** does it at once). Enabling them again lifts that suspension. The

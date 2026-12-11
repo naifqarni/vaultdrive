@@ -417,26 +417,8 @@ func (s *Server) ssoUser(tx *sql.Tx, p ssoProvider, email, name string) (string,
 	if !errors.Is(err, sql.ErrNoRows) {
 		return "", err
 	}
-	// New here. Their keys are made in their browser on this first
-	// sign-in, with a copy for the organization, which needs its key and a
-	// signed identity for the browser to check.
-	var orgKey, fpSig, fpAddr sql.NullString
-	if err := tx.QueryRow(`SELECT private_key, fingerprint_signature, fingerprint_signature_address FROM organizations WHERE id=?`, p.orgID).
-		Scan(&orgKey, &fpSig, &fpAddr); err != nil {
-		return "", err
-	}
-	if !orgKey.Valid || !fpSig.Valid || !fpAddr.Valid {
-		return "", errf(http.StatusForbidden, codeNotAllowed, "The organization is not ready for new members yet: an administrator has to set up its key and identity first.")
-	}
-	var taken int
-	if err := tx.QueryRow(`SELECT COUNT(*) FROM users WHERE name=?`, email).Scan(&taken); err != nil {
-		return "", err
-	}
-	if taken > 0 {
-		return "", errf(http.StatusForbidden, codeNotAllowed, "Another account already uses this address as its name.")
-	}
-	// With provisioning on, the provider decides who gets an account
-	// (scim.go), and names them.
+	// New here. With provisioning on, the provider decides who gets an
+	// account (scim.go), and names them.
 	if provisioned, err := scimAllowsNewMember(tx, p.orgID, email); err != nil {
 		return "", err
 	} else if provisioned != "" {
@@ -450,12 +432,40 @@ func (s *Server) ssoUser(tx *sql.Tx, p ssoProvider, email, name string) (string,
 		}
 		return "", err
 	}
+	userID, _, err = s.provisionSSOMember(tx, p.orgID, email, name, maxSpace, "")
+	return userID, err
+}
+
+// provisionSSOMember makes the account of a person who signs in through the
+// organization's provider. Their keys are made in their browser at their
+// first sign-in, with a copy for the organization, which needs its key and
+// a signed identity for the browser to check. actor is who added them; empty
+// means they did, by signing in. The caller checks the organization's room.
+func (s *Server) provisionSSOMember(tx *sql.Tx, orgID, email, name string, maxSpace int64, actor string) (userID, memberID string, err error) {
+	var orgKey, fpSig, fpAddr sql.NullString
+	if err := tx.QueryRow(`SELECT private_key, fingerprint_signature, fingerprint_signature_address FROM organizations WHERE id=?`, orgID).
+		Scan(&orgKey, &fpSig, &fpAddr); err != nil {
+		return "", "", err
+	}
+	if !orgKey.Valid || !fpSig.Valid || !fpAddr.Valid {
+		return "", "", errf(http.StatusForbidden, codeNotAllowed, "The organization is not ready for new members yet: an administrator has to set up its key and identity first.")
+	}
+	var taken int
+	if err := tx.QueryRow(`SELECT COUNT(*) FROM users WHERE name=?`, email).Scan(&taken); err != nil {
+		return "", "", err
+	}
+	if taken > 0 {
+		return "", "", errf(http.StatusForbidden, codeNotAllowed, "Another account already uses this address as its name.")
+	}
 	name = strings.TrimSpace(name)
 	if name == "" || len(name) > maxMemberNameLength {
 		name, _, _ = strings.Cut(email, "@")
 	}
 	userID = store.NewID()
 	memberID, now := store.NewID(), store.Now()
+	if actor == "" {
+		actor = userID
+	}
 	// No password, ever: a random verifier nobody can sign in with.
 	salt, verifier := make([]byte, 10), make([]byte, 256)
 	rand.Read(salt)
@@ -463,25 +473,25 @@ func (s *Server) ssoUser(tx *sql.Tx, p ssoProvider, email, name string) (string,
 	verifier[255] = 0
 	if _, err := tx.Exec(`INSERT INTO users(id,name,display_name,srp_salt,srp_verifier,key_salt,max_space,created,sso) VALUES(?,?,?,?,?,'',?,?,1)`,
 		userID, email, name, salt, verifier, maxSpace, now); err != nil {
-		return "", err
+		return "", "", err
 	}
 	if _, err := tx.Exec(`INSERT INTO org_members(id,org_id,user_id,role,private,state,owner,max_vpn,max_ai,max_lumo,temporary_password,created)
-		VALUES(?,?,?,?,0,1,0,0,0,0,0,?)`, memberID, p.orgID, userID, memberRoleMember, now); err != nil {
-		return "", err
+		VALUES(?,?,?,?,0,1,0,0,0,0,0,?)`, memberID, orgID, userID, memberRoleMember, now); err != nil {
+		return "", "", err
 	}
 	if _, err := tx.Exec(`INSERT INTO addresses(id,user_id,email,ord) VALUES(?,?,?,1)`, store.NewID(), userID, email); err != nil {
-		return "", err
+		return "", "", err
 	}
-	// No invitation to check: the provider vouched for them. The browser
+	// No invitation to check: the provider vouches for them. The browser
 	// still checks the organization's identity against this address.
 	if _, err := tx.Exec(`INSERT INTO org_unprivatizations(member_id,state,admin_email,invitation_email,private_intent,created) VALUES(?,?,?,?,0,?)`,
 		memberID, unprivPending, fpAddr.String, email, now); err != nil {
-		return "", err
+		return "", "", err
 	}
-	if err := appendAuditTx(tx, auditRecord{tenant: p.orgID, at: now, user: userID, action: "sso.member_created", target: "member=" + memberID}); err != nil {
-		return "", err
+	if err := appendAuditTx(tx, auditRecord{tenant: orgID, at: now, user: actor, action: "sso.member_created", target: "member=" + memberID}); err != nil {
+		return "", "", err
 	}
-	return userID, s.notifyOrg(tx, p.orgID)
+	return userID, memberID, s.notifyOrg(tx, orgID)
 }
 
 // ssoLogin answers POST /core/v4/auth with a response token.

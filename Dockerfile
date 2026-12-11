@@ -16,6 +16,8 @@
 FROM --platform=$BUILDPLATFORM golang:1.26.12-alpine@sha256:e48d0fb2a2d1aa6959b08cc4424ac6ec0f166af3812b6beec13b56dfc401c674 AS build
 WORKDIR /src
 COPY go.mod go.sum ./
+# go.mod replaces github.com/ProtonMail/go-crypto with this vendored copy.
+COPY third_party/go-crypto third_party/go-crypto
 RUN go mod download
 COPY . .
 # modernc.org/sqlite is pure Go, so the binary needs no C library, and the

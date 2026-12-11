@@ -8,6 +8,7 @@ node_modules/
 !/deploy/web/.gitkeep
 /cover.out
 web/.cache/
+web/openpgp/.cache/
 /deploy/proxy/vaultdrive.env
 /deploy/proxy/.env
 /deploy/proxy/web/
