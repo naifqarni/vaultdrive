@@ -216,6 +216,10 @@ type Server struct {
 	// answered keeps recently accepted or rejected invitations readable for
 	// a moment (see invitation_answered.go).
 	answered answeredInvitations
+	// twoFactorRefused is when a request of each account was last refused
+	// under its organization's two-factor requirement and written to the
+	// audit log (org_2fa_enforce.go).
+	twoFactorRefused twoFactorRefusals
 }
 
 type srpSession struct {

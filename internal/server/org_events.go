@@ -42,6 +42,8 @@ var orgEventNames = map[string]struct {
 	"account.2fa_disable":             {"Two-factor authentication disabled", 33},
 	"account.2fa_key_add":             {"Security key added", 34},
 	"account.2fa_key_remove":          {"Security key removed", 35},
+	"auth.2fa_required_refused":       {"Refused: two-factor authentication required", 0},
+	"auth.login_two_factor_locked":    {"Sign-in refused: two-factor authentication not set up in time", 0},
 
 	"member.create":                {"User added", 0},
 	"member.delete":                {"User removed", 0},
@@ -55,6 +57,7 @@ var orgEventNames = map[string]struct {
 	"member.revoke_sessions":       {"User's sessions signed out", 0},
 	"member.unprivatize_request":   {"Asked a user to give the organization access", 0},
 	"member.unprivatize_accept":    {"User gave the organization access", 0},
+	"member.two_factor_grace":      {"User given a new period to set up two-factor authentication", 0},
 	"organization.join":            {"User joined", 0},
 	"organization.leave":           {"User left", 0},
 	"organization.require_2fa":     {"Two-factor authentication required", 0},

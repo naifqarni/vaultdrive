@@ -90,7 +90,6 @@ func (s *Server) authenticate(c *ctx) error {
 	if uid == "" || !ok || token == "" {
 		return unauthorized
 	}
-	// One read: the session, its previous token pair, and its limit.
 	// One read: the session, its previous token pair, its limit, and what
 	// the organization's two-factor requirement needs (org_2fa_enforce.go).
 	var userID, tenantID, limit string
@@ -125,7 +124,13 @@ func (s *Server) authenticate(c *ctx) error {
 	// Sessions waiting for a second factor, recovery-phrase sign-ins, and
 	// members who must set up a second factor may only call a few routes
 	// (account_2fa.go, org_2fa_enforce.go).
-	return s.checkLimit(c, limit)
+	if err := s.checkLimit(c, limit); err != nil {
+		if limit == limitTwoFactorSetup || limit == limitTwoFactorLocked {
+			s.auditTwoFactorRefusal(c)
+		}
+		return err
+	}
+	return nil
 }
 
 // lookupLogin finds a user by login name or by one of their addresses.

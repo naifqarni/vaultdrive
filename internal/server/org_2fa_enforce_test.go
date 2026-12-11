@@ -3,6 +3,7 @@ package server_test
 import (
 	"encoding/json"
 	"net/url"
+	"strings"
 	"testing"
 	"time"
 
@@ -585,4 +586,48 @@ func TestOrganizationTwoFactorSelfLockoutNoServerGrace(t *testing.T) {
 	alice.refused("PUT", "/core/v4/organizations/require2fa", J{"Require": 2}, 422, 2011)
 	alice.ok("PUT", "/core/v4/organizations/require2fa", J{"Require": 2, "GracePeriodDays": 1})
 	fullAccess(t, "alice in her day", alice)
+}
+
+// A request refused under the requirement is written to the
+// organization's audit log, once an hour for each account.
+func TestOrganizationTwoFactorRefusalAudited(t *testing.T) {
+	var shift time.Duration
+	alice, bob, st, acme := acmeWith(t, server.Config{Now: func() time.Time { return time.Now().Add(shift) }}, true)
+	alice.ok("PUT", "/core/v4/organizations/require2fa", J{"Require": 2})
+	passGrace(t, st, acme)
+	refusals := func() int {
+		t.Helper()
+		var n int
+		if err := st.DB.QueryRow(`SELECT COUNT(*) FROM audit_events WHERE action='auth.2fa_required_refused' AND tenant_id=?
+			AND actor_user=(SELECT id FROM users WHERE name='bob')`, acme).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+
+	// What he may still do is not a refusal.
+	bob.ok("GET", "/core/v4/users", nil)
+	if n := refusals(); n != 0 {
+		t.Fatalf("refusals after an allowed request: %d", n)
+	}
+	enrollOnly(t, "bob", bob)
+	if n := refusals(); n != 1 {
+		t.Fatalf("refusals after one refused request: %d", n)
+	}
+	bob.refused("GET", "/drive/volumes", nil, 403, 9101)
+	bob.refused("PUT", "/core/v4/settings/locale", J{"Locale": "en_US"}, 403, 9101)
+	if n := refusals(); n != 1 {
+		t.Fatalf("refusals after more within the hour: %d", n)
+	}
+	shift = time.Hour + time.Minute
+	bob.refused("GET", "/drive/volumes", nil, 403, 9101)
+	if n := refusals(); n != 2 {
+		t.Fatalf("refusals an hour later: %d", n)
+	}
+
+	// The administrators see it by name.
+	ev := alice.ok("GET", "/account/organization/events/organization", nil)
+	if b, _ := json.Marshal(ev); !strings.Contains(string(b), "Refused: two-factor authentication required") {
+		t.Fatalf("organization events: %s", b)
+	}
 }

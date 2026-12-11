@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/naifqarni/vaultdrive/internal/store"
@@ -38,7 +39,9 @@ import (
 // with the session, so it reaches every way a session comes to be (password
 // sign-in, forks, invitation links, a recovery-phrase reset, sessions that
 // were already signed in when the requirement was switched on) and every
-// way a factor goes away again.
+// way a factor goes away again. A refused request is written to the
+// organization's audit log (auth.2fa_required_refused), at most once an
+// hour for each account.
 //
 // Two kinds of session are not covered:
 //   - Members who sign in through the organization's identity provider
@@ -65,6 +68,12 @@ const (
 	// minTwoFactorRegrace is the shortest grace period an administrator's
 	// new grace period gives, even on a server with none.
 	minTwoFactorRegrace = 24 * time.Hour
+
+	// twoFactorRefusalGap is how often a refused request of one account is
+	// written to the audit log, and maxTwoFactorRefusals how many accounts
+	// are remembered for it.
+	twoFactorRefusalGap  = time.Hour
+	maxTwoFactorRefusals = 10000
 
 	twoFactorSetupText  = "Your organization requires two-factor authentication. Set it up in your account's security settings to continue"
 	twoFactorLockedText = "Your organization requires two-factor authentication, and the time to set it up has passed. Ask an administrator of your organization to let you set it up"
@@ -312,6 +321,41 @@ func (s *Server) checkTwoFactorLockout(c *ctx, on bool) error {
 		return errf(http.StatusUnprocessableEntity, codeNotAllowed, "Set up two-factor authentication for your own account first")
 	}
 	return nil
+}
+
+// twoFactorRefusals remembers when a refused request of each account was
+// last written to the audit log.
+type twoFactorRefusals struct {
+	mu   sync.Mutex
+	last map[string]time.Time
+}
+
+// auditTwoFactorRefusal writes to the audit log of the session user's
+// organization that a request was refused because the organization
+// requires a second factor: at most once an hour for each account, so that
+// an app that retries does not fill the log. It is called only for a
+// refused request, and what it remembers is kept in memory, per node.
+func (s *Server) auditTwoFactorRefusal(c *ctx) {
+	now := s.now()
+	r := &s.twoFactorRefused
+	r.mu.Lock()
+	if last, ok := r.last[c.userID]; ok && now.Sub(last) < twoFactorRefusalGap {
+		r.mu.Unlock()
+		return
+	}
+	if len(r.last) >= maxTwoFactorRefusals {
+		for id, t := range r.last {
+			if now.Sub(t) >= twoFactorRefusalGap {
+				delete(r.last, id)
+			}
+		}
+	}
+	if r.last == nil || len(r.last) >= maxTwoFactorRefusals {
+		r.last = map[string]time.Time{}
+	}
+	r.last[c.userID] = now
+	r.mu.Unlock()
+	s.auditEvent(c, c.tenantID, "auth.2fa_required_refused", "")
 }
 
 // GrantTwoFactorGrace gives an organization member a new grace period to
