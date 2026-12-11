@@ -632,11 +632,19 @@ test('both tabs rename the same file at once', async () => {
     }
     // Exactly one file, under one of the two names, in both tabs after a reload.
     const names = [`by-tab-1-${run}.txt`, `by-tab-2-${run}.txt`];
-    let total = 0;
-    for (const n of [...names, name]) {
-        total += await countNamed(a, n);
-    }
-    expect(total).toBe(1);
+    // Names decrypt after the rows show, so count again until they have.
+    await expect
+        .poll(
+            async () => {
+                let total = 0;
+                for (const n of [...names, name]) {
+                    total += await countNamed(a, n);
+                }
+                return total;
+            },
+            { timeout: 90_000 }
+        )
+        .toBe(1);
     expect(await countNamed(a, name)).toBe(0);
     // A refused rename is a conflict (4xx), never a 5xx.
     for (const r of renames) {
