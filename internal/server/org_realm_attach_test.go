@@ -152,9 +152,12 @@ func TestAttachedRealm(t *testing.T) {
 		t.Fatal("a missing group changed roles")
 	}
 
-	// A realm administrator: on one of the realm's domains only.
-	admin.ok("POST", path+"/admin", J{"Email": "it@gmail.test"})
-	admin.want(400, "POST", path+"/admin", J{"Email": "it@elsewhere.test"})
+	// The realm's users and passwords are the customer's: no reset from here.
+	admin.want(409, "POST", path+"/admin", J{"Email": "carol@gmail.test"})
+	admin.want(409, "POST", path+"/admin", J{"Email": "it@gmail.test"})
+	if len(theirs.users) != 3 || theirs.users["kc-carol"].password != "" {
+		t.Fatalf("a realm administrator was reset or added in the customer's realm: %+v", theirs.users)
+	}
 
 	found := map[string]bool{}
 	for _, e := range admin.ok("GET", "/api/audit", nil)["Events"].([]any) {
@@ -166,13 +169,25 @@ func TestAttachedRealm(t *testing.T) {
 		}
 	}
 
-	// Removing the sign-in takes out Drive's client only.
+	// Removing the sign-in takes out Drive's client only, by the ID it had:
+	// had the customer replaced it with their own of the same name, theirs
+	// would stay.
+	kc.mu.Lock()
+	for id, cl := range theirs.clients {
+		if cl["clientId"] == "vaultdrive" {
+			delete(theirs.clients, id)
+		}
+	}
+	theirs.clients["their-own"] = J{"id": "their-own", "clientId": "vaultdrive"}
+	kc.mu.Unlock()
 	admin.ok("DELETE", path+"?confirm=Customer-Realm", nil)
 	kc.mu.Lock()
 	_, still := kc.realms["Customer-Realm"]
+	_, theirsKept := theirs.clients["their-own"]
+	delete(theirs.clients, "their-own")
 	clients, users := len(theirs.clients), len(theirs.users)
 	kc.mu.Unlock()
-	if !still || clients != 2 || users != 4 {
+	if !still || !theirsKept || clients != 2 || users != 3 {
 		t.Fatalf("after removing the sign-in: realm %v, %d clients, %d users", still, clients, users)
 	}
 	// So does deleting the organization.
@@ -234,6 +249,12 @@ func TestSingleSignOnByRealm(t *testing.T) {
 	var member int
 	if err := s.st.DB.QueryRow(`SELECT COUNT(*) FROM org_members m JOIN users u ON u.id=m.user_id WHERE u.name='bob@gmail.test' AND m.org_id=? AND u.sso=1`, s.acme).Scan(&member); err != nil || member != 1 {
 		t.Fatalf("bob's account: %d %v", member, err)
+	}
+	// A shared domain's address is the realm's word only: it stands for
+	// Bob's account inside Acme, not for shares and invitations from others.
+	var unvouched int
+	if err := s.st.DB.QueryRow(`SELECT unvouched FROM addresses WHERE email='bob@gmail.test'`).Scan(&unvouched); err != nil || unvouched != 1 {
+		t.Fatalf("bob's address is vouched for: %d %v", unvouched, err)
 	}
 	// Addresses off the list, or on a domain another organization signs in, are refused.
 	for _, email := range []string{"eve@other.test", "mallory2@rival.test"} {

@@ -563,7 +563,7 @@ async function realmControl(o, box, ssoBox) {
         ? el("button", { type: "button", onclick: () => run(async () => { await api("PUT", path, { TwoFactor: !r.TwoFactor }); await realmControl(o, box, ssoBox); }) },
           r.TwoFactor ? "Stop requiring two-factor" : "Require two-factor")
         : null),
-    el("form", { class: "row", onsubmit: (ev) => { ev.preventDefault(); run(async () => {
+    r.Attached ? null : el("form", { class: "row", onsubmit: (ev) => { ev.preventDefault(); run(async () => {
       const a = await api("POST", path + "/admin", { Email: resetEmail.value });
       out.replaceChildren(el("p", {}, (a.Created ? "New realm administrator " : "New temporary password for ") , el("strong", {}, a.AdminEmail), ": ",
         el("code", { class: "secret" }, a.TemporaryPassword), el("span", { class: "sub" }, " Shown only now.")));

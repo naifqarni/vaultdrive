@@ -60,17 +60,19 @@ sign-in console follows automatically, so you rarely need to open it.
 
 ### If your company already has its own realm
 
-If your people already sign in to your other apps with a realm you run in our Keycloak, we
-attach that realm to Drive instead of making a new one. Then:
+If your people already sign in to your other apps with a realm we run for you in our Keycloak,
+we attach that realm to Drive instead of making a new one. Then:
 
-- **You manage people in your realm's console, not in Drive.** Add someone there, with their
-  email address, and they get their own Drive the first time they sign in at
-  `https://drive.<your name>.<our domain>`. Disable or delete them there, and they are signed
-  out of Drive within a minute. Drive's Users page never changes your realm.
-- **Two-factor** and password rules are set in your realm's console.
-- **Administrators:** if we set an admin group for you (such as `drive-admins`), everyone in
+- **People are managed in the realm, not in Drive**, by our Keycloak team (or with the small
+  tool they gave you). Once someone is in the realm, they get their own Drive the first time
+  they sign in at `https://drive.<your name>.<our domain>`. Disabled or removed there, they are
+  signed out of Drive within a minute. Drive's Users page never changes your realm.
+- **Two-factor** and password rules are set in the realm too. For a lost password, ask the
+  team that runs it.
+- **Administrators:** if an admin group is set for you (such as `drive-admins`), everyone in
   that group becomes an administrator of your organization in Drive within a minute, and stops
-  being one when they leave it. A new administrator still needs the organization's key: give it
+  being one when they leave it. Being in the group means full Drive admin rights (people,
+  policies, links, sign-in settings and the activity log), so keep it small. A new administrator still needs the organization's key: give it
   to them from **Settings, Organization, Users**, on their row. Your files are end-to-end
   encrypted, so we cannot give it for you.
 - When we detach the realm, or your organization is closed, your realm and its users stay as

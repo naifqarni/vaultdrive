@@ -181,8 +181,9 @@ logout address and their sessions here end at once.
 Every change is in the audit log (`operator.org_realm_*`, `sso.member_deactivated`,
 `sso.member_reactivated`, `sso.member_promoted`, `sso.member_demoted`, `sso.backchannel_logout`).
 
-**A realm the customer already has.** Some customers already run a realm in our Keycloak
-for their other apps (chat, VPN, ...), with all their people in it. Attach that realm instead
+**A realm the customer already has.** Our Keycloak may already hold a realm for a customer,
+run by the team that runs Keycloak and used by the customer's other apps (chat, meetings, ...),
+with all their people in it. Attach that realm instead
 of making one: in the organization's row, under **Our sign-in**, fill in *Attach the
 customer's existing realm*. The server checks that the realm exists and adds only its own
 `vaultdrive` client to it (refusing if the realm already has a client of that name, which
@@ -195,7 +196,9 @@ stays theirs). It never changes the realm's settings or users:
   users stay.
 
 The sync works the same as for a realm we made: someone disabled or deleted in the realm is
-suspended here within a minute. **Reset or add a realm administrator** works too.
+suspended here within a minute. **Reset or add a realm administrator** is refused: the realm's
+users and passwords are managed by whoever runs the realm, not from Drive. Drive's client is removed by the ID it had when it was added,
+so a client of the customer's made later under the same name is never touched.
 
 **Matching people by realm instead of by email domain.** A realm we made, or one attached with
 *one domain they own*, signs in addresses on that email domain, wherever they are typed, and no
@@ -208,15 +211,18 @@ that another organization signs in by domain. The same choice is in the generic 
 sign-on** form (*on its own web address only*).
 
 Since the realm vouches for these addresses, a realm's administrator could give someone an
-address that belongs to a person outside the company (any `gmail.com` address that has no
-account here yet), and that person's account would then be in this organization. Use shared
-domains only for realms whose administrators you trust with that.
+address that belongs to a person outside the company. An account made this way therefore holds
+its address *unvouched* unless the domain is one the operator gave the organization: it stands
+for the account inside its organization only, and shares or invitations from anyone else to
+that address go to its real owner as an outside invitation. A provider matched by realm also
+never moves password accounts to single sign-on, even when it is required.
 
 **Administrators from a realm group.** Set **Admin group** (for example `drive-admins`, a
 top-level group in the realm) and, at each sync, every single sign-on member in that group
 becomes an administrator of the organization; someone who leaves the group, or is disabled,
-stops being one. Administrators chosen in the web app, and the owner, are never demoted by the
-sync. A group the realm does not have changes no one and shows as the sync's error. Files stay
+stops being one. Membership of the group is Drive admin rights: members, policies, links,
+single sign-on and the audit log. Administrators chosen in the web app, and the owner, are
+never demoted by the sync. A group the realm does not have changes no one and shows as the sync's error. Files stay
 end-to-end encrypted, so a new administrator has no copy of the organization's key at first:
 an administrator who has it grants it in the web app (Users, the member's row), as for any new
 administrator. Emptying the field keeps everyone's role as it is.

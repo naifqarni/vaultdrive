@@ -183,7 +183,9 @@ func ssoProviderFor(q querier, email string) (ssoProvider, bool, error) {
 // and it is not the organization's owner, who keeps a password so that a
 // broken provider cannot lock the organization out.
 func ssoConverts(q querier, p ssoProvider, userID, email string) (bool, error) {
-	if !p.required || !onProviderDomain(p, email) {
+	// A provider matched by realm moves no password account: its domains
+	// may be shared ones, whose addresses the realm cannot prove.
+	if !p.required || p.byRealm || !onProviderDomain(p, email) {
 		return false, nil
 	}
 	var member int
@@ -214,8 +216,8 @@ func (s *Server) passwordRefusedBySSO(q querier, userID string) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	if sso, err := isSSO(q, userID); err != nil || sso {
-		return false, err // nothing to refuse: it has no password
+	if sso, err := isSSO(q, userID); err != nil || sso || p.byRealm {
+		return false, err // nothing to refuse: it has no password, or the provider moves none (ssoConverts)
 	}
 	rows, err := q.Query(`SELECT email FROM addresses WHERE user_id=?`, userID)
 	if err != nil {
@@ -597,7 +599,12 @@ func (s *Server) provisionSSOMember(tx *sql.Tx, orgID, email, name string, maxSp
 		VALUES(?,?,?,?,0,1,0,0,0,0,0,?)`, memberID, orgID, userID, memberRoleMember, now); err != nil {
 		return "", "", err
 	}
-	if _, err := tx.Exec(`INSERT INTO addresses(id,user_id,email,ord) VALUES(?,?,?,1)`, store.NewID(), userID, email); err != nil {
+	// An address on a domain the operator did not give this organization
+	// (a shared one, such as gmail.com, that a realm matched by realm
+	// vouches for) may belong to someone else: it stands for the account
+	// only inside the organization (addresses.unvouched).
+	if _, err := tx.Exec(`INSERT INTO addresses(id,user_id,email,ord,unvouched) VALUES(?,?,?,1,?)`, store.NewID(), userID, email,
+		boolInt(!s.addressVouched(tx, orgID, email))); err != nil {
 		return "", "", err
 	}
 	// No invitation to check: the provider vouches for them. The browser

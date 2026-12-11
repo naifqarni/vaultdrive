@@ -208,9 +208,11 @@ join.** The panel says so under Single sign-on.
 
 ### 3.6 A customer who already has a realm
 
-Some customers already run their own realm in our Keycloak, one realm per customer, for their
-other apps too (chat, VPN, ...). All their people and their email addresses are already in it.
-Drive plugs into that realm instead of making one. We never change its settings or users.
+Our infrastructure team may already run a realm for a customer in our Keycloak, one realm per
+customer, which the customer's other apps (chat, meetings, ...) sign in with too. The team
+creates the realm and adds the customer's people; the customer's administrators get at most a
+small tool over Keycloak for minor tasks. Drive plugs into that realm instead of making one, and
+never changes its settings or users: those stay with the team that runs Keycloak.
 
 **What we do:**
 
@@ -232,34 +234,44 @@ Drive plugs into that realm instead of making one. We never change its settings 
 
    Click **Attach realm**. The server adds only a `vaultdrive` client to the realm, with the
    redirect and back-channel logout addresses. If the realm already has a client with that
-   name, it refuses: the customer removes or renames theirs first.
+   name, it refuses: the team that runs the realm removes or renames that client first.
+
+**What the Keycloak team does (not from Drive):** adds and removes the customer's people in the
+realm, and, if an admin group is set, puts the people who should administer Drive in that
+group.
 
 **What the customer's administrator does:**
 
 1. Signs in to Drive at `https://drive.<name>.<our domain>` as the organization's first
    administrator, and under **Settings, Multi-user support** turns on multi-user support.
    Nobody else can join until this is done.
-2. In the realm's console, optionally creates the admin group and puts the people who should
-   administer Drive in it.
-3. Tells their people to sign in at `https://drive.<name>.<our domain>`. Each person gets their
+2. Tells their people to sign in at `https://drive.<name>.<our domain>`. Each person gets their
    own Drive at their first sign-in. Nobody is created by hand.
-4. Grants the organization's key to any new administrator, in the web app's Users page. The
+3. Grants the organization's key to any new administrator, in the web app's Users page. The
    key is end-to-end encrypted, so the server cannot give it to them.
 
 **What is different from a realm we made:**
 
 | | A realm we made | An attached realm |
 | --- | --- | --- |
-| Two-factor | Set from the panel | Set in the realm's own console |
-| Adding, disabling or deleting people in Drive's Users page | Also done in the realm | Not done in the realm: manage people in the realm |
+| Two-factor | Set from the panel | Set by the team that runs the realm |
+| Adding, disabling or deleting people in Drive's Users page | Also done in the realm | Not done in the realm: the team that runs it manages people there |
 | Detach, or delete the organization | Deletes the realm and its users | Removes Drive's client only; the realm stays |
 | Sync (disabled in the realm means suspended here) | Yes | Yes |
-| Reset or add a realm administrator | Yes | Yes |
+| Password members moved to single sign-on when it is required | Yes | Only with one domain they own; never for shared domains |
+| Reset or add a realm administrator | Yes | No: the realm is the customer's. A lost realm administrator is reset by whoever runs our Keycloak, in its master console, not from Drive's panel |
 
-**A warning about shared domains.** The realm vouches for the addresses. A realm administrator
-could give someone a `gmail.com` address that belongs to a person outside the company, and if
-that address has no account here yet, it would be made in this organization. Only list
-shared domains for customers whose realm administrators we trust with that.
+**Shared domains.** The realm vouches for the addresses, and whoever manages the realm could give
+someone a `gmail.com` address that belongs to a person outside the company. So an account made
+this way on a shared domain counts as that address only inside its own organization: when
+someone elsewhere on the server shares with or invites that address, it goes to the address's
+real owner as an outside invitation, not to this account. Its owner can still not sign up here
+with that address while the account exists.
+
+**Admin group means Drive admin rights.** Everyone put in the admin group can
+manage the organization's members, policies, links, single sign-on and audit log in Drive at
+once. Only the organization's key (and so other members' non-private files) waits until an
+administrator who has it grants it.
 
 ## 4. Day-to-day support
 

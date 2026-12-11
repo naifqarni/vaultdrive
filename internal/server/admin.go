@@ -619,9 +619,9 @@ func (a *adminAPI) deleteOrg(r *http.Request) (any, error) {
 	if r.URL.Query().Get("confirm") != want {
 		return nil, adminErr(http.StatusBadRequest, "Confirm the deletion with the organization's name")
 	}
-	var realm string
+	var realm, clientUUID string
 	var attached bool
-	if err := a.s.st.DB.QueryRowContext(r.Context(), `SELECT realm, attached FROM org_realms WHERE org_id=?`, id).Scan(&realm, &attached); err != nil && !errors.Is(err, sql.ErrNoRows) {
+	if err := a.s.st.DB.QueryRowContext(r.Context(), `SELECT realm, attached, client_uuid FROM org_realms WHERE org_id=?`, id).Scan(&realm, &attached, &clientUUID); err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return nil, err
 	}
 	if err := a.s.st.TxContext(r.Context(), func(tx *sql.Tx) error { return deleteOrganizationTx(tx, id) }); err != nil {
@@ -632,7 +632,7 @@ func (a *adminAPI) deleteOrg(r *http.Request) (any, error) {
 	if realm != "" && a.s.cfg.Keycloak != nil {
 		ctx := context.WithoutCancel(r.Context())
 		if attached {
-			if err := a.s.cfg.Keycloak.DeleteClient(ctx, realm, realmClientID); err != nil {
+			if err := a.s.cfg.Keycloak.DeleteClientByID(ctx, realm, clientUUID); err != nil {
 				a.s.log.Error("our single sign-on: removing Drive's client from a deleted organization's realm", "realm", realm, "err", err)
 			}
 		} else if err := a.s.cfg.Keycloak.DeleteRealm(ctx, realm); err != nil {

@@ -335,6 +335,16 @@ func (a *adminAPI) orgRealmInfo(r *http.Request) (id, realm string, attached boo
 	return id, realm, attached, err
 }
 
+// removeAttachedClient removes Drive's client from a customer's attached
+// realm, by the ID it had when we made it.
+func (s *Server) removeAttachedClient(ctx context.Context, orgID, realm string) error {
+	var id string
+	if err := s.st.DB.QueryRowContext(ctx, `SELECT client_uuid FROM org_realms WHERE org_id=?`, orgID).Scan(&id); err != nil {
+		return err
+	}
+	return s.cfg.Keycloak.DeleteClientByID(ctx, realm, id)
+}
+
 // existingRealmName is the name of a realm the customer already runs: as
 // Keycloak allows, not only our own lower-case form, but never the master
 // realm.
@@ -431,7 +441,7 @@ func (a *adminAPI) attachOrgRealm(r *http.Request) (any, error) {
 	ctx := context.WithoutCancel(r.Context())
 	// The customer's own client of that name is theirs: it is never taken
 	// over, changed or removed.
-	clientTaken := adminErr(http.StatusConflict, "The realm already has a client named "+realmClientID+". Remove or rename it in the realm's console first")
+	clientTaken := adminErr(http.StatusConflict, "The realm already has a client named "+realmClientID+". Whoever runs the realm must remove or rename it first")
 	switch _, err := kc.ClientUUID(ctx, realm, realmClientID); {
 	case err == nil:
 		return nil, clientTaken
@@ -441,6 +451,10 @@ func (a *adminAPI) attachOrgRealm(r *http.Request) (any, error) {
 	secret, err := kc.CreateClient(ctx, realm, spec)
 	if errors.Is(err, keycloak.ErrConflict) {
 		return nil, clientTaken
+	}
+	var clientUUID string
+	if err == nil {
+		clientUUID, err = kc.ClientUUID(ctx, realm, realmClientID)
 	}
 	if err != nil {
 		// It may have been made before the failure: remove ours again.
@@ -452,7 +466,7 @@ func (a *adminAPI) attachOrgRealm(r *http.Request) (any, error) {
 	required := req.RequireSingleSignOn == nil || *req.RequireSingleSignOn
 	err = a.s.st.TxContext(ctx, func(tx *sql.Tx) error {
 		now := store.Now()
-		if _, err := tx.Exec(`INSERT INTO org_realms(org_id,realm,created,attached,admin_group) VALUES(?,?,?,1,?)`, id, realm, now, adminGroup); err != nil {
+		if _, err := tx.Exec(`INSERT INTO org_realms(org_id,realm,created,attached,admin_group,client_uuid) VALUES(?,?,?,1,?,?)`, id, realm, now, adminGroup, clientUUID); err != nil {
 			return err
 		}
 		_, err := tx.Exec(`INSERT INTO sso_providers(org_id,domain,issuer,client_id,client_secret,enabled,required,created,match_by,realm_domains) VALUES(?,?,?,?,?,1,?,?,?,?)`,
@@ -460,7 +474,7 @@ func (a *adminAPI) attachOrgRealm(r *http.Request) (any, error) {
 		return err
 	})
 	if err != nil {
-		if derr := kc.DeleteClient(ctx, realm, realmClientID); derr != nil {
+		if derr := kc.DeleteClientByID(ctx, realm, clientUUID); derr != nil {
 			a.s.log.Error("our single sign-on: removing a half-made client", "realm", realm, "err", derr)
 		}
 		return nil, err
@@ -527,7 +541,7 @@ func (a *adminAPI) setOrgRealm(r *http.Request) (any, error) {
 		return nil, adminErr(http.StatusBadRequest, "The admin group must be the name of a top-level group in the realm")
 	}
 	if req.TwoFactor != nil && attached {
-		return nil, adminErr(http.StatusConflict, "This realm is the customer's own: its administrators set two-factor in its console")
+		return nil, adminErr(http.StatusConflict, "This realm is the customer's own: two-factor is set where the realm is run, not from Drive")
 	}
 	if req.TwoFactor != nil {
 		if err := kc.SetTwoFactor(r.Context(), realm, *req.TwoFactor); err != nil {
@@ -563,9 +577,14 @@ func (a *adminAPI) resetRealmAdmin(r *http.Request) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	id, realm, err := a.orgRealmName(r)
+	id, realm, attached, err := a.orgRealmInfo(r)
 	if err != nil {
 		return nil, err
+	}
+	// The customer's own realm signs them in to their other apps too: its
+	// users and passwords are theirs, never changed from here.
+	if attached {
+		return nil, adminErr(http.StatusConflict, "This realm is the customer's own: its users and passwords are managed where the realm is run, not from Drive")
 	}
 	var req struct{ Email, Name string }
 	if err := json.NewDecoder(http.MaxBytesReader(nil, r.Body, 4096)).Decode(&req); err != nil {
@@ -628,8 +647,10 @@ func (a *adminAPI) deleteOrgRealm(r *http.Request) (any, error) {
 		return nil, adminErr(http.StatusBadRequest, "Type the realm's name, "+realm+", to confirm")
 	}
 	if attached {
-		// The customer's realm stays, with its users: only our client goes.
-		if err := kc.DeleteClient(r.Context(), realm, realmClientID); err != nil {
+		// The customer's realm stays, with its users: only our client goes,
+		// by the ID it had when we made it, so a client of theirs made
+		// since under the same name is never touched.
+		if err := a.s.removeAttachedClient(r.Context(), id, realm); err != nil {
 			return nil, adminErr(http.StatusBadGateway, "The single sign-on service did not remove Drive's client: "+err.Error())
 		}
 	} else if err := kc.DeleteRealm(r.Context(), realm); err != nil {

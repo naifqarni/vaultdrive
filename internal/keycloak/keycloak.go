@@ -322,6 +322,19 @@ func (c *Client) DeleteClient(ctx context.Context, realm, clientID string) error
 	return err
 }
 
+// DeleteClientByID removes the client with this ID (not client ID) from a
+// realm. Gone already, or an empty ID, is not an error.
+func (c *Client) DeleteClientByID(ctx context.Context, realm, id string) error {
+	if id == "" {
+		return nil
+	}
+	_, err := c.do(ctx, http.MethodDelete, rp(realm, "clients", id), nil, nil)
+	if errors.Is(err, ErrNotFound) {
+		return nil
+	}
+	return err
+}
+
 // ClientSpec is the vaultdrive client of a realm.
 type ClientSpec struct {
 	ClientID     string
