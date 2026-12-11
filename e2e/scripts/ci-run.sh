@@ -82,6 +82,15 @@ scenario() {
         spec_env+=(NC_URL=${NC_URL:-http://127.0.0.1:8081} NC_ADMIN=${NC_ADMIN:-ncadmin} NC_ADMIN_PASSWORD=${NC_ADMIN_PASSWORD:-nc-admin-pass-123}) ;;
     docs-flows)
         spec_env+=(E2E_DOCS=1) ;;
+    post-quantum)
+        # A second account that has never signed in, so it has no post-quantum keys yet.
+        users="alice pq"
+        spec_env+=(E2E_PQ_USERNAME=pq "E2E_PQ_PASSWORD=$pass") ;;
+    calendar-collab)
+        # Calendar treats addresses off the server's domain as external ones.
+        users="alice bob carol"; org=1
+        server_args+=(-domain example.test)
+        spec_env+=(E2E_SHARE_MEMBER=bob) ;;
     upload-speed)
         spec_env+=(E2E_UPLOAD_BENCH=1) ;;
     esac

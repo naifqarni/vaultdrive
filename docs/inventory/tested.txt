@@ -1,3 +1,62 @@
+ADMIN DELETE /api/license
+ADMIN DELETE /api/organizations/{id}
+ADMIN DELETE /api/organizations/{id}/domain
+ADMIN DELETE /api/organizations/{id}/license
+ADMIN DELETE /api/organizations/{id}/networks
+ADMIN DELETE /api/organizations/{id}/realm
+ADMIN DELETE /api/organizations/{id}/sso
+ADMIN DELETE /api/signup/invites/{pattern}
+ADMIN DELETE /api/tokens/{id}
+ADMIN DELETE /api/users/{id}
+ADMIN GET /api/audit
+ADMIN GET /api/license
+ADMIN GET /api/me
+ADMIN GET /api/operator-log
+ADMIN GET /api/operator-log/verify
+ADMIN GET /api/operators
+ADMIN GET /api/organizations
+ADMIN GET /api/organizations/{id}/domain
+ADMIN GET /api/organizations/{id}/networks
+ADMIN GET /api/organizations/{id}/realm
+ADMIN GET /api/organizations/{id}/sso
+ADMIN GET /api/organizations/{id}/watermark
+ADMIN GET /api/overview
+ADMIN GET /api/signup
+ADMIN GET /api/state
+ADMIN GET /api/tokens
+ADMIN GET /api/users
+ADMIN GET /app.css
+ADMIN GET /app.js
+ADMIN GET /{$}
+ADMIN POST /api/bootstrap
+ADMIN POST /api/enroll
+ADMIN POST /api/enroll/confirm
+ADMIN POST /api/login
+ADMIN POST /api/logout
+ADMIN POST /api/operators
+ADMIN POST /api/operators/{id}/disable
+ADMIN POST /api/operators/{id}/enable
+ADMIN POST /api/operators/{id}/reset
+ADMIN POST /api/organizations
+ADMIN POST /api/organizations/{id}/domain/check
+ADMIN POST /api/organizations/{id}/invite
+ADMIN POST /api/organizations/{id}/realm
+ADMIN POST /api/organizations/{id}/realm/admin
+ADMIN POST /api/organizations/{id}/realm/sync
+ADMIN POST /api/organizations/{id}/suspend
+ADMIN POST /api/organizations/{id}/unsuspend
+ADMIN POST /api/signup/invites
+ADMIN POST /api/tokens
+ADMIN POST /api/users/{id}/suspend
+ADMIN POST /api/users/{id}/unsuspend
+ADMIN PUT /api/license
+ADMIN PUT /api/organizations/{id}/domain
+ADMIN PUT /api/organizations/{id}/limits
+ADMIN PUT /api/organizations/{id}/realm
+ADMIN PUT /api/organizations/{id}/sso
+ADMIN PUT /api/organizations/{id}/watermark
+ADMIN PUT /api/signup
+ADMIN PUT /api/users/{id}/quota
 DELETE /auth/v4
 DELETE /auth/v4/devices
 DELETE /auth/v4/devices/{deviceId}
@@ -37,6 +96,7 @@ DELETE /drive/shares/{shareID}
 DELETE /drive/shares/{shareID}/files/{linkID}/revisions/{revisionID}
 DELETE /drive/shares/{shareID}/trash
 DELETE /drive/shares/{shareID}/urls/{urlID}
+DELETE /drive/unauth/v2/volumes/{volumeID}/files/{linkID}/revisions/{revisionID}
 DELETE /drive/v2/chat/recovery
 DELETE /drive/v2/favorites/{volumeID}/{linkID}
 DELETE /drive/v2/shares/{shareID}/external-invitations/{invitationID}
@@ -47,7 +107,10 @@ DELETE /drive/v2/volumes/{volumeID}/files/{linkID}/revisions/{revisionID}
 DELETE /drive/volumes/{volumeID}/photos/share/{shareID}
 DELETE /drive/volumes/{volumeID}/trash
 DELETE /members/{id}/sessions
+DELETE /members/{id}/sessions/{uid}
+DELETE /scim/v2/Users/{id}
 GET /account/organization/events/auth
+GET /account/organization/events/export/organization
 GET /account/organization/events/integrity
 GET /account/organization/events/organization
 GET /account/organization/events/organization/event-types
@@ -58,6 +121,8 @@ GET /account/v4/breaches
 GET /account/v4/breaches/unread/count
 GET /addresses
 GET /auth/modulus
+GET /auth/sso/callback
+GET /auth/sso/{token}
 GET /auth/v4/devices
 GET /auth/v4/devices/{deviceId}
 GET /auth/v4/modulus
@@ -162,7 +227,9 @@ GET /core/v4/organizations/members/without-recovery/count
 GET /core/v4/organizations/networks
 GET /core/v4/organizations/overview
 GET /core/v4/organizations/reports/members
+GET /core/v4/organizations/reports/members/export
 GET /core/v4/organizations/reports/sharing
+GET /core/v4/organizations/reports/sharing/export
 GET /core/v4/organizations/scim
 GET /core/v4/organizations/session-policy
 GET /core/v4/organizations/settings
@@ -178,6 +245,7 @@ GET /core/v4/settings/2fa/totp/secret
 GET /core/v4/settings/mnemonic
 GET /core/v4/settings/mnemonic/reset
 GET /core/v4/system/config
+GET /core/v4/tests/ping
 GET /core/v4/users
 GET /core/v4/users/apps
 GET /core/v4/users/available
@@ -187,7 +255,9 @@ GET /core/v4/users/invitations
 GET /core/v4/users/invitations/{id}
 GET /core/v4/users/reset
 GET /core/v5/entitlements
+GET /core/v5/events/latest
 GET /core/v5/events/{id}
+GET /core/v6/events/latest
 GET /core/v6/events/{id}
 GET /docs/recent
 GET /docs/urls/{token}/documents/{linkID}/commits/{commitID}
@@ -231,6 +301,7 @@ GET /drive/shares/{shareID}/trash
 GET /drive/shares/{shareID}/urls
 GET /drive/unauth/v2/volumes/{volumeID}/files/{linkID}/revisions/{revisionID}
 GET /drive/unauth/v2/volumes/{volumeID}/folders/{linkID}/children
+GET /drive/unauth/v2/volumes/{volumeID}/links/{linkID}/revisions/{revisionID}/verification
 GET /drive/urls/{token}
 GET /drive/urls/{token}/email-code
 GET /drive/urls/{token}/emails
@@ -285,6 +356,7 @@ GET /drive/volumes/{volumeID}/urls
 GET /feature/v2/frontend
 GET /importer/v1/importers
 GET /importer/v1/sync
+GET /internal/tls/ask
 GET /keys/salts
 GET /kt/epochs
 GET /kt/v1/epochs
@@ -322,6 +394,12 @@ GET /permissions/v1/me
 GET /permissions/v1/members/{id}/roles
 GET /permissions/v1/roles
 GET /permissions/v1/roles/details
+GET /scim/v2/Groups
+GET /scim/v2/ResourceTypes
+GET /scim/v2/Schemas
+GET /scim/v2/ServiceProviderConfig
+GET /scim/v2/Users
+GET /scim/v2/Users/{id}
 GET /tests/ping
 GET /users
 GET /users/available
@@ -329,10 +407,12 @@ GET /users/availableExternal
 GET /websockets
 HEAD /core/v4/tests/ping
 PATCH /core/v4/settings/news
+PATCH /scim/v2/Users/{id}
 POST /account/v1/recovery/session
 POST /account/v1/recovery/session/abort
 POST /account/v1/recovery/session/consume
 POST /auth/refresh
+POST /auth/sso/backchannel-logout
 POST /auth/v4
 POST /auth/v4/2fa
 POST /auth/v4/cookies
@@ -456,10 +536,20 @@ POST /drive/shares/{shareID}/links/{linkID}/checkAvailableHashes
 POST /drive/shares/{shareID}/trash/delete_multiple
 POST /drive/shares/{shareID}/urls
 POST /drive/shares/{shareID}/urls/delete_multiple
+POST /drive/unauth/blocks
 POST /drive/unauth/report/share
+POST /drive/unauth/v2/volumes/{volumeID}/delete_multiple
+POST /drive/unauth/v2/volumes/{volumeID}/documents
+POST /drive/unauth/v2/volumes/{volumeID}/files
+POST /drive/unauth/v2/volumes/{volumeID}/files/small
+POST /drive/unauth/v2/volumes/{volumeID}/files/{linkID}/revisions
+POST /drive/unauth/v2/volumes/{volumeID}/files/{linkID}/revisions/small
 POST /drive/unauth/v2/volumes/{volumeID}/folders
 POST /drive/unauth/v2/volumes/{volumeID}/links
+POST /drive/unauth/v2/volumes/{volumeID}/links/{linkID}/checkAvailableHashes
 POST /drive/unauth/v2/volumes/{volumeID}/remove-mine
+POST /drive/unauth/volumes/{volumeID}/revisions/thumbnails
+POST /drive/unauth/volumes/{volumeID}/thumbnails
 POST /drive/urls/{token}/auth
 POST /drive/urls/{token}/email-code
 POST /drive/urls/{token}/email-code/verify
@@ -518,6 +608,7 @@ POST /members/{id}/keys/migrate
 POST /members/{id}/keys/setup
 POST /permissions/v1/members/roles
 POST /reports/bug
+POST /scim/v2/Users
 POST /users/code
 POST /users/external
 POST /v4/users
@@ -638,6 +729,8 @@ PUT /drive/shares/{shareID}/links/{linkID}/move
 PUT /drive/shares/{shareID}/links/{linkID}/rename
 PUT /drive/shares/{shareID}/trash/restore_multiple
 PUT /drive/shares/{shareID}/urls/{urlID}
+PUT /drive/unauth/v2/volumes/{volumeID}/files/{linkID}/revisions/{revisionID}
+PUT /drive/unauth/v2/volumes/{volumeID}/links/{linkID}/rename
 PUT /drive/urls/{token}/emails
 PUT /drive/urls/{token}/links/{linkID}/rename
 PUT /drive/v2/activity/settings
@@ -660,5 +753,6 @@ PUT /drive/volumes/{volumeID}/links/transfer-multiple
 PUT /keys/private
 PUT /kt/v1/verifiedepoch/{addressID}
 PUT /permissions/v1/members/{id}/roles
+PUT /scim/v2/Users/{id}
 PUT /settings/password
 PUT /users/check

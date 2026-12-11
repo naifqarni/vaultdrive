@@ -44,7 +44,7 @@ func operatorOf(ctx context.Context) *operator {
 // loginFailWindow (per address and in total: adminFailsPerIP, adminFailsTotal).
 const adminFailsPerName = 10
 
-func (a *adminAPI) operatorRoutes(mux *http.ServeMux) {
+func (a *adminAPI) operatorRoutes(mux *adminMux) {
 	mux.HandleFunc("GET /api/state", a.state)
 	mux.HandleFunc("POST /api/login", a.public(a.login))
 	mux.HandleFunc("POST /api/logout", a.public(a.logout))

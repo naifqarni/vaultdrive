@@ -164,6 +164,7 @@ jobs:
           - { shard: organizations, specs: "multi-user+org-admin org-onboarding outside-sharing guests-orgs" }
           - { shard: watermark-mail, specs: "watermark link-email-codes" }
           - { shard: apps, specs: "arabic calendar docs-flows" }
+          - { shard: account, specs: "account-settings post-quantum" }
           - { shard: nextcloud, specs: "nextcloud-migration", nextcloud: true }
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0

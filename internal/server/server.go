@@ -246,6 +246,8 @@ type Server struct {
 	officeSecret []byte
 
 	routes []string
+	// adminPatterns are the operator console's routes (AdminRoutes).
+	adminPatterns []string
 	// sessionPolicies caches organizations' session rules (org_sessions.go).
 	sessionPolicies sessionPolicyCache
 	// stats and errs feed the operations listener (monitor.go).

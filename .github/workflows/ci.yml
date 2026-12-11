@@ -154,6 +154,33 @@ jobs:
           fi
           make upgrade-test
 
+  # The tests that need a real Keycloak (our single sign-on, docs/admin.md),
+  # skipped in every other job: the admin client against Keycloak's own
+  # API, a member's sign-in through a realm's login pages, and the realm
+  # flow from the operator's one step to deleting the realm.
+  keycloak:
+    name: against a real Keycloak
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - name: Start Keycloak
+        run: |
+          docker run -d --name keycloak -p 127.0.0.1:8180:8080 \
+            -e KC_BOOTSTRAP_ADMIN_USERNAME=admin -e KC_BOOTSTRAP_ADMIN_PASSWORD=admin \
+            quay.io/keycloak/keycloak:26.4 start-dev
+      - name: Keycloak tests
+        run: |
+          eval "$(e2e/scripts/keycloak-setup.sh)"
+          go test -count=1 -v -run 'Keycloak' ./internal/keycloak/ ./internal/server/ | tee keycloak.log
+          # Each of them must have run, not skipped.
+          if grep -q -- '--- SKIP' keycloak.log; then echo "::error::a Keycloak test was skipped"; exit 1; fi
+      - name: Keycloak log
+        if: failure()
+        run: docker logs keycloak 2>&1 | tail -80
+
   coverage:
     name: make coverage
     runs-on: ubuntu-latest
