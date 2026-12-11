@@ -233,14 +233,16 @@ func membersJSON(list []*calMember) []J {
 	return out
 }
 
-// queryCalendarMembers lists a page of the calendar's members (Page from
-// 0, PageSize up to 100).
+// queryCalendarMembers answers GET .../members (queryMembers), which the
+// apps read as the caller's own members of the calendar
+// (CalendarWithOwnMembers, reactivateCalendarKeys): every member may ask,
+// and gets theirs. The calendar's settings list everyone with members/all.
 func (s *Server) queryCalendarMembers(c *ctx) (J, error) {
 	calID := c.r.PathValue("calendarID")
-	if _, err := c.calendarMember(s.st.DB, calID, calPermReadMemberList); err != nil {
+	if _, err := c.calendarMember(s.st.DB, calID, 0); err != nil {
 		return nil, err
 	}
-	all, err := calendarMembers(s.st.DB, calID)
+	all, err := ownCalendarMembers(s.st.DB, c.userID, calID)
 	if err != nil {
 		return nil, err
 	}
@@ -360,7 +362,7 @@ func (s *Server) inviteCalendarMember(c *ctx, tx *sql.Tx, me *calMember, calID, 
 		}
 		return nil, errNoAccount
 	}
-	if err := s.checkDirectShare(c, tx, inviteeID, calID); err != nil {
+	if err := s.checkCalendarShare(c, tx, inviteeID, calID); err != nil {
 		return nil, err
 	}
 	if g, err := guestHost(tx, inviteeID); err != nil {

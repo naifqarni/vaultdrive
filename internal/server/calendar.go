@@ -81,6 +81,13 @@ const (
 	userEventCalendarUserSettings = 12 // CalendarUserSettings
 )
 
+// errCalendarNotFound answers any call about a calendar the caller has no
+// member in, including one just deleted, with Proton's code for a missing
+// calendar (2501, HTTP 422). The apps poll each calendar's model event loop
+// silently and stop it on any 4xx, so the last poll after a deletion ends
+// the loop without a message.
+var errCalendarNotFound = errf(http.StatusUnprocessableEntity, codeNotExists, "Calendar does not exist")
+
 // errCalendarPermission answers a member who lacks the right for a write.
 var errCalendarPermission = errf(http.StatusUnprocessableEntity, codeNotAllowed, "Insufficient permissions")
 
@@ -111,7 +118,7 @@ func scanCalMember(row interface{ Scan(...any) error }) (*calMember, error) {
 }
 
 // calendarMember returns the signed-in user's member of a calendar. A user
-// with no member there gets errNotFound, as if the calendar did not exist;
+// with no member there gets errCalendarNotFound, as if the calendar did not exist;
 // one whose member lacks any bit of perm gets errCalendarPermission. A user
 // with several members (two of their addresses) gets the one with the most
 // rights.
@@ -119,7 +126,7 @@ func (c *ctx) calendarMember(q querier, calendarID string, perm int) (*calMember
 	m, err := scanCalMember(q.QueryRow(`SELECT `+calMemberCols+` FROM calendar_members
 		WHERE calendar_id=? AND user_id=? ORDER BY permissions DESC LIMIT 1`, calendarID, c.userID))
 	if errors.Is(err, sql.ErrNoRows) {
-		return nil, errNotFound
+		return nil, errCalendarNotFound
 	}
 	if err != nil {
 		return nil, err

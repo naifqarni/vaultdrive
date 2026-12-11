@@ -126,6 +126,14 @@ tell apart, so `calendar_core.go` registers `GET|PUT|DELETE
 register that pattern, and their `{calendarID}/...` routes, more specific,
 still win.
 
+## Public links
+
+Not offered yet: the server would have to serve each link's feed, built
+from the decrypted events. `GET /calendar/v1/{id}/urls` lists none (the
+calendar's settings load it for every calendar its owner opens), and
+`POST /calendar/v1/{id}/urls` is refused with 422 (code 2011), which the
+share-link dialog shows.
+
 ## Limits
 
 An account may own 25 calendars. Subscribing to a calendar by URL is not
