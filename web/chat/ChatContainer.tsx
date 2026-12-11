@@ -19,6 +19,8 @@
 //   chat -> Drive  vd-chat-notify {id, title, body}    Drive shows it (frames may not notify)
 //   Drive -> chat  vd-chat-notify-click {id}
 //   chat -> Drive  vd-chat-unread {count, dot}   the badge on Chat in the app bar
+//   chat -> Drive  vd-chat-rooms {rooms}         the latest rooms, for the Dashboard's card:
+//                                                [{id, name, last, ts, unread}] (web/dashboard)
 //   Drive -> chat  vd-chat-open {hash}           show this Element screen, e.g. a chat with
 //                                                someone picked in Contacts ("Message")
 //   chat -> Drive  vd-chat-share {roomId, roomName, members}   the composer's Drive button:
@@ -117,6 +119,20 @@ export const ChatHost = () => {
     // Element opens or makes the conversation with them (#/user/<id>?action=chat).
     useEffect(() => {
         (window as any).vdChatHost = true;
+        // The Dashboard's Conversations card: open this room (Element's own #/room/ screen).
+        const onOpenRoom = (event: Event) => {
+            const id = String((event as CustomEvent).detail || '');
+            const target = `#/room/${id}`;
+            if (!/^#\/room\/[^\s<>"']{1,300}$/.test(target)) {
+                return;
+            }
+            if (frame.current?.contentWindow) {
+                frame.current.contentWindow.postMessage({ type: 'vd-chat-open', hash: target }, origin);
+            } else {
+                firstHash.current = target;
+            }
+        };
+        window.addEventListener('vd-chat-open-room', onOpenRoom);
         const onMessagePerson = async (event: Event) => {
             const email = String((event as CustomEvent).detail || '');
             try {
@@ -145,6 +161,7 @@ export const ChatHost = () => {
         window.addEventListener('vd-chat-message', onMessagePerson);
         return () => {
             window.removeEventListener('vd-chat-message', onMessagePerson);
+            window.removeEventListener('vd-chat-open-room', onOpenRoom);
             delete (window as any).vdChatHost;
         };
     }, [origin]);
@@ -293,6 +310,22 @@ export const ChatHost = () => {
                 sendTheme(true);
             } else if (msg.type === 'vd-chat-notify' && typeof msg.id === 'number') {
                 notify(msg.id, String(msg.title || ''), String(msg.body || ''));
+            } else if (msg.type === 'vd-chat-rooms' && Array.isArray(msg.rooms)) {
+                const rooms = msg.rooms.slice(0, 20).flatMap((r: any) =>
+                    r && typeof r.id === 'string' && typeof r.name === 'string'
+                        ? [
+                              {
+                                  id: r.id.slice(0, 300),
+                                  name: r.name.slice(0, 200),
+                                  last: String(r.last || '').slice(0, 300),
+                                  ts: Number(r.ts) || 0,
+                                  unread: Number(r.unread) || 0,
+                              },
+                          ]
+                        : []
+                );
+                (window as any).vdChatRooms = rooms;
+                window.dispatchEvent(new CustomEvent('vd-chat-rooms', { detail: rooms }));
             } else if (
                 msg.type === 'vd-chat-share' &&
                 typeof msg.roomId === 'string' &&

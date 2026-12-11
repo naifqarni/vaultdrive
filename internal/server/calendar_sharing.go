@@ -687,6 +687,12 @@ func (s *Server) acceptCalendarInvitation(c *ctx) (J, error) {
 		if err != nil {
 			return err
 		}
+		// The rules are those of now, not of when the invitation was made:
+		// the organizations may have unlinked since, a sharing policy may
+		// have tightened, the invitee may have left.
+		if err := s.checkCalendarShare(c, tx, c.userID, calID); err != nil {
+			return err
+		}
 		m, err := joinSharedCalendar(tx, inv, req.Signature)
 		if err != nil {
 			return err
@@ -785,4 +791,48 @@ func (s *Server) rejectCalendarInvitation(c *ctx) (J, error) {
 		return nil, err
 	}
 	return J{}, nil
+}
+
+// revokeCalendarsAcross is revokeAcross for calendars: the accounts of
+// tenant other (not guests) lose their memberships of, and their pending
+// invitations to, the calendars owned by accounts of tenant owner. Each
+// account is told that the calendar is gone. It returns how many
+// memberships and invitations it removed.
+func revokeCalendarsAcross(tx *sql.Tx, owner, other string) (int, error) {
+	const ofOwner = `calendar_id IN (SELECT om.calendar_id FROM calendar_members om JOIN users ou ON ou.id=om.user_id
+		WHERE om.permissions & ?1 <> 0 AND ou.tenant_id=?2)`
+	const ofOther = `IN (SELECT id FROM users WHERE tenant_id=?3 AND guest_of='')`
+	rows, err := tx.Query(`SELECT `+calMemberCols+` FROM calendar_members WHERE permissions & ?1 = 0 AND `+ofOwner+`
+		AND user_id `+ofOther+` ORDER BY created, id`, calPermSuperOwner, owner, other)
+	if err != nil {
+		return 0, err
+	}
+	var gone []*calMember
+	for rows.Next() {
+		m, err := scanCalMember(rows)
+		if err != nil {
+			rows.Close()
+			return 0, err
+		}
+		gone = append(gone, m)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return 0, err
+	}
+	for _, m := range gone {
+		if err := deleteSharedCalendarMember(tx, m); err != nil {
+			return 0, err
+		}
+		if err := calendarMemberGone(tx, m); err != nil {
+			return 0, err
+		}
+	}
+	res, err := tx.Exec(`DELETE FROM calendar_invitations WHERE status=?4 AND `+ofOwner+` AND invitee_user_id `+ofOther,
+		calPermSuperOwner, owner, other, calInvitePending)
+	if err != nil {
+		return 0, err
+	}
+	n, _ := res.RowsAffected()
+	return len(gone) + int(n), nil
 }

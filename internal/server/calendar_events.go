@@ -1085,6 +1085,29 @@ func (s *Server) createCalendarEventOp(c *ctx, tx *sql.Tx, m *calMember, overwri
 	var shared []syncCard
 	var sharedJSON string
 	var err error
+	if linked {
+		// A SharedEventID joins the new event to an existing one: its
+		// attendees, their answers and the organizer's updates and
+		// cancellation. Only someone who may write to a calendar that holds
+		// the event may link to it (moving it to another calendar, or an
+		// invitee's own copy). Reading a shared calendar is not enough:
+		// otherwise a viewer could make their own event the organizer's
+		// copy and change or delete the invitations in other calendars.
+		where, args := "", []any{d.SharedEventID, c.userID, calPermWrite}
+		if d.SourceCalendarID != "" {
+			where, args = " AND e.calendar_id=?", append(args, d.SourceCalendarID)
+		}
+		err := tx.QueryRow(`SELECT e.shared_cards FROM calendar_events e WHERE e.shared_event_id=?
+			AND EXISTS (SELECT 1 FROM calendar_members cm WHERE cm.calendar_id=e.calendar_id AND cm.user_id=?
+				AND cm.permissions & ? <> 0)`+where+
+			` ORDER BY e.create_time LIMIT 1`, args...).Scan(&sharedJSON)
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil, errf(http.StatusUnprocessableEntity, codeNotExists, "Linked event not found")
+		}
+		if err != nil {
+			return nil, err
+		}
+	}
 	switch {
 	case d.SharedEventContent != nil:
 		shared = *d.SharedEventContent
@@ -1093,20 +1116,7 @@ func (s *Server) createCalendarEventOp(c *ctx, tx *sql.Tx, m *calMember, overwri
 		}
 	case linked:
 		// An event moved to another calendar, or an invitee's copy, keeps the
-		// shared part of the event it links to (when the caller can see it).
-		where, args := "", []any{d.SharedEventID, c.userID}
-		if d.SourceCalendarID != "" {
-			where, args = " AND e.calendar_id=?", append(args, d.SourceCalendarID)
-		}
-		err := tx.QueryRow(`SELECT e.shared_cards FROM calendar_events e WHERE e.shared_event_id=?
-			AND EXISTS (SELECT 1 FROM calendar_members cm WHERE cm.calendar_id=e.calendar_id AND cm.user_id=?)`+where+
-			` ORDER BY e.create_time LIMIT 1`, args...).Scan(&sharedJSON)
-		if errors.Is(err, sql.ErrNoRows) {
-			return nil, errf(http.StatusUnprocessableEntity, codeNotExists, "Linked event not found")
-		}
-		if err != nil {
-			return nil, err
-		}
+		// shared part of the event it links to.
 		shared = storedCards(sharedJSON)
 	default:
 		return nil, errf(http.StatusUnprocessableEntity, codeInvalidValue, "Missing shared event content")

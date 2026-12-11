@@ -101,6 +101,12 @@ func (s *Server) postChatPerson(c *ctx) (J, error) {
 		return nil, err
 	}
 	m := chatMember{localpart: chatLocalpart(login), name: name}
+	// Only the chat account that is theirs (chatClaim).
+	if ok, err := s.chatClaim(c.Context(), personID, m.localpart); err != nil {
+		return nil, err
+	} else if !ok {
+		return nil, errf(http.StatusUnprocessableEntity, codeNotExists, "This person is not on Drive yet")
+	}
 	if a := s.chatAdmin(); a != nil {
 		if err := a.ensureUser(c.Context(), m); err != nil {
 			s.log.Warn("chat: account not made", "err", err)
@@ -134,6 +140,29 @@ func (s *Server) postChatSession(c *ctx) (J, error) {
 		return nil, err
 	}
 	local := chatLocalpart(name)
+	// A token names a chat account, and whoever holds it is that account:
+	// only for the name that is this account's, never the chat server's own
+	// bot or a name another account holds (chatClaim).
+	if ok, err := s.chatClaim(c.Context(), c.userID, local); err != nil {
+		return nil, err
+	} else if !ok {
+		s.log.Warn("chat: sign-in refused, the chat name is not this account's", "user", c.userID, "localpart", local)
+		return nil, errChatNameTaken
+	}
+	// A member their organization disabled keeps their Drive session for
+	// now, but their chat account is locked (chat_reconcile.go).
+	var state int
+	if err := s.st.DB.QueryRowContext(c.Context(), `SELECT state FROM chat_names WHERE localpart=?`, local).Scan(&state); err != nil {
+		return nil, err
+	}
+	var disabled bool
+	if err := s.st.DB.QueryRowContext(c.Context(), `SELECT EXISTS(SELECT 1 FROM org_members WHERE user_id=?1 AND state=0)
+		AND NOT EXISTS(SELECT 1 FROM org_members WHERE user_id=?1 AND state=1)`, c.userID).Scan(&disabled); err != nil {
+		return nil, err
+	}
+	if state == chatNameDeactivated || disabled {
+		return nil, errf(http.StatusForbidden, codeNotAllowed, "Conversations is not available for this account")
+	}
 	// The person's organization in chat: its rooms and people (chat_org.go). In
 	// the background: sign-in does not wait for it.
 	go s.chatSyncUserOrg(context.WithoutCancel(c.Context()), c.userID)
@@ -146,21 +175,91 @@ func (s *Server) postChatSession(c *ctx) (J, error) {
 }
 
 // chatLocalpart maps a Drive user name to a Matrix localpart the way Synapse
-// maps SSO names: lower case, and any other character as =xx (its UTF-8
-// bytes in hex). "Naif" is @naif, "ann@acme.com" is @ann=40acme.com.
+// maps SSO names: ASCII letters in lower case, and any other byte as =xx (in
+// hex). "Naif" is @naif, "ann@acme.com" is @ann=40acme.com.
+//
+// Two login names give the same localpart only when they differ in the case
+// of ASCII letters, which is when the store holds them to be one name
+// (users.name is unique without regard to case). Letters outside ASCII are
+// never folded: Unicode's lower case maps "K" (the Kelvin sign) to "k" and
+// "İ" to "i", so folding them would give the account "franK@acme.com"
+// the chat account of frank@acme.com.
 func chatLocalpart(name string) string {
 	var b strings.Builder
-	for _, r := range strings.ToLower(name) {
+	for _, x := range []byte(name) {
+		if x >= 'A' && x <= 'Z' {
+			x += 'a' - 'A'
+		}
 		switch {
-		case r >= 'a' && r <= 'z', r >= '0' && r <= '9', r == '.', r == '_', r == '-':
-			b.WriteRune(r)
+		case x >= 'a' && x <= 'z', x >= '0' && x <= '9', x == '.', x == '_', x == '-':
+			b.WriteByte(x)
 		default:
-			for _, x := range []byte(string(r)) {
-				fmt.Fprintf(&b, "=%02x", x)
-			}
+			fmt.Fprintf(&b, "=%02x", x)
 		}
 	}
 	return b.String()
+}
+
+// chatDefaultBot is the localpart of the chat server's admin bot as
+// deploy/chat/scripts/bootstrap.py names it.
+const chatDefaultBot = "vaultdrive"
+
+var (
+	errChatNameTaken = errf(http.StatusConflict, codeNotAllowed,
+		"Conversations can't be opened for this account: its name belongs to another chat account. Ask your administrator")
+	errChatUnreachable = errf(http.StatusBadGateway, codeNotAllowed, "Conversations is not reachable right now")
+)
+
+// chatReserved reports whether a localpart is the chat server's own: its
+// admin bot, which owns every organization's rooms. A Drive account may be
+// called the same ("vaultdrive" is a valid user name, and an account that
+// signed up with an email address may pick one), and must never get a token
+// for it: the token is the bot.
+func (s *Server) chatReserved(ctx context.Context, localpart string) (bool, error) {
+	if localpart == "" || localpart == chatDefaultBot {
+		return true, nil
+	}
+	a := s.chatAdmin()
+	if a == nil {
+		return false, nil
+	}
+	s.chatBotMu.Lock()
+	bot := s.chatBot
+	s.chatBotMu.Unlock()
+	if bot == "" {
+		var who struct {
+			UserID string `json:"user_id"`
+		}
+		if _, err := a.call(ctx, "GET", "/_matrix/client/v3/account/whoami", nil, &who); err != nil || who.UserID == "" {
+			s.log.Warn("chat: the chat server did not say who its bot is", "err", err)
+			return false, errChatUnreachable
+		}
+		bot = who.UserID
+		s.chatBotMu.Lock()
+		s.chatBot = bot
+		s.chatBotMu.Unlock()
+	}
+	return strings.EqualFold(a.userID(localpart), bot), nil
+}
+
+// chatClaim reports whether the chat account localpart is userID's: not the
+// chat server's own (chatReserved), and not held by another Drive account.
+// The first account to come under a name holds it from then on
+// (chat_names), also after that account is renamed or deleted: its chat
+// account still has its rooms and its messages, which are not for whoever
+// gets the login name next.
+func (s *Server) chatClaim(ctx context.Context, userID, localpart string) (bool, error) {
+	if reserved, err := s.chatReserved(ctx, localpart); err != nil || reserved {
+		return false, err
+	}
+	if _, err := s.st.DB.ExecContext(ctx, `INSERT INTO chat_names(localpart,holder) VALUES(?,?) ON CONFLICT(localpart) DO NOTHING`, localpart, userID); err != nil {
+		return false, err
+	}
+	var holder string
+	if err := s.st.DB.QueryRowContext(ctx, `SELECT holder FROM chat_names WHERE localpart=?`, localpart).Scan(&holder); err != nil {
+		return false, err
+	}
+	return holder == userID, nil
 }
 
 func signChatToken(secret, sub, name string, now time.Time) (string, error) {
