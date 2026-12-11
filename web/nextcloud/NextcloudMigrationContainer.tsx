@@ -234,6 +234,7 @@ const useMigrationApi = () => {
 const MIGRATION_CSS = `
 .vdm-page{padding:1.5rem;max-width:54rem}
 .vdm-head{display:flex;align-items:flex-start;gap:1rem;flex-wrap:wrap}
+.vdm-head>.flex-1{flex:1 1 16rem}
 .vdm-head h1{font-size:1.2rem;font-weight:600;margin:0}
 .vdm-head p{margin:.1rem 0 0;color:var(--text-weak);font-variant-numeric:tabular-nums}
 .vdm-track{height:.375rem;border-radius:1rem;background:var(--border-weak);overflow:hidden;margin:1.1rem 0 .4rem}
