@@ -33,7 +33,7 @@ the calendar's own loop.
 | File | Routes |
 |---|---|
 | `internal/server/calendar.go` | shared helpers: permission bits, the member check (`ctx.calendarMember`), member JSON, the two event loops' writers, hooks |
-| `internal/server/calendar_core.go` | `GET/POST /calendar/v1`, `GET/DELETE /calendar/v1/{id}`, keys, passphrases, `calendar/v2/{id}/bootstrap`, settings, user settings, time zones, booking pages |
+| `internal/server/calendar_core.go` (and `calendar_core_tz.go`) | `GET/POST /calendar/v1`, `GET/DELETE /calendar/v1/{id}`, keys, passphrases, key reset and reactivation, `calendar/v2/{id}/bootstrap`, the caller's settings and own member, user settings, time zones, booking pages |
 | `internal/server/calendar_events.go` | events list, get, count, ids, `events/sync`, recurrence, `modelevents`, `calendar/v6/events` |
 | `internal/server/calendar_collab.go` | members (other than the owner's creation), invitations, attendees and invites, public links, subscriptions, busy schedules, alarms, holidays directory, video conferences |
 
@@ -41,6 +41,56 @@ the calendar's own loop.
 can act inside its transaction, and deleting a calendar calls
 `calendarDeleteHooks` so that tables added by `calendar_collab.go` are
 emptied too.
+
+## Keys, reset and reactivation
+
+A calendar has one active passphrase (flags 1) and one primary key (flags 3)
+at a time. After a password reset that lost the address keys, the client
+resets the calendars the user owns (`POST /calendar/v1/keys/reset`): each
+gets a new passphrase and key, the old ones stay inactive (flags 0), the
+owner's member is active again and every other member gets LOST_ACCESS (16),
+which the client shows as "Calendar sharing was disabled". The same call
+cleans up: the caller's members of other people's calendars with
+LOST_ACCESS are removed. An inactive key can be reactivated
+(`PUT /calendar/v1/{id}/keys/{keyID}`) with the same key locked with the
+active passphrase; when none is left, UPDATE_PASSPHRASE (2) is cleared.
+Nothing on this server sets RESET_NEEDED (4) or UPDATE_PASSPHRASE yet:
+no account flow here loses address keys.
+
+`GET /calendar/v1?ReturnFlags=0`, which the Calendar app uses to start
+faster, lists members without their `Flags`; the app reads them from each
+calendar's bootstrap (`calendar/v2/{id}/bootstrap`), whose `Members` are the
+caller's own members, the one with the most rights first.
+
+Removing a member goes through `deleteCalendarMemberRows`, which calls
+`calendarMemberDeleteHooks` first for tables keyed by member.
+`PUT /calendar/v1/{id}/members/{memberID}` serves the caller's own member
+(name, description, colour, display, priority, which any member may
+change) and hands other members to `calendarUpdateOtherMember`, which
+`calendar_collab.go` sets.
+
+## Time zones
+
+`GET /calendar/v1/timezones` answers the client's own list of supported
+zones (`FALLBACK_ALLOWED_SUPPORTED_TIMEZONES_LIST`), less any that Go's
+time zone database does not know. `GET /calendar/v1/vtimezones` describes
+up to ten zones as VTIMEZONE components built from Go's database (embedded
+with `time/tzdata`): a zone's current yearly rules as a STANDARD and a
+DAYLIGHT component with an RRULE from 1970, its fixed offset when it no
+longer changes, or the changes of the next five years as RDATEs when they
+follow no yearly rule (Morocco).
+
+## Booking pages
+
+Not offered. The Unleash toggle `CalendarBookingsDisabled` is on, so the
+apps hide them; `GET /calendar/v1/booking` lists none, creating one is
+refused, and the other booking routes answer "not found"
+(`docs/inventory/refused.txt`). `booking/{bookingUID}` has the shape of the
+per-calendar routes (`{calendarID}/settings`), which Go's router cannot
+tell apart, so `calendar_core.go` registers `GET|PUT|DELETE
+/calendar/v1/{a}/{b}` through `dispatch` for it: other files must not
+register that pattern, and their `{calendarID}/...` routes, more specific,
+still win.
 
 ## Limits
 
