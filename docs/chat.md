@@ -1,5 +1,8 @@
 # vaultdrive Chat
 
+People see it as **Conversations** (Arabic: المحادثات): the app bar button, page title and
+Element's brand. The code and hosts keep the name chat.
+
 End-to-end encrypted team chat beside Drive: Matrix (Synapse) and Element Web, skinned as
 vaultdrive, signed in with the person's Drive account. The stack, its install and its
 tests are in [deploy/chat](../deploy/chat/README.md).

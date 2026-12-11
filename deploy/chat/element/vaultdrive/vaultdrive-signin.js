@@ -120,7 +120,7 @@
     }
 
     async function signInWithDrive() {
-        const { p, card } = page('Opening Chat', 'Signing you in with your Drive account…');
+        const { p, card } = page('Opening Conversations', 'Signing you in with your Drive account…');
         try {
             if (sessionStorage.getItem(WIPE)) {
                 await wipe();
@@ -142,7 +142,7 @@
                     if (!e.retryAfter || tries >= 2) {
                         throw e;
                     }
-                    p.textContent = 'Almost there: chat signs you in again in a moment…';
+                    p.textContent = 'Almost there: signing you in again in a moment…';
                     await new Promise((r) => setTimeout(r, Math.min(e.retryAfter, 65000) + 500));
                 }
             }
@@ -151,7 +151,7 @@
             location.replace(location.pathname + '?loginToken=' + encodeURIComponent(loginToken) + (location.hash || '#/home'));
         } catch (e) {
             log('sign-in failed', e);
-            p.textContent = 'Chat could not sign you in with your Drive account (' + (e && e.message) + ').';
+            p.textContent = 'Conversations could not sign you in with your Drive account (' + (e && e.message) + ').';
             const again = el(card, 'button', 'Try again', button);
             again.onclick = () => location.reload();
         }
@@ -176,9 +176,9 @@
     if (signedIn() || params.get('vd') === 'sso') {
         return; // Element as usual (with vd=sso it goes straight to company SSO)
     }
-    const { card } = page('vaultdrive Chat', 'Chat is part of vaultdrive Drive. Open it there and you are signed in with your Drive account.');
+    const { card } = page('Conversations', 'Conversations is part of vaultdrive Drive. Open it there and you are signed in with your Drive account.');
     if (DRIVE.startsWith('http')) {
-        const open = el(card, 'a', 'Open Chat in Drive', button);
+        const open = el(card, 'a', 'Open Conversations in Drive', button);
         open.href = DRIVE + '/u/0/chat';
     }
     const sso = el(card, 'a', 'Sign in with company SSO instead', 'display:inline-block;margin-top:16px;color:#2563eb;font-size:14px');

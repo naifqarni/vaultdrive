@@ -43,7 +43,7 @@ render "$here/element/vaultdrive/vaultdrive-notify.js" > "$webroot.new/vaultdriv
 # Brand the page: title, icons, theme colour, and the vaultdrive stylesheet.
 idx=$webroot.new/index.html
 sed -i \
-    -e 's|<title>Element</title>|<title>vaultdrive Chat</title>|' \
+    -e 's|<title>Element</title>|<title>Conversations</title>|' \
     -e 's|href="vector-icons/\([0-9]*\)\.[0-9a-f]*\.png"|href="vaultdrive/icons/\1.png"|g' \
     -e 's|<meta name="theme-color" content="#ffffff">|<meta name="theme-color" content="#2563eb">|' \
     -e 's|</head>|<link rel="stylesheet" href="vaultdrive/vaultdrive.css"><script src="vaultdrive/vaultdrive-theme.js"></script><script src="vaultdrive/vaultdrive-notify.js"></script><script src="vaultdrive/vaultdrive-signin.js"></script><script src="vaultdrive/vaultdrive-keys.js"></script></head>|' \
@@ -51,7 +51,7 @@ sed -i \
 for s in 24 120 144 152 180 512 1024; do
     for f in "$webroot.new"/vector-icons/$s.*png; do cp "$here/element/vaultdrive/icons/$s.png" "$f"; done
 done
-sed -i -e 's|"name": "Element"|"name": "vaultdrive Chat"|' -e 's|"short_name": "Element"|"short_name": "Chat"|' \
+sed -i -e 's|"name": "Element"|"name": "Conversations"|' -e 's|"short_name": "Element"|"short_name": "Conversations"|' \
     -e 's|"theme_color": "#76CFA6"|"theme_color": "#2563eb"|' "$webroot.new/manifest.json"
 # Chat works in phone browsers: no "download the app" page.
 rm -rf "$webroot.new/mobile_guide"

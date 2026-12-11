@@ -66,8 +66,8 @@
         }
     });
 
-    // Element writes "vaultdrive Chat [3] | general" when 3 rooms have unread messages.
-    // "vaultdrive Chat *" when there is new activity without a notification: a dot.
+    // Element writes "Conversations [3] | general" when 3 rooms have unread messages.
+    // "Conversations *" when there is new activity without a notification: a dot.
     let last = '';
     function count() {
         const m = /\[(\d+)\]/.exec(document.title);

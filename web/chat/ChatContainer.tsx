@@ -267,7 +267,7 @@ export const ChatHost = () => {
     return (
         <iframe
             ref={frame}
-            title={c('vd:Chat').t`Chat`}
+            title={c('vd:Chat').t`Conversations`}
             src={src}
             style={style}
             className="border-none"
@@ -281,7 +281,7 @@ export const ChatHost = () => {
 
 /** The /chat page: the place ChatHost's frame covers, and the notifications offer. */
 const ChatContainer = () => {
-    useAppTitle(c('vd:Chat').t`Chat`);
+    useAppTitle(c('vd:Chat').t`Conversations`);
     const [ask, setAsk] = useState(
         () =>
             typeof Notification !== 'undefined' &&

@@ -72,7 +72,7 @@ export const VdAppBar = () => {
         <nav className="vd-appbar flex flex-nowrap items-center w-full" aria-label={c('vd:Files').t`Apps`}>
             <AppLink to="/" title={files} icon={IcFolderFilled} active={!inOtherApp} />
             <AppLink to="/activity" title={c('vd:Activity').t`Activity`} icon={IcBoltFilled} active={/\/activity(\/|$)/.test(pathname)} />
-            <AppLink to="/chat" title={c('vd:Chat').t`Chat`} icon={IcSpeechBubble} active={/\/chat(\/|$)/.test(pathname)} badge={unread} />
+            <AppLink to="/chat" title={c('vd:Chat').t`Conversations`} icon={IcSpeechBubble} active={/\/chat(\/|$)/.test(pathname)} badge={unread} />
             <Tooltip title={contacts} originalPlacement="bottom">
                 <button
                     type="button"
@@ -104,5 +104,5 @@ export const VdAppBar = () => {
 export const VdChatLink = () => {
     const { pathname } = useLocation();
     const unread = useChatUnread();
-    return <AppLink badge={unread} to="/chat" title={c('vd:Chat').t`Chat`} icon={IcSpeechBubble} active={/\/chat(\/|$)/.test(pathname)} />;
+    return <AppLink badge={unread} to="/chat" title={c('vd:Chat').t`Conversations`} icon={IcSpeechBubble} active={/\/chat(\/|$)/.test(pathname)} />;
 };
