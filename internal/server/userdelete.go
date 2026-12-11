@@ -256,7 +256,7 @@ var userColumnsIgnored = map[string]bool{
 	"calendar_events.uid": true, "calendar_events.address_id": true, "org_member_keys.key_id": true,
 	// A calendar key's ID, emptied with the calendar.
 	"calendar_subscriptions.key_id": true,
-	"bookmarks.address_key_id": true, "shares.address_id": true, "shares.address_key_id": true,
+	"bookmarks.address_key_id":      true, "shares.address_id": true, "shares.address_key_id": true,
 	"shares.link_id": true, "devices.link_id": true, "events.link_id": true, "activity.link_id": true, "revisions.link_id": true,
 	"recently_accessed.link_id": true, "favorites.link_id": true, "search_extracts.link_id": true, "search_issues.link_id": true,
 	"search_leases.link_id": true, "doc_commits.link_id": true, "doc_updates.link_id": true,
