@@ -335,31 +335,38 @@ func (s *Server) verifyLinkCode(c *ctx) (J, error) {
 		return nil, errf(422, codeTooManyAttempts, "Too many wrong codes. Please try again later")
 	}
 	wrong := errf(422, codeInvalidValue, "Invalid or expired code")
-	var hash string
-	var expires int64
-	var tries int
-	err = s.st.DB.QueryRowContext(c.Context(), `SELECT code_hash, expires, tries FROM share_url_codes WHERE share_url_id=? AND email=?`,
-		u.ID, email).Scan(&hash, &expires, &tries)
-	if errors.Is(err, sql.ErrNoRows) {
+	fail := func() (J, error) {
 		s.failedAll(ipKey)
 		s.auditLink(c, u, "drive.public_link_code_failed", "email="+email)
 		return nil, wrong
+	}
+	// Take one of the code's tries before comparing, in one statement, so
+	// that guesses sent at the same time each spend a try: reading the count
+	// first let a burst of parallel guesses all see it at zero.
+	res, err := s.st.DB.ExecContext(c.Context(), `UPDATE share_url_codes SET tries=tries+1
+		WHERE share_url_id=? AND email=? AND tries<? AND expires>=?`, u.ID, email, linkCodeMaxTries, s.now().Unix())
+	if err != nil {
+		return nil, err
+	}
+	if n, err := res.RowsAffected(); err != nil {
+		return nil, err
+	} else if n == 0 {
+		// No code, or one that expired or has no tries left.
+		s.st.DB.ExecContext(c.Context(), `DELETE FROM share_url_codes WHERE share_url_id=? AND email=? AND (tries>=? OR expires<?)`,
+			u.ID, email, linkCodeMaxTries, s.now().Unix())
+		return fail()
+	}
+	var hash string
+	err = s.st.DB.QueryRowContext(c.Context(), `SELECT code_hash FROM share_url_codes WHERE share_url_id=? AND email=?`,
+		u.ID, email).Scan(&hash)
+	if errors.Is(err, sql.ErrNoRows) { // spent by a concurrent right guess
+		return fail()
 	}
 	if err != nil {
 		return nil, err
 	}
-	if expires < s.now().Unix() || tries >= linkCodeMaxTries {
-		s.st.DB.ExecContext(c.Context(), `DELETE FROM share_url_codes WHERE share_url_id=? AND email=?`, u.ID, email)
-		s.failedAll(ipKey)
-		s.auditLink(c, u, "drive.public_link_code_failed", "email="+email)
-		return nil, wrong
-	}
 	if !hmac.Equal([]byte(hash), []byte(s.linkCodeHash(u.ID, email, req.Code))) {
-		// Counted in the row, so that every node sees the same tries.
-		s.st.DB.ExecContext(c.Context(), `UPDATE share_url_codes SET tries=tries+1 WHERE share_url_id=? AND email=?`, u.ID, email)
-		s.failedAll(ipKey)
-		s.auditLink(c, u, "drive.public_link_code_failed", "email="+email)
-		return nil, wrong
+		return fail()
 	}
 	grant := newToken()
 	expiresAt := s.now().Add(publicSessionTTL)
