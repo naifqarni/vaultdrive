@@ -46,7 +46,10 @@ The server enforces the profile, as a floor:
   organization's profile when it is stronger. Existing keys are never checked where they are.
 - **Copies.** A copy keeps the keys of what it copies. A copy into another volume is therefore
   refused (422, code 2011) when any key in the copied tree is weaker than a new key may be in
-  that volume; inside one volume everything can be copied.
+  that volume; inside one volume everything can be copied. An organization that switches to
+  `cnsa` should know what follows: files made before with v4 or standard keys can no longer be
+  copied to another of its volumes (from a personal drive to a shared drive, say); they have to
+  be downloaded and uploaded again, which gives them CNSA keys.
 - **Password change and reset.** A user key sent with a new password must be the stored key,
   locked again (same fingerprint), else 422, code 2001. No other key can take an existing key's
   place that way.

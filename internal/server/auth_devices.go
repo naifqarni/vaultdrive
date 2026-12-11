@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"net/http"
+	"slices"
 	"strings"
 	"unicode/utf8"
 
@@ -569,7 +570,15 @@ func sameUserKey(q querier, userID, keyID, armored string) error {
 	if err != nil {
 		return nil //nolint:nilerr // a stored key that does not parse cannot be compared
 	}
-	if info, err := cryptocompat.InspectKey(armored); err != nil || info.Fingerprint != old.Fingerprint {
+	info, err := cryptocompat.InspectKey(armored)
+	same := err == nil && info.Fingerprint == old.Fingerprint
+	if same {
+		// The subkeys too: the same primary key with other subkeys is another key.
+		was, _ := cryptocompat.KeyIDs(stored)
+		now, _ := cryptocompat.KeyIDs(armored)
+		same = slices.Equal(was, now)
+	}
+	if !same {
 		return errf(http.StatusUnprocessableEntity, codeInvalidValue, "Key "+keyID+" must be the same key, locked with the new password")
 	}
 	return nil
