@@ -32,6 +32,7 @@ var configKeys = map[string]bool{
 	"VAULTDRIVE_LICENSE_FILE":            true,
 	"VAULTDRIVE_LICENSE_PUBLIC_KEY":      true,
 	"VAULTDRIVE_OIDC_ALLOW_PRIVATE":      true,
+	"VAULTDRIVE_CALENDAR_FETCH_PRIVATE":  true,
 	"VAULTDRIVE_TWO_FACTOR_GRACE":        true,
 	"VAULTDRIVE_DATA":                    true,
 	"VAULTDRIVE_LISTEN":                  true,
