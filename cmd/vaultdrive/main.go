@@ -205,6 +205,8 @@ func serve(args []string) error {
 		NextcloudURL:          *nextcloudURL,
 		NextcloudAllowPrivate: *nextcloudPrivate,
 		NextcloudUpstreams:    upstreams,
+		NextcloudDemoLogin:    envString("VAULTDRIVE_NEXTCLOUD_DEMO_LOGIN", ""),
+		NextcloudDemoPassword: envString("VAULTDRIVE_NEXTCLOUD_DEMO_PASSWORD", ""),
 		AccessLog:             *accessLog,
 	}, st)
 	if err != nil {

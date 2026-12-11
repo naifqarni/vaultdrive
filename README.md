@@ -28,16 +28,18 @@ The inventory is one route list per client in `docs/inventory/<client>-api.txt`,
 | SDK and CLI | 211 | 204 (96%) | 187 (88%) | 2 |
 | Android | 202 | 201 (99%) | 188 (93%) | 12 |
 | Apple | 170 | 170 (100%) | 162 (95%) | 8 |
+| Calendar web | 63 | 36 (57%) | 29 (46%) | 7 |
 | Docs | 35 | 34 (97%) | 34 (97%) | 0 |
 | Web | 287 | 287 (100%) | 278 (96%) | 9 |
 | Windows | 74 | 74 (100%) | 74 (100%) | 0 |
-| **All clients (distinct routes)** | 523 | 514 (98%) | 477 (91%) | 21 |
+| **All clients (distinct routes)** | 586 | 550 (93%) | 506 (86%) | 28 |
 
 **By feature area (all clients)**
 
 | Area | Routes | Implemented | Contract-tested | Refused on purpose |
 |---|---:|---:|---:|---:|
 | Account (login, keys, sessions) | 162 | 160 (98%) | 155 (95%) | 4 |
+| Calendar | 63 | 36 (57%) | 29 (46%) | 7 |
 | Computers (sync devices) | 5 | 5 (100%) | 5 (100%) | 0 |
 | Docs (documents, comments, real-time) | 32 | 32 (100%) | 32 (100%) | 0 |
 | Events | 5 | 5 (100%) | 5 (100%) | 0 |
@@ -61,7 +63,7 @@ The full per-route list is in [docs/inventory/coverage.md](docs/inventory/covera
 - **Refused on purpose**: the server answers with a deliberate error the clients already handle, such as payments, organization keys, single sign-on and volume restore. The routes and reasons are in [docs/inventory/refused.txt](docs/inventory/refused.txt). These can never be contract-tested, so an implemented route that is neither contract-tested nor refused on purpose is real remaining work.
 - Verified with a real client: not a column yet. The web apps are exercised by the browser tests in `e2e/`, which cover flows, not single routes.
 
-vaultdrive's own routes, which no Proton client calls, are not in these tables: the Activity feed (`/drive/v2/activity`, [docs/activity.md](docs/activity.md)), moving from Nextcloud (`/drive/v2/migration/nextcloud`, [docs/nextcloud-migration.md](docs/nextcloud-migration.md)), the office co-editing relay (`/drive/v2/office/ws` and `.../links/{linkID}/office/token`, [docs/office-relay.md](docs/office-relay.md)), watermark policies and view reports ([docs/watermark.md](docs/watermark.md)), Recent and Favorites of the Files page (`/drive/v2/recent`, `/drive/v2/favorites`, `internal/server/favorites.go`) and the operator admin API. They have contract tests all the same.
+vaultdrive's own routes, which no Proton client calls, are not in these tables: the Activity feed (`/drive/v2/activity`, [docs/activity.md](docs/activity.md)), moving from Nextcloud (`/drive/v2/migration/nextcloud`, [docs/nextcloud-migration.md](docs/nextcloud-migration.md)), the office co-editing relay (`/drive/v2/office/ws` and `.../links/{linkID}/office/token`, [docs/office-relay.md](docs/office-relay.md)), watermark policies and view reports ([docs/watermark.md](docs/watermark.md)), Recent and Favorites of the Files page (`/drive/v2/recent`, `/drive/v2/favorites`, `internal/server/favorites.go`), email codes on public links ([docs/public-link-email-codes.md](docs/public-link-email-codes.md)) and the operator admin API. They have contract tests all the same.
 
 
 ## Quality

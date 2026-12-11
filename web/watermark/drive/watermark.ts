@@ -8,8 +8,11 @@ import {
     type Watermark,
     WatermarkClient,
     canStamp,
+    mountOverlay,
+    mountSample,
     stampFile,
 } from '@proton/components/containers/vdWatermark/sdk';
+import { c } from 'ttag';
 
 import { extraThunkArguments } from '../../redux-store/thunk';
 
@@ -57,11 +60,16 @@ export async function watermarkFor(nodeUid: string): Promise<Watermark> {
         return NO_WATERMARK;
     }
     try {
-        return await c.get(item);
+        const wm = await c.get(item);
+        stampsDownloads.set(nodeUid, wm.applies('download'));
+        return wm;
     } catch {
         return NO_WATERMARK;
     }
 }
+
+/** What watermarkFor last learned, for callers that cannot wait. */
+const stampsDownloads = new Map<string, boolean>();
 
 export function report(nodeUid: string, action: AccessAction, watermarked: boolean): void {
     const item = itemFor(nodeUid);
@@ -108,9 +116,67 @@ export async function stampDownload(
     return { stream: out.data.stream() as ReadableStream<Uint8Array>, size: out.data.size };
 }
 
-/** Records the files of a ZIP download. Files inside a ZIP are not stamped (docs/watermark.md). */
-export function reportArchive(nodes: Array<{ uid: string }>): void {
-    for (const n of nodes) {
-        report(n.uid, 'download', false);
+/**
+ * Wraps one file's stream inside a ZIP or folder download: the file is stamped like a single
+ * download (and reported), without holding up the archive's other files. The stream starts when
+ * the archive writer first reads it.
+ */
+export function stampArchiveStream<T extends Uint8Array>(
+    node: { uid: string; mediaType?: string },
+    fileName: string,
+    stream: ReadableStream<T>,
+    size: number | undefined
+): ReadableStream<T> {
+    let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
+    return new ReadableStream<T>({
+        async start() {
+            const out = await stampDownload(node, fileName, stream as ReadableStream<Uint8Array>, size ?? 0);
+            reader = out.stream.getReader();
+        },
+        async pull(controller) {
+            const { done, value } = await reader!.read();
+            if (done) {
+                controller.close();
+            } else {
+                controller.enqueue(value as T);
+            }
+        },
+        cancel(reason) {
+            return reader ? reader.cancel(reason) : stream.cancel(reason);
+        },
+    });
+}
+
+/**
+ * Whether a file in an archive might be stamped, so its size may change: true unless the policy is
+ * known not to stamp downloads, or the format cannot carry a watermark.
+ */
+export function mayStamp(node: { uid: string; mediaType?: string }): boolean {
+    return canStamp((node.mediaType || '').toLowerCase()) && stampsDownloads.get(node.uid) !== false;
+}
+
+/** The owner sample, labelled (docs/watermark.md, "Owner sample"). Never printed. */
+export function mountOwnerSample(host: HTMLElement, sample: Watermark, fileName: string): () => void {
+    const layer = mountSample(
+        host,
+        sample.lines(fileName),
+        sample.policy,
+        c('vd:Watermark').t`Watermark sample: people you share with see this, with their own details. You don't, as the owner.`
+    );
+    return () => layer.destroy();
+}
+
+/**
+ * The watermark for a page that shows a file in its own viewer (the office editor): an overlay
+ * on the host, or the owner sample. Returns how to remove it.
+ */
+export function mountViewerWatermark(host: HTMLElement, wm: Watermark, fileName: string): () => void {
+    if (wm.applies('preview') || wm.applies('print')) {
+        const layer = mountOverlay(host, wm.lines(fileName), wm.policy, { screen: wm.applies('preview'), print: wm.applies('print') });
+        return () => layer.destroy();
     }
+    if (wm.ownerSample?.applies('preview')) {
+        return mountOwnerSample(host, wm.ownerSample, fileName);
+    }
+    return () => {};
 }

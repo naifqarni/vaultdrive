@@ -41,7 +41,8 @@ services:
       - vaultdrive
     volumes:
       - ./Caddyfile:/etc/caddy/Caddyfile:ro
-      # The web app builds: web/drive, web/account, web/docs, web/docs-editor.
+      # The web app builds: web/drive, web/account, web/calendar,
+      # web/docs, web/docs-editor.
       - ./web:/srv/web:ro
     networks:
       backend: {}

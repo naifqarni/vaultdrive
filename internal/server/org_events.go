@@ -74,6 +74,11 @@ var orgEventNames = map[string]struct {
 	"organization.sso_change":          {"Single sign-on settings changed", 0},
 	"sso.member_converted":             {"User moved to single sign-on", 0},
 	"sso.member_created":               {"User created by single sign-on", 0},
+	"organization.scim_change":         {"User provisioning (SCIM) settings changed", 0},
+	"scim.user_provision":              {"User provisioned by the identity provider", 0},
+	"scim.user_deactivate":             {"User deactivated by the identity provider", 0},
+	"scim.user_reactivate":             {"User reactivated by the identity provider", 0},
+	"scim.user_remove":                 {"User removed by the identity provider", 0},
 
 	"drive.org_volume_create":   {"Shared drive created", 0},
 	"drive.share_create":        {"Item shared", 0},

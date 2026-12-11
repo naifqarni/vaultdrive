@@ -5,7 +5,7 @@
 #   deploy/proxy/package.sh v0.1.0-alpha.1
 #
 # Build the web apps first (branded, if you want; see docs/deploy-behind-proxy.md):
-#   cd e2e && BRAND_DOMAIN=example.com E2E_BUILD_ACCOUNT=1 npm run build:client && npm run build:docs
+#   cd e2e && BRAND_DOMAIN=example.com E2E_BUILD_ACCOUNT=1 E2E_BUILD_CALENDAR=1 npm run build:client && npm run build:docs
 #
 # Output in dist/:
 #   vaultdrive-<version>-image.tar.gz   docker load < it
@@ -23,6 +23,7 @@ out="$repo/dist"
 declare -A apps=(
     [drive]="$cache/WebClients/applications/drive/dist"
     [account]="$cache/WebClients/applications/account/dist"
+    [calendar]="$cache/WebClients/applications/calendar/dist"
     [docs]="$cache/docs-WebClients/applications/docs/dist"
     [docs-editor]="$cache/docs-WebClients/applications/docs-editor/dist"
 )

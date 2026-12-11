@@ -15339,6 +15339,42 @@
 ]
 },
 "vd:OrgSSO": {
+"User provisioning is on": [
+"تم تشغيل تزويد المستخدمين"
+],
+"User provisioning is off": [
+"تم إيقاف تزويد المستخدمين"
+],
+"User provisioning (SCIM)": [
+"تزويد المستخدمين (SCIM)"
+],
+"Let your identity provider manage who has an account. While this is on, only people your provider has assigned get an account when they first sign in, and deactivating someone there ends their access here at once. Their files are kept until an administrator deletes the user.": [
+"دع مزوّد الهوية لديك يدير من يملك حسابًا. ما دام هذا الخيار مشغّلًا، لا يحصل على حساب عند أول تسجيل دخول إلا من عيّنهم المزوّد، وتعطيل شخص هناك ينهي وصوله هنا فورًا. تبقى ملفاته محفوظة إلى أن يحذف أحد المسؤولين المستخدم."
+],
+"SCIM base URL": [
+"عنوان SCIM الأساسي"
+],
+"SCIM token": [
+"رمز SCIM"
+],
+"Copy the token into your identity provider now. It is not shown again.": [
+"انسخ الرمز إلى مزوّد الهوية الآن. لن يُعرض مرة أخرى."
+],
+"The token is hidden. If you lost it, make a new one and update your identity provider.": [
+"الرمز مخفي. إذا فقدته فأنشئ رمزًا جديدًا وحدّث مزوّد الهوية."
+],
+"People in the directory": [
+"الأشخاص في الدليل"
+],
+"Make a new token": [
+"إنشاء رمز جديد"
+],
+"Turn on provisioning": [
+"تشغيل التزويد"
+],
+"Turn off provisioning": [
+"إيقاف التزويد"
+],
 "Single sign-on is now required": [
 "أصبح تسجيل الدخول الموحد إلزاميًا"
 ],
@@ -15413,155 +15449,188 @@
 ]
 },
 "vd:Migration": {
-"Finish moving your files from Nextcloud?": [
-"هل تريد إكمال نقل ملفاتك من Nextcloud؟"
-],
-"Move your files from Nextcloud?": [
-"هل تريد نقل ملفاتك من Nextcloud؟"
-],
-"If you used Nextcloud at ${ host }, your files and folders can be copied here, as they are.": [
-"إذا كنت تستخدم Nextcloud على ${ host }، فيمكن نسخ ملفاتك ومجلداتك إلى هنا كما هي."
-],
-"Each file is encrypted on this device before it is stored, like everything in your drive. Nothing is deleted from Nextcloud.": [
-"يُشفَّر كل ملف على هذا الجهاز قبل حفظه، مثل كل ما في مساحتك. لا يُحذف شيء من Nextcloud."
-],
-"Later": [
-"لاحقًا"
-],
-"I don't use Nextcloud": [
-"لا أستخدم Nextcloud"
-],
-"Not now": [
-"ليس الآن"
-],
-"Continue": [
-"متابعة"
-],
-"Move my files": [
-"انقل ملفاتي"
-],
-"Move from Nextcloud": [
-"النقل من Nextcloud"
-],
-"The Nextcloud sign-in took too long. Try again.": [
-"استغرق تسجيل الدخول إلى Nextcloud وقتًا طويلًا. حاول مرة أخرى."
-],
-"Its folder could not be made": [
-"تعذّر إنشاء المجلد الذي يحتويه"
-],
-"The list of shares could not be read: ${ why }": [
-"تعذّرت قراءة قائمة المشاركات: ${ why }"
-],
-"Not moved": [
-"لم يُنقل"
-],
-"Shared with yourself": [
-"مشاركة مع نفسك"
-],
-"No email address for ${ name }": [
-"لا يوجد بريد إلكتروني لـ ${ name }"
-],
-"Public link with a password: make it again by hand": [
-"رابط عام بكلمة مرور: أنشئه من جديد يدويًا"
-],
-"Group and other shares are not moved: share with a team instead": [
-"مشاركات المجموعات وغيرها لا تُنقل: شارك مع فريق بدلًا منها"
-],
-"Keep this tab open while it runs. You can stop at any time and continue later: what was already copied is skipped.": [
-"أبقِ هذه الصفحة مفتوحة أثناء النقل. يمكنك الإيقاف في أي وقت والمتابعة لاحقًا: ما نُسخ من قبل يُتخطّى."
-],
-"First, save your recovery phrase": [
-"أولًا، احفظ عبارة الاسترداد"
-],
-"Your files are encrypted with keys only you hold. If you forget your password, the recovery phrase is the only way to get your files back. Nobody else, not even the administrators, can.": [
-"ملفاتك مشفّرة بمفاتيح لا يملكها غيرك. إذا نسيت كلمة المرور فعبارة الاسترداد هي الطريقة الوحيدة لاستعادة ملفاتك. لا يستطيع أحد غيرك ذلك، ولا حتى المسؤولون."
-],
-"Set up the recovery phrase": [
-"إعداد عبارة الاسترداد"
-],
-"I'll do it later": [
-"سأفعل ذلك لاحقًا"
-],
-"Last time, ${ lastDone } of ${ lastTotal } files were copied. Continue to copy the rest.": [
-"في المرة السابقة نُسخ ${ lastDone } من ${ lastTotal } ملفات. تابع لنسخ الباقي."
-],
-"Start": [
-"ابدأ"
-],
-"Sign in to Nextcloud": [
-"تسجيل الدخول إلى Nextcloud"
-],
-"A Nextcloud window opens: sign in there as you always do and grant access. This window then carries on by itself.": [
-"ستُفتح نافذة Nextcloud: سجّل الدخول فيها كالمعتاد وامنح الإذن. بعدها تكمل هذه الصفحة وحدها."
-],
-"Use an app password instead": [
-"استخدم كلمة مرور تطبيق بدلًا من ذلك"
-],
-"In Nextcloud, open Personal settings, Security, and create an app password under \"Devices & sessions\".": [
-"في Nextcloud افتح الإعدادات الشخصية ثم الأمان، وأنشئ كلمة مرور تطبيق تحت \"الأجهزة والجلسات\"."
-],
-"Nextcloud user name": [
-"اسم المستخدم في Nextcloud"
-],
-"App password": [
-"كلمة مرور التطبيق"
-],
-"Connect": [
-"اتصال"
-],
-"Looking through your Nextcloud files": [
-"جارٍ استعراض ملفاتك في Nextcloud"
-],
 "${ folderCount } folders and ${ fileCount } files found so far (${ totalSize })": [
 "عُثر حتى الآن على ${ folderCount } مجلد و${ fileCount } ملف (${ totalSize })"
 ],
-"Stop": [
-"إيقاف"
-],
-"Ready to copy": [
-"جاهز للنسخ"
-],
 "${ folderCount } folders and ${ fileCount } files, ${ totalSize } in all, signed in as ${ ncName }.": [
-"${ folderCount } مجلد و${ fileCount } ملف، ${ totalSize } إجمالًا، مسجّل الدخول باسم ${ ncName }."
-],
-"Copy everything": [
-"انسخ الكل"
-],
-"Stopped": [
-"متوقف"
-],
-"Sharing as in Nextcloud": [
-"المشاركة كما في Nextcloud"
-],
-"Copying your files": [
-"جارٍ نسخ ملفاتك"
-],
-"Progress": [
-"التقدّم"
-],
-"Your files are here": [
-"ملفاتك هنا"
-],
-"${ doneCount } of ${ fileCount } files copied (${ doneSize }), ${ sharesDone } shares made again.": [
-"نُسخ ${ doneCount } من ${ fileCount } ملف (${ doneSize })، وأُعيد إنشاء ${ sharesDone } مشاركة."
+"${ folderCount } مجلد و${ fileCount } ملف، ${ totalSize } إجمالًا، بحساب ${ ncName }."
 ],
 "${ skippedCount } files were already here and were skipped.": [
 "${ skippedCount } ملف كانت موجودة هنا فتم تخطيها."
 ],
-"Go to My files": [
-"الذهاب إلى ملفاتي"
+"A window of your old drive opens: sign in there as you always do and grant access. This page then carries on by itself.": [
+"ستُفتح نافذة لمحركك القديم: سجّل الدخول فيها كالمعتاد وامنح الإذن. ثم تكمل هذه الصفحة وحدها."
+],
+"App password": [
+"كلمة مرور التطبيق"
+],
+"Bring your files with you": [
+"انقل ملفاتك معك"
+],
+"Connect": [
+"اتصال"
+],
+"Continue": [
+"متابعة"
+],
+"Copied": [
+"تم النسخ"
+],
+"Copy": [
+"نسخ"
 ],
 "Copy again": [
 "النسخ مرة أخرى"
 ],
+"Copy everything": [
+"انسخ الكل"
+],
+"Copy your files and folders from your old drive into a folder named \"${ destName }\" in My files. Each file is encrypted on this device before it is stored. Nothing is changed or deleted in your old drive.": [
+"انسخ ملفاتك ومجلداتك من محركك القديم إلى مجلد باسم \"${ destName }\" في ملفاتي. يُشفَّر كل ملف على هذا الجهاز قبل حفظه. لن يُغيَّر أو يُحذف شيء في محركك القديم."
+],
+"Copy your files, folders and shares from your old drive at ${ host }. Nothing is deleted there.": [
+"انسخ ملفاتك ومجلداتك ومشاركاتك من محركك القديم على ${ host }. لن يُحذف منه شيء."
+],
+"Copy your files, folders and shares from your old drive. Nothing is deleted there.": [
+"انسخ ملفاتك ومجلداتك ومشاركاتك من محركك القديم. لن يُحذف منه شيء."
+],
+"Copying your files": [
+"جارٍ نسخ ملفاتك"
+],
+"Files and their names are encrypted on your device before they are stored.": [
+"تُشفَّر الملفات وأسماؤها على جهازك قبل حفظها."
+],
+"Finish moving your files from your old drive?": [
+"هل تريد إكمال نقل ملفاتك من محركك القديم؟"
+],
+"First, save your recovery phrase": [
+"أولًا، احفظ عبارة الاسترداد"
+],
+"Go to My files": [
+"الذهاب إلى ملفاتي"
+],
+"Group and other shares are not moved: share with a team instead": [
+"مشاركات المجموعات وغيرها لا تُنقل: شارك مع فريق بدلًا منها"
+],
+"I had no old drive": [
+"لم يكن لدي محرك قديم"
+],
+"I'll do it later": [
+"سأفعل ذلك لاحقًا"
+],
+"In your old drive, open Personal settings, Security, and create an app password under \"Devices & sessions\".": [
+"في محركك القديم، افتح الإعدادات الشخصية ثم الأمان، وأنشئ كلمة مرور تطبيق ضمن \"الأجهزة والجلسات\"."
+],
+"Its folder could not be made": [
+"تعذّر إنشاء المجلد الذي يحتويه"
+],
+"Keep this tab open while it runs. You can stop at any time and continue later: what was already copied is skipped.": [
+"أبقِ هذه الصفحة مفتوحة أثناء النقل. يمكنك الإيقاف في أي وقت والمتابعة لاحقًا: ما نُسخ من قبل يُتخطّى."
+],
+"Last time, ${ lastDone } of ${ lastTotal } files were copied. Continue to copy the rest.": [
+"في المرة السابقة نُسخ ${ lastDone } من ${ lastTotal } ملفات. تابع لنسخ الباقي."
+],
+"Later": [
+"لاحقًا"
+],
+"Looking through your old drive": [
+"جارٍ البحث في محركك القديم"
+],
+"Move from old drive": [
+"النقل من المحرك القديم"
+],
+"Move my files": [
+"انقل ملفاتي"
+],
 "Not copied": [
 "لم يُنسخ"
+],
+"Not moved": [
+"لم يُنقل"
+],
+"Not now": [
+"ليس الآن"
+],
+"Only you and the people you share with can open them. Not even the administrators can.": [
+"لا يستطيع فتحها إلا أنت ومن تشاركها معهم. ولا حتى المسؤولون."
+],
+"Password": [
+"كلمة المرور"
+],
+"Progress": [
+"التقدّم"
+],
+"Public link with a password: make it again by hand": [
+"رابط عام بكلمة مرور: أنشئه من جديد يدويًا"
+],
+"Ready to copy": [
+"جاهز للنسخ"
+],
+"Set up the recovery phrase": [
+"إعداد عبارة الاسترداد"
+],
+"Shared with yourself": [
+"مشاركة مع نفسك"
+],
+"Shares to make again by hand": [
+"مشاركات تُنشأ من جديد يدويًا"
+],
+"Sharing as in your old drive": [
+"المشاركة كما في محركك القديم"
+],
+"Sign in to your old drive": [
+"سجّل الدخول إلى محركك القديم"
+],
+"Signing in to your old drive took too long. Try again.": [
+"استغرق تسجيل الدخول إلى محركك القديم وقتًا طويلًا. حاول مرة أخرى."
+],
+"Start": [
+"ابدأ"
+],
+"Stop": [
+"إيقاف"
+],
+"Stopped": [
+"متوقف"
+],
+"The address you open your old drive at in your browser.": [
+"العنوان الذي تفتح به محركك القديم في المتصفح."
+],
+"The list of shares could not be read: ${ why }": [
+"تعذّرت قراءة قائمة المشاركات: ${ why }"
 ],
 "Try these again": [
 "أعد المحاولة لهذه"
 ],
-"Shares to make again by hand": [
-"مشاركات تُنشأ من جديد يدويًا"
+"Trying it out? Use the demo account": [
+"تريد التجربة؟ استخدم الحساب التجريبي"
+],
+"Use an app password instead": [
+"استخدم كلمة مرور تطبيق بدلًا من ذلك"
+],
+"User name": [
+"اسم المستخدم"
+],
+"Welcome to the new drive. Everything you keep here is locked with keys that only you hold.": [
+"مرحبًا بك في المحرك الجديد. كل ما تحفظه هنا مقفل بمفاتيح لا يملكها أحد سواك."
+],
+"You started moving your files from your old drive and the move did not finish. Continue where it stopped: what is already here is skipped.": [
+"بدأت نقل ملفاتك من محركك القديم ولم يكتمل النقل. تابع من حيث توقف: ما هو موجود هنا سيتم تخطيه."
+],
+"Your drive is now end-to-end encrypted": [
+"أصبح محرك ملفاتك مشفرًا من طرف إلى طرف"
+],
+"Your files are encrypted with keys only you hold. If you forget your password, the recovery phrase is the only way to get your files back. Nobody else, not even the administrators, can.": [
+"ملفاتك مشفّرة بمفاتيح لا يملكها غيرك. إذا نسيت كلمة المرور فعبارة الاسترداد هي الطريقة الوحيدة لاستعادة ملفاتك. لا يستطيع أحد غيرك ذلك، ولا حتى المسؤولون."
+],
+"Your files are here": [
+"ملفاتك هنا"
+],
+"Your old drive's address": [
+"عنوان محركك القديم"
+],
+"Your recovery phrase is the only way back in if you forget your password. You'll be asked to save it.": [
+"عبارة الاسترداد هي الطريقة الوحيدة للعودة إذا نسيت كلمة المرور. سيُطلب منك حفظها."
 ],
 "${ doneCount } of ${ fileCount } file": [
 "${ doneCount } من ${ fileCount } ملف",
@@ -15571,20 +15640,42 @@
 "${ doneCount } من ${ fileCount } ملفًا",
 "${ doneCount } من ${ fileCount } ملف"
 ],
-"You started moving your files from Nextcloud and the move did not finish. Continue where it stopped: what is already here is skipped.": [
-"بدأت نقل ملفاتك من Nextcloud ولم يكتمل النقل. تابع من حيث توقف: ما نُقل من قبل يُتخطّى."
+"See the welcome again": [
+"اعرض الترحيب مرة أخرى"
 ],
-"If you used Nextcloud, your files and folders can be copied here, as they are.": [
-"إذا كنت تستخدم Nextcloud، فيمكن نسخ ملفاتك ومجلداتك إلى هنا كما هي."
+"People to share with again": [
+"أشخاص تعيد المشاركة معهم"
 ],
-"Copy your files and folders from Nextcloud into a folder named \"${ destName }\" in My files. Each file is encrypted on this device before it is stored. Nothing is changed or deleted in Nextcloud.": [
-"انسخ ملفاتك ومجلداتك من Nextcloud إلى مجلد باسم \"${ destName }\" في ملفاتي. يُشفَّر كل ملف على هذا الجهاز قبل حفظه. لا يُغيَّر أو يُحذف شيء في Nextcloud."
+"These people had no email address in your old drive, so they could not be found here. Share with them again once they have an account.": [
+"لم يكن لهؤلاء الأشخاص عنوان بريد إلكتروني في محركك القديم، فلم يُعثر عليهم هنا. شارك معهم مرة أخرى عندما يصبح لديهم حساب."
 ],
-"Your Nextcloud address": [
-"عنوان Nextcloud الخاص بك"
+"${ doneCount } of ${ fileCount } file copied (${ doneSize }).": [
+"نُسخ ${ doneCount } من ${ fileCount } ملف (${ doneSize }).",
+"نُسخ ${ doneCount } من ملف واحد (${ doneSize }).",
+"نُسخ ${ doneCount } من ملفين (${ doneSize }).",
+"نُسخ ${ doneCount } من ${ fileCount } ملفات (${ doneSize }).",
+"نُسخ ${ doneCount } من ${ fileCount } ملفًا (${ doneSize }).",
+"نُسخ ${ doneCount } من ${ fileCount } ملف (${ doneSize })."
 ],
-"The address you open Nextcloud at in your browser.": [
-"العنوان الذي تفتح به Nextcloud في متصفحك."
+"${ sharesDone } share made again.": [
+"لم تُعد أي مشاركة.",
+"أُعيدت مشاركة واحدة.",
+"أُعيدت مشاركتان.",
+"أُعيدت ${ sharesDone } مشاركات.",
+"أُعيدت ${ sharesDone } مشاركة.",
+"أُعيدت ${ sharesDone } مشاركة."
+],
+"Use another address": [
+"استخدم عنوانًا آخر"
+],
+"Waiting for you to sign in to your old drive and grant access. If no window opened, open the sign-in page here, then come back to this page.": [
+"بانتظار تسجيل دخولك إلى محركك القديم ومنح الإذن. إذا لم تُفتح نافذة، فافتح صفحة تسجيل الدخول من هنا، ثم عد إلى هذه الصفحة."
+],
+"Open the sign-in page": [
+"افتح صفحة تسجيل الدخول"
+],
+"Cancel": [
+"إلغاء"
 ]
 },
 "vd:OutsideSharing": {

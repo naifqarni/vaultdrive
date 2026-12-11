@@ -4,18 +4,20 @@
 #
 # One certificate covers every name, for example:
 #   certbot certonly --webroot -w /var/www/acme --cert-name vaultdrive \
-#     -d drive.example.com -d account.example.com -d docs.example.com \
-#     -d docs-editor.example.com -d docs-rts.example.com -d office.example.com \
-#     -d account-api.example.com -d drive-api.example.com -d docs-api.example.com
+#     -d drive.example.com -d account.example.com -d calendar.example.com \
+#     -d docs.example.com -d docs-editor.example.com -d docs-rts.example.com \
+#     -d office.example.com -d account-api.example.com -d drive-api.example.com \
+#     -d calendar-api.example.com -d docs-api.example.com
 
 map $http_upgrade $vaultdrive_connection { default upgrade; '' ''; }
 
 server {
     listen 443 ssl;
     http2 on;
-    server_name drive.example.com account.example.com docs.example.com
-                docs-editor.example.com docs-rts.example.com office.example.com
-                account-api.example.com drive-api.example.com docs-api.example.com;
+    server_name drive.example.com account.example.com calendar.example.com
+                docs.example.com docs-editor.example.com docs-rts.example.com office.example.com
+                account-api.example.com drive-api.example.com
+                calendar-api.example.com docs-api.example.com;
     ssl_certificate     /etc/letsencrypt/live/vaultdrive/fullchain.pem;
     ssl_certificate_key /etc/letsencrypt/live/vaultdrive/privkey.pem;
 

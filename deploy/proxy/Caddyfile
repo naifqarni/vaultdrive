@@ -5,6 +5,7 @@
 #
 #   drive.<domain>        Drive web app; the API at /api and at the root
 #   account.<domain>      Account app (sign-in, sign-up)
+#   calendar.<domain>     Calendar
 #   docs.<domain>         Docs
 #   docs-editor.<domain>  the Docs editor, framed by Docs
 #   docs-rts.<domain>     Docs' real-time relay (websockets), all to the API
@@ -12,7 +13,7 @@
 #                         co-editing relay's websocket
 #   <app>-api.<domain>    all to the API
 #
-# The builds go in ./web/{drive,account,docs,docs-editor}; see
+# The builds go in ./web/{drive,account,calendar,docs,docs-editor}; see
 # docs/deploy-behind-proxy.md. deploy/caddyfile_test.go checks that the @api
 # line below matches the one in deploy/Caddyfile.
 
@@ -53,13 +54,14 @@
 :80 {
 	encode zstd gzip
 
-	@api path /api/* /internal-api/* /account/* /addresses /addresses/* /auth/* /calendar/* /challenge/* /contacts/* /core/* /data/* /docs/* /domains /domains/* /drive/* /feature/* /importer/* /keys/* /kt/* /logs/* /mail/* /members/* /payments/* /permissions/* /reports/* /settings/* /storage/* /tests/* /users /users/* /v4/* /vpn/* /websockets /websockets/*
+	@api path /api/* /internal-api/* /account/* /addresses /addresses/* /auth/* /calendar/* /challenge/* /contacts/* /core/* /data/* /docs/* /domains /domains/* /drive/* /feature/* /importer/* /keys/* /kt/* /logs/* /mail/* /members/* /oauth-token/* /payments/* /permissions/* /reports/* /scim/* /settings/* /storage/* /tests/* /users /users/* /v4/* /vpn/* /websockets /websockets/*
 	# On the other apps' hosts only these reach the API: their own pages use
 	# paths such as /drive/signup that the root API list would swallow.
 	@appapi path /api/* /internal-api/* /storage/*
 
 	@apihost header_regexp apihost Host ^(docs-rts|[a-z0-9-]+-api)\.
 	@account header_regexp account Host ^account\.
+	@calendar header_regexp calendar Host ^calendar\.
 	@docs header_regexp docs Host ^docs\.
 	@editor header_regexp editor Host ^docs-editor\.
 	@office header_regexp officebase Host ^office\.([^:]+)(:[0-9]+)?$
@@ -96,6 +98,25 @@
 				rewrite @lite /lite/index.html
 				@page not path_regexp \.[A-Za-z0-9]+$
 				try_files @page {path} {path}.html {path}/index.html /index.html
+				file_server
+			}
+		}
+
+		handle @calendar {
+			route {
+				reverse_proxy @appapi vaultdrive:8080 {
+					flush_interval -1
+				}
+				root * /srv/web/calendar
+				# Public booking pages, and the signed-in bookings page.
+				@bookings path /bookings /bookings/* /u/*/bookings /u/*/bookings/*
+				rewrite @bookings /bookings.html
+				# Every other page is index.html; a missing asset is a 404.
+				@page {
+					not path_regexp \.[A-Za-z0-9]+$
+					not file
+				}
+				rewrite @page /index.html
 				file_server
 			}
 		}

@@ -16,12 +16,14 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Navigate, Route, Routes, useNavigate } from 'react-router-dom-v5-compat';
 
-import { c, msgid, ngettext } from 'ttag';
+import { c, msgid } from 'ttag';
 
 import { useUser } from '@proton/account/user/hooks';
 import { useApi } from '@proton/app-context/useApi';
+import { useNotifications } from '@proton/app-context/useNotifications';
 import { Button } from '@proton/atoms/Button/Button';
 import { CircleLoader } from '@proton/atoms/CircleLoader/CircleLoader';
+import Copy from '@proton/components/components/button/Copy';
 import SettingsLink from '@proton/components/components/link/SettingsLink';
 import ModalTwo from '@proton/components/components/modalTwo/Modal';
 import ModalTwoContent from '@proton/components/components/modalTwo/ModalContent';
@@ -37,6 +39,9 @@ import {
     getDrive,
 } from '@proton/drive/sdk';
 import { IcArrowsSwitch } from '@proton/icons/icons/IcArrowsSwitch';
+import { IcKey } from '@proton/icons/icons/IcKey';
+import { IcLock } from '@proton/icons/icons/IcLock';
+import { IcUsers } from '@proton/icons/icons/IcUsers';
 import humanSize from '@proton/shared/lib/helpers/humanSize';
 import { MNEMONIC_STATUS } from '@proton/shared/lib/interfaces/User';
 
@@ -49,7 +54,7 @@ const SERVER_KEY = 'vd-nextcloud-server';
 const FILE_CONCURRENCY = 3;
 const LIST_CONCURRENCY = 4;
 const RETRIES = 3;
-const DEST_NAME = 'Nextcloud';
+const DEST_NAME = 'Old drive';
 
 type MigrationState = {
     Available: boolean;
@@ -65,6 +70,7 @@ type MigrationState = {
     SharesDone: number;
     SharesSkipped: number;
     Finished: number;
+    Demo?: { Login: string; Password: string } | null;
 };
 
 type NCAuth = {
@@ -147,6 +153,37 @@ const errorText = (e: unknown): string => {
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
+// A sign-in to the old drive waiting for the person (Login Flow v2), kept for the tab so that it
+// carries on if a phone reloads the page while the person is in the sign-in tab.
+const PENDING_KEY = 'vd-nextcloud-login';
+const LOGIN_WAIT = 15 * 60 * 1000;
+type PendingLogin = { url: string; token: string; server: string; until: number };
+const loadPending = (): PendingLogin | undefined => {
+    try {
+        const p = JSON.parse(sessionStorage.getItem(PENDING_KEY) || 'null') as PendingLogin | null;
+        return p && p.until > Date.now() ? p : undefined;
+    } catch {
+        return undefined;
+    }
+};
+const savePending = (p?: PendingLogin) => {
+    try {
+        if (p) {
+            sessionStorage.setItem(PENDING_KEY, JSON.stringify(p));
+        } else {
+            sessionStorage.removeItem(PENDING_KEY);
+        }
+    } catch {
+        // kept in memory only
+    }
+};
+
+// Phones and tablets: their browsers block or lose a window opened after a network round trip,
+// so the person taps a link to the sign-in page instead.
+const isMobile = () =>
+    /iPhone|iPad|iPod|Android/i.test(navigator.userAgent) ||
+    (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+
 const hostOf = (url: string) => {
     try {
         return new URL(url).host;
@@ -185,11 +222,29 @@ const useMigrationApi = () => {
 
 // ---- First sign-in prompt ----
 
+// Sent to open the welcome again, from the migration page.
+const WELCOME_EVENT = 'vd:migration-welcome';
+const showWelcome = () => window.dispatchEvent(new Event(WELCOME_EVENT));
+
 export const NextcloudMigrationPrompt = () => {
     const { getState, putState } = useMigrationApi();
     const navigate = useNavigate();
     const [state, setState] = useState<MigrationState>();
     const [open, setOpen] = useState(false);
+
+    useEffect(() => {
+        const reopen = () => {
+            void getState()
+                .then((s) => {
+                    // Shown as the welcome, whatever was answered before.
+                    setState({ ...s, State: s.State === 'in_progress' ? s.State : '' });
+                    setOpen(true);
+                })
+                .catch(() => undefined);
+        };
+        window.addEventListener(WELCOME_EVENT, reopen);
+        return () => window.removeEventListener(WELCOME_EVENT, reopen);
+    }, [getState]);
 
     useEffect(() => {
         if (window.location.pathname.includes('/migrate-nextcloud')) {
@@ -226,7 +281,7 @@ export const NextcloudMigrationPrompt = () => {
     if (!state || !open) {
         return null;
     }
-    const host = hostOf(loadServer() || state.ServerURL);
+    const host = hostOf(state.ServerURL || loadServer());
     const resuming = state.State === 'in_progress';
     const answer = (s: MigrationState['State']) => {
         setOpen(false);
@@ -238,29 +293,54 @@ export const NextcloudMigrationPrompt = () => {
             <ModalTwoHeader
                 title={
                     resuming
-                        ? c('vd:Migration').t`Finish moving your files from Nextcloud?`
-                        : c('vd:Migration').t`Move your files from Nextcloud?`
+                        ? c('vd:Migration').t`Finish moving your files from your old drive?`
+                        : c('vd:Migration').t`Your drive is now end-to-end encrypted`
                 }
             />
             <ModalTwoContent>
                 {resuming ? (
                     <p className="mt-0">
                         {c('vd:Migration')
-                            .t`You started moving your files from Nextcloud and the move did not finish. Continue where it stopped: what is already here is skipped.`}
+                            .t`You started moving your files from your old drive and the move did not finish. Continue where it stopped: what is already here is skipped.`}
                     </p>
                 ) : (
                     <>
                         <p className="mt-0">
+                            {c('vd:Migration')
+                                .t`Welcome to the new drive. Everything you keep here is locked with keys that only you hold.`}
+                        </p>
+                        <ul className="unstyled my-4 flex flex-column gap-3">
+                            <li className="flex flex-nowrap gap-3">
+                                <IcLock className="shrink-0 mt-0.5 color-primary" />
+                                <span>
+                                    {c('vd:Migration')
+                                        .t`Files and their names are encrypted on your device before they are stored.`}
+                                </span>
+                            </li>
+                            <li className="flex flex-nowrap gap-3">
+                                <IcUsers className="shrink-0 mt-0.5 color-primary" />
+                                <span>
+                                    {c('vd:Migration')
+                                        .t`Only you and the people you share with can open them. Not even the administrators can.`}
+                                </span>
+                            </li>
+                            <li className="flex flex-nowrap gap-3">
+                                <IcKey className="shrink-0 mt-0.5 color-primary" />
+                                <span>
+                                    {c('vd:Migration')
+                                        .t`Your recovery phrase is the only way back in if you forget your password. You'll be asked to save it.`}
+                                </span>
+                            </li>
+                        </ul>
+                        <h3 className="text-rg text-bold mb-1">{c('vd:Migration').t`Bring your files with you`}</h3>
+                        <p className="mt-0">
                             {host
                                 ? c('vd:Migration')
-                                      .t`If you used Nextcloud at ${host}, your files and folders can be copied here, as they are.`
+                                      .t`Copy your files, folders and shares from your old drive at ${host}. Nothing is deleted there.`
                                 : c('vd:Migration')
-                                      .t`If you used Nextcloud, your files and folders can be copied here, as they are.`}
+                                      .t`Copy your files, folders and shares from your old drive. Nothing is deleted there.`}
                         </p>
-                        <p className="color-weak">
-                            {c('vd:Migration')
-                                .t`Each file is encrypted on this device before it is stored, like everything in your drive. Nothing is deleted from Nextcloud.`}
-                        </p>
+                        {state.Demo && <DemoAccount demo={state.Demo} />}
                     </>
                 )}
             </ModalTwoContent>
@@ -270,7 +350,7 @@ export const NextcloudMigrationPrompt = () => {
                 ) : (
                     <div className="flex gap-2">
                         <Button onClick={() => answer('declined')} data-testid="nextcloud-prompt-never">
-                            {c('vd:Migration').t`I don't use Nextcloud`}
+                            {c('vd:Migration').t`I had no old drive`}
                         </Button>
                         <Button onClick={() => answer('later')}>{c('vd:Migration').t`Not now`}</Button>
                     </div>
@@ -290,6 +370,30 @@ export const NextcloudMigrationPrompt = () => {
     );
 };
 
+// DemoAccount shows the demo account of the old drive, for people trying the move out.
+const DemoAccount = ({ demo }: { demo: { Login: string; Password: string } }) => {
+    const { createNotification } = useNotifications();
+    const copied = () => createNotification({ text: c('vd:Migration').t`Copied` });
+    const row = (label: string, value: string, testId: string) => (
+        <div className="flex flex-nowrap items-center gap-2">
+            <span className="color-weak" style={{ minWidth: '7rem' }}>
+                {label}
+            </span>
+            <code className="flex-1 text-ellipsis" data-testid={testId}>
+                {value}
+            </code>
+            <Copy size="small" shape="ghost" value={value} onCopy={copied} tooltipText={c('vd:Migration').t`Copy`} />
+        </div>
+    );
+    return (
+        <div className="rounded border p-3 bg-weak" data-testid="nextcloud-demo">
+            <p className="mt-0 mb-2 text-bold">{c('vd:Migration').t`Trying it out? Use the demo account`}</p>
+            {row(c('vd:Migration').t`User name`, demo.Login, 'nextcloud-demo-login')}
+            {row(c('vd:Migration').t`Password`, demo.Password, 'nextcloud-demo-password')}
+        </div>
+    );
+};
+
 // ---- Sidebar entry ----
 
 export const NextcloudMigrationSidebarItem = ({
@@ -301,10 +405,10 @@ export const NextcloudMigrationSidebarItem = ({
     const [available, setAvailable] = useState(false);
     useEffect(() => {
         void getState()
-            .then((s) => setAvailable(s.Available && s.State !== 'declined'))
+            .then((s) => setAvailable(s.Available))
             .catch(() => undefined);
     }, [getState]);
-    return available ? render(c('vd:Migration').t`Move from Nextcloud`) : null;
+    return available ? render(c('vd:Migration').t`Move from old drive`) : null;
 };
 
 export const NextcloudMigrationIcon = IcArrowsSwitch;
@@ -338,7 +442,7 @@ const emptyProgress = (): Progress => ({
 });
 
 const MigrationView = () => {
-    useAppTitle(c('vd:Migration').t`Move from Nextcloud`);
+    useAppTitle(c('vd:Migration').t`Move from old drive`);
     const { api, getState, putState } = useMigrationApi();
     const authentication = useAuthentication();
     const [user] = useUser();
@@ -351,12 +455,16 @@ const MigrationView = () => {
     const [error, setError] = useState<string>();
     const [busy, setBusy] = useState(false);
     const [manual, setManual] = useState(false);
+    const [pending, setPending] = useState<PendingLogin | undefined>(loadPending);
+    const [otherServer, setOtherServer] = useState(false);
+    const pollGen = useRef(0);
     const [login, setLogin] = useState('');
     const [password, setPassword] = useState('');
     const [recoveryAck, setRecoveryAck] = useState(false);
     const [progress, setProgress] = useState<Progress>(emptyProgress);
     const [failures, setFailures] = useState<Failure[]>([]);
     const [skippedShares, setSkippedShares] = useState<{ path: string; reason: string }[]>([]);
+    const [noEmailShares, setNoEmailShares] = useState<{ path: string; name: string }[]>([]);
     const [destUid, setDestUid] = useState<string>();
 
     const items = useRef<NCItem[]>([]);
@@ -372,7 +480,8 @@ const MigrationView = () => {
         void getState()
             .then((s) => {
                 setServer(s);
-                setNcServer((v) => v || s.ServerURL);
+                // The operator's address is the default, over one remembered on this device.
+                setNcServer((v) => s.ServerURL || v);
                 if (s.State === 'done') {
                     setPhase('done');
                     setProgress((p) => ({ ...p, files: s.Files, doneFiles: s.DoneFiles, doneBytes: s.DoneBytes, bytes: s.Bytes, sharesDone: s.SharesDone, sharesSkipped: s.SharesSkipped }));
@@ -451,11 +560,88 @@ const MigrationView = () => {
         return full;
     };
 
+    const endPending = () => {
+        savePending(undefined);
+        setPending(undefined);
+    };
+
+    // pollLogin waits for the person to finish signing in to the old drive in the other tab.
+    const pollLogin = async (p: PendingLogin, popup: Window | null) => {
+        const gen = ++pollGen.current;
+        setBusy(true);
+        let failures = 0;
+        try {
+            while (Date.now() < p.until) {
+                await sleep(2000);
+                if (gen !== pollGen.current) {
+                    return;
+                }
+                let r: { Done: boolean; LoginName?: string; AppPassword?: string };
+                try {
+                    r = await api({
+                        url: `${BASE}/login/poll`,
+                        method: 'post',
+                        data: { Token: p.token },
+                        headers: serverHeader(p.server),
+                        silence: true,
+                    });
+                    failures = 0;
+                } catch (e) {
+                    // A phone may drop a request while this tab is in the background: try again a few times.
+                    if (++failures >= 5) {
+                        throw e;
+                    }
+                    continue;
+                }
+                if (gen !== pollGen.current) {
+                    return;
+                }
+                if (r.Done && r.LoginName && r.AppPassword) {
+                    popup?.close();
+                    endPending();
+                    await connected({ server: p.server, login: r.LoginName, password: r.AppPassword, fromLoginFlow: true });
+                    setPhase('scan');
+                    return;
+                }
+            }
+            setError(c('vd:Migration').t`Signing in to your old drive took too long. Try again.`);
+        } catch (e) {
+            if (gen === pollGen.current) {
+                setError(errorText(e));
+            }
+        } finally {
+            if (gen === pollGen.current) {
+                endPending();
+                setBusy(false);
+            }
+        }
+    };
+
+    const cancelSignIn = () => {
+        pollGen.current++;
+        endPending();
+        setBusy(false);
+    };
+
+    // A sign-in that was waiting when the page reloaded carries on.
+    useEffect(() => {
+        const p = loadPending();
+        if (p) {
+            setPhase('connect');
+            void pollLogin(p, null);
+        }
+        return () => {
+            pollGen.current++;
+        };
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, []);
+
     const signInWithNextcloud = async () => {
         setError(undefined);
         setBusy(true);
-        // Open the window now, in the click, so the browser doesn't block it.
-        const popup = window.open('about:blank', '_blank');
+        // On a computer, open the window now, in the click, so the browser doesn't block it. On a phone
+        // the person taps the link shown below once the sign-in page is known.
+        const popup = isMobile() ? null : window.open('about:blank', '_blank');
         try {
             const srv = await checkServer();
             const start = await api<{ LoginURL: string; Token: string }>({
@@ -465,37 +651,16 @@ const MigrationView = () => {
                 headers: serverHeader(srv),
                 silence: true,
             });
-            if (popup) {
-                popup.location.href = start.LoginURL;
-            } else {
-                window.open(start.LoginURL, '_blank');
+            const p = { url: start.LoginURL, token: start.Token, server: srv, until: Date.now() + LOGIN_WAIT };
+            savePending(p);
+            setPending(p);
+            if (popup && !popup.closed) {
+                popup.location.href = p.url;
             }
-            const until = Date.now() + 20 * 60 * 1000;
-            while (Date.now() < until) {
-                await sleep(2000);
-                const r = await api<{ Done: boolean; LoginName?: string; AppPassword?: string }>({
-                    url: `${BASE}/login/poll`,
-                    method: 'post',
-                    data: { Token: start.Token },
-                    headers: serverHeader(srv),
-                    silence: true,
-                });
-                if (r.Done && r.LoginName && r.AppPassword) {
-                    popup?.close();
-                    await connected({ server: srv, login: r.LoginName, password: r.AppPassword, fromLoginFlow: true });
-                    setPhase('scan');
-                    return;
-                }
-                if (popup?.closed) {
-                    // The person may have finished just as they closed it: one last look.
-                    continue;
-                }
-            }
-            setError(c('vd:Migration').t`The Nextcloud sign-in took too long. Try again.`);
+            void pollLogin(p, popup);
         } catch (e) {
             popup?.close();
             setError(errorText(e));
-        } finally {
             setBusy(false);
         }
     };
@@ -796,12 +961,16 @@ const MigrationView = () => {
 
     // ---- Shares ----
 
+// The longest a public link may last here (the server's limit, less an hour of slack).
+const MAX_LINK_LIFETIME = 90 * 24 * 60 * 60 * 1000 - 60 * 60 * 1000;
+
     const recreateShares = async () => {
         if (!auth) {
             return;
         }
         setPhase('shares');
         const skipped: { path: string; reason: string }[] = [];
+        const noEmail: { path: string; name: string }[] = [];
         let shares: NCShare[] = [];
         try {
             shares = (await relay<{ Shares: NCShare[] }>('shares')).Shares;
@@ -824,8 +993,10 @@ const MigrationView = () => {
                         await drive.shareNode(uid, { users: [{ email: sh.Email, role }] });
                     }
                 } else if (sh.ShareType === SHARE_USER) {
-                    const name = sh.DisplayName || sh.ShareWith;
-                    reason = c('vd:Migration').t`No email address for ${name}`;
+                    // No email address in the old drive: nobody here to share with.
+                    noEmail.push({ path: sh.Path, name: sh.DisplayName || sh.ShareWith });
+                    bump((p) => p.sharesSkipped++);
+                    continue;
                 } else if (sh.ShareType === SHARE_PUBLIC_LINK) {
                     if (sh.HasPassword) {
                         // Nextcloud keeps only a hash of the password: it can't be carried over, and
@@ -835,7 +1006,10 @@ const MigrationView = () => {
                         await drive.shareNode(uid, {
                             urlAccess: {
                                 role: MemberRole.Viewer,
-                                expiration: sh.ExpireTime ? new Date(sh.ExpireTime * 1000) : undefined,
+                                // Links here last at most 90 days: a later expiry is brought forward.
+                                expiration: sh.ExpireTime
+                                    ? new Date(Math.min(sh.ExpireTime * 1000, Date.now() + MAX_LINK_LIFETIME))
+                                    : undefined,
                             },
                         });
                     }
@@ -854,6 +1028,7 @@ const MigrationView = () => {
             }
         }
         setSkippedShares(skipped);
+        setNoEmailShares(noEmail);
         await report(true, { State: 'done' });
         // Leave no access to Nextcloud behind.
         if (auth.fromLoginFlow) {
@@ -891,11 +1066,25 @@ const MigrationView = () => {
     const lastTotal = server.Files;
     const ncName = auth?.displayName || auth?.login || '';
     const destName = DEST_NAME;
-    const doneText = ngettext(msgid`${doneCount} of ${fileCount} file`, `${doneCount} of ${fileCount} files`, fileCount);
+    const copiedText = c('vd:Migration').ngettext(
+        msgid`${doneCount} of ${fileCount} file copied (${doneSize}).`,
+        `${doneCount} of ${fileCount} files copied (${doneSize}).`,
+        fileCount
+    );
+    const sharesText = c('vd:Migration').ngettext(
+        msgid`${sharesDone} share made again.`,
+        `${sharesDone} shares made again.`,
+        sharesDone
+    );
+    const doneText = c('vd:Migration').ngettext(
+        msgid`${doneCount} of ${fileCount} file`,
+        `${doneCount} of ${fileCount} files`,
+        fileCount
+    );
 
     return (
         <>
-            <ToolbarRow titleArea={<span className="text-strong pl-1">{c('vd:Migration').t`Move from Nextcloud`}</span>} toolbar={null} />
+            <ToolbarRow titleArea={<span className="text-strong pl-1">{c('vd:Migration').t`Move from old drive`}</span>} toolbar={null} />
             <div className="flex-1 overflow-auto px-4 pb-4" data-testid="nextcloud-migration">
                 <div style={{ maxWidth: '44rem' }}>
                     {error && (
@@ -908,11 +1097,16 @@ const MigrationView = () => {
                         <section>
                             <p>
                                 {c('vd:Migration')
-                                    .t`Copy your files and folders from Nextcloud into a folder named "${destName}" in My files. Each file is encrypted on this device before it is stored. Nothing is changed or deleted in Nextcloud.`}
+                                    .t`Copy your files and folders from your old drive into a folder named "${destName}" in My files. Each file is encrypted on this device before it is stored. Nothing is changed or deleted in your old drive.`}
                             </p>
                             <p className="color-weak">
                                 {c('vd:Migration')
                                     .t`Keep this tab open while it runs. You can stop at any time and continue later: what was already copied is skipped.`}
+                            </p>
+                            <p>
+                                <Button shape="underline" color="norm" onClick={showWelcome} data-testid="nextcloud-welcome-again">
+                                    {c('vd:Migration').t`See the welcome again`}
+                                </Button>
                             </p>
                             {!hasRecoveryPhrase && (
                                 <div className="border border-warning rounded p-3 my-4" data-testid="nextcloud-recovery">
@@ -956,9 +1150,32 @@ const MigrationView = () => {
 
                     {phase === 'connect' && (
                         <section>
-                            <h2 className="text-lg text-bold">{c('vd:Migration').t`Sign in to Nextcloud`}</h2>
+                            <h2 className="text-lg text-bold">{c('vd:Migration').t`Sign in to your old drive`}</h2>
+                            {server?.ServerURL && !otherServer ? (
+                                <p className="mb-4">
+                                    {c('vd:Migration').t`Your old drive's address`}
+                                    <br />
+                                    <span className="text-bold" data-testid="nextcloud-server-default">
+                                        {hostOf(server.ServerURL)}
+                                    </span>{' '}
+                                    {!pending && (
+                                        <Button
+                                            shape="underline"
+                                            color="norm"
+                                            size="small"
+                                            onClick={() => {
+                                                setOtherServer(true);
+                                                setNcServer('');
+                                            }}
+                                            data-testid="nextcloud-server-other"
+                                        >
+                                            {c('vd:Migration').t`Use another address`}
+                                        </Button>
+                                    )}
+                                </p>
+                            ) : (
                             <label className="flex flex-column gap-1 mb-4" style={{ maxWidth: '24rem' }}>
-                                {c('vd:Migration').t`Your Nextcloud address`}
+                                {c('vd:Migration').t`Your old drive's address`}
                                 <input
                                     className="w-full"
                                     type="url"
@@ -970,16 +1187,51 @@ const MigrationView = () => {
                                     data-testid="nextcloud-server"
                                 />
                                 <span className="color-weak text-sm">
-                                    {c('vd:Migration').t`The address you open Nextcloud at in your browser.`}
+                                    {c('vd:Migration').t`The address you open your old drive at in your browser.`}
                                 </span>
                             </label>
+                            )}
+                            {server.Demo && (
+                                <div className="mb-4" style={{ maxWidth: '28rem' }}>
+                                    <DemoAccount demo={server.Demo} />
+                                </div>
+                            )}
                             <p>
                                 {c('vd:Migration')
-                                    .t`A Nextcloud window opens: sign in there as you always do and grant access. This window then carries on by itself.`}
+                                    .t`A window of your old drive opens: sign in there as you always do and grant access. This page then carries on by itself.`}
                             </p>
-                            <Button color="norm" loading={busy && !manual} disabled={busy || !ncServer.trim()} onClick={() => void signInWithNextcloud()} data-testid="nextcloud-signin">
-                                {c('vd:Migration').t`Sign in to Nextcloud`}
-                            </Button>
+                            {pending ? (
+                                <div className="border rounded p-3" style={{ maxWidth: '32rem' }} data-testid="nextcloud-signin-pending">
+                                    <p className="mt-0">
+                                        {c('vd:Migration')
+                                            .t`Waiting for you to sign in to your old drive and grant access. If no window opened, open the sign-in page here, then come back to this page.`}
+                                    </p>
+                                    <div className="flex gap-2">
+                                        <a
+                                            className="button button-medium button-solid-norm"
+                                            href={pending.url}
+                                            target="_blank"
+                                            rel="noopener noreferrer"
+                                            data-testid="nextcloud-signin-link"
+                                        >
+                                            {c('vd:Migration').t`Open the sign-in page`}
+                                        </a>
+                                        <Button onClick={cancelSignIn} data-testid="nextcloud-signin-cancel">
+                                            {c('vd:Migration').t`Cancel`}
+                                        </Button>
+                                    </div>
+                                </div>
+                            ) : (
+                                <Button
+                                    color="norm"
+                                    loading={busy && !manual}
+                                    disabled={busy || !ncServer.trim()}
+                                    onClick={() => void signInWithNextcloud()}
+                                    data-testid="nextcloud-signin"
+                                >
+                                    {c('vd:Migration').t`Sign in to your old drive`}
+                                </Button>
+                            )}
                             <p className="mt-6">
                                 <Button shape="underline" color="norm" onClick={() => setManual((m) => !m)} data-testid="nextcloud-manual">
                                     {c('vd:Migration').t`Use an app password instead`}
@@ -996,10 +1248,10 @@ const MigrationView = () => {
                                 >
                                     <p className="color-weak m-0">
                                         {c('vd:Migration')
-                                            .t`In Nextcloud, open Personal settings, Security, and create an app password under "Devices & sessions".`}
+                                            .t`In your old drive, open Personal settings, Security, and create an app password under "Devices & sessions".`}
                                     </p>
                                     <label>
-                                        {c('vd:Migration').t`Nextcloud user name`}
+                                        {c('vd:Migration').t`User name`}
                                         <input
                                             className="w-full"
                                             value={login}
@@ -1029,7 +1281,7 @@ const MigrationView = () => {
 
                     {phase === 'scan' && (
                         <section data-testid="nextcloud-scanning">
-                            <h2 className="text-lg text-bold">{c('vd:Migration').t`Looking through your Nextcloud files`}</h2>
+                            <h2 className="text-lg text-bold">{c('vd:Migration').t`Looking through your old drive`}</h2>
                             <div className="flex items-center gap-2">
                                 <CircleLoader />
                                 <span>
@@ -1060,7 +1312,7 @@ const MigrationView = () => {
                                 {phase === 'paused'
                                     ? c('vd:Migration').t`Stopped`
                                     : phase === 'shares'
-                                      ? c('vd:Migration').t`Sharing as in Nextcloud`
+                                      ? c('vd:Migration').t`Sharing as in your old drive`
                                       : c('vd:Migration').t`Copying your files`}
                             </h2>
                             <progress className="w-full" max={100} value={pct} aria-label={c('vd:Migration').t`Progress`} />
@@ -1093,8 +1345,7 @@ const MigrationView = () => {
                         <section data-testid="nextcloud-done">
                             <h2 className="text-lg text-bold">{c('vd:Migration').t`Your files are here`}</h2>
                             <p>
-                                {c('vd:Migration')
-                                    .t`${doneCount} of ${fileCount} files copied (${doneSize}), ${sharesDone} shares made again.`}
+                                {copiedText} {sharesDone > 0 && sharesText}
                             </p>
                             {progress.skippedFiles > 0 && (
                                 <p className="color-weak">
@@ -1127,6 +1378,23 @@ const MigrationView = () => {
                                     {c('vd:Migration').t`Try these again`}
                                 </Button>
                             )}
+                        </section>
+                    )}
+
+                    {noEmailShares.length > 0 && (
+                        <section className="mt-6" data-testid="nextcloud-no-email-shares">
+                            <h3 className="text-bold">{c('vd:Migration').t`People to share with again`}</h3>
+                            <p className="mt-0 color-weak">
+                                {c('vd:Migration')
+                                    .t`These people had no email address in your old drive, so they could not be found here. Share with them again once they have an account.`}
+                            </p>
+                            <ul className="text-sm">
+                                {noEmailShares.map((s, i) => (
+                                    <li key={`${s.path}-${i}`}>
+                                        <span className="text-bold">{s.name}</span>: {s.path}
+                                    </li>
+                                ))}
+                            </ul>
                         </section>
                     )}
 

@@ -1,0 +1,33 @@
+#!/bin/sh
+# Renders synapse/homeserver.yaml.in into data/homeserver.yaml from .env.
+# Run from deploy/chat (or /opt/vaultdrive-chat): ./scripts/render.sh [env file] [output]
+set -eu
+here=$(cd "$(dirname "$0")/.." && pwd)
+env_file=${1:-$here/.env}
+out=${2:-$here/data/homeserver.yaml}
+set -a; . "$env_file"; set +a
+: "${CHAT_HOST:?}" "${DB_PASSWORD:?}" "${REGISTRATION_SECRET:?}" "${MACAROON_SECRET:?}" "${FORM_SECRET:?}"
+: "${OIDC_ISSUER:?}" "${OIDC_CLIENT_SECRET:?}"
+CHAT_URL=${CHAT_URL:-https://$CHAT_HOST}
+mkdir -p "$(dirname "$out")"
+# Values go through a file-safe escape: & | and \ are literal in sed replacements.
+esc() { printf '%s' "$1" | sed -e 's/[\\&|]/\\&/g'; }
+sed -e "s|@CHAT_HOST@|$(esc "$CHAT_HOST")|g" \
+    -e "s|@CHAT_URL@|$(esc "$CHAT_URL")|g" \
+    -e "s|@DB_HOST@|$(esc "${DB_HOST:-db}")|g" \
+    -e "s|@DB_PORT@|$(esc "${DB_PORT:-5432}")|g" \
+    -e "s|@DB_PASSWORD@|$(esc "$DB_PASSWORD")|g" \
+    -e "s|@LOG_CONFIG@|$(esc "${LOG_CONFIG:-/config/log.yaml}")|g" \
+    -e "s|@REGISTRATION_SECRET@|$(esc "$REGISTRATION_SECRET")|g" \
+    -e "s|@MACAROON_SECRET@|$(esc "$MACAROON_SECRET")|g" \
+    -e "s|@FORM_SECRET@|$(esc "$FORM_SECRET")|g" \
+    -e "s|@OIDC_ISSUER@|$(esc "$OIDC_ISSUER")|g" \
+    -e "s|@OIDC_CLIENT_ID@|$(esc "${OIDC_CLIENT_ID:-vaultdrive-chat}")|g" \
+    -e "s|@OIDC_CLIENT_SECRET@|$(esc "$OIDC_CLIENT_SECRET")|g" \
+    -e "s|@OIDC_SKIP_VERIFICATION@|$(esc "${OIDC_SKIP_VERIFICATION:-false}")|g" \
+    "$here/synapse/homeserver.yaml.in" > "$out.tmp"
+chmod 600 "$out.tmp"
+# The Synapse image runs as uid 991.
+if [ "$(id -u)" = 0 ]; then chown 991:991 "$out.tmp" "$(dirname "$out")"; fi
+mv "$out.tmp" "$out"
+echo "wrote $out"
