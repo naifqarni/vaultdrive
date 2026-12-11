@@ -46,8 +46,15 @@ package server
 // succession is in the organization's audit log (drive.share_succession),
 // with the heir, their previous role and how the holder stood.
 // See docs/share-succession.md.
+//
+// Both routes read and write under a named system scope (successionScope):
+// a closed account's volumes are in the account's own tenant once it left
+// the organization, so the caller's tenant scope does not reach them. The
+// handlers check, before anything is shown or changed, that the share
+// belongs to the caller's organization.
 
 import (
+	"context"
 	"database/sql"
 	"errors"
 	"fmt"
@@ -56,6 +63,11 @@ import (
 	"github.com/naifqarni/vaultdrive/internal/obs"
 	"github.com/naifqarni/vaultdrive/internal/store"
 )
+
+// successionScope is the context succession runs in. See above.
+func successionScope(c *ctx) context.Context {
+	return store.System(c.Context(), "share succession: shares of an organization's closed accounts and drives")
+}
 
 func (s *Server) shareSuccessionRoutes() {
 	s.handle("GET /drive/v2/organization/orphaned-shares", true, s.listOrphanedShares)
@@ -242,7 +254,8 @@ func (s *Server) listOrphanedShares(c *ctx) (J, error) {
 		return nil, errAdmin
 	}
 	// findOrg, not orgOf: listing makes no organization of one.
-	org, err := s.findOrg(s.st.DB, c.userID)
+	db := s.st.With(successionScope(c))
+	org, err := s.findOrg(db, c.userID)
 	if errors.Is(err, sql.ErrNoRows) {
 		return J{"Shares": []J{}}, nil
 	}
@@ -252,11 +265,11 @@ func (s *Server) listOrphanedShares(c *ctx) (J, error) {
 	if org.role != memberRoleAdmin {
 		return nil, errAdmin
 	}
-	if st, err := userState(s.st.DB, c.userID, org.id); err != nil || st != holderActive {
+	if st, err := userState(db, c.userID, org.id); err != nil || st != holderActive {
 		return nil, errAdmin
 	}
 	// Shares whose holder is not active: suspended, disabled, closed, gone.
-	rows, err := s.st.DB.QueryContext(c.Context(), `SELECT s.id FROM shares s JOIN volumes v ON v.id=s.volume_id
+	rows, err := db.Query(`SELECT s.id FROM shares s JOIN volumes v ON v.id=s.volume_id
 		LEFT JOIN users u ON u.id=v.user_id LEFT JOIN org_members om ON om.user_id=v.user_id
 		WHERE (v.org_id=? AND v.state=1 AND (s.type=? OR v.share_id=s.id)
 			AND (u.id IS NULL OR u.suspended<>0 OR u.closed_org<>'' OR om.state<>? OR om.org_id IS NULL OR om.org_id<>?))
@@ -280,7 +293,7 @@ func (s *Server) listOrphanedShares(c *ctx) (J, error) {
 	}
 	out := []J{}
 	for _, id := range ids {
-		o, err := loadOrphanShare(s.st.DB, id)
+		o, err := loadOrphanShare(db, id)
 		if errors.Is(err, errNotFound) {
 			continue
 		}
@@ -416,13 +429,13 @@ func (s *Server) succeedShare(c *ctx) (J, error) {
 		}
 		return nil
 	}
-	err := s.st.TxContext(c.Context(), run)
+	err := s.st.TxContext(successionScope(c), run)
 	if errors.Is(err, errSuccessionPassword) {
 		if err := c.requirePasswordScope(proof); err != nil {
 			return nil, err
 		}
 		asked = true
-		err = s.st.TxContext(c.Context(), run)
+		err = s.st.TxContext(successionScope(c), run)
 	}
 	if err != nil {
 		return nil, err

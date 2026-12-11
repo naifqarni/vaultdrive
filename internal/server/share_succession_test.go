@@ -15,7 +15,7 @@ func addOrgMember(t *testing.T, alice *client, st *store.Store, orgID, name stri
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := st.DB.Exec(`INSERT INTO org_members(id,org_id,user_id,role,private,created) VALUES(?,?,?,?,1,1)`, "m-"+name, orgID, id, role); err != nil {
+	if _, err := st.SystemQ("test").Exec(`INSERT INTO org_members(id,org_id,user_id,role,private,created) VALUES(?,?,?,?,1,1)`, "m-"+name, orgID, id, role); err != nil {
 		t.Fatal(err)
 	}
 	c := alice.as("", "")
@@ -47,7 +47,7 @@ func candidates(t *testing.T, s J) []string {
 func memberIDOf(t *testing.T, st *store.Store, shareID, email string) string {
 	t.Helper()
 	var id string
-	if err := st.DB.QueryRow(`SELECT id FROM members WHERE share_id=? AND email=?`, shareID, email).Scan(&id); err != nil {
+	if err := st.SystemQ("test").QueryRow(`SELECT id FROM members WHERE share_id=? AND email=?`, shareID, email).Scan(&id); err != nil {
 		t.Fatalf("member %s of %s: %v", email, shareID, err)
 	}
 	return id
@@ -56,7 +56,7 @@ func memberIDOf(t *testing.T, st *store.Store, shareID, email string) string {
 func storedPerms(t *testing.T, st *store.Store, memberID string) int {
 	t.Helper()
 	var p int
-	if err := st.DB.QueryRow(`SELECT permissions FROM members WHERE id=?`, memberID).Scan(&p); err != nil {
+	if err := st.SystemQ("test").QueryRow(`SELECT permissions FROM members WHERE id=?`, memberID).Scan(&p); err != nil {
 		t.Fatal(err)
 	}
 	return p
@@ -73,7 +73,7 @@ func newCarolShare(t *testing.T, carol *client, st *store.Store, v, root, name s
 	for i := 0; i < len(with); i += 3 {
 		joinDrive(carol, "carol@example.test", share, with[i].(*client), with[i+1].(string), with[i+2].(int))
 		// Joined in this order, a second apart.
-		if _, err := st.DB.Exec(`UPDATE members SET created=? WHERE share_id=? AND email=?`, 1000+i, share, with[i+1]); err != nil {
+		if _, err := st.SystemQ("test").Exec(`UPDATE members SET created=? WHERE share_id=? AND email=?`, 1000+i, share, with[i+1]); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -122,13 +122,13 @@ func TestShareSuccessionAfterOwnerRemoved(t *testing.T) {
 	}
 	alice.refused("POST", succ(shareA, m(shareA, "dave")), nil, 422, 2501)
 	dave.refused("POST", succ(shareA, m(shareA, "dave")), nil, 422, 2501)
-	if _, err := st.DB.Exec(`UPDATE users SET suspended=1 WHERE name='carol'`); err != nil {
+	if _, err := st.SystemQ("test").Exec(`UPDATE users SET suspended=1 WHERE name='carol'`); err != nil {
 		t.Fatal(err)
 	}
 	if got := orphaned(alice); len(got) != 0 {
 		t.Fatalf("a suspended member's own shares are listed: %v", got)
 	}
-	if _, err := st.DB.Exec(`UPDATE users SET suspended=0 WHERE name='carol'`); err != nil {
+	if _, err := st.SystemQ("test").Exec(`UPDATE users SET suspended=0 WHERE name='carol'`); err != nil {
 		t.Fatal(err)
 	}
 
@@ -198,22 +198,22 @@ func TestShareSuccessionAfterOwnerRemoved(t *testing.T) {
 
 	// A closed account that somehow opened again is nobody's to take over.
 	var carolID string
-	if err := st.DB.QueryRow(`SELECT id FROM users WHERE name LIKE 'deleted-%' AND closed_org=?`, orgID).Scan(&carolID); err != nil {
+	if err := st.SystemQ("test").QueryRow(`SELECT id FROM users WHERE name LIKE 'deleted-%' AND closed_org=?`, orgID).Scan(&carolID); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := st.DB.Exec(`UPDATE users SET name='carol2' WHERE id=?`, carolID); err != nil {
+	if _, err := st.SystemQ("test").Exec(`UPDATE users SET name='carol2' WHERE id=?`, carolID); err != nil {
 		t.Fatal(err)
 	}
 	if got := orphaned(alice); got[shareC] != nil {
 		t.Fatalf("a reopened account's shares are listed: %v", got)
 	}
 	dave.refused("POST", succ(shareC, m(shareC, "dave")), nil, 422, 2501)
-	if _, err := st.DB.Exec(`UPDATE users SET name='deleted-'||id WHERE id=?`, carolID); err != nil {
+	if _, err := st.SystemQ("test").Exec(`UPDATE users SET name='deleted-'||id WHERE id=?`, carolID); err != nil {
 		t.Fatal(err)
 	}
 	// Closing it also took its recovery phrase, the way back in.
 	var phrases int
-	st.DB.QueryRow(`SELECT COUNT(*) FROM mnemonics WHERE user_id=?`, carolID).Scan(&phrases)
+	st.SystemQ("test").QueryRow(`SELECT COUNT(*) FROM mnemonics WHERE user_id=?`, carolID).Scan(&phrases)
 	if phrases != 0 {
 		t.Fatal("a closed account kept its recovery phrase")
 	}
@@ -221,7 +221,7 @@ func TestShareSuccessionAfterOwnerRemoved(t *testing.T) {
 	// Each succession is in the organization's audit log, with the heir,
 	// their previous role and how the holder stood.
 	var n int
-	if err := st.DB.QueryRow(`SELECT COUNT(*) FROM audit_events WHERE tenant_id=? AND action='drive.share_succession'
+	if err := st.SystemQ("test").QueryRow(`SELECT COUNT(*) FROM audit_events WHERE tenant_id=? AND action='drive.share_succession'
 		AND (target LIKE ? OR target LIKE ?) AND target LIKE '%from=6,%' AND target LIKE '%holderState=removed'`,
 		orgID, "shareID="+shareA+",%", "shareID="+shareB+",%").Scan(&n); err != nil || n != 2 {
 		t.Fatalf("audit events: %d %v", n, err)
@@ -242,7 +242,7 @@ func TestShareSuccessionOfSuspendedDriveHolder(t *testing.T) {
 	carolM, daveM := memberIDOf(t, st, share, "carol@example.test"), memberIDOf(t, st, share, "dave@example.test")
 	succ := func(m string) string { return "/drive/v2/shares/" + share + "/members/" + m + "/succession" }
 
-	if _, err := st.DB.Exec(`UPDATE users SET suspended=1 WHERE name='bob'`); err != nil {
+	if _, err := st.SystemQ("test").Exec(`UPDATE users SET suspended=1 WHERE name='bob'`); err != nil {
 		t.Fatal(err)
 	}
 	got := orphaned(alice)
@@ -268,7 +268,7 @@ func TestShareSuccessionOfSuspendedDriveHolder(t *testing.T) {
 
 	// A suspended manager does not count: the drive is listed again, with
 	// nobody left who could take over.
-	if _, err := st.DB.Exec(`UPDATE users SET suspended=1 WHERE name='carol'`); err != nil {
+	if _, err := st.SystemQ("test").Exec(`UPDATE users SET suspended=1 WHERE name='carol'`); err != nil {
 		t.Fatal(err)
 	}
 	if s := orphaned(alice)[share]; s == nil || len(candidates(t, s)) != 0 {
