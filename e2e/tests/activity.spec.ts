@@ -91,7 +91,7 @@ test('activity: set up', async () => {
 });
 
 test('activity: the page lists what happened, with decrypted names', async () => {
-    await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Activity' }).click();
+    await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Activity' }).first().click();
     await expect(page).toHaveURL(/\/activity/);
     await expect(entries().first()).toBeVisible({ timeout: 30_000 });
     // Newest first: the rename, the upload (under the file's current name), the folder.
@@ -163,7 +163,7 @@ test('activity: a file deleted for good is "a deleted file", and the photos API 
     recorder.reset();
     page.on('console', onConsole);
     try {
-        await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Activity' }).click();
+        await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Activity' }).first().click();
         await expect(entries().first()).toContainText('You deleted a deleted file permanently', { timeout: 30_000 });
         await expect(entries().filter({ hasText: `You renamed ${renamed}` })).toBeVisible();
     } finally {
