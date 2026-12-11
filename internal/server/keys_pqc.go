@@ -217,14 +217,20 @@ func (s *Server) primaryUserKeyIDs(q querier, userID string) ([]uint64, error) {
 	if s.requireProfileKey(q, userID, armored) != nil {
 		return nil, nil
 	}
-	if info, err := cryptocompat.InspectKey(armored); err != nil || info.Version != 6 {
+	// A key that does not parse is no v6 key of the profile: no IDs.
+	info, _ := cryptocompat.InspectKey(armored)
+	if info.Version != 6 {
 		return nil, nil
 	}
-	ids, err := cryptocompat.KeyIDs(armored)
-	if err != nil {
-		return nil, nil
-	}
+	ids, _ := cryptocompat.KeyIDs(armored)
 	return ids, nil
+}
+
+// recipients is cryptocompat.KeyPacketRecipients, with false for data that
+// does not parse.
+func recipients(data []byte) ([]uint64, bool) {
+	ids, err := cryptocompat.KeyPacketRecipients(data)
+	return ids, err == nil
 }
 
 // tokenUpgradeAllowed reports whether a token re-encryption may pass without
@@ -242,7 +248,7 @@ func (s *Server) tokenUpgradeAllowed(c *ctx, tokens []struct{ AddressKeyID, KeyP
 	if err != nil || len(primary) == 0 {
 		return false, err
 	}
-	toPrimary := func(ids []uint64) (all, any bool) {
+	toPrimary := func(ids []uint64) (all, some bool) {
 		all = len(ids) > 0
 		for _, id := range ids {
 			found := false
@@ -250,17 +256,14 @@ func (s *Server) tokenUpgradeAllowed(c *ctx, tokens []struct{ AddressKeyID, KeyP
 				found = found || (id != 0 && id == p)
 			}
 			all = all && found
-			any = any || found
+			some = some || found
 		}
 		return
 	}
 	for _, t := range tokens {
-		kp, err := base64.StdEncoding.DecodeString(t.KeyPacket)
-		if err != nil {
-			return false, nil
-		}
-		ids, err := cryptocompat.KeyPacketRecipients(kp)
-		if err != nil {
+		kp, _ := base64.StdEncoding.DecodeString(t.KeyPacket)
+		ids, ok := recipients(kp)
+		if !ok {
 			return false, nil
 		}
 		if all, _ := toPrimary(ids); !all {
@@ -275,15 +278,12 @@ func (s *Server) tokenUpgradeAllowed(c *ctx, tokens []struct{ AddressKeyID, KeyP
 		if err != nil {
 			return false, err
 		}
-		raw, err := cryptocompat.Dearmor(token, cryptocompat.ArmorMessage)
-		if err != nil {
+		raw, _ := cryptocompat.Dearmor(token, cryptocompat.ArmorMessage)
+		current, ok := recipients(raw)
+		if !ok || len(raw) == 0 {
 			return false, nil
 		}
-		current, err := cryptocompat.KeyPacketRecipients(raw)
-		if err != nil {
-			return false, nil
-		}
-		if _, any := toPrimary(current); any {
+		if _, some := toPrimary(current); some {
 			return false, nil
 		}
 	}
