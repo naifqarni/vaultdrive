@@ -96,13 +96,14 @@ func (s *Server) authenticate(c *ctx) error {
 	var suspended, memberState int64
 	var t sessionTokens
 	var p twoFactorPolicyRow
+	var st sessionState
 	err := s.st.DB.QueryRowContext(c.Context(), `SELECT s.user_id, u.tenant_id, s.access_hash, s.access_expires, s.prev_access_hash, s.rotated_at, s.current_used,
-		COALESCE(l.kind,''), u.suspended, COALESCE((SELECT md.state FROM org_members md WHERE md.user_id=s.user_id AND md.state=? LIMIT 1), ?),
+		s.created, s.last_seen, COALESCE(l.kind,''), u.suspended, COALESCE((SELECT md.state FROM org_members md WHERE md.user_id=s.user_id AND md.state=? LIMIT 1), ?),
 		`+twoFactorPolicyColumns+`
 		FROM sessions s JOIN users u ON u.id=s.user_id LEFT JOIN session_limits l ON l.uid=s.uid
 		LEFT JOIN org_members m ON m.user_id=s.user_id AND m.state=1 LEFT JOIN organizations o ON o.id=m.org_id
 		WHERE s.uid=?`, memberStateDisabled, memberStateEnabled, uid).
-		Scan(append([]any{&userID, &tenantID, &t.accessHash, &t.accessExpires, &t.prevAccessHash, &t.rotatedAt, &t.currentUsed, &limit, &suspended, &memberState}, p.dest()...)...)
+		Scan(append([]any{&userID, &tenantID, &t.accessHash, &t.accessExpires, &t.prevAccessHash, &t.rotatedAt, &t.currentUsed, &st.created, &st.lastSeen, &limit, &suspended, &memberState}, p.dest()...)...)
 	if errors.Is(err, sql.ErrNoRows) {
 		return unauthorized
 	}
@@ -117,6 +118,11 @@ func (s *Server) authenticate(c *ctx) error {
 	// that very moment stops working here (session_tokens.go ends it at
 	// its next refresh).
 	if err := refusalFor(suspended, memberState); err != nil {
+		return err
+	}
+	// The organization's session rules (org_sessions.go).
+	st.rotatedAt = t.rotatedAt
+	if err := s.checkSessionPolicy(c, uid, userID, tenantID, st); err != nil {
 		return err
 	}
 	if current {

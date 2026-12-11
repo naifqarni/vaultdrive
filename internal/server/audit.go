@@ -20,9 +20,12 @@ var auditActions = map[string]string{
 	"DELETE /auth/v4":      "auth.logout",
 	"POST /auth/v4/2fa":    "auth.second_factor",
 
-	"DELETE /auth/v4/sessions":       "session.revoke_others",
-	"DELETE /auth/v4/sessions/{uid}": "session.revoke",
-	"DELETE /members/{id}/sessions":  "member.revoke_sessions",
+	"DELETE /auth/v4/sessions":                    "session.revoke_others",
+	"DELETE /auth/v4/sessions/{uid}":              "session.revoke",
+	"DELETE /members/{id}/sessions":               "member.revoke_sessions",
+	"DELETE /members/{id}/sessions/{uid}":         "member.revoke_session",
+	"DELETE /core/v4/members/{id}/sessions/{uid}": "member.revoke_session",
+	"PUT /core/v4/organizations/session-policy":   "organization.session_policy",
 
 	"PUT /core/v4/settings/password":          "account.password_change",
 	"PUT /settings/password":                  "account.password_change",

@@ -88,6 +88,9 @@ var orgEventNames = map[string]struct {
 	"organization.legal_hold_release":     {"Legal hold released", 0},
 	"organization.networks_change":        {"Allowed networks changed", 0},
 	"auth.network_refused":                {"Access refused from a network outside the allowed list", 0},
+	"member.revoke_session":               {"User signed out of one session", 0},
+	"organization.session_policy":         {"Session rules changed", 0},
+	"auth.session_policy_end":             {"Session ended by the session rules", 0},
 
 	"drive.org_volume_create":   {"Shared drive created", 0},
 	"drive.share_create":        {"Item shared", 0},

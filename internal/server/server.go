@@ -213,6 +213,8 @@ type Server struct {
 	officeSecret []byte
 
 	routes []string
+	// sessionPolicies caches organizations' session rules (org_sessions.go).
+	sessionPolicies sessionPolicyCache
 	// stats and errs feed the operations listener (monitor.go).
 	stats statsCache
 	errs  errorRing
@@ -689,6 +691,7 @@ func (s *Server) registerRoutes() {
 	s.orgEventRoutes()
 	s.orgHoldRoutes()
 	s.orgNetworkRoutes()
+	s.orgSessionRoutes()
 	s.orgSSORoutes()
 	s.scimRoutes()
 	s.miscRoutes()
