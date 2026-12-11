@@ -7,7 +7,7 @@
 -- and its users alone, and the realm's settings (two-factor) and users are
 -- never changed from Drive's Users page.
 --
--- org_realms.client_uuid: the ID of the client we added to an attached
+-- org_realms.kc_client_id: the ID of the client we added to an attached
 -- realm, so that only that client is ever removed (not one of the
 -- customer's made later under the same name).
 --
@@ -30,7 +30,7 @@
 -- Administrators chosen in the web app are never demoted by the sync.
 ALTER TABLE org_realms ADD COLUMN attached INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE org_realms ADD COLUMN admin_group TEXT NOT NULL DEFAULT '';
-ALTER TABLE org_realms ADD COLUMN client_uuid TEXT NOT NULL DEFAULT '';
+ALTER TABLE org_realms ADD COLUMN kc_client_id TEXT NOT NULL DEFAULT '';
 ALTER TABLE sso_providers ADD COLUMN match_by TEXT NOT NULL DEFAULT 'domain';
 ALTER TABLE sso_providers ADD COLUMN realm_domains TEXT NOT NULL DEFAULT '';
 ALTER TABLE org_members ADD COLUMN admin_by_idp INTEGER NOT NULL DEFAULT 0;

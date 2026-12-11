@@ -339,7 +339,7 @@ func (a *adminAPI) orgRealmInfo(r *http.Request) (id, realm string, attached boo
 // realm, by the ID it had when we made it.
 func (s *Server) removeAttachedClient(ctx context.Context, orgID, realm string) error {
 	var id string
-	if err := s.st.DB.QueryRowContext(ctx, `SELECT client_uuid FROM org_realms WHERE org_id=?`, orgID).Scan(&id); err != nil {
+	if err := s.st.DB.QueryRowContext(ctx, `SELECT kc_client_id FROM org_realms WHERE org_id=?`, orgID).Scan(&id); err != nil {
 		return err
 	}
 	return s.cfg.Keycloak.DeleteClientByID(ctx, realm, id)
@@ -466,7 +466,7 @@ func (a *adminAPI) attachOrgRealm(r *http.Request) (any, error) {
 	required := req.RequireSingleSignOn == nil || *req.RequireSingleSignOn
 	err = a.s.st.TxContext(ctx, func(tx *sql.Tx) error {
 		now := store.Now()
-		if _, err := tx.Exec(`INSERT INTO org_realms(org_id,realm,created,attached,admin_group,client_uuid) VALUES(?,?,?,1,?,?)`, id, realm, now, adminGroup, clientUUID); err != nil {
+		if _, err := tx.Exec(`INSERT INTO org_realms(org_id,realm,created,attached,admin_group,kc_client_id) VALUES(?,?,?,1,?,?)`, id, realm, now, adminGroup, clientUUID); err != nil {
 			return err
 		}
 		_, err := tx.Exec(`INSERT INTO sso_providers(org_id,domain,issuer,client_id,client_secret,enabled,required,created,match_by,realm_domains) VALUES(?,?,?,?,?,1,?,?,?,?)`,

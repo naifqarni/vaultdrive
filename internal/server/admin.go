@@ -621,7 +621,7 @@ func (a *adminAPI) deleteOrg(r *http.Request) (any, error) {
 	}
 	var realm, clientUUID string
 	var attached bool
-	if err := a.s.st.DB.QueryRowContext(r.Context(), `SELECT realm, attached, client_uuid FROM org_realms WHERE org_id=?`, id).Scan(&realm, &attached, &clientUUID); err != nil && !errors.Is(err, sql.ErrNoRows) {
+	if err := a.s.st.DB.QueryRowContext(r.Context(), `SELECT realm, attached, kc_client_id FROM org_realms WHERE org_id=?`, id).Scan(&realm, &attached, &clientUUID); err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return nil, err
 	}
 	if err := a.s.st.TxContext(r.Context(), func(tx *sql.Tx) error { return deleteOrganizationTx(tx, id) }); err != nil {
