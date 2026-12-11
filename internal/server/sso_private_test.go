@@ -31,6 +31,8 @@ func TestOrganizationSSOPrivateIssuer(t *testing.T) {
 		return
 	}
 
+	alice.ok("PUT", "/core/v4/users/unlock", alice.proof("correct horse")) // the provider is a password change
+
 	// The operator's provider, on this machine, keeps working, and the
 	// administrator may change its other settings.
 	alice.ok("PUT", "/core/v4/organizations/sso", J{"Issuer": idp.URL, "ClientID": "vaultdrive", "Required": true})
