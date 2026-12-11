@@ -449,6 +449,7 @@ POST /drive/shares/{shareID}/links/fetch_metadata
 POST /drive/shares/{shareID}/links/{linkID}/checkAvailableHashes
 POST /drive/shares/{shareID}/trash/delete_multiple
 POST /drive/shares/{shareID}/urls
+POST /drive/shares/{shareID}/urls/delete_multiple
 POST /drive/unauth/report/share
 POST /drive/unauth/v2/volumes/{volumeID}/folders
 POST /drive/unauth/v2/volumes/{volumeID}/links
