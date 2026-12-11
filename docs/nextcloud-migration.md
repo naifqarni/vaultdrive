@@ -49,6 +49,10 @@ The server never sees a file in the clear in a way it could keep. Nextcloud does
 
 The server keeps, per user, the state of the move and the counts the browser reports (`nextcloud_migrations`): no paths, names or credentials. The Nextcloud credentials stay in the browser tab (sessionStorage) and travel with each relayed request in the `X-Nextcloud-Auth` header.
 
+## Large files
+
+A file of 16 MB or more is read from the old drive in 8 MB pieces (`Range`), each asked for only when the upload is ready for it. Uploading is usually slower than downloading. A whole-file download left open while the upload catches up stops being read: the browser's per-stream window fills and the connection sits idle, and proxies with an idle limit (nginx's `send_timeout`, 60 s by default) cut it, taking the HTTP/2 connection and every request on it down too. With pieces, no download is ever left waiting. A piece that fails is asked for again, up to three times.
+
 ## Resuming and copying again
 
 Nothing is remembered about which files were copied. Each run walks the Nextcloud tree again and, for each file, looks in Drive: a file of the same name and size is skipped, a file of the same name and another size (changed in Nextcloud since) gets a new revision, and anything else is uploaded. An upload a closed tab left unfinished is replaced. So Stop and Continue, a closed tab, a lost connection and "Copy again" a week later all come down to the same thing, and copy only what is missing or changed.

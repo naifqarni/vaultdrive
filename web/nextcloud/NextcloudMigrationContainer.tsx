@@ -54,6 +54,9 @@ const SERVER_KEY = 'vd-nextcloud-server';
 const FILE_CONCURRENCY = 3;
 const LIST_CONCURRENCY = 4;
 const RETRIES = 3;
+// Files from this size on are read in pieces of RANGE_PIECE (see openFile).
+const RANGED_FROM = 16 * 1024 * 1024;
+const RANGE_PIECE = 8 * 1024 * 1024;
 // Sent with the new state whenever it changes, so the sidebar entry can go once the move is done.
 const STATE_EVENT = 'vd:migration-state';
 
@@ -902,11 +905,11 @@ const MigrationView = () => {
     };
 
     // fetchFile gets one file from Nextcloud through the relay, refreshing the session once if it expired.
-    const fetchFile = async (item: NCItem, signal: AbortSignal) => {
+    const fetchFile = async (item: NCItem, signal: AbortSignal, range?: string) => {
         const url = `${API_PREFIX}${BASE}/file?User=${encodeURIComponent(auth!.user)}&Path=${encodeURIComponent(item.Path)}`;
         const go = () =>
             fetch(url, {
-                headers: { 'x-pm-uid': authentication.UID, ...authHeader(auth!) },
+                headers: { 'x-pm-uid': authentication.UID, ...authHeader(auth!), ...(range ? { Range: range } : {}) },
                 credentials: 'include',
                 signal,
             });
@@ -927,6 +930,65 @@ const MigrationView = () => {
         return resp;
     };
 
+    // openFile reads one file from the old drive. A large file is read a piece at a time, each piece
+    // asked for only when the upload is ready for it: a download left waiting on a slow upload
+    // stalls (the browser stops reading it) and the proxies in between end it, so no download is
+    // ever left open and idle.
+    const openFile = async (item: NCItem, signal: AbortSignal): Promise<ReadableStream<Uint8Array<ArrayBuffer>>> => {
+        if (item.Size < RANGED_FROM) {
+            return (await fetchFile(item, signal)).body as ReadableStream<Uint8Array<ArrayBuffer>>;
+        }
+        const piece = async (offset: number) => {
+            const end = Math.min(item.Size, offset + RANGE_PIECE) - 1;
+            for (let attempt = 1; ; attempt++) {
+                try {
+                    const resp = await fetchFile(item, signal, `bytes=${offset}-${end}`);
+                    if (resp.status !== 206) {
+                        return { whole: resp };
+                    }
+                    const buf = new Uint8Array(await resp.arrayBuffer());
+                    if (buf.length !== end - offset + 1) {
+                        throw new Error(c('vd:Migration').t`The old drive sent less than asked for`);
+                    }
+                    return { buf };
+                } catch (e) {
+                    if (signal.aborted || attempt >= RETRIES) {
+                        throw e;
+                    }
+                    await sleep(1000 * attempt);
+                }
+            }
+        };
+        const first = await piece(0);
+        if (first.whole) {
+            // No ranges there: the whole file in one go.
+            return first.whole.body as ReadableStream<Uint8Array<ArrayBuffer>>;
+        }
+        let offset = 0;
+        let pending: Uint8Array<ArrayBuffer> | undefined = first.buf;
+        return new ReadableStream<Uint8Array<ArrayBuffer>>(
+            {
+                pull: async (controller) => {
+                    if (!pending) {
+                        if (offset >= item.Size) {
+                            controller.close();
+                            return;
+                        }
+                        const next = await piece(offset);
+                        if (!next.buf) {
+                            throw new Error(c('vd:Migration').t`The old drive stopped answering in pieces`);
+                        }
+                        pending = next.buf;
+                    }
+                    offset += pending.length;
+                    controller.enqueue(pending);
+                    pending = undefined;
+                },
+            },
+            { highWaterMark: 0 }
+        );
+    };
+
     const uploadOne = async (item: NCItem, parentUid: string, signal: AbortSignal) => {
         const kids = await children(parentUid);
         const existing = kids.get(item.Name);
@@ -941,7 +1003,7 @@ const MigrationView = () => {
         };
         let started = 0;
         const run = async (overrideDraft: boolean) => {
-            const resp = await fetchFile(item, signal);
+            let body = await openFile(item, signal);
             const drive = getDrive();
             const uploader =
                 existing && existing.type === NodeType.File
@@ -958,7 +1020,6 @@ const MigrationView = () => {
                     a.started = true;
                 }
             });
-            let body = resp.body!;
             if (THUMB_TYPES.test(item.MIMEType) && item.Size <= THUMB_MAX_BYTES && typeof createImageBitmap === 'function') {
                 const [up, look] = body.tee();
                 body = up;
@@ -1190,6 +1251,8 @@ const MAX_LINK_LIFETIME = 90 * 24 * 60 * 60 * 1000 - 60 * 60 * 1000;
         setSkippedShares(skipped);
         setNoEmailShares(noEmail);
         await report(true, { State: 'done' });
+        // The sidebar entry goes now, even if that report did not get through.
+        window.dispatchEvent(new CustomEvent(STATE_EVENT, { detail: { ...server, Available: true, State: 'done' } }));
         // Leave no access to Nextcloud behind.
         if (auth.fromLoginFlow) {
             await relay('disconnect').catch(() => undefined);
