@@ -108,3 +108,27 @@ func TestKeys(t *testing.T) {
 		t.Fatalf("built in: %v %v %v", keys, builtin, err)
 	}
 }
+
+// The readable summary of a license file is checked against what is signed.
+func TestParseRejectsEditedSummary(t *testing.T) {
+	pub, priv, err := GenerateKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	l := sample()
+	tok, err := Sign(l, priv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	file := File(l, tok)
+	if _, err := Parse(file, []ed25519.PublicKey{pub}); err != nil {
+		t.Fatalf("untouched file: %v", err)
+	}
+	if _, err := Parse(tok, []ed25519.PublicKey{pub}); err != nil {
+		t.Fatalf("bare token: %v", err)
+	}
+	edited := strings.Replace(file, "# Seats: 50", "# Seats: 5000", 1)
+	if _, err := Parse(edited, []ed25519.PublicKey{pub}); err == nil {
+		t.Fatal("an edited summary was accepted")
+	}
+}

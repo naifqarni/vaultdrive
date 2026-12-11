@@ -251,16 +251,16 @@ func TestLicenseExpiryGraceAndReadOnly(t *testing.T) {
 	vp := "/drive/v2/volumes/" + v
 	status, res := l.alice.call("POST", vp+"/folders", J{"ParentLinkID": root, "NodeKey": "k", "NodeHashKey": "hk", "NodePassphrase": "p",
 		"NodePassphraseSignature": "s", "SignatureEmail": "alice@example.test", "Name": "enc:new", "Hash": "hash:new"})
-	wantRefused(t, "a folder when read-only", status, res, 422, 200002, "license has expired")
+	wantRefused(t, "a folder when read-only", status, res, 422, 2011, "license has expired")
 	status, res = l.alice.call("POST", vp+"/files", quotaDraftBody(root, "f.bin", randBytes(96), "client-1"))
-	wantRefused(t, "a file when read-only", status, res, 422, 200002, "license has expired")
+	wantRefused(t, "a file when read-only", status, res, 422, 2011, "license has expired")
 	status, res = l.alice.call("POST", "/drive/blocks", J{"AddressID": "a", "VolumeID": v, "LinkID": root, "RevisionID": "r",
 		"BlockList": []J{{"Index": 1, "Hash": "h", "EncSignature": "s", "Size": 10, "Verifier": J{"Token": "t"}}}})
 	if status == 200 {
 		t.Fatalf("block upload when read-only: %v", res)
 	}
 	status, res = l.invite("cy@corp.example", 1<<20)
-	wantRefused(t, "an invitation when read-only", status, res, 422, 200002, "license has expired")
+	wantRefused(t, "an invitation when read-only", status, res, 422, 2011, "license has expired")
 	// Reading goes on.
 	if kids := l.alice.children(v, root); len(kids) != 2 {
 		t.Fatalf("children when read-only: %v", kids)
@@ -290,6 +290,7 @@ func TestLicenseFeatures(t *testing.T) {
 	l.install(license.License{Org: l.orgID, Features: []string{"sso"}})
 	l.a.ok("PUT", "/api/organizations/"+l.orgID+"/sso", sso)
 	l.alice.refused("POST", "/core/v4/organizations/scim", J{"Password": "acme-scim-token-0123456789abcdef"}, 403, 2011)
+	l.alice.refused("PUT", "/core/v4/organizations/scim", J{"State": 1, "Password": "acme-scim-token-0123456789abcdef"}, 403, 2011)
 	l.install(license.License{Org: l.orgID})
 	l.alice.ok("POST", "/core/v4/organizations/scim", J{"Password": "acme-scim-token-0123456789abcdef"})
 }
@@ -341,4 +342,24 @@ func TestLicenseSCIMSeats(t *testing.T) {
 		"Operations": []J{{"op": "replace", "path": "active", "value": true}}}); status != 200 {
 		t.Fatalf("reactivating with a free seat: %d %v", status, res)
 	}
+}
+
+// An organization's administrators see the license that covers them: their
+// own in full, the server's without its usage.
+func TestOrganizationSeesItsLicense(t *testing.T) {
+	l := newLicensed(t, server.Config{})
+	if got := l.alice.ok("GET", "/core/v4/organizations/license", nil); got["License"] != nil {
+		t.Fatalf("no license: %v", got)
+	}
+	l.install(license.License{Seats: 100, Expires: l.now().Add(48 * time.Hour).Unix(), GraceDays: 30})
+	got := l.alice.ok("GET", "/core/v4/organizations/license", nil)["License"].(J)
+	if got["State"] != "active" || got["OrganizationID"] != "" || got["SeatsUsed"] != nil {
+		t.Fatalf("server license: %v", got)
+	}
+	l.install(license.License{Org: l.orgID, Seats: 5, Features: []string{"sso"}})
+	got = l.alice.ok("GET", "/core/v4/organizations/license", nil)["License"].(J)
+	if got["OrganizationID"] != l.orgID || got["Seats"] != float64(5) || got["SeatsUsed"] != float64(1) {
+		t.Fatalf("organization license: %v", got)
+	}
+	l.c.as("", "").refused("GET", "/core/v4/organizations/license", nil, 401, 401)
 }

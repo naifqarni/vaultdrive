@@ -248,11 +248,15 @@ func serve(args []string) error {
 		if err != nil {
 			return fmt.Errorf("-license-file: %w", err)
 		}
-		l, err := srv.InstallLicense(context.Background(), string(b))
+		l, installed, err := srv.InstallLicenseAtStart(context.Background(), string(b))
 		if err != nil {
 			return fmt.Errorf("-license-file %s: %w", *licenseFile, err)
 		}
-		log.Info("license installed", "id", l.ID, "customer", l.Customer, "organization", l.Org, "seats", l.Seats, "state", l.State(time.Now()))
+		if !installed {
+			log.Info("license file skipped: a newer license is installed", "file", *licenseFile, "installed_id", l.ID)
+		} else {
+			log.Info("license installed", "id", l.ID, "customer", l.Customer, "organization", l.Org, "seats", l.Seats, "state", l.State(time.Now()))
+		}
 	}
 	log.Info("listening", "addr", *listen, "data", *data, "db", st.Dialect, "blocks", fmt.Sprintf("%T", bs), "public_url", *publicURL, "allow_signup", *allowSignup, "mail", mailer != nil)
 	// No read or write timeout: block uploads and downloads can be slow.

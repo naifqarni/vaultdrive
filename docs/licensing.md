@@ -59,9 +59,20 @@ no harm. Editing anything in it breaks the signature.
   organization, so a renewal is just installing the new file.
 - With `-license-file /path/to/file` (or `VAULTDRIVE_LICENSE_FILE`), installed at
   start-up. A file that does not verify stops the server from starting, so a
-  typo does not go unnoticed.
+  typo does not go unnoticed. If a license issued later is already installed
+  for the same scope (a renewal pasted in the panel), the file is skipped, so a
+  restart never puts the old license back.
 - With the API: `PUT /api/license` with `{"License": "<file text>"}` (see
   [admin.md](admin.md#api)).
+
+The comment lines at the top of a file are not signed, so a file whose summary
+does not match what is signed is refused: nobody is shown seats or dates the
+license does not grant. A bare token, without comments, installs as well.
+
+An organization's administrators read the license that covers them with
+`GET /core/v4/organizations/license`: their organization's own in full, or for
+a server license only its state, expiry, grace and features (its usage counts
+the whole server). `License` is `null` when nothing covers them.
 
 Installed licenses are stored in the database and verified again whenever they
 are read; every node of a cluster picks up a new one within 30 seconds.
@@ -100,8 +111,10 @@ these are `sso` (the operator configuring an identity provider) and `scim`
 3. Then the server or organization is **read-only**. Everyone can still sign in,
    open, preview, download, share and delete their files, export them, and move
    them elsewhere: data is never locked away. What stops is anything that adds:
-   new files, folders, versions and uploads (the apps show it as storage full,
-   with a message to renew), new users, and more storage.
+   new files, folders, versions and uploads (refused with code 2011 and a
+   message to renew, so the apps do not offer to buy storage), new users, and
+   more storage. Turning on SCIM provisioning needs the `scim` feature whether it
+   is set up (`POST`) or switched back on (`PUT` with `State` 1).
 
 Installing a renewal lifts read-only at once.
 

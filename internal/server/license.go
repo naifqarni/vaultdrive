@@ -136,7 +136,9 @@ func errFeature(feature string) error {
 }
 
 var (
-	errLicenseReadOnly = errf(http.StatusUnprocessableEntity, codeInsufficientQuota,
+	// Not codeInsufficientQuota: the web clients answer that one with their
+	// "storage full" screens, which would send people to buy space.
+	errLicenseReadOnly = errf(http.StatusUnprocessableEntity, codeNotAllowed,
 		"The license has expired. Files can still be opened, downloaded and deleted, but nothing new can be added until it is renewed")
 	errNoSeats = errf(http.StatusUnprocessableEntity, codeNotAllowed,
 		"All seats of the license are taken. Remove a user or extend the license")
@@ -183,10 +185,12 @@ func serverSeatsUsed(q querier) (int64, error) {
 // account's quota and every organization drive's.
 func serverStorageUsed(q querier) (int64, error) {
 	var n int64
-	err := q.QueryRow(`SELECT COALESCE((SELECT SUM(max_space) FROM users WHERE guest_of=''),0) +
-		COALESCE((SELECT SUM(max_space) FROM volumes WHERE org_id<>'' AND state=1),0)`).Scan(&n)
+	err := q.QueryRow(serverStorageQuery).Scan(&n)
 	return n, err
 }
+
+const serverStorageQuery = `SELECT COALESCE((SELECT SUM(max_space) FROM users WHERE guest_of=''),0) +
+	COALESCE((SELECT SUM(max_space) FROM volumes WHERE org_id<>'' AND state=1),0)`
 
 // orgSeatsUsed counts an organization's users, invited ones included, as
 // checkOrgCapacity does.
@@ -221,7 +225,11 @@ func (s *Server) checkServerLicense(tx *sql.Tx, newSeat bool, growth int64) erro
 		}
 	}
 	if growth > 0 && l.Storage > 0 {
-		n, err := serverStorageUsed(tx)
+		// The whole server's drives, whichever organization the request is
+		// for: a named crossing (store/scope.go), so that row-level
+		// security does not hide the others.
+		var n int64
+		err := tx.QueryRowContext(store.System(context.Background(), "server license storage"), serverStorageQuery).Scan(&n)
 		if err != nil {
 			return err
 		}
@@ -246,6 +254,25 @@ func (s *Server) checkOrgLicense(q querier, orgID string, newSeat bool, growth i
 // InstallLicense verifies a license file and installs it for the scope it
 // names, replacing the one there.
 func (s *Server) InstallLicense(ctx context.Context, file string) (license.License, error) {
+	return s.installLicense(ctx, file, false)
+}
+
+// errLicenseOlder: InstallLicenseAtStart found a newer license installed.
+var errLicenseOlder = errors.New("a newer license is already installed")
+
+// InstallLicenseAtStart installs the license file given at start-up
+// (-license-file), unless a license issued later is installed for the same
+// scope: a renewal installed in the console survives a restart with the
+// old file still configured. installed is false when it was kept.
+func (s *Server) InstallLicenseAtStart(ctx context.Context, file string) (l license.License, installed bool, err error) {
+	l, err = s.installLicense(ctx, file, true)
+	if errors.Is(err, errLicenseOlder) {
+		return l, false, nil
+	}
+	return l, err == nil, err
+}
+
+func (s *Server) installLicense(ctx context.Context, file string, keepNewer bool) (license.License, error) {
 	if !s.licensingOn() {
 		return license.License{}, errors.New("licensing is off: the server trusts no license signing key")
 	}
@@ -260,6 +287,11 @@ func (s *Server) InstallLicense(ctx context.Context, file string) (license.Licen
 		}
 		if n == 0 {
 			return l, errors.New("the license is for organization " + l.Org + ", which is not on this server")
+		}
+	}
+	if keepNewer {
+		if cur, ok := s.licenseOf(l.Org); ok && cur.Issued > l.Issued {
+			return cur, errLicenseOlder
 		}
 	}
 	_, err = s.st.DB.ExecContext(ctx, `INSERT INTO licenses(scope,token,installed) VALUES(?,?,?)
@@ -335,7 +367,7 @@ func (a *adminAPI) getLicense(r *http.Request) (any, error) {
 	sort.Strings(scopes)
 	orgs := []J{}
 	for _, scope := range scopes {
-		st, err := a.s.licenseStatus(a.s.st.DB, all[scope])
+		st, err := a.s.licenseStatus(a.s.st.SystemQ("operator console"), all[scope])
 		if err != nil {
 			return nil, err
 		}
@@ -367,7 +399,7 @@ func (a *adminAPI) putLicense(r *http.Request) (any, error) {
 		return nil, adminErr(http.StatusBadRequest, err.Error())
 	}
 	a.record(r, l.Org, "operator.license_install", "license="+l.ID+",customer="+l.Customer)
-	return a.s.licenseStatus(a.s.st.DB, l)
+	return a.s.licenseStatus(a.s.st.SystemQ("operator console"), l)
 }
 
 func (a *adminAPI) deleteLicense(org bool) adminHandler {
@@ -387,4 +419,45 @@ func (a *adminAPI) deleteLicense(org bool) adminHandler {
 		a.record(r, scope, "operator.license_remove", "scope="+scope)
 		return nil, nil
 	}
+}
+
+// orgLicenseRoutes: what an organization's administrators may read of the
+// license that covers them.
+func (s *Server) orgLicenseRoutes() {
+	s.handle("GET /core/v4/organizations/license", true, s.getOrgLicense)
+}
+
+// getOrgLicense shows an organization's administrators the license that
+// covers it: its own in full, or the server's state and dates only (its
+// usage counts the whole server). License is null when licensing is off or
+// nothing covers the organization.
+func (s *Server) getOrgLicense(c *ctx) (J, error) {
+	org, err := c.requireAnyOrgAdmin()
+	if err != nil {
+		return nil, err
+	}
+	if !s.licensingOn() {
+		return J{"License": nil}, nil
+	}
+	if l, ok := s.licensesFrom(c.db())[org.id]; ok {
+		st, err := s.licenseStatus(c.db(), l)
+		if err != nil {
+			return nil, err
+		}
+		return J{"License": st}, nil
+	}
+	l, ok := s.licensesFrom(c.db())[serverScope]
+	if !ok {
+		return J{"License": nil}, nil
+	}
+	st := l.State(s.now())
+	out := J{"ID": l.ID, "OrganizationID": serverScope, "State": string(st), "Expires": l.Expires, "GraceDays": l.GraceDays,
+		"GraceEnds": int64(0), "Features": l.Features}
+	if out["Features"] == nil {
+		out["Features"] = []string{}
+	}
+	if l.Expires > 0 {
+		out["GraceEnds"] = l.GraceEnds().Unix()
+	}
+	return J{"License": out}, nil
 }

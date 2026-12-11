@@ -991,7 +991,7 @@ func (s *Server) createFolder(c *ctx) (J, error) {
 	if req.NodeKey == "" || req.NodeHashKey == "" || req.NodePassphrase == "" || req.NodePassphraseSignature == "" || req.Name == "" || req.Hash == "" {
 		return nil, errBadInput
 	}
-	if err := s.checkWritable(s.st.DB, volumeID); err != nil {
+	if err := s.checkWritable(c.db(), volumeID); err != nil {
 		return nil, err
 	}
 	id, now := store.NewID(), store.Now()

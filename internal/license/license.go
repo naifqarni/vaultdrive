@@ -228,7 +228,25 @@ func Parse(file string, keys []ed25519.PublicKey) (License, error) {
 	if err := l.validate(); err != nil {
 		return License{}, err
 	}
+	// The readable summary is not signed: a file that has one must carry
+	// the one File writes for what is signed, so that nobody is shown
+	// seats, storage or dates the license does not grant.
+	if got := comments(file); got != "" && got != comments(File(l, "")) {
+		return License{}, errors.New("the summary at the top of the license does not match the signed license")
+	}
 	return l, nil
+}
+
+// comments are the comment lines of a license file, trimmed, one per line.
+func comments(file string) string {
+	var b strings.Builder
+	for _, line := range strings.Split(file, "\n") {
+		if line = strings.TrimSpace(line); strings.HasPrefix(line, "#") {
+			b.WriteString(line)
+			b.WriteString("\n")
+		}
+	}
+	return b.String()
 }
 
 // GenerateKey makes a new signing key pair.

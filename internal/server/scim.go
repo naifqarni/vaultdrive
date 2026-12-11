@@ -105,6 +105,11 @@ func (s *Server) getOrgSCIM(c *ctx) (J, error) {
 // provisioning on. The token is the client's: it shows it to the
 // administrator once, and the server keeps its hash.
 func (s *Server) setScimToken(c *ctx, orgID, token string, proof srpProof) error {
+	// Both ways of turning provisioning on (POST, and PUT with State 1)
+	// need the license's SCIM feature (license.go).
+	if !s.featureAllowed(orgID, featureSCIM) {
+		return errFeature("SCIM provisioning")
+	}
 	if len(token) < scimMinTokenLength || len(token) > 512 {
 		return errf(http.StatusUnprocessableEntity, codeInvalidValue, "The SCIM token is too short")
 	}
@@ -137,9 +142,6 @@ func (s *Server) setupOrgSCIM(c *ctx) (J, error) {
 	}
 	if err := c.body(&req); err != nil {
 		return nil, err
-	}
-	if !s.featureAllowed(org.id, featureSCIM) {
-		return nil, errFeature("SCIM provisioning")
 	}
 	if err := s.setScimToken(c, org.id, req.Password, req.srpProof); err != nil {
 		return nil, err
