@@ -1,5 +1,6 @@
 // vaultdrive: Nextcloud's app bar across the top of Drive: the apps on the left (Files, Activity,
 // Chat, Contacts, Photos, Shared), search on the right. The account menu stays where Proton puts it.
+// Outline icons; the app you are in also shows its name.
 import { useEffect, useState } from 'react';
 import { NavLink, useLocation } from 'react-router-dom-v5-compat';
 
@@ -7,13 +8,13 @@ import { c } from 'ttag';
 
 import { Tooltip } from '@proton/atoms/Tooltip/Tooltip';
 import useDrawer from '@proton/components/hooks/drawer/useDrawer';
-import { IcBoltFilled } from '@proton/icons/icons/IcBoltFilled';
-import { IcFolderFilled } from '@proton/icons/icons/IcFolderFilled';
+import { IcBolt } from '@proton/icons/icons/IcBolt';
+import { IcCardIdentity } from '@proton/icons/icons/IcCardIdentity';
+import { IcFolder } from '@proton/icons/icons/IcFolder';
 import { IcImage } from '@proton/icons/icons/IcImage';
 import { IcLink } from '@proton/icons/icons/IcLink';
 import { IcMagnifier } from '@proton/icons/icons/IcMagnifier';
 import { IcSpeechBubble } from '@proton/icons/icons/IcSpeechBubble';
-import { IcUsers } from '@proton/icons/icons/IcUsers';
 import { DRAWER_NATIVE_APPS } from '@proton/shared/lib/drawer/interfaces';
 import clsx from '@proton/utils/clsx';
 
@@ -38,7 +39,7 @@ const AppLink = ({
             className={({ isActive }) => clsx('vd-appbar-item relative', (active ?? isActive) && 'is-active')}
         >
             <Icon size={5} />
-            <span className="sr-only">{title}</span>
+            <span className="vd-appbar-label">{title}</span>
             {badge ? (
                 <span className={clsx('vd-appbar-badge', badge < 0 && 'is-dot')} aria-label={c('vd:Chat').t`Unread`}>
                     {badge < 0 ? '' : badge > 99 ? '99+' : badge}
@@ -70,8 +71,8 @@ export const VdAppBar = () => {
     const search = c('Action').t`Search`;
     return (
         <nav className="vd-appbar flex flex-nowrap items-center w-full" aria-label={c('vd:Files').t`Apps`}>
-            <AppLink to="/" title={files} icon={IcFolderFilled} active={!inOtherApp} />
-            <AppLink to="/activity" title={c('vd:Activity').t`Activity`} icon={IcBoltFilled} active={/\/activity(\/|$)/.test(pathname)} />
+            <AppLink to="/" title={files} icon={IcFolder} active={!inOtherApp} />
+            <AppLink to="/activity" title={c('vd:Activity').t`Activity`} icon={IcBolt} active={/\/activity(\/|$)/.test(pathname)} />
             <AppLink to="/chat" title={c('vd:Chat').t`Conversations`} icon={IcSpeechBubble} active={/\/chat(\/|$)/.test(pathname)} badge={unread} />
             <Tooltip title={contacts} originalPlacement="bottom">
                 <button
@@ -79,7 +80,7 @@ export const VdAppBar = () => {
                     className="vd-appbar-item"
                     onClick={() => toggleDrawerApp({ app: DRAWER_NATIVE_APPS.CONTACTS })()}
                 >
-                    <IcUsers size={5} />
+                    <IcCardIdentity size={5} />
                     <span className="sr-only">{contacts}</span>
                 </button>
             </Tooltip>

@@ -103,6 +103,7 @@ The same file also works as a config file for the plain binary.
 | `VAULTDRIVE_ADMIN_ADDR` | `-admin-addr` | off | Serve the operator's [admin panel](admin.md) on this address, such as `127.0.0.1:8081`. Never on the public API listener. |
 | `VAULTDRIVE_ADMIN_TOKEN` | | | The admin panel's sign-in token, at least 24 characters. Environment or config file only. |
 | `VAULTDRIVE_SIGNUP_QUOTA_GB` | `-signup-quota-gb` | `5` | Storage quota of an account created by sign-up, in GiB. |
+| `VAULTDRIVE_CRYPTO_PROFILE` | `-crypto-profile` | `standard` | Post-quantum algorithms of every new key the web client makes: `standard` (Proton's ML-KEM-768 + X25519, ML-DSA-65 + Ed25519) or `cnsa` (ML-KEM-1024 + P-521, ML-DSA-87 + P-521). An organization admin can override it for their organization. See [crypto-cnsa.md](crypto-cnsa.md). |
 | `VAULTDRIVE_DOMAIN` | `-domain` | the host name | Domain of new accounts' addresses (`alice@DOMAIN`). |
 | `VAULTDRIVE_MAX_FOLDER_CHILDREN` | `-max-folder-children` | `100000` | Most items one folder may hold. |
 | `VAULTDRIVE_MAX_FOLDER_DEPTH` | `-max-folder-depth` | `100` | Deepest a file or folder may be nested. |
@@ -130,7 +131,7 @@ The same file also works as a config file for the plain binary.
 | `VAULTDRIVE_ORG_QUOTA_GB` | `-org-quota-gb` | `10240` | Storage in GiB an organization admin can share out among the organization's users. Each user's own quota, the admin's included, is set from this pool in the app. |
 | `VAULTDRIVE_QUOTA_GB` | `-quota-gb` (on `user add`) | `100` | Default quota for `vaultdrive user add`, in GiB. |
 | `VAULTDRIVE_CONFIG` | `-config` | | Path of a config file as described above. |
-| `VAULTDRIVE_KEYCLOAK_URL`, `VAULTDRIVE_KEYCLOAK_CLIENT_ID`, `VAULTDRIVE_KEYCLOAK_CLIENT_SECRET` | | | Our own single sign-on service for hosted customers: the Keycloak where the admin panel makes one realm per organization, and a master-realm service account (client credentials, Keycloak's `admin` role) to do it with. All three are needed; unset, the panel offers no realms. Environment or config file only ([admin.md, "Our single sign-on"](admin.md#our-single-sign-on)). |
+| `VAULTDRIVE_KEYCLOAK_URL`, `VAULTDRIVE_KEYCLOAK_CLIENT_ID`, `VAULTDRIVE_KEYCLOAK_CLIENT_SECRET` | | | Our own single sign-on service for hosted customers: the Keycloak where the admin panel makes one realm per organization, and a master-realm service account (client credentials, Keycloak's `admin` role) to do it with. All three are needed; unset, the panel offers no realms. The realms send their emails (such as "choose your password") through the server's `VAULTDRIVE_SMTP_*` settings. Environment or config file only ([admin.md, "Our single sign-on"](admin.md#our-single-sign-on)). |
 | `VAULTDRIVE_KEYCLOAK_PUBLIC_URL` | | `VAULTDRIVE_KEYCLOAK_URL` | The https address browsers and issuers use, when the server reaches Keycloak at another one (such as `http://keycloak:8080` in the same Docker network). |
 | `VAULTDRIVE_KEYCLOAK_LOGIN_THEME` | | | Login theme given to each new realm. |
 | `VAULTDRIVE_SMTP_HOST` | | | SMTP server for invitation emails (sent when someone shares a file or folder with a person) and the activity emails people turn on in Drive's Activity page ([docs/activity.md](activity.md)), invitations to an organization, sign-up verification codes and the sign-in page's "Forgot username?" (the usernames that use a recovery email address). Mail the server could not hand over is kept and tried again for about nine hours (after 1, 5 and 30 minutes, then 2 and 6 hours) before it is given up; `vaultdrive_mail_total` counts both. Unset: no mail is sent. |
@@ -140,6 +141,7 @@ The same file also works as a config file for the plain binary.
 | `VAULTDRIVE_SMTP_FROM` | | | Sender, such as `vaultdrive <noreply@example.com>`. Required with a host. |
 | `VAULTDRIVE_BRAND_NAME` | | `vaultdrive` | Product name used in emails. |
 | `VAULTDRIVE_CHAT_SECRET` | | | Signs people in to vaultdrive Chat with their Drive account; the same value as `CHAT_JWT_SECRET` in deploy/chat ([docs/chat.md](chat.md)). Empty turns chat sign-in off. |
+| `VAULTDRIVE_CHAT_ADMIN_URL`, `VAULTDRIVE_CHAT_ADMIN_TOKEN`, `VAULTDRIVE_CHAT_SERVER_NAME` | | | Keep each organization's people and rooms on the chat server: Synapse's address from the Drive server, its admin bot's token and its server_name ([docs/chat.md](chat.md)). |
 | `VAULTDRIVE_PASSWORD` | | | Password for `user add`. When unset, it is read from standard input. Not accepted in a config file. |
 
 ### Multi-user organizations
@@ -352,6 +354,8 @@ Example with nginx in front, for `ranlab.dev`:
   - `VAULTDRIVE_ALLOW_SIGNUP=1`, if people may sign up themselves.
 
 ```nginx
+# Hybrid post-quantum key exchange first (needs OpenSSL 3.5+, see `nginx -V`).
+ssl_ecdh_curve X25519MLKEM768:X25519:prime256v1:secp384r1;
 # The API, on every app host. The server keeps the Host header to build its links.
 map $http_upgrade $connection_upgrade { default upgrade; '' close; }
 upstream vaultdrive { server 127.0.0.1:8080; }

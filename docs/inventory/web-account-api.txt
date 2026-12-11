@@ -7,6 +7,9 @@
 # password reset routes (reset.ts, verify.ts) are not listed: they need a
 # mail or SMS service. The sign-in page's "Forgot username?" (reset.ts
 # requestUsername) is listed: the server mails the username when mail is set up.
+# The post-quantum keys opt-in (keys.ts createUserKeyRoute and
+# replaceAddressTokens; forwardings.ts, which its settings page reads) is
+# listed too.
 DELETE /auth/v4/sessions
 DELETE /auth/v4/sessions/{uid}
 DELETE /core/v4/settings/recovery/secret
@@ -27,8 +30,11 @@ GET /core/v4/settings/mnemonic
 GET /core/v4/settings/mnemonic/reset
 GET /core/v4/users/available
 GET /core/v4/users/availableExternal
+GET /core/v4/users/invitations/{id}
 GET /core/v4/users/reset
 GET /feature/v2/frontend
+GET /mail/v4/forwardings/incoming
+GET /mail/v4/forwardings/outgoing
 PATCH /core/v4/settings/news
 POST /account/v1/recovery/session
 POST /account/v1/recovery/session/abort
@@ -45,6 +51,7 @@ POST /core/v4/addresses/setup
 POST /core/v4/keys/address
 POST /core/v4/keys/setup
 POST /core/v4/reset/username
+POST /core/v4/keys/user
 POST /core/v4/settings/2fa/register
 POST /core/v4/settings/2fa/totp
 POST /core/v4/settings/2fa/{credentialID}/remove
@@ -52,11 +59,15 @@ POST /core/v4/settings/mnemonic/disable
 POST /core/v4/settings/mnemonic/reset
 POST /core/v4/settings/recovery/secret
 POST /core/v4/users
+POST /core/v4/users/code
 POST /core/v4/users/external
+POST /core/v4/users/invitations/{id}/accept
+POST /core/v4/users/invitations/{id}/reject
 PUT /auth/v4/sessions/local/key
 PUT /core/v4/addresses/order
 PUT /core/v4/features/{code}/value
 PUT /core/v4/keys/private
+PUT /core/v4/keys/tokens
 PUT /core/v4/settings/2fa
 PUT /core/v4/settings/2fa/totp
 PUT /core/v4/settings/2fa/{credentialID}/rename
@@ -84,14 +95,10 @@ PUT /core/v4/settings/timeformat
 PUT /core/v4/settings/username
 PUT /core/v4/settings/weekstart
 PUT /core/v4/settings/welcome
+PUT /core/v4/users/check
 PUT /core/v4/users/lock
 PUT /core/v4/users/password
 PUT /core/v4/users/unlock
-GET /core/v4/users/invitations/{id}
-POST /core/v4/users/invitations/{id}/accept
-POST /core/v4/users/invitations/{id}/reject
-POST /core/v4/users/code
-PUT /core/v4/users/check
 # Verifying the recovery email (verify.ts postVerifySend, postVerifyValidate):
 # the Account app offers it whenever a recovery email is saved, and the server
 # mails the link when mail is set up.

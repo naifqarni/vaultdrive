@@ -215,7 +215,7 @@ func (s *Server) createShare(c *ctx) (J, error) {
 	}
 	var email, keyID string
 	err = c.db().QueryRow(`SELECT a.email, k.id FROM addresses a JOIN address_keys k ON k.address_id=a.id AND k.is_primary=1
-		WHERE a.id=? AND a.user_id=?`, req.AddressID, c.userID).Scan(&email, &keyID)
+		WHERE a.id=? AND a.user_id=? ORDER BY k.key_version DESC LIMIT 1`, req.AddressID, c.userID).Scan(&email, &keyID)
 	if err != nil {
 		return nil, errf(http.StatusUnprocessableEntity, codeInvalidValue, "Unknown address")
 	}

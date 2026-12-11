@@ -72,11 +72,18 @@ const files: Record<string, Buffer> = {
     '/Projects/Deep/a/b/c/notes.txt': Buffer.from('deep notes\n'),
     '/Projects/big.bin': big,
     '/Photos/empty.txt': Buffer.alloc(0),
+    // A photo: the move page shows its thumbnail, made in the browser.
+    '/Photos/dot.png': Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64'),
     '/Photos & Videos/raw.dat': randomBytes(70_000),
 };
 // What the move puts straight into My files.
 const topLevel = ['Projects', 'Photos', 'Photos & Videos', 'Empty folder', 'Readme.md'];
-const folders = ['/Projects/', '/Projects/Deep/', '/Projects/Deep/a/', '/Projects/Deep/a/b/', '/Projects/Deep/a/b/c/', '/Photos/', '/Photos & Videos/', '/Empty folder/'];
+// NC_EXTRA_MB adds a large video, to watch the move page at work.
+const extraMB = Number(process.env.NC_EXTRA_MB || 0);
+if (extraMB > 0) {
+    files['/Videos/Big video.mp4'] = randomBytes(extraMB * 1024 * 1024);
+}
+const folders = ['/Projects/', '/Projects/Deep/', '/Projects/Deep/a/', '/Projects/Deep/a/b/', '/Projects/Deep/a/b/c/', '/Photos/', '/Photos & Videos/', '/Empty folder/', ...(extraMB > 0 ? ['/Videos/'] : [])];
 
 test.describe.configure({ mode: 'serial' });
 
@@ -241,8 +248,11 @@ test('nextcloud: copy, stop in the middle, continue', async () => {
     await page.getByTestId('nextcloud-move').click();
     const progress = page.getByTestId('nextcloud-progress');
     await expect(progress).toBeVisible();
+    // Encryption happens in this tab: the page says so, and to keep it open.
+    await expect(page.getByTestId('nextcloud-keep-open')).toContainText('Keep this tab open');
     // Stop once some files are in, while the large one is still on its way.
     await expect(progress).not.toContainText(`0 of ${Object.keys(files).length} files`, { timeout: 120_000 });
+    await page.screenshot({ path: 'results/nextcloud-moving.png' });
     // A fast machine may finish before the click lands: then there is nothing to stop.
     if (await page.getByTestId('nextcloud-stop').click({ timeout: 10_000 }).then(() => true, () => false)) {
         const continueButton = page.getByTestId('nextcloud-continue');

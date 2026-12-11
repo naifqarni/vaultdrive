@@ -9,8 +9,8 @@ tests are in [deploy/chat](../deploy/chat/README.md).
 
 | Slack idea | vaultdrive Chat |
 | --- | --- |
-| Workspace | The `#vaultdrive` Matrix space; everyone who signs in joins it |
-| Channels | Rooms in the space, encrypted; `#general` is made at install |
+| Workspace | Each organization's own Matrix space, made by Drive with all its members in it |
+| Channels | Rooms in the space, encrypted; each organization's `#general` is made with it |
 | DMs, threads, reactions, files | Element's own, all encrypted |
 
 ## Inside Drive
@@ -37,6 +37,19 @@ chat in that browser. Browsers do not let a framed page from another site ask fo
 notification permission, so Drive asks (a "Turn on notifications" bar on the Chat page) and
 shows them: `vaultdrive-notify.js` gives Element a stand-in `Notification` that hands each one
 to Drive, and reports the unread count for the badge on Chat in the app bar.
+
+## Organizations
+
+The Drive server keeps each organization on the chat server through Synapse's admin API, as
+the chat server's admin bot (`internal/server/chat_org.go`, contract test
+`TestChatOrganizationSync`). When a member signs in to chat (at most once a minute per
+organization, in the background) it makes the organization's space and encrypted
+`#general`, a chat account for every enabled, unsuspended member (named after them, before
+they ever open chat), joins them to both, and removes anyone who left. Chat's user directory
+lists only people who share a room (`search_all_users: false`), so each organization finds
+its own people and no one else's. Drive needs `VAULTDRIVE_CHAT_ADMIN_URL` (Synapse from the
+Drive server, e.g. `http://vaultdrive-synapse:8008`), `VAULTDRIVE_CHAT_ADMIN_TOKEN` (the bot's
+token, `data/bot-token` on the chat server) and `VAULTDRIVE_CHAT_SERVER_NAME`.
 
 ## Sign-in: the Drive account
 

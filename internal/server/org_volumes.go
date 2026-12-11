@@ -232,7 +232,7 @@ func (s *Server) createOrgVolume(c *ctx) (J, error) {
 	}
 	var email, keyID string
 	err = c.db().QueryRow(`SELECT a.email, k.id FROM addresses a JOIN address_keys k ON k.address_id=a.id AND k.is_primary=1
-		WHERE a.id=? AND a.user_id=?`, req.AddressID, c.userID).Scan(&email, &keyID)
+		WHERE a.id=? AND a.user_id=? ORDER BY k.key_version DESC LIMIT 1`, req.AddressID, c.userID).Scan(&email, &keyID)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, errf(http.StatusUnprocessableEntity, codeInvalidValue, "Unknown address")
 	}
@@ -401,7 +401,7 @@ func handOverHeldVolumes(tx *sql.Tx, orgID, userID string) error {
 		err := tx.QueryRow(`SELECT m.id, m.user_id, m.address_id, m.key_packet, k.id FROM members m
 			JOIN org_members o ON o.user_id=m.user_id AND o.org_id=? AND o.role=?
 			JOIN address_keys k ON k.address_id=m.address_id AND k.is_primary=1
-			WHERE m.share_id=? AND m.user_id<>? ORDER BY m.created, m.id LIMIT 1`, orgID, memberRoleAdmin, v.share, userID).
+			WHERE m.share_id=? AND m.user_id<>? ORDER BY m.created, m.id, k.key_version DESC LIMIT 1`, orgID, memberRoleAdmin, v.share, userID).
 			Scan(&memberID, &heir, &addressID, &keyPacket, &keyID)
 		if errors.Is(err, sql.ErrNoRows) {
 			return errHoldsSharedDrive

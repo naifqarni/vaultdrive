@@ -54,6 +54,9 @@ const SERVER_KEY = 'vd-nextcloud-server';
 const FILE_CONCURRENCY = 3;
 const LIST_CONCURRENCY = 4;
 const RETRIES = 3;
+// Files from this size on are read in pieces of RANGE_PIECE (see openFile).
+const RANGED_FROM = 16 * 1024 * 1024;
+const RANGE_PIECE = 8 * 1024 * 1024;
 // Sent with the new state whenever it changes, so the sidebar entry can go once the move is done.
 const STATE_EVENT = 'vd:migration-state';
 
@@ -222,6 +225,110 @@ const useMigrationApi = () => {
         [api]
     );
     return { api, getState, putState };
+};
+
+// ---- Look ----
+
+// Kept quiet and in the app's own style: theme colours only (var(--primary) and the like), so it
+// follows light, dark and the brand's accent; logical properties only, so Arabic mirrors it.
+const MIGRATION_CSS = `
+.vdm-page{padding:1.5rem;max-width:54rem}
+.vdm-head{display:flex;align-items:flex-start;gap:1rem;flex-wrap:wrap}
+.vdm-head h1{font-size:1.2rem;font-weight:600;margin:0}
+.vdm-head p{margin:.1rem 0 0;color:var(--text-weak);font-variant-numeric:tabular-nums}
+.vdm-track{height:.375rem;border-radius:1rem;background:var(--border-weak);overflow:hidden;margin:1.1rem 0 .4rem}
+.vdm-track i{display:block;height:100%;border-radius:1rem;background:var(--primary);transition:width .4s ease}
+.vdm-note{display:flex;align-items:center;gap:.4rem;color:var(--text-weak);font-size:.8125rem}
+.vdm-table{margin-top:1.4rem;list-style:none;padding:0}
+.vdm-row{display:grid;grid-template-columns:2.25rem minmax(0,1fr) 11rem 5.5rem;gap:.75rem;align-items:center;padding:.6rem .25rem;border-bottom:1px solid var(--border-weak);font-size:.875rem}
+.vdm-row.vdm-th{font-size:.8rem;color:var(--text-weak);padding-block:.4rem}
+.vdm-ext{width:2rem;height:2rem;border-radius:.4rem;display:grid;place-items:center;font-size:.55rem;font-weight:700;overflow:hidden}
+.vdm-name{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.vdm-name small{display:block;color:var(--text-weak);font-size:.78rem;overflow:hidden;text-overflow:ellipsis}
+.vdm-st{font-size:.8125rem;color:var(--text-weak);display:flex;align-items:center;gap:.35rem}
+.vdm-st-enc{color:var(--primary)}.vdm-st-ok{color:var(--signal-success)}
+.vdm-mini{height:.2rem;border-radius:1rem;background:var(--border-weak);margin-top:.3rem;overflow:hidden}.vdm-mini i{display:block;height:100%;background:var(--primary);transition:width .4s ease}
+.vdm-size{text-align:end;color:var(--text-weak);font-size:.8125rem;font-variant-numeric:tabular-nums}
+.vdm-more{color:var(--text-weak);font-size:.8125rem;padding:.6rem .25rem}
+.vdm-sum{display:flex;flex-wrap:wrap;gap:.75rem 2.5rem;margin:1.1rem 0 .25rem}
+.vdm-sum b{display:block;font-size:1.15rem;font-weight:600;font-variant-numeric:tabular-nums}.vdm-sum span{color:var(--text-weak);font-size:.8125rem}
+.vdm-spacer{flex:1}
+@media (max-width:40rem){
+ .vdm-page{padding:1rem}
+ .vdm-row{grid-template-columns:2rem minmax(0,1fr) 7.5rem}.vdm-size{display:none}
+}
+`;
+
+const MigrationStyle = () => <style>{MIGRATION_CSS}</style>;
+
+const svgProps = (size: number) => ({
+    width: size,
+    height: size,
+    viewBox: '0 0 24 24',
+    fill: 'none',
+    stroke: 'currentColor',
+    strokeWidth: 1.8,
+    strokeLinecap: 'round' as const,
+    strokeLinejoin: 'round' as const,
+    'aria-hidden': true,
+});
+const LockMark = ({ size = 14 }: { size?: number }) => (
+    <svg {...svgProps(size)}>
+        <rect x="5" y="10.5" width="14" height="10" rx="2.5" />
+        <path d="M8.5 10.5V8a3.5 3.5 0 0 1 7 0v2.5" />
+    </svg>
+);
+const EXT_COLORS: Record<string, string> = {
+    pdf: '#dc2626', doc: '#2563eb', docx: '#2563eb', odt: '#2563eb', txt: '#64748b', md: '#64748b',
+    xls: '#16a34a', xlsx: '#16a34a', ods: '#16a34a', csv: '#16a34a', ppt: '#ea580c', pptx: '#ea580c', odp: '#ea580c',
+    zip: '#d97706', rar: '#d97706', '7z': '#d97706', gz: '#d97706', tar: '#d97706', iso: '#475569', dmg: '#475569',
+    jpg: '#0891b2', jpeg: '#0891b2', png: '#0891b2', gif: '#0891b2', heic: '#0891b2', webp: '#0891b2', svg: '#0891b2',
+    mp4: '#7c3aed', mov: '#7c3aed', mkv: '#7c3aed', avi: '#7c3aed', webm: '#7c3aed', mp3: '#db2777', wav: '#db2777', flac: '#db2777',
+};
+// A file's type, or its thumbnail when one was made on the way.
+const FileBadge = ({ name, thumb }: { name: string; thumb?: string }) => {
+    if (thumb) {
+        return <img className="vdm-ext" src={thumb} alt="" style={{ objectFit: 'cover' }} />;
+    }
+    const dot = name.lastIndexOf('.');
+    const ext = dot > 0 ? name.slice(dot + 1).toLowerCase() : '';
+    const color = EXT_COLORS[ext] || '#64748b';
+    return (
+        <span className="vdm-ext" style={{ background: `${color}1f`, color }} aria-hidden>
+            {(ext || '•').slice(0, 4).toUpperCase()}
+        </span>
+    );
+};
+
+const folderOf = (path: string) => path.slice(1, Math.max(1, path.lastIndexOf('/'))).split('/').join(' / ');
+
+// Thumbnails for photos, made on this device from the bytes on their way (never sent anywhere).
+const THUMB_TYPES = /^image\/(jpeg|png|gif|webp)$/;
+const THUMB_MAX_BYTES = 25 * 1024 * 1024;
+const makeThumb = async (stream: ReadableStream<Uint8Array<ArrayBuffer>>, type: string) => {
+    const blob = await new Response(stream).blob();
+    const bitmap = await createImageBitmap(new Blob([blob], { type }), { resizeWidth: 64, resizeQuality: 'medium' });
+    const canvas = document.createElement('canvas');
+    canvas.width = 64;
+    canvas.height = 64;
+    const ctx = canvas.getContext('2d')!;
+    const s = Math.min(bitmap.width, bitmap.height);
+    ctx.drawImage(bitmap, (bitmap.width - s) / 2, (bitmap.height - s) / 2, s, s, 0, 0, 64, 64);
+    bitmap.close();
+    return canvas.toDataURL('image/jpeg', 0.7);
+};
+
+// A duration in words, rounded the way a person would say it.
+const durationText = (seconds: number) => {
+    if (seconds < 60) {
+        return c('vd:Migration').t`less than a minute left`;
+    }
+    const minutes = Math.round(seconds / 60);
+    if (minutes < 60) {
+        return c('vd:Migration').ngettext(msgid`about ${minutes} minute left`, `about ${minutes} minutes left`, minutes);
+    }
+    const hours = Math.floor(minutes / 60);
+    const rest = minutes % 60;
+    return c('vd:Migration').t`about ${hours} h ${rest} min left`;
 };
 
 // ---- First sign-in prompt ----
@@ -436,8 +543,17 @@ type Progress = {
     skippedFiles: number;
     sharesDone: number;
     sharesSkipped: number;
-    current: string[];
+    // Bytes actually sent this run (not counting files skipped as already here): the speed.
+    sentBytes: number;
+    // The files on their way, and the last ones done.
+    current: ActiveFile[];
+    recent: { path: string; name: string; size: number; skipped: boolean; thumb?: string }[];
+    startedAt: number;
+    finishedAt: number;
 };
+
+type ActiveFile = { path: string; name: string; size: number; uploaded: number; started: boolean; thumb?: string };
+const RECENT_FILES = 5;
 
 const emptyProgress = (): Progress => ({
     folders: 0,
@@ -448,7 +564,11 @@ const emptyProgress = (): Progress => ({
     skippedFiles: 0,
     sharesDone: 0,
     sharesSkipped: 0,
+    sentBytes: 0,
     current: [],
+    recent: [],
+    startedAt: 0,
+    finishedAt: 0,
 });
 
 const MigrationView = () => {
@@ -482,6 +602,7 @@ const MigrationView = () => {
     const abort = useRef<AbortController>();
     const prog = useRef<Progress>(emptyProgress());
     const lastReport = useRef(0);
+    const thumbs = useRef(new Map<string, string>());
 
     const hasRecoveryPhrase = user?.MnemonicStatus === MNEMONIC_STATUS.SET;
 
@@ -493,7 +614,7 @@ const MigrationView = () => {
                 setNcServer((v) => s.ServerURL || v);
                 if (s.State === 'done') {
                     setPhase('done');
-                    setProgress((p) => ({ ...p, files: s.Files, doneFiles: s.DoneFiles, doneBytes: s.DoneBytes, bytes: s.Bytes, sharesDone: s.SharesDone, sharesSkipped: s.SharesSkipped }));
+                    setProgress((p) => ({ ...p, folders: s.Folders, files: s.Files, doneFiles: s.DoneFiles, doneBytes: s.DoneBytes, bytes: s.Bytes, sharesDone: s.SharesDone, sharesSkipped: s.SharesSkipped }));
                 }
             })
             .catch((e) => setError(errorText(e)));
@@ -502,7 +623,7 @@ const MigrationView = () => {
 
     const bump = useCallback((change: (p: Progress) => void) => {
         change(prog.current);
-        setProgress({ ...prog.current, current: [...prog.current.current] });
+        setProgress({ ...prog.current, current: prog.current.current.map((a) => ({ ...a })), recent: [...prog.current.recent] });
     }, []);
 
     const report = useCallback(
@@ -784,11 +905,11 @@ const MigrationView = () => {
     };
 
     // fetchFile gets one file from Nextcloud through the relay, refreshing the session once if it expired.
-    const fetchFile = async (item: NCItem, signal: AbortSignal) => {
+    const fetchFile = async (item: NCItem, signal: AbortSignal, range?: string) => {
         const url = `${API_PREFIX}${BASE}/file?User=${encodeURIComponent(auth!.user)}&Path=${encodeURIComponent(item.Path)}`;
         const go = () =>
             fetch(url, {
-                headers: { 'x-pm-uid': authentication.UID, ...authHeader(auth!) },
+                headers: { 'x-pm-uid': authentication.UID, ...authHeader(auth!), ...(range ? { Range: range } : {}) },
                 credentials: 'include',
                 signal,
             });
@@ -809,6 +930,65 @@ const MigrationView = () => {
         return resp;
     };
 
+    // openFile reads one file from the old drive. A large file is read a piece at a time, each piece
+    // asked for only when the upload is ready for it: a download left waiting on a slow upload
+    // stalls (the browser stops reading it) and the proxies in between end it, so no download is
+    // ever left open and idle.
+    const openFile = async (item: NCItem, signal: AbortSignal): Promise<ReadableStream<Uint8Array<ArrayBuffer>>> => {
+        if (item.Size < RANGED_FROM) {
+            return (await fetchFile(item, signal)).body as ReadableStream<Uint8Array<ArrayBuffer>>;
+        }
+        const piece = async (offset: number) => {
+            const end = Math.min(item.Size, offset + RANGE_PIECE) - 1;
+            for (let attempt = 1; ; attempt++) {
+                try {
+                    const resp = await fetchFile(item, signal, `bytes=${offset}-${end}`);
+                    if (resp.status !== 206) {
+                        return { whole: resp };
+                    }
+                    const buf = new Uint8Array(await resp.arrayBuffer());
+                    if (buf.length !== end - offset + 1) {
+                        throw new Error(c('vd:Migration').t`The old drive sent less than asked for`);
+                    }
+                    return { buf };
+                } catch (e) {
+                    if (signal.aborted || attempt >= RETRIES) {
+                        throw e;
+                    }
+                    await sleep(1000 * attempt);
+                }
+            }
+        };
+        const first = await piece(0);
+        if (first.whole) {
+            // No ranges there: the whole file in one go.
+            return first.whole.body as ReadableStream<Uint8Array<ArrayBuffer>>;
+        }
+        let offset = 0;
+        let pending: Uint8Array<ArrayBuffer> | undefined = first.buf;
+        return new ReadableStream<Uint8Array<ArrayBuffer>>(
+            {
+                pull: async (controller) => {
+                    if (!pending) {
+                        if (offset >= item.Size) {
+                            controller.close();
+                            return;
+                        }
+                        const next = await piece(offset);
+                        if (!next.buf) {
+                            throw new Error(c('vd:Migration').t`The old drive stopped answering in pieces`);
+                        }
+                        pending = next.buf;
+                    }
+                    offset += pending.length;
+                    controller.enqueue(pending);
+                    pending = undefined;
+                },
+            },
+            { highWaterMark: 0 }
+        );
+    };
+
     const uploadOne = async (item: NCItem, parentUid: string, signal: AbortSignal) => {
         const kids = await children(parentUid);
         const existing = kids.get(item.Name);
@@ -823,7 +1003,7 @@ const MigrationView = () => {
         };
         let started = 0;
         const run = async (overrideDraft: boolean) => {
-            const resp = await fetchFile(item, signal);
+            let body = await openFile(item, signal);
             const drive = getDrive();
             const uploader =
                 existing && existing.type === NodeType.File
@@ -834,9 +1014,39 @@ const MigrationView = () => {
                           { ...metadata, overrideExistingDraftByOtherClient: overrideDraft },
                           signal
                       );
-            const controller = await uploader.uploadFromStream(resp.body!, [], (uploaded) => {
+            bump((p) => {
+                const a = p.current.find((x) => x.path === item.Path);
+                if (a) {
+                    a.started = true;
+                }
+            });
+            if (THUMB_TYPES.test(item.MIMEType) && item.Size <= THUMB_MAX_BYTES && typeof createImageBitmap === 'function') {
+                const [up, look] = body.tee();
+                body = up;
+                void makeThumb(look, item.MIMEType)
+                    .then((thumb) =>
+                        bump((p) => {
+                            thumbs.current.set(item.Path, thumb);
+                            const a = p.current.find((x) => x.path === item.Path);
+                            if (a) {
+                                a.thumb = thumb;
+                            }
+                            const r = p.recent.find((x) => x.path === item.Path);
+                            if (r) {
+                                r.thumb = thumb;
+                            }
+                        })
+                    )
+                    .catch(() => undefined);
+            }
+            const controller = await uploader.uploadFromStream(body, [], (uploaded) => {
                 bump((p) => {
                     p.doneBytes += uploaded - started;
+                    p.sentBytes += uploaded - started;
+                    const a = p.current.find((x) => x.path === item.Path);
+                    if (a) {
+                        a.uploaded = uploaded;
+                    }
                 });
                 started = uploaded;
             });
@@ -890,7 +1100,11 @@ const MigrationView = () => {
             p.sharesDone = 0;
             p.sharesSkipped = 0;
         }
-        bump(() => undefined);
+        bump((q) => {
+            q.sentBytes = 0;
+            q.startedAt = q.startedAt && only ? q.startedAt : Date.now();
+            q.finishedAt = 0;
+        });
         await report(true, { State: 'in_progress' });
         const failed: Failure[] = only ? failures.filter((f) => !only.has(f.path)) : [];
         try {
@@ -919,13 +1133,17 @@ const MigrationView = () => {
                     failed.push({ path: item.Path, error: c('vd:Migration').t`Its folder could not be made` });
                     return;
                 }
-                bump((q) => q.current.push(item.Path));
+                bump((q) => q.current.push({ path: item.Path, name: item.Name, size: item.Size, uploaded: 0, started: false }));
                 try {
                     for (let attempt = 1; ; attempt++) {
                         try {
                             const result = await uploadOne(item, parent, ac.signal);
                             bump((q) => {
                                 q.doneFiles++;
+                                q.recent = [
+                                    { path: item.Path, name: item.Name, size: item.Size, skipped: result === 'skipped', thumb: thumbs.current.get(item.Path) },
+                                    ...q.recent,
+                                ].slice(0, RECENT_FILES);
                                 if (result === 'skipped') {
                                     q.skippedFiles++;
                                     q.doneBytes += item.Size;
@@ -945,7 +1163,7 @@ const MigrationView = () => {
                     }
                 } finally {
                     bump((q) => {
-                        q.current = q.current.filter((x) => x !== item.Path);
+                        q.current = q.current.filter((x) => x.path !== item.Path);
                     });
                     void report();
                 }
@@ -1033,16 +1251,55 @@ const MAX_LINK_LIFETIME = 90 * 24 * 60 * 60 * 1000 - 60 * 60 * 1000;
         setSkippedShares(skipped);
         setNoEmailShares(noEmail);
         await report(true, { State: 'done' });
+        // The sidebar entry goes now, even if that report did not get through.
+        window.dispatchEvent(new CustomEvent(STATE_EVENT, { detail: { ...server, Available: true, State: 'done' } }));
         // Leave no access to Nextcloud behind.
         if (auth.fromLoginFlow) {
             await relay('disconnect').catch(() => undefined);
         }
         saveAuth(undefined);
         setAuth(undefined);
+        bump((q) => {
+            q.finishedAt = Date.now();
+        });
         setPhase('done');
     };
 
     const stop = () => abort.current?.abort();
+
+    // The speed, over the last 20 seconds of bytes actually sent, for the time left.
+    const [rate, setRate] = useState(0);
+    const samples = useRef<{ t: number; b: number }[]>([]);
+    useEffect(() => {
+        samples.current = [];
+        setRate(0);
+        if (phase !== 'moving') {
+            return;
+        }
+        const id = setInterval(() => {
+            const now = Date.now();
+            const b = prog.current.sentBytes;
+            samples.current = [...samples.current, { t: now, b }].filter((x) => now - x.t <= 20_000);
+            const first = samples.current[0];
+            if (first && now - first.t >= 3000) {
+                setRate(Math.max(0, (b - first.b) / ((now - first.t) / 1000)));
+            }
+        }, 1000);
+        return () => clearInterval(id);
+    }, [phase]);
+
+    // Closing the tab stops the move (it carries on at the next visit): the browser asks first.
+    useEffect(() => {
+        if (phase !== 'moving' && phase !== 'shares' && phase !== 'scan') {
+            return;
+        }
+        const warn = (e: BeforeUnloadEvent) => {
+            e.preventDefault();
+            e.returnValue = '';
+        };
+        window.addEventListener('beforeunload', warn);
+        return () => window.removeEventListener('beforeunload', warn);
+    }, [phase]);
 
     const pct = progress.bytes ? Math.min(100, Math.round((progress.doneBytes / progress.bytes) * 100)) : 0;
     const failedPaths = useMemo(() => new Set(failures.map((f) => f.path)), [failures]);
@@ -1068,6 +1325,8 @@ const MAX_LINK_LIFETIME = 90 * 24 * 60 * 60 * 1000 - 60 * 60 * 1000;
     const lastDone = server.DoneFiles;
     const lastTotal = server.Files;
     const ncName = auth?.displayName || auth?.login || '';
+    const etaSeconds = rate > 0 ? Math.max(0, (progress.bytes - progress.doneBytes) / rate) : undefined;
+    const olderDone = Math.max(0, progress.doneFiles - progress.recent.length);
     const copiedText = c('vd:Migration').ngettext(
         msgid`${doneCount} of ${fileCount} file copied (${doneSize}).`,
         `${doneCount} of ${fileCount} files copied (${doneSize}).`,
@@ -1088,7 +1347,8 @@ const MAX_LINK_LIFETIME = 90 * 24 * 60 * 60 * 1000 - 60 * 60 * 1000;
         <>
             <ToolbarRow titleArea={<span className="text-strong pl-1">{c('vd:Migration').t`Move from old drive`}</span>} toolbar={null} />
             <div className="flex-1 overflow-auto px-4 pb-4" data-testid="nextcloud-migration">
-                <div style={{ maxWidth: '44rem' }}>
+                <MigrationStyle />
+                <div style={{ maxWidth: '54rem' }}>
                     {error && (
                         <p className="color-danger" role="alert" data-testid="nextcloud-error">
                             {error}
@@ -1309,65 +1569,153 @@ const MAX_LINK_LIFETIME = 90 * 24 * 60 * 60 * 1000 - 60 * 60 * 1000;
                     )}
 
                     {(phase === 'moving' || phase === 'paused' || phase === 'shares') && (
-                        <section data-testid="nextcloud-progress">
-                            <h2 className="text-lg text-bold">
+                        <section className="pt-2" data-testid="nextcloud-progress">
+                            <div className="vdm-head">
+                                <div className="flex-1">
+                                    <h1>
+                                        {phase === 'paused'
+                                            ? c('vd:Migration').t`Move paused`
+                                            : phase === 'shares'
+                                              ? c('vd:Migration').t`Sharing as in your old drive`
+                                              : c('vd:Migration').t`Moving files from your old drive`}
+                                    </h1>
+                                    <p>
+                                        {doneText} · {doneSize} / {totalSize}
+                                        {phase === 'moving' && etaSeconds !== undefined && ` · ${durationText(etaSeconds)}`}
+                                    </p>
+                                </div>
+                                {phase === 'moving' && (
+                                    <Button onClick={stop} data-testid="nextcloud-stop">
+                                        {c('vd:Migration').t`Pause`}
+                                    </Button>
+                                )}
+                                {phase === 'paused' && (
+                                    <Button color="norm" onClick={() => void move()} data-testid="nextcloud-continue">
+                                        {c('vd:Migration').t`Continue`}
+                                    </Button>
+                                )}
+                            </div>
+                            <div
+                                className="vdm-track"
+                                role="progressbar"
+                                aria-valuemin={0}
+                                aria-valuemax={100}
+                                aria-valuenow={pct}
+                                aria-label={c('vd:Migration').t`Progress`}
+                            >
+                                <i style={{ width: `${pct}%` }} />
+                            </div>
+                            <p className="vdm-note m-0" data-testid="nextcloud-keep-open">
+                                <LockMark size={12} />
                                 {phase === 'paused'
-                                    ? c('vd:Migration').t`Stopped`
-                                    : phase === 'shares'
-                                      ? c('vd:Migration').t`Sharing as in your old drive`
-                                      : c('vd:Migration').t`Copying your files`}
-                            </h2>
-                            <progress className="w-full" max={100} value={pct} aria-label={c('vd:Migration').t`Progress`} />
-                            <p>
-                                {doneText} · {humanSize({ bytes: progress.doneBytes })} / {humanSize({ bytes: progress.bytes })} · {pct}%
+                                    ? c('vd:Migration').t`Files are encrypted on this device. What was already moved is kept: continue at any time.`
+                                    : c('vd:Migration').t`Files are encrypted on this device. Keep this tab open until the move is complete.`}
                             </p>
-                            {progress.current.length > 0 && (
-                                <ul className="color-weak text-sm unstyled m-0">
-                                    {progress.current.map((p) => (
-                                        <li key={p} className="text-ellipsis">
-                                            {p}
+                            {(progress.current.length > 0 || progress.recent.length > 0) && (
+                                <ul className="vdm-table" data-testid="nextcloud-current">
+                                    <li className="vdm-row vdm-th" aria-hidden>
+                                        <span />
+                                        <span>{c('vd:Migration').t`Name`}</span>
+                                        <span>{c('vd:Migration').t`Status`}</span>
+                                        <span className="vdm-size">{c('vd:Migration').t`Size`}</span>
+                                    </li>
+                                    {progress.current.map((a) => {
+                                        const filePct = a.size ? Math.min(100, Math.round((a.uploaded / a.size) * 100)) : 0;
+                                        return (
+                                            <li key={a.path} className="vdm-row">
+                                                <FileBadge name={a.name} thumb={a.thumb} />
+                                                <div className="vdm-name">
+                                                    {a.name}
+                                                    <small>{folderOf(a.path)}</small>
+                                                </div>
+                                                {a.started ? (
+                                                    <div>
+                                                        <div className="vdm-st vdm-st-enc">
+                                                            <LockMark size={12} />{' '}
+                                                            {filePct > 0
+                                                                ? c('vd:Migration').t`Encrypting ${filePct}%`
+                                                                : c('vd:Migration').t`Encrypting`}
+                                                        </div>
+                                                        <div className="vdm-mini">
+                                                            <i style={{ width: `${filePct}%` }} />
+                                                        </div>
+                                                    </div>
+                                                ) : (
+                                                    <div className="vdm-st">{c('vd:Migration').t`Waiting`}</div>
+                                                )}
+                                                <div className="vdm-size">{humanSize({ bytes: a.size })}</div>
+                                            </li>
+                                        );
+                                    })}
+                                    {progress.recent.map((r) => (
+                                        <li key={r.path} className="vdm-row">
+                                            <FileBadge name={r.name} thumb={r.thumb} />
+                                            <div className="vdm-name">
+                                                {r.name}
+                                                <small>{folderOf(r.path)}</small>
+                                            </div>
+                                            <div className="vdm-st vdm-st-ok">
+                                                ✓ {r.skipped ? c('vd:Migration').t`Already here` : c('vd:Migration').t`Done`}
+                                            </div>
+                                            <div className="vdm-size">{humanSize({ bytes: r.size })}</div>
                                         </li>
                                     ))}
                                 </ul>
                             )}
-                            {phase === 'moving' && (
-                                <Button className="mt-4" onClick={stop} data-testid="nextcloud-stop">
-                                    {c('vd:Migration').t`Stop`}
-                                </Button>
-                            )}
-                            {phase === 'paused' && (
-                                <Button className="mt-4" color="norm" onClick={() => void move()} data-testid="nextcloud-continue">
-                                    {c('vd:Migration').t`Continue`}
-                                </Button>
+                            {olderDone > 0 && (
+                                <p className="vdm-more m-0">{c('vd:Migration').t`and ${olderDone} more done`}</p>
                             )}
                         </section>
                     )}
 
                     {phase === 'done' && (
-                        <section data-testid="nextcloud-done">
-                            <h2 className="text-lg text-bold">{c('vd:Migration').t`Your files are here`}</h2>
-                            <p>
-                                {copiedText} {sharesDone > 0 && sharesText}
-                            </p>
-                            {progress.skippedFiles > 0 && (
-                                <p className="color-weak">
-                                    {c('vd:Migration').t`${skippedCount} files were already here and were skipped.`}
-                                </p>
-                            )}
-                            <div className="flex gap-2">
-                                <Button color="norm" onClick={() => navigate('/')} data-testid="nextcloud-open">
-                                    {c('vd:Migration').t`Go to My files`}
-                                </Button>
+                        <section className="pt-2" data-testid="nextcloud-done">
+                            <div className="vdm-head">
+                                <div className="flex-1">
+                                    <h1>{c('vd:Migration').t`Move complete`}</h1>
+                                    <p>{c('vd:Migration').t`Your files are in My files, in the same folders as in your old drive.`}</p>
+                                </div>
                                 <Button onClick={() => setPhase(auth ? 'scan' : 'connect')} data-testid="nextcloud-again">
                                     {c('vd:Migration').t`Copy again`}
                                 </Button>
+                                <Button color="norm" onClick={() => navigate('/')} data-testid="nextcloud-open">
+                                    {c('vd:Migration').t`Open My files`}
+                                </Button>
                             </div>
+                            <div className="vdm-sum">
+                                <div>
+                                    <b>{fileCount}</b>
+                                    <span>{c('vd:Migration').t`Files`}</span>
+                                </div>
+                                <div>
+                                    <b>{folderCount}</b>
+                                    <span>{c('vd:Migration').t`Folders`}</span>
+                                </div>
+                                <div>
+                                    <b>{totalSize}</b>
+                                    <span>{c('vd:Migration').t`Total size`}</span>
+                                </div>
+                                <div>
+                                    <b>{sharesDone}</b>
+                                    <span>{c('vd:Migration').t`Shares made again`}</span>
+                                </div>
+                            </div>
+                            <p className="color-weak">
+                                {copiedText} {sharesDone > 0 && sharesText}{' '}
+                                {progress.skippedFiles > 0 &&
+                                    c('vd:Migration').t`${skippedCount} files were already here and were skipped.`}
+                            </p>
+                            <p className="vdm-note">
+                                <LockMark size={12} />
+                                {c('vd:Migration')
+                                    .t`All files were encrypted on this device. The access to your old drive was removed.`}
+                            </p>
                         </section>
                     )}
 
                     {failures.length > 0 && phase !== 'moving' && (
                         <section className="mt-6" data-testid="nextcloud-failures">
-                            <h3 className="text-bold">{c('vd:Migration').t`Not copied`}</h3>
+                            <h3 className="text-rg text-bold">{c('vd:Migration').t`Not copied`}</h3>
                             <ul className="text-sm">
                                 {failures.map((f) => (
                                     <li key={f.path}>
@@ -1385,7 +1733,7 @@ const MAX_LINK_LIFETIME = 90 * 24 * 60 * 60 * 1000 - 60 * 60 * 1000;
 
                     {noEmailShares.length > 0 && (
                         <section className="mt-6" data-testid="nextcloud-no-email-shares">
-                            <h3 className="text-bold">{c('vd:Migration').t`People to share with again`}</h3>
+                            <h3 className="text-rg text-bold">{c('vd:Migration').t`People to share with again`}</h3>
                             <p className="mt-0 color-weak">
                                 {c('vd:Migration')
                                     .t`These people had no email address in your old drive, so they could not be found here. Share with them again once they have an account.`}
@@ -1402,7 +1750,7 @@ const MAX_LINK_LIFETIME = 90 * 24 * 60 * 60 * 1000 - 60 * 60 * 1000;
 
                     {skippedShares.length > 0 && (
                         <section className="mt-6" data-testid="nextcloud-skipped-shares">
-                            <h3 className="text-bold">{c('vd:Migration').t`Shares to make again by hand`}</h3>
+                            <h3 className="text-rg text-bold">{c('vd:Migration').t`Shares to make again by hand`}</h3>
                             <ul className="text-sm">
                                 {skippedShares.map((s, i) => (
                                     <li key={`${s.path}-${i}`}>

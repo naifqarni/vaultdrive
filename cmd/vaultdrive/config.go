@@ -26,6 +26,9 @@ var configKeys = map[string]bool{
 	"VAULTDRIVE_BACKUP_KEEP_WEEKLY":      true,
 	"VAULTDRIVE_CHAT_SECRET":             true,
 	"VAULTDRIVE_CHAT_URL":                true,
+	"VAULTDRIVE_CHAT_ADMIN_URL":          true,
+	"VAULTDRIVE_CHAT_ADMIN_TOKEN":        true,
+	"VAULTDRIVE_CHAT_SERVER_NAME":        true,
 	"VAULTDRIVE_EVENT_RETENTION":         true,
 	"VAULTDRIVE_LICENSE_FILE":            true,
 	"VAULTDRIVE_LICENSE_PUBLIC_KEY":      true,
@@ -90,6 +93,7 @@ var configKeys = map[string]bool{
 	"VAULTDRIVE_KEYCLOAK_CLIENT_ID":      true,
 	"VAULTDRIVE_KEYCLOAK_CLIENT_SECRET":  true,
 	"VAULTDRIVE_KEYCLOAK_LOGIN_THEME":    true,
+	"VAULTDRIVE_CRYPTO_PROFILE":          true,
 }
 
 // configPath returns the config file named by -config in args, or by

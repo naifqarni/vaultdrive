@@ -216,6 +216,7 @@ func (s *Server) listSessions(c *ctx) (J, error) {
 		out = append(out, J{
 			"UID": uid, "CreateTime": created, "ClientID": clientID, "LocalizedClientName": clientName,
 			"MemberID": nil, "Revocable": revocable, "Current": uid == c.uid, "ParentUID": nilIfEmpty(parent),
+			"PgpV6Capable": pgpV6Capable(appVersion),
 		})
 	}
 	return J{"Sessions": out}, rows.Err()

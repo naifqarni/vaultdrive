@@ -36,7 +36,11 @@ type Client struct {
 	ClientID, Secret string
 	// LoginTheme, when set, is given to every new realm.
 	LoginTheme string
-	HTTP       *http.Client
+	// SMTP is the mail server realms send their emails through (Keycloak's
+	// smtpServer keys: host, port, from, auth, user, password, ssl,
+	// starttls). Empty means realms send no email.
+	SMTP map[string]string
+	HTTP *http.Client
 
 	mu     sync.Mutex
 	token  string
@@ -109,27 +113,58 @@ func (c *Client) accessToken(ctx context.Context) (string, error) {
 	return c.token, nil
 }
 
+// forgetToken makes the next request sign in again.
+func (c *Client) forgetToken() {
+	c.mu.Lock()
+	c.token = ""
+	c.mu.Unlock()
+}
+
 // do sends an admin API request. in is sent as JSON when not nil, out is
 // filled from the answer when not nil. It returns the answer's Location.
+//
+// A token can lack rights it should have: on some Keycloak versions, one
+// signed before a realm was made gets 403 in that realm. So a 403 is tried
+// once more with a new token.
 func (c *Client) do(ctx context.Context, method, p string, in, out any) (string, error) {
-	tok, err := c.accessToken(ctx)
-	if err != nil {
-		return "", err
-	}
-	var body io.Reader
+	var payload []byte
 	if in != nil {
 		b, err := json.Marshal(in)
 		if err != nil {
 			return "", err
 		}
-		body = bytes.NewReader(b)
+		payload = b
+	}
+	for try := 0; ; try++ {
+		loc, err := c.doOnce(ctx, method, p, in != nil, payload, out)
+		if errors.Is(err, errForbidden) && try == 0 {
+			c.forgetToken()
+			continue
+		}
+		if errors.Is(err, errForbidden) {
+			return "", fmt.Errorf("keycloak: %s %s answered 403: the service account may not do this", method, p)
+		}
+		return loc, err
+	}
+}
+
+var errForbidden = errors.New("keycloak: forbidden")
+
+func (c *Client) doOnce(ctx context.Context, method, p string, hasBody bool, payload []byte, out any) (string, error) {
+	tok, err := c.accessToken(ctx)
+	if err != nil {
+		return "", err
+	}
+	var body io.Reader
+	if hasBody {
+		body = bytes.NewReader(payload)
 	}
 	req, err := http.NewRequestWithContext(ctx, method, strings.TrimRight(c.URL, "/")+"/admin"+p, body)
 	if err != nil {
 		return "", err
 	}
 	req.Header.Set("Authorization", "Bearer "+tok)
-	if in != nil {
+	if hasBody {
 		req.Header.Set("Content-Type", "application/json")
 	}
 	res, err := c.httpClient().Do(req)
@@ -137,6 +172,9 @@ func (c *Client) do(ctx context.Context, method, p string, in, out any) (string,
 		return "", fmt.Errorf("keycloak: %w", err)
 	}
 	defer res.Body.Close()
+	if res.StatusCode == http.StatusForbidden {
+		return "", errForbidden
+	}
 	switch {
 	case res.StatusCode == http.StatusNotFound:
 		return "", ErrNotFound
@@ -210,9 +248,14 @@ func (c *Client) CreateRealm(ctx context.Context, s RealmSpec) error {
 	if c.LoginTheme != "" {
 		rep["loginTheme"] = c.LoginTheme
 	}
+	if len(c.SMTP) > 0 {
+		rep["smtpServer"] = c.SMTP
+	}
 	if _, err := c.do(ctx, http.MethodPost, "/realms", rep, nil); err != nil {
 		return err
 	}
+	// The token we hold may have no rights in the new realm yet.
+	c.forgetToken()
 	if s.TwoFactor {
 		return c.SetTwoFactor(ctx, s.Name, true)
 	}
@@ -341,8 +384,9 @@ type User struct {
 }
 
 // CreateUser makes an enabled user whose email is verified, with a
-// temporary password they must change at their first sign-in. It returns
-// the user's ID.
+// temporary password they must change at their first sign-in, or with no
+// password when temporaryPassword is empty (SendSetupEmail lets them choose
+// one). It returns the user's ID.
 func (c *Client) CreateUser(ctx context.Context, realm string, u User, temporaryPassword string) (string, error) {
 	u.Enabled, u.EmailVerified = true, true
 	if u.Username == "" {
@@ -351,7 +395,9 @@ func (c *Client) CreateUser(ctx context.Context, realm string, u User, temporary
 	rep := map[string]any{
 		"username": u.Username, "email": u.Email, "firstName": u.FirstName, "lastName": u.LastName,
 		"enabled": true, "emailVerified": true,
-		"credentials": []map[string]any{{"type": "password", "value": temporaryPassword, "temporary": true}},
+	}
+	if temporaryPassword != "" {
+		rep["credentials"] = []map[string]any{{"type": "password", "value": temporaryPassword, "temporary": true}}
 	}
 	loc, err := c.do(ctx, http.MethodPost, rp(realm, "users"), rep, nil)
 	if err != nil {
@@ -433,4 +479,43 @@ func (c *Client) Users(ctx context.Context, realm string) ([]User, error) {
 			return all, nil
 		}
 	}
+}
+
+// SetEnabled lets a user sign in again, or stops them.
+func (c *Client) SetEnabled(ctx context.Context, realm, userID string, on bool) error {
+	_, err := c.do(ctx, http.MethodPut, rp(realm, "users", userID), map[string]any{"enabled": on}, nil)
+	return err
+}
+
+// DeleteUser deletes a user. A user that is already gone is not an error.
+func (c *Client) DeleteUser(ctx context.Context, realm, userID string) error {
+	_, err := c.do(ctx, http.MethodDelete, rp(realm, "users", userID), nil, nil)
+	if errors.Is(err, ErrNotFound) {
+		return nil
+	}
+	return err
+}
+
+// ErrNoMail is returned by SendSetupEmail when Client.SMTP is empty.
+var ErrNoMail = errors.New("keycloak: no mail server is set up")
+
+// SendSetupEmail emails a user a link to choose their password (and set up
+// two-factor when the realm asks for it). The link works for lifespan, and
+// ends at redirectURI, which must be one of clientID's redirect addresses.
+// The realm's mail server is set to Client.SMTP first, so realms made
+// before it was set send mail too.
+func (c *Client) SendSetupEmail(ctx context.Context, realm, userID, clientID, redirectURI string, lifespan time.Duration) error {
+	if len(c.SMTP) == 0 {
+		return ErrNoMail
+	}
+	if _, err := c.do(ctx, http.MethodPut, rp(realm), map[string]any{"smtpServer": c.SMTP}, nil); err != nil {
+		return err
+	}
+	q := url.Values{"lifespan": {fmt.Sprint(int(lifespan.Seconds()))}}
+	if clientID != "" && redirectURI != "" {
+		q.Set("client_id", clientID)
+		q.Set("redirect_uri", redirectURI)
+	}
+	_, err := c.do(ctx, http.MethodPut, rp(realm, "users", userID, "execute-actions-email")+"?"+q.Encode(), []string{"UPDATE_PASSWORD"}, nil)
+	return err
 }

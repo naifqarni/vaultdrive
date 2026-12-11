@@ -779,7 +779,7 @@ func (s *Server) createPhotoVolume(c *ctx) (J, error) {
 	}
 	var email, keyID string
 	err := c.db().QueryRow(`SELECT a.email, k.id FROM addresses a JOIN address_keys k ON k.address_id=a.id AND k.is_primary=1
-		WHERE a.id=? AND a.user_id=?`, sh.AddressID, c.userID).Scan(&email, &keyID)
+		WHERE a.id=? AND a.user_id=? ORDER BY k.key_version DESC LIMIT 1`, sh.AddressID, c.userID).Scan(&email, &keyID)
 	email = publicEmail(email) // a guest's address, as the clients know it (guests.go)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, errf(http.StatusUnprocessableEntity, codeInvalidValue, "Unknown address")
