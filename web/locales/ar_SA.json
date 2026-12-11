@@ -15899,8 +15899,8 @@
 "Link code copied": [
 "تم نسخ رمز الربط"
 ],
-"Members of both organizations stop finding each other, and new shares with ${ name } are refused. What is already shared stays shared until its owner stops sharing it.": [
-"لن يعود أعضاء المؤسستين يجدون بعضهم، وستُرفض المشاركات الجديدة مع ${ name }. يبقى ما شورك سابقًا مشتركًا حتى يوقف مالكه المشاركة."
+"Members of both organizations stop finding each other, and new shares with ${ name } are refused. What either side shared with the other is taken back.": [
+"لن يعود أعضاء المؤسستين يجدون بعضهم، وستُرفض المشاركات الجديدة مع ${ name }. ويُسحب ما شاركه كل طرف مع الآخر."
 ],
 "Not linked with any organization yet.": [
 "لا يوجد ارتباط بأي مؤسسة بعد."

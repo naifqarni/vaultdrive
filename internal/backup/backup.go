@@ -99,6 +99,8 @@ func (o *Options) log() *slog.Logger {
 // dir, while the server keeps running. Running it again into the same
 // directory replaces the database and copies only new blocks.
 func Snapshot(ctx context.Context, st *store.Store, src blobstore.Store, dir string, opt Options) (*Manifest, error) {
+	// A backup copies every organization's data.
+	ctx = store.System(ctx, "backup")
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return nil, err
 	}
