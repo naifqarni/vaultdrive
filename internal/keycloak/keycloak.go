@@ -434,37 +434,6 @@ func (c *Client) ResetPassword(ctx context.Context, realm, userID, temporaryPass
 	return err
 }
 
-// realmAdminRoles are what a customer's administrator gets in their realm:
-// they manage its users and see its settings and sign-in events, and cannot
-// change its clients or delete it.
-var realmAdminRoles = []string{"manage-users", "view-users", "query-users", "query-groups", "view-realm", "view-events"}
-
-// GrantRealmAdmin gives a user the right to manage the realm's users in its
-// admin console.
-func (c *Client) GrantRealmAdmin(ctx context.Context, realm, userID string) error {
-	mgmt, err := c.clientUUID(ctx, realm, "realm-management")
-	if err != nil {
-		return err
-	}
-	var roles []map[string]any
-	if _, err := c.do(ctx, http.MethodGet, rp(realm, "clients", mgmt, "roles"), nil, &roles); err != nil {
-		return err
-	}
-	var grant []map[string]any
-	for _, r := range roles {
-		for _, want := range realmAdminRoles {
-			if r["name"] == want {
-				grant = append(grant, r)
-			}
-		}
-	}
-	if len(grant) == 0 {
-		return errors.New("keycloak: the realm has no realm-management roles")
-	}
-	_, err = c.do(ctx, http.MethodPost, rp(realm, "users", userID, "role-mappings", "clients", mgmt), grant, nil)
-	return err
-}
-
 // Users lists every user of the realm.
 func (c *Client) Users(ctx context.Context, realm string) ([]User, error) {
 	const page = 200

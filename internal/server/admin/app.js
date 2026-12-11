@@ -131,9 +131,9 @@ const AR = {
   "Last sync": "آخر مزامنة",
   "not yet": "ليس بعد",
   "Last sync failed: {err}": "فشلت آخر مزامنة: {err}",
-  "Realm administrator": "مسؤول النطاق",
-  "Reset password or add administrator": "إعادة تعيين كلمة المرور أو إضافة مسؤول",
-  "New realm administrator {email}:": "مسؤول نطاق جديد {email}:",
+  "Realm user": "مستخدم النطاق",
+  "Reset password or add user": "إعادة تعيين كلمة المرور أو إضافة مستخدم",
+  "New realm user {email}:": "مستخدم نطاق جديد {email}:",
   "New temporary password for {email}:": "كلمة مرور مؤقتة جديدة لـ {email}:",
   "Shown only now.": "تظهر الآن فقط.",
   "Synced: {d} deactivated, {r} reactivated.": "تمت المزامنة: {d} معطّل، {r} أعيد تفعيله.",
@@ -189,6 +189,12 @@ const AR = {
   "Delete with all {n} users": "حذف مع كل المستخدمين ({n})",
   "Send the administrator's invitation again": "إرسال دعوة المسؤول مرة أخرى",
   "A new link was emailed to {email}": "أُرسل رابط جديد إلى {email}",
+  "First user (default: the owner)": "المستخدم الأول (الافتراضي: المالك)",
+  "The email domain is that of the company's staff, such as acme.com: everyone with an address on it signs in through this realm. The first user signs in to Drive; your team keeps running the realm.": "نطاق البريد هو نطاق بريد موظفي الشركة، مثل acme.com: كل من له عنوان عليه يسجّل الدخول عبر هذا النطاق. المستخدم الأول يسجّل الدخول إلى Drive، ويبقى فريقك من يدير النطاق.",
+  "Give {email} this temporary password. It is shown only now:": "أعطِ {email} كلمة المرور المؤقتة هذه. تظهر الآن فقط:",
+  "First they open the invitation email, choose their Drive password, and turn on Multi-user support in Settings. That makes the organization's encryption key in their browser.": "أولًا يفتحون رسالة الدعوة، ويختارون كلمة مرور Drive، ويفعّلون دعم المستخدمين المتعددين من الإعدادات. هذا ينشئ مفتاح التشفير الخاص بالمؤسسة في متصفحهم.",
+  "From then on they sign in through the company sign-in with this password, and choose a new one. Their Drive password stays as the backup password that unlocks their keys on a new browser.": "بعد ذلك يسجّلون الدخول عبر تسجيل دخول الشركة بكلمة المرور هذه، ويختارون كلمة جديدة. تبقى كلمة مرور Drive كلمة احتياطية تفتح مفاتيحهم في متصفح جديد.",
+  "They add their people in Drive's Users page, with addresses on {domain}.": "يضيفون موظفيهم من صفحة المستخدمين في Drive، بعناوين على {domain}.",
   "Delete the realm": "حذف النطاق",
   "Its people can no longer sign in until it is made again. Their files stay.": "لن يتمكن موظفوها من تسجيل الدخول حتى يُنشأ النطاق من جديد. تبقى ملفاتهم.",
   "Deletes the realm and everyone in it. People of this organization then sign in with a password.": "يحذف النطاق وكل من فيه. يسجّل موظفو المؤسسة بعدها الدخول بكلمة مرور.",
@@ -663,13 +669,13 @@ async function signinSection(o, box, reload) {
         await api("PUT", path, { TwoFactor: !r.TwoFactor });
         await signinSection(o, box, reload);
       }) : null));
-    const email = el("input", { type: "email", placeholder: "admin@" + ((o.Owner || "").split("@")[1] || "acme.com"), "aria-label": t("Realm administrator") });
+    const email = el("input", { type: "email", placeholder: "name@" + ((o.Owner || "").split("@")[1] || "acme.com"), "aria-label": t("Realm user") });
     body.push(el("form", { class: "row", onsubmit: (ev) => { ev.preventDefault(); run(async () => {
       const a = await api("POST", path + "/admin", { Email: email.value });
       fill(out, el("div", { class: "callout" }, el("p", {},
-        t(a.Created ? "New realm administrator {email}:" : "New temporary password for {email}:", { email: a.AdminEmail }), " ",
+        t(a.Created ? "New realm user {email}:" : "New temporary password for {email}:", { email: a.AdminEmail }), " ",
         el("code", { class: "secret" }, a.TemporaryPassword), " ", el("span", { class: "sub" }, t("Shown only now.")))));
-    }); } }, field(t("Realm administrator"), email), el("button", { type: "submit" }, t("Reset password or add administrator"))));
+    }); } }, field(t("Realm user"), email), el("button", { type: "submit" }, t("Reset password or add user"))));
     body.push(out);
     const confirmRealm = el("input", { placeholder: r.Name, "aria-label": t("Type {name} to confirm", { name: r.Name }) });
     body.push(el("details", { class: "advanced" }, el("summary", {}, t("Delete the realm")),
@@ -681,7 +687,7 @@ async function signinSection(o, box, reload) {
   } else if (res.Available) {
     const domain = el("input", { placeholder: "acme.com", required: true, "aria-label": t("Email domain") });
     const realm = el("input", { placeholder: slug(o.Name || "") || "acme", "aria-label": t("Realm name (optional)") });
-    const admin = el("input", { type: "email", placeholder: o.Owner || "", "aria-label": t("Administrator (default: the owner)") });
+    const admin = el("input", { type: "email", placeholder: o.Owner || "", "aria-label": t("First user (default: the owner)") });
     const twoFactor = el("input", { type: "checkbox", checked: true });
     body.push(el("p", { class: "muted" }, t("Give this organization its own realm in our single sign-on. Its people sign in there; you set the password rules and two-factor.")));
     body.push(el("form", { class: "stack", onsubmit: (ev) => { ev.preventDefault(); run(async () => {
@@ -689,7 +695,8 @@ async function signinSection(o, box, reload) {
       await signinSection(o, box, reload);
       box.querySelector(".body").prepend(realmCreated(r));
     }); } },
-      el("div", { class: "fields" }, field(t("Email domain"), domain), field(t("Realm name (optional)"), realm), field(t("Administrator (default: the owner)"), admin)),
+      el("div", { class: "fields" }, field(t("Email domain"), domain), field(t("Realm name (optional)"), realm), field(t("First user (default: the owner)"), admin)),
+      el("p", { class: "sub" }, t("The email domain is that of the company's staff, such as acme.com: everyone with an address on it signs in through this realm. The first user signs in to Drive; your team keeps running the realm.")),
       el("div", { class: "row" }, el("label", { class: "check" }, twoFactor, t("Two-factor for everyone")), el("span", { class: "spacer" }),
         el("button", { type: "submit", class: "primary" }, t("Create realm")))));
   } else {
@@ -702,12 +709,13 @@ async function signinSection(o, box, reload) {
 function realmCreated(r) {
   return el("div", { class: "callout ok" },
     el("b", {}, t("Sign-in realm {realm} is ready.", { realm: r.Realm })),
-    el("p", {}, t("Give {email} this temporary password for the realm's console. It is shown only now:", { email: r.AdminEmail }), " ",
+    el("p", {}, t("Give {email} this temporary password. It is shown only now:", { email: r.AdminEmail }), " ",
       el("code", { class: "secret" }, r.TemporaryPassword)),
     el("ol", {},
-      el("li", {}, rich("They sign in at {url} and choose a new password.", { url: el("a", { href: r.ConsoleURL, target: "_blank", rel: "noopener" }, r.ConsoleURL) })),
+      el("li", {}, t("First they open the invitation email, choose their Drive password, and turn on Multi-user support in Settings. That makes the organization's encryption key in their browser.")),
+      el("li", {}, t("From then on they sign in through the company sign-in with this password, and choose a new one. Their Drive password stays as the backup password that unlocks their keys on a new browser.")),
       r.TwoFactor ? el("li", {}, t("They set up an authenticator app (two-factor is on).")) : null,
-      el("li", {}, t("They add their people in Drive's Users page, or in the realm's console, with addresses on {domain}.", { domain: r.EmailDomain }))));
+      el("li", {}, t("They add their people in Drive's Users page, with addresses on {domain}.", { domain: r.EmailDomain }))));
 }
 
 // An external OpenID Connect provider. With our realm it shows what the

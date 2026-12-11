@@ -113,9 +113,9 @@ sign-in* (`acme.com`). Besides the organization and its first administrator, the
 2. registers the `vaultdrive` client in it, with the redirect address
    `https://account.<domain>/api/auth/sso/callback` (and the organization's custom domain, once
    verified), PKCE and the back-channel logout address;
-3. makes the customer's first realm administrator (the organization's owner by default) with
-   a temporary password, shown once, and the right to manage the realm's users (not its
-   clients or settings);
+3. makes the realm's first user (the organization's owner by default) with a temporary
+   password, shown once. It is a normal user of the realm: your team runs the realm, and no
+   customer is ever made an administrator of it or given its console;
 4. sets the organization's single sign-on to the realm for the email domain, with **Require
    single sign-on** on.
 
@@ -139,10 +139,10 @@ Each customer's hosts need a certificate. The all-in-one image gets them on its 
 hosts under `acme.<our domain>`), or a wildcard `*.acme.<our domain>`, and route them to the
 web container with the `Host` header unchanged.
 
-**What the customer's administrator does.** They sign in to the realm's console
-(`https://<keycloak>/admin/<realm>/console/`) with the temporary password, choose their own,
-and set up an authenticator app when two-factor is on. Under **Users** they add their people,
-with addresses on the domain; each person then signs in to Drive with that address. As with
+**What the customer's administrator does.** They sign in to Drive with the temporary password,
+choose their own, and set up an authenticator app when two-factor is on. They add their people
+from Drive's Users page (below), with addresses on the domain; each person then signs in to
+Drive with that address. As with
 any single sign-on, a person's keys are made and unlocked in their own browser; the realm only
 says who they are.
 
@@ -175,10 +175,10 @@ logout address and their sessions here end at once.
 
 | Control | What it does |
 | --- | --- |
-| Open the realm's console | Keycloak's own console for the realm. |
+| Open the realm's console | Keycloak's own console for the realm, for your team. |
 | Sync now | Sets the client's redirect addresses again (after a custom domain is verified) and syncs the members. |
 | Require / Stop requiring two-factor | Whether new users must set up an authenticator app. |
-| Reset or add a realm administrator | A new temporary password for an administrator who lost theirs, or a new administrator on the domain. |
+| Reset password or add user | A new temporary password for a realm user who lost theirs, or a new user on the domain. Never an administrator of the realm. |
 | Delete the realm and its sign-in | After you type the realm's name: the realm with its users, and the organization's single sign-on. Accounts and files stay; people cannot sign in until single sign-on is set up again. |
 
 Every change is in the audit log (`operator.org_realm_*`, `sso.member_deactivated`,
@@ -193,7 +193,7 @@ for customers' administrators, `/admin/` (the realm consoles and their API) to K
 | `POST /api/organizations/{id}/realm` | `{EmailDomain, Realm?, AdminEmail?, AdminName?, TwoFactor?, RequireSingleSignOn?}` makes it all; the answer carries the `TemporaryPassword` once. |
 | `PUT /api/organizations/{id}/realm` | `{TwoFactor}`. |
 | `POST /api/organizations/{id}/realm/sync` | Sync now. |
-| `POST /api/organizations/{id}/realm/admin` | `{Email, Name?}`: reset or add a realm administrator. |
+| `POST /api/organizations/{id}/realm/admin` | `{Email, Name?}`: reset a realm user's password, or add a user. |
 | `DELETE /api/organizations/{id}/realm?confirm=<realm>` | Delete the realm and the organization's single sign-on. |
 | `POST /api/auth/sso/backchannel-logout` (public) | OpenID Connect back-channel logout, for any provider set on an organization. |
 
