@@ -37,6 +37,8 @@
 #     (web/scripts/layout-fixes.mjs).
 #   - Activity: one page Proton's Drive does not have, who did what and when, with its own
 #     sidebar entry and route (web/scripts/activity.mjs, web/activity).
+#   - Chat: an app bar entry and a /chat page that shows vaultdrive Chat (deploy/chat) in a
+#     frame from chat.<domain> (web/scripts/chat.mjs, web/chat).
 #   - Email codes on public links: a switch in the sharing dialog restricts a link to some email
 #     addresses, and the public page asks for the emailed code first
 #     (web/scripts/link-email-codes.mjs, web/link-email-codes, internal/server/public_email.go).
@@ -165,6 +167,7 @@ build_drive() {
     node "$repo/web/scripts/layout-fixes.mjs" "$src"
     node "$repo/web/scripts/account-settings.mjs" "$src"
     node "$repo/web/scripts/activity.mjs" "$src"
+    node "$repo/web/scripts/chat.mjs" "$src"
     node "$repo/web/scripts/watermark.mjs" "$src"
     node "$repo/web/scripts/link-email-codes.mjs" "$src"
     node "$repo/web/scripts/shared-drives.mjs" "$src"

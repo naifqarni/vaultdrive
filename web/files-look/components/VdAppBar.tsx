@@ -1,5 +1,5 @@
 // vaultdrive: Nextcloud's app bar across the top of Drive: the apps on the left (Files, Activity,
-// Contacts, Photos, Shared), search on the right. The account menu stays where Proton puts it.
+// Chat, Contacts, Photos, Shared), search on the right. The account menu stays where Proton puts it.
 import { NavLink, useLocation } from 'react-router-dom-v5-compat';
 
 import { c } from 'ttag';
@@ -11,6 +11,7 @@ import { IcFolderFilled } from '@proton/icons/icons/IcFolderFilled';
 import { IcImage } from '@proton/icons/icons/IcImage';
 import { IcLink } from '@proton/icons/icons/IcLink';
 import { IcMagnifier } from '@proton/icons/icons/IcMagnifier';
+import { IcSpeechBubble } from '@proton/icons/icons/IcSpeechBubble';
 import { IcUsers } from '@proton/icons/icons/IcUsers';
 import { DRAWER_NATIVE_APPS } from '@proton/shared/lib/drawer/interfaces';
 import clsx from '@proton/utils/clsx';
@@ -33,7 +34,7 @@ export const VdAppBar = () => {
     const { toggleDrawerApp } = useDrawer();
     const { pathname } = useLocation();
     // Files is every page that is not one of the other apps.
-    const inOtherApp = /\/(activity|photos|shared-urls)(\/|$)/.test(pathname);
+    const inOtherApp = /\/(activity|chat|photos|shared-urls)(\/|$)/.test(pathname);
     const files = c('vd:Files').t`Files`;
     const contacts = c('Title').t`Contacts`;
     const search = c('Action').t`Search`;
@@ -41,6 +42,7 @@ export const VdAppBar = () => {
         <nav className="vd-appbar flex flex-nowrap items-center w-full" aria-label={c('vd:Files').t`Apps`}>
             <AppLink to="/" title={files} icon={IcFolderFilled} active={!inOtherApp} />
             <AppLink to="/activity" title={c('vd:Activity').t`Activity`} icon={IcBoltFilled} active={/\/activity(\/|$)/.test(pathname)} />
+            <AppLink to="/chat" title={c('vd:Chat').t`Chat`} icon={IcSpeechBubble} active={/\/chat(\/|$)/.test(pathname)} />
             <Tooltip title={contacts} originalPlacement="bottom">
                 <button
                     type="button"
@@ -66,4 +68,10 @@ export const VdAppBar = () => {
             </Tooltip>
         </nav>
     );
+};
+
+/** Chat on phones, beside the search field (the app bar is for wider screens). */
+export const VdChatLink = () => {
+    const { pathname } = useLocation();
+    return <AppLink to="/chat" title={c('vd:Chat').t`Chat`} icon={IcSpeechBubble} active={/\/chat(\/|$)/.test(pathname)} />;
 };
