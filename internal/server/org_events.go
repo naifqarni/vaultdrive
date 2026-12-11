@@ -79,6 +79,7 @@ var orgEventNames = map[string]struct {
 	"scim.user_deactivate":             {"User deactivated by the identity provider", 0},
 	"scim.user_reactivate":             {"User reactivated by the identity provider", 0},
 	"scim.user_remove":                 {"User removed by the identity provider", 0},
+	"organization.report_export":       {"Report downloaded", 0},
 
 	"drive.org_volume_create":   {"Shared drive created", 0},
 	"drive.share_create":        {"Item shared", 0},
