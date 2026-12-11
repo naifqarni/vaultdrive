@@ -58,3 +58,10 @@ func (s *Server) OfficeHub() *officerelay.Hub { return s.office }
 
 // DocsHub is the Docs real-time relay, for tests that shorten its rights checks.
 func (s *Server) DocsHub() *rts.Hub { return s.rts }
+
+// ActivityEmailBody is the body of an activity email to reader with no
+// entries, for tests of its link.
+func (s *Server) ActivityEmailBody(reader string) (string, error) {
+	_, body, err := s.activityEmail(reader, nil, false)
+	return body, err
+}
