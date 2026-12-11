@@ -15541,6 +15541,12 @@
 ]
 },
 "vd:Migration": {
+"The old drive sent less than asked for": [
+"أرسل التخزين القديم أقل مما طُلب"
+],
+"The old drive stopped answering in pieces": [
+"توقف التخزين القديم عن الاستجابة للتنزيل على أجزاء"
+],
 "${ folderCount } folders and ${ fileCount } files found so far (${ totalSize })": [
 "عُثر حتى الآن على ${ folderCount } مجلد و${ fileCount } ملف (${ totalSize })"
 ],
