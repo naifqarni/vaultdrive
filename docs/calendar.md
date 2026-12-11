@@ -22,6 +22,7 @@ sent (migration `20261210234500_calendar_core.sql`):
 | `calendar_events` | encrypted event cards, with the cleartext the server needs to answer queries: start, end, time zones, full day, RRULE, recurrence ID, exdates, UID |
 | `calendar_model_events` | each calendar's own event loop (`modelevents`) |
 | `calendar_invitations` | invitations to share a calendar with an address hosted here (migration `20261211010000_calendar_sharing.sql`): the invitee's copy of the passphrase, permissions, status (pending, accepted, declined) and expiry |
+| `calendar_event_personal` | each member's own reminders and colour for an event (the personal part), set when they create or edit it or through `personal`; on a shared calendar what one person sets changes it for them alone. A member without a row sees the event's own `notifications` and `color` columns, which only events saved before this table hold (migration `20261211083240_calendar_event_personal.sql`) |
 | `calendar_event_attendees`, `calendar_shared_events` | an event's attendees and their answers (token, status, answer time, comment), once per `SharedEventID` so that every copy shows them, and which row is the organizer's copy (migration `20261211020000_calendar_attendees.sql`) |
 
 Changes to calendars, members and the Calendar user settings travel on the
@@ -73,7 +74,7 @@ as `GET core/v4/addresses/canonical` gives it), or that the caller may
 write to the organizer's calendar. Their answer survives the organizer's
 later non-breaking syncs; `IsBreakingChange` resets it. Also served:
 `upgrade` (the invitation re-encrypted to the calendar key),
-`attendee_delete_single_edit`, `personal` (notifications and colour) and
+`attendee_delete_single_edit`, `personal` (the caller's own notifications and colour) and
 `GET /calendar/v1/events?UID=` across the caller's calendars.
 
 ## Keys, reset and reactivation
