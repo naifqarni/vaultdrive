@@ -8,6 +8,12 @@
 #     -d docs-editor.example.com -d docs-rts.example.com \
 #     -d account-api.example.com -d drive-api.example.com -d docs-api.example.com
 
+# Hybrid post-quantum key exchange (X25519 + ML-KEM-768) first, classic
+# curves for older browsers. Needs nginx built with OpenSSL 3.5 or newer
+# (`nginx -V`); older OpenSSL refuses to start with this line, so drop
+# X25519MLKEM768 there. docs/crypto-cnsa.md, "Transport".
+ssl_ecdh_curve X25519MLKEM768:X25519:prime256v1:secp384r1;
+
 map $http_upgrade $vaultdrive_connection { default upgrade; '' ''; }
 
 server {

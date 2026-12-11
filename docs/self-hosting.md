@@ -286,6 +286,8 @@ Example with nginx in front, for `ranlab.dev`:
   - `VAULTDRIVE_ALLOW_SIGNUP=1`, if people may sign up themselves.
 
 ```nginx
+# Hybrid post-quantum key exchange first (needs OpenSSL 3.5+, see `nginx -V`).
+ssl_ecdh_curve X25519MLKEM768:X25519:prime256v1:secp384r1;
 # The API, on every app host. The server keeps the Host header to build its links.
 map $http_upgrade $connection_upgrade { default upgrade; '' close; }
 upstream vaultdrive { server 127.0.0.1:8080; }

@@ -1,9 +1,10 @@
 // vaultdrive: post-quantum keys by default (web/scripts/pqc-default.mjs, docs/crypto.md section 10).
 //
-// Runs in the background after the app has loaded. An account without post-quantum keys gets
-// them, the way the Encryption and keys opt-in makes them: SupportPgpV6Keys, a v6 user key, the
-// address key tokens re-encrypted to it, and a v6 key for every address. The account's v4 keys
-// stay. It needs no prompt: the server accepts these keys without the password for a while
+// Runs in the background after the app has loaded. It first asks the server which post-quantum
+// profile new keys use (standard or CNSA, web/pqc/cryptoProfile.ts). An account without keys of
+// that profile gets them, the way the Encryption and keys opt-in makes them: SupportPgpV6Keys, a
+// v6 user key, the address key tokens re-encrypted to it, and a v6 key for every address. The
+// account's other keys stay, so switching the profile back and forth loses nothing. It needs no prompt: the server accepts these keys without the password for a while
 // after a sign-in (internal/server/keys_pqc.go). A step that fails is tried again at the next
 // sign-in.
 import type { ThunkAction, UnknownAction } from '@reduxjs/toolkit';
@@ -13,6 +14,7 @@ import { CacheType } from '@proton/redux-utilities/interface';
 import { getSilentApi } from '@proton/shared/lib/api/helpers/customConfig';
 import { replaceAddressTokens } from '@proton/shared/lib/api/keys';
 import { getReplacedAddressKeyTokens } from '@proton/shared/lib/keys/addressKeys';
+import { isCryptoProfileKey, loadCryptoProfile } from '@proton/shared/lib/keys/vaultdriveCryptoProfile';
 import { getDecryptedUserKeysHelper } from '@proton/shared/lib/keys/getDecryptedUserKeys';
 import { splitKeys } from '@proton/shared/lib/keys/keys';
 
@@ -32,6 +34,7 @@ export const autoUpgradePqc = (): ThunkAction<Promise<void>, any, ProtonThunkArg
         }
         running = true;
         try {
+            await loadCryptoProfile(getSilentApi(extra.api));
             const [user, userSettings, userKeys] = await Promise.all([
                 dispatch(userThunk()),
                 dispatch(userSettingsThunk()),
@@ -45,7 +48,7 @@ export const autoUpgradePqc = (): ThunkAction<Promise<void>, any, ProtonThunkArg
             if (!userSettings.Flags.SupportPgpV6Keys) {
                 await dispatch(optInToPqc());
             }
-            if (!userKeys.some(({ privateKey }) => privateKey.isPrivateKeyV6())) {
+            if (!userKeys.some(({ privateKey }) => privateKey.isPrivateKeyV6() && isCryptoProfileKey(privateKey))) {
                 await dispatch(generatePqcUserKey());
                 // The address keys below are encrypted to the new user key, so load it first.
                 await dispatch(userKeysThunk({ cache: CacheType.None }));
@@ -53,7 +56,7 @@ export const autoUpgradePqc = (): ThunkAction<Promise<void>, any, ProtonThunkArg
             const addresses = await dispatch(addressesThunk());
             for (const address of addresses) {
                 const keys = await dispatch(addressKeysThunk({ addressID: address.ID }));
-                if (!keys.some(({ privateKey }) => privateKey.isPrivateKeyV6())) {
+                if (!keys.some(({ privateKey }) => privateKey.isPrivateKeyV6() && isCryptoProfileKey(privateKey))) {
                     await dispatch(generatePqcAddressKeys());
                     break;
                 }
@@ -65,7 +68,7 @@ export const autoUpgradePqc = (): ThunkAction<Promise<void>, any, ProtonThunkArg
             const freshUser = await dispatch(userThunk({ cache: CacheType.None }));
             const freshKeys = await getDecryptedUserKeysHelper(freshUser, extra.authentication.getPassword());
             const primary = freshKeys[0];
-            if (primary?.privateKey.isPrivateKeyV6()) {
+            if (primary?.privateKey.isPrivateKeyV6() && isCryptoProfileKey(primary.privateKey)) {
                 const result = await getReplacedAddressKeyTokens({
                     addresses: await dispatch(addressesThunk({ cache: CacheType.None })),
                     privateKeys: splitKeys(freshKeys).privateKeys,

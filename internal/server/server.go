@@ -110,6 +110,12 @@ type Config struct {
 	// one user's volumes. Zero means 1,000,000.
 	MaxLinks int
 
+	// CryptoProfile is the post-quantum profile of new keys: "standard"
+	// (ML-KEM-768 + X25519, ML-DSA-65 + Ed25519) or "cnsa" (ML-KEM-1024 +
+	// P-521, ML-DSA-87 + P-521). Empty means standard. Organizations may
+	// choose their own (crypto_profile.go).
+	CryptoProfile string
+
 	// Plan is the plan every account is subscribed to (see plan.go). Empty
 	// means DefaultPlan; "free" turns plans and organizations off.
 	Plan string

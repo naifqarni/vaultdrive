@@ -44,6 +44,7 @@ import (
 // first v6 key without the password. Further keys still need it.
 
 func (s *Server) postQuantumRoutes() {
+	s.cryptoProfileRoutes()
 	s.handle("POST /core/v4/keys/user", true, s.createUserKey)
 	s.handle("PUT /core/v4/keys/tokens", true, s.replaceAddressKeyTokens)
 	// The Encryption and keys page, where the opt-in is, lists e2ee mail
@@ -76,9 +77,8 @@ func pqUpgradeOpen(q querier, userID string) (bool, error) {
 	return until >= time.Now().Unix(), nil
 }
 
-// firstV6Key reports whether a v6 key would be the first of its kind: the
-// user's first v6 user key (addressID "") or an address's first v6 key, so
-// that the sign-in window lets in the upgrade and nothing more.
+// firstV6Key reports whether the account has no v6 user key yet (addressID
+// "") or the address has no v6 key yet.
 func firstV6Key(q querier, userID, addressID string) (bool, error) {
 	var n int
 	var err error
@@ -90,18 +90,69 @@ func firstV6Key(q querier, userID, addressID string) (bool, error) {
 	return n == 0, err
 }
 
+// firstKeyOfProfile reports whether a key of post-quantum profile would be
+// the first of its kind: the user's first user key of that profile
+// (addressID "") or the address's first key of it. Switching the profile
+// (crypto_profile.go) makes the next sign-in add one key of the new profile,
+// and the sign-in window lets in that upgrade and nothing more.
+func firstKeyOfProfile(q querier, userID, addressID, profile string) (bool, error) {
+	var rows *sql.Rows
+	var err error
+	if addressID == "" {
+		rows, err = q.Query(`SELECT private_key FROM user_keys WHERE user_id=? AND key_version=6`, userID)
+	} else {
+		rows, err = q.Query(`SELECT private_key FROM address_keys WHERE address_id=? AND key_version=6`, addressID)
+	}
+	if err != nil {
+		return false, err
+	}
+	defer rows.Close()
+	var keys []string
+	for rows.Next() {
+		var k string
+		if err := rows.Scan(&k); err != nil {
+			return false, err
+		}
+		keys = append(keys, k)
+	}
+	if err := rows.Err(); err != nil {
+		return false, err
+	}
+	rows.Close()
+	for _, k := range keys {
+		if info, err := cryptocompat.InspectKey(k); err == nil && keyProfile(info) == profile {
+			return false, nil
+		}
+	}
+	return true, nil
+}
+
 // passwordOrPQUpgrade is requirePassword, except that during the sign-in
-// window a first v6 key (firstV6Key) passes without it.
-func (s *Server) passwordOrPQUpgrade(c *ctx, p srpProof, version int, addressID string) error {
+// window the account's first key of its current post-quantum profile
+// (firstKeyOfProfile) passes without it.
+func (s *Server) passwordOrPQUpgrade(c *ctx, p srpProof, armoredKey, addressID string) error {
 	_, perr := s.requirePassword(c, p)
-	if perr == nil || version != 6 || p.SRPSession != "" {
+	if perr == nil || p.SRPSession != "" {
+		return perr
+	}
+	info, err := cryptocompat.InspectKey(armoredKey)
+	if err != nil || info.Version != 6 {
+		return perr
+	}
+	profile := keyProfile(info)
+	tenant, err := userOrgID(s.st.DB, c.userID)
+	if err != nil {
+		return perr
+	}
+	want, _, err := s.effectiveCryptoProfile(s.st.DB, tenant)
+	if err != nil || profile != want {
 		return perr
 	}
 	open, err := pqUpgradeOpen(s.st.DB, c.userID)
 	if err != nil || !open {
 		return perr
 	}
-	if first, err := firstV6Key(s.st.DB, c.userID, addressID); err != nil || !first {
+	if first, err := firstKeyOfProfile(s.st.DB, c.userID, addressID, profile); err != nil || !first {
 		return perr
 	}
 	return nil
@@ -210,7 +261,7 @@ func (s *Server) createUserKey(c *ctx) (J, error) {
 		return nil, err
 	}
 	version := keyVersion(k)
-	if err := s.passwordOrPQUpgrade(c, body.srpProof, version, ""); err != nil {
+	if err := s.passwordOrPQUpgrade(c, body.srpProof, body.PrivateKey, ""); err != nil {
 		return nil, err
 	}
 	id := store.NewID()
