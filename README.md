@@ -96,13 +96,13 @@ docker compose up -d --build
 docker compose exec vaultdrive vaultdrive user add -name alice -email alice@example.com
 ```
 
-[docs/self-hosting.md](docs/self-hosting.md) covers every setting (flags, environment variables or a config file), accounts, the web apps, backups and upgrades (the database schema migrates itself, after a backup copy; see [docs/storage.md](docs/storage.md)). [docs/contacts-and-teams.md](docs/contacts-and-teams.md) explains how colleagues show up as contacts and how teams work.
+[docs/self-hosting.md](docs/self-hosting.md) covers every setting (flags, environment variables or a config file), accounts, the web apps, backups and upgrades ([docs/backup-restore.md](docs/backup-restore.md) is the backup and restore runbook) (the database schema migrates itself, after a backup copy; see [docs/storage.md](docs/storage.md)). [docs/contacts-and-teams.md](docs/contacts-and-teams.md) explains how colleagues show up as contacts and how teams work.
 
 ## Layout
 
 | Path | What it is |
 |---|---|
-| `cmd/vaultdrive` | The server binary and its `user add`, `backup` and `healthcheck` commands |
+| `cmd/vaultdrive` | The server binary and its `user add`, `backup`, `restore` and `healthcheck` commands |
 | `deploy/` | Docker Compose stack, Caddyfile and example config |
 | `internal/server` | HTTP API, by part: accounts and sessions (`core.go`, `account_*.go`), organizations (`organizations.go`, `members.go`, `org_*.go`), Drive (`drive.go`, `files.go`, `photos.go`), sharing (`sharing.go`, `public.go`), Docs (`docs*.go`), office co-editing (`office.go`), activity and audit (`activity*.go`, `audit.go`), email (`mail_outbox.go`, `notify.go`), the operator panel (`admin.go`) and monitoring (`monitor.go`) |
 | `internal/rts` | The Proton Docs real-time relay: protobuf framing, connection tokens, rooms |

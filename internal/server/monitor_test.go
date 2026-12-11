@@ -199,7 +199,8 @@ func TestAlertWebhook(t *testing.T) {
 // the alert rules and the dashboard use exists, so renaming a metric cannot
 // silently turn an alert off.
 func TestMonitoringConfigNamesRealMetrics(t *testing.T) {
-	_, _, srv := newServerWith(t, server.Config{})
+	// BackupDir turns on the backup gauge the alerts watch.
+	_, _, srv := newServerWith(t, server.Config{BackupDir: t.TempDir()})
 	out := scrape(t, srv)
 	exists := map[string]bool{}
 	for _, line := range strings.Split(out, "\n") {

@@ -22,7 +22,7 @@ Notes:
 
 - Transactions run concurrently at READ COMMITTED; see "Transactions" below. Statements outside a transaction run concurrently too.
 - Login names and emails compare case-insensitively under Unicode rules on Postgres, and under ASCII rules on SQLite.
-- There is no tool yet to move an existing SQLite database to Postgres.
+- To move an existing SQLite server to Postgres (or local blocks to S3), take a `vaultdrive backup`, point `-db` and `-blocks` at the new backends and `vaultdrive restore` it ([backup-restore.md](backup-restore.md)).
 
 ## Schema migrations
 
@@ -49,7 +49,7 @@ touch them. Delete old copies when you no longer need them.
 
 **On Postgres** the same migration files run, translated by `pgSchema` (see below), each in
 its own transaction with `schema_migrations` in the current schema. There is no automatic
-copy: take a `pg_dump` before upgrading. Adoption of pre-migration databases is SQLite-only.
+copy: take a `vaultdrive backup` (or a `pg_dump`) before upgrading ([backup-restore.md](backup-restore.md)). Adoption of pre-migration databases is SQLite-only.
 
 **Databases from before migrations** have the baseline's tables but no `schema_migrations`.
 They are adopted as version 1: missing tables and indexes are created, columns that were added
