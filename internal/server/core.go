@@ -110,6 +110,11 @@ func (s *Server) authenticate(c *ctx) error {
 		s.markUsed(c.Context(), "sessions", uid, t)
 	}
 	c.userID, c.uid, c.tenantID = userID, uid, tenantID
+	// An organization may only be reached from its own networks
+	// (org_networks.go).
+	if err := s.checkNetwork(c.r, userID, tenantID); err != nil {
+		return err
+	}
 	// Sessions waiting for a second factor, and recovery-phrase sign-ins,
 	// may only call a few routes (account_2fa.go).
 	return s.checkLimit(c, limit)

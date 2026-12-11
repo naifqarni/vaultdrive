@@ -171,6 +171,8 @@ type Server struct {
 	oidc oidcCache
 	// orgHosts holds the verified custom domains (org_domains.go).
 	orgHosts orgHostCache
+	// networks caches organizations' network allow-lists (org_networks.go).
+	networks networkCache
 	// sessionKey derives refreshed session tokens (session_tokens.go).
 	sessionKey []byte
 	// sessionLimiter holds the per-session request buckets (limiter.go).
@@ -553,9 +555,9 @@ func (s *Server) storageMAC(op, blockID string, head []byte) []byte {
 	return m.Sum(nil)
 }
 
-func (s *Server) checkStorageToken(op, blockID, token string) bool {
+func (s *Server) checkStorageToken(r *http.Request, op, blockID, token string) bool {
 	uid, ok := s.verifyStorageToken(op, blockID, token)
-	return ok && s.sessionAlive(uid)
+	return ok && s.sessionAlive(uid) && s.storageNetworkAllowed(r, uid)
 }
 
 // verifyStorageToken checks a token's MAC and expiry and returns the session
@@ -642,6 +644,7 @@ func (s *Server) registerRoutes() {
 	s.organizationRoutes()
 	s.orgVolumeRoutes()
 	s.orgEventRoutes()
+	s.orgNetworkRoutes()
 	s.orgSSORoutes()
 	s.scimRoutes()
 	s.miscRoutes()

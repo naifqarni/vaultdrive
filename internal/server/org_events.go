@@ -79,6 +79,8 @@ var orgEventNames = map[string]struct {
 	"scim.user_deactivate":             {"User deactivated by the identity provider", 0},
 	"scim.user_reactivate":             {"User reactivated by the identity provider", 0},
 	"scim.user_remove":                 {"User removed by the identity provider", 0},
+	"organization.networks_change":     {"Allowed networks changed", 0},
+	"auth.network_refused":             {"Access refused from a network outside the allowed list", 0},
 
 	"drive.org_volume_create":   {"Shared drive created", 0},
 	"drive.share_create":        {"Item shared", 0},
@@ -103,6 +105,7 @@ var orgEventNames = map[string]struct {
 	"operator.org_limits":        {"Limits changed by the server operator", 0},
 	"operator.org_sso":           {"Single sign-on set by the server operator", 0},
 	"operator.org_sso_removed":   {"Single sign-on removed by the server operator", 0},
+	"operator.org_networks_off":  {"Allowed networks turned off by the server operator", 0},
 }
 
 // orgEventName is the name of an action, also of one added after this list.

@@ -517,7 +517,7 @@ func (s *Server) quotaLeft(volumeID string, size int64) error {
 
 func (s *Server) uploadBlock(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("blockID")
-	if !s.checkStorageToken("put", id, r.Header.Get("pm-storage-token")) {
+	if !s.checkStorageToken(r, "put", id, r.Header.Get("pm-storage-token")) {
 		// Clients ask for a fresh URL on 404, so an expired token must be 404.
 		s.writeErr(w, r, errStorageGone)
 		return
@@ -639,7 +639,7 @@ func (s *Server) downloadBlock(w http.ResponseWriter, r *http.Request) {
 		// verbatim (legacy iOS/macOS DownloadBlockEndpoint).
 		tok = r.URL.Query().Get("Token")
 	}
-	if !s.checkStorageToken("get", id, tok) {
+	if !s.checkStorageToken(r, "get", id, tok) {
 		// Clients ask for a fresh URL on 404, so an expired token must be 404.
 		s.writeErr(w, r, errStorageGone)
 		return
