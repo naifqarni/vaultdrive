@@ -40,7 +40,9 @@ to Drive, and reports the unread count for the badge on Chat in the app bar.
 The Drive server keeps each organization on the chat server through Synapse's admin API, as
 the chat server's admin bot (`internal/server/chat_org.go`, contract test
 `TestChatOrganizationSync`). When a member signs in to chat (at most once a minute per
-organization, in the background) it makes the organization's space and encrypted
+organization, in the background; one sync per organization at a time, and after a failed
+sync none for a minute, so a burst of sign-ins while the chat server is down costs it one
+request, `TestChatOrganizationSyncFailureBackoff`) it makes the organization's space and encrypted
 `#general`, a chat account for every enabled, unsuspended member (named after them, before
 they ever open chat), joins them to both, and removes anyone who left. Chat's user directory
 lists only people who share a room (`search_all_users: false`), so each organization finds
