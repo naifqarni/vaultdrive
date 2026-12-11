@@ -54,6 +54,10 @@ fi
 node "$here/../web/scripts/activity.mjs" "$src"
 # Chat (web/scripts/chat.mjs).
 node "$here/../web/scripts/chat.mjs" "$src"
+# Calendar in Drive (web/scripts/calendar-page.mjs).
+node "$here/../web/scripts/calendar-page.mjs" "$src"
+# The Dashboard, the first screen (web/scripts/dashboard.mjs).
+node "$here/../web/scripts/dashboard.mjs" "$src"
 # Watermarks: previews, downloads, sharing and organization settings (web/scripts/watermark.mjs).
 node "$here/../web/scripts/watermark.mjs" "$src"
 # The Shared drives page (web/scripts/shared-drives.mjs).

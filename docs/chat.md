@@ -48,6 +48,45 @@ its own people and no one else's. Drive needs `VAULTDRIVE_CHAT_ADMIN_URL` (Synap
 Drive server, e.g. `http://vaultdrive-synapse:8008`), `VAULTDRIVE_CHAT_ADMIN_TOKEN` (the bot's
 token, `data/bot-token` on the chat server) and `VAULTDRIVE_CHAT_SERVER_NAME`.
 
+People have the same name in chat as in Contacts: the Drive server sets each chat account's
+display name from the person's primary address display name, falling back to their account
+name, and corrects it on every sync. Contacts shows a **Message in Conversations** button on
+each email that belongs to a Drive user the caller may reach (someone in their organization,
+or a personal contact who has a Drive account). It calls `POST /drive/v2/chat/people`
+(`{"Email": ...}` → `{"UserID", "Name"}`), which makes sure that person's chat account exists
+and returns its Matrix ID, and then opens a direct conversation with them in Conversations.
+Guests, suspended accounts, yourself and unknown addresses get 422 "This person is not on
+Drive yet". The chat page also hides Element's room directory (Explore), and has an **Open in
+full window** button in the room list header that opens the same session in its own tab.
+
+## Share from Drive
+
+Inside Drive, the message composer has a Drive button (`vaultdrive-share.js`). It sends the
+room and its people to Drive (`vd-chat-share`), which opens **Share from Drive**
+(`web/chat/ChatShareModal.tsx`):
+
+1. The person picks a file or folder of their own Drive.
+2. Drive turns the room's chat accounts back into Drive people with
+   `POST /drive/v2/chat/recipients` (`{"UserIDs": [...]}` → `{"Recipients": [{"UserID", "Email",
+   "Name"}], "Unknown": [...]}`). Only people the caller may share with are listed: the same
+   reach as a Drive invitation, so another organization's people, guests, suspended accounts and
+   other chat servers are "Unknown" and left out.
+3. A confirmation names everyone who gets access and how many, says how many are left out, and
+   that they get view access they can lose any time from Share in Drive.
+4. On **Share and post**, Drive invites them to the item as viewers with the Drive SDK: the same
+   end-to-end encrypted invitation as Drive's own Share dialog. The server applies the
+   organization's sharing policy to each invitation and audits it (`drive.share_invite`).
+   People who already have access keep the access they have.
+5. Drive records the post with `POST /drive/v2/chat/shares/{volumeID}/{linkID}`
+   (`{"RoomID", "Recipients"}`, audited as `chat.file_share`; 422 for an item the caller cannot
+   read) and hands Element a link back into Drive (`vd-chat-send`), posted in the room as an
+   ordinary encrypted message: `/<volume>/<link>?invitation=chat`.
+
+Nothing is copied into chat. Opening the link (in chat it opens in Drive itself, `vd-chat-go`)
+accepts the person's pending invitation to that item, whatever its ID
+(`web/scripts/chat.mjs` patches `useRedirectOrAcceptInvitation`), or opens it when they
+already have access. Someone without access lands on Drive's no-access page.
+
 ## Sign-in: the Drive account
 
 Nobody signs in to chat separately. Inside Drive, chat's page (`vaultdrive-signin.js`, loaded

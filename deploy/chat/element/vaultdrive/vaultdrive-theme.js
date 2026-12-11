@@ -106,6 +106,31 @@
         }
     }
 
+    // "Open in full window" in the room list header, beside Element's own buttons: chat on its
+    // own page (same site, so the same session).
+    const FULL = 'vd-open-full';
+    function addFullWindow() {
+        const header = document.querySelector('[data-testid="room-list-header"]');
+        const first = header && header.querySelector('button');
+        if (!first || header.querySelector('.' + FULL)) {
+            return;
+        }
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.className = first.className + ' ' + FULL;
+        const label = (document.documentElement.lang || '').startsWith('ar') ? 'فتح في نافذة كاملة' : 'Open in full window';
+        b.title = label;
+        b.setAttribute('aria-label', label);
+        b.innerHTML =
+            '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" ' +
+            'stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 4h6v6"/><path d="M20 4l-8 8"/>' +
+            '<path d="M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/></svg>';
+        b.style.cssText = 'display:inline-grid;place-items:center;color:var(--cpd-color-icon-secondary)';
+        b.onclick = () => window.open(location.origin + '/' + location.hash, '_blank', 'noopener');
+        first.parentElement.insertBefore(b, first);
+    }
+    new MutationObserver(addFullWindow).observe(root, { childList: true, subtree: true });
+
     // The last theme Drive sent, at once, so chat does not flash the other one while loading.
     try {
         const last = JSON.parse(localStorage.getItem(KEY) || 'null');

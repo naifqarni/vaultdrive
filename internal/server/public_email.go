@@ -484,3 +484,29 @@ func (s *Server) tokenGate(c *ctx, u *shareURL) error {
 	_, err := s.emailGate(c, u)
 	return err
 }
+
+// visitorGate is emailGate for routes a visitor's client calls with no
+// sign-in of the route's own (the watermark routes): a link session of this
+// link passed the gate when it was opened, and counts; so does a grant or a
+// signed-in user who passes. Anyone else is asked for a code.
+func (s *Server) visitorGate(c *ctx, u *shareURL) error {
+	restricted, err := urlRestricted(s.st.DB, u.ID)
+	if err != nil || !restricted {
+		return err
+	}
+	if uid := c.r.Header.Get("x-pm-uid"); uid != "" {
+		var accessHash string
+		var expires int64
+		err := s.st.DB.QueryRowContext(c.Context(), `SELECT access_hash, expires FROM public_sessions WHERE uid=? AND share_url_id=?`,
+			uid, u.ID).Scan(&accessHash, &expires)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return err
+		}
+		token, _ := strings.CutPrefix(c.r.Header.Get("Authorization"), "Bearer ")
+		if err == nil && hmac.Equal([]byte(accessHash), []byte(hashToken(token))) && expires >= store.Now() {
+			return nil
+		}
+	}
+	_, err = s.emailGate(c, u)
+	return err
+}

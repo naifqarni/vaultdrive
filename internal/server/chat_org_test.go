@@ -169,6 +169,34 @@ func TestChatOrganizationSync(t *testing.T) {
 		t.Errorf("after bob left: %s", got)
 	}
 
+	// Contacts can start a chat with Alice's organization (Bob has left: not
+	// any more), and with a personal contact who has a Drive account; nobody else.
+	if status, _ := alice.call("POST", "/drive/v2/chat/people", J{"Email": "bob@example.test"}); status != 422 {
+		t.Errorf("bob after leaving: %d", status)
+	}
+	exec(`UPDATE org_members SET state=1 WHERE user_id=?`, ids["bob"])
+	exec(`INSERT INTO address_settings(address_id,display_name,signature) SELECT id,'Bob, the Builder','' FROM addresses WHERE user_id=?`, ids["bob"])
+	if r := alice.ok("POST", "/drive/v2/chat/people", J{"Email": "BOB@example.test"}); r["UserID"] != "@bob:chat.test" || r["Name"] != "Bob, the Builder" {
+		t.Errorf("bob: %v", r)
+	}
+	f.mu.Lock()
+	if f.users["@bob:chat.test"] != "Bob, the Builder" {
+		t.Errorf("bob's chat name: %q", f.users["@bob:chat.test"])
+	}
+	f.mu.Unlock()
+	for _, email := range []string{"dave@example.test", "alice@example.test", "nobody@example.test", "erin@example.test"} {
+		if status, _ := alice.call("POST", "/drive/v2/chat/people", J{"Email": email}); status != 422 {
+			t.Errorf("%s: %d, want 422", email, status)
+		}
+	}
+	exec(`INSERT INTO contact_emails(id,contact_id,user_id,name,email,ord) VALUES('ce1','c1',?,'Dave','dave@example.test',0)`, ids["alice"])
+	if r := alice.ok("POST", "/drive/v2/chat/people", J{"Email": "dave@example.test"}); r["UserID"] != "@dave:chat.test" {
+		t.Errorf("dave as a contact: %v", r)
+	}
+	f.mu.Lock()
+	delete(f.users, "@dave:chat.test")
+	f.mu.Unlock()
+
 	// Dave, in no organization, signs in without any of it.
 	dave := &client{t: t, base: c.base}
 	if status, res := dave.login("dave", "password dave"); status != 200 {
