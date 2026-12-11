@@ -223,10 +223,6 @@ patch('applications/account/src/app/public-app/sign-in/steps/credentials/fields/
     ['paths.signinAnotherDevice && (', 'false && paths.signinAnotherDevice && ('],
 ]);
 
-patch('applications/account/src/app/public-app/sign-in/SigninHelpContainer.tsx', 'QR code sign-in on the forgot password page', [
-    [/(<Link\s+className="[^"]*"\s+to=\{paths\.signinAnotherDevice\}\s*>[\s\S]*?<\/Link>)/, '{false && ($1)}'],
-]);
-
 // Recovery phone: the server sends no text messages and has no route to store a phone number
 // (PUT core/v4/settings/phone answers "Unknown endpoint"), so the "SMS verification" page of the
 // recovery settings, the phone field for accounts an organization manages and the "add a
