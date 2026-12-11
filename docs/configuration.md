@@ -45,6 +45,11 @@ Types: *bool* is `true` or `false` (also `1`, `0`); *duration* is a Go duration 
 | `VAULTDRIVE_BLOCKS` | `-blocks` | `blocks/` in the data directory | Block store: a directory, or `s3://BUCKET/PREFIX?endpoint=HOST:PORT&path-style=1&insecure=1` for an S3-compatible bucket (MinIO, Ceph, AWS, R2, B2) ([storage.md](storage.md)). |
 | `VAULTDRIVE_S3_ACCESS_KEY_ID` | | | S3 access key. Never put credentials in the URL. Without it the usual AWS sources (environment, shared config, instance role) are tried. |
 | `VAULTDRIVE_S3_SECRET_ACCESS_KEY` | | | S3 secret key. |
+| `VAULTDRIVE_BLOCKS_MIRROR` | `-blocks-mirror` | off | A second block store that keeps a copy of every block and is read when the first fails: a directory or `s3://` URL, as for `VAULTDRIVE_BLOCKS` ([storage.md](storage.md)). |
+| `VAULTDRIVE_BLOCKS_MIRROR_DEGRADED_WRITES` | `-blocks-mirror-degraded-writes` | `0` | With a mirror, accept writes that only one store took while the other is down; the sync copies them later. |
+| `VAULTDRIVE_BLOCKS_MIRROR_SYNC` | `-blocks-mirror-sync` | `1h` | With a mirror, how often to copy blocks that one store lacks to it; `0` turns it off. |
+| `VAULTDRIVE_S3_MIRROR_ACCESS_KEY_ID` | | | S3 access key for an S3 mirror. Required: the mirror never uses the first store's credentials. |
+| `VAULTDRIVE_S3_MIRROR_SECRET_ACCESS_KEY` | | | S3 secret key for an S3 mirror. |
 
 ## Accounts, plans and organizations
 
