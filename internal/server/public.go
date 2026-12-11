@@ -416,7 +416,17 @@ func (s *Server) removeShareURL(tx *sql.Tx, shareID, urlID string) error {
 			return err
 		}
 	}
-	return nil
+	// The shared item no longer has a link (Sharing.ShareURLID): clients
+	// refetch it, as they do when the link is created.
+	var volumeID, linkID string
+	if err := tx.QueryRow(`SELECT volume_id, link_id FROM shares WHERE id=?`, shareID).Scan(&volumeID, &linkID); err != nil {
+		return err
+	}
+	l, err := getLink(tx, volumeID, linkID)
+	if err != nil {
+		return err
+	}
+	return addEvent(tx, volumeID, evUpdateMeta, l)
 }
 
 func (s *Server) deleteShareURL(c *ctx) (J, error) {
