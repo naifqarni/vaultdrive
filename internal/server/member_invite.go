@@ -82,6 +82,15 @@ func (s *Server) inviteNewMember(c *ctx, org orgMembership, name string, maxSpac
 		}
 		address = a
 	}
+	// People on the sign-in domain of an organization on our single sign-on
+	// are added there instead (org_realm_members.go).
+	signIn := address
+	if signIn == "" {
+		signIn = invitee
+	}
+	if j, done, err := s.inviteRealmMember(c, org, name, signIn, maxSpace, maxVPN, maxAI, maxLumo); done {
+		return j, err
+	}
 	private := s.invitedPrivate(inv.PrivateIntent)
 	memberID, userID := store.NewID(), store.NewID()
 	token := newToken()

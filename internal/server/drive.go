@@ -656,7 +656,7 @@ func (s *Server) createVolume(c *ctx) (J, error) {
 	}
 	var email, keyID string
 	err := s.st.DB.QueryRow(`SELECT a.email, k.id FROM addresses a JOIN address_keys k ON k.address_id=a.id AND k.is_primary=1
-		WHERE a.id=? AND a.user_id=?`, req.AddressID, c.userID).Scan(&email, &keyID)
+		WHERE a.id=? AND a.user_id=? ORDER BY k.key_version DESC LIMIT 1`, req.AddressID, c.userID).Scan(&email, &keyID)
 	email = publicEmail(email)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, errf(http.StatusUnprocessableEntity, codeInvalidValue, "Unknown address")
@@ -726,7 +726,7 @@ func (s *Server) shareJSON(userID, shareID string) (J, error) {
 		if err != nil {
 			return nil, err
 		}
-		if err := s.st.DB.QueryRow(`SELECT id FROM address_keys WHERE address_id=? AND is_primary=1`, m.AddressID).Scan(&addressKeyID); err != nil {
+		if err := s.st.DB.QueryRow(`SELECT id FROM address_keys WHERE address_id=? AND is_primary=1 ORDER BY key_version DESC LIMIT 1`, m.AddressID).Scan(&addressKeyID); err != nil {
 			return nil, err
 		}
 		addressID, perms = m.AddressID, m.Permissions

@@ -29,6 +29,8 @@ COPY web/nextcloud web/nextcloud
 COPY web/office web/office
 COPY web/link-email-codes web/link-email-codes
 COPY web/outside-sharing web/outside-sharing
+COPY web/pqc web/pqc
+COPY web/openpgp/build.sh web/openpgp/cnsa.patch web/openpgp/
 COPY web/chat web/chat
 # Spell-check languages for the office editor: all by default, or e.g. "en_US ar" (web/office/README.md).
 ARG OFFICE_DICTIONARIES=all
@@ -49,6 +51,8 @@ COPY e2e/packages e2e/packages
 COPY web/build.sh web/
 COPY web/scripts web/scripts
 COPY web/locales web/locales
+COPY web/pqc web/pqc
+COPY web/openpgp/build.sh web/openpgp/cnsa.patch web/openpgp/
 COPY web/watermark web/watermark
 COPY sdk/watermark/src sdk/watermark/src
 ARG BRAND_DOMAIN=
