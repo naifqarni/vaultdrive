@@ -42,7 +42,7 @@ copyFileSync(join(here, '../chat/ChatContainer.tsx'), join(app, 'containers/Chat
 patch(
     'containers/MainContainer.tsx',
     "import TrashContainer from './TrashContainer';",
-    "import TrashContainer from './TrashContainer';\nimport ChatContainer from './ChatContainer';",
+    "import TrashContainer from './TrashContainer';\nimport ChatContainer, { ChatHost } from './ChatContainer';",
     'import'
 );
 patch(
@@ -51,6 +51,18 @@ patch(
     '<Route path="trash/*" element={<TrashContainer />} />\n            <Route path="chat/*" element={<ChatContainer />} />',
     'route'
 );
+// One chat frame for the whole app (ChatHost): it keeps running while the person is
+// elsewhere in Drive, for notifications and the unread badge.
+patch(
+    'containers/MainContainer.tsx',
+    `            </DriveWindow>
+        </ActiveShareProvider>`,
+    `            </DriveWindow>
+            <ChatHost />
+        </ActiveShareProvider>`,
+    'chat frame'
+);
+
 // The way in is Chat in the app bar across the top (web/files-look/components/VdAppBar.tsx).
 
 console.log(`chat: page added, ${applied} patches applied`);

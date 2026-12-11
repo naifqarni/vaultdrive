@@ -114,6 +114,7 @@ func (s *Server) passwordRefusedBySSO(q querier, userID string) (bool, error) {
 func (s *Server) ssoRoutes() {
 	s.rawRoute("GET /auth/sso/callback", s.ssoCallback)
 	s.rawRoute("GET /auth/sso/{token}", s.ssoStart)
+	s.rawRoute("POST /auth/sso/backchannel-logout", s.ssoBackchannelLogout)
 }
 
 // rawRoute registers a route a browser navigates to: no JSON, no session.
@@ -311,6 +312,10 @@ func (s *Server) ssoCallback(c *ctx) {
 	err = s.st.TxContext(c.Context(), func(tx *sql.Tx) error {
 		var err error
 		if userID, err = s.ssoUser(tx, p, email, claims.Name); err != nil {
+			return err
+		}
+		// For back-channel logout, which names the person by subject only.
+		if err := recordSSOSubject(tx, p.orgID, claims.Subject, userID); err != nil {
 			return err
 		}
 		res, err := tx.Exec(`UPDATE sso_logins SET response_hash=?, user_id=?, expires=? WHERE state_hash=? AND response_hash IS NULL`,

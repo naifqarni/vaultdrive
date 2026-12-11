@@ -44,6 +44,11 @@ var configKeys = map[string]bool{
 	"VAULTDRIVE_SMTP_FROM":              true,
 	"VAULTDRIVE_SMTP_SECURITY":          true,
 	"VAULTDRIVE_BRAND_NAME":             true,
+	"VAULTDRIVE_KEYCLOAK_URL":           true,
+	"VAULTDRIVE_KEYCLOAK_PUBLIC_URL":    true,
+	"VAULTDRIVE_KEYCLOAK_CLIENT_ID":     true,
+	"VAULTDRIVE_KEYCLOAK_CLIENT_SECRET": true,
+	"VAULTDRIVE_KEYCLOAK_LOGIN_THEME":   true,
 	"VAULTDRIVE_ADMIN_ADDR":             true,
 	"VAULTDRIVE_ADMIN_TOKEN":            true,
 	"VAULTDRIVE_ADMIN_HOST":             true, // used by the Caddyfile, ignored by the server
