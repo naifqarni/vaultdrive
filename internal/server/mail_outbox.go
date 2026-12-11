@@ -5,6 +5,8 @@ import (
 	"database/sql"
 	"errors"
 	"time"
+
+	"github.com/naifqarni/vaultdrive/internal/mail"
 )
 
 func ignoreNoRows(err error) error {
@@ -17,8 +19,10 @@ func ignoreNoRows(err error) error {
 // The mail outbox (docs/system-map.md, rule 5).
 //
 // Every email the server sends for a user goes through here: invitations
-// to a share and to an organization, sign-up verification codes and
-// activity digests. queueMail stores the message and tries to send it at
+// to a share and to an organization, sign-up verification codes, activity
+// digests and calendar invitations to people outside the server
+// (mail_send.go; those rows carry a complete message in the mime column).
+// queueMail stores the message and tries to send it at
 // once, in the background, so the request that caused it is not held up. A
 // message the mail provider did not take stays in the outbox, and the worker
 // (RunMail) tries it again, a few times, with growing pauses.
@@ -52,13 +56,13 @@ var mailRetry = []time.Duration{time.Minute, 5 * time.Minute, 30 * time.Minute, 
 
 // Message kinds, as stored in mail_outbox.kind.
 const (
-	mailShareInvite         = "share_invitation"
-	mailExternalInvite      = "share_invitation_external"
-	mailOrgInvite           = "organization_invitation"
-	mailSignupCode          = "signup_code"
-	mailActivity            = "activity_digest"
-	mailLinkCode            = "public_link_code"
-	mailVerifyRecoveryEmail = "verify_recovery_email"
+	mailShareInvite    = "share_invitation"
+	mailExternalInvite = "share_invitation_external"
+	mailOrgInvite      = "organization_invitation"
+	mailSignupCode     = "signup_code"
+	mailActivity       = "activity_digest"
+	mailCalendar       = "calendar_invitation"
+	mailLinkCode       = "public_link_code"
 )
 
 // queueMail stores a message and sends it in the background. A failure to
@@ -86,6 +90,28 @@ func (s *Server) enqueueMail(ctx context.Context, kind, to, subject, body string
 	return id, err
 }
 
+// enqueueRawMail stores a complete message (headers and MIME body) for the
+// worker and returns its ID. subject is kept for the operator's view only.
+func (s *Server) enqueueRawMail(ctx context.Context, kind, to, subject string, msg []byte) (int64, error) {
+	now := s.now().Unix()
+	var id int64
+	err := s.st.DB.QueryRowContext(ctx, `INSERT INTO mail_outbox(kind,recipient,subject,body,mime,next_try,created) VALUES(?,?,?,'',?,?,?) RETURNING id`,
+		kind, to, subject, msg, now, now).Scan(&id)
+	return id, err
+}
+
+// sendQueued sends one stored message, complete or plain.
+func sendQueued(ctx context.Context, m mail.Sender, to, subject, body string, raw []byte) error {
+	if len(raw) == 0 {
+		return m.Send(ctx, to, subject, body)
+	}
+	rs, ok := m.(mail.RawSender)
+	if !ok {
+		return errors.New("the mailer cannot send complete messages")
+	}
+	return rs.SendRaw(ctx, to, raw)
+}
+
 // deliverMail claims one waiting message and sends it. It reports whether
 // the message was sent; a message that is not due, already claimed or
 // finished is left alone.
@@ -95,10 +121,11 @@ func (s *Server) deliverMail(ctx context.Context, id int64) (bool, error) {
 		return false, nil
 	}
 	var kind, to, subject, body string
+	var raw []byte
 	var attempts int
 	var nextTry int64
-	err := s.st.DB.QueryRowContext(ctx, `SELECT kind, recipient, subject, body, attempts, next_try FROM mail_outbox WHERE id=? AND state=?`,
-		id, mailWaiting).Scan(&kind, &to, &subject, &body, &attempts, &nextTry)
+	err := s.st.DB.QueryRowContext(ctx, `SELECT kind, recipient, subject, body, mime, attempts, next_try FROM mail_outbox WHERE id=? AND state=?`,
+		id, mailWaiting).Scan(&kind, &to, &subject, &body, &raw, &attempts, &nextTry)
 	if err != nil {
 		return false, ignoreNoRows(err)
 	}
@@ -114,10 +141,10 @@ func (s *Server) deliverMail(ctx context.Context, id int64) (bool, error) {
 	if n, err := res.RowsAffected(); err != nil || n == 0 {
 		return false, err // another node has it
 	}
-	sendErr := m.Send(ctx, to, subject, body)
+	sendErr := sendQueued(ctx, m, to, subject, body, raw)
 	if sendErr == nil {
 		s.m.mail.With(kind, "sent").Inc()
-		_, err := s.st.DB.ExecContext(ctx, `UPDATE mail_outbox SET state=?, body='', last_error='', finished=? WHERE id=?`, mailSent, s.now().Unix(), id)
+		_, err := s.st.DB.ExecContext(ctx, `UPDATE mail_outbox SET state=?, body='', mime=NULL, last_error='', finished=? WHERE id=?`, mailSent, s.now().Unix(), id)
 		return true, err
 	}
 	msg := sendErr.Error()
@@ -127,7 +154,7 @@ func (s *Server) deliverMail(ctx context.Context, id int64) (bool, error) {
 	if attempts >= len(mailRetry) {
 		s.m.mail.With(kind, "gave_up").Inc()
 		s.log.Error("email given up", "kind", kind, "attempts", attempts+1, "err", sendErr)
-		_, err := s.st.DB.ExecContext(ctx, `UPDATE mail_outbox SET state=?, body='', last_error=?, finished=? WHERE id=?`, mailGaveUp, msg, s.now().Unix(), id)
+		_, err := s.st.DB.ExecContext(ctx, `UPDATE mail_outbox SET state=?, body='', mime=NULL, last_error=?, finished=? WHERE id=?`, mailGaveUp, msg, s.now().Unix(), id)
 		return false, err
 	}
 	s.m.mail.With(kind, "retry").Inc()

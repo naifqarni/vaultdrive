@@ -28,18 +28,18 @@ The inventory is one route list per client in `docs/inventory/<client>-api.txt`,
 | SDK and CLI | 211 | 204 (96%) | 187 (88%) | 2 |
 | Android | 202 | 201 (99%) | 188 (93%) | 12 |
 | Apple | 170 | 170 (100%) | 162 (95%) | 8 |
-| Calendar web | 63 | 36 (57%) | 29 (46%) | 7 |
+| Calendar web | 63 | 49 (77%) | 42 (66%) | 7 |
 | Docs | 35 | 34 (97%) | 34 (97%) | 0 |
 | Web | 289 | 289 (100%) | 280 (96%) | 9 |
 | Windows | 74 | 74 (100%) | 74 (100%) | 0 |
-| **All clients (distinct routes)** | 588 | 552 (93%) | 508 (86%) | 28 |
+| **All clients (distinct routes)** | 588 | 565 (96%) | 521 (88%) | 28 |
 
 **By feature area (all clients)**
 
 | Area | Routes | Implemented | Contract-tested | Refused on purpose |
 |---|---:|---:|---:|---:|
 | Account (login, keys, sessions) | 164 | 162 (98%) | 157 (95%) | 4 |
-| Calendar | 63 | 36 (57%) | 29 (46%) | 7 |
+| Calendar | 63 | 49 (77%) | 42 (66%) | 7 |
 | Computers (sync devices) | 5 | 5 (100%) | 5 (100%) | 0 |
 | Docs (documents, comments, real-time) | 32 | 32 (100%) | 32 (100%) | 0 |
 | Events | 5 | 5 (100%) | 5 (100%) | 0 |

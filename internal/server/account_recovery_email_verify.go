@@ -30,6 +30,8 @@ const (
 	recoveryEmailSends = 3
 	// codeJWTExpired is what the verify page shows as "link expired".
 	codeJWTExpired = 8005
+	// mailVerifyRecoveryEmail is the link's kind in mail_outbox.kind.
+	mailVerifyRecoveryEmail = "verify_recovery_email"
 )
 
 func (s *Server) registerRecoveryEmailVerify() {
