@@ -1,0 +1,250 @@
+name: PR screenshots
+
+# Screenshots of two open pull requests, in English and Arabic, saved to the
+# pr-screenshots branch so they can be linked from the pull requests:
+#   - #170, the organization console: Overview, Single sign-on and Outside
+#     sharing in the Account app, against a fresh local server.
+#   - #174, the landing page for organizations (web/landing), on a desktop
+#     and a phone screen.
+# Each pull request is checked out at its current head; nothing reaches a
+# deployed server. The pr-screenshots branch holds only the pictures and a
+# README naming the commits they were taken from.
+
+on:
+  push:
+    branches: [ci/pr-screenshots]
+    paths:
+      - .github/workflows/pr-screenshots.yml
+      - .github/pr-screenshots/**
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pr-screenshots
+  cancel-in-progress: false
+
+jobs:
+  org-console:
+    name: "#170 organization console"
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    outputs:
+      sha: ${{ steps.head.outputs.sha }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: tools
+      - uses: actions/checkout@v4
+        with:
+          ref: refs/pull/170/head
+          path: pr
+      - name: Pull request head
+        id: head
+        run: echo "sha=$(git -C pr rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+      - name: Arabic in the Account app too
+        # The e2e rig adds the Arabic translation to Drive only; web/build.sh, which makes the
+        # deployed image, adds it to Account as well, where these pages live.
+        run: |
+          grep -q 'add-arabic.mjs" "$src" drive$' pr/e2e/scripts/build-client.sh
+          sed -i 's#add-arabic.mjs" "$src" drive$#add-arabic.mjs" "$src" account drive#' pr/e2e/scripts/build-client.sh
+          grep -n 'add-arabic.mjs' pr/e2e/scripts/build-client.sh
+      - name: Cache key
+        id: key
+        run: |
+          echo "key=pr-screenshots-170-${{ hashFiles('pr/e2e/webclients.lock', 'pr/e2e/scripts/build-client.sh', 'pr/e2e/scripts/*.mjs', 'pr/e2e/scripts/*.json', 'pr/e2e/packages/**', 'pr/web/**', 'pr/sdk/**') }}" >> "$GITHUB_OUTPUT"
+      - name: Look for a cached build
+        id: cache
+        uses: actions/cache/restore@v4
+        with:
+          key: ${{ steps.key.outputs.key }}
+          path: |
+            pr/e2e/.cache/WebClients/applications/drive/dist
+            pr/e2e/.cache/WebClients/applications/drive/dist-sso
+            pr/e2e/.cache/WebClients/applications/drive/locales/ar_SA.json
+            pr/e2e/.cache/WebClients/applications/account/dist
+      - name: Free disk space
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL /usr/local/share/boost
+          df -h /
+      - name: Node and pnpm versions
+        if: steps.cache.outputs.cache-hit != 'true'
+        id: versions
+        run: |
+          source pr/e2e/webclients.lock
+          echo "node=$NODE_VERSION" >> "$GITHUB_OUTPUT"
+          echo "pnpm=$PNPM_VERSION" >> "$GITHUB_OUTPUT"
+      - uses: actions/setup-node@v4
+        if: steps.cache.outputs.cache-hit != 'true'
+        with:
+          node-version: ${{ steps.versions.outputs.node }}
+      - name: Build Drive and Account
+        if: steps.cache.outputs.cache-hit != 'true'
+        working-directory: pr/e2e
+        env:
+          # pkg.protontech.ch does not answer GitHub's runners; npmjs has the same tarballs.
+          E2E_NO_PROTON_REGISTRY: "1"
+        run: |
+          npm install -g "pnpm@${{ steps.versions.outputs.pnpm }}"
+          E2E_BUILD_ACCOUNT=1 bash scripts/build-client.sh
+          E2E_APP_MODE=sso bash scripts/build-client.sh
+      - name: Save the build
+        if: steps.cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          key: ${{ steps.key.outputs.key }}
+          path: |
+            pr/e2e/.cache/WebClients/applications/drive/dist
+            pr/e2e/.cache/WebClients/applications/drive/dist-sso
+            pr/e2e/.cache/WebClients/applications/drive/locales/ar_SA.json
+            pr/e2e/.cache/WebClients/applications/account/dist
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: pr/go.mod
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Start the server with an organization
+        env:
+          E2E_DATA: ${{ runner.temp }}/data
+          E2E_PORT: "8080"
+        run: |
+          bash pr/e2e/scripts/start-server.sh
+          bash pr/e2e/scripts/sharing-users.sh
+      - name: Install Playwright and Chromium
+        working-directory: pr/e2e
+        run: |
+          npm ci
+          npx playwright install --with-deps chromium
+      - name: Take the screenshots
+        working-directory: pr/e2e
+        env:
+          API_TARGET: http://127.0.0.1:8080
+          E2E_USERNAME: alice
+          E2E_PASSWORD: correct horse battery
+          SHOTS_DIR: ${{ github.workspace }}/shots/pr-170
+        run: |
+          cp ../../tools/.github/pr-screenshots/org-console.spec.ts tests/zz-pr-screenshots.spec.ts
+          npx playwright test tests/zz-pr-screenshots.spec.ts --reporter=list
+          ls -l "$SHOTS_DIR"
+      - name: Server log
+        if: failure()
+        run: tail -100 "${{ runner.temp }}/data/server.log" || true
+      - uses: actions/upload-artifact@v4
+        with:
+          name: shots-pr-170
+          path: shots/pr-170
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: failure-pr-170
+          path: pr/e2e/test-results
+          retention-days: 7
+
+  landing:
+    name: "#174 landing page"
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    outputs:
+      sha: ${{ steps.head.outputs.sha }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: tools
+      - uses: actions/checkout@v4
+        with:
+          ref: refs/pull/174/head
+          path: pr
+      - name: Pull request head
+        id: head
+        run: echo "sha=$(git -C pr rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Serve the page
+        run: |
+          mkdir -p "$RUNNER_TEMP/site"
+          cp -r pr/web/landing/. "$RUNNER_TEMP/site/"
+          # Caddy fills these two in from the environment (web/Caddyfile); unset there, they are empty.
+          sed -i 's/{{env `[A-Z_]*`}}//g' "$RUNNER_TEMP/site/index.html"
+          (cd "$RUNNER_TEMP/site" && setsid nohup python3 -m http.server 8090 --bind 127.0.0.1 >/dev/null 2>&1 &)
+          for _ in $(seq 50); do curl -fs -o /dev/null http://127.0.0.1:8090/ && break; sleep 0.2; done
+      - name: Take the screenshots
+        run: |
+          mkdir -p "$RUNNER_TEMP/pw" && cd "$RUNNER_TEMP/pw"
+          npm init -y >/dev/null
+          npm install playwright@1
+          npx playwright install --with-deps chromium
+          cp "$GITHUB_WORKSPACE/tools/.github/pr-screenshots/landing.mjs" .
+          node landing.mjs http://127.0.0.1:8090 "$GITHUB_WORKSPACE/shots/pr-174"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: shots-pr-174
+          path: shots/pr-174
+          if-no-files-found: error
+
+  publish:
+    name: save to the pr-screenshots branch
+    needs: [org-console, landing]
+    if: ${{ !cancelled() && (needs.org-console.result == 'success' || needs.landing.result == 'success') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: shots-pr-*
+          path: shots
+      - name: Commit the screenshots
+        env:
+          SHA_170: ${{ needs.org-console.outputs.sha }}
+          SHA_174: ${{ needs.landing.outputs.sha }}
+          REPO: ${{ github.repository }}
+          TOKEN: ${{ github.token }}
+        run: |
+          git init -q site && cd site
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git remote add origin "https://x-access-token:${TOKEN}@github.com/${REPO}.git"
+          if git fetch -q --depth=1 origin pr-screenshots; then
+            git checkout -q -B pr-screenshots FETCH_HEAD
+          else
+            git checkout -q --orphan pr-screenshots
+          fi
+          for n in 170 174; do
+            if [ -d "../shots/shots-pr-$n" ]; then
+              rm -rf "pr-$n"
+              cp -r "../shots/shots-pr-$n" "pr-$n"
+              sha_var="SHA_$n"
+              echo "${!sha_var}" > "pr-$n/COMMIT"
+            fi
+          done
+          {
+            echo "# Pull request screenshots"
+            echo
+            echo "Taken by .github/workflows/pr-screenshots.yml (branch ci/pr-screenshots)."
+            echo "Each folder's COMMIT file names the pull request commit it shows."
+            for d in pr-*/; do
+              d="${d%/}"
+              echo
+              echo "## #${d#pr-} at $(cat "$d/COMMIT" | cut -c1-7)"
+              echo
+              for f in "$d"/*.png; do echo "- [$(basename "$f")]($f)"; done
+            done
+          } > README.md
+          git add -A
+          if git diff --cached --quiet; then
+            echo "No change in the screenshots."
+            exit 0
+          fi
+          git commit -q -m "Screenshots of #170 at ${SHA_170:0:7} and #174 at ${SHA_174:0:7}"
+          git push -q origin pr-screenshots
+          {
+            echo "### Saved to the pr-screenshots branch"
+            echo
+            for f in pr-*/*.png; do echo "- https://raw.githubusercontent.com/${REPO}/pr-screenshots/$f"; done
+          } >> "$GITHUB_STEP_SUMMARY"
