@@ -157,7 +157,10 @@ jobs:
         include:
           # Each name is tests/<name>.spec.ts, run on its own fresh server;
           # a+b runs b on the server a left behind.
-          - { shard: apps, specs: "docs-flows" }
+          - { shard: apps1, specs: "docs-flows" }
+          - { shard: apps2, specs: "docs-flows" }
+          - { shard: apps3, specs: "docs-flows" }
+          - { shard: apps4, specs: "docs-flows" }
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
