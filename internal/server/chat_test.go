@@ -154,13 +154,15 @@ func TestChatSessionOnlyForOwnChatAccount(t *testing.T) {
 		t.Fatalf("the bot's name: %d %v", status, res)
 	}
 
-	// Unicode: the Kelvin sign lower-cases to k, but this is not frank.
+	// Unicode: the Kelvin sign lower-cases to k, but this name is not
+	// "bjork@acme.test", and does not get that chat account. (SQLite holds
+	// the two to be different login names; Postgres, the same.)
 	mk("frank@acme.test")
-	mk("franK@acme.test")
+	mk("bjor\u212A@acme.test")
 	if r := signIn("frank@acme.test").ok("POST", session, nil); r["Localpart"] != "frank=40acme.test" {
 		t.Fatalf("frank: %v", r)
 	}
-	if r := signIn("franK@acme.test").ok("POST", session, nil); r["Localpart"] != "fran=e2=84=aa=40acme.test" {
+	if r := signIn("bjor\u212A@acme.test").ok("POST", session, nil); r["Localpart"] != "bjor=e2=84=aa=40acme.test" {
 		t.Fatalf("the Kelvin sign: %v", r)
 	}
 
