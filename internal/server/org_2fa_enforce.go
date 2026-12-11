@@ -202,6 +202,13 @@ func (s *Server) twoFactorDeadline(o orgTwoFactor, role int, memberCreated, grac
 	}
 	grace := s.orgGrace(o)
 	deadline := max(o.since, memberCreated) + int64(grace/time.Second)
+	// Someone who joins once the requirement is on gets at least a day,
+	// whatever the grace period: an invitee sets up their password and keys
+	// before they can add a second factor, and with no grace at all they
+	// could not finish joining.
+	if memberCreated > o.since {
+		deadline = max(deadline, memberCreated+int64(minTwoFactorRegrace/time.Second))
+	}
 	if graceFrom > 0 {
 		deadline = max(deadline, graceFrom+int64(max(grace, minTwoFactorRegrace)/time.Second))
 	}
