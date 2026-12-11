@@ -490,6 +490,9 @@ func deleteInviteCopies(q querier, copies []*calEvent) error {
 			if _, err := q.Exec(`DELETE FROM calendar_events WHERE id=?`, d.ID); err != nil {
 				return err
 			}
+			if err := deletePersonalParts(q, d.ID); err != nil {
+				return err
+			}
 			if err := addCalendarModelEvent(q, d.CalendarID, calModelEvent, d.ID, calActionDelete, ""); err != nil {
 				return err
 			}
@@ -629,9 +632,12 @@ func (c *ctx) eventForWrite(q querier) (*calMember, *calEvent, error) {
 }
 
 // eventResult answers a write with the event as it now is ({Event}).
-func eventResult(q querier, calendarID, eventID string) (J, error) {
+func eventResult(q querier, userID, calendarID, eventID string) (J, error) {
 	e, err := loadCalEvent(q, calendarID, eventID)
 	if err != nil {
+		return nil, err
+	}
+	if err := personalizeEvents(q, userID, e); err != nil {
 		return nil, err
 	}
 	out, err := calendarEventJSON(q, e)
@@ -706,7 +712,7 @@ func (s *Server) updateAttendeePartstat(c *ctx) (J, error) {
 				return err
 			}
 		}
-		res, err = eventResult(tx, m.CalendarID, e.ID)
+		res, err = eventResult(tx, c.userID, m.CalendarID, e.ID)
 		return err
 	})
 	return res, err
@@ -772,7 +778,7 @@ func (s *Server) upgradeP2PInvite(c *ctx) (J, error) {
 		if err := addCalendarModelEvent(tx, m.CalendarID, calModelEvent, e.ID, calActionUpdate, ""); err != nil {
 			return err
 		}
-		res, err = eventResult(tx, m.CalendarID, e.ID)
+		res, err = eventResult(tx, c.userID, m.CalendarID, e.ID)
 		return err
 	})
 	return res, err
@@ -831,20 +837,23 @@ func (s *Server) attendeeDeleteSingleEdit(c *ctx) (J, error) {
 		if _, err := tx.Exec(`DELETE FROM calendar_events WHERE id=?`, e.ID); err != nil {
 			return err
 		}
+		if err := deletePersonalParts(tx, e.ID); err != nil {
+			return err
+		}
 		if err := addCalendarModelEvent(tx, m.CalendarID, calModelEvent, e.ID, calActionDelete, ""); err != nil {
 			return err
 		}
 		if err := addCalendarModelEvent(tx, m.CalendarID, calModelEvent, parent.ID, calActionUpdate, ""); err != nil {
 			return err
 		}
-		res, err = eventResult(tx, m.CalendarID, parent.ID)
+		res, err = eventResult(tx, c.userID, m.CalendarID, parent.ID)
 		return err
 	})
 	return res, err
 }
 
-// updatePersonalEventPart changes an event's personal part: its
-// notifications (null for the calendar's defaults) and colour.
+// updatePersonalEventPart changes the caller's personal part of an event:
+// their notifications (null for the calendar's defaults) and colour.
 func (s *Server) updatePersonalEventPart(c *ctx) (J, error) {
 	var req map[string]json.RawMessage
 	if err := c.body(&req); err != nil {
@@ -864,20 +873,15 @@ func (s *Server) updatePersonalEventPart(c *ctx) (J, error) {
 		if err != nil {
 			return err
 		}
-		if setN {
-			e.Notifications = notif
-		}
-		if setC {
-			e.Color = color
-		}
-		if _, err := tx.Exec(`UPDATE calendar_events SET notifications=?, color=?, modify_time=? WHERE id=?`,
-			e.Notifications, e.Color, store.Now(), e.ID); err != nil {
+		// The caller's own part: the other members' stay as they were,
+		// and only the caller's apps hear of it.
+		if err := savePersonalPart(tx, m, e, setN, notif, setC, color); err != nil {
 			return err
 		}
-		if err := addCalendarModelEvent(tx, m.CalendarID, calModelEvent, e.ID, calActionUpdate, ""); err != nil {
+		if err := addCalendarModelEvent(tx, m.CalendarID, calModelEvent, e.ID, calActionUpdate, m.ID); err != nil {
 			return err
 		}
-		res, err = eventResult(tx, m.CalendarID, e.ID)
+		res, err = eventResult(tx, c.userID, m.CalendarID, e.ID)
 		return err
 	})
 	return res, err
@@ -925,7 +929,7 @@ func (s *Server) calendarEventsByUID(c *ctx) (J, error) {
 	if int64(len(events)) > size {
 		events, more = events[:size], 1
 	}
-	out, err := calendarEventsJSON(s.st.DB, events, false)
+	out, err := calendarEventsJSON(s.st.DB, c.userID, events, false)
 	if err != nil {
 		return nil, err
 	}
