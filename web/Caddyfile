@@ -92,7 +92,7 @@
 
 	# The API, for the web apps under /api and for the SDK, the CLI and the
 	# native apps at the root. Same list as deploy/Caddyfile.
-	@api path /api/* /internal-api/* /account/* /addresses /addresses/* /auth/* /calendar/* /challenge/* /contacts/* /core/* /data/* /docs/* /domains /domains/* /drive/* /feature/* /importer/* /keys/* /kt/* /logs/* /mail/* /members/* /payments/* /permissions/* /reports/* /scim/* /settings/* /storage/* /tests/* /users /users/* /v4/* /vpn/* /websockets /websockets/*
+	@api path /api/* /internal-api/* /account/* /addresses /addresses/* /auth/* /calendar/* /challenge/* /contacts/* /core/* /data/* /docs/* /domains /domains/* /drive/* /feature/* /importer/* /keys/* /kt/* /logs/* /mail/* /members/* /oauth-token/* /payments/* /permissions/* /reports/* /scim/* /settings/* /storage/* /tests/* /users /users/* /v4/* /vpn/* /websockets /websockets/*
 
 	route {
 		handle @api {

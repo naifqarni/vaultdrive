@@ -28,6 +28,12 @@ func (s *Server) webBootstrapRoutes() {
 		}
 		return J{"Apps": apps}, nil
 	})
+	// OAuth tokens for other providers (Easy Switch imports, Zoom links in
+	// Calendar events): none. Calendar's event form asks for them and
+	// reloads the app on a 404.
+	s.handle("GET /oauth-token/v1/tokens", true, func(c *ctx) (J, error) {
+		return J{"Tokens": []J{}}, nil
+	})
 	// Settings for the mail and calendar importer (Easy Switch).
 	s.handle("GET /core/v4/system/config", true, func(c *ctx) (J, error) {
 		return J{"Config": J{}}, nil
