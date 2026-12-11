@@ -138,6 +138,11 @@ func (s *Server) postChatSession(c *ctx) (J, error) {
 	if err := c.notGuest(); err != nil {
 		return nil, err
 	}
+	// An admin signed in as the member must not sign in to chat as them:
+	// a new chat device is sent the keys of every later message.
+	if err := s.ownChatKey(c); err != nil {
+		return nil, err
+	}
 	var name string
 	if err := s.st.DB.QueryRowContext(c.Context(), `SELECT name FROM users WHERE id=?`, c.userID).Scan(&name); err != nil {
 		return nil, err
