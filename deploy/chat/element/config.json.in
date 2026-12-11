@@ -48,7 +48,8 @@
         "urlPreviewsEnabled": false,
         "urlPreviewsEnabled_e2ee": false,
         "Spaces.allRoomsInHome": true,
-        "showRedactions": false
+        "showRedactions": false,
+        "releaseAnnouncementData": { "room_list_section": true }
     },
     "features": {},
     "element_call": { "disable": true },
