@@ -92,7 +92,7 @@ func (s *Server) remindMembers(kind, stampKey string, needs func(q querier, user
 			if !need || !s.mailable(c, addr) {
 				continue
 			}
-			s.queueMail(kind, addr, fmt.Sprintf(subject, s.brand()), fmt.Sprintf(text, orgName, c.appURL("account")))
+			s.queueMail(kind, addr, fmt.Sprintf(subject, s.brand()), fmt.Sprintf(text, orgName, appURLFrom(s.orgSiteURLOrServerFor(c, org.id), "account")))
 			sent++
 		}
 		return J{"Sent": sent}, nil

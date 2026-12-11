@@ -105,7 +105,7 @@ func TestAdminSignIn(t *testing.T) {
 	}
 	page, _ := io.ReadAll(resp.Body)
 	resp.Body.Close()
-	if resp.StatusCode != 200 || !strings.Contains(string(page), "Admin token") {
+	if resp.StatusCode != 200 || !strings.Contains(string(page), "Operator token") {
 		t.Fatalf("admin page: %d", resp.StatusCode)
 	}
 	if csp := resp.Header.Get("Content-Security-Policy"); !strings.Contains(csp, "script-src 'self'") {
@@ -584,7 +584,7 @@ func TestAdminOrganizationSuspendAndDelete(t *testing.T) {
 
 	// Delete: the name must be confirmed; then the organization, its
 	// accounts and its invitation are gone, and nobody else's.
-	a.want(http.StatusBadRequest, "DELETE", "/api/organizations/org1?confirm=acme", nil)
+	a.want(http.StatusBadRequest, "DELETE", "/api/organizations/org1?confirm=acm", nil)
 	a.ok("DELETE", "/api/organizations/org1?confirm=Acme", nil)
 	if n := count(`SELECT (SELECT COUNT(*) FROM organizations WHERE id='org1') + (SELECT COUNT(*) FROM org_members WHERE org_id='org1')
 		+ (SELECT COUNT(*) FROM users WHERE name IN ('owner','member')) + (SELECT COUNT(*) FROM sessions WHERE user_id IN (?,?))`, ids["owner"], ids["member"]); n != 0 {

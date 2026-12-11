@@ -324,7 +324,7 @@ func (s *Server) mailCalendarShare(c *ctx, inv *calInvitation) {
 	}
 	brand := s.brand()
 	name := itemPhrase(inv.CalendarName)
-	link := fmt.Sprintf("%s/share?CalendarID=%s&InvitationID=%s", c.appURL("calendar"),
+	link := fmt.Sprintf("%s/share?CalendarID=%s&InvitationID=%s", c.mailAppURL("calendar", inv.InviteeEmail),
 		url.QueryEscape(inv.CalendarID), url.QueryEscape(inv.ID))
 	s.queueMail(mailCalendarShare, inv.InviteeEmail, fmt.Sprintf("%s shared the calendar %s with you", inv.InviterEmail, name), fmt.Sprintf(
 		`%s shared the calendar %s with you on %s.

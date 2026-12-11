@@ -106,6 +106,12 @@ func (s *Server) authenticate(c *ctx) error {
 	if !ok {
 		return unauthorized
 	}
+	// An organization's own host serves only its accounts: a session of
+	// another account is refused there on every request, not only at
+	// sign-in (mayUseHost).
+	if org, onOrgHost := s.hostOrg(c.r); onOrgHost && org != tenantID {
+		return unauthorized
+	}
 	if current {
 		s.markUsed(c.Context(), "sessions", uid, t)
 	}

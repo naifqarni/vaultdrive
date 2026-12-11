@@ -186,7 +186,7 @@ Choose your password here to activate your account:
 The link works for 7 days. Your account is %s, and you sign in with this email address.
 
 If you did not expect this invitation, you can ignore this email.
-`, inviter, org, brand, c.appURL("account"), token, invitee))
+`, inviter, org, brand, appURLFrom(s.orgSiteURLOrServerFor(c, orgID), "account"), token, invitee))
 }
 
 // resendJoinLink emails a new link to an invited user who has not joined.

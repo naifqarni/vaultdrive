@@ -38,6 +38,7 @@ var configKeys = map[string]bool{
 	"VAULTDRIVE_CRYPTO_PROFILE":         true,
 	"VAULTDRIVE_PLAN_MAX_MEMBERS":       true,
 	"VAULTDRIVE_ORG_QUOTA_GB":           true,
+	"VAULTDRIVE_CUSTOMER_DOMAIN":        true,
 	"VAULTDRIVE_SMTP_HOST":              true,
 	"VAULTDRIVE_SMTP_PORT":              true,
 	"VAULTDRIVE_SMTP_USERNAME":          true,

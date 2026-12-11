@@ -183,6 +183,14 @@ type Config struct {
 	// Resolver answers the DNS check of organizations' custom domains
 	// (org_domains.go). Nil means net.DefaultResolver.
 	Resolver DomainResolver
+	// CustomerDomain is the domain customers' web addresses go under
+	// (acme.<CustomerDomain>, whose people use drive.acme.<CustomerDomain>).
+	// Empty means the server's own app domain.
+	CustomerDomain string
+	// CertCheck dials a customer host over TLS and returns when its
+	// certificate expires, for the operator panel's certificate status. nil
+	// uses a real TLS connection to the host's port 443.
+	CertCheck func(ctx context.Context, host string) (time.Time, error)
 }
 
 // Server is the API server.

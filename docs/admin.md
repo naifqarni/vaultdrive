@@ -64,7 +64,10 @@ Every action is written to the audit log (`audit_events`, actor `operator`).
 ## Creating an organization
 
 **Organizations, Create organization** makes a company's organization in one step: its
-name, how many users it may have, its storage pool, and its first administrator's email.
+name, its web address ([Web addresses](#web-addresses)), how many users it may have, its storage
+pool, its first administrator's email and, with our single sign-on, its email domain and whether
+everyone needs two-factor. The web address is set before the invitation goes out, so its link
+already uses `account.<address>` (`POST /api/organizations` takes it as `"Domain"`).
 
 With email set up (SMTP and `VAULTDRIVE_PUBLIC_URL`), the administrator is **invited**: they
 get an email with a link that works for 7 days, open it, and choose their own password. Their
@@ -353,26 +356,37 @@ the organization's audit log ("User provisioned by the identity provider" and so
 | `DELETE /scim/v2/Users/{id}` | Removes the entry and suspends the account. |
 | `GET /scim/v2/Groups` | Always empty. |
 
-## Custom domains
+## Web addresses
 
-An organization can have its own base domain, such as `acme.com`, so that its people use
-`https://drive.acme.com`, `https://account.acme.com` and so on. A subdomain of the server's
-own domain works too: `acme.ranlab.dev` (apps at `drive.acme.ranlab.dev`, ...) for a server at
-`drive.ranlab.dev`. One domain per organization.
+Each organization can have its own web address under the server's domain, such as
+`acme.ranlab.dev` for a server at `drive.ranlab.dev`: its people use
+`https://drive.acme.ranlab.dev`, `https://account.acme.ranlab.dev` and so on, and see only their
+company's sign-in there. The parent domain is the server's own (its public host without the
+first label), or `VAULTDRIVE_CUSTOMER_DOMAIN` when set, for example `drive.ranlab.dev` to make
+`acme.drive.ranlab.dev`. One address per organization.
 
-Open the organization in the Organizations tab and fill in **Custom domain**:
+Set it when creating the organization (**Web address** in the dialog), or later on the
+organization's page under **Web address**: type the name and **Save**. The panel then shows
+three steps:
 
-1. Enter the base domain (`acme.com`, without `drive.` or `https://`) and **Save**. The
-   server's own hosts and domain are refused, and so is a domain inside another
-   organization's.
-2. The organization creates DNS records for its hosts, pointing at the server's public host
-   (the panel names it): CNAMEs for `drive`, `account`, `docs` and `docs-rts` (and
-   `docs-editor`, `calendar`, `drive-api`, `account-api`, `calendar-api`, `docs-api` with the
-   separate-hosts web apps), or one wildcard `*.acme.com`.
-3. **Check DNS**. The server looks up `drive.<domain>` and `account.<domain>` and accepts a
-   CNAME to its public host or the same addresses as that host. The panel shows what it found
-   wrong. The domain is used only once a check passed; run it again after any DNS change.
-   It needs `VAULTDRIVE_PUBLIC_URL`.
+1. **Address points here.** Names under the server's own domain are covered by its wildcard DNS
+   record (`*.ranlab.dev`), so the check passes at once when you save. The server looks up
+   `drive.<address>` and `account.<address>` and accepts a CNAME to its public host or the same
+   addresses as that host. Until it passes, it is checked again every five minutes for a week.
+2. **Security certificate.** A wildcard certificate for `*.ranlab.dev` does not cover
+   `drive.acme.ranlab.dev`, so each organization needs its own, for all 11 hosts. With Caddy
+   this happens on demand. With nginx, `deploy/proxy/customer-certs.sh` (run every minute by
+   `deploy/proxy/systemd/vaultdrive-customer-certs.timer`) reads `GET /api/domains`, gets a
+   certificate with certbot for each verified address that has none, writes a server block from
+   `deploy/proxy/customer-host.conf.template`, tests and reloads nginx, and removes the block and
+   certificate of an address that is gone. The panel shows the certificate's state, checked over
+   TLS from the server, and when it expires.
+3. **Sign-in follows.** The organization's realm in our single sign-on sends people back to the
+   new address.
+
+The server's own hosts are refused, and so is an address inside another organization's.
+Organizations that still have a customer's own domain from before keep working; the panel offers
+only to remove it.
 
 Once verified:
 
@@ -383,8 +397,14 @@ Once verified:
   (Single sign-on above), whatever name is typed, except for accounts that have a password.
   Add `https://account.<domain>/api/auth/sso/callback` to the client's redirect URIs; the
   panel shows it.
-- **Links use the organization's hosts**: public links, block URLs and links in mail sent
-  for actions taken there.
+- **Every email links to the address of the organization its recipient belongs to**, whichever
+  host the sender used: the first administrator's invitation (also when sent again), member
+  invitations, reminders, share and calendar invitations, and activity emails. People outside
+  any organization, and people invited to sign up, get the server's own address, where their
+  personal account lives. The single sign-on callback the panel shows uses the address too.
+  Public links and block URLs follow the host the request came on.
+- **A session works only on its own organization's host.** Signed in to one organization, a
+  session is refused on another's host on every request, not only at sign-in.
 - Session cookies stay host-only, as on the main host.
 - With `deploy/Caddyfile` or the `vaultdrive-web` image, Caddy gets the certificates on
   demand ([self-hosting.md](self-hosting.md#custom-domains-for-organizations)).
@@ -449,6 +469,10 @@ Scripts can use the same API with `Authorization: Bearer <token>` (plus
 | `GET /api/organizations/{id}/sso` | The organization's identity provider, without its secret, and the redirect URI to register. |
 | `PUT /api/organizations/{id}/sso` | `{"Domain", "Issuer", "ClientID", "ClientSecret", "Enabled", "Required"}`; an empty secret keeps the stored one, and `Required` left out keeps the stored policy. |
 | `DELETE /api/organizations/{id}/sso` | Removes the provider. |
+| `GET /api/organizations/{id}/domain` | The organization's web address, its hosts, its DNS check and, once verified, its certificate (`?certificate=0` skips the TLS check). |
+| `PUT /api/organizations/{id}/domain` | `{"Domain": "acme.ranlab.dev"}`; an address under the server's own domain is checked at once. |
+| `POST /api/organizations/{id}/domain/check`, `DELETE /api/organizations/{id}/domain` | Checks the DNS now; removes the address. |
+| `GET /api/domains` | Every organization's address, whether it is verified, and the hosts it needs certificates for (`deploy/proxy/customer-certs.sh`). |
 | `GET /api/audit?q=&offset=` | 50 audit events per page, newest first. `q` is an organization ID, a user ID, a login name or the start of an action. |
 | `GET /api/signup`, `PUT /api/signup` | `{"Mode": "open" \| "invite" \| "closed"}` |
 | `POST /api/signup/invites`, `DELETE /api/signup/invites/{pattern}` | `{"Pattern": "alice@example.com" \| "@example.com"}` |

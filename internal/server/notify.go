@@ -65,12 +65,6 @@ func hostOnly(base string) string {
 	return u.Hostname()
 }
 
-// appURL is the address of a sibling web app: the server's public host with
-// its first label replaced, the way the apps find each other
-// (drive.example.com -> account.example.com). A host with fewer than three
-// labels is kept as it is.
-func (c *ctx) appURL(app string) string { return appURLFrom(c.baseURL(), app) }
-
 func quoteMessage(msg string) string {
 	msg = strings.TrimSpace(msg)
 	if msg == "" {
@@ -101,7 +95,7 @@ Open it here, signed in as %s:
 %s/shared-with-me
 
 You received this because someone shared an item with your %s account.
-`, inviter, itemPhrase(d.ItemName), brand, quoteMessage(d.Message), invitee, c.appURL("drive"), brand))
+`, inviter, itemPhrase(d.ItemName), brand, quoteMessage(d.Message), invitee, c.mailAppURL("drive", invitee), brand))
 }
 
 // mailExternalInvitation asks someone without an account to create one.
@@ -120,7 +114,7 @@ To open it, create an account with this email address (%s):
 Once you have an account, %s's app gives you access the next time it is open.
 
 If you did not expect this, you can ignore this email.
-`, inviter, itemPhrase(d.ItemName), brand, quoteMessage(d.Message), invitee, c.appURL("account"), url.QueryEscape(invitee), inviter))
+`, inviter, itemPhrase(d.ItemName), brand, quoteMessage(d.Message), invitee, c.mailAppURL("account", invitee), url.QueryEscape(invitee), inviter))
 }
 
 // invitationEmails loads the inviter and invitee of an invitation of shareID.
