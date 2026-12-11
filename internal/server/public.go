@@ -398,7 +398,8 @@ func (s *Server) updateShareURL(c *ctx) (J, error) {
 	return J{"ShareURL": c.shareURLJSON(u)}, nil
 }
 
-func (s *Server) removeShareURL(tx *sql.Tx, shareID, urlID string) error {
+// removeShareURL deletes a public link and what hangs off it.
+func removeShareURL(tx *sql.Tx, shareID, urlID string) error {
 	// Open sessions stay until they expire and answer 2501 from then on.
 	if err := changed(tx.Exec(`DELETE FROM share_urls WHERE id=? AND share_id=?`, urlID, shareID)); err != nil {
 		return err
@@ -417,7 +418,7 @@ func (s *Server) deleteShareURL(c *ctx) (J, error) {
 		if err != nil {
 			return err
 		}
-		if err := s.removeShareURL(tx, sh.ID, c.r.PathValue("urlID")); err != nil {
+		if err := removeShareURL(tx, sh.ID, c.r.PathValue("urlID")); err != nil {
 			return err
 		}
 		return shareActivity(tx, sh.ID, activity{Action: actPublicLinkStop, Actor: c.userID})
@@ -436,7 +437,7 @@ func (s *Server) deleteShareURLs(c *ctx) (J, error) {
 	responses := []J{}
 	for _, id := range req.ShareURLIDs {
 		err := s.st.TxContext(c.Context(), func(tx *sql.Tx) error {
-			if err := s.removeShareURL(tx, sh.ID, id); err != nil {
+			if err := removeShareURL(tx, sh.ID, id); err != nil {
 				return err
 			}
 			return shareActivity(tx, sh.ID, activity{Action: actPublicLinkStop, Actor: c.userID})

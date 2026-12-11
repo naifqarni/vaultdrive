@@ -127,6 +127,17 @@ func TestCalendarSharing(t *testing.T) {
 	if m := listOf(alice.ok("GET", cal+"/members/all", nil), "Members"); len(m) != 2 {
 		t.Fatalf("members after accepting: %v", m)
 	}
+	// GET .../members is each member's own members (the apps' queryMembers),
+	// for a member who may not list the others too.
+	if m := listOf(bob.ok("GET", cal+"/members", nil), "Members"); len(m) != 1 || m[0].(J)["ID"] != bobMember {
+		t.Fatalf("bob's own members: %v", m)
+	}
+	if m := listOf(alice.ok("GET", cal+"/members?Page=0&PageSize=10", nil), "Members"); len(m) != 1 || m[0].(J)["ID"] != ownerMember {
+		t.Fatalf("alice's own members: %v", m)
+	}
+	if st, _ := carol.call("GET", cal+"/members", nil); st != 404 && st != 422 {
+		t.Fatalf("carol, not a member, read the members: %d", st)
+	}
 	if l := listOf(bob.ok("GET", "/calendar/v1/invitations", nil), "Invitations"); len(l) != 0 {
 		t.Fatalf("bob's invitations after accepting: %v", l)
 	}

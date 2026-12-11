@@ -389,7 +389,7 @@ func (s *Server) leaveOrganization(c *ctx) (J, error) {
 		return nil, errf(http.StatusUnprocessableEntity, codeNotAllowed, "The owner cannot leave their own organization")
 	}
 	err = s.st.TxContext(c.Context(), func(tx *sql.Tx) error {
-		if err := handOverOrgVolumes(tx, m.id, c.userID); err != nil {
+		if err := handOverOrgVolumes(tx, m.id, c.userID, c.userID); err != nil {
 			return err
 		}
 		if err := stripOrgAccess(tx, m.id, c.userID); err != nil {
@@ -1299,7 +1299,7 @@ func (s *Server) deleteMember(c *ctx) (J, error) {
 	err = s.st.TxContext(c.Context(), func(tx *sql.Tx) error {
 		invited := joinedByInvitation(tx, r.id)
 		if r.userID.Valid {
-			if err := handOverOrgVolumes(tx, org.id, r.userID.String); err != nil {
+			if err := handOverOrgVolumes(tx, org.id, r.userID.String, c.userID); err != nil {
 				return err
 			}
 		}

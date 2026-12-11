@@ -117,6 +117,91 @@ func TestLeavingOrganizationEndsAccessToItsShares(t *testing.T) {
 	}
 }
 
+// The public links someone made on what stays with the organization stop
+// working when they leave or are removed: on a colleague's folder shared
+// with them and on a shared drive, whichever case their address is
+// recorded in. A link on their own files goes with those files, and a
+// colleague's own link stays. The share activity records each removal under
+// whoever caused it, and the leaver's clients are told what is shared with
+// them changed.
+func TestLeavingOrganizationEndsItsPublicLinks(t *testing.T) {
+	for _, how := range []string{"leave", "removed"} {
+		t.Run(how, func(t *testing.T) {
+			alice, carol, _, st, _ := newAcme(t, server.Config{})
+			v, folder, shared, _ := shareFolderWith(t, alice, carol, "carol@example.test", 22)
+			vol := alice.ok("POST", "/drive/organization/volumes", orgVolumeBody(alice, "Projects", 2000))["Volume"].(J)
+			drive, driveShare := vol["VolumeID"].(string), vol["Share"].(J)["ShareID"].(string)
+			joinDrive(alice, "alice@example.test", driveShare, carol, "carol@example.test", 22)
+			my := carol.ok("GET", "/drive/v2/shares/my-files", nil)
+			mine, mineRoot := my["Volume"].(J)["VolumeID"].(string), my["Link"].(J)["Link"].(J)["LinkID"].(string)
+			own := carol.newShare(mine, carol.folder(mine, mineRoot, "mine"))
+
+			token := func(shareID, creator string, by *client) string {
+				t.Helper()
+				status, res := publicLinkAs(by, shareID, creator)
+				if status != 200 {
+					t.Fatalf("public link on %s: %d %v", shareID, status, res)
+				}
+				return res["ShareURL"].(J)["Token"].(string)
+			}
+			onFolder := token(shared, "carol@example.test", carol)
+			onDrive := token(driveShare, "carol@example.test", carol)
+			onOwn := token(own, "carol@example.test", carol)
+			alicesShare := alice.newShare(v, alice.folder(v, folder, "alice's"))
+			alices := token(alicesShare, "alice@example.test", alice)
+			// The address is compared regardless of case.
+			if _, err := st.SystemQ("test").Exec(`UPDATE share_urls SET creator_email='Carol@Example.TEST' WHERE token=?`, onDrive); err != nil {
+				t.Fatal(err)
+			}
+			anon := alice.as("", "")
+			for _, tok := range []string{onFolder, onDrive, onOwn, alices} {
+				anon.ok("GET", "/drive/urls/"+tok+"/info", nil)
+			}
+			var carolID, aliceID string
+			st.SystemQ("test").QueryRow(`SELECT id FROM users WHERE name='carol'`).Scan(&carolID)
+			st.SystemQ("test").QueryRow(`SELECT id FROM users WHERE name='alice'`).Scan(&aliceID)
+			shareEvents := func() (n int) {
+				st.SystemQ("test").QueryRow(`SELECT COUNT(*) FROM user_events WHERE user_id=? AND kind=2`, carolID).Scan(&n)
+				return n
+			}
+			before := shareEvents()
+
+			actor := carolID
+			if how == "leave" {
+				carol.ok("DELETE", "/core/v4/organizations/membership", nil)
+			} else {
+				actor = aliceID
+				alice.ok("PUT", "/core/v4/users/unlock", alice.proof("correct horse"))
+				alice.ok("DELETE", "/core/v4/members/m-carol", nil)
+			}
+
+			for _, tok := range []string{onFolder, onDrive} {
+				anon.refused("GET", "/drive/urls/"+tok+"/info", nil, 422, 2501)
+			}
+			for _, tok := range []string{onOwn, alices} {
+				anon.ok("GET", "/drive/urls/"+tok+"/info", nil)
+			}
+			var leftovers int
+			st.SystemQ("test").QueryRow(`SELECT COUNT(*) FROM share_urls WHERE share_id IN (?,?)`, shared, driveShare).Scan(&leftovers)
+			if leftovers != 0 {
+				t.Errorf("%d public links left on Acme's shares after %s", leftovers, how)
+			}
+			for _, volume := range []string{v, drive} {
+				var stops, removals int
+				st.SystemQ("test").QueryRow(`SELECT COUNT(*) FROM activity WHERE volume_id=? AND action='public_link.delete' AND actor_user=?`, volume, actor).Scan(&stops)
+				st.SystemQ("test").QueryRow(`SELECT COUNT(*) FROM activity WHERE volume_id=? AND action='share.remove_member' AND actor_user=? AND target_user=? AND detail='carol@example.test'`,
+					volume, actor, carolID).Scan(&removals)
+				if stops != 1 || removals != 1 {
+					t.Errorf("activity of %s after %s: %d link removals, %d membership removals; want 1 and 1", volume, how, stops, removals)
+				}
+			}
+			if after := shareEvents(); after <= before {
+				t.Errorf("carol got no share event when she was taken out of Acme's shares (%s)", how)
+			}
+		})
+	}
+}
+
 // The invitation form answers alike for an address nobody has, an address
 // of someone in another organization, and a guest of another organization,
 // so an administrator cannot use it to map who works where. A guest of

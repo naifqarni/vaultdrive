@@ -66,7 +66,13 @@ These gaps were found by a review of every route and closed:
 1. **People who leave keep no access.** When a member leaves or is removed,
    their membership of every share inside the organization (including other
    members' personal shares) and their pending invitations to those shares are
-   removed with them.
+   removed with them, whatever the organization's sharing policy. The public
+   links they made on what stays with the organization (its shared drives
+   and other members' files) are removed too, so whoever they gave a link to
+   loses it with them; neither the sharing policy nor the item's owner keeps
+   such a link, and the owner can make a new one. Links on the leaver's own
+   files go with those files. Each removal is in the share's activity, under
+   the person who left or the administrator who removed them.
 2. **An invitation reveals nothing about other organizations.** Inviting an
    address answers the same way whether the address is unknown, belongs to
    another organization or is a guest, so an administrator cannot use
