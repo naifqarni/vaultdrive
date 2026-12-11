@@ -559,8 +559,11 @@ test('h. the member lists their sessions and revokes another one', async () => {
     // its Drive fork too; a standalone Drive build has only its own session to revoke.
     const sso = (await revocable(/Account for /).count()) > 0;
     // The list is newest first, so the first one is carolDrive's.
-    await revocable(sso ? /Account for / : /Drive for /).first().click();
+    await revocable(sso ? /Account for / : /Drive for /).first().getByRole('button', { name: 'Revoke', exact: true }).click();
     await expect(carolAccount.getByText('Session revoked').first()).toBeVisible({ timeout: 30_000 });
+    // The page drops only the row it revoked; read the list again to see the fork gone too.
+    await carolAccount.reload();
+    await expect(carolAccount.getByText('Current session').first()).toBeVisible({ timeout: 30_000 });
     await expect(revocable(/Drive for /)).toHaveCount(0);
     await expect(revoke).toHaveCount(before - (sso ? 2 : 1));
     expect(await isSignedOut(carolDrive, `${driveURL}/`)).toBe(true);
