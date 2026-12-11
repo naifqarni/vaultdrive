@@ -15,6 +15,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/ProtonMail/gopenpgp/v2/crypto"
@@ -163,6 +164,9 @@ func (s *Server) validateCalendarSubscription(c *ctx) (J, error) {
 	if err != nil {
 		return nil, err
 	}
+	if !allowValidate(c.userID, time.Now()) {
+		return nil, errf(http.StatusTooManyRequests, codeTooManyAttempts, "Too many calendar checks; try again in a few minutes")
+	}
 	body, status := s.fetchCalendarFeed(c.Context(), u)
 	if status == subOK && (req.Mode == nil || *req.Mode != 0) {
 		if _, err := parseFeed(body); err != nil {
@@ -174,6 +178,55 @@ func (s *Server) validateCalendarSubscription(c *ctx) (J, error) {
 
 // ---- Fetching ----
 
+// feedFetchSlots caps the feeds fetched at once over the network.
+var feedFetchSlots = make(chan struct{}, 8)
+
+// calendarLinkExists reports whether a public link ID is one of this
+// server's, whose feed is then read in process. A feed of another server
+// with the same shape of URL is fetched.
+func (s *Server) calendarLinkExists(ctx context.Context, urlID string) bool {
+	var n int
+	err := s.st.DB.QueryRowContext(ctx, `SELECT COUNT(*) FROM calendar_urls WHERE id=?`, urlID).Scan(&n)
+	return err == nil && n > 0
+}
+
+// validateLimit is how many feeds one account may check in validateWindow.
+const (
+	validateLimit  = 20
+	validateWindow = 10 * time.Minute
+)
+
+var validateTries = struct {
+	sync.Mutex
+	m map[string][]time.Time
+}{m: map[string][]time.Time{}}
+
+// allowValidate keeps one account from making the server fetch outside
+// addresses in a loop.
+func allowValidate(userID string, now time.Time) bool {
+	validateTries.Lock()
+	defer validateTries.Unlock()
+	recent := validateTries.m[userID][:0]
+	for _, t := range validateTries.m[userID] {
+		if now.Sub(t) < validateWindow {
+			recent = append(recent, t)
+		}
+	}
+	if len(recent) >= validateLimit {
+		validateTries.m[userID] = recent
+		return false
+	}
+	validateTries.m[userID] = append(recent, now)
+	if len(validateTries.m) > 10000 {
+		for k, v := range validateTries.m {
+			if len(v) == 0 || now.Sub(v[len(v)-1]) >= validateWindow {
+				delete(validateTries.m, k)
+			}
+		}
+	}
+	return true
+}
+
 func (s *Server) calendarFeedClient() *http.Client {
 	guard := ncPublicAddr
 	if s.cfg.CalendarFetchPrivate {
@@ -181,9 +234,13 @@ func (s *Server) calendarFeedClient() *http.Client {
 	}
 	cl := ncClient(guard)
 	cl.Timeout = 30 * time.Second
-	cl.CheckRedirect = func(_ *http.Request, via []*http.Request) error {
+	cl.CheckRedirect = func(req *http.Request, via []*http.Request) error {
 		if len(via) >= 5 {
 			return errors.New("too many redirects")
+		}
+		// A feed fetched over https stays on https.
+		if via[0].URL.Scheme == "https" && req.URL.Scheme != "https" {
+			return errors.New("redirect from https to " + req.URL.Scheme)
 		}
 		return nil
 	}
@@ -193,12 +250,19 @@ func (s *Server) calendarFeedClient() *http.Client {
 // fetchCalendarFeed downloads a feed and returns it with
 // CALENDAR_SUBSCRIPTION_STATUS OK, or the status that says what failed.
 func (s *Server) fetchCalendarFeed(ctx context.Context, feedURL string) ([]byte, int) {
+	if entry, ok := strings.CutPrefix(feedURL, holidayURLPrefix); ok {
+		body, ok := holidayFeed(entry, time.Now())
+		if !ok {
+			return nil, subInternalGone
+		}
+		return body, subOK
+	}
 	u, err := url.Parse(feedURL)
 	if err != nil {
 		return nil, subHTTPBad
 	}
 	path := strings.TrimPrefix(u.Path, "/api")
-	if m := reCalendarFeed.FindStringSubmatch(path); m != nil {
+	if m := reCalendarFeed.FindStringSubmatch(path); m != nil && s.calendarLinkExists(ctx, m[1]) {
 		// A public link of this server, read in process.
 		r, err := http.NewRequestWithContext(ctx, http.MethodGet, feedURL, nil)
 		if err == nil {
@@ -210,6 +274,13 @@ func (s *Server) fetchCalendarFeed(ctx context.Context, feedURL string) ([]byte,
 				return nil, subInternalGone
 			}
 		}
+	}
+	// At most a few fetches at once, server-wide.
+	select {
+	case feedFetchSlots <- struct{}{}:
+		defer func() { <-feedFetchSlots }()
+	case <-ctx.Done():
+		return nil, subHTTPTimeout
 	}
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
@@ -555,7 +626,9 @@ func (s *Server) RunCalendarSubscriptions(ctx context.Context, interval time.Dur
 
 func (s *Server) syncDueSubscriptions(ctx context.Context) {
 	now := store.Now()
-	rows, err := s.st.DB.QueryContext(ctx, `SELECT calendar_id, next_sync FROM calendar_subscriptions WHERE next_sync<=? ORDER BY next_sync LIMIT 20`, now)
+	rows, err := s.st.DB.QueryContext(ctx, `SELECT s.calendar_id, s.next_sync FROM calendar_subscriptions s
+		JOIN calendars c ON c.id=s.calendar_id JOIN users u ON u.id=c.owner_user_id
+		WHERE s.next_sync<=? AND u.suspended=0 ORDER BY s.next_sync LIMIT 20`, now)
 	if err != nil {
 		s.log.Error("calendar subscriptions", "err", err)
 		return
@@ -576,6 +649,10 @@ func (s *Server) syncDueSubscriptions(ctx context.Context) {
 		s.log.Error("calendar subscriptions", "err", err)
 		return
 	}
+	// A few at a time, so one slow feed does not hold up the others.
+	var wg sync.WaitGroup
+	defer wg.Wait()
+	slots := make(chan struct{}, 4)
 	for _, d := range list {
 		// Claimed with a compare-and-set, so two nodes never sync one twice.
 		res, err := s.st.DB.ExecContext(ctx, `UPDATE calendar_subscriptions SET next_sync=? WHERE calendar_id=? AND next_sync=?`,
@@ -586,9 +663,14 @@ func (s *Server) syncDueSubscriptions(ctx context.Context) {
 		if n, _ := res.RowsAffected(); n != 1 {
 			continue
 		}
-		if err := s.syncCalendarSubscription(ctx, d.id); err != nil {
-			s.log.Error("calendar subscription", "calendar", d.id, "err", err)
-		}
+		slots <- struct{}{}
+		wg.Add(1)
+		go func(id string) {
+			defer func() { <-slots; wg.Done() }()
+			if err := s.syncCalendarSubscription(ctx, id); err != nil {
+				s.log.Error("calendar subscription", "calendar", id, "err", err)
+			}
+		}(d.id)
 	}
 }
 

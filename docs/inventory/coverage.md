@@ -11,18 +11,18 @@ Each client's route list is a `docs/inventory/<client>-api.txt` file. Routes are
 | SDK and CLI | 211 | 204 (96%) | 187 (88%) | 2 |
 | Android | 202 | 201 (99%) | 188 (93%) | 12 |
 | Apple | 170 | 170 (100%) | 162 (95%) | 8 |
-| Calendar web | 63 | 60 (95%) | 53 (84%) | 7 |
+| Calendar web | 63 | 62 (98%) | 55 (87%) | 7 |
 | Docs | 35 | 34 (97%) | 34 (97%) | 0 |
 | Web | 291 | 291 (100%) | 282 (96%) | 9 |
 | Windows | 74 | 74 (100%) | 74 (100%) | 0 |
-| **All clients (distinct routes)** | 590 | 578 (97%) | 534 (90%) | 28 |
+| **All clients (distinct routes)** | 590 | 580 (98%) | 536 (90%) | 28 |
 
 **By feature area (all clients)**
 
 | Area | Routes | Implemented | Contract-tested | Refused on purpose |
 |---|---:|---:|---:|---:|
 | Account (login, keys, sessions) | 164 | 162 (98%) | 157 (95%) | 4 |
-| Calendar | 63 | 60 (95%) | 53 (84%) | 7 |
+| Calendar | 63 | 62 (98%) | 55 (87%) | 7 |
 | Computers (sync devices) | 5 | 5 (100%) | 5 (100%) | 0 |
 | Docs (documents, comments, real-time) | 32 | 32 (100%) | 32 (100%) | 0 |
 | Events | 5 | 5 (100%) | 5 (100%) | 0 |
@@ -241,7 +241,7 @@ Each client's route list is a `docs/inventory/<client>-api.txt` file. Routes are
 | `PUT /calendar/v1/{calendarID}/events/{eventID}/upgrade` | Calendar | Calendar web | yes | yes | – |
 | `GET /calendar/v1/{calendarID}/invitations` | Calendar | Calendar web | yes | yes | – |
 | `PUT /calendar/v1/{calendarID}/invitations/{addressID}/accept` | Calendar | Calendar web | yes | yes | – |
-| `POST /calendar/v1/{calendarID}/invitations/{addressID}/join` | Calendar | Calendar web | – | – | – |
+| `POST /calendar/v1/{calendarID}/invitations/{addressID}/join` | Calendar | Calendar web | yes | yes | – |
 | `PUT /calendar/v1/{calendarID}/invitations/{addressID}/reject` | Calendar | Calendar web | yes | yes | – |
 | `GET /calendar/v1/{calendarID}/invitations/{invitationID}` | Calendar | Calendar web | yes | yes | – |
 | `PUT /calendar/v1/{calendarID}/invitations/{invitationID}` | Calendar | Calendar web | yes | yes | – |
@@ -249,7 +249,7 @@ Each client's route list is a `docs/inventory/<client>-api.txt` file. Routes are
 | `POST /calendar/v1/{calendarID}/keys` | Calendar | Calendar web | yes | yes | – |
 | `GET /calendar/v1/{calendarID}/keys/all` | Calendar | Calendar web | yes | yes | – |
 | `PUT /calendar/v1/{calendarID}/keys/{keyID}` | Calendar | Calendar web | yes | yes | – |
-| `DELETE /calendar/v1/{calendarID}/managed` | Calendar | Calendar web | – | – | – |
+| `DELETE /calendar/v1/{calendarID}/managed` | Calendar | Calendar web | yes | yes | – |
 | `GET /calendar/v1/{calendarID}/members` | Calendar | Calendar web | yes | yes | – |
 | `POST /calendar/v1/{calendarID}/members` | Calendar | Calendar web | yes | yes | – |
 | `GET /calendar/v1/{calendarID}/members/all` | Calendar | Calendar web | yes | yes | – |

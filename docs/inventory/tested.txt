@@ -7,6 +7,7 @@ DELETE /auth/v4/sessions/forks/{selector}
 DELETE /auth/v4/sessions/{uid}
 DELETE /calendar/v1/{calendarID}
 DELETE /calendar/v1/{calendarID}/invitations/{invitationID}
+DELETE /calendar/v1/{calendarID}/managed
 DELETE /calendar/v1/{calendarID}/members/{memberID}
 DELETE /calendar/v1/{calendarID}/urls/{urlID}
 DELETE /contacts/v4/contacts
@@ -339,6 +340,7 @@ POST /auth/v4/sessions/payload
 POST /calendar/v1
 POST /calendar/v1/keys/reset
 POST /calendar/v1/subscription/validate
+POST /calendar/v1/{calendarID}/invitations/{addressID}/join
 POST /calendar/v1/{calendarID}/keys
 POST /calendar/v1/{calendarID}/members
 POST /calendar/v1/{calendarID}/urls

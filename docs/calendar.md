@@ -42,6 +42,7 @@ the calendar's own loop.
 | `internal/server/calendar_collab.go` | members (other than the owner's creation), invitations, attendees and invites, subscriptions, busy schedules, alarms, holidays directory, video conferences |
 | `internal/server/calendar_links.go` | public links (`urls`) and their ICS feeds |
 | `internal/server/calendar_subscriptions.go` | calendars subscribed by URL: validation, status, the sync worker |
+| `internal/server/calendar_holidays.go`, `calendar_holidays_data.go` | holidays calendars: the directory, joining, the computed holidays |
 
 `events/sync` calls `calendarSyncHooks` so that attendee and invitation code
 can act inside its transaction, and deleting a calendar calls
@@ -192,6 +193,33 @@ link-local and carrier-grade NAT addresses are refused on the address
 actually dialled. `VAULTDRIVE_CALENDAR_FETCH_PRIVATE=1`
 (`-calendar-fetch-private`) lifts that for a LAN. A public link of this
 server (`.../calendar/v1/url/{id}/calendar.ics`) is read in process instead.
+Validation is limited to 20 addresses per user every 10 minutes, at most 8
+feeds are downloaded at once server-wide, a feed fetched over https may not
+redirect to http, and calendars of suspended accounts are not synced.
+
+## Holidays
+
+"Add public holidays" (`internal/server/calendar_holidays.go`, the generated
+`calendar_holidays_data.go`, migration `20261211180737_calendar_holidays.sql`).
+Proton publishes one holidays calendar per country and language; here each
+account that adds one gets a calendar of its own (type 2,
+`CALENDAR_TYPE.HOLIDAYS`, which never makes the user busy) that the server
+keeps filled through the subscription sync above, from holidays it computes
+for the previous year, this one and the next two: 48 countries from
+`github.com/rickar/cal/v2`, and Saudi Arabia (Arabic and English) from
+Umm al-Qura dates (`github.com/hablullah/go-hijri`).
+
+`GET /calendar/v1/directory?Type=2` is the caller's own list: a country they
+have added carries their calendar's ID, any other an offer kept in
+`calendar_holiday_offers` (the ID the calendar will have, a passphrase, and
+the session key the passphrase is encrypted with), so the app's join request
+matches what the server expects. `POST /calendar/v1/{id}/invitations/{addressID}/join`
+brings that session key encrypted to the caller's address key and their
+signature of the passphrase; the server makes the calendar, an x25519 key
+locked with the passphrase, and the caller's copy of the passphrase. The
+caller owns the calendar, so the app removes it with
+`DELETE /calendar/v1/{id}`; `DELETE /calendar/v1/{id}/managed` also works,
+for holidays calendars only. Other directory types are empty.
 
 ## Limits
 

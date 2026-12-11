@@ -245,6 +245,24 @@ func TestCalendarSubscriptions(t *testing.T) {
 		t.Fatalf("events after a failure: %d", n)
 	}
 
+	// A URL shaped like a public link of a server that is not this one is
+	// fetched, not looked up here.
+	feed.set(200, icsFeed(vevent("UID:x@other", "DTSTAMP:20261201T000000Z", "DTSTART:20261218T120000Z", "SUMMARY:Elsewhere")))
+	if r := alice.ok("POST", "/calendar/v1/subscription/validate", J{"URL": ts.URL + "/api/calendar/v1/url/abc/calendar.ics?CacheKey=x"}); r["ValidationResult"].(J)["Result"] != float64(0) {
+		t.Fatalf("another server's link: %v", r)
+	}
+
+	// Checks are limited per account.
+	for i := 0; ; i++ {
+		st, _ := alice.call("POST", "/calendar/v1/subscription/validate", J{"URL": ts.URL})
+		if st == 429 {
+			break
+		}
+		if i > 25 {
+			t.Fatal("validation is not limited")
+		}
+	}
+
 	// Deleting the calendar ends the subscription.
 	alice.ok("DELETE", "/calendar/v1/"+cal.ID, nil)
 	if err := srv.SyncCalendarSubscription(context.Background(), cal.ID); err != nil {

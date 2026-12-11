@@ -7,7 +7,9 @@
  *     event (its title in the full one, "Busy" in the limited one);
  *  2. a calendar from a URL ("Add calendar"): A subscribes to the full link, and the event shows
  *     in the subscribed calendar too;
- *  3. deleting the link closes its feed.
+ *  3. deleting the link closes its feed;
+ *  4. public holidays ("Add public holidays"): A adds the United States holidays calendar, the
+ *     server fills it, Christmas Day shows in the month view, and A deletes the calendar again.
  *
  * Every API answer that is not 2xx fails the step it happened in, except the ones listed in
  * `expectedFailures`. Run with the Account and Calendar apps built
@@ -253,4 +255,38 @@ test('delete a public link', async () => {
     await page.getByRole('button', { name: 'Delete' }).first().click();
     await page.getByRole('dialog').getByRole('button', { name: 'Delete' }).click();
     await expect(page.getByText(feedTitle, { exact: true })).toBeHidden({ timeout: 30_000 });
+});
+
+test('add and remove a public holidays calendar', async () => {
+    await page.goto(calendarSettings);
+    await page.getByTestId('calendar-setting-page:add-holidays-calendar').click();
+    const modal = page.getByRole('dialog', { name: 'Add public holidays' });
+    await modal.getByTestId('country-select').click();
+    await page.getByRole('searchbox').or(page.getByPlaceholder(/Filter|Search/)).first().fill('United States');
+    await page.getByRole('option', { name: /United States/ }).or(page.getByTitle('United States')).first().click();
+    await modal.getByTestId('holidays-calendar-modal:submit').click();
+    await expect(modal).toBeHidden({ timeout: 30_000 });
+    await noErrorToast(page);
+    expect(recorder.find('GET', '/calendar/v1/directory').length, 'directory read').toBeGreaterThan(0);
+    expect(recorder.find('POST', '/calendar/v1/{id}/invitations/{id}/join').length, 'joined').toBe(1);
+
+    // The server computes the holidays and writes them to the new calendar.
+    await expect(async () => {
+        await page.goto(hostUrl('calendar', `/month/${new Date().getUTCFullYear()}/12/25`));
+        await expect(page.getByTestId('calendar-view:new-event-button')).toBeVisible({ timeout: 30_000 });
+        await expect(page.getByText('Christmas Day').first()).toBeVisible({ timeout: 10_000 });
+    }).toPass({ timeout: 90_000 });
+    await noErrorToast(page);
+
+    // Its settings page deletes it. The calendar is the user's own here (Proton's belong to
+    // Proton), so the app deletes it as an owned calendar rather than with the managed route.
+    await page.goto(calendarSettings);
+    await page.getByRole('row').filter({ hasText: 'Holidays in United States' }).getByRole('link', { name: 'Open settings' }).click();
+    await page.getByRole('button', { name: 'Delete', exact: true }).first().click();
+    await page.getByRole('dialog').getByRole('button', { name: 'Delete', exact: true }).click();
+    await expect(page.getByText('Calendar removed')).toBeVisible({ timeout: 30_000 });
+    expect(
+        recorder.find('DELETE', '/calendar/v1/{id}').filter((c) => /^\/calendar\/v1\/\{id\}(\/managed)?$/.test(c.path)).length,
+        'removed'
+    ).toBe(1);
 });
