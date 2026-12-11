@@ -329,6 +329,9 @@ Scripts can use the same API with `Authorization: Bearer <token>` (plus
 | `GET /api/audit?q=&offset=` | 50 audit events per page, newest first. `q` is an organization ID, a user ID, a login name or the start of an action. |
 | `GET /api/signup`, `PUT /api/signup` | `{"Mode": "open" \| "invite" \| "closed"}` |
 | `POST /api/signup/invites`, `DELETE /api/signup/invites/{pattern}` | `{"Pattern": "alice@example.com" \| "@example.com"}` |
+| `GET /api/license` | Whether licensing is on, and the server's and each organization's license with seats and storage used, state and days left ([licensing.md](licensing.md)). |
+| `PUT /api/license` | `{"License": "<the license file's text>"}`: installs it for the server or the organization it names, replacing the one there. |
+| `DELETE /api/license`, `DELETE /api/organizations/{id}/license` | Removes the server's, or the organization's, license. |
 | `POST /api/login`, `POST /api/logout` | `{"Token": "..."}`: the browser sign-in. |
 
 ## Shared drives of an organization

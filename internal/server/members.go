@@ -792,12 +792,37 @@ func (s *Server) checkOrgCapacity(tx *sql.Tx, orgID string, maxSpace int64, exce
 	}
 	assigned += drives
 	if exceptMember == "" && members >= p.MaxMembers {
+		if l, ok := s.licensesFrom(tx)[orgID]; ok && orgID != serverScope && l.Seats == p.MaxMembers {
+			return errNoSeats
+		}
 		return errf(http.StatusUnprocessableEntity, codeNotAllowed, "The organization has no users left")
 	}
 	if assigned+maxSpace > p.OrgMaxSpace {
 		return errf(http.StatusUnprocessableEntity, codeNotAllowed, "Not enough storage left in the organization")
 	}
-	return nil
+	return s.checkCapacityLicense(tx, orgID, maxSpace, exceptMember)
+}
+
+// checkCapacityLicense applies the licenses (license.go) to what
+// checkOrgCapacity is asked for: a new seat when exceptMember is empty, and
+// maxSpace in place of what exceptMember had.
+func (s *Server) checkCapacityLicense(tx *sql.Tx, orgID string, maxSpace int64, exceptMember string) error {
+	if !s.licensingOn() {
+		return nil
+	}
+	newSeat := exceptMember == ""
+	var old int64
+	if !newSeat && exceptMember != noMember {
+		if err := tx.QueryRow(`SELECT COALESCE(u.max_space, m.invite_max_space, 0) FROM org_members m
+			LEFT JOIN users u ON u.id=m.user_id WHERE m.id=?`, exceptMember).Scan(&old); err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return err
+		}
+	}
+	growth := maxSpace - old
+	if err := s.checkOrgLicense(tx, orgID, newSeat, growth); err != nil {
+		return err
+	}
+	return s.checkServerLicense(tx, newSeat, growth)
 }
 
 func nullIfEmpty(s string) any {

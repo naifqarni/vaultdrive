@@ -270,6 +270,9 @@ func (s *Server) insertSignup(c *ctx, name, email string, auth *srpAuth) (J, err
 	}
 	userID := store.NewID()
 	err = s.st.TxContext(c.Context(), func(tx *sql.Tx) error {
+		if err := s.checkServerLicense(tx, true, quota); err != nil {
+			return err
+		}
 		if _, err := tx.Exec(`INSERT INTO users(id,name,display_name,srp_salt,srp_verifier,key_salt,max_space,created) VALUES(?,?,?,?,?,'',?,?)`,
 			userID, name, strings.SplitN(name, "@", 2)[0], salt, verifier, quota, store.Now()); err != nil {
 			return err

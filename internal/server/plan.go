@@ -135,6 +135,15 @@ func (s *Server) orgPlan(q querier, orgID string) (planInfo, error) {
 	if maxMembers > 0 {
 		p.MaxMembers = maxMembers
 	}
+	// The organization's own license caps both (license.go).
+	if l, ok := s.licensesFrom(q)[orgID]; ok && orgID != serverScope {
+		if l.Seats > 0 && l.Seats < p.MaxMembers {
+			p.MaxMembers = l.Seats
+		}
+		if l.Storage > 0 && l.Storage < p.OrgMaxSpace {
+			p.OrgMaxSpace = l.Storage
+		}
+	}
 	return p, nil
 }
 

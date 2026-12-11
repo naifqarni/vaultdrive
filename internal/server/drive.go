@@ -988,6 +988,9 @@ func (s *Server) createFolder(c *ctx) (J, error) {
 	if req.NodeKey == "" || req.NodeHashKey == "" || req.NodePassphrase == "" || req.NodePassphraseSignature == "" || req.Name == "" || req.Hash == "" {
 		return nil, errBadInput
 	}
+	if err := s.checkWritable(s.st.DB, volumeID); err != nil {
+		return nil, err
+	}
 	id, now := store.NewID(), store.Now()
 	err = s.st.TxContext(c.Context(), func(tx *sql.Tx) error {
 		if err := a.need(tx, req.ParentLinkID, permWrite); err != nil {

@@ -3,6 +3,7 @@ package server
 
 import (
 	"context"
+	"crypto/ed25519"
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/base64"
@@ -153,6 +154,10 @@ type Config struct {
 	// Tests replace it; nil means time.Now.
 	Now func() time.Time
 
+	// LicenseKeys are the keys license files must be signed with
+	// (license.go). None turns licensing off.
+	LicenseKeys []ed25519.PublicKey
+
 	// Resolver answers the DNS check of organizations' custom domains
 	// (org_domains.go). Nil means net.DefaultResolver.
 	Resolver DomainResolver
@@ -169,6 +174,8 @@ type Server struct {
 	m      *metrics
 	// oidc caches identity providers' metadata (oidc.go).
 	oidc oidcCache
+	// lic caches the installed licenses (license.go).
+	lic licenseCache
 	// orgHosts holds the verified custom domains (org_domains.go).
 	orgHosts orgHostCache
 	// sessionKey derives refreshed session tokens (session_tokens.go).

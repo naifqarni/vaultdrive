@@ -165,6 +165,9 @@ func (s *Server) insertDraftFile(tx *sql.Tx, volumeID string, req *draftFileReq)
 	if req.MIMEType == "" {
 		req.MIMEType = "application/octet-stream"
 	}
+	if err := s.checkWritable(tx, volumeID); err != nil {
+		return "", "", err
+	}
 	if _, err := activeFolder(tx, volumeID, req.ParentLinkID); err != nil {
 		return "", "", err
 	}
@@ -504,6 +507,9 @@ func verifyBlockHead(data []byte, token string, code []byte) error {
 // quotaLeft fails when storing size more bytes would exceed the quota the
 // volume counts against (volumeSpace).
 func (s *Server) quotaLeft(volumeID string, size int64) error {
+	if err := s.checkWritable(s.st.DB, volumeID); err != nil {
+		return err
+	}
 	used, maxSpace, err := s.volumeSpace(s.st.DB, volumeID)
 	if err != nil {
 		return err
