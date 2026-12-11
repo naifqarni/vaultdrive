@@ -3,14 +3,20 @@ package server_test
 import (
 	"strings"
 	"testing"
+
+	"github.com/naifqarni/vaultdrive/internal/server"
+)
+
+const (
+	chatPath = "/drive/v2/chat/recovery"
+	chatBlob = "-----BEGIN PGP MESSAGE-----\n\nwcBMA0x...\n-----END PGP MESSAGE-----\n"
 )
 
 // GET/PUT/DELETE /drive/v2/chat/recovery: each user's chat recovery key,
 // encrypted to their own key, kept as is and only for them.
 func TestChatRecovery(t *testing.T) {
 	alice, bob := twoUsers(t)
-	const path = "/drive/v2/chat/recovery"
-	blob := "-----BEGIN PGP MESSAGE-----\n\nwcBMA0x...\n-----END PGP MESSAGE-----\n"
+	path, blob := chatPath, chatBlob
 
 	if r := alice.ok("GET", path, nil); r["Recovery"] != nil {
 		t.Fatalf("fresh user: %v", r)
@@ -23,10 +29,11 @@ func TestChatRecovery(t *testing.T) {
 	if got["KeyID"] != "Kq9xN2" || got["Blob"] != blob {
 		t.Fatalf("read back: %v", got)
 	}
-	// Replacing it keeps one row.
-	alice.ok("PUT", path, J{"KeyID": "new", "Blob": blob})
-	if got := alice.ok("GET", path, nil)["Recovery"].(J); got["KeyID"] != "new" {
-		t.Fatalf("replaced: %v", got)
+	// The same key, encrypted anew, replaces the message.
+	reBlob := strings.Replace(blob, "wcBMA0x", "wcBMA0y", 1)
+	alice.ok("PUT", path, J{"KeyID": "Kq9xN2", "Blob": reBlob})
+	if got := alice.ok("GET", path, nil)["Recovery"].(J); got["Blob"] != reBlob {
+		t.Fatalf("re-encrypted: %v", got)
 	}
 	// Someone else's is their own.
 	if r := bob.ok("GET", path, nil); r["Recovery"] != nil {
@@ -34,11 +41,12 @@ func TestChatRecovery(t *testing.T) {
 	}
 
 	for name, body := range map[string]J{
-		"no key ID":     {"Blob": blob},
-		"long key ID":   {"KeyID": strings.Repeat("k", 256), "Blob": blob},
-		"newline in ID": {"KeyID": "a\nb", "Blob": blob},
-		"bare key":      {"KeyID": "k", "Blob": "EsTc LW2K PGiF"},
-		"too big":       {"KeyID": "k", "Blob": "-----BEGIN PGP MESSAGE-----\n" + strings.Repeat("A", 17<<10)},
+		"no key ID":       {"Blob": blob},
+		"long key ID":     {"KeyID": strings.Repeat("k", 256), "Blob": blob},
+		"newline in ID":   {"KeyID": "a\nb", "Blob": blob},
+		"bare key":        {"KeyID": "k", "Blob": "EsTc LW2K PGiF"},
+		"too big":         {"KeyID": "k", "Blob": "-----BEGIN PGP MESSAGE-----\n" + strings.Repeat("A", 17<<10)},
+		"newline replace": {"KeyID": "k", "Blob": blob, "ReplaceKeyID": "a\nb"},
 	} {
 		if status, _ := alice.call("PUT", path, body); status != 422 {
 			t.Errorf("%s: status %d, want 422", name, status)
@@ -52,4 +60,162 @@ func TestChatRecovery(t *testing.T) {
 	if status, _ := (&client{t: t, base: alice.base}).call("GET", path, nil); status != 401 {
 		t.Fatalf("signed out: %d", status)
 	}
+}
+
+// A kept key is never replaced by another one by accident: a browser that
+// read an error as "no key yet" and made a new one would otherwise cut the
+// person off from every message encrypted before. Another key goes in only
+// when the client names the key kept now.
+func TestChatRecoveryNoSilentReplace(t *testing.T) {
+	alice, _ := twoUsers(t)
+	alice.ok("PUT", chatPath, J{"KeyID": "first", "Blob": chatBlob})
+
+	if status, res := alice.call("PUT", chatPath, J{"KeyID": "second", "Blob": chatBlob}); status != 409 || res["Code"] != 2500.0 {
+		t.Fatalf("replace without naming the kept key: %d %v", status, res)
+	}
+	if status, _ := alice.call("PUT", chatPath, J{"KeyID": "second", "Blob": chatBlob, "ReplaceKeyID": "stale"}); status != 409 {
+		t.Fatalf("replace naming a key that isn't kept: %d", status)
+	}
+	if got := alice.ok("GET", chatPath, nil)["Recovery"].(J); got["KeyID"] != "first" {
+		t.Fatalf("kept key changed: %v", got)
+	}
+	alice.ok("PUT", chatPath, J{"KeyID": "second", "Blob": chatBlob, "ReplaceKeyID": "first"})
+	if got := alice.ok("GET", chatPath, nil)["Recovery"].(J); got["KeyID"] != "second" {
+		t.Fatalf("deliberate replace: %v", got)
+	}
+}
+
+// An organization admin who signs in as a member whose keys the
+// organization manages ("access account") can unlock that member's keys,
+// so the member's chat recovery key must stay out of reach of that session
+// and of every session forked from it, or the admin could read their chats.
+func TestChatRecoveryNotForAdminSessions(t *testing.T) {
+	alice, bob := orgWithManagedMember(t)
+	bob.ok("PUT", chatPath, J{"KeyID": "bobs", "Blob": chatBlob})
+
+	sess := alice.ok("POST", "/core/v4/members/"+bob.memberID+"/auth", J{})
+	asBob := alice.as(sess["UID"].(string), sess["AccessToken"].(string))
+	if u := asBob.ok("GET", "/core/v4/users", nil)["User"].(J); u["ID"] != bob.userID {
+		t.Fatalf("admin session is not bob's: %v", u)
+	}
+	refusedAll := func(name string, c *client) {
+		t.Helper()
+		for _, req := range []struct {
+			method string
+			body   any
+		}{
+			{"GET", nil},
+			{"PUT", J{"KeyID": "admins", "Blob": chatBlob, "ReplaceKeyID": "bobs"}},
+			{"DELETE", nil},
+		} {
+			if status, res := c.call(req.method, chatPath, req.body); status != 403 || res["Code"] != 2011.0 {
+				t.Errorf("%s: %s: %d %v, want 403", name, req.method, status, res)
+			}
+		}
+	}
+	refusedAll("admin as member", asBob)
+
+	// Forks of the admin's session, tied to it or independent, and a fork
+	// of a fork, are the admin's too.
+	anon := alice.as("", "")
+	fork := func(parent *client, independent int) *client {
+		t.Helper()
+		sel := parent.ok("POST", "/auth/v4/sessions/forks", J{"Payload": "", "ChildClientID": "web-drive", "Independent": independent})["Selector"].(string)
+		pulled := anon.ok("GET", "/auth/v4/sessions/forks/"+sel, nil)
+		return alice.as(pulled["UID"].(string), pulled["AccessToken"].(string))
+	}
+	child := fork(asBob, 0)
+	refusedAll("fork of the admin's session", child)
+	loose := fork(asBob, 1)
+	refusedAll("independent fork of the admin's session", loose)
+	refusedAll("fork of a fork", fork(loose, 1))
+
+	// The device flow (a code typed into another device) carries it too.
+	start := anon.ok("GET", "/auth/v4/sessions/forks", nil)
+	asBob.ok("POST", "/auth/v4/sessions/forks", J{"Payload": "", "ChildClientID": "cli", "Independent": 1, "UserCode": start["UserCode"]})
+	pulled := anon.ok("GET", "/auth/v4/sessions/forks/"+start["Selector"].(string), nil)
+	refusedAll("device fork of the admin's session", alice.as(pulled["UID"].(string), pulled["AccessToken"].(string)))
+
+	// Bob's own sessions, and his own forks, still reach it, unchanged.
+	if got := bob.ok("GET", chatPath, nil)["Recovery"].(J); got["KeyID"] != "bobs" {
+		t.Fatalf("bob's key after the admin's tries: %v", got)
+	}
+	if got := fork(bob.client, 1).ok("GET", chatPath, nil)["Recovery"].(J); got["KeyID"] != "bobs" {
+		t.Fatalf("bob's own fork: %v", got)
+	}
+}
+
+// GET /drive/v2/chat/config: Drive frames chat only from the configured
+// origin; nothing is derived from the host Drive is reached at.
+func TestChatConfig(t *testing.T) {
+	alice, _ := newAliceWith(t, server.Config{})
+	if got := alice.ok("GET", "/drive/v2/chat/config", nil); got["ChatURL"] != nil {
+		t.Fatalf("no chat configured: %v", got)
+	}
+	// A custom domain in the Host header changes nothing.
+	alice.host = "files.customer.example"
+	if got := alice.ok("GET", "/drive/v2/chat/config", nil); got["ChatURL"] != nil {
+		t.Fatalf("custom domain: %v", got)
+	}
+
+	alice, _ = newAliceWith(t, server.Config{ChatURL: "https://Chat.Example.com/"})
+	alice.host = "files.customer.example"
+	if got := alice.ok("GET", "/drive/v2/chat/config", nil); got["ChatURL"] != "https://chat.example.com" {
+		t.Fatalf("configured chat: %v", got)
+	}
+	if status, _ := (&client{t: t, base: alice.base}).call("GET", "/drive/v2/chat/config", nil); status != 401 {
+		t.Fatalf("signed out: %d", status)
+	}
+}
+
+func TestChatOrigin(t *testing.T) {
+	for raw, want := range map[string]string{
+		"":                              "",
+		"https://chat.example.com":      "https://chat.example.com",
+		"https://chat.example.com/":     "https://chat.example.com",
+		"https://CHAT.example.com:8443": "https://chat.example.com:8443",
+		"http://localhost:8081":         "http://localhost:8081",
+		"http://127.0.0.1:8081":         "http://127.0.0.1:8081",
+	} {
+		if got, err := server.ChatOrigin(raw); err != nil || got != want {
+			t.Errorf("%q: %q %v, want %q", raw, got, err, want)
+		}
+	}
+	for _, raw := range []string{
+		"chat.example.com",
+		"http://chat.example.com",
+		"https://chat.example.com/element",
+		"https://chat.example.com?x=1",
+		"https://chat.example.com#x",
+		"https://user@chat.example.com",
+		"javascript:alert(1)",
+		"https://",
+		"*",
+	} {
+		if got, err := server.ChatOrigin(raw); err == nil {
+			t.Errorf("%q accepted as %q", raw, got)
+		}
+	}
+}
+
+type orgMember struct {
+	*client
+	memberID, userID string
+}
+
+// orgWithManagedMember is alice, an organization admin, and bob, a user she
+// made whose keys the organization manages, signed in with his password.
+func orgWithManagedMember(t *testing.T) (alice *client, bob orgMember) {
+	t.Helper()
+	alice = newOrgAdmin(t, server.Config{})
+	alice.ok("PUT", "/core/v4/organizations/name", J{"Name": "Team"})
+	dom := alice.ok("GET", "/domains", nil)["Domains"].([]any)[0].(J)["DomainName"].(string)
+	m := alice.ok("POST", "/core/v4/members", J{"Name": "Bob", "Private": 0, "MaxSpace": 1 << 20, "Auth": verifierFor(t, alice, "bob password")})["Member"].(J)
+	alice.ok("POST", "/core/v4/members/"+m["ID"].(string)+"/addresses", J{"Local": "bob", "Domain": dom})
+	bob = orgMember{client: alice.as("", ""), memberID: m["ID"].(string)}
+	if status, res := bob.login("bob@"+dom, "bob password"); status != 200 {
+		t.Fatalf("bob login: %d %v", status, res)
+	}
+	bob.userID = bob.ok("GET", "/core/v4/users", nil)["User"].(J)["ID"].(string)
+	return alice, bob
 }

@@ -38,6 +38,7 @@ const patch = (file, from, to, what) => {
 };
 
 copyFileSync(join(here, '../chat/ChatContainer.tsx'), join(app, 'containers/ChatContainer.tsx'));
+copyFileSync(join(here, '../chat/chatOrigin.ts'), join(app, 'containers/chatOrigin.ts'));
 
 patch(
     'containers/MainContainer.tsx',

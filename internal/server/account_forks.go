@@ -79,14 +79,19 @@ func (s *Server) pushFork(c *ctx) (J, error) {
 		return nil, errBadInput
 	}
 	s.pruneForks()
+	// A fork of a session an admin opened as a member stays the admin's.
+	byAdmin, err := s.sessionByAdmin(c)
+	if err != nil {
+		return nil, err
+	}
 	if req.UserCode != "" {
 		// Device flow: fill the fork the child started.
 		if err := s.checkCodeGuesses(c); err != nil {
 			return nil, err
 		}
-		res, err := s.st.DB.Exec(`UPDATE session_forks SET user_id=?, parent_uid=?, payload=?, independent=?
+		res, err := s.st.DB.Exec(`UPDATE session_forks SET user_id=?, parent_uid=?, payload=?, independent=?, by_admin=?
 			WHERE user_code=? AND user_id IS NULL AND expires>=?`,
-			c.userID, c.uid, req.Payload, boolInt(req.Independent == 1), normalizeUserCode(req.UserCode), store.Now())
+			c.userID, c.uid, req.Payload, boolInt(req.Independent == 1), byAdmin, normalizeUserCode(req.UserCode), store.Now())
 		if err != nil {
 			return nil, err
 		}
@@ -101,8 +106,8 @@ func (s *Server) pushFork(c *ctx) (J, error) {
 		return J{"Selector": sel}, nil
 	}
 	sel := newToken()
-	if _, err := s.st.DB.Exec(`INSERT INTO session_forks(selector,user_id,parent_uid,payload,independent,expires) VALUES(?,?,?,?,?,?)`,
-		sel, c.userID, c.uid, req.Payload, boolInt(req.Independent == 1), time.Now().Add(forkTTL).Unix()); err != nil {
+	if _, err := s.st.DB.Exec(`INSERT INTO session_forks(selector,user_id,parent_uid,payload,independent,by_admin,expires) VALUES(?,?,?,?,?,?,?)`,
+		sel, c.userID, c.uid, req.Payload, boolInt(req.Independent == 1), byAdmin, time.Now().Add(forkTTL).Unix()); err != nil {
 		return nil, err
 	}
 	return J{"Selector": sel}, nil
@@ -170,10 +175,10 @@ func (s *Server) forkCodeLocation(c *ctx) (J, error) {
 func (s *Server) pullFork(c *ctx) (J, error) {
 	sel := c.r.PathValue("selector")
 	var userID, parentUID, payload sql.NullString
-	var independent int
+	var independent, byAdmin int
 	var expires int64
-	err := s.st.DB.QueryRow(`SELECT user_id, parent_uid, payload, independent, expires FROM session_forks WHERE selector=?`, sel).
-		Scan(&userID, &parentUID, &payload, &independent, &expires)
+	err := s.st.DB.QueryRow(`SELECT user_id, parent_uid, payload, independent, by_admin, expires FROM session_forks WHERE selector=?`, sel).
+		Scan(&userID, &parentUID, &payload, &independent, &byAdmin, &expires)
 	if errors.Is(err, sql.ErrNoRows) || (err == nil && expires < store.Now()) {
 		return nil, errNotFound
 	}
@@ -199,6 +204,11 @@ func (s *Server) pullFork(c *ctx) (J, error) {
 		// cannot stretch a session past its absolute lifetime.
 		if _, err := s.st.DB.Exec(`UPDATE sessions SET created=COALESCE((SELECT created FROM sessions WHERE uid=?1), created) WHERE uid=?2`,
 			parentUID.String, uid); err != nil {
+			return nil, err
+		}
+	}
+	if byAdmin != 0 {
+		if _, err := s.st.DB.Exec(`UPDATE session_info SET by_admin=1 WHERE uid=?`, uid); err != nil {
 			return nil, err
 		}
 	}

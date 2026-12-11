@@ -15032,6 +15032,12 @@
 "vd:Chat": {
 "Chat": [
 "المحادثة"
+],
+"Chat is not set up on this server.": [
+"المحادثة غير مُعدّة على هذا الخادم."
+],
+"Chat could not be loaded. Reload the page to try again.": [
+"تعذّر تحميل المحادثة. أعد تحميل الصفحة للمحاولة مرة أخرى."
 ]
 },
 "vd:Activity": {

@@ -100,6 +100,7 @@ The same file also works as a config file for the plain binary.
 | `VAULTDRIVE_AUDIT_RETENTION` | `-audit-retention` | `8760h` | Keep audit events (the operator panel's Audit log) this long. Negative keeps them forever. Trimmed by the clean-up run, so not with `-gc-interval 0`. |
 | `VAULTDRIVE_ACTIVITY_RETENTION` | `-activity-retention` | `8760h` | Keep Activity entries this long. Negative keeps them forever. |
 | `VAULTDRIVE_NEXTCLOUD_URL` | `-nextcloud-url` | none | Pre-fills the Nextcloud address in the "Move from old drive" page. Without it each person types theirs. See [nextcloud-migration.md](nextcloud-migration.md). |
+| `VAULTDRIVE_CHAT_URL` | `-chat-url` | none | Where vaultdrive Chat runs, e.g. `https://chat.example.com`: https, origin only. Drive's Chat page frames chat from this origin and hands its recovery key to no other. Without it the Chat page says chat is not set up. See [chat.md](chat.md). |
 | `VAULTDRIVE_NEXTCLOUD_UPSTREAMS` | `-nextcloud-upstreams` | none | `host=URL` pairs: a Nextcloud host people type, and where the server reaches it instead (a VPN-only Nextcloud's container, e.g. `cloud.example.com=http://nextcloud-app`). |
 | `VAULTDRIVE_NEXTCLOUD_ALLOW_PRIVATE` | `-nextcloud-allow-private` | `false` | Let a typed-in Nextcloud address be on a private network. |
 | `VAULTDRIVE_NEXTCLOUD_DEMO_LOGIN` | none | none | With `VAULTDRIVE_NEXTCLOUD_DEMO_PASSWORD`: a throwaway account on the old Nextcloud, shown to everyone on the welcome screen to try the move with. |

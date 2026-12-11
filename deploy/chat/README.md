@@ -84,11 +84,14 @@ docker exec nextcloud-certbot-1 certbot delete --cert-name vaultdrive-chat
 ## Inside Drive, and one set of keys
 
 Drive's sidebar has a Chat entry whose page frames this Element ([docs/chat.md](../../docs/chat.md)).
+Tell the Drive server where chat is with `VAULTDRIVE_CHAT_URL=https://chat.ranlab.dev`
+(`-chat-url`): Drive frames chat from that origin only and gives the key to no other.
 `element/vaultdrive/vaultdrive-keys.js` (loaded by index.html) asks Drive for the person's
 Matrix recovery key over `postMessage`; the first time, it makes one and gives it to Drive to
 keep, encrypted to the Drive user key (`/drive/v2/chat/recovery`). Any later browser is then
 verified and reads its message backup with no prompt. Opened on its own, chat behaves like
-plain Element.
+plain Element. It makes a new key only when Drive answers that it keeps none: an error, no
+answer, or a key for other secret storage leaves the account's keys alone.
 
 For the Keycloak sign-in page to show inside Drive's frame, run once:
 `./keycloak/allow-drive-frame.sh https://drive.ranlab.dev`.
