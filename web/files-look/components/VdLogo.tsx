@@ -11,8 +11,8 @@ export const VdLogo = ({ collapsed }: { collapsed: boolean }) => {
             <svg viewBox="0 0 48 48" width={collapsed ? 32 : 36} height={collapsed ? 32 : 36} className="shrink-0" aria-hidden="true">
                 <defs>
                     <linearGradient id="vd-logo-gradient" x1="0" y1="0" x2="1" y2="1">
-                        <stop offset="0" stopColor="#60a5fa" />
-                        <stop offset="1" stopColor="#2563eb" />
+                        <stop offset="0" stopColor="#6c9bf2" />
+                        <stop offset="1" stopColor="#2f64d6" />
                     </linearGradient>
                 </defs>
                 <path
