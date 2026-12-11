@@ -350,6 +350,10 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Date", time.Now().UTC().Format(http.TimeFormat))
 	s.refreshOrgHostsIfStale(r.Context())
+	if m := reCalendarFeed.FindStringSubmatch(r.URL.Path); m != nil {
+		s.calendarFeed(w, r, m[1])
+		return
+	}
 	s.mux.ServeHTTP(w, r)
 }
 

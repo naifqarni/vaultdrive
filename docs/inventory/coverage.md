@@ -11,18 +11,18 @@ Each client's route list is a `docs/inventory/<client>-api.txt` file. Routes are
 | SDK and CLI | 211 | 204 (96%) | 187 (88%) | 2 |
 | Android | 202 | 201 (99%) | 188 (93%) | 12 |
 | Apple | 170 | 170 (100%) | 162 (95%) | 8 |
-| Calendar web | 63 | 56 (88%) | 48 (76%) | 8 |
+| Calendar web | 63 | 58 (92%) | 51 (80%) | 7 |
 | Docs | 35 | 34 (97%) | 34 (97%) | 0 |
 | Web | 291 | 291 (100%) | 282 (96%) | 9 |
 | Windows | 74 | 74 (100%) | 74 (100%) | 0 |
-| **All clients (distinct routes)** | 590 | 574 (97%) | 529 (89%) | 29 |
+| **All clients (distinct routes)** | 590 | 576 (97%) | 532 (90%) | 28 |
 
 **By feature area (all clients)**
 
 | Area | Routes | Implemented | Contract-tested | Refused on purpose |
 |---|---:|---:|---:|---:|
 | Account (login, keys, sessions) | 164 | 162 (98%) | 157 (95%) | 4 |
-| Calendar | 63 | 56 (88%) | 48 (76%) | 8 |
+| Calendar | 63 | 58 (92%) | 51 (80%) | 7 |
 | Computers (sync devices) | 5 | 5 (100%) | 5 (100%) | 0 |
 | Docs (documents, comments, real-time) | 32 | 32 (100%) | 32 (100%) | 0 |
 | Events | 5 | 5 (100%) | 5 (100%) | 0 |
@@ -262,9 +262,9 @@ Each client's route list is a `docs/inventory/<client>-api.txt` file. Routes are
 | `PUT /calendar/v1/{calendarID}/settings` | Calendar | Calendar web | yes | yes | – |
 | `GET /calendar/v1/{calendarID}/subscription` | Calendar | Calendar web | – | – | – |
 | `GET /calendar/v1/{calendarID}/urls` | Calendar | Calendar web | yes | yes | – |
-| `POST /calendar/v1/{calendarID}/urls` | Calendar | Calendar web | yes | – | yes |
-| `PUT /calendar/v1/{calendarID}/urls/{urlID}` | Calendar | Calendar web | – | – | – |
-| `DELETE /calendar/v1/{calendarID}/urls/{urlID}` | Calendar | Calendar web | – | – | – |
+| `POST /calendar/v1/{calendarID}/urls` | Calendar | Calendar web | yes | yes | – |
+| `PUT /calendar/v1/{calendarID}/urls/{urlID}` | Calendar | Calendar web | yes | yes | – |
+| `DELETE /calendar/v1/{calendarID}/urls/{urlID}` | Calendar | Calendar web | yes | yes | – |
 | `GET /calendar/v1/{emailAddress}/busy-schedule` | Calendar | Calendar web | yes | yes | – |
 | `GET /calendar/v2/{calendarID}/bootstrap` | Calendar | Calendar web | yes | yes | – |
 | `GET /calendar/v6/events/latest` | Calendar | Calendar web | yes | yes | – |

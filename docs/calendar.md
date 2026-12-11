@@ -39,7 +39,8 @@ the calendar's own loop.
 | `internal/server/calendar_events.go` | events list, get, count, ids, `events/sync`, recurrence, `modelevents`, `calendar/v6/events` |
 | `internal/server/calendar_sharing.go` | members of a calendar other than the owner, and invitations (`members`, `invitations`, accept, reject). Who may be invited follows Drive sharing: same organization, linked organizations, or personal accounts, within both sharing policies; guests do not share |
 | `internal/server/calendar_attendees.go` | attendees and invitations between accounts (`events/{id}/attendees`, `upgrade`, `attendee_delete_single_edit`, `personal`, `GET /calendar/v1/events`, `core/v4/addresses/canonical`); see below |
-| `internal/server/calendar_collab.go` | members (other than the owner's creation), invitations, attendees and invites, public links, subscriptions, busy schedules, alarms, holidays directory, video conferences |
+| `internal/server/calendar_collab.go` | members (other than the owner's creation), invitations, attendees and invites, subscriptions, busy schedules, alarms, holidays directory, video conferences |
+| `internal/server/calendar_links.go` | public links (`urls`) and their ICS feeds |
 
 `events/sync` calls `calendarSyncHooks` so that attendee and invitation code
 can act inside its transaction, and deleting a calendar calls
@@ -128,11 +129,35 @@ still win.
 
 ## Public links
 
-Not offered yet: the server would have to serve each link's feed, built
-from the decrypted events. `GET /calendar/v1/{id}/urls` lists none (the
-calendar's settings load it for every calendar its owner opens), and
-`POST /calendar/v1/{id}/urls` is refused with 422 (code 2011), which the
-share-link dialog shows.
+"Share with anyone" in a calendar's settings (`internal/server/calendar_links.go`,
+migration `20261211160000_calendar_urls.sql`): up to five links per personal
+calendar, listed, labelled and deleted by its administrators
+(`GET|POST /calendar/v1/{id}/urls`, `PUT|DELETE .../urls/{urlID}`), and
+announced on the calendar's loop as `CalendarURL`.
+
+The client makes each link's secrets. The cache key that names a link is
+kept as a salted SHA-256 and encrypted to the calendar key; a full link
+also stores the calendar passphrase XORed with a passphrase key that only
+the URL carries. The feed, `GET /calendar/v1/url/{urlID}/calendar.ics?CacheKey=&PassphraseKey=`,
+needs no session: it checks the cache key, and for a full link recovers the
+passphrase, unlocks the calendar keys, decrypts the events and serves them
+as iCalendar (with participants, as the link dialog says; Proton's own
+`X-PM-` properties and parameters are left out), with a VTIMEZONE per zone
+used. Nothing it decrypts is kept. A limited link serves each event's
+cleartext times only, as "Busy". A wrong key, a deleted link or a
+passphrase replaced by a key reset answers 404. Go's router cannot hold
+the feed's path next to `{calendarID}/events/{eventID}`, so `serve()`
+routes it before the router.
+
+Proton writes the links to `calendar.proton.me`; `web/scripts/minimal.mjs`
+points them at the host of the app that shows them.
+
+## Share invitation emails
+
+Sharing a calendar with someone whose address receives mail (one not on
+the server's own domain) queues an email (`calendar_share_invitation` in
+the outbox) with the link the Calendar app opens the invitation from:
+`calendar.<domain>/share?CalendarID=&InvitationID=`.
 
 ## Limits
 
