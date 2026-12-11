@@ -29,13 +29,14 @@ const usage = `Usage:
                          [-max-folder-children N] [-max-folder-depth N]
                          [-draft-ttl DURATION] [-gc-interval DURATION]
                          [-trusted-proxies LIST] [-rate-limit N] [-session-rate-limit N] [-tenant-rate-limit N]
-                         [-session-max-age DURATION] [-max-links N]
+                         [-session-max-age DURATION] [-two-factor-grace DURATION] [-max-links N]
                          [-session-recovery-delay DURATION] [-plan NAME]
                          [-plan-max-members N] [-org-quota-gb N]
                          [-log-format text|json] [-access-log] [-metrics-addr ADDR]
                          [-admin-addr ADDR]
   vaultdrive user add    [-config FILE] [-data DIR] [-db URL] -name NAME -email EMAIL [-quota-gb N]
   vaultdrive user disable-2fa [-config FILE] [-data DIR] [-db URL] -name NAME
+  vaultdrive user 2fa-grace [-config FILE] [-data DIR] [-db URL] -name NAME
   vaultdrive user delete [-config FILE] [-data DIR] [-db URL] -name NAME
   vaultdrive user prune  [-config FILE] [-data DIR] [-db URL] -prefix PREFIX [-older-than DURATION]
   vaultdrive backup      [-config FILE] [-data DIR] -out DIR
@@ -83,6 +84,8 @@ func main() {
 		err = userAdd(os.Args[3:])
 	case os.Args[1] == "user" && len(os.Args) > 2 && os.Args[2] == "disable-2fa":
 		err = userDisable2FA(os.Args[3:])
+	case os.Args[1] == "user" && len(os.Args) > 2 && os.Args[2] == "2fa-grace":
+		err = userTwoFactorGrace(os.Args[3:])
 	case os.Args[1] == "user" && len(os.Args) > 2 && os.Args[2] == "delete":
 		err = userDelete(os.Args[3:])
 	case os.Args[1] == "user" && len(os.Args) > 2 && os.Args[2] == "prune":
@@ -130,6 +133,7 @@ func serve(args []string) error {
 	tenantRate := fs.Int("tenant-rate-limit", int(envInt("VAULTDRIVE_TENANT_RATE_LIMIT", 0)), "requests per minute all sessions of one organization may send to this node (env VAULTDRIVE_TENANT_RATE_LIMIT; default 30000, -1 turns it off)")
 	sessionRate := fs.Int("session-rate-limit", int(envInt("VAULTDRIVE_SESSION_RATE_LIMIT", 0)), "requests per minute one signed-in session may send (env VAULTDRIVE_SESSION_RATE_LIMIT; default 1200, -1 turns it off)")
 	sessionMaxAge := fs.Duration("session-max-age", envDuration("VAULTDRIVE_SESSION_MAX_AGE", 0), "sign sessions out this long after sign-in, however often they refresh (env VAULTDRIVE_SESSION_MAX_AGE; default 4320h, 180 days)")
+	twoFactorGrace := fs.Duration("two-factor-grace", envDuration("VAULTDRIVE_TWO_FACTOR_GRACE", 14*24*time.Hour), "how long members an organization's two-factor requirement covers may go on without a second factor, from when it was set or they joined; after it they can only set one up (env VAULTDRIVE_TWO_FACTOR_GRACE; 0 enforces it at once)")
 	maxLinks := fs.Int("max-links", int(envInt("VAULTDRIVE_MAX_LINKS", 0)), "most files and folders one account may have (env VAULTDRIVE_MAX_LINKS; default 1000000)")
 	plan := fs.String("plan", envString("VAULTDRIVE_PLAN", server.DefaultPlan), "plan every account is subscribed to; \"free\" turns plans and multi-user support off (env VAULTDRIVE_PLAN)")
 	planMembers := fs.Int64("plan-max-members", envInt("VAULTDRIVE_PLAN_MAX_MEMBERS", 100), "most users one organization may have (env VAULTDRIVE_PLAN_MAX_MEMBERS)")
@@ -193,6 +197,7 @@ func serve(args []string) error {
 		TrustedProxies:        trusted,
 		AnonRateLimit:         *rateLimit,
 		SessionMaxAge:         *sessionMaxAge,
+		TwoFactorGrace:        graceConfig(*twoFactorGrace),
 		SessionRateLimit:      *sessionRate,
 		TenantRateLimit:       *tenantRate,
 		MaxLinks:              *maxLinks,
@@ -358,6 +363,29 @@ func userDisable2FA(args []string) error {
 		return err
 	}
 	fmt.Println("two-factor authentication disabled for", *name)
+	return nil
+}
+
+// userTwoFactorGrace gives an organization member locked out by the
+// organization's two-factor requirement a new grace period to set one up.
+func userTwoFactorGrace(args []string) error {
+	fs := flag.NewFlagSet("user 2fa-grace", flag.ExitOnError)
+	data := fs.String("data", "./data", "data directory")
+	db := fs.String("db", envString("VAULTDRIVE_DB", ""), "metadata database: empty for SQLite in the data directory, or a postgres:// URL (env VAULTDRIVE_DB)")
+	name := fs.String("name", "", "login name")
+	fs.Parse(args)
+	if *name == "" {
+		return fmt.Errorf("-name is required")
+	}
+	st, err := openStore(*data, *db)
+	if err != nil {
+		return err
+	}
+	defer st.Close()
+	if err := server.GrantTwoFactorGrace(st, *name); err != nil {
+		return err
+	}
+	fmt.Println("new grace period to set up two-factor authentication for", *name)
 	return nil
 }
 

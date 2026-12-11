@@ -102,6 +102,11 @@ type Config struct {
 	// SessionMaxAge is how long a session can be kept alive by refreshing
 	// it. Zero means 180 days.
 	SessionMaxAge time.Duration
+	// TwoFactorGrace is how long a member that an organization's two-factor
+	// requirement covers may go on without a second factor, from when the
+	// requirement was set or they joined (org_2fa_enforce.go). Zero means
+	// 14 days; negative means none.
+	TwoFactorGrace time.Duration
 	// SessionRateLimit is how many requests one signed-in session may send
 	// per minute, with bursts of half that. Zero means 1200; negative turns
 	// it off.
@@ -227,6 +232,10 @@ type Server struct {
 	// answered keeps recently accepted or rejected invitations readable for
 	// a moment (see invitation_answered.go).
 	answered answeredInvitations
+	// twoFactorRefused is when a request of each account was last refused
+	// under its organization's two-factor requirement and written to the
+	// audit log (org_2fa_enforce.go).
+	twoFactorRefused twoFactorRefusals
 }
 
 type srpSession struct {
@@ -363,6 +372,9 @@ type ctx struct {
 	// dataTenant is the tenant that owns the volume or share an audited
 	// drive route acts on, read before the handler runs (audit.go).
 	dataTenant string
+	// limit is the signed-in session's limit kind, "" for a full session
+	// (account_2fa.go, org_2fa_enforce.go).
+	limit string
 }
 
 // Context is the request's context: it ends when the client goes away or

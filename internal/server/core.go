@@ -90,14 +90,19 @@ func (s *Server) authenticate(c *ctx) error {
 	if uid == "" || !ok || token == "" {
 		return unauthorized
 	}
-	// One read: the session, its previous token pair, and its limit.
+	// One read: the session, its previous token pair, its limit, and what
+	// the organization's two-factor requirement needs (org_2fa_enforce.go).
 	var userID, tenantID, limit string
 	var suspended, memberState int64
 	var t sessionTokens
+	var p twoFactorPolicyRow
 	err := s.st.DB.QueryRowContext(c.Context(), `SELECT s.user_id, u.tenant_id, s.access_hash, s.access_expires, s.prev_access_hash, s.rotated_at, s.current_used,
-		COALESCE(l.kind,''), u.suspended, COALESCE(m.state, ?) FROM sessions s JOIN users u ON u.id=s.user_id
-		LEFT JOIN session_limits l ON l.uid=s.uid LEFT JOIN org_members m ON m.user_id=s.user_id WHERE s.uid=?`, memberStateEnabled, uid).
-		Scan(&userID, &tenantID, &t.accessHash, &t.accessExpires, &t.prevAccessHash, &t.rotatedAt, &t.currentUsed, &limit, &suspended, &memberState)
+		COALESCE(l.kind,''), u.suspended, COALESCE((SELECT md.state FROM org_members md WHERE md.user_id=s.user_id AND md.state=? LIMIT 1), ?),
+		`+twoFactorPolicyColumns+`
+		FROM sessions s JOIN users u ON u.id=s.user_id LEFT JOIN session_limits l ON l.uid=s.uid
+		LEFT JOIN org_members m ON m.user_id=s.user_id AND m.state=1 LEFT JOIN organizations o ON o.id=m.org_id
+		WHERE s.uid=?`, memberStateDisabled, memberStateEnabled, uid).
+		Scan(append([]any{&userID, &tenantID, &t.accessHash, &t.accessExpires, &t.prevAccessHash, &t.rotatedAt, &t.currentUsed, &limit, &suspended, &memberState}, p.dest()...)...)
 	if errors.Is(err, sql.ErrNoRows) {
 		return unauthorized
 	}
@@ -118,9 +123,22 @@ func (s *Server) authenticate(c *ctx) error {
 		s.markUsed(c.Context(), "sessions", uid, t)
 	}
 	c.userID, c.uid, c.tenantID = userID, uid, tenantID
-	// Sessions waiting for a second factor, and recovery-phrase sign-ins,
-	// may only call a few routes (account_2fa.go).
-	return s.checkLimit(c, limit)
+	if limit == "" {
+		if limit, err = s.twoFactorLimit(c.Context(), uid, userID, p); err != nil {
+			return err
+		}
+	}
+	c.limit = limit
+	// Sessions waiting for a second factor, recovery-phrase sign-ins, and
+	// members who must set up a second factor may only call a few routes
+	// (account_2fa.go, org_2fa_enforce.go).
+	if err := s.checkLimit(c, limit); err != nil {
+		if limit == limitTwoFactorSetup || limit == limitTwoFactorLocked {
+			s.auditTwoFactorRefusal(c)
+		}
+		return err
+	}
+	return nil
 }
 
 // lookupLogin finds a user by login name or by one of their addresses.
@@ -293,6 +311,15 @@ func (s *Server) authLogin(c *ctx) (J, error) {
 		return nil, errf(http.StatusUnprocessableEntity, codeNotAllowed,
 			"Your organization requires single sign-on. Enter your email address and sign in through your organization")
 	}
+	// A member locked out under their organization's two-factor
+	// requirement gets no session (org_2fa_enforce.go).
+	if kind, err := s.twoFactorLimit(c.Context(), "", sess.user, s.twoFactorPolicyOf(c.Context(), sess.user)); err != nil {
+		return nil, err
+	} else if kind == limitTwoFactorLocked {
+		s.succeededAll(limits)
+		s.auditFailure(c, sess.user, "auth.login_two_factor_locked")
+		return nil, errf(http.StatusUnprocessableEntity, codeNotAllowed, twoFactorLockedText)
+	}
 	s.succeededAll(limits)
 	s.m.signIns.With("ok").Inc()
 
@@ -308,6 +335,15 @@ func (s *Server) authLogin(c *ctx) (J, error) {
 	}
 	if err := s.addLoginTwoFactor(c, uid, sess.user, res); err != nil {
 		return nil, err
+	}
+	if res["TwoFactor"] == 0 {
+		// Past the grace period of an organization's two-factor
+		// requirement, a member with no factor can only set one up.
+		if kind, err := s.effectiveLimit(c.Context(), uid); err != nil {
+			return nil, err
+		} else if kind == limitTwoFactorSetup {
+			res["Scope"], res["Scopes"] = kind, []string{kind}
+		}
 	}
 	return res, nil
 }
@@ -405,7 +441,9 @@ func (s *Server) authRefresh(c *ctx) (J, error) {
 	res := sessionJSON(req.UID, access, refresh)
 	if table == "guest_sessions" {
 		res["Scope"], res["Scopes"] = "", []string{}
-	} else if kind := s.sessionLimit(req.UID); kind != "" {
+	} else if kind, err := s.effectiveLimit(c.Context(), req.UID); err != nil {
+		return nil, err
+	} else if kind != "" {
 		res["Scope"], res["Scopes"] = kind, []string{kind}
 	}
 	return res, nil

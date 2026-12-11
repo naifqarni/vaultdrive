@@ -529,6 +529,7 @@ PUT /core/v4/keys/address/{keyID}
 PUT /core/v4/keys/private
 PUT /core/v4/labels/{id}
 PUT /core/v4/members/invitations/{id}
+PUT /core/v4/members/{id}/2fa-grace
 PUT /core/v4/members/{id}/addresses/order
 PUT /core/v4/members/{id}/ai
 PUT /core/v4/members/{id}/devices/{deviceId}/reject

@@ -297,10 +297,10 @@ func (s *Server) organizationJSON(userID string) (J, error) {
 	if err != nil {
 		return nil, err
 	}
-	twoFA, twoFASince := s.twoFactorRequired(m.id)
+	twoFA, twoFAGrace := s.orgTwoFactorJSON(m.id)
 	return J{
 		"ID": m.id, "Name": name, "DisplayName": name, "PlanName": p.Name, "VPNPlanName": nil,
-		"TwoFactorRequired": twoFA, "TwoFactorGracePeriod": twoFASince, "Theme": nil, "ToMigrate": 0, "BrokenSKL": 0, "Email": nil,
+		"TwoFactorRequired": twoFA, "TwoFactorGracePeriod": twoFAGrace, "Theme": nil, "ToMigrate": 0, "BrokenSKL": 0, "Email": nil,
 		"MaxDomains": planMaxDomains, "MaxAddresses": planMaxAddresses, "MaxCalendars": planMaxCalendars,
 		"MaxSpace": p.OrgMaxSpace, "MaxMembers": p.MaxMembers, "MaxAI": 0, "MaxVPN": planMaxVPN * p.MaxMembers,
 		"MaxLumo": 0, "MaxMeet": 0, "MaxWallets": 0, "MaxSubWallets": 0, "MaxDedicatedIPs": 0,
@@ -388,6 +388,10 @@ var orgSettingDefaults = J{
 	// one claims someone else's mail address and the shares sent to it.
 	// Admins still add such addresses for other members.
 	"SelfOutsideAddressesDisabled": true,
+	// Ours: lock members out, rather than let them set up a second factor,
+	// once the two-factor requirement's grace period is over
+	// (org_2fa_enforce.go).
+	"TwoFactorLockout": false,
 }
 
 func (s *Server) orgSettings(orgID string) (J, error) {
@@ -449,6 +453,11 @@ func (s *Server) putOrganizationSettings(c *ctx) (J, error) {
 	}
 	// Read before the transaction, as it reads through s.st.DB.
 	passwordScope := s.hasPasswordScope(c)
+	if on, _ := req["TwoFactorLockout"].(bool); on {
+		if err := s.checkTwoFactorLockout(c, on); err != nil {
+			return nil, err
+		}
+	}
 	err = s.st.TxContext(c.Context(), func(tx *sql.Tx) error {
 		var raw string
 		if err := tx.QueryRow(`SELECT settings FROM organizations WHERE id=?`, m.id).Scan(&raw); err != nil {

@@ -51,6 +51,7 @@ var auditActions = map[string]string{
 	"PUT /core/v4/members/{id}/disable":           "member.disable",
 	"PUT /core/v4/members/{id}/enable":            "member.enable",
 	"PUT /core/v4/members/{id}/name":              "member.rename",
+	"PUT /core/v4/members/{id}/2fa-grace":         "member.two_factor_grace",
 	"PUT /permissions/v1/members/{id}/roles":      "member.roles_change",
 	"POST /core/v4/members/{id}/auth":             "member.admin_sign_in",
 	"POST /core/v4/members/{id}/unprivatize":      "member.unprivatize_request",

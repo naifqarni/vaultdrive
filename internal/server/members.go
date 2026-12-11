@@ -69,6 +69,7 @@ func (s *Server) memberRoutes() {
 		put("disable", s.setMemberState(memberStateDisabled)),
 		put("enable", s.setMemberState(memberStateEnabled)),
 		put("privatize", s.privatizeMember),
+		put("2fa-grace", s.resetMemberTwoFactorGrace),
 	})
 	s.handle("POST /members/{id}/keys/setup", true, s.setupMemberKeys)
 	s.handle("POST /members/{id}/keys", true, s.createMemberAddressKey)
@@ -426,15 +427,17 @@ type memberRow struct {
 	inviteMaxSpace    sql.NullInt64
 	name, displayName sql.NullString
 	maxSpace          sql.NullInt64
+	created           int64
+	twoFactorGrace    int64
 }
 
 const memberColumns = `m.id, m.org_id, m.user_id, m.role, m.private, m.state, m.owner, m.max_vpn, m.max_ai, m.max_lumo, m.org_key_state,
-	m.invite_email, m.invite_max_space, u.name, u.display_name, u.max_space`
+	m.invite_email, m.invite_max_space, u.name, u.display_name, u.max_space, m.created, m.two_factor_grace_from`
 
 func scanMember(sc interface{ Scan(...any) error }) (memberRow, error) {
 	var r memberRow
 	err := sc.Scan(&r.id, &r.orgID, &r.userID, &r.role, &r.private, &r.state, &r.owner, &r.maxVPN, &r.maxAI, &r.maxLumo, &r.orgKeyState,
-		&r.inviteEmail, &r.inviteMaxSpace, &r.name, &r.displayName, &r.maxSpace)
+		&r.inviteEmail, &r.inviteMaxSpace, &r.name, &r.displayName, &r.maxSpace, &r.created, &r.twoFactorGrace)
 	r.name.String = publicEmail(r.name.String)
 	return r, err
 }
@@ -521,9 +524,14 @@ func (s *Server) memberJSON(r memberRow, selfUserID string, withAddresses bool) 
 		"Name": name, "UsedSpace": 0, "Self": 0, "Subscriber": 0, "Keys": []J{}, "PublicKey": "", "BrokenSKL": 0,
 		"2faStatus": 0, "State": r.state, "TwoFactorRequiredTime": nil, "SSO": 0, "Unprivatization": unprivatizationJSON(s.st.DB, r.id), "Flags": 0,
 	}
-	if req, since := s.twoFactorRequired(r.orgID); req == 2 || (req == 1 && r.role == memberRoleAdmin) {
-		out["TwoFactorRequiredTime"] = since
+	// When the organization's two-factor requirement is enforced for this
+	// member (org_2fa_enforce.go).
+	if o := s.twoFactorRequired(r.orgID); o.req != 0 {
+		if deadline, ok := s.twoFactorDeadline(o, r.role, r.created, r.twoFactorGrace); ok {
+			out["TwoFactorRequiredTime"] = deadline
+		}
 	}
+
 	if r.owner {
 		out["Subscriber"] = 1
 	}
@@ -543,8 +551,12 @@ func (s *Server) memberJSON(r memberRow, selfUserID string, withAddresses bool) 
 		return nil, err
 	}
 	out["UsedSpace"] = used
-	var twoFA int
-	s.st.DB.QueryRow(`SELECT (SELECT COUNT(*) FROM totp WHERE user_id=?1) + CASE WHEN EXISTS(SELECT 1 FROM fido2_keys WHERE user_id=?1) THEN 2 ELSE 0 END`, uid).Scan(&twoFA)
+	// An authenticator app counts once it is confirmed, not while a secret
+	// waits for its first code.
+	twoFA, err := s.twoFactorEnabled(uid)
+	if err != nil {
+		return nil, err
+	}
 	out["2faStatus"] = twoFA
 
 	// The user keys: the organization's copy for readable members, so that

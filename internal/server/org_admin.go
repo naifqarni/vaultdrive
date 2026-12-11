@@ -955,24 +955,23 @@ func (s *Server) updateOrgSettings(orgID string, fn func(J) error) error {
 	})
 }
 
-// twoFactorRequired is the organization's two-factor requirement: 0 none,
-// 1 admins, 2 everyone.
-func (s *Server) twoFactorRequired(orgID string) (int, any) {
+// twoFactorRequired is the organization's two-factor requirement
+// (org_2fa_enforce.go).
+func (s *Server) twoFactorRequired(orgID string) orgTwoFactor {
 	var raw string
 	s.st.DB.QueryRow(`SELECT settings FROM organizations WHERE id=?`, orgID).Scan(&raw)
-	stored := J{}
-	json.Unmarshal([]byte(raw), &stored)
-	req, _ := stored["_TwoFactorRequired"].(float64)
-	since, ok := stored["_TwoFactorRequiredSince"].(float64)
-	if req == 0 || !ok {
-		return int(req), nil
-	}
-	return int(req), int64(since)
+	return orgTwoFactorSetting(raw)
 }
 
 func (s *Server) setRequire2FA(on bool) handler {
 	return func(c *ctx) (J, error) {
-		var req struct{ Require int }
+		var req struct {
+			Require int
+			// GracePeriodDays is the organization's own grace period, in
+			// place of the server's (org_2fa_enforce.go). Left out, the
+			// one already set stays.
+			GracePeriodDays *int64
+		}
 		if on {
 			if err := c.body(&req); err != nil {
 				return nil, err
@@ -980,19 +979,55 @@ func (s *Server) setRequire2FA(on bool) handler {
 			if req.Require != 1 && req.Require != 2 {
 				return nil, errf(http.StatusUnprocessableEntity, codeInvalidValue, "Require is 1 (administrators) or 2 (everyone)")
 			}
+			if g := req.GracePeriodDays; g != nil && (*g < 0 || *g > maxTwoFactorGraceDays) {
+				return nil, errf(http.StatusUnprocessableEntity, codeInvalidValue, "GracePeriodDays is 0 to 90")
+			}
 		}
 		org, err := c.requireOrgAdminFor("account.security_policy.update")
 		if err != nil {
 			return nil, err
 		}
+		// An administrator with no second factor must not set a
+		// requirement that is enforced on them at once: they would lose
+		// the console on their next request.
+		var self *twoFactorPolicyRow
+		if on {
+			p := s.twoFactorPolicyOf(c.Context(), c.userID)
+			enabled, err := s.twoFactorEnabled(c.userID)
+			if err != nil {
+				return nil, err
+			}
+			if enabled == 0 && !p.sso {
+				self = &p
+			}
+		}
 		err = s.updateOrgSettings(org.id, func(st J) error {
 			if !on {
 				delete(st, "_TwoFactorRequired")
 				delete(st, "_TwoFactorRequiredSince")
+				delete(st, "_TwoFactorGraceDays")
 				return nil
 			}
-			st["_TwoFactorRequired"] = req.Require
-			st["_TwoFactorRequiredSince"] = store.Now()
+			// Turning the requirement on, or widening it from the
+			// administrators to everyone, starts a new grace period.
+			// Narrowing it, or sending the same one again, keeps the
+			// running one.
+			o := orgTwoFactorOf(st)
+			if o.req == 0 || o.req < req.Require {
+				o.since = store.Now()
+			}
+			o.req = req.Require
+			if req.GracePeriodDays != nil {
+				o.graceDays = *req.GracePeriodDays
+				st["_TwoFactorGraceDays"] = o.graceDays
+			}
+			st["_TwoFactorRequired"], st["_TwoFactorRequiredSince"] = o.req, o.since
+			if self != nil {
+				if deadline, ok := s.twoFactorDeadline(o, self.role, self.memberCreated, self.graceFrom); ok && s.now().Unix() >= deadline {
+					return errf(http.StatusUnprocessableEntity, codeNotAllowed,
+						"Set up two-factor authentication on your own account first, or give members a grace period")
+				}
+			}
 			return nil
 		})
 		if err != nil {

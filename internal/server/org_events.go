@@ -42,6 +42,8 @@ var orgEventNames = map[string]struct {
 	"account.2fa_disable":             {"Two-factor authentication disabled", 33},
 	"account.2fa_key_add":             {"Security key added", 34},
 	"account.2fa_key_remove":          {"Security key removed", 35},
+	"auth.2fa_required_refused":       {"Refused: two-factor authentication required", 0},
+	"auth.login_two_factor_locked":    {"Sign-in refused: two-factor authentication not set up in time", 0},
 
 	"member.create":                       {"User added", 0},
 	"member.delete":                       {"User removed", 0},
@@ -81,6 +83,7 @@ var orgEventNames = map[string]struct {
 	"scim.user_deactivate":                {"User deactivated by the identity provider", 0},
 	"scim.user_reactivate":                {"User reactivated by the identity provider", 0},
 	"scim.user_remove":                    {"User removed by the identity provider", 0},
+	"member.two_factor_grace":             {"User given a new period to set up two-factor authentication", 0},
 
 	"drive.org_volume_create":   {"Shared drive created", 0},
 	"drive.share_create":        {"Item shared", 0},
