@@ -88,7 +88,8 @@ func TestChatElementConfig(t *testing.T) {
 	}
 	install := readChat(t, "scripts/install-element.sh")
 	if !strings.Contains(install, `rm -rf "$webroot.new/mobile_guide"`) || !strings.Contains(install, "vaultdrive/vaultdrive-signin.js") ||
-		!strings.Contains(install, "vaultdrive/vaultdrive-theme.js") || !strings.Contains(install, "vaultdrive/vaultdrive-notify.js") {
+		!strings.Contains(install, "vaultdrive/vaultdrive-theme.js") || !strings.Contains(install, "vaultdrive/vaultdrive-notify.js") ||
+		!strings.Contains(install, "vaultdrive/vaultdrive-share.js") {
 		t.Error("install-element.sh: a vaultdrive script or the mobile page change is missing")
 	}
 	if !strings.Contains(readChat(t, "element/vaultdrive/vaultdrive-signin.js"), "skip_mobile_redirect") {
