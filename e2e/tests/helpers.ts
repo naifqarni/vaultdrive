@@ -89,7 +89,10 @@ export const handleOnboarding = async (page: Page, { keepNextcloudPrompt = false
     if (!keepNextcloudPrompt) {
         const nextcloud = page.getByTestId('nextcloud-prompt');
         await page.addLocatorHandler(nextcloud, async () => {
-            await nextcloud.getByRole('button', { name: 'Not now' }).click();
+            // Escape closes it as "Not now" does (its onClose), in any language: a button named
+            // "Not now" is not there in Arabic, or when the prompt offers to finish a move.
+            await page.keyboard.press('Escape');
+            await expect(nextcloud).toBeHidden({ timeout: 10_000 });
         });
     }
     const modal = page.getByTestId('drive-onboarding-v2');

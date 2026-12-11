@@ -40,11 +40,13 @@ scenario() {
     users="alice"
     org=0
     server_args=()
-    server_env=()
+    # One log line per request, so a failure shows which calls the server refused.
+    server_env=(VAULTDRIVE_ACCESS_LOG=1)
     spec_env=()
     case "$1" in
     drive-flows)
-        server_args+=(-allow-signup) ;;
+        # New accounts get an address on this domain; with no public URL the server has none.
+        server_args+=(-allow-signup -domain vaultdrive.localhost) ;;
     photos)
         users="alice bob" ;;
     trash-links)
@@ -167,8 +169,8 @@ for item in "$@"; do
             echo "----- ${f#"$e2e/"} (first 150 lines)"
             head -150 "$f"
         done
-        echo "----- server log: errors and 5xx answers"
-        grep -E 'level=(ERROR|WARN)|status=5[0-9][0-9]|panic' "$dir/server.log" | grep -v 'no public URL set' | tail -40
+        echo "----- server log: errors and refused requests (the last 60)"
+        grep -E 'level=(ERROR|WARN)|status=[45][0-9][0-9]|panic' "$dir/server.log" | grep -v 'no public URL set' | tail -60
     fi
     # Keep what the rig wrote (results/: flows.md and the specs' reports and screenshots), then
     # put results/ back as committed so the next spec starts clean.

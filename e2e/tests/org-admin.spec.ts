@@ -551,10 +551,18 @@ test('h. the member lists their sessions and revokes another one', async () => {
     // This session and the Drive one.
     await expect(revoke.first()).toBeVisible();
     const before = await revoke.count();
-    // The newest Drive session is carolDrive's (the list is newest first).
-    await carolAccount.getByRole('row').filter({ hasText: /Drive for / }).getByRole('button', { name: 'Revoke', exact: true }).first().click();
+    const revocable = (client: RegExp) =>
+        carolAccount.getByRole('row').filter({ hasText: client }).filter({ has: revoke });
+    // Drive built the way Proton deploys it (dist-sso) signs in through the Account app: its
+    // session is forked from an Account session in the same browser, and Drive forks a new one
+    // from that if only its own is revoked. So revoke carolDrive's Account session, which ends
+    // its Drive fork too; a standalone Drive build has only its own session to revoke.
+    const sso = (await revocable(/Account for /).count()) > 0;
+    // The list is newest first, so the first one is carolDrive's.
+    await revocable(sso ? /Account for / : /Drive for /).first().click();
     await expect(carolAccount.getByText('Session revoked').first()).toBeVisible({ timeout: 30_000 });
-    await expect(revoke).toHaveCount(before - 1);
+    await expect(revocable(/Drive for /)).toHaveCount(0);
+    await expect(revoke).toHaveCount(before - (sso ? 2 : 1));
     expect(await isSignedOut(carolDrive, `${driveURL}/`)).toBe(true);
 });
 
