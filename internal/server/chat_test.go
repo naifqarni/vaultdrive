@@ -151,6 +151,8 @@ func TestChatRecoveryNoSilentReplace(t *testing.T) {
 // organization manages ("access account") can unlock that member's keys,
 // so the member's chat recovery key must stay out of reach of that session
 // and of every session forked from it, or the admin could read their chats.
+// The same sessions get no chat sign-in token (POST /drive/v2/chat/session),
+// or the admin could sign in to chat as the member and be sent new keys.
 func TestChatRecoveryNotForAdminSessions(t *testing.T) {
 	alice, bob := orgWithManagedMember(t)
 	bob.ok("PUT", chatPath, J{"KeyID": "bobs", "Blob": chatBlob})
@@ -173,6 +175,9 @@ func TestChatRecoveryNotForAdminSessions(t *testing.T) {
 			if status, res := c.call(req.method, chatPath, req.body); status != 403 || res["Code"] != 2011.0 {
 				t.Errorf("%s: %s: %d %v, want 403", name, req.method, status, res)
 			}
+		}
+		if status, res := c.call("POST", "/drive/v2/chat/session", nil); status != 403 || res["Code"] != 2011.0 {
+			t.Errorf("%s: chat session: %d %v, want 403", name, status, res)
 		}
 	}
 	refusedAll("admin as member", asBob)
@@ -204,6 +209,9 @@ func TestChatRecoveryNotForAdminSessions(t *testing.T) {
 	}
 	if got := fork(bob.client, 1).ok("GET", chatPath, nil)["Recovery"].(J); got["KeyID"] != "bobs" {
 		t.Fatalf("bob's own fork: %v", got)
+	}
+	if tok, _ := bob.ok("POST", "/drive/v2/chat/session", nil)["Token"].(string); tok == "" {
+		t.Fatal("bob's own session got no chat token")
 	}
 }
 
@@ -269,7 +277,7 @@ type orgMember struct {
 // made whose keys the organization manages, signed in with his password.
 func orgWithManagedMember(t *testing.T) (alice *client, bob orgMember) {
 	t.Helper()
-	alice = newOrgAdmin(t, server.Config{})
+	alice = newOrgAdmin(t, server.Config{ChatSecret: "chat-test-secret"})
 	alice.ok("PUT", "/core/v4/organizations/name", J{"Name": "Team"})
 	dom := alice.ok("GET", "/domains", nil)["Domains"].([]any)[0].(J)["DomainName"].(string)
 	m := alice.ok("POST", "/core/v4/members", J{"Name": "Bob", "Private": 0, "MaxSpace": 1 << 20, "Auth": verifierFor(t, alice, "bob password")})["Member"].(J)
