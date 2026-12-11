@@ -102,6 +102,12 @@ func TestSCIMProvisioning(t *testing.T) {
 		}
 	}
 
+	// A token can deactivate every member, so making one asks for the
+	// administrator's password.
+	alice.refused("POST", "/core/v4/organizations/scim", J{"Password": token}, 403, 9101)
+	alice.refused("PUT", "/core/v4/organizations/scim", J{"State": 1, "Password": token}, 403, 9101)
+	alice.ok("PUT", "/core/v4/users/unlock", alice.proof("correct horse"))
+	mallory.ok("PUT", "/core/v4/users/unlock", mallory.proof("correct horse"))
 	if got := alice.ok("POST", "/core/v4/organizations/scim", J{"Password": token}); got["State"].(float64) != 1 || got["SCIMBaseURL"] != c.base+"/api/scim/v2" {
 		t.Fatalf("on: %v", got)
 	}

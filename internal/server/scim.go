@@ -103,7 +103,7 @@ func (s *Server) getOrgSCIM(c *ctx) (J, error) {
 // setScimToken stores a new token for the organization and turns
 // provisioning on. The token is the client's: it shows it to the
 // administrator once, and the server keeps its hash.
-func (s *Server) setScimToken(c *ctx, orgID, token string) error {
+func (s *Server) setScimToken(c *ctx, orgID, token string, proof srpProof) error {
 	if len(token) < scimMinTokenLength || len(token) > 512 {
 		return errf(http.StatusUnprocessableEntity, codeInvalidValue, "The SCIM token is too short")
 	}
@@ -113,6 +113,11 @@ func (s *Server) setScimToken(c *ctx, orgID, token string) error {
 	}
 	if provider == 0 {
 		return errf(http.StatusUnprocessableEntity, codeNotAllowed, "Set up single sign-on first: provisioning creates users who sign in through your identity provider")
+	}
+	// The token can deactivate every member, so making one asks for the
+	// admin's password.
+	if err := c.requirePasswordScope(proof); err != nil {
+		return err
 	}
 	_, err := s.st.DB.ExecContext(c.Context(), `INSERT INTO scim_tokens(org_id,token_hash,enabled,created) VALUES(?,?,1,?)
 		ON CONFLICT(org_id) DO UPDATE SET token_hash=excluded.token_hash, enabled=1, created=excluded.created`,
@@ -125,11 +130,14 @@ func (s *Server) setupOrgSCIM(c *ctx) (J, error) {
 	if err != nil {
 		return nil, err
 	}
-	var req struct{ Password string }
+	var req struct {
+		Password string // the SCIM token
+		srpProof
+	}
 	if err := c.body(&req); err != nil {
 		return nil, err
 	}
-	if err := s.setScimToken(c, org.id, req.Password); err != nil {
+	if err := s.setScimToken(c, org.id, req.Password, req.srpProof); err != nil {
 		return nil, err
 	}
 	return s.scimStatus(c, org.id)
@@ -144,7 +152,8 @@ func (s *Server) updateOrgSCIM(c *ctx) (J, error) {
 	}
 	var req struct {
 		State    int
-		Password string
+		Password string // the SCIM token
+		srpProof
 	}
 	if err := c.body(&req); err != nil {
 		return nil, err
@@ -155,7 +164,7 @@ func (s *Server) updateOrgSCIM(c *ctx) (J, error) {
 			return nil, err
 		}
 	case 1:
-		if err := s.setScimToken(c, org.id, req.Password); err != nil {
+		if err := s.setScimToken(c, org.id, req.Password, req.srpProof); err != nil {
 			return nil, err
 		}
 	default:
