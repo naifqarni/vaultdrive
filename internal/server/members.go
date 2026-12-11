@@ -1011,6 +1011,17 @@ func (s *Server) createMemberAddress(c *ctx) (J, error) {
 		}
 	}
 	uid := r.userID.String
+	// A person added through our single sign-on already has their address;
+	// the app adds it again for a private user.
+	var existing string
+	if err := s.st.DB.QueryRowContext(c.Context(), `SELECT a.id FROM addresses a JOIN users u ON u.id=a.user_id WHERE a.user_id=? AND a.email=? AND u.sso=1`, uid, email).Scan(&existing); err == nil {
+		return s.addressByID(&ctx{s: s, w: c.w, r: c.r, userID: uid}, existing)
+	} else if !errors.Is(err, sql.ErrNoRows) {
+		return nil, err
+	}
+	if err := s.enrolRealmAddress(c, org.id, uid, email); err != nil {
+		return nil, err
+	}
 	addrID := store.NewID()
 	err = s.st.TxContext(c.Context(), func(tx *sql.Tx) error {
 		var n int
@@ -1258,6 +1269,17 @@ func (s *Server) setMemberLimit(column, field string) handler {
 
 func (s *Server) setMemberState(state int) handler {
 	return func(c *ctx) (J, error) {
+		// An organization on our single sign-on disables the person there
+		// too (org_realm_members.go).
+		if org, r, err := c.memberOf(c.r.PathValue("id"), true); err == nil && !r.owner && r.id != org.memberID {
+			action := "disable"
+			if state == memberStateEnabled {
+				action = "enable"
+			}
+			if err := s.realmFollowMember(c, org.id, r, action); err != nil {
+				return nil, err
+			}
+		}
 		return s.updateOrgMember(c, func(tx *sql.Tx, org orgMembership, r memberRow) error {
 			if r.owner || r.id == org.memberID {
 				return errf(http.StatusUnprocessableEntity, codeNotAllowed, "You cannot disable yourself or the organization's owner")
@@ -1396,6 +1418,11 @@ func (s *Server) deleteMember(c *ctx) (J, error) {
 	}
 	if r.owner || r.id == org.memberID {
 		return nil, errf(http.StatusUnprocessableEntity, codeNotAllowed, "You cannot delete yourself or the organization's owner")
+	}
+	// Out of our single sign-on first, so they cannot sign in again and come
+	// back as a new member (org_realm_members.go).
+	if err := s.realmFollowMember(c, org.id, r, "delete"); err != nil {
+		return nil, err
 	}
 	err = s.st.TxContext(c.Context(), func(tx *sql.Tx) error {
 		if r.userID.Valid {

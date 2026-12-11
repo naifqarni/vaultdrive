@@ -36,6 +36,8 @@ func TestChatHomeserverIsolated(t *testing.T) {
 		"issuer: vaultdrive",
 		"audiences: [vaultdrive-chat]",
 		"login_via_existing_session:\n  enabled: true",
+		// Each organization finds only its own people (chat_org.go joins them to its rooms).
+		"search_all_users: false",
 	} {
 		if !strings.Contains(hs, want) {
 			t.Errorf("homeserver.yaml.in: missing %q", want)

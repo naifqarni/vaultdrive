@@ -65,6 +65,8 @@ const docsSession = async (browser: Browser) => {
 
 test.beforeAll(async ({ browser }) => {
     context = await browser.newContext();
+    // Drive hides "New document" for Proton Docs (the office suite makes documents); turn it back on.
+    await context.addInitScript(() => localStorage.setItem('vd-proton-docs-create', '1'));
     drive = await context.newPage();
     api.watch(drive);
     await handleOnboarding(drive);

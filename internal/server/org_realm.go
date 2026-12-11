@@ -113,6 +113,10 @@ func (s *Server) realmClientSpec(ctx context.Context, orgID string) (keycloak.Cl
 	for _, o := range origins {
 		spec.RedirectURIs = append(spec.RedirectURIs, ssoRedirectURI(o))
 	}
+	// Where the "choose your password" link ends: the Drive app.
+	for _, o := range origins {
+		spec.RedirectURIs = append(spec.RedirectURIs, realmWelcomeURL(o))
+	}
 	return spec, nil
 }
 

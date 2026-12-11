@@ -1,7 +1,7 @@
 // vaultdrive: Drive's file pages laid out like Nextcloud Files, so people moving from Nextcloud
 // find their way at once. Placed by web/scripts/files-look.mjs, together with the small
 // components in web/files-look/components. Every colour comes from the active theme, so light,
-// dark and the brand's jade all follow the theme picker.
+// dark and the brand's blue all follow the theme picker.
 //
 //   - Sidebar: the logo centred at the top, search, the navigation, and Deleted files, storage
 //     and Files settings at the bottom, in the same palette as the file list.
@@ -19,14 +19,15 @@
 // ones, so in Arabic they would land on the wrong side. Side-dependent values are therefore
 // written as left/right, with a [dir='rtl'] variant.
 
-$vd-radius-panel: 14px;
-$vd-radius-item: 8px;
-$vd-tint: color-mix(in srgb, var(--primary) 16%, transparent);
-$vd-tint-strong: color-mix(in srgb, var(--primary) 24%, transparent);
-$vd-hover: color-mix(in srgb, var(--primary) 6%, transparent);
+$vd-radius-panel: 16px;
+$vd-radius-bar: 14px;
+$vd-radius-item: 10px;
+$vd-tint: color-mix(in srgb, var(--primary) 12%, transparent);
+$vd-tint-strong: color-mix(in srgb, var(--primary) 20%, transparent);
+$vd-hover: color-mix(in srgb, var(--text-norm) 4%, transparent);
 $vd-selected: color-mix(in srgb, var(--primary) 12%, transparent);
 $vd-star: #f0b400;
-$vd-shadow: 0 1px 2px rgb(0 0 0 / 0.05), 0 2px 8px rgb(0 0 0 / 0.04);
+$vd-shadow: 0 1px 2px rgb(16 24 20 / 0.05), 0 4px 16px rgb(16 24 20 / 0.05);
 
 // Proton draws the sidebar in the theme's "prominent" palette (dark green in the default theme).
 // Nextcloud's navigation is in the same palette as the file list, so the sidebar takes the
@@ -101,8 +102,9 @@ $vd-icon-pie: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill=
 		}
 
 		.logo-container {
-			justify-content: center;
-			min-block-size: 72px;
+			justify-content: flex-start;
+			min-block-size: 64px;
+			padding-inline: 12px;
 
 			// Proton's apps menu has nothing to offer here.
 			> :not(.vd-logo) {
@@ -117,20 +119,15 @@ $vd-icon-pie: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill=
 
 		// The app bar: Proton's header as Nextcloud's rounded strip.
 		.header {
-			block-size: 48px;
-			margin-block: 14px 0;
-			margin-left: 34px;
-			margin-right: 22px;
-			padding-inline: 10px;
-			border-radius: $vd-radius-panel;
+			block-size: 56px;
+			margin-block: 12px 0;
+			margin-left: 24px;
+			margin-right: 24px;
+			padding-inline: 8px;
+			border-radius: $vd-radius-bar;
 			background: var(--background-norm);
 			border: 1px solid var(--border-weak);
 			box-shadow: $vd-shadow;
-
-			[dir='rtl'] & {
-				margin-left: 22px;
-				margin-right: 34px;
-			}
 
 			// Just the avatar, as in Nextcloud; the name and address are in its menu.
 			.user-dropdown-button > span:not(.user-initials) {
@@ -147,13 +144,7 @@ $vd-icon-pie: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill=
 
 		.main-area {
 			background: transparent;
-			padding-left: 34px;
-			padding-right: 22px;
-
-			[dir='rtl'] & {
-				padding-left: 22px;
-				padding-right: 34px;
-			}
+			padding-inline: 24px;
 		}
 
 		.main-area-border {
@@ -201,33 +192,61 @@ $vd-icon-pie: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill=
 
 	.vd-appbar-item {
 		position: relative;
-		display: grid;
-		place-items: center;
-		inline-size: 40px;
-		block-size: 36px;
+		display: flex;
+		align-items: center;
+		gap: 8px;
+		block-size: 38px;
+		min-inline-size: 40px;
+		padding-inline: 11px;
 		border-radius: $vd-radius-item;
 		color: var(--text-weak);
 		background: none;
 		border: 0;
+		text-decoration: none !important;
+		transition: background-color 0.12s ease, color 0.12s ease;
 
 		&:hover {
 			background: var(--interaction-default-hover);
 			color: var(--text-norm);
 		}
 
+		&:focus-visible {
+			outline: 2px solid var(--primary);
+			outline-offset: -2px;
+		}
+
+		// Only the app you are in shows its name; the others have a tooltip.
+		.vd-appbar-label {
+			display: none;
+		}
+
 		&.is-active {
+			background: $vd-tint;
 			color: var(--primary);
 
-			&::after {
-				content: '';
-				position: absolute;
-				inset-block-end: 3px;
-				inline-size: 8px;
-				block-size: 3px;
-				border-radius: 2px;
-				background: var(--primary);
+			.vd-appbar-label {
+				display: inline;
+				font-weight: 600;
+				color: var(--text-norm);
 			}
 		}
+	}
+
+	// The logo and the app's name, at the start of the logo row.
+	.vd-logo {
+		gap: 10px;
+		color: var(--text-norm);
+		text-decoration: none;
+
+		&:hover {
+			text-decoration: none;
+		}
+	}
+
+	.vd-logo-name {
+		font-size: 1rem;
+		font-weight: 650;
+		letter-spacing: -0.01em;
 	}
 
 	// Sidebar: search, entries, bottom block.
@@ -240,9 +259,10 @@ $vd-icon-pie: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill=
 
 		.searchbox .input,
 		.searchbox [data-testid='input-root'] {
-			border: 1px solid var(--border-norm);
+			min-block-size: 38px;
+			border: 1px solid var(--border-weak);
 			border-radius: $vd-radius-item;
-			background: var(--background-norm);
+			background: var(--background-weak);
 			color: var(--text-norm);
 			transition: border-color 0.12s ease, box-shadow 0.12s ease;
 
@@ -257,7 +277,7 @@ $vd-icon-pie: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill=
 		}
 
 		.searchbox input::placeholder {
-			color: var(--text-weak);
+			color: var(--text-hint);
 		}
 	}
 
@@ -274,7 +294,8 @@ $vd-icon-pie: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill=
 	.sidebar {
 		.navigation-link,
 		.vd-files-settings {
-			min-block-size: 36px;
+			position: relative;
+			min-block-size: 38px;
 			border-radius: $vd-radius-item;
 			color: var(--text-norm);
 			transition: background-color 0.12s ease;
@@ -313,6 +334,23 @@ $vd-icon-pie: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill=
 			svg {
 				color: var(--primary);
 			}
+
+			// A bar in the accent colour on the leading edge of the place you are in.
+			&::before {
+				content: '';
+				position: absolute;
+				inset-block: 9px;
+				left: -8px;
+				inline-size: 3px;
+				border-radius: 0 3px 3px 0;
+				background: var(--primary);
+
+				[dir='rtl'] & {
+					left: auto;
+					right: -8px;
+					border-radius: 3px 0 0 3px;
+				}
+			}
 		}
 
 		// Bottom: Deleted files, storage used with its bar, Files settings.
@@ -349,6 +387,7 @@ $vd-icon-pie: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill=
 
 		.app-infos-storage {
 			font-size: 0.8125rem;
+			line-height: 1.35;
 			color: var(--text-norm);
 
 			.used-space {
@@ -394,10 +433,10 @@ $vd-icon-pie: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill=
 		}
 	}
 
-	// The folder path, with a folder icon and "New" beside it.
+	// The folder path, with a folder icon, and "New" and "Upload" beside it.
 	.toolbar-row {
-		min-block-size: 62px;
-		border-block-end: 1px solid var(--border-weak) !important;
+		min-block-size: 68px;
+		border-block-end: 0 !important;
 		background: transparent;
 
 		.toolbar-row-toolbar,
@@ -422,53 +461,84 @@ $vd-icon-pie: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill=
 		.vd-view-title {
 			display: flex;
 			align-items: center;
-			gap: 8px;
-			font-size: 1.0625rem;
+			gap: 10px;
+			font-size: 1.25rem;
+			font-weight: 650;
+			letter-spacing: -0.01em;
 
 			svg {
-				color: var(--text-weak);
+				color: var(--primary);
 			}
 		}
 
 		.collapsing-breadcrumbs {
 			display: flex;
 			align-items: center;
-			font-weight: 600;
-			font-size: 1.0625rem;
+			font-weight: 650;
+			font-size: 1.25rem;
+			letter-spacing: -0.01em;
 
 			&::before {
-				@include vd-mask-icon($vd-icon-folder);
-				color: var(--text-weak);
-				@include vd-end(margin, 4px);
+				@include vd-mask-icon($vd-icon-folder, 20px);
+				color: var(--primary);
+				@include vd-end(margin, 6px);
 			}
 		}
 	}
 
-	.vd-new-button .button {
+	.vd-new-button {
+		gap: 8px;
+		@include vd-start(margin, 6px);
+	}
+
+	.vd-new-button .button,
+	.vd-upload-button.button {
+		display: inline-flex;
+		align-items: center;
+		gap: 7px;
 		inline-size: auto;
 		min-block-size: 0;
-		block-size: 32px;
+		block-size: 36px;
 		padding-block: 0;
-		padding-left: 10px;
-		padding-right: 14px;
-		border-radius: 16px;
+		padding-left: 12px;
+		padding-right: 15px;
+		border-radius: $vd-radius-item;
 		font-size: 0.875rem;
 		font-weight: 600;
 
 		[dir='rtl'] & {
-			padding-left: 14px;
-			padding-right: 10px;
+			padding-left: 15px;
+			padding-right: 12px;
 		}
 
 		svg {
-			margin: 0;
-			@include vd-end(margin, 6px);
+			margin: 0 !important;
+		}
+	}
+
+	.vd-new-button .button:not(.vd-upload-button) {
+		box-shadow: 0 1px 2px color-mix(in srgb, var(--primary) 40%, transparent);
+	}
+
+	// Upload: an outlined button beside New, its arrow in the accent colour.
+	.vd-upload-button.button {
+		background: var(--background-norm);
+		border: 1px solid var(--border-norm);
+		color: var(--text-norm);
+
+		svg {
+			color: var(--primary);
+		}
+
+		&:hover {
+			background: var(--background-weak);
+			border-color: color-mix(in srgb, var(--primary) 50%, var(--border-norm));
 		}
 	}
 
 	// The list on a rounded panel below the path.
 	.drive-explorer {
-		margin-block-start: 18px;
+		margin-block-start: 4px;
 		background: var(--background-norm);
 		border: 1px solid var(--border-weak);
 		border-block-end: 0;
@@ -506,29 +576,31 @@ $vd-icon-pie: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill=
 	}
 
 	.simple-table thead th {
-		color: var(--text-weak);
+		color: var(--text-hint);
 		font-weight: 500;
 		font-size: 0.8125rem;
 		letter-spacing: 0.01em;
+		border-block-end: 0;
+	}
+
+	.simple-table thead tr {
 		border-block-end: 1px solid var(--border-weak);
 	}
 
+	// Rows: rounded, inset from the panel's edges, no lines between them.
 	.simple-table tbody tr {
-		border-block-end: 1px solid var(--border-weak);
+		left: 6px;
+		inline-size: calc(100% - 12px);
+		border: 0;
+		border-radius: $vd-radius-item;
 		transition: background-color 0.12s ease;
 
 		&:hover {
 			background: $vd-hover;
 		}
 
-		// A selected row: tinted, with a bar in the brand colour on its leading edge.
 		&.bg-strong {
 			background: $vd-selected;
-			box-shadow: inset 3px 0 0 var(--primary);
-
-			[dir='rtl'] & {
-				box-shadow: inset -3px 0 0 var(--primary);
-			}
 		}
 	}
 
@@ -547,11 +619,14 @@ $vd-icon-pie: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill=
 		border: 0;
 	}
 
-	// Checkboxes and the actions menu are always there in Nextcloud, not only on hover.
-	[data-testid='checkbox'] .mouse\:group-hover\:opacity-100,
+	// The actions menu is always there; checkboxes show on hover and once something is selected.
 	[data-testid='column-options'] .mouse\:group-hover\:opacity-100,
 	[data-testid='column-options'] button {
 		opacity: 1 !important;
+	}
+
+	[data-testid='column-options'] button {
+		color: var(--text-hint);
 	}
 
 	[data-testid='column-options'] svg {
@@ -559,8 +634,8 @@ $vd-icon-pie: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill=
 	}
 
 	.checkbox-fakecheck {
-		border-color: var(--primary);
-		border-width: 2px;
+		border-radius: 5px;
+		border-width: 1.5px;
 	}
 
 	// Name: the extension dimmed.
@@ -568,16 +643,31 @@ $vd-icon-pie: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill=
 		color: var(--text-weak);
 	}
 
-	// Sharing: the share button in the brand colour, "Shared" next to it when shared.
+	// Sharing: a tag in the accent colour on shared items; on the others the share button shows
+	// when the row is hovered.
 	.vd-share-button {
-		color: var(--primary);
+		color: var(--text-hint);
 		gap: 6px;
 		display: inline-flex;
 		align-items: center;
 	}
 
+	.vd-share-button:has(.vd-shared-label) {
+		block-size: 26px;
+		padding-inline: 10px;
+		border-radius: 13px;
+		background: $vd-tint;
+		color: var(--primary);
+		flex-direction: row-reverse;
+	}
+
+	.simple-table tbody tr:not(:hover, .bg-strong) .vd-share-button:not(:has(.vd-shared-label)):not(:focus-visible) {
+		opacity: 0;
+	}
+
 	.vd-shared-label {
-		font-size: 0.875rem;
+		font-size: 0.8125rem;
+		font-weight: 600;
 	}
 
 	[data-testid='column-size'],
@@ -585,17 +675,29 @@ $vd-icon-pie: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill=
 		color: var(--text-weak);
 	}
 
+	// File icons on a soft rounded tile; folders on a tile in the accent colour.
+	// The tile takes no more height than Proton's 24px icon (the list's rows have a fixed height).
 	.file-browser-list-item--icon,
 	.file-browser-list-item--thumbnail {
-		inline-size: 24px;
-		block-size: 24px;
+		inline-size: 32px;
+		block-size: 32px;
 		margin: 0;
+		margin-block: -4px;
 		@include vd-end(margin, 14px);
+		border-radius: 9px;
+	}
+
+	.file-browser-list-item--icon {
+		padding: 6px;
+		background: var(--background-weak);
+	}
+
+	.file-browser-list-item--icon:has(path[fill='#F5A623']) {
+		background: $vd-tint;
 	}
 
 	.file-browser-list-item--thumbnail {
 		object-fit: cover;
-		border-radius: 4px;
 	}
 }
 
@@ -634,7 +736,6 @@ $vd-icon-pie: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill=
 
 	tbody tr {
 		block-size: 52px;
-		border-block-end: 1px solid var(--border-weak);
 		cursor: pointer;
 		transition: background-color 0.12s ease;
 
@@ -653,9 +754,16 @@ $vd-icon-pie: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill=
 	}
 
 	.vd-node-name .file-browser-list-item--icon {
-		inline-size: 24px;
-		block-size: 24px;
+		inline-size: 34px;
+		block-size: 34px;
+		padding: 6px;
+		border-radius: 9px;
+		background: var(--background-weak);
 		@include vd-end(margin, 14px);
+	}
+
+	.vd-node-name .file-browser-list-item--icon:has(path[fill='#F5A623']) {
+		background: $vd-tint;
 	}
 
 	.vd-ext {
@@ -751,4 +859,10 @@ $vd-icon-pie: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill=
 			font-weight: 600;
 		}
 	}
+}
+
+// The star after a favorite's name sits on the name's far side, in either direction.
+[dir='rtl'] .vd-favorite-star {
+	margin-left: 0;
+	margin-right: 8px;
 }

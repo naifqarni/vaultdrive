@@ -40,14 +40,18 @@ The pages never name Nextcloud: people read "your old drive" and its address. To
 2. **The recovery phrase.** Someone without a recovery phrase is told to set one up first, with a link to it: their files are about to depend on keys only they hold. They can go on without one, after ticking "I'll do it later".
 3. **Signing in to the old drive.** The operator's address is used as is ("Use another address" to change it), or they type theirs. On a computer a Nextcloud window opens by itself; on a phone, whose browser blocks such windows, they tap "Open the sign-in page". A Cancel button and a 15-minute limit end a sign-in left waiting, and one waiting when the phone reloads the page carries on. Then the Nextcloud window opens (Login Flow v2): they sign in as they always do and grant access, and the page carries on. Or they paste an app password they created in Nextcloud.
 4. **Looking through the files**, a folder at a time, with a running count.
-5. **Copying**, three files at a time, with a progress bar, the files in flight, and a Stop button. Each file is retried three times; what still fails is listed with the reason and a "Try these again" button.
-6. **Shares made again**, then a summary. The app password is deleted in Nextcloud at the end, so the move leaves no access behind.
+5. **Copying**, three files at a time. The page shows the files and bytes done, the time left (from the speed over the last 20 seconds), a progress bar, and a table of the files in flight and the last ones done, each with its status (Waiting, Encrypting, Done) and, for photos, a thumbnail made in the browser from the bytes on their way. A quiet note says that files are encrypted on this device and to keep the tab open; closing the tab while it runs asks first, and a closed tab carries on at the next visit. Pause stops it. Each file is retried three times; what still fails is listed with the reason and a "Try these again" button.
+6. **Shares made again**, then a summary. The app password is deleted in Nextcloud at the end, so the move leaves no access behind. The summary ("Move complete") gives the files, folders, total size and shares made again.
 
 ## Encryption
 
 The server never sees a file in the clear in a way it could keep. Nextcloud does not answer cross-origin requests, so the browser can't reach it directly: the server relays each request to the Nextcloud server and streams the answer back as it comes, storing nothing. The browser then encrypts the file and its name with the user's keys (the Drive SDK, as for any upload) and uploads it. The relay is a pass-through for what Nextcloud already held in the clear; what vaultdrive stores is ciphertext only, and the browser test checks that no stored file holds a copied file's text.
 
 The server keeps, per user, the state of the move and the counts the browser reports (`nextcloud_migrations`): no paths, names or credentials. The Nextcloud credentials stay in the browser tab (sessionStorage) and travel with each relayed request in the `X-Nextcloud-Auth` header.
+
+## Large files
+
+A file of 16 MB or more is read from the old drive in 8 MB pieces (`Range`), each asked for only when the upload is ready for it. Uploading is usually slower than downloading. A whole-file download left open while the upload catches up stops being read: the browser's per-stream window fills and the connection sits idle, and proxies with an idle limit (nginx's `send_timeout`, 60 s by default) cut it, taking the HTTP/2 connection and every request on it down too. With pieces, no download is ever left waiting. A piece that fails is asked for again, up to three times.
 
 ## Resuming and copying again
 
