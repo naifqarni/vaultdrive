@@ -174,7 +174,7 @@ func TestPlanConfigured(t *testing.T) {
 func TestOrganizationOwnLimits(t *testing.T) {
 	c, st := newAlice(t)
 	o := c.ok("GET", "/core/v4/organizations", nil)["Organization"].(J)
-	if _, err := st.DB.Exec(`UPDATE organizations SET max_space=?, max_members=? WHERE id=?`, int64(7<<30), 12, o["ID"]); err != nil {
+	if _, err := st.SystemQ("test").Exec(`UPDATE organizations SET max_space=?, max_members=? WHERE id=?`, int64(7<<30), 12, o["ID"]); err != nil {
 		t.Fatal(err)
 	}
 	o = c.ok("GET", "/core/v4/organizations", nil)["Organization"].(J)

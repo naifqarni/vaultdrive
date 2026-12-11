@@ -129,7 +129,7 @@ func newServerWith(t testing.TB, cfg server.Config) (*client, *store.Store, *ser
 }
 
 func checkUsageCounters(t testing.TB, st *store.Store) {
-	rows, err := st.DB.Query(`SELECT v.id, COALESCE(u.bytes,0),
+	rows, err := st.SystemQ("test").Query(`SELECT v.id, COALESCE(u.bytes,0),
 		(SELECT COALESCE(SUM(size),0) FROM blocks b WHERE b.volume_id=v.id AND b.uploaded=1)
 		FROM volumes v LEFT JOIN volume_usage u ON u.volume_id=v.id`)
 	if err != nil {
@@ -238,7 +238,7 @@ func TestLoginAndKeys(t *testing.T) {
 	ref := c.ok("POST", "/auth/v4/refresh", J{"UID": c.uid, "RefreshToken": loginRes["RefreshToken"], "GrantType": "refresh_token"})
 	c.tok = ref["AccessToken"].(string)
 	c.ok("GET", "/core/v4/users", nil)
-	if _, err := st.DB.Exec(`UPDATE sessions SET rotated_at=rotated_at-3600 WHERE uid=?`, c.uid); err != nil {
+	if _, err := st.SystemQ("test").Exec(`UPDATE sessions SET rotated_at=rotated_at-3600 WHERE uid=?`, c.uid); err != nil {
 		t.Fatal(err)
 	}
 	if status, _ := old.call("GET", "/core/v4/users", nil); status != 401 {

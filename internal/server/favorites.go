@@ -38,7 +38,12 @@ func (s *Server) listFavorites(c *ctx) (J, error) {
 		created          int64
 		state            sql.NullInt64
 	}
-	rows, err := s.st.DB.Query(`SELECT f.volume_id, f.link_id, f.created, l.state FROM favorites f
+	// The caller's own stars are read across organizations, so that a star
+	// in a share they have since lost (whose organization their scope no
+	// longer reaches) is found and forgotten. What is listed is still only
+	// what canRead allows under the request's scope.
+	own := s.st.SystemQ("favorites: the caller's own stars, to forget the unreadable ones")
+	rows, err := own.Query(`SELECT f.volume_id, f.link_id, f.created, l.state FROM favorites f
 		LEFT JOIN links l ON l.volume_id=f.volume_id AND l.id=f.link_id
 		WHERE f.user_id=? ORDER BY f.created DESC, f.link_id`, c.userID)
 	if err != nil {
@@ -65,12 +70,12 @@ func (s *Server) listFavorites(c *ctx) (J, error) {
 		}
 		ok := f.state.Valid && f.state.Int64 == stateActive
 		if ok {
-			if ok, err = s.canRead(rights, s.st.DB, c.userID, f.volumeID, f.linkID); err != nil {
+			if ok, err = s.canRead(rights, c.db(), c.userID, f.volumeID, f.linkID); err != nil {
 				return nil, err
 			}
 		}
 		if !ok {
-			if _, err := s.st.DB.Exec(`DELETE FROM favorites WHERE user_id=? AND volume_id=? AND link_id=?`, c.userID, f.volumeID, f.linkID); err != nil {
+			if _, err := own.Exec(`DELETE FROM favorites WHERE user_id=? AND volume_id=? AND link_id=?`, c.userID, f.volumeID, f.linkID); err != nil {
 				return nil, err
 			}
 			continue
@@ -82,13 +87,13 @@ func (s *Server) listFavorites(c *ctx) (J, error) {
 
 func (s *Server) addFavorite(c *ctx) (J, error) {
 	volumeID, linkID := c.r.PathValue("volumeID"), c.r.PathValue("linkID")
-	ok, err := s.canRead(readRights{}, s.st.DB, c.userID, volumeID, linkID)
+	ok, err := s.canRead(readRights{}, c.db(), c.userID, volumeID, linkID)
 	if err != nil {
 		return nil, err
 	}
 	var state int
 	if ok {
-		if err := s.st.DB.QueryRow(`SELECT state FROM links WHERE volume_id=? AND id=?`, volumeID, linkID).Scan(&state); err != nil {
+		if err := c.db().QueryRow(`SELECT state FROM links WHERE volume_id=? AND id=?`, volumeID, linkID).Scan(&state); err != nil {
 			return nil, err
 		}
 	}
@@ -96,19 +101,19 @@ func (s *Server) addFavorite(c *ctx) (J, error) {
 		return nil, errNotFound
 	}
 	var n int
-	if err := s.st.DB.QueryRow(`SELECT COUNT(*) FROM favorites WHERE user_id=?`, c.userID).Scan(&n); err != nil {
+	if err := c.db().QueryRow(`SELECT COUNT(*) FROM favorites WHERE user_id=?`, c.userID).Scan(&n); err != nil {
 		return nil, err
 	}
 	if n >= favoritesMax {
 		var starred int
-		if err := s.st.DB.QueryRow(`SELECT COUNT(*) FROM favorites WHERE user_id=? AND volume_id=? AND link_id=?`, c.userID, volumeID, linkID).Scan(&starred); err != nil {
+		if err := c.db().QueryRow(`SELECT COUNT(*) FROM favorites WHERE user_id=? AND volume_id=? AND link_id=?`, c.userID, volumeID, linkID).Scan(&starred); err != nil {
 			return nil, err
 		}
 		if starred == 0 {
 			return nil, unprocessable(codeInvalidRequirements, "Too many favorites")
 		}
 	}
-	_, err = s.st.DB.Exec(`INSERT INTO favorites(user_id,volume_id,link_id,created) VALUES(?,?,?,?)
+	_, err = c.db().Exec(`INSERT INTO favorites(user_id,volume_id,link_id,created) VALUES(?,?,?,?)
 		ON CONFLICT(user_id,volume_id,link_id) DO NOTHING`, c.userID, volumeID, linkID, store.Now())
 	return J{}, err
 }
@@ -116,7 +121,7 @@ func (s *Server) addFavorite(c *ctx) (J, error) {
 // removeFavorite unstars an item. Only the caller's own stars are touched, so
 // another person's ids answer as missing ones do.
 func (s *Server) removeFavorite(c *ctx) (J, error) {
-	res, err := s.st.DB.Exec(`DELETE FROM favorites WHERE user_id=? AND volume_id=? AND link_id=?`,
+	res, err := c.db().Exec(`DELETE FROM favorites WHERE user_id=? AND volume_id=? AND link_id=?`,
 		c.userID, c.r.PathValue("volumeID"), c.r.PathValue("linkID"))
 	if err != nil {
 		return nil, err
@@ -139,7 +144,7 @@ func (s *Server) listRecent(c *ctx) (J, error) {
 	var items []item
 	seen := map[[2]string]int{}
 	add := func(query string, args ...any) error {
-		rows, err := s.st.DB.Query(query, args...)
+		rows, err := c.db().Query(query, args...)
 		if err != nil {
 			return err
 		}
@@ -165,7 +170,7 @@ func (s *Server) listRecent(c *ctx) (J, error) {
 		return nil, err
 	}
 	var volumeID string
-	err := s.st.DB.QueryRow(`SELECT id FROM volumes WHERE user_id=? AND state=1 AND org_id='' AND id NOT IN (SELECT volume_id FROM photo_volumes) ORDER BY created LIMIT 1`, c.userID).Scan(&volumeID)
+	err := c.db().QueryRow(`SELECT id FROM volumes WHERE user_id=? AND state=1 AND org_id='' AND id NOT IN (SELECT volume_id FROM photo_volumes) ORDER BY created LIMIT 1`, c.userID).Scan(&volumeID)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return nil, err
 	}
@@ -182,7 +187,7 @@ func (s *Server) listRecent(c *ctx) (J, error) {
 		if len(out) == recentMax {
 			break
 		}
-		ok, err := s.canRead(rights, s.st.DB, c.userID, it.volumeID, it.linkID)
+		ok, err := s.canRead(rights, c.db(), c.userID, it.volumeID, it.linkID)
 		if err != nil {
 			return nil, err
 		}

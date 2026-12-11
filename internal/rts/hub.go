@@ -399,6 +399,13 @@ func (rm *room) admit(c *conn) error {
 	if err != nil {
 		return err
 	}
+	// A commit outside this room (CommitNow, a squash) may have landed
+	// between the two reads and taken the pending updates with it.
+	if again, err := b.LatestCommit(rm.doc); err != nil {
+		return err
+	} else if again != latest {
+		return errStale
+	}
 	rm.pending = len(pending)
 	if len(pending) > 0 {
 		c.out <- MarshalServerUpdates(pending)
@@ -421,30 +428,33 @@ func (rm *room) admit(c *conn) error {
 }
 
 // leave removes a connection. The last one out commits what is pending and
-// closes the room.
+// closes the room. The room stays listed until the commit is done, so that a
+// join in the meantime waits for it (and then finds its commit stale) rather
+// than opening a new room that reads the commit before it lands and the
+// pending updates after: that join would show the document empty.
 func (h *Hub) leave(rm *room, c *conn) {
 	rm.mu.Lock()
+	defer rm.mu.Unlock()
 	if c != nil {
 		delete(rm.conns, c)
 	}
-	empty := len(rm.conns) == 0
-	if empty {
-		h.mu.Lock()
-		if h.rooms[rm.doc] == rm {
-			delete(h.rooms, rm.doc)
-		}
-		h.mu.Unlock()
-		if rm.timer != nil {
-			rm.timer.Stop()
-			rm.timer = nil
-		}
-		if rm.pending > 0 {
-			if _, err := h.backend.Commit(rm.doc); err != nil {
-				h.log.Error("rts commit", "err", err)
-			}
+	if len(rm.conns) > 0 {
+		return
+	}
+	if rm.timer != nil {
+		rm.timer.Stop()
+		rm.timer = nil
+	}
+	if rm.pending > 0 {
+		if _, err := h.backend.Commit(rm.doc); err != nil {
+			h.log.Error("rts commit", "err", err)
 		}
 	}
-	rm.mu.Unlock()
+	h.mu.Lock()
+	if h.rooms[rm.doc] == rm {
+		delete(h.rooms, rm.doc)
+	}
+	h.mu.Unlock()
 }
 
 func (rm *room) updates(from *conn, updates [][]byte) error {

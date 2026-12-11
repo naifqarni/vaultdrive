@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"database/sql"
 
 	"github.com/naifqarni/vaultdrive/internal/officerelay"
 	"github.com/naifqarni/vaultdrive/internal/rts"
@@ -30,6 +31,20 @@ var ClientName = clientName
 // EnqueueMail stores a message in the mail outbox without sending it.
 func (s *Server) EnqueueMail(ctx context.Context, kind, to, subject, body string) (int64, error) {
 	return s.enqueueMail(ctx, kind, to, subject, body)
+}
+
+// AppendAuditAt adds an event to tenant's audit chain with the given time,
+// as an event recorded then would have been.
+func (s *Server) AppendAuditAt(tenant string, at int64, action string) error {
+	return s.st.TxContext(context.Background(), func(tx *sql.Tx) error {
+		return appendAuditTx(tx, auditRecord{tenant: tenant, at: at, action: action})
+	})
+}
+
+// VerifyAuditChain checks tenant's audit chain.
+func (s *Server) VerifyAuditChain(tenant string) (intact bool, firstSeq, lastSeq int64, problem string, err error) {
+	r, err := s.verifyAuditChain(context.Background(), tenant)
+	return r.Intact, r.FirstSeq, r.LastSeq, r.Problem, err
 }
 
 // SyncCalendarSubscription syncs one subscribed calendar now.

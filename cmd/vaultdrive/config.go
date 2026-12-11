@@ -154,6 +154,15 @@ func envDuration(key string, def time.Duration) time.Duration {
 	return def
 }
 
+// graceConfig turns the -two-factor-grace flag, where 0 means none, into
+// server.Config.TwoFactorGrace, where 0 means the default.
+func graceConfig(d time.Duration) time.Duration {
+	if d <= 0 {
+		return -1
+	}
+	return d
+}
+
 // parseProxies reads a comma-separated list of networks or addresses.
 // "default" keeps the built-in list (loopback and private networks) and
 // "none" trusts no proxy.

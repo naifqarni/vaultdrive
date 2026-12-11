@@ -474,7 +474,7 @@ func TestCookieSessions(t *testing.T) {
 	if status != 200 || out["State"] != "s1" || out["UID"] != c.uid {
 		t.Fatalf("cookies: %d %v", status, out)
 	}
-	if _, err := st.DB.Exec(`UPDATE sessions SET rotated_at=rotated_at-3600 WHERE uid=?`, c.uid); err != nil {
+	if _, err := st.SystemQ("test").Exec(`UPDATE sessions SET rotated_at=rotated_at-3600 WHERE uid=?`, c.uid); err != nil {
 		t.Fatal(err)
 	}
 	if status, _ := c.call("GET", "/core/v4/users", nil); status != 401 {
@@ -521,6 +521,14 @@ func TestCookieSessions(t *testing.T) {
 
 	// Revoking one session, then all others.
 	third := newLogin(t, c)
+	// Oldest first, as Proton's API lists them: the web client reverses the
+	// list, and its first Revoke button must be the newest session's.
+	if _, err := st.DB.Exec(`UPDATE sessions SET created=created+60 WHERE uid=?`, third.uid); err != nil {
+		t.Fatal(err)
+	}
+	if s := other.ok("GET", "/auth/v4/sessions", nil)["Sessions"].([]any); len(s) != 3 || s[2].(J)["UID"] != third.uid {
+		t.Fatalf("sessions are not oldest first: %v", s)
+	}
 	other.ok("DELETE", "/auth/v4/sessions/"+third.uid, nil)
 	if status, _ := third.call("GET", "/core/v4/users", nil); status != 401 {
 		t.Fatal("revoked session still works")

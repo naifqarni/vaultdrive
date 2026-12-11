@@ -1,0 +1,121 @@
+name: Security
+
+# Supply-chain and vulnerability checks (docs/releasing.md, "Vulnerability
+# scanning"). They run on every pull request and push to main or a release
+# branch, and daily, so an advisory published after a merge still turns up.
+# Each fails on high or critical findings that have a fix; accepted exceptions
+# live in .grype.yaml and web/audit/allowlist.json, each with a reason and an
+# expiry date.
+
+on:
+  pull_request:
+  push:
+    branches: [main, "release/**"]
+  schedule:
+    - cron: "41 4 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: security-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  govulncheck:
+    name: govulncheck
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      # Reports only vulnerabilities the code can reach, in modules and in
+      # the standard library of the toolchain go.mod pins.
+      - run: go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...
+
+  source:
+    name: grype (source tree)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # go.mod, e2e/package-lock.json, tools/cryptovectors/package-lock.json
+      # and the other manifests in the tree.
+      - uses: anchore/scan-action@11983a512817154c80a9db660c1a184be7513ed6 # v7.4.3
+        with:
+          path: .
+          fail-build: true
+          severity-cutoff: high
+          only-fixed: true
+          output-format: table
+
+  image:
+    name: grype (server image)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build the image
+        run: docker build -t vaultdrive:scan .
+      - name: SBOM
+        uses: anchore/sbom-action@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4
+        with:
+          image: vaultdrive:scan
+          format: spdx-json
+          output-file: vaultdrive-image.spdx.json
+          upload-artifact: false
+      - uses: anchore/scan-action@11983a512817154c80a9db660c1a184be7513ed6 # v7.4.3
+        with:
+          sbom: vaultdrive-image.spdx.json
+          fail-build: true
+          severity-cutoff: high
+          only-fixed: true
+          output-format: table
+
+  web-deps:
+    name: npm audit (web apps, ${{ matrix.part }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [drive, docs]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+      - run: web/audit/run.sh ${{ matrix.part }}
+
+  repo-deps:
+    name: npm audit (repository packages)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+      # Only these two have lockfiles; neither ships in an image, so all of
+      # their dependencies (dev included) are audited.
+      - run: npm audit --audit-level=high
+        working-directory: e2e
+      - run: npm audit --audit-level=high
+        working-directory: tools/cryptovectors
+
+  pinned:
+    name: actions and base images pinned by digest
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: tools/release/check-pinned.sh

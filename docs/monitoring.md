@@ -67,6 +67,7 @@ anyway).
 | `vaultdrive_db_open_connections`, `vaultdrive_db_in_use_connections`, `vaultdrive_db_wait_seconds_total`, `vaultdrive_db_tx_retries_total` | | database pool |
 | `vaultdrive_gc_runs_total` | result | cleanup runs of abandoned uploads: ok, error |
 | `vaultdrive_gc_last_success_timestamp_seconds` | | last successful cleanup |
+| `vaultdrive_retention_deleted_total` | table | rows the retention run deleted ([retention.md](retention.md)) |
 | `vaultdrive_go_goroutines`, `vaultdrive_go_heap_bytes`, `vaultdrive_go_sys_bytes`, `vaultdrive_go_gc_total`, `vaultdrive_go_gc_pause_seconds_total` | | Go runtime |
 | `vaultdrive_start_time_seconds` | | process start, for uptime |
 | `vaultdrive_build_info` | version, go_version, revision, db | the running build |

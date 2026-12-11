@@ -2,11 +2,7 @@ package server
 
 import (
 	"context"
-	"log/slog"
 	"strings"
-
-	"github.com/naifqarni/vaultdrive/internal/obs"
-	"github.com/naifqarni/vaultdrive/internal/store"
 )
 
 // Tenant-scoped audit log (docs/architecture.md, section 3a, point 6).
@@ -24,9 +20,12 @@ var auditActions = map[string]string{
 	"DELETE /auth/v4":      "auth.logout",
 	"POST /auth/v4/2fa":    "auth.second_factor",
 
-	"DELETE /auth/v4/sessions":       "session.revoke_others",
-	"DELETE /auth/v4/sessions/{uid}": "session.revoke",
-	"DELETE /members/{id}/sessions":  "member.revoke_sessions",
+	"DELETE /auth/v4/sessions":                    "session.revoke_others",
+	"DELETE /auth/v4/sessions/{uid}":              "session.revoke",
+	"DELETE /members/{id}/sessions":               "member.revoke_sessions",
+	"DELETE /members/{id}/sessions/{uid}":         "member.revoke_session",
+	"DELETE /core/v4/members/{id}/sessions/{uid}": "member.revoke_session",
+	"PUT /core/v4/organizations/session-policy":   "organization.session_policy",
 
 	"PUT /core/v4/settings/password":          "account.password_change",
 	"PUT /settings/password":                  "account.password_change",
@@ -50,6 +49,8 @@ var auditActions = map[string]string{
 	"PUT /core/v4/members/{id}/quota":             "member.quota_change",
 	"PUT /core/v4/members/{id}/disable":           "member.disable",
 	"PUT /core/v4/members/{id}/enable":            "member.enable",
+	"PUT /core/v4/members/{id}/name":              "member.rename",
+	"PUT /core/v4/members/{id}/2fa-grace":         "member.two_factor_grace",
 	"PUT /permissions/v1/members/{id}/roles":      "member.roles_change",
 	"POST /core/v4/members/{id}/auth":             "member.admin_sign_in",
 	"POST /core/v4/members/{id}/unprivatize":      "member.unprivatize_request",
@@ -63,10 +64,20 @@ var auditActions = map[string]string{
 	"POST /core/v4/organizations/scim":            "organization.scim_change",
 	"PUT /core/v4/organizations/scim":             "organization.scim_change",
 
+	"PUT /core/v4/organizations/name":                                        "organization.rename",
+	"POST /core/v4/organizations/settings/logo":                              "organization.logo_change",
+	"DELETE /core/v4/organizations/settings/logo":                            "organization.logo_remove",
+	"PUT /core/v4/organizations/settings":                                    "organization.settings_change",
+	"PUT /core/v4/organizations/settings/logauth":                            "organization.settings_change",
+	"PUT /core/v4/organizations/settings/admin-optional-for-password-change": "organization.settings_change",
+
+	// Legal holds are audited by their handlers, with the hold's name and
+	// member (org_holds.go).
 	"POST /core/v4/organizations/links":              "organization.link_request",
 	"POST /core/v4/organizations/links/accept":       "organization.link_accept",
 	"DELETE /core/v4/organizations/links/{linkID}":   "organization.link_remove",
 	"PUT /core/v4/organizations/sharing-policy":      "organization.sharing_policy",
+	"PUT /core/v4/organizations/networks":            "organization.networks_change",
 	"DELETE /core/v4/organizations/guests/{guestID}": "organization.guest_remove",
 
 	"POST /drive/organization/volumes":                                   "drive.org_volume_create",
@@ -75,6 +86,8 @@ var auditActions = map[string]string{
 	"POST /drive/v2/shares/{shareID}/invitations":                        "drive.share_invite",
 	"POST /drive/v2/chat/shares/{volumeID}/{linkID}":                     "chat.file_share",
 	"PUT /drive/v2/shares/{shareID}/members/{memberID}":                  "drive.share_member_change",
+	"PUT /drive/organization/volumes/{volumeID}":                         "drive.org_volume_rename",
+	"DELETE /drive/organization/volumes/{volumeID}":                      "drive.org_volume_delete",
 	"DELETE /drive/v2/shares/{shareID}/members/{memberID}":               "drive.share_member_remove",
 	"POST /drive/shares/{shareID}/urls":                                  "drive.public_link_create",
 	"PUT /drive/shares/{shareID}/urls/{urlID}":                           "drive.public_link_change",
@@ -104,22 +117,28 @@ func (s *Server) audit(c *ctx, pattern string, res J) {
 		return
 	}
 	ctx := context.WithoutCancel(c.Context())
-	// The tenant as it is after the request: the request itself may have
-	// put the user in an organization (their own, made on first use, or one
-	// they joined), and the action belongs in that organization's log.
-	var tenant string
-	if err := s.st.DB.QueryRowContext(ctx, `SELECT tenant_id FROM users WHERE id=?`, user).Scan(&tenant); err != nil {
-		tenant = c.tenantID // the account is gone, as after leaving
-		if tenant == "" {
-			s.log.Error("audit: tenant", "err", err, "action", action)
-			return
+	// An action on a volume or share belongs in the log of the tenant that
+	// owns the data, which may not be the actor's: a member of a linked
+	// organization managing a share they were given. Leaving belongs in the
+	// log of the organization left. Anything else goes by the tenant as it
+	// is after the request: the request itself may have put the user in an
+	// organization (their own, made on first use, or one they joined), and
+	// the action belongs in that organization's log.
+	tenant := c.dataTenant
+	if tenant == "" && action == "organization.leave" {
+		tenant = c.tenantID
+	}
+	if tenant == "" {
+		if err := c.db().QueryRowContext(ctx, `SELECT tenant_id FROM users WHERE id=?`, user).Scan(&tenant); err != nil {
+			tenant = c.tenantID // the account is gone, as after leaving
+			if tenant == "" {
+				s.log.Error("audit: tenant", "err", err, "action", action)
+				return
+			}
 		}
 	}
-	if _, err := s.st.DB.ExecContext(ctx, `INSERT INTO audit_events(tenant_id,time,actor_user,actor_session,action,target,client_ip,request_id)
-		VALUES(?,?,?,?,?,?,?,?)`, tenant, store.Now(), user, session, action, pathParams(c, pattern),
-		s.clientIP(c.r), obs.RequestID(c.Context())); err != nil {
-		s.log.Error("audit: insert", "err", err, "action", action, slog.String("request_id", obs.RequestID(c.Context())))
-	}
+	s.appendAudit(ctx, auditRecord{tenant: tenant, user: user, session: session, action: action,
+		target: pathParams(c, pattern), ip: s.clientIP(c.r)})
 }
 
 // pathParams renders a route's path parameters as "name=value,...".
@@ -142,4 +161,23 @@ func pathParams(c *ctx, pattern string) string {
 		b.WriteString(name + "=" + c.r.PathValue(name))
 	}
 	return b.String()
+}
+
+// auditDataTenant is the tenant owning the volume or share an audited
+// route names, read before the handler runs (it may delete the share). It
+// is "" for routes that name neither, and for IDs that name nothing: the
+// handler then refuses, and nothing is audited.
+func (s *Server) auditDataTenant(c *ctx, pattern string) string {
+	if _, ok := auditActions[pattern]; !ok {
+		return ""
+	}
+	var tenant string
+	switch {
+	case strings.Contains(pattern, "{volumeID}"):
+		c.db().QueryRowContext(c.Context(), `SELECT tenant_id FROM volumes WHERE id=?`, c.r.PathValue("volumeID")).Scan(&tenant)
+	case strings.Contains(pattern, "{shareID}"):
+		c.db().QueryRowContext(c.Context(), `SELECT v.tenant_id FROM shares s JOIN volumes v ON v.id=s.volume_id WHERE s.id=?`,
+			c.r.PathValue("shareID")).Scan(&tenant)
+	}
+	return tenant
 }

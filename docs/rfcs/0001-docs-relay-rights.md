@@ -60,6 +60,15 @@ relay had the same flaw until #261.
   per 5 seconds while sending.
 - Audit: nothing new to record.
 
+## Merging with #237
+
+The beta merge (#237) landed a simpler re-check first (`Hub.Allowed`,
+`docTokenAllowed`): every 30 seconds only, no session check, a database
+error kept the connection, and a demoted editor was closed as unauthorized
+instead of being sent to read-only. This change replaces it with `Hub.Check`
+and `docsCheck`, which reuse #237's `fileAccessNow` (system-scoped queries)
+and its `Config.RealtimeRecheck` setting.
+
 ## Alternatives
 
 Disconnecting rooms from every handler that changes rights (member removal,
