@@ -544,7 +544,11 @@ func calendarPassphrases(q querier, calendarID string, memberIDs []string, activ
 			}
 			mps = append(mps, J{"MemberID": memberID, "Passphrase": armored, "Signature": sig})
 		}
-		out = append(out, J{"ID": p.id, "CalendarID": calendarID, "Flags": p.flags, "MemberPassphrases": mps, "Invitations": []J{}})
+		invs, err := calendarPassphraseInvitationsJSON(q, p.id)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, J{"ID": p.id, "CalendarID": calendarID, "Flags": p.flags, "MemberPassphrases": mps, "Invitations": invs})
 	}
 	return out, nil
 }
