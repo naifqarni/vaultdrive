@@ -104,6 +104,7 @@ func newMetrics(s *Server) *metrics {
 			})
 	}
 	s.registerMonitorMetrics(reg)
+	s.registerMirrorMetrics(reg)
 	return m
 }
 
