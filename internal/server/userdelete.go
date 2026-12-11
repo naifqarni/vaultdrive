@@ -202,9 +202,10 @@ var userColumns = map[string]string{
 	"recovery_secrets.user_id": "user", "session_recovery.user_id": "user", "doc_recents.user_id": "user",
 	"members.user_id": "user", "invitations.invitee_user_id": "user", "org_join_tokens.user_id": "user", "doc_comments.author_user_id": "user",
 	"activity_settings.user_id": "user", "favorites.user_id": "user", "auth_devices.user_id": "user", "sso_logins.user_id": "user",
-	"nextcloud_migrations.user_id": "user",
-	"calendars.owner_user_id":      "user", "calendar_members.user_id": "user", "calendar_user_settings.user_id": "user",
-	"calendar_members.address_id": "address",
+	"nextcloud_migrations.user_id": "user", "chat_recovery.user_id": "user",
+	"calendars.owner_user_id": "user", "calendar_members.user_id": "user", "calendar_user_settings.user_id": "user",
+	"calendar_members.address_id": "address", "calendar_invitations.invitee_user_id": "user",
+	"calendar_invitations.invitee_address_id": "address", "calendar_invitations.inviter_address_id": "address",
 
 	"volumes.id": "volume", "shares.volume_id": "volume", "links.volume_id": "volume", "revisions.volume_id": "volume",
 	"blocks.volume_id": "volume", "events.volume_id": "volume", "devices.volume_id": "volume",
