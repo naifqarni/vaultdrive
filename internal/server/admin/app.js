@@ -180,7 +180,7 @@ const AR = {
   "Placeholders: {email} {name} {date} {time} {ip} {file}. The viewer's apps draw it after decrypting; the server never sees the files.": "العناصر: {email} {name} {date} {time} {ip} {file}. ترسمها تطبيقات المشاهد بعد فك التشفير، ولا يرى الخادم الملفات أبدًا.",
   "{n} shares have their own setting": "{n} مشاركة لها إعدادها الخاص",
   "Locked": "مقفلة",
-  "Danger zone": "منطقة الخطر",
+  "Suspend or delete": "الإيقاف أو الحذف",
   "Suspend the organization": "إيقاف المؤسسة",
   "Its people cannot sign in until you unsuspend it. Nothing is deleted.": "لا يستطيع موظفوها الدخول حتى تلغي الإيقاف. لا يُحذف شيء.",
   "Unsuspend all users": "إلغاء إيقاف جميع المستخدمين",
@@ -330,7 +330,7 @@ const svg = (d) => {
   s.setAttribute("viewBox", "0 0 24 24");
   s.setAttribute("fill", "none");
   s.setAttribute("stroke", "currentColor");
-  s.setAttribute("stroke-width", "1.8");
+  s.setAttribute("stroke-width", "1.6");
   s.setAttribute("stroke-linecap", "round");
   s.setAttribute("stroke-linejoin", "round");
   s.setAttribute("aria-hidden", "true");
@@ -347,6 +347,7 @@ const icons = {
   users: "M16 19v-1a4 4 0 0 0-4-4H7a4 4 0 0 0-4 4v1|M9.5 10a3.5 3.5 0 1 0 0-7a3.5 3.5 0 0 0 0 7|M21 19v-1a4 4 0 0 0-3-3.9|M15 3.1a3.5 3.5 0 0 1 0 6.8",
   audit: "M9 4h6|M8 4H6a1 1 0 0 0-1 1v15a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V5a1 1 0 0 0-1-1h-2|M8.5 11h7|M8.5 15h5",
   signup: "M15 19v-1a4 4 0 0 0-4-4H7a4 4 0 0 0-4 4v1|M9 10a3.5 3.5 0 1 0 0-7a3.5 3.5 0 0 0 0 7|M19 8v6|M16 11h6",
+  plus: "M12 5v14|M5 12h14",
 };
 
 const GiB = 1024 ** 3;
@@ -492,14 +493,14 @@ async function route() {
   });
 }
 
-const newOrgButton = () => el("button", { class: "primary", onclick: openCreateOrg }, "+ " + t("Create organization"));
+const newOrgButton = () => el("button", { class: "primary", onclick: openCreateOrg }, svg(icons.plus), t("Create organization"));
 
 // ---- Overview ------------------------------------------------------------
 
 async function overviewPage(page) {
   const o = state.overview;
   setPage("overview", t("Overview"), null, [newOrgButton()]);
-  const tile = (label, value, note) => el("div", { class: "card tile" },
+  const tile = (label, value, note) => el("div", { class: "tile" },
     el("div", { class: "label" }, label), el("div", { class: "value" }, value), note ? el("div", { class: "note" }, note) : null);
   const modes = { open: t("open"), invite: t("invite only"), closed: t("closed") };
   const audit = await api("GET", "api/audit?offset=0&q=");
@@ -562,7 +563,7 @@ async function orgPage(page, id) {
   const name = o.Name || t("(unnamed)");
   setPage("orgs", name, [back, " / ", el("span", {}, name)], [o.Suspended ? chip(t("Suspended"), "bad") : chip(t("Active"), "ok")]);
   const reload = () => orgPage(page, id);
-  const tile = (label, value, extra) => el("div", { class: "card tile" }, el("div", { class: "label" }, label), el("div", { class: "value" }, value), extra || null);
+  const tile = (label, value, extra) => el("div", { class: "tile" }, el("div", { class: "label" }, label), el("div", { class: "value" }, value), extra || null);
   const address = el("div", {}), signin = el("div", {}), limits = el("div", {}), wm = el("div", {}), danger = el("div", {});
   fill(page, 
     el("div", { class: "tiles" },
@@ -810,7 +811,7 @@ function dangerSection(o, box, reload) {
   }));
   const item = (title, text, ...controls) => el("div", { class: "item" }, el("div", {}, el("b", {}, title), el("p", { class: "sub" }, text)), el("div", { class: "row" }, ...controls));
   fill(box, el("section", { class: "card danger-zone" },
-    el("div", { class: "head" }, el("h2", { class: "bad" }, t("Danger zone"))),
+    el("div", { class: "head" }, el("h2", {}, t("Suspend or delete"))),
     el("div", { class: "body" },
       o.OwnerPending ? item(t("Send the administrator's invitation again"), "", action(t("Send the administrator's invitation again"), async (b) => {
         const res = await api("POST", "api/organizations/" + id + "/invite");
