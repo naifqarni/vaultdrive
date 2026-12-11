@@ -263,6 +263,33 @@ What to know:
 `VAULTDRIVE_HOST` for the SDK, CLI and native apps, with an optional single-host web build in
 `deploy/web` (the e2e rig's development build; see `e2e/README.md`).
 
+## Landing page for organizations
+
+`web/landing` is a one-page site for organizations evaluating vaultdrive: security and data
+sovereignty, administration (single sign-on, SCIM, sharing policy, watermarks, audit log),
+the workspace apps, deployment options, what is available and what is coming, and a demo
+request. It has English and Arabic (with right-to-left layout) and follows the light or dark
+setting, with toggles for both. It loads nothing from other hosts and sends nothing: the
+demo request opens an email in the visitor's own mail app.
+
+The vaultdrive-web image serves it from `/srv/apps/landing` on the hosts in
+`VAULTDRIVE_LANDING_HOSTS`, usually the bare domain and `www`:
+
+```sh
+VAULTDRIVE_LANDING_HOSTS=example.com, www.example.com   # each needs a DNS record pointing here
+VAULTDRIVE_CONTACT_EMAIL=sales@example.com             # where "Request a demo" writes to
+```
+
+Leave `VAULTDRIVE_LANDING_HOSTS` out, or commented, rather than empty: unset, the page
+answers only on `http://landing.localhost`, so Caddy asks for no certificate, while an empty
+value leaves Caddy with a site that has no address and it refuses to start. "Sign in" goes to
+`https://account.<VAULTDRIVE_APPS_DOMAIN>/drive`. Without a contact address, the form says
+that none is set.
+
+Claims on the page follow what the server does today; anything still being built is marked
+**Coming**. Keep it that way when features or the roadmap change. `deploy/landing_test.go`
+checks that the page loads only its own files and that every text has an Arabic version.
+
 ## Drive and Account on sibling hosts (sign-in and sign-up, as Proton deploys)
 
 Proton runs each web app on its own host: Drive on `drive.proton.me` and sign-in and sign-up

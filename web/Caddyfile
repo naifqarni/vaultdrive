@@ -270,6 +270,32 @@
 	import api
 }
 
+# The landing page for organizations (web/landing), on the hosts in VAULTDRIVE_LANDING_HOSTS,
+# for example "example.com, www.example.com" (each needs a DNS record pointing here). Unset, it
+# answers only on http://landing.localhost, so no certificate is requested for a host that may
+# point elsewhere. Templates fill in the page's contact address (VAULTDRIVE_CONTACT_EMAIL) and
+# the domain its "Sign in" goes to (VAULTDRIVE_APPS_DOMAIN). The page loads nothing from other hosts.
+(landing_site) {
+	encode zstd gzip
+	root * /srv/apps/landing
+	header {
+		Content-Security-Policy "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'none'; form-action 'none'; base-uri 'none'; frame-ancestors 'none'"
+		Referrer-Policy "strict-origin-when-cross-origin"
+		X-Content-Type-Options "nosniff"
+		Permissions-Policy "camera=(), microphone=(), geolocation=(), payment=()"
+	}
+	@page path / /index.html
+	header @page Cache-Control "no-cache"
+	templates @page
+	@assets path *.css *.js *.svg
+	header @assets Cache-Control "public, max-age=3600"
+	file_server
+}
+
+{$VAULTDRIVE_LANDING_HOSTS:http://landing.localhost} {
+	import landing_site
+}
+
 # Organizations' custom domains (docs/self-hosting.md, "Custom domains"):
 # drive.acme.com, account.acme.com, ... serve the same apps, with
 # certificates obtained on demand once the server says the host is a

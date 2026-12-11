@@ -28,6 +28,8 @@ Types: *bool* is `true` or `false` (also `1`, `0`); *duration* is a Go duration 
 | `VAULTDRIVE_APPS_DOMAIN` | | | **installer.** The domain the web apps are served under: `drive.`, `account.`, `calendar.`, `docs.`, `docs-editor.`, `docs-rts.`, `office.` and the `*-api.` hosts. Read by the web image's Caddy only. |
 | `VAULTDRIVE_HOST` | | | **installer.** Host name of the single-host stack (`deploy/compose.yaml`), `drive.<domain>` in the bundle. Read by Caddy only. |
 | `VAULTDRIVE_DOCS_RTS_HOST` | | | **installer.** Host of Proton Docs' real-time relay, `docs-rts.<domain>`. Read by `deploy/Caddyfile` only. |
+| `VAULTDRIVE_LANDING_HOSTS` | | `landing.localhost` | **installer.** Host names of the landing page for organizations (`web/landing`), such as the bare domain and `www`: comma-separated for the web image (`web/Caddyfile`), space-separated for `deploy/proxy`. Read by Caddy only. |
+| `VAULTDRIVE_CONTACT_EMAIL` | | | Address the landing page's "Request a demo" form writes to. Empty, the form says no address is set. Read by Caddy only. |
 | `VAULTDRIVE_ADMIN_HOST` | | | A host name for the admin panel in a proxy config of your own. Accepted in a config file; the server ignores it. |
 | `VAULTDRIVE_PUBLIC_URL` | `-public-url` | taken from each request | **installer.** The external address, such as `https://drive.example.com`. Block upload and download URLs, public share links and invitation emails are built from it, and custom-domain DNS checks compare with it. Set it whenever a proxy is in front. |
 | `VAULTDRIVE_LISTEN` | `-listen` | `127.0.0.1:8080` (`0.0.0.0:8080` in the image) | Address the API listens on. |

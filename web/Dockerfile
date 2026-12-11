@@ -66,4 +66,5 @@ COPY --from=drive /out/account /srv/apps/account
 COPY --from=drive /out/calendar /srv/apps/calendar
 COPY --from=docs /out/docs /srv/apps/docs
 COPY --from=docs /out/docs-editor /srv/apps/docs-editor
+COPY web/landing /srv/apps/landing
 COPY web/Caddyfile /etc/caddy/Caddyfile
