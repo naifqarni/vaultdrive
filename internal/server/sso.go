@@ -393,6 +393,13 @@ func (s *Server) ssoUser(tx *sql.Tx, p ssoProvider, email, name string) (string,
 	if taken > 0 {
 		return "", errf(http.StatusForbidden, codeNotAllowed, "Another account already uses this address as its name.")
 	}
+	// With provisioning on, the provider decides who gets an account
+	// (scim.go), and names them.
+	if provisioned, err := scimAllowsNewMember(tx, p.orgID, email); err != nil {
+		return "", err
+	} else if provisioned != "" {
+		name = provisioned
+	}
 	maxSpace := s.cfg.SignupQuota
 	if err := s.checkOrgCapacity(tx, p.orgID, maxSpace, ""); err != nil {
 		var ae *apiError

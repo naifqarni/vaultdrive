@@ -635,6 +635,7 @@ func (s *Server) registerRoutes() {
 	s.orgVolumeRoutes()
 	s.orgEventRoutes()
 	s.orgSSORoutes()
+	s.scimRoutes()
 	s.miscRoutes()
 	s.photoRoutes()
 	s.docsRoutes()

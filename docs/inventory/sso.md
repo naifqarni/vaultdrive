@@ -110,8 +110,13 @@ The Account app only knows SAML: `GET /core/v4/saml/configs` (served, empty),
 is `{ID, SSOURL, SSOEntityID, Certificate, DomainID, SCIMOauthClientID, Enabled, Type}`.
 There is no screen for an OpenID Connect issuer, client ID and secret.
 
-SCIM: `GET /core/v4/organizations/scim`, `POST` with `{Password}` to turn it on (the
-answer carries the bearer token once), `PUT` with `{State, Password}`.
+SCIM: `GET /core/v4/organizations/scim` answers `{SCIMBaseURL, State}`; `POST` with
+`{Password}` turns it on and `PUT` with `{State, Password}` replaces the token or turns it
+off. The `Password` is the bearer token: the client makes it (20 random bytes in base64)
+and shows it once. All three are served; the endpoint behind them is `/scim/v2`
+(docs/admin.md). The organization's `IsScimEnabled` stays false, because that flag turns on
+the Account app's approval screens for users the server made keys for, which this server
+never does: a provisioned user's keys are made at their first sign-in.
 
 ## 4. What this means for the build
 
