@@ -210,7 +210,7 @@ func serve(args []string) error {
 		NextcloudDemoPassword: envString("VAULTDRIVE_NEXTCLOUD_DEMO_PASSWORD", ""),
 		AccessLog:             *accessLog,
 		ChatSecret:            envString("VAULTDRIVE_CHAT_SECRET", ""),
-		Keycloak:              keycloakFromEnv(),
+		Keycloak:              keycloakFromEnv(smtpSender),
 	}, st)
 	if err != nil {
 		return err
@@ -442,12 +442,12 @@ func parseUpstreams(v string) (map[string]string, error) {
 
 // keycloakFromEnv is our own single sign-on service, when it is set up:
 // VAULTDRIVE_KEYCLOAK_URL and a service account of its master realm.
-func keycloakFromEnv() *keycloak.Client {
+func keycloakFromEnv(m *mail.SMTP) *keycloak.Client {
 	u := strings.TrimRight(envString("VAULTDRIVE_KEYCLOAK_URL", ""), "/")
 	id, secret := envString("VAULTDRIVE_KEYCLOAK_CLIENT_ID", ""), envString("VAULTDRIVE_KEYCLOAK_CLIENT_SECRET", "")
 	if u == "" || id == "" || secret == "" {
 		return nil
 	}
 	return &keycloak.Client{URL: u, PublicURL: envString("VAULTDRIVE_KEYCLOAK_PUBLIC_URL", ""), ClientID: id, Secret: secret,
-		LoginTheme: envString("VAULTDRIVE_KEYCLOAK_LOGIN_THEME", "")}
+		LoginTheme: envString("VAULTDRIVE_KEYCLOAK_LOGIN_THEME", ""), SMTP: keycloakSMTP(m, envString("VAULTDRIVE_BRAND_NAME", "vaultdrive"))}
 }

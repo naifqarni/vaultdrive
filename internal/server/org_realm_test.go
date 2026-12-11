@@ -43,6 +43,14 @@ type fakeRealm struct {
 	secrets   map[string]string
 	users     map[string]*fakeKCUser
 	order     []string
+	smtp      J
+	// emails are the "choose your password" emails sent, by user ID.
+	emails []fakeKCEmail
+}
+
+type fakeKCEmail struct {
+	user, email string
+	query       url.Values
 }
 
 type fakeKCUser struct {
@@ -141,6 +149,35 @@ func (k *fakeKeycloak) serve(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case len(rest) == 0 && r.Method == "DELETE":
 		delete(k.realms, p[2])
+		send(204, nil)
+	case len(rest) == 0 && r.Method == "PUT":
+		if m, ok := body["smtpServer"].(J); ok {
+			rm.smtp = m
+		}
+		send(204, nil)
+	case len(rest) == 2 && rest[0] == "users" && (r.Method == "PUT" || r.Method == "DELETE"):
+		u, ok := rm.users[rest[1]]
+		if !ok {
+			send(404, nil)
+			return
+		}
+		if r.Method == "DELETE" {
+			delete(rm.users, rest[1])
+		} else if on, ok := body["enabled"].(bool); ok {
+			u.Enabled = on
+		}
+		send(204, nil)
+	case len(rest) == 3 && rest[0] == "users" && rest[2] == "execute-actions-email" && r.Method == "PUT":
+		u, ok := rm.users[rest[1]]
+		if !ok {
+			send(404, nil)
+			return
+		}
+		if rm.smtp == nil {
+			send(500, J{"errorMessage": "Failed to send execute actions email"})
+			return
+		}
+		rm.emails = append(rm.emails, fakeKCEmail{user: u.ID, email: u.Email, query: r.URL.Query()})
 		send(204, nil)
 	case len(rest) == 3 && rest[0] == "authentication" && rest[2] == "CONFIGURE_TOTP":
 		if r.Method == "PUT" {
@@ -354,7 +391,7 @@ func TestOurSingleSignOn(t *testing.T) {
 			cl = x
 		}
 	}
-	if cl == nil || cl["publicClient"] != false || fmt.Sprint(cl["redirectUris"]) != "[https://account.vault.test/api/auth/sso/callback]" ||
+	if cl == nil || cl["publicClient"] != false || fmt.Sprint(cl["redirectUris"]) != "[https://account.vault.test/api/auth/sso/callback https://drive.vault.test/]" ||
 		cl["attributes"].(J)["backchannel.logout.url"] != "https://account.vault.test/api/auth/sso/backchannel-logout" ||
 		cl["attributes"].(J)["pkce.code.challenge.method"] != "S256" {
 		t.Fatalf("client: %v", cl)
@@ -577,7 +614,7 @@ func TestCustomerSubdomain(t *testing.T) {
 		return ""
 	}
 	// Not pointing here yet: only the server's own sign-in address.
-	if d := admin.ok("POST", domainPath+"/check", nil)["Domain"].(J); d["Verified"] != false || redirects() != "[https://account.vault.test/api/auth/sso/callback]" {
+	if d := admin.ok("POST", domainPath+"/check", nil)["Domain"].(J); d["Verified"] != false || redirects() != "[https://account.vault.test/api/auth/sso/callback https://drive.vault.test/]" {
 		t.Fatalf("before DNS: %v %s", d, redirects())
 	}
 	// The wildcard record takes effect; the automatic check finds it.
@@ -595,12 +632,12 @@ func TestCustomerSubdomain(t *testing.T) {
 	if d := admin.ok("GET", domainPath, nil)["Domain"].(J); d["Verified"] != true {
 		t.Fatalf("after DNS: %v", d)
 	}
-	if got := redirects(); got != "[https://account.vault.test/api/auth/sso/callback https://account.acme.vault.test/api/auth/sso/callback]" {
+	if got := redirects(); got != "[https://account.vault.test/api/auth/sso/callback https://account.acme.vault.test/api/auth/sso/callback https://drive.vault.test/ https://drive.acme.vault.test/]" {
 		t.Fatalf("redirects after verification: %s", got)
 	}
 	// Removing the address takes it out of the realm again.
 	admin.ok("DELETE", domainPath, nil)
-	if got := redirects(); got != "[https://account.vault.test/api/auth/sso/callback]" {
+	if got := redirects(); got != "[https://account.vault.test/api/auth/sso/callback https://drive.vault.test/]" {
 		t.Fatalf("redirects after removal: %s", got)
 	}
 }
