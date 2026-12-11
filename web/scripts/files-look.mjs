@@ -387,4 +387,18 @@ patch(
     'favorite star'
 );
 
+// Only the office suite makes new documents: Proton's "New document" and "New spreadsheet" are
+// hidden in the New menu, the toolbar and the folder's menu (components/vdProtonDocs.ts).
+for (const [file, from] of [
+    ['sections/sidebar/ActionMenu/ActionMenuButtons/CreateDocumentButton.tsx', 'export const CreateDocumentButton = ({ onClick }: Props) => {'],
+    ['sections/sidebar/ActionMenu/ActionMenuButtons/CreateSheetButton.tsx', 'export const CreateSheetButton = ({ onClick }: Props) => {'],
+    ['sections/folders/buttons/CreateNewDocumentButton.tsx', 'export const CreateNewDocumentButton = ({ type, close, onClick }: ActionButtonProps) => {'],
+    ['sections/folders/buttons/CreateNewSheetButton.tsx', 'export const CreateNewSheetButton = ({ type, close, onClick }: ActionButtonProps) => {'],
+]) {
+    const depth = file.split('/').length - 1;
+    const path = `${drive}/${file}`;
+    patch(path, "import { c } from 'ttag';", `import { c } from 'ttag';\n\nimport { vdProtonDocsCreation } from '${'../'.repeat(depth)}vaultdrive/vdProtonDocs';`, 'Proton docs flag import');
+    patch(path, from, `${from}\n    if (!vdProtonDocsCreation()) {\n        return null;\n    }`, 'Proton docs creation hidden');
+}
+
 console.log(`files-look: ${applied} patches applied${skipped ? `, ${skipped} skipped` : ''}`);

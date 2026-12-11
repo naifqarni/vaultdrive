@@ -351,7 +351,7 @@ const createPublicLink = async (page: Page, name: string) => {
     const section = page.getByTestId('share-modal-shareWithAnyoneSection');
     await expect(section).toBeVisible();
     await section.locator('label:has(input[type="checkbox"])').first().click();
-    await expect(section.getByRole('checkbox')).toBeChecked({ timeout: 60_000 });
+    await expect(section.getByRole('checkbox').first()).toBeChecked({ timeout: 60_000 });
     const link = page.getByTestId('share-anyone-url');
     await expect(link).toHaveValue(/\/urls\/[^#]+#.+/);
     const url = new URL(await link.inputValue());
@@ -610,14 +610,14 @@ test.describe.serial('public links', () => {
         await selectItem(page, shared);
         await page.getByTestId('toolbar-share-link').click();
         const section = page.getByTestId('share-modal-shareWithAnyoneSection');
-        await expect(section.getByRole('checkbox')).toBeChecked();
+        await expect(section.getByRole('checkbox').first()).toBeChecked();
         await section.locator('label:has(input[type="checkbox"])').first().click();
         // Turning it off asks for confirmation on some versions.
         const confirm = page.getByRole('dialog').getByRole('button', { name: /^(Delete link|Delete|Remove|Stop sharing|Confirm)$/ });
         if (await confirm.first().isVisible({ timeout: 3_000 }).catch(() => false)) {
             await confirm.first().click();
         }
-        await expect(section.getByRole('checkbox')).not.toBeChecked({ timeout: 30_000 });
+        await expect(section.getByRole('checkbox').first()).not.toBeChecked({ timeout: 30_000 });
         await closeDialogs(page);
 
         const { context: guestContext, guest } = await guestPage(browser);

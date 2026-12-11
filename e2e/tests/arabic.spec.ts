@@ -274,7 +274,7 @@ test('g. share it with a public link', async () => {
     await expect(section).toBeVisible();
     await collectEnglish(page);
     await section.locator('label:has(input[type="checkbox"])').first().click();
-    await expect(section.getByRole('checkbox')).toBeChecked({ timeout: 60_000 });
+    await expect(section.getByRole('checkbox').first()).toBeChecked({ timeout: 60_000 });
     await expect(page.getByTestId('share-anyone-url')).toHaveValue(/\/urls\/[^#]+#.+/);
     await page.screenshot({ path: join(shotsDir, 'share-arabic.png') });
     await page.keyboard.press('Escape');

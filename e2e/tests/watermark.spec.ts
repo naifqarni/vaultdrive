@@ -205,7 +205,7 @@ test('watermark: set up and share', async () => {
     const section = page.getByTestId('share-modal-shareWithAnyoneSection');
     await expect(section).toBeVisible();
     await section.locator('label:has(input[type="checkbox"])').first().click();
-    await expect(section.getByRole('checkbox')).toBeChecked({ timeout: 60_000 });
+    await expect(section.getByRole('checkbox').first()).toBeChecked({ timeout: 60_000 });
     const link = page.getByTestId('share-anyone-url');
     await expect(link).toHaveValue(/\/urls\/[^#]+#.+/);
     publicUrl = await link.inputValue();
@@ -385,6 +385,8 @@ const accountURL = process.env.E2E_ACCOUNT_URL || `http://account.vaultdrive.loc
 const checkDocs = async () => {
     const driveURL = process.env.E2E_DOCS_DRIVE_URL || `http://localhost:${port}`;
     const ctx = await page.context().browser()!.newContext({ viewport: { width: 1280, height: 860 } });
+    // Drive hides "New document" for Proton Docs (the office suite makes documents); turn it back on.
+    await ctx.addInitScript(() => localStorage.setItem('vd-proton-docs-create', '1'));
     try {
         const drive = await ctx.newPage();
         const signIn = async (p: Page) => {
