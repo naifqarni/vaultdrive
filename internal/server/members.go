@@ -1289,6 +1289,11 @@ func (s *Server) deleteMember(c *ctx) (J, error) {
 		return nil, errf(http.StatusUnprocessableEntity, codeNotAllowed, "You cannot delete yourself or the organization's owner")
 	}
 	err = s.st.TxContext(c.Context(), func(tx *sql.Tx) error {
+		if r.userID.Valid {
+			if err := refuseIfUserHeld(tx, r.userID.String); err != nil { // org_holds.go
+				return err
+			}
+		}
 		invited := joinedByInvitation(tx, r.id)
 		if r.userID.Valid {
 			if err := handOverOrgVolumes(tx, org.id, r.userID.String); err != nil {

@@ -33,7 +33,9 @@ func retention(cfg, def time.Duration) time.Duration {
 // retention (Config.AuditRetention, Config.ActivityRetention) and returns
 // how many of each went.
 func (s *Server) PruneLogs(ctx context.Context) (audit, activity int64, err error) {
-	if audit, err = s.pruneTable(ctx, "audit_events", "time", retention(s.cfg.AuditRetention, DefaultAuditRetention)); err != nil {
+	// Organizations can keep theirs longer, and legal holds keep it all
+	// (org_holds.go).
+	if audit, err = s.pruneAuditEvents(ctx); err != nil {
 		return
 	}
 	activity, err = s.pruneTable(ctx, "activity", "created", retention(s.cfg.ActivityRetention, DefaultActivityRetention))

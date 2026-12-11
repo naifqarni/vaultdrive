@@ -838,7 +838,7 @@ func (s *Server) getRevisionDetails(c *ctx) (J, error) {
 
 func (s *Server) deleteRevision(c *ctx) (J, error) {
 	err := s.st.TxContext(c.Context(), func(tx *sql.Tx) error {
-		_, l, err := c.fileLink(tx, permWrite)
+		volumeID, l, err := c.fileLink(tx, permWrite)
 		if err != nil {
 			return err
 		}
@@ -848,6 +848,11 @@ func (s *Server) deleteRevision(c *ctx) (J, error) {
 		}
 		if rev.State == revActive {
 			return errf(422, codeInvalidRequirements, "The active revision cannot be deleted")
+		}
+		if rev.State != revDraft {
+			if err := refuseIfVolumeHeld(tx, volumeID); err != nil {
+				return err
+			}
 		}
 		if _, err := tx.Exec(detachBlocks+`revision_id=?`, rev.ID); err != nil {
 			return err
