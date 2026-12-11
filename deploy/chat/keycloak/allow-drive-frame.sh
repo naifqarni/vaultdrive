@@ -14,4 +14,4 @@ k() { docker exec -i "$kc" /opt/keycloak/bin/kcadm.sh "$@"; }
 k config credentials --server http://localhost:8080 --realm master --user "$user" --password "$pass" >/dev/null
 # Browsers ignore X-Frame-Options when the policy has frame-ancestors.
 k update "realms/$realm" -s "browserSecurityHeaders.contentSecurityPolicy=frame-src 'self'; frame-ancestors 'self' $drive_url; object-src 'none';"
-k get "realms/$realm" --fields browserSecurityHeaders
+k get "realms/$realm" | grep -A3 '"browserSecurityHeaders"'

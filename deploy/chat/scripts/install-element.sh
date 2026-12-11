@@ -52,7 +52,12 @@ sed -i -e 's|"name": "Element"|"name": "vaultdrive Chat"|' -e 's|"short_name": "
     -e 's|"theme_color": "#76CFA6"|"theme_color": "#0B7D5E"|' "$webroot.new/manifest.json"
 grep -q 'vaultdrive/vaultdrive.css' "$idx" || { echo "index.html: stylesheet not added, the page changed" >&2; exit 1; }
 
+# Fill the existing folder in place: the element container bind-mounts it, and a
+# folder swapped in under the same name would not be seen until a restart.
 rm -rf "$webroot.old"
-[ -d "$webroot" ] && mv "$webroot" "$webroot.old"
-mv "$webroot.new" "$webroot"
+mkdir -p "$webroot"
+cp -a "$webroot" "$webroot.old"
+find "$webroot" -mindepth 1 -delete
+cp -a "$webroot.new"/. "$webroot"/
+rm -rf "$webroot.new"
 echo "Element $version installed in $webroot"
