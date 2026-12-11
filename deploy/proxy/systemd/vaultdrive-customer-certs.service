@@ -1,0 +1,8 @@
+[Unit]
+Description=Certificates for vaultdrive customer web addresses
+After=network-online.target docker.service
+
+[Service]
+Type=oneshot
+EnvironmentFile=-/etc/vaultdrive/customer-certs.env
+ExecStart=/opt/vaultdrive/customer-certs.sh
