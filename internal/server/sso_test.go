@@ -243,6 +243,11 @@ func TestSingleSignOn(t *testing.T) {
 	if frag.Get("token") == "" || frag.Get("uid") == "" {
 		t.Fatalf("fragment: %v", frag)
 	}
+	// The provider's subject is remembered, for back-channel logout.
+	var subjects int
+	if err := st.DB.QueryRow(`SELECT COUNT(*) FROM sso_subjects WHERE org_id=? AND subject='subject-1'`, orgID).Scan(&subjects); err != nil || subjects != 1 {
+		t.Fatalf("subject recorded: %d %v", subjects, err)
+	}
 	// The challenge and the provider's answer work once.
 	if status, _ := getNoRedirect(t, c.base+"/api/auth/sso/"+challenge); status != 400 {
 		t.Fatalf("challenge used twice: %d", status)
