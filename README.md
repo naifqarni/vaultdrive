@@ -72,6 +72,8 @@ vaultdrive's own routes, which no Proton client calls, are not in these tables: 
 
 Every pull request must pass `go vet`, `golangci-lint` (`.golangci.yml`), the race detector, the contract and behaviour tests, the fuzz seed corpus and a statement-coverage floor (now 78%; 79.3% measured). The full race run and longer fuzzing run nightly. [docs/quality.md](docs/quality.md) has the baseline numbers, the linters still to be tightened, complexity hotspots and an architecture review. Run the same checks locally with `make quality`.
 
+Releases are versioned (`CHANGELOG.md`), built reproducibly in GitHub Actions, signed with cosign, and ship with SLSA provenance and SBOMs; every pull request also runs govulncheck, Grype and an npm audit of the web apps, and an upgrade test from the previous release. [docs/releasing.md](docs/releasing.md) covers cutting a release, verifying one, and upgrading a deployment.
+
 ## Run it
 
 Needs Go 1.26 or newer.

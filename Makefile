@@ -1,4 +1,4 @@
-.PHONY: test test-backends test-one-conn coverage lint race race-pr cover fuzz quality
+.PHONY: test test-backends test-one-conn coverage lint race race-pr cover fuzz quality upgrade-test dist check-pinned
 
 # Statement coverage may not fall below this (see docs/quality.md). Raise it
 # when coverage rises; never lower it to make a PR pass.
@@ -66,3 +66,18 @@ fuzz:
 	done
 
 quality: lint race-pr cover
+
+# Upgrade test: run the previous release (FROM, default the newest release tag
+# before HEAD), fill it with data, upgrade to this checkout and check the data.
+# DB=postgres://... runs it on Postgres. See docs/releasing.md.
+upgrade-test:
+	tools/upgradetest/run.sh
+
+# Reproducible release archives and SHA256SUMS in dist/ (VERSION=v1.2.3).
+VERSION ?= v0.0.0-dev
+dist:
+	tools/release/build.sh $(VERSION) dist
+
+# Every GitHub Action and Dockerfile base image pinned by digest.
+check-pinned:
+	tools/release/check-pinned.sh
