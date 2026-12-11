@@ -92,7 +92,13 @@ func (s *Server) putOrgSSO(c *ctx) (J, error) {
 	if err != nil {
 		return nil, err
 	}
-	if _, err := s.oidc.discover(c.r.Context(), issuer); err != nil {
+	// An issuer the administrator chose is reached at public addresses only
+	// (oidcContext); one the operator set stays as it is.
+	next := current
+	next.issuer, next.orgSet = issuer, current.orgSet || issuer != strings.TrimRight(current.issuer, "/")
+	if _, err := s.oidc.discover(s.oidcContext(c.r.Context(), next), issuer); errors.Is(err, errNCPrivate) {
+		return nil, errNCPrivateAddr
+	} else if err != nil {
 		// The reason goes to the log, not to the caller: the error text
 		// (status codes, connection errors) would tell an organization's
 		// administrator what answers at addresses of their choosing.
@@ -111,8 +117,8 @@ func (s *Server) putOrgSSO(c *ctx) (J, error) {
 	if secret == "" {
 		secret = current.clientSecret
 	}
-	res, err := s.st.DB.ExecContext(c.r.Context(), `UPDATE sso_providers SET issuer=?, client_id=?, client_secret=?, enabled=?, required=? WHERE org_id=?`,
-		issuer, clientID, secret, boolInt(enabled), boolInt(required), org.id)
+	res, err := s.st.DB.ExecContext(c.r.Context(), `UPDATE sso_providers SET issuer=?, client_id=?, client_secret=?, enabled=?, required=?, org_set=? WHERE org_id=?`,
+		issuer, clientID, secret, boolInt(enabled), boolInt(required), boolInt(next.orgSet), org.id)
 	if err != nil {
 		return nil, err
 	}

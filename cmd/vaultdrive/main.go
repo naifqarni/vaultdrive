@@ -140,6 +140,7 @@ func serve(args []string) error {
 	nextcloudURL := fs.String("nextcloud-url", envString("VAULTDRIVE_NEXTCLOUD_URL", ""), "the Nextcloud server people move their files from, pre-filled in the migration page, e.g. https://cloud.example.com (env VAULTDRIVE_NEXTCLOUD_URL; default: each person types theirs; see docs/nextcloud-migration.md)")
 	nextcloudUpstreams := fs.String("nextcloud-upstreams", envString("VAULTDRIVE_NEXTCLOUD_UPSTREAMS", ""), "comma-separated host=URL pairs: a Nextcloud host people type in, and where this server reaches it instead, e.g. cloud.example.com=http://nextcloud (env VAULTDRIVE_NEXTCLOUD_UPSTREAMS)")
 	nextcloudPrivate := fs.Bool("nextcloud-allow-private", envBool("VAULTDRIVE_NEXTCLOUD_ALLOW_PRIVATE", false), "let people move from a Nextcloud they type in at a private-network address (env VAULTDRIVE_NEXTCLOUD_ALLOW_PRIVATE)")
+	oidcPrivate := fs.Bool("oidc-allow-private", envBool("VAULTDRIVE_OIDC_ALLOW_PRIVATE", false), "let organization admins set an identity provider at a private-network or local address; providers the operator sets may always be there (env VAULTDRIVE_OIDC_ALLOW_PRIVATE)")
 	logFormat := fs.String("log-format", envString("VAULTDRIVE_LOG_FORMAT", "text"), "log format, text or json (env VAULTDRIVE_LOG_FORMAT)")
 	accessLog := fs.Bool("access-log", envBool("VAULTDRIVE_ACCESS_LOG", false), "log one line per request (env VAULTDRIVE_ACCESS_LOG)")
 	metricsAddr := fs.String("metrics-addr", envString("VAULTDRIVE_METRICS_ADDR", ""), "serve Prometheus metrics, /stats, /errors and the Alertmanager webhook /alerts on this address, e.g. 127.0.0.1:9090; keep it off the public network (env VAULTDRIVE_METRICS_ADDR; default off; see docs/monitoring.md)")
@@ -204,6 +205,7 @@ func serve(args []string) error {
 		BrandName:             envString("VAULTDRIVE_BRAND_NAME", ""),
 		NextcloudURL:          *nextcloudURL,
 		NextcloudAllowPrivate: *nextcloudPrivate,
+		OIDCAllowPrivate:      *oidcPrivate,
 		NextcloudUpstreams:    upstreams,
 		NextcloudDemoLogin:    envString("VAULTDRIVE_NEXTCLOUD_DEMO_LOGIN", ""),
 		NextcloudDemoPassword: envString("VAULTDRIVE_NEXTCLOUD_DEMO_PASSWORD", ""),

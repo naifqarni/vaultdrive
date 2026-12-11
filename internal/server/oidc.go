@@ -35,6 +35,32 @@ var oidcHTTP = &http.Client{
 	},
 }
 
+// oidcGuardedHTTP reaches a provider that an organization's administrator
+// set: public addresses only, checked on the address actually dialled
+// (ncClient), so that setting an issuer cannot point the server's requests
+// at its own network or a cloud metadata address. A provider the operator
+// set is reached with oidcHTTP, wherever it is.
+var oidcGuardedHTTP = func() *http.Client {
+	c := ncClient(ncPublicAddr)
+	c.Timeout = 15 * time.Second
+	return c
+}()
+
+type oidcPublicOnlyKey struct{}
+
+// oidcPublicOnly marks the requests made with ctx as being for a provider
+// that an organization's administrator set (oidcGuardedHTTP).
+func oidcPublicOnly(ctx context.Context) context.Context {
+	return context.WithValue(ctx, oidcPublicOnlyKey{}, true)
+}
+
+func oidcClient(ctx context.Context) *http.Client {
+	if ctx.Value(oidcPublicOnlyKey{}) != nil {
+		return oidcGuardedHTTP
+	}
+	return oidcHTTP
+}
+
 const maxOIDCBody = 1 << 20
 
 type oidcMetadata struct {
@@ -59,7 +85,7 @@ func oidcGetJSON(ctx context.Context, u string, v any) error {
 		return err
 	}
 	req.Header.Set("Accept", "application/json")
-	res, err := oidcHTTP.Do(req)
+	res, err := oidcClient(ctx).Do(req)
 	if err != nil {
 		return err
 	}
@@ -87,8 +113,15 @@ func validIssuer(issuer string) bool {
 // discover reads the provider's metadata, cached for a few minutes.
 func (o *oidcCache) discover(ctx context.Context, issuer string) (*oidcMetadata, error) {
 	issuer = strings.TrimRight(issuer, "/")
+	// A provider reached at public addresses only is cached apart, so that
+	// its check is not skipped because the operator's provider has the
+	// same issuer at a private address.
+	key := issuer
+	if oidcClient(ctx) == oidcGuardedHTTP {
+		key += " public"
+	}
 	o.mu.Lock()
-	m := o.meta[issuer]
+	m := o.meta[key]
 	o.mu.Unlock()
 	if m != nil && time.Since(m.fetched) < oidcMetadataTTL {
 		return m, nil
@@ -110,7 +143,7 @@ func (o *oidcCache) discover(ctx context.Context, issuer string) (*oidcMetadata,
 	if o.meta == nil {
 		o.meta = map[string]*oidcMetadata{}
 	}
-	o.meta[issuer] = m
+	o.meta[key] = m
 	o.mu.Unlock()
 	return m, nil
 }
@@ -175,7 +208,7 @@ func (o *oidcCache) exchange(ctx context.Context, p ssoProvider, code, verifier,
 	}
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	req.Header.Set("Accept", "application/json")
-	res, err := oidcHTTP.Do(req)
+	res, err := oidcClient(ctx).Do(req)
 	if err != nil {
 		return claims, fmt.Errorf("identity provider token request: %w", err)
 	}

@@ -754,7 +754,7 @@ func (a *adminAPI) setOrgSSO(r *http.Request) (any, error) {
 		}
 		_, err := tx.Exec(`INSERT INTO sso_providers(org_id,domain,issuer,client_id,client_secret,enabled,required,created) VALUES(?,?,?,?,?,?,?,?)
 			ON CONFLICT(org_id) DO UPDATE SET domain=excluded.domain, issuer=excluded.issuer, client_id=excluded.client_id,
-			client_secret=excluded.client_secret, enabled=excluded.enabled, required=excluded.required`,
+			client_secret=excluded.client_secret, enabled=excluded.enabled, required=excluded.required, org_set=0`,
 			id, domain, issuer, clientID, secret, boolInt(enabled), boolInt(required), store.Now())
 		return err
 	})

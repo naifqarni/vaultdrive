@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"crypto/rand"
 	"database/sql"
 	"errors"
@@ -41,13 +42,16 @@ type ssoProvider struct {
 	// required: accounts on the domain that have a password are moved to
 	// the provider too (ssoConverts).
 	required bool
+	// orgSet: the issuer was set by the organization's administrator, not
+	// the operator, so the server reaches it at public addresses only.
+	orgSet bool
 }
 
-const ssoProviderColumns = `org_id, domain, issuer, client_id, client_secret, enabled, required`
+const ssoProviderColumns = `org_id, domain, issuer, client_id, client_secret, enabled, required, org_set`
 
 func scanSSOProvider(row interface{ Scan(...any) error }) (ssoProvider, error) {
 	var p ssoProvider
-	err := row.Scan(&p.orgID, &p.domain, &p.issuer, &p.clientID, &p.clientSecret, &p.enabled, &p.required)
+	err := row.Scan(&p.orgID, &p.domain, &p.issuer, &p.clientID, &p.clientSecret, &p.enabled, &p.required, &p.orgSet)
 	return p, err
 }
 
@@ -76,6 +80,16 @@ func ssoConverts(q querier, p ssoProvider, userID, email string) (bool, error) {
 	var member int
 	err := q.QueryRow(`SELECT COUNT(*) FROM org_members WHERE org_id=? AND user_id=? AND state=1 AND owner=0`, p.orgID, userID).Scan(&member)
 	return member > 0, err
+}
+
+// oidcContext is ctx for the requests to p's provider: limited to public
+// addresses when the organization's administrator set it, unless the
+// operator allows private ones (Config.OIDCAllowPrivate).
+func (s *Server) oidcContext(ctx context.Context, p ssoProvider) context.Context {
+	if p.orgSet && !s.cfg.OIDCAllowPrivate {
+		return oidcPublicOnly(ctx)
+	}
+	return ctx
 }
 
 // passwordRefusedBySSO reports whether an account's password no longer
@@ -236,7 +250,7 @@ func (s *Server) ssoStart(c *ctx) {
 		s.writeErr(c.w, c.r, err)
 		return
 	}
-	meta, err := s.oidc.discover(c.Context(), p.issuer)
+	meta, err := s.oidc.discover(s.oidcContext(c.Context(), p), p.issuer)
 	if err != nil {
 		s.log.Error("single sign-on: provider unreachable", "org", orgID, "err", err)
 		s.ssoFail(c, http.StatusBadGateway, "The organization's identity provider could not be reached. Try again in a moment, or tell your administrator.")
@@ -303,7 +317,7 @@ func (s *Server) ssoCallback(c *ctx) {
 		s.writeErr(c.w, c.r, err)
 		return
 	}
-	claims, err := s.oidc.exchange(c.Context(), p, q.Get("code"), verifier, ssoRedirectURI(origin), nonce, s.now())
+	claims, err := s.oidc.exchange(s.oidcContext(c.Context(), p), p, q.Get("code"), verifier, ssoRedirectURI(origin), nonce, s.now())
 	if err != nil {
 		s.log.Error("single sign-on: provider answer rejected", "org", orgID, "err", err)
 		s.m.signIns.With("sso_rejected").Inc()

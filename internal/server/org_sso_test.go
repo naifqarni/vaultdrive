@@ -11,7 +11,9 @@ import (
 // provider's details. Which email domain signs in stays with the operator.
 func TestOrganizationSSOSettings(t *testing.T) {
 	idp, other := newFakeIdP(t), newFakeIdP(t)
-	c, st, _, admin := newAdminServer(t, server.Config{SignupQuota: 1 << 20})
+	// The fake providers are on this machine, where an administrator may
+	// set one only with OIDCAllowPrivate (TestOrganizationSSOPrivateIssuer).
+	c, st, _, admin := newAdminServer(t, server.Config{SignupQuota: 1 << 20, OIDCAllowPrivate: true})
 	signIn := func(name string) *client {
 		if _, err := account.Create(st, account.Params{Name: name, Email: name + "@acme.test", Password: []byte("correct horse"), MaxSpace: 1 << 20}); err != nil {
 			t.Fatal(err)
