@@ -1,11 +1,11 @@
 #!/usr/bin/env node
-// Makes the web apps minimal: a vaultdrive server offers Drive, Docs and account settings and
+// Makes the web apps minimal: a vaultdrive server offers Drive, Calendar, Docs and account settings and
 // nothing else, so everything that points at Proton's other products, plans, support or mobile
 // apps is taken out of a WebClients checkout before it is built.
 //
 //   node web/scripts/minimal.mjs <WebClients checkout> [app...]
 //
-// With app names (drive, account, docs, docs-editor), files under other applications/ are left
+// With app names (drive, account, calendar, docs, docs-editor), files under other applications/ are left
 // alone, so a checkout that is built for Docs only does not warn about Drive's files.
 //
 // Run after e2e/scripts/brand.mjs and before web/scripts/add-arabic.mjs (web/build.sh does).
@@ -81,15 +81,15 @@ function hide(file, why, signature) {
     patch(file, why, [[signature, (m) => `${m}\n    return null;`]]);
 }
 
-// 1. Other Proton products: the app switcher, the footer row of product logos, the drawer apps
-//    other than Contacts (Calendar, Lumo, referral) and the "explore apps" page after sign-in.
+// 1. Other Proton products: the app switcher (Drive, Calendar and Docs stay), the footer row of
+//    product logos, the drawer apps other than Contacts (Calendar, Lumo, referral) and the "explore apps" page after sign-in.
 //    Contacts stays: it lists the organization's members and manages contact groups and teams
 //    (internal/server/contact_groups.go), but without Easy Switch's import from other providers.
-patch('packages/account/availableApps/apps.ts', 'app switcher lists Drive and Docs only', [
+patch('packages/account/availableApps/apps.ts', 'app switcher lists Drive, Calendar and Docs only', [
     [
-        ['({ id }) => getAppForProduct(id) ?? []', "({ id }) => (id === 'Drive' || id === 'Docs' ? (getAppForProduct(id) ?? []) : [])"],
+        ['({ id }) => getAppForProduct(id) ?? []', "({ id }) => (id === 'Drive' || id === 'Docs' || id === 'Calendar' ? (getAppForProduct(id) ?? []) : [])"],
         // The Docs pin lists them by hand.
-        [/(export const unauthenticatedApps: AvailableAppName\[\] = \[)[^\]]*\]/, '$1APPS.PROTONDRIVE, APPS.PROTONDOCS]'],
+        [/(export const unauthenticatedApps: AvailableAppName\[\] = \[)[^\]]*\]/, '$1APPS.PROTONDRIVE, APPS.PROTONCALENDAR, APPS.PROTONDOCS]'],
     ],
 ]);
 hide(
@@ -218,5 +218,168 @@ patch('applications/drive/src/app/modals/DriveOnboardingModal/useDriveOnboarding
 patch('applications/drive/src/app/photos/PhotosWithAlbums/EmptyPhotos.tsx', 'app store badges', [
     [/"mt-10 mb-4 flex items-center justify-center gap-5"(\s*data-testid="photos-empty-page:mobile-apps")/, '"hidden"$1'],
 ]);
+
+// 6. Calendar: the Calendar app (applications/calendar) and the calendar parts of the settings
+//    (packages/calendar-settings, packages/settings/src/containers/calendar, which the Account app
+//    renders). Proton's other products, plans, offers, app promotions, Zoom, Proton Meet and the
+//    booking pages are taken out; features that only Proton's plans gate (more than 3 calendars,
+//    event colors, sharing a calendar) are turned on, since the server has no plans.
+//
+//    What the server must do for the features left on, and switches for the ones it may not have:
+//    - more calendars: the client now allows MAX_CALENDARS_PAID (25) for everyone; the server's
+//      own limit (plan.go MaxCalendars = 100) must not be lower.
+//    - event colors: the server must store and return the Color of an event (and accept it on
+//      import) instead of dropping it for accounts without "paid Mail".
+//    - sharing with members (calendarFeatures.sharing): /calendar/v1/{id}/members and
+//      /invitations, and the share invitation flow. The settings subpage of a calendar loads both
+//      lists for every owned calendar, so they must at least answer with empty lists.
+//    - share links (calendarFeatures.shareLinks): /calendar/v1/{id}/urls and a public ICS feed.
+//    - public holidays (calendarFeatures.holidays): /calendar/v1/directories/holidays and the
+//      holidays calendars Proton publishes.
+//    - calendars from a URL (calendarFeatures.subscriptions): the server fetches and syncs an
+//      outside ICS feed.
+const calendarFeatures = { sharing: true, shareLinks: false, holidays: false, subscriptions: false };
+
+// 6a. Offers, plans and promotions around the app, the referral drawer app and Easy Switch.
+patch('applications/calendar/src/app/containers/calendar/CalendarContainerView.tsx', 'offers, app banner, referral and Easy Switch', [
+    ['<SmartBanner app={APPS.PROTONCALENDAR} />', '{/* minimal: no app store banner */}'],
+    ['<OfferTopBanner />', '{/* minimal: no offers */}'],
+    ['upsellButton={offerNavbarItem ?? (!isBookingActive && <TopNavbarUpsell app={APPS.PROTONCALENDAR} />)}', 'upsellButton={null}'],
+    ['<ReferralAppButton aria-expanded={isAppInView(DRAWER_NATIVE_APPS.REFERRAL, appInView)} />,', '/* minimal: no referral drawer app */'],
+    ['importDropdown={<ContactsTabImportDropdown />}', 'importDropdown={null}'],
+]);
+// Trial ended, cancellation reminder, light labelling, NPS survey and offers. An empty list still
+// tells the app that no startup modal is open (it waits for that before its own prompts).
+patch('applications/calendar/src/app/containers/calendar/CalendarStartupModals.tsx', 'startup modals: offers, trials and NPS survey', [
+    ['return [trialEndedModal, reminderModal, lightLabellingFeatureModal, netPromoterScoreModal, offerModal];', 'return [];'],
+]);
+patch('applications/calendar/src/app/components/drawer/CalendarQuickSettings.tsx', 'download the apps in quick settings', [
+    ['<DrawerDownloadApps />', '{/* minimal: no app downloads */}'],
+]);
+patch('packages/settings/src/containers/calendar/routes.ts', 'Get the apps and Zoom integration settings', [
+    ['available: !isElectronMail,', 'available: false,'],
+    ['(isZoomIntegrationEnabled || isProtonMeetIntegrationEnabled) && canDisableIntegrations,', 'false,'],
+]);
+patch('packages/settings/src/containers/calendar/CalendarImportSection.tsx', 'import from Google (Easy Switch)', [
+    ['{!isImporterInMaintenance && (', '{false && !isImporterInMaintenance && ('],
+]);
+
+// 6b. Video conferencing: Zoom needs Proton's OAuth app and Proton Meet is Proton's service. The
+//     whole row of the event form goes (its hooks fetch the Zoom token and Meet links); a meeting
+//     link already in an event is still shown in the event's details.
+patch('applications/calendar/src/app/components/eventModal/EventForm.tsx', 'Zoom and Meet row in the event form', [
+    [/\{canEditSharedEventData && \((\s*)<RowVideoConference/, '{false && canEditSharedEventData && ($1<RowVideoConference'],
+]);
+patch('packages/calendar-video-conferencing/zoomIntegration/VideoConferenceToggle.tsx', 'Zoom setting', [
+    ['const isZoomEnabled = !isZoomIntegrationDisabled;', 'const isZoomEnabled = false && !isZoomIntegrationDisabled;'],
+]);
+patch('packages/calendar-video-conferencing/protonMeetIntegration/useProtonMeetIntegration.ts', 'Proton Meet links in events', [
+    ["const isMeetVideoConferenceEnabled = useFlag('NewScheduleOption');", "const isMeetVideoConferenceEnabled = useFlag('NewScheduleOption') && false;"],
+]);
+patch('packages/calendar-settings/settings/useIsMeetVideoConferenceEnabled.ts', 'auto-add Meet links setting', [
+    ['return isNewScheduleOptionEnabled && hasMeetProductAccess;', 'return false && isNewScheduleOptionEnabled && hasMeetProductAccess;'],
+]);
+patch('applications/calendar/src/app/hooks/useProtonMeetSpotlight.tsx', 'try Proton Meet spotlight', [
+    ['const spotlightEnabled = showProtonMeetSpotlight && meetSpotlightType;', 'const spotlightEnabled = false && showProtonMeetSpotlight && meetSpotlightType;'],
+]);
+// The Account app's settings router: the calendar "Integrations" and the organization's video
+// conferencing pages follow these two.
+patch('applications/account/src/app/private-app/MainContainer.tsx', 'Zoom and Meet integration settings', [
+    ["const isZoomIntegrationDisabled = useFlag('ZoomIntegrationDisabled');", "const isZoomIntegrationDisabled = useFlag('ZoomIntegrationDisabled') || true;"],
+    ["const isProtonMeetIntegrationEnabled = useFlag('NewScheduleOption');", "const isProtonMeetIntegrationEnabled = useFlag('NewScheduleOption') && false;"],
+]);
+
+// 6c. Booking pages: a paid Proton feature (Mail or Meet plans) with public pages served by
+//     Proton. Every unleash toggle is off on this server, so the "Disabled" kill switches are
+//     off too and the feature would show without this.
+patch('applications/calendar/src/app/containers/bookings/useBookingsAvailability.tsx', 'booking pages', [
+    ['return !calendarBookingsDisabled;', 'return false && !calendarBookingsDisabled;'],
+]);
+patch('packages/calendar/bookings/store/internalBookingSlice.ts', 'no booking pages request', [
+    ["if (extraArgument.unleashClient?.isEnabled('CalendarBookingsDisabled')) {", "if (true || extraArgument.unleashClient?.isEnabled('CalendarBookingsDisabled')) {"],
+]);
+patch('packages/calendar/bookings/store/internalBookingActions.ts', 'no booking page creation', [
+    ["if (thunkExtra.extra.unleashClient.isEnabled('CalendarBookingsDisabled')) {", "if (true || thunkExtra.extra.unleashClient.isEnabled('CalendarBookingsDisabled')) {"],
+]);
+patch('applications/calendar/src/app/bookings/components/BookingPage/BookingPage.tsx', 'public booking pages', [
+    ['if (calendarExternalBookingsDisabled) {', 'if (true || calendarExternalBookingsDisabled) {'],
+]);
+
+// 6d. Paid-plan gates turned on. Free Proton accounts get 3 calendars and the upgrade prompts
+//     ("upgrade to a Mail paid plan"); here everyone gets the paid limit, and the prompts that
+//     remain when it's reached say "remove an existing one" and link to the calendar settings.
+patch('packages/calendar/calendarLimits.ts', 'calendar limit without plans', [
+    ['const maxPersonalCalendars = isFreeUser ? MAX_CALENDARS_FREE : MAX_CALENDARS_PAID;', 'const maxPersonalCalendars = MAX_CALENDARS_PAID;'],
+    ['const maxCalendars = isFreeUser ? MAX_CALENDARS_FREE : MAX_CALENDARS_PAID;', 'const maxCalendars = MAX_CALENDARS_PAID;'],
+    ['const addNewCalendarText = isFreeUser', 'const addNewCalendarText = false && isFreeUser'],
+]);
+patch('packages/calendar-settings/CalendarLimitReachedModal.tsx', 'upgrade button when the limit is reached', [
+    ['const submitButtonPath = isFreeUser ? upgradeLink', 'const submitButtonPath = false && isFreeUser ? upgradeLink'],
+    ['const submitButtonText = isFreeUser ?', 'const submitButtonText = false && isFreeUser ?'],
+]);
+patch('packages/calendar-settings/settings/MyCalendarsSection.tsx', 'upgrade card when the limit is reached', [
+    ['const isCalendarsLimitReachedNode = isFreeUser ? (', 'const isCalendarsLimitReachedNode = false && isFreeUser ? ('],
+]);
+patch('packages/calendar-settings/settings/OtherCalendarsSection.tsx', 'upgrade card when the limit is reached', [
+    ['const isCalendarsLimitReachedNode = isFreeUser ? (', 'const isCalendarsLimitReachedNode = false && isFreeUser ? ('],
+]);
+
+// Event colors: free accounts see the calendar's color and an upsell when they pick one.
+patch('applications/calendar/src/app/components/eventModal/inputs/EventColorSelect.tsx', 'event colors without plans', [
+    ['const eventColorToShow = user.hasPaidMail ? model.color : undefined;', 'const eventColorToShow = true || user.hasPaidMail ? model.color : undefined;'],
+    ['if (user.hasPaidMail) {', 'if (true || user.hasPaidMail) {'],
+]);
+patch('applications/calendar/src/app/components/events/getEventInformation.ts', 'event colors without plans', [
+    ['const eventColor = hasPaidMail ? tmpData', 'const eventColor = true || hasPaidMail ? tmpData'],
+]);
+patch('applications/calendar/src/app/containers/calendar/search/CalendarSearchViewDayEvents.tsx', 'event colors without plans', [
+    ['return hasPaidMail && eventColor ? eventColor', 'return (true || hasPaidMail) && eventColor ? eventColor'],
+]);
+patch('applications/calendar/src/app/containers/calendar/InteractiveCalendarView.tsx', 'event colors kept on duplicate', [
+    ['shouldDropColor: isDuplication && !hasPaidMail,', 'shouldDropColor: false && isDuplication && !hasPaidMail,'],
+]);
+patch('packages/calendar-settings/importModal/ImportModal.tsx', 'event colors kept on import', [
+    ['canImportEventColor: hasPaidMail,', 'canImportEventColor: true || hasPaidMail,'],
+]);
+
+// Sharing a calendar with other users of the server (and the "Upgrade to share" card).
+if (calendarFeatures.sharing) {
+    patch('applications/calendar/src/app/containers/calendar/CalendarSidebarListItem.tsx', 'share a calendar without plans', [
+        ['{isPersonalCalendar && isOwnedCalendar && user.hasPaidMail && (', '{isPersonalCalendar && isOwnedCalendar && (true || user.hasPaidMail) && ('],
+    ]);
+    patch('packages/calendar-settings/settings/CalendarShareSection.tsx', 'share a calendar without plans', [
+        ['const { hasPaidMail } = user;', 'const hasPaidMail = true;'],
+    ]);
+} else {
+    patch('packages/calendar-settings/settings/CalendarSubpage.tsx', 'calendar sharing', [
+        ['{isOwner && isPersonalCalendar && addresses && (', '{false && isOwner && isPersonalCalendar && addresses && ('],
+    ]);
+}
+if (!calendarFeatures.shareLinks) {
+    patch('packages/calendar-settings/settings/CalendarShareSection.tsx', 'share links', [
+        ['<CalendarShareUrlSection calendar={calendar} />', '{/* minimal: no share links */}'],
+    ]);
+}
+
+// 6e. Calendars from outside the server.
+if (!calendarFeatures.holidays) {
+    patch('applications/calendar/src/app/containers/calendar/sidebar/MyCalendars.tsx', 'public holidays', [
+        [/<DropdownMenuButton\s+className="text-left"\s+onClick=\{handleAddHolidaysCalendar\}\s*>[\s\S]*?<\/DropdownMenuButton>/, ''],
+    ]);
+    patch('packages/calendar-settings/settings/OtherCalendarsSection.tsx', 'public holidays', [
+        [/<Button\s+color="norm"\s+data-testid="calendar-setting-page:add-holidays-calendar"[\s\S]*?<\/Button>/, ''],
+    ]);
+    patch('applications/calendar/src/app/containers/setup/CalendarSetupContainer.tsx', 'no holidays calendar on first start', [
+        ['if (hasHolidaysCalendarToGenerate) {', 'if (false && hasHolidaysCalendarToGenerate) {'],
+    ]);
+}
+if (!calendarFeatures.subscriptions) {
+    patch('applications/calendar/src/app/containers/calendar/sidebar/MyCalendars.tsx', 'calendars from a URL', [
+        [/<DropdownMenuButton\s+className="text-left"\s+onClick=\{handleCreateSubscribedCalendar\}\s*>[\s\S]*?<\/DropdownMenuButton>/, ''],
+    ]);
+    patch('packages/calendar-settings/settings/OtherCalendarsSection.tsx', 'calendars from a URL', [
+        [/<Button\s+color="norm"\s+data-testid="calendar-setting-page:add-calendar"[\s\S]*?<\/Button>/, ''],
+    ]);
+}
 
 console.log(`minimal: ${applied} patches applied, ${warnings} warnings`);

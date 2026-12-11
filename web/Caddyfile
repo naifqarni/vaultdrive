@@ -6,11 +6,13 @@
 #
 #   drive.example.com        Drive, and the API for every client
 #   account.example.com      sign-in, sign-up, account settings
+#   calendar.example.com     Calendar
 #   docs.example.com         Docs
 #   docs-editor.example.com  the Docs editor, framed by Docs
 #   docs-rts.example.com     Docs' real-time relay (websocket)
 #   drive-api.example.com,   API hosts the apps load a few frames from
 #   account-api.example.com, (the anti-abuse challenge)
+#   calendar-api.example.com,
 #   docs-api.example.com
 #
 # All of them need DNS records pointing at this machine.
@@ -137,6 +139,30 @@ account.{$VAULTDRIVE_APPS_DOMAIN} {
 	import account_site
 }
 
+(calendar_site) {
+	import app calendar
+	route {
+		# Public booking pages, and the signed-in bookings page.
+		@bookings path /bookings /bookings/* /u/*/bookings /u/*/bookings/*
+		handle @bookings {
+			rewrite * /bookings.html
+			file_server
+		}
+		handle /oauth/callback* {
+			rewrite * /oauth.html
+			file_server
+		}
+		handle {
+			try_files {path} /index.html
+			file_server
+		}
+	}
+}
+
+calendar.{$VAULTDRIVE_APPS_DOMAIN} {
+	import calendar_site
+}
+
 (docs_site) {
 	import app docs
 	handle {
@@ -162,7 +188,7 @@ docs-editor.{$VAULTDRIVE_APPS_DOMAIN} {
 }
 
 # Docs' real-time relay, and the API hosts: everything goes to the server.
-docs-rts.{$VAULTDRIVE_APPS_DOMAIN}, drive-api.{$VAULTDRIVE_APPS_DOMAIN}, account-api.{$VAULTDRIVE_APPS_DOMAIN}, docs-api.{$VAULTDRIVE_APPS_DOMAIN} {
+docs-rts.{$VAULTDRIVE_APPS_DOMAIN}, drive-api.{$VAULTDRIVE_APPS_DOMAIN}, account-api.{$VAULTDRIVE_APPS_DOMAIN}, calendar-api.{$VAULTDRIVE_APPS_DOMAIN}, docs-api.{$VAULTDRIVE_APPS_DOMAIN} {
 	import api
 }
 
@@ -181,6 +207,10 @@ https:// {
 	@account expression `{host}.startsWith("account.")`
 	handle @account {
 		import account_site
+	}
+	@calendar expression `{host}.startsWith("calendar.")`
+	handle @calendar {
+		import calendar_site
 	}
 	@docs expression `{host}.startsWith("docs.")`
 	handle @docs {

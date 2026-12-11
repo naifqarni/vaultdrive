@@ -15,13 +15,15 @@ With apps under `example.com` you need these names, all pointing at the front pr
 |---|---|
 | `drive.example.com` | Drive web app, and the API at `/api` and at the root (SDK, CLI, native apps) |
 | `account.example.com` | Account app: sign-in and sign-up (`/drive/signup`) |
+| `calendar.example.com` | Calendar, and its booking pages (`/bookings/...`) |
 | `docs.example.com` | Docs |
 | `docs-editor.example.com` | the Docs editor, framed by Docs |
 | `docs-rts.example.com` | Docs' real-time relay (websockets) |
-| `account-api.example.com`, `drive-api.example.com`, `docs-api.example.com` | the API; the Account app loads its sign-up anti-abuse frame from `account-api` |
+| `account-api.example.com`, `drive-api.example.com`, `calendar-api.example.com`, `docs-api.example.com` | the API; the Account app loads its sign-up anti-abuse frame from `account-api` |
 
-A wildcard DNS record (`*.example.com`) covers them all. One certificate with all eight names
-is enough.
+A wildcard DNS record (`*.example.com`) covers them all. One certificate with all ten names
+is enough. Calendar's API (`/calendar/...`) is part of the server, like Drive's and Docs'.
+
 
 ## Build the web apps
 
@@ -32,7 +34,7 @@ The server machine does not need Node: build on another machine and copy the res
 ```sh
 cd e2e
 npm install
-BRAND_DOMAIN=example.com E2E_BUILD_ACCOUNT=1 E2E_NO_PROTON_REGISTRY=1 npm run build:client
+BRAND_DOMAIN=example.com E2E_BUILD_ACCOUNT=1 E2E_BUILD_CALENDAR=1 E2E_NO_PROTON_REGISTRY=1 npm run build:client
 BRAND_DOMAIN=example.com npm run build:docs
 ```
 
@@ -92,7 +94,7 @@ can stay unset here. Check mail with
 [`deploy/proxy/nginx.conf.example`](../deploy/proxy/nginx.conf.example) is a complete nginx
 server block. What any front proxy must do:
 
-- forward all eight host names to `vaultdrive-web:80`, keeping the `Host` header;
+- forward all ten host names to `vaultdrive-web:80`, keeping the `Host` header;
 - set `X-Forwarded-Proto: https` (vaultdrive builds its block and share URLs from it);
 - pass websocket upgrades (Docs);
 - neither buffer nor cap request bodies (file blocks stream through);

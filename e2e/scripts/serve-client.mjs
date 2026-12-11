@@ -12,6 +12,7 @@
 //   DOCS_SERVER_COMPAT "1" to also work with a server older than the Docs fixes (see below)
 //   ACCOUNT_DIST      built Account app (sign-in, sign-up)    (default .cache/WebClients/applications/account/dist)
 //   DRIVE_SSO_DIST    Drive built in SSO mode, for drive.*    (default dist-sso next to CLIENT_DIST)
+//   CALENDAR_DIST     built Calendar app, for calendar.*      (default .cache/WebClients/applications/calendar/dist)
 //
 // Proton's apps find each other by host name: Drive opens a document at docs.<its domain>,
 // Docs loads its editor from docs-editor.<domain> and opens its realtime websocket at
@@ -46,6 +47,7 @@ const editorDist = resolve(
     process.env.DOCS_EDITOR_DIST || join(here, '..', '.cache/docs-WebClients/applications/docs-editor/dist')
 );
 const driveSsoDist = resolve(process.env.DRIVE_SSO_DIST || join(dist, '..', 'dist-sso'));
+const calendarDist = resolve(process.env.CALENDAR_DIST || join(here, '..', '.cache/WebClients/applications/calendar/dist'));
 const accountDist = resolve(process.env.ACCOUNT_DIST || join(here, '..', '.cache/WebClients/applications/account/dist'));
 const docsDomain = process.env.DOCS_DOMAIN || 'vaultdrive.localhost';
 const serverCompat = process.env.DOCS_SERVER_COMPAT === '1';
@@ -162,6 +164,10 @@ const fallback = (pathname, root) => {
         // No sign-in page of its own: /login takes the forked session in the app itself.
         return pathname.startsWith('/urls') ? 'urls.html' : 'index.html';
     }
+    if (root === calendarDist) {
+        // Calendar (SSO mode, like Drive): booking pages, then a single-page app.
+        return /^\/(u\/\d+\/)?bookings(\/|$)/.test(pathname) ? 'bookings.html' : 'index.html';
+    }
     if (root !== dist) {
         // Docs and its editor: the sign-in page, then a single-page app.
         return root === docsDist && (pathname === '/login' || pathname.startsWith('/login/')) ? 'login.html' : 'index.html';
@@ -187,6 +193,9 @@ const appFor = (req) => {
     if (labels[0] === 'drive' && existsSync(join(driveSsoDist, 'index.html'))) {
         return driveSsoDist;
     }
+    if (labels[0] === 'calendar') {
+        return calendarDist;
+    }
     if (labels[0] === 'docs' || labels[0] === 'docs-editor') {
         return labels.length < 3 ? 'redirect' : labels[0] === 'docs' ? docsDist : editorDist;
     }
@@ -210,7 +219,12 @@ const server = http.createServer((req, res) => {
         return;
     }
     if (!existsSync(join(root, 'index.html'))) {
-        const hint = root === accountDist ? 'E2E_BUILD_ACCOUNT=1 npm run build:client' : 'npm run build:docs';
+        const hint =
+            root === accountDist
+                ? 'E2E_BUILD_ACCOUNT=1 npm run build:client'
+                : root === calendarDist
+                  ? 'E2E_BUILD_CALENDAR=1 npm run build:client'
+                  : 'npm run build:docs';
         res.writeHead(404, { 'content-type': 'text/plain' }).end(`serve-client: no build in ${root}; run "${hint}".`);
         return;
     }
@@ -275,6 +289,7 @@ server.listen(port, () => {
     console.log(`serve-client: http://127.0.0.1:${port} -> ${dist}`);
     console.log(`serve-client: http://drive.${docsDomain}:${port} -> ${existsSync(join(driveSsoDist, 'index.html')) ? driveSsoDist : dist}`);
     console.log(`serve-client: http://account.${docsDomain}:${port} -> ${accountDist}`);
+    console.log(`serve-client: http://calendar.${docsDomain}:${port} -> ${calendarDist}`);
     console.log(`serve-client: http://docs.${docsDomain}:${port} -> ${docsDist}`);
     console.log(`serve-client: http://docs-editor.${docsDomain}:${port} -> ${editorDist}`);
     console.log(`serve-client: /api, /storage, docs-rts.* and *-api.* -> ${target.origin}${stripPrefix ? ' (prefix stripped)' : ''}${serverCompat ? ', with old-server rewrites' : ''}`);
