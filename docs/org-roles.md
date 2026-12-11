@@ -66,6 +66,13 @@ grants every permission; the others grant theirs.
 | Activity log | `GET /account/organization/events/organization`, `.../event-types`, `GET /account/organization/events/auth` | account.activity_log.read | Security Admin |
 | Activity log export | `GET /account/organization/events/export/organization` | account.activity_log.export | Security Admin |
 | Single sign-on | `GET` / `PUT /core/v4/organizations/sso` | account.sso_config.read / .update | Security Admin |
+| Allowed networks | `GET` / `PUT /core/v4/organizations/networks` | account.security_policy.read / .update | Security Admin |
+| Session rules | `GET` / `PUT /core/v4/organizations/session-policy` | account.security_policy.read / .update | Security Admin |
+| Audit log integrity | `GET /account/organization/events/integrity` | account.activity_log.read | Security Admin |
+| Audit log retention | `PUT /core/v4/organizations/settings/audit-retention` | account.data_retention.update | Security Admin |
+| Legal holds list | `GET /core/v4/organizations/legal-holds` | account.data_retention.read | Security Admin (placing and releasing a hold stays Owner-only) |
+| Member usage report | `GET /core/v4/organizations/reports/members` and its CSV export | account.user.read | User Admin |
+| Sharing report | `GET /core/v4/organizations/reports/sharing` and its CSV export | account.activity_log.read | Security Admin |
 
 Changing the single sign-on provider still asks for the administrator's
 password, whatever their role.

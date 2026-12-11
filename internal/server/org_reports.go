@@ -184,7 +184,7 @@ func nilIfZero(v int64) any {
 }
 
 func (s *Server) membersReportJSON(c *ctx) (J, error) {
-	m, err := c.requireOrgAdmin()
+	m, err := c.requireOrgAdminFor("account.user.read")
 	if err != nil {
 		return nil, err
 	}
@@ -216,7 +216,7 @@ func (s *Server) membersReportJSON(c *ctx) (J, error) {
 }
 
 func (s *Server) sharingReportJSON(c *ctx) (J, error) {
-	m, err := c.requireOrgAdmin()
+	m, err := c.requireOrgAdminFor("account.activity_log.read")
 	if err != nil {
 		return nil, err
 	}
@@ -252,7 +252,11 @@ func (s *Server) reportCSV(report string) func(c *ctx) {
 			s.writeErr(c.w, c.r, err)
 			return
 		}
-		org, err := c.requireOrgAdmin()
+		if err := s.scopeRequest(c); err != nil {
+			s.writeErr(c.w, c.r, err)
+			return
+		}
+		org, err := c.requireOrgAdminFor(map[string]string{"members": "account.user.read", "sharing": "account.activity_log.read"}[report])
 		if err != nil {
 			s.writeErr(c.w, c.r, err)
 			return
