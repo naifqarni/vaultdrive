@@ -19,15 +19,15 @@
 // ones, so in Arabic they would land on the wrong side. Side-dependent values are therefore
 // written as left/right, with a [dir='rtl'] variant.
 
-$vd-radius-panel: 16px;
-$vd-radius-bar: 14px;
-$vd-radius-item: 10px;
+$vd-radius-panel: 12px;
+$vd-radius-bar: 0;
+$vd-radius-item: 8px;
 $vd-tint: color-mix(in srgb, var(--primary) 12%, transparent);
 $vd-tint-strong: color-mix(in srgb, var(--primary) 20%, transparent);
 $vd-hover: color-mix(in srgb, var(--text-norm) 4%, transparent);
 $vd-selected: color-mix(in srgb, var(--primary) 12%, transparent);
 $vd-star: #f0b400;
-$vd-shadow: 0 1px 2px rgb(16 24 20 / 0.05), 0 4px 16px rgb(16 24 20 / 0.05);
+$vd-shadow: 0 1px 2px rgb(15 23 42 / 0.04), 0 2px 8px rgb(15 23 42 / 0.04);
 
 // Proton draws the sidebar in the theme's "prominent" palette (dark green in the default theme).
 // Nextcloud's navigation is in the same palette as the file list, so the sidebar takes the
@@ -101,10 +101,14 @@ $vd-icon-pie: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill=
 			@include vd-end(border, 1px solid var(--border-weak));
 		}
 
+		// The logo row and the app bar read as one top bar across the page.
 		.logo-container {
 			justify-content: flex-start;
-			min-block-size: 64px;
-			padding-inline: 12px;
+			min-block-size: 56px;
+			block-size: 56px;
+			padding-inline: 16px;
+			margin-block-end: 10px;
+			border-block-end: 1px solid var(--border-weak);
 
 			// Proton's apps menu has nothing to offer here.
 			> :not(.vd-logo) {
@@ -117,17 +121,16 @@ $vd-icon-pie: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill=
 			border: 0;
 		}
 
-		// The app bar: Proton's header as Nextcloud's rounded strip.
+		// The app bar: Proton's header as Nextcloud's top bar, every app with its name.
 		.header {
 			block-size: 56px;
-			margin-block: 12px 0;
-			margin-left: 24px;
-			margin-right: 24px;
-			padding-inline: 8px;
-			border-radius: $vd-radius-bar;
+			margin: 0;
+			padding-inline: 12px;
+			border-radius: 0;
 			background: var(--background-norm);
-			border: 1px solid var(--border-weak);
-			box-shadow: $vd-shadow;
+			border: 0;
+			border-block-end: 1px solid var(--border-weak);
+			box-shadow: none;
 
 			// Just the avatar, as in Nextcloud; the name and address are in its menu.
 			.user-dropdown-button > span:not(.user-initials) {
@@ -136,15 +139,22 @@ $vd-icon-pie: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill=
 
 			.user-initials {
 				border-radius: 50%;
-				background: var(--primary);
-				color: var(--primary-contrast);
+				background: $vd-tint;
+				color: var(--primary);
+				font-weight: 650;
 				border: 0;
 			}
 		}
 
 		.main-area {
 			background: transparent;
-			padding-inline: 24px;
+			padding-inline: 28px;
+		}
+
+		// The Dashboard and Calendar fill the page below the top bar (web/dashboard, web/calendar).
+		.main-area:has(.vd-dashboard),
+		.main-area:has(.vd-calendar) {
+			padding-inline: 0;
 		}
 
 		.main-area-border {
@@ -161,14 +171,12 @@ $vd-icon-pie: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill=
 	}
 
 	.vd-appbar {
-		gap: 4px;
+		gap: 2px;
 	}
 
-	// Unread chat rooms on the Chat button (web/chat).
+	// Unread chat rooms on the Conversations button (web/chat), after its name.
 	.vd-appbar-badge {
-		position: absolute;
-		inset-block-start: 2px;
-		inset-inline-end: 2px;
+		position: static;
 		min-inline-size: 16px;
 		block-size: 16px;
 		padding-inline: 4px;
@@ -184,8 +192,6 @@ $vd-icon-pie: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill=
 			min-inline-size: 8px;
 			block-size: 8px;
 			padding: 0;
-			inset-block-start: 6px;
-			inset-inline-end: 8px;
 			background: var(--primary);
 		}
 	}
@@ -194,12 +200,15 @@ $vd-icon-pie: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill=
 		position: relative;
 		display: flex;
 		align-items: center;
-		gap: 8px;
-		block-size: 38px;
-		min-inline-size: 40px;
-		padding-inline: 11px;
+		gap: 7px;
+		block-size: 34px;
+		min-inline-size: 36px;
+		padding-inline: 10px;
 		border-radius: $vd-radius-item;
 		color: var(--text-weak);
+		font-size: 0.84375rem;
+		font-weight: 500;
+		white-space: nowrap;
 		background: none;
 		border: 0;
 		text-decoration: none !important;
@@ -215,19 +224,14 @@ $vd-icon-pie: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill=
 			outline-offset: -2px;
 		}
 
-		// Only the app you are in shows its name; the others have a tooltip.
-		.vd-appbar-label {
-			display: none;
-		}
-
+		// The app you are in: a quiet grey pill, its icon in the accent colour.
 		&.is-active {
-			background: $vd-tint;
-			color: var(--primary);
+			background: var(--interaction-default-hover);
+			color: var(--text-norm);
+			font-weight: 600;
 
-			.vd-appbar-label {
-				display: inline;
-				font-weight: 600;
-				color: var(--text-norm);
+			svg {
+				color: var(--primary);
 			}
 		}
 	}
@@ -295,9 +299,10 @@ $vd-icon-pie: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill=
 		.navigation-link,
 		.vd-files-settings {
 			position: relative;
-			min-block-size: 38px;
+			min-block-size: 36px;
 			border-radius: $vd-radius-item;
-			color: var(--text-norm);
+			color: var(--text-weak);
+			font-weight: 500;
 			transition: background-color 0.12s ease;
 
 			&:hover {
@@ -305,7 +310,7 @@ $vd-icon-pie: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill=
 			}
 
 			svg {
-				color: var(--text-weak);
+				color: var(--text-hint);
 			}
 
 			&:focus-visible {
@@ -324,7 +329,7 @@ $vd-icon-pie: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill=
 		.navigation-link.active,
 		.navigation-link[aria-current='page'] {
 			background: $vd-tint;
-			color: var(--text-norm);
+			color: color-mix(in srgb, var(--primary) 80%, var(--text-norm));
 			font-weight: 600;
 
 			&:hover {
@@ -335,22 +340,6 @@ $vd-icon-pie: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill=
 				color: var(--primary);
 			}
 
-			// A bar in the accent colour on the leading edge of the place you are in.
-			&::before {
-				content: '';
-				position: absolute;
-				inset-block: 9px;
-				left: -8px;
-				inline-size: 3px;
-				border-radius: 0 3px 3px 0;
-				background: var(--primary);
-
-				[dir='rtl'] & {
-					left: auto;
-					right: -8px;
-					border-radius: 3px 0 0 3px;
-				}
-			}
 		}
 
 		// Bottom: Deleted files, storage used with its bar, Files settings.
@@ -462,7 +451,7 @@ $vd-icon-pie: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill=
 			display: flex;
 			align-items: center;
 			gap: 10px;
-			font-size: 1.25rem;
+			font-size: 1.375rem;
 			font-weight: 650;
 			letter-spacing: -0.01em;
 
@@ -475,14 +464,8 @@ $vd-icon-pie: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill=
 			display: flex;
 			align-items: center;
 			font-weight: 650;
-			font-size: 1.25rem;
-			letter-spacing: -0.01em;
-
-			&::before {
-				@include vd-mask-icon($vd-icon-folder, 20px);
-				color: var(--primary);
-				@include vd-end(margin, 6px);
-			}
+			font-size: 1.375rem;
+			letter-spacing: -0.015em;
 		}
 	}
 
@@ -498,10 +481,10 @@ $vd-icon-pie: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill=
 		gap: 7px;
 		inline-size: auto;
 		min-block-size: 0;
-		block-size: 36px;
+		block-size: 34px;
 		padding-block: 0;
-		padding-left: 12px;
-		padding-right: 15px;
+		padding-left: 11px;
+		padding-right: 14px;
 		border-radius: $vd-radius-item;
 		font-size: 0.875rem;
 		font-weight: 600;
@@ -517,17 +500,18 @@ $vd-icon-pie: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill=
 	}
 
 	.vd-new-button .button:not(.vd-upload-button) {
-		box-shadow: 0 1px 2px color-mix(in srgb, var(--primary) 40%, transparent);
+		box-shadow: 0 1px 2px color-mix(in srgb, var(--primary) 30%, transparent), inset 0 1px 0 rgb(255 255 255 / 0.12);
 	}
 
-	// Upload: an outlined button beside New, its arrow in the accent colour.
+	// Upload: a quiet outlined button beside New.
 	.vd-upload-button.button {
 		background: var(--background-norm);
 		border: 1px solid var(--border-norm);
 		color: var(--text-norm);
+		box-shadow: 0 1px 1px rgb(15 23 42 / 0.04);
 
 		svg {
-			color: var(--primary);
+			color: var(--text-weak);
 		}
 
 		&:hover {
@@ -546,6 +530,8 @@ $vd-icon-pie: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill=
 		box-shadow: $vd-shadow;
 		overflow: hidden;
 	}
+
+
 }
 
 // The file list.
@@ -577,7 +563,7 @@ $vd-icon-pie: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill=
 
 	.simple-table thead th {
 		color: var(--text-hint);
-		font-weight: 500;
+		font-weight: 600;
 		font-size: 0.8125rem;
 		letter-spacing: 0.01em;
 		border-block-end: 0;
@@ -587,12 +573,15 @@ $vd-icon-pie: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill=
 		border-block-end: 1px solid var(--border-weak);
 	}
 
-	// Rows: rounded, inset from the panel's edges, no lines between them.
+	// Rows: a hairline between them, a grey hover, and the selection tinted with a bar in the
+	// accent colour on its leading edge.
+	.simple-table thead {
+		background: var(--background-weak);
+	}
+
 	.simple-table tbody tr {
-		left: 6px;
-		inline-size: calc(100% - 12px);
 		border: 0;
-		border-radius: $vd-radius-item;
+		box-shadow: inset 0 -1px 0 var(--border-weak);
 		transition: background-color 0.12s ease;
 
 		&:hover {
@@ -601,6 +590,11 @@ $vd-icon-pie: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill=
 
 		&.bg-strong {
 			background: $vd-selected;
+			box-shadow: inset 2px 0 0 var(--primary), inset 0 -1px 0 var(--border-weak);
+
+			[dir='rtl'] & {
+				box-shadow: inset -2px 0 0 var(--primary), inset 0 -1px 0 var(--border-weak);
+			}
 		}
 	}
 
@@ -657,7 +651,7 @@ $vd-icon-pie: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill=
 		padding-inline: 10px;
 		border-radius: 13px;
 		background: $vd-tint;
-		color: var(--primary);
+		color: color-mix(in srgb, var(--primary) 80%, var(--text-norm));
 		flex-direction: row-reverse;
 	}
 
@@ -675,25 +669,16 @@ $vd-icon-pie: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill=
 		color: var(--text-weak);
 	}
 
-	// File icons on a soft rounded tile; folders on a tile in the accent colour.
-	// The tile takes no more height than Proton's 24px icon (the list's rows have a fixed height).
+	// File icons a little larger and on their own; thumbnails rounded. No taller than the row
+	// allows (the list's rows have a fixed height).
 	.file-browser-list-item--icon,
 	.file-browser-list-item--thumbnail {
-		inline-size: 32px;
-		block-size: 32px;
+		inline-size: 28px;
+		block-size: 28px;
 		margin: 0;
-		margin-block: -4px;
-		@include vd-end(margin, 14px);
-		border-radius: 9px;
-	}
-
-	.file-browser-list-item--icon {
-		padding: 6px;
-		background: var(--background-weak);
-	}
-
-	.file-browser-list-item--icon:has(path[fill='#F5A623']) {
-		background: $vd-tint;
+		margin-block: -2px;
+		@include vd-end(margin, 12px);
+		border-radius: 6px;
 	}
 
 	.file-browser-list-item--thumbnail {
@@ -701,7 +686,7 @@ $vd-icon-pie: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill=
 	}
 }
 
-// Folders in the brand colour, in the list, the grid and the dialogs.
+// Folders in the brand colour, in the list, the grid and the dialogs (a lighter tab behind).
 .file-browser-grid-item svg path[fill='#F5A623'],
 .file-browser-list-item--icon path[fill='#F5A623'] {
 	fill: var(--primary);
@@ -754,16 +739,9 @@ $vd-icon-pie: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill=
 	}
 
 	.vd-node-name .file-browser-list-item--icon {
-		inline-size: 34px;
-		block-size: 34px;
-		padding: 6px;
-		border-radius: 9px;
-		background: var(--background-weak);
-		@include vd-end(margin, 14px);
-	}
-
-	.vd-node-name .file-browser-list-item--icon:has(path[fill='#F5A623']) {
-		background: $vd-tint;
+		inline-size: 28px;
+		block-size: 28px;
+		@include vd-end(margin, 12px);
 	}
 
 	.vd-ext {
@@ -866,3 +844,240 @@ $vd-icon-pie: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill=
 	margin-left: 0;
 	margin-right: 8px;
 }
+
+// The Calendar page: Calendar in a frame filling the page (web/calendar).
+.vd-calendar iframe {
+	background: var(--background-norm);
+}
+
+// The Dashboard (web/dashboard): a greeting and four cards.
+.vd-dashboard {
+	padding: 32px 28px 40px;
+}
+
+.vd-dash-hello {
+	text-align: center;
+	margin-block: 4px 28px;
+
+	h1 {
+		margin: 0;
+		font-size: 1.75rem;
+		font-weight: 650;
+		letter-spacing: -0.02em;
+	}
+
+	p {
+		margin: 6px 0 0;
+		color: var(--text-weak);
+	}
+}
+
+.vd-dash-grid {
+	display: grid;
+	grid-template-columns: repeat(auto-fit, minmax(230px, 1fr));
+	gap: 18px;
+	max-inline-size: 1400px;
+	margin-inline: auto;
+}
+
+.vd-dash-card {
+	display: flex;
+	flex-direction: column;
+	min-block-size: 460px;
+	background: var(--background-norm);
+	border: 1px solid var(--border-weak);
+	border-radius: $vd-radius-panel;
+	box-shadow: $vd-shadow;
+	min-inline-size: 0;
+}
+
+.vd-dash-card-head {
+	display: flex;
+	align-items: center;
+	gap: 10px;
+	padding: 16px 16px 8px;
+}
+
+.vd-dash-card-icon {
+	display: grid;
+	place-items: center;
+	inline-size: 30px;
+	block-size: 30px;
+	border-radius: 8px;
+	background: $vd-tint;
+	color: var(--primary);
+}
+
+.vd-dash-card-title {
+	margin: 0;
+	font-size: 0.9375rem;
+	font-weight: 650;
+}
+
+.vd-dash-badge {
+	margin-inline-start: auto;
+	min-inline-size: 18px;
+	padding-inline: 6px;
+	border-radius: 9px;
+	background: var(--signal-danger);
+	color: var(--text-invert);
+	font-size: 0.75rem;
+	font-weight: 700;
+	line-height: 18px;
+	text-align: center;
+}
+
+.vd-dash-card-body {
+	flex: 1;
+	padding: 2px 8px 8px;
+	min-inline-size: 0;
+}
+
+.vd-dash-card-foot {
+	padding: 10px 16px 14px;
+	border-block-start: 1px solid var(--border-weak);
+}
+
+.vd-dash-open {
+	inline-size: 100%;
+	block-size: 34px;
+	border-radius: 8px;
+	border: 1px solid var(--border-weak);
+	background: var(--background-weak);
+	color: var(--text-norm);
+	font-weight: 600;
+	font-size: 0.8125rem;
+
+	&:hover {
+		background: var(--interaction-default-hover);
+	}
+}
+
+.vd-dash-item {
+	display: flex;
+	align-items: center;
+	gap: 12px;
+	inline-size: 100%;
+	padding: 8px;
+	border: 0;
+	border-radius: 8px;
+	background: none;
+	color: inherit;
+	text-align: start;
+
+	&:hover {
+		background: $vd-hover;
+	}
+}
+
+.vd-dash-text {
+	display: flex;
+	flex-direction: column;
+	flex: 1;
+	min-inline-size: 0;
+}
+
+.vd-dash-main,
+.vd-dash-sub {
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+
+.vd-dash-main {
+	font-weight: 550;
+	font-size: 0.84375rem;
+}
+
+.vd-dash-sub {
+	color: var(--text-hint);
+	font-size: 0.78125rem;
+}
+
+.vd-dash-file-icon {
+	inline-size: 28px;
+	block-size: 28px;
+}
+
+.vd-dash-room {
+	display: grid;
+	place-items: center;
+	flex: none;
+	inline-size: 34px;
+	block-size: 34px;
+	border-radius: 10px;
+	color: #fff;
+	font-weight: 700;
+}
+
+.vd-dash-meta {
+	display: flex;
+	flex-direction: column;
+	align-items: flex-end;
+	gap: 6px;
+	color: var(--text-hint);
+	font-size: 0.71875rem;
+	white-space: nowrap;
+
+	[dir='rtl'] & {
+		align-items: flex-start;
+	}
+}
+
+.vd-dash-dot {
+	inline-size: 8px;
+	block-size: 8px;
+	border-radius: 50%;
+	background: var(--primary);
+}
+
+.vd-dash-date {
+	flex: none;
+	inline-size: 40px;
+	overflow: hidden;
+	border: 1px solid var(--border-weak);
+	border-radius: 9px;
+	text-align: center;
+
+	span {
+		display: block;
+		background: var(--signal-danger);
+		color: var(--text-invert);
+		font-size: 0.625rem;
+		font-weight: 700;
+		line-height: 15px;
+		text-transform: uppercase;
+	}
+
+	strong {
+		display: block;
+		font-size: 1rem;
+		line-height: 24px;
+	}
+}
+
+.vd-dash-bar {
+	flex: none;
+	inline-size: 3px;
+	align-self: stretch;
+	border-radius: 2px;
+}
+
+.vd-dash-empty {
+	margin: 0;
+	padding: 24px 12px;
+	color: var(--text-weak);
+	text-align: center;
+}
+
+.vd-dash-activity li {
+	padding-inline: 8px;
+	border: 0 !important;
+	font-size: 0.84375rem;
+}
+
+.vd-dash-activity time {
+	font-size: 0.75rem;
+	color: var(--text-hint);
+}
+

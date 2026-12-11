@@ -15879,6 +15879,76 @@
 "Remove": [
 "إزالة"
 ]
+},
+"vd:Dashboard": {
+"Dashboard": [
+"لوحة المعلومات"
+],
+"Recent files": [
+"الملفات الأخيرة"
+],
+"Open Files": [
+"فتح الملفات"
+],
+"Files you upload, change or open show up here.": [
+"تظهر هنا الملفات التي ترفعها أو تعدّلها أو تفتحها."
+],
+"Recent activity": [
+"آخر النشاطات"
+],
+"See all activity": [
+"كل النشاطات"
+],
+"When you or people you share with change files, it shows up here.": [
+"عندما تغيّر أنت أو من تشاركهم الملفات، يظهر ذلك هنا."
+],
+"Open Conversations": [
+"فتح المحادثات"
+],
+"Talk with the people you work with, end-to-end encrypted. Open Conversations to start.": [
+"تحدّث مع من تعمل معهم بتشفير تام بين الطرفين. افتح المحادثات للبدء."
+],
+"No conversations yet.": [
+"لا توجد محادثات بعد."
+],
+"(no title)": [
+"(بدون عنوان)"
+],
+"Upcoming events": [
+"المواعيد القادمة"
+],
+"Open Calendar": [
+"فتح التقويم"
+],
+"Nothing planned for the next two weeks.": [
+"لا شيء مخطط له في الأسبوعين القادمين."
+],
+"All day": [
+"طوال اليوم"
+],
+"Good evening, ${ name }": [
+"مساء الخير يا ${ name }"
+],
+"Good evening": [
+"مساء الخير"
+],
+"Good morning, ${ name }": [
+"صباح الخير يا ${ name }"
+],
+"Good morning": [
+"صباح الخير"
+],
+"Good afternoon, ${ name }": [
+"مساء الخير يا ${ name }"
+],
+"Good afternoon": [
+"مساء الخير"
+]
+},
+"vd:Calendar": {
+"Calendar": [
+"التقويم"
+]
 }
 },
 "headers": {
