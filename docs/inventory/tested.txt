@@ -68,6 +68,8 @@ GET /auth/v4/sessions/local/key
 GET /auth/v4/sessions/uuid
 GET /calendar/v1
 GET /calendar/v1/booking
+GET /calendar/v1/directory
+GET /calendar/v1/events
 GET /calendar/v1/invitations
 GET /calendar/v1/timezones
 GET /calendar/v1/user-settings
@@ -78,6 +80,7 @@ GET /calendar/v1/{calendarID}/events
 GET /calendar/v1/{calendarID}/events/count
 GET /calendar/v1/{calendarID}/events/ids
 GET /calendar/v1/{calendarID}/events/{eventID}
+GET /calendar/v1/{calendarID}/events/{eventID}/attendees
 GET /calendar/v1/{calendarID}/invitations
 GET /calendar/v1/{calendarID}/invitations/{invitationID}
 GET /calendar/v1/{calendarID}/keys/all
@@ -109,6 +112,7 @@ GET /contacts/v6/events/latest
 GET /contacts/v6/events/{id}
 GET /core/v4/addresses
 GET /core/v4/addresses/allowAddressDeletion
+GET /core/v4/addresses/canonical
 GET /core/v4/addresses/{id}
 GET /core/v4/auth/modulus
 GET /core/v4/auth/scopes
@@ -497,6 +501,10 @@ PUT /auth/v4/devices/{deviceId}/reject
 PUT /auth/v4/sessions/local/key
 PUT /calendar/v1/user-settings
 PUT /calendar/v1/{calendarID}/events/sync
+PUT /calendar/v1/{calendarID}/events/{eventID}/attendee_delete_single_edit
+PUT /calendar/v1/{calendarID}/events/{eventID}/attendees/{attendeeID}
+PUT /calendar/v1/{calendarID}/events/{eventID}/personal
+PUT /calendar/v1/{calendarID}/events/{eventID}/upgrade
 PUT /calendar/v1/{calendarID}/invitations/{addressID}/accept
 PUT /calendar/v1/{calendarID}/invitations/{addressID}/reject
 PUT /calendar/v1/{calendarID}/invitations/{invitationID}

@@ -592,7 +592,7 @@ func (s *Server) getMyFiles(c *ctx) (J, error) {
 	return J{
 		"Volume": J{"VolumeID": volumeID, "UsedSpace": vol["UsedSpace"]},
 		"Share": J{
-			"ShareID": shareID, "CreatorEmail": creator, "Key": key, "Passphrase": pass, "PassphraseSignature": passSig,
+			"ShareID": shareID, "CreatorEmail": publicEmail(creator), "Key": key, "Passphrase": pass, "PassphraseSignature": passSig,
 			"AddressID": addressID, "InviterSharePassphraseKeyPacketSignature": nil, "InviteeSharePassphraseSessionKeySignature": nil,
 		},
 		"Link": rootJSON,
@@ -741,7 +741,7 @@ func (s *Server) shareJSON(userID, shareID string) (J, error) {
 		}}
 	}
 	return J{
-		"ShareID": shareID, "VolumeID": volumeID, "Type": typ, "State": 1, "VolumeType": volumeType(s.st.DB, volumeID), "Creator": creator,
+		"ShareID": shareID, "VolumeID": volumeID, "Type": typ, "State": 1, "VolumeType": volumeType(s.st.DB, volumeID), "Creator": publicEmail(creator),
 		"Locked": false, "CreateTime": created, "ModifyTime": created, "CreationTime": created, "LinkID": linkID,
 		"PermissionsMask": perms, "LinkType": linkType, "Flags": map[bool]int{true: 1, false: 0}[typ == 1], "BlockSize": 4 << 20,
 		"VolumeSoftDeleted": false, "Key": key, "Passphrase": pass, "PassphraseSignature": passSig,
