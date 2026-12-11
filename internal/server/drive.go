@@ -1668,7 +1668,7 @@ func (s *Server) latestEvent(c *ctx) (J, error) {
 // apps. It carries the full link in each event and numeric More and Refresh.
 func (s *Server) listEventsV1(c *ctx) (J, error) {
 	res, err := s.legacyEvents(c, "")
-	if errors.Is(err, errNotFound) && s.volumeExists(c.r.PathValue("volumeID")) {
+	if errors.Is(err, errNotFound) && volumeExists(c.db(), c.r.PathValue("volumeID")) {
 		// iOS drops a shared volume's event loop on 2011 (no membership
 		// left) and would keep polling it on 2501. The caller already had
 		// the volume's random ID, so naming the reason reveals nothing new.
@@ -1677,10 +1677,12 @@ func (s *Server) listEventsV1(c *ctx) (J, error) {
 	return res, err
 }
 
-// volumeExists reports whether an active volume has this ID.
-func (s *Server) volumeExists(volumeID string) bool {
+// volumeExists reports whether an active volume has this ID, among those
+// the caller's scope reaches (a volume of another organization counts as
+// missing).
+func volumeExists(q querier, volumeID string) bool {
 	var n int
-	return s.st.DB.QueryRow(`SELECT COUNT(*) FROM volumes WHERE id=? AND state=1`, volumeID).Scan(&n) == nil && n > 0
+	return q.QueryRow(`SELECT COUNT(*) FROM volumes WHERE id=? AND state=1`, volumeID).Scan(&n) == nil && n > 0
 }
 
 // legacyEvents serves the legacy volume and share event routes. With a share
