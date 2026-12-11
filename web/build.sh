@@ -48,7 +48,7 @@
 #   - the Account app's Single sign-on page shows the organization's OpenID Connect
 #     sign-in (web/scripts/org-sso.mjs, web/org-sso).
 #   - Files look: Drive's file pages laid out like Nextcloud Files, for people moving from
-#     Nextcloud; styles only (web/scripts/files-look.mjs, web/files-look).
+#     Nextcloud, with Recent and Favorites (web/scripts/files-look.mjs, web/files-look).
 #   - Moving from Nextcloud: a question at first sign-in and a page that copies a user's Nextcloud
 #     files into Drive, encrypted in the browser, when the server names a Nextcloud server
 #     (web/scripts/nextcloud-migration.mjs, web/nextcloud, docs/nextcloud-migration.md).

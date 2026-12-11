@@ -60,6 +60,8 @@ var auditActions = map[string]string{
 	"DELETE /core/v4/organizations/require2fa":    "organization.require_2fa_off",
 	"PUT /core/v4/organizations/keys/activate":    "organization.key_activate",
 	"PUT /core/v4/organizations/sso":              "organization.sso_change",
+	"POST /core/v4/organizations/scim":            "organization.scim_change",
+	"PUT /core/v4/organizations/scim":             "organization.scim_change",
 
 	"POST /core/v4/organizations/links":              "organization.link_request",
 	"POST /core/v4/organizations/links/accept":       "organization.link_accept",

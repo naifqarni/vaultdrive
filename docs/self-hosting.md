@@ -183,6 +183,7 @@ their own (here `example.com`) with these DNS records pointing at the machine:
 | `calendar.example.com` | Calendar, and its booking pages (`/bookings/...`) |
 | `docs.example.com`, `docs-editor.example.com` | Docs and its editor |
 | `docs-rts.example.com` | Docs' real-time relay (websocket) |
+| `office.example.com` | the office editor, framed by Drive, on a host of its own so it shares no storage with Drive ([web/office/README.md](../web/office/README.md#security)) |
 | `drive-api.example.com`, `account-api.example.com`, `calendar-api.example.com`, `docs-api.example.com` | API hosts the apps load the anti-abuse frame from |
 
 A wildcard record (`*.example.com`) covers them all. Caddy gets a certificate for each host.
@@ -237,7 +238,10 @@ What to know:
   from Nextcloud find their way: the logo, search and navigation ("All files", with "Deleted
   files", storage used and "Files settings" at the bottom) in the sidebar, an app bar with Files,
   Activity, Contacts, Photos and Shared, "New" next to the folder path, and Nextcloud's list
-  (dimmed extensions, a share button on every row, size, relative dates). It is placed by
+  (dimmed extensions, a share button on every row, size, relative dates). "Recent" lists the
+  files you opened or that changed lately, and "Favorites" what you starred with "Add to
+  favorites" in an item's menu (a gold star marks it in the list); both read vaultdrive's own
+  `/drive/v2/recent` and `/drive/v2/favorites`. It is placed by
   `web/scripts/files-look.mjs` from `web/files-look` (a stylesheet and a few small components);
   it follows the theme picker and right-to-left text, and a phone keeps Proton's own layout.
 - **Outside requests.** Drive asks `proton.me` for the latest desktop app versions (to offer the
@@ -283,7 +287,10 @@ E2E_APP_MODE=sso E2E_BUILD_ACCOUNT=1 npm run build:client
 Example with nginx in front, for `ranlab.dev`:
 
 - **DNS:** point `drive`, `account` and `account-api` at the host. Add `docs`, `docs-editor`
-  and `docs-rts` if you serve Docs, and `calendar` and `calendar-api` if you serve Calendar.
+  and `docs-rts` if you serve Docs, `calendar` and `calendar-api` if you serve Calendar, and
+  `office` for the office editor: serve the Drive build's
+  `/assets/office/` there, with the headers of `office_headers` in `web/Caddyfile`, and forward
+  `/api/drive/v2/office/ws` to the server ([web/office/README.md](../web/office/README.md#security)).
 - **TLS:** one certificate for those names, or a wildcard `*.ranlab.dev`.
 - **Server settings:**
   - `VAULTDRIVE_DOMAIN=ranlab.dev`, so new accounts get `name@ranlab.dev`.
@@ -375,8 +382,8 @@ docs.acme.com.       CNAME  drive.example.net.
 docs-rts.acme.com.   CNAME  drive.example.net.
 ```
 
-With the separate-hosts web apps (`vaultdrive-web`), also `docs-editor`, `calendar`, `drive-api`,
-`account-api`, `calendar-api` and `docs-api`. A single wildcard record (`*.acme.com. CNAME
+With the separate-hosts web apps (`vaultdrive-web`), also `docs-editor`, `office`, `calendar`,
+`drive-api`, `account-api`, `calendar-api` and `docs-api`. A single wildcard record (`*.acme.com. CNAME
 drive.example.net.`) covers them all. A records with the server's addresses work too.
 
 **What the operator does.**

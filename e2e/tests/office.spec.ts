@@ -220,10 +220,8 @@ test('office: the server stored none of the text', async () => {
             const p = join(dir, f);
             return statSync(p).isDirectory() ? walk(p) : [p];
         });
+    // Its database, blocks and logs alike.
     for (const file of walk(data!)) {
-        if (file.endsWith('.log')) {
-            continue;
-        }
         const bytes = readFileSync(file);
         for (const n of needles) {
             expect(bytes.includes(n), `${file} contains ${n.toString()}`).toBe(false);

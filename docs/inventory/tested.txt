@@ -32,6 +32,7 @@ DELETE /drive/shares/{shareID}
 DELETE /drive/shares/{shareID}/files/{linkID}/revisions/{revisionID}
 DELETE /drive/shares/{shareID}/trash
 DELETE /drive/shares/{shareID}/urls/{urlID}
+DELETE /drive/v2/favorites/{volumeID}/{linkID}
 DELETE /drive/v2/shares/{shareID}/external-invitations/{invitationID}
 DELETE /drive/v2/shares/{shareID}/invitations/{invitationID}
 DELETE /drive/v2/shares/{shareID}/members/{memberID}
@@ -121,6 +122,7 @@ GET /core/v4/organizations/keys/signature
 GET /core/v4/organizations/links
 GET /core/v4/organizations/logo/{logoId}
 GET /core/v4/organizations/members/without-recovery/count
+GET /core/v4/organizations/scim
 GET /core/v4/organizations/settings
 GET /core/v4/organizations/sharing-policy
 GET /core/v4/organizations/sso
@@ -195,12 +197,14 @@ GET /drive/v2/activity
 GET /drive/v2/activity/settings
 GET /drive/v2/checklist/get-started
 GET /drive/v2/devices
+GET /drive/v2/favorites
 GET /drive/v2/migration/nextcloud
 GET /drive/v2/migration/nextcloud/file
 GET /drive/v2/office/ws
 GET /drive/v2/onboarding
 GET /drive/v2/onboarding/fresh-account
 GET /drive/v2/organization/watermark
+GET /drive/v2/recent
 GET /drive/v2/shared-bookmarks
 GET /drive/v2/sharedwithme
 GET /drive/v2/shares/external-invitations
@@ -324,6 +328,7 @@ POST /core/v4/organizations/keys/migrate
 POST /core/v4/organizations/links
 POST /core/v4/organizations/links/accept
 POST /core/v4/organizations/members/without-recovery/remind
+POST /core/v4/organizations/scim
 POST /core/v4/organizations/settings/logo
 POST /core/v4/reports/bug
 POST /core/v4/reports/sentry/api/{projectID}/envelope
@@ -483,6 +488,7 @@ PUT /core/v4/organizations/keys/activate
 PUT /core/v4/organizations/keys/signature
 PUT /core/v4/organizations/name
 PUT /core/v4/organizations/require2fa
+PUT /core/v4/organizations/scim
 PUT /core/v4/organizations/settings
 PUT /core/v4/organizations/settings/admin-optional-for-password-change
 PUT /core/v4/organizations/settings/logauth
@@ -545,6 +551,7 @@ PUT /drive/shares/{shareID}/trash/restore_multiple
 PUT /drive/shares/{shareID}/urls/{urlID}
 PUT /drive/urls/{token}/links/{linkID}/rename
 PUT /drive/v2/activity/settings
+PUT /drive/v2/favorites/{volumeID}/{linkID}
 PUT /drive/v2/migration/nextcloud
 PUT /drive/v2/organization/watermark
 PUT /drive/v2/shares/{shareID}/external-invitations/{invitationID}

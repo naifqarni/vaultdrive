@@ -163,3 +163,91 @@ func TestProxyCaddyfileForwardsTheSameRoutes(t *testing.T) {
 		}
 	}
 }
+
+// snippet returns a Caddyfile snippet's block, "(name) {" to its closing brace.
+func snippet(t *testing.T, file, name string) string {
+	t.Helper()
+	b, err := os.ReadFile(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := string(b)
+	start := strings.Index(text, "("+name+") {")
+	if start < 0 {
+		t.Fatalf("%s has no (%s) snippet", file, name)
+	}
+	depth := 0
+	for i := start; i < len(text); i++ {
+		switch text[i] {
+		case '{':
+			depth++
+		case '}':
+			depth--
+			if depth == 0 {
+				return text[start : i+1]
+			}
+		}
+	}
+	t.Fatalf("%s: (%s) is not closed", file, name)
+	return ""
+}
+
+// The office editor's headers (web/office/README.md, "Security") are the same everywhere it is
+// served, and keep their essentials: nothing loaded from or sent to another host, no plugins'
+// or analytics' hosts, and a frame-ancestors list.
+func TestOfficeEditorHeadersAreTheSameEverywhere(t *testing.T) {
+	want := snippet(t, "../web/Caddyfile", "office_headers")
+	for _, file := range []string{"Caddyfile", "proxy/Caddyfile"} {
+		if got := snippet(t, file, "office_headers"); got != want {
+			t.Errorf("%s: (office_headers) differs from web/Caddyfile's:\n%s\nwant:\n%s", file, got, want)
+		}
+	}
+	if got := snippet(t, "proxy/Caddyfile", "drive_frames"); got != snippet(t, "../web/Caddyfile", "drive_frames") {
+		t.Errorf("proxy/Caddyfile: (drive_frames) differs from web/Caddyfile's")
+	}
+	for _, directive := range []string{
+		"default-src 'none'", "connect-src 'self' blob: data:", "img-src 'self' blob: data:",
+		"font-src 'self' blob: data:", "frame-src 'self' blob:", "worker-src 'self' blob:",
+		"object-src 'none'", "form-action 'none'", "base-uri 'none'", "frame-ancestors 'self' {args[0]}",
+	} {
+		if !strings.Contains(want, directive) {
+			t.Errorf("(office_headers) lacks %q", directive)
+		}
+	}
+	csp := want[strings.Index(want, "Content-Security-Policy"):]
+	csp = csp[:strings.Index(csp, "\n")]
+	for _, field := range strings.Fields(csp) {
+		if strings.Contains(field, "://") || strings.HasPrefix(field, "https:") || strings.HasPrefix(field, "http:") || strings.HasPrefix(field, "*") {
+			t.Errorf("(office_headers) allows another host: %q", field)
+		}
+	}
+	// The editor page carries the same policy in a <meta>, for servers that send none.
+	page, err := os.ReadFile("../web/office/editor.html")
+	if err != nil {
+		t.Fatal(err)
+	}
+	meta := strings.TrimSuffix(strings.SplitN(strings.SplitN(csp, `"`, 2)[1], "; frame-ancestors", 2)[0], `"`)
+	if !strings.Contains(string(page), `content="`+meta+`"`) {
+		t.Errorf("web/office/editor.html: its <meta> policy differs from (office_headers):\n%s", meta)
+	}
+}
+
+// Every site that serves the editor's files sends those headers with them.
+func TestOfficeEditorFilesGetTheirHeaders(t *testing.T) {
+	for _, file := range []string{"Caddyfile", "proxy/Caddyfile", "../web/Caddyfile"} {
+		b, err := os.ReadFile(file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		lines := strings.Split(string(b), "\n")
+		for i, line := range lines {
+			handle := strings.Contains(line, "handle /assets/office/*") || strings.Contains(line, "handle @officefiles")
+			if !handle {
+				continue
+			}
+			if !strings.Contains(strings.Join(lines[i+1:min(i+3, len(lines))], "\n"), "import office_headers") {
+				t.Errorf("%s:%d: %q is not followed by `import office_headers`", file, i+1, strings.TrimSpace(line))
+			}
+		}
+	}
+}
