@@ -88,27 +88,6 @@ func TestTokenInfoLimits(t *testing.T) {
 	alice.ok("GET", "/drive/urls/"+token, nil) // the owner still can
 }
 
-// When the organization does not share outside itself, someone who leaves
-// it is taken out of what colleagues shared with them in their own drives.
-func TestLeaverLosesShareUnderInternalPolicy(t *testing.T) {
-	alice, _, carol, _, _, _ := newOrgWithMembers(t)
-	v, root := alice.bootstrap()
-	carol.bootstrap()
-	shareID := alice.newShare(v, alice.folder(v, root, "team"))
-	carol.ok("POST", "/drive/v2/shares/invitations/"+alice.invite(shareID, "carol@example.test", 6)+"/accept", J{"SessionKeySignature": "sks"})
-	other := alice.newShare(v, alice.folder(v, root, "later"))
-	alice.invite(other, "carol@example.test", 4)
-	alice.ok("PUT", "/core/v4/organizations/sharing-policy", J{"ExternalSharing": 2})
-
-	carol.ok("DELETE", "/core/v4/organizations/membership", nil)
-	if got := len(alice.ok("GET", "/drive/v2/shares/"+shareID+"/members", nil)["Members"].([]any)); got != 0 {
-		t.Fatalf("members after carol left: %d, want 0", got)
-	}
-	if got := len(alice.ok("GET", "/drive/v2/shares/"+other+"/invitations", nil)["Invitations"].([]any)); got != 0 {
-		t.Fatalf("invitations after carol left: %d, want 0", got)
-	}
-}
-
 // One address gets only so many invitation emails, however they are set
 // off, and the duplicate check ignores letter case.
 func TestInviteMailLimits(t *testing.T) {

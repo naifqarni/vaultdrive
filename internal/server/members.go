@@ -395,9 +395,6 @@ func (s *Server) leaveOrganization(c *ctx) (J, error) {
 		if err := stripOrgAccess(tx, m.id, c.userID); err != nil {
 			return err
 		}
-		if err := revokeLeaverShares(tx, m.id, c.userID, c.userID); err != nil {
-			return err
-		}
 		for _, q := range []string{`DELETE FROM org_members WHERE id=?`, `DELETE FROM org_unprivatizations WHERE member_id=?`, `DELETE FROM org_invited_members WHERE member_id=?`, `DELETE FROM org_role_assignments WHERE member_id=?`} {
 			if _, err := tx.Exec(q, m.memberID); err != nil {
 				return err
@@ -412,60 +409,6 @@ func (s *Server) leaveOrganization(c *ctx) (J, error) {
 		return nil, err
 	}
 	return J{}, nil
-}
-
-// revokeLeaverShares takes someone who leaves an organization, or is
-// removed from it, out of the shares in its members' drives when the
-// organization does not share outside itself (or only with linked
-// organizations, which the leaver's new one is not): they are now an
-// outsider, and the policy would refuse inviting them. Shared drives are
-// handed over separately (handOverOrgVolumes). With sharing open to anyone,
-// what colleagues shared with them stays, as an invitation would be allowed.
-// It runs before the membership row goes, while uid still counts as being
-// in the organization.
-func revokeLeaverShares(tx *sql.Tx, orgID, uid, actor string) error {
-	p, err := externalSharing(tx, orgID)
-	if err != nil {
-		return err
-	}
-	if p == sharingGuestsAndLinked {
-		return nil
-	}
-	const ofOrg = `share_id IN (SELECT s.id FROM shares s JOIN volumes v ON v.id=s.volume_id WHERE v.tenant_id=?1 AND v.user_id<>?2)`
-	type row struct{ id, shareID, email string }
-	rows, err := tx.Query(`SELECT id, share_id, email FROM members WHERE `+ofOrg+` AND user_id=?2`, orgID, uid)
-	if err != nil {
-		return err
-	}
-	var gone []row
-	for rows.Next() {
-		var r row
-		if err := rows.Scan(&r.id, &r.shareID, &r.email); err != nil {
-			rows.Close()
-			return err
-		}
-		gone = append(gone, r)
-	}
-	rows.Close()
-	if err := rows.Err(); err != nil {
-		return err
-	}
-	for _, r := range gone {
-		if _, err := tx.Exec(`DELETE FROM members WHERE id=?`, r.id); err != nil {
-			return err
-		}
-		if err := shareActivity(tx, r.shareID, activity{Action: actShareRemove, Actor: actor, Target: uid, Detail: r.email}); err != nil {
-			return err
-		}
-	}
-	res, err := tx.Exec(`DELETE FROM invitations WHERE `+ofOrg+` AND invitee_user_id=?2`, orgID, uid)
-	if err != nil {
-		return err
-	}
-	if n, _ := res.RowsAffected(); n > 0 || len(gone) > 0 {
-		return addUserEvent(tx, uid, userEventShare)
-	}
-	return nil
 }
 
 // ---- Members ----
@@ -1391,9 +1334,6 @@ func (s *Server) deleteMember(c *ctx) (J, error) {
 			// only taken out of the organization.
 			uid := r.userID.String
 			if err := stripOrgAccess(tx, org.id, uid); err != nil {
-				return err
-			}
-			if err := revokeLeaverShares(tx, org.id, uid, c.userID); err != nil {
 				return err
 			}
 			if err := addUserEvent(tx, uid, userEventOrg); err != nil {
