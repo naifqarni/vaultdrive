@@ -78,6 +78,14 @@ func (s *Server) loadSettings(userID string) (J, error) {
 	if err != nil {
 		return nil, err
 	}
+	// No password reset by email or text message: a stored Reset of 1 from
+	// an older version is reported as 0, so the clients don't count the
+	// recovery email as a way back into the account (updateEmailReset).
+	for _, k := range []string{"Email", "Phone"} {
+		if m, ok := out[k].(map[string]any); ok {
+			m["Reset"] = 0
+		}
+	}
 	out["2FA"] = tf
 	if e, ok := tf["Enabled"].(int); ok {
 		out["TOTP"] = e & twoFactorTOTP
@@ -214,7 +222,7 @@ func (s *Server) accountSettingsRoutes() {
 	})
 	s.handle("PUT /core/v4/settings/email", true, s.updateRecoveryEmail)
 	s.handle("PUT /core/v4/settings/email/notify", true, s.updateEmailFlag("Notify"))
-	s.handle("PUT /core/v4/settings/email/reset", true, s.updateEmailFlag("Reset"))
+	s.handle("PUT /core/v4/settings/email/reset", true, s.updateEmailReset)
 	s.handle("PUT /core/v4/settings/username", true, s.updateUsername)
 }
 
@@ -272,6 +280,34 @@ func (s *Server) updateEmailFlag(field string) handler {
 		email[field] = int(v)
 		return s.saveSetting(c.userID, "Email", email)
 	}
+}
+
+// updateEmailReset is "Allow recovery by email". The server has no password
+// reset by email (recoveryMethods offers the recovery phrase only), so it
+// can only be turned off.
+func (s *Server) updateEmailReset(c *ctx) (J, error) {
+	var req J
+	if err := c.body(&req); err != nil {
+		return nil, err
+	}
+	switch req["Reset"] {
+	case float64(0):
+	case float64(1):
+		return nil, errf(http.StatusUnprocessableEntity, codeNotAllowed,
+			"This server cannot reset a password by email. Use your recovery phrase instead.")
+	default:
+		return nil, errBadInput
+	}
+	cur, err := s.loadSettings(c.userID)
+	if err != nil {
+		return nil, err
+	}
+	email, _ := cur["Email"].(map[string]any)
+	if email == nil {
+		email = J{}
+	}
+	email["Reset"] = 0
+	return s.saveSetting(c.userID, "Email", email)
 }
 
 // updateUsername gives an account that signed up with an external email
