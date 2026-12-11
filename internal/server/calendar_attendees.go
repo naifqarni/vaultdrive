@@ -382,7 +382,7 @@ func (s *Server) inviteAttendee(c *ctx, q querier, e *calEvent, email, keyPacket
 	if g, err := guestHost(q, userID); err != nil || g != "" {
 		return err
 	}
-	if err := s.checkDirectShare(c, q, userID, e.SharedEventID); err != nil {
+	if err := s.checkCalendarShare(c, q, userID, e.CalendarID); err != nil {
 		var ae *apiError
 		if errors.As(err, &ae) {
 			return nil // outside the organization: the email invitation is all they get
@@ -395,8 +395,11 @@ func (s *Server) inviteAttendee(c *ctx, q querier, e *calEvent, email, keyPacket
 	}
 	args = append(args, userID)
 	var n int
+	// Only calendars of their own count: an attendee who is also a member
+	// of the organizer's calendar (shared with them) sees the organizer's
+	// event there, and still gets the invitation in their own calendar.
 	if err := q.QueryRow(`SELECT COUNT(*) FROM calendar_events WHERE (shared_event_id=? OR (uid=? AND `+same+`))
-		AND calendar_id IN (SELECT calendar_id FROM calendar_members WHERE user_id=?)`,
+		AND calendar_id IN (SELECT id FROM calendars WHERE owner_user_id=?)`,
 		args...).Scan(&n); err != nil {
 		return err
 	}

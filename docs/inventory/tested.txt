@@ -89,6 +89,7 @@ GET /calendar/v1/{calendarID}/members/all
 GET /calendar/v1/{calendarID}/modelevents/latest
 GET /calendar/v1/{calendarID}/modelevents/{eventID}
 GET /calendar/v1/{calendarID}/passphrases
+GET /calendar/v1/{calendarID}/urls
 GET /calendar/v1/{emailAddress}/busy-schedule
 GET /calendar/v2/{calendarID}/bootstrap
 GET /calendar/v4/events/latest
