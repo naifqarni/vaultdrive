@@ -81,9 +81,21 @@ docker exec nextcloud-certbot-1 certbot delete --cert-name vaultdrive-chat
 # Keycloak: delete client vaultdrive-chat in realm vaultdrive
 ```
 
+## Inside Drive, and one set of keys
+
+Drive's sidebar has a Chat entry whose page frames this Element ([docs/chat.md](../../docs/chat.md)).
+`element/vaultdrive/vaultdrive-keys.js` (loaded by index.html) asks Drive for the person's
+Matrix recovery key over `postMessage`; the first time, it makes one and gives it to Drive to
+keep, encrypted to the Drive user key (`/drive/v2/chat/recovery`). Any later browser is then
+verified and reads its message backup with no prompt. Opened on its own, chat behaves like
+plain Element.
+
+For the Keycloak sign-in page to show inside Drive's frame, run once:
+`./keycloak/allow-drive-frame.sh https://drive.ranlab.dev`.
+
 ## Not yet
 
-- Drive hands the chat recovery key to Element (design note, phase 3). Until then a person
-  who signs in on a second browser is asked to verify it or skip.
-- The Chat entry inside Drive and "Share to chat" (phase 2).
-- One space per vaultdrive organization (phase 4); today everyone shares one workspace.
+- "Share to chat" on Drive files.
+- One space per vaultdrive organization; today everyone shares one workspace.
+- New members can't read #general messages sent before they joined: Matrix shares message
+  keys only with members present at the time.
