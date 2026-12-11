@@ -73,6 +73,10 @@ jobs:
       - name: Build Drive, Account and Calendar
         if: steps.cache.outputs.cache-hit != 'true'
         working-directory: e2e
+        env:
+          # pkg.protontech.ch does not answer GitHub's runners; npmjs has the same
+          # tarballs, as in web/build.sh (README, "Requirements").
+          E2E_NO_PROTON_REGISTRY: "1"
         run: |
           npm install -g "pnpm@${{ steps.versions.outputs.pnpm }}"
           # Drive standalone (its own /login page), the Account app and Calendar.
