@@ -361,6 +361,7 @@ func (s *Server) updateShareURL(c *ctx) (J, error) {
 		}
 		u.Permissions = *req.Permissions
 	}
+	oldFlags := u.Flags
 	if req.Flags != nil {
 		u.Flags = *req.Flags
 	}
@@ -373,7 +374,20 @@ func (s *Server) updateShareURL(c *ctx) (J, error) {
 	if req.SRPModulusID != nil && *req.SRPModulusID != "" && *req.SRPModulusID != srpmod.ID {
 		return nil, errf(422, codeInvalidValue, "Unknown SRP modulus")
 	}
-	newPassword := req.SRPVerifier != nil && *req.SRPVerifier != "" && *req.SRPVerifier != u.Verifier
+	// A new verifier is a new password, except in a full save. The Drive SDK
+	// (and so the web app) sends every field on each save of the link's
+	// settings, the password fields with a fresh salt even when the password
+	// is the same, so treating that as a new password signed visitors out in
+	// the middle of a visit whenever the owner changed the expiry or the
+	// permissions. The server cannot read the password from the verifier, so
+	// in a full save it counts as new only when the custom password is added
+	// or removed (Flags). The Android and iOS apps send the password fields
+	// only when the password changes, and never the full set.
+	_, hasPerms := fields["Permissions"]
+	_, hasMax := fields["MaxAccesses"]
+	fullSave := hasPerms && hasTime && hasMax
+	newPassword := req.SRPVerifier != nil && *req.SRPVerifier != "" && *req.SRPVerifier != u.Verifier &&
+		(!fullSave || u.Flags != oldFlags)
 	set(&u.URLPasswordSalt, req.UrlPasswordSalt)
 	set(&u.SharePasswordSalt, req.SharePasswordSalt)
 	set(&u.Verifier, req.SRPVerifier)
