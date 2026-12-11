@@ -58,23 +58,11 @@ func (s *Server) newSessionWithUID(id, userID string) (uid, access, refresh stri
 	uid = id
 	access, refresh = newToken(), newToken()
 	err = s.st.Tx(func(tx *sql.Tx) error {
-		// A suspended account gets no session, however it signs in
-		// (password, fork, recovery or an admin's sign-in as a member).
-		var suspended int64
-		if err := tx.QueryRow(`SELECT suspended FROM users WHERE id=?`, userID).Scan(&suspended); err != nil {
+		// A suspended account, or a disabled member, gets no session,
+		// however it signs in (password, single sign-on, invitation link,
+		// fork, recovery or an admin's sign-in as a member).
+		if err := signInRefusal(tx, userID); err != nil {
 			return err
-		}
-		if suspended != 0 {
-			return errSuspended
-		}
-		// Neither does a member their organization disabled: disabling
-		// ends their sessions, and this keeps them from signing in again.
-		var disabled int
-		if err := tx.QueryRow(`SELECT COUNT(*) FROM org_members WHERE user_id=? AND state=?`, userID, memberStateDisabled).Scan(&disabled); err != nil {
-			return err
-		}
-		if disabled != 0 {
-			return errMemberDisabled
 		}
 		if _, err := tx.Exec(`DELETE FROM guest_sessions WHERE uid=?`, uid); err != nil {
 			return err

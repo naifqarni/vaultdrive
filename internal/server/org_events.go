@@ -50,6 +50,7 @@ var orgEventNames = map[string]struct {
 	"member.quota_change":                 {"User storage changed", 0},
 	"member.disable":                      {"User disabled", 0},
 	"member.enable":                       {"User enabled", 0},
+	"member.rename":                       {"User renamed", 0},
 	"member.roles_change":                 {"User permissions changed", 0},
 	"member.admin_sign_in":                {"Administrator signed in as user", 0},
 	"member.revoke_sessions":              {"User's sessions signed out", 0},
@@ -98,12 +99,34 @@ var orgEventNames = map[string]struct {
 	"drive.file_print":          {"File printed", 0},
 
 	"organization.watermark_change": {"Organization watermark changed", 0},
+	"organization.rename":           {"Organization renamed", 0},
+	"organization.logo_change":      {"Organization logo changed", 0},
+	"organization.logo_remove":      {"Organization logo removed", 0},
+	"organization.settings_change":  {"Organization settings changed", 0},
+	"drive.org_volume_rename":       {"Shared drive renamed", 0},
+	"drive.org_volume_delete":       {"Shared drive deleted", 0},
+
+	"drive.public_link_emails_change": {"People who may open a public link changed", 0},
+	"drive.public_link_code_sent":     {"Public link code sent", 0},
+	"drive.public_link_code_verified": {"Public link code entered", 0},
+	"drive.public_link_code_failed":   {"Wrong public link code entered", 0},
+	"drive.public_link_code_refused":  {"Public link code refused to an address not on the list", 0},
 
 	"operator.org_create":        {"Organization created by the server operator", 0},
 	"operator.org_invite_resent": {"Administrator's invitation sent again by the server operator", 0},
 	"operator.org_limits":        {"Limits changed by the server operator", 0},
 	"operator.org_sso":           {"Single sign-on set by the server operator", 0},
 	"operator.org_sso_removed":   {"Single sign-on removed by the server operator", 0},
+
+	"operator.org_suspend":        {"Organization suspended by the server operator", 0},
+	"operator.org_unsuspend":      {"Organization unsuspended by the server operator", 0},
+	"operator.org_domain":         {"Custom domain set by the server operator", 0},
+	"operator.org_domain_check":   {"Custom domain checked by the server operator", 0},
+	"operator.org_domain_removed": {"Custom domain removed by the server operator", 0},
+	"operator.user_suspend":       {"User suspended by the server operator", 0},
+	"operator.user_unsuspend":     {"User unsuspended by the server operator", 0},
+	"operator.user_quota":         {"User storage changed by the server operator", 0},
+	"operator.user_delete":        {"User deleted by the server operator", 0},
 }
 
 // orgEventName is the name of an action, also of one added after this list.

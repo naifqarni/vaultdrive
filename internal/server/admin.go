@@ -64,8 +64,9 @@ const (
 
 var errSuspended = errf(http.StatusUnprocessableEntity, codeAccountSuspended, "This account has been suspended by the server administrator")
 
-// errMemberDisabled answers a member whose organization disabled them.
-var errMemberDisabled = errf(http.StatusUnprocessableEntity, codeAccountSuspended, "Your organization has disabled this account")
+// errMemberDisabled answers a member whom their organization's
+// administrator disabled, until an administrator enables them again.
+var errMemberDisabled = errf(http.StatusUnprocessableEntity, codeAccountSuspended, "Your organization's administrator has disabled your account")
 
 // codeAccountSuspended is the code of Proton's "account disabled" answer.
 const codeAccountSuspended = 10003
@@ -487,15 +488,50 @@ func suspendUserTx(tx *sql.Tx, id string) error {
 	if _, err := tx.Exec(`UPDATE users SET suspended=? WHERE id=? AND suspended=0`, store.Now(), id); err != nil {
 		return err
 	}
+	return endUserSessionsTx(tx, id)
+}
+
+// endUserSessionsTx ends every session of an account, with the rows kept
+// beside each one, and drops the forks it approved that no app has pulled
+// yet.
+func endUserSessionsTx(tx querier, id string) error {
 	for _, q := range []string{
 		`DELETE FROM session_limits WHERE uid IN (SELECT uid FROM sessions WHERE user_id=?)`,
 		`DELETE FROM session_scope_2fa WHERE uid IN (SELECT uid FROM sessions WHERE user_id=?)`,
 		`DELETE FROM session_info WHERE uid IN (SELECT uid FROM sessions WHERE user_id=?)`,
 		`DELETE FROM sessions WHERE user_id=?`,
+		`DELETE FROM session_forks WHERE user_id=?`,
 	} {
 		if _, err := tx.Exec(q, id); err != nil {
 			return err
 		}
+	}
+	return nil
+}
+
+// signInRefusal says why an account may not hold a session, or nil when
+// it may: suspended by the server's operator, or a member whom their
+// organization's administrator disabled. Every way of getting a session
+// (password, single sign-on, recovery phrase, invitation link, fork, an
+// admin's sign-in as a member) and of keeping one (each request, each
+// refresh) asks it.
+func signInRefusal(q querier, userID string) error {
+	var suspended, state int64
+	err := q.QueryRow(`SELECT u.suspended, COALESCE(m.state, ?) FROM users u LEFT JOIN org_members m ON m.user_id=u.id WHERE u.id=?`,
+		memberStateEnabled, userID).Scan(&suspended, &state)
+	if err != nil {
+		return err
+	}
+	return refusalFor(suspended, state)
+}
+
+// refusalFor is signInRefusal for values already read.
+func refusalFor(suspended, memberState int64) error {
+	switch {
+	case suspended != 0:
+		return errSuspended
+	case memberState == memberStateDisabled:
+		return errMemberDisabled
 	}
 	return nil
 }

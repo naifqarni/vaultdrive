@@ -92,10 +92,12 @@ func (s *Server) authenticate(c *ctx) error {
 	}
 	// One read: the session, its previous token pair, and its limit.
 	var userID, tenantID, limit string
+	var suspended, memberState int64
 	var t sessionTokens
 	err := s.st.DB.QueryRowContext(c.Context(), `SELECT s.user_id, u.tenant_id, s.access_hash, s.access_expires, s.prev_access_hash, s.rotated_at, s.current_used,
-		COALESCE(l.kind,'') FROM sessions s JOIN users u ON u.id=s.user_id LEFT JOIN session_limits l ON l.uid=s.uid WHERE s.uid=?`, uid).
-		Scan(&userID, &tenantID, &t.accessHash, &t.accessExpires, &t.prevAccessHash, &t.rotatedAt, &t.currentUsed, &limit)
+		COALESCE(l.kind,''), u.suspended, COALESCE(m.state, ?) FROM sessions s JOIN users u ON u.id=s.user_id
+		LEFT JOIN session_limits l ON l.uid=s.uid LEFT JOIN org_members m ON m.user_id=s.user_id WHERE s.uid=?`, memberStateEnabled, uid).
+		Scan(&userID, &tenantID, &t.accessHash, &t.accessExpires, &t.prevAccessHash, &t.rotatedAt, &t.currentUsed, &limit, &suspended, &memberState)
 	if errors.Is(err, sql.ErrNoRows) {
 		return unauthorized
 	}
@@ -105,6 +107,12 @@ func (s *Server) authenticate(c *ctx) error {
 	ok, current := t.checkAccess(token, store.Now())
 	if !ok {
 		return unauthorized
+	}
+	// Suspending or disabling ends the account's sessions; one made in
+	// that very moment stops working here (session_tokens.go ends it at
+	// its next refresh).
+	if err := refusalFor(suspended, memberState); err != nil {
+		return err
 	}
 	if current {
 		s.markUsed(c.Context(), "sessions", uid, t)
