@@ -7,6 +7,7 @@ import (
 
 	"github.com/naifqarni/vaultdrive/internal/keycloak"
 	"github.com/naifqarni/vaultdrive/internal/server"
+	"github.com/naifqarni/vaultdrive/internal/store"
 )
 
 // The realm's groups set the Drive roles of the administrators the realm
@@ -65,10 +66,12 @@ func TestRealmGroupsAndRoles(t *testing.T) {
 	of := func(email string) state {
 		t.Helper()
 		var s state
-		if err := st.DB.QueryRow(`SELECT m.role, m.org_key_state, COALESCE((SELECT GROUP_CONCAT(role_id, ' ') FROM (SELECT role_id FROM org_role_assignments
-			WHERE member_id=m.id ORDER BY role_id)),'') FROM org_members m JOIN users u ON u.id=m.user_id WHERE u.name=?`, email).Scan(&s.role, &s.key, &s.roles); err != nil {
+		var id string
+		if err := st.DB.QueryRow(`SELECT m.id, m.role, m.org_key_state FROM org_members m JOIN users u ON u.id=m.user_id WHERE u.name=?`, email).
+			Scan(&id, &s.role, &s.key); err != nil {
 			t.Fatal(err)
 		}
+		s.roles = strings.Join(column(t, st, `SELECT role_id FROM org_role_assignments WHERE member_id=? ORDER BY role_id`, id), " ")
 		return s
 	}
 	memberID := func(email string) string {
@@ -151,16 +154,25 @@ func TestRealmGroupsAndRoles(t *testing.T) {
 	type team struct{ id, owner, name, members string }
 	teams := func() map[string]team {
 		t.Helper()
-		rows, err := st.DB.Query(`SELECT l.id, l.user_id, l.name, COALESCE((SELECT GROUP_CONCAT(email, ' ') FROM (SELECT email FROM contact_group_members
-			WHERE label_id=l.id ORDER BY email)),'') FROM labels l WHERE l.realm_group<>'' ORDER BY l.name`)
+		rows, err := st.DB.Query(`SELECT id, user_id, name FROM labels WHERE realm_group<>'' ORDER BY name`)
 		if err != nil {
 			t.Fatal(err)
 		}
-		defer rows.Close()
-		out := map[string]team{}
+		var list []team
 		for rows.Next() {
 			var tm team
-			rows.Scan(&tm.id, &tm.owner, &tm.name, &tm.members)
+			if err := rows.Scan(&tm.id, &tm.owner, &tm.name); err != nil {
+				t.Fatal(err)
+			}
+			list = append(list, tm)
+		}
+		if err := rows.Err(); err != nil {
+			t.Fatal(err)
+		}
+		rows.Close()
+		out := map[string]team{}
+		for _, tm := range list {
+			tm.members = strings.Join(column(t, st, `SELECT email FROM contact_group_members WHERE label_id=? ORDER BY email`, tm.id), " ")
 			out[tm.name] = tm
 		}
 		return out
@@ -317,4 +329,26 @@ func TestAdminDeviceApprovalSwitch(t *testing.T) {
 		J{"AuthDeviceID": id, "EncryptedSecret": "admin-ciphertext", "UserKeys": []J{{"ID": keyID, "PrivateKey": other}}}, 422, 2001)
 	alice.ok("POST", "/core/v4/members/"+memberID+"/devices/reset",
 		J{"AuthDeviceID": id, "EncryptedSecret": "admin-ciphertext", "UserKeys": []J{{"ID": keyID, "PrivateKey": arm}}})
+}
+
+// column reads one text column of a query's rows.
+func column(t *testing.T, st *store.Store, q string, args ...any) []string {
+	t.Helper()
+	rows, err := st.DB.Query(q, args...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	var out []string
+	for rows.Next() {
+		var v string
+		if err := rows.Scan(&v); err != nil {
+			t.Fatal(err)
+		}
+		out = append(out, v)
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
+	return out
 }
