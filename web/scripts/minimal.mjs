@@ -187,6 +187,17 @@ patch('applications/account/src/app/public-app/layout/LayoutFooter.tsx', 'footer
     ],
 ]);
 
+// A shared link's page, seen by people without an account: "Sign up" went to Proton's pricing page
+// and "Back to Homepage" (link not found) to Proton's Drive page, both on BRAND_DOMAIN's website.
+// They go to sign-up and to Drive instead.
+patch('applications/drive/src/app/utils/driveUrls.ts', "shared link page's sign-up and homepage buttons", [
+    ["export const DRIVE_LANDING_PAGE = getStaticURL('/drive');", "export const DRIVE_LANDING_PAGE = getAppHref('/', APPS.PROTONDRIVE);"],
+    [
+        "export const DRIVE_PRICING_PAGE = getStaticURL('/drive/pricing?product=drive');",
+        "export const DRIVE_PRICING_PAGE = getAppHref('/drive/signup', APPS.PROTONACCOUNT);",
+    ],
+]);
+
 // "Sign in with QR code" needs a signed-in Proton Mail mobile app to scan the code, and no such
 // app works with this server: the entries under "Trouble signing in?" and "Forgot password" and
 // the account setting that allows scanning go. The dropdown already skips an empty path.
