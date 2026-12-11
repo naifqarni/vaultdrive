@@ -74,6 +74,11 @@ machine is the admin. `vaultdrive user delete -name alice` removes an account (s
 it lists accounts and organizations with their storage, suspends, deletes and resizes
 accounts, and switches sign-up between open, invite only and closed.
 
+People can also delete their own account under Settings → Delete account, after entering
+their password. That works for an account that is not part of an organization with other
+members. A member of such an organization is told to ask the organization's administrators,
+and is named who they are.
+
 ## Settings
 
 Every setting can be given in three ways. The first one that is set wins:

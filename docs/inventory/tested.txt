@@ -181,6 +181,7 @@ GET /core/v4/users
 GET /core/v4/users/apps
 GET /core/v4/users/available
 GET /core/v4/users/availableExternal
+GET /core/v4/users/delete
 GET /core/v4/users/invitations
 GET /core/v4/users/invitations/{id}
 GET /core/v4/users/reset
@@ -597,6 +598,7 @@ PUT /core/v4/settings/username
 PUT /core/v4/settings/weekstart
 PUT /core/v4/settings/welcome
 PUT /core/v4/users/check
+PUT /core/v4/users/delete
 PUT /core/v4/users/lock
 PUT /core/v4/users/password
 PUT /core/v4/users/unlock

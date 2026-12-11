@@ -365,6 +365,31 @@ patch('applications/drive/src/app/photos/PhotosWithAlbums/EmptyPhotos.tsx', 'app
     [/"mt-10 mb-4 flex items-center justify-center gap-5"(\s*data-testid="photos-empty-page:mobile-apps")/, '"hidden"$1'],
 ]);
 
+// 5a. Delete account. The server deletes an account whose organization is its own and refuses one
+//     that shares an organization, naming who can remove it (account_delete.go). The check runs
+//     when the button is pressed, so a member reads that answer before typing a reason and a
+//     password. The server keeps no reason or feedback and has no support team, so the feedback
+//     box, the "too expensive" reason and the support ticket link go.
+patch('packages/components/containers/account/DeleteSection.tsx', 'delete account pre-check', [
+    [
+        "import { useConfig } from '@proton/app-context/useConfig';",
+        "import { useApi } from '@proton/app-context/useApi';\nimport { useConfig } from '@proton/app-context/useConfig';\nimport { canDelete } from '@proton/shared/lib/api/user';",
+    ],
+    ['    const { APP_NAME } = useConfig();', '    const { APP_NAME } = useConfig();\n    const api = useApi();'],
+    [
+        /(setVisionaryLossModal\(true\);\s*return;\s*\}\s*)setDeleteAccountModalOpen\(true\);(\s*\}\}\s*>)/,
+        '$1api(canDelete())\n                                .then(() => setDeleteAccountModalOpen(true))\n                                .catch(() => {});$2',
+    ],
+]);
+patch('packages/components/containers/account/DeleteAccountModal.tsx', 'deletion feedback and support link', [
+    [/\n\s*isAdmin && <Option title=\{c\('Option'\)\.t`It's too expensive`\} value=\{TOO_EXPENSIVE\} key=\{TOO_EXPENSIVE\} \/>,/, ''],
+    [
+        'const includeFeedback = !reasonsWhichIgnoreFeedback.includes(model.reason as ACCOUNT_DELETION_REASONS);',
+        'const includeFeedback = false && !reasonsWhichIgnoreFeedback.includes(model.reason as ACCOUNT_DELETION_REASONS);',
+    ],
+    [/\n\s*<p className="text-sm color-weak mt-0">\s*\{\s*\/\/ translator: Full sentence: "This message won't reach the support team[\s\S]*?<\/p>/, ''],
+]);
+
 // 6. Calendar: the Calendar app (applications/calendar) and the calendar parts of the settings
 //    (packages/calendar-settings, packages/settings/src/containers/calendar, which the Account app
 //    renders). Proton's other products, plans, offers, app promotions, Zoom, Proton Meet and the
