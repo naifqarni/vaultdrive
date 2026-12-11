@@ -65,6 +65,17 @@ func (s *Server) listFavorites(c *ctx) (J, error) {
 		}
 		ok := f.state.Valid && f.state.Int64 == stateActive
 		if ok {
+			// Inside a trashed folder: hidden like a trashed item, and kept
+			// for when the folder is restored.
+			trashed, err := inTrash(s.st.DB, f.volumeID, f.linkID)
+			if err != nil {
+				return nil, err
+			}
+			if trashed {
+				continue
+			}
+		}
+		if ok {
 			if ok, err = s.canRead(rights, s.st.DB, c.userID, f.volumeID, f.linkID); err != nil {
 				return nil, err
 			}
@@ -130,7 +141,8 @@ func (s *Server) removeFavorite(c *ctx) (J, error) {
 // listRecent lists the files the caller opened lately (as the web app
 // reports them, POST /drive/recently-accessed-items) and the files that
 // changed lately in their own files, newest first. Time is the later of the
-// two. Trashed files, and files the caller can no longer read, are left out.
+// two. Trashed files, files in a trashed folder, and files the caller can no
+// longer read, are left out.
 func (s *Server) listRecent(c *ctx) (J, error) {
 	type item struct {
 		volumeID, linkID string
@@ -183,6 +195,12 @@ func (s *Server) listRecent(c *ctx) (J, error) {
 			break
 		}
 		ok, err := s.canRead(rights, s.st.DB, c.userID, it.volumeID, it.linkID)
+		if err == nil && ok {
+			// A file in a trashed folder is in the trash too.
+			var trashed bool
+			trashed, err = inTrash(s.st.DB, it.volumeID, it.linkID)
+			ok = !trashed
+		}
 		if err != nil {
 			return nil, err
 		}
@@ -191,6 +209,19 @@ func (s *Server) listRecent(c *ctx) (J, error) {
 		}
 	}
 	return J{"Items": out}, nil
+}
+
+// inTrash reports whether a link or one of the folders above it is trashed:
+// trashing a folder leaves what is inside it as it was, but all of it is
+// in the trash with the folder.
+func inTrash(q querier, volumeID, linkID string) (bool, error) {
+	var n int
+	err := q.QueryRow(`WITH RECURSIVE up(id, parent, state, d) AS (
+		SELECT id, parent_id, state, 0 FROM links WHERE volume_id=?1 AND id=?2
+		UNION ALL SELECT l.id, l.parent_id, l.state, up.d+1 FROM links l JOIN up ON l.id=up.parent
+		WHERE l.volume_id=?1 AND up.d<1000)
+		SELECT COUNT(*) FROM up WHERE state=?3`, volumeID, linkID, stateTrashed).Scan(&n)
+	return n > 0, err
 }
 
 // sortRecent orders items newest first, then by id.

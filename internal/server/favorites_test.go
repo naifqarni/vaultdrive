@@ -170,3 +170,44 @@ func TestRecent(t *testing.T) {
 		t.Fatalf("bob's recent after unsharing: %v", l)
 	}
 }
+
+// Trashing a folder puts what is inside it in the trash too: its files leave
+// Recent and Favorites with it, and come back when it is restored.
+func TestRecentAndFavoritesLeaveOutTrashedFolders(t *testing.T) {
+	c, v, root := setup(t)
+	vp := "/drive/v2/volumes/" + v
+	dir := c.folder(v, root, "dir")
+	sub := c.folder(v, dir, "sub")
+	inside, _, _ := c.smallFile(v, sub, "inside.txt")
+	outside, _, _ := c.smallFile(v, root, "outside.txt")
+	c.ok("POST", "/drive/recently-accessed-items", J{"RecentlyAccessedItems": []J{{"VolumeID": v, "LinkID": inside, "AccessTime": 10}}})
+	for _, id := range []string{sub, inside, outside} {
+		c.ok("PUT", "/drive/v2/favorites/"+v+"/"+id, nil)
+	}
+	recent := func() []string { return linkIDsOf(c.ok("GET", "/drive/v2/recent", nil), "Items") }
+	favs := func() []string { return linkIDsOf(c.ok("GET", "/drive/v2/favorites", nil), "Favorites") }
+	has := func(l []string, id string) bool {
+		for _, x := range l {
+			if x == id {
+				return true
+			}
+		}
+		return false
+	}
+	if r, f := recent(), favs(); !has(r, inside) || !has(f, inside) || !has(f, sub) {
+		t.Fatalf("before trash: recent %v favorites %v", r, f)
+	}
+
+	c.ok("POST", vp+"/trash_multiple", J{"LinkIDs": []string{dir}})
+	if r := recent(); has(r, inside) || !has(r, outside) {
+		t.Fatalf("recent lists a file of a trashed folder: %v", r)
+	}
+	if f := favs(); has(f, inside) || has(f, sub) || !has(f, outside) {
+		t.Fatalf("favorites list items of a trashed folder: %v", f)
+	}
+
+	c.ok("PUT", vp+"/trash/restore_multiple", J{"LinkIDs": []string{dir}})
+	if r, f := recent(), favs(); !has(r, inside) || !has(f, inside) || !has(f, sub) {
+		t.Fatalf("after restore: recent %v favorites %v", r, f)
+	}
+}
