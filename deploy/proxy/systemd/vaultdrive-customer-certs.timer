@@ -1,0 +1,9 @@
+[Unit]
+Description=Give new vaultdrive customer web addresses a certificate every minute
+
+[Timer]
+OnBootSec=1min
+OnUnitActiveSec=1min
+
+[Install]
+WantedBy=timers.target

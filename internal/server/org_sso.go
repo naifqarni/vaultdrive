@@ -31,8 +31,8 @@ func (s *Server) ssoStatus(ctx context.Context, orgID string) (J, error) {
 		return nil, err
 	}
 	out := J{"SSO": nil, "Ready": orgKey.Valid && fpSig.Valid, "CallbackPath": "/api/auth/sso/callback", "CallbackURL": ""}
-	if s.cfg.PublicURL != "" {
-		out["CallbackURL"] = ssoRedirectURI(appURLFrom(strings.TrimRight(s.cfg.PublicURL, "/"), "account"))
+	if base := s.orgSiteURLOrServer(ctx, orgID); base != "" {
+		out["CallbackURL"] = ssoRedirectURI(appURLFrom(base, "account"))
 	}
 	p, err := scanSSOProvider(s.st.DB.QueryRowContext(ctx, `SELECT `+ssoProviderColumns+` FROM sso_providers WHERE org_id=?`, orgID))
 	if errors.Is(err, sql.ErrNoRows) {
