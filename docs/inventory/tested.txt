@@ -68,6 +68,7 @@ GET /auth/v4/sessions/local/key
 GET /auth/v4/sessions/uuid
 GET /calendar/v1
 GET /calendar/v1/booking
+GET /calendar/v1/directory
 GET /calendar/v1/events
 GET /calendar/v1/invitations
 GET /calendar/v1/timezones
