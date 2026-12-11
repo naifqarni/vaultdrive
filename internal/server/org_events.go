@@ -95,6 +95,7 @@ var orgEventNames = map[string]struct {
 	"drive.file_print":          {"File printed", 0},
 
 	"organization.watermark_change": {"Organization watermark changed", 0},
+	"organization.audit_retention":  {"Audit log retention changed", 0},
 
 	"operator.org_create":        {"Organization created by the server operator", 0},
 	"operator.org_invite_resent": {"Administrator's invitation sent again by the server operator", 0},
@@ -125,11 +126,12 @@ func (s *Server) orgEventRoutes() {
 	s.rawRoute("GET /account/organization/events/export/organization", s.exportOrgEvents)
 	s.handle("GET /account/organization/events/auth", true, s.listOrgAuthEvents)
 	s.handle("PUT /core/v4/organizations/settings/logauth", true, s.setOrgLogAuth)
+	s.handle("PUT /core/v4/organizations/settings/audit-retention", true, s.setOrgAuditRetention)
 	s.handle("DELETE /logs/organization/auth", true, func(c *ctx) (J, error) {
 		if _, err := c.requireOrgAdmin(); err != nil {
 			return nil, err
 		}
-		return nil, errf(http.StatusUnprocessableEntity, codeNotAllowed, "The audit log of an organization cannot be wiped. Entries are removed when they pass the server's retention time.")
+		return nil, errf(http.StatusUnprocessableEntity, codeNotAllowed, "The audit log of an organization cannot be wiped. Entries are removed when they pass the organization's retention time.")
 	})
 }
 

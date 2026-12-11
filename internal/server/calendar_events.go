@@ -1470,6 +1470,14 @@ func (s *Server) calendarModelEvents(c *ctx) (J, error) {
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
+	// Retention deleted entries after this cursor (retention.go): reload.
+	// Read after the page, so a deletion meanwhile is noticed.
+	if floor, err := eventFloor(s.st.DB, calendarSyncLog.prefix, calID); err != nil {
+		return nil, err
+	} else if since < floor {
+		res["CalendarModelEventID"], res["Refresh"] = latest, calRefreshAll
+		return res, nil
+	}
 	res["CalendarModelEventID"], res["More"] = strconv.FormatInt(last, 10), more
 	sort.Ints(order)
 	for _, kind := range order {

@@ -84,7 +84,6 @@ exists in one part and not in the next.
 | Gap | Evidence |
 |---|---|
 | The audit log has no reader | Two `INSERT`s into `audit_events`; nothing reads it |
-| No log is ever trimmed | No clean-up of `events`, `user_events`, `activity`, `audit_events` |
 | No single sign-on | `GET /core/v4/saml/configs` answers an empty list; `/auth/v4/devices` is refused on purpose |
 | Directory provisioning (SCIM) | Users only: assign, deactivate, remove (docs/admin.md). No groups |
 | Custom domains are checked once | An organization's base domain (`org_domains.go`) is verified by an operator-run DNS check; nothing re-checks it, and sessions are not tied to the host they signed in on, only sign-in is (`mayUseHost`) |

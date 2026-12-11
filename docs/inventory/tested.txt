@@ -519,6 +519,7 @@ PUT /core/v4/organizations/require2fa
 PUT /core/v4/organizations/scim
 PUT /core/v4/organizations/settings
 PUT /core/v4/organizations/settings/admin-optional-for-password-change
+PUT /core/v4/organizations/settings/audit-retention
 PUT /core/v4/organizations/settings/logauth
 PUT /core/v4/organizations/sharing-policy
 PUT /core/v4/organizations/sso
