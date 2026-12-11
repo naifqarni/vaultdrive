@@ -210,8 +210,6 @@ func notifyCalendarUsers(q querier, calendarID string, kind, action int, id stri
 // calendarEventHook describes one event written by events/sync, for the
 // attendee and invitation code (calendar_collab.go). Raw is the Event object
 // of the sync request as the client sent it.
-//
-//nolint:unused // called by events/sync (calendar_events.go) as it lands
 type calendarEventHook struct {
 	CalendarID, EventID, SharedEventID, UID, MemberID string
 	Created                                           bool
@@ -220,8 +218,6 @@ type calendarEventHook struct {
 
 // calendarSyncHooks let calendar_collab.go act inside the events/sync
 // transaction. A nil hook does nothing.
-//
-//nolint:unused // called by events/sync (calendar_events.go) as it lands
 var calendarSyncHooks struct {
 	// onEventSaved runs after an event was created or updated.
 	onEventSaved func(c *ctx, q querier, ev calendarEventHook) error

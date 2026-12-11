@@ -22,8 +22,16 @@ func (c *client) firstAddressID() string {
 // passphrase, and the passphrase split into a key packet and a data packet.
 func calendarSetupBody(t testing.TB, addressID string) J {
 	t.Helper()
-	pass := randBytes(32)
-	_, armoredKey := lockedKey(t.(*testing.T), "calendar@example.test", pass)
+	body, _, _ := calendarSetupKey(t, addressID)
+	return body
+}
+
+// calendarSetupKey is calendarSetupBody with the calendar key, unlocked,
+// and its passphrase.
+func calendarSetupKey(t testing.TB, addressID string) (body J, key *crypto.Key, pass []byte) {
+	t.Helper()
+	pass = randBytes(32)
+	key, armoredKey := lockedKey(t.(*testing.T), "calendar@example.test", pass)
 	encKey, err := crypto.GenerateKey("address", "address@example.test", "x25519", 0)
 	if err != nil {
 		t.Fatal(err)
@@ -45,7 +53,7 @@ func calendarSetupBody(t testing.TB, addressID string) J {
 	return J{"AddressID": addressID, "Signature": armSig, "PrivateKey": armoredKey, "Passphrase": J{
 		"KeyPacket":  base64.StdEncoding.EncodeToString(split.GetBinaryKeyPacket()),
 		"DataPacket": base64.StdEncoding.EncodeToString(split.GetBinaryDataPacket()),
-	}}
+	}}, key, pass
 }
 
 // newCalendar creates and sets up a calendar the way the web client does on
