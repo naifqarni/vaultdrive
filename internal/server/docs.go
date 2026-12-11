@@ -316,6 +316,44 @@ func docLocked(q querier, d rts.Doc) (bool, error) {
 	return n > 0, err
 }
 
+// copyDocumentData gives a copied document the content of the original: one
+// commit holding the original's newest commit and the updates not yet folded
+// into it. The copy keeps the original's content key, so the client reads the
+// same updates. Comment threads stay with the original.
+func copyDocumentData(tx *sql.Tx, fromVolume, fromLink, toVolume, toLink string) error {
+	from, to := rts.Doc{VolumeID: fromVolume, LinkID: fromLink}, rts.Doc{VolumeID: toVolume, LinkID: toLink}
+	_, data, _, err := latestCommit(tx, from)
+	if err != nil {
+		return err
+	}
+	commit := &rts.Commit{}
+	if data != nil {
+		if commit, err = rts.UnmarshalCommit(data); err != nil {
+			return err
+		}
+	}
+	rows, err := tx.Query(`SELECT data FROM doc_updates WHERE volume_id=? AND link_id=? ORDER BY seq`, from.VolumeID, from.LinkID)
+	if err != nil {
+		return err
+	}
+	for rows.Next() {
+		var u []byte
+		if err := rows.Scan(&u); err != nil {
+			rows.Close()
+			return err
+		}
+		commit.Updates = append(commit.Updates, u)
+	}
+	if err := errors.Join(rows.Err(), rows.Close()); err != nil {
+		return err
+	}
+	if len(commit.Updates) == 0 {
+		return nil // a document nobody wrote in yet
+	}
+	_, err = insertCommit(tx, to, commit)
+	return err
+}
+
 // deleteDocumentData removes everything the Docs API stored for a link.
 func deleteDocumentData(tx *sql.Tx, volumeID, linkID string) error {
 	for _, q := range []string{
