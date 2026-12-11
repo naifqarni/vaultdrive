@@ -419,11 +419,24 @@ in the background. An account that has its keys is left alone, so later sign-ins
 A step that fails is tried again at the next sign-in. Old keys are kept.
 
 The app has the key password after a sign-in but not the login password, which the key routes
-ask for. So for 15 minutes after a sign-in (`users.pq_upgrade_until`) the server takes the
-account's **first** v6 user key, the token re-encryption once that key exists, and each
-address's **first** v6 key without the password. Any other key still needs it. A stolen access
-token in that window could add a first v6 key of its own; that is the same exposure as the
-password scope a fresh sign-in has on Proton, and it is closed once the real keys exist.
+ask for. So for 15 minutes after a sign-in the server takes the account's **first** v6 user key,
+the token re-encryption to that key, and each address's **first** v6 key without the password.
+Any other key still needs it. The window is narrow on purpose:
+
+- It belongs to the session that signed in (`session_info.pq_upgrade_until`) and to sessions
+  forked from it, which is how Drive gets its session from the Account app. Another session of
+  the same account, such as a stolen one, gains nothing when the user signs in somewhere. A
+  session that still owes its second factor reaches none of the key routes.
+- A token re-encryption passes only as the upgrade's own step: the primary user key is a v6 key
+  of the profile, every new key packet is addressed to it, and the token is not encrypted to it
+  yet. So each token passes once; replacing it again needs the password.
+- A v6 user or address key must be a key of the account's crypto profile
+  (`docs/crypto-cnsa.md`), with the password too. A v6 key of the other profile, or one with no
+  post-quantum algorithm, is refused (422, code 2011).
+
+A stolen access token of the session that just signed in could still add a first v6 key of its
+own before the real client does; that is the same exposure as the password scope a fresh sign-in
+has on Proton, and it is closed once the real keys exist.
 
 The server (`internal/server/keys_pqc.go`) serves each step:
 

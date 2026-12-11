@@ -1,0 +1,238 @@
+package server_test
+
+import (
+	"encoding/base64"
+	"testing"
+
+	"github.com/ProtonMail/gopenpgp/v2/crypto"
+	pgp3 "github.com/ProtonMail/gopenpgp/v3/crypto"
+	"github.com/ProtonMail/gopenpgp/v3/profile"
+
+	"github.com/naifqarni/vaultdrive/internal/account"
+	"github.com/naifqarni/vaultdrive/internal/server"
+)
+
+// aliceKeyPass is the key password of newAlice's account.
+func aliceKeyPass(t *testing.T, c *client) []byte {
+	t.Helper()
+	salts := c.ok("GET", "/core/v4/keys/salts", nil)["KeySalts"].([]any)
+	keySalt, _ := base64.StdEncoding.DecodeString(salts[0].(J)["KeySalt"].(string))
+	keyPass, err := account.KeyPassphrase([]byte("correct horse"), keySalt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return keyPass
+}
+
+// reencryptedToken re-encrypts an address key's token to a user key, the way the
+// upgrade's last step does: a new key packet for the same session key and a
+// new signature. open is a key ring that opens the token as it is now.
+func reencryptedToken(t *testing.T, c *client, open *crypto.KeyRing, to *pgp3.Key, addressKeyID string) J {
+	t.Helper()
+	var armored string
+	for _, a := range c.ok("GET", "/core/v4/addresses", nil)["Addresses"].([]any) {
+		for _, k := range a.(J)["Keys"].([]any) {
+			if k.(J)["ID"] == addressKeyID {
+				armored = k.(J)["Token"].(string)
+			}
+		}
+	}
+	msg, err := crypto.NewPGPMessageFromArmored(armored)
+	if err != nil {
+		t.Fatal(err)
+	}
+	split, _ := msg.SplitMessage()
+	sk, err := open.DecryptSessionKey(split.GetBinaryKeyPacket())
+	if err != nil {
+		t.Fatal(err)
+	}
+	plain, err := open.Decrypt(msg, nil, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	enc, _ := pgp3.PGP().Encryption().Recipient(to).New()
+	kp, err := enc.EncryptSessionKey(pgp3.NewSessionKeyFromToken(sk.Key, sk.Algo))
+	if err != nil {
+		t.Fatal(err)
+	}
+	signer, _ := pqc.Sign().SigningKey(to).Detached().New()
+	sig, _ := signer.Sign(plain.GetBinary(), pgp3.Armor)
+	return J{"AddressKeyID": addressKeyID, "KeyPacket": base64.StdEncoding.EncodeToString(kp), "Signature": string(sig)}
+}
+
+// TestPostQuantumWindowIsPerSession: the passwordless upgrade window belongs
+// to the session that signed in and to its forks. Another session of the
+// same account (a stolen one, say) gains nothing when the user signs in.
+func TestPostQuantumWindowIsPerSession(t *testing.T) {
+	c, st := newAlice(t)
+	const email = "alice@example.test"
+	keyPass := aliceKeyPass(t, c)
+	c.ok("PUT", "/core/v4/settings/flags", J{"SupportPgpV6Keys": 1})
+	addrID := c.ok("GET", "/core/v4/addresses", nil)["Addresses"].([]any)[0].(J)["ID"].(string)
+
+	// An older session, long past its own window.
+	old := c.as(c.uid, c.tok)
+	if _, err := st.DB.Exec(`UPDATE session_info SET pq_upgrade_until=0`); err != nil {
+		t.Fatal(err)
+	}
+	// The user signs in again, elsewhere.
+	if status, res := c.login("alice", "correct horse"); status != 200 {
+		t.Fatalf("login: %v", res)
+	}
+	if old.uid == c.uid {
+		t.Fatal("the second sign-in reused the session")
+	}
+	pqUser := pqKey(t, email)
+	userKey := J{"Primary": 1, "PrivateKey": lockPQ(t, pqUser, keyPass)}
+	old.refused("POST", "/core/v4/keys/user", userKey, 403, 9101)
+	old.refused("POST", "/core/v4/keys/address", pqAddressKey(t, pqUser, addrID, email, 1), 403, 9101)
+
+	// A fork of the new session (Drive, handed over by the Account app)
+	// carries the window; a fork of the old one does not.
+	fork := func(parent *client) *client {
+		sel := parent.ok("POST", "/auth/v4/sessions/forks", J{"Payload": "", "ChildClientID": "web-drive", "Independent": 0})["Selector"].(string)
+		pulled := parent.as("", "").ok("GET", "/auth/v4/sessions/forks/"+sel, nil)
+		return parent.as(pulled["UID"].(string), pulled["AccessToken"].(string))
+	}
+	fork(old).refused("POST", "/core/v4/keys/user", userKey, 403, 9101)
+	drive := fork(c)
+	drive.ok("POST", "/core/v4/keys/user", userKey)
+	old.refused("POST", "/core/v4/keys/address", pqAddressKey(t, pqUser, addrID, email, 1), 403, 9101)
+	drive.ok("POST", "/core/v4/keys/address", pqAddressKey(t, pqUser, addrID, email, 1))
+}
+
+// TestPostQuantumTokenUpgradeOnce: without the password, the sign-in window
+// lets an address key token be re-encrypted to the new primary user key, once.
+// It does not let a session replace tokens with key packets for another key,
+// or replace a token that is already encrypted to the primary user key.
+func TestPostQuantumTokenUpgradeOnce(t *testing.T) {
+	c, _ := newAlice(t)
+	const email = "alice@example.test"
+	const password = "correct horse"
+	keyPass := aliceKeyPass(t, c)
+	userKey, err := c.unlockUserKey(password)
+	if err != nil {
+		t.Fatal(err)
+	}
+	userKR, _ := crypto.NewKeyRing(userKey)
+	addr := c.ok("GET", "/core/v4/addresses", nil)["Addresses"].([]any)[0].(J)
+	v4KeyID := addr["Keys"].([]any)[0].(J)["ID"].(string)
+	c.ok("PUT", "/core/v4/settings/flags", J{"SupportPgpV6Keys": 1})
+
+	// Before the account has its v6 user key there is nothing to upgrade to.
+	stranger := pqKey(t, email)
+	c.refused("PUT", "/core/v4/keys/tokens", J{"AddressKeyTokens": []J{reencryptedToken(t, c, userKR, stranger, v4KeyID)}}, 403, 9101)
+
+	pqUser := pqKey(t, email)
+	c.ok("POST", "/core/v4/keys/user", J{"Primary": 1, "PrivateKey": lockPQ(t, pqUser, keyPass)})
+
+	// A key packet for a key that is not the primary user key: the address
+	// key would be lost to the account (or handed to whoever holds that key).
+	c.refused("PUT", "/core/v4/keys/tokens", J{"AddressKeyTokens": []J{reencryptedToken(t, c, userKR, stranger, v4KeyID)}}, 403, 9101)
+	// Another account's address key.
+	c.refused("PUT", "/core/v4/keys/tokens", J{"AddressKeyTokens": []J{{"AddressKeyID": "nope",
+		"KeyPacket": reencryptedToken(t, c, userKR, pqUser, v4KeyID)["KeyPacket"], "Signature": reencryptedToken(t, c, userKR, pqUser, v4KeyID)["Signature"]}}}, 403, 9101)
+
+	// The upgrade's own step passes, once.
+	good := reencryptedToken(t, c, userKR, pqUser, v4KeyID)
+	c.ok("PUT", "/core/v4/keys/tokens", J{"AddressKeyTokens": []J{good}})
+	c.refused("PUT", "/core/v4/keys/tokens", J{"AddressKeyTokens": []J{good}}, 403, 9101)
+
+	// With the password it is the user's call, as before.
+	c.ok("PUT", "/core/v4/users/password", c.proof(password))
+	c.ok("PUT", "/core/v4/keys/tokens", J{"AddressKeyTokens": []J{good}})
+}
+
+// TestCryptoProfileEnforced: a v6 user or address key must be a key of the
+// account's crypto profile, with the password too. A key of the other
+// profile, or a v6 key without post-quantum algorithms, is refused.
+func TestCryptoProfileEnforced(t *testing.T) {
+	const email = "alice@example.test"
+	const password = "correct horse"
+	classicV6 := func(t *testing.T) *pgp3.Key {
+		t.Helper()
+		k, err := pgp3.PGPWithProfile(profile.RFC9580()).KeyGeneration().AddUserId(email, email).New().GenerateKey()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if k.GetVersion() != 6 {
+			t.Fatalf("generated a v%d key", k.GetVersion())
+		}
+		return k
+	}
+	for _, tc := range []struct {
+		profile     string
+		good, other func(*testing.T, string) *pgp3.Key
+	}{
+		{server.CryptoProfileStandard, pqKey, cnsaKey},
+		{server.CryptoProfileCNSA, cnsaKey, pqKey},
+	} {
+		t.Run(tc.profile, func(t *testing.T) {
+			c, st := newAliceWith(t, server.Config{CryptoProfile: tc.profile})
+			keyPass := aliceKeyPass(t, c)
+			addrID := c.ok("GET", "/core/v4/addresses", nil)["Addresses"].([]any)[0].(J)["ID"].(string)
+			c.ok("PUT", "/core/v4/settings/flags", J{"SupportPgpV6Keys": 1})
+			c.ok("PUT", "/core/v4/users/password", c.proof(password))
+
+			for name, k := range map[string]*pgp3.Key{"other profile": tc.other(t, email), "no post-quantum algorithm": classicV6(t)} {
+				c.refused("POST", "/core/v4/keys/user", J{"Primary": 1, "PrivateKey": lockPQ(t, k, keyPass)}, 422, 2011)
+				addrKey := pqAddressKey(t, tc.good(t, email), addrID, email, 1)
+				addrKey["PrivateKey"] = lockPQ(t, k, []byte("token"))
+				if status, res := c.call("POST", "/core/v4/keys/address", addrKey); status != 422 || res["Code"] != float64(2011) {
+					t.Fatalf("address key, %s: %d %v", name, status, res)
+				}
+			}
+			var n int
+			if err := st.DB.QueryRow(`SELECT (SELECT COUNT(*) FROM user_keys WHERE key_version=6) + (SELECT COUNT(*) FROM address_keys WHERE key_version=6)`).Scan(&n); err != nil || n != 0 {
+				t.Fatalf("v6 keys stored: %d %v", n, err)
+			}
+
+			user := tc.good(t, email)
+			c.ok("POST", "/core/v4/keys/user", J{"Primary": 1, "PrivateKey": lockPQ(t, user, keyPass)})
+			addrKey := pqAddressKey(t, user, addrID, email, 1)
+			addrKey["PrivateKey"] = lockPQ(t, tc.good(t, email), []byte("token"))
+			c.ok("POST", "/core/v4/keys/address", addrKey)
+		})
+	}
+}
+
+// TestUserKeyVersionFollowsKey: a password change stores every user key
+// again under its ID; the server's record of each key's version stays right.
+func TestUserKeyVersionFollowsKey(t *testing.T) {
+	c, st := newAlice(t)
+	const email = "alice@example.test"
+	const password = "correct horse"
+	keyPass := aliceKeyPass(t, c)
+	c.ok("PUT", "/core/v4/settings/flags", J{"SupportPgpV6Keys": 1})
+	pqUser := pqKey(t, email)
+	c.ok("POST", "/core/v4/keys/user", J{"Primary": 1, "PrivateKey": lockPQ(t, pqUser, keyPass)})
+
+	var keys []J
+	for _, k := range c.ok("GET", "/core/v4/users", nil)["User"].(J)["Keys"].([]any) {
+		keys = append(keys, J{"ID": k.(J)["ID"], "PrivateKey": k.(J)["PrivateKey"]})
+	}
+	salt := base64.StdEncoding.EncodeToString(make([]byte, 16))
+	body := c.proof(password)
+	body["KeySalt"], body["UserKeys"] = salt, keys
+	c.ok("PUT", "/core/v4/keys/private", body)
+	rows, err := st.DB.Query(`SELECT private_key, key_version FROM user_keys`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	n := 0
+	for rows.Next() {
+		var arm string
+		var v int
+		if err := rows.Scan(&arm, &v); err != nil {
+			t.Fatal(err)
+		}
+		if got := keyVersionOf(t, arm); got != v {
+			t.Fatalf("key_version %d for a v%d key", v, got)
+		}
+		n++
+	}
+	if n != 2 {
+		t.Fatalf("%d user keys", n)
+	}
+}

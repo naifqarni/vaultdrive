@@ -42,6 +42,16 @@ import (
 // the login password, so for pqUpgradeWindow after a sign-in the server takes
 // the account's first v6 user key, the token re-encryption and each address's
 // first v6 key without the password. Further keys still need it.
+//
+// The window belongs to the session that signed in (and the sessions forked
+// from it, which is how Drive gets its session from the Account app), not to
+// the account: another session of the same user, such as a stolen one, gains
+// nothing from the user signing in somewhere. A session that still owes its
+// second factor reaches none of these routes.
+//
+// Every v6 user or address key must be a key of the account's crypto profile
+// (crypto_profile.go), with or without the password: a v6 key of another
+// profile, or one with no post-quantum algorithm at all, is refused.
 
 func (s *Server) postQuantumRoutes() {
 	s.cryptoProfileRoutes()
@@ -55,32 +65,33 @@ func (s *Server) postQuantumRoutes() {
 // post-quantum keys are taken without the password.
 const pqUpgradeWindow = 15 * time.Minute
 
-// openPQUpgrade starts the window after a sign-in.
-func (s *Server) openPQUpgrade(userID string) error {
-	_, err := s.st.DB.Exec(`UPDATE users SET pq_upgrade_until=? WHERE id=?`, time.Now().Add(pqUpgradeWindow).Unix(), userID)
+// openPQUpgrade starts the window for the session that just signed in.
+func (s *Server) openPQUpgrade(uid string) error {
+	_, err := s.st.DB.Exec(`UPDATE session_info SET pq_upgrade_until=? WHERE uid=?`, time.Now().Add(pqUpgradeWindow).Unix(), uid)
 	return err
 }
 
-// pqUpgradeOpen reports whether the user signed in within pqUpgradeWindow.
-func pqUpgradeOpen(q querier, userID string) (bool, error) {
+// inheritPQUpgrade gives a forked session what is left of its parent's
+// window: the Account app signs in and hands Drive a fork, and Drive runs
+// the upgrade. A fork of a session whose window has closed gets none.
+func (s *Server) inheritPQUpgrade(parentUID, uid string) error {
+	_, err := s.st.DB.Exec(`UPDATE session_info SET pq_upgrade_until=COALESCE((SELECT p.pq_upgrade_until FROM session_info p WHERE p.uid=?1), 0)
+		WHERE uid=?2`, parentUID, uid)
+	return err
+}
+
+// pqUpgradeOpen reports whether the session signed in (or was forked from a
+// session that signed in) within pqUpgradeWindow.
+func pqUpgradeOpen(q querier, uid string) (bool, error) {
 	var until int64
-	if err := q.QueryRow(`SELECT pq_upgrade_until FROM users WHERE id=?`, userID).Scan(&until); err != nil {
+	err := q.QueryRow(`SELECT pq_upgrade_until FROM session_info WHERE uid=?`, uid).Scan(&until)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
 		return false, err
 	}
 	return until >= time.Now().Unix(), nil
-}
-
-// firstV6Key reports whether the account has no v6 user key yet (addressID
-// "") or the address has no v6 key yet.
-func firstV6Key(q querier, userID, addressID string) (bool, error) {
-	var n int
-	var err error
-	if addressID == "" {
-		err = q.QueryRow(`SELECT COUNT(*) FROM user_keys WHERE user_id=? AND key_version=6`, userID).Scan(&n)
-	} else {
-		err = q.QueryRow(`SELECT COUNT(*) FROM address_keys WHERE address_id=? AND key_version=6`, addressID).Scan(&n)
-	}
-	return n == 0, err
 }
 
 // firstKeyOfProfile reports whether a key of post-quantum profile would be
@@ -141,7 +152,7 @@ func (s *Server) passwordOrPQUpgrade(c *ctx, p srpProof, armoredKey, addressID s
 	if err != nil || profile != want {
 		return perr
 	}
-	open, err := pqUpgradeOpen(s.st.DB, c.userID)
+	open, err := pqUpgradeOpen(s.st.DB, c.uid)
 	if err != nil || !open {
 		return perr
 	}
@@ -160,6 +171,135 @@ const addressKeyOrder = "k.is_primary DESC, k.key_version DESC"
 // keyVersion is the OpenPGP version of a key: 4, or 6 for post-quantum keys.
 func keyVersion(k *crypto.Key) int {
 	return k.GetEntity().PrimaryKey.Version
+}
+
+// requireProfileKey refuses a v6 user or address key that is not a key of
+// the user's crypto profile: the organization's choice, else the server's.
+// Keys of the other profile that the account already holds keep working; new
+// ones are not taken, so that an organization on the CNSA profile cannot be
+// given weaker keys (and no account a v6 key without post-quantum
+// algorithms, which would be listed first, ahead of its v4 key).
+func (s *Server) requireProfileKey(q querier, userID, armoredKey string) error {
+	info, err := cryptocompat.InspectKey(armoredKey)
+	if err != nil {
+		return errf(http.StatusUnprocessableEntity, codeInvalidValue, "Invalid private key")
+	}
+	if info.Version != 6 {
+		return nil
+	}
+	tenant, err := userOrgID(q, userID)
+	if err != nil {
+		return err
+	}
+	want, _, err := s.effectiveCryptoProfile(q, tenant)
+	if err != nil {
+		return err
+	}
+	if keyProfile(info) != want {
+		return errf(http.StatusUnprocessableEntity, codeNotAllowed,
+			"Post-quantum keys of this account must use the "+want+" profile")
+	}
+	return nil
+}
+
+// primaryUserKeyIDs returns the OpenPGP key IDs (primary key and subkeys) of
+// the user's primary user key, when that key is a v6 key of the user's
+// crypto profile, and nil otherwise.
+func (s *Server) primaryUserKeyIDs(q querier, userID string) ([]uint64, error) {
+	var armored string
+	err := q.QueryRow(`SELECT private_key FROM user_keys WHERE user_id=? AND is_primary=1 ORDER BY id LIMIT 1`, userID).Scan(&armored)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	if s.requireProfileKey(q, userID, armored) != nil {
+		return nil, nil
+	}
+	if info, err := cryptocompat.InspectKey(armored); err != nil || info.Version != 6 {
+		return nil, nil
+	}
+	ids, err := cryptocompat.KeyIDs(armored)
+	if err != nil {
+		return nil, nil
+	}
+	return ids, nil
+}
+
+// tokenUpgradeAllowed reports whether a token re-encryption may pass without
+// the password in the sign-in window. It is the last step of the upgrade and
+// nothing else: the primary user key is a v6 key of the profile, every new
+// key packet is addressed to it, and no token named is encrypted to it yet.
+// So each token passes once per new user key; after that, replacing it (and
+// with it the only way to open the address key) needs the password again.
+func (s *Server) tokenUpgradeAllowed(c *ctx, tokens []struct{ AddressKeyID, KeyPacket, Signature string }) (bool, error) {
+	open, err := pqUpgradeOpen(s.st.DB, c.uid)
+	if err != nil || !open {
+		return false, err
+	}
+	primary, err := s.primaryUserKeyIDs(s.st.DB, c.userID)
+	if err != nil || len(primary) == 0 {
+		return false, err
+	}
+	toPrimary := func(ids []uint64) (all, any bool) {
+		all = len(ids) > 0
+		for _, id := range ids {
+			found := false
+			for _, p := range primary {
+				found = found || (id != 0 && id == p)
+			}
+			all = all && found
+			any = any || found
+		}
+		return
+	}
+	for _, t := range tokens {
+		kp, err := base64.StdEncoding.DecodeString(t.KeyPacket)
+		if err != nil {
+			return false, nil
+		}
+		ids, err := cryptocompat.KeyPacketRecipients(kp)
+		if err != nil {
+			return false, nil
+		}
+		if all, _ := toPrimary(ids); !all {
+			return false, nil
+		}
+		var token string
+		err = s.st.DB.QueryRow(`SELECT k.token FROM address_keys k JOIN addresses a ON a.id=k.address_id
+			WHERE k.id=? AND a.user_id=?`, t.AddressKeyID, c.userID).Scan(&token)
+		if errors.Is(err, sql.ErrNoRows) {
+			return false, nil
+		}
+		if err != nil {
+			return false, err
+		}
+		raw, err := cryptocompat.Dearmor(token, cryptocompat.ArmorMessage)
+		if err != nil {
+			return false, nil
+		}
+		current, err := cryptocompat.KeyPacketRecipients(raw)
+		if err != nil {
+			return false, nil
+		}
+		if _, any := toPrimary(current); any {
+			return false, nil
+		}
+	}
+	return true, nil
+}
+
+// armoredKeyVersion is keyVersion of an armored key, for the routes that
+// store a user key under an existing ID (a new password, a reset): the
+// key_version column follows the key that is stored. A key that does not
+// parse counts as v4; those routes refuse it before they get here.
+func armoredKeyVersion(armored string) int {
+	k, err := crypto.NewKeyFromArmored(armored)
+	if err != nil {
+		return 4
+	}
+	return keyVersion(k)
 }
 
 func errV6NotEnabled() error {
@@ -257,6 +397,9 @@ func (s *Server) createUserKey(c *ctx) (J, error) {
 	if err := s.passwordOrPQUpgrade(c, body.srpProof, body.PrivateKey, ""); err != nil {
 		return nil, err
 	}
+	if err := s.requireProfileKey(s.st.DB, c.userID, body.PrivateKey); err != nil {
+		return nil, err
+	}
 	id := store.NewID()
 	primary := body.Primary
 	err = s.st.TxContext(c.Context(), func(tx *sql.Tx) error {
@@ -295,7 +438,8 @@ func (s *Server) createUserKey(c *ctx) (J, error) {
 // user key. Each entry carries a new key packet for the token's data packet,
 // which does not change, and a new signature over the token. A bad key
 // packet would leave the address key unreadable, so this needs the password
-// as well, or the sign-in window once the account has its v6 user key.
+// as well, or the sign-in window for the upgrade's own re-encryption
+// (tokenUpgradeAllowed).
 func (s *Server) replaceAddressKeyTokens(c *ctx) (J, error) {
 	var body struct {
 		AddressKeyTokens []struct{ AddressKeyID, KeyPacket, Signature string }
@@ -306,9 +450,10 @@ func (s *Server) replaceAddressKeyTokens(c *ctx) (J, error) {
 	}
 	if _, err := s.requirePassword(c, body.srpProof); err != nil {
 		// The upgrade re-encrypts the tokens to the v6 user key it just made.
-		open, oerr := pqUpgradeOpen(s.st.DB, c.userID)
-		noV6, ferr := firstV6Key(s.st.DB, c.userID, "")
-		if oerr != nil || ferr != nil || !open || noV6 || body.SRPSession != "" {
+		if body.SRPSession != "" {
+			return nil, err
+		}
+		if ok, oerr := s.tokenUpgradeAllowed(c, body.AddressKeyTokens); oerr != nil || !ok {
 			return nil, err
 		}
 	}

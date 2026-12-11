@@ -563,7 +563,7 @@ func replaceUserKeys(tx *sql.Tx, userID string, keys []userKeyInput) error {
 	}
 	seen := map[string]bool{}
 	for _, k := range keys {
-		res, err := tx.Exec(`UPDATE user_keys SET private_key=? WHERE id=? AND user_id=?`, k.PrivateKey, k.ID, userID)
+		res, err := tx.Exec(`UPDATE user_keys SET private_key=?, key_version=? WHERE id=? AND user_id=?`, k.PrivateKey, armoredKeyVersion(k.PrivateKey), k.ID, userID)
 		if err != nil {
 			return err
 		}
