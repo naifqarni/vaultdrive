@@ -1,6 +1,10 @@
 package server
 
-import "context"
+import (
+	"context"
+
+	"github.com/naifqarni/vaultdrive/internal/officerelay"
+)
 
 // SetMaxPendingSRP lowers the cap on pending SRP challenges for a test and
 // returns a function that restores it.
@@ -26,3 +30,7 @@ var ClientName = clientName
 func (s *Server) EnqueueMail(ctx context.Context, kind, to, subject, body string) (int64, error) {
 	return s.enqueueMail(ctx, kind, to, subject, body)
 }
+
+// OfficeHub exposes the office co-editing relay, for tests to shorten its
+// timings before the first connection.
+func (s *Server) OfficeHub() *officerelay.Hub { return s.office }

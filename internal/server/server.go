@@ -232,6 +232,12 @@ type Server struct {
 	// emailCodes holds sign-up email verification codes by address
 	// (email_verify.go).
 	emailCodes map[string]*emailCode
+	// chatBot is the chat server's admin bot (its Matrix user ID), once the
+	// chat server has said who it is (chat.go, chatReserved).
+	chatBotMu sync.Mutex
+	chatBot   string
+	// chatBackfilled: every account has its chat name (chat_reconcile.go).
+	chatBackfilled bool
 	// answered keeps recently accepted or rejected invitations readable for
 	// a moment (see invitation_answered.go).
 	answered answeredInvitations
@@ -648,6 +654,7 @@ func (s *Server) registerRoutes() {
 	s.sharingRoutes()
 	s.activityRoutes()  // a vaultdrive extension, see activity.go
 	s.chatRoutes()      // a vaultdrive extension, see chat.go
+	s.chatShareRoutes() // sharing Drive files in Conversations, see chat_share.go
 	s.watermarkRoutes() // a vaultdrive extension, see watermark.go
 	s.nextcloudRoutes() // a vaultdrive extension, see nextcloud.go
 	s.favoriteRoutes()  // a vaultdrive extension, see favorites.go

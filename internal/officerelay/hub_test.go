@@ -2,6 +2,7 @@ package officerelay
 
 import (
 	"encoding/json"
+	"errors"
 	"strings"
 	"sync"
 	"testing"
@@ -35,7 +36,7 @@ func testHub() (*Hub, *fakeClock) {
 type frame map[string]any
 
 func newConn(user string, write bool) *conn {
-	return &conn{m: Member{User: user, Name: user, Write: write}, out: make(chan []byte, 64), drop: func() {}}
+	return &conn{m: Member{User: user, Name: user, Write: write}, out: make(chan []byte, 64), drop: func(string) {}}
 }
 
 func next(t *testing.T, c *conn) frame {
@@ -222,7 +223,7 @@ func TestOfficeSlowConsumerDropped(t *testing.T) {
 	k := Key{"v", "l"}
 	a := newConn("a", true)
 	dropped := 0
-	slow := &conn{m: Member{User: "s"}, out: make(chan []byte, 1), drop: func() { dropped++ }}
+	slow := &conn{m: Member{User: "s"}, out: make(chan []byte, 1), drop: func(string) { dropped++ }}
 	rm := h.join(k, slow) // the welcome fills its queue
 	h.join(k, a)
 	next(t, a)
@@ -252,5 +253,182 @@ func TestOfficeToken(t *testing.T) {
 		if _, err := VerifyToken(secret, bad); err == nil {
 			t.Fatalf("accepted %q", bad)
 		}
+	}
+}
+
+// One user cannot exhaust the server's memory: connections per room and per
+// user are capped, and so is the total held in all rooms' logs.
+func TestOfficeLimits(t *testing.T) {
+	h, clk := testHub()
+	h.MaxRoomConns, h.MaxUserConns, h.MaxTotalLogBytes = 2, 3, 20
+	h.Retention = time.Hour
+	k1, k2, k3 := Key{"v", "1"}, Key{"v", "2"}, Key{"v", "3"}
+
+	a1, b1 := newConn("a", true), newConn("b", true)
+	r1 := h.join(k1, a1)
+	if r1 == nil || h.join(k1, b1) == nil {
+		t.Fatal("a room refused its first connections")
+	}
+	if h.join(k1, newConn("c", true)) != nil {
+		t.Fatal("a full room took another connection")
+	}
+	a2, a3 := newConn("a", true), newConn("a", true)
+	r2, r3 := h.join(k2, a2), h.join(k3, a3)
+	if r2 == nil || r3 == nil {
+		t.Fatal("a user was refused under their limit")
+	}
+	if h.join(Key{"v", "4"}, newConn("a", true)) != nil {
+		t.Fatal("a user went over their connection limit")
+	}
+	// Leaving frees the place, in the room and for the user.
+	h.leave(r1, a1)
+	if h.join(k1, newConn("c", true)) == nil {
+		t.Fatal("a place in the room was not freed")
+	}
+	a4 := newConn("a", true)
+	if h.join(Key{"v", "4"}, a4) == nil {
+		t.Fatal("the user's place was not freed")
+	}
+
+	// 20 bytes of log in all: 8 + 8 fit, the third message does not, in
+	// whichever room.
+	for _, c := range []*conn{a2, a3} {
+		for len(c.out) > 0 {
+			<-c.out
+		}
+	}
+	send(h, r2, a2, frame{"t": "m", "d": "QUJDRA=="})
+	send(h, r3, a3, frame{"t": "m", "d": "QUJDRA=="})
+	if next(t, a2)["t"] != "m" || next(t, a3)["t"] != "m" {
+		t.Fatal("edits under the limit were refused")
+	}
+	send(h, r2, a2, frame{"t": "m", "d": "QUJDRA=="})
+	if f := next(t, a2); f["code"] != ErrLogFull {
+		t.Fatalf("over the total: %v", f)
+	}
+	// A checkpoint frees its room's share.
+	send(h, r3, a3, frame{"t": "cp", "rev": "r", "seq": 1})
+	next(t, a3)
+	send(h, r2, a2, frame{"t": "m", "d": "QUJDRA=="})
+	if f := next(t, a2); f["t"] != "m" || f["seq"] != 2.0 {
+		t.Fatalf("after the checkpoint: %v", f)
+	}
+	// So does dropping an abandoned room.
+	send(h, r3, a3, frame{"t": "m", "d": "QUJD"})
+	if f := next(t, a3); f["t"] != "m" || h.totalLog.Load() != 20 {
+		t.Fatalf("filling up: %v, %d", f, h.totalLog.Load())
+	}
+	h.leave(r2, a2)
+	clk.add(2 * time.Hour)
+	h.Sweep()
+	if h.totalLog.Load() != 4 {
+		t.Fatalf("an abandoned room's log still counts: %d", h.totalLog.Load())
+	}
+}
+
+// A connection's rights are read again: when it sends an edit or a
+// checkpoint, and from time to time.
+func TestOfficeRecheck(t *testing.T) {
+	h, clk := testHub()
+	h.WriteRecheck = 5 * time.Second
+	k := Key{"v", "l"}
+	var mu sync.Mutex
+	write, err, asked := true, error(nil), 0
+	check := func() (bool, error) {
+		mu.Lock()
+		defer mu.Unlock()
+		asked++
+		return write, err
+	}
+	set := func(w bool, e error) {
+		mu.Lock()
+		write, err = w, e
+		mu.Unlock()
+	}
+	closedWith := ""
+	a, b := newConn("a", true), newConn("b", true)
+	a.check, a.checked = check, clk.Now()
+	a.drop = func(reason string) { closedWith = reason }
+	rm := h.join(k, a)
+	h.join(k, b)
+	for _, c := range []*conn{a, b} {
+		for len(c.out) > 0 {
+			<-c.out
+		}
+	}
+
+	// Within WriteRecheck of the last reading, an edit does not ask again.
+	send(h, rm, a, frame{"t": "m", "d": "QQ=="})
+	if asked != 0 || next(t, b)["t"] != "m" {
+		t.Fatalf("asked %d times", asked)
+	}
+	next(t, a)
+	// A failing check (a busy database) changes nothing.
+	clk.add(6 * time.Second)
+	set(false, errors.New("busy"))
+	send(h, rm, a, frame{"t": "m", "d": "QQ=="})
+	if asked != 1 || next(t, b)["t"] != "m" || closedWith != "" {
+		t.Fatalf("after a failed check: asked %d, closed %q", asked, closedWith)
+	}
+	next(t, a)
+	// But not for ever: after five checks in a row with no answer the
+	// connection is closed.
+	f := newConn("f", true)
+	fclosed := ""
+	f.check, f.checked = check, clk.Now()
+	f.drop = func(reason string) { fclosed = reason }
+	for i := 1; i <= maxFailedChecks; i++ {
+		if ok := h.recheck(f, 0); ok != (i < maxFailedChecks) {
+			t.Fatalf("failed check %d: goes on %v", i, ok)
+		}
+	}
+	if fclosed != closeRevoked {
+		t.Fatalf("after failed checks: closed %q", fclosed)
+	}
+	mu.Lock()
+	asked = 1
+	mu.Unlock()
+	// An editor who may no longer write: the edit and the checkpoint are
+	// dropped, the connection closed, and nothing more is taken from it.
+	set(false, nil)
+	send(h, rm, a, frame{"t": "m", "d": "QQ=="})
+	send(h, rm, a, frame{"t": "cp", "rev": "r", "seq": 1})
+	if closedWith != closeRevoked || asked != 2 {
+		t.Fatalf("closed %q, asked %d", closedWith, asked)
+	}
+	empty(t, b)
+	empty(t, a)
+	if rm.seq != 2 || rm.cp.Seq != 0 {
+		t.Fatalf("the room changed: seq %d, checkpoint %d", rm.seq, rm.cp.Seq)
+	}
+
+	// The periodic check closes a connection whose user lost the file.
+	closedWith = ""
+	v := newConn("v", false)
+	v.check, v.checked = check, clk.Now()
+	v.drop = func(reason string) { closedWith = reason }
+	h.join(k, v)
+	if !h.recheck(v, 0) || closedWith != "" {
+		t.Fatal("a viewer who may still read was closed")
+	}
+	set(false, ErrRevoked)
+	if h.recheck(v, 0) || closedWith != closeRevoked {
+		t.Fatalf("a revoked viewer stays: %q", closedWith)
+	}
+
+	// A checkpoint must name a revision the caller vouches for.
+	w := newConn("w", true)
+	w.validRev = func(rev string) bool { return rev == "good" }
+	h.join(k, w)
+	for len(w.out) > 0 {
+		<-w.out
+	}
+	send(h, rm, w, frame{"t": "cp", "rev": "other-file", "seq": 1})
+	if f := next(t, w); f["code"] != ErrBadCheckpoint {
+		t.Fatalf("a checkpoint for an unknown revision: %v", f)
+	}
+	send(h, rm, w, frame{"t": "cp", "rev": "good", "seq": 1})
+	if f := next(t, w); f["t"] != "cp" || f["rev"] != "good" {
+		t.Fatalf("a good checkpoint: %v", f)
 	}
 }
