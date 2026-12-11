@@ -64,7 +64,7 @@ const (
 var errBadTimeRange = errf(http.StatusUnprocessableEntity, codeInvalidValue, "Invalid time range")
 
 // queryInt reads an optional integer query parameter in [lo, hi].
-func queryInt(v url.Values, name string, def, lo, hi int64) (int64, error) {
+func busyQueryInt(v url.Values, name string, def, lo, hi int64) (int64, error) {
 	raw := v.Get(name)
 	if raw == "" {
 		return def, nil
@@ -87,8 +87,8 @@ func queryWindow(v url.Values) (start, end int64, err error) {
 	return start, end, nil
 }
 
-// calEvent is one calendar_events row as the window queries read it.
-type calEvent struct {
+// busyEvent is one calendar_events row as the window queries read it.
+type busyEvent struct {
 	ID            string
 	Event         calrecur.Event
 	Notifications sql.NullString
@@ -100,7 +100,7 @@ type calEvent struct {
 // event) ends at or after lo, and the single edits replacing an occurrence
 // in the window (so that the series' occurrence is dropped even when the
 // edit moved it elsewhere).
-func calendarEventsInWindow(ctx context.Context, q *sql.DB, calendarID string, lo, hi int64) ([]calEvent, error) {
+func calendarEventsInWindow(ctx context.Context, q *sql.DB, calendarID string, lo, hi int64) ([]busyEvent, error) {
 	rows, err := q.QueryContext(ctx, `SELECT id, uid, start_time, end_time, start_timezone, end_timezone, full_day,
 		COALESCE(rrule,''), recurrence_id, exdates, notifications FROM calendar_events
 		WHERE calendar_id=?1 AND (
@@ -111,9 +111,9 @@ func calendarEventsInWindow(ctx context.Context, q *sql.DB, calendarID string, l
 		return nil, err
 	}
 	defer rows.Close()
-	var out []calEvent
+	var out []busyEvent
 	for rows.Next() {
-		var e calEvent
+		var e busyEvent
 		var fullDay int
 		var recurrenceID sql.NullInt64
 		var exdates string
@@ -197,15 +197,15 @@ func (s *Server) busySchedule(c *ctx) (J, error) {
 	if end-start > busyMaxWindow {
 		return nil, errBadTimeRange
 	}
-	typ, err := queryInt(v, "Type", -1, calrecur.TypePartialDayIn, calrecur.TypeFullDayBefore)
+	typ, err := busyQueryInt(v, "Type", -1, calrecur.TypePartialDayIn, calrecur.TypeFullDayBefore)
 	if err != nil {
 		return nil, err
 	}
-	page, err := queryInt(v, "Page", 0, 0, 1<<20)
+	page, err := busyQueryInt(v, "Page", 0, 0, 1<<20)
 	if err != nil {
 		return nil, err
 	}
-	pageSize, err := queryInt(v, "PageSize", busyPageSize, 0, busyPageSize)
+	pageSize, err := busyQueryInt(v, "PageSize", busyPageSize, 0, busyPageSize)
 	if err != nil {
 		return nil, err
 	}
@@ -313,7 +313,7 @@ func (s *Server) calendarAlarms(c *ctx) (J, error) {
 	if err != nil {
 		return nil, err
 	}
-	pageSize, err := queryInt(v, "PageSize", alarmPageSize, 1, alarmPageSize)
+	pageSize, err := busyQueryInt(v, "PageSize", alarmPageSize, 1, alarmPageSize)
 	if err != nil {
 		return nil, err
 	}

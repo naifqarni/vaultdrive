@@ -3,6 +3,7 @@ package server
 import (
 	"database/sql"
 	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"strconv"
 	"strings"
@@ -55,7 +56,6 @@ func (s *Server) calendarSharingRoutes() {
 	s.handle("GET /calendar/v1/{calendarID}/members", true, s.queryCalendarMembers)
 	s.handle("GET /calendar/v1/{calendarID}/members/all", true, s.allCalendarMembers)
 	s.handle("POST /calendar/v1/{calendarID}/members", true, s.addCalendarMembers)
-	s.handle("PUT /calendar/v1/{calendarID}/members/{memberID}", true, s.updateCalendarMember)
 	s.handle("PUT /calendar/v1/{calendarID}/members/{memberID}/permission", true, s.updateCalendarMemberPermission)
 	s.handle("DELETE /calendar/v1/{calendarID}/members/{memberID}", true, s.removeCalendarMember)
 	s.handle("GET /calendar/v1/invitations", true, s.myCalendarInvitations)
@@ -68,6 +68,24 @@ func (s *Server) calendarSharingRoutes() {
 }
 
 func init() {
+	// PUT calendar/v1/{calendarID}/members/{memberID} on someone else's
+	// member (core serves the caller's own): an administrator changes
+	// their Permissions. The PassphraseKeyPacket is not needed: the member
+	// keeps their copy of the passphrase.
+	calendarUpdateOtherMember = func(c *ctx, q querier, _, target *calMember, body map[string]json.RawMessage) (J, error) {
+		var perms int
+		raw, ok := body["Permissions"]
+		if !ok || json.Unmarshal(raw, &perms) != nil {
+			return nil, errCalendarPermission
+		}
+		if err := setCalendarMemberPermissions(c, q, target.CalendarID, target, perms); err != nil {
+			return nil, err
+		}
+		if err := addCalendarUserEvent(q, target.UserID, userEventCalendarMember, calActionUpdate, target.ID); err != nil {
+			return nil, err
+		}
+		return J{"Member": calendarMemberJSON(target)}, nil
+	}
 	calendarDeleteHooks = append(calendarDeleteHooks, func(q querier, calendarID string) error {
 		_, err := q.Exec(`DELETE FROM calendar_invitations WHERE calendar_id=?`, calendarID)
 		return err
@@ -159,8 +177,6 @@ func calendarInvitationsJSON(list []*calInvitation) []J {
 // calendarPassphraseInvitationsJSON lists the invitations that carry a
 // passphrase, as the Invitations of a passphrase (Passphrase.Invitations in
 // GET calendar/v1/{id}/passphrases and bootstrap).
-//
-//nolint:unused // for calendar_core.go's passphrase JSON as it lands
 func calendarPassphraseInvitationsJSON(q querier, passphraseID string) ([]J, error) {
 	list, err := calInvitations(q, `i.passphrase_id=?`, passphraseID)
 	if err != nil {
@@ -382,7 +398,7 @@ func (s *Server) inviteCalendarMember(c *ctx, tx *sql.Tx, me *calMember, calID, 
 
 // setCalendarMemberPermissions changes another member's permissions; the
 // caller must be an administrator, and the owner keeps theirs.
-func setCalendarMemberPermissions(c *ctx, tx *sql.Tx, calID string, target *calMember, perms int) error {
+func setCalendarMemberPermissions(c *ctx, tx querier, calID string, target *calMember, perms int) error {
 	if _, err := c.calendarMember(tx, calID, calPermAdmin); err != nil {
 		return err
 	}
@@ -397,80 +413,6 @@ func setCalendarMemberPermissions(c *ctx, tx *sql.Tx, calID string, target *calM
 	}
 	target.Permissions = perms
 	return nil
-}
-
-// updateCalendarMember changes a member: the caller's own member's view of
-// the calendar (Name, Description, Color, Display), or, for an
-// administrator, another member's Permissions.
-func (s *Server) updateCalendarMember(c *ctx) (J, error) {
-	calID, memberID := c.r.PathValue("calendarID"), c.r.PathValue("memberID")
-	var req struct {
-		Name, Description, Color, PassphraseKeyPacket *string
-		Display, Permissions                          *int
-	}
-	if err := c.body(&req); err != nil {
-		return nil, err
-	}
-	var out J
-	err := s.st.TxContext(store.WithLocks(c.Context(), calendarLocks(c, calID)...), func(tx *sql.Tx) error {
-		if _, err := c.calendarMember(tx, calID, 0); err != nil {
-			return err
-		}
-		m, err := calendarMemberByID(tx, calID, memberID)
-		if err != nil {
-			return err
-		}
-		if m.UserID != c.userID {
-			if req.Permissions == nil {
-				return errCalendarPermission
-			}
-			if err := setCalendarMemberPermissions(c, tx, calID, m, *req.Permissions); err != nil {
-				return err
-			}
-		} else if err := updateOwnCalendarMember(tx, m, req.Name, req.Description, req.Color, req.Display); err != nil {
-			return err
-		}
-		if err := addCalendarUserEvent(tx, m.UserID, userEventCalendarMember, calActionUpdate, m.ID); err != nil {
-			return err
-		}
-		out = calendarMemberJSON(m)
-		return nil
-	})
-	if err != nil {
-		return nil, err
-	}
-	return J{"Member": out}, nil
-}
-
-func updateOwnCalendarMember(tx *sql.Tx, m *calMember, name, description, color *string, display *int) error {
-	if name != nil {
-		n := strings.TrimSpace(*name)
-		if n == "" || len(n) > 100 {
-			return errBadInput
-		}
-		m.Name = n
-	}
-	if description != nil {
-		if len(*description) > 255 {
-			return errBadInput
-		}
-		m.Description = *description
-	}
-	if color != nil {
-		if len(*color) > 32 {
-			return errBadInput
-		}
-		m.Color = *color
-	}
-	if display != nil {
-		if *display != 0 && *display != 1 {
-			return errBadInput
-		}
-		m.Display = *display
-	}
-	_, err := tx.Exec(`UPDATE calendar_members SET name=?, description=?, color=?, display=? WHERE id=?`,
-		m.Name, m.Description, m.Color, m.Display, m.ID)
-	return err
 }
 
 // updateCalendarMemberPermission changes another member's permissions

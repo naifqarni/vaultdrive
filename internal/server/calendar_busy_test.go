@@ -55,7 +55,7 @@ func insertCalEvent(t *testing.T, st *store.Store, calendarID string, e calEvent
 	return id
 }
 
-func unix(s string) int64 {
+func busyUnix(s string) int64 {
 	tm, err := time.Parse(time.RFC3339, s)
 	if err != nil {
 		panic(err)
@@ -127,23 +127,23 @@ func TestCalendarBusySchedule(t *testing.T) {
 	}
 
 	// Mondays 09:00-10:00 in Paris (08:00 UTC in winter), from 2027-01-04.
-	weekly := unix("2027-01-04T08:00:00Z")
+	weekly := busyUnix("2027-01-04T08:00:00Z")
 	insertCalEvent(t, st, work, calEventRow{UID: "weekly", StartTZ: "Europe/Paris", RRule: "FREQ=WEEKLY", Start: weekly, End: weekly + 3600, Organizer: true})
 	// Its 2027-01-11 occurrence moved to Tuesday 14:00 UTC.
-	rid := unix("2027-01-11T08:00:00Z")
-	moved := unix("2027-01-12T14:00:00Z")
+	rid := busyUnix("2027-01-11T08:00:00Z")
+	moved := busyUnix("2027-01-12T14:00:00Z")
 	insertCalEvent(t, st, work, calEventRow{UID: "weekly", StartTZ: "Europe/Paris", Start: moved, End: moved + 3600, RecurrenceID: &rid, Organizer: true})
 	// An invitation copy at the time of the 2027-01-18 occurrence is the same slot.
-	inv := unix("2027-01-18T08:00:00Z")
+	inv := busyUnix("2027-01-18T08:00:00Z")
 	insertCalEvent(t, st, work, calEventRow{UID: "invite", Start: inv, End: inv + 3600})
 	// A full-day event on 2027-01-06.
-	day := unix("2027-01-06T00:00:00Z")
+	day := busyUnix("2027-01-06T00:00:00Z")
 	insertCalEvent(t, st, work, calEventRow{UID: "holiday", FullDay: true, Start: day, End: day + 86400, Organizer: true})
 	// The calendar that does not make alice busy.
-	priv := unix("2027-01-05T12:00:00Z")
+	priv := busyUnix("2027-01-05T12:00:00Z")
 	insertCalEvent(t, st, hidden, calEventRow{UID: "private", Start: priv, End: priv + 3600, Organizer: true})
 
-	start, end := unix("2027-01-01T00:00:00Z"), unix("2027-04-01T00:00:00Z")
+	start, end := busyUnix("2027-01-01T00:00:00Z"), busyUnix("2027-04-01T00:00:00Z")
 	var all [][2]int64
 	for page, want := range []int{5, 5, 3} {
 		ok, slots, more := busySlots(t, bob.ok("GET", busyQuery("Alice@example.test", start, end, 0, page, 5), nil))
@@ -161,7 +161,7 @@ func TestCalendarBusySchedule(t *testing.T) {
 		}
 	}
 	// After a daylight saving change the slot stays at 09:00 in Paris.
-	if last := all[len(all)-1]; last[0] != unix("2027-03-29T07:00:00Z") {
+	if last := all[len(all)-1]; last[0] != busyUnix("2027-03-29T07:00:00Z") {
 		t.Fatalf("last slot %v", last)
 	}
 
@@ -246,30 +246,30 @@ func TestCalendarAlarms(t *testing.T) {
 
 	// Daily at 10:00 UTC with the default reminders (the email one is not
 	// the client's to show).
-	daily := unix("2027-01-01T10:00:00Z")
+	daily := busyUnix("2027-01-01T10:00:00Z")
 	dailyID := insertCalEvent(t, st, cal, calEventRow{UID: "daily", RRule: "FREQ=DAILY", Start: daily, End: daily + 1800})
 	// Its own reminders: 30 minutes and a day before.
-	single := unix("2027-01-03T12:00:00Z")
+	single := busyUnix("2027-01-03T12:00:00Z")
 	singleID := insertCalEvent(t, st, cal, calEventRow{UID: "single", Start: single, End: single + 3600,
 		Notifications: strp(`[{"Type":1,"Trigger":"-PT30M"},{"Type":1,"Trigger":"-P1D"},{"Type":0,"Trigger":"-PT5M"}]`)})
 	// Full day on 2027-01-05: -PT15H is 09:00 the day before, in Riyadh.
-	day := unix("2027-01-05T00:00:00Z")
+	day := busyUnix("2027-01-05T00:00:00Z")
 	dayID := insertCalEvent(t, st, cal, calEventRow{UID: "day", FullDay: true, Start: day, End: day + 86400})
 	// No reminders at all.
-	quiet := unix("2027-01-02T15:00:00Z")
+	quiet := busyUnix("2027-01-02T15:00:00Z")
 	insertCalEvent(t, st, cal, calEventRow{UID: "quiet", Start: quiet, End: quiet + 3600, Notifications: strp(`[]`)})
 
-	start, end := unix("2027-01-01T00:00:00Z"), unix("2027-01-06T00:00:00Z")
+	start, end := busyUnix("2027-01-01T00:00:00Z"), busyUnix("2027-01-06T00:00:00Z")
 	got := alarms(t, alice.ok("GET", alarmQuery(cal, start, end, 100, ""), nil), cal, member)
 	want := []alarm{
-		{EventID: dailyID, Occurrence: unix("2027-01-01T09:45:00Z"), Trigger: "-PT15M"},
-		{EventID: dailyID, Occurrence: unix("2027-01-02T09:45:00Z"), Trigger: "-PT15M"},
-		{EventID: singleID, Occurrence: unix("2027-01-02T12:00:00Z"), Trigger: "-P1D"},
-		{EventID: dailyID, Occurrence: unix("2027-01-03T09:45:00Z"), Trigger: "-PT15M"},
-		{EventID: singleID, Occurrence: unix("2027-01-03T11:30:00Z"), Trigger: "-PT30M"},
-		{EventID: dayID, Occurrence: unix("2027-01-04T06:00:00Z"), Trigger: "-PT15H"},
-		{EventID: dailyID, Occurrence: unix("2027-01-04T09:45:00Z"), Trigger: "-PT15M"},
-		{EventID: dailyID, Occurrence: unix("2027-01-05T09:45:00Z"), Trigger: "-PT15M"},
+		{EventID: dailyID, Occurrence: busyUnix("2027-01-01T09:45:00Z"), Trigger: "-PT15M"},
+		{EventID: dailyID, Occurrence: busyUnix("2027-01-02T09:45:00Z"), Trigger: "-PT15M"},
+		{EventID: singleID, Occurrence: busyUnix("2027-01-02T12:00:00Z"), Trigger: "-P1D"},
+		{EventID: dailyID, Occurrence: busyUnix("2027-01-03T09:45:00Z"), Trigger: "-PT15M"},
+		{EventID: singleID, Occurrence: busyUnix("2027-01-03T11:30:00Z"), Trigger: "-PT30M"},
+		{EventID: dayID, Occurrence: busyUnix("2027-01-04T06:00:00Z"), Trigger: "-PT15H"},
+		{EventID: dailyID, Occurrence: busyUnix("2027-01-04T09:45:00Z"), Trigger: "-PT15M"},
+		{EventID: dailyID, Occurrence: busyUnix("2027-01-05T09:45:00Z"), Trigger: "-PT15M"},
 	}
 	if len(got) != len(want) {
 		t.Fatalf("alarms: %+v", got)
@@ -294,8 +294,8 @@ func TestCalendarAlarms(t *testing.T) {
 	}
 
 	// The time zone the client names wins over the account's.
-	utc := alarms(t, alice.ok("GET", alarmQuery(cal, unix("2027-01-04T00:00:00Z"), unix("2027-01-04T10:00:00Z"), 100, "UTC"), nil), cal, member)
-	if len(utc) != 2 || utc[0].EventID != dayID || utc[0].Occurrence != unix("2027-01-04T09:00:00Z") || utc[1].EventID != dailyID {
+	utc := alarms(t, alice.ok("GET", alarmQuery(cal, busyUnix("2027-01-04T00:00:00Z"), busyUnix("2027-01-04T10:00:00Z"), 100, "UTC"), nil), cal, member)
+	if len(utc) != 2 || utc[0].EventID != dayID || utc[0].Occurrence != busyUnix("2027-01-04T09:00:00Z") || utc[1].EventID != dailyID {
 		t.Fatalf("UTC alarms: %+v", utc)
 	}
 
