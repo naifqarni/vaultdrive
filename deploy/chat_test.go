@@ -78,6 +78,9 @@ func TestChatElementConfig(t *testing.T) {
 		t.Errorf("element/nginx.conf: frame-ancestors set in %d places, want every location", n)
 	}
 	// Phones get chat, not Element's "download the app" page.
+	if !strings.Contains(ng, "absolute_redirect off;") {
+		t.Error("element/nginx.conf: redirects name http://, which the gateway does not serve")
+	}
 	if !strings.Contains(ng, "location /mobile_guide { return 302 /; }") {
 		t.Error("element/nginx.conf: the mobile app page is still served")
 	}
