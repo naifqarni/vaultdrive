@@ -98,7 +98,8 @@ func OpenWith(dataDir string, opts Options) (*Store, error) {
 	// idle by default, so under load nearly every query closed a connection
 	// and opened a new one (on Postgres a new backend process, a TLS and
 	// authentication handshake, and an empty statement cache), which capped
-	// throughput (docs/performance.md, "Connection pool").
+	// throughput (docs/performance.md, "What the load test
+	// found and fixed").
 	db.SetMaxIdleConns(8)
 	s := &Store{DB: db, Dialect: "sqlite"}
 	if err := s.migrate(opts); err != nil {

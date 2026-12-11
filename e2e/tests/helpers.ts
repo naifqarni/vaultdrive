@@ -80,7 +80,11 @@ export const openFolder = async (page: Page, name: string) => {
  * handler whenever the dialog shows up in front of an action, and it steps through to the end
  * without installing anything.
  */
-export const handleOnboarding = async (page: Page, { keepNextcloudPrompt = false } = {}) => {
+export const handleOnboarding = async (page: Page, { keepNextcloudPrompt = false, dashboard = false } = {}) => {
+    // Drive opens on the Dashboard (web/dashboard); the flows start from My files, as before.
+    if (!dashboard) {
+        await page.addInitScript(() => localStorage.setItem('vd-landing', 'files'));
+    }
     // With a Nextcloud server configured, a new account is asked whether to move its files
     // (web/nextcloud): flows other than that one answer "Not now".
     if (!keepNextcloudPrompt) {

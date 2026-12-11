@@ -1,6 +1,7 @@
 package server_test
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -24,14 +25,24 @@ type fakeSynapse struct {
 	spaces  map[string]bool
 	names   map[string]string
 	created int
+	// What the admin API was told about accounts and rooms.
+	locked      map[string]bool
+	deactivated map[string]bool
+	removed     map[string]bool
+	down        bool // set by tests: the chat server answers 503
 }
 
 func newFakeSynapse(t *testing.T) (*fakeSynapse, *httptest.Server) {
-	f := &fakeSynapse{users: map[string]string{}, rooms: map[string]map[string]bool{}, spaces: map[string]bool{}, names: map[string]string{}}
+	f := &fakeSynapse{users: map[string]string{}, rooms: map[string]map[string]bool{}, spaces: map[string]bool{}, names: map[string]string{},
+		locked: map[string]bool{}, deactivated: map[string]bool{}, removed: map[string]bool{}}
 	const bot = "@vaultdrive:chat.test"
 	hs := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		f.mu.Lock()
 		defer f.mu.Unlock()
+		if f.down {
+			w.WriteHeader(503)
+			return
+		}
 		if r.Header.Get("Authorization") != "Bearer bot-token" {
 			w.WriteHeader(401)
 			return
@@ -61,7 +72,12 @@ func newFakeSynapse(t *testing.T) (*fakeSynapse, *httptest.Server) {
 		case strings.HasPrefix(p, "/_synapse/admin/v2/users/"):
 			id := strings.TrimPrefix(p, "/_synapse/admin/v2/users/")
 			if r.Method == "PUT" {
-				f.users[id], _ = body["displayname"].(string)
+				if name, ok := body["displayname"].(string); ok {
+					f.users[id] = name
+				}
+				if l, ok := body["locked"].(bool); ok {
+					f.locked[id] = l
+				}
 				w.WriteHeader(201)
 				reply(map[string]any{})
 			} else if _, ok := f.users[id]; ok {
@@ -70,6 +86,21 @@ func newFakeSynapse(t *testing.T) (*fakeSynapse, *httptest.Server) {
 				w.WriteHeader(404)
 				reply(map[string]any{"errcode": "M_NOT_FOUND"})
 			}
+		case strings.HasPrefix(p, "/_synapse/admin/v1/deactivate/"):
+			id := strings.TrimPrefix(p, "/_synapse/admin/v1/deactivate/")
+			f.deactivated[id] = true
+			for _, ms := range f.rooms {
+				delete(ms, id)
+			}
+			reply(map[string]any{"id_server_unbind_result": "success"})
+		case r.Method == "DELETE" && strings.HasPrefix(p, "/_synapse/admin/v2/rooms/"):
+			room := strings.TrimPrefix(p, "/_synapse/admin/v2/rooms/")
+			if body["block"] != true || body["purge"] != true {
+				t.Errorf("fake synapse: room %s removed without block and purge: %v", room, body)
+			}
+			f.removed[room] = true
+			delete(f.rooms, room)
+			reply(map[string]any{"delete_id": "d1"})
 		case strings.HasPrefix(p, "/_synapse/admin/v1/rooms/") && strings.HasSuffix(p, "/members"):
 			room := strings.TrimSuffix(strings.TrimPrefix(p, "/_synapse/admin/v1/rooms/"), "/members")
 			var ms []string
@@ -218,6 +249,12 @@ func TestChatOrganizationSyncFailureBackoff(t *testing.T) {
 	var mu sync.Mutex
 	calls := 0
 	hs := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// The chat server says who its bot is (chat sign-in needs that),
+		// then fails the first step of the sync: making the rooms.
+		if r.URL.Path == "/_matrix/client/v3/account/whoami" {
+			w.Write([]byte(`{"user_id":"@vaultdrive:chat.test"}`))
+			return
+		}
 		mu.Lock()
 		calls++
 		mu.Unlock()
@@ -259,6 +296,202 @@ func TestChatOrganizationSyncFailureBackoff(t *testing.T) {
 	mu.Lock()
 	defer mu.Unlock()
 	if calls != 1 {
-		t.Errorf("chat server called %d times, want 1", calls)
+		t.Errorf("sync tried %d times, want 1", calls)
 	}
+}
+
+// People and organizations that leave Drive leave chat too, without waiting
+// for anyone to sign in: a suspended or disabled person's chat account is
+// locked (and unlocked when they are back), a deleted one's is deactivated,
+// a member who left is out of the organization's rooms, and a deleted
+// organization's rooms are removed.
+func TestChatLeavers(t *testing.T) {
+	f, hs := newFakeSynapse(t)
+	dir := t.TempDir()
+	st := openTestStore(t, dir)
+	srv, err := server.New(testConfig(t, server.Config{DataDir: dir, ChatSecret: "s", ChatAdminURL: hs.URL, ChatAdminToken: "bot-token", ChatServerName: "chat.test"}), st)
+	if err != nil {
+		t.Fatal(err)
+	}
+	web := httptest.NewServer(srv)
+	t.Cleanup(web.Close)
+	ids := map[string]string{}
+	for _, n := range []string{"alice", "bob", "carol", "dave"} {
+		id, err := account.Create(st, account.Params{Name: n, Email: n + "@example.test", Password: []byte("password " + n), MaxSpace: 1 << 20})
+		if err != nil {
+			t.Fatal(err)
+		}
+		ids[n] = id
+	}
+	exec := func(q string, args ...any) {
+		t.Helper()
+		if _, err := st.DB.Exec(q, args...); err != nil {
+			t.Fatalf("%s: %v", q, err)
+		}
+	}
+	exec(`INSERT INTO organizations(id,name,created) VALUES('org-acme','Acme',1)`)
+	for i, n := range []string{"alice", "bob", "carol", "dave"} {
+		exec(`INSERT INTO org_members(id,org_id,user_id,role,private,state,owner,created) VALUES(?,?,?,1,1,1,0,?)`, "m-"+n, "org-acme", ids[n], 100+i)
+	}
+	signIn := func(n string) *client {
+		t.Helper()
+		cl := &client{t: t, base: web.URL}
+		if status, res := cl.login(n, "password "+n); status != 200 {
+			t.Fatalf("login %s: %v", n, res)
+		}
+		return cl
+	}
+	reconcile := func() {
+		t.Helper()
+		if err := srv.ChatReconcile(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	alice, carol := signIn("alice"), signIn("carol")
+	alice.ok("POST", "/drive/v2/chat/session", nil)
+	var space, room string
+	for i := 0; i < 100 && room == ""; i++ {
+		time.Sleep(20 * time.Millisecond)
+		st.DB.QueryRow(`SELECT space_id, room_id FROM chat_orgs WHERE org_id='org-acme' AND synced>0`).Scan(&space, &room)
+	}
+	if room == "" {
+		t.Fatal("the organization was not synced")
+	}
+	everyone := "@alice:chat.test @bob:chat.test @carol:chat.test @dave:chat.test @vaultdrive:chat.test"
+	if got := f.members(room); got != everyone {
+		t.Fatalf("#general: %s", got)
+	}
+	// Nothing has changed: nothing is asked of the chat server.
+	reconcile()
+	f.mu.Lock()
+	if len(f.locked)+len(f.deactivated)+len(f.removed) != 0 {
+		t.Fatalf("in step, yet: locked %v deactivated %v removed %v", f.locked, f.deactivated, f.removed)
+	}
+	f.mu.Unlock()
+
+	// Bob is suspended: locked, and out of the rooms. Carol is disabled by
+	// the organization: the same, and Drive gives her no chat token.
+	exec(`UPDATE users SET suspended=1 WHERE id=?`, ids["bob"])
+	exec(`UPDATE org_members SET state=0 WHERE user_id=?`, ids["carol"])
+	reconcile()
+	f.mu.Lock()
+	if !f.locked["@bob:chat.test"] || !f.locked["@carol:chat.test"] || f.locked["@alice:chat.test"] || len(f.deactivated) != 0 {
+		t.Errorf("after suspending: locked %v deactivated %v", f.locked, f.deactivated)
+	}
+	f.mu.Unlock()
+	if got := f.members(room); got != "@alice:chat.test @dave:chat.test @vaultdrive:chat.test" {
+		t.Errorf("#general after suspending: %s", got)
+	}
+	if got := f.members(space); got != "@alice:chat.test @dave:chat.test @vaultdrive:chat.test" {
+		t.Errorf("space after suspending: %s", got)
+	}
+	if status, res := carol.call("POST", "/drive/v2/chat/session", nil); status != 403 || res["Token"] != nil {
+		t.Errorf("a disabled member's chat token: %d %v", status, res)
+	}
+
+	// Back again: unlocked and back in the rooms.
+	exec(`UPDATE users SET suspended=0 WHERE id=?`, ids["bob"])
+	exec(`UPDATE org_members SET state=1 WHERE user_id=?`, ids["carol"])
+	reconcile()
+	f.mu.Lock()
+	if f.locked["@bob:chat.test"] || f.locked["@carol:chat.test"] {
+		t.Errorf("after coming back: locked %v", f.locked)
+	}
+	f.mu.Unlock()
+	if got := f.members(room); got != everyone {
+		t.Errorf("#general after coming back: %s", got)
+	}
+	carol.ok("POST", "/drive/v2/chat/session", nil)
+
+	// Someone who had a chat account before Drive kept chat names, and was
+	// suspended meanwhile, is found when the server starts.
+	if _, err := st.DB.Exec(`DELETE FROM chat_names WHERE localpart='bob'`); err != nil {
+		t.Fatal(err)
+	}
+	exec(`UPDATE users SET suspended=1 WHERE id=?`, ids["bob"])
+	srv2, err := server.New(testConfig(t, server.Config{DataDir: dir, ChatSecret: "s", ChatAdminURL: hs.URL, ChatAdminToken: "bot-token", ChatServerName: "chat.test"}), st)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := srv2.ChatReconcile(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	f.mu.Lock()
+	if !f.locked["@bob:chat.test"] {
+		t.Error("bob, suspended with no chat name on record, was not locked")
+	}
+	f.mu.Unlock()
+	exec(`UPDATE users SET suspended=0 WHERE id=?`, ids["bob"])
+	reconcile()
+
+	// A login name that only looks deleted is a person like any other.
+	if _, err := account.Create(st, account.Params{Name: "deleted-foo", Email: "foo@example.test", Password: []byte("password deleted-foo"), MaxSpace: 1 << 20}); err != nil {
+		t.Fatal(err)
+	}
+	signIn("deleted-foo").ok("POST", "/drive/v2/chat/session", nil)
+	reconcile()
+	f.mu.Lock()
+	if len(f.deactivated) != 0 {
+		t.Errorf("deactivated: %v", f.deactivated)
+	}
+	f.mu.Unlock()
+
+	// Dave's account is deleted: deactivated for good, and a new account
+	// with his login name does not get his chat account.
+	exec(`DELETE FROM org_members WHERE user_id=?`, ids["dave"])
+	exec(`DELETE FROM sessions WHERE user_id=?`, ids["dave"])
+	exec(`UPDATE users SET name=? WHERE id=?`, "deleted-"+ids["dave"], ids["dave"])
+	reconcile()
+	f.mu.Lock()
+	if !f.deactivated["@dave:chat.test"] || len(f.deactivated) != 1 {
+		t.Errorf("after deleting dave: deactivated %v", f.deactivated)
+	}
+	f.mu.Unlock()
+	if _, err := account.Create(st, account.Params{Name: "dave", Email: "dave2@example.test", Password: []byte("password dave"), MaxSpace: 1 << 20}); err != nil {
+		t.Fatal(err)
+	}
+	if status, res := signIn("dave").call("POST", "/drive/v2/chat/session", nil); status != 409 || res["Token"] != nil {
+		t.Errorf("dave's name, reused: %d %v", status, res)
+	}
+
+	// A chat server that does not answer changes nothing here; the next run does it.
+	exec(`UPDATE users SET suspended=1 WHERE id=?`, ids["bob"])
+	f.setDown(true)
+	if err := srv.ChatReconcile(context.Background()); err == nil {
+		t.Error("chat server down: no error")
+	}
+	var bobState int
+	st.DB.QueryRow(`SELECT state FROM chat_names WHERE localpart='bob'`).Scan(&bobState)
+	if bobState != 0 {
+		t.Errorf("bob marked locked though the chat server never heard: %d", bobState)
+	}
+	f.setDown(false)
+	reconcile()
+	f.mu.Lock()
+	if !f.locked["@bob:chat.test"] {
+		t.Error("bob not locked once the chat server was back")
+	}
+	f.mu.Unlock()
+
+	// The organization is deleted: its space and #general are removed.
+	exec(`DELETE FROM org_members WHERE org_id='org-acme'`)
+	exec(`DELETE FROM chat_orgs WHERE org_id='org-acme'`) // as the foreign key does
+	exec(`DELETE FROM organizations WHERE id='org-acme'`)
+	reconcile()
+	f.mu.Lock()
+	if !f.removed[space] || !f.removed[room] || len(f.removed) != 2 {
+		t.Errorf("after deleting the organization: removed %v, want %s and %s", f.removed, space, room)
+	}
+	f.mu.Unlock()
+	var left int
+	st.DB.QueryRow(`SELECT COUNT(*) FROM chat_org_rooms`).Scan(&left)
+	if left != 0 {
+		t.Errorf("%d rooms still remembered", left)
+	}
+}
+
+func (f *fakeSynapse) setDown(down bool) {
+	f.mu.Lock()
+	f.down = down
+	f.mu.Unlock()
 }

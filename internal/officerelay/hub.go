@@ -15,6 +15,7 @@ package officerelay
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"slices"
 	"sync"
@@ -31,15 +32,21 @@ const (
 	DefaultMaxPresence   = 64 << 10 // length of d in a "p" message
 	DefaultMaxLogBytes   = 64 << 20 // total length of d in a room's log
 	DefaultMaxLogEntries = 20000
-	// DefaultMaxTotalLogBytes caps the logs of all rooms together. Rooms are
-	// kept for a day after their last editor leaves, each with up to
-	// MaxLogBytes of unsaved edits, so without a hub-wide cap a few dozen
-	// files with large unsaved edits (pasted images) would take a small
-	// server out of memory (docs/performance.md, "Office co-editing").
-	DefaultMaxTotalLogBytes = 512 << 20
-	DefaultRetention        = 24 * time.Hour
-	maxRevLength            = 256
-	sendQueue               = 256
+	DefaultRetention     = 24 * time.Hour
+	// One person filling many rooms' logs, or opening many connections that
+	// each get a room's whole log in their welcome, must not exhaust the
+	// server's memory.
+	DefaultMaxTotalLogBytes = 512 << 20 // total length of d in all rooms' logs
+	DefaultMaxRoomConns     = 64        // connections to one room
+	DefaultMaxUserConns     = 32        // connections of one user, to all rooms
+	// How often a connection's rights are read again, so that someone whose
+	// access was taken away, or who signed out, stops receiving edits, and
+	// how old that reading may be when the connection sends an edit.
+	DefaultRecheckInterval = 30 * time.Second
+	DefaultWriteRecheck    = 5 * time.Second
+	maxRevLength           = 256
+	sendQueue              = 256
+	maxFailedChecks        = 5 // rights checks in a row that may fail to answer
 )
 
 // Error codes sent as {"t":"error","code":...}.
@@ -50,6 +57,30 @@ const (
 	ErrBadCheckpoint = "bad-checkpoint"
 	ErrBadMessage    = "bad-message"
 )
+
+// ErrRevoked is what a Session's Check returns when the user may no longer
+// open the file at all.
+var ErrRevoked = errors.New("officerelay: access revoked")
+
+// Session is one connection to open: who connects to which file, and how the
+// hub asks the caller about that again later.
+type Session struct {
+	Key    Key
+	UserID string
+	Name   string
+	Write  bool
+	// Check reads the user's rights again: whether they may still change the
+	// file, or ErrRevoked when they may not even read it (or signed out).
+	// The connection is closed when either differs from what it started
+	// with; the editor then reopens the file. Any other error leaves the
+	// connection as it is until the next check, five times in a row at
+	// most. Nil: never checked again.
+	Check func() (write bool, err error)
+	// ValidRev reports whether rev names a stored revision of this file. A
+	// checkpoint with any other revision is refused, so that no editor can
+	// point the others at another file. Nil: any revision.
+	ValidRev func(rev string) bool
+}
 
 // Key names a room: one file.
 type Key struct{ VolumeID, LinkID string }
@@ -71,15 +102,20 @@ type Hub struct {
 	MaxPresence   int
 	MaxLogBytes   int
 	MaxLogEntries int
-	// MaxTotalLogBytes caps the logs of all rooms together.
+	PingInterval  time.Duration
+	WriteTimeout  time.Duration
+	// See the defaults.
 	MaxTotalLogBytes int64
-	PingInterval     time.Duration
-	WriteTimeout     time.Duration
+	MaxRoomConns     int
+	MaxUserConns     int
+	RecheckInterval  time.Duration
+	WriteRecheck     time.Duration
 
-	mu    sync.Mutex
-	rooms map[Key]*room
-	// logBytes is the length of every room's log together.
-	logBytes atomic.Int64
+	totalLog atomic.Int64 // the length of d in every room's log
+
+	mu        sync.Mutex
+	rooms     map[Key]*room
+	userConns map[string]int // user ID -> connections, in all rooms
 }
 
 // NewHub creates a hub with the default limits.
@@ -87,9 +123,11 @@ func NewHub() *Hub {
 	return &Hub{
 		Now: time.Now, Retention: DefaultRetention,
 		MaxMessage: DefaultMaxMessage, MaxPresence: DefaultMaxPresence,
-		MaxLogBytes: DefaultMaxLogBytes, MaxLogEntries: DefaultMaxLogEntries, MaxTotalLogBytes: DefaultMaxTotalLogBytes,
+		MaxLogBytes: DefaultMaxLogBytes, MaxLogEntries: DefaultMaxLogEntries,
 		PingInterval: 30 * time.Second, WriteTimeout: time.Minute,
-		rooms: map[Key]*room{},
+		MaxTotalLogBytes: DefaultMaxTotalLogBytes, MaxRoomConns: DefaultMaxRoomConns, MaxUserConns: DefaultMaxUserConns,
+		RecheckInterval: DefaultRecheckInterval, WriteRecheck: DefaultWriteRecheck,
+		rooms: map[Key]*room{}, userConns: map[string]int{},
 	}
 }
 
@@ -123,9 +161,23 @@ type room struct {
 type conn struct {
 	m    Member
 	out  chan []byte
-	drop func() // closes a connection that cannot keep up
+	drop func(reason string) // closes the connection from this side
 	once sync.Once
+
+	check    func() (bool, error)
+	validRev func(string) bool
+	authMu   sync.Mutex // guards the rest
+	checked  time.Time  // when check last answered
+	failed   int        // checks in a row that could not be answered
+	revoked  bool
 }
+
+// Why the relay closes a connection (the close frame's reason).
+const (
+	closeSlow    = "Client is not reading fast enough"
+	closeRevoked = "Access to the file changed"
+	closeFull    = "Too many connections"
+)
 
 // enqueue queues a frame. A connection that cannot keep up is dropped: it
 // reconnects and catches up from the welcome.
@@ -133,8 +185,47 @@ func (c *conn) enqueue(msg []byte) {
 	select {
 	case c.out <- msg:
 	default:
-		c.once.Do(c.drop)
+		c.close(closeSlow)
 	}
+}
+
+func (c *conn) close(reason string) {
+	c.once.Do(func() { c.drop(reason) })
+}
+
+// recheck reads the connection's rights again if they were last read more
+// than maxAge ago, and reports whether the connection may go on. One that
+// may no longer read the file, or whose right to change it is not what it
+// connected with, is closed.
+func (h *Hub) recheck(c *conn, maxAge time.Duration) bool {
+	if c.check == nil {
+		return true
+	}
+	c.authMu.Lock()
+	defer c.authMu.Unlock()
+	if c.revoked {
+		return false
+	}
+	now := h.Now()
+	if now.Sub(c.checked) < maxAge {
+		return true
+	}
+	write, err := c.check()
+	if err != nil && !errors.Is(err, ErrRevoked) {
+		// Such as a busy database: asked again next time. Not for ever: a
+		// connection whose rights cannot be read is closed.
+		if c.failed++; c.failed < maxFailedChecks {
+			return true
+		}
+		err = ErrRevoked
+	}
+	c.checked, c.failed = now, 0
+	if err != nil || write != c.m.Write {
+		c.revoked = true
+		c.close(closeRevoked)
+		return false
+	}
+	return true
 }
 
 func marshal(v any) []byte {
@@ -150,8 +241,8 @@ func errorFrame(code string) []byte {
 }
 
 // Serve upgrades the request to a websocket and runs the connection until it
-// ends. The caller has verified the connection token.
-func (h *Hub) Serve(w http.ResponseWriter, r *http.Request, key Key, userID, name string, write bool) {
+// ends. The caller has verified the connection token and the user's rights.
+func (h *Hub) Serve(w http.ResponseWriter, r *http.Request, s Session) {
 	// The token, not a cookie, authenticates, so any origin may connect.
 	ws, err := websocket.Accept(w, r, &websocket.AcceptOptions{InsecureSkipVerify: true})
 	if err != nil {
@@ -162,10 +253,11 @@ func (h *Hub) Serve(w http.ResponseWriter, r *http.Request, key Key, userID, nam
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	closing := make(chan struct{})
-	c := &conn{m: Member{User: userID, Name: name, Write: write}, out: make(chan []byte, sendQueue)}
-	c.drop = func() {
+	c := &conn{m: Member{User: s.UserID, Name: s.Name, Write: s.Write}, out: make(chan []byte, sendQueue),
+		check: s.Check, validRev: s.ValidRev, checked: h.Now()}
+	c.drop = func(reason string) {
 		go func() {
-			ws.Close(websocket.StatusPolicyViolation, "Client is not reading fast enough")
+			ws.Close(websocket.StatusPolicyViolation, reason)
 			cancel()
 			close(closing)
 		}()
@@ -180,7 +272,11 @@ func (h *Hub) Serve(w http.ResponseWriter, r *http.Request, key Key, userID, nam
 		}
 	}()
 
-	rm := h.join(key, c)
+	rm := h.join(s.Key, c)
+	if rm == nil {
+		c.close(closeFull)
+		return
+	}
 	defer h.leave(rm, c)
 	go h.writeLoop(ctx, ws, c, cancel)
 	for {
@@ -199,10 +295,14 @@ func (h *Hub) Serve(w http.ResponseWriter, r *http.Request, key Key, userID, nam
 func (h *Hub) writeLoop(ctx context.Context, ws *websocket.Conn, c *conn, cancel context.CancelFunc) {
 	ping := time.NewTicker(h.PingInterval)
 	defer ping.Stop()
+	recheck := time.NewTicker(h.RecheckInterval)
+	defer recheck.Stop()
 	for {
 		select {
 		case <-ctx.Done():
 			return
+		case <-recheck.C:
+			h.recheck(c, 0)
 		case msg := <-c.out:
 			wctx, wcancel := context.WithTimeout(ctx, h.WriteTimeout)
 			err := ws.Write(wctx, websocket.MessageText, msg)
@@ -224,15 +324,21 @@ func (h *Hub) writeLoop(ctx context.Context, ws *websocket.Conn, c *conn, cancel
 }
 
 // join adds a connection to its file's room, gives it an ID, sends it the
-// welcome and tells the others.
+// welcome and tells the others. It returns nil when the room, or the user,
+// has as many connections as it may.
 func (h *Hub) join(key Key, c *conn) *room {
 	h.mu.Lock()
 	rm := h.rooms[key]
+	if (rm != nil && rm.users >= h.MaxRoomConns) || h.userConns[c.m.User] >= h.MaxUserConns {
+		h.mu.Unlock()
+		return nil
+	}
 	if rm == nil {
 		rm = &room{key: key, conns: map[*conn]bool{}}
 		h.rooms[key] = rm
 	}
 	rm.users++
+	h.userConns[c.m.User]++
 	h.mu.Unlock()
 
 	rm.mu.Lock()
@@ -278,6 +384,9 @@ func (h *Hub) leave(rm *room, c *conn) {
 
 	h.mu.Lock()
 	defer h.mu.Unlock()
+	if h.userConns[c.m.User]--; h.userConns[c.m.User] <= 0 {
+		delete(h.userConns, c.m.User)
+	}
 	rm.users--
 	if rm.users == 0 {
 		rm.emptySince = h.Now()
@@ -293,11 +402,11 @@ func (h *Hub) Sweep() {
 	now := h.Now()
 	for k, rm := range h.rooms {
 		if rm.users == 0 && now.Sub(rm.emptySince) >= h.Retention {
-			delete(h.rooms, k)
 			rm.mu.Lock()
-			h.logBytes.Add(-int64(rm.logBytes))
-			rm.logBytes, rm.log = 0, nil
+			h.totalLog.Add(-int64(rm.logBytes))
+			rm.log, rm.logBytes = nil, 0
 			rm.mu.Unlock()
+			delete(h.rooms, k)
 		}
 	}
 }
@@ -323,6 +432,11 @@ func (rm *room) handle(h *Hub, c *conn, data []byte) {
 	var msg clientMessage
 	if err := json.Unmarshal(data, &msg); err != nil {
 		c.enqueue(errorFrame(ErrBadMessage))
+		return
+	}
+	// An edit or a checkpoint counts only from someone who may still change
+	// the file.
+	if (msg.T == "m" || msg.T == "cp") && c.m.Write && !h.recheck(c, h.WriteRecheck) {
 		return
 	}
 	switch {
@@ -369,12 +483,15 @@ func (rm *room) message(h *Hub, c *conn, d string) {
 	}
 	rm.mu.Lock()
 	defer rm.mu.Unlock()
-	if len(rm.log) >= h.MaxLogEntries || rm.logBytes+len(d) > h.MaxLogBytes ||
-		h.logBytes.Load()+int64(len(d)) > h.MaxTotalLogBytes {
+	if len(rm.log) >= h.MaxLogEntries || rm.logBytes+len(d) > h.MaxLogBytes {
 		c.enqueue(errorFrame(ErrLogFull))
 		return
 	}
-	h.logBytes.Add(int64(len(d)))
+	if h.totalLog.Add(int64(len(d))) > h.MaxTotalLogBytes {
+		h.totalLog.Add(-int64(len(d)))
+		c.enqueue(errorFrame(ErrLogFull))
+		return
+	}
 	rm.seq++
 	e := entry{Seq: rm.seq, From: c.m.ID, D: d}
 	rm.log = append(rm.log, e)
@@ -387,20 +504,24 @@ func (rm *room) message(h *Hub, c *conn, d string) {
 }
 
 func (rm *room) checkpoint(h *Hub, c *conn, rev string, seq int64) {
+	// Asked outside the room's lock: it reads the database.
+	if !c.m.Write || rev == "" || utf8.RuneCountInString(rev) > maxRevLength || (c.validRev != nil && !c.validRev(rev)) {
+		c.enqueue(errorFrame(ErrBadCheckpoint))
+		return
+	}
 	rm.mu.Lock()
 	defer rm.mu.Unlock()
-	if !c.m.Write || rev == "" || utf8.RuneCountInString(rev) > maxRevLength || seq <= rm.cp.Seq || seq > rm.seq {
+	if seq <= rm.cp.Seq || seq > rm.seq {
 		c.enqueue(errorFrame(ErrBadCheckpoint))
 		return
 	}
 	rm.cp = checkpoint{Rev: rev, Seq: seq}
-	i, freed := 0, 0
+	i := 0
 	for i < len(rm.log) && rm.log[i].Seq <= seq {
-		freed += len(rm.log[i].D)
+		rm.logBytes -= len(rm.log[i].D)
+		h.totalLog.Add(-int64(len(rm.log[i].D)))
 		i++
 	}
-	rm.logBytes -= freed
-	h.logBytes.Add(-int64(freed))
 	rm.log = slices.Clone(rm.log[i:]) // let the dropped entries be freed
 	rm.broadcast(marshal(struct {
 		T string `json:"t"`

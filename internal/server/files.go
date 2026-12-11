@@ -436,7 +436,7 @@ const defaultBlockBuffers = 64
 // 8 MiB) into memory before storing it; without a cap, memory grew with
 // the number of uploads in flight (the web client sends five blocks at
 // once per file), and a few hundred concurrent uploads took a 4 GB server
-// past 1.4 GB (docs/performance.md, "Block uploads and memory"). Waiting
+// past 1.4 GB (docs/performance.md, "What the load test found and fixed"). Waiting
 // uploads hold their connection unread, so the clients slow down instead of
 // failing. A request that is cancelled while waiting gives up.
 func (s *Server) blockBuffer(ctx context.Context) (func(), error) {
