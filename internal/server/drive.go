@@ -1668,7 +1668,7 @@ func (s *Server) latestEvent(c *ctx) (J, error) {
 // apps. It carries the full link in each event and numeric More and Refresh.
 func (s *Server) listEventsV1(c *ctx) (J, error) {
 	res, err := s.legacyEvents(c, "")
-	if errors.Is(err, errNotFound) && wasInVolume(c.db(), c.tenantID, c.userID, c.r.PathValue("volumeID")) {
+	if errors.Is(err, errNotFound) && wasInVolume(s.st.SystemQ("lost shared volume"), c.tenantID, c.userID, c.r.PathValue("volumeID")) {
 		// iOS drops a shared volume's event loop on 2011 (no membership
 		// left) and would keep polling it on 2501. The caller already had
 		// the volume's random ID, so naming the reason reveals nothing new.
