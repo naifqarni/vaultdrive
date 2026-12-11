@@ -14,7 +14,7 @@ import (
 
 func execSQL(t *testing.T, st *store.Store, q string, args ...any) {
 	t.Helper()
-	if _, err := st.DB.Exec(q, args...); err != nil {
+	if _, err := st.SystemQ("test").Exec(q, args...); err != nil {
 		t.Fatalf("%s: %v", q, err)
 	}
 }
@@ -45,7 +45,7 @@ func TestSyncEventRetention(t *testing.T) {
 	}
 	newestOfLink := func() map[string]int {
 		out := map[string]int{}
-		rows, err := st.DB.Query(`SELECT link_id, MAX(id) FROM events WHERE volume_id=? AND link_id IN (SELECT id FROM links) GROUP BY link_id`, v)
+		rows, err := st.SystemQ("test").Query(`SELECT link_id, MAX(id) FROM events WHERE volume_id=? AND link_id IN (SELECT id FROM links) GROUP BY link_id`, v)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -114,13 +114,13 @@ func TestSyncEventRetention(t *testing.T) {
 	// Account events: the newest of each user stays.
 	core := c.ok("GET", "/core/v4/events/latest", nil)["EventID"].(string)
 	var uid string
-	st.DB.QueryRow(`SELECT id FROM users WHERE name='alice'`).Scan(&uid)
+	st.SystemQ("test").QueryRow(`SELECT id FROM users WHERE name='alice'`).Scan(&uid)
 	old := store.Now() - 100*24*3600
 	var ids []string
 	for range 3 {
 		execSQL(t, st, `INSERT INTO user_events(user_id,kind,target,created) VALUES(?,1,'',?)`, uid, old)
 		var id int64
-		st.DB.QueryRow(`SELECT MAX(id) FROM user_events`).Scan(&id)
+		st.SystemQ("test").QueryRow(`SELECT MAX(id) FROM user_events`).Scan(&id)
 		ids = append(ids, strconv.FormatInt(id, 10))
 	}
 	execSQL(t, st, `UPDATE user_events SET created=? WHERE user_id=?`, old, uid)
@@ -220,7 +220,7 @@ func TestOrganizationAuditRetentionSetting(t *testing.T) {
 	alice.ok("PUT", "/core/v4/organizations/settings/audit-retention", J{"Days": 0})
 	audited := func() []string {
 		var out []string
-		rows, err := st.DB.Query(`SELECT target FROM audit_events WHERE tenant_id=? AND action='organization.audit_retention' ORDER BY seq`, orgID)
+		rows, err := st.SystemQ("test").Query(`SELECT target FROM audit_events WHERE tenant_id=? AND action='organization.audit_retention' ORDER BY seq`, orgID)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -332,7 +332,7 @@ func TestDeadSessionsEnded(t *testing.T) {
 		t.Fatalf("login: %v", res)
 	}
 	var aliceUID string
-	st.DB.QueryRow(`SELECT uid FROM sessions WHERE user_id=(SELECT id FROM users WHERE name='alice')`).Scan(&aliceUID)
+	st.SystemQ("test").QueryRow(`SELECT uid FROM sessions WHERE user_id=(SELECT id FROM users WHERE name='alice')`).Scan(&aliceUID)
 	old := store.Now() - 91*24*3600
 	execSQL(t, st, `UPDATE sessions SET created=?, rotated_at=?, access_expires=? WHERE uid=?`, old, old, old+3600, aliceUID)
 	execSQL(t, st, `INSERT INTO guest_sessions(uid,access_hash,refresh_hash,access_expires,created) VALUES('g-dead','a','r',?,?)`, old+3600, old)

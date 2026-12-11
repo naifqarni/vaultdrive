@@ -85,6 +85,8 @@ func (s *Server) maybeRunRetention(ctx context.Context) {
 // the top of this file, and returns what went. It stops at the first error,
 // with the counts so far.
 func (s *Server) Retain(ctx context.Context) (RetentionStats, error) {
+	// Retention crosses organizations on purpose (store/scope.go).
+	ctx = store.System(ctx, "retention")
 	var st RetentionStats
 	var err error
 	count := func(table string, n int64) {

@@ -358,7 +358,7 @@ func TestOrganizationSharedDriveDemotedHolder(t *testing.T) {
 	holder := func() string {
 		t.Helper()
 		var name string
-		st.DB.QueryRow(`SELECT u.name FROM volumes v JOIN users u ON u.id=v.user_id WHERE v.id=?`, ops["VolumeID"]).Scan(&name)
+		st.SystemQ("test").QueryRow(`SELECT u.name FROM volumes v JOIN users u ON u.id=v.user_id WHERE v.id=?`, ops["VolumeID"]).Scan(&name)
 		return name
 	}
 	alice.ok("PUT", "/core/v4/users/unlock", alice.proof("correct horse"))

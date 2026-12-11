@@ -93,7 +93,7 @@ func TestOrganizationLegalHold(t *testing.T) {
 	}
 
 	// Placing and releasing are audited with the hold's name and member.
-	rows, err := st.DB.Query(`SELECT action, target FROM audit_events WHERE tenant_id=? AND action LIKE 'organization.legal_hold_%' ORDER BY seq`, orgID)
+	rows, err := st.SystemQ("test").Query(`SELECT action, target FROM audit_events WHERE tenant_id=? AND action LIKE 'organization.legal_hold_%' ORDER BY seq`, orgID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -127,11 +127,11 @@ func TestLegalHoldOnDepartedMember(t *testing.T) {
 	alice, _, _, _, st, orgID := newOrgWithMembers(t)
 	hold := alice.ok("POST", "/core/v4/organizations/legal-holds", J{"Name": "Matter 8", "MemberID": "m-carol"})["LegalHold"].(J)
 	var carolID string
-	if err := st.DB.QueryRow(`SELECT user_id FROM org_members WHERE id='m-carol'`).Scan(&carolID); err != nil {
+	if err := st.SystemQ("test").QueryRow(`SELECT user_id FROM org_members WHERE id='m-carol'`).Scan(&carolID); err != nil {
 		t.Fatal(err)
 	}
 	// Gone some other way than through the members routes, which refuse.
-	if _, err := st.DB.Exec(`DELETE FROM org_members WHERE id='m-carol'`); err != nil {
+	if _, err := st.SystemQ("test").Exec(`DELETE FROM org_members WHERE id='m-carol'`); err != nil {
 		t.Fatal(err)
 	}
 	alice.ok("POST", "/core/v4/organizations/legal-holds", J{"Name": "Everything"})
@@ -149,7 +149,7 @@ func TestLegalHoldOnDepartedMember(t *testing.T) {
 	proof, _ := inlineProof(t, alice, "correct horse")
 	alice.ok("DELETE", "/core/v4/organizations/legal-holds/"+hold["ID"].(string), proof)
 	var target string
-	st.DB.QueryRow(`SELECT target FROM audit_events WHERE tenant_id=? AND action='organization.legal_hold_release'`, orgID).Scan(&target)
+	st.SystemQ("test").QueryRow(`SELECT target FROM audit_events WHERE tenant_id=? AND action='organization.legal_hold_release'`, orgID).Scan(&target)
 	if want := "holdID=" + hold["ID"].(string) + ",scope=member,userID=" + carolID + ",name=\"Matter 8\""; target != want {
 		t.Fatalf("release audited as %q, want %q", target, want)
 	}
@@ -174,11 +174,11 @@ func TestLegalHoldKeepsAuditLog(t *testing.T) {
 	alice = join("alice")
 	alice.ok("GET", "/core/v4/organizations", nil)
 	var orgID string
-	if err := st.DB.QueryRow(`SELECT org_id FROM org_members WHERE user_id=(SELECT id FROM users WHERE name='alice')`).Scan(&orgID); err != nil {
+	if err := st.SystemQ("test").QueryRow(`SELECT org_id FROM org_members WHERE user_id=(SELECT id FROM users WHERE name='alice')`).Scan(&orgID); err != nil {
 		t.Fatal(err)
 	}
 	join("carol")
-	if _, err := st.DB.Exec(`INSERT INTO org_members(id,org_id,user_id,role,private,created) VALUES('m-carol',?,(SELECT id FROM users WHERE name='carol'),1,1,1)`, orgID); err != nil {
+	if _, err := st.SystemQ("test").Exec(`INSERT INTO org_members(id,org_id,user_id,role,private,created) VALUES('m-carol',?,(SELECT id FROM users WHERE name='carol'),1,1,1)`, orgID); err != nil {
 		t.Fatal(err)
 	}
 	// The organization's own retention is the settings one; the holds list
@@ -193,14 +193,14 @@ func TestLegalHoldKeepsAuditLog(t *testing.T) {
 	now := time.Now().Unix()
 	put := func(tenant string, daysAgo int64) {
 		t.Helper()
-		if _, err := st.DB.Exec(`INSERT INTO audit_events(tenant_id,time,actor_user,actor_session,action,target,client_ip,request_id) VALUES(?,?,'','','test','','','')`,
+		if _, err := st.SystemQ("test").Exec(`INSERT INTO audit_events(tenant_id,time,actor_user,actor_session,action,target,client_ip,request_id) VALUES(?,?,'','','test','','','')`,
 			tenant, now-daysAgo*86400); err != nil {
 			t.Fatal(err)
 		}
 	}
 	count := func(tenant string) int {
 		var n int
-		st.DB.QueryRow(`SELECT COUNT(*) FROM audit_events WHERE tenant_id=? AND action='test'`, tenant).Scan(&n)
+		st.SystemQ("test").QueryRow(`SELECT COUNT(*) FROM audit_events WHERE tenant_id=? AND action='test'`, tenant).Scan(&n)
 		return n
 	}
 	prune := func() {

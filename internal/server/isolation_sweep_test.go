@@ -46,6 +46,7 @@ var sweepUncovered = map[string]string{
 	"projectID":    "crash report sink",
 	"bookingUID":   "calendar booking pages are not offered: every booking route answers that the page does not exist (calendar_core.go)",
 	"slotID":       "a slot of a booking page, which is not offered (calendar_core.go)",
+	"holdID":       "legal holds are found within the caller's own organization only (org_holds.go)",
 }
 
 func TestCrossOrganizationSweep(t *testing.T) {

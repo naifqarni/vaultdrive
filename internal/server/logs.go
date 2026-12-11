@@ -4,6 +4,7 @@ import (
 	"context"
 	"time"
 
+	"github.com/naifqarni/vaultdrive/internal/store"
 )
 
 // Log retention (docs/retention.md): the audit log and the activity feed
@@ -30,6 +31,8 @@ func retention(cfg, def time.Duration) time.Duration {
 // retention (Config.AuditRetention or the organization's choice, and
 // Config.ActivityRetention) and returns how many of each went.
 func (s *Server) PruneLogs(ctx context.Context) (audit, activity int64, err error) {
+	// Retention crosses organizations on purpose (store/scope.go).
+	ctx = store.System(ctx, "log retention")
 	cut, err := s.auditCutoffs(ctx)
 	if err != nil {
 		return 0, 0, err

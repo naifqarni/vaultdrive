@@ -89,13 +89,13 @@ func TestAuditLogIntegrity(t *testing.T) {
 
 	tamper := func(sql string, args ...any) {
 		t.Helper()
-		if _, err := st.DB.Exec(sql, args...); err != nil {
+		if _, err := st.SystemQ("test").Exec(sql, args...); err != nil {
 			t.Fatal(err)
 		}
 	}
 	// A changed event.
 	var action string
-	st.DB.QueryRow(`SELECT action FROM audit_events WHERE tenant_id=? AND seq=2`, orgID).Scan(&action)
+	st.SystemQ("test").QueryRow(`SELECT action FROM audit_events WHERE tenant_id=? AND seq=2`, orgID).Scan(&action)
 	tamper(`UPDATE audit_events SET action='auth.logout' WHERE tenant_id=? AND seq=2`, orgID)
 	if got := integrity(t, alice); got["Intact"] != false || got["ProblemSeq"].(float64) != 2 || !strings.Contains(got["Problem"].(string), "changed") {
 		t.Fatalf("changed event: %v", got)
@@ -132,18 +132,18 @@ func TestAuditChainNewestRemovedAndRetention(t *testing.T) {
 	}
 	c.ok("GET", "/core/v4/organizations", nil)
 	var orgID string
-	st.DB.QueryRow(`SELECT tenant_id FROM users WHERE name='alice'`).Scan(&orgID)
+	st.SystemQ("test").QueryRow(`SELECT tenant_id FROM users WHERE name='alice'`).Scan(&orgID)
 	for range 5 {
 		c.ok("PUT", "/core/v4/organizations/require2fa", J{"Require": 1})
 	}
 	// An event from before the chain is counted apart.
-	st.DB.Exec(`INSERT INTO audit_events(tenant_id,time,action) VALUES(?,?,'auth.login')`, orgID, now.Unix())
+	st.SystemQ("test").Exec(`INSERT INTO audit_events(tenant_id,time,action) VALUES(?,?,'auth.login')`, orgID, now.Unix())
 	before := integrity(t, c)
 	if before["Intact"] != true || before["LegacyEvents"].(float64) != 1 {
 		t.Fatalf("before: %v", before)
 	}
 	// Every event is older than the retention but the newest few.
-	st.DB.Exec(`UPDATE audit_events SET time=? WHERE tenant_id=? AND seq IN (1,2)`, now.Add(-400*24*time.Hour).Unix(), orgID)
+	st.SystemQ("test").Exec(`UPDATE audit_events SET time=? WHERE tenant_id=? AND seq IN (1,2)`, now.Add(-400*24*time.Hour).Unix(), orgID)
 	if n, _, err := srv.PruneLogs(context.Background()); err != nil || n != 2 {
 		t.Fatalf("pruned %d: %v", n, err)
 	}
@@ -153,18 +153,18 @@ func TestAuditChainNewestRemovedAndRetention(t *testing.T) {
 	}
 	// Removing the oldest kept event is not retention.
 	var last float64
-	st.DB.QueryRow(`SELECT MAX(seq) FROM audit_events WHERE tenant_id=?`, orgID).Scan(&last)
-	st.DB.Exec(`DELETE FROM audit_events WHERE tenant_id=? AND seq=3`, orgID)
+	st.SystemQ("test").QueryRow(`SELECT MAX(seq) FROM audit_events WHERE tenant_id=?`, orgID).Scan(&last)
+	st.SystemQ("test").Exec(`DELETE FROM audit_events WHERE tenant_id=? AND seq=3`, orgID)
 	if got := integrity(t, c); got["Intact"] != false || got["ProblemSeq"].(float64) != 3 {
 		t.Fatalf("oldest removed: %v", got)
 	}
 	// Anchored past the hole again, the rest checks; then the newest event
 	// goes.
-	st.DB.Exec(`UPDATE audit_chain_heads SET pruned_seq=3, pruned_hash=(SELECT prev_hash FROM audit_events WHERE tenant_id=? AND seq=4) WHERE tenant_id=?`, orgID, orgID)
+	st.SystemQ("test").Exec(`UPDATE audit_chain_heads SET pruned_seq=3, pruned_hash=(SELECT prev_hash FROM audit_events WHERE tenant_id=? AND seq=4) WHERE tenant_id=?`, orgID, orgID)
 	if got := integrity(t, c); got["Intact"] != true {
 		t.Fatalf("re-anchored: %v", got)
 	}
-	st.DB.Exec(`DELETE FROM audit_events WHERE tenant_id=? AND seq=?`, orgID, last)
+	st.SystemQ("test").Exec(`DELETE FROM audit_events WHERE tenant_id=? AND seq=?`, orgID, last)
 	if got := integrity(t, c); got["Intact"] != false || !strings.Contains(got["Problem"].(string), "newest") {
 		t.Fatalf("newest removed: %v", got)
 	}

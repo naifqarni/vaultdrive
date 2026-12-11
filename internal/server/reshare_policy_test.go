@@ -42,11 +42,10 @@ func TestResharingFollowsOwnersPolicy(t *testing.T) {
 	alice.ok("PUT", policy, J{"ExternalSharing": 1})
 	mallory.refused("POST", "/drive/v2/shares/"+share+"/invitations", inviteBody("mallory@rival.test", "zed@third.test", 4), 422, 2011)
 	mallory.refused("POST", ext, guest("gina@outside.test"), 422, 2011)
-	// Acme shares with nobody outside: not even Mallory's guests.
-	alice.ok("PUT", policy, J{"ExternalSharing": 2})
-	mallory.refused("POST", ext, guest("gina@outside.test"), 422, 2011)
-	if got := orgEventTypes(alice)["drive.share_outside_refused"]; got != 3 {
-		t.Fatalf("%d refusals in Acme's audit log, want 3", got)
+	// (Acme sharing with nobody outside removes Mallory's access itself:
+	// TestTighteningSharingPolicyRemovesOutsideAccess.)
+	if got := orgEventTypes(alice)["drive.share_outside_refused"]; got != 2 {
+		t.Fatalf("%d refusals in Acme's audit log, want 2", got)
 	}
 
 	// With Acme's default policy, the guest goes through. Third is still
