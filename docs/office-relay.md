@@ -9,7 +9,7 @@ Proton's apps have no such feature and no such route, so this is a vaultdrive ad
 - The browser derives the message key from the file's content session key, which it gets by decrypting the file's content key packet with the node key, as for downloading. The server never has that key, so it cannot read or forge messages.
 - Anyone who can open the file can derive the key, so anyone the file is shared with can read the messages, viewers included. Write permission is enforced by the server, which refuses edits from a read-only connection; a viewer could still encrypt a message, but the relay never forwards it.
 - What the server sees: the file's volume and link IDs, who is connected (user ID and display name, else email or user name), whether each connection may write, message sizes, sequence numbers, checkpoint revision IDs, and timing.
-- The log of messages since the last saved revision is kept in memory only, never in the database or on disk. A room is dropped 24 hours after its last connection closes, and on a server restart. The saved file is the lasting copy: an editor who finds no room starts from it.
+- The log of messages since the last saved revision is kept in memory only, never in the database or on disk. A room is dropped 24 hours after its last connection closes, and on a server restart. All rooms' logs together are capped at 512 MiB, so unsaved edits cannot take the server out of memory. The saved file is the lasting copy: an editor who finds no room starts from it.
 - The relay works on one server instance: editors of one file must reach the same instance.
 
 ## API
@@ -54,7 +54,7 @@ From the server:
 | `{"t":"leave","id":ID}` | Someone disconnected. |
 | `{"t":"error","code":"..."}` | A frame was refused; the connection stays open. |
 
-Error codes: `read-only` (an edit from a viewer), `too-large` (`d` over its limit), `log-full` (the log holds 64 MiB or 20000 edits: save a checkpoint), `bad-checkpoint` (a checkpoint from a viewer, out of range, or with an empty or too long revision), `bad-message` (anything else, such as invalid JSON, an unknown type, a missing field or a binary frame).
+Error codes: `read-only` (an edit from a viewer), `too-large` (`d` over its limit), `log-full` (the log holds 64 MiB or 20000 edits, or the logs of all rooms on the server together hold 512 MiB: save a checkpoint), `bad-checkpoint` (a checkpoint from a viewer, out of range, or with an empty or too long revision), `bad-message` (anything else, such as invalid JSON, an unknown type, a missing field or a binary frame).
 
 The server pings each connection to keep it alive. A connection that does not read fast enough is closed; it reconnects and catches up from the welcome.
 
