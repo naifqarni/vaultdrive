@@ -187,6 +187,9 @@ func (s *Server) createCalendar(c *ctx) (J, error) {
 		if err := addCalendarUserEvent(tx, c.userID, userEventCalendar, calActionCreate, calID); err != nil {
 			return err
 		}
+		if err := ensureDefaultCalendar(tx, c.userID); err != nil {
+			return err
+		}
 		out, err = s.calendarJSON(tx, c.userID, calID)
 		return err
 	})
@@ -207,7 +210,10 @@ func (s *Server) deleteCalendar(c *ctx) (J, error) {
 		if err := notifyCalendarUsers(tx, calID, userEventCalendar, calActionDelete, calID); err != nil {
 			return err
 		}
-		return deleteCalendarRows(tx, calID)
+		if err := deleteCalendarRows(tx, calID); err != nil {
+			return err
+		}
+		return ensureDefaultCalendar(tx, c.userID)
 	})
 	if err != nil {
 		return nil, err
@@ -1223,4 +1229,51 @@ func (s *Server) calendarBookingRoutes() {
 	} {
 		s.handle(p, false, notFound)
 	}
+}
+
+// ensureDefaultCalendar keeps the account's DefaultCalendarID pointing at a
+// personal calendar it owns: when it is unset or names a calendar that is
+// gone, it becomes the oldest one, as on Proton. A new calendar therefore
+// becomes the default only when it is the first, and deleting the default
+// hands it to the next oldest. Changes are announced on the account loop.
+func ensureDefaultCalendar(q querier, userID string) error {
+	set, err := calendarUserSettingsJSON(q, userID)
+	if err != nil {
+		return err
+	}
+	cur, _ := set["DefaultCalendarID"].(string)
+	if cur != "" {
+		var n int
+		if err := q.QueryRow(`SELECT COUNT(*) FROM calendars WHERE id=? AND owner_user_id=? AND type=0`, cur, userID).Scan(&n); err != nil {
+			return err
+		}
+		if n > 0 {
+			return nil
+		}
+	}
+	var next any
+	var id string
+	err = q.QueryRow(`SELECT id FROM calendars WHERE owner_user_id=? AND type=0 ORDER BY created, id LIMIT 1`, userID).Scan(&id)
+	switch {
+	case errors.Is(err, sql.ErrNoRows):
+		if cur == "" {
+			return nil
+		}
+	case err != nil:
+		return err
+	default:
+		next = id
+	}
+	set["DefaultCalendarID"] = next
+	b, err := json.Marshal(set)
+	if err != nil {
+		return err
+	}
+	if _, err := q.Exec(`DELETE FROM calendar_user_settings WHERE user_id=?`, userID); err != nil {
+		return err
+	}
+	if _, err := q.Exec(`INSERT INTO calendar_user_settings(user_id,settings) VALUES(?,?)`, userID, string(b)); err != nil {
+		return err
+	}
+	return addCalendarUserEvent(q, userID, userEventCalendarUserSettings, calActionUpdate, userID)
 }

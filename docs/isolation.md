@@ -105,7 +105,7 @@ These gaps were found by a review of every route and closed:
 
 | Test | What it proves |
 | --- | --- |
-| `TestCrossOrganizationSweep` | Two organizations. Acme has an administrator, a member, personal files shared between them, a shared drive, a public link, a document with a commit and comments, a calendar, a synced computer, a guest and keys. Rival's administrator calls every authenticated route the server registers (679 routes, 685 calls) with Acme's IDs. No call succeeds, and every answer matches the one for an ID that does not exist. Every path parameter is either filled from Acme's data or listed with the reason it needs no fixture. |
+| `TestCrossOrganizationSweep` | Two organizations. Acme has an administrator, a member, personal files shared between them, a shared drive, a public link, a document with a commit and comments, a calendar with a meeting and its attendee, a synced computer, a guest and keys. Rival's administrator calls every authenticated route the server registers (687 routes, 697 calls) with Acme's IDs. No call succeeds, and every answer matches the one for an ID that does not exist. Every path parameter is either filled from Acme's data or listed with the reason it needs no fixture. |
 | `TestCrossTenantIsolation` | The same sweep between two accounts with files, and a check that nothing the second can list names anything of the first. |
 | `TestCrossOrganizationIsolation` | Members, their sign-in devices, identity provider settings and the unprivatization records, between two organizations. |
 | `isolation_boundary_test.go`, `sharing_policy_test.go`, `TestOrgDomainSignIn` | One test for each fix above, each of which fails on the code before this release. |
