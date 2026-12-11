@@ -10,6 +10,8 @@
 //   Drive -> chat  vd-chat-notify-click {id}           the person clicked it: open the room
 //   chat -> Drive  vd-chat-unread {count, dot}         rooms with unread messages (title "[n]"), or
 //                                                      only new activity (title "*")
+//   chat -> Drive  vd-chat-rooms {rooms}               the latest rooms for Drive's Dashboard:
+//                                                      [{id, name, last, ts, unread}], newest first
 (() => {
     'use strict';
     const DRIVE = '@DRIVE_URL@';
@@ -57,7 +59,16 @@
 
     window.addEventListener('message', (event) => {
         const msg = event.data;
-        if (event.origin !== DRIVE || event.source !== window.parent || !msg || msg.type !== 'vd-chat-notify-click') {
+        if (event.origin !== DRIVE || event.source !== window.parent || !msg) {
+            return;
+        }
+        // Drive -> chat  vd-chat-open {hash}: show this screen, e.g. "#/user/@ann:host?action=chat"
+        // from Contacts' "Message". Only Element's own user and room screens.
+        if (msg.type === 'vd-chat-open' && typeof msg.hash === 'string' && /^#\/(user|room)\/[^\s<>"']{1,300}$/.test(msg.hash)) {
+            location.hash = msg.hash;
+            return;
+        }
+        if (msg.type !== 'vd-chat-notify-click') {
             return;
         }
         const n = shown.get(msg.id);
@@ -108,5 +119,60 @@
             }
             await new Promise((r) => setTimeout(r, 250));
         }
+    })();
+
+    // The Dashboard's Conversations card: the most recent rooms, their last message and unread
+    // count, read from Element's own client once it is running. Sent again when they change.
+    (async () => {
+        let client = null;
+        for (let i = 0; i < 480 && !client; i++) {
+            const peg = window.mxMatrixClientPeg;
+            client = peg && (peg.get ? peg.get() : null);
+            if (!client) {
+                await new Promise((r) => setTimeout(r, 250));
+            }
+        }
+        if (!client) {
+            return;
+        }
+        let sent = '';
+        let timer = 0;
+        const lastMessage = (room) => {
+            const events = (room.getLiveTimeline && room.getLiveTimeline().getEvents()) || [];
+            for (let i = events.length - 1; i >= 0; i--) {
+                const ev = events[i];
+                if (ev.getType() === 'm.room.message' && !ev.isRedacted()) {
+                    const body = String((ev.getContent() || {}).body || '');
+                    const who = ev.sender && ev.sender.name;
+                    const direct = room.getJoinedMemberCount && room.getJoinedMemberCount() <= 2;
+                    return { text: (who && !direct ? who + ': ' : '') + body.replace(/\s+/g, ' ').slice(0, 200), ts: ev.getTs() };
+                }
+            }
+            return { text: '', ts: room.getLastActiveTimestamp ? room.getLastActiveTimestamp() : 0 };
+        };
+        const report = () => {
+            timer = 0;
+            const rooms = client
+                .getVisibleRooms()
+                .filter((r) => r.getMyMembership() === 'join')
+                .map((r) => {
+                    const last = lastMessage(r);
+                    return { id: r.roomId, name: r.name || '', last: last.text, ts: last.ts || 0, unread: r.getUnreadNotificationCount() || 0 };
+                })
+                .sort((a, b) => b.ts - a.ts)
+                .slice(0, 8);
+            const key = JSON.stringify(rooms);
+            if (key !== sent) {
+                sent = key;
+                send({ type: 'vd-chat-rooms', rooms });
+            }
+        };
+        const soon = () => {
+            if (!timer) {
+                timer = setTimeout(report, 1000);
+            }
+        };
+        ['sync', 'Room.timeline', 'Room.receipt', 'Room.name', 'Room.myMembership'].forEach((name) => client.on(name, soon));
+        soon();
     })();
 })();

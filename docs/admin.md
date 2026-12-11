@@ -1,8 +1,10 @@
 # Admin panel
 
 A small web page for whoever runs the server: the **operator**, not the admins of the
-organizations on it (they manage their users in the Account app, as on Proton). Those
-administrators have their own guide: [docs/admin/](admin/README.md).
+organizations on it (they manage their users in the Account app, as on Proton).
+For the hosted service, the step-by-step walk-through is
+[guides/operator-guide.md](guides/operator-guide.md), and customers' administrators get
+[guides/customer-admin-guide.md](guides/customer-admin-guide.md). The in-app administrators' reference is [docs/admin/](admin/README.md).
 
 It shows:
 

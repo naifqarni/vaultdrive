@@ -29,6 +29,7 @@ import (
 // Chat signs people in with their Drive session, not a second password:
 //
 //	POST   /drive/v2/chat/session    {Token, Localpart, DisplayName, ExpiresIn}
+//	POST   /drive/v2/chat/people     {Email} -> {UserID, Name}: start a chat from Contacts
 //
 // Token is a JWT (HS256, Config.ChatSecret) that Synapse's jwt_config
 // accepts for one minute as an org.matrix.login.jwt login. Its subject is the
@@ -47,6 +48,66 @@ func (s *Server) chatRoutes() {
 	s.handle("PUT /drive/v2/chat/recovery", true, s.putChatRecovery)
 	s.handle("DELETE /drive/v2/chat/recovery", true, s.deleteChatRecovery)
 	s.handle("POST /drive/v2/chat/session", true, s.postChatSession)
+	s.handle("POST /drive/v2/chat/people", true, s.postChatPerson)
+}
+
+// postChatPerson finds the chat account of someone in the caller's Contacts
+// (a member of their organization or a linked one, or a personal contact who
+// has a Drive account), making it if needed, so Contacts can start a chat
+// with them. Anyone else is "not found": the route does not reveal who has
+// an account.
+//
+//	POST /drive/v2/chat/people {Email}  ->  {UserID, Name}
+func (s *Server) postChatPerson(c *ctx) (J, error) {
+	if s.cfg.ChatServerName == "" {
+		return nil, errChatOff
+	}
+	if err := c.notGuest(); err != nil {
+		return nil, err
+	}
+	var req struct{ Email string }
+	if err := c.body(&req); err != nil {
+		return nil, err
+	}
+	email := strings.TrimSpace(req.Email)
+	if email == "" || len(email) > 320 {
+		return nil, errBadInput
+	}
+	var personID string
+	if list, err := orgContacts(s.st.DB, c.userID, email); err != nil {
+		return nil, err
+	} else if len(list) > 0 {
+		personID = list[0].UserID
+	} else {
+		err := s.st.DB.QueryRowContext(c.Context(), `SELECT a.user_id FROM contact_emails ce
+			JOIN addresses a ON a.email=ce.email COLLATE NOCASE
+			JOIN users u ON u.id=a.user_id AND u.suspended=0
+			WHERE ce.user_id=? AND ce.email=? COLLATE NOCASE LIMIT 1`, c.userID, email).Scan(&personID)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return nil, err
+		}
+	}
+	var login string
+	if personID != "" {
+		if err := s.st.DB.QueryRowContext(c.Context(), `SELECT name FROM users WHERE id=?`, personID).Scan(&login); err != nil {
+			return nil, err
+		}
+	}
+	if personID == "" || personID == c.userID || strings.HasPrefix(login, guestPrefix) {
+		return nil, errf(http.StatusUnprocessableEntity, codeNotExists, "This person is not on Drive yet")
+	}
+	name, err := s.chatName(c.Context(), personID)
+	if err != nil {
+		return nil, err
+	}
+	m := chatMember{localpart: chatLocalpart(login), name: name}
+	if a := s.chatAdmin(); a != nil {
+		if err := a.ensureUser(c.Context(), m); err != nil {
+			s.log.Warn("chat: account not made", "err", err)
+			return nil, errf(http.StatusBadGateway, codeNotAllowed, "Conversations is not reachable right now")
+		}
+	}
+	return J{"UserID": "@" + m.localpart + ":" + s.cfg.ChatServerName, "Name": name}, nil
 }
 
 const (
@@ -68,7 +129,7 @@ func (s *Server) postChatSession(c *ctx) (J, error) {
 	if err := s.st.DB.QueryRowContext(c.Context(), `SELECT name FROM users WHERE id=?`, c.userID).Scan(&name); err != nil {
 		return nil, err
 	}
-	display, err := s.officeName(c.userID)
+	display, err := s.chatName(c.Context(), c.userID)
 	if err != nil {
 		return nil, err
 	}

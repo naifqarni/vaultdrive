@@ -23,6 +23,7 @@ import useDriveNavigation from '../legacy/hooks/drive/useNavigate';
 import { ToolbarRow } from '../statelessComponents/ToolbarRow/ToolbarRow';
 import { type VdListed, setFavorite, useVdFavorites } from './vdFavorites';
 
+export type VdRow = Row;
 type Row = { uid: string; time: number; name: string; type: NodeType; mediaType?: string; size?: number; modified: Date };
 
 export const vdFriendlyDate = (date: Date) => {
@@ -233,3 +234,6 @@ export const VdFavoritesView = () => {
         </View>
     );
 };
+
+/** Decrypts listed ids (recent, favorites) into rows, newest first: the Dashboard's Recent files. */
+export const vdDecryptListed = decrypt;
