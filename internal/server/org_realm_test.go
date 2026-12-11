@@ -1,6 +1,7 @@
 package server_test
 
 import (
+	"context"
 	gocrypto "crypto"
 	"crypto/rand"
 	"crypto/rsa"
@@ -200,13 +201,13 @@ func (k *fakeKeycloak) serve(w http.ResponseWriter, r *http.Request) {
 			}
 			list = append(list, u.User)
 		}
-		first, max := 0, len(list)
+		first, limit := 0, len(list)
 		fmt.Sscan(q.Get("first"), &first)
-		fmt.Sscan(q.Get("max"), &max)
+		fmt.Sscan(q.Get("max"), &limit)
 		if first > len(list) {
 			first = len(list)
 		}
-		end := min(len(list), first+max)
+		end := min(len(list), first+limit)
 		send(200, list[first:end])
 	case len(rest) == 3 && rest[0] == "users" && rest[2] == "reset-password":
 		u, ok := rm.users[rest[1]]
@@ -545,5 +546,61 @@ func TestAdminOrganizationWatermark(t *testing.T) {
 	}
 	if !found {
 		t.Fatal("the change is not in the audit log")
+	}
+}
+
+// A customer gets a web address under ours (drive.acme.vault.test). Once its
+// DNS points here, on the operator's check or on its own a few minutes
+// later, the realm's sign-in addresses follow.
+func TestCustomerSubdomain(t *testing.T) {
+	kc := newFakeKeycloak(t)
+	dns := &fakeDNS{addrs: map[string][]string{"drive.vault.test": {"203.0.113.5"}}, cname: map[string]string{}}
+	_, st, srv, admin := newAdminServer(t, server.Config{SignupQuota: 1 << 20, PublicURL: "https://drive.vault.test", Resolver: dns, Keycloak: kc.client()})
+	if got := admin.ok("GET", "/api/overview", nil); got["CustomerDomain"] != "vault.test" {
+		t.Fatalf("overview: %v", got)
+	}
+	orgID := admin.ok("POST", "/api/organizations", J{"Name": "Acme", "AdminEmail": "dana@acme.test", "Invite": false})["ID"].(string)
+	domainPath := "/api/organizations/" + orgID + "/domain"
+	for _, bad := range []string{"drive.vault.test", "sso.vault.test", "www.vault.test", "master.vault.test"} {
+		admin.want(400, "PUT", domainPath, J{"Domain": bad})
+	}
+	admin.ok("PUT", domainPath, J{"Domain": "acme.vault.test"})
+	admin.ok("POST", "/api/organizations/"+orgID+"/realm", J{"EmailDomain": "acme.test"})
+	redirects := func() string {
+		kc.mu.Lock()
+		defer kc.mu.Unlock()
+		for _, c := range kc.realms["acme"].clients {
+			if c["clientId"] == "vaultdrive" {
+				return fmt.Sprint(c["redirectUris"])
+			}
+		}
+		return ""
+	}
+	// Not pointing here yet: only the server's own sign-in address.
+	if d := admin.ok("POST", domainPath+"/check", nil)["Domain"].(J); d["Verified"] != false || redirects() != "[https://account.vault.test/api/auth/sso/callback]" {
+		t.Fatalf("before DNS: %v %s", d, redirects())
+	}
+	// The wildcard record takes effect; the automatic check finds it.
+	dns.mu.Lock()
+	dns.cname["drive.acme.vault.test"], dns.cname["account.acme.vault.test"] = "drive.vault.test", "drive.vault.test"
+	dns.mu.Unlock()
+	srv.CheckPendingDomains(context.Background()) // checked less than five minutes ago: not yet
+	if d := admin.ok("GET", domainPath, nil)["Domain"].(J); d["Verified"] != false {
+		t.Fatalf("checked again too soon: %v", d)
+	}
+	if _, err := st.DB.Exec(`UPDATE org_domains SET checked=checked-600`); err != nil {
+		t.Fatal(err)
+	}
+	srv.CheckPendingDomains(context.Background())
+	if d := admin.ok("GET", domainPath, nil)["Domain"].(J); d["Verified"] != true {
+		t.Fatalf("after DNS: %v", d)
+	}
+	if got := redirects(); got != "[https://account.vault.test/api/auth/sso/callback https://account.acme.vault.test/api/auth/sso/callback]" {
+		t.Fatalf("redirects after verification: %s", got)
+	}
+	// Removing the address takes it out of the realm again.
+	admin.ok("DELETE", domainPath, nil)
+	if got := redirects(); got != "[https://account.vault.test/api/auth/sso/callback]" {
+		t.Fatalf("redirects after removal: %s", got)
 	}
 }

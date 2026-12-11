@@ -116,6 +116,26 @@ func (s *Server) realmClientSpec(ctx context.Context, orgID string) (keycloak.Cl
 	return spec, nil
 }
 
+// refreshRealmClient sets the sign-in addresses of an organization's realm
+// client again, after its custom domain changed. Nothing when it has no realm.
+func (s *Server) refreshRealmClient(ctx context.Context, orgID string) {
+	if s.cfg.Keycloak == nil {
+		return
+	}
+	var realm string
+	if err := s.st.DB.QueryRowContext(ctx, `SELECT realm FROM org_realms WHERE org_id=?`, orgID).Scan(&realm); err != nil {
+		return
+	}
+	spec, err := s.realmClientSpec(ctx, orgID)
+	if err == nil {
+		err = s.cfg.Keycloak.UpdateClient(context.WithoutCancel(ctx), realm, spec)
+	}
+	if err != nil {
+		s.log.Error("our single sign-on: updating the realm's sign-in addresses", "org", orgID, "realm", realm, "err", err)
+		s.st.DB.ExecContext(ctx, `UPDATE org_realms SET sync_error=? WHERE org_id=?`, "updating the sign-in addresses: "+err.Error(), orgID)
+	}
+}
+
 func (a *adminAPI) keycloak() (*keycloak.Client, error) {
 	if a.s.cfg.Keycloak == nil {
 		return nil, adminErr(http.StatusConflict, "This server has no single sign-on service set up (VAULTDRIVE_KEYCLOAK_URL and its service account)")
@@ -541,6 +561,10 @@ func (s *Server) SyncRealms(ctx context.Context) {
 		}
 	}
 	rows.Close()
+	if err := rows.Err(); err != nil {
+		s.log.Error("our single sign-on: listing realms", "err", err)
+		return
+	}
 	for _, p := range all {
 		res, err := s.syncRealm(ctx, p.org, p.realm)
 		if err != nil {

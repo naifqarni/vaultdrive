@@ -101,6 +101,7 @@ const modeNames = { open: "open", invite: "invite only", closed: "closed" };
 async function summary() {
   const o = await api("GET", "api/overview");
   state.sso = !!o.SingleSignOnService;
+  state.customerDomain = o.CustomerDomain || "";
   const parts = [
     o.Users + (o.Users === 1 ? " user" : " users"),
     o.Organizations + (o.Organizations === 1 ? " organization" : " organizations"),
@@ -282,6 +283,13 @@ function showOrgCreate() {
   const [spaceL, space] = field("Storage for the organization, GB", { type: "number", min: "1", step: "1", placeholder: "default" });
   const invite = el("input", { type: "checkbox", id: "org-invite", checked: "" });
   const [domainL, domain] = field("Email domain for our sign-in (optional)", { placeholder: "acme.com", maxlength: "253" });
+  // The customer's own web address under ours: drive.<name>.<our domain>.
+  const [subL, sub] = field("Web address: drive.<name>." + state.customerDomain, { placeholder: "acme", maxlength: "32", pattern: "[a-z0-9]([a-z0-9-]*[a-z0-9])?" });
+  let subEdited = false;
+  sub.addEventListener("input", () => { subEdited = true; });
+  name.addEventListener("input", () => {
+    if (!subEdited) sub.value = name.value.toLowerCase().normalize("NFKD").replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 32).replace(/-+$/, "");
+  });
   const form = el("form", { class: "card", onsubmit: (ev) => { ev.preventDefault(); run(async () => {
     const res = await api("POST", "api/organizations", { Name: name.value, AdminEmail: email.value, AdminName: admin.value,
       MaxMembers: Math.round(Number(seats.value || 0)), MaxSpace: Math.round(Number(space.value || 0) * GiB),
@@ -306,9 +314,23 @@ function showOrgCreate() {
         steps("They sign in to the web app with their email and this password, and change the password under Settings."),
         done));
     }
+    const card = box.firstChild;
+    // Their web address, before the realm, so the realm's sign-in addresses include it.
+    if (state.customerDomain && sub.value.trim()) {
+      const base = sub.value.trim().toLowerCase() + "." + state.customerDomain;
+      const orgPath = "api/organizations/" + encodeURIComponent(res.ID) + "/domain";
+      try {
+        await api("PUT", orgPath, { Domain: base });
+        const d = (await api("POST", orgPath + "/check")).Domain || {};
+        card.insertBefore(el("p", {}, d.Verified
+          ? el("span", {}, "Their people use ", el("code", {}, "https://drive." + base), " and sign in at ", el("code", {}, "https://account." + base), ".")
+          : el("span", { class: "bad" }, "drive." + base + " does not point here yet (" + d.CheckError + "). It is checked again every few minutes.")), done);
+      } catch (e) {
+        card.insertBefore(el("p", { class: "bad" }, "The web address was not set: " + e.message + ". Set it from the organization's row."), done);
+      }
+    }
     // Our single sign-on: the customer's realm, made in the same step.
     if (state.sso && domain.value.trim()) {
-      const card = box.firstChild;
       try {
         const realm = await api("POST", "api/organizations/" + encodeURIComponent(res.ID) + "/realm",
           { EmailDomain: domain.value.trim(), AdminName: admin.value });
@@ -322,7 +344,8 @@ function showOrgCreate() {
   }); } },
     el("strong", {}, "Create organization"),
     el("div", { class: "row" }, nameL, emailL, adminL),
-    el("div", { class: "row" }, seatsL, spaceL, state.sso ? domainL : null),
+    el("div", { class: "row" }, seatsL, spaceL),
+    el("div", { class: "row" }, state.customerDomain ? subL : null, state.sso ? domainL : null),
     el("label", { class: "row" }, invite, el("span", {}, "Email the administrator a link to choose their own password")),
     state.sso ? el("div", { class: "sub" }, "With an email domain, the organization also gets its own realm in our single sign-on, and its people sign in there.") : null,
     el("div", { class: "sub" }, "Leave users or storage empty to use the server's default. Without the email, or when this server cannot send one, the administrator gets a one-time password, shown after you create."),

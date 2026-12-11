@@ -115,6 +115,23 @@ sign-in* (`acme.com`). Besides the organization and its first administrator, the
 An organization made before can get its realm from its row, under **Our sign-in**. If any step
 fails, the realm is deleted again, so trying again starts clean.
 
+**Their web address.** *Create organization* also offers *Web address*, filled in from the
+organization's name: `acme` gives the organization the custom domain `acme.<our domain>`, so
+its people use `https://drive.acme.<our domain>` and sign in at `https://account.acme.<our
+domain>` (the apps find each other by their first label, so the customer's name comes second).
+Names the server or its neighbours use (`drive`, `sso`, `www`, ...) are refused. With a
+wildcard DNS record for our domain the check passes at once; otherwise the server checks
+unverified domains again every five minutes for a week, so the address starts working as
+soon as its records do. Whenever a domain becomes verified or is removed, the realm's
+sign-in addresses follow. A customer's own domain (`acme.com`) still works the same way, from
+the organization's row.
+
+Each customer's hosts need a certificate. The all-in-one image gets them on its own
+(on-demand TLS, `web/Caddyfile`). Behind another proxy, issue one for the customer's hosts
+(`drive`, `account`, `docs`, `docs-rts`, `docs-editor`, `calendar`, `office` and the `-api`
+hosts under `acme.<our domain>`), or a wildcard `*.acme.<our domain>`, and route them to the
+web container with the `Host` header unchanged.
+
 **What the customer's administrator does.** They sign in to the realm's console
 (`https://<keycloak>/admin/<realm>/console/`) with the temporary password, choose their own,
 and set up an authenticator app when two-factor is on. Under **Users** they add their people,

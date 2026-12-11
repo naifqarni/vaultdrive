@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"strconv"
 	"strings"
@@ -104,6 +105,10 @@ func (s *Server) ssoBackchannelLogout(c *ctx) {
 		}
 	}
 	rows.Close()
+	if err := rows.Err(); err != nil {
+		s.writeErr(w, c.r, err)
+		return
+	}
 	if len(providers) == 0 {
 		fail(http.StatusBadRequest, "unknown issuer")
 		return
@@ -162,7 +167,7 @@ func (s *Server) ssoBackchannelLogout(c *ctx) {
 	err = s.st.TxContext(c.Context(), func(tx *sql.Tx) error {
 		var userID string
 		err := tx.QueryRow(`SELECT user_id FROM sso_subjects WHERE org_id=? AND subject=?`, p.orgID, cl.Subject).Scan(&userID)
-		if err == sql.ErrNoRows {
+		if errors.Is(err, sql.ErrNoRows) {
 			return nil // never signed in here: nothing to end
 		}
 		if err != nil {
