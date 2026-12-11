@@ -41,6 +41,7 @@ the calendar's own loop.
 | `internal/server/calendar_attendees.go` | attendees and invitations between accounts (`events/{id}/attendees`, `upgrade`, `attendee_delete_single_edit`, `personal`, `GET /calendar/v1/events`, `core/v4/addresses/canonical`); see below |
 | `internal/server/calendar_collab.go` | members (other than the owner's creation), invitations, attendees and invites, subscriptions, busy schedules, alarms, holidays directory, video conferences |
 | `internal/server/calendar_links.go` | public links (`urls`) and their ICS feeds |
+| `internal/server/calendar_subscriptions.go` | calendars subscribed by URL: validation, status, the sync worker |
 
 `events/sync` calls `calendarSyncHooks` so that attendee and invitation code
 can act inside its transaction, and deleting a calendar calls
@@ -159,7 +160,41 @@ the server's own domain) queues an email (`calendar_share_invitation` in
 the outbox) with the link the Calendar app opens the invitation from:
 `calendar.<domain>/share?CalendarID=&InvitationID=`.
 
+## Subscriptions
+
+"Add calendar from URL" (`internal/server/calendar_subscriptions.go`,
+migration `20261211170000_calendar_subscriptions.sql`). The app checks the
+address (`POST /calendar/v1/subscription/validate`: download, and parse in
+mode 1), creates the calendar with its `URL` (`POST /calendar/v1`, type 1;
+`webcal://` becomes `https://`) and sets up its key as for any calendar.
+The server then fetches the feed at once, and every three hours after
+(every hour after a failure) from `RunCalendarSubscriptions`, which claims
+each due calendar with a compare-and-set so nodes never sync one twice.
+
+Each VEVENT becomes an event written as the app writes its own: the times
+(UID, DTSTAMP, DTSTART, DTEND, RECURRENCE-ID, RRULE, EXDATE, SEQUENCE) in a
+cleartext card (`CALENDAR_CARD_TYPE.CLEAR_TEXT`, which the app reads without
+looking for a signature), the title, description, place and creation time
+encrypted to the calendar's primary key (`ENCRYPTED`), STATUS and TRANSP in
+a cleartext calendar card. DURATION becomes DTEND; a TZID is written by its
+IANA name (found in Mozilla-style paths, `(UTC+01:00) Europe/Paris` names
+and the common Windows names), and an unknown one is read as UTC. Alarms,
+attendees and anything the server cannot read are left out. A sync rewrites
+only what changed, keeping each event's ID (`calendar_subscription_events`
+maps UID and RECURRENCE-ID to it), and re-encrypts everything after the
+calendar key changes. `GET /calendar/v1/{id}/subscription` and the loop's
+`CalendarSubscriptions` give the status (`CALENDAR_SUBSCRIPTION_STATUS`: 0,
+or 2 for a feed that is not iCalendar, 6 over 10 MiB or 5,000 events, 20 to
+26 for HTTP failures); a failed fetch keeps the events.
+
+Feeds are fetched from public addresses only: loopback, private,
+link-local and carrier-grade NAT addresses are refused on the address
+actually dialled. `VAULTDRIVE_CALENDAR_FETCH_PRIVATE=1`
+(`-calendar-fetch-private`) lifts that for a LAN. A public link of this
+server (`.../calendar/v1/url/{id}/calendar.ics`) is read in process instead.
+
 ## Limits
 
-An account may own 25 calendars. Subscribing to a calendar by URL is not
-offered yet: `POST /calendar/v1` with a `URL` is refused.
+An account may own 25 calendars, subscribed ones included. Calendar names
+are counted in characters, as the app counts them (it shortens a URL used
+as a name to 100 with an ellipsis).

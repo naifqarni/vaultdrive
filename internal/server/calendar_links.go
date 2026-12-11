@@ -220,6 +220,12 @@ func (s *Server) createCalendarLink(c *ctx) (J, error) {
 		if _, err := c.calendarLinkOwner(tx, calID); err != nil {
 			return err
 		}
+		// The organization's public link policy, as for Drive's links.
+		if on, err := publicLinksAllowed(tx, c.tenantID); err != nil {
+			return err
+		} else if !on {
+			return refuse(c.tenantID, "calendar.public_link_refused", "calendarID="+calID, errPublicLinksOff)
+		}
 		if passID.Valid {
 			var n int
 			if err := tx.QueryRow(`SELECT COUNT(*) FROM calendar_passphrases WHERE id=? AND calendar_id=? AND flags & 1 = 1`,
@@ -337,6 +343,10 @@ func (s *Server) calendarFeed(w http.ResponseWriter, r *http.Request, urlID stri
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
+	if err := s.allowAnon(r); err != nil {
+		http.Error(w, "too many requests", http.StatusTooManyRequests)
+		return
+	}
 	notFound := func() { http.Error(w, "calendar not found", http.StatusNotFound) }
 	ics, err := s.calendarFeedICS(r, urlID)
 	if errors.Is(err, errCalendarLink) {
@@ -371,6 +381,25 @@ func (s *Server) calendarFeedICS(r *http.Request, urlID string) ([]byte, error) 
 	u, err := calendarLinkByID(db, calID, urlID)
 	if err != nil {
 		return nil, err
+	}
+	// A suspended owner's links, and those of an organization that no
+	// longer allows public links, are closed, as Drive's are.
+	var suspended int
+	var tenant string
+	if err := db.QueryRowContext(r.Context(), `SELECT u.suspended, u.tenant_id FROM calendars c JOIN users u ON u.id=c.owner_user_id WHERE c.id=?`,
+		calID).Scan(&suspended, &tenant); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil, errCalendarLink
+		}
+		return nil, err
+	}
+	if suspended != 0 {
+		return nil, errCalendarLink
+	}
+	if on, err := publicLinksAllowed(db, tenant); err != nil {
+		return nil, err
+	} else if !on {
+		return nil, errCalendarLink
 	}
 	cacheKey := q.Get("CacheKey")
 	sum := sha256.Sum256([]byte(u.Salt + cacheKey))
@@ -610,6 +639,8 @@ func unfoldICS(text string) []string {
 	text = strings.ReplaceAll(text, "\r\n", "\n")
 	text = strings.ReplaceAll(text, "\n ", "")
 	text = strings.ReplaceAll(text, "\n\t", "")
+	// A bare CR inside a value would end the line early in a reader.
+	text = strings.ReplaceAll(text, "\r", "")
 	return strings.Split(text, "\n")
 }
 

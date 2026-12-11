@@ -12,4 +12,5 @@ func (s *Server) calendarCollabRoutes() {
 		return J{"Calendars": []J{}}, nil
 	})
 	s.calendarLinkRoutes()
+	s.calendarSubscriptionRoutes()
 }

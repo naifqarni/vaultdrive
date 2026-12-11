@@ -4,7 +4,10 @@
  *
  *  1. a public link ("Share with anyone"): A creates an event, makes a full-view link and a
  *     limited-view link in the calendar's settings, and each link's ICS feed answers with the
- *     event (its title in the full one, "Busy" in the limited one); deleting the link closes it.
+ *     event (its title in the full one, "Busy" in the limited one);
+ *  2. a calendar from a URL ("Add calendar"): A subscribes to the full link, and the event shows
+ *     in the subscribed calendar too;
+ *  3. deleting the link closes its feed.
  *
  * Every API answer that is not 2xx fails the step it happened in, except the ones listed in
  * `expectedFailures`. Run with the Account and Calendar apps built
@@ -53,6 +56,7 @@ test.describe.configure({ mode: 'serial' });
 let context: BrowserContext;
 let page: Page;
 let recorder: ApiRecorder;
+let fullLink = '';
 const failures: string[] = [];
 
 test.beforeAll(async ({ browser }) => {
@@ -195,6 +199,36 @@ test('share a calendar with a public link and read its feeds', async () => {
     expect(feed.body).toContain('SUMMARY:Busy');
     expect(feed.body).not.toContain(feedTitle);
 
+    fullLink = full;
+    await noErrorToast(page);
+    expect(recorder.find('POST', '/calendar/v1/{id}/urls').length, 'links made').toBe(2);
+});
+
+test('subscribe to a calendar by its URL', async () => {
+    // Settings > Calendars > Other calendars > Add calendar, with the full link made above: the
+    // server reads it in process, encrypts its events to the new calendar's key, and the app
+    // shows the event twice, in the calendar and in its subscribed copy.
+    await page.goto(calendarSettings);
+    await page.getByTestId('subscribed-calendars-section').getByTestId('calendar-setting-page:add-calendar').click();
+    const modal = page.getByRole('dialog');
+    await modal.getByTestId('input:calendar-subscription').fill(fullLink);
+    await modal.getByRole('button', { name: 'Add calendar', exact: true }).click();
+    await expect(modal).toBeHidden({ timeout: 30_000 });
+    await noErrorToast(page);
+    expect(recorder.find('POST', '/calendar/v1/subscription/validate').length, 'validated').toBe(1);
+
+    await expect(async () => {
+        await page.goto(hostUrl('calendar'));
+        await expect(page.getByTestId('calendar-view:new-event-button')).toBeVisible({ timeout: 30_000 });
+        await expect(page.getByText(feedTitle, { exact: true })).toHaveCount(2, { timeout: 10_000 });
+    }).toPass({ timeout: 90_000 });
+    await noErrorToast(page);
+});
+
+test('delete a public link', async () => {
+    await page.goto(calendarSettings);
+    await page.getByRole('link', { name: 'Open settings' }).first().click();
+    await expect(page.getByRole('heading', { name: 'Share with anyone' })).toBeVisible({ timeout: 30_000 });
     // The links are listed; delete the full one and its feed is gone.
     const table = page.locator('table').filter({ hasText: 'Full view' });
     await expect(table.getByRole('row').filter({ hasText: 'Limited view' })).toHaveCount(1);
@@ -203,15 +237,18 @@ test('share a calendar with a public link and read its feeds', async () => {
     await page.getByRole('button', { name: 'Delete link' }).first().click();
     await page.locator('dialog button[type="submit"]', { hasText: 'Delete link' }).click();
     await expect(page.getByText('Link deleted')).toBeVisible({ timeout: 30_000 });
-    feed = await readFeed(full);
+    const feed = await readFeed(fullLink);
     expect(feed.status, 'deleted link').toBe(404);
     await noErrorToast(page);
-    expect(recorder.find('POST', '/calendar/v1/{id}/urls').length, 'links made').toBe(2);
     expect(recorder.find('DELETE', '/calendar/v1/{id}/urls/{id}').length, 'link deleted').toBe(1);
 
     // Clean up the event.
     await page.goto(hostUrl('calendar'));
     await expect(page.getByTestId('calendar-view:new-event-button')).toBeVisible({ timeout: 60_000 });
+    // Hide the subscribed calendar (the second in the sidebar), and delete the event itself.
+    const subscribed = page.locator('[data-testid^="calendar-checkbox-"]').nth(1);
+    await subscribed.click();
+    await expect(page.getByText(feedTitle, { exact: true })).toHaveCount(1, { timeout: 30_000 });
     await page.getByText(feedTitle, { exact: true }).first().click();
     await page.getByRole('button', { name: 'Delete' }).first().click();
     await page.getByRole('dialog').getByRole('button', { name: 'Delete' }).click();

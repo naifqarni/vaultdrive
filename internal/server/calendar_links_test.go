@@ -10,6 +10,8 @@ import (
 	"testing"
 
 	"github.com/ProtonMail/gopenpgp/v2/crypto"
+
+	"github.com/naifqarni/vaultdrive/internal/server"
 )
 
 // linkCalendar is a calendar set up the way the web client does, with the
@@ -221,5 +223,38 @@ func TestCalendarPublicLinks(t *testing.T) {
 	alice.ok("DELETE", "/calendar/v1/"+cal.ID, nil)
 	if st, _ := feed(t, alice.base, busy["CalendarUrlID"].(string), busyKey, ""); st != 404 {
 		t.Fatalf("feed of a deleted calendar: %d", st)
+	}
+}
+
+// Calendar links follow the organization's public link policy and the
+// owner's suspension, as Drive's links do.
+func TestCalendarLinksPolicy(t *testing.T) {
+	base, st, _ := newServerWith(t, server.Config{})
+	alice := newPerson(t, st, base, "alice", "alice@acme.test")
+	giveOrgKey(t, alice, "password alice", "Acme")
+	cal := alice.newKeyedCalendar("Team")
+	path := "/calendar/v1/" + cal.ID + "/urls"
+	body, cacheKey, _ := cal.linkPayload(t, false)
+	urlID := alice.ok("POST", path, body)["CalendarUrl"].(J)["CalendarUrlID"].(string)
+	if st, _ := feed(t, alice.base, urlID, cacheKey, ""); st != 200 {
+		t.Fatalf("feed: %d", st)
+	}
+
+	alice.ok("PUT", "/core/v4/organizations/sharing-policy", J{"PublicLinks": 0})
+	b, _, _ := cal.linkPayload(t, false)
+	alice.refused("POST", path, b, 422, 2011)
+	if st, _ := feed(t, alice.base, urlID, cacheKey, ""); st != 404 {
+		t.Fatalf("feed with links turned off: %d", st)
+	}
+	alice.ok("PUT", "/core/v4/organizations/sharing-policy", J{"PublicLinks": 1})
+	if st, _ := feed(t, alice.base, urlID, cacheKey, ""); st != 200 {
+		t.Fatalf("feed with links back on: %d", st)
+	}
+
+	if _, err := st.DB.Exec(`UPDATE users SET suspended=1 WHERE name='alice'`); err != nil {
+		t.Fatal(err)
+	}
+	if st, _ := feed(t, alice.base, urlID, cacheKey, ""); st != 404 {
+		t.Fatalf("feed of a suspended owner: %d", st)
 	}
 }

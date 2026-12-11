@@ -243,7 +243,7 @@ patch('applications/drive/src/app/photos/PhotosWithAlbums/EmptyPhotos.tsx', 'app
 //      holidays calendars Proton publishes.
 //    - calendars from a URL (calendarFeatures.subscriptions): the server fetches and syncs an
 //      outside ICS feed.
-const calendarFeatures = { sharing: true, shareLinks: true, holidays: false, subscriptions: false };
+const calendarFeatures = { sharing: true, shareLinks: true, holidays: false, subscriptions: true };
 
 // 6a. Offers, plans and promotions around the app, the referral drawer app and Easy Switch.
 patch('applications/calendar/src/app/containers/calendar/CalendarContainerView.tsx', 'offers, app banner, referral and Easy Switch', [

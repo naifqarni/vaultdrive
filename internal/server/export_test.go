@@ -26,3 +26,8 @@ var ClientName = clientName
 func (s *Server) EnqueueMail(ctx context.Context, kind, to, subject, body string) (int64, error) {
 	return s.enqueueMail(ctx, kind, to, subject, body)
 }
+
+// SyncCalendarSubscription syncs one subscribed calendar now.
+func (s *Server) SyncCalendarSubscription(ctx context.Context, calendarID string) error {
+	return s.syncCalendarSubscription(ctx, calendarID)
+}

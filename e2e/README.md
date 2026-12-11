@@ -130,7 +130,8 @@ E2E_SHARE_MEMBER=bob npx playwright test tests/calendar-collab.spec.ts --reporte
 `tests/calendar-feeds.spec.ts` is Calendar to and from outside the server, with one user: A
 creates an event, makes a full-view and a limited-view public link in the calendar's settings
 ("Share with anyone"), reads each link's ICS feed (the event's title in the full one, "Busy" in
-the limited one), and deletes a link, whose feed then answers 404. Same build and server as
+the limited one), subscribes to the full link with "Add calendar from URL" and sees the event in
+the subscribed calendar too, and deletes a link, whose feed then answers 404. Same build and server as
 `calendar.spec.ts`:
 
 ```sh
