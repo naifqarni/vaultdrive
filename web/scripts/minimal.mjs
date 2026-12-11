@@ -135,6 +135,86 @@ patch(`packages/atoms/${existsSync(join(src, 'packages/atoms/Href/Href.tsx')) ? 
     ],
 ]);
 
+// Sign-in and sign-up pages. Their logo, Terms and Privacy policy links went to Proton's website,
+// which brand.mjs points at BRAND_DOMAIN itself, where no such pages exist. The logo goes to the
+// app the page signs in to. The legal links go to BRAND_TERMS_URL and BRAND_PRIVACY_URL when the
+// build sets them, and are left out otherwise, with the "By continuing, you agree to our terms and
+// privacy policy" line on sign-up (a link with an empty address renders nothing, see above).
+const termsURL = process.env.BRAND_TERMS_URL || '';
+const privacyURL = process.env.BRAND_PRIVACY_URL || '';
+patch('applications/account/src/app/public-app/layout/Layout.tsx', 'logo goes to the app, not the website', [
+    ["return getStaticURL('/drive');", "return getAppHref('/', APPS.PROTONDRIVE);"],
+    ["return getStaticURL('/calendar');", "return getAppHref('/', APPS.PROTONCALENDAR);"],
+    ["return getStaticURL('');", "return getAppHref('/', APPS.PROTONDRIVE);"],
+]);
+patch('packages/shared/lib/helpers/url.ts', 'terms and privacy policy links', [
+    [/(export const getPrivacyPolicyURL = \([^)]*\) => \{)[\s\S]*?\n\};/, `$1\n    return ${JSON.stringify(privacyURL)};\n};`],
+    [/(export const getTermsURL = \([^)]*\) => \{)[\s\S]*?\n\};/, `$1\n    return ${JSON.stringify(termsURL)};\n};`],
+]);
+patch('applications/account/src/app/public-app/single-signup-v2/Step1.tsx', 'agree to terms line without legal pages', [
+    ['const terms = (', 'const terms = !getLocaleTermsURL(app) || !getPrivacyPolicyURL(app) ? null : ('],
+]);
+// The footer's "Terms | Privacy policy | Version 5.999.999": the links that exist, and no build
+// number (the vaultdrive build has none of its own).
+patch('applications/account/src/app/public-app/layout/LayoutFooter.tsx', 'footer links and version', [
+    [
+        /<div className="text-center m-0 pt-4 pb-0 sm:pb-4 shrink-0">[\s\S]*?Version \$\{version\}`\}<\/span>\s*<\/div>/,
+        `<div className="text-center m-0 pt-4 pb-0 sm:pb-4 shrink-0">
+                {[
+                    getLocaleTermsURL(app) && (
+                        <Href key="terms" className="signup-link link-focus" href={getLocaleTermsURL(app)}>
+                            {c('Link').t\`Terms\`}
+                        </Href>
+                    ),
+                    getPrivacyPolicyURL(app) && (
+                        <Href key="privacy" className="signup-link link-focus old-link" href={getPrivacyPolicyURL(app)}>
+                            {c('Link').t\`Privacy policy\`}
+                        </Href>
+                    ),
+                ]
+                    .filter(Boolean)
+                    .map((link, i) => (
+                        <span key={i} className="block sm:inline">
+                            {i > 0 && (
+                                <span className="color-border px-2 hidden sm:inline" aria-hidden="true">
+                                    |
+                                </span>
+                            )}
+                            {link}
+                        </span>
+                    ))}
+            </div>`,
+    ],
+]);
+
+// A shared link's page, seen by people without an account: "Sign up" went to Proton's pricing page
+// and "Back to Homepage" (link not found) to Proton's Drive page, both on BRAND_DOMAIN's website.
+// They go to sign-up and to Drive instead.
+patch('applications/drive/src/app/utils/driveUrls.ts', "shared link page's sign-up and homepage buttons", [
+    ["export const DRIVE_LANDING_PAGE = getStaticURL('/drive');", "export const DRIVE_LANDING_PAGE = getAppHref('/', APPS.PROTONDRIVE);"],
+    [
+        "export const DRIVE_PRICING_PAGE = getStaticURL('/drive/pricing?product=drive');",
+        "export const DRIVE_PRICING_PAGE = getAppHref('/drive/signup', APPS.PROTONACCOUNT);",
+    ],
+]);
+
+// "Sign in with QR code" needs a signed-in Proton Mail mobile app to scan the code, and no such
+// app works with this server: the entries under "Trouble signing in?" and "Forgot password" and
+// the account setting that allows scanning go. The dropdown already skips an empty path.
+patch('applications/account/src/app/public-app/helper.ts', 'sign in with QR code', [
+    ['signinAnotherDevice: `${prefix}${ACCOUNT_PATHS.SIGN_IN_WITH_ANOTHER_DEVICE}`,', "signinAnotherDevice: '',"],
+]);
+patch('applications/account/src/app/public-app/sign-in/SigninHelpContainer.tsx', 'sign in with QR code', [
+    [/(<Link\s+className="[^"]*"\s+to=\{paths\.signinAnotherDevice\}\s*>[\s\S]*?<\/Link>)/, '{paths.signinAnotherDevice && ($1)}'],
+]);
+hide('packages/account-recovery/recovery/SignInWithAnotherDeviceSettings.tsx', 'QR code sign-in setting', 'const SignInWithAnotherDeviceSettings = () => {');
+
+// "Forgot username?": the server mails usernames to a recovery email address
+// (internal/server/account_forgot_username.go) and sends no text messages, so the Phone tab goes.
+patch('applications/account/src/app/public-app/forgotUsername/ForgotUsernameContainer.tsx', 'Phone tab', [
+    [/,\s*\{\s*title: c\('Title'\)\.t`Phone`,[\s\S]*?\n\s*\},\n(\s*)\]\}/, '\n$1]}'],
+]);
+
 hide('applications/account/src/app/public-app/signup/SignupSupportDropdown.tsx', 'need help on sign-up', 'const SignupSupportDropdown = ({ isDarkBg }: Props) => {');
 patch('applications/account/src/app/public-app/sign-in/steps/credentials/fields/TroubleSigningInDropdown.tsx', 'Lumo and help center under trouble signing in', [
     [/\s*<button type="button" onClick=\{\(\) => openTroubleshootWithLumo\(\)\}[\s\S]*?<\/button>\s*<hr className="m-0" \/>/, ''],

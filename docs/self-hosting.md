@@ -127,7 +127,7 @@ The same file also works as a config file for the plain binary.
 | `VAULTDRIVE_KEYCLOAK_URL`, `VAULTDRIVE_KEYCLOAK_CLIENT_ID`, `VAULTDRIVE_KEYCLOAK_CLIENT_SECRET` | | | Our own single sign-on service for hosted customers: the Keycloak where the admin panel makes one realm per organization, and a master-realm service account (client credentials, Keycloak's `admin` role) to do it with. All three are needed; unset, the panel offers no realms. Environment or config file only ([admin.md, "Our single sign-on"](admin.md#our-single-sign-on)). |
 | `VAULTDRIVE_KEYCLOAK_PUBLIC_URL` | | `VAULTDRIVE_KEYCLOAK_URL` | The https address browsers and issuers use, when the server reaches Keycloak at another one (such as `http://keycloak:8080` in the same Docker network). |
 | `VAULTDRIVE_KEYCLOAK_LOGIN_THEME` | | | Login theme given to each new realm. |
-| `VAULTDRIVE_SMTP_HOST` | | | SMTP server for invitation emails (sent when someone shares a file or folder with a person) and the activity emails people turn on in Drive's Activity page ([docs/activity.md](activity.md)), invitations to an organization and sign-up verification codes. Mail the server could not hand over is kept and tried again for about nine hours (after 1, 5 and 30 minutes, then 2 and 6 hours) before it is given up; `vaultdrive_mail_total` counts both. Unset: no mail is sent. |
+| `VAULTDRIVE_SMTP_HOST` | | | SMTP server for invitation emails (sent when someone shares a file or folder with a person) and the activity emails people turn on in Drive's Activity page ([docs/activity.md](activity.md)), invitations to an organization, sign-up verification codes and the sign-in page's "Forgot username?" (the usernames that use a recovery email address). Mail the server could not hand over is kept and tried again for about nine hours (after 1, 5 and 30 minutes, then 2 and 6 hours) before it is given up; `vaultdrive_mail_total` counts both. Unset: no mail is sent. |
 | `VAULTDRIVE_SMTP_PORT` | | `587` | SMTP port. |
 | `VAULTDRIVE_SMTP_SECURITY` | | `starttls` (`tls` on port 465) | `starttls`, `tls` or `none`. |
 | `VAULTDRIVE_SMTP_USERNAME`, `VAULTDRIVE_SMTP_PASSWORD` | | | SMTP sign-in. Environment or config file only. |
@@ -224,7 +224,10 @@ docker compose -f compose.yaml -f compose.web.yaml up -d
 
 To replace Proton's names, logos and links with your own, build with
 `BRAND_DOMAIN=example.com BRAND_NAME=MyDrive docker compose -f compose.yaml -f compose.web.yaml build caddy`
-(see `e2e/scripts/brand.mjs`).
+(see `e2e/scripts/brand.mjs`). The sign-in and sign-up pages link to your terms of service and
+privacy policy when you add `BRAND_TERMS_URL=https://example.com/terms` and
+`BRAND_PRIVACY_URL=https://example.com/privacy` to that command; without them they show no such
+links and no "you agree to our terms" line.
 
 Open `https://account.example.com/drive` to sign in, or `https://account.example.com/drive/signup`
 to create an account; you land in Drive at `https://drive.example.com`. Docs opens from Drive's
