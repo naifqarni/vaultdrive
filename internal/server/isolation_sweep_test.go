@@ -90,6 +90,12 @@ func TestCrossOrganizationSweep(t *testing.T) {
 	driveVol, driveShare := drive["VolumeID"].(string), drive["Share"].(J)["ShareID"].(string)
 	driveRoot := drive["Share"].(J)["LinkID"].(string)
 	calendarID, calendarMember := alice.newCalendar("Board")
+	uid := "sweep-1@proton.me"
+	meeting := alice.created(calendarID, calendarMember, invite(newEventSigner(t), []string{"UID:" + uid,
+		"DTSTAMP:20261201T100000Z", "DTSTART:20270104T090000Z", "DTEND:20270104T100000Z",
+		"ORGANIZER:mailto:alice@example.test", "SEQUENCE:0"}, []string{"carol@example.test"}, nil))
+	calEventID := meeting["ID"].(string)
+	attendeeID := listOf(meeting["AttendeesInfo"].(J), "Attendees")[0].(J)["ID"].(string)
 	device := alice.ok("POST", "/drive/devices", deviceBody(alice, 1))["Device"].(J)
 	guest, err := account.Create(st, account.Params{Name: "guest:" + acme + ":gus@outside.test", Email: "guest:" + acme + ":gus@outside.test",
 		Password: []byte("correct horse"), MaxSpace: 1 << 20})
@@ -124,7 +130,8 @@ func TestCrossOrganizationSweep(t *testing.T) {
 		"id":           {fileID, aliceMember, "m-carol", calendarMember, invitationID},
 		"memberID":     {shareMember, "m-carol"},
 		"userID":       {user["ID"].(string)},
-		"eventID":      {eventID},
+		"eventID":      {eventID, calEventID},
+		"attendeeID":   {attendeeID},
 		"commitID":     {commitID},
 		"threadID":     {threadID},
 		"commentID":    {commentID},

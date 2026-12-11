@@ -190,7 +190,7 @@ func orgEventQuery(c *ctx, orgID string, actions []string) (string, []any) {
 }
 
 // orgEventFrom names each event's actor as they were when they acted
-// (actor_email, actor_name, 20261211020000_audit_actor.sql). Events from
+// (actor_email, actor_name, 20261211030000_audit_actor.sql). Events from
 // before that record carry no name; they are named from the account only
 // while it is still in the organization, never from what a person who left
 // is called now, elsewhere.
