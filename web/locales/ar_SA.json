@@ -15467,6 +15467,48 @@
 ],
 "Deleted files": [
 "الملفات المحذوفة"
+],
+"removed": [
+"محذوف"
+],
+"disabled": [
+"معطّل"
+],
+"suspended": [
+"موقوف"
+],
+"The new manager can now share it and change who has access.": [
+"يمكن للمدير الجديد الآن مشاركته وتغيير من يمكنه الوصول إليه."
+],
+"Needs a new manager": [
+"بحاجة إلى مدير جديد"
+],
+"Nobody can share these or change who has access, because their owner's account was suspended, disabled or removed. Choose a member who already has access to manage them.": [
+"لا يمكن لأحد مشاركة هذه العناصر أو تغيير من يمكنه الوصول إليها، لأن حساب مالكها أُوقف أو عُطّل أو حُذف. اختر عضوًا لديه وصول بالفعل ليديرها."
+],
+"A folder or file shared by ${ owner }": [
+"مجلد أو ملف شاركه ${ owner }"
+],
+"Owner ${ owner }, ${ st }": [
+"المالك ${ owner }، ${ st }"
+],
+"New manager": [
+"المدير الجديد"
+],
+"Make manager": [
+"تعيين مديرًا"
+],
+"Nobody else in your organization has access": [
+"لا يملك أحد آخر في مؤسستك وصولًا"
+],
+"Make ${ email } the manager?": [
+"هل تريد تعيين ${ email } مديرًا؟"
+],
+"${ email } will be able to share ${ what } with anyone and change or remove anyone's access. This is recorded in your organization's audit log.": [
+"سيتمكن ${ email } من مشاركة ${ what } مع أي شخص وتغيير وصول أي شخص أو إزالته. يُسجَّل ذلك في سجل التدقيق لمؤسستك."
+],
+"${ email } will be able to share what ${ what } shared with them, and change or remove anyone's access. This is recorded in your organization's audit log.": [
+"سيتمكن ${ email } من مشاركة ما شاركه ${ what } معه، وتغيير وصول أي شخص أو إزالته. يُسجَّل ذلك في سجل التدقيق لمؤسستك."
 ]
 },
 "vd:OrgSSO": {

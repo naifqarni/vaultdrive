@@ -229,10 +229,13 @@ type Server struct {
 	cfg    Config
 	st     *store.Store
 	blocks blobstore.Store
-	log    *slog.Logger
-	mux    *http.ServeMux
-	secret []byte
-	m      *metrics
+	// mirrorSync is what the last periodic sync of a mirrored block
+	// store found (mirror_sync.go).
+	mirrorSync mirrorSyncState
+	log        *slog.Logger
+	mux        *http.ServeMux
+	secret     []byte
+	m          *metrics
 	// oidc caches identity providers' metadata (oidc.go).
 	oidc oidcCache
 	// lic caches the installed licenses (license.go).
@@ -776,6 +779,7 @@ func (s *Server) registerRoutes() {
 	s.planRoutes()
 	s.organizationRoutes()
 	s.orgVolumeRoutes()
+	s.shareSuccessionRoutes() // a vaultdrive extension, see share_succession.go
 	s.orgEventRoutes()
 	s.orgHoldRoutes()
 	s.orgLicenseRoutes()

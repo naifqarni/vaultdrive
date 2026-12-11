@@ -68,6 +68,7 @@ func main() {
 	jsonOut := flag.String("json", "", "also write the report as JSON to this file")
 	mdOut := flag.String("markdown", "", "also write the report as a Markdown table to this file (appended, for $GITHUB_STEP_SUMMARY)")
 	blocksSpec := flag.String("blocks", "", "block store of the in-process server (or, with -create-users, unused): empty for the data directory, or s3://...")
+	mirrorSpec := flag.String("blocks-mirror", "", "second block store of the in-process server, mirroring the first (docs/storage.md): a directory, s3://..., or \"data\" for a directory next to the database")
 	flag.StringVar(&opts.scenario, "scenario", "web", "what clients do: web, signin, blocks, share, chat, office or active (see scenarios.go)")
 	levels := flag.String("levels", "", "comma-separated client counts to run one after another (default: -clients)")
 	flag.IntVar(&opts.fileMiB, "file-mib", 16, "blocks: size of each uploaded file in MiB, in 4 MiB blocks")
@@ -119,7 +120,7 @@ func main() {
 	if base == "" {
 		var stop func()
 		var err error
-		base, stop, err = startServer(most, *prefix, *password, *db, *blocksSpec)
+		base, stop, err = startServer(most, *prefix, *password, *db, *blocksSpec, *mirrorSpec)
 		if err != nil {
 			fmt.Fprintln(os.Stderr, "error:", err)
 			os.Exit(1)
@@ -190,7 +191,7 @@ func createUsers(st *store.Store, n int, prefix, password string) error {
 }
 
 // startServer starts an in-process server with n users.
-func startServer(n int, prefix, password, db, blocksSpec string) (string, func(), error) {
+func startServer(n int, prefix, password, db, blocksSpec, mirrorSpec string) (string, func(), error) {
 	dir, err := os.MkdirTemp("", "vaultdrive-load-")
 	if err != nil {
 		return "", nil, err
@@ -199,7 +200,10 @@ func startServer(n int, prefix, password, db, blocksSpec string) (string, func()
 	if err != nil {
 		return "", nil, err
 	}
-	blocks, err := blobstore.Open(blocksSpec, dir)
+	if mirrorSpec == "data" {
+		mirrorSpec = dir + "/blocks-mirror"
+	}
+	blocks, err := blobstore.OpenMirrored(blocksSpec, mirrorSpec, dir, blobstore.MirrorOptions{Logger: logger()})
 	if err != nil {
 		return "", nil, err
 	}
