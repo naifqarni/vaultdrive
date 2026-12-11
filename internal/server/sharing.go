@@ -352,6 +352,9 @@ func (s *Server) inviteUser(c *ctx) (J, error) {
 	if err := c.notGuest(); err != nil {
 		return nil, err
 	}
+	if err := s.chargeInviteMail(c, in.InviteeEmail); err != nil {
+		return nil, err
+	}
 	id, now := store.NewID(), store.Now()
 	err := s.st.TxContext(c.Context(), func(tx *sql.Tx) error {
 		sh, err := s.manageShare(tx, c.userID, c.r.PathValue("shareID"))
@@ -504,6 +507,9 @@ func (s *Server) resendInvitation(c *ctx) (J, error) {
 	}
 	inviter, invitee, err := s.invitationEmails(s.st.DB, "invitations", c.r.PathValue("invitationID"), sh.ID)
 	if err != nil {
+		return nil, err
+	}
+	if err := s.chargeInviteMail(c, invitee); err != nil {
 		return nil, err
 	}
 	s.mailInvitation(c, inviter, invitee, emailDetails{})

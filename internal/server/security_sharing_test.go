@@ -108,3 +108,25 @@ func TestLeaverLosesShareUnderInternalPolicy(t *testing.T) {
 		t.Fatalf("invitations after carol left: %d, want 0", got)
 	}
 }
+
+// One address gets only so many invitation emails, however they are set
+// off, and the duplicate check ignores letter case.
+func TestInviteMailLimits(t *testing.T) {
+	alice, _, _, _, _, _ := newOrgWithMembers(t)
+	v, root := alice.bootstrap()
+	shareID := alice.newShare(v, alice.folder(v, root, "team"))
+	addr := alice.ok("GET", "/core/v4/addresses", nil)["Addresses"].([]any)[0].(J)["ID"]
+	ep := "/drive/v2/shares/" + shareID + "/external-invitations"
+	ext := func(email string) J {
+		return J{"ExternalInvitation": J{"InviterAddressID": addr, "InviteeEmail": email, "Permissions": 4, "ExternalInvitationSignature": "sig"},
+			"EmailDetails": J{"Message": "hi"}}
+	}
+	id := alice.ok("POST", ep, ext("zed@outside.test"))["ExternalInvitation"].(J)["ExternalInvitationID"].(string)
+	if status, _ := alice.call("POST", ep, ext("Zed@Outside.test")); status != 422 {
+		t.Fatal("the same person was invited twice by changing letter case")
+	}
+	for i := 0; i < 8; i++ { // 2 so far, 10 in all
+		alice.ok("POST", ep+"/"+id+"/sendemail", nil)
+	}
+	alice.refused("POST", ep+"/"+id+"/sendemail", nil, 422, 2028)
+}

@@ -87,6 +87,9 @@ func (s *Server) inviteExternal(c *ctx) (J, error) {
 	if in.InviteeEmail == "" || in.ExternalInvitationSignature == "" || !validPerms(in.Permissions) {
 		return nil, errBadInput
 	}
+	if err := s.chargeInviteMail(c, in.InviteeEmail); err != nil {
+		return nil, err
+	}
 	id := store.NewID()
 	err := s.st.TxContext(c.Context(), func(tx *sql.Tx) error {
 		sh, err := s.manageShare(tx, c.userID, c.r.PathValue("shareID"))
@@ -118,7 +121,7 @@ func (s *Server) inviteExternal(c *ctx) (J, error) {
 			return errf(422, codeInvalidValue, "This person has an account; invite them directly")
 		}
 		var n int
-		if err := tx.QueryRow(`SELECT COUNT(*) FROM external_invitations WHERE share_id=? AND invitee_email=?`, sh.ID, in.InviteeEmail).Scan(&n); err != nil {
+		if err := tx.QueryRow(`SELECT COUNT(*) FROM external_invitations WHERE share_id=? AND LOWER(invitee_email)=LOWER(?)`, sh.ID, in.InviteeEmail).Scan(&n); err != nil {
 			return err
 		}
 		if n > 0 {
@@ -203,6 +206,9 @@ func (s *Server) resendExternalInvitation(c *ctx) (J, error) {
 	}
 	inviter, invitee, err := s.invitationEmails(s.st.DB, "external_invitations", id, c.r.PathValue("shareID"))
 	if err != nil {
+		return nil, err
+	}
+	if err := s.chargeInviteMail(c, invitee); err != nil {
 		return nil, err
 	}
 	s.mailExternalInvitation(c, inviter, invitee, emailDetails{})
