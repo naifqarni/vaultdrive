@@ -271,14 +271,14 @@ jobs:
     name: on-premises installer and Helm chart
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - name: shellcheck
         run: shellcheck -S warning deploy/onprem/install.sh deploy/onprem/vaultdrivectl deploy/onprem/bundle.sh deploy/onprem/ci-smoke.sh
       - name: Install, health checks, backup, re-run and a certificate change
         # docs/install.md, "Testing an install". The .test hosts resolve through --resolve.
         run: deploy/onprem/ci-smoke.sh
-      - uses: azure/setup-helm@v4
-      - uses: actions/setup-go@v5
+      - uses: azure/setup-helm@1a275c3b69536ee54be43f2070a358922e12c8d4 # v4.3.1
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
         with:
           go-version-file: go.mod
       - name: Helm chart lints and renders valid Kubernetes objects

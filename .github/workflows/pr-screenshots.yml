@@ -33,10 +33,10 @@ jobs:
     outputs:
       sha: ${{ steps.head.outputs.sha }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           path: tools
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           ref: refs/pull/170/head
           path: pr
@@ -56,7 +56,7 @@ jobs:
           echo "key=pr-screenshots-170-${{ hashFiles('pr/e2e/webclients.lock', 'pr/e2e/scripts/build-client.sh', 'pr/e2e/scripts/*.mjs', 'pr/e2e/scripts/*.json', 'pr/e2e/packages/**', 'pr/web/**', 'pr/sdk/**') }}" >> "$GITHUB_OUTPUT"
       - name: Look for a cached build
         id: cache
-        uses: actions/cache/restore@v4
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           key: ${{ steps.key.outputs.key }}
           path: |
@@ -76,7 +76,7 @@ jobs:
           source pr/e2e/webclients.lock
           echo "node=$NODE_VERSION" >> "$GITHUB_OUTPUT"
           echo "pnpm=$PNPM_VERSION" >> "$GITHUB_OUTPUT"
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         if: steps.cache.outputs.cache-hit != 'true'
         with:
           node-version: ${{ steps.versions.outputs.node }}
@@ -92,7 +92,7 @@ jobs:
           E2E_APP_MODE=sso bash scripts/build-client.sh
       - name: Save the build
         if: steps.cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v4
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           key: ${{ steps.key.outputs.key }}
           path: |
@@ -100,10 +100,10 @@ jobs:
             pr/e2e/.cache/WebClients/applications/drive/dist-sso
             pr/e2e/.cache/WebClients/applications/drive/locales/ar_SA.json
             pr/e2e/.cache/WebClients/applications/account/dist
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
         with:
           go-version-file: pr/go.mod
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 22
       - name: Start the server with an organization
@@ -132,12 +132,12 @@ jobs:
       - name: Server log
         if: failure()
         run: tail -100 "${{ runner.temp }}/data/server.log" || true
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: shots-pr-170
           path: shots/pr-170
           if-no-files-found: error
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: failure()
         with:
           name: failure-pr-170
@@ -151,17 +151,17 @@ jobs:
     outputs:
       sha: ${{ steps.head.outputs.sha }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           path: tools
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           ref: refs/pull/174/head
           path: pr
       - name: Pull request head
         id: head
         run: echo "sha=$(git -C pr rev-parse HEAD)" >> "$GITHUB_OUTPUT"
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 22
       - name: Serve the page
@@ -180,7 +180,7 @@ jobs:
           npx playwright install --with-deps chromium
           cp "$GITHUB_WORKSPACE/tools/.github/pr-screenshots/landing.mjs" .
           node landing.mjs http://127.0.0.1:8090 "$GITHUB_WORKSPACE/shots/pr-174"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: shots-pr-174
           path: shots/pr-174
@@ -195,7 +195,7 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           pattern: shots-pr-*
           path: shots
