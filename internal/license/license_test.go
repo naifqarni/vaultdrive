@@ -2,6 +2,7 @@ package license
 
 import (
 	"crypto/ed25519"
+	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -29,10 +30,10 @@ func TestSignParse(t *testing.T) {
 	if err != nil || l.Seats != 50 || l.Customer != "Acme" || !l.Has("sso") || l.Has("scim") {
 		t.Fatalf("parse: %+v %v", l, err)
 	}
-	if _, err := Parse(tok, []ed25519.PublicKey{other}); err != ErrSignature {
+	if _, err := Parse(tok, []ed25519.PublicKey{other}); !errors.Is(err, ErrSignature) {
 		t.Fatalf("an untrusted key: %v", err)
 	}
-	if _, err := Parse(tok, nil); err != ErrSignature {
+	if _, err := Parse(tok, nil); !errors.Is(err, ErrSignature) {
 		t.Fatalf("no keys: %v", err)
 	}
 	// Any change to the payload breaks the signature.
