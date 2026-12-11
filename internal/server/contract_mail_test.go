@@ -281,6 +281,9 @@ func TestContractMailSendDirect(t *testing.T) {
 		rows.Scan(&r)
 		rcpts = append(rcpts, r)
 	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
 	rows.Close()
 	sort.Strings(rcpts)
 	if strings.Join(rcpts, ",") != "carol@elsewhere.test,carol@elsewhere.test,dave@pgp.test,dave@pgp.test" {

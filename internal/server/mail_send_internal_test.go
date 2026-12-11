@@ -16,7 +16,7 @@ func TestSplitPackets(t *testing.T) {
 	b = append(b, data[512:]...)        //
 	b = append(b, 0xc0|1, 192, 8)       // two-byte length: 200 bytes
 	b = append(b, make([]byte, 200)...) //
-	b = append(b, 0x80|2<<2|0, 3, 1, 2, 3)
+	b = append(b, 0x80|2<<2, 3, 1, 2, 3)
 	pkts, err := splitPackets(b)
 	if err != nil || len(pkts) != 3 || pkts[0].tag != 18 || len(pkts[0].raw) != 2+512+1+88 ||
 		pkts[1].tag != 1 || len(pkts[1].raw) != 203 || pkts[2].tag != 2 || len(pkts[2].raw) != 5 {

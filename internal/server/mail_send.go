@@ -97,20 +97,22 @@ type sendPackage struct {
 	AttachmentKeys []sendKey
 }
 
-type sendDirectReq struct {
-	Message struct {
-		AddressID   string
-		ToList      []sendRecipient
-		CCList      []sendRecipient
-		BCCList     []sendRecipient
-		Subject     string
-		Sender      *sendRecipient
-		Attachments []struct {
-			Filename string
-			MIMEType string
-			Contents string
-		}
+type sendMessage struct {
+	AddressID   string
+	ToList      []sendRecipient
+	CCList      []sendRecipient
+	BCCList     []sendRecipient
+	Subject     string
+	Sender      *sendRecipient
+	Attachments []struct {
+		Filename string
+		MIMEType string
+		Contents string
 	}
+}
+
+type sendDirectReq struct {
+	Message  sendMessage
 	Packages []sendPackage
 }
 
@@ -136,60 +138,10 @@ func (s *Server) sendDirect(c *ctx) (J, error) {
 		return nil, errBadInput
 	}
 	m := &req.Message
-
-	// From: one of the user's own addresses.
-	if m.Sender == nil || m.Sender.Address == "" {
-		return nil, sendInvalid("No sender")
-	}
-	var addrID, fromEmail string
-	err := s.st.DB.QueryRow(`SELECT id, email FROM addresses WHERE user_id=? AND email=? COLLATE NOCASE`, c.userID, strings.TrimSpace(m.Sender.Address)).Scan(&addrID, &fromEmail)
-	if errors.Is(err, sql.ErrNoRows) || (err == nil && m.AddressID != "" && m.AddressID != addrID) {
-		return nil, errf(http.StatusUnprocessableEntity, codeNotAllowed, "You can only send from your own address")
-	}
+	env, listed, err := s.sendEnvelope(c, m)
 	if err != nil {
 		return nil, err
 	}
-	if strings.ContainsAny(m.Sender.Name, "\r\n") || len(m.Sender.Name) > 256 {
-		return nil, sendInvalid("Invalid sender name")
-	}
-	from := &netmail.Address{Name: m.Sender.Name, Address: fromEmail}
-	if strings.ContainsAny(m.Subject, "\r\n") || len(m.Subject) > maxSendSubject {
-		return nil, sendInvalid("Invalid subject")
-	}
-
-	// Recipients: the header lists, then the packages, which must only name
-	// people in them.
-	listed := map[string]bool{}
-	header := func(list []sendRecipient) ([]*netmail.Address, error) {
-		var out []*netmail.Address
-		for _, r := range list {
-			a, err := checkRecipient(r.Address)
-			if err != nil {
-				return nil, err
-			}
-			if strings.ContainsAny(r.Name, "\r\n") || len(r.Name) > 256 {
-				return nil, sendInvalid("Invalid recipient name")
-			}
-			listed[strings.ToLower(a)] = true
-			out = append(out, &netmail.Address{Name: r.Name, Address: a})
-		}
-		return out, nil
-	}
-	if len(m.ToList)+len(m.CCList)+len(m.BCCList) > maxSendRecipients {
-		return nil, sendInvalid("Too many recipients (at most " + strconv.Itoa(maxSendRecipients) + ")")
-	}
-	to, err := header(m.ToList)
-	if err != nil {
-		return nil, err
-	}
-	cc, err := header(m.CCList)
-	if err != nil {
-		return nil, err
-	}
-	if _, err := header(m.BCCList); err != nil {
-		return nil, err
-	}
-	env := mail.Envelope{From: from, To: to, Cc: cc, Subject: m.Subject}
 
 	// The calendar sends exactly one attachment, the .ics file.
 	if len(m.Attachments) != 1 || !isCalendarType(m.Attachments[0].MIMEType) {
@@ -201,73 +153,9 @@ func (s *Server) sendDirect(c *ctx) (J, error) {
 		return nil, err
 	}
 
-	var out []outgoing
-	seen := map[string]bool{}
-	recipients, skipped, internal := 0, 0, 0
-	now := s.now()
-	for i := range req.Packages {
-		p := &req.Packages[i]
-		if len(p.Addresses) == 0 {
-			continue
-		}
-		// Built on first use: one message serves every clear recipient of
-		// the package.
-		var clearMsg, clearMIME []byte
-		for email, a := range p.Addresses {
-			addr, err := checkRecipient(email)
-			if err != nil {
-				return nil, err
-			}
-			key := strings.ToLower(addr)
-			if !listed[key] {
-				return nil, sendInvalid("A package names someone who is not a recipient")
-			}
-			if seen[key] {
-				return nil, sendInvalid("A recipient is in two packages")
-			}
-			seen[key] = true
-			if recipients++; recipients > maxSendRecipients {
-				return nil, sendInvalid("Too many recipients")
-			}
-			local, err := s.hostedAddress(addr)
-			if err != nil {
-				return nil, err
-			}
-			if a.Type == sendPM || local {
-				internal++
-				continue
-			}
-			switch {
-			case a.Type == sendClear && p.MIMEType != "multipart/mixed":
-				if clearMsg == nil {
-					if clearMsg, err = s.clearInvitation(p, env, att.Filename, attData, now); err != nil {
-						return nil, err
-					}
-				}
-				out = append(out, outgoing{addr, clearMsg})
-			case a.Type == sendClearMIME && p.MIMEType == "multipart/mixed":
-				if clearMIME == nil {
-					entity, err := decryptPart(p.BodyKey, p.Body, maxSendMIME)
-					if err != nil {
-						return nil, err
-					}
-					if clearMIME, err = mail.ComposeMIME(env, entity, now); err != nil {
-						return nil, sendInvalid("Invalid MIME message")
-					}
-				}
-				out = append(out, outgoing{addr, clearMIME})
-			case a.Type == sendPGPMIME && p.MIMEType == "multipart/mixed":
-				msg, err := pgpMIMEMessage(env, p.Body, a.BodyKeyPacket, now)
-				if err != nil {
-					return nil, err
-				}
-				out = append(out, outgoing{addr, msg})
-			case a.Type == sendPGPInline || a.Type == sendEO:
-				skipped++
-			default:
-				return nil, sendInvalid("Unsupported package type")
-			}
-		}
+	out, recipients, skipped, err := s.packageMessages(&req, env, listed, att.Filename, attData)
+	if err != nil {
+		return nil, err
 	}
 	if recipients == 0 {
 		return nil, sendInvalid("No recipients")
@@ -291,6 +179,138 @@ func (s *Server) sendDirect(c *ctx) (J, error) {
 		}()
 	}
 	return J{}, nil
+}
+
+// sendEnvelope checks the sender (one of the user's own addresses) and the
+// header recipient lists, and returns the envelope and the listed addresses.
+func (s *Server) sendEnvelope(c *ctx, m *sendMessage) (mail.Envelope, map[string]bool, error) {
+	// From: one of the user's own addresses.
+	if m.Sender == nil || m.Sender.Address == "" {
+		return mail.Envelope{}, nil, sendInvalid("No sender")
+	}
+	var addrID, fromEmail string
+	err := s.st.DB.QueryRow(`SELECT id, email FROM addresses WHERE user_id=? AND email=? COLLATE NOCASE`, c.userID, strings.TrimSpace(m.Sender.Address)).Scan(&addrID, &fromEmail)
+	if errors.Is(err, sql.ErrNoRows) || (err == nil && m.AddressID != "" && m.AddressID != addrID) {
+		return mail.Envelope{}, nil, errf(http.StatusUnprocessableEntity, codeNotAllowed, "You can only send from your own address")
+	}
+	if err != nil {
+		return mail.Envelope{}, nil, err
+	}
+	if strings.ContainsAny(m.Sender.Name, "\r\n") || len(m.Sender.Name) > 256 {
+		return mail.Envelope{}, nil, sendInvalid("Invalid sender name")
+	}
+	from := &netmail.Address{Name: m.Sender.Name, Address: fromEmail}
+	if strings.ContainsAny(m.Subject, "\r\n") || len(m.Subject) > maxSendSubject {
+		return mail.Envelope{}, nil, sendInvalid("Invalid subject")
+	}
+
+	// Recipients: the header lists, then the packages, which must only name
+	// people in them.
+	listed := map[string]bool{}
+	header := func(list []sendRecipient) ([]*netmail.Address, error) {
+		var out []*netmail.Address
+		for _, r := range list {
+			a, err := checkRecipient(r.Address)
+			if err != nil {
+				return nil, err
+			}
+			if strings.ContainsAny(r.Name, "\r\n") || len(r.Name) > 256 {
+				return nil, sendInvalid("Invalid recipient name")
+			}
+			listed[strings.ToLower(a)] = true
+			out = append(out, &netmail.Address{Name: r.Name, Address: a})
+		}
+		return out, nil
+	}
+	if len(m.ToList)+len(m.CCList)+len(m.BCCList) > maxSendRecipients {
+		return mail.Envelope{}, nil, sendInvalid("Too many recipients (at most " + strconv.Itoa(maxSendRecipients) + ")")
+	}
+	to, err := header(m.ToList)
+	if err != nil {
+		return mail.Envelope{}, nil, err
+	}
+	cc, err := header(m.CCList)
+	if err != nil {
+		return mail.Envelope{}, nil, err
+	}
+	if _, err := header(m.BCCList); err != nil {
+		return mail.Envelope{}, nil, err
+	}
+	return mail.Envelope{From: from, To: to, Cc: cc, Subject: m.Subject}, listed, nil
+}
+
+// packageMessages builds one outgoing message per external recipient of
+// the packages. Recipients hosted here get nothing: the calendar delivers.
+func (s *Server) packageMessages(req *sendDirectReq, env mail.Envelope, listed map[string]bool, filename string, attData []byte) ([]outgoing, int, int, error) {
+	var out []outgoing
+	seen := map[string]bool{}
+	recipients, skipped, internal := 0, 0, 0
+	now := s.now()
+	for i := range req.Packages {
+		p := &req.Packages[i]
+		if len(p.Addresses) == 0 {
+			continue
+		}
+		// Built on first use: one message serves every clear recipient of
+		// the package.
+		var clearMsg, clearMIME []byte
+		for email, a := range p.Addresses {
+			addr, err := checkRecipient(email)
+			if err != nil {
+				return nil, 0, 0, err
+			}
+			key := strings.ToLower(addr)
+			if !listed[key] {
+				return nil, 0, 0, sendInvalid("A package names someone who is not a recipient")
+			}
+			if seen[key] {
+				return nil, 0, 0, sendInvalid("A recipient is in two packages")
+			}
+			seen[key] = true
+			if recipients++; recipients > maxSendRecipients {
+				return nil, 0, 0, sendInvalid("Too many recipients")
+			}
+			local, err := s.hostedAddress(addr)
+			if err != nil {
+				return nil, 0, 0, err
+			}
+			if a.Type == sendPM || local {
+				internal++
+				continue
+			}
+			switch {
+			case a.Type == sendClear && p.MIMEType != "multipart/mixed":
+				if clearMsg == nil {
+					if clearMsg, err = s.clearInvitation(p, env, filename, attData, now); err != nil {
+						return nil, 0, 0, err
+					}
+				}
+				out = append(out, outgoing{addr, clearMsg})
+			case a.Type == sendClearMIME && p.MIMEType == "multipart/mixed":
+				if clearMIME == nil {
+					entity, err := decryptPart(p.BodyKey, p.Body, maxSendMIME)
+					if err != nil {
+						return nil, 0, 0, err
+					}
+					if clearMIME, err = mail.ComposeMIME(env, entity, now); err != nil {
+						return nil, 0, 0, sendInvalid("Invalid MIME message")
+					}
+				}
+				out = append(out, outgoing{addr, clearMIME})
+			case a.Type == sendPGPMIME && p.MIMEType == "multipart/mixed":
+				msg, err := pgpMIMEMessage(env, p.Body, a.BodyKeyPacket, now)
+				if err != nil {
+					return nil, 0, 0, err
+				}
+				out = append(out, outgoing{addr, msg})
+			case a.Type == sendPGPInline || a.Type == sendEO:
+				skipped++
+			default:
+				return nil, 0, 0, sendInvalid("Unsupported package type")
+			}
+		}
+	}
+	return out, recipients, skipped, nil
 }
 
 // allowMailSend charges a send request to the user's own bucket, much

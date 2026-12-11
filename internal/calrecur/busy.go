@@ -68,8 +68,8 @@ func ApplyOverrides(events []Event) []Event {
 
 // occurrencesOrFirst expands ev, falling back to its first occurrence when
 // the rule cannot be expanded (unsupported or malformed RRULE, unknown zone).
-func occurrencesOrFirst(ev Event, winStart, winEnd int64, max int) []Occurrence {
-	occ, err := Occurrences(ev, winStart, winEnd, max)
+func occurrencesOrFirst(ev Event, winStart, winEnd int64, limit int) []Occurrence {
+	occ, err := Occurrences(ev, winStart, winEnd, limit)
 	if err == nil || errors.Is(err, ErrIterationLimit) {
 		return occ
 	}

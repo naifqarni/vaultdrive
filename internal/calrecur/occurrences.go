@@ -50,7 +50,7 @@ const (
 	// MaxIterations caps the periods plus candidate dates examined by one
 	// Occurrences call.
 	MaxIterations = 10000
-	// DefaultMax is used when Occurrences is called with max <= 0.
+	// DefaultMax is used when Occurrences is called with limit <= 0.
 	DefaultMax = 1000
 	// maxYear stops expansion at Proton's MAXIMUM_DATE year.
 	maxYear = 9999
@@ -62,7 +62,7 @@ var ErrIterationLimit = errors.New("calrecur: recurrence expansion iteration lim
 
 // Occurrences returns the occurrences of ev that overlap [winStart, winEnd)
 // (a zero-length occurrence overlaps when it starts inside the window), in
-// ascending order, at most max of them (DefaultMax when max <= 0).
+// ascending order, at most limit of them (DefaultMax when limit <= 0).
 //
 // For FullDay events the window is compared with the floating dates as
 // midnight UTC; callers that think in a viewer's time zone should pass that
@@ -73,9 +73,9 @@ var ErrIterationLimit = errors.New("calrecur: recurrence expansion iteration lim
 // error. Either way callers can fall back to the first occurrence
 // (StartTime..EndTime). If MaxIterations is hit, the occurrences found so far
 // are returned together with ErrIterationLimit.
-func Occurrences(ev Event, winStart, winEnd int64, max int) ([]Occurrence, error) {
-	if max <= 0 {
-		max = DefaultMax
+func Occurrences(ev Event, winStart, winEnd int64, limit int) ([]Occurrence, error) {
+	if limit <= 0 {
+		limit = DefaultMax
 	}
 	if !inRange(ev.StartTime) || !inRange(ev.EndTime) {
 		return nil, errors.New("calrecur: event time out of range")
@@ -99,7 +99,7 @@ func Occurrences(ev Event, winStart, winEnd int64, max int) ([]Occurrence, error
 	if err != nil {
 		return nil, err
 	}
-	return x.expand(r, ev.Exdates, winStart, winEnd, max)
+	return x.expand(r, ev.Exdates, winStart, winEnd, limit)
 }
 
 // Supported instants: 0001-01-01 to 9999-12-31, as in Proton.
@@ -167,7 +167,7 @@ func (x *expander) at(day int64) (start, end int64) {
 	return start, end
 }
 
-func (x *expander) expand(r *rule, exdates []int64, winStart, winEnd int64, max int) ([]Occurrence, error) {
+func (x *expander) expand(r *rule, exdates []int64, winStart, winEnd int64, limit int) ([]Occurrence, error) {
 	if r.hasCount && r.count == 0 {
 		return nil, nil // ICAL.js ignores COUNT=0; Proton treats it as empty
 	}
@@ -211,7 +211,7 @@ func (x *expander) expand(r *rule, exdates []int64, winStart, winEnd int64, max 
 		}
 		if overlaps(s, e, winStart, winEnd) {
 			out = append(out, Occurrence{s, e})
-			if len(out) >= max {
+			if len(out) >= limit {
 				return true
 			}
 		}

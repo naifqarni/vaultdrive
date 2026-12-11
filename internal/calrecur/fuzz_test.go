@@ -72,16 +72,16 @@ func FuzzOccurrences(f *testing.F) {
 		ev.Exdates = []int64{ev.StartTime + 86400, ev.StartTime + 7*86400}
 		ws := ev.StartTime + winOff%(86400*365*200)
 		we := ws + int64(winLen)
-		const max = 200
-		occ, err := Occurrences(ev, ws, we, max)
+		const limit = 200
+		occ, err := Occurrences(ev, ws, we, limit)
 		if err != nil && !errors.Is(err, ErrIterationLimit) {
 			if occ != nil {
 				t.Fatalf("error %v with occurrences", err)
 			}
 			return
 		}
-		if len(occ) > max {
-			t.Fatalf("%d occurrences > max", len(occ))
+		if len(occ) > limit {
+			t.Fatalf("%d occurrences > limit", len(occ))
 		}
 		for i, o := range occ {
 			if o.End < o.Start {
