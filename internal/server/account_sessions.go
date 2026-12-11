@@ -195,9 +195,11 @@ func (s *Server) guestSession(c *ctx) (J, error) {
 	return res, nil
 }
 
+// listSessions lists the user's sessions oldest first, as Proton's API does:
+// the web client reverses the list to show the newest first.
 func (s *Server) listSessions(c *ctx) (J, error) {
 	rows, err := s.st.DB.QueryContext(c.Context(), `SELECT s.uid, s.created, COALESCE(i.parent_uid,''), COALESCE(i.app_version,'') FROM sessions s
-		LEFT JOIN session_info i ON i.uid=s.uid WHERE s.user_id=? ORDER BY s.created DESC`, c.userID)
+		LEFT JOIN session_info i ON i.uid=s.uid WHERE s.user_id=? ORDER BY s.created, s.uid`, c.userID)
 	if err != nil {
 		return nil, err
 	}

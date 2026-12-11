@@ -551,7 +551,8 @@ test('h. the member lists their sessions and revokes another one', async () => {
     // This session and the Drive one.
     await expect(revoke.first()).toBeVisible();
     const before = await revoke.count();
-    await revoke.first().click();
+    // The newest Drive session is carolDrive's (the list is newest first).
+    await carolAccount.getByRole('row').filter({ hasText: /Drive for / }).getByRole('button', { name: 'Revoke', exact: true }).first().click();
     await expect(carolAccount.getByText('Session revoked').first()).toBeVisible({ timeout: 30_000 });
     await expect(revoke).toHaveCount(before - 1);
     expect(await isSignedOut(carolDrive, `${driveURL}/`)).toBe(true);
