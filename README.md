@@ -96,7 +96,7 @@ docker compose up -d --build
 docker compose exec vaultdrive vaultdrive user add -name alice -email alice@example.com
 ```
 
-[docs/self-hosting.md](docs/self-hosting.md) covers every setting (flags, environment variables or a config file), accounts, the web apps, backups and upgrades (the database schema migrates itself, after a backup copy; see [docs/storage.md](docs/storage.md)). [docs/contacts-and-teams.md](docs/contacts-and-teams.md) explains how colleagues show up as contacts and how teams work.
+[docs/self-hosting.md](docs/self-hosting.md) covers every setting (flags, environment variables or a config file), accounts, the web apps, backups and upgrades (the database schema migrates itself, after a backup copy; see [docs/storage.md](docs/storage.md)). [docs/contacts-and-teams.md](docs/contacts-and-teams.md) explains how colleagues show up as contacts and how teams work. For the hosted service, [docs/guides/operator-guide.md](docs/guides/operator-guide.md) walks us through onboarding, suspending and offboarding a customer, deploys, backups and monitoring, and [docs/guides/customer-admin-guide.md](docs/guides/customer-admin-guide.md) is the guide we give a customer's administrators.
 
 ## Layout
 
