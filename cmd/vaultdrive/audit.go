@@ -1,0 +1,248 @@
+package main
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"slices"
+
+	"github.com/naifqarni/vaultdrive/internal/auditchain"
+	"github.com/naifqarni/vaultdrive/internal/server"
+)
+
+// errAuditFailed makes `audit verify` exit 1 after printing its report.
+var errAuditFailed = errors.New("the audit log did not verify")
+
+// auditVerify checks the tamper-evident audit log (docs/audit-integrity.md):
+// either every chain in the database, or, with -file, an organization's log
+// downloaded as JSON lines (GET /account/organization/events/export/
+// organization?Format=jsonl).
+func auditVerify(args []string, out io.Writer) error {
+	if err := loadConfig(configPath(args)); err != nil {
+		return err
+	}
+	fs := flag.NewFlagSet("audit verify", flag.ExitOnError)
+	fs.String("config", "", "KEY=VALUE config file (env VAULTDRIVE_CONFIG)")
+	data := fs.String("data", envString("VAULTDRIVE_DATA", "./data"), "data directory (env VAULTDRIVE_DATA)")
+	db := fs.String("db", envString("VAULTDRIVE_DB", ""), "metadata database: empty for SQLite in the data directory, or a postgres:// URL (env VAULTDRIVE_DB)")
+	keyFile := fs.String("audit-signing-key", envString("VAULTDRIVE_AUDIT_SIGNING_KEY", ""), "the audit signing key (env VAULTDRIVE_AUDIT_SIGNING_KEY; default DATA/audit-signing.key)")
+	trusted := fs.String("audit-trusted-keys", envString("VAULTDRIVE_AUDIT_TRUSTED_KEYS", ""), "more trusted base64 public keys, comma-separated (env VAULTDRIVE_AUDIT_TRUSTED_KEYS)")
+	org := fs.String("org", "", "check only this organization (tenant ID)")
+	file := fs.String("file", "", "check a downloaded JSON-lines export instead of the database")
+	var saved multiFlag
+	fs.Var(&saved, "checkpoint", "a signed head kept earlier (JSON) that the chain must still pass through (repeatable)")
+	pubkey := fs.String("pubkey", "", "with -file: the server's base64 public key, as it was published (required)")
+	fs.Parse(args)
+
+	var extra []auditchain.Checkpoint
+	for _, f := range saved {
+		c, err := readCheckpoint(f)
+		if err != nil {
+			return err
+		}
+		if *org != "" && c.Tenant != *org {
+			return fmt.Errorf("%s: a checkpoint of %s, not of -org %s", f, c.Tenant, *org)
+		}
+		extra = append(extra, c)
+	}
+	if *file != "" {
+		if *pubkey == "" {
+			return errors.New("-file needs -pubkey: the key must come from somewhere other than the file being checked")
+		}
+		keys, err := auditchain.ParseKeys(*pubkey + "," + *trusted)
+		if err != nil {
+			return err
+		}
+		return auditVerifyExport(*file, keys, extra, *org, out)
+	}
+
+	// Only read the key: a verification must never make one up.
+	_, keys, _, err := server.LoadAuditKeys(*data, *keyFile, *trusted, false)
+	if err != nil {
+		return err
+	}
+	witness, err := server.OpenAuditWitness(filepath.Join(*data, "audit-witness.log"), false)
+	if err != nil {
+		return err
+	}
+	st, err := openStore(*data, *db)
+	if err != nil {
+		return err
+	}
+	defer st.Close()
+	ctx := context.Background()
+	tenants := []string{*org}
+	if *org == "" {
+		if tenants, err = server.AuditTenants(ctx, st); err != nil {
+			return err
+		}
+		// An organization whose whole chain is gone must fail, not be
+		// skipped: the witness and kept checkpoints name it.
+		for _, t := range witness.Tenants() {
+			if !slices.Contains(tenants, t) {
+				tenants = append(tenants, t)
+			}
+		}
+		for _, c := range extra {
+			if !slices.Contains(tenants, c.Tenant) {
+				tenants = append(tenants, c.Tenant)
+			}
+		}
+	}
+	failed := 0
+	for _, t := range tenants {
+		var mine []auditchain.Checkpoint
+		for _, c := range extra {
+			if c.Tenant == t {
+				mine = append(mine, c)
+			}
+		}
+		rep, err := server.VerifyAudit(ctx, st, keys, witness, t, mine)
+		if err != nil {
+			return fmt.Errorf("%s: %w", t, err)
+		}
+		if !printAuditReport(out, t, rep.Intact, rep.Events, rep.Unsigned, rep.AttestedThrough, rep.Problems) {
+			failed++
+		}
+	}
+	fmt.Fprintf(out, "%d logs checked, %d failed\n", len(tenants), failed)
+	if failed > 0 {
+		return errAuditFailed
+	}
+	return nil
+}
+
+// readCheckpoint reads a kept signed head: the SignedHead of an integrity
+// answer, one per file. A file that is something else must not pass as
+// checked.
+func readCheckpoint(f string) (auditchain.Checkpoint, error) {
+	var c auditchain.Checkpoint
+	b, err := os.ReadFile(f)
+	if err != nil {
+		return c, err
+	}
+	dec := json.NewDecoder(bytes.NewReader(b))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&c); err != nil || dec.More() {
+		return c, fmt.Errorf("%s: not a signed head (save the SignedHead of the integrity answer, one per file): %v", f, err)
+	}
+	if c.Tenant == "" || c.Seq <= 0 || c.Hash == "" || c.Signature == "" {
+		return c, fmt.Errorf("%s: not a complete signed head (save the SignedHead of the integrity answer)", f)
+	}
+	return c, nil
+}
+
+// exportHead is the last line of the JSON-lines export.
+type exportHead struct {
+	Algorithm   string
+	Tenant      string
+	Seq         int64
+	Hash        string
+	Signed      *auditchain.Checkpoint
+	Anchor      *auditchain.Anchor
+	Checkpoints []auditchain.Checkpoint
+}
+
+// maxExportLine bounds one line of an export; the head line, with every
+// checkpoint kept, is the longest.
+const maxExportLine = 64 << 20
+
+func auditVerifyExport(path string, keys auditchain.Keys, extra []auditchain.Checkpoint, org string, out io.Writer) error {
+	f, err := os.Open(path)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	sc := bufio.NewScanner(f)
+	sc.Buffer(make([]byte, 0, 64<<10), maxExportLine)
+	var events []auditchain.Event
+	var head *exportHead
+	for n := 1; sc.Scan(); n++ {
+		line := bytes.TrimSpace(sc.Bytes())
+		if len(line) == 0 {
+			continue
+		}
+		if head != nil {
+			return fmt.Errorf("%s:%d: a line after the head", path, n)
+		}
+		var l struct {
+			auditchain.Event
+			Head *exportHead
+		}
+		if err := json.Unmarshal(line, &l); err != nil {
+			return fmt.Errorf("%s:%d: %w", path, n, err)
+		}
+		if l.Head != nil {
+			head = l.Head
+			continue
+		}
+		if l.Seq <= 0 {
+			return fmt.Errorf("%s:%d: neither an event nor the head", path, n)
+		}
+		events = append(events, l.Event)
+	}
+	if err := sc.Err(); err != nil {
+		return fmt.Errorf("%s: %w", path, err)
+	}
+	if head == nil {
+		return fmt.Errorf("%s: no head line: the download was cut short", path)
+	}
+	if head.Algorithm != auditchain.Version {
+		return fmt.Errorf("%s: algorithm %q, not %s", path, head.Algorithm, auditchain.Version)
+	}
+	if org != "" && head.Tenant != org {
+		return fmt.Errorf("%s holds the log of %s, not of -org %s", path, head.Tenant, org)
+	}
+	cps := append(head.Checkpoints, extra...)
+	if head.Signed != nil {
+		cps = append(cps, *head.Signed)
+	}
+	for i := range cps {
+		if cps[i].Tenant == "" {
+			cps[i].Tenant = head.Tenant
+		}
+	}
+	v := &auditchain.Verifier{Tenant: head.Tenant, Keys: keys}
+	v.Start(head.Anchor, cps)
+	for _, e := range events {
+		v.Add(e)
+	}
+	v.Finish(head.Seq, head.Hash)
+	if head.Signed == nil {
+		v.Notes = append(v.Notes, "the log was not signed yet")
+	}
+	unsigned := max(head.Seq-v.Attested(), 0)
+	if !printAuditReport(out, head.Tenant, v.OK(), v.Events, unsigned, v.Attested(), v.Problems) {
+		return errAuditFailed
+	}
+	return nil
+}
+
+func printAuditReport(out io.Writer, tenant string, ok bool, events, unsigned, attested int64, problems []string) bool {
+	state := "ok"
+	if !ok {
+		state = "FAILED"
+	}
+	fmt.Fprintf(out, "%s: %s, %d events, signed through #%d", tenant, state, events, attested)
+	if unsigned > 0 {
+		fmt.Fprintf(out, ", %d newer not signed yet", unsigned)
+	}
+	fmt.Fprintln(out)
+	for _, p := range problems {
+		fmt.Fprintln(out, "  -", p)
+	}
+	return ok
+}
+
+// multiFlag is a repeatable string flag.
+type multiFlag []string
+
+func (m *multiFlag) String() string     { return fmt.Sprint(*m) }
+func (m *multiFlag) Set(v string) error { *m = append(*m, v); return nil }

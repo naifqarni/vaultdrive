@@ -123,6 +123,8 @@ var orgEventNames = map[string]struct {
 	"drive.public_link_code_refused":  {"Public link code refused to an address not on the list", 0},
 	"organization.audit_export":       {"Audit log downloaded", 0},
 	"organization.audit_retention":    {"Audit log retention changed", 0},
+	"audit.pruned":                    {"Old events removed by retention", 0},
+	"audit.rollback_accepted":         {"Lost events accepted by the server operator after a restore or crash", 0},
 
 	"operator.org_create":        {"Organization created by the server operator", 0},
 	"operator.org_invite_resent": {"Administrator's invitation sent again by the server operator", 0},
@@ -164,6 +166,7 @@ func (s *Server) orgEventRoutes() {
 	s.rawRoute("GET /account/organization/events/export/organization", s.exportOrgEvents)
 	s.handle("GET /account/organization/events/auth", true, s.listOrgAuthEvents)
 	s.handle("GET /account/organization/events/integrity", true, s.orgAuditIntegrity)
+	s.handle("POST /account/organization/events/integrity", true, s.checkOrgAuditIntegrity)
 	s.handle("PUT /core/v4/organizations/settings/logauth", true, s.setOrgLogAuth)
 	s.handle("PUT /core/v4/organizations/settings/audit-retention", true, s.setOrgAuditRetention)
 	s.handle("DELETE /logs/organization/auth", true, func(c *ctx) (J, error) {

@@ -21,6 +21,7 @@ import (
 
 	"github.com/ProtonMail/go-srp"
 
+	"github.com/naifqarni/vaultdrive/internal/auditchain"
 	"github.com/naifqarni/vaultdrive/internal/blobstore"
 	"github.com/naifqarni/vaultdrive/internal/keycloak"
 	"github.com/naifqarni/vaultdrive/internal/mail"
@@ -188,6 +189,31 @@ type Config struct {
 	// them forever.
 	AuditRetention    time.Duration
 	ActivityRetention time.Duration
+
+	// AuditSigningKey is the file holding the Ed25519 key that signs the
+	// heads of the audit log's hash chains (audit_sign.go): a PEM PKCS #8
+	// private key. Empty means DataDir/audit-signing.key, made on first
+	// start. Keep it out of the database: the key is what a database-only
+	// attacker lacks. Servers that share one database must share this key.
+	AuditSigningKey string
+	// AuditTrustedKeys are more public keys (comma-separated base64) whose
+	// signatures verify, such as the key used before a rotation.
+	AuditTrustedKeys string
+	// AuditAcceptNewKey lets the server make a new audit signing key although
+	// the database holds chains signed before: after the old key was lost,
+	// or on a second server that should have been given the first one's key.
+	AuditAcceptNewKey bool
+	// AuditAcceptRollback names chains (comma-separated TENANT:SEQ, SEQ being
+	// the chain's newest event now) that are shorter than this server signed
+	// and whose loss the operator accepts, after restoring a database backup
+	// or losing commits in a crash. The acceptance is recorded in the chain.
+	AuditAcceptRollback string
+	// AuditCheckRate is the least time between two full checks of one
+	// organization's audit log. Zero means ten seconds; negative, no limit.
+	AuditCheckRate time.Duration
+	// AuditCheckpointInterval is how often the signed head of each audit
+	// chain is kept as a checkpoint. Zero means an hour.
+	AuditCheckpointInterval time.Duration
 	// EventRetention is how long sync events are kept (retention.go). Zero
 	// means 90 days; negative keeps them forever.
 	EventRetention time.Duration
@@ -203,6 +229,14 @@ type Config struct {
 
 // Server is the API server.
 type Server struct {
+	// The audit log's signing key, the keys that verify it, the witness of
+	// signed heads outside the database, and the verification cache
+	// (audit_sign.go).
+	auditSigner  *auditchain.Signer
+	auditKeys    auditchain.Keys
+	auditWitness *AuditWitness
+	auditVerify  auditVerifyCache
+
 	cfg    Config
 	st     *store.Store
 	blocks blobstore.Store
@@ -340,6 +374,9 @@ func New(cfg Config, st *store.Store) (*Server, error) {
 		twoFAFails: map[string]*failCount{}, usedChallenges: map[string]time.Time{},
 	}
 	if s.sessionKey, err = st.Secret("session-token-key"); err != nil {
+		return nil, err
+	}
+	if err := s.openAuditChain(); err != nil {
 		return nil, err
 	}
 	n := cfg.MaxBlockBuffers

@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -121,9 +122,10 @@ func TestAuditLogIntegrity(t *testing.T) {
 }
 
 func TestAuditChainNewestRemovedAndRetention(t *testing.T) {
-	// Events carry the wall-clock time, so the test's clock is the real one.
-	now := time.Now()
-	c, st, srv := newServerWith(t, server.Config{Now: func() time.Time { return now }})
+	// Events carry the server's clock, which the test moves on.
+	var clock atomic.Int64
+	clock.Store(time.Now().Unix())
+	c, st, srv := newServerWith(t, server.Config{Now: func() time.Time { return time.Unix(clock.Load(), 0) }, AuditRetention: 24 * time.Hour})
 	if _, err := account.Create(st, account.Params{Name: "alice", Email: "alice@example.test", Password: []byte("correct horse"), MaxSpace: 1 << 30}); err != nil {
 		t.Fatal(err)
 	}
@@ -137,35 +139,42 @@ func TestAuditChainNewestRemovedAndRetention(t *testing.T) {
 		c.ok("PUT", "/core/v4/organizations/require2fa", J{"Require": 1})
 	}
 	// An event from before the chain is counted apart.
-	st.SystemQ("test").Exec(`INSERT INTO audit_events(tenant_id,time,action) VALUES(?,?,'auth.login')`, orgID, now.Unix())
+	st.SystemQ("test").Exec(`INSERT INTO audit_events(tenant_id,time,action) VALUES(?,?,'auth.login')`, orgID, clock.Load())
 	before := integrity(t, c)
 	if before["Intact"] != true || before["LegacyEvents"].(float64) != 1 {
 		t.Fatalf("before: %v", before)
 	}
-	// Every event is older than the retention but the newest few.
-	st.SystemQ("test").Exec(`UPDATE audit_events SET time=? WHERE tenant_id=? AND seq IN (1,2)`, now.Add(-400*24*time.Hour).Unix(), orgID)
-	if n, _, err := srv.PruneLogs(context.Background()); err != nil || n != 2 {
+	// Two days on, every event so far is older than the retention.
+	srv.SignAuditHeads(context.Background())
+	clock.Add(2 * 24 * 3600)
+	for range 2 {
+		c.ok("PUT", "/core/v4/organizations/require2fa", J{"Require": 1})
+	}
+	srv.SignAuditHeads(context.Background())
+	if n, _, err := srv.PruneLogs(context.Background()); err != nil || n < 6 {
 		t.Fatalf("pruned %d: %v", n, err)
 	}
+	oldLast := int64(before["LastSeq"].(float64))
 	after := integrity(t, c)
-	if after["Intact"] != true || after["FirstSeq"].(float64) != 3 || after["HeadHash"] != before["HeadHash"] {
+	if after["Intact"] != true || int64(after["FirstSeq"].(float64)) != oldLast+1 || after["LegacyEvents"].(float64) != 0 {
 		t.Fatalf("after retention: %v", after)
 	}
-	// Removing the oldest kept event is not retention.
-	var last float64
+	// The newest event goes.
+	var last int64
 	st.SystemQ("test").QueryRow(`SELECT MAX(seq) FROM audit_events WHERE tenant_id=?`, orgID).Scan(&last)
-	st.SystemQ("test").Exec(`DELETE FROM audit_events WHERE tenant_id=? AND seq=3`, orgID)
-	if got := integrity(t, c); got["Intact"] != false || got["ProblemSeq"].(float64) != 3 {
-		t.Fatalf("oldest removed: %v", got)
-	}
-	// Anchored past the hole again, the rest checks; then the newest event
-	// goes.
-	st.SystemQ("test").Exec(`UPDATE audit_chain_heads SET pruned_seq=3, pruned_hash=(SELECT prev_hash FROM audit_events WHERE tenant_id=? AND seq=4) WHERE tenant_id=?`, orgID, orgID)
-	if got := integrity(t, c); got["Intact"] != true {
-		t.Fatalf("re-anchored: %v", got)
-	}
 	st.SystemQ("test").Exec(`DELETE FROM audit_events WHERE tenant_id=? AND seq=?`, orgID, last)
 	if got := integrity(t, c); got["Intact"] != false || !strings.Contains(got["Problem"].(string), "newest") {
 		t.Fatalf("newest removed: %v", got)
+	}
+	// Removing the oldest kept event is not retention, and anchoring past
+	// the hole without the signing key does not hide it.
+	first := oldLast + 1
+	st.SystemQ("test").Exec(`DELETE FROM audit_events WHERE tenant_id=? AND seq=?`, orgID, first)
+	if got := integrity(t, c); got["Intact"] != false || int64(got["ProblemSeq"].(float64)) != first {
+		t.Fatalf("oldest removed: %v", got)
+	}
+	st.SystemQ("test").Exec(`UPDATE audit_chain_heads SET pruned_seq=?, pruned_hash=(SELECT prev_hash FROM audit_events WHERE tenant_id=? AND seq=?) WHERE tenant_id=?`, first, orgID, first+1, orgID)
+	if got := integrity(t, c); got["Intact"] != false || !strings.Contains(got["Problem"].(string), "removed by retention") {
+		t.Fatalf("re-anchored without the key: %v", got)
 	}
 }
