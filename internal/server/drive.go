@@ -1667,7 +1667,20 @@ func (s *Server) latestEvent(c *ctx) (J, error) {
 // listEventsV1 is the older event route used by the Windows and Android
 // apps. It carries the full link in each event and numeric More and Refresh.
 func (s *Server) listEventsV1(c *ctx) (J, error) {
-	return s.legacyEvents(c, "")
+	res, err := s.legacyEvents(c, "")
+	if errors.Is(err, errNotFound) && s.volumeExists(c.r.PathValue("volumeID")) {
+		// iOS drops a shared volume's event loop on 2011 (no membership
+		// left) and would keep polling it on 2501. The caller already had
+		// the volume's random ID, so naming the reason reveals nothing new.
+		return nil, errf(http.StatusUnprocessableEntity, codeNotAllowed, "You are no longer a member of any share in this volume")
+	}
+	return res, err
+}
+
+// volumeExists reports whether an active volume has this ID.
+func (s *Server) volumeExists(volumeID string) bool {
+	var n int
+	return s.st.DB.QueryRow(`SELECT COUNT(*) FROM volumes WHERE id=? AND state=1`, volumeID).Scan(&n) == nil && n > 0
 }
 
 // legacyEvents serves the legacy volume and share event routes. With a share
