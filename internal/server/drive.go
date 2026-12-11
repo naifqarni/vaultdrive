@@ -991,7 +991,7 @@ func (s *Server) createFolder(c *ctx) (J, error) {
 	if req.NodeKey == "" || req.NodeHashKey == "" || req.NodePassphrase == "" || req.NodePassphraseSignature == "" || req.Name == "" || req.Hash == "" {
 		return nil, errBadInput
 	}
-	if err := s.requireDriveKeys(c, req.NodeKey); err != nil {
+	if err := s.requireDriveKeysIn(c, volumeID, req.NodeKey); err != nil {
 		return nil, err
 	}
 	id, now := store.NewID(), store.Now()

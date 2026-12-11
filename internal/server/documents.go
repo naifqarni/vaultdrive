@@ -43,7 +43,7 @@ func (s *Server) createDocument(c *ctx) (J, error) {
 		return nil, errBadInput
 	}
 	req.MIMEType = mime
-	if err := s.requireDriveKeys(c, req.NodeKey); err != nil {
+	if err := s.requireDriveKeysIn(c, a.volumeID, req.NodeKey); err != nil {
 		return nil, err
 	}
 	var linkID, revisionID string

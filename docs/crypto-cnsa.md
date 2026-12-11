@@ -42,7 +42,9 @@ The server enforces the profile, as a floor:
   visitor of a public link, the link owner's). Under `cnsa` only CNSA keys are taken, so clients
   that make v4 keys cannot create anything there. Under `standard` a v6 key must be a
   post-quantum key of either profile; v4 keys, which Proton's mobile and desktop clients make,
-  still pass. Existing keys are never checked.
+  still pass. A key that lands in a volume of another organization must also meet that
+  organization's profile when it is stronger. Existing keys are never checked, and a copy keeps
+  the key of what it copies.
 - **Organizations.** An organization may choose a stronger profile than the server's, not a
   weaker one: on a `cnsa` server `PUT /core/v4/crypto/profile {"Profile": "standard"}` is refused
   (422, code 2011), and a weaker choice stored earlier no longer counts.

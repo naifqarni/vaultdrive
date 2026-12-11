@@ -1534,7 +1534,7 @@ func (s *Server) createAlbum(c *ctx) (J, error) {
 		l.NodeKey == "" || l.NodeHashKey == "" {
 		return nil, errBadInput
 	}
-	if err := s.requireDriveKeys(c, l.NodeKey); err != nil {
+	if err := s.requireDriveKeysIn(c, volumeID, l.NodeKey); err != nil {
 		return nil, err
 	}
 	root, err := volumeRoot(s.st.DB, volumeID)
@@ -1563,7 +1563,7 @@ func (s *Server) createAlbumV3(c *ctx) (J, error) {
 	if req.ParentLinkID == "" || req.NodeKey == "" || req.Name == "" || req.NameHash == "" {
 		return nil, errBadInput
 	}
-	if err := s.requireDriveKeys(c, req.NodeKey); err != nil {
+	if err := s.requireDriveKeysIn(c, volumeID, req.NodeKey); err != nil {
 		return nil, err
 	}
 	return s.insertAlbum(volumeID, req.ParentLinkID, &newAlbum{Name: req.Name, Hash: req.NameHash, NodeKey: req.NodeKey,

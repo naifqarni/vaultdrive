@@ -335,3 +335,59 @@ func TestDriveKeysFollowProfile(t *testing.T) {
 		})
 	}
 }
+
+// TestDriveKeysFollowVolumeProfile: keys that land in a volume of an
+// organization on a stronger profile than the caller's must meet that
+// profile, so a member of another organization with write access cannot put
+// weaker keys into a CNSA organization's volume.
+func TestDriveKeysFollowVolumeProfile(t *testing.T) {
+	base, st, _ := newServerWith(t, server.Config{})
+	alice := newPerson(t, st, base, "alice", "alice@acme.test")
+	giveOrgKey(t, alice, "password alice", "Acme")
+	bob := newPerson(t, st, base, "bob", "bob@other.test")
+	giveOrgKey(t, bob, "password bob", "Other")
+	bob.ok("PUT", "/core/v4/crypto/profile", J{"Profile": "cnsa"})
+	if p, _ := profileOf(t, alice.ok("GET", "/core/v4/crypto/profile", nil)); p != "standard" {
+		t.Fatalf("alice's profile: %s", p)
+	}
+
+	v, root := alice.bootstrap()
+	folder := func(name, key string) (int, J) {
+		return alice.call("POST", "/drive/v2/volumes/"+v+"/folders", J{
+			"ParentLinkID": root, "NodeKey": key, "NodeHashKey": "hk", "NodePassphrase": "p", "NodePassphraseSignature": "s",
+			"SignatureEmail": "alice@acme.test", "Name": "enc:" + name, "Hash": "hash:" + name,
+		})
+	}
+	if status, res := folder("before", "k"); status != 200 {
+		t.Fatalf("folder in her own volume: %d %v", status, res)
+	}
+
+	// The volume now belongs to the CNSA organization.
+	var bobOrg string
+	if err := st.DB.QueryRow(`SELECT org_id FROM org_members WHERE user_id=(SELECT id FROM users WHERE name='bob')`).Scan(&bobOrg); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.DB.Exec(`UPDATE volumes SET org_id=? WHERE id=?`, bobOrg, v); err != nil {
+		t.Fatal(err)
+	}
+	const email = "alice@acme.test"
+	std := lockPQ(t, pqKey(t, email), []byte("node passphrase"))
+	cnsa := lockPQ(t, cnsaKey(t, email), []byte("node passphrase"))
+	for name, key := range map[string]string{"placeholder": "k", "standard": std} {
+		if status, res := folder(name, key); status != 422 || res["Code"] != float64(2011) {
+			t.Fatalf("folder with a %s key: %d %v", name, status, res)
+		}
+		body := draftFileBody(root, "file "+name, randBytes(96), "")
+		body["NodeKey"] = key
+		alice.refused("POST", "/drive/v2/volumes/"+v+"/files", body, 422, 2011)
+		meta := J{"ParentLinkID": root, "Name": "enc:small " + name, "NameHash": "hash:small " + name, "NodeKey": key,
+			"NodePassphrase": "p", "NodePassphraseSignature": "s", "MIMEType": "text/plain",
+			"ContentKeyPacket": base64.StdEncoding.EncodeToString(randBytes(96)), "ManifestSignature": "ms"}
+		if status, res := alice.small("/drive/v2/volumes/"+v+"/files/small", meta, map[string][]byte{"ContentBlock": []byte("x")}); status != 422 || res["Code"] != float64(2011) {
+			t.Fatalf("small upload with a %s key: %d %v", name, status, res)
+		}
+	}
+	if status, res := folder("cnsa", cnsa); status != 200 {
+		t.Fatalf("folder with a CNSA key: %d %v", status, res)
+	}
+}

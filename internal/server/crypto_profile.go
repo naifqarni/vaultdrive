@@ -170,6 +170,25 @@ var profileStrength = map[string]int{CryptoProfileStandard: 1, CryptoProfileCNSA
 // Keys that already exist are never checked: data of the other profile
 // keeps working.
 func (s *Server) requireDriveKeys(c *ctx, armoredKeys ...string) error {
+	return s.requireDriveKeysIn(c, "", armoredKeys...)
+}
+
+// volumeProfileTenant is the organization a volume belongs to: its own for a
+// shared drive, else its owner's.
+func volumeProfileTenant(q querier, volumeID string) (string, error) {
+	var org, owner string
+	err := q.QueryRow(`SELECT org_id, user_id FROM volumes WHERE id=?`, volumeID).Scan(&org, &owner)
+	if err != nil || org != "" {
+		return org, ignoreNoRows(err)
+	}
+	return userOrgID(q, owner)
+}
+
+// requireDriveKeysIn is requireDriveKeys for keys that land in an existing
+// volume: the stronger of the caller's profile and the volume's applies, so
+// that a member of another organization who may write to a CNSA
+// organization's share cannot put weaker keys there.
+func (s *Server) requireDriveKeysIn(c *ctx, volumeID string, armoredKeys ...string) error {
 	tenant, err := s.callerTenant(c)
 	if err != nil {
 		return err
@@ -177,6 +196,21 @@ func (s *Server) requireDriveKeys(c *ctx, armoredKeys ...string) error {
 	want, _, err := s.effectiveCryptoProfile(s.st.DB, tenant)
 	if err != nil {
 		return err
+	}
+	if volumeID != "" {
+		vt, err := volumeProfileTenant(s.st.DB, volumeID)
+		if err != nil {
+			return err
+		}
+		if vt != tenant {
+			vp, _, err := s.effectiveCryptoProfile(s.st.DB, vt)
+			if err != nil {
+				return err
+			}
+			if profileStrength[vp] > profileStrength[want] {
+				want = vp
+			}
+		}
 	}
 	for _, armored := range armoredKeys {
 		info, err := cryptocompat.InspectKey(armored)
