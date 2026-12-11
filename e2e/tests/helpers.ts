@@ -1,4 +1,7 @@
 import { type Locator, type Page, type Response, type TestInfo, expect } from '@playwright/test';
+import { existsSync, readFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 export interface ApiCall {
     method: string;
@@ -78,6 +81,37 @@ export const openFolder = async (page: Page, name: string) => {
     await expect(page).not.toHaveURL(before);
 };
 
+// The welcome dialog's buttons that step through it without installing or inviting anyone, in
+// English and in the other languages the specs switch to (the build's own translations: Escape
+// closes the dialog without marking it seen, so it comes back on the next load).
+const onboardingSteps = ['Get started', 'Next', 'Select theme', 'Skip', 'Install later', 'Continue', 'Done', 'Close', 'Maybe later', 'Not now'];
+let onboardingPattern: RegExp | undefined;
+const onboardingButtons = () => {
+    if (!onboardingPattern) {
+        const here = dirname(fileURLToPath(import.meta.url));
+        const dist = process.env.CLIENT_DIST || join(here, '..', '.cache/WebClients/applications/drive/dist');
+        const labels = new Set(onboardingSteps);
+        for (const locale of ['ar_SA']) {
+            const file = join(dist, '..', 'locales', `${locale}.json`);
+            if (!existsSync(file)) {
+                continue;
+            }
+            const contexts: Record<string, Record<string, string[]>> = JSON.parse(readFileSync(file, 'utf8')).contexts ?? {};
+            for (const msgid of onboardingSteps) {
+                for (const ctx of ['Onboarding Action', 'Action']) {
+                    const t = contexts[ctx]?.[msgid]?.[0];
+                    if (t) {
+                        labels.add(t);
+                    }
+                }
+            }
+        }
+        const quoted = [...labels].map((t) => t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
+        onboardingPattern = new RegExp(`^(${quoted.join('|')})$`, 'i');
+    }
+    return onboardingPattern;
+};
+
 /**
  * New accounts get a welcome dialog (several steps) over the file list. Playwright calls this
  * handler whenever the dialog shows up in front of an action, and it steps through to the end
@@ -89,18 +123,17 @@ export const handleOnboarding = async (page: Page, { keepNextcloudPrompt = false
     if (!keepNextcloudPrompt) {
         const nextcloud = page.getByTestId('nextcloud-prompt');
         await page.addLocatorHandler(nextcloud, async () => {
-            // Escape closes it as "Not now" does (its onClose), in any language: a button named
-            // "Not now" is not there in Arabic, or when the prompt offers to finish a move.
-            await page.keyboard.press('Escape');
-            await expect(nextcloud).toBeHidden({ timeout: 10_000 });
+            // "Not now" (or "Later", when it offers to finish a move) is the footer's one button
+            // without a test id. Found that way, not by its English name, it works in Arabic too.
+            // (Escape is no good: it goes to whichever dialog or preview is on top.)
+            await nextcloud.locator('.modal-two-footer button:not([data-testid])').first().click();
         });
     }
     const modal = page.getByTestId('drive-onboarding-v2');
+    const steps = onboardingButtons();
     await page.addLocatorHandler(modal, async () => {
         for (let i = 0; i < 10 && (await modal.isVisible().catch(() => false)); i++) {
-            const button = modal
-                .getByRole('button', { name: /^(Get started|Next|Select theme|Skip|Install later|Continue|Done|Close|Maybe later|Not now)$/i })
-                .last();
+            const button = modal.getByRole('button', { name: steps }).last();
             if (await button.isVisible().catch(() => false)) {
                 await button.click();
             } else {
