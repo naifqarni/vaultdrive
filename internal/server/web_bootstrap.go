@@ -73,10 +73,14 @@ func (s *Server) webBootstrapRoutes() {
 			return J{"Invoices": []J{}, "Total": 0}, nil
 		})
 	}
-	// Event loops of Mail, Contacts and Calendar, which this server does not
-	// serve: a fixed cursor that never has news.
+	// Event loops of Mail and Contacts, which this server does not serve,
+	// and the older Calendar ones: a fixed cursor that never has news. The
+	// calendar/v6 loop is served in calendar_events.go.
 	for _, app := range []string{"mail", "contacts", "calendar"} {
 		for _, v := range []string{"v4", "v5", "v6"} {
+			if app == "calendar" && v == "v6" {
+				continue
+			}
 			s.handle("GET /"+app+"/"+v+"/events/latest", true, func(c *ctx) (J, error) {
 				return J{"EventID": noProductEvents}, nil
 			})
