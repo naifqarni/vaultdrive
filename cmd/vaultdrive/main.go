@@ -215,6 +215,9 @@ func serve(args []string) error {
 		NextcloudDemoPassword: envString("VAULTDRIVE_NEXTCLOUD_DEMO_PASSWORD", ""),
 		AccessLog:             *accessLog,
 		ChatSecret:            envString("VAULTDRIVE_CHAT_SECRET", ""),
+		ChatAdminURL:          envString("VAULTDRIVE_CHAT_ADMIN_URL", ""),
+		ChatAdminToken:        envString("VAULTDRIVE_CHAT_ADMIN_TOKEN", ""),
+		ChatServerName:        envString("VAULTDRIVE_CHAT_SERVER_NAME", ""),
 		Keycloak:              keycloakFromEnv(smtpSender),
 	}, st)
 	if err != nil {

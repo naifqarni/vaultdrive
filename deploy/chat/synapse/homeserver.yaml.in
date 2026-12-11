@@ -98,20 +98,17 @@ sso:
     - "@CHAT_URL@/"
   update_profile_information: true
 
-# Everyone lands in the workspace space and its #general channel.
-auto_join_rooms:
-  - "#vaultdrive:@CHAT_HOST@"
-  - "#general:@CHAT_HOST@"
-autocreate_auto_join_rooms: false
-auto_join_rooms_for_guests: false
-
+# Organizations: the Drive server makes each organization's space and #general
+# and joins its members (internal/server/chat_org.go), so nobody is joined to
+# anything here. People find only those they share a room with: their own
+# organization.
 # End-to-end encryption everywhere, DMs and channels alike.
 encryption_enabled_by_default_for_room_type: all
 default_room_version: "11"
 
 user_directory:
   enabled: true
-  search_all_users: true
+  search_all_users: false
   prefer_local_users: true
 
 presence:
