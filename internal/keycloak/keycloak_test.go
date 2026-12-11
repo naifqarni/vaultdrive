@@ -77,6 +77,37 @@ func TestAgainstKeycloak(t *testing.T) {
 		t.Fatalf("users: %+v %v", users, err)
 	}
 
+	// Groups: the team group's subgroups and their members, as the sync
+	// reads them.
+	parentLoc, err := c.do(ctx, "POST", rp(realm, "groups"), map[string]any{"name": "drive-teams"}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	parentID := parentLoc[strings.LastIndex(parentLoc, "/")+1:]
+	childLoc, err := c.do(ctx, "POST", rp(realm, "groups", parentID, "children"), map[string]any{"name": "Sales"}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	childID := childLoc[strings.LastIndex(childLoc, "/")+1:]
+	if _, err := c.do(ctx, "PUT", rp(realm, "users", id, "groups", childID), nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	if g, err := c.TopGroup(ctx, realm, "drive-teams"); err != nil || g.ID != parentID {
+		t.Fatalf("top group: %+v %v", g, err)
+	}
+	if _, err := c.TopGroup(ctx, realm, "Sales"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("a subgroup found as a top-level group: %v", err)
+	}
+	if subs, err := c.SubGroups(ctx, realm, parentID, 10); err != nil || len(subs) != 1 || subs[0].Name != "Sales" || subs[0].ID != childID {
+		t.Fatalf("subgroups: %+v %v", subs, err)
+	}
+	if m, err := c.Members(ctx, realm, childID); err != nil || len(m) != 1 || m[0].Email != "dana@acme.test" {
+		t.Fatalf("members: %+v %v", m, err)
+	}
+	if m, err := c.GroupMembers(ctx, realm, "drive-teams"); err != nil || len(m) != 0 {
+		t.Fatalf("direct members of the parent: %+v %v", m, err)
+	}
+
 	// A user with no password, who is sent the link to choose one; then
 	// disabled, enabled and deleted.
 	bob, err := c.CreateUser(ctx, realm, User{Email: "bob@acme.test", FirstName: "Bob"}, "")
