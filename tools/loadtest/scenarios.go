@@ -373,7 +373,10 @@ func (owner *client) edit(rep *report, stop *atomic.Bool, saver bool) error {
 	wsURL := "ws" + strings.TrimPrefix(owner.base, "http") + tok.Path + "?token=" + url.QueryEscape(tok.Token)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	ws, _, err := websocket.Dial(ctx, wsURL, &websocket.DialOptions{HTTPClient: owner.hc})
+	ws, resp, err := websocket.Dial(ctx, wsURL, &websocket.DialOptions{HTTPClient: owner.hc})
+	if resp != nil && resp.Body != nil {
+		resp.Body.Close()
+	}
 	if err != nil {
 		return err
 	}
