@@ -149,12 +149,12 @@ func (s *Server) rotateSession(ctx context.Context, table, uid, presented string
 			if err := tx.QueryRowContext(ctx, `SELECT user_id FROM sessions WHERE uid=?`, uid).Scan(&userID); err != nil {
 				return err
 			}
-			switch err := signInRefusal(tx, userID); err {
-			case nil:
-			case errSuspended:
+			switch err := signInRefusal(tx, userID); {
+			case err == nil:
+			case errors.Is(err, errSuspended):
 				res = refreshSuspended
 				return nil
-			case errMemberDisabled:
+			case errors.Is(err, errMemberDisabled):
 				res = refreshDisabled
 				return nil
 			default:
