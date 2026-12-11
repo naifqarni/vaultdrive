@@ -266,9 +266,17 @@ const moveVia = async (page: Page, name: string, destination: string, parent: st
     await page.getByTestId('toolbar-move').click();
     const dialog = page.getByRole('dialog');
     const dest = dialog.getByTestId('directorytree-item-name').filter({ hasText: destination });
-    if (!(await dest.isVisible().catch(() => false))) {
-        await dialog.getByRole('button', { name: `Toggle subfolders of ${parent}` }).click();
-    }
+    // The tree loads after the dialog opens and may expand the parent itself: expand it only
+    // while the destination is not listed and the parent is shown collapsed, until it is.
+    const toggle = dialog.getByRole('button', { name: `Toggle subfolders of ${parent}` });
+    await expect(async () => {
+        if (!(await dest.isVisible())) {
+            if ((await toggle.getAttribute('aria-expanded', { timeout: 2_000 }).catch(() => null)) !== 'true') {
+                await toggle.click({ timeout: 2_000 }).catch(() => {});
+            }
+        }
+        await expect(dest).toBeVisible({ timeout: 3_000 });
+    }).toPass({ timeout: 60_000 });
     await dest.click();
     await dialog.getByRole('button', { name: 'Move', exact: true }).click();
 };
