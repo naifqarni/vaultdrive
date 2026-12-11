@@ -15029,6 +15029,11 @@
 "المحفظة"
 ]
 },
+"vd:Chat": {
+"Chat": [
+"المحادثة"
+]
+},
 "vd:Activity": {
 "${ who } changed ${ item }": [
 "غيّر ${ who } ${ item }"
