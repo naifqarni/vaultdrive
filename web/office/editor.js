@@ -16,7 +16,14 @@
 //     The Drive app decrypts it before and encrypts it after; this page never talks to the
 //     server and never sees a key.
 //
-// Messages, all {vdOffice: <type>, ...}, only from and to the same-origin parent:
+// Security (web/office/README.md, "Security"): this page holds the decrypted file, so it runs on
+// a host of its own (office.<domain>) in a sandboxed frame, under a CSP that lets it load and
+// send nothing outside that host. It answers only the Drive page named in its URL
+// (#parent=<origin>), and only if that is drive.<the same domain> (or its own origin, on a
+// single-host setup). Links in documents open through Drive, which asks first. What the editor
+// keeps in this origin's storage is wiped when it starts and when it closes.
+//
+// Messages, all {vdOffice: <type>, ...}, only from and to that parent:
 //   parent -> editor  open {name, bytes, readOnly, user: {id, name}, lang, dark,
 //                           rev, collab: {url, key}}   rev: the revision bytes are from;
 //                                             collab: the relay's websocket URL and AES key
@@ -32,6 +39,7 @@
 //                     needRevision {rev}        the other editors started from revision rev
 //                     members {members}         who has the file open
 //                     offline                   the relay connection was lost
+//                     openLink {url}            the person clicked a link in the document
 //                     error {message}
 (function () {
     'use strict';
@@ -68,11 +76,124 @@
         saveSeq: 0,
     };
 
+    // The Drive page that frames this one: drive.<domain> for office.<domain> (Drive on localhost
+    // frames office.localhost), or this page's own origin on a single-host setup.
+    var parentOrigin = (function () {
+        var asked = new URLSearchParams(location.hash.slice(1)).get('parent') || '';
+        var port = location.port ? ':' + location.port : '';
+        var allowed = [location.origin];
+        if (location.hostname.indexOf('office.') === 0) {
+            var base = location.hostname.slice('office.'.length);
+            allowed.push(location.protocol + '//drive.' + base + port);
+            if (base === 'localhost') {
+                allowed.push(location.protocol + '//localhost' + port);
+            }
+        }
+        return allowed.indexOf(asked) !== -1 ? asked : location.origin;
+    })();
+    // On its own origin, everything in this origin's storage is the editor's.
+    var isolated = parentOrigin !== location.origin;
+
     var post = function (msg, transfer) {
         msg.vdOffice = msg.vdOffice || msg.type;
         delete msg.type;
-        window.parent.postMessage(msg, location.origin, transfer || []);
+        window.parent.postMessage(msg, parentOrigin, transfer || []);
     };
+
+    // Storage --------------------------------------------------------------------------------
+    //
+    // ONLYOFFICE keeps settings and a few recent items (symbols, fonts, zoom) in localStorage. On
+    // its own origin all of the origin's storage is wiped; framed by Drive on Drive's origin, only
+    // the keys that were not there when this page started (Drive's own stay).
+    var keysAtStart = {};
+    [window.localStorage, window.sessionStorage].forEach(function (store, i) {
+        try {
+            keysAtStart[i] = Object.keys(store);
+        } catch (e) {
+            keysAtStart[i] = [];
+        }
+    });
+    var wipeStorage = function () {
+        [window.localStorage, window.sessionStorage].forEach(function (store, i) {
+            try {
+                if (isolated) {
+                    store.clear();
+                    return;
+                }
+                Object.keys(store).forEach(function (k) {
+                    if (keysAtStart[i].indexOf(k) === -1) {
+                        store.removeItem(k);
+                    }
+                });
+            } catch (e) {
+                /* storage disabled */
+            }
+        });
+        if (!isolated) {
+            return Promise.resolve();
+        }
+        var jobs = [];
+        try {
+            if (window.indexedDB && indexedDB.databases) {
+                jobs.push(
+                    indexedDB.databases().then(function (dbs) {
+                        dbs.forEach(function (db) {
+                            indexedDB.deleteDatabase(db.name);
+                        });
+                    })
+                );
+            }
+            if (window.caches) {
+                jobs.push(
+                    caches.keys().then(function (keys) {
+                        return Promise.all(keys.map(function (k) {
+                            return caches.delete(k);
+                        }));
+                    })
+                );
+            }
+            if (navigator.serviceWorker) {
+                jobs.push(
+                    navigator.serviceWorker.getRegistrations().then(function (regs) {
+                        return Promise.all(regs.map(function (r) {
+                            return r.unregister();
+                        }));
+                    })
+                );
+            }
+        } catch (e) {
+            /* not available */
+        }
+        return Promise.all(jobs).catch(function () {});
+    };
+    if (isolated) {
+        wipeStorage(); // left over from a tab that crashed
+    }
+    window.addEventListener('pagehide', function () {
+        wipeStorage();
+    });
+
+    // Links in the document open through Drive, which asks the person first: this frame may not
+    // open windows itself (no allow-popups in its sandbox).
+    var openLink = function (url) {
+        try {
+            var u = new URL(String(url), location.href);
+            if (u.protocol === 'http:' || u.protocol === 'https:' || u.protocol === 'mailto:') {
+                post({ vdOffice: 'openLink', url: u.href });
+            }
+        } catch (e) {
+            /* ignore */
+        }
+        return null;
+    };
+    var guardWindow = function (w) {
+        try {
+            w.open = openLink;
+        } catch (e) {
+            /* ignore */
+        }
+    };
+    guardWindow(window);
     var status = function (text) {
         var el = document.getElementById('status');
         if (el) {
@@ -172,6 +293,9 @@
                     }
                 });
             }
+            // Leave no copy of the file in the converter's memory.
+            clearDir(x2t, '/working/media');
+            clearDir(x2t, '/working');
             return { bytes: result, images: images };
         });
     };
@@ -391,6 +515,42 @@
             });
     };
 
+    // External links ---------------------------------------------------------------------------
+    //
+    // An office file can point outside itself: pictures, templates, frames, embedded objects and
+    // media "linked" by address (relationships with TargetMode="External"). The editor's CSP keeps
+    // it from fetching any of them, but x2t hangs for good on a linked picture, so a hostile file
+    // would freeze the tab. They are dropped before the import; hyperlinks stay, and open only
+    // when the person clicks one (through Drive, which asks first).
+
+    var EXTERNAL_REL = /<Relationship\b[^>]*\bTargetMode\s*=\s*"External"[^>]*?(\/>|>\s*<\/Relationship>)/g;
+    var dropExternalLinks = function (bytes) {
+        return readZip(bytes)
+            .then(function (entries) {
+                var dec = new TextDecoder();
+                var enc = new TextEncoder();
+                var changed = false;
+                entries.forEach(function (e) {
+                    if (!/\.rels$/.test(e.name)) {
+                        return;
+                    }
+                    var text = dec.decode(e.data);
+                    var out = text.replace(EXTERNAL_REL, function (rel) {
+                        return /\bType\s*=\s*"[^"]*\/hyperlink"/.test(rel) ? rel : '';
+                    });
+                    if (out !== text) {
+                        e.data = enc.encode(out);
+                        changed = true;
+                    }
+                });
+                return changed ? writeZip(entries) : bytes;
+            })
+            .catch(function (e) {
+                console.warn('external links not checked', e);
+                return bytes;
+            });
+    };
+
     // The editor -------------------------------------------------------------------------------
 
     var getEditorWindow = function () {
@@ -486,16 +646,7 @@
         };
         input.click();
     };
-    window.APP.openURL = function (url) {
-        try {
-            var u = new URL(url, location.href);
-            if (u.protocol === 'http:' || u.protocol === 'https:' || u.protocol === 'mailto:') {
-                window.open(u.href, '_blank', 'noopener,noreferrer');
-            }
-        } catch (e) {
-            /* ignore */
-        }
-    };
+    window.APP.openURL = openLink;
 
     // Sessions ---------------------------------------------------------------------------------
     //
@@ -1126,7 +1277,10 @@
     var startEditor = function (msg, bytes) {
         var ext = state.doc.ext;
         var type = state.doc.type;
-        return (ext === 'xlsx' || ext === 'xlsm' ? fixInlineStrings(bytes) : Promise.resolve(bytes))
+        return (/^(docx|xlsx|xlsm|pptx)$/.test(ext) ? dropExternalLinks(bytes) : Promise.resolve(bytes))
+            .then(function (b) {
+                return ext === 'xlsx' || ext === 'xlsm' ? fixInlineStrings(b) : b;
+            })
             .then(function (b) {
                 return convert(b, ext, 'bin');
             })
@@ -1158,6 +1312,7 @@
                         mode: readOnly ? 'view' : 'edit',
                         lang: lang,
                         user: { id: ooUser(session.me), name: myName, firstname: myName },
+                        plugins: { autostart: [], pluginsData: [] },
                         coEditing: { mode: 'fast', change: false },
                         customization: {
                             compactHeader: true,
@@ -1165,11 +1320,21 @@
                             comments: !readOnly,
                             hideRightMenu: true,
                             forcesave: true,
+                            // Nothing that loads code or content from elsewhere, or sends any.
+                            plugins: false,
+                            macros: false,
+                            macrosMode: 'disable',
+                            help: false,
+                            feedback: false,
+                            goback: false,
+                            about: false,
+                            mentionShare: false,
                             uiTheme: msg.dark ? 'theme-dark' : 'theme-classic-light',
                         },
                     },
                     events: {
                         onAppReady: function () {
+                            guardWindow(getEditorWindow());
                             try {
                                 state.docEditor.injectCSS(
                                     '#title-user-name, #fm-btn-info, #panel-info, #left-btn-about, ' +
@@ -1330,7 +1495,7 @@
     };
 
     window.addEventListener('message', function (ev) {
-        if (ev.source !== window.parent || ev.origin !== location.origin) {
+        if (ev.source !== window.parent || ev.origin !== parentOrigin) {
             return;
         }
         var msg = ev.data || {};
@@ -1346,6 +1511,7 @@
                 if (session.transport) {
                     session.transport.close();
                 }
+                wipeStorage();
                 break;
             case 'revision':
             case 'revisionFailed': {
@@ -1383,6 +1549,7 @@
         exportFile: exportFile,
         convert: convert,
         fixInlineStrings: fixInlineStrings,
+        dropExternalLinks: dropExternalLinks,
         getEditor: getEditor,
         state: state,
         session: session,

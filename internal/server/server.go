@@ -620,6 +620,7 @@ func (s *Server) registerRoutes() {
 	s.activityRoutes()  // a vaultdrive extension, see activity.go
 	s.watermarkRoutes() // a vaultdrive extension, see watermark.go
 	s.nextcloudRoutes() // a vaultdrive extension, see nextcloud.go
+	s.favoriteRoutes()  // a vaultdrive extension, see favorites.go
 	s.deviceRoutes()
 	s.publicRoutes()
 	s.legacyRoutes()

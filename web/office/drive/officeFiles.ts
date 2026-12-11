@@ -6,7 +6,42 @@ import { NodeType, getDrive, splitNodeUid } from '@proton/drive/sdk';
 
 import { bufferToStream } from './stream';
 
-export const OFFICE_EDITOR_URL = '/assets/office/editor.html';
+// The editor runs on a host of its own, office.<domain> next to drive.<domain>, so that the page
+// holding decrypted files shares no storage, cookies or keys with Drive (web/office/README.md,
+// "Security"). Drive on localhost uses office.localhost. Any other host has no office host and
+// frames the editor from its own origin.
+export const officeEditorOrigin = () => {
+    const { protocol, hostname, port, origin } = window.location;
+    const p = port ? `:${port}` : '';
+    if (hostname.startsWith('drive.')) {
+        return `${protocol}//office.${hostname.slice('drive.'.length)}${p}`;
+    }
+    if (hostname === 'localhost') {
+        return `${protocol}//office.localhost${p}`;
+    }
+    return origin;
+};
+
+// The editor page; it answers only the Drive origin named here (editor.js checks it is ours).
+export const officeEditorURL = () =>
+    `${officeEditorOrigin()}/assets/office/editor.html#parent=${encodeURIComponent(window.location.origin)}`;
+
+// What the editor may ask Drive to open in a new tab: web and mail links, after the person agrees.
+export const openOfficeLink = (url: unknown) => {
+    let u: URL;
+    try {
+        u = new URL(String(url));
+    } catch {
+        return;
+    }
+    if (!['http:', 'https:', 'mailto:'].includes(u.protocol)) {
+        return;
+    }
+    // eslint-disable-next-line no-alert
+    if (window.confirm(c('vd:Office').t`Open this link from the document?` + `\n\n${u.href}`)) {
+        window.open(u.href, '_blank', 'noopener,noreferrer');
+    }
+};
 
 export type OfficeKind = 'spreadsheet' | 'document' | 'presentation';
 
