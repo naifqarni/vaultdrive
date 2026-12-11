@@ -63,6 +63,8 @@
 #     and is listed in the app switcher next to Drive and Docs. minimal.mjs (section 6) takes out
 #     its offers, Zoom and Proton Meet, booking pages, and turns on what only Proton's plans gate
 #     (more calendars, event colours, sharing). The API is internal/server's /calendar routes.
+#   - No request to proton.me from Drive's welcome dialog for desktop app versions
+#     (web/scripts/no-desktop-check.mjs).
 #   - Minimal UI: web/scripts/minimal.mjs takes out Proton's other products (app switcher, footer
 #     logos, drawer), plans and upgrades, support and feedback links, and mobile app promotions.
 #     WEB_FULL_UI=1 skips it.
@@ -173,6 +175,7 @@ build_drive() {
     node "$repo/web/scripts/files-look.mjs" "$src"
     node "$repo/web/scripts/nextcloud-migration.mjs" "$src"
     node "$repo/web/scripts/outside-sharing.mjs" "$src"
+    node "$repo/web/scripts/no-desktop-check.mjs" "$src"
     node "$repo/web/scripts/add-arabic.mjs" "$src" account drive calendar
 
     local filters=(--filter 'proton-drive...' --filter 'proton-account...' --filter 'proton-calendar...')
