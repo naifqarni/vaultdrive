@@ -620,15 +620,22 @@ func (a *adminAPI) deleteOrg(r *http.Request) (any, error) {
 		return nil, adminErr(http.StatusBadRequest, "Confirm the deletion with the organization's name")
 	}
 	var realm string
-	if err := a.s.st.DB.QueryRowContext(r.Context(), `SELECT realm FROM org_realms WHERE org_id=?`, id).Scan(&realm); err != nil && !errors.Is(err, sql.ErrNoRows) {
+	var attached bool
+	if err := a.s.st.DB.QueryRowContext(r.Context(), `SELECT realm, attached FROM org_realms WHERE org_id=?`, id).Scan(&realm, &attached); err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return nil, err
 	}
 	if err := a.s.st.TxContext(r.Context(), func(tx *sql.Tx) error { return deleteOrganizationTx(tx, id) }); err != nil {
 		return nil, err
 	}
-	// Its realm in our single sign-on goes with it.
+	// Its realm in our single sign-on goes with it; a realm the customer
+	// attached is theirs and stays, without our client.
 	if realm != "" && a.s.cfg.Keycloak != nil {
-		if err := a.s.cfg.Keycloak.DeleteRealm(context.WithoutCancel(r.Context()), realm); err != nil {
+		ctx := context.WithoutCancel(r.Context())
+		if attached {
+			if err := a.s.cfg.Keycloak.DeleteClient(ctx, realm, realmClientID); err != nil {
+				a.s.log.Error("our single sign-on: removing Drive's client from a deleted organization's realm", "realm", realm, "err", err)
+			}
+		} else if err := a.s.cfg.Keycloak.DeleteRealm(ctx, realm); err != nil {
 			a.s.log.Error("our single sign-on: deleting a deleted organization's realm", "realm", realm, "err", err)
 		}
 	}
@@ -770,7 +777,15 @@ func (a *adminAPI) setOrgSSO(r *http.Request) (any, error) {
 	id := r.PathValue("id")
 	var req struct {
 		Domain, Issuer, ClientID, ClientSecret string
-		Enabled, Required                      *bool
+		// MatchBy: "domain" (the default) or "realm", for a provider that
+		// signs in only on the organization's own web address, with no
+		// email domain (sso.go, ssoAddressAllowed).
+		MatchBy string
+		// RealmDomains: for MatchBy "realm", the email domains whose
+		// addresses the provider may vouch for (several organizations may
+		// share one, such as gmail.com).
+		RealmDomains      string
+		Enabled, Required *bool
 	}
 	if err := json.NewDecoder(http.MaxBytesReader(nil, r.Body, 16<<10)).Decode(&req); err != nil {
 		return nil, adminErr(http.StatusBadRequest, "Invalid request")
@@ -778,13 +793,25 @@ func (a *adminAPI) setOrgSSO(r *http.Request) (any, error) {
 	domain := strings.ToLower(strings.TrimSpace(req.Domain))
 	issuer := strings.TrimRight(strings.TrimSpace(req.Issuer), "/")
 	clientID := strings.TrimSpace(req.ClientID)
+	match := orDefault(strings.TrimSpace(req.MatchBy), ssoMatchDomain)
 	switch {
-	case domain == "" || len(domain) > 253 || strings.ContainsAny(domain, "@/ :") || !strings.Contains(domain, "."):
+	case match != ssoMatchDomain && match != ssoMatchRealm:
+		return nil, adminErr(http.StatusBadRequest, "MatchBy must be domain or realm")
+	case match == ssoMatchRealm && domain != "":
+		return nil, adminErr(http.StatusBadRequest, "A provider matched by realm has no email domain: leave Domain empty")
+	case match == ssoMatchRealm && !validRealmDomains(req.RealmDomains):
+		return nil, adminErr(http.StatusBadRequest, "List the email domains whose addresses this provider signs in, such as gmail.com")
+	case match == ssoMatchDomain && !validEmailDomain(domain):
 		return nil, adminErr(http.StatusBadRequest, "Domain must be an email domain, such as example.com")
 	case !validIssuer(issuer):
 		return nil, adminErr(http.StatusBadRequest, "Issuer must be the provider's https URL, such as https://keycloak.example.com/realms/acme")
 	case clientID == "" || len(clientID) > 255 || len(req.ClientSecret) > 1024:
 		return nil, adminErr(http.StatusBadRequest, "The client ID is required")
+	}
+	var realmDomains []string
+	if match == ssoMatchRealm {
+		domain = realmMatchDomain(id)
+		realmDomains, _ = parseRealmDomains(req.RealmDomains)
 	}
 	if _, err := a.s.oidc.discover(r.Context(), issuer); err != nil {
 		return nil, adminErr(http.StatusBadGateway, "The provider did not answer as an OpenID Connect issuer: "+err.Error())
@@ -806,6 +833,16 @@ func (a *adminAPI) setOrgSSO(r *http.Request) (any, error) {
 		if other > 0 {
 			return adminErr(http.StatusConflict, "Another organization already signs in addresses on that domain")
 		}
+		if match == ssoMatchDomain {
+			if listed, err := domainListedByRealm(tx, id, domain); err != nil {
+				return err
+			} else if listed {
+				return adminErr(http.StatusConflict, "Another organization's realm signs in addresses on that domain")
+			}
+		}
+		if err := realmDomainsFree(tx, id, realmDomains); err != nil {
+			return err
+		}
 		secret := req.ClientSecret
 		if secret == "" {
 			err := tx.QueryRow(`SELECT client_secret FROM sso_providers WHERE org_id=?`, id).Scan(&secret)
@@ -824,10 +861,11 @@ func (a *adminAPI) setOrgSSO(r *http.Request) (any, error) {
 		if req.Required != nil {
 			required = *req.Required
 		}
-		_, err := tx.Exec(`INSERT INTO sso_providers(org_id,domain,issuer,client_id,client_secret,enabled,required,created) VALUES(?,?,?,?,?,?,?,?)
+		_, err := tx.Exec(`INSERT INTO sso_providers(org_id,domain,issuer,client_id,client_secret,enabled,required,created,match_by,realm_domains) VALUES(?,?,?,?,?,?,?,?,?,?)
 			ON CONFLICT(org_id) DO UPDATE SET domain=excluded.domain, issuer=excluded.issuer, client_id=excluded.client_id,
-			client_secret=excluded.client_secret, enabled=excluded.enabled, required=excluded.required, org_set=0`,
-			id, domain, issuer, clientID, secret, boolInt(enabled), boolInt(required), store.Now())
+			client_secret=excluded.client_secret, enabled=excluded.enabled, required=excluded.required, org_set=0, match_by=excluded.match_by,
+			realm_domains=excluded.realm_domains`,
+			id, domain, issuer, clientID, secret, boolInt(enabled), boolInt(required), store.Now(), match, strings.Join(realmDomains, " "))
 		if err == nil && enabled && required {
 			endSessions = true
 		}
@@ -836,12 +874,12 @@ func (a *adminAPI) setOrgSSO(r *http.Request) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	if endSessions {
+	if endSessions && match == ssoMatchDomain { // a realm-matched provider converts no password accounts
 		if err := a.s.endPasswordSessions(r.Context(), id, domain); err != nil {
 			return nil, err
 		}
 	}
-	a.record(r, id, "operator.org_sso", "organization="+id+",domain="+domain+",issuer="+issuer+",enabled="+strconv.FormatBool(enabled))
+	a.record(r, id, "operator.org_sso", "organization="+id+",domain="+domain+",issuer="+issuer+",enabled="+strconv.FormatBool(enabled)+",match="+match)
 	return a.orgSSO(r)
 }
 

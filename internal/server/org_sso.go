@@ -45,8 +45,12 @@ func (s *Server) ssoStatus(ctx context.Context, orgID string) (J, error) {
 	if err := s.st.DB.QueryRowContext(ctx, `SELECT COUNT(*) FROM users WHERE tenant_id=? AND sso=1`, orgID).Scan(&members); err != nil {
 		return nil, err
 	}
+	match := ssoMatchDomain
+	if p.byRealm {
+		match = ssoMatchRealm
+	}
 	out["SSO"] = J{"Domain": p.domain, "Issuer": p.issuer, "ClientID": p.clientID, "Enabled": p.enabled, "Members": members,
-		"Required": p.required}
+		"Required": p.required, "MatchBy": match, "RealmDomains": orEmpty(p.realmDomains)}
 	return out, nil
 }
 
@@ -157,4 +161,11 @@ func (s *Server) endPasswordSessions(ctx context.Context, orgID, domain string) 
 		AND EXISTS (SELECT 1 FROM addresses a WHERE a.user_id=m.user_id AND LOWER(a.email) LIKE ?))`,
 		orgID, "%@"+strings.ToLower(domain))
 	return err
+}
+
+func orEmpty(list []string) []string {
+	if list == nil {
+		return []string{}
+	}
+	return list
 }
