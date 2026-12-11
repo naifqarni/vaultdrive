@@ -315,6 +315,11 @@ func (s *Server) askAdminForAuthDevice(c *ctx) (J, error) {
 		if err != nil {
 			return err
 		}
+		if on, err := adminDeviceApproval(tx, org.id); err != nil {
+			return err
+		} else if !on {
+			return errAdminDeviceApprovalOff
+		}
 		if _, err := tx.Exec(`UPDATE auth_devices SET state=? WHERE id=?`, authDevicePendingAdmin, d.id); err != nil {
 			return err
 		}
@@ -417,6 +422,9 @@ func (s *Server) pendingMemberAuthDevices(c *ctx) (J, error) {
 	if org.role != memberRoleAdmin {
 		return J{"MemberAuthDevices": out}, nil
 	}
+	if on, err := adminDeviceApproval(c.db(), org.id); err != nil || !on {
+		return J{"MemberAuthDevices": out}, err
+	}
 	rows, err := c.db().QueryContext(c.Context(), `SELECT m.id, `+prefixColumns("d", authDeviceColumns)+` FROM auth_devices d
 		JOIN org_members m ON m.user_id=d.user_id WHERE m.org_id=? AND d.state=? ORDER BY d.created, d.id`, org.id, authDevicePendingAdmin)
 	if err != nil {
@@ -518,6 +526,11 @@ func (s *Server) resetMemberAuthDevice(c *ctx) (J, error) {
 	}
 	var userID, keep string
 	err = s.st.TxContext(c.Context(), func(tx *sql.Tx) error {
+		if on, err := adminDeviceApproval(tx, org.id); err != nil {
+			return err
+		} else if !on {
+			return errf(http.StatusUnprocessableEntity, codeNotAllowed, "Your organization does not let administrators approve new devices")
+		}
 		d, memberID, err := memberDevice(tx, org, req.AuthDeviceID, c.r.PathValue("id"))
 		if err != nil {
 			return err

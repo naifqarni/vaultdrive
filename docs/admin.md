@@ -227,6 +227,37 @@ end-to-end encrypted, so a new administrator has no copy of the organization's k
 an administrator who has it grants it in the web app (Users, the member's row), as for any new
 administrator. Emptying the field keeps everyone's role as it is.
 
+**Roles and teams from realm groups.** The admin group gives the **Owner** role. Two more
+groups give narrower roles: **User Admin group** (people and groups; needs the organization
+key, granted in the web app as above) and **Security Admin group** (policies, single sign-on,
+the audit log; needs no organization key, and someone left with only this role loses any copy
+they had). Someone in several groups holds every role they give. For an administrator the
+realm made, roles are read-only in the web app: they change in the realm. Emptying all three
+fields hands those administrators over to the web app, as they are.
+
+Set **Team group** (for example `drive-teams`) and each of its direct subgroups becomes a
+team in Drive, named after the subgroup, holding the organization's active members who are
+in it and enabled in the realm. Nobody outside the organization is ever added. These teams
+belong to the organization's owner and are read-only in Drive; unlike teams made in Drive,
+they do not take in their owner, so sharing with one invites exactly its members (sharing
+stays end-to-end encrypted: someone added later gets what is shared from then on). A
+subgroup that goes away takes its team with it. Emptying the field keeps the teams as
+ordinary teams of the owner. A team group the realm does not have changes no team.
+
+**What stays in Drive.** Storage, sharing rules, public links, the watermark and the key
+profile are set in Drive (the web app, or this panel), not in the realm. Drive checks those
+values, asks before removing anyone's access, and records who changed them; realm attributes
+can do none of that.
+
+**Who can let a new browser in.** Whoever controls the realm can reset a member's password
+and sign in as them. A new browser still needs one of the member's own browsers, their backup
+password, or an administrator, who resets the member's keys through the organization key. An
+organization's administrators can turn that last way off (`PUT
+/core/v4/organizations/device-approval {"AdminApproval": 0}`); then the realm alone can never
+reach a member's files. Turning it back on needs an Owner who holds the organization key, so
+someone the realm just made an administrator cannot reopen it. Waiting requests go back to the
+member when it is turned off.
+
 **In front of Keycloak.** The reverse proxy must pass `/realms/` (sign-in), `/resources/` and,
 for customers' administrators, `/admin/` (the realm consoles and their API) to Keycloak.
 
@@ -234,7 +265,7 @@ for customers' administrators, `/admin/` (the realm consoles and their API) to K
 | --- | --- |
 | `GET /api/organizations/{id}/realm` | `{Available, Realm}`: whether the service is set up, and the realm with its console, issuer, member counts, two-factor and last sync. |
 | `POST /api/organizations/{id}/realm` | `{EmailDomain, Realm?, AdminEmail?, AdminName?, TwoFactor?, RequireSingleSignOn?}` makes it all; the answer carries the `TemporaryPassword` once. |
-| `PUT /api/organizations/{id}/realm` | `{TwoFactor?, AdminGroup?}`. Two-factor only for a realm we made. |
+| `PUT /api/organizations/{id}/realm` | `{TwoFactor?, AdminGroup?, UserAdminGroup?, SecurityAdminGroup?, TeamGroup?}`. Two-factor only for a realm we made. |
 | `POST /api/organizations/{id}/realm/attach` | `{Realm, EmailDomain?, RealmDomains?, AdminGroup?, RequireSingleSignOn?}`: attach an existing realm. Either `EmailDomain` (match by domain) or `RealmDomains` (match by the organization's web address). |
 | `POST /api/organizations/{id}/realm/sync` | Sync now. |
 | `POST /api/organizations/{id}/realm/admin` | `{Email, Name?}`: reset or add a realm administrator. |

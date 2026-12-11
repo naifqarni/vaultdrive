@@ -179,6 +179,7 @@ func (s *Server) organizationRoutes() {
 	s.orgLinkRoutes()
 	s.guestRoutes()
 	s.orgRoleRoutes()
+	s.orgDeviceApprovalRoutes()
 	s.memberRoutes()
 }
 

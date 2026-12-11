@@ -1313,6 +1313,20 @@ func (s *Server) setMemberRole(c *ctx) (J, error) {
 		if !r.userID.Valid {
 			return errf(http.StatusUnprocessableEntity, codeNotAllowed, "The user has not joined yet")
 		}
+		// An administrator made by the realm keeps the roles the realm
+		// gives; this route only hands them the organization key, and only
+		// when one of those roles needs it.
+		if byIdP, err := adminByRealm(tx, r.id); err != nil {
+			return err
+		} else if byIdP {
+			stored, err := storedRoles(tx, r.id)
+			if err != nil {
+				return err
+			}
+			if req.Role != memberRoleAdmin || !holdsOrgKeyRole(stored) {
+				return errRealmManaged
+			}
+		}
 		if err := syncRolesWithAdmin(tx, r.id, req.Role == memberRoleAdmin); err != nil {
 			return err
 		}

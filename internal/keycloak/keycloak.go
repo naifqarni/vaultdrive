@@ -541,36 +541,69 @@ func (c *Client) Users(ctx context.Context, realm string) ([]User, error) {
 	}
 }
 
+// Group is a realm group.
+type Group struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
+}
+
+// TopGroup finds the realm's top-level group with exactly this name.
+// ErrNotFound when the realm has no such group.
+func (c *Client) TopGroup(ctx context.Context, realm, name string) (Group, error) {
+	var groups []Group
+	if _, err := c.do(ctx, http.MethodGet, rp(realm, "groups")+"?exact=true&briefRepresentation=true&search="+url.QueryEscape(name), nil, &groups); err != nil {
+		return Group{}, err
+	}
+	for _, g := range groups {
+		if g.Name == name && g.ID != "" {
+			return g, nil
+		}
+	}
+	return Group{}, ErrNotFound
+}
+
 // GroupMembers lists the direct members of the realm's top-level group with
 // exactly this name. ErrNotFound when the realm has no such group, so that a
 // caller can tell a missing group from an empty one.
 func (c *Client) GroupMembers(ctx context.Context, realm, group string) ([]User, error) {
-	var groups []struct {
-		ID   string `json:"id"`
-		Name string `json:"name"`
-	}
-	if _, err := c.do(ctx, http.MethodGet, rp(realm, "groups")+"?exact=true&briefRepresentation=true&search="+url.QueryEscape(group), nil, &groups); err != nil {
+	g, err := c.TopGroup(ctx, realm, group)
+	if err != nil {
 		return nil, err
 	}
-	id := ""
-	for _, g := range groups {
-		if g.Name == group {
-			id = g.ID
-			break
-		}
-	}
-	if id == "" {
-		return nil, ErrNotFound
-	}
+	return c.Members(ctx, realm, g.ID)
+}
+
+// Members lists the direct members of the group with this ID.
+func (c *Client) Members(ctx context.Context, realm, groupID string) ([]User, error) {
 	const page = 200
 	var all []User
 	for first := 0; ; first += page {
 		var list []User
-		if _, err := c.do(ctx, http.MethodGet, fmt.Sprintf("%s?briefRepresentation=true&first=%d&max=%d", rp(realm, "groups", id, "members"), first, page), nil, &list); err != nil {
+		if _, err := c.do(ctx, http.MethodGet, fmt.Sprintf("%s?briefRepresentation=true&first=%d&max=%d", rp(realm, "groups", groupID, "members"), first, page), nil, &list); err != nil {
 			return nil, err
 		}
 		all = append(all, list...)
 		if len(list) < page || len(all) > 1_000_000 {
+			return all, nil
+		}
+	}
+}
+
+// SubGroups lists the direct subgroups of the group with this ID, at most
+// limit of them (Keycloak 23 or later).
+func (c *Client) SubGroups(ctx context.Context, realm, groupID string, limit int) ([]Group, error) {
+	const page = 100
+	var all []Group
+	for first := 0; ; first += page {
+		var list []Group
+		if _, err := c.do(ctx, http.MethodGet, fmt.Sprintf("%s?briefRepresentation=true&first=%d&max=%d", rp(realm, "groups", groupID, "children"), first, page), nil, &list); err != nil {
+			return nil, err
+		}
+		all = append(all, list...)
+		if len(all) > limit {
+			return nil, fmt.Errorf("keycloak: the group has more than %d subgroups", limit)
+		}
+		if len(list) < page {
 			return all, nil
 		}
 	}

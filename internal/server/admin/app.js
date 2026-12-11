@@ -555,7 +555,8 @@ async function realmControl(o, box, ssoBox) {
       el("button", { type: "button", onclick: () => run(async () => {
         const s = await api("POST", path + "/sync");
         out.replaceChildren(el("p", { class: "sub" }, "Synced: " + s.Deactivated + " deactivated, " + s.Reactivated + " reactivated, " +
-          s.Promoted + " made administrators, " + s.Demoted + " no longer administrators. Sign-in addresses: " + s.RedirectURIs.join(", ")));
+          s.Promoted + " made administrators, " + s.Demoted + " no longer administrators, " + s.RolesChanged + " roles changed, " +
+          s.TeamsChanged + " teams changed. Sign-in addresses: " + s.RedirectURIs.join(", ")));
         await realmControl(o, box, ssoBox);
         box.append(out);
       }) }, "Sync now"),
@@ -578,15 +579,20 @@ async function realmControl(o, box, ssoBox) {
     out);
 }
 
-// The realm group whose members are the organization's administrators.
+// The realm groups that set Drive roles and make teams.
 function adminGroupForm(path, r, box, redraw) {
-  const group = el("input", { type: "text", value: r.AdminGroup || "", placeholder: "realm group, such as drive-admins", "aria-label": "Admin group" });
+  const field = (value, placeholder, label) => el("input", { type: "text", value: value || "", placeholder, "aria-label": label });
+  const owner = field(r.AdminGroup, "Owner group, such as drive-admins", "Owner group");
+  const users = field(r.UserAdminGroup, "User Admin group", "User Admin group");
+  const security = field(r.SecurityAdminGroup, "Security Admin group", "Security Admin group");
+  const teams = field(r.TeamGroup, "team group, such as drive-teams", "Team group");
   return el("form", { class: "row", onsubmit: (ev) => { ev.preventDefault(); run(async () => {
-    await api("PUT", path, { AdminGroup: group.value });
+    await api("PUT", path, { AdminGroup: owner.value, UserAdminGroup: users.value, SecurityAdminGroup: security.value, TeamGroup: teams.value });
     await redraw();
   }); } },
-    group, el("button", { type: "submit" }, "Set the admin group"),
-    el("span", { class: "sub" }, "Members of this group become administrators within a minute; leaving it demotes them. Empty: administrators are chosen in the web app."));
+    owner, users, security, teams, el("button", { type: "submit" }, "Set the realm groups"),
+    el("span", { class: "sub" }, "Top-level groups of the realm. Members of a role group get that role within a minute, and leaving it removes it; " +
+      "each subgroup of the team group is a read-only team" + (r.TeamGroup ? " (" + r.Teams + " now)" : "") + ". Empty: chosen in the web app."));
 }
 
 // Attach a realm the customer already runs in our Keycloak (for their other
