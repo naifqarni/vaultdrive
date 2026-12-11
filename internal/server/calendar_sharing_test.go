@@ -2,6 +2,7 @@ package server_test
 
 import (
 	"encoding/base64"
+	"strings"
 	"testing"
 
 	"github.com/ProtonMail/gopenpgp/v2/crypto"
@@ -302,5 +303,29 @@ func TestCalendarSharingBetweenOrganizations(t *testing.T) {
 	}
 	if _, ok := alice.calendarIDs()[calID]; !ok {
 		t.Fatal("alice lost her own calendar")
+	}
+}
+
+// Sharing a calendar emails an invitee whose address receives mail, with
+// the link the Calendar app opens the invitation from; addresses on the
+// server's own domain get none.
+func TestCalendarShareEmail(t *testing.T) {
+	mails := make(fakeMailer, 4)
+	base, st, _ := newServerWith(t, server.Config{Mailer: mails, BrandName: "Vault", Domain: "example.test",
+		PublicURL: "https://drive.vault.test"})
+	alice := newPerson(t, st, base, "alice", "alice@example.test")
+	newPerson(t, st, base, "bob", "bob@example.test")
+	newPerson(t, st, base, "carol", "carol@mail.test")
+	calID, _ := alice.newCalendar("Team plans")
+	addr := alice.firstAddressID()
+
+	alice.ok("POST", "/calendar/v1/"+calID+"/members", shareCalendarBody(addr, 96, "bob@example.test"))
+	mails.none(t)
+	inv := listOf(alice.ok("POST", "/calendar/v1/"+calID+"/members", shareCalendarBody(addr, 96, "carol@mail.test")), "Invitations")[0].(J)
+	m := mails.next(t)
+	link := "https://calendar.vault.test/share?CalendarID=" + calID + "&InvitationID=" + inv["CalendarInvitationID"].(string)
+	if m.to != "carol@mail.test" || m.subject != `alice@example.test shared the calendar "Team plans" with you` ||
+		!strings.Contains(m.body, link) || !strings.Contains(m.body, "on Vault") {
+		t.Fatalf("share email: %+v (want link %s)", m, link)
 	}
 }

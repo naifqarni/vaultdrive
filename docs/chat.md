@@ -43,7 +43,9 @@ to Drive, and reports the unread count for the badge on Chat in the app bar.
 The Drive server keeps each organization on the chat server through Synapse's admin API, as
 the chat server's admin bot (`internal/server/chat_org.go`, contract test
 `TestChatOrganizationSync`). When a member signs in to chat (at most once a minute per
-organization, in the background) it makes the organization's space and encrypted
+organization, in the background; one sync per organization at a time, and after a failed
+sync none for a minute, so a burst of sign-ins while the chat server is down costs it one
+request, `TestChatOrganizationSyncFailureBackoff`) it makes the organization's space and encrypted
 `#general`, a chat account for every enabled, unsuspended member (named after them, before
 they ever open chat), joins them to both, and removes anyone who left. Chat's user directory
 lists only people who share a room (`search_all_users: false`), so each organization finds
@@ -55,10 +57,12 @@ People have the same name in chat as in Contacts: the Drive server sets each cha
 display name from the person's primary address display name, falling back to their account
 name, and corrects it on every sync. Contacts shows a **Message in Conversations** button on
 each email that belongs to a Drive user the caller may reach (someone in their organization,
-or a personal contact who has a Drive account). It calls `POST /drive/v2/chat/people`
+or a personal contact who has a Drive account their organization may share with: the same
+reach as a Drive invitation). It calls `POST /drive/v2/chat/people`
 (`{"Email": ...}` → `{"UserID", "Name"}`), which makes sure that person's chat account exists
 and returns its Matrix ID, and then opens a direct conversation with them in Conversations.
-Guests, suspended accounts, yourself and unknown addresses get 422 "This person is not on
+Guests, suspended accounts, yourself, people of an organization the caller's may not share
+with and unknown addresses get 422 "This person is not on
 Drive yet". The chat page also hides Element's room directory (Explore), and has an **Open in
 full window** button in the room list header that opens the same session in its own tab.
 
@@ -145,7 +149,9 @@ organization's rooms. When the chat
 account in a browser is not the Drive account (someone else signed in to Drive), chat signs it
 out first. Synapse gives each person one login token a minute, so a second browser signing in
 within that minute waits for it. Opened on its own, signed out, `chat.<domain>` sends people
-to Chat in Drive, with company SSO (Keycloak) as the other way in. Element's "download the
+to Chat in Drive. Company SSO (Keycloak) as a second way in is optional and off by default,
+because it signs people in without Drive's checks (`deploy/chat/README.md`, "Company SSO";
+test `TestChatCompanySSOIsOffByDefault`). Element's "download the
 mobile app" page is turned off: chat runs in phone browsers.
 
 Contract test: `TestChatSession`.
@@ -178,3 +184,9 @@ the account's secret storage, only on "no key kept"; an error, no answer, or a k
 secret storage leaves the keys as they are, and Element's own prompts take over. Drive stores a
 new key only after it answered "no key kept" on that page, and the server won't overwrite a kept
 key with a different one (tests in `web/chat/test`).
+contract test `TestChatRecovery`).
+
+The browser signs the message with the user key when it keeps it, and checks that signature
+when it reads it back (`web/chat/ChatContainer.tsx`). A message that is not signed by one of
+the person's own user keys is not handed to chat: whoever can write to the server cannot plant
+a recovery key they know.

@@ -118,6 +118,9 @@ func (s *Server) createDevice(c *ctx) (J, error) {
 		req.Link.NodeKey == "" || req.Link.NodePassphrase == "" || req.Link.NodePassphraseSignature == "" || req.Link.NodeHashKey == "" {
 		return nil, errBadInput
 	}
+	if err := s.requireDriveKeys(c, req.Share.Key, req.Link.NodeKey); err != nil {
+		return nil, err
+	}
 	var email, keyID string
 	err := c.db().QueryRow(`SELECT a.email, k.id FROM addresses a JOIN address_keys k ON k.address_id=a.id AND k.is_primary=1
 		WHERE a.id=? AND a.user_id=? ORDER BY k.key_version DESC LIMIT 1`, req.Share.AddressID, c.userID).Scan(&email, &keyID)
