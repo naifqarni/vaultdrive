@@ -22,6 +22,7 @@ func (s *Server) accountRoutes() {
 	s.accountMiscRoutes()
 	s.account2FARoutes()
 	s.accountRecoveryRoutes()
+	s.registerRecoveryEmailVerify()
 	s.accountLogRoutes()
 }
 
@@ -217,8 +218,8 @@ func (s *Server) accountSettingsRoutes() {
 	s.handle("PUT /core/v4/settings/username", true, s.updateUsername)
 }
 
-// The recovery email is stored but no mail is ever sent: there is no mail
-// service, so it is always reported unverified.
+// The recovery email is stored unverified; the link from POST
+// core/v4/verify/send verifies it (account_recovery_email_verify.go).
 func (s *Server) updateRecoveryEmail(c *ctx) (J, error) {
 	var req struct {
 		srpProof

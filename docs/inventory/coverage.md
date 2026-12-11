@@ -13,15 +13,15 @@ Each client's route list is a `docs/inventory/<client>-api.txt` file. Routes are
 | Apple | 170 | 170 (100%) | 162 (95%) | 8 |
 | Calendar web | 63 | 36 (57%) | 29 (46%) | 7 |
 | Docs | 35 | 34 (97%) | 34 (97%) | 0 |
-| Web | 287 | 287 (100%) | 278 (96%) | 9 |
+| Web | 289 | 289 (100%) | 280 (96%) | 9 |
 | Windows | 74 | 74 (100%) | 74 (100%) | 0 |
-| **All clients (distinct routes)** | 586 | 550 (93%) | 506 (86%) | 28 |
+| **All clients (distinct routes)** | 588 | 552 (93%) | 508 (86%) | 28 |
 
 **By feature area (all clients)**
 
 | Area | Routes | Implemented | Contract-tested | Refused on purpose |
 |---|---:|---:|---:|---:|
-| Account (login, keys, sessions) | 162 | 160 (98%) | 155 (95%) | 4 |
+| Account (login, keys, sessions) | 164 | 162 (98%) | 157 (95%) | 4 |
 | Calendar | 63 | 36 (57%) | 29 (46%) | 7 |
 | Computers (sync devices) | 5 | 5 (100%) | 5 (100%) | 0 |
 | Docs (documents, comments, real-time) | 32 | 32 (100%) | 32 (100%) | 0 |
@@ -191,6 +191,8 @@ Each client's route list is a `docs/inventory/<client>-api.txt` file. Routes are
 | `PUT /core/v4/users/unlock` | Account (login, keys, sessions) | Android, Web | yes | yes | – |
 | `POST /core/v4/validate/email` | Account (login, keys, sessions) | Android, Apple | yes | yes | – |
 | `POST /core/v4/validate/phone` | Account (login, keys, sessions) | Android, Apple | yes | yes | – |
+| `POST /core/v4/verify/send` | Account (login, keys, sessions) | Web | yes | yes | – |
+| `POST /core/v4/verify/validate` | Account (login, keys, sessions) | Web | yes | yes | – |
 | `GET /core/v5/entitlements` | Account (login, keys, sessions) | Web | yes | yes | – |
 | `GET /core/v5/events/{id}` | Account (login, keys, sessions) | SDK and CLI, Android, Apple, Web, Windows | yes | yes | – |
 | `POST /keys/address` | Account (login, keys, sessions) | Apple | yes | yes | – |

@@ -367,6 +367,8 @@ POST /core/v4/users/invitations/{id}/accept
 POST /core/v4/users/invitations/{id}/reject
 POST /core/v4/validate/email
 POST /core/v4/validate/phone
+POST /core/v4/verify/send
+POST /core/v4/verify/validate
 POST /data/v1/metrics
 POST /data/v1/stats
 POST /data/v1/stats/multiple

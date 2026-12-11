@@ -52,12 +52,13 @@ var mailRetry = []time.Duration{time.Minute, 5 * time.Minute, 30 * time.Minute, 
 
 // Message kinds, as stored in mail_outbox.kind.
 const (
-	mailShareInvite    = "share_invitation"
-	mailExternalInvite = "share_invitation_external"
-	mailOrgInvite      = "organization_invitation"
-	mailSignupCode     = "signup_code"
-	mailActivity       = "activity_digest"
-	mailLinkCode       = "public_link_code"
+	mailShareInvite         = "share_invitation"
+	mailExternalInvite      = "share_invitation_external"
+	mailOrgInvite           = "organization_invitation"
+	mailSignupCode          = "signup_code"
+	mailActivity            = "activity_digest"
+	mailLinkCode            = "public_link_code"
+	mailVerifyRecoveryEmail = "verify_recovery_email"
 )
 
 // queueMail stores a message and sends it in the background. A failure to

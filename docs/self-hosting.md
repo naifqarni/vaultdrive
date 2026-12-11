@@ -147,6 +147,10 @@ Mail is sent after the request is answered; a delivery failure is logged and nev
 share. Addresses on the server's own domain (`VAULTDRIVE_DOMAIN`) receive no mail. Check the
 settings with `vaultdrive mail-test -to you@example.com`.
 
+The same mail setting lets people verify their recovery email address: saving one in the
+Account app offers "Verify with email", which mails a link that works for 24 hours. Without
+mail, that button says the server cannot send email and the address stays unverified.
+
 To run behind a reverse proxy you already have instead of this Caddy, see
 [deploy-behind-proxy.md](deploy-behind-proxy.md).
 
