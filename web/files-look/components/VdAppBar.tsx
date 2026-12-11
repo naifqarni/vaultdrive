@@ -1,6 +1,5 @@
 // vaultdrive: Nextcloud's app bar across the top of Drive: the apps on the left (Files, Activity,
 // Contacts, Photos, Shared), search on the right. The account menu stays where Proton puts it.
-import type { ComponentType } from 'react';
 import { NavLink, useLocation } from 'react-router-dom-v5-compat';
 
 import { c } from 'ttag';
@@ -16,7 +15,7 @@ import { IcUsers } from '@proton/icons/icons/IcUsers';
 import { DRAWER_NATIVE_APPS } from '@proton/shared/lib/drawer/interfaces';
 import clsx from '@proton/utils/clsx';
 
-type Icon = ComponentType<{ className?: string; size?: number }>;
+type Icon = typeof IcImage;
 
 const AppLink = ({ to, title, icon: Icon, active }: { to: string; title: string; icon: Icon; active?: boolean }) => (
     <Tooltip title={title} originalPlacement="bottom">

@@ -2,8 +2,8 @@
 
 This guide runs vaultdrive on one machine with Docker, behind [Caddy](https://caddyserver.com),
 which gets and renews a TLS certificate by itself. It also covers running the plain binary,
-every setting, creating accounts, Proton's web apps (Drive, sign-up and Docs) on your own
-domain, backups and upgrades.
+every setting, creating accounts, Proton's web apps (Drive, sign-up, Calendar and Docs) on your
+own domain, backups and upgrades.
 
 vaultdrive is early software. Proton's web apps are tested against it with a headless browser
 (`e2e/`), but treat a deployment as a test install and keep backups.
@@ -99,9 +99,11 @@ The same file also works as a config file for the plain binary.
 | `VAULTDRIVE_DRAFT_TTL` | `-draft-ttl` | `3h` | Delete an unfinished upload after this long without block activity (Go duration: `30m`, `24h`). |
 | `VAULTDRIVE_AUDIT_RETENTION` | `-audit-retention` | `8760h` | Keep audit events (the operator panel's Audit log) this long. Negative keeps them forever. Trimmed by the clean-up run, so not with `-gc-interval 0`. |
 | `VAULTDRIVE_ACTIVITY_RETENTION` | `-activity-retention` | `8760h` | Keep Activity entries this long. Negative keeps them forever. |
-| `VAULTDRIVE_NEXTCLOUD_URL` | `-nextcloud-url` | none | Pre-fills the Nextcloud address in the "Move from Nextcloud" page. Without it each person types theirs. See [nextcloud-migration.md](nextcloud-migration.md). |
+| `VAULTDRIVE_NEXTCLOUD_URL` | `-nextcloud-url` | none | Pre-fills the Nextcloud address in the "Move from old drive" page. Without it each person types theirs. See [nextcloud-migration.md](nextcloud-migration.md). |
 | `VAULTDRIVE_NEXTCLOUD_UPSTREAMS` | `-nextcloud-upstreams` | none | `host=URL` pairs: a Nextcloud host people type, and where the server reaches it instead (a VPN-only Nextcloud's container, e.g. `cloud.example.com=http://nextcloud-app`). |
 | `VAULTDRIVE_NEXTCLOUD_ALLOW_PRIVATE` | `-nextcloud-allow-private` | `false` | Let a typed-in Nextcloud address be on a private network. |
+| `VAULTDRIVE_NEXTCLOUD_DEMO_LOGIN` | none | none | With `VAULTDRIVE_NEXTCLOUD_DEMO_PASSWORD`: a throwaway account on the old Nextcloud, shown to everyone on the welcome screen to try the move with. |
+| `VAULTDRIVE_NEXTCLOUD_DEMO_PASSWORD` | none | none | The demo account's password, shown on the welcome screen. |
 | `VAULTDRIVE_GC_INTERVAL` | `-gc-interval` | `10m` | How often abandoned upload drafts and orphan blocks are cleaned up. `0` turns it off. |
 | `VAULTDRIVE_TRUSTED_PROXIES` | `-trusted-proxies` | `default` | Comma-separated addresses or networks of reverse proxies whose `X-Forwarded-For` header names the client. `default` is loopback and the private networks (which covers Caddy in the compose stack), `none` trusts no proxy. The per-address limits below use the client address found this way. |
 | `VAULTDRIVE_RATE_LIMIT` | `-rate-limit` | `120` | Requests per minute one client address may send to routes that need no session (sign-in, public-link info, sign-up, session forks). Past it the server answers 422 with code 2028. `-1` turns it off. |
@@ -164,13 +166,14 @@ known to call goes through.
 ## Proton's web apps
 
 `web/Dockerfile` builds **vaultdrive-web**: Caddy plus production builds of Proton's open-source
-Drive, Account (sign-in, sign-up, settings) and Docs web apps, from the WebClients commits pinned
+Drive, Account (sign-in, sign-up, settings), Calendar and Docs web apps, from the WebClients commits pinned
 in `e2e/webclients.lock` and `e2e/docs-webclients.lock`. `web/build.sh` does the work and lists
 every change it makes to Proton's code: packages come from the public npm registry (lockfile
 hashes still verified), Drive's search engine is replaced by the drop-in from
 `e2e/packages/proton-foundation-search`, the Docs-only private packages are stubbed, error
-reporting to Sentry is switched off, and Drive and Docs get an Arabic translation (below). These
-are the same production bundles Proton serves, signing in through the Account app.
+reporting to Sentry is switched off, and Drive, Calendar and Docs get an Arabic translation
+(below). These are the same production bundles Proton serves, signing in through the Account
+app.
 
 The apps find each other by host name, the way they do on proton.me, so they need a domain of
 their own (here `example.com`) with these DNS records pointing at the machine:
@@ -179,11 +182,15 @@ their own (here `example.com`) with these DNS records pointing at the machine:
 |---|---|
 | `drive.example.com` | Drive, and the API for every client (`/api/...` for the web apps, the root for the SDK, CLI and native apps) |
 | `account.example.com` | sign-in, sign-up (`/drive/signup`), account settings |
+| `calendar.example.com` | Calendar, and its booking pages (`/bookings/...`) |
 | `docs.example.com`, `docs-editor.example.com` | Docs and its editor |
 | `docs-rts.example.com` | Docs' real-time relay (websocket) |
-| `drive-api.example.com`, `account-api.example.com`, `docs-api.example.com` | API hosts the apps load the anti-abuse frame from |
+| `office.example.com` | the office editor, framed by Drive, on a host of its own so it shares no storage with Drive ([web/office/README.md](../web/office/README.md#security)) |
+| `drive-api.example.com`, `account-api.example.com`, `calendar-api.example.com`, `docs-api.example.com` | API hosts the apps load the anti-abuse frame from |
 
 A wildcard record (`*.example.com`) covers them all. Caddy gets a certificate for each host.
+Calendar's API (`/calendar/...`) is part of the server; Calendar calls it under `/api` on its
+own host, like the other apps.
 
 In `deploy/vaultdrive.env`:
 
@@ -209,11 +216,11 @@ To replace Proton's names, logos and links with your own, build with
 
 Open `https://account.example.com/drive` to sign in, or `https://account.example.com/drive/signup`
 to create an account; you land in Drive at `https://drive.example.com`. Docs opens from Drive's
-**New → New document**.
+**New → New document**, and Calendar is at `https://calendar.example.com`.
 
 The build machine needs `github.com` and `registry.npmjs.org`; nothing from Proton's private
 registry. Without Docker: `web/build.sh OUT_DIR` (Node versions as in the lock files; `drive` or
-`docs` as a second argument builds one half), then serve `OUT_DIR/<app>` with `web/Caddyfile`.
+`docs` as a second argument builds one half; `WEB_APPS=calendar` only Calendar), then serve `OUT_DIR/<app>` with `web/Caddyfile`.
 To try it on one machine, `VAULTDRIVE_APPS_DOMAIN=vaultdrive.localhost` with Caddy's
 `local_certs` added to the global options block at the top of `web/Caddyfile` works in
 Chromium, which resolves `*.localhost` to the machine.
@@ -224,15 +231,19 @@ What to know:
   e2e rig patches that for plain http; the production build does not.
 - **Languages and right-to-left.** Every language Proton ships is included. The interface flips
   to right-to-left for Arabic, Persian, Hebrew and Urdu by itself. At the pinned commits Proton
-  ships Arabic only for the Account app, so `web/scripts/add-arabic.mjs` gives Drive and Docs an
-  Arabic translation made from Account's: shared parts (menus, dialogs, settings, about 60% of
-  Drive's text) are Arabic, and texts that exist only in Drive or Docs stay English. A user picks
+  ships Arabic only for the Account app, so `web/scripts/add-arabic.mjs` gives Drive, Calendar and
+  Docs an Arabic translation made from Account's: shared parts (menus, dialogs, settings, about
+  60% of Drive's text) are Arabic, and texts that exist only in Drive, Calendar or Docs stay
+  English. A user picks
   the language on the sign-in page or in Settings.
 - **Files page look.** Drive's file pages are laid out like Nextcloud Files, so people moving
   from Nextcloud find their way: the logo, search and navigation ("All files", with "Deleted
   files", storage used and "Files settings" at the bottom) in the sidebar, an app bar with Files,
   Activity, Contacts, Photos and Shared, "New" next to the folder path, and Nextcloud's list
-  (dimmed extensions, a share button on every row, size, relative dates). It is placed by
+  (dimmed extensions, a share button on every row, size, relative dates). "Recent" lists the
+  files you opened or that changed lately, and "Favorites" what you starred with "Add to
+  favorites" in an item's menu (a gold star marks it in the list); both read vaultdrive's own
+  `/drive/v2/recent` and `/drive/v2/favorites`. It is placed by
   `web/scripts/files-look.mjs` from `web/files-look` (a stylesheet and a few small components);
   it follows the theme picker and right-to-left text, and a phone keeps Proton's own layout.
 - **Outside requests.** Drive asks `proton.me` for the latest desktop app versions (to offer the
@@ -278,7 +289,10 @@ E2E_APP_MODE=sso E2E_BUILD_ACCOUNT=1 npm run build:client
 Example with nginx in front, for `ranlab.dev`:
 
 - **DNS:** point `drive`, `account` and `account-api` at the host. Add `docs`, `docs-editor`
-  and `docs-rts` if you serve Docs.
+  and `docs-rts` if you serve Docs, `calendar` and `calendar-api` if you serve Calendar, and
+  `office` for the office editor: serve the Drive build's
+  `/assets/office/` there, with the headers of `office_headers` in `web/Caddyfile`, and forward
+  `/api/drive/v2/office/ws` to the server ([web/office/README.md](../web/office/README.md#security)).
 - **TLS:** one certificate for those names, or a wildcard `*.ranlab.dev`.
 - **Server settings:**
   - `VAULTDRIVE_DOMAIN=ranlab.dev`, so new accounts get `name@ranlab.dev`.
@@ -372,8 +386,8 @@ docs.acme.com.       CNAME  drive.example.net.
 docs-rts.acme.com.   CNAME  drive.example.net.
 ```
 
-With the separate-hosts web apps (`vaultdrive-web`), also `docs-editor`, `drive-api`,
-`account-api` and `docs-api`. A single wildcard record (`*.acme.com. CNAME
+With the separate-hosts web apps (`vaultdrive-web`), also `docs-editor`, `office`, `calendar`,
+`drive-api`, `account-api`, `calendar-api` and `docs-api`. A single wildcard record (`*.acme.com. CNAME
 drive.example.net.`) covers them all. A records with the server's addresses work too.
 
 **What the operator does.**

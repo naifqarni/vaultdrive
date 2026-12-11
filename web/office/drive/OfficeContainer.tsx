@@ -3,7 +3,8 @@
 //
 // This page does the Drive side: it downloads and decrypts the file with the Drive SDK, hands
 // the plain bytes to the editor (/assets/office/editor.html, ONLYOFFICE running entirely in
-// the browser, see web/office/README.md) in a same-origin frame, and encrypts and uploads what
+// the browser, see web/office/README.md) in a sandboxed frame on its own origin
+// (office.<domain>, officeEditorOrigin), and encrypts and uploads what
 // the editor hands back as a new revision of the same file. The server only ever sees
 // encrypted blocks, as for any other upload.
 //
@@ -31,7 +32,8 @@ import { useTheme } from '@proton/theme/ThemeProvider';
 import { downloadContent } from '../modals/preview/content';
 import { getNodeActiveRevisionUid, getNodeMimeType } from '../modals/preview/nodeUtils';
 import { bufferToStream } from '../utils/stream';
-import { OFFICE_EDITOR_URL, isOfficeEditable } from '../utils/officeFiles';
+import { isOfficeEditable, officeEditorOrigin, officeEditorURL, openOfficeLink } from '../utils/officeFiles';
+import { type Watermark, mountViewerWatermark, report, watermarkFor } from '../vaultdrive/watermark/watermark';
 
 type Status = 'loading' | 'ready' | 'saving' | 'saved' | 'unsaved' | 'offline' | 'error';
 
@@ -65,7 +67,8 @@ async function relayFor(api: ReturnType<typeof useApi>, nodeUid: string, volumeI
         });
         const sessionKey = await getDrive().experimental.getDocsKey(nodeUid);
         const key = await relayKey(sessionKey.data, volumeId, linkId);
-        const origin = window.location.origin.replace(/^http/, 'ws');
+        // The editor connects from its own origin, whose host forwards the relay (connect-src 'self').
+        const origin = officeEditorOrigin().replace(/^http/, 'ws');
         return { url: `${origin}/api${r.Path}?token=${encodeURIComponent(r.Token)}`, key, write: r.Write };
     } catch (e) {
         console.warn('office: no co-editing', e);
@@ -93,7 +96,12 @@ export function OfficeContainer() {
         readOnly: boolean;
         rev?: string;
         collab?: { url: string; key: CryptoKey; write: boolean };
+        noPrint: boolean;
     }>();
+    // The watermark (docs/watermark.md): an overlay over the editor, and no printing from the editor
+    // when prints must carry one, since the editor's own print output cannot be stamped.
+    const [wm, setWm] = useState<Watermark>();
+    const editorArea = useRef<HTMLDivElement>(null);
     const editorLoaded = useRef(false);
     const opened = useRef(false);
     const dirty = useRef(false);
@@ -103,7 +111,7 @@ export function OfficeContainer() {
     useAppTitle(name || c('vd:Office').t`Editor`);
 
     const post = useCallback((msg: Record<string, unknown>, transfer: Transferable[] = []) => {
-        frame.current?.contentWindow?.postMessage(msg, window.location.origin, transfer);
+        frame.current?.contentWindow?.postMessage(msg, officeEditorOrigin(), transfer);
     }, []);
 
     const openInEditor = useCallback(() => {
@@ -111,7 +119,7 @@ export function OfficeContainer() {
             return;
         }
         opened.current = true;
-        const { bytes, name, readOnly, rev, collab } = file.current;
+        const { bytes, name, readOnly, rev, collab, noPrint } = file.current;
         post(
             {
                 vdOffice: 'open',
@@ -123,6 +131,7 @@ export function OfficeContainer() {
                 user: { id: user?.ID, name: user?.DisplayName || user?.Name || user?.Email },
                 lang: localeCode,
                 dark: !!theme.information?.dark,
+                noPrint,
             },
             [bytes]
         );
@@ -155,9 +164,12 @@ export function OfficeContainer() {
                 setReadOnly(ro);
                 const rev = getNodeActiveRevisionUid(node);
                 const collab = ro && role === MemberRole.Viewer ? undefined : await relayFor(api, nodeUid, volumeId!, linkId!);
+                const watermark = await watermarkFor(nodeUid);
+                setWm(watermark);
                 const { contents } = await downloadContent(drive, nodeUid, ac.signal, rev);
                 const bytes = await new Blob(contents).arrayBuffer();
-                file.current = { bytes, name: nodeName, mimeType, readOnly: ro, rev, collab };
+                file.current = { bytes, name: nodeName, mimeType, readOnly: ro, rev, collab, noPrint: watermark.applies('print') };
+                report(nodeUid, 'view', watermark.applies('preview'));
                 recentlyAccessed.report(drive, [nodeUid]);
                 openInEditor();
             } catch (e) {
@@ -171,10 +183,18 @@ export function OfficeContainer() {
         return () => ac.abort();
     }, [nodeUid]);
 
+    useEffect(() => {
+        const host = editorArea.current;
+        if (!wm || !host || status === 'error') {
+            return;
+        }
+        return mountViewerWatermark(host, wm, name);
+    }, [wm, name, status === 'error']);
+
     // Messages from the editor.
     useEffect(() => {
         const onMessage = (ev: MessageEvent) => {
-            if (ev.origin !== window.location.origin || ev.source !== frame.current?.contentWindow) {
+            if (ev.origin !== officeEditorOrigin() || ev.source !== frame.current?.contentWindow) {
                 return;
             }
             const msg = ev.data || {};
@@ -197,6 +217,9 @@ export function OfficeContainer() {
                     break;
                 case 'error':
                     setError(String(msg.message || ''));
+                    break;
+                case 'openLink':
+                    openOfficeLink(msg.url);
                     break;
                 case 'members':
                     setMembers(Array.isArray(msg.members) ? msg.members : []);
@@ -348,7 +371,7 @@ export function OfficeContainer() {
                     </Button>
                 )}
             </div>
-            <div className="relative flex-1">
+            <div className="relative flex-1" ref={editorArea}>
                 {status === 'loading' && <CircleLoader size="medium" className="absolute inset-center" />}
                 {status === 'error' ? (
                     <div className="absolute inset-center text-center">
@@ -359,7 +382,11 @@ export function OfficeContainer() {
                     <iframe
                         ref={frame}
                         title={name}
-                        src={OFFICE_EDITOR_URL}
+                        src={officeEditorURL()}
+                        // No popups, downloads, top navigation or forms; links go through openLink.
+                        sandbox="allow-scripts allow-same-origin allow-modals"
+                        referrerPolicy="no-referrer"
+                        allow="clipboard-write"
                         className="w-full h-full border-none"
                         style={{ display: 'block' }}
                     />

@@ -72,6 +72,9 @@ func readLines(path string) []string {
 func area(route string) string {
 	p := strings.SplitN(route, " ", 2)[1]
 	seg := strings.Split(strings.TrimPrefix(p, "/"), "/")
+	if seg[0] == "calendar" {
+		return "Calendar"
+	}
 	if seg[0] == "docs" || seg[0] == "websockets" {
 		return "Docs (documents, comments, real-time)"
 	}
@@ -143,6 +146,8 @@ func main() {
 			return "SDK and CLI"
 		case "web-drive", "web-account", "web-shared", "web-organizations":
 			return "Web"
+		case "web-calendar":
+			return "Calendar web"
 		default:
 			return strings.ToUpper(base[:1]) + base[1:]
 		}

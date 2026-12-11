@@ -15,6 +15,10 @@
 # Help pages are left out; which spell-check dictionaries stay is up to OFFICE_DICTIONARIES.
 #
 # Downloads are cached in $OFFICE_CACHE (default web/.cache/office). Needs curl, unzip, sha512sum.
+#
+# Supply chain: the editor sees every decrypted file it opens, so these two downloads are as
+# trusted as our own code. They are pinned by SHA-512 and refused if they differ; bumping them is
+# a security review (web/office/README.md, "Updating the editor").
 set -euo pipefail
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -70,6 +74,9 @@ none) rm -rf "$out/oo/dictionaries" ;;
     ;;
 esac
 find "$out/oo" -type d -name help -path '*/resources/help' -prune -exec rm -rf {} +
+# Parts that are switched off (web/office/README.md, "Security"), left out so that nothing can
+# turn them back on: the macro editor (Monaco) and the service worker that would cache the editor.
+rm -rf "$out/oo/web-apps/vendor/monaco" "$out/oo/sdkjs/common/serviceworker"
 
 # Cache busting: the assets are not content-hashed, so the page asks for them with ?v=<version
 # and hash of our own files>. editor.html itself is served with no-cache.

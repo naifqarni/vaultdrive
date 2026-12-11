@@ -594,13 +594,16 @@ func TestAccountMisc(t *testing.T) {
 	}
 	c.ok("PUT", "/core/v4/features/SomeFlag/value", J{"Value": true})
 	// Only the Sheets kill switch (the Sheets editor cannot be built from
-	// public source) and the post-quantum keys opt-in (keys_pqc.go) are on.
+	// public source), recently-accessed reporting (for Recent) and the
+	// post-quantum keys opt-in (keys_pqc.go) are on.
 	tg := c.ok("GET", "/feature/v2/frontend", nil)["toggles"].([]any)
-	if len(tg) != 2 || tg[1].(J)["name"] != "CryptoPostQuantumOptIn" {
+	if len(tg) != 3 || tg[2].(J)["name"] != "CryptoPostQuantumOptIn" {
 		t.Fatalf("toggles: %v", tg)
 	}
-	if g := tg[0].(J); g["name"] != "DocsSheetsDisabled" || g["enabled"] != true {
-		t.Fatalf("toggle: %v", g)
+	for i, name := range []string{"DocsSheetsDisabled", "DriveWebRecentlyAccessed"} {
+		if g := tg[i].(J); g["name"] != name || g["enabled"] != true {
+			t.Fatalf("toggle: %v", g)
+		}
 	}
 	c.ok("GET", "/core/v4/pushes/active", nil)
 	c.ok("GET", "/auth/v4/devices", nil)

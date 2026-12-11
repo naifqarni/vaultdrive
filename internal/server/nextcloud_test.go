@@ -163,11 +163,21 @@ func TestNextcloudMigrationState(t *testing.T) {
 func TestNextcloudMigrationNoDefault(t *testing.T) {
 	alice, _ := newAliceWith(t, server.Config{})
 	m := alice.ok("GET", "/drive/v2/migration/nextcloud", nil)["Migration"].(J)
-	if m["Available"] != true || m["Prompt"] != true || m["ServerURL"] != "" {
+	if m["Available"] != true || m["Prompt"] != true || m["ServerURL"] != "" || m["Demo"] != nil {
 		t.Fatalf("no default: %v", m)
 	}
 	if status, _, res, _ := alice.callJSON("POST", "/drive/v2/migration/nextcloud/connect", J{}, ncAuth()); status != 422 {
 		t.Fatalf("connect without an address: %d %v", status, res)
+	}
+}
+
+// A demo account, when the operator sets one, is on the welcome screen.
+func TestNextcloudDemoAccount(t *testing.T) {
+	alice, _ := newAliceWith(t, server.Config{NextcloudURL: "https://old.example.test", NextcloudDemoLogin: "demo", NextcloudDemoPassword: "try-me"})
+	m := alice.ok("GET", "/drive/v2/migration/nextcloud", nil)["Migration"].(J)
+	demo, _ := m["Demo"].(J)
+	if demo["Login"] != "demo" || demo["Password"] != "try-me" || m["ServerURL"] != "https://old.example.test" {
+		t.Fatalf("demo: %v", m)
 	}
 }
 
@@ -230,6 +240,13 @@ func TestNextcloudRelay(t *testing.T) {
 	res := alice.ok("POST", "/drive/v2/migration/nextcloud/login/poll", J{"Token": "poll-token"})
 	if res["Done"] != true || res["LoginName"] != "alice@example.test" || res["AppPassword"] != ncAppPassword {
 		t.Fatalf("second poll: %v", res)
+	}
+
+	// The operator's default (plain http here), pre-filled in the page and
+	// sent back as the typed address, is still the trusted default.
+	def := alice.ok("GET", "/drive/v2/migration/nextcloud", nil)["Migration"].(J)["ServerURL"].(string)
+	if status, _, res, _ := alice.callJSON("POST", "/drive/v2/migration/nextcloud/server", J{}, map[string]string{"X-Nextcloud-Server": def + "/"}); status != 200 {
+		t.Fatalf("default sent back as typed (%s): %d %v", def, status, res)
 	}
 
 	// No credentials, or wrong ones.
