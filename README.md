@@ -115,4 +115,4 @@ docker compose exec vaultdrive vaultdrive user add -name alice -email alice@exam
 | `docs/` | Architecture, roadmap and the endpoint inventory |
 | `tools/` | Inventory extraction and the coverage report |
 
-See [docs/system-map.md](docs/system-map.md) for how the parts fit together and where the design is going, [docs/architecture.md](docs/architecture.md) for sessions, scale and the data layer, and [docs/roadmap.md](docs/roadmap.md) for the plan.
+See [docs/system-map.md](docs/system-map.md) for how the parts fit together and where the design is going, [docs/architecture.md](docs/architecture.md) for sessions, scale and the data layer, [docs/threat-model.md](docs/threat-model.md) for who the server protects people from and the known gaps (security changes add an RFC, [docs/rfcs](docs/rfcs/README.md)), and [docs/roadmap.md](docs/roadmap.md) for the plan.
