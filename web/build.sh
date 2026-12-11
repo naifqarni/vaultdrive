@@ -3,11 +3,15 @@
 #
 #   web/build.sh <out-dir> [drive|docs|all]
 #
+# WEB_APPS=calendar (a space-separated subset of drive, account and calendar) builds only those
+# apps of the drive part, for a quicker rebuild.
+#
 # Builds, from ProtonMail/WebClients at the commits pinned in e2e/webclients.lock (Drive,
-# Account) and e2e/docs-webclients.lock (Docs, Docs editor):
+# Account, Calendar) and e2e/docs-webclients.lock (Docs, Docs editor):
 #
 #   <out-dir>/drive        drive.<domain>        Proton Drive
 #   <out-dir>/account      account.<domain>      sign-in, sign-up and account settings
+#   <out-dir>/calendar     calendar.<domain>     Proton Calendar
 #   <out-dir>/docs         docs.<domain>         Proton Docs
 #   <out-dir>/docs-editor  docs-editor.<domain>  the Docs editor (loaded by Docs in a frame)
 #
@@ -52,6 +56,10 @@
 #     linked organizations and guests (web/scripts/outside-sharing.mjs, web/outside-sharing).
 #   - Optional branding: with BRAND_DOMAIN (and BRAND_NAME) set, e2e/scripts/brand.mjs replaces
 #     Proton's names, logos and links.
+#   - Calendar: built from the same checkout as Drive, signs in through the Account app like Drive,
+#     and is listed in the app switcher next to Drive and Docs. minimal.mjs (section 6) takes out
+#     its offers, Zoom and Proton Meet, booking pages, and turns on what only Proton's plans gate
+#     (more calendars, event colours, sharing). The API is internal/server's /calendar routes.
 #   - Minimal UI: web/scripts/minimal.mjs takes out Proton's other products (app switcher, footer
 #     logos, drawer), plans and upgrades, support and feedback links, and mobile app promotions.
 #     WEB_FULL_UI=1 skips it.
@@ -147,8 +155,9 @@ build_drive() {
     node "$repo/e2e/scripts/replace-unpublished-deps.mjs" "$src"
     no_sentry "$src/applications/drive"
     no_sentry "$src/applications/account"
+    no_sentry "$src/applications/calendar"
     brand "$src"
-    minimal "$src" drive account
+    minimal "$src" drive account calendar
     node "$repo/web/scripts/teams.mjs" "$src"
     node "$repo/web/scripts/layout-fixes.mjs" "$src"
     node "$repo/web/scripts/activity.mjs" "$src"
@@ -159,16 +168,24 @@ build_drive() {
     node "$repo/web/scripts/files-look.mjs" "$src"
     node "$repo/web/scripts/nextcloud-migration.mjs" "$src"
     node "$repo/web/scripts/outside-sharing.mjs" "$src"
-    node "$repo/web/scripts/add-arabic.mjs" "$src" account drive
+    node "$repo/web/scripts/add-arabic.mjs" "$src" account drive calendar
 
-    local filters=(--filter 'proton-drive...' --filter 'proton-account...')
+    local filters=(--filter 'proton-drive...' --filter 'proton-account...' --filter 'proton-calendar...')
     (cd "$src" && CI=1 "${pnpm[@]}" install --frozen-lockfile --ignore-scripts "${filters[@]}")
     (cd "$src" && "${pnpm[@]}" rebuild "${filters[@]}")
 
     # The flags of each app's own "build:web" script.
-    build_app "$src" drive --app-mode=sso --handle-support-and-errors --convert-logical-css
-    "$repo/web/office/install.sh" "$out/drive"
-    build_app "$src" account --app-mode=sso --version-scheme=semver
+    local apps=" ${WEB_APPS:-drive account calendar} "
+    if [[ $apps == *" drive "* ]]; then
+        build_app "$src" drive --app-mode=sso --handle-support-and-errors --convert-logical-css
+        "$repo/web/office/install.sh" "$out/drive"
+    fi
+    if [[ $apps == *" account "* ]]; then
+        build_app "$src" account --app-mode=sso --version-scheme=semver
+    fi
+    if [[ $apps == *" calendar "* ]]; then
+        build_app "$src" calendar --app-mode=sso
+    fi
 }
 
 build_docs() {

@@ -1,6 +1,7 @@
 package server_test
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/naifqarni/vaultdrive/internal/account"
@@ -23,7 +24,6 @@ func TestWebBootstrapRoutes(t *testing.T) {
 	}
 	lists := map[string][]string{
 		"/core/v4/users/invitations":       {"UserInvitations"},
-		"/core/v4/users/apps":              {"Apps"},
 		"/importer/v1/importers":           {"Importers"},
 		"/importer/v1/sync":                {"Syncs"},
 		"/account/v1/access/incoming":      {"DelegatedAccesses"},
@@ -41,6 +41,13 @@ func TestWebBootstrapRoutes(t *testing.T) {
 				t.Fatalf("%s: %s = %v, want an empty list", path, k, out[k])
 			}
 		}
+	}
+	var apps []string
+	for _, a := range c.ok("GET", "/core/v4/users/apps", nil)["Apps"].([]any) {
+		apps = append(apps, a.(J)["Product"].(string))
+	}
+	if strings.Join(apps, ",") != "Drive,Calendar,Docs" {
+		t.Fatalf("users/apps: %v", apps)
 	}
 	if ms := c.ok("GET", "/mail/v4/settings", nil)["MailSettings"].(J); ms["RecipientLimit"].(float64) != 100 {
 		t.Fatalf("mail settings: %v", ms)

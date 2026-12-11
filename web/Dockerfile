@@ -1,6 +1,6 @@
 # syntax=docker/dockerfile:1
-# vaultdrive-web: Caddy with production builds of Proton's Drive, Account and
-# Docs web apps, in front of the vaultdrive server. See docs/self-hosting.md.
+# vaultdrive-web: Caddy with production builds of Proton's Drive, Account,
+# Calendar and Docs web apps, in front of the vaultdrive server. See docs/self-hosting.md.
 #
 #   docker build -f web/Dockerfile -t vaultdrive-web .     # from the repository root
 #
@@ -60,6 +60,7 @@ RUN BRAND_DOMAIN="$BRAND_DOMAIN" BRAND_NAME="$BRAND_NAME" WEB_BUILD_CACHE=/tmp/w
 FROM caddy:2
 COPY --from=drive /out/drive /srv/apps/drive
 COPY --from=drive /out/account /srv/apps/account
+COPY --from=drive /out/calendar /srv/apps/calendar
 COPY --from=docs /out/docs /srv/apps/docs
 COPY --from=docs /out/docs-editor /srv/apps/docs-editor
 COPY web/Caddyfile /etc/caddy/Caddyfile
