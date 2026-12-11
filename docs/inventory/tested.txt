@@ -150,6 +150,8 @@ GET /core/v4/organizations/keys/signature
 GET /core/v4/organizations/links
 GET /core/v4/organizations/logo/{logoId}
 GET /core/v4/organizations/members/without-recovery/count
+GET /core/v4/organizations/reports/members
+GET /core/v4/organizations/reports/sharing
 GET /core/v4/organizations/scim
 GET /core/v4/organizations/settings
 GET /core/v4/organizations/sharing-policy
