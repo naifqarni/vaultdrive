@@ -429,7 +429,9 @@ Any other key still needs it. The window is narrow on purpose:
   session that still owes its second factor reaches none of the key routes.
 - A token re-encryption passes only as the upgrade's own step: the primary user key is a v6 key
   of the profile, every new key packet is addressed to it, and the token is not encrypted to it
-  yet. So each token passes once; replacing it again needs the password.
+  yet. So each token passes once; replacing it again needs the password. The token it replaces is
+  kept (`address_keys.token_before_upgrade`), since the server cannot check that the new key
+  packet opens.
 - A v6 user or address key must be a key of the account's crypto profile
   (`docs/crypto-cnsa.md`), with the password too. A v6 key of the other profile, or one with no
   post-quantum algorithm, is refused (422, code 2011).

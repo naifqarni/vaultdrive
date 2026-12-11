@@ -106,7 +106,7 @@ func TestPostQuantumWindowIsPerSession(t *testing.T) {
 // It does not let a session replace tokens with key packets for another key,
 // or replace a token that is already encrypted to the primary user key.
 func TestPostQuantumTokenUpgradeOnce(t *testing.T) {
-	c, _ := newAlice(t)
+	c, st := newAlice(t)
 	const email = "alice@example.test"
 	const password = "correct horse"
 	keyPass := aliceKeyPass(t, c)
@@ -135,8 +135,14 @@ func TestPostQuantumTokenUpgradeOnce(t *testing.T) {
 
 	// The upgrade's own step passes, once.
 	good := reencryptedToken(t, c, userKR, pqUser, v4KeyID)
+	before := addr["Keys"].([]any)[0].(J)["Token"].(string)
 	c.ok("PUT", "/core/v4/keys/tokens", J{"AddressKeyTokens": []J{good}})
 	c.refused("PUT", "/core/v4/keys/tokens", J{"AddressKeyTokens": []J{good}}, 403, 9101)
+	// The token it replaced is kept, in case the new key packet does not open.
+	var kept string
+	if err := st.DB.QueryRow(`SELECT token_before_upgrade FROM address_keys WHERE id=?`, v4KeyID).Scan(&kept); err != nil || kept != before {
+		t.Fatalf("token before the upgrade not kept: %v", err)
+	}
 
 	// With the password it is the user's call, as before.
 	c.ok("PUT", "/core/v4/users/password", c.proof(password))

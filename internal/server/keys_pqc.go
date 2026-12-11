@@ -448,6 +448,10 @@ func (s *Server) replaceAddressKeyTokens(c *ctx) (J, error) {
 	if err := c.body(&body); err != nil {
 		return nil, err
 	}
+	// upgrade: without the password, as the sign-in upgrade's own step. The
+	// server cannot check that the new key packets open, so what they
+	// replace is kept (token_before_upgrade).
+	upgrade := false
 	if _, err := s.requirePassword(c, body.srpProof); err != nil {
 		// The upgrade re-encrypts the tokens to the v6 user key it just made.
 		if body.SRPSession != "" {
@@ -456,6 +460,7 @@ func (s *Server) replaceAddressKeyTokens(c *ctx) (J, error) {
 		if ok, oerr := s.tokenUpgradeAllowed(c, body.AddressKeyTokens); oerr != nil || !ok {
 			return nil, err
 		}
+		upgrade = true
 	}
 	for _, t := range body.AddressKeyTokens {
 		if _, err := cryptocompat.ValidateKeyPacket(t.KeyPacket); err != nil {
@@ -482,6 +487,11 @@ func (s *Server) replaceAddressKeyTokens(c *ctx) (J, error) {
 			armored, err := crypto.NewPGPSplitMessage(kp, data).GetPGPMessage().GetArmored()
 			if err != nil {
 				return err
+			}
+			if upgrade {
+				if _, err := tx.Exec(`UPDATE address_keys SET token_before_upgrade=token, signature_before_upgrade=signature WHERE id=?`, t.AddressKeyID); err != nil {
+					return err
+				}
 			}
 			if _, err := tx.Exec(`UPDATE address_keys SET token=?, signature=? WHERE id=?`, armored, t.Signature, t.AddressKeyID); err != nil {
 				return err
