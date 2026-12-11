@@ -366,7 +366,48 @@ func handOverOrgVolumes(tx *sql.Tx, orgID, userID, actor string) error {
 	if err := handOverHeldVolumes(tx, orgID, userID); err != nil {
 		return err
 	}
-	return removeLeaverMemberships(tx, orgID, userID, actor)
+	if err := removeLeaverMemberships(tx, orgID, userID, actor); err != nil {
+		return err
+	}
+	return removeLeaverCalendars(tx, orgID, userID)
+}
+
+// removeLeaverCalendars is removeLeaverMemberships for calendars: a leaving
+// user is no longer a member of the calendars colleagues shared with them,
+// and their pending invitations to those are withdrawn. Their apps are told
+// each calendar is gone. Their own calendars go with them.
+func removeLeaverCalendars(tx *sql.Tx, orgID, userID string) error {
+	const ofColleagues = `calendar_id IN (SELECT om.calendar_id FROM calendar_members om JOIN users ou ON ou.id=om.user_id
+		WHERE om.permissions & ?1 <> 0 AND ou.tenant_id=?2 AND ou.id<>?3)`
+	rows, err := tx.Query(`SELECT `+calMemberCols+` FROM calendar_members WHERE user_id=?3 AND permissions & ?1 = 0 AND `+ofColleagues+`
+		ORDER BY created, id`, calPermSuperOwner, orgID, userID)
+	if err != nil {
+		return err
+	}
+	var gone []*calMember
+	for rows.Next() {
+		m, err := scanCalMember(rows)
+		if err != nil {
+			rows.Close()
+			return err
+		}
+		gone = append(gone, m)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	for _, m := range gone {
+		if err := deleteSharedCalendarMember(tx, m); err != nil {
+			return err
+		}
+		if err := calendarMemberGone(tx, m); err != nil {
+			return err
+		}
+	}
+	_, err = tx.Exec(`DELETE FROM calendar_invitations WHERE invitee_user_id=?3 AND status=?4 AND `+ofColleagues,
+		calPermSuperOwner, orgID, userID, calInvitePending)
+	return err
 }
 
 // handOverHeldVolumes gives the shared drives a user holds to another
