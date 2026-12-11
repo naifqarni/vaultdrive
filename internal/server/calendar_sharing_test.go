@@ -2,6 +2,7 @@ package server_test
 
 import (
 	"encoding/base64"
+	"strings"
 	"testing"
 
 	"github.com/ProtonMail/gopenpgp/v2/crypto"
@@ -127,6 +128,17 @@ func TestCalendarSharing(t *testing.T) {
 	if m := listOf(alice.ok("GET", cal+"/members/all", nil), "Members"); len(m) != 2 {
 		t.Fatalf("members after accepting: %v", m)
 	}
+	// GET .../members is each member's own members (the apps' queryMembers),
+	// for a member who may not list the others too.
+	if m := listOf(bob.ok("GET", cal+"/members", nil), "Members"); len(m) != 1 || m[0].(J)["ID"] != bobMember {
+		t.Fatalf("bob's own members: %v", m)
+	}
+	if m := listOf(alice.ok("GET", cal+"/members?Page=0&PageSize=10", nil), "Members"); len(m) != 1 || m[0].(J)["ID"] != ownerMember {
+		t.Fatalf("alice's own members: %v", m)
+	}
+	if st, _ := carol.call("GET", cal+"/members", nil); st != 404 && st != 422 {
+		t.Fatalf("carol, not a member, read the members: %d", st)
+	}
 	if l := listOf(bob.ok("GET", "/calendar/v1/invitations", nil), "Invitations"); len(l) != 0 {
 		t.Fatalf("bob's invitations after accepting: %v", l)
 	}
@@ -206,7 +218,7 @@ func TestCalendarSharing(t *testing.T) {
 	// After a key reset a member that lost access is replaced on accepting.
 	alice.ok("POST", cal+"/members", shareCalendarBody(addr, 96, "bob@example.test"))
 	bobMember = bob.ok("PUT", cal+"/invitations/"+bobAddr+"/accept", J{"Signature": "s"})["Member"].(J)["ID"].(string)
-	if _, err := st.DB.Exec(`UPDATE calendar_members SET flags=16 WHERE id=?`, bobMember); err != nil {
+	if _, err := st.SystemQ("test").Exec(`UPDATE calendar_members SET flags=16 WHERE id=?`, bobMember); err != nil {
 		t.Fatal(err)
 	}
 	alice.ok("POST", cal+"/members", shareCalendarBody(addr, 96, "bob@example.test"))
@@ -251,8 +263,69 @@ func TestCalendarSharingBetweenOrganizations(t *testing.T) {
 		t.Fatal("the linked organization's member does not have the calendar")
 	}
 
-	// The organization's sharing policy still applies.
+	// The organization's sharing policy still applies, to new invitations
+	// and to accepting one made before it changed.
+	pending, _ := alice.newCalendar("Pending")
+	alice.ok("POST", "/calendar/v1/"+pending+"/members", shareCalendarBody(addr, 96, "mallory@rival.test"))
 	alice.ok("PUT", "/core/v4/organizations/sharing-policy", J{"ExternalSharing": 2})
 	other, _ := alice.newCalendar("Internal")
 	alice.refused("POST", "/calendar/v1/"+other+"/members", shareCalendarBody(addr, 96, "mallory@rival.test"), 422, 2011)
+	mallory.refused("PUT", "/calendar/v1/"+pending+"/invitations/"+mallory.firstAddressID()+"/accept", J{"Signature": "s"}, 422, 2011)
+	alice.ok("PUT", "/core/v4/organizations/sharing-policy", J{"ExternalSharing": 0})
+
+	// Unlinking takes the calendars back, as it does Drive shares: mallory
+	// is no longer a member, her pending invitation is gone, and her apps
+	// are told. Alice's own membership is untouched.
+	latest := mallory.ok("GET", "/core/v4/events/latest", nil)["EventID"].(string)
+	links := listOf(alice.ok("GET", "/core/v4/organizations/links", nil), "Links")
+	if len(links) != 1 {
+		t.Fatalf("links: %v", links)
+	}
+	alice.ok("DELETE", "/core/v4/organizations/links/"+links[0].(J)["LinkID"].(string), nil)
+	if _, ok := mallory.calendarIDs()[calID]; ok {
+		t.Fatal("the unlinked organization's member kept the calendar")
+	}
+	mallory.refused("GET", cal, nil, 422, 2501)
+	mallory.refused("GET", cal+"/events?Start=0&End=1&Timezone=UTC&Type=0", nil, 422, 2501)
+	if inv := listOf(mallory.ok("GET", "/calendar/v1/invitations", nil), "Invitations"); len(inv) != 0 {
+		t.Fatalf("mallory's invitations after the unlink: %v", inv)
+	}
+	mallory.refused("PUT", "/calendar/v1/"+pending+"/invitations/"+mallory.firstAddressID()+"/accept", J{"Signature": "s"}, 422, 2501)
+	if n := countRows(t, st, `SELECT COUNT(*) FROM calendar_members WHERE calendar_id='`+calID+`'`); n != 1 {
+		t.Fatalf("members of the calendar after the unlink: %d", n)
+	}
+	gone := false
+	for _, e := range listOf(mallory.ok("GET", "/calendar/v6/events/"+latest, nil), "Calendars") {
+		gone = gone || (e.(J)["ID"] == calID && e.(J)["Action"] == float64(0))
+	}
+	if !gone {
+		t.Fatal("mallory's apps were not told that the calendar is gone")
+	}
+	if _, ok := alice.calendarIDs()[calID]; !ok {
+		t.Fatal("alice lost her own calendar")
+	}
+}
+
+// Sharing a calendar emails an invitee whose address receives mail, with
+// the link the Calendar app opens the invitation from; addresses on the
+// server's own domain get none.
+func TestCalendarShareEmail(t *testing.T) {
+	mails := make(fakeMailer, 4)
+	base, st, _ := newServerWith(t, server.Config{Mailer: mails, BrandName: "Vault", Domain: "example.test",
+		PublicURL: "https://drive.vault.test"})
+	alice := newPerson(t, st, base, "alice", "alice@example.test")
+	newPerson(t, st, base, "bob", "bob@example.test")
+	newPerson(t, st, base, "carol", "carol@mail.test")
+	calID, _ := alice.newCalendar("Team plans")
+	addr := alice.firstAddressID()
+
+	alice.ok("POST", "/calendar/v1/"+calID+"/members", shareCalendarBody(addr, 96, "bob@example.test"))
+	mails.none(t)
+	inv := listOf(alice.ok("POST", "/calendar/v1/"+calID+"/members", shareCalendarBody(addr, 96, "carol@mail.test")), "Invitations")[0].(J)
+	m := mails.next(t)
+	link := "https://calendar.vault.test/share?CalendarID=" + calID + "&InvitationID=" + inv["CalendarInvitationID"].(string)
+	if m.to != "carol@mail.test" || m.subject != `alice@example.test shared the calendar "Team plans" with you` ||
+		!strings.Contains(m.body, link) || !strings.Contains(m.body, "on Vault") {
+		t.Fatalf("share email: %+v (want link %s)", m, link)
+	}
 }

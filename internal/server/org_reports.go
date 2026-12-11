@@ -252,6 +252,12 @@ func (s *Server) reportCSV(report string) func(c *ctx) {
 			s.writeErr(c.w, c.r, err)
 			return
 		}
+		// A raw route is not scoped by handle: scope it to the caller's
+		// organization before the report's queries.
+		if err := s.scopeRequest(c); err != nil {
+			s.writeErr(c.w, c.r, err)
+			return
+		}
 		org, err := c.requireOrgAdmin()
 		if err != nil {
 			s.writeErr(c.w, c.r, err)

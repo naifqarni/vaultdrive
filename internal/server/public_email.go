@@ -10,12 +10,12 @@ import (
 	"errors"
 	"fmt"
 	"math/big"
+	"net"
 	"net/http"
 	"sort"
 	"strings"
 	"time"
 
-	"github.com/naifqarni/vaultdrive/internal/obs"
 	"github.com/naifqarni/vaultdrive/internal/store"
 )
 
@@ -121,11 +121,11 @@ func validEmail(e string) bool {
 // ownedShareURL loads the link of the path's token for whoever manages its
 // share; anyone else is told it does not exist.
 func (s *Server) ownedShareURL(c *ctx) (*shareURL, error) {
-	u, err := s.getShareURL(`u.token=?`, c.r.PathValue("token"))
+	u, err := s.getShareURLIn(c.db(), `u.token=?`, c.r.PathValue("token"))
 	if err != nil {
 		return nil, err
 	}
-	if _, err := s.manageShare(s.st.DB, c.userID, u.ShareID); err != nil {
+	if _, err := s.manageShare(c.db(), c.userID, u.ShareID); err != nil {
 		return nil, errNotFound
 	}
 	return u, nil
@@ -136,7 +136,7 @@ func (s *Server) getURLEmails(c *ctx) (J, error) {
 	if err != nil {
 		return nil, err
 	}
-	emails, err := urlEmails(s.st.DB, u.ID)
+	emails, err := urlEmails(c.db(), u.ID)
 	if err != nil {
 		return nil, err
 	}
@@ -219,11 +219,11 @@ func (s *Server) setURLEmails(c *ctx) (J, error) {
 // linkCodeStatus tells a visitor's client whether to ask for an email code
 // before opening the link.
 func (s *Server) linkCodeStatus(c *ctx) (J, error) {
-	u, err := s.publicURLByToken(c.r.PathValue("token"))
+	u, err := s.publicURLByToken(c, c.r.PathValue("token"))
 	if err != nil {
 		return nil, err
 	}
-	restricted, err := urlRestricted(s.st.DB, u.ID)
+	restricted, err := urlRestricted(c.db(), u.ID)
 	if err != nil {
 		return nil, err
 	}
@@ -247,16 +247,13 @@ func (s *Server) linkCodeHash(urlID, email, code string) string {
 func (s *Server) auditLink(c *ctx, u *shareURL, action, detail string) {
 	ctx := context.WithoutCancel(c.Context())
 	var tenant string
-	if err := s.st.DB.QueryRowContext(ctx, `SELECT us.tenant_id FROM shares sh JOIN volumes v ON v.id=sh.volume_id
+	if err := c.db().QueryRowContext(ctx, `SELECT us.tenant_id FROM shares sh JOIN volumes v ON v.id=sh.volume_id
 		JOIN users us ON us.id=v.user_id WHERE sh.id=?`, u.ShareID).Scan(&tenant); err != nil {
 		s.log.Error("audit: link tenant", "err", err, "action", action)
 		return
 	}
-	if _, err := s.st.DB.ExecContext(ctx, `INSERT INTO audit_events(tenant_id,time,actor_user,actor_session,action,target,client_ip,request_id)
-		VALUES(?,?,?,?,?,?,?,?)`, tenant, store.Now(), c.userID, c.uid, action, "shareID="+u.ShareID+",urlID="+u.ID+","+detail,
-		s.clientIP(c.r), obs.RequestID(c.Context())); err != nil {
-		s.log.Error("audit: insert", "err", err, "action", action)
-	}
+	s.appendAudit(ctx, auditRecord{tenant: tenant, user: c.userID, session: c.uid, action: action,
+		target: "shareID=" + u.ShareID + ",urlID=" + u.ID + "," + detail, ip: s.clientIP(c.r)})
 }
 
 // sendLinkCode serves POST /drive/urls/{token}/email-code.
@@ -265,7 +262,7 @@ func (s *Server) sendLinkCode(c *ctx) (J, error) {
 	if err := c.body(&req); err != nil {
 		return nil, err
 	}
-	u, err := s.publicURLByToken(c.r.PathValue("token"))
+	u, err := s.publicURLByToken(c, c.r.PathValue("token"))
 	if err != nil {
 		return nil, err
 	}
@@ -273,7 +270,7 @@ func (s *Server) sendLinkCode(c *ctx) (J, error) {
 	if !validEmail(email) {
 		return nil, errf(422, codeInvalidValue, "Enter a valid email address")
 	}
-	emails, err := urlEmails(s.st.DB, u.ID)
+	emails, err := urlEmails(c.db(), u.ID)
 	if err != nil {
 		return nil, err
 	}
@@ -304,7 +301,7 @@ func (s *Server) sendLinkCode(c *ctx) (J, error) {
 		return nil, err
 	}
 	code := fmt.Sprintf("%06d", n.Int64())
-	if _, err := s.st.DB.ExecContext(c.Context(), `INSERT INTO share_url_codes(share_url_id,email,code_hash,expires,tries) VALUES(?,?,?,?,0)
+	if _, err := c.db().ExecContext(c.Context(), `INSERT INTO share_url_codes(share_url_id,email,code_hash,expires,tries) VALUES(?,?,?,?,0)
 		ON CONFLICT(share_url_id,email) DO UPDATE SET code_hash=excluded.code_hash, expires=excluded.expires, tries=0`,
 		u.ID, email, s.linkCodeHash(u.ID, email, code), s.now().Add(linkCodeTTL).Unix()); err != nil {
 		return nil, err
@@ -324,7 +321,7 @@ func (s *Server) verifyLinkCode(c *ctx) (J, error) {
 	if err := c.body(&req); err != nil {
 		return nil, err
 	}
-	u, err := s.publicURLByToken(c.r.PathValue("token"))
+	u, err := s.publicURLByToken(c, c.r.PathValue("token"))
 	if err != nil {
 		return nil, err
 	}
@@ -334,31 +331,38 @@ func (s *Server) verifyLinkCode(c *ctx) (J, error) {
 		return nil, errf(422, codeTooManyAttempts, "Too many wrong codes. Please try again later")
 	}
 	wrong := errf(422, codeInvalidValue, "Invalid or expired code")
-	var hash string
-	var expires int64
-	var tries int
-	err = s.st.DB.QueryRowContext(c.Context(), `SELECT code_hash, expires, tries FROM share_url_codes WHERE share_url_id=? AND email=?`,
-		u.ID, email).Scan(&hash, &expires, &tries)
-	if errors.Is(err, sql.ErrNoRows) {
+	fail := func() (J, error) {
 		s.failedAll(ipKey)
 		s.auditLink(c, u, "drive.public_link_code_failed", "email="+email)
 		return nil, wrong
+	}
+	// Take one of the code's tries before comparing, in one statement, so
+	// that guesses sent at the same time each spend a try: reading the count
+	// first let a burst of parallel guesses all see it at zero.
+	res, err := s.st.DB.ExecContext(c.Context(), `UPDATE share_url_codes SET tries=tries+1
+		WHERE share_url_id=? AND email=? AND tries<? AND expires>=?`, u.ID, email, linkCodeMaxTries, s.now().Unix())
+	if err != nil {
+		return nil, err
+	}
+	if n, err := res.RowsAffected(); err != nil {
+		return nil, err
+	} else if n == 0 {
+		// No code, or one that expired or has no tries left.
+		s.st.DB.ExecContext(c.Context(), `DELETE FROM share_url_codes WHERE share_url_id=? AND email=? AND (tries>=? OR expires<?)`,
+			u.ID, email, linkCodeMaxTries, s.now().Unix())
+		return fail()
+	}
+	var hash string
+	err = s.st.DB.QueryRowContext(c.Context(), `SELECT code_hash FROM share_url_codes WHERE share_url_id=? AND email=?`,
+		u.ID, email).Scan(&hash)
+	if errors.Is(err, sql.ErrNoRows) { // spent by a concurrent right guess
+		return fail()
 	}
 	if err != nil {
 		return nil, err
 	}
-	if expires < s.now().Unix() || tries >= linkCodeMaxTries {
-		s.st.DB.ExecContext(c.Context(), `DELETE FROM share_url_codes WHERE share_url_id=? AND email=?`, u.ID, email)
-		s.failedAll(ipKey)
-		s.auditLink(c, u, "drive.public_link_code_failed", "email="+email)
-		return nil, wrong
-	}
 	if !hmac.Equal([]byte(hash), []byte(s.linkCodeHash(u.ID, email, req.Code))) {
-		// Counted in the row, so that every node sees the same tries.
-		s.st.DB.ExecContext(c.Context(), `UPDATE share_url_codes SET tries=tries+1 WHERE share_url_id=? AND email=?`, u.ID, email)
-		s.failedAll(ipKey)
-		s.auditLink(c, u, "drive.public_link_code_failed", "email="+email)
-		return nil, wrong
+		return fail()
 	}
 	grant := newToken()
 	expiresAt := s.now().Add(publicSessionTTL)
@@ -388,7 +392,7 @@ func (s *Server) verifyLinkCode(c *ctx) (J, error) {
 // listed address or who manages the share. It returns the verified address
 // ("" when none was needed or the caller is a user).
 func (s *Server) emailGate(c *ctx, u *shareURL) (string, error) {
-	restricted, err := urlRestricted(s.st.DB, u.ID)
+	restricted, err := urlRestricted(c.db(), u.ID)
 	if err != nil || !restricted {
 		return "", err
 	}
@@ -400,7 +404,7 @@ func (s *Server) emailGate(c *ctx, u *shareURL) (string, error) {
 	}
 	if grant != "" {
 		var email string
-		err := s.st.DB.QueryRowContext(c.Context(), `SELECT g.email FROM share_url_grants g JOIN share_url_emails e
+		err := c.db().QueryRowContext(c.Context(), `SELECT g.email FROM share_url_grants g JOIN share_url_emails e
 			ON e.share_url_id=g.share_url_id AND e.email=g.email WHERE g.token_hash=? AND g.share_url_id=? AND g.expires>=?`,
 			hashToken(grant), u.ID, s.now().Unix()).Scan(&email)
 		if err == nil {
@@ -417,22 +421,58 @@ func (s *Server) emailGate(c *ctx, u *shareURL) (string, error) {
 			userID = cc.userID
 		}
 	}
-	if userID != "" && s.userPassesGate(userID, u) {
+	if userID != "" && s.userPassesGate(c.db(), userID, u) {
 		return "", nil
 	}
 	return "", errEmailCodeRequired
 }
 
 // userPassesGate reports whether a signed-in user may open a restricted
-// link without a code.
-func (s *Server) userPassesGate(userID string, u *shareURL) bool {
-	if _, err := s.manageShare(s.st.DB, userID, u.ShareID); err == nil {
+// link without a code: someone who manages the share, or a user holding a
+// listed address that an admin did not attach without proof (unvouched).
+func (s *Server) userPassesGate(q querier, userID string, u *shareURL) bool {
+	if _, err := s.manageShare(q, userID, u.ShareID); err == nil {
 		return true
 	}
 	var n int
-	err := s.st.DB.QueryRow(`SELECT COUNT(*) FROM addresses a JOIN share_url_emails e ON e.email=LOWER(a.email)
-		WHERE a.user_id=? AND e.share_url_id=?`, userID, u.ID).Scan(&n)
+	err := q.QueryRow(`SELECT COUNT(*) FROM addresses a JOIN share_url_emails e ON e.email=LOWER(a.email)
+		WHERE a.user_id=? AND e.share_url_id=? AND a.unvouched=0`, userID, u.ID).Scan(&n)
 	return err == nil && n > 0
+}
+
+// addressVouched reports whether the server stands behind an address an
+// organization's admin gives a member as the member's own: one on the
+// server's own configured domain, which only this server hands out, or one
+// on a domain the operator gave that organization (its custom domain once
+// verified, or its SSO domain). Any other domain's mailbox may belong to
+// someone else.
+func (s *Server) addressVouched(q querier, orgID, email string) bool {
+	at := strings.LastIndexByte(email, '@')
+	if at < 0 {
+		return false
+	}
+	domain := strings.ToLower(email[at+1:])
+	if d := s.configuredDomain(); d != "" && domain == d {
+		return true
+	}
+	var n int
+	err := q.QueryRow(`SELECT (SELECT COUNT(*) FROM org_domains WHERE org_id=?1 AND domain=?2 AND verified<>0)
+		+ (SELECT COUNT(*) FROM sso_providers WHERE org_id=?1 AND domain=?2)`, orgID, domain).Scan(&n)
+	return err == nil && n > 0
+}
+
+// configuredDomain is the server's own mail domain as the operator set it
+// (Domain, else PublicURL's host), never taken from a request.
+func (s *Server) configuredDomain() string {
+	if s.cfg.Domain != "" {
+		return strings.ToLower(s.cfg.Domain)
+	}
+	host := strings.TrimPrefix(strings.TrimPrefix(s.cfg.PublicURL, "https://"), "http://")
+	host = strings.SplitN(host, "/", 2)[0]
+	if h, _, err := net.SplitHostPort(host); err == nil {
+		host = h
+	}
+	return strings.ToLower(host)
 }
 
 // tokenGate is emailGate for the routes reached by a link's token: a link
@@ -442,5 +482,31 @@ func (s *Server) tokenGate(c *ctx, u *shareURL) error {
 		return nil
 	}
 	_, err := s.emailGate(c, u)
+	return err
+}
+
+// visitorGate is emailGate for routes a visitor's client calls with no
+// sign-in of the route's own (the watermark routes): a link session of this
+// link passed the gate when it was opened, and counts; so does a grant or a
+// signed-in user who passes. Anyone else is asked for a code.
+func (s *Server) visitorGate(c *ctx, u *shareURL) error {
+	restricted, err := urlRestricted(s.st.DB, u.ID)
+	if err != nil || !restricted {
+		return err
+	}
+	if uid := c.r.Header.Get("x-pm-uid"); uid != "" {
+		var accessHash string
+		var expires int64
+		err := s.st.DB.QueryRowContext(c.Context(), `SELECT access_hash, expires FROM public_sessions WHERE uid=? AND share_url_id=?`,
+			uid, u.ID).Scan(&accessHash, &expires)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return err
+		}
+		token, _ := strings.CutPrefix(c.r.Header.Get("Authorization"), "Bearer ")
+		if err == nil && hmac.Equal([]byte(accessHash), []byte(hashToken(token))) && expires >= store.Now() {
+			return nil
+		}
+	}
+	_, err = s.emailGate(c, u)
 	return err
 }

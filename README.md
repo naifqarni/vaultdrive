@@ -28,18 +28,18 @@ The inventory is one route list per client in `docs/inventory/<client>-api.txt`,
 | SDK and CLI | 211 | 204 (96%) | 187 (88%) | 2 |
 | Android | 202 | 201 (99%) | 188 (93%) | 12 |
 | Apple | 170 | 170 (100%) | 162 (95%) | 8 |
-| Calendar web | 63 | 54 (85%) | 47 (74%) | 7 |
+| Calendar web | 63 | 62 (98%) | 55 (87%) | 7 |
 | Docs | 35 | 34 (97%) | 34 (97%) | 0 |
-| Web | 287 | 287 (100%) | 278 (96%) | 9 |
+| Web | 291 | 291 (100%) | 282 (96%) | 9 |
 | Windows | 74 | 74 (100%) | 74 (100%) | 0 |
-| **All clients (distinct routes)** | 586 | 568 (96%) | 524 (89%) | 28 |
+| **All clients (distinct routes)** | 590 | 580 (98%) | 536 (90%) | 28 |
 
 **By feature area (all clients)**
 
 | Area | Routes | Implemented | Contract-tested | Refused on purpose |
 |---|---:|---:|---:|---:|
-| Account (login, keys, sessions) | 162 | 160 (98%) | 155 (95%) | 4 |
-| Calendar | 63 | 54 (85%) | 47 (74%) | 7 |
+| Account (login, keys, sessions) | 164 | 162 (98%) | 157 (95%) | 4 |
+| Calendar | 63 | 62 (98%) | 55 (87%) | 7 |
 | Computers (sync devices) | 5 | 5 (100%) | 5 (100%) | 0 |
 | Docs (documents, comments, real-time) | 32 | 32 (100%) | 32 (100%) | 0 |
 | Events | 5 | 5 (100%) | 5 (100%) | 0 |
@@ -47,7 +47,7 @@ The inventory is one route list per client in `docs/inventory/<client>-api.txt`,
 | Folders and links | 21 | 19 (90%) | 19 (90%) | 0 |
 | Organizations and multi-user | 72 | 72 (100%) | 72 (100%) | 0 |
 | Other | 18 | 18 (100%) | 18 (100%) | 0 |
-| Other services (payments, feature flags, telemetry, ...) | 56 | 56 (100%) | 41 (73%) | 15 |
+| Other services (payments, feature flags, telemetry, ...) | 58 | 58 (100%) | 43 (74%) | 15 |
 | Photos and albums | 29 | 29 (100%) | 28 (96%) | 1 |
 | Public links | 37 | 37 (100%) | 22 (59%) | 0 |
 | Search | 6 | 6 (100%) | 6 (100%) | 0 |
@@ -63,7 +63,7 @@ The full per-route list is in [docs/inventory/coverage.md](docs/inventory/covera
 - **Refused on purpose**: the server answers with a deliberate error the clients already handle, such as payments, organization keys, single sign-on and volume restore. The routes and reasons are in [docs/inventory/refused.txt](docs/inventory/refused.txt). These can never be contract-tested, so an implemented route that is neither contract-tested nor refused on purpose is real remaining work.
 - Verified with a real client: not a column yet. The web apps are exercised by the browser tests in `e2e/`, which cover flows, not single routes.
 
-vaultdrive's own routes, which no Proton client calls, are not in these tables: the Activity feed (`/drive/v2/activity`, [docs/activity.md](docs/activity.md)), moving from Nextcloud (`/drive/v2/migration/nextcloud`, [docs/nextcloud-migration.md](docs/nextcloud-migration.md)), the office co-editing relay (`/drive/v2/office/ws` and `.../links/{linkID}/office/token`, [docs/office-relay.md](docs/office-relay.md)), watermark policies and view reports ([docs/watermark.md](docs/watermark.md)), Recent and Favorites of the Files page (`/drive/v2/recent`, `/drive/v2/favorites`, `internal/server/favorites.go`), email codes on public links ([docs/public-link-email-codes.md](docs/public-link-email-codes.md)) and the operator admin API. They have contract tests all the same.
+vaultdrive's own routes, which no Proton client calls, are not in these tables: the Activity feed (`/drive/v2/activity`, [docs/activity.md](docs/activity.md)), moving from Nextcloud (`/drive/v2/migration/nextcloud`, [docs/nextcloud-migration.md](docs/nextcloud-migration.md)), the office co-editing relay (`/drive/v2/office/ws` and `.../links/{linkID}/office/token`, [docs/office-relay.md](docs/office-relay.md)), watermark policies and view reports ([docs/watermark.md](docs/watermark.md)), Recent and Favorites of the Files page (`/drive/v2/recent`, `/drive/v2/favorites`, `internal/server/favorites.go`), email codes on public links ([docs/public-link-email-codes.md](docs/public-link-email-codes.md)), chat sign-in, the chat recovery key, starting a chat from Contacts and sharing Drive files in it (`/drive/v2/chat/session`, `/drive/v2/chat/recovery`, `/drive/v2/chat/people`, `/drive/v2/chat/recipients`, `/drive/v2/chat/shares`, [docs/chat.md](docs/chat.md)) and the operator admin API. They have contract tests all the same.
 
 
 ## Quality
@@ -71,6 +71,8 @@ vaultdrive's own routes, which no Proton client calls, are not in these tables: 
 [![CI](https://github.com/naifqarni/vaultdrive/actions/workflows/ci.yml/badge.svg)](https://github.com/naifqarni/vaultdrive/actions/workflows/ci.yml)
 
 Every pull request must pass `go vet`, `golangci-lint` (`.golangci.yml`), the race detector, the contract and behaviour tests, the fuzz seed corpus and a statement-coverage floor (now 78%; 79.3% measured). The full race run and longer fuzzing run nightly. [docs/quality.md](docs/quality.md) has the baseline numbers, the linters still to be tightened, complexity hotspots and an architecture review. Run the same checks locally with `make quality`.
+
+Releases are versioned (`CHANGELOG.md`), built reproducibly in GitHub Actions, signed with cosign, and ship with SLSA provenance and SBOMs; every pull request also runs govulncheck, Grype and an npm audit of the web apps, and an upgrade test from the previous release. [docs/releasing.md](docs/releasing.md) covers cutting a release, verifying one, and upgrading a deployment.
 
 ## Run it
 
@@ -96,7 +98,7 @@ docker compose up -d --build
 docker compose exec vaultdrive vaultdrive user add -name alice -email alice@example.com
 ```
 
-[docs/self-hosting.md](docs/self-hosting.md) covers every setting (flags, environment variables or a config file), accounts, the web apps, backups and upgrades (the database schema migrates itself, after a backup copy; see [docs/storage.md](docs/storage.md)). [docs/contacts-and-teams.md](docs/contacts-and-teams.md) explains how colleagues show up as contacts and how teams work.
+[docs/self-hosting.md](docs/self-hosting.md) covers every setting (flags, environment variables or a config file), accounts, the web apps, backups and upgrades (the database schema migrates itself, after a backup copy; see [docs/storage.md](docs/storage.md)). [docs/contacts-and-teams.md](docs/contacts-and-teams.md) explains how colleagues show up as contacts and how teams work. For the hosted service, [docs/guides/operator-guide.md](docs/guides/operator-guide.md) walks us through onboarding, suspending and offboarding a customer, deploys, backups and monitoring, and [docs/guides/customer-admin-guide.md](docs/guides/customer-admin-guide.md) is the guide we give a customer's administrators.
 
 ## Layout
 

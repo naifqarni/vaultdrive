@@ -205,7 +205,7 @@ test('watermark: set up and share', async () => {
     const section = page.getByTestId('share-modal-shareWithAnyoneSection');
     await expect(section).toBeVisible();
     await section.locator('label:has(input[type="checkbox"])').first().click();
-    await expect(section.getByRole('checkbox')).toBeChecked({ timeout: 60_000 });
+    await expect(section.getByRole('checkbox').first()).toBeChecked({ timeout: 60_000 });
     const link = page.getByTestId('share-anyone-url');
     await expect(link).toHaveValue(/\/urls\/[^#]+#.+/);
     publicUrl = await link.inputValue();
@@ -385,6 +385,8 @@ const accountURL = process.env.E2E_ACCOUNT_URL || `http://account.vaultdrive.loc
 const checkDocs = async () => {
     const driveURL = process.env.E2E_DOCS_DRIVE_URL || `http://localhost:${port}`;
     const ctx = await page.context().browser()!.newContext({ viewport: { width: 1280, height: 860 } });
+    // Drive hides "New document" for Proton Docs (the office suite makes documents); turn it back on.
+    await ctx.addInitScript(() => localStorage.setItem('vd-proton-docs-create', '1'));
     try {
         const drive = await ctx.newPage();
         const signIn = async (p: Page) => {
@@ -399,8 +401,9 @@ const checkDocs = async () => {
             const [doc] = await Promise.all([
                 ctx.waitForEvent('page'),
                 (async () => {
-                    await drive.getByRole('button', { name: 'New', exact: true }).first().click();
-                    await drive.getByText('New document', { exact: true }).first().click();
+                    // The toolbar's button (the first "New..." button can be New folder, and the menu's
+                    // text also matches the toolbar icon's hidden label).
+                    await drive.getByTestId('toolbar-new-document').click();
                 })(),
             ]);
             return doc;
@@ -761,12 +764,14 @@ test('watermark: an administrator turns it on and a member sees their own name',
         .toBeGreaterThanOrEqual(5);
     expect(member.recorder.find('POST', '/watermark/events').every((e) => e.status === 200)).toBe(true);
 
-    // The owner of the drive is left out by default.
+    // The owner of the drive is left out by default: they see a labelled sample of what others
+    // see (docs/watermark.md, "Owner sample"), which is never printed, not a watermark.
     await p.goto('/');
     await openFolder(p, teamFolder);
     await preview(p, teamText);
     await expect(p.getByText('Do not forward.')).toBeVisible({ timeout: 30_000 });
-    await expect(overlayOf(p)).toHaveCount(0);
+    await expect(p.getByTestId('watermark-owner-sample')).toBeVisible({ timeout: 15_000 });
+    await expect(p.locator('[data-testid="file-preview"] .vd-watermark[data-print="1"]')).toHaveCount(0);
     await closePreview(p);
 
     // The organization's audit log names the member, the files and whether they were stamped.

@@ -115,7 +115,7 @@ func TestMonitorInternalErrors(t *testing.T) {
 	}
 	// A broken database: the settings route and the totals both fail.
 	for _, table := range []string{"drive_settings", "share_urls"} {
-		if _, err := st.DB.Exec(`DROP TABLE ` + table); err != nil {
+		if _, err := st.SystemQ("test").Exec(`DROP TABLE ` + table); err != nil {
 			t.Fatal(err)
 		}
 	}

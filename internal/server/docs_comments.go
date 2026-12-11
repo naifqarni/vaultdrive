@@ -54,7 +54,7 @@ func (c *ctx) commentAuthor(d *docAccess, claimed *string) (author, error) {
 		a.email = email
 		return a, nil
 	}
-	mine, err := ownsAddress(c.s.st.DB, d.userID, *claimed)
+	mine, err := ownsAddress(c.db(), d.userID, *claimed)
 	if err != nil {
 		return a, err
 	}
@@ -178,7 +178,7 @@ func (s *Server) listThreads(c *ctx) (J, error) {
 	if err != nil {
 		return nil, err
 	}
-	rows, err := s.st.DB.Query(`SELECT id FROM doc_threads WHERE volume_id=? AND link_id=? ORDER BY created, rowid`, d.doc.VolumeID, d.doc.LinkID)
+	rows, err := c.db().Query(`SELECT id FROM doc_threads WHERE volume_id=? AND link_id=? ORDER BY created, rowid`, d.doc.VolumeID, d.doc.LinkID)
 	if err != nil {
 		return nil, err
 	}
@@ -242,11 +242,11 @@ func (s *Server) getThread(c *ctx) (J, error) {
 	if err != nil {
 		return nil, err
 	}
-	t, err := thread(s.st.DB, d, c.r.PathValue("threadID"))
+	t, err := thread(c.db(), d, c.r.PathValue("threadID"))
 	if err != nil {
 		return nil, err
 	}
-	out, err := threadJSON(s.st.DB, t)
+	out, err := threadJSON(c.db(), t)
 	if err != nil {
 		return nil, err
 	}
@@ -405,14 +405,14 @@ func (s *Server) setThreadState(c *ctx, state int) (J, error) {
 	if err != nil {
 		return nil, err
 	}
-	t, err := thread(s.st.DB, d, c.r.PathValue("threadID"))
+	t, err := thread(c.db(), d, c.r.PathValue("threadID"))
 	if err != nil {
 		return nil, err
 	}
 	if t.Type != commentTypeComment {
 		return nil, errf(http.StatusUnprocessableEntity, codeInvalidRequirements, "Suggestions are accepted or rejected, not resolved")
 	}
-	_, err = s.st.DB.Exec(`UPDATE doc_threads SET state=?, modified=? WHERE id=?`, state, store.Now(), t.ID)
+	_, err = c.db().Exec(`UPDATE doc_threads SET state=?, modified=? WHERE id=?`, state, store.Now(), t.ID)
 	return J{}, err
 }
 
@@ -426,13 +426,13 @@ func (s *Server) changeSuggestion(c *ctx) (J, error) {
 	if !ok {
 		return nil, errBadInput
 	}
-	t, err := thread(s.st.DB, d, c.r.PathValue("threadID"))
+	t, err := thread(c.db(), d, c.r.PathValue("threadID"))
 	if err != nil {
 		return nil, err
 	}
 	if t.Type != commentTypeSuggestion {
 		return nil, errf(http.StatusUnprocessableEntity, codeInvalidRequirements, "This thread is not a suggestion")
 	}
-	_, err = s.st.DB.Exec(`UPDATE doc_threads SET state=?, modified=? WHERE id=?`, state, store.Now(), t.ID)
+	_, err = c.db().Exec(`UPDATE doc_threads SET state=?, modified=? WHERE id=?`, state, store.Now(), t.ID)
 	return J{}, err
 }

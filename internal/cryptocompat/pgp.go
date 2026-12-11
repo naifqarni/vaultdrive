@@ -39,7 +39,45 @@ const (
 	AlgoMLDSA87Ed448   = 31
 	AlgoMLKEM768X25519 = 35 // composite post-quantum key encapsulation
 	AlgoMLKEM1024X448  = 36
+	// The CNSA 2.0 profile (docs/crypto-cnsa.md): the NIST-curve composites of
+	// draft-ietf-openpgp-nist-bp-comp, which still carry experimental codepoints.
+	AlgoMLKEM1024P521 = 38 // ML-KEM-1024 + ECDH NIST P-521
+	AlgoMLDSA87P521   = 42 // ML-DSA-87 + ECDSA NIST P-521
 )
+
+// IsPostQuantumKEM reports whether a public-key algorithm is a post-quantum
+// key encapsulation.
+func IsPostQuantumKEM(algorithm int) bool {
+	switch algorithm {
+	case AlgoMLKEM768X25519, AlgoMLKEM1024X448, AlgoMLKEM1024P521:
+		return true
+	}
+	return false
+}
+
+// IsPostQuantumSignature reports whether a public-key algorithm is a
+// post-quantum signature.
+func IsPostQuantumSignature(algorithm int) bool {
+	switch algorithm {
+	case AlgoMLDSA65Ed25519, AlgoMLDSA87Ed448, AlgoMLDSA87P521:
+		return true
+	}
+	return false
+}
+
+// IsCNSA reports whether a key uses the CNSA 2.0 profile throughout: an
+// ML-DSA-87 + P-521 primary key and only ML-KEM-1024 + P-521 subkeys.
+func (k KeyInfo) IsCNSA() bool {
+	if k.PrimaryAlgorithm != AlgoMLDSA87P521 || len(k.SubkeyAlgorithms) == 0 {
+		return false
+	}
+	for _, a := range k.SubkeyAlgorithms {
+		if a != AlgoMLKEM1024P521 {
+			return false
+		}
+	}
+	return true
+}
 
 // Signature contexts used for sharing. A signature made with a context is only
 // valid when verified with the same context.
@@ -175,7 +213,7 @@ func inspectMessage(data []byte) (MessageInfo, error) {
 				return info, fmt.Errorf("cryptocompat: unsupported PKESK version %d", p.Version)
 			}
 			info.PublicKeyRecipients++
-			if p.Algorithm == AlgoMLKEM768X25519 || p.Algorithm == AlgoMLKEM1024X448 {
+			if IsPostQuantumKEM(p.Algorithm) {
 				info.PostQuantum = true
 			}
 		case tagSKESK:
@@ -352,11 +390,11 @@ func InspectKey(armored string) (KeyInfo, error) {
 	for _, subkey := range entity.Subkeys {
 		algorithm := int(subkey.PublicKey.PubKeyAlgo)
 		info.SubkeyAlgorithms = append(info.SubkeyAlgorithms, algorithm)
-		if algorithm == AlgoMLKEM768X25519 || algorithm == AlgoMLKEM1024X448 {
+		if IsPostQuantumKEM(algorithm) {
 			info.PostQuantum = true
 		}
 	}
-	info.PostQuantumSignatures = info.PrimaryAlgorithm == AlgoMLDSA65Ed25519 || info.PrimaryAlgorithm == AlgoMLDSA87Ed448
+	info.PostQuantumSignatures = IsPostQuantumSignature(info.PrimaryAlgorithm)
 	if info.Private {
 		locked, err := key.IsLocked()
 		if err != nil {
@@ -382,6 +420,55 @@ func ValidateLockedPrivateKey(armored string) (KeyInfo, error) {
 		return info, errors.New("cryptocompat: private key is not passphrase protected")
 	}
 	return info, nil
+}
+
+// KeyPacketRecipients returns the key IDs that the public-key session key
+// packets in binary OpenPGP data are addressed to, in order; 0 stands for an
+// anonymous recipient. Packets after the session key packets (the encrypted
+// data of a whole message) are not read.
+func KeyPacketRecipients(data []byte) ([]uint64, error) {
+	reader := packet.NewOpaqueReader(bytes.NewReader(data))
+	var ids []uint64
+	for {
+		opaque, err := reader.Next()
+		if errors.Is(err, io.EOF) {
+			break
+		}
+		if err != nil {
+			return nil, fmt.Errorf("cryptocompat: malformed OpenPGP data: %w", err)
+		}
+		if int(opaque.Tag) != tagPKESK {
+			if int(opaque.Tag) == tagSKESK {
+				continue
+			}
+			break
+		}
+		parsed, err := opaque.Parse()
+		if err != nil {
+			return nil, fmt.Errorf("cryptocompat: session key packet: %w", err)
+		}
+		pkesk, ok := parsed.(*packet.EncryptedKey)
+		if !ok {
+			return nil, errors.New("cryptocompat: unsupported session key packet")
+		}
+		ids = append(ids, pkesk.KeyId)
+	}
+	return ids, nil
+}
+
+// KeyIDs returns the OpenPGP key IDs of an armored key: its primary key and
+// every subkey.
+func KeyIDs(armored string) ([]uint64, error) {
+	key, err := crypto.NewKeyFromArmored(armored)
+	if err != nil {
+		return nil, fmt.Errorf("cryptocompat: key: %w", err)
+	}
+	entity := key.GetEntity()
+	ids := []uint64{entity.PrimaryKey.KeyId}
+	for _, subkey := range entity.Subkeys {
+		ids = append(ids, subkey.PublicKey.KeyId)
+	}
+	return ids, nil
 }
 
 // ErrSignature means a signature did not verify.

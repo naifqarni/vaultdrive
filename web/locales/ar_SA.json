@@ -6,6 +6,15 @@
 ]
 },
 "Action": {
+"Back": [
+"رجوع"
+],
+"Cancel": [
+"إلغاء"
+],
+"Next": [
+"التالي"
+],
 "A) B) C) D)": [
 "أ) ب) ج) د)"
 ],
@@ -2736,7 +2745,7 @@
 },
 "Footer": {
 "${ BRAND_NAME }. Privacy by default.": [
-"${ BRAND_NAME }، الخصوصية أولًا."
+"${ BRAND_NAME }. الخصوصية افتراضيًا."
 ]
 },
 "Gateway monitor upsell": {
@@ -15029,6 +15038,47 @@
 "المحفظة"
 ]
 },
+"vd:Signup": {
+"Sign up with a username instead": [
+"التسجيل باسم مستخدم بدلًا من ذلك"
+]
+},
+"vd:Chat": {
+"Could not share this item": ["تعذّرت مشاركة هذا العنصر"],
+"Share from Drive": ["مشاركة من Drive"],
+"Share \"${ name }\"?": ["مشاركة \"${ name }\"؟"],
+"Pick a file or folder. The people in ${ room } get access to it in Drive, and a link to it is posted in the conversation.": ["اختر ملفًا أو مجلدًا. سيحصل الأشخاص في ${ room } على صلاحية الوصول إليه في Drive، ويُنشر رابط إليه في المحادثة."],
+"Loading your files": ["جارٍ تحميل ملفاتك"],
+"${ n } person in ${ room } will be able to view \"${ name }\" in Drive:": ["سيتمكن ${ n } شخص في ${ room } من عرض \"${ name }\" في Drive:", "سيتمكن شخص واحد في ${ room } من عرض \"${ name }\" في Drive:", "سيتمكن شخصان في ${ room } من عرض \"${ name }\" في Drive:", "سيتمكن ${ n } أشخاص في ${ room } من عرض \"${ name }\" في Drive:", "سيتمكن ${ n } شخصًا في ${ room } من عرض \"${ name }\" في Drive:", "سيتمكن ${ n } شخص في ${ room } من عرض \"${ name }\" في Drive:"],
+"No one in ${ room } can be given access to this item.": ["لا يمكن منح أي شخص في ${ room } صلاحية الوصول إلى هذا العنصر."],
+"${ left } person is left out: not on Drive, or outside who your organization lets you share with.": ["تم استبعاد ${ left } شخص: ليس على Drive، أو خارج من تسمح لك مؤسستك بالمشاركة معهم.", "تم استبعاد شخص واحد: ليس على Drive، أو خارج من تسمح لك مؤسستك بالمشاركة معهم.", "تم استبعاد شخصين: ليسا على Drive، أو خارج من تسمح لك مؤسستك بالمشاركة معهم.", "تم استبعاد ${ left } أشخاص: ليسوا على Drive، أو خارج من تسمح لك مؤسستك بالمشاركة معهم.", "تم استبعاد ${ left } شخصًا: ليسوا على Drive، أو خارج من تسمح لك مؤسستك بالمشاركة معهم.", "تم استبعاد ${ left } شخص: ليسوا على Drive، أو خارج من تسمح لك مؤسستك بالمشاركة معهم."],
+"They can view it, not change it. You can change or remove their access any time from Share in Drive.": ["يمكنهم عرضه دون تعديله. يمكنك تغيير صلاحيتهم أو إزالتها في أي وقت من خيار المشاركة في Drive."],
+"Share and post": ["مشاركة ونشر"],
+"Could not start a conversation with this person": [
+"تعذّر بدء محادثة مع هذا الشخص"
+],
+"Message in Conversations": [
+"مراسلة في المحادثات"
+],
+"Chat": [
+"المحادثة"
+],
+"Conversations": [
+"المحادثات"
+],
+"Get a notification when a new message arrives.": [
+"احصل على إشعار عند وصول رسالة جديدة."
+],
+"Not now": [
+"ليس الآن"
+],
+"Turn on notifications": [
+"تفعيل الإشعارات"
+],
+"Unread": [
+"غير مقروءة"
+]
+},
 "vd:Activity": {
 "${ who } changed ${ item }": [
 "غيّر ${ who } ${ item }"
@@ -15298,6 +15348,9 @@
 ],
 "Files and folders you mark as favorite show up here. Right-click an item and choose Add to favorites.": [
 "تظهر هنا الملفات والمجلدات التي تضعها في المفضلة. انقر بزر الفأرة الأيمن على عنصر واختر «إضافة إلى المفضلة»."
+],
+"Upload": [
+"رفع"
 ]
 },
 "vd:SharedDrives": {
@@ -15485,8 +15538,8 @@
 "Copy everything": [
 "انسخ الكل"
 ],
-"Copy your files and folders from your old drive into a folder named \"${ destName }\" in My files. Each file is encrypted on this device before it is stored. Nothing is changed or deleted in your old drive.": [
-"انسخ ملفاتك ومجلداتك من محركك القديم إلى مجلد باسم \"${ destName }\" في ملفاتي. يُشفَّر كل ملف على هذا الجهاز قبل حفظه. لن يُغيَّر أو يُحذف شيء في محركك القديم."
+"Copy your files and folders from your old drive into My files, in the same folders as before. Each file is encrypted on this device before it is stored. Nothing is changed or deleted in your old drive.": [
+"انسخ ملفاتك ومجلداتك من محركك القديم إلى ملفاتي، في المجلدات نفسها كما كانت. يُشفَّر كل ملف على هذا الجهاز قبل حفظه. لن يُغيَّر أو يُحذف شيء في محركك القديم."
 ],
 "Copy your files, folders and shares from your old drive at ${ host }. Nothing is deleted there.": [
 "انسخ ملفاتك ومجلداتك ومشاركاتك من محركك القديم على ${ host }. لن يُحذف منه شيء."
@@ -15676,6 +15729,86 @@
 ],
 "Cancel": [
 "إلغاء"
+],
+"Move paused": [
+"توقف النقل مؤقتًا"
+],
+"Moving files from your old drive": [
+"نقل الملفات من محركك القديم"
+],
+"Files are encrypted on this device. What was already moved is kept: continue at any time.": [
+"تُشفَّر الملفات على هذا الجهاز. ما نُقل يبقى محفوظًا: تابع متى شئت."
+],
+"Files are encrypted on this device. Keep this tab open until the move is complete.": [
+"تُشفَّر الملفات على هذا الجهاز. أبقِ هذه الصفحة مفتوحة حتى يكتمل النقل."
+],
+"Name": [
+"الاسم"
+],
+"Status": [
+"الحالة"
+],
+"Size": [
+"الحجم"
+],
+"Encrypting ${ filePct }%": [
+"تشفير ${ filePct }%"
+],
+"Waiting": [
+"بالانتظار"
+],
+"Already here": [
+"موجود مسبقًا"
+],
+"Done": [
+"تم"
+],
+"and ${ olderDone } more done": [
+"و${ olderDone } ملفات أخرى تمت"
+],
+"Move complete": [
+"اكتمل النقل"
+],
+"Your files are in My files, in the same folders as in your old drive.": [
+"ملفاتك في ملفاتي، في المجلدات نفسها كما في محركك القديم."
+],
+"Open My files": [
+"افتح ملفاتي"
+],
+"Files": [
+"الملفات"
+],
+"Folders": [
+"المجلدات"
+],
+"Total size": [
+"الحجم الكلي"
+],
+"Shares made again": [
+"مشاركات أُعيدت"
+],
+"All files were encrypted on this device. The access to your old drive was removed.": [
+"شُفّرت كل الملفات على هذا الجهاز. وأُزيل الوصول إلى محركك القديم."
+],
+"less than a minute left": [
+"أقل من دقيقة متبقية"
+],
+"about ${ minutes } minute left": [
+"أقل من دقيقة متبقية",
+"نحو دقيقة متبقية",
+"نحو دقيقتين متبقيتين",
+"نحو ${ minutes } دقائق متبقية",
+"نحو ${ minutes } دقيقة متبقية",
+"نحو ${ minutes } دقيقة متبقية"
+],
+"about ${ hours } h ${ rest } min left": [
+"نحو ${ hours } س ${ rest } د متبقية"
+],
+"Pause": [
+"إيقاف مؤقت"
+],
+"Encrypting": [
+"تشفير"
 ]
 },
 "vd:OutsideSharing": {
@@ -15750,6 +15883,76 @@
 ],
 "Remove": [
 "إزالة"
+]
+},
+"vd:Dashboard": {
+"Dashboard": [
+"لوحة المعلومات"
+],
+"Recent files": [
+"الملفات الأخيرة"
+],
+"Open Files": [
+"فتح الملفات"
+],
+"Files you upload, change or open show up here.": [
+"تظهر هنا الملفات التي ترفعها أو تعدّلها أو تفتحها."
+],
+"Recent activity": [
+"آخر النشاطات"
+],
+"See all activity": [
+"كل النشاطات"
+],
+"When you or people you share with change files, it shows up here.": [
+"عندما تغيّر أنت أو من تشاركهم الملفات، يظهر ذلك هنا."
+],
+"Open Conversations": [
+"فتح المحادثات"
+],
+"Talk with the people you work with, end-to-end encrypted. Open Conversations to start.": [
+"تحدّث مع من تعمل معهم بتشفير تام بين الطرفين. افتح المحادثات للبدء."
+],
+"No conversations yet.": [
+"لا توجد محادثات بعد."
+],
+"(no title)": [
+"(بدون عنوان)"
+],
+"Upcoming events": [
+"المواعيد القادمة"
+],
+"Open Calendar": [
+"فتح التقويم"
+],
+"Nothing planned for the next two weeks.": [
+"لا شيء مخطط له في الأسبوعين القادمين."
+],
+"All day": [
+"طوال اليوم"
+],
+"Good evening, ${ name }": [
+"مساء الخير يا ${ name }"
+],
+"Good evening": [
+"مساء الخير"
+],
+"Good morning, ${ name }": [
+"صباح الخير يا ${ name }"
+],
+"Good morning": [
+"صباح الخير"
+],
+"Good afternoon, ${ name }": [
+"مساء الخير يا ${ name }"
+],
+"Good afternoon": [
+"مساء الخير"
+]
+},
+"vd:Calendar": {
+"Calendar": [
+"التقويم"
 ]
 }
 },

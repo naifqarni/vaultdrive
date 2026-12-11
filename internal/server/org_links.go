@@ -4,11 +4,11 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"net/http"
 	"strings"
 	"time"
 
-	"github.com/naifqarni/vaultdrive/internal/obs"
 	"github.com/naifqarni/vaultdrive/internal/store"
 )
 
@@ -136,8 +136,14 @@ func (s *Server) userReachable(q querier, from, userID string) (bool, error) {
 // it is another one (a member of a linked organization who manages a share
 // of this one). Each must allow what is shared, so that whoever manages a
 // share never takes its data further than its own organization allows.
+//
+// Calendar sharing passes a calendar or event ID, which is no Drive share:
+// only the caller's tenant applies to it.
 func (c *ctx) sharingTenants(q querier, shareID string) ([]string, error) {
 	t, err := shareTenant(q, shareID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return []string{c.tenantID}, nil
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -158,6 +164,27 @@ func (s *Server) checkDirectShare(c *ctx, q querier, inviteeID, shareID string) 
 	if err != nil {
 		return err
 	}
+	return s.checkDirectShareTenants(q, tenants, inviteeID, shareID)
+}
+
+// checkCalendarShare is checkDirectShare for a calendar (its members, and
+// the attendees of its events): the calendar belongs to its owner's
+// organization.
+func (s *Server) checkCalendarShare(c *ctx, q querier, inviteeID, calendarID string) error {
+	var t string
+	err := q.QueryRow(`SELECT u.tenant_id FROM calendar_members m JOIN users u ON u.id=m.user_id
+		WHERE m.calendar_id=? AND m.permissions & ? <> 0`, calendarID, calPermSuperOwner).Scan(&t)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return err
+	}
+	tenants := []string{c.tenantID}
+	if t != "" && t != c.tenantID {
+		tenants = append(tenants, t)
+	}
+	return s.checkDirectShareTenants(q, tenants, inviteeID, calendarID)
+}
+
+func (s *Server) checkDirectShareTenants(q querier, tenants []string, inviteeID, shareID string) error {
 	for _, from := range tenants {
 		if err := s.checkDirectShareFrom(q, from, inviteeID, shareID); err != nil {
 			return err
@@ -285,10 +312,7 @@ func refuse(tenant, action, target string, err error) error {
 // table of audit.go: refusals, and the other side of a link.
 func (s *Server) auditEvent(c *ctx, tenant, action, target string) {
 	ctx := context.WithoutCancel(c.Context())
-	if _, err := s.st.DB.ExecContext(ctx, `INSERT INTO audit_events(tenant_id,time,actor_user,actor_session,action,target,client_ip,request_id)
-		VALUES(?,?,?,?,?,?,?,?)`, tenant, store.Now(), c.userID, c.uid, action, target, s.clientIP(c.r), obs.RequestID(c.Context())); err != nil {
-		s.log.Error("audit: insert", "err", err, "action", action)
-	}
+	s.appendAudit(ctx, auditRecord{tenant: tenant, user: c.userID, session: c.uid, action: action, target: target, ip: s.clientIP(c.r)})
 }
 
 func (s *Server) orgLinkRoutes() {
@@ -307,7 +331,7 @@ func (c *ctx) requireRealOrgAdmin() (orgMembership, error) {
 	if err != nil {
 		return m, err
 	}
-	isOrg, err := isRealOrg(c.s.st.DB, m.id)
+	isOrg, err := isRealOrg(c.db(), m.id)
 	if err != nil {
 		return m, err
 	}
@@ -350,7 +374,7 @@ func (s *Server) listOrgLinks(c *ctx) (J, error) {
 		state                      int
 		created, expires, accepted int64
 	}
-	rows, err := s.st.DB.QueryContext(c.Context(), `SELECT id, org_a, org_b, state, created, expires, accepted FROM org_links
+	rows, err := c.db().QueryContext(c.Context(), `SELECT id, org_a, org_b, state, created, expires, accepted FROM org_links
 		WHERE (org_a=?1 OR org_b=?1) AND (state=?2 OR expires>?3) ORDER BY created`, m.id, orgLinkActive, store.Now())
 	if err != nil {
 		return nil, err
@@ -370,7 +394,7 @@ func (s *Server) listOrgLinks(c *ctx) (J, error) {
 	}
 	out := []J{}
 	for _, r := range found {
-		out = append(out, orgLinkJSON(s.st.DB, m.id, r.id, r.a, r.b, r.state, r.created, r.expires, r.accepted))
+		out = append(out, orgLinkJSON(c.db(), m.id, r.id, r.a, r.b, r.state, r.created, r.expires, r.accepted))
 	}
 	return J{"Links": out}, nil
 }
@@ -385,11 +409,11 @@ func (s *Server) requestOrgLink(c *ctx) (J, error) {
 	code := "vdlink-" + newToken()
 	id, now := store.NewID(), store.Now()
 	expires := now + int64(orgLinkCodeTTL.Seconds())
-	if _, err := s.st.DB.ExecContext(c.Context(), `INSERT INTO org_links(id,org_a,org_b,code_hash,state,created,expires) VALUES(?,?,'',?,?,?,?)`,
+	if _, err := c.db().ExecContext(c.Context(), `INSERT INTO org_links(id,org_a,org_b,code_hash,state,created,expires) VALUES(?,?,'',?,?,?,?)`,
 		id, m.id, hashToken(code), orgLinkPending, now, expires); err != nil {
 		return nil, err
 	}
-	return J{"Link": orgLinkJSON(s.st.DB, m.id, id, m.id, "", orgLinkPending, now, expires, 0), "LinkCode": code}, nil
+	return J{"Link": orgLinkJSON(c.db(), m.id, id, m.id, "", orgLinkPending, now, expires, 0), "LinkCode": code}, nil
 }
 
 func (s *Server) acceptOrgLink(c *ctx) (J, error) {
@@ -434,7 +458,7 @@ func (s *Server) acceptOrgLink(c *ctx) (J, error) {
 	}
 	// The organization that asked sees the link in its own log too.
 	s.auditEvent(c, from, "organization.link_accepted", "linkID="+id)
-	return J{"Link": orgLinkJSON(s.st.DB, m.id, id, from, m.id, orgLinkActive, created, 0, now)}, nil
+	return J{"Link": orgLinkJSON(c.db(), m.id, id, from, m.id, orgLinkActive, created, 0, now)}, nil
 }
 
 // removeOrgLink removes a link, or withdraws a request. Removing an active
@@ -470,6 +494,11 @@ func (s *Server) removeOrgLink(c *ctx) (J, error) {
 		for _, pair := range [][2]string{{a, b}, {b, a}} {
 			n, err := revokeAcross(tx, c.userID, pair[0], pair[1])
 			if err != nil {
+				return err
+			}
+			revoked += n
+			// Calendars shared across the link go the same way.
+			if n, err = revokeCalendarsAcross(tx, pair[0], pair[1]); err != nil {
 				return err
 			}
 			revoked += n
@@ -577,7 +606,7 @@ func (s *Server) sharingPolicyJSON(orgID string) (J, error) {
 }
 
 func (s *Server) getSharingPolicy(c *ctx) (J, error) {
-	m, err := c.requireOrgAdmin()
+	m, err := c.requireOrgAdminFor("account.security_policy.read")
 	if err != nil {
 		return nil, err
 	}
@@ -588,7 +617,9 @@ func (s *Server) getSharingPolicy(c *ctx) (J, error) {
 // and PublicLinks (0 off, 1 on). Turning public links off also closes the
 // organization's existing links (activeURLIn) until they are turned on again.
 func (s *Server) putSharingPolicy(c *ctx) (J, error) {
-	var req struct{ ExternalSharing, PublicLinks *int }
+	// RemoveOutsideAccess confirms what a stricter ExternalSharing removes:
+	// the total from the refusal that listed it (sharing_policy_cut.go).
+	var req struct{ ExternalSharing, PublicLinks, RemoveOutsideAccess *int }
 	if err := c.body(&req); err != nil {
 		return nil, err
 	}
@@ -601,19 +632,45 @@ func (s *Server) putSharingPolicy(c *ctx) (J, error) {
 	if req.PublicLinks != nil && *req.PublicLinks != 0 && *req.PublicLinks != 1 {
 		return nil, errBadInput
 	}
-	m, err := c.requireOrgAdmin()
+	m, err := c.requireOrgAdminFor("account.security_policy.update")
 	if err != nil {
 		return nil, err
 	}
-	if req.ExternalSharing != nil {
-		if _, err := s.st.DB.ExecContext(c.Context(), `UPDATE organizations SET external_sharing=? WHERE id=?`, *req.ExternalSharing, m.id); err != nil {
-			return nil, err
+	var removed outsideCounts
+	err = s.st.TxContext(c.Context(), func(tx *sql.Tx) error {
+		if req.ExternalSharing != nil {
+			p := *req.ExternalSharing
+			old, err := externalSharing(tx, m.id)
+			if err != nil {
+				return err
+			}
+			if p > old {
+				if removed, err = tightenSharing(tx, c.userID, m.id, p, req.RemoveOutsideAccess); err != nil {
+					return err
+				}
+			}
+			if _, err := tx.Exec(`UPDATE organizations SET external_sharing=? WHERE id=?`, p, m.id); err != nil {
+				return err
+			}
 		}
-	}
-	if req.PublicLinks != nil {
-		if _, err := s.st.DB.ExecContext(c.Context(), `UPDATE organizations SET public_links=? WHERE id=?`, *req.PublicLinks, m.id); err != nil {
-			return nil, err
+		if req.PublicLinks != nil {
+			if _, err := tx.Exec(`UPDATE organizations SET public_links=? WHERE id=?`, *req.PublicLinks, m.id); err != nil {
+				return err
+			}
 		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
 	}
-	return s.sharingPolicyJSON(m.id)
+	if removed.total() > 0 {
+		s.auditEvent(c, m.id, "organization.outside_access_removed",
+			fmt.Sprintf("members=%d invitations=%d external_invitations=%d", removed.Members, removed.Invitations, removed.ExternalInvitations))
+	}
+	res, err := s.sharingPolicyJSON(m.id)
+	if err != nil {
+		return nil, err
+	}
+	res["Removed"] = removed.json()
+	return res, nil
 }

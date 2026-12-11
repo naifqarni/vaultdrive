@@ -366,6 +366,9 @@ packet with the salted password. Validate with `ValidatePasswordKeyPacket`,
 
 ## 10. Post-quantum status
 
+Which post-quantum algorithms new keys use, Proton's (ML-KEM-768/ML-DSA-65) or CNSA 2.0's
+(ML-KEM-1024/ML-DSA-87 with P-521), is the server's crypto profile: [crypto-cnsa.md](crypto-cnsa.md).
+
 Proton's client crypto supports post-quantum OpenPGP keys: v6 keys with an
 **ML-DSA-65 + Ed25519** composite primary key (algorithm 30) and an
 **ML-KEM-768 + X25519** composite encryption subkey (algorithm 35). The JS
@@ -381,8 +384,8 @@ What is and is not post-quantum when an account uses such keys:
 | Share passphrase (encrypted to the address key) | **Yes** | same |
 | Sharing invitations to a PQ invitee | **Yes** | key packet is encrypted to their address key |
 | Manifest, passphrase and sharing signatures by a PQ address key | **Yes** | ML-DSA |
-| Share, folder and file node keys | **No** | The Drive SDK always generates v4 Ed25519/Curve25519 node keys |
-| Node passphrases, names, hash keys, content key packets, XAttr | **No** | Encrypted to those classical node keys (X25519 only) |
+| Share, folder and file node keys | **No** in Proton's clients; **yes** in this server's web build | The Drive SDK generates v4 Ed25519/Curve25519 node keys; the web build here makes them of the crypto profile (see "Folder and file keys") |
+| Node passphrases, names, hash keys, content key packets, XAttr | **No** in Proton's clients; **yes** here | Encrypted to the node keys |
 | Block and thumbnail content | Symmetric, **yes in practice** | AES-256 (GCM or CFB) is not broken by known quantum attacks; its key travels in a classical content key packet, so overall protection is that of the node keys |
 | Name hashes | Symmetric, **yes** | HMAC-SHA256 |
 | SRP login | **No** | Discrete log in a 2048-bit group. It authenticates the session; it does not protect stored data |
@@ -403,6 +406,101 @@ field sizes below that. `InspectKey` reports `PostQuantum` and
 Drive tree under a PQ address key and pin down exactly which links are PQ;
 `TestGoGeneratedPostQuantumKeyInterop` checks Go can encrypt to a PQ key the
 JS client made and the client key opens it.
+
+### Post-quantum keys by default
+
+Proton's clients never make PQ keys at sign-up: Proton's web apps make them through an opt-in,
+"Enable post-quantum protection", on the Account app's **Encryption and keys** page
+(`/u/0/mail/encryption-keys`). On this server every account gets them without asking:
+`web/scripts/pqc-default.mjs` adds `web/pqc/pqcAutoUpgrade.ts` to the web build, which runs the
+opt-in's own steps after a sign-in. Drive runs it before it shows any files (20 seconds at
+most), so a new account's first volume is made with the PQ address key; the Account app runs it
+in the background. An account that has its keys is left alone, so later sign-ins cost nothing.
+A step that fails is tried again at the next sign-in. Old keys are kept.
+
+The app has the key password after a sign-in but not the login password, which the key routes
+ask for. So for 15 minutes after a sign-in the server takes the account's **first** v6 user key,
+the token re-encryption to that key, and each address's **first** v6 key without the password.
+Any other key still needs it. The window is narrow on purpose:
+
+- It belongs to the session that signed in (`session_info.pq_upgrade_until`) and to sessions
+  forked from it, which is how Drive gets its session from the Account app. Another session of
+  the same account, such as a stolen one, gains nothing when the user signs in somewhere. A
+  session that still owes its second factor reaches none of the key routes.
+- A token re-encryption passes only as the upgrade's own step: the primary user key is a v6 key
+  of the profile, every new key packet is addressed to it, and the token is not encrypted to it
+  yet. So each token passes once; replacing it again needs the password. The token it replaces is
+  kept (`address_keys.token_before_upgrade`), since the server cannot check that the new key
+  packet opens.
+- A v6 user or address key must be a key of the account's crypto profile
+  (`docs/crypto-cnsa.md`), with the password too. A v6 key of the other profile, or one with no
+  post-quantum algorithm, is refused (422, code 2011).
+
+A stolen access token of the session that just signed in could still add a first v6 key of its
+own before the real client does; that is the same exposure as the password scope a fresh sign-in
+has on Proton, and it is closed once the real keys exist.
+
+The server (`internal/server/keys_pqc.go`) serves each step:
+
+| Step | What the server does |
+|---|---|
+| Opt-in page | Turns on the Unleash toggle `CryptoPostQuantumOptIn` and reports `PgpV6Capable` per session in `GET /auth/v4/sessions` (`true` for Proton's web apps, `false` for other apps, `null` without an app version). Serves `GET /mail/v4/forwardings/outgoing` and `.../incoming` empty |
+| `PUT /core/v4/settings/flags {SupportPgpV6Keys: 1}` | Taken from any session. Back to 0 is refused once the account holds v6 keys |
+| `POST /core/v4/keys/user` | Password, or the sign-in window for the first v6 key. Stores the v6 key as the only primary user key; the v4 user key stays, so everything encrypted to it still opens |
+| `PUT /core/v4/keys/tokens` | Password, or the sign-in window once a v6 user key exists. Replaces each address key token's key packet (now encrypted to the v6 user key) and its signature; the data packet is kept |
+| `POST /core/v4/keys/address` | Password for a further key, or the sign-in window for the address's first v6 key. Stores the v6 key next to the v4 one; each OpenPGP version keeps **its own primary key**, as the clients expect (`getPrimaryAddressKeysForSigning` throws without exactly one v4 primary) |
+
+A v6 key is refused (2011) until `SupportPgpV6Keys` is set, at setup too.
+`key_version` on `user_keys` and `address_keys` records each key's version. An address lists
+its v6 primary key first, then its v4 primary key, then the rest (`addressKeyOrder`);
+`GET /core/v4/keys/all` uses the same order. The web Drive app signs and encrypts with the first
+key, and the server names the same key as a new share's `AddressKeyID`.
+
+The opt-in made by Proton's own code encrypts the new v6 address key's token to the v4 user key
+(it uses the user keys it loaded before making the new one). The upgrade re-encrypts every token
+to the v6 user key at the end, which also repairs an account that opted in that way.
+
+### What the web client uses, measured
+
+Packets stored for a classic account and for one upgraded by the real web
+client (`e2e/tests/post-quantum.spec.ts`), read from the database:
+
+| Object | Classic account | With post-quantum keys |
+|---|---|---|
+| User key | v4 EdDSA (Ed25519) + ECDH (Curve25519), self-signatures SHA-256 | **v6 ML-DSA-65 + Ed25519** primary, **ML-KEM-768 + X25519** subkey, self-signatures SHA-512 (v4 key kept, not primary) |
+| Address key | same as the user key | v6 PQ key, primary and listed first; v4 key still primary for v4 |
+| Address key token | PKESK v3 (ECDH) + SEIPD v1 | PKESK v3 **ML-KEM** + SEIPD v1, signed with ML-DSA, for both address keys |
+| Share passphrase | PKESK v3 ECDH + SEIPD v1, EdDSA signature (SHA-512) | New accounts: PKESK v3 **ML-KEM** + SEIPD v1, **ML-DSA** signature (SHA-512). Shares made before the upgrade stay encrypted to the v4 address key: no client re-encrypts a share passphrase |
+| Share, folder and file node keys | v4 EdDSA + ECDH | unchanged (the Drive SDK makes v4 node keys) |
+| Node passphrase, name, XAttr | PKESK v3 ECDH + SEIPD v1 | same; node passphrase signature by ML-DSA |
+| Content key packet | PKESK **v6** to the node key (ECDH), for SEIPD v2 | same |
+| File blocks | **SEIPD v2, AES-256-GCM** (AEAD) | same |
+| Manifest signature | EdDSA, SHA-512 | **ML-DSA-65 + Ed25519**, SHA-512 |
+
+SEIPD v1 is AES-256 in CFB mode with the SHA-1 modification detection code;
+the clients still write it for passphrases, names and tokens. File contents
+use SEIPD v2 with AES-256-GCM, so the SHA-1 MDC is not on file data.
+
+### Folder and file keys
+
+The Drive SDK makes every share, folder and file key itself, hard-coded as a classic key
+(`generateKey` in `@protontech/drive-sdk`'s `openPGPCrypto.js`: `type: 'ecc', curve:
+'ed25519Legacy'`). This server's web build patches that, and the legacy `driveKeys.ts`, so that
+**node keys are v6 post-quantum keys of the server's crypto profile** too
+(`web/scripts/crypto-profile.mjs`, [crypto-cnsa.md](crypto-cnsa.md)): names, node passphrases,
+hash keys, content key packets and XAttr are then encrypted with ML-KEM, and the whole tree is
+post-quantum. `e2e/tests/post-quantum.spec.ts` checks every key Drive sends up. The server already
+accepted v6 node keys (`ValidateLockedPrivateKey`). The tables above describe Proton's unpatched
+clients. Proton's other Drive clients (Windows, Android, iOS, the SDKs) have not been tested with
+v6 node keys.
+
+### Clients that cannot use PQ keys
+
+Only Proton's web apps are known to read v6 keys. Every other app is reported with
+`PgpV6Capable: false`, which no longer holds anything back: the upgrade runs anyway. **iOS is not
+checked yet** (it needs a Mac): an iOS or other non-web app signing in to an upgraded account
+finds a v6 primary user key and may not read it, which could block its sign-in. Check that
+before relying on those apps, and list each app known to read v6 keys in `pgpV6Capable`.
 
 ## 11. Server validation checklist
 

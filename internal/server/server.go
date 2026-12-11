@@ -22,6 +22,7 @@ import (
 	"github.com/ProtonMail/go-srp"
 
 	"github.com/naifqarni/vaultdrive/internal/blobstore"
+	"github.com/naifqarni/vaultdrive/internal/keycloak"
 	"github.com/naifqarni/vaultdrive/internal/mail"
 	"github.com/naifqarni/vaultdrive/internal/officerelay"
 	"github.com/naifqarni/vaultdrive/internal/rts"
@@ -62,6 +63,13 @@ type Config struct {
 	// be on a private network, for a Nextcloud on the same LAN.
 	NextcloudURL          string
 	NextcloudAllowPrivate bool
+	// OIDCAllowPrivate lets an organization's administrator set an identity
+	// provider on a private network or this machine. Without it, only a
+	// provider the operator set may be at such an address (oidc.go).
+	OIDCAllowPrivate bool
+	// CalendarFetchPrivate lets calendars subscribed by URL be fetched from
+	// a private-network address (calendar_subscriptions.go).
+	CalendarFetchPrivate bool
 	// NextcloudUpstreams maps a Nextcloud host name people type in to where
 	// the server reaches it instead, e.g. "cloud.example.com" to
 	// "http://nextcloud:80" for a Nextcloud only reachable over a VPN.
@@ -88,6 +96,9 @@ type Config struct {
 	// DraftTTL is how long a draft may go without block activity before the
 	// garbage collector deletes it (rule 7.10). Zero means 3 hours.
 	DraftTTL time.Duration
+	// MaxBlockBuffers caps how many uploaded blocks are held in memory at
+	// once (each up to 8 MiB); further uploads wait. 0 means 64.
+	MaxBlockBuffers int
 	// TrustedProxies are the networks whose X-Forwarded-For header names the
 	// client address used by the per-address limits. Nil means
 	// DefaultTrustedProxies; an empty list trusts no proxy.
@@ -98,6 +109,11 @@ type Config struct {
 	// SessionMaxAge is how long a session can be kept alive by refreshing
 	// it. Zero means 180 days.
 	SessionMaxAge time.Duration
+	// TwoFactorGrace is how long a member that an organization's two-factor
+	// requirement covers may go on without a second factor, from when the
+	// requirement was set or they joined (org_2fa_enforce.go). Zero means
+	// 14 days; negative means none.
+	TwoFactorGrace time.Duration
 	// SessionRateLimit is how many requests one signed-in session may send
 	// per minute, with bursts of half that. Zero means 1200; negative turns
 	// it off.
@@ -107,12 +123,22 @@ type Config struct {
 	// node, with bursts of half that. Zero means 30,000; negative turns it
 	// off.
 	TenantRateLimit int
+	// RealtimeRecheck is how often an open Docs or office editor connection
+	// checks that its user may still open the file (realtime_access.go);
+	// 30 seconds when zero.
+	RealtimeRecheck time.Duration
 	// SessionIdleTimeout ends a session that has not refreshed for this
 	// long. Zero means 90 days.
 	SessionIdleTimeout time.Duration
 	// MaxLinks caps the files and folders (trashed and draft included) on
 	// one user's volumes. Zero means 1,000,000.
 	MaxLinks int
+
+	// CryptoProfile is the post-quantum profile of new keys: "standard"
+	// (ML-KEM-768 + X25519, ML-DSA-65 + Ed25519) or "cnsa" (ML-KEM-1024 +
+	// P-521, ML-DSA-87 + P-521). Empty means standard. Organizations may
+	// choose their own (crypto_profile.go).
+	CryptoProfile string
 
 	// Plan is the plan every account is subscribed to (see plan.go). Empty
 	// means DefaultPlan; "free" turns plans and organizations off.
@@ -134,6 +160,20 @@ type Config struct {
 	// admin made them private).
 	InvitedUsers string
 
+	// ChatSecret signs the short-lived tokens that sign a Drive user in to
+	// vaultdrive Chat (chat.go, deploy/chat): Synapse's jwt_config holds the
+	// same secret. Empty turns that sign-in off.
+	ChatSecret string
+	// ChatAdminURL, ChatAdminToken and ChatServerName let the server keep each
+	// organization's people and rooms on the chat server (chat_org.go):
+	// Synapse's address from here (e.g. http://vaultdrive-synapse:8008), its
+	// admin bot's access token, and its server_name. Any empty turns that off.
+	ChatAdminURL, ChatAdminToken, ChatServerName string
+
+	// Keycloak, when set, is our own single sign-on service: the operator
+	// gives each hosted customer a realm there (org_realm.go).
+	Keycloak *keycloak.Client
+
 	// Mailer sends invitation emails (see notify.go); nil sends none.
 	Mailer mail.Sender
 	// BrandName is the product name used in emails; empty means vaultdrive.
@@ -148,6 +188,9 @@ type Config struct {
 	// them forever.
 	AuditRetention    time.Duration
 	ActivityRetention time.Duration
+	// EventRetention is how long sync events are kept (retention.go). Zero
+	// means 90 days; negative keeps them forever.
+	EventRetention time.Duration
 
 	// Now is the clock of the garbage collector and of upload activity.
 	// Tests replace it; nil means time.Now.
@@ -171,6 +214,8 @@ type Server struct {
 	oidc oidcCache
 	// orgHosts holds the verified custom domains (org_domains.go).
 	orgHosts orgHostCache
+	// networks caches organizations' network allow-lists (org_networks.go).
+	networks networkCache
 	// sessionKey derives refreshed session tokens (session_tokens.go).
 	sessionKey []byte
 	// sessionLimiter holds the per-session request buckets (limiter.go).
@@ -190,6 +235,8 @@ type Server struct {
 	officeSecret []byte
 
 	routes []string
+	// sessionPolicies caches organizations' session rules (org_sessions.go).
+	sessionPolicies sessionPolicyCache
 	// stats and errs feed the operations listener (monitor.go).
 	stats statsCache
 	errs  errorRing
@@ -201,8 +248,10 @@ type Server struct {
 	srp map[string]*srpSession
 	// srpPruned is when expired SRP challenges were last removed.
 	srpPruned time.Time
-	fails     map[string]*failCount
-	buckets   map[string]*bucket
+	// retentionRan is when the retention run last started (retention.go).
+	retentionRan time.Time
+	fails        map[string]*failCount
+	buckets      map[string]*bucket
 	// twoFAFails counts wrong second factors per session.
 	twoFAFails map[string]*failCount
 	// usedChallenges holds WebAuthn challenges that were already answered,
@@ -211,9 +260,24 @@ type Server struct {
 	// emailCodes holds sign-up email verification codes by address
 	// (email_verify.go).
 	emailCodes map[string]*emailCode
+	// blockBuffers holds a token per block held in memory (files.go).
+	blockBuffers chan struct{}
+	// chatSyncs tracks the organization syncs to the chat server
+	// (chat_org.go).
+	chatSyncs chatSyncs
+	// chatBot is the chat server's admin bot (its Matrix user ID), once the
+	// chat server has said who it is (chat.go, chatReserved).
+	chatBotMu sync.Mutex
+	chatBot   string
+	// chatBackfilled: every account has its chat name (chat_reconcile.go).
+	chatBackfilled bool
 	// answered keeps recently accepted or rejected invitations readable for
 	// a moment (see invitation_answered.go).
 	answered answeredInvitations
+	// twoFactorRefused is when a request of each account was last refused
+	// under its organization's two-factor requirement and written to the
+	// audit log (org_2fa_enforce.go).
+	twoFactorRefused twoFactorRefusals
 }
 
 type srpSession struct {
@@ -278,6 +342,11 @@ func New(cfg Config, st *store.Store) (*Server, error) {
 	if s.sessionKey, err = st.Secret("session-token-key"); err != nil {
 		return nil, err
 	}
+	n := cfg.MaxBlockBuffers
+	if n <= 0 {
+		n = defaultBlockBuffers
+	}
+	s.blockBuffers = make(chan struct{}, n)
 	s.m = newMetrics(s)
 	switch {
 	case cfg.SessionRateLimit == 0:
@@ -329,6 +398,10 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Date", time.Now().UTC().Format(http.TimeFormat))
 	s.refreshOrgHostsIfStale(r.Context())
+	if m := reCalendarFeed.FindStringSubmatch(r.URL.Path); m != nil {
+		s.calendarFeed(w, r, m[1])
+		return
+	}
 	s.mux.ServeHTTP(w, r)
 }
 
@@ -347,12 +420,33 @@ type ctx struct {
 	// serverProof is the SRP server proof of a password proof the request
 	// carried inline; it is returned as ServerProof.
 	serverProof string
+	// dataTenant is the tenant that owns the volume or share an audited
+	// drive route acts on, read before the handler runs (audit.go).
+	dataTenant string
+	// limit is the signed-in session's limit kind, "" for a full session
+	// (account_2fa.go, org_2fa_enforce.go).
+	limit string
 }
 
 // Context is the request's context: it ends when the client goes away or
 // the server shuts down. Pass it to every database call (QueryContext,
 // ExecContext, TxContext) so abandoned work stops.
-func (c *ctx) Context() context.Context { return c.r.Context() }
+func (c *ctx) Context() context.Context {
+	if f := rescopeOf(c.r.Context()); f != nil && f.Swap(false) {
+		c.rescope()
+	}
+	return c.r.Context()
+}
+
+// db runs statements with the request's organization scope (scope.go in
+// package store). Like *sql.DB, its methods without a context argument go
+// on when the client leaves.
+func (c *ctx) db() store.Q { return c.s.st.With(c.Context()) }
+
+// bg is the request's context without its cancellation: it keeps the
+// organization scope, for transactions that must finish even when the
+// client goes away.
+func (c *ctx) bg() context.Context { return context.WithoutCancel(c.Context()) }
 
 type handler func(c *ctx) (J, error)
 
@@ -403,6 +497,13 @@ func (s *Server) wrapWith(pattern string, check func(*ctx) error, h handler) htt
 				return
 			}
 			c.r = c.r.WithContext(store.WithLocks(c.r.Context(), requestLocks(c)...))
+			if err := s.scopeRequest(c); err != nil {
+				s.writeErr(w, r, err)
+				return
+			}
+		}
+		if check != nil {
+			c.dataTenant = s.auditDataTenant(c, pattern)
 		}
 		res, err := h(c)
 		if err != nil {
@@ -553,9 +654,15 @@ func (s *Server) storageMAC(op, blockID string, head []byte) []byte {
 	return m.Sum(nil)
 }
 
-func (s *Server) checkStorageToken(op, blockID, token string) bool {
+// checkStorageToken admits a block transfer: nil, errStorageGone for a
+// token that is bad, expired or of an ended session (clients ask for a
+// fresh URL on 404), or the organization's network refusal (403).
+func (s *Server) checkStorageToken(r *http.Request, op, blockID, token string) error {
 	uid, ok := s.verifyStorageToken(op, blockID, token)
-	return ok && s.sessionAlive(uid)
+	if !ok || !s.sessionAlive(uid) {
+		return errStorageGone
+	}
+	return s.storageNetworkCheck(r, uid)
 }
 
 // verifyStorageToken checks a token's MAC and expiry and returns the session
@@ -593,7 +700,7 @@ func (s *Server) sessionAlive(uid string) bool {
 		urlID == "" || expires < store.Now() {
 		return false
 	}
-	_, err := s.activeURL(urlID)
+	_, err := s.activeURLIn(s.st.SystemQ("live editing: is the public link still usable"), urlID)
 	return err == nil
 }
 
@@ -626,6 +733,8 @@ func (s *Server) registerRoutes() {
 	s.fileRoutes()
 	s.sharingRoutes()
 	s.activityRoutes()  // a vaultdrive extension, see activity.go
+	s.chatRoutes()      // a vaultdrive extension, see chat.go
+	s.chatShareRoutes() // sharing Drive files in Conversations, see chat_share.go
 	s.watermarkRoutes() // a vaultdrive extension, see watermark.go
 	s.nextcloudRoutes() // a vaultdrive extension, see nextcloud.go
 	s.favoriteRoutes()  // a vaultdrive extension, see favorites.go
@@ -643,6 +752,9 @@ func (s *Server) registerRoutes() {
 	s.orgVolumeRoutes()
 	s.orgEventRoutes()
 	s.orgReportRoutes()
+	s.orgHoldRoutes()
+	s.orgNetworkRoutes()
+	s.orgSessionRoutes()
 	s.orgSSORoutes()
 	s.scimRoutes()
 	s.miscRoutes()

@@ -19,6 +19,7 @@ func (s *Server) accountRoutes() {
 	s.accountPasswordRoutes()
 	s.accountSettingsRoutes()
 	s.accountKeyRoutes()
+	s.postQuantumRoutes()
 	s.accountMiscRoutes()
 	s.account2FARoutes()
 	s.accountRecoveryRoutes()
@@ -196,6 +197,11 @@ func (s *Server) accountSettingsRoutes() {
 		if flags == nil {
 			flags = J{}
 		}
+		if v, ok := req["SupportPgpV6Keys"]; ok {
+			if err := s.checkV6Opt(c, v); err != nil {
+				return nil, err
+			}
+		}
 		for k, v := range req {
 			if _, ok := v.(float64); ok && k != "PersistPasswordScope" {
 				flags[k] = v
@@ -284,7 +290,7 @@ func (s *Server) updateUsername(c *ctx) (J, error) {
 		return nil, errf(http.StatusUnprocessableEntity, codeInvalidValue, "Invalid username")
 	}
 	var name string
-	if err := s.st.DB.QueryRow(`SELECT name FROM users WHERE id=?`, c.userID).Scan(&name); err != nil {
+	if err := c.db().QueryRow(`SELECT name FROM users WHERE id=?`, c.userID).Scan(&name); err != nil {
 		return nil, err
 	}
 	if !strings.Contains(name, "@") {
@@ -295,7 +301,7 @@ func (s *Server) updateUsername(c *ctx) (J, error) {
 	} else if taken {
 		return nil, errf(http.StatusConflict, codeUsernameTaken, "Username already used")
 	}
-	if _, err := s.st.DB.Exec(`UPDATE users SET name=? WHERE id=?`, req.Username, c.userID); err != nil {
+	if _, err := c.db().Exec(`UPDATE users SET name=? WHERE id=?`, req.Username, c.userID); err != nil {
 		if strings.Contains(err.Error(), "UNIQUE") {
 			return nil, errf(http.StatusConflict, codeUsernameTaken, "Username already used")
 		}
@@ -344,12 +350,12 @@ func (s *Server) createAddressKey(c *ctx) (J, error) {
 	}
 	req := body.addressKeyInput
 	var existing int
-	if err := s.st.DB.QueryRow(`SELECT COUNT(*) FROM address_keys k JOIN addresses a ON a.id=k.address_id
+	if err := c.db().QueryRow(`SELECT COUNT(*) FROM address_keys k JOIN addresses a ON a.id=k.address_id
 		WHERE k.address_id=? AND a.user_id=?`, req.AddressID, c.userID).Scan(&existing); err != nil {
 		return nil, err
 	}
 	if existing > 0 {
-		if _, err := s.requirePassword(c, body.srpProof); err != nil {
+		if err := s.passwordOrPQUpgrade(c, body.srpProof, req.PrivateKey, req.AddressID); err != nil {
 			return nil, err
 		}
 	}
@@ -437,6 +443,9 @@ func (s *Server) accountMiscRoutes() {
 
 // frontendToggles are the Unleash toggles the server turns on.
 //
+// CryptoPostQuantumOptIn shows the post-quantum keys opt-in in the Account
+// app's Encryption and keys settings (keys_pqc.go).
+//
 // DocsSheetsDisabled is Proton's kill switch for Sheets: with it on, Drive
 // offers no "New spreadsheet" and does not open spreadsheets in Docs, and Docs
 // does not create them. Proton Sheets cannot run on this server: its editor is
@@ -453,7 +462,7 @@ func (s *Server) accountMiscRoutes() {
 // CalendarBookingsDisabled is Proton's kill switch for Calendar booking
 // pages, which this server does not offer (calendar_core.go): with it on,
 // Calendar and Mail offer no booking pages and do not ask for them.
-var frontendToggles = []string{"DocsSheetsDisabled", "DriveWebRecentlyAccessed", "CalendarBookingsDisabled"}
+var frontendToggles = []string{"DocsSheetsDisabled", "DriveWebRecentlyAccessed", "CryptoPostQuantumOptIn", "CalendarBookingsDisabled"}
 
 func featureJSON(code string) J {
 	return J{"Code": code, "Type": "boolean", "Global": false, "DefaultValue": false, "Value": false,

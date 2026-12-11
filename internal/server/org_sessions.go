@@ -1,0 +1,309 @@
+package server
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"net/http"
+	"sync"
+	"time"
+
+	"github.com/naifqarni/vaultdrive/internal/store"
+)
+
+// Session rules of organizations, and an administrator's view of a
+// member's sessions (docs/org-sessions.md).
+//
+// An organization's administrator can shorten how long its members stay
+// signed in: a session lifetime (hours from sign-in, whatever the client
+// does) and an idle timeout (minutes without a request). Both only tighten
+// the server's own limits (Config.SessionMaxAge, Config.SessionIdleTimeout);
+// zero leaves the server's limit. A session past either ends on its next
+// request or refresh, which then answers 401, and the end is written to the
+// organization's audit log.
+//
+// The administrator can also list a member's sessions (client, sign-in
+// time, last use) and sign out one of them, next to the existing "sign out
+// of all sessions".
+
+const (
+	maxSessionPolicyHours   = 180 * 24 // the server's default lifetime
+	minSessionPolicyHours   = 1
+	maxSessionIdleMinutes   = 90 * 24 * 60
+	minSessionIdleMinutes   = 5
+	sessionPolicyTTL        = 10 * time.Second
+	sessionLastSeenInterval = time.Minute // how often a session's last use is written
+)
+
+type orgSessionPolicy struct {
+	maxAgeHours int64
+	idleMinutes int64
+	updated     int64
+	updatedBy   string
+}
+
+type sessionPolicyCache struct {
+	mu       sync.Mutex
+	policies map[string]sessionPolicyEntry
+}
+
+type sessionPolicyEntry struct {
+	p      orgSessionPolicy
+	loaded time.Time
+}
+
+// sessionPolicyOf is the tenant's session rules, from a cache that lives a
+// few seconds so that most requests cost no query.
+func (s *Server) sessionPolicyOf(ctx context.Context, tenant string) (orgSessionPolicy, error) {
+	pc := &s.sessionPolicies
+	pc.mu.Lock()
+	if e, ok := pc.policies[tenant]; ok && time.Since(e.loaded) < sessionPolicyTTL {
+		pc.mu.Unlock()
+		return e.p, nil
+	}
+	pc.mu.Unlock()
+	p, err := loadSessionPolicy(ctx, s.st.DB, tenant)
+	if err != nil {
+		return p, err
+	}
+	pc.mu.Lock()
+	if pc.policies == nil {
+		pc.policies = map[string]sessionPolicyEntry{}
+	}
+	pc.policies[tenant] = sessionPolicyEntry{p, time.Now()}
+	pc.mu.Unlock()
+	return p, nil
+}
+
+func (s *Server) forgetSessionPolicy(tenant string) {
+	s.sessionPolicies.mu.Lock()
+	delete(s.sessionPolicies.policies, tenant)
+	s.sessionPolicies.mu.Unlock()
+}
+
+type rowQuerier interface {
+	QueryRowContext(context.Context, string, ...any) *sql.Row
+}
+
+func loadSessionPolicy(ctx context.Context, q rowQuerier, tenant string) (orgSessionPolicy, error) {
+	var p orgSessionPolicy
+	err := q.QueryRowContext(ctx, `SELECT max_age_hours, idle_minutes, updated, updated_by FROM org_session_policies WHERE org_id=?`, tenant).
+		Scan(&p.maxAgeHours, &p.idleMinutes, &p.updated, &p.updatedBy)
+	if errors.Is(err, sql.ErrNoRows) {
+		return orgSessionPolicy{}, nil
+	}
+	return p, err
+}
+
+// sessionLimits are the lifetime and idle timeout that apply to a session
+// of the tenant: the server's, or the organization's where shorter.
+func (s *Server) sessionLimits(p orgSessionPolicy) (maxAge, idle time.Duration) {
+	maxAge, idle = s.sessionMaxAge(), s.sessionIdle()
+	if d := time.Duration(p.maxAgeHours) * time.Hour; d > 0 && d < maxAge {
+		maxAge = d
+	}
+	if d := time.Duration(p.idleMinutes) * time.Minute; d > 0 && d < idle {
+		idle = d
+	}
+	return maxAge, idle
+}
+
+// sessionState is what authenticate reads of a session for its rules.
+type sessionState struct {
+	created, lastSeen, rotatedAt int64
+}
+
+// checkSessionPolicy ends a session that the organization's rules have
+// expired, and writes when it was last used. It returns the error the
+// request gets, if any.
+func (s *Server) checkSessionPolicy(c *ctx, uid, userID, tenant string, st sessionState) error {
+	now := s.now()
+	if tenant != "" && tenant != userID {
+		p, err := s.sessionPolicyOf(c.Context(), tenant)
+		if err != nil {
+			return err
+		}
+		if p.maxAgeHours > 0 || p.idleMinutes > 0 {
+			maxAge, idle := s.sessionLimits(p)
+			var reason string
+			switch {
+			case time.Unix(st.created, 0).Add(maxAge).Before(now):
+				reason = "lifetime"
+			case time.Unix(max(st.created, st.rotatedAt, st.lastSeen), 0).Add(idle).Before(now):
+				reason = "idle"
+			}
+			if reason != "" {
+				s.m.sessionsEnded.With("org_" + reason).Inc()
+				if err := s.endSession(c, uid, false); err != nil {
+					return err
+				}
+				c.userID, c.uid = userID, uid
+				s.auditEvent(c, tenant, "auth.session_policy_end", "reason="+reason)
+				c.userID, c.uid = "", ""
+				return errf(http.StatusUnauthorized, 401, "Invalid access token")
+			}
+		}
+	}
+	if now.Unix()-st.lastSeen >= int64(sessionLastSeenInterval/time.Second) {
+		if _, err := s.st.DB.ExecContext(c.Context(), `UPDATE sessions SET last_seen=? WHERE uid=?`, now.Unix(), uid); err != nil {
+			s.log.Warn("session last seen", "err", err)
+		}
+	}
+	return nil
+}
+
+// refreshLimits are the limits a refresh of the session applies, read in
+// the refresh's transaction.
+func (s *Server) refreshLimits(ctx context.Context, tx *sql.Tx, table, uid string) (maxAge, idle time.Duration, lastSeen int64, err error) {
+	maxAge, idle = s.sessionMaxAge(), s.sessionIdle()
+	if table != "sessions" {
+		return maxAge, idle, 0, nil
+	}
+	var tenant, userID string
+	err = tx.QueryRowContext(ctx, `SELECT u.tenant_id, u.id, s.last_seen FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.uid=?`, uid).
+		Scan(&tenant, &userID, &lastSeen)
+	if errors.Is(err, sql.ErrNoRows) {
+		return maxAge, idle, 0, nil
+	}
+	if err != nil || tenant == "" || tenant == userID {
+		return maxAge, idle, lastSeen, err
+	}
+	p, err := loadSessionPolicy(ctx, tx, tenant)
+	if err != nil {
+		return maxAge, idle, lastSeen, err
+	}
+	maxAge, idle = s.sessionLimits(p)
+	return maxAge, idle, lastSeen, nil
+}
+
+func (s *Server) orgSessionRoutes() {
+	s.handle("GET /core/v4/organizations/session-policy", true, s.getSessionPolicy)
+	s.handle("PUT /core/v4/organizations/session-policy", true, s.putSessionPolicy)
+	for _, p := range []string{"/members", "/core/v4/members"} {
+		s.handle("GET "+p+"/{id}/sessions", true, s.listMemberSessions)
+		s.handle("DELETE "+p+"/{id}/sessions/{uid}", true, s.revokeMemberSession)
+	}
+}
+
+func sessionPolicyJSON(p orgSessionPolicy, s *Server) J {
+	maxAge, idle := s.sessionMaxAge(), s.sessionIdle()
+	return J{
+		"MaxSessionHours":          p.maxAgeHours,
+		"IdleTimeoutMinutes":       p.idleMinutes,
+		"ServerMaxSessionHours":    int64(maxAge / time.Hour),
+		"ServerIdleTimeoutMinutes": int64(idle / time.Minute), // the unit of IdleTimeoutMinutes
+		"UpdateTime":               p.updated,
+	}
+}
+
+func (s *Server) getSessionPolicy(c *ctx) (J, error) {
+	m, err := c.requireOrgAdmin()
+	if err != nil {
+		return nil, err
+	}
+	p, err := loadSessionPolicy(c.Context(), s.st.DB, m.id)
+	if err != nil {
+		return nil, err
+	}
+	return J{"SessionPolicy": sessionPolicyJSON(p, s)}, nil
+}
+
+func (s *Server) putSessionPolicy(c *ctx) (J, error) {
+	var req struct{ MaxSessionHours, IdleTimeoutMinutes *int64 }
+	if err := c.body(&req); err != nil {
+		return nil, errBadInput
+	}
+	if req.MaxSessionHours == nil && req.IdleTimeoutMinutes == nil {
+		return nil, errBadInput
+	}
+	m, err := c.requireOrgAdmin()
+	if err != nil {
+		return nil, err
+	}
+	p, err := loadSessionPolicy(c.Context(), s.st.DB, m.id)
+	if err != nil {
+		return nil, err
+	}
+	if v := req.MaxSessionHours; v != nil {
+		if *v != 0 && (*v < minSessionPolicyHours || *v > maxSessionPolicyHours) {
+			return nil, errf(http.StatusUnprocessableEntity, codeInvalidValue, "Session lifetime must be between 1 hour and 180 days, or 0 for the server's")
+		}
+		p.maxAgeHours = *v
+	}
+	if v := req.IdleTimeoutMinutes; v != nil {
+		if *v != 0 && (*v < minSessionIdleMinutes || *v > maxSessionIdleMinutes) {
+			return nil, errf(http.StatusUnprocessableEntity, codeInvalidValue, "Idle timeout must be between 5 minutes and 90 days, or 0 for the server's")
+		}
+		p.idleMinutes = *v
+	}
+	p.updated, p.updatedBy = store.Now(), c.userID
+	if _, err := s.st.DB.ExecContext(c.Context(), `INSERT INTO org_session_policies(org_id, max_age_hours, idle_minutes, updated, updated_by) VALUES(?,?,?,?,?)
+		ON CONFLICT(org_id) DO UPDATE SET max_age_hours=excluded.max_age_hours, idle_minutes=excluded.idle_minutes,
+		updated=excluded.updated, updated_by=excluded.updated_by`, m.id, p.maxAgeHours, p.idleMinutes, p.updated, p.updatedBy); err != nil {
+		return nil, err
+	}
+	s.forgetSessionPolicy(m.id)
+	return J{"SessionPolicy": sessionPolicyJSON(p, s)}, nil
+}
+
+// listMemberSessions lists a member's sessions for an administrator of the
+// organization.
+func (s *Server) listMemberSessions(c *ctx) (J, error) {
+	_, r, err := c.memberOf(c.r.PathValue("id"), true)
+	if err != nil {
+		return nil, err
+	}
+	out := []J{}
+	if !r.userID.Valid {
+		return J{"Sessions": out}, nil
+	}
+	rows, err := s.st.DB.QueryContext(c.Context(), `SELECT s.uid, s.created, s.last_seen, s.rotated_at, COALESCE(i.parent_uid,''), COALESCE(i.app_version,'')
+		FROM sessions s LEFT JOIN session_info i ON i.uid=s.uid WHERE s.user_id=? ORDER BY s.created DESC`, r.userID.String)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var uid, parent, appVersion string
+		var created, lastSeen, rotated int64
+		if err := rows.Scan(&uid, &created, &lastSeen, &rotated, &parent, &appVersion); err != nil {
+			return nil, err
+		}
+		clientID, name := clientName(s.brand(), appVersion)
+		revocable := 1
+		if uid == c.uid {
+			revocable = 0 // the administrator's own session: sign out instead
+		}
+		out = append(out, J{
+			"UID": uid, "CreateTime": created, "LastUsedTime": max(created, rotated, lastSeen),
+			"ClientID": clientID, "LocalizedClientName": name, "MemberID": r.id,
+			"Revocable": revocable, "Current": uid == c.uid, "ParentUID": nilIfEmpty(parent),
+		})
+	}
+	return J{"Sessions": out}, rows.Err()
+}
+
+// revokeMemberSession signs a member out of one session.
+func (s *Server) revokeMemberSession(c *ctx) (J, error) {
+	_, r, err := c.memberOf(c.r.PathValue("id"), true)
+	if err != nil {
+		return nil, err
+	}
+	uid := c.r.PathValue("uid")
+	notFound := errf(http.StatusUnprocessableEntity, codeNotExists, "Session not found")
+	if !r.userID.Valid || uid == c.uid {
+		return nil, notFound
+	}
+	var n int
+	if err := s.st.DB.QueryRowContext(c.Context(), `SELECT COUNT(*) FROM sessions WHERE uid=? AND user_id=?`, uid, r.userID.String).Scan(&n); err != nil {
+		return nil, err
+	}
+	if n == 0 {
+		return nil, notFound
+	}
+	if err := s.endSession(c, uid, true); err != nil {
+		return nil, err
+	}
+	s.m.sessionsEnded.With("revoked").Inc()
+	return J{}, nil
+}

@@ -1,20 +1,20 @@
 # vaultdrive Chat
 
 End-to-end encrypted team chat for vaultdrive: a [Matrix](https://matrix.org) homeserver
-(Synapse) and Element Web, skinned as vaultdrive, signed in through the same Keycloak realm as
-Drive. Design and reasons: the "vaultdrive Chat: design note".
+(Synapse) and Element Web, skinned as vaultdrive, signed in with the Drive account (Drive hands chat a one-minute JWT; see
+docs/chat.md). Company SSO (Keycloak) is an optional second way in, off by default: see "Company SSO" below. Design and reasons: the "vaultdrive Chat: design note".
 
 | Piece | What | Where |
 | --- | --- | --- |
-| `synapse` | Synapse v1.167.0, client API only, no federation, SSO only | `synapse/homeserver.yaml.in` |
+| `synapse` | Synapse v1.167.0, client API only, no federation, no passwords | `synapse/homeserver.yaml.in` |
 | `db` | Postgres 17, small buffers | `compose.yaml` |
 | `element` | Element Web v1.12.36 with the vaultdrive theme, logo and config | `element/` |
 | Gateway vhost | `/_matrix`, `/_synapse/client` to Synapse, the rest to Element; federation paths 404 | `gateway/chat.conf.template` |
-| Keycloak client | `vaultdrive-chat` in the `vaultdrive` realm | `keycloak/create-client.sh` |
+| Keycloak client (optional) | `vaultdrive-chat` in the `vaultdrive` realm, only for company SSO | `keycloak/create-client.sh` |
 | Workspace | `#vaultdrive` space and encrypted `#general`, owned by `@vaultdrive` | `scripts/bootstrap.py` |
 | Smoke test | Two people sign in, talk in #general and a DM; the server holds only ciphertext | `e2e/chat-smoke.cjs` |
 
-Everyone who signs in is joined to the workspace space and `#general` (`auto_join_rooms`).
+Each organization gets its own space and `#general`, made by the Drive server with every enabled member joined (`internal/server/chat_org.go`; Drive needs `VAULTDRIVE_CHAT_ADMIN_URL`, `VAULTDRIVE_CHAT_ADMIN_TOKEN` = the bot token in `data/bot-token`, and `VAULTDRIVE_CHAT_SERVER_NAME`). People find only those they share a room with (`search_all_users: false`).
 Every room and DM is encrypted by default (`encryption_enabled_by_default_for_room_type: all`).
 
 ## Install (RanLab server)
@@ -28,8 +28,7 @@ mkdir -p /opt/vaultdrive-chat && cd /opt/vaultdrive-chat
 # copy this folder here (deploy/chat from the repo)
 cp .env.example .env && chmod 600 .env
 # fill CHAT_HOST=chat.ranlab.dev, DRIVE_URL=https://drive.ranlab.dev, the four secrets
-# (openssl rand -hex 32), OIDC_ISSUER=https://sso.ranlab.dev/realms/vaultdrive
-./keycloak/create-client.sh https://chat.ranlab.dev | tail -1     # -> OIDC_CLIENT_SECRET in .env
+# (openssl rand -hex 32). Leave OIDC_ISSUER empty unless you want company SSO (below).
 ./scripts/render.sh                  # data/homeserver.yaml
 ./scripts/install-element.sh         # element/webroot
 docker compose run --rm --no-deps --user 991:991 --entrypoint python synapse \
@@ -44,9 +43,42 @@ cp gateway/chat.conf.template /opt/nextcloud/zt/nginx/templates/vaultdrive-chat.
 docker exec nextcloud-gateway-1 sh -c 'cp /etc/nginx/templates/vaultdrive-chat.conf.template /etc/nginx/conf.d/vaultdrive-chat.conf && nginx -t && nginx -s reload'
 ```
 
+## Company SSO (optional, off by default)
+
+People sign in to chat with their Drive account, and Drive decides who gets which chat
+account: never the admin bot's, not a suspended or removed person's, not a name someone else
+held before. Company SSO is a second door that skips all of that: Synapse signs a Keycloak
+user in to the chat account named after their `preferred_username` (`allow_existing_users`),
+whatever Drive thinks of them. A realm user called `vaultdrive` would be the admin bot; one
+with a colleague's name would be that colleague.
+
+So it is off unless `OIDC_ISSUER` is set in `.env`: `render.sh` then leaves `oidc_providers`
+and `sso` out of `homeserver.yaml`, and the sign-in page does not offer it. Turn it on only
+when every user of the realm is the same person as the Drive account of that name, nobody can
+register in the realm or change their own username, and no realm user is named like the bot:
+
+```sh
+# .env: OIDC_ISSUER=https://sso.ranlab.dev/realms/vaultdrive
+./keycloak/create-client.sh https://chat.ranlab.dev | tail -1     # -> OIDC_CLIENT_SECRET in .env
+./scripts/render.sh && ./scripts/install-element.sh && docker compose restart synapse
+```
+
+To turn it off on a server that has it: empty `OIDC_ISSUER`, then the same three commands.
+People keep their accounts and sign in through Drive.
+
 Synapse reaches Keycloak at its public address (`https://sso.ranlab.dev`). If the container
 cannot reach the server's own public IP, add `extra_hosts: ["sso.ranlab.dev:host-gateway"]`
 to the `synapse` service.
+
+## Backup and restore
+
+```sh
+./scripts/backup.sh /root/backups/chat/$(date -u +%Y%m%dT%H%M%SZ)   # database, data/, .env
+./scripts/restore.sh /root/backups/chat/<that dir> [-replace]
+```
+
+The runbook, a test restore beside the live stack and restore times are in
+[docs/backup-drill.md](../../docs/backup-drill.md).
 
 ## Test
 
@@ -78,12 +110,28 @@ rm /opt/nextcloud/zt/nginx/templates/vaultdrive-chat.conf.template
 docker exec nextcloud-gateway-1 sh -c 'rm /etc/nginx/conf.d/vaultdrive-chat.conf && nginx -s reload'
 cd /opt/vaultdrive-chat && docker compose down          # add -v to delete the database
 docker exec nextcloud-certbot-1 certbot delete --cert-name vaultdrive-chat
-# Keycloak: delete client vaultdrive-chat in realm vaultdrive
+# Keycloak, if company SSO was on: delete client vaultdrive-chat in realm vaultdrive
 ```
+
+## Inside Drive, and one set of keys
+
+Drive's sidebar has a Chat entry whose page frames this Element ([docs/chat.md](../../docs/chat.md)).
+`element/vaultdrive/vaultdrive-keys.js` (loaded by index.html) asks Drive for the person's
+Matrix recovery key over `postMessage`; the first time, it makes one and gives it to Drive to
+keep, encrypted to the Drive user key (`/drive/v2/chat/recovery`). Any later browser is then
+verified and reads its message backup with no prompt. Opened on its own, chat behaves like
+plain Element.
+
+Drive sign-in: put the same random value in chat's `.env` as `CHAT_JWT_SECRET` and in Drive's
+environment as `VAULTDRIVE_CHAT_SECRET` (`openssl rand -hex 32`), run `./scripts/render.sh`,
+`./scripts/install-element.sh` and restart synapse.
+
+With company SSO on, for the Keycloak sign-in page to show inside Drive's frame, run once:
+`./keycloak/allow-drive-frame.sh https://drive.ranlab.dev`.
 
 ## Not yet
 
-- Drive hands the chat recovery key to Element (design note, phase 3). Until then a person
-  who signs in on a second browser is asked to verify it or skip.
-- The Chat entry inside Drive and "Share to chat" (phase 2).
-- One space per vaultdrive organization (phase 4); today everyone shares one workspace.
+- "Share to chat" on Drive files.
+- One space per vaultdrive organization; today everyone shares one workspace.
+- New members can't read #general messages sent before they joined: Matrix shares message
+  keys only with members present at the time.

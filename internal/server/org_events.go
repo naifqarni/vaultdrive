@@ -42,44 +42,56 @@ var orgEventNames = map[string]struct {
 	"account.2fa_disable":             {"Two-factor authentication disabled", 33},
 	"account.2fa_key_add":             {"Security key added", 34},
 	"account.2fa_key_remove":          {"Security key removed", 35},
+	"auth.2fa_required_refused":       {"Refused: two-factor authentication required", 0},
+	"auth.login_two_factor_locked":    {"Sign-in refused: two-factor authentication not set up in time", 0},
 
-	"member.create":                    {"User added", 0},
-	"member.delete":                    {"User removed", 0},
-	"member.invite":                    {"User invited", 0},
-	"member.role_change":               {"User role changed", 0},
-	"member.quota_change":              {"User storage changed", 0},
-	"member.disable":                   {"User disabled", 0},
-	"member.enable":                    {"User enabled", 0},
-	"member.roles_change":              {"User permissions changed", 0},
-	"member.admin_sign_in":             {"Administrator signed in as user", 0},
-	"member.revoke_sessions":           {"User's sessions signed out", 0},
-	"member.unprivatize_request":       {"Asked a user to give the organization access", 0},
-	"member.unprivatize_accept":        {"User gave the organization access", 0},
-	"organization.join":                {"User joined", 0},
-	"organization.leave":               {"User left", 0},
-	"organization.require_2fa":         {"Two-factor authentication required", 0},
-	"organization.require_2fa_off":     {"Two-factor authentication no longer required", 0},
-	"organization.key_activate":        {"Organization key activated", 0},
-	"organization.link_request":        {"Link with another organization requested", 0},
-	"organization.link_accept":         {"Link with another organization accepted", 0},
-	"organization.link_accepted":       {"Other organization accepted the link", 0},
-	"organization.link_remove":         {"Link with another organization removed", 0},
-	"organization.link_removed":        {"Other organization removed the link", 0},
-	"organization.sharing_policy":      {"Sharing outside the organization changed", 0},
-	"organization.guest_create":        {"Guest account created", 0},
-	"organization.guest_remove":        {"Guest account removed", 0},
-	"drive.share_outside_refused":      {"Sharing outside the organization refused", 0},
-	"drive.public_link_refused":        {"Public link refused by the organization's policy", 0},
-	"organization.link_access_revoked": {"Access between unlinked organizations removed", 0},
-	"organization.sso_change":          {"Single sign-on settings changed", 0},
-	"sso.member_converted":             {"User moved to single sign-on", 0},
-	"sso.member_created":               {"User created by single sign-on", 0},
-	"organization.scim_change":         {"User provisioning (SCIM) settings changed", 0},
-	"scim.user_provision":              {"User provisioned by the identity provider", 0},
-	"scim.user_deactivate":             {"User deactivated by the identity provider", 0},
-	"scim.user_reactivate":             {"User reactivated by the identity provider", 0},
-	"scim.user_remove":                 {"User removed by the identity provider", 0},
-	"organization.report_export":       {"Report downloaded", 0},
+	"member.create":                       {"User added", 0},
+	"member.delete":                       {"User removed", 0},
+	"member.invite":                       {"User invited", 0},
+	"member.role_change":                  {"User role changed", 0},
+	"member.quota_change":                 {"User storage changed", 0},
+	"member.disable":                      {"User disabled", 0},
+	"member.enable":                       {"User enabled", 0},
+	"member.roles_change":                 {"User permissions changed", 0},
+	"member.admin_sign_in":                {"Administrator signed in as user", 0},
+	"member.revoke_sessions":              {"User's sessions signed out", 0},
+	"member.unprivatize_request":          {"Asked a user to give the organization access", 0},
+	"member.unprivatize_accept":           {"User gave the organization access", 0},
+	"organization.join":                   {"User joined", 0},
+	"organization.leave":                  {"User left", 0},
+	"organization.require_2fa":            {"Two-factor authentication required", 0},
+	"organization.require_2fa_off":        {"Two-factor authentication no longer required", 0},
+	"organization.key_activate":           {"Organization key activated", 0},
+	"organization.link_request":           {"Link with another organization requested", 0},
+	"organization.link_accept":            {"Link with another organization accepted", 0},
+	"organization.link_accepted":          {"Other organization accepted the link", 0},
+	"organization.link_remove":            {"Link with another organization removed", 0},
+	"organization.link_removed":           {"Other organization removed the link", 0},
+	"organization.sharing_policy":         {"Sharing outside the organization changed", 0},
+	"organization.guest_create":           {"Guest account created", 0},
+	"organization.guest_remove":           {"Guest account removed", 0},
+	"drive.share_outside_refused":         {"Sharing outside the organization refused", 0},
+	"drive.public_link_refused":           {"Public link refused by the organization's policy", 0},
+	"organization.link_access_revoked":    {"Access between unlinked organizations removed", 0},
+	"organization.sso_change":             {"Single sign-on settings changed", 0},
+	"sso.member_converted":                {"User moved to single sign-on", 0},
+	"sso.member_created":                  {"User created by single sign-on", 0},
+	"organization.scim_change":            {"User provisioning (SCIM) settings changed", 0},
+	"scim.user_provision":                 {"User provisioned by the identity provider", 0},
+	"scim.user_deactivate":                {"User deactivated by the identity provider", 0},
+	"scim.user_reactivate":                {"User reactivated by the identity provider", 0},
+	"scim.user_remove":                    {"User removed by the identity provider", 0},
+	"organization.report_export":          {"Report downloaded", 0},
+	"member.rename":                       {"User renamed", 0},
+	"organization.outside_access_removed": {"Outside access removed by a stricter sharing policy", 0},
+	"member.two_factor_grace":             {"User given a new period to set up two-factor authentication", 0},
+	"organization.legal_hold_place":       {"Legal hold placed", 0},
+	"organization.legal_hold_release":     {"Legal hold released", 0},
+	"organization.networks_change":        {"Allowed networks changed", 0},
+	"auth.network_refused":                {"Access refused from a network outside the allowed list", 0},
+	"member.revoke_session":               {"User signed out of one session", 0},
+	"organization.session_policy":         {"Session rules changed", 0},
+	"auth.session_policy_end":             {"Session ended by the session rules", 0},
 
 	"drive.org_volume_create":   {"Shared drive created", 0},
 	"drive.share_create":        {"Item shared", 0},
@@ -98,12 +110,37 @@ var orgEventNames = map[string]struct {
 	"drive.file_print":          {"File printed", 0},
 
 	"organization.watermark_change": {"Organization watermark changed", 0},
+	"organization.rename":           {"Organization renamed", 0},
+	"organization.logo_change":      {"Organization logo changed", 0},
+	"organization.logo_remove":      {"Organization logo removed", 0},
+	"organization.settings_change":  {"Organization settings changed", 0},
+	"drive.org_volume_rename":       {"Shared drive renamed", 0},
+	"drive.org_volume_delete":       {"Shared drive deleted", 0},
+
+	"drive.public_link_emails_change": {"People who may open a public link changed", 0},
+	"drive.public_link_code_sent":     {"Public link code sent", 0},
+	"drive.public_link_code_verified": {"Public link code entered", 0},
+	"drive.public_link_code_failed":   {"Wrong public link code entered", 0},
+	"drive.public_link_code_refused":  {"Public link code refused to an address not on the list", 0},
+	"organization.audit_export":       {"Audit log downloaded", 0},
+	"organization.audit_retention":    {"Audit log retention changed", 0},
 
 	"operator.org_create":        {"Organization created by the server operator", 0},
 	"operator.org_invite_resent": {"Administrator's invitation sent again by the server operator", 0},
 	"operator.org_limits":        {"Limits changed by the server operator", 0},
 	"operator.org_sso":           {"Single sign-on set by the server operator", 0},
 	"operator.org_sso_removed":   {"Single sign-on removed by the server operator", 0},
+
+	"operator.org_suspend":        {"Organization suspended by the server operator", 0},
+	"operator.org_unsuspend":      {"Organization unsuspended by the server operator", 0},
+	"operator.org_domain":         {"Custom domain set by the server operator", 0},
+	"operator.org_domain_check":   {"Custom domain checked by the server operator", 0},
+	"operator.org_domain_removed": {"Custom domain removed by the server operator", 0},
+	"operator.user_suspend":       {"User suspended by the server operator", 0},
+	"operator.user_unsuspend":     {"User unsuspended by the server operator", 0},
+	"operator.user_quota":         {"User storage changed by the server operator", 0},
+	"operator.user_delete":        {"User deleted by the server operator", 0},
+	"operator.org_networks_off":   {"Allowed networks turned off by the server operator", 0},
 }
 
 // orgEventName is the name of an action, also of one added after this list.
@@ -127,19 +164,21 @@ func (s *Server) orgEventRoutes() {
 	s.handle("GET /account/organization/events/organization/event-types", true, s.orgEventTypes)
 	s.rawRoute("GET /account/organization/events/export/organization", s.exportOrgEvents)
 	s.handle("GET /account/organization/events/auth", true, s.listOrgAuthEvents)
+	s.handle("GET /account/organization/events/integrity", true, s.orgAuditIntegrity)
 	s.handle("PUT /core/v4/organizations/settings/logauth", true, s.setOrgLogAuth)
+	s.handle("PUT /core/v4/organizations/settings/audit-retention", true, s.setOrgAuditRetention)
 	s.handle("DELETE /logs/organization/auth", true, func(c *ctx) (J, error) {
 		if _, err := c.requireOrgAdmin(); err != nil {
 			return nil, err
 		}
-		return nil, errf(http.StatusUnprocessableEntity, codeNotAllowed, "The audit log of an organization cannot be wiped. Entries are removed when they pass the server's retention time.")
+		return nil, errf(http.StatusUnprocessableEntity, codeNotAllowed, "The audit log of an organization cannot be wiped. Entries are removed when they pass the organization's retention time.")
 	})
 }
 
 // setOrgLogAuth is the Activity monitor's switch. The log is always kept,
 // so turning it on changes nothing and turning it off is refused.
 func (s *Server) setOrgLogAuth(c *ctx) (J, error) {
-	org, err := c.requireOrgAdmin()
+	org, err := c.requireOrgAdminFor("account.security_policy.update")
 	if err != nil {
 		return nil, err
 	}
@@ -189,20 +228,26 @@ func orgEventQuery(c *ctx, orgID string, actions []string) (string, []any) {
 	return where, args
 }
 
-const orgEventFrom = ` FROM audit_events e LEFT JOIN users u ON u.id=e.actor_user
-	LEFT JOIN addresses a ON a.user_id=e.actor_user AND a.ord=(SELECT MIN(ord) FROM addresses WHERE user_id=e.actor_user)`
+// orgEventFrom names each event's actor as they were when they acted
+// (actor_email, actor_name, 20261211030000_audit_actor.sql). Events from
+// before that record carry no name; they are named from the account only
+// while it is still in the organization, never from what a person who left
+// is called now, elsewhere.
+const orgEventFrom = ` FROM audit_events e LEFT JOIN users u ON u.id=e.actor_user AND u.tenant_id=e.tenant_id
+	LEFT JOIN addresses a ON a.user_id=u.id AND a.ord=(SELECT MIN(ord) FROM addresses WHERE user_id=u.id)`
 
 func (s *Server) orgEventRows(c *ctx, where string, args []any, asc bool, limit, offset int) ([]orgEventRow, int64, error) {
 	var total int64
-	if err := s.st.DB.QueryRowContext(c.Context(), `SELECT COUNT(*)`+orgEventFrom+where, args...).Scan(&total); err != nil {
+	if err := c.db().QueryRowContext(c.Context(), `SELECT COUNT(*)`+orgEventFrom+where, args...).Scan(&total); err != nil {
 		return nil, 0, err
 	}
 	order := ` ORDER BY e.id DESC`
 	if asc {
 		order = ` ORDER BY e.id`
 	}
-	rows, err := s.st.DB.QueryContext(c.Context(), `SELECT e.time, e.action, e.target, e.client_ip, COALESCE(a.email,''),
-		COALESCE(NULLIF(u.display_name,''), u.name, '')`+orgEventFrom+where+order+` LIMIT ? OFFSET ?`, append(args, limit, offset)...)
+	rows, err := c.db().QueryContext(c.Context(), `SELECT e.time, e.action, e.target,
+		CASE WHEN e.actor_outside=1 THEN '' ELSE e.client_ip END, COALESCE(NULLIF(e.actor_email,''), a.email, ''),
+		COALESCE(NULLIF(e.actor_name,''), NULLIF(u.display_name,''), u.name, '')`+orgEventFrom+where+order+` LIMIT ? OFFSET ?`, append(args, limit, offset)...)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -269,7 +314,7 @@ func (s *Server) nameOrgEventTargets(c *ctx, orgID string, rows []orgEventRow) {
 			}
 			id, _, _ := strings.Cut(strings.TrimPrefix(r.target, key), ",")
 			var email sql.NullString
-			err := s.st.DB.QueryRowContext(c.Context(), `SELECT COALESCE((SELECT email FROM addresses WHERE user_id=m.user_id ORDER BY ord LIMIT 1), m.invite_email)
+			err := c.db().QueryRowContext(c.Context(), `SELECT COALESCE((SELECT email FROM addresses WHERE user_id=m.user_id ORDER BY ord LIMIT 1), m.invite_email)
 				FROM org_members m WHERE m.id=? AND m.org_id=?`, id, orgID).Scan(&email)
 			if err == nil && email.String != "" {
 				rows[i].target = email.String
@@ -294,7 +339,7 @@ func (r orgEventRow) actor() (email, name string) {
 }
 
 func (s *Server) listOrgEvents(c *ctx) (J, error) {
-	org, err := c.requireOrgAdmin()
+	org, err := c.requireOrgAdminFor("account.activity_log.read")
 	if err != nil {
 		return nil, err
 	}
@@ -312,7 +357,7 @@ func (s *Server) listOrgEvents(c *ctx) (J, error) {
 }
 
 func (s *Server) orgEventTypes(c *ctx) (J, error) {
-	if _, err := c.requireOrgAdmin(); err != nil {
+	if _, err := c.requireOrgAdminFor("account.activity_log.read"); err != nil {
 		return nil, err
 	}
 	items := []J{}
@@ -332,9 +377,17 @@ func (s *Server) exportOrgEvents(c *ctx) {
 		s.writeErr(c.w, c.r, err)
 		return
 	}
-	org, err := c.requireOrgAdmin()
+	org, err := c.requireOrgAdminFor("account.activity_log.export")
 	if err != nil {
 		s.writeErr(c.w, c.r, err)
+		return
+	}
+	// Downloading the log is itself recorded.
+	format := strings.ToLower(c.r.URL.Query().Get("Format"))
+	s.appendAudit(c.Context(), auditRecord{tenant: org.id, user: c.userID, session: c.uid, action: "organization.audit_export",
+		target: "format=" + map[bool]string{true: "jsonl", false: "csv"}[format == "jsonl"], ip: s.clientIP(c.r)})
+	if format == "jsonl" {
+		s.exportOrgEventsJSON(c, org.id)
 		return
 	}
 	rows, total, err := s.orgEvents(c, org.id, orgEventsExportMax, 0)
@@ -369,7 +422,7 @@ func csvSafe(v string) string {
 // listOrgAuthEvents is the Accounts tab: sign-ins and security changes of
 // the members whose addresses are in Emails[].
 func (s *Server) listOrgAuthEvents(c *ctx) (J, error) {
-	org, err := c.requireOrgAdmin()
+	org, err := c.requireOrgAdminFor("account.activity_log.read")
 	if err != nil {
 		return nil, err
 	}

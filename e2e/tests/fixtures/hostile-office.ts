@@ -82,6 +82,15 @@ const edit = (files: Map<string, Buffer>, name: string, f: (text: string) => str
 
 const rel = (id: string, type: string, target: string) =>
     `<Relationship Id="${id}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/${type}" Target="${target}" TargetMode="External"/>`;
+// The same link spelled the other ways XML allows, which a reader takes for the same thing: single
+// quotes, a character reference, an entity, a ">" inside a value, and an address with no
+// TargetMode at all.
+const relSingleQuotes = (id: string, type: string, target: string) =>
+    `<Relationship Id='${id}' Type='http://schemas.openxmlformats.org/officeDocument/2006/relationships/${type}' Target='${target}' TargetMode='External'/>`;
+const relCharRef = (id: string, type: string, target: string) =>
+    `<Relationship Id="${id}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/${type}" Target="${target}?a>b" TargetMode="&#69;xternal"/>`;
+const relNoMode = (id: string, type: string, target: string) =>
+    `<Relationship Id="${id}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/${type}" Target="${target}"/>`;
 const addRels = (text: string, rels: string) => text.replace('</Relationships>', `${rels}</Relationships>`);
 
 // A 1x1 picture whose bytes are not in the file but at an external address (r:link).
@@ -97,7 +106,14 @@ const linkedPicture = (relId: string) =>
 export const hostileFiles = (canary: string, marker: string) => {
     const docx = unzip(readFileSync(join(templates, 'blank.docx')));
     edit(docx, 'word/_rels/document.xml.rels', (t) =>
-        addRels(t, rel('rIdCanaryImg', 'image', `${canary}/docx-linked-image.png`) + rel('rIdCanaryLink', 'hyperlink', `${canary}/docx-hyperlink`))
+        addRels(
+            t,
+            rel('rIdCanaryImg', 'image', `${canary}/docx-linked-image.png`) +
+                relSingleQuotes('rIdCanaryImg2', 'image', `${canary}/docx-linked-image-single-quotes.png`) +
+                relCharRef('rIdCanaryImg3', 'image', `${canary}/docx-linked-image-char-ref.png`) +
+                relNoMode('rIdCanaryImg4', 'image', `${canary}/docx-linked-image-no-mode.png`) +
+                rel('rIdCanaryLink', 'hyperlink', `${canary}/docx-hyperlink`)
+        )
     );
     edit(docx, 'word/document.xml', (t) =>
         t.replace(
@@ -106,6 +122,7 @@ export const hostileFiles = (canary: string, marker: string) => {
                 `<w:p><w:r><w:t>${marker}</w:t></w:r></w:p>` +
                 `<w:p><w:hyperlink r:id="rIdCanaryLink"><w:r><w:t>a link</w:t></w:r></w:hyperlink></w:p>` +
                 `<w:p>${linkedPicture('rIdCanaryImg')}</w:p>` +
+                ['rIdCanaryImg2', 'rIdCanaryImg3', 'rIdCanaryImg4'].map((id) => `<w:p>${linkedPicture(id)}</w:p>`).join('') +
                 `<w:p><w:fldSimple w:instr=' INCLUDEPICTURE "${canary}/docx-includepicture.png" \\d '><w:r><w:t>picture</w:t></w:r></w:fldSimple></w:p>` +
                 `<w:p><w:fldSimple w:instr=' INCLUDETEXT "${canary}/docx-includetext.docx" '><w:r><w:t>text</w:t></w:r></w:fldSimple></w:p>`
         )
@@ -138,7 +155,7 @@ export const hostileFiles = (canary: string, marker: string) => {
     edit(pptx, 'ppt/slides/_rels/slide1.xml.rels', (t) =>
         addRels(
             t,
-            rel('rIdCanaryImg', 'image', `${canary}/pptx-linked-image.png`) +
+            relSingleQuotes('rIdCanaryImg', 'image', `${canary}/pptx-linked-image.png`) +
                 rel('rIdCanaryLink', 'hyperlink', `${canary}/pptx-hyperlink`) +
                 rel('rIdCanaryVideo', 'video', `${canary}/pptx-video.mp4`)
         )

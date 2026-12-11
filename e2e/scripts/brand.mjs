@@ -105,34 +105,34 @@ for (const file of files) {
 //    per app: Drive, Docs, Sheets, Calendar, Account) and, for the wordmark variants, the logo's title as
 //    text. The SVG is sized to its text and always laid out left to right, so the wordmark
 //    neither overflows nor runs back over the glyph on a right-to-left page.
-//    The look ("Seal"): a flat jade tile with a white keyhole for Drive, and the same tile with a
+//    The look ("Seal"): a flat accent tile with a white keyhole for Drive, and the same tile with a
 //    page, a grid or a person for the other apps. The wordmark is Manrope, outlined into paths
 //    (brand-wordmark.json) so it does not depend on the fonts the browser has.
-const jade = '#0B7D5E';
+const accent = '#2F64D6'; // the brand's blue, a little softer than pure #2563EB
 const glyphs = {
     drive: {
-        from: jade,
-        to: jade,
+        from: accent,
+        to: accent,
         body: `<path d="M13 15a5 5 0 1 0 10 0a5 5 0 1 0-10 0zM16.2 18.5h3.6l1.2 8h-6z" fill="#fff" />`,
     },
     docs: {
-        from: jade,
-        to: jade,
-        body: `<path d="M11 7.5h9.5l5.5 5.5v15.5H11z" fill="#fff" /><path d="M20.5 7.5V13H26" fill="#CDEBE0" /><path d="M14 17.5h8M14 21h8M14 24.5h5" stroke="${jade}" strokeWidth="1.8" strokeLinecap="round" />`,
+        from: accent,
+        to: accent,
+        body: `<path d="M11 7.5h9.5l5.5 5.5v15.5H11z" fill="#fff" /><path d="M20.5 7.5V13H26" fill="#DCE6FB" /><path d="M14 17.5h8M14 21h8M14 24.5h5" stroke="${accent}" strokeWidth="1.8" strokeLinecap="round" />`,
     },
     sheets: {
-        from: jade,
-        to: jade,
-        body: `<rect x="9.5" y="9.5" width="17" height="17" rx="2" fill="#fff" /><path d="M9.5 15.5h17M9.5 21h17M15.5 9.5v17" stroke="${jade}" strokeWidth="1.8" />`,
+        from: accent,
+        to: accent,
+        body: `<rect x="9.5" y="9.5" width="17" height="17" rx="2" fill="#fff" /><path d="M9.5 15.5h17M9.5 21h17M15.5 9.5v17" stroke="${accent}" strokeWidth="1.8" />`,
     },
     calendar: {
-        from: jade,
-        to: jade,
-        body: `<rect x="9.5" y="11" width="17" height="16" rx="2.5" fill="#fff" /><path d="M9.5 16.5h17" stroke="${jade}" strokeWidth="1.8" /><path d="M14 8.5v4.5M22 8.5v4.5" stroke="#fff" strokeWidth="2.2" strokeLinecap="round" /><rect x="19.5" y="20" width="4" height="4" rx="1" fill="${jade}" />`,
+        from: accent,
+        to: accent,
+        body: `<rect x="9.5" y="11" width="17" height="16" rx="2.5" fill="#fff" /><path d="M9.5 16.5h17" stroke="${accent}" strokeWidth="1.8" /><path d="M14 8.5v4.5M22 8.5v4.5" stroke="#fff" strokeWidth="2.2" strokeLinecap="round" /><rect x="19.5" y="20" width="4" height="4" rx="1" fill="${accent}" />`,
     },
     account: {
-        from: jade,
-        to: jade,
+        from: accent,
+        to: accent,
         body: `<circle cx="18" cy="14" r="5" fill="#fff" /><path d="M9.5 27c.8-4.6 4.3-7 8.5-7s7.7 2.4 8.5 7" fill="#fff" />`,
     },
 };
@@ -348,7 +348,7 @@ for (const [icon, app] of [
         /\{title \? <title>\{title\}<\/title> : null\}[\s\S]*?<\/svg>/,
         `{title ? <title>{title}</title> : null}
                 <g transform={\`scale(\${asset === 'sm' ? 16 / 36 : asset === 'md' ? 24 / 36 : 48 / 36})\`} fill="none">
-                    <rect x="1" y="1" width="34" height="34" rx="9" fill="${jade}" />
+                    <rect x="1" y="1" width="34" height="34" rx="9" fill="${accent}" />
                     ${glyphs[app].body}
                 </g>
             </svg>`
@@ -359,9 +359,9 @@ for (const [icon, app] of [
     write(file, next);
 }
 
-// Docs: its accent is the brand's jade, not Docs' blue, and the start page's picture (Proton's,
+// Docs: its accent is the brand's accent, not Docs' blue, and the start page's picture (Proton's,
 // with "Proton Docs" and "Proton Drive" set in it) is replaced by a plain one in the brand's look.
-patch('applications/docs/src/app/app.scss', '--docs-blue-color: #4695f3;', `--docs-blue-color: ${jade};`, 'Docs accent');
+patch('applications/docs/src/app/app.scss', '--docs-blue-color: #4695f3;', `--docs-blue-color: ${accent};`, 'Docs accent');
 patch('applications/docs/src/app/app.scss', '--primary-rgb: 109 74 255;', '--primary-rgb: 11 125 94;', 'Docs primary');
 patch('applications/docs/src/app/app.scss', '--logo-text-proton-color: #1b1340;', '--logo-text-proton-color: #101614;', 'Docs logo text');
 patch('applications/docs/src/app/app.scss', '--logo-text-product-color: #1b1340;', '--logo-text-product-color: #101614;', 'Docs logo text');
@@ -380,7 +380,7 @@ patch('applications/docs/src/app/app.scss', '--logo-text-product-color: #1b1340;
         }
         const card = (x, y, app, lines) => `<g transform="translate(${x} ${y})">
     <rect width="150" height="190" rx="14" fill="${paper}" stroke="${edge}" />
-    <g transform="translate(16 16) scale(0.9)"><rect x="1" y="1" width="34" height="34" rx="9" fill="${jade}" />${glyphs[app].body.replace(/([a-z])([A-Z])(\w*)=/g, (_, a, b, c) => `${a}-${b.toLowerCase()}${c}=`)}</g>
+    <g transform="translate(16 16) scale(0.9)"><rect x="1" y="1" width="34" height="34" rx="9" fill="${accent}" />${glyphs[app].body.replace(/([a-z])([A-Z])(\w*)=/g, (_, a, b, c) => `${a}-${b.toLowerCase()}${c}=`)}</g>
     ${lines}
 </g>`;
         const docLines = [70, 90, 110, 130, 150].map((y, i) => `<rect x="16" y="${y}" width="${i === 4 ? 70 : 118}" height="8" rx="4" fill="${tint}" />`).join('');
@@ -449,8 +449,8 @@ export const ProtonLoader = ({ className, type = ProtonLoaderType.Default, ...re
             style={{ '--w-custom': '5em' }}
             {...rest}
         >
-            <rect id={tileId} x="1.5" y="1.5" width="53" height="53" rx="14" fill={negative ? '#fff' : '${jade}'} />
-            <path transform="scale(1.5556)" d="${keyhole}" fill={negative ? '${jade}' : '#fff'} />
+            <rect id={tileId} x="1.5" y="1.5" width="53" height="53" rx="14" fill={negative ? '#fff' : '${accent}'} />
+            <path transform="scale(1.5556)" d="${keyhole}" fill={negative ? '${accent}' : '#fff'} />
             <mask id={lightMaskId} style={{ maskType: 'alpha' }}>
                 <use href={\`#\${tileId}\`} />
             </mask>
@@ -504,11 +504,11 @@ for (const app of apps) {
     }
 }
 
-// 5. Accent colour. Proton's violet becomes the brand's jade everywhere the themes use it:
+// 5. Accent colour. Proton's violet becomes the brand's accent everywhere the themes use it:
 //    every colour in the theme stylesheets (and the few other places that hard-code the violet)
-//    whose hue is violet is moved to jade's hue in OKLCH, keeping its lightness and scaling its
+//    whose hue is violet is moved to the brand blue's hue in OKLCH, keeping its lightness and scaling its
 //    chroma, so tints, shades, the dark sidebar and focus rings keep their roles and contrast.
-//    Proton's violet itself lands on jade exactly; other hues (red, amber, blue) are untouched.
+//    Proton's violet itself lands on accent exactly; other hues (red, amber, green, Proton's own blues) are untouched.
 {
     const lin = (c) => (c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4);
     const gam = (c) => (c <= 0.0031308 ? 12.92 * c : 1.055 * c ** (1 / 2.4) - 0.055);
@@ -536,7 +536,7 @@ for (const app of apps) {
     };
     const hex = (h) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16));
     const [L0, C0] = toLch(hex('#6d4aff'));
-    const [Lj, Cj, hj] = toLch(hex(jade));
+    const [Lj, Cj, hj] = toLch(hex(accent));
     const recolor = (rgb) => {
         const [L, C, h] = toLch(rgb);
         if (C < 0.012 || h < 270 || h > 325) {

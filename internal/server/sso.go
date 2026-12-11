@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"crypto/rand"
 	"database/sql"
 	"errors"
@@ -41,13 +42,16 @@ type ssoProvider struct {
 	// required: accounts on the domain that have a password are moved to
 	// the provider too (ssoConverts).
 	required bool
+	// orgSet: the issuer was set by the organization's administrator, not
+	// the operator, so the server reaches it at public addresses only.
+	orgSet bool
 }
 
-const ssoProviderColumns = `org_id, domain, issuer, client_id, client_secret, enabled, required`
+const ssoProviderColumns = `org_id, domain, issuer, client_id, client_secret, enabled, required, org_set`
 
 func scanSSOProvider(row interface{ Scan(...any) error }) (ssoProvider, error) {
 	var p ssoProvider
-	err := row.Scan(&p.orgID, &p.domain, &p.issuer, &p.clientID, &p.clientSecret, &p.enabled, &p.required)
+	err := row.Scan(&p.orgID, &p.domain, &p.issuer, &p.clientID, &p.clientSecret, &p.enabled, &p.required, &p.orgSet)
 	return p, err
 }
 
@@ -76,6 +80,16 @@ func ssoConverts(q querier, p ssoProvider, userID, email string) (bool, error) {
 	var member int
 	err := q.QueryRow(`SELECT COUNT(*) FROM org_members WHERE org_id=? AND user_id=? AND state=1 AND owner=0`, p.orgID, userID).Scan(&member)
 	return member > 0, err
+}
+
+// oidcContext is ctx for the requests to p's provider: limited to public
+// addresses when the organization's administrator set it, unless the
+// operator allows private ones (Config.OIDCAllowPrivate).
+func (s *Server) oidcContext(ctx context.Context, p ssoProvider) context.Context {
+	if p.orgSet && !s.cfg.OIDCAllowPrivate {
+		return oidcPublicOnly(ctx)
+	}
+	return ctx
 }
 
 // passwordRefusedBySSO reports whether an account's password no longer
@@ -114,6 +128,7 @@ func (s *Server) passwordRefusedBySSO(q querier, userID string) (bool, error) {
 func (s *Server) ssoRoutes() {
 	s.rawRoute("GET /auth/sso/callback", s.ssoCallback)
 	s.rawRoute("GET /auth/sso/{token}", s.ssoStart)
+	s.rawRoute("POST /auth/sso/backchannel-logout", s.ssoBackchannelLogout)
 }
 
 // rawRoute registers a route a browser navigates to: no JSON, no session.
@@ -147,12 +162,12 @@ func (s *Server) ssoInfo(c *ctx, username, intent string) (J, error) {
 	// requires single sign-on.
 	var userID string
 	var sso bool
-	err = s.st.DB.QueryRowContext(c.Context(), `SELECT id, sso FROM users WHERE name=?1 OR id IN (SELECT user_id FROM addresses WHERE email=?1)`, email).Scan(&userID, &sso)
+	err = c.db().QueryRowContext(c.Context(), `SELECT id, sso FROM users WHERE name=?1 OR id IN (SELECT user_id FROM addresses WHERE email=?1)`, email).Scan(&userID, &sso)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return nil, err
 	}
 	if err == nil && !sso {
-		converts, err := ssoConverts(s.st.DB, p, userID, email)
+		converts, err := ssoConverts(c.db(), p, userID, email)
 		if err != nil {
 			return nil, err
 		}
@@ -165,7 +180,7 @@ func (s *Server) ssoInfo(c *ctx, username, intent string) (J, error) {
 		guest = c.uid
 	}
 	token := newToken()
-	if _, err := s.st.DB.ExecContext(c.Context(), `INSERT INTO sso_logins(challenge_hash,org_id,email,guest_uid,expires) VALUES(?,?,?,?,?)`,
+	if _, err := c.db().ExecContext(c.Context(), `INSERT INTO sso_logins(challenge_hash,org_id,email,guest_uid,expires) VALUES(?,?,?,?,?)`,
 		hashToken(token), p.orgID, email, guest, s.now().Add(ssoLoginTTL).Unix()); err != nil {
 		return nil, err
 	}
@@ -183,6 +198,16 @@ func (c *ctx) requestOrigin() string {
 	}
 	if p := c.r.Header.Get("X-Forwarded-Proto"); p == "https" || p == "http" {
 		scheme = p
+	}
+	// The Host header is the client's to choose. Use it only when it names
+	// one of this server's own hosts or a verified organization domain;
+	// otherwise the provider's redirect, and the response token after it,
+	// could be sent to a host the client picked.
+	host := hostName(c.r.Host)
+	if c.s.cfg.PublicURL != "" && !c.s.isOwnHost(host) {
+		if _, _, ok := c.s.hostOrgBase(c.r); !ok {
+			return strings.TrimRight(c.s.cfg.PublicURL, "/")
+		}
 	}
 	return scheme + "://" + c.r.Host
 }
@@ -207,7 +232,7 @@ func (s *Server) ssoStart(c *ctx) {
 	var orgID, email string
 	var expires int64
 	var started sql.NullString
-	err := s.st.DB.QueryRowContext(c.Context(), `SELECT org_id, email, expires, state_hash FROM sso_logins WHERE challenge_hash=?`, hash).
+	err := c.db().QueryRowContext(c.Context(), `SELECT org_id, email, expires, state_hash FROM sso_logins WHERE challenge_hash=?`, hash).
 		Scan(&orgID, &email, &expires, &started)
 	if errors.Is(err, sql.ErrNoRows) || (err == nil && (expires < s.now().Unix() || started.Valid)) {
 		s.ssoFail(c, http.StatusBadRequest, "This sign-in link has expired or was already used.")
@@ -217,7 +242,7 @@ func (s *Server) ssoStart(c *ctx) {
 		s.writeErr(c.w, c.r, err)
 		return
 	}
-	p, err := scanSSOProvider(s.st.DB.QueryRowContext(c.Context(), `SELECT `+ssoProviderColumns+` FROM sso_providers WHERE org_id=? AND enabled=1`, orgID))
+	p, err := scanSSOProvider(c.db().QueryRowContext(c.Context(), `SELECT `+ssoProviderColumns+` FROM sso_providers WHERE org_id=? AND enabled=1`, orgID))
 	if errors.Is(err, sql.ErrNoRows) {
 		s.ssoFail(c, http.StatusBadRequest, "Single sign-on was turned off for this organization.")
 		return
@@ -226,14 +251,14 @@ func (s *Server) ssoStart(c *ctx) {
 		s.writeErr(c.w, c.r, err)
 		return
 	}
-	meta, err := s.oidc.discover(c.Context(), p.issuer)
+	meta, err := s.oidc.discover(s.oidcContext(c.Context(), p), p.issuer)
 	if err != nil {
 		s.log.Error("single sign-on: provider unreachable", "org", orgID, "err", err)
 		s.ssoFail(c, http.StatusBadGateway, "The organization's identity provider could not be reached. Try again in a moment, or tell your administrator.")
 		return
 	}
 	state, nonce, verifier, origin := newToken(), newToken(), newToken(), c.requestOrigin()
-	res, err := s.st.DB.ExecContext(c.Context(), `UPDATE sso_logins SET state_hash=?, nonce=?, verifier=?, origin=? WHERE challenge_hash=? AND state_hash IS NULL`,
+	res, err := c.db().ExecContext(c.Context(), `UPDATE sso_logins SET state_hash=?, nonce=?, verifier=?, origin=? WHERE challenge_hash=? AND state_hash IS NULL`,
 		hashToken(state), nonce, verifier, origin, hash)
 	if err != nil {
 		s.writeErr(c.w, c.r, err)
@@ -269,7 +294,7 @@ func (s *Server) ssoCallback(c *ctx) {
 	var orgID, nonce, verifier, origin, guest string
 	var expires int64
 	var done sql.NullString
-	err := s.st.DB.QueryRowContext(c.Context(), `SELECT org_id, nonce, verifier, origin, guest_uid, expires, response_hash FROM sso_logins WHERE state_hash=?`, stateHash).
+	err := c.db().QueryRowContext(c.Context(), `SELECT org_id, nonce, verifier, origin, guest_uid, expires, response_hash FROM sso_logins WHERE state_hash=?`, stateHash).
 		Scan(&orgID, &nonce, &verifier, &origin, &guest, &expires, &done)
 	if errors.Is(err, sql.ErrNoRows) || (err == nil && (expires < s.now().Unix() || done.Valid)) {
 		s.ssoFail(c, http.StatusBadRequest, "This sign-in has expired or was already used.")
@@ -280,11 +305,11 @@ func (s *Server) ssoCallback(c *ctx) {
 		return
 	}
 	if e := q.Get("error"); e != "" {
-		s.st.DB.ExecContext(c.Context(), `DELETE FROM sso_logins WHERE state_hash=?`, stateHash)
+		c.db().ExecContext(c.Context(), `DELETE FROM sso_logins WHERE state_hash=?`, stateHash)
 		s.ssoFail(c, http.StatusForbidden, "The identity provider did not sign you in ("+e+").")
 		return
 	}
-	p, err := scanSSOProvider(s.st.DB.QueryRowContext(c.Context(), `SELECT `+ssoProviderColumns+` FROM sso_providers WHERE org_id=? AND enabled=1`, orgID))
+	p, err := scanSSOProvider(c.db().QueryRowContext(c.Context(), `SELECT `+ssoProviderColumns+` FROM sso_providers WHERE org_id=? AND enabled=1`, orgID))
 	if errors.Is(err, sql.ErrNoRows) {
 		s.ssoFail(c, http.StatusBadRequest, "Single sign-on was turned off for this organization.")
 		return
@@ -293,7 +318,7 @@ func (s *Server) ssoCallback(c *ctx) {
 		s.writeErr(c.w, c.r, err)
 		return
 	}
-	claims, err := s.oidc.exchange(c.Context(), p, q.Get("code"), verifier, ssoRedirectURI(origin), nonce, s.now())
+	claims, err := s.oidc.exchange(s.oidcContext(c.Context(), p), p, q.Get("code"), verifier, ssoRedirectURI(origin), nonce, s.now())
 	if err != nil {
 		s.log.Error("single sign-on: provider answer rejected", "org", orgID, "err", err)
 		s.m.signIns.With("sso_rejected").Inc()
@@ -308,9 +333,14 @@ func (s *Server) ssoCallback(c *ctx) {
 	}
 	token := newToken()
 	var userID string
-	err = s.st.TxContext(c.Context(), func(tx *sql.Tx) error {
+	// The sign-in happens in the organization that set up the provider.
+	err = s.st.TxContext(store.WithScope(c.Context(), store.TenantScope(p.orgID)), func(tx *sql.Tx) error {
 		var err error
 		if userID, err = s.ssoUser(tx, p, email, claims.Name); err != nil {
+			return err
+		}
+		// For back-channel logout, which names the person by subject only.
+		if err := recordSSOSubject(tx, p.orgID, claims.Subject, userID); err != nil {
 			return err
 		}
 		res, err := tx.Exec(`UPDATE sso_logins SET response_hash=?, user_id=?, expires=? WHERE state_hash=? AND response_hash IS NULL`,
@@ -347,15 +377,27 @@ func (s *Server) ssoCallback(c *ctx) {
 // ssoUser finds the account the provider vouched for, or creates it in the
 // provider's organization the first time they sign in.
 func (s *Server) ssoUser(tx *sql.Tx, p ssoProvider, email, name string) (string, error) {
+	// Its accounts are suspended already; this keeps the provider from
+	// making a new one, or moving a password account to it, meanwhile.
+	if off, err := orgSuspended(tx, p.orgID); err != nil || off {
+		if err == nil {
+			err = errOrgSuspended
+		}
+		return "", err
+	}
 	var userID string
 	var sso bool
 	err := tx.QueryRow(`SELECT u.id, u.sso FROM users u WHERE u.id IN (SELECT user_id FROM addresses WHERE email=?)`, email).Scan(&userID, &sso)
 	if err == nil {
-		var member int
-		if err := tx.QueryRow(`SELECT COUNT(*) FROM org_members WHERE org_id=? AND user_id=? AND state=1`, p.orgID, userID).Scan(&member); err != nil {
+		var state int
+		err := tx.QueryRow(`SELECT state FROM org_members WHERE org_id=? AND user_id=?`, p.orgID, userID).Scan(&state)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
 			return "", err
 		}
-		if member == 0 {
+		if err == nil && state == memberStateDisabled {
+			return "", errf(http.StatusForbidden, codeAccountSuspended, errMemberDisabled.Message+".")
+		}
+		if err != nil || state != memberStateEnabled {
 			return "", errf(http.StatusForbidden, codeNotAllowed, "This account signs in with its password, not through the identity provider.")
 		}
 		if !sso {
@@ -375,26 +417,8 @@ func (s *Server) ssoUser(tx *sql.Tx, p ssoProvider, email, name string) (string,
 	if !errors.Is(err, sql.ErrNoRows) {
 		return "", err
 	}
-	// New here. Their keys are made in their browser on this first
-	// sign-in, with a copy for the organization, which needs its key and a
-	// signed identity for the browser to check.
-	var orgKey, fpSig, fpAddr sql.NullString
-	if err := tx.QueryRow(`SELECT private_key, fingerprint_signature, fingerprint_signature_address FROM organizations WHERE id=?`, p.orgID).
-		Scan(&orgKey, &fpSig, &fpAddr); err != nil {
-		return "", err
-	}
-	if !orgKey.Valid || !fpSig.Valid || !fpAddr.Valid {
-		return "", errf(http.StatusForbidden, codeNotAllowed, "The organization is not ready for new members yet: an administrator has to set up its key and identity first.")
-	}
-	var taken int
-	if err := tx.QueryRow(`SELECT COUNT(*) FROM users WHERE name=?`, email).Scan(&taken); err != nil {
-		return "", err
-	}
-	if taken > 0 {
-		return "", errf(http.StatusForbidden, codeNotAllowed, "Another account already uses this address as its name.")
-	}
-	// With provisioning on, the provider decides who gets an account
-	// (scim.go), and names them.
+	// New here. With provisioning on, the provider decides who gets an
+	// account (scim.go), and names them.
 	if provisioned, err := scimAllowsNewMember(tx, p.orgID, email); err != nil {
 		return "", err
 	} else if provisioned != "" {
@@ -408,12 +432,40 @@ func (s *Server) ssoUser(tx *sql.Tx, p ssoProvider, email, name string) (string,
 		}
 		return "", err
 	}
+	userID, _, err = s.provisionSSOMember(tx, p.orgID, email, name, maxSpace, "")
+	return userID, err
+}
+
+// provisionSSOMember makes the account of a person who signs in through the
+// organization's provider. Their keys are made in their browser at their
+// first sign-in, with a copy for the organization, which needs its key and
+// a signed identity for the browser to check. actor is who added them; empty
+// means they did, by signing in. The caller checks the organization's room.
+func (s *Server) provisionSSOMember(tx *sql.Tx, orgID, email, name string, maxSpace int64, actor string) (userID, memberID string, err error) {
+	var orgKey, fpSig, fpAddr sql.NullString
+	if err := tx.QueryRow(`SELECT private_key, fingerprint_signature, fingerprint_signature_address FROM organizations WHERE id=?`, orgID).
+		Scan(&orgKey, &fpSig, &fpAddr); err != nil {
+		return "", "", err
+	}
+	if !orgKey.Valid || !fpSig.Valid || !fpAddr.Valid {
+		return "", "", errf(http.StatusForbidden, codeNotAllowed, "The organization is not ready for new members yet: an administrator has to set up its key and identity first.")
+	}
+	var taken int
+	if err := tx.QueryRow(`SELECT COUNT(*) FROM users WHERE name=?`, email).Scan(&taken); err != nil {
+		return "", "", err
+	}
+	if taken > 0 {
+		return "", "", errf(http.StatusForbidden, codeNotAllowed, "Another account already uses this address as its name.")
+	}
 	name = strings.TrimSpace(name)
 	if name == "" || len(name) > maxMemberNameLength {
 		name, _, _ = strings.Cut(email, "@")
 	}
 	userID = store.NewID()
 	memberID, now := store.NewID(), store.Now()
+	if actor == "" {
+		actor = userID
+	}
 	// No password, ever: a random verifier nobody can sign in with.
 	salt, verifier := make([]byte, 10), make([]byte, 256)
 	rand.Read(salt)
@@ -421,26 +473,25 @@ func (s *Server) ssoUser(tx *sql.Tx, p ssoProvider, email, name string) (string,
 	verifier[255] = 0
 	if _, err := tx.Exec(`INSERT INTO users(id,name,display_name,srp_salt,srp_verifier,key_salt,max_space,created,sso) VALUES(?,?,?,?,?,'',?,?,1)`,
 		userID, email, name, salt, verifier, maxSpace, now); err != nil {
-		return "", err
+		return "", "", err
 	}
 	if _, err := tx.Exec(`INSERT INTO org_members(id,org_id,user_id,role,private,state,owner,max_vpn,max_ai,max_lumo,temporary_password,created)
-		VALUES(?,?,?,?,0,1,0,0,0,0,0,?)`, memberID, p.orgID, userID, memberRoleMember, now); err != nil {
-		return "", err
+		VALUES(?,?,?,?,0,1,0,0,0,0,0,?)`, memberID, orgID, userID, memberRoleMember, now); err != nil {
+		return "", "", err
 	}
 	if _, err := tx.Exec(`INSERT INTO addresses(id,user_id,email,ord) VALUES(?,?,?,1)`, store.NewID(), userID, email); err != nil {
-		return "", err
+		return "", "", err
 	}
-	// No invitation to check: the provider vouched for them. The browser
+	// No invitation to check: the provider vouches for them. The browser
 	// still checks the organization's identity against this address.
 	if _, err := tx.Exec(`INSERT INTO org_unprivatizations(member_id,state,admin_email,invitation_email,private_intent,created) VALUES(?,?,?,?,0,?)`,
 		memberID, unprivPending, fpAddr.String, email, now); err != nil {
-		return "", err
+		return "", "", err
 	}
-	if _, err := tx.Exec(`INSERT INTO audit_events(tenant_id,time,actor_user,actor_session,action,target,client_ip,request_id) VALUES(?,?,?,'',?,?,'','')`,
-		p.orgID, now, userID, "sso.member_created", "member="+memberID); err != nil {
-		return "", err
+	if err := appendAuditTx(tx, auditRecord{tenant: orgID, at: now, user: actor, action: "sso.member_created", target: "member=" + memberID}); err != nil {
+		return "", "", err
 	}
-	return userID, s.notifyOrg(tx, p.orgID)
+	return userID, memberID, s.notifyOrg(tx, orgID)
 }
 
 // ssoLogin answers POST /core/v4/auth with a response token.
@@ -449,7 +500,7 @@ func (s *Server) ssoLogin(c *ctx, token string, persistent bool) (J, error) {
 	hash := hashToken(token)
 	var userID sql.NullString
 	var expires int64
-	err := s.st.DB.QueryRowContext(c.Context(), `SELECT user_id, expires FROM sso_logins WHERE response_hash=?`, hash).Scan(&userID, &expires)
+	err := c.db().QueryRowContext(c.Context(), `SELECT user_id, expires FROM sso_logins WHERE response_hash=?`, hash).Scan(&userID, &expires)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, invalid
 	}
@@ -457,14 +508,14 @@ func (s *Server) ssoLogin(c *ctx, token string, persistent bool) (J, error) {
 		return nil, err
 	}
 	// One use, whoever gets there first.
-	res, err := s.st.DB.ExecContext(c.Context(), `DELETE FROM sso_logins WHERE response_hash=?`, hash)
+	res, err := c.db().ExecContext(c.Context(), `DELETE FROM sso_logins WHERE response_hash=?`, hash)
 	if err != nil {
 		return nil, err
 	}
 	if n, _ := res.RowsAffected(); n == 0 || !userID.Valid || expires < s.now().Unix() {
 		return nil, invalid
 	}
-	if sso, err := isSSO(s.st.DB, userID.String); errors.Is(err, sql.ErrNoRows) || (err == nil && !sso) {
+	if sso, err := isSSO(c.db(), userID.String); errors.Is(err, sql.ErrNoRows) || (err == nil && !sso) {
 		return nil, invalid
 	} else if err != nil {
 		return nil, err
@@ -484,7 +535,7 @@ func (s *Server) ssoLogin(c *ctx, token string, persistent bool) (J, error) {
 	out["TwoFactor"] = 0
 	out["SSOBackupPasswordDisabled"] = false
 	var converted bool
-	if err := s.st.DB.QueryRowContext(c.Context(), `SELECT sso_converted FROM users WHERE id=?`, userID.String).Scan(&converted); err != nil {
+	if err := c.db().QueryRowContext(c.Context(), `SELECT sso_converted FROM users WHERE id=?`, userID.String).Scan(&converted); err != nil {
 		return nil, err
 	}
 	out["FirstLoginAfterConversion"] = converted
@@ -508,9 +559,7 @@ func (s *Server) convertToSSO(tx *sql.Tx, orgID, userID string) error {
 	if _, err := tx.Exec(`UPDATE users SET sso=1, sso_converted=1, srp_salt=?, srp_verifier=? WHERE id=?`, salt, verifier, userID); err != nil {
 		return err
 	}
-	_, err := tx.Exec(`INSERT INTO audit_events(tenant_id,time,actor_user,actor_session,action,target,client_ip,request_id) VALUES(?,?,?,'',?,?,'','')`,
-		orgID, store.Now(), userID, "sso.member_converted", "user="+userID)
-	return err
+	return appendAuditTx(tx, auditRecord{tenant: orgID, user: userID, action: "sso.member_converted", target: "user=" + userID})
 }
 
 // pruneSSOLogins removes sign-ins nobody finished.

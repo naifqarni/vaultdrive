@@ -53,10 +53,10 @@ func TestPermanentDeleteDetachesBlocksWithSameIndex(t *testing.T) {
 		t.Fatalf("deleted links still readable: %v", got)
 	}
 	var orphans, all int
-	if err := st.DB.QueryRow(`SELECT COUNT(*) FROM blocks WHERE revision_id=''`).Scan(&orphans); err != nil {
+	if err := st.SystemQ("test").QueryRow(`SELECT COUNT(*) FROM blocks WHERE revision_id=''`).Scan(&orphans); err != nil {
 		t.Fatal(err)
 	}
-	if err := st.DB.QueryRow(`SELECT COUNT(*) FROM blocks`).Scan(&all); err != nil {
+	if err := st.SystemQ("test").QueryRow(`SELECT COUNT(*) FROM blocks`).Scan(&all); err != nil {
 		t.Fatal(err)
 	}
 	if orphans != 0 || all != 0 {

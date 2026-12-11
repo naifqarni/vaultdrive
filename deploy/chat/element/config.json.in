@@ -10,7 +10,7 @@
     "disable_login_language_selector": false,
     "disable_3pid_login": true,
     "force_verification": false,
-    "brand": "vaultdrive Chat",
+    "brand": "Conversations",
     "help_url": "@DRIVE_URL@",
     "permalink_prefix": "@CHAT_URL@",
     "default_country_code": "SA",
@@ -48,7 +48,8 @@
         "urlPreviewsEnabled": false,
         "urlPreviewsEnabled_e2ee": false,
         "Spaces.allRoomsInHome": true,
-        "showRedactions": false
+        "showRedactions": false,
+        "releaseAnnouncementData": { "room_list_section": true }
     },
     "features": {},
     "element_call": { "disable": true },

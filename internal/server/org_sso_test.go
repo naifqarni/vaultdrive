@@ -11,7 +11,9 @@ import (
 // provider's details. Which email domain signs in stays with the operator.
 func TestOrganizationSSOSettings(t *testing.T) {
 	idp, other := newFakeIdP(t), newFakeIdP(t)
-	c, st, _, admin := newAdminServer(t, server.Config{SignupQuota: 1 << 20})
+	// The fake providers are on this machine, where an administrator may
+	// set one only with OIDCAllowPrivate (TestOrganizationSSOPrivateIssuer).
+	c, st, _, admin := newAdminServer(t, server.Config{SignupQuota: 1 << 20, OIDCAllowPrivate: true})
 	signIn := func(name string) *client {
 		if _, err := account.Create(st, account.Params{Name: name, Email: name + "@acme.test", Password: []byte("correct horse"), MaxSpace: 1 << 20}); err != nil {
 			t.Fatal(err)
@@ -33,7 +35,7 @@ func TestOrganizationSSOSettings(t *testing.T) {
 			rival = o.(J)["ID"].(string)
 		}
 	}
-	if _, err := st.DB.Exec(`INSERT INTO org_members(id,org_id,user_id,role,private,created) VALUES('m-carol',?,(SELECT id FROM users WHERE name='carol'),1,1,1)`, acme); err != nil {
+	if _, err := st.SystemQ("test").Exec(`INSERT INTO org_members(id,org_id,user_id,role,private,created) VALUES('m-carol',?,(SELECT id FROM users WHERE name='carol'),1,1,1)`, acme); err != nil {
 		t.Fatal(err)
 	}
 
@@ -63,6 +65,11 @@ func TestOrganizationSSOSettings(t *testing.T) {
 	}
 	mallory.refused("PUT", "/core/v4/organizations/sso", change, 422, 2011)
 
+	// Whoever runs the provider can sign in as the organization's members,
+	// so changing it asks for the administrator's password.
+	alice.refused("PUT", "/core/v4/organizations/sso", change, 403, 9101)
+	alice.ok("PUT", "/core/v4/users/unlock", alice.proof("correct horse"))
+
 	// What is refused.
 	alice.refused("PUT", "/core/v4/organizations/sso", merge(change, J{"Issuer": "http://idp.example.com"}), 422, 2001)
 	alice.refused("PUT", "/core/v4/organizations/sso", merge(change, J{"Issuer": other.URL + "/nowhere"}), 422, 2001)
@@ -76,13 +83,13 @@ func TestOrganizationSSOSettings(t *testing.T) {
 	}
 	var secret string
 	var providers int
-	st.DB.QueryRow(`SELECT client_secret FROM sso_providers WHERE org_id=?`, acme).Scan(&secret)
-	st.DB.QueryRow(`SELECT COUNT(*) FROM sso_providers`).Scan(&providers)
+	st.SystemQ("test").QueryRow(`SELECT client_secret FROM sso_providers WHERE org_id=?`, acme).Scan(&secret)
+	st.SystemQ("test").QueryRow(`SELECT COUNT(*) FROM sso_providers`).Scan(&providers)
 	if secret != "idp-secret" || providers != 1 {
 		t.Fatalf("stored secret %q, %d providers", secret, providers)
 	}
 	alice.ok("PUT", "/core/v4/organizations/sso", change)
-	if st.DB.QueryRow(`SELECT client_secret FROM sso_providers WHERE org_id=?`, acme).Scan(&secret); secret != "new-secret" {
+	if st.SystemQ("test").QueryRow(`SELECT client_secret FROM sso_providers WHERE org_id=?`, acme).Scan(&secret); secret != "new-secret" {
 		t.Fatalf("stored secret %q", secret)
 	}
 
@@ -98,7 +105,7 @@ func TestOrganizationSSOSettings(t *testing.T) {
 	// The change is in the organization's audit log, and the operator sees
 	// the same state.
 	var logged int
-	st.DB.QueryRow(`SELECT COUNT(*) FROM audit_events WHERE tenant_id=? AND action='organization.sso_change'`, acme).Scan(&logged)
+	st.SystemQ("test").QueryRow(`SELECT COUNT(*) FROM audit_events WHERE tenant_id=? AND action='organization.sso_change'`, acme).Scan(&logged)
 	if logged != 3 {
 		t.Fatalf("%d audit rows", logged)
 	}

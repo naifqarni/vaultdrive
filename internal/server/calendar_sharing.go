@@ -5,6 +5,8 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"net/url"
 	"strconv"
 	"strings"
 	"time"
@@ -233,14 +235,16 @@ func membersJSON(list []*calMember) []J {
 	return out
 }
 
-// queryCalendarMembers lists a page of the calendar's members (Page from
-// 0, PageSize up to 100).
+// queryCalendarMembers answers GET .../members (queryMembers), which the
+// apps read as the caller's own members of the calendar
+// (CalendarWithOwnMembers, reactivateCalendarKeys): every member may ask,
+// and gets theirs. The calendar's settings list everyone with members/all.
 func (s *Server) queryCalendarMembers(c *ctx) (J, error) {
 	calID := c.r.PathValue("calendarID")
-	if _, err := c.calendarMember(s.st.DB, calID, calPermReadMemberList); err != nil {
+	if _, err := c.calendarMember(c.db(), calID, 0); err != nil {
 		return nil, err
 	}
-	all, err := calendarMembers(s.st.DB, calID)
+	all, err := ownCalendarMembers(c.db(), c.userID, calID)
 	if err != nil {
 		return nil, err
 	}
@@ -257,10 +261,10 @@ func (s *Server) queryCalendarMembers(c *ctx) (J, error) {
 
 func (s *Server) allCalendarMembers(c *ctx) (J, error) {
 	calID := c.r.PathValue("calendarID")
-	if _, err := c.calendarMember(s.st.DB, calID, calPermReadMemberList); err != nil {
+	if _, err := c.calendarMember(c.db(), calID, calPermReadMemberList); err != nil {
 		return nil, err
 	}
-	all, err := calendarMembers(s.st.DB, calID)
+	all, err := calendarMembers(c.db(), calID)
 	if err != nil {
 		return nil, err
 	}
@@ -304,7 +308,35 @@ func (s *Server) addCalendarMembers(c *ctx) (J, error) {
 	if err != nil {
 		return nil, err
 	}
+	for _, inv := range out {
+		s.mailCalendarShare(c, inv)
+	}
 	return J{"Invitations": calendarInvitationsJSON(out)}, nil
+}
+
+// mailCalendarShare tells an invitee, by email, that a calendar was shared
+// with them, with the link the Calendar app opens the invitation from
+// (ShareInvitationContainer: /share?CalendarID=&InvitationID=). Addresses on
+// the server's own domain receive no mail; their app shows the invitation.
+func (s *Server) mailCalendarShare(c *ctx, inv *calInvitation) {
+	if !s.mailable(c, inv.InviteeEmail) {
+		return
+	}
+	brand := s.brand()
+	name := itemPhrase(inv.CalendarName)
+	link := fmt.Sprintf("%s/share?CalendarID=%s&InvitationID=%s", c.appURL("calendar"),
+		url.QueryEscape(inv.CalendarID), url.QueryEscape(inv.ID))
+	s.queueMail(mailCalendarShare, inv.InviteeEmail, fmt.Sprintf("%s shared the calendar %s with you", inv.InviterEmail, name), fmt.Sprintf(
+		`%s shared the calendar %s with you on %s.
+
+Open it here to accept or decline, signed in as %s:
+
+%s
+
+The invitation expires on %s.
+
+You received this because someone shared a calendar with your %s account.
+`, inv.InviterEmail, name, brand, inv.InviteeEmail, link, time.Unix(inv.ExpirationTime, 0).UTC().Format("2 January 2006"), brand))
 }
 
 func (s *Server) inviteCalendarMembers(c *ctx, tx *sql.Tx, calID string, req *calendarInviteRequest) ([]*calInvitation, error) {
@@ -360,7 +392,7 @@ func (s *Server) inviteCalendarMember(c *ctx, tx *sql.Tx, me *calMember, calID, 
 		}
 		return nil, errNoAccount
 	}
-	if err := s.checkDirectShare(c, tx, inviteeID, calID); err != nil {
+	if err := s.checkCalendarShare(c, tx, inviteeID, calID); err != nil {
 		return nil, err
 	}
 	if g, err := guestHost(tx, inviteeID); err != nil {
@@ -524,7 +556,7 @@ func calendarMemberGone(q querier, m *calMember) error {
 // myCalendarInvitations lists the pending invitations to the caller's
 // addresses, across calendars.
 func (s *Server) myCalendarInvitations(c *ctx) (J, error) {
-	list, err := calInvitations(s.st.DB, `i.invitee_user_id=? AND i.status=?`, c.userID, calInvitePending)
+	list, err := calInvitations(c.db(), `i.invitee_user_id=? AND i.status=?`, c.userID, calInvitePending)
 	if err != nil {
 		return nil, err
 	}
@@ -535,10 +567,10 @@ func (s *Server) myCalendarInvitations(c *ctx) (J, error) {
 // included, for its administrators.
 func (s *Server) listCalendarInvitations(c *ctx) (J, error) {
 	calID := c.r.PathValue("calendarID")
-	if _, err := c.calendarMember(s.st.DB, calID, calPermAdmin); err != nil {
+	if _, err := c.calendarMember(c.db(), calID, calPermAdmin); err != nil {
 		return nil, err
 	}
-	list, err := calInvitations(s.st.DB, `i.calendar_id=?`, calID)
+	list, err := calInvitations(c.db(), `i.calendar_id=?`, calID)
 	if err != nil {
 		return nil, err
 	}
@@ -549,12 +581,12 @@ func (s *Server) listCalendarInvitations(c *ctx) (J, error) {
 // calendar's administrators.
 func (s *Server) getCalendarInvitation(c *ctx) (J, error) {
 	calID := c.r.PathValue("calendarID")
-	inv, err := calInvitationByID(s.st.DB, calID, c.r.PathValue("invitationID"))
+	inv, err := calInvitationByID(c.db(), calID, c.r.PathValue("invitationID"))
 	if err != nil {
 		return nil, err
 	}
 	if inv.InviteeUserID != c.userID {
-		if _, err := c.calendarMember(s.st.DB, calID, calPermAdmin); err != nil {
+		if _, err := c.calendarMember(c.db(), calID, calPermAdmin); err != nil {
 			if errors.Is(err, errCalendarPermission) {
 				return nil, errNotFound
 			}
@@ -655,6 +687,12 @@ func (s *Server) acceptCalendarInvitation(c *ctx) (J, error) {
 		if err != nil {
 			return err
 		}
+		// The rules are those of now, not of when the invitation was made:
+		// the organizations may have unlinked since, a sharing policy may
+		// have tightened, the invitee may have left.
+		if err := s.checkCalendarShare(c, tx, c.userID, calID); err != nil {
+			return err
+		}
 		m, err := joinSharedCalendar(tx, inv, req.Signature)
 		if err != nil {
 			return err
@@ -753,4 +791,48 @@ func (s *Server) rejectCalendarInvitation(c *ctx) (J, error) {
 		return nil, err
 	}
 	return J{}, nil
+}
+
+// revokeCalendarsAcross is revokeAcross for calendars: the accounts of
+// tenant other (not guests) lose their memberships of, and their pending
+// invitations to, the calendars owned by accounts of tenant owner. Each
+// account is told that the calendar is gone. It returns how many
+// memberships and invitations it removed.
+func revokeCalendarsAcross(tx *sql.Tx, owner, other string) (int, error) {
+	const ofOwner = `calendar_id IN (SELECT om.calendar_id FROM calendar_members om JOIN users ou ON ou.id=om.user_id
+		WHERE om.permissions & ?1 <> 0 AND ou.tenant_id=?2)`
+	const ofOther = `IN (SELECT id FROM users WHERE tenant_id=?3 AND guest_of='')`
+	rows, err := tx.Query(`SELECT `+calMemberCols+` FROM calendar_members WHERE permissions & ?1 = 0 AND `+ofOwner+`
+		AND user_id `+ofOther+` ORDER BY created, id`, calPermSuperOwner, owner, other)
+	if err != nil {
+		return 0, err
+	}
+	var gone []*calMember
+	for rows.Next() {
+		m, err := scanCalMember(rows)
+		if err != nil {
+			rows.Close()
+			return 0, err
+		}
+		gone = append(gone, m)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return 0, err
+	}
+	for _, m := range gone {
+		if err := deleteSharedCalendarMember(tx, m); err != nil {
+			return 0, err
+		}
+		if err := calendarMemberGone(tx, m); err != nil {
+			return 0, err
+		}
+	}
+	res, err := tx.Exec(`DELETE FROM calendar_invitations WHERE status=?4 AND `+ofOwner+` AND invitee_user_id `+ofOther,
+		calPermSuperOwner, owner, other, calInvitePending)
+	if err != nil {
+		return 0, err
+	}
+	n, _ := res.RowsAffected()
+	return len(gone) + int(n), nil
 }

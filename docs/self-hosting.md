@@ -93,21 +93,26 @@ The same file also works as a config file for the plain binary.
 | `VAULTDRIVE_ADMIN_ADDR` | `-admin-addr` | off | Serve the operator's [admin panel](admin.md) on this address, such as `127.0.0.1:8081`. Never on the public API listener. |
 | `VAULTDRIVE_ADMIN_TOKEN` | | | The admin panel's sign-in token, at least 24 characters. Environment or config file only. |
 | `VAULTDRIVE_SIGNUP_QUOTA_GB` | `-signup-quota-gb` | `5` | Storage quota of an account created by sign-up, in GiB. |
+| `VAULTDRIVE_CRYPTO_PROFILE` | `-crypto-profile` | `standard` | Post-quantum algorithms of every new key the web client makes: `standard` (Proton's ML-KEM-768 + X25519, ML-DSA-65 + Ed25519) or `cnsa` (ML-KEM-1024 + P-521, ML-DSA-87 + P-521). An organization admin can override it for their organization. See [crypto-cnsa.md](crypto-cnsa.md). |
 | `VAULTDRIVE_DOMAIN` | `-domain` | the host name | Domain of new accounts' addresses (`alice@DOMAIN`). |
 | `VAULTDRIVE_MAX_FOLDER_CHILDREN` | `-max-folder-children` | `100000` | Most items one folder may hold. |
 | `VAULTDRIVE_MAX_FOLDER_DEPTH` | `-max-folder-depth` | `100` | Deepest a file or folder may be nested. |
 | `VAULTDRIVE_DRAFT_TTL` | `-draft-ttl` | `3h` | Delete an unfinished upload after this long without block activity (Go duration: `30m`, `24h`). |
-| `VAULTDRIVE_AUDIT_RETENTION` | `-audit-retention` | `8760h` | Keep audit events (the operator panel's Audit log) this long. Negative keeps them forever. Trimmed by the clean-up run, so not with `-gc-interval 0`. |
+| `VAULTDRIVE_AUDIT_RETENTION` | `-audit-retention` | `8760h` | Keep audit events (the operator panel's Audit log) this long, unless an organization chose otherwise ([retention.md](retention.md)). Negative keeps them forever. Trimmed by the clean-up run, so not with `-gc-interval 0`. |
 | `VAULTDRIVE_ACTIVITY_RETENTION` | `-activity-retention` | `8760h` | Keep Activity entries this long. Negative keeps them forever. |
+| `VAULTDRIVE_EVENT_RETENTION` | `-event-retention` | `2160h` | Keep sync events this long; a client further behind reloads everything once. Negative keeps them forever. See [retention.md](retention.md). |
 | `VAULTDRIVE_NEXTCLOUD_URL` | `-nextcloud-url` | none | Pre-fills the Nextcloud address in the "Move from old drive" page. Without it each person types theirs. See [nextcloud-migration.md](nextcloud-migration.md). |
 | `VAULTDRIVE_NEXTCLOUD_UPSTREAMS` | `-nextcloud-upstreams` | none | `host=URL` pairs: a Nextcloud host people type, and where the server reaches it instead (a VPN-only Nextcloud's container, e.g. `cloud.example.com=http://nextcloud-app`). |
 | `VAULTDRIVE_NEXTCLOUD_ALLOW_PRIVATE` | `-nextcloud-allow-private` | `false` | Let a typed-in Nextcloud address be on a private network. |
+| `VAULTDRIVE_OIDC_ALLOW_PRIVATE` | `-oidc-allow-private` | `false` | Let an organization admin set a single sign-on provider at a private-network or local address. A provider the operator sets in the admin panel may always be there. |
+| `VAULTDRIVE_CALENDAR_FETCH_PRIVATE` | `-calendar-fetch-private` | `false` | Let calendars subscribed by URL be fetched from a private-network address. |
 | `VAULTDRIVE_NEXTCLOUD_DEMO_LOGIN` | none | none | With `VAULTDRIVE_NEXTCLOUD_DEMO_PASSWORD`: a throwaway account on the old Nextcloud, shown to everyone on the welcome screen to try the move with. |
 | `VAULTDRIVE_NEXTCLOUD_DEMO_PASSWORD` | none | none | The demo account's password, shown on the welcome screen. |
 | `VAULTDRIVE_GC_INTERVAL` | `-gc-interval` | `10m` | How often abandoned upload drafts and orphan blocks are cleaned up. `0` turns it off. |
 | `VAULTDRIVE_TRUSTED_PROXIES` | `-trusted-proxies` | `default` | Comma-separated addresses or networks of reverse proxies whose `X-Forwarded-For` header names the client. `default` is loopback and the private networks (which covers Caddy in the compose stack), `none` trusts no proxy. The per-address limits below use the client address found this way. |
 | `VAULTDRIVE_RATE_LIMIT` | `-rate-limit` | `120` | Requests per minute one client address may send to routes that need no session (sign-in, public-link info, sign-up, session forks). Past it the server answers 422 with code 2028. `-1` turns it off. |
 | `VAULTDRIVE_SESSION_MAX_AGE` | `-session-max-age` | `4320h` (180 days) | A session ends this long after its sign-in, however often it is refreshed; the app then asks to sign in again. |
+| `VAULTDRIVE_TWO_FACTOR_GRACE` | `-two-factor-grace` | `336h` (14 days) | When an organization requires two-factor authentication, how long the members it covers may go on without a second factor, counted from when the requirement was set or from when they joined. After it their sessions can only set up a factor. `0` enforces it at once. An organization can set its own grace period in place of this one. See [two-factor-and-recovery.md](two-factor-and-recovery.md). |
 | `VAULTDRIVE_MAX_LINKS` | `-max-links` | `1000000` | Most files and folders (trash and unfinished uploads included) one account may have. Past it, creating one answers the "storage full" code. |
 | `VAULTDRIVE_PLAN` | `-plan` | `bundlepro2024` | Plan every account is subscribed to. There are no payments: the apps simply see a paid plan with every feature this server supports switched on, so they show no upgrade prompts, and each account can enable multi-user support (an organization with sub-users). `free` turns plans and organizations off. Any Proton plan name works; the apps decide some wording from it (`visionary2022` and `family2022` show family wording). |
 | `VAULTDRIVE_MEMBER_ADDRESSES` | `-member-addresses` | `email` | How organization admins name new users: `email`, any email address such as a work address, or `domain`, a new address on the server's domain, which also lets admins make users private. See [Multi-user organizations](#multi-user-organizations). |
@@ -116,17 +121,22 @@ The same file also works as a config file for the plain binary.
 | `VAULTDRIVE_ORG_QUOTA_GB` | `-org-quota-gb` | `10240` | Storage in GiB an organization admin can share out among the organization's users. Each user's own quota, the admin's included, is set from this pool in the app. |
 | `VAULTDRIVE_QUOTA_GB` | `-quota-gb` (on `user add`) | `100` | Default quota for `vaultdrive user add`, in GiB. |
 | `VAULTDRIVE_CONFIG` | `-config` | | Path of a config file as described above. |
+| `VAULTDRIVE_KEYCLOAK_URL`, `VAULTDRIVE_KEYCLOAK_CLIENT_ID`, `VAULTDRIVE_KEYCLOAK_CLIENT_SECRET` | | | Our own single sign-on service for hosted customers: the Keycloak where the admin panel makes one realm per organization, and a master-realm service account (client credentials, Keycloak's `admin` role) to do it with. All three are needed; unset, the panel offers no realms. The realms send their emails (such as "choose your password") through the server's `VAULTDRIVE_SMTP_*` settings. Environment or config file only ([admin.md, "Our single sign-on"](admin.md#our-single-sign-on)). |
+| `VAULTDRIVE_KEYCLOAK_PUBLIC_URL` | | `VAULTDRIVE_KEYCLOAK_URL` | The https address browsers and issuers use, when the server reaches Keycloak at another one (such as `http://keycloak:8080` in the same Docker network). |
+| `VAULTDRIVE_KEYCLOAK_LOGIN_THEME` | | | Login theme given to each new realm. |
 | `VAULTDRIVE_SMTP_HOST` | | | SMTP server for invitation emails (sent when someone shares a file or folder with a person) and the activity emails people turn on in Drive's Activity page ([docs/activity.md](activity.md)), invitations to an organization and sign-up verification codes. Mail the server could not hand over is kept and tried again for about nine hours (after 1, 5 and 30 minutes, then 2 and 6 hours) before it is given up; `vaultdrive_mail_total` counts both. Unset: no mail is sent. |
 | `VAULTDRIVE_SMTP_PORT` | | `587` | SMTP port. |
 | `VAULTDRIVE_SMTP_SECURITY` | | `starttls` (`tls` on port 465) | `starttls`, `tls` or `none`. |
 | `VAULTDRIVE_SMTP_USERNAME`, `VAULTDRIVE_SMTP_PASSWORD` | | | SMTP sign-in. Environment or config file only. |
 | `VAULTDRIVE_SMTP_FROM` | | | Sender, such as `vaultdrive <noreply@example.com>`. Required with a host. |
 | `VAULTDRIVE_BRAND_NAME` | | `vaultdrive` | Product name used in emails. |
+| `VAULTDRIVE_CHAT_SECRET` | | | Signs people in to vaultdrive Chat with their Drive account; the same value as `CHAT_JWT_SECRET` in deploy/chat ([docs/chat.md](chat.md)). Empty turns chat sign-in off. |
+| `VAULTDRIVE_CHAT_ADMIN_URL`, `VAULTDRIVE_CHAT_ADMIN_TOKEN`, `VAULTDRIVE_CHAT_SERVER_NAME` | | | Keep each organization's people and rooms on the chat server: Synapse's address from the Drive server, its admin bot's token and its server_name ([docs/chat.md](chat.md)). |
 | `VAULTDRIVE_PASSWORD` | | | Password for `user add`. When unset, it is read from standard input. Not accepted in a config file. |
 
 ### Multi-user organizations
 
-With a paid plan (the default), any account can open **Settings → Users and addresses → Enable multi-user support** in the Proton web app. The app makes the organization key in the browser, and the server only stores it, like every other key. The admin then adds users with their own email address (a work address such as `ali@company.com`), a password and a storage quota taken from the organization pool; the Settings page is then called **Users**. Those users sign in with that email address and password, and the admin can rename them, change their quota, make them admins, sign out their sessions, disable them or delete them.
+With a paid plan (the default), any account can open **Settings → Users and addresses → Enable multi-user support** in the Proton web app. The app makes the organization key in the browser, and the server only stores it, like every other key. The admin then adds users with their own email address (a work address such as `ali@company.com`), a password and a storage quota taken from the organization pool; the Settings page is then called **Users**. Those users sign in with that email address and password, and the admin can rename them, change their quota, make them admins, sign out their sessions, disable them or delete them. A disabled user is signed out everywhere and cannot sign in again by any route (password, single sign-on, recovery phrase, invitation link or another app's sign-in) until an admin enables them; the sign-in answers that the organization's administrator disabled the account.
 
 To bring in someone who already has an account on this server, use **Invite user** with one of their addresses. Nothing is emailed: they see the invitation under their own account settings and accept or decline it. They join with their own keys as a private user (admins cannot read their data), unless they later accept the admin's request to let the organization manage their keys. Accounts that already have other users in their organization cannot be invited. The "login link" option for new users is refused, and so are reminder emails (two-factor, recovery method).
 
@@ -300,6 +310,8 @@ Example with nginx in front, for `ranlab.dev`:
   - `VAULTDRIVE_ALLOW_SIGNUP=1`, if people may sign up themselves.
 
 ```nginx
+# Hybrid post-quantum key exchange first (needs OpenSSL 3.5+, see `nginx -V`).
+ssl_ecdh_curve X25519MLKEM768:X25519:prime256v1:secp384r1;
 # The API, on every app host. The server keeps the Host header to build its links.
 map $http_upgrade $connection_upgrade { default upgrade; '' close; }
 upstream vaultdrive { server 127.0.0.1:8080; }
@@ -448,6 +460,11 @@ a fresh directory now and then.
 To also keep certificates, back up the `caddy-data` volume; Caddy can always get new ones, so
 it is optional.
 
+With Conversations (deploy/chat), back up chat too: `deploy/chat/scripts/backup.sh DIR` saves its
+database, signing key, media and `.env`, and `scripts/restore.sh DIR` puts them back. A tested
+runbook for both, with a test restore beside a live server and measured restore times, is in
+[backup-drill.md](backup-drill.md).
+
 ### Restore
 
 ```sh
@@ -522,6 +539,7 @@ WantedBy=multi-user.target
 | `vaultdrive user delete -name NAME` | Deletes an account and everything it owns: files, shares, public links, sessions, and its memberships in other people's shares. Its blocks are removed by the next garbage collection. An account alone in its own organization is deleted with it; one that shares an organization with other users is refused. |
 | `vaultdrive user prune -prefix PREFIX [-older-than 24h]` | Deletes every account whose login name starts with `PREFIX` and that is at least that old. For throwaway test accounts: the iOS client test runs sign up `ci-ios-<run>` accounts, so `user prune -prefix ci-ios- -older-than 6h` from cron cleans them up. |
 | `vaultdrive user disable-2fa -name NAME` | Removes every second factor of an account. |
+| `vaultdrive user 2fa-grace -name NAME` | Gives an organization member a new grace period to set up two-factor authentication, for one locked out by the organization's requirement with no administrator to let them in. |
 | `vaultdrive backup -out DIR` | Writes a consistent backup of the data directory to `DIR`. |
 | `vaultdrive migrate [-apply]` | Shows the database schema version and pending migrations; `-apply` applies them (after a backup copy). Every other command migrates on start anyway. |
 | `vaultdrive healthcheck [-url URL]` | Exits 0 when the server answers its ping route. The image's `HEALTHCHECK` uses it. |

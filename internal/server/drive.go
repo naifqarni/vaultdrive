@@ -70,7 +70,7 @@ func (s *Server) driveRoutes() {
 func (s *Server) shareEventScope(c *ctx) (string, error) {
 	shareID := c.r.PathValue("shareID")
 	var volumeID, owner string
-	err := s.st.DB.QueryRow(`SELECT s.volume_id, v.user_id FROM shares s JOIN volumes v ON v.id=s.volume_id
+	err := c.db().QueryRow(`SELECT s.volume_id, v.user_id FROM shares s JOIN volumes v ON v.id=s.volume_id
 		WHERE s.id=? AND v.state=1`, shareID).Scan(&volumeID, &owner)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", errNotFound
@@ -79,7 +79,7 @@ func (s *Server) shareEventScope(c *ctx) (string, error) {
 		return "", err
 	}
 	if owner != c.userID {
-		if _, err := getMember(s.st.DB, shareID, c.userID); err != nil {
+		if _, err := getMember(c.db(), shareID, c.userID); err != nil {
 			return "", err
 		}
 	}
@@ -109,6 +109,13 @@ type querier interface {
 	QueryRow(string, ...any) *sql.Row
 	Query(string, ...any) (*sql.Rows, error)
 	Exec(string, ...any) (sql.Result, error)
+}
+
+// ctxQuerier is what reads with a context need: *sql.DB, *sql.Tx and the
+// request's c.db().
+type ctxQuerier interface {
+	QueryContext(context.Context, string, ...any) (*sql.Rows, error)
+	QueryRowContext(context.Context, string, ...any) *sql.Row
 }
 
 type link struct {
@@ -207,7 +214,7 @@ func (c *ctx) accessIn(q querier) (*access, error) {
 // accessTo resolves the caller's rights in a volume, for a user session or a
 // public-link session.
 func (c *ctx) accessTo(volumeID string) (*access, error) {
-	return c.accessToIn(c.s.st.DB, volumeID)
+	return c.accessToIn(c.db(), volumeID)
 }
 
 func (c *ctx) accessToIn(q querier, volumeID string) (*access, error) {
@@ -215,10 +222,6 @@ func (c *ctx) accessToIn(q querier, volumeID string) (*access, error) {
 		return c.s.publicAccessIn(q, c.publicURL, volumeID)
 	}
 	return c.s.volumeAccessIn(q, c.userID, volumeID)
-}
-
-func (s *Server) volumeAccess(userID, volumeID string) (*access, error) {
-	return s.volumeAccessIn(s.st.DB, userID, volumeID)
 }
 
 func (s *Server) volumeAccessIn(q querier, userID, volumeID string) (*access, error) {
@@ -528,34 +531,34 @@ func (s *Server) linkJSONFrom(q querier, a *access, l *link, ownerEmail string, 
 	return out, nil
 }
 
-func (s *Server) volumeJSON(id string) (J, error) {
+func (s *Server) volumeJSON(q querier, id string) (J, error) {
 	var shareID string
 	var state int
 	var created, modified int64
-	if err := s.st.DB.QueryRow(`SELECT state, share_id, created, modified FROM volumes WHERE id=?`, id).
+	if err := q.QueryRow(`SELECT state, share_id, created, modified FROM volumes WHERE id=?`, id).
 		Scan(&state, &shareID, &created, &modified); err != nil {
 		return nil, err
 	}
 	var linkID string
-	if err := s.st.DB.QueryRow(`SELECT link_id FROM shares WHERE id=?`, shareID).Scan(&linkID); err != nil {
+	if err := q.QueryRow(`SELECT link_id FROM shares WHERE id=?`, shareID).Scan(&linkID); err != nil {
 		return nil, err
 	}
-	used, maxSpace, err := s.volumeSpace(s.st.DB, id)
+	used, maxSpace, err := s.volumeSpace(q, id)
 	if err != nil {
 		return nil, err
 	}
 	return J{
 		"ID": id, "VolumeID": id, "CreationTime": created, "CreateTime": created, "ModifyTime": modified,
 		"MaxSpace": maxSpace, "UsedSpace": used, "DownloadedBytes": 0, "UploadedBytes": used,
-		"State": state, "Type": volumeType(s.st.DB, id), "RestoreStatus": nil,
+		"State": state, "Type": volumeType(q, id), "RestoreStatus": nil,
 		"Share": J{"ShareID": shareID, "ID": shareID, "LinkID": linkID},
 	}, nil
 }
 
 // mainVolume returns the caller's active regular volume ID.
-func (s *Server) mainVolume(userID string) (string, error) {
+func (s *Server) mainVolume(q querier, userID string) (string, error) {
 	var id string
-	err := s.st.DB.QueryRow(`SELECT id FROM volumes WHERE user_id=? AND state=1 AND org_id='' AND id NOT IN (SELECT volume_id FROM photo_volumes) ORDER BY created LIMIT 1`, userID).Scan(&id)
+	err := q.QueryRow(`SELECT id FROM volumes WHERE user_id=? AND state=1 AND org_id='' AND id NOT IN (SELECT volume_id FROM photo_volumes) ORDER BY created LIMIT 1`, userID).Scan(&id)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", errf(http.StatusUnprocessableEntity, codeNotExists, "Volume does not exist")
 	}
@@ -563,21 +566,21 @@ func (s *Server) mainVolume(userID string) (string, error) {
 }
 
 func (s *Server) getMyFiles(c *ctx) (J, error) {
-	volumeID, err := s.mainVolume(c.userID)
+	volumeID, err := s.mainVolume(c.db(), c.userID)
 	if err != nil {
 		return nil, err
 	}
-	vol, err := s.volumeJSON(volumeID)
+	vol, err := s.volumeJSON(c.db(), volumeID)
 	if err != nil {
 		return nil, err
 	}
 	shareID := vol["Share"].(J)["ShareID"].(string)
 	var creator, addressID, key, pass, passSig, linkID string
-	if err := s.st.DB.QueryRow(`SELECT creator, address_id, key, passphrase, passphrase_sig, link_id FROM shares WHERE id=?`, shareID).
+	if err := c.db().QueryRow(`SELECT creator, address_id, key, passphrase, passphrase_sig, link_id FROM shares WHERE id=?`, shareID).
 		Scan(&creator, &addressID, &key, &pass, &passSig, &linkID); err != nil {
 		return nil, err
 	}
-	root, err := getLink(s.st.DB, volumeID, linkID)
+	root, err := getLink(c.db(), volumeID, linkID)
 	if err != nil {
 		return nil, err
 	}
@@ -585,7 +588,7 @@ func (s *Server) getMyFiles(c *ctx) (J, error) {
 	if err != nil {
 		return nil, err
 	}
-	rootJSON, err := s.linkJSON(s.st.DB, &access{userID: c.userID, volumeID: volumeID, owner: true}, root, email)
+	rootJSON, err := s.linkJSON(c.db(), &access{userID: c.userID, volumeID: volumeID, owner: true}, root, email)
 	if err != nil {
 		return nil, err
 	}
@@ -600,7 +603,7 @@ func (s *Server) getMyFiles(c *ctx) (J, error) {
 }
 
 func (s *Server) listVolumes(c *ctx) (J, error) {
-	rows, err := s.st.DB.Query(`SELECT id FROM volumes WHERE user_id=? AND state=1 AND org_id='' ORDER BY created`, c.userID)
+	rows, err := c.db().Query(`SELECT id FROM volumes WHERE user_id=? AND state=1 AND org_id='' ORDER BY created`, c.userID)
 	if err != nil {
 		return nil, err
 	}
@@ -619,7 +622,7 @@ func (s *Server) listVolumes(c *ctx) (J, error) {
 	}
 	vols := []J{}
 	for _, id := range ids {
-		v, err := s.volumeJSON(id)
+		v, err := s.volumeJSON(c.db(), id)
 		if err != nil {
 			return nil, err
 		}
@@ -636,7 +639,7 @@ func (s *Server) getVolume(c *ctx) (J, error) {
 	if err := a.ownerOnly(); err != nil {
 		return nil, err
 	}
-	v, err := s.volumeJSON(a.volumeID)
+	v, err := s.volumeJSON(c.db(), a.volumeID)
 	return J{"Volume": v}, err
 }
 
@@ -654,9 +657,12 @@ func (s *Server) createVolume(c *ctx) (J, error) {
 		req.FolderKey == "" || req.FolderPassphrase == "" || req.FolderPassphraseSignature == "" || req.FolderHashKey == "" {
 		return nil, errBadInput
 	}
+	if err := s.requireDriveKeys(c, req.ShareKey, req.FolderKey); err != nil {
+		return nil, err
+	}
 	var email, keyID string
-	err := s.st.DB.QueryRow(`SELECT a.email, k.id FROM addresses a JOIN address_keys k ON k.address_id=a.id AND k.is_primary=1
-		WHERE a.id=? AND a.user_id=?`, req.AddressID, c.userID).Scan(&email, &keyID)
+	err := c.db().QueryRow(`SELECT a.email, k.id FROM addresses a JOIN address_keys k ON k.address_id=a.id AND k.is_primary=1
+		WHERE a.id=? AND a.user_id=? ORDER BY k.key_version DESC LIMIT 1`, req.AddressID, c.userID).Scan(&email, &keyID)
 	email = publicEmail(email)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, errf(http.StatusUnprocessableEntity, codeInvalidValue, "Unknown address")
@@ -694,15 +700,15 @@ func (s *Server) createVolume(c *ctx) (J, error) {
 	if err != nil {
 		return nil, err
 	}
-	v, err := s.volumeJSON(volumeID)
+	v, err := s.volumeJSON(c.db(), volumeID)
 	return J{"Volume": v}, err
 }
 
-func (s *Server) shareJSON(userID, shareID string) (J, error) {
+func (s *Server) shareJSON(q querier, userID, shareID string) (J, error) {
 	var volumeID, linkID, creator, addressID, addressKeyID, key, pass, passSig, owner string
 	var typ, linkType int
 	var created int64
-	err := s.st.DB.QueryRow(`SELECT s.volume_id, s.type, s.link_id, s.creator, s.address_id, s.address_key_id, s.key, s.passphrase,
+	err := q.QueryRow(`SELECT s.volume_id, s.type, s.link_id, s.creator, s.address_id, s.address_key_id, s.key, s.passphrase,
 		s.passphrase_sig, s.created, v.user_id, l.type FROM shares s JOIN volumes v ON v.id=s.volume_id JOIN links l ON l.id=s.link_id
 		WHERE s.id=?`, shareID).Scan(&volumeID, &typ, &linkID, &creator, &addressID, &addressKeyID, &key, &pass, &passSig, &created, &owner, &linkType)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -712,7 +718,7 @@ func (s *Server) shareJSON(userID, shareID string) (J, error) {
 		return nil, err
 	}
 	var editorsCanShare bool
-	if err := s.st.DB.QueryRow(`SELECT editors_can_share FROM shares WHERE id=?`, shareID).Scan(&editorsCanShare); err != nil {
+	if err := q.QueryRow(`SELECT editors_can_share FROM shares WHERE id=?`, shareID).Scan(&editorsCanShare); err != nil {
 		return nil, err
 	}
 	// The owner is a member of their own shares too, as in Proton's API: the
@@ -722,11 +728,11 @@ func (s *Server) shareJSON(userID, shareID string) (J, error) {
 	if owner != userID {
 		// A member sees the share through their own address and key packet.
 		var m member
-		m, err = getMember(s.st.DB, shareID, userID)
+		m, err = getMember(q, shareID, userID)
 		if err != nil {
 			return nil, err
 		}
-		if err := s.st.DB.QueryRow(`SELECT id FROM address_keys WHERE address_id=? AND is_primary=1`, m.AddressID).Scan(&addressKeyID); err != nil {
+		if err := q.QueryRow(`SELECT id FROM address_keys WHERE address_id=? AND is_primary=1 ORDER BY key_version DESC LIMIT 1`, m.AddressID).Scan(&addressKeyID); err != nil {
 			return nil, err
 		}
 		addressID, perms = m.AddressID, m.Permissions
@@ -741,7 +747,7 @@ func (s *Server) shareJSON(userID, shareID string) (J, error) {
 		}}
 	}
 	return J{
-		"ShareID": shareID, "VolumeID": volumeID, "Type": typ, "State": 1, "VolumeType": volumeType(s.st.DB, volumeID), "Creator": publicEmail(creator),
+		"ShareID": shareID, "VolumeID": volumeID, "Type": typ, "State": 1, "VolumeType": volumeType(q, volumeID), "Creator": publicEmail(creator),
 		"Locked": false, "CreateTime": created, "ModifyTime": created, "CreationTime": created, "LinkID": linkID,
 		"PermissionsMask": perms, "LinkType": linkType, "Flags": map[bool]int{true: 1, false: 0}[typ == 1], "BlockSize": 4 << 20,
 		"VolumeSoftDeleted": false, "Key": key, "Passphrase": pass, "PassphraseSignature": passSig,
@@ -788,7 +794,7 @@ func (s *Server) holderMembershipJSON(q querier, shareID string) (J, error) {
 }
 
 func (s *Server) getShare(c *ctx) (J, error) {
-	return s.shareJSON(c.userID, c.r.PathValue("shareID"))
+	return s.shareJSON(c.db(), c.userID, c.r.PathValue("shareID"))
 }
 
 func (s *Server) listShares(c *ctx) (J, error) {
@@ -805,7 +811,7 @@ func (s *Server) listShares(c *ctx) (J, error) {
 		}
 		q, args = q+` AND s.type=?`, append(args, n)
 	}
-	rows, err := s.st.DB.Query(q+` ORDER BY s.created`, args...)
+	rows, err := c.db().Query(q+` ORDER BY s.created`, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -824,7 +830,7 @@ func (s *Server) listShares(c *ctx) (J, error) {
 	}
 	out := []J{}
 	for _, id := range ids {
-		sh, err := s.shareJSON(c.userID, id)
+		sh, err := s.shareJSON(c.db(), c.userID, id)
 		if err != nil {
 			return nil, err
 		}
@@ -856,11 +862,11 @@ func (s *Server) loadLinks(c *ctx) (J, error) {
 	if err != nil {
 		return nil, err
 	}
-	email, err := s.ownerEmail(volumeID)
+	email, err := s.ownerEmail(c.db(), volumeID)
 	if err != nil {
 		return nil, err
 	}
-	batch, err := loadLinkBatch(s.st.DB, volumeID, ids)
+	batch, err := loadLinkBatch(c.db(), volumeID, ids)
 	if err != nil {
 		return nil, err
 	}
@@ -873,7 +879,7 @@ func (s *Server) loadLinks(c *ctx) (J, error) {
 		if !a.owner {
 			// Owners may read every link of the volume (the batch holds
 			// only those); members need rights on the link.
-			if err := a.need(s.st.DB, id, permRead); errors.Is(err, errNotFound) {
+			if err := a.need(c.db(), id, permRead); errors.Is(err, errNotFound) {
 				continue
 			} else if err != nil {
 				return nil, err
@@ -882,7 +888,7 @@ func (s *Server) loadLinks(c *ctx) (J, error) {
 		if l.State == stateDraft {
 			continue // clients reject draft nodes in link details
 		}
-		j, err := s.linkJSONFrom(s.st.DB, a, l, email, batch)
+		j, err := s.linkJSONFrom(c.db(), a, l, email, batch)
 		if err != nil {
 			return nil, err
 		}
@@ -897,7 +903,7 @@ func (s *Server) listChildren(c *ctx) (J, error) {
 		return nil, err
 	}
 	volumeID := a.volumeID
-	parent, err := a.link(s.st.DB, c.r.PathValue("linkID"), permRead)
+	parent, err := a.link(c.db(), c.r.PathValue("linkID"), permRead)
 	if err != nil {
 		return nil, err
 	}
@@ -907,7 +913,7 @@ func (s *Server) listChildren(c *ctx) (J, error) {
 	q := c.r.URL.Query()
 	var after int64
 	if a := q.Get("AnchorID"); a != "" {
-		if err := s.st.DB.QueryRow(`SELECT seq FROM links WHERE volume_id=? AND id=?`, volumeID, a).Scan(&after); err != nil {
+		if err := c.db().QueryRow(`SELECT seq FROM links WHERE volume_id=? AND id=?`, volumeID, a).Scan(&after); err != nil {
 			return nil, errBadInput
 		}
 	}
@@ -915,7 +921,7 @@ func (s *Server) listChildren(c *ctx) (J, error) {
 	if q.Get("FoldersOnly") == "1" {
 		sqlq += ` AND type=1`
 	}
-	rows, err := s.st.DB.Query(sqlq+` ORDER BY seq LIMIT ?`, volumeID, parent.ID, after, childrenPageSize+1)
+	rows, err := c.db().Query(sqlq+` ORDER BY seq LIMIT ?`, volumeID, parent.ID, after, childrenPageSize+1)
 	if err != nil {
 		return nil, err
 	}
@@ -987,6 +993,9 @@ func (s *Server) createFolder(c *ctx) (J, error) {
 	}
 	if req.NodeKey == "" || req.NodeHashKey == "" || req.NodePassphrase == "" || req.NodePassphraseSignature == "" || req.Name == "" || req.Hash == "" {
 		return nil, errBadInput
+	}
+	if err := s.requireDriveKeysIn(c, volumeID, req.NodeKey); err != nil {
+		return nil, err
 	}
 	id, now := store.NewID(), store.Now()
 	err = s.st.TxContext(c.Context(), func(tx *sql.Tx) error {
@@ -1177,7 +1186,7 @@ func (s *Server) checkAvailableHashes(c *ctx) (J, error) {
 	if len(req.Hashes) > maxBatch {
 		return nil, errBadInput
 	}
-	parent, err := a.link(s.st.DB, c.r.PathValue("linkID"), permRead)
+	parent, err := a.link(c.db(), c.r.PathValue("linkID"), permRead)
 	if err != nil {
 		return nil, err
 	}
@@ -1190,7 +1199,7 @@ func (s *Server) checkAvailableHashes(c *ctx) (J, error) {
 		var id string
 		var state int
 		var clientUID sql.NullString
-		err := s.st.DB.QueryRow(`SELECT id, state, client_uid FROM links WHERE volume_id=? AND parent_id=? AND name_hash=? AND state IN (0,1) LIMIT 1`,
+		err := c.db().QueryRow(`SELECT id, state, client_uid FROM links WHERE volume_id=? AND parent_id=? AND name_hash=? AND state IN (0,1) LIMIT 1`,
 			volumeID, parent.ID, h).Scan(&id, &state, &clientUID)
 		switch {
 		case errors.Is(err, sql.ErrNoRows):
@@ -1200,7 +1209,7 @@ func (s *Server) checkAvailableHashes(c *ctx) (J, error) {
 		case state == stateDraft && clientUID.Valid && own[clientUID.String]:
 			// The caller's own unfinished upload: reported so it can resume or delete it.
 			var revID string
-			s.st.DB.QueryRow(`SELECT id FROM revisions WHERE link_id=? AND state=0 LIMIT 1`, id).Scan(&revID)
+			c.db().QueryRow(`SELECT id FROM revisions WHERE link_id=? AND state=0 LIMIT 1`, id).Scan(&revID)
 			pending = append(pending, J{"Hash": h, "RevisionID": revID, "LinkID": id, "ClientUID": nullStr(clientUID)})
 		}
 		// Anyone else's draft counts as used.
@@ -1233,18 +1242,18 @@ func (s *Server) folderSize(c *ctx) (J, error) {
 		return nil, err
 	}
 	volumeID := a.volumeID
-	l, err := a.link(s.st.DB, c.r.PathValue("linkID"), permRead)
+	l, err := a.link(c.db(), c.r.PathValue("linkID"), permRead)
 	if err != nil {
 		return nil, err
 	}
-	ids, err := descendants(s.st.DB, volumeID, l.ID)
+	ids, err := descendants(c.db(), volumeID, l.ID)
 	if err != nil {
 		return nil, err
 	}
 	var size int64
 	for _, id := range ids[1:] {
 		var n int64
-		if err := s.st.DB.QueryRow(`SELECT COALESCE(SUM(r.size),0) FROM revisions r JOIN links l ON l.active_revision_id=r.id WHERE l.id=? AND l.state=1`, id).Scan(&n); err != nil {
+		if err := c.db().QueryRow(`SELECT COALESCE(SUM(r.size),0) FROM revisions r JOIN links l ON l.active_revision_id=r.id WHERE l.id=? AND l.state=1`, id).Scan(&n); err != nil {
 			return nil, err
 		}
 		size += n
@@ -1340,6 +1349,12 @@ func (s *Server) restoreLinks(c *ctx) (J, error) {
 // deleteTree permanently removes a link, its descendants and their revisions.
 // The block files are removed afterwards by removeOrphanBlocks.
 func deleteTree(tx *sql.Tx, volumeID string, l *link) error {
+	// A legal hold keeps everything but unfinished uploads (org_holds.go).
+	if l.State != stateDraft {
+		if err := refuseIfVolumeHeld(tx, volumeID); err != nil {
+			return err
+		}
+	}
 	ids, err := descendants(tx, volumeID, l.ID)
 	if err != nil {
 		return err
@@ -1375,7 +1390,7 @@ const detachBlocks = `UPDATE blocks SET revision_id='', idx=-rowid WHERE `
 
 // removeOrphanBlocks deletes the stored data of blocks whose revision is gone.
 func (s *Server) removeOrphanBlocks() {
-	rows, err := s.st.DB.Query(`SELECT id FROM blocks WHERE revision_id=''`)
+	rows, err := s.st.SystemQ("clean-up of abandoned uploads").Query(`SELECT id FROM blocks WHERE revision_id=''`)
 	if err != nil {
 		s.log.Error("list orphan blocks", "err", err)
 		return
@@ -1400,7 +1415,7 @@ func (s *Server) removeOrphanBlocks() {
 			s.log.Error("remove block", "id", id, "err", err)
 			continue
 		}
-		s.st.DB.Exec(`DELETE FROM blocks WHERE id=?`, id)
+		s.st.SystemQ("clean-up of abandoned uploads").Exec(`DELETE FROM blocks WHERE id=?`, id)
 	}
 }
 
@@ -1450,7 +1465,7 @@ func (s *Server) listTrash(c *ctx) (J, error) {
 	if page < 0 {
 		page = 0
 	}
-	rows, err := s.st.DB.Query(`SELECT id, parent_id FROM links WHERE volume_id=? AND state=2 ORDER BY seq LIMIT ? OFFSET ?`, volumeID, size, page*size)
+	rows, err := c.db().Query(`SELECT id, parent_id FROM links WHERE volume_id=? AND state=2 ORDER BY seq LIMIT ? OFFSET ?`, volumeID, size, page*size)
 	if err != nil {
 		return nil, err
 	}
@@ -1466,7 +1481,7 @@ func (s *Server) listTrash(c *ctx) (J, error) {
 	trash := []J{}
 	if len(ids) > 0 {
 		var shareID string
-		if err := s.st.DB.QueryRow(`SELECT share_id FROM volumes WHERE id=?`, volumeID).Scan(&shareID); err != nil {
+		if err := c.db().QueryRow(`SELECT share_id FROM volumes WHERE id=?`, volumeID).Scan(&shareID); err != nil {
 			return nil, err
 		}
 		trash = append(trash, J{"ShareID": shareID, "LinkIDs": ids, "ParentIDs": parents})
@@ -1526,7 +1541,7 @@ func (s *Server) latestEvent(c *ctx) (J, error) {
 	}
 	volumeID := a.volumeID
 	var id int64
-	if err := s.st.DB.QueryRow(`SELECT COALESCE(MAX(id),0) FROM events WHERE volume_id=?`, volumeID).Scan(&id); err != nil {
+	if err := c.db().QueryRow(`SELECT COALESCE(MAX(id),0) FROM events WHERE volume_id=?`, volumeID).Scan(&id); err != nil {
 		return nil, err
 	}
 	return J{"EventID": strconv.FormatInt(id, 10)}, nil
@@ -1554,7 +1569,7 @@ func (s *Server) legacyEvents(c *ctx, onlyShare string) (J, error) {
 	if err != nil {
 		return nil, err
 	}
-	email, err := s.ownerEmail(a.volumeID)
+	email, err := s.ownerEmail(c.db(), a.volumeID)
 	if err != nil {
 		return nil, err
 	}
@@ -1562,7 +1577,7 @@ func (s *Server) legacyEvents(c *ctx, onlyShare string) (J, error) {
 	// volume through; delete events only need Link.LinkID.
 	fallback := onlyShare
 	if fallback == "" {
-		if fallback, err = s.linkContextShare(s.st.DB, a, ""); err != nil {
+		if fallback, err = s.linkContextShare(c.db(), a, ""); err != nil {
 			return nil, err
 		}
 		for _, id := range a.rootShares {
@@ -1573,7 +1588,7 @@ func (s *Server) legacyEvents(c *ctx, onlyShare string) (J, error) {
 	}
 	var shareRoot string
 	if onlyShare != "" {
-		if err := s.st.DB.QueryRow(`SELECT link_id FROM shares WHERE id=?`, onlyShare).Scan(&shareRoot); err != nil {
+		if err := c.db().QueryRow(`SELECT link_id FROM shares WHERE id=?`, onlyShare).Scan(&shareRoot); err != nil {
 			return nil, err
 		}
 	}
@@ -1583,7 +1598,7 @@ func (s *Server) legacyEvents(c *ctx, onlyShare string) (J, error) {
 		linkID := link["LinkID"].(string)
 		out := J{"EventID": e["EventID"], "EventType": e["EventType"], "CreateTime": e["CreateTime"], "ContextShareID": fallback,
 			"Link": J{"LinkID": linkID}}
-		l, err := getLink(s.st.DB, a.volumeID, linkID)
+		l, err := getLink(c.db(), a.volumeID, linkID)
 		if errors.Is(err, errNotFound) {
 			l = nil
 		} else if err != nil {
@@ -1596,7 +1611,7 @@ func (s *Server) legacyEvents(c *ctx, onlyShare string) (J, error) {
 			if l == nil {
 				probe = strOr(link["ParentLinkID"])
 			}
-			in, err := isUnder(s.st.DB, a.volumeID, probe, shareRoot)
+			in, err := isUnder(c.db(), a.volumeID, probe, shareRoot)
 			if err != nil {
 				return nil, err
 			}
@@ -1604,7 +1619,7 @@ func (s *Server) legacyEvents(c *ctx, onlyShare string) (J, error) {
 				continue
 			}
 		} else if l != nil {
-			ctxShare, err := s.linkContextShare(s.st.DB, a, linkID)
+			ctxShare, err := s.linkContextShare(c.db(), a, linkID)
 			if err != nil {
 				return nil, err
 			}
@@ -1616,7 +1631,7 @@ func (s *Server) legacyEvents(c *ctx, onlyShare string) (J, error) {
 			if l == nil {
 				out["EventType"] = evDelete // gone by now
 			} else {
-				j, err := s.legacyLinkJSON(s.st.DB, a, l, email)
+				j, err := s.legacyLinkJSON(c.db(), a, l, email)
 				if err != nil {
 					return nil, err
 				}
@@ -1663,17 +1678,20 @@ func (s *Server) listEvents(c *ctx) (J, error) {
 	const pageSize = 500
 	since, perr := strconv.ParseInt(strings.TrimSpace(c.r.PathValue("eventID")), 10, 64)
 	var latest int64
-	if err := s.st.DB.QueryRow(`SELECT COALESCE(MAX(id),0) FROM events WHERE volume_id=?`, volumeID).Scan(&latest); err != nil {
+	if err := c.db().QueryRow(`SELECT COALESCE(MAX(id),0) FROM events WHERE volume_id=?`, volumeID).Scan(&latest); err != nil {
 		return nil, err
 	}
-	if perr != nil || since > latest {
-		// An unknown position means the client must reload everything.
-		conv, err := s.convertibleExternal(a)
+	reload := func() (J, error) {
+		conv, err := s.convertibleExternal(c.db(), a)
 		if err != nil {
 			return nil, err
 		}
 		return J{"Events": []J{}, "ConvertibleExternalInvitations": conv, "EventID": strconv.FormatInt(latest, 10),
 			"More": false, "Refresh": true, "DisableSdkQuotaChecks": true}, nil
+	}
+	if perr != nil || since > latest {
+		// An unknown position means the client must reload everything.
+		return reload()
 	}
 	// Read the page first and close the rows before checking permissions:
 	// a query while the rows are open needs a second connection, and
@@ -1687,7 +1705,7 @@ func (s *Server) listEvents(c *ctx) (J, error) {
 		created  int64
 		isShared bool
 	}
-	rows, err := s.st.DB.Query(`SELECT e.id, e.type, e.link_id, e.parent_id, e.trashed, e.created,
+	rows, err := c.db().Query(`SELECT e.id, e.type, e.link_id, e.parent_id, e.trashed, e.created,
 		EXISTS(SELECT 1 FROM shares sh WHERE sh.link_id=e.link_id AND sh.type=2)
 		FROM events e WHERE e.volume_id=? AND e.id>? ORDER BY e.id LIMIT ?`,
 		volumeID, since, pageSize)
@@ -1707,6 +1725,13 @@ func (s *Server) listEvents(c *ctx) (J, error) {
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
+	// Retention deleted events after this cursor: reload everything. Read
+	// after the page, so a deletion while it was read is noticed too.
+	if floor, err := eventFloor(c.db(), driveSyncLog.prefix, volumeID); err != nil {
+		return nil, err
+	} else if since < floor {
+		return reload()
+	}
 	events := []J{}
 	last := since
 	for _, e := range page {
@@ -1714,9 +1739,9 @@ func (s *Server) listEvents(c *ctx) (J, error) {
 		parent := e.parent
 		if !a.owner {
 			// Members only hear about changes inside what was shared with them.
-			p, err := a.perms(s.st.DB, e.linkID)
+			p, err := a.perms(c.db(), e.linkID)
 			if err == nil && p == 0 && parent.Valid {
-				p, err = a.perms(s.st.DB, parent.String)
+				p, err = a.perms(c.db(), parent.String)
 			}
 			if err != nil {
 				return nil, err
@@ -1731,7 +1756,7 @@ func (s *Server) listEvents(c *ctx) (J, error) {
 		events = append(events, J{"EventID": strconv.FormatInt(e.id, 10), "EventType": e.typ, "CreateTime": e.created,
 			"Link": J{"LinkID": e.linkID, "ParentLinkID": nullStr(parent), "IsShared": e.isShared, "IsTrashed": e.trashed}})
 	}
-	conv, err := s.convertibleExternal(a)
+	conv, err := s.convertibleExternal(c.db(), a)
 	if err != nil {
 		return nil, err
 	}
@@ -1743,12 +1768,12 @@ func (s *Server) listEvents(c *ctx) (J, error) {
 // invitation whose invitee has since got an account (docs/server-behavior.md
 // 11.5). Only people who can manage the share are told, since they are the
 // ones who can turn it into a normal invitation.
-func (s *Server) convertibleExternal(a *access) ([]J, error) {
+func (s *Server) convertibleExternal(q querier, a *access) ([]J, error) {
 	out := []J{}
 	if a.public {
 		return out, nil
 	}
-	rows, err := s.st.DB.Query(`SELECT s.id, s.link_id, v.tenant_id, e.invitee_email FROM external_invitations e JOIN shares s ON s.id=e.share_id
+	rows, err := q.Query(`SELECT s.id, s.link_id, v.tenant_id, e.invitee_email FROM external_invitations e JOIN shares s ON s.id=e.share_id
 		JOIN volumes v ON v.id=s.volume_id
 		WHERE s.volume_id=? ORDER BY s.link_id LIMIT 2000`, a.volumeID)
 	if err != nil {
@@ -1772,7 +1797,7 @@ func (s *Server) convertibleExternal(a *access) ([]J, error) {
 	// share with (external.go, externalState).
 	var found []pair
 	for _, p := range all {
-		st, err := s.externalState(s.st.DB, p.tenant, p.email)
+		st, err := s.externalState(q, p.tenant, p.email)
 		if err != nil {
 			return nil, err
 		}
@@ -1786,7 +1811,7 @@ func (s *Server) convertibleExternal(a *access) ([]J, error) {
 			continue
 		}
 		if !a.owner {
-			m, err := getMember(s.st.DB, p.share, a.userID)
+			m, err := getMember(q, p.share, a.userID)
 			if errors.Is(err, errNotFound) || (err == nil && m.Permissions&permAdmin != permAdmin) {
 				continue
 			}
@@ -1801,9 +1826,9 @@ func (s *Server) convertibleExternal(a *access) ([]J, error) {
 }
 
 // ownerEmail is the primary address of the owner of a volume.
-func (s *Server) ownerEmail(volumeID string) (string, error) {
+func (s *Server) ownerEmail(q querier, volumeID string) (string, error) {
 	var userID string
-	if err := s.st.DB.QueryRow(`SELECT user_id FROM volumes WHERE id=?`, volumeID).Scan(&userID); err != nil {
+	if err := q.QueryRow(`SELECT user_id FROM volumes WHERE id=?`, volumeID).Scan(&userID); err != nil {
 		return "", err
 	}
 	return s.primaryEmail(userID)

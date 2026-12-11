@@ -82,10 +82,19 @@ func (s *Server) inviteNewMember(c *ctx, org orgMembership, name string, maxSpac
 		}
 		address = a
 	}
+	// People on the sign-in domain of an organization on our single sign-on
+	// are added there instead (org_realm_members.go).
+	signIn := address
+	if signIn == "" {
+		signIn = invitee
+	}
+	if j, done, err := s.inviteRealmMember(c, org, name, signIn, maxSpace, maxVPN, maxAI, maxLumo); done {
+		return j, err
+	}
 	private := s.invitedPrivate(inv.PrivateIntent)
 	memberID, userID := store.NewID(), store.NewID()
 	token := newToken()
-	err := s.st.Tx(func(tx *sql.Tx) error {
+	err := s.st.TxContext(c.bg(), func(tx *sql.Tx) error {
 		if err := s.checkOrgCapacity(tx, org.id, maxSpace, ""); err != nil {
 			return err
 		}
@@ -158,8 +167,8 @@ func setJoinToken(tx *sql.Tx, memberID, userID, token string) error {
 // mailJoinLink emails an invited user the link that lets them join.
 func (s *Server) mailJoinLink(c *ctx, orgID, invitee, token string) {
 	var orgName string
-	s.st.DB.QueryRow(`SELECT name FROM organizations WHERE id=?`, orgID).Scan(&orgName)
-	inviter := primaryEmail(s.st.DB, c.userID)
+	c.db().QueryRow(`SELECT name FROM organizations WHERE id=?`, orgID).Scan(&orgName)
+	inviter := primaryEmail(c.db(), c.userID)
 	brand := s.brand()
 	org := strings.TrimSpace(strings.NewReplacer("\r", " ", "\n", " ").Replace(orgName))
 	if org == "" {
@@ -189,17 +198,17 @@ func (s *Server) resendJoinLink(c *ctx) (J, error) {
 	if s.cfg.Mailer == nil {
 		return nil, errf(http.StatusUnprocessableEntity, codeNotAllowed, "This server has no email set up (SMTP), so it cannot send invitations")
 	}
-	u, ok, err := getUnpriv(s.st.DB, r.id)
+	u, ok, err := getUnpriv(c.db(), r.id)
 	if err != nil {
 		return nil, err
 	}
 	var pending int
-	s.st.DB.QueryRow(`SELECT COUNT(*) FROM org_join_tokens WHERE member_id=?`, r.id).Scan(&pending)
+	c.db().QueryRow(`SELECT COUNT(*) FROM org_join_tokens WHERE member_id=?`, r.id).Scan(&pending)
 	if !ok || pending == 0 || !r.userID.Valid {
 		return nil, errf(http.StatusUnprocessableEntity, codeNotAllowed, "This user has already joined")
 	}
 	token := newToken()
-	if err := s.st.Tx(func(tx *sql.Tx) error { return setJoinToken(tx, r.id, r.userID.String, token) }); err != nil {
+	if err := s.st.TxContext(c.bg(), func(tx *sql.Tx) error { return setJoinToken(tx, r.id, r.userID.String, token) }); err != nil {
 		return nil, err
 	}
 	s.mailJoinLink(c, org.id, u.invitationEmail, token)
@@ -215,7 +224,7 @@ func (s *Server) authJoinLink(c *ctx) (J, error) {
 	}
 	var userID string
 	var expires int64
-	err := s.st.DB.QueryRow(`SELECT user_id, expires FROM org_join_tokens WHERE token_hash=?`, hashToken(strings.TrimSpace(req.Token))).Scan(&userID, &expires)
+	err := c.db().QueryRow(`SELECT user_id, expires FROM org_join_tokens WHERE token_hash=?`, hashToken(strings.TrimSpace(req.Token))).Scan(&userID, &expires)
 	if errors.Is(err, sql.ErrNoRows) || (err == nil && time.Now().Unix() > expires) {
 		return nil, errf(http.StatusUnprocessableEntity, codeInvalidValue, "This invitation link is invalid or has expired. Ask your administrator to send a new one")
 	}

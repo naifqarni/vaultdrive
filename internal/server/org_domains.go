@@ -183,26 +183,16 @@ func (s *Server) mayUseHost(r *http.Request, userID string) (bool, error) {
 }
 
 // loginHostRefusal decides what POST /auth/v4/info answers for an account
-// that may not sign in on this host: a pointer to its own organization's
-// sign-in page when it has a custom domain of its own (err), or else the
-// same answer as for an unknown name (hide).
+// that may not sign in on this host: the same answer as for an unknown name
+// (hide). It used to point the account to its own organization's sign-in
+// page, which told anyone who typed an address on this host that it is an
+// account of another organization, and which one (docs/isolation.md).
 func (s *Server) loginHostRefusal(c *ctx, userID string) (hide bool, err error) {
 	ok, err := s.mayUseHost(c.r, userID)
 	if err != nil || ok {
 		return false, err
 	}
-	var domain string
-	err = s.st.DB.QueryRowContext(c.Context(), `SELECT d.domain FROM org_domains d JOIN users u ON u.tenant_id=d.org_id
-		WHERE u.id=? AND d.verified=1`, userID).Scan(&domain)
-	if errors.Is(err, sql.ErrNoRows) {
-		return true, nil
-	}
-	if err != nil {
-		return false, err
-	}
-	u := c.orgScheme() + "://account." + domain
-	return false, &apiError{Status: http.StatusUnprocessableEntity, Code: codeNotAllowed,
-		Message: "This account belongs to another organization. Sign in at " + u, Details: J{"RedirectURL": u + "/"}}
+	return true, nil
 }
 
 // ssoProviderOnHost is the identity provider a sign-in on this request's
@@ -212,7 +202,7 @@ func (s *Server) loginHostRefusal(c *ctx, userID string) (hide bool, err error) 
 func (s *Server) ssoProviderOnHost(c *ctx, email string) (ssoProvider, bool, error) {
 	org, onOrgHost := s.hostOrg(c.r)
 	if onOrgHost {
-		p, err := scanSSOProvider(s.st.DB.QueryRowContext(c.Context(), `SELECT `+ssoProviderColumns+` FROM sso_providers WHERE org_id=? AND enabled=1`, org))
+		p, err := scanSSOProvider(c.db().QueryRowContext(c.Context(), `SELECT `+ssoProviderColumns+` FROM sso_providers WHERE org_id=? AND enabled=1`, org))
 		if err == nil {
 			return p, true, nil
 		}
@@ -220,7 +210,7 @@ func (s *Server) ssoProviderOnHost(c *ctx, email string) (ssoProvider, bool, err
 			return p, false, err
 		}
 	}
-	p, ok, err := ssoProviderFor(s.st.DB, email)
+	p, ok, err := ssoProviderFor(c.db(), email)
 	if ok && onOrgHost && p.orgID != org {
 		return ssoProvider{}, false, nil
 	}
@@ -274,6 +264,24 @@ func (s *Server) isOwnHost(host string) bool {
 	label, parent, _ := strings.Cut(host, ".")
 	return orgHostLabels[label] && parent == ownParent(own)
 }
+
+// reservedSubdomain reports names under the server's own domain that cannot
+// be a customer's: the apps' hosts and the services usually next to them.
+func reservedSubdomain(label string) bool {
+	if orgHostLabels[label] || reservedRealm(label) {
+		return true
+	}
+	switch label {
+	case "www", "sso", "auth", "chat", "monitor", "status", "admin", "api", "cloud", "old", "share",
+		"calendar-api", "docs-editor-api", "mx", "smtp", "imap", "ns1", "ns2", "static", "cdn", "help", "support":
+		return true
+	}
+	return false
+}
+
+// customerParent is the domain customers' subdomains go under: the server's
+// own app domain (example.com for drive.example.com), or "" when it has none.
+func (s *Server) customerParent() string { return ownParent(s.ownHost()) }
 
 // ownParent is the domain the server's app hosts share: own without its
 // first label, when it has three labels or more (see appURLFrom).
@@ -477,6 +485,13 @@ func (a *adminAPI) setOrgDomain(r *http.Request) (any, error) {
 		if domain == own || strings.HasSuffix(own, "."+domain) || a.s.isOwnHost(domain) {
 			return nil, adminErr(http.StatusBadRequest, "That domain is the server's own; give the organization a domain of its own, or a subdomain such as acme."+orDefault(ownParent(own), own))
 		}
+		// A customer's subdomain of ours, such as acme.example.com: not a
+		// name the server or its neighbours use.
+		if parent := ownParent(own); parent != "" {
+			if label, rest, _ := strings.Cut(domain, "."); rest == parent && reservedSubdomain(label) {
+				return nil, adminErr(http.StatusBadRequest, label+"."+parent+" is reserved; choose another name for the organization")
+			}
+		}
 	}
 	err := a.s.st.TxContext(r.Context(), func(tx *sql.Tx) error {
 		var found int
@@ -543,6 +558,7 @@ func (a *adminAPI) deleteOrgDomain(r *http.Request) (any, error) {
 		return nil, adminErr(http.StatusNotFound, "This organization has no custom domain")
 	}
 	a.s.reloadOrgHosts(r.Context())
+	a.s.refreshRealmClient(r.Context(), id)
 	a.record(r, id, "operator.org_domain_removed", "organization="+id)
 	return J{}, nil
 }
@@ -551,27 +567,98 @@ func (a *adminAPI) deleteOrgDomain(r *http.Request) (any, error) {
 // stops pointing here stops being used.
 func (a *adminAPI) checkOrgDomain(r *http.Request) (any, error) {
 	id := r.PathValue("id")
-	var domain string
-	err := a.s.st.DB.QueryRowContext(r.Context(), `SELECT domain FROM org_domains WHERE org_id=?`, id).Scan(&domain)
+	domain, verified, _, err := a.s.verifyOrgDomain(r.Context(), id)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, adminErr(http.StatusNotFound, "This organization has no custom domain")
 	}
 	if err != nil {
 		return nil, err
 	}
-	problem := ""
-	if err := a.s.checkOrgDomain(r.Context(), domain); err != nil {
-		problem = err.Error()
-	}
-	if _, err := a.s.st.DB.ExecContext(r.Context(), `UPDATE org_domains SET verified=?, checked=?, check_error=? WHERE org_id=? AND domain=?`,
-		boolInt(problem == ""), store.Now(), problem, id, domain); err != nil {
-		return nil, err
-	}
-	a.s.reloadOrgHosts(r.Context())
 	result := "verified"
-	if problem != "" {
+	if !verified {
 		result = "failed"
 	}
 	a.record(r, id, "operator.org_domain_check", "organization="+id+",domain="+domain+",result="+result)
 	return a.orgDomain(r)
+}
+
+// verifyOrgDomain runs the DNS check of an organization's domain and stores
+// its result. When the domain becomes verified, or stops being so, the
+// organization's realm in our single sign-on gets its sign-in addresses
+// again (org_realm.go).
+func (s *Server) verifyOrgDomain(ctx context.Context, orgID string) (domain string, verified bool, problem string, err error) {
+	var was bool
+	if err = s.st.DB.QueryRowContext(ctx, `SELECT domain, verified FROM org_domains WHERE org_id=?`, orgID).Scan(&domain, &was); err != nil {
+		return
+	}
+	if cerr := s.checkOrgDomain(ctx, domain); cerr != nil {
+		problem = cerr.Error()
+	}
+	verified = problem == ""
+	if _, err = s.st.DB.ExecContext(ctx, `UPDATE org_domains SET verified=?, checked=?, check_error=? WHERE org_id=? AND domain=?`,
+		boolInt(verified), store.Now(), problem, orgID, domain); err != nil {
+		return
+	}
+	s.reloadOrgHosts(ctx)
+	if verified != was {
+		s.refreshRealmClient(ctx, orgID)
+	}
+	return
+}
+
+// Domains waiting for their DNS are checked again on their own, so the
+// customer's records take effect without the operator coming back.
+const (
+	domainRecheckEvery = 5 * time.Minute
+	domainRecheckFor   = 7 * 24 * time.Hour
+)
+
+// CheckPendingDomains checks again the unverified domains set in the last
+// week whose last check is older than a few minutes.
+func (s *Server) CheckPendingDomains(ctx context.Context) {
+	now := s.now()
+	rows, err := s.st.DB.QueryContext(ctx, `SELECT org_id FROM org_domains WHERE verified=0 AND created>? AND checked<?`,
+		now.Add(-domainRecheckFor).Unix(), now.Add(-domainRecheckEvery).Unix())
+	if err != nil {
+		s.log.Error("custom domains: listing domains to check", "err", err)
+		return
+	}
+	var ids []string
+	for rows.Next() {
+		var id string
+		if rows.Scan(&id) == nil {
+			ids = append(ids, id)
+		}
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		s.log.Error("custom domains: listing domains to check", "err", err)
+		return
+	}
+	for _, id := range ids {
+		domain, verified, _, err := s.verifyOrgDomain(ctx, id)
+		if err != nil {
+			s.log.Error("custom domains: check", "org", id, "err", err)
+			continue
+		}
+		if verified {
+			s.log.Info("custom domains: verified", "org", id, "domain", domain)
+			s.st.DB.ExecContext(ctx, `INSERT INTO audit_events(tenant_id,time,actor_user,actor_session,action,target,client_ip,request_id) VALUES(?,?,'operator','',?,?,'','')`,
+				id, store.Now(), "operator.org_domain_check", "organization="+id+",domain="+domain+",result=verified,automatic=true")
+		}
+	}
+}
+
+// RunDomainChecks runs CheckPendingDomains every minute until ctx ends.
+func (s *Server) RunDomainChecks(ctx context.Context, every time.Duration) {
+	t := time.NewTicker(every)
+	defer t.Stop()
+	for {
+		s.CheckPendingDomains(ctx)
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+		}
+	}
 }

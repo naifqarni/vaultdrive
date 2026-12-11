@@ -103,8 +103,26 @@ var (
 
 var ncCGNAT = netip.MustParsePrefix("100.64.0.0/10")
 
+// ncSpecial are ranges that look public but can lead inside on some
+// networks: NAT64, 6to4 and Teredo (which embed an IPv4 address), IETF
+// protocol assignments, benchmarking and reserved space.
+var ncSpecial = []netip.Prefix{
+	netip.MustParsePrefix("64:ff9b::/96"), netip.MustParsePrefix("64:ff9b:1::/48"),
+	netip.MustParsePrefix("2002::/16"), netip.MustParsePrefix("2001::/32"),
+	netip.MustParsePrefix("192.0.0.0/24"), netip.MustParsePrefix("198.18.0.0/15"),
+	netip.MustParsePrefix("240.0.0.0/4"),
+}
+
 func ncPublicAddr(a netip.Addr) bool {
-	return a.IsValid() && a.IsGlobalUnicast() && !a.IsPrivate() && !ncCGNAT.Contains(a)
+	if !a.IsValid() || !a.IsGlobalUnicast() || a.IsPrivate() || ncCGNAT.Contains(a) {
+		return false
+	}
+	for _, p := range ncSpecial {
+		if p.Contains(a) {
+			return false
+		}
+	}
+	return true
 }
 
 func (s *Server) nextcloudRoutes() {
@@ -127,7 +145,7 @@ func (s *Server) rawAuthRoute(pattern string, h func(c *ctx) error) {
 	s.mux.HandleFunc(pattern, func(w http.ResponseWriter, r *http.Request) {
 		c := &ctx{s: s, w: w, r: r}
 		defer func() { infoOf(r).userID = c.userID }()
-		for _, check := range []func(*ctx) error{s.authenticate, s.allowSession, s.allowTenant} {
+		for _, check := range []func(*ctx) error{s.authenticate, s.allowSession, s.allowTenant, s.scopeRequest} {
 			if err := check(c); err != nil {
 				s.writeErr(w, r, err)
 				return
@@ -268,14 +286,14 @@ func (s *Server) ncStateJSON(st ncState) J {
 }
 
 func (s *Server) ncGetState(c *ctx) (J, error) {
-	st, err := loadNCState(s.st.DB, c.userID)
+	st, err := loadNCState(c.db(), c.userID)
 	if err != nil {
 		return nil, err
 	}
 	out := s.ncStateJSON(st)
 	// A guest has no storage of its own to move files into (guests.go):
 	// neither asked at first sign-in nor offered the page.
-	if g, err := guestHost(s.st.DB, c.userID); err != nil {
+	if g, err := guestHost(c.db(), c.userID); err != nil {
 		return nil, err
 	} else if g != "" {
 		m := out["Migration"].(J)
@@ -481,7 +499,31 @@ func (s *Server) ncLoginStart(c *ctx) (J, error) {
 	if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&out); err != nil || out.Poll.Token == "" || out.Login == "" {
 		return nil, errf(http.StatusBadGateway, codeInvalidRequirements, "Your old drive did not start a sign-in")
 	}
-	return J{"LoginURL": out.Login, "Token": out.Poll.Token}, nil
+	// The browser opens LoginURL, and the answer came from a server the
+	// person typed in: a web address only, never javascript: or data:, which
+	// would run that server's script as the Drive page.
+	if dest, err := s.ncTarget(c); err != nil || !ncSafeLoginURL(out.Login, dest.base) {
+		return nil, errf(http.StatusBadGateway, codeInvalidRequirements, "Your old drive did not start a sign-in")
+	}
+	return J{"LoginURL": strings.TrimSpace(out.Login), "Token": out.Poll.Token}, nil
+}
+
+// ncSafeLoginURL reports whether a sign-in page address Nextcloud answered
+// is one a browser may be sent to: https with a host, or http when the
+// Nextcloud server itself is reached over http (the operator's own, on a
+// private network).
+func ncSafeLoginURL(raw, base string) bool {
+	u, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil || u.Hostname() == "" || u.User != nil || u.Opaque != "" {
+		return false
+	}
+	switch strings.ToLower(u.Scheme) {
+	case "https":
+		return true
+	case "http":
+		return strings.HasPrefix(strings.ToLower(base), "http://")
+	}
+	return false
 }
 
 // ncLoginPoll asks Nextcloud whether the sign-in started by ncLoginStart is
@@ -786,15 +828,25 @@ func (s *Server) ncShares(c *ctx) (J, error) {
 }
 
 // ncLocalEmail is the first address of the vaultdrive account called name,
-// or "" when there is none.
+// or "" when there is none or the caller may not find it. The share list
+// comes from a server the caller chose, so it may name anyone: only an
+// account the caller could reach anyway (userReachable: the same
+// organization, a linked one, or another personal account) is looked up,
+// never one in an organization isolated from them.
 func (s *Server) ncLocalEmail(c *ctx, name string) (string, error) {
-	var email string
-	err := s.st.DB.QueryRowContext(c.Context(), `SELECT a.email FROM addresses a JOIN users u ON u.id=a.user_id
-		WHERE u.name=? ORDER BY a.ord LIMIT 1`, name).Scan(&email)
+	var userID, email string
+	err := s.st.DB.QueryRowContext(c.Context(), `SELECT u.id, a.email FROM addresses a JOIN users u ON u.id=a.user_id
+		WHERE u.name=? ORDER BY a.ord LIMIT 1`, name).Scan(&userID, &email)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", nil
 	}
-	return email, err
+	if err != nil {
+		return "", err
+	}
+	if ok, err := s.userReachable(s.st.DB, c.tenantID, userID); err != nil || !ok {
+		return "", err
+	}
+	return email, nil
 }
 
 // ncDisconnect deletes the app password in Nextcloud once the move is over,

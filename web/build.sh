@@ -33,10 +33,22 @@
 #     our own translation of the rest in web/locales/ar_SA.json (web/scripts/add-arabic.mjs).
 #   - Teams: one checkbox in the contact group editor makes a group a team
 #     (web/scripts/teams.mjs, internal/server/contact_groups.go).
+#   - Post-quantum keys by default: Drive and the Account app give an account without them
+#     post-quantum keys in the background after sign-in (web/scripts/pqc-default.mjs).
+#   - Post-quantum profiles: every key (user, address, share, folder, file) is a post-quantum key of
+#     the server's profile, Proton's standard one or CNSA 2.0 (ML-KEM-1024 / ML-DSA-87 with P-521).
+#     OpenPGP.js is rebuilt from source with those algorithms (web/scripts/crypto-profile.mjs,
+#     web/openpgp, docs/crypto-cnsa.md).
 #   - Layout: a few fixes for phone-sized screens and right-to-left text
 #     (web/scripts/layout-fixes.mjs).
 #   - Activity: one page Proton's Drive does not have, who did what and when, with its own
 #     sidebar entry and route (web/scripts/activity.mjs, web/activity).
+#   - Chat: an app bar entry and a /chat page that shows vaultdrive Chat (deploy/chat) in a
+#     frame from chat.<domain> (web/scripts/chat.mjs, web/chat).
+#   - Calendar: an app bar entry and a /cal page that shows Calendar from calendar.<domain> in a
+#     frame (web/scripts/calendar-page.mjs, web/calendar).
+#   - Dashboard: the first screen, with upcoming events, Conversations, recent files and
+#     activity (web/scripts/dashboard.mjs, web/dashboard).
 #   - Email codes on public links: a switch in the sharing dialog restricts a link to some email
 #     addresses, and the public page asks for the emailed code first
 #     (web/scripts/link-email-codes.mjs, web/link-email-codes, internal/server/public_email.go).
@@ -63,8 +75,16 @@
 #     and is listed in the app switcher next to Drive and Docs. minimal.mjs (section 6) takes out
 #     its offers, Zoom and Proton Meet, booking pages, and turns on what only Proton's plans gate
 #     (more calendars, event colours, sharing). The API is internal/server's /calendar routes.
+#   - No request to proton.me from Drive's welcome dialog for desktop app versions
+#     (web/scripts/no-desktop-check.mjs).
+#   - A dialog opened again while it is still closing stays open, so a second "Duplicate found"
+#     question during an upload is not lost (web/scripts/modal-reopen.mjs).
+#   - Docs makes one document per "New document", so the editor and the address bar never point
+#     at two different documents (web/scripts/docs-create-once.mjs).
 #   - Minimal UI: web/scripts/minimal.mjs takes out Proton's other products (app switcher, footer
-#     logos, drawer), plans and upgrades, support and feedback links, and mobile app promotions.
+#     logos, drawer), plans and upgrades, support and feedback links, and mobile app promotions;
+#     every sign-up is Drive's, QR sign-in, the version number and the Terms and Privacy links go,
+#     and Docs leaves the app switcher (documents are made in the office suite).
 #     WEB_FULL_UI=1 skips it.
 # The http-only patches the e2e rig applies (SDK and websocket protocol) are not applied: a
 # production deployment is https.
@@ -162,9 +182,15 @@ build_drive() {
     brand "$src"
     minimal "$src" drive account calendar
     node "$repo/web/scripts/teams.mjs" "$src"
+    node "$repo/web/scripts/pqc-default.mjs" "$src"
+    node "$repo/web/scripts/crypto-profile.mjs" "$src"
     node "$repo/web/scripts/layout-fixes.mjs" "$src"
+    node "$repo/web/scripts/modal-reopen.mjs" "$src"
     node "$repo/web/scripts/account-settings.mjs" "$src"
     node "$repo/web/scripts/activity.mjs" "$src"
+    node "$repo/web/scripts/chat.mjs" "$src"
+    node "$repo/web/scripts/calendar-page.mjs" "$src"
+    node "$repo/web/scripts/dashboard.mjs" "$src"
     node "$repo/web/scripts/watermark.mjs" "$src"
     node "$repo/web/scripts/link-email-codes.mjs" "$src"
     node "$repo/web/scripts/shared-drives.mjs" "$src"
@@ -173,11 +199,13 @@ build_drive() {
     node "$repo/web/scripts/files-look.mjs" "$src"
     node "$repo/web/scripts/nextcloud-migration.mjs" "$src"
     node "$repo/web/scripts/outside-sharing.mjs" "$src"
+    node "$repo/web/scripts/no-desktop-check.mjs" "$src"
     node "$repo/web/scripts/add-arabic.mjs" "$src" account drive calendar
 
     local filters=(--filter 'proton-drive...' --filter 'proton-account...' --filter 'proton-calendar...')
     (cd "$src" && CI=1 "${pnpm[@]}" install --frozen-lockfile --ignore-scripts "${filters[@]}")
     (cd "$src" && "${pnpm[@]}" rebuild "${filters[@]}")
+    node "$repo/web/scripts/crypto-profile.mjs" "$src" --deps
 
     # The flags of each app's own "build:web" script.
     local apps=" ${WEB_APPS:-drive account calendar} "
@@ -208,7 +236,10 @@ build_docs() {
     no_sentry "$src/applications/docs-editor"
     brand "$src"
     minimal "$src" docs docs-editor
+    node "$repo/web/scripts/crypto-profile.mjs" "$src"
     node "$repo/web/scripts/layout-fixes.mjs" "$src"
+    node "$repo/web/scripts/modal-reopen.mjs" "$src"
+    node "$repo/web/scripts/docs-create-once.mjs" "$src"
     node "$repo/web/scripts/add-arabic.mjs" "$src" docs docs-editor
     node "$repo/web/scripts/watermark-docs.mjs" "$src"
 
@@ -217,6 +248,7 @@ build_docs() {
     local filters=(--filter 'proton-docs...' --filter 'proton-docs-editor...' --filter '@proton/activation...')
     (cd "$src" && CI=1 "${pnpm[@]}" install --frozen-lockfile --ignore-scripts "${filters[@]}")
     (cd "$src" && "${pnpm[@]}" rebuild "${filters[@]}")
+    node "$repo/web/scripts/crypto-profile.mjs" "$src" --deps
 
     # The flags of each app's own "build:web" script (this older proton-pack spells them in
     # camelCase).

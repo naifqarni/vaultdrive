@@ -382,7 +382,7 @@ func (s *Server) inviteAttendee(c *ctx, q querier, e *calEvent, email, keyPacket
 	if g, err := guestHost(q, userID); err != nil || g != "" {
 		return err
 	}
-	if err := s.checkDirectShare(c, q, userID, e.SharedEventID); err != nil {
+	if err := s.checkCalendarShare(c, q, userID, e.CalendarID); err != nil {
 		var ae *apiError
 		if errors.As(err, &ae) {
 			return nil // outside the organization: the email invitation is all they get
@@ -395,8 +395,11 @@ func (s *Server) inviteAttendee(c *ctx, q querier, e *calEvent, email, keyPacket
 	}
 	args = append(args, userID)
 	var n int
+	// Only calendars of their own count: an attendee who is also a member
+	// of the organizer's calendar (shared with them) sees the organizer's
+	// event there, and still gets the invitation in their own calendar.
 	if err := q.QueryRow(`SELECT COUNT(*) FROM calendar_events WHERE (shared_event_id=? OR (uid=? AND `+same+`))
-		AND calendar_id IN (SELECT calendar_id FROM calendar_members WHERE user_id=?)`,
+		AND calendar_id IN (SELECT id FROM calendars WHERE owner_user_id=?)`,
 		args...).Scan(&n); err != nil {
 		return err
 	}
@@ -642,18 +645,18 @@ func eventResult(q querier, calendarID, eventID string) (J, error) {
 // an event's attendees ({Attendees, MoreAttendees}).
 func (s *Server) calendarEventAttendees(c *ctx) (J, error) {
 	calID := c.r.PathValue("calendarID")
-	if _, err := c.calendarMember(s.st.DB, calID, calPermRead); err != nil {
+	if _, err := c.calendarMember(c.db(), calID, calPermRead); err != nil {
 		return nil, err
 	}
 	page, err := queryInt(c, "Page", 0)
 	if err != nil || page < 0 || page > calAttendeesMax {
 		return nil, errBadInput
 	}
-	e, err := loadCalEvent(s.st.DB, calID, c.r.PathValue("eventID"))
+	e, err := loadCalEvent(c.db(), calID, c.r.PathValue("eventID"))
 	if err != nil {
 		return nil, err
 	}
-	return attendeesPage(s.st.DB, e.SharedEventID, int(page))
+	return attendeesPage(c.db(), e.SharedEventID, int(page))
 }
 
 // updateAttendeePartstat records an attendee's answer
@@ -721,7 +724,7 @@ func (c *ctx) mayAnswer(q querier, e *calEvent, token string) error {
 	} else if found {
 		if _, err := c.calendarMember(q, orgCal, calPermWrite); err == nil {
 			return nil
-		} else if !errors.Is(err, errNotFound) && !errors.Is(err, errCalendarPermission) {
+		} else if !errors.Is(err, errCalendarNotFound) && !errors.Is(err, errCalendarPermission) {
 			return err
 		}
 	}
@@ -913,7 +916,7 @@ func (s *Server) calendarEventsByUID(c *ctx) (J, error) {
 	query := `SELECT ` + calEventCols + ` FROM calendar_events WHERE uid=? AND calendar_id IN
 		(SELECT cm.calendar_id FROM calendar_members cm JOIN calendars cal ON cal.id=cm.calendar_id
 		WHERE cm.user_id=? AND cm.permissions & ? <> 0` + typeFilter + `)` + where
-	events, err := queryCalEvents(s.st.DB, query+` ORDER BY calendar_id, COALESCE(recurrence_id, 0), id LIMIT ? OFFSET ?`,
+	events, err := queryCalEvents(c.db(), query+` ORDER BY calendar_id, COALESCE(recurrence_id, 0), id LIMIT ? OFFSET ?`,
 		append(args, size+1, page*size)...)
 	if err != nil {
 		return nil, err
@@ -922,7 +925,7 @@ func (s *Server) calendarEventsByUID(c *ctx) (J, error) {
 	if int64(len(events)) > size {
 		events, more = events[:size], 1
 	}
-	out, err := calendarEventsJSON(s.st.DB, events, false)
+	out, err := calendarEventsJSON(c.db(), events, false)
 	if err != nil {
 		return nil, err
 	}

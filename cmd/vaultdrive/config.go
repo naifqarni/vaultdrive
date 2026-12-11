@@ -35,6 +35,7 @@ var configKeys = map[string]bool{
 	"VAULTDRIVE_MAX_LINKS":              true,
 	"VAULTDRIVE_SESSION_RECOVERY_DELAY": true,
 	"VAULTDRIVE_PLAN":                   true,
+	"VAULTDRIVE_CRYPTO_PROFILE":         true,
 	"VAULTDRIVE_PLAN_MAX_MEMBERS":       true,
 	"VAULTDRIVE_ORG_QUOTA_GB":           true,
 	"VAULTDRIVE_SMTP_HOST":              true,
@@ -44,6 +45,11 @@ var configKeys = map[string]bool{
 	"VAULTDRIVE_SMTP_FROM":              true,
 	"VAULTDRIVE_SMTP_SECURITY":          true,
 	"VAULTDRIVE_BRAND_NAME":             true,
+	"VAULTDRIVE_KEYCLOAK_URL":           true,
+	"VAULTDRIVE_KEYCLOAK_PUBLIC_URL":    true,
+	"VAULTDRIVE_KEYCLOAK_CLIENT_ID":     true,
+	"VAULTDRIVE_KEYCLOAK_CLIENT_SECRET": true,
+	"VAULTDRIVE_KEYCLOAK_LOGIN_THEME":   true,
 	"VAULTDRIVE_ADMIN_ADDR":             true,
 	"VAULTDRIVE_ADMIN_TOKEN":            true,
 	"VAULTDRIVE_ADMIN_HOST":             true, // used by the Caddyfile, ignored by the server
@@ -146,6 +152,15 @@ func envDuration(key string, def time.Duration) time.Duration {
 		return d
 	}
 	return def
+}
+
+// graceConfig turns the -two-factor-grace flag, where 0 means none, into
+// server.Config.TwoFactorGrace, where 0 means the default.
+func graceConfig(d time.Duration) time.Duration {
+	if d <= 0 {
+		return -1
+	}
+	return d
 }
 
 // parseProxies reads a comma-separated list of networks or addresses.

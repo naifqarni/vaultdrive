@@ -288,18 +288,22 @@ func TestOrgDomainSignIn(t *testing.T) {
 	onHost(main, "drive.acme.test").refused("POST", "/core/v4/auth", J{"Username": "mallory", "SRPSession": info["SRPSession"],
 		"ClientEphemeral": base64.StdEncoding.EncodeToString(proofs.ClientEphemeral), "ClientProof": base64.StdEncoding.EncodeToString(proofs.ClientProof)}, 422, 8002)
 
-	// Once Rival has a domain of its own, its people are sent there.
+	// Once Rival has a domain of its own, its people sign in there; on
+	// Acme's hosts they are still told what an unknown name is told, which
+	// says nothing about where their account is (docs/isolation.md).
 	s.verify(t, s.rival, "rival.vault.test")
-	status, res := onHost(s.c.as("", ""), "account.acme.test").call("POST", "/core/v4/auth/info", J{"Username": "mallory@rival.test", "Intent": "Proton"})
-	if status != 422 || res["Code"] != float64(2011) || res["Details"].(J)["RedirectURL"] != "https://account.rival.vault.test/" {
-		t.Fatalf("mallory on Acme's host: %d %v", status, res)
+	for _, c := range []struct{ host, name string }{{"account.acme.test", "mallory@rival.test"}, {"drive.rival.vault.test", "alice"}} {
+		anon := onHost(s.c.as("", ""), c.host)
+		status, res := anon.call("POST", "/core/v4/auth/info", J{"Username": c.name, "Intent": "Proton"})
+		if status != 200 || res["Details"] != nil || res["Modulus"] == nil {
+			t.Fatalf("%s on %s: %d %v", c.name, c.host, status, res)
+		}
+		if status, _ := loginOn(s.c, c.host, c.name); status == 200 {
+			t.Fatalf("%s signed in on %s", c.name, c.host)
+		}
 	}
 	if status, res := loginOn(s.c, "drive.rival.vault.test", "mallory"); status != 200 {
 		t.Fatalf("mallory on her own host: %d %v", status, res)
-	}
-	status, res = onHost(s.c.as("", ""), "drive.rival.vault.test").call("POST", "/core/v4/auth/info", J{"Username": "alice", "Intent": "Proton"})
-	if status != 422 || res["Details"].(J)["RedirectURL"] != "https://account.acme.test/" {
-		t.Fatalf("alice on Rival's host: %d %v", status, res)
 	}
 
 	// The session cookies a web app gets on Acme's host are that host's own.

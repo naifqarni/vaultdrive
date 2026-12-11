@@ -18,6 +18,7 @@ import (
 
 	"github.com/naifqarni/vaultdrive/internal/account"
 	"github.com/naifqarni/vaultdrive/internal/blobstore"
+	"github.com/naifqarni/vaultdrive/internal/keycloak"
 	"github.com/naifqarni/vaultdrive/internal/mail"
 	"github.com/naifqarni/vaultdrive/internal/server"
 )
@@ -29,13 +30,14 @@ const usage = `Usage:
                          [-max-folder-children N] [-max-folder-depth N]
                          [-draft-ttl DURATION] [-gc-interval DURATION]
                          [-trusted-proxies LIST] [-rate-limit N] [-session-rate-limit N] [-tenant-rate-limit N]
-                         [-session-max-age DURATION] [-max-links N]
+                         [-session-max-age DURATION] [-two-factor-grace DURATION] [-max-links N]
                          [-session-recovery-delay DURATION] [-plan NAME]
                          [-plan-max-members N] [-org-quota-gb N]
                          [-log-format text|json] [-access-log] [-metrics-addr ADDR]
                          [-admin-addr ADDR]
   vaultdrive user add    [-config FILE] [-data DIR] [-db URL] -name NAME -email EMAIL [-quota-gb N]
   vaultdrive user disable-2fa [-config FILE] [-data DIR] [-db URL] -name NAME
+  vaultdrive user 2fa-grace [-config FILE] [-data DIR] [-db URL] -name NAME
   vaultdrive user delete [-config FILE] [-data DIR] [-db URL] -name NAME
   vaultdrive user prune  [-config FILE] [-data DIR] [-db URL] -prefix PREFIX [-older-than DURATION]
   vaultdrive backup      [-config FILE] [-data DIR] -out DIR
@@ -83,6 +85,8 @@ func main() {
 		err = userAdd(os.Args[3:])
 	case os.Args[1] == "user" && len(os.Args) > 2 && os.Args[2] == "disable-2fa":
 		err = userDisable2FA(os.Args[3:])
+	case os.Args[1] == "user" && len(os.Args) > 2 && os.Args[2] == "2fa-grace":
+		err = userTwoFactorGrace(os.Args[3:])
 	case os.Args[1] == "user" && len(os.Args) > 2 && os.Args[2] == "delete":
 		err = userDelete(os.Args[3:])
 	case os.Args[1] == "user" && len(os.Args) > 2 && os.Args[2] == "prune":
@@ -124,13 +128,16 @@ func serve(args []string) error {
 	draftTTL := fs.Duration("draft-ttl", envDuration("VAULTDRIVE_DRAFT_TTL", server.DefaultDraftTTL), "delete upload drafts after this long without block activity (env VAULTDRIVE_DRAFT_TTL)")
 	auditRetention := fs.Duration("audit-retention", envDuration("VAULTDRIVE_AUDIT_RETENTION", server.DefaultAuditRetention), "keep audit events this long; negative keeps them forever (env VAULTDRIVE_AUDIT_RETENTION)")
 	activityRetention := fs.Duration("activity-retention", envDuration("VAULTDRIVE_ACTIVITY_RETENTION", server.DefaultActivityRetention), "keep activity entries this long; negative keeps them forever (env VAULTDRIVE_ACTIVITY_RETENTION)")
-	gcInterval := fs.Duration("gc-interval", envDuration("VAULTDRIVE_GC_INTERVAL", 10*time.Minute), "how often to clean up abandoned drafts and blocks (env VAULTDRIVE_GC_INTERVAL; 0 turns it off)")
+	eventRetention := fs.Duration("event-retention", envDuration("VAULTDRIVE_EVENT_RETENTION", server.DefaultEventRetention), "keep sync events this long; clients further behind reload everything; negative keeps them forever (env VAULTDRIVE_EVENT_RETENTION)")
+	gcInterval := fs.Duration("gc-interval", envDuration("VAULTDRIVE_GC_INTERVAL", 10*time.Minute), "how often to clean up abandoned drafts and blocks, and (at most hourly) trim logs, dead sessions and expired codes (env VAULTDRIVE_GC_INTERVAL; 0 turns it off)")
 	proxies := fs.String("trusted-proxies", envString("VAULTDRIVE_TRUSTED_PROXIES", "default"), "comma-separated proxies whose X-Forwarded-For is believed; \"default\" is loopback and private networks, \"none\" trusts none (env VAULTDRIVE_TRUSTED_PROXIES)")
 	rateLimit := fs.Int("rate-limit", int(envInt("VAULTDRIVE_RATE_LIMIT", 0)), "requests per minute one address may send without a session (env VAULTDRIVE_RATE_LIMIT; default 120, -1 turns it off)")
 	tenantRate := fs.Int("tenant-rate-limit", int(envInt("VAULTDRIVE_TENANT_RATE_LIMIT", 0)), "requests per minute all sessions of one organization may send to this node (env VAULTDRIVE_TENANT_RATE_LIMIT; default 30000, -1 turns it off)")
 	sessionRate := fs.Int("session-rate-limit", int(envInt("VAULTDRIVE_SESSION_RATE_LIMIT", 0)), "requests per minute one signed-in session may send (env VAULTDRIVE_SESSION_RATE_LIMIT; default 1200, -1 turns it off)")
 	sessionMaxAge := fs.Duration("session-max-age", envDuration("VAULTDRIVE_SESSION_MAX_AGE", 0), "sign sessions out this long after sign-in, however often they refresh (env VAULTDRIVE_SESSION_MAX_AGE; default 4320h, 180 days)")
+	twoFactorGrace := fs.Duration("two-factor-grace", envDuration("VAULTDRIVE_TWO_FACTOR_GRACE", 14*24*time.Hour), "how long members an organization's two-factor requirement covers may go on without a second factor, from when it was set or they joined; after it they can only set one up (env VAULTDRIVE_TWO_FACTOR_GRACE; 0 enforces it at once)")
 	maxLinks := fs.Int("max-links", int(envInt("VAULTDRIVE_MAX_LINKS", 0)), "most files and folders one account may have (env VAULTDRIVE_MAX_LINKS; default 1000000)")
+	cryptoProfile := fs.String("crypto-profile", envString("VAULTDRIVE_CRYPTO_PROFILE", server.CryptoProfileStandard), "post-quantum profile of new keys: standard (ML-KEM-768/ML-DSA-65 with Curve25519) or cnsa (ML-KEM-1024/ML-DSA-87 with P-521) (env VAULTDRIVE_CRYPTO_PROFILE)")
 	plan := fs.String("plan", envString("VAULTDRIVE_PLAN", server.DefaultPlan), "plan every account is subscribed to; \"free\" turns plans and multi-user support off (env VAULTDRIVE_PLAN)")
 	planMembers := fs.Int64("plan-max-members", envInt("VAULTDRIVE_PLAN_MAX_MEMBERS", 100), "most users one organization may have (env VAULTDRIVE_PLAN_MAX_MEMBERS)")
 	memberAddresses := fs.String("member-addresses", envString("VAULTDRIVE_MEMBER_ADDRESSES", "email"), "how organization admins name new users: \"email\", any email address such as a work address, or \"domain\", a new address on -domain, which also lets admins make users private (env VAULTDRIVE_MEMBER_ADDRESSES)")
@@ -139,7 +146,9 @@ func serve(args []string) error {
 	recoveryDelay := fs.Duration("session-recovery-delay", envDuration("VAULTDRIVE_SESSION_RECOVERY_DELAY", 72*time.Hour), "wait before a signed-in session that started account recovery may set a new password (env VAULTDRIVE_SESSION_RECOVERY_DELAY)")
 	nextcloudURL := fs.String("nextcloud-url", envString("VAULTDRIVE_NEXTCLOUD_URL", ""), "the Nextcloud server people move their files from, pre-filled in the migration page, e.g. https://cloud.example.com (env VAULTDRIVE_NEXTCLOUD_URL; default: each person types theirs; see docs/nextcloud-migration.md)")
 	nextcloudUpstreams := fs.String("nextcloud-upstreams", envString("VAULTDRIVE_NEXTCLOUD_UPSTREAMS", ""), "comma-separated host=URL pairs: a Nextcloud host people type in, and where this server reaches it instead, e.g. cloud.example.com=http://nextcloud (env VAULTDRIVE_NEXTCLOUD_UPSTREAMS)")
+	calendarPrivate := fs.Bool("calendar-fetch-private", envBool("VAULTDRIVE_CALENDAR_FETCH_PRIVATE", false), "let calendars subscribed by URL be fetched from a private-network address (env VAULTDRIVE_CALENDAR_FETCH_PRIVATE)")
 	nextcloudPrivate := fs.Bool("nextcloud-allow-private", envBool("VAULTDRIVE_NEXTCLOUD_ALLOW_PRIVATE", false), "let people move from a Nextcloud they type in at a private-network address (env VAULTDRIVE_NEXTCLOUD_ALLOW_PRIVATE)")
+	oidcPrivate := fs.Bool("oidc-allow-private", envBool("VAULTDRIVE_OIDC_ALLOW_PRIVATE", false), "let organization admins set an identity provider at a private-network or local address; providers the operator sets may always be there (env VAULTDRIVE_OIDC_ALLOW_PRIVATE)")
 	logFormat := fs.String("log-format", envString("VAULTDRIVE_LOG_FORMAT", "text"), "log format, text or json (env VAULTDRIVE_LOG_FORMAT)")
 	accessLog := fs.Bool("access-log", envBool("VAULTDRIVE_ACCESS_LOG", false), "log one line per request (env VAULTDRIVE_ACCESS_LOG)")
 	metricsAddr := fs.String("metrics-addr", envString("VAULTDRIVE_METRICS_ADDR", ""), "serve Prometheus metrics, /stats, /errors and the Alertmanager webhook /alerts on this address, e.g. 127.0.0.1:9090; keep it off the public network (env VAULTDRIVE_METRICS_ADDR; default off; see docs/monitoring.md)")
@@ -151,6 +160,9 @@ func serve(args []string) error {
 	}
 	if *memberAddresses != "email" && *memberAddresses != server.MemberAddressesDomain {
 		return fmt.Errorf("-member-addresses must be email or domain, not %q", *memberAddresses)
+	}
+	if !server.ValidCryptoProfile(*cryptoProfile) {
+		return fmt.Errorf("-crypto-profile must be standard or cnsa, not %q", *cryptoProfile)
 	}
 	if *invitedUsers != "private" && *invitedUsers != server.InvitedUsersManaged {
 		return fmt.Errorf("-invited-users must be private or managed, not %q", *invitedUsers)
@@ -177,6 +189,9 @@ func serve(args []string) error {
 		return err
 	}
 	defer st.Close()
+	if on, why := st.RLS(); st.Dialect == "postgres" && !on {
+		slog.Warn("Postgres row-level security is off; organizations are kept apart by the scope check alone", "reason", why)
+	}
 	bs, err := blobstore.Open(*blocks, *data)
 	if err != nil {
 		return err
@@ -188,14 +203,17 @@ func serve(args []string) error {
 		DraftTTL:              *draftTTL,
 		AuditRetention:        *auditRetention,
 		ActivityRetention:     *activityRetention,
+		EventRetention:        *eventRetention,
 		SessionRecoveryDelay:  *recoveryDelay,
 		TrustedProxies:        trusted,
 		AnonRateLimit:         *rateLimit,
 		SessionMaxAge:         *sessionMaxAge,
+		TwoFactorGrace:        graceConfig(*twoFactorGrace),
 		SessionRateLimit:      *sessionRate,
 		TenantRateLimit:       *tenantRate,
 		MaxLinks:              *maxLinks,
 		Plan:                  *plan,
+		CryptoProfile:         *cryptoProfile,
 		PlanMaxMembers:        *planMembers,
 		OrgMaxSpace:           *orgQuota << 30,
 		MemberAddresses:       *memberAddresses,
@@ -204,10 +222,17 @@ func serve(args []string) error {
 		BrandName:             envString("VAULTDRIVE_BRAND_NAME", ""),
 		NextcloudURL:          *nextcloudURL,
 		NextcloudAllowPrivate: *nextcloudPrivate,
+		OIDCAllowPrivate:      *oidcPrivate,
+		CalendarFetchPrivate:  *calendarPrivate,
 		NextcloudUpstreams:    upstreams,
 		NextcloudDemoLogin:    envString("VAULTDRIVE_NEXTCLOUD_DEMO_LOGIN", ""),
 		NextcloudDemoPassword: envString("VAULTDRIVE_NEXTCLOUD_DEMO_PASSWORD", ""),
 		AccessLog:             *accessLog,
+		ChatSecret:            envString("VAULTDRIVE_CHAT_SECRET", ""),
+		ChatAdminURL:          envString("VAULTDRIVE_CHAT_ADMIN_URL", ""),
+		ChatAdminToken:        envString("VAULTDRIVE_CHAT_ADMIN_TOKEN", ""),
+		ChatServerName:        envString("VAULTDRIVE_CHAT_SERVER_NAME", ""),
+		Keycloak:              keycloakFromEnv(smtpSender),
 	}, st)
 	if err != nil {
 		return err
@@ -227,6 +252,14 @@ func serve(args []string) error {
 	go srv.RunActivityMail(ctx, time.Minute)
 	// The mail outbox: messages the mail provider did not take at first (internal/server/mail_outbox.go).
 	go srv.RunMail(ctx, time.Minute)
+	go srv.RunCalendarSubscriptions(ctx, time.Minute)
+	// Our single sign-on: keep members in step with their realms (internal/server/org_realm.go).
+	go srv.RunRealmSync(ctx, time.Minute)
+	// Chat: suspended, disabled and deleted people and deleted organizations
+	// leave the chat server too (internal/server/chat_reconcile.go).
+	go srv.RunChatReconcile(ctx, time.Minute)
+	// Custom domains waiting for their DNS records (internal/server/org_domains.go).
+	go srv.RunDomainChecks(ctx, time.Minute)
 	errc := make(chan error, 3)
 	go func() { errc <- hs.ListenAndServe() }()
 	var ms *http.Server
@@ -358,6 +391,29 @@ func userDisable2FA(args []string) error {
 	return nil
 }
 
+// userTwoFactorGrace gives an organization member locked out by the
+// organization's two-factor requirement a new grace period to set one up.
+func userTwoFactorGrace(args []string) error {
+	fs := flag.NewFlagSet("user 2fa-grace", flag.ExitOnError)
+	data := fs.String("data", "./data", "data directory")
+	db := fs.String("db", envString("VAULTDRIVE_DB", ""), "metadata database: empty for SQLite in the data directory, or a postgres:// URL (env VAULTDRIVE_DB)")
+	name := fs.String("name", "", "login name")
+	fs.Parse(args)
+	if *name == "" {
+		return fmt.Errorf("-name is required")
+	}
+	st, err := openStore(*data, *db)
+	if err != nil {
+		return err
+	}
+	defer st.Close()
+	if err := server.GrantTwoFactorGrace(st, *name); err != nil {
+		return err
+	}
+	fmt.Println("new grace period to set up two-factor authentication for", *name)
+	return nil
+}
+
 // userDelete removes one account and everything it owns.
 func userDelete(args []string) error {
 	if err := loadConfig(configPath(args)); err != nil {
@@ -431,4 +487,16 @@ func parseUpstreams(v string) (map[string]string, error) {
 		out[host] = strings.TrimRight(u.String(), "/")
 	}
 	return out, nil
+}
+
+// keycloakFromEnv is our own single sign-on service, when it is set up:
+// VAULTDRIVE_KEYCLOAK_URL and a service account of its master realm.
+func keycloakFromEnv(m *mail.SMTP) *keycloak.Client {
+	u := strings.TrimRight(envString("VAULTDRIVE_KEYCLOAK_URL", ""), "/")
+	id, secret := envString("VAULTDRIVE_KEYCLOAK_CLIENT_ID", ""), envString("VAULTDRIVE_KEYCLOAK_CLIENT_SECRET", "")
+	if u == "" || id == "" || secret == "" {
+		return nil
+	}
+	return &keycloak.Client{URL: u, PublicURL: envString("VAULTDRIVE_KEYCLOAK_PUBLIC_URL", ""), ClientID: id, Secret: secret,
+		LoginTheme: envString("VAULTDRIVE_KEYCLOAK_LOGIN_THEME", ""), SMTP: keycloakSMTP(m, envString("VAULTDRIVE_BRAND_NAME", "vaultdrive"))}
 }

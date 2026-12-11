@@ -89,6 +89,33 @@ npm run report                       # prints results/flows.md
 | `CALENDAR_DIST` | `.cache/WebClients/applications/calendar/dist` | serve-client: the built Calendar app. |
 | `E2E_NO_PROTON_REGISTRY` | unset | Build step: install `@protontech/*` from registry.npmjs.org instead of `pkg.protontech.ch`. |
 
+## CI
+
+`.github/workflows/e2e.yml` runs the specs on every pull request, on every push to main and
+nightly. A job builds Drive (standalone and SSO), Account and Calendar, another builds Docs, and
+both cache the result keyed by the files that go into it (the lock files, the build scripts,
+`web/` and `sdk/`), so a pull request that changes none of them reuses the last build. The specs
+then run in parallel shards, through `scripts/ci-run.sh`:
+
+```sh
+scripts/ci-run.sh drive-flows activity 'multi-user+org-admin'
+```
+
+Each name is `tests/<name>.spec.ts`. Each one gets a fresh server with its own data directory,
+the accounts it needs (alice, bob, carol, dave and mallory, password `correct horse battery`,
+organizations as `scripts/sharing-users.sh` makes them) and its settings (mail sink, admin
+port, sign-up, Nextcloud), so specs cannot leave state for each other. `a+b` runs `b` on the
+server `a` left behind. Everything listens on 127.0.0.1. The same command runs locally once
+the clients are built.
+
+Results go to `ci-out/<name>/`: the server log, `results/` (flows.md and the specs' reports and
+screenshots), `test-results/` (failure screenshots and Playwright traces, open them with
+`npx playwright show-trace`), `junit.xml` and an HTML report (`report/index.html`). CI keeps
+them as the artifact `e2e-<shard>` and puts each shard's flow table on the run's summary page.
+
+`upload-speed.spec.ts` runs on main and nightly only. The Nextcloud spec starts a
+`nextcloud:stable` container on the runner.
+
 ## Flows
 
 | Flow | What it does |
@@ -111,6 +138,36 @@ npm run report                       # prints results/flows.md
 signs in through the Account app, waits for the app to set up the default calendar, creates an
 event, finds it again after a reload, checks that the app switcher links Drive and Calendar, and
 deletes the event. Any 5xx from the server fails it. It is skipped when Calendar is not served.
+
+`tests/calendar-collab.spec.ts` is Calendar between two colleagues, each in their own browser:
+the calendar settings load with no error (members, invitations, public links, the holidays
+directory); A shares their calendar with B ("Share with Proton users"), B accepts it under
+"Shared with me" and sees A's event; A invites B to an event, the invitation shows in B's own
+calendar with no email, B answers "Yes" and A sees "1 yes"; A deletes the event and it leaves B's
+calendar. Any API answer that is not 2xx fails it. It needs a fresh data directory and the users'
+addresses on the server's domain (Calendar lets no external address answer an invitation):
+
+```sh
+VAULTDRIVE_DOMAIN=example.test E2E_DATA=/tmp/caldata scripts/start-server.sh
+E2E_DATA=/tmp/caldata scripts/sharing-users.sh       # bob and carol, in alice's organization
+API_TARGET=http://127.0.0.1:8080 E2E_USERNAME=alice E2E_PASSWORD='correct horse battery' \
+E2E_SHARE_MEMBER=bob npx playwright test tests/calendar-collab.spec.ts --reporter=list
+```
+
+`tests/calendar-feeds.spec.ts` is Calendar to and from outside the server, with one user: A
+creates an event, makes a full-view and a limited-view public link in the calendar's settings
+("Share with anyone"), reads each link's ICS feed (the event's title in the full one, "Busy" in
+the limited one), subscribes to the full link with "Add calendar from URL" and sees the event in
+the subscribed calendar too, deletes a link, whose feed then answers 404, and adds the United
+States public holidays calendar ("Add public holidays"), sees Christmas Day in it, and deletes it
+again. Use a fresh `E2E_DATA` for each run. Same build and server as
+`calendar.spec.ts`:
+
+```sh
+VAULTDRIVE_DOMAIN=example.test E2E_DATA=/tmp/feeddata scripts/start-server.sh
+API_TARGET=http://127.0.0.1:8080 E2E_USERNAME=alice E2E_PASSWORD='correct horse battery' \
+npx playwright test tests/calendar-feeds.spec.ts --reporter=list
+```
 
 `tests/search.spec.ts` runs on its own: it signs in, uploads a file into a new folder, turns on
 Drive's in-browser search, finds the file by part of its name and by a word with a typo, checks
@@ -208,6 +265,22 @@ that the owner sees none, then opens the public link in a fresh browser, where t
 stamped, the text preview carries the overlay (which comes back when removed), and downloads are
 stamped. With a built Account app it also turns on an organization watermark, locked and applied
 to owners, and checks that views reach the Activity monitor. It writes `results/watermark-*.png`.
+
+`tests/post-quantum.spec.ts` checks post-quantum keys by default (docs/crypto.md, section 10): a
+new account's first Drive sign-in gives it post-quantum keys without a prompt, the address then
+lists a v6 key first next to its v4 key, the Account app's Encryption and keys page says the
+protection is on, and Drive makes a folder, uploads a file and downloads it intact. It needs an
+account without post-quantum keys: `scripts/pq-user.sh` adds a fresh one and prints
+`E2E_PQ_USERNAME` and `E2E_PQ_PASSWORD`; without them it is skipped. The Account app part needs
+`E2E_BUILD_ACCOUNT=1`. It writes `results/post-quantum-*.png`. It also checks that the address key
+and every share, folder and file key Drive makes is a v6 key of the server's crypto profile
+(docs/crypto-cnsa.md): set `E2E_CRYPTO_PROFILE=cnsa` when the server runs with
+`VAULTDRIVE_CRYPTO_PROFILE=cnsa` (default `standard`).
+
+`tests/crypto-profile-speed.spec.ts` (opt in with `E2E_PROFILE_BENCH=1`) uploads 50 small files
+at once and times opening the folder fresh until every name shows, for comparing the two crypto
+profiles: run it once against a server of each, with an account whose keys are of that profile.
+It writes `results/crypto-profile-speed-<profile>.json`.
 
 `tests/multi-user.spec.ts` drives multi-user support (organizations) through Proton's Account
 app, served on `account.vaultdrive.localhost`: the admin turns on multi-user support (name,

@@ -46,6 +46,10 @@ func OpenPostgres(dsn string) (*Store, error) {
 		s.Close()
 		return nil, err
 	}
+	if err := s.enableRLS(context.Background()); err != nil {
+		s.Close()
+		return nil, err
+	}
 	return s, nil
 }
 
@@ -71,13 +75,21 @@ func OpenPostgresReadOnly(dsn string) (*Store, error) {
 	if err != nil {
 		return nil, fmt.Errorf("postgres: %w", err)
 	}
-	db := sql.OpenDB(&pgConnector{inner: stdlib.GetConnector(*cfg)})
+	rls := &rlsConfig{}
+	db := sql.OpenDB(&guardConnector{inner: &pgConnector{inner: stdlib.GetConnector(*cfg)}, pg: rls})
 	db.SetMaxOpenConns(16)
+	// Keep every connection open between queries. database/sql keeps only two
+	// idle by default, so under load nearly every query closed a connection
+	// and opened a new one (on Postgres a new backend process, a TLS and
+	// authentication handshake, and an empty statement cache), which capped
+	// throughput (docs/performance.md, "What the load test
+	// found and fixed").
+	db.SetMaxIdleConns(16)
 	if err := db.Ping(); err != nil {
 		db.Close()
 		return nil, fmt.Errorf("postgres: %w", err)
 	}
-	return &Store{DB: db, Dialect: "postgres"}, nil
+	return &Store{DB: db, Dialect: "postgres", rls: rls}, nil
 }
 
 // pgSchema translates schema SQL (a migration) from SQLite's dialect:

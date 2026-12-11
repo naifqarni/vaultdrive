@@ -76,7 +76,7 @@ func (e *gcEnv) gc() server.GCStats {
 func (e *gcEnv) count(query string, args ...any) int {
 	e.t.Helper()
 	var n int
-	if err := e.st.DB.QueryRow(query, args...).Scan(&n); err != nil {
+	if err := e.st.SystemQ("test").QueryRow(query, args...).Scan(&n); err != nil {
 		e.t.Fatal(err)
 	}
 	return n
@@ -130,7 +130,7 @@ func (e *gcEnv) upload(linkID, revID string, code []byte, blocks ...[]byte) []st
 			e.t.Fatalf("upload: %d %s", st, body)
 		}
 		var id string
-		e.st.DB.QueryRow(`SELECT id FROM blocks WHERE revision_id=? AND idx=?`, revID, i+1).Scan(&id)
+		e.st.SystemQ("test").QueryRow(`SELECT id FROM blocks WHERE revision_id=? AND idx=?`, revID, i+1).Scan(&id)
 		ids = append(ids, id)
 	}
 	return ids
@@ -253,7 +253,7 @@ func TestGCOrphanBlocksAndStrayFiles(t *testing.T) {
 	e.upload(linkID, revID, code, randBytes(100))
 
 	// A block row whose revision vanished without detaching it.
-	e.st.DB.Exec(`INSERT INTO blocks(id,revision_id,volume_id,kind,idx,uploaded) VALUES('dangling','no-such-revision',?,0,1,1)`, e.v)
+	e.st.SystemQ("test").Exec(`INSERT INTO blocks(id,revision_id,volume_id,kind,idx,uploaded) VALUES('dangling','no-such-revision',?,0,1,1)`, e.v)
 	e.put("dangling")
 
 	// Blocks that no row knows: an old one and one just written. Only the
