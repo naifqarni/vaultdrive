@@ -41,7 +41,7 @@ the rules for sharing between organizations are in
 | Accounts | Each account belongs to exactly one organization (`users.tenant_id`). Database triggers move an account and all of its volumes when it joins, changes or leaves an organization, whichever code path does it. |
 | Files, folders, shared drives | Every file and folder belongs to one volume, and every volume to one organization (`volumes.tenant_id`). Access is checked per request from the owner, the share's members and public links. A shared drive belongs to the organization, not to the administrator who made it. |
 | Keys | Each account's keys are encrypted with its own password; each organization has its own key, held encrypted for its administrators. No key is shared between organizations. Public keys of an organization's members are not found by other organizations unless the two are linked. |
-| Sharing | Direct sharing outside the organization only reaches linked organizations; anyone else gets a guest account inside the sharing organization, which can only view. The organization's sharing policy is checked on every invitation, and refused attempts are in its audit log. |
+| Sharing | Direct sharing outside the organization only reaches linked organizations; anyone else gets a guest account inside the sharing organization, which can only view. The organization's sharing policy is checked on every invitation, refused attempts are in its audit log, and making the policy stricter removes the outside access it no longer allows, after the administrator confirms. |
 | Documents and comments | Stored per document, which belongs to a volume; read and written with the same access check as the file. |
 | Live editing (Docs and the office editor) | A connection starts with a short-lived signed token, and the server now checks the person's access again every 30 seconds while the connection is open. When access ends, the connection is closed. |
 | Calendars | Each calendar has its own members and keys; every route checks membership. |
@@ -82,6 +82,17 @@ These gaps were found by a review of every route and closed:
 7. **The event cursor is per person.** A person's sync cursor is compared with
    their own feed, not with the whole server's, so it says nothing about
    activity elsewhere.
+8. **A stricter sharing policy takes effect on what was shared before.** When
+   an administrator narrows how far members may share outside, the access the
+   new policy no longer allows is removed: guests' and other organizations'
+   memberships and invitations on the organization's shares, invitations by
+   email, and its own members' places on other organizations' shares. The
+   administrator first sees how much will go and confirms it; the removal is
+   in the audit log. Public links are not people and are not affected.
+9. **Signing in on an organization's own domain reveals nothing.** An account
+   of another organization that tries to sign in there gets the same answer
+   as a name that does not exist, instead of being sent to its own
+   organization's sign-in page.
 
 ## The tests
 
@@ -90,9 +101,9 @@ These gaps were found by a review of every route and closed:
 | `TestCrossOrganizationSweep` | Two organizations. Acme has an administrator, a member, personal files shared between them, a shared drive, a public link, a document with a commit and comments, a calendar, a synced computer, a guest and keys. Rival's administrator calls every authenticated route the server registers (664 routes, 669 calls) with Acme's IDs. No call succeeds, and every answer matches the one for an ID that does not exist. Every path parameter is either filled from Acme's data or listed with the reason it needs no fixture. |
 | `TestCrossTenantIsolation` | The same sweep between two accounts with files, and a check that nothing the second can list names anything of the first. |
 | `TestCrossOrganizationIsolation` | Members, their sign-in devices, identity provider settings and the unprivatization records, between two organizations. |
-| `isolation_boundary_test.go` | One test for each fix above, each of which fails on the code before this release. |
+| `isolation_boundary_test.go`, `sharing_policy_test.go`, `TestOrgDomainSignIn` | One test for each fix above, each of which fails on the code before this release. |
 
-To run them: `go test ./internal/server -run 'Isolation|Sweep|Leaving|Invitation|Claimed|Joining|AuditLog|Realtime|EventCursor'`.
+To run them: `go test ./internal/server -run 'Isolation|Sweep|Leaving|Invitation|Claimed|Joining|AuditLog|Realtime|EventCursor|Tightening|OrgDomainSignIn'`.
 Set `VAULTDRIVE_TEST_POSTGRES` to a Postgres URL to run them on Postgres.
 
 ## Not built yet
@@ -109,13 +120,11 @@ We would rather you hear these from us:
   no per-organization storage key or bucket yet. Blocks are encrypted on the
   device, so this is about data residency and export, not about who can read
   them.
-- **Tightening the sharing policy does not undo earlier shares.** When an
-  organization narrows how far its members may share, or a person with
-  outside shares joins an organization that does not allow them, shares made
-  before stay until someone removes them. New ones are refused.
-- **Signing in on an organization's own domain can tell that an address
-  belongs to another organization.** The sign-in page on a custom domain
-  refuses accounts of other organizations with a message that says so.
+- **Joining an organization does not undo earlier outside shares.** A person
+  who joins an organization that allows less outside sharing keeps the
+  shares they had, until an administrator removes them or tightens the
+  policy again. Removing the link between two organizations also leaves the
+  direct shares made while they were linked.
 - **Old audit events written before this release** may still show the network
   address of an actor from another organization.
 - **The gaps between someone's event IDs** still show roughly how much happens

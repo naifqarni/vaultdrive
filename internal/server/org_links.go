@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"net/http"
 	"strings"
 	"time"
@@ -406,7 +407,9 @@ func (s *Server) getSharingPolicy(c *ctx) (J, error) {
 }
 
 func (s *Server) putSharingPolicy(c *ctx) (J, error) {
-	var req struct{ ExternalSharing *int }
+	// RemoveOutsideAccess confirms what a stricter policy removes: the
+	// total from the refusal that listed it (sharing_policy_cut.go).
+	var req struct{ ExternalSharing, RemoveOutsideAccess *int }
 	if err := c.body(&req); err != nil {
 		return nil, err
 	}
@@ -417,8 +420,27 @@ func (s *Server) putSharingPolicy(c *ctx) (J, error) {
 	if err != nil {
 		return nil, err
 	}
-	if _, err := s.st.DB.ExecContext(c.Context(), `UPDATE organizations SET external_sharing=? WHERE id=?`, *req.ExternalSharing, m.id); err != nil {
+	p := *req.ExternalSharing
+	var removed outsideCounts
+	err = s.st.TxContext(c.Context(), func(tx *sql.Tx) error {
+		old, err := externalSharing(tx, m.id)
+		if err != nil {
+			return err
+		}
+		if p > old {
+			if removed, err = tightenSharing(tx, c.userID, m.id, p, req.RemoveOutsideAccess); err != nil {
+				return err
+			}
+		}
+		_, err = tx.Exec(`UPDATE organizations SET external_sharing=? WHERE id=?`, p, m.id)
+		return err
+	})
+	if err != nil {
 		return nil, err
 	}
-	return J{"ExternalSharing": *req.ExternalSharing}, nil
+	if removed.total() > 0 {
+		s.auditEvent(c, m.id, "organization.outside_access_removed",
+			fmt.Sprintf("members=%d invitations=%d external_invitations=%d", removed.Members, removed.Invitations, removed.ExternalInvitations))
+	}
+	return J{"ExternalSharing": p, "Removed": removed.json()}, nil
 }
