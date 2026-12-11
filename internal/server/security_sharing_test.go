@@ -152,3 +152,38 @@ func TestPublicEditorCannotPurgeOwnersTrash(t *testing.T) {
 		t.Fatal("a visitor permanently deleted the owner's trashed folder")
 	}
 }
+
+// Roles narrow what an administrator may do: a User Admin manages plain
+// members, but cannot hand out roles, make admins, act on the Owner or
+// change the organization's own settings.
+func TestUserAdminRoleIsEnforced(t *testing.T) {
+	alice, bob, carol, _, st, orgID := newOrgWithMembers(t)
+	var aliceID string
+	if err := st.DB.QueryRow(`SELECT id FROM org_members WHERE org_id=? AND user_id=(SELECT id FROM users WHERE name='alice')`, orgID).Scan(&aliceID); err != nil {
+		t.Fatal(err)
+	}
+	// Before: bob, an admin with no stored role, holds Owner implicitly.
+	bob.ok("GET", "/core/v4/organizations/sharing-policy", nil)
+
+	alice.ok("PUT", "/permissions/v1/members/m-bob/roles", J{"Add": []string{"predefined-user-admin"}, "Remove": []string{"predefined-owner"}})
+	if res := bob.ok("GET", "/permissions/v1/me", nil); len(res["Roles"].([]any)) != 1 {
+		t.Fatalf("bob's roles: %v", res)
+	}
+	// What a User Admin does.
+	bob.ok("PUT", "/core/v4/members/m-carol/name", J{"Name": "Carol C"})
+	bob.ok("GET", "/core/v4/members/m-carol/addresses", nil)
+	// What only an Owner does.
+	bob.refused("PUT", "/permissions/v1/members/m-bob/roles", J{"Add": []string{"predefined-owner"}}, 403, 2011)
+	bob.refused("PUT", "/permissions/v1/members/m-carol/roles", J{"Add": []string{"predefined-owner"}}, 403, 2011)
+	bob.refused("PUT", "/core/v4/members/m-carol/role", J{"Role": 2}, 403, 2011)
+	bob.refused("PUT", "/core/v4/members/"+aliceID+"/disable", nil, 403, 2011)
+	bob.refused("PUT", "/core/v4/organizations/sharing-policy", J{"ExternalSharing": 0}, 403, 2011)
+	bob.refused("PUT", "/core/v4/organizations/settings", J{"ShowName": true}, 403, 2011)
+	bob.refused("GET", "/core/v4/organizations/scim", nil, 403, 2011)
+	bob.refused("GET", "/account/organization/events/organization", nil, 403, 2011)
+	// A plain member is no administrator, whatever role they hold.
+	carol.refused("GET", "/core/v4/organizations/sharing-policy", nil, 403, 2011)
+	// The Owner still does all of it.
+	alice.ok("GET", "/core/v4/organizations/scim", nil)
+	alice.ok("GET", "/account/organization/events/organization", nil)
+}

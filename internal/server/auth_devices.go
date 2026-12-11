@@ -475,7 +475,7 @@ func (s *Server) getMemberAuthDevice(c *ctx) (J, error) {
 	if c.r.PathValue("id") != "devices" {
 		return nil, errNotFound
 	}
-	org, err := c.requireOrgAdmin()
+	org, err := c.requireOrgAdminFor("account.user.update")
 	if err != nil {
 		return nil, err
 	}
@@ -509,7 +509,7 @@ func (s *Server) resetMemberAuthDevice(c *ctx) (J, error) {
 			return nil, err
 		}
 	}
-	org, err := c.requireOrgAdmin()
+	org, err := c.requireOrgAdminFor("account.user.update")
 	if err != nil {
 		return nil, err
 	}
@@ -606,7 +606,7 @@ func (s *Server) endUserSessionsExcept(c *ctx, userID, keep string) error {
 }
 
 func (s *Server) rejectMemberAuthDevice(c *ctx) (J, error) {
-	org, err := c.requireOrgAdmin()
+	org, err := c.requireOrgAdminFor("account.user.update")
 	if err != nil {
 		return nil, err
 	}

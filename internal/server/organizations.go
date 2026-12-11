@@ -87,7 +87,61 @@ func (s *Server) findOrg(q querier, userID string) (orgMembership, error) {
 }
 
 // requireOrgAdmin returns the caller's organization when they administer it.
+// requireOrgAdmin admits an administrator who holds the Owner role (held
+// implicitly by an admin with no stored role that needs the organization
+// key): everything an administrator does that no narrower role grants.
 func (c *ctx) requireOrgAdmin() (orgMembership, error) {
+	return c.requireOrgAdminFor(permOwner)
+}
+
+// permOwner, as the permission of requireOrgAdminFor, means the Owner role.
+const permOwner = ""
+
+// requireOrgAdminFor admits an enabled administrator whose roles grant perm
+// (a name from permissionCatalog), or who holds the Owner role. Roles narrow
+// what an administrator may do; they never make a plain member an
+// administrator.
+func (c *ctx) requireOrgAdminFor(perm string) (orgMembership, error) {
+	m, err := c.requireAnyOrgAdmin()
+	if err != nil {
+		return m, err
+	}
+	ok, err := c.s.memberGrants(c.s.st.DB, m.memberID, perm)
+	if err != nil {
+		return m, err
+	}
+	if !ok {
+		return m, errf(http.StatusForbidden, codeNotAllowed, "Your administrator role does not allow this")
+	}
+	return m, nil
+}
+
+// memberGrants reports whether a member's roles grant perm; the Owner role
+// grants everything, and permOwner is granted by the Owner role alone.
+func (s *Server) memberGrants(q querier, memberID, perm string) (bool, error) {
+	roles, err := s.memberRoles(q, memberID)
+	if err != nil {
+		return false, err
+	}
+	if _, ok := roles[roleOwner]; ok {
+		return true, nil
+	}
+	if perm == permOwner {
+		return false, nil
+	}
+	for id := range roles {
+		r, _ := findRole(id)
+		for _, p := range r.permissions {
+			if p == perm {
+				return true, nil
+			}
+		}
+	}
+	return false, nil
+}
+
+// requireAnyOrgAdmin admits an enabled administrator, whatever their roles.
+func (c *ctx) requireAnyOrgAdmin() (orgMembership, error) {
 	if !c.s.planEnabled() {
 		return orgMembership{}, errf(http.StatusUnprocessableEntity, codeNotAllowed, "Multi-user support is not enabled on this server")
 	}
@@ -329,6 +383,11 @@ var orgSettingDefaults = J{
 	"MailCategoryViewEnabled": true, "SSOBackupPasswordDisabled": false, "PersonalAccessTokenCreationDisabled": false,
 	"PasswordReminderEnforced": false, "LumoApiEnabled": false, "ImpersonationDisabledForPasswordChange": false,
 	"AdminOptionalForPasswordChange": false,
+	// An administrator may not add an outside address (one on no domain the
+	// server or the organization vouches for) to their own account, so no
+	// one claims someone else's mail address and the shares sent to it.
+	// Admins still add such addresses for other members.
+	"SelfOutsideAddressesDisabled": true,
 }
 
 func (s *Server) orgSettings(orgID string) (J, error) {
@@ -358,6 +417,16 @@ func (s *Server) orgSettings(orgID string) (J, error) {
 	return out, nil
 }
 
+// orgSettingOn reads one of an organization's switches (orgSettingDefaults).
+func (s *Server) orgSettingOn(orgID, key string) (bool, error) {
+	all, err := s.orgSettings(orgID)
+	if err != nil {
+		return false, err
+	}
+	on, _ := all[key].(bool)
+	return on, nil
+}
+
 func (s *Server) getOrganizationSettings(c *ctx) (J, error) {
 	if !s.planEnabled() {
 		return J{"LogoID": nil, "AllowedProducts": []string{}}, nil
@@ -378,6 +447,8 @@ func (s *Server) putOrganizationSettings(c *ctx) (J, error) {
 	if err != nil {
 		return nil, err
 	}
+	// Read before the transaction, as it reads through s.st.DB.
+	passwordScope := s.hasPasswordScope(c)
 	err = s.st.TxContext(c.Context(), func(tx *sql.Tx) error {
 		var raw string
 		if err := tx.QueryRow(`SELECT settings FROM organizations WHERE id=?`, m.id).Scan(&raw); err != nil {
@@ -392,6 +463,9 @@ func (s *Server) putOrganizationSettings(c *ctx) (J, error) {
 			b, ok := v.(bool)
 			if !ok {
 				return errf(http.StatusUnprocessableEntity, codeInvalidValue, "Invalid value for "+k)
+			}
+			if k == "SelfOutsideAddressesDisabled" && !b && !passwordScope {
+				return errNeedPassword()
 			}
 			stored[k] = b
 		}

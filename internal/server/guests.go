@@ -101,12 +101,29 @@ func (s *Server) addressFor(q querier, tenant, email string) (userID, addressID 
 			return "", "", false, err
 		}
 	}
-	err = q.QueryRow(`SELECT user_id, id FROM addresses WHERE email=? COLLATE NOCASE`, email).Scan(&userID, &addressID)
+	var unvouched bool
+	err = q.QueryRow(`SELECT user_id, id, unvouched FROM addresses WHERE email=? COLLATE NOCASE`, email).Scan(&userID, &addressID, &unvouched)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", "", false, nil
 	}
 	if err != nil {
 		return "", "", false, err
+	}
+	// An outside address an admin attached without proof stands for its
+	// account only inside that account's own organization: anyone else
+	// sharing with the address means its real owner, who gets an external
+	// invitation instead.
+	if unvouched {
+		if tenant == "" {
+			return "", "", false, nil
+		}
+		owner, err := tenantOf(q, userID)
+		if errors.Is(err, sql.ErrNoRows) {
+			return "", "", false, nil
+		}
+		if err != nil || owner != tenant {
+			return "", "", false, err
+		}
 	}
 	if tenant == "" {
 		return userID, addressID, true, nil

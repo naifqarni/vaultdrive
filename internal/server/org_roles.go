@@ -332,6 +332,10 @@ func (s *Server) updateMemberRoles(c *ctx) (J, error) {
 	if err := c.body(&req); err != nil {
 		return nil, err
 	}
+	// Granting roles could grant the Owner role, so only an Owner assigns.
+	if _, err := c.requireOrgAdminFor("account.role.assign"); err != nil {
+		return nil, err
+	}
 	org, r, err := c.memberOf(c.r.PathValue("id"), true)
 	if err != nil {
 		return nil, err

@@ -217,12 +217,24 @@ func TestPublicLinkEmailCodes(t *testing.T) {
 	}
 	erin.ok("GET", "/drive/urls/"+token, nil)
 	erin.ok("GET", "/drive/urls/"+token+"/info", nil)
-	// An organization admin (dave, of his own organization) can give his
-	// account an outside address without proving the mailbox is his. That
-	// address does not stand in for the mailbox: he still needs a code.
+	// An organization admin (dave, of his own organization) may not give his
+	// own account an outside address: he would claim frank's mail and what
+	// is shared with it. Turning that off takes his password.
+	dave.refused("POST", "/core/v4/members/me/addresses", J{"Local": "frank", "Domain": "mail.test"}, 422, 2011)
+	if res := dave.ok("GET", "/core/v4/organizations/settings", nil); res["SelfOutsideAddressesDisabled"] != true {
+		t.Fatalf("settings: %v", res)
+	}
+	dave.refused("PUT", "/core/v4/organizations/settings", J{"SelfOutsideAddressesDisabled": false}, 403, 9101)
+	dave.ok("PUT", "/core/v4/users/unlock", dave.proof("password dave"))
+	dave.ok("PUT", "/core/v4/organizations/settings", J{"SelfOutsideAddressesDisabled": false})
+	// Even then the address, attached without proving the mailbox is his,
+	// does not stand in for the mailbox: he still needs a code,
 	dave.ok("POST", "/core/v4/members/me/addresses", J{"Local": "frank", "Domain": "mail.test"})
 	dave.refused("GET", "/drive/urls/"+token, nil, 422, 200700)
 	dave.refused("GET", "/drive/urls/"+token+"/info", nil, 422, 200700)
+	// and no one outside his organization reaches him at it: sharing with
+	// frank@mail.test means frank.
+	alice.refused("POST", "/drive/v2/shares/"+shareID+"/invitations", inviteBody("alice@example.test", "frank@mail.test", 4), 422, 2501)
 
 	// A code expires after 10 minutes.
 	anon.ok("POST", "/drive/urls/"+token+"/email-code", J{"Email": "carol@mail.test"})
