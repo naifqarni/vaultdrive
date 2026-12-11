@@ -64,12 +64,16 @@ const setLanguage = async (page: Page, title: string) => {
     await page.goto(`${accountURL}/u/0/drive/language-time`);
     const select = page.locator('#languageSelect');
     await expect(select).toBeVisible({ timeout: 30_000 });
+    if ((await select.innerText()).trim() === title) {
+        return;
+    }
     const saved = page.waitForResponse(
         (r) => r.url().includes('/core/v4/settings/locale') && r.request().method() === 'PUT',
         { timeout: 30_000 }
     );
     await select.click();
-    await page.locator(`[role=option][title="${title}"]`).click();
+    // The list is a dropdown of buttons in this version of the client, options in others.
+    await page.locator(`[role=option][title="${title}"], button[title="${title}"]`).first().click();
     expect((await saved).status()).toBe(200);
 };
 
