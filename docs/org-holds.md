@@ -9,10 +9,15 @@ POST   /core/v4/organizations/legal-holds          {"Name": "Matter 7", "MemberI
 DELETE /core/v4/organizations/legal-holds/{holdID}  (asks for the password again)
 ```
 
-Leave `MemberID` out to hold the whole organization. An organization can
-have up to 100 active holds; released ones stay listed with their
-`ReleaseTime`. Placing and releasing a hold are audited
-(`organization.legal_hold_place`, `organization.legal_hold_release`).
+Leave `MemberID` out to hold the whole organization. Each hold is listed
+with `Scope`: `"organization"` or `"member"`; a member's hold keeps
+`Scope: "member"` with `MemberID` null once that member has left. An
+organization can have up to 100 active holds; released ones stay listed with
+their `ReleaseTime`. Placing and releasing a hold are audited
+(`organization.legal_hold_place`, `organization.legal_hold_release`) with the
+hold's ID, scope, member (its member ID, or its user ID once the member has
+left) and quoted name, for example
+`holdID=...,scope=member,memberID=...,name="Matter 7"`.
 
 While a hold covers a volume (a member's own drive, devices and photos, or,
 for a hold on the whole organization, its shared drives):

@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"net/http"
+	"strconv"
 	"strings"
 
 	"github.com/naifqarni/vaultdrive/internal/store"
@@ -120,8 +121,10 @@ func (s *Server) listLegalHolds(c *ctx) (J, error) {
 		if err := rows.Scan(&id, &name, &user, &member, &created, &released, &releasedAt); err != nil {
 			return nil, err
 		}
-		h := J{"ID": id, "Name": name, "MemberID": nil, "CreateTime": created, "Active": released == 0, "ReleaseTime": nil}
+		h := J{"ID": id, "Name": name, "Scope": holdScope(user), "MemberID": nil, "CreateTime": created, "Active": released == 0, "ReleaseTime": nil}
 		if user != "" {
+			// null once the member has left: Scope still says it is a
+			// member's hold, not the organization's.
 			h["MemberID"] = nilIfEmpty(member)
 		}
 		if released != 0 {
@@ -179,14 +182,35 @@ func (s *Server) placeLegalHold(c *ctx) (J, error) {
 	if err != nil {
 		return nil, err
 	}
-	return J{"LegalHold": J{"ID": id, "Name": req.Name, "MemberID": nilIfEmpty(derefOr(req.MemberID)), "CreateTime": now, "Active": true, "ReleaseTime": nil}}, nil
+	memberID := ""
+	if userID != "" {
+		memberID = *req.MemberID
+	}
+	s.auditEvent(c, m.id, "organization.legal_hold_place", holdAuditTarget(id, req.Name, userID, memberID))
+	return J{"LegalHold": J{"ID": id, "Name": req.Name, "Scope": holdScope(userID), "MemberID": nilIfEmpty(memberID), "CreateTime": now, "Active": true, "ReleaseTime": nil}}, nil
 }
 
-func derefOr(p *string) string {
-	if p == nil {
-		return ""
+// holdScope says what a hold covers: "member" for one member's account
+// (member_user_id), "organization" for the whole organization.
+func holdScope(memberUserID string) string {
+	if memberUserID != "" {
+		return "member"
 	}
-	return *p
+	return "organization"
+}
+
+// holdAuditTarget is the detail of a hold's audit event: its ID, scope,
+// the member it covers (by member ID, or by user ID once the member has
+// left) and its name, quoted, last.
+func holdAuditTarget(id, name, userID, memberID string) string {
+	t := "holdID=" + id + ",scope=" + holdScope(userID)
+	switch {
+	case memberID != "":
+		t += ",memberID=" + memberID
+	case userID != "":
+		t += ",userID=" + userID
+	}
+	return t + ",name=" + strconv.Quote(name)
 }
 
 func (s *Server) releaseLegalHold(c *ctx) (J, error) {
@@ -201,13 +225,24 @@ func (s *Server) releaseLegalHold(c *ctx) (J, error) {
 	if err := c.requirePasswordScope(proof); err != nil {
 		return nil, err
 	}
-	res, err := s.st.DB.ExecContext(c.Context(), `UPDATE legal_holds SET released=1, released_at=?, released_by=? WHERE id=? AND org_id=? AND released=0`,
-		store.Now(), c.userID, c.r.PathValue("holdID"), m.id)
+	id := c.r.PathValue("holdID")
+	var name, userID, memberID string
+	err = s.st.TxContext(c.Context(), func(tx *sql.Tx) error {
+		res, err := tx.Exec(`UPDATE legal_holds SET released=1, released_at=?, released_by=? WHERE id=? AND org_id=? AND released=0`,
+			store.Now(), c.userID, id, m.id)
+		if err != nil {
+			return err
+		}
+		if n, _ := res.RowsAffected(); n == 0 {
+			return errf(http.StatusUnprocessableEntity, codeNotExists, "Legal hold not found")
+		}
+		return tx.QueryRow(`SELECT h.name, h.member_user_id, COALESCE(om.id,'') FROM legal_holds h
+			LEFT JOIN org_members om ON om.user_id=h.member_user_id AND om.org_id=h.org_id AND h.member_user_id<>''
+			WHERE h.id=?`, id).Scan(&name, &userID, &memberID)
+	})
 	if err != nil {
 		return nil, err
 	}
-	if n, _ := res.RowsAffected(); n == 0 {
-		return nil, errf(http.StatusUnprocessableEntity, codeNotExists, "Legal hold not found")
-	}
+	s.auditEvent(c, m.id, "organization.legal_hold_release", holdAuditTarget(id, name, userID, memberID))
 	return J{}, nil
 }

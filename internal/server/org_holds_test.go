@@ -2,6 +2,7 @@ package server_test
 
 import (
 	"context"
+	"strings"
 	"testing"
 	"time"
 
@@ -22,7 +23,7 @@ func TestOrganizationLegalHold(t *testing.T) {
 	alice.refused("POST", "/core/v4/organizations/legal-holds", J{"Name": "  "}, 422, 2001)
 	mallory.refused("POST", "/core/v4/organizations/legal-holds", J{"Name": "x", "MemberID": "m-carol"}, 422, 2501)
 	hold := alice.ok("POST", "/core/v4/organizations/legal-holds", J{"Name": "Matter 7", "MemberID": "m-carol"})["LegalHold"].(J)
-	if hold["MemberID"] != "m-carol" || hold["Active"] != true {
+	if hold["MemberID"] != "m-carol" || hold["Scope"] != "member" || hold["Active"] != true {
 		t.Fatalf("hold: %v", hold)
 	}
 	if got := alice.ok("GET", "/core/v4/organizations/legal-holds", nil)["LegalHolds"].([]any); len(got) != 1 || got[0].(J)["Name"] != "Matter 7" {
@@ -64,7 +65,10 @@ func TestOrganizationLegalHold(t *testing.T) {
 	bob.ok("DELETE", "/drive/volumes/"+bv+"/trash", nil)
 
 	// A hold on the whole organization covers him too.
-	all := alice.ok("POST", "/core/v4/organizations/legal-holds", J{"Name": "Everything"})["LegalHold"].(J)
+	all := alice.ok("POST", "/core/v4/organizations/legal-holds", J{"Name": "Everything, \"all\""})["LegalHold"].(J)
+	if all["MemberID"] != nil || all["Scope"] != "organization" {
+		t.Fatalf("hold: %v", all)
+	}
 	b2 := bob.folder(bv, broot, "b2")
 	bob.ok("POST", "/drive/v2/volumes/"+bv+"/trash_multiple", J{"LinkIDs": []string{b2}})
 	bob.refused("DELETE", "/drive/volumes/"+bv+"/trash", nil, 422, 2011)
@@ -86,10 +90,61 @@ func TestOrganizationLegalHold(t *testing.T) {
 		t.Fatalf("holds after release: %v", holds)
 	}
 
-	var n int
-	st.DB.QueryRow(`SELECT COUNT(*) FROM audit_events WHERE tenant_id=? AND action IN ('organization.legal_hold_place','organization.legal_hold_release')`, orgID).Scan(&n)
-	if n != 4 {
-		t.Fatalf("hold changes audited: %d, want 4", n)
+	// Placing and releasing are audited with the hold's name and member.
+	rows, err := st.DB.Query(`SELECT action, target FROM audit_events WHERE tenant_id=? AND action LIKE 'organization.legal_hold_%' ORDER BY seq`, orgID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for rows.Next() {
+		var action, target string
+		rows.Scan(&action, &target)
+		got = append(got, action+" "+target)
+	}
+	rows.Close()
+	h, a := hold["ID"].(string), all["ID"].(string)
+	want := []string{
+		"organization.legal_hold_place holdID=" + h + ",scope=member,memberID=m-carol,name=\"Matter 7\"",
+		"organization.legal_hold_place holdID=" + a + ",scope=organization,name=\"Everything, \\\"all\\\"\"",
+		"organization.legal_hold_release holdID=" + a + ",scope=organization,name=\"Everything, \\\"all\\\"\"",
+		"organization.legal_hold_release holdID=" + h + ",scope=member,memberID=m-carol,name=\"Matter 7\"",
+	}
+	if strings.Join(got, "\n") != strings.Join(want, "\n") {
+		t.Fatalf("hold changes audited:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+	}
+}
+
+// A hold on a member who has since left the organization still lists as a
+// member's hold, not the organization's, and its release names the account.
+func TestLegalHoldOnDepartedMember(t *testing.T) {
+	alice, _, _, _, st, orgID := newOrgWithMembers(t)
+	hold := alice.ok("POST", "/core/v4/organizations/legal-holds", J{"Name": "Matter 8", "MemberID": "m-carol"})["LegalHold"].(J)
+	var carolID string
+	if err := st.DB.QueryRow(`SELECT user_id FROM org_members WHERE id='m-carol'`).Scan(&carolID); err != nil {
+		t.Fatal(err)
+	}
+	// Gone some other way than through the members routes, which refuse.
+	if _, err := st.DB.Exec(`DELETE FROM org_members WHERE id='m-carol'`); err != nil {
+		t.Fatal(err)
+	}
+	alice.ok("POST", "/core/v4/organizations/legal-holds", J{"Name": "Everything"})
+	holds := alice.ok("GET", "/core/v4/organizations/legal-holds", nil)["LegalHolds"].([]any)
+	scopes := map[string]J{}
+	for _, h := range holds {
+		scopes[h.(J)["Name"].(string)] = h.(J)
+	}
+	if h := scopes["Matter 8"]; h["MemberID"] != nil || h["Scope"] != "member" {
+		t.Fatalf("departed member's hold: %v", h)
+	}
+	if h := scopes["Everything"]; h["MemberID"] != nil || h["Scope"] != "organization" {
+		t.Fatalf("organization's hold: %v", h)
+	}
+	proof, _ := inlineProof(t, alice, "correct horse")
+	alice.ok("DELETE", "/core/v4/organizations/legal-holds/"+hold["ID"].(string), proof)
+	var target string
+	st.DB.QueryRow(`SELECT target FROM audit_events WHERE tenant_id=? AND action='organization.legal_hold_release'`, orgID).Scan(&target)
+	if want := "holdID=" + hold["ID"].(string) + ",scope=member,userID=" + carolID + ",name=\"Matter 8\""; target != want {
+		t.Fatalf("release audited as %q, want %q", target, want)
 	}
 }
 

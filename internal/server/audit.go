@@ -59,13 +59,13 @@ var auditActions = map[string]string{
 	"POST /core/v4/organizations/scim":            "organization.scim_change",
 	"PUT /core/v4/organizations/scim":             "organization.scim_change",
 
-	"POST /core/v4/organizations/links":                  "organization.link_request",
-	"POST /core/v4/organizations/links/accept":           "organization.link_accept",
-	"DELETE /core/v4/organizations/links/{linkID}":       "organization.link_remove",
-	"POST /core/v4/organizations/legal-holds":            "organization.legal_hold_place",
-	"DELETE /core/v4/organizations/legal-holds/{holdID}": "organization.legal_hold_release",
-	"PUT /core/v4/organizations/sharing-policy":          "organization.sharing_policy",
-	"DELETE /core/v4/organizations/guests/{guestID}":     "organization.guest_remove",
+	// Legal holds are audited by their handlers, with the hold's name and
+	// member (org_holds.go).
+	"POST /core/v4/organizations/links":              "organization.link_request",
+	"POST /core/v4/organizations/links/accept":       "organization.link_accept",
+	"DELETE /core/v4/organizations/links/{linkID}":   "organization.link_remove",
+	"PUT /core/v4/organizations/sharing-policy":      "organization.sharing_policy",
+	"DELETE /core/v4/organizations/guests/{guestID}": "organization.guest_remove",
 
 	"POST /drive/organization/volumes":                                   "drive.org_volume_create",
 	"POST /drive/volumes/{volumeID}/shares":                              "drive.share_create",
