@@ -61,7 +61,6 @@ with and unknown addresses get 422 "This person is not on
 Drive yet". The chat page also hides Element's room directory (Explore), and has an **Open in
 full window** button in the room list header that opens the same session in its own tab.
 
-<<<<<<< HEAD
 ## Leaving
 
 Element keeps its own access token, so ending someone's Drive sessions does not end their
@@ -76,9 +75,15 @@ chat. Every minute the Drive server brings the chat server in step through the a
 | The organization is deleted | Its space and `#general` are removed (everyone taken out, history purged, the room blocked) |
 
 When the server starts, every Drive account is given its chat name (`chat_names`), oldest
-account first, so people who had a chat account before this existed are covered too. Not
-covered: a chat account whose Drive account was already deleted before then, and one that
-only ever signed in through Keycloak; deactivate those on the chat server by hand.
+account first, so people who had a chat account before this existed are covered too.
+
+A chat account that is nobody's on Drive, because its Drive account was deleted before chat
+names were kept or because it only ever signed in through company SSO, is locked too: each
+round lists the chat server's accounts and locks those with no chat name on record, admins
+left alone. Nothing is lost: once a Drive account holds the name, the next round unlocks it.
+Where company SSO is on, such accounts are meant to exist: set
+`VAULTDRIVE_CHAT_COMPANY_SSO=1` on Drive and they are left alone
+(contract test `TestChatAccountsWithoutDriveAccount`).
 
 A chat server that does not answer changes nothing; the next run does it. What a browser
 already decrypted and shows on screen cannot be taken back from here: once the account is
@@ -111,7 +116,7 @@ Nothing is copied into chat. Opening the link (in chat it opens in Drive itself,
 accepts the person's pending invitation to that item, whatever its ID
 (`web/scripts/chat.mjs` patches `useRedirectOrAcceptInvitation`), or opens it when they
 already have access. Someone without access lands on Drive's no-access page.
-=======
+
 ## Who reaches whom
 
 All organizations share one chat server, and a chat ID follows from an email address. The
@@ -131,7 +136,6 @@ not a person: it sends `Authorization: Bearer <token>`, where the token is HMAC-
 else gets 401, and 404 when chat is not set up. If the chat server gets no answer it refuses.
 Contract test: `TestChatReach`; the module against a real Synapse:
 `deploy/chat/e2e/reach-module-test.py`.
->>>>>>> d22b088 (Conversations: people only reach who Drive lets them reach)
 
 ## Sign-in: the Drive account
 

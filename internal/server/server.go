@@ -150,6 +150,11 @@ type Config struct {
 	// Synapse's address from here (e.g. http://vaultdrive-synapse:8008), its
 	// admin bot's access token, and its server_name. Any empty turns that off.
 	ChatAdminURL, ChatAdminToken, ChatServerName string
+	// ChatCompanySSO says the chat server also lets people in through
+	// company SSO (deploy/chat, OIDC_ISSUER), so chat accounts without a
+	// Drive account are meant to be there. Without it such accounts are
+	// locked (chat_reconcile.go).
+	ChatCompanySSO bool
 
 	// Keycloak, when set, is our own single sign-on service: the operator
 	// gives each hosted customer a realm there (org_realm.go).

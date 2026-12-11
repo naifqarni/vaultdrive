@@ -92,6 +92,10 @@ register in the realm or change their own username, and no realm user is named l
 ./scripts/render.sh && ./scripts/install-element.sh && docker compose restart synapse
 ```
 
+While it is on, set `VAULTDRIVE_CHAT_COMPANY_SSO=1` on Drive: otherwise Drive locks every chat
+account that belongs to no Drive account (docs/chat.md, "Leaving"), which is what you want
+without SSO and not with it.
+
 To turn it off on a server that has it: empty `OIDC_ISSUER`, then the same three commands.
 People keep their accounts and sign in through Drive.
 
