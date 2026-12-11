@@ -60,7 +60,18 @@ func addUserEventTarget(q querier, userID string, kind int, target string) error
 // notifyShareMembers records a share-access event for every member of the
 // shares selected by where (a condition on the shares table, aliased s).
 func notifyShareMembers(q querier, where string, args ...any) error {
-	rows, err := q.Query(`SELECT DISTINCT m.user_id FROM members m JOIN shares s ON s.id=m.share_id WHERE `+where, args...)
+	return notifyUsers(q, `SELECT DISTINCT m.user_id FROM members m JOIN shares s ON s.id=m.share_id WHERE `+where, args...)
+}
+
+// notifyInvitees does the same for the people with a pending invitation to
+// those shares, whose lists show the invitation.
+func notifyInvitees(q querier, where string, args ...any) error {
+	return notifyUsers(q, `SELECT DISTINCT i.invitee_user_id FROM invitations i JOIN shares s ON s.id=i.share_id WHERE `+where, args...)
+}
+
+// notifyUsers records a share-access event for each user the query selects.
+func notifyUsers(q querier, query string, args ...any) error {
+	rows, err := q.Query(query, args...)
 	if err != nil {
 		return err
 	}

@@ -172,8 +172,12 @@ func (s *Server) manageShare(q querier, userID, shareID string) (*shareRow, erro
 
 // deleteSharesOf removes the standard shares on a link with their members and invitations.
 func deleteSharesOf(tx *sql.Tx, volumeID, linkID string) error {
-	// Members lose access, so their shared-with-me lists need a reload.
+	// Members lose access, and invitees an invitation they still see in
+	// their lists, so their shared-with-me lists need a reload.
 	if err := notifyShareMembers(tx, `s.volume_id=? AND s.link_id=? AND s.type<>1`, volumeID, linkID); err != nil {
+		return err
+	}
+	if err := notifyInvitees(tx, `s.volume_id=? AND s.link_id=? AND s.type<>1`, volumeID, linkID); err != nil {
 		return err
 	}
 	for _, q := range []string{
@@ -505,7 +509,22 @@ func (s *Server) deleteInvitation(c *ctx) (J, error) {
 	if err != nil {
 		return nil, err
 	}
-	return J{}, changed(c.db().Exec(`DELETE FROM invitations WHERE id=? AND share_id=?`, c.r.PathValue("invitationID"), sh.ID))
+	id := c.r.PathValue("invitationID")
+	return J{}, s.st.TxContext(c.Context(), func(tx *sql.Tx) error {
+		var invitee string
+		err := tx.QueryRow(`SELECT invitee_user_id FROM invitations WHERE id=? AND share_id=?`, id, sh.ID).Scan(&invitee)
+		if errors.Is(err, sql.ErrNoRows) {
+			return errNotFound
+		}
+		if err != nil {
+			return err
+		}
+		if _, err := tx.Exec(`DELETE FROM invitations WHERE id=? AND share_id=?`, id, sh.ID); err != nil {
+			return err
+		}
+		// The invitee's list and pending-invitation count drop it.
+		return addUserEvent(tx, invitee, userEventShare)
+	})
 }
 
 // resendInvitation accepts the request but sends nothing: the server has no
@@ -790,7 +809,11 @@ func (s *Server) rejectInvitation(c *ctx) (J, error) {
 		if detail, err = invitationDetail(tx, id, c.userID); err != nil {
 			return err
 		}
-		return changed(tx.Exec(`DELETE FROM invitations WHERE id=? AND invitee_user_id=?`, id, c.userID))
+		if err := changed(tx.Exec(`DELETE FROM invitations WHERE id=? AND invitee_user_id=?`, id, c.userID)); err != nil {
+			return err
+		}
+		// The invitee's other devices drop it from their lists too.
+		return addUserEvent(tx, c.userID, userEventShare)
 	})
 	if err != nil {
 		return nil, err
