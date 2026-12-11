@@ -642,6 +642,7 @@ func (s *Server) registerRoutes() {
 	s.challengeRoutes()
 	s.addressKeyMaintenanceRoutes()
 	s.orgDomainRoutes()
+	s.calendarRoutes() // Proton Calendar, see calendar.go
 }
 
 // requestLocks names what a signed-in request's transactions lock first on
