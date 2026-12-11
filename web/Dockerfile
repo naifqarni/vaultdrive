@@ -28,6 +28,7 @@ COPY web/files-look web/files-look
 COPY web/nextcloud web/nextcloud
 COPY web/office web/office
 COPY web/outside-sharing web/outside-sharing
+COPY web/chat web/chat
 # Spell-check languages for the office editor: all by default, or e.g. "en_US ar" (web/office/README.md).
 ARG OFFICE_DICTIONARIES=all
 ARG BRAND_DOMAIN=
