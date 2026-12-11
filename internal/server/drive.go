@@ -1672,14 +1672,17 @@ func (s *Server) listEvents(c *ctx) (J, error) {
 	if err := s.st.DB.QueryRow(`SELECT COALESCE(MAX(id),0) FROM events WHERE volume_id=?`, volumeID).Scan(&latest); err != nil {
 		return nil, err
 	}
-	if perr != nil || since > latest {
-		// An unknown position means the client must reload everything.
+	reload := func() (J, error) {
 		conv, err := s.convertibleExternal(a)
 		if err != nil {
 			return nil, err
 		}
 		return J{"Events": []J{}, "ConvertibleExternalInvitations": conv, "EventID": strconv.FormatInt(latest, 10),
 			"More": false, "Refresh": true, "DisableSdkQuotaChecks": true}, nil
+	}
+	if perr != nil || since > latest {
+		// An unknown position means the client must reload everything.
+		return reload()
 	}
 	// Read the page first and close the rows before checking permissions:
 	// a query while the rows are open needs a second connection, and
@@ -1712,6 +1715,13 @@ func (s *Server) listEvents(c *ctx) (J, error) {
 	rows.Close()
 	if err := rows.Err(); err != nil {
 		return nil, err
+	}
+	// Retention deleted events after this cursor: reload everything. Read
+	// after the page, so a deletion while it was read is noticed too.
+	if floor, err := eventFloor(s.st.DB, driveSyncLog.prefix, volumeID); err != nil {
+		return nil, err
+	} else if since < floor {
+		return reload()
 	}
 	events := []J{}
 	last := since

@@ -97,8 +97,9 @@ The same file also works as a config file for the plain binary.
 | `VAULTDRIVE_MAX_FOLDER_CHILDREN` | `-max-folder-children` | `100000` | Most items one folder may hold. |
 | `VAULTDRIVE_MAX_FOLDER_DEPTH` | `-max-folder-depth` | `100` | Deepest a file or folder may be nested. |
 | `VAULTDRIVE_DRAFT_TTL` | `-draft-ttl` | `3h` | Delete an unfinished upload after this long without block activity (Go duration: `30m`, `24h`). |
-| `VAULTDRIVE_AUDIT_RETENTION` | `-audit-retention` | `8760h` | Keep audit events (the operator panel's Audit log) this long. Negative keeps them forever. Trimmed by the clean-up run, so not with `-gc-interval 0`. |
+| `VAULTDRIVE_AUDIT_RETENTION` | `-audit-retention` | `8760h` | Keep audit events (the operator panel's Audit log) this long, unless an organization chose otherwise ([retention.md](retention.md)). Negative keeps them forever. Trimmed by the clean-up run, so not with `-gc-interval 0`. |
 | `VAULTDRIVE_ACTIVITY_RETENTION` | `-activity-retention` | `8760h` | Keep Activity entries this long. Negative keeps them forever. |
+| `VAULTDRIVE_EVENT_RETENTION` | `-event-retention` | `2160h` | Keep sync events this long; a client further behind reloads everything once. Negative keeps them forever. See [retention.md](retention.md). |
 | `VAULTDRIVE_NEXTCLOUD_URL` | `-nextcloud-url` | none | Pre-fills the Nextcloud address in the "Move from old drive" page. Without it each person types theirs. See [nextcloud-migration.md](nextcloud-migration.md). |
 | `VAULTDRIVE_NEXTCLOUD_UPSTREAMS` | `-nextcloud-upstreams` | none | `host=URL` pairs: a Nextcloud host people type, and where the server reaches it instead (a VPN-only Nextcloud's container, e.g. `cloud.example.com=http://nextcloud-app`). |
 | `VAULTDRIVE_NEXTCLOUD_ALLOW_PRIVATE` | `-nextcloud-allow-private` | `false` | Let a typed-in Nextcloud address be on a private network. |

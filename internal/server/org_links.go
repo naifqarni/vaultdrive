@@ -8,7 +8,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/naifqarni/vaultdrive/internal/obs"
 	"github.com/naifqarni/vaultdrive/internal/store"
 )
 
@@ -136,8 +135,14 @@ func (s *Server) userReachable(q querier, from, userID string) (bool, error) {
 // it is another one (a member of a linked organization who manages a share
 // of this one). Each must allow what is shared, so that whoever manages a
 // share never takes its data further than its own organization allows.
+//
+// Calendar sharing passes a calendar or event ID, which is no Drive share:
+// only the caller's tenant applies to it.
 func (c *ctx) sharingTenants(q querier, shareID string) ([]string, error) {
 	t, err := shareTenant(q, shareID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return []string{c.tenantID}, nil
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -285,10 +290,7 @@ func refuse(tenant, action, target string, err error) error {
 // table of audit.go: refusals, and the other side of a link.
 func (s *Server) auditEvent(c *ctx, tenant, action, target string) {
 	ctx := context.WithoutCancel(c.Context())
-	if _, err := s.st.DB.ExecContext(ctx, `INSERT INTO audit_events(tenant_id,time,actor_user,actor_session,action,target,client_ip,request_id)
-		VALUES(?,?,?,?,?,?,?,?)`, tenant, store.Now(), c.userID, c.uid, action, target, s.clientIP(c.r), obs.RequestID(c.Context())); err != nil {
-		s.log.Error("audit: insert", "err", err, "action", action)
-	}
+	s.appendAudit(ctx, auditRecord{tenant: tenant, user: c.userID, session: c.uid, action: action, target: target, ip: s.clientIP(c.r)})
 }
 
 func (s *Server) orgLinkRoutes() {

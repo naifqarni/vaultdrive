@@ -81,7 +81,6 @@ var orgEventNames = map[string]struct {
 	"scim.user_remove":                 {"User removed by the identity provider", 0},
 	"organization.legal_hold_place":    {"Legal hold placed", 0},
 	"organization.legal_hold_release":  {"Legal hold released", 0},
-	"organization.audit_retention":     {"Audit log retention changed", 0},
 
 	"drive.org_volume_create":   {"Shared drive created", 0},
 	"drive.share_create":        {"Item shared", 0},
@@ -100,6 +99,8 @@ var orgEventNames = map[string]struct {
 	"drive.file_print":          {"File printed", 0},
 
 	"organization.watermark_change": {"Organization watermark changed", 0},
+	"organization.audit_retention":  {"Audit log retention changed", 0},
+	"organization.audit_export":     {"Audit log downloaded", 0},
 
 	"operator.org_create":        {"Organization created by the server operator", 0},
 	"operator.org_invite_resent": {"Administrator's invitation sent again by the server operator", 0},
@@ -129,12 +130,14 @@ func (s *Server) orgEventRoutes() {
 	s.handle("GET /account/organization/events/organization/event-types", true, s.orgEventTypes)
 	s.rawRoute("GET /account/organization/events/export/organization", s.exportOrgEvents)
 	s.handle("GET /account/organization/events/auth", true, s.listOrgAuthEvents)
+	s.handle("GET /account/organization/events/integrity", true, s.orgAuditIntegrity)
 	s.handle("PUT /core/v4/organizations/settings/logauth", true, s.setOrgLogAuth)
+	s.handle("PUT /core/v4/organizations/settings/audit-retention", true, s.setOrgAuditRetention)
 	s.handle("DELETE /logs/organization/auth", true, func(c *ctx) (J, error) {
 		if _, err := c.requireOrgAdmin(); err != nil {
 			return nil, err
 		}
-		return nil, errf(http.StatusUnprocessableEntity, codeNotAllowed, "The audit log of an organization cannot be wiped. Entries are removed when they pass the server's retention time.")
+		return nil, errf(http.StatusUnprocessableEntity, codeNotAllowed, "The audit log of an organization cannot be wiped. Entries are removed when they pass the organization's retention time.")
 	})
 }
 
@@ -337,6 +340,14 @@ func (s *Server) exportOrgEvents(c *ctx) {
 	org, err := c.requireOrgAdmin()
 	if err != nil {
 		s.writeErr(c.w, c.r, err)
+		return
+	}
+	// Downloading the log is itself recorded.
+	format := strings.ToLower(c.r.URL.Query().Get("Format"))
+	s.appendAudit(c.Context(), auditRecord{tenant: org.id, user: c.userID, session: c.uid, action: "organization.audit_export",
+		target: "format=" + map[bool]string{true: "jsonl", false: "csv"}[format == "jsonl"], ip: s.clientIP(c.r)})
+	if format == "jsonl" {
+		s.exportOrgEventsJSON(c, org.id)
 		return
 	}
 	rows, total, err := s.orgEvents(c, org.id, orgEventsExportMax, 0)

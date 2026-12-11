@@ -1,6 +1,4 @@
-# Legal holds and audit retention
-
-## Legal holds
+# Legal holds
 
 A legal hold keeps an organization's data from being destroyed while a
 matter is open. It covers the whole organization, or one member.
@@ -27,8 +25,11 @@ for a hold on the whole organization, its shared drives):
 
 While a hold covers an account, the account cannot be deleted (by its
 owner, by the organization or by the server operator) and cannot be removed
-from the organization. While any hold is on the organization, its audit log
-is not pruned.
+from the organization. While any hold is on the organization, on the whole
+of it or on one member, its audit log is kept whole: retention reports the
+organization as kept forever (`auditRetentionOverrides`, retention.go),
+whatever retention it chose, and trims it as usual again once the last hold
+is released.
 
 The server stores encrypted data. A hold keeps the ciphertext and the keys,
 so whoever can decrypt the data today still can; it does not give anyone
@@ -36,14 +37,7 @@ new access.
 
 ## Audit retention
 
-```
-PUT /core/v4/organizations/audit-retention   {"Days": 2555}
-```
-
-An organization can keep its audit log longer than the server's retention
-(`Config.AuditRetention`, 365 days by default), from 30 to 3650 days; `0`
-goes back to the server's. A value shorter than the server's has no effect:
-an administrator cannot shorten what the operator keeps. The current values
-are in `GET .../legal-holds` (`AuditRetentionDays`,
-`ServerAuditRetentionDays`; -1 means the server keeps everything).
-Changes are audited as `organization.audit_retention`.
+How long an organization keeps its audit log is its audit retention setting
+(`PUT /core/v4/organizations/settings/audit-retention`, shown in
+`GET /core/v4/organizations/settings`), described in docs/retention.md. A
+hold overrides it while active; it does not change the setting.

@@ -46,6 +46,7 @@ DELETE /drive/volumes/{volumeID}/photos/share/{shareID}
 DELETE /drive/volumes/{volumeID}/trash
 DELETE /members/{id}/sessions
 GET /account/organization/events/auth
+GET /account/organization/events/integrity
 GET /account/organization/events/organization
 GET /account/organization/events/organization/event-types
 GET /account/v1/access/incoming
@@ -539,7 +540,6 @@ PUT /core/v4/members/{id}/privatize
 PUT /core/v4/members/{id}/quota
 PUT /core/v4/members/{id}/role
 PUT /core/v4/members/{id}/vpn
-PUT /core/v4/organizations/audit-retention
 PUT /core/v4/organizations/keys
 PUT /core/v4/organizations/keys/activate
 PUT /core/v4/organizations/keys/signature
@@ -548,6 +548,7 @@ PUT /core/v4/organizations/require2fa
 PUT /core/v4/organizations/scim
 PUT /core/v4/organizations/settings
 PUT /core/v4/organizations/settings/admin-optional-for-password-change
+PUT /core/v4/organizations/settings/audit-retention
 PUT /core/v4/organizations/settings/logauth
 PUT /core/v4/organizations/sharing-policy
 PUT /core/v4/organizations/sso

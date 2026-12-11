@@ -93,9 +93,10 @@ func TestOrganizationLegalHold(t *testing.T) {
 	}
 }
 
-// An organization keeps its audit log longer than the server, and a legal
-// hold keeps all of it.
-func TestOrganizationAuditRetention(t *testing.T) {
+// A legal hold, on the whole organization or on one member, keeps all of
+// the organization's audit log whatever retention it chose
+// (auditRetentionOverrides); once released, retention applies again.
+func TestLegalHoldKeepsAuditLog(t *testing.T) {
 	alice, st, srv := newServerWith(t, server.Config{AuditRetention: 30 * 24 * time.Hour})
 	join := func(name string) *client {
 		t.Helper()
@@ -114,19 +115,19 @@ func TestOrganizationAuditRetention(t *testing.T) {
 	if err := st.DB.QueryRow(`SELECT org_id FROM org_members WHERE user_id=(SELECT id FROM users WHERE name='alice')`).Scan(&orgID); err != nil {
 		t.Fatal(err)
 	}
-	carol := join("carol")
+	join("carol")
 	if _, err := st.DB.Exec(`INSERT INTO org_members(id,org_id,user_id,role,private,created) VALUES('m-carol',?,(SELECT id FROM users WHERE name='carol'),1,1,1)`, orgID); err != nil {
 		t.Fatal(err)
 	}
-
-	carol.refused("PUT", "/core/v4/organizations/audit-retention", J{"Days": 400}, 403, 2011)
-	alice.refused("PUT", "/core/v4/organizations/audit-retention", J{"Days": 10}, 422, 2001)
-	alice.refused("PUT", "/core/v4/organizations/audit-retention", J{"Days": 5000}, 422, 2001)
-	if got := alice.ok("PUT", "/core/v4/organizations/audit-retention", J{"Days": 400}); got["AuditRetentionDays"] != 400.0 || got["ServerAuditRetentionDays"] != 30.0 {
+	// The organization's own retention is the settings one; the holds list
+	// no longer carries it.
+	if got := alice.ok("PUT", "/core/v4/organizations/settings/audit-retention", J{"Days": 400}); got["AuditRetentionDays"] != 400.0 || got["ServerAuditRetentionDays"] != 30.0 {
 		t.Fatalf("retention: %v", got)
 	}
+	if got := alice.ok("GET", "/core/v4/organizations/legal-holds", nil); got["AuditRetentionDays"] != nil || got["ServerAuditRetentionDays"] != nil {
+		t.Fatalf("holds list: %v", got)
+	}
 
-	// Events 60 and 500 days old, here and in another tenant.
 	now := time.Now().Unix()
 	put := func(tenant string, daysAgo int64) {
 		t.Helper()
@@ -135,31 +136,47 @@ func TestOrganizationAuditRetention(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	other := "tenant-other"
-	for _, d := range []int64{60, 500} {
-		put(orgID, d)
-		put(other, d)
-	}
 	count := func(tenant string) int {
 		var n int
 		st.DB.QueryRow(`SELECT COUNT(*) FROM audit_events WHERE tenant_id=? AND action='test'`, tenant).Scan(&n)
 		return n
 	}
-	if _, _, err := srv.PruneLogs(context.Background()); err != nil {
-		t.Fatal(err)
+	prune := func() {
+		t.Helper()
+		if _, _, err := srv.PruneLogs(context.Background()); err != nil {
+			t.Fatal(err)
+		}
 	}
+	other := "tenant-other"
+	for _, d := range []int64{60, 500} {
+		put(orgID, d)
+		put(other, d)
+	}
+	prune()
 	if count(orgID) != 1 || count(other) != 0 {
 		t.Fatalf("after pruning: org %d (want 1), other %d (want 0)", count(orgID), count(other))
 	}
 
-	// Under a hold nothing goes.
-	put(orgID, 500)
-	put(orgID, 900)
-	alice.ok("POST", "/core/v4/organizations/legal-holds", J{"Name": "Audit"})
-	if _, _, err := srv.PruneLogs(context.Background()); err != nil {
-		t.Fatal(err)
+	// A hold on one member keeps the organization's whole log, as does one
+	// on the whole organization; the others' logs are pruned as usual.
+	pw := func() J {
+		t.Helper()
+		proof, _ := inlineProof(t, alice, "correct horse")
+		return proof
 	}
-	if count(orgID) != 3 {
-		t.Fatalf("under a hold: %d events, want 3", count(orgID))
+	for _, req := range []J{{"Name": "Carol", "MemberID": "m-carol"}, {"Name": "Everything"}} {
+		hold := alice.ok("POST", "/core/v4/organizations/legal-holds", req)["LegalHold"].(J)
+		put(orgID, 500)
+		put(orgID, 900)
+		put(other, 500)
+		prune()
+		if count(orgID) != 3 || count(other) != 0 {
+			t.Fatalf("under the hold %v: %d events (want 3), other %d", req["Name"], count(orgID), count(other))
+		}
+		alice.ok("DELETE", "/core/v4/organizations/legal-holds/"+hold["ID"].(string), pw())
+		prune()
+		if count(orgID) != 1 {
+			t.Fatalf("after releasing %v: %d events, want 1", req["Name"], count(orgID))
+		}
 	}
 }

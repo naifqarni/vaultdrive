@@ -5,13 +5,11 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
-	"log/slog"
 	"net/http"
 	"regexp"
 	"strings"
 	"unicode/utf8"
 
-	"github.com/naifqarni/vaultdrive/internal/obs"
 	"github.com/naifqarni/vaultdrive/internal/store"
 )
 
@@ -391,10 +389,7 @@ func (s *Server) auditAccess(c *ctx, tenant, user, session, action, target strin
 		AND target=? AND client_ip=?`, tenant, now-watermarkEventDedup, user, action, target, ip).Scan(&n); err == nil && n > 0 {
 		return
 	}
-	if _, err := s.st.DB.ExecContext(ctx, `INSERT INTO audit_events(tenant_id,time,actor_user,actor_session,action,target,client_ip,request_id)
-		VALUES(?,?,?,?,?,?,?,?)`, tenant, now, user, session, action, target, ip, obs.RequestID(ctx)); err != nil {
-		s.log.Error("audit: insert", "err", err, "action", action, slog.String("request_id", obs.RequestID(ctx)))
-	}
+	s.appendAudit(ctx, auditRecord{tenant: tenant, at: now, user: user, session: session, action: action, target: target, ip: ip})
 }
 
 // ---- Settings ----

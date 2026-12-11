@@ -6,12 +6,11 @@ import (
 	"errors"
 	"net/http"
 	"strings"
-	"time"
 
 	"github.com/naifqarni/vaultdrive/internal/store"
 )
 
-// Legal holds and the organization's audit retention (docs/org-holds.md).
+// Legal holds (docs/org-holds.md).
 //
 // A legal hold keeps an organization's data from being destroyed while a
 // matter is open: with a hold on the whole organization, or on one member,
@@ -19,22 +18,18 @@ import (
 // trash, deleting from the trash, deleting an old revision, removing a
 // device, a photo library or a shared drive), the accounts it covers cannot
 // be deleted or removed from the organization, and the organization's
-// audit log is not pruned. Moving items to the trash still works, since
+// audit log is kept whole (auditRetentionOverrides reports it as kept
+// forever, whatever retention the organization chose). Moving items to the trash still works, since
 // they can be restored. A hold has a name (the matter), is listed until it
 // is released, and placing and releasing one are audited; releasing asks
 // for the password again.
 //
 // The server holds encrypted data: a hold keeps the ciphertext and the
 // keys, so whoever can decrypt it today still can.
-//
-// The audit retention lets an organization keep its audit log longer than
-// the server's retention (Config.AuditRetention), never shorter.
 
 const (
-	maxActiveHolds        = 100
-	maxHoldName           = 200
-	minAuditRetentionDays = 30
-	maxAuditRetentionDays = 3650
+	maxActiveHolds = 100
+	maxHoldName    = 200
 )
 
 var errUnderHold = errf(http.StatusUnprocessableEntity, codeNotAllowed,
@@ -84,15 +79,26 @@ func (s *Server) orgHoldRoutes() {
 	s.handle("GET /core/v4/organizations/legal-holds", true, s.listLegalHolds)
 	s.handle("POST /core/v4/organizations/legal-holds", true, s.placeLegalHold)
 	s.handle("DELETE /core/v4/organizations/legal-holds/{holdID}", true, s.releaseLegalHold)
-	s.handle("PUT /core/v4/organizations/audit-retention", true, s.setAuditRetention)
 }
 
-func (s *Server) serverAuditRetentionDays() int64 {
-	keep := retention(s.cfg.AuditRetention, DefaultAuditRetention)
-	if keep < 0 {
-		return -1
+// heldOrganizations lists the organizations under an active legal hold,
+// on the whole organization or on one of its members: retention keeps all
+// of their audit log (auditRetentionOverrides).
+func (s *Server) heldOrganizations(ctx context.Context) ([]string, error) {
+	rows, err := s.st.DB.QueryContext(ctx, `SELECT DISTINCT org_id FROM legal_holds WHERE released=0`)
+	if err != nil {
+		return nil, err
 	}
-	return int64(keep / (24 * time.Hour))
+	defer rows.Close()
+	var out []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		out = append(out, id)
+	}
+	return out, rows.Err()
 }
 
 func (s *Server) listLegalHolds(c *ctx) (J, error) {
@@ -126,11 +132,7 @@ func (s *Server) listLegalHolds(c *ctx) (J, error) {
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
-	var days int64
-	if err := s.st.DB.QueryRowContext(c.Context(), `SELECT audit_retention_days FROM organizations WHERE id=?`, m.id).Scan(&days); err != nil {
-		return nil, err
-	}
-	return J{"LegalHolds": holds, "AuditRetentionDays": days, "ServerAuditRetentionDays": s.serverAuditRetentionDays()}, nil
+	return J{"LegalHolds": holds}, nil
 }
 
 func (s *Server) placeLegalHold(c *ctx) (J, error) {
@@ -208,102 +210,4 @@ func (s *Server) releaseLegalHold(c *ctx) (J, error) {
 		return nil, errf(http.StatusUnprocessableEntity, codeNotExists, "Legal hold not found")
 	}
 	return J{}, nil
-}
-
-func (s *Server) setAuditRetention(c *ctx) (J, error) {
-	var req struct{ Days *int64 }
-	if err := c.body(&req); err != nil || req.Days == nil {
-		return nil, errBadInput
-	}
-	d := *req.Days
-	if d != 0 && (d < minAuditRetentionDays || d > maxAuditRetentionDays) {
-		return nil, errf(http.StatusUnprocessableEntity, codeInvalidValue, "Audit retention is 30 to 3650 days, or 0 for the server's")
-	}
-	m, err := c.requireOrgAdmin()
-	if err != nil {
-		return nil, err
-	}
-	if _, err := s.st.DB.ExecContext(c.Context(), `UPDATE organizations SET audit_retention_days=? WHERE id=?`, d, m.id); err != nil {
-		return nil, err
-	}
-	return J{"AuditRetentionDays": d, "ServerAuditRetentionDays": s.serverAuditRetentionDays()}, nil
-}
-
-// pruneAuditEvents deletes audit events older than their retention: the
-// server's, an organization's own where longer, and never those of an
-// organization under a legal hold.
-func (s *Server) pruneAuditEvents(ctx context.Context) (int64, error) {
-	keep := retention(s.cfg.AuditRetention, DefaultAuditRetention)
-	if keep < 0 {
-		return 0, nil
-	}
-	serverDays := int64(keep / (24 * time.Hour))
-	// The organizations that keep theirs longer: held ones, and those
-	// with a retention beyond the server's.
-	type special struct {
-		tenant string
-		days   int64 // -1: keep everything
-	}
-	var specials []special
-	rows, err := s.st.DB.QueryContext(ctx, `SELECT id, audit_retention_days, (SELECT COUNT(*) FROM legal_holds h WHERE h.org_id=organizations.id AND h.released=0)
-		FROM organizations WHERE audit_retention_days > ? OR id IN (SELECT org_id FROM legal_holds WHERE released=0)`, serverDays)
-	if err != nil {
-		return 0, err
-	}
-	for rows.Next() {
-		var sp special
-		var holds int
-		if err := rows.Scan(&sp.tenant, &sp.days, &holds); err != nil {
-			rows.Close()
-			return 0, err
-		}
-		if holds > 0 {
-			sp.days = -1
-		}
-		specials = append(specials, sp)
-	}
-	rows.Close()
-	if err := rows.Err(); err != nil {
-		return 0, err
-	}
-	except := ""
-	args := []any{s.now().Add(-keep).Unix()}
-	if len(specials) > 0 {
-		except = ` AND tenant_id NOT IN (` + strings.Repeat("?,", len(specials)-1) + `?)`
-		for _, sp := range specials {
-			args = append(args, sp.tenant)
-		}
-	}
-	total, err := s.pruneWhere(ctx, `time < ?`+except, args...)
-	if err != nil {
-		return total, err
-	}
-	for _, sp := range specials {
-		if sp.days < 0 {
-			continue
-		}
-		n, err := s.pruneWhere(ctx, `time < ? AND tenant_id = ?`, s.now().Add(-time.Duration(sp.days)*24*time.Hour).Unix(), sp.tenant)
-		total += n
-		if err != nil {
-			return total, err
-		}
-	}
-	return total, nil
-}
-
-// pruneWhere deletes audit events matching cond, in batches.
-func (s *Server) pruneWhere(ctx context.Context, cond string, args ...any) (int64, error) {
-	var total int64
-	for {
-		res, err := s.st.DB.ExecContext(ctx, `DELETE FROM audit_events WHERE id IN (SELECT id FROM audit_events WHERE `+cond+` ORDER BY id LIMIT ?)`,
-			append(args, pruneBatch)...)
-		if err != nil {
-			return total, err
-		}
-		n, _ := res.RowsAffected()
-		total += n
-		if n < pruneBatch {
-			return total, nil
-		}
-	}
 }
