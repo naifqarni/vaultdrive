@@ -27,7 +27,7 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  E2E_REPEAT: 8
+  E2E_REPEAT: 20
   # Bump to throw away the cached client builds.
   CLIENT_CACHE_VERSION: v2
 
