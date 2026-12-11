@@ -436,8 +436,7 @@ func (s *Server) ssoUser(tx *sql.Tx, p ssoProvider, email, name string) (string,
 		memberID, unprivPending, fpAddr.String, email, now); err != nil {
 		return "", err
 	}
-	if _, err := tx.Exec(`INSERT INTO audit_events(tenant_id,time,actor_user,actor_session,action,target,client_ip,request_id) VALUES(?,?,?,'',?,?,'','')`,
-		p.orgID, now, userID, "sso.member_created", "member="+memberID); err != nil {
+	if err := appendAuditTx(tx, auditRecord{tenant: p.orgID, at: now, user: userID, action: "sso.member_created", target: "member=" + memberID}); err != nil {
 		return "", err
 	}
 	return userID, s.notifyOrg(tx, p.orgID)
@@ -508,9 +507,7 @@ func (s *Server) convertToSSO(tx *sql.Tx, orgID, userID string) error {
 	if _, err := tx.Exec(`UPDATE users SET sso=1, sso_converted=1, srp_salt=?, srp_verifier=? WHERE id=?`, salt, verifier, userID); err != nil {
 		return err
 	}
-	_, err := tx.Exec(`INSERT INTO audit_events(tenant_id,time,actor_user,actor_session,action,target,client_ip,request_id) VALUES(?,?,?,'',?,?,'','')`,
-		orgID, store.Now(), userID, "sso.member_converted", "user="+userID)
-	return err
+	return appendAuditTx(tx, auditRecord{tenant: orgID, user: userID, action: "sso.member_converted", target: "user=" + userID})
 }
 
 // pruneSSOLogins removes sign-ins nobody finished.

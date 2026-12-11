@@ -427,6 +427,16 @@ func (s *Server) updateInvitation(c *ctx) (J, error) {
 	if err != nil {
 		return nil, err
 	}
+	// A guest only ever views (guests.go), as inviteUser and updateMember
+	// make sure too.
+	var guest int
+	if err := s.st.DB.QueryRow(`SELECT COUNT(*) FROM invitations i JOIN users u ON u.id=i.invitee_user_id
+		WHERE i.id=? AND i.share_id=? AND u.guest_of<>''`, c.r.PathValue("invitationID"), sh.ID).Scan(&guest); err != nil {
+		return nil, err
+	}
+	if guest > 0 && req.Permissions != permRead {
+		return nil, errGuestReadOnly
+	}
 	return J{}, changed(s.st.DB.Exec(`UPDATE invitations SET permissions=? WHERE id=? AND share_id=?`, req.Permissions, c.r.PathValue("invitationID"), sh.ID))
 }
 
@@ -644,7 +654,7 @@ func invitationDetail(q querier, invitationID, userID string) (J, error) {
 	// through the share's name key packet.
 	return J{
 		"Invitation": invitationJSON(id, inviter, invitee, perms, kp, kpSig, created),
-		"Share":      J{"ShareID": shareID, "VolumeID": volumeID, "Passphrase": withKeyPacket(pass, kp), "ShareKey": key, "CreatorEmail": creator, "ShareTargetType": targetType(linkType)},
+		"Share":      J{"ShareID": shareID, "VolumeID": volumeID, "Passphrase": withKeyPacket(pass, kp), "ShareKey": key, "CreatorEmail": publicEmail(creator), "ShareTargetType": targetType(linkType)},
 		"Link":       J{"Type": linkType, "LinkID": linkID, "Name": withKeyPacket(name, nameKP.String), "MIMEType": nullStr(mime)},
 	}, nil
 }
@@ -674,6 +684,11 @@ func (s *Server) acceptInvitation(c *ctx) (J, error) {
 		}
 		if err != nil {
 			return err
+		}
+		if g, err := guestHost(tx, c.userID); err != nil {
+			return err
+		} else if g != "" {
+			perms = permRead // guests only view, whatever the invitation says
 		}
 		if _, err := tx.Exec(`INSERT INTO members(id,share_id,user_id,address_id,email,inviter_email,permissions,key_packet,key_packet_sig,session_key_sig,created)
 			VALUES(?,?,?,?,?,?,?,?,?,?,?)`, store.NewID(), shareID, c.userID, addrID, invitee, inviter, perms, kp, kpSig, req.SessionKeySignature, store.Now()); err != nil {

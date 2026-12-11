@@ -262,38 +262,25 @@ func (s *Server) auditRetentionOverrides(ctx context.Context) (map[string]time.D
 	return out, rows.Err()
 }
 
-// pruneAudit deletes audit events past their tenant's retention.
-func (s *Server) pruneAudit(ctx context.Context) (int64, error) {
+// auditCutoffs is each tenant's audit retention as of now: the server's for
+// a tenant without an override, its own otherwise, nothing for forever.
+func (s *Server) auditCutoffs(ctx context.Context) (auditCutoffs, error) {
 	overrides, err := s.auditRetentionOverrides(ctx)
 	if err != nil {
-		return 0, err
+		return auditCutoffs{}, err
 	}
-	var total int64
-	if keep := retention(s.cfg.AuditRetention, DefaultAuditRetention); keep >= 0 {
-		where, args := `time < ?`, []any{s.now().Add(-keep).Unix()}
-		if len(overrides) > 0 {
-			where += ` AND tenant_id NOT IN (` + placeholders(len(overrides)) + `)`
-			for id := range overrides {
-				args = append(args, id)
-			}
-		}
-		n, err := s.pruneWhere(ctx, "audit_events", where, args...)
-		total += n
-		if err != nil {
-			return total, err
-		}
-	}
-	for tenant, keep := range overrides {
+	now := s.now()
+	cutoff := func(keep time.Duration) int64 {
 		if keep < 0 {
-			continue
+			return 0
 		}
-		n, err := s.pruneWhere(ctx, "audit_events", `tenant_id=? AND time < ?`, tenant, s.now().Add(-keep).Unix())
-		total += n
-		if err != nil {
-			return total, err
-		}
+		return now.Add(-keep).Unix()
 	}
-	return total, nil
+	cut := auditCutoffs{def: cutoff(retention(s.cfg.AuditRetention, DefaultAuditRetention)), tenants: map[string]int64{}}
+	for tenant, keep := range overrides {
+		cut.tenants[tenant] = cutoff(keep)
+	}
+	return cut, nil
 }
 
 // pruneWhere deletes the rows of table (a constant of this package) that

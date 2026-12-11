@@ -175,11 +175,23 @@ Organizations are isolated by default (`org_links.go`, `guests.go`):
   a one-time `LinkCode`, valid 7 days), the other organization's admin accepts
   with it (`POST .../links/accept`). Linked members find and share with each
   other directly. Either side removes the link (`DELETE .../links/{linkID}`).
+  Removing an active link takes back what it allowed: each organization's
+  accounts lose their memberships of and pending invitations to the other's
+  shares (shared drives included); guests and shares inside each organization
+  stay.
 - **Policy.** `PUT /core/v4/organizations/sharing-policy` with
   `ExternalSharing` 0 (guests and linked organizations, the default), 1 (linked
-  organizations only) or 2 (nobody outside). Both the sharer's and the
-  recipient's policies apply. Changes, links, guests and every refused attempt
-  are in the organization's audit log.
+  organizations only) or 2 (nobody outside), and `PublicLinks` 1 (the default)
+  or 0. Both the sharer's and the recipient's policies apply, and so does the
+  policy of the organization the item belongs to: a member of a linked
+  organization who manages a share cannot invite people, guests or make public
+  links that organization does not allow. `ExternalSharing` applies to new
+  shares; with `PublicLinks` 0 no public link can be made and existing ones do
+  not open until it is 1 again. Changes, links, guests and every refused
+  attempt are in the organization's audit log.
+- **A guest's scoped login never reaches a client.** Everything a client sees
+  (addresses, members, share and photo-volume creators, revision signatures,
+  the watermark's viewer, the audit log) uses the plain address.
 
 ### Frontend
 

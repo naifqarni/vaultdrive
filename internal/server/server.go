@@ -178,6 +178,9 @@ type Server struct {
 	sessionKey []byte
 	// sessionLimiter holds the per-session request buckets (limiter.go).
 	sessionLimiter *limiter
+	// mailSendLimiter holds the per-user buckets for sending email to the
+	// outside (mail_send.go).
+	mailSendLimiter *limiter
 	// tenantLimiter holds the per-tenant request buckets (limiter.go).
 	tenantLimiter *limiter
 
@@ -293,6 +296,7 @@ func New(cfg Config, st *store.Store) (*Server, error) {
 	case cfg.TenantRateLimit > 0:
 		s.tenantLimiter = newLimiter(cfg.TenantRateLimit)
 	}
+	s.mailSendLimiter = newLimiter(defaultMailSendRate)
 	s.registerRoutes()
 	if cfg.PublicURL == "" {
 		s.log.Warn("no public URL set: block and public-link URLs are built from each request's Host header; set VAULTDRIVE_PUBLIC_URL in production")
@@ -649,6 +653,7 @@ func (s *Server) registerRoutes() {
 	s.photoRoutes()
 	s.docsRoutes()
 	s.officeRoutes() // a vaultdrive extension, see office.go
+	s.mailSendRoutes()
 	s.webSharedRoutes()
 	s.challengeRoutes()
 	s.addressKeyMaintenanceRoutes()

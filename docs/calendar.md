@@ -21,6 +21,8 @@ sent (migration `20261210234500_calendar_core.sql`):
 | `calendar_user_settings` | the account's Calendar settings, as changes over the defaults |
 | `calendar_events` | encrypted event cards, with the cleartext the server needs to answer queries: start, end, time zones, full day, RRULE, recurrence ID, exdates, UID |
 | `calendar_model_events` | each calendar's own event loop (`modelevents`) |
+| `calendar_invitations` | invitations to share a calendar with an address hosted here (migration `20261211010000_calendar_sharing.sql`): the invitee's copy of the passphrase, permissions, status (pending, accepted, declined) and expiry |
+| `calendar_event_attendees`, `calendar_shared_events` | an event's attendees and their answers (token, status, answer time, comment), once per `SharedEventID` so that every copy shows them, and which row is the organizer's copy (migration `20261211020000_calendar_attendees.sql`) |
 
 Changes to calendars, members and the Calendar user settings travel on the
 account event loop (`core/v4|v5/events`, fields `Calendars`,
@@ -35,12 +37,44 @@ the calendar's own loop.
 | `internal/server/calendar.go` | shared helpers: permission bits, the member check (`ctx.calendarMember`), member JSON, the two event loops' writers, hooks |
 | `internal/server/calendar_core.go` (and `calendar_core_tz.go`) | `GET/POST /calendar/v1`, `GET/DELETE /calendar/v1/{id}`, keys, passphrases, key reset and reactivation, `calendar/v2/{id}/bootstrap`, the caller's settings and own member, user settings, time zones, booking pages |
 | `internal/server/calendar_events.go` | events list, get, count, ids, `events/sync`, recurrence, `modelevents`, `calendar/v6/events` |
+| `internal/server/calendar_sharing.go` | members of a calendar other than the owner, and invitations (`members`, `invitations`, accept, reject). Who may be invited follows Drive sharing: same organization, linked organizations, or personal accounts, within both sharing policies; guests do not share |
+| `internal/server/calendar_attendees.go` | attendees and invitations between accounts (`events/{id}/attendees`, `upgrade`, `attendee_delete_single_edit`, `personal`, `GET /calendar/v1/events`, `core/v4/addresses/canonical`); see below |
 | `internal/server/calendar_collab.go` | members (other than the owner's creation), invitations, attendees and invites, public links, subscriptions, busy schedules, alarms, holidays directory, video conferences |
 
 `events/sync` calls `calendarSyncHooks` so that attendee and invitation code
 can act inside its transaction, and deleting a calendar calls
 `calendarDeleteHooks` so that tables added by `calendar_collab.go` are
 emptied too.
+
+## Attendees and invitations
+
+`internal/server/calendar_attendees.go` serves invitations between accounts
+of this server (Proton-to-Proton invites). When the organizer's
+`events/sync` operation names `AddedProtonAttendees` ({Email,
+AddressKeyPacket}), each attendee whose address is hosted here and
+reachable from the organizer (the calendar sharing rule: same organization,
+linked organizations, personal accounts; not guests) gets a copy of the
+event in their default calendar (`DefaultCalendarID`, else their first
+personal calendar; for a single edit, the calendar holding their copy of
+the series): same `SharedEventID` and cards, `AddressKeyPacket` and
+`AddressID` set, `IsProtonProtonInvite` 1, `IsOrganizer` 0. Others got the
+email (`mail_send.go` drops hosted recipients) and are skipped. Later
+updates of the organizer's copy are copied to the invitations;
+`RemovedAttendeeAddresses`, the organizer's deletion and the deletion of the
+organizer's calendar delete them. Moving the event to another calendar
+(linked copy, then deletion) keeps them.
+
+The `Attendees` of the organizer's sync ({Token, Status, Comment}) are kept
+per shared event and shown as `AttendeesInfo` (100 a page, `MoreAttendees`,
+`GET .../events/{id}/attendees?Page=`). An attendee answers with
+`PUT .../attendees/{attendeeID}` from their copy: the server checks that
+the token is SHA-1 of the UID and one of the caller's addresses (lowercase,
+as `GET core/v4/addresses/canonical` gives it), or that the caller may
+write to the organizer's calendar. Their answer survives the organizer's
+later non-breaking syncs; `IsBreakingChange` resets it. Also served:
+`upgrade` (the invitation re-encrypted to the calendar key),
+`attendee_delete_single_edit`, `personal` (notifications and colour) and
+`GET /calendar/v1/events?UID=` across the caller's calendars.
 
 ## Keys, reset and reactivation
 

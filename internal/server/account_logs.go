@@ -5,12 +5,8 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
-	"log/slog"
 	"strconv"
 	"strings"
-
-	"github.com/naifqarni/vaultdrive/internal/obs"
-	"github.com/naifqarni/vaultdrive/internal/store"
 )
 
 // A user's own security log (Account app, "Security and privacy", "Session
@@ -188,10 +184,7 @@ func (s *Server) auditFailure(c *ctx, userID, action string) {
 	if err := s.st.DB.QueryRowContext(ctx, `SELECT tenant_id FROM users WHERE id=?`, userID).Scan(&tenant); err != nil {
 		return
 	}
-	if _, err := s.st.DB.ExecContext(ctx, `INSERT INTO audit_events(tenant_id,time,actor_user,actor_session,action,client_ip,request_id)
-		VALUES(?,?,?,?,?,?,?)`, tenant, store.Now(), userID, c.uid, action, s.clientIP(c.r), obs.RequestID(c.Context())); err != nil {
-		s.log.Error("audit: insert", "err", err, "action", action, slog.String("request_id", obs.RequestID(c.Context())))
-	}
+	s.appendAudit(ctx, auditRecord{tenant: tenant, user: userID, session: c.uid, action: action, ip: s.clientIP(c.r)})
 }
 
 // savedNumber reads one numeric value of the user's saved settings, 0 when
