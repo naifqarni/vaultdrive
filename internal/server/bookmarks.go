@@ -232,9 +232,12 @@ func (s *Server) listBookmarks(c *ctx) (J, error) {
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
+	// A saved link is usually another organization's: its link, share and
+	// item are read as a visitor of the public link reads them.
+	pub := s.st.SystemQ("saved public links")
 	out := []J{}
 	for _, b := range list {
-		u, err := s.activeURLIn(c.db(), b.urlID)
+		u, err := s.activeURLIn(pub, b.urlID)
 		var ae *apiError
 		if errors.As(err, &ae) || errors.Is(err, sql.ErrNoRows) {
 			continue // revoked or expired links drop out of the list
@@ -242,12 +245,12 @@ func (s *Server) listBookmarks(c *ctx) (J, error) {
 		if err != nil {
 			return nil, err
 		}
-		if r, err := urlRestricted(c.db(), u.ID); err != nil {
+		if r, err := urlRestricted(pub, u.ID); err != nil {
 			return nil, err
-		} else if r && !s.userPassesGate(c.db(), c.userID, u) {
+		} else if r && !s.userPassesGate(pub, c.userID, u) {
 			continue // restricted to addresses this user does not have
 		}
-		t, err := s.tokenJSON(c.db(), u)
+		t, err := s.tokenJSON(pub, u)
 		if err != nil {
 			return nil, err
 		}
