@@ -71,6 +71,7 @@
     <nav>
       <button data-tab="users" class="on">Users</button>
       <button data-tab="orgs">Organizations</button>
+      <button data-tab="mail">Email</button>
       <button data-tab="audit">Audit log</button>
       <button data-tab="signup">Sign-up</button>
       <button data-tab="operators">Operators</button>
@@ -102,6 +103,24 @@
       <tbody id="orgs"></tbody>
     </table>
     <div class="pager" id="orgs-pager"></div>
+  </section>
+
+  <section id="tab-mail" hidden>
+    <p class="note bad" id="mail-off" hidden>This server has no email set up (SMTP). Messages wait here until it has.</p>
+    <div class="row">
+      <select id="mail-state" aria-label="Show">
+        <option value="">All messages</option>
+        <option value="failed">Failed</option>
+        <option value="waiting">Waiting</option>
+        <option value="sent">Sent</option>
+      </select>
+      <input id="mail-search" type="search" placeholder="Search by recipient">
+    </div>
+    <table>
+      <thead><tr><th>When</th><th>To</th><th class="wide">What</th><th>Status</th><th></th></tr></thead>
+      <tbody id="mail"></tbody>
+    </table>
+    <div class="pager" id="mail-pager"></div>
   </section>
 
   <section id="tab-audit" hidden>

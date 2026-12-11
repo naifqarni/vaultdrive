@@ -3,7 +3,7 @@
 // the server is inserted with textContent, never as HTML.
 
 const $ = (id) => document.getElementById(id);
-const state = { tab: "users", users: { offset: 0, q: "" }, orgs: { offset: 0, q: "" }, audit: { offset: 0, q: "" }, oplog: { offset: 0, q: "" }, open: null, setupCode: "" };
+const state = { tab: "users", users: { offset: 0, q: "" }, orgs: { offset: 0, q: "" }, audit: { offset: 0, q: "" }, mail: { offset: 0, q: "", state: "" }, oplog: { offset: 0, q: "" }, open: null, setupCode: "" };
 const publicPaths = ["api/login", "api/bootstrap", "api/enroll", "api/enroll/confirm"];
 
 async function api(method, path, body) {
@@ -143,7 +143,7 @@ for (const b of document.querySelectorAll("nav button")) {
 function switchTab(tab) {
   state.tab = tab;
   for (const b of document.querySelectorAll("nav button")) b.classList.toggle("on", b.dataset.tab === tab);
-  for (const t of ["users", "orgs", "audit", "signup", "operators", "oplog"]) $("tab-" + t).hidden = t !== tab;
+  for (const t of ["users", "orgs", "mail", "audit", "signup", "operators", "oplog"]) $("tab-" + t).hidden = t !== tab;
   error("");
   run(load);
 }
@@ -163,6 +163,7 @@ async function load() {
   if (state.tab === "users") await loadUsers();
   else if (state.tab === "orgs") await loadOrgs();
   else if (state.tab === "audit") await loadAudit();
+  else if (state.tab === "mail") await loadMail();
   else if (state.tab === "operators") await loadOperators();
   else if (state.tab === "oplog") await loadOplog();
   else await loadSignup();
@@ -180,6 +181,9 @@ async function summary() {
     "sign-up " + (modeNames[o.SignupMode] || o.SignupMode),
   ];
   if (o.Suspended) parts.splice(1, 0, o.Suspended + " suspended");
+  if (!o.MailConfigured) parts.push("no email set up");
+  if (o.Mail && o.Mail.failed) parts.push(o.Mail.failed + (o.Mail.failed === 1 ? " email failed" : " emails failed"));
+  if (o.Mail && o.Mail.waiting) parts.push(o.Mail.waiting + (o.Mail.waiting === 1 ? " email waiting" : " emails waiting"));
   $("summary").textContent = parts.join(" · ");
   await licenseCard();
 }
@@ -253,6 +257,52 @@ async function loadAudit() {
     ));
   }
   pager($("audit-pager"), res, state.audit, loadAudit);
+}
+
+// The mail outbox (docs/admin.md, "Email"): what the server is sending or
+// sent this week, never the text. A failed message can be sent again.
+$("mail-search").addEventListener("input", debounce((ev) => {
+  state.mail = { offset: 0, q: ev.target.value.trim(), state: state.mail.state };
+  run(loadMail);
+}, 250));
+$("mail-state").addEventListener("change", (ev) => {
+  state.mail = { offset: 0, q: state.mail.q, state: ev.target.value };
+  run(loadMail);
+});
+const mailTag = { waiting: ["Waiting", ""], sent: ["Sent", ""], failed: ["Failed", " bad"] };
+async function loadMail() {
+  const q = new URLSearchParams({ offset: state.mail.offset, q: state.mail.q, state: state.mail.state });
+  const res = await api("GET", "api/mail?" + q);
+  $("mail-off").hidden = res.MailConfigured;
+  const body = $("mail");
+  body.replaceChildren();
+  if (!res.Messages.length) body.append(el("tr", {}, el("td", { colspan: 5, class: "sub" }, "No messages")));
+  for (const m of res.Messages) {
+    const [label, cls] = mailTag[m.State] || [m.State, ""];
+    let status = el("span", { class: "tag" + cls }, label);
+    let detail = m.Attempts + (m.Attempts === 1 ? " try" : " tries");
+    if (m.State === "waiting" && m.NextTry) detail += ", next " + when(m.NextTry);
+    if (m.State === "sent") detail = "sent " + when(m.FinishTime);
+    const actions = el("span", { class: "row" });
+    if (m.CanRetry) actions.append(el("button", { onclick: (ev) => run(async () => {
+      ev.target.disabled = true;
+      const r = await api("POST", "api/mail/" + m.ID + "/retry");
+      if (!r.Sent) error("Not sent: " + (r.LastError || "the mail provider refused it") + ". It will be tried again.");
+      await load();
+    }) }, m.State === "failed" ? "Send again" : "Send now"));
+    if (m.State !== "sent") actions.append(el("button", { class: "danger", onclick: () => run(async () => {
+      await api("DELETE", "api/mail/" + m.ID);
+      await load();
+    }) }, "Discard"));
+    body.append(el("tr", {},
+      el("td", {}, when(m.CreateTime)),
+      el("td", {}, m.To),
+      el("td", { class: "wide" }, m.Subject, el("div", { class: "sub" }, m.Kind.replaceAll("_", " "))),
+      el("td", {}, status, el("div", { class: "sub" }, detail), m.LastError && m.State !== "sent" ? el("div", { class: "sub bad" }, m.LastError) : null),
+      el("td", {}, actions),
+    ));
+  }
+  pager($("mail-pager"), res, state.mail, loadMail);
 }
 
 function pager(box, res, st, reload) {
@@ -348,7 +398,11 @@ async function loadOrgs() {
   if (!res.Organizations.length) body.append(el("tr", {}, el("td", { colspan: 5, class: "sub" }, "No organizations")));
   for (const o of res.Organizations) {
     const row = el("tr", {},
-      el("td", {}, o.Name || "(unnamed)", o.Suspended ? el("span", { class: "tag bad" }, "Suspended") : null, el("div", { class: "sub" }, o.ID)),
+      el("td", {}, o.Name || "(unnamed)",
+        o.DeleteTime ? el("span", { class: "tag bad" }, "Deleting on " + date(o.DeleteTime))
+          : o.Suspended ? el("span", { class: "tag bad" }, "Suspended") : null,
+        el("div", { class: "sub" }, o.ID),
+        o.DeleteError ? el("div", { class: "sub bad" }, "Not deleted: " + o.DeleteError) : null),
       el("td", {}, o.Members + " of " + o.MaxMembers, o.Invited ? el("div", { class: "sub" }, o.Invited + " invited") : null),
       el("td", {}, size(o.UsedSpace) + " of " + size(o.MaxSpace), bar(o.UsedSpace, o.MaxSpace),
         el("div", { class: "sub" }, size(o.AllocatedSpace) + " given to users")),
@@ -454,19 +508,38 @@ function showOrgCreate() {
 }
 $("org-new").addEventListener("click", showOrgCreate);
 
+// Deleting an organization is scheduled: it is suspended for a grace
+// period, then deleted (docs/admin.md, "Export and delete an organization").
 function deleteOrgControl(o) {
+  const path = "api/organizations/" + encodeURIComponent(o.ID);
   const want = o.Name || o.ID;
   const box = el("span", { class: "row" });
+  if (o.DeleteTime) {
+    box.append(
+      el("button", { onclick: () => run(async () => { await api("DELETE", path + "/deletion"); await load(); }) }, "Cancel deletion"),
+      el("button", { class: "danger", onclick: () => {
+        const name = el("input", { placeholder: "Type " + want, "aria-label": "Type the organization's name to confirm" });
+        name.style.width = "180px";
+        box.replaceChildren(name, el("button", { class: "danger", onclick: () => run(async () => {
+          await api("DELETE", path + "?confirm=" + encodeURIComponent(name.value));
+          state.openOrg = null;
+          await load();
+        }) }, "Delete now, with all " + o.Members + " users"));
+        name.focus();
+      } }, "Delete now…"));
+    return box;
+  }
   const ask = el("button", { class: "danger" }, "Delete…");
   ask.addEventListener("click", () => {
     const name = el("input", { placeholder: "Type " + want, "aria-label": "Type the organization's name to confirm" });
     name.style.width = "180px";
+    const days = el("input", { type: "number", min: "1", max: "90", value: "7", "aria-label": "Days before it is deleted" });
+    days.style.width = "64px";
     const go = el("button", { class: "danger", onclick: () => run(async () => {
-      await api("DELETE", "api/organizations/" + encodeURIComponent(o.ID) + "?confirm=" + encodeURIComponent(name.value));
-      state.openOrg = null;
+      await api("POST", path + "/deletion", { Confirm: name.value, GraceDays: Math.round(Number(days.value || 7)) });
       await load();
-    }) }, "Delete with all " + o.Members + " users");
-    box.replaceChildren(name, go);
+    }) }, "Suspend and delete with all " + o.Members + " users");
+    box.replaceChildren(name, el("span", { class: "sub" }, "after"), days, el("span", { class: "sub" }, "days"), go);
     name.focus();
   });
   box.append(ask);
@@ -493,7 +566,7 @@ function orgDetail(o) {
       $("user-search").value = o.ID;
       switchTab("users");
     } }, "Show users"),
-    o.Suspended
+    o.DeleteTime ? null : o.Suspended
       ? el("button", { onclick: () => run(async () => { await api("POST", "api/organizations/" + encodeURIComponent(o.ID) + "/unsuspend"); await load(); }) }, "Unsuspend all users")
       : el("button", { onclick: () => run(async () => { await api("POST", "api/organizations/" + encodeURIComponent(o.ID) + "/suspend"); await load(); }) }, "Suspend"),
     o.OwnerPending
@@ -503,6 +576,8 @@ function orgDetail(o) {
           ev.target.disabled = true;
         }) }, "Send the administrator's invitation again")
       : null,
+    el("a", { class: "button", href: "api/organizations/" + encodeURIComponent(o.ID) + "/export", download: "",
+      title: "Everything the server keeps for this organization, still encrypted, as one .tar.gz" }, "Export data"),
     deleteOrgControl(o),
   );
   const info = el("div", { class: "sub" }, "Leave a field empty to use the server's default. Storage is what the organization's admins can share out among its users.");
