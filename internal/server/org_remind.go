@@ -33,7 +33,7 @@ const (
 // organization's members, the user IDs to remind.
 func (s *Server) remindMembers(kind, stampKey string, needs func(q querier, userID string) (bool, error), subject, text string) handler {
 	return func(c *ctx) (J, error) {
-		org, err := c.requireOrgAdmin()
+		org, err := c.requireOrgAdminFor("account.security_policy.update")
 		if err != nil {
 			return nil, err
 		}
@@ -60,7 +60,7 @@ func (s *Server) remindMembers(kind, stampKey string, needs func(q querier, user
 		if err != nil {
 			return nil, err
 		}
-		rows, err := s.st.DB.QueryContext(c.Context(), `SELECT user_id FROM org_members WHERE org_id=? AND user_id IS NOT NULL AND state=?`, org.id, memberStateEnabled)
+		rows, err := c.db().QueryContext(c.Context(), `SELECT user_id FROM org_members WHERE org_id=? AND user_id IS NOT NULL AND state=?`, org.id, memberStateEnabled)
 		if err != nil {
 			return nil, err
 		}
@@ -78,17 +78,17 @@ func (s *Server) remindMembers(kind, stampKey string, needs func(q querier, user
 			return nil, err
 		}
 		var orgName string
-		s.st.DB.QueryRowContext(c.Context(), `SELECT name FROM organizations WHERE id=?`, org.id).Scan(&orgName)
+		c.db().QueryRowContext(c.Context(), `SELECT name FROM organizations WHERE id=?`, org.id).Scan(&orgName)
 		if orgName == "" {
 			orgName = "your organization"
 		}
 		sent := 0
 		for _, u := range users {
-			need, err := needs(s.st.DB, u)
+			need, err := needs(c.db(), u)
 			if err != nil {
 				return nil, err
 			}
-			addr := primaryEmail(s.st.DB, u)
+			addr := primaryEmail(c.db(), u)
 			if !need || !s.mailable(c, addr) {
 				continue
 			}

@@ -67,13 +67,31 @@ func (s *Server) trusted(a netip.Addr) bool {
 // itself. IPv6 clients are grouped by /64, which one client usually holds
 // whole.
 func (s *Server) clientIP(r *http.Request) string {
+	addr, ok := s.clientAddr(r)
+	if !ok {
+		host, _, err := net.SplitHostPort(r.RemoteAddr)
+		if err != nil {
+			host = r.RemoteAddr
+		}
+		return host
+	}
+	if addr.Is6() {
+		p, _ := addr.Prefix(64)
+		return p.String()
+	}
+	return addr.String()
+}
+
+// clientAddr is the full address of clientIP, IPv6 included, and false when
+// the peer's address does not parse.
+func (s *Server) clientAddr(r *http.Request) (netip.Addr, bool) {
 	host, _, err := net.SplitHostPort(r.RemoteAddr)
 	if err != nil {
 		host = r.RemoteAddr
 	}
 	addr, err := netip.ParseAddr(host)
 	if err != nil {
-		return host
+		return netip.Addr{}, false
 	}
 	addr = addr.Unmap()
 	if s.trusted(addr) {
@@ -89,11 +107,7 @@ func (s *Server) clientIP(r *http.Request) string {
 			}
 		}
 	}
-	if addr.Is6() {
-		p, _ := addr.Prefix(64)
-		return p.String()
-	}
-	return addr.String()
+	return addr, true
 }
 
 type bucket struct {

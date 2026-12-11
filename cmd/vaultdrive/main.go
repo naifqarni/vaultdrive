@@ -30,13 +30,14 @@ const usage = `Usage:
                          [-max-folder-children N] [-max-folder-depth N]
                          [-draft-ttl DURATION] [-gc-interval DURATION]
                          [-trusted-proxies LIST] [-rate-limit N] [-session-rate-limit N] [-tenant-rate-limit N]
-                         [-session-max-age DURATION] [-max-links N]
+                         [-session-max-age DURATION] [-two-factor-grace DURATION] [-max-links N]
                          [-session-recovery-delay DURATION] [-plan NAME]
                          [-plan-max-members N] [-org-quota-gb N]
                          [-log-format text|json] [-access-log] [-metrics-addr ADDR]
                          [-admin-addr ADDR]
   vaultdrive user add    [-config FILE] [-data DIR] [-db URL] -name NAME -email EMAIL [-quota-gb N]
   vaultdrive user disable-2fa [-config FILE] [-data DIR] [-db URL] -name NAME
+  vaultdrive user 2fa-grace [-config FILE] [-data DIR] [-db URL] -name NAME
   vaultdrive user delete [-config FILE] [-data DIR] [-db URL] -name NAME
   vaultdrive user prune  [-config FILE] [-data DIR] [-db URL] -prefix PREFIX [-older-than DURATION]
   vaultdrive backup      [-config FILE] [-data DIR] -out DIR
@@ -84,6 +85,8 @@ func main() {
 		err = userAdd(os.Args[3:])
 	case os.Args[1] == "user" && len(os.Args) > 2 && os.Args[2] == "disable-2fa":
 		err = userDisable2FA(os.Args[3:])
+	case os.Args[1] == "user" && len(os.Args) > 2 && os.Args[2] == "2fa-grace":
+		err = userTwoFactorGrace(os.Args[3:])
 	case os.Args[1] == "user" && len(os.Args) > 2 && os.Args[2] == "delete":
 		err = userDelete(os.Args[3:])
 	case os.Args[1] == "user" && len(os.Args) > 2 && os.Args[2] == "prune":
@@ -125,12 +128,14 @@ func serve(args []string) error {
 	draftTTL := fs.Duration("draft-ttl", envDuration("VAULTDRIVE_DRAFT_TTL", server.DefaultDraftTTL), "delete upload drafts after this long without block activity (env VAULTDRIVE_DRAFT_TTL)")
 	auditRetention := fs.Duration("audit-retention", envDuration("VAULTDRIVE_AUDIT_RETENTION", server.DefaultAuditRetention), "keep audit events this long; negative keeps them forever (env VAULTDRIVE_AUDIT_RETENTION)")
 	activityRetention := fs.Duration("activity-retention", envDuration("VAULTDRIVE_ACTIVITY_RETENTION", server.DefaultActivityRetention), "keep activity entries this long; negative keeps them forever (env VAULTDRIVE_ACTIVITY_RETENTION)")
-	gcInterval := fs.Duration("gc-interval", envDuration("VAULTDRIVE_GC_INTERVAL", 10*time.Minute), "how often to clean up abandoned drafts and blocks (env VAULTDRIVE_GC_INTERVAL; 0 turns it off)")
+	eventRetention := fs.Duration("event-retention", envDuration("VAULTDRIVE_EVENT_RETENTION", server.DefaultEventRetention), "keep sync events this long; clients further behind reload everything; negative keeps them forever (env VAULTDRIVE_EVENT_RETENTION)")
+	gcInterval := fs.Duration("gc-interval", envDuration("VAULTDRIVE_GC_INTERVAL", 10*time.Minute), "how often to clean up abandoned drafts and blocks, and (at most hourly) trim logs, dead sessions and expired codes (env VAULTDRIVE_GC_INTERVAL; 0 turns it off)")
 	proxies := fs.String("trusted-proxies", envString("VAULTDRIVE_TRUSTED_PROXIES", "default"), "comma-separated proxies whose X-Forwarded-For is believed; \"default\" is loopback and private networks, \"none\" trusts none (env VAULTDRIVE_TRUSTED_PROXIES)")
 	rateLimit := fs.Int("rate-limit", int(envInt("VAULTDRIVE_RATE_LIMIT", 0)), "requests per minute one address may send without a session (env VAULTDRIVE_RATE_LIMIT; default 120, -1 turns it off)")
 	tenantRate := fs.Int("tenant-rate-limit", int(envInt("VAULTDRIVE_TENANT_RATE_LIMIT", 0)), "requests per minute all sessions of one organization may send to this node (env VAULTDRIVE_TENANT_RATE_LIMIT; default 30000, -1 turns it off)")
 	sessionRate := fs.Int("session-rate-limit", int(envInt("VAULTDRIVE_SESSION_RATE_LIMIT", 0)), "requests per minute one signed-in session may send (env VAULTDRIVE_SESSION_RATE_LIMIT; default 1200, -1 turns it off)")
 	sessionMaxAge := fs.Duration("session-max-age", envDuration("VAULTDRIVE_SESSION_MAX_AGE", 0), "sign sessions out this long after sign-in, however often they refresh (env VAULTDRIVE_SESSION_MAX_AGE; default 4320h, 180 days)")
+	twoFactorGrace := fs.Duration("two-factor-grace", envDuration("VAULTDRIVE_TWO_FACTOR_GRACE", 14*24*time.Hour), "how long members an organization's two-factor requirement covers may go on without a second factor, from when it was set or they joined; after it they can only set one up (env VAULTDRIVE_TWO_FACTOR_GRACE; 0 enforces it at once)")
 	maxLinks := fs.Int("max-links", int(envInt("VAULTDRIVE_MAX_LINKS", 0)), "most files and folders one account may have (env VAULTDRIVE_MAX_LINKS; default 1000000)")
 	cryptoProfile := fs.String("crypto-profile", envString("VAULTDRIVE_CRYPTO_PROFILE", server.CryptoProfileStandard), "post-quantum profile of new keys: standard (ML-KEM-768/ML-DSA-65 with Curve25519) or cnsa (ML-KEM-1024/ML-DSA-87 with P-521) (env VAULTDRIVE_CRYPTO_PROFILE)")
 	plan := fs.String("plan", envString("VAULTDRIVE_PLAN", server.DefaultPlan), "plan every account is subscribed to; \"free\" turns plans and multi-user support off (env VAULTDRIVE_PLAN)")
@@ -143,6 +148,7 @@ func serve(args []string) error {
 	nextcloudUpstreams := fs.String("nextcloud-upstreams", envString("VAULTDRIVE_NEXTCLOUD_UPSTREAMS", ""), "comma-separated host=URL pairs: a Nextcloud host people type in, and where this server reaches it instead, e.g. cloud.example.com=http://nextcloud (env VAULTDRIVE_NEXTCLOUD_UPSTREAMS)")
 	calendarPrivate := fs.Bool("calendar-fetch-private", envBool("VAULTDRIVE_CALENDAR_FETCH_PRIVATE", false), "let calendars subscribed by URL be fetched from a private-network address (env VAULTDRIVE_CALENDAR_FETCH_PRIVATE)")
 	nextcloudPrivate := fs.Bool("nextcloud-allow-private", envBool("VAULTDRIVE_NEXTCLOUD_ALLOW_PRIVATE", false), "let people move from a Nextcloud they type in at a private-network address (env VAULTDRIVE_NEXTCLOUD_ALLOW_PRIVATE)")
+	oidcPrivate := fs.Bool("oidc-allow-private", envBool("VAULTDRIVE_OIDC_ALLOW_PRIVATE", false), "let organization admins set an identity provider at a private-network or local address; providers the operator sets may always be there (env VAULTDRIVE_OIDC_ALLOW_PRIVATE)")
 	logFormat := fs.String("log-format", envString("VAULTDRIVE_LOG_FORMAT", "text"), "log format, text or json (env VAULTDRIVE_LOG_FORMAT)")
 	accessLog := fs.Bool("access-log", envBool("VAULTDRIVE_ACCESS_LOG", false), "log one line per request (env VAULTDRIVE_ACCESS_LOG)")
 	metricsAddr := fs.String("metrics-addr", envString("VAULTDRIVE_METRICS_ADDR", ""), "serve Prometheus metrics, /stats, /errors and the Alertmanager webhook /alerts on this address, e.g. 127.0.0.1:9090; keep it off the public network (env VAULTDRIVE_METRICS_ADDR; default off; see docs/monitoring.md)")
@@ -183,6 +189,9 @@ func serve(args []string) error {
 		return err
 	}
 	defer st.Close()
+	if on, why := st.RLS(); st.Dialect == "postgres" && !on {
+		slog.Warn("Postgres row-level security is off; organizations are kept apart by the scope check alone", "reason", why)
+	}
 	bs, err := blobstore.Open(*blocks, *data)
 	if err != nil {
 		return err
@@ -194,10 +203,12 @@ func serve(args []string) error {
 		DraftTTL:              *draftTTL,
 		AuditRetention:        *auditRetention,
 		ActivityRetention:     *activityRetention,
+		EventRetention:        *eventRetention,
 		SessionRecoveryDelay:  *recoveryDelay,
 		TrustedProxies:        trusted,
 		AnonRateLimit:         *rateLimit,
 		SessionMaxAge:         *sessionMaxAge,
+		TwoFactorGrace:        graceConfig(*twoFactorGrace),
 		SessionRateLimit:      *sessionRate,
 		TenantRateLimit:       *tenantRate,
 		MaxLinks:              *maxLinks,
@@ -211,6 +222,7 @@ func serve(args []string) error {
 		BrandName:             envString("VAULTDRIVE_BRAND_NAME", ""),
 		NextcloudURL:          *nextcloudURL,
 		NextcloudAllowPrivate: *nextcloudPrivate,
+		OIDCAllowPrivate:      *oidcPrivate,
 		CalendarFetchPrivate:  *calendarPrivate,
 		NextcloudUpstreams:    upstreams,
 		NextcloudDemoLogin:    envString("VAULTDRIVE_NEXTCLOUD_DEMO_LOGIN", ""),
@@ -377,6 +389,29 @@ func userDisable2FA(args []string) error {
 		return err
 	}
 	fmt.Println("two-factor authentication disabled for", *name)
+	return nil
+}
+
+// userTwoFactorGrace gives an organization member locked out by the
+// organization's two-factor requirement a new grace period to set one up.
+func userTwoFactorGrace(args []string) error {
+	fs := flag.NewFlagSet("user 2fa-grace", flag.ExitOnError)
+	data := fs.String("data", "./data", "data directory")
+	db := fs.String("db", envString("VAULTDRIVE_DB", ""), "metadata database: empty for SQLite in the data directory, or a postgres:// URL (env VAULTDRIVE_DB)")
+	name := fs.String("name", "", "login name")
+	fs.Parse(args)
+	if *name == "" {
+		return fmt.Errorf("-name is required")
+	}
+	st, err := openStore(*data, *db)
+	if err != nil {
+		return err
+	}
+	defer st.Close()
+	if err := server.GrantTwoFactorGrace(st, *name); err != nil {
+		return err
+	}
+	fmt.Println("new grace period to set up two-factor authentication for", *name)
 	return nil
 }
 

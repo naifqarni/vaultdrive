@@ -127,7 +127,7 @@ func (s *Server) mnemonicInfo(c *ctx) (J, error) {
 		if err := s.authenticate(c); err != nil {
 			return nil, errBadInput
 		}
-		if err := s.st.DB.QueryRow(`SELECT name FROM users WHERE id=?`, c.userID).Scan(&req.Username); err != nil {
+		if err := c.db().QueryRow(`SELECT name FROM users WHERE id=?`, c.userID).Scan(&req.Username); err != nil {
 			return nil, err
 		}
 	}
@@ -138,7 +138,7 @@ func (s *Server) mnemonicInfo(c *ctx) (J, error) {
 	}
 	var salt, verifier []byte
 	if userID != "" {
-		err := s.st.DB.QueryRow(`SELECT srp_salt, srp_verifier FROM mnemonics WHERE user_id=? AND status=? AND srp_verifier IS NOT NULL`,
+		err := c.db().QueryRow(`SELECT srp_salt, srp_verifier FROM mnemonics WHERE user_id=? AND status=? AND srp_verifier IS NOT NULL`,
 			userID, mnemonicSet).Scan(&salt, &verifier)
 		if errors.Is(err, sql.ErrNoRows) {
 			userID = ""
@@ -202,6 +202,28 @@ func (s *Server) mnemonicLogin(c *ctx) (J, error) {
 	if err != nil {
 		return nil, err
 	}
+	// The recovery phrase resets the password and then signs in with it, so
+	// it must not get round single sign-on: an account that signs in through
+	// its organization's identity provider, or a member whose organization
+	// requires that, recovers through the organization instead. On an
+	// organization's custom domain only its own accounts sign in.
+	if sso, err := isSSO(s.st.DB, userID); err != nil {
+		return nil, err
+	} else if sso {
+		return nil, errf(http.StatusUnprocessableEntity, codeNotAllowed,
+			"This account signs in through your organization. Ask your organization's administrator to recover it")
+	}
+	if refused, err := s.passwordRefusedBySSO(s.st.DB, userID); err != nil {
+		return nil, err
+	} else if refused {
+		return nil, errf(http.StatusUnprocessableEntity, codeNotAllowed,
+			"Your organization requires single sign-on. Ask your organization's administrator to recover your account")
+	}
+	if ok, err := s.mayUseHost(c.r, userID); err != nil {
+		return nil, err
+	} else if !ok {
+		return nil, errf(http.StatusUnprocessableEntity, codeWrongCredentials, "Incorrect recovery phrase. Please try again")
+	}
 	uid, access, refresh, err := s.newSession(userID)
 	if err != nil {
 		return nil, err
@@ -214,7 +236,7 @@ func (s *Server) mnemonicLogin(c *ctx) (J, error) {
 		return nil, err
 	}
 	if req.PersistentCookies == 1 {
-		if _, err := s.st.DB.Exec(`UPDATE session_info SET persistent=1 WHERE uid=?`, uid); err != nil {
+		if _, err := c.db().Exec(`UPDATE session_info SET persistent=1 WHERE uid=?`, uid); err != nil {
 			return nil, err
 		}
 	}
@@ -252,7 +274,7 @@ func (s *Server) mnemonicReauth(c *ctx) (J, error) {
 		}
 	}
 	until := time.Now().Add(passwordScopeTTL).Unix()
-	if _, err := s.st.DB.Exec(`UPDATE session_info SET scope_until=? WHERE uid=?`, until, c.uid); err != nil {
+	if _, err := c.db().Exec(`UPDATE session_info SET scope_until=? WHERE uid=?`, until, c.uid); err != nil {
 		return nil, err
 	}
 	if err := s.grantTwoFactorScope(c.uid, until); err != nil {
@@ -508,7 +530,7 @@ func (s *Server) setRecoverySecret(c *ctx) (J, error) {
 		return nil, errf(http.StatusUnprocessableEntity, codeInvalidValue, "Invalid recovery secret")
 	}
 	var keyID, armored string
-	if err := s.st.DB.QueryRow(`SELECT id, private_key FROM user_keys WHERE user_id=? AND is_primary=1`, c.userID).Scan(&keyID, &armored); err != nil {
+	if err := c.db().QueryRow(`SELECT id, private_key FROM user_keys WHERE user_id=? AND is_primary=1`, c.userID).Scan(&keyID, &armored); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil, errf(http.StatusUnprocessableEntity, codeNotExists, "The account has no keys")
 		}
@@ -517,7 +539,7 @@ func (s *Server) setRecoverySecret(c *ctx) (J, error) {
 	if !verifyDetached(armored, req.RecoverySecret, req.Signature) {
 		return nil, errf(http.StatusUnprocessableEntity, codeVerificationFailed, "The recovery secret signature is invalid")
 	}
-	if _, err := s.st.DB.Exec(`INSERT INTO recovery_secrets(key_id,user_id,secret,signature) VALUES(?,?,?,?)
+	if _, err := c.db().Exec(`INSERT INTO recovery_secrets(key_id,user_id,secret,signature) VALUES(?,?,?,?)
 		ON CONFLICT(key_id) DO UPDATE SET secret=excluded.secret, signature=excluded.signature`,
 		keyID, c.userID, req.RecoverySecret, req.Signature); err != nil {
 		return nil, err
@@ -552,7 +574,7 @@ func verifyDetached(armoredKey, text, armoredSig string) bool {
 }
 
 func (s *Server) deleteRecoverySecrets(c *ctx) (J, error) {
-	_, err := s.st.DB.Exec(`DELETE FROM recovery_secrets WHERE user_id=?`, c.userID)
+	_, err := c.db().Exec(`DELETE FROM recovery_secrets WHERE user_id=?`, c.userID)
 	return J{}, err
 }
 

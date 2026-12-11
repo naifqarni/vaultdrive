@@ -81,6 +81,25 @@ func itemPhrase(name string) string {
 	return fmt.Sprintf("%q", name)
 }
 
+// Invitation emails each account may set off, and each address may be sent,
+// per limiter window. They carry the inviter's own message to any address,
+// so without a limit the server's domain could be used to send spam.
+const (
+	inviteMailsPerUser      = 100
+	inviteMailsPerRecipient = 10
+)
+
+// chargeInviteMail counts one invitation email from the caller to invitee,
+// and refuses it when either has had its share.
+func (s *Server) chargeInviteMail(c *ctx, invitee string) error {
+	limits := []failLimit{{"invitemail-user:" + c.userID, inviteMailsPerUser}, {"invitemail-to:" + normEmail(invitee), inviteMailsPerRecipient}}
+	if s.limited(limits) {
+		return errf(422, codeTooManyAttempts, "Too many invitations sent. Please try again later")
+	}
+	s.failedAll(limits)
+	return nil
+}
+
 // mailInvitation tells someone with an account that an item was shared with them.
 func (s *Server) mailInvitation(c *ctx, inviter, invitee string, d emailDetails) {
 	if !s.mailable(c, invitee) {

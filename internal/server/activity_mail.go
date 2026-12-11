@@ -75,7 +75,7 @@ func (s *Server) SendActivityEmails(ctx context.Context) (int, error) {
 		user   string
 		mailed int64
 	}
-	rows, err := s.st.DB.QueryContext(ctx, `SELECT user_id, mailed_id FROM activity_settings WHERE email_on=1`)
+	rows, err := s.st.SystemQ("activity emails").QueryContext(ctx, `SELECT user_id, mailed_id FROM activity_settings WHERE email_on=1`)
 	if err != nil {
 		return 0, err
 	}
@@ -116,7 +116,7 @@ func (s *Server) sendActivityEmail(ctx context.Context, userID string, mailed in
 	if err != nil || addr == "" {
 		return false, err
 	}
-	st, err := loadActivitySettings(s.st.DB, userID)
+	st, err := loadActivitySettings(s.st.SystemQ("activity emails"), userID)
 	if err != nil {
 		return false, err
 	}
@@ -129,7 +129,7 @@ func (s *Server) sendActivityEmail(ctx context.Context, userID string, mailed in
 		return false, nil // not due yet
 	}
 	// Claim the entries; another instance that got here first wins.
-	res, err := s.st.DB.ExecContext(ctx, `UPDATE activity_settings SET mailed_id=?, mailed_at=? WHERE user_id=? AND mailed_id=?`,
+	res, err := s.st.SystemQ("activity emails").ExecContext(ctx, `UPDATE activity_settings SET mailed_id=?, mailed_at=? WHERE user_id=? AND mailed_id=?`,
 		last, now, userID, mailed)
 	if err != nil {
 		return false, err

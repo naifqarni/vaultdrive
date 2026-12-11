@@ -134,7 +134,7 @@ func (s *Server) renameOrgVolume(c *ctx) (J, error) {
 	if err != nil {
 		return nil, err
 	}
-	v, err := s.volumeJSON(volumeID)
+	v, err := s.volumeJSON(c.db(), volumeID)
 	return J{"Volume": v}, err
 }
 
@@ -234,7 +234,7 @@ func (s *Server) createOrgVolume(c *ctx) (J, error) {
 		return nil, errNotFound
 	}
 	var email, keyID string
-	err = s.st.DB.QueryRow(`SELECT a.email, k.id FROM addresses a JOIN address_keys k ON k.address_id=a.id AND k.is_primary=1
+	err = c.db().QueryRow(`SELECT a.email, k.id FROM addresses a JOIN address_keys k ON k.address_id=a.id AND k.is_primary=1
 		WHERE a.id=? AND a.user_id=? ORDER BY k.key_version DESC LIMIT 1`, req.AddressID, c.userID).Scan(&email, &keyID)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, errf(http.StatusUnprocessableEntity, codeInvalidValue, "Unknown address")
@@ -276,7 +276,7 @@ func (s *Server) createOrgVolume(c *ctx) (J, error) {
 	if err != nil {
 		return nil, err
 	}
-	v, err := s.volumeJSON(volumeID)
+	v, err := s.volumeJSON(c.db(), volumeID)
 	return J{"Volume": v}, err
 }
 
@@ -287,14 +287,14 @@ func (s *Server) listOrgVolumes(c *ctx) (J, error) {
 	if !s.planEnabled() {
 		return J{"Volumes": out}, nil
 	}
-	org, err := s.findOrg(s.st.DB, c.userID)
+	org, err := s.findOrg(c.db(), c.userID)
 	if errors.Is(err, sql.ErrNoRows) {
 		return J{"Volumes": out}, nil
 	}
 	if err != nil {
 		return nil, err
 	}
-	rows, err := s.st.DB.Query(`SELECT v.share_id, v.id, v.name, CASE WHEN v.user_id=? THEN v.created ELSE m.created END,
+	rows, err := c.db().Query(`SELECT v.share_id, v.id, v.name, CASE WHEN v.user_id=? THEN v.created ELSE m.created END,
 			sh.link_id, v.user_id
 		FROM volumes v JOIN shares sh ON sh.id=v.share_id LEFT JOIN members m ON m.share_id=v.share_id AND m.user_id=?
 		WHERE v.org_id=? AND v.state=1 AND (v.user_id=? OR m.id IS NOT NULL) ORDER BY v.created, v.id`,
@@ -328,7 +328,7 @@ func (s *Server) listOrgVolumesForAdmin(c *ctx) (J, error) {
 	if err != nil {
 		return nil, err
 	}
-	rows, err := s.st.DB.Query(`SELECT id, name FROM volumes WHERE org_id=? AND state=1 ORDER BY created, id`, org.id)
+	rows, err := c.db().Query(`SELECT id, name FROM volumes WHERE org_id=? AND state=1 ORDER BY created, id`, org.id)
 	if err != nil {
 		return nil, err
 	}
@@ -349,11 +349,38 @@ var errHoldsSharedDrive = errf(http.StatusUnprocessableEntity, codeNotAllowed,
 	"This user holds a shared drive that no other administrator is a member of. Add an administrator to the drive first.")
 
 // handOverOrgVolumes takes a leaving user out of the organization's shared
-// drives. The drives they hold go to another administrator of the
-// organization who is a member of the drive, the one who has been a member
-// longest. That member's key packet becomes the one on the main share, as
-// the holder's was before.
-func handOverOrgVolumes(tx *sql.Tx, orgID, userID string) error {
+// drives, and out of every share of the organization they were a member of.
+// The drives they hold go to another administrator of the organization who
+// is a member of the drive, the one who has been a member longest
+// (handOverHeldVolumes).
+//
+// The public links they made on what stays with the organization (its
+// shared drives and colleagues' own volumes) are removed too; see
+// removeLeaverPublicLinks. actor is who caused it: the leaver when they
+// leave, the administrator who removes them otherwise. It is the actor of
+// the share activity recorded for each membership and link removed.
+//
+// It runs while userID still counts as being in the organization, before
+// their membership row and addresses change.
+func handOverOrgVolumes(tx *sql.Tx, orgID, userID, actor string) error {
+	if err := removeLeaverPublicLinks(tx, orgID, userID, actor); err != nil {
+		return err
+	}
+	if err := handOverHeldVolumes(tx, orgID, userID); err != nil {
+		return err
+	}
+	return removeLeaverMemberships(tx, orgID, userID, actor)
+}
+
+// handOverHeldVolumes gives the shared drives a user holds to another
+// administrator of the organization who is a member of each, the one who
+// has been a member longest. That member's key packet becomes the one on
+// the main share, as the holder's was before. An administrator who is made
+// a member hands them over too: holding a drive is an administrator's, and
+// the organization's other administrators could not otherwise reach it.
+// The former holder keeps their other drives, but not the ones handed
+// over: the new holder can invite them again.
+func handOverHeldVolumes(tx *sql.Tx, orgID, userID string) error {
 	rows, err := tx.Query(`SELECT id, share_id FROM volumes WHERE org_id=? AND user_id=? AND state=1 ORDER BY created, id`, orgID, userID)
 	if err != nil {
 		return err
@@ -372,9 +399,6 @@ func handOverOrgVolumes(tx *sql.Tx, orgID, userID string) error {
 	if err := rows.Err(); err != nil {
 		return err
 	}
-	// Leaving the organization also ends the user's membership of its
-	// shared drives, and the invitations to them not yet answered.
-	const driveShares = `(SELECT s.id FROM shares s JOIN volumes v ON v.id=s.volume_id WHERE v.org_id=?)`
 	for _, v := range vols {
 		var memberID, heir, addressID, keyPacket, keyID, pass string
 		err := tx.QueryRow(`SELECT m.id, m.user_id, m.address_id, m.key_packet, k.id FROM members m
@@ -411,11 +435,101 @@ func handOverOrgVolumes(tx *sql.Tx, orgID, userID string) error {
 			}
 		}
 	}
-	for _, q := range []string{
-		`DELETE FROM members WHERE user_id=? AND share_id IN ` + driveShares,
-		`DELETE FROM invitations WHERE invitee_user_id=? AND share_id IN ` + driveShares,
-	} {
-		if _, err := tx.Exec(q, userID, orgID); err != nil {
+	return nil
+}
+
+// staysWithOrg is the condition on a volume v whose shares stay with the
+// organization ?1 when the user ?2 leaves it: its shared drives, and the
+// volumes of its other members. The leaver's own volumes move out with
+// them (the tenant triggers), so they are left alone.
+const staysWithOrg = `(v.org_id=?1 OR (v.tenant_id=?1 AND v.user_id<>?2))`
+
+// removeLeaverMemberships ends a leaving user's membership of every share
+// that stays with the organization, and the invitations to them not yet
+// answered, whatever the organization's sharing policy. Each membership
+// removed is in the share's activity; the leaver's clients are told to
+// refresh what is shared with them.
+func removeLeaverMemberships(tx *sql.Tx, orgID, userID, actor string) error {
+	const ofOrg = `share_id IN (SELECT s.id FROM shares s JOIN volumes v ON v.id=s.volume_id WHERE ` + staysWithOrg + `)`
+	type row struct{ id, shareID, email string }
+	rows, err := tx.Query(`SELECT id, share_id, email FROM members WHERE user_id=?2 AND `+ofOrg+` ORDER BY created, id`, orgID, userID)
+	if err != nil {
+		return err
+	}
+	var gone []row
+	for rows.Next() {
+		var r row
+		if err := rows.Scan(&r.id, &r.shareID, &r.email); err != nil {
+			rows.Close()
+			return err
+		}
+		gone = append(gone, r)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	for _, r := range gone {
+		if _, err := tx.Exec(`DELETE FROM members WHERE id=?`, r.id); err != nil {
+			return err
+		}
+		if err := shareActivity(tx, r.shareID, activity{Action: actShareRemove, Actor: actor, Target: userID, Detail: r.email}); err != nil {
+			return err
+		}
+	}
+	res, err := tx.Exec(`DELETE FROM invitations WHERE invitee_user_id=?2 AND `+ofOrg, orgID, userID)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n > 0 || len(gone) > 0 {
+		return addUserEvent(tx, userID, userEventShare)
+	}
+	return nil
+}
+
+// removeLeaverPublicLinks removes the public links a leaving user made on
+// shares that stay with the organization. A link is the person's way of
+// handing out what they could reach; once they are gone the organization
+// should not keep serving files to whoever they gave it to, and nobody left
+// in it chose to. So neither the sharing policy nor the item's owner keeps
+// it: the owner can make a new one. A link carries only its creator's
+// address (share_urls.creator_email), compared with the leaver's addresses
+// regardless of case. Links on the leaver's own volumes go with them.
+func removeLeaverPublicLinks(tx *sql.Tx, orgID, userID, actor string) error {
+	type row struct{ id, shareID, volumeID, linkID string }
+	rows, err := tx.Query(`SELECT u.id, u.share_id, s.volume_id, s.link_id FROM share_urls u
+		JOIN shares s ON s.id=u.share_id JOIN volumes v ON v.id=s.volume_id
+		WHERE `+staysWithOrg+` AND LOWER(u.creator_email) IN (SELECT LOWER(email) FROM addresses WHERE user_id=?2)
+		ORDER BY u.created, u.id`, orgID, userID)
+	if err != nil {
+		return err
+	}
+	var gone []row
+	for rows.Next() {
+		var r row
+		if err := rows.Scan(&r.id, &r.shareID, &r.volumeID, &r.linkID); err != nil {
+			rows.Close()
+			return err
+		}
+		gone = append(gone, r)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	for _, r := range gone {
+		if err := removeShareURL(tx, r.shareID, r.id); err != nil {
+			return err
+		}
+		// The owner's clients show the item as no longer shared by link.
+		l, err := getLink(tx, r.volumeID, r.linkID)
+		if err != nil {
+			return err
+		}
+		if err := addEvent(tx, r.volumeID, evUpdateMeta, l); err != nil {
+			return err
+		}
+		if err := shareActivity(tx, r.shareID, activity{Action: actPublicLinkStop, Actor: actor}); err != nil {
 			return err
 		}
 	}

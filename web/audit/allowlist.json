@@ -1,0 +1,18 @@
+{
+    "$comment": "Read by web/audit/audit.mjs; see docs/releasing.md (Vulnerability scanning). buildOnly: workspace packages that run only on the build machine (webpack, translation extraction), so advisories reached only through them are not in what the image serves. accepted: advisories judged not to affect vaultdrive, each with the reason and a date after which it fails again and must be looked at anew (at most 90 days out).",
+    "buildOnly": ["@proton/pack", "@proton/i18n"],
+    "accepted": [
+        {
+            "id": "GHSA-x8j4-g9rr-8j87",
+            "package": "react-router (via react-router-dom-v5-compat, Drive and Docs)",
+            "reason": "Polynomial-time ReDoS in matchPath on a crafted URL. It runs in the visitor's own browser tab, so the worst case is that one tab hangs on a link someone sent; the server is not affected. Fixed upstream in react-router 7.18.3; goes away when e2e/webclients.lock moves to a WebClients commit that has it.",
+            "expires": "2027-03-11"
+        },
+        {
+            "id": "GHSA-hrxw-jjj6-2g2j",
+            "package": "dompurify (Docs: @proton/app-context, @proton/recovery-kit)",
+            "reason": "The bypass needs the SAFE_FOR_TEMPLATES option, which neither WebClients commit in e2e/*.lock uses (git grep SAFE_FOR_TEMPLATES finds nothing).",
+            "expires": "2027-03-11"
+        }
+    ]
+}

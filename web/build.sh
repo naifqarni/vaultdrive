@@ -75,6 +75,12 @@
 #     and is listed in the app switcher next to Drive and Docs. minimal.mjs (section 6) takes out
 #     its offers, Zoom and Proton Meet, booking pages, and turns on what only Proton's plans gate
 #     (more calendars, event colours, sharing). The API is internal/server's /calendar routes.
+#   - No request to proton.me from Drive's welcome dialog for desktop app versions
+#     (web/scripts/no-desktop-check.mjs).
+#   - A dialog opened again while it is still closing stays open, so a second "Duplicate found"
+#     question during an upload is not lost (web/scripts/modal-reopen.mjs).
+#   - Docs makes one document per "New document", so the editor and the address bar never point
+#     at two different documents (web/scripts/docs-create-once.mjs).
 #   - Minimal UI: web/scripts/minimal.mjs takes out Proton's other products (app switcher, footer
 #     logos, drawer), plans and upgrades, support and feedback links, and mobile app promotions;
 #     every sign-up is Drive's, QR sign-in, the version number and the Terms and Privacy links go,
@@ -179,6 +185,7 @@ build_drive() {
     node "$repo/web/scripts/pqc-default.mjs" "$src"
     node "$repo/web/scripts/crypto-profile.mjs" "$src"
     node "$repo/web/scripts/layout-fixes.mjs" "$src"
+    node "$repo/web/scripts/modal-reopen.mjs" "$src"
     node "$repo/web/scripts/account-settings.mjs" "$src"
     node "$repo/web/scripts/activity.mjs" "$src"
     node "$repo/web/scripts/chat.mjs" "$src"
@@ -192,6 +199,7 @@ build_drive() {
     node "$repo/web/scripts/files-look.mjs" "$src"
     node "$repo/web/scripts/nextcloud-migration.mjs" "$src"
     node "$repo/web/scripts/outside-sharing.mjs" "$src"
+    node "$repo/web/scripts/no-desktop-check.mjs" "$src"
     node "$repo/web/scripts/add-arabic.mjs" "$src" account drive calendar
 
     local filters=(--filter 'proton-drive...' --filter 'proton-account...' --filter 'proton-calendar...')
@@ -230,6 +238,8 @@ build_docs() {
     minimal "$src" docs docs-editor
     node "$repo/web/scripts/crypto-profile.mjs" "$src"
     node "$repo/web/scripts/layout-fixes.mjs" "$src"
+    node "$repo/web/scripts/modal-reopen.mjs" "$src"
+    node "$repo/web/scripts/docs-create-once.mjs" "$src"
     node "$repo/web/scripts/add-arabic.mjs" "$src" docs docs-editor
     node "$repo/web/scripts/watermark-docs.mjs" "$src"
 

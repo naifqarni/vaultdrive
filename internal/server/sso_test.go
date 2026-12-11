@@ -292,7 +292,7 @@ func TestSingleSignOn(t *testing.T) {
 	}
 	// The administrator's browser finds the copy waiting.
 	var waiting int
-	st.DB.QueryRow(`SELECT COUNT(*) FROM org_unprivatizations WHERE state=2 AND activation_token='activation'`).Scan(&waiting)
+	st.SystemQ("test").QueryRow(`SELECT COUNT(*) FROM org_unprivatizations WHERE state=2 AND activation_token='activation'`).Scan(&waiting)
 	if waiting != 1 {
 		t.Fatal("the organization's copy of the key was not kept")
 	}
@@ -326,7 +326,7 @@ func TestSingleSignOn(t *testing.T) {
 	carol.login("carol", "correct horse")
 	carol.ok("GET", "/core/v4/organizations", nil)
 	var carolOrg string
-	st.DB.QueryRow(`SELECT tenant_id FROM users WHERE name='carol'`).Scan(&carolOrg)
+	st.SystemQ("test").QueryRow(`SELECT tenant_id FROM users WHERE name='carol'`).Scan(&carolOrg)
 	admin.want(409, "PUT", "/api/organizations/"+carolOrg+"/sso", provider)
 	admin.ok("POST", "/api/users/"+sess["UserID"].(string)+"/suspend", nil)
 	_, loc = idp.signInAt(t, c.base, ssoChallenge(t, anon, "bob@acme.test"), bobClaims, nil)
@@ -336,13 +336,26 @@ func TestSingleSignOn(t *testing.T) {
 	}
 	admin.ok("POST", "/api/users/"+sess["UserID"].(string)+"/unsuspend", nil)
 
+	// A member the organization's administrator disabled stays out too,
+	// with an answer that says so, until enabled again.
+	var bobMember string
+	st.DB.QueryRow(`SELECT id FROM org_members WHERE user_id=?`, sess["UserID"]).Scan(&bobMember)
+	alice.ok("PUT", "/core/v4/members/"+bobMember+"/disable", nil)
+	if status, loc := idp.signInAt(t, c.base, ssoChallenge(t, anon, "bob@acme.test"), bobClaims, nil); status != 403 || loc.String() != "" {
+		t.Fatalf("a disabled member signed in through the provider: %d %v", status, loc)
+	}
+	alice.ok("PUT", "/core/v4/members/"+bobMember+"/enable", nil)
+	_, loc = idp.signInAt(t, c.base, ssoChallenge(t, anon, "bob@acme.test"), bobClaims, nil)
+	frag, _ = url.ParseQuery(loc.Fragment)
+	anon.ok("POST", "/core/v4/auth", J{"SSOResponseToken": frag.Get("token")})
+
 	// Turned off, then removed.
 	admin.ok("PUT", "/api/organizations/"+orgID+"/sso", merge(provider, J{"Enabled": false}))
 	anon.refused("POST", "/auth/v4/info", J{"Username": "bob@acme.test", "Intent": "SSO"}, 422, 8100)
 	admin.ok("DELETE", "/api/organizations/"+orgID+"/sso", nil)
 	admin.want(404, "DELETE", "/api/organizations/"+orgID+"/sso", nil)
 	var audited int
-	st.DB.QueryRow(`SELECT COUNT(*) FROM audit_events WHERE tenant_id=? AND action IN ('operator.org_sso','operator.org_sso_removed','sso.member_created')`, orgID).Scan(&audited)
+	st.SystemQ("test").QueryRow(`SELECT COUNT(*) FROM audit_events WHERE tenant_id=? AND action IN ('operator.org_sso','operator.org_sso_removed','sso.member_created')`, orgID).Scan(&audited)
 	if audited != 5 {
 		t.Fatalf("audit events: %d", audited)
 	}
@@ -351,7 +364,7 @@ func TestSingleSignOn(t *testing.T) {
 func countUsers(t *testing.T, st *store.Store) int {
 	t.Helper()
 	var n int
-	if err := st.DB.QueryRow(`SELECT COUNT(*) FROM users`).Scan(&n); err != nil {
+	if err := st.SystemQ("test").QueryRow(`SELECT COUNT(*) FROM users`).Scan(&n); err != nil {
 		t.Fatal(err)
 	}
 	return n

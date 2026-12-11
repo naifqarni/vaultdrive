@@ -438,7 +438,7 @@ func TestCalendarEventsModelEvents(t *testing.T) {
 		J{"ID": ids[1], "Event": s.eventData([]string{"UID:e1", "DTSTAMP:20261201T100000Z", "DTSTART:20261230T090000Z"}, nil)},
 		J{"ID": ids[2], "DeletionReason": 0},
 	)
-	if _, err := st.DB.Exec(`INSERT INTO calendar_model_events(calendar_id,kind,object_id,action,member_id,created) VALUES(?,3,?,2,?,0),(?,3,?,2,'someone-else',0)`,
+	if _, err := st.SystemQ("test").Exec(`INSERT INTO calendar_model_events(calendar_id,kind,object_id,action,member_id,created) VALUES(?,3,?,2,?,0),(?,3,?,2,'someone-else',0)`,
 		cal, member, member, cal, "other-settings"); err != nil {
 		t.Fatal(err)
 	}

@@ -17,8 +17,10 @@ DELETE /core/v4/labels/{id}
 DELETE /core/v4/logs/auth
 DELETE /core/v4/members/me/unprivatize
 DELETE /core/v4/members/{id}
+DELETE /core/v4/members/{id}/sessions/{uid}
 DELETE /core/v4/members/{id}/unprivatize
 DELETE /core/v4/organizations/guests/{guestID}
+DELETE /core/v4/organizations/legal-holds/{holdID}
 DELETE /core/v4/organizations/links/{linkID}
 DELETE /core/v4/organizations/membership
 DELETE /core/v4/organizations/require2fa
@@ -48,6 +50,7 @@ DELETE /drive/volumes/{volumeID}/photos/share/{shareID}
 DELETE /drive/volumes/{volumeID}/trash
 DELETE /members/{id}/sessions
 GET /account/organization/events/auth
+GET /account/organization/events/integrity
 GET /account/organization/events/organization
 GET /account/organization/events/organization/event-types
 GET /account/v1/access/incoming
@@ -147,16 +150,20 @@ GET /core/v4/members/organizations
 GET /core/v4/members/search/summary
 GET /core/v4/members/{id}
 GET /core/v4/members/{id}/addresses
+GET /core/v4/members/{id}/sessions
 GET /core/v4/members/{id}/{deviceId}
 GET /core/v4/organizations
 GET /core/v4/organizations/guests
 GET /core/v4/organizations/keys
 GET /core/v4/organizations/keys/backup
 GET /core/v4/organizations/keys/signature
+GET /core/v4/organizations/legal-holds
 GET /core/v4/organizations/links
 GET /core/v4/organizations/logo/{logoId}
 GET /core/v4/organizations/members/without-recovery/count
+GET /core/v4/organizations/networks
 GET /core/v4/organizations/scim
+GET /core/v4/organizations/session-policy
 GET /core/v4/organizations/settings
 GET /core/v4/organizations/sharing-policy
 GET /core/v4/organizations/sso
@@ -288,6 +295,7 @@ GET /mail/v5/events/latest
 GET /mail/v5/events/{id}
 GET /mail/v6/events/latest
 GET /mail/v6/events/{id}
+GET /members/{id}/sessions
 GET /oauth-token/v1/tokens
 GET /payments/v4/invoices
 GET /payments/v4/methods
@@ -373,6 +381,7 @@ POST /core/v4/organizations/2fa/remind
 POST /core/v4/organizations/keys
 POST /core/v4/organizations/keys/backup
 POST /core/v4/organizations/keys/migrate
+POST /core/v4/organizations/legal-holds
 POST /core/v4/organizations/links
 POST /core/v4/organizations/links/accept
 POST /core/v4/organizations/members/without-recovery/remind
@@ -543,6 +552,7 @@ PUT /core/v4/keys/private
 PUT /core/v4/keys/tokens
 PUT /core/v4/labels/{id}
 PUT /core/v4/members/invitations/{id}
+PUT /core/v4/members/{id}/2fa-grace
 PUT /core/v4/members/{id}/addresses/order
 PUT /core/v4/members/{id}/ai
 PUT /core/v4/members/{id}/devices/{deviceId}/reject
@@ -558,10 +568,13 @@ PUT /core/v4/organizations/keys
 PUT /core/v4/organizations/keys/activate
 PUT /core/v4/organizations/keys/signature
 PUT /core/v4/organizations/name
+PUT /core/v4/organizations/networks
 PUT /core/v4/organizations/require2fa
 PUT /core/v4/organizations/scim
+PUT /core/v4/organizations/session-policy
 PUT /core/v4/organizations/settings
 PUT /core/v4/organizations/settings/admin-optional-for-password-change
+PUT /core/v4/organizations/settings/audit-retention
 PUT /core/v4/organizations/settings/logauth
 PUT /core/v4/organizations/sharing-policy
 PUT /core/v4/organizations/sso

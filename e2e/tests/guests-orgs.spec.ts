@@ -465,7 +465,14 @@ test('d. the policy: linked organizations only, public links off', async ({ brow
     const admin = await accountPage(alice);
     await openOutsideSharing(admin);
     await admin.getByText('Linked organizations only', { exact: true }).click();
-    await expect(admin.getByText('Sharing policy saved')).toBeVisible({ timeout: 15_000 });
+    // Bob's pending guest invitation (b.) is outside access this policy no longer allows: the
+    // page lists what goes and saves once Alice confirms.
+    const confirmRemove = admin.getByTestId('outside-sharing-confirm-remove');
+    await expect(confirmRemove).toBeVisible({ timeout: 15_000 });
+    await shot({ ...alice, page: admin }, 'd-confirm-removal');
+    await confirmRemove.click();
+    await expect(admin.getByText(/Sharing policy saved/).first()).toBeVisible({ timeout: 15_000 });
+    alice.failures = alice.failures.filter((f) => !/organizations\/sharing-policy 409$/.test(f));
     await openOutsideSharing(admin);
     await expect(admin.getByLabel('Linked organizations only')).toBeChecked();
     await shot({ ...alice, page: admin }, 'd-policy');
