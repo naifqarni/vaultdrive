@@ -344,6 +344,7 @@ POST /core/v4/auth/refresh
 POST /core/v4/devices
 POST /core/v4/keys
 POST /core/v4/keys/address
+POST /core/v4/keys/address/{keyID}/delete
 POST /core/v4/keys/migrate
 POST /core/v4/keys/setup
 POST /core/v4/labels
@@ -523,6 +524,8 @@ PUT /core/v4/features/{code}/value
 PUT /core/v4/keys/address/active
 PUT /core/v4/keys/address/{keyID}
 PUT /core/v4/keys/private
+PUT /core/v4/keys/{keyID}/flags
+PUT /core/v4/keys/{keyID}/primary
 PUT /core/v4/labels/{id}
 PUT /core/v4/members/invitations/{id}
 PUT /core/v4/members/{id}/addresses/order

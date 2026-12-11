@@ -90,3 +90,8 @@ POST /core/v4/users/invitations/{id}/accept
 POST /core/v4/users/invitations/{id}/reject
 POST /core/v4/users/code
 PUT /core/v4/users/check
+# Address key actions on Settings > Encryption and keys (keys.ts: setKeyPrimaryRoute,
+# setKeyFlagsRoute, removeAddressKeyRoute).
+PUT /core/v4/keys/{id}/primary
+PUT /core/v4/keys/{id}/flags
+POST /core/v4/keys/address/{id}/delete
