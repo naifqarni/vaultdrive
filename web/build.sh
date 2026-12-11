@@ -45,6 +45,10 @@
 #     sidebar entry and route (web/scripts/activity.mjs, web/activity).
 #   - Chat: an app bar entry and a /chat page that shows vaultdrive Chat (deploy/chat) in a
 #     frame from chat.<domain> (web/scripts/chat.mjs, web/chat).
+#   - Calendar: an app bar entry and a /cal page that shows Calendar from calendar.<domain> in a
+#     frame (web/scripts/calendar-page.mjs, web/calendar).
+#   - Dashboard: the first screen, with upcoming events, Conversations, recent files and
+#     activity (web/scripts/dashboard.mjs, web/dashboard).
 #   - Email codes on public links: a switch in the sharing dialog restricts a link to some email
 #     addresses, and the public page asks for the emailed code first
 #     (web/scripts/link-email-codes.mjs, web/link-email-codes, internal/server/public_email.go).
@@ -72,7 +76,9 @@
 #     its offers, Zoom and Proton Meet, booking pages, and turns on what only Proton's plans gate
 #     (more calendars, event colours, sharing). The API is internal/server's /calendar routes.
 #   - Minimal UI: web/scripts/minimal.mjs takes out Proton's other products (app switcher, footer
-#     logos, drawer), plans and upgrades, support and feedback links, and mobile app promotions.
+#     logos, drawer), plans and upgrades, support and feedback links, and mobile app promotions;
+#     every sign-up is Drive's, QR sign-in, the version number and the Terms and Privacy links go,
+#     and Docs leaves the app switcher (documents are made in the office suite).
 #     WEB_FULL_UI=1 skips it.
 # The http-only patches the e2e rig applies (SDK and websocket protocol) are not applied: a
 # production deployment is https.
@@ -176,6 +182,8 @@ build_drive() {
     node "$repo/web/scripts/account-settings.mjs" "$src"
     node "$repo/web/scripts/activity.mjs" "$src"
     node "$repo/web/scripts/chat.mjs" "$src"
+    node "$repo/web/scripts/calendar-page.mjs" "$src"
+    node "$repo/web/scripts/dashboard.mjs" "$src"
     node "$repo/web/scripts/watermark.mjs" "$src"
     node "$repo/web/scripts/link-email-codes.mjs" "$src"
     node "$repo/web/scripts/shared-drives.mjs" "$src"

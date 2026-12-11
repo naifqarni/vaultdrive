@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"errors"
 	"net/http"
+	"strings"
 
 	"github.com/naifqarni/vaultdrive/internal/officerelay"
 )
@@ -41,32 +42,77 @@ func (s *Server) officeRoutes() {
 // can read the file may join; only those who can change it may send edits.
 func (s *Server) officeToken(c *ctx) (J, error) {
 	volumeID := c.r.PathValue("volumeID")
-	a, err := c.accessTo(volumeID)
+	l, write, err := s.officeRights(c.userID, volumeID, c.r.PathValue("linkID"))
 	if err != nil {
 		return nil, err
 	}
-	l, err := a.link(s.st.DB, c.r.PathValue("linkID"), permRead)
-	if err != nil {
-		return nil, err
-	}
-	if l.Type != 2 || l.State == stateDraft {
-		return nil, errNotFound
-	}
-	perms, err := a.perms(s.st.DB, l.ID)
-	if err != nil {
-		return nil, err
-	}
-	if l.State != stateActive {
-		perms &= permRead // as in Docs, a trashed file opens read-only
-	}
-	write := perms&permWrite == permWrite
 	name, err := s.officeName(c.userID)
 	if err != nil {
 		return nil, err
 	}
 	token := officerelay.SignToken(s.officeSecret, officerelay.Claims{VolumeID: volumeID, LinkID: l.ID,
-		UserID: c.userID, Write: write, Name: name})
+		UserID: c.userID, SessionUID: c.uid, Write: write, Name: name})
 	return J{"Token": token, "Write": write, "Path": officeWSPath}, nil
+}
+
+// officeRights is what a user may do with a file in the office editor right
+// now: open it (else an error), and change it.
+func (s *Server) officeRights(userID, volumeID, linkID string) (*link, bool, error) {
+	a, err := s.volumeAccess(userID, volumeID)
+	if err != nil {
+		return nil, false, err
+	}
+	l, err := a.link(s.st.DB, linkID, permRead)
+	if err != nil {
+		return nil, false, err
+	}
+	if l.Type != 2 || l.State == stateDraft {
+		return nil, false, errNotFound
+	}
+	perms, err := a.perms(s.st.DB, l.ID)
+	if err != nil {
+		return nil, false, err
+	}
+	if l.State != stateActive {
+		perms &= permRead // as in Docs, a trashed file opens read-only
+	}
+	return l, perms&permWrite == permWrite, nil
+}
+
+// officeCheck reads again what a connection's token was issued for: that the
+// session it was issued to still exists (not signed out, the user not
+// disabled or deleted) and what the user may do with the file now. The relay
+// asks when the connection opens and regularly while it stays open
+// (officerelay.Session), so a token or a connection does not outlive the
+// rights behind it.
+func (s *Server) officeCheck(claims *officerelay.Claims) (bool, error) {
+	var n int
+	if err := s.st.DB.QueryRow(`SELECT COUNT(*) FROM sessions WHERE uid=? AND user_id=?`, claims.SessionUID, claims.UserID).Scan(&n); err != nil {
+		return false, err
+	}
+	if n == 0 {
+		return false, officerelay.ErrRevoked
+	}
+	_, write, err := s.officeRights(claims.UserID, claims.VolumeID, claims.LinkID)
+	var refused *apiError
+	if errors.As(err, &refused) {
+		return false, officerelay.ErrRevoked
+	}
+	return write, err
+}
+
+// officeRevision reports whether rev, a revision UID as the web app's Drive
+// SDK writes it ("volume~link~revision"), names a stored revision of the
+// file. Editors download the revision a checkpoint names, so a checkpoint
+// must not name another file's.
+func (s *Server) officeRevision(volumeID, linkID, rev string) bool {
+	id, ok := strings.CutPrefix(rev, volumeID+"~"+linkID+"~")
+	if !ok {
+		return false
+	}
+	var n int
+	err := s.st.DB.QueryRow(`SELECT COUNT(*) FROM revisions WHERE id=? AND volume_id=? AND link_id=? AND state<>0`, id, volumeID, linkID).Scan(&n)
+	return err == nil && n == 1
 }
 
 // officeName is how the other editors see a user: the display name, else the
@@ -95,8 +141,24 @@ func (s *Server) officeConnect(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusUnauthorized, J{"Code": 401, "Error": "Invalid token"})
 		return
 	}
+	// The token says what its user could do when it was issued; what counts
+	// is what they can do now.
+	write, err := s.officeCheck(claims)
+	if errors.Is(err, officerelay.ErrRevoked) {
+		writeJSON(w, http.StatusUnauthorized, J{"Code": 401, "Error": "Invalid token"})
+		return
+	}
+	if err != nil {
+		s.writeErr(w, r, err)
+		return
+	}
 	if s.OnSuccess != nil {
 		s.OnSuccess("GET " + officeWSPath)
 	}
-	s.office.Serve(w, r, officerelay.Key{VolumeID: claims.VolumeID, LinkID: claims.LinkID}, claims.UserID, claims.Name, claims.Write)
+	s.office.Serve(w, r, officerelay.Session{
+		Key:    officerelay.Key{VolumeID: claims.VolumeID, LinkID: claims.LinkID},
+		UserID: claims.UserID, Name: claims.Name, Write: write,
+		Check:    func() (bool, error) { return s.officeCheck(claims) },
+		ValidRev: func(rev string) bool { return s.officeRevision(claims.VolumeID, claims.LinkID, rev) },
+	})
 }

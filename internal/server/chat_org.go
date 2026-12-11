@@ -28,7 +28,8 @@ import (
 // The Drive server does this through Synapse's admin API as the chat
 // server's admin bot (Config.ChatAdminURL, ChatAdminToken, ChatServerName),
 // whenever a member signs in to chat (POST /drive/v2/chat/session), at most
-// once a minute per organization.
+// once a minute per organization, and within a minute of a change of its
+// members (chat_reconcile.go).
 
 const chatOrgSyncEvery = time.Minute
 
@@ -143,6 +144,14 @@ func (s *Server) chatSyncOrg(ctx context.Context, a *chatAdmin, orgID string, fo
 	}
 	if space == "" {
 		if space, room, err = a.createOrgRooms(ctx, orgName); err != nil {
+			// A space made before #general failed is still the
+			// organization's to remove one day.
+			if space != "" {
+				chatRecordOrgRooms(ctx, s.st.DB, orgID, space)
+			}
+			return err
+		}
+		if err := chatRecordOrgRooms(ctx, s.st.DB, orgID, space, room); err != nil {
 			return err
 		}
 		if _, err := s.st.DB.ExecContext(ctx, `INSERT INTO chat_orgs(org_id,space_id,room_id,synced) VALUES(?,?,?,0)
@@ -151,26 +160,8 @@ func (s *Server) chatSyncOrg(ctx context.Context, a *chatAdmin, orgID string, fo
 		}
 	}
 
-	rows, err := s.st.DB.QueryContext(ctx, `SELECT u.id, u.name FROM org_members m JOIN users u ON u.id=m.user_id
-		WHERE m.org_id=? AND m.state=1 AND u.suspended=0 ORDER BY u.name`, orgID)
+	ids, names, err := s.chatOrgMembers(ctx, orgID)
 	if err != nil {
-		return err
-	}
-	var ids, names []string
-	for rows.Next() {
-		var id, name string
-		if err := rows.Scan(&id, &name); err != nil {
-			rows.Close()
-			return err
-		}
-		if strings.HasPrefix(name, guestPrefix) {
-			continue // guests only see what is shared with them
-		}
-		ids = append(ids, id)
-		names = append(names, name)
-	}
-	rows.Close()
-	if err := rows.Err(); err != nil {
 		return err
 	}
 	want := map[string]bool{bot.UserID: true}
@@ -181,6 +172,14 @@ func (s *Server) chatSyncOrg(ctx context.Context, a *chatAdmin, orgID string, fo
 			return err
 		}
 		m := chatMember{localpart: chatLocalpart(names[i]), name: display}
+		// Only into the chat account that is theirs (chatClaim): never the
+		// bot's, or one another Drive account holds.
+		if ok, err := s.chatClaim(ctx, id, m.localpart); err != nil {
+			return err
+		} else if !ok {
+			s.log.Warn("chat: member left out, the chat name is not this account's", "org", orgID, "user", id, "localpart", m.localpart)
+			continue
+		}
 		members = append(members, m)
 		want[a.userID(m.localpart)] = true
 	}
@@ -194,7 +193,7 @@ func (s *Server) chatSyncOrg(ctx context.Context, a *chatAdmin, orgID string, fo
 			return err
 		}
 	}
-	_, err = s.st.DB.ExecContext(ctx, `UPDATE chat_orgs SET synced=? WHERE org_id=?`, now, orgID)
+	_, err = s.st.DB.ExecContext(ctx, `UPDATE chat_orgs SET synced=?, members=? WHERE org_id=?`, now, chatMembersDigest(ids, names), orgID)
 	return err
 }
 
@@ -228,7 +227,7 @@ func (a *chatAdmin) createOrgRooms(ctx context.Context, orgName string) (space, 
 		},
 		"power_level_content_override": map[string]any{"invite": 100, "kick": 100},
 	}, &r); err != nil {
-		return "", "", err
+		return space, "", err
 	}
 	room = r.RoomID
 	_, err = a.call(ctx, "PUT", "/_matrix/client/v3/rooms/"+url.PathEscape(space)+"/state/m.space.child/"+url.PathEscape(room),

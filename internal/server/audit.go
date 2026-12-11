@@ -73,6 +73,7 @@ var auditActions = map[string]string{
 	"POST /drive/volumes/{volumeID}/shares":                              "drive.share_create",
 	"DELETE /drive/shares/{shareID}":                                     "drive.share_delete",
 	"POST /drive/v2/shares/{shareID}/invitations":                        "drive.share_invite",
+	"POST /drive/v2/chat/shares/{volumeID}/{linkID}":                     "chat.file_share",
 	"PUT /drive/v2/shares/{shareID}/members/{memberID}":                  "drive.share_member_change",
 	"DELETE /drive/v2/shares/{shareID}/members/{memberID}":               "drive.share_member_remove",
 	"POST /drive/shares/{shareID}/urls":                                  "drive.public_link_create",
