@@ -10,13 +10,20 @@ import (
 
 	"github.com/naifqarni/vaultdrive/internal/account"
 	"github.com/naifqarni/vaultdrive/internal/server"
+	"github.com/naifqarni/vaultdrive/internal/store"
 )
 
 // newOrgAdmin is alice with an organization key, signed in with the
 // password scope, on a server that emails through mails.
 func newOrgAdmin(t *testing.T, cfg server.Config) *client {
 	t.Helper()
-	alice, _ := newAliceWith(t, cfg)
+	alice, _ := newOrgAdminStore(t, cfg)
+	return alice
+}
+
+func newOrgAdminStore(t *testing.T, cfg server.Config) (*client, *store.Store) {
+	t.Helper()
+	alice, st := newAliceWith(t, cfg)
 	aliceKey, err := alice.unlockUserKey("correct horse")
 	if err != nil {
 		t.Fatal(err)
@@ -28,7 +35,7 @@ func newOrgAdmin(t *testing.T, cfg server.Config) *client {
 	alice.ok("PUT", "/core/v4/users/unlock", alice.proof("correct horse"))
 	alice.ok("POST", "/core/v4/organizations/keys", J{"PrivateKey": orgArm, "Signature": tokenSig, "Token": tokenArm, "Members": []J{},
 		"AdminInvitations": []J{}, "AdminActivations": []J{}, "GroupAddressKeyTokens": []J{}, "IsKeyReset": false})
-	return alice
+	return alice, st
 }
 
 var joinLinkRE = regexp.MustCompile(`/join#token=([A-Za-z0-9_-]+)`)
@@ -169,4 +176,51 @@ func TestMemberInvitationWithoutMailer(t *testing.T) {
 	alice := newOrgAdmin(t, server.Config{})
 	alice.refused("POST", "/core/v4/members", J{"Name": "Ali", "MaxSpace": 1 << 20,
 		"Invitation": J{"Email": "ali@company.example", "Data": `{"Address":"ali@company.example"}`, "Signature": "s"}}, 422, 2011)
+}
+
+// An invitation names two things: the address the new account gets, and
+// the mailbox the link goes to. Only joining from a link sent to the
+// address itself proves the address: an admin who has the link sent to a
+// mailbox of their own does not get an account that stands for someone
+// else's address outside their organization.
+func TestInvitationProvesOnlyItsOwnMailbox(t *testing.T) {
+	mails := make(fakeMailer, 8)
+	alice, st := newOrgAdminStore(t, server.Config{Mailer: mails, Domain: "drive.test"})
+	// Carol, on her own, restricts a public link to two outside people.
+	if _, err := account.Create(st, account.Params{Name: "carol", Email: "carol@drive.test", Password: []byte("password carol"), MaxSpace: 64 << 20}); err != nil {
+		t.Fatal(err)
+	}
+	carol := alice.as("", "")
+	if status, res := carol.login("carol", "password carol"); status != 200 {
+		t.Fatalf("carol login: %v", res)
+	}
+	v, root := carol.bootstrap()
+	_, _, link := newPublicURL(t, carol, v, carol.folder(v, root, "restricted"), "abcdefghijkl")
+	carol.ok("PUT", "/drive/urls/"+link+"/emails", J{"Emails": []string{"victim@mail.test", "ali@company.example"}})
+
+	join := func(email, address, password string) *client {
+		t.Helper()
+		alice.ok("POST", "/core/v4/members", J{"Name": "New", "MaxSpace": 1 << 20, "MaxVPN": 0, "MaxAI": 0, "TemporaryPassword": false,
+			"Invitation": J{"Email": email, "Data": `{"Address":"` + address + `","Revision":1}`, "Signature": "sig", "PrivateIntent": false}})
+		m := mails.next(t)
+		if m.to != email {
+			t.Fatalf("invitation went to %s", m.to)
+		}
+		anon := alice.as("", "")
+		if status, res := joinWith(t, anon, joinToken(t, m), password, nil); status != 200 {
+			t.Fatalf("join: %d %v", status, res)
+		}
+		u := alice.as("", "")
+		if status, res := u.login(address, password); status != 200 {
+			t.Fatalf("sign in as %s: %v", address, res)
+		}
+		return u
+	}
+	// The link for victim@mail.test goes to the admin's other mailbox.
+	planted := join("mallory@evil.example", "victim@mail.test", "mallory's password")
+	planted.refused("GET", "/drive/urls/"+link, nil, 422, 200700)
+	planted.refused("GET", "/drive/urls/"+link+"/info", nil, 422, 200700)
+	// Ali is invited at his own address, and joins from his own mailbox.
+	ali := join("ali@company.example", "ali@company.example", "ali's own password")
+	ali.ok("GET", "/drive/urls/"+link, nil)
 }

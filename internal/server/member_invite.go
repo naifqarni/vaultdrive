@@ -128,7 +128,12 @@ func (s *Server) inviteNewMember(c *ctx, org orgMembership, name string, maxSpac
 			return err
 		}
 		if address != "" {
-			if _, err := tx.Exec(`INSERT INTO addresses(id,user_id,email,ord) VALUES(?,?,?,1)`, store.NewID(), userID, address); err != nil {
+			// The admin names the address and, separately, where the link
+			// goes: nothing yet shows the address is the invited person's.
+			// Joining from a link mailed to that same address does
+			// (finishJoin).
+			if _, err := tx.Exec(`INSERT INTO addresses(id,user_id,email,ord,unvouched) VALUES(?,?,?,1,?)`, store.NewID(), userID, address,
+				boolInt(!s.addressVouched(tx, org.id, address))); err != nil {
 				return err
 			}
 		}
@@ -264,6 +269,19 @@ func (s *Server) finishJoin(tx *sql.Tx, userID string, req joinRequest) (bool, e
 	}
 	if _, err := tx.Exec(`UPDATE users SET srp_salt=?, srp_verifier=? WHERE id=?`, salt, verifier, userID); err != nil {
 		return false, err
+	}
+	// Whoever joins holds the link, and the link went only to the
+	// invitation's mailbox: that address, and no other the admin gave the
+	// account, is now proven to be theirs.
+	var invitee string
+	if err := tx.QueryRow(`SELECT invitation_email FROM org_unprivatizations WHERE member_id=?`, memberID).Scan(&invitee); err != nil &&
+		!errors.Is(err, sql.ErrNoRows) {
+		return false, err
+	}
+	if invitee = normEmail(invitee); invitee != "" {
+		if _, err := tx.Exec(`UPDATE addresses SET unvouched=0 WHERE user_id=? AND LOWER(email)=? AND unvouched=1`, userID, invitee); err != nil {
+			return false, err
+		}
 	}
 	var private bool
 	if err := tx.QueryRow(`SELECT private_intent FROM org_unprivatizations WHERE member_id=?`, memberID).Scan(&private); err != nil &&
