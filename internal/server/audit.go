@@ -52,9 +52,13 @@ var auditActions = map[string]string{
 	"PUT /core/v4/members/{id}/enable":       "member.enable",
 	"PUT /permissions/v1/members/{id}/roles": "member.roles_change",
 	"POST /core/v4/members/{id}/auth":        "member.admin_sign_in",
-	// An administrator letting a member's new device in: the admin's
-	// browser hands that device the member's keys (docs/threat-model.md, 5.2).
-	"POST /core/v4/members/{id}/devices/reset":    "member.device_admin_reset",
+	// Which addresses a member's security emails reach (auth_devices.go,
+	// memberNoticeRecipients), and the organization's copy of their keys.
+	// An administrator letting a member's new device in is recorded in the
+	// reset's own transaction instead (member.device_admin_reset).
+	"POST /core/v4/members/{id}/addresses":        "member.address_add",
+	"PUT /core/v4/members/{id}/addresses/order":   "member.address_order",
+	"POST /core/v4/members/{id}/keys/unprivatize": "member.unprivatize_keys",
 	"POST /core/v4/members/{id}/unprivatize":      "member.unprivatize_request",
 	"POST /core/v4/members/me/unprivatize":        "member.unprivatize_accept",
 	"POST /core/v4/users/invitations/{id}/accept": "organization.join",
