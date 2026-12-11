@@ -1260,6 +1260,13 @@ func (s *Server) folderSize(c *ctx) (J, error) {
 
 // perLink applies fn to each link and reports one result per link.
 func (s *Server) perLink(c *ctx, want int, fn func(tx *sql.Tx, volumeID string, l *link) error) (J, error) {
+	return s.perLinkSettled(c, want, fn, nil)
+}
+
+// perLinkSettled is perLink with settle, when not nil, told how each link
+// went once its transaction is over; what it returns is that link's result.
+func (s *Server) perLinkSettled(c *ctx, want int, fn func(tx *sql.Tx, volumeID string, l *link) error,
+	settle func(id string, err error) error) (J, error) {
 	a, err := c.access()
 	if err != nil {
 		return nil, err
@@ -1287,6 +1294,9 @@ func (s *Server) perLink(c *ctx, want int, fn func(tx *sql.Tx, volumeID string, 
 			}
 			return fn(tx, volumeID, l)
 		})
+		if settle != nil {
+			err = settle(id, err)
+		}
 		resp := J{"Code": codeOK}
 		if err != nil {
 			var ae *apiError
@@ -1417,14 +1427,35 @@ func (s *Server) removeOrphanBlocks() {
 }
 
 func (s *Server) deleteTrashedLinks(c *ctx) (J, error) {
-	return s.perLink(c, permAdmin, func(tx *sql.Tx, volumeID string, l *link) error {
+	// An item trashed before its folder is listed in the trash beside it, so
+	// both can be asked for at once. Deleting the folder deletes the item
+	// with it: when the item's turn comes it is gone, and it counts as
+	// deleted rather than as missing.
+	gone := map[string]bool{}
+	var below []string
+	return s.perLinkSettled(c, permAdmin, func(tx *sql.Tx, volumeID string, l *link) error {
 		if l.State != stateTrashed {
 			return errf(422, codeInvalidRequirements, "The item is not in the trash")
 		}
+		ids, err := descendants(tx, volumeID, l.ID)
+		if err != nil {
+			return err
+		}
+		below = ids
 		if err := deleteTree(tx, volumeID, l); err != nil {
 			return err
 		}
 		return linkActivity(tx, volumeID, c.userID, actDelete, l)
+	}, func(id string, err error) error {
+		switch {
+		case err == nil:
+			for _, x := range below {
+				gone[x] = true
+			}
+		case errors.Is(err, errNotFound) && gone[id]:
+			return nil
+		}
+		return err
 	})
 }
 
