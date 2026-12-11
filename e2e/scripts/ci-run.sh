@@ -107,7 +107,10 @@ add_users() {
         touch "$data/.user-$u" # sharing-users.sh's marker: it adds no one twice
     done
     if [ "$org" = 1 ]; then
-        E2E_DATA="$data" E2E_VAULTDRIVE_BIN="$bin" E2E_USERNAME=alice E2E_PASSWORD="$pass" E2E_OUTSIDER=dave \
+        # dave, the other organization's admin, only where the specs use him.
+        local outsider=""
+        case " $users " in *" dave "*) outsider=dave ;; esac
+        E2E_DATA="$data" E2E_VAULTDRIVE_BIN="$bin" E2E_USERNAME=alice E2E_PASSWORD="$pass" E2E_OUTSIDER=$outsider \
             bash "$e2e/scripts/sharing-users.sh" >>"$dir/server.log" 2>&1 || return 1
     fi
 }
@@ -134,6 +137,8 @@ for item in "$@"; do
     # Accounts first, while nothing else has the database open.
     if ! { add_users && start_server; }; then
         item_status=1
+        echo "ci-run: setting up the accounts or the server failed; the end of its log:"
+        tail -30 "$dir/server.log"
     fi
     if [ "$item_status" = 0 ]; then
         files=()
@@ -151,17 +156,34 @@ for item in "$@"; do
         item_status=${PIPESTATUS[0]}
     fi
     stop_server
+    if [ "$item_status" != 0 ]; then
+        # Artifacts are not always at hand: put what explains a failure in the job log too.
+        # Playwright's error-context.md is the page (its accessibility tree) when the step failed.
+        find "$e2e/test-results" -name error-context.md 2>/dev/null | head -6 | while read -r f; do
+            echo "----- ${f#"$e2e/"} (first 150 lines)"
+            head -150 "$f"
+        done
+        echo "----- server log: errors and 5xx answers"
+        grep -E 'level=(ERROR|WARN)|status=5[0-9][0-9]|panic' "$dir/server.log" | grep -v 'no public URL set' | tail -40
+    fi
     # Keep what the rig wrote (results/: flows.md and the specs' reports and screenshots), then
     # put results/ back as committed so the next spec starts clean.
     cp -r "$e2e/results" "$dir/results"
     [ -d "$e2e/test-results" ] && cp -r "$e2e/test-results" "$dir/test-results"
     (cd "$e2e" && git checkout -q -- results 2>/dev/null; git clean -qfdx results 2>/dev/null)
     echo "::endgroup::"
+    # Counts from the JUnit report, so a spec that skipped itself shows in the summary.
+    counts=""
+    if [ -f "$dir/junit.xml" ]; then
+        counts=$(head -c 2000 "$dir/junit.xml" | tr '\n' ' ' | grep -o '<testsuites[^>]*>' | head -1 |
+            awk '{ for (i = 1; i <= NF; i++) if (split($i, kv, "=") == 2) { gsub(/[">]/, "", kv[2]); a[kv[1]] = kv[2] } }
+                 END { if (a["tests"] != "") printf "%d passed, %d failed, %d skipped", a["tests"] - a["failures"] - a["errors"] - a["skipped"], a["failures"] + a["errors"], a["skipped"] }')
+    fi
     if [ "$item_status" = 0 ]; then
-        echo "| $item | pass |" >>"$summary"
+        echo "| $item | pass | $counts |" >>"$summary"
     else
-        echo "| $item | **fail** |" >>"$summary"
-        echo "::error::browser spec $item failed (see the e2e-$item artifact)"
+        echo "| $item | **fail** | $counts |" >>"$summary"
+        echo "::error::browser spec $item failed (its logs, screenshots and traces are in ci-out/$item/ of this shard's e2e-* artifact)"
         status=1
     fi
 done

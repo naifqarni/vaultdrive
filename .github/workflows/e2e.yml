@@ -28,7 +28,7 @@ concurrency:
 
 env:
   # Bump to throw away the cached client builds.
-  CLIENT_CACHE_VERSION: v1
+  CLIENT_CACHE_VERSION: v2
 
 jobs:
   clients:
@@ -52,6 +52,7 @@ jobs:
           path: |
             e2e/.cache/WebClients/applications/drive/dist
             e2e/.cache/WebClients/applications/drive/dist-sso
+            e2e/.cache/WebClients/applications/drive/locales/ar_SA.json
             e2e/.cache/WebClients/applications/account/dist
             e2e/.cache/WebClients/applications/calendar/dist
       - name: Free disk space
@@ -92,6 +93,7 @@ jobs:
           path: |
             e2e/.cache/WebClients/applications/drive/dist
             e2e/.cache/WebClients/applications/drive/dist-sso
+            e2e/.cache/WebClients/applications/drive/locales/ar_SA.json
             e2e/.cache/WebClients/applications/account/dist
             e2e/.cache/WebClients/applications/calendar/dist
 
@@ -181,6 +183,7 @@ jobs:
           path: |
             e2e/.cache/WebClients/applications/drive/dist
             e2e/.cache/WebClients/applications/drive/dist-sso
+            e2e/.cache/WebClients/applications/drive/locales/ar_SA.json
             e2e/.cache/WebClients/applications/account/dist
             e2e/.cache/WebClients/applications/calendar/dist
       - name: Restore the Docs build
@@ -215,8 +218,8 @@ jobs:
           {
             echo "### e2e ${{ matrix.shard }}"
             echo
-            echo "| Spec | Result |"
-            echo "| --- | --- |"
+            echo "| Spec | Result | Tests |"
+            echo "| --- | --- | --- |"
             cat e2e/ci-out/summary.md 2>/dev/null || true
             for f in e2e/ci-out/*/results/flows.md; do
               [ -f "$f" ] || continue
@@ -262,6 +265,7 @@ jobs:
           path: |
             e2e/.cache/WebClients/applications/drive/dist
             e2e/.cache/WebClients/applications/drive/dist-sso
+            e2e/.cache/WebClients/applications/drive/locales/ar_SA.json
             e2e/.cache/WebClients/applications/account/dist
             e2e/.cache/WebClients/applications/calendar/dist
       - name: Install Playwright and Chromium

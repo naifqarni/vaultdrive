@@ -71,8 +71,11 @@ export const selectItem = async (page: Page, name: string) => {
 export const openFolder = async (page: Page, name: string) => {
     const item = row(page, name);
     await expect(item).toBeVisible();
+    const before = page.url();
     await item.dblclick();
-    await expect(item).toBeHidden();
+    // The address names the folder. (Waiting for the row to go is not enough: row() matches
+    // any text in a row, so a child row's "Today" still matches a folder named "a".)
+    await expect(page).not.toHaveURL(before);
 };
 
 /**
