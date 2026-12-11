@@ -67,6 +67,8 @@
 #     (web/scripts/no-desktop-check.mjs).
 #   - A dialog opened again while it is still closing stays open, so a second "Duplicate found"
 #     question during an upload is not lost (web/scripts/modal-reopen.mjs).
+#   - Docs makes one document per "New document", so the editor and the address bar never point
+#     at two different documents (web/scripts/docs-create-once.mjs).
 #   - Minimal UI: web/scripts/minimal.mjs takes out Proton's other products (app switcher, footer
 #     logos, drawer), plans and upgrades, support and feedback links, and mobile app promotions.
 #     WEB_FULL_UI=1 skips it.
@@ -216,6 +218,7 @@ build_docs() {
     minimal "$src" docs docs-editor
     node "$repo/web/scripts/layout-fixes.mjs" "$src"
     node "$repo/web/scripts/modal-reopen.mjs" "$src"
+    node "$repo/web/scripts/docs-create-once.mjs" "$src"
     node "$repo/web/scripts/add-arabic.mjs" "$src" docs docs-editor
     node "$repo/web/scripts/watermark-docs.mjs" "$src"
 
