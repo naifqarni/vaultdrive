@@ -210,6 +210,11 @@ func exportPostgres(ctx context.Context, st *store.Store, path string) error {
 		}
 		sel := `SELECT ` + quotedList(pgNames) + ` FROM ` + quote(strings.ToLower(t))
 		ins := `INSERT INTO ` + quote(t) + `(` + quotedList(names) + `) VALUES(` + placeholderList(len(names)) + `)`
+		// Rows the migrations seed (such as the operator audit chain's
+		// head) are in the source too: the source's copy wins.
+		if _, err := dst.ExecContext(ctx, `DELETE FROM `+quote(t)); err != nil {
+			return fmt.Errorf("table %s: %w", t, err)
+		}
 		if _, err := copyRows(ctx, src, sel, dst, ins); err != nil {
 			return fmt.Errorf("table %s: %w", t, err)
 		}
