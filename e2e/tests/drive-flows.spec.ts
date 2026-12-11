@@ -265,7 +265,7 @@ test('share', async () => {
     await expect(section).toBeVisible();
     // The switch is a visually hidden checkbox inside a <label>; click the label like a user.
     await section.locator('label:has(input[type="checkbox"])').first().click();
-    await expect(section.getByRole('checkbox')).toBeChecked({ timeout: 60_000 });
+    await expect(section.getByRole('checkbox').first()).toBeChecked({ timeout: 60_000 });
 
     const link = page.getByTestId('share-anyone-url');
     await expect(link).toHaveValue(/\/urls\/[^#]+#.+/);
