@@ -370,6 +370,9 @@ func TestAdminOrganizationDeleteLegalHold(t *testing.T) {
 // organization's: a new table cannot be forgotten by the export.
 func TestOrgExportCoversEveryTable(t *testing.T) {
 	_, st, _ := newServerWith(t, server.Config{})
+	if st.Dialect != "sqlite" {
+		t.Skip("reads the schema through SQLite pragmas")
+	}
 	rows, err := st.SystemQ("test").Query(`SELECT m.name, p.name FROM sqlite_master m, pragma_table_info(m.name) p WHERE m.type='table' AND m.name NOT LIKE 'sqlite_%'`)
 	if err != nil {
 		t.Fatal(err)
