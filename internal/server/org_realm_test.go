@@ -287,7 +287,7 @@ func addSSOMember(t *testing.T, c *client, st *store.Store, orgID, email, subjec
 	return m
 }
 
-func signedIn(c *client) bool {
+func realmSignedIn(c *client) bool {
 	status, _ := c.call("GET", "/core/v4/users", nil)
 	return status == 200
 }
@@ -407,7 +407,7 @@ func TestOurSingleSignOn(t *testing.T) {
 	rm.users["kc-carol"] = &fakeKCUser{User: keycloak.User{ID: "kc-carol", Username: "carol@acme.test", Email: "carol@acme.test", Enabled: true}}
 	rm.order = append(rm.order, "kc-carol")
 	kc.mu.Unlock()
-	if got := admin.ok("POST", path+"/sync", nil); got["Deactivated"] != float64(0) || !signedIn(bob) || !signedIn(carol) {
+	if got := admin.ok("POST", path+"/sync", nil); got["Deactivated"] != float64(0) || !realmSignedIn(bob) || !realmSignedIn(carol) {
 		t.Fatalf("sync with everyone enabled: %v", got)
 	}
 	kc.mu.Lock()
@@ -417,7 +417,7 @@ func TestOurSingleSignOn(t *testing.T) {
 	if got := admin.ok("POST", path+"/sync", nil); got["Deactivated"] != float64(2) {
 		t.Fatalf("sync after disabling: %v", got)
 	}
-	if signedIn(bob) || signedIn(carol) {
+	if realmSignedIn(bob) || realmSignedIn(carol) {
 		t.Fatal("disabled members are still signed in")
 	}
 	if got := admin.ok("GET", path, nil)["Realm"].(J); got["Deactivated"] != float64(2) || got["SyncTime"] == float64(0) || got["SyncError"] != "" {
@@ -455,7 +455,7 @@ func TestOurSingleSignOn(t *testing.T) {
 	rm.users = map[string]*fakeKCUser{}
 	kc.mu.Unlock()
 	admin.want(502, "POST", path+"/sync", nil)
-	if !signedIn(bob) {
+	if !realmSignedIn(bob) {
 		t.Fatal("an empty realm answer suspended members")
 	}
 	kc.mu.Lock()
@@ -477,7 +477,7 @@ func TestOurSingleSignOn(t *testing.T) {
 			t.Fatalf("%s: %d", name, status)
 		}
 	}
-	if !signedIn(bob) {
+	if !realmSignedIn(bob) {
 		t.Fatal("a refused logout token signed bob out")
 	}
 	if status := postLogout(t, c.base, kc.logoutToken("acme-holding", J{"sub": "sub-unknown"})); status != 200 {
@@ -486,7 +486,7 @@ func TestOurSingleSignOn(t *testing.T) {
 	if status := postLogout(t, c.base, kc.logoutToken("acme-holding", J{"sub": "sub-bob", "sid": "s1"})); status != 200 {
 		t.Fatalf("logout: %d", status)
 	}
-	if signedIn(bob) {
+	if realmSignedIn(bob) {
 		t.Fatal("bob is still signed in after signing out at the realm")
 	}
 	found := map[string]bool{}
