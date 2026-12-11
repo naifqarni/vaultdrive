@@ -18,6 +18,7 @@ import (
 	"net/http"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"time"
 	"unicode/utf8"
 
@@ -31,8 +32,13 @@ const (
 	DefaultMaxLogBytes   = 64 << 20 // total length of d in a room's log
 	DefaultMaxLogEntries = 20000
 	DefaultRetention     = 24 * time.Hour
-	maxRevLength         = 256
-	sendQueue            = 256
+	// Every room's log is in memory, so the hub as a whole has limits too:
+	// a few users with write access to small files must not be able to
+	// fill the server's memory with rooms that are kept for Retention.
+	DefaultMaxTotalLogBytes = 256 << 20
+	DefaultMaxRooms         = 2000
+	maxRevLength            = 256
+	sendQueue               = 256
 )
 
 // Error codes sent as {"t":"error","code":...}.
@@ -42,6 +48,7 @@ const (
 	ErrLogFull       = "log-full"
 	ErrBadCheckpoint = "bad-checkpoint"
 	ErrBadMessage    = "bad-message"
+	ErrBusy          = "busy" // the hub holds as many rooms as it may
 )
 
 // Key names a room: one file.
@@ -66,9 +73,17 @@ type Hub struct {
 	MaxLogEntries int
 	PingInterval  time.Duration
 	WriteTimeout  time.Duration
+	// MaxTotalLogBytes bounds the logs of all rooms together, MaxRooms the
+	// number of rooms, open or kept after their last connection closed.
+	// Zero means no limit.
+	MaxTotalLogBytes int
+	MaxRooms         int
 
 	mu    sync.Mutex
 	rooms map[Key]*room
+	// totalLog is the sum of every room's logBytes. It is atomic because
+	// rooms change their logs under their own lock only.
+	totalLog atomic.Int64
 }
 
 // NewHub creates a hub with the default limits.
@@ -78,6 +93,7 @@ func NewHub() *Hub {
 		MaxMessage: DefaultMaxMessage, MaxPresence: DefaultMaxPresence,
 		MaxLogBytes: DefaultMaxLogBytes, MaxLogEntries: DefaultMaxLogEntries,
 		PingInterval: 30 * time.Second, WriteTimeout: time.Minute,
+		MaxTotalLogBytes: DefaultMaxTotalLogBytes, MaxRooms: DefaultMaxRooms,
 		rooms: map[Key]*room{},
 	}
 }
@@ -170,6 +186,11 @@ func (h *Hub) Serve(w http.ResponseWriter, r *http.Request, key Key, userID, nam
 	}()
 
 	rm := h.join(key, c)
+	if rm == nil {
+		_ = ws.Write(ctx, websocket.MessageText, errorFrame(ErrBusy))
+		ws.Close(websocket.StatusTryAgainLater, "Too many files are open for editing on this server")
+		return
+	}
 	defer h.leave(rm, c)
 	go h.writeLoop(ctx, ws, c, cancel)
 	for {
@@ -213,11 +234,16 @@ func (h *Hub) writeLoop(ctx context.Context, ws *websocket.Conn, c *conn, cancel
 }
 
 // join adds a connection to its file's room, gives it an ID, sends it the
-// welcome and tells the others.
+// welcome and tells the others. It returns nil, and adds nothing, when the
+// room would be new and the hub already holds MaxRooms rooms.
 func (h *Hub) join(key Key, c *conn) *room {
 	h.mu.Lock()
 	rm := h.rooms[key]
 	if rm == nil {
+		if h.MaxRooms > 0 && len(h.rooms) >= h.MaxRooms {
+			h.mu.Unlock()
+			return nil
+		}
 		rm = &room{key: key, conns: map[*conn]bool{}}
 		h.rooms[key] = rm
 	}
@@ -283,6 +309,9 @@ func (h *Hub) Sweep() {
 	for k, rm := range h.rooms {
 		if rm.users == 0 && now.Sub(rm.emptySince) >= h.Retention {
 			delete(h.rooms, k)
+			rm.mu.Lock()
+			h.totalLog.Add(-int64(rm.logBytes))
+			rm.mu.Unlock()
 		}
 	}
 }
@@ -314,7 +343,7 @@ func (rm *room) handle(h *Hub, c *conn, data []byte) {
 	case msg.T == "m" && msg.D != nil:
 		rm.message(h, c, *msg.D)
 	case msg.T == "cp" && msg.Rev != nil && msg.Seq != nil:
-		rm.checkpoint(c, *msg.Rev, *msg.Seq)
+		rm.checkpoint(h, c, *msg.Rev, *msg.Seq)
 	case msg.T == "p" && msg.D != nil:
 		rm.presence(h, c, *msg.D)
 	default:
@@ -358,6 +387,11 @@ func (rm *room) message(h *Hub, c *conn, d string) {
 		c.enqueue(errorFrame(ErrLogFull))
 		return
 	}
+	if total := h.totalLog.Add(int64(len(d))); h.MaxTotalLogBytes > 0 && total > int64(h.MaxTotalLogBytes) {
+		h.totalLog.Add(-int64(len(d)))
+		c.enqueue(errorFrame(ErrLogFull))
+		return
+	}
 	rm.seq++
 	e := entry{Seq: rm.seq, From: c.m.ID, D: d}
 	rm.log = append(rm.log, e)
@@ -369,7 +403,7 @@ func (rm *room) message(h *Hub, c *conn, d string) {
 	}{"m", e}), nil)
 }
 
-func (rm *room) checkpoint(c *conn, rev string, seq int64) {
+func (rm *room) checkpoint(h *Hub, c *conn, rev string, seq int64) {
 	rm.mu.Lock()
 	defer rm.mu.Unlock()
 	if !c.m.Write || rev == "" || utf8.RuneCountInString(rev) > maxRevLength || seq <= rm.cp.Seq || seq > rm.seq {
@@ -377,11 +411,13 @@ func (rm *room) checkpoint(c *conn, rev string, seq int64) {
 		return
 	}
 	rm.cp = checkpoint{Rev: rev, Seq: seq}
-	i := 0
+	i, freed := 0, 0
 	for i < len(rm.log) && rm.log[i].Seq <= seq {
-		rm.logBytes -= len(rm.log[i].D)
+		freed += len(rm.log[i].D)
 		i++
 	}
+	rm.logBytes -= freed
+	h.totalLog.Add(-int64(freed))
 	rm.log = slices.Clone(rm.log[i:]) // let the dropped entries be freed
 	rm.broadcast(marshal(struct {
 		T string `json:"t"`

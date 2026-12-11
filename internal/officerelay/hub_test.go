@@ -254,3 +254,52 @@ func TestOfficeToken(t *testing.T) {
 		}
 	}
 }
+
+// The logs of all rooms together have a ceiling, and so does the number of
+// rooms, so that many small files kept open cannot fill the server's memory.
+func TestOfficeHubLimits(t *testing.T) {
+	h, clk := testHub()
+	h.MaxTotalLogBytes, h.MaxRooms = 12, 2
+	a, b := newConn("a", true), newConn("b", true)
+	ra := h.join(Key{"v", "1"}, a)
+	rb := h.join(Key{"v", "2"}, b)
+	next(t, a)
+	next(t, b)
+	if h.join(Key{"v", "3"}, newConn("c", true)) != nil {
+		t.Fatal("a third room was opened past MaxRooms")
+	}
+	// An existing room still takes new connections.
+	a2 := newConn("a2", true)
+	if h.join(Key{"v", "1"}, a2) != ra {
+		t.Fatal("joining an existing room was refused")
+	}
+	next(t, a2)
+	next(t, a) // a2's join
+	h.leave(ra, a2)
+	next(t, a) // a2's leave
+
+	send(h, ra, a, frame{"t": "m", "d": "QUJDRA=="}) // 8 bytes
+	next(t, a)
+	send(h, rb, b, frame{"t": "m", "d": "QUJDRA=="}) // 8 more: over 12 in all
+	if f := next(t, b); f["t"] != "error" || f["code"] != ErrLogFull {
+		t.Fatalf("over the hub's total: %v", f)
+	}
+	// A checkpoint frees room in the total.
+	send(h, ra, a, frame{"t": "cp", "rev": "r1", "seq": 1})
+	next(t, a)
+	send(h, rb, b, frame{"t": "m", "d": "QUJDRA=="})
+	if f := next(t, b); f["t"] != "m" {
+		t.Fatalf("after a checkpoint freed the total: %v", f)
+	}
+	// So does a room that is dropped after Retention.
+	h.leave(rb, b)
+	clk.add(h.Retention)
+	h.Sweep()
+	if n := h.totalLog.Load(); n != 0 {
+		t.Fatalf("total after the room was dropped: %d", n)
+	}
+	if h.join(Key{"v", "3"}, newConn("c", true)) == nil {
+		t.Fatal("a room could not be opened after one was dropped")
+	}
+	h.leave(ra, a)
+}
