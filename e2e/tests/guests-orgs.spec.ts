@@ -489,7 +489,7 @@ test('d. the policy: linked organizations only, public links off', async ({ brow
     // A public link made while links are allowed.
     await goHome(page);
     const section = await makePublicLink(page, bobFolder);
-    await expect(section.getByRole('checkbox')).toBeChecked({ timeout: 60_000 });
+    await expect(section.getByRole('checkbox').first()).toBeChecked({ timeout: 60_000 });
     const link = page.getByTestId('share-anyone-url');
     await expect(link).toHaveValue(/\/urls\/[^#]+#.+/);
     const url = new URL(await link.inputValue());

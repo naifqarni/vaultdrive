@@ -1,4 +1,4 @@
-// vaultdrive: the sidebar's logo, Nextcloud style: one centred mark, a folder with a share graph.
+// vaultdrive: the sidebar's logo: a folder with a share graph, and the app's name beside it.
 import { Link } from 'react-router-dom-v5-compat';
 
 import { useConfig } from '@proton/app-context/useConfig';
@@ -7,12 +7,12 @@ import { getAppName } from '@proton/shared/lib/apps/helper';
 export const VdLogo = ({ collapsed }: { collapsed: boolean }) => {
     const { APP_NAME } = useConfig();
     return (
-        <Link to="/" className="vd-logo flex items-center justify-center w-full" data-testid="main-logo">
-            <svg viewBox="0 0 48 48" width={collapsed ? 32 : 44} height={collapsed ? 32 : 44} aria-hidden="true">
+        <Link to="/" className="vd-logo flex items-center flex-nowrap w-full" data-testid="main-logo">
+            <svg viewBox="0 0 48 48" width={collapsed ? 32 : 36} height={collapsed ? 32 : 36} className="shrink-0" aria-hidden="true">
                 <defs>
                     <linearGradient id="vd-logo-gradient" x1="0" y1="0" x2="1" y2="1">
-                        <stop offset="0" stopColor="#34d399" />
-                        <stop offset="1" stopColor="#0b7d5e" />
+                        <stop offset="0" stopColor="#60a5fa" />
+                        <stop offset="1" stopColor="#2563eb" />
                     </linearGradient>
                 </defs>
                 <path
@@ -26,7 +26,7 @@ export const VdLogo = ({ collapsed }: { collapsed: boolean }) => {
                     <circle cx="30" cy="31.5" r="3" />
                 </g>
             </svg>
-            <span className="sr-only">{getAppName(APP_NAME)}</span>
+            <span className={collapsed ? 'sr-only' : 'vd-logo-name text-ellipsis'}>{getAppName(APP_NAME)}</span>
         </Link>
     );
 };
