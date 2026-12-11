@@ -227,8 +227,13 @@ func TestOrganizationAuditRetentionSetting(t *testing.T) {
 		defer rows.Close()
 		for rows.Next() {
 			var s string
-			rows.Scan(&s)
+			if err := rows.Scan(&s); err != nil {
+				t.Fatal(err)
+			}
 			out = append(out, s)
+		}
+		if err := rows.Err(); err != nil {
+			t.Fatal(err)
 		}
 		return out
 	}

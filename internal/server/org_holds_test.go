@@ -98,8 +98,13 @@ func TestOrganizationLegalHold(t *testing.T) {
 	var got []string
 	for rows.Next() {
 		var action, target string
-		rows.Scan(&action, &target)
+		if err := rows.Scan(&action, &target); err != nil {
+			t.Fatal(err)
+		}
 		got = append(got, action+" "+target)
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
 	}
 	rows.Close()
 	h, a := hold["ID"].(string), all["ID"].(string)
