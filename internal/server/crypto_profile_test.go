@@ -4,8 +4,8 @@ import (
 	"encoding/base64"
 	"testing"
 
-	pgpv2 "github.com/ProtonMail/go-crypto/openpgp/v2"
 	"github.com/ProtonMail/go-crypto/openpgp/packet"
+	pgpv2 "github.com/ProtonMail/go-crypto/openpgp/v2"
 	pgp3 "github.com/ProtonMail/gopenpgp/v3/crypto"
 
 	"github.com/naifqarni/vaultdrive/internal/account"
