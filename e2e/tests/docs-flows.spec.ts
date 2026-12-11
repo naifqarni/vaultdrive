@@ -134,6 +134,35 @@ test('docs: live edit reaches a second browser', async ({ browser }) => {
 test('docs: text is still there after a reload', async () => {
     // Give the client a moment to commit the last update before reloading.
     await doc.waitForTimeout(3_000);
+    // Probe (branch ci/docs-reload-probe): what the page and its frames hold around the reload.
+    const lines: string[] = [];
+    const t0 = Date.now();
+    const log = (m: string) => lines.push(`+${Date.now() - t0}ms ${m}`);
+    const storage = async () => {
+        for (const f of doc.frames()) {
+            const keys = await f
+                .evaluate(() => ({
+                    local: Object.keys(localStorage).sort().join(','),
+                    session: Object.keys(sessionStorage).sort().join(','),
+                }))
+                .catch((e) => ({ local: `error ${e}`, session: '' }));
+            log(`frame ${f.url().replace(/[?#].*/, '')} local=[${keys.local}] session=[${keys.session}]`);
+        }
+    };
+    doc.on('console', (m) => log(`console ${m.type()} ${m.text().slice(0, 300)}`));
+    doc.on('framenavigated', (f) => log(`navigated ${f === doc.mainFrame() ? 'main' : 'frame'} ${f.url().replace(/[?#].*/, '')}`));
+    doc.on('response', (r) => {
+        if (r.status() >= 300) log(`response ${r.status()} ${r.request().method()} ${r.url().replace(/[?#].*/, '')}`);
+    });
+    log(`before reload ${doc.url().replace(/[?#].*/, '')}`);
+    await storage();
     await doc.reload();
-    await expect.poll(() => editorText(doc), { timeout: 60_000 }).toContain(`${text} LIVE`);
+    try {
+        await expect.poll(() => editorText(doc), { timeout: 60_000 }).toContain(`${text} LIVE`);
+    } catch (error) {
+        log(`after reload ${doc.url().replace(/[?#].*/, '')}`);
+        await storage();
+        console.log(`----- docs reload probe\n${lines.join('\n')}\n-----`);
+        throw error;
+    }
 });

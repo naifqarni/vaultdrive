@@ -156,7 +156,7 @@ for item in "$@"; do
                 E2E_DATA="$data" E2E_VAULTDRIVE_BIN="$bin" \
                 PLAYWRIGHT_JUNIT_OUTPUT_NAME="$dir/junit.xml" PLAYWRIGHT_HTML_OUTPUT_DIR="$dir/report" PLAYWRIGHT_HTML_OPEN=never \
                 "${spec_env[@]}" \
-                npx playwright test "${files[@]}" --retries "${E2E_RETRIES:-0}" --trace retain-on-failure \
+                npx playwright test "${files[@]}" --retries "${E2E_RETRIES:-0}" --repeat-each "${E2E_REPEAT:-1}" --trace retain-on-failure \
                 --reporter=list,./reporter/flow-reporter.ts,junit,html
         ) 2>&1 | tee "$dir/playwright.log"
         item_status=${PIPESTATUS[0]}
