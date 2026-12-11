@@ -22,7 +22,7 @@ or of all of them.
 default, and `Config.SessionIdleTimeout`, 90 days by default). A rule only
 ever shortens the server's limit. A PUT may send one of the two; the other
 keeps its value. The answer also gives the server's limits
-(`ServerMaxSessionHours`, `ServerIdleTimeoutHours`) so the console can show
+(`ServerMaxSessionHours`, `ServerIdleTimeoutMinutes`) so the console can show
 what 0 means.
 
 A rule applies to every session of the organization's members, already

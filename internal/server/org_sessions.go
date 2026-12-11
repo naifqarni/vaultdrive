@@ -188,11 +188,11 @@ func (s *Server) orgSessionRoutes() {
 func sessionPolicyJSON(p orgSessionPolicy, s *Server) J {
 	maxAge, idle := s.sessionMaxAge(), s.sessionIdle()
 	return J{
-		"MaxSessionHours":        p.maxAgeHours,
-		"IdleTimeoutMinutes":     p.idleMinutes,
-		"ServerMaxSessionHours":  int64(maxAge / time.Hour),
-		"ServerIdleTimeoutHours": int64(idle / time.Hour),
-		"UpdateTime":             p.updated,
+		"MaxSessionHours":          p.maxAgeHours,
+		"IdleTimeoutMinutes":       p.idleMinutes,
+		"ServerMaxSessionHours":    int64(maxAge / time.Hour),
+		"ServerIdleTimeoutMinutes": int64(idle / time.Minute), // the unit of IdleTimeoutMinutes
+		"UpdateTime":               p.updated,
 	}
 }
 
