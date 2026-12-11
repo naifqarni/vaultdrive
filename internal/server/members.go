@@ -390,6 +390,11 @@ func (s *Server) leaveOrganization(c *ctx) (J, error) {
 		return nil, errf(http.StatusUnprocessableEntity, codeNotAllowed, "The owner cannot leave their own organization")
 	}
 	err = s.st.TxContext(c.Context(), func(tx *sql.Tx) error {
+		// A member under a legal hold stays, with their data, until the
+		// hold is released (org_holds.go).
+		if err := refuseIfUserHeld(tx, c.userID); err != nil {
+			return err
+		}
 		if err := handOverOrgVolumes(tx, m.id, c.userID, c.userID); err != nil {
 			return err
 		}

@@ -30,6 +30,8 @@ func TestOrganizationLegalHold(t *testing.T) {
 		t.Fatalf("holds: %v", got)
 	}
 	mallory.ok("GET", "/core/v4/organizations/legal-holds", nil) // her own, empty
+	// Nor can she leave the organization while the hold lasts.
+	carol.refused("DELETE", "/core/v4/organizations/membership", nil, 422, 2011)
 
 	// Carol can trash and restore, but nothing goes for good.
 	a := carol.folder(v, root, "a")
