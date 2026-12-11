@@ -3,8 +3,10 @@
 //
 // Chat runs in a frame from its own host (chat.<domain> beside drive.<domain>), so Drive and
 // chat never share an origin: neither can read the other's storage. The chat host only lets
-// Drive frame it (Content-Security-Policy frame-ancestors). The two talk through postMessage
-// with exact origin and source checks:
+// Drive frame it (Content-Security-Policy frame-ancestors). The frame lives in ChatHost, once
+// for the whole app: on /chat it covers the page's slot, elsewhere it keeps running out of
+// sight (once the person has used chat in this browser), so new messages still notify and
+// count. The two talk through postMessage with exact origin and source checks:
 //
 //   chat -> Drive  vd-chat-session-request       sign me in: Drive answers with a one-minute token
 //   Drive -> chat  vd-chat-session {token, localpart, displayName} | {error}
@@ -12,13 +14,18 @@
 //   Drive -> chat  vd-chat-key {keyId, key}      this person's Matrix recovery key, or none
 //   chat -> Drive  vd-chat-store {keyId, key}    first time: keep this new recovery key
 //   Drive -> chat  vd-chat-stored {keyId, ok}
+//   chat -> Drive  vd-chat-theme-request         Drive answers, and again on every change:
+//   Drive -> chat  vd-chat-theme {dark, lang, dir, colors}
+//   chat -> Drive  vd-chat-notify {id, title, body}    Drive shows it (frames may not notify)
+//   Drive -> chat  vd-chat-notify-click {id}
+//   chat -> Drive  vd-chat-unread {count, dot}   the badge on Chat in the app bar
 //
 // Chat signs people in as their Drive account (POST /drive/v2/chat/session): no second login.
 // The recovery key is kept on the server encrypted to the user's primary user key
 // (GET/PUT /drive/v2/chat/recovery, docs/chat.md), so unlocking Drive unlocks chat and nobody
 // handles a second recovery phrase. The server never sees it in the clear.
-import { useEffect, useMemo, useRef } from 'react';
-import { useLocation } from 'react-router-dom-v5-compat';
+import { type CSSProperties, useEffect, useMemo, useRef, useState } from 'react';
+import { useLocation, useNavigate } from 'react-router-dom-v5-compat';
 
 import { c } from 'ttag';
 
@@ -34,20 +41,110 @@ export const chatOrigin = (location: Location = window.location) => {
     return `${location.protocol}//${host}${location.port ? `:${location.port}` : ''}`;
 };
 
+const USED = 'vd-chat-used';
+const NOTIFY_ASKED = 'vd-chat-notify-asked';
+export const CHAT_UNREAD_EVENT = 'vd-chat-unread';
+const onChatPage = (pathname: string) => /\/chat(\/|$)/.test(pathname);
+
 type Recovery = { KeyID: string; Blob: string; UpdateTime: number } | null;
 
-const ChatContainer = () => {
-    useAppTitle(c('vd:Chat').t`Chat`);
+/** Drive's theme as plain colours chat can use: Proton's theme variables, resolved. */
+const readTheme = () => {
+    const root = document.documentElement;
+    const css = getComputedStyle(root);
+    const probe = document.createElement('span');
+    probe.style.display = 'none';
+    document.body.appendChild(probe);
+    const resolve = (name: string) => {
+        const value = css.getPropertyValue(name).trim();
+        if (!value) {
+            return '';
+        }
+        probe.style.color = '';
+        probe.style.color = value;
+        return getComputedStyle(probe).color;
+    };
+    const colors = {
+        bg: resolve('--background-norm'),
+        bgWeak: resolve('--background-weak'),
+        bgStrong: resolve('--background-strong'),
+        text: resolve('--text-norm'),
+        textWeak: resolve('--text-weak'),
+        border: resolve('--border-weak'),
+        primary: resolve('--primary'),
+        primaryHover: resolve('--interaction-norm-hover'),
+        font: getComputedStyle(document.body).fontFamily,
+    };
+    probe.remove();
+    const [r, g, b] = (colors.bg.match(/\d+(\.\d+)?/g) || ['255', '255', '255']).map(Number);
+    const dark = 0.2126 * r + 0.7152 * g + 0.0722 * b < 128;
+    return { dark, lang: root.lang || 'en', dir: root.dir === 'rtl' ? 'rtl' : 'ltr', colors };
+};
+
+/** The chat frame, mounted once in MainContainer (web/scripts/chat.mjs). */
+export const ChatHost = () => {
     const api = useApi();
     const getUserKeys = useGetUserKeys();
+    const navigate = useNavigate();
+    const { pathname, hash } = useLocation();
+    const onChat = onChatPage(pathname);
+    const onChatRef = useRef(onChat);
+    onChatRef.current = onChat;
+    const [used, setUsed] = useState(() => localStorage.getItem(USED) === '1');
     const origin = useMemo(() => chatOrigin(), []);
     const frame = useRef<HTMLIFrameElement>(null);
-    const { hash } = useLocation();
+    const [slot, setSlot] = useState<{ top: number; left: number; width: number; height: number } | null>(null);
     // /chat#/room/!id:host opens that room, the same fragment Element itself uses.
-    const src = useMemo(() => `${origin}/${hash && hash.startsWith('#/') ? hash : ''}`, [origin]);
+    const src = useMemo(() => `${origin}/${onChat && hash && hash.startsWith('#/') ? hash : ''}`, [origin]);
 
     useEffect(() => {
+        if (onChat && !used) {
+            localStorage.setItem(USED, '1');
+            setUsed(true);
+        }
+    }, [onChat, used]);
+
+    // On /chat, cover the page's slot; follow it as the layout moves.
+    useEffect(() => {
+        if (!onChat) {
+            setSlot(null);
+            return;
+        }
+        let raf = 0;
+        let last = '';
+        const follow = () => {
+            const el = document.querySelector<HTMLElement>('[data-vd-chat-slot]');
+            const r = el?.getBoundingClientRect();
+            const next = r ? { top: r.top, left: r.left, width: r.width, height: r.height } : null;
+            const key = JSON.stringify(next);
+            if (key !== last) {
+                last = key;
+                setSlot(next);
+            }
+            raf = requestAnimationFrame(follow);
+        };
+        follow();
+        return () => cancelAnimationFrame(raf);
+    }, [onChat]);
+
+    useEffect(() => {
+        if (!used) {
+            return;
+        }
         const post = (msg: object) => frame.current?.contentWindow?.postMessage(msg, origin);
+
+        const sendSession = async () => {
+            try {
+                const r = await api<{ Token: string; Localpart: string; DisplayName: string }>({
+                    url: 'drive/v2/chat/session',
+                    method: 'post',
+                    silence: true,
+                });
+                post({ type: 'vd-chat-session', token: r.Token, localpart: r.Localpart, displayName: r.DisplayName });
+            } catch (e: any) {
+                post({ type: 'vd-chat-session', error: e?.data?.Error || e?.message || 'Drive could not sign you in' });
+            }
+        };
 
         const sendKey = async () => {
             try {
@@ -72,19 +169,6 @@ const ChatContainer = () => {
             }
         };
 
-        const sendSession = async () => {
-            try {
-                const r = await api<{ Token: string; Localpart: string; DisplayName: string }>({
-                    url: 'drive/v2/chat/session',
-                    method: 'post',
-                    silence: true,
-                });
-                post({ type: 'vd-chat-session', token: r.Token, localpart: r.Localpart, displayName: r.DisplayName });
-            } catch (e: any) {
-                post({ type: 'vd-chat-session', error: e?.data?.Error || e?.message || 'Drive could not sign you in' });
-            }
-        };
-
         const storeKey = async (keyId: string, key: string) => {
             let ok = false;
             try {
@@ -102,6 +186,43 @@ const ChatContainer = () => {
             post({ type: 'vd-chat-stored', keyId, ok });
         };
 
+        let lastTheme = '';
+        const sendTheme = (force = false) => {
+            const theme = readTheme();
+            const key = JSON.stringify(theme);
+            if (force || key !== lastTheme) {
+                lastTheme = key;
+                post({ type: 'vd-chat-theme', ...theme });
+            }
+        };
+        // Proton swaps its theme stylesheet and classes when the person picks another theme.
+        let timer = 0;
+        const themeChanged = () => {
+            window.clearTimeout(timer);
+            timer = window.setTimeout(() => sendTheme(), 150);
+        };
+        const observer = new MutationObserver(themeChanged);
+        observer.observe(document.documentElement, { attributes: true, attributeFilter: ['class', 'style', 'lang', 'dir'] });
+        observer.observe(document.head, { childList: true, subtree: true, characterData: true });
+        const scheme = window.matchMedia?.('(prefers-color-scheme: dark)');
+        scheme?.addEventListener?.('change', themeChanged);
+
+        const notify = (id: number, title: string, body: string) => {
+            if (typeof Notification === 'undefined' || Notification.permission !== 'granted') {
+                return;
+            }
+            if (!document.hidden && onChatRef.current) {
+                return; // the person is looking at chat
+            }
+            const n = new Notification(title, { body, tag: `vd-chat-${id}` });
+            n.onclick = () => {
+                window.focus();
+                navigate('/chat');
+                post({ type: 'vd-chat-notify-click', id });
+                n.close();
+            };
+        };
+
         const onMessage = (event: MessageEvent) => {
             if (event.origin !== origin || event.source !== frame.current?.contentWindow) {
                 return;
@@ -116,21 +237,81 @@ const ChatContainer = () => {
                 void sendKey();
             } else if (msg.type === 'vd-chat-store' && typeof msg.keyId === 'string' && typeof msg.key === 'string') {
                 void storeKey(msg.keyId, msg.key);
+            } else if (msg.type === 'vd-chat-theme-request') {
+                sendTheme(true);
+            } else if (msg.type === 'vd-chat-notify' && typeof msg.id === 'number') {
+                notify(msg.id, String(msg.title || ''), String(msg.body || ''));
+            } else if (msg.type === 'vd-chat-unread' && typeof msg.count === 'number') {
+                // A count of rooms, or -1 for new activity without a notification (a dot).
+                const unread = msg.count > 0 ? msg.count : msg.dot ? -1 : 0;
+                (window as any).vdChatUnread = unread;
+                window.dispatchEvent(new CustomEvent(CHAT_UNREAD_EVENT, { detail: unread }));
             }
         };
         window.addEventListener('message', onMessage);
-        return () => window.removeEventListener('message', onMessage);
-    }, [origin]);
+        return () => {
+            window.removeEventListener('message', onMessage);
+            observer.disconnect();
+            scheme?.removeEventListener?.('change', themeChanged);
+            window.clearTimeout(timer);
+        };
+    }, [origin, used]);
 
+    if (!used) {
+        return null;
+    }
+    const style: CSSProperties =
+        onChat && slot
+            ? { position: 'fixed', top: slot.top, left: slot.left, width: slot.width, height: slot.height, zIndex: 1 }
+            : { position: 'fixed', top: 0, left: -10000, width: 1024, height: 768, visibility: 'hidden', pointerEvents: 'none' };
+    return (
+        <iframe
+            ref={frame}
+            title={c('vd:Chat').t`Chat`}
+            src={src}
+            style={style}
+            className="border-none"
+            aria-hidden={!onChat}
+            tabIndex={onChat ? 0 : -1}
+            allow="clipboard-read; clipboard-write; fullscreen"
+            data-testid="vd-chat-frame"
+        />
+    );
+};
+
+/** The /chat page: the place ChatHost's frame covers, and the notifications offer. */
+const ChatContainer = () => {
+    useAppTitle(c('vd:Chat').t`Chat`);
+    const [ask, setAsk] = useState(
+        () =>
+            typeof Notification !== 'undefined' &&
+            Notification.permission === 'default' &&
+            localStorage.getItem(NOTIFY_ASKED) !== '1'
+    );
+    const done = () => {
+        localStorage.setItem(NOTIFY_ASKED, '1');
+        setAsk(false);
+    };
     return (
         <div className="flex flex-column flex-nowrap w-full h-full" data-testid="vd-chat">
-            <iframe
-                ref={frame}
-                title={c('vd:Chat').t`Chat`}
-                src={src}
-                className="w-full h-full border-none flex-1"
-                allow="clipboard-read; clipboard-write; fullscreen"
-            />
+            {ask && (
+                <div className="vd-chat-notify-bar flex flex-nowrap items-center gap-2 px-4 py-2 border-bottom">
+                    <span className="flex-1">{c('vd:Chat').t`Get a notification when a new message arrives.`}</span>
+                    <button
+                        type="button"
+                        className="button button-small button-solid-norm"
+                        onClick={() => {
+                            void Notification.requestPermission().finally(done);
+                        }}
+                    >
+                        {c('vd:Chat').t`Turn on notifications`}
+                    </button>
+                    <button type="button" className="button button-small button-ghost-weak" onClick={done}>
+                        {c('vd:Chat').t`Not now`}
+                    </button>
+                </div>
+            )}
+            <div className="flex-1 w-full" data-vd-chat-slot />
         </div>
     );
 };

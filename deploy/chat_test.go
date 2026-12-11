@@ -85,8 +85,9 @@ func TestChatElementConfig(t *testing.T) {
 		t.Error("element/nginx.conf: the mobile app page is still served")
 	}
 	install := readChat(t, "scripts/install-element.sh")
-	if !strings.Contains(install, `rm -rf "$webroot.new/mobile_guide"`) || !strings.Contains(install, "vaultdrive/vaultdrive-signin.js") {
-		t.Error("install-element.sh: the sign-in script or the mobile page change is missing")
+	if !strings.Contains(install, `rm -rf "$webroot.new/mobile_guide"`) || !strings.Contains(install, "vaultdrive/vaultdrive-signin.js") ||
+		!strings.Contains(install, "vaultdrive/vaultdrive-theme.js") || !strings.Contains(install, "vaultdrive/vaultdrive-notify.js") {
+		t.Error("install-element.sh: a vaultdrive script or the mobile page change is missing")
 	}
 	if !strings.Contains(readChat(t, "element/vaultdrive/vaultdrive-signin.js"), "skip_mobile_redirect") {
 		t.Error("vaultdrive-signin.js: Element's mobile redirect is not skipped")
