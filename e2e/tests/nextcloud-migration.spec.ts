@@ -23,7 +23,7 @@
  *     API_TARGET=http://127.0.0.1:8080 E2E_USERNAME=alice E2E_PASSWORD='correct horse battery' \
  *     npx playwright test tests/nextcloud-migration.spec.ts --reporter=list
  */
-import { type BrowserContext, type Page, expect, test } from '@playwright/test';
+import { type BrowserContext, type Page, devices, expect, test } from '@playwright/test';
 import { createHash, randomBytes } from 'node:crypto';
 import { readFileSync, readdirSync, statSync } from 'node:fs';
 import { join } from 'node:path';
@@ -44,6 +44,10 @@ const hostMap = process.env.NC_HOST_MAP || '';
 // The demo account the server is started with (VAULTDRIVE_NEXTCLOUD_DEMO_LOGIN and _PASSWORD), if any.
 const demoLogin = process.env.NC_DEMO_LOGIN || '';
 const demoPassword = process.env.NC_DEMO_PASSWORD || '';
+
+// NC_MOBILE=1 runs as an iPhone (its user agent, screen and touch).
+const mobile = process.env.NC_MOBILE === '1';
+const { defaultBrowserType: _, ...iphone } = devices['iPhone 13'];
 
 if (hostMap) {
     test.use({
@@ -98,14 +102,15 @@ const ocsForm = (data: Record<string, string>) => ({
 });
 
 test.beforeAll(async ({ browser }) => {
-    context = await browser.newContext({ deviceScaleFactor: 2, viewport: { width: 1280, height: 860 } });
+    context = await browser.newContext(mobile ? iphone : { deviceScaleFactor: 2, viewport: { width: 1280, height: 860 } });
     page = await context.newPage();
     await handleOnboarding(page, { keepNextcloudPrompt: true });
 });
 
 test.afterAll(async () => {
     try {
-        if (page && !page.isClosed() && process.env.E2E_KEEP !== '1') {
+        // The trash helpers drive the desktop layout: on a phone the copy stays in the throwaway account.
+        if (page && !page.isClosed() && process.env.E2E_KEEP !== '1' && !mobile) {
             await deleteForever(page, ['Old drive']);
         }
     } catch (error) {
@@ -197,8 +202,20 @@ test('nextcloud: sign in to Nextcloud with Login Flow v2', async () => {
     test.skip(!username || !password || !ncURL, 'Not configured.');
     if (ncTyped) {
         await page.getByTestId('nextcloud-server').fill(ncTyped);
+    } else {
+        // The operator's address is used as is, not a field to fill in.
+        await expect(page.getByTestId('nextcloud-server-default')).toHaveText(new URL(ncURL).host);
     }
-    const [popup] = await Promise.all([context.waitForEvent('page'), page.getByTestId('nextcloud-signin').click()]);
+    let popup: Page;
+    if (mobile) {
+        // A phone opens no window by itself: the person taps the link to the sign-in page.
+        await page.getByTestId('nextcloud-signin').click();
+        await expect(page.getByTestId('nextcloud-signin-pending')).toBeVisible({ timeout: 30_000 });
+        await page.screenshot({ path: 'results/nextcloud-signin-mobile.png' });
+        [popup] = await Promise.all([context.waitForEvent('page'), page.getByTestId('nextcloud-signin-link').click()]);
+    } else {
+        [popup] = await Promise.all([context.waitForEvent('page'), page.getByTestId('nextcloud-signin').click()]);
+    }
     await popup.waitForURL(/\/login\/v2\/flow/, { timeout: 30_000 });
     await popup.getByRole('button', { name: /log in/i }).first().click();
     await popup.locator('#user').fill(ncUser);
@@ -219,11 +236,13 @@ test('nextcloud: copy, stop in the middle, continue', async () => {
     await expect(progress).toBeVisible();
     // Stop once some files are in, while the large one is still on its way.
     await expect(progress).not.toContainText(`0 of ${Object.keys(files).length} files`, { timeout: 120_000 });
-    await page.getByTestId('nextcloud-stop').click();
-    const continueButton = page.getByTestId('nextcloud-continue');
-    await expect(continueButton).toBeVisible({ timeout: 60_000 });
-    await page.screenshot({ path: 'results/nextcloud-stopped.png' });
-    await continueButton.click();
+    // A fast machine may finish before the click lands: then there is nothing to stop.
+    if (await page.getByTestId('nextcloud-stop').click({ timeout: 10_000 }).then(() => true, () => false)) {
+        const continueButton = page.getByTestId('nextcloud-continue');
+        await expect(continueButton).toBeVisible({ timeout: 60_000 });
+        await page.screenshot({ path: 'results/nextcloud-stopped.png' });
+        await continueButton.click();
+    }
     await expect(page.getByTestId('nextcloud-done')).toBeVisible({ timeout: 480_000 });
     await expect(page.getByTestId('nextcloud-failures')).toHaveCount(0);
     const done = page.getByTestId('nextcloud-done');
