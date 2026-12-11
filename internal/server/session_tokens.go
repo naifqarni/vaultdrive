@@ -142,12 +142,17 @@ func (s *Server) rotateSession(ctx context.Context, table, uid, presented string
 		}
 		// Lifetimes: refreshing cannot keep a session alive past its
 		// absolute lifetime (security review, finding 7), nor revive one
-		// that has not been used for the idle timeout.
-		if time.Unix(created, 0).Add(s.sessionMaxAge()).Before(now) {
+		// that has not been used for the idle timeout. An organization can
+		// shorten both (org_sessions.go).
+		maxAge, idle, lastSeen, err := s.refreshLimits(ctx, tx, table, uid)
+		if err != nil {
+			return err
+		}
+		if time.Unix(created, 0).Add(maxAge).Before(now) {
 			res = refreshExpired
 			return nil
 		}
-		if time.Unix(max(created, rotatedAt), 0).Add(s.sessionIdle()).Before(now) {
+		if time.Unix(max(created, rotatedAt, lastSeen), 0).Add(idle).Before(now) {
 			res = refreshIdle
 			return nil
 		}

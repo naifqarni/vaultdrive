@@ -93,9 +93,10 @@ func (s *Server) authenticate(c *ctx) error {
 	// One read: the session, its previous token pair, and its limit.
 	var userID, tenantID, limit string
 	var t sessionTokens
+	var st sessionState
 	err := s.st.DB.QueryRowContext(c.Context(), `SELECT s.user_id, u.tenant_id, s.access_hash, s.access_expires, s.prev_access_hash, s.rotated_at, s.current_used,
-		COALESCE(l.kind,'') FROM sessions s JOIN users u ON u.id=s.user_id LEFT JOIN session_limits l ON l.uid=s.uid WHERE s.uid=?`, uid).
-		Scan(&userID, &tenantID, &t.accessHash, &t.accessExpires, &t.prevAccessHash, &t.rotatedAt, &t.currentUsed, &limit)
+		s.created, s.last_seen, COALESCE(l.kind,'') FROM sessions s JOIN users u ON u.id=s.user_id LEFT JOIN session_limits l ON l.uid=s.uid WHERE s.uid=?`, uid).
+		Scan(&userID, &tenantID, &t.accessHash, &t.accessExpires, &t.prevAccessHash, &t.rotatedAt, &t.currentUsed, &st.created, &st.lastSeen, &limit)
 	if errors.Is(err, sql.ErrNoRows) {
 		return unauthorized
 	}
@@ -105,6 +106,11 @@ func (s *Server) authenticate(c *ctx) error {
 	ok, current := t.checkAccess(token, store.Now())
 	if !ok {
 		return unauthorized
+	}
+	// The organization's session rules (org_sessions.go).
+	st.rotatedAt = t.rotatedAt
+	if err := s.checkSessionPolicy(c, uid, userID, tenantID, st); err != nil {
+		return err
 	}
 	if current {
 		s.markUsed(c.Context(), "sessions", uid, t)
