@@ -38,6 +38,7 @@ func (s *Server) docsRoutes() {
 		s.docsSecret = secret
 	}
 	s.rts = rts.NewHub(docsBackend{s}, s.log)
+	s.rts.Check = s.docsCheck
 
 	s.handle("GET /docs/recent", true, s.recentDocuments)
 
@@ -167,25 +168,68 @@ func (c *ctx) document(want int) (*docAccess, error) {
 	if err != nil {
 		return nil, err
 	}
-	l, err := a.link(s.st.DB, c.r.PathValue("linkID"), permRead)
+	l, perms, err := s.documentRights(a, c.r.PathValue("linkID"))
 	if err != nil {
 		return nil, err
-	}
-	if !isDocument(l) || l.State == stateDraft {
-		return nil, errNotFound
-	}
-	perms, err := a.perms(s.st.DB, l.ID)
-	if err != nil {
-		return nil, err
-	}
-	if l.State != stateActive {
-		perms &= permRead // a trashed document opens read-only
 	}
 	if perms&want != want {
 		return nil, errf(http.StatusUnprocessableEntity, codeNotAllowed, "You do not have permission to do this")
 	}
 	d.a, d.l, d.perms, d.doc = a, l, perms, rts.Doc{VolumeID: volumeID, LinkID: l.ID}
 	return d, nil
+}
+
+// documentRights finds a document through a and says what a may do with it.
+func (s *Server) documentRights(a *access, linkID string) (*link, int, error) {
+	l, err := a.link(s.st.DB, linkID, permRead)
+	if err != nil {
+		return nil, 0, err
+	}
+	if !isDocument(l) || l.State == stateDraft {
+		return nil, 0, errNotFound
+	}
+	perms, err := a.perms(s.st.DB, l.ID)
+	if err != nil {
+		return nil, 0, err
+	}
+	if l.State != stateActive {
+		perms &= permRead // a trashed document opens read-only
+	}
+	return l, perms, nil
+}
+
+// docsCheck reads again what a real-time connection token was issued for:
+// that its session still exists (not signed out, the user not suspended or
+// deleted; for a public-link visitor, the link not revoked or expired) and
+// what the holder may do with the document now. The relay asks when a
+// connection opens and regularly while it stays open (rts.Hub.Check), so a
+// connection does not outlive the rights behind it.
+func (s *Server) docsCheck(claims *rts.Claims) (int, error) {
+	if !s.sessionAlive(claims.SessionUID) {
+		return 0, rts.ErrRevoked
+	}
+	var a *access
+	var err error
+	if claims.ShareURLID != "" {
+		a, err = s.publicAccessIn(s.st.DB, claims.ShareURLID, claims.VolumeID)
+	} else {
+		a, err = s.volumeAccess(claims.UserID, claims.VolumeID)
+	}
+	if err == nil {
+		var l *link
+		var perms int
+		if l, perms, err = s.documentRights(a, claims.LinkID); err == nil {
+			if l.ID != claims.LinkID || perms&permRead != permRead {
+				return 0, rts.ErrRevoked
+			}
+			return perms, nil
+		}
+	}
+	var refused *apiError
+	if errors.As(err, &refused) {
+		return 0, rts.ErrRevoked
+	}
+	return 0, err
 }
 
 // --- storage of commits and updates (the relay's backend) ---
@@ -548,7 +592,7 @@ func (s *Server) realtimeToken(c *ctx) (J, error) {
 		return nil, errf(http.StatusUnprocessableEntity, codeCommitIDOutOfSync, "The commit is not the latest")
 	}
 	token := rts.SignToken(s.docsSecret, rts.Claims{VolumeID: d.doc.VolumeID, LinkID: d.doc.LinkID, CommitID: latest,
-		Permissions: d.perms, UserID: d.userID, ShareURLID: d.urlID})
+		Permissions: d.perms, UserID: d.userID, ShareURLID: d.urlID, SessionUID: c.uid})
 	wsBase := strings.Replace(strings.Replace(c.baseURL(), "https://", "wss://", 1), "http://", "ws://", 1)
 	return J{"ValetToken": J{
 		"Token":       token,

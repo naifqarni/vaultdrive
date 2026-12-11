@@ -35,7 +35,17 @@ const (
 	maxUpdateSize                               = 2_000_000 // RTSConfig.MAX_DU_SIZE
 	defaultCommitInterval                       = 30 * time.Second
 	defaultCommitThreshold                      = 100
+	// How often a connection's rights are read again, so that someone whose
+	// access was taken away, or who signed out, stops receiving updates, and
+	// how old that reading may be when the connection sends updates.
+	DefaultRecheckInterval = 30 * time.Second
+	DefaultWriteRecheck    = 5 * time.Second
+	maxFailedChecks        = 5 // rights checks in a row that may fail to answer
 )
+
+// ErrRevoked is what Hub.Check returns when the holder of a token may no
+// longer open the document at all, or their session has ended.
+var ErrRevoked = errors.New("rts: access revoked")
 
 // Doc names a document: a file link in a volume.
 type Doc struct{ VolumeID, LinkID string }
@@ -65,6 +75,20 @@ type Hub struct {
 	// CommitThreshold commits as soon as this many updates are pending.
 	CommitThreshold int
 
+	// Check reads the rights behind a connection's token again and returns
+	// the permissions the holder has now, or ErrRevoked when they may not
+	// read the document any more (or their session ended). It is asked when
+	// a connection opens, every RecheckInterval while it is open, and before
+	// taking updates when the last reading is older than WriteRecheck. A
+	// connection that lost read access is closed as unauthorized (the editor
+	// does not reconnect); one that lost write access is closed with "read
+	// only mode required" (the editor reopens read-only). Any other error
+	// leaves the connection as it is until the next check, five times in a
+	// row at most. Nil: never checked again.
+	Check           func(*Claims) (int, error)
+	RecheckInterval time.Duration
+	WriteRecheck    time.Duration
+
 	mu    sync.Mutex
 	rooms map[Doc]*room
 }
@@ -72,7 +96,8 @@ type Hub struct {
 // NewHub creates a hub.
 func NewHub(b Backend, log *slog.Logger) *Hub {
 	return &Hub{backend: b, log: log, rooms: map[Doc]*room{},
-		CommitInterval: defaultCommitInterval, CommitThreshold: defaultCommitThreshold}
+		CommitInterval: defaultCommitInterval, CommitThreshold: defaultCommitThreshold,
+		RecheckInterval: DefaultRecheckInterval, WriteRecheck: DefaultWriteRecheck}
 }
 
 type room struct {
@@ -93,6 +118,11 @@ type conn struct {
 	cancel context.CancelFunc
 	closed sync.Once
 	done   chan struct{} // closed once a close this side started has finished
+
+	authMu  sync.Mutex // guards the fields below
+	checked time.Time  // when the rights were last read
+	failed  int        // checks in a row that failed to answer
+	revoked bool
 }
 
 func newConnID() string {
@@ -120,6 +150,47 @@ func (c *conn) close(code websocket.StatusCode, reason string) {
 			close(c.done)
 		}()
 	})
+}
+
+// recheck reads the connection's rights again if they were last read more
+// than maxAge ago, and reports whether the connection may go on. One that may
+// no longer read the document, or that connected with write access it no
+// longer has, is closed.
+func (h *Hub) recheck(c *conn, maxAge time.Duration) bool {
+	if h.Check == nil {
+		return true
+	}
+	c.authMu.Lock()
+	defer c.authMu.Unlock()
+	if c.revoked {
+		return false
+	}
+	now := time.Now()
+	if !c.checked.IsZero() && now.Sub(c.checked) < maxAge {
+		return true
+	}
+	perms, err := h.Check(c.claims)
+	if err != nil && !errors.Is(err, ErrRevoked) {
+		// Such as a busy database: asked again next time. Not for ever: a
+		// connection whose rights cannot be read is closed.
+		if c.failed++; c.failed < maxFailedChecks && !c.checked.IsZero() {
+			h.log.Warn("rts rights check", "err", err)
+			return true
+		}
+		err = ErrRevoked
+	}
+	c.checked, c.failed = now, 0
+	switch {
+	case err != nil:
+		c.revoked = true
+		c.close(CloseUnauthorized, "Access to the document changed")
+		return false
+	case c.claims.CanWrite() && perms&2 == 0:
+		c.revoked = true
+		c.close(CloseReadOnlyRequired, "Read only mode required")
+		return false
+	}
+	return true
 }
 
 func serverEvent(typ int, content any) *Event {
@@ -163,6 +234,10 @@ func (h *Hub) Serve(w http.ResponseWriter, r *http.Request, claims *Claims) {
 		}
 	}()
 
+	// The token may be up to TokenTTL old: read the rights behind it now.
+	if !h.recheck(c, 0) {
+		return
+	}
 	doc := Doc{claims.VolumeID, claims.LinkID}
 	rm, err := h.join(doc, c)
 	if err != nil {
@@ -177,7 +252,7 @@ func (h *Hub) Serve(w http.ResponseWriter, r *http.Request, claims *Claims) {
 	}
 	defer h.leave(rm, c)
 
-	go c.writeLoop(ctx)
+	go h.writeLoop(ctx, c)
 	for {
 		typ, data, err := ws.Read(ctx)
 		if err != nil {
@@ -197,6 +272,9 @@ func (h *Hub) Serve(w http.ResponseWriter, r *http.Request, claims *Claims) {
 				c.close(CloseReadOnlyRequired, "Read only mode required")
 				return
 			}
+			if !h.recheck(c, h.WriteRecheck) {
+				return
+			}
 			if err := rm.updates(c, msg.Updates); err != nil {
 				if errors.Is(err, errTooBig) {
 					c.close(CloseMaxDUSize, "Document update too large")
@@ -213,13 +291,17 @@ func (h *Hub) Serve(w http.ResponseWriter, r *http.Request, claims *Claims) {
 	}
 }
 
-func (c *conn) writeLoop(ctx context.Context) {
+func (h *Hub) writeLoop(ctx context.Context, c *conn) {
 	ping := time.NewTicker(pingInterval)
 	defer ping.Stop()
+	recheck := time.NewTicker(h.RecheckInterval)
+	defer recheck.Stop()
 	for {
 		select {
 		case <-ctx.Done():
 			return
+		case <-recheck.C:
+			h.recheck(c, 0)
 		case msg := <-c.out:
 			wctx, cancel := context.WithTimeout(ctx, writeTimeout)
 			err := c.ws.Write(wctx, websocket.MessageBinary, msg)
