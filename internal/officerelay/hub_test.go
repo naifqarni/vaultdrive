@@ -371,6 +371,23 @@ func TestOfficeRecheck(t *testing.T) {
 		t.Fatalf("after a failed check: asked %d, closed %q", asked, closedWith)
 	}
 	next(t, a)
+	// But not for ever: after five checks in a row with no answer the
+	// connection is closed.
+	f := newConn("f", true)
+	fclosed := ""
+	f.check, f.checked = check, clk.Now()
+	f.drop = func(reason string) { fclosed = reason }
+	for i := 1; i <= maxFailedChecks; i++ {
+		if ok := h.recheck(f, 0); ok != (i < maxFailedChecks) {
+			t.Fatalf("failed check %d: goes on %v", i, ok)
+		}
+	}
+	if fclosed != closeRevoked {
+		t.Fatalf("after failed checks: closed %q", fclosed)
+	}
+	mu.Lock()
+	asked = 1
+	mu.Unlock()
 	// An editor who may no longer write: the edit and the checkpoint are
 	// dropped, the connection closed, and nothing more is taken from it.
 	set(false, nil)

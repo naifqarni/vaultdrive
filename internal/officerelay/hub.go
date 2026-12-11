@@ -46,6 +46,7 @@ const (
 	DefaultWriteRecheck    = 5 * time.Second
 	maxRevLength           = 256
 	sendQueue              = 256
+	maxFailedChecks        = 5 // rights checks in a row that may fail to answer
 )
 
 // Error codes sent as {"t":"error","code":...}.
@@ -72,7 +73,8 @@ type Session struct {
 	// file, or ErrRevoked when they may not even read it (or signed out).
 	// The connection is closed when either differs from what it started
 	// with; the editor then reopens the file. Any other error leaves the
-	// connection as it is until the next check. Nil: never checked again.
+	// connection as it is until the next check, five times in a row at
+	// most. Nil: never checked again.
 	Check func() (write bool, err error)
 	// ValidRev reports whether rev names a stored revision of this file. A
 	// checkpoint with any other revision is refused, so that no editor can
@@ -166,6 +168,7 @@ type conn struct {
 	validRev func(string) bool
 	authMu   sync.Mutex // guards the rest
 	checked  time.Time  // when check last answered
+	failed   int        // checks in a row that could not be answered
 	revoked  bool
 }
 
@@ -209,9 +212,14 @@ func (h *Hub) recheck(c *conn, maxAge time.Duration) bool {
 	}
 	write, err := c.check()
 	if err != nil && !errors.Is(err, ErrRevoked) {
-		return true // such as a busy database: asked again next time
+		// Such as a busy database: asked again next time. Not for ever: a
+		// connection whose rights cannot be read is closed.
+		if c.failed++; c.failed < maxFailedChecks {
+			return true
+		}
+		err = ErrRevoked
 	}
-	c.checked = now
+	c.checked, c.failed = now, 0
 	if err != nil || write != c.m.Write {
 		c.revoked = true
 		c.close(closeRevoked)
