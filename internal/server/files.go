@@ -205,6 +205,9 @@ func (s *Server) createDraftFile(c *ctx) (J, error) {
 	if err := s.intendedSizeFits(s.st.DB, volumeID, req.IntendedUploadSize); err != nil {
 		return nil, err
 	}
+	if err := s.requireDriveKeysIn(c, volumeID, req.NodeKey); err != nil {
+		return nil, err
+	}
 	var linkID, revisionID string
 	err = s.st.TxContext(c.Context(), func(tx *sql.Tx) error {
 		if err := a.need(tx, req.ParentLinkID, permWrite); err != nil {
@@ -987,6 +990,13 @@ func (s *Server) smallUpload(c *ctx, newFile bool) (J, error) {
 			if err := checkLengths(meta); err != nil {
 				cleanup()
 				return nil, err
+			}
+			// A new file brings a new node key (crypto_profile.go).
+			if newFile && meta.NodeKey != "" {
+				if err := s.requireDriveKeysIn(c, volumeID, meta.NodeKey); err != nil {
+					cleanup()
+					return nil, err
+				}
 			}
 			continue
 		}

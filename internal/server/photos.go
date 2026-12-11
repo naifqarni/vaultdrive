@@ -777,6 +777,9 @@ func (s *Server) createPhotoVolume(c *ctx) (J, error) {
 		ln.NodePassphrase == "" || ln.NodePassphraseSignature == "" || ln.NodeHashKey == "" {
 		return nil, errBadInput
 	}
+	if err := s.requireDriveKeys(c, sh.Key, ln.NodeKey); err != nil {
+		return nil, err
+	}
 	var email, keyID string
 	err := s.st.DB.QueryRow(`SELECT a.email, k.id FROM addresses a JOIN address_keys k ON k.address_id=a.id AND k.is_primary=1
 		WHERE a.id=? AND a.user_id=? ORDER BY k.key_version DESC LIMIT 1`, sh.AddressID, c.userID).Scan(&email, &keyID)
@@ -1531,6 +1534,9 @@ func (s *Server) createAlbum(c *ctx) (J, error) {
 		l.NodeKey == "" || l.NodeHashKey == "" {
 		return nil, errBadInput
 	}
+	if err := s.requireDriveKeysIn(c, volumeID, l.NodeKey); err != nil {
+		return nil, err
+	}
 	root, err := volumeRoot(s.st.DB, volumeID)
 	if err != nil {
 		return nil, err
@@ -1556,6 +1562,9 @@ func (s *Server) createAlbumV3(c *ctx) (J, error) {
 	}
 	if req.ParentLinkID == "" || req.NodeKey == "" || req.Name == "" || req.NameHash == "" {
 		return nil, errBadInput
+	}
+	if err := s.requireDriveKeysIn(c, volumeID, req.NodeKey); err != nil {
+		return nil, err
 	}
 	return s.insertAlbum(volumeID, req.ParentLinkID, &newAlbum{Name: req.Name, Hash: req.NameHash, NodeKey: req.NodeKey,
 		XAttr: optStr(req.XAttr)})
