@@ -16,6 +16,7 @@ import (
 
 	"github.com/naifqarni/vaultdrive/internal/account"
 	"github.com/naifqarni/vaultdrive/internal/server"
+	"github.com/naifqarni/vaultdrive/internal/store"
 )
 
 // fakeDNS answers the custom-domain DNS check.
@@ -96,6 +97,7 @@ type orgDomainSetup struct {
 	mails          fakeMailer
 	alice, mallory *client
 	acme, rival    string // organization IDs
+	st             *store.Store
 }
 
 func newOrgDomainSetup(t *testing.T) *orgDomainSetup {
@@ -103,7 +105,7 @@ func newOrgDomainSetup(t *testing.T) *orgDomainSetup {
 	dns := &fakeDNS{addrs: map[string][]string{"drive.vault.test": {"203.0.113.5", "2001:db8::5"}}, cname: map[string]string{}}
 	mails := make(fakeMailer, 8)
 	c, st, _, admin := newAdminServer(t, server.Config{PublicURL: "https://drive.vault.test", Resolver: dns, Mailer: mails, SignupQuota: 1 << 20})
-	s := &orgDomainSetup{c: c, admin: admin, dns: dns, mails: mails, alice: c, mallory: c.as("", "")}
+	s := &orgDomainSetup{c: c, admin: admin, dns: dns, mails: mails, alice: c, mallory: c.as("", ""), st: st}
 	for _, u := range []struct {
 		c                *client
 		name, email, org string

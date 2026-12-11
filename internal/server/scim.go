@@ -223,7 +223,17 @@ type scimCtx struct {
 	*ctx
 	orgID  string
 	domain string // the organization's single sign-on domain
-	base   string
+	// byRealm: the provider is matched by realm, with no domain; any
+	// address no other organization's domain claims is the provider's.
+	byRealm      bool
+	realmDomains []string
+	base         string
+}
+
+// ownsAddress reports whether the organization's provider speaks for an
+// address (sso.go, ssoAddressAllowed).
+func (c *scimCtx) ownsAddress(q querier, email string) (bool, error) {
+	return ssoAddressAllowed(q, ssoProvider{orgID: c.orgID, domain: c.domain, byRealm: c.byRealm, realmDomains: c.realmDomains}, email)
 }
 
 // scimRoute registers a SCIM route: bearer token instead of a session, and
@@ -270,16 +280,19 @@ func (s *Server) scimAuth(c *ctx) (*scimCtx, error) {
 	}
 	hash := hashToken(token)
 	sc := &scimCtx{ctx: c, base: c.scimBaseURL()}
-	var stored string
-	err := s.st.DB.QueryRowContext(c.Context(), `SELECT t.org_id, t.token_hash, COALESCE(p.domain,'') FROM scim_tokens t
-		LEFT JOIN sso_providers p ON p.org_id=t.org_id WHERE t.token_hash=? AND t.enabled=1`, hash).Scan(&sc.orgID, &stored, &sc.domain)
+	var stored, match, domains string
+	err := s.st.DB.QueryRowContext(c.Context(), `SELECT t.org_id, t.token_hash, COALESCE(p.domain,''), COALESCE(p.match_by,''), COALESCE(p.realm_domains,'') FROM scim_tokens t
+		LEFT JOIN sso_providers p ON p.org_id=t.org_id WHERE t.token_hash=? AND t.enabled=1`, hash).Scan(&sc.orgID, &stored, &sc.domain, &match, &domains)
+	if match == ssoMatchRealm {
+		sc.byRealm, sc.domain, sc.realmDomains = true, "", strings.Fields(domains)
+	}
 	if errors.Is(err, sql.ErrNoRows) || (err == nil && subtle.ConstantTimeCompare([]byte(stored), []byte(hash)) != 1) {
 		return nil, unauthorized
 	}
 	if err != nil {
 		return nil, err
 	}
-	if sc.domain == "" {
+	if sc.domain == "" && !sc.byRealm {
 		return nil, scimErr(http.StatusForbidden, "", "Single sign-on is not set up for this organization")
 	}
 	return sc, nil
@@ -353,7 +366,7 @@ func (c *scimCtx) sync(tx *sql.Tx) error {
 			rows.Close()
 			return err
 		}
-		if _, domain, ok := cutLastAt(m.email); ok && strings.EqualFold(domain, c.domain) {
+		if onProviderDomain(ssoProvider{domain: c.domain, byRealm: c.byRealm, realmDomains: c.realmDomains}, m.email) {
 			list = append(list, m)
 		}
 	}
@@ -568,7 +581,15 @@ func (s *Server) scimCreateUser(c *scimCtx) (int, any, error) {
 	if !ok || local == "" || len(email) > 254 || strings.ContainsAny(email, " \t\r\n<>\"") {
 		return 0, nil, scimErr(http.StatusBadRequest, "invalidValue", "userName must be the user's email address")
 	}
-	if !strings.EqualFold(domain, c.domain) {
+	if c.byRealm {
+		owned, err := c.ownsAddress(c.s.st.DB, email)
+		if err != nil {
+			return 0, nil, err
+		}
+		if !owned {
+			return 0, nil, scimErr(http.StatusBadRequest, "invalidValue", "userName must be an address on one of the organization's sign-in domains, and not on one that another organization signs in")
+		}
+	} else if !strings.EqualFold(domain, c.domain) {
 		return 0, nil, scimErr(http.StatusBadRequest, "invalidValue", "userName must be an address on "+c.domain+", the organization's single sign-on domain")
 	}
 	now := store.Now()

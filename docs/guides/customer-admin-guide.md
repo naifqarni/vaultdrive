@@ -58,6 +58,24 @@ way you can always get in, even if the sign-in service is down.
 Manage people in the Drive web app, under **Settings, Organization, Users**. Your
 sign-in console follows automatically, so you rarely need to open it.
 
+### If your company already has its own realm
+
+If your people already sign in to your other apps with a realm you run in our Keycloak, we
+attach that realm to Drive instead of making a new one. Then:
+
+- **You manage people in your realm's console, not in Drive.** Add someone there, with their
+  email address, and they get their own Drive the first time they sign in at
+  `https://drive.<your name>.<our domain>`. Disable or delete them there, and they are signed
+  out of Drive within a minute. Drive's Users page never changes your realm.
+- **Two-factor** and password rules are set in your realm's console.
+- **Administrators:** if we set an admin group for you (such as `drive-admins`), everyone in
+  that group becomes an administrator of your organization in Drive within a minute, and stops
+  being one when they leave it. A new administrator still needs the organization's key: give it
+  to them from **Settings, Organization, Users**, on their row. Your files are end-to-end
+  encrypted, so we cannot give it for you.
+- When we detach the realm, or your organization is closed, your realm and its users stay as
+  they are. Only Drive's client is removed from it.
+
 ### Adding someone
 
 Click **Add user** and enter their work address.

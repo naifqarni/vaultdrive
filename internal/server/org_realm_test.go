@@ -46,6 +46,8 @@ type fakeRealm struct {
 	smtp      J
 	// emails are the "choose your password" emails sent, by user ID.
 	emails []fakeKCEmail
+	// groups are the realm's top-level groups: their members' user IDs.
+	groups map[string][]string
 }
 
 type fakeKCEmail struct {
@@ -147,6 +149,36 @@ func (k *fakeKeycloak) serve(w http.ResponseWriter, r *http.Request) {
 	}
 	rest := p[3:]
 	switch {
+	case len(rest) == 0 && r.Method == "GET":
+		send(200, J{"realm": p[2], "enabled": true})
+	case len(rest) == 2 && rest[0] == "clients" && r.Method == "DELETE":
+		if _, ok := rm.clients[rest[1]]; !ok {
+			send(404, nil)
+			return
+		}
+		delete(rm.clients, rest[1])
+		send(204, nil)
+	case len(rest) == 1 && rest[0] == "groups" && r.Method == "GET":
+		var list []J
+		for name := range rm.groups {
+			if name == r.URL.Query().Get("search") {
+				list = append(list, J{"id": "group-" + name, "name": name})
+			}
+		}
+		send(200, list)
+	case len(rest) == 3 && rest[0] == "groups" && rest[2] == "members":
+		ids, ok := rm.groups[strings.TrimPrefix(rest[1], "group-")]
+		if !ok {
+			send(404, nil)
+			return
+		}
+		var list []keycloak.User
+		for _, id := range ids {
+			if u, ok := rm.users[id]; ok {
+				list = append(list, u.User)
+			}
+		}
+		send(200, list)
 	case len(rest) == 0 && r.Method == "DELETE":
 		delete(k.realms, p[2])
 		send(204, nil)
@@ -187,6 +219,12 @@ func (k *fakeKeycloak) serve(w http.ResponseWriter, r *http.Request) {
 			send(200, J{"alias": "CONFIGURE_TOTP", "defaultAction": rm.twoFactor})
 		}
 	case len(rest) == 1 && rest[0] == "clients" && r.Method == "POST":
+		for _, c := range rm.clients {
+			if c["clientId"] == body["clientId"] {
+				send(409, J{"errorMessage": "Client vaultdrive already exists"})
+				return
+			}
+		}
 		id := k.id()
 		body["id"] = id
 		rm.clients[id] = body

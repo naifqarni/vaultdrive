@@ -461,20 +461,33 @@ async function ssoControl(o, box) {
   const cur = res.SSO || {};
   const field = (label, value, placeholder, type) => el("input", { type: type || "text", value: value || "", placeholder, "aria-label": label, size: "28" });
   const domain = field("Email domain", cur.Domain, "example.com");
+  const realmDomains = field("Email domains the realm signs in", (cur.RealmDomains || []).join(" "), "gmail.com outlook.com");
+  const matchBy = el("select", { "aria-label": "Match people by" },
+    el("option", { value: "domain" }, "by email domain, anywhere"),
+    el("option", { value: "realm" }, "on its own web address only"));
+  matchBy.value = cur.MatchBy || "domain";
+  const showMatch = () => { domain.hidden = matchBy.value === "realm"; realmDomains.hidden = matchBy.value !== "realm"; };
+  matchBy.addEventListener("change", showMatch);
+  showMatch();
   const issuer = field("Issuer URL", cur.Issuer, "https://keycloak.example.com/realms/acme");
   issuer.style.minWidth = "22rem";
   const client = field("Client ID", cur.ClientID, "client ID");
   const secret = field("Client secret", "", res.SSO ? "unchanged" : "client secret", "password");
   secret.setAttribute("autocomplete", "off");
   const save = (enabled) => run(async () => {
-    await api("PUT", path, { Domain: domain.value, Issuer: issuer.value, ClientID: client.value, ClientSecret: secret.value, Enabled: enabled });
+    const byRealm = matchBy.value === "realm";
+    await api("PUT", path, { MatchBy: matchBy.value, Domain: byRealm ? "" : domain.value, RealmDomains: byRealm ? realmDomains.value : "",
+      Issuer: issuer.value, ClientID: client.value, ClientSecret: secret.value, Enabled: enabled });
     await load();
   });
-  const status = !res.SSO ? "Not set up." : (cur.Enabled ? "On" : "Off") + " for addresses on " + cur.Domain + " · " + cur.Members + " users sign in this way.";
+  const who = cur.MatchBy === "realm"
+    ? "addresses on " + (cur.RealmDomains || []).join(", ") + ", on the organization's own web address"
+    : "addresses on " + cur.Domain;
+  const status = !res.SSO ? "Not set up." : (cur.Enabled ? "On" : "Off") + " for " + who + " · " + cur.Members + " users sign in this way.";
   box.replaceChildren(
     el("div", {}, el("strong", {}, "Single sign-on"), " ", el("span", { class: "sub" }, status)),
     el("form", { class: "row", onsubmit: (ev) => { ev.preventDefault(); save(true); } },
-      domain, issuer, client, secret,
+      matchBy, domain, realmDomains, issuer, client, secret,
       el("button", { type: "submit" }, res.SSO && cur.Enabled ? "Save" : "Turn on"),
       res.SSO && cur.Enabled ? el("button", { type: "button", onclick: () => save(false) }, "Turn off") : null,
       res.SSO ? el("button", { type: "button", class: "danger", onclick: () => run(async () => { await api("DELETE", path); await load(); }) }, "Remove") : null),
@@ -522,13 +535,15 @@ async function realmControl(o, box, ssoBox) {
         domain, realm, adminEmail,
         el("label", { class: "check" }, twoFactor, el("span", {}, "Two-factor for everyone")),
         el("button", { type: "submit" }, "Create realm")),
+      attachForm(o, path, box, ssoBox, out),
       out);
     return;
   }
   const r = res.Realm;
   const synced = r.SyncTime ? "synced " + when(r.SyncTime) : "not synced yet";
   const status = el("span", { class: "sub" + (r.SyncError ? " bad" : "") },
-    "Realm " + r.Name + " · " + r.Members + " people signed in through it · " + r.Deactivated + " deactivated · " + synced +
+    (r.Attached ? "The customer's own realm " : "Realm ") + r.Name + " · " + r.Members + " people signed in through it · " + r.Deactivated + " deactivated · " +
+    (r.AdminGroup ? "administrators: group " + r.AdminGroup + " (" + r.GroupAdmins + ") · " : "") + synced +
     (r.SyncError ? " · last sync failed: " + r.SyncError : ""));
   const out = el("div", {});
   const resetEmail = el("input", { type: "email", class: "wide", placeholder: "admin@" + ((o.Owner || "").split("@")[1] || "acme.com"), "aria-label": "Administrator's email" });
@@ -539,11 +554,12 @@ async function realmControl(o, box, ssoBox) {
       r.ConsoleURL ? el("a", { href: r.ConsoleURL, target: "_blank", rel: "noopener" }, "Open the realm's console") : null,
       el("button", { type: "button", onclick: () => run(async () => {
         const s = await api("POST", path + "/sync");
-        out.replaceChildren(el("p", { class: "sub" }, "Synced: " + s.Deactivated + " deactivated, " + s.Reactivated + " reactivated. Sign-in addresses: " + s.RedirectURIs.join(", ")));
+        out.replaceChildren(el("p", { class: "sub" }, "Synced: " + s.Deactivated + " deactivated, " + s.Reactivated + " reactivated, " +
+          s.Promoted + " made administrators, " + s.Demoted + " no longer administrators. Sign-in addresses: " + s.RedirectURIs.join(", ")));
         await realmControl(o, box, ssoBox);
         box.append(out);
       }) }, "Sync now"),
-      r.TwoFactor !== undefined
+      r.TwoFactor !== undefined && !r.Attached
         ? el("button", { type: "button", onclick: () => run(async () => { await api("PUT", path, { TwoFactor: !r.TwoFactor }); await realmControl(o, box, ssoBox); }) },
           r.TwoFactor ? "Stop requiring two-factor" : "Require two-factor")
         : null),
@@ -557,8 +573,40 @@ async function realmControl(o, box, ssoBox) {
       await api("DELETE", path + "?confirm=" + encodeURIComponent(confirm.value));
       await load();
     }); } },
-      confirm, el("button", { type: "submit", class: "danger" }, "Delete the realm and its sign-in")),
+      confirm, el("button", { type: "submit", class: "danger" }, r.Attached ? "Detach the realm (it stays, without Drive's client)" : "Delete the realm and its sign-in")),
+    adminGroupForm(path, r, box, () => realmControl(o, box, ssoBox)),
     out);
+}
+
+// The realm group whose members are the organization's administrators.
+function adminGroupForm(path, r, box, redraw) {
+  const group = el("input", { type: "text", value: r.AdminGroup || "", placeholder: "realm group, such as drive-admins", "aria-label": "Admin group" });
+  return el("form", { class: "row", onsubmit: (ev) => { ev.preventDefault(); run(async () => {
+    await api("PUT", path, { AdminGroup: group.value });
+    await redraw();
+  }); } },
+    group, el("button", { type: "submit" }, "Set the admin group"),
+    el("span", { class: "sub" }, "Members of this group become administrators within a minute; leaving it demotes them. Empty: administrators are chosen in the web app."));
+}
+
+// Attach a realm the customer already runs in our Keycloak (for their other
+// apps too): only Drive's client is added to it.
+function attachForm(o, path, box, ssoBox, out) {
+  const realm = el("input", { type: "text", placeholder: "their realm's name", "aria-label": "Existing realm" });
+  const domains = el("input", { type: "text", class: "wide", placeholder: "email domains it signs in (gmail.com ...), or empty", "aria-label": "Realm email domains" });
+  const domain = el("input", { type: "text", placeholder: "or one domain they own", "aria-label": "Email domain they own" });
+  const group = el("input", { type: "text", placeholder: "admin group (optional)", "aria-label": "Admin group" });
+  return el("form", { class: "row", onsubmit: (ev) => { ev.preventDefault(); run(async () => {
+    const r = await api("POST", path + "/attach", { Realm: realm.value, RealmDomains: domains.value, EmailDomain: domain.value, AdminGroup: group.value });
+    out.replaceChildren(el("p", {}, "Attached " + r.Realm + ". " + (r.MatchBy === "realm"
+      ? "Its people sign in at the organization's own web address, with addresses on " + r.RealmDomains.join(", ") + "."
+      : "Its people sign in with addresses on " + r.EmailDomain + ".")));
+    run(() => ssoControl(o, ssoBox));
+    await realmControl(o, box, ssoBox);
+    box.append(out);
+  }); } },
+    el("span", { class: "sub" }, "Or attach the customer's existing realm:"),
+    realm, domains, domain, group, el("button", { type: "submit" }, "Attach realm"));
 }
 
 // The organization's watermark, as its administrators set it in the web app.

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/http"
 	"net/url"
+	"regexp"
 	"strings"
 	"time"
 
@@ -41,15 +42,123 @@ type ssoProvider struct {
 	// required: accounts on the domain that have a password are moved to
 	// the provider too (ssoConverts).
 	required bool
+	// byRealm: the provider is matched by the organization's web address,
+	// not by an email domain (match_by 'realm'); domain is then empty, and
+	// verified addresses on realmDomains sign in (ssoAddressAllowed).
+	byRealm      bool
+	realmDomains []string
 }
 
-const ssoProviderColumns = `org_id, domain, issuer, client_id, client_secret, enabled, required`
+const ssoProviderColumns = `org_id, domain, issuer, client_id, client_secret, enabled, required, match_by, realm_domains`
+
+const (
+	ssoMatchDomain = "domain"
+	ssoMatchRealm  = "realm"
+)
+
+// realmMatchDomain is what the domain column holds for a provider matched
+// by realm: unique per organization, and never an email domain (a '#' is
+// refused in any domain we are given), so no address's domain finds it.
+func realmMatchDomain(orgID string) string { return "#realm:" + orgID }
 
 func scanSSOProvider(row interface{ Scan(...any) error }) (ssoProvider, error) {
 	var p ssoProvider
-	err := row.Scan(&p.orgID, &p.domain, &p.issuer, &p.clientID, &p.clientSecret, &p.enabled, &p.required)
+	var match, domains string
+	err := row.Scan(&p.orgID, &p.domain, &p.issuer, &p.clientID, &p.clientSecret, &p.enabled, &p.required, &match, &domains)
+	if match == ssoMatchRealm {
+		p.byRealm, p.domain, p.realmDomains = true, "", strings.Fields(domains)
+	}
 	return p, err
 }
+
+// onProviderDomain reports whether an address is on one of the email
+// domains the provider signs in.
+func onProviderDomain(p ssoProvider, email string) bool {
+	_, domain, ok := cutLastAt(email)
+	if !ok {
+		return false
+	}
+	if p.byRealm {
+		for _, d := range p.realmDomains {
+			if strings.EqualFold(domain, d) {
+				return true
+			}
+		}
+		return false
+	}
+	return strings.EqualFold(domain, p.domain)
+}
+
+// ssoAddressAllowed reports whether a provider may vouch for an address
+// that is new here. A provider matched by email domain vouches for its
+// domain alone. One matched by realm vouches for the domains the operator
+// listed for it, except a domain that another organization signs in by
+// domain: that organization's provider, not this realm, speaks for those
+// addresses.
+func ssoAddressAllowed(q querier, p ssoProvider, email string) (bool, error) {
+	_, domain, ok := cutLastAt(email)
+	if !ok || !onProviderDomain(p, email) {
+		return false, nil
+	}
+	if !p.byRealm {
+		return true, nil
+	}
+	var other int
+	err := q.QueryRow(`SELECT COUNT(*) FROM sso_providers WHERE domain=? AND org_id<>? AND match_by='domain'`, strings.ToLower(domain), p.orgID).Scan(&other)
+	return other == 0, err
+}
+
+// parseRealmDomains reads the email domains of a provider matched by
+// realm: one to twenty, space or comma separated. ok is false for a bad list.
+func parseRealmDomains(list string) (domains []string, ok bool) {
+	seen := map[string]bool{}
+	for _, d := range strings.FieldsFunc(strings.ToLower(list), func(r rune) bool { return r == ' ' || r == ',' || r == '\n' || r == '\t' }) {
+		if !validEmailDomain(d) {
+			return nil, false
+		}
+		if !seen[d] {
+			seen[d] = true
+			domains = append(domains, d)
+		}
+	}
+	return domains, len(domains) > 0 && len(domains) <= 20
+}
+
+func validRealmDomains(list string) bool { _, ok := parseRealmDomains(list); return ok }
+
+// realmDomainsFree refuses email domains for a provider matched by realm
+// that another organization signs in by domain.
+func realmDomainsFree(q querier, orgID string, domains []string) error {
+	for _, d := range domains {
+		var other int
+		if err := q.QueryRow(`SELECT COUNT(*) FROM sso_providers WHERE domain=? AND org_id<>? AND match_by='domain'`, d, orgID).Scan(&other); err != nil {
+			return err
+		}
+		if other > 0 {
+			return adminErr(http.StatusConflict, "Another organization signs in addresses on "+d)
+		}
+	}
+	return nil
+}
+
+// domainListedByRealm reports whether another organization's provider
+// matched by realm lists an email domain: an organization taking that
+// domain by domain would cut off that organization's new members.
+func domainListedByRealm(q querier, orgID, domain string) (bool, error) {
+	var n int
+	err := q.QueryRow(`SELECT COUNT(*) FROM sso_providers WHERE org_id<>? AND match_by='realm' AND (' ' || realm_domains || ' ') LIKE ?`,
+		orgID, "% "+domain+" %").Scan(&n)
+	return n > 0, err
+}
+
+// validEmailDomain checks a domain the operator gives for sign-in.
+func validEmailDomain(domain string) bool {
+	return len(domain) <= 253 && emailDomainRe.MatchString(domain)
+}
+
+// emailDomainRe: lower-case ASCII labels (internationalized domains in
+// their xn-- form), at least two.
+var emailDomainRe = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)+$`)
 
 // ssoProviderFor finds the enabled provider for an email address's domain.
 func ssoProviderFor(q querier, email string) (ssoProvider, bool, error) {
@@ -57,7 +166,7 @@ func ssoProviderFor(q querier, email string) (ssoProvider, bool, error) {
 	if !ok {
 		return ssoProvider{}, false, nil
 	}
-	p, err := scanSSOProvider(q.QueryRow(`SELECT `+ssoProviderColumns+` FROM sso_providers WHERE domain=? AND enabled=1`, strings.ToLower(domain)))
+	p, err := scanSSOProvider(q.QueryRow(`SELECT `+ssoProviderColumns+` FROM sso_providers WHERE domain=? AND enabled=1 AND match_by='domain'`, strings.ToLower(domain)))
 	if errors.Is(err, sql.ErrNoRows) {
 		return p, false, nil
 	}
@@ -70,7 +179,7 @@ func ssoProviderFor(q querier, email string) (ssoProvider, bool, error) {
 // and it is not the organization's owner, who keeps a password so that a
 // broken provider cannot lock the organization out.
 func ssoConverts(q querier, p ssoProvider, userID, email string) (bool, error) {
-	if _, domain, ok := cutLastAt(email); !p.required || !ok || !strings.EqualFold(domain, p.domain) {
+	if !p.required || !onProviderDomain(p, email) {
 		return false, nil
 	}
 	var member int
@@ -104,7 +213,7 @@ func (s *Server) passwordRefusedBySSO(q querier, userID string) (bool, error) {
 		if err := rows.Scan(&email); err != nil {
 			return false, err
 		}
-		if _, domain, ok := cutLastAt(email); ok && strings.EqualFold(domain, p.domain) {
+		if onProviderDomain(p, email) {
 			return true, nil
 		}
 	}
@@ -302,9 +411,18 @@ func (s *Server) ssoCallback(c *ctx) {
 		return
 	}
 	email := strings.ToLower(strings.TrimSpace(claims.Email))
-	if _, domain, ok := cutLastAt(email); !ok || !strings.EqualFold(domain, p.domain) || !claims.emailVerified() {
+	allowed, err := ssoAddressAllowed(s.st.DB, p, email)
+	if err != nil {
+		s.writeErr(c.w, c.r, err)
+		return
+	}
+	if !allowed || !claims.emailVerified() {
 		s.m.signIns.With("sso_rejected").Inc()
-		s.ssoFail(c, http.StatusForbidden, "The identity provider did not confirm an email address on "+p.domain+" for you. Tell your administrator.")
+		msg := "The identity provider did not confirm an email address on " + p.domain + " for you. Tell your administrator."
+		if p.byRealm {
+			msg = "The identity provider did not confirm an email address this organization may sign in. Tell your administrator."
+		}
+		s.ssoFail(c, http.StatusForbidden, msg)
 		return
 	}
 	token := newToken()

@@ -45,8 +45,12 @@ func (s *Server) ssoStatus(ctx context.Context, orgID string) (J, error) {
 	if err := s.st.DB.QueryRowContext(ctx, `SELECT COUNT(*) FROM users WHERE tenant_id=? AND sso=1`, orgID).Scan(&members); err != nil {
 		return nil, err
 	}
+	match := ssoMatchDomain
+	if p.byRealm {
+		match = ssoMatchRealm
+	}
 	out["SSO"] = J{"Domain": p.domain, "Issuer": p.issuer, "ClientID": p.clientID, "Enabled": p.enabled, "Members": members,
-		"Required": p.required}
+		"Required": p.required, "MatchBy": match, "RealmDomains": orEmpty(p.realmDomains)}
 	return out, nil
 }
 
@@ -116,4 +120,11 @@ func (s *Server) putOrgSSO(c *ctx) (J, error) {
 		return nil, errf(http.StatusUnprocessableEntity, codeNotAllowed, "Single sign-on is not set up for your organization")
 	}
 	return s.ssoStatus(c.r.Context(), org.id)
+}
+
+func orEmpty(list []string) []string {
+	if list == nil {
+		return []string{}
+	}
+	return list
 }
