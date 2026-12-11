@@ -262,8 +262,45 @@ func TestCalendarSharingBetweenOrganizations(t *testing.T) {
 		t.Fatal("the linked organization's member does not have the calendar")
 	}
 
-	// The organization's sharing policy still applies.
+	// The organization's sharing policy still applies, to new invitations
+	// and to accepting one made before it changed.
+	pending, _ := alice.newCalendar("Pending")
+	alice.ok("POST", "/calendar/v1/"+pending+"/members", shareCalendarBody(addr, 96, "mallory@rival.test"))
 	alice.ok("PUT", "/core/v4/organizations/sharing-policy", J{"ExternalSharing": 2})
 	other, _ := alice.newCalendar("Internal")
 	alice.refused("POST", "/calendar/v1/"+other+"/members", shareCalendarBody(addr, 96, "mallory@rival.test"), 422, 2011)
+	mallory.refused("PUT", "/calendar/v1/"+pending+"/invitations/"+mallory.firstAddressID()+"/accept", J{"Signature": "s"}, 422, 2011)
+	alice.ok("PUT", "/core/v4/organizations/sharing-policy", J{"ExternalSharing": 0})
+
+	// Unlinking takes the calendars back, as it does Drive shares: mallory
+	// is no longer a member, her pending invitation is gone, and her apps
+	// are told. Alice's own membership is untouched.
+	latest := mallory.ok("GET", "/core/v4/events/latest", nil)["EventID"].(string)
+	links := listOf(alice.ok("GET", "/core/v4/organizations/links", nil), "Links")
+	if len(links) != 1 {
+		t.Fatalf("links: %v", links)
+	}
+	alice.ok("DELETE", "/core/v4/organizations/links/"+links[0].(J)["LinkID"].(string), nil)
+	if _, ok := mallory.calendarIDs()[calID]; ok {
+		t.Fatal("the unlinked organization's member kept the calendar")
+	}
+	mallory.refused("GET", cal, nil, 422, 2501)
+	mallory.refused("GET", cal+"/events?Start=0&End=1&Timezone=UTC&Type=0", nil, 422, 2501)
+	if inv := listOf(mallory.ok("GET", "/calendar/v1/invitations", nil), "Invitations"); len(inv) != 0 {
+		t.Fatalf("mallory's invitations after the unlink: %v", inv)
+	}
+	mallory.refused("PUT", "/calendar/v1/"+pending+"/invitations/"+mallory.firstAddressID()+"/accept", J{"Signature": "s"}, 422, 2501)
+	if n := countRows(t, st, `SELECT COUNT(*) FROM calendar_members WHERE calendar_id='`+calID+`'`); n != 1 {
+		t.Fatalf("members of the calendar after the unlink: %d", n)
+	}
+	gone := false
+	for _, e := range listOf(mallory.ok("GET", "/calendar/v6/events/"+latest, nil), "Calendars") {
+		gone = gone || (e.(J)["ID"] == calID && e.(J)["Action"] == float64(0))
+	}
+	if !gone {
+		t.Fatal("mallory's apps were not told that the calendar is gone")
+	}
+	if _, ok := alice.calendarIDs()[calID]; !ok {
+		t.Fatal("alice lost her own calendar")
+	}
 }

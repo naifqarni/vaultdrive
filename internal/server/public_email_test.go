@@ -194,6 +194,23 @@ func TestPublicLinkEmailCodes(t *testing.T) {
 	if status, res := publicLoginWith(cookie, token, password, map[string]string{"Cookie": "vd-link-" + token + "=" + grant}); status != 200 {
 		t.Fatalf("public auth with grant cookie: %d %v", status, res)
 	}
+	// The watermark routes follow the restriction: nothing for a visitor
+	// without a grant (no policy, no entry in the owner's audit log); the
+	// grant, or the link session opened with it, passes.
+	wm := "/drive/urls/" + token + "/watermark"
+	anon.refused("GET", wm, nil, 422, 200700)
+	anon.refused("POST", wm+"/events", J{"Action": "download"}, 422, 200700)
+	var views int
+	st.DB.QueryRow(`SELECT COUNT(*) FROM audit_events WHERE action IN ('drive.file_view','drive.file_download','drive.file_print')`).Scan(&views)
+	if views != 0 {
+		t.Fatalf("a visitor without a grant wrote %d audit entries", views)
+	}
+	bob.ok("GET", wm, nil)
+	bob.ok("POST", wm+"/events", J{"Action": "view"})
+	if status, _, res, _ := anon.callJSON("GET", wm, nil, map[string]string{"x-vd-link-verification": grant}); status != 200 {
+		t.Fatalf("watermark with a grant: %d %v", status, res)
+	}
+
 	// A grant is for one link only, and a made-up one is no grant.
 	if status, res := publicLoginWith(&client{t: t, base: alice.base}, token, password,
 		map[string]string{"x-vd-link-verification": "forged"}); status != 422 || code(res) != 200700 {
