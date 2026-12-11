@@ -331,6 +331,19 @@ func TestSingleSignOn(t *testing.T) {
 	}
 	admin.ok("POST", "/api/users/"+sess["UserID"].(string)+"/unsuspend", nil)
 
+	// A member the organization's administrator disabled stays out too,
+	// with an answer that says so, until enabled again.
+	var bobMember string
+	st.DB.QueryRow(`SELECT id FROM org_members WHERE user_id=?`, sess["UserID"]).Scan(&bobMember)
+	alice.ok("PUT", "/core/v4/members/"+bobMember+"/disable", nil)
+	if status, loc := idp.signInAt(t, c.base, ssoChallenge(t, anon, "bob@acme.test"), bobClaims, nil); status != 403 || loc.String() != "" {
+		t.Fatalf("a disabled member signed in through the provider: %d %v", status, loc)
+	}
+	alice.ok("PUT", "/core/v4/members/"+bobMember+"/enable", nil)
+	_, loc = idp.signInAt(t, c.base, ssoChallenge(t, anon, "bob@acme.test"), bobClaims, nil)
+	frag, _ = url.ParseQuery(loc.Fragment)
+	anon.ok("POST", "/core/v4/auth", J{"SSOResponseToken": frag.Get("token")})
+
 	// Turned off, then removed.
 	admin.ok("PUT", "/api/organizations/"+orgID+"/sso", merge(provider, J{"Enabled": false}))
 	anon.refused("POST", "/auth/v4/info", J{"Username": "bob@acme.test", "Intent": "SSO"}, 422, 8100)

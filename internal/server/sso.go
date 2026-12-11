@@ -351,11 +351,15 @@ func (s *Server) ssoUser(tx *sql.Tx, p ssoProvider, email, name string) (string,
 	var sso bool
 	err := tx.QueryRow(`SELECT u.id, u.sso FROM users u WHERE u.id IN (SELECT user_id FROM addresses WHERE email=?)`, email).Scan(&userID, &sso)
 	if err == nil {
-		var member int
-		if err := tx.QueryRow(`SELECT COUNT(*) FROM org_members WHERE org_id=? AND user_id=? AND state=1`, p.orgID, userID).Scan(&member); err != nil {
+		var state int
+		err := tx.QueryRow(`SELECT state FROM org_members WHERE org_id=? AND user_id=?`, p.orgID, userID).Scan(&state)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
 			return "", err
 		}
-		if member == 0 {
+		if err == nil && state == memberStateDisabled {
+			return "", errf(http.StatusForbidden, codeAccountSuspended, errMemberDisabled.Message+".")
+		}
+		if err != nil || state != memberStateEnabled {
 			return "", errf(http.StatusForbidden, codeNotAllowed, "This account signs in with its password, not through the identity provider.")
 		}
 		if !sso {

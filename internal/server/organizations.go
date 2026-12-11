@@ -27,10 +27,10 @@ const (
 	memberRoleMember = 1
 	memberRoleAdmin  = 2
 
-	// Member states as the clients read them. Disabled and Invited are not referenced yet.
-	memberStateDisabled = 0 //nolint:unused // protocol value, kept for reference
+	// Member states as the clients read them.
+	memberStateDisabled = 0 // signed out, and refused any new session (signInRefusal)
 	memberStateEnabled  = 1
-	memberStateInvited  = 2 //nolint:unused // protocol value, kept for reference
+	memberStateInvited  = 2 // an invitation to an existing account, not yet accepted
 
 	orgKeyNone    = 0
 	orgKeyActive  = 1

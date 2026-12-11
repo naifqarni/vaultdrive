@@ -1168,12 +1168,19 @@ func (s *Server) setMemberState(state int) handler {
 			if r.owner || r.id == org.memberID {
 				return errf(http.StatusUnprocessableEntity, codeNotAllowed, "You cannot disable yourself or the organization's owner")
 			}
+			// A pending invitation has no account to disable, and enabling
+			// it would turn it into a member with no account; withdraw it
+			// instead (DELETE /core/v4/members/{id}).
+			if !r.userID.Valid {
+				return errf(http.StatusUnprocessableEntity, codeNotAllowed, "The user has not joined yet")
+			}
 			if _, err := tx.Exec(`UPDATE org_members SET state=? WHERE id=?`, state, r.id); err != nil {
 				return err
 			}
+			// Disabled, the member is signed out everywhere and cannot sign
+			// in again until enabled (signInRefusal).
 			if state == memberStateDisabled && r.userID.Valid {
-				_, err := tx.Exec(`DELETE FROM sessions WHERE user_id=?`, r.userID.String)
-				return err
+				return endUserSessionsTx(tx, r.userID.String)
 			}
 			return nil
 		})
@@ -1347,7 +1354,7 @@ func (s *Server) revokeMemberSessions(c *ctx) (J, error) {
 		return nil, err
 	}
 	if r.userID.Valid && r.userID.String != c.userID {
-		if _, err := s.st.DB.Exec(`DELETE FROM sessions WHERE user_id=?`, r.userID.String); err != nil {
+		if err := s.st.TxContext(c.Context(), func(tx *sql.Tx) error { return endUserSessionsTx(tx, r.userID.String) }); err != nil {
 			return nil, err
 		}
 	}
