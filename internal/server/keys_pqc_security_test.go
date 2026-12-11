@@ -3,6 +3,7 @@ package server_test
 import (
 	"encoding/base64"
 	"testing"
+	"time"
 
 	"github.com/ProtonMail/gopenpgp/v2/crypto"
 	pgp3 "github.com/ProtonMail/gopenpgp/v3/crypto"
@@ -392,5 +393,93 @@ func TestDriveKeysFollowVolumeProfile(t *testing.T) {
 	}
 	if status, res := folder("cnsa", cnsa); status != 200 {
 		t.Fatalf("folder with a CNSA key: %d %v", status, res)
+	}
+}
+
+// A password change or reset only locks the user's keys again: another key
+// under the ID of an existing one is refused, so no key gets in past the
+// checks new keys go through (crypto profile, upgrade window).
+func TestPasswordChangeKeepsKeys(t *testing.T) {
+	c, _ := newAliceWith(t, server.Config{SessionRecoveryDelay: time.Nanosecond})
+	keyID := c.userKeyID()
+	k, err := c.unlockUserKey("correct horse")
+	if err != nil {
+		t.Fatal(err)
+	}
+	arm, salt := relock(t, k, "new horse")
+	other := lockPQ(t, pqKey(t, "alice@example.test"), []byte("any passphrase"))
+	change := func(key string) J {
+		return merge(J{"KeySalt": salt, "UserKeys": []J{{"ID": keyID, "PrivateKey": key}},
+			"Auth": verifierFor(t, c, "new horse")}, c.proof("correct horse"))
+	}
+	c.refused("PUT", "/core/v4/keys/private", change(other), 422, 2001)
+	if _, err := c.unlockUserKey("correct horse"); err != nil {
+		t.Fatalf("the key changed although the request was refused: %v", err)
+	}
+
+	// The same goes for a reset through account recovery.
+	c.ok("POST", "/account/v1/recovery/session", nil)
+	reset := func(key string) J {
+		return J{"UserKeys": []J{{"ID": keyID, "PrivateKey": key}}, "KeySalt": salt, "Auth": verifierFor(t, c, "new horse")}
+	}
+	c.refused("POST", "/account/v1/recovery/session/consume", reset(other), 422, 2001)
+	c.ok("POST", "/account/v1/recovery/session/consume", reset(arm))
+	if _, err := c.unlockUserKey("new horse"); err != nil {
+		t.Fatalf("unlock after the reset: %v", err)
+	}
+}
+
+// A copy keeps the keys of what is copied. Into another volume it is held to
+// the profile new keys must meet there; inside one volume it is not.
+func TestCopyFollowsVolumeProfile(t *testing.T) {
+	base, st, _ := newServerWith(t, server.Config{})
+	alice := newPerson(t, st, base, "alice", "alice@acme.test")
+	giveOrgKey(t, alice, "password alice", "Acme")
+	bob := newPerson(t, st, base, "bob", "bob@other.test")
+	giveOrgKey(t, bob, "password bob", "Other")
+	bob.ok("PUT", "/core/v4/crypto/profile", J{"Profile": "cnsa"})
+
+	v, root := alice.bootstrap()
+	pv, proot := alice.photoVolume()
+	const email = "alice@acme.test"
+	folder := func(parent, name, key string) string {
+		return alice.ok("POST", "/drive/v2/volumes/"+v+"/folders", J{
+			"ParentLinkID": parent, "NodeKey": key, "NodeHashKey": "hk", "NodePassphrase": "p", "NodePassphraseSignature": "s",
+			"SignatureEmail": email, "Name": "enc:" + name, "Hash": "hash:" + name,
+		})["Folder"].(J)["ID"].(string)
+	}
+	legacy := folder(root, "legacy", "k")
+	std := folder(root, "standard", lockPQ(t, pqKey(t, email), []byte("node passphrase")))
+	strong := folder(root, "cnsa", lockPQ(t, cnsaKey(t, email), []byte("node passphrase")))
+	mixed := folder(root, "mixed", lockPQ(t, cnsaKey(t, email), []byte("node passphrase")))
+	folder(mixed, "legacy child", "k")
+	copyTo := func(id, volume, parent, name string) (int, J) {
+		return alice.call("POST", "/drive/volumes/"+v+"/links/"+id+"/copy", J{"TargetVolumeID": volume, "TargetParentLinkID": parent,
+			"Name": "enc:" + name, "Hash": "hash:" + name, "NodePassphrase": "p2"})
+	}
+	// Both volumes follow the standard profile: anything can be copied.
+	if status, res := copyTo(legacy, pv, proot, "legacy 1"); status != 200 {
+		t.Fatalf("copy under the standard profile: %d %v", status, res)
+	}
+
+	// The target volume now belongs to the CNSA organization.
+	var bobOrg string
+	if err := st.DB.QueryRow(`SELECT org_id FROM org_members WHERE user_id=(SELECT id FROM users WHERE name='bob')`).Scan(&bobOrg); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.DB.Exec(`UPDATE volumes SET org_id=? WHERE id=?`, bobOrg, pv); err != nil {
+		t.Fatal(err)
+	}
+	for name, id := range map[string]string{"legacy": legacy, "standard": std, "mixed": mixed} {
+		if status, res := copyTo(id, pv, proot, name+" 2"); status != 422 || res["Code"] != float64(2011) {
+			t.Fatalf("copy of the %s folder to the CNSA volume: %d %v", name, status, res)
+		}
+	}
+	if status, res := copyTo(strong, pv, proot, "cnsa 2"); status != 200 {
+		t.Fatalf("copy of the CNSA folder: %d %v", status, res)
+	}
+	// Inside her own volume the keys are already there.
+	if status, res := copyTo(legacy, v, root, "legacy 3"); status != 200 {
+		t.Fatalf("copy inside one volume: %d %v", status, res)
 	}
 }

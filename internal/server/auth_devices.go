@@ -8,6 +8,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/naifqarni/vaultdrive/internal/cryptocompat"
 	"github.com/naifqarni/vaultdrive/internal/store"
 )
 
@@ -553,6 +554,27 @@ func (s *Server) resetMemberAuthDevice(c *ctx) (J, error) {
 	return J{}, nil
 }
 
+// sameUserKey refuses to store, under the ID of one of the user's keys, a
+// private key that is not that key locked again: a password change or reset
+// only re-locks keys. Without this a client could swap in any other key
+// there, such as a v6 key of the wrong crypto profile, past the checks new
+// keys get. A key that is not the user's is left to the caller to refuse.
+func sameUserKey(q querier, userID, keyID, armored string) error {
+	var stored string
+	err := q.QueryRow(`SELECT private_key FROM user_keys WHERE id=? AND user_id=?`, keyID, userID).Scan(&stored)
+	if err != nil {
+		return ignoreNoRows(err)
+	}
+	old, err := cryptocompat.InspectKey(stored)
+	if err != nil {
+		return nil //nolint:nilerr // a stored key that does not parse cannot be compared
+	}
+	if info, err := cryptocompat.InspectKey(armored); err != nil || info.Fingerprint != old.Fingerprint {
+		return errf(http.StatusUnprocessableEntity, codeInvalidValue, "Key "+keyID+" must be the same key, locked with the new password")
+	}
+	return nil
+}
+
 // replaceUserKeys stores every user key of an account locked under a new
 // passphrase. All of them must be given: one left out could no longer be
 // unlocked.
@@ -563,6 +585,9 @@ func replaceUserKeys(tx *sql.Tx, userID string, keys []userKeyInput) error {
 	}
 	seen := map[string]bool{}
 	for _, k := range keys {
+		if err := sameUserKey(tx, userID, k.ID, k.PrivateKey); err != nil {
+			return err
+		}
 		res, err := tx.Exec(`UPDATE user_keys SET private_key=?, key_version=? WHERE id=? AND user_id=?`, k.PrivateKey, armoredKeyVersion(k.PrivateKey), k.ID, userID)
 		if err != nil {
 			return err

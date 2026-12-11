@@ -189,43 +189,58 @@ func volumeProfileTenant(q querier, volumeID string) (string, error) {
 // that a member of another organization who may write to a CNSA
 // organization's share cannot put weaker keys there.
 func (s *Server) requireDriveKeysIn(c *ctx, volumeID string, armoredKeys ...string) error {
-	tenant, err := s.callerTenant(c)
+	want, err := s.driveProfileIn(c, volumeID)
 	if err != nil {
 		return err
 	}
+	for _, armored := range armoredKeys {
+		if !driveKeyMeets(want, armored) {
+			return errf(http.StatusUnprocessableEntity, codeNotAllowed,
+				"New keys must use the "+want+" post-quantum profile")
+		}
+	}
+	return nil
+}
+
+// driveProfileIn is the profile keys must meet when the caller puts them in
+// a volume: the stronger of the caller's and the volume's ("" for a volume
+// that is being created).
+func (s *Server) driveProfileIn(c *ctx, volumeID string) (string, error) {
+	tenant, err := s.callerTenant(c)
+	if err != nil {
+		return "", err
+	}
 	want, _, err := s.effectiveCryptoProfile(s.st.DB, tenant)
 	if err != nil {
-		return err
+		return "", err
 	}
 	if volumeID != "" {
 		vt, err := volumeProfileTenant(s.st.DB, volumeID)
 		if err != nil {
-			return err
+			return "", err
 		}
 		if vt != tenant {
 			vp, _, err := s.effectiveCryptoProfile(s.st.DB, vt)
 			if err != nil {
-				return err
+				return "", err
 			}
 			if profileStrength[vp] > profileStrength[want] {
 				want = vp
 			}
 		}
 	}
-	for _, armored := range armoredKeys {
-		info, err := cryptocompat.InspectKey(armored)
-		got := ""
-		if err == nil {
-			got = keyProfile(info)
-		}
-		legacy := err != nil || info.Version != 6
-		if (legacy && want == CryptoProfileStandard) || (!legacy && profileStrength[got] >= profileStrength[want]) {
-			continue
-		}
-		return errf(http.StatusUnprocessableEntity, codeNotAllowed,
-			"New keys must use the "+want+" post-quantum profile")
+	return want, nil
+}
+
+// driveKeyMeets reports whether a share, folder or file key is at least as
+// strong as the profile asks. A v4 key, or one that does not parse, only
+// meets "standard".
+func driveKeyMeets(want, armored string) bool {
+	info, err := cryptocompat.InspectKey(armored)
+	if err != nil || info.Version != 6 {
+		return want == CryptoProfileStandard
 	}
-	return nil
+	return profileStrength[keyProfile(info)] >= profileStrength[want]
 }
 
 // setCryptoProfile serves PUT /core/v4/crypto/profile {Profile}, for

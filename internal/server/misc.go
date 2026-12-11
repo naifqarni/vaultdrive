@@ -266,6 +266,15 @@ func (s *Server) copyLink(c *ctx) (J, error) {
 		return nil, err
 	}
 	targetVolume := target.volumeID
+	// A copy keeps the keys of what is copied (see copyTree), so a copy to
+	// another volume must not bring keys weaker than new keys may be there.
+	// Inside one volume nothing changes: the keys are already there.
+	wantProfile := ""
+	if targetVolume != volumeID {
+		if wantProfile, err = s.driveProfileIn(c, targetVolume); err != nil {
+			return nil, err
+		}
+	}
 	// The copy is stored on the target volume, so it counts against that
 	// volume's quota (volumeSpace).
 	var newRootID string
@@ -305,7 +314,7 @@ func (s *Server) copyLink(c *ctx) (J, error) {
 		}
 		photo := req.Photos != nil && src.Type == linkFile && volumeType(tx, targetVolume) == volumeTypePhotos
 		if !photo {
-			newRootID, err = s.copyTree(tx, volumeID, targetVolume, src, copyTop{
+			newRootID, err = s.copyTree(tx, volumeID, targetVolume, wantProfile, src, copyTop{
 				parent: req.TargetParentLinkID, name: req.Name, hash: req.Hash, pass: req.NodePassphrase,
 				passSig: req.NodePassphraseSignature, sigEmail: req.SignatureEmail, nameSigEmail: req.NameSignatureEmail,
 				keySig: req.ContentKeyPacketSignature, hashKey: req.NodeHashKey}, &cloned)
@@ -353,7 +362,7 @@ func (s *Server) copyLink(c *ctx) (J, error) {
 			related[i] = rl
 		}
 		copyPhoto := func(from *link, top copyTop, contentHash string, main any) (string, error) {
-			id, err := s.copyTree(tx, volumeID, targetVolume, from, top, &cloned)
+			id, err := s.copyTree(tx, volumeID, targetVolume, wantProfile, from, top, &cloned)
 			if err != nil {
 				return "", err
 			}
@@ -448,8 +457,9 @@ type copyTop struct {
 // copyTree copies a file, or a folder with everything active below it, to a
 // new parent on targetVolume and returns the new top link ID. The IDs of the
 // cloned blocks are appended to cloned so a caller can remove them when its
-// transaction does not commit.
-func (s *Server) copyTree(tx *sql.Tx, volumeID, targetVolume string, src *link, top copyTop, cloned *[]string) (string, error) {
+// transaction does not commit. With wantProfile set, every copied key must
+// meet that crypto profile (driveKeyMeets).
+func (s *Server) copyTree(tx *sql.Tx, volumeID, targetVolume, wantProfile string, src *link, top copyTop, cloned *[]string) (string, error) {
 	pick := func(sent *string, old sql.NullString) any {
 		if sent != nil && *sent != "" {
 			return *sent
@@ -476,6 +486,14 @@ func (s *Server) copyTree(tx *sql.Tx, volumeID, targetVolume string, src *link, 
 	}
 	if err := errors.Join(rows.Err(), rows.Close()); err != nil {
 		return "", err
+	}
+	if wantProfile != "" {
+		for _, l := range tree {
+			if !driveKeyMeets(wantProfile, l.NodeKey) {
+				return "", errf(http.StatusUnprocessableEntity, codeNotAllowed,
+					"This cannot be copied here: its keys do not use the "+wantProfile+" post-quantum profile")
+			}
+		}
 	}
 	height, err := subtreeHeight(tx, volumeID, src.ID)
 	if err != nil {
