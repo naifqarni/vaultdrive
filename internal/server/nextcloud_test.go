@@ -2,6 +2,7 @@ package server_test
 
 import (
 	"encoding/base64"
+	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
@@ -353,5 +354,38 @@ func TestNextcloudRelayPaths(t *testing.T) {
 	}
 	if len(fake.requests) != before {
 		t.Fatalf("anonymous requests reached Nextcloud: %v", fake.requests[before:])
+	}
+}
+
+// The sign-in page address comes from the old drive, which may be any server
+// a person was talked into typing in, and the browser opens it: only a web
+// address passes, never a script.
+func TestNextcloudLoginURLIsAWebAddress(t *testing.T) {
+	for login, want := range map[string]int{
+		"https://nc.test/login/v2/flow/abc":    200,
+		"http://nc.test/login/v2/flow/abc":     200, // this old drive is itself on http
+		"javascript:alert(document.domain)":    502,
+		"JavaScript:alert(1)//https://nc.test": 502,
+		"data:text/html,<script>1</script>":    502,
+		"https:nc.test":                        502,
+		"//nc.test/login":                      502,
+		"":                                     502,
+	} {
+		nc := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			switch r.URL.Path {
+			case "/status.php":
+				fmt.Fprint(w, `{"installed":true,"maintenance":false,"versionstring":"34.0.6","productname":"Nextcloud"}`)
+			case "/index.php/login/v2":
+				json.NewEncoder(w).Encode(map[string]any{"poll": map[string]any{"token": "t"}, "login": login})
+			default:
+				http.NotFound(w, r)
+			}
+		}))
+		alice, _ := newAliceWith(t, server.Config{NextcloudURL: nc.URL})
+		status, res := alice.call("POST", "/drive/v2/migration/nextcloud/login", J{})
+		if status != want {
+			t.Errorf("%q: status %d, want %d (%v)", login, status, want, res)
+		}
+		nc.Close()
 	}
 }
