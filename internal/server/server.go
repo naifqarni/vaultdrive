@@ -190,6 +190,8 @@ type Server struct {
 	officeSecret []byte
 
 	routes []string
+	// twoFA caches organizations' two-factor requirements (org_2fa_enforce.go).
+	twoFA twoFACache
 	// stats and errs feed the operations listener (monitor.go).
 	stats statsCache
 	errs  errorRing

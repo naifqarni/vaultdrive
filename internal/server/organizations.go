@@ -245,7 +245,7 @@ func (s *Server) organizationJSON(userID string) (J, error) {
 	twoFA, twoFASince := s.twoFactorRequired(m.id)
 	return J{
 		"ID": m.id, "Name": name, "DisplayName": name, "PlanName": p.Name, "VPNPlanName": nil,
-		"TwoFactorRequired": twoFA, "TwoFactorGracePeriod": twoFASince, "Theme": nil, "ToMigrate": 0, "BrokenSKL": 0, "Email": nil,
+		"TwoFactorRequired": twoFA, "TwoFactorGracePeriod": twoFASince, "TwoFactorEnforceTime": s.twoFAEnforceTime(m.id), "Theme": nil, "ToMigrate": 0, "BrokenSKL": 0, "Email": nil,
 		"MaxDomains": planMaxDomains, "MaxAddresses": planMaxAddresses, "MaxCalendars": planMaxCalendars,
 		"MaxSpace": p.OrgMaxSpace, "MaxMembers": p.MaxMembers, "MaxAI": 0, "MaxVPN": planMaxVPN * p.MaxMembers,
 		"MaxLumo": 0, "MaxMeet": 0, "MaxWallets": 0, "MaxSubWallets": 0, "MaxDedicatedIPs": 0,

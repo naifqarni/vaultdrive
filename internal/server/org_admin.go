@@ -936,7 +936,12 @@ func (s *Server) twoFactorRequired(orgID string) (int, any) {
 
 func (s *Server) setRequire2FA(on bool) handler {
 	return func(c *ctx) (J, error) {
-		var req struct{ Require int }
+		var req struct {
+			Require int
+			// GracePeriodDays is how long members have to set up a second
+			// factor before the server enforces it (org_2fa_enforce.go).
+			GracePeriodDays *int64
+		}
 		if on {
 			if err := c.body(&req); err != nil {
 				return nil, err
@@ -944,24 +949,45 @@ func (s *Server) setRequire2FA(on bool) handler {
 			if req.Require != 1 && req.Require != 2 {
 				return nil, errf(http.StatusUnprocessableEntity, codeInvalidValue, "Require is 1 (administrators) or 2 (everyone)")
 			}
+			if g := req.GracePeriodDays; g != nil && (*g < 0 || *g > max2FAGraceDays) {
+				return nil, errf(http.StatusUnprocessableEntity, codeInvalidValue, "GracePeriodDays is 0 to 90")
+			}
 		}
 		org, err := c.requireOrgAdmin()
 		if err != nil {
 			return nil, err
 		}
+		if on && req.GracePeriodDays != nil && *req.GracePeriodDays == 0 {
+			// Enforced at once: the administrator would lose the console
+			// on their next request.
+			if enabled, err := s.twoFactorEnabled(c.userID); err != nil {
+				return nil, err
+			} else if sso, _ := isSSO(s.st.DB, c.userID); enabled == 0 && !sso {
+				return nil, errf(http.StatusUnprocessableEntity, codeNotAllowed,
+					"Set up two-factor authentication on your own account first, or give members a grace period")
+			}
+		}
 		err = s.updateOrgSettings(org.id, func(st J) error {
 			if !on {
 				delete(st, "_TwoFactorRequired")
 				delete(st, "_TwoFactorRequiredSince")
+				delete(st, "_TwoFactorGraceDays")
 				return nil
 			}
+			// Widening the requirement, or turning it on, starts a new
+			// grace period; narrowing it keeps the running one.
+			prev, _ := st["_TwoFactorRequired"].(float64)
+			if _, ok := st["_TwoFactorRequiredSince"]; !ok || int(prev) < req.Require {
+				st["_TwoFactorRequiredSince"] = store.Now()
+			}
 			st["_TwoFactorRequired"] = req.Require
-			st["_TwoFactorRequiredSince"] = store.Now()
+			setTwoFAGrace(st, req.GracePeriodDays)
 			return nil
 		})
 		if err != nil {
 			return nil, err
 		}
+		s.forget2FAPolicy(org.id)
 		return s.getOrganization(c)
 	}
 }
