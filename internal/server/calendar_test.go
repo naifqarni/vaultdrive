@@ -198,3 +198,20 @@ func TestCalendarDefault(t *testing.T) {
 		t.Fatalf("default with no calendars: %v", def())
 	}
 }
+
+// A calendar's model event loop answers Proton's "calendar does not exist"
+// (HTTP 422, code 2501) once the calendar is deleted, so the app's last poll
+// stops the loop quietly. A stranger gets the same answer.
+func TestCalendarModelEventsAfterDelete(t *testing.T) {
+	alice, bob := twoUsers(t)
+	id, _ := alice.newCalendar("Gone soon")
+	latest := alice.ok("GET", "/calendar/v1/"+id+"/modelevents/latest", nil)["CalendarModelEventID"].(string)
+	bob.refused("GET", "/calendar/v1/"+id+"/modelevents/latest", nil, 422, 2501)
+	alice.ok("DELETE", "/calendar/v1/"+id, nil)
+	for _, path := range []string{"/modelevents/latest", "/modelevents/" + latest} {
+		status, res := alice.call("GET", "/calendar/v1/"+id+path, nil)
+		if status != 422 || res["Code"] != float64(2501) || res["Error"] != "Calendar does not exist" {
+			t.Fatalf("%s after delete: %d %v", path, status, res)
+		}
+	}
+}
