@@ -1,5 +1,8 @@
 # vaultdrive Chat
 
+People see it as **Conversations** (Arabic: المحادثات): the app bar button, page title and
+Element's brand. The code and hosts keep the name chat.
+
 End-to-end encrypted team chat beside Drive: Matrix (Synapse) and Element Web, skinned as
 vaultdrive, signed in with the person's Drive account. The stack, its install and its
 tests are in [deploy/chat](../deploy/chat/README.md).
@@ -17,6 +20,20 @@ Drive's app bar across the top has a **Chat** button (on phones, beside the sear
 shows chat in a frame from `chat.<domain>`, the host beside `drive.<domain>`. The two apps
 never share an origin: chat's server lets only Drive frame it (`frame-ancestors`), and they
 talk only through `postMessage` with exact origin checks. `/chat#/room/<id>` opens a room.
+
+## Looks and behaves like Drive
+
+Inside Drive, chat takes Drive's theme (`vaultdrive-theme.js`): Drive sends its resolved
+theme colours, font, language and direction, again whenever the person changes them, and
+chat switches Element to its light or dark theme and paints Element's colour tokens with
+Drive's. Element's space bar is hidden; Drive's own bars are the navigation.
+
+The chat frame lives once for the whole app (`ChatHost` in `web/chat/ChatContainer.tsx`): on
+`/chat` it covers the page, elsewhere it keeps running out of sight once the person has used
+chat in that browser. Browsers do not let a framed page from another site ask for
+notification permission, so Drive asks (a "Turn on notifications" bar on the Chat page) and
+shows them: `vaultdrive-notify.js` gives Element a stand-in `Notification` that hands each one
+to Drive, and reports the unread count for the badge on Chat in the app bar.
 
 ## Sign-in: the Drive account
 

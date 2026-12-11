@@ -1,5 +1,6 @@
 // vaultdrive: Nextcloud's app bar across the top of Drive: the apps on the left (Files, Activity,
 // Chat, Contacts, Photos, Shared), search on the right. The account menu stays where Proton puts it.
+import { useEffect, useState } from 'react';
 import { NavLink, useLocation } from 'react-router-dom-v5-compat';
 
 import { c } from 'ttag';
@@ -18,20 +19,49 @@ import clsx from '@proton/utils/clsx';
 
 type Icon = typeof IcImage;
 
-const AppLink = ({ to, title, icon: Icon, active }: { to: string; title: string; icon: Icon; active?: boolean }) => (
+const AppLink = ({
+    to,
+    title,
+    icon: Icon,
+    active,
+    badge,
+}: {
+    to: string;
+    title: string;
+    icon: Icon;
+    active?: boolean;
+    badge?: number;
+}) => (
     <Tooltip title={title} originalPlacement="bottom">
         <NavLink
             to={to}
-            className={({ isActive }) => clsx('vd-appbar-item', (active ?? isActive) && 'is-active')}
+            className={({ isActive }) => clsx('vd-appbar-item relative', (active ?? isActive) && 'is-active')}
         >
             <Icon size={5} />
             <span className="sr-only">{title}</span>
+            {badge ? (
+                <span className={clsx('vd-appbar-badge', badge < 0 && 'is-dot')} aria-label={c('vd:Chat').t`Unread`}>
+                    {badge < 0 ? '' : badge > 99 ? '99+' : badge}
+                </span>
+            ) : null}
         </NavLink>
     </Tooltip>
 );
 
+/** Rooms with unread messages, from the chat frame (web/chat/ChatContainer.tsx). */
+const useChatUnread = () => {
+    const [count, setCount] = useState<number>(() => (window as any).vdChatUnread || 0);
+    useEffect(() => {
+        const on = (e: Event) => setCount(Number((e as CustomEvent).detail) || 0);
+        window.addEventListener('vd-chat-unread', on);
+        return () => window.removeEventListener('vd-chat-unread', on);
+    }, []);
+    return count;
+};
+
 export const VdAppBar = () => {
     const { toggleDrawerApp } = useDrawer();
+    const unread = useChatUnread();
     const { pathname } = useLocation();
     // Files is every page that is not one of the other apps.
     const inOtherApp = /\/(activity|chat|photos|shared-urls)(\/|$)/.test(pathname);
@@ -42,7 +72,7 @@ export const VdAppBar = () => {
         <nav className="vd-appbar flex flex-nowrap items-center w-full" aria-label={c('vd:Files').t`Apps`}>
             <AppLink to="/" title={files} icon={IcFolderFilled} active={!inOtherApp} />
             <AppLink to="/activity" title={c('vd:Activity').t`Activity`} icon={IcBoltFilled} active={/\/activity(\/|$)/.test(pathname)} />
-            <AppLink to="/chat" title={c('vd:Chat').t`Chat`} icon={IcSpeechBubble} active={/\/chat(\/|$)/.test(pathname)} />
+            <AppLink to="/chat" title={c('vd:Chat').t`Conversations`} icon={IcSpeechBubble} active={/\/chat(\/|$)/.test(pathname)} badge={unread} />
             <Tooltip title={contacts} originalPlacement="bottom">
                 <button
                     type="button"
@@ -73,5 +103,6 @@ export const VdAppBar = () => {
 /** Chat on phones, beside the search field (the app bar is for wider screens). */
 export const VdChatLink = () => {
     const { pathname } = useLocation();
-    return <AppLink to="/chat" title={c('vd:Chat').t`Chat`} icon={IcSpeechBubble} active={/\/chat(\/|$)/.test(pathname)} />;
+    const unread = useChatUnread();
+    return <AppLink badge={unread} to="/chat" title={c('vd:Chat').t`Conversations`} icon={IcSpeechBubble} active={/\/chat(\/|$)/.test(pathname)} />;
 };
