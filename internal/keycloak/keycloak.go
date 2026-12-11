@@ -180,6 +180,13 @@ func (c *Client) doOnce(ctx context.Context, method, p string, hasBody bool, pay
 		return "", ErrNotFound
 	case res.StatusCode == http.StatusConflict:
 		return "", ErrConflict
+	case res.StatusCode == http.StatusRequestHeaderFieldsTooLarge:
+		// The master realm's admin role grows with every realm, and so
+		// does a token that lists roles: past about 130 realms it no longer
+		// fits in a request. Keycloak checks admin rights from its own
+		// records, so the token needs none.
+		return "", fmt.Errorf("keycloak: the service account's token (%d bytes) is too big for a request: "+
+			"remove the \"roles\" client scope from the %s client in the master realm (docs/admin.md, \"Our single sign-on\")", len(tok), c.ClientID)
 	case res.StatusCode == http.StatusUnauthorized:
 		c.mu.Lock()
 		c.token = ""

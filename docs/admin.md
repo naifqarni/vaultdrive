@@ -101,6 +101,14 @@ two-factor). Set `VAULTDRIVE_KEYCLOAK_URL`, `VAULTDRIVE_KEYCLOAK_CLIENT_ID` and
 `VAULTDRIVE_KEYCLOAK_CLIENT_SECRET` ([self-hosting.md](self-hosting.md)); the service account is
 a client of Keycloak's master realm with client credentials and the `admin` role.
 
+**Keep the service account's token small.** Keycloak's `admin` role takes in every realm's
+management roles, so a token that lists roles grows with each realm. At about 130 realms it
+stops fitting in a request, and Keycloak answers 431 to every admin call. Remove the `roles`
+client scope from the service account's client (master realm, Clients, the client, Client
+scopes, remove `roles`). Its token then stays about 1 KB whatever the number of realms, and
+it keeps its rights, which Keycloak reads from its own records. With
+`kcadm.sh`: `kcadm.sh delete clients/<client UUID>/default-client-scopes/<roles scope UUID> -r master`.
+
 **One step for a new customer.** In **Create organization**, fill in *Email domain for our
 sign-in* (`acme.com`). Besides the organization and its first administrator, the server then:
 
