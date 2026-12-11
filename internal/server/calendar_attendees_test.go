@@ -364,3 +364,32 @@ func TestCalendarAttendeesPages(t *testing.T) {
 	}
 	alice.refused("GET", "/core/v4/addresses/canonical", nil, 422, 2001)
 }
+
+// An attendee who is also a member of the organizer's calendar (shared
+// with them) sees the organizer's event there and still gets the
+// invitation in their own calendar, to answer from.
+func TestCalendarAttendeeAlsoMember(t *testing.T) {
+	_, u, cals, members := attendeeUsers(t)
+	alice, bob := u["alice"], u["bob"]
+	cal := "/calendar/v1/" + cals["alice"]
+	alice.ok("POST", cal+"/members", shareCalendarBody(alice.firstAddressID(), 96, "bob@acme.test"))
+	bob.ok("PUT", cal+"/invitations/"+bob.firstAddressID()+"/accept", J{"Signature": "bob-signature"})
+
+	s := newEventSigner(t)
+	uid := "shared-meet@proton.me"
+	props := []string{"UID:" + uid, "DTSTAMP:20261201T100000Z", "DTSTART:20270104T090000Z", "DTEND:20270104T100000Z",
+		"ORGANIZER:mailto:alice@acme.test", "SEQUENCE:0"}
+	org := alice.created(cals["alice"], members["alice"], invite(s, props, []string{"bob@acme.test"}, nil, "bob@acme.test"))
+	if l := bob.calEvents(cals["alice"]); len(l) != 1 || l[0]["ID"] != org["ID"] {
+		t.Fatalf("bob in alice's calendar: %v", l)
+	}
+	own := bob.calEvents(cals["bob"])
+	if len(own) != 1 || own[0]["SharedEventID"] != org["SharedEventID"] || own[0]["IsProtonProtonInvite"] != float64(1) {
+		t.Fatalf("bob's invitation: %v", own)
+	}
+	// The same invitation again (an update) adds no second copy.
+	alice.sync(cals["alice"], members["alice"], J{"ID": org["ID"], "Event": invite(s, props, []string{"bob@acme.test"}, nil, "bob@acme.test")})
+	if n := len(bob.calEvents(cals["bob"])); n != 1 {
+		t.Fatalf("bob has %d copies", n)
+	}
+}

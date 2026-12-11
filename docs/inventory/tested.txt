@@ -89,6 +89,7 @@ GET /calendar/v1/{calendarID}/members/all
 GET /calendar/v1/{calendarID}/modelevents/latest
 GET /calendar/v1/{calendarID}/modelevents/{eventID}
 GET /calendar/v1/{calendarID}/passphrases
+GET /calendar/v1/{calendarID}/urls
 GET /calendar/v1/{emailAddress}/busy-schedule
 GET /calendar/v2/{calendarID}/bootstrap
 GET /calendar/v4/events/latest
@@ -274,6 +275,8 @@ GET /kt/v1/epochs
 GET /kt/v1/verifiedepoch/{addressID}
 GET /mail/v4/events/latest
 GET /mail/v4/events/{id}
+GET /mail/v4/forwardings/incoming
+GET /mail/v4/forwardings/outgoing
 GET /mail/v4/settings
 GET /mail/v5/events/latest
 GET /mail/v5/events/{id}
