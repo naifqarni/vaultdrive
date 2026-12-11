@@ -9,8 +9,6 @@ import (
 	"errors"
 	"log/slog"
 	"strconv"
-	"strings"
-	"time"
 
 	"github.com/naifqarni/vaultdrive/internal/obs"
 	"github.com/naifqarni/vaultdrive/internal/store"
@@ -93,55 +91,93 @@ func (s *Server) appendAudit(ctx context.Context, r auditRecord) {
 	}
 }
 
-// pruneAudit removes audit events older than keep. Before a tenant's
-// oldest events go, the number and hash of the last one removed are kept
-// in its head, so the check knows where the remaining chain starts.
-func (s *Server) pruneAudit(ctx context.Context, keep time.Duration) (int64, error) {
-	if keep < 0 {
-		return 0, nil
+// auditCutoffs says which audit events retention removes: a tenant's
+// events older than its cutoff (Unix seconds). def is the cutoff of every
+// tenant not in tenants; a cutoff of 0 removes nothing (kept forever).
+type auditCutoffs struct {
+	def     int64
+	tenants map[string]int64
+}
+
+func (c auditCutoffs) of(tenant string) int64 {
+	if t, ok := c.tenants[tenant]; ok {
+		return t
 	}
-	cutoff := s.now().Add(-keep).Unix()
+	return c.def
+}
+
+// pruneAudit removes each tenant's audit events older than its cutoff.
+// Before a tenant's oldest events go, the number and hash of the last one
+// removed are kept in its head, in the same transaction, so the check
+// knows where the remaining chain starts.
+func (s *Server) pruneAudit(ctx context.Context, cut auditCutoffs) (int64, error) {
+	var total int64
+	// Every tenant with audit events, one index lookup each.
+	for after := ""; ; {
+		var tenant sql.NullString
+		if err := s.st.DB.QueryRowContext(ctx, `SELECT MIN(tenant_id) FROM audit_events WHERE tenant_id > ?`, after).Scan(&tenant); err != nil {
+			return total, err
+		}
+		if !tenant.Valid {
+			return total, nil
+		}
+		after = tenant.String
+		cutoff := cut.of(after)
+		if cutoff <= 0 {
+			continue
+		}
+		n, err := s.pruneAuditTenant(ctx, after, cutoff)
+		total += n
+		if err != nil {
+			return total, err
+		}
+	}
+}
+
+// pruneAuditTenant removes tenant's audit events older than cutoff, a
+// batch per transaction, each under the tenant's chain lock.
+func (s *Server) pruneAuditTenant(ctx context.Context, tenant string, cutoff int64) (int64, error) {
 	var total int64
 	for {
+		if err := ctx.Err(); err != nil {
+			return total, err
+		}
 		var n int64
 		err := s.st.TxContext(ctx, func(tx *sql.Tx) error {
 			n = 0
-			rows, err := tx.Query(`SELECT id, tenant_id, seq, hash FROM audit_events WHERE time < ? ORDER BY id LIMIT ?`, cutoff, pruneBatch)
+			if err := store.Lock(tx, "audit:"+tenant); err != nil {
+				return err
+			}
+			rows, err := tx.Query(`SELECT id, seq, hash FROM audit_events WHERE tenant_id=? AND time < ? ORDER BY id LIMIT ?`, tenant, cutoff, pruneBatch)
 			if err != nil {
 				return err
 			}
-			type last struct {
-				seq  int64
-				hash string
-			}
-			lasts := map[string]last{}
 			var ids []any
+			var lastSeq int64
+			var lastHash string
 			for rows.Next() {
 				var id, seq int64
-				var tenant, hash string
-				if err := rows.Scan(&id, &tenant, &seq, &hash); err != nil {
+				var hash string
+				if err := rows.Scan(&id, &seq, &hash); err != nil {
 					rows.Close()
 					return err
 				}
 				ids = append(ids, id)
-				if seq > lasts[tenant].seq {
-					lasts[tenant] = last{seq, hash}
+				if seq > lastSeq {
+					lastSeq, lastHash = seq, hash
 				}
 			}
 			rows.Close()
 			if err := rows.Err(); err != nil || len(ids) == 0 {
 				return err
 			}
-			for tenant, l := range lasts {
-				if err := store.Lock(tx, "audit:"+tenant); err != nil {
-					return err
-				}
+			if lastSeq > 0 {
 				if _, err := tx.Exec(`UPDATE audit_chain_heads SET pruned_seq=?, pruned_hash=? WHERE tenant_id=? AND pruned_seq<?`,
-					l.seq, l.hash, tenant, l.seq); err != nil {
+					lastSeq, lastHash, tenant, lastSeq); err != nil {
 					return err
 				}
 			}
-			res, err := tx.Exec(`DELETE FROM audit_events WHERE id IN (`+strings.TrimSuffix(strings.Repeat("?,", len(ids)), ",")+`)`, ids...)
+			res, err := tx.Exec(`DELETE FROM audit_events WHERE id IN (`+placeholders(len(ids))+`)`, ids...)
 			if err != nil {
 				return err
 			}

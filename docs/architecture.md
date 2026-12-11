@@ -240,7 +240,8 @@ nothing below the handler enforces them. That is the gap.
    role changes, sharing and public-link changes, and deletions. Organization
    admins read their own tenant's log through an admin route; nobody reads
    another tenant's. Names and contents stay encrypted, so the log holds IDs,
-   not file names. Retention is per tenant (default one year).
+   not file names. Retention is per tenant (default one year, chosen by the organization's
+   administrators, docs/retention.md).
 7. **Dedicated deployments.** Because every query is tenant-scoped and every
    object key is tenant-prefixed, a large or regulated customer can be moved to
    its own database and bucket by copying its rows and objects and pointing a
@@ -365,10 +366,11 @@ job that recomputes it and logs any drift.
 
 ### Event logs
 
-`events` and `user_events` grow without bound. Target: keep 30 days (clients
-that fall further behind get `2061 cursor expired` and resynchronise, which
-they already handle), delete older rows in batches, and on Postgres partition
-`events` by month so deleting is dropping a partition.
+`events` and `user_events` keep 90 days (docs/retention.md): older rows are
+deleted in batches, the highest deleted ID of each stream is kept as its
+floor, and a cursor below it is told to reload everything (Refresh, or 2061
+on the legacy drive route). Target at larger deployments: on Postgres,
+partition `events` by month so deleting is dropping a partition.
 
 ### Postgres specifics
 

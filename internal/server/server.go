@@ -166,6 +166,9 @@ type Config struct {
 	// them forever.
 	AuditRetention    time.Duration
 	ActivityRetention time.Duration
+	// EventRetention is how long sync events are kept (retention.go). Zero
+	// means 90 days; negative keeps them forever.
+	EventRetention time.Duration
 
 	// Now is the clock of the garbage collector and of upload activity.
 	// Tests replace it; nil means time.Now.
@@ -219,8 +222,10 @@ type Server struct {
 	srp map[string]*srpSession
 	// srpPruned is when expired SRP challenges were last removed.
 	srpPruned time.Time
-	fails     map[string]*failCount
-	buckets   map[string]*bucket
+	// retentionRan is when the retention run last started (retention.go).
+	retentionRan time.Time
+	fails        map[string]*failCount
+	buckets      map[string]*bucket
 	// twoFAFails counts wrong second factors per session.
 	twoFAFails map[string]*failCount
 	// usedChallenges holds WebAuthn challenges that were already answered,

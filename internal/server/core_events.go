@@ -195,6 +195,13 @@ func (s *Server) coreEvents(c *ctx) (J, error) {
 		return nil, err
 	}
 	rows.Close()
+	// Retention deleted events after this cursor (retention.go): reload
+	// everything. Read after the page, so a deletion meanwhile is noticed.
+	if floor, err := eventFloor(s.st.DB, coreSyncLog.prefix, c.userID); err != nil {
+		return nil, err
+	} else if since < floor {
+		return J{"EventID": latest, "More": 0, "Refresh": refreshAll}, nil
+	}
 	res := J{"EventID": strconv.FormatInt(last, 10), "More": more, "Refresh": 0}
 	if kinds[userEventUser] {
 		u, err := s.userJSON(c.userID)

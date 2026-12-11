@@ -397,7 +397,8 @@ var orgSettingDefaults = J{
 func (s *Server) orgSettings(orgID string) (J, error) {
 	var raw string
 	var logoID sql.NullString
-	if err := s.st.DB.QueryRow(`SELECT settings, logo_id FROM organizations WHERE id=?`, orgID).Scan(&raw, &logoID); err != nil {
+	var auditDays int64
+	if err := s.st.DB.QueryRow(`SELECT settings, logo_id, audit_retention_days FROM organizations WHERE id=?`, orgID).Scan(&raw, &logoID, &auditDays); err != nil {
 		return nil, err
 	}
 	stored := J{}
@@ -408,6 +409,9 @@ func (s *Server) orgSettings(orgID string) (J, error) {
 		// The audit log is always kept (org_events.go): the Activity monitor
 		// shows it without asking to be switched on.
 		"LogAuth": 1, "OrganizationPolicy": J{"Enforced": 1},
+		// How long it is kept (retention.go): the organization's choice in
+		// days (0 the server's, -1 forever) and the server's, in days.
+		"AuditRetentionDays": auditDays, "ServerAuditRetentionDays": s.serverAuditRetentionDays(),
 	}
 	if logoID.Valid {
 		out["LogoID"] = logoID.String

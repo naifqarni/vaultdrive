@@ -65,11 +65,7 @@ func (s *Server) RunGC(ctx context.Context, interval time.Duration) {
 			s.log.Info("garbage collection", "draft_revisions", st.DraftRevisions, "draft_links", st.DraftLinks,
 				"blocks", st.Blocks, "stray_files", st.StrayFiles)
 		}
-		if audit, activity, err := s.PruneLogs(ctx); err != nil {
-			s.log.Error("log retention", "err", err)
-		} else if audit+activity > 0 {
-			s.log.Info("log retention", "audit_events", audit, "activity", activity)
-		}
+		s.maybeRunRetention(ctx)
 		if err := s.pruneSSOLogins(); err != nil {
 			s.log.Error("single sign-on: pruning unfinished sign-ins", "err", err)
 		}
