@@ -117,6 +117,20 @@ sso:
 encryption_enabled_by_default_for_room_type: all
 default_room_version: "11"
 
+# People only reach who Drive lets them reach: their own organization, a
+# linked one, or (outside any organization) each other. The module asks Drive
+# before an invitation or an uninvited join goes through
+# (synapse/modules/vaultdrive_reach.py, POST /drive/v2/chat/reach); when Drive
+# cannot be asked the answer is no. The room directory is shared by every
+# organization, so nothing is listed in it.
+modules:
+  - module: vaultdrive_reach.VaultdriveReach
+    config:
+      drive_url: "@DRIVE_INTERNAL_URL@"
+      token: "@CHAT_REACH_TOKEN@"
+room_list_publication_rules:
+  - action: deny
+
 user_directory:
   enabled: true
   search_all_users: false

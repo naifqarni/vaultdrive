@@ -655,6 +655,7 @@ func (s *Server) registerRoutes() {
 	s.activityRoutes()  // a vaultdrive extension, see activity.go
 	s.chatRoutes()      // a vaultdrive extension, see chat.go
 	s.chatShareRoutes() // sharing Drive files in Conversations, see chat_share.go
+	s.chatReachRoutes() // who may reach whom in chat, asked by the chat server, see chat_reach.go
 	s.watermarkRoutes() // a vaultdrive extension, see watermark.go
 	s.nextcloudRoutes() // a vaultdrive extension, see nextcloud.go
 	s.favoriteRoutes()  // a vaultdrive extension, see favorites.go
