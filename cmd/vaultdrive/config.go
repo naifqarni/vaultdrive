@@ -50,6 +50,8 @@ var configKeys = map[string]bool{
 	"VAULTDRIVE_HOST":                   true, // used by the Caddyfile, ignored by the server
 	"VAULTDRIVE_APPS_DOMAIN":            true, // used by web/Caddyfile, ignored by the server
 	"VAULTDRIVE_DOCS_RTS_HOST":          true, // used by the Caddyfile, ignored by the server
+	"VAULTDRIVE_LANDING_HOSTS":          true, // used by web/Caddyfile, ignored by the server
+	"VAULTDRIVE_CONTACT_EMAIL":          true, // used by web/Caddyfile (the landing page), ignored by the server
 }
 
 // configPath returns the config file named by -config in args, or by
