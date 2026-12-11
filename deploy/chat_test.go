@@ -96,18 +96,22 @@ func TestChatElementConfig(t *testing.T) {
 	}
 }
 
-// The chat backup scripts (docs/backup-drill.md) must not read the script's
-// own stdin through docker compose exec, or a script piped in over ssh stops
+// The chat and Keycloak backup scripts (docs/backup-drill.md) must not read
+// the script's own stdin through docker exec, or a script piped in over ssh stops
 // after the database dump without an error.
-func TestChatBackupScriptsKeepStdin(t *testing.T) {
-	for _, name := range []string{"scripts/backup.sh", "scripts/restore.sh"} {
-		s := readChat(t, name)
+func TestBackupScriptsKeepStdin(t *testing.T) {
+	for _, name := range []string{"chat/scripts/backup.sh", "chat/scripts/restore.sh", "keycloak/backup.sh", "keycloak/restore.sh"} {
+		b, err := os.ReadFile(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		s := string(b)
 		if !strings.HasPrefix(s, "#!/bin/sh\n") || !strings.Contains(s, "set -eu") {
 			t.Errorf("%s: want a POSIX sh script with set -eu", name)
 		}
 		for _, line := range strings.Split(s, "\n") {
 			l := strings.TrimSpace(line)
-			if strings.HasPrefix(l, "#") || !strings.Contains(l, "docker compose exec") || strings.Contains(l, "()") {
+			if strings.HasPrefix(l, "#") || !strings.Contains(l, "docker ") || !strings.Contains(l, " exec ") || strings.Contains(l, "()") {
 				continue
 			}
 			if !strings.Contains(l, "<") {
