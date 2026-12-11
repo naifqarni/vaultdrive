@@ -1169,15 +1169,30 @@ func TestAuditIntegrityRetentionPastWitness(t *testing.T) {
 	if n := o.sign(t); n != 0 {
 		t.Fatal("A signed over the cut")
 	}
+	// The operator, having looked, accepts the loss on A; A signs again.
+	accepted, err := server.New(testConfig(t, server.Config{DataDir: o.dataDir(t), AuditSigningKey: o.keyPath, AuditRetention: 24 * time.Hour,
+		AuditAcceptRollback: seenSigned(t, o.srv, o.org)}), o.st)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n, _ := accepted.SignAuditHeads(ctx); n != 1 {
+		t.Fatalf("signed %d after accepting the cut", n)
+	}
+	if ok, problems, _ := accepted.CheckAudit(o.org); !ok {
+		t.Fatalf("after accepting the cut: %v", problems)
+	}
 }
 
 // A tenant ID that is not a plain token, written into the database, is
 // never signed nor written into the witness, where it could forge lines.
 func TestAuditIntegrityTenantIDInjection(t *testing.T) {
 	o := newAuditOrg(t, server.Config{})
-	evil := o.org + " 999999 " + strings.Repeat("a", 64) + "\nx"
-	if err := o.srv.AppendAuditAt(evil, 1, "member.create"); err != nil {
-		t.Fatal(err)
+	for _, evil := range []string{o.org + " 999999 " + strings.Repeat("a", 64) + "\nx", o.org + "\u00a0", o.org + "\u3000"} {
+		for range 50 {
+			if err := o.srv.AppendAuditAt(evil, 1, "member.create"); err != nil {
+				t.Fatal(err)
+			}
+		}
 	}
 	if n := o.sign(t); n != 0 {
 		t.Fatalf("signed %d", n)
@@ -1186,8 +1201,8 @@ func TestAuditIntegrityTenantIDInjection(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if seq, _, _ := w.Head(o.org); seq == 999999 {
-		t.Fatal("a forged witness line")
+	if seq, _, _ := w.Head(o.org); seq >= 50 {
+		t.Fatalf("a forged witness line: #%d", seq)
 	}
 	for _, tenant := range w.Tenants() {
 		if strings.ContainsAny(tenant, " \n") {

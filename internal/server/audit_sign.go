@@ -291,8 +291,11 @@ func (s *Server) acceptAuditRollbacks() error {
 			s.log.Error("audit chain: not accepting a rollback; the stored signed head does not verify", "tenant", t)
 			continue
 		}
-		// Does the stored chain still pass through what this server saw?
-		agrees := st.signed != nil && wseq <= st.signed.Seq
+		// Does the stored chain still pass through what this server saw,
+		// and does retention's record not reach past it?
+		wh, _ := s.auditWitness.headAt(t)
+		agrees := st.signed != nil && wseq <= st.signed.Seq &&
+			(st.anchor == nil || witnessCut(st.anchor, wseq, whash, wh.time) == "" && !(st.anchor.Cutoff == 0 && wseq < st.anchor.Seq))
 		if agrees && wseq > anchorSeq(st.anchor) {
 			var at string
 			s.st.DB.QueryRowContext(ctx, `SELECT hash FROM audit_events WHERE tenant_id=? AND seq=?`, t, wseq).Scan(&at)
@@ -301,7 +304,13 @@ func (s *Server) acceptAuditRollbacks() error {
 		if agrees {
 			continue // nothing to accept, or accepted before
 		}
-		if err := s.auditWitness.reset(t, st.signed); err != nil {
+		// From the stored signed head on, or, when retention's record is
+		// past it, from nothing: the chain is then taken as it is.
+		keep := st.signed
+		if keep != nil && st.anchor != nil && keep.Seq <= st.anchor.Seq {
+			keep = nil
+		}
+		if err := s.auditWitness.reset(t, keep); err != nil {
 			return err
 		}
 		s.appendAudit(ctx, auditRecord{tenant: t, user: "operator", action: "audit.rollback_accepted",
@@ -316,7 +325,7 @@ func (s *Server) acceptAuditRollbacks() error {
 // other servers sharing the database signed. A chain may only grow: a
 // database whose head is older than, or differs from, what this server saw
 // signed was rolled back or rewritten, and the signer will not sign on top
-// of it. It is a file of "tenant seq hash" lines, appended to and compacted
+// of it. It is a file of "tenant seq hash time" lines, appended to and compacted
 // at start.
 type AuditWitness struct {
 	mu    sync.Mutex
@@ -340,7 +349,7 @@ func OpenAuditWitness(path string, write bool) (*AuditWitness, error) {
 	for _, line := range strings.Split(string(b), "\n") {
 		// "tenant seq hash time"; lines written before the time was kept
 		// have three fields.
-		f := strings.Fields(line)
+		f := strings.Split(line, " ")
 		if len(f) != 3 && len(f) != 4 || !isSHA256Hex(f[2]) || !auditchain.Plain(f[0]) {
 			continue // a torn line
 		}
@@ -483,7 +492,7 @@ func (w *AuditWitness) record(heads map[string]auditHead) error {
 		if !auditchain.Plain(t) {
 			continue // would break the file's lines; never signed either
 		}
-		if h.seq > w.heads[t].seq {
+		if old := w.heads[t]; h.seq > old.seq || h.seq == old.seq && h.hash == old.hash && old.time == 0 {
 			w.heads[t] = h
 		}
 		fmt.Fprintf(&b, "%s %d %s %d\n", t, h.seq, h.hash, h.time)

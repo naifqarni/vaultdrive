@@ -263,6 +263,8 @@ func TestMalformedFieldsRefused(t *testing.T) {
 		s.Checkpoint("", 2, "ab", 3),
 		s.Checkpoint("t", 2, "", 3),
 		s.Checkpoint("t", 2, "ab\x7f", 3),
+		s.Checkpoint("t\u00a0", 2, "ab", 3),
+		s.Checkpoint("t\u3000x", 2, "ab", 3),
 	} {
 		if k.VerifyCheckpoint(c) == nil {
 			t.Fatalf("%q verified", c.Tenant+"|"+c.Hash)

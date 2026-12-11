@@ -214,6 +214,7 @@ print("intact up to", seq)
 |---|---|
 | Someone with write access to the database only (SQL access, a separate Postgres host, an edited backup restored) | No. They cannot sign a head, checkpoint or anchor, the server will not sign on top of their changes, and the witness on the application host remembers how far each chain had got, so cutting events off the end, rolling back to an older signed head, or deleting a whole chain shows. What they can do: add well-formed events at the end in the second or two before the server signs the next head (as they could add rows to any table), and delete a chain on a server that never signed it (another server's witness, or a kept signed head, then shows it). |
 | The operator, or anyone with the data directory (the key and the witness live there, and with SQLite the database too) | They can rewrite and re-sign the chain and doctor the witness. It will no longer pass through signed heads administrators kept. Events after an administrator's newest kept head are covered only by the server's own signatures, and the retention period is theirs to set. |
+| Someone with write access to the database, through settings | The retention period an organization chose is stored in the database. Shortening it removes history through retention, signed and recorded as `audit.pruned` events in the chain, which is how it shows. |
 | An organization administrator | Cannot change the log (no route writes to it), sees only their own organization's chain, and can run the check with kept heads at most every ten seconds. |
 
 Retention removes the oldest events (after the server's retention, or the
@@ -283,4 +284,8 @@ Limits worth knowing:
   those chains are refused and checks fail.
 - The witness also counts as a checkpoint for retention: a removal past a
   head this server saw signed after the cutoff is reported as history cut
-  off.
+  off. A head signed long after its events (after a signing outage) that no
+  kept checkpoint caught can, rarely, be removed by another server's
+  retention and raise this on the server that saw it; the same
+  `VAULTDRIVE_AUDIT_ACCEPT_ROLLBACK` setting, which the server logs, accepts
+  it after you have looked.

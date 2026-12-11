@@ -183,15 +183,15 @@ func (k Keys) VerifyAnchor(tenant string, a Anchor) error {
 	return k.verify(a.KeyID, a.Signature, AnchorMessage(tenant, a.Seq, a.Hash, a.Cutoff, a.Time))
 }
 
-// Plain reports whether a field of a signed message is one line of
-// printable text: the messages are lines of "name value", so a value with a
+// Plain reports whether a field of a signed message is one token of
+// printable ASCII: the messages are lines of "name value", so a value with a
 // line break could read as another message.
 func Plain(s string) bool {
 	if s == "" {
 		return false
 	}
 	for i := 0; i < len(s); i++ {
-		if s[i] <= ' ' || s[i] == 0x7f {
+		if s[i] <= ' ' || s[i] >= 0x7f {
 			return false
 		}
 	}
