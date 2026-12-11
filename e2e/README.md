@@ -131,7 +131,9 @@ E2E_SHARE_MEMBER=bob npx playwright test tests/calendar-collab.spec.ts --reporte
 creates an event, makes a full-view and a limited-view public link in the calendar's settings
 ("Share with anyone"), reads each link's ICS feed (the event's title in the full one, "Busy" in
 the limited one), subscribes to the full link with "Add calendar from URL" and sees the event in
-the subscribed calendar too, and deletes a link, whose feed then answers 404. Same build and server as
+the subscribed calendar too, deletes a link, whose feed then answers 404, and adds the United
+States public holidays calendar ("Add public holidays"), sees Christmas Day in it, and deletes it
+again. Use a fresh `E2E_DATA` for each run. Same build and server as
 `calendar.spec.ts`:
 
 ```sh
