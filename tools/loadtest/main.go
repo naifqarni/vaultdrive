@@ -11,7 +11,14 @@
 //	go run ./tools/loadtest -clients 200 -duration 60s
 //
 // With -url it targets a running server; the users must then exist with
-// the -password given (create them with "vaultdrive user add").
+// the -password given (create them with -create-users, or "vaultdrive user
+// add").
+//
+// -scenario picks what the clients do (scenarios.go): the web client's mix
+// above ("web", the default), or one path at a time: SRP sign-in, block
+// upload and download, sharing, chat sign-in, office co-editing; or
+// "active", people at a human pace. -levels runs the scenario at several
+// client counts and prints the curve.
 package main
 
 import (
@@ -31,6 +38,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"runtime/pprof"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -40,6 +48,7 @@ import (
 	"github.com/ProtonMail/go-srp"
 
 	"github.com/naifqarni/vaultdrive/internal/account"
+	"github.com/naifqarni/vaultdrive/internal/blobstore"
 	"github.com/naifqarni/vaultdrive/internal/server"
 	"github.com/naifqarni/vaultdrive/internal/store"
 )
@@ -55,36 +64,124 @@ func main() {
 	prefix := flag.String("prefix", "load", "user names are PREFIX0, PREFIX1, ...")
 	db := flag.String("db", "", "metadata database of the in-process server: empty for SQLite, or a postgres:// URL")
 	maxP99 := flag.Duration("max-p99", 0, "fail when any operation's p99 exceeds this (0: report only)")
+	blocksSpec := flag.String("blocks", "", "block store of the in-process server (or, with -create-users, unused): empty for the data directory, or s3://...")
+	flag.StringVar(&opts.scenario, "scenario", "web", "what clients do: web, signin, blocks, share, chat, office or active (see scenarios.go)")
+	levels := flag.String("levels", "", "comma-separated client counts to run one after another (default: -clients)")
+	flag.IntVar(&opts.fileMiB, "file-mib", 16, "blocks: size of each uploaded file in MiB, in 4 MiB blocks")
+	flag.IntVar(&opts.roomSize, "room-size", 5, "office: editors per file")
+	flag.Float64Var(&opts.officeRate, "office-rate", 2, "office: edits each editor sends per second")
+	create := flag.Int("create-users", 0, "create this many users in -db (with -data) and exit, for a run against -url")
+	data := flag.String("data", "", "with -create-users: the server's data directory (for SQLite)")
+	speed := flag.Float64("speed", 1, "active: each client acts this many times faster than one person, so it stands for this many people")
 	flag.Parse()
+
+	if *create > 0 {
+		st, err := store.OpenURL(*db, *data)
+		if err == nil {
+			err = createUsers(st, *create, *prefix, *password)
+			st.Close()
+		}
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "error:", err)
+			os.Exit(1)
+		}
+		return
+	}
+	counts := []int{*clients}
+	if *levels != "" {
+		counts = nil
+		for _, f := range strings.Split(*levels, ",") {
+			var n int
+			if _, err := fmt.Sscan(strings.TrimSpace(f), &n); err != nil || n < 1 {
+				fmt.Fprintln(os.Stderr, "error: bad -levels")
+				os.Exit(1)
+			}
+			counts = append(counts, n)
+		}
+	}
+	most := slices.Max(counts)
+	if opts.scenario == "share" || opts.scenario == "office" {
+		most = max(most, 2)
+	}
+	sc, ok := scenarios[opts.scenario]
+	if !ok {
+		fmt.Fprintln(os.Stderr, "error: unknown -scenario", opts.scenario)
+		os.Exit(1)
+	}
+	if sc.pace > 0 && *speed > 0 {
+		sc.pace = time.Duration(float64(sc.pace) / *speed)
+	}
 
 	base := *url
 	if base == "" {
 		var stop func()
 		var err error
-		base, stop, err = startServer(*clients, *prefix, *password, *db)
+		base, stop, err = startServer(most, *prefix, *password, *db, *blocksSpec)
 		if err != nil {
 			fmt.Fprintln(os.Stderr, "error:", err)
 			os.Exit(1)
 		}
 		defer stop()
 	}
-	rep, err := run(base, *clients, *duration, *think, *prefix, *password)
+	all, setup, err := signIn(base, most, *prefix, *password)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "error:", err)
 		os.Exit(1)
 	}
-	rep.print(os.Stdout)
-	if bad := rep.over(*maxP99); *maxP99 > 0 && len(bad) > 0 {
-		fmt.Fprintf(os.Stderr, "p99 over %v: %s\n", *maxP99, strings.Join(bad, ", "))
-		os.Exit(1)
+	if sc.prepare != nil {
+		if err := sc.prepare(all); err != nil {
+			fmt.Fprintln(os.Stderr, "error: prepare:", err)
+			os.Exit(1)
+		}
 	}
-	if rep.errors() > 0 {
+	failed := false
+	var curve []*report
+	for _, n := range counts {
+		rep := run(sc, all[:n], *duration, *think)
+		rep.setup = setup
+		rep.print(os.Stdout)
+		fmt.Println()
+		curve = append(curve, rep)
+		if bad := rep.over(*maxP99); *maxP99 > 0 && len(bad) > 0 {
+			fmt.Fprintf(os.Stderr, "p99 over %v: %s\n", *maxP99, strings.Join(bad, ", "))
+			failed = true
+		}
+		if rep.errors() > 0 {
+			failed = true
+		}
+	}
+	if len(curve) > 1 {
+		printCurve(os.Stdout, curve)
+	}
+	if failed {
 		os.Exit(1)
 	}
 }
 
+// createUsers makes n users in parallel: account creation runs bcrypt and
+// key generation.
+func createUsers(st *store.Store, n int, prefix, password string) error {
+	errc := make(chan error, n)
+	sem := make(chan struct{}, 8)
+	for i := range n {
+		sem <- struct{}{}
+		go func() {
+			defer func() { <-sem }()
+			name := fmt.Sprintf("%s%d", prefix, i)
+			_, err := account.Create(st, account.Params{Name: name, Email: name + "@load.test", Password: []byte(password), MaxSpace: 1 << 40})
+			errc <- err
+		}()
+	}
+	for range n {
+		if err := <-errc; err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // startServer starts an in-process server with n users.
-func startServer(n int, prefix, password, db string) (string, func(), error) {
+func startServer(n int, prefix, password, db, blocksSpec string) (string, func(), error) {
 	dir, err := os.MkdirTemp("", "vaultdrive-load-")
 	if err != nil {
 		return "", nil, err
@@ -93,27 +190,17 @@ func startServer(n int, prefix, password, db string) (string, func(), error) {
 	if err != nil {
 		return "", nil, err
 	}
-	srv, err := server.New(server.Config{DataDir: dir, AnonRateLimit: -1, SessionRateLimit: -1, TenantRateLimit: -1,
-		Logger: logger()}, st)
+	blocks, err := blobstore.Open(blocksSpec, dir)
 	if err != nil {
 		return "", nil, err
 	}
-	// Creating accounts runs bcrypt and key generation; do it in parallel.
-	errc := make(chan error, n)
-	sem := make(chan struct{}, 8)
-	for i := range n {
-		sem <- struct{}{}
-		go func() {
-			defer func() { <-sem }()
-			name := fmt.Sprintf("%s%d", prefix, i)
-			_, err := account.Create(st, account.Params{Name: name, Email: name + "@load.test", Password: []byte(password), MaxSpace: 1 << 30})
-			errc <- err
-		}()
+	srv, err := server.New(server.Config{DataDir: dir, Blocks: blocks, AnonRateLimit: -1, SessionRateLimit: -1, TenantRateLimit: -1,
+		ChatSecret: "loadtest-chat-secret", Logger: logger()}, st)
+	if err != nil {
+		return "", nil, err
 	}
-	for range n {
-		if err := <-errc; err != nil {
-			return "", nil, err
-		}
+	if err := createUsers(st, n, prefix, password); err != nil {
+		return "", nil, err
 	}
 	hs := httptest.NewServer(srv)
 	return hs.URL, func() {
@@ -133,7 +220,7 @@ type op struct {
 	do     func(c *client) error
 }
 
-var mix = []op{
+var webMix = []op{
 	{"poll core events", 35, func(c *client) error { return c.ok("GET", "/core/v4/events/"+c.coreEvent, nil, nil) }},
 	{"poll volume events", 35, func(c *client) error {
 		return c.ok("GET", "/drive/v2/volumes/"+c.volume+"/events/"+c.volEvent, nil, nil)
@@ -165,11 +252,27 @@ type client struct {
 	email               string
 	volume, root        string
 	coreEvent, volEvent string
+	addressID           string
 	seq                 int
 	id                  int
+	name, password      string
+	// file is a small file of this client's, for the office scenario.
+	file string
+	// up and down count block bytes moved, for the blocks scenario.
+	up, down *atomic.Int64
+	// partner is the client this one shares with.
+	partner *client
+	// rec records a part of an operation (scenarios.go).
+	rec func(name string, d time.Duration, err error)
+	mu  sync.Mutex
+	// files are the files this client uploaded (active scenario).
+	files []*file
 }
 
-func (c *client) next() string { c.seq++; return fmt.Sprintf("%d-%d", c.id, c.seq) }
+// runID keeps names unique across runs against the same server.
+var runID = base64.RawURLEncoding.EncodeToString(random(6))
+
+func (c *client) next() string { c.seq++; return fmt.Sprintf("%s-%d-%d", runID, c.id, c.seq) }
 
 // call sends a request; out, when not nil, receives the JSON answer.
 func (c *client) do(method, path string, body io.Reader, ctype string, out any) error {
@@ -222,7 +325,7 @@ func (c *client) login(name, password string) error {
 	if err := c.ok("POST", "/core/v4/auth/info", J{"Username": name}, &info); err != nil {
 		return err
 	}
-	auth, err := srp.NewAuth(info.Version, name, []byte(password), info.Salt, info.Modulus, info.ServerEphemeral)
+	auth, err := srpAuth(info.Version, name, password, info.Salt, info.Modulus, info.ServerEphemeral)
 	if err != nil {
 		return err
 	}
@@ -238,6 +341,38 @@ func (c *client) login(name, password string) error {
 	}
 	c.uid, c.tok = res.UID, res.AccessToken
 	return nil
+}
+
+// The client's half of SRP hashes the password with bcrypt and checks the
+// modulus signature, which costs the load generator more CPU than the
+// server's half costs the server. Both depend only on the user, salt and
+// modulus, so they are done once per user and reused: what is measured is
+// the server.
+var (
+	srpMu    sync.Mutex
+	srpCache = map[string]*srp.Auth{}
+)
+
+func srpAuth(version int, name, password, salt, modulus, ephemeral string) (*srp.Auth, error) {
+	key := fmt.Sprint(version, "\x00", name, "\x00", salt, "\x00", modulus)
+	srpMu.Lock()
+	cached := srpCache[key]
+	srpMu.Unlock()
+	if cached == nil {
+		a, err := srp.NewAuth(version, name, []byte(password), salt, modulus, ephemeral)
+		if err != nil {
+			return nil, err
+		}
+		srpMu.Lock()
+		srpCache[key] = a
+		srpMu.Unlock()
+		return a, nil
+	}
+	eph, err := base64.StdEncoding.DecodeString(ephemeral)
+	if err != nil {
+		return nil, err
+	}
+	return &srp.Auth{Modulus: cached.Modulus, HashedPassword: cached.HashedPassword, Version: cached.Version, ServerEphemeral: eph}, nil
 }
 
 // setup signs in and creates the volume, as the web client does on first use.
@@ -259,11 +394,17 @@ func (c *client) setup(name, password string) error {
 	}
 	a := addrs.Addresses[0]
 	c.email = a.Email
+	c.addressID = a.ID
 	var vol struct{ Volume struct{ ID string } }
 	if err := c.ok("POST", "/drive/volumes", J{"AddressID": a.ID, "AddressKeyID": a.Keys[0].ID,
 		"ShareKey": "sk", "SharePassphrase": "sp", "SharePassphraseSignature": "sps",
 		"FolderName": "root", "FolderKey": "rk", "FolderPassphrase": "rp", "FolderPassphraseSignature": "rps", "FolderHashKey": "rhk"}, &vol); err != nil {
-		return err
+		// A run against a server that earlier runs used: the volume exists.
+		var vols struct{ Volumes []struct{ VolumeID string } }
+		if err2 := c.ok("GET", "/drive/volumes", nil, &vols); err2 != nil || len(vols.Volumes) == 0 {
+			return err
+		}
+		vol.Volume.ID = vols.Volumes[0].VolumeID
 	}
 	var my struct {
 		Link struct{ Link struct{ LinkID string } }
@@ -285,6 +426,12 @@ func (c *client) setup(name, password string) error {
 }
 
 func (c *client) smallFile() error {
+	_, err := c.smallFileID()
+	return err
+}
+
+// smallFileID uploads a small file and returns its link ID.
+func (c *client) smallFileID() (string, error) {
 	n := c.next()
 	ckp := random(64)
 	block := random(4096 + mrand.IntN(60000))
@@ -303,7 +450,9 @@ func (c *client) smallFile() error {
 	fw, _ = mw.CreateFormFile("ContentBlock", "ContentBlock")
 	fw.Write(block)
 	mw.Close()
-	return c.do("POST", "/drive/v2/volumes/"+c.volume+"/files/small", buf, mw.FormDataContentType(), nil)
+	var out struct{ LinkID string }
+	err := c.do("POST", "/drive/v2/volumes/"+c.volume+"/files/small", buf, mw.FormDataContentType(), &out)
+	return out.LinkID, err
 }
 
 func random(n int) []byte {
@@ -321,6 +470,9 @@ type report struct {
 	elapsed  time.Duration
 	clients  int
 	setup    time.Duration
+	scenario string
+	// up and down are block bytes moved (blocks scenario).
+	up, down int64
 }
 
 func (r *report) add(name string, d time.Duration, err error) {
@@ -370,8 +522,12 @@ func (r *report) print(w io.Writer) {
 		total += len(ds)
 	}
 	sort.Strings(names)
-	fmt.Fprintf(w, "%d clients, setup %v, mix %v: %d requests, %.0f req/s, %d errors\n\n",
-		r.clients, r.setup.Round(time.Millisecond), r.elapsed.Round(time.Millisecond), total, float64(total)/r.elapsed.Seconds(), r.errors())
+	fmt.Fprintf(w, "%s, %d clients, setup %v, mix %v: %d operations, %.0f ops/s, %d errors\n",
+		r.scenario, r.clients, r.setup.Round(time.Millisecond), r.elapsed.Round(time.Millisecond), total, float64(total)/r.elapsed.Seconds(), r.errors())
+	if r.up+r.down > 0 {
+		fmt.Fprintf(w, "blocks: %.1f MiB/s up, %.1f MiB/s down\n", float64(r.up)/(1<<20)/r.elapsed.Seconds(), float64(r.down)/(1<<20)/r.elapsed.Seconds())
+	}
+	fmt.Fprintln(w)
 	fmt.Fprintf(w, "%-20s %8s %8s %9s %9s %9s %9s %7s\n", "operation", "count", "req/s", "p50", "p95", "p99", "max", "errors")
 	for _, name := range names {
 		ds := r.lat[name]
@@ -387,63 +543,100 @@ func (r *report) print(w io.Writer) {
 	}
 }
 
-func run(base string, n int, duration, think time.Duration, prefix, password string) (*report, error) {
+// signIn signs n clients in and sets up their volumes.
+func signIn(base string, n int, prefix, password string) ([]*client, time.Duration, error) {
 	tr := &http.Transport{MaxIdleConns: n * 2, MaxIdleConnsPerHost: n * 2}
-	rep := &report{lat: map[string][]time.Duration{}, errs: map[string]int{}, firstErr: map[string]string{}, clients: n}
 	clients := make([]*client, n)
 	start := time.Now()
 	errc := make(chan error, n)
 	sem := make(chan struct{}, 16)
+	var up, down atomic.Int64
 	for i := range n {
-		clients[i] = &client{hc: &http.Client{Transport: tr, Timeout: 60 * time.Second}, base: base, id: i}
+		name := fmt.Sprintf("%s%d", prefix, i)
+		clients[i] = &client{hc: &http.Client{Transport: tr, Timeout: 120 * time.Second}, base: base, id: i,
+			name: name, password: password, up: &up, down: &down}
 		sem <- struct{}{}
 		go func() {
 			defer func() { <-sem }()
-			errc <- clients[i].setup(fmt.Sprintf("%s%d", prefix, i), password)
+			errc <- clients[i].setup(name, password)
 		}()
 	}
 	for range n {
 		if err := <-errc; err != nil {
-			return nil, fmt.Errorf("setup: %w", err)
+			return nil, 0, fmt.Errorf("setup: %w", err)
 		}
 	}
-	rep.setup = time.Since(start)
+	for i, c := range clients {
+		c.partner = clients[(i+1)%n]
+	}
+	return clients, time.Since(start), nil
+}
 
+// run runs a scenario with the given clients for the duration.
+func run(sc scenario, clients []*client, duration, think time.Duration) *report {
+	rep := &report{lat: map[string][]time.Duration{}, errs: map[string]int{}, firstErr: map[string]string{},
+		clients: len(clients), scenario: sc.name}
+	up0, down0 := clients[0].up.Load(), clients[0].down.Load()
+	for _, c := range clients {
+		c.rec = rep.add
+	}
 	if path := os.Getenv("LOADTEST_CPUPROFILE"); path != "" {
 		if f, err := os.Create(path); err == nil {
 			pprof.StartCPUProfile(f)
 			defer func() { pprof.StopCPUProfile(); f.Close() }()
 		}
 	}
-	weights := 0
-	for _, o := range mix {
-		weights += o.weight
-	}
 	var stop atomic.Bool
 	var wg sync.WaitGroup
-	start = time.Now()
-	for _, c := range clients {
+	start := time.Now()
+	if sc.run != nil {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			for !stop.Load() {
-				pick := mrand.IntN(weights)
-				o := mix[0]
-				for _, x := range mix {
-					if pick < x.weight {
-						o = x
-						break
-					}
-					pick -= x.weight
-				}
-				t0 := time.Now()
-				err := o.do(c)
-				rep.add(o.name, time.Since(t0), err)
-				if think > 0 {
-					time.Sleep(think)
-				}
-			}
+			sc.run(clients, rep, &stop)
 		}()
+	} else {
+		weights := 0
+		for _, o := range sc.mix {
+			weights += o.weight
+		}
+		for _, c := range clients {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				if sc.pace > 0 {
+					// Spread the first operations over one pause.
+					time.Sleep(time.Duration(mrand.Int64N(int64(sc.pace))))
+				}
+				for !stop.Load() {
+					pick := mrand.IntN(weights)
+					o := sc.mix[0]
+					for _, x := range sc.mix {
+						if pick < x.weight {
+							o = x
+							break
+						}
+						pick -= x.weight
+					}
+					t0 := time.Now()
+					err := o.do(c)
+					rep.add(o.name, time.Since(t0), err)
+					switch {
+					case sc.pace > 0:
+						// People: exponential pauses with the given mean,
+						// cut short when the run ends.
+						d := time.Duration(mrand.ExpFloat64() * float64(sc.pace))
+						for d > 0 && !stop.Load() {
+							step := min(d, time.Second)
+							time.Sleep(step)
+							d -= step
+						}
+					case think > 0:
+						time.Sleep(think)
+					}
+				}
+			}()
+		}
 	}
 	time.Sleep(duration)
 	if path := os.Getenv("LOADTEST_GOROUTINES"); path != "" {
@@ -455,7 +648,24 @@ func run(base string, n int, duration, think time.Duration, prefix, password str
 	stop.Store(true)
 	wg.Wait()
 	rep.elapsed = time.Since(start)
-	return rep, nil
+	rep.up, rep.down = clients[0].up.Load()-up0, clients[0].down.Load()-down0
+	return rep
+}
+
+// printCurve prints one line per client count: throughput and the slowest
+// operation's latency percentiles.
+func printCurve(w io.Writer, curve []*report) {
+	fmt.Fprintf(w, "%s curve\n%8s %9s %9s %9s %9s %9s %7s\n", curve[0].scenario, "clients", "ops/s", "MiB/s", "p50", "p95", "p99", "errors")
+	for _, r := range curve {
+		var all []time.Duration
+		for _, ds := range r.lat {
+			all = append(all, ds...)
+		}
+		sort.Slice(all, func(i, j int) bool { return all[i] < all[j] })
+		fmt.Fprintf(w, "%8d %9.0f %9.1f %9v %9v %9v %7d\n", r.clients, float64(len(all))/r.elapsed.Seconds(),
+			float64(r.up+r.down)/(1<<20)/r.elapsed.Seconds(),
+			pct(all, .5).Round(100*time.Microsecond), pct(all, .95).Round(100*time.Microsecond), pct(all, .99).Round(100*time.Microsecond), r.errors())
+	}
 }
 
 // logger discards the server's log unless LOADTEST_LOG is set, when errors
