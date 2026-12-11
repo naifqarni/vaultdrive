@@ -132,11 +132,11 @@ rm -rf dist
 # Development mode on purpose: the standalone sign-in page (/login) is only added to
 # non-production builds. --api /api keeps API_URL relative, so the same build can be pointed
 # at any server by the proxy in serve-client.mjs.
+# No --convert-logical-css, as in web/build.sh: Drive keeps logical CSS for Arabic.
 TS_NODE_PROJECT="../../tsconfig.webpack.json" pnpm exec proton-pack build \
     --app-mode="$app_mode" \
     --api /api \
     --handle-support-and-errors \
-    --convert-logical-css \
     --no-sri
 
 # The office editor's own files, under dist/assets/office.
