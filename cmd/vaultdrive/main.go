@@ -38,6 +38,8 @@ const usage = `Usage:
   vaultdrive user disable-2fa [-config FILE] [-data DIR] [-db URL] -name NAME
   vaultdrive user delete [-config FILE] [-data DIR] [-db URL] -name NAME
   vaultdrive user prune  [-config FILE] [-data DIR] [-db URL] -prefix PREFIX [-older-than DURATION]
+  vaultdrive operator add|reset|disable|enable [-config FILE] [-data DIR] [-db URL] -name NAME
+  vaultdrive operator list|verify-log [-config FILE] [-data DIR] [-db URL]
   vaultdrive backup      [-config FILE] [-data DIR] -out DIR
   vaultdrive migrate     [-config FILE] [-data DIR] [-db URL] [-apply]
   vaultdrive mail-test   [-config FILE] -to ADDRESS
@@ -63,8 +65,11 @@ Mail is sent only when VAULTDRIVE_SMTP_HOST is set; the other SMTP settings
 VAULTDRIVE_BRAND_NAME are read from the environment or the config file only.
 
 The operator's admin panel is served only when -admin-addr is set, on that
-address, and needs VAULTDRIVE_ADMIN_TOKEN (at least 24 characters, from the
-environment or the config file only) to sign in. See docs/admin.md.
+address. Each operator signs in with their own account (name, password and an
+authenticator app code); "operator add" prints the one-time setup code of a
+new account. A server that used the shared VAULTDRIVE_ADMIN_TOKEN can set up
+its first operator account with it from the panel; once one account is
+active the token no longer signs in. See docs/admin.md.
 
 "user add" reads the password from the VAULTDRIVE_PASSWORD environment
 variable, or from standard input when it is not set.
@@ -87,6 +92,8 @@ func main() {
 		err = userDelete(os.Args[3:])
 	case os.Args[1] == "user" && len(os.Args) > 2 && os.Args[2] == "prune":
 		err = userPrune(os.Args[3:])
+	case os.Args[1] == "operator":
+		err = operatorCmd(os.Args[2:], os.Stdout)
 	case os.Args[1] == "backup":
 		err = backup(os.Args[2:])
 	case os.Args[1] == "migrate":
@@ -143,7 +150,7 @@ func serve(args []string) error {
 	logFormat := fs.String("log-format", envString("VAULTDRIVE_LOG_FORMAT", "text"), "log format, text or json (env VAULTDRIVE_LOG_FORMAT)")
 	accessLog := fs.Bool("access-log", envBool("VAULTDRIVE_ACCESS_LOG", false), "log one line per request (env VAULTDRIVE_ACCESS_LOG)")
 	metricsAddr := fs.String("metrics-addr", envString("VAULTDRIVE_METRICS_ADDR", ""), "serve Prometheus metrics, /stats, /errors and the Alertmanager webhook /alerts on this address, e.g. 127.0.0.1:9090; keep it off the public network (env VAULTDRIVE_METRICS_ADDR; default off; see docs/monitoring.md)")
-	adminAddr := fs.String("admin-addr", envString("VAULTDRIVE_ADMIN_ADDR", ""), "serve the operator's admin panel on this address, e.g. 127.0.0.1:8081; needs VAULTDRIVE_ADMIN_TOKEN (env VAULTDRIVE_ADMIN_ADDR; default off)")
+	adminAddr := fs.String("admin-addr", envString("VAULTDRIVE_ADMIN_ADDR", ""), "serve the operator's admin panel on this address, e.g. 127.0.0.1:8081; operators sign in with their own accounts, see vaultdrive operator (env VAULTDRIVE_ADMIN_ADDR; default off)")
 	fs.Parse(args)
 	log, err := newLogger(*logFormat)
 	if err != nil {

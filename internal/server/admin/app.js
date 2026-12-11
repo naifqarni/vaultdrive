@@ -3,7 +3,8 @@
 // the server is inserted with textContent, never as HTML.
 
 const $ = (id) => document.getElementById(id);
-const state = { tab: "users", users: { offset: 0, q: "" }, orgs: { offset: 0, q: "" }, audit: { offset: 0, q: "" }, open: null };
+const state = { tab: "users", users: { offset: 0, q: "" }, orgs: { offset: 0, q: "" }, audit: { offset: 0, q: "" }, oplog: { offset: 0, q: "" }, open: null, setupCode: "" };
+const publicPaths = ["api/login", "api/bootstrap", "api/enroll", "api/enroll/confirm"];
 
 async function api(method, path, body) {
   const opts = { method, headers: { "X-Vaultdrive-Admin": "1" }, credentials: "same-origin" };
@@ -13,7 +14,7 @@ async function api(method, path, body) {
   }
   const res = await fetch(path, opts);
   const data = await res.json().catch(() => ({}));
-  if (res.status === 401 && path !== "api/login") {
+  if (res.status === 401 && !publicPaths.includes(path)) {
     showSignin();
     throw new Error("Signed out");
   }
@@ -48,22 +49,86 @@ async function run(fn) {
   try { await fn(); } catch (e) { if (e.message !== "Signed out") error(e.message); }
 }
 
-function showSignin() {
+// The sign-in page has four forms: sign-in, the first operator from the
+// shared token, a setup code with a new password, and the authenticator app.
+const forms = ["signin-form", "bootstrap-form", "setup-form", "totp-form"];
+function showForm(id) {
+  for (const f of forms) $(f).hidden = f !== id;
+  for (const p of document.querySelectorAll("#signin .error")) p.textContent = "";
+  const first = $(id).querySelector("input");
+  if (first) first.focus();
+}
+
+async function showSignin() {
   $("app").hidden = true;
   $("signin").hidden = false;
-  $("token").focus();
+  showForm("signin-form");
+  const st = await api("GET", "api/state").catch(() => ({}));
+  $("to-bootstrap").hidden = !st.Bootstrap;
+  $("no-operators").hidden = st.Operators !== false || st.Bootstrap;
 }
+
+function formError(id, e) { $(id).textContent = e.message; }
 
 $("signin-form").addEventListener("submit", async (ev) => {
   ev.preventDefault();
   $("signin-error").textContent = "";
   try {
-    await api("POST", "api/login", { Token: $("token").value });
-    $("token").value = "";
+    await api("POST", "api/login", { Name: $("op-name").value, Password: $("op-password").value, Code: $("op-code").value });
+    $("op-password").value = "";
+    $("op-code").value = "";
     start();
   } catch (e) {
-    $("signin-error").textContent = e.message;
+    $("op-code").value = "";
+    formError("signin-error", e);
   }
+});
+
+$("to-setup").addEventListener("click", () => showForm("setup-form"));
+$("to-bootstrap").addEventListener("click", () => showForm("bootstrap-form"));
+for (const b of document.querySelectorAll("#signin .back")) b.addEventListener("click", () => showSignin());
+
+$("bootstrap-form").addEventListener("submit", async (ev) => {
+  ev.preventDefault();
+  try {
+    const res = await api("POST", "api/bootstrap", { Token: $("bs-token").value, Name: $("bs-name").value });
+    $("bs-token").value = "";
+    showForm("setup-form");
+    $("su-code").value = res.SetupCode;
+    $("su-password").focus();
+  } catch (e) { formError("bootstrap-error", e); }
+});
+
+$("setup-form").addEventListener("submit", async (ev) => {
+  ev.preventDefault();
+  if ($("su-password").value !== $("su-password2").value) {
+    $("setup-error").textContent = "The two passwords are not the same";
+    return;
+  }
+  try {
+    const res = await api("POST", "api/enroll", { SetupCode: $("su-code").value, Password: $("su-password").value });
+    state.setupCode = $("su-code").value;
+    $("su-password").value = $("su-password2").value = "";
+    showForm("totp-form");
+    $("totp-name").textContent = res.Name;
+    $("totp-secret").textContent = res.Secret.replace(/(.{4})/g, "$1 ").trim();
+    $("totp-uri").textContent = res.URI;
+    $("op-name").value = res.Name;
+  } catch (e) { formError("setup-error", e); }
+});
+
+$("totp-form").addEventListener("submit", async (ev) => {
+  ev.preventDefault();
+  try {
+    await api("POST", "api/enroll/confirm", { SetupCode: state.setupCode, Code: $("totp-code").value });
+    state.setupCode = "";
+    $("totp-code").value = "";
+    $("su-code").value = "";
+    $("totp-secret").textContent = $("totp-uri").textContent = "";
+    await showSignin();
+    $("signin-error").textContent = "Your account is ready. Sign in with it now.";
+    $("op-password").focus();
+  } catch (e) { formError("totp-error", e); }
 });
 
 $("signout").addEventListener("click", async () => {
@@ -78,7 +143,7 @@ for (const b of document.querySelectorAll("nav button")) {
 function switchTab(tab) {
   state.tab = tab;
   for (const b of document.querySelectorAll("nav button")) b.classList.toggle("on", b.dataset.tab === tab);
-  for (const t of ["users", "orgs", "audit", "signup"]) $("tab-" + t).hidden = t !== tab;
+  for (const t of ["users", "orgs", "audit", "signup", "operators", "oplog"]) $("tab-" + t).hidden = t !== tab;
   error("");
   run(load);
 }
@@ -86,7 +151,11 @@ function switchTab(tab) {
 async function start() {
   $("signin").hidden = true;
   $("app").hidden = false;
-  await run(load);
+  await run(async () => {
+    const me = await api("GET", "api/me");
+    $("whoami").textContent = "Signed in as " + me.Name;
+    await load();
+  });
 }
 
 async function load() {
@@ -94,6 +163,8 @@ async function load() {
   if (state.tab === "users") await loadUsers();
   else if (state.tab === "orgs") await loadOrgs();
   else if (state.tab === "audit") await loadAudit();
+  else if (state.tab === "operators") await loadOperators();
+  else if (state.tab === "oplog") await loadOplog();
   else await loadSignup();
 }
 
@@ -478,5 +549,119 @@ $("invite-form").addEventListener("submit", (ev) => {
   });
 });
 
+// Operators and their API tokens.
+function showOnce(box, title, secret, note) {
+  box.replaceChildren(el("div", { class: "card" },
+    el("p", {}, title),
+    el("code", { class: "secret" }, secret),
+    el("p", { class: "sub" }, note),
+    el("button", { class: "link", onclick: () => box.replaceChildren() }, "Done"),
+  ));
+}
+
+const statusTag = {
+  active: () => el("span", { class: "tag" }, "Active"),
+  pending: (o) => el("span", { class: "tag" }, "Waiting for setup", o.SetupExpires ? el("span", {}, " until " + when(o.SetupExpires)) : null),
+  disabled: () => el("span", { class: "tag bad" }, "Disabled"),
+};
+
+async function loadOperators() {
+  const me = await api("GET", "api/me");
+  const res = await api("GET", "api/operators");
+  const body = $("operators");
+  body.replaceChildren();
+  for (const o of res.Operators) {
+    const acts = el("td", { class: "actions" });
+    if (o.ID !== me.ID) {
+      const act = (label, path, confirmText, cls) => el("button", { class: cls || "link", onclick: () => run(async () => {
+        if (confirmText && !confirm(confirmText)) return;
+        const r = await api("POST", "api/operators/" + encodeURIComponent(o.ID) + "/" + path);
+        if (r.SetupCode) showOnce($("operator-code"), "New setup code for " + o.Name + ":", r.SetupCode,
+          "It works once, until " + when(r.Expires) + ". Their old password, app, sessions and tokens no longer work.");
+        await loadOperators();
+      }) }, label);
+      if (o.Status === "disabled") acts.append(act("Enable", "enable"));
+      else acts.append(act("Disable", "disable", "Disable " + o.Name + "? They are signed out and their tokens stop working.", "link danger"));
+      acts.append(act("Reset password and app", "reset", "Reset " + o.Name + "? Their password and authenticator app stop working, and they get a new setup code."));
+    } else {
+      acts.append(el("span", { class: "sub" }, "you"));
+    }
+    body.append(el("tr", {},
+      el("td", {}, o.Name, o.CreatedBy ? el("div", { class: "sub" }, "added by " + o.CreatedBy) : null),
+      el("td", {}, (statusTag[o.Status] || statusTag.disabled)(o)),
+      el("td", { class: "wide" }, date(o.Created)),
+      el("td", { class: "wide" }, o.LastSignIn ? when(o.LastSignIn) : "never"),
+      acts,
+    ));
+  }
+  const tokens = await api("GET", "api/tokens");
+  const tb = $("tokens");
+  tb.replaceChildren();
+  if (!tokens.Tokens.length) tb.append(el("tr", {}, el("td", { colspan: 5, class: "sub" }, "No tokens")));
+  for (const t of tokens.Tokens) {
+    tb.append(el("tr", {},
+      el("td", {}, t.Label || "(no label)", el("div", { class: "sub" }, t.ID)),
+      el("td", { class: "wide" }, date(t.Created)),
+      el("td", {}, date(t.Expires)),
+      el("td", { class: "wide" }, t.LastUsed ? when(t.LastUsed) : "never"),
+      el("td", {}, el("button", { class: "link danger", onclick: () => run(async () => {
+        await api("DELETE", "api/tokens/" + encodeURIComponent(t.ID));
+        await loadOperators();
+      }) }, "Revoke")),
+    ));
+  }
+}
+
+$("operator-form").addEventListener("submit", (ev) => {
+  ev.preventDefault();
+  run(async () => {
+    const r = await api("POST", "api/operators", { Name: $("operator-new").value });
+    $("operator-new").value = "";
+    showOnce($("operator-code"), "Setup code for " + r.Name + ":", r.SetupCode,
+      "Give it to them. It works once, until " + when(r.Expires) + ": they open this panel, choose Set up an account, and add an authenticator app.");
+    await loadOperators();
+  });
+});
+
+$("token-form").addEventListener("submit", (ev) => {
+  ev.preventDefault();
+  run(async () => {
+    const r = await api("POST", "api/tokens", { Label: $("token-label").value, Days: Number($("token-days").value) || 90 });
+    $("token-label").value = "";
+    showOnce($("token-new"), "Your new API token:", r.Token, "It is shown once. It works until " + date(r.Expires) + ".");
+    await loadOperators();
+  });
+});
+
+// The operator log: what each operator did, numbered, with its chain check.
+$("oplog-search").addEventListener("input", debounce((ev) => {
+  state.oplog = { offset: 0, q: ev.target.value.trim() };
+  run(loadOplog);
+}, 250));
+
+async function loadOplog() {
+  const q = new URLSearchParams({ offset: state.oplog.offset, q: state.oplog.q });
+  const [res, check] = await Promise.all([api("GET", "api/operator-log?" + q), api("GET", "api/operator-log/verify")]);
+  const c = $("oplog-check");
+  c.classList.toggle("bad", !check.Intact);
+  c.textContent = check.Intact
+    ? "Chain intact: " + check.Entries + " entries. Latest hash " + check.HeadHash.slice(0, 16) + "… (keep it elsewhere now and then to check later)."
+    : "The operator log does not check out: " + check.Problem + ".";
+  const body = $("oplog");
+  body.replaceChildren();
+  if (!res.Entries.length) body.append(el("tr", {}, el("td", { colspan: 6, class: "sub" }, "No entries")));
+  for (const e of res.Entries) {
+    body.append(el("tr", {},
+      el("td", { class: "sub" }, String(e.Seq)),
+      el("td", {}, when(e.Time)),
+      el("td", {}, e.Operator),
+      el("td", {}, e.Action),
+      el("td", { class: "wide sub" }, e.Target.replaceAll(",", ", ")),
+      el("td", { class: "wide sub" }, e.ClientIP),
+    ));
+  }
+  pager($("oplog-pager"), res, state.oplog, loadOplog);
+}
+
 // Signed in already (a cookie from earlier)?
-api("GET", "api/overview").then(start, () => showSignin());
+api("GET", "api/state").then((st) => (st.SignedIn ? start() : showSignin()), () => showSignin());

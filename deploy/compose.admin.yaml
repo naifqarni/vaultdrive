@@ -3,7 +3,11 @@
 #
 #   docker compose -f compose.yaml -f compose.admin.yaml up -d
 #
-# Set VAULTDRIVE_ADMIN_TOKEN in vaultdrive.env first (openssl rand -hex 32).
+# Make your operator account once it runs:
+#
+#   docker compose exec vaultdrive vaultdrive operator add -name YOUR-NAME
+#
+# and use the setup code it prints in the panel (docs/admin.md, "Operators").
 # The panel is published on this machine's loopback address only, so it is
 # not reachable from the internet. Open it through an SSH tunnel:
 #

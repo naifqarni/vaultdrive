@@ -91,7 +91,7 @@ The same file also works as a config file for the plain binary.
 | `VAULTDRIVE_LISTEN` | `-listen` | `127.0.0.1:8080` (`0.0.0.0:8080` in the image) | Address and port the server listens on. |
 | `VAULTDRIVE_ALLOW_SIGNUP` | `-allow-signup` | `false` | Let anyone who can reach the server create an account from a client. The [admin panel](admin.md) can override it at run time (open, invite only or closed). |
 | `VAULTDRIVE_ADMIN_ADDR` | `-admin-addr` | off | Serve the operator's [admin panel](admin.md) on this address, such as `127.0.0.1:8081`. Never on the public API listener. |
-| `VAULTDRIVE_ADMIN_TOKEN` | | | The admin panel's sign-in token, at least 24 characters. Environment or config file only. |
+| `VAULTDRIVE_ADMIN_TOKEN` | | | Older installs only: the shared token that sets up the first operator account of the admin panel, at least 24 characters, and then stops working (docs/admin.md, "Upgrading from the shared token"). Environment or config file only. |
 | `VAULTDRIVE_SIGNUP_QUOTA_GB` | `-signup-quota-gb` | `5` | Storage quota of an account created by sign-up, in GiB. |
 | `VAULTDRIVE_DOMAIN` | `-domain` | the host name | Domain of new accounts' addresses (`alice@DOMAIN`). |
 | `VAULTDRIVE_MAX_FOLDER_CHILDREN` | `-max-folder-children` | `100000` | Most items one folder may hold. |
