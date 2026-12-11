@@ -77,10 +77,54 @@ func (s *Server) ChatReconcile(ctx context.Context) error {
 			first = err
 		}
 	}
+	keep(s.chatBackfillNames(ctx))
 	keep(s.chatReconcileAccounts(ctx, a))
 	keep(s.chatReconcileOrgs(ctx, a))
 	keep(s.chatRemoveGoneOrgs(ctx, a))
 	return first
+}
+
+// chatBackfillNames gives every Drive account its chat name, once per
+// start, oldest account first: people who had a chat account before
+// chat_names existed, and may be suspended or disabled already, are then
+// locked like anyone else. Guests have no chat account.
+func (s *Server) chatBackfillNames(ctx context.Context) error {
+	s.chatBotMu.Lock()
+	done := s.chatBackfilled
+	s.chatBotMu.Unlock()
+	if done {
+		return nil
+	}
+	rows, err := s.st.DB.QueryContext(ctx, `SELECT id, name FROM users ORDER BY created, id`)
+	if err != nil {
+		return err
+	}
+	type user struct{ id, name string }
+	var users []user
+	for rows.Next() {
+		var u user
+		if err := rows.Scan(&u.id, &u.name); err != nil {
+			rows.Close()
+			return err
+		}
+		users = append(users, u)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	for _, u := range users {
+		if strings.HasPrefix(u.name, guestPrefix) || u.name == "deleted-"+u.id {
+			continue
+		}
+		if _, err := s.chatClaim(ctx, u.id, chatLocalpart(u.name)); err != nil {
+			return err
+		}
+	}
+	s.chatBotMu.Lock()
+	s.chatBackfilled = true
+	s.chatBotMu.Unlock()
+	return nil
 }
 
 // chatReconcileAccounts locks, unlocks and deactivates chat accounts.
@@ -88,7 +132,7 @@ func (s *Server) chatReconcileAccounts(ctx context.Context, a *chatAdmin) error 
 	// Locked: suspended, or a member of an organization that disabled them
 	// (and of none that has them enabled). Deactivated: the account is gone,
 	// or was emptied and renamed by its organization (members.go).
-	rows, err := s.st.DB.QueryContext(ctx, `SELECT n.localpart, n.state, u.id IS NULL, COALESCE(u.name,''), COALESCE(u.suspended,0)<>0,
+	rows, err := s.st.DB.QueryContext(ctx, `SELECT n.localpart, n.state, u.id IS NULL, n.holder, COALESCE(u.name,''), COALESCE(u.suspended,0)<>0,
 		EXISTS(SELECT 1 FROM org_members m WHERE m.user_id=n.holder AND m.state=0)
 			AND NOT EXISTS(SELECT 1 FROM org_members m WHERE m.user_id=n.holder AND m.state=1)
 		FROM chat_names n LEFT JOIN users u ON u.id=n.holder WHERE n.state<>?`, chatNameDeactivated)
@@ -101,16 +145,16 @@ func (s *Server) chatReconcileAccounts(ctx context.Context, a *chatAdmin) error 
 	}
 	var changes []change
 	for rows.Next() {
-		var localpart, name string
+		var localpart, holder, name string
 		var state int
 		var gone, suspended, disabled bool
-		if err := rows.Scan(&localpart, &state, &gone, &name, &suspended, &disabled); err != nil {
+		if err := rows.Scan(&localpart, &state, &gone, &holder, &name, &suspended, &disabled); err != nil {
 			rows.Close()
 			return err
 		}
 		want := chatNameActive
 		switch {
-		case gone || strings.HasPrefix(name, "deleted-"):
+		case gone || name == "deleted-"+holder:
 			want = chatNameDeactivated
 		case suspended || disabled:
 			want = chatNameLocked

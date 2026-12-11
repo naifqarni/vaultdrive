@@ -72,9 +72,42 @@ chat. Every minute the Drive server brings the chat server in step through the a
 | A member leaves or is disabled | The organization's rooms are synced again within the minute, not at a colleague's next sign-in |
 | The organization is deleted | Its space and `#general` are removed (everyone taken out, history purged, the room blocked) |
 
+When the server starts, every Drive account is given its chat name (`chat_names`), oldest
+account first, so people who had a chat account before this existed are covered too. Not
+covered: a chat account whose Drive account was already deleted before then, and one that
+only ever signed in through Keycloak; deactivate those on the chat server by hand.
+
 A chat server that does not answer changes nothing; the next run does it. What a browser
 already decrypted and shows on screen cannot be taken back from here: once the account is
 locked or deactivated, Element can load nothing more and signs the person out.
+
+## Share from Drive
+
+Inside Drive, the message composer has a Drive button (`vaultdrive-share.js`). It sends the
+room and its people to Drive (`vd-chat-share`), which opens **Share from Drive**
+(`web/chat/ChatShareModal.tsx`):
+
+1. The person picks a file or folder of their own Drive.
+2. Drive turns the room's chat accounts back into Drive people with
+   `POST /drive/v2/chat/recipients` (`{"UserIDs": [...]}` → `{"Recipients": [{"UserID", "Email",
+   "Name"}], "Unknown": [...]}`). Only people the caller may share with are listed: the same
+   reach as a Drive invitation, so another organization's people, guests, suspended accounts and
+   other chat servers are "Unknown" and left out.
+3. A confirmation names everyone who gets access and how many, says how many are left out, and
+   that they get view access they can lose any time from Share in Drive.
+4. On **Share and post**, Drive invites them to the item as viewers with the Drive SDK: the same
+   end-to-end encrypted invitation as Drive's own Share dialog. The server applies the
+   organization's sharing policy to each invitation and audits it (`drive.share_invite`).
+   People who already have access keep the access they have.
+5. Drive records the post with `POST /drive/v2/chat/shares/{volumeID}/{linkID}`
+   (`{"RoomID", "Recipients"}`, audited as `chat.file_share`; 422 for an item the caller cannot
+   read) and hands Element a link back into Drive (`vd-chat-send`), posted in the room as an
+   ordinary encrypted message: `/<volume>/<link>?invitation=chat`.
+
+Nothing is copied into chat. Opening the link (in chat it opens in Drive itself, `vd-chat-go`)
+accepts the person's pending invitation to that item, whatever its ID
+(`web/scripts/chat.mjs` patches `useRedirectOrAcceptInvitation`), or opens it when they
+already have access. Someone without access lands on Drive's no-access page.
 
 ## Sign-in: the Drive account
 

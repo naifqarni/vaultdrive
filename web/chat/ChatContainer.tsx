@@ -21,6 +21,10 @@
 //   chat -> Drive  vd-chat-unread {count, dot}   the badge on Chat in the app bar
 //   Drive -> chat  vd-chat-open {hash}           show this Element screen, e.g. a chat with
 //                                                someone picked in Contacts ("Message")
+//   chat -> Drive  vd-chat-share {roomId, roomName, members}   the composer's Drive button:
+//                                                Drive picks and shares an item (ChatShareModal.tsx)
+//   Drive -> chat  vd-chat-send {roomId, name, url, folder}    post the link to it in the room
+//   chat -> Drive  vd-chat-go {path}             a Drive link clicked in chat: open it in Drive
 //
 // Chat signs people in as their Drive account (POST /drive/v2/chat/session): no second login.
 // The recovery key is kept on the server encrypted to the user's primary user key
@@ -36,6 +40,8 @@ import { useApi } from '@proton/app-context/useApi';
 import { useNotifications } from '@proton/app-context/useNotifications';
 import useAppTitle from '@proton/components/hooks/useAppTitle';
 import { CryptoProxy } from '@protontech/crypto';
+
+import { type ChatShareRequest, ChatShareModal } from './ChatShareModal';
 
 /** chat.<domain> for drive.<domain>; a chat. label in front of anything else. */
 export const chatOrigin = (location: Location = window.location) => {
@@ -99,6 +105,7 @@ export const ChatHost = () => {
     const { createNotification } = useNotifications();
     // The first screen when the frame is made: what Contacts asked for, or the page's own.
     const firstHash = useRef('');
+    const [shareRequest, setShareRequest] = useState<ChatShareRequest | null>(null);
     const [slot, setSlot] = useState<{ top: number; left: number; width: number; height: number } | null>(null);
     // /chat#/room/!id:host opens that room, the same fragment Element itself uses.
     const src = useMemo(
@@ -286,6 +293,19 @@ export const ChatHost = () => {
                 sendTheme(true);
             } else if (msg.type === 'vd-chat-notify' && typeof msg.id === 'number') {
                 notify(msg.id, String(msg.title || ''), String(msg.body || ''));
+            } else if (
+                msg.type === 'vd-chat-share' &&
+                typeof msg.roomId === 'string' &&
+                msg.roomId.startsWith('!') &&
+                Array.isArray(msg.members)
+            ) {
+                setShareRequest({
+                    roomId: msg.roomId,
+                    roomName: String(msg.roomName || '').slice(0, 200),
+                    members: msg.members.filter((m: unknown) => typeof m === 'string').slice(0, 200),
+                });
+            } else if (msg.type === 'vd-chat-go' && typeof msg.path === 'string' && /^\/[^/\\]/.test(msg.path)) {
+                navigate(msg.path);
             } else if (msg.type === 'vd-chat-unread' && typeof msg.count === 'number') {
                 // A count of rooms, or -1 for new activity without a notification (a dot).
                 const unread = msg.count > 0 ? msg.count : msg.dot ? -1 : 0;
@@ -310,6 +330,19 @@ export const ChatHost = () => {
             ? { position: 'fixed', top: slot.top, left: slot.left, width: slot.width, height: slot.height, zIndex: 1 }
             : { position: 'fixed', top: 0, left: -10000, width: 1024, height: 768, visibility: 'hidden', pointerEvents: 'none' };
     return (
+        <>
+        {shareRequest && (
+            <ChatShareModal
+                request={shareRequest}
+                onClose={() => setShareRequest(null)}
+                onShared={(shared) =>
+                    frame.current?.contentWindow?.postMessage(
+                        { type: 'vd-chat-send', roomId: shareRequest.roomId, ...shared },
+                        origin
+                    )
+                }
+            />
+        )}
         <iframe
             ref={frame}
             title={c('vd:Chat').t`Conversations`}
@@ -321,6 +354,7 @@ export const ChatHost = () => {
             allow="clipboard-read; clipboard-write; fullscreen"
             data-testid="vd-chat-frame"
         />
+        </>
     );
 };
 

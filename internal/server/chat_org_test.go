@@ -345,6 +345,39 @@ func TestChatLeavers(t *testing.T) {
 	}
 	carol.ok("POST", "/drive/v2/chat/session", nil)
 
+	// Someone who had a chat account before Drive kept chat names, and was
+	// suspended meanwhile, is found when the server starts.
+	if _, err := st.DB.Exec(`DELETE FROM chat_names WHERE localpart='bob'`); err != nil {
+		t.Fatal(err)
+	}
+	exec(`UPDATE users SET suspended=1 WHERE id=?`, ids["bob"])
+	srv2, err := server.New(testConfig(t, server.Config{DataDir: dir, ChatSecret: "s", ChatAdminURL: hs.URL, ChatAdminToken: "bot-token", ChatServerName: "chat.test"}), st)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := srv2.ChatReconcile(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	f.mu.Lock()
+	if !f.locked["@bob:chat.test"] {
+		t.Error("bob, suspended with no chat name on record, was not locked")
+	}
+	f.mu.Unlock()
+	exec(`UPDATE users SET suspended=0 WHERE id=?`, ids["bob"])
+	reconcile()
+
+	// A login name that only looks deleted is a person like any other.
+	if _, err := account.Create(st, account.Params{Name: "deleted-foo", Email: "foo@example.test", Password: []byte("password deleted-foo"), MaxSpace: 1 << 20}); err != nil {
+		t.Fatal(err)
+	}
+	signIn("deleted-foo").ok("POST", "/drive/v2/chat/session", nil)
+	reconcile()
+	f.mu.Lock()
+	if len(f.deactivated) != 0 {
+		t.Errorf("deactivated: %v", f.deactivated)
+	}
+	f.mu.Unlock()
+
 	// Dave's account is deleted: deactivated for good, and a new account
 	// with his login name does not get his chat account.
 	exec(`DELETE FROM org_members WHERE user_id=?`, ids["dave"])
