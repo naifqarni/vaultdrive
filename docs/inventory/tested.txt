@@ -444,6 +444,7 @@ POST /drive/volumes/{volumeID}/thumbnails
 POST /feature/v2/frontend/client/metrics
 POST /keys/address
 POST /keys/setup
+POST /mail/v4/messages/send/direct
 POST /members/{id}/keys
 POST /members/{id}/keys/migrate
 POST /members/{id}/keys/setup
