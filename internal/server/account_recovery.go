@@ -202,6 +202,28 @@ func (s *Server) mnemonicLogin(c *ctx) (J, error) {
 	if err != nil {
 		return nil, err
 	}
+	// The recovery phrase resets the password and then signs in with it, so
+	// it must not get round single sign-on: an account that signs in through
+	// its organization's identity provider, or a member whose organization
+	// requires that, recovers through the organization instead. On an
+	// organization's custom domain only its own accounts sign in.
+	if sso, err := isSSO(s.st.DB, userID); err != nil {
+		return nil, err
+	} else if sso {
+		return nil, errf(http.StatusUnprocessableEntity, codeNotAllowed,
+			"This account signs in through your organization. Ask your organization's administrator to recover it")
+	}
+	if refused, err := s.passwordRefusedBySSO(s.st.DB, userID); err != nil {
+		return nil, err
+	} else if refused {
+		return nil, errf(http.StatusUnprocessableEntity, codeNotAllowed,
+			"Your organization requires single sign-on. Ask your organization's administrator to recover your account")
+	}
+	if ok, err := s.mayUseHost(c.r, userID); err != nil {
+		return nil, err
+	} else if !ok {
+		return nil, errf(http.StatusUnprocessableEntity, codeWrongCredentials, "Incorrect recovery phrase. Please try again")
+	}
 	uid, access, refresh, err := s.newSession(userID)
 	if err != nil {
 		return nil, err

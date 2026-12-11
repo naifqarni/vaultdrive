@@ -61,6 +61,13 @@ func TestRequireSingleSignOn(t *testing.T) {
 		}
 	}
 
+	phrase := setPhrase(t, carol, "/core/v4/settings/mnemonic", carol.proof("correct horse"))
+	// Dave's session is not about the policy and stays.
+	dave := c.as("", "")
+	if status, res := dave.login("dave", "correct horse"); status != 200 {
+		t.Fatalf("login dave: %v", res)
+	}
+
 	// An administrator turns the policy on; the other settings stay.
 	change := J{"Issuer": idp.URL, "ClientID": "vaultdrive", "ClientSecret": ""}
 	carol.refused("PUT", "/core/v4/organizations/sso", merge(change, J{"Required": true}), 403, 2011)
@@ -74,6 +81,9 @@ func TestRequireSingleSignOn(t *testing.T) {
 		t.Fatalf("the operator's change dropped the policy: %v", set)
 	}
 
+	dave.ok("GET", "/core/v4/users", nil)
+	alice.ok("GET", "/core/v4/users", nil)
+
 	// Who it is about: carol, and nobody else.
 	for _, email := range []string{"alice@acme.test", "dave@contractor.test", "mallory@acme.test"} {
 		if !password(email) {
@@ -86,10 +96,11 @@ func TestRequireSingleSignOn(t *testing.T) {
 	// A client that insists on a password is refused, with the reason.
 	anon.refused("POST", "/core/v4/auth/info", J{"Username": "carol", "Intent": "Proton"}, 422, 2011)
 	anon.refused("POST", "/core/v4/auth/info", J{"Username": "carol@acme.test", "Intent": "Proton"}, 422, 2011)
-	// Her open session can still prove its password, to finish what it was doing.
-	if carol.ok("POST", "/core/v4/auth/info", J{"Intent": "Proton"})["Modulus"] == nil {
-		t.Fatal("a signed-in member cannot confirm their password")
-	}
+	// Her open password session ended when the policy came on.
+	carol.refused("GET", "/core/v4/users", nil, 401, 401)
+	// Nor does a recovery phrase she set while she still had a password.
+	minfo := anon.ok("POST", "/auth/v4/mnemonic/info", J{"Username": "carol"})
+	anon.refused("POST", "/auth/v4/mnemonic", merge(srpAnswer(t, minfo, "carol", phrase), J{"Username": "carol"}), 422, 2011)
 	// The provider vouching for someone in another organization changes nothing.
 	anon.refused("POST", "/auth/v4/info", J{"Username": "mallory@acme.test", "Intent": "SSO"}, 422, 8100)
 

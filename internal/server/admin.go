@@ -719,6 +719,7 @@ func (a *adminAPI) setOrgSSO(r *http.Request) (any, error) {
 		return nil, adminErr(http.StatusBadGateway, "The provider did not answer as an OpenID Connect issuer: "+err.Error())
 	}
 	enabled := req.Enabled == nil || *req.Enabled
+	endSessions := false // the policy is on: password sessions end (endPasswordSessions)
 	err := a.s.st.TxContext(r.Context(), func(tx *sql.Tx) error {
 		var found int
 		if err := tx.QueryRow(`SELECT COUNT(*) FROM organizations WHERE id=?`, id).Scan(&found); err != nil {
@@ -754,12 +755,20 @@ func (a *adminAPI) setOrgSSO(r *http.Request) (any, error) {
 		}
 		_, err := tx.Exec(`INSERT INTO sso_providers(org_id,domain,issuer,client_id,client_secret,enabled,required,created) VALUES(?,?,?,?,?,?,?,?)
 			ON CONFLICT(org_id) DO UPDATE SET domain=excluded.domain, issuer=excluded.issuer, client_id=excluded.client_id,
-			client_secret=excluded.client_secret, enabled=excluded.enabled, required=excluded.required`,
+			client_secret=excluded.client_secret, enabled=excluded.enabled, required=excluded.required, org_set=0`,
 			id, domain, issuer, clientID, secret, boolInt(enabled), boolInt(required), store.Now())
+		if err == nil && enabled && required {
+			endSessions = true
+		}
 		return err
 	})
 	if err != nil {
 		return nil, err
+	}
+	if endSessions {
+		if err := a.s.endPasswordSessions(r.Context(), id, domain); err != nil {
+			return nil, err
+		}
 	}
 	a.record(r, id, "operator.org_sso", "organization="+id+",domain="+domain+",issuer="+issuer+",enabled="+strconv.FormatBool(enabled))
 	return a.orgSSO(r)

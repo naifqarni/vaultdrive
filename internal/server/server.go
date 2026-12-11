@@ -62,6 +62,10 @@ type Config struct {
 	// be on a private network, for a Nextcloud on the same LAN.
 	NextcloudURL          string
 	NextcloudAllowPrivate bool
+	// OIDCAllowPrivate lets an organization's administrator set an identity
+	// provider on a private network or this machine. Without it, only a
+	// provider the operator set may be at such an address (oidc.go).
+	OIDCAllowPrivate bool
 	// NextcloudUpstreams maps a Nextcloud host name people type in to where
 	// the server reaches it instead, e.g. "cloud.example.com" to
 	// "http://nextcloud:80" for a Nextcloud only reachable over a VPN.

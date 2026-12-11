@@ -92,8 +92,18 @@ func (s *Server) putOrgSSO(c *ctx) (J, error) {
 	if err != nil {
 		return nil, err
 	}
-	if _, err := s.oidc.discover(c.r.Context(), issuer); err != nil {
-		return nil, errf(http.StatusUnprocessableEntity, codeInvalidValue, "The provider did not answer as an OpenID Connect issuer: "+err.Error())
+	// An issuer the administrator chose is reached at public addresses only
+	// (oidcContext); one the operator set stays as it is.
+	next := current
+	next.issuer, next.orgSet = issuer, current.orgSet || issuer != strings.TrimRight(current.issuer, "/")
+	if _, err := s.oidc.discover(s.oidcContext(c.r.Context(), next), issuer); errors.Is(err, errNCPrivate) {
+		return nil, errNCPrivateAddr
+	} else if err != nil {
+		// The reason goes to the log, not to the caller: the error text
+		// (status codes, connection errors) would tell an organization's
+		// administrator what answers at addresses of their choosing.
+		s.log.Info("single sign-on: issuer check failed", "org", org.id, "issuer", issuer, "err", err)
+		return nil, errf(http.StatusUnprocessableEntity, codeInvalidValue, "The provider did not answer as an OpenID Connect issuer at "+issuer+"/.well-known/openid-configuration")
 	}
 	enabled := current.enabled
 	if req.Enabled != nil {
@@ -107,13 +117,36 @@ func (s *Server) putOrgSSO(c *ctx) (J, error) {
 	if secret == "" {
 		secret = current.clientSecret
 	}
-	res, err := s.st.DB.ExecContext(c.r.Context(), `UPDATE sso_providers SET issuer=?, client_id=?, client_secret=?, enabled=?, required=? WHERE org_id=?`,
-		issuer, clientID, secret, boolInt(enabled), boolInt(required), org.id)
+	res, err := s.st.DB.ExecContext(c.r.Context(), `UPDATE sso_providers SET issuer=?, client_id=?, client_secret=?, enabled=?, required=?, org_set=? WHERE org_id=?`,
+		issuer, clientID, secret, boolInt(enabled), boolInt(required), boolInt(next.orgSet), org.id)
 	if err != nil {
 		return nil, err
 	}
 	if n, _ := res.RowsAffected(); n == 0 { // the operator removed it meanwhile
 		return nil, errf(http.StatusUnprocessableEntity, codeNotAllowed, "Single sign-on is not set up for your organization")
 	}
+	if enabled && required {
+		if err := s.endPasswordSessions(c.r.Context(), org.id, current.domain); err != nil {
+			return nil, err
+		}
+	}
 	return s.ssoStatus(c.r.Context(), org.id)
+}
+
+// endPasswordSessions signs out the members who still sign in with a
+// password when the organization starts to require single sign-on: the
+// accounts passwordRefusedBySSO would refuse from now on (active members
+// other than the owner, with an address on the provider's domain, that have
+// not moved to the provider yet). Their next sign-in goes through the
+// provider. Sessions of accounts already on the provider are kept.
+func (s *Server) endPasswordSessions(ctx context.Context, orgID, domain string) error {
+	if domain == "" {
+		return nil
+	}
+	_, err := s.st.DB.ExecContext(ctx, `DELETE FROM sessions WHERE user_id IN (
+		SELECT m.user_id FROM org_members m JOIN users u ON u.id=m.user_id
+		WHERE m.org_id=? AND m.state=1 AND m.owner=0 AND u.sso=0
+		AND EXISTS (SELECT 1 FROM addresses a WHERE a.user_id=m.user_id AND LOWER(a.email) LIKE ?))`,
+		orgID, "%@"+strings.ToLower(domain))
+	return err
 }

@@ -275,6 +275,16 @@ func (s *Server) authLogin(c *ctx) (J, error) {
 	if ok, err := s.mayUseHost(c.r, sess.user); err != nil || !ok {
 		return fail()
 	}
+	// authInfo skips the single sign-on check for a re-authentication
+	// challenge, so check again here: a password must never start a new
+	// session for a member whose organization requires single sign-on,
+	// however the challenge was obtained.
+	if refused, err := s.passwordRefusedBySSO(s.st.DB, sess.user); err != nil {
+		return nil, err
+	} else if refused {
+		return nil, errf(http.StatusUnprocessableEntity, codeNotAllowed,
+			"Your organization requires single sign-on. Enter your email address and sign in through your organization")
+	}
 	s.succeededAll(limits)
 	s.m.signIns.With("ok").Inc()
 
