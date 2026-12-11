@@ -38,3 +38,13 @@ GET /kt/v1/epochs/{epochID}/proof
 # token): every address key on this server is token-based, so the client is
 # pointed to PUT /core/v4/keys/address/{id}.
 PUT /core/v4/keys/{keyID}/activate
+# Calendar booking pages are not offered (the CalendarBookingsDisabled toggle
+# hides them): creating one is refused, and no page exists to read, change,
+# delete or book from its public link.
+POST /calendar/v1/booking
+GET /calendar/v1/booking/{bookingUID}
+PUT /calendar/v1/booking/{bookingUID}
+DELETE /calendar/v1/booking/{bookingUID}
+GET /calendar/v1/booking/external/{bookingUID}
+GET /calendar/v1/booking/external/{bookingUID}/next-slot
+POST /calendar/v1/booking/external/{bookingUID}/slots/{slotID}/confirm
