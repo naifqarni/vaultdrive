@@ -112,7 +112,7 @@ if (existsSync(drive)) {
     patch(
         dm,
         "import { fileSaver } from '../../modules/fileSaver/fileSaver';",
-        "import { fileSaver } from '../../modules/fileSaver/fileSaver';\nimport { reportArchive, stampDownload } from '../../vaultdrive/watermark/watermark';",
+        "import { fileSaver } from '../../modules/fileSaver/fileSaver';\nimport { mayStamp, stampDownload } from '../../vaultdrive/watermark/watermark';",
         'download import'
     );
     patch(
@@ -147,14 +147,30 @@ if (existsSync(drive)) {
                 )`,
         'single file download'
     );
+    // A ZIP's length is predicted from the files' sizes (iOS); a stamped file's size changes.
     patch(
         dm,
-        `    private async scheduleArchiveDownload(downloadId: string, nodes: NodeEntity[]): Promise<void> {
-`,
-        `    private async scheduleArchiveDownload(downloadId: string, nodes: NodeEntity[]): Promise<void> {
-        reportArchive(nodes);
-`,
-        'archive download'
+        `                                  size: node.activeRevision?.claimedSize,`,
+        `                                  size: mayStamp(node) ? undefined : node.activeRevision?.claimedSize,`,
+        'archive size'
+    );
+    // Each file inside a ZIP or folder download is stamped and reported like a single download.
+    const asg = 'applications/drive/src/app/modules/download/ArchiveStreamGenerator.ts';
+    patch(
+        asg,
+        "import { waitForUnsupportedFileDecision } from './utils/waitForUserDecision';",
+        "import { waitForUnsupportedFileDecision } from './utils/waitForUserDecision';\nimport { stampArchiveStream } from '../../vaultdrive/watermark/watermark';",
+        'archive import'
+    );
+    patch(
+        asg,
+        `            parentPath,
+            stream,
+            fileModifyTime: getNodeModifiedTime(node),`,
+        `            parentPath,
+            stream: stampArchiveStream(node, getNodeName(node), stream, claimedSize),
+            fileModifyTime: getNodeModifiedTime(node),`,
+        'archive stream'
     );
 }
 

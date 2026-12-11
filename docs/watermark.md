@@ -141,8 +141,7 @@ screen when only `Apply.Print` is.
 
 A client MAY refuse to download a file it cannot stamp when the policy asks for download
 watermarks; the reference web client downloads it and reports it as not watermarked. Files inside
-a ZIP of several items are not stamped by the reference web client; each item selected is
-reported as downloaded.
+a ZIP are treated one by one, like single downloads: stamped when they can be, and each reported.
 
 ## Reporting
 
@@ -270,6 +269,17 @@ client.report(item, 'download', out.watermarked);
   Multi-user support), with "Lock" and "Also show it to the owner". Organization admins only.
 - The Activity monitor (Account → Activity monitor, Organization tab) lists views, downloads,
   prints and policy changes.
+- ZIP and folder downloads: each image and PDF inside is stamped as a single download would be,
+  and every file is reported (`stampArchiveStream`, in the archive generator).
+- The Photos section opens photos in the same preview, so they get the same treatment.
+- The office editor (.docx, .xlsx, .pptx): an overlay over the editor, the view reported, and the
+  editor's own print turned off when prints must carry a watermark (its print output cannot be
+  stamped). The editor never offers downloads; Drive's download of the file is stamped only if
+  the format can carry a watermark, so office files download as they are.
 
-Not covered yet: Proton Docs and Sheets (the editor shows documents in its own app), photos in the
-Photos section's own viewer, and files inside a ZIP download.
+- Proton Docs: an overlay over the document viewer (the editor runs in its own frame, on another
+  origin), the owner sample, and the view reported (`web/scripts/watermark-docs.mjs`,
+  `web/watermark/docs/useDocsWatermark.ts`). Docs' own print and export are not watermarked.
+
+Not covered yet: Docs' print and export, and stamping office files themselves.
+

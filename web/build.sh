@@ -188,6 +188,7 @@ build_docs() {
     minimal "$src" docs docs-editor
     node "$repo/web/scripts/layout-fixes.mjs" "$src"
     node "$repo/web/scripts/add-arabic.mjs" "$src" docs docs-editor
+    node "$repo/web/scripts/watermark-docs.mjs" "$src"
 
     # @proton/activation is imported by @proton/components without being declared, so a
     # filtered install would skip it. Name it too.
