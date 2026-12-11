@@ -214,8 +214,8 @@ Not covered by Dependabot, and bumped by hand:
 Every pull request, push and release runs the upgrade test
 (`tools/upgradetest/run.sh`, `make upgrade-test`), on SQLite and on Postgres:
 
-1. Build the previous release (the newest `v*` tag before the commit) and this
-   commit.
+1. Build the previous release (the highest `v*` version not tagged on this
+   commit) and this commit.
 2. Create two accounts with the old release's `user add`, start it, and through
    the API give each a volume, nested folders, files of random bytes, a renamed
    file and a trashed file (`tools/upgradetest seed`). Read everything back on

@@ -4,9 +4,10 @@
 # every account, folder and file survived and that new writes work. See
 # docs/releasing.md ("Upgrade test").
 #
-#   tools/upgradetest/run.sh                       # from the latest release tag before HEAD
+#   tools/upgradetest/run.sh                       # from the highest release tag not on HEAD
 #   FROM=v0.1.0-alpha.2 tools/upgradetest/run.sh   # from a given release
 #   DB=postgres://... tools/upgradetest/run.sh     # on Postgres instead of SQLite
+#   RELEASE_LINE=0.2 tools/upgradetest/run.sh      # previous release of the 0.2 line or older
 #
 # OLD_BIN / NEW_BIN skip building a release (for example to test a
 # downloaded, signature-checked release binary).
@@ -31,9 +32,16 @@ trap cleanup EXIT
 
 from=${FROM:-}
 if [ -z "$from" ] && [ -z "${OLD_BIN:-}" ]; then
-	# The newest release tag that is an ancestor of HEAD's parent, so a
-	# release tag's own commit is tested against the release before it.
-	from=$(git describe --tags --abbrev=0 --match 'v[0-9]*' HEAD^ 2>/dev/null || true)
+	# The highest release version other than the ones on HEAD itself, so a
+	# release tag's commit is tested against the release before it. By
+	# version rather than by ancestry: main's history was rewritten after the
+	# first alphas, so their tags are not ancestors of it.
+	at_head=$(git tag --points-at HEAD)
+	# On a release branch (RELEASE_LINE=0.2) only that line and older count,
+	# so a newer minor release is never taken for the previous one.
+	from=$(git -c versionsort.suffix=- tag --list 'v[0-9]*' --sort=-v:refname | grep -vxF -e "${at_head:-^}" |
+		awk -v line="${RELEASE_LINE:-}" -F'[v.-]' 'line == "" { print; next }
+			{ split(line, l, "."); if ($2 < l[1] || ($2 == l[1] && $3 <= l[2])) print }' | head -1 || true)
 	if [ -z "$from" ]; then
 		echo "upgradetest: no earlier release tag; fetch tags (git fetch --tags) or set FROM" >&2
 		exit 1

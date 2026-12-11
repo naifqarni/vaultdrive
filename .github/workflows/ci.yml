@@ -147,6 +147,8 @@ jobs:
       - name: make upgrade-test
         run: |
           git fetch --quiet --tags origin
+          branch="${{ github.base_ref || github.ref_name }}"
+          case "$branch" in release/*) export RELEASE_LINE="${branch#release/}" ;; esac
           if [ "${{ matrix.db }}" = postgres ]; then
             export DB='postgres://vault:vault@127.0.0.1:5432/vault?sslmode=disable'
           fi

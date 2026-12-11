@@ -96,9 +96,10 @@ jobs:
       - name: Upgrade from the previous release
         run: |
           git fetch --quiet --tags origin
-          prev=$(git describe --tags --abbrev=0 --match 'v[0-9]*' "${{ needs.prepare.outputs.sha }}^" 2>/dev/null || true)
-          if [ -z "$prev" ]; then echo "no earlier release; nothing to upgrade from"; exit 0; fi
-          FROM=$prev make upgrade-test
+          if [ -z "$(git tag --list 'v[0-9]*' --no-points-at HEAD)" ]; then
+            echo "no earlier release; nothing to upgrade from"; exit 0
+          fi
+          RELEASE_LINE=${{ needs.prepare.outputs.minor }} make upgrade-test
 
   binaries:
     name: binaries
