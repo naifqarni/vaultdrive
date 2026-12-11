@@ -138,6 +138,11 @@ type Config struct {
 	// vaultdrive Chat (chat.go, deploy/chat): Synapse's jwt_config holds the
 	// same secret. Empty turns that sign-in off.
 	ChatSecret string
+	// ChatAdminURL, ChatAdminToken and ChatServerName let the server keep each
+	// organization's people and rooms on the chat server (chat_org.go):
+	// Synapse's address from here (e.g. http://vaultdrive-synapse:8008), its
+	// admin bot's access token, and its server_name. Any empty turns that off.
+	ChatAdminURL, ChatAdminToken, ChatServerName string
 
 	// Mailer sends invitation emails (see notify.go); nil sends none.
 	Mailer mail.Sender

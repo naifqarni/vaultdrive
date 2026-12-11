@@ -14,7 +14,7 @@ docs/chat.md), with the same Keycloak realm as Drive as the other way in. Design
 | Workspace | `#vaultdrive` space and encrypted `#general`, owned by `@vaultdrive` | `scripts/bootstrap.py` |
 | Smoke test | Two people sign in, talk in #general and a DM; the server holds only ciphertext | `e2e/chat-smoke.cjs` |
 
-Everyone who signs in is joined to the workspace space and `#general` (`auto_join_rooms`).
+Each organization gets its own space and `#general`, made by the Drive server with every enabled member joined (`internal/server/chat_org.go`; Drive needs `VAULTDRIVE_CHAT_ADMIN_URL`, `VAULTDRIVE_CHAT_ADMIN_TOKEN` = the bot token in `data/bot-token`, and `VAULTDRIVE_CHAT_SERVER_NAME`). People find only those they share a room with (`search_all_users: false`).
 Every room and DM is encrypted by default (`encryption_enabled_by_default_for_room_type: all`).
 
 ## Install (RanLab server)

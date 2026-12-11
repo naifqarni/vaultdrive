@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"crypto/hmac"
 	"crypto/sha256"
 	"database/sql"
@@ -72,6 +73,9 @@ func (s *Server) postChatSession(c *ctx) (J, error) {
 		return nil, err
 	}
 	local := chatLocalpart(name)
+	// The person's organization in chat: its rooms and people (chat_org.go). In
+	// the background: sign-in does not wait for it.
+	go s.chatSyncUserOrg(context.WithoutCancel(c.Context()), c.userID)
 	now := time.Now()
 	token, err := signChatToken(s.cfg.ChatSecret, local, display, now)
 	if err != nil {
