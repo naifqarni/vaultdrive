@@ -3,6 +3,7 @@ package server_test
 import (
 	"context"
 	"encoding/base64"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -11,11 +12,13 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/ProtonMail/go-srp"
 
 	"github.com/naifqarni/vaultdrive/internal/account"
 	"github.com/naifqarni/vaultdrive/internal/server"
+	"github.com/naifqarni/vaultdrive/internal/store"
 )
 
 // fakeDNS answers the custom-domain DNS check.
@@ -93,17 +96,21 @@ type orgDomainSetup struct {
 	c              *client
 	admin          *adminClient
 	dns            *fakeDNS
+	certs          *fakeCerts
 	mails          fakeMailer
 	alice, mallory *client
 	acme, rival    string // organization IDs
+	st             *store.Store
+	srv            *server.Server
 }
 
 func newOrgDomainSetup(t *testing.T) *orgDomainSetup {
 	t.Helper()
 	dns := &fakeDNS{addrs: map[string][]string{"drive.vault.test": {"203.0.113.5", "2001:db8::5"}}, cname: map[string]string{}}
 	mails := make(fakeMailer, 8)
-	c, st, _, admin := newAdminServer(t, server.Config{PublicURL: "https://drive.vault.test", Resolver: dns, Mailer: mails, SignupQuota: 1 << 20})
-	s := &orgDomainSetup{c: c, admin: admin, dns: dns, mails: mails, alice: c, mallory: c.as("", "")}
+	certs := &fakeCerts{noCert: map[string]bool{}}
+	c, st, srv, admin := newAdminServer(t, server.Config{PublicURL: "https://drive.vault.test", Resolver: dns, Mailer: mails, SignupQuota: 1 << 20, CertCheck: certs.check})
+	s := &orgDomainSetup{certs: certs, c: c, admin: admin, dns: dns, mails: mails, alice: c, mallory: c.as("", ""), st: st, srv: srv}
 	for _, u := range []struct {
 		c                *client
 		name, email, org string
@@ -128,6 +135,24 @@ func newOrgDomainSetup(t *testing.T) *orgDomainSetup {
 		t.Fatal("organizations not found")
 	}
 	return s
+}
+
+// fakeCerts answers the certificate check: every host has a certificate
+// until 2027 except those in noCert.
+type fakeCerts struct {
+	mu     sync.Mutex
+	noCert map[string]bool
+	asked  []string
+}
+
+func (f *fakeCerts) check(_ context.Context, host string) (time.Time, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.asked = append(f.asked, host)
+	if f.noCert[host] {
+		return time.Time{}, errors.New("it does not answer over HTTPS")
+	}
+	return time.Date(2027, 3, 11, 0, 0, 0, 0, time.UTC), nil
 }
 
 func (s *orgDomainSetup) domainPath(org string) string {
@@ -164,7 +189,8 @@ func TestOrgDomainAdminAPI(t *testing.T) {
 
 	got := a.ok("PUT", acme, J{"Domain": " Acme.Test. "})["Domain"].(J)
 	if got["Domain"] != "acme.test" || got["Verified"] != false || got["SignInURL"] != "https://account.acme.test/" ||
-		got["SSOCallbackURL"] != "https://account.acme.test/api/auth/sso/callback" || len(got["Hosts"].([]any)) != 4 {
+		got["SSOCallbackURL"] != "https://account.acme.test/api/auth/sso/callback" || len(got["Hosts"].([]any)) != 11 ||
+		got["Ours"] != false || got["Certificate"] != nil || got["DriveURL"] != "https://drive.acme.test/" {
 		t.Fatalf("set: %v", got)
 	}
 	// One organization per domain, and no domain inside another's.
@@ -192,6 +218,32 @@ func TestOrgDomainAdminAPI(t *testing.T) {
 	got = a.ok("POST", acme+"/check", nil)["Domain"].(J)
 	if got["Verified"] != true || got["CheckError"] != "" {
 		t.Fatalf("check: %v", got)
+	}
+	// Verified: every host's certificate is checked.
+	cert := a.ok("GET", acme, nil)["Domain"].(J)["Certificate"].(J)
+	if cert["State"] != "valid" || cert["Expires"] != float64(time.Date(2027, 3, 11, 0, 0, 0, 0, time.UTC).Unix()) || len(cert["Missing"].([]any)) != 0 {
+		t.Fatalf("certificate: %v", cert)
+	}
+	s.certs.mu.Lock()
+	s.certs.noCert["docs-editor.acme.test"], s.certs.asked = true, nil
+	s.certs.mu.Unlock()
+	cert = a.ok("GET", acme, nil)["Domain"].(J)["Certificate"].(J)
+	if cert["State"] != "missing" || fmt.Sprint(cert["Missing"]) != "[docs-editor.acme.test]" ||
+		!strings.Contains(fmt.Sprint(cert["Problems"]), "docs-editor.acme.test: it does not answer over HTTPS") || len(s.certs.asked) != 11 {
+		t.Fatalf("a missing certificate: %v %v", cert, s.certs.asked)
+	}
+	// The panel can skip the check.
+	if got := a.ok("GET", acme+"?certificate=0", nil)["Domain"].(J); got["Certificate"] != nil {
+		t.Fatalf("without the check: %v", got)
+	}
+	// The list the certificate script reads.
+	list := a.ok("GET", "/api/domains", nil)["Domains"].([]any)
+	if len(list) != 2 || list[0].(J)["Domain"] != "acme.test" || list[0].(J)["Verified"] != true || list[0].(J)["Organization"] != "Acme" ||
+		len(list[0].(J)["Hosts"].([]any)) != 11 || list[1].(J)["Domain"] != "rival.vault.test" || list[1].(J)["Verified"] != false {
+		t.Fatalf("domains: %v", list)
+	}
+	if got := a.ok("GET", s.domainPath(s.rival), nil); got["Domain"].(J)["Ours"] != true || got["CustomerParent"] != "vault.test" {
+		t.Fatalf("a subdomain of ours: %v", got)
 	}
 	// Setting the same domain again keeps the check; another starts over.
 	if got = a.ok("PUT", acme, J{"Domain": "acme.test"})["Domain"].(J); got["Verified"] != true {
@@ -438,17 +490,129 @@ func TestOrgDomainTLSAsk(t *testing.T) {
 // Links in mail follow the host the action was taken on.
 func TestOrgDomainMailLinks(t *testing.T) {
 	s := newOrgDomainSetup(t)
-	s.verify(t, s.acme, "acme.test")
+	s.verify(t, s.acme, "acme.vault.test")
 	invite := func(c *client, email string) sentMail {
 		t.Helper()
 		c.ok("POST", "/core/v4/members", J{"Name": "Ali", "MaxSpace": 1 << 20, "MaxVPN": 0, "MaxAI": 0, "TemporaryPassword": false,
 			"Invitation": J{"Email": email, "Data": `{"Address":"` + email + `","Revision":1}`, "Signature": "sig", "PrivateIntent": false}})
 		return s.mails.next(t)
 	}
-	if m := invite(onHost(s.alice, "drive.acme.test"), "ali@company.example"); !strings.Contains(m.body, "https://account.acme.test/join#token=") {
+	if m := invite(onHost(s.alice, "drive.acme.vault.test"), "ali@company.example"); !strings.Contains(m.body, "https://account.acme.vault.test/join#token=") {
 		t.Fatalf("invitation from Acme's host: %s", m.body)
 	}
-	if m := invite(s.alice, "bo@company.example"); !strings.Contains(m.body, "https://account.vault.test/join#token=") {
+	// The invitee joins Acme, so their link is Acme's whichever host the
+	// administrator used.
+	if m := invite(s.alice, "bo@company.example"); !strings.Contains(m.body, "https://account.acme.vault.test/join#token=") {
 		t.Fatalf("invitation from the main host: %s", m.body)
 	}
+	// A customer's own domain from before is not checked again once
+	// verified, so links with tokens do not go there.
+	s.admin.ok("DELETE", s.domainPath(s.acme), nil)
+	s.verify(t, s.acme, "acme.test")
+	if m := invite(onHost(s.alice, "drive.acme.test"), "cy@company.example"); !strings.Contains(m.body, "https://account.vault.test/join#token=") {
+		t.Fatalf("invitation with a customer's own domain: %s", m.body)
+	}
+}
+
+// Every kind of email with a link points at the address of the
+// organization the recipient's account belongs to, and at the server's own
+// for people outside one, whichever host the sender used.
+func TestOrgDomainEveryMailLink(t *testing.T) {
+	s := newOrgDomainSetup(t)
+	s.verify(t, s.acme, "acme.vault.test")
+	expect := func(what string, m sentMail, want string) {
+		t.Helper()
+		if !strings.Contains(m.body, want) {
+			t.Errorf("%s: want a link starting %s in\n%s", what, want, m.body)
+		}
+		for _, l := range strings.Fields(m.body) {
+			if strings.HasPrefix(l, "https://") && !strings.HasPrefix(l, want[:strings.Index(want[len("https://"):], "/")+len("https://")]) {
+				t.Errorf("%s: another link host: %s", what, l)
+			}
+		}
+	}
+	alice := s.alice
+	// People with personal accounts, outside any organization.
+	carol := newPerson(t, s.st, s.c, "carol", "carol@mail.test")
+	newPerson(t, s.st, s.c, "erin", "erin@mail.test")
+
+	// Sharing a drive item with someone who has an account, and inviting
+	// someone who has none yet to sign up.
+	cv, croot := carol.bootstrap()
+	cshare := carol.newShare(cv, carol.folder(cv, croot, "shared"))
+	carol.ok("POST", "/drive/v2/shares/"+cshare+"/invitations", J{"Invitation": J{"InviterEmail": "carol@mail.test", "InviteeEmail": "erin@mail.test",
+		"Permissions": 4, "KeyPacket": "a3A=", "KeyPacketSignature": "kps"}})
+	expect("share invitation", s.mails.next(t), "https://drive.vault.test/shared-with-me")
+	v, root := alice.bootstrap()
+	shareID := alice.newShare(v, alice.folder(v, root, "shared"))
+	addr := alice.firstAddressID()
+	alice.ok("POST", "/drive/v2/shares/"+shareID+"/external-invitations", J{"ExternalInvitation": J{"InviterAddressID": addr,
+		"InviteeEmail": "dave@mail.test", "Permissions": 4, "ExternalInvitationSignature": "sig"}, "EmailDetails": J{"ItemName": "Plans"}})
+	expect("invitation to sign up", s.mails.next(t), "https://account.vault.test/drive/signup?email=")
+
+	// Sharing a calendar.
+	calID, _ := carol.newCalendar("Team")
+	carol.ok("POST", "/calendar/v1/"+calID+"/members", shareCalendarBody(carol.firstAddressID(), 96, "erin@mail.test"))
+	expect("calendar share", s.mails.next(t), "https://calendar.vault.test/share?CalendarID=")
+
+	// Inviting a member, from Acme's host and from the main one.
+	for i, c := range []*client{onHost(alice, "drive.acme.vault.test"), alice} {
+		email := fmt.Sprintf("ali%d@company.example", i)
+		c.ok("POST", "/core/v4/members", J{"Name": "Ali", "MaxSpace": 1 << 20, "MaxVPN": 0, "MaxAI": 0, "TemporaryPassword": false,
+			"Invitation": J{"Email": email, "Data": `{"Address":"` + email + `","Revision":1}`, "Signature": "sig", "PrivateIntent": false}})
+		expect("member invitation", s.mails.next(t), "https://account.acme.vault.test/join#token=")
+	}
+
+	// Reminders to the organization's members.
+	sent := alice.ok("POST", "/core/v4/organizations/2fa/remind", nil)["Sent"].(float64)
+	if sent < 1 {
+		t.Fatal("no reminder sent")
+	}
+	for range int(sent) {
+		expect("two-factor reminder", s.mails.next(t), "https://account.acme.vault.test")
+	}
+
+	// An activity digest to a member of Acme, and to someone outside.
+	for who, want := range map[string]string{"alice": "https://drive.acme.vault.test/activity", "carol": "https://drive.vault.test/activity"} {
+		var id string
+		if err := s.st.DB.QueryRow(`SELECT id FROM users WHERE name=?`, who).Scan(&id); err != nil {
+			t.Fatal(err)
+		}
+		body, err := s.srv.ActivityEmailBody(id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		expect("activity email to "+who, sentMail{body: body}, want)
+	}
+
+	// The SSO callback the organization gives its identity provider.
+	if got := alice.ok("GET", "/core/v4/organizations/sso", nil)["CallbackURL"]; got != "https://account.acme.vault.test/api/auth/sso/callback" {
+		t.Errorf("SSO callback: %v", got)
+	}
+
+	// The operator makes an organization with its address under ours: the
+	// address is checked at once, and the invitation uses it.
+	s.dns.set("drive.beta.vault.test", "203.0.113.5", "2001:db8::5")
+	for _, h := range []string{"account", "calendar", "docs", "docs-editor", "docs-rts", "office", "drive-api", "account-api", "calendar-api", "docs-api"} {
+		s.dns.set(h+".beta.vault.test", "203.0.113.5", "2001:db8::5")
+	}
+	org := s.admin.ok("POST", "/api/organizations", J{"Name": "Beta", "AdminEmail": "boss@beta.example", "Domain": "beta.vault.test"})
+	if org["Domain"] != "beta.vault.test" || org["DomainVerified"] != true {
+		t.Fatalf("new organization's address: %v", org)
+	}
+	expect("first administrator's invitation", s.mails.next(t), "https://account.beta.vault.test/join#token=")
+	s.admin.ok("POST", "/api/organizations/"+org["ID"].(string)+"/invite", nil)
+	expect("invitation sent again", s.mails.next(t), "https://account.beta.vault.test/join#token=")
+	// An address another organization uses is refused before anything is made.
+	s.admin.want(409, "POST", "/api/organizations", J{"Name": "Gamma", "AdminEmail": "g@gamma.example", "Domain": "acme.vault.test"})
+}
+
+// A session is refused on another organization's host on every request,
+// not only when signing in.
+func TestOrgDomainSessionStaysHome(t *testing.T) {
+	s := newOrgDomainSetup(t)
+	s.verify(t, s.acme, "acme.test")
+	onHost(s.alice, "drive.acme.test").ok("GET", "/core/v4/users", nil)
+	s.mallory.ok("GET", "/core/v4/users", nil)
+	onHost(s.mallory, "drive.acme.test").refused("GET", "/core/v4/users", nil, 401, 401)
 }

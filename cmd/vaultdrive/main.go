@@ -289,6 +289,7 @@ func serve(args []string) error {
 		ChatAdminToken:        envString("VAULTDRIVE_CHAT_ADMIN_TOKEN", ""),
 		ChatServerName:        envString("VAULTDRIVE_CHAT_SERVER_NAME", ""),
 		Keycloak:              keycloakFromEnv(smtpSender),
+		CustomerDomain:        envString("VAULTDRIVE_CUSTOMER_DOMAIN", ""),
 	}, st)
 	if err != nil {
 		return err

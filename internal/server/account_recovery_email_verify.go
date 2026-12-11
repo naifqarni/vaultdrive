@@ -77,7 +77,7 @@ func (s *Server) sendRecoveryEmailLink(c *ctx) (J, error) {
 		"This address was added as the recovery email of a %s account.\n\n"+
 			"To confirm it is yours, open this link within 24 hours:\n\n%s/verify-email#%s\n\n"+
 			"If you did not add it, you can ignore this email and the address stays unverified.\n",
-		brand, c.appURL("account"), token))
+		brand, appURLFrom(s.orgSiteURLOrServerFor(c, c.tenantID), "account"), token))
 	return J{}, nil
 }
 

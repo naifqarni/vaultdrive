@@ -570,7 +570,7 @@ func (a *adminAPI) deleteOrg(r *http.Request) (any, error) {
 	if want == "" {
 		want = id
 	}
-	if r.URL.Query().Get("confirm") != want {
+	if !strings.EqualFold(strings.TrimSpace(r.URL.Query().Get("confirm")), want) {
 		return nil, adminErr(http.StatusBadRequest, "Confirm the deletion with the organization's name")
 	}
 	var realm string
@@ -748,7 +748,7 @@ func (a *adminAPI) setOrgSSO(r *http.Request) (any, error) {
 		return nil, adminErr(http.StatusBadRequest, "The client ID is required")
 	}
 	if _, err := a.s.oidc.discover(r.Context(), issuer); err != nil {
-		return nil, adminErr(http.StatusBadGateway, "The provider did not answer as an OpenID Connect issuer: "+err.Error())
+		return nil, adminErr(http.StatusBadGateway, "The provider did not answer as an OpenID Connect issuer ("+plainNetErr(err)+"). Check the issuer URL: it is the realm's address, such as https://keycloak.example.com/realms/acme")
 	}
 	enabled := req.Enabled == nil || *req.Enabled
 	endSessions := false // the policy is on: password sessions end (endPasswordSessions)
