@@ -188,7 +188,7 @@ func (c *ctx) document(want int) (*docAccess, error) {
 	}
 	if l.State != stateActive {
 		perms &= permRead // a trashed document opens read-only
-	} else if trashed, err := underTrashedFolder(s.st.DB, volumeID, l.ID); err != nil {
+	} else if trashed, err := underTrashedFolder(c.db(), volumeID, l.ID); err != nil {
 		return nil, err
 	} else if trashed {
 		perms &= permRead // and so does one in a trashed folder

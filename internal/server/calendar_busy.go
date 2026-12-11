@@ -338,7 +338,7 @@ func (s *Server) calendarAlarms(c *ctx) (J, error) {
 		evs[i], ids[i] = e.Event, e.ID
 	}
 	// The caller's own reminders, where they set some (calendar_personal.go).
-	parts, err := personalParts(s.st.DB, c.userID, ids)
+	parts, err := personalParts(c.db(), c.userID, ids)
 	if err != nil {
 		return nil, err
 	}

@@ -67,7 +67,7 @@ func (s *Server) tokenJSON(q querier, u *shareURL) (J, error) {
 	// (withKeyPacket), as the public link's root gets in linkJSON. The SDK
 	// decrypts a saved link's name this way.
 	var passKP, nameKP sql.NullString
-	if err := s.st.DB.QueryRow(`SELECT passphrase_key_packet, name_key_packet FROM shares WHERE id=?`, u.ShareID).Scan(&passKP, &nameKP); err != nil {
+	if err := q.QueryRow(`SELECT passphrase_key_packet, name_key_packet FROM shares WHERE id=?`, u.ShareID).Scan(&passKP, &nameKP); err != nil {
 		return nil, err
 	}
 	return J{

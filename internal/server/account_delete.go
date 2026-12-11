@@ -118,7 +118,7 @@ func (s *Server) deleteOwnAccount(c *ctx) (J, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := s.st.Tx(func(tx *sql.Tx) error { return deleteAccountTx(tx, c.userID) }); err != nil {
+	if err := s.st.TxContext(c.Context(), func(tx *sql.Tx) error { return deleteAccountTx(tx, c.userID) }); err != nil {
 		if errors.Is(err, errInOrganization) {
 			// Someone joined the organization since the check above.
 			if err := s.canDeleteAccount(c.userID); err != nil {

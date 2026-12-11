@@ -1379,7 +1379,7 @@ func (s *Server) restoreLinks(c *ctx) (J, error) {
 	order := make([]int, len(ids))
 	for i, id := range ids {
 		order[i] = i
-		if err := s.st.DB.QueryRow(`WITH RECURSIVE up(id, d) AS (SELECT ?2, 0 UNION ALL
+		if err := c.db().QueryRow(`WITH RECURSIVE up(id, d) AS (SELECT ?2, 0 UNION ALL
 			SELECT l.parent_id, up.d+1 FROM links l JOIN up ON l.id=up.id WHERE l.volume_id=?1 AND l.parent_id IS NOT NULL AND up.d<1000)
 			SELECT MAX(d) FROM up`, a.volumeID, id).Scan(&depth[i]); err != nil {
 			return nil, err

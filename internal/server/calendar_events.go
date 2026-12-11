@@ -1515,7 +1515,7 @@ func (s *Server) calendarModelEvents(c *ctx) (J, error) {
 				if err != nil {
 					return nil, err
 				}
-				if err := personalizeEvents(s.st.DB, c.userID, e); err != nil {
+				if err := personalizeEvents(c.db(), c.userID, e); err != nil {
 					return nil, err
 				}
 				out = append(out, J{"ID": id, "Action": co.actions[id], "Event": calendarEventMetaJSON(e)})
