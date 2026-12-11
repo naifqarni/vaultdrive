@@ -28,7 +28,7 @@ const (
 	memberRoleAdmin  = 2
 
 	// Member states as the clients read them. Disabled and Invited are not referenced yet.
-	memberStateDisabled = 0 //nolint:unused // protocol value, kept for reference
+	memberStateDisabled = 0
 	memberStateEnabled  = 1
 	memberStateInvited  = 2 //nolint:unused // protocol value, kept for reference
 
@@ -48,6 +48,7 @@ type orgMembership struct {
 	private  int
 	owner    bool
 	created  int64 // organization creation time
+	state    int   // the member's state (memberState*)
 }
 
 // orgOf returns the organization of a user, creating the user's own one if
@@ -74,14 +75,14 @@ func (s *Server) orgOf(q querier, userID string) (orgMembership, error) {
 	if _, err := q.Exec(`UPDATE users SET tenant_id=guest_of WHERE id=? AND guest_of<>''`, userID); err != nil {
 		return m, err
 	}
-	return orgMembership{id: orgID, memberID: memberID, role: memberRoleAdmin, private: 1, owner: true, created: now}, nil
+	return orgMembership{id: orgID, memberID: memberID, role: memberRoleAdmin, private: 1, owner: true, created: now, state: memberStateEnabled}, nil
 }
 
 func (s *Server) findOrg(q querier, userID string) (orgMembership, error) {
 	var m orgMembership
-	err := q.QueryRow(`SELECT o.id, m.id, m.role, m.private, m.owner, o.created FROM org_members m
+	err := q.QueryRow(`SELECT o.id, m.id, m.role, m.private, m.owner, o.created, m.state FROM org_members m
 		JOIN organizations o ON o.id=m.org_id WHERE m.user_id=?`, userID).
-		Scan(&m.id, &m.memberID, &m.role, &m.private, &m.owner, &m.created)
+		Scan(&m.id, &m.memberID, &m.role, &m.private, &m.owner, &m.created, &m.state)
 	return m, err
 }
 
@@ -94,7 +95,7 @@ func (c *ctx) requireOrgAdmin() (orgMembership, error) {
 	if err != nil {
 		return m, err
 	}
-	if m.role != memberRoleAdmin {
+	if m.role != memberRoleAdmin || m.state == memberStateDisabled {
 		return m, errf(http.StatusForbidden, codeNotAllowed, "Only organization administrators can do this")
 	}
 	if err := c.notGuest(); err != nil {

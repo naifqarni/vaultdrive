@@ -67,6 +67,15 @@ func (s *Server) newSessionWithUID(id, userID string) (uid, access, refresh stri
 		if suspended != 0 {
 			return errSuspended
 		}
+		// Neither does a member their organization disabled: disabling
+		// ends their sessions, and this keeps them from signing in again.
+		var disabled int
+		if err := tx.QueryRow(`SELECT COUNT(*) FROM org_members WHERE user_id=? AND state=?`, userID, memberStateDisabled).Scan(&disabled); err != nil {
+			return err
+		}
+		if disabled != 0 {
+			return errMemberDisabled
+		}
 		if _, err := tx.Exec(`DELETE FROM guest_sessions WHERE uid=?`, uid); err != nil {
 			return err
 		}
