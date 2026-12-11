@@ -9,6 +9,8 @@
 FROM golang:1.26-alpine AS build
 WORKDIR /src
 COPY go.mod go.sum ./
+# go.mod replaces github.com/ProtonMail/go-crypto with this vendored copy.
+COPY third_party/go-crypto third_party/go-crypto
 RUN go mod download
 COPY . .
 # modernc.org/sqlite is pure Go, so the binary needs no C library.
