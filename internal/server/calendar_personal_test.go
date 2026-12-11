@@ -96,11 +96,11 @@ func TestCalendarEventPersonalPartPerMember(t *testing.T) {
 				t.Fatalf("alice's list: %v", e)
 			}
 		}
-		var triggers []string
+		triggers := []string{}
 		for _, a := range alarms(t, u.c.ok("GET", alarmQuery(cal, busyUnix("2027-01-11T00:00:00Z"), busyUnix("2027-01-12T00:00:00Z"), 100, "UTC"), nil), cal, u.member) {
 			triggers = append(triggers, a.Trigger)
 		}
-		if fmt.Sprint(triggers) != u.want && !(u.want == "[]" && len(triggers) == 0) {
+		if fmt.Sprint(triggers) != u.want {
 			t.Fatalf("alarms of %s: %v, want %s", u.member, triggers, u.want)
 		}
 	}
