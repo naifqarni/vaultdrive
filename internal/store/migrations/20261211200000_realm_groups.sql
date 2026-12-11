@@ -25,3 +25,9 @@ ALTER TABLE org_realms ADD COLUMN security_admin_group TEXT NOT NULL DEFAULT '';
 ALTER TABLE labels ADD COLUMN realm_group TEXT NOT NULL DEFAULT '';
 CREATE INDEX IF NOT EXISTS labels_realm_group ON labels(realm_group) WHERE realm_group<>'';
 ALTER TABLE organizations ADD COLUMN admin_device_approval INTEGER NOT NULL DEFAULT 1;
+
+-- org_realms.empty_seen: the realm groups (space separated, "role:<name>"
+-- or "teams") that answered with nobody at the last sync while Drive still
+-- had people or teams from them. Such an answer is acted on only when the
+-- next sync gives it again, so one broken answer never demotes everyone.
+ALTER TABLE org_realms ADD COLUMN empty_seen TEXT NOT NULL DEFAULT '';

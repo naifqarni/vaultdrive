@@ -122,6 +122,11 @@ func TestAttachedRealm(t *testing.T) {
 	kc.mu.Lock()
 	theirs.groups["drive-admins"] = nil
 	kc.mu.Unlock()
+	// An empty group is acted on only when two syncs in a row say so.
+	admin.want(502, "POST", path+"/sync", nil)
+	if r, _, _ := role("carol@gmail.test"); r != 2 {
+		t.Fatal("one empty answer demoted carol")
+	}
 	if got := admin.ok("POST", path+"/sync", nil); got["Demoted"] != float64(1) {
 		t.Fatalf("sync after leaving the group: %v", got)
 	}

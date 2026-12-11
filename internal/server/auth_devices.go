@@ -582,6 +582,19 @@ func replaceUserKeys(tx *sql.Tx, userID string, keys []userKeyInput) error {
 	}
 	seen := map[string]bool{}
 	for _, k := range keys {
+		// The same key under a new passphrase, never another key: whoever
+		// sends these could otherwise swap a member's keys for their own.
+		var stored string
+		err := tx.QueryRow(`SELECT private_key FROM user_keys WHERE id=? AND user_id=?`, k.ID, userID).Scan(&stored)
+		if errors.Is(err, sql.ErrNoRows) {
+			return errf(http.StatusUnprocessableEntity, codeNotExists, "Unknown key "+k.ID)
+		}
+		if err != nil {
+			return err
+		}
+		if err := sameKey(k.PrivateKey, stored); err != nil {
+			return err
+		}
 		res, err := tx.Exec(`UPDATE user_keys SET private_key=?, key_version=? WHERE id=? AND user_id=?`, k.PrivateKey, armoredKeyVersion(k.PrivateKey), k.ID, userID)
 		if err != nil {
 			return err

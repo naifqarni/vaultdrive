@@ -293,6 +293,16 @@ func (s *Server) activateOrganizationKey(c *ctx) (J, error) {
 		return nil, err
 	}
 	err = s.st.TxContext(c.Context(), func(tx *sql.Tx) error {
+		// Only an invitation from an administrator who holds the key can
+		// be turned into an activation: otherwise an administrator could
+		// mark themselves as holding a key nobody gave them.
+		var state int
+		if err := tx.QueryRow(`SELECT org_key_state FROM org_members WHERE id=?`, m.memberID).Scan(&state); err != nil {
+			return err
+		}
+		if state != orgKeyPending && state != orgKeyActive {
+			return errf(http.StatusUnprocessableEntity, codeNotAllowed, "No administrator has invited you to the organization key")
+		}
 		var token sql.NullString
 		if err := tx.QueryRow(`SELECT token FROM organizations WHERE id=?`, m.id).Scan(&token); err != nil {
 			return err
@@ -1346,6 +1356,9 @@ func (s *Server) setMemberRole(c *ctx) (J, error) {
 		t, state := req.OrganizationKeyActivation, orgKeyActive
 		if t == nil {
 			t, state = req.OrganizationKeyInvitation, orgKeyPending
+		}
+		if t != nil && r.id == org.memberID {
+			return errf(http.StatusUnprocessableEntity, codeNotAllowed, "Another administrator who holds the organization key has to give it to you")
 		}
 		if t != nil {
 			var token sql.NullString

@@ -21,13 +21,16 @@ func TestRealmGroupsAndRoles(t *testing.T) {
 
 	theirs := &fakeRealm{rep: J{"realm": "Customer-Realm"}, clients: map[string]J{"mgmt": {"id": "mgmt", "clientId": "realm-management"}},
 		secrets: map[string]string{}, users: map[string]*fakeKCUser{}, groups: map[string][]string{
-			"drive-admins":       {"kc-carol"},
-			"drive-user-admins":  {"kc-bob"},
-			"drive-security":     {"kc-bob", "kc-dave"},
-			"drive-teams":        nil,
-			"drive-teams~Sales":  {"kc-bob", "kc-erin", "kc-frank"},
-			"drive-teams~Ops":    {"kc-carol"},
-			"drive-teams~\nEvil": {"kc-bob"},
+			"drive-admins":                 {"kc-carol"},
+			"drive-user-admins":            {"kc-bob"},
+			"drive-security":               {"kc-bob", "kc-dave"},
+			"drive-teams":                  nil,
+			"drive-teams~Sales":            {"kc-bob", "kc-erin", "kc-frank"},
+			"drive-teams~Ops":              {"kc-carol"},
+			"drive-teams~\nEvil":           {"kc-bob"},
+			"drive-teams~Pay\u202emoc.exe": {"kc-bob"},
+			"drive-teams~\u200b":           {"kc-bob"},
+			"drive-teams~Unverified":       {"kc-gina"},
 		}}
 	for _, u := range []struct{ id, email string }{{"kc-bob", "bob@gmail.test"}, {"kc-carol", "carol@gmail.test"},
 		{"kc-dave", "dave@gmail.test"}, {"kc-erin", "erin@gmail.test"}, {"kc-frank", "frank@gmail.test"}} {
@@ -35,6 +38,8 @@ func TestRealmGroupsAndRoles(t *testing.T) {
 		theirs.order = append(theirs.order, u.id)
 	}
 	theirs.users["kc-frank"].Enabled = false
+	theirs.users["kc-gina"] = &fakeKCUser{User: keycloak.User{ID: "kc-gina", Username: "gina", Email: "gina@gmail.test", Enabled: true}}
+	theirs.order = append(theirs.order, "kc-gina")
 	kc.mu.Lock()
 	kc.realms["Customer-Realm"] = theirs
 	kc.mu.Unlock()
@@ -50,6 +55,7 @@ func TestRealmGroupsAndRoles(t *testing.T) {
 	carol := addSSOMember(t, c, st, orgID, "carol@gmail.test", "kc-carol")
 	dave := addSSOMember(t, c, st, orgID, "dave@gmail.test", "kc-dave")
 	addSSOMember(t, c, st, orgID, "frank@gmail.test", "kc-frank")
+	addSSOMember(t, c, st, orgID, "gina@gmail.test", "kc-gina") // her realm address is not verified
 	// Erin is in the realm but not in the organization.
 
 	type state struct {
@@ -74,7 +80,7 @@ func TestRealmGroupsAndRoles(t *testing.T) {
 		return id
 	}
 	sync := admin.ok("POST", path+"/sync", nil)
-	if sync["Promoted"] != float64(3) || sync["TeamsChanged"] != float64(2) {
+	if sync["Promoted"] != float64(3) || sync["TeamsChanged"] != float64(3) {
 		t.Fatalf("first sync: %v", sync)
 	}
 	for email, want := range map[string]state{
@@ -93,8 +99,27 @@ func TestRealmGroupsAndRoles(t *testing.T) {
 		t.Fatalf("a quiet sync changed something: %v", again)
 	}
 
-	// Their roles are the realm's: Drive does not change them.
+	// Their roles are the realm's: Drive does not change them, even for
+	// an Owner who holds the key.
+	if _, err := st.DB.Exec(`UPDATE org_members SET org_key_state=1 WHERE id=?`, memberID("carol@gmail.test")); err != nil {
+		t.Fatal(err)
+	}
 	carol.refused("PUT", "/permissions/v1/members/"+memberID("bob@gmail.test")+"/roles", J{"Add": []string{"predefined-owner"}}, 422, 2011)
+
+	// A realm-made Owner cannot mark themselves as holding the key, nor
+	// touch who approves devices.
+	if _, err := st.DB.Exec(`UPDATE org_members SET org_key_state=2 WHERE id=?`, memberID("carol@gmail.test")); err != nil {
+		t.Fatal(err)
+	}
+	carol.refused("PUT", "/core/v4/organizations/keys/activate", J{"TokenKeyPacket": "Z2FyYmFnZQ==", "Signature": "x"}, 422, 2011)
+	if got := of("carol@gmail.test"); got.key != 2 {
+		t.Fatalf("carol activated a key nobody gave her: %+v", got)
+	}
+	carol.refused("PUT", "/core/v4/organizations/device-approval", J{"AdminApproval": 0}, 403, 2011)
+	if _, err := st.DB.Exec(`UPDATE org_members SET org_key_state=1 WHERE id=?`, memberID("carol@gmail.test")); err != nil {
+		t.Fatal(err)
+	}
+	carol.refused("PUT", "/core/v4/organizations/device-approval", J{"AdminApproval": 1}, 403, 2011)
 
 	// Bob leaves the user admins but stays a security admin. Had he been
 	// given the organization key, it goes: Security Admin does not use it.
@@ -105,6 +130,10 @@ func TestRealmGroupsAndRoles(t *testing.T) {
 	theirs.groups["drive-user-admins"] = nil
 	theirs.groups["drive-security"] = []string{"kc-bob"}
 	kc.mu.Unlock()
+	admin.want(502, "POST", path+"/sync", nil) // the emptied group must answer so twice
+	if got := of("dave@gmail.test"); got.role != 2 {
+		t.Fatal("roles changed on one empty answer")
+	}
 	if got := admin.ok("POST", path+"/sync", nil); got["RolesChanged"] != float64(1) || got["Demoted"] != float64(1) {
 		t.Fatalf("sync after the group changes: %v", got)
 	}
@@ -137,7 +166,7 @@ func TestRealmGroupsAndRoles(t *testing.T) {
 		return out
 	}
 	got := teams()
-	if len(got) != 2 || got["Sales"].members != "bob@gmail.test" || got["Ops"].members != "carol@gmail.test" ||
+	if len(got) != 3 || got["Sales"].members != "bob@gmail.test" || got["Ops"].members != "carol@gmail.test" || got["Unverified"].members != "" ||
 		got["Sales"].owner != created["AdminUserID"] {
 		t.Fatalf("teams: %+v", got)
 	}
@@ -172,17 +201,38 @@ func TestRealmGroupsAndRoles(t *testing.T) {
 	delete(theirs.groups, "drive-teams~Ops")
 	kc.mu.Unlock()
 	admin.ok("POST", path+"/sync", nil)
-	if got := teams(); len(got) != 1 || got["Sales"].members != "carol@gmail.test" || got["Sales"].id != sales {
+	if got := teams(); len(got) != 2 || got["Sales"].members != "carol@gmail.test" || got["Sales"].id != sales {
 		t.Fatalf("teams after the realm changed: %+v", got)
 	}
 	if n := names(bob); strings.Join(n, ",") != "Acme" {
 		t.Fatalf("bob still sees %v", n)
 	}
 
+	// Every subgroup gone at once: acted on only when two syncs say so.
+	kc.mu.Lock()
+	saved := map[string][]string{}
+	for k, v := range theirs.groups {
+		if strings.HasPrefix(k, "drive-teams~") {
+			saved[k] = v
+			delete(theirs.groups, k)
+		}
+	}
+	kc.mu.Unlock()
+	admin.want(502, "POST", path+"/sync", nil)
+	if got := teams(); len(got) != 2 {
+		t.Fatalf("one empty answer removed teams: %+v", got)
+	}
+	kc.mu.Lock()
+	for k, v := range saved {
+		theirs.groups[k] = v
+	}
+	kc.mu.Unlock()
+	admin.ok("POST", path+"/sync", nil)
+
 	// A missing team group changes no team, and roles still sync.
 	admin.ok("PUT", path, J{"TeamGroup": "gone"})
 	admin.want(502, "POST", path+"/sync", nil)
-	if got := teams(); len(got) != 1 {
+	if got := teams(); len(got) != 2 {
 		t.Fatalf("a missing group changed teams: %+v", got)
 	}
 	// No team group: the teams stay, as ordinary teams of the owner.
@@ -260,4 +310,11 @@ func TestAdminDeviceApprovalSwitch(t *testing.T) {
 	}
 	alice.ok("PUT", "/core/v4/organizations/device-approval", J{"AdminApproval": 1})
 	browser.ok("PUT", "/auth/v4/devices/"+id+"/admin", nil)
+
+	// Approving re-locks the member's own keys; it never swaps in others.
+	_, other := lockedKey(t, "mallory@example.test", []byte("passphrase"))
+	alice.refused("POST", "/core/v4/members/"+memberID+"/devices/reset",
+		J{"AuthDeviceID": id, "EncryptedSecret": "admin-ciphertext", "UserKeys": []J{{"ID": keyID, "PrivateKey": other}}}, 422, 2001)
+	alice.ok("POST", "/core/v4/members/"+memberID+"/devices/reset",
+		J{"AuthDeviceID": id, "EncryptedSecret": "admin-ciphertext", "UserKeys": []J{{"ID": keyID, "PrivateKey": arm}}})
 }

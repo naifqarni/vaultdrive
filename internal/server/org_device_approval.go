@@ -20,9 +20,10 @@ import (
 // own browsers and backup password let a new browser in, and losing both
 // means losing the files.
 //
-// Turning it off is any security administrator's call. Turning it back on
-// needs an Owner who holds the organization key, so that someone the realm
-// just made an administrator cannot reopen it.
+// Only an Owner chosen in Drive (or the organization's owner) changes it,
+// never one the realm made, and turning it back on also needs the
+// organization key, so that the realm alone can neither reopen it nor quietly
+// close it on members who count on an administrator.
 
 var errAdminDeviceApprovalOff = errf(http.StatusUnprocessableEntity, codeNotAllowed,
 	"Your organization does not let administrators approve new devices. Use your backup password or one of your signed-in devices.")
@@ -64,23 +65,22 @@ func (s *Server) putDeviceApproval(c *ctx) (J, error) {
 		return nil, errBadInput
 	}
 	on := *req.AdminApproval == 1
-	m, err := c.requireOrgAdminFor("account.security_policy.update")
+	m, err := c.requireOrgAdminFor(permOwner)
 	if err != nil {
 		return nil, err
 	}
-	if on {
-		if ok, err := s.memberGrants(c.db(), m.memberID, permOwner); err != nil {
-			return nil, err
-		} else if !ok {
-			return nil, errf(http.StatusForbidden, codeNotAllowed, "Only an Owner can let administrators approve devices again")
-		}
-		var keyState int
-		if err := c.db().QueryRow(`SELECT org_key_state FROM org_members WHERE id=?`, m.memberID).Scan(&keyState); err != nil {
-			return nil, err
-		}
-		if keyState != orgKeyActive {
-			return nil, errf(http.StatusForbidden, codeNotAllowed, "Only an administrator who holds the organization key can let administrators approve devices again")
-		}
+	// The realm can make Owners: someone it made cannot change this either
+	// way, unless they are the organization's owner.
+	var byIdP bool
+	var keyState int
+	if err := c.db().QueryRow(`SELECT admin_by_idp, org_key_state FROM org_members WHERE id=?`, m.memberID).Scan(&byIdP, &keyState); err != nil {
+		return nil, err
+	}
+	if byIdP && !m.owner {
+		return nil, errf(http.StatusForbidden, codeNotAllowed, "Only an Owner chosen in Drive can change who approves devices")
+	}
+	if on && keyState != orgKeyActive {
+		return nil, errf(http.StatusForbidden, codeNotAllowed, "Only an administrator who holds the organization key can let administrators approve devices again")
 	}
 	err = s.st.TxContext(c.Context(), func(tx *sql.Tx) error {
 		if _, err := tx.Exec(`UPDATE organizations SET admin_device_approval=? WHERE id=?`, boolInt(on), m.id); err != nil {

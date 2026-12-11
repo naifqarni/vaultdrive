@@ -6,8 +6,10 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/url"
 	"sort"
 	"strings"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/naifqarni/vaultdrive/internal/keycloak"
@@ -87,7 +89,7 @@ func (s *Server) syncRealmRoles(ctx context.Context, orgID, realm string, enable
 		}
 		for _, u := range users {
 			e := strings.ToLower(u.Email)
-			if e == "" || !u.Enabled || !enabled[e] {
+			if e == "" || !u.Enabled || !u.EmailVerified || !enabled[e] {
 				continue
 			}
 			if want[e] == nil {
@@ -115,6 +117,38 @@ func (s *Server) syncRealmRoles(ctx context.Context, orgID, realm string, enable
 	if err := rows.Err(); err != nil {
 		return err
 	}
+	// A role group that answers with nobody while the realm's
+	// administrators hold its role is more likely a broken answer than
+	// everyone leaving at once: demoting them would take their copy of
+	// the organization key and hand over their shared drives.
+	for i, name := range groups {
+		if name == "" {
+			continue
+		}
+		someone := false
+		for _, w := range want {
+			someone = someone || w[roleOf[i]]
+		}
+		if someone {
+			continue
+		}
+		var holders int
+		if err := s.st.DB.QueryRowContext(ctx, `SELECT COUNT(*) FROM org_members m JOIN org_role_assignments r ON r.member_id=m.id
+			WHERE m.org_id=? AND m.admin_by_idp=1 AND r.role_id=?`, orgID, roleOf[i]).Scan(&holders); err != nil {
+			return err
+		}
+		if holders > 0 {
+			if confirmed, err := s.seenEmptyTwice(ctx, orgID, "role:"+url.QueryEscape(name)); err != nil || !confirmed {
+				if err == nil {
+					err = errors.New("the realm group " + name + " answered with nobody; roles are changed only if the next sync says so too")
+				}
+				return err
+			}
+		}
+	}
+	if err := s.forgetEmpty(ctx, orgID, "role:"); err != nil {
+		return err
+	}
 	var held []string
 	for _, m := range members {
 		w := want[strings.ToLower(m.email)]
@@ -123,8 +157,22 @@ func (s *Server) syncRealmRoles(ctx context.Context, orgID, realm string, enable
 		}
 		var action string
 		err := s.st.TxContext(ctx, func(tx *sql.Tx) error {
-			var err error
-			action, err = applyRealmRoles(tx, orgID, m, w)
+			// The web app may have changed the member since the list was
+			// read: go by the row as it is now.
+			var now realmMember
+			now.id, now.userID, now.email = m.id, m.userID, m.email
+			var state int
+			err := tx.QueryRow(`SELECT role, org_key_state, admin_by_idp, state FROM org_members WHERE id=?`, m.id).Scan(&now.role, &now.keyState, &now.byIdP, &state)
+			if errors.Is(err, sql.ErrNoRows) || (err == nil && state != memberStateEnabled) {
+				return nil
+			}
+			if err != nil {
+				return err
+			}
+			if !now.byIdP && (now.role == memberRoleAdmin || len(w) == 0) {
+				return nil
+			}
+			action, err = applyRealmRoles(tx, orgID, now, w)
 			if err != nil || action == "" {
 				return err
 			}
@@ -238,6 +286,42 @@ func applyRealmRoles(tx *sql.Tx, orgID string, m realmMember, w map[string]bool)
 	return action, err
 }
 
+// seenEmptyTwice records that key answered empty, and reports whether the
+// sync before said so too.
+func (s *Server) seenEmptyTwice(ctx context.Context, orgID, key string) (bool, error) {
+	var seen string
+	if err := s.st.DB.QueryRowContext(ctx, `SELECT empty_seen FROM org_realms WHERE org_id=?`, orgID).Scan(&seen); err != nil {
+		return false, err
+	}
+	for _, k := range strings.Fields(seen) {
+		if k == key {
+			return true, nil
+		}
+	}
+	_, err := s.st.DB.ExecContext(ctx, `UPDATE org_realms SET empty_seen=? WHERE org_id=?`, strings.TrimSpace(seen+" "+key), orgID)
+	return false, err
+}
+
+// forgetEmpty clears the empty answers recorded under prefix, once a sync
+// acted on them or saw people again.
+func (s *Server) forgetEmpty(ctx context.Context, orgID, prefix string) error {
+	var seen string
+	if err := s.st.DB.QueryRowContext(ctx, `SELECT empty_seen FROM org_realms WHERE org_id=?`, orgID).Scan(&seen); err != nil {
+		return err
+	}
+	var kept []string
+	for _, k := range strings.Fields(seen) {
+		if !strings.HasPrefix(k, prefix) {
+			kept = append(kept, k)
+		}
+	}
+	if len(kept) == len(strings.Fields(seen)) {
+		return nil
+	}
+	_, err := s.st.DB.ExecContext(ctx, `UPDATE org_realms SET empty_seen=? WHERE org_id=?`, strings.Join(kept, " "), orgID)
+	return err
+}
+
 func sortedKeys(m map[string]bool) []string {
 	out := make([]string, 0, len(m))
 	for k := range m {
@@ -262,7 +346,14 @@ func (s *Server) syncRealmTeams(ctx context.Context, orgID, realm string, enable
 	}
 	prefix := orgID + ":"
 	if group == "" {
-		_, err := s.st.DB.ExecContext(ctx, `UPDATE labels SET realm_group='' WHERE realm_group<>'' AND substr(realm_group,1,?)=?`, len(prefix), prefix)
+		r, err := s.st.DB.ExecContext(ctx, `UPDATE labels SET realm_group='' WHERE realm_group<>'' AND substr(realm_group,1,?)=?`, len(prefix), prefix)
+		if err != nil {
+			return err
+		}
+		if n, _ := r.RowsAffected(); n > 0 {
+			_, err = s.st.DB.ExecContext(ctx, `INSERT INTO audit_events(tenant_id,time,actor_user,actor_session,action,target,client_ip,request_id) VALUES(?,?,'sso','',?,?,'','')`,
+				orgID, store.Now(), "sso.teams_released", fmt.Sprintf("teams=%d", n))
+		}
 		return err
 	}
 	var owner string
@@ -286,7 +377,8 @@ func (s *Server) syncRealmTeams(ctx context.Context, orgID, realm string, enable
 		return err
 	}
 	inOrg := map[string]bool{}
-	rows, err := s.st.DB.QueryContext(ctx, `SELECT a.email FROM org_members m JOIN users u ON u.id=m.user_id AND u.suspended=0
+	// Only single sign-on members: the realm vouches for them alone.
+	rows, err := s.st.DB.QueryContext(ctx, `SELECT a.email FROM org_members m JOIN users u ON u.id=m.user_id AND u.suspended=0 AND u.sso=1
 		JOIN addresses a ON a.user_id=u.id AND a.ord=1 WHERE m.org_id=? AND m.state=1`, orgID)
 	if err != nil {
 		return err
@@ -305,12 +397,9 @@ func (s *Server) syncRealmTeams(ctx context.Context, orgID, realm string, enable
 	}
 	var teams []realmTeam
 	for _, g := range children {
-		name := strings.TrimSpace(g.Name)
-		if name == "" || g.ID == "" || strings.ContainsFunc(g.Name, func(r rune) bool { return r < 0x20 || r == 0x7f }) {
+		name, ok := realmTeamName(g.Name)
+		if !ok || g.ID == "" {
 			continue // a name the apps could not show safely
-		}
-		if utf8.RuneCountInString(name) > maxRealmTeamName {
-			name = string([]rune(name)[:maxRealmTeamName])
 		}
 		users, err := kc.Members(ctx, realm, g.ID)
 		if err != nil {
@@ -320,7 +409,7 @@ func (s *Server) syncRealmTeams(ctx context.Context, orgID, realm string, enable
 		var emails []string
 		for _, u := range users {
 			e := strings.ToLower(u.Email)
-			if e != "" && u.Enabled && enabled[e] && inOrg[e] && !seen[e] {
+			if e != "" && u.Enabled && u.EmailVerified && enabled[e] && inOrg[e] && !seen[e] {
 				seen[e] = true
 				emails = append(emails, e)
 			}
@@ -328,18 +417,45 @@ func (s *Server) syncRealmTeams(ctx context.Context, orgID, realm string, enable
 		sort.Strings(emails)
 		teams = append(teams, realmTeam{key: prefix + g.ID, name: name, emails: emails})
 	}
-	return s.st.TxContext(ctx, func(tx *sql.Tx) error {
+	var existing int
+	if err := s.st.DB.QueryRowContext(ctx, `SELECT COUNT(*) FROM labels WHERE realm_group<>'' AND substr(realm_group,1,?)=?`, len(prefix), prefix).Scan(&existing); err != nil {
+		return err
+	}
+	if len(teams) == 0 && existing > 0 {
+		if confirmed, err := s.seenEmptyTwice(ctx, orgID, "teams"); err != nil || !confirmed {
+			if err == nil {
+				err = errors.New("the realm group " + group + " answered with no subgroups; teams are removed only if the next sync says so too")
+			}
+			return err
+		}
+	}
+	if err := s.forgetEmpty(ctx, orgID, "teams"); err != nil {
+		return err
+	}
+	var changes []string
+	err = s.st.TxContext(ctx, func(tx *sql.Tx) error {
+		changes = changes[:0]
 		keep := map[string]bool{}
 		for _, t := range teams {
+			// A name the owner already uses for a group of their own would
+			// be mistaken for it.
+			var clash int
+			if err := tx.QueryRow(`SELECT COUNT(*) FROM labels WHERE user_id=? AND type=? AND name=? AND realm_group<>?`,
+				owner, contactGroupLabelType, t.name, t.key).Scan(&clash); err != nil {
+				return err
+			}
+			if clash > 0 {
+				continue
+			}
 			keep[t.key] = true
-			changed, err := upsertRealmTeam(tx, owner, t)
+			added, removed, changed, err := upsertRealmTeam(tx, owner, t)
 			if err != nil {
 				return err
 			}
 			if changed {
-				res.teamsChanged++
+				changes = append(changes, t.name)
 				if _, err := tx.Exec(`INSERT INTO audit_events(tenant_id,time,actor_user,actor_session,action,target,client_ip,request_id) VALUES(?,?,'sso','',?,?,'','')`,
-					orgID, store.Now(), "sso.team_synced", fmt.Sprintf("team=%s,members=%d", t.name, len(t.emails))); err != nil {
+					orgID, store.Now(), "sso.team_synced", fmt.Sprintf("team=%s,added=%s,removed=%s", t.name, strings.Join(added, " "), strings.Join(removed, " "))); err != nil {
 					return err
 				}
 			}
@@ -372,7 +488,7 @@ func (s *Server) syncRealmTeams(ctx context.Context, orgID, realm string, enable
 			if _, err := tx.Exec(`DELETE FROM labels WHERE id=?`, g.id); err != nil {
 				return err
 			}
-			res.teamsChanged++
+			changes = append(changes, g.name)
 			if _, err := tx.Exec(`INSERT INTO audit_events(tenant_id,time,actor_user,actor_session,action,target,client_ip,request_id) VALUES(?,?,'sso','',?,?,'','')`,
 				orgID, store.Now(), "sso.team_removed", "team="+g.name); err != nil {
 				return err
@@ -380,11 +496,43 @@ func (s *Server) syncRealmTeams(ctx context.Context, orgID, realm string, enable
 		}
 		return nil
 	})
+	if err == nil {
+		res.teamsChanged += len(changes)
+	}
+	return err
 }
 
-// upsertRealmTeam stores one team from the realm, and reports whether
-// anything changed.
-func upsertRealmTeam(tx *sql.Tx, owner string, t realmTeam) (bool, error) {
+// realmTeamName is a realm group's name as a team's, if the apps can show
+// it safely: no control or format characters (bidirectional overrides,
+// zero-width characters), something visible, and not too long.
+func realmTeamName(raw string) (string, bool) {
+	visible := false
+	for _, r := range raw {
+		if unicode.IsControl(r) || unicode.Is(unicode.Cf, r) || r == '\u2028' || r == '\u2029' {
+			return "", false
+		}
+		if !unicode.IsSpace(r) {
+			visible = true
+		}
+	}
+	name := strings.TrimSpace(raw)
+	if !visible || name == "" {
+		return "", false
+	}
+	if utf8.RuneCountInString(name) > maxRealmTeamName {
+		name = strings.TrimSpace(string([]rune(name)[:maxRealmTeamName]))
+	}
+	return name, true
+}
+
+// upsertRealmTeam stores one team from the realm, and reports who joined
+// and left it and whether anything changed.
+func upsertRealmTeam(tx *sql.Tx, owner string, t realmTeam) (added, removed []string, changed bool, err error) {
+	changed, err = upsertRealmTeamRow(tx, owner, t, &added, &removed)
+	return
+}
+
+func upsertRealmTeamRow(tx *sql.Tx, owner string, t realmTeam, added, removed *[]string) (bool, error) {
 	var id, user, name string
 	err := tx.QueryRow(`SELECT id, user_id, name FROM labels WHERE realm_group=? AND type=?`, t.key, contactGroupLabelType).Scan(&id, &user, &name)
 	created := false
@@ -413,6 +561,22 @@ func upsertRealmTeam(tx *sql.Tx, owner string, t realmTeam) (bool, error) {
 	}
 	if same {
 		return false, nil
+	}
+	was := map[string]bool{}
+	for _, e := range old {
+		was[e] = true
+	}
+	is := map[string]bool{}
+	for _, e := range t.emails {
+		is[e] = true
+		if !was[e] {
+			*added = append(*added, e)
+		}
+	}
+	for _, e := range old {
+		if !is[e] {
+			*removed = append(*removed, e)
+		}
 	}
 	if !created && user != owner {
 		// The organization has a new owner: tell the old one their copy

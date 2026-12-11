@@ -562,9 +562,10 @@ func (a *adminAPI) setOrgRealm(r *http.Request) (any, error) {
 		return nil, adminErr(http.StatusBadRequest, "Invalid request")
 	}
 	groups := []struct {
-		field  *string
-		column string
-	}{{req.AdminGroup, "admin_group"}, {req.UserAdminGroup, "user_admin_group"}, {req.SecurityAdminGroup, "security_admin_group"}, {req.TeamGroup, "team_group"}}
+		field        *string
+		column, role string
+	}{{req.AdminGroup, "admin_group", roleOwner}, {req.UserAdminGroup, "user_admin_group", roleUserAdmin},
+		{req.SecurityAdminGroup, "security_admin_group", roleSecurityAdmin}, {req.TeamGroup, "team_group", ""}}
 	for _, g := range groups {
 		if g.field != nil && !validAdminGroup(strings.TrimSpace(*g.field)) {
 			return nil, adminErr(http.StatusBadRequest, "Each group must be the name of a top-level group in the realm")
@@ -579,31 +580,43 @@ func (a *adminAPI) setOrgRealm(r *http.Request) (any, error) {
 		}
 		a.record(r, id, "operator.org_realm_two_factor", "organization="+id+",realm="+realm+",on="+strconv.FormatBool(*req.TwoFactor))
 	}
-	for _, g := range groups {
-		if g.field == nil {
-			continue
-		}
-		group := strings.TrimSpace(*g.field)
-		err := a.s.st.TxContext(r.Context(), func(tx *sql.Tx) error {
+	// One transaction for every field. Clearing a role group hands the
+	// administrators who held its role over to the web app, as they are,
+	// instead of letting the next sync demote them.
+	err = a.s.st.TxContext(r.Context(), func(tx *sql.Tx) error {
+		for _, g := range groups {
+			if g.field == nil {
+				continue
+			}
+			group := strings.TrimSpace(*g.field)
 			if _, err := tx.Exec(`UPDATE org_realms SET `+g.column+`=? WHERE org_id=?`, group, id); err != nil {
 				return err
 			}
-			// With no role group left, the administrators the realm made
-			// stay administrators, chosen in the web app from now on.
-			var left int
-			if err := tx.QueryRow(`SELECT COUNT(*) FROM org_realms WHERE org_id=? AND (admin_group<>'' OR user_admin_group<>'' OR security_admin_group<>'')`, id).Scan(&left); err != nil {
+			if group != "" || g.role == "" {
+				continue
+			}
+			if _, err := tx.Exec(`UPDATE org_members SET admin_by_idp=0 WHERE org_id=? AND admin_by_idp=1
+				AND id IN (SELECT member_id FROM org_role_assignments WHERE role_id=?)`, id, g.role); err != nil {
 				return err
 			}
-			if left == 0 {
-				_, err := tx.Exec(`UPDATE org_members SET admin_by_idp=0 WHERE org_id=?`, id)
-				return err
-			}
-			return nil
-		})
-		if err != nil {
-			return nil, err
 		}
-		a.record(r, id, "operator.org_realm_"+g.column, "organization="+id+",realm="+realm+",group="+group)
+		var left int
+		if err := tx.QueryRow(`SELECT COUNT(*) FROM org_realms WHERE org_id=? AND (admin_group<>'' OR user_admin_group<>'' OR security_admin_group<>'')`, id).Scan(&left); err != nil {
+			return err
+		}
+		if left == 0 {
+			_, err := tx.Exec(`UPDATE org_members SET admin_by_idp=0 WHERE org_id=?`, id)
+			return err
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	for _, g := range groups {
+		if g.field != nil {
+			a.record(r, id, "operator.org_realm_"+g.column, "organization="+id+",realm="+realm+",group="+strings.TrimSpace(*g.field))
+		}
 	}
 	return a.orgRealm(r)
 }
