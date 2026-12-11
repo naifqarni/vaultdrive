@@ -769,6 +769,7 @@ test('h. the Outside sharing page has no console errors', async () => {
     await page.getByTestId('outside-sharing-new-code').click();
     await expect(page.getByTestId('outside-sharing-links')).toContainText('Waiting for the other administrator');
     await page.getByTestId('outside-sharing-links').getByRole('button').last().click();
+    await page.getByRole('dialog').getByRole('button', { name: 'Cancel code' }).click();
     await expect(page.getByTestId('outside-sharing-links')).toHaveCount(0, { timeout: 15_000 });
     await shot({ ...alice, page }, 'h-page');
     await page.close();
