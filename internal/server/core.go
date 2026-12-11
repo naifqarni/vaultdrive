@@ -91,11 +91,18 @@ func (s *Server) authenticate(c *ctx) error {
 		return unauthorized
 	}
 	// One read: the session, its previous token pair, and its limit.
+	// One read: the session, its previous token pair, its limit, and what
+	// the organization's two-factor requirement needs (org_2fa_enforce.go).
 	var userID, tenantID, limit string
 	var t sessionTokens
+	var p twoFactorPolicyRow
 	err := s.st.DB.QueryRowContext(c.Context(), `SELECT s.user_id, u.tenant_id, s.access_hash, s.access_expires, s.prev_access_hash, s.rotated_at, s.current_used,
-		COALESCE(l.kind,'') FROM sessions s JOIN users u ON u.id=s.user_id LEFT JOIN session_limits l ON l.uid=s.uid WHERE s.uid=?`, uid).
-		Scan(&userID, &tenantID, &t.accessHash, &t.accessExpires, &t.prevAccessHash, &t.rotatedAt, &t.currentUsed, &limit)
+		COALESCE(l.kind,''), u.sso, COALESCE(m.role,0), COALESCE(m.created,0), COALESCE(o.settings,'')
+		FROM sessions s JOIN users u ON u.id=s.user_id LEFT JOIN session_limits l ON l.uid=s.uid
+		LEFT JOIN org_members m ON m.user_id=s.user_id AND m.state=1 LEFT JOIN organizations o ON o.id=m.org_id
+		WHERE s.uid=?`, uid).
+		Scan(&userID, &tenantID, &t.accessHash, &t.accessExpires, &t.prevAccessHash, &t.rotatedAt, &t.currentUsed, &limit,
+			&p.sso, &p.role, &p.memberCreated, &p.orgSettings)
 	if errors.Is(err, sql.ErrNoRows) {
 		return unauthorized
 	}
@@ -110,8 +117,19 @@ func (s *Server) authenticate(c *ctx) error {
 		s.markUsed(c.Context(), "sessions", uid, t)
 	}
 	c.userID, c.uid, c.tenantID = userID, uid, tenantID
-	// Sessions waiting for a second factor, and recovery-phrase sign-ins,
-	// may only call a few routes (account_2fa.go).
+	if limit == "" {
+		setup, err := s.mustSetUpTwoFactor(c.Context(), uid, userID, p)
+		if err != nil {
+			return err
+		}
+		if setup {
+			limit = limitTwoFactorSetup
+		}
+	}
+	c.limit = limit
+	// Sessions waiting for a second factor, recovery-phrase sign-ins, and
+	// members who must set up a second factor may only call a few routes
+	// (account_2fa.go, org_2fa_enforce.go).
 	return s.checkLimit(c, limit)
 }
 
@@ -291,6 +309,15 @@ func (s *Server) authLogin(c *ctx) (J, error) {
 	if err := s.addLoginTwoFactor(c, uid, sess.user, res); err != nil {
 		return nil, err
 	}
+	if res["TwoFactor"] == 0 {
+		// Past the grace period of an organization's two-factor
+		// requirement, a member with no factor can only set one up.
+		if kind, err := s.effectiveLimit(c.Context(), uid); err != nil {
+			return nil, err
+		} else if kind == limitTwoFactorSetup {
+			res["Scope"], res["Scopes"] = kind, []string{kind}
+		}
+	}
 	return res, nil
 }
 
@@ -387,7 +414,9 @@ func (s *Server) authRefresh(c *ctx) (J, error) {
 	res := sessionJSON(req.UID, access, refresh)
 	if table == "guest_sessions" {
 		res["Scope"], res["Scopes"] = "", []string{}
-	} else if kind := s.sessionLimit(req.UID); kind != "" {
+	} else if kind, err := s.effectiveLimit(c.Context(), req.UID); err != nil {
+		return nil, err
+	} else if kind != "" {
 		res["Scope"], res["Scopes"] = kind, []string{kind}
 	}
 	return res, nil

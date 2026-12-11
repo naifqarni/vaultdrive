@@ -98,6 +98,11 @@ type Config struct {
 	// SessionMaxAge is how long a session can be kept alive by refreshing
 	// it. Zero means 180 days.
 	SessionMaxAge time.Duration
+	// TwoFactorGrace is how long a member that an organization's two-factor
+	// requirement covers may go on without a second factor, from when the
+	// requirement was set or they joined (org_2fa_enforce.go). Zero means
+	// 14 days; negative means none.
+	TwoFactorGrace time.Duration
 	// SessionRateLimit is how many requests one signed-in session may send
 	// per minute, with bursts of half that. Zero means 1200; negative turns
 	// it off.
@@ -343,6 +348,9 @@ type ctx struct {
 	// serverProof is the SRP server proof of a password proof the request
 	// carried inline; it is returned as ServerProof.
 	serverProof string
+	// limit is the signed-in session's limit kind, "" for a full session
+	// (account_2fa.go, org_2fa_enforce.go).
+	limit string
 }
 
 // Context is the request's context: it ends when the client goes away or

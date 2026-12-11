@@ -920,18 +920,11 @@ func (s *Server) updateOrgSettings(orgID string, fn func(J) error) error {
 }
 
 // twoFactorRequired is the organization's two-factor requirement: 0 none,
-// 1 admins, 2 everyone.
-func (s *Server) twoFactorRequired(orgID string) (int, any) {
+// 1 admins, 2 everyone, and since when (org_2fa_enforce.go).
+func (s *Server) twoFactorRequired(orgID string) (int, int64) {
 	var raw string
 	s.st.DB.QueryRow(`SELECT settings FROM organizations WHERE id=?`, orgID).Scan(&raw)
-	stored := J{}
-	json.Unmarshal([]byte(raw), &stored)
-	req, _ := stored["_TwoFactorRequired"].(float64)
-	since, ok := stored["_TwoFactorRequiredSince"].(float64)
-	if req == 0 || !ok {
-		return int(req), nil
-	}
-	return int(req), int64(since)
+	return orgTwoFactorSetting(raw)
 }
 
 func (s *Server) setRequire2FA(on bool) handler {

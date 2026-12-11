@@ -130,6 +130,7 @@ func serve(args []string) error {
 	tenantRate := fs.Int("tenant-rate-limit", int(envInt("VAULTDRIVE_TENANT_RATE_LIMIT", 0)), "requests per minute all sessions of one organization may send to this node (env VAULTDRIVE_TENANT_RATE_LIMIT; default 30000, -1 turns it off)")
 	sessionRate := fs.Int("session-rate-limit", int(envInt("VAULTDRIVE_SESSION_RATE_LIMIT", 0)), "requests per minute one signed-in session may send (env VAULTDRIVE_SESSION_RATE_LIMIT; default 1200, -1 turns it off)")
 	sessionMaxAge := fs.Duration("session-max-age", envDuration("VAULTDRIVE_SESSION_MAX_AGE", 0), "sign sessions out this long after sign-in, however often they refresh (env VAULTDRIVE_SESSION_MAX_AGE; default 4320h, 180 days)")
+	twoFactorGrace := fs.Duration("two-factor-grace", envDuration("VAULTDRIVE_TWO_FACTOR_GRACE", 14*24*time.Hour), "how long members an organization's two-factor requirement covers may go on without a second factor, from when it was set or they joined; after it they can only set one up (env VAULTDRIVE_TWO_FACTOR_GRACE; 0 enforces it at once)")
 	maxLinks := fs.Int("max-links", int(envInt("VAULTDRIVE_MAX_LINKS", 0)), "most files and folders one account may have (env VAULTDRIVE_MAX_LINKS; default 1000000)")
 	plan := fs.String("plan", envString("VAULTDRIVE_PLAN", server.DefaultPlan), "plan every account is subscribed to; \"free\" turns plans and multi-user support off (env VAULTDRIVE_PLAN)")
 	planMembers := fs.Int64("plan-max-members", envInt("VAULTDRIVE_PLAN_MAX_MEMBERS", 100), "most users one organization may have (env VAULTDRIVE_PLAN_MAX_MEMBERS)")
@@ -192,6 +193,7 @@ func serve(args []string) error {
 		TrustedProxies:        trusted,
 		AnonRateLimit:         *rateLimit,
 		SessionMaxAge:         *sessionMaxAge,
+		TwoFactorGrace:        graceConfig(*twoFactorGrace),
 		SessionRateLimit:      *sessionRate,
 		TenantRateLimit:       *tenantRate,
 		MaxLinks:              *maxLinks,

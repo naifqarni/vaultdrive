@@ -142,8 +142,8 @@ func (s *Server) unlockScope(c *ctx) (J, error) {
 }
 
 func (s *Server) getScopes(c *ctx) (J, error) {
-	if kind := s.sessionLimit(c.uid); kind != "" {
-		return J{"Scopes": []string{kind}}, nil
+	if c.limit != "" {
+		return J{"Scopes": []string{c.limit}}, nil
 	}
 	scopes := []string{"full", "self", "drive", "keys", "settings"}
 	if s.hasPasswordScope(c) {

@@ -100,8 +100,14 @@ func (s *Server) checkLimit(c *ctx, kind string) error {
 		return nil
 	}
 	msg := "Please complete two-factor authentication"
-	if kind == limitMnemonic {
+	switch kind {
+	case limitMnemonic:
 		msg = "This session can only reset the password"
+	case limitTwoFactorSetup:
+		if twoFactorSetupAllows(c.r.Method, c.r.URL.Path) {
+			return nil
+		}
+		msg = twoFactorSetupText
 	}
 	return errf(http.StatusForbidden, codeMissingScope, msg)
 }
