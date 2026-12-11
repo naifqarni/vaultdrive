@@ -82,7 +82,9 @@
 #   - Docs makes one document per "New document", so the editor and the address bar never point
 #     at two different documents (web/scripts/docs-create-once.mjs).
 #   - Minimal UI: web/scripts/minimal.mjs takes out Proton's other products (app switcher, footer
-#     logos, drawer), plans and upgrades, support and feedback links, and mobile app promotions.
+#     logos, drawer), plans and upgrades, support and feedback links, and mobile app promotions;
+#     every sign-up is Drive's, QR sign-in, the version number and the Terms and Privacy links go,
+#     and Docs leaves the app switcher (documents are made in the office suite).
 #     WEB_FULL_UI=1 skips it.
 # The http-only patches the e2e rig applies (SDK and websocket protocol) are not applied: a
 # production deployment is https.

@@ -81,7 +81,7 @@ function hide(file, why, signature) {
     patch(file, why, [[signature, (m) => `${m}\n    return null;`]]);
 }
 
-// 1. Other Proton products: the app switcher (Drive, Calendar and Docs stay), the footer row of
+// 1. Other Proton products: the app switcher (Drive, Calendar and Docs stay; 7e hides Docs), the footer row of
 //    product logos, the drawer apps other than Contacts (Calendar, Lumo, referral) and the "explore apps" page after sign-in.
 //    Contacts stays: it lists the organization's members and manages contact groups and teams
 //    (internal/server/contact_groups.go), but without Easy Switch's import from other providers.
@@ -387,5 +387,71 @@ if (!calendarFeatures.subscriptions) {
         [/<Button\s+color="norm"\s+data-testid="calendar-setting-page:add-calendar"[\s\S]*?<\/Button>/, ''],
     ]);
 }
+
+// 7. Coherence: pages and links Proton built for its other products, or for proton.me, that lead
+//    nowhere on a vaultdrive server.
+// 7a. Sign-up: the Mail, Calendar and Docs sign-ups sell "vaultdrive Mail" and ask for a
+//    username@<domain> address; every sign-up is Drive's. Drive's keeps signing up with a username
+//    (no mailbox comes with it), under a plainer label.
+patch('applications/account/src/app/public-app/PublicAppMainRoutes.tsx', 'every sign-up is Drive\'s', [
+    [
+        /(\n(\s*)<Route\s+path=\{\[\s*ACCOUNT_PATHS\.SIGNUP,)/,
+        (m, all, indent) =>
+            // A full page load: the app picks the sign-up's product from the first address it opens.
+            `\n${indent}<Route\n${indent}    exact\n${indent}    path={[ACCOUNT_PATHS.SIGNUP, ACCOUNT_PATHS.MAIL_SIGNUP, ACCOUNT_PATHS.MAIL_SIGNUP_B2B, ACCOUNT_PATHS.CALENDAR_SIGNUP, ACCOUNT_PATHS.CALENDAR_SIGNUP_B2B, ACCOUNT_PATHS.DOCS_SIGNUP]}\n${indent}    render={() => {\n${indent}        window.location.replace(window.location.pathname.replace(/(\\/(mail|calendar|docs))?\\/signup(\\/business)?\\/?$/, '/drive/signup') + window.location.search + window.location.hash);\n${indent}        return null;\n${indent}    }}\n${indent}/>${all}`,
+    ],
+]);
+patch('applications/account/src/app/public-app/helper.ts', 'sign-up links go to Drive\'s sign-up', [
+    ['return { path: ACCOUNT_PATHS.MAIL_SIGNUP, params };', 'return { path: ACCOUNT_PATHS.DRIVE_SIGNUP, params };'],
+    ['return { path: ACCOUNT_PATHS.CALENDAR_SIGNUP, params };', 'return { path: ACCOUNT_PATHS.DRIVE_SIGNUP, params };'],
+    ['return { path: ACCOUNT_PATHS.DOCS_SIGNUP, params };', 'return { path: ACCOUNT_PATHS.DRIVE_SIGNUP, params };'],
+]);
+patch('applications/account/src/app/public-app/single-signup-v2/AccountStepDetails.tsx', 'username sign-up is not a "new encrypted email address"', [
+    ["c('Action').t`Get a new encrypted email address`", "c('vd:Signup').t`Sign up with a username instead`"],
+    // Its hint promised Mail and "all services" with an address.
+    [/\s*<Info\s+buttonTabIndex=\{-1\}\s+className="ml-2"[\s\S]*?\/>/, ''],
+]);
+// 7b. Sign in with QR code needs Proton's mobile apps ("open the vaultdrive Mail app").
+patch('applications/account/src/app/public-app/helper.ts', 'no QR sign-in link', [
+    ['signinAnotherDevice: `${prefix}${ACCOUNT_PATHS.SIGN_IN_WITH_ANOTHER_DEVICE}`,', "signinAnotherDevice: '',"],
+]);
+patch('applications/account/src/app/public-app/sign-in/SigninHelpContainer.tsx', 'no QR sign-in on the help page', [
+    [/<Link\s[^>]*?to=\{paths\.signinAnotherDevice\}[\s\S]*?<\/Link>/, '{/* minimal: no QR sign-in */}'],
+]);
+patch('applications/account/src/app/public-app/PublicAppMainRoutes.tsx', 'QR sign-in page goes to sign-in', [
+    ['<SignInWithAnotherDeviceContainer />', '<Redirect to={ACCOUNT_PATHS.LOGIN} />'],
+]);
+// 7c. Footers: "Version 5.999.999" is the build tool's placeholder, and Terms and Privacy policy
+//    point at <domain>/legal/..., pages a vaultdrive server doesn't have.
+patch('applications/account/src/app/public-app/layout/LayoutFooter.tsx', 'no Terms, Privacy or version in the footer', [
+    [/\n(\s*)<div className="text-center m-0 pt-4 pb-0 sm:pb-4 shrink-0">[\s\S]*?\n\1<\/div>/, ''],
+]);
+patch('applications/account/src/app/public-app/layout/Layout.tsx', 'no version on phones', [
+    [/<p\s+data-testid="layout-footer:version-text"[\s\S]*?<\/p>/, ''],
+]);
+patch('applications/account/src/app/public-app/single-signup-v2/Step1.tsx', 'no terms sentence on sign-up', [
+    [/const terms = \(\s*<div className="mt-4 text-sm text-center">[\s\S]*?<\/div>\s*\);/, 'const terms = null;'],
+]);
+hide('packages/components/components/version/AppVersion.tsx', 'no version in the sidebars', /const AppVersion = \([^)]*\) => \{/);
+// 7d. The logo on the sign-in pages linked to <domain>/<app>, Proton's product pages; it is a plain logo.
+patch('applications/account/src/app/public-app/layout/Layout.tsx', 'logo is not a link', [
+    [/\{hasDecoration \? \(\s*<Href/, (m) => m.replace('hasDecoration', 'false')],
+]);
+// 7e. Documents are made in the office suite; Proton Docs opens the documents people already
+//    have, from Drive, and is not listed in the app switcher.
+patch('packages/components/containers/app/AppsDropdown.tsx', 'Docs not in the app switcher', [
+    ['        const isNgc = useIsNgc();\n', '        const isNgc = useIsNgc();\n        availableApps = availableApps.filter((name) => name !== APPS.PROTONDOCS);\n'],
+]);
+
+// 7f. The email code at sign-up goes to the address typed on the form: the verification step shows
+//    that address, read-only, instead of asking for one again. (The server checks it too: a code
+//    only verifies the address it was sent to, internal/server/email_verify.go.)
+patch('applications/account/src/app/public-app/signup/signupActions/handleCreateUser.ts', 'remember the address being signed up', [
+    ['                            Email: signupType !== SignupType.BringYourOwnEmail ? email : undefined,', '                            Email: signupType !== SignupType.BringYourOwnEmail ? ((globalThis as any).vdSignupEmail = email) : undefined,'],
+]);
+patch('packages/components/containers/api/humanVerification/EmailMethodForm.tsx', 'sign-up code goes to the address on the form', [
+    ['    const [email, setEmail] = useState(defaultEmail);', '    const signupEmail: string = (globalThis as any).vdSignupEmail || \'\';\n    const [email, setEmail] = useState(signupEmail || defaultEmail);'],
+    ['                disableChange={loading}\n                autoFocus', '                disableChange={loading}\n                readOnly={!!signupEmail}\n                autoFocus={!signupEmail}'],
+]);
 
 console.log(`minimal: ${applied} patches applied, ${warnings} warnings`);

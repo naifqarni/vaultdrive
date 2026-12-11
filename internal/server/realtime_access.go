@@ -4,7 +4,6 @@ import (
 	"database/sql"
 	"errors"
 
-	"github.com/naifqarni/vaultdrive/internal/officerelay"
 	"github.com/naifqarni/vaultdrive/internal/rts"
 )
 
@@ -60,19 +59,4 @@ func (s *Server) docTokenAllowed(cl *rts.Claims) bool {
 		return true
 	}
 	return ok && perms&cl.Permissions == cl.Permissions
-}
-
-// officeAllowed keeps an office editor connection while its user may still
-// read the file, and change it if the connection may.
-func (s *Server) officeAllowed(key officerelay.Key, userID string, write bool) bool {
-	perms, ok, err := s.fileAccessNow(userID, "", key.VolumeID, key.LinkID)
-	if err != nil {
-		s.log.Warn("realtime access check", "err", err)
-		return true
-	}
-	want := permRead
-	if write {
-		want |= permWrite
-	}
-	return ok && perms&want == want
 }
