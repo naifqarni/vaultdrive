@@ -252,7 +252,7 @@ func (s *Server) orgEvents(c *ctx, orgID string, limit, offset int) ([]orgEventR
 		// event is about (nameOrgEventTargets).
 		pattern := likePattern(strings.ToLower(search))
 		where, args = where+` AND (LOWER(e.target) LIKE ? ESCAPE '\' OR ((e.action LIKE 'member.%' OR e.action LIKE 'sso.%') AND e.target IN (
-			SELECT k.prefix||m.id FROM org_members m JOIN (SELECT 'id=' AS prefix UNION ALL SELECT 'member=') k
+			SELECT k.prefix||m.id FROM org_members m JOIN (SELECT 'id=' AS prefix UNION ALL SELECT 'member=') k ON 1=1
 			WHERE m.org_id=? AND LOWER(COALESCE((SELECT email FROM addresses WHERE user_id=m.user_id ORDER BY ord LIMIT 1), m.invite_email, '')) LIKE ? ESCAPE '\')))`,
 			append(args, pattern, orgID, pattern)
 	}
