@@ -111,6 +111,13 @@ type querier interface {
 	Exec(string, ...any) (sql.Result, error)
 }
 
+// ctxQuerier is what reads with a context need: *sql.DB, *sql.Tx and the
+// request's c.db().
+type ctxQuerier interface {
+	QueryContext(context.Context, string, ...any) (*sql.Rows, error)
+	QueryRowContext(context.Context, string, ...any) *sql.Row
+}
+
 type link struct {
 	ID, VolumeID                    string
 	ParentID                        sql.NullString
