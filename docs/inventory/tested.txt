@@ -247,6 +247,7 @@ GET /drive/v2/migration/nextcloud/file
 GET /drive/v2/office/ws
 GET /drive/v2/onboarding
 GET /drive/v2/onboarding/fresh-account
+GET /drive/v2/organization/orphaned-shares
 GET /drive/v2/organization/watermark
 GET /drive/v2/recent
 GET /drive/v2/shared-bookmarks
@@ -481,6 +482,7 @@ POST /drive/v2/shares/{shareID}/external-invitations
 POST /drive/v2/shares/{shareID}/external-invitations/{invitationID}/sendemail
 POST /drive/v2/shares/{shareID}/invitations
 POST /drive/v2/shares/{shareID}/invitations/{invitationID}/sendemail
+POST /drive/v2/shares/{shareID}/members/{memberID}/succession
 POST /drive/v2/shares/{shareID}/security
 POST /drive/v2/urls/{token}/bookmark
 POST /drive/v2/volumes/{volumeID}/delete_multiple
