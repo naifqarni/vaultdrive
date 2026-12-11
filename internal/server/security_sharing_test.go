@@ -130,3 +130,25 @@ func TestInviteMailLimits(t *testing.T) {
 	}
 	alice.refused("POST", ep+"/"+id+"/sendemail", nil, 422, 2028)
 }
+
+// A visitor with a write link permanently deletes only what their own
+// session created, not the owner's trash.
+func TestPublicEditorCannotPurgeOwnersTrash(t *testing.T) {
+	alice, _, _, _, _, _ := newOrgWithMembers(t)
+	v, root := alice.bootstrap()
+	shared := alice.folder(v, root, "team")
+	old := alice.folder(v, shared, "old")
+	shareID := alice.newShare(v, shared)
+	token, urlID := alice.publicURL(shareID, "link password", 0)
+	alice.ok("PUT", "/drive/shares/"+shareID+"/urls/"+urlID, J{"Permissions": 6})
+	alice.ok("POST", "/drive/v2/volumes/"+v+"/trash_multiple", J{"LinkIDs": []string{old}})
+
+	anon := &client{t: t, base: alice.base}
+	if status, res := publicLogin(anon, token, "link password"); status != 200 {
+		t.Fatalf("open the link: %d %v", status, res)
+	}
+	r := anon.ok("POST", "/drive/urls/"+token+"/folders/"+shared+"/delete_multiple", J{"Links": []J{{"LinkID": old}}})["Responses"].([]any)
+	if code := r[0].(J)["Response"].(J)["Code"].(float64); code == 1000 {
+		t.Fatal("a visitor permanently deleted the owner's trashed folder")
+	}
+}
