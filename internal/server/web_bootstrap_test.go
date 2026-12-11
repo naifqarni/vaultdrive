@@ -25,6 +25,8 @@ func TestWebBootstrapRoutes(t *testing.T) {
 	lists := map[string][]string{
 		"/core/v4/users/invitations":       {"UserInvitations"},
 		"/importer/v1/importers":           {"Importers"},
+		"/mail/v4/forwardings/outgoing":    {"OutgoingAddressForwardings"},
+		"/mail/v4/forwardings/incoming":    {"IncomingAddressForwardings"},
 		"/oauth-token/v1/tokens":           {"Tokens"},
 		"/importer/v1/sync":                {"Syncs"},
 		"/account/v1/access/incoming":      {"DelegatedAccesses"},
