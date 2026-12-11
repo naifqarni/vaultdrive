@@ -17,7 +17,6 @@ import (
 	"time"
 
 	"github.com/naifqarni/vaultdrive/internal/account"
-	"github.com/naifqarni/vaultdrive/internal/blobstore"
 	"github.com/naifqarni/vaultdrive/internal/keycloak"
 	"github.com/naifqarni/vaultdrive/internal/mail"
 	"github.com/naifqarni/vaultdrive/internal/server"
@@ -25,6 +24,8 @@ import (
 
 const usage = `Usage:
   vaultdrive serve       [-config FILE] [-data DIR] [-db URL] [-blocks URL]
+                         [-blocks-mirror URL] [-blocks-mirror-degraded-writes]
+                         [-blocks-mirror-sync DURATION]
                          [-listen ADDR] [-public-url URL]
                          [-allow-signup] [-signup-quota-gb N] [-domain DOMAIN]
                          [-max-folder-children N] [-max-folder-depth N]
@@ -40,6 +41,8 @@ const usage = `Usage:
   vaultdrive user 2fa-grace [-config FILE] [-data DIR] [-db URL] -name NAME
   vaultdrive user delete [-config FILE] [-data DIR] [-db URL] -name NAME
   vaultdrive user prune  [-config FILE] [-data DIR] [-db URL] -prefix PREFIX [-older-than DURATION]
+  vaultdrive blocks sync [-config FILE] [-data DIR] [-db URL] [-blocks URL] -blocks-mirror URL
+                         [-verify] [-dry-run]
   vaultdrive backup      [-config FILE] [-data DIR] -out DIR
   vaultdrive migrate     [-config FILE] [-data DIR] [-db URL] [-apply]
   vaultdrive mail-test   [-config FILE] -to ADDRESS
@@ -59,6 +62,13 @@ Storage (both default to files in the data directory; see docs/storage.md):
             s3://BUCKET/PREFIX?endpoint=HOST:PORT&region=R&path-style=1&insecure=1&create=1
             with credentials in VAULTDRIVE_S3_ACCESS_KEY_ID and
             VAULTDRIVE_S3_SECRET_ACCESS_KEY (or the usual AWS sources).
+  -blocks-mirror
+            a second block store, written with every block and read when
+            the first fails (RAID 1): a directory or s3:// URL as for
+            -blocks, with credentials in VAULTDRIVE_S3_MIRROR_ACCESS_KEY_ID
+            and VAULTDRIVE_S3_MIRROR_SECRET_ACCESS_KEY. "blocks sync"
+            copies blocks that one store lacks, and with -verify replaces
+            copies that fail their hash.
 
 Mail is sent only when VAULTDRIVE_SMTP_HOST is set; the other SMTP settings
 (VAULTDRIVE_SMTP_PORT, _USERNAME, _PASSWORD, _FROM, _SECURITY) and
@@ -91,6 +101,8 @@ func main() {
 		err = userDelete(os.Args[3:])
 	case os.Args[1] == "user" && len(os.Args) > 2 && os.Args[2] == "prune":
 		err = userPrune(os.Args[3:])
+	case os.Args[1] == "blocks" && len(os.Args) > 2 && os.Args[2] == "sync":
+		err = blocksSync(os.Args[3:])
 	case os.Args[1] == "backup":
 		err = backup(os.Args[2:])
 	case os.Args[1] == "migrate":
@@ -118,6 +130,8 @@ func serve(args []string) error {
 	data := fs.String("data", envString("VAULTDRIVE_DATA", "./data"), "data directory (env VAULTDRIVE_DATA)")
 	db := fs.String("db", envString("VAULTDRIVE_DB", ""), "metadata database: empty for SQLite in the data directory, or a postgres:// URL (env VAULTDRIVE_DB)")
 	blocks := fs.String("blocks", envString("VAULTDRIVE_BLOCKS", ""), "block store: empty for the data directory, a directory, or s3://BUCKET/PREFIX?endpoint=... (env VAULTDRIVE_BLOCKS)")
+	mirror := mirrorFlags(fs)
+	mirrorSync := fs.Duration("blocks-mirror-sync", envDuration("VAULTDRIVE_BLOCKS_MIRROR_SYNC", time.Hour), "with -blocks-mirror, how often to copy blocks that one store lacks to it (env VAULTDRIVE_BLOCKS_MIRROR_SYNC; 0 turns it off)")
 	listen := fs.String("listen", envString("VAULTDRIVE_LISTEN", "127.0.0.1:8080"), "listen address (env VAULTDRIVE_LISTEN)")
 	publicURL := fs.String("public-url", envString("VAULTDRIVE_PUBLIC_URL", ""), "external base URL, e.g. https://drive.example.com (env VAULTDRIVE_PUBLIC_URL; default: taken from each request)")
 	allowSignup := fs.Bool("allow-signup", envBool("VAULTDRIVE_ALLOW_SIGNUP", false), "let anyone who can reach the server create an account (env VAULTDRIVE_ALLOW_SIGNUP)")
@@ -192,7 +206,7 @@ func serve(args []string) error {
 	if on, why := st.RLS(); st.Dialect == "postgres" && !on {
 		slog.Warn("Postgres row-level security is off; organizations are kept apart by the scope check alone", "reason", why)
 	}
-	bs, err := blobstore.Open(*blocks, *data)
+	bs, err := mirror.open(*blocks, *data, log)
 	if err != nil {
 		return err
 	}
@@ -249,6 +263,7 @@ func serve(args []string) error {
 	if *gcInterval > 0 {
 		go srv.RunGC(ctx, *gcInterval)
 	}
+	go srv.RunMirrorSync(ctx, *mirrorSync) // nothing without -blocks-mirror
 	// Activity emails (internal/server/activity_mail.go); nothing without a mailer.
 	go srv.RunActivityMail(ctx, time.Minute)
 	// The mail outbox: messages the mail provider did not take at first (internal/server/mail_outbox.go).

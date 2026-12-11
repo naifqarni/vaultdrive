@@ -12,7 +12,8 @@ test:
 
 # Run the contract tests on other storage backends: Postgres when
 # VAULTDRIVE_TEST_POSTGRES is a postgres:// URL, and S3 when VAULTDRIVE_TEST_S3
-# is an s3:// URL, or "fake" (the default here) for an in-process fake S3.
+# is an s3:// URL, "fake" (the default here) for an in-process fake S3, or
+# "mirror" for blocks mirrored to a directory and the fake S3.
 # See docs/storage.md. The server package takes most of go test's default
 # 10 minutes on Postgres, so the limit is raised here.
 VAULTDRIVE_TEST_S3 ?= fake
