@@ -240,6 +240,9 @@ func serve(args []string) error {
 	go srv.RunMail(ctx, time.Minute)
 	// Our single sign-on: keep members in step with their realms (internal/server/org_realm.go).
 	go srv.RunRealmSync(ctx, time.Minute)
+	// Chat: suspended, disabled and deleted people and deleted organizations
+	// leave the chat server too (internal/server/chat_reconcile.go).
+	go srv.RunChatReconcile(ctx, time.Minute)
 	// Custom domains waiting for their DNS records (internal/server/org_domains.go).
 	go srv.RunDomainChecks(ctx, time.Minute)
 	errc := make(chan error, 3)

@@ -93,6 +93,14 @@ func (s *Server) chatRecipient(c *ctx, matrixID string) (J, error) {
 	if userID == c.userID || chatLocalpart(login) != local {
 		return nil, nil
 	}
+	// The chat account is theirs, not that of an earlier account with the
+	// same login name (chat_names).
+	var holder string
+	if err := s.st.DB.QueryRowContext(c.Context(), `SELECT holder FROM chat_names WHERE localpart=?`, local).Scan(&holder); err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return nil, err
+	} else if err == nil && holder != userID {
+		return nil, nil
+	}
 	// The same reach as a Drive invitation: the caller's organization and
 	// the ones it may share with (guests.go, org_links.go).
 	found, _, ok, err := s.addressFor(s.st.DB, c.tenantID, email)
