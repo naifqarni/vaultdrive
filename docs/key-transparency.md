@@ -41,22 +41,31 @@ new list.
 The server keeps every revision (`signed_key_lists`) and, in the same
 transaction as the key change, refuses a list unless:
 
-- the data is the clients' JSON list exactly: no unknown fields, Primary 0 or
-  1, flags 0 to 15, well-formed hex fingerprints, at most 64 keys, 32 KiB;
+- the data is the clients' JSON list exactly: no unknown fields, field names
+  spelled exactly and each once (the clients' JSON parser is case-sensitive,
+  Go's is not), Primary 0 or 1, flags 0 to 15, well-formed hex fingerprints,
+  at most 64 keys, 32 KiB;
 - it lists every active key of the address exactly once, matched on both the
   fingerprint and all SHA-256 fingerprints, and no other key;
 - an item is primary exactly when the key is a primary key of the address
   (one per OpenPGP version);
-- the signature verifies with a primary key of the address after the change,
-  in the key-list context. A list signed by both the v4 and the post-quantum
-  primary key is accepted when either signature verifies.
+- the signature verifies, in the key-list context, with the address's v4
+  primary key after the change. The clients always sign with it, next to the
+  post-quantum primary key when there is one. A list signed only by a
+  post-quantum key is refused: a freshly signed-in session may add that key
+  without the password (`keys_pqc.go`), so it does not speak for the owner;
+- the signature is not one already on file. Every signature the clients make
+  is new, so an old one is a replay, which would roll the address back to an
+  earlier list.
 
 A refused list rolls the key change back (422, code 2000).
 
 An address gets its first list from the first key change that carries one,
 or from `POST /core/v4/keys/signedkeylists`. After that every key change must
 carry a new list, so the served list never describes keys that are no longer
-there. Accounts created before this change get a list the next time their
+there. Key migration (`POST /core/v4/keys/migrate`), which re-locks keys
+without changing them, needs a list only while the address has none, as the
+clients send one only then. Accounts created before this change get a list the next time their
 client changes a key or publishes one.
 
 Routes:
@@ -64,17 +73,19 @@ Routes:
 | Route | What it does |
 | --- | --- |
 | `POST /core/v4/keys/setup`, `POST /core/v4/keys/address`, `POST /core/v4/keys` | first keys and new keys; the list is optional until the address has one |
-| `PUT /core/v4/keys/address/active`, `PUT /core/v4/keys/address/{id}`, `POST /core/v4/keys/migrate` | a list is always required |
+| `PUT /core/v4/keys/address/active`, `PUT /core/v4/keys/address/{id}` | a list is always required |
+| `POST /core/v4/keys/migrate` | a list is required while the address has none |
 | organization admin: member key setup, member address keys, `POST /members/{id}/keys/migrate` | the same rules for a member's addresses |
-| `POST /core/v4/keys/signedkeylists` | publish a list without a key change; the same list again adds no revision |
-| `PUT /core/v4/keys/signedkeylists/signature` | re-sign the latest list (after the primary key changed); the stored data stays and the new signature must verify |
-| `GET /core/v4/keys/signedkeylists?Identifier=&AfterRevision=` | the revisions after one, oldest first, at most 100 |
+| `POST /core/v4/keys/signedkeylists` | publish a list without a key change; a list with the latest data adds no revision |
+| `PUT /core/v4/keys/signedkeylists/signature` | re-sign the latest list (after the primary key changed); the stored data stays, the new signature must verify, and a list already in an epoch cannot be re-signed |
+| `GET /core/v4/keys/signedkeylists?Identifier=&AfterRevision=` | the revisions after one, oldest first, 20 at a time |
 | `GET /core/v4/keys/signedkeylist?Identifier=&Revision=` | one revision; without `Revision` (Android's epoch form) an empty list, as there are no epochs |
 
 The latest list is served as `SignedKeyList` on `GET /core/v4/addresses`,
 `GET /core/v4/addresses/{id}`, `GET /core/v4/keys/all` and `GET /core/v4/keys`.
 Lists are readable by whoever may read the address's public keys (the same
-rule as `/core/v4/keys/all`). `MinEpochID`, `MaxEpochID` and
+rule as `/core/v4/keys/all`, which also answers 33102 for an address without
+keys). `MinEpochID`, `MaxEpochID` and
 `ExpectedMinEpochID` stay null until epochs run.
 
 What phase 1 protects on its own: the lists the server stores and serves

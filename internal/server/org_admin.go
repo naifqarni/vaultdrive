@@ -1116,9 +1116,6 @@ func (s *Server) migrateMemberAddressKeys(c *ctx) (J, error) {
 			if !slices.Contains(addresses, addressID) {
 				addresses = append(addresses, addressID)
 			}
-			if err := req.SignedKeyLists[addressID].check(); err != nil {
-				return err
-			}
 			if k.Token == "" || k.Signature == "" {
 				return errf(http.StatusUnprocessableEntity, codeInvalidRequirements, "Address keys need a token and a signature")
 			}
@@ -1138,7 +1135,7 @@ func (s *Server) migrateMemberAddressKeys(c *ctx) (J, error) {
 			}
 		}
 		for _, addressID := range addresses {
-			if err := s.requireSKL(tx, addressID, req.SignedKeyLists[addressID]); err != nil {
+			if err := s.migrationSKL(tx, addressID, req.SignedKeyLists[addressID]); err != nil {
 				return err
 			}
 		}

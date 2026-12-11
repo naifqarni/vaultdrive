@@ -27,12 +27,14 @@ import (
 // The server keeps every revision and checks each new list before keeping it,
 // in the same transaction as the key change it comes with:
 //
-//   - the data is the JSON list the clients write, every item naming a key of
-//     the address by its fingerprint and SHA-256 fingerprints, each key once;
+//   - the data is the JSON list the clients write, field names spelled
+//     exactly, every item naming a key of the address by its fingerprint and
+//     SHA-256 fingerprints, each key once;
 //   - the list is exactly the address's active keys, and an item is primary
 //     exactly when the key is a primary key of the address;
-//   - the signature verifies with a primary key of the address, after the
-//     change, in the key-list signature context.
+//   - the signature verifies, in the key-list signature context, with the
+//     address's v4 primary key after the change (the key the clients always
+//     sign with), and is not one already on file (a replay).
 //
 // So a list on the server always describes the keys the server serves for the
 // address, signed by the address's owner. A request whose list does not
@@ -40,7 +42,8 @@ import (
 //
 // An address gets its first list with its first key change from a client that
 // sends one. From then on every key change must carry a new list, so the
-// latest list never goes stale.
+// latest list never goes stale. Key migration, which re-locks keys without
+// changing them, is the exception.
 
 const (
 	// sklContext is the signature context Proton's clients sign a key list in
@@ -86,11 +89,53 @@ type sklItem struct {
 	SHA256Fingerprints []string
 }
 
+// sklItemFields are the fields of a list item, spelled as the clients write
+// them.
+var sklItemFields = []string{"Primary", "Flags", "Fingerprint", "SHA256Fingerprints"}
+
+// checkSKLFieldNames walks the data's tokens and fails unless every item is
+// an object with only the four fields, each at most once and spelled exactly
+// so. encoding/json alone matches names case-insensitively and keeps the last
+// of two equal names, while the clients' JSON.parse is case-sensitive:
+// without this, a list could read one way to the server and another way to a
+// client.
+func checkSKLFieldNames(data string) error {
+	dec := json.NewDecoder(bytes.NewReader([]byte(data)))
+	if tok, err := dec.Token(); err != nil || tok != json.Delim('[') {
+		return invalidSKL("data is not a key list")
+	}
+	for dec.More() {
+		if tok, err := dec.Token(); err != nil || tok != json.Delim('{') {
+			return invalidSKL("data is not a key list")
+		}
+		seen := map[string]bool{}
+		for dec.More() {
+			tok, err := dec.Token()
+			name, ok := tok.(string)
+			if err != nil || !ok || !slices.Contains(sklItemFields, name) || seen[name] {
+				return invalidSKL("a key has an unknown or repeated field")
+			}
+			seen[name] = true
+			var skip json.RawMessage
+			if err := dec.Decode(&skip); err != nil {
+				return invalidSKL("data is not a key list")
+			}
+		}
+		if _, err := dec.Token(); err != nil { // the closing brace
+			return invalidSKL("data is not a key list")
+		}
+	}
+	return nil
+}
+
 // parseSKLData reads a list's data strictly: a JSON array of items with
 // exactly the fields the clients write, each of the right type.
 func parseSKLData(data string) ([]sklItem, error) {
 	if len(data) > maxSKLData {
 		return nil, invalidSKL("too large")
+	}
+	if err := checkSKLFieldNames(data); err != nil {
+		return nil, err
 	}
 	dec := json.NewDecoder(bytes.NewReader([]byte(data)))
 	dec.DisallowUnknownFields()
@@ -140,12 +185,13 @@ func parseSKLData(data string) ([]sklItem, error) {
 type sklKey struct {
 	id, publicKey      string
 	primary, active    bool
+	version            int
 	fingerprint        string
 	sha256Fingerprints []string
 }
 
 func addressKeysForSKL(q querier, addressID string) ([]sklKey, error) {
-	rows, err := q.Query(`SELECT k.id, k.public_key, k.is_primary, ik.key_id IS NULL FROM address_keys k
+	rows, err := q.Query(`SELECT k.id, k.public_key, k.is_primary, ik.key_id IS NULL, k.key_version FROM address_keys k
 		LEFT JOIN inactive_address_keys ik ON ik.key_id=k.id WHERE k.address_id=?`, addressID)
 	if err != nil {
 		return nil, err
@@ -153,7 +199,7 @@ func addressKeysForSKL(q querier, addressID string) ([]sklKey, error) {
 	var keys []sklKey
 	for rows.Next() {
 		var k sklKey
-		if err := rows.Scan(&k.id, &k.publicKey, &k.primary, &k.active); err != nil {
+		if err := rows.Scan(&k.id, &k.publicKey, &k.primary, &k.active, &k.version); err != nil {
 			rows.Close()
 			return nil, err
 		}
@@ -162,6 +208,9 @@ func addressKeysForSKL(q querier, addressID string) ([]sklKey, error) {
 	rows.Close()
 	if err := rows.Err(); err != nil {
 		return nil, err
+	}
+	if len(keys) > maxSKLItems {
+		return nil, invalidSKL("the address has too many keys")
 	}
 	for i := range keys {
 		fp, sha, err := cryptocompat.KeyFingerprints(keys[i].publicKey)
@@ -190,13 +239,20 @@ func verifySKL(q querier, addressID string, l *signedKeyList) error {
 	if err != nil {
 		return err
 	}
-	var active, primaries []string
+	var active []string
+	signer, signerVersion := "", 0
 	for _, k := range keys {
 		if k.active {
 			active = append(active, k.id)
 		}
-		if k.primary {
-			primaries = append(primaries, k.publicKey)
+		// The list must be signed by the address's active primary key of
+		// the lowest OpenPGP version: the v4 primary key, which Proton's
+		// clients always sign with (getPrimaryAddressKeysForSigning), also
+		// next to a post-quantum one. A list signed only by a post-quantum
+		// key added in the same request, which a fresh session may add
+		// without the password (keys_pqc.go), is not the owner's.
+		if k.primary && k.active && (signer == "" || k.version < signerVersion) {
+			signer, signerVersion = k.publicKey, k.version
 		}
 	}
 	if len(items) != len(active) {
@@ -215,10 +271,10 @@ func verifySKL(q querier, addressID string, l *signedKeyList) error {
 			return invalidSKL("primary keys do not match")
 		}
 	}
-	if len(primaries) == 0 {
+	if signer == "" {
 		return invalidSKL("the address has no primary key")
 	}
-	if err := cryptocompat.VerifyDetached(primaries, []byte(l.Data), []byte(l.Signature), true, sklContext); err != nil {
+	if err := cryptocompat.VerifyDetached([]string{signer}, []byte(l.Data), []byte(l.Signature), true, sklContext); err != nil {
 		if errors.Is(err, cryptocompat.ErrSignature) {
 			return invalidSKL("the signature does not verify with the address's primary key")
 		}
@@ -257,6 +313,19 @@ func (s *Server) recordSKL(tx *sql.Tx, addressID string, l *signedKeyList) error
 	if err := verifySKL(tx, addressID, l); err != nil {
 		return err
 	}
+	// Only the owner can make a signature, but an old one can be sent again.
+	// Every signature the clients make is new (it carries its time and a
+	// random salt), so a signature already on file is a replay. It is
+	// refused, so that a stolen session cannot roll the address back to an
+	// earlier list.
+	var replays int
+	if err := tx.QueryRow(`SELECT COUNT(*) FROM signed_key_lists WHERE address_id=? AND signature=?`,
+		addressID, l.Signature).Scan(&replays); err != nil {
+		return err
+	}
+	if replays > 0 {
+		return invalidSKL("this list was already published")
+	}
 	_, err = tx.Exec(`INSERT INTO signed_key_lists(address_id, revision, data, signature, created) VALUES(?,?,?,?,?)`,
 		addressID, rev+1, l.Data, l.Signature, s.now().Unix())
 	return err
@@ -267,6 +336,24 @@ func (s *Server) recordSKL(tx *sql.Tx, addressID string, l *signedKeyList) error
 func (s *Server) requireSKL(tx *sql.Tx, addressID string, l *signedKeyList) error {
 	if err := l.check(); err != nil {
 		return err
+	}
+	return s.recordSKL(tx, addressID, l)
+}
+
+// migrationSKL is the list check of the key migration routes. Migration
+// re-locks keys without changing them, so the address's list stays right.
+// Clients send a new one only when the address has none
+// (createSignedKeyListForMigration), and then it is required.
+func (s *Server) migrationSKL(tx *sql.Tx, addressID string, l *signedKeyList) error {
+	if l == nil || (l.Data == "" && l.Signature == "") {
+		rev, err := latestSKLRevision(tx, addressID)
+		if err != nil {
+			return err
+		}
+		if rev == 0 {
+			return errSKLRequired
+		}
+		return nil
 	}
 	return s.recordSKL(tx, addressID, l)
 }
@@ -321,13 +408,21 @@ func (s *Server) sklAddress(c *ctx) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if !found {
+	var keys int
+	if found {
+		if err := s.st.DB.QueryRow(`SELECT COUNT(*) FROM address_keys WHERE address_id=?`, addrID).Scan(&keys); err != nil {
+			return "", err
+		}
+	}
+	if keys == 0 {
+		// As /core/v4/keys/all answers for an address without keys.
 		return "", errf(http.StatusUnprocessableEntity, 33102, "This address does not exist")
 	}
 	return addrID, nil
 }
 
-// getSignedKeyLists lists an address's lists after a revision, oldest first.
+// getSignedKeyLists lists an address's lists after a revision, oldest first,
+// 20 at a time (the clients ask again after the last one they got).
 func (s *Server) getSignedKeyLists(c *ctx) (J, error) {
 	addrID, err := s.sklAddress(c)
 	if err != nil {
@@ -340,7 +435,7 @@ func (s *Server) getSignedKeyLists(c *ctx) (J, error) {
 		}
 	}
 	rows, err := s.st.DB.Query(`SELECT `+sklColumns+` FROM signed_key_lists WHERE address_id=? AND revision>?
-		ORDER BY revision LIMIT 100`, addrID, after)
+		ORDER BY revision LIMIT 20`, addrID, after)
 	if err != nil {
 		return nil, err
 	}
@@ -384,7 +479,8 @@ func (s *Server) getSignedKeyList(c *ctx) (J, error) {
 
 // postSignedKeyList publishes a new list for one of the caller's addresses
 // without a key change: a client sends one when an address has none yet, or
-// to correct the latest. Sending the latest list again adds no revision.
+// to correct the latest. A list with the latest list's data adds no
+// revision (re-signing goes through the signature route).
 func (s *Server) postSignedKeyList(c *ctx) (J, error) {
 	var req struct {
 		AddressID     string
@@ -401,12 +497,15 @@ func (s *Server) postSignedKeyList(c *ctx) (J, error) {
 		if err := ownAddressIn(tx, c.userID, req.AddressID); err != nil {
 			return err
 		}
-		var data, sig string
-		err := tx.QueryRow(`SELECT data, signature FROM signed_key_lists WHERE address_id=? ORDER BY revision DESC LIMIT 1`, req.AddressID).Scan(&data, &sig)
+		if err := verifySKL(tx, req.AddressID, req.SignedKeyList); err != nil {
+			return err
+		}
+		var data string
+		err := tx.QueryRow(`SELECT data FROM signed_key_lists WHERE address_id=? ORDER BY revision DESC LIMIT 1`, req.AddressID).Scan(&data)
 		if err != nil && !errors.Is(err, sql.ErrNoRows) {
 			return err
 		}
-		if err != nil || data != req.SignedKeyList.Data || sig != req.SignedKeyList.Signature {
+		if err != nil || data != req.SignedKeyList.Data {
 			if err := s.recordSKL(tx, req.AddressID, req.SignedKeyList); err != nil {
 				return err
 			}
@@ -444,8 +543,20 @@ func (s *Server) putSignedKeyListSignature(c *ctx) (J, error) {
 			return errf(http.StatusUnprocessableEntity, codeNotExists, "Only the latest signed key list can be signed again")
 		}
 		var data string
-		if err := tx.QueryRow(`SELECT data FROM signed_key_lists WHERE address_id=? AND revision=?`, req.AddressID, rev).Scan(&data); err != nil {
+		var minEpoch sql.NullInt64
+		if err := tx.QueryRow(`SELECT data, min_epoch_id FROM signed_key_lists WHERE address_id=? AND revision=?`, req.AddressID, rev).Scan(&data, &minEpoch); err != nil {
 			return err
+		}
+		if minEpoch.Valid {
+			// Committed to an epoch: its signature is history now.
+			return errf(http.StatusUnprocessableEntity, codeNotAllowed, "This signed key list is in an epoch already")
+		}
+		var replays int
+		if err := tx.QueryRow(`SELECT COUNT(*) FROM signed_key_lists WHERE address_id=? AND signature=?`, req.AddressID, req.Signature).Scan(&replays); err != nil {
+			return err
+		}
+		if replays > 0 {
+			return invalidSKL("this signature was already published")
 		}
 		if err := verifySKL(tx, req.AddressID, &signedKeyList{Data: data, Signature: req.Signature}); err != nil {
 			return err

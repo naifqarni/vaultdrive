@@ -168,6 +168,15 @@ func TestSignedKeyLists(t *testing.T) {
 	post(J{"Data": skl1["Data"], "Signature": signedKeyListOf(t, []sklEntry{{firstPub, 1, 2}}, first)["Signature"]}) // signature over other data
 	data := strings.Replace(skl1["Data"].(string), `"Flags"`, `"Extra":1,"Flags"`, 1)
 	post(J{"Data": data, "Signature": sklSignature(t, data, first)}) // a field the clients do not write
+	// A second spelling of a field, which a case-sensitive client would read
+	// instead of the one the server checks.
+	otherFP := signedKeyListOf(t, []sklEntry{{otherArm, 1, 3}}, other3)["Data"].(string)
+	var otherItems []J
+	json.Unmarshal([]byte(otherFP), &otherItems)
+	data = strings.Replace(skl1["Data"].(string), `"Flags"`, `"fingerprint":"`+otherItems[0]["Fingerprint"].(string)+`","Flags"`, 1)
+	post(J{"Data": data, "Signature": sklSignature(t, data, first)})
+	data = strings.Replace(skl1["Data"].(string), `"Flags":3`, `"Flags":3,"Flags":3`, 1)
+	post(J{"Data": data, "Signature": sklSignature(t, data, first)})
 	post(J{"Data": "{}", "Signature": sklSignature(t, "{}", first)})
 	// Without the key-list context the signature is not one.
 	noContext, _ := pgp3.PGP().Sign().SigningKey(first).Utf8().Detached().New()
@@ -232,9 +241,13 @@ func TestSignedKeyLists(t *testing.T) {
 		t.Fatalf("re-signed list: %v", l)
 	}
 
-	// Reactivation and migration carry the new list too.
+	c.refused("PUT", "/core/v4/keys/signedkeylists/signature", J{"AddressID": addrID, "Revision": 3, "Signature": resign}, 422, 2000) // the same signature again
+
+	// Reactivation and migration carry the new list too. An old list, whose
+	// keys match again, is a replay.
 	arm, token, tsig = tokenFor(t, userKR, second)
 	c.refused("PUT", "/core/v4/keys/address/"+secondID, J{"PrivateKey": arm, "Token": token, "Signature": tsig, "SignedKeyList": skl3}, 422, 2000)
+	c.refused("PUT", "/core/v4/keys/address/"+secondID, J{"PrivateKey": arm, "Token": token, "Signature": tsig, "SignedKeyList": skl2}, 422, 2000)
 	if active, _ := addressKeyState(t, c, secondID); active != 0 {
 		t.Fatal("a refused list left the key reactivated")
 	}
@@ -252,6 +265,9 @@ func TestSignedKeyLists(t *testing.T) {
 	if l := c.ok("GET", "/core/v4/addresses/"+addrID, nil)["Address"].(J)["SignedKeyList"].(J); l["Revision"] != 5.0 {
 		t.Fatalf("revision after migration: %v", l["Revision"])
 	}
+	// Migration changes no public key: with a list on file, none is needed.
+	arm, token, tsig = tokenFor(t, userKR, second)
+	c.ok("POST", "/core/v4/keys/migrate", J{"AddressKeys": []J{{"ID": secondID, "PrivateKey": arm, "Token": token, "Signature": tsig}}})
 
 	// A new primary key signs the list it becomes primary in.
 	third, err := crypto.GenerateKey(email, email, "x25519", 0)
@@ -279,7 +295,7 @@ func TestSignedKeyLists(t *testing.T) {
 	bobAddr := bob.ok("GET", "/core/v4/addresses", nil)["Addresses"].([]any)[0].(J)["ID"].(string)
 	c.refused("POST", "/core/v4/keys/signedkeylists", J{"AddressID": bobAddr, "SignedKeyList": skl1}, 422, 2501)
 	c.refused("PUT", "/core/v4/keys/signedkeylists/signature", J{"AddressID": bobAddr, "Revision": 1, "Signature": resign}, 422, 2501)
-	if l := bob.ok("GET", "/core/v4/keys/signedkeylists?Identifier="+email, nil)["SignedKeyLists"].([]any); len(l) != 6 {
+	if l := bob.ok("GET", "/core/v4/keys/signedkeylists?Identifier="+email+"&AfterRevision=0", nil)["SignedKeyLists"].([]any); len(l) != 6 {
 		t.Fatalf("lists another user reads: %d", len(l))
 	}
 }

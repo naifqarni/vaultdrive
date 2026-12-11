@@ -293,7 +293,10 @@ func TestPostQuantumOptIn(t *testing.T) {
 	pqPub, _ := pqAddrKey.GetArmoredPublicKey()
 	bothKeys := []sklEntry{{v4Key["PublicKey"].(string), 1, 3}, {pqPub, 1, 3}}
 	c.ok("POST", "/core/v4/keys/signedkeylists", J{"AddressID": addrID, "SignedKeyList": signedKeyListOf(t, bothKeys, v3Key(t, v4Unlocked), pqAddrKey)})
-	c.ok("POST", "/core/v4/keys/signedkeylists", J{"AddressID": addrID, "SignedKeyList": signedKeyListOf(t, bothKeys, pqAddrKey)})
+	// Signed by the post-quantum key alone, the list is not the owner's: a
+	// fresh session adds that key without the password.
+	c.refused("POST", "/core/v4/keys/signedkeylists", J{"AddressID": addrID, "SignedKeyList": signedKeyListOf(t, []sklEntry{{v4Key["PublicKey"].(string), 1, 2}, {pqPub, 1, 3}}, pqAddrKey)}, 422, 2000)
+	c.ok("POST", "/core/v4/keys/signedkeylists", J{"AddressID": addrID, "SignedKeyList": signedKeyListOf(t, []sklEntry{{v4Key["PublicKey"].(string), 1, 2}, {pqPub, 1, 3}}, v3Key(t, v4Unlocked))})
 	c.refused("POST", "/core/v4/keys/signedkeylists", J{"AddressID": addrID, "SignedKeyList": signedKeyListOf(t, bothKeys, pqKey(t, email))}, 422, 2000)
 	if l := c.ok("GET", "/core/v4/keys/signedkeylists?Identifier="+email, nil)["SignedKeyLists"].([]any); len(l) != 2 {
 		t.Fatalf("post-quantum lists: %d", len(l))

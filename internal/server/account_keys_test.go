@@ -143,9 +143,10 @@ func TestAddressKeyMaintenance(t *testing.T) {
 		"AddressKeys":    []J{{"ID": secondID, "PrivateKey": arm, "Token": token, "Signature": sig}, {"ID": secondID, "PrivateKey": arm, "Token": token, "Signature": sig}},
 		"SignedKeyLists": J{addrID: skl},
 	}, 422, 2000)
-	c.refused("POST", "/core/v4/keys/migrate", J{
+	// The address has a signed key list, so migration needs no new one.
+	c.ok("POST", "/core/v4/keys/migrate", J{
 		"AddressKeys": []J{{"ID": secondID, "PrivateKey": arm, "Token": token, "Signature": sig}},
-	}, 422, 2000)
+	})
 	c.refused("POST", "/core/v4/keys/migrate", J{"AddressKeys": []J{}}, 422, 2000)
 
 	// Legacy (token-less) activation: every key here is token-based.
