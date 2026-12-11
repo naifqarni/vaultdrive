@@ -97,12 +97,11 @@ func (s *Server) authenticate(c *ctx) error {
 	var t sessionTokens
 	var p twoFactorPolicyRow
 	err := s.st.DB.QueryRowContext(c.Context(), `SELECT s.user_id, u.tenant_id, s.access_hash, s.access_expires, s.prev_access_hash, s.rotated_at, s.current_used,
-		COALESCE(l.kind,''), u.sso, COALESCE(m.role,0), COALESCE(m.created,0), COALESCE(o.settings,'')
+		COALESCE(l.kind,''), `+twoFactorPolicyColumns+`
 		FROM sessions s JOIN users u ON u.id=s.user_id LEFT JOIN session_limits l ON l.uid=s.uid
 		LEFT JOIN org_members m ON m.user_id=s.user_id AND m.state=1 LEFT JOIN organizations o ON o.id=m.org_id
 		WHERE s.uid=?`, uid).
-		Scan(&userID, &tenantID, &t.accessHash, &t.accessExpires, &t.prevAccessHash, &t.rotatedAt, &t.currentUsed, &limit,
-			&p.sso, &p.role, &p.memberCreated, &p.orgSettings)
+		Scan(append([]any{&userID, &tenantID, &t.accessHash, &t.accessExpires, &t.prevAccessHash, &t.rotatedAt, &t.currentUsed, &limit}, p.dest()...)...)
 	if errors.Is(err, sql.ErrNoRows) {
 		return unauthorized
 	}
@@ -118,12 +117,8 @@ func (s *Server) authenticate(c *ctx) error {
 	}
 	c.userID, c.uid, c.tenantID = userID, uid, tenantID
 	if limit == "" {
-		setup, err := s.mustSetUpTwoFactor(c.Context(), uid, userID, p)
-		if err != nil {
+		if limit, err = s.twoFactorLimit(c.Context(), uid, userID, p); err != nil {
 			return err
-		}
-		if setup {
-			limit = limitTwoFactorSetup
 		}
 	}
 	c.limit = limit
@@ -292,6 +287,15 @@ func (s *Server) authLogin(c *ctx) (J, error) {
 	}
 	if ok, err := s.mayUseHost(c.r, sess.user); err != nil || !ok {
 		return fail()
+	}
+	// A member locked out under their organization's two-factor
+	// requirement gets no session (org_2fa_enforce.go).
+	if kind, err := s.twoFactorLimit(c.Context(), "", sess.user, s.twoFactorPolicyOf(c.Context(), sess.user)); err != nil {
+		return nil, err
+	} else if kind == limitTwoFactorLocked {
+		s.succeededAll(limits)
+		s.auditFailure(c, sess.user, "auth.login_two_factor_locked")
+		return nil, errf(http.StatusUnprocessableEntity, codeNotAllowed, twoFactorLockedText)
 	}
 	s.succeededAll(limits)
 	s.m.signIns.With("ok").Inc()

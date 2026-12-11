@@ -328,6 +328,10 @@ var orgSettingDefaults = J{
 	"MailCategoryViewEnabled": true, "SSOBackupPasswordDisabled": false, "PersonalAccessTokenCreationDisabled": false,
 	"PasswordReminderEnforced": false, "LumoApiEnabled": false, "ImpersonationDisabledForPasswordChange": false,
 	"AdminOptionalForPasswordChange": false,
+	// Ours: lock members out, rather than let them set up a second factor,
+	// once the two-factor requirement's grace period is over
+	// (org_2fa_enforce.go).
+	"TwoFactorLockout": false,
 }
 
 func (s *Server) orgSettings(orgID string) (J, error) {
@@ -377,6 +381,11 @@ func (s *Server) putOrganizationSettings(c *ctx) (J, error) {
 	if err != nil {
 		return nil, err
 	}
+	if on, _ := req["TwoFactorLockout"].(bool); on {
+		if err := s.checkTwoFactorLockout(c, on); err != nil {
+			return nil, err
+		}
+	}
 	err = s.st.TxContext(c.Context(), func(tx *sql.Tx) error {
 		var raw string
 		if err := tx.QueryRow(`SELECT settings FROM organizations WHERE id=?`, m.id).Scan(&raw); err != nil {
@@ -392,6 +401,7 @@ func (s *Server) putOrganizationSettings(c *ctx) (J, error) {
 			if !ok {
 				return errf(http.StatusUnprocessableEntity, codeInvalidValue, "Invalid value for "+k)
 			}
+
 			stored[k] = b
 		}
 		out, _ := json.Marshal(stored)

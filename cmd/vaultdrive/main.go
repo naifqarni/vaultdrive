@@ -29,13 +29,14 @@ const usage = `Usage:
                          [-max-folder-children N] [-max-folder-depth N]
                          [-draft-ttl DURATION] [-gc-interval DURATION]
                          [-trusted-proxies LIST] [-rate-limit N] [-session-rate-limit N] [-tenant-rate-limit N]
-                         [-session-max-age DURATION] [-max-links N]
+                         [-session-max-age DURATION] [-two-factor-grace DURATION] [-max-links N]
                          [-session-recovery-delay DURATION] [-plan NAME]
                          [-plan-max-members N] [-org-quota-gb N]
                          [-log-format text|json] [-access-log] [-metrics-addr ADDR]
                          [-admin-addr ADDR]
   vaultdrive user add    [-config FILE] [-data DIR] [-db URL] -name NAME -email EMAIL [-quota-gb N]
   vaultdrive user disable-2fa [-config FILE] [-data DIR] [-db URL] -name NAME
+  vaultdrive user 2fa-grace [-config FILE] [-data DIR] [-db URL] -name NAME
   vaultdrive user delete [-config FILE] [-data DIR] [-db URL] -name NAME
   vaultdrive user prune  [-config FILE] [-data DIR] [-db URL] -prefix PREFIX [-older-than DURATION]
   vaultdrive backup      [-config FILE] [-data DIR] -out DIR
@@ -83,6 +84,8 @@ func main() {
 		err = userAdd(os.Args[3:])
 	case os.Args[1] == "user" && len(os.Args) > 2 && os.Args[2] == "disable-2fa":
 		err = userDisable2FA(os.Args[3:])
+	case os.Args[1] == "user" && len(os.Args) > 2 && os.Args[2] == "2fa-grace":
+		err = userTwoFactorGrace(os.Args[3:])
 	case os.Args[1] == "user" && len(os.Args) > 2 && os.Args[2] == "delete":
 		err = userDelete(os.Args[3:])
 	case os.Args[1] == "user" && len(os.Args) > 2 && os.Args[2] == "prune":
@@ -357,6 +360,29 @@ func userDisable2FA(args []string) error {
 		return err
 	}
 	fmt.Println("two-factor authentication disabled for", *name)
+	return nil
+}
+
+// userTwoFactorGrace gives an organization member locked out by the
+// organization's two-factor requirement a new grace period to set one up.
+func userTwoFactorGrace(args []string) error {
+	fs := flag.NewFlagSet("user 2fa-grace", flag.ExitOnError)
+	data := fs.String("data", "./data", "data directory")
+	db := fs.String("db", envString("VAULTDRIVE_DB", ""), "metadata database: empty for SQLite in the data directory, or a postgres:// URL (env VAULTDRIVE_DB)")
+	name := fs.String("name", "", "login name")
+	fs.Parse(args)
+	if *name == "" {
+		return fmt.Errorf("-name is required")
+	}
+	st, err := openStore(*data, *db)
+	if err != nil {
+		return err
+	}
+	defer st.Close()
+	if err := server.GrantTwoFactorGrace(st, *name); err != nil {
+		return err
+	}
+	fmt.Println("new grace period to set up two-factor authentication for", *name)
 	return nil
 }
 

@@ -261,3 +261,97 @@ func TestOrganizationTwoFactorRequirementSSO(t *testing.T) {
 		t.Fatalf("SSO member's scopes: %v", s)
 	}
 }
+
+// With TwoFactorLockout, members past their grace period with no factor are
+// locked out, until an administrator or the operator gives them a new grace
+// period. Another organization is unaffected.
+func TestOrganizationTwoFactorLockout(t *testing.T) {
+	alice, st, _, _ := newAdminServer(t, server.Config{SignupQuota: 1 << 20})
+	if _, err := account.Create(st, account.Params{Name: "alice", Email: "alice@acme.test", Password: []byte("correct horse"), MaxSpace: 64 << 20}); err != nil {
+		t.Fatal(err)
+	}
+	alice.login("alice", "correct horse")
+	giveOrgKey(t, alice, "correct horse", "Acme")
+	bob := signedIn(t, alice, st, "bob", "bob@acme.test")
+	carol := signedIn(t, alice, st, "carol", "carol@acme.test")
+	joinOrg(t, alice, bob, "bob@acme.test")
+	joinOrg(t, alice, carol, "carol@acme.test")
+	dave := signedIn(t, alice, st, "dave", "dave@rival.test")
+	giveOrgKey(t, dave, "correct horse", "Rival")
+	var acme string
+	st.DB.QueryRow(`SELECT org_id FROM org_members WHERE user_id=(SELECT id FROM users WHERE name='alice')`).Scan(&acme)
+
+	// Off by default; an administrator without a factor cannot switch it on.
+	if s := alice.ok("GET", "/core/v4/organizations/settings", nil); s["TwoFactorLockout"] != false {
+		t.Fatalf("settings: %v", s)
+	}
+	alice.refused("PUT", "/core/v4/organizations/settings", J{"TwoFactorLockout": true}, 422, 2011)
+	step := totpStep()
+	enableTOTP(t, alice, step)
+	alice.ok("PUT", "/core/v4/organizations/require2fa", J{"Require": 2})
+	if s := alice.ok("PUT", "/core/v4/organizations/settings", J{"TwoFactorLockout": true}); s["TwoFactorLockout"] != true {
+		t.Fatalf("settings: %v", s)
+	}
+
+	// During the grace period nothing changes.
+	fullAccess(t, "bob in the grace period", bob)
+
+	passGrace(t, st, acme)
+	fullAccess(t, "alice, who has a factor", alice)
+	// Bob's session can only sign out, and his password no longer signs
+	// him in.
+	if st, res := bob.call("GET", "/core/v4/users", nil); st != 403 || res["Code"] != 9101.0 {
+		t.Fatalf("locked-out session: %d %v", st, res)
+	}
+	bob.refused("POST", "/core/v4/settings/2fa/totp", J{}, 403, 9101)
+	if s := bob.ok("GET", "/auth/v4/scopes", nil); !hasScope(s, "twofactor_locked") || len(scopesOf(s)) != 1 {
+		t.Fatalf("locked-out scopes: %v", s)
+	}
+	fresh := alice.as("", "")
+	if status, res := fresh.login("bob", "correct horse"); status != 422 || res["Code"] != 2011.0 || res["UID"] != nil {
+		t.Fatalf("locked-out sign-in: %d %v", status, res)
+	}
+
+	// Alice gives Bob a new grace period: he signs in and has full access,
+	// and Carol, whom she did not, is still locked out.
+	var bobMember string
+	st.DB.QueryRow(`SELECT id FROM org_members WHERE user_id=(SELECT id FROM users WHERE name='bob')`).Scan(&bobMember)
+	dave.refused("PUT", "/core/v4/members/"+bobMember+"/2fa-grace", nil, 422, 2501)
+	m := alice.ok("PUT", "/core/v4/members/"+bobMember+"/2fa-grace", nil)["Member"].(J)
+	if at, _ := m["TwoFactorRequiredTime"].(float64); at < float64(time.Now().Unix()+twoFactorGraceSeconds-60) {
+		t.Fatalf("bob's new deadline: %v", m)
+	}
+	fullAccess(t, "bob in his new grace period", bob)
+	if status, res := fresh.login("bob", "correct horse"); status != 200 || !hasScope(res, "full") {
+		t.Fatalf("bob's sign-in in his new grace period: %d %v", status, res)
+	}
+	if status, _ := alice.as("", "").login("carol", "correct horse"); status != 422 {
+		t.Fatal("carol signs in while locked out")
+	}
+
+	// The operator can do the same.
+	if err := server.GrantTwoFactorGrace(st, "carol"); err != nil {
+		t.Fatal(err)
+	}
+	fullAccess(t, "carol after the operator's grace", carol)
+	if err := server.GrantTwoFactorGrace(st, "nobody"); err == nil {
+		t.Fatal("grace for nobody")
+	}
+
+	// Switching lock-out off makes the setup-only behaviour apply again.
+	passGrace(t, st, acme)
+	if _, err := st.DB.Exec(`UPDATE org_members SET two_factor_grace_from=0 WHERE org_id=?`, acme); err != nil {
+		t.Fatal(err)
+	}
+	if status, _ := alice.as("", "").login("carol", "correct horse"); status != 422 {
+		t.Fatal("carol signs in while locked out again")
+	}
+	alice.ok("PUT", "/core/v4/organizations/settings", J{"TwoFactorLockout": false})
+	enrollOnly(t, "carol without lock-out", carol)
+
+	// Rival never had a requirement.
+	fullAccess(t, "dave in Rival", dave)
+	if status, res := alice.as("", "").login("dave", "correct horse"); status != 200 || !hasScope(res, "full") {
+		t.Fatalf("dave's sign-in: %d %v", status, res)
+	}
+}

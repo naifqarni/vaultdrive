@@ -16,11 +16,12 @@ An organization administrator can require two-factor authentication for the orga
 
 - **Grace period.** Members the requirement covers have 14 days, set with `-two-factor-grace`, counted from when it was switched on or from when they joined, whichever is later. Until then nothing changes. The Organization object's `TwoFactorGracePeriod` is the seconds left, and a member's `TwoFactorRequiredTime` is when it applies to them.
 - **After it, enroll-only.** A session of a covered member with no second factor can read the account and its settings, set up an authenticator app or a security key, open the other apps, and sign out. Everything else, files included, is refused with code 9101 and a message saying that the organization requires two-factor authentication. A password sign-in answers with the `twofactor_setup` scope. Once a factor is set up, the same session is a full one.
+- **Locking out instead (optional).** With the organization setting `TwoFactorLockout` on (`PUT /core/v4/organizations/settings`, off by default), members whose grace period is over and who have no factor cannot sign in with their password, and sessions they already had can only sign out. An administrator lets one back in with a new grace period, the organization's own and at least a day, with `PUT /core/v4/members/{id}/2fa-grace`; the operator can do the same with `vaultdrive user 2fa-grace -name NAME`. An administrator can switch the setting on only once their own account has a second factor.
 - **Every way in.** It is worked out on each request from the session's user, so it covers password sign-ins, sessions forked to other apps, invitation links, a recovery-phrase reset, and sessions that were already signed in when the requirement was switched on. Removing the last factor makes the member enroll-only again.
 - **Not covered.** Members who sign in through the organization's identity provider: the provider is the whole sign-in, so multi-factor sign-in has to be required there. An administrator's session as a managed member follows the administrator's own session.
 - **Other organizations** on the server are not affected.
 
-After the grace period, someone with only a member's password can still set up a factor of their own and get in, as with any enroll-at-sign-in policy. The grace period is the time for members to set up their factor before that.
+After the grace period, with the default setup-only behaviour, someone with only a member's password can still set up a factor of their own and get in, as with any enroll-at-sign-in policy. The grace period is the time for members to set up their factor before that. Organizations that want to close that gap switch `TwoFactorLockout` on.
 
 ## Recovery phrase
 

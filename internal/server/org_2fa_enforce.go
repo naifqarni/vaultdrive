@@ -2,10 +2,14 @@ package server
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"strings"
 	"time"
+
+	"github.com/naifqarni/vaultdrive/internal/store"
 )
 
 // Enforcing an organization's two-factor requirement
@@ -19,6 +23,13 @@ import (
 // it can read their account and settings, set up an authenticator app or a
 // security key, and sign out, and nothing else. It becomes a full session
 // on its next request once a factor is set up.
+//
+// With the organization setting TwoFactorLockout (off by default), members
+// are locked out instead once their grace period is over: they cannot sign
+// in with their password, and their sessions can only sign out, until an
+// administrator gives them a new grace period
+// (PUT /core/v4/members/{id}/2fa-grace) or the operator does
+// (vaultdrive user 2fa-grace).
 //
 // This is worked out on every request from the session's user, not stored
 // with the session, so it reaches every way a session comes to be (password
@@ -40,9 +51,17 @@ const (
 	// a second factor before going on.
 	limitTwoFactorSetup = "twofactor_setup"
 
-	defaultTwoFactorGrace = 14 * 24 * time.Hour
+	// limitTwoFactorLocked is the session limit of a member locked out
+	// under TwoFactorLockout: they may only sign out.
+	limitTwoFactorLocked = "twofactor_locked"
 
-	twoFactorSetupText = "Your organization requires two-factor authentication. Set it up in your account's security settings to continue"
+	defaultTwoFactorGrace = 14 * 24 * time.Hour
+	// minTwoFactorRegrace is the shortest grace period an administrator's
+	// new grace period gives, even on a server with none.
+	minTwoFactorRegrace = 24 * time.Hour
+
+	twoFactorSetupText  = "Your organization requires two-factor authentication. Set it up in your account's security settings to continue"
+	twoFactorLockedText = "Your organization requires two-factor authentication, and the time to set it up has passed. Ask an administrator of your organization to let you set it up"
 )
 
 // twoFactorSetupRoutes are the routes besides GET requests (see
@@ -111,31 +130,38 @@ func (s *Server) twoFactorGrace() time.Duration {
 }
 
 // orgTwoFactorSetting reads the requirement kept in an organization's
-// settings JSON: 0 none, 1 administrators, 2 everyone, and since when.
-func orgTwoFactorSetting(settings string) (req int, since int64) {
+// settings JSON: 0 none, 1 administrators, 2 everyone, since when, and
+// whether members are locked out after their grace period.
+func orgTwoFactorSetting(settings string) (req int, since int64, lockout bool) {
 	if !strings.Contains(settings, "_TwoFactorRequired") {
-		return 0, 0
+		return 0, 0, false
 	}
 	stored := J{}
 	json.Unmarshal([]byte(settings), &stored)
 	r, _ := stored["_TwoFactorRequired"].(float64)
 	sc, ok := stored["_TwoFactorRequiredSince"].(float64)
 	if r == 0 || !ok {
-		return 0, 0
+		return 0, 0, false
 	}
-	return int(r), int64(sc)
+	lockout, _ = stored["TwoFactorLockout"].(bool)
+	return int(r), int64(sc), lockout
 }
 
 // twoFactorDeadline is when a member with role, who joined at
-// memberCreated, must have a second factor under the requirement req set
-// at since. It reports false when the requirement does not cover them.
-func (s *Server) twoFactorDeadline(req int, since int64, role int, memberCreated int64) (int64, bool) {
+// memberCreated and was last given a new grace period at graceFrom (0 for
+// never), must have a second factor under the requirement req set at
+// since. It reports false when the requirement does not cover them.
+func (s *Server) twoFactorDeadline(req int, since int64, role int, memberCreated, graceFrom int64) (int64, bool) {
 	covered := req == 2 || (req == 1 && role == memberRoleAdmin)
 	if !covered {
 		return 0, false
 	}
-	start := max(since, memberCreated)
-	return start + int64(s.twoFactorGrace()/time.Second), true
+	grace := s.twoFactorGrace()
+	deadline := max(since, memberCreated) + int64(grace/time.Second)
+	if graceFrom > 0 {
+		deadline = max(deadline, graceFrom+int64(max(grace, minTwoFactorRegrace)/time.Second))
+	}
+	return deadline, true
 }
 
 // twoFactorPolicyRow is what authenticate reads, in its one query, about
@@ -144,46 +170,62 @@ type twoFactorPolicyRow struct {
 	sso           bool
 	role          int
 	memberCreated int64
+	graceFrom     int64
 	orgSettings   string
 }
 
-// mustSetUpTwoFactor reports whether a session, with no other limit, is an
-// enroll-only one.
-func (s *Server) mustSetUpTwoFactor(ctx context.Context, uid, userID string, p twoFactorPolicyRow) (bool, error) {
+// twoFactorPolicyColumns are the columns of a twoFactorPolicyRow, from users
+// u, org_members m and organizations o joined as in twoFactorPolicyOf.
+const twoFactorPolicyColumns = `u.sso, COALESCE(m.role,0), COALESCE(m.created,0), COALESCE(m.two_factor_grace_from,0), COALESCE(o.settings,'')`
+
+func (p *twoFactorPolicyRow) dest() []any {
+	return []any{&p.sso, &p.role, &p.memberCreated, &p.graceFrom, &p.orgSettings}
+}
+
+// twoFactorLimit is the limit the organization's requirement puts on a
+// session, uid, of userID that has no other limit: "", the enroll-only
+// limit, or the locked-out one. uid is "" for a sign-in that has no session
+// yet.
+func (s *Server) twoFactorLimit(ctx context.Context, uid, userID string, p twoFactorPolicyRow) (string, error) {
 	if p.sso {
-		return false, nil
+		return "", nil
 	}
-	req, since := orgTwoFactorSetting(p.orgSettings)
-	deadline, covered := s.twoFactorDeadline(req, since, p.role, p.memberCreated)
+	req, since, lockout := orgTwoFactorSetting(p.orgSettings)
+	deadline, covered := s.twoFactorDeadline(req, since, p.role, p.memberCreated, p.graceFrom)
 	if !covered || s.now().Unix() < deadline {
-		return false, nil
+		return "", nil
 	}
 	enabled, err := s.twoFactorEnabled(userID)
 	if err != nil || enabled != 0 {
-		return false, err
+		return "", err
 	}
 	// An administrator's session as a managed member is a child of a
 	// session of another user.
-	var parentUser string
-	s.st.DB.QueryRowContext(ctx, `SELECT p.user_id FROM session_info i JOIN sessions p ON p.uid=i.parent_uid WHERE i.uid=?`, uid).Scan(&parentUser)
-	if parentUser != "" && parentUser != userID {
-		return false, nil
+	if uid != "" {
+		var parentUser string
+		s.st.DB.QueryRowContext(ctx, `SELECT p.user_id FROM session_info i JOIN sessions p ON p.uid=i.parent_uid WHERE i.uid=?`, uid).Scan(&parentUser)
+		if parentUser != "" && parentUser != userID {
+			return "", nil
+		}
 	}
-	return true, nil
+	if lockout {
+		return limitTwoFactorLocked, nil
+	}
+	return limitTwoFactorSetup, nil
 }
 
 // twoFactorPolicyOf reads the policy row of a user, for callers other than
 // authenticate.
 func (s *Server) twoFactorPolicyOf(ctx context.Context, userID string) twoFactorPolicyRow {
 	var p twoFactorPolicyRow
-	s.st.DB.QueryRowContext(ctx, `SELECT u.sso, COALESCE(m.role,0), COALESCE(m.created,0), COALESCE(o.settings,'')
+	s.st.DB.QueryRowContext(ctx, `SELECT `+twoFactorPolicyColumns+`
 		FROM users u LEFT JOIN org_members m ON m.user_id=u.id AND m.state=1 LEFT JOIN organizations o ON o.id=m.org_id
-		WHERE u.id=?`, userID).Scan(&p.sso, &p.role, &p.memberCreated, &p.orgSettings)
+		WHERE u.id=?`, userID).Scan(p.dest()...)
 	return p
 }
 
 // effectiveLimit is the limit of a session as authenticate sees it: the
-// stored one, or the enroll-only limit the requirement gives.
+// stored one, or the one the requirement gives.
 func (s *Server) effectiveLimit(ctx context.Context, uid string) (string, error) {
 	if kind := s.sessionLimit(uid); kind != "" {
 		return kind, nil
@@ -193,11 +235,7 @@ func (s *Server) effectiveLimit(ctx context.Context, uid string) (string, error)
 	if userID == "" {
 		return "", nil
 	}
-	setup, err := s.mustSetUpTwoFactor(ctx, uid, userID, s.twoFactorPolicyOf(ctx, userID))
-	if err != nil || !setup {
-		return "", err
-	}
-	return limitTwoFactorSetup, nil
+	return s.twoFactorLimit(ctx, uid, userID, s.twoFactorPolicyOf(ctx, userID))
 }
 
 // orgTwoFactorJSON is TwoFactorRequired and TwoFactorGracePeriod of the
@@ -206,10 +244,54 @@ func (s *Server) effectiveLimit(ctx context.Context, uid string) (string, error)
 func (s *Server) orgTwoFactorJSON(orgID string) (int, any) {
 	var raw string
 	s.st.DB.QueryRow(`SELECT settings FROM organizations WHERE id=?`, orgID).Scan(&raw)
-	req, since := orgTwoFactorSetting(raw)
+	req, since, _ := orgTwoFactorSetting(raw)
 	if req == 0 {
 		return 0, nil
 	}
 	left := since + int64(s.twoFactorGrace()/time.Second) - s.now().Unix()
 	return req, max(left, 0)
+}
+
+// resetMemberTwoFactorGrace gives a member a new grace period to set up a
+// second factor: the organization's grace period from now, and at least a
+// day. It is how an administrator lets in a member who was locked out.
+func (s *Server) resetMemberTwoFactorGrace(c *ctx) (J, error) {
+	return s.updateOrgMember(c, func(tx *sql.Tx, _ orgMembership, r memberRow) error {
+		if !r.userID.Valid {
+			return errf(http.StatusUnprocessableEntity, codeNotAllowed, "This user has not joined yet")
+		}
+		_, err := tx.Exec(`UPDATE org_members SET two_factor_grace_from=? WHERE id=?`, s.now().Unix(), r.id)
+		return err
+	})
+}
+
+// checkTwoFactorLockout refuses to switch TwoFactorLockout on for an
+// administrator who has no second factor, who would lock themselves out.
+func (s *Server) checkTwoFactorLockout(c *ctx, on bool) error {
+	if !on {
+		return nil
+	}
+	enabled, err := s.twoFactorEnabled(c.userID)
+	if err != nil {
+		return err
+	}
+	if enabled == 0 {
+		return errf(http.StatusUnprocessableEntity, codeNotAllowed, "Set up two-factor authentication for your own account first")
+	}
+	return nil
+}
+
+// GrantTwoFactorGrace gives an organization member a new grace period to
+// set up a second factor. It is the operator's way in for a member locked
+// out with nobody to let them in, such as the organization's only
+// administrator.
+func GrantTwoFactorGrace(st *store.Store, userName string) error {
+	res, err := st.DB.Exec(`UPDATE org_members SET two_factor_grace_from=? WHERE user_id=(SELECT id FROM users WHERE name=?)`, time.Now().Unix(), userName)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return fmt.Errorf("no organization member %q", userName)
+	}
+	return nil
 }

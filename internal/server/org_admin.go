@@ -924,7 +924,8 @@ func (s *Server) updateOrgSettings(orgID string, fn func(J) error) error {
 func (s *Server) twoFactorRequired(orgID string) (int, int64) {
 	var raw string
 	s.st.DB.QueryRow(`SELECT settings FROM organizations WHERE id=?`, orgID).Scan(&raw)
-	return orgTwoFactorSetting(raw)
+	req, since, _ := orgTwoFactorSetting(raw)
+	return req, since
 }
 
 func (s *Server) setRequire2FA(on bool) handler {

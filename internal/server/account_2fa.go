@@ -57,6 +57,12 @@ var sessionLimitRoutes = map[string]map[string]bool{
 		"POST /auth/v4/mnemonic/info":   true,
 		"POST /auth/v4/mnemonic/reauth": true,
 	},
+	limitTwoFactorLocked: {
+		"DELETE /auth/v4":          true,
+		"DELETE /core/v4/auth":     true,
+		"GET /auth/v4/scopes":      true,
+		"GET /core/v4/auth/scopes": true,
+	},
 	limitMnemonic: {
 		"GET /core/v4/settings/mnemonic/reset":  true,
 		"POST /core/v4/settings/mnemonic/reset": true,
@@ -108,6 +114,8 @@ func (s *Server) checkLimit(c *ctx, kind string) error {
 			return nil
 		}
 		msg = twoFactorSetupText
+	case limitTwoFactorLocked:
+		msg = twoFactorLockedText
 	}
 	return errf(http.StatusForbidden, codeMissingScope, msg)
 }

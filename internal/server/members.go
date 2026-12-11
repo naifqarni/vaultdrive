@@ -69,6 +69,7 @@ func (s *Server) memberRoutes() {
 		put("disable", s.setMemberState(memberStateDisabled)),
 		put("enable", s.setMemberState(memberStateEnabled)),
 		put("privatize", s.privatizeMember),
+		put("2fa-grace", s.resetMemberTwoFactorGrace),
 	})
 	s.handle("POST /members/{id}/keys/setup", true, s.setupMemberKeys)
 	s.handle("POST /members/{id}/keys", true, s.createMemberAddressKey)
@@ -427,15 +428,16 @@ type memberRow struct {
 	name, displayName sql.NullString
 	maxSpace          sql.NullInt64
 	created           int64
+	twoFactorGrace    int64
 }
 
 const memberColumns = `m.id, m.org_id, m.user_id, m.role, m.private, m.state, m.owner, m.max_vpn, m.max_ai, m.max_lumo, m.org_key_state,
-	m.invite_email, m.invite_max_space, u.name, u.display_name, u.max_space, m.created`
+	m.invite_email, m.invite_max_space, u.name, u.display_name, u.max_space, m.created, m.two_factor_grace_from`
 
 func scanMember(sc interface{ Scan(...any) error }) (memberRow, error) {
 	var r memberRow
 	err := sc.Scan(&r.id, &r.orgID, &r.userID, &r.role, &r.private, &r.state, &r.owner, &r.maxVPN, &r.maxAI, &r.maxLumo, &r.orgKeyState,
-		&r.inviteEmail, &r.inviteMaxSpace, &r.name, &r.displayName, &r.maxSpace, &r.created)
+		&r.inviteEmail, &r.inviteMaxSpace, &r.name, &r.displayName, &r.maxSpace, &r.created, &r.twoFactorGrace)
 	return r, err
 }
 
@@ -491,7 +493,7 @@ func (s *Server) memberJSON(r memberRow, selfUserID string, withAddresses bool) 
 	// When the organization's two-factor requirement is enforced for this
 	// member (org_2fa_enforce.go).
 	if req, since := s.twoFactorRequired(r.orgID); req != 0 {
-		if deadline, ok := s.twoFactorDeadline(req, since, r.role, r.created); ok {
+		if deadline, ok := s.twoFactorDeadline(req, since, r.role, r.created, r.twoFactorGrace); ok {
 			out["TwoFactorRequiredTime"] = deadline
 		}
 	}
