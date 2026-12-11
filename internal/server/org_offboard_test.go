@@ -382,6 +382,9 @@ func TestOrgExportCoversEveryTable(t *testing.T) {
 		}
 		tables[table] = append(tables[table], col)
 	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
 	rows.Close()
 	var missing []string
 	for table, cols := range tables {
