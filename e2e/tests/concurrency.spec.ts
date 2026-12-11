@@ -161,6 +161,13 @@ const chooseFiles = async (page: Page, files: Parameters<import('@playwright/tes
     const [chooser] = await Promise.all([
         page.waitForEvent('filechooser'),
         (async () => {
+            // The toolbar's upload button where the folder view shows it (the editor's step
+            // checks for it): in CI the New menu never opened a file chooser for the editor.
+            const toolbar = page.getByTestId('toolbar-upload-file');
+            if (await toolbar.isVisible()) {
+                await toolbar.click();
+                return;
+            }
             await page.getByRole('button', { name: 'New', exact: true }).click();
             await page.getByTestId('dropdown-upload-file').click();
         })(),
