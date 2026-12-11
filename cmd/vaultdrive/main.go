@@ -210,6 +210,7 @@ func serve(args []string) error {
 		NextcloudDemoLogin:    envString("VAULTDRIVE_NEXTCLOUD_DEMO_LOGIN", ""),
 		NextcloudDemoPassword: envString("VAULTDRIVE_NEXTCLOUD_DEMO_PASSWORD", ""),
 		AccessLog:             *accessLog,
+		ChatSecret:            envString("VAULTDRIVE_CHAT_SECRET", ""),
 	}, st)
 	if err != nil {
 		return err

@@ -123,6 +123,7 @@ The same file also works as a config file for the plain binary.
 | `VAULTDRIVE_SMTP_USERNAME`, `VAULTDRIVE_SMTP_PASSWORD` | | | SMTP sign-in. Environment or config file only. |
 | `VAULTDRIVE_SMTP_FROM` | | | Sender, such as `vaultdrive <noreply@example.com>`. Required with a host. |
 | `VAULTDRIVE_BRAND_NAME` | | `vaultdrive` | Product name used in emails. |
+| `VAULTDRIVE_CHAT_SECRET` | | | Signs people in to vaultdrive Chat with their Drive account; the same value as `CHAT_JWT_SECRET` in deploy/chat ([docs/chat.md](chat.md)). Empty turns chat sign-in off. |
 | `VAULTDRIVE_PASSWORD` | | | Password for `user add`. When unset, it is read from standard input. Not accepted in a config file. |
 
 ### Multi-user organizations

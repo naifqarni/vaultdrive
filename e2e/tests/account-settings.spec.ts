@@ -1,0 +1,77 @@
+/**
+ * Account settings that Proton files under Mail but that belong to every account: Encryption and
+ * keys (account and address keys, post-quantum opt-in, key transparency) and Identity and
+ * addresses. The app switcher lists only Drive, Calendar and Docs (GET /core/v4/users/apps), and
+ * the Account app sends a page of an app the user can't switch to on to the first one they can,
+ * which turned /mail/encryption-keys into the dashboard. web/scripts/account-settings.mjs keeps
+ * these two pages; every other Mail page still redirects, and Mail stays out of the switcher.
+ *
+ *   API_TARGET=http://127.0.0.1:8080 E2E_USERNAME=alice E2E_PASSWORD=... \
+ *   npx playwright test tests/account-settings.spec.ts
+ *
+ * Needs the Account app (E2E_BUILD_ACCOUNT=1).
+ */
+import { type Page, expect, test } from '@playwright/test';
+
+const username = process.env.E2E_USERNAME || '';
+const password = process.env.E2E_PASSWORD || '';
+const port = Number(process.env.PORT || 4173);
+const accountURL = process.env.E2E_ACCOUNT_URL || `http://account.vaultdrive.localhost:${port}`;
+
+test.describe.configure({ mode: 'serial' });
+test.skip(!username || !password, 'set E2E_USERNAME and E2E_PASSWORD');
+
+let page: Page;
+const failures: string[] = [];
+
+test.beforeAll(async ({ browser }) => {
+    page = await (await browser.newContext({ viewport: { width: 1400, height: 900 } })).newPage();
+    page.on('response', (r) => {
+        if (r.status() >= 500 && new URL(r.url()).pathname.startsWith('/api/')) {
+            failures.push(`${r.request().method()} ${new URL(r.url()).pathname} ${r.status()}`);
+        }
+    });
+    await page.goto(`${accountURL}/login`);
+    await page.locator('#username').fill(username);
+    if (!(await page.locator('#password').isVisible())) {
+        await page.keyboard.press('Enter');
+    }
+    await page.locator('#password').fill(password);
+    await page.keyboard.press('Enter');
+    await page.waitForURL(/\/u\/\d|\/apps/, { timeout: 60_000 });
+});
+
+test.afterEach(() => {
+    expect(failures, 'no 5xx from the server').toEqual([]);
+});
+
+test('Encryption and keys opens and lists the account keys', async () => {
+    await page.goto(`${accountURL}/u/0/mail/encryption-keys`);
+    await expect(page.getByRole('heading', { name: 'Encryption and keys', level: 1 })).toBeVisible({ timeout: 60_000 });
+    // Still there once the app has loaded the available apps and decided about the redirect.
+    await page.waitForTimeout(2000);
+    expect(new URL(page.url()).pathname).toBe('/u/0/mail/encryption-keys');
+    // The key tables: the account's own key and the address keys, each with a fingerprint.
+    await expect(page.getByRole('heading', { name: /Account keys/ })).toBeVisible();
+    await expect(page.getByText(/^[0-9a-f]{40,64}$/i).first()).toBeVisible({ timeout: 30_000 });
+});
+
+test('Identity and addresses opens', async () => {
+    await page.goto(`${accountURL}/u/0/mail/identity-addresses`);
+    await expect(page.getByRole('heading', { name: 'Identity and addresses', level: 1 })).toBeVisible({ timeout: 60_000 });
+    await expect(page.getByText('Display name', { exact: true })).toBeVisible();
+    await page.waitForTimeout(2000);
+    expect(new URL(page.url()).pathname).toBe('/u/0/mail/identity-addresses');
+});
+
+test('other Mail pages still go to Drive, and the switcher has no Mail', async () => {
+    await page.goto(`${accountURL}/u/0/mail/filters`);
+    await page.waitForURL((url) => !url.pathname.startsWith('/u/0/mail/'), { timeout: 60_000 });
+    const apps = await page.evaluate(async () => {
+        const res = await fetch('/api/core/v4/users/apps', { credentials: 'include', headers: { 'x-pm-appversion': 'web-account@5.0.999.999' } }).catch(() => null);
+        return res && res.ok ? ((await res.json()).Apps as { Product: string }[]).map((a) => a.Product) : null;
+    });
+    if (apps) {
+        expect(apps).not.toContain('Mail');
+    }
+});
