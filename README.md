@@ -25,14 +25,14 @@ The inventory is one route list per client in `docs/inventory/<client>-api.txt`,
 
 | Client | Routes it calls | Implemented | Contract-tested | Refused on purpose |
 |---|---:|---:|---:|---:|
-| SDK and CLI | 211 | 204 (96%) | 187 (88%) | 2 |
+| SDK and CLI | 211 | 204 (96%) | 188 (89%) | 2 |
 | Android | 202 | 201 (99%) | 188 (93%) | 12 |
 | Apple | 170 | 170 (100%) | 162 (95%) | 8 |
 | Calendar web | 63 | 56 (88%) | 48 (76%) | 8 |
 | Docs | 35 | 34 (97%) | 34 (97%) | 0 |
 | Web | 287 | 287 (100%) | 278 (96%) | 9 |
 | Windows | 74 | 74 (100%) | 74 (100%) | 0 |
-| **All clients (distinct routes)** | 586 | 570 (97%) | 525 (89%) | 29 |
+| **All clients (distinct routes)** | 586 | 570 (97%) | 526 (89%) | 29 |
 
 **By feature area (all clients)**
 
@@ -49,7 +49,7 @@ The inventory is one route list per client in `docs/inventory/<client>-api.txt`,
 | Other | 18 | 18 (100%) | 18 (100%) | 0 |
 | Other services (payments, feature flags, telemetry, ...) | 56 | 56 (100%) | 41 (73%) | 15 |
 | Photos and albums | 29 | 29 (100%) | 28 (96%) | 1 |
-| Public links | 37 | 37 (100%) | 22 (59%) | 0 |
+| Public links | 37 | 37 (100%) | 23 (62%) | 0 |
 | Search | 6 | 6 (100%) | 6 (100%) | 0 |
 | Sharing with people | 23 | 23 (100%) | 23 (100%) | 0 |
 | Trash and delete | 14 | 14 (100%) | 14 (100%) | 0 |
