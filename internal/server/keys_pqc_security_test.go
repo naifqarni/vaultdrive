@@ -238,6 +238,9 @@ func TestUserKeyVersionFollowsKey(t *testing.T) {
 		}
 		n++
 	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
 	if n != 2 {
 		t.Fatalf("%d user keys", n)
 	}
