@@ -111,3 +111,36 @@ func TestAdminMailOutboxNoMailer(t *testing.T) {
 	}
 	a.want(http.StatusConflict, "POST", "/api/mail/"+strconv.FormatInt(id, 10)+"/retry", nil)
 }
+
+// A sign-up or shared-link code is never shown in the panel, and a failed
+// one is not kept to be sent again: the code has expired by then.
+func TestAdminMailOutboxHidesCodes(t *testing.T) {
+	now := time.Now()
+	var mu sync.Mutex
+	m := &flakyMailer{fail: 1000}
+	_, st, srv, a := newAdminServer(t, server.Config{Mailer: m, Now: func() time.Time { mu.Lock(); defer mu.Unlock(); return now }})
+	ctx := context.Background()
+	id, err := srv.EnqueueMail(ctx, "signup_code", "x@elsewhere.test", "Your vaultdrive verification code: 493817", "Your code is 493817")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if l := a.ok("GET", "/api/mail", nil); strings.Contains(l["Messages"].([]any)[0].(J)["Subject"].(string), "493817") {
+		t.Fatalf("the panel shows a code: %v", l)
+	}
+	for i := 0; i < 7; i++ {
+		srv.SendQueuedMail(ctx)
+		mu.Lock()
+		now = now.Add(7 * time.Hour)
+		mu.Unlock()
+	}
+	e := a.ok("GET", "/api/mail?state=failed", nil)["Messages"].([]any)[0].(J)
+	if strings.Contains(e["Subject"].(string), "493817") || e["CanRetry"] != false {
+		t.Fatalf("failed code message: %v", e)
+	}
+	var body string
+	st.SystemQ("test").QueryRow(`SELECT body FROM mail_outbox WHERE id=?`, id).Scan(&body)
+	if body != "" {
+		t.Fatalf("a failed code message kept its text: %q", body)
+	}
+	a.want(http.StatusConflict, "POST", "/api/mail/"+strconv.FormatInt(id, 10)+"/retry", nil)
+}

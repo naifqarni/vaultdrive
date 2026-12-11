@@ -159,7 +159,12 @@ func (s *Server) deliverMail(ctx context.Context, id int64) (bool, error) {
 		s.log.Error("email given up", "kind", kind, "attempts", attempts+1, "err", sendErr)
 		// The text stays, for mailKeep, so the operator can try again
 		// once the provider is fixed (mail_admin.go).
-		_, err := s.st.DB.ExecContext(ctx, `UPDATE mail_outbox SET state=?, last_error=?, finished=? WHERE id=?`, mailGaveUp, msg, s.now().Unix(), id)
+		// Not a short-lived code, which has expired by then (mailSecretSubject).
+		q := `UPDATE mail_outbox SET state=?, last_error=?, finished=? WHERE id=?`
+		if mailSecretSubject[kind] {
+			q = `UPDATE mail_outbox SET state=?, body='', mime=NULL, last_error=?, finished=? WHERE id=?`
+		}
+		_, err := s.st.DB.ExecContext(ctx, q, mailGaveUp, msg, s.now().Unix(), id)
 		return false, err
 	}
 	s.m.mail.With(kind, "retry").Inc()

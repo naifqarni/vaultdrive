@@ -16,6 +16,23 @@ import (
 // provider's last error. Never the text, which can hold a sign-in link or
 // a code. A message given up (the dead letters) can be sent again once the
 // mail provider works, or discarded; a waiting one can be sent at once.
+// Sign-up and shared-link codes are shown without the code and not kept.
+
+// mailSecretSubject are kinds whose subject carries a short-lived code:
+// the panel shows them without it, and they are not kept to be sent again
+// (the code has expired long before the operator could).
+var mailSecretSubject = map[string]bool{mailSignupCode: true, mailLinkCode: true}
+
+// redactSubject hides the code in a subject of a mailSecretSubject kind.
+func redactSubject(kind, subject string) string {
+	if !mailSecretSubject[kind] {
+		return subject
+	}
+	if i := strings.LastIndex(subject, ":"); i >= 0 {
+		return subject[:i+1] + " ******"
+	}
+	return "******"
+}
 
 // mailStates names the outbox states for the panel, and back.
 var mailStates = map[int]string{mailWaiting: "waiting", mailSent: "sent", mailGaveUp: "failed"}
@@ -90,10 +107,10 @@ func (a *adminAPI) mailList(r *http.Request) (any, error) {
 			rows.Close()
 			return nil, err
 		}
-		e := J{"ID": id, "Kind": kind, "To": to, "Subject": subject, "State": mailStates[st], "Attempts": attempts,
+		e := J{"ID": id, "Kind": kind, "To": to, "Subject": redactSubject(kind, subject), "State": mailStates[st], "Attempts": attempts,
 			"LastError": lastErr, "CreateTime": created, "FinishTime": finished,
 			// CanRetry: the text is still there to send again.
-			"CanRetry": st != mailSent && hasText}
+			"CanRetry": st != mailSent && hasText && !mailSecretSubject[kind]}
 		if st == mailWaiting {
 			e["NextTry"] = nextTry
 		}
@@ -112,12 +129,12 @@ func (a *adminAPI) mailList(r *http.Request) (any, error) {
 }
 
 // mailTarget reads the message a mail route names.
-func (a *adminAPI) mailTarget(r *http.Request) (id int64, state int, hasText bool, err error) {
+func (a *adminAPI) mailTarget(r *http.Request) (id int64, kind string, state int, hasText bool, err error) {
 	id, err = strconv.ParseInt(r.PathValue("id"), 10, 64)
 	if err != nil {
-		return 0, 0, false, adminErr(http.StatusNotFound, "No such message")
+		return 0, "", 0, false, adminErr(http.StatusNotFound, "No such message")
 	}
-	err = a.s.st.DB.QueryRowContext(r.Context(), `SELECT state, body<>'' OR mime IS NOT NULL FROM mail_outbox WHERE id=?`, id).Scan(&state, &hasText)
+	err = a.s.st.DB.QueryRowContext(r.Context(), `SELECT kind, state, body<>'' OR mime IS NOT NULL FROM mail_outbox WHERE id=?`, id).Scan(&kind, &state, &hasText)
 	if errors.Is(err, sql.ErrNoRows) {
 		err = adminErr(http.StatusNotFound, "No such message")
 	}
@@ -127,7 +144,7 @@ func (a *adminAPI) mailTarget(r *http.Request) (id int64, state int, hasText boo
 // mailRetry sends a failed or waiting message again now, with a fresh set
 // of tries. It answers with the message's state after this try.
 func (a *adminAPI) mailRetry(r *http.Request) (any, error) {
-	id, st, hasText, err := a.mailTarget(r)
+	id, kind, st, hasText, err := a.mailTarget(r)
 	if err != nil {
 		return nil, err
 	}
@@ -136,6 +153,8 @@ func (a *adminAPI) mailRetry(r *http.Request) (any, error) {
 		return nil, adminErr(http.StatusConflict, "This server has no email set up (SMTP)")
 	case st == mailSent:
 		return nil, adminErr(http.StatusConflict, "This message was sent already")
+	case mailSecretSubject[kind] && st == mailGaveUp:
+		return nil, adminErr(http.StatusConflict, "This message held a short-lived code that has expired. The person can ask for a new one")
 	case !hasText:
 		return nil, adminErr(http.StatusConflict, "This message's text was erased, so it cannot be sent again")
 	}
@@ -163,7 +182,7 @@ func (a *adminAPI) mailRetry(r *http.Request) (any, error) {
 // mailDiscard removes a message from the outbox: a waiting one is not
 // sent, a failed one is not kept.
 func (a *adminAPI) mailDiscard(r *http.Request) (any, error) {
-	id, _, _, err := a.mailTarget(r)
+	id, _, _, _, err := a.mailTarget(r)
 	if err != nil {
 		return nil, err
 	}

@@ -11,6 +11,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"sort"
 	"strings"
 	"sync"
 	"testing"
@@ -362,5 +363,34 @@ func TestAdminOrganizationDeleteLegalHold(t *testing.T) {
 	}
 	if n := f.count(`SELECT COUNT(*) FROM users WHERE name IN ('owner','member')`); n != 2 {
 		t.Fatalf("accounts left under the hold: %d", n)
+	}
+}
+
+// Every table is exported, left out on purpose, or holds nothing of one
+// organization's: a new table cannot be forgotten by the export.
+func TestOrgExportCoversEveryTable(t *testing.T) {
+	_, st, _ := newServerWith(t, server.Config{})
+	rows, err := st.SystemQ("test").Query(`SELECT m.name, p.name FROM sqlite_master m, pragma_table_info(m.name) p WHERE m.type='table' AND m.name NOT LIKE 'sqlite_%'`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tables := map[string][]string{}
+	for rows.Next() {
+		var table, col string
+		if err := rows.Scan(&table, &col); err != nil {
+			t.Fatal(err)
+		}
+		tables[table] = append(tables[table], col)
+	}
+	rows.Close()
+	var missing []string
+	for table, cols := range tables {
+		if !server.OrgExportCovered(table, cols) {
+			missing = append(missing, table)
+		}
+	}
+	if len(missing) > 0 {
+		sort.Strings(missing)
+		t.Fatalf("tables neither exported, skipped nor listed as not the organization's (org_offboard.go): %v", missing)
 	}
 }

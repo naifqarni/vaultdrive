@@ -59,14 +59,52 @@ var orgExportSkip = map[string]bool{
 	"fido2_keys": true, "auth_devices": true, "sso_logins": true, "sso_providers": true,
 	"scim_tokens": true, "org_join_tokens": true, "share_url_codes": true, "public_sessions": true,
 	"search_leases": true, "doc_locks": true, "guest_sessions": true, "operator_sessions": true,
-	"operator_tokens": true, "mail_outbox": true,
+	"operator_tokens": true, "mail_outbox": true, "share_url_grants": true,
 }
 
-// orgExportColumn says which ids select a table's rows for an export: the
-// account columns DeleteUser clears (userColumns), and the organization's
-// own columns.
+// orgExportColumns maps "table.column" to the id set that selects a
+// table's rows for an export, beside the account columns DeleteUser clears
+// (userColumns) and every org_id and tenant_id column. A test checks that
+// every table is exported, skipped (orgExportSkip) or not the
+// organization's (orgExportNotOrg), so a new table cannot be forgotten.
+var orgExportColumns = map[string]string{
+	"calendars.id": "calendar", "calendar_members.calendar_id": "calendar", "calendar_events.calendar_id": "calendar",
+	"calendar_keys.calendar_id": "calendar", "calendar_passphrases.calendar_id": "calendar",
+	"calendar_settings.calendar_id": "calendar", "calendar_shared_events.organizer_calendar_id": "calendar",
+	"calendar_event_personal.calendar_id": "calendar", "calendar_model_events.calendar_id": "calendar",
+	"calendar_invitations.calendar_id":      "calendar",
+	"calendar_member_passphrases.member_id": "calmember", "calendar_event_attendees.shared_event_id": "sharedevent",
+	"contact_group_members.label_id": "label",
+	"org_member_keys.key_id":         "key", "org_address_keys.key_id": "key",
+	"org_role_assignments.member_id": "member", "org_unprivatizations.member_id": "member",
+	"org_invited_members.member_id": "member",
+	"org_links.org_a":               "org", "org_links.org_b": "org", "watermark_policies.scope_id": "org",
+	"licenses.scope": "org",
+}
+
+// orgExportForeign are account columns whose rows can belong to another
+// organization: a member's place in someone else's share, calendar or
+// document. The organization's own rows of those tables come through
+// their share, calendar or volume instead.
+var orgExportForeign = map[string]bool{
+	"members.user_id": true, "members.address_id": true,
+	"invitations.invitee_user_id": true, "invitations.invitee_address_id": true,
+	"calendar_members.user_id": true, "calendar_members.address_id": true,
+	"calendar_invitations.invitee_user_id": true, "calendar_invitations.invitee_address_id": true,
+	"calendar_invitations.inviter_address_id": true, "doc_comments.author_user_id": true,
+}
+
+// orgExportColumn says which id set selects a table's rows for an export
+// by this column, or "".
 func orgExportColumn(table, col string) string {
-	if set, ok := userColumns[table+"."+col]; ok && set != "session" {
+	tc := table + "." + col
+	if set, ok := orgExportColumns[tc]; ok {
+		return set
+	}
+	if orgExportForeign[tc] {
+		return ""
+	}
+	if set, ok := userColumns[tc]; ok && set != "session" {
 		return set
 	}
 	switch {
@@ -74,6 +112,33 @@ func orgExportColumn(table, col string) string {
 		return "org"
 	}
 	return ""
+}
+
+// orgExportedTable reports whether an export holds rows of table, given
+// its columns.
+func orgExportedTable(table string, cols []string) bool {
+	if orgExportSkip[table] {
+		return false
+	}
+	for _, c := range cols {
+		if orgExportColumn(table, c) != "" {
+			return true
+		}
+	}
+	return false
+}
+
+// OrgExportCovered reports whether a table is exported, skipped on
+// purpose, or not the organization's (for the schema test).
+func OrgExportCovered(table string, cols []string) bool {
+	return orgExportedTable(table, cols) || orgExportSkip[table] || orgExportNotOrg[table]
+}
+
+// orgExportNotOrg are tables that hold nothing of one organization's: the
+// server's own settings, operators and bookkeeping.
+var orgExportNotOrg = map[string]bool{
+	"event_floors": true, "meta": true, "operator_audit": true, "operator_audit_head": true,
+	"operator_settings": true, "operators": true, "schema_migrations": true, "signup_invites": true,
 }
 
 // tableColumns lists every table of the database with its columns.
@@ -130,6 +195,21 @@ func (s *Server) orgIDSets(ctx context.Context, orgID string) (map[string][]any,
 			for _, id := range ids {
 				add(o.set, id)
 			}
+		}
+	}
+	for _, o := range []struct{ set, query string }{
+		{"member", `SELECT id FROM org_members WHERE org_id=?`},
+		{"calendar", `SELECT c.id FROM calendars c JOIN org_members m ON m.user_id=c.owner_user_id WHERE m.org_id=?`},
+		{"calmember", `SELECT cm.id FROM calendar_members cm JOIN calendars c ON c.id=cm.calendar_id JOIN org_members m ON m.user_id=c.owner_user_id WHERE m.org_id=?`},
+		{"sharedevent", `SELECT e.shared_event_id FROM calendar_events e JOIN calendars c ON c.id=e.calendar_id JOIN org_members m ON m.user_id=c.owner_user_id WHERE m.org_id=?`},
+		{"label", `SELECT l.id FROM labels l JOIN org_members m ON m.user_id=l.user_id WHERE m.org_id=?`},
+	} {
+		ids, err := queryStrings(ctx, s.st.DB, o.query, orgID)
+		if err != nil {
+			return nil, fmt.Errorf("%s ids: %w", o.set, err)
+		}
+		for _, id := range ids {
+			add(o.set, id)
 		}
 	}
 	return sets, nil
@@ -297,7 +377,7 @@ keep it as safe as the data itself.
 	defer tmp.Close()
 	counts := map[string]int{}
 	for _, t := range names {
-		if orgExportSkip[t] {
+		if !orgExportedTable(t, tables[t]) {
 			continue
 		}
 		var cols []string
