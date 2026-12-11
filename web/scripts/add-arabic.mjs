@@ -73,6 +73,16 @@ for (const [ctx, msgs] of Object.entries(ours.contexts)) {
     }
 }
 
+// The apps each of vaultdrive's own message contexts is shown in; any other "vd:" context is
+// Drive's. The watermark has a page in Account (the organization's) and a section in Drive's
+// sharing dialog.
+const vdApps = {
+    'vd:OrgSSO': ['account'],
+    'vd:OutsideSharing': ['account'],
+    'vd:Watermark': ['account', 'drive'],
+};
+const appsOf = (ctx) => vdApps[ctx] || ['drive'];
+
 for (const app of apps) {
     const dir = join(root, 'applications', app, 'locales');
     const configPath = join(dir, 'config', 'locales.json');
@@ -110,10 +120,9 @@ for (const app of apps) {
     }
 
     // vaultdrive's own pages (context "vd:...", such as the Activity page from activity.mjs) are in
-    // no Proton catalogue, so they are added as they are, each to the app its page is in.
-    const accountPages = ['vd:OrgSSO', 'vd:OutsideSharing'];
+    // no Proton catalogue, so they are added as they are, each to the apps its page is in.
     for (const [ctx, msgs] of Object.entries(ours.contexts)) {
-        if (ctx.startsWith('vd:') && app === (accountPages.includes(ctx) ? 'account' : 'drive')) {
+        if (ctx.startsWith('vd:') && appsOf(ctx).includes(app)) {
             contexts[ctx] = msgs;
             fromUs += Object.keys(msgs).length;
             total += Object.keys(msgs).length;

@@ -15336,6 +15336,48 @@
 ],
 "No shared drives yet. Drives your organization shares with you show up here.": [
 "لا توجد أقراص مشتركة بعد. تظهر هنا الأقراص التي تشاركها مؤسستك معك."
+],
+"Shared drive renamed": [
+"تمت إعادة تسمية القرص المشترك"
+],
+"Rename shared drive": [
+"إعادة تسمية القرص المشترك"
+],
+"Rename": [
+"إعادة تسمية"
+],
+"Shared drive deleted": [
+"تم حذف القرص المشترك"
+],
+"Delete shared drive": [
+"حذف القرص المشترك"
+],
+"Delete “${ name }” and everything in it? Its members lose access and its storage goes back to your organization. This can't be undone.": [
+"هل تريد حذف «${ name }» وكل ما فيه؟ سيفقد أعضاؤه الوصول إليه وتعود مساحة تخزينه إلى مؤسستك. لا يمكن التراجع عن ذلك."
+],
+"Delete": [
+"حذف"
+],
+"Restored": [
+"تمت الاستعادة"
+],
+"Deleted permanently": [
+"تم الحذف نهائيًا"
+],
+"Deleted files in ${ name }": [
+"الملفات المحذوفة في ${ name }"
+],
+"Nothing in the trash of this drive.": [
+"لا يوجد شيء في سلة المهملات لهذا القرص."
+],
+"Restore": [
+"استعادة"
+],
+"Delete permanently": [
+"حذف نهائي"
+],
+"Deleted files": [
+"الملفات المحذوفة"
 ]
 },
 "vd:OrgSSO": {
@@ -15750,6 +15792,187 @@
 ],
 "Remove": [
 "إزالة"
+]
+},
+"vd:Watermark": {
+"Watermark": [
+"العلامة المائية"
+],
+"Audit log": [
+"سجل التدقيق"
+],
+"Watermarks are not available on this server.": [
+"العلامات المائية غير متاحة على هذا الخادم."
+],
+"Organization watermark saved": [
+"تم حفظ العلامة المائية للمؤسسة"
+],
+"Stamp files your organization shares with the name of the person viewing them. People who manage a shared item can change its watermark, unless you lock it.": [
+"اختم الملفات التي تشاركها مؤسستك باسم الشخص الذي يعرضها. يمكن لمن يدير عنصرًا مشتركًا تغيير علامته المائية، ما لم تقفلها."
+],
+"Watermark shared files": [
+"إضافة علامة مائية إلى الملفات المشتركة"
+],
+"Lock: shared items can't change or turn off the watermark": [
+"قفل: لا يمكن للعناصر المشتركة تغيير العلامة المائية أو إيقافها"
+],
+"Also show it to the owner of the file": [
+"إظهارها أيضًا لمالك الملف"
+],
+"Save": [
+"حفظ"
+],
+"Watermark settings saved": [
+"تم حفظ إعدادات العلامة المائية"
+],
+"Your organization's watermark: “${ org.Template }”": [
+"العلامة المائية لمؤسستك: «${ org.Template }»"
+],
+"Your organization has no watermark.": [
+"ليس لدى مؤسستك علامة مائية."
+],
+"Show who is looking: the viewer's email, the time and their address across previews, downloads and prints.": [
+"أظهر من يطّلع على الملف: بريد المشاهد الإلكتروني والوقت وعنوانه، في المعاينات والتنزيلات والطباعة."
+],
+"Your organization sets the watermark for everything it shares.": [
+"تحدد مؤسستك العلامة المائية لكل ما تشاركه."
+],
+"Organization default": [
+"الإعداد الافتراضي للمؤسسة"
+],
+"Custom watermark for this item": [
+"علامة مائية مخصصة لهذا العنصر"
+],
+"No watermark": [
+"بلا علامة مائية"
+],
+"Also show it to me, the owner": [
+"إظهارها لي أيضًا بصفتي المالك"
+],
+"Save watermark": [
+"حفظ العلامة المائية"
+],
+"Email": [
+"البريد الإلكتروني"
+],
+"Name": [
+"الاسم"
+],
+"Date": [
+"التاريخ"
+],
+"Time": [
+"الوقت"
+],
+"IP address": [
+"عنوان IP"
+],
+"File name": [
+"اسم الملف"
+],
+"Subtle": [
+"خفيفة"
+],
+"Standard": [
+"عادية"
+],
+"Strong": [
+"قوية"
+],
+"Quarterly report.pdf": [
+"التقرير الفصلي.pdf"
+],
+"Watermark preview": [
+"معاينة العلامة المائية"
+],
+"Text": [
+"النص"
+],
+"Show on": [
+"إظهارها في"
+],
+"Previews": [
+"المعاينات"
+],
+"Downloads": [
+"التنزيلات"
+],
+"Prints": [
+"الطباعة"
+],
+"Style": [
+"النمط"
+],
+"Opacity": [
+"الشفافية"
+],
+"Size": [
+"الحجم"
+],
+"Angle": [
+"الزاوية"
+],
+"Spacing": [
+"التباعد"
+],
+"Color": [
+"اللون"
+],
+"Files are end-to-end encrypted, so the watermark is added by the app after decryption. It deters and traces leaks, and every view and download is recorded in the organization's audit log, but a modified app could leave it out.": [
+"الملفات مشفرة من طرف إلى طرف، لذا يضيف التطبيق العلامة المائية بعد فك التشفير. وهي تردع التسريبات وتساعد في تتبعها، ويُسجَّل كل عرض وتنزيل في سجل تدقيق المؤسسة، لكن تطبيقًا معدَّلًا قد يتجاهلها."
+],
+"Watermark sample: people you share with see this, with their own details. You don't, as the owner.": [
+"نموذج للعلامة المائية: يراها من تشارك معهم مع بياناتهم الخاصة. أما أنت، بصفتك المالك، فلا تراها."
+]
+},
+"vd:Office": {
+"Editor": [
+"المحرر"
+],
+"This file could not be opened.": [
+"تعذّر فتح هذا الملف."
+],
+"The connection to the other editors was lost. Reopen the file to keep editing.": [
+"انقطع الاتصال بالمحررين الآخرين. أعد فتح الملف لمتابعة التحرير."
+],
+"Your changes could not be saved. They will be saved again with your next change.": [
+"تعذّر حفظ تغييراتك. ستُحفظ مجددًا مع تغييرك التالي."
+],
+"Opening…": [
+"جارٍ الفتح…"
+],
+"Read only": [
+"للقراءة فقط"
+],
+"Saving…": [
+"جارٍ الحفظ…"
+],
+"Saved, end-to-end encrypted": [
+"تم الحفظ، مشفر من طرف إلى طرف"
+],
+"Unsaved changes": [
+"تغييرات غير محفوظة"
+],
+"Offline": [
+"غير متصل"
+],
+"You": [
+"أنت"
+],
+"The file could not be created.": [
+"تعذّر إنشاء الملف."
+],
+"Open this link from the document?": [
+"هل تريد فتح هذا الرابط من المستند؟"
+],
+"New spreadsheet": [
+"جدول بيانات جديد"
+],
+"New document": [
+"مستند جديد"
+],
+"New presentation": [
+"عرض تقديمي جديد"
 ]
 }
 },
