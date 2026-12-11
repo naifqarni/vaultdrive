@@ -254,6 +254,11 @@ it with the user, and the user accepts, opens it from their own Shared drives pa
 folder the administrator sees. It needs the admin port, a public URL and the mail sink (the
 command is in the file's header): `E2E_ADMIN_URL`, `E2E_ADMIN_TOKEN`, `E2E_SMTP_PORT`.
 
+`tests/account-settings.spec.ts` (needs the Account app) opens Encryption and keys and Identity and
+addresses in the Account app. Proton files these account-wide pages under Mail, which the app
+switcher does not list, so the app used to send them on to the dashboard;
+`web/scripts/account-settings.mjs` keeps them. It also checks that other Mail pages still leave.
+
 `tests/arabic.spec.ts` switches the language to Arabic in the Account app, then checks that
 Drive is right to left and in Arabic, and that create folder, upload, rename, download, share,
 trash and restore work with Arabic names; then it switches back to English. Button names come

@@ -171,6 +171,7 @@ build_drive() {
     node "$repo/web/scripts/pqc-default.mjs" "$src"
     node "$repo/web/scripts/crypto-profile.mjs" "$src"
     node "$repo/web/scripts/layout-fixes.mjs" "$src"
+    node "$repo/web/scripts/account-settings.mjs" "$src"
     node "$repo/web/scripts/activity.mjs" "$src"
     node "$repo/web/scripts/watermark.mjs" "$src"
     node "$repo/web/scripts/link-email-codes.mjs" "$src"

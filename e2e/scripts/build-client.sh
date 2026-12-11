@@ -72,6 +72,8 @@ node "$here/../web/scripts/pqc-default.mjs" "$src"
 node "$here/../web/scripts/crypto-profile.mjs" "$src"
 # Email codes on public links (web/scripts/link-email-codes.mjs).
 node "$here/../web/scripts/link-email-codes.mjs" "$src"
+# Encryption and keys stays reachable in the Account app (web/scripts/account-settings.mjs).
+node "$here/../web/scripts/account-settings.mjs" "$src"
 # The production patches web/build.sh also applies: layout fixes, the Files page look, Arabic.
 node "$here/../web/scripts/layout-fixes.mjs" "$src"
 node "$here/../web/scripts/files-look.mjs" "$src"
