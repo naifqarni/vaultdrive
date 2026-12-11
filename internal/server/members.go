@@ -1349,6 +1349,11 @@ func (s *Server) deleteMember(c *ctx) (J, error) {
 				`DELETE FROM address_settings WHERE address_id IN (SELECT id FROM addresses WHERE user_id=?)`,
 				`DELETE FROM addresses WHERE user_id=?`,
 				`DELETE FROM org_member_keys WHERE key_id IN (SELECT id FROM user_keys WHERE user_id=?)`,
+				// No recovery phrase either: a closed account must not open
+				// again, or its shares would count as the organization's
+				// (share_succession.go).
+				`DELETE FROM mnemonic_keys WHERE user_id=?`,
+				`DELETE FROM mnemonics WHERE user_id=?`,
 			} {
 				if _, err := tx.Exec(q, uid); err != nil {
 					return err

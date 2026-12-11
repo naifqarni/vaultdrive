@@ -61,7 +61,10 @@ longest.
 
 - An **organization administrator** may make any other candidate the
   manager, after confirming their password (the client's usual password
-  prompt). Never themselves: taking over needs two people.
+  prompt). Never themselves, not even when they are the first editor left:
+  they could get there by disabling the editors ranked above them. The list
+  does not offer administrators themselves. This stops an administrator
+  naming themselves; it cannot stop one who also controls another account.
 - The **first candidate** may make themselves the manager, but only once the
   holder was removed. A suspension or disablement may be lifted, so until
   then only an administrator decides to act.
@@ -114,7 +117,10 @@ Every succession is in the organization's audit log as
 `drive.share_succession`, written in the same transaction: the share, the
 member, the heir's user, their previous permissions, the holder and how the
 holder stood. Successions of one share are serialized (the share row is
-written first), so two people acting at once cannot both name an heir.
+written first), so two people acting at once cannot both name an heir. On
+Postgres, a change to the holder's or the heir's state at the same instant
+(an administrator enabling the holder again, say) is not serialized against
+a succession; the audit row shows what happened.
 
 The list leaves out a closed account's share that nobody could take over: it
 would only tell administrators who that person shared with. A shared drive
@@ -129,7 +135,9 @@ a new manager", with a choice of candidate and a confirmation.
 (`DELETE /core/v4/members/{id}` for an account the organization made).
 Removing the member takes the account out of the organization, so this
 column is what keeps that organization's administrators in charge of the
-shares the account held. It is set only for accounts the organization made:
+shares the account held. It counts only while the account stays closed
+(its name is still `deleted-<id>`), and closing an account also removes its
+recovery phrase, so it cannot be opened again through recovery. It is set only for accounts the organization made:
 a member who joined with their own account and was removed keeps it, with
 their shares. Accounts closed before this column existed belong to no
 organization, so their shares cannot be handed over.

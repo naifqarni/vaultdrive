@@ -23,7 +23,7 @@ package server
 //   - its shared drives, and shares of folders inside them, while their
 //     holder is suspended, disabled or removed;
 //   - the shares of an account the organization made and then closed
-//     (users.closed_org).
+//     (users.closed_org), while it stays closed.
 //
 // Never the personal drive of anyone still open: someone who joined with
 // their own account keeps their own files out of the organization's reach,
@@ -34,7 +34,8 @@ package server
 //
 //   - an administrator of the share's organization, for any other remaining
 //     editor of that organization, after confirming their password; never
-//     for themselves, so taking over needs two people;
+//     for themselves, not even when they are the first editor left (they
+//     could get there by disabling the editors ranked above them);
 //   - the remaining member with the highest role (editor, then the longest
 //     member), for themselves, only once the holder was removed: a
 //     suspension may be lifted, and only an administrator decides to act
@@ -100,7 +101,7 @@ func userState(q querier, userID, orgID string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if closed != "" || name == "deleted-"+userID {
+	if name == "deleted-"+userID {
 		return holderRemoved, nil
 	}
 	var state int
@@ -136,8 +137,9 @@ func loadOrphanShare(q querier, shareID string) (*orphanShare, error) {
 	var shareType int
 	var volOrg, volName, closed string
 	var volState int
+	// closed_org counts only while the account is still closed.
 	err := q.QueryRow(`SELECT s.volume_id, s.link_id, s.type, s.creator, v.user_id, v.org_id, v.name, v.state,
-			COALESCE(u.closed_org,''), (v.share_id=s.id)
+			CASE WHEN u.name='deleted-'||u.id THEN u.closed_org ELSE '' END, (v.share_id=s.id)
 		FROM shares s JOIN volumes v ON v.id=s.volume_id LEFT JOIN users u ON u.id=v.user_id WHERE s.id=?`, shareID).
 		Scan(&o.volumeID, &o.linkID, &shareType, &o.creator, &o.holderID, &volOrg, &volName, &volState, &closed, &o.drive)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -235,16 +237,30 @@ func loadOrphanShare(q querier, shareID string) (*orphanShare, error) {
 // so a share is described by its holder's address and, for a drive, the
 // drive's name.
 func (s *Server) listOrphanedShares(c *ctx) (J, error) {
-	org, err := c.requireOrgAdmin()
+	errAdmin := errf(http.StatusForbidden, codeNotAllowed, "Only organization administrators can do this")
+	if !s.planEnabled() || c.notGuest() != nil {
+		return nil, errAdmin
+	}
+	// findOrg, not orgOf: listing makes no organization of one.
+	org, err := s.findOrg(s.st.DB, c.userID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return J{"Shares": []J{}}, nil
+	}
 	if err != nil {
 		return nil, err
+	}
+	if org.role != memberRoleAdmin {
+		return nil, errAdmin
+	}
+	if st, err := userState(s.st.DB, c.userID, org.id); err != nil || st != holderActive {
+		return nil, errAdmin
 	}
 	// Shares whose holder is not active: suspended, disabled, closed, gone.
 	rows, err := s.st.DB.QueryContext(c.Context(), `SELECT s.id FROM shares s JOIN volumes v ON v.id=s.volume_id
 		LEFT JOIN users u ON u.id=v.user_id LEFT JOIN org_members om ON om.user_id=v.user_id
 		WHERE (v.org_id=? AND v.state=1 AND (s.type=? OR v.share_id=s.id)
 			AND (u.id IS NULL OR u.suspended<>0 OR u.closed_org<>'' OR om.state<>? OR om.org_id IS NULL OR om.org_id<>?))
-		OR (v.org_id='' AND s.type=? AND u.closed_org=?)
+		OR (v.org_id='' AND s.type=? AND u.closed_org=? AND u.name='deleted-'||u.id)
 		ORDER BY s.created, s.id`, org.id, shareStandard, memberStateEnabled, org.id, shareStandard, org.id)
 	if err != nil {
 		return nil, err
@@ -278,6 +294,10 @@ func (s *Server) listOrphanedShares(c *ctx) (J, error) {
 		}
 		cands := []J{}
 		for _, m := range o.candidates {
+			// An administrator never names themselves.
+			if m.userID == c.userID {
+				continue
+			}
 			cands = append(cands, J{"MemberID": m.memberID, "Email": m.email, "Permissions": m.perms, "InviteTime": m.created})
 		}
 		kind := "share"
@@ -367,11 +387,13 @@ func (s *Server) succeedShare(c *ctx) (J, error) {
 		}
 		selfTurn := heir == self && o.holderState == holderRemoved && heir == &o.candidates[0]
 		switch {
+		case heir == self && admin:
+			// Not even on their own turn: an administrator could make it
+			// their turn by disabling the editors ranked above them.
+			return errNotYourself
 		case selfTurn:
 		case !admin:
 			return errNotYourTurn
-		case heir == self:
-			return errNotYourself
 		default:
 			if !asked {
 				return errSuccessionPassword

@@ -97,6 +97,7 @@ func TestShareSuccessionAfterOwnerRemoved(t *testing.T) {
 		frank, "frank@example.test", 6, alice, "alice@example.test", 6)
 	shareB := newCarolShare(t, carol, st, v, root, "budget", erin, "erin@example.test", 4, dave, "dave@example.test", 6,
 		frank, "frank@example.test", 6)
+	shareC := newCarolShare(t, carol, st, v, root, "later", dave, "dave@example.test", 6)
 	m := func(share, who string) string { return memberIDOf(t, st, share, who+"@example.test") }
 	succ := func(share, member string) string {
 		return "/drive/v2/shares/" + share + "/members/" + member + "/succession"
@@ -137,11 +138,12 @@ func TestShareSuccessionAfterOwnerRemoved(t *testing.T) {
 	alice.ok("DELETE", "/core/v4/members/m-carol", nil)
 	got := orphaned(alice)
 	if s := got[shareA]; s == nil || s["Kind"] != "share" || s["HolderState"] != "removed" || s["HolderEmail"] != "carol@example.test" ||
-		len(candidates(t, s)) != 3 || candidates(t, s)[0] != "dave@example.test="+m(shareA, "dave") ||
-		candidates(t, s)[1] != "frank@example.test="+m(shareA, "frank") || candidates(t, s)[2] != "alice@example.test="+m(shareA, "alice") {
+		len(candidates(t, s)) != 2 || candidates(t, s)[0] != "dave@example.test="+m(shareA, "dave") ||
+		candidates(t, s)[1] != "frank@example.test="+m(shareA, "frank") {
 		t.Fatalf("orphaned shares once carol was removed: %v", got)
 	}
-	if got := orphaned(bob); got[shareA] == nil || got[shareB] == nil {
+	// Another administrator is offered alice too; nobody is offered themselves.
+	if got := orphaned(bob); got[shareA] == nil || got[shareB] == nil || len(candidates(t, got[shareA])) != 3 {
 		t.Fatalf("another administrator's list: %v", got)
 	}
 	if got := orphaned(mallory); len(got) != 0 {
@@ -156,7 +158,21 @@ func TestShareSuccessionAfterOwnerRemoved(t *testing.T) {
 	dave.refused("POST", succ(shareA, "not-a-member"), nil, 422, 2011)
 	mallory.refused("POST", succ(shareA, m(shareA, "dave")), nil, 422, 2501)
 	alice.refused("POST", succ(shareA, m(shareA, "alice")), nil, 403, 2011) // never for themselves
-	bob.refused("POST", succ(shareA, m(shareA, "frank")), nil, 403, 9101)   // the password first
+	// Not even on their own turn, which they could bring about by
+	// disabling the editors ranked above them.
+	alice.ok("PUT", "/core/v4/members/m-dave/disable", nil)
+	alice.ok("PUT", "/core/v4/members/m-frank/disable", nil)
+	alice.refused("POST", succ(shareA, m(shareA, "alice")), alice.proof("correct horse"), 403, 2011)
+	alice.ok("PUT", "/core/v4/members/m-dave/enable", nil)
+	alice.ok("PUT", "/core/v4/members/m-frank/enable", nil)
+	for _, who := range []**client{&dave, &frank} { // disabling ended their sessions
+		name := map[**client]string{&dave: "dave", &frank: "frank"}[who]
+		*who = alice.as("", "")
+		if status, res := (*who).login(name, "correct horse"); status != 200 {
+			t.Fatalf("login %s: %v", name, res)
+		}
+	}
+	bob.refused("POST", succ(shareA, m(shareA, "frank")), nil, 403, 9101) // the password first
 	if res := bob.ok("POST", succ(shareA, m(shareA, "frank")), bob.proof("correct horse")); res["Permissions"].(float64) != 22 {
 		t.Fatalf("succession: %v", res)
 	}
@@ -176,8 +192,30 @@ func TestShareSuccessionAfterOwnerRemoved(t *testing.T) {
 	}
 	dave.ok("PUT", "/drive/v2/shares/"+shareB+"/members/"+m(shareB, "erin"), J{"Permissions": 6})
 	frank.refused("POST", succ(shareB, m(shareB, "frank")), nil, 422, 2011)
-	if got := orphaned(alice); len(got) != 0 {
+	if got := orphaned(alice); len(got) != 1 || got[shareC] == nil {
 		t.Fatalf("orphaned shares after succession: %v", got)
+	}
+
+	// A closed account that somehow opened again is nobody's to take over.
+	var carolID string
+	if err := st.DB.QueryRow(`SELECT id FROM users WHERE name LIKE 'deleted-%' AND closed_org=?`, orgID).Scan(&carolID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.DB.Exec(`UPDATE users SET name='carol2' WHERE id=?`, carolID); err != nil {
+		t.Fatal(err)
+	}
+	if got := orphaned(alice); got[shareC] != nil {
+		t.Fatalf("a reopened account's shares are listed: %v", got)
+	}
+	dave.refused("POST", succ(shareC, m(shareC, "dave")), nil, 422, 2501)
+	if _, err := st.DB.Exec(`UPDATE users SET name='deleted-'||id WHERE id=?`, carolID); err != nil {
+		t.Fatal(err)
+	}
+	// Closing it also took its recovery phrase, the way back in.
+	var phrases int
+	st.DB.QueryRow(`SELECT COUNT(*) FROM mnemonics WHERE user_id=?`, carolID).Scan(&phrases)
+	if phrases != 0 {
+		t.Fatal("a closed account kept its recovery phrase")
 	}
 
 	// Each succession is in the organization's audit log, with the heir,
