@@ -16,40 +16,62 @@ import (
 // so one file works for both a plain install and docker compose's env_file.
 
 // configKeys are the names the config file may set. Anything else is an
-// error, so that a typo does not silently fall back to a default.
+// error, so that a typo does not silently fall back to a default. Every setting
+// the server reads is here (TestEverySettingIsKnownAndDocumented), except
+// VAULTDRIVE_CONFIG and VAULTDRIVE_PASSWORD, which a config file may not set.
 var configKeys = map[string]bool{
-	"VAULTDRIVE_DATA":                   true,
-	"VAULTDRIVE_LISTEN":                 true,
-	"VAULTDRIVE_PUBLIC_URL":             true,
-	"VAULTDRIVE_ALLOW_SIGNUP":           true,
-	"VAULTDRIVE_SIGNUP_QUOTA_GB":        true,
-	"VAULTDRIVE_DOMAIN":                 true,
-	"VAULTDRIVE_QUOTA_GB":               true,
-	"VAULTDRIVE_MAX_FOLDER_CHILDREN":    true,
-	"VAULTDRIVE_MAX_FOLDER_DEPTH":       true,
-	"VAULTDRIVE_DRAFT_TTL":              true,
-	"VAULTDRIVE_GC_INTERVAL":            true,
-	"VAULTDRIVE_TRUSTED_PROXIES":        true,
-	"VAULTDRIVE_RATE_LIMIT":             true,
-	"VAULTDRIVE_SESSION_MAX_AGE":        true,
-	"VAULTDRIVE_MAX_LINKS":              true,
-	"VAULTDRIVE_SESSION_RECOVERY_DELAY": true,
-	"VAULTDRIVE_PLAN":                   true,
-	"VAULTDRIVE_PLAN_MAX_MEMBERS":       true,
-	"VAULTDRIVE_ORG_QUOTA_GB":           true,
-	"VAULTDRIVE_SMTP_HOST":              true,
-	"VAULTDRIVE_SMTP_PORT":              true,
-	"VAULTDRIVE_SMTP_USERNAME":          true,
-	"VAULTDRIVE_SMTP_PASSWORD":          true,
-	"VAULTDRIVE_SMTP_FROM":              true,
-	"VAULTDRIVE_SMTP_SECURITY":          true,
-	"VAULTDRIVE_BRAND_NAME":             true,
-	"VAULTDRIVE_ADMIN_ADDR":             true,
-	"VAULTDRIVE_ADMIN_TOKEN":            true,
-	"VAULTDRIVE_ADMIN_HOST":             true, // used by the Caddyfile, ignored by the server
-	"VAULTDRIVE_HOST":                   true, // used by the Caddyfile, ignored by the server
-	"VAULTDRIVE_APPS_DOMAIN":            true, // used by web/Caddyfile, ignored by the server
-	"VAULTDRIVE_DOCS_RTS_HOST":          true, // used by the Caddyfile, ignored by the server
+	"VAULTDRIVE_DATA":                    true,
+	"VAULTDRIVE_LISTEN":                  true,
+	"VAULTDRIVE_PUBLIC_URL":              true,
+	"VAULTDRIVE_ALLOW_SIGNUP":            true,
+	"VAULTDRIVE_SIGNUP_QUOTA_GB":         true,
+	"VAULTDRIVE_DOMAIN":                  true,
+	"VAULTDRIVE_QUOTA_GB":                true,
+	"VAULTDRIVE_MAX_FOLDER_CHILDREN":     true,
+	"VAULTDRIVE_MAX_FOLDER_DEPTH":        true,
+	"VAULTDRIVE_DRAFT_TTL":               true,
+	"VAULTDRIVE_GC_INTERVAL":             true,
+	"VAULTDRIVE_TRUSTED_PROXIES":         true,
+	"VAULTDRIVE_RATE_LIMIT":              true,
+	"VAULTDRIVE_SESSION_MAX_AGE":         true,
+	"VAULTDRIVE_MAX_LINKS":               true,
+	"VAULTDRIVE_SESSION_RECOVERY_DELAY":  true,
+	"VAULTDRIVE_PLAN":                    true,
+	"VAULTDRIVE_PLAN_MAX_MEMBERS":        true,
+	"VAULTDRIVE_ORG_QUOTA_GB":            true,
+	"VAULTDRIVE_SMTP_HOST":               true,
+	"VAULTDRIVE_SMTP_PORT":               true,
+	"VAULTDRIVE_SMTP_USERNAME":           true,
+	"VAULTDRIVE_SMTP_PASSWORD":           true,
+	"VAULTDRIVE_SMTP_FROM":               true,
+	"VAULTDRIVE_SMTP_SECURITY":           true,
+	"VAULTDRIVE_BRAND_NAME":              true,
+	"VAULTDRIVE_ADMIN_ADDR":              true,
+	"VAULTDRIVE_ADMIN_TOKEN":             true,
+	"VAULTDRIVE_DB":                      true,
+	"VAULTDRIVE_BLOCKS":                  true,
+	"VAULTDRIVE_S3_ACCESS_KEY_ID":        true,
+	"VAULTDRIVE_S3_SECRET_ACCESS_KEY":    true,
+	"VAULTDRIVE_AUDIT_RETENTION":         true,
+	"VAULTDRIVE_ACTIVITY_RETENTION":      true,
+	"VAULTDRIVE_TENANT_RATE_LIMIT":       true,
+	"VAULTDRIVE_SESSION_RATE_LIMIT":      true,
+	"VAULTDRIVE_MEMBER_ADDRESSES":        true,
+	"VAULTDRIVE_INVITED_USERS":           true,
+	"VAULTDRIVE_NEXTCLOUD_URL":           true,
+	"VAULTDRIVE_NEXTCLOUD_UPSTREAMS":     true,
+	"VAULTDRIVE_NEXTCLOUD_ALLOW_PRIVATE": true,
+	"VAULTDRIVE_NEXTCLOUD_DEMO_LOGIN":    true,
+	"VAULTDRIVE_NEXTCLOUD_DEMO_PASSWORD": true,
+	"VAULTDRIVE_LOG_FORMAT":              true,
+	"VAULTDRIVE_ACCESS_LOG":              true,
+	"VAULTDRIVE_METRICS_ADDR":            true,
+	"VAULTDRIVE_ALERT_EMAIL":             true,
+	"VAULTDRIVE_ALERT_TOKEN":             true,
+	"VAULTDRIVE_ADMIN_HOST":              true, // used by the Caddyfile, ignored by the server
+	"VAULTDRIVE_HOST":                    true, // used by the Caddyfile, ignored by the server
+	"VAULTDRIVE_APPS_DOMAIN":             true, // used by web/Caddyfile, ignored by the server
+	"VAULTDRIVE_DOCS_RTS_HOST":           true, // used by the Caddyfile, ignored by the server
 }
 
 // configPath returns the config file named by -config in args, or by

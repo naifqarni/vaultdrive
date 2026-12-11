@@ -209,6 +209,28 @@ jobs:
         if: always()
         run: docker logs vd || true
 
+  onprem:
+    name: on-premises installer and Helm chart
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: shellcheck
+        run: shellcheck -S warning deploy/onprem/install.sh deploy/onprem/vaultdrivectl deploy/onprem/bundle.sh deploy/onprem/ci-smoke.sh
+      - name: Install, health checks, backup, re-run and a certificate change
+        # docs/install.md, "Testing an install". The .test hosts resolve through --resolve.
+        run: deploy/onprem/ci-smoke.sh
+      - uses: azure/setup-helm@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: Helm chart lints and renders valid Kubernetes objects
+        run: |
+          go install github.com/yannh/kubeconform/cmd/kubeconform@v0.7.0
+          helm lint deploy/helm/vaultdrive
+          helm template t deploy/helm/vaultdrive --set domain=example.com \
+            --set database.url=postgres://u:p@db/vaultdrive --set smtp.host=smtp.example.com --set smtp.password=x \
+            | "$(go env GOPATH)/bin/kubeconform" -strict -summary
+
   monitoring:
     name: monitoring config (promtool, amtool)
     runs-on: ubuntu-latest

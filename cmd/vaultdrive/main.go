@@ -42,6 +42,7 @@ const usage = `Usage:
   vaultdrive migrate     [-config FILE] [-data DIR] [-db URL] [-apply]
   vaultdrive mail-test   [-config FILE] -to ADDRESS
   vaultdrive healthcheck [-url URL]
+  vaultdrive version
 
 Every flag can also be set with an environment variable named VAULTDRIVE_
 plus the flag name in capitals with dashes as underscores (-public-url is
@@ -95,6 +96,8 @@ func main() {
 		err = mailTest(os.Args[2:])
 	case os.Args[1] == "healthcheck":
 		err = healthcheck(os.Args[2:])
+	case os.Args[1] == "version" || os.Args[1] == "-version" || os.Args[1] == "--version":
+		fmt.Println(server.Version)
 	default:
 		fmt.Fprint(os.Stderr, usage)
 		os.Exit(2)

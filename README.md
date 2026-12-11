@@ -96,14 +96,16 @@ docker compose up -d --build
 docker compose exec vaultdrive vaultdrive user add -name alice -email alice@example.com
 ```
 
+For an organization's own servers, including machines without internet access and Kubernetes, use the on-premises bundle instead: `install.sh` checks the machine, generates the secrets, sets up certificates (public ACME, your own certificate, an internal ACME server or a private CA), starts Proton's web apps with the server and checks every host. [docs/install.md](docs/install.md) is the installation and operations guide, [docs/configuration.md](docs/configuration.md) lists every setting and [docs/sizing.md](docs/sizing.md) says how big a machine to use. The Helm chart is in `deploy/helm/vaultdrive`.
+
 [docs/self-hosting.md](docs/self-hosting.md) covers every setting (flags, environment variables or a config file), accounts, the web apps, backups and upgrades (the database schema migrates itself, after a backup copy; see [docs/storage.md](docs/storage.md)). [docs/contacts-and-teams.md](docs/contacts-and-teams.md) explains how colleagues show up as contacts and how teams work.
 
 ## Layout
 
 | Path | What it is |
 |---|---|
-| `cmd/vaultdrive` | The server binary and its `user add`, `backup` and `healthcheck` commands |
-| `deploy/` | Docker Compose stack, Caddyfile and example config |
+| `cmd/vaultdrive` | The server binary and its `user add`, `backup`, `healthcheck` and `version` commands |
+| `deploy/` | Docker Compose stack, Caddyfile and example config; `deploy/onprem` the on-premises bundle (`install.sh`, `vaultdrivectl`, offline bundles), `deploy/helm/vaultdrive` the Helm chart |
 | `internal/server` | HTTP API, by part: accounts and sessions (`core.go`, `account_*.go`), organizations (`organizations.go`, `members.go`, `org_*.go`), Drive (`drive.go`, `files.go`, `photos.go`), sharing (`sharing.go`, `public.go`), Docs (`docs*.go`), office co-editing (`office.go`), activity and audit (`activity*.go`, `audit.go`), email (`mail_outbox.go`, `notify.go`), the operator panel (`admin.go`) and monitoring (`monitor.go`) |
 | `internal/rts` | The Proton Docs real-time relay: protobuf framing, connection tokens, rooms |
 | `internal/officerelay` | The office co-editing relay: orders and forwards the editors' encrypted messages, in memory |
