@@ -108,7 +108,7 @@ for (const file of files) {
 //    The look ("Seal"): a flat accent tile with a white keyhole for Drive, and the same tile with a
 //    page, a grid or a person for the other apps. The wordmark is Manrope, outlined into paths
 //    (brand-wordmark.json) so it does not depend on the fonts the browser has.
-const accent = '#2563EB'; // the brand's blue
+const accent = '#2F64D6'; // the brand's blue, a little softer than pure #2563EB
 const glyphs = {
     drive: {
         from: accent,
@@ -118,7 +118,7 @@ const glyphs = {
     docs: {
         from: accent,
         to: accent,
-        body: `<path d="M11 7.5h9.5l5.5 5.5v15.5H11z" fill="#fff" /><path d="M20.5 7.5V13H26" fill="#CFE0FC" /><path d="M14 17.5h8M14 21h8M14 24.5h5" stroke="${accent}" strokeWidth="1.8" strokeLinecap="round" />`,
+        body: `<path d="M11 7.5h9.5l5.5 5.5v15.5H11z" fill="#fff" /><path d="M20.5 7.5V13H26" fill="#DCE6FB" /><path d="M14 17.5h8M14 21h8M14 24.5h5" stroke="${accent}" strokeWidth="1.8" strokeLinecap="round" />`,
     },
     sheets: {
         from: accent,
