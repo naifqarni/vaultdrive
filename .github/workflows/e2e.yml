@@ -198,7 +198,7 @@ jobs:
         working-directory: e2e
         run: |
           npm ci
-          npx playwright install --with-deps --no-shell chromium
+          npx playwright install --with-deps chromium
       - name: Start Nextcloud
         if: matrix.nextcloud
         run: |
@@ -272,7 +272,7 @@ jobs:
         working-directory: e2e
         run: |
           npm ci
-          npx playwright install --with-deps --no-shell chromium
+          npx playwright install --with-deps chromium
       - run: e2e/scripts/ci-run.sh upload-speed
       - name: Summary
         if: always()
