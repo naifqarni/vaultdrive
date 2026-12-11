@@ -10,7 +10,7 @@ require (
 	github.com/ProtonMail/go-srp v0.0.7
 	github.com/ProtonMail/gopenpgp/v2 v2.11.1
 	github.com/ProtonMail/gopenpgp/v3 v3.5.2
-	github.com/cloudflare/circl v1.6.3
+	github.com/cloudflare/circl v1.6.5
 	github.com/coder/websocket v1.8.16
 	github.com/fxamacker/cbor/v2 v2.10.0
 	github.com/hablullah/go-hijri v1.0.2
@@ -18,7 +18,7 @@ require (
 	github.com/johannesboyne/gofakes3 v1.4.0
 	github.com/minio/minio-go/v7 v7.4.1
 	github.com/rickar/cal/v2 v2.1.36
-	golang.org/x/sys v0.49.0
+	golang.org/x/sys v0.51.0
 	modernc.org/sqlite v1.64.0
 )
 
