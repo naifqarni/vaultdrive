@@ -96,3 +96,47 @@ func TestChatElementConfig(t *testing.T) {
 		t.Error("vaultdrive-signin.js: Element's mobile redirect is not skipped")
 	}
 }
+
+// The chat and Keycloak backup scripts (docs/backup-drill.md) must not read
+// the script's own stdin through docker exec, or a script piped in over ssh stops
+// after the database dump without an error.
+func TestBackupScriptsKeepStdin(t *testing.T) {
+	for _, name := range []string{"chat/scripts/backup.sh", "chat/scripts/restore.sh", "keycloak/backup.sh", "keycloak/restore.sh"} {
+		b, err := os.ReadFile(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		s := string(b)
+		if !strings.HasPrefix(s, "#!/bin/sh\n") || !strings.Contains(s, "set -eu") {
+			t.Errorf("%s: want a POSIX sh script with set -eu", name)
+		}
+		for _, line := range strings.Split(s, "\n") {
+			l := strings.TrimSpace(line)
+			if strings.HasPrefix(l, "#") || !strings.Contains(l, "docker ") || !strings.Contains(l, " exec ") || strings.Contains(l, "()") {
+				continue
+			}
+			if !strings.Contains(l, "<") {
+				t.Errorf("%s: %q reads stdin; give it < /dev/null or the input file", name, l)
+			}
+		}
+	}
+	b := readChat(t, "scripts/backup.sh")
+	for _, want := range []string{"pg_dump", "data.tar", "chat.env", "SHA256SUMS"} {
+		if !strings.Contains(b, want) {
+			t.Errorf("backup.sh does not write %s", want)
+		}
+	}
+	// A test restore must never fall back to the live Keycloak database.
+	if r := readFile(t, "keycloak/restore.sh"); !strings.Contains(r, "${KC_DB_CONTAINER:?") {
+		t.Error("keycloak/restore.sh must require KC_DB_CONTAINER, with no default")
+	}
+}
+
+func readFile(t *testing.T, name string) string {
+	t.Helper()
+	b, err := os.ReadFile(name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(b)
+}

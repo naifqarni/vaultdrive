@@ -456,6 +456,11 @@ a fresh directory now and then.
 To also keep certificates, back up the `caddy-data` volume; Caddy can always get new ones, so
 it is optional.
 
+With Conversations (deploy/chat), back up chat too: `deploy/chat/scripts/backup.sh DIR` saves its
+database, signing key, media and `.env`, and `scripts/restore.sh DIR` puts them back. A tested
+runbook for both, with a test restore beside a live server and measured restore times, is in
+[backup-drill.md](backup-drill.md).
+
 ### Restore
 
 ```sh
