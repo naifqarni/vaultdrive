@@ -141,6 +141,20 @@ export const handleOnboarding = async (page: Page, { keepNextcloudPrompt = false
             }
             await page.waitForTimeout(300);
         }
+        if (!(await modal.isVisible().catch(() => false))) {
+            return;
+        }
+        // Still there after its last step. Proton's dialogs leave the page only when their closing
+        // animation ends, and a window that is not in front may not play it: bring it forward.
+        await page.bringToFront();
+        if (await modal.waitFor({ state: 'hidden', timeout: 10_000 }).then(() => true, () => false)) {
+            return;
+        }
+        // Say what it shows, so the CI log has it, then load the page again: it was marked seen
+        // when its last step was pressed, so it does not come back.
+        const text = (await modal.innerText().catch(() => '')).replace(/\s+/g, ' ').slice(0, 300);
+        console.warn(`welcome dialog still shown after its last step on ${page.url()}: ${text}`);
+        await page.reload();
     });
 };
 
