@@ -180,6 +180,10 @@ func (c *ctx) document(want int) (*docAccess, error) {
 	}
 	if l.State != stateActive {
 		perms &= permRead // a trashed document opens read-only
+	} else if trashed, err := underTrashedFolder(s.st.DB, volumeID, l.ID); err != nil {
+		return nil, err
+	} else if trashed {
+		perms &= permRead // and so does one in a trashed folder
 	}
 	if perms&want != want {
 		return nil, errf(http.StatusUnprocessableEntity, codeNotAllowed, "You do not have permission to do this")
@@ -231,6 +235,11 @@ func (b docsBackend) AddUpdates(d rts.Doc, updates [][]byte) error {
 			return err
 		}
 		if n == 0 {
+			return errNotFound
+		}
+		if trashed, err := underTrashedFolder(tx, d.VolumeID, d.LinkID); err != nil {
+			return err
+		} else if trashed {
 			return errNotFound
 		}
 		// Readers page by update ID, so one document's updates commit in
@@ -571,6 +580,7 @@ func (s *Server) realtimeConnect(w http.ResponseWriter, r *http.Request) {
 
 // recentDocuments lists the documents the user opened, newest first, with the
 // share they reach each one through and its ancestors up to that share's root.
+// Documents in the trash, or in a trashed folder, are left out.
 func (s *Server) recentDocuments(c *ctx) (J, error) {
 	rows, err := s.st.DB.Query(`SELECT r.volume_id, r.link_id, r.last_open FROM doc_recents r
 		JOIN links l ON l.volume_id=r.volume_id AND l.id=r.link_id AND l.state=?
@@ -604,6 +614,11 @@ func (s *Server) recentDocuments(c *ctx) (J, error) {
 		if p, err := a.perms(s.st.DB, r.linkID); err != nil || p == 0 {
 			continue
 		}
+		if trashed, err := underTrashedFolder(s.st.DB, r.volumeID, r.linkID); err != nil {
+			return nil, err
+		} else if trashed {
+			continue // kept: restoring the folder brings it back
+		}
 		shareID, ancestors, err := s.docContext(a, r.linkID)
 		if err != nil {
 			return nil, err
@@ -612,6 +627,19 @@ func (s *Server) recentDocuments(c *ctx) (J, error) {
 			"ContextShareID": shareID, "AncestorIDs": ancestors})
 	}
 	return J{"RecentDocuments": out}, nil
+}
+
+// underTrashedFolder reports whether one of the folders above a link is
+// trashed. Trashing a folder marks only the folder, but what is inside it is
+// in the trash with it.
+func underTrashedFolder(q querier, volumeID, linkID string) (bool, error) {
+	var n int
+	err := q.QueryRow(`WITH RECURSIVE up(id, d) AS (
+		SELECT parent_id, 0 FROM links WHERE volume_id=?1 AND id=?2
+		UNION ALL SELECT l.parent_id, up.d+1 FROM links l JOIN up ON l.id=up.id WHERE l.volume_id=?1 AND up.d<1000)
+		SELECT COUNT(*) FROM links WHERE volume_id=?1 AND state=?3 AND id IN (SELECT id FROM up)`,
+		volumeID, linkID, stateTrashed).Scan(&n)
+	return n > 0, err
 }
 
 // docContext finds the share through which the caller reaches a link and the
