@@ -18,6 +18,15 @@ vaultdrive user add -db 'postgres://...' -name alice -email alice@example.com
 
 The schema is created and migrated on start, like SQLite's (see [Schema migrations](#schema-migrations)). It uses a case-insensitive ICU collation (`CREATE COLLATION nocase`), which needs a Postgres built with ICU (the official images and most distributions are). No extensions or superuser rights are needed; the user needs `CREATE` on its schema. Use `search_path` in the URL to put the tables in a schema other than `public`.
 
+Organizations are kept apart by row-level security as well (architecture.md, section 3a). On start the server creates a role named after its user with `_rls` added (no login, no `BYPASSRLS`), grants it to itself, and sets up the policies. That needs `CREATEROLE`, or an administrator who runs once:
+
+```sql
+CREATE ROLE vault_rls NOLOGIN NOBYPASSRLS;  -- vault: the server's database user
+GRANT vault_rls TO vault;
+```
+
+Without either, the server starts with a warning in its log, and keeps organizations apart with the scope check alone. The log line gives the exact statements for your user.
+
 Notes:
 
 - Transactions run concurrently at READ COMMITTED; see "Transactions" below. Statements outside a transaction run concurrently too.
@@ -197,7 +206,7 @@ The mirror costs about 15% of block throughput when both stores share one disk (
 
 ## Writing SQL that runs on both
 
-Handlers write SQLite SQL against `Store.DB`. On Postgres, the driver in `internal/store/postgres.go` translates each statement: `?` and `?N` placeholders, `INSERT OR IGNORE`, `INSERT OR REPLACE` (as an upsert on the primary key), `LIKE` (as a case-insensitive `ILIKE`), and the two-argument `MAX(a, b)`/`MIN(a, b)`. Each migration gets `BIGINT` for `INTEGER`, `BYTEA` for `BLOB`, identity columns for `AUTOINCREMENT`, and a `rowid` identity column on every table. Beyond that, keep to SQL both databases share:
+Handlers write SQLite SQL against `c.db()` (the request's `Store.DB` with its organization scope); a statement on drive data without a scope fails with `store.ErrNoScope` (`internal/store/scope.go`). On Postgres, the driver in `internal/store/postgres.go` translates each statement: `?` and `?N` placeholders, `INSERT OR IGNORE`, `INSERT OR REPLACE` (as an upsert on the primary key), `LIKE` (as a case-insensitive `ILIKE`), and the two-argument `MAX(a, b)`/`MIN(a, b)`. Each migration gets `BIGINT` for `INTEGER`, `BYTEA` for `BLOB`, identity columns for `AUTOINCREMENT`, and a `rowid` identity column on every table. Beyond that, keep to SQL both databases share:
 
 - Qualify columns in `ON CONFLICT ... DO UPDATE SET` with the table name when the right-hand side names them (`MAX(t.col, excluded.col)`).
 - `INSERT OR REPLACE` needs a column list, and replaces only on a primary-key conflict on Postgres; prefer `ON CONFLICT(...) DO UPDATE`.
@@ -208,7 +217,7 @@ Handlers write SQLite SQL against `Store.DB`. On Postgres, the driver in `intern
 
 | Variable | Effect |
 |---|---|
-| `VAULTDRIVE_TEST_POSTGRES=postgres://...` | metadata on Postgres; each test uses a fresh schema, dropped afterwards |
+| `VAULTDRIVE_TEST_POSTGRES=postgres://...` | metadata on Postgres; each test uses a fresh schema, dropped afterwards. The user needs `CREATEROLE` (or the `_rls` role granted, see above) for the row-level security test |
 | `VAULTDRIVE_TEST_S3=fake` | blocks in an in-process fake S3 (no service needed) |
 | `VAULTDRIVE_TEST_S3=mirror` | blocks mirrored to a local directory and the in-process fake S3 |
 | `VAULTDRIVE_TEST_S3=s3://...` | blocks in a real bucket, with `VAULTDRIVE_S3_*` credentials; each test uses its own key prefix |

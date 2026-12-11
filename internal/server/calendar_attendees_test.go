@@ -43,15 +43,15 @@ func attendeeUsers(t *testing.T) (st *store.Store, users map[string]*client, cal
 	giveOrgKey(t, users["dave"], "password dave", "Partner")
 	tenant := func(name string) string {
 		var id string
-		if err := st.DB.QueryRow(`SELECT tenant_id FROM users WHERE name=?`, name).Scan(&id); err != nil {
+		if err := st.SystemQ("test").QueryRow(`SELECT tenant_id FROM users WHERE name=?`, name).Scan(&id); err != nil {
 			t.Fatal(err)
 		}
 		return id
 	}
-	if _, err := st.DB.Exec(`UPDATE users SET tenant_id=? WHERE name='bob'`, tenant("alice")); err != nil {
+	if _, err := st.SystemQ("test").Exec(`UPDATE users SET tenant_id=? WHERE name='bob'`, tenant("alice")); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := st.DB.Exec(`INSERT INTO org_links(id,org_a,org_b,state,created) VALUES('link-att',?,?,2,1)`, tenant("alice"), tenant("dave")); err != nil {
+	if _, err := st.SystemQ("test").Exec(`INSERT INTO org_links(id,org_a,org_b,state,created) VALUES('link-att',?,?,2,1)`, tenant("alice"), tenant("dave")); err != nil {
 		t.Fatal(err)
 	}
 	for name, c := range users {
@@ -140,7 +140,7 @@ func TestCalendarAttendeesInvitations(t *testing.T) {
 		t.Fatalf("mallory (unlinked organization) has %d events", n)
 	}
 	var created int
-	if err := st.DB.QueryRow(`SELECT COUNT(*) FROM calendar_model_events WHERE calendar_id=? AND object_id=? AND action=1`, cals["bob"], cpID).Scan(&created); err != nil || created != 1 {
+	if err := st.SystemQ("test").QueryRow(`SELECT COUNT(*) FROM calendar_model_events WHERE calendar_id=? AND object_id=? AND action=1`, cals["bob"], cpID).Scan(&created); err != nil || created != 1 {
 		t.Fatalf("bob's calendar loop: %d %v", created, err)
 	}
 
@@ -248,7 +248,7 @@ func TestCalendarAttendeesInvitations(t *testing.T) {
 		t.Fatalf("bob still has %d events after the cancellation", n)
 	}
 	var left int
-	if err := st.DB.QueryRow(`SELECT (SELECT COUNT(*) FROM calendar_event_attendees WHERE shared_event_id=?1) +
+	if err := st.SystemQ("test").QueryRow(`SELECT (SELECT COUNT(*) FROM calendar_event_attendees WHERE shared_event_id=?1) +
 		(SELECT COUNT(*) FROM calendar_shared_events WHERE shared_event_id=?1)`, sharedID).Scan(&left); err != nil || left != 0 {
 		t.Fatalf("rows left: %d %v", left, err)
 	}

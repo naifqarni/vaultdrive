@@ -43,6 +43,8 @@ const mirrorSyncPage = 1000
 // row names are left to the garbage collector.
 func SyncMirror(ctx context.Context, st *store.Store, m *blobstore.Mirror, opt blobstore.RepairOptions, log *slog.Logger) (MirrorSyncStats, error) {
 	var stats MirrorSyncStats
+	// The sync covers every organization's blocks.
+	ctx = store.System(ctx, "mirrored block store sync")
 	if log == nil {
 		log = slog.New(slog.DiscardHandler)
 	}

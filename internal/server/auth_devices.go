@@ -125,7 +125,7 @@ func validDeviceCiphertext(v string) bool {
 }
 
 func (s *Server) listAuthDevices(c *ctx) (J, error) {
-	rows, err := s.st.DB.QueryContext(c.Context(), `SELECT `+authDeviceColumns+` FROM auth_devices WHERE user_id=? ORDER BY created, id`, c.userID)
+	rows, err := c.db().QueryContext(c.Context(), `SELECT `+authDeviceColumns+` FROM auth_devices WHERE user_id=? ORDER BY created, id`, c.userID)
 	if err != nil {
 		return nil, err
 	}
@@ -142,7 +142,7 @@ func (s *Server) listAuthDevices(c *ctx) (J, error) {
 }
 
 func (s *Server) getAuthDevice(c *ctx) (J, error) {
-	d, err := ownAuthDevice(s.st.DB, c.userID, c.r.PathValue("deviceId"))
+	d, err := ownAuthDevice(c.db(), c.userID, c.r.PathValue("deviceId"))
 	if err != nil {
 		return nil, err
 	}
@@ -274,7 +274,7 @@ func (s *Server) associateAuthDevice(c *ctx) (J, error) {
 	if err := c.body(&req); err != nil {
 		return nil, err
 	}
-	d, err := ownAuthDevice(s.st.DB, c.userID, c.r.PathValue("deviceId"))
+	d, err := ownAuthDevice(c.db(), c.userID, c.r.PathValue("deviceId"))
 	if err != nil {
 		return nil, err
 	}
@@ -286,12 +286,12 @@ func (s *Server) associateAuthDevice(c *ctx) (J, error) {
 		return nil, errf(http.StatusUnprocessableEntity, codeAuthDeviceRejected, "This device was rejected")
 	case d.state != authDeviceActive || !d.secret.Valid:
 		// Still seen, so the member's other devices show it as waiting.
-		if _, err := s.st.DB.ExecContext(c.Context(), `UPDATE auth_devices SET last_activity=?, session_uid=? WHERE id=?`, store.Now(), c.uid, d.id); err != nil {
+		if _, err := c.db().ExecContext(c.Context(), `UPDATE auth_devices SET last_activity=?, session_uid=? WHERE id=?`, store.Now(), c.uid, d.id); err != nil {
 			return nil, err
 		}
 		return nil, errf(http.StatusUnprocessableEntity, codeAuthDeviceNotActive, "This device is not active yet")
 	}
-	if _, err := s.st.DB.ExecContext(c.Context(), `UPDATE auth_devices SET last_activity=?, session_uid=? WHERE id=?`, store.Now(), c.uid, d.id); err != nil {
+	if _, err := c.db().ExecContext(c.Context(), `UPDATE auth_devices SET last_activity=?, session_uid=? WHERE id=?`, store.Now(), c.uid, d.id); err != nil {
 		return nil, err
 	}
 	return J{"AuthDevice": J{"ID": d.id, "EncryptedSecret": d.secret.String}}, nil
@@ -327,11 +327,11 @@ func (s *Server) askAdminForAuthDevice(c *ctx) (J, error) {
 }
 
 func (s *Server) rejectAuthDevice(c *ctx) (J, error) {
-	d, err := ownAuthDevice(s.st.DB, c.userID, c.r.PathValue("deviceId"))
+	d, err := ownAuthDevice(c.db(), c.userID, c.r.PathValue("deviceId"))
 	if err != nil {
 		return nil, err
 	}
-	if err := rejectDevice(s.st.DB, d.id); err != nil {
+	if err := rejectDevice(c.db(), d.id); err != nil {
 		return nil, err
 	}
 	return J{}, nil
@@ -346,7 +346,7 @@ func rejectDevice(q querier, id string) error {
 }
 
 func (s *Server) deleteAuthDevice(c *ctx) (J, error) {
-	res, err := s.st.DB.ExecContext(c.Context(), `DELETE FROM auth_devices WHERE id=? AND user_id=?`, c.r.PathValue("deviceId"), c.userID)
+	res, err := c.db().ExecContext(c.Context(), `DELETE FROM auth_devices WHERE id=? AND user_id=?`, c.r.PathValue("deviceId"), c.userID)
 	if err != nil {
 		return nil, err
 	}
@@ -358,7 +358,7 @@ func (s *Server) deleteAuthDevice(c *ctx) (J, error) {
 
 // deleteOtherAuthDevices keeps only the device this session uses.
 func (s *Server) deleteOtherAuthDevices(c *ctx) (J, error) {
-	if _, err := s.st.DB.ExecContext(c.Context(), `DELETE FROM auth_devices WHERE user_id=? AND session_uid<>?`, c.userID, c.uid); err != nil {
+	if _, err := c.db().ExecContext(c.Context(), `DELETE FROM auth_devices WHERE user_id=? AND session_uid<>?`, c.userID, c.uid); err != nil {
 		return nil, err
 	}
 	return J{}, nil
@@ -410,14 +410,14 @@ func (s *Server) pendingMemberAuthDevices(c *ctx) (J, error) {
 	if !s.planEnabled() {
 		return J{"MemberAuthDevices": out}, nil
 	}
-	org, err := s.orgOf(s.st.DB, c.userID)
+	org, err := s.orgOf(c.db(), c.userID)
 	if err != nil {
 		return nil, err
 	}
 	if org.role != memberRoleAdmin {
 		return J{"MemberAuthDevices": out}, nil
 	}
-	rows, err := s.st.DB.QueryContext(c.Context(), `SELECT m.id, `+prefixColumns("d", authDeviceColumns)+` FROM auth_devices d
+	rows, err := c.db().QueryContext(c.Context(), `SELECT m.id, `+prefixColumns("d", authDeviceColumns)+` FROM auth_devices d
 		JOIN org_members m ON m.user_id=d.user_id WHERE m.org_id=? AND d.state=? ORDER BY d.created, d.id`, org.id, authDevicePendingAdmin)
 	if err != nil {
 		return nil, err
@@ -475,12 +475,15 @@ func (s *Server) getMemberAuthDevice(c *ctx) (J, error) {
 	if c.r.PathValue("id") != "devices" {
 		return nil, errNotFound
 	}
-	org, err := c.requireOrgAdmin()
+	org, err := c.requireOrgAdminFor("account.user.read")
 	if err != nil {
 		return nil, err
 	}
-	d, memberID, err := memberDevice(s.st.DB, org, c.r.PathValue("deviceId"), "")
+	d, memberID, err := memberDevice(c.db(), org, c.r.PathValue("deviceId"), "")
 	if err != nil {
+		return nil, err
+	}
+	if err := c.managesMember(c.db(), org, memberID); err != nil {
 		return nil, err
 	}
 	return J{"MemberAuthDevice": memberDeviceJSON(d, memberID)}, nil
@@ -509,14 +512,17 @@ func (s *Server) resetMemberAuthDevice(c *ctx) (J, error) {
 			return nil, err
 		}
 	}
-	org, err := c.requireOrgAdmin()
+	org, err := c.requireOrgAdminFor("account.user.update")
 	if err != nil {
 		return nil, err
 	}
 	var userID, keep string
 	err = s.st.TxContext(c.Context(), func(tx *sql.Tx) error {
-		d, _, err := memberDevice(tx, org, req.AuthDeviceID, c.r.PathValue("id"))
+		d, memberID, err := memberDevice(tx, org, req.AuthDeviceID, c.r.PathValue("id"))
 		if err != nil {
+			return err
+		}
+		if err := c.managesMember(tx, org, memberID); err != nil {
 			return err
 		}
 		if d.state != authDevicePending && d.state != authDevicePendingAdmin {
@@ -580,7 +586,7 @@ func replaceUserKeys(tx *sql.Tx, userID string, keys []userKeyInput) error {
 
 // endUserSessionsExcept ends every session of an account except one.
 func (s *Server) endUserSessionsExcept(c *ctx, userID, keep string) error {
-	rows, err := s.st.DB.QueryContext(c.Context(), `SELECT uid FROM sessions WHERE user_id=? AND uid<>?`, userID, keep)
+	rows, err := c.db().QueryContext(c.Context(), `SELECT uid FROM sessions WHERE user_id=? AND uid<>?`, userID, keep)
 	if err != nil {
 		return err
 	}
@@ -606,12 +612,15 @@ func (s *Server) endUserSessionsExcept(c *ctx, userID, keep string) error {
 }
 
 func (s *Server) rejectMemberAuthDevice(c *ctx) (J, error) {
-	org, err := c.requireOrgAdmin()
+	org, err := c.requireOrgAdminFor("account.user.update")
 	if err != nil {
 		return nil, err
 	}
-	d, _, err := memberDevice(s.st.DB, org, c.r.PathValue("deviceId"), c.r.PathValue("id"))
+	d, memberID, err := memberDevice(c.db(), org, c.r.PathValue("deviceId"), c.r.PathValue("id"))
 	if err != nil {
+		return nil, err
+	}
+	if err := c.managesMember(c.db(), org, memberID); err != nil {
 		return nil, err
 	}
 	err = s.st.TxContext(c.Context(), func(tx *sql.Tx) error {

@@ -42,7 +42,7 @@ func TestSCIMProvisioning(t *testing.T) {
 			rival = o.(J)["ID"].(string)
 		}
 	}
-	if _, err := st.DB.Exec(`INSERT INTO org_members(id,org_id,user_id,role,private,created) VALUES('m-carol',?,(SELECT id FROM users WHERE name='carol'),1,1,1)`, acme); err != nil {
+	if _, err := st.SystemQ("test").Exec(`INSERT INTO org_members(id,org_id,user_id,role,private,created) VALUES('m-carol',?,(SELECT id FROM users WHERE name='carol'),1,1,1)`, acme); err != nil {
 		t.Fatal(err)
 	}
 	anon := c.as("", "")
@@ -102,12 +102,18 @@ func TestSCIMProvisioning(t *testing.T) {
 		}
 	}
 
+	// A token can deactivate every member, so making one asks for the
+	// administrator's password.
+	alice.refused("POST", "/core/v4/organizations/scim", J{"Password": token}, 403, 9101)
+	alice.refused("PUT", "/core/v4/organizations/scim", J{"State": 1, "Password": token}, 403, 9101)
+	alice.ok("PUT", "/core/v4/users/unlock", alice.proof("correct horse"))
+	mallory.ok("PUT", "/core/v4/users/unlock", mallory.proof("correct horse"))
 	if got := alice.ok("POST", "/core/v4/organizations/scim", J{"Password": token}); got["State"].(float64) != 1 || got["SCIMBaseURL"] != c.base+"/api/scim/v2" {
 		t.Fatalf("on: %v", got)
 	}
 	mallory.ok("POST", "/core/v4/organizations/scim", J{"Password": rivalToken})
 	var stored string
-	st.DB.QueryRow(`SELECT token_hash FROM scim_tokens WHERE org_id=?`, acme).Scan(&stored)
+	st.SystemQ("test").QueryRow(`SELECT token_hash FROM scim_tokens WHERE org_id=?`, acme).Scan(&stored)
 	if stored == "" || strings.Contains(stored, token) {
 		t.Fatalf("the token is stored as %q", stored)
 	}
@@ -292,7 +298,7 @@ func TestSCIMProvisioning(t *testing.T) {
 	}
 	// Reactivating does not lift a suspension the operator made.
 	var carolUser string
-	st.DB.QueryRow(`SELECT id FROM users WHERE name='carol'`).Scan(&carolUser)
+	st.SystemQ("test").QueryRow(`SELECT id FROM users WHERE name='carol'`).Scan(&carolUser)
 	admin.ok("POST", "/api/users/"+carolUser+"/suspend", nil)
 	want(200, "", token, "PATCH", "/Users/"+carolID, J{"Operations": []J{{"op": "replace", "path": "active", "value": true}}})
 	if status, _ := c.as("", "").login("carol", "correct horse"); status == 200 {
@@ -329,7 +335,7 @@ func TestSCIMProvisioning(t *testing.T) {
 	for action, n := range map[string]int{"scim.user_provision": 1, "scim.user_deactivate": 3, "scim.user_reactivate": 3, "scim.user_remove": 1,
 		"organization.scim_change": 1} {
 		var logged int
-		st.DB.QueryRow(`SELECT COUNT(*) FROM audit_events WHERE tenant_id=? AND action=?`, acme, action).Scan(&logged)
+		st.SystemQ("test").QueryRow(`SELECT COUNT(*) FROM audit_events WHERE tenant_id=? AND action=?`, acme, action).Scan(&logged)
 		if logged != n {
 			t.Errorf("%d audit rows for %s, want %d", logged, action, n)
 		}
@@ -349,4 +355,22 @@ func TestSCIMProvisioning(t *testing.T) {
 	}
 	// The other organization's provisioning is untouched.
 	want(200, "", rivalToken, "GET", "/Users", nil)
+
+	// While the operator has an organization suspended, its provider can
+	// neither change its directory nor bring in a new user.
+	admin.ok("POST", "/api/organizations/"+rival+"/suspend", nil)
+	want(403, "", rivalToken, "GET", "/Users", nil)
+	admin.ok("POST", "/api/organizations/"+rival+"/unsuspend", nil)
+	want(200, "", rivalToken, "GET", "/Users", nil)
+	admin.ok("POST", "/api/organizations/"+acme+"/suspend", nil)
+	if status, _ := ssoSignIn("erin@acme.test"); status == 200 {
+		t.Fatal("a new user joined a suspended organization")
+	}
+	if status, _ := ssoSignIn("dave@acme.test"); status == 200 {
+		t.Fatal("a member of a suspended organization signed in")
+	}
+	admin.ok("POST", "/api/organizations/"+acme+"/unsuspend", nil)
+	if status, _ := ssoSignIn("erin@acme.test"); status != 200 {
+		t.Fatalf("after the suspension, a new address is refused: %d", status)
+	}
 }

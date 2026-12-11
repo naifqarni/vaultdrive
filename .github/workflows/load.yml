@@ -1,0 +1,95 @@
+name: Load test
+
+# tools/loadtest against an in-process server (docs/performance.md,
+# docs/architecture.md section 10). Pull requests get a short run at small
+# scale that fails on any failed request or a p99 far over the service levels;
+# main and the nightly schedule run the full mix on SQLite and on Postgres.
+# Every run keeps its report (text, JSON, Markdown and a CPU profile) as the
+# artifact loadtest-<database>.
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  schedule:
+    - cron: "23 3 * * *"
+  workflow_dispatch:
+    inputs:
+      clients:
+        description: Simulated clients
+        default: "50"
+      duration:
+        description: How long to run the mix
+        default: 60s
+
+permissions:
+  contents: read
+
+concurrency:
+  group: load-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  loadtest:
+    name: load test (${{ matrix.db }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        db: [sqlite, postgres]
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: load
+          POSTGRES_PASSWORD: load
+          POSTGRES_DB: load
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U load" --health-interval 2s --health-timeout 5s --health-retries 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
+        with:
+          go-version-file: go.mod
+      - name: Settings
+        id: s
+        run: |
+          if [ "${{ github.event_name }}" = pull_request ]; then
+            clients=20 duration=20s
+          else
+            clients="${{ inputs.clients || '50' }}" duration="${{ inputs.duration || '60s' }}"
+          fi
+          db=""
+          if [ "${{ matrix.db }}" = postgres ]; then db='postgres://load:load@127.0.0.1:5432/load?sslmode=disable'; fi
+          echo "clients=$clients" >> "$GITHUB_OUTPUT"
+          echo "duration=$duration" >> "$GITHUB_OUTPUT"
+          echo "db=$db" >> "$GITHUB_OUTPUT"
+      - name: Run
+        shell: bash
+        env:
+          LOADTEST_CPUPROFILE: loadtest-out/cpu.prof
+        run: |
+          mkdir -p loadtest-out
+          go build -o loadtest-out/loadtest ./tools/loadtest
+          echo "### Load test, ${{ matrix.db }}" >> loadtest-out/report.md
+          echo >> loadtest-out/report.md
+          # The p99 limit is a tripwire for large regressions, about ten times the
+          # numbers in docs/performance.md: shared runners are too noisy for more.
+          loadtest-out/loadtest -clients ${{ steps.s.outputs.clients }} -duration ${{ steps.s.outputs.duration }} \
+            -db "${{ steps.s.outputs.db }}" -max-errors 0 -max-p99 1s \
+            -json loadtest-out/report.json -markdown loadtest-out/report.md | tee loadtest-out/report.txt
+      - name: Summary
+        if: always()
+        run: cat loadtest-out/report.md >> "$GITHUB_STEP_SUMMARY" 2>/dev/null || true
+      - name: Keep the report
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: loadtest-${{ matrix.db }}
+          path: |
+            loadtest-out/report.*
+            loadtest-out/cpu.prof
+            loadtest-out/loadtest
+          retention-days: 30

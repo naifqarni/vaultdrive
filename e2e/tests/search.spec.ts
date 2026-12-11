@@ -85,7 +85,8 @@ const dismissWelcome = async () => {
             .getByRole('button', { name: /^(Get started|Next|Skip|Done|Close|Maybe later|Got it|Continue|Dismiss)$/ })
             .last();
         if (await button.isVisible().catch(() => false)) {
-            await button.click();
+            // handleOnboarding's handlers may close this dialog first: then there is nothing to click.
+            await button.click({ timeout: 5_000 }).catch(() => undefined);
         } else {
             await page.keyboard.press('Escape');
         }

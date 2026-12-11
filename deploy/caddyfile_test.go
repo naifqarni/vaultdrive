@@ -267,7 +267,8 @@ func TestCaddyOffersPostQuantumTLS(t *testing.T) {
 			t.Fatal(err)
 		}
 		for _, m := range images.FindAllStringSubmatch(string(b), -1) {
-			v := strings.SplitN(strings.TrimSuffix(m[1], "-alpine"), ".", 3)
+			tag, _, _ := strings.Cut(m[1], "@") // caddy:2.11@sha256:... is pinned by digest
+			v := strings.SplitN(strings.TrimSuffix(tag, "-alpine"), ".", 3)
 			major, _ := strconv.Atoi(v[0])
 			minor := 99 // caddy:2 follows the newest 2.x
 			if len(v) > 1 {

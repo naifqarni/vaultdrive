@@ -63,6 +63,10 @@ type Config struct {
 	// be on a private network, for a Nextcloud on the same LAN.
 	NextcloudURL          string
 	NextcloudAllowPrivate bool
+	// OIDCAllowPrivate lets an organization's administrator set an identity
+	// provider on a private network or this machine. Without it, only a
+	// provider the operator set may be at such an address (oidc.go).
+	OIDCAllowPrivate bool
 	// CalendarFetchPrivate lets calendars subscribed by URL be fetched from
 	// a private-network address (calendar_subscriptions.go).
 	CalendarFetchPrivate bool
@@ -105,6 +109,11 @@ type Config struct {
 	// SessionMaxAge is how long a session can be kept alive by refreshing
 	// it. Zero means 180 days.
 	SessionMaxAge time.Duration
+	// TwoFactorGrace is how long a member that an organization's two-factor
+	// requirement covers may go on without a second factor, from when the
+	// requirement was set or they joined (org_2fa_enforce.go). Zero means
+	// 14 days; negative means none.
+	TwoFactorGrace time.Duration
 	// SessionRateLimit is how many requests one signed-in session may send
 	// per minute, with bursts of half that. Zero means 1200; negative turns
 	// it off.
@@ -114,6 +123,10 @@ type Config struct {
 	// node, with bursts of half that. Zero means 30,000; negative turns it
 	// off.
 	TenantRateLimit int
+	// RealtimeRecheck is how often an open Docs or office editor connection
+	// checks that its user may still open the file (realtime_access.go);
+	// 30 seconds when zero.
+	RealtimeRecheck time.Duration
 	// SessionIdleTimeout ends a session that has not refreshed for this
 	// long. Zero means 90 days.
 	SessionIdleTimeout time.Duration
@@ -175,6 +188,9 @@ type Config struct {
 	// them forever.
 	AuditRetention    time.Duration
 	ActivityRetention time.Duration
+	// EventRetention is how long sync events are kept (retention.go). Zero
+	// means 90 days; negative keeps them forever.
+	EventRetention time.Duration
 
 	// Now is the clock of the garbage collector and of upload activity.
 	// Tests replace it; nil means time.Now.
@@ -201,6 +217,8 @@ type Server struct {
 	oidc oidcCache
 	// orgHosts holds the verified custom domains (org_domains.go).
 	orgHosts orgHostCache
+	// networks caches organizations' network allow-lists (org_networks.go).
+	networks networkCache
 	// sessionKey derives refreshed session tokens (session_tokens.go).
 	sessionKey []byte
 	// sessionLimiter holds the per-session request buckets (limiter.go).
@@ -220,6 +238,8 @@ type Server struct {
 	officeSecret []byte
 
 	routes []string
+	// sessionPolicies caches organizations' session rules (org_sessions.go).
+	sessionPolicies sessionPolicyCache
 	// stats and errs feed the operations listener (monitor.go).
 	stats statsCache
 	errs  errorRing
@@ -231,8 +251,10 @@ type Server struct {
 	srp map[string]*srpSession
 	// srpPruned is when expired SRP challenges were last removed.
 	srpPruned time.Time
-	fails     map[string]*failCount
-	buckets   map[string]*bucket
+	// retentionRan is when the retention run last started (retention.go).
+	retentionRan time.Time
+	fails        map[string]*failCount
+	buckets      map[string]*bucket
 	// twoFAFails counts wrong second factors per session.
 	twoFAFails map[string]*failCount
 	// usedChallenges holds WebAuthn challenges that were already answered,
@@ -255,6 +277,10 @@ type Server struct {
 	// answered keeps recently accepted or rejected invitations readable for
 	// a moment (see invitation_answered.go).
 	answered answeredInvitations
+	// twoFactorRefused is when a request of each account was last refused
+	// under its organization's two-factor requirement and written to the
+	// audit log (org_2fa_enforce.go).
+	twoFactorRefused twoFactorRefusals
 }
 
 type srpSession struct {
@@ -397,12 +423,33 @@ type ctx struct {
 	// serverProof is the SRP server proof of a password proof the request
 	// carried inline; it is returned as ServerProof.
 	serverProof string
+	// dataTenant is the tenant that owns the volume or share an audited
+	// drive route acts on, read before the handler runs (audit.go).
+	dataTenant string
+	// limit is the signed-in session's limit kind, "" for a full session
+	// (account_2fa.go, org_2fa_enforce.go).
+	limit string
 }
 
 // Context is the request's context: it ends when the client goes away or
 // the server shuts down. Pass it to every database call (QueryContext,
 // ExecContext, TxContext) so abandoned work stops.
-func (c *ctx) Context() context.Context { return c.r.Context() }
+func (c *ctx) Context() context.Context {
+	if f := rescopeOf(c.r.Context()); f != nil && f.Swap(false) {
+		c.rescope()
+	}
+	return c.r.Context()
+}
+
+// db runs statements with the request's organization scope (scope.go in
+// package store). Like *sql.DB, its methods without a context argument go
+// on when the client leaves.
+func (c *ctx) db() store.Q { return c.s.st.With(c.Context()) }
+
+// bg is the request's context without its cancellation: it keeps the
+// organization scope, for transactions that must finish even when the
+// client goes away.
+func (c *ctx) bg() context.Context { return context.WithoutCancel(c.Context()) }
 
 type handler func(c *ctx) (J, error)
 
@@ -453,6 +500,13 @@ func (s *Server) wrapWith(pattern string, check func(*ctx) error, h handler) htt
 				return
 			}
 			c.r = c.r.WithContext(store.WithLocks(c.r.Context(), requestLocks(c)...))
+			if err := s.scopeRequest(c); err != nil {
+				s.writeErr(w, r, err)
+				return
+			}
+		}
+		if check != nil {
+			c.dataTenant = s.auditDataTenant(c, pattern)
 		}
 		res, err := h(c)
 		if err != nil {
@@ -603,9 +657,15 @@ func (s *Server) storageMAC(op, blockID string, head []byte) []byte {
 	return m.Sum(nil)
 }
 
-func (s *Server) checkStorageToken(op, blockID, token string) bool {
+// checkStorageToken admits a block transfer: nil, errStorageGone for a
+// token that is bad, expired or of an ended session (clients ask for a
+// fresh URL on 404), or the organization's network refusal (403).
+func (s *Server) checkStorageToken(r *http.Request, op, blockID, token string) error {
 	uid, ok := s.verifyStorageToken(op, blockID, token)
-	return ok && s.sessionAlive(uid)
+	if !ok || !s.sessionAlive(uid) {
+		return errStorageGone
+	}
+	return s.storageNetworkCheck(r, uid)
 }
 
 // verifyStorageToken checks a token's MAC and expiry and returns the session
@@ -643,7 +703,7 @@ func (s *Server) sessionAlive(uid string) bool {
 		urlID == "" || expires < store.Now() {
 		return false
 	}
-	_, err := s.activeURL(urlID)
+	_, err := s.activeURLIn(s.st.SystemQ("live editing: is the public link still usable"), urlID)
 	return err == nil
 }
 
@@ -694,6 +754,9 @@ func (s *Server) registerRoutes() {
 	s.organizationRoutes()
 	s.orgVolumeRoutes()
 	s.orgEventRoutes()
+	s.orgHoldRoutes()
+	s.orgNetworkRoutes()
+	s.orgSessionRoutes()
 	s.orgSSORoutes()
 	s.scimRoutes()
 	s.miscRoutes()

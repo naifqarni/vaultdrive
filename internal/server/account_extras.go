@@ -111,7 +111,7 @@ func (s *Server) updateAddress(c *ctx) (J, error) {
 	}
 	id := c.r.PathValue("id")
 	var n int
-	if err := s.st.DB.QueryRow(`SELECT COUNT(*) FROM addresses WHERE id=? AND user_id=?`, id, c.userID).Scan(&n); err != nil {
+	if err := c.db().QueryRow(`SELECT COUNT(*) FROM addresses WHERE id=? AND user_id=?`, id, c.userID).Scan(&n); err != nil {
 		return nil, err
 	}
 	if n == 0 {
@@ -139,7 +139,7 @@ func (s *Server) updateAddress(c *ctx) (J, error) {
 // password reset that drops them), so a known key is already active.
 func (s *Server) reactivateUserKey(c *ctx) (J, error) {
 	var n int
-	if err := s.st.DB.QueryRow(`SELECT COUNT(*) FROM user_keys WHERE id=? AND user_id=?`, c.r.PathValue("userKeyId"), c.userID).Scan(&n); err != nil {
+	if err := c.db().QueryRow(`SELECT COUNT(*) FROM user_keys WHERE id=? AND user_id=?`, c.r.PathValue("userKeyId"), c.userID).Scan(&n); err != nil {
 		return nil, err
 	}
 	if n == 0 {
@@ -188,7 +188,7 @@ func (s *Server) listLabels(c *ctx) (J, error) {
 		q += ` AND type=?`
 		args = append(args, t)
 	}
-	rows, err := s.st.DB.Query(q+` ORDER BY ord`, args...)
+	rows, err := c.db().Query(q+` ORDER BY ord`, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -206,7 +206,7 @@ func (s *Server) listLabels(c *ctx) (J, error) {
 		return nil, err
 	}
 	if t == "" || t == strconv.Itoa(contactGroupLabelType) {
-		groups, err := visibleGroups(s.st.DB, c.userID)
+		groups, err := visibleGroups(c.db(), c.userID)
 		if err != nil {
 			return nil, err
 		}
@@ -224,7 +224,7 @@ func (s *Server) listLabels(c *ctx) (J, error) {
 	}
 	// The organization's contact group (org_contacts.go).
 	if t := c.r.URL.Query().Get("Type"); t == "" || t == strconv.Itoa(contactGroupLabelType) {
-		g, err := s.orgContactGroup(s.st.DB, c.userID)
+		g, err := s.orgContactGroup(c.db(), c.userID)
 		if err != nil {
 			return nil, err
 		}
@@ -392,7 +392,7 @@ func (s *Server) labelAvailable(c *ctx) (J, error) {
 		return nil, errBadInput
 	}
 	var n int
-	if err := s.st.DB.QueryRow(`SELECT COUNT(*) FROM labels WHERE user_id=? AND type=? AND name=?`, c.userID, q.Get("Type"), name).Scan(&n); err != nil {
+	if err := c.db().QueryRow(`SELECT COUNT(*) FROM labels WHERE user_id=? AND type=? AND name=?`, c.userID, q.Get("Type"), name).Scan(&n); err != nil {
 		return nil, err
 	}
 	if n > 0 {
@@ -584,15 +584,15 @@ func (s *Server) clearContacts(c *ctx) (J, error) {
 func (s *Server) contactsPage(c *ctx, withCards bool) (J, error) {
 	page, size := paging(c, 100)
 	labelID := c.r.URL.Query().Get("LabelID")
-	labels, err := groupLabels(s.st.DB, c.userID)
+	labels, err := groupLabels(c.db(), c.userID)
 	if err != nil {
 		return nil, err
 	}
 	var total int
-	if err := s.st.DB.QueryRow(`SELECT COUNT(*) FROM contacts WHERE user_id=?`, c.userID).Scan(&total); err != nil {
+	if err := c.db().QueryRow(`SELECT COUNT(*) FROM contacts WHERE user_id=?`, c.userID).Scan(&total); err != nil {
 		return nil, err
 	}
-	org, err := orgContacts(s.st.DB, c.userID, "")
+	org, err := orgContacts(c.db(), c.userID, "")
 	if err != nil {
 		return nil, err
 	}
@@ -601,7 +601,7 @@ func (s *Server) contactsPage(c *ctx, withCards bool) (J, error) {
 		q += ` LIMIT ? OFFSET ?`
 		args = append(args, size, page*size)
 	}
-	rows, err := s.st.DB.Query(q, args...)
+	rows, err := c.db().Query(q, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -620,7 +620,7 @@ func (s *Server) contactsPage(c *ctx, withCards bool) (J, error) {
 	}
 	out := []J{}
 	for _, id := range ids {
-		j, err := s.contactJSON(s.st.DB, c.userID, id, withCards)
+		j, err := s.contactJSON(c.db(), c.userID, id, withCards)
 		if err != nil {
 			return nil, err
 		}
@@ -662,7 +662,7 @@ func pageOf(list []J, labelID string, page, size int, key string) J {
 func (s *Server) listContactEmails(c *ctx) (J, error) {
 	page, size := paging(c, 100)
 	labelID := c.r.URL.Query().Get("LabelID")
-	labels, err := groupLabels(s.st.DB, c.userID)
+	labels, err := groupLabels(c.db(), c.userID)
 	if err != nil {
 		return nil, err
 	}
@@ -674,10 +674,10 @@ func (s *Server) listContactEmails(c *ctx) (J, error) {
 		args = append(args, email)
 	}
 	var total int
-	if err := s.st.DB.QueryRow(`SELECT COUNT(*) FROM contact_emails WHERE `+where, args...).Scan(&total); err != nil {
+	if err := c.db().QueryRow(`SELECT COUNT(*) FROM contact_emails WHERE `+where, args...).Scan(&total); err != nil {
 		return nil, err
 	}
-	org, err := orgContacts(s.st.DB, c.userID, email)
+	org, err := orgContacts(c.db(), c.userID, email)
 	if err != nil {
 		return nil, err
 	}
@@ -686,7 +686,7 @@ func (s *Server) listContactEmails(c *ctx) (J, error) {
 		order += ` LIMIT ? OFFSET ?`
 		args = append(args, size, page*size)
 	}
-	emails, err := s.contactEmailsJSON(s.st.DB, order, args...)
+	emails, err := s.contactEmailsJSON(c.db(), order, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -706,14 +706,14 @@ func (s *Server) listContactEmails(c *ctx) (J, error) {
 
 func (s *Server) getContact(c *ctx) (J, error) {
 	if id := c.r.PathValue("id"); isOrgContactID(id) {
-		o, err := orgContactByID(s.st.DB, c.userID, id)
+		o, err := orgContactByID(c.db(), c.userID, id)
 		if err != nil {
 			return nil, err
 		}
 		j := o.contactJSON(true)
 		return J{"Contact": j}, s.labelContact(c.userID, j)
 	}
-	j, err := s.contactJSON(s.st.DB, c.userID, c.r.PathValue("id"), true)
+	j, err := s.contactJSON(c.db(), c.userID, c.r.PathValue("id"), true)
 	if err != nil {
 		return nil, err
 	}
@@ -749,7 +749,7 @@ func (s *Server) createContacts(c *ctx) (J, error) {
 		if err := s.st.TxContext(c.Context(), func(tx *sql.Tx) error { return storeContact(tx, c.userID, id, ct.Cards, true) }); err != nil {
 			return nil, err
 		}
-		j, err := s.contactJSON(s.st.DB, c.userID, id, false)
+		j, err := s.contactJSON(c.db(), c.userID, id, false)
 		if err != nil {
 			return nil, err
 		}
@@ -768,7 +768,7 @@ func (s *Server) updateContact(c *ctx) (J, error) {
 	}
 	id := c.r.PathValue("id")
 	if isOrgContactID(id) {
-		if _, err := orgContactByID(s.st.DB, c.userID, id); err != nil {
+		if _, err := orgContactByID(c.db(), c.userID, id); err != nil {
 			return nil, err
 		}
 		return nil, errOrgContactReadOnly
@@ -776,7 +776,7 @@ func (s *Server) updateContact(c *ctx) (J, error) {
 	if err := s.st.TxContext(c.Context(), func(tx *sql.Tx) error { return storeContact(tx, c.userID, id, req.Cards, false) }); err != nil {
 		return nil, err
 	}
-	j, err := s.contactJSON(s.st.DB, c.userID, id, false)
+	j, err := s.contactJSON(c.db(), c.userID, id, false)
 	if err != nil {
 		return nil, err
 	}
@@ -830,7 +830,7 @@ func (s *Server) noKT(c *ctx) (J, error) {
 
 func (s *Server) ownAddress(c *ctx, id string) error {
 	var n int
-	if err := s.st.DB.QueryRow(`SELECT COUNT(*) FROM addresses WHERE id=? AND user_id=?`, id, c.userID).Scan(&n); err != nil {
+	if err := c.db().QueryRow(`SELECT COUNT(*) FROM addresses WHERE id=? AND user_id=?`, id, c.userID).Scan(&n); err != nil {
 		return err
 	}
 	if n == 0 {
@@ -845,7 +845,7 @@ func (s *Server) getVerifiedEpoch(c *ctx) (J, error) {
 		return nil, err
 	}
 	var data, sig string
-	err := s.st.DB.QueryRow(`SELECT data, signature FROM kt_verified_epochs WHERE address_id=?`, id).Scan(&data, &sig)
+	err := c.db().QueryRow(`SELECT data, signature FROM kt_verified_epochs WHERE address_id=?`, id).Scan(&data, &sig)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, errNotFound
 	}
@@ -867,7 +867,7 @@ func (s *Server) putVerifiedEpoch(c *ctx) (J, error) {
 	if req.Data == "" || req.Signature == "" {
 		return nil, errBadInput
 	}
-	_, err := s.st.DB.Exec(`INSERT OR REPLACE INTO kt_verified_epochs(address_id, data, signature) VALUES(?,?,?)`, id, req.Data, req.Signature)
+	_, err := c.db().Exec(`INSERT OR REPLACE INTO kt_verified_epochs(address_id, data, signature) VALUES(?,?,?)`, id, req.Data, req.Signature)
 	return J{}, err
 }
 

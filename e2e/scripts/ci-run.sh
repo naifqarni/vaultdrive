@@ -1,0 +1,196 @@
+#!/usr/bin/env bash
+# Runs browser specs the way CI does: each one against a fresh server with its own data
+# directory, the accounts and settings it needs, and its results kept apart.
+#
+#   e2e/scripts/ci-run.sh drive-flows activity 'multi-user+org-admin'
+#
+# Each argument is a spec name (tests/<name>.spec.ts). Names joined with + run one after the
+# other on the same server (org-admin carries on where multi-user left the admin).
+#
+# Output, per argument, in $E2E_OUT (default e2e/ci-out)/<argument>/: the server log, the
+# rig's results/ (flows.md and the specs' own reports and screenshots), test-results/
+# (failure screenshots, traces), junit.xml and a Playwright HTML report. The exit status is
+# non-zero when any spec failed; all of them run regardless.
+#
+# Needs: a client build in e2e/.cache (npm run build:client, see the README), Go, Node 22+,
+# npm ci and a Playwright Chromium. Everything listens on 127.0.0.1 only.
+#
+#   E2E_SERVER_BIN   a built cmd/vaultdrive to use instead of building it here
+#   E2E_RETRIES      Playwright --retries (default 0)
+set -uo pipefail
+
+e2e="$(cd "$(dirname "$0")/.." && pwd)"
+repo="$(cd "$e2e/.." && pwd)"
+out="${E2E_OUT:-$e2e/ci-out}"
+work="${E2E_WORK:-${RUNNER_TEMP:-/tmp}/vaultdrive-e2e}"
+port=8080
+pass='correct horse battery'
+mkdir -p "$out" "$work"
+out="$(cd "$out" && pwd)"
+
+bin="${E2E_SERVER_BIN:-$work/vaultdrive}"
+if [ -z "${E2E_SERVER_BIN:-}" ]; then
+    (cd "$repo" && go build -o "$bin" ./cmd/vaultdrive) || exit 1
+fi
+
+# --- per-spec settings ----------------------------------------------------------------------
+# scenario NAME sets: users (accounts to create), org (1: put alice, bob and carol in one
+# organization, dave in another), server_args, server_env (VAR=value words) and spec_env.
+scenario() {
+    users="alice"
+    org=0
+    server_args=()
+    # One log line per request, so a failure shows which calls the server refused.
+    server_env=(VAULTDRIVE_ACCESS_LOG=1)
+    spec_env=()
+    case "$1" in
+    drive-flows)
+        # New accounts get an address on this domain; with no public URL the server has none.
+        server_args+=(-allow-signup -domain vaultdrive.localhost) ;;
+    photos)
+        users="alice bob" ;;
+    trash-links)
+        # A throwaway server: "Empty trash" may empty the whole account's trash.
+        spec_env+=(E2E_EMPTY_TRASH=1) ;;
+    sharing | contacts-teams | shared-drives | concurrency)
+        users="alice bob carol dave"; org=1
+        spec_env+=(E2E_SHARE_MEMBER=bob E2E_SHARE_OTHER=carol E2E_TEAM_MEMBER=bob E2E_TEAM_OTHER=carol E2E_OUTSIDER=dave) ;;
+    guests-orgs)
+        users="alice bob carol dave"; org=1
+        server_env+=(VAULTDRIVE_SMTP_HOST=127.0.0.1 VAULTDRIVE_SMTP_PORT=2588 VAULTDRIVE_SMTP_SECURITY=none VAULTDRIVE_SMTP_FROM=drive@vaultdrive.localhost)
+        spec_env+=(E2E_SHARE_MEMBER=bob E2E_OUTSIDER=dave E2E_SMTP_PORT=2588) ;;
+    watermark)
+        users="alice bob carol"; org=1
+        spec_env+=(E2E_WM_MEMBER=bob) ;;
+    link-email-codes | multi-user | org-admin)
+        server_env+=(VAULTDRIVE_SMTP_HOST=127.0.0.1 VAULTDRIVE_SMTP_PORT=2525 VAULTDRIVE_SMTP_SECURITY=none VAULTDRIVE_SMTP_FROM=drive@example.test)
+        spec_env+=(E2E_SMTP_PORT=2525) ;;
+    org-onboarding)
+        local token=ci-admin-token-0123456789abcdef
+        users=""
+        server_args+=(-admin-addr 127.0.0.1:8097 -public-url http://drive.vaultdrive.localhost:4173)
+        server_env+=(VAULTDRIVE_ADMIN_TOKEN=$token VAULTDRIVE_SMTP_HOST=127.0.0.1 VAULTDRIVE_SMTP_PORT=2526 VAULTDRIVE_SMTP_SECURITY=none VAULTDRIVE_SMTP_FROM=drive@vaultdrive.localhost)
+        spec_env+=(E2E_ADMIN_URL=http://127.0.0.1:8097 E2E_ADMIN_TOKEN=$token E2E_SMTP_PORT=2526) ;;
+    outside-sharing)
+        users="alice mallory"
+        spec_env+=(E2E_PEER_USERNAME=mallory "E2E_PEER_PASSWORD=$pass" "E2E_GUEST_SQL_DB=$data/drive.db") ;;
+    nextcloud-migration)
+        users="alice bob"
+        server_env+=(VAULTDRIVE_NEXTCLOUD_URL=${NC_URL:-http://127.0.0.1:8081})
+        spec_env+=(NC_URL=${NC_URL:-http://127.0.0.1:8081} NC_ADMIN=${NC_ADMIN:-ncadmin} NC_ADMIN_PASSWORD=${NC_ADMIN_PASSWORD:-nc-admin-pass-123}) ;;
+    docs-flows)
+        spec_env+=(E2E_DOCS=1) ;;
+    upload-speed)
+        spec_env+=(E2E_UPLOAD_BENCH=1) ;;
+    esac
+}
+
+stop_server() {
+    pkill -f "$bin serve -data $data" 2>/dev/null
+    for _ in $(seq 50); do
+        pgrep -f "$bin serve -data $data" >/dev/null || return 0
+        sleep 0.1
+    done
+    pkill -9 -f "$bin serve -data $data" 2>/dev/null
+}
+
+start_server() {
+    # The argument order matters: concurrency.spec.ts restarts the server by this command line.
+    env "${server_env[@]}" setsid "$bin" serve -data "$data" -listen 127.0.0.1:$port -rate-limit -1 \
+        "${server_args[@]}" </dev/null >>"$dir/server.log" 2>&1 &
+    for _ in $(seq 100); do
+        curl -fs -o /dev/null "http://127.0.0.1:$port/core/v4/auth/modulus" && return 0
+        sleep 0.2
+    done
+    echo "ci-run: the server did not start; its log:" >&2
+    tail -50 "$dir/server.log" >&2
+    return 1
+}
+
+add_users() {
+    for u in $users; do
+        VAULTDRIVE_PASSWORD="$pass" "$bin" user add -data "$data" -name "$u" -email "$u@example.test" >>"$dir/server.log" 2>&1 || return 1
+        touch "$data/.user-$u" # sharing-users.sh's marker: it adds no one twice
+    done
+    if [ "$org" = 1 ]; then
+        # dave, the other organization's admin, only where the specs use him.
+        local outsider=""
+        case " $users " in *" dave "*) outsider=dave ;; esac
+        E2E_DATA="$data" E2E_VAULTDRIVE_BIN="$bin" E2E_USERNAME=alice E2E_PASSWORD="$pass" E2E_OUTSIDER=$outsider \
+            bash "$e2e/scripts/sharing-users.sh" >>"$dir/server.log" 2>&1 || return 1
+    fi
+}
+
+status=0
+summary="$out/summary.md"
+for item in "$@"; do
+    dir="$out/$item"
+    data="$work/data-${item//+/-}"
+    rm -rf "$dir" "$data"
+    mkdir -p "$dir" "$data"
+    IFS=+ read -r -a specs <<<"$item"
+    echo "::group::$item"
+    # Accounts and server settings are the union of what the specs in the group need.
+    all_users="" all_args=() all_env=() all_spec=() all_org=0
+    for s in "${specs[@]}"; do
+        scenario "$s"
+        all_users="$all_users $users"; all_args+=("${server_args[@]}"); all_env+=("${server_env[@]}"); all_spec+=("${spec_env[@]}")
+        [ "$org" = 1 ] && all_org=1
+    done
+    users="$(echo "$all_users" | tr ' ' '\n' | awk 'NF && !seen[$0]++' | tr '\n' ' ')"
+    server_args=("${all_args[@]}") server_env=("${all_env[@]}") spec_env=("${all_spec[@]}") org=$all_org
+    item_status=0
+    # Accounts first, while nothing else has the database open.
+    if ! { add_users && start_server; }; then
+        item_status=1
+        echo "ci-run: setting up the accounts or the server failed; the end of its log:"
+        tail -30 "$dir/server.log"
+    fi
+    if [ "$item_status" = 0 ]; then
+        files=()
+        for s in "${specs[@]}"; do files+=("tests/$s.spec.ts"); done
+        (
+            cd "$e2e" || exit 1
+            rm -rf results/flows.json results/flows.md test-results
+            env API_TARGET=http://127.0.0.1:$port E2E_USERNAME=alice E2E_PASSWORD="$pass" \
+                E2E_DATA="$data" E2E_VAULTDRIVE_BIN="$bin" \
+                PLAYWRIGHT_JUNIT_OUTPUT_NAME="$dir/junit.xml" PLAYWRIGHT_HTML_OUTPUT_DIR="$dir/report" PLAYWRIGHT_HTML_OPEN=never \
+                "${spec_env[@]}" \
+                npx playwright test "${files[@]}" --retries "${E2E_RETRIES:-0}" --trace retain-on-failure \
+                --reporter=list,./reporter/flow-reporter.ts,junit,html
+        ) 2>&1 | tee "$dir/playwright.log"
+        item_status=${PIPESTATUS[0]}
+    fi
+    stop_server
+    if [ "$item_status" != 0 ]; then
+        # Artifacts are not always at hand: put what explains a failure in the job log too.
+        # Playwright's error-context.md is the page (its accessibility tree) when the step failed.
+        find "$e2e/test-results" -name error-context.md 2>/dev/null | head -6 | while read -r f; do
+            echo "----- ${f#"$e2e/"} (first 150 lines)"
+            head -150 "$f"
+        done
+        echo "----- server log: errors and refused requests (the last 60)"
+        grep -E 'level=(ERROR|WARN)|status=[45][0-9][0-9]|panic' "$dir/server.log" | grep -v 'no public URL set' | tail -60
+    fi
+    # Keep what the rig wrote (results/: flows.md and the specs' reports and screenshots), then
+    # put results/ back as committed so the next spec starts clean.
+    cp -r "$e2e/results" "$dir/results"
+    [ -d "$e2e/test-results" ] && cp -r "$e2e/test-results" "$dir/test-results"
+    (cd "$e2e" && git checkout -q -- results 2>/dev/null; git clean -qfdx results 2>/dev/null)
+    echo "::endgroup::"
+    # Counts from the JUnit report, so a spec that skipped itself shows in the summary.
+    counts=""
+    if [ -f "$dir/junit.xml" ]; then
+        counts=$(head -c 2000 "$dir/junit.xml" | tr '\n' ' ' | grep -o '<testsuites[^>]*>' | head -1 |
+            awk '{ for (i = 1; i <= NF; i++) if (split($i, kv, "=") == 2) { gsub(/[">]/, "", kv[2]); a[kv[1]] = kv[2] } }
+                 END { if (a["tests"] != "") printf "%d passed, %d failed, %d skipped", a["tests"] - a["failures"] - a["errors"] - a["skipped"], a["failures"] + a["errors"], a["skipped"] }')
+    fi
+    if [ "$item_status" = 0 ]; then
+        echo "| $item | pass | $counts |" >>"$summary"
+    else
+        echo "| $item | **fail** | $counts |" >>"$summary"
+        echo "::error::browser spec $item failed (its logs, screenshots and traces are in ci-out/$item/ of this shard's e2e-* artifact)"
+        status=1
+    fi
+done
+exit $status

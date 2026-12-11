@@ -240,7 +240,8 @@ nothing below the handler enforces them. That is the gap.
    role changes, sharing and public-link changes, and deletions. Organization
    admins read their own tenant's log through an admin route; nobody reads
    another tenant's. Names and contents stay encrypted, so the log holds IDs,
-   not file names. Retention is per tenant (default one year).
+   not file names. Retention is per tenant (default one year, chosen by the organization's
+   administrators, docs/retention.md).
 7. **Dedicated deployments.** Because every query is tenant-scoped and every
    object key is tenant-prefixed, a large or regulated customer can be moved to
    its own database and bucket by copying its rows and objects and pointing a
@@ -278,6 +279,42 @@ nothing below the handler enforces them. That is the gap.
 - Quotas: an organization's pool (`OrgMaxSpace`) is shared out as per-member
   quotas whose sum is checked on every assignment, and each upload is checked
   against its member's quota, so the pool cannot be exceeded.
+- Isolation tests (item 8): `TestCrossOrganizationSweep` calls every route as
+  another organization's administrator with a real organization's IDs, and
+  fails when a route has a path parameter it cannot fill. It runs on SQLite
+  and on Postgres, with the scope check and RLS below on. What separates
+  organizations today, and what does not yet, is summed up for buyers in
+  [isolation.md](isolation.md).
+- Item 2, built differently: the scope is enforced by the database driver,
+  not by store method signatures, so the ~1,250 existing queries keep their
+  SQL. `store.Scope` is either the tenants a request may touch or a named
+  system crossing, carried by the context of the statement or of its
+  transaction (`internal/store/scope.go`). The driver wrapper
+  (`internal/store/guard.go`) fails any statement that names a table in
+  `store.ScopedTables` (every table holding a volume's, share's or link's
+  rows) without a scope, with `store.ErrNoScope`. Handlers query through
+  `c.db()` and `c.bg()`, which carry the request's scope: the caller's
+  tenant plus, on Postgres, the tenants of shares they are a member of or
+  invited to; for a public link, the link owner's tenant. Every crossing is
+  a `store.System(ctx, reason)` or `st.SystemQ(reason)` call, so
+  `grep -rn 'SystemQ(\|store.System('` lists them. Rows keep their tenant
+  through their volume rather than a `tenant_id` column of their own (item
+  1 is not built): volume IDs are fixed for a row's life and indexed.
+- Item 3: on Postgres the server creates a role `<db user>_rls` (no login,
+  no `BYPASSRLS`), grants it to its own user, and gives every scoped table a
+  policy (`vd_scope_v1`, `internal/store/rls.go`): a volume is visible when
+  its `tenant_id` is in the `app.tenants` setting, any other row when its
+  volume, share or link is visible. Tenant-scoped statements run as that
+  role; the guard sets the role and `app.tenants` on the connection only when
+  they differ from the connection's last ones (`SET LOCAL` equivalents
+  inside a transaction), so a connection kept by one tenant costs nothing
+  more per statement. System-scoped statements and migrations run as the
+  owner. Trigger functions run as their owner (`SECURITY DEFINER`, fixed
+  `search_path`), so tenant moves still update every volume. If the user
+  may not create roles, RLS stays off and `Store.RLS()` says why.
+  `TestPostgresRowLevelSecurity` shows a query without any filter seeing
+  only its tenant's rows. Not yet done from item 8: running the sweep with
+  the application's own filters stubbed out.
 
 ## 4. Request pipeline
 
@@ -359,10 +396,11 @@ job that recomputes it and logs any drift.
 
 ### Event logs
 
-`events` and `user_events` grow without bound. Target: keep 30 days (clients
-that fall further behind get `2061 cursor expired` and resynchronise, which
-they already handle), delete older rows in batches, and on Postgres partition
-`events` by month so deleting is dropping a partition.
+`events` and `user_events` keep 90 days (docs/retention.md): older rows are
+deleted in batches, the highest deleted ID of each stream is kept as its
+floor, and a cursor below it is told to reload everything (Refresh, or 2061
+on the legacy drive route). Target at larger deployments: on Postgres,
+partition `events` by month so deleting is dropping a partition.
 
 ### Postgres specifics
 
