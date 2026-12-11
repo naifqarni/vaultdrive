@@ -227,6 +227,24 @@ func TestChatOrganizationSync(t *testing.T) {
 	f.mu.Lock()
 	delete(f.users, "@dave:chat.test")
 	f.mu.Unlock()
+	// A personal contact reaches no further than a Drive invitation: once
+	// Dave belongs to a real organization that is not linked to Alice's, his
+	// address in her Contacts finds nobody and makes no chat account.
+	var daveTenant string
+	if err := st.DB.QueryRow(`SELECT tenant_id FROM users WHERE id=?`, ids["dave"]).Scan(&daveTenant); err != nil {
+		t.Fatal(err)
+	}
+	exec(`INSERT INTO organizations(id,name,created,private_key) VALUES(?,'Initech',1,'key')
+		ON CONFLICT(id) DO UPDATE SET private_key='key'`, daveTenant)
+	if status, res := alice.call("POST", "/drive/v2/chat/people", J{"Email": "dave@example.test"}); status != 422 || res["Code"] != 2501.0 {
+		t.Errorf("dave in another organization: %d %v, want 422", status, res)
+	}
+	f.mu.Lock()
+	if _, ok := f.users["@dave:chat.test"]; ok {
+		t.Error("a chat account was made for someone of another organization")
+	}
+	f.mu.Unlock()
+	exec(`UPDATE organizations SET private_key=NULL WHERE id=?`, daveTenant)
 
 	// Dave, in no organization, signs in without any of it.
 	dave := &client{t: t, base: c.base}
@@ -239,6 +257,64 @@ func TestChatOrganizationSync(t *testing.T) {
 	defer f.mu.Unlock()
 	if _, ok := f.users["@dave:chat.test"]; ok || f.created != 2 {
 		t.Errorf("dave got chat rooms or an account: %v, %d rooms", f.users, f.created)
+	}
+}
+
+// While the chat server fails, a burst of chat sign-ins tries the
+// organization sync once, not once per sign-in: the failure holds the next
+// try back for a minute.
+func TestChatOrganizationSyncFailureBackoff(t *testing.T) {
+	var mu sync.Mutex
+	calls := 0
+	hs := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// The chat server says who its bot is (chat sign-in needs that),
+		// then fails the first step of the sync: making the rooms.
+		if r.URL.Path == "/_matrix/client/v3/account/whoami" {
+			w.Write([]byte(`{"user_id":"@vaultdrive:chat.test"}`))
+			return
+		}
+		mu.Lock()
+		calls++
+		mu.Unlock()
+		time.Sleep(50 * time.Millisecond)
+		w.WriteHeader(http.StatusBadGateway)
+	}))
+	t.Cleanup(hs.Close)
+	c, st := newServerCfg(t, server.Config{ChatSecret: "s", ChatAdminURL: hs.URL, ChatAdminToken: "bot-token", ChatServerName: "chat.test"})
+	id, err := account.Create(st, account.Params{Name: "alice", Email: "alice@example.test", Password: []byte("password alice"), MaxSpace: 1 << 20})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, q := range []string{`INSERT INTO organizations(id,name,created) VALUES('org-acme','Acme',1)`,
+		`INSERT INTO org_members(id,org_id,user_id,role,private,state,owner,created) VALUES('m-alice','org-acme',?,1,1,1,0,100)`} {
+		args := []any{}
+		if strings.Contains(q, "?") {
+			args = append(args, id)
+		}
+		if _, err := st.DB.Exec(q, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	alice := &client{t: t, base: c.base}
+	if status, res := alice.login("alice", "password alice"); status != 200 {
+		t.Fatalf("login: %v", res)
+	}
+	var wg sync.WaitGroup
+	for range 20 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			alice.ok("POST", "/drive/v2/chat/session", nil)
+		}()
+	}
+	wg.Wait()
+	time.Sleep(500 * time.Millisecond)
+	alice.ok("POST", "/drive/v2/chat/session", nil)
+	time.Sleep(200 * time.Millisecond)
+	mu.Lock()
+	defer mu.Unlock()
+	if calls != 1 {
+		t.Errorf("sync tried %d times, want 1", calls)
 	}
 }
 

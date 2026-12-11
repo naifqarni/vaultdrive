@@ -110,6 +110,7 @@ The same file also works as a config file for the plain binary.
 | `VAULTDRIVE_NEXTCLOUD_UPSTREAMS` | `-nextcloud-upstreams` | none | `host=URL` pairs: a Nextcloud host people type, and where the server reaches it instead (a VPN-only Nextcloud's container, e.g. `cloud.example.com=http://nextcloud-app`). |
 | `VAULTDRIVE_NEXTCLOUD_ALLOW_PRIVATE` | `-nextcloud-allow-private` | `false` | Let a typed-in Nextcloud address be on a private network. |
 | `VAULTDRIVE_OIDC_ALLOW_PRIVATE` | `-oidc-allow-private` | `false` | Let an organization admin set a single sign-on provider at a private-network or local address. A provider the operator sets in the admin panel may always be there. |
+| `VAULTDRIVE_CALENDAR_FETCH_PRIVATE` | `-calendar-fetch-private` | `false` | Let calendars subscribed by URL be fetched from a private-network address. |
 | `VAULTDRIVE_NEXTCLOUD_DEMO_LOGIN` | none | none | With `VAULTDRIVE_NEXTCLOUD_DEMO_PASSWORD`: a throwaway account on the old Nextcloud, shown to everyone on the welcome screen to try the move with. |
 | `VAULTDRIVE_NEXTCLOUD_DEMO_PASSWORD` | none | none | The demo account's password, shown on the welcome screen. |
 | `VAULTDRIVE_GC_INTERVAL` | `-gc-interval` | `10m` | How often abandoned upload drafts and orphan blocks are cleaned up. `0` turns it off. |

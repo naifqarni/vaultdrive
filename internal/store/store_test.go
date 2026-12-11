@@ -4,6 +4,8 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"os"
+	"sync"
 	"testing"
 	"time"
 )
@@ -94,5 +96,44 @@ func TestTxContextCancelled(t *testing.T) {
 		return err
 	}); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// Connections stay open between queries: under concurrent load, closing and
+// reopening them (database/sql keeps two idle by default) costs more than
+// the queries, and on Postgres loses each connection's statement cache.
+func TestPoolKeepsConnections(t *testing.T) {
+	stores := map[string]*Store{}
+	s, err := Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	stores["sqlite"] = s
+	if dsn := os.Getenv("VAULTDRIVE_TEST_POSTGRES"); dsn != "" {
+		p, err := OpenPostgres(dsn)
+		if err != nil {
+			t.Fatal(err)
+		}
+		stores["postgres"] = p
+	}
+	for name, s := range stores {
+		t.Cleanup(func() { s.Close() })
+		for range 3 {
+			var wg sync.WaitGroup
+			for range 32 {
+				wg.Add(1)
+				go func() {
+					defer wg.Done()
+					var n int
+					if err := s.DB.QueryRow(`SELECT COUNT(*) FROM users`).Scan(&n); err != nil {
+						t.Error(err)
+					}
+				}()
+			}
+			wg.Wait()
+		}
+		if st := s.DB.Stats(); st.MaxIdleClosed > 0 {
+			t.Errorf("%s: %d connections closed for want of idle room (open %d)", name, st.MaxIdleClosed, st.OpenConnections)
+		}
 	}
 }

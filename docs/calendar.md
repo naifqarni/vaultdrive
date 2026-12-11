@@ -39,7 +39,10 @@ the calendar's own loop.
 | `internal/server/calendar_events.go` | events list, get, count, ids, `events/sync`, recurrence, `modelevents`, `calendar/v6/events` |
 | `internal/server/calendar_sharing.go` | members of a calendar other than the owner, and invitations (`members`, `invitations`, accept, reject). Who may be invited follows Drive sharing: same organization, linked organizations, or personal accounts, within both sharing policies; guests do not share |
 | `internal/server/calendar_attendees.go` | attendees and invitations between accounts (`events/{id}/attendees`, `upgrade`, `attendee_delete_single_edit`, `personal`, `GET /calendar/v1/events`, `core/v4/addresses/canonical`); see below |
-| `internal/server/calendar_collab.go` | members (other than the owner's creation), invitations, attendees and invites, public links, subscriptions, busy schedules, alarms, holidays directory, video conferences |
+| `internal/server/calendar_collab.go` | members (other than the owner's creation), invitations, attendees and invites, subscriptions, busy schedules, alarms, holidays directory, video conferences |
+| `internal/server/calendar_links.go` | public links (`urls`) and their ICS feeds |
+| `internal/server/calendar_subscriptions.go` | calendars subscribed by URL: validation, status, the sync worker |
+| `internal/server/calendar_holidays.go`, `calendar_holidays_data.go` | holidays calendars: the directory, joining, the computed holidays |
 
 `events/sync` calls `calendarSyncHooks` so that attendee and invitation code
 can act inside its transaction, and deleting a calendar calls
@@ -128,13 +131,98 @@ still win.
 
 ## Public links
 
-Not offered yet: the server would have to serve each link's feed, built
-from the decrypted events. `GET /calendar/v1/{id}/urls` lists none (the
-calendar's settings load it for every calendar its owner opens), and
-`POST /calendar/v1/{id}/urls` is refused with 422 (code 2011), which the
-share-link dialog shows.
+"Share with anyone" in a calendar's settings (`internal/server/calendar_links.go`,
+migration `20261211160737_calendar_urls.sql`): up to five links per personal
+calendar, listed, labelled and deleted by its administrators
+(`GET|POST /calendar/v1/{id}/urls`, `PUT|DELETE .../urls/{urlID}`), and
+announced on the calendar's loop as `CalendarURL`.
+
+The client makes each link's secrets. The cache key that names a link is
+kept as a salted SHA-256 and encrypted to the calendar key; a full link
+also stores the calendar passphrase XORed with a passphrase key that only
+the URL carries. The feed, `GET /calendar/v1/url/{urlID}/calendar.ics?CacheKey=&PassphraseKey=`,
+needs no session: it checks the cache key, and for a full link recovers the
+passphrase, unlocks the calendar keys, decrypts the events and serves them
+as iCalendar (with participants, as the link dialog says; Proton's own
+`X-PM-` properties and parameters are left out), with a VTIMEZONE per zone
+used. Nothing it decrypts is kept. A limited link serves each event's
+cleartext times only, as "Busy". A wrong key, a deleted link or a
+passphrase replaced by a key reset answers 404. Go's router cannot hold
+the feed's path next to `{calendarID}/events/{eventID}`, so `serve()`
+routes it before the router.
+
+Proton writes the links to `calendar.proton.me`; `web/scripts/minimal.mjs`
+points them at the host of the app that shows them.
+
+## Share invitation emails
+
+Sharing a calendar with someone whose address receives mail (one not on
+the server's own domain) queues an email (`calendar_share_invitation` in
+the outbox) with the link the Calendar app opens the invitation from:
+`calendar.<domain>/share?CalendarID=&InvitationID=`.
+
+## Subscriptions
+
+"Add calendar from URL" (`internal/server/calendar_subscriptions.go`,
+migration `20261211170737_calendar_subscriptions.sql`). The app checks the
+address (`POST /calendar/v1/subscription/validate`: download, and parse in
+mode 1), creates the calendar with its `URL` (`POST /calendar/v1`, type 1;
+`webcal://` becomes `https://`) and sets up its key as for any calendar.
+The server then fetches the feed at once, and every three hours after
+(every hour after a failure) from `RunCalendarSubscriptions`, which claims
+each due calendar with a compare-and-set so nodes never sync one twice.
+
+Each VEVENT becomes an event written as the app writes its own: the times
+(UID, DTSTAMP, DTSTART, DTEND, RECURRENCE-ID, RRULE, EXDATE, SEQUENCE) in a
+cleartext card (`CALENDAR_CARD_TYPE.CLEAR_TEXT`, which the app reads without
+looking for a signature), the title, description, place and creation time
+encrypted to the calendar's primary key (`ENCRYPTED`), STATUS and TRANSP in
+a cleartext calendar card. DURATION becomes DTEND; a TZID is written by its
+IANA name (found in Mozilla-style paths, `(UTC+01:00) Europe/Paris` names
+and the common Windows names), and an unknown one is read as UTC. Alarms,
+attendees and anything the server cannot read are left out. A sync rewrites
+only what changed, keeping each event's ID (`calendar_subscription_events`
+maps UID and RECURRENCE-ID to it), and re-encrypts everything after the
+calendar key changes. `GET /calendar/v1/{id}/subscription` and the loop's
+`CalendarSubscriptions` give the status (`CALENDAR_SUBSCRIPTION_STATUS`: 0,
+or 2 for a feed that is not iCalendar, 6 over 10 MiB or 5,000 events, 20 to
+26 for HTTP failures); a failed fetch keeps the events.
+
+Feeds are fetched from public addresses only: loopback, private,
+link-local and carrier-grade NAT addresses are refused on the address
+actually dialled. `VAULTDRIVE_CALENDAR_FETCH_PRIVATE=1`
+(`-calendar-fetch-private`) lifts that for a LAN. A public link of this
+server (`.../calendar/v1/url/{id}/calendar.ics`) is read in process instead.
+Validation is limited to 20 addresses per user every 10 minutes, at most 8
+feeds are downloaded at once server-wide, a feed fetched over https may not
+redirect to http, and calendars of suspended accounts are not synced.
+
+## Holidays
+
+"Add public holidays" (`internal/server/calendar_holidays.go`, the generated
+`calendar_holidays_data.go`, migration `20261211180737_calendar_holidays.sql`).
+Proton publishes one holidays calendar per country and language; here each
+account that adds one gets a calendar of its own (type 2,
+`CALENDAR_TYPE.HOLIDAYS`, which never makes the user busy) that the server
+keeps filled through the subscription sync above, from holidays it computes
+for the previous year, this one and the next two: 48 countries from
+`github.com/rickar/cal/v2`, and Saudi Arabia (Arabic and English) from
+Umm al-Qura dates (`github.com/hablullah/go-hijri`).
+
+`GET /calendar/v1/directory?Type=2` is the caller's own list: a country they
+have added carries their calendar's ID, any other an offer kept in
+`calendar_holiday_offers` (the ID the calendar will have, a passphrase, and
+the session key the passphrase is encrypted with), so the app's join request
+matches what the server expects. `POST /calendar/v1/{id}/invitations/{addressID}/join`
+brings that session key encrypted to the caller's address key and their
+signature of the passphrase; the server makes the calendar, an x25519 key
+locked with the passphrase, and the caller's copy of the passphrase. The
+caller owns the calendar, so the app removes it with
+`DELETE /calendar/v1/{id}`; `DELETE /calendar/v1/{id}/managed` also works,
+for holidays calendars only. Other directory types are empty.
 
 ## Limits
 
-An account may own 25 calendars. Subscribing to a calendar by URL is not
-offered yet: `POST /calendar/v1` with a `URL` is refused.
+An account may own 25 calendars, subscribed ones included. Calendar names
+are counted in characters, as the app counts them (it shortens a URL used
+as a name to 100 with an ellipsis).

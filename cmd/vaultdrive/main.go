@@ -174,6 +174,7 @@ func serve(args []string) error {
 	recoveryDelay := fs.Duration("session-recovery-delay", envDuration("VAULTDRIVE_SESSION_RECOVERY_DELAY", 72*time.Hour), "wait before a signed-in session that started account recovery may set a new password (env VAULTDRIVE_SESSION_RECOVERY_DELAY)")
 	nextcloudURL := fs.String("nextcloud-url", envString("VAULTDRIVE_NEXTCLOUD_URL", ""), "the Nextcloud server people move their files from, pre-filled in the migration page, e.g. https://cloud.example.com (env VAULTDRIVE_NEXTCLOUD_URL; default: each person types theirs; see docs/nextcloud-migration.md)")
 	nextcloudUpstreams := fs.String("nextcloud-upstreams", envString("VAULTDRIVE_NEXTCLOUD_UPSTREAMS", ""), "comma-separated host=URL pairs: a Nextcloud host people type in, and where this server reaches it instead, e.g. cloud.example.com=http://nextcloud (env VAULTDRIVE_NEXTCLOUD_UPSTREAMS)")
+	calendarPrivate := fs.Bool("calendar-fetch-private", envBool("VAULTDRIVE_CALENDAR_FETCH_PRIVATE", false), "let calendars subscribed by URL be fetched from a private-network address (env VAULTDRIVE_CALENDAR_FETCH_PRIVATE)")
 	nextcloudPrivate := fs.Bool("nextcloud-allow-private", envBool("VAULTDRIVE_NEXTCLOUD_ALLOW_PRIVATE", false), "let people move from a Nextcloud they type in at a private-network address (env VAULTDRIVE_NEXTCLOUD_ALLOW_PRIVATE)")
 	oidcPrivate := fs.Bool("oidc-allow-private", envBool("VAULTDRIVE_OIDC_ALLOW_PRIVATE", false), "let organization admins set an identity provider at a private-network or local address; providers the operator sets may always be there (env VAULTDRIVE_OIDC_ALLOW_PRIVATE)")
 	logFormat := fs.String("log-format", envString("VAULTDRIVE_LOG_FORMAT", "text"), "log format, text or json (env VAULTDRIVE_LOG_FORMAT)")
@@ -264,6 +265,7 @@ func serve(args []string) error {
 		NextcloudURL:          *nextcloudURL,
 		NextcloudAllowPrivate: *nextcloudPrivate,
 		OIDCAllowPrivate:      *oidcPrivate,
+		CalendarFetchPrivate:  *calendarPrivate,
 		NextcloudUpstreams:    upstreams,
 		NextcloudDemoLogin:    envString("VAULTDRIVE_NEXTCLOUD_DEMO_LOGIN", ""),
 		NextcloudDemoPassword: envString("VAULTDRIVE_NEXTCLOUD_DEMO_PASSWORD", ""),
@@ -318,6 +320,7 @@ func serve(args []string) error {
 	go srv.RunActivityMail(ctx, time.Minute)
 	// The mail outbox: messages the mail provider did not take at first (internal/server/mail_outbox.go).
 	go srv.RunMail(ctx, time.Minute)
+	go srv.RunCalendarSubscriptions(ctx, time.Minute)
 	// Our single sign-on: keep members in step with their realms (internal/server/org_realm.go).
 	go srv.RunRealmSync(ctx, time.Minute)
 	// Chat: suspended, disabled and deleted people and deleted organizations

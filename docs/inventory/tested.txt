@@ -7,7 +7,9 @@ DELETE /auth/v4/sessions/forks/{selector}
 DELETE /auth/v4/sessions/{uid}
 DELETE /calendar/v1/{calendarID}
 DELETE /calendar/v1/{calendarID}/invitations/{invitationID}
+DELETE /calendar/v1/{calendarID}/managed
 DELETE /calendar/v1/{calendarID}/members/{memberID}
+DELETE /calendar/v1/{calendarID}/urls/{urlID}
 DELETE /contacts/v4/contacts
 DELETE /core/v4/auth
 DELETE /core/v4/labels
@@ -93,6 +95,7 @@ GET /calendar/v1/{calendarID}/members/all
 GET /calendar/v1/{calendarID}/modelevents/latest
 GET /calendar/v1/{calendarID}/modelevents/{eventID}
 GET /calendar/v1/{calendarID}/passphrases
+GET /calendar/v1/{calendarID}/subscription
 GET /calendar/v1/{calendarID}/urls
 GET /calendar/v1/{emailAddress}/busy-schedule
 GET /calendar/v2/{calendarID}/bootstrap
@@ -348,8 +351,11 @@ POST /auth/v4/sessions/forks
 POST /auth/v4/sessions/payload
 POST /calendar/v1
 POST /calendar/v1/keys/reset
+POST /calendar/v1/subscription/validate
+POST /calendar/v1/{calendarID}/invitations/{addressID}/join
 POST /calendar/v1/{calendarID}/keys
 POST /calendar/v1/{calendarID}/members
+POST /calendar/v1/{calendarID}/urls
 POST /contacts/v4/contacts
 POST /core/v4/addresses/setup
 POST /core/v4/auth
@@ -532,6 +538,7 @@ PUT /calendar/v1/{calendarID}/keys/{keyID}
 PUT /calendar/v1/{calendarID}/members/{memberID}
 PUT /calendar/v1/{calendarID}/members/{memberID}/permission
 PUT /calendar/v1/{calendarID}/settings
+PUT /calendar/v1/{calendarID}/urls/{urlID}
 PUT /contacts/v4/contacts/delete
 PUT /contacts/v4/contacts/emails/label
 PUT /contacts/v4/contacts/emails/unlabel
