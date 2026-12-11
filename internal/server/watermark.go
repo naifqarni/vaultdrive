@@ -230,9 +230,9 @@ func (s *Server) viewerJSON(c *ctx) J {
 	_ = s.st.DB.QueryRowContext(c.Context(), `SELECT u.name, u.display_name, COALESCE((SELECT a.email FROM addresses a WHERE a.user_id=u.id ORDER BY a.ord LIMIT 1),'')
 		FROM users u WHERE u.id=?`, c.userID).Scan(&name, &display, &email)
 	if display == "" {
-		display = name
+		display = publicEmail(name)
 	}
-	return J{"Email": email, "DisplayName": display, "Anonymous": false}
+	return J{"Email": publicEmail(email), "DisplayName": display, "Anonymous": false}
 }
 
 // linkWatermark serves GET /drive/v2/volumes/{volumeID}/links/{linkID}/watermark.
