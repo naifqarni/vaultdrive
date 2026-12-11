@@ -659,7 +659,8 @@ func (a *adminAPI) organizations(r *http.Request) (any, error) {
 		COALESCE((SELECT SUM(vu.bytes) FROM volume_usage vu JOIN volumes v ON v.id=vu.volume_id WHERE v.tenant_id=o.id),0),
 		COALESCE((SELECT SUM(u.max_space) FROM users u WHERE u.tenant_id=o.id),0),
 		COALESCE((SELECT a.email FROM org_members m JOIN addresses a ON a.user_id=m.user_id WHERE m.org_id=o.id AND m.owner=1 ORDER BY a.ord LIMIT 1),''),
-		(SELECT COUNT(*) FROM org_members m JOIN org_join_tokens t ON t.member_id=m.id WHERE m.org_id=o.id AND m.owner=1)
+		(SELECT COUNT(*) FROM org_members m JOIN org_join_tokens t ON t.member_id=m.id WHERE m.org_id=o.id AND m.owner=1),
+		o.suspended
 		FROM organizations o `+where+` ORDER BY o.created DESC, o.id LIMIT ? OFFSET ?`, append(args, adminPageSize, offset)...)
 	if err != nil {
 		return nil, err
@@ -669,7 +670,8 @@ func (a *adminAPI) organizations(r *http.Request) (any, error) {
 	for rows.Next() {
 		var id, name, owner string
 		var created, maxSpace, maxMembers, members, invited, suspended, used, allocated, ownerPending int64
-		if err := rows.Scan(&id, &name, &created, &maxSpace, &maxMembers, &members, &invited, &suspended, &used, &allocated, &owner, &ownerPending); err != nil {
+		var orgSuspended bool
+		if err := rows.Scan(&id, &name, &created, &maxSpace, &maxMembers, &members, &invited, &suspended, &used, &allocated, &owner, &ownerPending, &orgSuspended); err != nil {
 			return nil, err
 		}
 		// CustomLimits tells the panel which limits are the organization's
@@ -682,7 +684,10 @@ func (a *adminAPI) organizations(r *http.Request) (any, error) {
 			maxMembers = def.MaxMembers
 		}
 		list = append(list, J{"ID": id, "Name": name, "CreateTime": created, "Members": members, "Invited": invited,
-			"SuspendedMembers": suspended, "Suspended": members > 0 && suspended == members,
+			"SuspendedMembers": suspended,
+			// Suspended: the operator suspended the organization (its flag),
+			// not every member happening to be suspended one by one.
+			"Suspended": orgSuspended,
 			"UsedSpace": used, "AllocatedSpace": allocated, "MaxSpace": maxSpace, "MaxMembers": maxMembers,
 			"CustomLimits": custom, "Owner": owner,
 			// OwnerPending: the first administrator was invited by email and
