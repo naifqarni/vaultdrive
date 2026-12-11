@@ -13,15 +13,15 @@ Each client's route list is a `docs/inventory/<client>-api.txt` file. Routes are
 | Apple | 170 | 170 (100%) | 162 (95%) | 8 |
 | Calendar web | 63 | 36 (57%) | 29 (46%) | 7 |
 | Docs | 35 | 34 (97%) | 34 (97%) | 0 |
-| Web | 287 | 287 (100%) | 278 (96%) | 9 |
+| Web | 288 | 288 (100%) | 279 (96%) | 9 |
 | Windows | 74 | 74 (100%) | 74 (100%) | 0 |
-| **All clients (distinct routes)** | 586 | 550 (93%) | 506 (86%) | 28 |
+| **All clients (distinct routes)** | 587 | 551 (93%) | 507 (86%) | 28 |
 
 **By feature area (all clients)**
 
 | Area | Routes | Implemented | Contract-tested | Refused on purpose |
 |---|---:|---:|---:|---:|
-| Account (login, keys, sessions) | 162 | 160 (98%) | 155 (95%) | 4 |
+| Account (login, keys, sessions) | 163 | 161 (98%) | 156 (95%) | 4 |
 | Calendar | 63 | 36 (57%) | 29 (46%) | 7 |
 | Computers (sync devices) | 5 | 5 (100%) | 5 (100%) | 0 |
 | Docs (documents, comments, real-time) | 32 | 32 (100%) | 32 (100%) | 0 |
@@ -133,6 +133,7 @@ Each client's route list is a `docs/inventory/<client>-api.txt` file. Routes are
 | `POST /core/v4/reports/bug` | Account (login, keys, sessions) | Apple, Web, Windows | yes | yes | – |
 | `POST /core/v4/reports/sentry/api/{projectID}/envelope` | Account (login, keys, sessions) | Windows | yes | yes | – |
 | `POST /core/v4/reports/tls` | Account (login, keys, sessions) | Windows | yes | yes | – |
+| `POST /core/v4/reset/username` | Account (login, keys, sessions) | Web | yes | yes | – |
 | `GET /core/v4/settings` | Account (login, keys, sessions) | SDK and CLI, Android, Apple, Web, Windows | yes | yes | – |
 | `PUT /core/v4/settings/2fa` | Account (login, keys, sessions) | Web | yes | yes | – |
 | `GET /core/v4/settings/2fa/register` | Account (login, keys, sessions) | Web | yes | yes | – |

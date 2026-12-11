@@ -354,6 +354,7 @@ POST /core/v4/organizations/settings/logo
 POST /core/v4/reports/bug
 POST /core/v4/reports/sentry/api/{projectID}/envelope
 POST /core/v4/reports/tls
+POST /core/v4/reset/username
 POST /core/v4/settings/2fa/register
 POST /core/v4/settings/2fa/totp
 POST /core/v4/settings/2fa/{credentialID}/remove

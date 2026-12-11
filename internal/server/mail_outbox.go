@@ -58,6 +58,7 @@ const (
 	mailSignupCode     = "signup_code"
 	mailActivity       = "activity_digest"
 	mailLinkCode       = "public_link_code"
+	mailForgotUsername = "forgot_username"
 )
 
 // queueMail stores a message and sends it in the background. A failure to

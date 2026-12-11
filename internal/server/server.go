@@ -633,6 +633,7 @@ func (s *Server) registerRoutes() {
 	s.documentRoutes()
 	s.extraRoutes()
 	s.accountExtraRoutes()
+	s.registerForgotUsername()
 	s.contactGroupRoutes()
 	s.planRoutes()
 	s.organizationRoutes()
