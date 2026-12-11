@@ -11,18 +11,18 @@ Each client's route list is a `docs/inventory/<client>-api.txt` file. Routes are
 | SDK and CLI | 211 | 204 (96%) | 187 (88%) | 2 |
 | Android | 202 | 201 (99%) | 188 (93%) | 12 |
 | Apple | 170 | 170 (100%) | 162 (95%) | 8 |
-| Calendar web | 63 | 49 (77%) | 42 (66%) | 7 |
+| Calendar web | 63 | 54 (85%) | 47 (74%) | 7 |
 | Docs | 35 | 34 (97%) | 34 (97%) | 0 |
-| Web | 288 | 288 (100%) | 279 (96%) | 9 |
+| Web | 287 | 287 (100%) | 278 (96%) | 9 |
 | Windows | 74 | 74 (100%) | 74 (100%) | 0 |
-| **All clients (distinct routes)** | 587 | 564 (96%) | 520 (88%) | 28 |
+| **All clients (distinct routes)** | 586 | 568 (96%) | 524 (89%) | 28 |
 
 **By feature area (all clients)**
 
 | Area | Routes | Implemented | Contract-tested | Refused on purpose |
 |---|---:|---:|---:|---:|
-| Account (login, keys, sessions) | 163 | 161 (98%) | 156 (95%) | 4 |
-| Calendar | 63 | 49 (77%) | 42 (66%) | 7 |
+| Account (login, keys, sessions) | 162 | 160 (98%) | 155 (95%) | 4 |
+| Calendar | 63 | 54 (85%) | 47 (74%) | 7 |
 | Computers (sync devices) | 5 | 5 (100%) | 5 (100%) | 0 |
 | Docs (documents, comments, real-time) | 32 | 32 (100%) | 32 (100%) | 0 |
 | Events | 5 | 5 (100%) | 5 (100%) | 0 |
@@ -133,7 +133,6 @@ Each client's route list is a `docs/inventory/<client>-api.txt` file. Routes are
 | `POST /core/v4/reports/bug` | Account (login, keys, sessions) | Apple, Web, Windows | yes | yes | – |
 | `POST /core/v4/reports/sentry/api/{projectID}/envelope` | Account (login, keys, sessions) | Windows | yes | yes | – |
 | `POST /core/v4/reports/tls` | Account (login, keys, sessions) | Windows | yes | yes | – |
-| `POST /core/v4/reset/username` | Account (login, keys, sessions) | Web | yes | yes | – |
 | `GET /core/v4/settings` | Account (login, keys, sessions) | SDK and CLI, Android, Apple, Web, Windows | yes | yes | – |
 | `PUT /core/v4/settings/2fa` | Account (login, keys, sessions) | Web | yes | yes | – |
 | `GET /core/v4/settings/2fa/register` | Account (login, keys, sessions) | Web | yes | yes | – |
@@ -233,11 +232,11 @@ Each client's route list is a `docs/inventory/<client>-api.txt` file. Routes are
 | `GET /calendar/v1/{calendarID}/events/ids` | Calendar | Calendar web | yes | yes | – |
 | `PUT /calendar/v1/{calendarID}/events/sync` | Calendar | Calendar web | yes | yes | – |
 | `GET /calendar/v1/{calendarID}/events/{eventID}` | Calendar | Calendar web | yes | yes | – |
-| `PUT /calendar/v1/{calendarID}/events/{eventID}/attendee_delete_single_edit` | Calendar | Calendar web | – | – | – |
-| `GET /calendar/v1/{calendarID}/events/{eventID}/attendees` | Calendar | Calendar web | – | – | – |
-| `PUT /calendar/v1/{calendarID}/events/{eventID}/attendees/{attendeeID}` | Calendar | Calendar web | – | – | – |
-| `PUT /calendar/v1/{calendarID}/events/{eventID}/personal` | Calendar | Calendar web | – | – | – |
-| `PUT /calendar/v1/{calendarID}/events/{eventID}/upgrade` | Calendar | Calendar web | – | – | – |
+| `PUT /calendar/v1/{calendarID}/events/{eventID}/attendee_delete_single_edit` | Calendar | Calendar web | yes | yes | – |
+| `GET /calendar/v1/{calendarID}/events/{eventID}/attendees` | Calendar | Calendar web | yes | yes | – |
+| `PUT /calendar/v1/{calendarID}/events/{eventID}/attendees/{attendeeID}` | Calendar | Calendar web | yes | yes | – |
+| `PUT /calendar/v1/{calendarID}/events/{eventID}/personal` | Calendar | Calendar web | yes | yes | – |
+| `PUT /calendar/v1/{calendarID}/events/{eventID}/upgrade` | Calendar | Calendar web | yes | yes | – |
 | `GET /calendar/v1/{calendarID}/invitations` | Calendar | Calendar web | yes | yes | – |
 | `PUT /calendar/v1/{calendarID}/invitations/{addressID}/accept` | Calendar | Calendar web | yes | yes | – |
 | `POST /calendar/v1/{calendarID}/invitations/{addressID}/join` | Calendar | Calendar web | – | – | – |
