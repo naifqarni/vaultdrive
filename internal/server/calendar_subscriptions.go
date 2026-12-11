@@ -23,7 +23,7 @@ import (
 )
 
 // Calendars subscribed by URL ("Add calendar from URL"; docs/calendar.md,
-// "Subscriptions"; migration 20261211170000_calendar_subscriptions.sql).
+// "Subscriptions"; migration 20261211170737_calendar_subscriptions.sql).
 //
 // The app creates the calendar with its URL (POST /calendar/v1, type 1) and
 // sets up its key like any other. The server then fetches the feed, now and

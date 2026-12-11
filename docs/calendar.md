@@ -131,7 +131,7 @@ still win.
 ## Public links
 
 "Share with anyone" in a calendar's settings (`internal/server/calendar_links.go`,
-migration `20261211160000_calendar_urls.sql`): up to five links per personal
+migration `20261211160737_calendar_urls.sql`): up to five links per personal
 calendar, listed, labelled and deleted by its administrators
 (`GET|POST /calendar/v1/{id}/urls`, `PUT|DELETE .../urls/{urlID}`), and
 announced on the calendar's loop as `CalendarURL`.
@@ -163,7 +163,7 @@ the outbox) with the link the Calendar app opens the invitation from:
 ## Subscriptions
 
 "Add calendar from URL" (`internal/server/calendar_subscriptions.go`,
-migration `20261211170000_calendar_subscriptions.sql`). The app checks the
+migration `20261211170737_calendar_subscriptions.sql`). The app checks the
 address (`POST /calendar/v1/subscription/validate`: download, and parse in
 mode 1), creates the calendar with its `URL` (`POST /calendar/v1`, type 1;
 `webcal://` becomes `https://`) and sets up its key as for any calendar.
