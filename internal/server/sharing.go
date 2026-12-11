@@ -167,6 +167,9 @@ func (s *Server) createShare(c *ctx) (J, error) {
 	if req.ShareKey == "" || req.SharePassphrase == "" || req.SharePassphraseSignature == "" || req.PassphraseKeyPacket == "" {
 		return nil, errBadInput
 	}
+	if err := s.requireDriveKeys(c, req.ShareKey); err != nil {
+		return nil, err
+	}
 	if err := c.notGuest(); err != nil {
 		return nil, err
 	}

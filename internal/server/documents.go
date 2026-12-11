@@ -43,6 +43,9 @@ func (s *Server) createDocument(c *ctx) (J, error) {
 		return nil, errBadInput
 	}
 	req.MIMEType = mime
+	if err := s.requireDriveKeys(c, req.NodeKey); err != nil {
+		return nil, err
+	}
 	var linkID, revisionID string
 	err = s.st.TxContext(c.Context(), func(tx *sql.Tx) error {
 		if err := a.need(tx, req.ParentLinkID, permWrite); err != nil {

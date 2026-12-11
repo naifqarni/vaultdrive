@@ -654,6 +654,9 @@ func (s *Server) createVolume(c *ctx) (J, error) {
 		req.FolderKey == "" || req.FolderPassphrase == "" || req.FolderPassphraseSignature == "" || req.FolderHashKey == "" {
 		return nil, errBadInput
 	}
+	if err := s.requireDriveKeys(c, req.ShareKey, req.FolderKey); err != nil {
+		return nil, err
+	}
 	var email, keyID string
 	err := s.st.DB.QueryRow(`SELECT a.email, k.id FROM addresses a JOIN address_keys k ON k.address_id=a.id AND k.is_primary=1
 		WHERE a.id=? AND a.user_id=? ORDER BY k.key_version DESC LIMIT 1`, req.AddressID, c.userID).Scan(&email, &keyID)
@@ -987,6 +990,9 @@ func (s *Server) createFolder(c *ctx) (J, error) {
 	}
 	if req.NodeKey == "" || req.NodeHashKey == "" || req.NodePassphrase == "" || req.NodePassphraseSignature == "" || req.Name == "" || req.Hash == "" {
 		return nil, errBadInput
+	}
+	if err := s.requireDriveKeys(c, req.NodeKey); err != nil {
+		return nil, err
 	}
 	id, now := store.NewID(), store.Now()
 	err = s.st.TxContext(c.Context(), func(tx *sql.Tx) error {
