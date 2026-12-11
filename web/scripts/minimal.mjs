@@ -165,6 +165,29 @@ patch('applications/account/src/app/public-app/components/PublicFooter.tsx', 'Sw
 patch('packages/payments-ui/ui/components/ChargebeeIframe.tsx', 'no error toast from the payment form', [
     ['api<GetChargebeeConfigurationResponse>(getChargebeeConfiguration())', 'api<GetChargebeeConfigurationResponse>({ ...getChargebeeConfiguration(), silence: true })'],
 ]);
+// Sign-up starts from Proton's paid default (Proton Unlimited for Drive), priced from plans
+// cached in the app, until the server's empty plan list arrives: the page first shows a
+// checkout in CHF with card and PayPal fields, then drops it. Starting from the free plan
+// shows only the account form from the first paint.
+patch('applications/account/src/app/public-app/single-signup-v2/SingleSignupContainerV2.tsx', 'paid plan checkout while sign-up loads', [
+    [
+        '            defaults: signupConfiguration.defaults,\n            plansMap,',
+        '            defaults: { ...signupConfiguration.defaults, plan: PLANS.FREE },\n            plansMap,',
+    ],
+]);
+// With no plan cards and no benefits box, the account form sat in the left half of a 57rem
+// box next to an invisible right column. Without that column the box is the form's width,
+// so the form is centred under the heading.
+patch('applications/account/src/app/public-app/single-signup-v2/Step1.tsx', 'sign-up form off centre', [
+    [
+        "    const boxWidth = { '--max-w-custom': planCards[audience].length === 4 && hasPlanSelector ? '74rem' : '57rem' };",
+        "    const boxWidth = {\n        '--max-w-custom':\n            planCards[audience].length === 4 && hasPlanSelector\n                ? '74rem'\n                : hasPlanSelector || showCheckoutStep || selectedPlan.Name === PLANS.PASS_LIFETIME\n                  ? '57rem'\n                  : '33rem',\n    };",
+    ],
+    [
+        "                                return (\n                                    <RightSummary",
+        "                                if (!hasBenefits) {\n                                    return null;\n                                }\n\n                                return (\n                                    <RightSummary",
+    ],
+]);
 patch('applications/account/src/app/public-app/single-signup-v2/Audience.tsx', 'For individuals / For businesses tabs', [
     ['if (audiences === undefined || audience === undefined) {', 'if (true || audiences === undefined || audience === undefined) {'],
 ]);
