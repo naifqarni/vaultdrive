@@ -1,11 +1,16 @@
 package server
 
 import (
+	"bytes"
+	"cmp"
 	"context"
 	"database/sql"
 	"encoding/base64"
+	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -1332,12 +1337,58 @@ func (s *Server) trashLinks(c *ctx) (J, error) {
 }
 
 func (s *Server) restoreLinks(c *ctx) (J, error) {
-	return s.perLink(c, permAdmin, func(tx *sql.Tx, volumeID string, l *link) error {
+	// An item trashed before its folder is in the trash beside it. Restored
+	// together, the folder must come back first, whatever order the items
+	// were selected in: an item only goes back where no folder above it is
+	// still in the trash. So the items are restored from the top of the
+	// tree down, and the results put back in the order they were asked for.
+	a, err := c.access()
+	if err != nil {
+		return nil, err
+	}
+	ids, err := c.linkIDs()
+	if err != nil {
+		return nil, err
+	}
+	depth := make([]int, len(ids))
+	order := make([]int, len(ids))
+	for i, id := range ids {
+		order[i] = i
+		if err := s.st.DB.QueryRow(`WITH RECURSIVE up(id, d) AS (SELECT ?2, 0 UNION ALL
+			SELECT l.parent_id, up.d+1 FROM links l JOIN up ON l.id=up.id WHERE l.volume_id=?1 AND l.parent_id IS NOT NULL AND up.d<1000)
+			SELECT MAX(d) FROM up`, a.volumeID, id).Scan(&depth[i]); err != nil {
+			return nil, err
+		}
+	}
+	slices.SortStableFunc(order, func(x, y int) int { return cmp.Compare(depth[x], depth[y]) })
+	sorted := make([]string, len(ids))
+	for k, i := range order {
+		sorted[k] = ids[i]
+	}
+	body, err := json.Marshal(linkIDsReq{LinkIDs: sorted})
+	if err != nil {
+		return nil, err
+	}
+	c.r.Body = io.NopCloser(bytes.NewReader(body))
+	res, err := s.perLink(c, permAdmin, func(tx *sql.Tx, volumeID string, l *link) error {
 		if l.State != stateTrashed {
 			return errf(422, codeInvalidRequirements, "The item is not in the trash")
 		}
 		if _, err := activeFolder(tx, volumeID, l.ParentID.String); err != nil {
 			return err
+		}
+		// A folder further up still in the trash would hide the item: it
+		// would leave the trash without showing up anywhere.
+		for cur, depth := l.ParentID.String, 0; cur != "" && depth < 1000; depth++ {
+			var parent sql.NullString
+			var state int
+			if err := tx.QueryRow(`SELECT parent_id, state FROM links WHERE volume_id=? AND id=?`, volumeID, cur).Scan(&parent, &state); err != nil {
+				return err
+			}
+			if state == stateTrashed {
+				return errf(422, codeInvalidRequirements, "The parent folder is not available")
+			}
+			cur = parent.String
 		}
 		if err := nameConflict(tx, volumeID, l.ParentID.String, l.NameHash.String, l.ID); err != nil {
 			return err
@@ -1351,6 +1402,16 @@ func (s *Server) restoreLinks(c *ctx) (J, error) {
 		}
 		return linkActivity(tx, volumeID, c.userID, actRestore, l)
 	})
+	if err != nil {
+		return nil, err
+	}
+	done := res["Responses"].([]J)
+	inOrder := make([]J, len(done))
+	for k, i := range order {
+		inOrder[i] = done[k]
+	}
+	res["Responses"] = inOrder
+	return res, nil
 }
 
 // deleteTree permanently removes a link, its descendants and their revisions.
