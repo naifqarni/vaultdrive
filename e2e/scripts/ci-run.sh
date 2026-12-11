@@ -53,6 +53,10 @@ scenario() {
     sharing | contacts-teams | shared-drives | concurrency)
         users="alice bob carol dave"; org=1
         spec_env+=(E2E_SHARE_MEMBER=bob E2E_SHARE_OTHER=carol E2E_TEAM_MEMBER=bob E2E_TEAM_OTHER=carol E2E_OUTSIDER=dave) ;;
+    guests-orgs)
+        users="alice bob carol dave"; org=1
+        server_env+=(VAULTDRIVE_SMTP_HOST=127.0.0.1 VAULTDRIVE_SMTP_PORT=2588 VAULTDRIVE_SMTP_SECURITY=none VAULTDRIVE_SMTP_FROM=drive@vaultdrive.localhost)
+        spec_env+=(E2E_SHARE_MEMBER=bob E2E_OUTSIDER=dave E2E_SMTP_PORT=2588) ;;
     watermark)
         users="alice bob carol"; org=1
         spec_env+=(E2E_WM_MEMBER=bob) ;;
