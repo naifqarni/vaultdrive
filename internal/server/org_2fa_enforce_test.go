@@ -50,7 +50,7 @@ func signedIn(t *testing.T, base *client, st *store.Store, name, email string) *
 }
 
 // joinOrg has admin invite the account of c by email and c accept.
-func joinOrg(t *testing.T, admin, c *client, email string) {
+func inviteIntoOrg(t *testing.T, admin, c *client, email string) {
 	t.Helper()
 	id := admin.ok("POST", "/core/v4/members/invitations", J{"Email": email, "MaxSpace": 16 << 20})["Member"].(J)["ID"].(string)
 	c.ok("POST", "/core/v4/users/invitations/"+id+"/accept", nil)
@@ -91,15 +91,15 @@ func TestOrganizationTwoFactorRequirementEnforced(t *testing.T) {
 	giveOrgKey(t, alice, "correct horse", "Acme")
 	carol := signedIn(t, alice, st, "carol", "carol@acme.test")
 	bob := signedIn(t, alice, st, "bob", "bob@acme.test")
-	joinOrg(t, alice, carol, "carol@acme.test")
-	joinOrg(t, alice, bob, "bob@acme.test")
+	inviteIntoOrg(t, alice, carol, "carol@acme.test")
+	inviteIntoOrg(t, alice, bob, "bob@acme.test")
 
 	// Rival is another organization, with an administrator and a member,
 	// and no requirement.
 	dave := signedIn(t, alice, st, "dave", "dave@rival.test")
 	giveOrgKey(t, dave, "correct horse", "Rival")
 	erin := signedIn(t, alice, st, "erin", "erin@rival.test")
-	joinOrg(t, dave, erin, "erin@rival.test")
+	inviteIntoOrg(t, dave, erin, "erin@rival.test")
 
 	var acme, rival string
 	st.DB.QueryRow(`SELECT org_id FROM org_members WHERE user_id=(SELECT id FROM users WHERE name='alice')`).Scan(&acme)
@@ -196,7 +196,7 @@ func TestOrganizationTwoFactorRequirementEnforced(t *testing.T) {
 	enableTOTP(t, alice, adminStep)
 	fullAccess(t, "alice with an authenticator app", alice)
 	alice.ok("PUT", "/core/v4/users/unlock", alice.proof("correct horse"))
-	joinOrg(t, alice, frank, "frank@acme.test")
+	inviteIntoOrg(t, alice, frank, "frank@acme.test")
 	fullAccess(t, "frank, who just joined", frank)
 
 	// Required for administrators only: members are free again.
@@ -217,7 +217,7 @@ func TestOrganizationTwoFactorRequirementNoGrace(t *testing.T) {
 	alice.login("alice", "correct horse")
 	giveOrgKey(t, alice, "correct horse", "Acme")
 	bob := signedIn(t, alice, st, "bob", "bob@acme.test")
-	joinOrg(t, alice, bob, "bob@acme.test")
+	inviteIntoOrg(t, alice, bob, "bob@acme.test")
 	step := totpStep()
 	enableTOTP(t, alice, step)
 	if o := alice.ok("PUT", "/core/v4/organizations/require2fa", J{"Require": 2})["Organization"].(J); o["TwoFactorGracePeriod"] != 0.0 {
@@ -275,8 +275,8 @@ func TestOrganizationTwoFactorLockout(t *testing.T) {
 	giveOrgKey(t, alice, "correct horse", "Acme")
 	bob := signedIn(t, alice, st, "bob", "bob@acme.test")
 	carol := signedIn(t, alice, st, "carol", "carol@acme.test")
-	joinOrg(t, alice, bob, "bob@acme.test")
-	joinOrg(t, alice, carol, "carol@acme.test")
+	inviteIntoOrg(t, alice, bob, "bob@acme.test")
+	inviteIntoOrg(t, alice, carol, "carol@acme.test")
 	dave := signedIn(t, alice, st, "dave", "dave@rival.test")
 	giveOrgKey(t, dave, "correct horse", "Rival")
 	var acme string
@@ -405,7 +405,7 @@ func acmeWith(t *testing.T, cfg server.Config, withFactor bool) (alice, bob *cli
 	}
 	giveOrgKey(t, alice, "correct horse", "Acme")
 	bob = signedIn(t, alice, st, "bob", "bob@acme.test")
-	joinOrg(t, alice, bob, "bob@acme.test")
+	inviteIntoOrg(t, alice, bob, "bob@acme.test")
 	if withFactor {
 		enableTOTP(t, alice, totpStep())
 		alice.ok("PUT", "/core/v4/users/unlock", alice.proof("correct horse"))

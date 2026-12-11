@@ -111,7 +111,7 @@ func TestCalendarLifecycle(t *testing.T) {
 
 	// Settings of the account.
 	us := alice.ok("GET", "/calendar/v1/user-settings", nil)["CalendarUserSettings"].(J)
-	if us["ViewPreference"] != float64(1) || us["DefaultCalendarID"] != nil {
+	if us["ViewPreference"] != float64(1) || us["DefaultCalendarID"] != id {
 		t.Fatalf("default user settings: %v", us)
 	}
 	alice.refused("PUT", "/calendar/v1/user-settings", J{"DefaultCalendarID": "nope"}, 422, 2001)
@@ -164,6 +164,54 @@ func TestCalendarDeletedWithUser(t *testing.T) {
 	for _, table := range []string{"calendars", "calendar_members", "calendar_keys", "calendar_passphrases", "calendar_member_passphrases", "calendar_settings", "calendar_user_settings"} {
 		if n := countRows(t, st, `SELECT COUNT(*) FROM `+table); n != 0 {
 			t.Fatalf("%s: %d rows left", table, n)
+		}
+	}
+}
+
+// The first calendar becomes the default; later ones do not take it, and
+// deleting the default hands it to the oldest calendar left.
+func TestCalendarDefault(t *testing.T) {
+	alice, _ := newAlice(t)
+	def := func() any {
+		return alice.ok("GET", "/calendar/v1/user-settings", nil)["CalendarUserSettings"].(J)["DefaultCalendarID"]
+	}
+	first, _ := alice.newCalendar("My calendar")
+	if def() != first {
+		t.Fatalf("first calendar is not the default: %v", def())
+	}
+	work, _ := alice.newCalendar("Work")
+	home, _ := alice.newCalendar("Home")
+	if def() != first {
+		t.Fatalf("a new calendar took the default: %v", def())
+	}
+	alice.ok("PUT", "/calendar/v1/user-settings", J{"DefaultCalendarID": home})
+	alice.ok("DELETE", "/calendar/v1/"+work, nil)
+	if def() != home {
+		t.Fatalf("deleting another calendar moved the default: %v", def())
+	}
+	alice.ok("DELETE", "/calendar/v1/"+home, nil)
+	if def() != first {
+		t.Fatalf("default after deleting it: %v", def())
+	}
+	alice.ok("DELETE", "/calendar/v1/"+first, nil)
+	if def() != nil {
+		t.Fatalf("default with no calendars: %v", def())
+	}
+}
+
+// A calendar's model event loop answers Proton's "calendar does not exist"
+// (HTTP 422, code 2501) once the calendar is deleted, so the app's last poll
+// stops the loop quietly. A stranger gets the same answer.
+func TestCalendarModelEventsAfterDelete(t *testing.T) {
+	alice, bob := twoUsers(t)
+	id, _ := alice.newCalendar("Gone soon")
+	latest := alice.ok("GET", "/calendar/v1/"+id+"/modelevents/latest", nil)["CalendarModelEventID"].(string)
+	bob.refused("GET", "/calendar/v1/"+id+"/modelevents/latest", nil, 422, 2501)
+	alice.ok("DELETE", "/calendar/v1/"+id, nil)
+	for _, path := range []string{"/modelevents/latest", "/modelevents/" + latest} {
+		status, res := alice.call("GET", "/calendar/v1/"+id+path, nil)
+		if status != 422 || res["Code"] != float64(2501) || res["Error"] != "Calendar does not exist" {
+			t.Fatalf("%s after delete: %d %v", path, status, res)
 		}
 	}
 }

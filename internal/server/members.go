@@ -438,6 +438,7 @@ func scanMember(sc interface{ Scan(...any) error }) (memberRow, error) {
 	var r memberRow
 	err := sc.Scan(&r.id, &r.orgID, &r.userID, &r.role, &r.private, &r.state, &r.owner, &r.maxVPN, &r.maxAI, &r.maxLumo, &r.orgKeyState,
 		&r.inviteEmail, &r.inviteMaxSpace, &r.name, &r.displayName, &r.maxSpace, &r.created, &r.twoFactorGrace)
+	r.name.String = publicEmail(r.name.String)
 	return r, err
 }
 
@@ -575,7 +576,7 @@ func (s *Server) memberJSON(r memberRow, selfUserID string, withAddresses bool) 
 				arows.Close()
 				return nil, err
 			}
-			addrs = append(addrs, J{"ID": id, "Email": email, "Status": 1, "Type": 1, "Permissions": 7})
+			addrs = append(addrs, J{"ID": id, "Email": publicEmail(email), "Status": 1, "Type": 1, "Permissions": 7})
 		}
 		arows.Close()
 		if err := arows.Err(); err != nil {
