@@ -1,0 +1,117 @@
+# Changelog
+
+Every release of vaultdrive, newest first. The format follows
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
+[Semantic Versioning](https://semver.org/) (while the major version is 0, a
+minor release may change behavior; the upgrade notes say how).
+
+Add each user-visible change under **Unreleased** in the same pull request as
+the change. To cut a release, the release manager renames Unreleased to the new
+version and date; the release workflow publishes that section as the release
+notes and refuses a tag without one. See [docs/releasing.md](docs/releasing.md).
+
+Sections: Added, Changed, Deprecated, Removed, Fixed, Security, and **Upgrade
+notes** for anything an operator must do (configuration, a long migration, a
+manual step).
+
+## [Unreleased]
+
+### Added
+
+- Signed, reproducible releases: multi-platform server images and binaries
+  built in GitHub Actions, signed with cosign (keyless), with SLSA build
+  provenance and SPDX and CycloneDX SBOMs. See docs/releasing.md for how to
+  verify them.
+- Supply-chain checks on every pull request and daily: govulncheck, Grype on
+  the source tree and the server image, and an audit of the npm packages the
+  web image ships; base images and GitHub Actions pinned by digest; Dependabot.
+- Upgrade test: CI starts the previous release, fills it with accounts,
+  folders and files, upgrades to the new code on SQLite and on Postgres, and
+  checks that everything is still there (`make upgrade-test`).
+- Calendar: route map, schema, calendars and their keys, user settings, and
+  the Calendar web app at calendar.<domain>.
+- Public links restricted to email addresses, opened with an emailed code.
+- End-to-end encrypted team chat on Matrix.
+- SCIM user provisioning; organizations may require single sign-on.
+- Organizations isolated by default, with guest accounts, linked
+  organizations, an outside-sharing policy and a page for it.
+- Watermarks on previews, downloads, prints, ZIP and folder downloads, the
+  office editor and Proton Docs.
+- Office editor: edit .xlsx, .docx and .pptx in Drive with live end-to-end
+  encrypted co-editing, on its own origin with a strict policy.
+- Shared drives for organizations; custom domains per organization; own
+  storage pool and member limits.
+- Moving from Nextcloud at first sign-in, encrypted in the browser.
+- Files page with Recent and Favorites, laid out like Nextcloud Files.
+- Sign-in through an organization's OpenID Connect provider (tested with
+  Keycloak) and device sign-in for single sign-on members.
+- Contacts: colleagues in people search, contact groups and teams.
+- Operator panel: create, suspend and delete organizations; audit logs and
+  log retention; one mail outbox with retries.
+
+### Changed
+
+- The Go toolchain is pinned in go.mod (go1.26.12), so CI, release builds and
+  the vulnerability scan use the same patched standard library.
+- The server image cross-compiles for linux/amd64 and linux/arm64.
+
+### Fixed
+
+- Interrupted uploads re-upload blocks correctly.
+
+### Security
+
+- golang.org/x/net 0.62.0 (GO-2026-6860, GO-2026-6866) and
+  github.com/klauspost/compress 1.20.2 (GO-2026-6865), found by the new Grype scan.
+
+### Upgrade notes
+
+- 17 schema migrations run on first start. On SQLite a copy of the database is
+  written to `<data>/migration-backups/` first; on Postgres take a `pg_dump`
+  before upgrading. `vaultdrive migrate` lists them without applying.
+
+## [0.1.0-alpha.2] - 2026-12-10
+
+### Added
+
+- Organizations with tenants: tenant ID on users and volumes, per-organization
+  rate limit and audit log.
+- Invite users by email; add organization users by their own work address.
+- S3-compatible block storage and optional Postgres metadata.
+- `vaultdrive user delete` and `vaultdrive user prune`.
+- Arabic UI with right-to-left layout; a minimal UI with only Drive, Docs and
+  account settings.
+- The sessions list names each session's app.
+
+### Changed
+
+- Migrations are named by the UTC time they were written instead of a
+  sequence number.
+- Postgres transactions lock what they touch instead of one global lock.
+- Folder listings load links in batches; core event polls skip the write lock.
+
+## [0.1.0-alpha.1] - 2026-12-10
+
+First alpha: a self-hosted server for Proton Drive's open-source clients.
+
+### Added
+
+- Proton's Drive, Account and Docs web apps, built for production and served
+  against the server, with sign-up, sign-in, sharing, public links and search.
+- Organizations with members, roles, quotas and two-factor policy.
+- Versioned schema migrations with a backup before migrating.
+- Request IDs, access log, JSON logs, Prometheus metrics, health and readiness.
+- Quality gates: lint, race detector, coverage floor and fuzz tests.
+
+### Fixed
+
+- The server no longer freezes under load; used space is a counter.
+
+### Security
+
+- Seven low-risk items from the security review, including email verification
+  at sign-up.
+
+[Unreleased]: https://github.com/naifqarni/vaultdrive/compare/v0.1.0-alpha.2...HEAD
+[0.1.0-alpha.2]: https://github.com/naifqarni/vaultdrive/compare/v0.1.0-alpha.1...v0.1.0-alpha.2
+[0.1.0-alpha.1]: https://github.com/naifqarni/vaultdrive/releases/tag/v0.1.0-alpha.1

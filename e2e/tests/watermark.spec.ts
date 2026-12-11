@@ -401,8 +401,9 @@ const checkDocs = async () => {
             const [doc] = await Promise.all([
                 ctx.waitForEvent('page'),
                 (async () => {
-                    await drive.getByRole('button', { name: 'New', exact: true }).first().click();
-                    await drive.getByText('New document', { exact: true }).first().click();
+                    // The toolbar's button (the first "New..." button can be New folder, and the menu's
+                    // text also matches the toolbar icon's hidden label).
+                    await drive.getByTestId('toolbar-new-document').click();
                 })(),
             ]);
             return doc;
@@ -763,12 +764,14 @@ test('watermark: an administrator turns it on and a member sees their own name',
         .toBeGreaterThanOrEqual(5);
     expect(member.recorder.find('POST', '/watermark/events').every((e) => e.status === 200)).toBe(true);
 
-    // The owner of the drive is left out by default.
+    // The owner of the drive is left out by default: they see a labelled sample of what others
+    // see (docs/watermark.md, "Owner sample"), which is never printed, not a watermark.
     await p.goto('/');
     await openFolder(p, teamFolder);
     await preview(p, teamText);
     await expect(p.getByText('Do not forward.')).toBeVisible({ timeout: 30_000 });
-    await expect(overlayOf(p)).toHaveCount(0);
+    await expect(p.getByTestId('watermark-owner-sample')).toBeVisible({ timeout: 15_000 });
+    await expect(p.locator('[data-testid="file-preview"] .vd-watermark[data-print="1"]')).toHaveCount(0);
     await closePreview(p);
 
     // The organization's audit log names the member, the files and whether they were stamped.

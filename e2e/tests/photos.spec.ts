@@ -150,7 +150,7 @@ test('photos: open the section', async () => {
     await page.locator('#password').fill(password);
     await page.getByRole('button', { name: 'Sign in' }).click();
     await expect(page.getByTestId('toolbar-new-folder')).toBeVisible({ timeout: 60_000 });
-    await page.getByRole('link', { name: 'Photos' }).click();
+    await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Photos' }).click();
     await expect(page).toHaveURL(/\/photos/);
     await expect(page.getByTestId('toolbar-photos-upload').first()).toBeVisible({ timeout: 60_000 });
 });

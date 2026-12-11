@@ -61,8 +61,8 @@ func TestCrossOrganizationIsolation(t *testing.T) {
 	giveOrgKey(t, alice, "correct horse", "Acme")
 	giveOrgKey(t, mallory, "correct horse", "Rival")
 	var acme, rival string
-	st.DB.QueryRow(`SELECT tenant_id FROM users WHERE name='alice'`).Scan(&acme)
-	st.DB.QueryRow(`SELECT tenant_id FROM users WHERE name='mallory'`).Scan(&rival)
+	st.SystemQ("test").QueryRow(`SELECT tenant_id FROM users WHERE name='alice'`).Scan(&acme)
+	st.SystemQ("test").QueryRow(`SELECT tenant_id FROM users WHERE name='mallory'`).Scan(&rival)
 	if acme == "" || acme == rival {
 		t.Fatalf("organizations: %q %q", acme, rival)
 	}
@@ -76,11 +76,11 @@ func TestCrossOrganizationIsolation(t *testing.T) {
 	bob := anon.as(sess["UID"].(string), sess["AccessToken"].(string))
 	dev := bob.ok("POST", "/auth/v4/devices", J{"Name": "Firefox", "ConfirmationCodeVersion": 1})["AuthDevice"].(J)
 	deviceID := dev["ID"].(string)
-	if _, err := st.DB.Exec(`UPDATE auth_devices SET state=3, activation_token='secret-activation' WHERE id=?`, deviceID); err != nil {
+	if _, err := st.SystemQ("test").Exec(`UPDATE auth_devices SET state=3, activation_token='secret-activation' WHERE id=?`, deviceID); err != nil {
 		t.Fatal(err)
 	}
 	var bobMember, aliceMember string
-	st.DB.QueryRow(`SELECT id FROM org_members WHERE user_id=?`, sess["UserID"]).Scan(&bobMember)
+	st.SystemQ("test").QueryRow(`SELECT id FROM org_members WHERE user_id=?`, sess["UserID"]).Scan(&bobMember)
 	aliceMember = alice.ok("GET", "/core/v4/members/me", nil)["Member"].(J)["ID"].(string)
 	if p := alice.ok("GET", "/core/v4/members/devices/pending", nil)["MemberAuthDevices"].([]any); len(p) != 1 {
 		t.Fatalf("Acme's administrator does not see the waiting device: %v", p)

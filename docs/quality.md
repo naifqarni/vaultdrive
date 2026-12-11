@@ -19,6 +19,8 @@ Every pull request must pass these jobs (`.github/workflows/ci.yml`):
 | Statement coverage | `make cover` | Total Go statement coverage may not fall below the floor (`COVER_MIN`, now **78%**) |
 | Fuzz seeds | part of `make test` | Every fuzz target's seed corpus runs as an ordinary test |
 | Docker | image build, Caddyfile, start and ping | The shipped image works |
+| Browser tests | `e2e/scripts/ci-run.sh` (`.github/workflows/e2e.yml`) | Proton's real web apps against a fresh server per spec, through Playwright ([e2e/README.md](../e2e/README.md#ci)) |
+| Load test, small | `tools/loadtest -clients 20 -duration 20s` (`.github/workflows/load.yml`) | No failed request, no p99 over 1 s, on SQLite and Postgres |
 
 A nightly workflow (`.github/workflows/quality-nightly.yml`, also runnable by
 hand) runs the slow checks: the race detector over the whole server test
@@ -26,6 +28,10 @@ suite (about 20 minutes, because SRP's bcrypt is slow under `-race`) and
 every fuzz target for a few minutes each. A crashing input is uploaded as a
 workflow artifact; commit it under `testdata/fuzz/` with the fix so it stays
 a regression test.
+
+The full load test (50 clients for 60 s, SQLite and Postgres) runs on every
+push to main and nightly; its reports are kept as the `loadtest-*` artifacts
+(docs/performance.md, "In CI").
 
 ### Lenient now, tighter over time
 
