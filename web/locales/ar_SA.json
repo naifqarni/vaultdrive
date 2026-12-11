@@ -15029,6 +15029,26 @@
 "المحفظة"
 ]
 },
+"vd:Chat": {
+"Chat": [
+"المحادثة"
+],
+"Conversations": [
+"المحادثات"
+],
+"Get a notification when a new message arrives.": [
+"احصل على إشعار عند وصول رسالة جديدة."
+],
+"Not now": [
+"ليس الآن"
+],
+"Turn on notifications": [
+"تفعيل الإشعارات"
+],
+"Unread": [
+"غير مقروءة"
+]
+},
 "vd:Activity": {
 "${ who } changed ${ item }": [
 "غيّر ${ who } ${ item }"
@@ -15485,8 +15505,8 @@
 "Copy everything": [
 "انسخ الكل"
 ],
-"Copy your files and folders from your old drive into a folder named \"${ destName }\" in My files. Each file is encrypted on this device before it is stored. Nothing is changed or deleted in your old drive.": [
-"انسخ ملفاتك ومجلداتك من محركك القديم إلى مجلد باسم \"${ destName }\" في ملفاتي. يُشفَّر كل ملف على هذا الجهاز قبل حفظه. لن يُغيَّر أو يُحذف شيء في محركك القديم."
+"Copy your files and folders from your old drive into My files, in the same folders as before. Each file is encrypted on this device before it is stored. Nothing is changed or deleted in your old drive.": [
+"انسخ ملفاتك ومجلداتك من محركك القديم إلى ملفاتي، في المجلدات نفسها كما كانت. يُشفَّر كل ملف على هذا الجهاز قبل حفظه. لن يُغيَّر أو يُحذف شيء في محركك القديم."
 ],
 "Copy your files, folders and shares from your old drive at ${ host }. Nothing is deleted there.": [
 "انسخ ملفاتك ومجلداتك ومشاركاتك من محركك القديم على ${ host }. لن يُحذف منه شيء."

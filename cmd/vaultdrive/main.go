@@ -18,6 +18,7 @@ import (
 
 	"github.com/naifqarni/vaultdrive/internal/account"
 	"github.com/naifqarni/vaultdrive/internal/blobstore"
+	"github.com/naifqarni/vaultdrive/internal/keycloak"
 	"github.com/naifqarni/vaultdrive/internal/mail"
 	"github.com/naifqarni/vaultdrive/internal/server"
 )
@@ -213,6 +214,8 @@ func serve(args []string) error {
 		NextcloudDemoLogin:    envString("VAULTDRIVE_NEXTCLOUD_DEMO_LOGIN", ""),
 		NextcloudDemoPassword: envString("VAULTDRIVE_NEXTCLOUD_DEMO_PASSWORD", ""),
 		AccessLog:             *accessLog,
+		ChatSecret:            envString("VAULTDRIVE_CHAT_SECRET", ""),
+		Keycloak:              keycloakFromEnv(),
 	}, st)
 	if err != nil {
 		return err
@@ -232,6 +235,10 @@ func serve(args []string) error {
 	go srv.RunActivityMail(ctx, time.Minute)
 	// The mail outbox: messages the mail provider did not take at first (internal/server/mail_outbox.go).
 	go srv.RunMail(ctx, time.Minute)
+	// Our single sign-on: keep members in step with their realms (internal/server/org_realm.go).
+	go srv.RunRealmSync(ctx, time.Minute)
+	// Custom domains waiting for their DNS records (internal/server/org_domains.go).
+	go srv.RunDomainChecks(ctx, time.Minute)
 	errc := make(chan error, 3)
 	go func() { errc <- hs.ListenAndServe() }()
 	var ms *http.Server
@@ -436,4 +443,16 @@ func parseUpstreams(v string) (map[string]string, error) {
 		out[host] = strings.TrimRight(u.String(), "/")
 	}
 	return out, nil
+}
+
+// keycloakFromEnv is our own single sign-on service, when it is set up:
+// VAULTDRIVE_KEYCLOAK_URL and a service account of its master realm.
+func keycloakFromEnv() *keycloak.Client {
+	u := strings.TrimRight(envString("VAULTDRIVE_KEYCLOAK_URL", ""), "/")
+	id, secret := envString("VAULTDRIVE_KEYCLOAK_CLIENT_ID", ""), envString("VAULTDRIVE_KEYCLOAK_CLIENT_SECRET", "")
+	if u == "" || id == "" || secret == "" {
+		return nil
+	}
+	return &keycloak.Client{URL: u, PublicURL: envString("VAULTDRIVE_KEYCLOAK_PUBLIC_URL", ""), ClientID: id, Secret: secret,
+		LoginTheme: envString("VAULTDRIVE_KEYCLOAK_LOGIN_THEME", "")}
 }

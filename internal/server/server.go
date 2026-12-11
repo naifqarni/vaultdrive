@@ -22,6 +22,7 @@ import (
 	"github.com/ProtonMail/go-srp"
 
 	"github.com/naifqarni/vaultdrive/internal/blobstore"
+	"github.com/naifqarni/vaultdrive/internal/keycloak"
 	"github.com/naifqarni/vaultdrive/internal/mail"
 	"github.com/naifqarni/vaultdrive/internal/officerelay"
 	"github.com/naifqarni/vaultdrive/internal/rts"
@@ -139,6 +140,15 @@ type Config struct {
 	// or "managed" (the organization gets a copy of their key, unless the
 	// admin made them private).
 	InvitedUsers string
+
+	// ChatSecret signs the short-lived tokens that sign a Drive user in to
+	// vaultdrive Chat (chat.go, deploy/chat): Synapse's jwt_config holds the
+	// same secret. Empty turns that sign-in off.
+	ChatSecret string
+
+	// Keycloak, when set, is our own single sign-on service: the operator
+	// gives each hosted customer a realm there (org_realm.go).
+	Keycloak *keycloak.Client
 
 	// Mailer sends invitation emails (see notify.go); nil sends none.
 	Mailer mail.Sender
@@ -632,6 +642,7 @@ func (s *Server) registerRoutes() {
 	s.fileRoutes()
 	s.sharingRoutes()
 	s.activityRoutes()  // a vaultdrive extension, see activity.go
+	s.chatRoutes()      // a vaultdrive extension, see chat.go
 	s.watermarkRoutes() // a vaultdrive extension, see watermark.go
 	s.nextcloudRoutes() // a vaultdrive extension, see nextcloud.go
 	s.favoriteRoutes()  // a vaultdrive extension, see favorites.go
