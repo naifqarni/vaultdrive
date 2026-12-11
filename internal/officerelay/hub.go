@@ -78,6 +78,13 @@ type Hub struct {
 	// Zero means no limit.
 	MaxTotalLogBytes int
 	MaxRooms         int
+	// Allowed, when set, tells whether a user may still be in a file's
+	// room, with write access when write is true: the token was checked
+	// when it was issued, but the connection outlives it. It is asked
+	// before the connection joins and every RecheckInterval after; a
+	// connection it refuses is closed.
+	Allowed         func(key Key, userID string, write bool) bool
+	RecheckInterval time.Duration
 
 	mu    sync.Mutex
 	rooms map[Key]*room
@@ -92,7 +99,7 @@ func NewHub() *Hub {
 		Now: time.Now, Retention: DefaultRetention,
 		MaxMessage: DefaultMaxMessage, MaxPresence: DefaultMaxPresence,
 		MaxLogBytes: DefaultMaxLogBytes, MaxLogEntries: DefaultMaxLogEntries,
-		PingInterval: 30 * time.Second, WriteTimeout: time.Minute,
+		PingInterval: 30 * time.Second, WriteTimeout: time.Minute, RecheckInterval: 30 * time.Second,
 		MaxTotalLogBytes: DefaultMaxTotalLogBytes, MaxRooms: DefaultMaxRooms,
 		rooms: map[Key]*room{},
 	}
@@ -168,12 +175,17 @@ func (h *Hub) Serve(w http.ResponseWriter, r *http.Request, key Key, userID, nam
 	defer cancel()
 	closing := make(chan struct{})
 	c := &conn{m: Member{User: userID, Name: name, Write: write}, out: make(chan []byte, sendQueue)}
-	c.drop = func() {
+	closeWith := func(reason string) {
 		go func() {
-			ws.Close(websocket.StatusPolicyViolation, "Client is not reading fast enough")
+			ws.Close(websocket.StatusPolicyViolation, reason)
 			cancel()
 			close(closing)
 		}()
+	}
+	c.drop = func() { closeWith("Client is not reading fast enough") }
+	if h.Allowed != nil && !h.Allowed(key, userID, write) {
+		ws.Close(websocket.StatusPolicyViolation, "Access removed")
+		return
 	}
 	// Let a close this side started send its close frame before the
 	// connection is torn down.
@@ -193,6 +205,10 @@ func (h *Hub) Serve(w http.ResponseWriter, r *http.Request, key Key, userID, nam
 	}
 	defer h.leave(rm, c)
 	go h.writeLoop(ctx, ws, c, cancel)
+	if h.Allowed != nil {
+		go h.recheck(ctx, func() bool { return h.Allowed(key, userID, write) },
+			func() { c.once.Do(func() { closeWith("Access removed") }) })
+	}
 	for {
 		typ, data, err := ws.Read(ctx)
 		if err != nil {
@@ -442,4 +458,25 @@ func (rm *room) presence(h *Hub, c *conn, d string) {
 	rm.mu.Lock()
 	defer rm.mu.Unlock()
 	rm.broadcast(msg, c)
+}
+
+// recheck calls refused once allowed says no, and stops with the connection.
+func (h *Hub) recheck(ctx context.Context, allowed func() bool, refused func()) {
+	every := h.RecheckInterval
+	if every <= 0 {
+		every = 30 * time.Second
+	}
+	t := time.NewTicker(every)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+			if !allowed() {
+				refused()
+				return
+			}
+		}
+	}
 }

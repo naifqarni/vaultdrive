@@ -111,6 +111,10 @@ type Config struct {
 	// node, with bursts of half that. Zero means 30,000; negative turns it
 	// off.
 	TenantRateLimit int
+	// RealtimeRecheck is how often an open Docs or office editor connection
+	// checks that its user may still open the file (realtime_access.go);
+	// 30 seconds when zero.
+	RealtimeRecheck time.Duration
 	// SessionIdleTimeout ends a session that has not refreshed for this
 	// long. Zero means 90 days.
 	SessionIdleTimeout time.Duration
@@ -356,6 +360,9 @@ type ctx struct {
 	// serverProof is the SRP server proof of a password proof the request
 	// carried inline; it is returned as ServerProof.
 	serverProof string
+	// dataTenant is the tenant that owns the volume or share an audited
+	// drive route acts on, read before the handler runs (audit.go).
+	dataTenant string
 }
 
 // Context is the request's context: it ends when the client goes away or
@@ -412,6 +419,9 @@ func (s *Server) wrapWith(pattern string, check func(*ctx) error, h handler) htt
 				return
 			}
 			c.r = c.r.WithContext(store.WithLocks(c.r.Context(), requestLocks(c)...))
+		}
+		if check != nil {
+			c.dataTenant = s.auditDataTenant(c, pattern)
 		}
 		res, err := h(c)
 		if err != nil {

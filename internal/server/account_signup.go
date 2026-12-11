@@ -240,6 +240,16 @@ func (s *Server) createUserExternal(c *ctx) (J, error) {
 		}
 		return s.signupGuest(c, host, email, req.Auth)
 	}
+	// An address on a domain an organization claimed belongs to that
+	// organization: its accounts come from the organization (members it
+	// adds, its identity provider, its directory), never from sign-up.
+	if _, domain, ok := cutLastAt(normEmail(email)); ok {
+		if taken, err := domainClaimedByOther(s.st.DB, domain, ""); err != nil {
+			return nil, err
+		} else if taken {
+			return nil, errf(http.StatusUnprocessableEntity, codeNotAllowed, "Accounts with addresses on this domain are created by their organization")
+		}
+	}
 	if err := s.signupAllowed(c, email); err != nil {
 		return nil, err
 	}

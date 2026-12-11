@@ -183,26 +183,16 @@ func (s *Server) mayUseHost(r *http.Request, userID string) (bool, error) {
 }
 
 // loginHostRefusal decides what POST /auth/v4/info answers for an account
-// that may not sign in on this host: a pointer to its own organization's
-// sign-in page when it has a custom domain of its own (err), or else the
-// same answer as for an unknown name (hide).
+// that may not sign in on this host: the same answer as for an unknown name
+// (hide). It used to point the account to its own organization's sign-in
+// page, which told anyone who typed an address on this host that it is an
+// account of another organization, and which one (docs/isolation.md).
 func (s *Server) loginHostRefusal(c *ctx, userID string) (hide bool, err error) {
 	ok, err := s.mayUseHost(c.r, userID)
 	if err != nil || ok {
 		return false, err
 	}
-	var domain string
-	err = s.st.DB.QueryRowContext(c.Context(), `SELECT d.domain FROM org_domains d JOIN users u ON u.tenant_id=d.org_id
-		WHERE u.id=? AND d.verified=1`, userID).Scan(&domain)
-	if errors.Is(err, sql.ErrNoRows) {
-		return true, nil
-	}
-	if err != nil {
-		return false, err
-	}
-	u := c.orgScheme() + "://account." + domain
-	return false, &apiError{Status: http.StatusUnprocessableEntity, Code: codeNotAllowed,
-		Message: "This account belongs to another organization. Sign in at " + u, Details: J{"RedirectURL": u + "/"}}
+	return true, nil
 }
 
 // ssoProviderOnHost is the identity provider a sign-in on this request's

@@ -92,20 +92,35 @@ func (s *Server) orgAdminRoutes() {
 
 // ---- Invitations ----
 
-// userByEmail finds the account that owns an address on this server.
+// errNotInvitable answers every invitation an organization cannot send
+// for a reason that lies outside it: no account has the address, the
+// account is a guest of some organization, or it belongs to an
+// organization with other users. One answer for all three, so that an
+// administrator cannot use the invitation form to learn who is in another
+// organization.
+var errNotInvitable = errf(http.StatusUnprocessableEntity, codeNotExists,
+	"This address can't be invited. Only accounts on this server that are not in another organization can be invited")
+
+// userByEmail finds the account that owns an address on this server. Guest
+// addresses ("guest:<organization>:<email>") are not addresses of their
+// own: they exist only for the organization that invited the guest.
 func userByEmail(q querier, email string) (string, error) {
 	var uid string
-	err := q.QueryRow(`SELECT user_id FROM addresses WHERE lower(email)=lower(?)`, strings.TrimSpace(email)).Scan(&uid)
+	err := q.QueryRow(`SELECT a.user_id FROM addresses a JOIN users u ON u.id=a.user_id
+		WHERE lower(a.email)=lower(?) AND a.email NOT LIKE 'guest:%' AND u.guest_of=''`, strings.TrimSpace(email)).Scan(&uid)
 	if errors.Is(err, sql.ErrNoRows) {
-		return "", errf(http.StatusUnprocessableEntity, codeNotExists,
-			"No account on this server has that address. Only accounts on this server can be invited")
+		return "", errNotInvitable
 	}
 	return uid, err
 }
 
 // joinableOrg reports whether a user may leave their current organization
-// for another one: they only own an organization nobody else is in.
+// for another one: they only own an organization nobody else is in. A guest
+// belongs to the organization that invited them and joins no other.
 func (s *Server) joinableOrg(q querier, userID string) (orgMembership, bool, error) {
+	if host, err := guestHost(q, userID); err != nil || host != "" {
+		return orgMembership{}, false, err
+	}
 	m, err := s.orgOf(q, userID)
 	if err != nil {
 		return m, false, err
@@ -135,6 +150,13 @@ func (s *Server) inviteMember(c *ctx) (J, error) {
 	}
 	memberID := store.NewID()
 	err = s.st.TxContext(c.Context(), func(tx *sql.Tx) error {
+		// What depends only on this organization is checked first, and
+		// everything about the account (does it exist, is it free to join)
+		// gets one answer, errNotInvitable: the order of the checks must
+		// not tell one case from another either.
+		if err := s.checkOrgCapacity(tx, org.id, req.MaxSpace, ""); err != nil {
+			return err
+		}
 		uid, err := userByEmail(tx, email)
 		if err != nil {
 			return err
@@ -152,10 +174,7 @@ func (s *Server) inviteMember(c *ctx) (J, error) {
 		if _, ok, err := s.joinableOrg(tx, uid); err != nil {
 			return err
 		} else if !ok {
-			return errf(http.StatusUnprocessableEntity, codeNotAllowed, "That account already belongs to an organization with other users")
-		}
-		if err := s.checkOrgCapacity(tx, org.id, req.MaxSpace, ""); err != nil {
-			return err
+			return errNotInvitable
 		}
 		if _, err := tx.Exec(`INSERT INTO org_members(id,org_id,user_id,role,private,state,owner,max_vpn,max_ai,max_lumo,invite_email,invite_max_space,created)
 			VALUES(?,?,NULL,?,1,?,0,?,?,?,?,?,?)`, memberID, org.id, memberRoleMember, memberStateInvited,
@@ -284,6 +303,9 @@ func (s *Server) getUserInvitation(c *ctx) (J, error) {
 }
 
 func (s *Server) acceptUserInvitation(c *ctx) (J, error) {
+	if err := c.notGuest(); err != nil {
+		return nil, err
+	}
 	err := s.st.TxContext(c.Context(), func(tx *sql.Tx) error {
 		inv, err := s.oneInvitation(tx, c)
 		if err != nil {
@@ -295,6 +317,16 @@ func (s *Server) acceptUserInvitation(c *ctx) (J, error) {
 		}
 		if !ok {
 			return errf(http.StatusUnprocessableEntity, codeNotAllowed, "Remove the users of your own organization before joining another one")
+		}
+		// Shared drives belong to the organization, not to the account, and
+		// the organization is about to go: they would be left without one,
+		// while the tenant triggers moved them into the organization joined.
+		var drives int
+		if err := tx.QueryRow(`SELECT COUNT(*) FROM volumes WHERE org_id=? AND state=1`, own.id).Scan(&drives); err != nil {
+			return err
+		}
+		if drives > 0 {
+			return errf(http.StatusUnprocessableEntity, codeNotAllowed, "Delete your organization's shared drives before joining another organization")
 		}
 		// The account's own organization had nobody else in it: it goes.
 		if _, err := tx.Exec(`DELETE FROM org_role_assignments WHERE member_id=?`, own.memberID); err != nil {

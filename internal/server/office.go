@@ -30,6 +30,10 @@ func (s *Server) officeRoutes() {
 		s.officeSecret = secret
 	}
 	s.office = officerelay.NewHub()
+	s.office.Allowed = s.officeAllowed
+	if s.cfg.RealtimeRecheck > 0 {
+		s.office.RecheckInterval = s.cfg.RealtimeRecheck
+	}
 
 	s.handle("POST /drive/v2/volumes/{volumeID}/links/{linkID}/office/token", true, s.officeToken)
 	// The connection is authenticated by the token alone, like the Docs relay.

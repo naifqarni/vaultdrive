@@ -43,42 +43,43 @@ var orgEventNames = map[string]struct {
 	"account.2fa_key_add":             {"Security key added", 34},
 	"account.2fa_key_remove":          {"Security key removed", 35},
 
-	"member.create":                    {"User added", 0},
-	"member.delete":                    {"User removed", 0},
-	"member.invite":                    {"User invited", 0},
-	"member.role_change":               {"User role changed", 0},
-	"member.quota_change":              {"User storage changed", 0},
-	"member.disable":                   {"User disabled", 0},
-	"member.enable":                    {"User enabled", 0},
-	"member.roles_change":              {"User permissions changed", 0},
-	"member.admin_sign_in":             {"Administrator signed in as user", 0},
-	"member.revoke_sessions":           {"User's sessions signed out", 0},
-	"member.unprivatize_request":       {"Asked a user to give the organization access", 0},
-	"member.unprivatize_accept":        {"User gave the organization access", 0},
-	"organization.join":                {"User joined", 0},
-	"organization.leave":               {"User left", 0},
-	"organization.require_2fa":         {"Two-factor authentication required", 0},
-	"organization.require_2fa_off":     {"Two-factor authentication no longer required", 0},
-	"organization.key_activate":        {"Organization key activated", 0},
-	"organization.link_request":        {"Link with another organization requested", 0},
-	"organization.link_accept":         {"Link with another organization accepted", 0},
-	"organization.link_accepted":       {"Other organization accepted the link", 0},
-	"organization.link_remove":         {"Link with another organization removed", 0},
-	"organization.link_removed":        {"Other organization removed the link", 0},
-	"organization.sharing_policy":      {"Sharing outside the organization changed", 0},
-	"organization.guest_create":        {"Guest account created", 0},
-	"organization.guest_remove":        {"Guest account removed", 0},
-	"drive.share_outside_refused":      {"Sharing outside the organization refused", 0},
-	"drive.public_link_refused":        {"Public link refused by the organization's policy", 0},
-	"organization.link_access_revoked": {"Access between unlinked organizations removed", 0},
-	"organization.sso_change":          {"Single sign-on settings changed", 0},
-	"sso.member_converted":             {"User moved to single sign-on", 0},
-	"sso.member_created":               {"User created by single sign-on", 0},
-	"organization.scim_change":         {"User provisioning (SCIM) settings changed", 0},
-	"scim.user_provision":              {"User provisioned by the identity provider", 0},
-	"scim.user_deactivate":             {"User deactivated by the identity provider", 0},
-	"scim.user_reactivate":             {"User reactivated by the identity provider", 0},
-	"scim.user_remove":                 {"User removed by the identity provider", 0},
+	"member.create":                       {"User added", 0},
+	"member.delete":                       {"User removed", 0},
+	"member.invite":                       {"User invited", 0},
+	"member.role_change":                  {"User role changed", 0},
+	"member.quota_change":                 {"User storage changed", 0},
+	"member.disable":                      {"User disabled", 0},
+	"member.enable":                       {"User enabled", 0},
+	"member.roles_change":                 {"User permissions changed", 0},
+	"member.admin_sign_in":                {"Administrator signed in as user", 0},
+	"member.revoke_sessions":              {"User's sessions signed out", 0},
+	"member.unprivatize_request":          {"Asked a user to give the organization access", 0},
+	"member.unprivatize_accept":           {"User gave the organization access", 0},
+	"organization.join":                   {"User joined", 0},
+	"organization.leave":                  {"User left", 0},
+	"organization.require_2fa":            {"Two-factor authentication required", 0},
+	"organization.require_2fa_off":        {"Two-factor authentication no longer required", 0},
+	"organization.key_activate":           {"Organization key activated", 0},
+	"organization.link_request":           {"Link with another organization requested", 0},
+	"organization.link_accept":            {"Link with another organization accepted", 0},
+	"organization.link_accepted":          {"Other organization accepted the link", 0},
+	"organization.link_remove":            {"Link with another organization removed", 0},
+	"organization.link_removed":           {"Other organization removed the link", 0},
+	"organization.sharing_policy":         {"Sharing outside the organization changed", 0},
+	"organization.outside_access_removed": {"Outside access removed by a stricter sharing policy", 0},
+	"organization.guest_create":           {"Guest account created", 0},
+	"organization.guest_remove":           {"Guest account removed", 0},
+	"drive.share_outside_refused":         {"Sharing outside the organization refused", 0},
+	"drive.public_link_refused":           {"Public link refused by the organization's policy", 0},
+	"organization.link_access_revoked":    {"Access between unlinked organizations removed", 0},
+	"organization.sso_change":             {"Single sign-on settings changed", 0},
+	"sso.member_converted":                {"User moved to single sign-on", 0},
+	"sso.member_created":                  {"User created by single sign-on", 0},
+	"organization.scim_change":            {"User provisioning (SCIM) settings changed", 0},
+	"scim.user_provision":                 {"User provisioned by the identity provider", 0},
+	"scim.user_deactivate":                {"User deactivated by the identity provider", 0},
+	"scim.user_reactivate":                {"User reactivated by the identity provider", 0},
+	"scim.user_remove":                    {"User removed by the identity provider", 0},
 
 	"drive.org_volume_create":   {"Shared drive created", 0},
 	"drive.share_create":        {"Item shared", 0},
@@ -188,8 +189,13 @@ func orgEventQuery(c *ctx, orgID string, actions []string) (string, []any) {
 	return where, args
 }
 
-const orgEventFrom = ` FROM audit_events e LEFT JOIN users u ON u.id=e.actor_user
-	LEFT JOIN addresses a ON a.user_id=e.actor_user AND a.ord=(SELECT MIN(ord) FROM addresses WHERE user_id=e.actor_user)`
+// orgEventFrom names each event's actor as they were when they acted
+// (actor_email, actor_name, 20261211030000_audit_actor.sql). Events from
+// before that record carry no name; they are named from the account only
+// while it is still in the organization, never from what a person who left
+// is called now, elsewhere.
+const orgEventFrom = ` FROM audit_events e LEFT JOIN users u ON u.id=e.actor_user AND u.tenant_id=e.tenant_id
+	LEFT JOIN addresses a ON a.user_id=u.id AND a.ord=(SELECT MIN(ord) FROM addresses WHERE user_id=u.id)`
 
 func (s *Server) orgEventRows(c *ctx, where string, args []any, asc bool, limit, offset int) ([]orgEventRow, int64, error) {
 	var total int64
@@ -200,8 +206,9 @@ func (s *Server) orgEventRows(c *ctx, where string, args []any, asc bool, limit,
 	if asc {
 		order = ` ORDER BY e.id`
 	}
-	rows, err := s.st.DB.QueryContext(c.Context(), `SELECT e.time, e.action, e.target, e.client_ip, COALESCE(a.email,''),
-		COALESCE(NULLIF(u.display_name,''), u.name, '')`+orgEventFrom+where+order+` LIMIT ? OFFSET ?`, append(args, limit, offset)...)
+	rows, err := s.st.DB.QueryContext(c.Context(), `SELECT e.time, e.action, e.target,
+		CASE WHEN e.actor_outside=1 THEN '' ELSE e.client_ip END, COALESCE(NULLIF(e.actor_email,''), a.email, ''),
+		COALESCE(NULLIF(e.actor_name,''), NULLIF(u.display_name,''), u.name, '')`+orgEventFrom+where+order+` LIMIT ? OFFSET ?`, append(args, limit, offset)...)
 	if err != nil {
 		return nil, 0, err
 	}

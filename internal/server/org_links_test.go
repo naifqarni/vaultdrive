@@ -131,7 +131,10 @@ func TestOrganizationLinksAndSharingPolicy(t *testing.T) {
 		t.Fatalf("default policy: %v", p)
 	}
 	alice.refused("PUT", policy, J{"ExternalSharing": 3}, 422, 2001)
-	alice.ok("PUT", policy, J{"ExternalSharing": 2})
+	// Closing up removes the invitation to Mallory, once confirmed
+	// (sharing_policy_cut.go; TestTighteningSharingPolicyRemovesOutsideAccess).
+	alice.refused("PUT", policy, J{"ExternalSharing": 2}, 409, 2000)
+	alice.ok("PUT", policy, J{"ExternalSharing": 2, "RemoveOutsideAccess": 1})
 	other := sharedFolder(alice, "budget")
 	alice.refused("POST", "/drive/v2/shares/"+other+"/invitations", inviteBody("alice@acme.test", "mallory@rival.test", 4), 422, 2011)
 	ext := "/drive/v2/shares/" + other + "/external-invitations"
@@ -143,7 +146,8 @@ func TestOrganizationLinksAndSharingPolicy(t *testing.T) {
 	alice.refused("POST", ext, extBody, 422, 2011) // no guests with linked-only
 	// The receiving organization's policy counts too.
 	alice.ok("PUT", policy, J{"ExternalSharing": 0})
-	mallory.ok("PUT", policy, J{"ExternalSharing": 2})
+	// Mallory's own invitation to Acme's "budget" goes when Rival closes up.
+	mallory.ok("PUT", policy, J{"ExternalSharing": 2, "RemoveOutsideAccess": 1})
 	third := sharedFolder(alice, "third")
 	alice.refused("POST", "/drive/v2/shares/"+third+"/invitations", inviteBody("alice@acme.test", "mallory@rival.test", 4), 422, 2011)
 	mallory.ok("PUT", policy, J{"ExternalSharing": 0})
@@ -321,7 +325,8 @@ func TestGuestAccounts(t *testing.T) {
 
 	// With guests turned off, an outside address signs up as anyone else
 	// would (here: not at all, sign-up being closed).
-	alice.ok("PUT", "/core/v4/organizations/sharing-policy", J{"ExternalSharing": 1})
+	// (This also removes the pending invitation by email.)
+	alice.ok("PUT", "/core/v4/organizations/sharing-policy", J{"ExternalSharing": 1, "RemoveOutsideAccess": 1})
 	s := base.ok("POST", "/auth/v4/sessions", nil)
 	base.as(s["UID"].(string), s["AccessToken"].(string)).refused("GET", "/core/v4/users/availableExternal?Name=gina@outside.test", nil, 422, 12087)
 }

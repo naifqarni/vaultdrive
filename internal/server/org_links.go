@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"net/http"
 	"strings"
 	"time"
@@ -657,7 +658,9 @@ func (s *Server) getSharingPolicy(c *ctx) (J, error) {
 // and PublicLinks (0 off, 1 on). Turning public links off also closes the
 // organization's existing links (activeURLIn) until they are turned on again.
 func (s *Server) putSharingPolicy(c *ctx) (J, error) {
-	var req struct{ ExternalSharing, PublicLinks *int }
+	// RemoveOutsideAccess confirms what a stricter ExternalSharing removes:
+	// the total from the refusal that listed it (sharing_policy_cut.go).
+	var req struct{ ExternalSharing, PublicLinks, RemoveOutsideAccess *int }
 	if err := c.body(&req); err != nil {
 		return nil, err
 	}
@@ -674,15 +677,41 @@ func (s *Server) putSharingPolicy(c *ctx) (J, error) {
 	if err != nil {
 		return nil, err
 	}
-	if req.ExternalSharing != nil {
-		if _, err := s.st.DB.ExecContext(c.Context(), `UPDATE organizations SET external_sharing=? WHERE id=?`, *req.ExternalSharing, m.id); err != nil {
-			return nil, err
+	var removed outsideCounts
+	err = s.st.TxContext(c.Context(), func(tx *sql.Tx) error {
+		if req.ExternalSharing != nil {
+			p := *req.ExternalSharing
+			old, err := externalSharing(tx, m.id)
+			if err != nil {
+				return err
+			}
+			if p > old {
+				if removed, err = tightenSharing(tx, c.userID, m.id, p, req.RemoveOutsideAccess); err != nil {
+					return err
+				}
+			}
+			if _, err := tx.Exec(`UPDATE organizations SET external_sharing=? WHERE id=?`, p, m.id); err != nil {
+				return err
+			}
 		}
-	}
-	if req.PublicLinks != nil {
-		if _, err := s.st.DB.ExecContext(c.Context(), `UPDATE organizations SET public_links=? WHERE id=?`, *req.PublicLinks, m.id); err != nil {
-			return nil, err
+		if req.PublicLinks != nil {
+			if _, err := tx.Exec(`UPDATE organizations SET public_links=? WHERE id=?`, *req.PublicLinks, m.id); err != nil {
+				return err
+			}
 		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
 	}
-	return s.sharingPolicyJSON(m.id)
+	if removed.total() > 0 {
+		s.auditEvent(c, m.id, "organization.outside_access_removed",
+			fmt.Sprintf("members=%d invitations=%d external_invitations=%d", removed.Members, removed.Invitations, removed.ExternalInvitations))
+	}
+	res, err := s.sharingPolicyJSON(m.id)
+	if err != nil {
+		return nil, err
+	}
+	res["Removed"] = removed.json()
+	return res, nil
 }
