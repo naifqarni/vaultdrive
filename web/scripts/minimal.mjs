@@ -141,6 +141,11 @@ patch('applications/account/src/app/public-app/sign-in/steps/credentials/fields/
 ]);
 
 // 3. Plans, upgrades and offers.
+// The last step of the first-run tour, "Discover all Proton services: Mail, VPN, Calendar, Drive
+// and Pass", which Drive and Calendar show.
+patch('packages/components/containers/onboarding/useGenericSteps.tsx', 'discover all Proton services step', [
+    ['        if (hideDiscoverApps) {', '        if (true || hideDiscoverApps) {'],
+]);
 patch('packages/components/containers/heading/useUserDropdownInfo.ts', 'plan name and Upgrade in the account menu', [
     [/planNames: [^\n]*(?:\n[^\n]*){0,3}getSubscriptionPlanTitles[\s\S]*?,\n(\s+)name: nameToDisplay,/, 'planNames: [] as string[],\n$1name: nameToDisplay,'],
     ['display: displayUpgradeButton,', 'display: false,'],

@@ -81,11 +81,12 @@ test.afterEach(async ({}, testInfo) => {
     expect(serverErrors, 'server errors').toEqual([]);
 });
 
-// Calendar's first-run dialogs (welcome, time zone): close whichever shows.
+// Calendar's first-run dialogs (the welcome tour, the time zone question): step through or close
+// whichever shows. The tour opens a moment after the week view.
 const dismissDialogs = async () => {
-    for (let i = 0; i < 3; i++) {
+    for (let i = 0; i < 8; i++) {
         const dialog = page.getByRole('dialog');
-        if (!(await dialog.first().isVisible({ timeout: 3_000 }).catch(() => false))) {
+        if (!(await dialog.first().isVisible({ timeout: i === 0 ? 10_000 : 3_000 }).catch(() => false))) {
             return;
         }
         const close = dialog.getByRole('button', { name: /^(Close|Got it|Skip|Cancel|Continue|Get started|Next|Done|Keep current time zone|No|Not now)$/ });
@@ -115,7 +116,11 @@ test('open Calendar', async () => {
 });
 
 test('create an event', async () => {
-    await page.getByTestId('calendar-view:new-event-button').click();
+    // Right after the first calendar is set up the app may reload itself once: retry the click.
+    await expect(async () => {
+        await page.getByTestId('calendar-view:new-event-button').click();
+        await expect(page.getByPlaceholder('Add title')).toBeVisible({ timeout: 5_000 });
+    }).toPass({ timeout: 60_000 });
     await page.getByPlaceholder('Add title').fill(title);
     await page.getByTestId('create-event-modal:save').click();
     await expect(page.getByTestId('create-event-modal:save')).toBeHidden({ timeout: 30_000 });
@@ -133,6 +138,7 @@ test('switch to Drive', async () => {
     await page.locator('.apps-dropdown-button').click();
     const drive = page.locator(`a[href^="http://drive.${domain}:${port}"]`).first();
     await expect(drive).toBeVisible();
-    await expect(page.locator(`a[href^="http://calendar.${domain}:${port}"]`).first()).toBeVisible();
+    // Drive, Calendar (this app, a link within it) and Docs.
+    await expect(page.getByTestId('apps-dropdown-item')).toHaveCount(3);
     await page.keyboard.press('Escape');
 });

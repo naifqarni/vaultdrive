@@ -266,6 +266,7 @@ GET /mail/v5/events/latest
 GET /mail/v5/events/{id}
 GET /mail/v6/events/latest
 GET /mail/v6/events/{id}
+GET /oauth-token/v1/tokens
 GET /payments/v4/invoices
 GET /payments/v4/methods
 GET /payments/v4/plans
