@@ -46,6 +46,13 @@ func lockPQ(t *testing.T, k *pgp3.Key, pass []byte) string {
 // random token that is encrypted to, and signed by, the (v6) user key.
 func pqAddressKey(t *testing.T, userKey *pgp3.Key, addressID, email string, primary int) J {
 	t.Helper()
+	body, _ := pqAddressKeyWith(t, userKey, addressID, email, primary)
+	return body
+}
+
+// pqAddressKeyWith is pqAddressKey that also returns the unlocked key.
+func pqAddressKeyWith(t *testing.T, userKey *pgp3.Key, addressID, email string, primary int) (J, *pgp3.Key) {
+	t.Helper()
 	raw := make([]byte, 32)
 	rand.Read(raw)
 	token := []byte(hex.EncodeToString(raw))
@@ -66,8 +73,9 @@ func pqAddressKey(t *testing.T, userKey *pgp3.Key, addressID, email string, prim
 	if err != nil {
 		t.Fatal(err)
 	}
-	return J{"AddressID": addressID, "PrivateKey": lockPQ(t, pqKey(t, email), token), "Token": encArm,
-		"Signature": string(sig), "Primary": primary, "SignedKeyList": J{"Data": "[]", "Signature": "sig"}}
+	key := pqKey(t, email)
+	return J{"AddressID": addressID, "PrivateKey": lockPQ(t, key, token), "Token": encArm,
+		"Signature": string(sig), "Primary": primary, "SignedKeyList": J{}}, key
 }
 
 func keyVersionOf(t *testing.T, armored string) int {
@@ -271,8 +279,25 @@ func TestPostQuantumOptIn(t *testing.T) {
 
 	// A v6 address key: each version keeps its own primary key, and the v6
 	// one comes first, for the clients and for others looking up the keys.
-	pqAddrID := c.ok("POST", "/core/v4/keys/address", pqAddressKey(t, pqUser, addrID, email, 1))["Key"].(J)["ID"].(string)
+	pqBody, pqAddrKey := pqAddressKeyWith(t, pqUser, addrID, email, 1)
+	pqAddrID := c.ok("POST", "/core/v4/keys/address", pqBody)["Key"].(J)["ID"].(string)
 	keys := c.ok("GET", "/core/v4/addresses/"+addrID, nil)["Address"].(J)["Keys"].([]any)
+
+	// Its signed key list lists both primary keys, v4 first, and is signed
+	// by both: a v4 and a post-quantum signature in one.
+	v4Locked, _ := crypto.NewKeyFromArmored(v4Key["PrivateKey"].(string))
+	v4Unlocked, err := v4Locked.Unlock(oldToken.GetBinary())
+	if err != nil {
+		t.Fatal(err)
+	}
+	pqPub, _ := pqAddrKey.GetArmoredPublicKey()
+	bothKeys := []sklEntry{{v4Key["PublicKey"].(string), 1, 3}, {pqPub, 1, 3}}
+	c.ok("POST", "/core/v4/keys/signedkeylists", J{"AddressID": addrID, "SignedKeyList": signedKeyListOf(t, bothKeys, v3Key(t, v4Unlocked), pqAddrKey)})
+	c.ok("POST", "/core/v4/keys/signedkeylists", J{"AddressID": addrID, "SignedKeyList": signedKeyListOf(t, bothKeys, pqAddrKey)})
+	c.refused("POST", "/core/v4/keys/signedkeylists", J{"AddressID": addrID, "SignedKeyList": signedKeyListOf(t, bothKeys, pqKey(t, email))}, 422, 2000)
+	if l := c.ok("GET", "/core/v4/keys/signedkeylists?Identifier="+email, nil)["SignedKeyLists"].([]any); len(l) != 2 {
+		t.Fatalf("post-quantum lists: %d", len(l))
+	}
 	if len(keys) != 2 || keys[0].(J)["ID"] != pqAddrID || keys[1].(J)["ID"] != v4KeyID ||
 		keys[0].(J)["Primary"] != float64(1) || keys[1].(J)["Primary"] != float64(1) {
 		t.Fatalf("address keys: %v", keys)
@@ -285,7 +310,14 @@ func TestPostQuantumOptIn(t *testing.T) {
 		t.Fatalf("public keys: %v", pub)
 	}
 	// A further v4 key replaces the v4 primary only.
-	v4Second := addressKey(t, userKR, addrID, email, 1)
+	v4SecondKey, err := crypto.GenerateKey(email, email, "x25519", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	v4SecondArm, v4SecondTok, v4SecondSig := tokenFor(t, userKR, v4SecondKey)
+	v4SecondPub, _ := v4SecondKey.GetArmoredPublicKey()
+	v4Second := J{"AddressID": addrID, "PrivateKey": v4SecondArm, "Token": v4SecondTok, "Signature": v4SecondSig, "Primary": 1,
+		"SignedKeyList": signedKeyListOf(t, []sklEntry{{v4Key["PublicKey"].(string), 0, 3}, {v4SecondPub, 1, 3}, {pqPub, 1, 3}}, v3Key(t, v4SecondKey), pqAddrKey)}
 	v4SecondID := c.ok("POST", "/core/v4/keys/address", v4Second)["Key"].(J)["ID"].(string)
 	primaries := map[string]bool{}
 	for _, k := range c.ok("GET", "/core/v4/addresses/"+addrID, nil)["Address"].(J)["Keys"].([]any) {

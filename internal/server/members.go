@@ -1004,6 +1004,7 @@ func (s *Server) setupMemberKeys(c *ctx) (J, error) {
 		KeySalt     string
 		AddressKeys []struct {
 			AddressID, PrivateKey, Token, Signature, OrgSignature string
+			SignedKeyList                                         *signedKeyList
 		}
 		UserKey struct{ PrivateKey, OrgPrivateKey, OrgToken string }
 		Auth    *srpAuth
@@ -1063,8 +1064,11 @@ func (s *Server) setupMemberKeys(c *ctx) (J, error) {
 				return err
 			}
 		}
+		inputs := make([]addressKeyInput, 0, len(req.AddressKeys))
 		for i, ak := range req.AddressKeys {
-			id, err := s.insertAddressKey(tx, uid, addressKeyInput{AddressID: ak.AddressID, PrivateKey: ak.PrivateKey, Token: ak.Token, Signature: ak.Signature, Primary: boolInt(i == 0)})
+			in := addressKeyInput{AddressID: ak.AddressID, PrivateKey: ak.PrivateKey, Token: ak.Token, Signature: ak.Signature, Primary: boolInt(i == 0), SignedKeyList: ak.SignedKeyList}
+			inputs = append(inputs, in)
+			id, err := s.insertAddressKey(tx, uid, in)
 			if err != nil {
 				return err
 			}
@@ -1073,6 +1077,9 @@ func (s *Server) setupMemberKeys(c *ctx) (J, error) {
 					return err
 				}
 			}
+		}
+		if err := s.recordSetupSKLs(tx, inputs); err != nil {
+			return err
 		}
 		if err := addUserEvent(tx, uid, userEventUser); err != nil {
 			return err
@@ -1090,6 +1097,7 @@ func (s *Server) createMemberAddressKey(c *ctx) (J, error) {
 	var req struct {
 		AddressID, PrivateKey, Token, Signature, OrgSignature string
 		Primary                                               int
+		SignedKeyList                                         *signedKeyList
 	}
 	if err := c.body(&req); err != nil {
 		return nil, err
@@ -1105,6 +1113,9 @@ func (s *Server) createMemberAddressKey(c *ctx) (J, error) {
 	err = s.st.TxContext(c.Context(), func(tx *sql.Tx) error {
 		var err error
 		if id, err = s.insertAddressKey(tx, r.userID.String, addressKeyInput{AddressID: req.AddressID, PrivateKey: req.PrivateKey, Token: req.Token, Signature: req.Signature, Primary: req.Primary}); err != nil {
+			return err
+		}
+		if err := s.recordSKL(tx, req.AddressID, req.SignedKeyList); err != nil {
 			return err
 		}
 		if req.OrgSignature != "" {
@@ -1347,6 +1358,8 @@ func (s *Server) deleteMember(c *ctx) (J, error) {
 				`DELETE FROM org_address_keys WHERE key_id IN (SELECT k.id FROM address_keys k JOIN addresses a ON a.id=k.address_id WHERE a.user_id=?)`,
 				`DELETE FROM address_keys WHERE address_id IN (SELECT id FROM addresses WHERE user_id=?)`,
 				`DELETE FROM address_settings WHERE address_id IN (SELECT id FROM addresses WHERE user_id=?)`,
+				`DELETE FROM signed_key_lists WHERE address_id IN (SELECT id FROM addresses WHERE user_id=?)`,
+				`DELETE FROM kt_verified_epochs WHERE address_id IN (SELECT id FROM addresses WHERE user_id=?)`,
 				`DELETE FROM addresses WHERE user_id=?`,
 				`DELETE FROM org_member_keys WHERE key_id IN (SELECT id FROM user_keys WHERE user_id=?)`,
 			} {

@@ -701,6 +701,7 @@ func (s *Server) registerRoutes() {
 	s.webSharedRoutes()
 	s.challengeRoutes()
 	s.addressKeyMaintenanceRoutes()
+	s.signedKeyListRoutes()
 	s.orgDomainRoutes()
 	s.calendarRoutes() // Proton Calendar, see calendar.go
 }

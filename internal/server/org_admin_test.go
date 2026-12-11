@@ -226,8 +226,10 @@ func TestOrganizationAdministration(t *testing.T) {
 	newAddrTokenArm, newAddrTokenSig := encryptSigned(t, carolKR, carolKR, newAddrToken)
 	mig := J{
 		"AddressKeys":    []J{{"ID": ak["ID"], "PrivateKey": relockedArm, "Token": newAddrTokenArm, "Signature": newAddrTokenSig, "OrgSignature": "org-sig-2"}},
-		"SignedKeyLists": J{addrs[0].(J)["ID"].(string): J{"Data": "[]", "Signature": "s"}},
+		"SignedKeyLists": J{addrs[0].(J)["ID"].(string): signedKeyListOf(t, []sklEntry{{ak["PublicKey"].(string), 1, 3}}, v3Key(t, akKey))},
 	}
+	stale := merge(mig, J{"SignedKeyLists": J{addrs[0].(J)["ID"].(string): signedKeyListOf(t, []sklEntry{{ak["PublicKey"].(string), 0, 3}}, v3Key(t, akKey))}})
+	alice.refused("POST", "/members/"+carolID+"/keys/migrate", stale, 422, 2000)
 	alice.refused("POST", "/members/"+carolID+"/keys/migrate", J{"AddressKeys": []J{}}, 422, 2000)
 	alice.refused("POST", "/members/"+carolID+"/keys/migrate", merge(mig, J{"SignedKeyLists": J{}}), 422, 2000)
 	alice.ok("POST", "/members/"+carolID+"/keys/migrate", mig)
