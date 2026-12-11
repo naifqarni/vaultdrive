@@ -16,9 +16,12 @@ import (
 // (PUT /core/v4/organizations/require2fa, org_admin.go).
 //
 // The requirement covers the organization's administrators (Require 1) or
-// everyone in it (Require 2). A member it covers has a grace period, from
-// the time the requirement was switched on or from the time they joined,
-// whichever is later, during which their sessions are full ones. After it,
+// everyone in it (Require 2). A member it covers has a grace period (the
+// organization's own, GracePeriodDays, or else the server's
+// -two-factor-grace), from the time the requirement was switched on or
+// widened to everyone, or from the time they joined, whichever is later,
+// during which their sessions are full ones. Narrowing the requirement, or
+// setting it again, keeps the running grace period. After it,
 // a session of a member with no second factor is an enroll-only session:
 // it can read their account and settings, set up an authenticator app or a
 // security key, and sign out, and nothing else. It becomes a full session
@@ -56,6 +59,9 @@ const (
 	limitTwoFactorLocked = "twofactor_locked"
 
 	defaultTwoFactorGrace = 14 * 24 * time.Hour
+	// maxTwoFactorGraceDays is the longest grace period an organization
+	// may set for itself (GracePeriodDays).
+	maxTwoFactorGraceDays = 90
 	// minTwoFactorRegrace is the shortest grace period an administrator's
 	// new grace period gives, even on a server with none.
 	minTwoFactorRegrace = 24 * time.Hour
@@ -117,8 +123,9 @@ func twoFactorSetupAllows(method, path string) bool {
 	return false
 }
 
-// twoFactorGrace is how long a member the requirement covers may go on
-// without a second factor.
+// twoFactorGrace is the server's grace period: how long a member the
+// requirement covers may go on without a second factor, in an organization
+// that has not set its own.
 func (s *Server) twoFactorGrace() time.Duration {
 	switch {
 	case s.cfg.TwoFactorGrace < 0:
@@ -129,35 +136,63 @@ func (s *Server) twoFactorGrace() time.Duration {
 	return s.cfg.TwoFactorGrace
 }
 
-// orgTwoFactorSetting reads the requirement kept in an organization's
-// settings JSON: 0 none, 1 administrators, 2 everyone, since when, and
-// whether members are locked out after their grace period.
-func orgTwoFactorSetting(settings string) (req int, since int64, lockout bool) {
-	if !strings.Contains(settings, "_TwoFactorRequired") {
-		return 0, 0, false
-	}
-	stored := J{}
-	json.Unmarshal([]byte(settings), &stored)
+// orgTwoFactor is the requirement kept in an organization's settings JSON.
+type orgTwoFactor struct {
+	req     int   // 0 none, 1 administrators, 2 everyone
+	since   int64 // when the running grace period started
+	lockout bool  // TwoFactorLockout: lock members out after their grace period
+	// graceDays is the organization's own grace period, in days, or -1
+	// for the server's (-two-factor-grace).
+	graceDays int64
+}
+
+// orgTwoFactorOf reads the requirement from an organization's decoded
+// settings.
+func orgTwoFactorOf(stored J) orgTwoFactor {
 	r, _ := stored["_TwoFactorRequired"].(float64)
 	sc, ok := stored["_TwoFactorRequiredSince"].(float64)
 	if r == 0 || !ok {
-		return 0, 0, false
+		return orgTwoFactor{graceDays: -1}
 	}
-	lockout, _ = stored["TwoFactorLockout"].(bool)
-	return int(r), int64(sc), lockout
+	o := orgTwoFactor{req: int(r), since: int64(sc), graceDays: -1}
+	o.lockout, _ = stored["TwoFactorLockout"].(bool)
+	if d, ok := stored["_TwoFactorGraceDays"].(float64); ok && d >= 0 {
+		o.graceDays = int64(d)
+	}
+	return o
+}
+
+// orgTwoFactorSetting reads the requirement from an organization's
+// settings JSON.
+func orgTwoFactorSetting(settings string) orgTwoFactor {
+	if !strings.Contains(settings, "_TwoFactorRequired") {
+		return orgTwoFactor{graceDays: -1}
+	}
+	stored := J{}
+	json.Unmarshal([]byte(settings), &stored)
+	return orgTwoFactorOf(stored)
+}
+
+// orgGrace is the grace period of an organization: its own, or the
+// server's.
+func (s *Server) orgGrace(o orgTwoFactor) time.Duration {
+	if o.graceDays >= 0 {
+		return time.Duration(o.graceDays) * 24 * time.Hour
+	}
+	return s.twoFactorGrace()
 }
 
 // twoFactorDeadline is when a member with role, who joined at
 // memberCreated and was last given a new grace period at graceFrom (0 for
-// never), must have a second factor under the requirement req set at
-// since. It reports false when the requirement does not cover them.
-func (s *Server) twoFactorDeadline(req int, since int64, role int, memberCreated, graceFrom int64) (int64, bool) {
-	covered := req == 2 || (req == 1 && role == memberRoleAdmin)
+// never), must have a second factor under the organization's requirement
+// o. It reports false when the requirement does not cover them.
+func (s *Server) twoFactorDeadline(o orgTwoFactor, role int, memberCreated, graceFrom int64) (int64, bool) {
+	covered := o.req == 2 || (o.req == 1 && role == memberRoleAdmin)
 	if !covered {
 		return 0, false
 	}
-	grace := s.twoFactorGrace()
-	deadline := max(since, memberCreated) + int64(grace/time.Second)
+	grace := s.orgGrace(o)
+	deadline := max(o.since, memberCreated) + int64(grace/time.Second)
 	if graceFrom > 0 {
 		deadline = max(deadline, graceFrom+int64(max(grace, minTwoFactorRegrace)/time.Second))
 	}
@@ -190,8 +225,8 @@ func (s *Server) twoFactorLimit(ctx context.Context, uid, userID string, p twoFa
 	if p.sso {
 		return "", nil
 	}
-	req, since, lockout := orgTwoFactorSetting(p.orgSettings)
-	deadline, covered := s.twoFactorDeadline(req, since, p.role, p.memberCreated, p.graceFrom)
+	o := orgTwoFactorSetting(p.orgSettings)
+	deadline, covered := s.twoFactorDeadline(o, p.role, p.memberCreated, p.graceFrom)
 	if !covered || s.now().Unix() < deadline {
 		return "", nil
 	}
@@ -208,7 +243,7 @@ func (s *Server) twoFactorLimit(ctx context.Context, uid, userID string, p twoFa
 			return "", nil
 		}
 	}
-	if lockout {
+	if o.lockout {
 		return limitTwoFactorLocked, nil
 	}
 	return limitTwoFactorSetup, nil
@@ -242,19 +277,17 @@ func (s *Server) effectiveLimit(ctx context.Context, uid string) (string, error)
 // Organization object: the requirement, and how many seconds are left
 // before it is enforced for those who were members when it was set.
 func (s *Server) orgTwoFactorJSON(orgID string) (int, any) {
-	var raw string
-	s.st.DB.QueryRow(`SELECT settings FROM organizations WHERE id=?`, orgID).Scan(&raw)
-	req, since, _ := orgTwoFactorSetting(raw)
-	if req == 0 {
+	o := s.twoFactorRequired(orgID)
+	if o.req == 0 {
 		return 0, nil
 	}
-	left := since + int64(s.twoFactorGrace()/time.Second) - s.now().Unix()
-	return req, max(left, 0)
+	left := o.since + int64(s.orgGrace(o)/time.Second) - s.now().Unix()
+	return o.req, max(left, 0)
 }
 
 // resetMemberTwoFactorGrace gives a member a new grace period to set up a
-// second factor: the organization's grace period from now, and at least a
-// day. It is how an administrator lets in a member who was locked out.
+// second factor: the organization's grace period (its own, or the
+// server's) from now, and at least a day. It is how an administrator lets in a member who was locked out.
 func (s *Server) resetMemberTwoFactorGrace(c *ctx) (J, error) {
 	return s.updateOrgMember(c, func(tx *sql.Tx, _ orgMembership, r memberRow) error {
 		if !r.userID.Valid {

@@ -492,8 +492,8 @@ func (s *Server) memberJSON(r memberRow, selfUserID string, withAddresses bool) 
 	}
 	// When the organization's two-factor requirement is enforced for this
 	// member (org_2fa_enforce.go).
-	if req, since := s.twoFactorRequired(r.orgID); req != 0 {
-		if deadline, ok := s.twoFactorDeadline(req, since, r.role, r.created, r.twoFactorGrace); ok {
+	if o := s.twoFactorRequired(r.orgID); o.req != 0 {
+		if deadline, ok := s.twoFactorDeadline(o, r.role, r.created, r.twoFactorGrace); ok {
 			out["TwoFactorRequiredTime"] = deadline
 		}
 	}

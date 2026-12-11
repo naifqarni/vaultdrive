@@ -355,3 +355,234 @@ func TestOrganizationTwoFactorLockout(t *testing.T) {
 		t.Fatalf("dave's sign-in: %d %v", status, res)
 	}
 }
+
+// orgSettingsJSON reads an organization's stored settings.
+func orgSettingsJSON(t *testing.T, st *store.Store, orgID string) map[string]any {
+	t.Helper()
+	var raw string
+	if err := st.DB.QueryRow(`SELECT settings FROM organizations WHERE id=?`, orgID).Scan(&raw); err != nil {
+		t.Fatal(err)
+	}
+	settings := map[string]any{}
+	json.Unmarshal([]byte(raw), &settings)
+	return settings
+}
+
+// requiredSince is when an organization's running grace period started.
+func requiredSince(t *testing.T, st *store.Store, orgID string) int64 {
+	t.Helper()
+	since, _ := orgSettingsJSON(t, st, orgID)["_TwoFactorRequiredSince"].(float64)
+	return int64(since)
+}
+
+// moveSince moves the start of an organization's running grace period
+// back by seconds, and its members' joining times with it.
+func moveSince(t *testing.T, st *store.Store, orgID string, seconds int64) {
+	t.Helper()
+	settings := orgSettingsJSON(t, st, orgID)
+	settings["_TwoFactorRequiredSince"] = int64(settings["_TwoFactorRequiredSince"].(float64)) - seconds
+	out, _ := json.Marshal(settings)
+	if _, err := st.DB.Exec(`UPDATE organizations SET settings=? WHERE id=?`, string(out), orgID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.DB.Exec(`UPDATE org_members SET created=created-? WHERE org_id=?`, seconds, orgID); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// acmeWith makes the organization Acme of alice, with an authenticator app
+// on alice's account when withFactor, and bob in it.
+func acmeWith(t *testing.T, cfg server.Config, withFactor bool) (alice, bob *client, st *store.Store, acme string) {
+	t.Helper()
+	cfg.SignupQuota = 1 << 20
+	alice, st, _ = newServerWith(t, cfg)
+	if _, err := account.Create(st, account.Params{Name: "alice", Email: "alice@acme.test", Password: []byte("correct horse"), MaxSpace: 64 << 20}); err != nil {
+		t.Fatal(err)
+	}
+	if status, _ := alice.login("alice", "correct horse"); status != 200 {
+		t.Fatal("alice login")
+	}
+	giveOrgKey(t, alice, "correct horse", "Acme")
+	bob = signedIn(t, alice, st, "bob", "bob@acme.test")
+	joinOrg(t, alice, bob, "bob@acme.test")
+	if withFactor {
+		enableTOTP(t, alice, totpStep())
+		alice.ok("PUT", "/core/v4/users/unlock", alice.proof("correct horse"))
+	}
+	st.DB.QueryRow(`SELECT org_id FROM org_members WHERE user_id=(SELECT id FROM users WHERE name='alice')`).Scan(&acme)
+	if acme == "" {
+		t.Fatal("no organization")
+	}
+	return alice, bob, st, acme
+}
+
+func gracePeriodLeft(t *testing.T, o J) float64 {
+	t.Helper()
+	g, ok := o["TwoFactorGracePeriod"].(float64)
+	if !ok {
+		t.Fatalf("TwoFactorGracePeriod: %v", o)
+	}
+	return g
+}
+
+// Turning the requirement on, or widening it to everyone, starts a new
+// grace period; narrowing it to the administrators or sending the same
+// requirement again keeps the running one.
+func TestOrganizationTwoFactorGraceRestart(t *testing.T) {
+	alice, bob, st, acme := acmeWith(t, server.Config{}, true)
+	day := int64(24 * 3600)
+
+	alice.ok("PUT", "/core/v4/organizations/require2fa", J{"Require": 1})
+	if since := requiredSince(t, st, acme); since < time.Now().Unix()-60 {
+		t.Fatalf("new requirement since %d", since)
+	}
+	moveSince(t, st, acme, 10*day)
+	ten := requiredSince(t, st, acme)
+
+	// The same requirement again keeps it.
+	o := alice.ok("PUT", "/core/v4/organizations/require2fa", J{"Require": 1})["Organization"].(J)
+	if since := requiredSince(t, st, acme); since != ten {
+		t.Fatalf("re-sent requirement moved the grace period: %d, was %d", since, ten)
+	}
+	if g := gracePeriodLeft(t, o); g > float64(4*day) || g < float64(4*day-60) {
+		t.Fatalf("grace left after 10 of 14 days: %v", g)
+	}
+
+	// Widening to everyone starts a new one.
+	o = alice.ok("PUT", "/core/v4/organizations/require2fa", J{"Require": 2})["Organization"].(J)
+	if since := requiredSince(t, st, acme); since < time.Now().Unix()-60 {
+		t.Fatalf("widened requirement kept the old grace period: %d", since)
+	}
+	if g := gracePeriodLeft(t, o); g < twoFactorGraceSeconds-60 {
+		t.Fatalf("grace left after widening: %v", g)
+	}
+
+	// Narrowing keeps it, and so does sending it again.
+	moveSince(t, st, acme, 20*day)
+	twenty := requiredSince(t, st, acme)
+	enrollOnly(t, "bob after the grace period", bob)
+	alice.ok("PUT", "/core/v4/organizations/require2fa", J{"Require": 2})
+	enrollOnly(t, "bob after the requirement is sent again", bob)
+	alice.ok("PUT", "/core/v4/organizations/require2fa", J{"Require": 1})
+	if since := requiredSince(t, st, acme); since != twenty {
+		t.Fatalf("narrowed requirement moved the grace period: %d, was %d", since, twenty)
+	}
+	fullAccess(t, "bob under the administrators' requirement", bob)
+
+	// Off and on again is a new requirement.
+	alice.ok("DELETE", "/core/v4/organizations/require2fa", nil)
+	alice.ok("PUT", "/core/v4/organizations/require2fa", J{"Require": 1})
+	if since := requiredSince(t, st, acme); since < time.Now().Unix()-60 {
+		t.Fatalf("requirement switched on again kept the old grace period: %d", since)
+	}
+}
+
+// An organization can set its own grace period, in place of the server's.
+func TestOrganizationTwoFactorGracePeriodDays(t *testing.T) {
+	alice, bob, st, acme := acmeWith(t, server.Config{}, true)
+	day := int64(24 * 3600)
+
+	for _, bad := range []any{-1, 91, "seven"} {
+		if status, res := alice.call("PUT", "/core/v4/organizations/require2fa", J{"Require": 2, "GracePeriodDays": bad}); status != 422 {
+			t.Fatalf("GracePeriodDays %v: %d %v", bad, status, res)
+		}
+	}
+	alice.refused("PUT", "/core/v4/organizations/require2fa", J{"Require": 2, "GracePeriodDays": 91}, 422, 2001)
+	if o := alice.ok("GET", "/core/v4/organizations", nil)["Organization"].(J); o["TwoFactorRequired"] != 0.0 {
+		t.Fatalf("refused requirement was stored: %v", o)
+	}
+
+	o := alice.ok("PUT", "/core/v4/organizations/require2fa", J{"Require": 2, "GracePeriodDays": 3})["Organization"].(J)
+	if g := gracePeriodLeft(t, o); g > float64(3*day) || g < float64(3*day-60) {
+		t.Fatalf("grace left of 3 days: %v", g)
+	}
+	m := bob.ok("GET", "/core/v4/members/me", nil)["Member"].(J)
+	if at, _ := m["TwoFactorRequiredTime"].(float64); at > float64(time.Now().Unix()+3*day) || at < float64(time.Now().Unix()+3*day-60) {
+		t.Fatalf("bob's deadline with 3 days: %v", m)
+	}
+	fullAccess(t, "bob in his 3 days", bob)
+
+	// Leaving it out keeps it, and the grace period keeps running.
+	moveSince(t, st, acme, 4*day)
+	alice.ok("PUT", "/core/v4/organizations/require2fa", J{"Require": 2})
+	if d := orgSettingsJSON(t, st, acme)["_TwoFactorGraceDays"]; d != 3.0 {
+		t.Fatalf("grace days after a PUT without them: %v", d)
+	}
+	enrollOnly(t, "bob after 4 of 3 days", bob)
+
+	// A longer one lets him back in, from the same start.
+	o = alice.ok("PUT", "/core/v4/organizations/require2fa", J{"Require": 2, "GracePeriodDays": 30})["Organization"].(J)
+	if g := gracePeriodLeft(t, o); g > float64(26*day) || g < float64(26*day-60) {
+		t.Fatalf("grace left of 30 days after 4: %v", g)
+	}
+	fullAccess(t, "bob in 30 days", bob)
+
+	// None at all: an administrator's new grace period for a member is
+	// still a day.
+	alice.ok("PUT", "/core/v4/organizations/require2fa", J{"Require": 2, "GracePeriodDays": 0})
+	enrollOnly(t, "bob without a grace period", bob)
+	var bobMember string
+	st.DB.QueryRow(`SELECT id FROM org_members WHERE user_id=(SELECT id FROM users WHERE name='bob')`).Scan(&bobMember)
+	m = alice.ok("PUT", "/core/v4/members/"+bobMember+"/2fa-grace", nil)["Member"].(J)
+	if at, _ := m["TwoFactorRequiredTime"].(float64); at > float64(time.Now().Unix()+day) || at < float64(time.Now().Unix()+day-60) {
+		t.Fatalf("bob's new deadline without a grace period: %v", m)
+	}
+	fullAccess(t, "bob in his new day", bob)
+
+	// Switching the requirement off forgets it: the server's applies again.
+	alice.ok("DELETE", "/core/v4/organizations/require2fa", nil)
+	if s := orgSettingsJSON(t, st, acme); s["_TwoFactorGraceDays"] != nil || s["_TwoFactorRequiredSince"] != nil {
+		t.Fatalf("settings after switching it off: %v", s)
+	}
+	o = alice.ok("PUT", "/core/v4/organizations/require2fa", J{"Require": 2})["Organization"].(J)
+	if g := gracePeriodLeft(t, o); g < twoFactorGraceSeconds-60 || g > twoFactorGraceSeconds {
+		t.Fatalf("grace left with the server's: %v", g)
+	}
+}
+
+// An organization's grace period also overrides a server that has none.
+func TestOrganizationTwoFactorGracePeriodDaysOverridesServer(t *testing.T) {
+	alice, bob, _, _ := acmeWith(t, server.Config{TwoFactorGrace: -1}, true)
+	o := alice.ok("PUT", "/core/v4/organizations/require2fa", J{"Require": 2, "GracePeriodDays": 5})["Organization"].(J)
+	if g := gracePeriodLeft(t, o); g < float64(5*24*3600-60) {
+		t.Fatalf("grace left of 5 days: %v", g)
+	}
+	fullAccess(t, "bob in 5 days", bob)
+}
+
+// An administrator with no second factor cannot set a requirement that
+// would be enforced on them at once.
+func TestOrganizationTwoFactorSelfLockout(t *testing.T) {
+	alice, bob, st, acme := acmeWith(t, server.Config{}, false)
+	for _, req := range []int{1, 2} {
+		alice.refused("PUT", "/core/v4/organizations/require2fa", J{"Require": req, "GracePeriodDays": 0}, 422, 2011)
+	}
+	if o := alice.ok("GET", "/core/v4/organizations", nil)["Organization"].(J); o["TwoFactorRequired"] != 0.0 {
+		t.Fatalf("refused requirement was stored: %v", o)
+	}
+	fullAccess(t, "alice after the refusal", alice)
+
+	// A grace period is fine, but shortening it past its start is not.
+	alice.ok("PUT", "/core/v4/organizations/require2fa", J{"Require": 2, "GracePeriodDays": 14})
+	moveSince(t, st, acme, 10*24*3600)
+	alice.refused("PUT", "/core/v4/organizations/require2fa", J{"Require": 2, "GracePeriodDays": 7}, 422, 2011)
+	if d := orgSettingsJSON(t, st, acme)["_TwoFactorGraceDays"]; d != 14.0 {
+		t.Fatalf("grace days after the refusal: %v", d)
+	}
+	fullAccess(t, "alice in her grace period", alice)
+
+	// Once she has a factor she can.
+	enableTOTP(t, alice, totpStep())
+	alice.ok("PUT", "/core/v4/users/unlock", alice.proof("correct horse"))
+	alice.ok("PUT", "/core/v4/organizations/require2fa", J{"Require": 2, "GracePeriodDays": 0})
+	fullAccess(t, "alice with a factor", alice)
+	enrollOnly(t, "bob", bob)
+}
+
+// On a server with no grace period, the same holds for the server's.
+func TestOrganizationTwoFactorSelfLockoutNoServerGrace(t *testing.T) {
+	alice, _, _, _ := acmeWith(t, server.Config{TwoFactorGrace: -1}, false)
+	alice.refused("PUT", "/core/v4/organizations/require2fa", J{"Require": 2}, 422, 2011)
+	alice.ok("PUT", "/core/v4/organizations/require2fa", J{"Require": 2, "GracePeriodDays": 1})
+	fullAccess(t, "alice in her day", alice)
+}
