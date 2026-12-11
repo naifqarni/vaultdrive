@@ -117,6 +117,8 @@ jobs:
         run: docker logs s3 2>&1 | tail -50
       - name: Postgres + fake S3
         run: make test-backends
+      - name: Postgres + mirrored blocks (directory and fake S3)
+        run: make test-backends VAULTDRIVE_TEST_S3=mirror
 
   coverage:
     name: make coverage

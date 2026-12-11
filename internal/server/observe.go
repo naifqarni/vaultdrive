@@ -85,6 +85,7 @@ func newMetrics(s *Server) *metrics {
 	m.mail = reg.NewCounterVec("vaultdrive_mail_total",
 		"Emails by kind and result (sent, retry, gave_up).", "kind", "result")
 	s.registerMonitorMetrics(reg)
+	s.registerMirrorMetrics(reg)
 	return m
 }
 
