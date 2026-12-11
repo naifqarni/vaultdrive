@@ -35,6 +35,8 @@ render() {
 }
 render "$here/element/config.json.in" > "$webroot.new/config.json"
 render "$here/element/nginx.conf" > "$here/element/nginx.rendered.conf"
+render "$here/element/vaultdrive/vaultdrive-keys.js" > "$webroot.new/vaultdrive/vaultdrive-keys.js"
+render "$here/element/vaultdrive/vaultdrive-signin.js" > "$webroot.new/vaultdrive/vaultdrive-signin.js"
 
 # Brand the page: title, icons, theme colour, and the vaultdrive stylesheet.
 idx=$webroot.new/index.html
@@ -42,16 +44,23 @@ sed -i \
     -e 's|<title>Element</title>|<title>vaultdrive Chat</title>|' \
     -e 's|href="vector-icons/\([0-9]*\)\.[0-9a-f]*\.png"|href="vaultdrive/icons/\1.png"|g' \
     -e 's|<meta name="theme-color" content="#ffffff">|<meta name="theme-color" content="#0B7D5E">|' \
-    -e 's|</head>|<link rel="stylesheet" href="vaultdrive/vaultdrive.css"></head>|' \
+    -e 's|</head>|<link rel="stylesheet" href="vaultdrive/vaultdrive.css"><script src="vaultdrive/vaultdrive-signin.js"></script><script src="vaultdrive/vaultdrive-keys.js"></script></head>|' \
     "$idx"
 for s in 24 120 144 152 180 512 1024; do
     for f in "$webroot.new"/vector-icons/$s.*png; do cp "$here/element/vaultdrive/icons/$s.png" "$f"; done
 done
 sed -i -e 's|"name": "Element"|"name": "vaultdrive Chat"|' -e 's|"short_name": "Element"|"short_name": "Chat"|' \
     -e 's|"theme_color": "#76CFA6"|"theme_color": "#0B7D5E"|' "$webroot.new/manifest.json"
+# Chat works in phone browsers: no "download the app" page.
+rm -rf "$webroot.new/mobile_guide"
 grep -q 'vaultdrive/vaultdrive.css' "$idx" || { echo "index.html: stylesheet not added, the page changed" >&2; exit 1; }
 
+# Fill the existing folder in place: the element container bind-mounts it, and a
+# folder swapped in under the same name would not be seen until a restart.
 rm -rf "$webroot.old"
-[ -d "$webroot" ] && mv "$webroot" "$webroot.old"
-mv "$webroot.new" "$webroot"
+mkdir -p "$webroot"
+cp -a "$webroot" "$webroot.old"
+find "$webroot" -mindepth 1 -delete
+cp -a "$webroot.new"/. "$webroot"/
+rm -rf "$webroot.new"
 echo "Element $version installed in $webroot"

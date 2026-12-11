@@ -134,6 +134,11 @@ type Config struct {
 	// admin made them private).
 	InvitedUsers string
 
+	// ChatSecret signs the short-lived tokens that sign a Drive user in to
+	// vaultdrive Chat (chat.go, deploy/chat): Synapse's jwt_config holds the
+	// same secret. Empty turns that sign-in off.
+	ChatSecret string
+
 	// Mailer sends invitation emails (see notify.go); nil sends none.
 	Mailer mail.Sender
 	// BrandName is the product name used in emails; empty means vaultdrive.
@@ -626,6 +631,7 @@ func (s *Server) registerRoutes() {
 	s.fileRoutes()
 	s.sharingRoutes()
 	s.activityRoutes()  // a vaultdrive extension, see activity.go
+	s.chatRoutes()      // a vaultdrive extension, see chat.go
 	s.watermarkRoutes() // a vaultdrive extension, see watermark.go
 	s.nextcloudRoutes() // a vaultdrive extension, see nextcloud.go
 	s.favoriteRoutes()  // a vaultdrive extension, see favorites.go

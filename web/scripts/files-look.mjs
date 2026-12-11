@@ -150,13 +150,13 @@ const header = `${drive}/legacy/components/layout/header/DriveHeaderPrivate.tsx`
 patch(
     header,
     "import { DownloadAppButton } from './DownloadAppButton';",
-    "import { DownloadAppButton } from './DownloadAppButton';\nimport { VdAppBar } from '../../../../vaultdrive/VdAppBar';",
+    "import { DownloadAppButton } from './DownloadAppButton';\nimport { VdAppBar, VdChatLink } from '../../../../vaultdrive/VdAppBar';",
     'app bar import'
 );
 patch(
     header,
     'actionArea={<OptionalSearchField />}',
-    "actionArea={viewportWidth['<=small'] ? <OptionalSearchField /> : <VdAppBar />}",
+    "actionArea={viewportWidth['<=small'] ? <div className=\"vd-appbar flex flex-nowrap items-center w-full\"><div className=\"flex-1\"><OptionalSearchField /></div><VdChatLink /></div> : <VdAppBar />}",
     'app bar'
 );
 

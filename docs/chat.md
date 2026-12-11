@@ -1,0 +1,55 @@
+# vaultdrive Chat
+
+End-to-end encrypted team chat beside Drive: Matrix (Synapse) and Element Web, skinned as
+vaultdrive, signed in with the person's Drive account. The stack, its install and its
+tests are in [deploy/chat](../deploy/chat/README.md).
+
+| Slack idea | vaultdrive Chat |
+| --- | --- |
+| Workspace | The `#vaultdrive` Matrix space; everyone who signs in joins it |
+| Channels | Rooms in the space, encrypted; `#general` is made at install |
+| DMs, threads, reactions, files | Element's own, all encrypted |
+
+## Inside Drive
+
+Drive's app bar across the top has a **Chat** button (on phones, beside the search field;
+`web/files-look/components/VdAppBar.tsx`). The `/chat` route is `web/scripts/chat.mjs`, `web/chat`. Its `/chat` page
+shows chat in a frame from `chat.<domain>`, the host beside `drive.<domain>`. The two apps
+never share an origin: chat's server lets only Drive frame it (`frame-ancestors`), and they
+talk only through `postMessage` with exact origin checks. `/chat#/room/<id>` opens a room.
+
+## Sign-in: the Drive account
+
+Nobody signs in to chat separately. Inside Drive, chat's page (`vaultdrive-signin.js`, loaded
+before Element) asks Drive for a sign-in token and trades it with Synapse:
+
+| Step | What |
+| --- | --- |
+| `POST /drive/v2/chat/session` | `{Token, Localpart, DisplayName, ExpiresIn}`: a JWT (HS256, `VAULTDRIVE_CHAT_SECRET`, issuer `vaultdrive`, audience `vaultdrive-chat`, one minute), subject the Matrix localpart |
+| Synapse `org.matrix.login.jwt` | `jwt_config` with the same secret (`CHAT_JWT_SECRET`) signs the person in, and makes the account the first time, named after `DisplayName` |
+| Synapse `login/get_token` | a login token Element finishes the sign-in with (`?loginToken=`), as after SSO |
+
+The localpart is the Drive user name in lower case, any other character as `=xx` (Synapse's
+own SSO mapping): `naif` is `@naif`, `ann@acme.com` is `@ann=40acme.com`. When the chat
+account in a browser is not the Drive account (someone else signed in to Drive), chat signs it
+out first. Synapse gives each person one login token a minute, so a second browser signing in
+within that minute waits for it. Opened on its own, signed out, `chat.<domain>` sends people
+to Chat in Drive, with company SSO (Keycloak) as the other way in. Element's "download the
+mobile app" page is turned off: chat runs in phone browsers.
+
+Contract test: `TestChatSession`.
+
+## One set of keys
+
+Chat's encryption (Matrix cross-signing and message backup) sits behind one Matrix recovery
+key. The browser encrypts that key to the user's primary user key and keeps it on the server,
+so unlocking Drive also unlocks chat and nobody keeps a second recovery phrase:
+
+| Route | What |
+| --- | --- |
+| `GET /drive/v2/chat/recovery` | `{Recovery: {KeyID, Blob, UpdateTime}}`, or `{Recovery: null}` |
+| `PUT /drive/v2/chat/recovery` | `{KeyID, Blob}`: `Blob` is an armored OpenPGP message (at most 16 KiB), `KeyID` the Matrix secret-storage key ID |
+| `DELETE /drive/v2/chat/recovery` | Forget it |
+
+The server stores the message as is and cannot read it (`internal/server/chat.go`,
+contract test `TestChatRecovery`).
