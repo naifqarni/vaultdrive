@@ -16,7 +16,7 @@ import (
 
 // Calendar sharing between accounts of this server (docs/calendar.md):
 // members of a calendar other than its owner, and the invitations that make
-// them (migration 20261211010000_calendar_sharing.sql).
+// them (migration 20261211010100_calendar_sharing.sql).
 //
 // An administrator of a calendar (its owner) invites addresses hosted here.
 // The client encrypts the calendar passphrase's session key to each
@@ -360,7 +360,8 @@ func (s *Server) inviteCalendarMember(c *ctx, tx *sql.Tx, me *calMember, calID, 
 		}
 		return nil, errNoAccount
 	}
-	if err := s.checkDirectShare(c, tx, inviteeID, calID); err != nil {
+	// A calendar is not a Drive share: the caller's organization rules apply.
+	if err := s.checkDirectShareFrom(tx, c.tenantID, inviteeID, calID); err != nil {
 		return nil, err
 	}
 	if g, err := guestHost(tx, inviteeID); err != nil {
