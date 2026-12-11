@@ -237,11 +237,12 @@ func isLoopbackHost(h string) bool {
 // getChatConfig tells Drive where chat is. Only this configured origin is
 // framed and given the key; Drive never derives one from its own host name.
 func (s *Server) getChatConfig(c *ctx) (J, error) {
-	origin, err := ChatOrigin(s.cfg.ChatURL)
-	if err != nil || origin == "" {
-		return J{"ChatURL": nil}, nil
+	// The server refuses to start with an invalid one (main.go), so an
+	// error here only means chat is not set up.
+	if origin, err := ChatOrigin(s.cfg.ChatURL); err == nil && origin != "" {
+		return J{"ChatURL": origin}, nil
 	}
-	return J{"ChatURL": origin}, nil
+	return J{"ChatURL": nil}, nil
 }
 
 // sessionByAdmin reports whether the request's session is one an
