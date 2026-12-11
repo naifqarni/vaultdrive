@@ -183,7 +183,7 @@ func (s *Server) roleAssignmentsJSON(q querier, orgID, memberID string) ([]J, bo
 }
 
 func (s *Server) listOrgRoles(c *ctx) (J, error) {
-	org, err := c.requireOrgAdmin()
+	org, err := c.requireOrgPermission(permUserRead)
 	if err != nil {
 		return nil, err
 	}
@@ -195,7 +195,7 @@ func (s *Server) listOrgRoles(c *ctx) (J, error) {
 }
 
 func (s *Server) orgRoleDetails(c *ctx) (J, error) {
-	org, err := c.requireOrgAdmin()
+	org, err := c.requireOrgPermission(permUserRead)
 	if err != nil {
 		return nil, err
 	}
@@ -240,7 +240,7 @@ func (s *Server) orgRoleDetails(c *ctx) (J, error) {
 }
 
 func (s *Server) permissionCatalogRoute(c *ctx) (J, error) {
-	if _, err := c.requireOrgAdmin(); err != nil {
+	if _, err := c.requireOrgPermission(permUserRead); err != nil {
 		return nil, err
 	}
 	out := []J{}
@@ -298,7 +298,7 @@ func (s *Server) getMembersRoles(c *ctx) (J, error) {
 	if err := c.body(&req); err != nil {
 		return nil, err
 	}
-	org, err := c.requireOrgAdmin()
+	org, err := c.requireOrgPermission(permUserRead)
 	if err != nil {
 		return nil, err
 	}
@@ -330,6 +330,9 @@ func (s *Server) updateMemberRoles(c *ctx) (J, error) {
 		srpProof
 	}
 	if err := c.body(&req); err != nil {
+		return nil, err
+	}
+	if _, err := c.requireOrgPermission(permRoleAssign); err != nil {
 		return nil, err
 	}
 	org, r, err := c.memberOf(c.r.PathValue("id"), true)

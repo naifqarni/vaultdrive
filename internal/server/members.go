@@ -445,7 +445,7 @@ func (c *ctx) memberOf(memberID string, adminOnly bool) (orgMembership, memberRo
 	var org orgMembership
 	var err error
 	if adminOnly {
-		org, err = c.requireOrgAdmin()
+		org, err = c.requireOrgPermissionFor(permUserRead, permUserUpdate)
 	} else {
 		if !c.s.planEnabled() {
 			return org, memberRow{}, errNotFound
@@ -715,7 +715,7 @@ func (s *Server) createMember(c *ctx) (J, error) {
 	if err := c.body(&req); err != nil {
 		return nil, err
 	}
-	org, err := c.requireOrgAdmin()
+	org, err := c.requireOrgPermission(permUserCreate)
 	if err != nil {
 		return nil, err
 	}
@@ -822,7 +822,7 @@ func (s *Server) memberAddressAvailable(c *ctx) (J, error) {
 	if err := c.body(&req); err != nil {
 		return nil, err
 	}
-	if _, err := c.requireOrgAdmin(); err != nil {
+	if _, err := c.requireOrgPermission(permUserCreate); err != nil {
 		return nil, err
 	}
 	email, err := c.memberEmail(req.Local, req.Domain)
@@ -1196,6 +1196,10 @@ func (s *Server) setMemberRole(c *ctx) (J, error) {
 	}
 	if req.Role != memberRoleMember && req.Role != memberRoleAdmin {
 		return nil, errBadInput
+	}
+	// Owner only: an administrator holds Owner unless a role says otherwise.
+	if _, err := c.requireOrgAdmin(); err != nil {
+		return nil, err
 	}
 	if err := c.requirePasswordScope(req.srpProof); err != nil {
 		return nil, err

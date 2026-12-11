@@ -86,21 +86,10 @@ func (s *Server) findOrg(q querier, userID string) (orgMembership, error) {
 }
 
 // requireOrgAdmin returns the caller's organization when they administer it.
+// It is the Owner's check: routes that another administrator role may use
+// call requireOrgPermission instead (org_permissions.go).
 func (c *ctx) requireOrgAdmin() (orgMembership, error) {
-	if !c.s.planEnabled() {
-		return orgMembership{}, errf(http.StatusUnprocessableEntity, codeNotAllowed, "Multi-user support is not enabled on this server")
-	}
-	m, err := c.s.orgOf(c.s.st.DB, c.userID)
-	if err != nil {
-		return m, err
-	}
-	if m.role != memberRoleAdmin {
-		return m, errf(http.StatusForbidden, codeNotAllowed, "Only organization administrators can do this")
-	}
-	if err := c.notGuest(); err != nil {
-		return m, err
-	}
-	return m, nil
+	return c.requireOrgRole(func(_ map[string]bool, owner bool) bool { return owner })
 }
 
 func (s *Server) organizationRoutes() {

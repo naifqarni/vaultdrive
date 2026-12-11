@@ -51,7 +51,7 @@ func (s *Server) ssoStatus(ctx context.Context, orgID string) (J, error) {
 }
 
 func (s *Server) getOrgSSO(c *ctx) (J, error) {
-	org, err := c.requireOrgAdmin()
+	org, err := c.requireOrgPermission(permSSORead)
 	if err != nil {
 		return nil, err
 	}
@@ -63,7 +63,7 @@ func (s *Server) getOrgSSO(c *ctx) (J, error) {
 // is not in the request. As for the operator, the provider is asked for its
 // metadata first, and an empty secret keeps the stored one.
 func (s *Server) putOrgSSO(c *ctx) (J, error) {
-	org, err := c.requireOrgAdmin()
+	org, err := c.requireOrgPermission(permSSOUpdate)
 	if err != nil {
 		return nil, err
 	}

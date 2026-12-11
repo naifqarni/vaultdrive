@@ -406,7 +406,7 @@ type watermarkSetReq struct {
 
 // orgWatermark serves GET /drive/v2/organization/watermark.
 func (s *Server) orgWatermark(c *ctx) (J, error) {
-	org, err := c.requireOrgAdmin()
+	org, err := c.requireOrgPermission(permSecurityRead)
 	if err != nil {
 		return nil, err
 	}
@@ -422,7 +422,7 @@ func (s *Server) orgWatermark(c *ctx) (J, error) {
 
 // setOrgWatermark serves PUT /drive/v2/organization/watermark.
 func (s *Server) setOrgWatermark(c *ctx) (J, error) {
-	org, err := c.requireOrgAdmin()
+	org, err := c.requireOrgPermission(permSecurityUpdate)
 	if err != nil {
 		return nil, err
 	}

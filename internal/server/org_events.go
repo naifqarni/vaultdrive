@@ -138,7 +138,7 @@ func (s *Server) orgEventRoutes() {
 // setOrgLogAuth is the Activity monitor's switch. The log is always kept,
 // so turning it on changes nothing and turning it off is refused.
 func (s *Server) setOrgLogAuth(c *ctx) (J, error) {
-	org, err := c.requireOrgAdmin()
+	org, err := c.requireOrgPermission(permSecurityUpdate)
 	if err != nil {
 		return nil, err
 	}
@@ -293,7 +293,7 @@ func (r orgEventRow) actor() (email, name string) {
 }
 
 func (s *Server) listOrgEvents(c *ctx) (J, error) {
-	org, err := c.requireOrgAdmin()
+	org, err := c.requireOrgPermission(permLogRead)
 	if err != nil {
 		return nil, err
 	}
@@ -311,7 +311,7 @@ func (s *Server) listOrgEvents(c *ctx) (J, error) {
 }
 
 func (s *Server) orgEventTypes(c *ctx) (J, error) {
-	if _, err := c.requireOrgAdmin(); err != nil {
+	if _, err := c.requireOrgPermission(permLogRead); err != nil {
 		return nil, err
 	}
 	items := []J{}
@@ -331,7 +331,7 @@ func (s *Server) exportOrgEvents(c *ctx) {
 		s.writeErr(c.w, c.r, err)
 		return
 	}
-	org, err := c.requireOrgAdmin()
+	org, err := c.requireOrgPermission(permLogExport)
 	if err != nil {
 		s.writeErr(c.w, c.r, err)
 		return
@@ -368,7 +368,7 @@ func csvSafe(v string) string {
 // listOrgAuthEvents is the Accounts tab: sign-ins and security changes of
 // the members whose addresses are in Emails[].
 func (s *Server) listOrgAuthEvents(c *ctx) (J, error) {
-	org, err := c.requireOrgAdmin()
+	org, err := c.requireOrgPermission(permLogRead)
 	if err != nil {
 		return nil, err
 	}

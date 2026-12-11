@@ -93,7 +93,7 @@ func (s *Server) scimStatus(c *ctx, orgID string) (J, error) {
 }
 
 func (s *Server) getOrgSCIM(c *ctx) (J, error) {
-	org, err := c.requireOrgAdmin()
+	org, err := c.requireOrgPermission(permSSORead)
 	if err != nil {
 		return nil, err
 	}
@@ -121,7 +121,7 @@ func (s *Server) setScimToken(c *ctx, orgID, token string) error {
 }
 
 func (s *Server) setupOrgSCIM(c *ctx) (J, error) {
-	org, err := c.requireOrgAdmin()
+	org, err := c.requireOrgPermission(permSSOUpdate)
 	if err != nil {
 		return nil, err
 	}
@@ -138,7 +138,7 @@ func (s *Server) setupOrgSCIM(c *ctx) (J, error) {
 // updateOrgSCIM turns provisioning off (State 0: the token stops working,
 // the directory is kept) or sets a new token (State 1 with Password).
 func (s *Server) updateOrgSCIM(c *ctx) (J, error) {
-	org, err := c.requireOrgAdmin()
+	org, err := c.requireOrgPermission(permSSOUpdate)
 	if err != nil {
 		return nil, err
 	}
