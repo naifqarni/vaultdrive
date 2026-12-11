@@ -78,7 +78,7 @@ func (s *Server) calendarJSON(q querier, userID, calendarID string) (J, error) {
 // without flags for an active one until then.
 func (s *Server) listCalendars(c *ctx) (J, error) {
 	withFlags := c.r.URL.Query().Get("ReturnFlags") != "0"
-	rows, err := s.st.DB.QueryContext(c.Context(), `SELECT DISTINCT m.calendar_id, c.created FROM calendar_members m
+	rows, err := c.db().QueryContext(c.Context(), `SELECT DISTINCT m.calendar_id, c.created FROM calendar_members m
 		JOIN calendars c ON c.id=m.calendar_id WHERE m.user_id=? ORDER BY c.created, m.calendar_id`, c.userID)
 	if err != nil {
 		return nil, err
@@ -99,7 +99,7 @@ func (s *Server) listCalendars(c *ctx) (J, error) {
 	}
 	out := []J{}
 	for _, id := range ids {
-		cal, err := s.calendarJSON(s.st.DB, c.userID, id)
+		cal, err := s.calendarJSON(c.db(), c.userID, id)
 		if err != nil {
 			return nil, err
 		}
@@ -114,7 +114,7 @@ func (s *Server) listCalendars(c *ctx) (J, error) {
 }
 
 func (s *Server) getCalendar(c *ctx) (J, error) {
-	cal, err := s.calendarJSON(s.st.DB, c.userID, c.r.PathValue("calendarID"))
+	cal, err := s.calendarJSON(c.db(), c.userID, c.r.PathValue("calendarID"))
 	if err != nil {
 		return nil, err
 	}
@@ -362,7 +362,7 @@ func calendarUserSettingsJSON(q querier, userID string) (J, error) {
 }
 
 func (s *Server) getCalendarUserSettings(c *ctx) (J, error) {
-	out, err := calendarUserSettingsJSON(s.st.DB, c.userID)
+	out, err := calendarUserSettingsJSON(c.db(), c.userID)
 	if err != nil {
 		return nil, err
 	}
@@ -619,10 +619,10 @@ func (s *Server) calendarBootstrap(c *ctx) (J, error) {
 // getCalendarKeys lists every key of a calendar, active or not.
 func (s *Server) getCalendarKeys(c *ctx) (J, error) {
 	calID := c.r.PathValue("calendarID")
-	if _, err := c.calendarMember(s.st.DB, calID, 0); err != nil {
+	if _, err := c.calendarMember(c.db(), calID, 0); err != nil {
 		return nil, err
 	}
-	keys, err := calendarKeys(s.st.DB, calID)
+	keys, err := calendarKeys(c.db(), calID)
 	if err != nil {
 		return nil, err
 	}
@@ -634,14 +634,14 @@ func (s *Server) getCalendarKeys(c *ctx) (J, error) {
 // reactivate the keys they lock.
 func (s *Server) getCalendarPassphrases(c *ctx) (J, error) {
 	calID := c.r.PathValue("calendarID")
-	if _, err := c.calendarMember(s.st.DB, calID, 0); err != nil {
+	if _, err := c.calendarMember(c.db(), calID, 0); err != nil {
 		return nil, err
 	}
-	own, err := ownCalendarMembers(s.st.DB, c.userID, calID)
+	own, err := ownCalendarMembers(c.db(), c.userID, calID)
 	if err != nil {
 		return nil, err
 	}
-	passes, err := calendarPassphrases(s.st.DB, calID, memberIDs(own), false)
+	passes, err := calendarPassphrases(c.db(), calID, memberIDs(own), false)
 	if err != nil {
 		return nil, err
 	}

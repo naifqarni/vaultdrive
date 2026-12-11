@@ -33,7 +33,7 @@ func TestOrganizationSSOSettings(t *testing.T) {
 			rival = o.(J)["ID"].(string)
 		}
 	}
-	if _, err := st.DB.Exec(`INSERT INTO org_members(id,org_id,user_id,role,private,created) VALUES('m-carol',?,(SELECT id FROM users WHERE name='carol'),1,1,1)`, acme); err != nil {
+	if _, err := st.SystemQ("test").Exec(`INSERT INTO org_members(id,org_id,user_id,role,private,created) VALUES('m-carol',?,(SELECT id FROM users WHERE name='carol'),1,1,1)`, acme); err != nil {
 		t.Fatal(err)
 	}
 
@@ -76,13 +76,13 @@ func TestOrganizationSSOSettings(t *testing.T) {
 	}
 	var secret string
 	var providers int
-	st.DB.QueryRow(`SELECT client_secret FROM sso_providers WHERE org_id=?`, acme).Scan(&secret)
-	st.DB.QueryRow(`SELECT COUNT(*) FROM sso_providers`).Scan(&providers)
+	st.SystemQ("test").QueryRow(`SELECT client_secret FROM sso_providers WHERE org_id=?`, acme).Scan(&secret)
+	st.SystemQ("test").QueryRow(`SELECT COUNT(*) FROM sso_providers`).Scan(&providers)
 	if secret != "idp-secret" || providers != 1 {
 		t.Fatalf("stored secret %q, %d providers", secret, providers)
 	}
 	alice.ok("PUT", "/core/v4/organizations/sso", change)
-	if st.DB.QueryRow(`SELECT client_secret FROM sso_providers WHERE org_id=?`, acme).Scan(&secret); secret != "new-secret" {
+	if st.SystemQ("test").QueryRow(`SELECT client_secret FROM sso_providers WHERE org_id=?`, acme).Scan(&secret); secret != "new-secret" {
 		t.Fatalf("stored secret %q", secret)
 	}
 
@@ -98,7 +98,7 @@ func TestOrganizationSSOSettings(t *testing.T) {
 	// The change is in the organization's audit log, and the operator sees
 	// the same state.
 	var logged int
-	st.DB.QueryRow(`SELECT COUNT(*) FROM audit_events WHERE tenant_id=? AND action='organization.sso_change'`, acme).Scan(&logged)
+	st.SystemQ("test").QueryRow(`SELECT COUNT(*) FROM audit_events WHERE tenant_id=? AND action='organization.sso_change'`, acme).Scan(&logged)
 	if logged != 3 {
 		t.Fatalf("%d audit rows", logged)
 	}

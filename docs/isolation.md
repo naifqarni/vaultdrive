@@ -29,6 +29,12 @@ the rules for sharing between organizations are in
 - **An administrator manages their own organization and nothing else.** Every
   administrator route acts only on the caller's own organization, and the
   audit log an administrator reads holds only their organization's events.
+- **The database refuses queries that do not say whose data they mean.**
+  Every query on drive data runs with the organization scope of the request
+  or of a named background job; one without a scope fails before it reaches
+  the database. On Postgres, row-level security then hides every other
+  organization's rows from the query, so even a query that forgot its own
+  filter cannot read or change another organization's data.
 - **A test calls every route with another organization's IDs.** The route list
   comes from the server itself, so a new route is covered the day it is added,
   and the test fails if a new kind of ID appears that it does not know how to
@@ -51,6 +57,7 @@ the rules for sharing between organizations are in
 | Storage limits and rate limits | An organization's storage pool is shared out as member quotas that cannot exceed it. Rate limits apply per session and per organization, so one organization's runaway client cannot slow the others down. |
 | Background jobs | The jobs are clean-up of abandoned uploads, activity emails and the mail outbox. Clean-up works per upload and never across volumes; activity emails are built with the same access check as the app, so they only mention what the person can open now. |
 | Logs | Server logs never hold file contents or names, which reach the server encrypted. |
+| Database | Every statement on drive data (volumes, files and folders, revisions, blocks, shares, members, invitations, public links, photos, Docs, events and the rest, 30 tables) needs an organization scope. The database driver checks this on every statement, in transactions and prepared statements too, on SQLite and Postgres. A signed-in request's scope is the caller's organization and the organizations that shared something with them; a public link's is the organization that owns the link. Work that crosses organizations on purpose (the operator console, clean-up jobs, activity emails, finding a public link by its token) names its reason in the code, so every crossing can be found in one search. On Postgres, the request's statements run as a role that is subject to row-level security, with policies that show a row only when its volume belongs to an organization in the scope. |
 
 ## What changed in this release
 
@@ -102,19 +109,32 @@ These gaps were found by a review of every route and closed:
 | `TestCrossTenantIsolation` | The same sweep between two accounts with files, and a check that nothing the second can list names anything of the first. |
 | `TestCrossOrganizationIsolation` | Members, their sign-in devices, identity provider settings and the unprivatization records, between two organizations. |
 | `isolation_boundary_test.go`, `sharing_policy_test.go`, `TestOrgDomainSignIn` | One test for each fix above, each of which fails on the code before this release. |
+| `TestQueryWithoutScopeFails` (package store) | Queries on drive data without an organization scope fail, whether run directly, in a transaction, as a prepared statement, through a join or a subquery, and nothing they would have changed is changed. The same queries run with a scope. On SQLite and on Postgres. |
+| `TestPostgresRowLevelSecurity` (package store) | Two organizations on Postgres, on one reused database connection. Under one organization's scope, a query with no filter at all sees only that organization's rows in every scoped table; it cannot read, update or delete the other's rows by ID, put a file into the other's volume, or move its own volume to the other. A system scope sees both. |
+| `TestScopedTablesCoverVolumeData` (package store) | Every table with a volume, share or link column is guarded. A new table that is not fails the test. |
 
-To run them: `go test ./internal/server -run 'Isolation|Sweep|Leaving|Invitation|Claimed|Joining|AuditLog|Realtime|EventCursor|Tightening|OrgDomainSignIn'`.
+To run them: `go test ./internal/server -run 'Isolation|Sweep|Leaving|Invitation|Claimed|Joining|AuditLog|Realtime|EventCursor|Tightening|OrgDomainSignIn'`
+and `go test ./internal/store -run 'Scope|RowLevel'`. The whole server suite
+also runs with the database guard on, so every handler is checked for a
+query without a scope.
 Set `VAULTDRIVE_TEST_POSTGRES` to a Postgres URL to run them on Postgres.
 
 ## Not built yet
 
 We would rather you hear these from us:
 
-- **Isolation lives in the application.** Every route checks access, and the
-  sweep proves it, but the database does not enforce it by itself yet: only
-  accounts and volumes carry the organization's ID, and there is no Postgres
-  row-level security. Both are planned (architecture.md, section 3a, items 1
-  to 3).
+- **On SQLite the database guard is the scope check alone.** SQLite has no
+  row-level security, so a query that has a scope but forgets its own filter
+  is caught by the route's access check, not by the database. SQLite is the
+  single-server mode; organizations that share a server with others should
+  run on Postgres.
+- **Row-level security needs a database user that may create roles.** The
+  server sets it up itself when it starts on Postgres. When its database user
+  may not create roles, the server logs the statements an administrator
+  runs to allow it, and runs with the scope check alone until then.
+- **A signed-in person's scope includes every organization that shared
+  something with them.** Within that, the route's access check decides what
+  they may open, as before.
 - **Stored blocks are not grouped by organization.** Encrypted file blocks are
   stored under random IDs, not under a per-organization prefix, and there is
   no per-organization storage key or bucket yet. Blocks are encrypted on the

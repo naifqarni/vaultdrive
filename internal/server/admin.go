@@ -152,7 +152,8 @@ func (a *adminAPI) handle(mux *http.ServeMux, pattern string, h adminHandler) {
 			writeJSON(w, http.StatusForbidden, J{"Error": "Missing " + adminHeader + " header"})
 			return
 		}
-		res, err := h(r)
+		// The operator console acts on every organization.
+		res, err := h(r.WithContext(store.System(r.Context(), "operator console")))
 		if err != nil {
 			var ae *adminError
 			if !errors.As(err, &ae) {
@@ -247,7 +248,7 @@ func (a *adminAPI) record(r *http.Request, tenant, action, target string) {
 		tenant = "operator"
 	}
 	ctx := context.WithoutCancel(r.Context())
-	if _, err := a.s.st.DB.ExecContext(ctx, `INSERT INTO audit_events(tenant_id,time,actor_user,actor_session,action,target,client_ip,request_id)
+	if _, err := a.s.st.SystemQ("operator console").ExecContext(ctx, `INSERT INTO audit_events(tenant_id,time,actor_user,actor_session,action,target,client_ip,request_id)
 		VALUES(?,?,?,?,?,?,?,?)`, tenant, store.Now(), "operator", "", action, target, a.s.clientIP(r), obs.RequestID(ctx)); err != nil {
 		a.s.log.Error("admin: audit", "err", err, "action", action)
 	}
@@ -256,7 +257,7 @@ func (a *adminAPI) record(r *http.Request, tenant, action, target string) {
 func (a *adminAPI) overview(r *http.Request) (any, error) {
 	ctx := r.Context()
 	var users, suspended, orgs, sessions, used, allocated, invites int64
-	err := a.s.st.DB.QueryRowContext(ctx, `SELECT
+	err := a.s.st.SystemQ("operator console").QueryRowContext(ctx, `SELECT
 		(SELECT COUNT(*) FROM users),
 		(SELECT COUNT(*) FROM users WHERE suspended<>0),
 		(SELECT COUNT(*) FROM organizations o WHERE `+sharedOrg+`),
@@ -298,10 +299,10 @@ func (a *adminAPI) users(r *http.Request) (any, error) {
 		args = append(args, likePattern(q), r.URL.Query().Get("q"), r.URL.Query().Get("q"), likePattern(q))
 	}
 	var total int64
-	if err := a.s.st.DB.QueryRowContext(r.Context(), `SELECT COUNT(*) FROM users u `+where, args...).Scan(&total); err != nil {
+	if err := a.s.st.SystemQ("operator console").QueryRowContext(r.Context(), `SELECT COUNT(*) FROM users u `+where, args...).Scan(&total); err != nil {
 		return nil, err
 	}
-	rows, err := a.s.st.DB.QueryContext(r.Context(), `SELECT u.id, u.name, u.max_space, u.created, u.suspended,
+	rows, err := a.s.st.SystemQ("operator console").QueryContext(r.Context(), `SELECT u.id, u.name, u.max_space, u.created, u.suspended,
 		COALESCE((SELECT email FROM addresses a WHERE a.user_id=u.id ORDER BY a.ord LIMIT 1),''),
 		COALESCE((SELECT SUM(vu.bytes) FROM volume_usage vu JOIN volumes v ON v.id=vu.volume_id WHERE v.user_id=u.id AND v.org_id=''),0),
 		COALESCE((SELECT o.id FROM org_members m JOIN organizations o ON o.id=m.org_id WHERE m.user_id=u.id AND `+sharedOrg+`),''),
@@ -334,7 +335,7 @@ func (a *adminAPI) users(r *http.Request) (any, error) {
 // target loads the account a user route names.
 func (a *adminAPI) target(r *http.Request) (id, name, tenant string, err error) {
 	id = r.PathValue("id")
-	err = a.s.st.DB.QueryRowContext(r.Context(), `SELECT name, tenant_id FROM users WHERE id=?`, id).Scan(&name, &tenant)
+	err = a.s.st.SystemQ("operator console").QueryRowContext(r.Context(), `SELECT name, tenant_id FROM users WHERE id=?`, id).Scan(&name, &tenant)
 	if errors.Is(err, sql.ErrNoRows) {
 		err = adminErr(http.StatusNotFound, "No such user")
 	}
@@ -360,7 +361,7 @@ func (a *adminAPI) unsuspend(r *http.Request) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	if _, err := a.s.st.DB.ExecContext(r.Context(), `UPDATE users SET suspended=0, scim_suspended=0 WHERE id=?`, id); err != nil {
+	if _, err := a.s.st.SystemQ("operator console").ExecContext(r.Context(), `UPDATE users SET suspended=0, scim_suspended=0 WHERE id=?`, id); err != nil {
 		return nil, err
 	}
 	a.record(r, tenant, "operator.user_unsuspend", "user="+id)
@@ -442,10 +443,10 @@ func (a *adminAPI) auditLog(r *http.Request) (any, error) {
 	}
 	const from = ` FROM audit_events e LEFT JOIN users u ON u.id=e.actor_user LEFT JOIN organizations o ON o.id=e.tenant_id `
 	var total int64
-	if err := a.s.st.DB.QueryRowContext(r.Context(), `SELECT COUNT(*)`+from+where, args...).Scan(&total); err != nil {
+	if err := a.s.st.SystemQ("operator console").QueryRowContext(r.Context(), `SELECT COUNT(*)`+from+where, args...).Scan(&total); err != nil {
 		return nil, err
 	}
-	rows, err := a.s.st.DB.QueryContext(r.Context(), `SELECT e.id, e.time, e.tenant_id, COALESCE(o.name,''), e.actor_user, COALESCE(u.name,''),
+	rows, err := a.s.st.SystemQ("operator console").QueryContext(r.Context(), `SELECT e.id, e.time, e.tenant_id, COALESCE(o.name,''), e.actor_user, COALESCE(u.name,''),
 		e.action, e.target, e.client_ip, e.request_id`+from+where+` ORDER BY e.id DESC LIMIT ? OFFSET ?`, append(args, adminPageSize, offset)...)
 	if err != nil {
 		return nil, err
@@ -488,7 +489,7 @@ func suspendUserTx(tx *sql.Tx, id string) error {
 // orgName loads the organization a route names.
 func (a *adminAPI) orgName(r *http.Request) (id, name string, err error) {
 	id = r.PathValue("id")
-	err = a.s.st.DB.QueryRowContext(r.Context(), `SELECT name FROM organizations WHERE id=?`, id).Scan(&name)
+	err = a.s.st.SystemQ("operator console").QueryRowContext(r.Context(), `SELECT name FROM organizations WHERE id=?`, id).Scan(&name)
 	if errors.Is(err, sql.ErrNoRows) {
 		err = adminErr(http.StatusNotFound, "No such organization")
 	}
@@ -633,11 +634,11 @@ func (a *adminAPI) organizations(r *http.Request) (any, error) {
 		args = append(args, likePattern(q), r.URL.Query().Get("q"))
 	}
 	var total int64
-	if err := a.s.st.DB.QueryRowContext(r.Context(), `SELECT COUNT(*) FROM organizations o `+where, args...).Scan(&total); err != nil {
+	if err := a.s.st.SystemQ("operator console").QueryRowContext(r.Context(), `SELECT COUNT(*) FROM organizations o `+where, args...).Scan(&total); err != nil {
 		return nil, err
 	}
 	def := a.s.plan()
-	rows, err := a.s.st.DB.QueryContext(r.Context(), `SELECT o.id, o.name, o.created, o.max_space, o.max_members,
+	rows, err := a.s.st.SystemQ("operator console").QueryContext(r.Context(), `SELECT o.id, o.name, o.created, o.max_space, o.max_members,
 		(SELECT COUNT(*) FROM org_members m WHERE m.org_id=o.id AND m.user_id IS NOT NULL),
 		(SELECT COUNT(*) FROM org_members m WHERE m.org_id=o.id AND m.user_id IS NULL),
 		(SELECT COUNT(*) FROM org_members m JOIN users u ON u.id=m.user_id WHERE m.org_id=o.id AND u.suspended<>0),
@@ -794,7 +795,7 @@ func (a *adminAPI) signup(r *http.Request) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	rows, err := a.s.st.DB.QueryContext(r.Context(), `SELECT pattern, created FROM signup_invites ORDER BY created DESC, pattern`)
+	rows, err := a.s.st.SystemQ("operator console").QueryContext(r.Context(), `SELECT pattern, created FROM signup_invites ORDER BY created DESC, pattern`)
 	if err != nil {
 		return nil, err
 	}
@@ -819,7 +820,7 @@ func (a *adminAPI) setSignup(r *http.Request) (any, error) {
 	if err := json.NewDecoder(http.MaxBytesReader(nil, r.Body, 4096)).Decode(&req); err != nil || !validSignupMode(req.Mode) {
 		return nil, adminErr(http.StatusBadRequest, "Mode must be open, invite or closed")
 	}
-	if _, err := a.s.st.DB.ExecContext(r.Context(), `INSERT INTO operator_settings(k,v) VALUES(?,?)
+	if _, err := a.s.st.SystemQ("operator console").ExecContext(r.Context(), `INSERT INTO operator_settings(k,v) VALUES(?,?)
 		ON CONFLICT(k) DO UPDATE SET v=excluded.v`, settingSignupMode, req.Mode); err != nil {
 		return nil, err
 	}
@@ -836,7 +837,7 @@ func (a *adminAPI) addInvite(r *http.Request) (any, error) {
 	if !ok {
 		return nil, adminErr(http.StatusBadRequest, "Enter an email address, or @domain for a whole domain")
 	}
-	if _, err := a.s.st.DB.ExecContext(r.Context(), `INSERT INTO signup_invites(pattern,created) VALUES(?,?)
+	if _, err := a.s.st.SystemQ("operator console").ExecContext(r.Context(), `INSERT INTO signup_invites(pattern,created) VALUES(?,?)
 		ON CONFLICT(pattern) DO NOTHING`, p, store.Now()); err != nil {
 		return nil, err
 	}
@@ -846,7 +847,7 @@ func (a *adminAPI) addInvite(r *http.Request) (any, error) {
 
 func (a *adminAPI) removeInvite(r *http.Request) (any, error) {
 	p := normEmail(r.PathValue("pattern"))
-	res, err := a.s.st.DB.ExecContext(r.Context(), `DELETE FROM signup_invites WHERE pattern=?`, p)
+	res, err := a.s.st.SystemQ("operator console").ExecContext(r.Context(), `DELETE FROM signup_invites WHERE pattern=?`, p)
 	if err != nil {
 		return nil, err
 	}

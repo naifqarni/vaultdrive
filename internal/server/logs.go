@@ -3,6 +3,8 @@ package server
 import (
 	"context"
 	"time"
+
+	"github.com/naifqarni/vaultdrive/internal/store"
 )
 
 // Log retention (docs/system-map.md): the audit log and the activity feed
@@ -49,7 +51,7 @@ func (s *Server) pruneTable(ctx context.Context, table, col string, keep time.Du
 	cutoff := s.now().Add(-keep).Unix()
 	var total int64
 	for {
-		res, err := s.st.DB.ExecContext(ctx, `DELETE FROM `+table+` WHERE id IN (SELECT id FROM `+table+` WHERE `+col+` < ? ORDER BY id LIMIT ?)`, cutoff, pruneBatch)
+		res, err := s.st.DB.ExecContext(store.System(ctx, "log retention"), `DELETE FROM `+table+` WHERE id IN (SELECT id FROM `+table+` WHERE `+col+` < ? ORDER BY id LIMIT ?)`, cutoff, pruneBatch)
 		if err != nil {
 			return total, err
 		}

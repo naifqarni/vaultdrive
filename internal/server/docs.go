@@ -99,6 +99,10 @@ func (s *Server) handleRaw(pattern string, check func(*ctx) error, h func(c *ctx
 			s.writeErr(w, r, err)
 			return
 		}
+		if err := s.scopeRequest(c); err != nil {
+			s.writeErr(w, r, err)
+			return
+		}
 		b, err := h(c)
 		if err != nil {
 			s.writeErr(w, r, err)
@@ -152,11 +156,11 @@ func (c *ctx) document(want int) (*docAccess, error) {
 	volumeID := c.r.PathValue("volumeID")
 	d := &docAccess{userID: c.userID}
 	if token := c.r.PathValue("token"); token != "" {
-		u, err := s.publicURLByToken(token)
+		u, err := s.publicURLByToken(c, token)
 		if err != nil {
 			return nil, err
 		}
-		if _, err := s.activeURL(u.ID); err != nil {
+		if _, err := s.activeURLIn(c.db(), u.ID); err != nil {
 			return nil, err
 		}
 		if c.publicURL != "" && c.publicURL != u.ID {
@@ -171,14 +175,14 @@ func (c *ctx) document(want int) (*docAccess, error) {
 	if err != nil {
 		return nil, err
 	}
-	l, err := a.link(s.st.DB, c.r.PathValue("linkID"), permRead)
+	l, err := a.link(c.db(), c.r.PathValue("linkID"), permRead)
 	if err != nil {
 		return nil, err
 	}
 	if !isDocument(l) || l.State == stateDraft {
 		return nil, errNotFound
 	}
-	perms, err := a.perms(s.st.DB, l.ID)
+	perms, err := a.perms(c.db(), l.ID)
 	if err != nil {
 		return nil, err
 	}
@@ -206,12 +210,12 @@ func latestCommit(q querier, d rts.Doc) (id string, data []byte, created int64, 
 }
 
 func (b docsBackend) LatestCommit(d rts.Doc) (string, error) {
-	id, _, _, err := latestCommit(b.s.st.DB, d)
+	id, _, _, err := latestCommit(b.s.st.SystemQ("live editing: document updates"), d)
 	return id, err
 }
 
 func (b docsBackend) PendingUpdates(d rts.Doc) ([][]byte, error) {
-	rows, err := b.s.st.DB.Query(`SELECT data FROM doc_updates WHERE volume_id=? AND link_id=? ORDER BY seq`, d.VolumeID, d.LinkID)
+	rows, err := b.s.st.SystemQ("live editing: document updates").Query(`SELECT data FROM doc_updates WHERE volume_id=? AND link_id=? ORDER BY seq`, d.VolumeID, d.LinkID)
 	if err != nil {
 		return nil, err
 	}
@@ -228,7 +232,7 @@ func (b docsBackend) PendingUpdates(d rts.Doc) ([][]byte, error) {
 }
 
 func (b docsBackend) AddUpdates(d rts.Doc, updates [][]byte) error {
-	return b.s.st.TxContext(store.WithLocks(context.Background(), "volume:"+d.VolumeID), func(tx *sql.Tx) error {
+	return b.s.st.TxContext(store.WithLocks(store.System(context.Background(), "live editing: document updates"), "volume:"+d.VolumeID), func(tx *sql.Tx) error {
 		// The document may have been deleted since the connection opened.
 		var n int
 		if err := tx.QueryRow(`SELECT COUNT(*) FROM links WHERE volume_id=? AND id=? AND state=?`, d.VolumeID, d.LinkID, stateActive).Scan(&n); err != nil {
@@ -253,7 +257,7 @@ func (b docsBackend) AddUpdates(d rts.Doc, updates [][]byte) error {
 
 func (b docsBackend) Commit(d rts.Doc) (string, error) {
 	var id string
-	err := b.s.st.TxContext(store.WithLocks(context.Background(), "volume:"+d.VolumeID), func(tx *sql.Tx) error {
+	err := b.s.st.TxContext(store.WithLocks(store.System(context.Background(), "live editing: document updates"), "volume:"+d.VolumeID), func(tx *sql.Tx) error {
 		if locked, err := docLocked(tx, d); err != nil || locked {
 			return err
 		}
@@ -345,7 +349,7 @@ func (s *Server) documentMeta(c *ctx) (J, error) {
 	}
 	// Hand out a commit with everything in it when nobody is editing.
 	s.rts.CommitNow(d.doc)
-	rows, err := s.st.DB.Query(`SELECT id, created FROM doc_commits WHERE volume_id=? AND link_id=? ORDER BY rowid`, d.doc.VolumeID, d.doc.LinkID)
+	rows, err := c.db().Query(`SELECT id, created FROM doc_commits WHERE volume_id=? AND link_id=? ORDER BY rowid`, d.doc.VolumeID, d.doc.LinkID)
 	if err != nil {
 		return nil, err
 	}
@@ -363,7 +367,7 @@ func (s *Server) documentMeta(c *ctx) (J, error) {
 		return nil, err
 	}
 	if d.userID != "" && d.urlID == "" {
-		if _, err := s.st.DB.Exec(`INSERT INTO doc_recents(user_id,volume_id,link_id,last_open) VALUES(?,?,?,?)
+		if _, err := c.db().Exec(`INSERT INTO doc_recents(user_id,volume_id,link_id,last_open) VALUES(?,?,?,?)
 			ON CONFLICT(user_id,volume_id,link_id) DO UPDATE SET last_open=excluded.last_open`,
 			d.userID, d.doc.VolumeID, d.doc.LinkID, store.Now()); err != nil {
 			return nil, err
@@ -379,7 +383,7 @@ func (s *Server) documentCommit(c *ctx) ([]byte, error) {
 		return nil, err
 	}
 	var data []byte
-	err = s.st.DB.QueryRow(`SELECT data FROM doc_commits WHERE id=? AND volume_id=? AND link_id=?`,
+	err = c.db().QueryRow(`SELECT data FROM doc_commits WHERE id=? AND volume_id=? AND link_id=?`,
 		c.r.PathValue("commitID"), d.doc.VolumeID, d.doc.LinkID).Scan(&data)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, errNotFound
@@ -472,7 +476,7 @@ func (s *Server) unlockDocument(c *ctx) ([]byte, error) {
 	if err := c.body(&req); err != nil {
 		return nil, err
 	}
-	res, err := s.st.DB.Exec(`DELETE FROM doc_locks WHERE volume_id=? AND link_id=? AND lock_id=?`, d.doc.VolumeID, d.doc.LinkID, req.LockID)
+	res, err := c.db().Exec(`DELETE FROM doc_locks WHERE volume_id=? AND link_id=? AND lock_id=?`, d.doc.VolumeID, d.doc.LinkID, req.LockID)
 	if err := changed(res, err); err != nil {
 		return nil, err
 	}
@@ -576,7 +580,7 @@ func (s *Server) realtimeConnect(w http.ResponseWriter, r *http.Request) {
 // recentDocuments lists the documents the user opened, newest first, with the
 // share they reach each one through and its ancestors up to that share's root.
 func (s *Server) recentDocuments(c *ctx) (J, error) {
-	rows, err := s.st.DB.Query(`SELECT r.volume_id, r.link_id, r.last_open FROM doc_recents r
+	rows, err := c.db().Query(`SELECT r.volume_id, r.link_id, r.last_open FROM doc_recents r
 		JOIN links l ON l.volume_id=r.volume_id AND l.id=r.link_id AND l.state=?
 		WHERE r.user_id=? ORDER BY r.last_open DESC LIMIT 200`, stateActive, c.userID)
 	if err != nil {
@@ -601,14 +605,14 @@ func (s *Server) recentDocuments(c *ctx) (J, error) {
 	}
 	out := []J{}
 	for _, r := range recs {
-		a, err := s.volumeAccess(c.userID, r.volumeID)
+		a, err := s.volumeAccessIn(c.db(), c.userID, r.volumeID)
 		if err != nil {
 			continue // access was taken away
 		}
-		if p, err := a.perms(s.st.DB, r.linkID); err != nil || p == 0 {
+		if p, err := a.perms(c.db(), r.linkID); err != nil || p == 0 {
 			continue
 		}
-		shareID, ancestors, err := s.docContext(a, r.linkID)
+		shareID, ancestors, err := s.docContext(c.db(), a, r.linkID)
 		if err != nil {
 			return nil, err
 		}
@@ -620,7 +624,7 @@ func (s *Server) recentDocuments(c *ctx) (J, error) {
 
 // docContext finds the share through which the caller reaches a link and the
 // link's ancestors up to that share's root, nearest first.
-func (s *Server) docContext(a *access, linkID string) (shareID string, ancestors []string, err error) {
+func (s *Server) docContext(q querier, a *access, linkID string) (shareID string, ancestors []string, err error) {
 	ancestors = []string{}
 	cur := linkID
 	for depth := 0; depth < 1000; depth++ {
@@ -628,12 +632,12 @@ func (s *Server) docContext(a *access, linkID string) (shareID string, ancestors
 			ancestors = append(ancestors, cur)
 		}
 		if !a.owner && a.roots[cur] != 0 {
-			err = s.st.DB.QueryRow(`SELECT s.id FROM shares s JOIN members m ON m.share_id=s.id
+			err = q.QueryRow(`SELECT s.id FROM shares s JOIN members m ON m.share_id=s.id
 				WHERE s.volume_id=? AND s.link_id=? AND m.user_id=? LIMIT 1`, a.volumeID, cur, a.userID).Scan(&shareID)
 			return shareID, ancestors, err
 		}
 		var parent sql.NullString
-		if err = s.st.DB.QueryRow(`SELECT parent_id FROM links WHERE volume_id=? AND id=?`, a.volumeID, cur).Scan(&parent); err != nil {
+		if err = q.QueryRow(`SELECT parent_id FROM links WHERE volume_id=? AND id=?`, a.volumeID, cur).Scan(&parent); err != nil {
 			return "", nil, err
 		}
 		if !parent.Valid || parent.String == "" {
@@ -641,6 +645,6 @@ func (s *Server) docContext(a *access, linkID string) (shareID string, ancestors
 		}
 		cur = parent.String
 	}
-	err = s.st.DB.QueryRow(`SELECT share_id FROM volumes WHERE id=?`, a.volumeID).Scan(&shareID)
+	err = q.QueryRow(`SELECT share_id FROM volumes WHERE id=?`, a.volumeID).Scan(&shareID)
 	return shareID, ancestors, err
 }

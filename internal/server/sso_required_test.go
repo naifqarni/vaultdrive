@@ -39,7 +39,7 @@ func TestRequireSingleSignOn(t *testing.T) {
 		}
 	}
 	for _, name := range []string{"carol", "dave"} {
-		if _, err := st.DB.Exec(`INSERT INTO org_members(id,org_id,user_id,role,private,created) VALUES(?,?,(SELECT id FROM users WHERE name=?),1,1,1)`,
+		if _, err := st.SystemQ("test").Exec(`INSERT INTO org_members(id,org_id,user_id,role,private,created) VALUES(?,?,(SELECT id FROM users WHERE name=?),1,1,1)`,
 			"m-"+name, acme, name); err != nil {
 			t.Fatal(err)
 		}
@@ -138,13 +138,13 @@ func TestRequireSingleSignOn(t *testing.T) {
 
 	// It is in the organization's audit log.
 	var logged int
-	st.DB.QueryRow(`SELECT COUNT(*) FROM audit_events WHERE tenant_id=? AND action='sso.member_converted'`, acme).Scan(&logged)
+	st.SystemQ("test").QueryRow(`SELECT COUNT(*) FROM audit_events WHERE tenant_id=? AND action='sso.member_converted'`, acme).Scan(&logged)
 	if logged != 1 {
 		t.Fatalf("%d audit rows for the move", logged)
 	}
 	// With the provider switched off, the policy is not in force: nobody
 	// who still has a password is kept out.
-	if _, err := st.DB.Exec(`INSERT INTO org_members(id,org_id,user_id,role,private,created) VALUES('m-erin',?,?,1,1,1)`, acme, func() string {
+	if _, err := st.SystemQ("test").Exec(`INSERT INTO org_members(id,org_id,user_id,role,private,created) VALUES('m-erin',?,?,1,1,1)`, acme, func() string {
 		id, err := account.Create(st, account.Params{Name: "erin", Email: "erin@acme.test", Password: []byte("correct horse"), MaxSpace: 1 << 20})
 		if err != nil {
 			t.Fatal(err)

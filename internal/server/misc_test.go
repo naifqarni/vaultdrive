@@ -174,7 +174,7 @@ func TestCopyQuotaAndOwnership(t *testing.T) {
 	// Recently accessed only records what the user can read.
 	bob.ok("POST", "/drive/recently-accessed-items", J{"RecentlyAccessedItems": []J{{"VolumeID": v, "LinkID": small, "AccessTime": 10}, {"VolumeID": v, "LinkID": root, "AccessTime": 20}}})
 	var n int
-	st.DB.QueryRow(`SELECT COUNT(*) FROM recently_accessed r JOIN users u ON u.id=r.user_id WHERE u.name='bob'`).Scan(&n)
+	st.SystemQ("test").QueryRow(`SELECT COUNT(*) FROM recently_accessed r JOIN users u ON u.id=r.user_id WHERE u.name='bob'`).Scan(&n)
 	if n != 1 {
 		t.Fatalf("bob has %d recently accessed items, want 1", n)
 	}

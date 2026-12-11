@@ -200,7 +200,7 @@ func (s *Server) orgRoleDetails(c *ctx) (J, error) {
 		return nil, err
 	}
 	counts := map[string]int{}
-	rows, err := s.st.DB.Query(`SELECT id FROM org_members WHERE org_id=? AND user_id IS NOT NULL`, org.id)
+	rows, err := c.db().Query(`SELECT id FROM org_members WHERE org_id=? AND user_id IS NOT NULL`, org.id)
 	if err != nil {
 		return nil, err
 	}
@@ -218,7 +218,7 @@ func (s *Server) orgRoleDetails(c *ctx) (J, error) {
 		return nil, err
 	}
 	for _, id := range ids {
-		roles, err := s.memberRoles(s.st.DB, id)
+		roles, err := s.memberRoles(c.db(), id)
 		if err != nil {
 			return nil, err
 		}
@@ -255,11 +255,11 @@ func (s *Server) ownPermissions(c *ctx) (J, error) {
 	if !s.planEnabled() {
 		return J{"Roles": []J{}, "Permissions": []string{}, "ShowAdminRolesUI": false}, nil
 	}
-	m, err := s.orgOf(s.st.DB, c.userID)
+	m, err := s.orgOf(c.db(), c.userID)
 	if err != nil {
 		return nil, err
 	}
-	held, err := s.memberRoles(s.st.DB, m.memberID)
+	held, err := s.memberRoles(c.db(), m.memberID)
 	if err != nil {
 		return nil, err
 	}
@@ -286,7 +286,7 @@ func (s *Server) getMemberRoles(c *ctx) (J, error) {
 	if err != nil {
 		return nil, err
 	}
-	list, promote, err := s.roleAssignmentsJSON(s.st.DB, org.id, r.id)
+	list, promote, err := s.roleAssignmentsJSON(c.db(), org.id, r.id)
 	if err != nil {
 		return nil, err
 	}
@@ -308,11 +308,11 @@ func (s *Server) getMembersRoles(c *ctx) (J, error) {
 	out := []J{}
 	for _, id := range req.MemberIDs {
 		var n int
-		s.st.DB.QueryRow(`SELECT COUNT(*) FROM org_members WHERE id=? AND org_id=?`, id, org.id).Scan(&n)
+		c.db().QueryRow(`SELECT COUNT(*) FROM org_members WHERE id=? AND org_id=?`, id, org.id).Scan(&n)
 		if n == 0 {
 			continue
 		}
-		list, promote, err := s.roleAssignmentsJSON(s.st.DB, org.id, id)
+		list, promote, err := s.roleAssignmentsJSON(c.db(), org.id, id)
 		if err != nil {
 			return nil, err
 		}
@@ -354,7 +354,7 @@ func (s *Server) updateMemberRoles(c *ctx) (J, error) {
 	if !r.userID.Valid {
 		return nil, errf(http.StatusUnprocessableEntity, codeNotAllowed, "The user has not joined yet")
 	}
-	// Read before the transaction: a read through s.st.DB inside it would
+	// Read before the transaction: a read through c.db() inside it would
 	// need a second connection.
 	passwordScope := s.hasPasswordScope(c)
 	err = s.st.TxContext(c.Context(), func(tx *sql.Tx) error {
@@ -401,7 +401,7 @@ func (s *Server) updateMemberRoles(c *ctx) (J, error) {
 	if err != nil {
 		return nil, err
 	}
-	list, promote, err := s.roleAssignmentsJSON(s.st.DB, org.id, r.id)
+	list, promote, err := s.roleAssignmentsJSON(c.db(), org.id, r.id)
 	if err != nil {
 		return nil, err
 	}

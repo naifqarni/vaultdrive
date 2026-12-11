@@ -171,7 +171,7 @@ func (s *Server) createShare(c *ctx) (J, error) {
 		return nil, err
 	}
 	var email, keyID string
-	err = s.st.DB.QueryRow(`SELECT a.email, k.id FROM addresses a JOIN address_keys k ON k.address_id=a.id AND k.is_primary=1
+	err = c.db().QueryRow(`SELECT a.email, k.id FROM addresses a JOIN address_keys k ON k.address_id=a.id AND k.is_primary=1
 		WHERE a.id=? AND a.user_id=?`, req.AddressID, c.userID).Scan(&email, &keyID)
 	if err != nil {
 		return nil, errf(http.StatusUnprocessableEntity, codeInvalidValue, "Unknown address")
@@ -214,10 +214,10 @@ func (s *Server) sharedByMe(c *ctx) (J, error) {
 		return nil, err
 	}
 	var mainShare string
-	if err := s.st.DB.QueryRow(`SELECT share_id FROM volumes WHERE id=?`, a.volumeID).Scan(&mainShare); err != nil {
+	if err := c.db().QueryRow(`SELECT share_id FROM volumes WHERE id=?`, a.volumeID).Scan(&mainShare); err != nil {
 		return nil, err
 	}
-	rows, err := s.st.DB.Query(`SELECT s.id, s.link_id FROM shares s JOIN links l ON l.id=s.link_id
+	rows, err := c.db().Query(`SELECT s.id, s.link_id FROM shares s JOIN links l ON l.id=s.link_id
 		WHERE s.volume_id=? AND s.type=? AND l.state=1 ORDER BY s.created`, a.volumeID, shareStandard)
 	if err != nil {
 		return nil, err
@@ -382,11 +382,11 @@ func (s *Server) inviteUser(c *ctx) (J, error) {
 }
 
 func (s *Server) listShareInvitations(c *ctx) (J, error) {
-	sh, err := s.manageShare(s.st.DB, c.userID, c.r.PathValue("shareID"))
+	sh, err := s.manageShare(c.db(), c.userID, c.r.PathValue("shareID"))
 	if err != nil {
 		return nil, err
 	}
-	rows, err := s.st.DB.Query(`SELECT id, inviter_email, invitee_email, permissions, key_packet, key_packet_sig, created FROM invitations WHERE share_id=? ORDER BY created`, sh.ID)
+	rows, err := c.db().Query(`SELECT id, inviter_email, invitee_email, permissions, key_packet, key_packet_sig, created FROM invitations WHERE share_id=? ORDER BY created`, sh.ID)
 	if err != nil {
 		return nil, err
 	}
@@ -423,29 +423,29 @@ func (s *Server) updateInvitation(c *ctx) (J, error) {
 	if !validPerms(req.Permissions) {
 		return nil, errBadInput
 	}
-	sh, err := s.manageShare(s.st.DB, c.userID, c.r.PathValue("shareID"))
+	sh, err := s.manageShare(c.db(), c.userID, c.r.PathValue("shareID"))
 	if err != nil {
 		return nil, err
 	}
-	return J{}, changed(s.st.DB.Exec(`UPDATE invitations SET permissions=? WHERE id=? AND share_id=?`, req.Permissions, c.r.PathValue("invitationID"), sh.ID))
+	return J{}, changed(c.db().Exec(`UPDATE invitations SET permissions=? WHERE id=? AND share_id=?`, req.Permissions, c.r.PathValue("invitationID"), sh.ID))
 }
 
 func (s *Server) deleteInvitation(c *ctx) (J, error) {
-	sh, err := s.manageShare(s.st.DB, c.userID, c.r.PathValue("shareID"))
+	sh, err := s.manageShare(c.db(), c.userID, c.r.PathValue("shareID"))
 	if err != nil {
 		return nil, err
 	}
-	return J{}, changed(s.st.DB.Exec(`DELETE FROM invitations WHERE id=? AND share_id=?`, c.r.PathValue("invitationID"), sh.ID))
+	return J{}, changed(c.db().Exec(`DELETE FROM invitations WHERE id=? AND share_id=?`, c.r.PathValue("invitationID"), sh.ID))
 }
 
 // resendInvitation accepts the request but sends nothing: the server has no
 // mail delivery. Invited users see the invitation in their client.
 func (s *Server) resendInvitation(c *ctx) (J, error) {
-	sh, err := s.manageShare(s.st.DB, c.userID, c.r.PathValue("shareID"))
+	sh, err := s.manageShare(c.db(), c.userID, c.r.PathValue("shareID"))
 	if err != nil {
 		return nil, err
 	}
-	inviter, invitee, err := s.invitationEmails(s.st.DB, "invitations", c.r.PathValue("invitationID"), sh.ID)
+	inviter, invitee, err := s.invitationEmails(c.db(), "invitations", c.r.PathValue("invitationID"), sh.ID)
 	if err != nil {
 		return nil, err
 	}
@@ -456,11 +456,11 @@ func (s *Server) resendInvitation(c *ctx) (J, error) {
 func targetType(linkType int) int { return linkType } // 1 folder, 2 file
 
 func (s *Server) listMembers(c *ctx) (J, error) {
-	sh, err := s.manageShare(s.st.DB, c.userID, c.r.PathValue("shareID"))
+	sh, err := s.manageShare(c.db(), c.userID, c.r.PathValue("shareID"))
 	if err != nil {
 		return nil, err
 	}
-	rows, err := s.st.DB.Query(`SELECT m.id, m.inviter_email, m.email, `+memberPermsSQL+`, m.key_packet, m.key_packet_sig, m.session_key_sig, m.created
+	rows, err := c.db().Query(`SELECT m.id, m.inviter_email, m.email, `+memberPermsSQL+`, m.key_packet, m.key_packet_sig, m.session_key_sig, m.created
 		FROM members m JOIN shares s ON s.id=m.share_id WHERE m.share_id=? ORDER BY m.created`, sh.ID)
 	if err != nil {
 		return nil, err
@@ -488,7 +488,7 @@ func (s *Server) updateMember(c *ctx) (J, error) {
 	if !validPerms(req.Permissions) {
 		return nil, errBadInput
 	}
-	sh, err := s.manageShare(s.st.DB, c.userID, c.r.PathValue("shareID"))
+	sh, err := s.manageShare(c.db(), c.userID, c.r.PathValue("shareID"))
 	if err != nil {
 		return nil, err
 	}
@@ -513,7 +513,7 @@ func (s *Server) updateMember(c *ctx) (J, error) {
 func (s *Server) removeMember(c *ctx) (J, error) {
 	shareID, memberID := c.r.PathValue("shareID"), c.r.PathValue("memberID")
 	var memberUser string
-	err := s.st.DB.QueryRow(`SELECT user_id FROM members WHERE id=? AND share_id=?`, memberID, shareID).Scan(&memberUser)
+	err := c.db().QueryRow(`SELECT user_id FROM members WHERE id=? AND share_id=?`, memberID, shareID).Scan(&memberUser)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, errNotFound
 	}
@@ -521,7 +521,7 @@ func (s *Server) removeMember(c *ctx) (J, error) {
 		return nil, err
 	}
 	if memberUser != c.userID {
-		if _, err := s.manageShare(s.st.DB, c.userID, shareID); err != nil {
+		if _, err := s.manageShare(c.db(), c.userID, shareID); err != nil {
 			return nil, err
 		}
 	}
@@ -571,7 +571,7 @@ func (s *Server) myInvitations(c *ctx) (J, error) {
 		}
 		size = min(n, childrenPageSize)
 	}
-	rows, err := s.st.DB.Query(`SELECT i.id, i.share_id, s.volume_id, l.type FROM invitations i JOIN shares s ON s.id=i.share_id
+	rows, err := c.db().Query(`SELECT i.id, i.share_id, s.volume_id, l.type FROM invitations i JOIN shares s ON s.id=i.share_id
 		JOIN links l ON l.id=s.link_id WHERE i.invitee_user_id=? ORDER BY i.created, i.id`, c.userID)
 	if err != nil {
 		return nil, err
@@ -611,7 +611,7 @@ func (s *Server) myInvitations(c *ctx) (J, error) {
 
 func (s *Server) getInvitation(c *ctx) (J, error) {
 	id := c.r.PathValue("invitationID")
-	res, err := invitationDetail(s.st.DB, id, c.userID)
+	res, err := invitationDetail(c.db(), id, c.userID)
 	if errors.Is(err, errNotFound) {
 		// The client lists invitations, then loads each one; one answered in
 		// between still loads for a moment instead of failing the list.
@@ -712,7 +712,7 @@ func (s *Server) rejectInvitation(c *ctx) (J, error) {
 }
 
 func (s *Server) sharedWithMe(c *ctx) (J, error) {
-	rows, err := s.st.DB.Query(`SELECT s.volume_id, s.id, s.link_id, l.type FROM members m JOIN shares s ON s.id=m.share_id
+	rows, err := c.db().Query(`SELECT s.volume_id, s.id, s.link_id, l.type FROM members m JOIN shares s ON s.id=m.share_id
 		JOIN links l ON l.id=s.link_id JOIN volumes v ON v.id=s.volume_id
 		WHERE m.user_id=? AND l.state=1 AND v.state=1 ORDER BY m.created`, c.userID)
 	if err != nil {
@@ -737,10 +737,10 @@ func (s *Server) userLinkAccess(c *ctx) (J, error) {
 	q := c.r.URL.Query()
 	volumeID, linkID := q.Get("VolumeID"), q.Get("LinkID")
 	if volumeID == "" {
-		s.st.DB.QueryRow(`SELECT volume_id FROM shares WHERE id=?`, q.Get("ShareID")).Scan(&volumeID)
+		c.db().QueryRow(`SELECT volume_id FROM shares WHERE id=?`, q.Get("ShareID")).Scan(&volumeID)
 	}
 	invitations := []J{}
-	rows, err := s.st.DB.Query(`SELECT i.id, i.share_id, l.type FROM invitations i JOIN shares s ON s.id=i.share_id JOIN links l ON l.id=s.link_id
+	rows, err := c.db().Query(`SELECT i.id, i.share_id, l.type FROM invitations i JOIN shares s ON s.id=i.share_id JOIN links l ON l.id=s.link_id
 		WHERE i.invitee_user_id=? AND s.volume_id=? AND s.link_id=?`, c.userID, volumeID, linkID)
 	if err != nil {
 		return nil, err
@@ -760,12 +760,12 @@ func (s *Server) userLinkAccess(c *ctx) (J, error) {
 	}
 
 	var context any
-	a, err := s.volumeAccess(c.userID, volumeID)
+	a, err := s.volumeAccessIn(c.db(), c.userID, volumeID)
 	if err == nil {
 		if a.owner {
-			if _, err := getLink(s.st.DB, volumeID, linkID); err == nil {
+			if _, err := getLink(c.db(), volumeID, linkID); err == nil {
 				var shareID, rootID string
-				if err := s.st.DB.QueryRow(`SELECT s.id, s.link_id FROM shares s JOIN volumes v ON v.share_id=s.id WHERE v.id=?`, volumeID).Scan(&shareID, &rootID); err != nil {
+				if err := c.db().QueryRow(`SELECT s.id, s.link_id FROM shares s JOIN volumes v ON v.share_id=s.id WHERE v.id=?`, volumeID).Scan(&shareID, &rootID); err != nil {
 					return nil, err
 				}
 				context = J{"VolumeID": volumeID, "ShareID": shareID, "LinkID": rootID}
@@ -775,14 +775,14 @@ func (s *Server) userLinkAccess(c *ctx) (J, error) {
 			for cur, depth := linkID, 0; cur != "" && depth < 1000; depth++ {
 				if a.roots[cur] != 0 {
 					var shareID string
-					if err := s.st.DB.QueryRow(`SELECT s.id FROM shares s JOIN members m ON m.share_id=s.id WHERE s.link_id=? AND m.user_id=?`, cur, c.userID).Scan(&shareID); err != nil {
+					if err := c.db().QueryRow(`SELECT s.id FROM shares s JOIN members m ON m.share_id=s.id WHERE s.link_id=? AND m.user_id=?`, cur, c.userID).Scan(&shareID); err != nil {
 						return nil, err
 					}
 					context = J{"VolumeID": volumeID, "ShareID": shareID, "LinkID": cur}
 					break
 				}
 				var parent sql.NullString
-				if s.st.DB.QueryRow(`SELECT parent_id FROM links WHERE volume_id=? AND id=?`, volumeID, cur).Scan(&parent) != nil {
+				if c.db().QueryRow(`SELECT parent_id FROM links WHERE volume_id=? AND id=?`, volumeID, cur).Scan(&parent) != nil {
 					break
 				}
 				cur = parent.String

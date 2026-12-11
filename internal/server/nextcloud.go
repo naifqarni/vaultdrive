@@ -127,7 +127,7 @@ func (s *Server) rawAuthRoute(pattern string, h func(c *ctx) error) {
 	s.mux.HandleFunc(pattern, func(w http.ResponseWriter, r *http.Request) {
 		c := &ctx{s: s, w: w, r: r}
 		defer func() { infoOf(r).userID = c.userID }()
-		for _, check := range []func(*ctx) error{s.authenticate, s.allowSession, s.allowTenant} {
+		for _, check := range []func(*ctx) error{s.authenticate, s.allowSession, s.allowTenant, s.scopeRequest} {
 			if err := check(c); err != nil {
 				s.writeErr(w, r, err)
 				return
@@ -268,7 +268,7 @@ func (s *Server) ncStateJSON(st ncState) J {
 }
 
 func (s *Server) ncGetState(c *ctx) (J, error) {
-	st, err := loadNCState(s.st.DB, c.userID)
+	st, err := loadNCState(c.db(), c.userID)
 	if err != nil {
 		return nil, err
 	}
@@ -780,7 +780,7 @@ func (s *Server) ncShares(c *ctx) (J, error) {
 // or "" when there is none.
 func (s *Server) ncLocalEmail(c *ctx, name string) (string, error) {
 	var email string
-	err := s.st.DB.QueryRowContext(c.Context(), `SELECT a.email FROM addresses a JOIN users u ON u.id=a.user_id
+	err := c.db().QueryRowContext(c.Context(), `SELECT a.email FROM addresses a JOIN users u ON u.id=a.user_id
 		WHERE u.name=? ORDER BY a.ord LIMIT 1`, name).Scan(&email)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", nil

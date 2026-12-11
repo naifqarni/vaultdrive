@@ -204,7 +204,7 @@ func TestDevices(t *testing.T) {
 	}
 	for _, id := range []string{linkID, sub} {
 		var n int
-		if err := st.DB.QueryRow(`SELECT COUNT(*) FROM links WHERE id=?`, id).Scan(&n); err != nil || n != 0 {
+		if err := st.SystemQ("test").QueryRow(`SELECT COUNT(*) FROM links WHERE id=?`, id).Scan(&n); err != nil || n != 0 {
 			t.Fatalf("link %s survived the device: %d %v", id, n, err)
 		}
 	}

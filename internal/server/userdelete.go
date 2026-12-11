@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"database/sql"
 	"errors"
 	"fmt"
@@ -29,7 +30,7 @@ func DeleteUser(st *store.Store, userName string) error {
 		}
 		return err
 	}
-	return st.Tx(func(tx *sql.Tx) error { return deleteAccountTx(tx, userID) })
+	return st.TxContext(store.System(context.Background(), "operator: delete an account"), func(tx *sql.Tx) error { return deleteAccountTx(tx, userID) })
 }
 
 // errInOrganization refuses to delete a user who shares an organization with

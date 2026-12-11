@@ -329,13 +329,13 @@ func (s *Server) setOrganizationKeySignature(c *ctx) (J, error) {
 		return nil, err
 	}
 	var email string
-	if err := s.st.DB.QueryRow(`SELECT email FROM addresses WHERE id=? AND user_id=?`, req.AddressID, c.userID).Scan(&email); err != nil {
+	if err := c.db().QueryRow(`SELECT email FROM addresses WHERE id=? AND user_id=?`, req.AddressID, c.userID).Scan(&email); err != nil {
 		return nil, errf(http.StatusUnprocessableEntity, codeNotExists, "Address not found")
 	}
 	if req.Signature == "" {
 		return nil, errBadInput
 	}
-	if _, err := s.st.DB.Exec(`UPDATE organizations SET fingerprint_signature=?, fingerprint_signature_address=? WHERE id=? AND private_key IS NOT NULL`,
+	if _, err := c.db().Exec(`UPDATE organizations SET fingerprint_signature=?, fingerprint_signature_address=? WHERE id=? AND private_key IS NOT NULL`,
 		req.Signature, email, m.id); err != nil {
 		return nil, err
 	}
@@ -348,7 +348,7 @@ func (s *Server) getOrganizationBackupKey(c *ctx) (J, error) {
 		return nil, err
 	}
 	var pk, salt sql.NullString
-	if err := s.st.DB.QueryRow(`SELECT backup_private_key, backup_key_salt FROM organizations WHERE id=?`, m.id).Scan(&pk, &salt); err != nil {
+	if err := c.db().QueryRow(`SELECT backup_private_key, backup_key_salt FROM organizations WHERE id=?`, m.id).Scan(&pk, &salt); err != nil {
 		return nil, err
 	}
 	if !pk.Valid {
@@ -369,7 +369,7 @@ func (s *Server) setOrganizationBackupKey(c *ctx) (J, error) {
 	if _, err := parseLockedKey(req.PrivateKey); err != nil {
 		return nil, err
 	}
-	if _, err := s.st.DB.Exec(`UPDATE organizations SET backup_private_key=?, backup_key_salt=? WHERE id=?`, req.PrivateKey, req.KeySalt, m.id); err != nil {
+	if _, err := c.db().Exec(`UPDATE organizations SET backup_private_key=?, backup_key_salt=? WHERE id=?`, req.PrivateKey, req.KeySalt, m.id); err != nil {
 		return nil, err
 	}
 	return J{}, nil
@@ -381,7 +381,7 @@ func (s *Server) leaveOrganization(c *ctx) (J, error) {
 	if !s.planEnabled() {
 		return nil, errNotFound
 	}
-	m, err := s.orgOf(s.st.DB, c.userID)
+	m, err := s.orgOf(c.db(), c.userID)
 	if err != nil {
 		return nil, err
 	}
@@ -449,7 +449,7 @@ func (c *ctx) memberOf(memberID string, adminOnly bool) (orgMembership, memberRo
 		if !c.s.planEnabled() {
 			return org, memberRow{}, errNotFound
 		}
-		org, err = c.s.orgOf(c.s.st.DB, c.userID)
+		org, err = c.s.orgOf(c.db(), c.userID)
 	}
 	if err != nil {
 		return org, memberRow{}, err
@@ -460,7 +460,7 @@ func (c *ctx) memberOf(memberID string, adminOnly bool) (orgMembership, memberRo
 	if !adminOnly && org.role != memberRoleAdmin && memberID != org.memberID {
 		return org, memberRow{}, errf(http.StatusUnprocessableEntity, codeNotExists, "Member not found")
 	}
-	r, err := scanMember(c.s.st.DB.QueryRow(`SELECT `+memberColumns+` FROM org_members m LEFT JOIN users u ON u.id=m.user_id
+	r, err := scanMember(c.db().QueryRow(`SELECT `+memberColumns+` FROM org_members m LEFT JOIN users u ON u.id=m.user_id
 		WHERE m.id=? AND m.org_id=?`, memberID, org.id))
 	if errors.Is(err, sql.ErrNoRows) {
 		return org, r, errf(http.StatusUnprocessableEntity, codeNotExists, "Member not found")
@@ -469,7 +469,7 @@ func (c *ctx) memberOf(memberID string, adminOnly bool) (orgMembership, memberRo
 }
 
 // memberJSON is the Member object an admin (or the member) sees.
-func (s *Server) memberJSON(r memberRow, selfUserID string, withAddresses bool) (J, error) {
+func (s *Server) memberJSON(q querier, r memberRow, selfUserID string, withAddresses bool) (J, error) {
 	name := r.displayName.String
 	if name == "" {
 		name = r.name.String
@@ -485,7 +485,7 @@ func (s *Server) memberJSON(r memberRow, selfUserID string, withAddresses bool) 
 		"ID": r.id, "Role": r.role, "Private": r.private, "Type": 0, "AccessToOrgKey": r.orgKeyState, "ToMigrate": 0,
 		"MaxSpace": maxSpace, "MaxVPN": r.maxVPN, "MaxAI": r.maxAI, "MaxLumo": r.maxLumo, "NumAI": r.maxAI, "NumLumo": r.maxLumo,
 		"Name": name, "UsedSpace": 0, "Self": 0, "Subscriber": 0, "Keys": []J{}, "PublicKey": "", "BrokenSKL": 0,
-		"2faStatus": 0, "State": r.state, "TwoFactorRequiredTime": nil, "SSO": 0, "Unprivatization": unprivatizationJSON(s.st.DB, r.id), "Flags": 0,
+		"2faStatus": 0, "State": r.state, "TwoFactorRequiredTime": nil, "SSO": 0, "Unprivatization": unprivatizationJSON(q, r.id), "Flags": 0,
 	}
 	if req, since := s.twoFactorRequired(r.orgID); req == 2 || (req == 1 && r.role == memberRoleAdmin) {
 		out["TwoFactorRequiredTime"] = since
@@ -504,18 +504,18 @@ func (s *Server) memberJSON(r memberRow, selfUserID string, withAddresses bool) 
 	if uid == selfUserID {
 		out["Self"] = 1
 	}
-	used, err := s.usedSpace(s.st.DB, uid)
+	used, err := s.usedSpace(q, uid)
 	if err != nil {
 		return nil, err
 	}
 	out["UsedSpace"] = used
 	var twoFA int
-	s.st.DB.QueryRow(`SELECT (SELECT COUNT(*) FROM totp WHERE user_id=?1) + CASE WHEN EXISTS(SELECT 1 FROM fido2_keys WHERE user_id=?1) THEN 2 ELSE 0 END`, uid).Scan(&twoFA)
+	q.QueryRow(`SELECT (SELECT COUNT(*) FROM totp WHERE user_id=?1) + CASE WHEN EXISTS(SELECT 1 FROM fido2_keys WHERE user_id=?1) THEN 2 ELSE 0 END`, uid).Scan(&twoFA)
 	out["2faStatus"] = twoFA
 
 	// The user keys: the organization's copy for readable members, so that
 	// admins can unlock them; for private members only that keys exist.
-	rows, err := s.st.DB.Query(`SELECT k.id, k.private_key, k.is_primary, mk.org_private_key, mk.org_token FROM user_keys k
+	rows, err := q.Query(`SELECT k.id, k.private_key, k.is_primary, mk.org_private_key, mk.org_token FROM user_keys k
 		LEFT JOIN org_member_keys mk ON mk.key_id=k.id WHERE k.user_id=? ORDER BY k.is_primary DESC`, uid)
 	if err != nil {
 		return nil, err
@@ -552,7 +552,7 @@ func (s *Server) memberJSON(r memberRow, selfUserID string, withAddresses bool) 
 	}
 	out["Keys"] = keys
 	if withAddresses {
-		arows, err := s.st.DB.Query(`SELECT id, email FROM addresses WHERE user_id=? ORDER BY ord`, uid)
+		arows, err := q.Query(`SELECT id, email FROM addresses WHERE user_id=? ORDER BY ord`, uid)
 		if err != nil {
 			return nil, err
 		}
@@ -578,7 +578,7 @@ func (s *Server) listOrgMembers(c *ctx) (J, error) {
 	if !s.planEnabled() {
 		return nil, errf(http.StatusUnprocessableEntity, codeNotAllowed, "Multi-user support is not enabled on this server")
 	}
-	org, err := s.orgOf(s.st.DB, c.userID)
+	org, err := s.orgOf(c.db(), c.userID)
 	if err != nil {
 		return nil, err
 	}
@@ -597,10 +597,10 @@ func (s *Server) listOrgMembers(c *ctx) (J, error) {
 		where, args = `m.id=?`, []any{org.memberID}
 	}
 	var total int
-	if err := s.st.DB.QueryRow(`SELECT COUNT(*) FROM org_members m WHERE `+where, args...).Scan(&total); err != nil {
+	if err := c.db().QueryRow(`SELECT COUNT(*) FROM org_members m WHERE `+where, args...).Scan(&total); err != nil {
 		return nil, err
 	}
-	rows, err := s.st.DB.Query(`SELECT `+memberColumns+` FROM org_members m LEFT JOIN users u ON u.id=m.user_id
+	rows, err := c.db().Query(`SELECT `+memberColumns+` FROM org_members m LEFT JOIN users u ON u.id=m.user_id
 		WHERE `+where+` ORDER BY m.owner DESC, m.created, m.id LIMIT ? OFFSET ?`, append(args, size, page*size)...)
 	if err != nil {
 		return nil, err
@@ -620,7 +620,7 @@ func (s *Server) listOrgMembers(c *ctx) (J, error) {
 	}
 	out := []J{}
 	for _, r := range list {
-		j, err := s.memberJSON(r, c.userID, withAddresses)
+		j, err := s.memberJSON(c.db(), r, c.userID, withAddresses)
 		if err != nil {
 			return nil, err
 		}
@@ -634,7 +634,7 @@ func (s *Server) getMember(c *ctx) (J, error) {
 	if err != nil {
 		return nil, err
 	}
-	j, err := s.memberJSON(r, c.userID, false)
+	j, err := s.memberJSON(c.db(), r, c.userID, false)
 	if err != nil {
 		return nil, err
 	}
@@ -649,7 +649,7 @@ func (s *Server) getSelfMember(c *ctx) (J, error) {
 	if err != nil {
 		return nil, err
 	}
-	j, err := s.memberJSON(r, c.userID, false)
+	j, err := s.memberJSON(c.db(), r, c.userID, false)
 	if err != nil {
 		return nil, err
 	}
@@ -661,15 +661,15 @@ func (s *Server) listUserOrganizations(c *ctx) (J, error) {
 	if !s.planEnabled() {
 		return J{"Organizations": []J{}}, nil
 	}
-	org, err := s.orgOf(s.st.DB, c.userID)
+	org, err := s.orgOf(c.db(), c.userID)
 	if err != nil {
 		return nil, err
 	}
 	var name string
 	var members int
-	s.st.DB.QueryRow(`SELECT name, (SELECT COUNT(*) FROM org_members WHERE org_id=?1) FROM organizations WHERE id=?1`, org.id).Scan(&name, &members)
+	c.db().QueryRow(`SELECT name, (SELECT COUNT(*) FROM org_members WHERE org_id=?1) FROM organizations WHERE id=?1`, org.id).Scan(&name, &members)
 	addrIDs := []string{}
-	rows, err := s.st.DB.Query(`SELECT id FROM addresses WHERE user_id=? ORDER BY ord`, c.userID)
+	rows, err := c.db().Query(`SELECT id FROM addresses WHERE user_id=? ORDER BY ord`, c.userID)
 	if err != nil {
 		return nil, err
 	}
@@ -685,7 +685,7 @@ func (s *Server) listUserOrganizations(c *ctx) (J, error) {
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
-	p, err := s.orgPlan(s.st.DB, org.id)
+	p, err := s.orgPlan(c.db(), org.id)
 	if err != nil {
 		return nil, err
 	}
@@ -858,7 +858,7 @@ func (c *ctx) memberEmail(local, domain string) (string, error) {
 	}
 	// A domain another organization claimed is theirs: answered as any
 	// domain that is not available, so the answer does not name the owner.
-	if taken, err := domainClaimedByOther(c.s.st.DB, domain, c.tenantID); err != nil {
+	if taken, err := domainClaimedByOther(c.db(), domain, c.tenantID); err != nil {
 		return "", err
 	} else if taken {
 		return "", errf(http.StatusUnprocessableEntity, codeInvalidValue, "This domain is not available")
@@ -1354,7 +1354,7 @@ func (s *Server) revokeMemberSessions(c *ctx) (J, error) {
 		return nil, err
 	}
 	if r.userID.Valid && r.userID.String != c.userID {
-		if _, err := s.st.DB.Exec(`DELETE FROM sessions WHERE user_id=?`, r.userID.String); err != nil {
+		if _, err := c.db().Exec(`DELETE FROM sessions WHERE user_id=?`, r.userID.String); err != nil {
 			return nil, err
 		}
 	}
@@ -1366,7 +1366,7 @@ func (s *Server) listDomains(c *ctx) (J, error) {
 	if !s.planEnabled() {
 		return J{"Domains": []J{}, "Total": 0}, nil
 	}
-	org, err := s.orgOf(s.st.DB, c.userID)
+	org, err := s.orgOf(c.db(), c.userID)
 	if err != nil {
 		return nil, err
 	}

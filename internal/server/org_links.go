@@ -215,7 +215,7 @@ func refuse(tenant, action, target string, err error) error {
 // table of audit.go: refusals, and the other side of a link.
 func (s *Server) auditEvent(c *ctx, tenant, action, target string) {
 	ctx := context.WithoutCancel(c.Context())
-	if _, err := s.st.DB.ExecContext(ctx, `INSERT INTO audit_events(tenant_id,time,actor_user,actor_session,action,target,client_ip,request_id)
+	if _, err := c.db().ExecContext(ctx, `INSERT INTO audit_events(tenant_id,time,actor_user,actor_session,action,target,client_ip,request_id)
 		VALUES(?,?,?,?,?,?,?,?)`, tenant, store.Now(), c.userID, c.uid, action, target, s.clientIP(c.r), obs.RequestID(c.Context())); err != nil {
 		s.log.Error("audit: insert", "err", err, "action", action)
 	}
@@ -237,7 +237,7 @@ func (c *ctx) requireRealOrgAdmin() (orgMembership, error) {
 	if err != nil {
 		return m, err
 	}
-	isOrg, err := isRealOrg(c.s.st.DB, m.id)
+	isOrg, err := isRealOrg(c.db(), m.id)
 	if err != nil {
 		return m, err
 	}
@@ -280,7 +280,7 @@ func (s *Server) listOrgLinks(c *ctx) (J, error) {
 		state                      int
 		created, expires, accepted int64
 	}
-	rows, err := s.st.DB.QueryContext(c.Context(), `SELECT id, org_a, org_b, state, created, expires, accepted FROM org_links
+	rows, err := c.db().QueryContext(c.Context(), `SELECT id, org_a, org_b, state, created, expires, accepted FROM org_links
 		WHERE (org_a=?1 OR org_b=?1) AND (state=?2 OR expires>?3) ORDER BY created`, m.id, orgLinkActive, store.Now())
 	if err != nil {
 		return nil, err
@@ -300,7 +300,7 @@ func (s *Server) listOrgLinks(c *ctx) (J, error) {
 	}
 	out := []J{}
 	for _, r := range found {
-		out = append(out, orgLinkJSON(s.st.DB, m.id, r.id, r.a, r.b, r.state, r.created, r.expires, r.accepted))
+		out = append(out, orgLinkJSON(c.db(), m.id, r.id, r.a, r.b, r.state, r.created, r.expires, r.accepted))
 	}
 	return J{"Links": out}, nil
 }
@@ -315,11 +315,11 @@ func (s *Server) requestOrgLink(c *ctx) (J, error) {
 	code := "vdlink-" + newToken()
 	id, now := store.NewID(), store.Now()
 	expires := now + int64(orgLinkCodeTTL.Seconds())
-	if _, err := s.st.DB.ExecContext(c.Context(), `INSERT INTO org_links(id,org_a,org_b,code_hash,state,created,expires) VALUES(?,?,'',?,?,?,?)`,
+	if _, err := c.db().ExecContext(c.Context(), `INSERT INTO org_links(id,org_a,org_b,code_hash,state,created,expires) VALUES(?,?,'',?,?,?,?)`,
 		id, m.id, hashToken(code), orgLinkPending, now, expires); err != nil {
 		return nil, err
 	}
-	return J{"Link": orgLinkJSON(s.st.DB, m.id, id, m.id, "", orgLinkPending, now, expires, 0), "LinkCode": code}, nil
+	return J{"Link": orgLinkJSON(c.db(), m.id, id, m.id, "", orgLinkPending, now, expires, 0), "LinkCode": code}, nil
 }
 
 func (s *Server) acceptOrgLink(c *ctx) (J, error) {
@@ -364,7 +364,7 @@ func (s *Server) acceptOrgLink(c *ctx) (J, error) {
 	}
 	// The organization that asked sees the link in its own log too.
 	s.auditEvent(c, from, "organization.link_accepted", "linkID="+id)
-	return J{"Link": orgLinkJSON(s.st.DB, m.id, id, from, m.id, orgLinkActive, created, 0, now)}, nil
+	return J{"Link": orgLinkJSON(c.db(), m.id, id, from, m.id, orgLinkActive, created, 0, now)}, nil
 }
 
 func (s *Server) removeOrgLink(c *ctx) (J, error) {
@@ -374,14 +374,14 @@ func (s *Server) removeOrgLink(c *ctx) (J, error) {
 	}
 	id := c.r.PathValue("linkID")
 	var a, b string
-	err = s.st.DB.QueryRowContext(c.Context(), `SELECT org_a, org_b FROM org_links WHERE id=? AND (org_a=?2 OR org_b=?2)`, id, m.id).Scan(&a, &b)
+	err = c.db().QueryRowContext(c.Context(), `SELECT org_a, org_b FROM org_links WHERE id=? AND (org_a=?2 OR org_b=?2)`, id, m.id).Scan(&a, &b)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, errNotFound
 	}
 	if err != nil {
 		return nil, err
 	}
-	if _, err := s.st.DB.ExecContext(c.Context(), `DELETE FROM org_links WHERE id=?`, id); err != nil {
+	if _, err := c.db().ExecContext(c.Context(), `DELETE FROM org_links WHERE id=?`, id); err != nil {
 		return nil, err
 	}
 	peer := b
@@ -399,7 +399,7 @@ func (s *Server) getSharingPolicy(c *ctx) (J, error) {
 	if err != nil {
 		return nil, err
 	}
-	p, err := externalSharing(s.st.DB, m.id)
+	p, err := externalSharing(c.db(), m.id)
 	if err != nil {
 		return nil, err
 	}

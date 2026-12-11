@@ -57,7 +57,7 @@ func (s *Server) recordCreator(h handler) handler {
 			id = res["LinkID"]
 		}
 		if linkID, ok := id.(string); ok && linkID != "" {
-			if _, err := s.st.DB.Exec(`INSERT INTO public_created(link_id, uid) VALUES(?,?)
+			if _, err := c.db().Exec(`INSERT INTO public_created(link_id, uid) VALUES(?,?)
 				ON CONFLICT(link_id) DO UPDATE SET uid=excluded.uid`, linkID, c.uid); err != nil {
 				return nil, err
 			}
@@ -135,7 +135,7 @@ func (s *Server) listTrashV2(c *ctx) (J, error) {
 	if page < 0 {
 		page = 0
 	}
-	rows, err := s.st.DB.Query(`SELECT id FROM links WHERE volume_id=? AND state=2 ORDER BY seq LIMIT ? OFFSET ?`, a.volumeID, size, page*size)
+	rows, err := c.db().Query(`SELECT id FROM links WHERE volume_id=? AND state=2 ORDER BY seq LIMIT ? OFFSET ?`, a.volumeID, size, page*size)
 	if err != nil {
 		return nil, err
 	}
@@ -172,10 +172,10 @@ func (s *Server) revisionThumbnails(c *ctx) (J, error) {
 	thumbs, errs := []J{}, []J{}
 	for _, revID := range req.RevisionIDs {
 		var linkID, blockID string
-		err := s.st.DB.QueryRow(`SELECT r.link_id, b.id FROM revisions r JOIN blocks b ON b.revision_id=r.id
+		err := c.db().QueryRow(`SELECT r.link_id, b.id FROM revisions r JOIN blocks b ON b.revision_id=r.id
 			WHERE r.id=? AND r.volume_id=? AND r.state IN (1,2) AND b.kind=1 AND b.idx=? AND b.uploaded=1`, revID, a.volumeID, req.Type).Scan(&linkID, &blockID)
 		if err == nil {
-			err = a.need(s.st.DB, linkID, permRead)
+			err = a.need(c.db(), linkID, permRead)
 		}
 		var ae *apiError
 		if errors.Is(err, sql.ErrNoRows) || errors.As(err, &ae) {
@@ -207,7 +207,7 @@ func (s *Server) acceptBody(c *ctx) (J, error) {
 // missingHashKeys lists the caller's folders that have no node hash key, so
 // that a client can generate one (sanitization).
 func (s *Server) missingHashKeys(c *ctx) (J, error) {
-	rows, err := s.st.DB.Query(`SELECT l.id, l.volume_id, v.share_id FROM links l JOIN volumes v ON v.id=l.volume_id
+	rows, err := c.db().Query(`SELECT l.id, l.volume_id, v.share_id FROM links l JOIN volumes v ON v.id=l.volume_id
 		WHERE v.user_id=? AND l.type=1 AND l.state IN (1,2) AND (l.node_hash_key IS NULL OR l.node_hash_key='')`, c.userID)
 	if err != nil {
 		return nil, err
@@ -255,10 +255,10 @@ func (s *Server) checklist(c *ctx) (J, error) {
 
 func (s *Server) onboarding(c *ctx) (J, error) {
 	var pending, volumes int
-	if err := s.st.DB.QueryRow(`SELECT COUNT(*) FROM invitations WHERE invitee_user_id=?`, c.userID).Scan(&pending); err != nil {
+	if err := c.db().QueryRow(`SELECT COUNT(*) FROM invitations WHERE invitee_user_id=?`, c.userID).Scan(&pending); err != nil {
 		return nil, err
 	}
-	if err := s.st.DB.QueryRow(`SELECT COUNT(*) FROM volumes WHERE user_id=?`, c.userID).Scan(&volumes); err != nil {
+	if err := c.db().QueryRow(`SELECT COUNT(*) FROM volumes WHERE user_id=?`, c.userID).Scan(&volumes); err != nil {
 		return nil, err
 	}
 	return J{"HasPendingInvitations": pending > 0, "IsFreshAccount": volumes == 0}, nil

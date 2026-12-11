@@ -217,7 +217,7 @@ func TestGuestAccounts(t *testing.T) {
 	giveOrgKey(t, alice, "password alice", "Acme")
 	giveOrgKey(t, mallory, "password mallory", "Rival")
 	var malloryID string
-	st.DB.QueryRow(`SELECT id FROM users WHERE name='mallory'`).Scan(&malloryID)
+	st.SystemQ("test").QueryRow(`SELECT id FROM users WHERE name='mallory'`).Scan(&malloryID)
 
 	share := sharedFolder(alice, "plans")
 	addr := alice.ok("GET", "/core/v4/addresses", nil)["Addresses"].([]any)[0].(J)["ID"]
@@ -239,9 +239,9 @@ func TestGuestAccounts(t *testing.T) {
 		t.Fatalf("guest user: %v", gUser)
 	}
 	var host, tenant string
-	st.DB.QueryRow(`SELECT guest_of, tenant_id FROM users WHERE id=?`, gUser["ID"]).Scan(&host, &tenant)
+	st.SystemQ("test").QueryRow(`SELECT guest_of, tenant_id FROM users WHERE id=?`, gUser["ID"]).Scan(&host, &tenant)
 	var acme string
-	st.DB.QueryRow(`SELECT tenant_id FROM users WHERE name='alice'`).Scan(&acme)
+	st.SystemQ("test").QueryRow(`SELECT tenant_id FROM users WHERE name='alice'`).Scan(&acme)
 	if host != acme || tenant != acme {
 		t.Fatalf("guest of %q in tenant %q, want Acme %q", host, tenant, acme)
 	}
@@ -270,7 +270,7 @@ func TestGuestAccounts(t *testing.T) {
 	body["Invitation"].(J)["ExternalInvitationID"] = ginaInv
 	alice.ok("POST", "/drive/v2/shares/"+share+"/invitations", body)
 	var perms int
-	st.DB.QueryRow(`SELECT permissions FROM invitations WHERE invitee_user_id=?`, gUser["ID"]).Scan(&perms)
+	st.SystemQ("test").QueryRow(`SELECT permissions FROM invitations WHERE invitee_user_id=?`, gUser["ID"]).Scan(&perms)
 	if perms != 4 {
 		t.Fatalf("a guest was invited with permissions %d", perms)
 	}

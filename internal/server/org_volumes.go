@@ -134,7 +134,7 @@ func (s *Server) renameOrgVolume(c *ctx) (J, error) {
 	if err != nil {
 		return nil, err
 	}
-	v, err := s.volumeJSON(volumeID)
+	v, err := s.volumeJSON(c.db(), volumeID)
 	return J{"Volume": v}, err
 }
 
@@ -231,7 +231,7 @@ func (s *Server) createOrgVolume(c *ctx) (J, error) {
 		return nil, errNotFound
 	}
 	var email, keyID string
-	err = s.st.DB.QueryRow(`SELECT a.email, k.id FROM addresses a JOIN address_keys k ON k.address_id=a.id AND k.is_primary=1
+	err = c.db().QueryRow(`SELECT a.email, k.id FROM addresses a JOIN address_keys k ON k.address_id=a.id AND k.is_primary=1
 		WHERE a.id=? AND a.user_id=?`, req.AddressID, c.userID).Scan(&email, &keyID)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, errf(http.StatusUnprocessableEntity, codeInvalidValue, "Unknown address")
@@ -273,7 +273,7 @@ func (s *Server) createOrgVolume(c *ctx) (J, error) {
 	if err != nil {
 		return nil, err
 	}
-	v, err := s.volumeJSON(volumeID)
+	v, err := s.volumeJSON(c.db(), volumeID)
 	return J{"Volume": v}, err
 }
 
@@ -284,14 +284,14 @@ func (s *Server) listOrgVolumes(c *ctx) (J, error) {
 	if !s.planEnabled() {
 		return J{"Volumes": out}, nil
 	}
-	org, err := s.findOrg(s.st.DB, c.userID)
+	org, err := s.findOrg(c.db(), c.userID)
 	if errors.Is(err, sql.ErrNoRows) {
 		return J{"Volumes": out}, nil
 	}
 	if err != nil {
 		return nil, err
 	}
-	rows, err := s.st.DB.Query(`SELECT v.share_id, v.id, v.name, CASE WHEN v.user_id=? THEN v.created ELSE m.created END,
+	rows, err := c.db().Query(`SELECT v.share_id, v.id, v.name, CASE WHEN v.user_id=? THEN v.created ELSE m.created END,
 			sh.link_id, v.user_id
 		FROM volumes v JOIN shares sh ON sh.id=v.share_id LEFT JOIN members m ON m.share_id=v.share_id AND m.user_id=?
 		WHERE v.org_id=? AND v.state=1 AND (v.user_id=? OR m.id IS NOT NULL) ORDER BY v.created, v.id`,
@@ -325,7 +325,7 @@ func (s *Server) listOrgVolumesForAdmin(c *ctx) (J, error) {
 	if err != nil {
 		return nil, err
 	}
-	rows, err := s.st.DB.Query(`SELECT id, name FROM volumes WHERE org_id=? AND state=1 ORDER BY created, id`, org.id)
+	rows, err := c.db().Query(`SELECT id, name FROM volumes WHERE org_id=? AND state=1 ORDER BY created, id`, org.id)
 	if err != nil {
 		return nil, err
 	}

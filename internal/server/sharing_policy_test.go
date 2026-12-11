@@ -17,7 +17,7 @@ func TestTighteningSharingPolicyRemovesOutsideAccess(t *testing.T) {
 	giveOrgKey(t, alice, "password alice", "Acme")
 	giveOrgKey(t, mallory, "password mallory", "Rival")
 	var acme string
-	st.DB.QueryRow(`SELECT tenant_id FROM users WHERE name='alice'`).Scan(&acme)
+	st.SystemQ("test").QueryRow(`SELECT tenant_id FROM users WHERE name='alice'`).Scan(&acme)
 	code := alice.ok("POST", "/core/v4/organizations/links", nil)["LinkCode"].(string)
 	mallory.ok("POST", "/core/v4/organizations/links/accept", J{"LinkCode": code})
 
@@ -45,10 +45,10 @@ func TestTighteningSharingPolicyRemovesOutsideAccess(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := st.DB.Exec(`UPDATE users SET guest_of=?, tenant_id=? WHERE id=?`, acme, acme, guest); err != nil {
+	if _, err := st.SystemQ("test").Exec(`UPDATE users SET guest_of=?, tenant_id=? WHERE id=?`, acme, acme, guest); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := st.DB.Exec(`INSERT INTO members(id,share_id,user_id,address_id,email,inviter_email,permissions,key_packet,key_packet_sig,session_key_sig,created)
+	if _, err := st.SystemQ("test").Exec(`INSERT INTO members(id,share_id,user_id,address_id,email,inviter_email,permissions,key_packet,key_packet_sig,session_key_sig,created)
 		VALUES('m-gus',?,?,'','gus@outside.test','alice@acme.test',4,'kp','kps','sks',1)`, plans, guest); err != nil {
 		t.Fatal(err)
 	}
@@ -60,13 +60,13 @@ func TestTighteningSharingPolicyRemovesOutsideAccess(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	st.DB.Exec(`UPDATE users SET tenant_id=? WHERE id=?`, acme, carolID)
-	st.DB.Exec(`INSERT INTO members(id,share_id,user_id,address_id,email,inviter_email,permissions,key_packet,key_packet_sig,session_key_sig,created)
+	st.SystemQ("test").Exec(`UPDATE users SET tenant_id=? WHERE id=?`, acme, carolID)
+	st.SystemQ("test").Exec(`INSERT INTO members(id,share_id,user_id,address_id,email,inviter_email,permissions,key_packet,key_packet_sig,session_key_sig,created)
 		VALUES('m-carol-plans',?,?,'','carol@acme.test','alice@acme.test',4,'kp','kps','sks',1)`, plans, carolID)
 
 	count := func(q string, args ...any) int {
 		var n int
-		if err := st.DB.QueryRow(q, args...).Scan(&n); err != nil {
+		if err := st.SystemQ("test").QueryRow(q, args...).Scan(&n); err != nil {
 			t.Fatal(err)
 		}
 		return n
