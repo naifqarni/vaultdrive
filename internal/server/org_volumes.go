@@ -225,6 +225,9 @@ func (s *Server) createOrgVolume(c *ctx) (J, error) {
 		req.VolumeName == "" || len(req.VolumeName) > maxVolumeNameLength || req.MaxSpace <= 0 {
 		return nil, errBadInput
 	}
+	if err := s.requireDriveKeys(c, req.ShareKey, req.FolderKey); err != nil {
+		return nil, err
+	}
 	// The organization is the caller's own; another one's ID is answered as
 	// if it did not exist.
 	if req.OrganizationID != nil && *req.OrganizationID != "" && *req.OrganizationID != org.id {

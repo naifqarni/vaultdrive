@@ -24,7 +24,7 @@ const here = dirname(fileURLToPath(import.meta.url));
 
 let applied = 0;
 const patch = (file, from, to, what) => {
-    const path = join(app, file);
+    const path = file.startsWith('/') ? join(root, file) : join(app, file);
     const text = readFileSync(path, 'utf8');
     if (text.includes(to)) {
         return; // already applied
@@ -38,6 +38,17 @@ const patch = (file, from, to, what) => {
 };
 
 copyFileSync(join(here, '../chat/ChatContainer.tsx'), join(app, 'containers/ChatContainer.tsx'));
+copyFileSync(join(here, '../chat/ChatShareModal.tsx'), join(app, 'containers/ChatShareModal.tsx'));
+
+// A Drive item shared in Conversations is posted as one link for the whole room
+// (/<volume>/<link>?invitation=chat), so each person's own pending invitation to that item
+// is the one to accept, whatever its ID.
+patch(
+    'containers/useRedirectOrAcceptInvitation.ts',
+    'if (splitInvitationUid(invitation.uid).invitationId !== invitationId) {',
+    'if (\n                            splitInvitationUid(invitation.uid).invitationId !== invitationId &&\n                            !(invitationId === \'chat\' && invitation.node.uid === nodeUid)\n                        ) {',
+    'accept the invitation of a link shared in Conversations'
+);
 
 patch(
     'containers/MainContainer.tsx',
@@ -61,6 +72,43 @@ patch(
             <ChatHost />
         </ActiveShareProvider>`,
     'chat frame'
+);
+
+// Contacts: "Message" beside each address starts a conversation with that person in
+// Conversations (ChatHost answers the event; web/chat/ChatContainer.tsx).
+patch(
+    '/packages/contacts/view/properties/ContactViewEmails.tsx',
+    "import { IcUsers } from '@proton/icons/icons/IcUsers';",
+    "import { IcUsers } from '@proton/icons/icons/IcUsers';\nimport { IcSpeechBubble } from '@proton/icons/icons/IcSpeechBubble';",
+    'Message icon'
+);
+patch(
+    '/packages/contacts/view/properties/ContactViewEmails.tsx',
+    `                                {!isPreview && (
+                                    <>
+                                        <Copy`,
+    `                                {!isPreview && (
+                                    <>
+                                        {!isOwnAddress && (window as any).vdChatHost && (
+                                            <Tooltip title={c('vd:Chat').t\`Message in Conversations\`}>
+                                                <Button
+                                                    icon
+                                                    color="weak"
+                                                    shape="outline"
+                                                    className="ml-2"
+                                                    onClick={() =>
+                                                        window.dispatchEvent(
+                                                            new CustomEvent('vd-chat-message', { detail: email.value })
+                                                        )
+                                                    }
+                                                    data-testid={\`\${email.value}:message\`}
+                                                >
+                                                    <IcSpeechBubble alt={c('vd:Chat').t\`Message in Conversations\`} />
+                                                </Button>
+                                            </Tooltip>
+                                        )}
+                                        <Copy`,
+    'Message button'
 );
 
 // The way in is Chat in the app bar across the top (web/files-look/components/VdAppBar.tsx).

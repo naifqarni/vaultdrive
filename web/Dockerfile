@@ -32,6 +32,8 @@ COPY web/outside-sharing web/outside-sharing
 COPY web/pqc web/pqc
 COPY web/openpgp/build.sh web/openpgp/cnsa.patch web/openpgp/
 COPY web/chat web/chat
+COPY web/calendar web/calendar
+COPY web/dashboard web/dashboard
 # Spell-check languages for the office editor: all by default, or e.g. "en_US ar" (web/office/README.md).
 ARG OFFICE_DICTIONARIES=all
 ARG BRAND_DOMAIN=

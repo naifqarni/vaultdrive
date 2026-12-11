@@ -149,10 +149,12 @@ if (!deps) {
                 "        const privateKey = await this.cryptoProxy.generateKey({\n            userIDs: [\n                {\n                    name: 'Drive key'\n                }\n            ],\n            type: 'ecc',\n            curve: 'ed25519Legacy',\n            config: {\n                aeadProtect: options.enableAead\n            }\n        });",
                 "        // vaultdrive: post-quantum keys of the server's profile (web/scripts/crypto-profile.mjs).\n" +
                     "        // Signed-in apps set the profile before Drive starts; a page that never signs in (a\n" +
-                    "        // public link) asks the server once.\n" +
+                    "        // public link) asks the server; without an answer no key is made.\n" +
                     "        const profile = await (globalThis.__vaultdriveCryptoProfile ??= fetch('/api/core/v4/crypto/profile', { credentials: 'same-origin' })\n" +
-                    "            .then((r) => (r.ok ? r.json() : {}))\n" +
-                    "            .then((j) => (j.Profile === 'cnsa' ? 'cnsa' : 'standard'), () => 'standard'));\n" +
+                    "            .then((r) => (r.ok ? r.json() : Promise.reject(new Error('crypto profile: ' + r.status))))\n" +
+                    "            .then((j) => (j.Profile === 'cnsa' || j.Profile === 'standard' ? j.Profile : Promise.reject(new Error('crypto profile: none named'))))\n" +
+                    "            // Fail closed: no key without a profile. The failure is not kept, so the next key asks again.\n" +
+                    "            .catch((e) => { globalThis.__vaultdriveCryptoProfile = undefined; throw e; }));\n" +
                     "        const privateKey = await this.cryptoProxy.generateKey({\n            userIDs: [\n                {\n                    name: 'Drive key'\n                }\n            ],\n" +
                     "            type: profile === 'cnsa' ? 'pqc-cnsa' : 'pqc',\n            config: {\n                v6Keys: true,\n                aeadProtect: options.enableAead\n            }\n        });",
             ],

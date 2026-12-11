@@ -17,9 +17,12 @@ type Claims struct {
 	VolumeID string `json:"VolumeID"`
 	LinkID   string `json:"LinkID"`
 	UserID   string `json:"UserID"`
-	Write    bool   `json:"Write"`
-	Name     string `json:"Name"`
-	Expires  int64  `json:"exp"`
+	// SessionUID is the session the token was issued to: the connection ends
+	// with it.
+	SessionUID string `json:"UID"`
+	Write      bool   `json:"Write"`
+	Name       string `json:"Name"`
+	Expires    int64  `json:"exp"`
 }
 
 // TokenTTL is how long a token can be used to open a connection. The

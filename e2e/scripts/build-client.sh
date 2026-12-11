@@ -54,6 +54,10 @@ fi
 node "$here/../web/scripts/activity.mjs" "$src"
 # Chat (web/scripts/chat.mjs).
 node "$here/../web/scripts/chat.mjs" "$src"
+# Calendar in Drive (web/scripts/calendar-page.mjs).
+node "$here/../web/scripts/calendar-page.mjs" "$src"
+# The Dashboard, the first screen (web/scripts/dashboard.mjs).
+node "$here/../web/scripts/dashboard.mjs" "$src"
 # Watermarks: previews, downloads, sharing and organization settings (web/scripts/watermark.mjs).
 node "$here/../web/scripts/watermark.mjs" "$src"
 # The Shared drives page (web/scripts/shared-drives.mjs).
@@ -83,7 +87,7 @@ node "$here/../web/scripts/modal-reopen.mjs" "$src"
 node "$here/../web/scripts/files-look.mjs" "$src"
 # No request to proton.me from the welcome dialog (web/scripts/no-desktop-check.mjs).
 node "$here/../web/scripts/no-desktop-check.mjs" "$src"
-node "$here/../web/scripts/add-arabic.mjs" "$src" drive
+node "$here/../web/scripts/add-arabic.mjs" "$src" drive account calendar
 
 # Optional: E2E_NO_PROTON_REGISTRY=1 builds without pkg.protontech.ch, which is not reachable from
 # every network.
