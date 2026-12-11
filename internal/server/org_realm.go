@@ -138,7 +138,7 @@ func (s *Server) refreshRealmClient(ctx context.Context, orgID string) {
 	}
 	spec, err := s.realmClientSpec(ctx, orgID)
 	if err == nil {
-		err = s.cfg.Keycloak.UpdateClient(context.WithoutCancel(ctx), realm, spec)
+		err = s.updateRealmClient(context.WithoutCancel(ctx), orgID, realm, spec)
 	}
 	if err != nil {
 		s.log.Error("our single sign-on: updating the realm's sign-in addresses", "org", orgID, "realm", realm, "err", err)
@@ -335,6 +335,22 @@ func (a *adminAPI) orgRealmInfo(r *http.Request) (id, realm string, attached boo
 	return id, realm, attached, err
 }
 
+// updateRealmClient sets the addresses of Drive's client in an
+// organization's realm: in an attached realm by the ID it had when we added
+// it, so a client the realm's owner made since under the same name is never
+// changed.
+func (s *Server) updateRealmClient(ctx context.Context, orgID, realm string, spec keycloak.ClientSpec) error {
+	var attached bool
+	var id string
+	if err := s.st.DB.QueryRowContext(ctx, `SELECT attached, kc_client_id FROM org_realms WHERE org_id=?`, orgID).Scan(&attached, &id); err != nil {
+		return err
+	}
+	if attached {
+		return s.cfg.Keycloak.UpdateClientByID(ctx, realm, id, spec)
+	}
+	return s.cfg.Keycloak.UpdateClient(ctx, realm, spec)
+}
+
 // removeAttachedClient removes Drive's client from a customer's attached
 // realm, by the ID it had when we made it.
 func (s *Server) removeAttachedClient(ctx context.Context, orgID, realm string) error {
@@ -493,7 +509,7 @@ func (a *adminAPI) attachOrgRealm(r *http.Request) (any, error) {
 // addresses are set again (after a custom domain is verified, say), and the
 // members are brought in step with the realm's users now.
 func (a *adminAPI) syncOrgRealm(r *http.Request) (any, error) {
-	kc, err := a.keycloak()
+	_, err := a.keycloak()
 	if err != nil {
 		return nil, err
 	}
@@ -505,7 +521,7 @@ func (a *adminAPI) syncOrgRealm(r *http.Request) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := kc.UpdateClient(r.Context(), realm, spec); err != nil {
+	if err := a.s.updateRealmClient(r.Context(), id, realm, spec); err != nil {
 		return nil, adminErr(http.StatusBadGateway, "Updating the realm's client failed: "+err.Error())
 	}
 	res, err := a.s.syncRealm(r.Context(), id, realm)

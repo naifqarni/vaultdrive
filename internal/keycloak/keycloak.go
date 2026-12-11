@@ -395,9 +395,18 @@ func (c *Client) UpdateClient(ctx context.Context, realm string, s ClientSpec) e
 	if err != nil {
 		return err
 	}
+	return c.UpdateClientByID(ctx, realm, id, s)
+}
+
+// UpdateClientByID is UpdateClient for the client with this ID (not client
+// ID), so that no other client of that name is ever changed.
+func (c *Client) UpdateClientByID(ctx context.Context, realm, id string, s ClientSpec) error {
+	if id == "" {
+		return ErrNotFound
+	}
 	rep := s.rep()
 	rep["id"] = id
-	_, err = c.do(ctx, http.MethodPut, rp(realm, "clients", id), rep, nil)
+	_, err := c.do(ctx, http.MethodPut, rp(realm, "clients", id), rep, nil)
 	return err
 }
 

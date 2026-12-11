@@ -239,6 +239,10 @@ func (k *fakeKeycloak) serve(w http.ResponseWriter, r *http.Request) {
 		}
 		send(200, list)
 	case len(rest) == 2 && rest[0] == "clients" && r.Method == "PUT":
+		if _, ok := rm.clients[rest[1]]; !ok {
+			send(404, nil)
+			return
+		}
 		rm.clients[rest[1]] = body
 		send(204, nil)
 	case len(rest) == 3 && rest[0] == "clients" && rest[2] == "client-secret":
