@@ -132,12 +132,47 @@ func (s *Server) userReachable(q querier, from, userID string) (bool, error) {
 	return tenantsReachable(q, from, to)
 }
 
+// sharingTenants are the tenants whose rules apply to sharing an item of
+// shareID: the caller's, and the tenant of the volume the share is in when
+// it is another one (a member of a linked organization who manages a share
+// of this one). Each must allow what is shared, so that whoever manages a
+// share never takes its data further than its own organization allows.
+func (c *ctx) sharingTenants(q querier, shareID string) ([]string, error) {
+	t, err := shareTenant(q, shareID)
+	if errors.Is(err, sql.ErrNoRows) {
+		// Not a drive share: a calendar is shared from the caller's own
+		// tenant, so only the caller's rules apply.
+		return []string{c.tenantID}, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	if t == "" || t == c.tenantID {
+		return []string{c.tenantID}, nil
+	}
+	return []string{c.tenantID, t}, nil
+}
+
 // checkDirectShare decides whether the caller may invite the account
 // inviteeID directly to a share. Within a tenant it always may; across
 // tenants the account must be reachable and both sides' policies must allow
-// it. A refusal is recorded in the caller's organization's audit log.
+// it. This holds from the caller's tenant and from the share's
+// (sharingTenants). A refusal is recorded in the refusing organization's
+// audit log.
 func (s *Server) checkDirectShare(c *ctx, q querier, inviteeID, shareID string) error {
-	from := c.tenantID
+	tenants, err := c.sharingTenants(q, shareID)
+	if err != nil {
+		return err
+	}
+	for _, from := range tenants {
+		if err := s.checkDirectShareFrom(q, from, inviteeID, shareID); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (s *Server) checkDirectShareFrom(q querier, from, inviteeID, shareID string) error {
 	to, err := tenantOf(q, inviteeID)
 	if err != nil {
 		return err
@@ -177,22 +212,63 @@ func (s *Server) checkDirectShare(c *ctx, q querier, inviteeID, shareID string) 
 
 // checkGuestShare decides whether the caller may invite someone who has no
 // account they can reach (an external invitation, answered with a guest
-// account or, between personal accounts, an account of their own).
+// account or, between personal accounts, an account of their own). The
+// caller's tenant and the share's must both allow guests.
 func (s *Server) checkGuestShare(c *ctx, q querier, shareID string) error {
 	if isGuest, err := guestHost(q, c.userID); err != nil {
 		return err
 	} else if isGuest != "" {
 		return errGuestReadOnly
 	}
-	p, err := externalSharing(q, c.tenantID)
+	tenants, err := c.sharingTenants(q, shareID)
 	if err != nil {
 		return err
 	}
-	switch p {
-	case sharingInternalOnly:
-		return refuse(c.tenantID, "drive.share_outside_refused", "shareID="+shareID, errSharingOff)
-	case sharingLinkedOnly:
-		return refuse(c.tenantID, "drive.share_outside_refused", "shareID="+shareID, errSharingLinkedOnly)
+	for _, t := range tenants {
+		p, err := externalSharing(q, t)
+		if err != nil {
+			return err
+		}
+		switch p {
+		case sharingInternalOnly:
+			return refuse(t, "drive.share_outside_refused", "shareID="+shareID, errSharingOff)
+		case sharingLinkedOnly:
+			return refuse(t, "drive.share_outside_refused", "shareID="+shareID, errSharingLinkedOnly)
+		}
+	}
+	return nil
+}
+
+// publicLinksAllowed is a tenant's public link policy: whether its
+// members' items may have public links, and whether those links open.
+func publicLinksAllowed(q querier, tenant string) (bool, error) {
+	var on int
+	err := q.QueryRow(`SELECT public_links FROM organizations WHERE id=?`, tenant).Scan(&on)
+	if errors.Is(err, sql.ErrNoRows) {
+		return true, nil
+	}
+	return on != 0, err
+}
+
+var errPublicLinksOff = errf(http.StatusUnprocessableEntity, codeNotAllowed,
+	"Your organization does not allow public links")
+
+// checkPublicLink decides whether the caller may make a public link to an
+// item of shareID: the caller's tenant and the share's must both allow
+// public links.
+func (s *Server) checkPublicLink(c *ctx, q querier, shareID string) error {
+	tenants, err := c.sharingTenants(q, shareID)
+	if err != nil {
+		return err
+	}
+	for _, t := range tenants {
+		on, err := publicLinksAllowed(q, t)
+		if err != nil {
+			return err
+		}
+		if !on {
+			return refuse(t, "drive.public_link_refused", "shareID="+shareID, errPublicLinksOff)
+		}
 	}
 	return nil
 }
@@ -367,6 +443,11 @@ func (s *Server) acceptOrgLink(c *ctx) (J, error) {
 	return J{"Link": orgLinkJSON(s.st.DB, m.id, id, from, m.id, orgLinkActive, created, 0, now)}, nil
 }
 
+// removeOrgLink removes a link, or withdraws a request. Removing an active
+// link ends what it allowed: the accounts of each organization lose their
+// memberships of and pending invitations to the other's shares (each told by
+// an event, and the share's activity records it), as if their organizations
+// had never been linked. Guests and anything else are untouched.
 func (s *Server) removeOrgLink(c *ctx) (J, error) {
 	m, err := c.requireRealOrgAdmin()
 	if err != nil {
@@ -374,14 +455,34 @@ func (s *Server) removeOrgLink(c *ctx) (J, error) {
 	}
 	id := c.r.PathValue("linkID")
 	var a, b string
-	err = s.st.DB.QueryRowContext(c.Context(), `SELECT org_a, org_b FROM org_links WHERE id=? AND (org_a=?2 OR org_b=?2)`, id, m.id).Scan(&a, &b)
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil, errNotFound
-	}
+	var state int
+	revoked := 0
+	err = s.st.TxContext(c.Context(), func(tx *sql.Tx) error {
+		err := tx.QueryRow(`SELECT org_a, org_b, state FROM org_links WHERE id=? AND (org_a=?2 OR org_b=?2)`, id, m.id).Scan(&a, &b, &state)
+		if errors.Is(err, sql.ErrNoRows) {
+			return errNotFound
+		}
+		if err != nil {
+			return err
+		}
+		if _, err := tx.Exec(`DELETE FROM org_links WHERE id=?`, id); err != nil {
+			return err
+		}
+		if state != orgLinkActive || a == "" || b == "" {
+			return nil
+		}
+		// Another active link between the same two cannot exist (accept
+		// refuses it), so nothing else lets them reach each other now.
+		for _, pair := range [][2]string{{a, b}, {b, a}} {
+			n, err := revokeAcross(tx, c.userID, pair[0], pair[1])
+			if err != nil {
+				return err
+			}
+			revoked += n
+		}
+		return nil
+	})
 	if err != nil {
-		return nil, err
-	}
-	if _, err := s.st.DB.ExecContext(c.Context(), `DELETE FROM org_links WHERE id=?`, id); err != nil {
 		return nil, err
 	}
 	peer := b
@@ -391,7 +492,94 @@ func (s *Server) removeOrgLink(c *ctx) (J, error) {
 	if peer != "" {
 		s.auditEvent(c, peer, "organization.link_removed", "linkID="+id)
 	}
+	if revoked > 0 {
+		s.auditEvent(c, m.id, "organization.link_access_revoked", "linkID="+id)
+		if peer != "" {
+			s.auditEvent(c, peer, "organization.link_access_revoked", "linkID="+id)
+		}
+	}
 	return J{}, nil
+}
+
+// revokeAcross removes the memberships of and invitations to shares of
+// owner's volumes held by accounts of tenant other (not guests: a guest's
+// tenant is the organization hosting it). It returns how many it removed.
+func revokeAcross(tx *sql.Tx, actor, owner, other string) (int, error) {
+	const ofOwner = `share_id IN (SELECT s.id FROM shares s JOIN volumes v ON v.id=s.volume_id WHERE v.tenant_id=?1)`
+	type row struct{ id, shareID, userID, email string }
+	rows, err := tx.Query(`SELECT id, share_id, user_id, email FROM members WHERE `+ofOwner+`
+		AND user_id IN (SELECT id FROM users WHERE tenant_id=?2 AND guest_of='')`, owner, other)
+	if err != nil {
+		return 0, err
+	}
+	var members []row
+	for rows.Next() {
+		var r row
+		if err := rows.Scan(&r.id, &r.shareID, &r.userID, &r.email); err != nil {
+			rows.Close()
+			return 0, err
+		}
+		members = append(members, r)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return 0, err
+	}
+	notified := map[string]bool{}
+	for _, r := range members {
+		if _, err := tx.Exec(`DELETE FROM members WHERE id=?`, r.id); err != nil {
+			return 0, err
+		}
+		if err := shareActivity(tx, r.shareID, activity{Action: actShareRemove, Actor: actor, Target: r.userID, Detail: r.email}); err != nil {
+			return 0, err
+		}
+		notified[r.userID] = true
+	}
+	rows, err = tx.Query(`SELECT DISTINCT invitee_user_id FROM invitations WHERE `+ofOwner+`
+		AND invitee_user_id IN (SELECT id FROM users WHERE tenant_id=?2 AND guest_of='')`, owner, other)
+	if err != nil {
+		return 0, err
+	}
+	var invitees []string
+	for rows.Next() {
+		var u string
+		if err := rows.Scan(&u); err != nil {
+			rows.Close()
+			return 0, err
+		}
+		invitees = append(invitees, u)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return 0, err
+	}
+	res, err := tx.Exec(`DELETE FROM invitations WHERE `+ofOwner+`
+		AND invitee_user_id IN (SELECT id FROM users WHERE tenant_id=?2 AND guest_of='')`, owner, other)
+	if err != nil {
+		return 0, err
+	}
+	n, _ := res.RowsAffected()
+	for _, u := range invitees {
+		notified[u] = true
+	}
+	for u := range notified {
+		if err := addUserEvent(tx, u, userEventShare); err != nil {
+			return 0, err
+		}
+	}
+	return len(members) + int(n), nil
+}
+
+func (s *Server) sharingPolicyJSON(orgID string) (J, error) {
+	p, err := externalSharing(s.st.DB, orgID)
+	if err != nil {
+		return nil, err
+	}
+	links, err := publicLinksAllowed(s.st.DB, orgID)
+	if err != nil {
+		return nil, err
+	}
+	return J{"ExternalSharing": p, "PublicLinks": boolInt(links)}, nil
 }
 
 func (s *Server) getSharingPolicy(c *ctx) (J, error) {
@@ -399,41 +587,55 @@ func (s *Server) getSharingPolicy(c *ctx) (J, error) {
 	if err != nil {
 		return nil, err
 	}
-	p, err := externalSharing(s.st.DB, m.id)
-	if err != nil {
-		return nil, err
-	}
-	return J{"ExternalSharing": p}, nil
+	return s.sharingPolicyJSON(m.id)
 }
 
+// putSharingPolicy changes either or both of ExternalSharing (0, 1 or 2)
+// and PublicLinks (0 off, 1 on). Turning public links off also closes the
+// organization's existing links (activeURLIn) until they are turned on again.
 func (s *Server) putSharingPolicy(c *ctx) (J, error) {
-	// RemoveOutsideAccess confirms what a stricter policy removes: the
-	// total from the refusal that listed it (sharing_policy_cut.go).
-	var req struct{ ExternalSharing, RemoveOutsideAccess *int }
+	// RemoveOutsideAccess confirms what a stricter ExternalSharing removes:
+	// the total from the refusal that listed it (sharing_policy_cut.go).
+	var req struct{ ExternalSharing, PublicLinks, RemoveOutsideAccess *int }
 	if err := c.body(&req); err != nil {
 		return nil, err
 	}
-	if req.ExternalSharing == nil || *req.ExternalSharing < sharingGuestsAndLinked || *req.ExternalSharing > sharingInternalOnly {
+	if req.ExternalSharing == nil && req.PublicLinks == nil {
+		return nil, errBadInput
+	}
+	if req.ExternalSharing != nil && (*req.ExternalSharing < sharingGuestsAndLinked || *req.ExternalSharing > sharingInternalOnly) {
+		return nil, errBadInput
+	}
+	if req.PublicLinks != nil && *req.PublicLinks != 0 && *req.PublicLinks != 1 {
 		return nil, errBadInput
 	}
 	m, err := c.requireOrgAdmin()
 	if err != nil {
 		return nil, err
 	}
-	p := *req.ExternalSharing
 	var removed outsideCounts
 	err = s.st.TxContext(c.Context(), func(tx *sql.Tx) error {
-		old, err := externalSharing(tx, m.id)
-		if err != nil {
-			return err
-		}
-		if p > old {
-			if removed, err = tightenSharing(tx, c.userID, m.id, p, req.RemoveOutsideAccess); err != nil {
+		if req.ExternalSharing != nil {
+			p := *req.ExternalSharing
+			old, err := externalSharing(tx, m.id)
+			if err != nil {
+				return err
+			}
+			if p > old {
+				if removed, err = tightenSharing(tx, c.userID, m.id, p, req.RemoveOutsideAccess); err != nil {
+					return err
+				}
+			}
+			if _, err := tx.Exec(`UPDATE organizations SET external_sharing=? WHERE id=?`, p, m.id); err != nil {
 				return err
 			}
 		}
-		_, err = tx.Exec(`UPDATE organizations SET external_sharing=? WHERE id=?`, p, m.id)
-		return err
+		if req.PublicLinks != nil {
+			if _, err := tx.Exec(`UPDATE organizations SET public_links=? WHERE id=?`, *req.PublicLinks, m.id); err != nil {
+				return err
+			}
+		}
+		return nil
 	})
 	if err != nil {
 		return nil, err
@@ -442,5 +644,10 @@ func (s *Server) putSharingPolicy(c *ctx) (J, error) {
 		s.auditEvent(c, m.id, "organization.outside_access_removed",
 			fmt.Sprintf("members=%d invitations=%d external_invitations=%d", removed.Members, removed.Invitations, removed.ExternalInvitations))
 	}
-	return J{"ExternalSharing": p, "Removed": removed.json()}, nil
+	res, err := s.sharingPolicyJSON(m.id)
+	if err != nil {
+		return nil, err
+	}
+	res["Removed"] = removed.json()
+	return res, nil
 }

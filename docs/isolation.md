@@ -123,8 +123,8 @@ We would rather you hear these from us:
 - **Joining an organization does not undo earlier outside shares.** A person
   who joins an organization that allows less outside sharing keeps the
   shares they had, until an administrator removes them or tightens the
-  policy again. Removing the link between two organizations also leaves the
-  direct shares made while they were linked.
+  policy again. (Removing the link between two organizations does remove the
+  direct shares made between them while they were linked.)
 - **Old audit events written before this release** may still show the network
   address of an actor from another organization.
 - **The gaps between someone's event IDs** still show roughly how much happens
