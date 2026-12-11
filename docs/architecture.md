@@ -423,6 +423,12 @@ client to one node, and where each moves:
 | Rate-limit buckets | memory | stay per node, with the per-node rate divided by the node count (good enough for abuse control); a shared store only if needed |
 | Used WebAuthn challenges | memory | table with expiry |
 | Docs real-time rooms | memory, one hub | route a document's WebSocket to one node by consistent hashing on the document ID at the proxy, and fan updates out through Postgres `LISTEN/NOTIFY` so a second node can join |
+| Office co-edit rooms (`internal/officerelay`) | memory, one hub, kept a day after the last editor leaves | as Docs rooms: route `/drive/v2/office/ws` by the file's link ID at the proxy. The unsaved log is lost when the node restarts; editors reload the saved file |
+| Sign-up email codes | memory, by address | `email_codes` table with expiry; until then sign-up must reach the node that sent the code |
+| Wrong second factors per session | memory | `auth_failures` table, with the sign-in failure counters |
+| Recently answered invitations (2 min grace, `invitation_answered.go`) | memory | read from the invitation row (kept with its answer and time) instead; until then a client that lands on another node may see "Some invitations could not be loaded" right after accepting |
+| Organization sync to the chat server | one per organization per node | an advisory lock per organization, so two nodes do not sync one organization at once |
+| Block upload buffers (`MaxBlockBuffers`) | per node, by design | stays per node: it bounds that node's memory |
 | Garbage collector | ticker in every process | one leader per run, chosen with a Postgres advisory lock (`pg_try_advisory_lock`); on SQLite, as today |
 | Storage-token key, Docs token key | `meta` table | shared already |
 

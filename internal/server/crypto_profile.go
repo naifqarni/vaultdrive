@@ -88,7 +88,9 @@ func (s *Server) effectiveCryptoProfile(q querier, orgID string) (profile, sourc
 	if err != nil {
 		return "", "", err
 	}
-	if ValidCryptoProfile(p) {
+	// A choice weaker than the server's (stored before the server's profile
+	// was raised) no longer counts.
+	if ValidCryptoProfile(p) && profileStrength[p] >= profileStrength[s.serverCryptoProfile()] {
 		return p, "organization", nil
 	}
 	return s.serverCryptoProfile(), "server", nil
@@ -115,24 +117,33 @@ func profileJSON(profile, source, server string) J {
 		"SigningAlgorithm": a.Signing, "EncryptionAlgorithm": a.Encryption}
 }
 
+// callerTenant is the organization whose profile applies to the keys a
+// request makes: the caller's own, or for a visitor of a public link the
+// link owner's.
+func (s *Server) callerTenant(c *ctx) (string, error) {
+	tenant := ""
+	var err error
+	switch {
+	case c.publicURL != "":
+		var volumeOrg, owner string
+		err = s.st.DB.QueryRow(`SELECT v.org_id, v.user_id FROM share_urls u JOIN shares s ON s.id=u.share_id
+			JOIN volumes v ON v.id=s.volume_id WHERE u.id=?`, c.publicURL).Scan(&volumeOrg, &owner)
+		tenant = volumeOrg
+		if err == nil && tenant == "" {
+			tenant, err = userOrgID(s.st.DB, owner)
+		}
+	case c.userID != "":
+		tenant, err = userOrgID(s.st.DB, c.userID)
+	}
+	return tenant, ignoreNoRows(err)
+}
+
 // getCryptoProfile serves GET /core/v4/crypto/profile.
 func (s *Server) getCryptoProfile(c *ctx) (J, error) {
 	tenant := ""
 	if c.r.Header.Get("x-pm-uid") != "" && s.authenticateAny(c) == nil {
 		var err error
-		switch {
-		case c.publicURL != "":
-			var volumeOrg, owner string
-			err = s.st.DB.QueryRow(`SELECT v.org_id, v.user_id FROM share_urls u JOIN shares s ON s.id=u.share_id
-				JOIN volumes v ON v.id=s.volume_id WHERE u.id=?`, c.publicURL).Scan(&volumeOrg, &owner)
-			tenant = volumeOrg
-			if err == nil && tenant == "" {
-				tenant, err = userOrgID(s.st.DB, owner)
-			}
-		case c.userID != "":
-			tenant, err = userOrgID(s.st.DB, c.userID)
-		}
-		if err := ignoreNoRows(err); err != nil {
+		if tenant, err = s.callerTenant(c); err != nil {
 			return nil, err
 		}
 	}
@@ -141,6 +152,80 @@ func (s *Server) getCryptoProfile(c *ctx) (J, error) {
 		return nil, err
 	}
 	return profileJSON(p, source, s.serverCryptoProfile()), nil
+}
+
+// profileStrength orders the profiles: a key of a stronger profile is
+// welcome where a weaker one is asked for, never the other way round.
+var profileStrength = map[string]int{CryptoProfileStandard: 1, CryptoProfileCNSA: 2}
+
+// requireDriveKeys checks new share, folder and file keys against the
+// caller's profile (callerTenant): no key may be weaker than the profile.
+//
+//   - Under "cnsa" every key must be a CNSA key. Clients that only make v4
+//     keys cannot create anything there, which is the point of the profile.
+//   - Under "standard" a v6 key must be a post-quantum key of either
+//     profile. v4 keys are still taken, as Proton's mobile and desktop
+//     clients make them.
+//
+// Keys that already exist are never checked: data of the other profile
+// keeps working.
+func (s *Server) requireDriveKeys(c *ctx, armoredKeys ...string) error {
+	return s.requireDriveKeysIn(c, "", armoredKeys...)
+}
+
+// volumeProfileTenant is the organization a volume belongs to: its own for a
+// shared drive, else its owner's.
+func volumeProfileTenant(q querier, volumeID string) (string, error) {
+	var org, owner string
+	err := q.QueryRow(`SELECT org_id, user_id FROM volumes WHERE id=?`, volumeID).Scan(&org, &owner)
+	if err != nil || org != "" {
+		return org, ignoreNoRows(err)
+	}
+	return userOrgID(q, owner)
+}
+
+// requireDriveKeysIn is requireDriveKeys for keys that land in an existing
+// volume: the stronger of the caller's profile and the volume's applies, so
+// that a member of another organization who may write to a CNSA
+// organization's share cannot put weaker keys there.
+func (s *Server) requireDriveKeysIn(c *ctx, volumeID string, armoredKeys ...string) error {
+	tenant, err := s.callerTenant(c)
+	if err != nil {
+		return err
+	}
+	want, _, err := s.effectiveCryptoProfile(s.st.DB, tenant)
+	if err != nil {
+		return err
+	}
+	if volumeID != "" {
+		vt, err := volumeProfileTenant(s.st.DB, volumeID)
+		if err != nil {
+			return err
+		}
+		if vt != tenant {
+			vp, _, err := s.effectiveCryptoProfile(s.st.DB, vt)
+			if err != nil {
+				return err
+			}
+			if profileStrength[vp] > profileStrength[want] {
+				want = vp
+			}
+		}
+	}
+	for _, armored := range armoredKeys {
+		info, err := cryptocompat.InspectKey(armored)
+		got := ""
+		if err == nil {
+			got = keyProfile(info)
+		}
+		legacy := err != nil || info.Version != 6
+		if (legacy && want == CryptoProfileStandard) || (!legacy && profileStrength[got] >= profileStrength[want]) {
+			continue
+		}
+		return errf(http.StatusUnprocessableEntity, codeNotAllowed,
+			"New keys must use the "+want+" post-quantum profile")
+	}
+	return nil
 }
 
 // setCryptoProfile serves PUT /core/v4/crypto/profile {Profile}, for
@@ -157,6 +242,12 @@ func (s *Server) setCryptoProfile(c *ctx) (J, error) {
 	org, err := c.requireOrgAdmin()
 	if err != nil {
 		return nil, err
+	}
+	// The server's profile is a floor: an organization may choose a stronger
+	// one, not a weaker one.
+	if body.Profile != "" && profileStrength[body.Profile] < profileStrength[s.serverCryptoProfile()] {
+		return nil, errf(http.StatusUnprocessableEntity, codeNotAllowed,
+			"This server requires the "+s.serverCryptoProfile()+" profile or stronger")
 	}
 	if _, err := s.st.DB.Exec(`UPDATE organizations SET crypto_profile=? WHERE id=?`, body.Profile, org.id); err != nil {
 		return nil, err

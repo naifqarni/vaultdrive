@@ -67,6 +67,9 @@ type Config struct {
 	// provider on a private network or this machine. Without it, only a
 	// provider the operator set may be at such an address (oidc.go).
 	OIDCAllowPrivate bool
+	// CalendarFetchPrivate lets calendars subscribed by URL be fetched from
+	// a private-network address (calendar_subscriptions.go).
+	CalendarFetchPrivate bool
 	// NextcloudUpstreams maps a Nextcloud host name people type in to where
 	// the server reaches it instead, e.g. "cloud.example.com" to
 	// "http://nextcloud:80" for a Nextcloud only reachable over a VPN.
@@ -93,6 +96,9 @@ type Config struct {
 	// DraftTTL is how long a draft may go without block activity before the
 	// garbage collector deletes it (rule 7.10). Zero means 3 hours.
 	DraftTTL time.Duration
+	// MaxBlockBuffers caps how many uploaded blocks are held in memory at
+	// once (each up to 8 MiB); further uploads wait. 0 means 64.
+	MaxBlockBuffers int
 	// TrustedProxies are the networks whose X-Forwarded-For header names the
 	// client address used by the per-address limits. Nil means
 	// DefaultTrustedProxies; an empty list trusts no proxy.
@@ -254,6 +260,11 @@ type Server struct {
 	// emailCodes holds sign-up email verification codes by address
 	// (email_verify.go).
 	emailCodes map[string]*emailCode
+	// blockBuffers holds a token per block held in memory (files.go).
+	blockBuffers chan struct{}
+	// chatSyncs tracks the organization syncs to the chat server
+	// (chat_org.go).
+	chatSyncs chatSyncs
 	// chatBot is the chat server's admin bot (its Matrix user ID), once the
 	// chat server has said who it is (chat.go, chatReserved).
 	chatBotMu sync.Mutex
@@ -331,6 +342,11 @@ func New(cfg Config, st *store.Store) (*Server, error) {
 	if s.sessionKey, err = st.Secret("session-token-key"); err != nil {
 		return nil, err
 	}
+	n := cfg.MaxBlockBuffers
+	if n <= 0 {
+		n = defaultBlockBuffers
+	}
+	s.blockBuffers = make(chan struct{}, n)
 	s.m = newMetrics(s)
 	switch {
 	case cfg.SessionRateLimit == 0:
@@ -382,6 +398,10 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Date", time.Now().UTC().Format(http.TimeFormat))
 	s.refreshOrgHostsIfStale(r.Context())
+	if m := reCalendarFeed.FindStringSubmatch(r.URL.Path); m != nil {
+		s.calendarFeed(w, r, m[1])
+		return
+	}
 	s.mux.ServeHTTP(w, r)
 }
 

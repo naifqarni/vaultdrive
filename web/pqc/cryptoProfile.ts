@@ -25,7 +25,10 @@ let current: CryptoProfile = 'standard';
 export const getCryptoProfile = () => current;
 
 export const setCryptoProfile = (profile: unknown) => {
-    current = profile === 'cnsa' ? 'cnsa' : 'standard';
+    if (profile !== 'cnsa' && profile !== 'standard') {
+        throw new Error('crypto profile: the server named no profile');
+    }
+    current = profile;
     // The shared key generation config every account key flow uses.
     (KEYGEN_CONFIGS[KEYGEN_TYPES.PQC] as { type?: string }).type = CRYPTO_PROFILE_ALGORITHMS[current].type;
     (globalThis as any).__vaultdriveCryptoProfile = Promise.resolve(current);
@@ -36,15 +39,14 @@ export const setCryptoProfile = (profile: unknown) => {
 export const isCryptoProfileKey = (key: { getAlgorithmInfo: () => { algorithm: string } }) =>
     key.getAlgorithmInfo().algorithm === CRYPTO_PROFILE_ALGORITHMS[current].signing;
 
-/** Asks the server for the profile. On failure the apps keep making standard keys. */
+/**
+ * Asks the server for the profile. It fails closed: when the server cannot be asked, or names no
+ * profile, this throws and no profile is set, so no key is made on a guess (the server refuses
+ * keys weaker than its profile anyway). The next attempt asks again.
+ */
 export const loadCryptoProfile = async (api: Api): Promise<CryptoProfile> => {
-    try {
-        const { Profile } = await api<{ Profile?: string }>({ url: 'core/v4/crypto/profile', method: 'get', silence: true });
-        return setCryptoProfile(Profile);
-    } catch (e) {
-        console.warn('crypto profile', e);
-        return setCryptoProfile(current);
-    }
+    const { Profile } = await api<{ Profile?: string }>({ url: 'core/v4/crypto/profile', method: 'get', silence: true });
+    return setCryptoProfile(Profile);
 };
 
 /**
@@ -54,11 +56,15 @@ export const loadCryptoProfile = async (api: Api): Promise<CryptoProfile> => {
  */
 export const getDriveCryptoProfile = (): Promise<CryptoProfile> =>
     ((globalThis as any).__vaultdriveCryptoProfile ??= fetch('/api/core/v4/crypto/profile', { credentials: 'same-origin' })
-        .then((r) => (r.ok ? r.json() : {}))
-        .then(
-            (j: { Profile?: string }) => (j.Profile === 'cnsa' ? 'cnsa' : 'standard'),
-            () => 'standard'
-        ));
+        .then((r) => (r.ok ? r.json() : Promise.reject(new Error(`crypto profile: ${r.status}`))))
+        .then((j: { Profile?: string }) =>
+            j.Profile === 'cnsa' || j.Profile === 'standard' ? j.Profile : Promise.reject(new Error('crypto profile: none named'))
+        )
+        // Fail closed: no key without a profile. The failure is not kept, so the next key asks again.
+        .catch((e: unknown) => {
+            (globalThis as any).__vaultdriveCryptoProfile = undefined;
+            throw e;
+        }));
 
 /** generateKey options for a share, folder or file key of the profile. */
 export const getDriveKeyGenConfig = async () => {
