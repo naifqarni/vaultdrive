@@ -1,7 +1,8 @@
 # Admin panel
 
 A small web page for whoever runs the server: the **operator**, not the admins of the
-organizations on it (they manage their users in the Account app, as on Proton).
+organizations on it (they manage their users in the Account app, as on Proton). Those
+administrators have their own guide: [docs/admin/](admin/README.md).
 
 It shows:
 
