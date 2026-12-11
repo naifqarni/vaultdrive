@@ -345,3 +345,42 @@ func TestOrganizationSharedDriveRenameAndDelete(t *testing.T) {
 	alice.ok("PUT", "/core/v4/users/unlock", alice.proof("correct horse"))
 	alice.ok("DELETE", "/core/v4/members/m-bob", nil)
 }
+
+// An administrator who is made a member hands over the shared drives they
+// hold, as one who leaves does, and keeps their place in the others.
+func TestOrganizationSharedDriveDemotedHolder(t *testing.T) {
+	alice, bob, carol, _, st, _ := newOrgWithMembers(t)
+	projects := alice.ok("POST", "/drive/organization/volumes", orgVolumeBody(alice, "Projects", 1000))["Volume"].(J)
+	ops := bob.ok("POST", "/drive/organization/volumes", orgVolumeBody(bob, "Ops", 1000))["Volume"].(J)
+	opsShare := ops["Share"].(J)["ShareID"].(string)
+	joinDrive(alice, "alice@example.test", projects["Share"].(J)["ShareID"].(string), bob, "bob@example.test", 6)
+	joinDrive(bob, "bob@example.test", opsShare, carol, "carol@example.test", 22)
+	holder := func() string {
+		t.Helper()
+		var name string
+		st.DB.QueryRow(`SELECT u.name FROM volumes v JOIN users u ON u.id=v.user_id WHERE v.id=?`, ops["VolumeID"]).Scan(&name)
+		return name
+	}
+	alice.ok("PUT", "/core/v4/users/unlock", alice.proof("correct horse"))
+
+	// No other administrator is a member of Ops: bob stays an administrator.
+	alice.refused("PUT", "/core/v4/members/m-bob/role", J{"Role": 1}, 422, 2011)
+	if h := holder(); h != "bob" {
+		t.Fatalf("a refused demotion moved the drive to %q", h)
+	}
+	joinDrive(bob, "bob@example.test", opsShare, alice, "alice@example.test", 22)
+	alice.ok("PUT", "/core/v4/members/m-bob/role", J{"Role": 1})
+	if h := holder(); h != "alice" {
+		t.Fatalf("after the demotion Ops is held by %q", h)
+	}
+	if got := orgVolumeNames(alice, "/drive/organization/volumes"); got["Ops"] == nil || got["Ops"]["Holder"] != true {
+		t.Fatalf("alice's shared drives: %v", got)
+	}
+	// Bob is still a member of Projects; carol is still a member of Ops.
+	if got := orgVolumeNames(bob, "/drive/organization/volumes"); len(got) != 1 || got["Projects"] == nil {
+		t.Fatalf("bob's shared drives after the demotion: %v", got)
+	}
+	if got := orgVolumeNames(carol, "/drive/organization/volumes"); len(got) != 1 || got["Ops"] == nil {
+		t.Fatalf("carol's shared drives after the demotion: %v", got)
+	}
+}

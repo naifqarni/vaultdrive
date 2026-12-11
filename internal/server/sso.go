@@ -371,6 +371,14 @@ func (s *Server) ssoCallback(c *ctx) {
 // ssoUser finds the account the provider vouched for, or creates it in the
 // provider's organization the first time they sign in.
 func (s *Server) ssoUser(tx *sql.Tx, p ssoProvider, email, name string) (string, error) {
+	// Its accounts are suspended already; this keeps the provider from
+	// making a new one, or moving a password account to it, meanwhile.
+	if off, err := orgSuspended(tx, p.orgID); err != nil || off {
+		if err == nil {
+			err = errOrgSuspended
+		}
+		return "", err
+	}
 	var userID string
 	var sso bool
 	err := tx.QueryRow(`SELECT u.id, u.sso FROM users u WHERE u.id IN (SELECT user_id FROM addresses WHERE email=?)`, email).Scan(&userID, &sso)

@@ -1211,6 +1211,9 @@ func (s *Server) setMemberRole(c *ctx) (J, error) {
 			return err
 		}
 		if req.Role == memberRoleMember {
+			if err := handOverHeldVolumes(tx, org.id, r.userID.String); err != nil {
+				return err
+			}
 			err := demoteMember(tx, r.id)
 			if err == nil {
 				err = addUserEvent(tx, r.userID.String, userEventUser)
