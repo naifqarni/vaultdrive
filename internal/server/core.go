@@ -123,6 +123,11 @@ func (s *Server) authenticate(c *ctx) error {
 		s.markUsed(c.Context(), "sessions", uid, t)
 	}
 	c.userID, c.uid, c.tenantID = userID, uid, tenantID
+	// An organization may only be reached from its own networks
+	// (org_networks.go).
+	if err := s.checkNetwork(c.r, userID, tenantID); err != nil {
+		return err
+	}
 	if limit == "" {
 		if limit, err = s.twoFactorLimit(c.Context(), uid, userID, p); err != nil {
 			return err

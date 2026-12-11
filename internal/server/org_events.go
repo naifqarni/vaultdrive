@@ -86,6 +86,8 @@ var orgEventNames = map[string]struct {
 	"member.two_factor_grace":             {"User given a new period to set up two-factor authentication", 0},
 	"organization.legal_hold_place":       {"Legal hold placed", 0},
 	"organization.legal_hold_release":     {"Legal hold released", 0},
+	"organization.networks_change":        {"Allowed networks changed", 0},
+	"auth.network_refused":                {"Access refused from a network outside the allowed list", 0},
 
 	"drive.org_volume_create":   {"Shared drive created", 0},
 	"drive.share_create":        {"Item shared", 0},
@@ -134,6 +136,7 @@ var orgEventNames = map[string]struct {
 	"operator.user_unsuspend":     {"User unsuspended by the server operator", 0},
 	"operator.user_quota":         {"User storage changed by the server operator", 0},
 	"operator.user_delete":        {"User deleted by the server operator", 0},
+	"operator.org_networks_off":   {"Allowed networks turned off by the server operator", 0},
 }
 
 // orgEventName is the name of an action, also of one added after this list.

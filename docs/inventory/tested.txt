@@ -155,6 +155,7 @@ GET /core/v4/organizations/legal-holds
 GET /core/v4/organizations/links
 GET /core/v4/organizations/logo/{logoId}
 GET /core/v4/organizations/members/without-recovery/count
+GET /core/v4/organizations/networks
 GET /core/v4/organizations/scim
 GET /core/v4/organizations/settings
 GET /core/v4/organizations/sharing-policy
@@ -549,6 +550,7 @@ PUT /core/v4/organizations/keys
 PUT /core/v4/organizations/keys/activate
 PUT /core/v4/organizations/keys/signature
 PUT /core/v4/organizations/name
+PUT /core/v4/organizations/networks
 PUT /core/v4/organizations/require2fa
 PUT /core/v4/organizations/scim
 PUT /core/v4/organizations/settings
