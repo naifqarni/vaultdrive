@@ -101,3 +101,8 @@ POST /core/v4/verify/validate
 # a user outside any organization deletes their own account.
 GET /core/v4/users/delete
 PUT /core/v4/users/delete
+# Address key actions on Settings > Encryption and keys (keys.ts: setKeyPrimaryRoute,
+# setKeyFlagsRoute, removeAddressKeyRoute).
+PUT /core/v4/keys/{id}/primary
+PUT /core/v4/keys/{id}/flags
+POST /core/v4/keys/address/{id}/delete

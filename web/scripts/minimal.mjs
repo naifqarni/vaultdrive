@@ -342,6 +342,12 @@ patch('packages/account-recovery/recovery/RecoveryScoreBanner/recoveryScoreCopy.
     [/(\.t`Verify recovery email`;\s*\})\s*if \(!item\.data\.hasReset\) \{\s*return c\('Recovery score item'\)\.t`Enable email recovery`;\s*\}/, '$1'],
     ["c('Recovery score item').t`Email recovery enabled`", "c('Recovery score item').t`Recovery email verified`"],
 ]);
+// 4a. Encryption and keys: a user key that can't be decrypted (after a password reset) is kept,
+//    so it can be reactivated later with a recovery phrase or file; the server has no route to
+//    delete one, so the key table doesn't offer it.
+patch('packages/settings/src/containers/keys/shared/getPermissions.ts', 'no Delete on user keys', [
+    ['            if (isUserKey) {\n                return !isDecrypted;\n            }', '            if (isUserKey) {\n                return false;\n            }'],
+]);
 
 // 5. Mobile and desktop app promotions, and Proton's selling points on sign-up ("Email,
 //    calendar, password manager, and VPN included", "Join over 100 million people").
