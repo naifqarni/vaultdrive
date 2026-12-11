@@ -23,7 +23,7 @@ func (s *Server) orgOverviewRoutes() {
 }
 
 func (s *Server) getOrgOverview(c *ctx) (J, error) {
-	org, err := c.requireOrgAdmin()
+	org, err := c.requireAnyOrgAdmin() // every administrator, whatever their roles (docs/org-roles.md)
 	if err != nil {
 		return nil, err
 	}
@@ -35,7 +35,7 @@ func (s *Server) getOrgOverview(c *ctx) (J, error) {
 }
 
 func (s *Server) orgOverview(ctx context.Context, orgID string) (J, error) {
-	db := s.st.DB
+	db := s.st.With(ctx)
 	p, err := s.orgPlan(db, orgID)
 	if err != nil {
 		return nil, err
@@ -75,12 +75,12 @@ func (s *Server) orgOverview(ctx context.Context, orgID string) (J, error) {
 		Scan(&active, &without2FA, &withoutRecovery); err != nil {
 		return nil, err
 	}
-	used, err := s.orgUsedSpace(orgID)
+	used, err := s.orgUsedSpace(db, orgID)
 	if err != nil {
 		return nil, err
 	}
 	// 0: not required, 1: required of administrators, 2: of everyone.
-	twoFA, _ := s.twoFactorRequired(orgID)
+	twoFA := s.twoFactorRequired(orgID).req
 
 	var domain J
 	var dName, dError string

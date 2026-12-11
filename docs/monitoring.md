@@ -66,6 +66,8 @@ anyway).
 | `vaultdrive_stats_up` | | 1 when the totals query worked, 0 when the database fails |
 | `vaultdrive_db_open_connections`, `vaultdrive_db_in_use_connections`, `vaultdrive_db_wait_seconds_total`, `vaultdrive_db_tx_retries_total` | | database pool |
 | `vaultdrive_gc_runs_total` | result | cleanup runs of abandoned uploads: ok, error |
+| `vaultdrive_backup_runs_total` | result | scheduled backup runs ([backup-restore.md](backup-restore.md)): ok, error |
+| `vaultdrive_backup_last_success_timestamp_seconds` | | Unix time of the newest snapshot in the backup set, 0 when there is none; only with `-backup-dir` |
 | `vaultdrive_gc_last_success_timestamp_seconds` | | last successful cleanup |
 | `vaultdrive_retention_deleted_total` | table | rows the retention run deleted ([retention.md](retention.md)) |
 | `vaultdrive_go_goroutines`, `vaultdrive_go_heap_bytes`, `vaultdrive_go_sys_bytes`, `vaultdrive_go_gc_total`, `vaultdrive_go_gc_pause_seconds_total` | | Go runtime |
@@ -169,6 +171,8 @@ warnings every 12.
 | VaultdriveSignOutSpike | warning | over 20% of session refreshes fail |
 | VaultdrivePasswordGuessing | warning | over 50 wrong passwords in 10 minutes |
 | VaultdriveGarbageCollectionFailing | warning | upload cleanup failed 3 times in an hour |
+| VaultdriveBackupStale | warning | no new snapshot in the backup set for more than 26 hours |
+| VaultdriveBackupFailing | warning | the scheduled backup failed twice in 6 hours |
 | VaultdriveDataDiskLow | warning | under 10% free on the data disk |
 | VaultdriveMemoryHigh | warning | the process uses over 420 MB (the container limit is 512 MB) |
 | HostMemoryLow, HostDiskLow, HostHighLoad | warning | the machine runs short of memory, disk or CPU |

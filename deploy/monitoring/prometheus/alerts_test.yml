@@ -95,3 +95,38 @@ tests:
             exp_annotations:
               summary: https://sso.example.com/realms/vaultdrive/.well-known/openid-configuration is not answering
               description: The check of this URL from the outside has failed for 5 minutes (no answer, an error status, or a bad certificate). If it is the sign-in provider, people cannot sign in through it.
+
+  - name: a backup set with no new snapshot for more than a day
+    interval: 5m
+    input_series:
+      # The newest snapshot was taken one hour after the start.
+      - series: 'vaultdrive_backup_last_success_timestamp_seconds{job="vaultdrive",instance="vaultdrive:9090"}'
+        values: 3600+0x400
+    alert_rule_test:
+      - eval_time: 26h
+        alertname: VaultdriveBackupStale
+        exp_alerts: []
+      - eval_time: 30h
+        alertname: VaultdriveBackupStale
+        exp_alerts:
+          - exp_labels: { severity: warning, job: vaultdrive, instance: "vaultdrive:9090" }
+            exp_annotations:
+              summary: No backup for 1d 5h 0m 0s
+              description: The newest snapshot in the scheduled backup set (VAULTDRIVE_BACKUP_DIR) is more than a day old. The log line "scheduled backup failed" has the error; docs/backup-restore.md says how to take one by hand.
+
+  - name: scheduled backups failing twice in six hours
+    interval: 1h
+    input_series:
+      - series: 'vaultdrive_backup_runs_total{result="error"}'
+        values: 0 0 1 2 2
+    alert_rule_test:
+      - eval_time: 2h
+        alertname: VaultdriveBackupFailing
+        exp_alerts: []
+      - eval_time: 3h
+        alertname: VaultdriveBackupFailing
+        exp_alerts:
+          - exp_labels: { severity: warning, result: error }
+            exp_annotations:
+              summary: Scheduled backups keep failing
+              description: The scheduled backup failed 2 times in 6 hours. The log line "scheduled backup failed" has the error.

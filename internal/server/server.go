@@ -162,6 +162,11 @@ type Config struct {
 	// section 4).
 	AccessLog bool
 
+	// BackupDir is the backup set the server's scheduled backups go to
+	// (internal/backup), when they are on. It only feeds the backup metrics;
+	// cmd/vaultdrive runs the schedule.
+	BackupDir string
+
 	// AuditRetention and ActivityRetention are how long audit events and
 	// activity entries are kept (logs.go). Zero means a year; negative keeps
 	// them forever.

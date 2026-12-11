@@ -71,6 +71,7 @@ grants every permission; the others grant theirs.
 | Audit log integrity | `GET /account/organization/events/integrity` | account.activity_log.read | Security Admin |
 | Audit log retention | `PUT /core/v4/organizations/settings/audit-retention` | account.data_retention.update | Security Admin |
 | Legal holds list | `GET /core/v4/organizations/legal-holds` | account.data_retention.read | Security Admin (placing and releasing a hold stays Owner-only) |
+| Organization overview | `GET /core/v4/organizations/overview` | any administrator role | Owner, User Admin, Security Admin |
 | Member usage report | `GET /core/v4/organizations/reports/members` and its CSV export | account.user.read | User Admin |
 | Sharing report | `GET /core/v4/organizations/reports/sharing` and its CSV export | account.activity_log.read | Security Admin |
 

@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/naifqarni/vaultdrive/internal/account"
+	"github.com/naifqarni/vaultdrive/internal/backup"
 	"github.com/naifqarni/vaultdrive/internal/blobstore"
 	"github.com/naifqarni/vaultdrive/internal/license"
 	"github.com/naifqarni/vaultdrive/internal/mail"
@@ -35,12 +36,18 @@ const usage = `Usage:
                          [-plan-max-members N] [-org-quota-gb N]
                          [-log-format text|json] [-access-log] [-metrics-addr ADDR]
                          [-admin-addr ADDR] [-license-public-key KEYS] [-license-file FILE]
+                         [-backup-dir DIR] [-backup-interval DURATION]
+                         [-backup-keep N] [-backup-keep-weekly N]
   vaultdrive user add    [-config FILE] [-data DIR] [-db URL] -name NAME -email EMAIL [-quota-gb N]
   vaultdrive user disable-2fa [-config FILE] [-data DIR] [-db URL] -name NAME
   vaultdrive user 2fa-grace [-config FILE] [-data DIR] [-db URL] -name NAME
   vaultdrive user delete [-config FILE] [-data DIR] [-db URL] -name NAME
   vaultdrive user prune  [-config FILE] [-data DIR] [-db URL] -prefix PREFIX [-older-than DURATION]
-  vaultdrive backup      [-config FILE] [-data DIR] -out DIR
+  vaultdrive backup      [-config FILE] [-data DIR] [-db URL] [-blocks URL]
+                         (-out DIR | -dir DIR [-keep N] [-keep-weekly N])
+  vaultdrive restore     [-config FILE] [-data DIR] [-db URL] [-blocks URL]
+                         -from DIR [-replace] [-allow-missing]
+  vaultdrive verify-backup -from DIR [-deep]
   vaultdrive migrate     [-config FILE] [-data DIR] [-db URL] [-apply]
   vaultdrive mail-test   [-config FILE] -to ADDRESS
   vaultdrive healthcheck [-url URL]
@@ -67,6 +74,13 @@ Storage (both default to files in the data directory; see docs/storage.md):
 Mail is sent only when VAULTDRIVE_SMTP_HOST is set; the other SMTP settings
 (VAULTDRIVE_SMTP_PORT, _USERNAME, _PASSWORD, _FROM, _SECURITY) and
 VAULTDRIVE_BRAND_NAME are read from the environment or the config file only.
+
+Backups (see docs/backup-restore.md): with -backup-dir the server adds a
+snapshot of the database and blocks to that backup set every
+-backup-interval (default 24h), keeping -backup-keep (default 7) and the
+newest of -backup-keep-weekly (default 4) earlier weeks. "vaultdrive
+backup" makes one by hand, "verify-backup" checks one and "restore" puts one
+on a fresh server.
 
 The operator's admin panel is served only when -admin-addr is set, on that
 address, and needs VAULTDRIVE_ADMIN_TOKEN (at least 24 characters, from the
@@ -96,7 +110,11 @@ func main() {
 	case os.Args[1] == "user" && len(os.Args) > 2 && os.Args[2] == "prune":
 		err = userPrune(os.Args[3:])
 	case os.Args[1] == "backup":
-		err = backup(os.Args[2:])
+		err = backupCmd(os.Args[2:])
+	case os.Args[1] == "restore":
+		err = restoreCmd(os.Args[2:])
+	case os.Args[1] == "verify-backup":
+		err = verifyBackupCmd(os.Args[2:])
 	case os.Args[1] == "migrate":
 		err = migrate(os.Args[2:])
 	case os.Args[1] == "mail-test":
@@ -159,6 +177,10 @@ func serve(args []string) error {
 	licenseKey := fs.String("license-public-key", envString("VAULTDRIVE_LICENSE_PUBLIC_KEY", ""), "comma-separated Ed25519 keys (ed25519:BASE64) that license files must be signed with; ignored by builds that carry the vendor's key (env VAULTDRIVE_LICENSE_PUBLIC_KEY; default: licensing off; see docs/licensing.md)")
 	licenseFile := fs.String("license-file", envString("VAULTDRIVE_LICENSE_FILE", ""), "install this license file at start-up (env VAULTDRIVE_LICENSE_FILE; see docs/licensing.md)")
 	adminAddr := fs.String("admin-addr", envString("VAULTDRIVE_ADMIN_ADDR", ""), "serve the operator's admin panel on this address, e.g. 127.0.0.1:8081; needs VAULTDRIVE_ADMIN_TOKEN (env VAULTDRIVE_ADMIN_ADDR; default off)")
+	backupDir := fs.String("backup-dir", envString("VAULTDRIVE_BACKUP_DIR", ""), "take scheduled backups into this backup set, ideally on another disk (env VAULTDRIVE_BACKUP_DIR; default off; see docs/backup-restore.md)")
+	backupInterval := fs.Duration("backup-interval", envDuration("VAULTDRIVE_BACKUP_INTERVAL", 24*time.Hour), "with -backup-dir: time between backups (env VAULTDRIVE_BACKUP_INTERVAL)")
+	backupKeep := fs.Int("backup-keep", int(envInt("VAULTDRIVE_BACKUP_KEEP", 7)), "with -backup-dir: newest backups to keep (env VAULTDRIVE_BACKUP_KEEP)")
+	backupWeekly := fs.Int("backup-keep-weekly", int(envInt("VAULTDRIVE_BACKUP_KEEP_WEEKLY", 4)), "with -backup-dir: also keep the newest backup of this many earlier weeks, -1 for none (env VAULTDRIVE_BACKUP_KEEP_WEEKLY)")
 	fs.Parse(args)
 	log, err := newLogger(*logFormat)
 	if err != nil {
@@ -239,6 +261,7 @@ func serve(args []string) error {
 		AccessLog:             *accessLog,
 		ChatSecret:            envString("VAULTDRIVE_CHAT_SECRET", ""),
 		LicenseKeys:           licenseKeys,
+		BackupDir:             *backupDir,
 	}, st)
 	if err != nil {
 		return err
@@ -268,6 +291,15 @@ func serve(args []string) error {
 	defer stop()
 	if *gcInterval > 0 {
 		go srv.RunGC(ctx, *gcInterval)
+	}
+	if *backupDir != "" {
+		if *backupInterval <= 0 {
+			return errors.New("-backup-interval must be positive")
+		}
+		log.Info("scheduled backups", "dir", *backupDir, "interval", *backupInterval, "keep", *backupKeep, "keep_weekly", *backupWeekly)
+		go backup.Schedule(ctx, st, bs, backup.SetConfig{
+			Dir: *backupDir, Keep: *backupKeep, KeepWeekly: *backupWeekly, ConfigFile: configPath(args), Log: log,
+		}, *backupInterval, srv.BackupDone)
 	}
 	// Activity emails (internal/server/activity_mail.go); nothing without a mailer.
 	go srv.RunActivityMail(ctx, time.Minute)
