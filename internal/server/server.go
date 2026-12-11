@@ -690,6 +690,7 @@ func (s *Server) registerRoutes() {
 	s.planRoutes()
 	s.organizationRoutes()
 	s.orgVolumeRoutes()
+	s.shareSuccessionRoutes() // a vaultdrive extension, see share_succession.go
 	s.orgEventRoutes()
 	s.orgSSORoutes()
 	s.scimRoutes()

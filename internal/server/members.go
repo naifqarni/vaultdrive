@@ -1356,7 +1356,9 @@ func (s *Server) deleteMember(c *ctx) (J, error) {
 			}
 			// The account can no longer sign in: its name is freed and its
 			// verifier replaced with one no password matches.
-			if _, err := tx.Exec(`UPDATE users SET name=?, srp_verifier=? WHERE id=?`, "deleted-"+uid, make([]byte, 256), uid); err != nil {
+			// closed_org keeps the organization's say over the shares the
+			// account held (share_succession.go).
+			if _, err := tx.Exec(`UPDATE users SET name=?, srp_verifier=?, closed_org=? WHERE id=?`, "deleted-"+uid, make([]byte, 256), org.id, uid); err != nil {
 				return err
 			}
 		}
