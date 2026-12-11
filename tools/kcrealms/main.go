@@ -46,9 +46,12 @@ func main() {
 	kc := &keycloak.Client{URL: *base, ClientID: *clientID, Secret: *secret, HTTP: &http.Client{Timeout: 5 * time.Minute}}
 	raw := &rawClient{base: *base, clientID: *clientID, secret: *secret}
 	if *clean {
-		for i := 1; i <= 100000; i++ {
-			if err := kc.DeleteRealm(ctx, realmName(i)); err != nil {
+		for i := 1; i <= 9999; i++ {
+			if err := kc.RealmExists(ctx, realmName(i)); err != nil {
 				break
+			}
+			if err := kc.DeleteRealm(ctx, realmName(i)); err != nil {
+				log.Fatal(err)
 			}
 		}
 		return
