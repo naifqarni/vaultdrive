@@ -217,6 +217,12 @@ func TestPublicLinkEmailCodes(t *testing.T) {
 	}
 	erin.ok("GET", "/drive/urls/"+token, nil)
 	erin.ok("GET", "/drive/urls/"+token+"/info", nil)
+	// An organization admin (dave, of his own organization) can give his
+	// account an outside address without proving the mailbox is his. That
+	// address does not stand in for the mailbox: he still needs a code.
+	dave.ok("POST", "/core/v4/members/me/addresses", J{"Local": "frank", "Domain": "mail.test"})
+	dave.refused("GET", "/drive/urls/"+token, nil, 422, 200700)
+	dave.refused("GET", "/drive/urls/"+token+"/info", nil, 422, 200700)
 
 	// A code expires after 10 minutes.
 	anon.ok("POST", "/drive/urls/"+token+"/email-code", J{"Email": "carol@mail.test"})

@@ -930,7 +930,8 @@ func (s *Server) createMemberAddress(c *ctx) (J, error) {
 		if err := tx.QueryRow(`SELECT COALESCE(MAX(ord),0)+1 FROM addresses WHERE user_id=?`, uid).Scan(&ord); err != nil {
 			return err
 		}
-		if _, err := tx.Exec(`INSERT INTO addresses(id,user_id,email,ord) VALUES(?,?,?,?)`, addrID, uid, email, ord); err != nil {
+		if _, err := tx.Exec(`INSERT INTO addresses(id,user_id,email,ord,unvouched) VALUES(?,?,?,?,?)`, addrID, uid, email, ord,
+			boolInt(!s.addressVouched(tx, org.id, email))); err != nil {
 			if strings.Contains(err.Error(), "UNIQUE") {
 				return errf(http.StatusConflict, codeEmailTaken, "Email address already used")
 			}
