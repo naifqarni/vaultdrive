@@ -12,10 +12,56 @@
 <main id="signin" hidden>
   <form id="signin-form" class="signin">
     <h1>vaultdrive admin</h1>
-    <label for="token">Admin token</label>
-    <input id="token" type="password" autocomplete="current-password" required autofocus>
+    <label for="op-name">Operator name</label>
+    <input id="op-name" autocomplete="username" autocapitalize="none" spellcheck="false" required autofocus>
+    <label for="op-password">Password</label>
+    <input id="op-password" type="password" autocomplete="current-password" required>
+    <label for="op-code">Code from your authenticator app</label>
+    <input id="op-code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9 ]{6,7}" maxlength="7" required>
     <button type="submit">Sign in</button>
     <p class="error" id="signin-error"></p>
+    <p class="note" id="no-operators" hidden>No operator account exists yet. On the server, run
+      <code>vaultdrive operator add -name YOUR-NAME</code> and use the setup code it prints.</p>
+    <button type="button" class="link" id="to-setup">Set up an account with a setup code</button>
+    <button type="button" class="link" id="to-bootstrap" hidden>Set up the first operator with the shared admin token</button>
+  </form>
+
+  <form id="bootstrap-form" class="signin" hidden>
+    <h1>First operator</h1>
+    <p class="note">The shared admin token now only sets up the first operator account. Once that account is
+      active, the token no longer signs in, and you can remove VAULTDRIVE_ADMIN_TOKEN from the server's settings.</p>
+    <label for="bs-token">Shared admin token</label>
+    <input id="bs-token" type="password" autocomplete="off" required>
+    <label for="bs-name">Your operator name</label>
+    <input id="bs-name" autocapitalize="none" spellcheck="false" required>
+    <button type="submit">Continue</button>
+    <p class="error" id="bootstrap-error"></p>
+    <button type="button" class="link back">Back to sign-in</button>
+  </form>
+
+  <form id="setup-form" class="signin" hidden>
+    <h1>Set up your account</h1>
+    <label for="su-code">Setup code</label>
+    <input id="su-code" autocomplete="off" autocapitalize="none" spellcheck="false" required>
+    <label for="su-password">Choose a password (at least 12 characters)</label>
+    <input id="su-password" type="password" autocomplete="new-password" minlength="12" required>
+    <label for="su-password2">The password again</label>
+    <input id="su-password2" type="password" autocomplete="new-password" minlength="12" required>
+    <button type="submit">Continue</button>
+    <p class="error" id="setup-error"></p>
+    <button type="button" class="link back">Back to sign-in</button>
+  </form>
+
+  <form id="totp-form" class="signin" hidden>
+    <h1>Add an authenticator app</h1>
+    <p class="note">In your authenticator app (such as 1Password, Google Authenticator or Microsoft Authenticator),
+      add an account by entering this key by hand. The account is <b id="totp-name"></b>.</p>
+    <code class="secret" id="totp-secret"></code>
+    <details><summary class="sub">Setup address, for apps that take one</summary><code class="uri" id="totp-uri"></code></details>
+    <label for="totp-code">Then enter the code the app shows</label>
+    <input id="totp-code" inputmode="numeric" autocomplete="one-time-code" maxlength="7" required>
+    <button type="submit">Finish</button>
+    <p class="error" id="totp-error"></p>
   </form>
 </main>
 
@@ -27,7 +73,10 @@
       <button data-tab="orgs">Organizations</button>
       <button data-tab="audit">Audit log</button>
       <button data-tab="signup">Sign-up</button>
+      <button data-tab="operators">Operators</button>
+      <button data-tab="oplog">Operator log</button>
     </nav>
+    <span class="sub" id="whoami"></span>
     <button id="signout" class="link">Sign out</button>
   </header>
   <p class="summary" id="summary"></p>
@@ -77,6 +126,42 @@
       <button type="submit">Invite</button>
     </form>
     <ul id="invites" class="invites"></ul>
+  </section>
+  <section id="tab-operators" hidden>
+    <p class="note">Everyone who runs this server has their own account, with a password and an authenticator app.
+      What each of them does is in the operator log.</p>
+    <table>
+      <thead><tr><th>Operator</th><th>Status</th><th class="wide">Created</th><th class="wide">Last sign-in</th><th></th></tr></thead>
+      <tbody id="operators"></tbody>
+    </table>
+    <form id="operator-form" class="row">
+      <input id="operator-new" placeholder="name, such as alice" autocapitalize="none" spellcheck="false" required>
+      <button type="submit">Add operator</button>
+    </form>
+    <div id="operator-code"></div>
+    <h2>Your API tokens</h2>
+    <p class="note">Scripts send a token as <code>Authorization: Bearer …</code> and act as you. A token can use
+      the API, but cannot add operators or make tokens.</p>
+    <table>
+      <thead><tr><th>Token</th><th class="wide">Created</th><th>Expires</th><th class="wide">Last used</th><th></th></tr></thead>
+      <tbody id="tokens"></tbody>
+    </table>
+    <form id="token-form" class="row">
+      <input id="token-label" placeholder="label, such as backup script">
+      <input id="token-days" type="number" min="1" max="365" value="90" title="Days">
+      <button type="submit">Make token</button>
+    </form>
+    <div id="token-new"></div>
+  </section>
+
+  <section id="tab-oplog" hidden>
+    <p class="note" id="oplog-check"></p>
+    <input id="oplog-search" type="search" placeholder="Search by operator, action or ID">
+    <table>
+      <thead><tr><th>#</th><th>When</th><th>Operator</th><th>Action</th><th class="wide">Details</th><th class="wide">Address</th></tr></thead>
+      <tbody id="oplog"></tbody>
+    </table>
+    <div class="pager" id="oplog-pager"></div>
   </section>
   <p class="error" id="error"></p>
 </div>

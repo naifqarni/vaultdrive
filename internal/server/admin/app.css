@@ -78,3 +78,14 @@ form button.danger[type=submit] { background: var(--soft); border-color: var(--l
 .row input.wide { width: 18rem; }
 .check { display: inline-flex; gap: 6px; align-items: center; white-space: nowrap; }
 p.bad, .sub.bad { color: var(--danger); }
+
+/* Operators */
+.signin .note, .signin .link { font-size: 13px; }
+.signin .uri { display: block; word-break: break-all; font-size: 12px; margin-top: 4px; }
+.signin details { margin: 0 0 4px; }
+.secret { word-break: break-all; }
+#whoami { margin-left: auto; }
+#operator-form input, #token-form input { width: 220px; }
+#token-form input[type=number] { width: 80px; }
+td.actions { gap: 12px; }
+.note.bad { color: var(--danger); }

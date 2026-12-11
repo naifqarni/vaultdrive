@@ -14,7 +14,7 @@
  * Nothing has to exist beforehand: each run makes its own organization. The server needs
  * organizations on, the admin port, a public URL and mail to this test's sink:
  *
- *   VAULTDRIVE_ADMIN_TOKEN=<token> VAULTDRIVE_PUBLIC_URL=http://drive.vaultdrive.localhost:4183 \
+ *   VAULTDRIVE_PUBLIC_URL=http://drive.vaultdrive.localhost:4183 \
  *   VAULTDRIVE_SMTP_HOST=127.0.0.1 VAULTDRIVE_SMTP_PORT=2526 VAULTDRIVE_SMTP_SECURITY=none \
  *   VAULTDRIVE_SMTP_FROM=drive@vaultdrive.localhost \
  *   vaultdrive serve -listen 127.0.0.1:8096 -admin-addr 127.0.0.1:8097 ...
@@ -22,6 +22,9 @@
  *   PORT=4183 E2E_BASE_URL=http://127.0.0.1:4183 API_TARGET=http://127.0.0.1:8096 \
  *   E2E_ADMIN_URL=http://127.0.0.1:8097 E2E_ADMIN_TOKEN=<token> E2E_SMTP_PORT=2526 \
  *   npx playwright test tests/org-onboarding.spec.ts --reporter=list
+ *
+ * E2E_ADMIN_TOKEN is an operator's API token (vdop_...): sign in to the panel as an operator
+ * and make one under Operators, Your API tokens (docs/admin.md).
  */
 import { type Browser, type BrowserContext, type Page, expect, test } from '@playwright/test';
 import { type Server as NetServer, createServer } from 'node:net';
