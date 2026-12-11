@@ -34,6 +34,15 @@ func (s *Server) webBootstrapRoutes() {
 	s.handle("GET /oauth-token/v1/tokens", true, func(c *ctx) (J, error) {
 		return J{"Tokens": []J{}}, nil
 	})
+	// End-to-end encrypted mail forwardings, which the Account app's
+	// Encryption and keys page lists (they pause post-quantum keys). Mail is
+	// not served, so there are none; without these the page fails to load.
+	s.handle("GET /mail/v4/forwardings/outgoing", true, func(c *ctx) (J, error) {
+		return J{"OutgoingAddressForwardings": []any{}, "Total": 0}, nil
+	})
+	s.handle("GET /mail/v4/forwardings/incoming", true, func(c *ctx) (J, error) {
+		return J{"IncomingAddressForwardings": []any{}, "Total": 0}, nil
+	})
 	// Settings for the mail and calendar importer (Easy Switch).
 	s.handle("GET /core/v4/system/config", true, func(c *ctx) (J, error) {
 		return J{"Config": J{}}, nil
