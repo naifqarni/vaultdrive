@@ -52,6 +52,8 @@ if [ -n "${BRAND_DOMAIN:-}" ]; then
 fi
 # The Activity page (web/scripts/activity.mjs).
 node "$here/../web/scripts/activity.mjs" "$src"
+# Chat (web/scripts/chat.mjs).
+node "$here/../web/scripts/chat.mjs" "$src"
 # Watermarks: previews, downloads, sharing and organization settings (web/scripts/watermark.mjs).
 node "$here/../web/scripts/watermark.mjs" "$src"
 # The Shared drives page (web/scripts/shared-drives.mjs).

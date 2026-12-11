@@ -54,7 +54,8 @@ const SERVER_KEY = 'vd-nextcloud-server';
 const FILE_CONCURRENCY = 3;
 const LIST_CONCURRENCY = 4;
 const RETRIES = 3;
-const DEST_NAME = 'Old drive';
+// Sent with the new state whenever it changes, so the sidebar entry can go once the move is done.
+const STATE_EVENT = 'vd:migration-state';
 
 type MigrationState = {
     Available: boolean;
@@ -214,7 +215,10 @@ const useMigrationApi = () => {
     );
     const putState = useCallback(
         (data: Partial<MigrationState>) =>
-            api<{ Migration: MigrationState }>({ url: BASE, method: 'put', data, silence: true }).then((r) => r.Migration),
+            api<{ Migration: MigrationState }>({ url: BASE, method: 'put', data, silence: true }).then((r) => {
+                window.dispatchEvent(new CustomEvent(STATE_EVENT, { detail: r.Migration }));
+                return r.Migration;
+            }),
         [api]
     );
     return { api, getState, putState };
@@ -402,13 +406,19 @@ export const NextcloudMigrationSidebarItem = ({
     render: (label: string) => JSX.Element;
 }) => {
     const { getState } = useMigrationApi();
-    const [available, setAvailable] = useState(false);
+    const [show, setShow] = useState(false);
     useEffect(() => {
+        // Only until the move is set up: once it is done, or the person had no old drive, the
+        // entry goes. The page itself stays at /migrate-nextcloud for "Copy again".
+        const update = (s: MigrationState) => setShow(s.Available && s.State !== 'done' && s.State !== 'declined');
         void getState()
-            .then((s) => setAvailable(s.Available))
+            .then(update)
             .catch(() => undefined);
+        const onChange = (e: Event) => update((e as CustomEvent<MigrationState>).detail);
+        window.addEventListener(STATE_EVENT, onChange);
+        return () => window.removeEventListener(STATE_EVENT, onChange);
     }, [getState]);
-    return available ? render(c('vd:Migration').t`Move from old drive`) : null;
+    return show ? render(c('vd:Migration').t`Move from old drive`) : null;
 };
 
 export const NextcloudMigrationIcon = IcArrowsSwitch;
@@ -465,7 +475,6 @@ const MigrationView = () => {
     const [failures, setFailures] = useState<Failure[]>([]);
     const [skippedShares, setSkippedShares] = useState<{ path: string; reason: string }[]>([]);
     const [noEmailShares, setNoEmailShares] = useState<{ path: string; name: string }[]>([]);
-    const [destUid, setDestUid] = useState<string>();
 
     const items = useRef<NCItem[]>([]);
     const nodeByPath = useRef(new Map<string, string>()); // Nextcloud path -> Drive node UID
@@ -855,15 +864,9 @@ const MigrationView = () => {
         }
     };
 
-    const destination = async () => {
-        if (destUid) {
-            return destUid;
-        }
-        const root = await getDrive().getMyFilesRootFolder();
-        const uid = await ensureFolder(root.uid, DEST_NAME);
-        setDestUid(uid);
-        return uid;
-    };
+    // The files go straight into My files, laid out as they were: a folder already there of the
+    // same name is merged into, a file already there of the same name and size is skipped.
+    const destination = async () => (await getDrive().getMyFilesRootFolder()).uid;
 
     const move = async (only?: Set<string>) => {
         if (!auth) {
@@ -1065,7 +1068,6 @@ const MAX_LINK_LIFETIME = 90 * 24 * 60 * 60 * 1000 - 60 * 60 * 1000;
     const lastDone = server.DoneFiles;
     const lastTotal = server.Files;
     const ncName = auth?.displayName || auth?.login || '';
-    const destName = DEST_NAME;
     const copiedText = c('vd:Migration').ngettext(
         msgid`${doneCount} of ${fileCount} file copied (${doneSize}).`,
         `${doneCount} of ${fileCount} files copied (${doneSize}).`,
@@ -1097,7 +1099,7 @@ const MAX_LINK_LIFETIME = 90 * 24 * 60 * 60 * 1000 - 60 * 60 * 1000;
                         <section>
                             <p>
                                 {c('vd:Migration')
-                                    .t`Copy your files and folders from your old drive into a folder named "${destName}" in My files. Each file is encrypted on this device before it is stored. Nothing is changed or deleted in your old drive.`}
+                                    .t`Copy your files and folders from your old drive into My files, in the same folders as before. Each file is encrypted on this device before it is stored. Nothing is changed or deleted in your old drive.`}
                             </p>
                             <p className="color-weak">
                                 {c('vd:Migration')
