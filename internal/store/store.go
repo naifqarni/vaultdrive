@@ -94,6 +94,12 @@ func OpenWith(dataDir string, opts Options) (*Store, error) {
 	// Write transactions take the write lock up front (_txlock=immediate), so
 	// concurrent writers queue on the busy timeout instead of failing.
 	db.SetMaxOpenConns(8)
+	// Keep every connection open between queries. database/sql keeps only two
+	// idle by default, so under load nearly every query closed a connection
+	// and opened a new one (on Postgres a new backend process, a TLS and
+	// authentication handshake, and an empty statement cache), which capped
+	// throughput (docs/performance.md, "Connection pool").
+	db.SetMaxIdleConns(8)
 	s := &Store{DB: db, Dialect: "sqlite"}
 	if err := s.migrate(opts); err != nil {
 		db.Close()

@@ -89,6 +89,9 @@ type Config struct {
 	// DraftTTL is how long a draft may go without block activity before the
 	// garbage collector deletes it (rule 7.10). Zero means 3 hours.
 	DraftTTL time.Duration
+	// MaxBlockBuffers caps how many uploaded blocks are held in memory at
+	// once (each up to 8 MiB); further uploads wait. 0 means 64.
+	MaxBlockBuffers int
 	// TrustedProxies are the networks whose X-Forwarded-For header names the
 	// client address used by the per-address limits. Nil means
 	// DefaultTrustedProxies; an empty list trusts no proxy.
@@ -232,6 +235,11 @@ type Server struct {
 	// emailCodes holds sign-up email verification codes by address
 	// (email_verify.go).
 	emailCodes map[string]*emailCode
+	// blockBuffers holds a token per block held in memory (files.go).
+	blockBuffers chan struct{}
+	// chatSyncs tracks the organization syncs to the chat server
+	// (chat_org.go).
+	chatSyncs chatSyncs
 	// answered keeps recently accepted or rejected invitations readable for
 	// a moment (see invitation_answered.go).
 	answered answeredInvitations
@@ -299,6 +307,11 @@ func New(cfg Config, st *store.Store) (*Server, error) {
 	if s.sessionKey, err = st.Secret("session-token-key"); err != nil {
 		return nil, err
 	}
+	n := cfg.MaxBlockBuffers
+	if n <= 0 {
+		n = defaultBlockBuffers
+	}
+	s.blockBuffers = make(chan struct{}, n)
 	s.m = newMetrics(s)
 	switch {
 	case cfg.SessionRateLimit == 0:

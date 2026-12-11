@@ -32,8 +32,49 @@ import (
 
 const chatOrgSyncEvery = time.Minute
 
-// chatSyncMu runs one organization sync at a time.
-var chatSyncMu sync.Mutex
+// chatSyncs (Server.chatSyncs) keeps one sync per organization running at a time, and
+// remembers when one failed: chat sign-ins then do not try again for
+// chatOrgSyncEvery. Before, every chat sign-in queued behind one
+// process-wide lock and, while the chat server was down or slow, each
+// retried the whole sync in turn, so a burst of sign-ins piled up
+// goroutines that kept the chat server busy long after (see
+// docs/performance.md, "Chat sign-in").
+type chatSyncs struct {
+	mu      sync.Mutex
+	running map[string]bool
+	failed  map[string]time.Time
+}
+
+// start claims an organization's sync. It answers false when a sync of it
+// is running, or failed less than chatOrgSyncEvery ago.
+func (cs *chatSyncs) start(orgID string, now time.Time) bool {
+	cs.mu.Lock()
+	defer cs.mu.Unlock()
+	if cs.running == nil {
+		cs.running, cs.failed = map[string]bool{}, map[string]time.Time{}
+	}
+	if cs.running[orgID] {
+		return false
+	}
+	if t, ok := cs.failed[orgID]; ok {
+		if now.Sub(t) < chatOrgSyncEvery {
+			return false
+		}
+		delete(cs.failed, orgID)
+	}
+	cs.running[orgID] = true
+	return true
+}
+
+// done releases an organization's sync.
+func (cs *chatSyncs) done(orgID string, failed bool, now time.Time) {
+	cs.mu.Lock()
+	defer cs.mu.Unlock()
+	delete(cs.running, orgID)
+	if failed {
+		cs.failed[orgID] = now
+	}
+}
 
 type chatAdmin struct {
 	base, token, server string
@@ -101,15 +142,17 @@ func (s *Server) chatSyncUserOrg(ctx context.Context, userID string) {
 	if a == nil {
 		return
 	}
-	chatSyncMu.Lock()
-	defer chatSyncMu.Unlock()
 	var orgID string
 	err := s.st.DB.QueryRowContext(ctx, `SELECT org_id FROM org_members WHERE user_id=? AND state=1`, userID).Scan(&orgID)
 	if errors.Is(err, sql.ErrNoRows) {
 		return
 	}
 	if err == nil {
+		if !s.chatSyncs.start(orgID, time.Now()) {
+			return
+		}
 		err = s.chatSyncOrg(ctx, a, orgID, false)
+		s.chatSyncs.done(orgID, err != nil, time.Now())
 	}
 	if err != nil {
 		s.log.Warn("chat: organization not synced", "org", orgID, "err", err)

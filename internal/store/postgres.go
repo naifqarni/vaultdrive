@@ -73,6 +73,12 @@ func OpenPostgresReadOnly(dsn string) (*Store, error) {
 	}
 	db := sql.OpenDB(&pgConnector{inner: stdlib.GetConnector(*cfg)})
 	db.SetMaxOpenConns(16)
+	// Keep every connection open between queries. database/sql keeps only two
+	// idle by default, so under load nearly every query closed a connection
+	// and opened a new one (on Postgres a new backend process, a TLS and
+	// authentication handshake, and an empty statement cache), which capped
+	// throughput (docs/performance.md, "Connection pool").
+	db.SetMaxIdleConns(16)
 	if err := db.Ping(); err != nil {
 		db.Close()
 		return nil, fmt.Errorf("postgres: %w", err)

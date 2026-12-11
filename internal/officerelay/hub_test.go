@@ -254,3 +254,43 @@ func TestOfficeToken(t *testing.T) {
 		}
 	}
 }
+
+// The logs of all rooms together stay under MaxTotalLogBytes: past it, edits
+// are refused as log-full until a checkpoint, or the sweep of an empty room,
+// frees room.
+func TestOfficeTotalLogCap(t *testing.T) {
+	h, clk := testHub()
+	h.MaxTotalLogBytes = 16
+	a, b := newConn("a", true), newConn("b", true)
+	ra := h.join(Key{"v", "a"}, a)
+	rb := h.join(Key{"v", "b"}, b)
+	next(t, a)
+	next(t, b)
+	send(h, ra, a, frame{"t": "m", "d": "QUJDRA=="}) // 8 bytes
+	send(h, rb, b, frame{"t": "m", "d": "QUJDRA=="}) // 16 in all
+	next(t, a)
+	next(t, b)
+	send(h, rb, b, frame{"t": "m", "d": "QQ"})
+	if f := next(t, b); f["code"] != ErrLogFull {
+		t.Fatalf("over the total: %v", f)
+	}
+	// A checkpoint in room a frees room for room b.
+	send(h, ra, a, frame{"t": "cp", "rev": "r1", "seq": 1})
+	next(t, a)
+	send(h, rb, b, frame{"t": "m", "d": "QQ"})
+	if f := next(t, b); f["t"] != "m" || f["seq"] != 2.0 {
+		t.Fatalf("after the checkpoint: %v", f)
+	}
+	// A swept room gives its log back.
+	h.leave(rb, b)
+	clk.add(h.Retention)
+	h.Sweep()
+	if n := h.logBytes.Load(); n != 0 {
+		t.Fatalf("total after sweep: %d", n)
+	}
+	send(h, ra, a, frame{"t": "m", "d": "QUJDRA=="})
+	if f := next(t, a); f["t"] != "m" {
+		t.Fatalf("after sweep: %v", f)
+	}
+	empty(t, a)
+}
