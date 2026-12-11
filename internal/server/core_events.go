@@ -96,6 +96,14 @@ func notifyUsers(q querier, query string, args ...any) error {
 	return nil
 }
 
+// notifySharedItemMembers tells the members of the shares on a link that it
+// left or came back to their Shared with me: trashing a shared item hides
+// it from them, restoring it shows it again. Their apps reload that list
+// on DriveShareRefresh; they do not follow the owner's volume events.
+func notifySharedItemMembers(q querier, volumeID, linkID string) error {
+	return notifyShareMembers(q, `s.volume_id=? AND s.link_id=? AND s.type<>1`, volumeID, linkID)
+}
+
 // latestUserEvent is the newest core event ID of a user, as clients store it.
 func (s *Server) latestUserEvent(userID string) (string, error) {
 	var id int64

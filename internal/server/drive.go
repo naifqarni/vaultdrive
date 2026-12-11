@@ -1332,6 +1332,9 @@ func (s *Server) trashLinks(c *ctx) (J, error) {
 		if err := addEvent(tx, volumeID, evUpdateMeta, l); err != nil {
 			return err
 		}
+		if err := notifySharedItemMembers(tx, volumeID, l.ID); err != nil {
+			return err
+		}
 		return linkActivity(tx, volumeID, c.userID, actTrash, l)
 	})
 }
@@ -1398,6 +1401,9 @@ func (s *Server) restoreLinks(c *ctx) (J, error) {
 		}
 		l.State = stateActive
 		if err := addEvent(tx, volumeID, evUpdateMeta, l); err != nil {
+			return err
+		}
+		if err := notifySharedItemMembers(tx, volumeID, l.ID); err != nil {
 			return err
 		}
 		return linkActivity(tx, volumeID, c.userID, actRestore, l)
