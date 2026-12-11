@@ -52,6 +52,7 @@ at a time.
 - **Making a realm** gets slower (7 s at 500), which only matters when a customer is set up.
 
 **Recommendation:** plan for at most about 300 customer realms on one Keycloak. Beyond that,
-run a second Keycloak, or move customers to Keycloak's Organizations feature (many
-organizations in one realm). Drive works with either: each organization points at its own
-issuer.
+run a second Keycloak. Drive's single sign-on is set per organization, but today's realm
+management (`VAULTDRIVE_KEYCLOAK_*`) talks to one Keycloak, so a second one needs a small
+change there. Keycloak's Organizations feature (many organizations in one realm) would need
+a bigger one: Drive maps one realm to one organization.
