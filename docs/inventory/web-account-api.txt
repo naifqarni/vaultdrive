@@ -92,3 +92,8 @@ POST /core/v4/users/invitations/{id}/accept
 POST /core/v4/users/invitations/{id}/reject
 POST /core/v4/users/code
 PUT /core/v4/users/check
+# Verifying the recovery email (verify.ts postVerifySend, postVerifyValidate):
+# the Account app offers it whenever a recovery email is saved, and the server
+# mails the link when mail is set up.
+POST /core/v4/verify/send
+POST /core/v4/verify/validate
