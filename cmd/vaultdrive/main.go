@@ -18,6 +18,7 @@ import (
 
 	"github.com/naifqarni/vaultdrive/internal/account"
 	"github.com/naifqarni/vaultdrive/internal/blobstore"
+	"github.com/naifqarni/vaultdrive/internal/license"
 	"github.com/naifqarni/vaultdrive/internal/mail"
 	"github.com/naifqarni/vaultdrive/internal/server"
 )
@@ -33,7 +34,7 @@ const usage = `Usage:
                          [-session-recovery-delay DURATION] [-plan NAME]
                          [-plan-max-members N] [-org-quota-gb N]
                          [-log-format text|json] [-access-log] [-metrics-addr ADDR]
-                         [-admin-addr ADDR]
+                         [-admin-addr ADDR] [-license-public-key KEYS] [-license-file FILE]
   vaultdrive user add    [-config FILE] [-data DIR] [-db URL] -name NAME -email EMAIL [-quota-gb N]
   vaultdrive user disable-2fa [-config FILE] [-data DIR] [-db URL] -name NAME
   vaultdrive user 2fa-grace [-config FILE] [-data DIR] [-db URL] -name NAME
@@ -43,6 +44,10 @@ const usage = `Usage:
   vaultdrive migrate     [-config FILE] [-data DIR] [-db URL] [-apply]
   vaultdrive mail-test   [-config FILE] -to ADDRESS
   vaultdrive healthcheck [-url URL]
+  vaultdrive license keygen -out FILE
+  vaultdrive license issue  -key FILE -customer NAME [-org ID] [-seats N] [-storage-gb N]
+                            [-expires YYYY-MM-DD | -days N] [-grace-days N] [-features LIST] [-out FILE]
+  vaultdrive license verify [-public-key KEYS] FILE
 
 Every flag can also be set with an environment variable named VAULTDRIVE_
 plus the flag name in capitals with dashes as underscores (-public-url is
@@ -96,6 +101,8 @@ func main() {
 		err = migrate(os.Args[2:])
 	case os.Args[1] == "mail-test":
 		err = mailTest(os.Args[2:])
+	case os.Args[1] == "license":
+		err = licenseCmd(os.Args[2:])
 	case os.Args[1] == "healthcheck":
 		err = healthcheck(os.Args[2:])
 	default:
@@ -149,6 +156,8 @@ func serve(args []string) error {
 	logFormat := fs.String("log-format", envString("VAULTDRIVE_LOG_FORMAT", "text"), "log format, text or json (env VAULTDRIVE_LOG_FORMAT)")
 	accessLog := fs.Bool("access-log", envBool("VAULTDRIVE_ACCESS_LOG", false), "log one line per request (env VAULTDRIVE_ACCESS_LOG)")
 	metricsAddr := fs.String("metrics-addr", envString("VAULTDRIVE_METRICS_ADDR", ""), "serve Prometheus metrics, /stats, /errors and the Alertmanager webhook /alerts on this address, e.g. 127.0.0.1:9090; keep it off the public network (env VAULTDRIVE_METRICS_ADDR; default off; see docs/monitoring.md)")
+	licenseKey := fs.String("license-public-key", envString("VAULTDRIVE_LICENSE_PUBLIC_KEY", ""), "comma-separated Ed25519 keys (ed25519:BASE64) that license files must be signed with; ignored by builds that carry the vendor's key (env VAULTDRIVE_LICENSE_PUBLIC_KEY; default: licensing off; see docs/licensing.md)")
+	licenseFile := fs.String("license-file", envString("VAULTDRIVE_LICENSE_FILE", ""), "install this license file at start-up (env VAULTDRIVE_LICENSE_FILE; see docs/licensing.md)")
 	adminAddr := fs.String("admin-addr", envString("VAULTDRIVE_ADMIN_ADDR", ""), "serve the operator's admin panel on this address, e.g. 127.0.0.1:8081; needs VAULTDRIVE_ADMIN_TOKEN (env VAULTDRIVE_ADMIN_ADDR; default off)")
 	fs.Parse(args)
 	log, err := newLogger(*logFormat)
@@ -176,6 +185,14 @@ func serve(args []string) error {
 	var mailer mail.Sender
 	if smtpSender != nil {
 		mailer = smtpSender
+	}
+
+	licenseKeys, builtinKeys, err := license.TrustedKeys(*licenseKey)
+	if err != nil {
+		return fmt.Errorf("-license-public-key: %w", err)
+	}
+	if builtinKeys && strings.TrimSpace(*licenseKey) != "" {
+		log.Warn("this build trusts only the vendor's license key: -license-public-key is ignored")
 	}
 
 	st, err := openStore(*data, *db)
@@ -221,9 +238,21 @@ func serve(args []string) error {
 		NextcloudDemoPassword: envString("VAULTDRIVE_NEXTCLOUD_DEMO_PASSWORD", ""),
 		AccessLog:             *accessLog,
 		ChatSecret:            envString("VAULTDRIVE_CHAT_SECRET", ""),
+		LicenseKeys:           licenseKeys,
 	}, st)
 	if err != nil {
 		return err
+	}
+	if *licenseFile != "" {
+		b, err := os.ReadFile(*licenseFile)
+		if err != nil {
+			return fmt.Errorf("-license-file: %w", err)
+		}
+		l, err := srv.InstallLicense(context.Background(), string(b))
+		if err != nil {
+			return fmt.Errorf("-license-file %s: %w", *licenseFile, err)
+		}
+		log.Info("license installed", "id", l.ID, "customer", l.Customer, "organization", l.Org, "seats", l.Seats, "state", l.State(time.Now()))
 	}
 	log.Info("listening", "addr", *listen, "data", *data, "db", st.Dialect, "blocks", fmt.Sprintf("%T", bs), "public_url", *publicURL, "allow_signup", *allowSignup, "mail", mailer != nil)
 	// No read or write timeout: block uploads and downloads can be slow.

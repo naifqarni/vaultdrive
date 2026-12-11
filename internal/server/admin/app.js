@@ -108,6 +108,34 @@ async function summary() {
   ];
   if (o.Suspended) parts.splice(1, 0, o.Suspended + " suspended");
   $("summary").textContent = parts.join(" · ");
+  await licenseCard();
+}
+
+// The license status card (docs/licensing.md). Shown only when the server
+// trusts a license key.
+const licenseStates = { active: "active", grace: "expired, in grace period", read_only: "expired, read-only" };
+function licenseLine(l, who) {
+  const seats = l.Seats ? l.SeatsUsed + " of " + l.Seats + " seats" : l.SeatsUsed + " seats (no limit)";
+  const storage = l.Storage ? size(l.StorageUsed) + " of " + size(l.Storage) + " allotted" : null;
+  const until = l.Expires ? (l.State === "active" ? "expires " + date(l.Expires) : "read-only from " + date(l.GraceEnds)) : "never expires";
+  return el("p", {}, el("b", {}, who + ": "), [l.Customer, seats, storage, until].filter(Boolean).join(" · ") + " ",
+    el("span", { class: "tag" + (l.State === "active" ? "" : " bad") }, licenseStates[l.State] || l.State));
+}
+async function licenseCard() {
+  const box = $("license");
+  const lic = await api("GET", "api/license");
+  box.hidden = !lic.Enabled;
+  if (!lic.Enabled) return;
+  const lines = [el("strong", {}, "License")];
+  lines.push(lic.Server ? licenseLine(lic.Server, "Server") : el("p", {}, "No server license: accounts are not limited by a license."));
+  for (const o of lic.Organizations) lines.push(licenseLine(o, o.OrganizationName || o.OrganizationID));
+  const text = el("textarea", { rows: "3", placeholder: "Paste a license file" });
+  const form = el("form", { class: "row", onsubmit: (ev) => { ev.preventDefault(); run(async () => {
+    await api("PUT", "api/license", { License: text.value });
+    await summary();
+  }); } }, text, el("button", { type: "submit" }, "Install license"));
+  lines.push(form);
+  box.replaceChildren(...lines);
 }
 
 function debounce(fn, ms) {
