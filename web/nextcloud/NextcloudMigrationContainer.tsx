@@ -153,6 +153,37 @@ const errorText = (e: unknown): string => {
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
+// A sign-in to the old drive waiting for the person (Login Flow v2), kept for the tab so that it
+// carries on if a phone reloads the page while the person is in the sign-in tab.
+const PENDING_KEY = 'vd-nextcloud-login';
+const LOGIN_WAIT = 15 * 60 * 1000;
+type PendingLogin = { url: string; token: string; server: string; until: number };
+const loadPending = (): PendingLogin | undefined => {
+    try {
+        const p = JSON.parse(sessionStorage.getItem(PENDING_KEY) || 'null') as PendingLogin | null;
+        return p && p.until > Date.now() ? p : undefined;
+    } catch {
+        return undefined;
+    }
+};
+const savePending = (p?: PendingLogin) => {
+    try {
+        if (p) {
+            sessionStorage.setItem(PENDING_KEY, JSON.stringify(p));
+        } else {
+            sessionStorage.removeItem(PENDING_KEY);
+        }
+    } catch {
+        // kept in memory only
+    }
+};
+
+// Phones and tablets: their browsers block or lose a window opened after a network round trip,
+// so the person taps a link to the sign-in page instead.
+const isMobile = () =>
+    /iPhone|iPad|iPod|Android/i.test(navigator.userAgent) ||
+    (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+
 const hostOf = (url: string) => {
     try {
         return new URL(url).host;
@@ -250,7 +281,7 @@ export const NextcloudMigrationPrompt = () => {
     if (!state || !open) {
         return null;
     }
-    const host = hostOf(loadServer() || state.ServerURL);
+    const host = hostOf(state.ServerURL || loadServer());
     const resuming = state.State === 'in_progress';
     const answer = (s: MigrationState['State']) => {
         setOpen(false);
@@ -424,6 +455,9 @@ const MigrationView = () => {
     const [error, setError] = useState<string>();
     const [busy, setBusy] = useState(false);
     const [manual, setManual] = useState(false);
+    const [pending, setPending] = useState<PendingLogin | undefined>(loadPending);
+    const [otherServer, setOtherServer] = useState(false);
+    const pollGen = useRef(0);
     const [login, setLogin] = useState('');
     const [password, setPassword] = useState('');
     const [recoveryAck, setRecoveryAck] = useState(false);
@@ -446,7 +480,8 @@ const MigrationView = () => {
         void getState()
             .then((s) => {
                 setServer(s);
-                setNcServer((v) => v || s.ServerURL);
+                // The operator's address is the default, over one remembered on this device.
+                setNcServer((v) => s.ServerURL || v);
                 if (s.State === 'done') {
                     setPhase('done');
                     setProgress((p) => ({ ...p, files: s.Files, doneFiles: s.DoneFiles, doneBytes: s.DoneBytes, bytes: s.Bytes, sharesDone: s.SharesDone, sharesSkipped: s.SharesSkipped }));
@@ -525,11 +560,88 @@ const MigrationView = () => {
         return full;
     };
 
+    const endPending = () => {
+        savePending(undefined);
+        setPending(undefined);
+    };
+
+    // pollLogin waits for the person to finish signing in to the old drive in the other tab.
+    const pollLogin = async (p: PendingLogin, popup: Window | null) => {
+        const gen = ++pollGen.current;
+        setBusy(true);
+        let failures = 0;
+        try {
+            while (Date.now() < p.until) {
+                await sleep(2000);
+                if (gen !== pollGen.current) {
+                    return;
+                }
+                let r: { Done: boolean; LoginName?: string; AppPassword?: string };
+                try {
+                    r = await api({
+                        url: `${BASE}/login/poll`,
+                        method: 'post',
+                        data: { Token: p.token },
+                        headers: serverHeader(p.server),
+                        silence: true,
+                    });
+                    failures = 0;
+                } catch (e) {
+                    // A phone may drop a request while this tab is in the background: try again a few times.
+                    if (++failures >= 5) {
+                        throw e;
+                    }
+                    continue;
+                }
+                if (gen !== pollGen.current) {
+                    return;
+                }
+                if (r.Done && r.LoginName && r.AppPassword) {
+                    popup?.close();
+                    endPending();
+                    await connected({ server: p.server, login: r.LoginName, password: r.AppPassword, fromLoginFlow: true });
+                    setPhase('scan');
+                    return;
+                }
+            }
+            setError(c('vd:Migration').t`Signing in to your old drive took too long. Try again.`);
+        } catch (e) {
+            if (gen === pollGen.current) {
+                setError(errorText(e));
+            }
+        } finally {
+            if (gen === pollGen.current) {
+                endPending();
+                setBusy(false);
+            }
+        }
+    };
+
+    const cancelSignIn = () => {
+        pollGen.current++;
+        endPending();
+        setBusy(false);
+    };
+
+    // A sign-in that was waiting when the page reloaded carries on.
+    useEffect(() => {
+        const p = loadPending();
+        if (p) {
+            setPhase('connect');
+            void pollLogin(p, null);
+        }
+        return () => {
+            pollGen.current++;
+        };
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, []);
+
     const signInWithNextcloud = async () => {
         setError(undefined);
         setBusy(true);
-        // Open the window now, in the click, so the browser doesn't block it.
-        const popup = window.open('about:blank', '_blank');
+        // On a computer, open the window now, in the click, so the browser doesn't block it. On a phone
+        // the person taps the link shown below once the sign-in page is known.
+        const popup = isMobile() ? null : window.open('about:blank', '_blank');
         try {
             const srv = await checkServer();
             const start = await api<{ LoginURL: string; Token: string }>({
@@ -539,37 +651,16 @@ const MigrationView = () => {
                 headers: serverHeader(srv),
                 silence: true,
             });
-            if (popup) {
-                popup.location.href = start.LoginURL;
-            } else {
-                window.open(start.LoginURL, '_blank');
+            const p = { url: start.LoginURL, token: start.Token, server: srv, until: Date.now() + LOGIN_WAIT };
+            savePending(p);
+            setPending(p);
+            if (popup && !popup.closed) {
+                popup.location.href = p.url;
             }
-            const until = Date.now() + 20 * 60 * 1000;
-            while (Date.now() < until) {
-                await sleep(2000);
-                const r = await api<{ Done: boolean; LoginName?: string; AppPassword?: string }>({
-                    url: `${BASE}/login/poll`,
-                    method: 'post',
-                    data: { Token: start.Token },
-                    headers: serverHeader(srv),
-                    silence: true,
-                });
-                if (r.Done && r.LoginName && r.AppPassword) {
-                    popup?.close();
-                    await connected({ server: srv, login: r.LoginName, password: r.AppPassword, fromLoginFlow: true });
-                    setPhase('scan');
-                    return;
-                }
-                if (popup?.closed) {
-                    // The person may have finished just as they closed it: one last look.
-                    continue;
-                }
-            }
-            setError(c('vd:Migration').t`Signing in to your old drive took too long. Try again.`);
+            void pollLogin(p, popup);
         } catch (e) {
             popup?.close();
             setError(errorText(e));
-        } finally {
             setBusy(false);
         }
     };
@@ -1060,6 +1151,29 @@ const MAX_LINK_LIFETIME = 90 * 24 * 60 * 60 * 1000 - 60 * 60 * 1000;
                     {phase === 'connect' && (
                         <section>
                             <h2 className="text-lg text-bold">{c('vd:Migration').t`Sign in to your old drive`}</h2>
+                            {server?.ServerURL && !otherServer ? (
+                                <p className="mb-4">
+                                    {c('vd:Migration').t`Your old drive's address`}
+                                    <br />
+                                    <span className="text-bold" data-testid="nextcloud-server-default">
+                                        {hostOf(server.ServerURL)}
+                                    </span>{' '}
+                                    {!pending && (
+                                        <Button
+                                            shape="underline"
+                                            color="norm"
+                                            size="small"
+                                            onClick={() => {
+                                                setOtherServer(true);
+                                                setNcServer('');
+                                            }}
+                                            data-testid="nextcloud-server-other"
+                                        >
+                                            {c('vd:Migration').t`Use another address`}
+                                        </Button>
+                                    )}
+                                </p>
+                            ) : (
                             <label className="flex flex-column gap-1 mb-4" style={{ maxWidth: '24rem' }}>
                                 {c('vd:Migration').t`Your old drive's address`}
                                 <input
@@ -1076,6 +1190,7 @@ const MAX_LINK_LIFETIME = 90 * 24 * 60 * 60 * 1000 - 60 * 60 * 1000;
                                     {c('vd:Migration').t`The address you open your old drive at in your browser.`}
                                 </span>
                             </label>
+                            )}
                             {server.Demo && (
                                 <div className="mb-4" style={{ maxWidth: '28rem' }}>
                                     <DemoAccount demo={server.Demo} />
@@ -1085,9 +1200,38 @@ const MAX_LINK_LIFETIME = 90 * 24 * 60 * 60 * 1000 - 60 * 60 * 1000;
                                 {c('vd:Migration')
                                     .t`A window of your old drive opens: sign in there as you always do and grant access. This page then carries on by itself.`}
                             </p>
-                            <Button color="norm" loading={busy && !manual} disabled={busy || !ncServer.trim()} onClick={() => void signInWithNextcloud()} data-testid="nextcloud-signin">
-                                {c('vd:Migration').t`Sign in to your old drive`}
-                            </Button>
+                            {pending ? (
+                                <div className="border rounded p-3" style={{ maxWidth: '32rem' }} data-testid="nextcloud-signin-pending">
+                                    <p className="mt-0">
+                                        {c('vd:Migration')
+                                            .t`Waiting for you to sign in to your old drive and grant access. If no window opened, open the sign-in page here, then come back to this page.`}
+                                    </p>
+                                    <div className="flex gap-2">
+                                        <a
+                                            className="button button-medium button-solid-norm"
+                                            href={pending.url}
+                                            target="_blank"
+                                            rel="noopener noreferrer"
+                                            data-testid="nextcloud-signin-link"
+                                        >
+                                            {c('vd:Migration').t`Open the sign-in page`}
+                                        </a>
+                                        <Button onClick={cancelSignIn} data-testid="nextcloud-signin-cancel">
+                                            {c('vd:Migration').t`Cancel`}
+                                        </Button>
+                                    </div>
+                                </div>
+                            ) : (
+                                <Button
+                                    color="norm"
+                                    loading={busy && !manual}
+                                    disabled={busy || !ncServer.trim()}
+                                    onClick={() => void signInWithNextcloud()}
+                                    data-testid="nextcloud-signin"
+                                >
+                                    {c('vd:Migration').t`Sign in to your old drive`}
+                                </Button>
+                            )}
                             <p className="mt-6">
                                 <Button shape="underline" color="norm" onClick={() => setManual((m) => !m)} data-testid="nextcloud-manual">
                                     {c('vd:Migration').t`Use an app password instead`}
