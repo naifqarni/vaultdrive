@@ -317,7 +317,7 @@ func (s *Server) startSession(c *ctx, userID string, persistent bool) (J, string
 	if err != nil {
 		return nil, "", err
 	}
-	if err := s.openPQUpgrade(userID); err != nil {
+	if err := s.openPQUpgrade(uid); err != nil {
 		return nil, "", err
 	}
 	if persistent {
