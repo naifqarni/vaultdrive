@@ -16,7 +16,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/naifqarni/vaultdrive/internal/obs"
 	"github.com/naifqarni/vaultdrive/internal/store"
 )
 
@@ -253,11 +252,8 @@ func (s *Server) auditLink(c *ctx, u *shareURL, action, detail string) {
 		s.log.Error("audit: link tenant", "err", err, "action", action)
 		return
 	}
-	if _, err := s.st.DB.ExecContext(ctx, `INSERT INTO audit_events(tenant_id,time,actor_user,actor_session,action,target,client_ip,request_id)
-		VALUES(?,?,?,?,?,?,?,?)`, tenant, store.Now(), c.userID, c.uid, action, "shareID="+u.ShareID+",urlID="+u.ID+","+detail,
-		s.clientIP(c.r), obs.RequestID(c.Context())); err != nil {
-		s.log.Error("audit: insert", "err", err, "action", action)
-	}
+	s.appendAudit(ctx, auditRecord{tenant: tenant, user: c.userID, session: c.uid, action: action,
+		target: "shareID=" + u.ShareID + ",urlID=" + u.ID + "," + detail, ip: s.clientIP(c.r)})
 }
 
 // sendLinkCode serves POST /drive/urls/{token}/email-code.

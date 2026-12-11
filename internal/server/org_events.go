@@ -114,6 +114,7 @@ var orgEventNames = map[string]struct {
 	"drive.public_link_code_verified": {"Public link code entered", 0},
 	"drive.public_link_code_failed":   {"Wrong public link code entered", 0},
 	"drive.public_link_code_refused":  {"Public link code refused to an address not on the list", 0},
+	"organization.audit_export":       {"Audit log downloaded", 0},
 
 	"operator.org_create":        {"Organization created by the server operator", 0},
 	"operator.org_invite_resent": {"Administrator's invitation sent again by the server operator", 0},
@@ -153,6 +154,7 @@ func (s *Server) orgEventRoutes() {
 	s.handle("GET /account/organization/events/organization/event-types", true, s.orgEventTypes)
 	s.rawRoute("GET /account/organization/events/export/organization", s.exportOrgEvents)
 	s.handle("GET /account/organization/events/auth", true, s.listOrgAuthEvents)
+	s.handle("GET /account/organization/events/integrity", true, s.orgAuditIntegrity)
 	s.handle("PUT /core/v4/organizations/settings/logauth", true, s.setOrgLogAuth)
 	s.handle("DELETE /logs/organization/auth", true, func(c *ctx) (J, error) {
 		if _, err := c.requireOrgAdmin(); err != nil {
@@ -367,6 +369,14 @@ func (s *Server) exportOrgEvents(c *ctx) {
 	org, err := c.requireOrgAdminFor("account.activity_log.export")
 	if err != nil {
 		s.writeErr(c.w, c.r, err)
+		return
+	}
+	// Downloading the log is itself recorded.
+	format := strings.ToLower(c.r.URL.Query().Get("Format"))
+	s.appendAudit(c.Context(), auditRecord{tenant: org.id, user: c.userID, session: c.uid, action: "organization.audit_export",
+		target: "format=" + map[bool]string{true: "jsonl", false: "csv"}[format == "jsonl"], ip: s.clientIP(c.r)})
+	if format == "jsonl" {
+		s.exportOrgEventsJSON(c, org.id)
 		return
 	}
 	rows, total, err := s.orgEvents(c, org.id, orgEventsExportMax, 0)

@@ -17,7 +17,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/naifqarni/vaultdrive/internal/obs"
 	"github.com/naifqarni/vaultdrive/internal/store"
 )
 
@@ -251,10 +250,7 @@ func (a *adminAPI) record(r *http.Request, tenant, action, target string) {
 		tenant = "operator"
 	}
 	ctx := context.WithoutCancel(r.Context())
-	if _, err := a.s.st.DB.ExecContext(ctx, `INSERT INTO audit_events(tenant_id,time,actor_user,actor_session,action,target,client_ip,request_id)
-		VALUES(?,?,?,?,?,?,?,?)`, tenant, store.Now(), "operator", "", action, target, a.s.clientIP(r), obs.RequestID(ctx)); err != nil {
-		a.s.log.Error("admin: audit", "err", err, "action", action)
-	}
+	a.s.appendAudit(ctx, auditRecord{tenant: tenant, user: "operator", action: action, target: target, ip: a.s.clientIP(r)})
 }
 
 func (a *adminAPI) overview(r *http.Request) (any, error) {

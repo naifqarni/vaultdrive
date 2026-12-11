@@ -2,11 +2,7 @@ package server
 
 import (
 	"context"
-	"log/slog"
 	"strings"
-
-	"github.com/naifqarni/vaultdrive/internal/obs"
-	"github.com/naifqarni/vaultdrive/internal/store"
 )
 
 // Tenant-scoped audit log (docs/architecture.md, section 3a, point 6).
@@ -134,11 +130,8 @@ func (s *Server) audit(c *ctx, pattern string, res J) {
 			}
 		}
 	}
-	if _, err := s.st.DB.ExecContext(ctx, `INSERT INTO audit_events(tenant_id,time,actor_user,actor_session,action,target,client_ip,request_id)
-		VALUES(?,?,?,?,?,?,?,?)`, tenant, store.Now(), user, session, action, pathParams(c, pattern),
-		s.clientIP(c.r), obs.RequestID(c.Context())); err != nil {
-		s.log.Error("audit: insert", "err", err, "action", action, slog.String("request_id", obs.RequestID(c.Context())))
-	}
+	s.appendAudit(ctx, auditRecord{tenant: tenant, user: user, session: session, action: action,
+		target: pathParams(c, pattern), ip: s.clientIP(c.r)})
 }
 
 // pathParams renders a route's path parameters as "name=value,...".

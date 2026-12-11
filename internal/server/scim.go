@@ -302,10 +302,7 @@ func (s *Server) scimAuth(c *ctx) (*scimCtx, error) {
 
 func (c *scimCtx) audit(action, target string) {
 	// The actor is the provider: no user, no session.
-	if _, err := c.s.st.DB.ExecContext(c.Context(), `INSERT INTO audit_events(tenant_id,time,actor_user,actor_session,action,target,client_ip,request_id)
-		VALUES(?,?,'','',?,?,?,?)`, c.orgID, store.Now(), action, target, c.s.clientIP(c.r), obs.RequestID(c.Context())); err != nil {
-		c.s.log.Error("audit: insert", "err", err, "action", action)
-	}
+	c.s.appendAudit(c.Context(), auditRecord{tenant: c.orgID, action: action, target: target, ip: c.s.clientIP(c.r)})
 }
 
 // scimUser is a directory entry and the account behind it, if any.

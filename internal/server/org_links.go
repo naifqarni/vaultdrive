@@ -9,7 +9,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/naifqarni/vaultdrive/internal/obs"
 	"github.com/naifqarni/vaultdrive/internal/store"
 )
 
@@ -355,10 +354,7 @@ func refuse(tenant, action, target string, err error) error {
 // table of audit.go: refusals, and the other side of a link.
 func (s *Server) auditEvent(c *ctx, tenant, action, target string) {
 	ctx := context.WithoutCancel(c.Context())
-	if _, err := s.st.DB.ExecContext(ctx, `INSERT INTO audit_events(tenant_id,time,actor_user,actor_session,action,target,client_ip,request_id)
-		VALUES(?,?,?,?,?,?,?,?)`, tenant, store.Now(), c.userID, c.uid, action, target, s.clientIP(c.r), obs.RequestID(c.Context())); err != nil {
-		s.log.Error("audit: insert", "err", err, "action", action)
-	}
+	s.appendAudit(ctx, auditRecord{tenant: tenant, user: c.userID, session: c.uid, action: action, target: target, ip: s.clientIP(c.r)})
 }
 
 func (s *Server) orgLinkRoutes() {
