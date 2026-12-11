@@ -20,6 +20,16 @@ import (
 // the server reads is here (TestEverySettingIsKnownAndDocumented), except
 // VAULTDRIVE_CONFIG and VAULTDRIVE_PASSWORD, which a config file may not set.
 var configKeys = map[string]bool{
+	"VAULTDRIVE_BACKUP_DIR":              true,
+	"VAULTDRIVE_BACKUP_INTERVAL":         true,
+	"VAULTDRIVE_BACKUP_KEEP":             true,
+	"VAULTDRIVE_BACKUP_KEEP_WEEKLY":      true,
+	"VAULTDRIVE_CHAT_SECRET":             true,
+	"VAULTDRIVE_EVENT_RETENTION":         true,
+	"VAULTDRIVE_LICENSE_FILE":            true,
+	"VAULTDRIVE_LICENSE_PUBLIC_KEY":      true,
+	"VAULTDRIVE_OIDC_ALLOW_PRIVATE":      true,
+	"VAULTDRIVE_TWO_FACTOR_GRACE":        true,
 	"VAULTDRIVE_DATA":                    true,
 	"VAULTDRIVE_LISTEN":                  true,
 	"VAULTDRIVE_PUBLIC_URL":              true,

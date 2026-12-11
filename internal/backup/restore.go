@@ -50,6 +50,9 @@ type Report struct {
 // failed restore leaves the database as it was. The server must not be
 // running on target while it runs.
 func Restore(ctx context.Context, dir string, target *store.Store, dst blobstore.Store, opt RestoreOptions) (*Report, error) {
+	// A restore writes every organization's rows: a named crossing
+	// (store/scope.go).
+	ctx = store.System(ctx, "restore")
 	log := opt.Log
 	if log == nil {
 		log = slog.New(slog.DiscardHandler)

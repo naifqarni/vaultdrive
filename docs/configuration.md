@@ -48,6 +48,11 @@ Types: *bool* is `true` or `false` (also `1`, `0`); *duration* is a Go duration 
 
 | Variable | Flag | Default | Meaning |
 |---|---|---|---|
+| `VAULTDRIVE_OIDC_ALLOW_PRIVATE` | `-oidc-allow-private` | `false` | Let organization admins set an identity provider at a private-network or local address. Providers the operator sets may always be there. |
+| `VAULTDRIVE_TWO_FACTOR_GRACE` | `-two-factor-grace` | `336h` (14 days) | How long members an organization's two-factor requirement covers may go on without a second factor; `0` enforces it at once (someone who joins later still gets a day). An organization may set its own. |
+| `VAULTDRIVE_LICENSE_PUBLIC_KEY` | `-license-public-key` | licensing off | Comma-separated Ed25519 keys (`ed25519:BASE64`) license files must be signed with; ignored by builds that carry the vendor's key ([licensing.md](licensing.md)). |
+| `VAULTDRIVE_LICENSE_FILE` | `-license-file` | | License file installed at start-up, unless a license issued later is installed ([licensing.md](licensing.md)). |
+| `VAULTDRIVE_CHAT_SECRET` | | | Secret that signs the short-lived tokens signing a Drive user in to Chat (`deploy/chat`). Unset, Chat sign-in is off. |
 | `VAULTDRIVE_ALLOW_SIGNUP` | `-allow-signup` | `false` | **installer** (`--signup open`). Let anyone who can reach the server create an account from a client. The [admin panel](admin.md) can override it at run time (open, invite only, closed). |
 | `VAULTDRIVE_SIGNUP_QUOTA_GB` | `-signup-quota-gb` | `5` | *size.* Storage quota of an account created by sign-up. |
 | `VAULTDRIVE_QUOTA_GB` | `-quota-gb` (on `user add`) | `100` | *size.* Default quota for `vaultdrive user add`. |
@@ -75,6 +80,7 @@ Types: *bool* is `true` or `false` (also `1`, `0`); *duration* is a Go duration 
 
 | Variable | Flag | Default | Meaning |
 |---|---|---|---|
+| `VAULTDRIVE_EVENT_RETENTION` | `-event-retention` | the server's default | How long sync events are kept; clients further behind reload everything. Negative keeps them forever ([retention.md](retention.md)). |
 | `VAULTDRIVE_DRAFT_TTL` | `-draft-ttl` | `3h` | *duration.* Delete an unfinished upload after this long without block activity. |
 | `VAULTDRIVE_GC_INTERVAL` | `-gc-interval` | `10m` | *duration.* How often abandoned drafts and orphan blocks are cleaned up and retention is applied. `0` turns it off. |
 | `VAULTDRIVE_AUDIT_RETENTION` | `-audit-retention` | `8760h` (1 year) | *duration.* Keep audit events (the admin panel's Audit log) this long. Negative keeps them forever. Applied by the clean-up run. |
@@ -100,6 +106,10 @@ email invitations and sign-up email codes are unavailable. Check the settings wi
 
 | Variable | Flag | Default | Meaning |
 |---|---|---|---|
+| `VAULTDRIVE_BACKUP_DIR` | `-backup-dir` | off | Backup set that scheduled backups go into, ideally on another disk ([backup-restore.md](backup-restore.md)). |
+| `VAULTDRIVE_BACKUP_INTERVAL` | `-backup-interval` | `24h` | With a backup set: time between backups. |
+| `VAULTDRIVE_BACKUP_KEEP` | `-backup-keep` | `7` | With a backup set: newest backups to keep. |
+| `VAULTDRIVE_BACKUP_KEEP_WEEKLY` | `-backup-keep-weekly` | `4` | With a backup set: also keep the newest backup of this many earlier weeks, `-1` for none. |
 | `VAULTDRIVE_LOG_FORMAT` | `-log-format` | `text` | `text` or `json` (**installer** sets `json`, for log collectors). Logs go to standard error. |
 | `VAULTDRIVE_ACCESS_LOG` | `-access-log` | `false` | Log one line per request. |
 | `VAULTDRIVE_METRICS_ADDR` | `-metrics-addr` | off | Serve Prometheus metrics, `/stats`, `/errors` and the Alertmanager webhook `/alerts` on this address. Keep it on a private network ([monitoring.md](monitoring.md)). The bundle sets `0.0.0.0:9090`, reachable on the compose network only. |

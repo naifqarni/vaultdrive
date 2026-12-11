@@ -261,7 +261,7 @@ func putBlock(t *testing.T, st *store.Store, bs blobstore.Store, id string, data
 		t.Fatal(err)
 	}
 	sum := sha256.Sum256(data)
-	if _, err := st.DB.Exec(`INSERT INTO blocks(id, revision_id, volume_id, kind, idx, hash, size, uploaded) VALUES(?, ?, 'v', 0, 1, ?, ?, 1)`,
+	if _, err := st.SystemQ("test").Exec(`INSERT INTO blocks(id, revision_id, volume_id, kind, idx, hash, size, uploaded) VALUES(?, ?, 'v', 0, 1, ?, ?, 1)`,
 		id, "rev-"+id, base64.StdEncoding.EncodeToString(sum[:]), len(data)); err != nil {
 		t.Fatal(err)
 	}
@@ -275,7 +275,7 @@ func TestSnapshotVerifyAndRestoreBlocks(t *testing.T) {
 	putBlock(t, src, bs, "block-b", []byte("ciphertext b"))
 	// A row whose block is gone (deleted after the database was read) is
 	// recorded in the manifest, not an error.
-	if _, err := src.DB.Exec(`INSERT INTO blocks(id, revision_id, volume_id, kind, idx, size, uploaded) VALUES('gone', 'r', 'v', 0, 1, 5, 1)`); err != nil {
+	if _, err := src.SystemQ("test").Exec(`INSERT INTO blocks(id, revision_id, volume_id, kind, idx, size, uploaded) VALUES('gone', 'r', 'v', 0, 1, 5, 1)`); err != nil {
 		t.Fatal(err)
 	}
 	cfg := filepath.Join(t.TempDir(), "vaultdrive.env")
@@ -362,7 +362,7 @@ func TestBackupSetRetention(t *testing.T) {
 	}
 	// The file is deleted; once the only snapshot that had it is pruned, its
 	// block leaves the set too.
-	src.DB.Exec(`DELETE FROM blocks WHERE id='dropped'`)
+	src.SystemQ("test").Exec(`DELETE FROM blocks WHERE id='dropped'`)
 	bs.Delete(ctx, "dropped")
 	time.Sleep(1100 * time.Millisecond) // snapshot names have one-second resolution
 	second, _, err := RunSet(ctx, src, bs, SetConfig{Dir: set, Keep: 1, KeepWeekly: -1})
