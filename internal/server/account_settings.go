@@ -449,7 +449,11 @@ func (s *Server) accountMiscRoutes() {
 // DriveWebRecentlyAccessed has the Drive web app report the files a person
 // opens (POST /drive/recently-accessed-items), which the Recent view of the
 // Files page lists (GET /drive/v2/recent, favorites.go).
-var frontendToggles = []string{"DocsSheetsDisabled", "DriveWebRecentlyAccessed"}
+//
+// CalendarBookingsDisabled is Proton's kill switch for Calendar booking
+// pages, which this server does not offer (calendar_core.go): with it on,
+// Calendar and Mail offer no booking pages and do not ask for them.
+var frontendToggles = []string{"DocsSheetsDisabled", "DriveWebRecentlyAccessed", "CalendarBookingsDisabled"}
 
 func featureJSON(code string) J {
 	return J{"Code": code, "Type": "boolean", "Global": false, "DefaultValue": false, "Value": false,

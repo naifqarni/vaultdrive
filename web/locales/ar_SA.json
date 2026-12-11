@@ -15664,6 +15664,18 @@
 "أُعيدت ${ sharesDone } مشاركات.",
 "أُعيدت ${ sharesDone } مشاركة.",
 "أُعيدت ${ sharesDone } مشاركة."
+],
+"Use another address": [
+"استخدم عنوانًا آخر"
+],
+"Waiting for you to sign in to your old drive and grant access. If no window opened, open the sign-in page here, then come back to this page.": [
+"بانتظار تسجيل دخولك إلى محركك القديم ومنح الإذن. إذا لم تُفتح نافذة، فافتح صفحة تسجيل الدخول من هنا، ثم عد إلى هذه الصفحة."
+],
+"Open the sign-in page": [
+"افتح صفحة تسجيل الدخول"
+],
+"Cancel": [
+"إلغاء"
 ]
 },
 "vd:OutsideSharing": {

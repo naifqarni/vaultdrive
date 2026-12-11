@@ -4,7 +4,7 @@
 # when coverage rises; never lower it to make a PR pass.
 COVER_MIN ?= 78
 FUZZTIME ?= 30s
-FUZZPKGS ?= ./internal/server ./internal/rts
+FUZZPKGS ?= ./internal/server ./internal/rts ./internal/calrecur
 GOLANGCI_LINT ?= golangci-lint
 
 test:
