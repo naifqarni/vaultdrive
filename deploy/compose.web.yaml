@@ -1,5 +1,6 @@
-# Adds Proton's web apps (Drive, Account with sign-up, Docs) to the stack, on
-# their own hosts under VAULTDRIVE_APPS_DOMAIN. Use it on top of compose.yaml:
+# Adds Proton's web apps (Drive, Account with sign-up, Calendar, Docs) to the
+# stack, on their own hosts under VAULTDRIVE_APPS_DOMAIN. Use it on top of
+# compose.yaml:
 #
 #   docker compose -f compose.yaml -f compose.web.yaml build caddy   # 20-40 minutes, ~8 GB RAM
 #   docker compose -f compose.yaml -f compose.web.yaml up -d

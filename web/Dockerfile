@@ -1,6 +1,6 @@
 # syntax=docker/dockerfile:1
-# vaultdrive-web: Caddy with production builds of Proton's Drive, Account and
-# Docs web apps, in front of the vaultdrive server. See docs/self-hosting.md.
+# vaultdrive-web: Caddy with production builds of Proton's Drive, Account,
+# Calendar and Docs web apps, in front of the vaultdrive server. See docs/self-hosting.md.
 #
 #   docker build -f web/Dockerfile -t vaultdrive-web .     # from the repository root
 #
@@ -27,6 +27,7 @@ COPY web/org-sso web/org-sso
 COPY web/files-look web/files-look
 COPY web/nextcloud web/nextcloud
 COPY web/office web/office
+COPY web/link-email-codes web/link-email-codes
 COPY web/outside-sharing web/outside-sharing
 # Spell-check languages for the office editor: all by default, or e.g. "en_US ar" (web/office/README.md).
 ARG OFFICE_DICTIONARIES=all
@@ -47,6 +48,8 @@ COPY e2e/packages e2e/packages
 COPY web/build.sh web/
 COPY web/scripts web/scripts
 COPY web/locales web/locales
+COPY web/watermark web/watermark
+COPY sdk/watermark/src sdk/watermark/src
 ARG BRAND_DOMAIN=
 ARG BRAND_NAME=
 # The checkout and its node_modules (several GB) are removed in the same step, so
@@ -58,6 +61,7 @@ RUN BRAND_DOMAIN="$BRAND_DOMAIN" BRAND_NAME="$BRAND_NAME" WEB_BUILD_CACHE=/tmp/w
 FROM caddy:2
 COPY --from=drive /out/drive /srv/apps/drive
 COPY --from=drive /out/account /srv/apps/account
+COPY --from=drive /out/calendar /srv/apps/calendar
 COPY --from=docs /out/docs /srv/apps/docs
 COPY --from=docs /out/docs-editor /srv/apps/docs-editor
 COPY web/Caddyfile /etc/caddy/Caddyfile

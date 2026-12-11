@@ -1,0 +1,57 @@
+#!/bin/sh
+# Builds the vaultdrive-skinned Element Web into element/webroot (served by the
+# "element" container): downloads the pinned release, checks its hash, adds the
+# vaultdrive config, theme, logo and icons. Run again after changing any of them.
+#   ./scripts/install-element.sh [env file]
+set -eu
+here=$(cd "$(dirname "$0")/.." && pwd)
+env_file=${1:-$here/.env}
+set -a; . "$env_file"; set +a
+: "${CHAT_HOST:?}"
+CHAT_URL=${CHAT_URL:-https://$CHAT_HOST}
+DRIVE_URL=${DRIVE_URL:?set DRIVE_URL, e.g. https://drive.ranlab.dev}
+
+version=v1.12.36
+sha256=505a513b5d7957ddec9d6a443b683ec0bf2cf550b9297f4efffb32bde770be48
+cache=$here/element/element-$version.tar.gz
+webroot=$here/element/webroot
+
+if [ ! -f "$cache" ] || ! echo "$sha256  $cache" | sha256sum -c - >/dev/null 2>&1; then
+    curl -fsSL -o "$cache.tmp" "https://github.com/element-hq/element-web/releases/download/$version/element-$version.tar.gz"
+    echo "$sha256  $cache.tmp" | sha256sum -c - >/dev/null
+    mv "$cache.tmp" "$cache"
+fi
+
+rm -rf "$webroot.new"
+mkdir -p "$webroot.new"
+tar -xzf "$cache" -C "$webroot.new" --strip-components=1
+cp -R "$here/element/vaultdrive" "$webroot.new/vaultdrive"
+
+esc() { printf '%s' "$1" | sed -e 's/[\\&|]/\\&/g'; }
+render() {
+    sed -e "s|@CHAT_HOST@|$(esc "$CHAT_HOST")|g" \
+        -e "s|@CHAT_URL@|$(esc "$CHAT_URL")|g" \
+        -e "s|@DRIVE_URL@|$(esc "$DRIVE_URL")|g" "$1"
+}
+render "$here/element/config.json.in" > "$webroot.new/config.json"
+render "$here/element/nginx.conf" > "$here/element/nginx.rendered.conf"
+
+# Brand the page: title, icons, theme colour, and the vaultdrive stylesheet.
+idx=$webroot.new/index.html
+sed -i \
+    -e 's|<title>Element</title>|<title>vaultdrive Chat</title>|' \
+    -e 's|href="vector-icons/\([0-9]*\)\.[0-9a-f]*\.png"|href="vaultdrive/icons/\1.png"|g' \
+    -e 's|<meta name="theme-color" content="#ffffff">|<meta name="theme-color" content="#0B7D5E">|' \
+    -e 's|</head>|<link rel="stylesheet" href="vaultdrive/vaultdrive.css"></head>|' \
+    "$idx"
+for s in 24 120 144 152 180 512 1024; do
+    for f in "$webroot.new"/vector-icons/$s.*png; do cp "$here/element/vaultdrive/icons/$s.png" "$f"; done
+done
+sed -i -e 's|"name": "Element"|"name": "vaultdrive Chat"|' -e 's|"short_name": "Element"|"short_name": "Chat"|' \
+    -e 's|"theme_color": "#76CFA6"|"theme_color": "#0B7D5E"|' "$webroot.new/manifest.json"
+grep -q 'vaultdrive/vaultdrive.css' "$idx" || { echo "index.html: stylesheet not added, the page changed" >&2; exit 1; }
+
+rm -rf "$webroot.old"
+[ -d "$webroot" ] && mv "$webroot" "$webroot.old"
+mv "$webroot.new" "$webroot"
+echo "Element $version installed in $webroot"

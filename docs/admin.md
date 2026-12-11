@@ -185,6 +185,51 @@ Organization, Single sign-on** (`web/org-sso`, patched in by
 - A change is in the organization's audit log as "Single sign-on settings
   changed".
 
+### User provisioning (SCIM)
+
+With single sign-on set up, an administrator of the organization can let the identity
+provider manage who has an account (SCIM 2.0, `internal/server/scim.go`).
+
+1. In the web app, **Settings, Organization, Single sign-on**, press **Turn on
+   provisioning**. The page shows the **SCIM base URL** (`https://<your domain>/api/scim/v2`)
+   and a **SCIM token**. The token is shown once; the server keeps only its hash. **Make a
+   new token** replaces it, **Turn off provisioning** refuses it and keeps the directory.
+2. In the provider (Okta, Microsoft Entra ID, or another SCIM client), enter the base URL
+   and the token as a bearer token, and map the user name to the email address. The
+   address must be on the organization's single sign-on domain.
+
+What the provider can then do:
+
+- **Assign a user**: the address is entered in the organization's directory. The account
+  and its keys are still made in that person's browser at their first single sign-on; the
+  server cannot make keys for them. A seat is taken at that first sign-in, not before.
+- While provisioning is on, **only assigned, active addresses** get a new account at their
+  first sign-in. Without provisioning, anyone the provider signs in on the domain gets one.
+- **Deactivate a user**: the account is suspended and its sessions end at once. Activating
+  it again lifts that suspension, and no other: an account the operator suspended stays
+  suspended, and unsuspending the organization in the panel does not bring back someone the
+  provider deactivated.
+- **Remove a user**: the same as deactivating. The account and its files are kept until an
+  administrator deletes the user, because encrypted files cannot be brought back after a
+  mistaken delete.
+- **Rename a user**: a single sign-on account takes its display name from the provider.
+- People who were members before provisioning are listed, so the provider matches them by
+  email address instead of failing to create them.
+
+The organization's owner cannot be deactivated or removed through SCIM. The address
+(`userName`) cannot be changed. Groups are not provisioned: `GET /Groups` answers an empty
+list. A token only ever sees and changes its own organization's users. Every change is in
+the organization's audit log ("User provisioned by the identity provider" and so on).
+
+| SCIM route | |
+| --- | --- |
+| `GET /scim/v2/ServiceProviderConfig`, `/ResourceTypes`, `/Schemas` | What is supported: patch and filter, no bulk, sort or ETags. |
+| `GET /scim/v2/Users` | The directory. `filter=userName eq "..."` or `externalId eq "..."`, `startIndex`, `count` (at most 200). |
+| `POST /scim/v2/Users` | Assigns an address. `409 uniqueness` when it is taken. |
+| `GET`, `PUT`, `PATCH /scim/v2/Users/{id}` | Reads or changes `active`, `name`, `displayName`, `externalId`. Other attributes are accepted and not kept. |
+| `DELETE /scim/v2/Users/{id}` | Removes the entry and suspends the account. |
+| `GET /scim/v2/Groups` | Always empty. |
+
 ## Custom domains
 
 An organization can have its own base domain, such as `acme.com`, so that its people use
@@ -199,8 +244,8 @@ Open the organization in the Organizations tab and fill in **Custom domain**:
    organization's.
 2. The organization creates DNS records for its hosts, pointing at the server's public host
    (the panel names it): CNAMEs for `drive`, `account`, `docs` and `docs-rts` (and
-   `docs-editor`, `drive-api`, `account-api`, `docs-api` with the separate-hosts web apps), or
-   one wildcard `*.acme.com`.
+   `docs-editor`, `calendar`, `drive-api`, `account-api`, `calendar-api`, `docs-api` with the
+   separate-hosts web apps), or one wildcard `*.acme.com`.
 3. **Check DNS**. The server looks up `drive.<domain>` and `account.<domain>` and accepts a
    CNAME to its public host or the same addresses as that host. The panel shows what it found
    wrong. The domain is used only once a check passed; run it again after any DNS change.

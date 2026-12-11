@@ -1,0 +1,60 @@
+{
+    "default_server_config": {
+        "m.homeserver": {
+            "base_url": "@CHAT_URL@",
+            "server_name": "@CHAT_HOST@"
+        }
+    },
+    "disable_custom_urls": true,
+    "disable_guests": true,
+    "disable_login_language_selector": false,
+    "disable_3pid_login": true,
+    "force_verification": false,
+    "brand": "vaultdrive Chat",
+    "help_url": "@DRIVE_URL@",
+    "permalink_prefix": "@CHAT_URL@",
+    "default_country_code": "SA",
+    "show_labs_settings": false,
+    "default_federate": false,
+    "default_theme": "light",
+    "room_directory": { "servers": ["@CHAT_HOST@"] },
+    "sso_redirect_options": { "immediate": true },
+    "logout_redirect_url": "@CHAT_URL@/",
+    "branding": {
+        "auth_header_logo_url": "vaultdrive/logo-wordmark.svg",
+        "welcome_background_url": "vaultdrive/background.svg",
+        "auth_footer_links": [{ "text": "vaultdrive", "url": "@DRIVE_URL@" }]
+    },
+    "embedded_pages": {
+        "home_url": "vaultdrive/home.html",
+        "login_for_welcome": true
+    },
+    "setting_defaults": {
+        "breadcrumbs": true,
+        "UIFeature.registration": false,
+        "UIFeature.passwordReset": false,
+        "UIFeature.deactivate": false,
+        "UIFeature.thirdPartyId": false,
+        "UIFeature.identityServer": false,
+        "UIFeature.feedback": false,
+        "UIFeature.shareSocial": false,
+        "UIFeature.shareQRCode": false,
+        "UIFeature.advancedSettings": false,
+        "UIFeature.BulkUnverifiedSessionsReminder": false,
+        "UIFeature.locationSharing": false,
+        "UIFeature.voip": false,
+        "UIFeature.widgets": false,
+        "UIFeature.urlPreviews": false,
+        "urlPreviewsEnabled": false,
+        "urlPreviewsEnabled_e2ee": false,
+        "Spaces.allRoomsInHome": true,
+        "showRedactions": false
+    },
+    "features": {},
+    "element_call": { "disable": true },
+    "map_style_url": "",
+    "enable_presence_by_hs_url": { "@CHAT_URL@": true },
+    "bug_report_endpoint_url": null,
+    "privacy_policy_url": null,
+    "terms_and_conditions_links": []
+}

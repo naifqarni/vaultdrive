@@ -169,6 +169,7 @@ func (s *Server) coreEvents(c *ctx) (J, error) {
 	last, n, more := since, 0, 0
 	kinds := map[int]bool{}
 	var groups []string
+	calTargets := map[int][]string{}
 	for rows.Next() {
 		var id int64
 		var kind int
@@ -185,6 +186,9 @@ func (s *Server) coreEvents(c *ctx) (J, error) {
 		kinds[kind] = true
 		if kind == userEventContacts && target != "" {
 			groups = append(groups, target)
+		}
+		if kind >= userEventCalendar && kind <= userEventCalendarUserSettings {
+			calTargets[kind] = append(calTargets[kind], target)
 		}
 	}
 	if err := rows.Err(); err != nil {
@@ -222,6 +226,11 @@ func (s *Server) coreEvents(c *ctx) (J, error) {
 		}
 		if len(labels) > 0 {
 			res["Labels"] = labels
+		}
+	}
+	if len(calTargets) > 0 {
+		if err := s.calendarCoreEvents(s.st.DB, c.userID, calTargets, res); err != nil {
+			return nil, err
 		}
 	}
 	return res, nil

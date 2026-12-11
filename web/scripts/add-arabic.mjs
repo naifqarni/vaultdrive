@@ -44,6 +44,7 @@ const rebrand = (s) =>
               .replace(hosts, (_, sub) => `${sub}${domain}`)
               .replace(/\bProton Drive\b/g, brand)
               .replace(/\bProton Docs\b/g, `${brand} Docs`)
+              .replace(/\bProton Calendar\b/g, `${brand} Calendar`)
               .replace(/\bProton Sheets\b/g, `${brand} Sheets`)
               .replace(/\bProton Account\b/g, `${brand} Account`)
               .replace(/\bProton AG\b/g, brand)

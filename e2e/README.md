@@ -85,6 +85,8 @@ npm run report                       # prints results/flows.md
 | `E2E_APP_MODE` | `standalone` | Build step: `sso` builds Drive as Proton deploys it, without its own sign-in page, into `dist-sso`. serve-client.mjs serves it for `drive.*` hosts. |
 | `DRIVE_SSO_DIST` | `dist-sso` next to `CLIENT_DIST` | serve-client: Drive built with `E2E_APP_MODE=sso`. |
 | `ACCOUNT_DIST` | `.cache/WebClients/applications/account/dist` | serve-client: the built Account app. |
+| `E2E_BUILD_CALENDAR` | unset | Build step: `1` also builds Proton's Calendar app in SSO mode (sign-in through the Account app), served for `calendar.*` hosts. |
+| `CALENDAR_DIST` | `.cache/WebClients/applications/calendar/dist` | serve-client: the built Calendar app. |
 | `E2E_NO_PROTON_REGISTRY` | unset | Build step: install `@protontech/*` from registry.npmjs.org instead of `pkg.protontech.ch`. |
 
 ## Flows
@@ -103,6 +105,12 @@ npm run report                       # prints results/flows.md
 | restore | Restores it and finds it back in its folder. |
 | share | Turns on the public link and reads it from the share dialog. |
 | open public link | Opens the link in a fresh browser with no session and downloads the file. |
+
+`tests/calendar.spec.ts` runs on its own: it opens `http://calendar.vaultdrive.localhost:4173`
+(Proton Calendar, `E2E_BUILD_ACCOUNT=1 E2E_BUILD_CALENDAR=1 E2E_APP_MODE=sso npm run build:client`),
+signs in through the Account app, waits for the app to set up the default calendar, creates an
+event, finds it again after a reload, checks that the app switcher links Drive and Calendar, and
+deletes the event. Any 5xx from the server fails it. It is skipped when Calendar is not served.
 
 `tests/search.spec.ts` runs on its own: it signs in, uploads a file into a new folder, turns on
 Drive's in-browser search, finds the file by part of its name and by a word with a typo, checks
@@ -146,6 +154,14 @@ deletes it. This client offers no public link for albums.
 renames it, then checks that the Activity page (vaultdrive's own addition, `web/activity`) lists
 the three with their decrypted names, that clicking an item opens it, the filters, and the
 settings dialog. It writes `results/activity.png` and `results/activity-settings.png`.
+
+`tests/link-email-codes.spec.ts` runs on its own and needs mail: it runs a mail sink on
+`E2E_SMTP_PORT`, so start the server with `VAULTDRIVE_SMTP_HOST=127.0.0.1`,
+`VAULTDRIVE_SMTP_PORT=<that port>`, `VAULTDRIVE_SMTP_SECURITY=none` and `VAULTDRIVE_SMTP_FROM`. The
+owner restricts a folder's public link to one email address in the sharing dialog; a visitor
+opens the link, asks for a code, is refused a wrong one, opens the folder with the emailed one and
+keeps access after a reload; a second visitor with the forwarded link gets no code. Screenshots go
+to `results/link-email-codes-*.png` ([docs/public-link-email-codes.md](../docs/public-link-email-codes.md)).
 
 `tests/office.spec.ts` runs on its own: it makes a spreadsheet with "New spreadsheet", and
 uploads a .docx and a .pptx, opens each in the office editor (`web/office`), types into the

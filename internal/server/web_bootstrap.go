@@ -9,14 +9,24 @@ package server
 // noProductEvents is the event cursor of the apps this server does not serve.
 const noProductEvents = "vaultdrive-none"
 
+// switcherApps are the products GET /core/v4/users/apps lists, in the
+// names of @protontech/proton-apps.
+var switcherApps = []string{"Drive", "Calendar", "Docs"}
+
 func (s *Server) webBootstrapRoutes() {
 	// The last cancelled subscription, for win-back offers: none.
 	s.handle("GET /payments/v6/subscription/latest", true, func(c *ctx) (J, error) {
 		return J{"Subscription": nil}, nil
 	})
-	// Other Proton apps the account can switch to: none, only Drive is served.
+	// The apps the account can switch to: the web apps this server has
+	// (web/build.sh). The web apps' app switcher lists exactly these, and
+	// hides itself when there is only one.
 	s.handle("GET /core/v4/users/apps", true, func(c *ctx) (J, error) {
-		return J{"Apps": []J{}}, nil
+		apps := []J{}
+		for _, product := range switcherApps {
+			apps = append(apps, J{"Product": product, "Tier": nil})
+		}
+		return J{"Apps": apps}, nil
 	})
 	// Settings for the mail and calendar importer (Easy Switch).
 	s.handle("GET /core/v4/system/config", true, func(c *ctx) (J, error) {
@@ -63,10 +73,6 @@ func (s *Server) webBootstrapRoutes() {
 			return J{"Invoices": []J{}, "Total": 0}, nil
 		})
 	}
-	// Calendars: none, Calendar is not served.
-	s.handle("GET /calendar/v1", true, func(c *ctx) (J, error) {
-		return J{"Calendars": []J{}}, nil
-	})
 	// Event loops of Mail, Contacts and Calendar, which this server does not
 	// serve: a fixed cursor that never has news.
 	for _, app := range []string{"mail", "contacts", "calendar"} {

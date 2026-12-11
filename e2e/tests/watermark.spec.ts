@@ -19,7 +19,9 @@
  */
 import { type Browser, type BrowserContext, type Page, expect, test } from '@playwright/test';
 import { readFileSync } from 'node:fs';
-import { deflateSync } from 'node:zlib';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { deflateSync, inflateRawSync } from 'node:zlib';
 
 import { ApiRecorder, deleteForever, handleOnboarding, openFolder, readDownload, row, selectItem } from './helpers';
 
@@ -31,6 +33,8 @@ const folderName = `e2e-watermark-${run}`;
 const imageName = `photo-${run}.png`;
 const textName = `notes-${run}.txt`;
 const pdfName = `report-${run}.pdf`;
+const docName = `minutes-${run}.docx`;
+const docBytes = readFileSync(join(dirname(fileURLToPath(import.meta.url)), '../../web/office/templates/blank.docx'));
 const template = 'CONFIDENTIAL · {user}';
 
 /** A solid-color PNG, so any stamped pixel is easy to find. */
@@ -190,8 +194,9 @@ test('watermark: set up and share', async () => {
         { name: imageName, mimeType: 'image/png', buffer: imageBytes },
         { name: textName, mimeType: 'text/plain', buffer: Buffer.from('Meeting notes\nNothing to see here.\n') },
         { name: pdfName, mimeType: 'application/pdf', buffer: pdfBytes },
+        { name: docName, mimeType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', buffer: docBytes },
     ]);
-    for (const n of [imageName, textName, pdfName]) {
+    for (const n of [imageName, textName, pdfName, docName]) {
         await expect(row(page, n)).toBeVisible({ timeout: 60_000 });
     }
     await page.goBack();
@@ -301,10 +306,127 @@ test('watermark: a public link visitor sees and downloads it', async ({ browser 
     }
 });
 
+/** The entries of a ZIP file by name, inflated. */
+const unzip = (buf: Buffer): Map<string, Buffer> => {
+    const files = new Map<string, Buffer>();
+    let eocd = buf.length - 22;
+    while (eocd >= 0 && buf.readUInt32LE(eocd) !== 0x06054b50) {
+        eocd--;
+    }
+    if (eocd < 0) {
+        throw new Error('not a zip file');
+    }
+    const count = buf.readUInt16LE(eocd + 10);
+    let p = buf.readUInt32LE(eocd + 16);
+    for (let i = 0; i < count; i++) {
+        const method = buf.readUInt16LE(p + 10);
+        const size = buf.readUInt32LE(p + 20);
+        const nameLen = buf.readUInt16LE(p + 28);
+        const extraLen = buf.readUInt16LE(p + 30);
+        const commentLen = buf.readUInt16LE(p + 32);
+        const local = buf.readUInt32LE(p + 42);
+        const name = buf.subarray(p + 46, p + 46 + nameLen).toString();
+        const dataStart = local + 30 + buf.readUInt16LE(local + 26) + buf.readUInt16LE(local + 28);
+        const data = buf.subarray(dataStart, dataStart + size);
+        files.set(name, method === 8 ? inflateRawSync(data) : Buffer.from(data));
+        p += 46 + nameLen + extraLen + commentLen;
+    }
+    return files;
+};
+
+test('watermark: folder downloads and the office editor, for an owner who asks for it', async () => {
+    // "Also show it to me, the owner" in the item's watermark settings.
+    await page.goto('/');
+    await selectItem(page, folderName);
+    await page.getByTestId('toolbar-share-link').click();
+    await page.getByTestId('share-modal-watermark').click();
+    const watermark = page.getByTestId('share-modal-settings-watermarkSection');
+    await expect(watermark.getByTestId('watermark-save')).toBeVisible({ timeout: 30_000 });
+    await watermark.locator('label[for="vd-wm-share-owner"]').click();
+    await watermark.getByTestId('watermark-save').click();
+    await expect(page.getByText('Watermark settings saved').first()).toBeVisible({ timeout: 30_000 });
+
+    // The folder as a ZIP: the image and the PDF inside are stamped.
+    await page.goto('/');
+    await selectItem(page, folderName);
+    const before = watermarkCalls(recorder, 'POST', '/watermark/events').length;
+    const { path } = await readDownload(page, () => page.getByTestId('toolbar-download').click());
+    const files = unzip(readFileSync(path!));
+    const entry = (name: string) => [...files.entries()].find(([n]) => n.endsWith(name))?.[1];
+    const image = entry(imageName)!;
+    expect(image.subarray(0, 8)).toEqual(imageBytes.subarray(0, 8));
+    expect(image.equals(imageBytes)).toBe(false);
+    expect(entry(pdfName)!.toString('latin1')).toContain('/VDWm Do');
+    expect(entry(textName)!.toString()).toContain('Nothing to see here.'); // as it was
+    // Each of the four files is reported.
+    await expect.poll(() => watermarkCalls(recorder, 'POST', '/watermark/events').length - before, { timeout: 15_000 }).toBeGreaterThanOrEqual(4);
+
+    // The office editor gets the overlay.
+    await openFolder(page, folderName);
+    await row(page, docName).dblclick();
+    await expect(page).toHaveURL(/\/office\//, { timeout: 60_000 });
+    await expect(page.getByTestId('office-status')).toHaveAttribute('data-status', /^(saved|ready)$/, { timeout: 120_000 });
+    const overlay = page.locator('[data-testid="office-editor"] .vd-watermark');
+    await expect(overlay).toHaveCount(1);
+    await expect(overlay.locator('text').first()).toContainText('CONFIDENTIAL');
+    await expect(page.getByTestId('watermark-owner-sample')).toHaveCount(0);
+    await page.waitForTimeout(2000);
+    await page.screenshot({ path: 'results/watermark-office.png' });
+    await page.getByTestId('office-close').click();
+    await expect(page.getByTestId('office-editor')).toBeHidden({ timeout: 30_000 });
+});
+
 // The organization's watermark, in Proton's Account app (served for account.* hosts when it is
 // built, E2E_BUILD_ACCOUNT=1). Sets up multi-user support for the test account if needed.
 const port = Number(process.env.PORT || 4173);
 const accountURL = process.env.E2E_ACCOUNT_URL || `http://account.vaultdrive.localhost:${port}`;
+
+/** Opens a new document in Proton Docs, as the owner, and checks the organization's watermark over it. */
+const checkDocs = async () => {
+    const driveURL = process.env.E2E_DOCS_DRIVE_URL || `http://localhost:${port}`;
+    const ctx = await page.context().browser()!.newContext({ viewport: { width: 1280, height: 860 } });
+    try {
+        const drive = await ctx.newPage();
+        const signIn = async (p: Page) => {
+            await p.locator('#username').fill(username);
+            await p.locator('#password').fill(password);
+            await p.getByRole('button', { name: 'Sign in' }).click();
+        };
+        await drive.goto(`${driveURL}/login`);
+        await signIn(drive);
+        await expect(drive.getByTestId('toolbar-new-folder')).toBeVisible({ timeout: 60_000 });
+        const newDocument = async () => {
+            const [doc] = await Promise.all([
+                ctx.waitForEvent('page'),
+                (async () => {
+                    await drive.getByRole('button', { name: 'New', exact: true }).first().click();
+                    await drive.getByText('New document', { exact: true }).first().click();
+                })(),
+            ]);
+            return doc;
+        };
+        // Docs keeps its own session: the first document asks to sign in there.
+        let doc = await newDocument();
+        await doc.waitForURL(/\/login|mode=open/, { timeout: 60_000 });
+        if (new URL(doc.url()).pathname.startsWith('/login')) {
+            await signIn(doc);
+            await doc.waitForURL((url) => !url.pathname.startsWith('/login'), { timeout: 60_000 });
+            await doc.close();
+            doc = await newDocument();
+        }
+        await doc.waitForURL(/mode=open.*linkId=/, { timeout: 60_000 });
+        await expect(doc.frameLocator('iframe').locator('[contenteditable="true"]').first()).toBeVisible({ timeout: 60_000 });
+        const overlay = doc.locator('.vd-watermark');
+        await expect(overlay).toHaveCount(1, { timeout: 30_000 });
+        await expect(overlay.locator('text').first()).toContainText(`${username}@`);
+        await doc.waitForTimeout(500);
+        await doc.screenshot({ path: 'results/watermark-docs.png' });
+        const title = (await doc.title()).replace(/ [-|] Proton Docs$/, '');
+        await deleteForever(drive, [title]).catch((error) => console.warn(`watermark: docs cleanup failed: ${error}`));
+    } finally {
+        await ctx.close();
+    }
+};
 
 test('watermark: the organization locks one in, owners included', async () => {
     const admin = await context.newPage();
@@ -370,6 +492,12 @@ test('watermark: the organization locks one in, owners included', async () => {
         await expect(overlay.locator('text').first()).toContainText(`${username}@`);
         await page.screenshot({ path: 'results/watermark-owner-text.png' });
         await page.keyboard.press('Escape');
+
+        // Proton Docs (E2E_DOCS=1, with a built Docs app): the overlay over a new document.
+        if (process.env.E2E_DOCS === '1') {
+            test.setTimeout(300_000);
+            await checkDocs();
+        }
 
         // The Activity monitor lists the views.
         await admin.goto(`${accountURL}/u/0/drive/activity-monitor`);

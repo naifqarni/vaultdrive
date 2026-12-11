@@ -360,7 +360,7 @@ func (a *adminAPI) unsuspend(r *http.Request) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	if _, err := a.s.st.DB.ExecContext(r.Context(), `UPDATE users SET suspended=0 WHERE id=?`, id); err != nil {
+	if _, err := a.s.st.DB.ExecContext(r.Context(), `UPDATE users SET suspended=0, scim_suspended=0 WHERE id=?`, id); err != nil {
 		return nil, err
 	}
 	a.record(r, tenant, "operator.user_unsuspend", "user="+id)
@@ -499,7 +499,8 @@ func (a *adminAPI) orgName(r *http.Request) (id, name string, err error) {
 // Suspended, none of them can sign in, their sessions end and their public
 // links stop working; with its admins locked out, nobody can add users
 // either. Unsuspending lifts the suspension of every account in it, also of
-// one the operator had suspended by itself before.
+// one the operator had suspended by itself before, but not of one that the
+// organization's identity provider deactivated (scim.go).
 func (a *adminAPI) orgSuspend(on bool) adminHandler {
 	return func(r *http.Request) (any, error) {
 		id, _, err := a.orgName(r)
@@ -508,7 +509,7 @@ func (a *adminAPI) orgSuspend(on bool) adminHandler {
 		}
 		err = a.s.st.TxContext(r.Context(), func(tx *sql.Tx) error {
 			if !on {
-				_, err := tx.Exec(`UPDATE users SET suspended=0 WHERE id IN (SELECT user_id FROM org_members WHERE org_id=? AND user_id IS NOT NULL)`, id)
+				_, err := tx.Exec(`UPDATE users SET suspended=0 WHERE scim_suspended=0 AND id IN (SELECT user_id FROM org_members WHERE org_id=? AND user_id IS NOT NULL)`, id)
 				return err
 			}
 			rows, err := tx.Query(`SELECT user_id FROM org_members WHERE org_id=? AND user_id IS NOT NULL`, id)

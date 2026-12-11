@@ -1,0 +1,89 @@
+# vaultdrive Chat
+
+End-to-end encrypted team chat for vaultdrive: a [Matrix](https://matrix.org) homeserver
+(Synapse) and Element Web, skinned as vaultdrive, signed in through the same Keycloak realm as
+Drive. Design and reasons: the "vaultdrive Chat: design note".
+
+| Piece | What | Where |
+| --- | --- | --- |
+| `synapse` | Synapse v1.167.0, client API only, no federation, SSO only | `synapse/homeserver.yaml.in` |
+| `db` | Postgres 17, small buffers | `compose.yaml` |
+| `element` | Element Web v1.12.36 with the vaultdrive theme, logo and config | `element/` |
+| Gateway vhost | `/_matrix`, `/_synapse/client` to Synapse, the rest to Element; federation paths 404 | `gateway/chat.conf.template` |
+| Keycloak client | `vaultdrive-chat` in the `vaultdrive` realm | `keycloak/create-client.sh` |
+| Workspace | `#vaultdrive` space and encrypted `#general`, owned by `@vaultdrive` | `scripts/bootstrap.py` |
+| Smoke test | Two people sign in, talk in #general and a DM; the server holds only ciphertext | `e2e/chat-smoke.cjs` |
+
+Everyone who signs in is joined to the workspace space and `#general` (`auto_join_rooms`).
+Every room and DM is encrypted by default (`encryption_enabled_by_default_for_room_type: all`).
+
+## Install (RanLab server)
+
+Assumes the layout in `D:\hetzer\SERVER-CONTEXT.md`: the nginx gateway in
+`nextcloud-gateway-1` on network `nextcloud_default`, certbot in `nextcloud-certbot-1`,
+Keycloak in `nextcloud-keycloak-1`.
+
+```sh
+mkdir -p /opt/vaultdrive-chat && cd /opt/vaultdrive-chat
+# copy this folder here (deploy/chat from the repo)
+cp .env.example .env && chmod 600 .env
+# fill CHAT_HOST=chat.ranlab.dev, DRIVE_URL=https://drive.ranlab.dev, the four secrets
+# (openssl rand -hex 32), OIDC_ISSUER=https://sso.ranlab.dev/realms/vaultdrive
+./keycloak/create-client.sh https://chat.ranlab.dev | tail -1     # -> OIDC_CLIENT_SECRET in .env
+./scripts/render.sh                  # data/homeserver.yaml
+./scripts/install-element.sh         # element/webroot
+docker compose run --rm --no-deps --user 991:991 --entrypoint python synapse \
+  -m synapse.app.homeserver -c /data/homeserver.yaml --generate-keys
+docker compose up -d
+docker compose exec synapse python3 /scripts/bootstrap.py
+
+# certificate and vhost
+docker exec nextcloud-certbot-1 certbot certonly --webroot -w /var/www/acme -d chat.ranlab.dev \
+  --cert-name vaultdrive-chat --key-type ecdsa --non-interactive --agree-tos
+cp gateway/chat.conf.template /opt/nextcloud/zt/nginx/templates/vaultdrive-chat.conf.template
+docker exec nextcloud-gateway-1 sh -c 'cp /etc/nginx/templates/vaultdrive-chat.conf.template /etc/nginx/conf.d/vaultdrive-chat.conf && nginx -t && nginx -s reload'
+```
+
+Synapse reaches Keycloak at its public address (`https://sso.ranlab.dev`). If the container
+cannot reach the server's own public IP, add `extra_hosts: ["sso.ranlab.dev:host-gateway"]`
+to the `synapse` service.
+
+## Test
+
+```sh
+CHAT_URL=https://chat.ranlab.dev CHAT_USER_A=user1:pass CHAT_USER_B=user2:pass \
+  node deploy/chat/e2e/chat-smoke.cjs /tmp/chat-shots
+```
+
+Add `CHAT_ADMIN_URL` (Synapse itself, e.g. through an SSH tunnel to the container) and
+`CHAT_ADMIN_TOKEN` (`data/bot-token`) to also check that the server stores only ciphertext.
+
+## Operate
+
+```sh
+cd /opt/vaultdrive-chat
+docker compose ps | logs -f synapse | restart synapse
+docker compose exec db pg_dump -U synapse synapse | gzip > /root/chat-$(date +%Y%m%d).sql.gz
+```
+
+Upgrade Element: change `version` and `sha256` in `scripts/install-element.sh`, run it; nginx
+serves the new files at once. Upgrade Synapse: change its tag in `compose.yaml`,
+`docker compose up -d synapse`. A changed `homeserver.yaml.in` needs `./scripts/render.sh`
+and a restart.
+
+## Roll back / remove
+
+```sh
+rm /opt/nextcloud/zt/nginx/templates/vaultdrive-chat.conf.template
+docker exec nextcloud-gateway-1 sh -c 'rm /etc/nginx/conf.d/vaultdrive-chat.conf && nginx -s reload'
+cd /opt/vaultdrive-chat && docker compose down          # add -v to delete the database
+docker exec nextcloud-certbot-1 certbot delete --cert-name vaultdrive-chat
+# Keycloak: delete client vaultdrive-chat in realm vaultdrive
+```
+
+## Not yet
+
+- Drive hands the chat recovery key to Element (design note, phase 3). Until then a person
+  who signs in on a second browser is asked to verify it or skip.
+- The Chat entry inside Drive and "Share to chat" (phase 2).
+- One space per vaultdrive organization (phase 4); today everyone shares one workspace.

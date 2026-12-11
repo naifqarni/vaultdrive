@@ -1,0 +1,446 @@
+package server
+
+import (
+	"context"
+	"crypto/hmac"
+	"crypto/rand"
+	"crypto/sha256"
+	"database/sql"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"math/big"
+	"net/http"
+	"sort"
+	"strings"
+	"time"
+
+	"github.com/naifqarni/vaultdrive/internal/obs"
+	"github.com/naifqarni/vaultdrive/internal/store"
+)
+
+// Email codes on public links (a vaultdrive extension; Proton has no such
+// feature, so these routes are our own).
+//
+// The owner of a public link can restrict it to a few email addresses. A
+// visitor then has to prove one of them before the server answers anything
+// about the link: the visitor asks for a code, the server mails it through
+// the outbox, and the visitor trades the code for a grant. Only with a grant
+// does /info hand out the SRP challenge and /auth the encrypted share keys.
+//
+// This is access control on top of the end-to-end encryption, not a
+// replacement for it. The key still travels only in the link (or its custom
+// password) and never reaches the server. What the check adds is that a
+// forwarded or leaked link is useless to anyone who cannot read one of the
+// listed mailboxes.
+//
+// Routes:
+//
+//	GET  /drive/urls/{token}/emails             the list (whoever manages the share)
+//	PUT  /drive/urls/{token}/emails             {Emails: [...]}; [] lifts it
+//	GET  /drive/urls/{token}/email-code         {EmailCodeRequired, Verified} for this caller
+//	POST /drive/urls/{token}/email-code         {Email} -> a code by email
+//	POST /drive/urls/{token}/email-code/verify  {Email, Code} -> {VerificationToken}
+//
+// The owner's routes go by the link's token rather than share and URL IDs
+// because a client's sharing dialog holds the link itself.
+//
+// While a link is restricted and the caller has no grant, /info and /auth
+// answer codeEmailCodeRequired with Details {EmailCodeRequired: true}. The
+// grant is a bearer token: the verify call returns it and also sets it as an
+// HttpOnly cookie (emailGrantCookie + token), so the web client's own
+// requests carry it with no change; other clients send it in the header
+// x-vd-link-verification. A grant lasts as long as a link session.
+//
+// A signed-in user passes without a code when one of their own addresses is
+// on the list, and so does whoever manages the share.
+//
+// Limits: codes last 10 minutes and allow 5 wrong tries; a link and address
+// get 5 codes per 15 minutes, a client address 20, a link 100. Asking for a
+// code for an address not on the list answers exactly like a real send, so
+// the list cannot be probed, but nothing is mailed. Every send, refusal,
+// success and failure goes into the owner's audit log.
+const (
+	linkCodeTTL        = 10 * time.Minute
+	linkCodeMaxTries   = 5
+	linkCodeSendsEmail = 5
+	linkCodeSendsIP    = 20
+	linkCodeSendsURL   = 100
+	linkVerifyFailsIP  = 30
+	maxLinkEmails      = 50
+	emailGrantCookie   = "vd-link-"
+	emailGrantHeader   = "x-vd-link-verification"
+
+	// codeEmailCodeRequired is our own code, outside Proton's ranges, so a
+	// client that does not know it shows the message.
+	codeEmailCodeRequired = 200700
+)
+
+var errEmailCodeRequired = &apiError{Status: http.StatusUnprocessableEntity, Code: codeEmailCodeRequired,
+	Message: "This link is restricted. Verify your email address to open it", Details: J{"EmailCodeRequired": true}}
+
+func (s *Server) publicEmailRoutes() {
+	s.handle("GET /drive/urls/{token}/emails", true, s.getURLEmails)
+	s.handle("PUT /drive/urls/{token}/emails", true, s.setURLEmails)
+	s.handle("GET /drive/urls/{token}/email-code", false, s.linkCodeStatus)
+	s.handle("POST /drive/urls/{token}/email-code", false, s.sendLinkCode)
+	s.handle("POST /drive/urls/{token}/email-code/verify", false, s.verifyLinkCode)
+}
+
+// urlEmails lists the addresses a link is restricted to; none means open.
+func urlEmails(q querier, urlID string) ([]string, error) {
+	rows, err := q.Query(`SELECT email FROM share_url_emails WHERE share_url_id=? ORDER BY email`, urlID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []string{}
+	for rows.Next() {
+		var e string
+		if err := rows.Scan(&e); err != nil {
+			return nil, err
+		}
+		out = append(out, e)
+	}
+	return out, rows.Err()
+}
+
+func urlRestricted(q querier, urlID string) (bool, error) {
+	var n int
+	err := q.QueryRow(`SELECT COUNT(*) FROM share_url_emails WHERE share_url_id=?`, urlID).Scan(&n)
+	return n > 0, err
+}
+
+// validEmail is a loose check: one @, something on both sides, no spaces
+// or line breaks, at most 254 bytes.
+func validEmail(e string) bool {
+	at := strings.LastIndexByte(e, '@')
+	return at > 0 && at < len(e)-1 && len(e) <= 254 && !strings.ContainsAny(e, " \t\r\n,;<>\"")
+}
+
+// ownedShareURL loads the link of the path's token for whoever manages its
+// share; anyone else is told it does not exist.
+func (s *Server) ownedShareURL(c *ctx) (*shareURL, error) {
+	u, err := s.getShareURL(`u.token=?`, c.r.PathValue("token"))
+	if err != nil {
+		return nil, err
+	}
+	if _, err := s.manageShare(s.st.DB, c.userID, u.ShareID); err != nil {
+		return nil, errNotFound
+	}
+	return u, nil
+}
+
+func (s *Server) getURLEmails(c *ctx) (J, error) {
+	u, err := s.ownedShareURL(c)
+	if err != nil {
+		return nil, err
+	}
+	emails, err := urlEmails(s.st.DB, u.ID)
+	if err != nil {
+		return nil, err
+	}
+	return J{"Emails": emails, "Available": s.cfg.Mailer != nil}, nil
+}
+
+func (s *Server) setURLEmails(c *ctx) (J, error) {
+	var req struct{ Emails []string }
+	if err := c.body(&req); err != nil {
+		return nil, err
+	}
+	u, err := s.ownedShareURL(c)
+	if err != nil {
+		return nil, err
+	}
+	set := map[string]bool{}
+	for _, e := range req.Emails {
+		e = normEmail(e)
+		if !validEmail(e) {
+			return nil, errf(422, codeInvalidValue, "Invalid email address: "+e)
+		}
+		set[e] = true
+	}
+	if len(set) > maxLinkEmails {
+		return nil, errf(422, codeInvalidValue, fmt.Sprintf("A link can be restricted to at most %d addresses", maxLinkEmails))
+	}
+	if len(set) > 0 && s.cfg.Mailer == nil {
+		return nil, errf(422, codeNotAllowed, "Email codes need a mail server; ask your administrator to set one up")
+	}
+	emails := make([]string, 0, len(set))
+	for e := range set {
+		emails = append(emails, e)
+	}
+	sort.Strings(emails)
+	err = s.st.TxContext(c.Context(), func(tx *sql.Tx) error {
+		if _, err := tx.Exec(`DELETE FROM share_url_emails WHERE share_url_id=?`, u.ID); err != nil {
+			return err
+		}
+		now := store.Now()
+		for _, e := range emails {
+			if _, err := tx.Exec(`INSERT INTO share_url_emails(share_url_id,email,created) VALUES(?,?,?)`, u.ID, e, now); err != nil {
+				return err
+			}
+		}
+		if len(emails) == 0 {
+			// Lifted: grants and codes have nothing left to guard.
+			if _, err := tx.Exec(`DELETE FROM share_url_codes WHERE share_url_id=?`, u.ID); err != nil {
+				return err
+			}
+			_, err := tx.Exec(`DELETE FROM share_url_grants WHERE share_url_id=?`, u.ID)
+			return err
+		}
+		// Addresses taken off the list lose their codes, grants and open
+		// sessions, and so do sessions opened before the link was
+		// restricted. Such sessions stay and answer 2501, as after a
+		// password change (public.go).
+		in := strings.TrimSuffix(strings.Repeat("?,", len(emails)), ",")
+		args := []any{u.ID}
+		for _, e := range emails {
+			args = append(args, e)
+		}
+		for _, q := range []string{
+			`DELETE FROM share_url_codes WHERE share_url_id=? AND email NOT IN (` + in + `)`,
+			`DELETE FROM share_url_grants WHERE share_url_id=? AND email NOT IN (` + in + `)`,
+			`UPDATE public_sessions SET share_url_id='' WHERE share_url_id=? AND email NOT IN (` + in + `)`,
+		} {
+			if _, err := tx.Exec(q, args...); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	s.auditLink(c, u, "drive.public_link_emails_change", fmt.Sprintf("emails=%d", len(emails)))
+	return J{"Emails": emails, "Available": s.cfg.Mailer != nil}, nil
+}
+
+// linkCodeStatus tells a visitor's client whether to ask for an email code
+// before opening the link.
+func (s *Server) linkCodeStatus(c *ctx) (J, error) {
+	u, err := s.publicURLByToken(c.r.PathValue("token"))
+	if err != nil {
+		return nil, err
+	}
+	restricted, err := urlRestricted(s.st.DB, u.ID)
+	if err != nil {
+		return nil, err
+	}
+	_, gateErr := s.emailGate(c, u)
+	if gateErr != nil && !errors.Is(gateErr, errEmailCodeRequired) {
+		return nil, gateErr
+	}
+	return J{"EmailCodeRequired": restricted, "Verified": restricted && gateErr == nil}, nil
+}
+
+func (s *Server) linkCodeHash(urlID, email, code string) string {
+	m := hmac.New(sha256.New, s.secret)
+	m.Write([]byte("link-code\x00" + urlID + "\x00" + email + "\x00" + strings.TrimSpace(code)))
+	return hex.EncodeToString(m.Sum(nil))
+}
+
+// auditLink records a step on a restricted link in the audit log of the
+// link owner's organization. Visitors have no account, so their events have
+// no actor; the target names the link and the address typed (for the
+// owner's change, the number of addresses).
+func (s *Server) auditLink(c *ctx, u *shareURL, action, detail string) {
+	ctx := context.WithoutCancel(c.Context())
+	var tenant string
+	if err := s.st.DB.QueryRowContext(ctx, `SELECT us.tenant_id FROM shares sh JOIN volumes v ON v.id=sh.volume_id
+		JOIN users us ON us.id=v.user_id WHERE sh.id=?`, u.ShareID).Scan(&tenant); err != nil {
+		s.log.Error("audit: link tenant", "err", err, "action", action)
+		return
+	}
+	if _, err := s.st.DB.ExecContext(ctx, `INSERT INTO audit_events(tenant_id,time,actor_user,actor_session,action,target,client_ip,request_id)
+		VALUES(?,?,?,?,?,?,?,?)`, tenant, store.Now(), c.userID, c.uid, action, "shareID="+u.ShareID+",urlID="+u.ID+","+detail,
+		s.clientIP(c.r), obs.RequestID(c.Context())); err != nil {
+		s.log.Error("audit: insert", "err", err, "action", action)
+	}
+}
+
+// sendLinkCode serves POST /drive/urls/{token}/email-code.
+func (s *Server) sendLinkCode(c *ctx) (J, error) {
+	var req struct{ Email string }
+	if err := c.body(&req); err != nil {
+		return nil, err
+	}
+	u, err := s.publicURLByToken(c.r.PathValue("token"))
+	if err != nil {
+		return nil, err
+	}
+	email := normEmail(req.Email)
+	if !validEmail(email) {
+		return nil, errf(422, codeInvalidValue, "Enter a valid email address")
+	}
+	emails, err := urlEmails(s.st.DB, u.ID)
+	if err != nil {
+		return nil, err
+	}
+	if len(emails) == 0 {
+		return nil, errf(422, codeNotAllowed, "This link does not need an email code")
+	}
+	keys := []failLimit{
+		{"linkcode:" + u.ID + ":" + email, linkCodeSendsEmail},
+		{"linkcode-ip:" + s.clientIP(c.r), linkCodeSendsIP},
+		{"linkcode-url:" + u.ID, linkCodeSendsURL},
+	}
+	if s.limited(keys) {
+		return nil, errf(422, codeTooManyAttempts, "Too many codes requested. Please try again later")
+	}
+	s.failedAll(keys)
+	answer := J{"ExpiresIn": int(linkCodeTTL.Seconds())}
+	listed := false
+	for _, e := range emails {
+		listed = listed || e == email
+	}
+	if !listed || !s.mailable(c, email) {
+		// The same answer as a real send, so the list cannot be probed.
+		s.auditLink(c, u, "drive.public_link_code_refused", "email="+email)
+		return answer, nil
+	}
+	n, err := rand.Int(rand.Reader, big.NewInt(1000000))
+	if err != nil {
+		return nil, err
+	}
+	code := fmt.Sprintf("%06d", n.Int64())
+	if _, err := s.st.DB.ExecContext(c.Context(), `INSERT INTO share_url_codes(share_url_id,email,code_hash,expires,tries) VALUES(?,?,?,?,0)
+		ON CONFLICT(share_url_id,email) DO UPDATE SET code_hash=excluded.code_hash, expires=excluded.expires, tries=0`,
+		u.ID, email, s.linkCodeHash(u.ID, email, code), s.now().Add(linkCodeTTL).Unix()); err != nil {
+		return nil, err
+	}
+	brand := s.brand()
+	s.queueMail(mailLinkCode, email, fmt.Sprintf("Your %s code to open a shared link: %s", brand, code), fmt.Sprintf(
+		"Someone shared a link with you on %s that is restricted to your email address.\n\nYour code is:\n\n    %s\n\n"+
+			"Enter it on the link's page to open it. It expires in 10 minutes.\n\nIf you did not ask for this, ignore this email.\n",
+		brand, code))
+	s.auditLink(c, u, "drive.public_link_code_sent", "email="+email)
+	return answer, nil
+}
+
+// verifyLinkCode serves POST /drive/urls/{token}/email-code/verify.
+func (s *Server) verifyLinkCode(c *ctx) (J, error) {
+	var req struct{ Email, Code string }
+	if err := c.body(&req); err != nil {
+		return nil, err
+	}
+	u, err := s.publicURLByToken(c.r.PathValue("token"))
+	if err != nil {
+		return nil, err
+	}
+	email := normEmail(req.Email)
+	ipKey := []failLimit{{"linkverify-ip:" + s.clientIP(c.r), linkVerifyFailsIP}}
+	if s.limited(ipKey) {
+		return nil, errf(422, codeTooManyAttempts, "Too many wrong codes. Please try again later")
+	}
+	wrong := errf(422, codeInvalidValue, "Invalid or expired code")
+	var hash string
+	var expires int64
+	var tries int
+	err = s.st.DB.QueryRowContext(c.Context(), `SELECT code_hash, expires, tries FROM share_url_codes WHERE share_url_id=? AND email=?`,
+		u.ID, email).Scan(&hash, &expires, &tries)
+	if errors.Is(err, sql.ErrNoRows) {
+		s.failedAll(ipKey)
+		s.auditLink(c, u, "drive.public_link_code_failed", "email="+email)
+		return nil, wrong
+	}
+	if err != nil {
+		return nil, err
+	}
+	if expires < s.now().Unix() || tries >= linkCodeMaxTries {
+		s.st.DB.ExecContext(c.Context(), `DELETE FROM share_url_codes WHERE share_url_id=? AND email=?`, u.ID, email)
+		s.failedAll(ipKey)
+		s.auditLink(c, u, "drive.public_link_code_failed", "email="+email)
+		return nil, wrong
+	}
+	if !hmac.Equal([]byte(hash), []byte(s.linkCodeHash(u.ID, email, req.Code))) {
+		// Counted in the row, so that every node sees the same tries.
+		s.st.DB.ExecContext(c.Context(), `UPDATE share_url_codes SET tries=tries+1 WHERE share_url_id=? AND email=?`, u.ID, email)
+		s.failedAll(ipKey)
+		s.auditLink(c, u, "drive.public_link_code_failed", "email="+email)
+		return nil, wrong
+	}
+	grant := newToken()
+	expiresAt := s.now().Add(publicSessionTTL)
+	err = s.st.TxContext(c.Context(), func(tx *sql.Tx) error {
+		// Spend the code; a second, concurrent use finds it gone.
+		if err := changed(tx.Exec(`DELETE FROM share_url_codes WHERE share_url_id=? AND email=? AND code_hash=?`, u.ID, email, hash)); err != nil {
+			return wrong
+		}
+		if _, err := tx.Exec(`DELETE FROM share_url_grants WHERE expires<?`, s.now().Unix()); err != nil {
+			return err
+		}
+		_, err := tx.Exec(`INSERT INTO share_url_grants(token_hash,share_url_id,email,expires) VALUES(?,?,?,?)`,
+			hashToken(grant), u.ID, email, expiresAt.Unix())
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	http.SetCookie(c.w, &http.Cookie{Name: emailGrantCookie + u.Token, Value: grant, Path: "/", MaxAge: int(publicSessionTTL.Seconds()),
+		HttpOnly: true, Secure: c.secure(), SameSite: http.SameSiteStrictMode})
+	s.auditLink(c, u, "drive.public_link_code_verified", "email="+email)
+	return J{"VerificationToken": grant, "Email": email, "ExpiresIn": int(publicSessionTTL.Seconds())}, nil
+}
+
+// emailGate lets a caller through to a link: always when the link is not
+// restricted, otherwise with a grant for it, or as a signed-in user with a
+// listed address or who manages the share. It returns the verified address
+// ("" when none was needed or the caller is a user).
+func (s *Server) emailGate(c *ctx, u *shareURL) (string, error) {
+	restricted, err := urlRestricted(s.st.DB, u.ID)
+	if err != nil || !restricted {
+		return "", err
+	}
+	grant := c.r.Header.Get(emailGrantHeader)
+	if grant == "" {
+		if ck, err := c.r.Cookie(emailGrantCookie + u.Token); err == nil {
+			grant = ck.Value
+		}
+	}
+	if grant != "" {
+		var email string
+		err := s.st.DB.QueryRowContext(c.Context(), `SELECT g.email FROM share_url_grants g JOIN share_url_emails e
+			ON e.share_url_id=g.share_url_id AND e.email=g.email WHERE g.token_hash=? AND g.share_url_id=? AND g.expires>=?`,
+			hashToken(grant), u.ID, s.now().Unix()).Scan(&email)
+		if err == nil {
+			return email, nil
+		}
+		if !errors.Is(err, sql.ErrNoRows) {
+			return "", err
+		}
+	}
+	userID := c.userID
+	if userID == "" && c.publicURL == "" {
+		cc := &ctx{s: s, w: c.w, r: c.r}
+		if s.authenticate(cc) == nil {
+			userID = cc.userID
+		}
+	}
+	if userID != "" && s.userPassesGate(userID, u) {
+		return "", nil
+	}
+	return "", errEmailCodeRequired
+}
+
+// userPassesGate reports whether a signed-in user may open a restricted
+// link without a code.
+func (s *Server) userPassesGate(userID string, u *shareURL) bool {
+	if _, err := s.manageShare(s.st.DB, userID, u.ShareID); err == nil {
+		return true
+	}
+	var n int
+	err := s.st.DB.QueryRow(`SELECT COUNT(*) FROM addresses a JOIN share_url_emails e ON e.email=LOWER(a.email)
+		WHERE a.user_id=? AND e.share_url_id=?`, userID, u.ID).Scan(&n)
+	return err == nil && n > 0
+}
+
+// tokenGate is emailGate for the routes reached by a link's token: a link
+// session already passed it when it was opened; anyone else is checked.
+func (s *Server) tokenGate(c *ctx, u *shareURL) error {
+	if c.publicURL != "" {
+		return nil
+	}
+	_, err := s.emailGate(c, u)
+	return err
+}

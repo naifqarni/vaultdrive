@@ -1,0 +1,74 @@
+package deploy
+
+import (
+	"encoding/json"
+	"os"
+	"regexp"
+	"strings"
+	"testing"
+)
+
+// The chat stack (deploy/chat) must stay closed to other Matrix servers, keep
+// sign-in on Keycloak only, encrypt every room, and only let Drive frame it.
+
+func readChat(t *testing.T, name string) string {
+	t.Helper()
+	b, err := os.ReadFile("chat/" + name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(b)
+}
+
+func TestChatHomeserverIsolated(t *testing.T) {
+	hs := readChat(t, "synapse/homeserver.yaml.in")
+	for _, want := range []string{
+		"federation_domain_whitelist: []",
+		"trusted_key_servers: []",
+		"allow_public_rooms_over_federation: false",
+		"enable_registration: false",
+		"password_config:\n  enabled: false",
+		"encryption_enabled_by_default_for_room_type: all",
+		"- names: [client]",
+	} {
+		if !strings.Contains(hs, want) {
+			t.Errorf("homeserver.yaml.in: missing %q", want)
+		}
+	}
+	if regexp.MustCompile(`names:\s*\[[^\]]*federation`).MatchString(hs) {
+		t.Error("homeserver.yaml.in: a listener serves federation")
+	}
+}
+
+func TestChatGatewayBlocksFederation(t *testing.T) {
+	gw := readChat(t, "gateway/chat.conf.template")
+	for _, path := range []string{"/_matrix/federation", "/_matrix/key", "/.well-known/matrix/server"} {
+		if !regexp.MustCompile(`location \^~ ` + regexp.QuoteMeta(path) + ` \{ return 404; \}`).MatchString(gw) {
+			t.Errorf("gateway: %s is not answered with 404", path)
+		}
+	}
+	if !strings.Contains(gw, "location ~ ^/(_matrix|_synapse/client)") {
+		t.Error("gateway: the client API does not reach Synapse")
+	}
+	if !strings.Contains(gw, "location /_synapse { return 404; }") {
+		t.Error("gateway: /_synapse (the admin API) is not closed")
+	}
+}
+
+func TestChatElementConfig(t *testing.T) {
+	var cfg map[string]any
+	if err := json.Unmarshal([]byte(readChat(t, "element/config.json.in")), &cfg); err != nil {
+		t.Fatalf("config.json.in: %v", err)
+	}
+	if cfg["default_federate"] != false || cfg["disable_custom_urls"] != true || cfg["disable_guests"] != true {
+		t.Error("config.json.in: federation, custom servers or guests are on")
+	}
+	defaults, _ := cfg["setting_defaults"].(map[string]any)
+	if defaults["UIFeature.registration"] != false {
+		t.Error("config.json.in: Element offers registration")
+	}
+	ng := readChat(t, "element/nginx.conf")
+	if n := strings.Count(ng, "frame-ancestors 'self' @DRIVE_URL@"); n < 5 {
+		t.Errorf("element/nginx.conf: frame-ancestors set in %d places, want every location", n)
+	}
+}

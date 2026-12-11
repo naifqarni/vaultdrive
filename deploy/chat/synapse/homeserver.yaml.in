@@ -1,0 +1,116 @@
+# vaultdrive Chat: Synapse homeserver. Rendered into data/homeserver.yaml by
+# deploy/chat/scripts/render.sh from the values in .env; never edit the copy.
+#
+# One server, one host name (@CHAT_HOST@), no federation. Sign-in only through
+# the vaultdrive Keycloak realm. Every room is end-to-end encrypted.
+
+server_name: "@CHAT_HOST@"
+public_baseurl: "@CHAT_URL@/"
+pid_file: /data/homeserver.pid
+signing_key_path: /data/signing.key
+media_store_path: /data/media
+report_stats: false
+serve_server_wellknown: false
+web_client_location: "@CHAT_URL@/"
+
+listeners:
+  # Client API and the SSO callback only. No federation listener.
+  - port: 8008
+    bind_addresses: ["0.0.0.0"]
+    type: http
+    tls: false
+    x_forwarded: true
+    resources:
+      - names: [client]
+        compress: false
+
+database:
+  name: psycopg2
+  args:
+    host: @DB_HOST@
+    port: @DB_PORT@
+    user: synapse
+    password: "@DB_PASSWORD@"
+    dbname: synapse
+    cp_min: 1
+    cp_max: 4
+
+log_config: "@LOG_CONFIG@"
+
+# Isolation: talk to no other Matrix server, and publish nothing to them.
+federation_domain_whitelist: []
+allow_public_rooms_over_federation: false
+allow_public_rooms_without_auth: false
+trusted_key_servers: []
+suppress_key_server_warning: true
+url_preview_enabled: false
+limit_profile_requests_to_users_who_share_rooms: true
+require_auth_for_profile_requests: true
+
+# Accounts come from Keycloak only.
+enable_registration: false
+registration_shared_secret: "@REGISTRATION_SECRET@"
+password_config:
+  enabled: false
+enable_3pid_changes: false
+enable_set_displayname: false
+enable_set_avatar_url: true
+
+macaroon_secret_key: "@MACAROON_SECRET@"
+form_secret: "@FORM_SECRET@"
+
+oidc_providers:
+  - idp_id: vaultdrive
+    idp_name: "vaultdrive"
+    issuer: "@OIDC_ISSUER@"
+    client_id: "@OIDC_CLIENT_ID@"
+    client_secret: "@OIDC_CLIENT_SECRET@"
+    scopes: ["openid", "profile", "email"]
+    skip_verification: @OIDC_SKIP_VERIFICATION@
+    allow_existing_users: true
+    enable_registration: true
+    user_mapping_provider:
+      config:
+        localpart_template: "{{ user.preferred_username }}"
+        display_name_template: "{{ user.name or user.preferred_username }}"
+        email_template: "{{ user.email }}"
+        confirm_localpart: false
+
+sso:
+  client_whitelist:
+    - "@CHAT_URL@/"
+  update_profile_information: true
+
+# Everyone lands in the workspace space and its #general channel.
+auto_join_rooms:
+  - "#vaultdrive:@CHAT_HOST@"
+  - "#general:@CHAT_HOST@"
+autocreate_auto_join_rooms: false
+auto_join_rooms_for_guests: false
+
+# End-to-end encryption everywhere, DMs and channels alike.
+encryption_enabled_by_default_for_room_type: all
+default_room_version: "11"
+
+user_directory:
+  enabled: true
+  search_all_users: true
+  prefer_local_users: true
+
+presence:
+  enabled: true
+
+# Sign-in limits sized for a team behind one office address, not the public.
+rc_login:
+  address: { per_second: 0.5, burst_count: 20 }
+  account: { per_second: 0.5, burst_count: 20 }
+  failed_attempts: { per_second: 0.2, burst_count: 10 }
+
+max_upload_size: 50M
+media_retention:
+  remote_media_lifetime: 14d
+
+# The box is memory-tight: small caches.
+caches:
+  global_factor: 0.5
+event_cache_size: 5K
