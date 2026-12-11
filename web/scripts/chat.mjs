@@ -39,6 +39,17 @@ const patch = (file, from, to, what) => {
 
 copyFileSync(join(here, '../chat/ChatContainer.tsx'), join(app, 'containers/ChatContainer.tsx'));
 copyFileSync(join(here, '../chat/chatOrigin.ts'), join(app, 'containers/chatOrigin.ts'));
+copyFileSync(join(here, '../chat/ChatShareModal.tsx'), join(app, 'containers/ChatShareModal.tsx'));
+
+// A Drive item shared in Conversations is posted as one link for the whole room
+// (/<volume>/<link>?invitation=chat), so each person's own pending invitation to that item
+// is the one to accept, whatever its ID.
+patch(
+    'containers/useRedirectOrAcceptInvitation.ts',
+    'if (splitInvitationUid(invitation.uid).invitationId !== invitationId) {',
+    'if (\n                            splitInvitationUid(invitation.uid).invitationId !== invitationId &&\n                            !(invitationId === \'chat\' && invitation.node.uid === nodeUid)\n                        ) {',
+    'accept the invitation of a link shared in Conversations'
+);
 
 patch(
     'containers/MainContainer.tsx',

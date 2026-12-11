@@ -262,6 +262,11 @@ func (s *Server) publicWatermark(c *ctx) (J, error) {
 	if err != nil {
 		return nil, err
 	}
+	// A link restricted to email addresses tells nothing, and records
+	// nothing, for a visitor who has not proved one (public_email.go).
+	if err := s.visitorGate(c, u); err != nil {
+		return nil, err
+	}
 	link, err := s.publicLinkIn(c.db(), u, c.r.URL.Query().Get("LinkID"))
 	if err != nil {
 		return nil, err
@@ -353,6 +358,9 @@ func (s *Server) publicWatermarkEvent(c *ctx) (J, error) {
 	}
 	u, err := s.publicURLByToken(c, c.r.PathValue("token"))
 	if err != nil {
+		return nil, err
+	}
+	if err := s.visitorGate(c, u); err != nil {
 		return nil, err
 	}
 	link, err := s.publicLinkIn(c.db(), u, req.LinkID)

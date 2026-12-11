@@ -1,6 +1,6 @@
 :root {
   --fg: #1d1d1f; --muted: #6e6e73; --line: #e5e5ea; --bg: #fff; --soft: #f5f5f7;
-  --accent: #2563eb; --danger: #d70015; --ok: #1f8a3b;
+  --accent: #2f64d6; --danger: #d70015; --ok: #1f8a3b;
   color-scheme: light dark;
 }
 @media (prefers-color-scheme: dark) {

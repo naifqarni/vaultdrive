@@ -64,6 +64,15 @@ kc update realms/vaultdrive -s resetPasswordAllowed=true
 
 Or in the admin console: realm vaultdrive, Realm settings, Login, Forgot password on. Leave it
 off while the realm cannot send email: the link would promise a mail that never arrives.
+## Backup and restore
+
+```sh
+./scripts/backup.sh /root/backups/chat/$(date -u +%Y%m%dT%H%M%SZ)   # database, data/, .env
+./scripts/restore.sh /root/backups/chat/<that dir> [-replace]
+```
+
+The runbook, a test restore beside the live stack and restore times are in
+[docs/backup-drill.md](../../docs/backup-drill.md).
 
 ## Test
 
