@@ -230,11 +230,13 @@ func (s *Server) organizationJSON(userID string) (J, error) {
 	if err := s.st.DB.QueryRow(`SELECT name, private_key IS NOT NULL FROM organizations WHERE id=?`, m.id).Scan(&name, &hasKey); err != nil {
 		return nil, err
 	}
-	var members, addresses, assigned int64
-	if err := s.st.DB.QueryRow(`SELECT COUNT(*), COALESCE(SUM(u.max_space),0) FROM org_members m LEFT JOIN users u ON u.id=m.user_id
-		WHERE m.org_id=?`, m.id).Scan(&members, &assigned); err != nil {
+	// The Account app offers a user the storage the pool has left
+	// (MaxSpace - AssignedSpace), so this is what checkOrgCapacity counts.
+	members, assigned, err := orgAssignedSpace(s.st.DB, m.id, noMember)
+	if err != nil {
 		return nil, err
 	}
+	var addresses int64
 	if err := s.st.DB.QueryRow(`SELECT COUNT(*) FROM addresses a JOIN org_members m ON m.user_id=a.user_id WHERE m.org_id=?`, m.id).Scan(&addresses); err != nil {
 		return nil, err
 	}

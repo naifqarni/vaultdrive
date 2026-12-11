@@ -782,16 +782,10 @@ func (s *Server) checkOrgCapacity(tx *sql.Tx, orgID string, maxSpace int64, exce
 	if maxSpace < 0 {
 		return errf(http.StatusUnprocessableEntity, codeInvalidValue, "Invalid storage")
 	}
-	var members, assigned int64
-	if err := tx.QueryRow(`SELECT COUNT(*), COALESCE(SUM(COALESCE(u.max_space, m.invite_max_space, 0)),0) FROM org_members m
-		LEFT JOIN users u ON u.id=m.user_id WHERE m.org_id=? AND m.id<>?`, orgID, exceptMember).Scan(&members, &assigned); err != nil {
+	members, assigned, err := orgAssignedSpace(tx, orgID, exceptMember)
+	if err != nil {
 		return err
 	}
-	var drives int64
-	if err := tx.QueryRow(`SELECT COALESCE(SUM(max_space),0) FROM volumes WHERE org_id=? AND state=1`, orgID).Scan(&drives); err != nil {
-		return err
-	}
-	assigned += drives
 	if exceptMember == "" && members >= p.MaxMembers {
 		return errf(http.StatusUnprocessableEntity, codeNotAllowed, "The organization has no users left")
 	}
@@ -799,6 +793,21 @@ func (s *Server) checkOrgCapacity(tx *sql.Tx, orgID string, maxSpace int64, exce
 		return errf(http.StatusUnprocessableEntity, codeNotAllowed, "Not enough storage left in the organization")
 	}
 	return nil
+}
+
+// orgAssignedSpace counts an organization's members, but exceptMember, and
+// the storage given out of its pool: to its members, to the invitations
+// they have not accepted yet, and to its shared drives.
+func orgAssignedSpace(q querier, orgID, exceptMember string) (members, assigned int64, err error) {
+	if err := q.QueryRow(`SELECT COUNT(*), COALESCE(SUM(COALESCE(u.max_space, m.invite_max_space, 0)),0) FROM org_members m
+		LEFT JOIN users u ON u.id=m.user_id WHERE m.org_id=? AND m.id<>?`, orgID, exceptMember).Scan(&members, &assigned); err != nil {
+		return 0, 0, err
+	}
+	var drives int64
+	if err := q.QueryRow(`SELECT COALESCE(SUM(max_space),0) FROM volumes WHERE org_id=? AND state=1`, orgID).Scan(&drives); err != nil {
+		return 0, 0, err
+	}
+	return members, assigned + drives, nil
 }
 
 func nullIfEmpty(s string) any {
