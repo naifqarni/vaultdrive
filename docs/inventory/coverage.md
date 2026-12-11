@@ -11,18 +11,18 @@ Each client's route list is a `docs/inventory/<client>-api.txt` file. Routes are
 | SDK and CLI | 211 | 204 (96%) | 187 (88%) | 2 |
 | Android | 202 | 201 (99%) | 188 (93%) | 12 |
 | Apple | 170 | 170 (100%) | 162 (95%) | 8 |
-| Calendar web | 63 | 15 (23%) | 15 (23%) | 0 |
+| Calendar web | 63 | 56 (88%) | 48 (76%) | 8 |
 | Docs | 35 | 34 (97%) | 34 (97%) | 0 |
 | Web | 287 | 287 (100%) | 278 (96%) | 9 |
 | Windows | 74 | 74 (100%) | 74 (100%) | 0 |
-| **All clients (distinct routes)** | 586 | 529 (90%) | 492 (83%) | 21 |
+| **All clients (distinct routes)** | 586 | 570 (97%) | 525 (89%) | 29 |
 
 **By feature area (all clients)**
 
 | Area | Routes | Implemented | Contract-tested | Refused on purpose |
 |---|---:|---:|---:|---:|
 | Account (login, keys, sessions) | 162 | 160 (98%) | 155 (95%) | 4 |
-| Calendar | 63 | 15 (23%) | 15 (23%) | 0 |
+| Calendar | 63 | 56 (88%) | 48 (76%) | 8 |
 | Computers (sync devices) | 5 | 5 (100%) | 5 (100%) | 0 |
 | Docs (documents, comments, real-time) | 32 | 32 (100%) | 32 (100%) | 0 |
 | Events | 5 | 5 (100%) | 5 (100%) | 0 |
@@ -207,17 +207,17 @@ Each client's route list is a `docs/inventory/<client>-api.txt` file. Routes are
 | `GET /calendar/v1` | Calendar | Calendar web | yes | yes | – |
 | `POST /calendar/v1` | Calendar | Calendar web | yes | yes | – |
 | `GET /calendar/v1/booking` | Calendar | Calendar web | yes | yes | – |
-| `POST /calendar/v1/booking` | Calendar | Calendar web | – | – | – |
-| `GET /calendar/v1/booking/external/{bookingUID}` | Calendar | Calendar web | – | – | – |
-| `GET /calendar/v1/booking/external/{bookingUID}/next-slot` | Calendar | Calendar web | – | – | – |
-| `POST /calendar/v1/booking/external/{bookingUID}/slots/{slotID}/confirm` | Calendar | Calendar web | – | – | – |
-| `GET /calendar/v1/booking/{bookingUID}` | Calendar | Calendar web | – | – | – |
-| `PUT /calendar/v1/booking/{bookingUID}` | Calendar | Calendar web | – | – | – |
-| `DELETE /calendar/v1/booking/{bookingUID}` | Calendar | Calendar web | – | – | – |
+| `POST /calendar/v1/booking` | Calendar | Calendar web | yes | – | yes |
+| `GET /calendar/v1/booking/external/{bookingUID}` | Calendar | Calendar web | yes | – | yes |
+| `GET /calendar/v1/booking/external/{bookingUID}/next-slot` | Calendar | Calendar web | yes | – | yes |
+| `POST /calendar/v1/booking/external/{bookingUID}/slots/{slotID}/confirm` | Calendar | Calendar web | yes | – | yes |
+| `GET /calendar/v1/booking/{bookingUID}` | Calendar | Calendar web | yes | – | yes |
+| `PUT /calendar/v1/booking/{bookingUID}` | Calendar | Calendar web | yes | – | yes |
+| `DELETE /calendar/v1/booking/{bookingUID}` | Calendar | Calendar web | yes | – | yes |
 | `GET /calendar/v1/directory` | Calendar | Calendar web | yes | yes | – |
 | `GET /calendar/v1/events` | Calendar | Calendar web | yes | yes | – |
 | `GET /calendar/v1/invitations` | Calendar | Calendar web | yes | yes | – |
-| `POST /calendar/v1/keys/reset` | Calendar | Calendar web | – | – | – |
+| `POST /calendar/v1/keys/reset` | Calendar | Calendar web | yes | yes | – |
 | `POST /calendar/v1/subscription/validate` | Calendar | Calendar web | – | – | – |
 | `GET /calendar/v1/timezones` | Calendar | Calendar web | yes | yes | – |
 | `GET /calendar/v1/user-settings` | Calendar | Calendar web | yes | yes | – |
@@ -226,45 +226,45 @@ Each client's route list is a `docs/inventory/<client>-api.txt` file. Routes are
 | `GET /calendar/v1/vtimezones` | Calendar | Calendar web | yes | yes | – |
 | `GET /calendar/v1/{calendarID}` | Calendar | Calendar web | yes | yes | – |
 | `DELETE /calendar/v1/{calendarID}` | Calendar | Calendar web | yes | yes | – |
-| `GET /calendar/v1/{calendarID}/alarms` | Calendar | Calendar web | – | – | – |
-| `GET /calendar/v1/{calendarID}/events` | Calendar | Calendar web | – | – | – |
-| `GET /calendar/v1/{calendarID}/events/count` | Calendar | Calendar web | – | – | – |
-| `GET /calendar/v1/{calendarID}/events/ids` | Calendar | Calendar web | – | – | – |
-| `PUT /calendar/v1/{calendarID}/events/sync` | Calendar | Calendar web | – | – | – |
-| `GET /calendar/v1/{calendarID}/events/{eventID}` | Calendar | Calendar web | – | – | – |
-| `PUT /calendar/v1/{calendarID}/events/{eventID}/attendee_delete_single_edit` | Calendar | Calendar web | – | – | – |
-| `GET /calendar/v1/{calendarID}/events/{eventID}/attendees` | Calendar | Calendar web | – | – | – |
-| `PUT /calendar/v1/{calendarID}/events/{eventID}/attendees/{attendeeID}` | Calendar | Calendar web | – | – | – |
-| `PUT /calendar/v1/{calendarID}/events/{eventID}/personal` | Calendar | Calendar web | – | – | – |
-| `PUT /calendar/v1/{calendarID}/events/{eventID}/upgrade` | Calendar | Calendar web | – | – | – |
-| `GET /calendar/v1/{calendarID}/invitations` | Calendar | Calendar web | – | – | – |
-| `PUT /calendar/v1/{calendarID}/invitations/{addressID}/accept` | Calendar | Calendar web | – | – | – |
+| `GET /calendar/v1/{calendarID}/alarms` | Calendar | Calendar web | yes | yes | – |
+| `GET /calendar/v1/{calendarID}/events` | Calendar | Calendar web | yes | yes | – |
+| `GET /calendar/v1/{calendarID}/events/count` | Calendar | Calendar web | yes | yes | – |
+| `GET /calendar/v1/{calendarID}/events/ids` | Calendar | Calendar web | yes | yes | – |
+| `PUT /calendar/v1/{calendarID}/events/sync` | Calendar | Calendar web | yes | yes | – |
+| `GET /calendar/v1/{calendarID}/events/{eventID}` | Calendar | Calendar web | yes | yes | – |
+| `PUT /calendar/v1/{calendarID}/events/{eventID}/attendee_delete_single_edit` | Calendar | Calendar web | yes | yes | – |
+| `GET /calendar/v1/{calendarID}/events/{eventID}/attendees` | Calendar | Calendar web | yes | yes | – |
+| `PUT /calendar/v1/{calendarID}/events/{eventID}/attendees/{attendeeID}` | Calendar | Calendar web | yes | yes | – |
+| `PUT /calendar/v1/{calendarID}/events/{eventID}/personal` | Calendar | Calendar web | yes | yes | – |
+| `PUT /calendar/v1/{calendarID}/events/{eventID}/upgrade` | Calendar | Calendar web | yes | yes | – |
+| `GET /calendar/v1/{calendarID}/invitations` | Calendar | Calendar web | yes | yes | – |
+| `PUT /calendar/v1/{calendarID}/invitations/{addressID}/accept` | Calendar | Calendar web | yes | yes | – |
 | `POST /calendar/v1/{calendarID}/invitations/{addressID}/join` | Calendar | Calendar web | – | – | – |
-| `PUT /calendar/v1/{calendarID}/invitations/{addressID}/reject` | Calendar | Calendar web | – | – | – |
-| `GET /calendar/v1/{calendarID}/invitations/{invitationID}` | Calendar | Calendar web | – | – | – |
-| `PUT /calendar/v1/{calendarID}/invitations/{invitationID}` | Calendar | Calendar web | – | – | – |
-| `DELETE /calendar/v1/{calendarID}/invitations/{invitationID}` | Calendar | Calendar web | – | – | – |
+| `PUT /calendar/v1/{calendarID}/invitations/{addressID}/reject` | Calendar | Calendar web | yes | yes | – |
+| `GET /calendar/v1/{calendarID}/invitations/{invitationID}` | Calendar | Calendar web | yes | yes | – |
+| `PUT /calendar/v1/{calendarID}/invitations/{invitationID}` | Calendar | Calendar web | yes | yes | – |
+| `DELETE /calendar/v1/{calendarID}/invitations/{invitationID}` | Calendar | Calendar web | yes | yes | – |
 | `POST /calendar/v1/{calendarID}/keys` | Calendar | Calendar web | yes | yes | – |
-| `GET /calendar/v1/{calendarID}/keys/all` | Calendar | Calendar web | – | – | – |
-| `PUT /calendar/v1/{calendarID}/keys/{keyID}` | Calendar | Calendar web | – | – | – |
+| `GET /calendar/v1/{calendarID}/keys/all` | Calendar | Calendar web | yes | yes | – |
+| `PUT /calendar/v1/{calendarID}/keys/{keyID}` | Calendar | Calendar web | yes | yes | – |
 | `DELETE /calendar/v1/{calendarID}/managed` | Calendar | Calendar web | – | – | – |
-| `GET /calendar/v1/{calendarID}/members` | Calendar | Calendar web | – | – | – |
-| `POST /calendar/v1/{calendarID}/members` | Calendar | Calendar web | – | – | – |
-| `GET /calendar/v1/{calendarID}/members/all` | Calendar | Calendar web | – | – | – |
-| `PUT /calendar/v1/{calendarID}/members/{memberID}` | Calendar | Calendar web | – | – | – |
-| `DELETE /calendar/v1/{calendarID}/members/{memberID}` | Calendar | Calendar web | – | – | – |
-| `PUT /calendar/v1/{calendarID}/members/{memberID}/permission` | Calendar | Calendar web | – | – | – |
-| `GET /calendar/v1/{calendarID}/modelevents/latest` | Calendar | Calendar web | – | – | – |
-| `GET /calendar/v1/{calendarID}/modelevents/{eventID}` | Calendar | Calendar web | – | – | – |
-| `GET /calendar/v1/{calendarID}/passphrases` | Calendar | Calendar web | – | – | – |
-| `PUT /calendar/v1/{calendarID}/settings` | Calendar | Calendar web | – | – | – |
+| `GET /calendar/v1/{calendarID}/members` | Calendar | Calendar web | yes | yes | – |
+| `POST /calendar/v1/{calendarID}/members` | Calendar | Calendar web | yes | yes | – |
+| `GET /calendar/v1/{calendarID}/members/all` | Calendar | Calendar web | yes | yes | – |
+| `PUT /calendar/v1/{calendarID}/members/{memberID}` | Calendar | Calendar web | yes | yes | – |
+| `DELETE /calendar/v1/{calendarID}/members/{memberID}` | Calendar | Calendar web | yes | yes | – |
+| `PUT /calendar/v1/{calendarID}/members/{memberID}/permission` | Calendar | Calendar web | yes | yes | – |
+| `GET /calendar/v1/{calendarID}/modelevents/latest` | Calendar | Calendar web | yes | yes | – |
+| `GET /calendar/v1/{calendarID}/modelevents/{eventID}` | Calendar | Calendar web | yes | yes | – |
+| `GET /calendar/v1/{calendarID}/passphrases` | Calendar | Calendar web | yes | yes | – |
+| `PUT /calendar/v1/{calendarID}/settings` | Calendar | Calendar web | yes | yes | – |
 | `GET /calendar/v1/{calendarID}/subscription` | Calendar | Calendar web | – | – | – |
-| `GET /calendar/v1/{calendarID}/urls` | Calendar | Calendar web | – | – | – |
-| `POST /calendar/v1/{calendarID}/urls` | Calendar | Calendar web | – | – | – |
+| `GET /calendar/v1/{calendarID}/urls` | Calendar | Calendar web | yes | yes | – |
+| `POST /calendar/v1/{calendarID}/urls` | Calendar | Calendar web | yes | – | yes |
 | `PUT /calendar/v1/{calendarID}/urls/{urlID}` | Calendar | Calendar web | – | – | – |
 | `DELETE /calendar/v1/{calendarID}/urls/{urlID}` | Calendar | Calendar web | – | – | – |
-| `GET /calendar/v1/{emailAddress}/busy-schedule` | Calendar | Calendar web | – | – | – |
-| `GET /calendar/v2/{calendarID}/bootstrap` | Calendar | Calendar web | – | – | – |
+| `GET /calendar/v1/{emailAddress}/busy-schedule` | Calendar | Calendar web | yes | yes | – |
+| `GET /calendar/v2/{calendarID}/bootstrap` | Calendar | Calendar web | yes | yes | – |
 | `GET /calendar/v6/events/latest` | Calendar | Calendar web | yes | yes | – |
 | `GET /calendar/v6/events/{eventID}` | Calendar | Calendar web | yes | yes | – |
 | `GET /drive/devices` | Computers (sync devices) | SDK and CLI, Android, Apple, Web, Windows | yes | yes | – |

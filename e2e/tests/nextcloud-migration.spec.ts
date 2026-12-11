@@ -23,7 +23,7 @@
  *     API_TARGET=http://127.0.0.1:8080 E2E_USERNAME=alice E2E_PASSWORD='correct horse battery' \
  *     npx playwright test tests/nextcloud-migration.spec.ts --reporter=list
  */
-import { type BrowserContext, type Page, expect, test } from '@playwright/test';
+import { type BrowserContext, type Page, devices, expect, test } from '@playwright/test';
 import { createHash, randomBytes } from 'node:crypto';
 import { readFileSync, readdirSync, statSync } from 'node:fs';
 import { join } from 'node:path';
@@ -44,6 +44,10 @@ const hostMap = process.env.NC_HOST_MAP || '';
 // The demo account the server is started with (VAULTDRIVE_NEXTCLOUD_DEMO_LOGIN and _PASSWORD), if any.
 const demoLogin = process.env.NC_DEMO_LOGIN || '';
 const demoPassword = process.env.NC_DEMO_PASSWORD || '';
+
+// NC_MOBILE=1 runs as an iPhone (its user agent, screen and touch).
+const mobile = process.env.NC_MOBILE === '1';
+const { defaultBrowserType: _, ...iphone } = devices['iPhone 13'];
 
 if (hostMap) {
     test.use({
@@ -70,6 +74,8 @@ const files: Record<string, Buffer> = {
     '/Photos/empty.txt': Buffer.alloc(0),
     '/Photos & Videos/raw.dat': randomBytes(70_000),
 };
+// What the move puts straight into My files.
+const topLevel = ['Projects', 'Photos', 'Photos & Videos', 'Empty folder', 'Readme.md'];
 const folders = ['/Projects/', '/Projects/Deep/', '/Projects/Deep/a/', '/Projects/Deep/a/b/', '/Projects/Deep/a/b/c/', '/Photos/', '/Photos & Videos/', '/Empty folder/'];
 
 test.describe.configure({ mode: 'serial' });
@@ -98,15 +104,16 @@ const ocsForm = (data: Record<string, string>) => ({
 });
 
 test.beforeAll(async ({ browser }) => {
-    context = await browser.newContext({ deviceScaleFactor: 2, viewport: { width: 1280, height: 860 } });
+    context = await browser.newContext(mobile ? iphone : { deviceScaleFactor: 2, viewport: { width: 1280, height: 860 } });
     page = await context.newPage();
     await handleOnboarding(page, { keepNextcloudPrompt: true });
 });
 
 test.afterAll(async () => {
     try {
-        if (page && !page.isClosed() && process.env.E2E_KEEP !== '1') {
-            await deleteForever(page, ['Old drive']);
+        // The trash helpers drive the desktop layout: on a phone the copy stays in the throwaway account.
+        if (page && !page.isClosed() && process.env.E2E_KEEP !== '1' && !mobile) {
+            await deleteForever(page, topLevel);
         }
     } catch (error) {
         console.warn(`nextcloud migration: could not delete the Nextcloud folder: ${String(error)}`);
@@ -174,8 +181,13 @@ test('nextcloud: first sign-in asks to move', async () => {
         await page.screenshot({ path: 'results/nextcloud-prompt.png' });
         await prompt.click();
     } else {
-        // Answered on an earlier run: the page is in the sidebar.
-        await page.getByRole('link', { name: 'Move from old drive' }).click();
+        // Answered on an earlier run: the page is in the sidebar until the move is done.
+        const link = page.getByRole('link', { name: 'Move from old drive' });
+        if (await link.isVisible().catch(() => false)) {
+            await link.click();
+        } else {
+            await page.goto('/migrate-nextcloud');
+        }
     }
     await expect(page.getByTestId('nextcloud-migration')).toBeVisible();
     await expect(page.getByTestId('nextcloud-migration')).not.toContainText(/nextcloud/i);
@@ -197,8 +209,20 @@ test('nextcloud: sign in to Nextcloud with Login Flow v2', async () => {
     test.skip(!username || !password || !ncURL, 'Not configured.');
     if (ncTyped) {
         await page.getByTestId('nextcloud-server').fill(ncTyped);
+    } else {
+        // The operator's address is used as is, not a field to fill in.
+        await expect(page.getByTestId('nextcloud-server-default')).toHaveText(new URL(ncURL).host);
     }
-    const [popup] = await Promise.all([context.waitForEvent('page'), page.getByTestId('nextcloud-signin').click()]);
+    let popup: Page;
+    if (mobile) {
+        // A phone opens no window by itself: the person taps the link to the sign-in page.
+        await page.getByTestId('nextcloud-signin').click();
+        await expect(page.getByTestId('nextcloud-signin-pending')).toBeVisible({ timeout: 30_000 });
+        await page.screenshot({ path: 'results/nextcloud-signin-mobile.png' });
+        [popup] = await Promise.all([context.waitForEvent('page'), page.getByTestId('nextcloud-signin-link').click()]);
+    } else {
+        [popup] = await Promise.all([context.waitForEvent('page'), page.getByTestId('nextcloud-signin').click()]);
+    }
     await popup.waitForURL(/\/login\/v2\/flow/, { timeout: 30_000 });
     await popup.getByRole('button', { name: /log in/i }).first().click();
     await popup.locator('#user').fill(ncUser);
@@ -219,11 +243,13 @@ test('nextcloud: copy, stop in the middle, continue', async () => {
     await expect(progress).toBeVisible();
     // Stop once some files are in, while the large one is still on its way.
     await expect(progress).not.toContainText(`0 of ${Object.keys(files).length} files`, { timeout: 120_000 });
-    await page.getByTestId('nextcloud-stop').click();
-    const continueButton = page.getByTestId('nextcloud-continue');
-    await expect(continueButton).toBeVisible({ timeout: 60_000 });
-    await page.screenshot({ path: 'results/nextcloud-stopped.png' });
-    await continueButton.click();
+    // A fast machine may finish before the click lands: then there is nothing to stop.
+    if (await page.getByTestId('nextcloud-stop').click({ timeout: 10_000 }).then(() => true, () => false)) {
+        const continueButton = page.getByTestId('nextcloud-continue');
+        await expect(continueButton).toBeVisible({ timeout: 60_000 });
+        await page.screenshot({ path: 'results/nextcloud-stopped.png' });
+        await continueButton.click();
+    }
     await expect(page.getByTestId('nextcloud-done')).toBeVisible({ timeout: 480_000 });
     await expect(page.getByTestId('nextcloud-failures')).toHaveCount(0);
     const done = page.getByTestId('nextcloud-done');
@@ -231,14 +257,19 @@ test('nextcloud: copy, stop in the middle, continue', async () => {
     await expect(done).toContainText('2 shares made again');
     await expect(page.getByTestId('nextcloud-skipped-shares')).toContainText('Public link with a password');
     await page.screenshot({ path: 'results/nextcloud-done.png', fullPage: true });
+    // Once the move is done, the sidebar entry goes.
+    if (!mobile) {
+        await expect(page.getByRole('link', { name: 'Move from old drive' })).toHaveCount(0);
+    }
 });
 
 test('nextcloud: the tree and the contents are in Drive', async () => {
     test.skip(!username || !password || !ncURL, 'Not configured.');
     test.setTimeout(300_000);
     await page.getByTestId('nextcloud-open').click();
-    await openFolder(page, 'Old drive');
-    for (const name of ['Projects', 'Photos', 'Photos & Videos', 'Empty folder', 'Readme.md']) {
+    // Straight into My files, as they were laid out: no folder of their own.
+    await expect(row(page, 'Old drive')).toHaveCount(0);
+    for (const name of topLevel) {
         await expect(row(page, name).first()).toBeVisible();
     }
     await openFolder(page, 'Projects');

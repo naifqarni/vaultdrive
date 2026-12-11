@@ -6,7 +6,7 @@ here=$(cd "$(dirname "$0")/.." && pwd)
 env_file=${1:-$here/.env}
 out=${2:-$here/data/homeserver.yaml}
 set -a; . "$env_file"; set +a
-: "${CHAT_HOST:?}" "${DB_PASSWORD:?}" "${REGISTRATION_SECRET:?}" "${MACAROON_SECRET:?}" "${FORM_SECRET:?}"
+: "${CHAT_HOST:?}" "${DB_PASSWORD:?}" "${REGISTRATION_SECRET:?}" "${MACAROON_SECRET:?}" "${FORM_SECRET:?}" "${CHAT_JWT_SECRET:?}"
 : "${OIDC_ISSUER:?}" "${OIDC_CLIENT_SECRET:?}"
 CHAT_URL=${CHAT_URL:-https://$CHAT_HOST}
 mkdir -p "$(dirname "$out")"
@@ -21,6 +21,7 @@ sed -e "s|@CHAT_HOST@|$(esc "$CHAT_HOST")|g" \
     -e "s|@REGISTRATION_SECRET@|$(esc "$REGISTRATION_SECRET")|g" \
     -e "s|@MACAROON_SECRET@|$(esc "$MACAROON_SECRET")|g" \
     -e "s|@FORM_SECRET@|$(esc "$FORM_SECRET")|g" \
+    -e "s|@CHAT_JWT_SECRET@|$(esc "$CHAT_JWT_SECRET")|g" \
     -e "s|@OIDC_ISSUER@|$(esc "$OIDC_ISSUER")|g" \
     -e "s|@OIDC_CLIENT_ID@|$(esc "${OIDC_CLIENT_ID:-vaultdrive-chat}")|g" \
     -e "s|@OIDC_CLIENT_SECRET@|$(esc "$OIDC_CLIENT_SECRET")|g" \

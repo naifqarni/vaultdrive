@@ -164,6 +164,15 @@ address typed on the sign-in page, Keycloak's login page, the "Join organization
 with a backup password, and Drive; then, on a browser the account has not used, the device
 approval screen and the backup password. The header of the script lists what it needs.
 
+`e2e/scripts/keycloak-org-policies.mjs` checks "require single sign-on" and user provisioning
+the same way, on an organization made by `e2e/tests/org-onboarding.spec.ts`: the owner keeps
+a password and turns provisioning on from the Single sign-on page; a person Keycloak knows
+but the directory does not is refused; provisioned over SCIM they join and open Drive;
+deactivated, their open session ends and they cannot sign in, and reactivated they can; a
+member who had a password is sent to Keycloak, enters the old password once, and from then
+on it is their backup password. It changes the accounts it uses, so each run needs a fresh
+organization.
+
 ### What the organization's administrators see
 
 In the web app, an administrator of the organization opens **Settings,

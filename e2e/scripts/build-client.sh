@@ -52,6 +52,8 @@ if [ -n "${BRAND_DOMAIN:-}" ]; then
 fi
 # The Activity page (web/scripts/activity.mjs).
 node "$here/../web/scripts/activity.mjs" "$src"
+# Chat (web/scripts/chat.mjs).
+node "$here/../web/scripts/chat.mjs" "$src"
 # Watermarks: previews, downloads, sharing and organization settings (web/scripts/watermark.mjs).
 node "$here/../web/scripts/watermark.mjs" "$src"
 # The Shared drives page (web/scripts/shared-drives.mjs).
@@ -68,6 +70,8 @@ node "$here/../web/scripts/org-sso.mjs" "$src"
 node "$here/../web/scripts/teams.mjs" "$src"
 # Email codes on public links (web/scripts/link-email-codes.mjs).
 node "$here/../web/scripts/link-email-codes.mjs" "$src"
+# Encryption and keys stays reachable in the Account app (web/scripts/account-settings.mjs).
+node "$here/../web/scripts/account-settings.mjs" "$src"
 # The production patches web/build.sh also applies: layout fixes, the Files page look, Arabic.
 node "$here/../web/scripts/layout-fixes.mjs" "$src"
 node "$here/../web/scripts/files-look.mjs" "$src"

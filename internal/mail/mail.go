@@ -1,9 +1,12 @@
-// Package mail sends plain-text notification emails over SMTP.
+// Package mail sends email over SMTP.
 //
-// The server's mail is notices: invitations to a share or an organization,
-// sign-up verification codes, activity digests and operator alerts (the
-// first four through the outbox, internal/server/mail_outbox.go). Message
-// bodies never carry file contents or keys; the clients encrypt everything.
+// Most of the server's mail is notices: invitations to a share or an
+// organization, sign-up verification codes, activity digests and operator
+// alerts (the first four through the outbox, internal/server/mail_outbox.go).
+// Their bodies never carry file contents or keys. The one exception is
+// calendar mail (calendar.go): invitations, replies and cancellations a
+// user sends to people outside the server, which carry the event as the
+// user's client chose to reveal it to them.
 package mail
 
 import (
@@ -25,6 +28,14 @@ import (
 // Sender sends one message.
 type Sender interface {
 	Send(ctx context.Context, to, subject, body string) error
+}
+
+// RawSender sends a message that is already a complete RFC 5322 message
+// (headers and MIME body), such as a calendar invitation built by
+// ComposeCalendar. The envelope sender is the sender's own configured
+// address; the message's From header is left as it is.
+type RawSender interface {
+	SendRaw(ctx context.Context, to string, msg []byte) error
 }
 
 // Security is how the SMTP connection is protected.
@@ -93,7 +104,25 @@ func (m *SMTP) Send(ctx context.Context, to, subject, body string) error {
 	if err != nil {
 		return err
 	}
+	return m.deliver(ctx, from.Address, rcpt.Address, msg)
+}
 
+// SendRaw delivers a complete message to one recipient.
+func (m *SMTP) SendRaw(ctx context.Context, to string, msg []byte) error {
+	if err := m.Check(); err != nil {
+		return err
+	}
+	from, _ := mail.ParseAddress(m.From)
+	rcpt, err := mail.ParseAddress(to)
+	if err != nil {
+		return fmt.Errorf("mail: bad recipient %q: %w", to, err)
+	}
+	return m.deliver(ctx, from.Address, rcpt.Address, msg)
+}
+
+// deliver runs one SMTP transaction: envelope from, one recipient, msg.
+func (m *SMTP) deliver(ctx context.Context, from, rcpt string, msg []byte) error {
+	var err error
 	timeout := m.Timeout
 	if timeout == 0 {
 		timeout = 30 * time.Second
@@ -130,10 +159,10 @@ func (m *SMTP) Send(ctx context.Context, to, subject, body string) error {
 			return fmt.Errorf("mail: sign-in: %w", err)
 		}
 	}
-	if err := c.Mail(from.Address); err != nil {
+	if err := c.Mail(from); err != nil {
 		return fmt.Errorf("mail: sender refused: %w", err)
 	}
-	if err := c.Rcpt(rcpt.Address); err != nil {
+	if err := c.Rcpt(rcpt); err != nil {
 		return fmt.Errorf("mail: recipient refused: %w", err)
 	}
 	w, err := c.Data()

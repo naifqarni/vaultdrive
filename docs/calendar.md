@@ -21,6 +21,8 @@ sent (migration `20261210234500_calendar_core.sql`):
 | `calendar_user_settings` | the account's Calendar settings, as changes over the defaults |
 | `calendar_events` | encrypted event cards, with the cleartext the server needs to answer queries: start, end, time zones, full day, RRULE, recurrence ID, exdates, UID |
 | `calendar_model_events` | each calendar's own event loop (`modelevents`) |
+| `calendar_invitations` | invitations to share a calendar with an address hosted here (migration `20261211010000_calendar_sharing.sql`): the invitee's copy of the passphrase, permissions, status (pending, accepted, declined) and expiry |
+| `calendar_event_attendees`, `calendar_shared_events` | an event's attendees and their answers (token, status, answer time, comment), once per `SharedEventID` so that every copy shows them, and which row is the organizer's copy (migration `20261211020000_calendar_attendees.sql`) |
 
 Changes to calendars, members and the Calendar user settings travel on the
 account event loop (`core/v4|v5/events`, fields `Calendars`,
@@ -33,14 +35,104 @@ the calendar's own loop.
 | File | Routes |
 |---|---|
 | `internal/server/calendar.go` | shared helpers: permission bits, the member check (`ctx.calendarMember`), member JSON, the two event loops' writers, hooks |
-| `internal/server/calendar_core.go` | `GET/POST /calendar/v1`, `GET/DELETE /calendar/v1/{id}`, keys, passphrases, `calendar/v2/{id}/bootstrap`, settings, user settings, time zones, booking pages |
+| `internal/server/calendar_core.go` (and `calendar_core_tz.go`) | `GET/POST /calendar/v1`, `GET/DELETE /calendar/v1/{id}`, keys, passphrases, key reset and reactivation, `calendar/v2/{id}/bootstrap`, the caller's settings and own member, user settings, time zones, booking pages |
 | `internal/server/calendar_events.go` | events list, get, count, ids, `events/sync`, recurrence, `modelevents`, `calendar/v6/events` |
+| `internal/server/calendar_sharing.go` | members of a calendar other than the owner, and invitations (`members`, `invitations`, accept, reject). Who may be invited follows Drive sharing: same organization, linked organizations, or personal accounts, within both sharing policies; guests do not share |
+| `internal/server/calendar_attendees.go` | attendees and invitations between accounts (`events/{id}/attendees`, `upgrade`, `attendee_delete_single_edit`, `personal`, `GET /calendar/v1/events`, `core/v4/addresses/canonical`); see below |
 | `internal/server/calendar_collab.go` | members (other than the owner's creation), invitations, attendees and invites, public links, subscriptions, busy schedules, alarms, holidays directory, video conferences |
 
 `events/sync` calls `calendarSyncHooks` so that attendee and invitation code
 can act inside its transaction, and deleting a calendar calls
 `calendarDeleteHooks` so that tables added by `calendar_collab.go` are
 emptied too.
+
+## Attendees and invitations
+
+`internal/server/calendar_attendees.go` serves invitations between accounts
+of this server (Proton-to-Proton invites). When the organizer's
+`events/sync` operation names `AddedProtonAttendees` ({Email,
+AddressKeyPacket}), each attendee whose address is hosted here and
+reachable from the organizer (the calendar sharing rule: same organization,
+linked organizations, personal accounts; not guests) gets a copy of the
+event in their default calendar (`DefaultCalendarID`, else their first
+personal calendar; for a single edit, the calendar holding their copy of
+the series): same `SharedEventID` and cards, `AddressKeyPacket` and
+`AddressID` set, `IsProtonProtonInvite` 1, `IsOrganizer` 0. Others got the
+email (`mail_send.go` drops hosted recipients) and are skipped. Later
+updates of the organizer's copy are copied to the invitations;
+`RemovedAttendeeAddresses`, the organizer's deletion and the deletion of the
+organizer's calendar delete them. Moving the event to another calendar
+(linked copy, then deletion) keeps them.
+
+The `Attendees` of the organizer's sync ({Token, Status, Comment}) are kept
+per shared event and shown as `AttendeesInfo` (100 a page, `MoreAttendees`,
+`GET .../events/{id}/attendees?Page=`). An attendee answers with
+`PUT .../attendees/{attendeeID}` from their copy: the server checks that
+the token is SHA-1 of the UID and one of the caller's addresses (lowercase,
+as `GET core/v4/addresses/canonical` gives it), or that the caller may
+write to the organizer's calendar. Their answer survives the organizer's
+later non-breaking syncs; `IsBreakingChange` resets it. Also served:
+`upgrade` (the invitation re-encrypted to the calendar key),
+`attendee_delete_single_edit`, `personal` (notifications and colour) and
+`GET /calendar/v1/events?UID=` across the caller's calendars.
+
+## Keys, reset and reactivation
+
+A calendar has one active passphrase (flags 1) and one primary key (flags 3)
+at a time. After a password reset that lost the address keys, the client
+resets the calendars the user owns (`POST /calendar/v1/keys/reset`): each
+gets a new passphrase and key, the old ones stay inactive (flags 0), the
+owner's member is active again and every other member gets LOST_ACCESS (16),
+which the client shows as "Calendar sharing was disabled". The same call
+cleans up: the caller's members of other people's calendars with
+LOST_ACCESS are removed. An inactive key can be reactivated
+(`PUT /calendar/v1/{id}/keys/{keyID}`) with the same key locked with the
+active passphrase; when none is left, UPDATE_PASSPHRASE (2) is cleared.
+Nothing on this server sets RESET_NEEDED (4) or UPDATE_PASSPHRASE yet:
+no account flow here loses address keys.
+
+`GET /calendar/v1?ReturnFlags=0`, which the Calendar app uses to start
+faster, lists members without their `Flags`; the app reads them from each
+calendar's bootstrap (`calendar/v2/{id}/bootstrap`), whose `Members` are the
+caller's own members, the one with the most rights first.
+
+Removing a member goes through `deleteCalendarMemberRows`, which calls
+`calendarMemberDeleteHooks` first for tables keyed by member.
+`PUT /calendar/v1/{id}/members/{memberID}` serves the caller's own member
+(name, description, colour, display, priority, which any member may
+change) and hands other members to `calendarUpdateOtherMember`, which
+`calendar_collab.go` sets.
+
+## Time zones
+
+`GET /calendar/v1/timezones` answers the client's own list of supported
+zones (`FALLBACK_ALLOWED_SUPPORTED_TIMEZONES_LIST`), less any that Go's
+time zone database does not know. `GET /calendar/v1/vtimezones` describes
+up to ten zones as VTIMEZONE components built from Go's database (embedded
+with `time/tzdata`): a zone's current yearly rules as a STANDARD and a
+DAYLIGHT component with an RRULE from 1970, its fixed offset when it no
+longer changes, or the changes of the next five years as RDATEs when they
+follow no yearly rule (Morocco).
+
+## Booking pages
+
+Not offered. The Unleash toggle `CalendarBookingsDisabled` is on, so the
+apps hide them; `GET /calendar/v1/booking` lists none, creating one is
+refused, and the other booking routes answer "not found"
+(`docs/inventory/refused.txt`). `booking/{bookingUID}` has the shape of the
+per-calendar routes (`{calendarID}/settings`), which Go's router cannot
+tell apart, so `calendar_core.go` registers `GET|PUT|DELETE
+/calendar/v1/{a}/{b}` through `dispatch` for it: other files must not
+register that pattern, and their `{calendarID}/...` routes, more specific,
+still win.
+
+## Public links
+
+Not offered yet: the server would have to serve each link's feed, built
+from the decrypted events. `GET /calendar/v1/{id}/urls` lists none (the
+calendar's settings load it for every calendar its owner opens), and
+`POST /calendar/v1/{id}/urls` is refused with 422 (code 2011), which the
+share-link dialog shows.
 
 ## Limits
 
