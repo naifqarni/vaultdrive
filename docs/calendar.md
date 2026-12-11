@@ -21,6 +21,7 @@ sent (migration `20261210234500_calendar_core.sql`):
 | `calendar_user_settings` | the account's Calendar settings, as changes over the defaults |
 | `calendar_events` | encrypted event cards, with the cleartext the server needs to answer queries: start, end, time zones, full day, RRULE, recurrence ID, exdates, UID |
 | `calendar_model_events` | each calendar's own event loop (`modelevents`) |
+| `calendar_invitations` | invitations to share a calendar with an address hosted here (migration `20261211010000_calendar_sharing.sql`): the invitee's copy of the passphrase, permissions, status (pending, accepted, declined) and expiry |
 
 Changes to calendars, members and the Calendar user settings travel on the
 account event loop (`core/v4|v5/events`, fields `Calendars`,
@@ -35,6 +36,7 @@ the calendar's own loop.
 | `internal/server/calendar.go` | shared helpers: permission bits, the member check (`ctx.calendarMember`), member JSON, the two event loops' writers, hooks |
 | `internal/server/calendar_core.go` (and `calendar_core_tz.go`) | `GET/POST /calendar/v1`, `GET/DELETE /calendar/v1/{id}`, keys, passphrases, key reset and reactivation, `calendar/v2/{id}/bootstrap`, the caller's settings and own member, user settings, time zones, booking pages |
 | `internal/server/calendar_events.go` | events list, get, count, ids, `events/sync`, recurrence, `modelevents`, `calendar/v6/events` |
+| `internal/server/calendar_sharing.go` | members of a calendar other than the owner, and invitations (`members`, `invitations`, accept, reject). Who may be invited follows Drive sharing: same organization, linked organizations, or personal accounts, within both sharing policies; guests do not share |
 | `internal/server/calendar_collab.go` | members (other than the owner's creation), invitations, attendees and invites, public links, subscriptions, busy schedules, alarms, holidays directory, video conferences |
 
 `events/sync` calls `calendarSyncHooks` so that attendee and invitation code
