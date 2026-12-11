@@ -89,7 +89,7 @@ node "$here/../web/scripts/modal-reopen.mjs" "$src"
 node "$here/../web/scripts/files-look.mjs" "$src"
 # No request to proton.me from the welcome dialog (web/scripts/no-desktop-check.mjs).
 node "$here/../web/scripts/no-desktop-check.mjs" "$src"
-node "$here/../web/scripts/add-arabic.mjs" "$src" drive
+node "$here/../web/scripts/add-arabic.mjs" "$src" drive account calendar
 
 # Optional: E2E_NO_PROTON_REGISTRY=1 builds without pkg.protontech.ch, which is not reachable from
 # every network.

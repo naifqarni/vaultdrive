@@ -59,6 +59,28 @@ Guests, suspended accounts, yourself and unknown addresses get 422 "This person 
 Drive yet". The chat page also hides Element's room directory (Explore), and has an **Open in
 full window** button in the room list header that opens the same session in its own tab.
 
+## Leaving
+
+Element keeps its own access token, so ending someone's Drive sessions does not end their
+chat. Every minute the Drive server brings the chat server in step through the admin API
+(`internal/server/chat_reconcile.go`, contract test `TestChatLeavers`):
+
+| In Drive | On the chat server |
+| --- | --- |
+| The account is suspended (by the operator, SCIM, or the sign-in realm), or its organization disabled the member | The chat account is locked: every chat session stops working at once. Nothing is lost; it is unlocked when they are back. A disabled member gets no chat token either (403) |
+| The account is deleted | The chat account is deactivated: signed out everywhere, out of every room, never signed in to again. Its name stays held, so a new account with the same login name does not get it |
+| A member leaves or is disabled | The organization's rooms are synced again within the minute, not at a colleague's next sign-in |
+| The organization is deleted | Its space and `#general` are removed (everyone taken out, history purged, the room blocked) |
+
+When the server starts, every Drive account is given its chat name (`chat_names`), oldest
+account first, so people who had a chat account before this existed are covered too. Not
+covered: a chat account whose Drive account was already deleted before then, and one that
+only ever signed in through Keycloak; deactivate those on the chat server by hand.
+
+A chat server that does not answer changes nothing; the next run does it. What a browser
+already decrypted and shows on screen cannot be taken back from here: once the account is
+locked or deactivated, Element can load nothing more and signs the person out.
+
 ## Share from Drive
 
 Inside Drive, the message composer has a Drive button (`vaultdrive-share.js`). It sends the
@@ -98,8 +120,25 @@ before Element) asks Drive for a sign-in token and trades it with Synapse:
 | Synapse `org.matrix.login.jwt` | `jwt_config` with the same secret (`CHAT_JWT_SECRET`) signs the person in, and makes the account the first time, named after `DisplayName` |
 | Synapse `login/get_token` | a login token Element finishes the sign-in with (`?loginToken=`), as after SSO |
 
-The localpart is the Drive user name in lower case, any other character as `=xx` (Synapse's
-own SSO mapping): `naif` is `@naif`, `ann@acme.com` is `@ann=40acme.com`. When the chat
+The localpart is the Drive user name with ASCII letters in lower case and any other byte as
+`=xx` (Synapse's own SSO mapping): `naif` is `@naif`, `ann@acme.com` is `@ann=40acme.com`.
+Letters outside ASCII are never case-folded, so a look-alike name (the Kelvin sign for `k`)
+is a different chat account.
+
+The token is the chat account it names, so Drive gives one only for the account that is the
+person's own (`chatClaim` in `internal/server/chat.go`, table `chat_names`):
+
+- never the chat server's admin bot, which owns every organization's rooms: `vaultdrive`, and
+  whoever the chat server says its bot is when `VAULTDRIVE_CHAT_ADMIN_URL` is set (set it if
+  the bot has another name). A Drive account with that user name gets HTTP 409;
+- never a chat name another Drive account came under first. The first account to sign in to
+  chat under a name keeps it, also after that account is renamed or deleted, because its chat
+  account still holds its rooms. Someone who later gets the same login name gets HTTP 409; to
+  give them the name, deactivate the old chat account on the chat server and delete its row
+  from `chat_names`.
+
+The same check runs before Drive makes someone's chat account or joins it to their
+organization's rooms. When the chat
 account in a browser is not the Drive account (someone else signed in to Drive), chat signs it
 out first. Synapse gives each person one login token a minute, so a second browser signing in
 within that minute waits for it. Opened on its own, signed out, `chat.<domain>` sends people

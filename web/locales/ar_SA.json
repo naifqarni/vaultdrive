@@ -2745,7 +2745,7 @@
 },
 "Footer": {
 "${ BRAND_NAME }. Privacy by default.": [
-"${ BRAND_NAME }، الخصوصية أولًا."
+"${ BRAND_NAME }. الخصوصية افتراضيًا."
 ]
 },
 "Gateway monitor upsell": {
@@ -15036,6 +15036,11 @@
 "wallet_signup_2024:Navigation": {
 "Wallet": [
 "المحفظة"
+]
+},
+"vd:Signup": {
+"Sign up with a username instead": [
+"التسجيل باسم مستخدم بدلًا من ذلك"
 ]
 },
 "vd:Chat": {

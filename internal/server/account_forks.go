@@ -202,6 +202,12 @@ func (s *Server) pullFork(c *ctx) (J, error) {
 			return nil, err
 		}
 	}
+	if parentUID.Valid {
+		// And what is left of its post-quantum upgrade window (keys_pqc.go).
+		if err := s.inheritPQUpgrade(parentUID.String, uid); err != nil {
+			return nil, err
+		}
+	}
 	if independent == 0 && parentUID.Valid {
 		if _, err := c.db().Exec(`UPDATE session_info SET parent_uid=? WHERE uid=?`, parentUID.String, uid); err != nil {
 			return nil, err
