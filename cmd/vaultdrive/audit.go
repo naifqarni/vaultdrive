@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -126,6 +127,26 @@ func auditVerify(args []string, out io.Writer) error {
 	if failed > 0 {
 		return errAuditFailed
 	}
+	return nil
+}
+
+// auditPubkey prints the public key of the audit signing key file, the one
+// to keep outside the server and to list in VAULTDRIVE_AUDIT_TRUSTED_KEYS
+// after a rotation.
+func auditPubkey(args []string, out io.Writer) error {
+	if err := loadConfig(configPath(args)); err != nil {
+		return err
+	}
+	fs := flag.NewFlagSet("audit pubkey", flag.ExitOnError)
+	fs.String("config", "", "KEY=VALUE config file (env VAULTDRIVE_CONFIG)")
+	data := fs.String("data", envString("VAULTDRIVE_DATA", "./data"), "data directory (env VAULTDRIVE_DATA)")
+	keyFile := fs.String("audit-signing-key", envString("VAULTDRIVE_AUDIT_SIGNING_KEY", ""), "the audit signing key (env VAULTDRIVE_AUDIT_SIGNING_KEY; default DATA/audit-signing.key)")
+	fs.Parse(args)
+	signer, _, _, err := server.LoadAuditKeys(*data, *keyFile, "", false)
+	if err != nil {
+		return err
+	}
+	fmt.Fprintf(out, "%s  (key ID %s)\n", base64.StdEncoding.EncodeToString(signer.Public()), signer.ID)
 	return nil
 }
 
@@ -278,7 +299,7 @@ func printAuditReport(out io.Writer, tenant string, ok bool, events, unsigned, a
 	}
 	fmt.Fprintf(out, "%s: %s, %d events, signed through #%d", tenant, state, events, attested)
 	if unsigned > 0 {
-		fmt.Fprintf(out, ", %d newer not signed yet", unsigned)
+		fmt.Fprintf(out, ", %d newer not covered by a signature", unsigned)
 	}
 	fmt.Fprintln(out)
 	for _, p := range problems {

@@ -50,7 +50,7 @@ database can recompute every hash and the head. So the server also signs:
    every event since then is present, linked and unchanged up to the new
    head, and that the chain has not gone back from the newest head this
    server has seen signed. That last fact is kept outside the database, in
-   the *witness* (`DATA/audit-witness.log`, one `tenant seq hash` line per
+   the *witness* (`DATA/audit-witness.log`, one `tenant seq hash time` line per
    signed head, written after the commit and compacted at start). Each server
    notes there the heads it signs and, every two seconds, the newer signed
    heads other servers sharing the database signed, once it has checked that
@@ -270,7 +270,17 @@ Limits worth knowing:
   that organization's log ("Lost events accepted by the server operator after
   a restore or crash"). Kept heads past the restored point still report the
   loss, as they should.
-- To rotate: start with a new key and put the old public key in
-  `VAULTDRIVE_AUDIT_TRUSTED_KEYS`, so old signatures still verify. If the key
-  is lost, old signatures report "signed by key ..., which this verifier does
-  not trust" until its public key is listed there.
+- To rotate: first list the new public key in `VAULTDRIVE_AUDIT_TRUSTED_KEYS`
+  on every server and restart them, then give them the new key with the old
+  public key in `VAULTDRIVE_AUDIT_TRUSTED_KEYS`, so old signatures still
+  verify. `vaultdrive audit pubkey` prints a key file's public key. Take the
+  old public key from the old key file or a copy kept outside, never from the
+  database. If the key is lost, old signatures report "signed by key ...,
+  which this verifier does not trust" until its public key is listed there.
+- Upgrading from the version without signing is not a rolling restart: stop
+  every server running the old version first. Its retention writes unsigned
+  anchors and some of its writes are not chained; mixed with signing servers,
+  those chains are refused and checks fail.
+- The witness also counts as a checkpoint for retention: a removal past a
+  head this server saw signed after the cutoff is reported as history cut
+  off.

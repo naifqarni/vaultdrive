@@ -44,6 +44,7 @@ const usage = `Usage:
   vaultdrive user prune  [-config FILE] [-data DIR] [-db URL] -prefix PREFIX [-older-than DURATION]
   vaultdrive audit verify [-config FILE] [-data DIR] [-db URL] [-org ID] [-checkpoint FILE]...
   vaultdrive audit verify -file EXPORT.jsonl -pubkey KEY [-checkpoint FILE]...
+  vaultdrive audit pubkey [-config FILE] [-data DIR] [-audit-signing-key FILE]
   vaultdrive backup      [-config FILE] [-data DIR] -out DIR
   vaultdrive migrate     [-config FILE] [-data DIR] [-db URL] [-apply]
   vaultdrive mail-test   [-config FILE] -to ADDRESS
@@ -101,6 +102,8 @@ func main() {
 		err = userPrune(os.Args[3:])
 	case os.Args[1] == "audit" && len(os.Args) > 2 && os.Args[2] == "verify":
 		err = auditVerify(os.Args[3:], os.Stdout)
+	case os.Args[1] == "audit" && len(os.Args) > 2 && os.Args[2] == "pubkey":
+		err = auditPubkey(os.Args[3:], os.Stdout)
 	case os.Args[1] == "backup":
 		err = backup(os.Args[2:])
 	case os.Args[1] == "migrate":

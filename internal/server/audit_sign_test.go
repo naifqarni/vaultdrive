@@ -1137,3 +1137,61 @@ func TestAuditIntegrityLateAdoption(t *testing.T) {
 		t.Fatal("A signed over a late adoption")
 	}
 }
+
+// History erased and replaced by a backdated chain that a new server adopts
+// and retention then trims past what an older server saw signed: the older
+// server reports the cut and does not sign on top.
+func TestAuditIntegrityRetentionPastWitness(t *testing.T) {
+	o := newAuditOrg(t, server.Config{AuditRetention: 24 * time.Hour})
+	ctx := context.Background()
+	h := o.head(t) // A saw h signed now
+	o.exec(t, `DELETE FROM audit_events WHERE tenant_id=?`, o.org)
+	o.exec(t, `DELETE FROM audit_checkpoints WHERE tenant_id=?`, o.org)
+	o.exec(t, `DELETE FROM audit_chain_heads WHERE tenant_id=?`, o.org)
+	old := time.Now().Add(-2 * 365 * 24 * time.Hour).Unix()
+	for range h.Seq + 3 {
+		o.srv.AppendAuditAt(o.org, old, "member.create")
+	}
+	c, err := server.New(testConfig(t, server.Config{DataDir: t.TempDir(), AuditSigningKey: o.keyPath, AuditRetention: 24 * time.Hour}), o.st)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.SignAuditHeads(ctx)
+	o.srv.AppendAuditAt(o.org, time.Now().Unix(), "member.create")
+	c.SignAuditHeads(ctx)
+	if _, _, err := c.PruneLogs(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if ok, problems, _ := o.srv.CheckAudit(o.org); ok || !strings.Contains(strings.Join(problems, ";"), "cut off") {
+		t.Fatalf("A's check: %v", problems)
+	}
+	o.add(t)
+	if n := o.sign(t); n != 0 {
+		t.Fatal("A signed over the cut")
+	}
+}
+
+// A tenant ID that is not a plain token, written into the database, is
+// never signed nor written into the witness, where it could forge lines.
+func TestAuditIntegrityTenantIDInjection(t *testing.T) {
+	o := newAuditOrg(t, server.Config{})
+	evil := o.org + " 999999 " + strings.Repeat("a", 64) + "\nx"
+	if err := o.srv.AppendAuditAt(evil, 1, "member.create"); err != nil {
+		t.Fatal(err)
+	}
+	if n := o.sign(t); n != 0 {
+		t.Fatalf("signed %d", n)
+	}
+	w, err := server.OpenAuditWitness(filepath.Join(o.dataDir(t), "audit-witness.log"), false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if seq, _, _ := w.Head(o.org); seq == 999999 {
+		t.Fatal("a forged witness line")
+	}
+	for _, tenant := range w.Tenants() {
+		if strings.ContainsAny(tenant, " \n") {
+			t.Fatalf("witness tenant %q", tenant)
+		}
+	}
+}

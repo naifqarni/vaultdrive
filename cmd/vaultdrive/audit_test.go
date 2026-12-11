@@ -259,6 +259,13 @@ func TestAuditVerifyCommand(t *testing.T) {
 	if _, err := verify("-audit-signing-key", filepath.Join(dir, "missing.key")); err == nil {
 		t.Fatal("missing key file")
 	}
+	var keyOut bytes.Buffer
+	if err := auditPubkey([]string{"-data", data}, &keyOut); err != nil || !strings.HasPrefix(keyOut.String(), pub+" ") {
+		t.Fatalf("pubkey: %v %q", err, keyOut.String())
+	}
+	if err := auditPubkey([]string{"-data", t.TempDir()}, &keyOut); err == nil {
+		t.Fatal("pubkey without a key file")
+	}
 	// Without the key the command does not make one up.
 	empty := t.TempDir()
 	if err := auditVerify([]string{"-data", empty}, &bytes.Buffer{}); err == nil {

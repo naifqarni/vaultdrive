@@ -209,12 +209,11 @@ type Config struct {
 	// adopted once already or chains are signed: for a database restored
 	// from before the upgrade.
 	AuditAdopt bool
-	// AuditAcceptRollback names chains (comma-separated TENANT:STORED:SIGNED,
-	// STORED being the chain's newest event now and SIGNED the newest this
-	// server saw signed, as it logs them) that went back from what was
-	// signed, and whose loss the operator accepts, after restoring a database
-	// backup or losing commits in a crash. The acceptance is recorded in the
-	// chain.
+	// AuditAcceptRollback names chains (comma-separated TENANT:SEQ:HASH, the
+	// head this server saw signed: its number and the first 12 hex digits of
+	// its hash, as the server logs the setting) that went back from it, and
+	// whose loss the operator accepts, after restoring a database backup or
+	// losing commits in a crash. The acceptance is recorded in the chain.
 	AuditAcceptRollback string
 	// AuditCheckRate is the least time between two checks of one
 	// organization's audit log against signed heads it kept (POST). Zero

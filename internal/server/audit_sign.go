@@ -192,14 +192,13 @@ func (s *Server) openAuditChain() error {
 			return fmt.Errorf("audit signing key: this server's key %s is not the key %s the database's audit chains are signed with; "+
 				"give it that key (VAULTDRIVE_AUDIT_SIGNING_KEY), list the old public key in VAULTDRIVE_AUDIT_TRUSTED_KEYS to rotate, or set VAULTDRIVE_AUDIT_ACCEPT_NEW_KEY=1", mine, recorded)
 		}
-		var oldPub string
-		s.st.DB.QueryRow(`SELECT public_key FROM audit_signing_key WHERE id=1`).Scan(&oldPub)
 		if _, err := s.st.DB.Exec(`UPDATE audit_signing_key SET key_id=?, public_key=? WHERE id=1`, mine, pub); err != nil {
 			return err
 		}
-		// The old public key is what verifies the old signatures: keep it
-		// in VAULTDRIVE_AUDIT_TRUSTED_KEYS.
-		s.log.Warn("audit signing key: changed", "from", recorded, "to", mine, "old_public_key", oldPub)
+		// The old signatures verify with the old public key, which must
+		// come from the old key file (vaultdrive audit pubkey) or from a
+		// copy kept outside, never from the database.
+		s.log.Warn("audit signing key: changed", "from", recorded, "to", mine)
 	}
 	keyPath := cfg.AuditSigningKey
 	if keyPath == "" {
@@ -339,16 +338,24 @@ func OpenAuditWitness(path string, write bool) (*AuditWitness, error) {
 		return nil, err
 	}
 	for _, line := range strings.Split(string(b), "\n") {
+		// "tenant seq hash time"; lines written before the time was kept
+		// have three fields.
 		f := strings.Fields(line)
-		if len(f) != 3 || !isSHA256Hex(f[2]) {
+		if len(f) != 3 && len(f) != 4 || !isSHA256Hex(f[2]) || !auditchain.Plain(f[0]) {
 			continue // a torn line
 		}
 		seq, err := strconv.ParseInt(f[1], 10, 64)
 		if err != nil || seq <= 0 {
 			continue
 		}
+		var at int64
+		if len(f) == 4 {
+			if at, err = strconv.ParseInt(f[3], 10, 64); err != nil {
+				continue
+			}
+		}
 		if seq >= w.heads[f[0]].seq {
-			w.heads[f[0]] = auditHead{seq, f[2]}
+			w.heads[f[0]] = auditHead{seq, f[2], at}
 		}
 	}
 	if write {
@@ -362,7 +369,7 @@ func OpenAuditWitness(path string, write bool) (*AuditWitness, error) {
 func (w *AuditWitness) compact() error {
 	var b strings.Builder
 	for t, h := range w.heads {
-		fmt.Fprintf(&b, "%s %d %s\n", t, h.seq, h.hash)
+		fmt.Fprintf(&b, "%s %d %s %d\n", t, h.seq, h.hash, h.time)
 	}
 	tmp := w.path + ".tmp"
 	f, err := os.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o600)
@@ -420,7 +427,7 @@ func (w *AuditWitness) reset(tenant string, h *auditchain.Checkpoint) error {
 	if h == nil {
 		delete(w.heads, tenant)
 	} else {
-		w.heads[tenant] = auditHead{h.Seq, h.Hash}
+		w.heads[tenant] = auditHead{h.Seq, h.Hash, h.Time}
 	}
 	return w.compact()
 }
@@ -437,6 +444,18 @@ func (w *AuditWitness) Tenants() []string {
 		out = append(out, t)
 	}
 	return out
+}
+
+// headAt is the newest head this server saw signed for tenant, with when
+// it was signed (0 when that was not noted).
+func (w *AuditWitness) headAt(tenant string) (h auditHead, ok bool) {
+	if w == nil {
+		return h, false
+	}
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	h, ok = w.heads[tenant]
+	return h, ok
 }
 
 // Head is the newest head this server signed for tenant.
@@ -461,10 +480,13 @@ func (w *AuditWitness) record(heads map[string]auditHead) error {
 	}
 	var b strings.Builder
 	for t, h := range heads {
+		if !auditchain.Plain(t) {
+			continue // would break the file's lines; never signed either
+		}
 		if h.seq > w.heads[t].seq {
 			w.heads[t] = h
 		}
-		fmt.Fprintf(&b, "%s %d %s\n", t, h.seq, h.hash)
+		fmt.Fprintf(&b, "%s %d %s %d\n", t, h.seq, h.hash, h.time)
 		w.lines++
 	}
 	if _, err := w.f.WriteString(b.String()); err != nil {
@@ -512,6 +534,7 @@ func (s *Server) AuditPublicKey() string {
 type auditHead struct {
 	seq  int64
 	hash string
+	time int64 // when it was signed
 }
 
 // auditState is what audit_chain_heads holds for a tenant: the chain's
@@ -604,6 +627,9 @@ func (s *Server) SignAuditHeads(ctx context.Context) (int, error) {
 			wseq, _, witnessed := s.auditWitness.Head(t)
 			due = s.auditWitness != nil && (!witnessed || signedSeq > wseq)
 		}
+		if !auditchain.Plain(t) {
+			continue // not an ID the server gives; nothing to sign
+		}
 		if due && !slices.Contains(skip, t) {
 			tenants = append(tenants, t)
 		}
@@ -660,6 +686,23 @@ func ReadAuditAdopted(dir string) int64 {
 	return at
 }
 
+// witnessCut says what is wrong when retention's anchor a reaches the head
+// this server saw signed (seq, hash, signed at time), or "". That head is
+// a checkpoint: removed as expired, it must have been signed by the
+// retention cutoff (give or take auditchain.AnchorSlack), and an anchor
+// exactly at it must carry its hash.
+func witnessCut(a *auditchain.Anchor, seq int64, hash string, time int64) string {
+	switch {
+	case a == nil || seq > a.Seq:
+		return ""
+	case seq == a.Seq && a.Hash != hash:
+		return fmt.Sprintf("where the log starts (after #%d) does not match the head this server saw signed there: history was rewritten", a.Seq)
+	case a.Cutoff > 0 && time > a.Cutoff+auditchain.AnchorSlack:
+		return fmt.Sprintf("this server saw #%d signed after the retention cutoff, yet events up to #%d were removed as expired: history was cut off", seq, a.Seq)
+	}
+	return ""
+}
+
 // lateAdoption says whether a is an adoption anchor (cutoff 0) signed well
 // after adoption closed at closed: one no upgrade left.
 func lateAdoption(a *auditchain.Anchor, closed int64) bool {
@@ -692,7 +735,7 @@ func (s *Server) signAuditHead(ctx context.Context, tenant string) (bool, error)
 			return err
 		}
 		if st.signed != nil {
-			seen = &auditHead{st.signed.Seq, st.signed.Hash} // checked above
+			seen = &auditHead{st.signed.Seq, st.signed.Hash, st.signed.Time} // checked above
 		}
 		now := s.now().Unix()
 		if st.unsignedAnchorSeq > 0 {
@@ -710,7 +753,7 @@ func (s *Server) signAuditHead(ctx context.Context, tenant string) (bool, error)
 			cp.Seq, cp.Hash, cp.Time, cp.KeyID, cp.Signature, tenant); err != nil {
 			return err
 		}
-		signed = &auditHead{cp.Seq, cp.Hash}
+		signed = &auditHead{cp.Seq, cp.Hash, cp.Time}
 		return nil
 	})
 	if err != nil {
@@ -742,7 +785,8 @@ func (s *Server) signAuditHead(ctx context.Context, tenant string) (bool, error)
 
 // auditSignProblem says why tenant's chain must not be signed, or "".
 func (s *Server) auditSignProblem(ctx context.Context, tx *sql.Tx, tenant string, st auditState) (string, error) {
-	wseq, whash, witnessed := s.auditWitness.Head(tenant)
+	w, witnessed := s.auditWitness.headAt(tenant)
+	wseq, whash := w.seq, w.hash
 	start, prev := int64(0), auditchain.Genesis
 	if st.anchor != nil {
 		start, prev = st.anchor.Seq, st.anchor.Hash
@@ -754,6 +798,11 @@ func (s *Server) auditSignProblem(ctx context.Context, tx *sql.Tx, tenant string
 	}
 	if st.anchor != nil && st.unsignedAnchorSeq == 0 && st.anchor.Cutoff == 0 && witnessed && wseq < st.anchor.Seq {
 		return fmt.Sprintf("the chain was adopted as starting after #%d, but this server saw #%d signed", st.anchor.Seq, wseq), nil
+	}
+	if witnessed && st.unsignedAnchorSeq == 0 {
+		if p := witnessCut(st.anchor, wseq, whash, w.time); p != "" {
+			return p, nil
+		}
 	}
 	if st.unsignedAnchorSeq == 0 && lateAdoption(st.anchor, s.auditAdoptedAt.Load()) {
 		return fmt.Sprintf("the chain was adopted as starting after #%d long after the logs from before signing were adopted: history was cut off", st.anchor.Seq), nil
@@ -791,9 +840,6 @@ func (s *Server) auditSignProblem(ctx context.Context, tx *sql.Tx, tenant string
 	} else {
 		if err := s.auditKeys.VerifyCheckpoint(*st.signed); err != nil {
 			return "the signed head: " + err.Error(), nil
-		}
-		if st.unsignedAnchorSeq > 0 {
-			return "the record of events removed by retention is not signed", nil
 		}
 		if witnessed && (wseq > st.signed.Seq || wseq == st.signed.Seq && whash != st.signed.Hash) {
 			return fmt.Sprintf("the signed head #%d is older than #%d, which this server signed: the chain was rolled back", st.signed.Seq, wseq), nil

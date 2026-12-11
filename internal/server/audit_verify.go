@@ -94,7 +94,8 @@ func (s *Server) verifyAuditChain(ctx context.Context, tenant string, extra []au
 func (s *Server) verifyAuditChainOnce(ctx context.Context, tenant string, extra []auditchain.Checkpoint, cutoff int64) (rep auditIntegrity, moved bool, err error) {
 	db := s.st.DB
 	rep.CheckedAt = s.now().Unix()
-	wseq, whash, witnessed := s.auditWitness.Head(tenant)
+	w, witnessed := s.auditWitness.headAt(tenant)
+	wseq, whash := w.seq, w.hash
 	st, err := auditChainState(ctx, db, tenant)
 	if err != nil {
 		return rep, false, err
@@ -148,6 +149,11 @@ func (s *Server) verifyAuditChainOnce(ctx context.Context, tenant string, extra 
 		if a := st.anchor; a != nil && a.Cutoff == 0 && witnessed && wseq < a.Seq {
 			v.Problems = append(v.Problems, fmt.Sprintf("the log was adopted as starting after #%d, but this server saw #%d signed: history was cut off", a.Seq, wseq))
 		}
+		if witnessed {
+			if p := witnessCut(st.anchor, wseq, whash, w.time); p != "" {
+				v.Problems = append(v.Problems, p)
+			}
+		}
 		if lateAdoption(st.anchor, s.auditAdoptedAt.Load()) {
 			v.Problems = append(v.Problems, fmt.Sprintf("the log was adopted as starting after #%d long after the logs from before signing were adopted: history was cut off", st.anchor.Seq))
 		}
@@ -174,6 +180,10 @@ func (s *Server) verifyAuditChainOnce(ctx context.Context, tenant string, extra 
 			if c.Time > cutoff+auditchain.AnchorSlack && c.Seq <= expireLimit {
 				expireLimit = c.Seq - 1
 			}
+		}
+		// The head this server saw signed counts as a checkpoint too.
+		if wt := w.time; witnessed && wt > cutoff+auditchain.AnchorSlack && wseq <= expireLimit {
+			expireLimit = wseq - 1
 		}
 		rep.expiredThrough, rep.expiredHashes = start, map[int64]string{}
 	}
