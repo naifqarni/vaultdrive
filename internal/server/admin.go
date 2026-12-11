@@ -467,6 +467,18 @@ func (a *adminAPI) auditLog(r *http.Request) (any, error) {
 	return J{"Events": list, "Total": total, "Offset": offset, "PageSize": adminPageSize}, nil
 }
 
+// orgSuspended reports whether the operator has suspended an organization.
+func orgSuspended(q querier, orgID string) (bool, error) {
+	var on bool
+	err := q.QueryRow(`SELECT suspended FROM organizations WHERE id=?`, orgID).Scan(&on)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	return on, err
+}
+
+var errOrgSuspended = errf(http.StatusForbidden, codeAccountSuspended, "This organization has been suspended by the server administrator")
+
 // suspendUserTx suspends an account and ends its sessions.
 func suspendUserTx(tx *sql.Tx, id string) error {
 	if _, err := tx.Exec(`UPDATE users SET suspended=? WHERE id=? AND suspended=0`, store.Now(), id); err != nil {
@@ -508,6 +520,9 @@ func (a *adminAPI) orgSuspend(on bool) adminHandler {
 			return nil, err
 		}
 		err = a.s.st.TxContext(r.Context(), func(tx *sql.Tx) error {
+			if _, err := tx.Exec(`UPDATE organizations SET suspended=? WHERE id=?`, boolInt(on), id); err != nil {
+				return err
+			}
 			if !on {
 				_, err := tx.Exec(`UPDATE users SET suspended=0 WHERE scim_suspended=0 AND id IN (SELECT user_id FROM org_members WHERE org_id=? AND user_id IS NOT NULL)`, id)
 				return err

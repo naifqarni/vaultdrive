@@ -349,4 +349,22 @@ func TestSCIMProvisioning(t *testing.T) {
 	}
 	// The other organization's provisioning is untouched.
 	want(200, "", rivalToken, "GET", "/Users", nil)
+
+	// While the operator has an organization suspended, its provider can
+	// neither change its directory nor bring in a new user.
+	admin.ok("POST", "/api/organizations/"+rival+"/suspend", nil)
+	want(403, "", rivalToken, "GET", "/Users", nil)
+	admin.ok("POST", "/api/organizations/"+rival+"/unsuspend", nil)
+	want(200, "", rivalToken, "GET", "/Users", nil)
+	admin.ok("POST", "/api/organizations/"+acme+"/suspend", nil)
+	if status, _ := ssoSignIn("erin@acme.test"); status == 200 {
+		t.Fatal("a new user joined a suspended organization")
+	}
+	if status, _ := ssoSignIn("dave@acme.test"); status == 200 {
+		t.Fatal("a member of a suspended organization signed in")
+	}
+	admin.ok("POST", "/api/organizations/"+acme+"/unsuspend", nil)
+	if status, _ := ssoSignIn("erin@acme.test"); status != 200 {
+		t.Fatalf("after the suspension, a new address is refused: %d", status)
+	}
 }

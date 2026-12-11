@@ -282,6 +282,12 @@ func (s *Server) scimAuth(c *ctx) (*scimCtx, error) {
 	if sc.domain == "" {
 		return nil, scimErr(http.StatusForbidden, "", "Single sign-on is not set up for this organization")
 	}
+	// Reactivating a user would undo the operator's suspension.
+	if off, err := orgSuspended(s.st.DB, sc.orgID); err != nil {
+		return nil, err
+	} else if off {
+		return nil, scimErr(http.StatusForbidden, "", "This organization has been suspended by the server administrator")
+	}
 	return sc, nil
 }
 

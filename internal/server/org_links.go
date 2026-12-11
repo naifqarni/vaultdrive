@@ -55,6 +55,8 @@ var (
 		"Your organization only allows sharing with linked organizations")
 	errRecipientSharingOff = errf(http.StatusUnprocessableEntity, codeNotAllowed,
 		"This person's organization does not accept shares from outside it")
+	errOwnerSharingOff = errf(http.StatusUnprocessableEntity, codeNotAllowed,
+		"The organization this file belongs to does not allow sharing it with this person")
 )
 
 // tenantOf is a user's tenant: their organization, or the user themselves.
@@ -171,6 +173,43 @@ func (s *Server) checkDirectShare(c *ctx, q querier, inviteeID, shareID string) 
 	case theirs == sharingInternalOnly || (theirs == sharingLinkedOnly && !linked):
 		return refuse(from, "drive.share_outside_refused", "shareID="+shareID, errRecipientSharingOff)
 	}
+	return s.checkOwnerPolicy(q, shareID, from, to)
+}
+
+// checkOwnerPolicy applies the sharing policy of the organization whose
+// file a share is to someone who reshares it from another organization:
+// a member of a linked organization with admin rights on the share must
+// not take a file further outside its owner's organization than that
+// organization allows. to is the tenant the file would reach, "" for a
+// guest (who is made in the share's tenant, so only a policy of
+// sharingGuestsAndLinked lets one in). A refusal goes to the owner's audit
+// log.
+func (s *Server) checkOwnerPolicy(q querier, shareID, from, to string) error {
+	owner, err := shareTenant(q, shareID)
+	if err != nil {
+		return err
+	}
+	if owner == from || owner == to {
+		return nil
+	}
+	p, err := externalSharing(q, owner)
+	if err != nil {
+		return err
+	}
+	switch {
+	case p == sharingInternalOnly:
+		return refuse(owner, "drive.share_outside_refused", "shareID="+shareID, errOwnerSharingOff)
+	case p == sharingLinkedOnly && to == "":
+		return refuse(owner, "drive.share_outside_refused", "shareID="+shareID, errOwnerSharingOff)
+	case p == sharingLinkedOnly:
+		linked, err := orgsLinked(q, owner, to)
+		if err != nil {
+			return err
+		}
+		if !linked {
+			return refuse(owner, "drive.share_outside_refused", "shareID="+shareID, errOwnerSharingOff)
+		}
+	}
 	return nil
 }
 
@@ -193,7 +232,7 @@ func (s *Server) checkGuestShare(c *ctx, q querier, shareID string) error {
 	case sharingLinkedOnly:
 		return refuse(c.tenantID, "drive.share_outside_refused", "shareID="+shareID, errSharingLinkedOnly)
 	}
-	return nil
+	return s.checkOwnerPolicy(q, shareID, c.tenantID, "")
 }
 
 // auditedRefusal is an error that the organization's audit log records

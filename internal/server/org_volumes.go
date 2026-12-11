@@ -351,6 +351,30 @@ var errHoldsSharedDrive = errf(http.StatusUnprocessableEntity, codeNotAllowed,
 // longest. That member's key packet becomes the one on the main share, as
 // the holder's was before.
 func handOverOrgVolumes(tx *sql.Tx, orgID, userID string) error {
+	if err := handOverHeldVolumes(tx, orgID, userID); err != nil {
+		return err
+	}
+	// Leaving the organization also ends the user's membership of its
+	// shared drives, and the invitations to them not yet answered.
+	const driveShares = `(SELECT s.id FROM shares s JOIN volumes v ON v.id=s.volume_id WHERE v.org_id=?)`
+	for _, q := range []string{
+		`DELETE FROM members WHERE user_id=? AND share_id IN ` + driveShares,
+		`DELETE FROM invitations WHERE invitee_user_id=? AND share_id IN ` + driveShares,
+	} {
+		if _, err := tx.Exec(q, userID, orgID); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// handOverHeldVolumes gives the shared drives a user holds to another
+// administrator who is a member of each, as handOverOrgVolumes does. An
+// administrator who is made a member hands them over too: holding a drive
+// is an administrator's, and the organization's other administrators could
+// not otherwise reach it. The former holder keeps their other drives, but
+// not the ones handed over: the new holder can invite them again.
+func handOverHeldVolumes(tx *sql.Tx, orgID, userID string) error {
 	rows, err := tx.Query(`SELECT id, share_id FROM volumes WHERE org_id=? AND user_id=? AND state=1 ORDER BY created, id`, orgID, userID)
 	if err != nil {
 		return err
@@ -369,9 +393,6 @@ func handOverOrgVolumes(tx *sql.Tx, orgID, userID string) error {
 	if err := rows.Err(); err != nil {
 		return err
 	}
-	// Leaving the organization also ends the user's membership of its
-	// shared drives, and the invitations to them not yet answered.
-	const driveShares = `(SELECT s.id FROM shares s JOIN volumes v ON v.id=s.volume_id WHERE v.org_id=?)`
 	for _, v := range vols {
 		var memberID, heir, addressID, keyPacket, keyID, pass string
 		err := tx.QueryRow(`SELECT m.id, m.user_id, m.address_id, m.key_packet, k.id FROM members m
@@ -406,14 +427,6 @@ func handOverOrgVolumes(tx *sql.Tx, orgID, userID string) error {
 			if err := addUserEvent(tx, u, userEventOrg); err != nil {
 				return err
 			}
-		}
-	}
-	for _, q := range []string{
-		`DELETE FROM members WHERE user_id=? AND share_id IN ` + driveShares,
-		`DELETE FROM invitations WHERE invitee_user_id=? AND share_id IN ` + driveShares,
-	} {
-		if _, err := tx.Exec(q, userID, orgID); err != nil {
-			return err
 		}
 	}
 	return nil
