@@ -59,6 +59,11 @@ manual step).
 
 - Interrupted uploads re-upload blocks correctly.
 
+### Security
+
+- golang.org/x/net 0.62.0 (GO-2026-6860, GO-2026-6866) and
+  github.com/klauspost/compress 1.20.2 (GO-2026-6865), found by the new Grype scan.
+
 ### Upgrade notes
 
 - 17 schema migrations run on first start. On SQLite a copy of the database is
