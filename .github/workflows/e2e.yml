@@ -164,7 +164,8 @@ jobs:
           - { shard: organizations, specs: "multi-user+org-admin org-onboarding outside-sharing guests-orgs" }
           - { shard: watermark-mail, specs: "watermark link-email-codes" }
           - { shard: apps, specs: "arabic calendar docs-flows" }
-          - { shard: account, specs: "account-settings post-quantum" }
+          - { shard: account, specs: "account-settings post-quantum calendar-collab" }
+          - { shard: operator, specs: "operator-console", keycloak: true }
           - { shard: nextcloud, specs: "nextcloud-migration", nextcloud: true }
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -211,6 +212,14 @@ jobs:
             sleep 2
           done
           curl -fsS http://127.0.0.1:8081/status.php
+      - name: Start Keycloak
+        if: matrix.keycloak
+        run: |
+          docker run -d --name keycloak -p 127.0.0.1:8180:8080 \
+            -e KC_BOOTSTRAP_ADMIN_USERNAME=admin -e KC_BOOTSTRAP_ADMIN_PASSWORD=admin \
+            quay.io/keycloak/keycloak:26.4 start-dev
+          # The service account the server's single sign-on uses (VAULTDRIVE_TEST_KEYCLOAK_*).
+          e2e/scripts/keycloak-setup.sh | sed 's/^export //' >> "$GITHUB_ENV"
       - name: Run ${{ matrix.specs }}
         run: e2e/scripts/ci-run.sh ${{ matrix.specs }}
       - name: Summary

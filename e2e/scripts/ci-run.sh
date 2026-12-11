@@ -82,6 +82,20 @@ scenario() {
         spec_env+=(NC_URL=${NC_URL:-http://127.0.0.1:8081} NC_ADMIN=${NC_ADMIN:-ncadmin} NC_ADMIN_PASSWORD=${NC_ADMIN_PASSWORD:-nc-admin-pass-123}) ;;
     docs-flows)
         spec_env+=(E2E_DOCS=1) ;;
+    operator-console)
+        # The console on its own port; the spec sets up the first operator with the shared token.
+        # With a Keycloak prepared by keycloak-setup.sh (its variables in the environment), the
+        # server gets our single sign-on and the spec makes and deletes a realm.
+        local token=ci-console-token-0123456789abcdef
+        server_args+=(-admin-addr 127.0.0.1:8098 -public-url http://drive.vaultdrive.localhost:4173)
+        server_env+=(VAULTDRIVE_ADMIN_TOKEN=$token)
+        spec_env+=(E2E_ADMIN_URL=http://127.0.0.1:8098 E2E_SHARED_ADMIN_TOKEN=$token)
+        if [ -n "${VAULTDRIVE_TEST_KEYCLOAK_ADMIN_URL:-}" ]; then
+            server_env+=(VAULTDRIVE_KEYCLOAK_URL=$VAULTDRIVE_TEST_KEYCLOAK_ADMIN_URL
+                VAULTDRIVE_KEYCLOAK_CLIENT_ID=$VAULTDRIVE_TEST_KEYCLOAK_ADMIN_CLIENT_ID
+                VAULTDRIVE_KEYCLOAK_CLIENT_SECRET=$VAULTDRIVE_TEST_KEYCLOAK_ADMIN_CLIENT_SECRET)
+            spec_env+=(E2E_KEYCLOAK_URL=$VAULTDRIVE_TEST_KEYCLOAK_ADMIN_URL)
+        fi ;;
     post-quantum)
         # A second account that has never signed in, so it has no post-quantum keys yet.
         users="alice pq"
