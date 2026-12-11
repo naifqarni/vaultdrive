@@ -8,6 +8,8 @@ Proton's apps have no such feature and no such route, so this is a vaultdrive ad
 
 - The browser derives the message key from the file's content session key, which it gets by decrypting the file's content key packet with the node key, as for downloading. The server never has that key, so it cannot read or forge messages.
 - Anyone who can open the file can derive the key, so anyone the file is shared with can read the messages, viewers included. Write permission is enforced by the server, which refuses edits from a read-only connection; a viewer could still encrypt a message, but the relay never forwards it.
+- A token and a connection grant only what their user may do now. The server reads the user's rights again when a connection opens, every 30 seconds while it is open, and before taking an edit or a checkpoint when the last reading is more than 5 seconds old: that the session the token was issued to still exists (the user has not signed out, been disabled or deleted) and what the user may do with the file. A connection whose user may no longer read the file, or whose right to change it is no longer what it connected with (an editor made a viewer, a file moved to the trash), is closed with the reason "Access to the file changed"; the editor says so and the file is reopened with the new rights. The content key does not change when someone is removed from a share (as for any Drive file), so this check is what keeps a removed person from following the edits.
+- A checkpoint names the revision the other editors download and start from, and the server or any editor could write one. The server accepts only a stored revision of the room's own file, and the web app downloads only revisions of the file it has open, so a checkpoint cannot make an editor load, and then save into this file, another file the person can read.
 - What the server sees: the file's volume and link IDs, who is connected (user ID and display name, else email or user name), whether each connection may write, message sizes, sequence numbers, checkpoint revision IDs, and timing.
 - The log of messages since the last saved revision is kept in memory only, never in the database or on disk. A room is dropped 24 hours after its last connection closes, and on a server restart. The saved file is the lasting copy: an editor who finds no room starts from it.
 - The relay works on one server instance: editors of one file must reach the same instance.
@@ -22,11 +24,11 @@ Needs a signed-in session and read access to the file. The link must be a file, 
 {"Code": 1000, "Token": "eyJ...", "Write": true, "Path": "/drive/v2/office/ws"}
 ```
 
-`Write` is whether the caller may edit the file, by the same rule as Docs: write permission on the link, and the file not in the trash. The token is an HS256 JWT signed with a key of the server's own, with the claims `VolumeID`, `LinkID`, `UserID`, `Write`, `Name` and `exp`. It opens a connection within 5 minutes; the connection itself lasts as long as it stays open.
+`Write` is whether the caller may edit the file, by the same rule as Docs: write permission on the link, and the file not in the trash. The token is an HS256 JWT signed with a key of the server's own, with the claims `VolumeID`, `LinkID`, `UserID`, `UID` (the session it was issued to), `Write`, `Name` and `exp`. It opens connections for 5 minutes, as long as that session exists and its user can still read the file; whether a connection may write is decided when it opens, not by the token's `Write`.
 
 `GET /drive/v2/office/ws?token=...`
 
-A websocket, authenticated by the token alone, from any origin. The web app uses `/api/drive/v2/office/ws`. A bad or expired token gets HTTP 401 `{"Code":401,"Error":"Invalid token"}` before the upgrade.
+A websocket, authenticated by the token alone, from any origin. The web app uses `/api/drive/v2/office/ws`. A bad or expired token, or one whose session has ended or whose user can no longer read the file, gets HTTP 401 `{"Code":401,"Error":"Invalid token"}` before the upgrade. A room takes 64 connections and one user may have 32 open in all; a connection over either limit is closed right after the upgrade (close code 1008, "Too many connections").
 
 ## Protocol
 
@@ -39,7 +41,7 @@ From the client:
 | Frame | Meaning |
 |---|---|
 | `{"t":"m","d":"..."}` | An edit, for everyone. Writers only. `d` is at most 4 MiB. The server numbers it, adds it to the room's log and sends it to every connection, the sender included: the echo is how the sender learns the order. |
-| `{"t":"cp","rev":"...","seq":N}` | A checkpoint: a writer saved the file as revision `rev` (at most 256 characters), containing every edit up to and including `N`. Accepted from writers when `N` is after the current checkpoint and at most the last sequence number. The log then drops the edits up to `N`, and everyone, the sender included, gets the checkpoint. |
+| `{"t":"cp","rev":"...","seq":N}` | A checkpoint: a writer saved the file as revision `rev` (at most 256 characters), containing every edit up to and including `N`. `rev` is the revision's UID as the Drive SDK writes it, `<volume ID>~<link ID>~<revision ID>`, and must name a stored revision of the room's file. Accepted from writers when `N` is after the current checkpoint and at most the last sequence number. The log then drops the edits up to `N`, and everyone, the sender included, gets the checkpoint. |
 | `{"t":"p","d":"..."}` | Presence, such as cursor positions: up to 64 KiB, from anyone, sent to the other connections only. Not numbered or logged. |
 
 From the server:
@@ -54,9 +56,9 @@ From the server:
 | `{"t":"leave","id":ID}` | Someone disconnected. |
 | `{"t":"error","code":"..."}` | A frame was refused; the connection stays open. |
 
-Error codes: `read-only` (an edit from a viewer), `too-large` (`d` over its limit), `log-full` (the log holds 64 MiB or 20000 edits: save a checkpoint), `bad-checkpoint` (a checkpoint from a viewer, out of range, or with an empty or too long revision), `bad-message` (anything else, such as invalid JSON, an unknown type, a missing field or a binary frame).
+Error codes: `read-only` (an edit from a viewer), `too-large` (`d` over its limit), `log-full` (the log holds 64 MiB or 20000 edits, or all rooms' logs together hold 512 MiB: save a checkpoint), `bad-checkpoint` (a checkpoint from a viewer, out of range, or whose revision is not a stored revision of this file), `bad-message` (anything else, such as invalid JSON, an unknown type, a missing field or a binary frame).
 
-The server pings each connection to keep it alive. A connection that does not read fast enough is closed; it reconnects and catches up from the welcome.
+The server pings each connection to keep it alive. A connection that does not read fast enough is closed; it reconnects and catches up from the welcome. So is one whose user's rights changed (see "Security model").
 
 A new editor starts from the revision the welcome's checkpoint names, or the file's latest revision when there is no checkpoint, applies the edits in `log`, then every edit after that in sequence order.
 

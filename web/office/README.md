@@ -88,7 +88,14 @@ app. What protects that plaintext:
 - **Linked content dropped.** Pictures, templates, frames, objects and media that an .docx, .xlsx
   or .pptx links to by address (external relationships) are removed before the import
   (`dropExternalLinks`). The CSP would block them anyway, but x2t hangs for good on a linked
-  picture, so such a file froze the tab.
+  picture, so such a file froze the tab. The relationship parts are parsed as XML, so every
+  spelling of such a link is caught (single quotes, character references, an address with no
+  `TargetMode`); the older formats (.doc, .xls, .ppt, .odt, .ods, .odp, .rtf) are not filtered.
+- **Only the open file.** When the co-editing relay says the session started from another saved
+  version, the editor asks Drive for it by its name. Drive downloads it only if it is a version
+  of the file that is open: a checkpoint written by the server or another editor, or an exploit
+  in the editor, cannot make Drive decrypt another file into the editor (which would then save
+  it into this one). The server refuses such checkpoints too (docs/office-relay.md).
 - **Nothing left behind.** ONLYOFFICE keeps settings and a few recent items in localStorage. On
   its own origin the editor clears all of that origin's storage (localStorage, sessionStorage,
   IndexedDB, Cache Storage, service workers) when it starts and when it closes; on Drive's origin
@@ -119,9 +126,13 @@ Known limits:
   editors of the same file, and the server, would then see), but it cannot reach other files,
   the session or another host. `script-src` allows `'unsafe-inline'` and `'unsafe-eval'`, which
   ONLYOFFICE needs.
-- **Co-editing integrity.** The relay cannot read or forge messages, but it orders them, so it
-  could drop, delay or replay them within one file's room. The messages are not bound to a
-  sequence number.
+- **Co-editing integrity.** The relay cannot read or forge messages, but it orders them and says
+  who sent each, so a malicious server could drop, delay or replay them (the key is the same for
+  the file's whole life, so also messages from an earlier session), or attribute one editor's
+  message to another. The messages are not bound to a sender or a sequence number. It could also
+  name an older version of the file as the one to start from.
+- **Who is there.** Everyone connected to a file's room, viewers included, sees the others'
+  display names (or email addresses, for people with no display name).
 - **Clipboard.** Copying from a document puts its text on the system clipboard, as in any editor.
 - **The single-host setup** (one host for everything) has no storage separation, as above.
 

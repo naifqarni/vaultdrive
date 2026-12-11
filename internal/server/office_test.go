@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"strings"
@@ -13,6 +14,7 @@ import (
 	"github.com/coder/websocket"
 
 	"github.com/naifqarni/vaultdrive/internal/account"
+	"github.com/naifqarni/vaultdrive/internal/server"
 )
 
 // The office relay tests play the web app's office editor: the messages are
@@ -120,7 +122,10 @@ func TestOfficeRelay(t *testing.T) {
 
 	// A folder shared with bob as a viewer and with carol as an editor.
 	shared := alice.folder(v, root, "shared")
-	file, _, _ := alice.smallFile(v, shared, "sheet.xlsx")
+	file, fileRev, _ := alice.smallFile(v, shared, "sheet.xlsx")
+	other, otherRev, _ := alice.smallFile(v, shared, "other.xlsx")
+	// Revisions as the web app's Drive SDK names them.
+	rev := v + "~" + file + "~" + fileRev
 	addr := alice.ok("GET", "/core/v4/addresses", nil)["Addresses"].([]any)[0].(J)["ID"]
 	shareID := alice.ok("POST", "/drive/volumes/"+v+"/shares", J{"AddressID": addr, "RootLinkID": shared, "ShareKey": "sk", "SharePassphrase": "sp",
 		"SharePassphraseSignature": "sps", "PassphraseKeyPacket": "pkp", "NameKeyPacket": "nkp", "Name": "New Share"})["Share"].(J)["ID"].(string)
@@ -134,7 +139,7 @@ func TestOfficeRelay(t *testing.T) {
 	// Tokens: the owner and the editor may write, the viewer may not.
 	tokA, w := officeToken(t, alice, v, file)
 	claims := tokenClaims(t, tokA)
-	if !w || claims["VolumeID"] != v || claims["LinkID"] != file || claims["UserID"] != userID(alice) || claims["Write"] != true ||
+	if !w || claims["VolumeID"] != v || claims["LinkID"] != file || claims["UserID"] != userID(alice) || claims["UID"] != alice.uid || claims["Write"] != true ||
 		claims["Name"] != "alice" || claims["exp"].(float64) > float64(time.Now().Add(5*time.Minute+time.Second).Unix()) {
 		t.Fatalf("owner's token: %v %v", w, claims)
 	}
@@ -234,18 +239,24 @@ func TestOfficeRelay(t *testing.T) {
 	b.expect(J{"t": "error", "code": "bad-checkpoint"})
 	a.send("not json")
 	a.expect(J{"t": "error", "code": "bad-message"})
-	c.send(J{"t": "cp", "rev": "rev-2", "seq": 2})
-	for _, o := range []*officeConn{a, c, b} {
-		o.expect(J{"t": "cp", "rev": "rev-2", "seq": 2.0})
+	// A checkpoint names a stored revision of this file: the other editors
+	// download it, so it may not be another file's, or anything else.
+	for _, bad := range []string{"rev-2", fileRev, v + "~" + other + "~" + otherRev, v + "~" + file + "~" + otherRev, v + "~" + file + "~nope", rev + "~x"} {
+		c.send(J{"t": "cp", "rev": bad, "seq": 2})
+		c.expect(J{"t": "error", "code": "bad-checkpoint"})
 	}
-	a.send(J{"t": "cp", "rev": "rev-1", "seq": 1})
+	c.send(J{"t": "cp", "rev": rev, "seq": 2})
+	for _, o := range []*officeConn{a, c, b} {
+		o.expect(J{"t": "cp", "rev": rev, "seq": 2.0})
+	}
+	a.send(J{"t": "cp", "rev": rev, "seq": 1})
 	a.expect(J{"t": "error", "code": "bad-checkpoint"})
 
 	// A late joiner gets the checkpoint and only the edits after it.
 	late := dialOffice(t, alice.base, "/drive/v2/office/ws", tokC)
 	wel = late.expect(J{"t": "welcome", "you": 4.0, "seq": 4.0})
 	log := wel["log"].([]any)
-	if cp := wel["cp"].(J); cp["rev"] != "rev-2" || cp["seq"] != 2.0 || len(log) != 2 ||
+	if cp := wel["cp"].(J); cp["rev"] != rev || cp["seq"] != 2.0 || len(log) != 2 ||
 		log[0].(J)["seq"] != 3.0 || log[0].(J)["d"] != "bTM=" || log[1].(J)["seq"] != 4.0 || len(wel["members"].([]any)) != 4 {
 		t.Fatalf("late welcome: %v", wel)
 	}
@@ -258,4 +269,163 @@ func TestOfficeRelay(t *testing.T) {
 	for _, o := range []*officeConn{a, c, late} {
 		o.expect(J{"t": "leave", "id": 3.0})
 	}
+}
+
+// closed reads until the relay closes the connection, and checks that it did
+// so because the user's rights changed. It returns the frames that came
+// before.
+func (o *officeConn) closed() []J {
+	o.t.Helper()
+	var frames []J
+	for {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		_, data, err := o.ws.Read(ctx)
+		cancel()
+		if err != nil {
+			var ce websocket.CloseError
+			if !errors.As(err, &ce) || ce.Code != websocket.StatusPolicyViolation || ce.Reason != "Access to the file changed" {
+				o.t.Fatalf("the connection ended with %v, want a close for changed access", err)
+			}
+			return frames
+		}
+		var f J
+		json.Unmarshal(data, &f)
+		frames = append(frames, f)
+	}
+}
+
+func refusedOffice(t *testing.T, base, token, what string) {
+	t.Helper()
+	resp, err := http.Get(base + "/drive/v2/office/ws?token=" + token)
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	var res J
+	if json.Unmarshal(body, &res); resp.StatusCode != 401 || res["Code"] != 401.0 || res["Error"] != "Invalid token" {
+		t.Fatalf("%s: %d %s", what, resp.StatusCode, body)
+	}
+}
+
+// A token, and a connection opened with it, grant only what their user may do
+// now: taking away someone's access, or their right to edit, trashing the
+// file or signing out ends their part in the session.
+func TestOfficeRelayFollowsRights(t *testing.T) {
+	alice, st, srv := newServerWith(t, server.Config{})
+	hub := srv.OfficeHub()
+	hub.WriteRecheck, hub.RecheckInterval = 0, 50*time.Millisecond
+	users := map[string]*client{"alice": alice}
+	for _, n := range []string{"alice", "bob", "carol", "dave"} {
+		if _, err := account.Create(st, account.Params{Name: n, Email: n + "@example.test", Password: []byte("password1"), MaxSpace: 64 << 20}); err != nil {
+			t.Fatal(err)
+		}
+		if users[n] == nil {
+			users[n] = &client{t: t, base: alice.base}
+		}
+		users[n].login(n, "password1")
+	}
+	bob, carol, dave := users["bob"], users["carol"], users["dave"]
+	v, root := alice.bootstrap()
+	for _, c := range []*client{bob, carol, dave} {
+		c.bootstrap()
+	}
+	shared := alice.folder(v, root, "shared")
+	file, _, _ := alice.smallFile(v, shared, "sheet.xlsx")
+	addr := alice.ok("GET", "/core/v4/addresses", nil)["Addresses"].([]any)[0].(J)["ID"]
+	shareID := alice.ok("POST", "/drive/volumes/"+v+"/shares", J{"AddressID": addr, "RootLinkID": shared, "ShareKey": "sk", "SharePassphrase": "sp",
+		"SharePassphraseSignature": "sps", "PassphraseKeyPacket": "pkp", "NameKeyPacket": "nkp", "Name": "New Share"})["Share"].(J)["ID"].(string)
+	sp := "/drive/v2/shares/" + shareID
+	member := map[*client]string{}
+	for _, to := range []struct {
+		c     *client
+		email string
+		perms float64
+	}{{bob, "bob@example.test", 4}, {carol, "carol@example.test", 6}, {dave, "dave@example.test", 22}} {
+		inv := alice.ok("POST", sp+"/invitations", J{"Invitation": J{"InviterEmail": "alice@example.test", "InviteeEmail": to.email,
+			"Permissions": to.perms, "KeyPacket": base64.StdEncoding.EncodeToString([]byte("kp")), "KeyPacketSignature": "kps"}})["Invitation"].(J)
+		to.c.ok("POST", "/drive/v2/shares/invitations/"+inv["InvitationID"].(string)+"/accept", J{"SessionKeySignature": "sks"})
+		for _, m := range alice.ok("GET", sp+"/members", nil)["Members"].([]any) {
+			if m.(J)["Permissions"] == to.perms {
+				member[to.c] = m.(J)["MemberID"].(string)
+			}
+		}
+		if member[to.c] == "" {
+			t.Fatalf("no member for %s", to.email)
+		}
+	}
+	dial := func(c *client) *officeConn {
+		t.Helper()
+		token, _ := officeToken(t, c, v, file)
+		return dialOffice(t, alice.base, "/drive/v2/office/ws", token)
+	}
+
+	// A token is no use once its user has lost the file.
+	tokB, _ := officeToken(t, bob, v, file)
+	b := dial(bob)
+	b.expect(J{"t": "welcome", "you": 1.0, "write": false})
+	alice.ok("DELETE", sp+"/members/"+member[bob], nil)
+	refusedOffice(t, alice.base, tokB, "a removed member's token")
+	// Nor is an open connection: a viewer who only listens is cut off.
+	if frames := b.closed(); len(frames) != 0 {
+		t.Fatalf("the removed viewer still got %v", frames)
+	}
+
+	a := dial(alice)
+	a.expect(J{"t": "welcome", "write": true})
+	c := dial(carol)
+	c.expect(J{"t": "welcome", "you": 3.0, "write": true})
+	a.expect(J{"t": "join"})
+	c.send(J{"t": "m", "d": "bTE="})
+	for _, o := range []*officeConn{a, c} {
+		o.expect(J{"t": "m", "seq": 1.0, "from": 3.0})
+	}
+
+	// An editor made a viewer can no longer edit through the connection they
+	// have: the edit is not relayed and the connection ends, so that their
+	// editor reopens the file read-only.
+	tokC, _ := officeToken(t, carol, v, file)
+	alice.ok("PUT", sp+"/members/"+member[carol], J{"Permissions": 4})
+	c.send(J{"t": "m", "d": "bTI="})
+	for _, f := range c.closed() {
+		if f["t"] == "m" {
+			t.Fatalf("the former editor's edit was relayed: %v", f)
+		}
+	}
+	a.expect(J{"t": "leave", "id": 3.0})
+	// The token from before says "write"; the connection does not.
+	c = dialOffice(t, alice.base, "/drive/v2/office/ws", tokC)
+	c.expect(J{"t": "welcome", "you": 4.0, "write": false, "seq": 1.0})
+	a.expect(J{"t": "join"})
+	c.send(J{"t": "m", "d": "bTI="})
+	c.expect(J{"t": "error", "code": "read-only"})
+
+	// Trashing the file ends the editors' write connections (a trashed file
+	// opens read-only); the viewer stays.
+	d := dial(dave)
+	d.expect(J{"t": "welcome", "you": 5.0, "write": true})
+	for _, o := range []*officeConn{a, c} {
+		o.expect(J{"t": "join"})
+	}
+	alice.ok("POST", "/drive/v2/volumes/"+v+"/trash_multiple", J{"LinkIDs": []string{file}})
+	a.closed()
+	d.closed()
+	left := map[any]bool{}
+	for range 2 {
+		left[c.expect(J{"t": "leave"})["id"]] = true
+	}
+	if !left[2.0] || !left[5.0] {
+		t.Fatalf("who left: %v", left)
+	}
+	alice.ok("PUT", "/drive/v2/volumes/"+v+"/trash/restore_multiple", J{"LinkIDs": []string{file}})
+
+	// Signing out ends the session's connections and its tokens.
+	tokD, _ := officeToken(t, dave, v, file)
+	d = dialOffice(t, alice.base, "/drive/v2/office/ws", tokD)
+	d.expect(J{"t": "welcome", "you": 6.0, "write": true})
+	c.expect(J{"t": "join"})
+	dave.ok("DELETE", "/auth/v4", nil)
+	d.closed()
+	c.expect(J{"t": "leave", "id": 6.0})
+	refusedOffice(t, alice.base, tokD, "a signed-out session's token")
 }
