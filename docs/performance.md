@@ -19,9 +19,25 @@ plus a batch of up to 50 links) 12%, `GET /core/v4/users` 8%, folder creation
 50 clients load the server far more than 50 people do: a real client polls
 about every 30 seconds.
 
+`-json report.json` and `-markdown report.md` write the report in those
+formats too, and `-max-errors 0` fails the run when any request failed.
+
 `LOADTEST_CPUPROFILE=cpu.prof` writes a CPU profile of the run and
 `LOADTEST_GOROUTINES=g.txt` a goroutine dump at its end. `-max-p99 250ms`
 fails the run when any operation's p99 is above the limit.
+
+## In CI
+
+`.github/workflows/load.yml` runs the tool on an in-process server, on SQLite
+and on Postgres: 20 clients for 20 s on every pull request, 50 clients for
+60 s on every push to main and nightly (and by hand, with other numbers).
+A run fails on any failed request or a p99 over 1 s, a tripwire about ten
+times the numbers below, since shared runners vary too much for a tighter
+one. Each run's report (text, JSON, Markdown, a CPU profile and the binary
+that wrote it, for `go tool pprof`) is kept as the artifact
+`loadtest-sqlite` or `loadtest-postgres`, and the table is on the run's
+summary page. Compare those, not single runs, before updating the tables
+below.
 
 ## Results
 

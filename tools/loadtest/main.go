@@ -55,6 +55,9 @@ func main() {
 	prefix := flag.String("prefix", "load", "user names are PREFIX0, PREFIX1, ...")
 	db := flag.String("db", "", "metadata database of the in-process server: empty for SQLite, or a postgres:// URL")
 	maxP99 := flag.Duration("max-p99", 0, "fail when any operation's p99 exceeds this (0: report only)")
+	maxErrors := flag.Int("max-errors", -1, "fail when more requests than this failed (-1: report only)")
+	jsonOut := flag.String("json", "", "also write the report as JSON to this file")
+	mdOut := flag.String("markdown", "", "also write the report as a Markdown table to this file (appended, for $GITHUB_STEP_SUMMARY)")
 	flag.Parse()
 
 	base := *url
@@ -74,8 +77,20 @@ func main() {
 		os.Exit(1)
 	}
 	rep.print(os.Stdout)
+	if err := rep.writeFiles(*jsonOut, *mdOut); err != nil {
+		fmt.Fprintln(os.Stderr, "error:", err)
+		os.Exit(1)
+	}
+	failed := false
 	if bad := rep.over(*maxP99); *maxP99 > 0 && len(bad) > 0 {
 		fmt.Fprintf(os.Stderr, "p99 over %v: %s\n", *maxP99, strings.Join(bad, ", "))
+		failed = true
+	}
+	if n := rep.errors(); *maxErrors >= 0 && n > *maxErrors {
+		fmt.Fprintf(os.Stderr, "%d requests failed (at most %d allowed)\n", n, *maxErrors)
+		failed = true
+	}
+	if failed {
 		os.Exit(1)
 	}
 	if rep.errors() > 0 {

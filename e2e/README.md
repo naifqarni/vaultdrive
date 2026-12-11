@@ -89,6 +89,33 @@ npm run report                       # prints results/flows.md
 | `CALENDAR_DIST` | `.cache/WebClients/applications/calendar/dist` | serve-client: the built Calendar app. |
 | `E2E_NO_PROTON_REGISTRY` | unset | Build step: install `@protontech/*` from registry.npmjs.org instead of `pkg.protontech.ch`. |
 
+## CI
+
+`.github/workflows/e2e.yml` runs the specs on every pull request, on every push to main and
+nightly. A job builds Drive (standalone and SSO), Account and Calendar, another builds Docs, and
+both cache the result keyed by the files that go into it (the lock files, the build scripts,
+`web/` and `sdk/`), so a pull request that changes none of them reuses the last build. The specs
+then run in parallel shards, through `scripts/ci-run.sh`:
+
+```sh
+scripts/ci-run.sh drive-flows activity 'multi-user+org-admin'
+```
+
+Each name is `tests/<name>.spec.ts`. Each one gets a fresh server with its own data directory,
+the accounts it needs (alice, bob, carol, dave and mallory, password `correct horse battery`,
+organizations as `scripts/sharing-users.sh` makes them) and its settings (mail sink, admin
+port, sign-up, Nextcloud), so specs cannot leave state for each other. `a+b` runs `b` on the
+server `a` left behind. Everything listens on 127.0.0.1. The same command runs locally once
+the clients are built.
+
+Results go to `ci-out/<name>/`: the server log, `results/` (flows.md and the specs' reports and
+screenshots), `test-results/` (failure screenshots and Playwright traces, open them with
+`npx playwright show-trace`), `junit.xml` and an HTML report (`report/index.html`). CI keeps
+them as the artifact `e2e-<shard>` and puts each shard's flow table on the run's summary page.
+
+`upload-speed.spec.ts` runs on main and nightly only. The Nextcloud spec starts a
+`nextcloud:stable` container on the runner.
+
 ## Flows
 
 | Flow | What it does |
