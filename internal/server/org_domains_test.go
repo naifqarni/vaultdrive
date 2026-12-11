@@ -486,20 +486,27 @@ func TestOrgDomainTLSAsk(t *testing.T) {
 // Links in mail follow the host the action was taken on.
 func TestOrgDomainMailLinks(t *testing.T) {
 	s := newOrgDomainSetup(t)
-	s.verify(t, s.acme, "acme.test")
+	s.verify(t, s.acme, "acme.vault.test")
 	invite := func(c *client, email string) sentMail {
 		t.Helper()
 		c.ok("POST", "/core/v4/members", J{"Name": "Ali", "MaxSpace": 1 << 20, "MaxVPN": 0, "MaxAI": 0, "TemporaryPassword": false,
 			"Invitation": J{"Email": email, "Data": `{"Address":"` + email + `","Revision":1}`, "Signature": "sig", "PrivateIntent": false}})
 		return s.mails.next(t)
 	}
-	if m := invite(onHost(s.alice, "drive.acme.test"), "ali@company.example"); !strings.Contains(m.body, "https://account.acme.test/join#token=") {
+	if m := invite(onHost(s.alice, "drive.acme.vault.test"), "ali@company.example"); !strings.Contains(m.body, "https://account.acme.vault.test/join#token=") {
 		t.Fatalf("invitation from Acme's host: %s", m.body)
 	}
 	// The invitee joins Acme, so their link is Acme's whichever host the
 	// administrator used.
-	if m := invite(s.alice, "bo@company.example"); !strings.Contains(m.body, "https://account.acme.test/join#token=") {
+	if m := invite(s.alice, "bo@company.example"); !strings.Contains(m.body, "https://account.acme.vault.test/join#token=") {
 		t.Fatalf("invitation from the main host: %s", m.body)
+	}
+	// A customer's own domain from before is not checked again once
+	// verified, so links with tokens do not go there.
+	s.admin.ok("DELETE", s.domainPath(s.acme), nil)
+	s.verify(t, s.acme, "acme.test")
+	if m := invite(onHost(s.alice, "drive.acme.test"), "cy@company.example"); !strings.Contains(m.body, "https://account.vault.test/join#token=") {
+		t.Fatalf("invitation with a customer's own domain: %s", m.body)
 	}
 }
 
@@ -508,7 +515,7 @@ func TestOrgDomainMailLinks(t *testing.T) {
 // for people outside one, whichever host the sender used.
 func TestOrgDomainEveryMailLink(t *testing.T) {
 	s := newOrgDomainSetup(t)
-	s.verify(t, s.acme, "acme.test")
+	s.verify(t, s.acme, "acme.vault.test")
 	expect := func(what string, m sentMail, want string) {
 		t.Helper()
 		if !strings.Contains(m.body, want) {
@@ -545,11 +552,11 @@ func TestOrgDomainEveryMailLink(t *testing.T) {
 	expect("calendar share", s.mails.next(t), "https://calendar.vault.test/share?CalendarID=")
 
 	// Inviting a member, from Acme's host and from the main one.
-	for i, c := range []*client{onHost(alice, "drive.acme.test"), alice} {
+	for i, c := range []*client{onHost(alice, "drive.acme.vault.test"), alice} {
 		email := fmt.Sprintf("ali%d@company.example", i)
 		c.ok("POST", "/core/v4/members", J{"Name": "Ali", "MaxSpace": 1 << 20, "MaxVPN": 0, "MaxAI": 0, "TemporaryPassword": false,
 			"Invitation": J{"Email": email, "Data": `{"Address":"` + email + `","Revision":1}`, "Signature": "sig", "PrivateIntent": false}})
-		expect("member invitation", s.mails.next(t), "https://account.acme.test/join#token=")
+		expect("member invitation", s.mails.next(t), "https://account.acme.vault.test/join#token=")
 	}
 
 	// Reminders to the organization's members.
@@ -558,11 +565,11 @@ func TestOrgDomainEveryMailLink(t *testing.T) {
 		t.Fatal("no reminder sent")
 	}
 	for range int(sent) {
-		expect("two-factor reminder", s.mails.next(t), "https://account.acme.test")
+		expect("two-factor reminder", s.mails.next(t), "https://account.acme.vault.test")
 	}
 
 	// An activity digest to a member of Acme, and to someone outside.
-	for who, want := range map[string]string{"alice": "https://drive.acme.test/activity", "carol": "https://drive.vault.test/activity"} {
+	for who, want := range map[string]string{"alice": "https://drive.acme.vault.test/activity", "carol": "https://drive.vault.test/activity"} {
 		var id string
 		if err := s.st.DB.QueryRow(`SELECT id FROM users WHERE name=?`, who).Scan(&id); err != nil {
 			t.Fatal(err)
@@ -575,7 +582,7 @@ func TestOrgDomainEveryMailLink(t *testing.T) {
 	}
 
 	// The SSO callback the organization gives its identity provider.
-	if got := alice.ok("GET", "/core/v4/organizations/sso", nil)["CallbackURL"]; got != "https://account.acme.test/api/auth/sso/callback" {
+	if got := alice.ok("GET", "/core/v4/organizations/sso", nil)["CallbackURL"]; got != "https://account.acme.vault.test/api/auth/sso/callback" {
 		t.Errorf("SSO callback: %v", got)
 	}
 
@@ -593,7 +600,7 @@ func TestOrgDomainEveryMailLink(t *testing.T) {
 	s.admin.ok("POST", "/api/organizations/"+org["ID"].(string)+"/invite", nil)
 	expect("invitation sent again", s.mails.next(t), "https://account.beta.vault.test/join#token=")
 	// An address another organization uses is refused before anything is made.
-	s.admin.want(409, "POST", "/api/organizations", J{"Name": "Gamma", "AdminEmail": "g@gamma.example", "Domain": "acme.test"})
+	s.admin.want(409, "POST", "/api/organizations", J{"Name": "Gamma", "AdminEmail": "g@gamma.example", "Domain": "acme.vault.test"})
 }
 
 // A session is refused on another organization's host on every request,

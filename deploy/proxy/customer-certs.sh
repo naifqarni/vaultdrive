@@ -35,7 +35,9 @@ nginx_test="${NGINX_TEST:-nginx -t}"
 nginx_reload="${NGINX_RELOAD:-nginx -s reload}"
 template="${CUSTOMER_TEMPLATE:-$here/customer-host.conf.template}"
 
-name_of() { echo "customer-${1//./-}"; }
+# customer-<domain> with "-" doubled and "." as "-", so that no two domains
+# share a name (a-b.com and a.b-com).
+name_of() { local d="${1//-/--}"; echo "customer-${d//./-}"; }
 
 if [ "${1:-}" = "--remove" ]; then
     domain="${2:?usage: customer-certs.sh --remove DOMAIN}"
@@ -53,10 +55,11 @@ fi
 
 # First line: every domain an organization has. Then one line per verified
 # domain: the domain, then its hosts.
-list="$(curl -fsS -H "Authorization: Bearer $token" "$api/api/domains" | python3 -c '
+# The token goes to curl on stdin, not on its command line (ps).
+list="$(printf 'header = "Authorization: Bearer %s"\n' "$token" | curl -fsS --config - "$api/api/domains" | python3 -c '
 import json, re, sys
-ok = re.compile(r"^[a-z0-9.-]+$")
-ds = [d for d in json.load(sys.stdin)["Domains"] if all(ok.match(n) for n in [d["Domain"]] + d["Hosts"])]
+ok = re.compile(r"[a-z0-9.-]+")
+ds = [d for d in json.load(sys.stdin)["Domains"] if all(ok.fullmatch(n) for n in [d["Domain"]] + d["Hosts"])]
 print(" ".join(d["Domain"] for d in ds))
 for d in ds:
     if d["Verified"]:
@@ -66,9 +69,16 @@ all="$(head -n1 <<< "$list")"
 domains="$(tail -n +2 <<< "$list")"
 
 changed=0
-# Domains that are gone: their block and certificate go too.
+# Domains that are gone: their block and certificate go too. Only blocks this
+# script wrote, and never all of them at once: an empty list is more likely a
+# server that lost its data than every organization gone.
+if [ -z "$all" ]; then
+    echo "customer-certs: the server lists no web addresses; removing nothing" >&2
+fi
 for conf in "$confdir"/customer-*"$suffix"; do
+    [ -n "$all" ] || break
     [ -e "$conf" ] || continue
+    grep -q "written by customer-certs.sh" "$conf" || continue
     name="$(basename "$conf" "$suffix")"
     keep=0
     for d in $all; do [ "$(name_of "$d")" = "$name" ] && keep=1; done

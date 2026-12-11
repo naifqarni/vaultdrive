@@ -20,8 +20,12 @@ func (s *Server) siteScheme() string {
 	return "https"
 }
 
-// orgSiteURL is the Drive address of an organization's verified domain,
-// such as https://drive.acme.example.com, or "" when it has none.
+// orgSiteURL is the Drive address of an organization's verified web
+// address under the server's own domain, such as
+// https://drive.acme.example.com, or "" when it has none. A customer's own
+// domain from before is left out: it is checked only until it is verified,
+// and only for drive. and account., so a lapsed or repointed domain must not
+// receive links that carry invitation tokens.
 func (s *Server) orgSiteURL(ctx context.Context, orgID string) (string, error) {
 	if orgID == "" {
 		return "", nil
@@ -33,6 +37,9 @@ func (s *Server) orgSiteURL(ctx context.Context, orgID string) (string, error) {
 	}
 	if err != nil {
 		return "", err
+	}
+	if parent := s.customerParent(); parent == "" || !strings.HasSuffix(d, "."+parent) {
+		return "", nil
 	}
 	return s.siteScheme() + "://drive." + d, nil
 }

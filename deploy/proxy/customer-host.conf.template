@@ -1,5 +1,5 @@
-# One customer's hosts under their web address (written by
-# customer-certs.sh; __DOMAIN__, __HOSTS__ and __CERT__ are filled in).
+# written by customer-certs.sh: one customer's hosts under their web
+# address (__DOMAIN__, __HOSTS__ and __CERT__ are filled in).
 # The same proxy settings as nginx.conf.example: everything goes to the
 # vaultdrive-web container with the Host header unchanged, which tells the
 # server whose organization it is.

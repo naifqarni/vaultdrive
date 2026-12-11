@@ -649,8 +649,8 @@ func (a *adminAPI) normOrgDomain(raw string) (string, error) {
 		}
 		// A customer's subdomain of ours, such as acme.example.com: not a
 		// name the server or its neighbours use.
-		if parent := ownParent(own); parent != "" {
-			if label, rest, _ := strings.Cut(domain, "."); rest == parent && reservedSubdomain(label) {
+		for _, parent := range []string{ownParent(own), a.s.customerParent()} {
+			if label, rest, _ := strings.Cut(domain, "."); parent != "" && rest == parent && reservedSubdomain(label) {
 				return "", adminErr(http.StatusBadRequest, label+"."+parent+" is reserved; choose another name for the organization")
 			}
 		}
