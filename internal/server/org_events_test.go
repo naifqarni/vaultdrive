@@ -146,7 +146,7 @@ func TestOrganizationAuditLog(t *testing.T) {
 	alice.refused("DELETE", "/logs/organization/auth", nil, 422, 2011)
 	carol.refused("PUT", "/core/v4/organizations/settings/logauth", J{"LogAuth": 1}, 403, 2011)
 	carol.refused("DELETE", "/logs/organization/auth", nil, 403, 2011)
-	if got := count(alice, ""); got != 3 {
+	if got := count(alice, ""); got != 4 { // the three, and the download
 		t.Fatalf("%d events after the refused wipe", got)
 	}
 }
