@@ -44,6 +44,8 @@ func (s *Server) AppendAuditAt(tenant string, at int64, action string) error {
 func (s *Server) VerifyAuditChain(tenant string) (intact bool, firstSeq, lastSeq int64, problem string, err error) {
 	r, err := s.verifyAuditChain(context.Background(), tenant)
 	return r.Intact, r.FirstSeq, r.LastSeq, r.Problem, err
+}
+
 // SyncCalendarSubscription syncs one subscribed calendar now.
 func (s *Server) SyncCalendarSubscription(ctx context.Context, calendarID string) error {
 	return s.syncCalendarSubscription(ctx, calendarID)
