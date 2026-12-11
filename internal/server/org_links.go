@@ -164,6 +164,27 @@ func (s *Server) checkDirectShare(c *ctx, q querier, inviteeID, shareID string) 
 	if err != nil {
 		return err
 	}
+	return s.checkDirectShareTenants(q, tenants, inviteeID, shareID)
+}
+
+// checkCalendarShare is checkDirectShare for a calendar (its members, and
+// the attendees of its events): the calendar belongs to its owner's
+// organization.
+func (s *Server) checkCalendarShare(c *ctx, q querier, inviteeID, calendarID string) error {
+	var t string
+	err := q.QueryRow(`SELECT u.tenant_id FROM calendar_members m JOIN users u ON u.id=m.user_id
+		WHERE m.calendar_id=? AND m.permissions & ? <> 0`, calendarID, calPermSuperOwner).Scan(&t)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return err
+	}
+	tenants := []string{c.tenantID}
+	if t != "" && t != c.tenantID {
+		tenants = append(tenants, t)
+	}
+	return s.checkDirectShareTenants(q, tenants, inviteeID, calendarID)
+}
+
+func (s *Server) checkDirectShareTenants(q querier, tenants []string, inviteeID, shareID string) error {
 	for _, from := range tenants {
 		if err := s.checkDirectShareFrom(q, from, inviteeID, shareID); err != nil {
 			return err
