@@ -82,7 +82,7 @@ var orgExportColumns = map[string]string{
 	"org_role_assignments.member_id": "member", "org_unprivatizations.member_id": "member",
 	"org_invited_members.member_id": "member",
 	"org_links.org_a":               "org", "org_links.org_b": "org", "watermark_policies.scope_id": "org",
-	"licenses.scope": "org",
+	"licenses.scope":                     "org",
 	"calendar_subscriptions.calendar_id": "calendar", "calendar_subscription_events.calendar_id": "calendar",
 	"calendar_holiday_offers.user_id": "user",
 }
