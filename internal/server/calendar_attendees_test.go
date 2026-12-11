@@ -393,3 +393,92 @@ func TestCalendarAttendeeAlsoMember(t *testing.T) {
 		t.Fatalf("bob has %d copies", n)
 	}
 }
+
+// Linking a new event to an existing one (SharedEventID) joins its
+// attendees and the organizer's cancellation, so it takes the right to
+// write to a calendar that holds the event. Someone who only views a shared
+// calendar cannot make their own event the organizer's copy of an event in
+// it, and so cannot delete or rewrite the invitations kept there.
+func TestCalendarLinkNeedsWrite(t *testing.T) {
+	_, u, cals, members := attendeeUsers(t)
+	alice, bob, mallory := u["alice"], u["bob"], u["mallory"]
+	s := newEventSigner(t)
+
+	// Alice's calendar holds an invitation she received from outside (she
+	// is not its organizer), and an event of her own. Bob views the
+	// calendar.
+	props := func(uid string) []string {
+		return []string{"UID:" + uid, "DTSTAMP:20261201T100000Z", "DTSTART:20270104T090000Z", "DTEND:20270104T100000Z"}
+	}
+	received := s.eventData(props("outside@proton.me"), nil)
+	received["IsOrganizer"] = 0
+	invitation := alice.created(cals["alice"], members["alice"], received)
+	own := alice.created(cals["alice"], members["alice"], s.eventData(props("own@proton.me"), nil))
+	cal := "/calendar/v1/" + cals["alice"]
+	alice.ok("POST", cal+"/members", shareCalendarBody(alice.firstAddressID(), 96, "bob@acme.test"))
+	bob.ok("PUT", cal+"/invitations/"+bob.firstAddressID()+"/accept", J{"Signature": "bob-signature"})
+	if n := len(bob.calEvents(cals["alice"])); n != 2 {
+		t.Fatalf("bob sees %d of alice's events", n)
+	}
+
+	// Bob, a viewer, links an event of his own to each of them, with
+	// attendees, to become their organizer: refused, with or without the
+	// shared part, and whether or not he names alice's calendar.
+	link := func(uid string, sharedID any, source string, withContent bool) J {
+		ev := invite(s, props(uid), []string{"carol@outside.test"}, nil)
+		if !withContent {
+			delete(ev, "SharedEventContent")
+		}
+		ev["UID"], ev["SharedEventID"] = uid, sharedID
+		if source != "" {
+			ev["SourceCalendarID"] = source
+		}
+		return ev
+	}
+	for _, target := range []struct {
+		uid string
+		ev  J
+	}{{"outside@proton.me", invitation}, {"own@proton.me", own}} {
+		for _, source := range []string{"", cals["alice"]} {
+			for _, withContent := range []bool{true, false} {
+				r := bob.sync(cals["bob"], members["bob"], J{"Overwrite": 0, "Event": link(target.uid, target.ev["SharedEventID"], source, withContent)})[0]
+				if r["Code"] != float64(2501) {
+					t.Fatalf("viewer linked to %s (source %q, content %v): %v", target.uid, source, withContent, r)
+				}
+			}
+		}
+	}
+	// Someone with no access at all who learned the ID is refused the same way.
+	r := mallory.sync(cals["mallory"], members["mallory"], J{"Overwrite": 0, "Event": link("outside@proton.me", invitation["SharedEventID"], "", true)})[0]
+	if r["Code"] != float64(2501) {
+		t.Fatalf("stranger linked to alice's event: %v", r)
+	}
+	if n := len(bob.calEvents(cals["bob"])) + len(mallory.calEvents(cals["mallory"])); n != 0 {
+		t.Fatalf("refused links left %d events", n)
+	}
+	// Alice's events are untouched: no attendees appeared on them, and she
+	// still organizes her own.
+	for _, e := range alice.calEvents(cals["alice"]) {
+		if a := listOf(e["AttendeesInfo"].(J), "Attendees"); len(a) != 0 {
+			t.Fatalf("attendees appeared on %v: %v", e["UID"], a)
+		}
+	}
+	withBob := invite(s, props("own@proton.me"), []string{"bob@acme.test"}, nil, "bob@acme.test")
+	if r := alice.sync(cals["alice"], members["alice"], J{"ID": own["ID"], "Event": withBob})[0]; r["Code"] != float64(1000) {
+		t.Fatalf("alice invites bob to her own event: %v", r)
+	}
+	if n := len(bob.calEvents(cals["bob"])); n != 1 {
+		t.Fatalf("bob's invitation from alice: %d", n)
+	}
+
+	// Bob may link from his own invitation copy (moving it to another of
+	// his calendars), which he can write to.
+	copyOf := bob.calEvents(cals["bob"])[0]
+	other, otherMember := bob.newCalendar("Other")
+	moved := s.eventData(props("own@proton.me"), nil)
+	delete(moved, "SharedEventContent")
+	moved["UID"], moved["SharedEventID"], moved["SourceCalendarID"], moved["IsOrganizer"] = "own@proton.me", copyOf["SharedEventID"], cals["bob"], 0
+	if r := bob.sync(other, otherMember, J{"Overwrite": 0, "Event": moved})[0]; r["Code"] != float64(1000) {
+		t.Fatalf("bob moves his invitation: %v", r)
+	}
+}

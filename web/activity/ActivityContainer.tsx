@@ -35,7 +35,7 @@ import { ToolbarRow } from '../statelessComponents/ToolbarRow/ToolbarRow';
 
 type Actor = { DisplayName: string; Email: string } | null;
 
-type Activity = {
+export type Activity = {
     ID: string;
     Time: number;
     Action: string;
@@ -64,7 +64,7 @@ type Settings = {
 };
 
 // A decrypted node: its name, and whether it is the root of the owner's files.
-type NodeInfo = { uid: string; name: string; isRoot: boolean };
+export type NodeInfo = { uid: string; name: string; isRoot: boolean };
 
 const FOLDER = 1;
 
@@ -93,7 +93,7 @@ const actorName = (a: Activity) => {
 // Decrypts the names of the items the entries mention, a batch at a time. Photos are asked
 // about through the photos client too, but only items in a photos volume: the photos API refuses
 // any other volume, so a deleted item elsewhere would only make it log an error.
-const resolveNodes = async (refs: NodeRefs): Promise<Map<string, NodeInfo>> => {
+export const resolveNodes = async (refs: NodeRefs): Promise<Map<string, NodeInfo>> => {
     const out = new Map<string, NodeInfo>();
     const lookups: [ReturnType<typeof getDrive> | ReturnType<typeof getDriveForPhotos>, () => string[]][] = [
         [getDrive(), () => refs.uids],
@@ -135,7 +135,21 @@ const dayLabel = (time: number) => {
 const timeLabel = (time: number) =>
     new Intl.DateTimeFormat(dateLocale.code, { hour: 'numeric', minute: '2-digit' }).format(new Date(time * 1000));
 
-const ActivityRow = ({ activity: a, nodes }: { activity: Activity; nodes: Map<string, NodeInfo> }) => {
+const relativeLabel = (time: number) => {
+    const seconds = time - Date.now() / 1000;
+    const rtf = new Intl.RelativeTimeFormat(dateLocale.code, { numeric: 'auto' });
+    const abs = Math.abs(seconds);
+    if (abs < 3600) {
+        return rtf.format(Math.round(seconds / 60), 'minute');
+    }
+    if (abs < 86400) {
+        return rtf.format(Math.round(seconds / 3600), 'hour');
+    }
+    return rtf.format(Math.round(seconds / 86400), 'day');
+};
+
+/** One entry. relative: show "2 hours ago" instead of the time of day (the Dashboard has no day headings). */
+export const ActivityRow = ({ activity: a, nodes, relative }: { activity: Activity; nodes: Map<string, NodeInfo>; relative?: boolean }) => {
     const { navigateToNodeUid } = useDriveNavigation();
     const navigate = useNavigate();
 
@@ -259,7 +273,7 @@ const ActivityRow = ({ activity: a, nodes }: { activity: Activity; nodes: Map<st
             <UserAvatar name={actorName(a)} size={UserAvatarSizeEnum.Small} className="shrink-0" />
             <div className="flex-1 min-w-0 pt-1">{sentence}</div>
             <time className="shrink-0 color-weak text-sm pt-1" dateTime={new Date(a.Time * 1000).toISOString()}>
-                {timeLabel(a.Time)}
+                {relative ? relativeLabel(a.Time) : timeLabel(a.Time)}
             </time>
         </li>
     );

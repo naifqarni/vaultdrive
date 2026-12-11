@@ -70,6 +70,16 @@ Synapse reaches Keycloak at its public address (`https://sso.ranlab.dev`). If th
 cannot reach the server's own public IP, add `extra_hosts: ["sso.ranlab.dev:host-gateway"]`
 to the `synapse` service.
 
+## Backup and restore
+
+```sh
+./scripts/backup.sh /root/backups/chat/$(date -u +%Y%m%dT%H%M%SZ)   # database, data/, .env
+./scripts/restore.sh /root/backups/chat/<that dir> [-replace]
+```
+
+The runbook, a test restore beside the live stack and restore times are in
+[docs/backup-drill.md](../../docs/backup-drill.md).
+
 ## Test
 
 ```sh
