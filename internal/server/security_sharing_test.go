@@ -1,0 +1,71 @@
+package server_test
+
+import (
+	"encoding/base64"
+	"testing"
+)
+
+// An editor who manages access only because the owner lets editors share
+// cannot raise their own role, hand out administrator rights, act on the
+// administrators the owner chose, or stop the owner's share. When the
+// owner turns the setting off, they are an editor again.
+func TestLentAdminCannotEscalate(t *testing.T) {
+	alice, bob, carol, mallory, _, _ := newOrgWithMembers(t)
+	v, root := alice.bootstrap()
+	bob.bootstrap()
+	carol.bootstrap()
+	mallory.bootstrap()
+	shareID := alice.newShare(v, alice.folder(v, root, "team"))
+	sp := "/drive/v2/shares/" + shareID
+	bob.ok("POST", "/drive/v2/shares/invitations/"+alice.invite(shareID, "bob@example.test", 6)+"/accept", J{"SessionKeySignature": "sks"})
+	carol.ok("POST", "/drive/v2/shares/invitations/"+alice.invite(shareID, "carol@example.test", 22)+"/accept", J{"SessionKeySignature": "sks"})
+	alice.ok("PUT", "/drive/shares/"+shareID+"/editors-can-share", J{"Value": true})
+
+	memberID := func(email string) string {
+		for _, m := range alice.ok("GET", sp+"/members", nil)["Members"].([]any) {
+			if m.(J)["Email"] == email {
+				return m.(J)["MemberID"].(string)
+			}
+		}
+		t.Fatalf("no member %s", email)
+		return ""
+	}
+	storedPerms := func(email string) float64 {
+		alice.ok("PUT", "/drive/shares/"+shareID+"/editors-can-share", J{"Value": false})
+		defer alice.ok("PUT", "/drive/shares/"+shareID+"/editors-can-share", J{"Value": true})
+		for _, m := range alice.ok("GET", sp+"/members", nil)["Members"].([]any) {
+			if m.(J)["Email"] == email {
+				return m.(J)["Permissions"].(float64)
+			}
+		}
+		return 0
+	}
+	bobID, carolID := memberID("bob@example.test"), memberID("carol@example.test")
+
+	status, res := bob.call("PUT", sp+"/members/"+bobID, J{"Permissions": 22})
+	expectAPIError(t, "editor makes self admin", status, res, 422, 2011)
+	if got := storedPerms("bob@example.test"); got != 6 {
+		t.Fatalf("bob's stored role: %v, want 6", got)
+	}
+	status, res = bob.call("PUT", sp+"/members/"+carolID, J{"Permissions": 4})
+	expectAPIError(t, "editor demotes the owner's admin", status, res, 422, 2011)
+	status, res = bob.call("DELETE", sp+"/members/"+carolID, nil)
+	expectAPIError(t, "editor removes the owner's admin", status, res, 422, 2011)
+	status, res = bob.call("POST", sp+"/invitations", J{"Invitation": J{"InviterEmail": "bob@example.test", "InviteeEmail": "mallory@example.test",
+		"Permissions": 22, "KeyPacket": base64.StdEncoding.EncodeToString([]byte("kp")), "KeyPacketSignature": "kps"}})
+	expectAPIError(t, "editor invites an admin", status, res, 422, 2011)
+	status, res = bob.call("DELETE", "/drive/shares/"+shareID+"?Force=1", nil)
+	expectAPIError(t, "editor stops the owner's share", status, res, 422, 2011)
+
+	// What the setting does lend still works: inviting an editor.
+	inv := bob.ok("POST", sp+"/invitations", J{"Invitation": J{"InviterEmail": "bob@example.test", "InviteeEmail": "mallory@example.test",
+		"Permissions": 6, "KeyPacket": base64.StdEncoding.EncodeToString([]byte("kp")), "KeyPacketSignature": "kps"}})["Invitation"].(J)["InvitationID"].(string)
+	status, res = bob.call("PUT", sp+"/invitations/"+inv, J{"Permissions": 22})
+	expectAPIError(t, "editor raises an invitation to admin", status, res, 422, 2011)
+
+	// The owner's administrator keeps full rights.
+	carol.ok("PUT", sp+"/members/"+bobID, J{"Permissions": 4})
+	if got := storedPerms("bob@example.test"); got != 4 {
+		t.Fatalf("bob after carol's change: %v, want 4", got)
+	}
+}

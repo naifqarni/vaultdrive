@@ -93,6 +93,9 @@ func (s *Server) inviteExternal(c *ctx) (J, error) {
 		if err != nil {
 			return err
 		}
+		if err := sh.mayGrant(in.Permissions); err != nil {
+			return err
+		}
 		if err := s.checkGuestShare(c, tx, sh.ID); err != nil {
 			return err
 		}
@@ -143,12 +146,17 @@ func (s *Server) externalOf(q querier, c *ctx) (string, error) {
 		return "", err
 	}
 	id := c.r.PathValue("invitationID")
-	var n int
-	if err := q.QueryRow(`SELECT COUNT(*) FROM external_invitations WHERE id=? AND share_id=?`, id, sh.ID).Scan(&n); err != nil {
+	var perms int
+	err = q.QueryRow(`SELECT permissions FROM external_invitations WHERE id=? AND share_id=?`, id, sh.ID).Scan(&perms)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", errNotFound
+	}
+	if err != nil {
 		return "", err
 	}
-	if n == 0 {
-		return "", errNotFound
+	// An invitation for more than the caller holds is not theirs to change.
+	if err := sh.mayGrant(perms); err != nil {
+		return "", err
 	}
 	return id, nil
 }
@@ -160,6 +168,13 @@ func (s *Server) updateExternalInvitation(c *ctx) (J, error) {
 	}
 	if !validPerms(req.Permissions) {
 		return nil, errBadInput
+	}
+	sh, err := s.manageShare(s.st.DB, c.userID, c.r.PathValue("shareID"))
+	if err != nil {
+		return nil, err
+	}
+	if err := sh.mayGrant(req.Permissions); err != nil {
+		return nil, err
 	}
 	id, err := s.externalOf(s.st.DB, c)
 	if err != nil {
