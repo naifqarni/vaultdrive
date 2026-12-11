@@ -104,6 +104,7 @@ GET /core/v4/addresses/{id}
 GET /core/v4/auth/modulus
 GET /core/v4/auth/scopes
 GET /core/v4/captcha
+GET /core/v4/crypto/profile
 GET /core/v4/domains/available
 GET /core/v4/events/latest
 GET /core/v4/events/{id}
@@ -495,6 +496,7 @@ PUT /contacts/v4/contacts/unlabel
 PUT /contacts/v4/contacts/{id}
 PUT /core/v4/addresses/order
 PUT /core/v4/addresses/{id}
+PUT /core/v4/crypto/profile
 PUT /core/v4/features/RatingIOSDrive/value
 PUT /core/v4/features/{code}/value
 PUT /core/v4/keys/address/active

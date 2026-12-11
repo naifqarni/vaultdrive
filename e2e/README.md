@@ -215,7 +215,15 @@ lists a v6 key first next to its v4 key, the Account app's Encryption and keys p
 protection is on, and Drive makes a folder, uploads a file and downloads it intact. It needs an
 account without post-quantum keys: `scripts/pq-user.sh` adds a fresh one and prints
 `E2E_PQ_USERNAME` and `E2E_PQ_PASSWORD`; without them it is skipped. The Account app part needs
-`E2E_BUILD_ACCOUNT=1`. It writes `results/post-quantum-*.png`.
+`E2E_BUILD_ACCOUNT=1`. It writes `results/post-quantum-*.png`. It also checks that the address key
+and every share, folder and file key Drive makes is a v6 key of the server's crypto profile
+(docs/crypto-cnsa.md): set `E2E_CRYPTO_PROFILE=cnsa` when the server runs with
+`VAULTDRIVE_CRYPTO_PROFILE=cnsa` (default `standard`).
+
+`tests/crypto-profile-speed.spec.ts` (opt in with `E2E_PROFILE_BENCH=1`) uploads 50 small files
+at once and times opening the folder fresh until every name shows, for comparing the two crypto
+profiles: run it once against a server of each, with an account whose keys are of that profile.
+It writes `results/crypto-profile-speed-<profile>.json`.
 
 `tests/multi-user.spec.ts` drives multi-user support (organizations) through Proton's Account
 app, served on `account.vaultdrive.localhost`: the admin turns on multi-user support (name,

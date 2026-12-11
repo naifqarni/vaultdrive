@@ -366,6 +366,9 @@ packet with the salted password. Validate with `ValidatePasswordKeyPacket`,
 
 ## 10. Post-quantum status
 
+Which post-quantum algorithms new keys use, Proton's (ML-KEM-768/ML-DSA-65) or CNSA 2.0's
+(ML-KEM-1024/ML-DSA-87 with P-521), is the server's crypto profile: [crypto-cnsa.md](crypto-cnsa.md).
+
 Proton's client crypto supports post-quantum OpenPGP keys: v6 keys with an
 **ML-DSA-65 + Ed25519** composite primary key (algorithm 30) and an
 **ML-KEM-768 + X25519** composite encryption subkey (algorithm 35). The JS
@@ -381,8 +384,8 @@ What is and is not post-quantum when an account uses such keys:
 | Share passphrase (encrypted to the address key) | **Yes** | same |
 | Sharing invitations to a PQ invitee | **Yes** | key packet is encrypted to their address key |
 | Manifest, passphrase and sharing signatures by a PQ address key | **Yes** | ML-DSA |
-| Share, folder and file node keys | **No** | The Drive SDK always generates v4 Ed25519/Curve25519 node keys |
-| Node passphrases, names, hash keys, content key packets, XAttr | **No** | Encrypted to those classical node keys (X25519 only) |
+| Share, folder and file node keys | **No** in Proton's clients; **yes** in this server's web build | The Drive SDK generates v4 Ed25519/Curve25519 node keys; the web build here makes them of the crypto profile (see "Folder and file keys") |
+| Node passphrases, names, hash keys, content key packets, XAttr | **No** in Proton's clients; **yes** here | Encrypted to the node keys |
 | Block and thumbnail content | Symmetric, **yes in practice** | AES-256 (GCM or CFB) is not broken by known quantum attacks; its key travels in a classical content key packet, so overall protection is that of the node keys |
 | Name hashes | Symmetric, **yes** | HMAC-SHA256 |
 | SRP login | **No** | Discrete log in a 2048-bit group. It authenticates the session; it does not protect stored data |
@@ -467,13 +470,14 @@ use SEIPD v2 with AES-256-GCM, so the SHA-1 MDC is not on file data.
 
 The Drive SDK makes every share, folder and file key itself, hard-coded as a classic key
 (`generateKey` in `@protontech/drive-sdk`'s `openPGPCrypto.js`: `type: 'ecc', curve:
-'ed25519Legacy'`). Making them post-quantum would mean patching that compiled npm package, and
-every Drive client (web, Windows, Android, iOS, the SDKs) would then have to read v6 node keys,
-which none of Proton's releases makes and none has been tested with here. Each node key would
-also grow from about 1 KB to about 20 KB, with an ML-KEM decapsulation per item a folder
-listing opens. So node keys stay classic; the server already accepts v6 node keys
-(`ValidateLockedPrivateKey`), so nothing on the server stands in the way if Proton's SDK starts
-making them.
+'ed25519Legacy'`). This server's web build patches that, and the legacy `driveKeys.ts`, so that
+**node keys are v6 post-quantum keys of the server's crypto profile** too
+(`web/scripts/crypto-profile.mjs`, [crypto-cnsa.md](crypto-cnsa.md)): names, node passphrases,
+hash keys, content key packets and XAttr are then encrypted with ML-KEM, and the whole tree is
+post-quantum. `e2e/tests/post-quantum.spec.ts` checks every key Drive sends up. The server already
+accepted v6 node keys (`ValidateLockedPrivateKey`). The tables above describe Proton's unpatched
+clients. Proton's other Drive clients (Windows, Android, iOS, the SDKs) have not been tested with
+v6 node keys.
 
 ### Clients that cannot use PQ keys
 
