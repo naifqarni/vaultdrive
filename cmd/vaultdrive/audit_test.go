@@ -40,7 +40,7 @@ func appendEvent(t *testing.T, st *store.Store, tenant string, at int64) {
 func exportFile(t *testing.T, st *store.Store, srv *server.Server, path, tenant string, edit func([]map[string]any)) {
 	t.Helper()
 	ctx := context.Background()
-	rep, err := server.VerifyAudit(ctx, st, srv.AuditKeys(), nil, tenant, nil)
+	rep, err := server.VerifyAudit(ctx, st, srv.AuditKeys(), nil, 0, tenant, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -121,7 +121,7 @@ func TestAuditVerifyCommand(t *testing.T) {
 	dir := t.TempDir()
 	export := filepath.Join(dir, "a.jsonl")
 	exportFile(t, st, srv, export, "org-a", nil)
-	rep, _ := server.VerifyAudit(ctx, st, srv.AuditKeys(), nil, "org-a", nil)
+	rep, _ := server.VerifyAudit(ctx, st, srv.AuditKeys(), nil, 0, "org-a", nil)
 	write := func(name string, v any) string {
 		p := filepath.Join(dir, name)
 		b, _ := json.Marshal(v)
@@ -180,6 +180,21 @@ func TestAuditVerifyCommand(t *testing.T) {
 		l[len(l)-1]["Head"].(map[string]any)["Narrowed"] = true
 	}); err != nil || !strings.Contains(out, "events #2 to #3 only") || !strings.Contains(out, "org-a: ok, 2 events") {
 		t.Fatalf("narrowed: %v\n%s", err, out)
+	}
+	if out, err := offline("narrow-unsigned.jsonl", func(l []map[string]any) {
+		l[0], l[2] = nil, nil
+		h := l[len(l)-1]["Head"].(map[string]any)
+		h["Narrowed"], h["Checkpoints"] = true, []any{}
+	}); !errors.Is(err, errAuditFailed) || !strings.Contains(out, "nothing shows these events") {
+		t.Fatalf("narrowed, nothing signed in range: %v\n%s", err, out)
+	}
+	p := filepath.Join(dir, "narrow-kept.jsonl")
+	exportFile(t, st, srv, p, "org-a", func(l []map[string]any) {
+		l[2] = nil
+		l[len(l)-1]["Head"].(map[string]any)["Narrowed"] = true
+	})
+	if out, _ := verify("-file", p, "-pubkey", pub, "-checkpoint", kept); !strings.Contains(out, "outside the range") {
+		t.Fatalf("kept head outside the range: %s", out)
 	}
 	if out, err := offline("narrow-bad.jsonl", func(l []map[string]any) {
 		l[0] = nil

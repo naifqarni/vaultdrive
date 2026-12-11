@@ -38,3 +38,12 @@ CREATE TABLE IF NOT EXISTS audit_signing_key(
   key_id TEXT NOT NULL,
   public_key TEXT NOT NULL
 );
+
+-- The newest event from outside the chain when signing began. Every event
+-- has been chained since; one outside it stored after this and after the
+-- chain began was added by someone else (legacyProblem in audit_verify.go).
+CREATE TABLE IF NOT EXISTS audit_legacy_watermark(
+  id INTEGER PRIMARY KEY,
+  max_row INTEGER NOT NULL
+);
+INSERT INTO audit_legacy_watermark(id, max_row) SELECT 1, COALESCE(MAX(id), 0) FROM audit_events WHERE seq=0;

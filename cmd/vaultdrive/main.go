@@ -35,7 +35,7 @@ const usage = `Usage:
                          [-plan-max-members N] [-org-quota-gb N]
                          [-log-format text|json] [-access-log] [-metrics-addr ADDR]
                          [-admin-addr ADDR] [-audit-signing-key FILE]
-                         [-audit-trusted-keys KEYS] [-audit-accept-new-key]
+                         [-audit-trusted-keys KEYS] [-audit-accept-new-key] [-audit-adopt]
                          [-audit-checkpoint-interval DURATION]
   vaultdrive user add    [-config FILE] [-data DIR] [-db URL] -name NAME -email EMAIL [-quota-gb N]
   vaultdrive user disable-2fa [-config FILE] [-data DIR] [-db URL] -name NAME
@@ -139,6 +139,7 @@ func serve(args []string) error {
 	auditRetention := fs.Duration("audit-retention", envDuration("VAULTDRIVE_AUDIT_RETENTION", server.DefaultAuditRetention), "keep audit events this long; negative keeps them forever (env VAULTDRIVE_AUDIT_RETENTION)")
 	auditKey := fs.String("audit-signing-key", envString("VAULTDRIVE_AUDIT_SIGNING_KEY", ""), "PEM Ed25519 key that signs the audit log; keep it off the database host and out of database backups (env VAULTDRIVE_AUDIT_SIGNING_KEY; default DATA/audit-signing.key, made on first start)")
 	auditTrusted := fs.String("audit-trusted-keys", envString("VAULTDRIVE_AUDIT_TRUSTED_KEYS", ""), "more base64 public keys whose audit signatures verify, such as the key before a rotation (env VAULTDRIVE_AUDIT_TRUSTED_KEYS)")
+	auditAdopt := fs.Bool("audit-adopt", envBool("VAULTDRIVE_AUDIT_ADOPT", false), "adopt audit chains whose start is not signed (retention from before signing) although this server adopted once already, for a database restored from before the upgrade (env VAULTDRIVE_AUDIT_ADOPT)")
 	auditNewKey := fs.Bool("audit-accept-new-key", envBool("VAULTDRIVE_AUDIT_ACCEPT_NEW_KEY", false), "make a new audit signing key although the database holds chains signed by another one (env VAULTDRIVE_AUDIT_ACCEPT_NEW_KEY)")
 	auditCheckpoints := fs.Duration("audit-checkpoint-interval", envDuration("VAULTDRIVE_AUDIT_CHECKPOINT_INTERVAL", time.Hour), "how often each organization's signed audit head is kept as a checkpoint (env VAULTDRIVE_AUDIT_CHECKPOINT_INTERVAL)")
 	activityRetention := fs.Duration("activity-retention", envDuration("VAULTDRIVE_ACTIVITY_RETENTION", server.DefaultActivityRetention), "keep activity entries this long; negative keeps them forever (env VAULTDRIVE_ACTIVITY_RETENTION)")
@@ -219,6 +220,7 @@ func serve(args []string) error {
 		AuditSigningKey:         *auditKey,
 		AuditTrustedKeys:        *auditTrusted,
 		AuditAcceptNewKey:       *auditNewKey,
+		AuditAdopt:              *auditAdopt,
 		AuditAcceptRollback:     envString("VAULTDRIVE_AUDIT_ACCEPT_ROLLBACK", ""),
 		AuditCheckpointInterval: *auditCheckpoints,
 		ActivityRetention:       *activityRetention,

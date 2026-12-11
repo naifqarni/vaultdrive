@@ -114,7 +114,7 @@ func auditVerify(args []string, out io.Writer) error {
 				mine = append(mine, c)
 			}
 		}
-		rep, err := server.VerifyAudit(ctx, st, keys, witness, t, mine)
+		rep, err := server.VerifyAudit(ctx, st, keys, witness, server.ReadAuditAdopted(*data), t, mine)
 		if err != nil {
 			return fmt.Errorf("%s: %w", t, err)
 		}
@@ -237,6 +237,11 @@ func auditVerifyExport(path string, keys auditchain.Keys, extra []auditchain.Che
 				inside = append(inside, c)
 			}
 		}
+		for _, c := range extra {
+			if c.Seq < first.Seq || c.Seq > last.Seq {
+				fmt.Fprintf(out, "note: the kept signed head at #%d is outside the range and was not compared\n", c.Seq)
+			}
+		}
 		v.Resume(first.Seq-1, first.PrevHash)
 		v.AddCheckpoints(inside)
 		for _, e := range events {
@@ -244,6 +249,11 @@ func auditVerifyExport(path string, keys auditchain.Keys, extra []auditchain.Che
 		}
 		v.Finish(-1, "")
 		fmt.Fprintf(out, "note: a download of events #%d to #%d only; whether events before or after were changed is not checked\n", first.Seq, last.Seq)
+		// Without a signature inside the range nothing ties these events
+		// to what the server signed: an edited download would pass.
+		if v.Attested() < first.Seq {
+			v.Problems = append(v.Problems, fmt.Sprintf("no signed head or checkpoint lies between #%d and #%d, so nothing shows these events are the ones the server signed; download a wider range", first.Seq, last.Seq))
+		}
 	} else {
 		v.Start(head.Anchor, cps)
 		for _, e := range events {

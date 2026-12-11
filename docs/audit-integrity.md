@@ -52,10 +52,12 @@ database can recompute every hash and the head. So the server also signs:
    server has seen signed. That last fact is kept outside the database, in
    the *witness* (`DATA/audit-witness.log`, one `tenant seq hash` line per
    signed head, written after the commit and compacted at start). Each server
-   notes there the heads it signs and, every two seconds, every newer valid
-   signed head in the database, so servers sharing a database all know how
-   far each chain got, whichever of them signed it. A server whose witness
-   cannot be written signs nothing until it can. A chain that fails
+   notes there the heads it signs and, every two seconds, the newer signed
+   heads other servers sharing the database signed, once it has checked that
+   the chain grew from the head it saw before (the event it saw is unchanged
+   and every event after it links up to the new head). A fork signed by a
+   server that never saw the newer history is refused, not adopted. A server
+   whose witness cannot be written signs nothing until it can. A chain that fails
    any of this is not signed: the check shows its newer events as `Unsigned`
    and the server logs `audit chain: not signing; the chain was changed
    without the key` (and leaves that organization alone for a minute before
@@ -80,11 +82,15 @@ database can recompute every hash and the head. So the server also signs:
 5. **Chains from before signing** are adopted on the first run: verified
    whole and signed, together with an anchor left by earlier retention, unless
    this server's witness has seen that chain signed, or a signed checkpoint of
-   it is kept. Once a server has gone through every chain it notes that in
-   `DATA/audit-adopted`, and from then on refuses an unsigned retention
-   anchor instead of adopting it. The check reports an unsigned start as
+   it is kept. After its first pass a server notes the time in
+   `DATA/audit-adopted` and from then on refuses an unsigned retention anchor
+   instead of adopting it; a server that starts when chains are signed
+   already closes adoption at once. The check reports an unsigned start as
    history cut off whenever any signature of that chain is known (kept,
-   stored or witnessed): a chain from before signing has none.
+   stored or witnessed) or adoption is closed, and an adoption signed more
+   than an hour after this server closed adoption likewise.
+   `VAULTDRIVE_AUDIT_ADOPT=1` opens it again for one start, for a database
+   restored from before the upgrade.
 
 The signed messages:
 
@@ -163,7 +169,8 @@ the signed head (`Signed`), the retention `Anchor`, every kept `Checkpoints`,
 of a narrowed download links to an event outside it, and one narrowed with
 `EndTime` ends before the head; the head line then says `"Narrowed": true`
 and `vaultdrive audit verify` checks the events in the range only, from the
-first one's link on. Without `Format` the download is the CSV the Account
+first one's link on, and fails unless a signed head or checkpoint lies in the
+range. Without `Format` the download is the CSV the Account
 app offers. Every download is
 itself recorded as `organization.audit_export`.
 
@@ -222,15 +229,16 @@ Limits worth knowing:
   the hashed `ActorUser`, which is what an investigation should rely on.
 - Events from before the chain (`seq` 0) are not vouched for. The check fails
   if one is stored after the oldest chained event, or dated after it, since
-  every event has been chained since the chain began.
+  every event has been chained since the chain began. Events written outside
+  the chain by the version before signing are below a watermark the upgrade
+  records and are not flagged. This is a best effort: an event given a small
+  free id and an early time passes, and is still not vouched for.
 - A chain the signer refuses is left unsigned (it retries every minute) and
   the check reports why; its newer events stay unsigned until the operator
   repairs it or accepts a rollback.
-- A server that starts with an empty data directory and has never seen a
-  chain signed can be shown a chain whose signed history was erased and
-  replaced by an unsigned start, and adopt it on its first run. Every server
-  that saw it signed refuses it, and a signed head kept elsewhere still shows
-  the cut.
+- A server whose witness is empty or behind trusts the signed head it finds
+  until it has seen one: servers that saw the newer history keep refusing a
+  fork, and a signed head kept elsewhere still shows it.
 
 ## Operating the key
 
@@ -253,12 +261,12 @@ Limits worth knowing:
   or a failover to a replica that was behind, rolls chains back. The witness
   reports it and the server stops signing those chains: that is the record
   working. To accept it for some organizations, start once with
-  `VAULTDRIVE_AUDIT_ACCEPT_ROLLBACK=TENANT:STORED:SIGNED,...`, where STORED is
-  the number the stored chain now ends at (0 if the organization has no chain
-  left) and SIGNED the newest this server saw signed; the server logs both,
-  and the setting ready to copy, when it refuses the chain. The two numbers
-  tie the acceptance to the rollback you looked at, so a setting left in place
-  accepts nothing later. Each acceptance is recorded in
+  `VAULTDRIVE_AUDIT_ACCEPT_ROLLBACK=TENANT:SEQ:HASH,...`, naming the head this
+  server saw signed (its number and the first 12 hex digits of its hash); the
+  server logs the setting ready to copy when it refuses the chain. Naming the
+  head ties the acceptance to the rollback you looked at, so a setting left in
+  place accepts nothing later. Every server sharing the database that saw the
+  lost head needs it once. Each acceptance is recorded in
   that organization's log ("Lost events accepted by the server operator after
   a restore or crash"). Kept heads past the restored point still report the
   loss, as they should.

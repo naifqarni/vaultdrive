@@ -139,11 +139,17 @@ func (s *Server) verifyAuditChainOnce(ctx context.Context, tenant string, extra 
 		if witnessed {
 			v.Problems = append(v.Problems, fmt.Sprintf("this server saw #%d signed, but where the log starts (after #%d) is not signed: history was cut off", wseq, st.anchor.Seq))
 		}
+		if s.auditAdoptedAt.Load() != 0 {
+			v.Problems = append(v.Problems, fmt.Sprintf("where the log starts (after #%d) is not signed, though the logs from before signing were adopted: history was cut off", st.anchor.Seq))
+		}
 		v.AddCheckpoints(cps)
 	} else {
 		v.Start(st.anchor, cps)
 		if a := st.anchor; a != nil && a.Cutoff == 0 && witnessed && wseq < a.Seq {
 			v.Problems = append(v.Problems, fmt.Sprintf("the log was adopted as starting after #%d, but this server saw #%d signed: history was cut off", a.Seq, wseq))
+		}
+		if lateAdoption(st.anchor, s.auditAdoptedAt.Load()) {
+			v.Problems = append(v.Problems, fmt.Sprintf("the log was adopted as starting after #%d long after the logs from before signing were adopted: history was cut off", st.anchor.Seq))
 		}
 	}
 	var rolledBack string
@@ -261,9 +267,10 @@ func (s *Server) verifyAuditChainOnce(ctx context.Context, tenant string, extra 
 }
 
 // legacyProblem looks for events from before the chain (seq 0) that cannot
-// be: every event is chained since the chain began, so one stored after the
-// oldest chained event kept, or dated after it, was added outside the
-// server.
+// be: every event is chained since signing began, so one stored after the
+// watermark and after the oldest chained event kept, or dated after it, was
+// added outside the server. It is a best effort: such events are never
+// vouched for, and one given a small free id and an early time passes.
 func (s *Server) legacyProblem(ctx context.Context, tenant string, st auditState) (string, error) {
 	var firstID, firstTime sql.NullInt64
 	if err := s.st.DB.QueryRowContext(ctx, `SELECT id, time FROM audit_events WHERE tenant_id=? AND seq>0 ORDER BY seq LIMIT 1`, tenant).Scan(&firstID, &firstTime); err != nil && !errors.Is(err, sql.ErrNoRows) {
@@ -272,8 +279,15 @@ func (s *Server) legacyProblem(ctx context.Context, tenant string, st auditState
 	if !firstID.Valid {
 		return "", nil
 	}
+	// Events written outside the chain by versions before signing (some
+	// writes were not chained yet) are below the watermark.
+	var watermark int64
+	if err := s.st.DB.QueryRowContext(ctx, `SELECT COALESCE(MAX(max_row), 0) FROM audit_legacy_watermark`).Scan(&watermark); err != nil {
+		return "", err
+	}
 	var n int64
-	if err := s.st.DB.QueryRowContext(ctx, `SELECT COUNT(*) FROM audit_events WHERE tenant_id=? AND seq=0 AND (id>? OR time>?)`, tenant, firstID.Int64, firstTime.Int64).Scan(&n); err != nil {
+	if err := s.st.DB.QueryRowContext(ctx, `SELECT COUNT(*) FROM audit_events WHERE tenant_id=? AND seq=0 AND id>? AND (id>? OR time>?)`,
+		tenant, watermark, firstID.Int64, firstTime.Int64).Scan(&n); err != nil {
 		return "", err
 	}
 	if n > 0 {
@@ -705,9 +719,11 @@ type AuditReport = auditIntegrity
 
 // VerifyAudit checks tenant's audit chain in st with keys, this server's
 // witness (nil for none) and checkpoints kept elsewhere, for `vaultdrive
-// audit verify`. It only reads.
-func VerifyAudit(ctx context.Context, st *store.Store, keys auditchain.Keys, witness *AuditWitness, tenant string, extra []auditchain.Checkpoint) (AuditReport, error) {
+// audit verify`. adopted is when that server closed adoption
+// (ReadAuditAdopted). It only reads.
+func VerifyAudit(ctx context.Context, st *store.Store, keys auditchain.Keys, witness *AuditWitness, adopted int64, tenant string, extra []auditchain.Checkpoint) (AuditReport, error) {
 	s := &Server{st: st, auditKeys: keys, auditWitness: witness}
+	s.auditAdoptedAt.Store(adopted)
 	return s.verifyAuditChain(store.System(ctx, "audit verify"), tenant, extra, 0)
 }
 

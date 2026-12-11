@@ -204,6 +204,11 @@ type Config struct {
 	// the database holds chains signed before: after the old key was lost,
 	// or on a second server that should have been given the first one's key.
 	AuditAcceptNewKey bool
+	// AuditAdopt lets this start adopt audit chains whose start is not
+	// signed (retention anchors from before signing), although this server
+	// adopted once already or chains are signed: for a database restored
+	// from before the upgrade.
+	AuditAdopt bool
 	// AuditAcceptRollback names chains (comma-separated TENANT:STORED:SIGNED,
 	// STORED being the chain's newest event now and SIGNED the newest this
 	// server saw signed, as it logs them) that went back from what was
@@ -237,11 +242,11 @@ type Server struct {
 	// The audit log's signing key, the keys that verify it, the witness of
 	// signed heads outside the database, and the verification cache
 	// (audit_sign.go).
-	auditSigner  *auditchain.Signer
-	auditKeys    auditchain.Keys
-	auditWitness *AuditWitness
-	auditVerify  auditVerifyCache
-	auditAdopted atomic.Bool // audit_sign.go, closeAuditAdoption
+	auditSigner    *auditchain.Signer
+	auditKeys      auditchain.Keys
+	auditWitness   *AuditWitness
+	auditVerify    auditVerifyCache
+	auditAdoptedAt atomic.Int64 // audit_sign.go, closeAuditAdoption
 
 	cfg    Config
 	st     *store.Store
