@@ -186,7 +186,7 @@ func TestOrganizationAdministration(t *testing.T) {
 	// prompt opens only when MissingScopes says so), and no session is made.
 	countSessions := func() int {
 		var n int
-		if err := st.DB.QueryRow(`SELECT COUNT(*) FROM sessions s JOIN org_members m ON m.user_id=s.user_id WHERE m.id=?`, carolID).Scan(&n); err != nil {
+		if err := st.SystemQ("test").QueryRow(`SELECT COUNT(*) FROM sessions s JOIN org_members m ON m.user_id=s.user_id WHERE m.id=?`, carolID).Scan(&n); err != nil {
 			t.Fatal(err)
 		}
 		return n

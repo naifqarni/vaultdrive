@@ -217,7 +217,7 @@ func (s *Server) fido2RegistrationOptions(c *ctx) (J, error) {
 		return nil, err
 	}
 	var name string
-	if err := s.st.DB.QueryRow(`SELECT name FROM users WHERE id=?`, c.userID).Scan(&name); err != nil {
+	if err := c.db().QueryRow(`SELECT name FROM users WHERE id=?`, c.userID).Scan(&name); err != nil {
 		return nil, err
 	}
 	selection := J{"requireResidentKey": false, "residentKey": "discouraged", "userVerification": "discouraged"}
@@ -400,7 +400,7 @@ func (s *Server) fido2Remove(c *ctx) (J, error) {
 	if err != nil {
 		return nil, err
 	}
-	res, err := s.st.DB.Exec(`DELETE FROM fido2_keys WHERE id=? AND user_id=?`, c.r.PathValue("credentialID"), c.userID)
+	res, err := c.db().Exec(`DELETE FROM fido2_keys WHERE id=? AND user_id=?`, c.r.PathValue("credentialID"), c.userID)
 	if err != nil {
 		return nil, err
 	}
@@ -419,7 +419,7 @@ func (s *Server) fido2Rename(c *ctx) (J, error) {
 	if req.Name == "" || len(req.Name) > maxKeyNameLength {
 		return nil, errf(http.StatusUnprocessableEntity, codeInvalidValue, "Invalid security key name")
 	}
-	res, err := s.st.DB.Exec(`UPDATE fido2_keys SET name=? WHERE id=? AND user_id=?`, req.Name, c.r.PathValue("credentialID"), c.userID)
+	res, err := c.db().Exec(`UPDATE fido2_keys SET name=? WHERE id=? AND user_id=?`, req.Name, c.r.PathValue("credentialID"), c.userID)
 	if err != nil {
 		return nil, err
 	}
@@ -442,7 +442,7 @@ func (s *Server) verifyFIDO2Assertion(c *ctx, userID string, a *fido2Assertion) 
 	id := base64.RawURLEncoding.EncodeToString(credID)
 	var coseRaw []byte
 	var count int64
-	err := s.st.DB.QueryRow(`SELECT public_key, sign_count FROM fido2_keys WHERE id=? AND user_id=?`, id, userID).Scan(&coseRaw, &count)
+	err := c.db().QueryRow(`SELECT public_key, sign_count FROM fido2_keys WHERE id=? AND user_id=?`, id, userID).Scan(&coseRaw, &count)
 	if errors.Is(err, sql.ErrNoRows) {
 		return false, nil
 	}
@@ -469,7 +469,7 @@ func (s *Server) verifyFIDO2Assertion(c *ctx, userID string, a *fido2Assertion) 
 	if !key.verify(append(append([]byte{}, adRaw...), cdHash[:]...), sig) {
 		return false, nil
 	}
-	_, err = s.st.DB.Exec(`UPDATE fido2_keys SET sign_count=? WHERE id=?`, ad.signCount, id)
+	_, err = c.db().Exec(`UPDATE fido2_keys SET sign_count=? WHERE id=?`, ad.signCount, id)
 	return err == nil, err
 }
 

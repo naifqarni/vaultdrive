@@ -370,7 +370,7 @@ func TestDriveKeysFollowVolumeProfile(t *testing.T) {
 	if err := st.DB.QueryRow(`SELECT org_id FROM org_members WHERE user_id=(SELECT id FROM users WHERE name='bob')`).Scan(&bobOrg); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := st.DB.Exec(`UPDATE volumes SET org_id=? WHERE id=?`, bobOrg, v); err != nil {
+	if _, err := st.SystemQ("test").Exec(`UPDATE volumes SET org_id=? WHERE id=?`, bobOrg, v); err != nil {
 		t.Fatal(err)
 	}
 	const email = "alice@acme.test"

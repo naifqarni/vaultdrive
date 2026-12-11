@@ -218,7 +218,7 @@ func TestCalendarSharing(t *testing.T) {
 	// After a key reset a member that lost access is replaced on accepting.
 	alice.ok("POST", cal+"/members", shareCalendarBody(addr, 96, "bob@example.test"))
 	bobMember = bob.ok("PUT", cal+"/invitations/"+bobAddr+"/accept", J{"Signature": "s"})["Member"].(J)["ID"].(string)
-	if _, err := st.DB.Exec(`UPDATE calendar_members SET flags=16 WHERE id=?`, bobMember); err != nil {
+	if _, err := st.SystemQ("test").Exec(`UPDATE calendar_members SET flags=16 WHERE id=?`, bobMember); err != nil {
 		t.Fatal(err)
 	}
 	alice.ok("POST", cal+"/members", shareCalendarBody(addr, 96, "bob@example.test"))

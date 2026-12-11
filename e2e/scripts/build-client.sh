@@ -82,7 +82,11 @@ node "$here/../web/scripts/link-email-codes.mjs" "$src"
 node "$here/../web/scripts/account-settings.mjs" "$src"
 # The production patches web/build.sh also applies: layout fixes, the Files page look, Arabic.
 node "$here/../web/scripts/layout-fixes.mjs" "$src"
+# A dialog opened again while it is still closing stays open (web/scripts/modal-reopen.mjs).
+node "$here/../web/scripts/modal-reopen.mjs" "$src"
 node "$here/../web/scripts/files-look.mjs" "$src"
+# No request to proton.me from the welcome dialog (web/scripts/no-desktop-check.mjs).
+node "$here/../web/scripts/no-desktop-check.mjs" "$src"
 node "$here/../web/scripts/add-arabic.mjs" "$src" drive account calendar
 
 # Optional: E2E_NO_PROTON_REGISTRY=1 builds without pkg.protontech.ch, which is not reachable from

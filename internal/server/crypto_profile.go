@@ -126,7 +126,7 @@ func (s *Server) callerTenant(c *ctx) (string, error) {
 	switch {
 	case c.publicURL != "":
 		var volumeOrg, owner string
-		err = s.st.DB.QueryRow(`SELECT v.org_id, v.user_id FROM share_urls u JOIN shares s ON s.id=u.share_id
+		err = s.st.SystemQ("crypto profile: public link owner").QueryRow(`SELECT v.org_id, v.user_id FROM share_urls u JOIN shares s ON s.id=u.share_id
 			JOIN volumes v ON v.id=s.volume_id WHERE u.id=?`, c.publicURL).Scan(&volumeOrg, &owner)
 		tenant = volumeOrg
 		if err == nil && tenant == "" {
@@ -198,7 +198,7 @@ func (s *Server) requireDriveKeysIn(c *ctx, volumeID string, armoredKeys ...stri
 		return err
 	}
 	if volumeID != "" {
-		vt, err := volumeProfileTenant(s.st.DB, volumeID)
+		vt, err := volumeProfileTenant(s.st.SystemQ("crypto profile: volume owner"), volumeID)
 		if err != nil {
 			return err
 		}

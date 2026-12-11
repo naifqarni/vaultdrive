@@ -24,7 +24,7 @@ func TestOrganizationContacts(t *testing.T) {
 	}
 	exec := func(q string, args ...any) {
 		t.Helper()
-		if _, err := st.DB.Exec(q, args...); err != nil {
+		if _, err := st.SystemQ("test").Exec(q, args...); err != nil {
 			t.Fatalf("%s: %v", q, err)
 		}
 	}
@@ -163,7 +163,7 @@ func TestContactGroupsAndTeams(t *testing.T) {
 	}
 	exec := func(q string, args ...any) {
 		t.Helper()
-		if _, err := st.DB.Exec(q, args...); err != nil {
+		if _, err := st.SystemQ("test").Exec(q, args...); err != nil {
 			t.Fatalf("%s: %v", q, err)
 		}
 	}
@@ -346,7 +346,7 @@ func TestContactGroupsAndTeams(t *testing.T) {
 		t.Fatalf("frank's deletion event: %v", ev)
 	}
 	var n int
-	if err := st.DB.QueryRow(`SELECT COUNT(*) FROM contact_group_members WHERE label_id=?`, gid).Scan(&n); err != nil || n != 0 {
+	if err := st.SystemQ("test").QueryRow(`SELECT COUNT(*) FROM contact_group_members WHERE label_id=?`, gid).Scan(&n); err != nil || n != 0 {
 		t.Fatalf("members outlived their group: %d %v", n, err)
 	}
 

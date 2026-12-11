@@ -403,7 +403,9 @@ func TestChatLeavers(t *testing.T) {
 	if got := f.members(space); got != "@alice:chat.test @dave:chat.test @vaultdrive:chat.test" {
 		t.Errorf("space after suspending: %s", got)
 	}
-	if status, res := carol.call("POST", "/drive/v2/chat/session", nil); status != 403 || res["Token"] != nil {
+	// A disabled member's every request is refused (errMemberDisabled, 422),
+	// before the chat route's own check (403).
+	if status, res := carol.call("POST", "/drive/v2/chat/session", nil); (status != 403 && status != 422) || res["Token"] != nil {
 		t.Errorf("a disabled member's chat token: %d %v", status, res)
 	}
 
