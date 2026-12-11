@@ -239,7 +239,8 @@ func eventFloor(q querier, prefix, stream string) (int64, error) {
 
 // auditRetentionOverrides maps each tenant that does not keep the audit log
 // for the server's retention to how long it keeps it (negative: forever).
-// A legal hold belongs here: a held tenant must be reported as forever.
+// An organization under an active legal hold (org_holds.go) is reported as
+// forever.
 func (s *Server) auditRetentionOverrides(ctx context.Context) (map[string]time.Duration, error) {
 	rows, err := s.st.DB.QueryContext(ctx, `SELECT id, audit_retention_days FROM organizations WHERE audit_retention_days<>0`)
 	if err != nil {
@@ -259,7 +260,18 @@ func (s *Server) auditRetentionOverrides(ctx context.Context) (map[string]time.D
 			out[id] = time.Duration(days) * 24 * time.Hour
 		}
 	}
-	return out, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	// A legal hold keeps the whole log (org_holds.go).
+	held, err := s.heldOrganizations(ctx)
+	if err != nil {
+		return nil, err
+	}
+	for _, id := range held {
+		out[id] = -1
+	}
+	return out, nil
 }
 
 // auditCutoffs is each tenant's audit retention as of now: the server's for

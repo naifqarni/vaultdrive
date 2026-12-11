@@ -17,6 +17,7 @@ DELETE /core/v4/members/me/unprivatize
 DELETE /core/v4/members/{id}
 DELETE /core/v4/members/{id}/unprivatize
 DELETE /core/v4/organizations/guests/{guestID}
+DELETE /core/v4/organizations/legal-holds/{holdID}
 DELETE /core/v4/organizations/links/{linkID}
 DELETE /core/v4/organizations/membership
 DELETE /core/v4/organizations/require2fa
@@ -150,6 +151,7 @@ GET /core/v4/organizations/guests
 GET /core/v4/organizations/keys
 GET /core/v4/organizations/keys/backup
 GET /core/v4/organizations/keys/signature
+GET /core/v4/organizations/legal-holds
 GET /core/v4/organizations/links
 GET /core/v4/organizations/logo/{logoId}
 GET /core/v4/organizations/members/without-recovery/count
@@ -366,6 +368,7 @@ POST /core/v4/organizations/2fa/remind
 POST /core/v4/organizations/keys
 POST /core/v4/organizations/keys/backup
 POST /core/v4/organizations/keys/migrate
+POST /core/v4/organizations/legal-holds
 POST /core/v4/organizations/links
 POST /core/v4/organizations/links/accept
 POST /core/v4/organizations/members/without-recovery/remind

@@ -1340,6 +1340,12 @@ func (s *Server) restoreLinks(c *ctx) (J, error) {
 // deleteTree permanently removes a link, its descendants and their revisions.
 // The block files are removed afterwards by removeOrphanBlocks.
 func deleteTree(tx *sql.Tx, volumeID string, l *link) error {
+	// A legal hold keeps everything but unfinished uploads (org_holds.go).
+	if l.State != stateDraft {
+		if err := refuseIfVolumeHeld(tx, volumeID); err != nil {
+			return err
+		}
+	}
 	ids, err := descendants(tx, volumeID, l.ID)
 	if err != nil {
 		return err

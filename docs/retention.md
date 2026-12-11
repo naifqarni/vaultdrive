@@ -74,8 +74,9 @@ Retention removes an organization's oldest events through the audit chain
 event removed in the same transaction as the delete, so the integrity check
 still reports the rest as intact.
 
-A legal hold, when one is added, is honoured in `auditRetentionOverrides`: a
-held organization is reported there as kept forever, whatever it chose.
+A legal hold (docs/org-holds.md), on the whole organization or on one of
+its members, is honoured in `auditRetentionOverrides`: while it is active the
+organization is reported there as kept forever, whatever it chose.
 
 ## Not trimmed yet
 

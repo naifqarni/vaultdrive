@@ -68,6 +68,8 @@ var auditActions = map[string]string{
 	"PUT /core/v4/organizations/settings/logauth":                            "organization.settings_change",
 	"PUT /core/v4/organizations/settings/admin-optional-for-password-change": "organization.settings_change",
 
+	// Legal holds are audited by their handlers, with the hold's name and
+	// member (org_holds.go).
 	"POST /core/v4/organizations/links":              "organization.link_request",
 	"POST /core/v4/organizations/links/accept":       "organization.link_accept",
 	"DELETE /core/v4/organizations/links/{linkID}":   "organization.link_remove",

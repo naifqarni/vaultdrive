@@ -84,6 +84,8 @@ var orgEventNames = map[string]struct {
 	"scim.user_reactivate":                {"User reactivated by the identity provider", 0},
 	"scim.user_remove":                    {"User removed by the identity provider", 0},
 	"member.two_factor_grace":             {"User given a new period to set up two-factor authentication", 0},
+	"organization.legal_hold_place":       {"Legal hold placed", 0},
+	"organization.legal_hold_release":     {"Legal hold released", 0},
 
 	"drive.org_volume_create":   {"Shared drive created", 0},
 	"drive.share_create":        {"Item shared", 0},
