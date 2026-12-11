@@ -58,6 +58,9 @@ func exportFile(t *testing.T, st *store.Store, srv *server.Server, path, tenant 
 		m["EventName"] = "Member created"
 		lines = append(lines, m)
 	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
 	rows.Close()
 	var cps []auditchain.Checkpoint
 	crow, _ := st.DB.Query(`SELECT seq,hash,time,key_id,signature FROM audit_checkpoints WHERE tenant_id=?`, tenant)
@@ -65,6 +68,9 @@ func exportFile(t *testing.T, st *store.Store, srv *server.Server, path, tenant 
 		c := auditchain.Checkpoint{Tenant: tenant}
 		crow.Scan(&c.Seq, &c.Hash, &c.Time, &c.KeyID, &c.Signature)
 		cps = append(cps, c)
+	}
+	if err := crow.Err(); err != nil {
+		t.Fatal(err)
 	}
 	crow.Close()
 	lines = append(lines, map[string]any{"Head": map[string]any{"Algorithm": auditchain.Version, "Tenant": tenant, "Seq": rep.LastSeq, "Hash": rep.HeadHash,

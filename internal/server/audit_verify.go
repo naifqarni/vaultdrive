@@ -123,41 +123,7 @@ func (s *Server) verifyAuditChainOnce(ctx context.Context, tenant string, extra 
 	if st.signed != nil {
 		cps = append(cps, *st.signed)
 	}
-	v := &auditchain.Verifier{Tenant: tenant, Keys: s.auditKeys}
-	if st.unsignedAnchorSeq > 0 {
-		// Retention removed events before signing existed; the server
-		// signs where the chain starts when it first signs the chain.
-		v.Resume(st.anchor.Seq, st.anchor.Hash)
-		v.Notes = append(v.Notes, fmt.Sprintf("events #1 to #%d were removed by retention before the log was signed", st.anchor.Seq))
-		// A log from before signing has no signatures at all: one that
-		// does, kept or seen, makes this unsigned start a cut.
-		for _, c := range cps {
-			if c.Tenant == tenant && s.auditKeys.VerifyCheckpoint(c) == nil {
-				v.Problems = append(v.Problems, fmt.Sprintf("a signed head at #%d is kept, but where the log starts (after #%d) is not signed: history was cut off", c.Seq, st.anchor.Seq))
-				break
-			}
-		}
-		if witnessed {
-			v.Problems = append(v.Problems, fmt.Sprintf("this server saw #%d signed, but where the log starts (after #%d) is not signed: history was cut off", wseq, st.anchor.Seq))
-		}
-		if s.auditAdoptedAt.Load() != 0 {
-			v.Problems = append(v.Problems, fmt.Sprintf("where the log starts (after #%d) is not signed, though the logs from before signing were adopted: history was cut off", st.anchor.Seq))
-		}
-		v.AddCheckpoints(cps)
-	} else {
-		v.Start(st.anchor, cps)
-		if a := st.anchor; a != nil && a.Cutoff == 0 && witnessed && wseq < a.Seq {
-			v.Problems = append(v.Problems, fmt.Sprintf("the log was adopted as starting after #%d, but this server saw #%d signed: history was cut off", a.Seq, wseq))
-		}
-		if witnessed {
-			if p := witnessCut(st.anchor, wseq, whash, w.time); p != "" {
-				v.Problems = append(v.Problems, p)
-			}
-		}
-		if lateAdoption(st.anchor, s.auditAdoptedAt.Load()) {
-			v.Problems = append(v.Problems, fmt.Sprintf("the log was adopted as starting after #%d long after the logs from before signing were adopted: history was cut off", st.anchor.Seq))
-		}
-	}
+	v := s.startAuditVerifier(tenant, st, cps, w, witnessed)
 	var rolledBack string
 	if witnessed {
 		if wseq > seqOf(st.signed) {
@@ -256,6 +222,54 @@ func (s *Server) verifyAuditChainOnce(ctx context.Context, tenant string, extra 
 	if st.signed == nil && st.exists {
 		v.Notes = append(v.Notes, "the log is not signed yet")
 	}
+	fillAuditReport(&rep, v, st)
+	return rep, false, nil
+}
+
+// startAuditVerifier starts the check of tenant's chain where it starts
+// (the anchor) and notes what about the start alone shows a cut.
+func (s *Server) startAuditVerifier(tenant string, st auditState, cps []auditchain.Checkpoint, w auditHead, witnessed bool) *auditchain.Verifier {
+	wseq, whash := w.seq, w.hash
+	v := &auditchain.Verifier{Tenant: tenant, Keys: s.auditKeys}
+	if st.unsignedAnchorSeq > 0 {
+		// Retention removed events before signing existed; the server
+		// signs where the chain starts when it first signs the chain.
+		v.Resume(st.anchor.Seq, st.anchor.Hash)
+		v.Notes = append(v.Notes, fmt.Sprintf("events #1 to #%d were removed by retention before the log was signed", st.anchor.Seq))
+		// A log from before signing has no signatures at all: one that
+		// does, kept or seen, makes this unsigned start a cut.
+		for _, c := range cps {
+			if c.Tenant == tenant && s.auditKeys.VerifyCheckpoint(c) == nil {
+				v.Problems = append(v.Problems, fmt.Sprintf("a signed head at #%d is kept, but where the log starts (after #%d) is not signed: history was cut off", c.Seq, st.anchor.Seq))
+				break
+			}
+		}
+		if witnessed {
+			v.Problems = append(v.Problems, fmt.Sprintf("this server saw #%d signed, but where the log starts (after #%d) is not signed: history was cut off", wseq, st.anchor.Seq))
+		}
+		if s.auditAdoptedAt.Load() != 0 {
+			v.Problems = append(v.Problems, fmt.Sprintf("where the log starts (after #%d) is not signed, though the logs from before signing were adopted: history was cut off", st.anchor.Seq))
+		}
+		v.AddCheckpoints(cps)
+	} else {
+		v.Start(st.anchor, cps)
+		if a := st.anchor; a != nil && a.Cutoff == 0 && witnessed && wseq < a.Seq {
+			v.Problems = append(v.Problems, fmt.Sprintf("the log was adopted as starting after #%d, but this server saw #%d signed: history was cut off", a.Seq, wseq))
+		}
+		if witnessed {
+			if p := witnessCut(st.anchor, wseq, whash, w.time); p != "" {
+				v.Problems = append(v.Problems, p)
+			}
+		}
+		if lateAdoption(st.anchor, s.auditAdoptedAt.Load()) {
+			v.Problems = append(v.Problems, fmt.Sprintf("the log was adopted as starting after #%d long after the logs from before signing were adopted: history was cut off", st.anchor.Seq))
+		}
+	}
+	return v
+}
+
+// fillAuditReport copies the verifier's result into rep.
+func fillAuditReport(rep *auditIntegrity, v *auditchain.Verifier, st auditState) {
 	rep.Intact, rep.Events, rep.HeadHash = v.OK(), v.Events, st.headHash
 	rep.Problems, rep.Notes = v.Problems, v.Notes
 	if rep.Problems == nil {
@@ -273,7 +287,6 @@ func (s *Server) verifyAuditChainOnce(ctx context.Context, tenant string, extra 
 	rep.SignedHead, rep.Anchor = st.signed, st.anchor
 	rep.Unsigned = max(st.headSeq-seqOf(st.signed), 0)
 	rep.AttestedThrough = v.Attested()
-	return rep, false, nil
 }
 
 // legacyProblem looks for events from before the chain (seq 0) that cannot

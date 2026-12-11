@@ -257,7 +257,7 @@ func TestAuditIntegritySigned(t *testing.T) {
 		v.Add(e)
 	}
 	v.Finish(h.Seq, "")
-	if !v.OK() && !(len(v.Problems) == 1 && strings.Contains(v.Problems[0], "newest")) || v.Attested() != head.Seq {
+	if !v.OK() && (len(v.Problems) != 1 || !strings.Contains(v.Problems[0], "newest")) || v.Attested() != head.Seq {
 		t.Fatalf("offline check: %v", v.Problems)
 	}
 
@@ -382,6 +382,9 @@ func rechain(t *testing.T, o *auditOrg, signer *auditchain.Signer) {
 		var e auditchain.Event
 		rows.Scan(&e.Seq, &e.Tenant, &e.Time, &e.ActorUser, &e.ActorSession, &e.Action, &e.Target, &e.IP, &e.RequestID)
 		evs = append(evs, e)
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
 	}
 	rows.Close()
 	prev := auditchain.Genesis

@@ -218,6 +218,10 @@ func (s *Server) openAuditChain() error {
 			untrusted++
 		}
 	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return err
+	}
 	rows.Close()
 	if untrusted > 0 {
 		s.log.Error("audit signing key: the database holds audit chains signed by keys this server does not trust; list their public keys in VAULTDRIVE_AUDIT_TRUSTED_KEYS", "keys", untrusted)
@@ -295,7 +299,7 @@ func (s *Server) acceptAuditRollbacks() error {
 		// and does retention's record not reach past it?
 		wh, _ := s.auditWitness.headAt(t)
 		agrees := st.signed != nil && wseq <= st.signed.Seq &&
-			(st.anchor == nil || witnessCut(st.anchor, wseq, whash, wh.time) == "" && !(st.anchor.Cutoff == 0 && wseq < st.anchor.Seq))
+			(st.anchor == nil || witnessCut(st.anchor, wseq, whash, wh.time) == "" && (st.anchor.Cutoff != 0 || wseq >= st.anchor.Seq))
 		if agrees && wseq > anchorSeq(st.anchor) {
 			var at string
 			s.st.DB.QueryRowContext(ctx, `SELECT hash FROM audit_events WHERE tenant_id=? AND seq=?`, t, wseq).Scan(&at)
@@ -800,8 +804,8 @@ func (s *Server) auditSignProblem(ctx context.Context, tx *sql.Tx, tenant string
 	if st.anchor != nil {
 		start, prev = st.anchor.Seq, st.anchor.Hash
 		if st.unsignedAnchorSeq == 0 {
-			if err := s.auditKeys.VerifyAnchor(tenant, *st.anchor); err != nil || st.anchor.Seq < 0 {
-				return fmt.Sprintf("the record of events removed by retention (through #%d) does not verify", st.anchor.Seq), nil
+			if s.auditKeys.VerifyAnchor(tenant, *st.anchor) != nil || st.anchor.Seq < 0 {
+				return fmt.Sprintf("the record of events removed by retention (through #%d) does not verify", st.anchor.Seq), nil //nolint:nilerr // a bad signature is the answer, not a failure
 			}
 		}
 	}
@@ -848,7 +852,7 @@ func (s *Server) auditSignProblem(ctx context.Context, tx *sql.Tx, tenant string
 		}
 	} else {
 		if err := s.auditKeys.VerifyCheckpoint(*st.signed); err != nil {
-			return "the signed head: " + err.Error(), nil
+			return "the signed head: " + err.Error(), nil //nolint:nilerr // a bad signature is the answer, not a failure
 		}
 		if witnessed && (wseq > st.signed.Seq || wseq == st.signed.Seq && whash != st.signed.Hash) {
 			return fmt.Sprintf("the signed head #%d is older than #%d, which this server signed: the chain was rolled back", st.signed.Seq, wseq), nil
