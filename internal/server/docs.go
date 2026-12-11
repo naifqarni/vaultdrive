@@ -251,6 +251,7 @@ func (b docsBackend) Commit(d rts.Doc) (string, error) {
 	var id string
 	err := b.s.st.TxContext(store.WithLocks(context.Background(), "volume:"+d.VolumeID), func(tx *sql.Tx) error {
 		if locked, err := docLocked(tx, d); err != nil || locked {
+			b.s.log.Info("rtsprobe backend commit locked", "link", d.LinkID, "locked", locked, "err", err)
 			return err
 		}
 		rows, err := tx.Query(`SELECT seq, data FROM doc_updates WHERE volume_id=? AND link_id=? ORDER BY seq`, d.VolumeID, d.LinkID)

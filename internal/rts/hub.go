@@ -299,6 +299,7 @@ func (rm *room) admit(c *conn) error {
 	} else if again != latest {
 		return errStale
 	}
+	rm.hub.log.Info("rtsprobe admit", "link", rm.doc.LinkID, "conn", c.id, "claim", c.claims.CommitID, "latest", latest, "pending", len(pending), "others", len(rm.conns))
 	rm.pending = len(pending)
 	if len(pending) > 0 {
 		c.out <- MarshalServerUpdates(pending)
@@ -331,6 +332,7 @@ func (h *Hub) leave(rm *room, c *conn) {
 	if c != nil {
 		delete(rm.conns, c)
 	}
+	h.log.Info("rtsprobe leave", "link", rm.doc.LinkID, "left", len(rm.conns), "pending", rm.pending)
 	if len(rm.conns) > 0 {
 		return
 	}
@@ -339,9 +341,11 @@ func (h *Hub) leave(rm *room, c *conn) {
 		rm.timer = nil
 	}
 	if rm.pending > 0 {
-		if _, err := h.backend.Commit(rm.doc); err != nil {
+		id, err := h.backend.Commit(rm.doc)
+		if err != nil {
 			h.log.Error("rts commit", "err", err)
 		}
+		h.log.Info("rtsprobe leave commit", "link", rm.doc.LinkID, "id", id)
 	}
 	h.mu.Lock()
 	if h.rooms[rm.doc] == rm {
@@ -374,6 +378,7 @@ func (rm *room) updates(from *conn, updates [][]byte) error {
 		}
 	}
 	from.enqueue(MarshalServerAcks(uuids...))
+	rm.hub.log.Info("rtsprobe updates", "link", rm.doc.LinkID, "conn", from.id, "n", len(updates), "others", len(rm.conns)-1)
 	rm.pending += len(updates)
 	if rm.pending >= rm.hub.CommitThreshold {
 		rm.commitLocked()
@@ -424,6 +429,7 @@ func (rm *room) commitLocked() {
 	if err != nil {
 		rm.hub.log.Error("rts commit", "err", err)
 	}
+	rm.hub.log.Info("rtsprobe commit", "link", rm.doc.LinkID, "pending", rm.pending, "id", id)
 	if id == "" {
 		// Locked for squashing, or failed: try again later.
 		if len(rm.conns) > 0 {
@@ -456,9 +462,11 @@ func (h *Hub) CommitNow(doc Doc) {
 		rm.mu.Unlock()
 		return
 	}
-	if _, err := h.backend.Commit(doc); err != nil {
+	id, err := h.backend.Commit(doc)
+	if err != nil {
 		h.log.Error("rts commit", "err", err)
 	}
+	h.log.Info("rtsprobe commitnow without room", "link", doc.LinkID, "id", id)
 }
 
 // Announce tells the connected editors of a document that it has a new

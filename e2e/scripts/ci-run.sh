@@ -171,6 +171,8 @@ for item in "$@"; do
         done
         echo "----- server log: errors and refused requests (the last 60)"
         grep -E 'level=(ERROR|WARN)|status=[45][0-9][0-9]|panic' "$dir/server.log" | grep -v 'no public URL set' | tail -60
+        echo "----- probe: relay and Docs requests"
+        grep -E 'rtsprobe|/docs/|/websockets|/documents' "$dir/server.log" | tail -1500
     fi
     # Keep what the rig wrote (results/: flows.md and the specs' reports and screenshots), then
     # put results/ back as committed so the next spec starts clean.
