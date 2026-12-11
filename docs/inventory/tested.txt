@@ -239,6 +239,7 @@ GET /drive/urls/{token}/links/{linkID}/path
 GET /drive/urls/{token}/watermark
 GET /drive/v2/activity
 GET /drive/v2/activity/settings
+GET /drive/v2/chat/config
 GET /drive/v2/chat/recovery
 GET /drive/v2/checklist/get-started
 GET /drive/v2/devices

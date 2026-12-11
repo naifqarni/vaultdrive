@@ -25,6 +25,7 @@ var configKeys = map[string]bool{
 	"VAULTDRIVE_BACKUP_KEEP":             true,
 	"VAULTDRIVE_BACKUP_KEEP_WEEKLY":      true,
 	"VAULTDRIVE_CHAT_SECRET":             true,
+	"VAULTDRIVE_CHAT_URL":                true,
 	"VAULTDRIVE_EVENT_RETENTION":         true,
 	"VAULTDRIVE_LICENSE_FILE":            true,
 	"VAULTDRIVE_LICENSE_PUBLIC_KEY":      true,

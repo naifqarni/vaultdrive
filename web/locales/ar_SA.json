@@ -15047,6 +15047,12 @@
 ],
 "Unread": [
 "غير مقروءة"
+],
+"Chat is not set up on this server.": [
+"المحادثة غير مُعدّة على هذا الخادم."
+],
+"Chat could not be loaded. Reload the page to try again.": [
+"تعذّر تحميل المحادثة. أعد تحميل الصفحة للمحاولة مرة أخرى."
 ]
 },
 "vd:Activity": {
@@ -15762,6 +15768,33 @@
 ]
 },
 "vd:OutsideSharing": {
+"Sharing policy saved. Access removed: ${ n }": [
+"حُفظت سياسة المشاركة. أُزيل الوصول: ${ n }"
+],
+"The sharing policy could not be saved": [
+"تعذّر حفظ سياسة المشاركة"
+],
+"Remove access from people outside?": [
+"إزالة وصول الأشخاص من الخارج؟"
+],
+"This policy doesn't allow some of the sharing your members have now. Saving it removes:": [
+"لا تسمح هذه السياسة ببعض المشاركات الحالية لأعضائك. حفظها يُزيل:"
+],
+"People outside who can open shared items: ${ pendingPolicy.removal.Members }": [
+"أشخاص من الخارج يمكنهم فتح العناصر المشتركة: ${ pendingPolicy.removal.Members }"
+],
+"Invitations to people outside: ${ pendingPolicy.removal.Invitations }": [
+"دعوات لأشخاص من الخارج: ${ pendingPolicy.removal.Invitations }"
+],
+"Invitations by email: ${ pendingPolicy.removal.ExternalInvitations }": [
+"دعوات عبر البريد الإلكتروني: ${ pendingPolicy.removal.ExternalInvitations }"
+],
+"They lose access at once. Public links are not affected.": [
+"يفقدون الوصول فورًا. لا تتأثر الروابط العامة."
+],
+"Remove and save": [
+"إزالة وحفظ"
+],
 "Outside sharing": [
 "المشاركة الخارجية"
 ],

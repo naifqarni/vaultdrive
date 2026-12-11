@@ -204,7 +204,7 @@ jobs:
           node-version: 22
       - name: node --test
         working-directory: web
-        run: node --test --experimental-strip-types activity/test/*.test.ts account-settings/test/*.test.ts org-overview/test/*.test.ts locales/test/*.test.ts
+        run: node --test --experimental-strip-types activity/test/*.test.ts account-settings/test/*.test.ts org-overview/test/*.test.ts locales/test/*.test.ts chat/test/*.test.ts
       - name: npm audit gate (web/audit)
         run: node --test web/audit/audit.test.mjs
 
