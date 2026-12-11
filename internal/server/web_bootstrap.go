@@ -73,10 +73,6 @@ func (s *Server) webBootstrapRoutes() {
 			return J{"Invoices": []J{}, "Total": 0}, nil
 		})
 	}
-	// Calendars: none, Calendar is not served.
-	s.handle("GET /calendar/v1", true, func(c *ctx) (J, error) {
-		return J{"Calendars": []J{}}, nil
-	})
 	// Event loops of Mail, Contacts and Calendar, which this server does not
 	// serve: a fixed cursor that never has news.
 	for _, app := range []string{"mail", "contacts", "calendar"} {
