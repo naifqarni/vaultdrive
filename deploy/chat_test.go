@@ -95,3 +95,30 @@ func TestChatElementConfig(t *testing.T) {
 		t.Error("vaultdrive-signin.js: Element's mobile redirect is not skipped")
 	}
 }
+
+// The chat backup scripts (docs/backup-drill.md) must not read the script's
+// own stdin through docker compose exec, or a script piped in over ssh stops
+// after the database dump without an error.
+func TestChatBackupScriptsKeepStdin(t *testing.T) {
+	for _, name := range []string{"scripts/backup.sh", "scripts/restore.sh"} {
+		s := readChat(t, name)
+		if !strings.HasPrefix(s, "#!/bin/sh\n") || !strings.Contains(s, "set -eu") {
+			t.Errorf("%s: want a POSIX sh script with set -eu", name)
+		}
+		for _, line := range strings.Split(s, "\n") {
+			l := strings.TrimSpace(line)
+			if strings.HasPrefix(l, "#") || !strings.Contains(l, "docker compose exec") || strings.Contains(l, "()") {
+				continue
+			}
+			if !strings.Contains(l, "<") {
+				t.Errorf("%s: %q reads stdin; give it < /dev/null or the input file", name, l)
+			}
+		}
+	}
+	b := readChat(t, "scripts/backup.sh")
+	for _, want := range []string{"pg_dump", "data.tar", "chat.env", "SHA256SUMS"} {
+		if !strings.Contains(b, want) {
+			t.Errorf("backup.sh does not write %s", want)
+		}
+	}
+}
