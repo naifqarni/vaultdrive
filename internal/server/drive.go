@@ -1668,7 +1668,7 @@ func (s *Server) latestEvent(c *ctx) (J, error) {
 // apps. It carries the full link in each event and numeric More and Refresh.
 func (s *Server) listEventsV1(c *ctx) (J, error) {
 	res, err := s.legacyEvents(c, "")
-	if errors.Is(err, errNotFound) && volumeExists(c.db(), c.r.PathValue("volumeID")) {
+	if errors.Is(err, errNotFound) && wasInVolume(c.db(), c.tenantID, c.userID, c.r.PathValue("volumeID")) {
 		// iOS drops a shared volume's event loop on 2011 (no membership
 		// left) and would keep polling it on 2501. The caller already had
 		// the volume's random ID, so naming the reason reveals nothing new.
@@ -1677,12 +1677,15 @@ func (s *Server) listEventsV1(c *ctx) (J, error) {
 	return res, err
 }
 
-// volumeExists reports whether an active volume has this ID, among those
-// the caller's scope reaches (a volume of another organization counts as
-// missing).
-func volumeExists(q querier, volumeID string) bool {
+// wasInVolume reports whether an active volume with this ID is one the
+// caller may be told about: their own tenant's, or one they were invited to
+// or removed from (the activity log names them). Any other volume, such as
+// another organization's, counts as missing.
+func wasInVolume(q querier, tenant, userID, volumeID string) bool {
 	var n int
-	return q.QueryRow(`SELECT COUNT(*) FROM volumes WHERE id=? AND state=1`, volumeID).Scan(&n) == nil && n > 0
+	return q.QueryRow(`SELECT COUNT(*) FROM volumes v WHERE v.id=?1 AND v.state=1
+		AND (v.tenant_id=?2 OR EXISTS (SELECT 1 FROM activity a WHERE a.volume_id=?1 AND a.target_user=?3))`,
+		volumeID, tenant, userID).Scan(&n) == nil && n > 0
 }
 
 // legacyEvents serves the legacy volume and share event routes. With a share
