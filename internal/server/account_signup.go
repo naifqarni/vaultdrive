@@ -409,6 +409,9 @@ func (s *Server) insertAddressKey(tx *sql.Tx, userID string, in addressKeyInput)
 		if err := s.requireV6Keys(tx, userID); err != nil {
 			return "", err
 		}
+		if err := s.requireProfileKey(tx, userID, in.PrivateKey); err != nil {
+			return "", err
+		}
 	}
 	// An address has one primary key per OpenPGP version (a v4 key, and a
 	// v6 key once the user opted in to post-quantum keys): the clients

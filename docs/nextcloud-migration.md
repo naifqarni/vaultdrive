@@ -76,7 +76,7 @@ All need a signed-in session. Relayed routes take the address in `X-Nextcloud-Se
 | `GET /drive/v2/migration/nextcloud` | The state: `Available`, `ServerURL`, `Prompt` (whether the app should ask now), `State` (`""`, `later`, `declined`, `in_progress`, `done`) and the counts. |
 | `PUT /drive/v2/migration/nextcloud` | Records the answer (`State`) and the progress counts. |
 | `POST .../server` | Checks that a Nextcloud answers at the address: its tidy `URL`, `Version`. |
-| `POST .../login`, `POST .../login/poll` | Start Nextcloud's Login Flow v2 (`LoginURL`, `Token`) and ask whether it is done (`Done`, then `LoginName` and `AppPassword`, once). |
+| `POST .../login`, `POST .../login/poll` | Start Nextcloud's Login Flow v2 (`LoginURL`, `Token`) and ask whether it is done (`Done`, then `LoginName` and `AppPassword`, once). `LoginURL` is passed on only when it is an https address (http when the old drive itself is reached over http): the browser opens it, so a `javascript:` or `data:` address from a server someone was talked into typing in is refused (502). |
 | `POST .../connect` | Checks the credentials; answers the Nextcloud user (`ID`, `DisplayName`, `Email`, `UsedSpace`). |
 | `POST .../list` | One folder, one level down (`User`, `Path`): `Items` with `Path`, `Name`, `IsFolder`, `Size`, `ModifyTime`, `MIMEType`, `ETag`. |
 | `GET .../file?User=&Path=` | One file, streamed; `Range` is passed on. |

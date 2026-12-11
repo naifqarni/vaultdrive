@@ -1124,8 +1124,11 @@ func (s *Server) setupMemberKeys(c *ctx) (J, error) {
 	if salt, err := base64.StdEncoding.DecodeString(req.KeySalt); err != nil || len(salt) != 16 {
 		return nil, errf(http.StatusUnprocessableEntity, codeInvalidValue, "Invalid key salt")
 	}
-	if _, err := parseLockedKey(req.UserKey.PrivateKey); err != nil {
+	if k, err := parseLockedKey(req.UserKey.PrivateKey); err != nil {
 		return nil, err
+	} else if keyVersion(k) != 4 {
+		// As at sign-up: post-quantum (v6) keys come with the upgrade (keys_pqc.go).
+		return nil, errV6NotEnabled()
 	}
 	if _, err := parseLockedKey(req.UserKey.OrgPrivateKey); err != nil {
 		return nil, err

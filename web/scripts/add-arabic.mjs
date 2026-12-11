@@ -11,7 +11,8 @@
 //   2. Account's own ar_SA.json from Proton's translators. Drive and Docs share most of their
 //      interface with it through @proton/components and @proton/shared.
 //
-// It also lists ar_SA in each app's locales.json so the language pickers offer it.
+// It also makes each app's locales.json list English and ar_SA only, so the language pickers offer
+// those two.
 //
 // Run it after brand.mjs: with BRAND_DOMAIN set, the names brand.mjs puts in the message IDs
 // ("Proton Drive" -> BRAND_NAME) are put in web/locales' keys and texts too.
@@ -79,6 +80,7 @@ for (const [ctx, msgs] of Object.entries(ours.contexts)) {
 const vdApps = {
     'vd:OrgSSO': ['account'],
     'vd:OutsideSharing': ['account'],
+    'vd:Signup': ['account'],
     'vd:Watermark': ['account', 'drive'],
 };
 const appsOf = (ctx) => vdApps[ctx] || ['drive'];
@@ -130,11 +132,10 @@ for (const app of apps) {
     }
 
     writeFileSync(join(dir, `${LOCALE}.json`), JSON.stringify({ headers: proton.headers, contexts }));
+    // The language pickers offer English and Arabic only: our own pages exist in those two, so any
+    // other language would show a mix of it and English.
     const config = readJSON(configPath);
-    if (!config[LOCALE]) {
-        config[LOCALE] = label;
-        writeFileSync(configPath, JSON.stringify(config, null, 2) + '\n');
-    }
+    writeFileSync(configPath, JSON.stringify({ en_US: config.en_US || 'English', [LOCALE]: label }, null, 2) + '\n');
     const missing = total - fromProton - fromUs;
     console.log(
         `add-arabic: ${app}: ${total} messages, ${fromProton} from Proton's Arabic, ${fromUs} from web/locales, ${missing} left in English`

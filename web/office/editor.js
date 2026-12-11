@@ -518,12 +518,43 @@
     // External links ---------------------------------------------------------------------------
     //
     // An office file can point outside itself: pictures, templates, frames, embedded objects and
-    // media "linked" by address (relationships with TargetMode="External"). The editor's CSP keeps
+    // media "linked" by address (relationships with TargetMode="External", or an address as target). The editor's CSP keeps
     // it from fetching any of them, but x2t hangs for good on a linked picture, so a hostile file
     // would freeze the tab. They are dropped before the import; hyperlinks stay, and open only
     // when the person clicks one (through Drive, which asks first).
 
-    var EXTERNAL_REL = /<Relationship\b[^>]*\bTargetMode\s*=\s*"External"[^>]*?(\/>|>\s*<\/Relationship>)/g;
+    // The relationship parts (*.rels) are parsed as XML, not matched as text: quotes of either
+    // kind, character references ("&#69;xternal") and entities are all the same to x2t.
+    var EMPTY_RELS =
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n' +
+        '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"/>';
+    // The text of a relationships part without its external links, or null when it has none.
+    var cleanRels = function (text) {
+        var doc = new DOMParser().parseFromString(text, 'application/xml');
+        var root = doc.documentElement;
+        if (!root || root.localName !== 'Relationships' || doc.getElementsByTagName('parsererror').length) {
+            // Not a relationships part: nothing a reader should follow.
+            return EMPTY_RELS;
+        }
+        var dropped = false;
+        Array.prototype.slice.call(root.getElementsByTagNameNS('*', 'Relationship')).forEach(function (rel) {
+            var mode = (rel.getAttribute('TargetMode') || '').trim().toLowerCase();
+            var type = (rel.getAttribute('Type') || '').trim();
+            var target = (rel.getAttribute('Target') || '').trim();
+            // An address (http:, file:, //host, \\host) is external whatever TargetMode says.
+            var outside = mode === 'external' || /^([a-z][a-z0-9+.-]*:|\/\/|\\\\)/i.test(target);
+            if (outside && !/\/hyperlink$/.test(type)) {
+                rel.parentNode.removeChild(rel);
+                dropped = true;
+            }
+        });
+        if (doc.doctype) {
+            // No entity declarations for x2t to read differently.
+            doc.removeChild(doc.doctype);
+            dropped = true;
+        }
+        return dropped ? '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n' + new XMLSerializer().serializeToString(root) : null;
+    };
     var dropExternalLinks = function (bytes) {
         return readZip(bytes)
             .then(function (entries) {
@@ -531,14 +562,11 @@
                 var enc = new TextEncoder();
                 var changed = false;
                 entries.forEach(function (e) {
-                    if (!/\.rels$/.test(e.name)) {
+                    if (!/\.rels$/i.test(e.name)) {
                         return;
                     }
-                    var text = dec.decode(e.data);
-                    var out = text.replace(EXTERNAL_REL, function (rel) {
-                        return /\bType\s*=\s*"[^"]*\/hyperlink"/.test(rel) ? rel : '';
-                    });
-                    if (out !== text) {
+                    var out = cleanRels(dec.decode(e.data));
+                    if (out !== null) {
                         e.data = enc.encode(out);
                         changed = true;
                     }
