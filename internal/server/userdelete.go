@@ -203,6 +203,9 @@ var userColumns = map[string]string{
 	"members.user_id": "user", "invitations.invitee_user_id": "user", "org_join_tokens.user_id": "user", "doc_comments.author_user_id": "user",
 	"activity_settings.user_id": "user", "favorites.user_id": "user", "auth_devices.user_id": "user", "sso_logins.user_id": "user",
 	"nextcloud_migrations.user_id": "user", "chat_recovery.user_id": "user",
+	"calendars.owner_user_id": "user", "calendar_members.user_id": "user", "calendar_user_settings.user_id": "user",
+	"calendar_members.address_id": "address", "calendar_invitations.invitee_user_id": "user",
+	"calendar_invitations.invitee_address_id": "address", "calendar_invitations.inviter_address_id": "address",
 
 	"volumes.id": "volume", "shares.volume_id": "volume", "links.volume_id": "volume", "revisions.volume_id": "volume",
 	"blocks.volume_id": "volume", "events.volume_id": "volume", "devices.volume_id": "volume",
@@ -216,6 +219,7 @@ var userColumns = map[string]string{
 	"invitations.share_id": "share", "external_invitations.share_id": "share", "members.share_id": "share",
 	"share_urls.share_id": "share", "devices.share_id": "share",
 	"public_sessions.share_url_id": "shareurl", "bookmarks.share_url_id": "shareurl",
+	"share_url_emails.share_url_id": "shareurl", "share_url_codes.share_url_id": "shareurl", "share_url_grants.share_url_id": "shareurl",
 
 	"address_keys.address_id": "address", "address_settings.address_id": "address", "kt_verified_epochs.address_id": "address",
 	"members.address_id": "address", "invitations.invitee_address_id": "address", "bookmarks.address_id": "address",
@@ -242,7 +246,10 @@ var userColumnsIgnored = map[string]bool{
 	"shares.id":            true, "share_urls.id": true, "addresses.id": true, "user_keys.id": true,
 	"address_keys.id": true, "sessions.uid": true, "revisions.id": true, "doc_threads.id": true,
 	"guest_sessions.uid": true, "public_created.uid": true, "public_sessions.uid": true,
-	"org_address_keys.key_id": true, "org_member_keys.key_id": true,
+	"org_address_keys.key_id": true,
+	// Emptied with their calendar by deleteUserCalendars; an attendee's
+	// copy lives in the attendee's own calendar.
+	"calendar_events.uid": true, "calendar_events.address_id": true, "org_member_keys.key_id": true,
 	"bookmarks.address_key_id": true, "shares.address_id": true, "shares.address_key_id": true,
 	"shares.link_id": true, "devices.link_id": true, "events.link_id": true, "activity.link_id": true, "revisions.link_id": true,
 	"recently_accessed.link_id": true, "favorites.link_id": true, "search_extracts.link_id": true, "search_issues.link_id": true,
@@ -260,6 +267,9 @@ func deleteUserTx(tx *sql.Tx, userID string) error {
 	}
 	if orgs > 0 {
 		return errors.New("the user is in an organization; remove them from it first")
+	}
+	if err := deleteUserCalendars(tx, userID); err != nil {
+		return fmt.Errorf("calendars: %w", err)
 	}
 	sets := map[string][]any{"user": {userID}}
 	for _, o := range userOwned {

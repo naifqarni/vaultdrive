@@ -593,13 +593,13 @@ func TestAccountMisc(t *testing.T) {
 		t.Fatalf("feature: %v", f)
 	}
 	c.ok("PUT", "/core/v4/features/SomeFlag/value", J{"Value": true})
-	// Only the Sheets kill switch (the Sheets editor cannot be built from
-	// public source) and recently-accessed reporting (for Recent) are on.
+	// Only the kill switches of what the server cannot offer (Sheets, Calendar
+	// booking pages) and recently-accessed reporting (for Recent) are on.
 	tg := c.ok("GET", "/feature/v2/frontend", nil)["toggles"].([]any)
-	if len(tg) != 2 {
+	if len(tg) != 3 {
 		t.Fatalf("toggles: %v", tg)
 	}
-	for i, name := range []string{"DocsSheetsDisabled", "DriveWebRecentlyAccessed"} {
+	for i, name := range []string{"DocsSheetsDisabled", "DriveWebRecentlyAccessed", "CalendarBookingsDisabled"} {
 		if g := tg[i].(J); g["name"] != name || g["enabled"] != true {
 			t.Fatalf("toggle: %v", g)
 		}

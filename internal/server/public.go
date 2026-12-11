@@ -45,6 +45,7 @@ func (s *Server) publicRoutes() {
 	s.handle("GET /drive/urls/{token}/info", false, s.publicInfo)
 	s.handle("POST /drive/urls/{token}/auth", false, s.publicAuth)
 	s.handlePublic("GET /drive/urls/{token}/links/{linkID}/path", s.publicPath)
+	s.publicEmailRoutes()
 
 	// The same operations as the signed-in routes, for public-link sessions.
 	u := "/drive/unauth/v2/volumes/{volumeID}"
@@ -138,11 +139,18 @@ func (s *Server) activeURLIn(q querier, id string) (*shareURL, error) {
 	if u.Expires.Valid && u.Expires.Int64 < store.Now() {
 		return nil, errf(422, codeNotExists, "This link has expired")
 	}
-	// The link must be active and its owner not suspended (admin.go).
+	// The link must be active, its owner not suspended (admin.go), and the
+	// organization of its volume must allow public links (org_links.go).
 	var state int
 	var suspended int64
-	if err := q.QueryRow(`SELECT l.state, u.suspended FROM links l JOIN volumes v ON v.id=l.volume_id JOIN users u ON u.id=v.user_id
-		WHERE l.id=?`, u.LinkID).Scan(&state, &suspended); err != nil || state != stateActive || suspended != 0 {
+	var tenant string
+	if err := q.QueryRow(`SELECT l.state, u.suspended, v.tenant_id FROM links l JOIN volumes v ON v.id=l.volume_id JOIN users u ON u.id=v.user_id
+		WHERE l.id=?`, u.LinkID).Scan(&state, &suspended, &tenant); err != nil || state != stateActive || suspended != 0 {
+		return nil, errNotFound
+	}
+	if on, err := publicLinksAllowed(q, tenant); err != nil {
+		return nil, err
+	} else if !on {
 		return nil, errNotFound
 	}
 	return u, nil
@@ -262,6 +270,9 @@ func (s *Server) createShareURL(c *ctx) (J, error) {
 		return nil, err
 	}
 	if err := c.notGuest(); err != nil {
+		return nil, err
+	}
+	if err := s.checkPublicLink(c, s.st.DB, sh.ID); err != nil {
 		return nil, err
 	}
 	if mine, err := ownsAddress(s.st.DB, c.userID, req.CreatorEmail); err != nil || !mine {
@@ -397,7 +408,15 @@ func (s *Server) updateShareURL(c *ctx) (J, error) {
 
 func (s *Server) removeShareURL(tx *sql.Tx, shareID, urlID string) error {
 	// Open sessions stay until they expire and answer 2501 from then on.
-	return changed(tx.Exec(`DELETE FROM share_urls WHERE id=? AND share_id=?`, urlID, shareID))
+	if err := changed(tx.Exec(`DELETE FROM share_urls WHERE id=? AND share_id=?`, urlID, shareID)); err != nil {
+		return err
+	}
+	for _, t := range []string{"share_url_emails", "share_url_codes", "share_url_grants"} {
+		if _, err := tx.Exec(`DELETE FROM `+t+` WHERE share_url_id=?`, urlID); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func (s *Server) deleteShareURL(c *ctx) (J, error) {
@@ -490,6 +509,9 @@ func (s *Server) publicInfo(c *ctx) (J, error) {
 	if u.MaxAccesses > 0 && u.NumAccesses >= u.MaxAccesses {
 		return nil, errAccessLimit
 	}
+	if _, err := s.emailGate(c, u); err != nil {
+		return nil, err // public_email.go
+	}
 	verifier, err := base64.StdEncoding.DecodeString(u.Verifier)
 	if err != nil {
 		return nil, err
@@ -545,6 +567,10 @@ func (s *Server) publicAuth(c *ctx) (J, error) {
 	if err != nil {
 		return nil, err
 	}
+	email, err := s.emailGate(c, u)
+	if err != nil {
+		return nil, err // public_email.go
+	}
 	if sess == nil || sess.user != "url:"+u.ID || sess.expires.Before(time.Now()) {
 		return fail()
 	}
@@ -576,8 +602,8 @@ func (s *Server) publicAuth(c *ctx) (J, error) {
 		if _, err := tx.Exec(`DELETE FROM public_sessions WHERE expires<?`, store.Now()); err != nil {
 			return err
 		}
-		_, err = tx.Exec(`INSERT INTO public_sessions(uid,share_url_id,access_hash,expires) VALUES(?,?,?,?)`,
-			uid, u.ID, hashToken(access), time.Now().Add(publicSessionTTL).Unix())
+		_, err = tx.Exec(`INSERT INTO public_sessions(uid,share_url_id,access_hash,expires,email) VALUES(?,?,?,?,?)`,
+			uid, u.ID, hashToken(access), time.Now().Add(publicSessionTTL).Unix(), email)
 		return err
 	})
 	if err != nil {
@@ -668,6 +694,9 @@ func armoredSignature(sig string) string {
 func (s *Server) publicPath(c *ctx) (J, error) {
 	u, err := s.publicURLByToken(c.r.PathValue("token"))
 	if err != nil {
+		return nil, err
+	}
+	if err := s.tokenGate(c, u); err != nil {
 		return nil, err
 	}
 	a, err := c.accessTo(u.VolumeID)

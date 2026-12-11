@@ -33,7 +33,7 @@ const out = {
     _comment: JSON.parse(readFileSync(new URL('./brand-wordmark.json', import.meta.url), 'utf8'))._comment,
     brand: name,
     name: outline(bold, name),
-    suffixes: Object.fromEntries([' Docs', ' Sheets', ' Account'].map((s) => [s, outline(medium, s)])),
+    suffixes: Object.fromEntries([' Docs', ' Sheets', ' Calendar', ' Account'].map((s) => [s, outline(medium, s)])),
 };
 writeFileSync(new URL('./brand-wordmark.json', import.meta.url), JSON.stringify(out, null, 1) + '\n');
 console.log(`brand-wordmark.json: ${name}, ${out.name.width} units wide`);

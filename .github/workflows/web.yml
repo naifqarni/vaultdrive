@@ -96,6 +96,8 @@ jobs:
           check drive.vaultdrive.localhost /urls/abc '<html'
           check account.vaultdrive.localhost /drive/signup '<html'
           check account.vaultdrive.localhost /ar/login 'lang="ar-SA"'
+          check calendar.vaultdrive.localhost / '<html'
+          check calendar.vaultdrive.localhost /u/0/week '<html'
           check docs.vaultdrive.localhost / '<html'
           check docs-editor.vaultdrive.localhost / '<html'
           test "$(curl -sk -o /dev/null -w '%{http_code}' --resolve drive.vaultdrive.localhost:443:127.0.0.1 https://drive.vaultdrive.localhost/assets/missing.js)" = 404

@@ -146,3 +146,38 @@ export function mountOverlay(host: HTMLElement, lines: string[], policy: Waterma
         },
     };
 }
+
+/**
+ * The owner sample (docs/watermark.md, "Owner sample"): the overlay others would see, on screen
+ * only, with a visible label saying it is a sample. The label is the client's own, translated text.
+ */
+export function mountSample(host: HTMLElement, lines: string[], policy: WatermarkPolicy, label: string): Overlay {
+    const layer = mountOverlay(host, lines, policy, { screen: true, print: false });
+    const note = host.ownerDocument.createElement('div');
+    note.className = 'vd-watermark-sample-note';
+    note.dataset.testid = 'watermark-owner-sample';
+    note.textContent = label;
+    Object.assign(note.style, {
+        position: 'absolute',
+        insetBlockStart: '0.75rem',
+        insetInlineStart: '50%',
+        transform: 'translateX(-50%)',
+        zIndex: '2147483001',
+        padding: '0.375rem 0.75rem',
+        borderRadius: '999px',
+        background: 'rgba(0, 0, 0, 0.72)',
+        color: '#fff',
+        fontSize: '0.8125rem',
+        pointerEvents: 'none',
+        maxInlineSize: '90%',
+        textAlign: 'center',
+    });
+    host.appendChild(note);
+    return {
+        refresh: layer.refresh,
+        destroy() {
+            layer.destroy();
+            note.remove();
+        },
+    };
+}

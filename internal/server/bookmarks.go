@@ -35,6 +35,9 @@ func (s *Server) viaToken(h handler) handler {
 		if c.publicURL != "" && c.publicURL != u.ID {
 			return nil, errNotFound // a session for another link
 		}
+		if err := s.tokenGate(c, u); err != nil {
+			return nil, err
+		}
 		c.r.SetPathValue("volumeID", u.VolumeID)
 		return h(c)
 	}
@@ -75,6 +78,9 @@ func (s *Server) publicTokenInfo(c *ctx) (J, error) {
 	}
 	if c.publicURL != "" && c.publicURL != u.ID {
 		return nil, errNotFound
+	}
+	if err := s.tokenGate(c, u); err != nil {
+		return nil, err
 	}
 	t, err := s.tokenJSON(u)
 	if err != nil {
@@ -148,6 +154,9 @@ func (s *Server) createBookmark(c *ctx) (J, error) {
 	if err != nil {
 		return nil, err
 	}
+	if err := s.tokenGate(c, u); err != nil {
+		return nil, err
+	}
 	now := store.Now()
 	_, err = s.st.DB.Exec(`INSERT INTO bookmarks(user_id,share_url_id,encrypted_url_password,address_id,address_key_id,created,modified) VALUES(?,?,?,?,?,?,?)`,
 		c.userID, u.ID, optStr(b.EncryptedUrlPassword), b.AddressID, b.AddressKeyID, now, now)
@@ -203,6 +212,11 @@ func (s *Server) listBookmarks(c *ctx) (J, error) {
 		}
 		if err != nil {
 			return nil, err
+		}
+		if r, err := urlRestricted(s.st.DB, u.ID); err != nil {
+			return nil, err
+		} else if r && !s.userPassesGate(c.userID, u) {
+			continue // restricted to addresses this user does not have
 		}
 		t, err := s.tokenJSON(u)
 		if err != nil {

@@ -164,6 +164,15 @@ address typed on the sign-in page, Keycloak's login page, the "Join organization
 with a backup password, and Drive; then, on a browser the account has not used, the device
 approval screen and the backup password. The header of the script lists what it needs.
 
+`e2e/scripts/keycloak-org-policies.mjs` checks "require single sign-on" and user provisioning
+the same way, on an organization made by `e2e/tests/org-onboarding.spec.ts`: the owner keeps
+a password and turns provisioning on from the Single sign-on page; a person Keycloak knows
+but the directory does not is refused; provisioned over SCIM they join and open Drive;
+deactivated, their open session ends and they cannot sign in, and reactivated they can; a
+member who had a password is sent to Keycloak, enters the old password once, and from then
+on it is their backup password. It changes the accounts it uses, so each run needs a fresh
+organization.
+
 ### What the organization's administrators see
 
 In the web app, an administrator of the organization opens **Settings,
@@ -244,8 +253,8 @@ Open the organization in the Organizations tab and fill in **Custom domain**:
    organization's.
 2. The organization creates DNS records for its hosts, pointing at the server's public host
    (the panel names it): CNAMEs for `drive`, `account`, `docs` and `docs-rts` (and
-   `docs-editor`, `drive-api`, `account-api`, `docs-api` with the separate-hosts web apps), or
-   one wildcard `*.acme.com`.
+   `docs-editor`, `calendar`, `drive-api`, `account-api`, `calendar-api`, `docs-api` with the
+   separate-hosts web apps), or one wildcard `*.acme.com`.
 3. **Check DNS**. The server looks up `drive.<domain>` and `account.<domain>` and accepts a
    CNAME to its public host or the same addresses as that host. The panel shows what it found
    wrong. The domain is used only once a check passed; run it again after any DNS change.
