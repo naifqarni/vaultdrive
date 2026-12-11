@@ -65,6 +65,11 @@ func TestOrganizationSSOSettings(t *testing.T) {
 	}
 	mallory.refused("PUT", "/core/v4/organizations/sso", change, 422, 2011)
 
+	// Whoever runs the provider can sign in as the organization's members,
+	// so changing it asks for the administrator's password.
+	alice.refused("PUT", "/core/v4/organizations/sso", change, 403, 9101)
+	alice.ok("PUT", "/core/v4/users/unlock", alice.proof("correct horse"))
+
 	// What is refused.
 	alice.refused("PUT", "/core/v4/organizations/sso", merge(change, J{"Issuer": "http://idp.example.com"}), 422, 2001)
 	alice.refused("PUT", "/core/v4/organizations/sso", merge(change, J{"Issuer": other.URL + "/nowhere"}), 422, 2001)

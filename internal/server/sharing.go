@@ -102,6 +102,39 @@ type shareRow struct {
 	ID, VolumeID, LinkID string
 	LinkType             int
 	OwnerID              string
+	// Ceiling is the most the caller may hand out on this share: everything
+	// for the owner and for a member stored as an administrator; the editor
+	// role for an editor who manages access only because the owner lets
+	// editors share. What a member holds through that setting is lent, and
+	// so is never something they can grant, keep or use against the people
+	// the owner chose as administrators.
+	Ceiling int
+}
+
+// mayGrant refuses permissions above what the caller holds in their own right.
+func (sh *shareRow) mayGrant(p int) error {
+	if p&sh.Ceiling != p {
+		return errf(http.StatusUnprocessableEntity, codeNotAllowed, "You cannot give more access than you have")
+	}
+	return nil
+}
+
+// mayManageMember refuses changing a member who holds more than the caller
+// in their own right, or the caller's own membership.
+func (sh *shareRow) mayManageMember(q querier, userID, memberID string) error {
+	var target string
+	var perms int
+	err := q.QueryRow(`SELECT user_id, permissions FROM members WHERE id=? AND share_id=?`, memberID, sh.ID).Scan(&target, &perms)
+	if errors.Is(err, sql.ErrNoRows) {
+		return errNotFound
+	}
+	if err != nil {
+		return err
+	}
+	if target == userID && sh.OwnerID != userID {
+		return errf(http.StatusUnprocessableEntity, codeNotAllowed, "You cannot change your own access")
+	}
+	return sh.mayGrant(perms)
 }
 
 // manageShare loads a share that the caller may administer: the owner of
@@ -119,6 +152,7 @@ func (s *Server) manageShare(q querier, userID, shareID string) (*shareRow, erro
 		return nil, err
 	}
 	if sh.OwnerID == userID {
+		sh.Ceiling = permAdmin
 		return sh, nil
 	}
 	m, err := getMember(q, shareID, userID)
@@ -127,6 +161,11 @@ func (s *Server) manageShare(q querier, userID, shareID string) (*shareRow, erro
 	}
 	if m.Permissions&permAdmin != permAdmin {
 		return nil, errf(http.StatusUnprocessableEntity, codeNotAllowed, "You do not have permission to manage this share")
+	}
+	// m.Permissions counts the editors-can-share setting; the ceiling is
+	// the role as stored.
+	if err := q.QueryRow(`SELECT permissions FROM members WHERE share_id=? AND user_id=?`, shareID, userID).Scan(&sh.Ceiling); err != nil {
+		return nil, err
 	}
 	return sh, nil
 }
@@ -240,6 +279,9 @@ func (s *Server) deleteShare(c *ctx) (J, error) {
 		if err != nil {
 			return err
 		}
+		if err := sh.mayGrant(permAdmin); err != nil {
+			return errf(http.StatusUnprocessableEntity, codeNotAllowed, "Only the owner or an administrator can stop sharing")
+		}
 		var n int
 		if err := tx.QueryRow(`SELECT (SELECT COUNT(*) FROM members WHERE share_id=?1) + (SELECT COUNT(*) FROM invitations WHERE share_id=?1)
 			+ (SELECT COUNT(*) FROM share_urls WHERE share_id=?1) + (SELECT COUNT(*) FROM external_invitations WHERE share_id=?1)`, sh.ID).Scan(&n); err != nil {
@@ -310,10 +352,16 @@ func (s *Server) inviteUser(c *ctx) (J, error) {
 	if err := c.notGuest(); err != nil {
 		return nil, err
 	}
+	if err := s.chargeInviteMail(c, in.InviteeEmail); err != nil {
+		return nil, err
+	}
 	id, now := store.NewID(), store.Now()
 	err := s.st.TxContext(c.Context(), func(tx *sql.Tx) error {
 		sh, err := s.manageShare(tx, c.userID, c.r.PathValue("shareID"))
 		if err != nil {
+			return err
+		}
+		if err := sh.mayGrant(in.Permissions); err != nil {
 			return err
 		}
 		if mine, err := ownsAddress(tx, c.userID, in.InviterEmail); err != nil {
@@ -427,6 +475,18 @@ func (s *Server) updateInvitation(c *ctx) (J, error) {
 	if err != nil {
 		return nil, err
 	}
+	if err := sh.mayGrant(req.Permissions); err != nil {
+		return nil, err
+	}
+	var current int
+	if err := s.st.DB.QueryRow(`SELECT permissions FROM invitations WHERE id=? AND share_id=?`, c.r.PathValue("invitationID"), sh.ID).Scan(&current); errors.Is(err, sql.ErrNoRows) {
+		return nil, errNotFound
+	} else if err != nil {
+		return nil, err
+	}
+	if err := sh.mayGrant(current); err != nil {
+		return nil, err
+	}
 	// A guest only ever views (guests.go), as inviteUser and updateMember
 	// make sure too.
 	var guest int
@@ -457,6 +517,9 @@ func (s *Server) resendInvitation(c *ctx) (J, error) {
 	}
 	inviter, invitee, err := s.invitationEmails(s.st.DB, "invitations", c.r.PathValue("invitationID"), sh.ID)
 	if err != nil {
+		return nil, err
+	}
+	if err := s.chargeInviteMail(c, invitee); err != nil {
 		return nil, err
 	}
 	s.mailInvitation(c, inviter, invitee, emailDetails{})
@@ -502,7 +565,13 @@ func (s *Server) updateMember(c *ctx) (J, error) {
 	if err != nil {
 		return nil, err
 	}
+	if err := sh.mayGrant(req.Permissions); err != nil {
+		return nil, err
+	}
 	return J{}, s.st.TxContext(c.Context(), func(tx *sql.Tx) error {
+		if err := sh.mayManageMember(tx, c.userID, c.r.PathValue("memberID")); err != nil {
+			return err
+		}
 		var guest int
 		if err := tx.QueryRow(`SELECT COUNT(*) FROM members m JOIN users u ON u.id=m.user_id WHERE m.id=? AND m.share_id=? AND u.guest_of<>''`,
 			c.r.PathValue("memberID"), sh.ID).Scan(&guest); err != nil {
@@ -531,7 +600,11 @@ func (s *Server) removeMember(c *ctx) (J, error) {
 		return nil, err
 	}
 	if memberUser != c.userID {
-		if _, err := s.manageShare(s.st.DB, c.userID, shareID); err != nil {
+		sh, err := s.manageShare(s.st.DB, c.userID, shareID)
+		if err != nil {
+			return nil, err
+		}
+		if err := sh.mayManageMember(s.st.DB, c.userID, memberID); err != nil {
 			return nil, err
 		}
 	}

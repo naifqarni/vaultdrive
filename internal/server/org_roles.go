@@ -139,7 +139,8 @@ func holdsOrgKeyRole(roles map[string]int64) bool {
 }
 
 // memberRoles are a member's roles, with Owner implied for admins that hold
-// no role needing the organization key.
+// no stored role at all (as before roles existed). An admin who holds only
+// narrower roles holds those alone, never Owner.
 func (s *Server) memberRoles(q querier, memberID string) (map[string]int64, error) {
 	roles, err := storedRoles(q, memberID)
 	if err != nil {
@@ -150,7 +151,7 @@ func (s *Server) memberRoles(q querier, memberID string) (map[string]int64, erro
 	if err := q.QueryRow(`SELECT role, created FROM org_members WHERE id=?`, memberID).Scan(&role, &created); err != nil {
 		return nil, err
 	}
-	if role == memberRoleAdmin && !holdsOrgKeyRole(roles) {
+	if role == memberRoleAdmin && len(roles) == 0 {
 		roles[roleOwner] = created
 	}
 	return roles, nil
@@ -183,7 +184,7 @@ func (s *Server) roleAssignmentsJSON(q querier, orgID, memberID string) ([]J, bo
 }
 
 func (s *Server) listOrgRoles(c *ctx) (J, error) {
-	org, err := c.requireOrgAdmin()
+	org, err := c.requireOrgAdminFor("account.user.read")
 	if err != nil {
 		return nil, err
 	}
@@ -195,7 +196,7 @@ func (s *Server) listOrgRoles(c *ctx) (J, error) {
 }
 
 func (s *Server) orgRoleDetails(c *ctx) (J, error) {
-	org, err := c.requireOrgAdmin()
+	org, err := c.requireOrgAdminFor("account.user.read")
 	if err != nil {
 		return nil, err
 	}
@@ -240,7 +241,7 @@ func (s *Server) orgRoleDetails(c *ctx) (J, error) {
 }
 
 func (s *Server) permissionCatalogRoute(c *ctx) (J, error) {
-	if _, err := c.requireOrgAdmin(); err != nil {
+	if _, err := c.requireOrgAdminFor("account.user.read"); err != nil {
 		return nil, err
 	}
 	out := []J{}
@@ -298,7 +299,7 @@ func (s *Server) getMembersRoles(c *ctx) (J, error) {
 	if err := c.body(&req); err != nil {
 		return nil, err
 	}
-	org, err := c.requireOrgAdmin()
+	org, err := c.requireOrgAdminFor("account.user.read")
 	if err != nil {
 		return nil, err
 	}
@@ -330,6 +331,10 @@ func (s *Server) updateMemberRoles(c *ctx) (J, error) {
 		srpProof
 	}
 	if err := c.body(&req); err != nil {
+		return nil, err
+	}
+	// Granting roles could grant the Owner role, so only an Owner assigns.
+	if _, err := c.requireOrgAdminFor("account.role.assign"); err != nil {
 		return nil, err
 	}
 	org, r, err := c.memberOf(c.r.PathValue("id"), true)

@@ -71,6 +71,7 @@ func TestRequireSingleSignOn(t *testing.T) {
 	// An administrator turns the policy on; the other settings stay.
 	change := J{"Issuer": idp.URL, "ClientID": "vaultdrive", "ClientSecret": ""}
 	carol.refused("PUT", "/core/v4/organizations/sso", merge(change, J{"Required": true}), 403, 2011)
+	alice.ok("PUT", "/core/v4/users/unlock", alice.proof("correct horse"))
 	if set := alice.ok("PUT", "/core/v4/organizations/sso", merge(change, J{"Required": true}))["SSO"].(J); set["Required"] != true || set["Enabled"] != true {
 		t.Fatalf("required: %v", set)
 	}

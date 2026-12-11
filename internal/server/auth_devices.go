@@ -475,12 +475,15 @@ func (s *Server) getMemberAuthDevice(c *ctx) (J, error) {
 	if c.r.PathValue("id") != "devices" {
 		return nil, errNotFound
 	}
-	org, err := c.requireOrgAdmin()
+	org, err := c.requireOrgAdminFor("account.user.read")
 	if err != nil {
 		return nil, err
 	}
 	d, memberID, err := memberDevice(s.st.DB, org, c.r.PathValue("deviceId"), "")
 	if err != nil {
+		return nil, err
+	}
+	if err := c.managesMember(s.st.DB, org, memberID); err != nil {
 		return nil, err
 	}
 	return J{"MemberAuthDevice": memberDeviceJSON(d, memberID)}, nil
@@ -509,14 +512,17 @@ func (s *Server) resetMemberAuthDevice(c *ctx) (J, error) {
 			return nil, err
 		}
 	}
-	org, err := c.requireOrgAdmin()
+	org, err := c.requireOrgAdminFor("account.user.update")
 	if err != nil {
 		return nil, err
 	}
 	var userID, keep string
 	err = s.st.TxContext(c.Context(), func(tx *sql.Tx) error {
-		d, _, err := memberDevice(tx, org, req.AuthDeviceID, c.r.PathValue("id"))
+		d, memberID, err := memberDevice(tx, org, req.AuthDeviceID, c.r.PathValue("id"))
 		if err != nil {
+			return err
+		}
+		if err := c.managesMember(tx, org, memberID); err != nil {
 			return err
 		}
 		if d.state != authDevicePending && d.state != authDevicePendingAdmin {
@@ -606,12 +612,15 @@ func (s *Server) endUserSessionsExcept(c *ctx, userID, keep string) error {
 }
 
 func (s *Server) rejectMemberAuthDevice(c *ctx) (J, error) {
-	org, err := c.requireOrgAdmin()
+	org, err := c.requireOrgAdminFor("account.user.update")
 	if err != nil {
 		return nil, err
 	}
-	d, _, err := memberDevice(s.st.DB, org, c.r.PathValue("deviceId"), c.r.PathValue("id"))
+	d, memberID, err := memberDevice(s.st.DB, org, c.r.PathValue("deviceId"), c.r.PathValue("id"))
 	if err != nil {
+		return nil, err
+	}
+	if err := c.managesMember(s.st.DB, org, memberID); err != nil {
 		return nil, err
 	}
 	err = s.st.TxContext(c.Context(), func(tx *sql.Tx) error {

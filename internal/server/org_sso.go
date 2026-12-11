@@ -51,7 +51,7 @@ func (s *Server) ssoStatus(ctx context.Context, orgID string) (J, error) {
 }
 
 func (s *Server) getOrgSSO(c *ctx) (J, error) {
-	org, err := c.requireOrgAdmin()
+	org, err := c.requireOrgAdminFor("account.sso_config.read")
 	if err != nil {
 		return nil, err
 	}
@@ -63,7 +63,7 @@ func (s *Server) getOrgSSO(c *ctx) (J, error) {
 // is not in the request. As for the operator, the provider is asked for its
 // metadata first, and an empty secret keeps the stored one.
 func (s *Server) putOrgSSO(c *ctx) (J, error) {
-	org, err := c.requireOrgAdmin()
+	org, err := c.requireOrgAdminFor("account.sso_config.update")
 	if err != nil {
 		return nil, err
 	}
@@ -73,6 +73,7 @@ func (s *Server) putOrgSSO(c *ctx) (J, error) {
 		// Required: everyone on the domain signs in through the provider,
 		// accounts that had a password too (sso.go, ssoConverts).
 		Required *bool
+		srpProof
 	}
 	if err := c.body(&req); err != nil {
 		return nil, err
@@ -90,6 +91,13 @@ func (s *Server) putOrgSSO(c *ctx) (J, error) {
 		return nil, errf(http.StatusUnprocessableEntity, codeNotAllowed, "Single sign-on is not set up for your organization. Ask the server's operator to set its email domain first")
 	}
 	if err != nil {
+		return nil, err
+	}
+	// Whoever controls the provider can sign in as every member on its
+	// domain, so changing it asks for the admin's password, as the other
+	// sensitive organization changes do: a stolen session alone is not
+	// enough to take over the organization.
+	if err := c.requirePasswordScope(req.srpProof); err != nil {
 		return nil, err
 	}
 	// An issuer the administrator chose is reached at public addresses only

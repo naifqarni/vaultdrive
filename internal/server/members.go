@@ -37,7 +37,7 @@ func (s *Server) memberRoutes() {
 	s.handle("POST /core/v4/organizations/keys/backup", true, s.setOrganizationBackupKey)
 	s.handle("DELETE /core/v4/organizations/membership", true, s.leaveOrganization)
 	s.handle("GET /core/v4/organizations/members/without-recovery/count", true, func(c *ctx) (J, error) {
-		if _, err := c.requireOrgAdmin(); err != nil {
+		if _, err := c.requireOrgAdminFor("account.user.read"); err != nil {
 			return nil, err
 		}
 		return J{"Count": 0}, nil
@@ -445,7 +445,7 @@ func (c *ctx) memberOf(memberID string, adminOnly bool) (orgMembership, memberRo
 	var org orgMembership
 	var err error
 	if adminOnly {
-		org, err = c.requireOrgAdmin()
+		org, err = c.requireOrgAdminFor("account.user.update")
 	} else {
 		if !c.s.planEnabled() {
 			return org, memberRow{}, errNotFound
@@ -466,7 +466,40 @@ func (c *ctx) memberOf(memberID string, adminOnly bool) (orgMembership, memberRo
 	if errors.Is(err, sql.ErrNoRows) {
 		return org, r, errf(http.StatusUnprocessableEntity, codeNotExists, "Member not found")
 	}
-	return org, r, err
+	if err != nil {
+		return org, r, err
+	}
+	if adminOnly {
+		if err := c.manages(c.s.st.DB, org, r.id, r.role); err != nil {
+			return org, r, err
+		}
+	}
+	return org, r, nil
+}
+
+// manages refuses an administrator without the Owner role acting on another
+// administrator: they manage plain members and themselves.
+func (c *ctx) manages(q querier, org orgMembership, memberID string, memberRole int) error {
+	if memberRole != memberRoleAdmin || memberID == org.memberID {
+		return nil
+	}
+	owner, err := c.s.memberGrants(q, org.memberID, permOwner)
+	if err != nil {
+		return err
+	}
+	if !owner {
+		return errf(http.StatusForbidden, codeNotAllowed, "Only an Owner can manage another administrator")
+	}
+	return nil
+}
+
+// managesMember is manages for a member known by ID.
+func (c *ctx) managesMember(q querier, org orgMembership, memberID string) error {
+	var role int
+	if err := q.QueryRow(`SELECT role FROM org_members WHERE id=? AND org_id=?`, memberID, org.id).Scan(&role); err != nil {
+		return err
+	}
+	return c.manages(q, org, memberID, role)
 }
 
 // memberJSON is the Member object an admin (or the member) sees.
@@ -715,7 +748,7 @@ func (s *Server) createMember(c *ctx) (J, error) {
 	if err := c.body(&req); err != nil {
 		return nil, err
 	}
-	org, err := c.requireOrgAdmin()
+	org, err := c.requireOrgAdminFor("account.user.create")
 	if err != nil {
 		return nil, err
 	}
@@ -822,7 +855,7 @@ func (s *Server) memberAddressAvailable(c *ctx) (J, error) {
 	if err := c.body(&req); err != nil {
 		return nil, err
 	}
-	if _, err := c.requireOrgAdmin(); err != nil {
+	if _, err := c.requireOrgAdminFor("account.user.create"); err != nil {
 		return nil, err
 	}
 	email, err := c.memberEmail(req.Local, req.Domain)
@@ -925,6 +958,16 @@ func (s *Server) createMemberAddress(c *ctx) (J, error) {
 	if err != nil {
 		return nil, err
 	}
+	if r.id == org.memberID && !s.addressVouched(s.st.DB, org.id, email) {
+		on, err := s.orgSettingOn(org.id, "SelfOutsideAddressesDisabled")
+		if err != nil {
+			return nil, err
+		}
+		if on {
+			return nil, errf(http.StatusUnprocessableEntity, codeNotAllowed,
+				"Your organization does not let administrators add an outside address to their own account")
+		}
+	}
 	uid := r.userID.String
 	addrID := store.NewID()
 	err = s.st.TxContext(c.Context(), func(tx *sql.Tx) error {
@@ -939,7 +982,8 @@ func (s *Server) createMemberAddress(c *ctx) (J, error) {
 		if err := tx.QueryRow(`SELECT COALESCE(MAX(ord),0)+1 FROM addresses WHERE user_id=?`, uid).Scan(&ord); err != nil {
 			return err
 		}
-		if _, err := tx.Exec(`INSERT INTO addresses(id,user_id,email,ord) VALUES(?,?,?,?)`, addrID, uid, email, ord); err != nil {
+		if _, err := tx.Exec(`INSERT INTO addresses(id,user_id,email,ord,unvouched) VALUES(?,?,?,?,?)`, addrID, uid, email, ord,
+			boolInt(!s.addressVouched(tx, org.id, email))); err != nil {
 			if strings.Contains(err.Error(), "UNIQUE") {
 				return errf(http.StatusConflict, codeEmailTaken, "Email address already used")
 			}
@@ -1204,6 +1248,11 @@ func (s *Server) setMemberRole(c *ctx) (J, error) {
 	}
 	if req.Role != memberRoleMember && req.Role != memberRoleAdmin {
 		return nil, errBadInput
+	}
+	// Making an admin grants the Owner role (syncRolesWithAdmin), so only an
+	// Owner changes who is an admin.
+	if _, err := c.requireOrgAdminFor("account.role.assign"); err != nil {
+		return nil, err
 	}
 	if err := c.requirePasswordScope(req.srpProof); err != nil {
 		return nil, err

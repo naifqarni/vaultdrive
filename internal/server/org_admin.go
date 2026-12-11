@@ -140,7 +140,7 @@ func (s *Server) inviteMember(c *ctx) (J, error) {
 	if err := c.body(&req); err != nil {
 		return nil, err
 	}
-	org, err := c.requireOrgAdmin()
+	org, err := c.requireOrgAdminFor("account.user.create")
 	if err != nil {
 		return nil, err
 	}
@@ -824,6 +824,10 @@ func (s *Server) authAsMember(c *ctx) (J, error) {
 	if err := c.bodyOpt(&req); err != nil {
 		return nil, err
 	}
+	// Signing in as a member opens their mail and files: the Owner's alone.
+	if _, err := c.requireOrgAdmin(); err != nil {
+		return nil, err
+	}
 	_, r, err := c.memberOf(c.r.PathValue("id"), true)
 	if err != nil {
 		return nil, err
@@ -874,7 +878,7 @@ func (s *Server) authAsMember(c *ctx) (J, error) {
 // ---- Search and demotions ----
 
 func (s *Server) searchMembersSummary(c *ctx) (J, error) {
-	org, err := c.requireOrgAdmin()
+	org, err := c.requireOrgAdminFor("account.user.read")
 	if err != nil {
 		return nil, err
 	}
@@ -977,7 +981,7 @@ func (s *Server) setRequire2FA(on bool) handler {
 				return nil, errf(http.StatusUnprocessableEntity, codeInvalidValue, "Require is 1 (administrators) or 2 (everyone)")
 			}
 		}
-		org, err := c.requireOrgAdmin()
+		org, err := c.requireOrgAdminFor("account.security_policy.update")
 		if err != nil {
 			return nil, err
 		}
@@ -1006,7 +1010,7 @@ func (s *Server) setAdminOptionalForPasswordChange(c *ctx) (J, error) {
 	if req.AdminOptionalForPasswordChange == nil {
 		return nil, errf(http.StatusUnprocessableEntity, codeInvalidRequirements, "AdminOptionalForPasswordChange is required")
 	}
-	org, err := c.requireOrgAdmin()
+	org, err := c.requireOrgAdminFor("account.security_policy.update")
 	if err != nil {
 		return nil, err
 	}

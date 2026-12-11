@@ -64,6 +64,9 @@ const (
 
 var errSuspended = errf(http.StatusUnprocessableEntity, codeAccountSuspended, "This account has been suspended by the server administrator")
 
+// errMemberDisabled answers a member whose organization disabled them.
+var errMemberDisabled = errf(http.StatusUnprocessableEntity, codeAccountSuspended, "Your organization has disabled this account")
+
 // codeAccountSuspended is the code of Proton's "account disabled" answer.
 const codeAccountSuspended = 10003
 

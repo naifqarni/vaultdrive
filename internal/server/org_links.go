@@ -647,7 +647,7 @@ func (s *Server) sharingPolicyJSON(orgID string) (J, error) {
 }
 
 func (s *Server) getSharingPolicy(c *ctx) (J, error) {
-	m, err := c.requireOrgAdmin()
+	m, err := c.requireOrgAdminFor("account.security_policy.read")
 	if err != nil {
 		return nil, err
 	}
@@ -673,7 +673,7 @@ func (s *Server) putSharingPolicy(c *ctx) (J, error) {
 	if req.PublicLinks != nil && *req.PublicLinks != 0 && *req.PublicLinks != 1 {
 		return nil, errBadInput
 	}
-	m, err := c.requireOrgAdmin()
+	m, err := c.requireOrgAdminFor("account.security_policy.update")
 	if err != nil {
 		return nil, err
 	}

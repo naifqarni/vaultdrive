@@ -270,6 +270,18 @@ func (s *Server) legacyDeleteChildren(c *ctx) (J, error) {
 		if l.State == stateActive {
 			return errf(422, codeInvalidRequirements, "Move the item to the trash first")
 		}
+		// A visitor of a public link removes only what their own link
+		// session created, not the owner's trash or other people's
+		// unfinished uploads.
+		if c.publicURL != "" {
+			var n int
+			if err := tx.QueryRow(`SELECT COUNT(*) FROM public_created WHERE link_id=? AND uid=?`, l.ID, c.uid).Scan(&n); err != nil {
+				return err
+			}
+			if n == 0 {
+				return errf(422, codeNotAllowed, "Only items you created can be removed this way")
+			}
+		}
 		return deleteTree(tx, volumeID, l)
 	})
 }
