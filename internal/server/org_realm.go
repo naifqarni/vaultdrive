@@ -11,6 +11,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/naifqarni/vaultdrive/internal/keycloak"
@@ -857,18 +858,39 @@ func (s *Server) SyncRealms(ctx context.Context) {
 		s.log.Error("our single sign-on: listing realms", "err", err)
 		return
 	}
-	for _, p := range all {
-		res, err := s.syncRealm(ctx, p.org, p.realm)
-		if err != nil {
-			s.log.Error("our single sign-on: sync", "org", p.org, "realm", p.realm, "err", err)
-			continue
-		}
-		if res.deactivated+res.reactivated+res.promoted+res.demoted+res.rolesChanged+res.teamsChanged > 0 {
-			s.log.Info("our single sign-on: sync", "org", p.org, "realm", p.realm, "deactivated", res.deactivated, "reactivated", res.reactivated,
-				"promoted", res.promoted, "demoted", res.demoted, "roles", res.rolesChanged, "teams", res.teamsChanged)
-		}
+	// A few realms at a time: each sync mostly waits on Keycloak, whose
+	// answers slow down as it holds more realms (docs/loadtest-keycloak.md).
+	work := make(chan pair)
+	var wg sync.WaitGroup
+	for range min(realmSyncWorkers, len(all)) {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for p := range work {
+				res, err := s.syncRealm(ctx, p.org, p.realm)
+				if err != nil {
+					s.log.Error("our single sign-on: sync", "org", p.org, "realm", p.realm, "err", err)
+					continue
+				}
+				if res.deactivated+res.reactivated+res.promoted+res.demoted+res.rolesChanged+res.teamsChanged > 0 {
+					s.log.Info("our single sign-on: sync", "org", p.org, "realm", p.realm, "deactivated", res.deactivated, "reactivated", res.reactivated,
+						"promoted", res.promoted, "demoted", res.demoted, "roles", res.rolesChanged, "teams", res.teamsChanged)
+				}
+			}
+		}()
 	}
+	for _, p := range all {
+		if ctx.Err() != nil {
+			break
+		}
+		work <- p
+	}
+	close(work)
+	wg.Wait()
 }
+
+// realmSyncWorkers is how many realms are synced at once.
+const realmSyncWorkers = 4
 
 // RunRealmSync syncs every realm at an interval until ctx ends. It does
 // nothing when the server has no single sign-on service.

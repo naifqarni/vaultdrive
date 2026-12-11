@@ -40,6 +40,8 @@ func main() {
 	users := flag.Int("users", 20, "people per realm")
 	teams := flag.Int("teams", 3, "team subgroups per realm")
 	clean := flag.Bool("clean", false, "delete the lt- realms and stop")
+	syncOnly := flag.Int("sync-only", 0, "only time a sync of this many existing realms, with -workers at once")
+	workers := flag.Int("workers", 1, "realms synced at once with -sync-only (Drive syncs 4)")
 	flag.Parse()
 
 	ctx := context.Background()
@@ -54,6 +56,28 @@ func main() {
 				log.Fatal(err)
 			}
 		}
+		return
+	}
+	if *syncOnly > 0 {
+		start := time.Now()
+		next := make(chan int)
+		done := make(chan struct{})
+		for range *workers {
+			go func() {
+				for i := range next {
+					syncOne(ctx, kc, realmName(i))
+				}
+				done <- struct{}{}
+			}()
+		}
+		for i := 1; i <= *syncOnly; i++ {
+			next <- i
+		}
+		close(next)
+		for range *workers {
+			<-done
+		}
+		fmt.Printf("synced %d realms, %d at a time, in %s\n", *syncOnly, *workers, ms(time.Since(start)))
 		return
 	}
 	var steps []int
@@ -162,30 +186,35 @@ func syncAll(ctx context.Context, kc *keycloak.Client, n int) (time.Duration, []
 	var per []time.Duration
 	for i := 1; i <= n; i++ {
 		realm := realmName(i)
-		per = append(per, timeIt(func() error {
-			if _, err := kc.Users(ctx, realm); err != nil {
-				return err
-			}
-			if _, err := kc.GroupMembers(ctx, realm, "drive-admins"); err != nil {
-				return err
-			}
-			g, err := kc.TopGroup(ctx, realm, "drive-teams")
-			if err != nil {
-				return err
-			}
-			children, err := kc.SubGroups(ctx, realm, g.ID, 500)
-			if err != nil {
-				return err
-			}
-			for _, c := range children {
-				if _, err := kc.Members(ctx, realm, c.ID); err != nil {
-					return err
-				}
-			}
-			return nil
-		}))
+		per = append(per, syncOne(ctx, kc, realm))
 	}
 	return time.Since(start), per
+}
+
+// syncOne makes the calls Drive's sync makes for one realm.
+func syncOne(ctx context.Context, kc *keycloak.Client, realm string) time.Duration {
+	return timeIt(func() error {
+		if _, err := kc.Users(ctx, realm); err != nil {
+			return err
+		}
+		if _, err := kc.GroupMembers(ctx, realm, "drive-admins"); err != nil {
+			return err
+		}
+		g, err := kc.TopGroup(ctx, realm, "drive-teams")
+		if err != nil {
+			return err
+		}
+		children, err := kc.SubGroups(ctx, realm, g.ID, 500)
+		if err != nil {
+			return err
+		}
+		for _, c := range children {
+			if _, err := kc.Members(ctx, realm, c.ID); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
 }
 
 // signIn times password sign-ins of people in random realms.
