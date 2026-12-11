@@ -34,7 +34,7 @@ func (s *Server) chatRoutes() {
 func (s *Server) getChatRecovery(c *ctx) (J, error) {
 	var keyID, blob string
 	var at int64
-	err := s.st.DB.QueryRowContext(c.Context(), `SELECT storage_key, blob, update_time FROM chat_recovery WHERE user_id=?`, c.userID).
+	err := s.st.DB.QueryRowContext(c.Context(), `SELECT storage_key, message, update_time FROM chat_recovery WHERE user_id=?`, c.userID).
 		Scan(&keyID, &blob, &at)
 	if errors.Is(err, sql.ErrNoRows) {
 		return J{"Recovery": nil}, nil
@@ -58,8 +58,8 @@ func (s *Server) putChatRecovery(c *ctx) (J, error) {
 		return nil, errBadInput
 	}
 	now := store.Now()
-	if _, err := s.st.DB.ExecContext(c.Context(), `INSERT INTO chat_recovery(user_id,storage_key,blob,update_time) VALUES(?,?,?,?)
-		ON CONFLICT(user_id) DO UPDATE SET storage_key=excluded.storage_key, blob=excluded.blob, update_time=excluded.update_time`,
+	if _, err := s.st.DB.ExecContext(c.Context(), `INSERT INTO chat_recovery(user_id,storage_key,message,update_time) VALUES(?,?,?,?)
+		ON CONFLICT(user_id) DO UPDATE SET storage_key=excluded.storage_key, message=excluded.message, update_time=excluded.update_time`,
 		c.userID, req.KeyID, req.Blob, now); err != nil {
 		return nil, err
 	}

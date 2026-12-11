@@ -5,6 +5,6 @@
 CREATE TABLE IF NOT EXISTS chat_recovery(
   user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
   storage_key TEXT NOT NULL,
-  blob TEXT NOT NULL,
+  message TEXT NOT NULL,
   update_time INTEGER NOT NULL
 );
