@@ -60,6 +60,9 @@ var orgExportSkip = map[string]bool{
 	"scim_tokens": true, "org_join_tokens": true, "share_url_codes": true, "public_sessions": true,
 	"search_leases": true, "doc_locks": true, "guest_sessions": true, "operator_sessions": true,
 	"operator_tokens": true, "mail_outbox": true, "share_url_grants": true,
+	// A calendar's public links: each holds the calendar's passphrase,
+	// encrypted to a key that only the link's URL carries.
+	"calendar_urls": true,
 }
 
 // orgExportColumns maps "table.column" to the id set that selects a
@@ -80,6 +83,8 @@ var orgExportColumns = map[string]string{
 	"org_invited_members.member_id": "member",
 	"org_links.org_a":               "org", "org_links.org_b": "org", "watermark_policies.scope_id": "org",
 	"licenses.scope": "org",
+	"calendar_subscriptions.calendar_id": "calendar", "calendar_subscription_events.calendar_id": "calendar",
+	"calendar_holiday_offers.user_id": "user",
 }
 
 // orgExportForeign are account columns whose rows can belong to another
