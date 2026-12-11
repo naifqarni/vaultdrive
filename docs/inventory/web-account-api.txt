@@ -90,3 +90,7 @@ POST /core/v4/users/invitations/{id}/accept
 POST /core/v4/users/invitations/{id}/reject
 POST /core/v4/users/code
 PUT /core/v4/users/check
+# Account deletion (packages/shared/lib/api/user.ts: canDelete, deleteUser):
+# a user outside any organization deletes their own account.
+GET /core/v4/users/delete
+PUT /core/v4/users/delete

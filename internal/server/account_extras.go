@@ -79,11 +79,8 @@ func (s *Server) accountExtraRoutes() {
 	s.handle("GET /payments/v4/subscription/latest", true, func(c *ctx) (J, error) { return J{"LastSubscriptionEnd": 0}, nil })
 	s.handle("GET /payments/v5/plans", false, func(c *ctx) (J, error) { return J{"Plans": []J{}}, nil })
 
-	// Accounts are removed by the server operator (vaultdrive user commands),
-	// so the in-app deletion flow stops at its pre-check.
-	s.handle("GET /core/v4/users/delete", true, func(c *ctx) (J, error) {
-		return nil, errf(http.StatusUnprocessableEntity, codeNotAllowed, "Ask the server administrator to delete your account")
-	})
+	// Deleting your own account (account_delete.go).
+	s.registerAccountDelete()
 	// This server never asks for human verification (code 9001), so the
 	// captcha page only says so.
 	s.routes = append(s.routes, "GET /core/v4/captcha")
