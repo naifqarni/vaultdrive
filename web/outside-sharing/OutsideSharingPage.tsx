@@ -151,7 +151,7 @@ const OutsideSharingPage = (_: { app: APP_NAMES }) => {
             message:
                 l.State === 2
                     ? c('vd:OutsideSharing')
-                          .t`Members of both organizations stop finding each other, and new shares with ${name} are refused. What is already shared stays shared until its owner stops sharing it.`
+                          .t`Members of both organizations stop finding each other, and new shares with ${name} are refused. What either side shared with the other is taken back.`
                     : c('vd:OutsideSharing').t`The code stops working. You can create a new one at any time.`,
             submitText: l.State === 2 ? c('vd:OutsideSharing').t`Unlink` : c('vd:OutsideSharing').t`Cancel code`,
             actionType: 'danger',

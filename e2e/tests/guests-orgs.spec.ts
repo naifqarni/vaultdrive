@@ -661,6 +661,8 @@ test('e. a guest gets exactly what was shared, and nothing else', async ({ brows
     await expect(guests).toContainText(guestEmail);
     await shot({ ...alice, page: admin }, 'e-guests');
     await guests.locator('tr, li, div').filter({ hasText: guestEmail }).getByRole('button', { name: 'Remove' }).last().click();
+    // The page asks before it removes a guest.
+    await admin.getByRole('dialog').filter({ hasText: 'Remove guest' }).getByRole('button', { name: 'Remove' }).click();
     await expect(guests.getByText(guestEmail)).toHaveCount(0, { timeout: 15_000 });
     expect((await api(gina, 'GET', 'core/v4/users')).status).toBe(401);
     await admin.close();
@@ -717,6 +719,7 @@ test('g. unlinking takes back what the link allowed', async () => {
     const d = await accountPage(dave);
     await openOutsideSharing(d);
     await d.getByTestId('outside-sharing-links').getByRole('button', { name: 'Unlink' }).click();
+    await d.getByRole('dialog').getByRole('button', { name: 'Unlink' }).click();
     await expect(d.getByTestId('outside-sharing-links')).toHaveCount(0, { timeout: 15_000 });
     await d.close();
 
