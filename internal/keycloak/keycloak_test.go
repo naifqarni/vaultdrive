@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"os"
+	"strings"
 	"testing"
 	"time"
 )
@@ -74,6 +75,50 @@ func TestAgainstKeycloak(t *testing.T) {
 	users, err := c.Users(ctx, realm)
 	if err != nil || len(users) != 1 || users[0].Email != "dana@acme.test" || !users[0].Enabled {
 		t.Fatalf("users: %+v %v", users, err)
+	}
+
+	// A user with no password, who is sent the link to choose one; then
+	// disabled, enabled and deleted.
+	bob, err := c.CreateUser(ctx, realm, User{Email: "bob@acme.test", FirstName: "Bob"}, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := c.SendSetupEmail(ctx, realm, bob, "vaultdrive", "https://account.example.test/api/auth/sso/callback", time.Hour); !errors.Is(err, ErrNoMail) {
+		t.Fatalf("setup email without mail: %v", err)
+	}
+	if smtp := os.Getenv("VAULTDRIVE_TEST_KEYCLOAK_SMTP_HOST"); smtp != "" {
+		host, port, _ := strings.Cut(smtp, ":")
+		c.SMTP = map[string]string{"host": host, "port": port, "from": "drive@example.test", "fromDisplayName": "Vault", "auth": "false", "ssl": "false", "starttls": "false"}
+		if err := c.SendSetupEmail(ctx, realm, bob, "vaultdrive", "https://account.example.test/api/auth/sso/callback", time.Hour); err != nil {
+			t.Fatal(err)
+		}
+		c.SMTP = nil
+	}
+	if err := c.SetEnabled(ctx, realm, bob, false); err != nil {
+		t.Fatal(err)
+	}
+	if u, err := c.FindUser(ctx, realm, "bob@acme.test"); err != nil || u.Enabled || u.FirstName != "Bob" {
+		t.Fatalf("disabled bob: %+v %v", u, err)
+	}
+	if err := c.SetEnabled(ctx, realm, bob, true); err != nil {
+		t.Fatal(err)
+	}
+	if u, _ := c.FindUser(ctx, realm, "bob@acme.test"); !u.Enabled {
+		t.Fatal("bob is not enabled again")
+	}
+	if err := c.DeleteUser(ctx, realm, bob); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.DeleteUser(ctx, realm, bob); err != nil {
+		t.Fatalf("deleting again: %v", err)
+	}
+	if _, err := c.FindUser(ctx, realm, "bob@acme.test"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("deleted bob: %v", err)
+	}
+	// Setting the mail server left the realm's other settings alone.
+	var rep map[string]any
+	if _, err := c.do(ctx, "GET", rp(realm), nil, &rep); err != nil || rep["passwordPolicy"] == nil || rep["bruteForceProtected"] != true || rep["registrationAllowed"] != false {
+		t.Fatalf("realm after the mail server was set: %v %v", rep["passwordPolicy"], err)
 	}
 	if err := c.DeleteRealm(ctx, realm); err != nil {
 		t.Fatal(err)

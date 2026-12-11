@@ -5,6 +5,8 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	netmail "net/mail"
+	"strconv"
 	"strings"
 
 	"github.com/naifqarni/vaultdrive/internal/mail"
@@ -63,4 +65,29 @@ func mailTest(args []string) error {
 	}
 	fmt.Printf("sent a test email to %s through %s:%d\n", *to, m.Host, m.Port)
 	return nil
+}
+
+// keycloakSMTP is the server's mail settings in the form a Keycloak realm
+// takes them, so the realms of our single sign-on send their emails (such
+// as "choose your password") through the same server. nil without mail.
+func keycloakSMTP(m *mail.SMTP, brand string) map[string]string {
+	if m == nil {
+		return nil
+	}
+	from, name := m.From, brand
+	if a, err := netmail.ParseAddress(m.From); err == nil {
+		from = a.Address
+		if a.Name != "" {
+			name = a.Name
+		}
+	}
+	out := map[string]string{
+		"host": m.Host, "port": strconv.Itoa(m.Port), "from": from, "fromDisplayName": name,
+		"ssl": strconv.FormatBool(m.Security == mail.TLS), "starttls": strconv.FormatBool(m.Security == mail.StartTLS),
+		"auth": strconv.FormatBool(m.Username != ""),
+	}
+	if m.Username != "" {
+		out["user"], out["password"] = m.Username, m.Password
+	}
+	return out
 }

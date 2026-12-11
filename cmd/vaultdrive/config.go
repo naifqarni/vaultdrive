@@ -35,6 +35,7 @@ var configKeys = map[string]bool{
 	"VAULTDRIVE_MAX_LINKS":              true,
 	"VAULTDRIVE_SESSION_RECOVERY_DELAY": true,
 	"VAULTDRIVE_PLAN":                   true,
+	"VAULTDRIVE_CRYPTO_PROFILE":         true,
 	"VAULTDRIVE_PLAN_MAX_MEMBERS":       true,
 	"VAULTDRIVE_ORG_QUOTA_GB":           true,
 	"VAULTDRIVE_SMTP_HOST":              true,

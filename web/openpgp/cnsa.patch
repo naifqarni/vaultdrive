@@ -1,0 +1,689 @@
+diff --git a/src/crypto/crypto.js b/src/crypto/crypto.js
+index 289a112..24d6570 100644
+--- a/src/crypto/crypto.js
++++ b/src/crypto/crypto.js
+@@ -97,7 +97,8 @@ export async function publicKeyEncrypt(keyAlgo, symmetricAlgo, publicParams, pri
+       const c = await modeInstance.encrypt(data, iv, new Uint8Array());
+       return { aeadMode: new AEADEnum(aeadMode), iv, c: new ShortByteString(c) };
+     }
+-    case enums.publicKey.pqc_mlkem_x25519: {
++    case enums.publicKey.pqc_mlkem_x25519:
++    case enums.publicKey.pqc_mlkem1024_p521: {
+       const { eccPublicKey, mlkemPublicKey } = publicParams;
+       const { eccCipherText, mlkemCipherText, wrappedKey } = await postQuantum.kem.encrypt(keyAlgo, eccPublicKey, mlkemPublicKey, data);
+       const C = ECDHXSymmetricKey.fromObject({ algorithm: symmetricAlgo, wrappedKey });
+@@ -166,7 +167,8 @@ export async function publicKeyDecrypt(keyAlgo, publicKeyParams, privateKeyParam
+       const modeInstance = await mode(algoValue, keyMaterial);
+       return modeInstance.decrypt(c.data, iv, new Uint8Array());
+     }
+-    case enums.publicKey.pqc_mlkem_x25519: {
++    case enums.publicKey.pqc_mlkem_x25519:
++    case enums.publicKey.pqc_mlkem1024_p521: {
+       const { eccSecretKey, mlkemSecretKey } = privateKeyParams;
+       const { eccPublicKey, mlkemPublicKey } = publicKeyParams;
+       const { eccCipherText, mlkemCipherText, C } = sessionKeyParams;
+@@ -253,6 +255,16 @@ export function parsePublicKeyParams(algo, bytes) {
+       const mldsaPublicKey = util.readExactSubarray(bytes, read, read + 1952); read += mldsaPublicKey.length;
+       return { read, publicParams: { eccPublicKey, mldsaPublicKey } };
+     }
++    case enums.publicKey.pqc_mlkem1024_p521: {
++      const eccPublicKey = util.readExactSubarray(bytes, read, read + 133); read += eccPublicKey.length;
++      const mlkemPublicKey = util.readExactSubarray(bytes, read, read + 1568); read += mlkemPublicKey.length;
++      return { read, publicParams: { eccPublicKey, mlkemPublicKey } };
++    }
++    case enums.publicKey.pqc_mldsa87_p521: {
++      const eccPublicKey = util.readExactSubarray(bytes, read, read + 133); read += eccPublicKey.length;
++      const mldsaPublicKey = util.readExactSubarray(bytes, read, read + 2592); read += mldsaPublicKey.length;
++      return { read, publicParams: { eccPublicKey, mldsaPublicKey } };
++    }
+     default:
+       throw new UnsupportedError('Unknown public key encryption algorithm.');
+   }
+@@ -336,6 +348,18 @@ export async function parsePrivateKeyParams(algo, bytes, publicParams) {
+       const { mldsaSecretKey } = await postQuantum.signature.mldsaExpandSecretSeed(algo, mldsaSeed);
+       return { read, privateParams: { eccSecretKey, mldsaSecretKey, mldsaSeed } };
+     }
++    case enums.publicKey.pqc_mlkem1024_p521: {
++      const eccSecretKey = util.readExactSubarray(bytes, read, read + 66); read += eccSecretKey.length;
++      const mlkemSeed = util.readExactSubarray(bytes, read, read + 64); read += mlkemSeed.length;
++      const { mlkemSecretKey } = await postQuantum.kem.mlkemExpandSecretSeed(algo, mlkemSeed);
++      return { read, privateParams: { eccSecretKey, mlkemSecretKey, mlkemSeed } };
++    }
++    case enums.publicKey.pqc_mldsa87_p521: {
++      const eccSecretKey = util.readExactSubarray(bytes, read, read + 66); read += eccSecretKey.length;
++      const mldsaSeed = util.readExactSubarray(bytes, read, read + 32); read += mldsaSeed.length;
++      const { mldsaSecretKey } = await postQuantum.signature.mldsaExpandSecretSeed(algo, mldsaSeed);
++      return { read, privateParams: { eccSecretKey, mldsaSecretKey, mldsaSeed } };
++    }
+     default:
+       throw new UnsupportedError('Unknown public key encryption algorithm.');
+   }
+@@ -405,6 +429,12 @@ export function parseEncSessionKeyParams(algo, bytes) {
+       const C = new ECDHXSymmetricKey(); C.read(bytes.subarray(read));
+       return { eccCipherText, mlkemCipherText, C }; // eccCipherText || mlkemCipherText || len(C) || C
+     }
++    case enums.publicKey.pqc_mlkem1024_p521: {
++      const eccCipherText = util.readExactSubarray(bytes, read, read + 133); read += eccCipherText.length;
++      const mlkemCipherText = util.readExactSubarray(bytes, read, read + 1568); read += mlkemCipherText.length;
++      const C = new ECDHXSymmetricKey(); C.read(bytes.subarray(read));
++      return { eccCipherText, mlkemCipherText, C }; // eccCipherText || mlkemCipherText || len(C) || C
++    }
+     default:
+       throw new UnsupportedError('Unknown public key encryption algorithm.');
+   }
+@@ -426,12 +456,16 @@ export function serializeParams(algo, params) {
+     enums.publicKey.aead,
+     enums.publicKey.hmac,
+     enums.publicKey.pqc_mlkem_x25519,
+-    enums.publicKey.pqc_mldsa_ed25519
++    enums.publicKey.pqc_mldsa_ed25519,
++    enums.publicKey.pqc_mlkem1024_p521,
++    enums.publicKey.pqc_mldsa87_p521
+   ]);
+ 
+   const excludedFields = {
+     [enums.publicKey.pqc_mlkem_x25519]: new Set(['mlkemSecretKey']), // only `mlkemSeed` is serialized
+-    [enums.publicKey.pqc_mldsa_ed25519]: new Set(['mldsaSecretKey']) // only `mldsaSeed` is serialized
++    [enums.publicKey.pqc_mldsa_ed25519]: new Set(['mldsaSecretKey']), // only `mldsaSeed` is serialized
++    [enums.publicKey.pqc_mlkem1024_p521]: new Set(['mlkemSecretKey']),
++    [enums.publicKey.pqc_mldsa87_p521]: new Set(['mldsaSecretKey'])
+   };
+ 
+   const orderedParams = Object.keys(params).map(name => {
+@@ -504,11 +538,13 @@ export async function generateParams(algo, bits, oid, symmetric) {
+       return createSymmetricParams(keyMaterial, new SymAlgoEnum(symmetric));
+     }
+     case enums.publicKey.pqc_mlkem_x25519:
++    case enums.publicKey.pqc_mlkem1024_p521:
+       return postQuantum.kem.generate(algo).then(({ eccSecretKey, eccPublicKey, mlkemSeed, mlkemSecretKey, mlkemPublicKey }) => ({
+         privateParams: { eccSecretKey, mlkemSeed, mlkemSecretKey },
+         publicParams: { eccPublicKey, mlkemPublicKey }
+       }));
+     case enums.publicKey.pqc_mldsa_ed25519:
++    case enums.publicKey.pqc_mldsa87_p521:
+       return postQuantum.signature.generate(algo).then(({ eccSecretKey, eccPublicKey, mldsaSeed, mldsaSecretKey, mldsaPublicKey }) => ({
+         privateParams: { eccSecretKey, mldsaSeed, mldsaSecretKey },
+         publicParams: { eccPublicKey, mldsaPublicKey }
+@@ -604,12 +640,14 @@ export async function validateParams(algo, publicParams, privateParams) {
+       return keySize === keyMaterial.length &&
+         util.equalsUint8Array(digest, await computeDigest(enums.hash.sha256, hashSeed));
+     }
+-    case enums.publicKey.pqc_mlkem_x25519: {
++    case enums.publicKey.pqc_mlkem_x25519:
++    case enums.publicKey.pqc_mlkem1024_p521: {
+       const { eccSecretKey, mlkemSeed } = privateParams;
+       const { eccPublicKey, mlkemPublicKey } = publicParams;
+       return postQuantum.kem.validateParams(algo, eccPublicKey, eccSecretKey, mlkemPublicKey, mlkemSeed);
+     }
+-    case enums.publicKey.pqc_mldsa_ed25519: {
++    case enums.publicKey.pqc_mldsa_ed25519:
++    case enums.publicKey.pqc_mldsa87_p521: {
+       const { eccSecretKey, mldsaSeed } = privateParams;
+       const { eccPublicKey, mldsaPublicKey } = publicParams;
+       return postQuantum.signature.validateParams(algo, eccPublicKey, eccSecretKey, mldsaPublicKey, mldsaSeed);
+diff --git a/src/crypto/public_key/post_quantum/kem/ecc_kem.js b/src/crypto/public_key/post_quantum/kem/ecc_kem.js
+index 85f88a6..2f33da8 100644
+--- a/src/crypto/public_key/post_quantum/kem/ecc_kem.js
++++ b/src/crypto/public_key/post_quantum/kem/ecc_kem.js
+@@ -2,9 +2,27 @@
+ 
+ import * as ecdhX from '../../elliptic/ecdh_x.js';
+ import enums from '../../../../enums.ts';
++import util from '../../../../util.js';
++
++// ML-KEM-1024 + ECDH-NIST-P-521 (draft-ietf-openpgp-nist-bp-comp): SEC1 uncompressed points
++// (133 octets), 66-octet big-endian scalars, and the X coordinate of the shared point as key share.
++const P521_FIELD_SIZE = 66;
++const p521 = () => util.getNobleCurve(enums.publicKey.ecdh, enums.curve.nistP521);
++
++function p521KeyShare(curve, secretKey, point) {
++  // getSharedSecret parses `point` with Point.fromHex, which rejects the point at infinity,
++  // coordinates outside the field and points not on the curve (SP 800-56A 5.6.2.3.3).
++  const shared = curve.getSharedSecret(secretKey, point, false);
++  return shared.subarray(1, 1 + P521_FIELD_SIZE);
++}
+ 
+ export async function generate(algo) {
+   switch (algo) {
++    case enums.publicKey.pqc_mlkem1024_p521: {
++      const curve = await p521();
++      const { secretKey } = curve.keygen();
++      return { eccPublicKey: curve.getPublicKey(secretKey, false), eccSecretKey: secretKey };
++    }
+     case enums.publicKey.pqc_mlkem_x25519: {
+       const { A, k } = await ecdhX.generate(enums.publicKey.x25519);
+       return {
+@@ -19,6 +37,12 @@ export async function generate(algo) {
+ 
+ export async function encaps(eccAlgo, eccRecipientPublicKey) {
+   switch (eccAlgo) {
++    case enums.publicKey.pqc_mlkem1024_p521: {
++      const curve = await p521();
++      const { secretKey: ephemeralSecretKey } = curve.keygen();
++      const eccKeyShare = p521KeyShare(curve, ephemeralSecretKey, eccRecipientPublicKey);
++      return { eccCipherText: curve.getPublicKey(ephemeralSecretKey, false), eccKeyShare };
++    }
+     case enums.publicKey.pqc_mlkem_x25519: {
+       const { ephemeralPublicKey: eccCipherText, sharedSecret: eccKeyShare } = await ecdhX.generateEphemeralEncryptionMaterial(enums.publicKey.x25519, eccRecipientPublicKey);
+ 
+@@ -34,6 +58,10 @@ export async function encaps(eccAlgo, eccRecipientPublicKey) {
+ 
+ export async function decaps(eccAlgo, eccCipherText, eccSecretKey, eccPublicKey) {
+   switch (eccAlgo) {
++    case enums.publicKey.pqc_mlkem1024_p521: {
++      const curve = await p521();
++      return p521KeyShare(curve, eccSecretKey, eccCipherText);
++    }
+     case enums.publicKey.pqc_mlkem_x25519: {
+       const eccKeyShare = await ecdhX.recomputeSharedSecret(enums.publicKey.x25519, eccCipherText, eccPublicKey, eccSecretKey);
+       return eccKeyShare;
+@@ -45,6 +73,15 @@ export async function decaps(eccAlgo, eccCipherText, eccSecretKey, eccPublicKey)
+ 
+ export async function validateParams(algo, eccPublicKey, eccSecretKey) {
+   switch (algo) {
++    case enums.publicKey.pqc_mlkem1024_p521: {
++      const curve = await p521();
++      try {
++        return eccPublicKey.length === 2 * P521_FIELD_SIZE + 1 && eccSecretKey.length === P521_FIELD_SIZE &&
++          util.equalsUint8Array(curve.getPublicKey(eccSecretKey, false), eccPublicKey);
++      } catch {
++        return false;
++      }
++    }
+     case enums.publicKey.pqc_mlkem_x25519:
+       return ecdhX.validateParams(enums.publicKey.x25519, eccPublicKey, eccSecretKey);
+     default:
+diff --git a/src/crypto/public_key/post_quantum/kem/ml_kem.js b/src/crypto/public_key/post_quantum/kem/ml_kem.js
+index 8f455ec..4dbd2bb 100644
+--- a/src/crypto/public_key/post_quantum/kem/ml_kem.js
++++ b/src/crypto/public_key/post_quantum/kem/ml_kem.js
+@@ -4,9 +4,16 @@ import enums from '../../../../enums.ts';
+ import util from '../../../../util.js';
+ import { getRandomBytes } from '../../../random.js';
+ 
++/** The ML-KEM parameter set of a composite KEM algorithm. */
++async function mlkemFor(algo) {
++  const { ml_kem768, ml_kem1024 } = await import('../noble_post_quantum.ts');
++  return algo === enums.publicKey.pqc_mlkem1024_p521 ? ml_kem1024 : ml_kem768;
++}
++
+ export async function generate(algo) {
+   switch (algo) {
+-    case enums.publicKey.pqc_mlkem_x25519: {
++    case enums.publicKey.pqc_mlkem_x25519:
++    case enums.publicKey.pqc_mlkem1024_p521: {
+       const mlkemSeed = getRandomBytes(64);
+       const { mlkemSecretKey, mlkemPublicKey } = await expandSecretSeed(algo, mlkemSeed);
+ 
+@@ -25,8 +32,9 @@ export async function generate(algo) {
+  */
+ export async function expandSecretSeed(algo, seed) {
+   switch (algo) {
+-    case enums.publicKey.pqc_mlkem_x25519: {
+-      const { ml_kem768 } = await import('../noble_post_quantum.ts');
++    case enums.publicKey.pqc_mlkem_x25519:
++    case enums.publicKey.pqc_mlkem1024_p521: {
++      const ml_kem768 = await mlkemFor(algo);
+       const { publicKey: encapsulationKey, secretKey: decapsulationKey } = ml_kem768.keygen(seed);
+ 
+       return { mlkemPublicKey: encapsulationKey, mlkemSecretKey: decapsulationKey };
+@@ -38,8 +46,9 @@ export async function expandSecretSeed(algo, seed) {
+ 
+ export async function encaps(algo, mlkemRecipientPublicKey) {
+   switch (algo) {
+-    case enums.publicKey.pqc_mlkem_x25519: {
+-      const { ml_kem768 } = await import('../noble_post_quantum.ts');
++    case enums.publicKey.pqc_mlkem_x25519:
++    case enums.publicKey.pqc_mlkem1024_p521: {
++      const ml_kem768 = await mlkemFor(algo);
+       const { cipherText: mlkemCipherText, sharedSecret: mlkemKeyShare } = ml_kem768.encapsulate(mlkemRecipientPublicKey);
+ 
+       return { mlkemCipherText, mlkemKeyShare };
+@@ -51,8 +60,9 @@ export async function encaps(algo, mlkemRecipientPublicKey) {
+ 
+ export async function decaps(algo, mlkemCipherText, mlkemSecretKey) {
+   switch (algo) {
+-    case enums.publicKey.pqc_mlkem_x25519: {
+-      const { ml_kem768 } = await import('../noble_post_quantum.ts');
++    case enums.publicKey.pqc_mlkem_x25519:
++    case enums.publicKey.pqc_mlkem1024_p521: {
++      const ml_kem768 = await mlkemFor(algo);
+       const mlkemKeyShare = ml_kem768.decapsulate(mlkemCipherText, mlkemSecretKey);
+ 
+       return mlkemKeyShare;
+@@ -64,7 +74,8 @@ export async function decaps(algo, mlkemCipherText, mlkemSecretKey) {
+ 
+ export async function validateParams(algo, mlkemPublicKey, mlkemSeed) {
+   switch (algo) {
+-    case enums.publicKey.pqc_mlkem_x25519: {
++    case enums.publicKey.pqc_mlkem_x25519:
++    case enums.publicKey.pqc_mlkem1024_p521: {
+       const { mlkemPublicKey: expectedPublicKey } = await expandSecretSeed(algo, mlkemSeed);
+       return util.equalsUint8Array(mlkemPublicKey, expectedPublicKey);
+     }
+diff --git a/src/crypto/public_key/post_quantum/noble_post_quantum.ts b/src/crypto/public_key/post_quantum/noble_post_quantum.ts
+index 26fa205..ceca117 100644
+--- a/src/crypto/public_key/post_quantum/noble_post_quantum.ts
++++ b/src/crypto/public_key/post_quantum/noble_post_quantum.ts
+@@ -6,6 +6,6 @@
+  * @access private
+  */
+ 
+-export { ml_kem768 } from '@noble/post-quantum/ml-kem';
+-export { ml_dsa65 } from '@noble/post-quantum/ml-dsa';
++export { ml_kem768, ml_kem1024 } from '@noble/post-quantum/ml-kem';
++export { ml_dsa65, ml_dsa87 } from '@noble/post-quantum/ml-dsa';
+ 
+diff --git a/src/crypto/public_key/post_quantum/signature/ecc_dsa.js b/src/crypto/public_key/post_quantum/signature/ecc_dsa.js
+index c24d4b2..0e49847 100644
+--- a/src/crypto/public_key/post_quantum/signature/ecc_dsa.js
++++ b/src/crypto/public_key/post_quantum/signature/ecc_dsa.js
+@@ -2,9 +2,29 @@
+ 
+ import * as eddsa from '../../elliptic/eddsa.js';
+ import enums from '../../../../enums.ts';
++import util from '../../../../util.js';
++
++// ML-DSA-87 + ECDSA-NIST-P-521 (draft-ietf-openpgp-nist-bp-comp): ECDSA over the OpenPGP
++// data digest itself (no second hash), R and S as 66-octet big-endian integers.
++const P521_FIELD_SIZE = 66;
++const p521 = () => util.getNobleCurve(enums.publicKey.ecdsa, enums.curve.nistP521);
++
++function toFixedBE(n) {
++  const out = new Uint8Array(P521_FIELD_SIZE);
++  for (let i = P521_FIELD_SIZE - 1; i >= 0; i--) {
++    out[i] = Number(n & BigInt(0xff));
++    n >>= BigInt(8);
++  }
++  return out;
++}
+ 
+ export async function generate(algo) {
+   switch (algo) {
++    case enums.publicKey.pqc_mldsa87_p521: {
++      const curve = await p521();
++      const { secretKey } = curve.keygen();
++      return { eccPublicKey: curve.getPublicKey(secretKey, false), eccSecretKey: secretKey };
++    }
+     case enums.publicKey.pqc_mldsa_ed25519: {
+       const { A, seed } = await eddsa.generate(enums.publicKey.ed25519);
+       return {
+@@ -19,6 +39,11 @@ export async function generate(algo) {
+ 
+ export async function sign(signatureAlgo, hashAlgo, eccSecretKey, eccPublicKey, dataDigest) {
+   switch (signatureAlgo) {
++    case enums.publicKey.pqc_mldsa87_p521: {
++      const curve = await p521();
++      const signature = curve.sign(dataDigest, eccSecretKey, { lowS: false, prehash: false });
++      return { eccSignature: util.concatUint8Array([toFixedBE(signature.r), toFixedBE(signature.s)]) };
++    }
+     case enums.publicKey.pqc_mldsa_ed25519: {
+       const { RS: eccSignature } = await eddsa.sign(enums.publicKey.ed25519, hashAlgo, null, eccPublicKey, eccSecretKey, dataDigest);
+ 
+@@ -32,6 +57,18 @@ export async function sign(signatureAlgo, hashAlgo, eccSecretKey, eccPublicKey,
+ // eslint-disable-next-line @typescript-eslint/require-await
+ export async function verify(signatureAlgo, hashAlgo, eccPublicKey, dataDigest, eccSignature) {
+   switch (signatureAlgo) {
++    case enums.publicKey.pqc_mldsa87_p521: {
++      const curve = await p521();
++      if (eccSignature.length !== 2 * P521_FIELD_SIZE) {
++        return false;
++      }
++      try {
++        const signature = curve.Signature.fromCompact(eccSignature);
++        return curve.verify(signature, dataDigest, eccPublicKey, { lowS: false, prehash: false });
++      } catch {
++        return false;
++      }
++    }
+     case enums.publicKey.pqc_mldsa_ed25519:
+       return eddsa.verify(enums.publicKey.ed25519, hashAlgo, { RS: eccSignature }, null, eccPublicKey, dataDigest);
+     default:
+@@ -41,6 +78,15 @@ export async function verify(signatureAlgo, hashAlgo, eccPublicKey, dataDigest,
+ 
+ export async function validateParams(algo, eccPublicKey, eccSecretKey) {
+   switch (algo) {
++    case enums.publicKey.pqc_mldsa87_p521: {
++      const curve = await p521();
++      try {
++        return eccPublicKey.length === 2 * P521_FIELD_SIZE + 1 && eccSecretKey.length === P521_FIELD_SIZE &&
++          util.equalsUint8Array(curve.getPublicKey(eccSecretKey, false), eccPublicKey);
++      } catch {
++        return false;
++      }
++    }
+     case enums.publicKey.pqc_mldsa_ed25519:
+       return eddsa.validateParams(enums.publicKey.ed25519, eccPublicKey, eccSecretKey);
+     default:
+diff --git a/src/crypto/public_key/post_quantum/signature/ml_dsa.js b/src/crypto/public_key/post_quantum/signature/ml_dsa.js
+index b8ce0e2..0ed6dcc 100644
+--- a/src/crypto/public_key/post_quantum/signature/ml_dsa.js
++++ b/src/crypto/public_key/post_quantum/signature/ml_dsa.js
+@@ -4,9 +4,16 @@ import enums from '../../../../enums.ts';
+ import util from '../../../../util.js';
+ import { getRandomBytes } from '../../../random.js';
+ 
++/** The ML-DSA parameter set of a composite signature algorithm. */
++async function mldsaFor(algo) {
++  const { ml_dsa65, ml_dsa87 } = await import('../noble_post_quantum.ts');
++  return algo === enums.publicKey.pqc_mldsa87_p521 ? ml_dsa87 : ml_dsa65;
++}
++
+ export async function generate(algo) {
+   switch (algo) {
+-    case enums.publicKey.pqc_mldsa_ed25519: {
++    case enums.publicKey.pqc_mldsa_ed25519:
++    case enums.publicKey.pqc_mldsa87_p521: {
+       const mldsaSeed = getRandomBytes(32);
+       const { mldsaSecretKey, mldsaPublicKey } = await expandSecretSeed(algo, mldsaSeed);
+ 
+@@ -25,8 +32,9 @@ export async function generate(algo) {
+  */
+ export async function expandSecretSeed(algo, seed) {
+   switch (algo) {
+-    case enums.publicKey.pqc_mldsa_ed25519: {
+-      const { ml_dsa65 } = await import('../noble_post_quantum.ts');
++    case enums.publicKey.pqc_mldsa_ed25519:
++    case enums.publicKey.pqc_mldsa87_p521: {
++      const ml_dsa65 = await mldsaFor(algo);
+       const { secretKey: mldsaSecretKey, publicKey: mldsaPublicKey } = ml_dsa65.keygen(seed);
+ 
+       return { mldsaSecretKey, mldsaPublicKey };
+@@ -38,8 +46,9 @@ export async function expandSecretSeed(algo, seed) {
+ 
+ export async function sign(algo, mldsaSecretKey, dataDigest) {
+   switch (algo) {
+-    case enums.publicKey.pqc_mldsa_ed25519: {
+-      const { ml_dsa65 } = await import('../noble_post_quantum.ts');
++    case enums.publicKey.pqc_mldsa_ed25519:
++    case enums.publicKey.pqc_mldsa87_p521: {
++      const ml_dsa65 = await mldsaFor(algo);
+       const mldsaSignature = ml_dsa65.sign(mldsaSecretKey, dataDigest);
+       return { mldsaSignature };
+     }
+@@ -50,8 +59,9 @@ export async function sign(algo, mldsaSecretKey, dataDigest) {
+ 
+ export async function verify(algo, mldsaPublicKey, dataDigest, mldsaSignature) {
+   switch (algo) {
+-    case enums.publicKey.pqc_mldsa_ed25519: {
+-      const { ml_dsa65 } = await import('../noble_post_quantum.ts');
++    case enums.publicKey.pqc_mldsa_ed25519:
++    case enums.publicKey.pqc_mldsa87_p521: {
++      const ml_dsa65 = await mldsaFor(algo);
+       return ml_dsa65.verify(mldsaPublicKey, dataDigest, mldsaSignature);
+     }
+     default:
+@@ -61,7 +71,8 @@ export async function verify(algo, mldsaPublicKey, dataDigest, mldsaSignature) {
+ 
+ export async function validateParams(algo, mldsaPublicKey, mldsaSeed) {
+   switch (algo) {
+-    case enums.publicKey.pqc_mldsa_ed25519: {
++    case enums.publicKey.pqc_mldsa_ed25519:
++    case enums.publicKey.pqc_mldsa87_p521: {
+       const { mldsaPublicKey: expectedPublicKey } = await expandSecretSeed(algo, mldsaSeed);
+       return util.equalsUint8Array(mldsaPublicKey, expectedPublicKey);
+     }
+diff --git a/src/crypto/public_key/post_quantum/signature/signature.js b/src/crypto/public_key/post_quantum/signature/signature.js
+index 0626538..982f69b 100644
+--- a/src/crypto/public_key/post_quantum/signature/signature.js
++++ b/src/crypto/public_key/post_quantum/signature/signature.js
+@@ -7,7 +7,8 @@ import { getHashByteLength } from '../../../hash/index.js';
+ 
+ export async function generate(algo) {
+   switch (algo) {
+-    case enums.publicKey.pqc_mldsa_ed25519: {
++    case enums.publicKey.pqc_mldsa_ed25519:
++    case enums.publicKey.pqc_mldsa87_p521: {
+       const { eccSecretKey, eccPublicKey } = await eccdsa.generate(algo);
+       const { mldsaSeed, mldsaSecretKey, mldsaPublicKey } = await mldsa.generate(algo);
+       return { eccSecretKey, eccPublicKey, mldsaSeed, mldsaSecretKey, mldsaPublicKey };
+@@ -19,7 +20,8 @@ export async function generate(algo) {
+ 
+ export async function sign(signatureAlgo, hashAlgo, eccSecretKey, eccPublicKey, mldsaSecretKey, dataDigest) {
+   switch (signatureAlgo) {
+-    case enums.publicKey.pqc_mldsa_ed25519: {
++    case enums.publicKey.pqc_mldsa_ed25519:
++    case enums.publicKey.pqc_mldsa87_p521: {
+       const { eccSignature } = await eccdsa.sign(signatureAlgo, hashAlgo, eccSecretKey, eccPublicKey, dataDigest);
+       const { mldsaSignature } = await mldsa.sign(signatureAlgo, mldsaSecretKey, dataDigest);
+ 
+@@ -32,7 +34,8 @@ export async function sign(signatureAlgo, hashAlgo, eccSecretKey, eccPublicKey,
+ 
+ export async function verify(signatureAlgo, hashAlgo, eccPublicKey, mldsaPublicKey, dataDigest, { eccSignature, mldsaSignature }) {
+   switch (signatureAlgo) {
+-    case enums.publicKey.pqc_mldsa_ed25519: {
++    case enums.publicKey.pqc_mldsa_ed25519:
++    case enums.publicKey.pqc_mldsa87_p521: {
+       const eccVerifiedPromise = eccdsa.verify(signatureAlgo, hashAlgo, eccPublicKey, dataDigest, eccSignature);
+       const mldsaVerifiedPromise = mldsa.verify(signatureAlgo, mldsaPublicKey, dataDigest, mldsaSignature);
+       const verified = await eccVerifiedPromise && await mldsaVerifiedPromise;
+@@ -49,6 +52,10 @@ export function isCompatibleHashAlgo(signatureAlgo, hashAlgo) {
+   switch (signatureAlgo) {
+     case enums.publicKey.pqc_mldsa_ed25519:
+       return getHashByteLength(hashAlgo) >= 32;
++    // ML-DSA + ECDSA: at least 384 bits
++    // https://datatracker.ietf.org/doc/draft-ietf-openpgp-nist-bp-comp/ (Minimum Digest Size for Composite Signatures)
++    case enums.publicKey.pqc_mldsa87_p521:
++      return getHashByteLength(hashAlgo) >= 48;
+     default:
+       throw new Error('Unsupported signature algorithm');
+   }
+diff --git a/src/crypto/signature.js b/src/crypto/signature.js
+index 7f057da..87098fb 100644
+--- a/src/crypto/signature.js
++++ b/src/crypto/signature.js
+@@ -78,6 +78,12 @@ export function parseSignatureParams(algo, signature) {
+       const mldsaSignature = util.readExactSubarray(signature, read, read + 3309); read += mldsaSignature.length;
+       return { read, signatureParams: { eccSignature, mldsaSignature } };
+     }
++    // ECDSA R || S (66 octets each) || ML-DSA-87 signature (4627 octets)
++    case enums.publicKey.pqc_mldsa87_p521: {
++      const eccSignature = util.readExactSubarray(signature, read, read + 132); read += eccSignature.length;
++      const mldsaSignature = util.readExactSubarray(signature, read, read + 4627); read += mldsaSignature.length;
++      return { read, signatureParams: { eccSignature, mldsaSignature } };
++    }
+     default:
+       throw new UnsupportedError('Unknown signature algorithm.');
+   }
+@@ -155,7 +161,8 @@ export async function verify(algo, hashAlgo, signature, publicParams, privatePar
+       const { keyMaterial } = privateParams;
+       return hmac.verify(algo.getValue(), keyMaterial, signature.mac.data, hashed);
+     }
+-    case enums.publicKey.pqc_mldsa_ed25519: {
++    case enums.publicKey.pqc_mldsa_ed25519:
++    case enums.publicKey.pqc_mldsa87_p521: {
+       if (!postQuantum.signature.isCompatibleHashAlgo(algo, hashAlgo)) {
+         // The signature hash algo MUST have digest larger than 256 bits
+         // https://www.ietf.org/archive/id/draft-ietf-openpgp-pqc-10.html#section-9.4
+@@ -237,7 +244,8 @@ export async function sign(algo, hashAlgo, publicKeyParams, privateKeyParams, da
+       const mac = await hmac.sign(algo.getValue(), keyMaterial, hashed);
+       return { mac: new ShortByteString(mac) };
+     }
+-    case enums.publicKey.pqc_mldsa_ed25519: {
++    case enums.publicKey.pqc_mldsa_ed25519:
++    case enums.publicKey.pqc_mldsa87_p521: {
+       if (!postQuantum.signature.isCompatibleHashAlgo(algo, hashAlgo)) {
+         // The signature hash algo MUST have digest larger than 256 bits
+         // https://www.ietf.org/archive/id/draft-ietf-openpgp-pqc-10.html#section-9.4
+diff --git a/src/enums.d.ts b/src/enums.d.ts
+index 91c3aa8..f4d9cfc 100644
+--- a/src/enums.d.ts
++++ b/src/enums.d.ts
+@@ -74,7 +74,7 @@ declare namespace enums {
+     padding = 21
+   }
+ 
+-  export type publicKeyNames = 'rsaEncryptSign' | 'rsaEncrypt' | 'rsaSign' | 'elgamal' | 'dsa' | 'ecdh' | 'ecdsa' | 'eddsaLegacy' | 'aedh' | 'aedsa' | 'ed25519' | 'x25519' | 'ed448' | 'x448' | 'pqc_mlkem_x25519' | 'pqc_mldsa_ed25519';
++  export type publicKeyNames = 'rsaEncryptSign' | 'rsaEncrypt' | 'rsaSign' | 'elgamal' | 'dsa' | 'ecdh' | 'ecdsa' | 'eddsaLegacy' | 'aedh' | 'aedsa' | 'ed25519' | 'x25519' | 'ed448' | 'x448' | 'pqc_mlkem_x25519' | 'pqc_mldsa_ed25519' | 'pqc_mlkem1024_p521' | 'pqc_mldsa87_p521';
+   export enum publicKey {
+     rsaEncryptSign = 1,
+     rsaEncrypt = 2,
+@@ -91,7 +91,9 @@ declare namespace enums {
+     ed25519 = 27,
+     ed448 = 28,
+     pqc_mldsa_ed25519 = 30,
+-    pqc_mlkem_x25519 = 35
++    pqc_mlkem_x25519 = 35,
++    pqc_mlkem1024_p521 = 38,
++    pqc_mldsa87_p521 = 42
+   }
+ 
+   export enum curve {
+diff --git a/src/enums.js b/src/enums.js
+index 0fe33a9..e173c92 100644
+--- a/src/enums.js
++++ b/src/enums.js
+@@ -113,6 +113,10 @@ export default {
+     pqc_mldsa_ed25519: 30,
+     /** Post-quantum ML-KEM-768 + X25519 (Encrypt only) */
+     pqc_mlkem_x25519: 35,
++    /** ML-KEM-1024 + ECDH-NIST-P-521 composite KEM (draft-ietf-openpgp-nist-bp-comp) */
++    pqc_mlkem1024_p521: 38,
++    /** ML-DSA-87 + ECDSA-NIST-P-521 composite signature (draft-ietf-openpgp-nist-bp-comp) */
++    pqc_mldsa87_p521: 42,
+     /** Persistent symmetric keys: encryption algorithm */
+     aead: 100,
+     /** Persistent symmetric keys: authentication algorithm */
+diff --git a/src/index.d.ts b/src/index.d.ts
+index 526e0dc..fc91cf2 100644
+--- a/src/index.d.ts
++++ b/src/index.d.ts
+@@ -679,7 +679,7 @@ export type EllipticCurveName = 'ed25519Legacy' | 'curve25519Legacy' | 'nistP256
+ interface GenerateKeyOptions {
+   userIDs: MaybeArray<UserID>;
+   passphrase?: string;
+-  type?: 'ecc' | 'rsa' | 'curve25519' | 'curve448' | 'pqc';
++  type?: 'ecc' | 'rsa' | 'curve25519' | 'curve448' | 'pqc' | 'pqc-cnsa';
+   curve?: EllipticCurveName;
+   rsaBits?: number;
+   keyExpirationTime?: number;
+diff --git a/src/key/helper.js b/src/key/helper.js
+index 1d3dbe5..779becb 100644
+--- a/src/key/helper.js
++++ b/src/key/helper.js
+@@ -166,7 +166,8 @@ export async function getPreferredHashAlgo(targetKeys, signingKeyPacket, date =
+   ]);
+ 
+   const pqcAlgos = new Set([
+-    enums.publicKey.pqc_mldsa_ed25519
++    enums.publicKey.pqc_mldsa_ed25519,
++    enums.publicKey.pqc_mldsa87_p521
+   ]);
+ 
+   if (eccAlgos.has(signingKeyPacket.algorithm)) {
+@@ -202,9 +203,13 @@ export async function getPreferredHashAlgo(targetKeys, signingKeyPacket, date =
+       return preferredSenderAlgo;
+     } else {
+       const strongestSupportedAlgo = getStrongestSupportedHashAlgo();
+-      return publicKey.postQuantum.signature.isCompatibleHashAlgo(signingKeyPacket.algorithm, strongestSupportedAlgo) ?
+-        strongestSupportedAlgo :
+-        defaultAlgo;
++      if (publicKey.postQuantum.signature.isCompatibleHashAlgo(signingKeyPacket.algorithm, strongestSupportedAlgo)) {
++        return strongestSupportedAlgo;
++      }
++      // ML-DSA + ECDSA needs a digest of at least 384 bits, more than the SHA-256 default.
++      return publicKey.postQuantum.signature.isCompatibleHashAlgo(signingKeyPacket.algorithm, defaultAlgo) ?
++        defaultAlgo :
++        enums.hash.sha512;
+     }
+   }
+ 
+@@ -423,6 +428,9 @@ export function sanitizeKeyOptions(options, subkeyDefaults = {}) {
+   }
+ 
+   switch (options.type) {
++    case 'pqc-cnsa': // ML-DSA-87 + ECDSA P-521 and ML-KEM-1024 + ECDH P-521 (draft-ietf-openpgp-nist-bp-comp)
++      options.algorithm = options.sign ? enums.publicKey.pqc_mldsa87_p521 : enums.publicKey.pqc_mlkem1024_p521;
++      break;
+     case 'pqc':
+       if (options.sign) {
+         options.algorithm = enums.publicKey.pqc_mldsa_ed25519;
+@@ -489,6 +497,7 @@ export function validateSigningKeyPacket(keyPacket, signature, config) {
+     case enums.publicKey.ed448:
+     case enums.publicKey.hmac:
+     case enums.publicKey.pqc_mldsa_ed25519:
++    case enums.publicKey.pqc_mldsa87_p521:
+       if (!signature.keyFlags && !config.allowMissingKeyFlags) {
+         throw new Error('None of the key flags is set: consider passing `config.allowMissingKeyFlags`');
+       }
+@@ -509,6 +518,7 @@ export function validateEncryptionKeyPacket(keyPacket, signature, config) {
+     case enums.publicKey.x448:
+     case enums.publicKey.aead:
+     case enums.publicKey.pqc_mlkem_x25519:
++    case enums.publicKey.pqc_mlkem1024_p521:
+       if (!signature.keyFlags && !config.allowMissingKeyFlags) {
+         throw new Error('None of the key flags is set: consider passing `config.allowMissingKeyFlags`');
+       }
+@@ -532,7 +542,8 @@ export function validateDecryptionKeyPacket(keyPacket, signature, config) {
+     case enums.publicKey.ecdh:
+     case enums.publicKey.x25519:
+     case enums.publicKey.x448:
+-    case enums.publicKey.pqc_mlkem_x25519: {
++    case enums.publicKey.pqc_mlkem_x25519:
++    case enums.publicKey.pqc_mlkem1024_p521: {
+       const isValidSigningKeyPacket = !signature.keyFlags || (signature.keyFlags[0] & enums.keyFlags.signData) !== 0;
+       if (isValidSigningKeyPacket && config.allowInsecureDecryptionWithSigningKeys) {
+         // This is only relevant for RSA keys, all other signing algorithms cannot decrypt
+diff --git a/src/packet/public_key.js b/src/packet/public_key.js
+index 0729653..27825f6 100644
+--- a/src/packet/public_key.js
++++ b/src/packet/public_key.js
+@@ -141,6 +141,12 @@ class PublicKeyPacket {
+         throw new Error('Legacy curve25519 cannot be used with v6 keys');
+       }
+       // The composite ML-DSA + EdDSA schemes MUST be used only with v6 keys.
++      // The composite ML-KEM + ECDH and ML-DSA + ECDSA schemes MUST be used only with v6 keys.
++      if (this.version !== 6 && (
++        this.algorithm === enums.publicKey.pqc_mldsa87_p521 || this.algorithm === enums.publicKey.pqc_mlkem1024_p521
++      )) {
++        throw new Error('Unexpected key version: NIST-curve composite algorithms can only be used with v6 keys');
++      }
+       if (this.version !== 6 && this.algorithm === enums.publicKey.pqc_mldsa_ed25519) {
+         throw new Error('Unexpected key version: ML-DSA algorithms can only be used with v6 keys');
+       }
+diff --git a/src/packet/public_key_encrypted_session_key.js b/src/packet/public_key_encrypted_session_key.js
+index 25e1fed..94e71b0 100644
+--- a/src/packet/public_key_encrypted_session_key.js
++++ b/src/packet/public_key_encrypted_session_key.js
+@@ -26,7 +26,8 @@ import { UnsupportedError } from './packet.js';
+ const algosWithV3CleartextSessionKeyAlgorithm = new Set([
+   enums.publicKey.x25519,
+   enums.publicKey.x448,
+-  enums.publicKey.pqc_mlkem_x25519
++  enums.publicKey.pqc_mlkem_x25519,
++  enums.publicKey.pqc_mlkem1024_p521
+ ]);
+ 
+ /**
+@@ -250,6 +251,7 @@ function encodeSessionKey(version, keyAlgo, cipherAlgo, sessionKeyData) {
+     case enums.publicKey.x25519:
+     case enums.publicKey.x448:
+     case enums.publicKey.pqc_mlkem_x25519:
++    case enums.publicKey.pqc_mlkem1024_p521:
+       return sessionKeyData;
+     default:
+       throw new Error('Unsupported public key algorithm');
+@@ -299,6 +301,7 @@ function decodeSessionKey(version, keyAlgo, decryptedData, randomSessionKey) {
+     case enums.publicKey.x25519:
+     case enums.publicKey.x448:
+     case enums.publicKey.pqc_mlkem_x25519:
++    case enums.publicKey.pqc_mlkem1024_p521:
+       return {
+         sessionKeyAlgorithm: null,
+         sessionKey: decryptedData
+diff --git a/src/packet/secret_key.js b/src/packet/secret_key.js
+index d1b1180..03ed590 100644
+--- a/src/packet/secret_key.js
++++ b/src/packet/secret_key.js
+@@ -534,6 +534,11 @@ class SecretKeyPacket extends PublicKeyPacket {
+     )) {
+       throw new Error(`Cannot generate v6 keys of type 'ecc' with curve ${curve}. Generate a key of type 'curve25519' instead`);
+     }
++    if (this.version !== 6 && (
++      this.algorithm === enums.publicKey.pqc_mldsa87_p521 || this.algorithm === enums.publicKey.pqc_mlkem1024_p521
++    )) {
++      throw new Error(`Cannot generate v${this.version} keys of type 'pqc-cnsa'. Generate a v6 key instead`);
++    }
+     if (this.version !== 6 && this.algorithm === enums.publicKey.pqc_mldsa_ed25519) {
+       throw new Error(`Cannot generate v${this.version} signing keys of type 'pqc'. Generate a v6 key instead`);
+     }

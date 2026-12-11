@@ -132,6 +132,7 @@ func serve(args []string) error {
 	sessionRate := fs.Int("session-rate-limit", int(envInt("VAULTDRIVE_SESSION_RATE_LIMIT", 0)), "requests per minute one signed-in session may send (env VAULTDRIVE_SESSION_RATE_LIMIT; default 1200, -1 turns it off)")
 	sessionMaxAge := fs.Duration("session-max-age", envDuration("VAULTDRIVE_SESSION_MAX_AGE", 0), "sign sessions out this long after sign-in, however often they refresh (env VAULTDRIVE_SESSION_MAX_AGE; default 4320h, 180 days)")
 	maxLinks := fs.Int("max-links", int(envInt("VAULTDRIVE_MAX_LINKS", 0)), "most files and folders one account may have (env VAULTDRIVE_MAX_LINKS; default 1000000)")
+	cryptoProfile := fs.String("crypto-profile", envString("VAULTDRIVE_CRYPTO_PROFILE", server.CryptoProfileStandard), "post-quantum profile of new keys: standard (ML-KEM-768/ML-DSA-65 with Curve25519) or cnsa (ML-KEM-1024/ML-DSA-87 with P-521) (env VAULTDRIVE_CRYPTO_PROFILE)")
 	plan := fs.String("plan", envString("VAULTDRIVE_PLAN", server.DefaultPlan), "plan every account is subscribed to; \"free\" turns plans and multi-user support off (env VAULTDRIVE_PLAN)")
 	planMembers := fs.Int64("plan-max-members", envInt("VAULTDRIVE_PLAN_MAX_MEMBERS", 100), "most users one organization may have (env VAULTDRIVE_PLAN_MAX_MEMBERS)")
 	memberAddresses := fs.String("member-addresses", envString("VAULTDRIVE_MEMBER_ADDRESSES", "email"), "how organization admins name new users: \"email\", any email address such as a work address, or \"domain\", a new address on -domain, which also lets admins make users private (env VAULTDRIVE_MEMBER_ADDRESSES)")
@@ -152,6 +153,9 @@ func serve(args []string) error {
 	}
 	if *memberAddresses != "email" && *memberAddresses != server.MemberAddressesDomain {
 		return fmt.Errorf("-member-addresses must be email or domain, not %q", *memberAddresses)
+	}
+	if !server.ValidCryptoProfile(*cryptoProfile) {
+		return fmt.Errorf("-crypto-profile must be standard or cnsa, not %q", *cryptoProfile)
 	}
 	if *invitedUsers != "private" && *invitedUsers != server.InvitedUsersManaged {
 		return fmt.Errorf("-invited-users must be private or managed, not %q", *invitedUsers)
@@ -197,6 +201,7 @@ func serve(args []string) error {
 		TenantRateLimit:       *tenantRate,
 		MaxLinks:              *maxLinks,
 		Plan:                  *plan,
+		CryptoProfile:         *cryptoProfile,
 		PlanMaxMembers:        *planMembers,
 		OrgMaxSpace:           *orgQuota << 30,
 		MemberAddresses:       *memberAddresses,
@@ -210,7 +215,7 @@ func serve(args []string) error {
 		NextcloudDemoPassword: envString("VAULTDRIVE_NEXTCLOUD_DEMO_PASSWORD", ""),
 		AccessLog:             *accessLog,
 		ChatSecret:            envString("VAULTDRIVE_CHAT_SECRET", ""),
-		Keycloak:              keycloakFromEnv(),
+		Keycloak:              keycloakFromEnv(smtpSender),
 	}, st)
 	if err != nil {
 		return err
@@ -442,12 +447,12 @@ func parseUpstreams(v string) (map[string]string, error) {
 
 // keycloakFromEnv is our own single sign-on service, when it is set up:
 // VAULTDRIVE_KEYCLOAK_URL and a service account of its master realm.
-func keycloakFromEnv() *keycloak.Client {
+func keycloakFromEnv(m *mail.SMTP) *keycloak.Client {
 	u := strings.TrimRight(envString("VAULTDRIVE_KEYCLOAK_URL", ""), "/")
 	id, secret := envString("VAULTDRIVE_KEYCLOAK_CLIENT_ID", ""), envString("VAULTDRIVE_KEYCLOAK_CLIENT_SECRET", "")
 	if u == "" || id == "" || secret == "" {
 		return nil
 	}
 	return &keycloak.Client{URL: u, PublicURL: envString("VAULTDRIVE_KEYCLOAK_PUBLIC_URL", ""), ClientID: id, Secret: secret,
-		LoginTheme: envString("VAULTDRIVE_KEYCLOAK_LOGIN_THEME", "")}
+		LoginTheme: envString("VAULTDRIVE_KEYCLOAK_LOGIN_THEME", ""), SMTP: keycloakSMTP(m, envString("VAULTDRIVE_BRAND_NAME", "vaultdrive"))}
 }
