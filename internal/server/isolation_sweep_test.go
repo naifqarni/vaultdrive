@@ -132,6 +132,7 @@ func TestCrossOrganizationSweep(t *testing.T) {
 		"calendarID":   {calendarID},
 		"deviceID":     {device["DeviceID"].(string)},
 		"guestID":      {guest},
+		"emailAddress": {"alice@example.test", "carol@example.test"},
 	}
 
 	param := regexp.MustCompile(`\{([^}]+)\}`)
