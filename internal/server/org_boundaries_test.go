@@ -42,12 +42,17 @@ func makeGuest(t *testing.T, st *store.Store, base *client, admin, name, email s
 	st.DB.QueryRow(`SELECT tenant_id FROM users WHERE name=?`, admin).Scan(&org)
 	st.DB.QueryRow(`SELECT id FROM users WHERE name=?`, name).Scan(&id)
 	scoped := "guest:" + org + ":" + email
-	for _, q := range []string{
-		`DELETE FROM org_members WHERE user_id=?2`,
-		`UPDATE users SET guest_of=?1, tenant_id=?1, name=?3 WHERE id=?2`,
-		`UPDATE addresses SET email=?3 WHERE user_id=?2`,
+	// Each statement gets only the arguments it uses: Postgres cannot type a
+	// parameter that a statement never mentions.
+	for _, q := range []struct {
+		sql  string
+		args []any
+	}{
+		{`DELETE FROM org_members WHERE user_id=?`, []any{id}},
+		{`UPDATE users SET guest_of=?, tenant_id=?, name=? WHERE id=?`, []any{org, org, scoped, id}},
+		{`UPDATE addresses SET email=? WHERE user_id=?`, []any{scoped, id}},
 	} {
-		if _, err := st.DB.Exec(q, org, id, scoped); err != nil {
+		if _, err := st.DB.Exec(q.sql, q.args...); err != nil {
 			t.Fatal(err)
 		}
 	}
