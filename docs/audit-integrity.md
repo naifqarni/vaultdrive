@@ -84,5 +84,6 @@ print("intact up to", seq)
   `HeadHash` and `LastSeq` from time to time (a monthly download kept by the
   organization is enough), and a later chain must contain that hash at that
   number.
-- Retention removes the oldest events; the check then starts at the first
+- Retention removes the oldest events (after the server's retention, or the
+  organization's own, docs/retention.md); the check then starts at the first
   event kept, linked to the stored hash of the last one removed.

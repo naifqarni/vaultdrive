@@ -312,15 +312,29 @@ func (s *Server) serverAuditRetentionDays() int64 {
 	return int64(keep / (24 * time.Hour))
 }
 
+// effectiveAuditDays is how long an audit_retention_days value keeps the
+// log, in days, -1 for forever: 0 stands for the server's retention.
+func (s *Server) effectiveAuditDays(days int64) int64 {
+	if days == 0 {
+		return s.serverAuditRetentionDays()
+	}
+	return days
+}
+
 // setOrgAuditRetention lets an organization's administrators choose how long
 // its audit log is kept: Days 0 for the server's retention, -1 for forever,
-// or between 90 days and 100 years.
+// or between 90 days and 100 years. Keeping it for less time than now, or
+// for a number of days after forever, makes the next retention run destroy
+// events, so it asks for the password again; keeping it longer does not.
 func (s *Server) setOrgAuditRetention(c *ctx) (J, error) {
 	org, err := c.requireOrgAdmin()
 	if err != nil {
 		return nil, err
 	}
-	var req struct{ Days *int64 }
+	var req struct {
+		Days *int64
+		srpProof
+	}
 	if err := c.body(&req); err != nil {
 		return nil, err
 	}
@@ -332,10 +346,25 @@ func (s *Server) setOrgAuditRetention(c *ctx) (J, error) {
 		return nil, errf(http.StatusUnprocessableEntity, codeInvalidValue,
 			"Keep the audit log for between "+strconv.Itoa(minOrgAuditRetentionDays)+" and "+strconv.Itoa(maxOrgAuditRetentionDays)+" days, -1 for forever, or 0 for the server's default")
 	}
-	if _, err := s.st.DB.ExecContext(c.Context(), `UPDATE organizations SET audit_retention_days=? WHERE id=?`, d, org.id); err != nil {
+	var prev int64
+	if err := s.st.DB.QueryRowContext(c.Context(), `SELECT audit_retention_days FROM organizations WHERE id=?`, org.id).Scan(&prev); err != nil {
 		return nil, err
 	}
-	s.auditEvent(c, org.id, "organization.audit_retention", "days="+strconv.FormatInt(d, 10))
+	if was, now := s.effectiveAuditDays(prev), s.effectiveAuditDays(d); now >= 0 && (was < 0 || now < was) {
+		if err := c.requirePasswordScope(req.srpProof); err != nil {
+			return nil, err
+		}
+	}
+	// Only from the value the check above saw: a change made meanwhile
+	// may have made this one shorten the log without the password.
+	res, err := s.st.DB.ExecContext(c.Context(), `UPDATE organizations SET audit_retention_days=? WHERE id=? AND audit_retention_days=?`, d, org.id, prev)
+	if err != nil {
+		return nil, err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return nil, errf(http.StatusConflict, codeNotAllowed, "The audit log retention was changed meanwhile. Reload and try again.")
+	}
+	s.auditEvent(c, org.id, "organization.audit_retention", "days="+strconv.FormatInt(d, 10)+",previous="+strconv.FormatInt(prev, 10))
 	return s.orgSettings(org.id)
 }
 

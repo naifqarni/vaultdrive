@@ -59,7 +59,20 @@ PUT /core/v4/organizations/settings/audit-retention   {"Days": 3650}
 `Days` is `0` for the server's retention, `-1` for forever, or between 90 and
 36500. `GET /core/v4/organizations/settings` shows `AuditRetentionDays` and
 the server's `ServerAuditRetentionDays` (`-1`: forever). The change is itself
-in the audit log (`organization.audit_retention`).
+in the audit log (`organization.audit_retention`, with `days=` the new value
+and `previous=` the one before).
+
+Keeping the log for less time than it is kept now (the server's retention
+or the organization's own, whichever applies), or for a number of days after
+forever, makes the next run delete events, so it asks for the password
+again: the call answers 9101 with `MissingScopes: ["password"]`, and the app
+retries with the password proof in the body or after unlocking the session.
+Keeping it longer, or forever, does not ask.
+
+Retention removes an organization's oldest events through the audit chain
+(docs/audit-integrity.md): each batch records the number and hash of the last
+event removed in the same transaction as the delete, so the integrity check
+still reports the rest as intact.
 
 A legal hold, when one is added, is honoured in `auditRetentionOverrides`: a
 held organization is reported there as kept forever, whatever it chose.

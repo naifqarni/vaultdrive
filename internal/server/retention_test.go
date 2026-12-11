@@ -3,7 +3,9 @@ package server_test
 import (
 	"context"
 	"strconv"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/naifqarni/vaultdrive/internal/account"
 	"github.com/naifqarni/vaultdrive/internal/server"
@@ -190,7 +192,7 @@ func TestAuditRetentionPerOrganization(t *testing.T) {
 }
 
 // Organization administrators choose the audit retention, within bounds,
-// and the change is itself in the audit log.
+// and the change is itself in the audit log, with the value before it.
 func TestOrganizationAuditRetentionSetting(t *testing.T) {
 	alice, _, carol, _, st, orgID := newOrgWithMembers(t)
 	s := alice.ok("GET", "/core/v4/organizations/settings", nil)
@@ -202,13 +204,109 @@ func TestOrganizationAuditRetentionSetting(t *testing.T) {
 		alice.refused("PUT", "/core/v4/organizations/settings/audit-retention", J{"Days": bad}, 422, 2001)
 	}
 	alice.refused("PUT", "/core/v4/organizations/settings/audit-retention", J{}, 400, 2000)
-	for _, d := range []int{3650, -1, 90, 0} {
+	// Longer, then forever: no password.
+	for _, d := range []int{3650, -1} {
 		if s := alice.ok("PUT", "/core/v4/organizations/settings/audit-retention", J{"Days": d}); s["AuditRetentionDays"].(float64) != float64(d) {
 			t.Fatalf("set %d: %v", d, s)
 		}
 	}
-	if n := countRows(t, st, `SELECT COUNT(*) FROM audit_events WHERE tenant_id=? AND action='organization.audit_retention'`, orgID); n != 4 {
-		t.Fatalf("%d audit events for the change", n)
+	// From forever to a number of days destroys events: the password,
+	// given with the call.
+	alice.refused("PUT", "/core/v4/organizations/settings/audit-retention", J{"Days": 90}, 403, 9101)
+	if s := alice.ok("PUT", "/core/v4/organizations/settings/audit-retention", merge(J{"Days": 90}, alice.proof("correct horse"))); s["AuditRetentionDays"].(float64) != 90 {
+		t.Fatalf("set 90: %v", s)
+	}
+	// Back to the server's year is longer than 90 days.
+	alice.ok("PUT", "/core/v4/organizations/settings/audit-retention", J{"Days": 0})
+	audited := func() []string {
+		var out []string
+		rows, err := st.DB.Query(`SELECT target FROM audit_events WHERE tenant_id=? AND action='organization.audit_retention' ORDER BY seq`, orgID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var s string
+			rows.Scan(&s)
+			out = append(out, s)
+		}
+		return out
+	}
+	want := []string{"days=3650,previous=0", "days=-1,previous=3650", "days=90,previous=-1", "days=0,previous=90"}
+	if got := audited(); strings.Join(got, " ") != strings.Join(want, " ") {
+		t.Fatalf("audited %q, want %q", got, want)
+	}
+	// Shorter than the server's year, and shorter than the organization's
+	// own choice, need the password too; an unlocked session gives it.
+	alice.refused("PUT", "/core/v4/organizations/settings/audit-retention", J{"Days": 90}, 403, 9101)
+	alice.ok("PUT", "/core/v4/organizations/settings/audit-retention", J{"Days": 3650})
+	alice.refused("PUT", "/core/v4/organizations/settings/audit-retention", J{"Days": 0}, 403, 9101)
+	alice.refused("PUT", "/core/v4/organizations/settings/audit-retention", J{"Days": 1000}, 403, 9101)
+	alice.ok("PUT", "/core/v4/users/unlock", alice.proof("correct horse"))
+	alice.ok("PUT", "/core/v4/organizations/settings/audit-retention", J{"Days": 1000})
+	if got := audited(); len(got) != 6 || got[5] != "days=1000,previous=3650" {
+		t.Fatalf("audited %q", got)
+	}
+}
+
+// Retention trims each organization's chain at its own cutoff and anchors
+// what is left: the integrity check still reports the chain intact, for an
+// organization with its own retention and one on the server's, and an
+// organization that keeps its log forever loses nothing.
+func TestAuditRetentionKeepsChainIntact(t *testing.T) {
+	_, st, srv := newServerWith(t, server.Config{})
+	now := time.Now()
+	ago := func(days int) int64 { return now.Add(-time.Duration(days) * 24 * time.Hour).Unix() }
+	type org struct {
+		days     int
+		firstSeq int64 // the oldest event left after retention
+	}
+	// Each organization's events are 4000, 400, 200, 100 and 30 days old,
+	// then two of today.
+	orgs := map[string]org{"short": {90, 5}, "long": {3650, 2}, "server": {0, 3}, "forever": {-1, 1}}
+	for id, o := range orgs {
+		execSQL(t, st, `INSERT INTO organizations(id,name,created,audit_retention_days) VALUES(?,?,100,?)`, id, id, o.days)
+		for _, at := range []int64{ago(4000), ago(400), ago(200), ago(100), ago(30), ago(0), now.Unix()} {
+			if err := srv.AppendAuditAt(id, at, "organization.test"); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	audit, _, err := srv.PruneLogs(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if audit != 4+1+2 {
+		t.Errorf("pruned %d", audit)
+	}
+	check := func(when string) {
+		t.Helper()
+		for id, o := range orgs {
+			intact, first, last, problem, err := srv.VerifyAuditChain(id)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !intact || first != o.firstSeq || last != 7 {
+				t.Errorf("%s, %s: intact %v, events %d to %d (%s); want %d to 7", when, id, intact, first, last, problem, o.firstSeq)
+			}
+			if n := countRows(t, st, `SELECT COUNT(*) FROM audit_events WHERE tenant_id=?`, id); int64(n) != 8-o.firstSeq {
+				t.Errorf("%s, %s: %d events left", when, id, n)
+			}
+		}
+	}
+	check("after retention")
+	// A second run has nothing left to do; new events still link on.
+	if audit, _, err := srv.PruneLogs(context.Background()); err != nil || audit != 0 {
+		t.Fatalf("second run pruned %d: %v", audit, err)
+	}
+	check("after a second run")
+	for id := range orgs {
+		if err := srv.AppendAuditAt(id, now.Unix(), "organization.test"); err != nil {
+			t.Fatal(err)
+		}
+		if intact, _, last, problem, _ := srv.VerifyAuditChain(id); !intact || last != 8 {
+			t.Errorf("%s after a new event: %v %d %s", id, intact, last, problem)
+		}
 	}
 }
 
