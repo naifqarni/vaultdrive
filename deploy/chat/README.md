@@ -1,8 +1,8 @@
 # vaultdrive Chat
 
 End-to-end encrypted team chat for vaultdrive: a [Matrix](https://matrix.org) homeserver
-(Synapse) and Element Web, skinned as vaultdrive, signed in through the same Keycloak realm as
-Drive. Design and reasons: the "vaultdrive Chat: design note".
+(Synapse) and Element Web, skinned as vaultdrive, signed in with the Drive account (Drive hands chat a one-minute JWT; see
+docs/chat.md), with the same Keycloak realm as Drive as the other way in. Design and reasons: the "vaultdrive Chat: design note".
 
 | Piece | What | Where |
 | --- | --- | --- |
@@ -89,6 +89,10 @@ Matrix recovery key over `postMessage`; the first time, it makes one and gives i
 keep, encrypted to the Drive user key (`/drive/v2/chat/recovery`). Any later browser is then
 verified and reads its message backup with no prompt. Opened on its own, chat behaves like
 plain Element.
+
+Drive sign-in: put the same random value in chat's `.env` as `CHAT_JWT_SECRET` and in Drive's
+environment as `VAULTDRIVE_CHAT_SECRET` (`openssl rand -hex 32`), run `./scripts/render.sh`,
+`./scripts/install-element.sh` and restart synapse.
 
 For the Keycloak sign-in page to show inside Drive's frame, run once:
 `./keycloak/allow-drive-frame.sh https://drive.ranlab.dev`.

@@ -30,6 +30,12 @@ func TestChatHomeserverIsolated(t *testing.T) {
 		"password_config:\n  enabled: false",
 		"encryption_enabled_by_default_for_room_type: all",
 		"- names: [client]",
+		// Drive signs people in (POST /drive/v2/chat/session): only its JWTs, for one audience.
+		"jwt_config:\n  enabled: true",
+		"algorithm: HS256",
+		"issuer: vaultdrive",
+		"audiences: [vaultdrive-chat]",
+		"login_via_existing_session:\n  enabled: true",
 	} {
 		if !strings.Contains(hs, want) {
 			t.Errorf("homeserver.yaml.in: missing %q", want)
@@ -70,5 +76,16 @@ func TestChatElementConfig(t *testing.T) {
 	ng := readChat(t, "element/nginx.conf")
 	if n := strings.Count(ng, "frame-ancestors 'self' @DRIVE_URL@"); n < 5 {
 		t.Errorf("element/nginx.conf: frame-ancestors set in %d places, want every location", n)
+	}
+	// Phones get chat, not Element's "download the app" page.
+	if !strings.Contains(ng, "location /mobile_guide { return 302 /; }") {
+		t.Error("element/nginx.conf: the mobile app page is still served")
+	}
+	install := readChat(t, "scripts/install-element.sh")
+	if !strings.Contains(install, `rm -rf "$webroot.new/mobile_guide"`) || !strings.Contains(install, "vaultdrive/vaultdrive-signin.js") {
+		t.Error("install-element.sh: the sign-in script or the mobile page change is missing")
+	}
+	if !strings.Contains(readChat(t, "element/vaultdrive/vaultdrive-signin.js"), "skip_mobile_redirect") {
+		t.Error("vaultdrive-signin.js: Element's mobile redirect is not skipped")
 	}
 }

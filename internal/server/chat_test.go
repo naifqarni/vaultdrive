@@ -1,8 +1,15 @@
 package server_test
 
 import (
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/json"
 	"strings"
 	"testing"
+
+	"github.com/naifqarni/vaultdrive/internal/account"
+	"github.com/naifqarni/vaultdrive/internal/server"
 )
 
 // GET/PUT/DELETE /drive/v2/chat/recovery: each user's chat recovery key,
@@ -51,5 +58,62 @@ func TestChatRecovery(t *testing.T) {
 	}
 	if status, _ := (&client{t: t, base: alice.base}).call("GET", path, nil); status != 401 {
 		t.Fatalf("signed out: %d", status)
+	}
+}
+
+// POST /drive/v2/chat/session: a one-minute JWT that signs the Drive user in
+// to Chat, signed with the configured secret, subject the Matrix localpart.
+func TestChatSession(t *testing.T) {
+	const secret = "chat-test-secret"
+	c, st := newServerCfg(t, server.Config{ChatSecret: secret})
+	for _, name := range []string{"Naif", "ann@acme.test"} {
+		if _, err := account.Create(st, account.Params{Name: name, Email: strings.ToLower(strings.Split(name, "@")[0]) + "@example.test", Password: []byte("password " + name), MaxSpace: 1 << 20}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	naif := &client{t: t, base: c.base}
+	if status, res := naif.login("Naif", "password Naif"); status != 200 {
+		t.Fatalf("login: %v", res)
+	}
+	r := naif.ok("POST", "/drive/v2/chat/session", nil)
+	if r["Localpart"] != "naif" || r["DisplayName"] == "" || r["ExpiresIn"].(float64) != 60 {
+		t.Fatalf("session: %v", r)
+	}
+	parts := strings.Split(r["Token"].(string), ".")
+	if len(parts) != 3 {
+		t.Fatalf("token: %v", r["Token"])
+	}
+	mac := hmac.New(sha256.New, []byte(secret))
+	mac.Write([]byte(parts[0] + "." + parts[1]))
+	if base64.RawURLEncoding.EncodeToString(mac.Sum(nil)) != parts[2] {
+		t.Fatal("token not signed with the chat secret")
+	}
+	raw, _ := base64.RawURLEncoding.DecodeString(parts[1])
+	var claims struct {
+		Sub, Iss, Aud, Name string
+		Exp, Iat            int64
+	}
+	if err := json.Unmarshal(raw, &claims); err != nil {
+		t.Fatal(err)
+	}
+	if claims.Sub != "naif" || claims.Iss != "vaultdrive" || claims.Aud != "vaultdrive-chat" || claims.Exp-claims.Iat != 60 || claims.Name != r["DisplayName"] {
+		t.Fatalf("claims: %+v", claims)
+	}
+
+	ann := &client{t: t, base: c.base}
+	if status, res := ann.login("ann@acme.test", "password ann@acme.test"); status != 200 {
+		t.Fatalf("login: %v", res)
+	}
+	if r := ann.ok("POST", "/drive/v2/chat/session", nil); r["Localpart"] != "ann=40acme.test" {
+		t.Fatalf("email name: %v", r)
+	}
+
+	if status, _ := (&client{t: t, base: c.base}).call("POST", "/drive/v2/chat/session", nil); status != 401 {
+		t.Fatalf("signed out: %d", status)
+	}
+	// Without a secret, chat sign-in is off.
+	alice, _ := twoUsers(t)
+	if status, _ := alice.call("POST", "/drive/v2/chat/session", nil); status != 404 {
+		t.Fatalf("no secret: %d", status)
 	}
 }

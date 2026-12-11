@@ -122,14 +122,25 @@
             log('message backup not restored', e && e.message);
         }
         log('chat unlocked with the key from Drive');
-        // Element ends its sign-in with a "Device verified" screen; nothing is left to confirm.
-        for (let i = 0; i < 20; i++) {
-            // The done screen has a single button; the verify screen before it has several.
-            const buttons = [...document.querySelectorAll('.mx_CompleteSecurity_actionRow [role=button], .mx_CompleteSecurity_actionRow button')];
-            const done = buttons.length === 1 && buttons[0].offsetParent !== null ? buttons[0] : null;
-            if (done) {
-                done.click();
+        // Element still shows its "Confirm your digital identity" screen. Its second button,
+        // "Use recovery key", asks the callbacks above for the key (answered with Drive's, no
+        // prompt) and moves on to "Device verified", whose single button closes it.
+        let usedKey = false;
+        for (let i = 0; i < 120; i++) {
+            const screen = document.querySelector('.mx_SetupEncryptionBody') || document.querySelector('.mx_CompleteSecurityBody');
+            if (!screen && i > 20) {
                 break;
+            }
+            const buttons = [...document.querySelectorAll('.mx_CompleteSecurity_actionRow [role=button], .mx_CompleteSecurity_actionRow button')]
+                .filter((b) => b.offsetParent !== null);
+            if (buttons.length === 1) {
+                buttons[0].click();
+                break;
+            }
+            const intro = screen ? [...screen.querySelectorAll('button')].filter((b) => b.offsetParent !== null) : [];
+            if (!usedKey && intro.length >= 3 && !intro[1].disabled && intro[1].getAttribute('aria-disabled') !== 'true') {
+                usedKey = true;
+                intro[1].click();
             }
             await sleep(250);
         }
