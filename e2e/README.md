@@ -250,6 +250,12 @@ and every share, folder and file key Drive makes is a v6 key of the server's cry
 (docs/crypto-cnsa.md): set `E2E_CRYPTO_PROFILE=cnsa` when the server runs with
 `VAULTDRIVE_CRYPTO_PROFILE=cnsa` (default `standard`).
 
+`tests/crypto-profile-fail-closed.spec.ts` checks that the client fails closed on the crypto
+profile: with `GET /core/v4/crypto/profile` answering 503 a fresh account's sign-in sends no
+private key at all (Drive stays on its loading screen), and after a reload with the route back the
+account gets its keys and its volume. It needs a fresh user too (`scripts/pq-user.sh`, a new one
+for each run).
+
 `tests/crypto-profile-speed.spec.ts` (opt in with `E2E_PROFILE_BENCH=1`) uploads 50 small files
 at once and times opening the folder fresh until every name shows, for comparing the two crypto
 profiles: run it once against a server of each, with an account whose keys are of that profile.

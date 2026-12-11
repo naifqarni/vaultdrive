@@ -456,6 +456,9 @@ func (s *Server) resetPassword(c *ctx, keys []userKeyInput, keySalt string, auth
 			return err
 		}
 		for _, k := range keys {
+			if err := sameUserKey(tx, c.userID, k.ID, k.PrivateKey); err != nil {
+				return err
+			}
 			if _, err := tx.Exec(`UPDATE user_keys SET private_key=?, key_version=? WHERE id=? AND user_id=?`, k.PrivateKey, armoredKeyVersion(k.PrivateKey), k.ID, c.userID); err != nil {
 				return err
 			}
