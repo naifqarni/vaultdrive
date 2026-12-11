@@ -220,6 +220,20 @@ patch('applications/account/src/app/public-app/sign-in/steps/credentials/fields/
     [/\s*<button type="button" onClick=\{\(\) => openTroubleshootWithLumo\(\)\}[\s\S]*?<\/button>\s*<hr className="m-0" \/>/, ''],
 ]);
 
+// Recovery phone: the server sends no text messages and has no route to store a phone number
+// (PUT core/v4/settings/phone answers "Unknown endpoint"), so the "SMS verification" page of the
+// recovery settings, the phone field for accounts an organization manages and the "add a
+// recovery phone" item of the recovery score go.
+patch('packages/settings/src/containers/account/routes.ts', 'SMS verification recovery page', [
+    [/(phone: \{\s*id: 'phone',\s*text: c\('Title'\)\.t`SMS verification`,)/, '$1\n                    available: false,'],
+]);
+patch('packages/account-recovery/recovery/NonPrivateRecoveySection.tsx', 'notification phone number', [
+    [/\s*<DashboardCardDivider \/>\s*<RecoveryPhone[\s\S]*?\n {12}\/>\n/, '\n'],
+]);
+patch('packages/account/safetyReview/recoveryState/recoveryState.ts', 'recovery phone in the recovery score', [
+    [/(id: 'recoveryPhone',\s*)isAvailable: accountRecoveryData\.isAccountRecoveryAvailable,/, '$1isAvailable: false,'],
+]);
+
 // 3. Plans, upgrades and offers.
 // The last step of the first-run tour, "Discover all Proton services: Mail, VPN, Calendar, Drive
 // and Pass", which Drive and Calendar show.
