@@ -19,6 +19,7 @@ func (s *Server) accountRoutes() {
 	s.accountPasswordRoutes()
 	s.accountSettingsRoutes()
 	s.accountKeyRoutes()
+	s.postQuantumRoutes()
 	s.accountMiscRoutes()
 	s.account2FARoutes()
 	s.accountRecoveryRoutes()
@@ -196,6 +197,11 @@ func (s *Server) accountSettingsRoutes() {
 		if flags == nil {
 			flags = J{}
 		}
+		if v, ok := req["SupportPgpV6Keys"]; ok {
+			if err := s.checkV6Opt(c, v); err != nil {
+				return nil, err
+			}
+		}
 		for k, v := range req {
 			if _, ok := v.(float64); ok && k != "PersistPasswordScope" {
 				flags[k] = v
@@ -349,7 +355,11 @@ func (s *Server) createAddressKey(c *ctx) (J, error) {
 		return nil, err
 	}
 	if existing > 0 {
-		if _, err := s.requirePassword(c, body.srpProof); err != nil {
+		version := 0
+		if k, err := parseLockedKey(req.PrivateKey); err == nil {
+			version = keyVersion(k)
+		}
+		if err := s.passwordOrPQUpgrade(c, body.srpProof, version, req.AddressID); err != nil {
 			return nil, err
 		}
 	}
@@ -437,6 +447,9 @@ func (s *Server) accountMiscRoutes() {
 
 // frontendToggles are the Unleash toggles the server turns on.
 //
+// CryptoPostQuantumOptIn shows the post-quantum keys opt-in in the Account
+// app's Encryption and keys settings (keys_pqc.go).
+//
 // DocsSheetsDisabled is Proton's kill switch for Sheets: with it on, Drive
 // offers no "New spreadsheet" and does not open spreadsheets in Docs, and Docs
 // does not create them. Proton Sheets cannot run on this server: its editor is
@@ -449,7 +462,7 @@ func (s *Server) accountMiscRoutes() {
 // DriveWebRecentlyAccessed has the Drive web app report the files a person
 // opens (POST /drive/recently-accessed-items), which the Recent view of the
 // Files page lists (GET /drive/v2/recent, favorites.go).
-var frontendToggles = []string{"DocsSheetsDisabled", "DriveWebRecentlyAccessed"}
+var frontendToggles = []string{"DocsSheetsDisabled", "DriveWebRecentlyAccessed", "CryptoPostQuantumOptIn"}
 
 func featureJSON(code string) J {
 	return J{"Code": code, "Type": "boolean", "Global": false, "DefaultValue": false, "Value": false,

@@ -404,6 +404,85 @@ Drive tree under a PQ address key and pin down exactly which links are PQ;
 `TestGoGeneratedPostQuantumKeyInterop` checks Go can encrypt to a PQ key the
 JS client made and the client key opens it.
 
+### Post-quantum keys by default
+
+Proton's clients never make PQ keys at sign-up: Proton's web apps make them through an opt-in,
+"Enable post-quantum protection", on the Account app's **Encryption and keys** page
+(`/u/0/mail/encryption-keys`). On this server every account gets them without asking:
+`web/scripts/pqc-default.mjs` adds `web/pqc/pqcAutoUpgrade.ts` to the web build, which runs the
+opt-in's own steps after a sign-in. Drive runs it before it shows any files (20 seconds at
+most), so a new account's first volume is made with the PQ address key; the Account app runs it
+in the background. An account that has its keys is left alone, so later sign-ins cost nothing.
+A step that fails is tried again at the next sign-in. Old keys are kept.
+
+The app has the key password after a sign-in but not the login password, which the key routes
+ask for. So for 15 minutes after a sign-in (`users.pq_upgrade_until`) the server takes the
+account's **first** v6 user key, the token re-encryption once that key exists, and each
+address's **first** v6 key without the password. Any other key still needs it. A stolen access
+token in that window could add a first v6 key of its own; that is the same exposure as the
+password scope a fresh sign-in has on Proton, and it is closed once the real keys exist.
+
+The server (`internal/server/keys_pqc.go`) serves each step:
+
+| Step | What the server does |
+|---|---|
+| Opt-in page | Turns on the Unleash toggle `CryptoPostQuantumOptIn` and reports `PgpV6Capable` per session in `GET /auth/v4/sessions` (`true` for Proton's web apps, `false` for other apps, `null` without an app version). Serves `GET /mail/v4/forwardings/outgoing` and `.../incoming` empty |
+| `PUT /core/v4/settings/flags {SupportPgpV6Keys: 1}` | Taken from any session. Back to 0 is refused once the account holds v6 keys |
+| `POST /core/v4/keys/user` | Password, or the sign-in window for the first v6 key. Stores the v6 key as the only primary user key; the v4 user key stays, so everything encrypted to it still opens |
+| `PUT /core/v4/keys/tokens` | Password, or the sign-in window once a v6 user key exists. Replaces each address key token's key packet (now encrypted to the v6 user key) and its signature; the data packet is kept |
+| `POST /core/v4/keys/address` | Password for a further key, or the sign-in window for the address's first v6 key. Stores the v6 key next to the v4 one; each OpenPGP version keeps **its own primary key**, as the clients expect (`getPrimaryAddressKeysForSigning` throws without exactly one v4 primary) |
+
+A v6 key is refused (2011) until `SupportPgpV6Keys` is set, at setup too.
+`key_version` on `user_keys` and `address_keys` records each key's version. An address lists
+its v6 primary key first, then its v4 primary key, then the rest (`addressKeyOrder`);
+`GET /core/v4/keys/all` uses the same order. The web Drive app signs and encrypts with the first
+key, and the server names the same key as a new share's `AddressKeyID`.
+
+The opt-in made by Proton's own code encrypts the new v6 address key's token to the v4 user key
+(it uses the user keys it loaded before making the new one). The upgrade re-encrypts every token
+to the v6 user key at the end, which also repairs an account that opted in that way.
+
+### What the web client uses, measured
+
+Packets stored for a classic account and for one upgraded by the real web
+client (`e2e/tests/post-quantum.spec.ts`), read from the database:
+
+| Object | Classic account | With post-quantum keys |
+|---|---|---|
+| User key | v4 EdDSA (Ed25519) + ECDH (Curve25519), self-signatures SHA-256 | **v6 ML-DSA-65 + Ed25519** primary, **ML-KEM-768 + X25519** subkey, self-signatures SHA-512 (v4 key kept, not primary) |
+| Address key | same as the user key | v6 PQ key, primary and listed first; v4 key still primary for v4 |
+| Address key token | PKESK v3 (ECDH) + SEIPD v1 | PKESK v3 **ML-KEM** + SEIPD v1, signed with ML-DSA, for both address keys |
+| Share passphrase | PKESK v3 ECDH + SEIPD v1, EdDSA signature (SHA-512) | New accounts: PKESK v3 **ML-KEM** + SEIPD v1, **ML-DSA** signature (SHA-512). Shares made before the upgrade stay encrypted to the v4 address key: no client re-encrypts a share passphrase |
+| Share, folder and file node keys | v4 EdDSA + ECDH | unchanged (the Drive SDK makes v4 node keys) |
+| Node passphrase, name, XAttr | PKESK v3 ECDH + SEIPD v1 | same; node passphrase signature by ML-DSA |
+| Content key packet | PKESK **v6** to the node key (ECDH), for SEIPD v2 | same |
+| File blocks | **SEIPD v2, AES-256-GCM** (AEAD) | same |
+| Manifest signature | EdDSA, SHA-512 | **ML-DSA-65 + Ed25519**, SHA-512 |
+
+SEIPD v1 is AES-256 in CFB mode with the SHA-1 modification detection code;
+the clients still write it for passphrases, names and tokens. File contents
+use SEIPD v2 with AES-256-GCM, so the SHA-1 MDC is not on file data.
+
+### Folder and file keys
+
+The Drive SDK makes every share, folder and file key itself, hard-coded as a classic key
+(`generateKey` in `@protontech/drive-sdk`'s `openPGPCrypto.js`: `type: 'ecc', curve:
+'ed25519Legacy'`). Making them post-quantum would mean patching that compiled npm package, and
+every Drive client (web, Windows, Android, iOS, the SDKs) would then have to read v6 node keys,
+which none of Proton's releases makes and none has been tested with here. Each node key would
+also grow from about 1 KB to about 20 KB, with an ML-KEM decapsulation per item a folder
+listing opens. So node keys stay classic; the server already accepts v6 node keys
+(`ValidateLockedPrivateKey`), so nothing on the server stands in the way if Proton's SDK starts
+making them.
+
+### Clients that cannot use PQ keys
+
+Only Proton's web apps are known to read v6 keys. Every other app is reported with
+`PgpV6Capable: false`, which no longer holds anything back: the upgrade runs anyway. **iOS is not
+checked yet** (it needs a Mac): an iOS or other non-web app signing in to an upgraded account
+finds a v6 primary user key and may not read it, which could block its sign-in. Check that
+before relying on those apps, and list each app known to read v6 keys in `pgpV6Capable`.
+
 ## 11. Server validation checklist
 
 | When | Check | Helper |

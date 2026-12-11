@@ -13,15 +13,15 @@ Each client's route list is a `docs/inventory/<client>-api.txt` file. Routes are
 | Apple | 170 | 170 (100%) | 162 (95%) | 8 |
 | Calendar web | 63 | 15 (23%) | 15 (23%) | 0 |
 | Docs | 35 | 34 (97%) | 34 (97%) | 0 |
-| Web | 287 | 287 (100%) | 278 (96%) | 9 |
+| Web | 291 | 291 (100%) | 282 (96%) | 9 |
 | Windows | 74 | 74 (100%) | 74 (100%) | 0 |
-| **All clients (distinct routes)** | 586 | 529 (90%) | 492 (83%) | 21 |
+| **All clients (distinct routes)** | 590 | 533 (90%) | 496 (84%) | 21 |
 
 **By feature area (all clients)**
 
 | Area | Routes | Implemented | Contract-tested | Refused on purpose |
 |---|---:|---:|---:|---:|
-| Account (login, keys, sessions) | 162 | 160 (98%) | 155 (95%) | 4 |
+| Account (login, keys, sessions) | 164 | 162 (98%) | 157 (95%) | 4 |
 | Calendar | 63 | 15 (23%) | 15 (23%) | 0 |
 | Computers (sync devices) | 5 | 5 (100%) | 5 (100%) | 0 |
 | Docs (documents, comments, real-time) | 32 | 32 (100%) | 32 (100%) | 0 |
@@ -30,7 +30,7 @@ Each client's route list is a `docs/inventory/<client>-api.txt` file. Routes are
 | Folders and links | 21 | 19 (90%) | 19 (90%) | 0 |
 | Organizations and multi-user | 72 | 72 (100%) | 72 (100%) | 0 |
 | Other | 18 | 18 (100%) | 18 (100%) | 0 |
-| Other services (payments, feature flags, telemetry, ...) | 56 | 56 (100%) | 41 (73%) | 15 |
+| Other services (payments, feature flags, telemetry, ...) | 58 | 58 (100%) | 43 (74%) | 15 |
 | Photos and albums | 29 | 29 (100%) | 28 (96%) | 1 |
 | Public links | 37 | 37 (100%) | 22 (59%) | 0 |
 | Search | 6 | 6 (100%) | 6 (100%) | 0 |
@@ -120,6 +120,8 @@ Each client's route list is a `docs/inventory/<client>-api.txt` file. Routes are
 | `POST /core/v4/keys/setup` | Account (login, keys, sessions) | Android, Web | yes | yes | – |
 | `GET /core/v4/keys/signedkeylist` | Account (login, keys, sessions) | Android | yes | yes | – |
 | `GET /core/v4/keys/signedkeylists` | Account (login, keys, sessions) | Android, Web | yes | yes | – |
+| `PUT /core/v4/keys/tokens` | Account (login, keys, sessions) | Web | yes | yes | – |
+| `POST /core/v4/keys/user` | Account (login, keys, sessions) | Web | yes | yes | – |
 | `PUT /core/v4/keys/user/{userKeyId}` | Account (login, keys, sessions) | Android | yes | – | – |
 | `PUT /core/v4/keys/{param}/activate` | Account (login, keys, sessions) | Web | yes | – | yes |
 | `GET /core/v4/labels` | Account (login, keys, sessions) | Android, Apple, Web | yes | yes | – |
@@ -474,6 +476,8 @@ Each client's route list is a `docs/inventory/<client>-api.txt` file. Routes are
 | `GET /kt/v1/epochs/{param}/proof` | Other services (payments, feature flags, telemetry, ...) | Web | yes | – | yes |
 | `GET /kt/v1/verifiedepoch/{addressID}` | Other services (payments, feature flags, telemetry, ...) | Android | yes | yes | – |
 | `PUT /kt/v1/verifiedepoch/{addressID}` | Other services (payments, feature flags, telemetry, ...) | Android | yes | yes | – |
+| `GET /mail/v4/forwardings/incoming` | Other services (payments, feature flags, telemetry, ...) | Web | yes | yes | – |
+| `GET /mail/v4/forwardings/outgoing` | Other services (payments, feature flags, telemetry, ...) | Web | yes | yes | – |
 | `GET /payments/v4/methods` | Other services (payments, feature flags, telemetry, ...) | Android | yes | yes | – |
 | `GET /payments/v4/plans` | Other services (payments, feature flags, telemetry, ...) | Web | yes | yes | – |
 | `GET /payments/v4/plans/default` | Other services (payments, feature flags, telemetry, ...) | Web, Windows | yes | yes | – |

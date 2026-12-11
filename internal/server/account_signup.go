@@ -387,20 +387,32 @@ func (s *Server) insertAddressKey(tx *sql.Tx, userID string, in addressKeyInput)
 	if err != nil {
 		return "", errBadInput
 	}
+	version := keyVersion(k)
+	if version == 6 {
+		if err := s.requireV6Keys(tx, userID); err != nil {
+			return "", err
+		}
+	}
+	// An address has one primary key per OpenPGP version (a v4 key, and a
+	// v6 key once the user opted in to post-quantum keys): the clients
+	// encrypt and sign with the v4 one and, where they support it, the v6
+	// one. A new primary key replaces the primary of its own version only.
 	if in.Primary == 1 {
-		if _, err := tx.Exec(`UPDATE address_keys SET is_primary=0 WHERE address_id=?`, in.AddressID); err != nil {
+		if _, err := tx.Exec(`UPDATE address_keys SET is_primary=0 WHERE address_id=? AND key_version=?`, in.AddressID, version); err != nil {
 			return "", err
 		}
 	} else {
 		var n int
-		tx.QueryRow(`SELECT COUNT(*) FROM address_keys WHERE address_id=?`, in.AddressID).Scan(&n)
+		if err := tx.QueryRow(`SELECT COUNT(*) FROM address_keys WHERE address_id=? AND key_version=?`, in.AddressID, version).Scan(&n); err != nil {
+			return "", err
+		}
 		if n == 0 {
 			in.Primary = 1
 		}
 	}
 	id := store.NewID()
-	_, err = tx.Exec(`INSERT INTO address_keys(id,address_id,private_key,public_key,token,signature,is_primary) VALUES(?,?,?,?,?,?,?)`,
-		id, in.AddressID, in.PrivateKey, pub, in.Token, in.Signature, in.Primary)
+	_, err = tx.Exec(`INSERT INTO address_keys(id,address_id,private_key,public_key,token,signature,is_primary,key_version) VALUES(?,?,?,?,?,?,?,?)`,
+		id, in.AddressID, in.PrivateKey, pub, in.Token, in.Signature, in.Primary, version)
 	return id, err
 }
 
@@ -420,8 +432,11 @@ func (s *Server) setupKeys(c *ctx) (J, error) {
 	if salt, err := base64.StdEncoding.DecodeString(req.KeySalt); err != nil || len(salt) != 16 {
 		return nil, errf(http.StatusUnprocessableEntity, codeInvalidValue, "Invalid key salt")
 	}
-	if _, err := parseLockedKey(req.PrimaryKey); err != nil {
+	if k, err := parseLockedKey(req.PrimaryKey); err != nil {
 		return nil, err
+	} else if keyVersion(k) != 4 {
+		// Post-quantum (v6) keys come after an opt-in (keys_pqc.go), never at setup.
+		return nil, errV6NotEnabled()
 	}
 	err := s.st.TxContext(c.Context(), func(tx *sql.Tx) error {
 		var n int
