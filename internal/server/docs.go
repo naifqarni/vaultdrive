@@ -38,6 +38,10 @@ func (s *Server) docsRoutes() {
 		s.docsSecret = secret
 	}
 	s.rts = rts.NewHub(docsBackend{s}, s.log)
+	s.rts.Allowed = s.docTokenAllowed
+	if s.cfg.RealtimeRecheck > 0 {
+		s.rts.RecheckInterval = s.cfg.RealtimeRecheck
+	}
 
 	s.handle("GET /docs/recent", true, s.recentDocuments)
 

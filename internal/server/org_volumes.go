@@ -346,7 +346,7 @@ var errHoldsSharedDrive = errf(http.StatusUnprocessableEntity, codeNotAllowed,
 	"This user holds a shared drive that no other administrator is a member of. Add an administrator to the drive first.")
 
 // handOverOrgVolumes takes a leaving user out of the organization's shared
-// drives. The drives they hold go to another administrator of the
+// drives, and out of every share of the organization they were a member of. The drives they hold go to another administrator of the
 // organization who is a member of the drive, the one who has been a member
 // longest. That member's key packet becomes the one on the main share, as
 // the holder's was before.
@@ -372,6 +372,10 @@ func handOverOrgVolumes(tx *sql.Tx, orgID, userID string) error {
 	// Leaving the organization also ends the user's membership of its
 	// shared drives, and the invitations to them not yet answered.
 	const driveShares = `(SELECT s.id FROM shares s JOIN volumes v ON v.id=s.volume_id WHERE v.org_id=?)`
+	// And of everything else the organization's members shared with them:
+	// a volume of the tenant that is not the user's own. Their own volumes
+	// move out with them (the tenant triggers), so they are left alone.
+	const tenantShares = `(SELECT s.id FROM shares s JOIN volumes v ON v.id=s.volume_id WHERE v.tenant_id=? AND v.user_id<>?)`
 	for _, v := range vols {
 		var memberID, heir, addressID, keyPacket, keyID, pass string
 		err := tx.QueryRow(`SELECT m.id, m.user_id, m.address_id, m.key_packet, k.id FROM members m
@@ -413,6 +417,14 @@ func handOverOrgVolumes(tx *sql.Tx, orgID, userID string) error {
 		`DELETE FROM invitations WHERE invitee_user_id=? AND share_id IN ` + driveShares,
 	} {
 		if _, err := tx.Exec(q, userID, orgID); err != nil {
+			return err
+		}
+	}
+	for _, q := range []string{
+		`DELETE FROM members WHERE user_id=? AND share_id IN ` + tenantShares,
+		`DELETE FROM invitations WHERE invitee_user_id=? AND share_id IN ` + tenantShares,
+	} {
+		if _, err := tx.Exec(q, userID, orgID, userID); err != nil {
 			return err
 		}
 	}

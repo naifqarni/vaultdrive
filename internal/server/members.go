@@ -839,7 +839,8 @@ func (s *Server) memberAddressAvailable(c *ctx) (J, error) {
 }
 
 // memberEmail checks and joins the parts of a new member address: any email
-// address (memberEmails), or one on the server's domain.
+// address (memberEmails) on a domain no other organization claims
+// (domain_claims.go), or one on the server's domain.
 func (c *ctx) memberEmail(local, domain string) (string, error) {
 	local, domain = strings.TrimSpace(local), strings.ToLower(strings.TrimSpace(domain))
 	if strings.EqualFold(domain, c.domain()) {
@@ -854,6 +855,13 @@ func (c *ctx) memberEmail(local, domain string) (string, error) {
 	email := strings.ToLower(local) + "@" + domain
 	if !emailLocalRE.MatchString(local) || !emailDomainRE.MatchString(domain) || len(email) > maxEmailLength {
 		return "", errf(http.StatusUnprocessableEntity, codeInvalidValue, "Invalid address")
+	}
+	// A domain another organization claimed is theirs: answered as any
+	// domain that is not available, so the answer does not name the owner.
+	if taken, err := domainClaimedByOther(c.s.st.DB, domain, c.tenantID); err != nil {
+		return "", err
+	} else if taken {
+		return "", errf(http.StatusUnprocessableEntity, codeInvalidValue, "This domain is not available")
 	}
 	return email, nil
 }

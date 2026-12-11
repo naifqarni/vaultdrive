@@ -34,6 +34,7 @@ const (
 	maxMessageSize                              = 8 << 20
 	maxUpdateSize                               = 2_000_000 // RTSConfig.MAX_DU_SIZE
 	defaultCommitInterval                       = 30 * time.Second
+	defaultRecheckInterval                      = 30 * time.Second
 	defaultCommitThreshold                      = 100
 )
 
@@ -64,6 +65,14 @@ type Hub struct {
 	CommitInterval time.Duration
 	// CommitThreshold commits as soon as this many updates are pending.
 	CommitThreshold int
+	// Allowed, when set, tells whether the holder of a connection's token
+	// may still use it: the token was checked when it was issued, but the
+	// connection outlives it, and access can be taken away meanwhile (a
+	// share member removed, a member out of the organization). It is asked
+	// before the connection joins and every RecheckInterval after; a
+	// connection it refuses is closed with CloseUnauthorized.
+	Allowed         func(*Claims) bool
+	RecheckInterval time.Duration
 
 	mu    sync.Mutex
 	rooms map[Doc]*room
@@ -72,7 +81,7 @@ type Hub struct {
 // NewHub creates a hub.
 func NewHub(b Backend, log *slog.Logger) *Hub {
 	return &Hub{backend: b, log: log, rooms: map[Doc]*room{},
-		CommitInterval: defaultCommitInterval, CommitThreshold: defaultCommitThreshold}
+		CommitInterval: defaultCommitInterval, CommitThreshold: defaultCommitThreshold, RecheckInterval: defaultRecheckInterval}
 }
 
 type room struct {
@@ -163,6 +172,10 @@ func (h *Hub) Serve(w http.ResponseWriter, r *http.Request, claims *Claims) {
 		}
 	}()
 
+	if h.Allowed != nil && !h.Allowed(claims) {
+		ws.Close(CloseUnauthorized, "Access removed")
+		return
+	}
 	doc := Doc{claims.VolumeID, claims.LinkID}
 	rm, err := h.join(doc, c)
 	if err != nil {
@@ -178,6 +191,9 @@ func (h *Hub) Serve(w http.ResponseWriter, r *http.Request, claims *Claims) {
 	defer h.leave(rm, c)
 
 	go c.writeLoop(ctx)
+	if h.Allowed != nil {
+		go h.recheck(ctx, c)
+	}
 	for {
 		typ, data, err := ws.Read(ctx)
 		if err != nil {
@@ -479,4 +495,25 @@ func (h *Hub) Disconnect(doc Doc, code websocket.StatusCode, reason string) {
 		c.close(code, reason)
 	}
 	rm.mu.Unlock()
+}
+
+// recheck closes the connection once Allowed refuses its token.
+func (h *Hub) recheck(ctx context.Context, c *conn) {
+	every := h.RecheckInterval
+	if every <= 0 {
+		every = defaultRecheckInterval
+	}
+	t := time.NewTicker(every)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+			if !h.Allowed(c.claims) {
+				c.close(CloseUnauthorized, "Access removed")
+				return
+			}
+		}
+	}
 }

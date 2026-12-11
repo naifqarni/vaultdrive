@@ -149,10 +149,10 @@ func (s *Server) coreEvents(c *ctx) (J, error) {
 		return nil, err
 	}
 	since, perr := strconv.ParseInt(strings.TrimSpace(c.r.PathValue("id")), 10, 64)
-	var newest int64
-	if err := s.st.DB.QueryRow(`SELECT COALESCE(MAX(id),0) FROM user_events`).Scan(&newest); err != nil {
-		return nil, err
-	}
+	// The newest event of this user, not of the server: compared with the
+	// server-wide counter, a cursor would tell any user how much every
+	// other tenant is doing.
+	newest, _ := strconv.ParseInt(latest, 10, 64)
 	if perr != nil || since < 0 || since > newest {
 		// A cursor this server never issued: the client reloads everything.
 		return J{"EventID": latest, "More": 0, "Refresh": refreshAll}, nil

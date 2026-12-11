@@ -278,6 +278,12 @@ nothing below the handler enforces them. That is the gap.
 - Quotas: an organization's pool (`OrgMaxSpace`) is shared out as per-member
   quotas whose sum is checked on every assignment, and each upload is checked
   against its member's quota, so the pool cannot be exceeded.
+- Isolation tests (item 8): `TestCrossOrganizationSweep` calls every route as
+  another organization's administrator with a real organization's IDs, and
+  fails when a route has a path parameter it cannot fill. It runs on SQLite
+  and on Postgres, but not yet with RLS, which is not built. What separates
+  organizations today, and what does not yet, is summed up for buyers in
+  [isolation.md](isolation.md).
 
 ## 4. Request pipeline
 

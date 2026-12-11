@@ -186,8 +186,13 @@ func orgEventQuery(c *ctx, orgID string, actions []string) (string, []any) {
 	return where, args
 }
 
-const orgEventFrom = ` FROM audit_events e LEFT JOIN users u ON u.id=e.actor_user
-	LEFT JOIN addresses a ON a.user_id=e.actor_user AND a.ord=(SELECT MIN(ord) FROM addresses WHERE user_id=e.actor_user)`
+// orgEventFrom names each event's actor as they were when they acted
+// (actor_email, actor_name, 20261211010000_audit_actor.sql). Events from
+// before that record carry no name; they are named from the account only
+// while it is still in the organization, never from what a person who left
+// is called now, elsewhere.
+const orgEventFrom = ` FROM audit_events e LEFT JOIN users u ON u.id=e.actor_user AND u.tenant_id=e.tenant_id
+	LEFT JOIN addresses a ON a.user_id=u.id AND a.ord=(SELECT MIN(ord) FROM addresses WHERE user_id=u.id)`
 
 func (s *Server) orgEventRows(c *ctx, where string, args []any, asc bool, limit, offset int) ([]orgEventRow, int64, error) {
 	var total int64
@@ -198,8 +203,9 @@ func (s *Server) orgEventRows(c *ctx, where string, args []any, asc bool, limit,
 	if asc {
 		order = ` ORDER BY e.id`
 	}
-	rows, err := s.st.DB.QueryContext(c.Context(), `SELECT e.time, e.action, e.target, e.client_ip, COALESCE(a.email,''),
-		COALESCE(NULLIF(u.display_name,''), u.name, '')`+orgEventFrom+where+order+` LIMIT ? OFFSET ?`, append(args, limit, offset)...)
+	rows, err := s.st.DB.QueryContext(c.Context(), `SELECT e.time, e.action, e.target,
+		CASE WHEN e.actor_outside=1 THEN '' ELSE e.client_ip END, COALESCE(NULLIF(e.actor_email,''), a.email, ''),
+		COALESCE(NULLIF(e.actor_name,''), NULLIF(u.display_name,''), u.name, '')`+orgEventFrom+where+order+` LIMIT ? OFFSET ?`, append(args, limit, offset)...)
 	if err != nil {
 		return nil, 0, err
 	}

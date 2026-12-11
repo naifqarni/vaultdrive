@@ -103,15 +103,24 @@ func (s *Server) audit(c *ctx, pattern string, res J) {
 		return
 	}
 	ctx := context.WithoutCancel(c.Context())
-	// The tenant as it is after the request: the request itself may have
-	// put the user in an organization (their own, made on first use, or one
-	// they joined), and the action belongs in that organization's log.
-	var tenant string
-	if err := s.st.DB.QueryRowContext(ctx, `SELECT tenant_id FROM users WHERE id=?`, user).Scan(&tenant); err != nil {
-		tenant = c.tenantID // the account is gone, as after leaving
-		if tenant == "" {
-			s.log.Error("audit: tenant", "err", err, "action", action)
-			return
+	// An action on a volume or share belongs in the log of the tenant that
+	// owns the data, which may not be the actor's: a member of a linked
+	// organization managing a share they were given. Leaving belongs in the
+	// log of the organization left. Anything else goes by the tenant as it
+	// is after the request: the request itself may have put the user in an
+	// organization (their own, made on first use, or one they joined), and
+	// the action belongs in that organization's log.
+	tenant := c.dataTenant
+	if tenant == "" && action == "organization.leave" {
+		tenant = c.tenantID
+	}
+	if tenant == "" {
+		if err := s.st.DB.QueryRowContext(ctx, `SELECT tenant_id FROM users WHERE id=?`, user).Scan(&tenant); err != nil {
+			tenant = c.tenantID // the account is gone, as after leaving
+			if tenant == "" {
+				s.log.Error("audit: tenant", "err", err, "action", action)
+				return
+			}
 		}
 	}
 	if _, err := s.st.DB.ExecContext(ctx, `INSERT INTO audit_events(tenant_id,time,actor_user,actor_session,action,target,client_ip,request_id)
@@ -141,4 +150,23 @@ func pathParams(c *ctx, pattern string) string {
 		b.WriteString(name + "=" + c.r.PathValue(name))
 	}
 	return b.String()
+}
+
+// auditDataTenant is the tenant owning the volume or share an audited
+// route names, read before the handler runs (it may delete the share). It
+// is "" for routes that name neither, and for IDs that name nothing: the
+// handler then refuses, and nothing is audited.
+func (s *Server) auditDataTenant(c *ctx, pattern string) string {
+	if _, ok := auditActions[pattern]; !ok {
+		return ""
+	}
+	var tenant string
+	switch {
+	case strings.Contains(pattern, "{volumeID}"):
+		s.st.DB.QueryRowContext(c.Context(), `SELECT tenant_id FROM volumes WHERE id=?`, c.r.PathValue("volumeID")).Scan(&tenant)
+	case strings.Contains(pattern, "{shareID}"):
+		s.st.DB.QueryRowContext(c.Context(), `SELECT v.tenant_id FROM shares s JOIN volumes v ON v.id=s.volume_id WHERE s.id=?`,
+			c.r.PathValue("shareID")).Scan(&tenant)
+	}
+	return tenant
 }
