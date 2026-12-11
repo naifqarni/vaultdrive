@@ -16,6 +16,8 @@
  *   #   docker exec -u www-data nc php occ config:system:set trusted_domains 5 --value=cloud.ranlab.test
  *   #   VAULTDRIVE_NEXTCLOUD_UPSTREAMS=cloud.ranlab.test=http://127.0.0.1:8081 scripts/start-server.sh
  *   #   NC_TYPED_URL=https://cloud.ranlab.test NC_HOST_MAP='MAP cloud.ranlab.test 127.0.0.1:8081'
+ *   # with a demo account on the welcome, start the server with VAULTDRIVE_NEXTCLOUD_DEMO_LOGIN and
+ *   # VAULTDRIVE_NEXTCLOUD_DEMO_PASSWORD and pass the same as NC_DEMO_LOGIN and NC_DEMO_PASSWORD.
  *   VAULTDRIVE_PASSWORD='password bob' /tmp/e2edata/vaultdrive user add -data /tmp/e2edata -name bob -email bob@example.test
  *   NC_URL=http://127.0.0.1:8081 NC_ADMIN=ncadmin NC_ADMIN_PASSWORD=nc-admin-pass-123 E2E_DATA=/tmp/e2edata \
  *     API_TARGET=http://127.0.0.1:8080 E2E_USERNAME=alice E2E_PASSWORD='correct horse battery' \
@@ -39,6 +41,9 @@ const dataDir = process.env.E2E_DATA || '';
 // pointing the browser's Nextcloud window at the container, this runs the VPN-only setup.
 const ncTyped = process.env.NC_TYPED_URL || '';
 const hostMap = process.env.NC_HOST_MAP || '';
+// The demo account the server is started with (VAULTDRIVE_NEXTCLOUD_DEMO_LOGIN and _PASSWORD), if any.
+const demoLogin = process.env.NC_DEMO_LOGIN || '';
+const demoPassword = process.env.NC_DEMO_PASSWORD || '';
 
 if (hostMap) {
     test.use({
@@ -101,7 +106,7 @@ test.beforeAll(async ({ browser }) => {
 test.afterAll(async () => {
     try {
         if (page && !page.isClosed() && process.env.E2E_KEEP !== '1') {
-            await deleteForever(page, ['Nextcloud']);
+            await deleteForever(page, ['Old drive']);
         }
     } catch (error) {
         console.warn(`nextcloud migration: could not delete the Nextcloud folder: ${String(error)}`);
@@ -156,13 +161,29 @@ test('nextcloud: first sign-in asks to move', async () => {
 
     const prompt = page.getByTestId('nextcloud-prompt-yes');
     if (await prompt.waitFor({ timeout: 15_000 }).then(() => true, () => false)) {
+        const welcome = page.getByTestId('nextcloud-prompt');
+        await expect(welcome).toContainText('end-to-end encrypted');
+        // The welcome speaks of "your old drive": the software behind it is never named.
+        await expect(welcome).not.toContainText(/nextcloud/i);
+        if (demoLogin) {
+            await expect(page.getByTestId('nextcloud-demo-login')).toContainText(demoLogin);
+            await expect(page.getByTestId('nextcloud-demo-password')).toContainText(demoPassword);
+        } else {
+            await expect(page.getByTestId('nextcloud-demo')).toHaveCount(0);
+        }
         await page.screenshot({ path: 'results/nextcloud-prompt.png' });
         await prompt.click();
     } else {
         // Answered on an earlier run: the page is in the sidebar.
-        await page.getByRole('link', { name: 'Move from Nextcloud' }).click();
+        await page.getByRole('link', { name: 'Move from old drive' }).click();
     }
     await expect(page.getByTestId('nextcloud-migration')).toBeVisible();
+    await expect(page.getByTestId('nextcloud-migration')).not.toContainText(/nextcloud/i);
+    // The welcome can be opened again from the page.
+    await page.getByTestId('nextcloud-welcome-again').click();
+    await expect(page.getByTestId('nextcloud-prompt')).toBeVisible();
+    await page.getByTestId('nextcloud-prompt-yes').click();
+    await expect(page.getByTestId('nextcloud-prompt')).toHaveCount(0);
     const ack = page.getByTestId('nextcloud-recovery-ack');
     if (await ack.isVisible().catch(() => false)) {
         await expect(page.getByTestId('nextcloud-start')).toBeDisabled();
@@ -216,7 +237,7 @@ test('nextcloud: the tree and the contents are in Drive', async () => {
     test.skip(!username || !password || !ncURL, 'Not configured.');
     test.setTimeout(300_000);
     await page.getByTestId('nextcloud-open').click();
-    await openFolder(page, 'Nextcloud');
+    await openFolder(page, 'Old drive');
     for (const name of ['Projects', 'Photos', 'Photos & Videos', 'Empty folder', 'Readme.md']) {
         await expect(row(page, name).first()).toBeVisible();
     }
