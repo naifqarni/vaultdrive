@@ -4,4 +4,5 @@ package server
 func (s *Server) calendarCollabRoutes() {
 	s.calendarBusyRoutes()
 	s.calendarSharingRoutes()
+	s.calendarAttendeeRoutes()
 }
