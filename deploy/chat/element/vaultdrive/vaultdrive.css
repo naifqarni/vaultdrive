@@ -128,3 +128,21 @@
 /* Inside Drive there is one org space and its rooms, so the public room
    directory (Explore) has nothing to show. */
 .vd-framed [data-testid="room-list-search"] > button:not(#room-list-search-button) { display: none; }
+
+/* Share from Drive (vaultdrive-share.js): the composer's Drive button, beside Element's own. */
+.vd-share-drive {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 32px;
+    height: 32px;
+    border-radius: 8px;
+    cursor: pointer;
+    color: var(--cpd-color-icon-secondary, currentColor);
+    flex: none;
+}
+.vd-share-drive:hover,
+.vd-share-drive:focus-visible {
+    color: var(--cpd-color-icon-primary, currentColor);
+    background: var(--cpd-color-bg-subtle-secondary, rgba(127, 127, 127, 0.12));
+}
