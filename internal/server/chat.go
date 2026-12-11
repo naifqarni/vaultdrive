@@ -1,9 +1,16 @@
 package server
 
 import (
+	"crypto/hmac"
+	"crypto/sha256"
 	"database/sql"
+	"encoding/base64"
+	"encoding/json"
 	"errors"
+	"fmt"
+	"net/http"
 	"strings"
+	"time"
 
 	"github.com/naifqarni/vaultdrive/internal/store"
 )
@@ -18,6 +25,15 @@ import (
 //	PUT    /drive/v2/chat/recovery   {KeyID, Blob}
 //	DELETE /drive/v2/chat/recovery
 //
+// Chat signs people in with their Drive session, not a second password:
+//
+//	POST   /drive/v2/chat/session    {Token, Localpart, DisplayName, ExpiresIn}
+//
+// Token is a JWT (HS256, Config.ChatSecret) that Synapse's jwt_config
+// accepts for one minute as an org.matrix.login.jwt login. Its subject is the
+// Matrix localpart, derived from the Drive user name; its name claim the
+// display name Synapse gives a new chat account.
+//
 // A vaultdrive extension: no Proton client calls these.
 
 const (
@@ -29,6 +45,78 @@ func (s *Server) chatRoutes() {
 	s.handle("GET /drive/v2/chat/recovery", true, s.getChatRecovery)
 	s.handle("PUT /drive/v2/chat/recovery", true, s.putChatRecovery)
 	s.handle("DELETE /drive/v2/chat/recovery", true, s.deleteChatRecovery)
+	s.handle("POST /drive/v2/chat/session", true, s.postChatSession)
+}
+
+const (
+	chatTokenIssuer   = "vaultdrive"
+	chatTokenAudience = "vaultdrive-chat"
+	chatTokenTTL      = time.Minute
+)
+
+var errChatOff = errf(http.StatusNotFound, codeNotAllowed, "Chat sign-in is not set up on this server.")
+
+func (s *Server) postChatSession(c *ctx) (J, error) {
+	if s.cfg.ChatSecret == "" {
+		return nil, errChatOff
+	}
+	if err := c.notGuest(); err != nil {
+		return nil, err
+	}
+	var name string
+	if err := s.st.DB.QueryRowContext(c.Context(), `SELECT name FROM users WHERE id=?`, c.userID).Scan(&name); err != nil {
+		return nil, err
+	}
+	display, err := s.officeName(c.userID)
+	if err != nil {
+		return nil, err
+	}
+	local := chatLocalpart(name)
+	now := time.Now()
+	token, err := signChatToken(s.cfg.ChatSecret, local, display, now)
+	if err != nil {
+		return nil, err
+	}
+	return J{"Token": token, "Localpart": local, "DisplayName": display, "ExpiresIn": int(chatTokenTTL / time.Second)}, nil
+}
+
+// chatLocalpart maps a Drive user name to a Matrix localpart the way Synapse
+// maps SSO names: lower case, and any other character as =xx (its UTF-8
+// bytes in hex). "Naif" is @naif, "ann@acme.com" is @ann=40acme.com.
+func chatLocalpart(name string) string {
+	var b strings.Builder
+	for _, r := range strings.ToLower(name) {
+		switch {
+		case r >= 'a' && r <= 'z', r >= '0' && r <= '9', r == '.', r == '_', r == '-':
+			b.WriteRune(r)
+		default:
+			for _, x := range []byte(string(r)) {
+				fmt.Fprintf(&b, "=%02x", x)
+			}
+		}
+	}
+	return b.String()
+}
+
+func signChatToken(secret, sub, name string, now time.Time) (string, error) {
+	enc := base64.RawURLEncoding
+	head := enc.EncodeToString([]byte(`{"alg":"HS256","typ":"JWT"}`))
+	body, err := json.Marshal(map[string]any{
+		"sub":  sub,
+		"name": name, // the Matrix display name on first sign-in
+		"iss":  chatTokenIssuer,
+		"aud":  chatTokenAudience,
+		"iat":  now.Unix(),
+		"nbf":  now.Add(-30 * time.Second).Unix(),
+		"exp":  now.Add(chatTokenTTL).Unix(),
+	})
+	if err != nil {
+		return "", err
+	}
+	msg := head + "." + enc.EncodeToString(body)
+	mac := hmac.New(sha256.New, []byte(secret))
+	mac.Write([]byte(msg))
+	return msg + "." + enc.EncodeToString(mac.Sum(nil)), nil
 }
 
 func (s *Server) getChatRecovery(c *ctx) (J, error) {

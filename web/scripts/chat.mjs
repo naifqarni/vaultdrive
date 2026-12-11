@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Adds Chat to the Drive web app: a sidebar entry and a /chat route that shows vaultdrive Chat
+// Adds Chat to the Drive web app: a /chat route that shows vaultdrive Chat
 // (deploy/chat, Matrix + Element on chat.<domain>) inside Drive's shell
 // (web/chat/ChatContainer.tsx). Nothing else in the app changes.
 //
@@ -51,23 +51,6 @@ patch(
     '<Route path="trash/*" element={<TrashContainer />} />\n            <Route path="chat/*" element={<ChatContainer />} />',
     'route'
 );
-patch(
-    'sections/sidebar/DriveSidebarList.tsx',
-    "import { IcTrash } from '@proton/icons/icons/IcTrash';",
-    "import { IcTrash } from '@proton/icons/icons/IcTrash';\nimport { IcSpeechBubble } from '@proton/icons/icons/IcSpeechBubble';",
-    'sidebar icon'
-);
-patch(
-    'sections/sidebar/DriveSidebarList.tsx',
-    '            <EasySwitchSidebarSection collapsed={isCollapsed} />',
-    `            <DriveSidebarListItem to="/chat" icon={IcSpeechBubble} collapsed={isCollapsed}>
-                <span className={clsx('text-ellipsis', isCollapsed && 'sr-only')} title={c('vd:Chat').t\`Chat\`}>
-                    {c('vd:Chat').t\`Chat\`}
-                </span>
-            </DriveSidebarListItem>
-
-            <EasySwitchSidebarSection collapsed={isCollapsed} />`,
-    'sidebar entry'
-);
+// The way in is Chat in the app bar across the top (web/files-look/components/VdAppBar.tsx).
 
 console.log(`chat: page added, ${applied} patches applied`);
