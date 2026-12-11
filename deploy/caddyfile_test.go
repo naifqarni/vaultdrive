@@ -4,7 +4,9 @@ import (
 	"bufio"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -247,6 +249,44 @@ func TestOfficeEditorFilesGetTheirHeaders(t *testing.T) {
 			}
 			if !strings.Contains(strings.Join(lines[i+1:min(i+3, len(lines))], "\n"), "import office_headers") {
 				t.Errorf("%s:%d: %q is not followed by `import office_headers`", file, i+1, strings.TrimSpace(line))
+			}
+		}
+	}
+}
+
+// Caddy 2.10 and newer (built with Go 1.24+) negotiate the hybrid
+// post-quantum key exchange X25519MLKEM768 by default; checked by hand with a
+// Go client that offers only X25519MLKEM768 against Caddy 2.11.2. Keep the
+// images on 2.10 or newer, and keep any `curves` override offering it
+// (docs/crypto-cnsa.md, "Transport").
+func TestCaddyOffersPostQuantumTLS(t *testing.T) {
+	images := regexp.MustCompile(`(?m)^\s*(?:image:|FROM)\s+caddy:([0-9][^\s]*)`)
+	for _, file := range []string{"compose.yaml", "proxy/compose.yaml", "../web/Dockerfile"} {
+		b, err := os.ReadFile(file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, m := range images.FindAllStringSubmatch(string(b), -1) {
+			v := strings.SplitN(strings.TrimSuffix(m[1], "-alpine"), ".", 3)
+			major, _ := strconv.Atoi(v[0])
+			minor := 99 // caddy:2 follows the newest 2.x
+			if len(v) > 1 {
+				minor, _ = strconv.Atoi(v[1])
+			}
+			if major < 2 || (major == 2 && minor < 10) {
+				t.Errorf("%s: caddy:%s predates post-quantum TLS by default (2.10)", file, m[1])
+			}
+		}
+	}
+	for _, file := range []string{"Caddyfile", "proxy/Caddyfile", "../web/Caddyfile"} {
+		b, err := os.ReadFile(file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, line := range strings.Split(string(b), "\n") {
+			f := strings.Fields(line)
+			if len(f) > 0 && f[0] == "curves" && !slices.Contains(f, "x25519mlkem768") {
+				t.Errorf("%s: %q drops x25519mlkem768", file, strings.TrimSpace(line))
 			}
 		}
 	}
