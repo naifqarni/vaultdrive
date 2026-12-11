@@ -48,6 +48,17 @@ its own people and no one else's. Drive needs `VAULTDRIVE_CHAT_ADMIN_URL` (Synap
 Drive server, e.g. `http://vaultdrive-synapse:8008`), `VAULTDRIVE_CHAT_ADMIN_TOKEN` (the bot's
 token, `data/bot-token` on the chat server) and `VAULTDRIVE_CHAT_SERVER_NAME`.
 
+People have the same name in chat as in Contacts: the Drive server sets each chat account's
+display name from the person's primary address display name, falling back to their account
+name, and corrects it on every sync. Contacts shows a **Message in Conversations** button on
+each email that belongs to a Drive user the caller may reach (someone in their organization,
+or a personal contact who has a Drive account). It calls `POST /drive/v2/chat/people`
+(`{"Email": ...}` → `{"UserID", "Name"}`), which makes sure that person's chat account exists
+and returns its Matrix ID, and then opens a direct conversation with them in Conversations.
+Guests, suspended accounts, yourself and unknown addresses get 422 "This person is not on
+Drive yet". The chat page also hides Element's room directory (Explore), and has an **Open in
+full window** button in the room list header that opens the same session in its own tab.
+
 ## Sign-in: the Drive account
 
 Nobody signs in to chat separately. Inside Drive, chat's page (`vaultdrive-signin.js`, loaded

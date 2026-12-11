@@ -57,7 +57,16 @@
 
     window.addEventListener('message', (event) => {
         const msg = event.data;
-        if (event.origin !== DRIVE || event.source !== window.parent || !msg || msg.type !== 'vd-chat-notify-click') {
+        if (event.origin !== DRIVE || event.source !== window.parent || !msg) {
+            return;
+        }
+        // Drive -> chat  vd-chat-open {hash}: show this screen, e.g. "#/user/@ann:host?action=chat"
+        // from Contacts' "Message". Only Element's own user and room screens.
+        if (msg.type === 'vd-chat-open' && typeof msg.hash === 'string' && /^#\/(user|room)\/[^\s<>"']{1,300}$/.test(msg.hash)) {
+            location.hash = msg.hash;
+            return;
+        }
+        if (msg.type !== 'vd-chat-notify-click') {
             return;
         }
         const n = shown.get(msg.id);

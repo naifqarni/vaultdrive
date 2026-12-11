@@ -176,7 +176,7 @@
     if (signedIn() || params.get('vd') === 'sso') {
         return; // Element as usual (with vd=sso it goes straight to company SSO)
     }
-    const { card } = page('Conversations', 'Conversations is part of vaultdrive Drive. Open it there and you are signed in with your Drive account.');
+    const { card } = page('Conversations', 'Conversations is part of vaultdrive. Open it in Drive and you are signed in with your Drive account.');
     if (DRIVE.startsWith('http')) {
         const open = el(card, 'a', 'Open Conversations in Drive', button);
         open.href = DRIVE + '/u/0/chat';
