@@ -119,6 +119,9 @@ email invitations and sign-up email codes are unavailable. Check the settings wi
 | `VAULTDRIVE_ALERT_TOKEN` | | | **installer** (generated). Bearer token Alertmanager must send to `/alerts`. |
 | `VAULTDRIVE_ADMIN_ADDR` | `-admin-addr` | off | Serve the operator's [admin panel](admin.md) on this address. Never on the public listener. The bundle sets `0.0.0.0:8081`, published on `127.0.0.1` only. |
 | `VAULTDRIVE_ADMIN_TOKEN` | | | **installer** (generated). The admin panel's sign-in token, at least 24 characters. `./vaultdrivectl admin-token` prints it. |
+| `VAULTDRIVE_KEYCLOAK_URL`, `VAULTDRIVE_KEYCLOAK_CLIENT_ID`, `VAULTDRIVE_KEYCLOAK_CLIENT_SECRET` | | | Our own single sign-on service for hosted customers: the Keycloak where the admin panel makes one realm per organization, and a master-realm service account (client credentials, Keycloak's `admin` role) to do it with. All three are needed; unset, the panel offers no realms. Environment or config file only ([admin.md, "Our single sign-on"](admin.md#our-single-sign-on)). |
+| `VAULTDRIVE_KEYCLOAK_PUBLIC_URL` | | `VAULTDRIVE_KEYCLOAK_URL` | The https address browsers and issuers use, when the server reaches Keycloak at another one (such as `http://keycloak:8080` in the same Docker network). |
+| `VAULTDRIVE_KEYCLOAK_LOGIN_THEME` | | | Login theme given to each new realm. |
 | `VAULTDRIVE_CONFIG` | `-config` | | Path of a config file as described above. Environment or flag only. |
 
 ## Moving from Nextcloud
