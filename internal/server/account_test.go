@@ -543,7 +543,7 @@ func newLogin(t *testing.T, c *client) *client {
 }
 
 func TestUserSettings(t *testing.T) {
-	c, _ := newAlice(t)
+	c, st := newAlice(t)
 	numbers := map[string]string{
 		"telemetry": "Telemetry", "crashreports": "CrashReports", "density": "Density", "weekstart": "WeekStart",
 		"dateformat": "DateFormat", "timeformat": "TimeFormat", "earlyaccess": "EarlyAccess", "logauth": "LogAuth",
@@ -582,8 +582,22 @@ func TestUserSettings(t *testing.T) {
 		t.Fatalf("email: %v", got)
 	}
 	c.ok("PUT", "/core/v4/settings/email/notify", J{"Notify": 1})
-	c.ok("PUT", "/core/v4/settings/email/reset", J{"Reset": 1})
+	// No password reset by email: "Allow recovery by email" can only be off.
+	c.refused("PUT", "/core/v4/settings/email/reset", J{"Reset": 1}, 422, 2011)
+	got = c.ok("PUT", "/core/v4/settings/email/reset", J{"Reset": 0})
+	if r := got["UserSettings"].(J)["Email"].(J)["Reset"]; r != float64(0) {
+		t.Fatalf("reset: %v", r)
+	}
 	c.expectErr("PUT", "/core/v4/settings/email/reset", J{"Reset": 7}, 2001)
+	// A Reset of 1 stored by an older version is reported as 0.
+	if _, err := st.DB.Exec(`UPDATE user_settings SET data=? WHERE user_id=(SELECT id FROM users WHERE name='alice')`,
+		`{"Email":{"Value":"alice@recovery.test","Status":0,"Notify":1,"Reset":1},"Phone":{"Value":null,"Reset":1}}`); err != nil {
+		t.Fatal(err)
+	}
+	set = c.ok("GET", "/core/v4/settings", nil)["UserSettings"].(J)
+	if set["Email"].(J)["Reset"] != float64(0) || set["Phone"].(J)["Reset"] != float64(0) {
+		t.Fatalf("stored reset: %v %v", set["Email"], set["Phone"])
+	}
 }
 
 func TestAccountMisc(t *testing.T) {

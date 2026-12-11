@@ -202,6 +202,29 @@ patch('packages/components/containers/layout/helper.ts', 'settings pages the ser
     ],
 ]);
 
+// "Allow recovery by email": the server has no password reset by email (forgot password offers
+// the recovery phrase only, and PUT core/v4/settings/email/reset refuses Reset 1), so the switch
+// and the recovery score's "Enable email recovery" step go, a verified recovery email counts as
+// done, and the page says what the address is used for.
+patch('packages/settings/src/containers/account/recovery/recoverySubpages/RecoveryEmailSubpage.tsx', 'allow recovery by email switch', [
+    [/\n {24}\{!!emailRecovery\.value && \(\s*<div className="fade-in">\s*<DashboardCardDivider \/>\s*<SettingsToggleRow\s+id="passwordEmailResetToggle"[\s\S]*?<\/div>\s*\)\}/, ''],
+    [
+        /\.t`We can use your recovery email to send you a verification code to reset your password, and to contact you if we notice suspicious activity\.`/,
+        ".t`We use your recovery email to contact you about your account, for example if we notice suspicious activity. It can't be used to reset your password: keep your recovery phrase for that.`",
+    ],
+    ['DashboardCardContent, DashboardCardDivider }', 'DashboardCardContent }'],
+    [/\nimport \{ SettingsToggleRow \} from '[^']+';/, ''],
+    [/\nimport \{ BRAND_NAME \} from '@proton\/shared\/lib\/constants';/, ''],
+]);
+patch('packages/account/safetyReview/recoveryState/recoveryState.ts', 'email recovery in the recovery score', [
+    ['isEnabled: accountRecoveryData.emailRecovery.perfect,', 'isEnabled: !!accountRecoveryData.emailRecovery.value && accountRecoveryData.emailRecovery.isVerified,'],
+    [/(id: 'enableRecoveryEmail',\s*recoveryItem: \{\s*\.\.\.recoveryItem,\s*)isAvailable: recoveryItem\.isAvailable && recoveryItem\.data\.hasValue,/, '$1isAvailable: false,'],
+]);
+patch('packages/account-recovery/recovery/RecoveryScoreBanner/recoveryScoreCopy.ts', 'enable email recovery score item', [
+    [/(\.t`Verify recovery email`;\s*\})\s*if \(!item\.data\.hasReset\) \{\s*return c\('Recovery score item'\)\.t`Enable email recovery`;\s*\}/, '$1'],
+    ["c('Recovery score item').t`Email recovery enabled`", "c('Recovery score item').t`Recovery email verified`"],
+]);
+
 // 5. Mobile and desktop app promotions, and Proton's selling points on sign-up ("Email,
 //    calendar, password manager, and VPN included", "Join over 100 million people").
 patch('applications/account/src/app/public-app/single-signup-v2/Step1.tsx', 'benefits box on sign-up', [
