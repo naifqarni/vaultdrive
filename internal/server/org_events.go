@@ -237,14 +237,14 @@ const orgEventFrom = ` FROM audit_events e LEFT JOIN users u ON u.id=e.actor_use
 
 func (s *Server) orgEventRows(c *ctx, where string, args []any, asc bool, limit, offset int) ([]orgEventRow, int64, error) {
 	var total int64
-	if err := s.st.DB.QueryRowContext(c.Context(), `SELECT COUNT(*)`+orgEventFrom+where, args...).Scan(&total); err != nil {
+	if err := c.db().QueryRowContext(c.Context(), `SELECT COUNT(*)`+orgEventFrom+where, args...).Scan(&total); err != nil {
 		return nil, 0, err
 	}
 	order := ` ORDER BY e.id DESC`
 	if asc {
 		order = ` ORDER BY e.id`
 	}
-	rows, err := s.st.DB.QueryContext(c.Context(), `SELECT e.time, e.action, e.target,
+	rows, err := c.db().QueryContext(c.Context(), `SELECT e.time, e.action, e.target,
 		CASE WHEN e.actor_outside=1 THEN '' ELSE e.client_ip END, COALESCE(NULLIF(e.actor_email,''), a.email, ''),
 		COALESCE(NULLIF(e.actor_name,''), NULLIF(u.display_name,''), u.name, '')`+orgEventFrom+where+order+` LIMIT ? OFFSET ?`, append(args, limit, offset)...)
 	if err != nil {
@@ -313,7 +313,7 @@ func (s *Server) nameOrgEventTargets(c *ctx, orgID string, rows []orgEventRow) {
 			}
 			id, _, _ := strings.Cut(strings.TrimPrefix(r.target, key), ",")
 			var email sql.NullString
-			err := s.st.DB.QueryRowContext(c.Context(), `SELECT COALESCE((SELECT email FROM addresses WHERE user_id=m.user_id ORDER BY ord LIMIT 1), m.invite_email)
+			err := c.db().QueryRowContext(c.Context(), `SELECT COALESCE((SELECT email FROM addresses WHERE user_id=m.user_id ORDER BY ord LIMIT 1), m.invite_email)
 				FROM org_members m WHERE m.id=? AND m.org_id=?`, id, orgID).Scan(&email)
 			if err == nil && email.String != "" {
 				rows[i].target = email.String

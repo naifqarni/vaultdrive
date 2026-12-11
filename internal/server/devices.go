@@ -40,8 +40,8 @@ type device struct {
 }
 
 // devicesOf lists the caller's devices, newest first.
-func (s *Server) devicesOf(userID string) ([]device, error) {
-	rows, err := s.st.DB.Query(`SELECT d.id, d.volume_id, d.share_id, d.link_id, d.type, d.sync_state, d.name, d.last_sync, d.created, d.modified
+func (s *Server) devicesOf(q querier, userID string) ([]device, error) {
+	rows, err := q.Query(`SELECT d.id, d.volume_id, d.share_id, d.link_id, d.type, d.sync_state, d.name, d.last_sync, d.created, d.modified
 		FROM devices d JOIN volumes v ON v.id=d.volume_id WHERE d.user_id=? AND v.state=1 ORDER BY d.created DESC, d.seq DESC`, userID)
 	if err != nil {
 		return nil, err
@@ -59,7 +59,7 @@ func (s *Server) devicesOf(userID string) ([]device, error) {
 }
 
 func (s *Server) listDevices(c *ctx) (J, error) {
-	devs, err := s.devicesOf(c.userID)
+	devs, err := s.devicesOf(c.db(), c.userID)
 	if err != nil {
 		return nil, err
 	}
@@ -77,7 +77,7 @@ func (s *Server) listDevices(c *ctx) (J, error) {
 }
 
 func (s *Server) listDevicesV2(c *ctx) (J, error) {
-	devs, err := s.devicesOf(c.userID)
+	devs, err := s.devicesOf(c.db(), c.userID)
 	if err != nil {
 		return nil, err
 	}
@@ -119,7 +119,7 @@ func (s *Server) createDevice(c *ctx) (J, error) {
 		return nil, errBadInput
 	}
 	var email, keyID string
-	err := s.st.DB.QueryRow(`SELECT a.email, k.id FROM addresses a JOIN address_keys k ON k.address_id=a.id AND k.is_primary=1
+	err := c.db().QueryRow(`SELECT a.email, k.id FROM addresses a JOIN address_keys k ON k.address_id=a.id AND k.is_primary=1
 		WHERE a.id=? AND a.user_id=?`, req.Share.AddressID, c.userID).Scan(&email, &keyID)
 	email = publicEmail(email)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -132,7 +132,7 @@ func (s *Server) createDevice(c *ctx) (J, error) {
 		return nil, errf(http.StatusUnprocessableEntity, codeInvalidValue, "The address key is not the primary key of the address")
 	}
 	// Devices live in the main volume. The deprecated VolumeID field may name it but nothing else.
-	volumeID, err := s.mainVolume(c.userID)
+	volumeID, err := s.mainVolume(c.db(), c.userID)
 	if err != nil {
 		return nil, err
 	}

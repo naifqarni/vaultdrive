@@ -36,7 +36,7 @@ var errGuestReadOnly = errf(http.StatusUnprocessableEntity, codeNotAllowed,
 
 // notGuest refuses guest accounts.
 func (c *ctx) notGuest() error {
-	g, err := guestHost(c.s.st.DB, c.userID)
+	g, err := guestHost(c.db(), c.userID)
 	if err != nil {
 		return err
 	}
@@ -146,7 +146,7 @@ func (s *Server) guestHostFor(c *ctx, email string) (string, error) {
 	if email == "" || strings.HasPrefix(email, guestPrefix) {
 		return "", nil
 	}
-	rows, err := s.st.DB.QueryContext(c.Context(), `SELECT v.tenant_id, MAX(e.created) FROM external_invitations e
+	rows, err := s.st.SystemQ("sign-up: organizations that invited the address").QueryContext(c.Context(), `SELECT v.tenant_id, MAX(e.created) FROM external_invitations e
 		JOIN shares sh ON sh.id=e.share_id JOIN volumes v ON v.id=sh.volume_id
 		WHERE e.invitee_email=? COLLATE NOCASE GROUP BY v.tenant_id ORDER BY MAX(e.created) DESC`, email)
 	if err != nil {
@@ -169,19 +169,19 @@ func (s *Server) guestHostFor(c *ctx, email string) (string, error) {
 	host, onHost := s.hostOrg(c.r)
 	pick := ""
 	for _, t := range tenants {
-		isOrg, err := isRealOrg(s.st.DB, t)
+		isOrg, err := isRealOrg(s.st.SystemQ("sign-up: organizations that invited the address"), t)
 		if err != nil {
 			return "", err
 		}
 		if !isOrg {
 			continue
 		}
-		if p, err := externalSharing(s.st.DB, t); err != nil {
+		if p, err := externalSharing(s.st.SystemQ("sign-up: organizations that invited the address"), t); err != nil {
 			return "", err
 		} else if p != sharingGuestsAndLinked {
 			continue
 		}
-		if _, _, ok, err := s.addressFor(s.st.DB, t, email); err != nil {
+		if _, _, ok, err := s.addressFor(s.st.SystemQ("sign-up: organizations that invited the address"), t, email); err != nil {
 			return "", err
 		} else if ok {
 			continue // a guest already, or an account the organization reaches
@@ -223,10 +223,13 @@ func (s *Server) signupGuest(c *ctx, orgID, email string, auth *srpAuth) (J, err
 	}
 	saved := c.uid
 	if s.authenticateGuest(c) {
-		s.st.DB.ExecContext(c.Context(), `UPDATE guest_sessions SET login_user=? WHERE uid=?`, userID, c.uid)
+		c.db().ExecContext(c.Context(), `UPDATE guest_sessions SET login_user=? WHERE uid=?`, userID, c.uid)
 	}
 	c.uid = saved
-	gc := &ctx{s: s, w: c.w, r: c.r, userID: userID, tenantID: orgID}
+	gc, err := s.asUser(c, userID)
+	if err != nil {
+		return nil, err
+	}
 	s.auditEvent(gc, orgID, "organization.guest_create", "userID="+userID)
 	return s.getUser(gc)
 }
@@ -238,7 +241,7 @@ func (s *Server) signupGuest(c *ctx, orgID, email string, auth *srpAuth) (J, err
 func (s *Server) lookupLoginFor(c *ctx, name string) (id string, salt, verifier []byte, err error) {
 	name = strings.TrimSpace(name)
 	one := func(q string, args ...any) error {
-		return s.st.DB.QueryRow(q, args...).Scan(&id, &salt, &verifier)
+		return c.db().QueryRow(q, args...).Scan(&id, &salt, &verifier)
 	}
 	if c != nil && c.userID == "" {
 		saved := c.uid
@@ -250,7 +253,7 @@ func (s *Server) lookupLoginFor(c *ctx, name string) (id string, salt, verifier 
 		}
 		var pref string
 		if uid != "" {
-			s.st.DB.QueryRow(`SELECT login_user FROM guest_sessions WHERE uid=?`, uid).Scan(&pref)
+			c.db().QueryRow(`SELECT login_user FROM guest_sessions WHERE uid=?`, uid).Scan(&pref)
 		}
 		if pref != "" {
 			err = one(`SELECT id, srp_salt, srp_verifier FROM users WHERE id=?1 AND id IN (SELECT user_id FROM addresses WHERE email='guest:'||guest_of||':'||LOWER(?2))`, pref, name)
@@ -271,7 +274,7 @@ func (s *Server) lookupLoginFor(c *ctx, name string) (id string, salt, verifier 
 	if !errors.Is(err, sql.ErrNoRows) || !strings.Contains(name, "@") {
 		return
 	}
-	rows, qerr := s.st.DB.Query(`SELECT id FROM users WHERE guest_of<>'' AND name='guest:'||guest_of||':'||LOWER(?) LIMIT 2`, name)
+	rows, qerr := c.db().Query(`SELECT id FROM users WHERE guest_of<>'' AND name='guest:'||guest_of||':'||LOWER(?) LIMIT 2`, name)
 	if qerr != nil {
 		return "", nil, nil, qerr
 	}
@@ -305,7 +308,7 @@ func (s *Server) listGuests(c *ctx) (J, error) {
 	if err != nil {
 		return nil, err
 	}
-	rows, err := s.st.DB.QueryContext(c.Context(), `SELECT u.id, u.name, u.created,
+	rows, err := c.db().QueryContext(c.Context(), `SELECT u.id, u.name, u.created,
 		(SELECT COUNT(*) FROM members mb WHERE mb.user_id=u.id), (SELECT COUNT(*) FROM invitations i WHERE i.invitee_user_id=u.id),
 		(SELECT COUNT(*) FROM user_keys k WHERE k.user_id=u.id)
 		FROM users u WHERE u.guest_of=? ORDER BY u.created`, m.id)

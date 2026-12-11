@@ -42,7 +42,7 @@ func TestSCIMProvisioning(t *testing.T) {
 			rival = o.(J)["ID"].(string)
 		}
 	}
-	if _, err := st.DB.Exec(`INSERT INTO org_members(id,org_id,user_id,role,private,created) VALUES('m-carol',?,(SELECT id FROM users WHERE name='carol'),1,1,1)`, acme); err != nil {
+	if _, err := st.SystemQ("test").Exec(`INSERT INTO org_members(id,org_id,user_id,role,private,created) VALUES('m-carol',?,(SELECT id FROM users WHERE name='carol'),1,1,1)`, acme); err != nil {
 		t.Fatal(err)
 	}
 	anon := c.as("", "")
@@ -113,7 +113,7 @@ func TestSCIMProvisioning(t *testing.T) {
 	}
 	mallory.ok("POST", "/core/v4/organizations/scim", J{"Password": rivalToken})
 	var stored string
-	st.DB.QueryRow(`SELECT token_hash FROM scim_tokens WHERE org_id=?`, acme).Scan(&stored)
+	st.SystemQ("test").QueryRow(`SELECT token_hash FROM scim_tokens WHERE org_id=?`, acme).Scan(&stored)
 	if stored == "" || strings.Contains(stored, token) {
 		t.Fatalf("the token is stored as %q", stored)
 	}
@@ -298,7 +298,7 @@ func TestSCIMProvisioning(t *testing.T) {
 	}
 	// Reactivating does not lift a suspension the operator made.
 	var carolUser string
-	st.DB.QueryRow(`SELECT id FROM users WHERE name='carol'`).Scan(&carolUser)
+	st.SystemQ("test").QueryRow(`SELECT id FROM users WHERE name='carol'`).Scan(&carolUser)
 	admin.ok("POST", "/api/users/"+carolUser+"/suspend", nil)
 	want(200, "", token, "PATCH", "/Users/"+carolID, J{"Operations": []J{{"op": "replace", "path": "active", "value": true}}})
 	if status, _ := c.as("", "").login("carol", "correct horse"); status == 200 {
@@ -335,7 +335,7 @@ func TestSCIMProvisioning(t *testing.T) {
 	for action, n := range map[string]int{"scim.user_provision": 1, "scim.user_deactivate": 3, "scim.user_reactivate": 3, "scim.user_remove": 1,
 		"organization.scim_change": 1} {
 		var logged int
-		st.DB.QueryRow(`SELECT COUNT(*) FROM audit_events WHERE tenant_id=? AND action=?`, acme, action).Scan(&logged)
+		st.SystemQ("test").QueryRow(`SELECT COUNT(*) FROM audit_events WHERE tenant_id=? AND action=?`, acme, action).Scan(&logged)
 		if logged != n {
 			t.Errorf("%d audit rows for %s, want %d", logged, action, n)
 		}

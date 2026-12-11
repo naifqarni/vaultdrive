@@ -40,6 +40,20 @@ type Store struct {
 	// TxRetries counts transactions retried after a deadlock or
 	// serialization failure.
 	TxRetries atomic.Int64
+
+	// rls is the row-level security setup of a Postgres store, nil on
+	// SQLite; rlsOff says why it is not in force (rls.go).
+	rls    *rlsConfig
+	rlsOff string
+}
+
+// openSQLite opens a SQLite database through the scope guard (guard.go).
+func openSQLite(dsn string) (*sql.DB, error) {
+	c, err := sqlite.NewConnector(dsn)
+	if err != nil {
+		return nil, err
+	}
+	return sql.OpenDB(&guardConnector{inner: c}), nil
 }
 
 // OpenURL opens the metadata database named by spec: the SQLite file in
@@ -76,7 +90,7 @@ func OpenReadOnly(dataDir string) (*Store, error) {
 	if _, err := os.Stat(path); err != nil {
 		return nil, err
 	}
-	db, err := sql.Open("sqlite", "file:"+path+"?mode=ro&_pragma=busy_timeout(10000)")
+	db, err := openSQLite("file:" + path + "?mode=ro&_pragma=busy_timeout(10000)")
 	if err != nil {
 		return nil, err
 	}
@@ -87,7 +101,7 @@ func OpenReadOnly(dataDir string) (*Store, error) {
 func OpenWith(dataDir string, opts Options) (*Store, error) {
 	dsn := "file:" + filepath.Join(dataDir, "drive.db") +
 		"?_txlock=immediate&_pragma=journal_mode(WAL)&_pragma=busy_timeout(10000)&_pragma=foreign_keys(1)&_pragma=synchronous(NORMAL)"
-	db, err := sql.Open("sqlite", dsn)
+	db, err := openSQLite(dsn)
 	if err != nil {
 		return nil, err
 	}

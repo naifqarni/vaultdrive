@@ -24,7 +24,7 @@ func newAcme(t *testing.T, cfg server.Config) (alice, carol, dave *client, st *s
 	t.Helper()
 	alice, st = newAliceWith(t, cfg)
 	alice.ok("GET", "/core/v4/organizations", nil)
-	if err := st.DB.QueryRow(`SELECT org_id FROM org_members WHERE user_id=(SELECT id FROM users WHERE name='alice')`).Scan(&acme); err != nil {
+	if err := st.SystemQ("test").QueryRow(`SELECT org_id FROM org_members WHERE user_id=(SELECT id FROM users WHERE name='alice')`).Scan(&acme); err != nil {
 		t.Fatal(err)
 	}
 	login := func(name string) *client {
@@ -40,11 +40,11 @@ func newAcme(t *testing.T, cfg server.Config) (alice, carol, dave *client, st *s
 			t.Fatal(err)
 		}
 		if name == "carol" {
-			if _, err := st.DB.Exec(`INSERT INTO org_members(id,org_id,user_id,role,private,created) VALUES('m-carol',?,?,1,1,1)`, acme, id); err != nil {
+			if _, err := st.SystemQ("test").Exec(`INSERT INTO org_members(id,org_id,user_id,role,private,created) VALUES('m-carol',?,?,1,1,1)`, acme, id); err != nil {
 				t.Fatal(err)
 			}
 			// She accepted an invitation: the account is hers, not Acme's.
-			if _, err := st.DB.Exec(`INSERT INTO org_invited_members(member_id) VALUES('m-carol')`); err != nil {
+			if _, err := st.SystemQ("test").Exec(`INSERT INTO org_invited_members(member_id) VALUES('m-carol')`); err != nil {
 				t.Fatal(err)
 			}
 		}
@@ -106,7 +106,7 @@ func TestLeavingOrganizationEndsAccessToItsShares(t *testing.T) {
 				t.Error("carol still reads Acme's folder after " + how)
 			}
 			var n int
-			st.DB.QueryRow(`SELECT COUNT(*) FROM invitations WHERE share_id=?`, pending).Scan(&n)
+			st.SystemQ("test").QueryRow(`SELECT COUNT(*) FROM invitations WHERE share_id=?`, pending).Scan(&n)
 			if n != 0 {
 				t.Errorf("an invitation to Acme's share is left after %s", how)
 			}
@@ -150,7 +150,7 @@ func TestLeavingOrganizationEndsItsPublicLinks(t *testing.T) {
 			alicesShare := alice.newShare(v, alice.folder(v, folder, "alice's"))
 			alices := token(alicesShare, "alice@example.test", alice)
 			// The address is compared regardless of case.
-			if _, err := st.DB.Exec(`UPDATE share_urls SET creator_email='Carol@Example.TEST' WHERE token=?`, onDrive); err != nil {
+			if _, err := st.SystemQ("test").Exec(`UPDATE share_urls SET creator_email='Carol@Example.TEST' WHERE token=?`, onDrive); err != nil {
 				t.Fatal(err)
 			}
 			anon := alice.as("", "")
@@ -158,10 +158,10 @@ func TestLeavingOrganizationEndsItsPublicLinks(t *testing.T) {
 				anon.ok("GET", "/drive/urls/"+tok+"/info", nil)
 			}
 			var carolID, aliceID string
-			st.DB.QueryRow(`SELECT id FROM users WHERE name='carol'`).Scan(&carolID)
-			st.DB.QueryRow(`SELECT id FROM users WHERE name='alice'`).Scan(&aliceID)
+			st.SystemQ("test").QueryRow(`SELECT id FROM users WHERE name='carol'`).Scan(&carolID)
+			st.SystemQ("test").QueryRow(`SELECT id FROM users WHERE name='alice'`).Scan(&aliceID)
 			shareEvents := func() (n int) {
-				st.DB.QueryRow(`SELECT COUNT(*) FROM user_events WHERE user_id=? AND kind=2`, carolID).Scan(&n)
+				st.SystemQ("test").QueryRow(`SELECT COUNT(*) FROM user_events WHERE user_id=? AND kind=2`, carolID).Scan(&n)
 				return n
 			}
 			before := shareEvents()
@@ -182,14 +182,14 @@ func TestLeavingOrganizationEndsItsPublicLinks(t *testing.T) {
 				anon.ok("GET", "/drive/urls/"+tok+"/info", nil)
 			}
 			var leftovers int
-			st.DB.QueryRow(`SELECT COUNT(*) FROM share_urls WHERE share_id IN (?,?)`, shared, driveShare).Scan(&leftovers)
+			st.SystemQ("test").QueryRow(`SELECT COUNT(*) FROM share_urls WHERE share_id IN (?,?)`, shared, driveShare).Scan(&leftovers)
 			if leftovers != 0 {
 				t.Errorf("%d public links left on Acme's shares after %s", leftovers, how)
 			}
 			for _, volume := range []string{v, drive} {
 				var stops, removals int
-				st.DB.QueryRow(`SELECT COUNT(*) FROM activity WHERE volume_id=? AND action='public_link.delete' AND actor_user=?`, volume, actor).Scan(&stops)
-				st.DB.QueryRow(`SELECT COUNT(*) FROM activity WHERE volume_id=? AND action='share.remove_member' AND actor_user=? AND target_user=? AND detail='carol@example.test'`,
+				st.SystemQ("test").QueryRow(`SELECT COUNT(*) FROM activity WHERE volume_id=? AND action='public_link.delete' AND actor_user=?`, volume, actor).Scan(&stops)
+				st.SystemQ("test").QueryRow(`SELECT COUNT(*) FROM activity WHERE volume_id=? AND action='share.remove_member' AND actor_user=? AND target_user=? AND detail='carol@example.test'`,
 					volume, actor, carolID).Scan(&removals)
 				if stops != 1 || removals != 1 {
 					t.Errorf("activity of %s after %s: %d link removals, %d membership removals; want 1 and 1", volume, how, stops, removals)
@@ -211,12 +211,12 @@ func TestInvitationDoesNotRevealOtherOrganizations(t *testing.T) {
 	// Dave runs Rival with another user in it, and has a guest.
 	dave.ok("GET", "/core/v4/organizations", nil)
 	var rival string
-	st.DB.QueryRow(`SELECT tenant_id FROM users WHERE name='dave'`).Scan(&rival)
+	st.SystemQ("test").QueryRow(`SELECT tenant_id FROM users WHERE name='dave'`).Scan(&rival)
 	erin, err := account.Create(st, account.Params{Name: "erin", Email: "erin@example.test", Password: []byte("correct horse"), MaxSpace: 1 << 20})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := st.DB.Exec(`INSERT INTO org_members(id,org_id,user_id,role,private,created) VALUES('m-erin',?,?,1,1,1)`, rival, erin); err != nil {
+	if _, err := st.SystemQ("test").Exec(`INSERT INTO org_members(id,org_id,user_id,role,private,created) VALUES('m-erin',?,?,1,1,1)`, rival, erin); err != nil {
 		t.Fatal(err)
 	}
 	guest, err := account.Create(st, account.Params{Name: "guest:" + rival + ":gus@outside.test", Email: "guest:" + rival + ":gus@outside.test",
@@ -224,7 +224,7 @@ func TestInvitationDoesNotRevealOtherOrganizations(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := st.DB.Exec(`UPDATE users SET guest_of=? WHERE id=?`, rival, guest); err != nil {
+	if _, err := st.SystemQ("test").Exec(`UPDATE users SET guest_of=? WHERE id=?`, rival, guest); err != nil {
 		t.Fatal(err)
 	}
 
@@ -243,7 +243,7 @@ func TestInvitationDoesNotRevealOtherOrganizations(t *testing.T) {
 	}
 	// None of it touched Rival or its guest.
 	var n int
-	st.DB.QueryRow(`SELECT COUNT(*) FROM org_members WHERE user_id=?`, guest).Scan(&n)
+	st.SystemQ("test").QueryRow(`SELECT COUNT(*) FROM org_members WHERE user_id=?`, guest).Scan(&n)
 	if n != 0 {
 		t.Error("the invitation form made an organization for another organization's guest")
 	}
@@ -256,13 +256,13 @@ func TestClaimedDomainsBelongToTheirOrganization(t *testing.T) {
 	alice, _, dave, st, acme := newAcme(t, server.Config{})
 	dave.ok("GET", "/core/v4/organizations", nil)
 	var rival string
-	st.DB.QueryRow(`SELECT tenant_id FROM users WHERE name='dave'`).Scan(&rival)
+	st.SystemQ("test").QueryRow(`SELECT tenant_id FROM users WHERE name='dave'`).Scan(&rival)
 	for _, q := range []string{
 		`INSERT INTO sso_providers(org_id,domain,issuer,client_id,client_secret,created) VALUES('` + rival + `','rival.test','https://idp.rival.test','c','s',1)`,
 		`INSERT INTO org_domains(org_id,domain,verified,created) VALUES('` + rival + `','rival-apps.test',1,1)`,
 		`INSERT INTO sso_providers(org_id,domain,issuer,client_id,client_secret,created) VALUES('` + acme + `','acme.test','https://idp.acme.test','c','s',1)`,
 	} {
-		if _, err := st.DB.Exec(q); err != nil {
+		if _, err := st.SystemQ("test").Exec(q); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -287,7 +287,7 @@ func TestJoiningKeepsSharedDrivesWithAnOrganization(t *testing.T) {
 	inv := alice.ok("POST", "/core/v4/members/invitations", J{"Email": "dave@example.test", "MaxSpace": 1 << 20})["Member"].(J)["ID"].(string)
 	dave.refused("POST", "/core/v4/users/invitations/"+inv+"/accept", nil, 422, 2011)
 	var orgs int
-	st.DB.QueryRow(`SELECT COUNT(*) FROM volumes v WHERE v.org_id<>'' AND NOT EXISTS(SELECT 1 FROM organizations o WHERE o.id=v.org_id)`).Scan(&orgs)
+	st.SystemQ("test").QueryRow(`SELECT COUNT(*) FROM volumes v WHERE v.org_id<>'' AND NOT EXISTS(SELECT 1 FROM organizations o WHERE o.id=v.org_id)`).Scan(&orgs)
 	if orgs != 0 {
 		t.Fatalf("%d shared drives without an organization", orgs)
 	}
@@ -306,27 +306,27 @@ func TestAuditLogStaysWithTheDataOwner(t *testing.T) {
 	// reach; dave acts in his own tenant.
 	dave.bootstrap()
 	var carolTenant string
-	st.DB.QueryRow(`SELECT tenant_id FROM users WHERE name='carol'`).Scan(&carolTenant)
+	st.SystemQ("test").QueryRow(`SELECT tenant_id FROM users WHERE name='carol'`).Scan(&carolTenant)
 
 	var leaveTenant, leaveEmail string
-	st.DB.QueryRow(`SELECT tenant_id, actor_email FROM audit_events WHERE action='organization.leave'`).Scan(&leaveTenant, &leaveEmail)
+	st.SystemQ("test").QueryRow(`SELECT tenant_id, actor_email FROM audit_events WHERE action='organization.leave'`).Scan(&leaveTenant, &leaveEmail)
 	if leaveTenant != acme || leaveEmail != "carol@example.test" {
 		t.Errorf("leaving is in tenant %q as %q, want Acme's log naming carol", leaveTenant, leaveEmail)
 	}
 	var shareTenant string
-	st.DB.QueryRow(`SELECT tenant_id FROM audit_events WHERE action='drive.share_create' AND target=?`, "volumeID="+mustVolumeOf(t, st, shareID)).Scan(&shareTenant)
+	st.SystemQ("test").QueryRow(`SELECT tenant_id FROM audit_events WHERE action='drive.share_create' AND target=?`, "volumeID="+mustVolumeOf(t, st, shareID)).Scan(&shareTenant)
 	if shareTenant != acme {
 		t.Errorf("sharing is in tenant %q, want Acme", shareTenant)
 	}
 
 	// Carol changes her address after leaving: Acme's log still shows the
 	// one she had.
-	if _, err := st.DB.Exec(`UPDATE addresses SET email='carol@elsewhere.test' WHERE email='carol@example.test'`); err != nil {
+	if _, err := st.SystemQ("test").Exec(`UPDATE addresses SET email='carol@elsewhere.test' WHERE email='carol@example.test'`); err != nil {
 		t.Fatal(err)
 	}
 	// Dave, from outside, appears in Acme's log (as when he opens a file
 	// shared with him): named, without his client address.
-	if _, err := st.DB.Exec(`INSERT INTO audit_events(tenant_id,time,actor_user,action,client_ip) VALUES(?,?,(SELECT id FROM users WHERE name='dave'),'drive.watermark_change','198.51.100.7')`,
+	if _, err := st.SystemQ("test").Exec(`INSERT INTO audit_events(tenant_id,time,actor_user,action,client_ip) VALUES(?,?,(SELECT id FROM users WHERE name='dave'),'drive.watermark_change','198.51.100.7')`,
 		acme, store.Now()); err != nil {
 		t.Fatal(err)
 	}
@@ -345,7 +345,7 @@ func TestAuditLogStaysWithTheDataOwner(t *testing.T) {
 func mustVolumeOf(t *testing.T, st *store.Store, shareID string) string {
 	t.Helper()
 	var v string
-	if err := st.DB.QueryRow(`SELECT volume_id FROM shares WHERE id=?`, shareID).Scan(&v); err != nil {
+	if err := st.SystemQ("test").QueryRow(`SELECT volume_id FROM shares WHERE id=?`, shareID).Scan(&v); err != nil {
 		t.Fatal(err)
 	}
 	return v
@@ -406,7 +406,7 @@ func TestEventCursorIsPerUser(t *testing.T) {
 	alice, _, _, st, _ := newAcme(t, server.Config{})
 	latest := alice.ok("GET", "/core/v4/events/latest", nil)["EventID"].(string)
 	for range 5 { // dave's account changes, elsewhere on the server
-		if _, err := st.DB.Exec(`INSERT INTO user_events(user_id,kind,created) VALUES((SELECT id FROM users WHERE name='dave'),1,1)`); err != nil {
+		if _, err := st.SystemQ("test").Exec(`INSERT INTO user_events(user_id,kind,created) VALUES((SELECT id FROM users WHERE name='dave'),1,1)`); err != nil {
 			t.Fatal(err)
 		}
 	}

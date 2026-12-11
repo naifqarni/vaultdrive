@@ -23,9 +23,9 @@ import (
 func (s *Server) fileAccessNow(userID, urlID, volumeID, linkID string) (perms int, ok bool, err error) {
 	var a *access
 	if urlID != "" {
-		a, err = s.publicAccessIn(s.st.DB, urlID, volumeID)
+		a, err = s.publicAccessIn(s.st.SystemQ("live editing: re-check access"), urlID, volumeID)
 	} else {
-		a, err = s.volumeAccess(userID, volumeID)
+		a, err = s.volumeAccessIn(s.st.SystemQ("live editing: re-check access"), userID, volumeID)
 	}
 	var api *apiError
 	if errors.As(err, &api) {
@@ -35,13 +35,13 @@ func (s *Server) fileAccessNow(userID, urlID, volumeID, linkID string) (perms in
 		return 0, false, err
 	}
 	var state int
-	if err := s.st.DB.QueryRow(`SELECT state FROM links WHERE volume_id=? AND id=?`, volumeID, linkID).Scan(&state); err != nil {
+	if err := s.st.SystemQ("live editing: re-check access").QueryRow(`SELECT state FROM links WHERE volume_id=? AND id=?`, volumeID, linkID).Scan(&state); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return 0, false, nil
 		}
 		return 0, false, err
 	}
-	perms, err = a.perms(s.st.DB, linkID)
+	perms, err = a.perms(s.st.SystemQ("live editing: re-check access"), linkID)
 	if err != nil {
 		return 0, false, err
 	}

@@ -86,7 +86,7 @@ func TestOrganizationAuditLog(t *testing.T) {
 		t.Fatalf("mallory sees %d events", got)
 	}
 	var tenants int
-	st.DB.QueryRow(`SELECT COUNT(DISTINCT tenant_id) FROM audit_events`).Scan(&tenants)
+	st.SystemQ("test").QueryRow(`SELECT COUNT(DISTINCT tenant_id) FROM audit_events`).Scan(&tenants)
 	if tenants < 2 || orgID == "" {
 		t.Fatalf("the log holds %d organizations", tenants)
 	}

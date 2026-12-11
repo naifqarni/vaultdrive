@@ -111,7 +111,7 @@ func TestPublicLinkEmailCodes(t *testing.T) {
 	ep := "/drive/urls/" + token + "/emails"
 	audit := func(action string) int {
 		var n int
-		st.DB.QueryRow(`SELECT COUNT(*) FROM audit_events WHERE action=? AND target LIKE ?`, action, "%urlID="+urlID+"%").Scan(&n)
+		st.SystemQ("test").QueryRow(`SELECT COUNT(*) FROM audit_events WHERE action=? AND target LIKE ?`, action, "%urlID="+urlID+"%").Scan(&n)
 		return n
 	}
 
@@ -269,7 +269,7 @@ func TestPublicLinkEmailCodes(t *testing.T) {
 		t.Fatalf("grant of a removed address: %d %v", status, res)
 	}
 	var n int
-	if err := st.DB.QueryRow(`SELECT COUNT(*) FROM audit_events WHERE action='drive.public_link_emails_change' AND actor_user<>''`).Scan(&n); err != nil || n != 2 {
+	if err := st.SystemQ("test").QueryRow(`SELECT COUNT(*) FROM audit_events WHERE action='drive.public_link_emails_change' AND actor_user<>''`).Scan(&n); err != nil || n != 2 {
 		t.Fatalf("owner changes audited: %d %v", n, err)
 	}
 
@@ -286,7 +286,7 @@ func TestPublicLinkEmailCodes(t *testing.T) {
 	anon.refused("GET", ep, nil, 401, 401)
 	alice.ok("PUT", ep, J{"Emails": []string{"carol@mail.test"}})
 	alice.ok("DELETE", "/drive/shares/"+shareID+"/urls/"+urlID, nil)
-	if err := st.DB.QueryRow(`SELECT COUNT(*) FROM share_url_emails WHERE share_url_id=?`, urlID).Scan(&n); err != nil || n != 0 {
+	if err := st.SystemQ("test").QueryRow(`SELECT COUNT(*) FROM share_url_emails WHERE share_url_id=?`, urlID).Scan(&n); err != nil || n != 0 {
 		t.Fatalf("restriction left after delete: %d %v", n, err)
 	}
 }

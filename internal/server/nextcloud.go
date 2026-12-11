@@ -127,7 +127,7 @@ func (s *Server) rawAuthRoute(pattern string, h func(c *ctx) error) {
 	s.mux.HandleFunc(pattern, func(w http.ResponseWriter, r *http.Request) {
 		c := &ctx{s: s, w: w, r: r}
 		defer func() { infoOf(r).userID = c.userID }()
-		for _, check := range []func(*ctx) error{s.authenticate, s.allowSession, s.allowTenant} {
+		for _, check := range []func(*ctx) error{s.authenticate, s.allowSession, s.allowTenant, s.scopeRequest} {
 			if err := check(c); err != nil {
 				s.writeErr(w, r, err)
 				return
@@ -268,14 +268,14 @@ func (s *Server) ncStateJSON(st ncState) J {
 }
 
 func (s *Server) ncGetState(c *ctx) (J, error) {
-	st, err := loadNCState(s.st.DB, c.userID)
+	st, err := loadNCState(c.db(), c.userID)
 	if err != nil {
 		return nil, err
 	}
 	out := s.ncStateJSON(st)
 	// A guest has no storage of its own to move files into (guests.go):
 	// neither asked at first sign-in nor offered the page.
-	if g, err := guestHost(s.st.DB, c.userID); err != nil {
+	if g, err := guestHost(c.db(), c.userID); err != nil {
 		return nil, err
 	} else if g != "" {
 		m := out["Migration"].(J)

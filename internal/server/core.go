@@ -178,7 +178,7 @@ func (s *Server) authInfo(c *ctx) (J, error) {
 		if s.authenticate(c) != nil {
 			return nil, errBadInput
 		}
-		if err := s.st.DB.QueryRow(`SELECT name FROM users WHERE id=?`, c.userID).Scan(&req.Username); err != nil {
+		if err := c.db().QueryRow(`SELECT name FROM users WHERE id=?`, c.userID).Scan(&req.Username); err != nil {
 			return nil, err
 		}
 	}
@@ -203,7 +203,7 @@ func (s *Server) authInfo(c *ctx) (J, error) {
 	if err == nil && !reauth {
 		// An organization that requires single sign-on: its members'
 		// passwords stop signing them in (sso.go).
-		if refused, rerr := s.passwordRefusedBySSO(s.st.DB, userID); rerr != nil {
+		if refused, rerr := s.passwordRefusedBySSO(c.db(), userID); rerr != nil {
 			return nil, rerr
 		} else if refused {
 			return nil, errf(http.StatusUnprocessableEntity, codeNotAllowed,
@@ -306,7 +306,7 @@ func (s *Server) authLogin(c *ctx) (J, error) {
 	}
 	// An account that signs in through an identity provider has no sign-in
 	// password, whatever verifier its row holds.
-	if sso, err := isSSO(s.st.DB, sess.user); err != nil || sso {
+	if sso, err := isSSO(c.db(), sess.user); err != nil || sso {
 		return fail()
 	}
 	if ok, err := s.mayUseHost(c.r, sess.user); err != nil || !ok {
@@ -392,7 +392,7 @@ func (s *Server) startSession(c *ctx, userID string, persistent bool) (J, string
 		return nil, "", err
 	}
 	if persistent {
-		if _, err := s.st.DB.Exec(`UPDATE session_info SET persistent=1 WHERE uid=?`, uid); err != nil {
+		if _, err := c.db().Exec(`UPDATE session_info SET persistent=1 WHERE uid=?`, uid); err != nil {
 			return nil, "", err
 		}
 	}
@@ -437,7 +437,7 @@ func (s *Server) authRefresh(c *ctx) (J, error) {
 	}
 	table := "sessions"
 	var n int
-	if err := s.st.DB.QueryRowContext(c.Context(), `SELECT COUNT(*) FROM guest_sessions WHERE uid=?`, req.UID).Scan(&n); err != nil {
+	if err := c.db().QueryRowContext(c.Context(), `SELECT COUNT(*) FROM guest_sessions WHERE uid=?`, req.UID).Scan(&n); err != nil {
 		return nil, err
 	}
 	if n > 0 {
@@ -516,7 +516,7 @@ func (s *Server) primaryEmail(userID string) (string, error) {
 }
 
 func (s *Server) getUser(c *ctx) (J, error) {
-	u, err := s.userJSON(c.userID)
+	u, err := s.userJSON(c.db(), c.userID)
 	if err != nil {
 		return nil, err
 	}
@@ -529,11 +529,11 @@ func (s *Server) getUser(c *ctx) (J, error) {
 }
 
 // userJSON is the User object of core/v4/users and of core events.
-func (s *Server) userJSON(userID string) (J, error) {
+func (s *Server) userJSON(q querier, userID string) (J, error) {
 	var name, display string
 	var maxSpace, created int64
 	var sso, ssoTemporary bool
-	if err := s.st.DB.QueryRow(`SELECT name, display_name, max_space, created, sso, sso_temporary FROM users WHERE id=?`, userID).
+	if err := q.QueryRow(`SELECT name, display_name, max_space, created, sso, sso_temporary FROM users WHERE id=?`, userID).
 		Scan(&name, &display, &maxSpace, &created, &sso, &ssoTemporary); err != nil {
 		return nil, err
 	}
@@ -541,11 +541,11 @@ func (s *Server) userJSON(userID string) (J, error) {
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return nil, err // a freshly signed-up user has no address yet
 	}
-	used, err := s.usedSpace(s.st.DB, userID)
+	used, err := s.usedSpace(q, userID)
 	if err != nil {
 		return nil, err
 	}
-	rows, err := s.st.DB.Query(`SELECT id, private_key, is_primary FROM user_keys WHERE user_id=? ORDER BY is_primary DESC`, userID)
+	rows, err := q.Query(`SELECT id, private_key, is_primary FROM user_keys WHERE user_id=? ORDER BY is_primary DESC`, userID)
 	if err != nil {
 		return nil, err
 	}
@@ -577,7 +577,7 @@ func (s *Server) userJSON(userID string) (J, error) {
 	// and is either the admin of its organization or a member of one.
 	subscribed, role, private := 0, 0, 1
 	if s.planEnabled() {
-		org, err := s.orgOf(s.st.DB, userID)
+		org, err := s.orgOf(q, userID)
 		if err != nil {
 			return nil, err
 		}
@@ -608,7 +608,7 @@ func (s *Server) userJSON(userID string) (J, error) {
 }
 
 func (s *Server) getAddresses(c *ctx) (J, error) {
-	rows, err := s.st.DB.Query(`SELECT a.id, a.email, a.ord, k.id, k.private_key, k.public_key, k.token, k.signature, k.is_primary,
+	rows, err := c.db().Query(`SELECT a.id, a.email, a.ord, k.id, k.private_key, k.public_key, k.token, k.signature, k.is_primary,
 		COALESCE(st.display_name,''), COALESCE(st.signature,''), ik.key_id IS NULL
 		FROM addresses a LEFT JOIN address_keys k ON k.address_id=a.id LEFT JOIN address_settings st ON st.address_id=a.id
 		LEFT JOIN inactive_address_keys ik ON ik.key_id=k.id
@@ -656,7 +656,7 @@ func (s *Server) getAddresses(c *ctx) (J, error) {
 	suffix := "@" + strings.ToLower(c.domain())
 	var orgID string
 	if s.planEnabled() {
-		if org, err := s.findOrg(s.st.DB, c.userID); err == nil {
+		if org, err := s.findOrg(c.db(), c.userID); err == nil {
 			orgID = org.id
 		}
 	}
@@ -677,10 +677,10 @@ const addressTypeExternal = 5
 
 func (s *Server) getSalts(c *ctx) (J, error) {
 	var keySalt string
-	if err := s.st.DB.QueryRow(`SELECT key_salt FROM users WHERE id=?`, c.userID).Scan(&keySalt); err != nil {
+	if err := c.db().QueryRow(`SELECT key_salt FROM users WHERE id=?`, c.userID).Scan(&keySalt); err != nil {
 		return nil, err
 	}
-	rows, err := s.st.DB.Query(`SELECT id FROM user_keys WHERE user_id=? ORDER BY is_primary DESC`, c.userID)
+	rows, err := c.db().Query(`SELECT id FROM user_keys WHERE user_id=? ORDER BY is_primary DESC`, c.userID)
 	if err != nil {
 		return nil, err
 	}
@@ -702,14 +702,14 @@ func (s *Server) getSalts(c *ctx) (J, error) {
 // that does not exist, so sharing with it goes the way of a guest.
 func (s *Server) getPublicKeys(c *ctx) (J, error) {
 	email := c.r.URL.Query().Get("Email")
-	_, addrID, found, err := s.addressFor(s.st.DB, c.tenantID, email)
+	_, addrID, found, err := s.addressFor(c.db(), c.tenantID, email)
 	if err != nil {
 		return nil, err
 	}
 	if !found {
 		return nil, errf(http.StatusUnprocessableEntity, 33102, "This address does not exist")
 	}
-	rows, err := s.st.DB.Query(`SELECT k.public_key, ik.key_id IS NULL FROM address_keys k
+	rows, err := c.db().Query(`SELECT k.public_key, ik.key_id IS NULL FROM address_keys k
 		LEFT JOIN inactive_address_keys ik ON ik.key_id=k.id
 		WHERE k.address_id=? ORDER BY k.is_primary DESC`, addrID)
 	if err != nil {

@@ -11,10 +11,10 @@ import (
 
 func tenantOf(t *testing.T, st *store.Store, userID string) (user string, volumes []string) {
 	t.Helper()
-	if err := st.DB.QueryRow(`SELECT tenant_id FROM users WHERE id=?`, userID).Scan(&user); err != nil {
+	if err := st.SystemQ("test").QueryRow(`SELECT tenant_id FROM users WHERE id=?`, userID).Scan(&user); err != nil {
 		t.Fatal(err)
 	}
-	rows, err := st.DB.Query(`SELECT tenant_id FROM volumes WHERE user_id=?`, userID)
+	rows, err := st.SystemQ("test").Query(`SELECT tenant_id FROM volumes WHERE user_id=?`, userID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -58,14 +58,14 @@ func TestTenantFollowsMembership(t *testing.T) {
 	}
 	exec := func(q string, args ...any) {
 		t.Helper()
-		if _, err := st.DB.Exec(q, args...); err != nil {
+		if _, err := st.SystemQ("test").Exec(q, args...); err != nil {
 			t.Fatal(err)
 		}
 	}
 	// The server gives every account an organization of its own the first
 	// time it needs one; until then the account is its own tenant.
 	var own string
-	if err := st.DB.QueryRow(`SELECT org_id FROM org_members WHERE user_id=?`, uid).Scan(&own); err == nil {
+	if err := st.SystemQ("test").QueryRow(`SELECT org_id FROM org_members WHERE user_id=?`, uid).Scan(&own); err == nil {
 		want(own)
 		exec(`DELETE FROM org_members WHERE user_id=?`, uid)
 	}
@@ -100,15 +100,15 @@ func TestTenantRateLimit(t *testing.T) {
 	}
 	alice, bob, carol := login("alice"), login("bob"), login("carol")
 	// alice and bob are one organization; carol is on her own.
-	if _, err := st.DB.Exec(`INSERT INTO organizations(id,created) VALUES('org1',1)`); err != nil {
+	if _, err := st.SystemQ("test").Exec(`INSERT INTO organizations(id,created) VALUES('org1',1)`); err != nil {
 		t.Fatal(err)
 	}
 	for i, s := range []*client{alice, bob} {
 		id := s.ok("GET", "/core/v4/users", nil)["User"].(J)["ID"].(string)
-		if _, err := st.DB.Exec(`DELETE FROM org_members WHERE user_id=?`, id); err != nil {
+		if _, err := st.SystemQ("test").Exec(`DELETE FROM org_members WHERE user_id=?`, id); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := st.DB.Exec(`INSERT INTO org_members(id,org_id,user_id,role,private,created) VALUES(?,'org1',?,1,1,1)`, []string{"m1", "m2"}[i], id); err != nil {
+		if _, err := st.SystemQ("test").Exec(`INSERT INTO org_members(id,org_id,user_id,role,private,created) VALUES(?,'org1',?,1,1,1)`, []string{"m1", "m2"}[i], id); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -146,10 +146,10 @@ func TestAuditLog(t *testing.T) {
 	c.ok("DELETE", "/core/v4/auth", nil)
 
 	var uid string
-	if err := st.DB.QueryRow(`SELECT id FROM users WHERE name='alice'`).Scan(&uid); err != nil {
+	if err := st.SystemQ("test").QueryRow(`SELECT id FROM users WHERE name='alice'`).Scan(&uid); err != nil {
 		t.Fatal(err)
 	}
-	rows, err := st.DB.Query(`SELECT tenant_id, actor_user, actor_session, action, request_id FROM audit_events ORDER BY id`)
+	rows, err := st.SystemQ("test").Query(`SELECT tenant_id, actor_user, actor_session, action, request_id FROM audit_events ORDER BY id`)
 	if err != nil {
 		t.Fatal(err)
 	}

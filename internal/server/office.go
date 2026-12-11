@@ -49,14 +49,14 @@ func (s *Server) officeToken(c *ctx) (J, error) {
 	if err != nil {
 		return nil, err
 	}
-	l, err := a.link(s.st.DB, c.r.PathValue("linkID"), permRead)
+	l, err := a.link(c.db(), c.r.PathValue("linkID"), permRead)
 	if err != nil {
 		return nil, err
 	}
 	if l.Type != 2 || l.State == stateDraft {
 		return nil, errNotFound
 	}
-	perms, err := a.perms(s.st.DB, l.ID)
+	perms, err := a.perms(c.db(), l.ID)
 	if err != nil {
 		return nil, err
 	}

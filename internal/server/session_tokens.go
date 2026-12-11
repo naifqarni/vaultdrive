@@ -233,7 +233,7 @@ func (s *Server) refreshFailed(c *ctx, table, uid string, res refreshResult) err
 		return errMemberDisabled
 	case refreshExpired, refreshIdle, refreshReused:
 		if table == "guest_sessions" {
-			if _, err := s.st.DB.ExecContext(ctx, `DELETE FROM guest_sessions WHERE uid=?`, uid); err != nil {
+			if _, err := c.db().ExecContext(ctx, `DELETE FROM guest_sessions WHERE uid=?`, uid); err != nil {
 				return err
 			}
 			break

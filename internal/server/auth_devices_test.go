@@ -27,7 +27,7 @@ func newSSOAlice(t *testing.T) (*client, *store.Store) {
 	alice.ok("PUT", "/core/v4/users/unlock", alice.proof("correct horse"))
 	alice.ok("POST", "/core/v4/organizations/keys", J{"PrivateKey": orgArm, "Signature": tokenSig, "Token": tokenArm, "Members": []J{},
 		"AdminInvitations": []J{}, "AdminActivations": []J{}, "GroupAddressKeyTokens": []J{}, "IsKeyReset": false})
-	if _, err := st.DB.Exec(`UPDATE users SET sso=1 WHERE name='alice'`); err != nil {
+	if _, err := st.SystemQ("test").Exec(`UPDATE users SET sso=1 WHERE name='alice'`); err != nil {
 		t.Fatal(err)
 	}
 	return alice, st
@@ -39,13 +39,13 @@ func newSSOAlice(t *testing.T) (*client, *store.Store) {
 func anotherSession(t *testing.T, st *store.Store, alice *client) *client {
 	t.Helper()
 	other := &client{t: t, base: alice.base}
-	if _, err := st.DB.Exec(`UPDATE users SET sso=0 WHERE name='alice'`); err != nil {
+	if _, err := st.SystemQ("test").Exec(`UPDATE users SET sso=0 WHERE name='alice'`); err != nil {
 		t.Fatal(err)
 	}
 	if status, _ := other.login("alice", "correct horse"); status != 200 {
 		t.Fatal("second session")
 	}
-	if _, err := st.DB.Exec(`UPDATE users SET sso=1 WHERE name='alice'`); err != nil {
+	if _, err := st.SystemQ("test").Exec(`UPDATE users SET sso=1 WHERE name='alice'`); err != nil {
 		t.Fatal(err)
 	}
 	return other
@@ -209,7 +209,7 @@ func TestAuthDeviceApprovedByAdmin(t *testing.T) {
 	// The member chooses a new backup password: no proof of an old one, the
 	// verifier is not kept, and the device gets the new ciphertext.
 	var before []byte
-	st.DB.QueryRow(`SELECT srp_verifier FROM users WHERE name='alice'`).Scan(&before)
+	st.SystemQ("test").QueryRow(`SELECT srp_verifier FROM users WHERE name='alice'`).Scan(&before)
 	salt := make([]byte, 16)
 	rand.Read(salt)
 	newPass, _ := account.KeyPassphrase([]byte("backup password"), salt)
@@ -220,7 +220,7 @@ func TestAuthDeviceApprovedByAdmin(t *testing.T) {
 	browser.refused("PUT", "/core/v4/keys/private", change, 422, 2000) // no EncryptedSecret
 	browser.ok("PUT", "/core/v4/keys/private", merge(change, J{"EncryptedSecret": "member-ciphertext"}))
 	var after []byte
-	st.DB.QueryRow(`SELECT srp_verifier FROM users WHERE name='alice'`).Scan(&after)
+	st.SystemQ("test").QueryRow(`SELECT srp_verifier FROM users WHERE name='alice'`).Scan(&after)
 	if string(before) != string(after) {
 		t.Fatal("the backup password became a sign-in password")
 	}

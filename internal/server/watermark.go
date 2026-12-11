@@ -122,14 +122,14 @@ func readWatermark(q querier, scope, id string) (mode string, p watermarkPolicy,
 
 func (s *Server) writeWatermark(c *ctx, scope, id, mode string, p watermarkPolicy) error {
 	if mode == wmModeInherit {
-		_, err := s.st.DB.ExecContext(c.Context(), `DELETE FROM watermark_policies WHERE scope=? AND scope_id=?`, scope, id)
+		_, err := c.db().ExecContext(c.Context(), `DELETE FROM watermark_policies WHERE scope=? AND scope_id=?`, scope, id)
 		return err
 	}
 	data, err := json.Marshal(p)
 	if err != nil {
 		return err
 	}
-	_, err = s.st.DB.ExecContext(c.Context(), `INSERT INTO watermark_policies(scope,scope_id,mode,data,updated,updated_by) VALUES(?,?,?,?,?,?)
+	_, err = c.db().ExecContext(c.Context(), `INSERT INTO watermark_policies(scope,scope_id,mode,data,updated,updated_by) VALUES(?,?,?,?,?,?)
 		ON CONFLICT(scope,scope_id) DO UPDATE SET mode=excluded.mode, data=excluded.data, updated=excluded.updated, updated_by=excluded.updated_by`,
 		scope, id, mode, string(data), store.Now(), c.userID)
 	return err
@@ -225,7 +225,7 @@ func (s *Server) watermarkJSON(c *ctx, p watermarkPolicy, source, shareID string
 // viewerJSON names the signed-in caller for the {email} and {name} placeholders.
 func (s *Server) viewerJSON(c *ctx) J {
 	var name, display, email string
-	_ = s.st.DB.QueryRowContext(c.Context(), `SELECT u.name, u.display_name, COALESCE((SELECT a.email FROM addresses a WHERE a.user_id=u.id ORDER BY a.ord LIMIT 1),'')
+	_ = c.db().QueryRowContext(c.Context(), `SELECT u.name, u.display_name, COALESCE((SELECT a.email FROM addresses a WHERE a.user_id=u.id ORDER BY a.ord LIMIT 1),'')
 		FROM users u WHERE u.id=?`, c.userID).Scan(&name, &display, &email)
 	if display == "" {
 		display = publicEmail(name)
@@ -236,18 +236,18 @@ func (s *Server) viewerJSON(c *ctx) J {
 // linkWatermark serves GET /drive/v2/volumes/{volumeID}/links/{linkID}/watermark.
 func (s *Server) linkWatermark(c *ctx) (J, error) {
 	v, l := c.r.PathValue("volumeID"), c.r.PathValue("linkID")
-	ok, err := s.canRead(readRights{}, s.st.DB, c.userID, v, l)
+	ok, err := s.canRead(readRights{}, c.db(), c.userID, v, l)
 	if err != nil {
 		return nil, err
 	}
 	if !ok {
 		return nil, errNotFound
 	}
-	p, source, shareID, err := effectiveWatermark(s.st.DB, v, l, "")
+	p, source, shareID, err := effectiveWatermark(c.db(), v, l, "")
 	if err != nil {
 		return nil, err
 	}
-	_, owner, err := volumeTenant(s.st.DB, v)
+	_, owner, err := volumeTenant(c.db(), v)
 	if err != nil {
 		return nil, err
 	}
@@ -258,15 +258,15 @@ func (s *Server) linkWatermark(c *ctx) (J, error) {
 // a public link: the share's policy, or one of a share further down when
 // LinkID names an item inside it.
 func (s *Server) publicWatermark(c *ctx) (J, error) {
-	u, err := s.publicURLByToken(c.r.PathValue("token"))
+	u, err := s.publicURLByToken(c, c.r.PathValue("token"))
 	if err != nil {
 		return nil, err
 	}
-	link, err := s.publicLinkIn(u, c.r.URL.Query().Get("LinkID"))
+	link, err := s.publicLinkIn(c.db(), u, c.r.URL.Query().Get("LinkID"))
 	if err != nil {
 		return nil, err
 	}
-	p, source, shareID, err := effectiveWatermark(s.st.DB, u.VolumeID, link, u.LinkID)
+	p, source, shareID, err := effectiveWatermark(c.db(), u.VolumeID, link, u.LinkID)
 	if err != nil {
 		return nil, err
 	}
@@ -275,12 +275,12 @@ func (s *Server) publicWatermark(c *ctx) (J, error) {
 
 // publicLinkIn checks that a link is the public link's own or below it, and
 // returns it; "" means the link's own.
-func (s *Server) publicLinkIn(u *shareURL, linkID string) (string, error) {
+func (s *Server) publicLinkIn(q querier, u *shareURL, linkID string) (string, error) {
 	if linkID == "" || linkID == u.LinkID {
 		return u.LinkID, nil
 	}
 	a := &access{volumeID: u.VolumeID, public: true, roots: map[string]int{u.LinkID: u.Permissions}}
-	p, err := a.perms(s.st.DB, linkID)
+	p, err := a.perms(q, linkID)
 	if err != nil {
 		return "", err
 	}
@@ -323,14 +323,14 @@ func (s *Server) linkWatermarkEvent(c *ctx) (J, error) {
 		return nil, err
 	}
 	v, l := c.r.PathValue("volumeID"), c.r.PathValue("linkID")
-	ok, err := s.canRead(readRights{}, s.st.DB, c.userID, v, l)
+	ok, err := s.canRead(readRights{}, c.db(), c.userID, v, l)
 	if err != nil {
 		return nil, err
 	}
 	if !ok {
 		return nil, errNotFound
 	}
-	tenant, _, err := volumeTenant(s.st.DB, v)
+	tenant, _, err := volumeTenant(c.db(), v)
 	if err != nil {
 		return nil, err
 	}
@@ -351,15 +351,15 @@ func (s *Server) publicWatermarkEvent(c *ctx) (J, error) {
 	if err != nil {
 		return nil, err
 	}
-	u, err := s.publicURLByToken(c.r.PathValue("token"))
+	u, err := s.publicURLByToken(c, c.r.PathValue("token"))
 	if err != nil {
 		return nil, err
 	}
-	link, err := s.publicLinkIn(u, req.LinkID)
+	link, err := s.publicLinkIn(c.db(), u, req.LinkID)
 	if err != nil {
 		return nil, err
 	}
-	tenant, _, err := volumeTenant(s.st.DB, u.VolumeID)
+	tenant, _, err := volumeTenant(c.db(), u.VolumeID)
 	if err != nil {
 		return nil, err
 	}
@@ -385,7 +385,7 @@ func (s *Server) auditAccess(c *ctx, tenant, user, session, action, target strin
 	ctx := context.WithoutCancel(c.Context())
 	ip, now := s.clientIP(c.r), store.Now()
 	var n int
-	if err := s.st.DB.QueryRowContext(ctx, `SELECT COUNT(*) FROM audit_events WHERE tenant_id=? AND time>=? AND actor_user=? AND action=?
+	if err := c.db().QueryRowContext(ctx, `SELECT COUNT(*) FROM audit_events WHERE tenant_id=? AND time>=? AND actor_user=? AND action=?
 		AND target=? AND client_ip=?`, tenant, now-watermarkEventDedup, user, action, target, ip).Scan(&n); err == nil && n > 0 {
 		return
 	}
@@ -405,7 +405,7 @@ func (s *Server) orgWatermark(c *ctx) (J, error) {
 	if err != nil {
 		return nil, err
 	}
-	_, p, ok, err := readWatermark(s.st.DB, wmScopeOrg, org.id)
+	_, p, ok, err := readWatermark(c.db(), wmScopeOrg, org.id)
 	if err != nil {
 		return nil, err
 	}
@@ -437,19 +437,19 @@ func (s *Server) setOrgWatermark(c *ctx) (J, error) {
 // shareWatermark serves GET /drive/v2/shares/{shareID}/watermark, for the
 // people who manage the share: its own setting and the organization's.
 func (s *Server) shareWatermark(c *ctx) (J, error) {
-	sh, err := s.manageShare(s.st.DB, c.userID, c.r.PathValue("shareID"))
+	sh, err := s.manageShare(c.db(), c.userID, c.r.PathValue("shareID"))
 	if err != nil {
 		return nil, err
 	}
-	mode, p, _, err := readWatermark(s.st.DB, wmScopeShare, sh.ID)
+	mode, p, _, err := readWatermark(c.db(), wmScopeShare, sh.ID)
 	if err != nil {
 		return nil, err
 	}
-	tenant, _, err := volumeTenant(s.st.DB, sh.VolumeID)
+	tenant, _, err := volumeTenant(c.db(), sh.VolumeID)
 	if err != nil {
 		return nil, err
 	}
-	_, org, hasOrg, err := readWatermark(s.st.DB, wmScopeOrg, tenant)
+	_, org, hasOrg, err := readWatermark(c.db(), wmScopeOrg, tenant)
 	if err != nil {
 		return nil, err
 	}
@@ -457,7 +457,7 @@ func (s *Server) shareWatermark(c *ctx) (J, error) {
 	if hasOrg {
 		orgJSON = org
 	}
-	eff, source, _, err := effectiveWatermark(s.st.DB, sh.VolumeID, sh.LinkID, "")
+	eff, source, _, err := effectiveWatermark(c.db(), sh.VolumeID, sh.LinkID, "")
 	if err != nil {
 		return nil, err
 	}
@@ -467,7 +467,7 @@ func (s *Server) shareWatermark(c *ctx) (J, error) {
 
 // setShareWatermark serves PUT /drive/v2/shares/{shareID}/watermark.
 func (s *Server) setShareWatermark(c *ctx) (J, error) {
-	sh, err := s.manageShare(s.st.DB, c.userID, c.r.PathValue("shareID"))
+	sh, err := s.manageShare(c.db(), c.userID, c.r.PathValue("shareID"))
 	if err != nil {
 		return nil, err
 	}
@@ -487,11 +487,11 @@ func (s *Server) setShareWatermark(c *ctx) (J, error) {
 		return nil, errBadInput
 	}
 	req.Policy.Locked = false
-	tenant, _, err := volumeTenant(s.st.DB, sh.VolumeID)
+	tenant, _, err := volumeTenant(c.db(), sh.VolumeID)
 	if err != nil {
 		return nil, err
 	}
-	if _, org, ok, err := readWatermark(s.st.DB, wmScopeOrg, tenant); err != nil {
+	if _, org, ok, err := readWatermark(c.db(), wmScopeOrg, tenant); err != nil {
 		return nil, err
 	} else if ok && org.Locked && org.Enabled && req.Mode != wmModeInherit {
 		return nil, errf(http.StatusUnprocessableEntity, codeNotAllowed, "Your organization sets the watermark for everything it shares")
@@ -515,7 +515,7 @@ func (s *Server) setShareWatermark(c *ctx) (J, error) {
 func (s *Server) linkShare(h handler) handler {
 	return func(c *ctx) (J, error) {
 		var shareID string
-		err := s.st.DB.QueryRowContext(c.Context(), `SELECT s.id FROM shares s JOIN volumes v ON v.id=s.volume_id
+		err := c.db().QueryRowContext(c.Context(), `SELECT s.id FROM shares s JOIN volumes v ON v.id=s.volume_id
 			WHERE s.volume_id=? AND s.link_id=? AND (s.type=? OR (s.type=1 AND v.org_id<>'')) ORDER BY s.created, s.id LIMIT 1`,
 			c.r.PathValue("volumeID"), c.r.PathValue("linkID"), shareStandard).Scan(&shareID)
 		if errors.Is(err, sql.ErrNoRows) {

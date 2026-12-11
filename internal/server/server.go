@@ -389,7 +389,22 @@ type ctx struct {
 // Context is the request's context: it ends when the client goes away or
 // the server shuts down. Pass it to every database call (QueryContext,
 // ExecContext, TxContext) so abandoned work stops.
-func (c *ctx) Context() context.Context { return c.r.Context() }
+func (c *ctx) Context() context.Context {
+	if f := rescopeOf(c.r.Context()); f != nil && f.Swap(false) {
+		c.rescope()
+	}
+	return c.r.Context()
+}
+
+// db runs statements with the request's organization scope (scope.go in
+// package store). Like *sql.DB, its methods without a context argument go
+// on when the client leaves.
+func (c *ctx) db() store.Q { return c.s.st.With(c.Context()) }
+
+// bg is the request's context without its cancellation: it keeps the
+// organization scope, for transactions that must finish even when the
+// client goes away.
+func (c *ctx) bg() context.Context { return context.WithoutCancel(c.Context()) }
 
 type handler func(c *ctx) (J, error)
 
@@ -440,6 +455,10 @@ func (s *Server) wrapWith(pattern string, check func(*ctx) error, h handler) htt
 				return
 			}
 			c.r = c.r.WithContext(store.WithLocks(c.r.Context(), requestLocks(c)...))
+			if err := s.scopeRequest(c); err != nil {
+				s.writeErr(w, r, err)
+				return
+			}
 		}
 		if check != nil {
 			c.dataTenant = s.auditDataTenant(c, pattern)
@@ -639,7 +658,7 @@ func (s *Server) sessionAlive(uid string) bool {
 		urlID == "" || expires < store.Now() {
 		return false
 	}
-	_, err := s.activeURL(urlID)
+	_, err := s.activeURLIn(s.st.SystemQ("live editing: is the public link still usable"), urlID)
 	return err == nil
 }
 

@@ -22,13 +22,13 @@ func (s *Server) calendarCollabRoutes() {
 	// refused, since this server does not serve the links' feeds. The
 	// settings page lists them for every calendar its owner opens.
 	s.handle("GET /calendar/v1/{calendarID}/urls", true, func(c *ctx) (J, error) {
-		if _, err := c.calendarMember(s.st.DB, c.r.PathValue("calendarID"), calPermAdmin); err != nil {
+		if _, err := c.calendarMember(c.db(), c.r.PathValue("calendarID"), calPermAdmin); err != nil {
 			return nil, err
 		}
 		return J{"CalendarUrls": []J{}}, nil
 	})
 	s.handle("POST /calendar/v1/{calendarID}/urls", true, func(c *ctx) (J, error) {
-		if _, err := c.calendarMember(s.st.DB, c.r.PathValue("calendarID"), calPermAdmin); err != nil {
+		if _, err := c.calendarMember(c.db(), c.r.PathValue("calendarID"), calPermAdmin); err != nil {
 			return nil, err
 		}
 		return nil, errCalendarLinksOff

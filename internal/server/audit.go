@@ -128,7 +128,7 @@ func (s *Server) audit(c *ctx, pattern string, res J) {
 		tenant = c.tenantID
 	}
 	if tenant == "" {
-		if err := s.st.DB.QueryRowContext(ctx, `SELECT tenant_id FROM users WHERE id=?`, user).Scan(&tenant); err != nil {
+		if err := c.db().QueryRowContext(ctx, `SELECT tenant_id FROM users WHERE id=?`, user).Scan(&tenant); err != nil {
 			tenant = c.tenantID // the account is gone, as after leaving
 			if tenant == "" {
 				s.log.Error("audit: tenant", "err", err, "action", action)
@@ -173,9 +173,9 @@ func (s *Server) auditDataTenant(c *ctx, pattern string) string {
 	var tenant string
 	switch {
 	case strings.Contains(pattern, "{volumeID}"):
-		s.st.DB.QueryRowContext(c.Context(), `SELECT tenant_id FROM volumes WHERE id=?`, c.r.PathValue("volumeID")).Scan(&tenant)
+		c.db().QueryRowContext(c.Context(), `SELECT tenant_id FROM volumes WHERE id=?`, c.r.PathValue("volumeID")).Scan(&tenant)
 	case strings.Contains(pattern, "{shareID}"):
-		s.st.DB.QueryRowContext(c.Context(), `SELECT v.tenant_id FROM shares s JOIN volumes v ON v.id=s.volume_id WHERE s.id=?`,
+		c.db().QueryRowContext(c.Context(), `SELECT v.tenant_id FROM shares s JOIN volumes v ON v.id=s.volume_id WHERE s.id=?`,
 			c.r.PathValue("shareID")).Scan(&tenant)
 	}
 	return tenant

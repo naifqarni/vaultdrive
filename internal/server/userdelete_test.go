@@ -33,7 +33,7 @@ func usersWithStore(t *testing.T, names ...string) ([]*client, *store.Store) {
 func countRows(t *testing.T, st *store.Store, q string, args ...any) int {
 	t.Helper()
 	var n int
-	if err := st.DB.QueryRow(q, args...).Scan(&n); err != nil {
+	if err := st.SystemQ("test").QueryRow(q, args...).Scan(&n); err != nil {
 		t.Fatalf("%s: %v", q, err)
 	}
 	return n
@@ -58,7 +58,7 @@ func TestDeleteUser(t *testing.T) {
 	ci.ok("POST", "/drive/v2/shares/invitations/"+inv2+"/accept", J{"SessionKeySignature": "sks"})
 
 	var userID string
-	if err := st.DB.QueryRow(`SELECT id FROM users WHERE name='alice'`).Scan(&userID); err != nil {
+	if err := st.SystemQ("test").QueryRow(`SELECT id FROM users WHERE name='alice'`).Scan(&userID); err != nil {
 		t.Fatal(err)
 	}
 	if err := server.DeleteUser(st, "alice"); err != nil {
@@ -129,7 +129,7 @@ func TestDeleteUserCoversSchema(t *testing.T) {
 	if st.Dialect != "sqlite" {
 		t.Skip("reads the schema through SQLite pragmas")
 	}
-	rows, err := st.DB.Query(`SELECT m.name, p.name FROM sqlite_master m, pragma_table_info(m.name) p WHERE m.type='table'`)
+	rows, err := st.SystemQ("test").Query(`SELECT m.name, p.name FROM sqlite_master m, pragma_table_info(m.name) p WHERE m.type='table'`)
 	if err != nil {
 		t.Fatal(err)
 	}

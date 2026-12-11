@@ -183,6 +183,9 @@ func serve(args []string) error {
 		return err
 	}
 	defer st.Close()
+	if on, why := st.RLS(); st.Dialect == "postgres" && !on {
+		slog.Warn("Postgres row-level security is off; organizations are kept apart by the scope check alone", "reason", why)
+	}
 	bs, err := blobstore.Open(*blocks, *data)
 	if err != nil {
 		return err

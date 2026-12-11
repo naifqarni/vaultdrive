@@ -54,7 +54,7 @@ func TestCrossOrganizationSweep(t *testing.T) {
 	giveOrgKey(t, alice, "correct horse", "Acme")
 	giveOrgKey(t, mallory, "correct horse", "Rival")
 	var rival string
-	st.DB.QueryRow(`SELECT tenant_id FROM users WHERE name='dave'`).Scan(&rival)
+	st.SystemQ("test").QueryRow(`SELECT tenant_id FROM users WHERE name='dave'`).Scan(&rival)
 	if rival == "" || rival == acme {
 		t.Fatalf("organizations: %q %q", acme, rival)
 	}
@@ -102,7 +102,7 @@ func TestCrossOrganizationSweep(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := st.DB.Exec(`UPDATE users SET guest_of=? WHERE id=?`, acme, guest); err != nil {
+	if _, err := st.SystemQ("test").Exec(`UPDATE users SET guest_of=? WHERE id=?`, acme, guest); err != nil {
 		t.Fatal(err)
 	}
 

@@ -275,7 +275,7 @@ func (s *Server) hasTwoFactorScope(c *ctx) bool {
 		return true
 	}
 	var until int64
-	s.st.DB.QueryRow(`SELECT until FROM session_scope_2fa WHERE uid=?`, c.uid).Scan(&until)
+	c.db().QueryRow(`SELECT until FROM session_scope_2fa WHERE uid=?`, c.uid).Scan(&until)
 	return until >= store.Now()
 }
 
@@ -373,7 +373,7 @@ func (s *Server) totpSecret(c *ctx) (J, error) {
 		return nil, err
 	}
 	secret := base32NoPad.EncodeToString(key)
-	if _, err := s.st.DB.Exec(`INSERT INTO totp(user_id,pending) VALUES(?,?)
+	if _, err := c.db().Exec(`INSERT INTO totp(user_id,pending) VALUES(?,?)
 		ON CONFLICT(user_id) DO UPDATE SET pending=excluded.pending`, c.userID, secret); err != nil {
 		return nil, err
 	}
@@ -394,7 +394,7 @@ func (s *Server) enableTOTP(c *ctx) (J, error) {
 	}
 	var pending sql.NullString
 	var secret sql.NullString
-	err = s.st.DB.QueryRow(`SELECT pending, secret FROM totp WHERE user_id=?`, c.userID).Scan(&pending, &secret)
+	err = c.db().QueryRow(`SELECT pending, secret FROM totp WHERE user_id=?`, c.userID).Scan(&pending, &secret)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return nil, err
 	}

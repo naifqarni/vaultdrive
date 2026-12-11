@@ -84,7 +84,7 @@ func (s *Server) CollectGarbage() (GCStats, error) {
 	var st GCStats
 	cutoff := s.now().Add(-s.draftTTL()).Unix()
 	// One collection at a time, across every node.
-	err := s.st.TxContext(store.WithLocks(context.Background(), "gc"), func(tx *sql.Tx) error {
+	err := s.st.TxContext(store.WithLocks(store.System(context.Background(), "garbage collection"), "gc"), func(tx *sql.Tx) error {
 		// A draft is quiet when neither its creation nor its last block
 		// activity is newer than the cutoff. Each statement re-checks the
 		// draft state of the row it deletes, so a revision committed
@@ -122,9 +122,9 @@ func (s *Server) CollectGarbage() (GCStats, error) {
 	}
 
 	var before, after int
-	s.st.DB.QueryRow(`SELECT COUNT(*) FROM blocks`).Scan(&before)
+	s.st.SystemQ("garbage collection").QueryRow(`SELECT COUNT(*) FROM blocks`).Scan(&before)
 	s.removeOrphanBlocks()
-	s.st.DB.QueryRow(`SELECT COUNT(*) FROM blocks`).Scan(&after)
+	s.st.SystemQ("garbage collection").QueryRow(`SELECT COUNT(*) FROM blocks`).Scan(&after)
 	st.Blocks = before - after
 
 	n, err := s.removeStrayFiles(time.Unix(cutoff, 0))
@@ -143,7 +143,7 @@ func (s *Server) removeStrayFiles(cutoff time.Time) (int, error) {
 			return nil
 		}
 		var one int
-		if err := s.st.DB.QueryRow(`SELECT 1 FROM blocks WHERE id=?`, id).Scan(&one); err == nil {
+		if err := s.st.SystemQ("garbage collection").QueryRow(`SELECT 1 FROM blocks WHERE id=?`, id).Scan(&one); err == nil {
 			return nil
 		} else if err != sql.ErrNoRows {
 			return err

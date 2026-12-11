@@ -161,12 +161,12 @@ func (s *Server) ssoInfo(c *ctx, username, intent string) (J, error) {
 	// requires single sign-on.
 	var userID string
 	var sso bool
-	err = s.st.DB.QueryRowContext(c.Context(), `SELECT id, sso FROM users WHERE name=?1 OR id IN (SELECT user_id FROM addresses WHERE email=?1)`, email).Scan(&userID, &sso)
+	err = c.db().QueryRowContext(c.Context(), `SELECT id, sso FROM users WHERE name=?1 OR id IN (SELECT user_id FROM addresses WHERE email=?1)`, email).Scan(&userID, &sso)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return nil, err
 	}
 	if err == nil && !sso {
-		converts, err := ssoConverts(s.st.DB, p, userID, email)
+		converts, err := ssoConverts(c.db(), p, userID, email)
 		if err != nil {
 			return nil, err
 		}
@@ -179,7 +179,7 @@ func (s *Server) ssoInfo(c *ctx, username, intent string) (J, error) {
 		guest = c.uid
 	}
 	token := newToken()
-	if _, err := s.st.DB.ExecContext(c.Context(), `INSERT INTO sso_logins(challenge_hash,org_id,email,guest_uid,expires) VALUES(?,?,?,?,?)`,
+	if _, err := c.db().ExecContext(c.Context(), `INSERT INTO sso_logins(challenge_hash,org_id,email,guest_uid,expires) VALUES(?,?,?,?,?)`,
 		hashToken(token), p.orgID, email, guest, s.now().Add(ssoLoginTTL).Unix()); err != nil {
 		return nil, err
 	}
@@ -231,7 +231,7 @@ func (s *Server) ssoStart(c *ctx) {
 	var orgID, email string
 	var expires int64
 	var started sql.NullString
-	err := s.st.DB.QueryRowContext(c.Context(), `SELECT org_id, email, expires, state_hash FROM sso_logins WHERE challenge_hash=?`, hash).
+	err := c.db().QueryRowContext(c.Context(), `SELECT org_id, email, expires, state_hash FROM sso_logins WHERE challenge_hash=?`, hash).
 		Scan(&orgID, &email, &expires, &started)
 	if errors.Is(err, sql.ErrNoRows) || (err == nil && (expires < s.now().Unix() || started.Valid)) {
 		s.ssoFail(c, http.StatusBadRequest, "This sign-in link has expired or was already used.")
@@ -241,7 +241,7 @@ func (s *Server) ssoStart(c *ctx) {
 		s.writeErr(c.w, c.r, err)
 		return
 	}
-	p, err := scanSSOProvider(s.st.DB.QueryRowContext(c.Context(), `SELECT `+ssoProviderColumns+` FROM sso_providers WHERE org_id=? AND enabled=1`, orgID))
+	p, err := scanSSOProvider(c.db().QueryRowContext(c.Context(), `SELECT `+ssoProviderColumns+` FROM sso_providers WHERE org_id=? AND enabled=1`, orgID))
 	if errors.Is(err, sql.ErrNoRows) {
 		s.ssoFail(c, http.StatusBadRequest, "Single sign-on was turned off for this organization.")
 		return
@@ -257,7 +257,7 @@ func (s *Server) ssoStart(c *ctx) {
 		return
 	}
 	state, nonce, verifier, origin := newToken(), newToken(), newToken(), c.requestOrigin()
-	res, err := s.st.DB.ExecContext(c.Context(), `UPDATE sso_logins SET state_hash=?, nonce=?, verifier=?, origin=? WHERE challenge_hash=? AND state_hash IS NULL`,
+	res, err := c.db().ExecContext(c.Context(), `UPDATE sso_logins SET state_hash=?, nonce=?, verifier=?, origin=? WHERE challenge_hash=? AND state_hash IS NULL`,
 		hashToken(state), nonce, verifier, origin, hash)
 	if err != nil {
 		s.writeErr(c.w, c.r, err)
@@ -293,7 +293,7 @@ func (s *Server) ssoCallback(c *ctx) {
 	var orgID, nonce, verifier, origin, guest string
 	var expires int64
 	var done sql.NullString
-	err := s.st.DB.QueryRowContext(c.Context(), `SELECT org_id, nonce, verifier, origin, guest_uid, expires, response_hash FROM sso_logins WHERE state_hash=?`, stateHash).
+	err := c.db().QueryRowContext(c.Context(), `SELECT org_id, nonce, verifier, origin, guest_uid, expires, response_hash FROM sso_logins WHERE state_hash=?`, stateHash).
 		Scan(&orgID, &nonce, &verifier, &origin, &guest, &expires, &done)
 	if errors.Is(err, sql.ErrNoRows) || (err == nil && (expires < s.now().Unix() || done.Valid)) {
 		s.ssoFail(c, http.StatusBadRequest, "This sign-in has expired or was already used.")
@@ -304,11 +304,11 @@ func (s *Server) ssoCallback(c *ctx) {
 		return
 	}
 	if e := q.Get("error"); e != "" {
-		s.st.DB.ExecContext(c.Context(), `DELETE FROM sso_logins WHERE state_hash=?`, stateHash)
+		c.db().ExecContext(c.Context(), `DELETE FROM sso_logins WHERE state_hash=?`, stateHash)
 		s.ssoFail(c, http.StatusForbidden, "The identity provider did not sign you in ("+e+").")
 		return
 	}
-	p, err := scanSSOProvider(s.st.DB.QueryRowContext(c.Context(), `SELECT `+ssoProviderColumns+` FROM sso_providers WHERE org_id=? AND enabled=1`, orgID))
+	p, err := scanSSOProvider(c.db().QueryRowContext(c.Context(), `SELECT `+ssoProviderColumns+` FROM sso_providers WHERE org_id=? AND enabled=1`, orgID))
 	if errors.Is(err, sql.ErrNoRows) {
 		s.ssoFail(c, http.StatusBadRequest, "Single sign-on was turned off for this organization.")
 		return
@@ -332,7 +332,8 @@ func (s *Server) ssoCallback(c *ctx) {
 	}
 	token := newToken()
 	var userID string
-	err = s.st.TxContext(c.Context(), func(tx *sql.Tx) error {
+	// The sign-in happens in the organization that set up the provider.
+	err = s.st.TxContext(store.WithScope(c.Context(), store.TenantScope(p.orgID)), func(tx *sql.Tx) error {
 		var err error
 		if userID, err = s.ssoUser(tx, p, email, claims.Name); err != nil {
 			return err
@@ -484,7 +485,7 @@ func (s *Server) ssoLogin(c *ctx, token string, persistent bool) (J, error) {
 	hash := hashToken(token)
 	var userID sql.NullString
 	var expires int64
-	err := s.st.DB.QueryRowContext(c.Context(), `SELECT user_id, expires FROM sso_logins WHERE response_hash=?`, hash).Scan(&userID, &expires)
+	err := c.db().QueryRowContext(c.Context(), `SELECT user_id, expires FROM sso_logins WHERE response_hash=?`, hash).Scan(&userID, &expires)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, invalid
 	}
@@ -492,14 +493,14 @@ func (s *Server) ssoLogin(c *ctx, token string, persistent bool) (J, error) {
 		return nil, err
 	}
 	// One use, whoever gets there first.
-	res, err := s.st.DB.ExecContext(c.Context(), `DELETE FROM sso_logins WHERE response_hash=?`, hash)
+	res, err := c.db().ExecContext(c.Context(), `DELETE FROM sso_logins WHERE response_hash=?`, hash)
 	if err != nil {
 		return nil, err
 	}
 	if n, _ := res.RowsAffected(); n == 0 || !userID.Valid || expires < s.now().Unix() {
 		return nil, invalid
 	}
-	if sso, err := isSSO(s.st.DB, userID.String); errors.Is(err, sql.ErrNoRows) || (err == nil && !sso) {
+	if sso, err := isSSO(c.db(), userID.String); errors.Is(err, sql.ErrNoRows) || (err == nil && !sso) {
 		return nil, invalid
 	} else if err != nil {
 		return nil, err
@@ -519,7 +520,7 @@ func (s *Server) ssoLogin(c *ctx, token string, persistent bool) (J, error) {
 	out["TwoFactor"] = 0
 	out["SSOBackupPasswordDisabled"] = false
 	var converted bool
-	if err := s.st.DB.QueryRowContext(c.Context(), `SELECT sso_converted FROM users WHERE id=?`, userID.String).Scan(&converted); err != nil {
+	if err := c.db().QueryRowContext(c.Context(), `SELECT sso_converted FROM users WHERE id=?`, userID.String).Scan(&converted); err != nil {
 		return nil, err
 	}
 	out["FirstLoginAfterConversion"] = converted

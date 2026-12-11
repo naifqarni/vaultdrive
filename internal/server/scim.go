@@ -81,12 +81,12 @@ func (c *ctx) scimBaseURL() string {
 
 func (s *Server) scimStatus(c *ctx, orgID string) (J, error) {
 	var enabled bool
-	err := s.st.DB.QueryRowContext(c.Context(), `SELECT enabled FROM scim_tokens WHERE org_id=?`, orgID).Scan(&enabled)
+	err := c.db().QueryRowContext(c.Context(), `SELECT enabled FROM scim_tokens WHERE org_id=?`, orgID).Scan(&enabled)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return nil, err
 	}
 	var users int64
-	if err := s.st.DB.QueryRowContext(c.Context(), `SELECT COUNT(*) FROM scim_users WHERE org_id=?`, orgID).Scan(&users); err != nil {
+	if err := c.db().QueryRowContext(c.Context(), `SELECT COUNT(*) FROM scim_users WHERE org_id=?`, orgID).Scan(&users); err != nil {
 		return nil, err
 	}
 	return J{"State": boolInt(enabled), "SCIMBaseURL": c.scimBaseURL(), "Users": users}, nil
@@ -108,7 +108,7 @@ func (s *Server) setScimToken(c *ctx, orgID, token string, proof srpProof) error
 		return errf(http.StatusUnprocessableEntity, codeInvalidValue, "The SCIM token is too short")
 	}
 	var provider int
-	if err := s.st.DB.QueryRowContext(c.Context(), `SELECT COUNT(*) FROM sso_providers WHERE org_id=?`, orgID).Scan(&provider); err != nil {
+	if err := c.db().QueryRowContext(c.Context(), `SELECT COUNT(*) FROM sso_providers WHERE org_id=?`, orgID).Scan(&provider); err != nil {
 		return err
 	}
 	if provider == 0 {
@@ -160,7 +160,7 @@ func (s *Server) updateOrgSCIM(c *ctx) (J, error) {
 	}
 	switch req.State {
 	case 0:
-		if _, err := s.st.DB.ExecContext(c.Context(), `UPDATE scim_tokens SET enabled=0 WHERE org_id=?`, org.id); err != nil {
+		if _, err := c.db().ExecContext(c.Context(), `UPDATE scim_tokens SET enabled=0 WHERE org_id=?`, org.id); err != nil {
 			return nil, err
 		}
 	case 1:
@@ -280,7 +280,7 @@ func (s *Server) scimAuth(c *ctx) (*scimCtx, error) {
 	hash := hashToken(token)
 	sc := &scimCtx{ctx: c, base: c.scimBaseURL()}
 	var stored string
-	err := s.st.DB.QueryRowContext(c.Context(), `SELECT t.org_id, t.token_hash, COALESCE(p.domain,'') FROM scim_tokens t
+	err := c.db().QueryRowContext(c.Context(), `SELECT t.org_id, t.token_hash, COALESCE(p.domain,'') FROM scim_tokens t
 		LEFT JOIN sso_providers p ON p.org_id=t.org_id WHERE t.token_hash=? AND t.enabled=1`, hash).Scan(&sc.orgID, &stored, &sc.domain)
 	if errors.Is(err, sql.ErrNoRows) || (err == nil && subtle.ConstantTimeCompare([]byte(stored), []byte(hash)) != 1) {
 		return nil, unauthorized

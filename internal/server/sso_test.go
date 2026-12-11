@@ -287,7 +287,7 @@ func TestSingleSignOn(t *testing.T) {
 	}
 	// The administrator's browser finds the copy waiting.
 	var waiting int
-	st.DB.QueryRow(`SELECT COUNT(*) FROM org_unprivatizations WHERE state=2 AND activation_token='activation'`).Scan(&waiting)
+	st.SystemQ("test").QueryRow(`SELECT COUNT(*) FROM org_unprivatizations WHERE state=2 AND activation_token='activation'`).Scan(&waiting)
 	if waiting != 1 {
 		t.Fatal("the organization's copy of the key was not kept")
 	}
@@ -321,7 +321,7 @@ func TestSingleSignOn(t *testing.T) {
 	carol.login("carol", "correct horse")
 	carol.ok("GET", "/core/v4/organizations", nil)
 	var carolOrg string
-	st.DB.QueryRow(`SELECT tenant_id FROM users WHERE name='carol'`).Scan(&carolOrg)
+	st.SystemQ("test").QueryRow(`SELECT tenant_id FROM users WHERE name='carol'`).Scan(&carolOrg)
 	admin.want(409, "PUT", "/api/organizations/"+carolOrg+"/sso", provider)
 	admin.ok("POST", "/api/users/"+sess["UserID"].(string)+"/suspend", nil)
 	_, loc = idp.signInAt(t, c.base, ssoChallenge(t, anon, "bob@acme.test"), bobClaims, nil)
@@ -350,7 +350,7 @@ func TestSingleSignOn(t *testing.T) {
 	admin.ok("DELETE", "/api/organizations/"+orgID+"/sso", nil)
 	admin.want(404, "DELETE", "/api/organizations/"+orgID+"/sso", nil)
 	var audited int
-	st.DB.QueryRow(`SELECT COUNT(*) FROM audit_events WHERE tenant_id=? AND action IN ('operator.org_sso','operator.org_sso_removed','sso.member_created')`, orgID).Scan(&audited)
+	st.SystemQ("test").QueryRow(`SELECT COUNT(*) FROM audit_events WHERE tenant_id=? AND action IN ('operator.org_sso','operator.org_sso_removed','sso.member_created')`, orgID).Scan(&audited)
 	if audited != 5 {
 		t.Fatalf("audit events: %d", audited)
 	}
@@ -359,7 +359,7 @@ func TestSingleSignOn(t *testing.T) {
 func countUsers(t *testing.T, st *store.Store) int {
 	t.Helper()
 	var n int
-	if err := st.DB.QueryRow(`SELECT COUNT(*) FROM users`).Scan(&n); err != nil {
+	if err := st.SystemQ("test").QueryRow(`SELECT COUNT(*) FROM users`).Scan(&n); err != nil {
 		t.Fatal(err)
 	}
 	return n

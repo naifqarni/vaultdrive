@@ -86,7 +86,7 @@ func (s *Server) putOrgSSO(c *ctx) (J, error) {
 	case clientID == "" || len(clientID) > 255 || len(req.ClientSecret) > 1024:
 		return nil, errf(http.StatusUnprocessableEntity, codeInvalidValue, "The client ID is required")
 	}
-	current, err := scanSSOProvider(s.st.DB.QueryRowContext(c.r.Context(), `SELECT `+ssoProviderColumns+` FROM sso_providers WHERE org_id=?`, org.id))
+	current, err := scanSSOProvider(c.db().QueryRowContext(c.r.Context(), `SELECT `+ssoProviderColumns+` FROM sso_providers WHERE org_id=?`, org.id))
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, errf(http.StatusUnprocessableEntity, codeNotAllowed, "Single sign-on is not set up for your organization. Ask the server's operator to set its email domain first")
 	}

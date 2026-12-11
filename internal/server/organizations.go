@@ -75,6 +75,7 @@ func (s *Server) orgOf(q querier, userID string) (orgMembership, error) {
 	if _, err := q.Exec(`UPDATE users SET tenant_id=guest_of WHERE id=? AND guest_of<>''`, userID); err != nil {
 		return m, err
 	}
+	tenantMoved(q)
 	return orgMembership{id: orgID, memberID: memberID, role: memberRoleAdmin, private: 1, owner: true, created: now, state: memberStateEnabled}, nil
 }
 
@@ -145,7 +146,7 @@ func (c *ctx) requireAnyOrgAdmin() (orgMembership, error) {
 	if !c.s.planEnabled() {
 		return orgMembership{}, errf(http.StatusUnprocessableEntity, codeNotAllowed, "Multi-user support is not enabled on this server")
 	}
-	m, err := c.s.orgOf(c.s.st.DB, c.userID)
+	m, err := c.s.orgOf(c.db(), c.userID)
 	if err != nil {
 		return m, err
 	}
@@ -187,13 +188,13 @@ func (s *Server) getOrganizationKeys(c *ctx) (J, error) {
 	if !s.planEnabled() {
 		return nil, errNotFound
 	}
-	m, err := s.orgOf(s.st.DB, c.userID)
+	m, err := s.orgOf(c.db(), c.userID)
 	if err != nil {
 		return nil, err
 	}
 	var pk, token, sig, fpSig, fpAddr sql.NullString
 	var passwordless int
-	if err := s.st.DB.QueryRow(`SELECT private_key, token, signature, passwordless, fingerprint_signature, fingerprint_signature_address
+	if err := c.db().QueryRow(`SELECT private_key, token, signature, passwordless, fingerprint_signature, fingerprint_signature_address
 		FROM organizations WHERE id=?`, m.id).Scan(&pk, &token, &sig, &passwordless, &fpSig, &fpAddr); err != nil {
 		return nil, err
 	}
@@ -219,7 +220,7 @@ func (s *Server) getOrganizationKeys(c *ctx) (J, error) {
 	// admin has their own copy, encrypted to one of their addresses.
 	var mToken, mSig, mSigAddr, mEncAddr sql.NullString
 	var state int
-	if err := s.st.DB.QueryRow(`SELECT org_key_token, org_key_signature, org_key_signature_address_id, org_key_encryption_address_id, org_key_state
+	if err := c.db().QueryRow(`SELECT org_key_token, org_key_signature, org_key_signature_address_id, org_key_encryption_address_id, org_key_state
 		FROM org_members WHERE id=?`, m.memberID).Scan(&mToken, &mSig, &mSigAddr, &mEncAddr, &state); err != nil {
 		return nil, err
 	}
@@ -241,12 +242,12 @@ func (s *Server) getOrganizationIdentity(c *ctx) (J, error) {
 	if !s.planEnabled() {
 		return nil, errNotFound
 	}
-	m, err := s.orgOf(s.st.DB, c.userID)
+	m, err := s.orgOf(c.db(), c.userID)
 	if err != nil {
 		return nil, err
 	}
 	var pk, fpSig, fpAddr sql.NullString
-	if err := s.st.DB.QueryRow(`SELECT private_key, fingerprint_signature, fingerprint_signature_address FROM organizations WHERE id=?`, m.id).
+	if err := c.db().QueryRow(`SELECT private_key, fingerprint_signature, fingerprint_signature_address FROM organizations WHERE id=?`, m.id).
 		Scan(&pk, &fpSig, &fpAddr); err != nil {
 		return nil, err
 	}
@@ -271,29 +272,29 @@ func armoredPublicKey(armored string) (string, error) {
 
 // organizationJSON is the Organization object of core/v4/organizations and
 // of core events.
-func (s *Server) organizationJSON(userID string) (J, error) {
-	m, err := s.orgOf(s.st.DB, userID)
+func (s *Server) organizationJSON(q querier, userID string) (J, error) {
+	m, err := s.orgOf(q, userID)
 	if err != nil {
 		return nil, err
 	}
-	p, err := s.orgPlan(s.st.DB, m.id)
+	p, err := s.orgPlan(q, m.id)
 	if err != nil {
 		return nil, err
 	}
 	var name string
 	var hasKey int
-	if err := s.st.DB.QueryRow(`SELECT name, private_key IS NOT NULL FROM organizations WHERE id=?`, m.id).Scan(&name, &hasKey); err != nil {
+	if err := q.QueryRow(`SELECT name, private_key IS NOT NULL FROM organizations WHERE id=?`, m.id).Scan(&name, &hasKey); err != nil {
 		return nil, err
 	}
 	var members, addresses, assigned int64
-	if err := s.st.DB.QueryRow(`SELECT COUNT(*), COALESCE(SUM(u.max_space),0) FROM org_members m LEFT JOIN users u ON u.id=m.user_id
+	if err := q.QueryRow(`SELECT COUNT(*), COALESCE(SUM(u.max_space),0) FROM org_members m LEFT JOIN users u ON u.id=m.user_id
 		WHERE m.org_id=?`, m.id).Scan(&members, &assigned); err != nil {
 		return nil, err
 	}
-	if err := s.st.DB.QueryRow(`SELECT COUNT(*) FROM addresses a JOIN org_members m ON m.user_id=a.user_id WHERE m.org_id=?`, m.id).Scan(&addresses); err != nil {
+	if err := q.QueryRow(`SELECT COUNT(*) FROM addresses a JOIN org_members m ON m.user_id=a.user_id WHERE m.org_id=?`, m.id).Scan(&addresses); err != nil {
 		return nil, err
 	}
-	used, err := s.orgUsedSpace(m.id)
+	used, err := s.orgUsedSpace(q, m.id)
 	if err != nil {
 		return nil, err
 	}
@@ -317,9 +318,9 @@ func (s *Server) organizationJSON(userID string) (J, error) {
 }
 
 // orgUsedSpace is the storage used by all members of an organization.
-func (s *Server) orgUsedSpace(orgID string) (int64, error) {
+func (s *Server) orgUsedSpace(q querier, orgID string) (int64, error) {
 	var n int64
-	err := s.st.DB.QueryRow(`SELECT COALESCE(SUM(b.size),0) FROM blocks b JOIN volumes v ON v.id=b.volume_id
+	err := q.QueryRow(`SELECT COALESCE(SUM(b.size),0) FROM blocks b JOIN volumes v ON v.id=b.volume_id
 		JOIN org_members m ON m.user_id=v.user_id WHERE m.org_id=? AND b.uploaded=1`, orgID).Scan(&n)
 	return n, err
 }
@@ -328,7 +329,7 @@ func (s *Server) getOrganization(c *ctx) (J, error) {
 	if !s.planEnabled() {
 		return s.singleUserOrganization(c)
 	}
-	o, err := s.organizationJSON(c.userID)
+	o, err := s.organizationJSON(c.db(), c.userID)
 	if err != nil {
 		return nil, err
 	}
@@ -339,10 +340,10 @@ func (s *Server) getOrganization(c *ctx) (J, error) {
 // when plans are off: no members, domains or organization keys.
 func (s *Server) singleUserOrganization(c *ctx) (J, error) {
 	var maxSpace int64
-	if err := s.st.DB.QueryRow(`SELECT max_space FROM users WHERE id=?`, c.userID).Scan(&maxSpace); err != nil {
+	if err := c.db().QueryRow(`SELECT max_space FROM users WHERE id=?`, c.userID).Scan(&maxSpace); err != nil {
 		return nil, err
 	}
-	used, err := s.usedSpace(s.st.DB, c.userID)
+	used, err := s.usedSpace(c.db(), c.userID)
 	if err != nil {
 		return nil, err
 	}
@@ -367,10 +368,10 @@ func (s *Server) setOrganizationName(c *ctx) (J, error) {
 	if err != nil {
 		return nil, err
 	}
-	if _, err := s.st.DB.Exec(`UPDATE organizations SET name=? WHERE id=?`, name, m.id); err != nil {
+	if _, err := c.db().Exec(`UPDATE organizations SET name=? WHERE id=?`, name, m.id); err != nil {
 		return nil, err
 	}
-	if err := s.notifyOrg(s.st.DB, m.id); err != nil {
+	if err := s.notifyOrg(c.db(), m.id); err != nil {
 		return nil, err
 	}
 	return s.getOrganization(c)
@@ -439,7 +440,7 @@ func (s *Server) getOrganizationSettings(c *ctx) (J, error) {
 	if !s.planEnabled() {
 		return J{"LogoID": nil, "AllowedProducts": []string{}}, nil
 	}
-	m, err := s.orgOf(s.st.DB, c.userID)
+	m, err := s.orgOf(c.db(), c.userID)
 	if err != nil {
 		return nil, err
 	}

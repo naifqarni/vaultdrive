@@ -45,7 +45,7 @@ func newOrgWithMembers(t *testing.T) (alice, bob, carol, mallory *client, st *st
 	t.Helper()
 	alice, st = newAliceWith(t, server.Config{})
 	alice.ok("GET", "/core/v4/organizations", nil)
-	if err := st.DB.QueryRow(`SELECT org_id FROM org_members WHERE user_id=(SELECT id FROM users WHERE name='alice')`).Scan(&orgID); err != nil {
+	if err := st.SystemQ("test").QueryRow(`SELECT org_id FROM org_members WHERE user_id=(SELECT id FROM users WHERE name='alice')`).Scan(&orgID); err != nil {
 		t.Fatal(err)
 	}
 	join := func(name string, role int) *client {
@@ -54,7 +54,7 @@ func newOrgWithMembers(t *testing.T) (alice, bob, carol, mallory *client, st *st
 			t.Fatal(err)
 		}
 		if role != 0 {
-			if _, err := st.DB.Exec(`INSERT INTO org_members(id,org_id,user_id,role,private,created) VALUES(?,?,?,?,1,1)`, "m-"+name, orgID, id, role); err != nil {
+			if _, err := st.SystemQ("test").Exec(`INSERT INTO org_members(id,org_id,user_id,role,private,created) VALUES(?,?,?,?,1,1)`, "m-"+name, orgID, id, role); err != nil {
 				t.Fatal(err)
 			}
 		}
@@ -188,7 +188,7 @@ func TestOrganizationSharedDrive(t *testing.T) {
 	joinDrive(alice, "alice@example.test", share, bob, "bob@example.test", 22)
 	joinDrive(bob, "bob@example.test", opsShare, carol, "carol@example.test", 22)
 	var bobID string
-	st.DB.QueryRow(`SELECT id FROM users WHERE name='bob'`).Scan(&bobID)
+	st.SystemQ("test").QueryRow(`SELECT id FROM users WHERE name='bob'`).Scan(&bobID)
 	alice.ok("PUT", "/core/v4/users/unlock", alice.proof("correct horse"))
 	alice.refused("DELETE", "/core/v4/members/m-bob", nil, 422, 2011)
 	if got := orgVolumeNames(bob, "/drive/organization/volumes"); len(got) != 2 {
@@ -209,14 +209,14 @@ func TestOrganizationSharedDrive(t *testing.T) {
 	}
 	alice.folder(ops, bobDrive["Share"].(J)["LinkID"].(string), "runbooks")
 	var left int
-	st.DB.QueryRow(`SELECT COUNT(*) FROM members m JOIN shares s ON s.id=m.share_id JOIN volumes v ON v.id=s.volume_id
+	st.SystemQ("test").QueryRow(`SELECT COUNT(*) FROM members m JOIN shares s ON s.id=m.share_id JOIN volumes v ON v.id=s.volume_id
 		WHERE v.org_id=? AND m.user_id=?`, orgID, bobID).Scan(&left)
 	if left != 0 {
 		t.Fatalf("bob is still a member of %d shared drives", left)
 	}
 	bob.refused("GET", "/drive/volumes/"+ops, nil, 401, 401) // his account is closed
 	var holder, tenant string
-	st.DB.QueryRow(`SELECT u.name, v.tenant_id FROM volumes v JOIN users u ON u.id=v.user_id WHERE v.id=?`, ops).Scan(&holder, &tenant)
+	st.SystemQ("test").QueryRow(`SELECT u.name, v.tenant_id FROM volumes v JOIN users u ON u.id=v.user_id WHERE v.id=?`, ops).Scan(&holder, &tenant)
 	if holder != "alice" || tenant != orgID {
 		t.Fatalf("the handed-over drive is held by %q in %q", holder, tenant)
 	}
@@ -281,7 +281,7 @@ func TestOrganizationSharedDriveRenameAndDelete(t *testing.T) {
 		t.Fatalf("alice's drives after bob's rename: %v", got)
 	}
 	var acts int
-	st.DB.QueryRow(`SELECT COUNT(*) FROM activity WHERE volume_id=? AND action='rename'`, drive).Scan(&acts)
+	st.SystemQ("test").QueryRow(`SELECT COUNT(*) FROM activity WHERE volume_id=? AND action='rename'`, drive).Scan(&acts)
 	if acts != 1 {
 		t.Fatalf("rename activities: %d", acts)
 	}
@@ -324,14 +324,14 @@ func TestOrganizationSharedDriveRenameAndDelete(t *testing.T) {
 		t.Fatalf("administrator's list after the delete: %v", got)
 	}
 	var links, members, blocks int
-	st.DB.QueryRow(`SELECT COUNT(*) FROM links WHERE volume_id=?`, drive).Scan(&links)
-	st.DB.QueryRow(`SELECT COUNT(*) FROM members WHERE share_id=?`, share).Scan(&members)
-	st.DB.QueryRow(`SELECT COUNT(*) FROM blocks WHERE revision_id=''`).Scan(&blocks)
+	st.SystemQ("test").QueryRow(`SELECT COUNT(*) FROM links WHERE volume_id=?`, drive).Scan(&links)
+	st.SystemQ("test").QueryRow(`SELECT COUNT(*) FROM members WHERE share_id=?`, share).Scan(&members)
+	st.SystemQ("test").QueryRow(`SELECT COUNT(*) FROM blocks WHERE revision_id=''`).Scan(&blocks)
 	if links != 0 || members != 0 || blocks != 0 {
 		t.Fatalf("left behind: %d links, %d members, %d blocks", links, members, blocks)
 	}
 	var allowance int64
-	st.DB.QueryRow(`SELECT COALESCE(SUM(max_space),0) FROM volumes WHERE org_id=? AND state=1`, orgID).Scan(&allowance)
+	st.SystemQ("test").QueryRow(`SELECT COALESCE(SUM(max_space),0) FROM volumes WHERE org_id=? AND state=1`, orgID).Scan(&allowance)
 	if allowance != 1000 {
 		t.Fatalf("allowance still taken by the organization's drives: %d", allowance)
 	}

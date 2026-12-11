@@ -261,13 +261,13 @@ func (s *Server) listUserInvitations(c *ctx) (J, error) {
 	if !s.planEnabled() {
 		return J{"UserInvitations": []J{}}, nil
 	}
-	rows, err := s.pendingInvitations(s.st.DB, c.userID, "")
+	rows, err := s.pendingInvitations(c.db(), c.userID, "")
 	if err != nil {
 		return nil, err
 	}
 	out := []J{}
 	for _, r := range rows {
-		j, err := s.invitationJSON(s.st.DB, c.userID, r)
+		j, err := s.invitationJSON(c.db(), c.userID, r)
 		if err != nil {
 			return nil, err
 		}
@@ -291,11 +291,11 @@ func (s *Server) oneInvitation(q querier, c *ctx) (invitationRow, error) {
 }
 
 func (s *Server) getUserInvitation(c *ctx) (J, error) {
-	r, err := s.oneInvitation(s.st.DB, c)
+	r, err := s.oneInvitation(c.db(), c)
 	if err != nil {
 		return nil, err
 	}
-	j, err := s.invitationJSON(s.st.DB, c.userID, r)
+	j, err := s.invitationJSON(c.db(), c.userID, r)
 	if err != nil {
 		return nil, err
 	}
@@ -354,6 +354,8 @@ func (s *Server) acceptUserInvitation(c *ctx) (J, error) {
 	if err != nil {
 		return nil, err
 	}
+	// The caller's tenant is now the organization joined.
+	tenantMoved(c.db())
 	return J{}, nil
 }
 
@@ -477,11 +479,11 @@ func (s *Server) ownUnpriv(c *ctx) (orgMembership, unprivRow, error) {
 	if !s.planEnabled() {
 		return orgMembership{}, unprivRow{}, errNotFound
 	}
-	m, err := s.orgOf(s.st.DB, c.userID)
+	m, err := s.orgOf(c.db(), c.userID)
 	if err != nil {
 		return m, unprivRow{}, err
 	}
-	u, ok, err := getUnpriv(s.st.DB, m.memberID)
+	u, ok, err := getUnpriv(c.db(), m.memberID)
 	if err == nil && !ok {
 		err = errf(http.StatusUnprocessableEntity, codeNotExists, "No request to manage your keys")
 	}
@@ -501,7 +503,7 @@ func (s *Server) getOwnUnprivatization(c *ctx) (J, error) {
 		}, nil
 	}
 	var orgKey, fpSig sql.NullString
-	s.st.DB.QueryRow(`SELECT private_key, fingerprint_signature FROM organizations WHERE id=?`, m.id).Scan(&orgKey, &fpSig)
+	c.db().QueryRow(`SELECT private_key, fingerprint_signature FROM organizations WHERE id=?`, m.id).Scan(&orgKey, &fpSig)
 	var pub any
 	if orgKey.Valid {
 		if p, err := armoredPublicKey(orgKey.String); err == nil {
@@ -851,14 +853,14 @@ func (s *Server) authAsMember(c *ctx) (J, error) {
 	if err != nil {
 		return nil, err
 	}
-	if _, err := s.st.DB.Exec(`UPDATE session_info SET parent_uid=? WHERE uid=?`, c.uid, uid); err != nil {
+	if _, err := c.db().Exec(`UPDATE session_info SET parent_uid=? WHERE uid=?`, c.uid, uid); err != nil {
 		return nil, err
 	}
-	if _, err := s.st.DB.Exec(`UPDATE sessions SET created=COALESCE((SELECT created FROM sessions WHERE uid=?1), created) WHERE uid=?2`, c.uid, uid); err != nil {
+	if _, err := c.db().Exec(`UPDATE sessions SET created=COALESCE((SELECT created FROM sessions WHERE uid=?1), created) WHERE uid=?2`, c.uid, uid); err != nil {
 		return nil, err
 	}
 	if req.Unlock {
-		if _, err := s.st.DB.Exec(`UPDATE session_info SET scope_until=? WHERE uid=?`, time.Now().Add(passwordScopeTTL).Unix(), uid); err != nil {
+		if _, err := c.db().Exec(`UPDATE session_info SET scope_until=? WHERE uid=?`, time.Now().Add(passwordScopeTTL).Unix(), uid); err != nil {
 			return nil, err
 		}
 	}
@@ -888,7 +890,7 @@ func (s *Server) searchMembersSummary(c *ctx) (J, error) {
 		limit = n
 	}
 	pattern := "%" + strings.NewReplacer(`\`, `\\`, "%", `\%`, "_", `\_`).Replace(q) + "%"
-	rows, err := s.st.DB.Query(`SELECT m.id, COALESCE(NULLIF(u.display_name,''), u.name), a.email FROM org_members m
+	rows, err := c.db().Query(`SELECT m.id, COALESCE(NULLIF(u.display_name,''), u.name), a.email FROM org_members m
 		JOIN users u ON u.id=m.user_id JOIN addresses a ON a.user_id=m.user_id
 		WHERE m.org_id=? AND (lower(a.email) LIKE ? ESCAPE '\' OR lower(COALESCE(u.display_name,'')) LIKE ? ESCAPE '\')
 		ORDER BY a.email LIMIT ?`, org.id, pattern, pattern, limit)
@@ -924,7 +926,7 @@ func (s *Server) orgKeyDemotions(c *ctx) (J, error) {
 	}
 	for _, id := range req.MemberIDs {
 		var n int
-		s.st.DB.QueryRow(`SELECT COUNT(*) FROM org_members WHERE id=? AND org_id=?`, id, org.id).Scan(&n)
+		c.db().QueryRow(`SELECT COUNT(*) FROM org_members WHERE id=? AND org_id=?`, id, org.id).Scan(&n)
 		if n == 0 {
 			return nil, errf(http.StatusUnprocessableEntity, codeNotExists, "Member not found")
 		}
@@ -1133,12 +1135,12 @@ func (s *Server) getOrganizationLogo(c *ctx) ([]byte, error) {
 	if !s.planEnabled() {
 		return nil, errNotFound
 	}
-	org, err := s.orgOf(s.st.DB, c.userID)
+	org, err := s.orgOf(c.db(), c.userID)
 	if err != nil {
 		return nil, err
 	}
 	var img []byte
-	err = s.st.DB.QueryRow(`SELECT logo FROM organizations WHERE id=? AND logo_id=? AND logo IS NOT NULL`, org.id, c.r.PathValue("logoId")).Scan(&img)
+	err = c.db().QueryRow(`SELECT logo FROM organizations WHERE id=? AND logo_id=? AND logo IS NOT NULL`, org.id, c.r.PathValue("logoId")).Scan(&img)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, errNotFound
 	}

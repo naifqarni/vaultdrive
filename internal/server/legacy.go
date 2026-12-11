@@ -32,7 +32,7 @@ func (s *Server) legacyRoutes() {
 func (s *Server) viaShare(h handler) handler {
 	return func(c *ctx) (J, error) {
 		var volumeID string
-		err := s.st.DB.QueryRow(`SELECT volume_id FROM shares WHERE id=?`, c.r.PathValue("shareID")).Scan(&volumeID)
+		err := c.db().QueryRow(`SELECT volume_id FROM shares WHERE id=?`, c.r.PathValue("shareID")).Scan(&volumeID)
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil, errNotFound
 		}
@@ -136,15 +136,15 @@ func (s *Server) legacyGetLink(c *ctx) (J, error) {
 	if err != nil {
 		return nil, err
 	}
-	l, err := a.link(s.st.DB, c.r.PathValue("linkID"), permRead)
+	l, err := a.link(c.db(), c.r.PathValue("linkID"), permRead)
 	if err != nil {
 		return nil, err
 	}
-	email, err := s.ownerEmail(a.volumeID)
+	email, err := s.ownerEmail(c.db(), a.volumeID)
 	if err != nil {
 		return nil, err
 	}
-	j, err := s.legacyLinkJSON(s.st.DB, a, l, email)
+	j, err := s.legacyLinkJSON(c.db(), a, l, email)
 	if err != nil {
 		return nil, err
 	}
@@ -162,20 +162,20 @@ func (s *Server) legacyFetchMetadata(c *ctx) (J, error) {
 	if err != nil {
 		return nil, err
 	}
-	email, err := s.ownerEmail(a.volumeID)
+	email, err := s.ownerEmail(c.db(), a.volumeID)
 	if err != nil {
 		return nil, err
 	}
 	out := []J{}
 	for _, id := range ids {
-		l, err := a.link(s.st.DB, id, permRead)
+		l, err := a.link(c.db(), id, permRead)
 		if errors.Is(err, errNotFound) {
 			continue
 		}
 		if err != nil {
 			return nil, err
 		}
-		j, err := s.legacyLinkJSON(s.st.DB, a, l, email)
+		j, err := s.legacyLinkJSON(c.db(), a, l, email)
 		if err != nil {
 			return nil, err
 		}
@@ -195,7 +195,7 @@ func (s *Server) legacyChildren(c *ctx) (J, error) {
 	if err != nil {
 		return nil, err
 	}
-	parent, err := a.link(s.st.DB, c.r.PathValue("linkID"), permRead)
+	parent, err := a.link(c.db(), c.r.PathValue("linkID"), permRead)
 	if err != nil {
 		return nil, err
 	}
@@ -226,7 +226,7 @@ func (s *Server) legacyChildren(c *ctx) (J, error) {
 	if q.Get("Desc") == "1" {
 		dir = "DESC"
 	}
-	rows, err := s.st.DB.Query(`SELECT `+linkCols+` FROM links WHERE `+where+` ORDER BY `+order+` `+dir+`, seq `+dir+` LIMIT ? OFFSET ?`,
+	rows, err := c.db().Query(`SELECT `+linkCols+` FROM links WHERE `+where+` ORDER BY `+order+` `+dir+`, seq `+dir+` LIMIT ? OFFSET ?`,
 		a.volumeID, parent.ID, size, page*size)
 	if err != nil {
 		return nil, err
@@ -244,13 +244,13 @@ func (s *Server) legacyChildren(c *ctx) (J, error) {
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
-	email, err := s.ownerEmail(a.volumeID)
+	email, err := s.ownerEmail(c.db(), a.volumeID)
 	if err != nil {
 		return nil, err
 	}
 	out := []J{}
 	for _, l := range links {
-		j, err := s.legacyLinkJSON(s.st.DB, a, l, email)
+		j, err := s.legacyLinkJSON(c.db(), a, l, email)
 		if err != nil {
 			return nil, err
 		}
@@ -289,11 +289,11 @@ func (s *Server) legacyDeleteChildren(c *ctx) (J, error) {
 // legacyThumbnail hands out a download URL for a revision's thumbnail of the
 // requested Type (1 by default).
 func (s *Server) legacyThumbnail(c *ctx) (J, error) {
-	_, l, err := c.fileLink(s.st.DB, permRead)
+	_, l, err := c.fileLink(c.db(), permRead)
 	if err != nil {
 		return nil, err
 	}
-	rev, err := getRevision(s.st.DB, l.ID, c.r.PathValue("revisionID"))
+	rev, err := getRevision(c.db(), l.ID, c.r.PathValue("revisionID"))
 	if err != nil {
 		return nil, err
 	}
@@ -302,7 +302,7 @@ func (s *Server) legacyThumbnail(c *ctx) (J, error) {
 		typ = 1
 	}
 	var id string
-	err = s.st.DB.QueryRow(`SELECT id FROM blocks WHERE revision_id=? AND kind=1 AND idx=? AND uploaded=1`, rev.ID, typ).Scan(&id)
+	err = c.db().QueryRow(`SELECT id FROM blocks WHERE revision_id=? AND kind=1 AND idx=? AND uploaded=1`, rev.ID, typ).Scan(&id)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, errNotFound
 	}
@@ -322,12 +322,12 @@ func (s *Server) contextShare(c *ctx) (J, error) {
 		return nil, err
 	}
 	linkID := c.r.PathValue("linkID")
-	if err := a.need(s.st.DB, linkID, permRead); err != nil {
+	if err := a.need(c.db(), linkID, permRead); err != nil {
 		return nil, err
 	}
 	if a.owner {
 		var shareID string
-		if err := s.st.DB.QueryRow(`SELECT share_id FROM volumes WHERE id=?`, a.volumeID).Scan(&shareID); err != nil {
+		if err := c.db().QueryRow(`SELECT share_id FROM volumes WHERE id=?`, a.volumeID).Scan(&shareID); err != nil {
 			return nil, err
 		}
 		return J{"ContextShareID": shareID}, nil
@@ -336,13 +336,13 @@ func (s *Server) contextShare(c *ctx) (J, error) {
 	for cur, depth := linkID, 0; cur != "" && depth < 1000; depth++ {
 		if a.roots[cur] != 0 {
 			var shareID string
-			if err := s.st.DB.QueryRow(`SELECT s.id FROM shares s JOIN members m ON m.share_id=s.id
+			if err := c.db().QueryRow(`SELECT s.id FROM shares s JOIN members m ON m.share_id=s.id
 				WHERE s.volume_id=? AND s.link_id=? AND m.user_id=? LIMIT 1`, a.volumeID, cur, a.userID).Scan(&shareID); err == nil {
 				best = shareID
 			}
 		}
 		var parent sql.NullString
-		if err := s.st.DB.QueryRow(`SELECT parent_id FROM links WHERE volume_id=? AND id=?`, a.volumeID, cur).Scan(&parent); err != nil {
+		if err := c.db().QueryRow(`SELECT parent_id FROM links WHERE volume_id=? AND id=?`, a.volumeID, cur).Scan(&parent); err != nil {
 			return nil, err
 		}
 		cur = parent.String

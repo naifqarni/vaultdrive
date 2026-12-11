@@ -96,8 +96,8 @@ func (s *Server) latestUserEvent(userID string) (string, error) {
 // records a user event when it differs. Used space changes through uploads,
 // deletes, copies and restores, and account settings change the User object;
 // comparing here catches all of them without hooking every write.
-func (s *Server) checkUserChanged(userID string) error {
-	u, err := s.userJSON(userID)
+func (s *Server) checkUserChanged(q store.Q, userID string) error {
+	u, err := s.userJSON(q, userID)
 	if err != nil {
 		return err
 	}
@@ -111,10 +111,10 @@ func (s *Server) checkUserChanged(userID string) error {
 	// transaction takes the database's write lock and every poll would
 	// queue behind every write.
 	var seen string
-	if err := s.st.DB.QueryRow(`SELECT hash FROM user_snapshots WHERE user_id=?`, userID).Scan(&seen); err == nil && seen == hash {
+	if err := q.QueryRow(`SELECT hash FROM user_snapshots WHERE user_id=?`, userID).Scan(&seen); err == nil && seen == hash {
 		return nil
 	}
-	return s.st.TxContext(store.WithLocks(context.Background(), "user:"+userID), func(tx *sql.Tx) error {
+	return s.st.TxContext(store.WithLocks(context.WithoutCancel(q.Context()), "user:"+userID), func(tx *sql.Tx) error {
 		var old string
 		err := tx.QueryRow(`SELECT hash FROM user_snapshots WHERE user_id=?`, userID).Scan(&old)
 		if errors.Is(err, sql.ErrNoRows) {
@@ -133,7 +133,7 @@ func (s *Server) checkUserChanged(userID string) error {
 }
 
 func (s *Server) coreLatestEvent(c *ctx) (J, error) {
-	if err := s.checkUserChanged(c.userID); err != nil {
+	if err := s.checkUserChanged(c.db(), c.userID); err != nil {
 		return nil, err
 	}
 	id, err := s.latestUserEvent(c.userID)
@@ -157,10 +157,10 @@ func (s *Server) coreEvents(c *ctx) (J, error) {
 		// A cursor this server never issued: the client reloads everything.
 		return J{"EventID": latest, "More": 0, "Refresh": refreshAll}, nil
 	}
-	if err := s.checkUserChanged(c.userID); err != nil {
+	if err := s.checkUserChanged(c.db(), c.userID); err != nil {
 		return nil, err
 	}
-	rows, err := s.st.DB.Query(`SELECT id, kind, target FROM user_events WHERE user_id=? AND id>? ORDER BY id LIMIT ?`,
+	rows, err := c.db().Query(`SELECT id, kind, target FROM user_events WHERE user_id=? AND id>? ORDER BY id LIMIT ?`,
 		c.userID, since, coreEventsPage+1)
 	if err != nil {
 		return nil, err
@@ -204,7 +204,7 @@ func (s *Server) coreEvents(c *ctx) (J, error) {
 	}
 	res := J{"EventID": strconv.FormatInt(last, 10), "More": more, "Refresh": 0}
 	if kinds[userEventUser] {
-		u, err := s.userJSON(c.userID)
+		u, err := s.userJSON(c.db(), c.userID)
 		if err != nil {
 			return nil, err
 		}
@@ -214,7 +214,7 @@ func (s *Server) coreEvents(c *ctx) (J, error) {
 		res["ProductUsedSpace"] = u["ProductUsedSpace"]
 	}
 	if kinds[userEventOrg] && s.planEnabled() {
-		o, err := s.organizationJSON(c.userID)
+		o, err := s.organizationJSON(c.db(), c.userID)
 		if err != nil {
 			return nil, err
 		}
@@ -236,7 +236,7 @@ func (s *Server) coreEvents(c *ctx) (J, error) {
 		}
 	}
 	if len(calTargets) > 0 {
-		if err := s.calendarCoreEvents(s.st.DB, c.userID, calTargets, res); err != nil {
+		if err := s.calendarCoreEvents(c.db(), c.userID, calTargets, res); err != nil {
 			return nil, err
 		}
 	}
