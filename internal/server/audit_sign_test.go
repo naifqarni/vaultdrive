@@ -761,7 +761,7 @@ func TestAuditIntegrityAcceptRollback(t *testing.T) {
 	o.exec(t, `DELETE FROM audit_events WHERE tenant_id=? AND seq>?`, o.org, old.Seq)
 	o.exec(t, `UPDATE audit_chain_heads SET seq=?, hash=?, signed_seq=?, signed_hash=?, signed_time=?, key_id=?, signature=? WHERE tenant_id=?`,
 		old.Seq, old.Hash, old.Seq, old.Hash, old.Time, old.KeyID, old.Signature, o.org)
-	restarted, err := server.New(testConfig(t, server.Config{DataDir: dir, AuditSigningKey: o.keyPath, AuditAcceptRollback: " , " + o.org + ":" + itoa(old.Seq) + ",nobody:0"}), o.st)
+	restarted, err := server.New(testConfig(t, server.Config{DataDir: dir, AuditSigningKey: o.keyPath, AuditAcceptRollback: " , " + o.org + ":" + itoa(old.Seq) + ":" + itoa(old.Seq+1) + ",nobody:0:0"}), o.st)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -779,13 +779,13 @@ func TestAuditIntegrityAcceptRollback(t *testing.T) {
 	// Starting again with the same setting accepts nothing more, a setting
 	// naming another end accepts nothing, and one without the seq stops
 	// the server.
-	for _, setting := range []string{o.org + ":" + itoa(old.Seq), o.org + ":" + itoa(old.Seq+7)} {
+	for _, setting := range []string{o.org + ":" + itoa(old.Seq) + ":" + itoa(old.Seq+1), o.org + ":" + itoa(old.Seq+7) + ":1"} {
 		if _, err := server.New(testConfig(t, server.Config{DataDir: dir, AuditSigningKey: o.keyPath, AuditAcceptRollback: setting}), o.st); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if _, err := server.New(testConfig(t, server.Config{DataDir: dir, AuditSigningKey: o.keyPath, AuditAcceptRollback: o.org}), o.st); err == nil {
-		t.Fatal("a setting without the seq")
+	if _, err := server.New(testConfig(t, server.Config{DataDir: dir, AuditSigningKey: o.keyPath, AuditAcceptRollback: o.org + ":" + itoa(old.Seq)}), o.st); err == nil {
+		t.Fatal("a setting without the signed seq")
 	}
 	if n := countRows(t, o.st, `SELECT COUNT(*) FROM audit_events WHERE action='audit.rollback_accepted'`); n != 1 {
 		t.Fatalf("%d acceptances", n)
@@ -815,7 +815,7 @@ func TestAuditIntegrityAcceptRollbackCases(t *testing.T) {
 	other.SignAuditHeads(ctx)
 	stored := w + 2
 	restarted, err := server.New(testConfig(t, server.Config{DataDir: dir, AuditSigningKey: o.keyPath,
-		AuditAcceptRollback: o.org + ":" + itoa(stored) + ",lost:0"}), o.st)
+		AuditAcceptRollback: o.org + ":" + itoa(stored) + ":" + itoa(w) + ",lost:0:1"}), o.st)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -886,9 +886,21 @@ func TestAuditIntegrityUpgrade(t *testing.T) {
 	if ok, problems, _ := o.srv.CheckAudit("up"); !ok {
 		t.Fatalf("before adoption: %v", problems)
 	}
-	if n := o.sign(t); n != 1 {
-		t.Fatalf("adopted %d", n)
+	// This server went through every chain already: an unsigned start
+	// that turns up now was not left by an upgrade.
+	if n := o.sign(t); n != 0 {
+		t.Fatalf("adopted %d after the adoption", n)
 	}
+	// The server of the upgrade, starting with signing for the first time,
+	// adopts it.
+	srv, err := server.New(testConfig(t, server.Config{DataDir: t.TempDir(), AuditSigningKey: o.keyPath, Now: o.now, AuditRetention: 24 * time.Hour}), o.st)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n, err := srv.SignAuditHeads(ctx); n != 1 || err != nil {
+		t.Fatalf("adopted %d: %v", n, err)
+	}
+	o.srv = srv
 	o.srv.CheckpointAudit(ctx, 0)
 	for _, days := range []int{0, 2, 40} {
 		o.clock.Store(base.Add(time.Duration(days) * 24 * time.Hour).Unix())
@@ -902,5 +914,137 @@ func TestAuditIntegrityUpgrade(t *testing.T) {
 	}
 	if n := countRows(t, o.st, `SELECT COUNT(*) FROM audit_events WHERE tenant_id='up' AND action='legacy'`); n != 0 {
 		t.Fatalf("%d legacy events left", n)
+	}
+}
+
+// Erasing a signed log and leaving an unsigned start in its place, as if
+// retention from before signing had removed it, is caught: by the server
+// that saw it signed, by another server sharing the database (which saw the
+// signed head too and will not adopt it), and by a signed head kept
+// elsewhere, even on a server with no record at all.
+func TestAuditIntegrityUnsignedStartAfterSigning(t *testing.T) {
+	o := newAuditOrg(t, server.Config{})
+	ctx := context.Background()
+	b, err := server.New(testConfig(t, server.Config{DataDir: t.TempDir(), AuditSigningKey: o.keyPath}), o.st)
+	if err != nil {
+		t.Fatal(err)
+	}
+	kept := o.head(t)
+	o.srv.CheckpointAudit(ctx, 0)
+	b.SignAuditHeads(ctx) // B sees the signed head
+	o.exec(t, `DELETE FROM audit_events WHERE tenant_id=?`, o.org)
+	o.exec(t, `DELETE FROM audit_checkpoints WHERE tenant_id=?`, o.org)
+	o.exec(t, `UPDATE audit_chain_heads SET pruned_seq=?, pruned_hash=?, anchor_cutoff=0, anchor_time=0, anchor_key_id='', anchor_signature='',
+		signed_seq=0, signed_hash='', signed_time=0, key_id='', signature='' WHERE tenant_id=?`, kept.Seq, kept.Hash, o.org)
+	mustFail(t, o.check(), "cut off")
+	if n, _ := b.SignAuditHeads(ctx); n != 0 {
+		t.Fatal("B adopted an erased log")
+	}
+	if ok, problems, _ := b.CheckAudit(o.org); ok || !strings.Contains(strings.Join(problems, ";"), "cut off") {
+		t.Fatalf("B's check: %v", problems)
+	}
+	fresh, err := server.New(testConfig(t, server.Config{DataDir: t.TempDir(), AuditSigningKey: o.keyPath}), o.st)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ok, problems, _ := fresh.CheckAudit(o.org, kept); ok || !strings.Contains(strings.Join(problems, ";"), "cut off") {
+		t.Fatalf("against the kept head: %v", problems)
+	}
+}
+
+// An older signed head copied back over the chain, with the events after
+// it rewritten, is refused by every server that saw the newer one signed.
+func TestAuditIntegrityOlderSignedHeadReplayed(t *testing.T) {
+	o := newAuditOrg(t, server.Config{})
+	ctx := context.Background()
+	b, err := server.New(testConfig(t, server.Config{DataDir: t.TempDir(), AuditSigningKey: o.keyPath}), o.st)
+	if err != nil {
+		t.Fatal(err)
+	}
+	old := o.head(t)
+	o.add(t)
+	o.sign(t)
+	b.SignAuditHeads(ctx) // B sees the newer head, which A signed
+	o.exec(t, `DELETE FROM audit_events WHERE tenant_id=? AND seq>?`, o.org, old.Seq)
+	o.exec(t, `UPDATE audit_chain_heads SET seq=?, hash=?, signed_seq=?, signed_hash=?, signed_time=?, key_id=?, signature=? WHERE tenant_id=?`,
+		old.Seq, old.Hash, old.Seq, old.Hash, old.Time, old.KeyID, old.Signature, o.org)
+	if err := o.srv.AppendAuditAt(o.org, 1, "member.delete"); err != nil {
+		t.Fatal(err)
+	}
+	if n, _ := b.SignAuditHeads(ctx); n != 0 {
+		t.Fatal("B signed over a replayed head")
+	}
+	if ok, problems, _ := b.CheckAudit(o.org); ok || !strings.Contains(strings.Join(problems, ";"), "rolled back") {
+		t.Fatalf("B's check: %v", problems)
+	}
+}
+
+// A checkpoint kept beyond where the stored log now ends shows the cut,
+// even on a server with no record of its own.
+func TestAuditIntegrityCheckpointBeyondHead(t *testing.T) {
+	o := newAuditOrg(t, server.Config{})
+	old := o.head(t)
+	o.add(t)
+	o.sign(t)
+	o.srv.CheckpointAudit(context.Background(), 0)
+	o.exec(t, `DELETE FROM audit_events WHERE tenant_id=? AND seq>?`, o.org, old.Seq)
+	o.exec(t, `UPDATE audit_chain_heads SET seq=?, hash=?, signed_seq=?, signed_hash=?, signed_time=?, key_id=?, signature=? WHERE tenant_id=?`,
+		old.Seq, old.Hash, old.Seq, old.Hash, old.Time, old.KeyID, old.Signature, o.org)
+	fresh, err := server.New(testConfig(t, server.Config{DataDir: t.TempDir(), AuditSigningKey: o.keyPath}), o.st)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ok, problems, _ := fresh.CheckAudit(o.org); ok || !strings.Contains(strings.Join(problems, ";"), "a checkpoint covers event") {
+		t.Fatalf("checkpoint beyond the head: %v", problems)
+	}
+}
+
+// A rollback acceptance left in place does not accept a later rollback to
+// the same point: the server has signed further since.
+func TestAuditIntegrityAcceptRollbackLeftInPlace(t *testing.T) {
+	o := newAuditOrg(t, server.Config{})
+	dir := o.dataDir(t)
+	old := o.head(t)
+	restore := func() {
+		o.exec(t, `DELETE FROM audit_events WHERE tenant_id=? AND seq>?`, o.org, old.Seq)
+		o.exec(t, `UPDATE audit_chain_heads SET seq=?, hash=?, signed_seq=?, signed_hash=?, signed_time=?, key_id=?, signature=? WHERE tenant_id=?`,
+			old.Seq, old.Hash, old.Seq, old.Hash, old.Time, old.KeyID, old.Signature, o.org)
+	}
+	o.add(t)
+	o.sign(t)
+	restore()
+	setting := o.org + ":" + itoa(old.Seq) + ":" + itoa(old.Seq+1)
+	start := func() *server.Server {
+		srv, err := server.New(testConfig(t, server.Config{DataDir: dir, AuditSigningKey: o.keyPath, AuditAcceptRollback: setting}), o.st)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return srv
+	}
+	srv := start()
+	srv.SignAuditHeads(context.Background())
+	for range 3 {
+		srv.AppendAuditAt(o.org, time.Now().Unix(), "member.create")
+		srv.SignAuditHeads(context.Background())
+	}
+	restore()
+	srv = start()
+	if ok, problems, _ := srv.CheckAudit(o.org); ok || !strings.Contains(strings.Join(problems, ";"), "rolled back") {
+		t.Fatalf("second rollback: %v", problems)
+	}
+	if n := countRows(t, o.st, `SELECT COUNT(*) FROM audit_events WHERE action='audit.rollback_accepted'`); n != 0 {
+		t.Fatalf("%d acceptances after the second restore", n)
+	}
+}
+
+// Plain checks (GET and the export) are rationed per organization.
+func TestAuditIntegrityPlainCheckRation(t *testing.T) {
+	o := newAuditOrg(t, server.Config{AuditCheckRate: time.Hour})
+	for range 30 {
+		o.alice.ok("GET", "/account/organization/events/integrity", nil)
+	}
+	o.alice.refused("GET", "/account/organization/events/integrity", nil, 429, 2028)
+	if status, _, _ := o.alice.callRaw("GET", "/account/organization/events/export/organization?Format=jsonl", nil, nil); status != 429 {
+		t.Fatalf("export: %d", status)
 	}
 }

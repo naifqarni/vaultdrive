@@ -174,6 +174,33 @@ func TestAuditVerifyCommand(t *testing.T) {
 			t.Fatalf("%s: %v", tc.name, err)
 		}
 	}
+	// A download narrowed to a time range checks the events in it only.
+	if out, err := offline("narrow.jsonl", func(l []map[string]any) {
+		l[0] = nil
+		l[len(l)-1]["Head"].(map[string]any)["Narrowed"] = true
+	}); err != nil || !strings.Contains(out, "events #2 to #3 only") || !strings.Contains(out, "org-a: ok, 2 events") {
+		t.Fatalf("narrowed: %v\n%s", err, out)
+	}
+	if out, err := offline("narrow-bad.jsonl", func(l []map[string]any) {
+		l[0] = nil
+		l[1]["Action"] = "member.delete"
+		l[len(l)-1]["Head"].(map[string]any)["Narrowed"] = true
+	}); !errors.Is(err, errAuditFailed) || !strings.Contains(out, "#2 was changed") {
+		t.Fatalf("narrowed, tampered: %v\n%s", err, out)
+	}
+	if out, err := offline("narrow-empty.jsonl", func(l []map[string]any) {
+		l[0], l[1], l[2] = nil, nil, nil
+		l[len(l)-1]["Head"].(map[string]any)["Narrowed"] = true
+	}); err != nil || !strings.Contains(out, "no events") {
+		t.Fatalf("narrowed, empty: %v\n%s", err, out)
+	}
+	if out, err := offline("unsigned.jsonl", func(l []map[string]any) { delete(l[len(l)-1]["Head"].(map[string]any), "Signed") }); !errors.Is(err, errAuditFailed) || !strings.Contains(out, "no signed head") {
+		t.Fatalf("unsigned download: %v\n%s", err, out)
+	}
+	// The database check with the published key, without the key file.
+	if out, err := verify("-pubkey", pub, "-audit-signing-key", filepath.Join(dir, "missing.key")); err != nil || !strings.Contains(out, "2 logs checked, 0 failed") {
+		t.Fatalf("with -pubkey: %v\n%s", err, out)
+	}
 	os.WriteFile(filepath.Join(dir, "after.jsonl"), append(mustRead(t, export), []byte(`{"Seq":4}`+"\n")...), 0o600)
 	if _, err := verify("-file", filepath.Join(dir, "after.jsonl"), "-pubkey", pub); err == nil || !strings.Contains(err.Error(), "after the head") {
 		t.Fatalf("a line after the head: %v", err)
@@ -235,7 +262,7 @@ func TestAuditVerifyCommand(t *testing.T) {
 		t.Fatalf("whole log deleted, witness: %v\n%s", err, out)
 	}
 	os.Remove(filepath.Join(data, "audit-witness.log"))
-	if out, err := verify(); err != nil || strings.Contains(out, "org-a") {
+	if out, err := verify(); err != nil || strings.Contains(out, "org-a") || !strings.Contains(out, "note: no witness") {
 		t.Fatalf("whole log deleted, no witness: %v\n%s", err, out)
 	}
 	if out, err := verify("-checkpoint", kept); !errors.Is(err, errAuditFailed) || !strings.Contains(out, "org-a: FAILED") {

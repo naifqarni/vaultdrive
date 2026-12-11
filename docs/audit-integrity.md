@@ -49,9 +49,13 @@ database can recompute every hash and the head. So the server also signs:
    number still has that hash, that the retention anchor is signed, that
    every event since then is present, linked and unchanged up to the new
    head, and that the chain has not gone back from the newest head this
-   server itself signed. That last fact is kept outside the database, in the
-   *witness* (`DATA/audit-witness.log`, one `tenant seq hash` line per signed
-   head, written after the commit and compacted at start). A chain that fails
+   server has seen signed. That last fact is kept outside the database, in
+   the *witness* (`DATA/audit-witness.log`, one `tenant seq hash` line per
+   signed head, written after the commit and compacted at start). Each server
+   notes there the heads it signs and, every two seconds, every newer valid
+   signed head in the database, so servers sharing a database all know how
+   far each chain got, whichever of them signed it. A server whose witness
+   cannot be written signs nothing until it can. A chain that fails
    any of this is not signed: the check shows its newer events as `Unsigned`
    and the server logs `audit chain: not signing; the chain was changed
    without the key` (and leaves that organization alone for a minute before
@@ -75,7 +79,12 @@ database can recompute every hash and the head. So the server also signs:
    signed at the upgrade) just wait longer to go.
 5. **Chains from before signing** are adopted on the first run: verified
    whole and signed, together with an anchor left by earlier retention, unless
-   this server's witness says it signed that chain before.
+   this server's witness has seen that chain signed, or a signed checkpoint of
+   it is kept. Once a server has gone through every chain it notes that in
+   `DATA/audit-adopted`, and from then on refuses an unsigned retention
+   anchor instead of adopting it. The check reports an unsigned start as
+   history cut off whenever any signature of that chain is known (kept,
+   stored or witnessed): a chain from before signing has none.
 
 The signed messages:
 
@@ -115,8 +124,9 @@ valid signature covers.
 `POST /account/organization/events/integrity` with `{"Checkpoints": [...]}`
 (at most 1000 signed heads the administrator kept) answers the same, holding
 the chain to those too. It runs at most once every ten seconds per
-organization (`429` otherwise). Checks run a few at a time on the server and
-one at a time per organization.
+organization (`429` otherwise). The plain check and the JSON-lines export are
+rationed too: 30 at once per organization, then one every six seconds.
+Checks run a few at a time on the server and one at a time per organization.
 
 To keep the operator honest, an administrator saves `SignedHead` from time to
 time and `PublicKey` once, somewhere the server cannot reach, and later has
@@ -129,8 +139,12 @@ witness in the data directory (the command only reads the key; it never
 makes one):
 
 ```
-vaultdrive audit verify [-data DIR] [-db URL] [-org TENANT] [-checkpoint FILE]...
+vaultdrive audit verify [-data DIR] [-db URL] [-org TENANT] [-pubkey KEY] [-checkpoint FILE]...
 ```
+
+With `-pubkey` it needs only the public key, not the key file. Without the
+witness file in the data directory it says so: a log rolled back to an older
+signed head is then caught only by kept signed heads.
 
 Organizations named in the witness or in a kept signed head are checked even
 if the database holds nothing of theirs, so an erased chain fails. A
@@ -147,8 +161,10 @@ line `{"Head": {...}}` with `Algorithm`, `Tenant`, `Seq`, `Hash`, `Intact`,
 the signed head (`Signed`), the retention `Anchor`, every kept `Checkpoints`,
 `PublicKey` and `KeyID`. `StartTime` and `EndTime` narrow it; the first line
 of a narrowed download links to an event outside it, and one narrowed with
-`EndTime` ends before the head, so only its events are checked. Without
-`Format` the download is the CSV the Account app offers. Every download is
+`EndTime` ends before the head; the head line then says `"Narrowed": true`
+and `vaultdrive audit verify` checks the events in the range only, from the
+first one's link on. Without `Format` the download is the CSV the Account
+app offers. Every download is
 itself recorded as `organization.audit_export`.
 
 The whole download checks with the public key saved earlier (never the one in
@@ -197,6 +213,25 @@ Retention removes the oldest events (after the server's retention, or the
 organization's own, docs/retention.md); the check then starts at the first
 event kept, linked to the signed anchor.
 
+Limits worth knowing:
+
+- The chain covers the hashed fields above. The Activity monitor also shows
+  the actor's email and name and whether they were outside the organization,
+  which a database trigger fills in from the account when the event is
+  written; those display columns are not hashed. The JSON-lines download has
+  the hashed `ActorUser`, which is what an investigation should rely on.
+- Events from before the chain (`seq` 0) are not vouched for. The check fails
+  if one is stored after the oldest chained event, or dated after it, since
+  every event has been chained since the chain began.
+- A chain the signer refuses is left unsigned (it retries every minute) and
+  the check reports why; its newer events stay unsigned until the operator
+  repairs it or accepts a rollback.
+- A server that starts with an empty data directory and has never seen a
+  chain signed can be shown a chain whose signed history was erased and
+  replaced by an unsigned start, and adopt it on its first run. Every server
+  that saw it signed refuses it, and a signed head kept elsewhere still shows
+  the cut.
+
 ## Operating the key
 
 - The key is `DATA/audit-signing.key` (PEM PKCS #8, mode 0600), made on the
@@ -218,10 +253,12 @@ event kept, linked to the signed anchor.
   or a failover to a replica that was behind, rolls chains back. The witness
   reports it and the server stops signing those chains: that is the record
   working. To accept it for some organizations, start once with
-  `VAULTDRIVE_AUDIT_ACCEPT_ROLLBACK=TENANT:SEQ,TENANT:SEQ`, where SEQ is the
-  number the stored chain now ends at (0 if the organization has no chain
-  left). The number ties the acceptance to the rollback you looked at, so a
-  setting left in place accepts nothing later. Each acceptance is recorded in
+  `VAULTDRIVE_AUDIT_ACCEPT_ROLLBACK=TENANT:STORED:SIGNED,...`, where STORED is
+  the number the stored chain now ends at (0 if the organization has no chain
+  left) and SIGNED the newest this server saw signed; the server logs both,
+  and the setting ready to copy, when it refuses the chain. The two numbers
+  tie the acceptance to the rollback you looked at, so a setting left in place
+  accepts nothing later. Each acceptance is recorded in
   that organization's log ("Lost events accepted by the server operator after
   a restore or crash"). Kept heads past the restored point still report the
   loss, as they should.

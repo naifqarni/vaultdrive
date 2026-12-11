@@ -169,12 +169,33 @@ func (k Keys) verify(keyID, sig string, msg []byte) error {
 
 // VerifyCheckpoint checks a checkpoint's signature.
 func (k Keys) VerifyCheckpoint(c Checkpoint) error {
+	if !plain(c.Tenant) || !plain(c.Hash) {
+		return errors.New("malformed checkpoint")
+	}
 	return k.verify(c.KeyID, c.Signature, CheckpointMessage(c.Tenant, c.Seq, c.Hash, c.Time))
 }
 
 // VerifyAnchor checks an anchor's signature.
 func (k Keys) VerifyAnchor(tenant string, a Anchor) error {
+	if !plain(tenant) || !plain(a.Hash) {
+		return errors.New("malformed anchor")
+	}
 	return k.verify(a.KeyID, a.Signature, AnchorMessage(tenant, a.Seq, a.Hash, a.Cutoff, a.Time))
+}
+
+// plain reports whether a field of a signed message is one line of
+// printable text: the messages are lines of "name value", so a value with a
+// line break could read as another message.
+func plain(s string) bool {
+	if s == "" {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		if s[i] <= ' ' || s[i] == 0x7f {
+			return false
+		}
+	}
+	return true
 }
 
 func hashEqual(a, b string) bool { return subtle.ConstantTimeCompare([]byte(a), []byte(b)) == 1 }

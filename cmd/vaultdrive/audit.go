@@ -38,7 +38,7 @@ func auditVerify(args []string, out io.Writer) error {
 	file := fs.String("file", "", "check a downloaded JSON-lines export instead of the database")
 	var saved multiFlag
 	fs.Var(&saved, "checkpoint", "a signed head kept earlier (JSON) that the chain must still pass through (repeatable)")
-	pubkey := fs.String("pubkey", "", "with -file: the server's base64 public key, as it was published (required)")
+	pubkey := fs.String("pubkey", "", "the server's base64 public key, as it was published: required with -file; without it the database check reads the key file")
 	fs.Parse(args)
 
 	var extra []auditchain.Checkpoint
@@ -63,12 +63,22 @@ func auditVerify(args []string, out io.Writer) error {
 		return auditVerifyExport(*file, keys, extra, *org, out)
 	}
 
-	// Only read the key: a verification must never make one up.
-	_, keys, _, err := server.LoadAuditKeys(*data, *keyFile, *trusted, false)
+	var keys auditchain.Keys
+	var err error
+	if *pubkey != "" {
+		keys, err = auditchain.ParseKeys(*pubkey + "," + *trusted)
+	} else {
+		// Only read the key: a verification must never make one up.
+		_, keys, _, err = server.LoadAuditKeys(*data, *keyFile, *trusted, false)
+	}
 	if err != nil {
 		return err
 	}
-	witness, err := server.OpenAuditWitness(filepath.Join(*data, "audit-witness.log"), false)
+	witnessPath := filepath.Join(*data, "audit-witness.log")
+	if _, err := os.Stat(witnessPath); err != nil {
+		fmt.Fprintf(out, "note: no witness at %s (%v): a log rolled back to an older signed head, or erased, is not caught without kept signed heads\n", witnessPath, err)
+	}
+	witness, err := server.OpenAuditWitness(witnessPath, false)
 	if err != nil {
 		return err
 	}
@@ -148,6 +158,9 @@ type exportHead struct {
 	Signed      *auditchain.Checkpoint
 	Anchor      *auditchain.Anchor
 	Checkpoints []auditchain.Checkpoint
+	// Narrowed is set on a download limited to a time range: only the
+	// events in it are checked, from the first one's link on.
+	Narrowed bool
 }
 
 // maxExportLine bounds one line of an export; the head line, with every
@@ -210,13 +223,36 @@ func auditVerifyExport(path string, keys auditchain.Keys, extra []auditchain.Che
 		}
 	}
 	v := &auditchain.Verifier{Tenant: head.Tenant, Keys: keys}
-	v.Start(head.Anchor, cps)
-	for _, e := range events {
-		v.Add(e)
-	}
-	v.Finish(head.Seq, head.Hash)
-	if head.Signed == nil {
-		v.Notes = append(v.Notes, "the log was not signed yet")
+	if head.Narrowed {
+		// Only the events in the range: from the first one's link to the
+		// last one, against the checkpoints in between.
+		if len(events) == 0 {
+			fmt.Fprintf(out, "%s: no events in the range\n", head.Tenant)
+			return nil
+		}
+		first, last := events[0], events[len(events)-1]
+		var inside []auditchain.Checkpoint
+		for _, c := range cps {
+			if c.Seq <= last.Seq {
+				inside = append(inside, c)
+			}
+		}
+		v.Resume(first.Seq-1, first.PrevHash)
+		v.AddCheckpoints(inside)
+		for _, e := range events {
+			v.Add(e)
+		}
+		v.Finish(-1, "")
+		fmt.Fprintf(out, "note: a download of events #%d to #%d only; whether events before or after were changed is not checked\n", first.Seq, last.Seq)
+	} else {
+		v.Start(head.Anchor, cps)
+		for _, e := range events {
+			v.Add(e)
+		}
+		v.Finish(head.Seq, head.Hash)
+		if head.Signed == nil {
+			v.Problems = append(v.Problems, "the download has no signed head")
+		}
 	}
 	unsigned := max(head.Seq-v.Attested(), 0)
 	if !printAuditReport(out, head.Tenant, v.OK(), v.Events, unsigned, v.Attested(), v.Problems) {

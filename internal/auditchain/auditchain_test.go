@@ -251,3 +251,28 @@ func TestResume(t *testing.T) {
 		t.Fatalf("lazy checkpoints: %v", v.Problems)
 	}
 }
+
+// A field with a line break or space could make one signed message read as
+// another; such checkpoints and anchors never verify.
+func TestMalformedFieldsRefused(t *testing.T) {
+	s := testSigner(t)
+	k := Keys{s.ID: s.Public()}
+	for _, c := range []Checkpoint{
+		s.Checkpoint("t\nseq 1", 2, "ab", 3),
+		s.Checkpoint("t", 2, "a b", 3),
+		s.Checkpoint("", 2, "ab", 3),
+		s.Checkpoint("t", 2, "", 3),
+		s.Checkpoint("t", 2, "ab\x7f", 3),
+	} {
+		if k.VerifyCheckpoint(c) == nil {
+			t.Fatalf("%q verified", c.Tenant+"|"+c.Hash)
+		}
+	}
+	a := s.Anchor("t", 2, "a\nb", 0, 3)
+	if k.VerifyAnchor("t", a) == nil || k.VerifyAnchor("t x", s.Anchor("t x", 2, "ab", 0, 3)) == nil {
+		t.Fatal("malformed anchor verified")
+	}
+	if k.VerifyCheckpoint(s.Checkpoint("t", 2, "ab", 3)) != nil {
+		t.Fatal("a plain checkpoint does not verify")
+	}
+}

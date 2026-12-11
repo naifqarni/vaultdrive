@@ -17,6 +17,7 @@ import (
 	"runtime/debug"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/ProtonMail/go-srp"
@@ -203,13 +204,17 @@ type Config struct {
 	// the database holds chains signed before: after the old key was lost,
 	// or on a second server that should have been given the first one's key.
 	AuditAcceptNewKey bool
-	// AuditAcceptRollback names chains (comma-separated TENANT:SEQ, SEQ being
-	// the chain's newest event now) that are shorter than this server signed
-	// and whose loss the operator accepts, after restoring a database backup
-	// or losing commits in a crash. The acceptance is recorded in the chain.
+	// AuditAcceptRollback names chains (comma-separated TENANT:STORED:SIGNED,
+	// STORED being the chain's newest event now and SIGNED the newest this
+	// server saw signed, as it logs them) that went back from what was
+	// signed, and whose loss the operator accepts, after restoring a database
+	// backup or losing commits in a crash. The acceptance is recorded in the
+	// chain.
 	AuditAcceptRollback string
-	// AuditCheckRate is the least time between two full checks of one
-	// organization's audit log. Zero means ten seconds; negative, no limit.
+	// AuditCheckRate is the least time between two checks of one
+	// organization's audit log against signed heads it kept (POST). Zero
+	// means ten seconds; negative turns this and the ration of plain checks
+	// (GET and the export: 30 at once, then one every six seconds) off.
 	AuditCheckRate time.Duration
 	// AuditCheckpointInterval is how often the signed head of each audit
 	// chain is kept as a checkpoint. Zero means an hour.
@@ -236,6 +241,7 @@ type Server struct {
 	auditKeys    auditchain.Keys
 	auditWitness *AuditWitness
 	auditVerify  auditVerifyCache
+	auditAdopted atomic.Bool // audit_sign.go, closeAuditAdoption
 
 	cfg    Config
 	st     *store.Store

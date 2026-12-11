@@ -103,9 +103,20 @@ func (s *Server) verifyAuditChainOnce(ctx context.Context, tenant string, extra 
 	if err := db.QueryRowContext(ctx, `SELECT COUNT(*) FROM audit_events WHERE tenant_id=? AND seq=0`, tenant).Scan(&rep.LegacyEvents); err != nil {
 		return rep, false, err
 	}
-	cps, err := auditCheckpoints(ctx, db, tenant, st.headSeq)
+	// Every kept checkpoint: one beyond the head the state named is either
+	// newer than this read (checked against the state read again below) or
+	// shows the end of the chain was cut off.
+	all, err := auditCheckpoints(ctx, db, tenant, 1<<62)
 	if err != nil {
 		return rep, false, err
+	}
+	var cps, beyond []auditchain.Checkpoint
+	for _, c := range all {
+		if c.Seq <= st.headSeq {
+			cps = append(cps, c)
+		} else {
+			beyond = append(beyond, c)
+		}
 	}
 	cps = append(cps, extra...)
 	if st.signed != nil {
@@ -117,9 +128,23 @@ func (s *Server) verifyAuditChainOnce(ctx context.Context, tenant string, extra 
 		// signs where the chain starts when it first signs the chain.
 		v.Resume(st.anchor.Seq, st.anchor.Hash)
 		v.Notes = append(v.Notes, fmt.Sprintf("events #1 to #%d were removed by retention before the log was signed", st.anchor.Seq))
+		// A log from before signing has no signatures at all: one that
+		// does, kept or seen, makes this unsigned start a cut.
+		for _, c := range cps {
+			if c.Tenant == tenant && s.auditKeys.VerifyCheckpoint(c) == nil {
+				v.Problems = append(v.Problems, fmt.Sprintf("a signed head at #%d is kept, but where the log starts (after #%d) is not signed: history was cut off", c.Seq, st.anchor.Seq))
+				break
+			}
+		}
+		if witnessed {
+			v.Problems = append(v.Problems, fmt.Sprintf("this server saw #%d signed, but where the log starts (after #%d) is not signed: history was cut off", wseq, st.anchor.Seq))
+		}
 		v.AddCheckpoints(cps)
 	} else {
 		v.Start(st.anchor, cps)
+		if a := st.anchor; a != nil && a.Cutoff == 0 && witnessed && wseq < a.Seq {
+			v.Problems = append(v.Problems, fmt.Sprintf("the log was adopted as starting after #%d, but this server saw #%d signed: history was cut off", a.Seq, wseq))
+		}
 	}
 	var rolledBack string
 	if witnessed {
@@ -137,6 +162,8 @@ func (s *Server) verifyAuditChainOnce(ctx context.Context, tenant string, extra 
 	// first signed at the upgrade, wait until the cutoff passes that.
 	expireLimit := int64(1) << 62
 	if expiring {
+		// Only what a signature covers.
+		expireLimit = seqOf(st.signed)
 		for _, c := range cps {
 			if c.Time > cutoff+auditchain.AnchorSlack && c.Seq <= expireLimit {
 				expireLimit = c.Seq - 1
@@ -196,6 +223,17 @@ func (s *Server) verifyAuditChainOnce(ctx context.Context, tenant string, extra 
 	if rolledBack != "" {
 		v.Problems = append(v.Problems, rolledBack)
 	}
+	for _, c := range beyond {
+		if c.Seq > st2.headSeq {
+			v.Problems = append(v.Problems, fmt.Sprintf("a checkpoint covers event #%d, but the log ends at #%d: events were removed", c.Seq, st2.headSeq))
+			break
+		}
+	}
+	if p, err := s.legacyProblem(ctx, tenant, st); err != nil {
+		return rep, false, err
+	} else if p != "" {
+		v.Problems = append(v.Problems, p)
+	}
 	if maxSeq > st2.headSeq {
 		v.Problems = append(v.Problems, fmt.Sprintf("events up to #%d are stored beyond #%d, which the server recorded as its newest event", maxSeq, st2.headSeq))
 	}
@@ -220,6 +258,28 @@ func (s *Server) verifyAuditChainOnce(ctx context.Context, tenant string, extra 
 	rep.Unsigned = max(st.headSeq-seqOf(st.signed), 0)
 	rep.AttestedThrough = v.Attested()
 	return rep, false, nil
+}
+
+// legacyProblem looks for events from before the chain (seq 0) that cannot
+// be: every event is chained since the chain began, so one stored after the
+// oldest chained event kept, or dated after it, was added outside the
+// server.
+func (s *Server) legacyProblem(ctx context.Context, tenant string, st auditState) (string, error) {
+	var firstID, firstTime sql.NullInt64
+	if err := s.st.DB.QueryRowContext(ctx, `SELECT id, time FROM audit_events WHERE tenant_id=? AND seq>0 ORDER BY seq LIMIT 1`, tenant).Scan(&firstID, &firstTime); err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return "", err
+	}
+	if !firstID.Valid {
+		return "", nil
+	}
+	var n int64
+	if err := s.st.DB.QueryRowContext(ctx, `SELECT COUNT(*) FROM audit_events WHERE tenant_id=? AND seq=0 AND (id>? OR time>?)`, tenant, firstID.Int64, firstTime.Int64).Scan(&n); err != nil {
+		return "", err
+	}
+	if n > 0 {
+		return fmt.Sprintf("%d events outside the chain were added after it began", n), nil
+	}
+	return "", nil
 }
 
 // pruneAudit removes each tenant's audit events older than its cutoff.
@@ -351,6 +411,7 @@ type auditVerifyCache struct {
 	sem     chan struct{}
 	mu      sync.Mutex
 	post    map[string]time.Time
+	plain   map[string]auditBucket // GET and the export
 	running map[string]chan struct{}
 	refused map[string]time.Time
 }
@@ -358,10 +419,47 @@ type auditVerifyCache struct {
 // auditVerifySlots is how many checks run at once.
 const auditVerifySlots = 4
 
+// auditBucket rations an organization's plain checks (GET and the export):
+// a burst of auditPlainBurst, then one every auditPlainEvery.
+type auditBucket struct {
+	tokens float64
+	at     time.Time
+}
+
+const (
+	auditPlainBurst = 30
+	auditPlainEvery = 6 * time.Second
+)
+
+// takePlain spends one of tenant's plain checks, or reports that none is
+// left.
+func (c *auditVerifyCache) takePlain(tenant string) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	now := time.Now()
+	b, ok := c.plain[tenant]
+	if !ok {
+		if len(c.plain) > 10000 {
+			clear(c.plain)
+		}
+		b = auditBucket{tokens: auditPlainBurst, at: now}
+	}
+	b.tokens = min(auditPlainBurst, b.tokens+now.Sub(b.at).Seconds()/auditPlainEvery.Seconds())
+	b.at = now
+	if b.tokens < 1 {
+		c.plain[tenant] = b
+		return false
+	}
+	b.tokens--
+	c.plain[tenant] = b
+	return true
+}
+
 func (c *auditVerifyCache) init() {
 	c.once.Do(func() {
 		c.sem = make(chan struct{}, auditVerifySlots)
 		c.post = map[string]time.Time{}
+		c.plain = map[string]auditBucket{}
 		c.running = map[string]chan struct{}{}
 		c.refused = map[string]time.Time{}
 	})
@@ -427,6 +525,9 @@ var errAuditBusy = errf(http.StatusTooManyRequests, codeTooManyAttempts, "The au
 func (s *Server) checkOrgAudit(ctx context.Context, tenant string, extra []auditchain.Checkpoint) (auditIntegrity, error) {
 	c := &s.auditVerify
 	c.init()
+	if extra == nil && s.cfg.AuditCheckRate >= 0 && !c.takePlain(tenant) {
+		return auditIntegrity{}, errAuditBusy
+	}
 	if extra != nil {
 		if wait := s.cfg.AuditCheckRate; wait >= 0 {
 			if wait == 0 {
@@ -548,11 +649,12 @@ func (s *Server) exportOrgEventsJSON(c *ctx, orgID string) {
 	}
 	st := integrity.state
 	where, args := ` WHERE tenant_id=? AND seq>0 AND seq<=?`, []any{orgID, st.headSeq}
+	narrowed := false
 	if t, ok := orgEventTime(q.Get("StartTime")); ok {
-		where, args = where+` AND time>=?`, append(args, t)
+		where, args, narrowed = where+` AND time>=?`, append(args, t), true
 	}
 	if t, ok := orgEventTime(q.Get("EndTime")); ok {
-		where, args = where+` AND time<=?`, append(args, t)
+		where, args, narrowed = where+` AND time<=?`, append(args, t), true
 	}
 	cps, err := auditCheckpoints(c.Context(), s.st.DB, orgID, st.headSeq)
 	if err != nil {
@@ -587,7 +689,7 @@ func (s *Server) exportOrgEventsJSON(c *ctx, orgID string) {
 		return // no head line: the download reads as cut short
 	}
 	enc.Encode(J{"Head": J{"Algorithm": auditHashVersion, "Tenant": orgID, "Seq": integrity.LastSeq, "Hash": integrity.HeadHash,
-		"Intact": integrity.Intact, "CheckedAt": integrity.CheckedAt, "Problem": integrity.Problem,
+		"Intact": integrity.Intact, "CheckedAt": integrity.CheckedAt, "Problem": integrity.Problem, "Narrowed": narrowed,
 		"Signed": integrity.SignedHead, "Anchor": integrity.Anchor, "Checkpoints": cps,
 		"PublicKey": s.AuditPublicKey(), "KeyID": s.auditSigner.ID}})
 }

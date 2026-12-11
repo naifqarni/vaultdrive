@@ -50,6 +50,10 @@ import (
 const (
 	auditKeyFile     = "audit-signing.key"
 	auditWitnessFile = "audit-witness.log"
+	// auditAdoptedFile marks that this server has signed every chain from
+	// before signing: from then on a chain whose start is not signed is
+	// not adopted but refused.
+	auditAdoptedFile = "audit-adopted"
 )
 
 // LoadAuditKeys reads the audit signing key from path (default
@@ -218,29 +222,41 @@ func (s *Server) openAuditChain() error {
 		if s.auditWitness, err = OpenAuditWitness(filepath.Join(cfg.DataDir, auditWitnessFile), true); err != nil {
 			return err
 		}
+		if _, err := os.Stat(filepath.Join(cfg.DataDir, auditAdoptedFile)); err == nil {
+			s.auditAdopted.Store(true)
+		}
 	}
 	return s.acceptAuditRollbacks()
 }
 
-// acceptAuditRollbacks takes the operator's word, for each TENANT:SEQ in
-// AuditAcceptRollback, that the tenant's chain went back legitimately (a
-// database restored from a backup, or commits lost in a crash or failover)
-// and now ends at SEQ (its newest event; 0 for no chain at all): this
-// server's witness is set to the stored signed head, and the acceptance is
-// recorded in the chain itself, so the organization sees it. Naming the seq
-// ties the acceptance to the one rollback the operator looked at: a setting
-// left in place does not accept a later one.
+// acceptAuditRollbacks takes the operator's word, for each
+// TENANT:STORED:SIGNED in AuditAcceptRollback, that the tenant's chain went
+// back legitimately (a database restored from a backup, or commits lost in a
+// crash or failover) and now ends at STORED (its newest event; 0 for no
+// chain at all), while this server had signed up to SIGNED: this server's
+// witness is set to the stored signed head, and the acceptance is recorded
+// in the chain itself, so the organization sees it. Naming both numbers ties
+// the acceptance to the one rollback the operator looked at: a setting left
+// in place does not accept a later one, which starts from another signed
+// head. The server logs both numbers when it refuses a chain.
 func (s *Server) acceptAuditRollbacks() error {
 	ctx := store.System(context.Background(), "audit chain: rollback acceptance")
 	for _, item := range strings.Split(s.cfg.AuditAcceptRollback, ",") {
 		if item = strings.TrimSpace(item); item == "" {
 			continue
 		}
-		t, seqText, ok := strings.Cut(item, ":")
-		want, err := strconv.ParseInt(seqText, 10, 64)
-		if !ok || err != nil || t == "" {
-			return fmt.Errorf("VAULTDRIVE_AUDIT_ACCEPT_ROLLBACK: %q is not TENANT:SEQ (the number of the chain's newest event now; 0 for none)", item)
+		parts := strings.Split(item, ":")
+		var stored, signed int64
+		var err1, err2 error
+		if len(parts) == 3 {
+			stored, err1 = strconv.ParseInt(parts[1], 10, 64)
+			signed, err2 = strconv.ParseInt(parts[2], 10, 64)
 		}
+		if len(parts) != 3 || parts[0] == "" || err1 != nil || err2 != nil {
+			return fmt.Errorf("VAULTDRIVE_AUDIT_ACCEPT_ROLLBACK: %q is not TENANT:STORED:SIGNED (the number of the chain's newest event now, 0 for none, "+
+				"and the newest this server signed, as the server logs them)", item)
+		}
+		t := parts[0]
 		wseq, whash, witnessed := s.auditWitness.Head(t)
 		if !witnessed {
 			continue
@@ -249,8 +265,13 @@ func (s *Server) acceptAuditRollbacks() error {
 		if err != nil {
 			return err
 		}
-		if st.headSeq != want {
-			s.log.Warn("audit chain: not accepting a rollback; the stored chain does not end where the setting says", "tenant", t, "setting", want, "stored", st.headSeq)
+		if st.headSeq != stored || wseq != signed {
+			s.log.Warn("audit chain: not accepting a rollback; the chain is not where the setting says", "tenant", t,
+				"setting", item, "stored", st.headSeq, "signed", wseq)
+			continue
+		}
+		if st.signed != nil && s.auditKeys.VerifyCheckpoint(*st.signed) != nil {
+			s.log.Error("audit chain: not accepting a rollback; the stored signed head does not verify", "tenant", t)
 			continue
 		}
 		// Does the stored chain still pass through what this server signed?
@@ -267,23 +288,28 @@ func (s *Server) acceptAuditRollbacks() error {
 			return err
 		}
 		s.appendAudit(ctx, auditRecord{tenant: t, user: "operator", action: "audit.rollback_accepted",
-			target: fmt.Sprintf("signed=%d,stored=%d", wseq, want)})
-		s.log.Warn("audit chain: rollback accepted by the operator", "tenant", t, "signed", wseq, "stored", want)
+			target: fmt.Sprintf("signed=%d,stored=%d", wseq, stored)})
+		s.log.Warn("audit chain: rollback accepted by the operator", "tenant", t, "signed", wseq, "stored", stored)
 	}
 	return nil
 }
 
 // AuditWitness is a server's own record, outside the database, of the
-// newest head it signed for each tenant. A chain may only grow: a database
-// whose head is older than, or differs from, what this server signed was
-// rolled back or rewritten, and the sealer will not sign on top of it. It is
-// a file of "tenant seq hash" lines, appended to and compacted at start.
+// newest signed head it saw for each tenant: those it signed, and those
+// other servers sharing the database signed. A chain may only grow: a
+// database whose head is older than, or differs from, what this server saw
+// signed was rolled back or rewritten, and the signer will not sign on top
+// of it. It is a file of "tenant seq hash" lines, appended to and compacted
+// at start.
 type AuditWitness struct {
 	mu    sync.Mutex
 	path  string
 	f     *os.File
 	heads map[string]auditHead
 	lines int
+	// failed is set when a write did not reach the disk; nothing more is
+	// signed until a rewrite of the whole file succeeds.
+	failed bool
 }
 
 // OpenAuditWitness reads the witness at path; with write it is compacted
@@ -424,14 +450,34 @@ func (w *AuditWitness) record(heads map[string]auditHead) error {
 		w.lines++
 	}
 	if _, err := w.f.WriteString(b.String()); err != nil {
+		w.failed = true
 		return err
 	}
 	if err := w.f.Sync(); err != nil {
+		w.failed = true
 		return err
 	}
 	if w.lines > 4*len(w.heads)+10000 {
 		return w.compact()
 	}
+	return nil
+}
+
+// healthy rewrites the file after a failed write, and says whether the
+// witness can be relied on again.
+func (w *AuditWitness) healthy() error {
+	if w == nil {
+		return nil
+	}
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if !w.failed {
+		return nil
+	}
+	if err := w.compact(); err != nil {
+		return err
+	}
+	w.failed = false
 	return nil
 }
 
@@ -512,6 +558,14 @@ const auditRefusedFor = time.Minute
 // signed, and returns how many it signed.
 func (s *Server) SignAuditHeads(ctx context.Context) (int, error) {
 	ctx = store.System(ctx, "audit chain: signing")
+	// A server that cannot keep its witness must not sign: after a restart
+	// it would not know what it signed.
+	if err := s.auditWitness.healthy(); err != nil {
+		return 0, fmt.Errorf("audit witness: %w; not signing until it can be written", err)
+	}
+	if err := s.observeAuditHeads(ctx); err != nil {
+		return 0, err
+	}
 	skip := s.auditVerify.refusedTenants()
 	rows, err := s.st.DB.QueryContext(ctx, `SELECT tenant_id FROM audit_chain_heads WHERE seq<>signed_seq OR (pruned_seq>0 AND anchor_signature='')`)
 	if err != nil {
@@ -543,7 +597,61 @@ func (s *Server) SignAuditHeads(ctx context.Context) (int, error) {
 			errs = append(errs, err)
 		}
 	}
+	if len(errs) == 0 && len(skip) == 0 {
+		s.closeAuditAdoption()
+	}
 	return n, errors.Join(errs...)
+}
+
+// closeAuditAdoption notes, in the data directory, that this server went
+// once through every chain: retention anchors from before signing were
+// adopted then, and one that turns up later was written by someone else.
+func (s *Server) closeAuditAdoption() {
+	if s.auditAdopted.Load() || s.cfg.DataDir == "" {
+		return
+	}
+	path := filepath.Join(s.cfg.DataDir, auditAdoptedFile)
+	if err := os.WriteFile(path, []byte("chains from before signing adopted\n"), 0o600); err != nil {
+		s.log.Error("audit chain: noting the adoption", "err", err)
+		return
+	}
+	s.auditAdopted.Store(true)
+}
+
+// observeAuditHeads notes in the witness every valid signed head newer than
+// what it holds, so that servers sharing a database each know how far every
+// chain got, whichever of them signed it: a chain rolled back, or replaced
+// from an older signed head, is then refused by all of them.
+func (s *Server) observeAuditHeads(ctx context.Context) error {
+	if s.auditWitness == nil {
+		return nil
+	}
+	rows, err := s.st.DB.QueryContext(ctx, `SELECT tenant_id,signed_seq,signed_hash,signed_time,key_id,signature FROM audit_chain_heads WHERE signature<>''`)
+	if err != nil {
+		return err
+	}
+	var seen []auditchain.Checkpoint
+	for rows.Next() {
+		var c auditchain.Checkpoint
+		if err := rows.Scan(&c.Tenant, &c.Seq, &c.Hash, &c.Time, &c.KeyID, &c.Signature); err != nil {
+			rows.Close()
+			return err
+		}
+		if wseq, _, _ := s.auditWitness.Head(c.Tenant); c.Seq > wseq {
+			seen = append(seen, c)
+		}
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	heads := map[string]auditHead{}
+	for _, c := range seen {
+		if s.auditKeys.VerifyCheckpoint(c) == nil {
+			heads[c.Tenant] = auditHead{c.Seq, c.Hash}
+		}
+	}
+	return s.auditWitness.record(heads)
 }
 
 // signAuditHead signs tenant's head if it can vouch for the chain up to it:
@@ -559,6 +667,7 @@ func (s *Server) SignAuditHeads(ctx context.Context) (int, error) {
 func (s *Server) signAuditHead(ctx context.Context, tenant string) (bool, error) {
 	var signed *auditHead
 	var problem string
+	var stored int64
 	err := s.st.TxContext(ctx, func(tx *sql.Tx) error {
 		signed, problem = nil, ""
 		if err := store.Lock(tx, "audit:"+tenant); err != nil {
@@ -568,6 +677,7 @@ func (s *Server) signAuditHead(ctx context.Context, tenant string) (bool, error)
 		if err != nil || !st.exists {
 			return err
 		}
+		stored = st.headSeq
 		if problem, err = s.auditSignProblem(ctx, tx, tenant, st); err != nil || problem != "" {
 			return err
 		}
@@ -594,7 +704,10 @@ func (s *Server) signAuditHead(ctx context.Context, tenant string) (bool, error)
 		return false, err
 	}
 	if problem != "" {
-		s.log.Error("audit chain: not signing; the chain was changed without the key", "tenant", tenant, "problem", problem)
+		wseq, _, _ := s.auditWitness.Head(tenant)
+		s.log.Error("audit chain: not signing; the chain was changed without the key", "tenant", tenant, "problem", problem,
+			"stored", stored, "signed", wseq,
+			"if_a_restore_or_crash_lost_events", fmt.Sprintf("VAULTDRIVE_AUDIT_ACCEPT_ROLLBACK=%s:%d:%d", tenant, stored, wseq))
 		s.auditVerify.refuse(tenant)
 		return false, nil
 	}
@@ -604,7 +717,7 @@ func (s *Server) signAuditHead(ctx context.Context, tenant string) (bool, error)
 	// Only once committed: the witness must never be ahead of a head that a
 	// failed transaction did not keep.
 	if err := s.auditWitness.record(map[string]auditHead{tenant: *signed}); err != nil {
-		s.log.Error("audit chain: witness", "err", err)
+		return true, fmt.Errorf("audit witness: %w", err)
 	}
 	return true, nil
 }
@@ -621,9 +734,38 @@ func (s *Server) auditSignProblem(ctx context.Context, tx *sql.Tx, tenant string
 			}
 		}
 	}
+	if st.anchor != nil && st.unsignedAnchorSeq == 0 && st.anchor.Cutoff == 0 && witnessed && wseq < st.anchor.Seq {
+		return fmt.Sprintf("the chain was adopted as starting after #%d, but this server saw #%d signed", st.anchor.Seq, wseq), nil
+	}
+	if st.unsignedAnchorSeq > 0 && s.auditAdopted.Load() {
+		return fmt.Sprintf("the record of events removed by retention (through #%d) is not signed, and this server adopted the chains from before signing already", st.anchor.Seq), nil
+	}
 	if st.signed == nil {
 		if witnessed {
-			return fmt.Sprintf("the chain has no signed head, but this server signed #%d", wseq), nil
+			return fmt.Sprintf("the chain has no signed head, but this server saw #%d signed", wseq), nil
+		}
+		// A chain from before signing has no signatures at all.
+		rows, err := tx.QueryContext(ctx, `SELECT seq,hash,time,key_id,signature FROM audit_checkpoints WHERE tenant_id=?`, tenant)
+		if err != nil {
+			return "", err
+		}
+		var cps []auditchain.Checkpoint
+		for rows.Next() {
+			c := auditchain.Checkpoint{Tenant: tenant}
+			if err := rows.Scan(&c.Seq, &c.Hash, &c.Time, &c.KeyID, &c.Signature); err != nil {
+				rows.Close()
+				return "", err
+			}
+			cps = append(cps, c)
+		}
+		rows.Close()
+		if err := rows.Err(); err != nil {
+			return "", err
+		}
+		for _, c := range cps {
+			if s.auditKeys.VerifyCheckpoint(c) == nil {
+				return fmt.Sprintf("the chain has no signed head, but a signed checkpoint at #%d is kept", c.Seq), nil
+			}
 		}
 	} else {
 		if err := s.auditKeys.VerifyCheckpoint(*st.signed); err != nil {

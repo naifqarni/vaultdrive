@@ -135,15 +135,22 @@ func TestAuditChainNewestRemovedAndRetention(t *testing.T) {
 	c.ok("GET", "/core/v4/organizations", nil)
 	var orgID string
 	st.SystemQ("test").QueryRow(`SELECT tenant_id FROM users WHERE name='alice'`).Scan(&orgID)
+	// An event from before the chain (stored before it, dated before it)
+	// is counted apart.
+	st.SystemQ("test").Exec(`INSERT INTO audit_events(id,tenant_id,time,action) VALUES(-1,?,?,'auth.login')`, orgID, clock.Load()-60)
 	for range 5 {
 		c.ok("PUT", "/core/v4/organizations/require2fa", J{"Require": 1})
 	}
-	// An event from before the chain is counted apart.
-	st.SystemQ("test").Exec(`INSERT INTO audit_events(tenant_id,time,action) VALUES(?,?,'auth.login')`, orgID, clock.Load())
 	before := integrity(t, c)
 	if before["Intact"] != true || before["LegacyEvents"].(float64) != 1 {
 		t.Fatalf("before: %v", before)
 	}
+	// One added outside the chain later is not.
+	st.SystemQ("test").Exec(`INSERT INTO audit_events(tenant_id,time,action) VALUES(?,?,'auth.login')`, orgID, clock.Load()-3600)
+	if got := integrity(t, c); got["Intact"] != false || !strings.Contains(got["Problem"].(string), "outside the chain") {
+		t.Fatalf("added legacy event: %v", got)
+	}
+	st.SystemQ("test").Exec(`DELETE FROM audit_events WHERE tenant_id=? AND seq=0 AND time=?`, orgID, clock.Load()-3600)
 	// Two days on, every event so far is older than the retention.
 	srv.SignAuditHeads(context.Background())
 	clock.Add(2 * 24 * 3600)

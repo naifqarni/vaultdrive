@@ -102,7 +102,7 @@ The same file also works as a config file for the plain binary.
 | `VAULTDRIVE_AUDIT_SIGNING_KEY` | `-audit-signing-key` | `DATA/audit-signing.key` | Ed25519 key (PEM PKCS #8) that signs the audit log's hash chains ([audit-integrity.md](audit-integrity.md)). Made on first start when it is the default; a named file that is missing stops the server. Back it up apart from database backups. Servers sharing one database must share it. |
 | `VAULTDRIVE_AUDIT_TRUSTED_KEYS` | `-audit-trusted-keys` | | More base64 public keys whose audit signatures verify, such as the key before a rotation. |
 | `VAULTDRIVE_AUDIT_ACCEPT_NEW_KEY` | `-audit-accept-new-key` | off | Start with a new audit key although the database's chains are signed with another one (the old key was lost). |
-| `VAULTDRIVE_AUDIT_ACCEPT_ROLLBACK` | | | `TENANT:SEQ,...`: accept, once, that these organizations' audit chains went back to SEQ after a restored backup or a crash; recorded in their logs. |
+| `VAULTDRIVE_AUDIT_ACCEPT_ROLLBACK` | | | `TENANT:STORED:SIGNED,...`: accept, once, that these organizations' audit chains went back to STORED from SIGNED after a restored backup or a crash (the server logs both numbers when it refuses a chain); recorded in their logs. |
 | `VAULTDRIVE_AUDIT_CHECKPOINT_INTERVAL` | `-audit-checkpoint-interval` | `1h` | How often each organization's signed audit head is kept as a checkpoint. |
 | `VAULTDRIVE_ACTIVITY_RETENTION` | `-activity-retention` | `8760h` | Keep Activity entries this long. Negative keeps them forever. |
 | `VAULTDRIVE_EVENT_RETENTION` | `-event-retention` | `2160h` | Keep sync events this long; a client further behind reloads everything once. Negative keeps them forever. See [retention.md](retention.md). |
