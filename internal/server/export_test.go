@@ -62,3 +62,10 @@ func (s *Server) SyncCalendarSubscription(ctx context.Context, calendarID string
 // OfficeHub exposes the office co-editing relay, for tests to shorten its
 // timings before the first connection.
 func (s *Server) OfficeHub() *officerelay.Hub { return s.office }
+
+// ActivityEmailBody is the body of an activity email to reader with no
+// entries, for tests of its link.
+func (s *Server) ActivityEmailBody(reader string) (string, error) {
+	_, body, err := s.activityEmail(reader, nil, false)
+	return body, err
+}

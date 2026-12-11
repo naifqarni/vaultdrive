@@ -128,7 +128,17 @@ func (s *Server) inviteNewMember(c *ctx, org orgMembership, name string, maxSpac
 			return err
 		}
 		if address != "" {
-			if _, err := tx.Exec(`INSERT INTO addresses(id,user_id,email,ord) VALUES(?,?,?,1)`, store.NewID(), userID, address); err != nil {
+			// The address is the admin's choice (the invitation data), the
+			// link goes to the invitation email. Only when the two are the
+			// same, and the user is private (nobody but the holder of the
+			// link can choose the password), does joining prove the mailbox
+			// is theirs. Otherwise an outside address is unproven, as one
+			// an admin adds to a member (createMemberAddress): an admin
+			// could invite "ceo@other.example" with the link sent to
+			// themselves.
+			proven := private && address == invitee
+			if _, err := tx.Exec(`INSERT INTO addresses(id,user_id,email,ord,unvouched) VALUES(?,?,?,1,?)`, store.NewID(), userID, address,
+				boolInt(!proven && !s.addressVouched(tx, org.id, address))); err != nil {
 				return err
 			}
 		}
@@ -186,7 +196,7 @@ Choose your password here to activate your account:
 The link works for 7 days. Your account is %s, and you sign in with this email address.
 
 If you did not expect this invitation, you can ignore this email.
-`, inviter, org, brand, c.appURL("account"), token, invitee))
+`, inviter, org, brand, appURLFrom(s.orgSiteURLOrServerFor(c, orgID), "account"), token, invitee))
 }
 
 // resendJoinLink emails a new link to an invited user who has not joined.
