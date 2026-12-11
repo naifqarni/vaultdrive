@@ -100,7 +100,7 @@ type busyEvent struct {
 // event) ends at or after lo, and the single edits replacing an occurrence
 // in the window (so that the series' occurrence is dropped even when the
 // edit moved it elsewhere).
-func calendarEventsInWindow(ctx context.Context, q *sql.DB, calendarID string, lo, hi int64) ([]busyEvent, error) {
+func calendarEventsInWindow(ctx context.Context, q ctxQuerier, calendarID string, lo, hi int64) ([]busyEvent, error) {
 	rows, err := q.QueryContext(ctx, `SELECT id, uid, start_time, end_time, start_timezone, end_timezone, full_day,
 		COALESCE(rrule,''), recurrence_id, exdates, notifications FROM calendar_events
 		WHERE calendar_id=?1 AND (
@@ -137,7 +137,7 @@ func calendarEventsInWindow(ctx context.Context, q *sql.DB, calendarID string, l
 // organization linked to it. ok is false otherwise, and for an address that
 // is not hosted here.
 func (s *Server) busyTarget(c *ctx, email string) (userID string, ok bool, err error) {
-	q := s.st.DB
+	q := c.db()
 	if g, err := guestHost(q, c.userID); err != nil || g != "" {
 		return "", false, err
 	}
@@ -164,7 +164,7 @@ func (s *Server) busyTarget(c *ctx, email string) (userID string, ok bool, err e
 
 // busyCalendars lists the personal calendars a user owns and marked as
 // making them busy (CalendarSettings.MakesUserBusy on any of their members).
-func busyCalendars(ctx context.Context, q *sql.DB, userID string) ([]string, error) {
+func busyCalendars(ctx context.Context, q ctxQuerier, userID string) ([]string, error) {
 	rows, err := q.QueryContext(ctx, `SELECT DISTINCT c.id FROM calendars c
 		JOIN calendar_members m ON m.calendar_id=c.id AND m.user_id=?1
 		JOIN calendar_settings cs ON cs.member_id=m.id
@@ -216,13 +216,13 @@ func (s *Server) busySchedule(c *ctx) (J, error) {
 	if !ok {
 		return J{"BusySchedule": J{"IsDataAccessible": false, "BusyTimeSlots": nil, "More": false}}, nil
 	}
-	calendars, err := busyCalendars(c.Context(), s.st.DB, userID)
+	calendars, err := busyCalendars(c.Context(), c.db(), userID)
 	if err != nil {
 		return nil, err
 	}
 	var slots []calrecur.Slot
 	for _, calID := range calendars {
-		events, err := calendarEventsInWindow(c.Context(), s.st.DB, calID, start-calWindowSlack, end+calWindowSlack)
+		events, err := calendarEventsInWindow(c.Context(), c.db(), calID, start-calWindowSlack, end+calWindowSlack)
 		if err != nil {
 			return nil, err
 		}
@@ -304,7 +304,7 @@ func alarmViewerTZ(q querier, userID, requested string) (string, error) {
 // [Start, End), by fire time, at most PageSize of them. The client pages by
 // asking again from the last Occurrence (Start is inclusive).
 func (s *Server) calendarAlarms(c *ctx) (J, error) {
-	m, err := c.calendarMember(s.st.DB, c.r.PathValue("calendarID"), calPermRead)
+	m, err := c.calendarMember(c.db(), c.r.PathValue("calendarID"), calPermRead)
 	if err != nil {
 		return nil, err
 	}
@@ -318,17 +318,17 @@ func (s *Server) calendarAlarms(c *ctx) (J, error) {
 		return nil, err
 	}
 	partDay, fullDay := "[]", "[]"
-	err = s.st.DB.QueryRowContext(c.Context(), `SELECT default_part_day_notifications, default_full_day_notifications
+	err = c.db().QueryRowContext(c.Context(), `SELECT default_part_day_notifications, default_full_day_notifications
 		FROM calendar_settings WHERE member_id=?`, m.ID).Scan(&partDay, &fullDay)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return nil, err
 	}
 	defaults := map[bool][]string{false: deviceTriggers(partDay), true: deviceTriggers(fullDay)}
-	tz, err := alarmViewerTZ(s.st.DB, c.userID, v.Get("Timezone"))
+	tz, err := alarmViewerTZ(c.db(), c.userID, v.Get("Timezone"))
 	if err != nil {
 		return nil, err
 	}
-	events, err := calendarEventsInWindow(c.Context(), s.st.DB, m.CalendarID, start-alarmMaxLag-calWindowSlack, end+alarmMaxLead+calWindowSlack)
+	events, err := calendarEventsInWindow(c.Context(), c.db(), m.CalendarID, start-alarmMaxLag-calWindowSlack, end+alarmMaxLead+calWindowSlack)
 	if err != nil {
 		return nil, err
 	}

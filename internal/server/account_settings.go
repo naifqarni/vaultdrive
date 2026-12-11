@@ -290,7 +290,7 @@ func (s *Server) updateUsername(c *ctx) (J, error) {
 		return nil, errf(http.StatusUnprocessableEntity, codeInvalidValue, "Invalid username")
 	}
 	var name string
-	if err := s.st.DB.QueryRow(`SELECT name FROM users WHERE id=?`, c.userID).Scan(&name); err != nil {
+	if err := c.db().QueryRow(`SELECT name FROM users WHERE id=?`, c.userID).Scan(&name); err != nil {
 		return nil, err
 	}
 	if !strings.Contains(name, "@") {
@@ -301,7 +301,7 @@ func (s *Server) updateUsername(c *ctx) (J, error) {
 	} else if taken {
 		return nil, errf(http.StatusConflict, codeUsernameTaken, "Username already used")
 	}
-	if _, err := s.st.DB.Exec(`UPDATE users SET name=? WHERE id=?`, req.Username, c.userID); err != nil {
+	if _, err := c.db().Exec(`UPDATE users SET name=? WHERE id=?`, req.Username, c.userID); err != nil {
 		if strings.Contains(err.Error(), "UNIQUE") {
 			return nil, errf(http.StatusConflict, codeUsernameTaken, "Username already used")
 		}
@@ -350,7 +350,7 @@ func (s *Server) createAddressKey(c *ctx) (J, error) {
 	}
 	req := body.addressKeyInput
 	var existing int
-	if err := s.st.DB.QueryRow(`SELECT COUNT(*) FROM address_keys k JOIN addresses a ON a.id=k.address_id
+	if err := c.db().QueryRow(`SELECT COUNT(*) FROM address_keys k JOIN addresses a ON a.id=k.address_id
 		WHERE k.address_id=? AND a.user_id=?`, req.AddressID, c.userID).Scan(&existing); err != nil {
 		return nil, err
 	}

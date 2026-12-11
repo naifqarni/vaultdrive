@@ -27,7 +27,8 @@ It shows:
   changes, changes to users and roles, sharing, public links, permanent deletions and
   everything done in this panel. It shows who did it, in which organization, from which
   address and to which IDs; names of files are encrypted and never appear. Events are
-  kept for a year (`-audit-retention`).
+  kept for a year (`-audit-retention`), or as long as the organization's administrators
+  chose ([retention.md](retention.md)).
 - **Sign-up**: who may create an account.
   - *Open*: anyone who can reach the server.
   - *Invite only*: only the addresses and domains on the list. `alice@example.com` lets in

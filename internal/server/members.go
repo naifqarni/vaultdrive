@@ -37,7 +37,7 @@ func (s *Server) memberRoutes() {
 	s.handle("POST /core/v4/organizations/keys/backup", true, s.setOrganizationBackupKey)
 	s.handle("DELETE /core/v4/organizations/membership", true, s.leaveOrganization)
 	s.handle("GET /core/v4/organizations/members/without-recovery/count", true, func(c *ctx) (J, error) {
-		if _, err := c.requireOrgAdmin(); err != nil {
+		if _, err := c.requireOrgAdminFor("account.user.read"); err != nil {
 			return nil, err
 		}
 		return J{"Count": 0}, nil
@@ -69,6 +69,7 @@ func (s *Server) memberRoutes() {
 		put("disable", s.setMemberState(memberStateDisabled)),
 		put("enable", s.setMemberState(memberStateEnabled)),
 		put("privatize", s.privatizeMember),
+		put("2fa-grace", s.resetMemberTwoFactorGrace),
 	})
 	s.handle("POST /members/{id}/keys/setup", true, s.setupMemberKeys)
 	s.handle("POST /members/{id}/keys", true, s.createMemberAddressKey)
@@ -329,13 +330,13 @@ func (s *Server) setOrganizationKeySignature(c *ctx) (J, error) {
 		return nil, err
 	}
 	var email string
-	if err := s.st.DB.QueryRow(`SELECT email FROM addresses WHERE id=? AND user_id=?`, req.AddressID, c.userID).Scan(&email); err != nil {
+	if err := c.db().QueryRow(`SELECT email FROM addresses WHERE id=? AND user_id=?`, req.AddressID, c.userID).Scan(&email); err != nil {
 		return nil, errf(http.StatusUnprocessableEntity, codeNotExists, "Address not found")
 	}
 	if req.Signature == "" {
 		return nil, errBadInput
 	}
-	if _, err := s.st.DB.Exec(`UPDATE organizations SET fingerprint_signature=?, fingerprint_signature_address=? WHERE id=? AND private_key IS NOT NULL`,
+	if _, err := c.db().Exec(`UPDATE organizations SET fingerprint_signature=?, fingerprint_signature_address=? WHERE id=? AND private_key IS NOT NULL`,
 		req.Signature, email, m.id); err != nil {
 		return nil, err
 	}
@@ -348,7 +349,7 @@ func (s *Server) getOrganizationBackupKey(c *ctx) (J, error) {
 		return nil, err
 	}
 	var pk, salt sql.NullString
-	if err := s.st.DB.QueryRow(`SELECT backup_private_key, backup_key_salt FROM organizations WHERE id=?`, m.id).Scan(&pk, &salt); err != nil {
+	if err := c.db().QueryRow(`SELECT backup_private_key, backup_key_salt FROM organizations WHERE id=?`, m.id).Scan(&pk, &salt); err != nil {
 		return nil, err
 	}
 	if !pk.Valid {
@@ -369,7 +370,7 @@ func (s *Server) setOrganizationBackupKey(c *ctx) (J, error) {
 	if _, err := parseLockedKey(req.PrivateKey); err != nil {
 		return nil, err
 	}
-	if _, err := s.st.DB.Exec(`UPDATE organizations SET backup_private_key=?, backup_key_salt=? WHERE id=?`, req.PrivateKey, req.KeySalt, m.id); err != nil {
+	if _, err := c.db().Exec(`UPDATE organizations SET backup_private_key=?, backup_key_salt=? WHERE id=?`, req.PrivateKey, req.KeySalt, m.id); err != nil {
 		return nil, err
 	}
 	return J{}, nil
@@ -381,7 +382,7 @@ func (s *Server) leaveOrganization(c *ctx) (J, error) {
 	if !s.planEnabled() {
 		return nil, errNotFound
 	}
-	m, err := s.orgOf(s.st.DB, c.userID)
+	m, err := s.orgOf(c.db(), c.userID)
 	if err != nil {
 		return nil, err
 	}
@@ -389,7 +390,12 @@ func (s *Server) leaveOrganization(c *ctx) (J, error) {
 		return nil, errf(http.StatusUnprocessableEntity, codeNotAllowed, "The owner cannot leave their own organization")
 	}
 	err = s.st.TxContext(c.Context(), func(tx *sql.Tx) error {
-		if err := handOverOrgVolumes(tx, m.id, c.userID); err != nil {
+		// A member under a legal hold stays, with their data, until the
+		// hold is released (org_holds.go).
+		if err := refuseIfUserHeld(tx, c.userID); err != nil {
+			return err
+		}
+		if err := handOverOrgVolumes(tx, m.id, c.userID, c.userID); err != nil {
 			return err
 		}
 		if err := stripOrgAccess(tx, m.id, c.userID); err != nil {
@@ -426,15 +432,17 @@ type memberRow struct {
 	inviteMaxSpace    sql.NullInt64
 	name, displayName sql.NullString
 	maxSpace          sql.NullInt64
+	created           int64
+	twoFactorGrace    int64
 }
 
 const memberColumns = `m.id, m.org_id, m.user_id, m.role, m.private, m.state, m.owner, m.max_vpn, m.max_ai, m.max_lumo, m.org_key_state,
-	m.invite_email, m.invite_max_space, u.name, u.display_name, u.max_space`
+	m.invite_email, m.invite_max_space, u.name, u.display_name, u.max_space, m.created, m.two_factor_grace_from`
 
 func scanMember(sc interface{ Scan(...any) error }) (memberRow, error) {
 	var r memberRow
 	err := sc.Scan(&r.id, &r.orgID, &r.userID, &r.role, &r.private, &r.state, &r.owner, &r.maxVPN, &r.maxAI, &r.maxLumo, &r.orgKeyState,
-		&r.inviteEmail, &r.inviteMaxSpace, &r.name, &r.displayName, &r.maxSpace)
+		&r.inviteEmail, &r.inviteMaxSpace, &r.name, &r.displayName, &r.maxSpace, &r.created, &r.twoFactorGrace)
 	r.name.String = publicEmail(r.name.String)
 	return r, err
 }
@@ -445,12 +453,12 @@ func (c *ctx) memberOf(memberID string, adminOnly bool) (orgMembership, memberRo
 	var org orgMembership
 	var err error
 	if adminOnly {
-		org, err = c.requireOrgAdmin()
+		org, err = c.requireOrgAdminFor("account.user.update")
 	} else {
 		if !c.s.planEnabled() {
 			return org, memberRow{}, errNotFound
 		}
-		org, err = c.s.orgOf(c.s.st.DB, c.userID)
+		org, err = c.s.orgOf(c.db(), c.userID)
 	}
 	if err != nil {
 		return org, memberRow{}, err
@@ -461,16 +469,49 @@ func (c *ctx) memberOf(memberID string, adminOnly bool) (orgMembership, memberRo
 	if !adminOnly && org.role != memberRoleAdmin && memberID != org.memberID {
 		return org, memberRow{}, errf(http.StatusUnprocessableEntity, codeNotExists, "Member not found")
 	}
-	r, err := scanMember(c.s.st.DB.QueryRow(`SELECT `+memberColumns+` FROM org_members m LEFT JOIN users u ON u.id=m.user_id
+	r, err := scanMember(c.db().QueryRow(`SELECT `+memberColumns+` FROM org_members m LEFT JOIN users u ON u.id=m.user_id
 		WHERE m.id=? AND m.org_id=?`, memberID, org.id))
 	if errors.Is(err, sql.ErrNoRows) {
 		return org, r, errf(http.StatusUnprocessableEntity, codeNotExists, "Member not found")
 	}
-	return org, r, err
+	if err != nil {
+		return org, r, err
+	}
+	if adminOnly {
+		if err := c.manages(c.db(), org, r.id, r.role); err != nil {
+			return org, r, err
+		}
+	}
+	return org, r, nil
+}
+
+// manages refuses an administrator without the Owner role acting on another
+// administrator: they manage plain members and themselves.
+func (c *ctx) manages(q querier, org orgMembership, memberID string, memberRole int) error {
+	if memberRole != memberRoleAdmin || memberID == org.memberID {
+		return nil
+	}
+	owner, err := c.s.memberGrants(q, org.memberID, permOwner)
+	if err != nil {
+		return err
+	}
+	if !owner {
+		return errf(http.StatusForbidden, codeNotAllowed, "Only an Owner can manage another administrator")
+	}
+	return nil
+}
+
+// managesMember is manages for a member known by ID.
+func (c *ctx) managesMember(q querier, org orgMembership, memberID string) error {
+	var role int
+	if err := q.QueryRow(`SELECT role FROM org_members WHERE id=? AND org_id=?`, memberID, org.id).Scan(&role); err != nil {
+		return err
+	}
+	return c.manages(q, org, memberID, role)
 }
 
 // memberJSON is the Member object an admin (or the member) sees.
-func (s *Server) memberJSON(r memberRow, selfUserID string, withAddresses bool) (J, error) {
+func (s *Server) memberJSON(q querier, r memberRow, selfUserID string, withAddresses bool) (J, error) {
 	name := r.displayName.String
 	if name == "" {
 		name = r.name.String
@@ -486,11 +527,16 @@ func (s *Server) memberJSON(r memberRow, selfUserID string, withAddresses bool) 
 		"ID": r.id, "Role": r.role, "Private": r.private, "Type": 0, "AccessToOrgKey": r.orgKeyState, "ToMigrate": 0,
 		"MaxSpace": maxSpace, "MaxVPN": r.maxVPN, "MaxAI": r.maxAI, "MaxLumo": r.maxLumo, "NumAI": r.maxAI, "NumLumo": r.maxLumo,
 		"Name": name, "UsedSpace": 0, "Self": 0, "Subscriber": 0, "Keys": []J{}, "PublicKey": "", "BrokenSKL": 0,
-		"2faStatus": 0, "State": r.state, "TwoFactorRequiredTime": nil, "SSO": 0, "Unprivatization": unprivatizationJSON(s.st.DB, r.id), "Flags": 0,
+		"2faStatus": 0, "State": r.state, "TwoFactorRequiredTime": nil, "SSO": 0, "Unprivatization": unprivatizationJSON(q, r.id), "Flags": 0,
 	}
-	if req, since := s.twoFactorRequired(r.orgID); req == 2 || (req == 1 && r.role == memberRoleAdmin) {
-		out["TwoFactorRequiredTime"] = since
+	// When the organization's two-factor requirement is enforced for this
+	// member (org_2fa_enforce.go).
+	if o := s.twoFactorRequired(r.orgID); o.req != 0 {
+		if deadline, ok := s.twoFactorDeadline(o, r.role, r.created, r.twoFactorGrace); ok {
+			out["TwoFactorRequiredTime"] = deadline
+		}
 	}
+
 	if r.owner {
 		out["Subscriber"] = 1
 	}
@@ -505,18 +551,22 @@ func (s *Server) memberJSON(r memberRow, selfUserID string, withAddresses bool) 
 	if uid == selfUserID {
 		out["Self"] = 1
 	}
-	used, err := s.usedSpace(s.st.DB, uid)
+	used, err := s.usedSpace(q, uid)
 	if err != nil {
 		return nil, err
 	}
 	out["UsedSpace"] = used
-	var twoFA int
-	s.st.DB.QueryRow(`SELECT (SELECT COUNT(*) FROM totp WHERE user_id=?1) + CASE WHEN EXISTS(SELECT 1 FROM fido2_keys WHERE user_id=?1) THEN 2 ELSE 0 END`, uid).Scan(&twoFA)
+	// An authenticator app counts once it is confirmed, not while a secret
+	// waits for its first code.
+	twoFA, err := s.twoFactorEnabled(uid)
+	if err != nil {
+		return nil, err
+	}
 	out["2faStatus"] = twoFA
 
 	// The user keys: the organization's copy for readable members, so that
 	// admins can unlock them; for private members only that keys exist.
-	rows, err := s.st.DB.Query(`SELECT k.id, k.private_key, k.is_primary, mk.org_private_key, mk.org_token FROM user_keys k
+	rows, err := q.Query(`SELECT k.id, k.private_key, k.is_primary, mk.org_private_key, mk.org_token FROM user_keys k
 		LEFT JOIN org_member_keys mk ON mk.key_id=k.id WHERE k.user_id=? ORDER BY k.is_primary DESC`, uid)
 	if err != nil {
 		return nil, err
@@ -553,7 +603,7 @@ func (s *Server) memberJSON(r memberRow, selfUserID string, withAddresses bool) 
 	}
 	out["Keys"] = keys
 	if withAddresses {
-		arows, err := s.st.DB.Query(`SELECT id, email FROM addresses WHERE user_id=? ORDER BY ord`, uid)
+		arows, err := q.Query(`SELECT id, email FROM addresses WHERE user_id=? ORDER BY ord`, uid)
 		if err != nil {
 			return nil, err
 		}
@@ -579,7 +629,7 @@ func (s *Server) listOrgMembers(c *ctx) (J, error) {
 	if !s.planEnabled() {
 		return nil, errf(http.StatusUnprocessableEntity, codeNotAllowed, "Multi-user support is not enabled on this server")
 	}
-	org, err := s.orgOf(s.st.DB, c.userID)
+	org, err := s.orgOf(c.db(), c.userID)
 	if err != nil {
 		return nil, err
 	}
@@ -598,10 +648,10 @@ func (s *Server) listOrgMembers(c *ctx) (J, error) {
 		where, args = `m.id=?`, []any{org.memberID}
 	}
 	var total int
-	if err := s.st.DB.QueryRow(`SELECT COUNT(*) FROM org_members m WHERE `+where, args...).Scan(&total); err != nil {
+	if err := c.db().QueryRow(`SELECT COUNT(*) FROM org_members m WHERE `+where, args...).Scan(&total); err != nil {
 		return nil, err
 	}
-	rows, err := s.st.DB.Query(`SELECT `+memberColumns+` FROM org_members m LEFT JOIN users u ON u.id=m.user_id
+	rows, err := c.db().Query(`SELECT `+memberColumns+` FROM org_members m LEFT JOIN users u ON u.id=m.user_id
 		WHERE `+where+` ORDER BY m.owner DESC, m.created, m.id LIMIT ? OFFSET ?`, append(args, size, page*size)...)
 	if err != nil {
 		return nil, err
@@ -621,7 +671,7 @@ func (s *Server) listOrgMembers(c *ctx) (J, error) {
 	}
 	out := []J{}
 	for _, r := range list {
-		j, err := s.memberJSON(r, c.userID, withAddresses)
+		j, err := s.memberJSON(c.db(), r, c.userID, withAddresses)
 		if err != nil {
 			return nil, err
 		}
@@ -635,7 +685,7 @@ func (s *Server) getMember(c *ctx) (J, error) {
 	if err != nil {
 		return nil, err
 	}
-	j, err := s.memberJSON(r, c.userID, false)
+	j, err := s.memberJSON(c.db(), r, c.userID, false)
 	if err != nil {
 		return nil, err
 	}
@@ -650,7 +700,7 @@ func (s *Server) getSelfMember(c *ctx) (J, error) {
 	if err != nil {
 		return nil, err
 	}
-	j, err := s.memberJSON(r, c.userID, false)
+	j, err := s.memberJSON(c.db(), r, c.userID, false)
 	if err != nil {
 		return nil, err
 	}
@@ -662,15 +712,15 @@ func (s *Server) listUserOrganizations(c *ctx) (J, error) {
 	if !s.planEnabled() {
 		return J{"Organizations": []J{}}, nil
 	}
-	org, err := s.orgOf(s.st.DB, c.userID)
+	org, err := s.orgOf(c.db(), c.userID)
 	if err != nil {
 		return nil, err
 	}
 	var name string
 	var members int
-	s.st.DB.QueryRow(`SELECT name, (SELECT COUNT(*) FROM org_members WHERE org_id=?1) FROM organizations WHERE id=?1`, org.id).Scan(&name, &members)
+	c.db().QueryRow(`SELECT name, (SELECT COUNT(*) FROM org_members WHERE org_id=?1) FROM organizations WHERE id=?1`, org.id).Scan(&name, &members)
 	addrIDs := []string{}
-	rows, err := s.st.DB.Query(`SELECT id FROM addresses WHERE user_id=? ORDER BY ord`, c.userID)
+	rows, err := c.db().Query(`SELECT id FROM addresses WHERE user_id=? ORDER BY ord`, c.userID)
 	if err != nil {
 		return nil, err
 	}
@@ -686,7 +736,7 @@ func (s *Server) listUserOrganizations(c *ctx) (J, error) {
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
-	p, err := s.orgPlan(s.st.DB, org.id)
+	p, err := s.orgPlan(c.db(), org.id)
 	if err != nil {
 		return nil, err
 	}
@@ -715,7 +765,7 @@ func (s *Server) createMember(c *ctx) (J, error) {
 	if err := c.body(&req); err != nil {
 		return nil, err
 	}
-	org, err := c.requireOrgAdmin()
+	org, err := c.requireOrgAdminFor("account.user.create")
 	if err != nil {
 		return nil, err
 	}
@@ -822,7 +872,7 @@ func (s *Server) memberAddressAvailable(c *ctx) (J, error) {
 	if err := c.body(&req); err != nil {
 		return nil, err
 	}
-	if _, err := c.requireOrgAdmin(); err != nil {
+	if _, err := c.requireOrgAdminFor("account.user.create"); err != nil {
 		return nil, err
 	}
 	email, err := c.memberEmail(req.Local, req.Domain)
@@ -840,7 +890,8 @@ func (s *Server) memberAddressAvailable(c *ctx) (J, error) {
 }
 
 // memberEmail checks and joins the parts of a new member address: any email
-// address (memberEmails), or one on the server's domain.
+// address (memberEmails) on a domain no other organization claims
+// (domain_claims.go), or one on the server's domain.
 func (c *ctx) memberEmail(local, domain string) (string, error) {
 	local, domain = strings.TrimSpace(local), strings.ToLower(strings.TrimSpace(domain))
 	if strings.EqualFold(domain, c.domain()) {
@@ -855,6 +906,13 @@ func (c *ctx) memberEmail(local, domain string) (string, error) {
 	email := strings.ToLower(local) + "@" + domain
 	if !emailLocalRE.MatchString(local) || !emailDomainRE.MatchString(domain) || len(email) > maxEmailLength {
 		return "", errf(http.StatusUnprocessableEntity, codeInvalidValue, "Invalid address")
+	}
+	// A domain another organization claimed is theirs: answered as any
+	// domain that is not available, so the answer does not name the owner.
+	if taken, err := domainClaimedByOther(c.db(), domain, c.tenantID); err != nil {
+		return "", err
+	} else if taken {
+		return "", errf(http.StatusUnprocessableEntity, codeInvalidValue, "This domain is not available")
 	}
 	return email, nil
 }
@@ -917,6 +975,16 @@ func (s *Server) createMemberAddress(c *ctx) (J, error) {
 	if err != nil {
 		return nil, err
 	}
+	if r.id == org.memberID && !s.addressVouched(c.db(), org.id, email) {
+		on, err := s.orgSettingOn(org.id, "SelfOutsideAddressesDisabled")
+		if err != nil {
+			return nil, err
+		}
+		if on {
+			return nil, errf(http.StatusUnprocessableEntity, codeNotAllowed,
+				"Your organization does not let administrators add an outside address to their own account")
+		}
+	}
 	uid := r.userID.String
 	// A person added through our single sign-on already has their address;
 	// the app adds it again for a private user.
@@ -942,7 +1010,8 @@ func (s *Server) createMemberAddress(c *ctx) (J, error) {
 		if err := tx.QueryRow(`SELECT COALESCE(MAX(ord),0)+1 FROM addresses WHERE user_id=?`, uid).Scan(&ord); err != nil {
 			return err
 		}
-		if _, err := tx.Exec(`INSERT INTO addresses(id,user_id,email,ord) VALUES(?,?,?,?)`, addrID, uid, email, ord); err != nil {
+		if _, err := tx.Exec(`INSERT INTO addresses(id,user_id,email,ord,unvouched) VALUES(?,?,?,?,?)`, addrID, uid, email, ord,
+			boolInt(!s.addressVouched(tx, org.id, email))); err != nil {
 			if strings.Contains(err.Error(), "UNIQUE") {
 				return errf(http.StatusConflict, codeEmailTaken, "Email address already used")
 			}
@@ -1193,12 +1262,19 @@ func (s *Server) setMemberState(state int) handler {
 			if r.owner || r.id == org.memberID {
 				return errf(http.StatusUnprocessableEntity, codeNotAllowed, "You cannot disable yourself or the organization's owner")
 			}
+			// A pending invitation has no account to disable, and enabling
+			// it would turn it into a member with no account; withdraw it
+			// instead (DELETE /core/v4/members/{id}).
+			if !r.userID.Valid {
+				return errf(http.StatusUnprocessableEntity, codeNotAllowed, "The user has not joined yet")
+			}
 			if _, err := tx.Exec(`UPDATE org_members SET state=? WHERE id=?`, state, r.id); err != nil {
 				return err
 			}
+			// Disabled, the member is signed out everywhere and cannot sign
+			// in again until enabled (signInRefusal).
 			if state == memberStateDisabled && r.userID.Valid {
-				_, err := tx.Exec(`DELETE FROM sessions WHERE user_id=?`, r.userID.String)
-				return err
+				return endUserSessionsTx(tx, r.userID.String)
 			}
 			return nil
 		})
@@ -1222,6 +1298,11 @@ func (s *Server) setMemberRole(c *ctx) (J, error) {
 	if req.Role != memberRoleMember && req.Role != memberRoleAdmin {
 		return nil, errBadInput
 	}
+	// Making an admin grants the Owner role (syncRolesWithAdmin), so only an
+	// Owner changes who is an admin.
+	if _, err := c.requireOrgAdminFor("account.role.assign"); err != nil {
+		return nil, err
+	}
 	if err := c.requirePasswordScope(req.srpProof); err != nil {
 		return nil, err
 	}
@@ -1236,6 +1317,9 @@ func (s *Server) setMemberRole(c *ctx) (J, error) {
 			return err
 		}
 		if req.Role == memberRoleMember {
+			if err := handOverHeldVolumes(tx, org.id, r.userID.String); err != nil {
+				return err
+			}
 			err := demoteMember(tx, r.id)
 			if err == nil {
 				err = addUserEvent(tx, r.userID.String, userEventUser)
@@ -1319,9 +1403,14 @@ func (s *Server) deleteMember(c *ctx) (J, error) {
 		return nil, err
 	}
 	err = s.st.TxContext(c.Context(), func(tx *sql.Tx) error {
+		if r.userID.Valid {
+			if err := refuseIfUserHeld(tx, r.userID.String); err != nil { // org_holds.go
+				return err
+			}
+		}
 		invited := joinedByInvitation(tx, r.id)
 		if r.userID.Valid {
-			if err := handOverOrgVolumes(tx, org.id, r.userID.String); err != nil {
+			if err := handOverOrgVolumes(tx, org.id, r.userID.String, c.userID); err != nil {
 				return err
 			}
 		}
@@ -1384,7 +1473,7 @@ func (s *Server) revokeMemberSessions(c *ctx) (J, error) {
 		return nil, err
 	}
 	if r.userID.Valid && r.userID.String != c.userID {
-		if _, err := s.st.DB.Exec(`DELETE FROM sessions WHERE user_id=?`, r.userID.String); err != nil {
+		if err := s.st.TxContext(c.Context(), func(tx *sql.Tx) error { return endUserSessionsTx(tx, r.userID.String) }); err != nil {
 			return nil, err
 		}
 	}
@@ -1396,7 +1485,7 @@ func (s *Server) listDomains(c *ctx) (J, error) {
 	if !s.planEnabled() {
 		return J{"Domains": []J{}, "Total": 0}, nil
 	}
-	org, err := s.orgOf(s.st.DB, c.userID)
+	org, err := s.orgOf(c.db(), c.userID)
 	if err != nil {
 		return nil, err
 	}

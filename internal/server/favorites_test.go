@@ -46,7 +46,7 @@ func TestFavorites(t *testing.T) {
 	alice.ok("PUT", fav(alice, private), nil)
 	alice.ok("PUT", fav(alice, folder), nil)
 	alice.ok("PUT", fav(alice, private), nil) // twice is fine
-	st.DB.Exec(`UPDATE favorites SET created=created-10 WHERE link_id=?`, private)
+	st.SystemQ("test").Exec(`UPDATE favorites SET created=created-10 WHERE link_id=?`, private)
 	got := alice.ok("GET", "/drive/v2/favorites", nil)
 	if l := linkIDsOf(got, "Favorites"); !sameList(l, []string{folder, private}) {
 		t.Fatalf("favorites: %v", got)
@@ -71,12 +71,12 @@ func TestFavorites(t *testing.T) {
 	if l := linkIDsOf(alice.ok("GET", "/drive/v2/favorites", nil), "Favorites"); !sameList(l, []string{folder, private}) {
 		t.Fatalf("bob's star showed up for alice: %v", l)
 	}
-	st.DB.Exec(`DELETE FROM members WHERE share_id IN (SELECT id FROM shares WHERE link_id=?)`, shared)
+	st.SystemQ("test").Exec(`DELETE FROM members WHERE share_id IN (SELECT id FROM shares WHERE link_id=?)`, shared)
 	if l := bob.ok("GET", "/drive/v2/favorites", nil)["Favorites"].([]any); len(l) != 0 {
 		t.Fatalf("bob still lists an unshared favorite: %v", l)
 	}
 	var n int
-	st.DB.QueryRow(`SELECT COUNT(*) FROM favorites WHERE link_id=?`, inShared).Scan(&n)
+	st.SystemQ("test").QueryRow(`SELECT COUNT(*) FROM favorites WHERE link_id=?`, inShared).Scan(&n)
 	if n != 0 {
 		t.Fatal("an unreadable favorite was kept")
 	}
@@ -140,10 +140,10 @@ func TestRecent(t *testing.T) {
 	trashed, _, _ := alice.smallFile(v, root, "gone")
 	bobs, _, _ := bob.smallFile(bv, broot, "bobs")
 	for link, t := range map[string]int64{f1: 1000, f2: 2000, f3: 3000, trashed: 4000, bobs: 5000} {
-		st.DB.Exec(`UPDATE links SET modified=? WHERE id=?`, t, link)
+		st.SystemQ("test").Exec(`UPDATE links SET modified=? WHERE id=?`, t, link)
 	}
 	alice.ok("POST", "/drive/v2/volumes/"+v+"/trash_multiple", J{"LinkIDs": []string{trashed}})
-	st.DB.Exec(`UPDATE links SET modified=4000 WHERE id=?`, trashed)
+	st.SystemQ("test").Exec(`UPDATE links SET modified=4000 WHERE id=?`, trashed)
 
 	got := alice.ok("GET", "/drive/v2/recent", nil)
 	if l := linkIDsOf(got, "Items"); !sameList(l, []string{f3, f2, f1}) {
@@ -165,7 +165,7 @@ func TestRecent(t *testing.T) {
 	if l := linkIDsOf(bob.ok("GET", "/drive/v2/recent", nil), "Items"); !sameList(l, []string{f3, bobs}) {
 		t.Fatalf("bob's recent: %v", l)
 	}
-	st.DB.Exec(`DELETE FROM members WHERE share_id IN (SELECT id FROM shares WHERE link_id=?)`, shared)
+	st.SystemQ("test").Exec(`DELETE FROM members WHERE share_id IN (SELECT id FROM shares WHERE link_id=?)`, shared)
 	if l := linkIDsOf(bob.ok("GET", "/drive/v2/recent", nil), "Items"); !sameList(l, []string{bobs}) {
 		t.Fatalf("bob's recent after unsharing: %v", l)
 	}

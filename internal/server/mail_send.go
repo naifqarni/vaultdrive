@@ -189,7 +189,7 @@ func (s *Server) sendEnvelope(c *ctx, m *sendMessage) (mail.Envelope, map[string
 		return mail.Envelope{}, nil, sendInvalid("No sender")
 	}
 	var addrID, fromEmail string
-	err := s.st.DB.QueryRow(`SELECT id, email FROM addresses WHERE user_id=? AND email=? COLLATE NOCASE`, c.userID, strings.TrimSpace(m.Sender.Address)).Scan(&addrID, &fromEmail)
+	err := c.db().QueryRow(`SELECT id, email FROM addresses WHERE user_id=? AND email=? COLLATE NOCASE`, c.userID, strings.TrimSpace(m.Sender.Address)).Scan(&addrID, &fromEmail)
 	if errors.Is(err, sql.ErrNoRows) || (err == nil && m.AddressID != "" && m.AddressID != addrID) {
 		return mail.Envelope{}, nil, errf(http.StatusUnprocessableEntity, codeNotAllowed, "You can only send from your own address")
 	}

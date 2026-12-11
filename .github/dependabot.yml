@@ -1,0 +1,60 @@
+# Dependency updates (docs/releasing.md, "Dependencies"). Weekly, with minor
+# and patch updates grouped into one pull request per ecosystem so they do
+# not crowd out feature work; major updates come one by one. Security updates
+# (Dependabot alerts) are opened as soon as an advisory is published,
+# whatever the schedule. Release branches get security fixes by cherry-pick.
+version: 2
+updates:
+  - package-ecosystem: gomod
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+    open-pull-requests-limit: 5
+    groups:
+      go-minor-and-patch:
+        update-types: [minor, patch]
+    commit-message:
+      prefix: "deps(go)"
+
+  # Actions are pinned to commit SHAs; Dependabot moves the SHA and the
+  # version comment together.
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+    groups:
+      actions:
+        patterns: ["*"]
+    commit-message:
+      prefix: "deps(actions)"
+
+  # Base images pinned by digest in Dockerfile and web/Dockerfile. The Node
+  # versions in web/Dockerfile must match e2e/*.lock, so major Node updates
+  # are left to whoever bumps the WebClients commit.
+  - package-ecosystem: docker
+    directories: [/, /web]
+    schedule:
+      interval: weekly
+      day: monday
+    ignore:
+      - dependency-name: node
+        update-types: [version-update:semver-major]
+    groups:
+      base-images:
+        patterns: ["*"]
+    commit-message:
+      prefix: "deps(docker)"
+
+  - package-ecosystem: npm
+    directories: [/e2e, /tools/cryptovectors, /sdk/watermark]
+    schedule:
+      interval: weekly
+      day: monday
+    open-pull-requests-limit: 3
+    groups:
+      npm-minor-and-patch:
+        update-types: [minor, patch]
+    commit-message:
+      prefix: "deps(npm)"

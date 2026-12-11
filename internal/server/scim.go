@@ -81,12 +81,12 @@ func (c *ctx) scimBaseURL() string {
 
 func (s *Server) scimStatus(c *ctx, orgID string) (J, error) {
 	var enabled bool
-	err := s.st.DB.QueryRowContext(c.Context(), `SELECT enabled FROM scim_tokens WHERE org_id=?`, orgID).Scan(&enabled)
+	err := c.db().QueryRowContext(c.Context(), `SELECT enabled FROM scim_tokens WHERE org_id=?`, orgID).Scan(&enabled)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return nil, err
 	}
 	var users int64
-	if err := s.st.DB.QueryRowContext(c.Context(), `SELECT COUNT(*) FROM scim_users WHERE org_id=?`, orgID).Scan(&users); err != nil {
+	if err := c.db().QueryRowContext(c.Context(), `SELECT COUNT(*) FROM scim_users WHERE org_id=?`, orgID).Scan(&users); err != nil {
 		return nil, err
 	}
 	return J{"State": boolInt(enabled), "SCIMBaseURL": c.scimBaseURL(), "Users": users}, nil
@@ -103,16 +103,21 @@ func (s *Server) getOrgSCIM(c *ctx) (J, error) {
 // setScimToken stores a new token for the organization and turns
 // provisioning on. The token is the client's: it shows it to the
 // administrator once, and the server keeps its hash.
-func (s *Server) setScimToken(c *ctx, orgID, token string) error {
+func (s *Server) setScimToken(c *ctx, orgID, token string, proof srpProof) error {
 	if len(token) < scimMinTokenLength || len(token) > 512 {
 		return errf(http.StatusUnprocessableEntity, codeInvalidValue, "The SCIM token is too short")
 	}
 	var provider int
-	if err := s.st.DB.QueryRowContext(c.Context(), `SELECT COUNT(*) FROM sso_providers WHERE org_id=?`, orgID).Scan(&provider); err != nil {
+	if err := c.db().QueryRowContext(c.Context(), `SELECT COUNT(*) FROM sso_providers WHERE org_id=?`, orgID).Scan(&provider); err != nil {
 		return err
 	}
 	if provider == 0 {
 		return errf(http.StatusUnprocessableEntity, codeNotAllowed, "Set up single sign-on first: provisioning creates users who sign in through your identity provider")
+	}
+	// The token can deactivate every member, so making one asks for the
+	// admin's password.
+	if err := c.requirePasswordScope(proof); err != nil {
+		return err
 	}
 	_, err := s.st.DB.ExecContext(c.Context(), `INSERT INTO scim_tokens(org_id,token_hash,enabled,created) VALUES(?,?,1,?)
 		ON CONFLICT(org_id) DO UPDATE SET token_hash=excluded.token_hash, enabled=1, created=excluded.created`,
@@ -125,11 +130,14 @@ func (s *Server) setupOrgSCIM(c *ctx) (J, error) {
 	if err != nil {
 		return nil, err
 	}
-	var req struct{ Password string }
+	var req struct {
+		Password string // the SCIM token
+		srpProof
+	}
 	if err := c.body(&req); err != nil {
 		return nil, err
 	}
-	if err := s.setScimToken(c, org.id, req.Password); err != nil {
+	if err := s.setScimToken(c, org.id, req.Password, req.srpProof); err != nil {
 		return nil, err
 	}
 	return s.scimStatus(c, org.id)
@@ -144,18 +152,19 @@ func (s *Server) updateOrgSCIM(c *ctx) (J, error) {
 	}
 	var req struct {
 		State    int
-		Password string
+		Password string // the SCIM token
+		srpProof
 	}
 	if err := c.body(&req); err != nil {
 		return nil, err
 	}
 	switch req.State {
 	case 0:
-		if _, err := s.st.DB.ExecContext(c.Context(), `UPDATE scim_tokens SET enabled=0 WHERE org_id=?`, org.id); err != nil {
+		if _, err := c.db().ExecContext(c.Context(), `UPDATE scim_tokens SET enabled=0 WHERE org_id=?`, org.id); err != nil {
 			return nil, err
 		}
 	case 1:
-		if err := s.setScimToken(c, org.id, req.Password); err != nil {
+		if err := s.setScimToken(c, org.id, req.Password, req.srpProof); err != nil {
 			return nil, err
 		}
 	default:
@@ -271,7 +280,7 @@ func (s *Server) scimAuth(c *ctx) (*scimCtx, error) {
 	hash := hashToken(token)
 	sc := &scimCtx{ctx: c, base: c.scimBaseURL()}
 	var stored string
-	err := s.st.DB.QueryRowContext(c.Context(), `SELECT t.org_id, t.token_hash, COALESCE(p.domain,'') FROM scim_tokens t
+	err := c.db().QueryRowContext(c.Context(), `SELECT t.org_id, t.token_hash, COALESCE(p.domain,'') FROM scim_tokens t
 		LEFT JOIN sso_providers p ON p.org_id=t.org_id WHERE t.token_hash=? AND t.enabled=1`, hash).Scan(&sc.orgID, &stored, &sc.domain)
 	if errors.Is(err, sql.ErrNoRows) || (err == nil && subtle.ConstantTimeCompare([]byte(stored), []byte(hash)) != 1) {
 		return nil, unauthorized
@@ -282,15 +291,18 @@ func (s *Server) scimAuth(c *ctx) (*scimCtx, error) {
 	if sc.domain == "" {
 		return nil, scimErr(http.StatusForbidden, "", "Single sign-on is not set up for this organization")
 	}
+	// Reactivating a user would undo the operator's suspension.
+	if off, err := orgSuspended(s.st.DB, sc.orgID); err != nil {
+		return nil, err
+	} else if off {
+		return nil, scimErr(http.StatusForbidden, "", "This organization has been suspended by the server administrator")
+	}
 	return sc, nil
 }
 
 func (c *scimCtx) audit(action, target string) {
 	// The actor is the provider: no user, no session.
-	if _, err := c.s.st.DB.ExecContext(c.Context(), `INSERT INTO audit_events(tenant_id,time,actor_user,actor_session,action,target,client_ip,request_id)
-		VALUES(?,?,'','',?,?,?,?)`, c.orgID, store.Now(), action, target, c.s.clientIP(c.r), obs.RequestID(c.Context())); err != nil {
-		c.s.log.Error("audit: insert", "err", err, "action", action)
-	}
+	c.s.appendAudit(c.Context(), auditRecord{tenant: c.orgID, action: action, target: target, ip: c.s.clientIP(c.r)})
 }
 
 // scimUser is a directory entry and the account behind it, if any.

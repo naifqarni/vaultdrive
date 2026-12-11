@@ -158,7 +158,7 @@ func (s *Server) postChatShare(c *ctx) (J, error) {
 	if !strings.HasPrefix(req.RoomID, "!") || len(req.RoomID) > 255 || req.Recipients < 0 || req.Recipients > chatRecipientsMax {
 		return nil, errBadInput
 	}
-	ok, err := s.canRead(readRights{}, s.st.DB, c.userID, c.r.PathValue("volumeID"), c.r.PathValue("linkID"))
+	ok, err := s.canRead(readRights{}, c.db(), c.userID, c.r.PathValue("volumeID"), c.r.PathValue("linkID"))
 	if err != nil {
 		return nil, err
 	}

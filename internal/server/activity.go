@@ -190,7 +190,7 @@ func (s *Server) activityEmailAddress(userID string) (string, error) {
 			return v, nil
 		}
 	}
-	rows, err := s.st.DB.Query(`SELECT email FROM addresses WHERE user_id=? ORDER BY ord`, userID)
+	rows, err := s.st.SystemQ("activity emails").Query(`SELECT email FROM addresses WHERE user_id=? ORDER BY ord`, userID)
 	if err != nil {
 		return "", err
 	}
@@ -230,7 +230,7 @@ func (s *Server) activitySettingsJSON(userID string, st activitySettings) (J, er
 }
 
 func (s *Server) getActivitySettings(c *ctx) (J, error) {
-	st, err := loadActivitySettings(s.st.DB, c.userID)
+	st, err := loadActivitySettings(c.db(), c.userID)
 	if err != nil {
 		return nil, err
 	}
@@ -335,7 +335,7 @@ type feedQuery struct {
 // whether more may follow, and the ID of the last entry scanned, from which
 // the next page continues.
 func (s *Server) feed(fq feedQuery) (rows []activityRow, more bool, last int64, err error) {
-	st, err := loadActivitySettings(s.st.DB, fq.userID)
+	st, err := loadActivitySettings(s.st.SystemQ("activity emails"), fq.userID)
 	if err != nil {
 		return nil, false, 0, err
 	}
@@ -442,7 +442,7 @@ func (fq *feedQuery) wants(st *activitySettings, r *activityRow) bool {
 // activityVolumes maps each volume whose activity the user may read to
 // whether they own it.
 func (s *Server) activityVolumes(userID string) (map[string]bool, error) {
-	rows, err := s.st.DB.Query(`SELECT id, 1 FROM volumes WHERE user_id=? AND state=1
+	rows, err := s.st.SystemQ("activity emails").Query(`SELECT id, 1 FROM volumes WHERE user_id=? AND state=1
 		UNION SELECT DISTINCT s.volume_id, 0 FROM members m JOIN shares s ON s.id=m.share_id
 		JOIN volumes v ON v.id=s.volume_id WHERE m.user_id=? AND v.user_id<>? AND v.state=1`, userID, userID, userID)
 	if err != nil {
@@ -478,7 +478,7 @@ func (s *Server) activityBatch(where string, args []any, forward bool, cursor in
 		a = append(a, cursor)
 	}
 	a = append(a, n)
-	rows, err := s.st.DB.Query(`SELECT id, volume_id, link_id, link_type, parent_id, from_parent_id, actor_user, target_user, action, detail, created
+	rows, err := s.st.SystemQ("activity emails").Query(`SELECT id, volume_id, link_id, link_type, parent_id, from_parent_id, actor_user, target_user, action, detail, created
 		FROM activity WHERE `+where+` ORDER BY id `+order+` LIMIT ?`, a...)
 	if err != nil {
 		return nil, err
@@ -507,7 +507,7 @@ func (s *Server) canSeeActivity(cache map[string]*access, userID string, volumes
 	a, ok := cache[r.VolumeID]
 	if !ok {
 		var err error
-		a, err = s.volumeAccess(userID, r.VolumeID)
+		a, err = s.volumeAccessIn(s.st.SystemQ("activity emails"), userID, r.VolumeID)
 		if errors.Is(err, errNotFound) {
 			a = nil
 		} else if err != nil {
@@ -522,7 +522,7 @@ func (s *Server) canSeeActivity(cache map[string]*access, userID string, volumes
 		if id == "" {
 			continue
 		}
-		p, err := a.perms(s.st.DB, id)
+		p, err := a.perms(s.st.SystemQ("activity emails"), id)
 		if err != nil {
 			return false, err
 		}
@@ -544,7 +544,7 @@ func (s *Server) activityActor(cache map[string]J, userID string) (J, error) {
 	}
 	var name, display string
 	var email sql.NullString
-	err := s.st.DB.QueryRow(`SELECT u.name, u.display_name, (SELECT email FROM addresses WHERE user_id=u.id ORDER BY ord LIMIT 1)
+	err := s.st.SystemQ("activity emails").QueryRow(`SELECT u.name, u.display_name, (SELECT email FROM addresses WHERE user_id=u.id ORDER BY ord LIMIT 1)
 		FROM users u WHERE u.id=?`, userID).Scan(&name, &display, &email)
 	if errors.Is(err, sql.ErrNoRows) {
 		cache[userID] = J{"DisplayName": "", "Email": ""} // a deleted account
@@ -595,7 +595,7 @@ func (s *Server) listActivity(c *ctx) (J, error) {
 	for _, r := range rows {
 		vt, ok := types[r.VolumeID]
 		if !ok {
-			vt = volumeType(s.st.DB, r.VolumeID)
+			vt = volumeType(c.db(), r.VolumeID)
 			types[r.VolumeID] = vt
 		}
 		actor, err := s.activityActor(actors, r.Actor)

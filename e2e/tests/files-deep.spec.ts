@@ -31,6 +31,12 @@ const v2 = `version two, a bit longer ${run}\n`;
 const v3 = `third version ${run}\n`;
 
 test.describe.configure({ mode: 'serial' });
+// Full Chromium in its headless mode for this spec: Playwright's headless shell, which the other
+// specs use, has no PDF viewer, so Drive offers no PDF preview there. (Full Chromium is not used
+// everywhere: with several windows open, a dialog sometimes stayed on screen after closing.)
+if (!process.env.E2E_CHROMIUM_PATH) {
+    test.use({ channel: 'chromium' });
+}
 
 let context: BrowserContext;
 let page: Page;

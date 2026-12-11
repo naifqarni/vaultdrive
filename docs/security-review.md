@@ -13,6 +13,9 @@ not trust each other:
 - **Low**: a small leak or a hardening gap that needs another weakness to matter.
 - **Info**: worth knowing; no change planned.
 
+Who each finding protects against, and the gaps that remain by design, are in
+[threat-model.md](threat-model.md).
+
 Regression tests for every fixed finding are in `internal/server/security_test.go`.
 
 ## Summary

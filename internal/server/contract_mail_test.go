@@ -260,7 +260,7 @@ func TestContractMailSendDirect(t *testing.T) {
 	deadline := time.Now().Add(5 * time.Second)
 	for {
 		var waiting int
-		if err := st.DB.QueryRow(`SELECT COUNT(*) FROM mail_outbox WHERE mime IS NOT NULL`).Scan(&waiting); err != nil {
+		if err := st.SystemQ("test").QueryRow(`SELECT COUNT(*) FROM mail_outbox WHERE mime IS NOT NULL`).Scan(&waiting); err != nil {
 			t.Fatal(err)
 		}
 		if waiting == 0 {
@@ -271,7 +271,7 @@ func TestContractMailSendDirect(t *testing.T) {
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
-	rows, err := st.DB.Query(`SELECT recipient FROM mail_outbox WHERE kind='calendar_invitation' AND state=1`)
+	rows, err := st.SystemQ("test").Query(`SELECT recipient FROM mail_outbox WHERE kind='calendar_invitation' AND state=1`)
 	if err != nil {
 		t.Fatal(err)
 	}

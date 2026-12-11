@@ -28,7 +28,7 @@ func (s *Server) publicExtraRoutes() {
 // viaToken resolves the public link in the path to its volume.
 func (s *Server) viaToken(h handler) handler {
 	return func(c *ctx) (J, error) {
-		u, err := s.publicURLByToken(c.r.PathValue("token"))
+		u, err := s.publicURLByToken(c, c.r.PathValue("token"))
 		if err != nil {
 			return nil, err
 		}
@@ -45,14 +45,14 @@ func (s *Server) viaToken(h handler) handler {
 
 // tokenJSON describes the item behind a public link with the keys a visitor
 // needs to open it (TokenResponseDto).
-func (s *Server) tokenJSON(u *shareURL) (J, error) {
-	l, err := getLink(s.st.DB, u.VolumeID, u.LinkID)
+func (s *Server) tokenJSON(q querier, u *shareURL) (J, error) {
+	l, err := getLink(q, u.VolumeID, u.LinkID)
 	if err != nil {
 		return nil, err
 	}
 	var size any
 	if l.ActiveRevisionID.Valid {
-		rev, err := getRevision(s.st.DB, l.ID, l.ActiveRevisionID.String)
+		rev, err := getRevision(q, l.ID, l.ActiveRevisionID.String)
 		if err != nil {
 			return nil, err
 		}
@@ -71,8 +71,12 @@ func (s *Server) tokenJSON(u *shareURL) (J, error) {
 	}, nil
 }
 
+// tokenInfoBudget is how many links' keys one account, or one address, may
+// fetch without opening them, per limiter window.
+const tokenInfoBudget = 60
+
 func (s *Server) publicTokenInfo(c *ctx) (J, error) {
-	u, err := s.publicURLByToken(c.r.PathValue("token"))
+	u, err := s.publicURLByToken(c, c.r.PathValue("token"))
 	if err != nil {
 		return nil, err
 	}
@@ -82,7 +86,24 @@ func (s *Server) publicTokenInfo(c *ctx) (J, error) {
 	if err := s.tokenGate(c, u); err != nil {
 		return nil, err
 	}
-	t, err := s.tokenJSON(u)
+	// A signed-in user who has not opened the link (a bookmark, or saving
+	// it to their drive) gets its keys without the link's password proof.
+	// The keys are still locked by that password, but each answer is one
+	// offline guess against it, so the same access limit applies as to
+	// opening the link, and each account and address gets only so many.
+	if c.publicURL != u.ID {
+		if _, err := s.manageShare(c.db(), c.userID, u.ShareID); err != nil {
+			if u.MaxAccesses > 0 && u.NumAccesses >= u.MaxAccesses {
+				return nil, errAccessLimit
+			}
+			limits := []failLimit{{"urlkeys-user:" + c.userID, tokenInfoBudget}, {"urlkeys-ip:" + s.clientIP(c.r), tokenInfoBudget}}
+			if s.limited(limits) {
+				return nil, errf(422, codeTooManyAttempts, "Too many links opened. Please try again later")
+			}
+			s.failedAll(limits)
+		}
+	}
+	t, err := s.tokenJSON(c.db(), u)
 	if err != nil {
 		return nil, err
 	}
@@ -107,7 +128,7 @@ func (s *Server) publicDeleteChildren(c *ctx) (J, error) {
 
 // publicFileRevision returns the active revision of a file, with block URLs.
 func (s *Server) publicFileRevision(c *ctx) (J, error) {
-	_, l, err := c.fileLink(s.st.DB, permRead)
+	_, l, err := c.fileLink(c.db(), permRead)
 	if err != nil {
 		return nil, err
 	}
@@ -147,10 +168,10 @@ func (s *Server) createBookmark(c *ctx) (J, error) {
 	}
 	b := req.BookmarkShareURL
 	var n int
-	if err := s.st.DB.QueryRow(`SELECT COUNT(*) FROM addresses WHERE id=? AND user_id=?`, b.AddressID, c.userID).Scan(&n); err != nil || n == 0 {
+	if err := c.db().QueryRow(`SELECT COUNT(*) FROM addresses WHERE id=? AND user_id=?`, b.AddressID, c.userID).Scan(&n); err != nil || n == 0 {
 		return nil, errf(422, codeInvalidValue, "The address is not yours")
 	}
-	u, err := s.publicURLByToken(c.r.PathValue("token"))
+	u, err := s.publicURLByToken(c, c.r.PathValue("token"))
 	if err != nil {
 		return nil, err
 	}
@@ -158,11 +179,11 @@ func (s *Server) createBookmark(c *ctx) (J, error) {
 		return nil, err
 	}
 	now := store.Now()
-	_, err = s.st.DB.Exec(`INSERT INTO bookmarks(user_id,share_url_id,encrypted_url_password,address_id,address_key_id,created,modified) VALUES(?,?,?,?,?,?,?)`,
+	_, err = c.db().Exec(`INSERT INTO bookmarks(user_id,share_url_id,encrypted_url_password,address_id,address_key_id,created,modified) VALUES(?,?,?,?,?,?,?)`,
 		c.userID, u.ID, optStr(b.EncryptedUrlPassword), b.AddressID, b.AddressKeyID, now, now)
 	if err != nil {
 		var exists int
-		if s.st.DB.QueryRow(`SELECT COUNT(*) FROM bookmarks WHERE user_id=? AND share_url_id=?`, c.userID, u.ID).Scan(&exists) == nil && exists > 0 {
+		if c.db().QueryRow(`SELECT COUNT(*) FROM bookmarks WHERE user_id=? AND share_url_id=?`, c.userID, u.ID).Scan(&exists) == nil && exists > 0 {
 			return nil, errf(422, codeAlreadyExists, "This link is already saved")
 		}
 		return nil, err
@@ -172,16 +193,16 @@ func (s *Server) createBookmark(c *ctx) (J, error) {
 }
 
 func (s *Server) deleteBookmark(c *ctx) (J, error) {
-	u, err := s.getShareURL(`u.token=?`, c.r.PathValue("token"))
+	u, err := s.getShareURLIn(c.db(), `u.token=?`, c.r.PathValue("token"))
 	if err != nil {
 		return nil, err
 	}
-	return J{}, changed(s.st.DB.Exec(`DELETE FROM bookmarks WHERE user_id=? AND share_url_id=?`, c.userID, u.ID))
+	return J{}, changed(c.db().Exec(`DELETE FROM bookmarks WHERE user_id=? AND share_url_id=?`, c.userID, u.ID))
 }
 
 // listBookmarks returns the caller's saved public links that still work.
 func (s *Server) listBookmarks(c *ctx) (J, error) {
-	rows, err := s.st.DB.Query(`SELECT share_url_id, encrypted_url_password, created FROM bookmarks WHERE user_id=? ORDER BY created`, c.userID)
+	rows, err := c.db().Query(`SELECT share_url_id, encrypted_url_password, created FROM bookmarks WHERE user_id=? ORDER BY created`, c.userID)
 	if err != nil {
 		return nil, err
 	}
@@ -205,7 +226,7 @@ func (s *Server) listBookmarks(c *ctx) (J, error) {
 	}
 	out := []J{}
 	for _, b := range list {
-		u, err := s.activeURL(b.urlID)
+		u, err := s.activeURLIn(c.db(), b.urlID)
 		var ae *apiError
 		if errors.As(err, &ae) || errors.Is(err, sql.ErrNoRows) {
 			continue // revoked or expired links drop out of the list
@@ -213,12 +234,12 @@ func (s *Server) listBookmarks(c *ctx) (J, error) {
 		if err != nil {
 			return nil, err
 		}
-		if r, err := urlRestricted(s.st.DB, u.ID); err != nil {
+		if r, err := urlRestricted(c.db(), u.ID); err != nil {
 			return nil, err
-		} else if r && !s.userPassesGate(c.userID, u) {
+		} else if r && !s.userPassesGate(c.db(), c.userID, u) {
 			continue // restricted to addresses this user does not have
 		}
-		t, err := s.tokenJSON(u)
+		t, err := s.tokenJSON(c.db(), u)
 		if err != nil {
 			return nil, err
 		}

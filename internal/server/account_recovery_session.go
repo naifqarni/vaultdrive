@@ -100,7 +100,7 @@ func (s *Server) startSessionRecovery(c *ctx) (J, error) {
 		return nil, errf(http.StatusUnprocessableEntity, codeNotAllowed, "Account recovery is turned off for this account")
 	}
 	var keys int
-	if err := s.st.DB.QueryRow(`SELECT COUNT(*) FROM user_keys WHERE user_id=?`, c.userID).Scan(&keys); err != nil {
+	if err := c.db().QueryRow(`SELECT COUNT(*) FROM user_keys WHERE user_id=?`, c.userID).Scan(&keys); err != nil {
 		return nil, err
 	}
 	if keys == 0 {
@@ -118,7 +118,7 @@ func (s *Server) startSessionRecovery(c *ctx) (J, error) {
 		delay = defaultSessionRecoveryDelay
 	}
 	now := time.Now()
-	if _, err := s.st.DB.Exec(`INSERT INTO session_recovery(user_id,state,reason,start_time,end_time,uid) VALUES(?,?,NULL,?,?,?)
+	if _, err := c.db().Exec(`INSERT INTO session_recovery(user_id,state,reason,start_time,end_time,uid) VALUES(?,?,NULL,?,?,?)
 		ON CONFLICT(user_id) DO UPDATE SET state=excluded.state, reason=NULL, start_time=excluded.start_time,
 		end_time=excluded.end_time, uid=excluded.uid`,
 		c.userID, recoveryStateGrace, now.Unix(), now.Add(delay).Unix(), c.uid); err != nil {
@@ -139,7 +139,7 @@ func (s *Server) abortSessionRecovery(c *ctx) (J, error) {
 			return nil, err
 		}
 	}
-	_, err := s.st.DB.Exec(`UPDATE session_recovery SET state=?, reason=? WHERE user_id=? AND state=?`,
+	_, err := c.db().Exec(`UPDATE session_recovery SET state=?, reason=? WHERE user_id=? AND state=?`,
 		recoveryStateCancelled, recoveryReasonCancelled, c.userID, recoveryStateGrace)
 	if err != nil {
 		return nil, err

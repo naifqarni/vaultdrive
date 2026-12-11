@@ -1,4 +1,4 @@
-# syntax=docker/dockerfile:1
+# syntax=docker/dockerfile:1.22@sha256:4a43a54dd1fedceb30ba47e76cfcf2b47304f4161c0caeac2db1c61804ea3c91
 # vaultdrive-web: Caddy with production builds of Proton's Drive, Account,
 # Calendar and Docs web apps, in front of the vaultdrive server. See docs/self-hosting.md.
 #
@@ -10,7 +10,7 @@
 # --build-arg BRAND_DOMAIN=example.com [--build-arg BRAND_NAME=...] rebrands the
 # apps (e2e/scripts/brand.mjs).
 
-FROM node:26.13.1-bookworm AS drive
+FROM node:26.13.1-bookworm@sha256:893ea48106e988a5f91e69629d6472600daa9d0494adf7db87eb0b886ce82255 AS drive
 RUN apt-get update && apt-get install -y --no-install-recommends git ca-certificates curl unzip && rm -rf /var/lib/apt/lists/*
 WORKDIR /src
 COPY e2e/webclients.lock e2e/docs-webclients.lock e2e/
@@ -44,7 +44,7 @@ RUN BRAND_DOMAIN="$BRAND_DOMAIN" BRAND_NAME="$BRAND_NAME" WEB_BUILD_CACHE=/tmp/w
     OFFICE_DICTIONARIES="$OFFICE_DICTIONARIES" web/build.sh /out drive \
  && rm -rf /tmp/webclients /root/.local/share/pnpm /root/.cache /root/.npm
 
-FROM node:24.22.2-bookworm AS docs
+FROM node:24.22.2-bookworm@sha256:8fa96264f302f58bbb13aa7339c541547b56975766ce956c875da149452a3e40 AS docs
 RUN apt-get update && apt-get install -y --no-install-recommends git ca-certificates && rm -rf /var/lib/apt/lists/*
 WORKDIR /src
 COPY e2e/webclients.lock e2e/docs-webclients.lock e2e/
@@ -65,7 +65,7 @@ RUN BRAND_DOMAIN="$BRAND_DOMAIN" BRAND_NAME="$BRAND_NAME" WEB_BUILD_CACHE=/tmp/w
     web/build.sh /out docs \
  && rm -rf /tmp/webclients /root/.local/share/pnpm /root/.cache /root/.npm
 
-FROM caddy:2
+FROM caddy:2.11@sha256:05d7be1eb161002c57802c6e55758fb833decec4de0ad085a91306d42c7dba41
 COPY --from=drive /out/drive /srv/apps/drive
 COPY --from=drive /out/account /srv/apps/account
 COPY --from=drive /out/calendar /srv/apps/calendar
