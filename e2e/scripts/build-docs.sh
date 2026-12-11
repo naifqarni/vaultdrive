@@ -49,6 +49,8 @@ git -C "$src" checkout -q -- pnpm-lock.yaml pnpm-workspace.yaml .npmrc \
     packages/docs-core/lib/Realtime/getWebSocketServerURL.ts
 node "$here/scripts/prune-internal-deps.mjs" "$src"
 node "$here/scripts/stub-docs-deps.mjs" "$src"
+# Watermarks over the document viewer (docs/watermark.md, "Proton Docs").
+node "$here/../web/scripts/watermark-docs.mjs" "$src"
 if [ -n "${BRAND_DOMAIN:-}" ]; then
     node "$here/scripts/brand.mjs" "$src"
     # A branded build is a deployment: take out Proton's other products, plans and support links.

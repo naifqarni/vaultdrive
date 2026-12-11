@@ -33,6 +33,7 @@ import { downloadContent } from '../modals/preview/content';
 import { getNodeActiveRevisionUid, getNodeMimeType } from '../modals/preview/nodeUtils';
 import { bufferToStream } from '../utils/stream';
 import { isOfficeEditable, officeEditorOrigin, officeEditorURL, openOfficeLink } from '../utils/officeFiles';
+import { type Watermark, mountViewerWatermark, report, watermarkFor } from '../vaultdrive/watermark/watermark';
 
 type Status = 'loading' | 'ready' | 'saving' | 'saved' | 'unsaved' | 'offline' | 'error';
 
@@ -95,7 +96,12 @@ export function OfficeContainer() {
         readOnly: boolean;
         rev?: string;
         collab?: { url: string; key: CryptoKey; write: boolean };
+        noPrint: boolean;
     }>();
+    // The watermark (docs/watermark.md): an overlay over the editor, and no printing from the editor
+    // when prints must carry one, since the editor's own print output cannot be stamped.
+    const [wm, setWm] = useState<Watermark>();
+    const editorArea = useRef<HTMLDivElement>(null);
     const editorLoaded = useRef(false);
     const opened = useRef(false);
     const dirty = useRef(false);
@@ -113,7 +119,7 @@ export function OfficeContainer() {
             return;
         }
         opened.current = true;
-        const { bytes, name, readOnly, rev, collab } = file.current;
+        const { bytes, name, readOnly, rev, collab, noPrint } = file.current;
         post(
             {
                 vdOffice: 'open',
@@ -125,6 +131,7 @@ export function OfficeContainer() {
                 user: { id: user?.ID, name: user?.DisplayName || user?.Name || user?.Email },
                 lang: localeCode,
                 dark: !!theme.information?.dark,
+                noPrint,
             },
             [bytes]
         );
@@ -157,9 +164,12 @@ export function OfficeContainer() {
                 setReadOnly(ro);
                 const rev = getNodeActiveRevisionUid(node);
                 const collab = ro && role === MemberRole.Viewer ? undefined : await relayFor(api, nodeUid, volumeId!, linkId!);
+                const watermark = await watermarkFor(nodeUid);
+                setWm(watermark);
                 const { contents } = await downloadContent(drive, nodeUid, ac.signal, rev);
                 const bytes = await new Blob(contents).arrayBuffer();
-                file.current = { bytes, name: nodeName, mimeType, readOnly: ro, rev, collab };
+                file.current = { bytes, name: nodeName, mimeType, readOnly: ro, rev, collab, noPrint: watermark.applies('print') };
+                report(nodeUid, 'view', watermark.applies('preview'));
                 recentlyAccessed.report(drive, [nodeUid]);
                 openInEditor();
             } catch (e) {
@@ -172,6 +182,14 @@ export function OfficeContainer() {
         })();
         return () => ac.abort();
     }, [nodeUid]);
+
+    useEffect(() => {
+        const host = editorArea.current;
+        if (!wm || !host || status === 'error') {
+            return;
+        }
+        return mountViewerWatermark(host, wm, name);
+    }, [wm, name, status === 'error']);
 
     // Messages from the editor.
     useEffect(() => {
@@ -353,7 +371,7 @@ export function OfficeContainer() {
                     </Button>
                 )}
             </div>
-            <div className="relative flex-1">
+            <div className="relative flex-1" ref={editorArea}>
                 {status === 'loading' && <CircleLoader size="medium" className="absolute inset-center" />}
                 {status === 'error' ? (
                     <div className="absolute inset-center text-center">

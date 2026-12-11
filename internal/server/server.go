@@ -66,6 +66,10 @@ type Config struct {
 	// the server reaches it instead, e.g. "cloud.example.com" to
 	// "http://nextcloud:80" for a Nextcloud only reachable over a VPN.
 	NextcloudUpstreams map[string]string
+	// NextcloudDemoLogin and NextcloudDemoPassword name a demo account on the
+	// default Nextcloud server, shown to everyone on the welcome screen so
+	// they can try the move. For demonstrations only.
+	NextcloudDemoLogin, NextcloudDemoPassword string
 
 	// AllowSignup lets anyone who can reach the server create an account.
 	AllowSignup bool
@@ -644,6 +648,7 @@ func (s *Server) registerRoutes() {
 	s.challengeRoutes()
 	s.addressKeyMaintenanceRoutes()
 	s.orgDomainRoutes()
+	s.calendarRoutes() // Proton Calendar, see calendar.go
 }
 
 // requestLocks names what a signed-in request's transactions lock first on

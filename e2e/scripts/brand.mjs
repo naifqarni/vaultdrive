@@ -23,7 +23,7 @@ if (!src || !domain || !/^[a-z0-9.-]+\.[a-z]{2,}$/.test(domain)) {
     process.exit(2);
 }
 
-const apps = ['drive', 'account', 'docs', 'docs-editor'].filter((app) => {
+const apps = ['drive', 'account', 'calendar', 'docs', 'docs-editor'].filter((app) => {
     try {
         execFileSync('git', ['-C', src, 'ls-files', '--error-unmatch', `applications/${app}/package.json`], {
             stdio: 'ignore',
@@ -70,6 +70,7 @@ const files = execFileSync('git', ['-C', src, 'ls-files', '-z', '--', ...roots],
 const names = [
     [/\bProton Drive\b/g, brand],
     [/\bProton Docs\b/g, `${brand} Docs`],
+    [/\bProton Calendar\b/g, `${brand} Calendar`],
     [/\bProton Sheets\b/g, `${brand} Sheets`],
     [/\bProton Account\b/g, `${brand} Account`],
     [/\bProton AG\b/g, brand],
@@ -87,7 +88,7 @@ const hosts = /(?<![\w.-])((?:[a-z0-9-]+\.)*)(?:proton\.me|protonmail\.com|proto
 let changed = 0;
 for (const file of files) {
     const text = read(file);
-    if (!/Proton (Drive|Docs|Sheets|Account|AG)|Swiss|proton\.me|protonmail\.c|protonvpn\.com|pm\.me/.test(text)) {
+    if (!/Proton (Drive|Docs|Calendar|Sheets|Account|AG)|Swiss|proton\.me|protonmail\.c|protonvpn\.com|pm\.me/.test(text)) {
         continue;
     }
     let next = text.replace(hosts, (_, sub) => `${sub}${domain}`);
@@ -101,7 +102,7 @@ for (const file of files) {
 }
 
 // 3. Logos. Every product logo is drawn by LogoBase; it now draws the brand's own glyph (one
-//    per app: Drive, Docs, Sheets, Account) and, for the wordmark variants, the logo's title as
+//    per app: Drive, Docs, Sheets, Calendar, Account) and, for the wordmark variants, the logo's title as
 //    text. The SVG is sized to its text and always laid out left to right, so the wordmark
 //    neither overflows nor runs back over the glyph on a right-to-left page.
 //    The look ("Seal"): a flat jade tile with a white keyhole for Drive, and the same tile with a
@@ -123,6 +124,11 @@ const glyphs = {
         from: jade,
         to: jade,
         body: `<rect x="9.5" y="9.5" width="17" height="17" rx="2" fill="#fff" /><path d="M9.5 15.5h17M9.5 21h17M15.5 9.5v17" stroke="${jade}" strokeWidth="1.8" />`,
+    },
+    calendar: {
+        from: jade,
+        to: jade,
+        body: `<rect x="9.5" y="11" width="17" height="16" rx="2.5" fill="#fff" /><path d="M9.5 16.5h17" stroke="${jade}" strokeWidth="1.8" /><path d="M14 8.5v4.5M22 8.5v4.5" stroke="#fff" strokeWidth="2.2" strokeLinecap="round" /><rect x="19.5" y="20" width="4" height="4" rx="1" fill="${jade}" />`,
     },
     account: {
         from: jade,
@@ -172,7 +178,7 @@ patch(`${signup}/Step1.tsx`, 'let hasPlanSelector =\n        !model.planParamete
 // Sign-up's feature strip: a shield instead of the Swiss flag.
 patch(`${signup}/configuration/helper.tsx`, '<img width="24" alt="" src={swissFlag} className="rounded-sm" />', '<IcShield size={6} className="color-primary" />', 'Swiss flag');
 
-// Brand icons (the Docs and Sheets document headers, the app switcher): each app's own glyph.
+// Brand icons (the Docs and Sheets document headers, the app switcher, Calendar): each app's own glyph.
 const iconGlyph = (g) => `{title ? <title>{title}</title> : null}
                 <defs>
                     <linearGradient id="vd-glyph-${g.from.slice(1)}" x1="0" y1="0" x2="36" y2="36" gradientUnits="userSpaceOnUse">
@@ -185,7 +191,7 @@ const iconGlyph = (g) => `{title ? <title>{title}</title> : null}
                     ${g.body}
                 </g>
             </svg>`;
-for (const icon of ['IcBrandProton', 'IcBrandProtonDrive', 'IcBrandProtonDriveFilled', 'IcBrandProtonDocs', 'IcBrandProtonSheets', 'IcBrandProtonSheetsFilled']) {
+for (const icon of ['IcBrandProton', 'IcBrandProtonDrive', 'IcBrandProtonDriveFilled', 'IcBrandProtonDocs', 'IcBrandProtonSheets', 'IcBrandProtonSheetsFilled', 'IcBrandProtonCalendar', 'IcBrandProtonCalendarFilled']) {
     const file = `packages/icons/icons/${icon}.tsx`;
     let text;
     try {
@@ -193,7 +199,7 @@ for (const icon of ['IcBrandProton', 'IcBrandProtonDrive', 'IcBrandProtonDriveFi
     } catch {
         continue;
     }
-    const g = /Docs/.test(icon) ? glyphs.docs : /Sheets/.test(icon) ? glyphs.sheets : glyphs.drive;
+    const g = /Docs/.test(icon) ? glyphs.docs : /Sheets/.test(icon) ? glyphs.sheets : /Calendar/.test(icon) ? glyphs.calendar : glyphs.drive;
     const next = text.replace(/\{title \? <title>\{title\}<\/title> : null\}[\s\S]*?<\/svg>/, iconGlyph(g));
     if (next === text) {
         warn(`${file}: icon not replaced`);
@@ -235,7 +241,9 @@ const brandGlyph = (uid: string, title?: string) => {
           ? 'sheets'
           : /account/i.test(title || '')
             ? 'account'
-            : 'drive';
+            : /calendar/i.test(title || '')
+              ? 'calendar'
+              : 'drive';
     const glyphs = {
 ${glyphCases}
     };

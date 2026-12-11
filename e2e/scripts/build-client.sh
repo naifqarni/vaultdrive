@@ -48,7 +48,7 @@ node "$here/scripts/prune-internal-deps.mjs" "$src"
 if [ -n "${BRAND_DOMAIN:-}" ]; then
     node "$here/scripts/brand.mjs" "$src"
     # A branded build is a deployment: take out Proton's other products, plans and support links.
-    node "$here/../web/scripts/minimal.mjs" "$src" drive account
+    node "$here/../web/scripts/minimal.mjs" "$src" drive account calendar
 fi
 # The Activity page (web/scripts/activity.mjs).
 node "$here/../web/scripts/activity.mjs" "$src"
@@ -68,6 +68,8 @@ node "$here/../web/scripts/org-sso.mjs" "$src"
 node "$here/../web/scripts/teams.mjs" "$src"
 # Post-quantum keys by default (web/scripts/pqc-default.mjs).
 node "$here/../web/scripts/pqc-default.mjs" "$src"
+# Email codes on public links (web/scripts/link-email-codes.mjs).
+node "$here/../web/scripts/link-email-codes.mjs" "$src"
 # The production patches web/build.sh also applies: layout fixes, the Files page look, Arabic.
 node "$here/../web/scripts/layout-fixes.mjs" "$src"
 node "$here/../web/scripts/files-look.mjs" "$src"
@@ -156,6 +158,25 @@ if [ "${E2E_BUILD_ACCOUNT:-}" = 1 ]; then
         --app-mode=sso \
         --api /api \
         --convert-logical-css \
+        --no-sri
+    test -f dist/index.html
+    echo "build-client: built $(pwd)/dist"
+fi
+
+# Optional: E2E_BUILD_CALENDAR=1 also builds Proton's Calendar app, the way Proton deploys it
+# (--app-mode=sso: it signs in through the Account app, E2E_BUILD_ACCOUNT=1, like Drive in SSO
+# mode), in development mode with the API at /api. serve-client.mjs serves it for calendar.*
+# hosts. Without BRAND_DOMAIN it is Proton's unchanged Calendar; minimal.mjs section 6 (applied
+# to branded builds) takes out its offers, Zoom, Proton Meet and booking pages.
+if [ "${E2E_BUILD_CALENDAR:-}" = 1 ]; then
+    cd "$src"
+    CI=1 pnpm install --frozen-lockfile --ignore-scripts --filter 'proton-calendar...'
+    SENTRYCLI_SKIP_DOWNLOAD="${SENTRYCLI_SKIP_DOWNLOAD:-1}" pnpm rebuild --filter 'proton-calendar...'
+    cd applications/calendar
+    rm -rf dist
+    TS_NODE_PROJECT="../../tsconfig.webpack.json" pnpm exec proton-pack build \
+        --app-mode=sso \
+        --api /api \
         --no-sri
     test -f dist/index.html
     echo "build-client: built $(pwd)/dist"

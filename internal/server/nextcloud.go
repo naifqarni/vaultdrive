@@ -153,7 +153,7 @@ func (s *Server) nextcloudBase() string {
 // https (added when left out), a host, maybe a path for a Nextcloud served
 // under one, and nothing else.
 func ncNormalize(raw string) (string, *url.URL, error) {
-	bad := errf(http.StatusUnprocessableEntity, codeInvalidValue, "Enter the address of your Nextcloud, such as https://cloud.example.com")
+	bad := errf(http.StatusUnprocessableEntity, codeInvalidValue, "Enter the address of your old drive, such as https://old.example.com")
 	raw = strings.TrimSpace(raw)
 	if !strings.Contains(raw, "://") {
 		raw = "https://" + raw
@@ -193,10 +193,14 @@ type ncDest struct {
 func (s *Server) ncTarget(c *ctx) (ncDest, error) {
 	raw := c.r.Header.Get(ncServerHeader)
 	typed := raw != ""
+	// The operator's default, pre-filled in the page and sent back as is.
+	if def := s.nextcloudBase(); typed && def != "" && strings.TrimRight(strings.TrimSpace(raw), "/") == def {
+		raw, typed = "", false
+	}
 	if !typed {
 		raw = s.nextcloudBase()
 		if raw == "" {
-			return ncDest{}, errf(http.StatusUnprocessableEntity, codeInvalidValue, "Enter the address of your Nextcloud")
+			return ncDest{}, errf(http.StatusUnprocessableEntity, codeInvalidValue, "Enter the address of your old drive")
 		}
 	}
 	base, u, err := ncNormalize(raw)
@@ -245,11 +249,16 @@ func loadNCState(q querier, userID string) (ncState, error) {
 }
 
 func (s *Server) ncStateJSON(st ncState) J {
+	var demo any
+	if s.cfg.NextcloudDemoLogin != "" && s.cfg.NextcloudDemoPassword != "" {
+		demo = J{"Login": s.cfg.NextcloudDemoLogin, "Password": s.cfg.NextcloudDemoPassword}
+	}
 	// Ask when the user has not answered yet, again a while after "Not now",
 	// and offer to go on with a move that did not finish.
 	prompt := st.State == ncNotAsked || st.State == ncInProgress ||
 		(st.State == ncLater && s.now().Sub(time.Unix(st.Updated, 0)) >= ncAskAgainAfter)
 	return J{"Migration": J{
+		"Demo":      demo,
 		"Available": true, "ServerURL": s.nextcloudBase(), "Prompt": prompt,
 		"State": st.State, "Folders": st.Folders, "Files": st.Files, "Bytes": st.Bytes,
 		"DoneFiles": st.DoneFiles, "DoneBytes": st.DoneBytes, "FailedFiles": st.FailedFiles,
@@ -342,11 +351,11 @@ type ncCreds struct{ login, password string }
 func ncCredentials(c *ctx) (ncCreds, error) {
 	raw, err := base64.StdEncoding.DecodeString(c.r.Header.Get(ncHeader))
 	if err != nil {
-		return ncCreds{}, errf(http.StatusUnprocessableEntity, codeInvalidValue, "Sign in to Nextcloud first")
+		return ncCreds{}, errf(http.StatusUnprocessableEntity, codeInvalidValue, "Sign in to your old drive first")
 	}
 	login, pw, ok := strings.Cut(string(raw), ":")
 	if !ok || login == "" || pw == "" {
-		return ncCreds{}, errf(http.StatusUnprocessableEntity, codeInvalidValue, "Sign in to Nextcloud first")
+		return ncCreds{}, errf(http.StatusUnprocessableEntity, codeInvalidValue, "Sign in to your old drive first")
 	}
 	return ncCreds{login, pw}, nil
 }
@@ -386,7 +395,7 @@ func (s *Server) ncRequest(c *ctx, method, ref string, body io.Reader, creds *nc
 			return nil, errNCPrivateAddr
 		}
 		s.log.Warn("nextcloud unreachable", "err", err)
-		return nil, errf(http.StatusBadGateway, codeInvalidRequirements, "The Nextcloud server can't be reached")
+		return nil, errf(http.StatusBadGateway, codeInvalidRequirements, "Your old drive can't be reached")
 	}
 	return resp, nil
 }
@@ -395,13 +404,13 @@ func (s *Server) ncRequest(c *ctx, method, ref string, body io.Reader, creds *nc
 func ncFail(resp *http.Response) error {
 	switch resp.StatusCode {
 	case http.StatusUnauthorized, http.StatusForbidden:
-		return errf(http.StatusUnprocessableEntity, codeWrongCredentials, "Nextcloud did not accept the sign-in; sign in again")
+		return errf(http.StatusUnprocessableEntity, codeWrongCredentials, "Your old drive did not accept the sign-in; sign in again")
 	case http.StatusNotFound:
-		return errf(http.StatusUnprocessableEntity, codeNotExists, "Not found in Nextcloud")
+		return errf(http.StatusUnprocessableEntity, codeNotExists, "Not found in your old drive")
 	case http.StatusTooManyRequests, http.StatusServiceUnavailable:
-		return errf(http.StatusTooManyRequests, codeTooManyAttempts, "Nextcloud is busy; try again in a moment")
+		return errf(http.StatusTooManyRequests, codeTooManyAttempts, "Your old drive is busy; try again in a moment")
 	}
-	return errf(http.StatusBadGateway, codeInvalidRequirements, fmt.Sprintf("Nextcloud answered %d", resp.StatusCode))
+	return errf(http.StatusBadGateway, codeInvalidRequirements, fmt.Sprintf("Your old drive answered %d", resp.StatusCode))
 }
 
 // ncCheckServer makes sure the address is a Nextcloud server before anything
@@ -418,15 +427,15 @@ func (s *Server) ncCheckServer(c *ctx) (J, error) {
 		Version     string `json:"versionstring"`
 		Product     string `json:"productname"`
 	}
-	notNC := errf(http.StatusUnprocessableEntity, codeNotExists, "No Nextcloud server answers at that address")
+	notNC := errf(http.StatusUnprocessableEntity, codeNotExists, "No drive we can move from answers at that address")
 	if resp.StatusCode != http.StatusOK || json.NewDecoder(io.LimitReader(resp.Body, 1<<16)).Decode(&st) != nil || !st.Installed || st.Version == "" {
 		if resp.StatusCode >= 300 && resp.StatusCode < 400 {
-			return nil, errf(http.StatusUnprocessableEntity, codeNotExists, "That address sends elsewhere; enter the address you open Nextcloud at, starting with https://")
+			return nil, errf(http.StatusUnprocessableEntity, codeNotExists, "That address sends elsewhere; enter the address you open your old drive at, starting with https://")
 		}
 		return nil, notNC
 	}
 	if st.Maintenance {
-		return nil, errf(http.StatusUnprocessableEntity, codeInvalidRequirements, "Nextcloud is in maintenance mode; try again later")
+		return nil, errf(http.StatusUnprocessableEntity, codeInvalidRequirements, "Your old drive is in maintenance; try again later")
 	}
 	dest, _ := s.ncTarget(c)
 	return J{"URL": dest.base, "Version": st.Version, "ProductName": st.Product}, nil
@@ -461,7 +470,7 @@ func (s *Server) ncLoginStart(c *ctx) (J, error) {
 		Login string
 	}
 	if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&out); err != nil || out.Poll.Token == "" || out.Login == "" {
-		return nil, errf(http.StatusBadGateway, codeInvalidRequirements, "Nextcloud did not start a sign-in")
+		return nil, errf(http.StatusBadGateway, codeInvalidRequirements, "Your old drive did not start a sign-in")
 	}
 	return J{"LoginURL": out.Login, "Token": out.Poll.Token}, nil
 }
@@ -488,7 +497,7 @@ func (s *Server) ncLoginPoll(c *ctx) (J, error) {
 	}
 	var out struct{ LoginName, AppPassword string }
 	if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&out); err != nil || out.LoginName == "" || out.AppPassword == "" {
-		return nil, errf(http.StatusBadGateway, codeInvalidRequirements, "Nextcloud did not finish the sign-in")
+		return nil, errf(http.StatusBadGateway, codeInvalidRequirements, "Your old drive did not finish the sign-in")
 	}
 	return J{"Done": true, "LoginName": out.LoginName, "AppPassword": out.AppPassword}, nil
 }
@@ -531,7 +540,7 @@ func (s *Server) ncConnect(c *ctx) (J, error) {
 		} `json:"quota"`
 	}
 	if err := ocsData(resp.Body, &u); err != nil || u.ID == "" {
-		return nil, errf(http.StatusBadGateway, codeInvalidRequirements, "Nextcloud did not say who is signed in")
+		return nil, errf(http.StatusBadGateway, codeInvalidRequirements, "Your old drive did not say who is signed in")
 	}
 	used, _ := u.Quota.Used.Int64()
 	return J{"User": J{"ID": u.ID, "DisplayName": u.DisplayName, "Email": u.Email, "UsedSpace": used}}, nil
@@ -620,7 +629,7 @@ func (s *Server) ncList(c *ctx) (J, error) {
 	}
 	var ms ncMultistatus
 	if err := xml.NewDecoder(io.LimitReader(resp.Body, ncMaxListing)).Decode(&ms); err != nil {
-		return nil, errf(http.StatusBadGateway, codeInvalidRequirements, "Nextcloud sent a listing that can't be read")
+		return nil, errf(http.StatusBadGateway, codeInvalidRequirements, "Your old drive sent a listing that can't be read")
 	}
 	prefix := "/remote.php/dav/files/" + req.User
 	self := strings.TrimRight(path.Clean("/"+strings.Trim(req.Path, "/")), "/")
@@ -734,7 +743,7 @@ func (s *Server) ncShares(c *ctx) (J, error) {
 		Label                string          `json:"label"`
 	}
 	if err := ocsData(resp.Body, &shares); err != nil {
-		return nil, errf(http.StatusBadGateway, codeInvalidRequirements, "Nextcloud sent a share list that can't be read")
+		return nil, errf(http.StatusBadGateway, codeInvalidRequirements, "Your old drive sent a share list that can't be read")
 	}
 	out := []J{}
 	for _, sh := range shares {

@@ -1,18 +1,22 @@
 # Moving from Nextcloud
 
-An organization that runs Nextcloud today can move its people to vaultdrive one at a time. The Drive web app asks each person, the first time they open it, whether they want to bring their files over. They type in their Nextcloud address (the page remembers it on the device, and the operator can pre-fill it). If they say yes, the browser signs in to Nextcloud, copies every file and folder into a folder named "Nextcloud" in My files, encrypting each file and name on the device as any upload is, and shares the copies again the way they were shared in Nextcloud.
+An organization that runs Nextcloud today can move its people to vaultdrive one at a time. The Drive web app asks each person, the first time they open it, whether they want to bring their files over. They type in their Nextcloud address (the page remembers it on the device, and the operator can pre-fill it). If they say yes, the browser signs in to Nextcloud, copies every file and folder into a folder named "Old drive" in My files, encrypting each file and name on the device as any upload is, and shares the copies again the way they were shared in Nextcloud.
 
 Proton's apps have nothing like it, so this is a vaultdrive addition: a few routes on the server (`internal/server/nextcloud.go`) and one page in the Drive web app (`web/nextcloud`, added by `web/scripts/nextcloud-migration.mjs`). Other clients are unaffected.
 
 ## Settings
 
-It works with no setting: each person types their Nextcloud address. Three optional settings:
+It works with no setting: each person types their Nextcloud address. Optional settings:
 
 ```sh
 VAULTDRIVE_NEXTCLOUD_URL=https://cloud.example.com     # pre-fills the address
 VAULTDRIVE_NEXTCLOUD_UPSTREAMS=cloud.example.com=http://nextcloud-app   # see below
 VAULTDRIVE_NEXTCLOUD_ALLOW_PRIVATE=1                   # allow typed addresses on a private network
+VAULTDRIVE_NEXTCLOUD_DEMO_LOGIN=demo                   # a demo account shown on the welcome, see below
+VAULTDRIVE_NEXTCLOUD_DEMO_PASSWORD=...
 ```
+
+**A demo account.** To show the move off, set both `VAULTDRIVE_NEXTCLOUD_DEMO_LOGIN` and `VAULTDRIVE_NEXTCLOUD_DEMO_PASSWORD` to an account on the old Nextcloud. The welcome and the sign-in page then show them, with copy buttons, so anyone can try the move with it. They are handed to every signed-in person (in `GET /drive/v2/migration/nextcloud` as `Demo`), so use a throwaway account, never a real one.
 
 **A Nextcloud only reachable over a VPN.** People reach it, the vaultdrive server doesn't. `VAULTDRIVE_NEXTCLOUD_UPSTREAMS` maps the host name people type to where the server reaches Nextcloud instead, such as its app container on a shared Docker network (`docker network connect <nextcloud-network> vaultdrive`). Requests for that host go to the upstream with the public name as the `Host` header, so Nextcloud recognizes itself and its sign-in window opens at the address people know. Comma-separate several `host=URL` pairs.
 
@@ -30,9 +34,11 @@ The relay never becomes a way into the server's own network:
 
 ## What the person sees
 
-1. **The question**, once the app is up and no other dialog is open: "Move my files", "Not now" (asked again after a week) or "I don't use Nextcloud" (never asked again). A move that did not finish is offered again at the next visit. The page stays in the sidebar ("Move from Nextcloud") until they say they don't use Nextcloud.
+The pages never name Nextcloud: people read "your old drive" and its address. To them it is the drive they used before, now upgraded to end-to-end encrypted storage.
+
+1. **The welcome**, once the app is up and no other dialog is open: "Your drive is now end-to-end encrypted", what that means, then "Bring your files with you" from the old drive's address, and the demo account if one is set. The answers are "Move my files", "Not now" (asked again after a week) or "I had no old drive" (never asked again). A move that did not finish is offered again at the next visit. The page stays in the sidebar ("Move from old drive") whatever they answered, and "See the welcome again" on it shows the welcome again.
 2. **The recovery phrase.** Someone without a recovery phrase is told to set one up first, with a link to it: their files are about to depend on keys only they hold. They can go on without one, after ticking "I'll do it later".
-3. **Signing in to Nextcloud.** They type their Nextcloud address, then a Nextcloud window opens (Login Flow v2): they sign in as they always do and grant access, and the page carries on. Or they paste an app password they created in Nextcloud.
+3. **Signing in to the old drive.** They type its address, then a Nextcloud window opens (Login Flow v2): they sign in as they always do and grant access, and the page carries on. Or they paste an app password they created in Nextcloud.
 4. **Looking through the files**, a folder at a time, with a running count.
 5. **Copying**, three files at a time, with a progress bar, the files in flight, and a Stop button. Each file is retried three times; what still fails is listed with the reason and a "Try these again" button.
 6. **Shares made again**, then a summary. The app password is deleted in Nextcloud at the end, so the move leaves no access behind.
@@ -51,9 +57,9 @@ Nothing is remembered about which files were copied. Each run walks the Nextclou
 
 | In Nextcloud | In vaultdrive |
 |---|---|
-| Shared with a user | Shared with the same person, by email address: Nextcloud's address for them, or else the address of the vaultdrive account with the same user name. Viewer if they could only read, editor otherwise. They get the usual invitation. |
+| Shared with a user | Shared with the same person, by email address: Nextcloud's address for them, or else the address of the vaultdrive account with the same user name. Viewer if they could only read, editor otherwise. They get the usual invitation. Someone with no email address in Nextcloud can't be found: listed apart, by name, under "People to share with again". |
 | Shared by email | Shared with that address (an invitation to someone without an account). |
-| Public link without a password | A new public link, view only, with the same expiry date. The address is new. |
+| Public link without a password | A new public link, view only, with the same expiry date, brought forward to 90 days from now if later (links here last at most 90 days). The address is new. |
 | Public link with a password | Not made: Nextcloud keeps only a hash of the password, and the link must not become open to anyone. Listed, to make again by hand. |
 | Group, circle, federated and other shares | Not made: share with a team instead. Listed. |
 
@@ -77,4 +83,4 @@ On the Nextcloud server the relay reaches only the user's own WebDAV folder: pat
 
 ## Testing
 
-`internal/server/nextcloud_test.go` covers the routes against a fake Nextcloud. `e2e/tests/nextcloud-migration.spec.ts` runs the whole move in the browser against a real, throwaway Nextcloud container: the question, Login Flow v2, Stop and Continue, the tree and contents byte for byte (a 21 MiB file among them), the shares, a second run that skips everything, and a scan of the server's data for plain text. Its header says how to run it.
+`internal/server/nextcloud_test.go` covers the routes against a fake Nextcloud. `e2e/tests/nextcloud-migration.spec.ts` runs the whole move in the browser against a real, throwaway Nextcloud container: the welcome (with no mention of Nextcloud, and the demo account when `NC_DEMO_LOGIN` and `NC_DEMO_PASSWORD` match the server's settings), Login Flow v2, Stop and Continue, the tree and contents byte for byte (a 21 MiB file among them), the shares, a second run that skips everything, and a scan of the server's data for plain text. Its header says how to run it.
