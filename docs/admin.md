@@ -83,6 +83,15 @@ Either way, they then:
 An account that already exists can also start an organization by itself, from the same
 Multi-user support page; it then appears in the panel.
 
+Once the key exists, the organization's administrators land on **Organization, Overview**
+in the Account app. It shows seats and storage used, how many active accounts have
+two-factor sign-in and a way to recover their data, and a setup checklist that puts what
+needs attention first: the organization key, the custom domain (which only you set),
+single sign-on, user provisioning, requiring two-factor sign-in and the outside-sharing
+policy. From it they can email a reminder to the accounts without two-factor sign-in or
+recovery. The figures come from `GET /core/v4/organizations/overview`, which only the
+organization's administrators can read and which counts only their own organization.
+
 The organization's administrators read their own audit log in the web app under
 Organization, Activity monitor: the "Organization" tab lists what was done to users,
 sharing and settings, including what you did from this panel, and the "Accounts" tab the

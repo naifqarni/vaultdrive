@@ -8,12 +8,14 @@
 // web/scripts/outside-sharing.mjs adds the page to the Account app.
 import { useEffect, useState } from 'react';
 
-import { c } from 'ttag';
+import { c, msgid } from 'ttag';
 
 import { useApi } from '@proton/app-context/useApi';
 import { useNotifications } from '@proton/app-context/useNotifications';
 import { Button } from '@proton/atoms/Button/Button';
 import { CircleLoader } from '@proton/atoms/CircleLoader/CircleLoader';
+import { Badge } from '@proton/components/components/badge/Badge';
+import { useConfirmActionModal } from '@proton/components/components/confirmActionModal/ConfirmActionModal';
 import Radio from '@proton/components/components/input/Radio';
 import ModalTwo from '@proton/components/components/modalTwo/Modal';
 import ModalTwoContent from '@proton/components/components/modalTwo/ModalContent';
@@ -59,6 +61,7 @@ const OutsideSharingPage = (_: { app: APP_NAMES }) => {
     const [busy, withBusy] = useLoading();
     const [pendingPolicy, setPendingPolicy] = useState<{ value: number; removal: Removal }>();
     const [confirmProps, setConfirmOpen, renderConfirm] = useModalState();
+    const [confirmModal, showConfirm] = useConfirmActionModal();
 
     const load = async () => {
         const [p, l, g] = await Promise.all([
@@ -141,14 +144,42 @@ const OutsideSharingPage = (_: { app: APP_NAMES }) => {
             ),
         );
 
-    const removeLink = (id: string) =>
-        withBusy(api({ url: `core/v4/organizations/links/${id}`, method: 'delete' }).then(load));
+    const removeLink = (l: Link) => {
+        const name = l.PeerOrganizationName || c('vd:OutsideSharing').t`the other organization`;
+        showConfirm({
+            title: l.State === 2 ? c('vd:OutsideSharing').t`Unlink organization` : c('vd:OutsideSharing').t`Cancel link code`,
+            message:
+                l.State === 2
+                    ? c('vd:OutsideSharing')
+                          .t`Members of both organizations stop finding each other, and new shares with ${name} are refused. What is already shared stays shared until its owner stops sharing it.`
+                    : c('vd:OutsideSharing').t`The code stops working. You can create a new one at any time.`,
+            submitText: l.State === 2 ? c('vd:OutsideSharing').t`Unlink` : c('vd:OutsideSharing').t`Cancel code`,
+            actionType: 'danger',
+            canUndo: l.State !== 2,
+            onSubmit: () => withBusy(api({ url: `core/v4/organizations/links/${l.LinkID}`, method: 'delete' }).then(load)),
+        });
+    };
 
-    const removeGuest = (id: string) =>
-        withBusy(api({ url: `core/v4/organizations/guests/${id}`, method: 'delete' }).then(load));
+    const removeGuest = (g: Guest) => {
+        const email = g.Email;
+        showConfirm({
+            title: c('vd:OutsideSharing').t`Remove guest`,
+            message: c('vd:OutsideSharing')
+                .t`${email} loses access to everything shared with them and their guest account is deleted. Your members' files are not touched.`,
+            submitText: c('vd:OutsideSharing').t`Remove`,
+            actionType: 'danger',
+            onSubmit: () => withBusy(api({ url: `core/v4/organizations/guests/${g.GuestID}`, method: 'delete' }).then(load)),
+        });
+    };
+
+    const copyCode = () =>
+        void navigator.clipboard?.writeText(newCode).then(() =>
+            createNotification({ text: c('vd:OutsideSharing').t`Link code copied` })
+        );
 
     return (
         <>
+            {confirmModal}
             <SettingsSectionWide>
                 <h2 className="text-bold text-xl mb-2">{c('vd:OutsideSharing').t`Who members can share with`}</h2>
                 <SettingsParagraph>
@@ -221,9 +252,14 @@ const OutsideSharingPage = (_: { app: APP_NAMES }) => {
                         {c('vd:OutsideSharing').t`Create link code`}
                     </Button>
                     {newCode && (
-                        <code className="user-select p-2 bg-weak rounded" data-testid="outside-sharing-code">
-                            {newCode}
-                        </code>
+                        <>
+                            <code className="user-select p-2 bg-weak rounded" data-testid="outside-sharing-code">
+                                {newCode}
+                            </code>
+                            <Button shape="outline" onClick={copyCode}>
+                                {c('vd:OutsideSharing').t`Copy`}
+                            </Button>
+                        </>
                     )}
                 </div>
                 <div className="flex gap-2 items-end mb-4">
@@ -237,8 +273,21 @@ const OutsideSharingPage = (_: { app: APP_NAMES }) => {
                         {c('vd:OutsideSharing').t`Link`}
                     </Button>
                 </div>
-                {links.length > 0 && (
+                {links.length === 0 ? (
+                    <SettingsParagraph data-testid="outside-sharing-no-links">
+                        {c('vd:OutsideSharing').t`Not linked with any organization yet.`}
+                    </SettingsParagraph>
+                ) : (
                     <table className="simple-table" data-testid="outside-sharing-links">
+                        <thead>
+                            <tr>
+                                <th scope="col">{c('vd:OutsideSharing').t`Organization`}</th>
+                                <th scope="col">{c('vd:OutsideSharing').t`Status`}</th>
+                                <th scope="col" className="text-right">
+                                    <span className="sr-only">{c('vd:OutsideSharing').t`Actions`}</span>
+                                </th>
+                            </tr>
+                        </thead>
                         <tbody>
                             {links.map((l) => {
                                 const expires = date(l.ExpireTime || 0);
@@ -250,15 +299,17 @@ const OutsideSharingPage = (_: { app: APP_NAMES }) => {
                                                 : c('vd:OutsideSharing').t`Waiting for the other administrator`}
                                         </td>
                                         <td>
-                                            {l.State === 2
-                                                ? c('vd:OutsideSharing').t`Linked`
-                                                : c('vd:OutsideSharing').t`Code expires ${expires}`}
+                                            {l.State === 2 ? (
+                                                <Badge type="success">{c('vd:OutsideSharing').t`Linked`}</Badge>
+                                            ) : (
+                                                <Badge type="warning">{c('vd:OutsideSharing').t`Code expires ${expires}`}</Badge>
+                                            )}
                                         </td>
                                         <td className="text-right">
                                             <Button
                                                 size="small"
                                                 shape="outline"
-                                                onClick={() => void removeLink(l.LinkID)}
+                                                onClick={() => removeLink(l)}
                                             >
                                                 {l.State === 2
                                                     ? c('vd:OutsideSharing').t`Unlink`
@@ -275,10 +326,23 @@ const OutsideSharingPage = (_: { app: APP_NAMES }) => {
 
             <SettingsSectionWide>
                 <h2 className="text-bold text-xl mb-2">{c('vd:OutsideSharing').t`Guests`}</h2>
+                <SettingsParagraph>
+                    {c('vd:OutsideSharing')
+                        .t`A guest is someone outside the organization a member shared with. Guests can only view what was shared with them.`}
+                </SettingsParagraph>
                 {guests.length === 0 ? (
                     <SettingsParagraph>{c('vd:OutsideSharing').t`No guests yet.`}</SettingsParagraph>
                 ) : (
                     <table className="simple-table" data-testid="outside-sharing-guests">
+                        <thead>
+                            <tr>
+                                <th scope="col">{c('vd:OutsideSharing').t`Email`}</th>
+                                <th scope="col">{c('vd:OutsideSharing').t`Access`}</th>
+                                <th scope="col" className="text-right">
+                                    <span className="sr-only">{c('vd:OutsideSharing').t`Actions`}</span>
+                                </th>
+                            </tr>
+                        </thead>
                         <tbody>
                             {guests.map((g) => {
                                 const since = date(g.CreateTime);
@@ -290,15 +354,34 @@ const OutsideSharingPage = (_: { app: APP_NAMES }) => {
                                         <td>
                                             {c('vd:OutsideSharing').t`Since ${since}`}
                                             {' · '}
-                                            {c('vd:OutsideSharing')
-                                                .t`${shares} shared items, ${invitations} invitations`}
+                                            {c('vd:OutsideSharing').ngettext(
+                                                msgid`${shares} shared item`,
+                                                `${shares} shared items`,
+                                                shares
+                                            )}
+                                            {invitations > 0 && (
+                                                <>
+                                                    {' · '}
+                                                    {c('vd:OutsideSharing').ngettext(
+                                                        msgid`${invitations} invitation not accepted`,
+                                                        `${invitations} invitations not accepted`,
+                                                        invitations
+                                                    )}
+                                                </>
+                                            )}
+                                            {!g.Activated && (
+                                                <>
+                                                    {' '}
+                                                    <Badge type="light">{c('vd:OutsideSharing').t`Not signed in yet`}</Badge>
+                                                </>
+                                            )}
                                         </td>
                                         <td className="text-right">
                                             <Button
                                                 size="small"
                                                 shape="outline"
                                                 color="danger"
-                                                onClick={() => void removeGuest(g.GuestID)}
+                                                onClick={() => removeGuest(g)}
                                             >
                                                 {c('vd:OutsideSharing').t`Remove`}
                                             </Button>
