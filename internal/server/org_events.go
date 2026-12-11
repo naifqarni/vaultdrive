@@ -52,6 +52,7 @@ var orgEventNames = map[string]struct {
 	"member.enable":                    {"User enabled", 0},
 	"member.roles_change":              {"User permissions changed", 0},
 	"member.admin_sign_in":             {"Administrator signed in as user", 0},
+	"member.device_admin_reset":        {"Administrator let in a new device of a user", 0},
 	"member.revoke_sessions":           {"User's sessions signed out", 0},
 	"member.unprivatize_request":       {"Asked a user to give the organization access", 0},
 	"member.unprivatize_accept":        {"User gave the organization access", 0},

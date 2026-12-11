@@ -3,6 +3,7 @@ package server_test
 import (
 	"crypto/rand"
 	"encoding/base64"
+	"strings"
 	"testing"
 
 	"github.com/ProtonMail/gopenpgp/v2/crypto"
@@ -15,7 +16,12 @@ import (
 // marked as an account that signs in through an identity provider.
 func newSSOAlice(t *testing.T) (*client, *store.Store) {
 	t.Helper()
-	alice, st := newAliceWith(t, server.Config{})
+	return newSSOAliceWith(t, server.Config{})
+}
+
+func newSSOAliceWith(t *testing.T, cfg server.Config) (*client, *store.Store) {
+	t.Helper()
+	alice, st := newAliceWith(t, cfg)
 	aliceKey, err := alice.unlockUserKey("correct horse")
 	if err != nil {
 		t.Fatal(err)
@@ -156,14 +162,15 @@ func TestAuthDeviceActivatedByAnotherDevice(t *testing.T) {
 // An administrator lets a member's device in by locking the member's keys
 // under a new passphrase; the member then chooses a new backup password.
 func TestAuthDeviceApprovedByAdmin(t *testing.T) {
-	alice, st := newSSOAlice(t)
+	mails := make(fakeMailer, 4)
+	alice, st := newSSOAliceWith(t, server.Config{Mailer: mails, Domain: "vault.test", BrandName: "Vault"})
 	memberID := alice.ok("GET", "/core/v4/members/me", nil)["Member"].(J)["ID"].(string)
 	user := alice.ok("GET", "/core/v4/users", nil)["User"].(J)
 	keyID := user["Keys"].([]any)[0].(J)["ID"].(string)
 
 	// The new browser asks an administrator.
 	browser := anotherSession(t, st, alice)
-	dev := browser.ok("POST", "/auth/v4/devices", J{"Name": "Edge, Windows", "ActivationToken": "pgp-message", "ConfirmationCodeVersion": 1})["AuthDevice"].(J)
+	dev := browser.ok("POST", "/auth/v4/devices", J{"Name": "Edge, Windows\r\nBcc: x", "ActivationToken": "pgp-message", "ConfirmationCodeVersion": 1})["AuthDevice"].(J)
 	id, token := dev["ID"].(string), dev["DeviceToken"].(string)
 	if p := alice.ok("GET", "/core/v4/members/devices/pending", nil)["MemberAuthDevices"].([]any); len(p) != 0 {
 		t.Fatalf("pending before asking: %v", p)
@@ -191,6 +198,19 @@ func TestAuthDeviceApprovedByAdmin(t *testing.T) {
 	alice.refused("POST", "/core/v4/members/"+memberID+"/devices/reset", merge(reset, J{"AuthDeviceID": "nope"}), 422, 10300)
 	alice.refused("POST", "/core/v4/members/nope/devices/reset", reset, 422, 10300)
 	alice.ok("POST", "/core/v4/members/"+memberID+"/devices/reset", reset)
+
+	// The reset gives the device the member's keys, so it is in the audit
+	// log and the member is told by email, whoever asked for it.
+	var target string
+	if err := st.DB.QueryRow(`SELECT target FROM audit_events WHERE action='member.device_admin_reset'`).Scan(&target); err != nil || target != "id="+memberID {
+		t.Fatalf("audit of the reset: %q %v", target, err)
+	}
+	m := mails.next(t)
+	if m.to != "alice@example.test" || !strings.Contains(m.subject, "new device") ||
+		!strings.Contains(m.body, "Device: Edge, Windows Bcc: x\n") || !strings.Contains(m.body, "alice@example.test, an administrator") {
+		t.Fatalf("email to the member: %+v", m)
+	}
+	mails.none(t)
 
 	// The administrator's own session was not the device's, so it ended:
 	// every session but the new browser's holds the old passphrase.

@@ -4,8 +4,11 @@ import (
 	"crypto/subtle"
 	"database/sql"
 	"errors"
+	"fmt"
 	"net/http"
 	"strings"
+	"time"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/naifqarni/vaultdrive/internal/store"
@@ -513,7 +516,7 @@ func (s *Server) resetMemberAuthDevice(c *ctx) (J, error) {
 	if err != nil {
 		return nil, err
 	}
-	var userID, keep string
+	var userID, keep, deviceName string
 	err = s.st.TxContext(c.Context(), func(tx *sql.Tx) error {
 		d, _, err := memberDevice(tx, org, req.AuthDeviceID, c.r.PathValue("id"))
 		if err != nil {
@@ -522,7 +525,7 @@ func (s *Server) resetMemberAuthDevice(c *ctx) (J, error) {
 		if d.state != authDevicePending && d.state != authDevicePendingAdmin {
 			return errf(http.StatusUnprocessableEntity, codeNotAllowed, "This device is not waiting to be activated")
 		}
-		userID = d.userID
+		userID, deviceName = d.userID, d.name
 		if err := replaceUserKeys(tx, userID, req.UserKeys); err != nil {
 			return err
 		}
@@ -550,7 +553,48 @@ func (s *Server) resetMemberAuthDevice(c *ctx) (J, error) {
 	if err := s.endUserSessionsExcept(c, userID, keep); err != nil {
 		return nil, err
 	}
+	s.mailDeviceAdminReset(c, userID, deviceName)
 	return J{}, nil
+}
+
+// mailDeviceAdminReset tells a member that an administrator let a new device
+// of theirs in. The administrator's browser gave that device the member's
+// keys, so whoever holds it can read everything the member can: the member
+// must hear of it even when it was not them who asked (docs/threat-model.md,
+// section 5.2). The audit log records it too (member.device_admin_reset).
+func (s *Server) mailDeviceAdminReset(c *ctx, userID, deviceName string) {
+	to, err := s.primaryEmail(userID)
+	if err != nil || !s.mailable(c, to) {
+		return
+	}
+	admin, err := s.primaryEmail(c.userID)
+	if err != nil {
+		admin = "An administrator"
+	}
+	brand := s.brand()
+	when := time.Unix(store.Now(), 0).UTC().Format("2 January 2006, 15:04 UTC")
+	s.queueMail(mailDeviceAdmin, to, fmt.Sprintf("A new device was let in to your %s account", brand), fmt.Sprintf(
+		`%s, an administrator of your organization, let a new device in to your %s account (%s) on %s.
+
+Device: %s
+
+That device now has your keys and can open all of your files. Your other browsers were signed out, and you will be asked to choose a new backup password.
+
+If you asked your administrator for this, there is nothing to do. If you did not, tell your organization's administrators or security team at once: someone may be signing in as you.
+`, admin, brand, to, when, deviceLabel(deviceName)))
+}
+
+// deviceLabel is a device's name as the client sent it, made safe to put in
+// a plain-text email: one line, at most 80 characters.
+func deviceLabel(name string) string {
+	name = strings.Join(strings.FieldsFunc(name, func(r rune) bool { return unicode.IsControl(r) || unicode.IsSpace(r) }), " ")
+	if r := []rune(name); len(r) > 80 {
+		name = string(r[:80]) + "..."
+	}
+	if name == "" {
+		return "(no name)"
+	}
+	return name
 }
 
 // replaceUserKeys stores every user key of an account locked under a new
