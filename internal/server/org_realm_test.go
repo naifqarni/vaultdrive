@@ -634,7 +634,7 @@ func TestAdminOrganizationWatermark(t *testing.T) {
 func TestCustomerSubdomain(t *testing.T) {
 	kc := newFakeKeycloak(t)
 	dns := &fakeDNS{addrs: map[string][]string{"drive.vault.test": {"203.0.113.5"}}, cname: map[string]string{}}
-	_, st, srv, admin := newAdminServer(t, server.Config{SignupQuota: 1 << 20, PublicURL: "https://drive.vault.test", Resolver: dns, Keycloak: kc.client()})
+	_, st, srv, admin := newAdminServer(t, server.Config{SignupQuota: 1 << 20, PublicURL: "https://drive.vault.test", Resolver: dns, Keycloak: kc.client(), CertCheck: (&fakeCerts{noCert: map[string]bool{}}).check})
 	if got := admin.ok("GET", "/api/overview", nil); got["CustomerDomain"] != "vault.test" {
 		t.Fatalf("overview: %v", got)
 	}
