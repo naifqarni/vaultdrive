@@ -202,6 +202,11 @@ func (s *Server) requireProfileKey(q querier, userID, armoredKey string) error {
 	return nil
 }
 
+// isProfileKey reports whether requireProfileKey accepts the key.
+func (s *Server) isProfileKey(q querier, userID, armored string) bool {
+	return s.requireProfileKey(q, userID, armored) == nil
+}
+
 // primaryUserKeyIDs returns the OpenPGP key IDs (primary key and subkeys) of
 // the user's primary user key, when that key is a v6 key of the user's
 // crypto profile, and nil otherwise.
@@ -214,7 +219,7 @@ func (s *Server) primaryUserKeyIDs(q querier, userID string) ([]uint64, error) {
 	if err != nil {
 		return nil, err
 	}
-	if s.requireProfileKey(q, userID, armored) != nil {
+	if !s.isProfileKey(q, userID, armored) {
 		return nil, nil
 	}
 	// A key that does not parse is no v6 key of the profile: no IDs.
