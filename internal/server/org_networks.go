@@ -146,15 +146,20 @@ func (s *Server) checkNetwork(r *http.Request, userID, tenant string) error {
 	return errNetworkRefused
 }
 
-// storageNetworkAllowed applies checkNetwork to the session a storage
-// token was issued to. Public-link sessions have no account and pass.
-func (s *Server) storageNetworkAllowed(r *http.Request, uid string) bool {
+// storageNetworkCheck applies checkNetwork to the session a storage token
+// was issued to. Public-link sessions have no account and pass. A database
+// error refuses the transfer rather than let it through.
+func (s *Server) storageNetworkCheck(r *http.Request, uid string) error {
 	var userID, tenant string
-	if err := s.st.DB.QueryRowContext(r.Context(), `SELECT s.user_id, u.tenant_id FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.uid=?`, uid).
-		Scan(&userID, &tenant); err != nil {
-		return true
+	err := s.st.DB.QueryRowContext(r.Context(), `SELECT s.user_id, u.tenant_id FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.uid=?`, uid).
+		Scan(&userID, &tenant)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil
 	}
-	return s.checkNetwork(r, userID, tenant) == nil
+	if err != nil {
+		return err
+	}
+	return s.checkNetwork(r, userID, tenant)
 }
 
 func (s *Server) auditNetworkRefusal(r *http.Request, userID, tenant string, addr netip.Addr) {

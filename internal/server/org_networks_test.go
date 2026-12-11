@@ -65,11 +65,15 @@ func TestOrganizationNetworkAllowList(t *testing.T) {
 		from(carol, ip).ok("GET", "/core/v4/users", nil)
 	}
 	mallory.ok("GET", "/core/v4/users", nil)
+	// Signing in with the password is refused there too, before any session.
+	if status, res := from(carol.as("", ""), "203.0.113.5").login("carol", "correct horse"); status != 403 || res["Code"] != 2011.0 {
+		t.Fatalf("password sign-in from outside: %d %v", status, res)
+	}
 
 	// Each refused account and address is audited once a minute.
 	var refusals int
 	st.DB.QueryRow(`SELECT COUNT(*) FROM audit_events WHERE tenant_id=? AND action='auth.network_refused'`, orgID).Scan(&refusals)
-	if refusals != 4 { // alice, bob and carol from 127.0.0.1, carol from 203.0.113.5
+	if refusals != 4 { // alice, bob and carol from 127.0.0.1, carol from 203.0.113.5 (her sign-in too, within the minute)
 		t.Fatalf("%d refusals audited", refusals)
 	}
 	if ev := office.ok("GET", "/account/organization/events/organization?EventTypes[]=organization.networks_change", nil)["Items"].([]any); len(ev) != 1 {
@@ -92,7 +96,7 @@ func TestOrganizationNetworkAllowList(t *testing.T) {
 		resp.Body.Close()
 		return resp.StatusCode
 	}
-	if in, out := fetch("198.51.100.9"), fetch("203.0.113.5"); in != 200 || out != 404 {
+	if in, out := fetch("198.51.100.9"), fetch("203.0.113.5"); in != 200 || out != 403 {
 		t.Fatalf("block download inside %d, outside %d", in, out)
 	}
 

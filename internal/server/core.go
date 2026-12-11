@@ -325,6 +325,15 @@ func (s *Server) authLogin(c *ctx) (J, error) {
 		s.auditFailure(c, sess.user, "auth.login_two_factor_locked")
 		return nil, errf(http.StatusUnprocessableEntity, codeNotAllowed, twoFactorLockedText)
 	}
+	// The password step is refused outside the organization's allowed
+	// networks too, not only the requests after it (org_networks.go).
+	var tenant string
+	if err := s.st.DB.QueryRowContext(c.Context(), `SELECT tenant_id FROM users WHERE id=?`, sess.user).Scan(&tenant); err != nil {
+		return nil, err
+	}
+	if err := s.checkNetwork(c.r, sess.user, tenant); err != nil {
+		return nil, err
+	}
 	s.succeededAll(limits)
 	s.m.signIns.With("ok").Inc()
 

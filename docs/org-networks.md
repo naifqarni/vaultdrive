@@ -7,6 +7,7 @@ from, for example to the office network and the VPN.
 
 Once the list is on, these are refused from any address outside it:
 
+- the password sign-in of a member, before any session is made;
 - every signed-in request of a member of the organization, administrators
   included, from every client (web, desktop, mobile, Docs, office editing);
 - block uploads and downloads made with a member's storage token, so a

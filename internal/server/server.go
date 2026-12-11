@@ -591,9 +591,15 @@ func (s *Server) storageMAC(op, blockID string, head []byte) []byte {
 	return m.Sum(nil)
 }
 
-func (s *Server) checkStorageToken(r *http.Request, op, blockID, token string) bool {
+// checkStorageToken admits a block transfer: nil, errStorageGone for a
+// token that is bad, expired or of an ended session (clients ask for a
+// fresh URL on 404), or the organization's network refusal (403).
+func (s *Server) checkStorageToken(r *http.Request, op, blockID, token string) error {
 	uid, ok := s.verifyStorageToken(op, blockID, token)
-	return ok && s.sessionAlive(uid) && s.storageNetworkAllowed(r, uid)
+	if !ok || !s.sessionAlive(uid) {
+		return errStorageGone
+	}
+	return s.storageNetworkCheck(r, uid)
 }
 
 // verifyStorageToken checks a token's MAC and expiry and returns the session
