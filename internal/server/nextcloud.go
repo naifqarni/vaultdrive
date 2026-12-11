@@ -103,8 +103,26 @@ var (
 
 var ncCGNAT = netip.MustParsePrefix("100.64.0.0/10")
 
+// ncSpecial are ranges that look public but can lead inside on some
+// networks: NAT64, 6to4 and Teredo (which embed an IPv4 address), IETF
+// protocol assignments, benchmarking and reserved space.
+var ncSpecial = []netip.Prefix{
+	netip.MustParsePrefix("64:ff9b::/96"), netip.MustParsePrefix("64:ff9b:1::/48"),
+	netip.MustParsePrefix("2002::/16"), netip.MustParsePrefix("2001::/32"),
+	netip.MustParsePrefix("192.0.0.0/24"), netip.MustParsePrefix("198.18.0.0/15"),
+	netip.MustParsePrefix("240.0.0.0/4"),
+}
+
 func ncPublicAddr(a netip.Addr) bool {
-	return a.IsValid() && a.IsGlobalUnicast() && !a.IsPrivate() && !ncCGNAT.Contains(a)
+	if !a.IsValid() || !a.IsGlobalUnicast() || a.IsPrivate() || ncCGNAT.Contains(a) {
+		return false
+	}
+	for _, p := range ncSpecial {
+		if p.Contains(a) {
+			return false
+		}
+	}
+	return true
 }
 
 func (s *Server) nextcloudRoutes() {

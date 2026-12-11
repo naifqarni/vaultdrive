@@ -63,6 +63,9 @@ type Config struct {
 	// be on a private network, for a Nextcloud on the same LAN.
 	NextcloudURL          string
 	NextcloudAllowPrivate bool
+	// CalendarFetchPrivate lets calendars subscribed by URL be fetched from
+	// a private-network address (calendar_subscriptions.go).
+	CalendarFetchPrivate bool
 	// NextcloudUpstreams maps a Nextcloud host name people type in to where
 	// the server reaches it instead, e.g. "cloud.example.com" to
 	// "http://nextcloud:80" for a Nextcloud only reachable over a VPN.
@@ -369,6 +372,10 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Date", time.Now().UTC().Format(http.TimeFormat))
 	s.refreshOrgHostsIfStale(r.Context())
+	if m := reCalendarFeed.FindStringSubmatch(r.URL.Path); m != nil {
+		s.calendarFeed(w, r, m[1])
+		return
+	}
 	s.mux.ServeHTTP(w, r)
 }
 

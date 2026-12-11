@@ -5,6 +5,8 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"net/url"
 	"strconv"
 	"strings"
 	"time"
@@ -306,7 +308,35 @@ func (s *Server) addCalendarMembers(c *ctx) (J, error) {
 	if err != nil {
 		return nil, err
 	}
+	for _, inv := range out {
+		s.mailCalendarShare(c, inv)
+	}
 	return J{"Invitations": calendarInvitationsJSON(out)}, nil
+}
+
+// mailCalendarShare tells an invitee, by email, that a calendar was shared
+// with them, with the link the Calendar app opens the invitation from
+// (ShareInvitationContainer: /share?CalendarID=&InvitationID=). Addresses on
+// the server's own domain receive no mail; their app shows the invitation.
+func (s *Server) mailCalendarShare(c *ctx, inv *calInvitation) {
+	if !s.mailable(c, inv.InviteeEmail) {
+		return
+	}
+	brand := s.brand()
+	name := itemPhrase(inv.CalendarName)
+	link := fmt.Sprintf("%s/share?CalendarID=%s&InvitationID=%s", c.appURL("calendar"),
+		url.QueryEscape(inv.CalendarID), url.QueryEscape(inv.ID))
+	s.queueMail(mailCalendarShare, inv.InviteeEmail, fmt.Sprintf("%s shared the calendar %s with you", inv.InviterEmail, name), fmt.Sprintf(
+		`%s shared the calendar %s with you on %s.
+
+Open it here to accept or decline, signed in as %s:
+
+%s
+
+The invitation expires on %s.
+
+You received this because someone shared a calendar with your %s account.
+`, inv.InviterEmail, name, brand, inv.InviteeEmail, link, time.Unix(inv.ExpirationTime, 0).UTC().Format("2 January 2006"), brand))
 }
 
 func (s *Server) inviteCalendarMembers(c *ctx, tx *sql.Tx, calID string, req *calendarInviteRequest) ([]*calInvitation, error) {

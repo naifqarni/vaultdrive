@@ -239,11 +239,11 @@ patch('applications/drive/src/app/photos/PhotosWithAlbums/EmptyPhotos.tsx', 'app
 //      /invitations, and the share invitation flow. The settings subpage of a calendar loads both
 //      lists for every owned calendar, so they must at least answer with empty lists.
 //    - share links (calendarFeatures.shareLinks): /calendar/v1/{id}/urls and a public ICS feed.
-//    - public holidays (calendarFeatures.holidays): /calendar/v1/directories/holidays and the
-//      holidays calendars Proton publishes.
+//    - public holidays (calendarFeatures.holidays): /calendar/v1/directory?Type=2 and joining
+//      a country's holidays calendar (the server computes the holidays).
 //    - calendars from a URL (calendarFeatures.subscriptions): the server fetches and syncs an
 //      outside ICS feed.
-const calendarFeatures = { sharing: true, shareLinks: false, holidays: false, subscriptions: false };
+const calendarFeatures = { sharing: true, shareLinks: true, holidays: true, subscriptions: true };
 
 // 6a. Offers, plans and promotions around the app, the referral drawer app and Easy Switch.
 patch('applications/calendar/src/app/containers/calendar/CalendarContainerView.tsx', 'offers, app banner, referral and Easy Switch', [
@@ -360,7 +360,16 @@ if (calendarFeatures.sharing) {
         ['{isOwner && isPersonalCalendar && addresses && (', '{false && isOwner && isPersonalCalendar && addresses && ('],
     ]);
 }
-if (!calendarFeatures.shareLinks) {
+if (calendarFeatures.shareLinks) {
+    // The feed is served by this server (calendar_links.go), under the /api of whichever app
+    // shows the link (Calendar, or the Account app's calendar settings), not calendar.proton.me.
+    patch('packages/calendar/sharing/shareUrl/shareUrl.ts', 'share links point at this server', [
+        [
+            'const baseURL = `https://calendar.proton.me/api/calendar/v1/url/${urlID}/calendar.ics`;',
+            'const baseURL = `${window.location.origin}/api/calendar/v1/url/${urlID}/calendar.ics`;',
+        ],
+    ]);
+} else {
     patch('packages/calendar-settings/settings/CalendarShareSection.tsx', 'share links', [
         ['<CalendarShareUrlSection calendar={calendar} />', '{/* minimal: no share links */}'],
     ]);
