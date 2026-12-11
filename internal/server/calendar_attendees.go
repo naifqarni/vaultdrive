@@ -724,7 +724,7 @@ func (c *ctx) mayAnswer(q querier, e *calEvent, token string) error {
 	} else if found {
 		if _, err := c.calendarMember(q, orgCal, calPermWrite); err == nil {
 			return nil
-		} else if !errors.Is(err, errNotFound) && !errors.Is(err, errCalendarPermission) {
+		} else if !errors.Is(err, errCalendarNotFound) && !errors.Is(err, errCalendarPermission) {
 			return err
 		}
 	}
