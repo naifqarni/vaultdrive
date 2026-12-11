@@ -49,8 +49,10 @@ func TestResharingFollowsOwnersPolicy(t *testing.T) {
 		t.Fatalf("%d refusals in Acme's audit log, want 3", got)
 	}
 
-	// With Acme's default policy, the same reshares go through.
+	// With Acme's default policy, the guest goes through. Third is still
+	// out of reach: Acme is not linked with it, and organizations are
+	// isolated unless linked (sharingTenants).
 	alice.ok("PUT", policy, J{"ExternalSharing": 0})
-	mallory.ok("POST", "/drive/v2/shares/"+share+"/invitations", inviteBody("mallory@rival.test", "zed@third.test", 4))
+	mallory.refused("POST", "/drive/v2/shares/"+share+"/invitations", inviteBody("mallory@rival.test", "zed@third.test", 4), 422, 2011)
 	mallory.ok("POST", ext, guest("gina@outside.test"))
 }

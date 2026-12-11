@@ -243,6 +243,9 @@ func (s *Server) checkDirectShareFrom(q querier, from, inviteeID, shareID string
 // log.
 func (s *Server) checkOwnerPolicy(q querier, shareID, from, to string) error {
 	owner, err := shareTenant(q, shareID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil // a calendar: checkCalendarShare checks its owner's tenant
+	}
 	if err != nil {
 		return err
 	}
