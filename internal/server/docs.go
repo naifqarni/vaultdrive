@@ -205,11 +205,14 @@ func (s *Server) documentRights(a *access, linkID string) (*link, int, error) {
 // connection opens and regularly while it stays open (rts.Hub.Check), so a
 // connection does not outlive the rights behind it.
 func (s *Server) docsCheck(claims *rts.Claims) (int, error) {
-	if !s.sessionAlive(claims.SessionUID) {
+	alive, err := s.docsSessionAlive(claims)
+	if err != nil {
+		return 0, err
+	}
+	if !alive {
 		return 0, rts.ErrRevoked
 	}
 	var a *access
-	var err error
 	if claims.ShareURLID != "" {
 		a, err = s.publicAccessIn(s.st.DB, claims.ShareURLID, claims.VolumeID)
 	} else {
@@ -230,6 +233,32 @@ func (s *Server) docsCheck(claims *rts.Claims) (int, error) {
 		return 0, rts.ErrRevoked
 	}
 	return 0, err
+}
+
+// docsSessionAlive reports whether the session a token was issued to still
+// exists and is the one the token names: the user's own session, or a
+// public-link session for the token's link whose link has not been revoked
+// or expired. A database error is returned as an error, not as "gone", so a
+// busy database does not cut editors off.
+func (s *Server) docsSessionAlive(claims *rts.Claims) (bool, error) {
+	if claims.SessionUID == "" {
+		return false, nil
+	}
+	if claims.ShareURLID == "" {
+		var n int
+		err := s.st.DB.QueryRow(`SELECT COUNT(*) FROM sessions WHERE uid=? AND user_id=?`, claims.SessionUID, claims.UserID).Scan(&n)
+		return n > 0, err
+	}
+	var urlID string
+	var expires int64
+	err := s.st.DB.QueryRow(`SELECT share_url_id, expires FROM public_sessions WHERE uid=?`, claims.SessionUID).Scan(&urlID, &expires)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return urlID == claims.ShareURLID && expires >= store.Now(), nil
 }
 
 // --- storage of commits and updates (the relay's backend) ---

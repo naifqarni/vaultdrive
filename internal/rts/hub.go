@@ -84,7 +84,9 @@ type Hub struct {
 	// does not reconnect); one that lost write access is closed with "read
 	// only mode required" (the editor reopens read-only). Any other error
 	// leaves the connection as it is until the next check, five times in a
-	// row at most. Nil: never checked again.
+	// row at most, and then closes it as an internal error, which the editor
+	// retries; so does an error when the connection opens. Nil: never
+	// checked again.
 	Check           func(*Claims) (int, error)
 	RecheckInterval time.Duration
 	WriteRecheck    time.Duration
@@ -171,13 +173,16 @@ func (h *Hub) recheck(c *conn, maxAge time.Duration) bool {
 	}
 	perms, err := h.Check(c.claims)
 	if err != nil && !errors.Is(err, ErrRevoked) {
-		// Such as a busy database: asked again next time. Not for ever: a
-		// connection whose rights cannot be read is closed.
+		// Such as a busy database: asked again next time. Not for ever, and
+		// not when the connection opens: a connection whose rights cannot be
+		// read is closed, with a code the editor retries.
+		h.log.Warn("rts rights check", "err", err)
 		if c.failed++; c.failed < maxFailedChecks && !c.checked.IsZero() {
-			h.log.Warn("rts rights check", "err", err)
 			return true
 		}
-		err = ErrRevoked
+		c.revoked = true
+		c.close(CloseInternalError, "Internal error")
+		return false
 	}
 	c.checked, c.failed = now, 0
 	switch {
@@ -252,7 +257,8 @@ func (h *Hub) Serve(w http.ResponseWriter, r *http.Request, claims *Claims) {
 	}
 	defer h.leave(rm, c)
 
-	go h.writeLoop(ctx, c)
+	go c.writeLoop(ctx)
+	go h.recheckLoop(ctx, c)
 	for {
 		typ, data, err := ws.Read(ctx)
 		if err != nil {
@@ -286,22 +292,41 @@ func (h *Hub) Serve(w http.ResponseWriter, r *http.Request, claims *Claims) {
 			}
 		}
 		if len(msg.Events) > 0 {
+			if !h.recheck(c, h.WriteRecheck) {
+				return
+			}
 			rm.events(c, msg.Events)
 		}
 	}
 }
 
-func (h *Hub) writeLoop(ctx context.Context, c *conn) {
-	ping := time.NewTicker(pingInterval)
-	defer ping.Stop()
-	recheck := time.NewTicker(h.RecheckInterval)
-	defer recheck.Stop()
+// recheckLoop reads the connection's rights again every RecheckInterval, on
+// its own so that a slow database does not hold up the connection's writes.
+func (h *Hub) recheckLoop(ctx context.Context, c *conn) {
+	if h.Check == nil {
+		return
+	}
+	t := time.NewTicker(h.RecheckInterval)
+	defer t.Stop()
 	for {
 		select {
 		case <-ctx.Done():
 			return
-		case <-recheck.C:
-			h.recheck(c, 0)
+		case <-t.C:
+			if !h.recheck(c, 0) {
+				return
+			}
+		}
+	}
+}
+
+func (c *conn) writeLoop(ctx context.Context) {
+	ping := time.NewTicker(pingInterval)
+	defer ping.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
 		case msg := <-c.out:
 			wctx, cancel := context.WithTimeout(ctx, writeTimeout)
 			err := c.ws.Write(wctx, websocket.MessageBinary, msg)
