@@ -47,15 +47,8 @@ func (s *Server) postQuantumRoutes() {
 	s.cryptoProfileRoutes()
 	s.handle("POST /core/v4/keys/user", true, s.createUserKey)
 	s.handle("PUT /core/v4/keys/tokens", true, s.replaceAddressKeyTokens)
-	// The Encryption and keys page, where the opt-in is, lists e2ee mail
-	// forwardings, which pause post-quantum keys. Mail is not served, so
-	// there are none.
-	s.handle("GET /mail/v4/forwardings/outgoing", true, func(c *ctx) (J, error) {
-		return J{"OutgoingAddressForwardings": []any{}, "Total": 0}, nil
-	})
-	s.handle("GET /mail/v4/forwardings/incoming", true, func(c *ctx) (J, error) {
-		return J{"IncomingAddressForwardings": []any{}, "Total": 0}, nil
-	})
+	// GET /mail/v4/forwardings/{outgoing,incoming}, which the Encryption and
+	// keys page also asks for, are in web_bootstrap.go.
 }
 
 // pqUpgradeWindow is how long after a sign-in the account's first
