@@ -136,7 +136,7 @@ func (s *Server) orgEventRoutes() {
 // setOrgLogAuth is the Activity monitor's switch. The log is always kept,
 // so turning it on changes nothing and turning it off is refused.
 func (s *Server) setOrgLogAuth(c *ctx) (J, error) {
-	org, err := c.requireOrgAdmin()
+	org, err := c.requireOrgAdminFor("account.security_policy.update")
 	if err != nil {
 		return nil, err
 	}

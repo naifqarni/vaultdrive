@@ -33,7 +33,7 @@ const (
 // organization's members, the user IDs to remind.
 func (s *Server) remindMembers(kind, stampKey string, needs func(q querier, userID string) (bool, error), subject, text string) handler {
 	return func(c *ctx) (J, error) {
-		org, err := c.requireOrgAdminFor("account.user.update")
+		org, err := c.requireOrgAdminFor("account.security_policy.update")
 		if err != nil {
 			return nil, err
 		}

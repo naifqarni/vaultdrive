@@ -978,7 +978,7 @@ func (s *Server) setAdminOptionalForPasswordChange(c *ctx) (J, error) {
 	if req.AdminOptionalForPasswordChange == nil {
 		return nil, errf(http.StatusUnprocessableEntity, codeInvalidRequirements, "AdminOptionalForPasswordChange is required")
 	}
-	org, err := c.requireOrgAdmin()
+	org, err := c.requireOrgAdminFor("account.security_policy.update")
 	if err != nil {
 		return nil, err
 	}

@@ -468,18 +468,37 @@ func (c *ctx) memberOf(memberID string, adminOnly bool) (orgMembership, memberRo
 	if err != nil {
 		return org, r, err
 	}
-	// An administrator without the Owner role manages plain members and
-	// themselves, not other administrators.
-	if adminOnly && r.role == memberRoleAdmin && r.id != org.memberID {
-		owner, err := c.s.memberGrants(c.s.st.DB, org.memberID, permOwner)
-		if err != nil {
+	if adminOnly {
+		if err := c.manages(c.s.st.DB, org, r.id, r.role); err != nil {
 			return org, r, err
-		}
-		if !owner {
-			return org, r, errf(http.StatusForbidden, codeNotAllowed, "Only an Owner can manage another administrator")
 		}
 	}
 	return org, r, nil
+}
+
+// manages refuses an administrator without the Owner role acting on another
+// administrator: they manage plain members and themselves.
+func (c *ctx) manages(q querier, org orgMembership, memberID string, memberRole int) error {
+	if memberRole != memberRoleAdmin || memberID == org.memberID {
+		return nil
+	}
+	owner, err := c.s.memberGrants(q, org.memberID, permOwner)
+	if err != nil {
+		return err
+	}
+	if !owner {
+		return errf(http.StatusForbidden, codeNotAllowed, "Only an Owner can manage another administrator")
+	}
+	return nil
+}
+
+// managesMember is manages for a member known by ID.
+func (c *ctx) managesMember(q querier, org orgMembership, memberID string) error {
+	var role int
+	if err := q.QueryRow(`SELECT role FROM org_members WHERE id=? AND org_id=?`, memberID, org.id).Scan(&role); err != nil {
+		return err
+	}
+	return c.manages(q, org, memberID, role)
 }
 
 // memberJSON is the Member object an admin (or the member) sees.

@@ -3,6 +3,8 @@ package server_test
 import (
 	"encoding/base64"
 	"testing"
+
+	"github.com/naifqarni/vaultdrive/internal/account"
 )
 
 // An editor who manages access only because the owner lets editors share
@@ -165,4 +167,107 @@ func TestUserAdminRoleIsEnforced(t *testing.T) {
 	// The Owner still does all of it.
 	alice.ok("GET", "/core/v4/organizations/scim", nil)
 	alice.ok("GET", "/account/organization/events/organization", nil)
+}
+
+// Each administrator role opens its own routes and not the other's. A
+// Security Admin who is not an administrator opens none of them, and a
+// User Admin does not act on the devices of an Owner or another admin.
+func TestAdminRoleRoutes(t *testing.T) {
+	alice, bob, carol, _, st, orgID := newOrgWithMembers(t)
+	exec := func(q string, args ...any) {
+		t.Helper()
+		if _, err := st.DB.Exec(q, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// dave is a second administrator.
+	daveID, err := account.Create(st, account.Params{Name: "dave", Email: "dave@example.test", Password: []byte("correct horse"), MaxSpace: 1 << 20})
+	if err != nil {
+		t.Fatal(err)
+	}
+	exec(`INSERT INTO org_members(id,org_id,user_id,role,private,created) VALUES('m-dave',?,?,2,1,1)`, orgID, daveID)
+	dave := alice.as("", "")
+	if status, res := dave.login("dave", "correct horse"); status != 200 {
+		t.Fatalf("login dave: %v", res)
+	}
+	var aliceID string
+	if err := st.DB.QueryRow(`SELECT id FROM org_members WHERE org_id=? AND user_id=(SELECT id FROM users WHERE name='alice')`, orgID).Scan(&aliceID); err != nil {
+		t.Fatal(err)
+	}
+
+	// bob: User Admin. dave: Security Admin alone, stored directly (removing
+	// Owner through the API demotes an admin left with no role that needs
+	// the organization key). carol: a plain member holding Security Admin.
+	alice.ok("PUT", "/permissions/v1/members/m-bob/roles", J{"Add": []string{"predefined-user-admin"}, "Remove": []string{"predefined-owner"}})
+	exec(`INSERT INTO org_role_assignments(member_id, role_id, created) VALUES('m-dave','predefined-security-admin',1)`)
+	alice.ok("PUT", "/permissions/v1/members/m-carol/roles", J{"Add": []string{"predefined-security-admin"}})
+	for _, c := range []struct {
+		who  *client
+		role string
+	}{{bob, "User Admin"}, {dave, "Security Admin"}, {carol, "Security Admin"}} {
+		roles := c.who.ok("GET", "/permissions/v1/me", nil)["Roles"].([]any)
+		if len(roles) != 1 || roles[0].(J)["Name"] != c.role {
+			t.Fatalf("roles: %v, want %s", roles, c.role)
+		}
+	}
+
+	// A device each of carol, alice and dave waits for an administrator.
+	for _, name := range []string{"carol", "alice", "dave"} {
+		exec(`INSERT INTO auth_devices(id,user_id,state,name,token_hash,activation_token,created,last_activity)
+			VALUES(?,(SELECT id FROM users WHERE name=?),3,'Phone','hash','pgp-message',1,1)`, "dev-"+name, name)
+	}
+
+	const userAdmin, securityAdmin = "user", "security"
+	routes := []struct {
+		role, method, path string
+		body               any
+		want               int // the status when the role is allowed
+	}{
+		{userAdmin, "GET", "/core/v4/organizations/guests", nil, 200},
+		{userAdmin, "DELETE", "/core/v4/organizations/guests/nobody", nil, 422}, // let in, then not found
+		{userAdmin, "GET", "/core/v4/members/devices/dev-carol", nil, 200},
+		{userAdmin, "PUT", "/core/v4/members/m-carol/devices/dev-carol/reject", nil, 200},
+		{userAdmin, "GET", "/core/v4/members/search/summary", nil, 200},
+		{userAdmin, "GET", "/permissions/v1/roles", nil, 200},
+		{userAdmin, "GET", "/permissions/v1/roles/details", nil, 200},
+		{userAdmin, "GET", "/permissions/v1/catalog", nil, 200},
+		{userAdmin, "POST", "/permissions/v1/members/roles", J{"MemberIDs": []string{"m-carol"}}, 200},
+		{securityAdmin, "PUT", "/core/v4/organizations/settings/admin-optional-for-password-change", J{"AdminOptionalForPasswordChange": true}, 200},
+		{securityAdmin, "POST", "/core/v4/organizations/2fa/remind", nil, 422}, // let in; no mail server here
+		{securityAdmin, "POST", "/core/v4/organizations/members/without-recovery/remind", nil, 422},
+		{securityAdmin, "PUT", "/core/v4/organizations/settings/logauth", J{"LogAuth": 1}, 200},
+		{securityAdmin, "GET", "/account/organization/events/organization", nil, 200},
+		{securityAdmin, "GET", "/account/organization/events/organization/event-types", nil, 200},
+		{securityAdmin, "GET", "/account/organization/events/auth?Emails[]=carol@example.test", nil, 200},
+		{securityAdmin, "GET", "/account/organization/events/export/organization", nil, 200},
+		{securityAdmin, "GET", "/core/v4/organizations/sharing-policy", nil, 200},
+		{securityAdmin, "PUT", "/core/v4/organizations/sharing-policy", J{"ExternalSharing": 0}, 200},
+		{securityAdmin, "GET", "/drive/v2/organization/watermark", nil, 200},
+		{securityAdmin, "PUT", "/drive/v2/organization/watermark", J{"Policy": wmPolicy(nil)}, 200},
+	}
+	for _, r := range routes {
+		allowed, other := bob, dave
+		if r.role == securityAdmin {
+			allowed, other = dave, bob
+		}
+		// The refusals first, so a route that changes something runs once.
+		other.refused(r.method, r.path, r.body, 403, 2011)
+		carol.refused(r.method, r.path, r.body, 403, 2011)
+		if status, res := allowed.call(r.method, r.path, r.body); status != r.want {
+			t.Errorf("%s %s as %s admin: %d %v, want %d", r.method, r.path, r.role, status, res, r.want)
+		}
+	}
+
+	// A User Admin manages plain members only: not the Owner's devices, nor
+	// another administrator's.
+	_, arm := lockedKey(t, "alice@example.test", []byte("pass"))
+	reset := J{"AuthDeviceID": "dev-alice", "EncryptedSecret": "admin-ciphertext", "UserKeys": []J{{"ID": "k", "PrivateKey": arm}}}
+	bob.refused("GET", "/core/v4/members/devices/dev-alice", nil, 403, 2011)
+	bob.refused("PUT", "/core/v4/members/"+aliceID+"/devices/dev-alice/reject", nil, 403, 2011)
+	bob.refused("POST", "/core/v4/members/"+aliceID+"/devices/reset", reset, 403, 2011)
+	bob.refused("GET", "/core/v4/members/devices/dev-dave", nil, 403, 2011)
+	bob.refused("PUT", "/core/v4/members/m-dave/devices/dev-dave/reject", nil, 403, 2011)
+	// The Owner still does.
+	alice.ok("GET", "/core/v4/members/devices/dev-dave", nil)
+	alice.ok("PUT", "/core/v4/members/"+aliceID+"/devices/dev-alice/reject", nil)
 }

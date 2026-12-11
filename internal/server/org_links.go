@@ -394,7 +394,7 @@ func (s *Server) removeOrgLink(c *ctx) (J, error) {
 }
 
 func (s *Server) getSharingPolicy(c *ctx) (J, error) {
-	m, err := c.requireOrgAdmin()
+	m, err := c.requireOrgAdminFor("account.security_policy.read")
 	if err != nil {
 		return nil, err
 	}
@@ -413,7 +413,7 @@ func (s *Server) putSharingPolicy(c *ctx) (J, error) {
 	if req.ExternalSharing == nil || *req.ExternalSharing < sharingGuestsAndLinked || *req.ExternalSharing > sharingInternalOnly {
 		return nil, errBadInput
 	}
-	m, err := c.requireOrgAdmin()
+	m, err := c.requireOrgAdminFor("account.security_policy.update")
 	if err != nil {
 		return nil, err
 	}

@@ -88,8 +88,8 @@ func (s *Server) findOrg(q querier, userID string) (orgMembership, error) {
 
 // requireOrgAdmin returns the caller's organization when they administer it.
 // requireOrgAdmin admits an administrator who holds the Owner role (held
-// implicitly by an admin with no stored role that needs the organization
-// key): everything an administrator does that no narrower role grants.
+// implicitly by an admin with no stored role at all): everything an
+// administrator does that no narrower role grants (docs/org-roles.md).
 func (c *ctx) requireOrgAdmin() (orgMembership, error) {
 	return c.requireOrgAdminFor(permOwner)
 }

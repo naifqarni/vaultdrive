@@ -301,7 +301,7 @@ func (s *Server) guestRoutes() {
 }
 
 func (s *Server) listGuests(c *ctx) (J, error) {
-	m, err := c.requireOrgAdmin()
+	m, err := c.requireOrgAdminFor("account.user.read")
 	if err != nil {
 		return nil, err
 	}
@@ -330,7 +330,7 @@ func (s *Server) listGuests(c *ctx) (J, error) {
 // removeGuest deletes a guest account with its access to every share; its
 // sessions end with it.
 func (s *Server) removeGuest(c *ctx) (J, error) {
-	m, err := c.requireOrgAdmin()
+	m, err := c.requireOrgAdminFor("account.user.delete")
 	if err != nil {
 		return nil, err
 	}
