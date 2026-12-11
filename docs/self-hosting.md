@@ -92,6 +92,7 @@ The same file also works as a config file for the plain binary.
 |---|---|---|---|
 | `VAULTDRIVE_HOST` | | | Host name Caddy serves and gets a certificate for. Only Caddy reads it. |
 | `VAULTDRIVE_PUBLIC_URL` | `-public-url` | taken from each request | The external address, such as `https://drive.example.com`. Block upload and download URLs and public share links are built from it. Set it whenever there is a proxy in front. |
+| `VAULTDRIVE_CUSTOMER_DOMAIN` | | the public host without its first label | The parent of organizations' web addresses: `acme.<it>`. Set it to make addresses such as `acme.drive.example.com`. |
 | `VAULTDRIVE_DATA` | `-data` | `./data` (`/data` in the image) | Directory for `drive.db` and `blocks/`. |
 | `VAULTDRIVE_LISTEN` | `-listen` | `127.0.0.1:8080` (`0.0.0.0:8080` in the image) | Address and port the server listens on. |
 | `VAULTDRIVE_ALLOW_SIGNUP` | `-allow-signup` | `false` | Let anyone who can reach the server create an account from a client. The [admin panel](admin.md) can override it at run time (open, invite only or closed). |
@@ -416,7 +417,7 @@ other.
 ## Custom domains for organizations
 
 An organization can use its own domain, such as `drive.acme.com` and `account.acme.com`
-([admin.md, "Custom domains"](admin.md#custom-domains)).
+([admin.md, "Web addresses"](admin.md#web-addresses)).
 
 **What the organization does.** It creates DNS records pointing its hosts at the server's
 public host, for example with the server at `drive.example.net`:

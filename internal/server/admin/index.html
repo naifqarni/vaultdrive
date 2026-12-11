@@ -4,82 +4,46 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex">
-<title>vaultdrive admin</title>
+<title>vaultdrive operator</title>
 <link rel="stylesheet" href="app.css">
-<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 36 36%27%3E%3Crect x=%271%27 y=%271%27 width=%2734%27 height=%2734%27 rx=%279%27 fill=%27%232F64D6%27/%3E%3Cpath d=%27M13 15a5 5 0 1 0 10 0a5 5 0 1 0-10 0zM16.2 18.5h3.6l1.2 8h-6z%27 fill=%27%23fff%27/%3E%3C/svg%3E">
+<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 36 36%27%3E%3Crect x=%271%27 y=%271%27 width=%2734%27 height=%2734%27 rx=%279%27 fill=%27%232563eb%27/%3E%3Cpath d=%27M13 15a5 5 0 1 0 10 0a5 5 0 1 0-10 0zM16.2 18.5h3.6l1.2 8h-6z%27 fill=%27%23fff%27/%3E%3C/svg%3E">
 </head>
 <body>
-<main id="signin" hidden>
-  <form id="signin-form" class="signin">
-    <h1>vaultdrive admin</h1>
-    <label for="token">Admin token</label>
+<main id="signin" class="signin-page" hidden>
+  <form id="signin-form" class="signin-card">
+    <div class="brand"><span class="logo" aria-hidden="true"></span><span data-t>vaultdrive</span></div>
+    <h1 data-t>Operator console</h1>
+    <p class="muted" data-t>Sign in with the server's operator token.</p>
+    <label for="token" data-t>Operator token</label>
     <input id="token" type="password" autocomplete="current-password" required autofocus>
-    <button type="submit">Sign in</button>
-    <p class="error" id="signin-error"></p>
+    <button type="submit" class="primary" data-t>Sign in</button>
+    <p class="error" id="signin-error" role="alert"></p>
+    <div class="prefs" id="signin-prefs"></div>
   </form>
 </main>
 
-<div id="app" hidden>
-  <header>
-    <strong>vaultdrive admin</strong>
-    <nav>
-      <button data-tab="users" class="on">Users</button>
-      <button data-tab="orgs">Organizations</button>
-      <button data-tab="audit">Audit log</button>
-      <button data-tab="signup">Sign-up</button>
-    </nav>
-    <button id="signout" class="link">Sign out</button>
-  </header>
-  <p class="summary" id="summary"></p>
-  <div class="card" id="license" hidden></div>
-
-  <section id="tab-users">
-    <input id="user-search" type="search" placeholder="Search by name or email">
-    <table>
-      <thead><tr><th>User</th><th>Storage</th><th class="wide">Organization</th><th class="wide">Created</th><th>Status</th></tr></thead>
-      <tbody id="users"></tbody>
-    </table>
-    <div class="pager" id="users-pager"></div>
-  </section>
-
-  <section id="tab-orgs" hidden>
-    <div class="row">
-      <input id="org-search" type="search" placeholder="Search by name">
-      <button id="org-new">Create organization</button>
+<div id="app" class="shell" hidden>
+  <aside class="sidebar">
+    <div class="brand"><span class="logo" aria-hidden="true"></span><span><span data-t>vaultdrive</span><small data-t>Operator</small></span></div>
+    <nav id="nav"></nav>
+    <div class="sidebar-foot">
+      <div class="prefs" id="prefs"></div>
+      <button id="signout" class="ghost" data-t>Sign out</button>
     </div>
-    <div id="org-create"></div>
-    <table>
-      <thead><tr><th>Organization</th><th>Users</th><th>Storage</th><th class="wide">Owner</th><th class="wide">Created</th></tr></thead>
-      <tbody id="orgs"></tbody>
-    </table>
-    <div class="pager" id="orgs-pager"></div>
-  </section>
-
-  <section id="tab-audit" hidden>
-    <input id="audit-search" type="search" placeholder="Search by user, organization ID or action">
-    <table>
-      <thead><tr><th>When</th><th>Who</th><th>Action</th><th class="wide">Details</th><th class="wide">Address</th></tr></thead>
-      <tbody id="audit"></tbody>
-    </table>
-    <div class="pager" id="audit-pager"></div>
-  </section>
-
-  <section id="tab-signup" hidden>
-    <div class="modes" id="modes">
-      <label><input type="radio" name="mode" value="open"> <b>Open</b><span>Anyone who can reach the server can create an account.</span></label>
-      <label><input type="radio" name="mode" value="invite"> <b>Invite only</b><span>Only the addresses and domains below can create an account.</span></label>
-      <label><input type="radio" name="mode" value="closed"> <b>Closed</b><span>Nobody can sign up. Organization admins can still add users.</span></label>
-    </div>
-    <p class="note" id="verify-note"></p>
-    <h2>Invitations</h2>
-    <form id="invite-form" class="row">
-      <input id="invite" placeholder="name@example.com or @example.com" required>
-      <button type="submit">Invite</button>
-    </form>
-    <ul id="invites" class="invites"></ul>
-  </section>
-  <p class="error" id="error"></p>
+  </aside>
+  <div class="main">
+    <header class="topbar">
+      <div>
+        <div class="crumbs" id="crumbs"></div>
+        <h1 id="title"></h1>
+      </div>
+      <div class="top-actions" id="top-actions"></div>
+    </header>
+    <div class="error banner" id="error" role="alert" hidden></div>
+    <div id="page"></div>
+  </div>
 </div>
+<dialog id="dialog"></dialog>
 <script src="app.js"></script>
 </body>
 </html>

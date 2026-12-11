@@ -225,7 +225,7 @@ func (s *Server) activityEmail(reader string, entries []activityRow, more bool) 
 		b.WriteString("- and more\n")
 	}
 	b.WriteString("\nFile and folder names are end-to-end encrypted, so they are not in this email. See them in the app:\n\n")
-	if base := strings.TrimRight(s.cfg.PublicURL, "/"); base != "" {
+	if base := s.userSiteURL(context.Background(), reader); base != "" {
 		fmt.Fprintf(&b, "%s/activity\n\n", appURLFrom(base, "drive"))
 	}
 	fmt.Fprintf(&b, "You receive this because you turned on activity emails. Change or turn them off on the Activity page, under Settings.\n")
@@ -251,7 +251,10 @@ func activityName(a J) string {
 	return "A deleted account"
 }
 
-// appURLFrom is the address of a sibling web app of base (see ctx.appURL).
+// appURLFrom is the address of a sibling web app of base: its host with the
+// first label replaced, the way the apps find each other
+// (drive.example.com -> account.example.com). A host with fewer than three
+// labels is kept as it is.
 func appURLFrom(base, app string) string {
 	u, err := url.Parse(base)
 	if err != nil {

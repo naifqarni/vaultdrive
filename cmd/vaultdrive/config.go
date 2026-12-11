@@ -94,6 +94,7 @@ var configKeys = map[string]bool{
 	"VAULTDRIVE_KEYCLOAK_CLIENT_SECRET":  true,
 	"VAULTDRIVE_KEYCLOAK_LOGIN_THEME":    true,
 	"VAULTDRIVE_CRYPTO_PROFILE":          true,
+	"VAULTDRIVE_CUSTOMER_DOMAIN":         true,
 }
 
 // configPath returns the config file named by -config in args, or by
