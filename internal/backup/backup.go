@@ -223,12 +223,23 @@ func (m *Manifest) BlocksDir(dir string) string {
 // block is one uploaded block a snapshot's rows name.
 type block struct {
 	id   string
+	key  string // where its data is stored: the storage key, or else the ID
 	size int64
 	hash string
 }
 
+// storageKeyColumn is the column naming where a block's data is stored
+// (migration 20261211210000), or the block ID in snapshots made before it.
+func storageKeyColumn(db *sql.DB) string {
+	var n int
+	if db.QueryRow(`SELECT COUNT(*) FROM pragma_table_info('blocks') WHERE name='storage_key'`).Scan(&n) == nil && n == 1 {
+		return "CASE WHEN storage_key<>'' THEN storage_key ELSE id END"
+	}
+	return "id"
+}
+
 func listBlocks(db *sql.DB) ([]block, error) {
-	rows, err := db.Query(`SELECT id, size, hash FROM blocks WHERE uploaded=1 ORDER BY id`)
+	rows, err := db.Query(`SELECT id, ` + storageKeyColumn(db) + `, size, hash FROM blocks WHERE uploaded=1 ORDER BY id`)
 	if err != nil {
 		return nil, err
 	}
@@ -236,7 +247,7 @@ func listBlocks(db *sql.DB) ([]block, error) {
 	var out []block
 	for rows.Next() {
 		var b block
-		if err := rows.Scan(&b.id, &b.size, &b.hash); err != nil {
+		if err := rows.Scan(&b.id, &b.key, &b.size, &b.hash); err != nil {
 			return nil, err
 		}
 		out = append(out, b)
@@ -299,19 +310,19 @@ func copyBlocks(ctx context.Context, blocks []block, src, dst blobstore.Store, w
 
 // copyBlock copies one block, reporting false when dst already had it.
 func copyBlock(ctx context.Context, b block, src, dst blobstore.Store) (bool, error) {
-	if have, err := dst.Open(ctx, b.id); err == nil {
+	if have, err := dst.Open(ctx, b.key); err == nil {
 		size := have.Size()
 		have.Close()
 		if size == b.size {
 			return false, nil
 		}
 	}
-	in, err := src.Open(ctx, b.id)
+	in, err := src.Open(ctx, b.key)
 	if err != nil {
 		return false, err
 	}
 	defer in.Close()
-	return true, dst.Put(ctx, b.id, in, in.Size())
+	return true, dst.Put(ctx, b.key, in, in.Size())
 }
 
 // openSnapshotDB opens a snapshot's database without changing it.

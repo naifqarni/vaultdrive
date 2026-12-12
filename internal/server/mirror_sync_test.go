@@ -54,7 +54,8 @@ func TestMirroredBlockStore(t *testing.T) {
 	c.commitRevision(v, linkID, revID)
 	b.Down(false)
 	var id string
-	st.SystemQ("test").QueryRow(`SELECT id FROM blocks WHERE revision_id=? AND kind=0`, revID).Scan(&id)
+	// The block's data is stored under its storage key.
+	st.SystemQ("test").QueryRow(`SELECT storage_key FROM blocks WHERE revision_id=? AND kind=0`, revID).Scan(&id)
 	if blockStored(t, b, id) {
 		t.Fatal("the store that was down has the block")
 	}
@@ -130,7 +131,7 @@ func TestMirroredBlockStore(t *testing.T) {
 	c.uploadRevisionBlocks(v, draftID, draftRev, draftCode, [][]byte{randBytes(100)})
 	b.Down(false)
 	var draftBlock string
-	st.SystemQ("test").QueryRow(`SELECT id FROM blocks WHERE revision_id=?`, draftRev).Scan(&draftBlock)
+	st.SystemQ("test").QueryRow(`SELECT storage_key FROM blocks WHERE revision_id=?`, draftRev).Scan(&draftBlock)
 	if s := sync(blobstore.RepairOptions{}); s.Checked != 1 || blockStored(t, db, draftBlock) {
 		t.Fatalf("draft synced: %+v", s)
 	}
