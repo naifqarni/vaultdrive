@@ -283,3 +283,24 @@ export const startMailSink = async (port: number) => {
     };
     return { messages, waitFor, close: () => server.close() };
 };
+
+/**
+ * In the Account app, an organization's admin whose organization has a name and no key yet
+ * must set it up first (web/org-setup). For flows that are about something else: when the
+ * prompt shows, go through it as the admin would (the password, then Proton's setup dialog,
+ * with the organization's name filled in).
+ */
+export const handleOrgSetup = async (page: Page, password: string) => {
+    const start = page.getByTestId('vd-org-setup:start');
+    await page.addLocatorHandler(start, async () => {
+        await start.click();
+        const auth = page.getByRole('dialog').filter({ hasText: 'confirm it’s really you' });
+        const button = auth.getByRole('button', { name: 'Authenticate' });
+        if (await button.waitFor({ timeout: 10_000 }).then(() => true, () => false)) {
+            await auth.getByPlaceholder('Password').fill(password);
+            await button.click();
+        }
+        await page.getByRole('dialog').getByRole('button', { name: 'Submit' }).click();
+        await page.getByText('Organization activated').waitFor({ timeout: 30_000 });
+    });
+};
