@@ -372,6 +372,7 @@ POST /core/v4/keys/address
 POST /core/v4/keys/address/{keyID}/delete
 POST /core/v4/keys/migrate
 POST /core/v4/keys/setup
+POST /core/v4/keys/signedkeylists
 POST /core/v4/keys/user
 POST /core/v4/labels
 POST /core/v4/members
@@ -562,6 +563,7 @@ PUT /core/v4/features/{code}/value
 PUT /core/v4/keys/address/active
 PUT /core/v4/keys/address/{keyID}
 PUT /core/v4/keys/private
+PUT /core/v4/keys/signedkeylists/signature
 PUT /core/v4/keys/tokens
 PUT /core/v4/keys/{keyID}/flags
 PUT /core/v4/keys/{keyID}/primary

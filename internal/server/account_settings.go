@@ -352,9 +352,6 @@ func (s *Server) updateUsername(c *ctx) (J, error) {
 func (s *Server) accountKeyRoutes() {
 	s.handle("GET /core/v4/keys", true, s.getPublicKeysLegacy)
 	s.handle("POST /core/v4/keys/address", true, s.createAddressKey)
-	s.handle("GET /core/v4/keys/signedkeylists", true, func(c *ctx) (J, error) {
-		return J{"SignedKeyLists": []any{}}, nil
-	})
 	s.handle("GET /core/v4/addresses/{id}", true, func(c *ctx) (J, error) {
 		return s.addressByID(c, c.r.PathValue("id"))
 	})
@@ -367,7 +364,7 @@ func (s *Server) getPublicKeysLegacy(c *ctx) (J, error) {
 	if err != nil {
 		return nil, err
 	}
-	return J{"RecipientType": 1, "MIMEType": "text/html", "Keys": all["Address"].(J)["Keys"], "SignedKeyList": nil}, nil
+	return J{"RecipientType": 1, "MIMEType": "text/html", "Keys": all["Address"].(J)["Keys"], "SignedKeyList": all["Address"].(J)["SignedKeyList"]}, nil
 }
 
 // createAddressKey adds a key to one of the user's addresses. The first key
@@ -399,8 +396,10 @@ func (s *Server) createAddressKey(c *ctx) (J, error) {
 	var id string
 	err := s.st.TxContext(c.Context(), func(tx *sql.Tx) error {
 		var err error
-		id, err = s.insertAddressKey(tx, c.userID, req)
-		return err
+		if id, err = s.insertAddressKey(tx, c.userID, req); err != nil {
+			return err
+		}
+		return s.recordSKL(tx, req.AddressID, req.SignedKeyList)
 	})
 	if err != nil {
 		return nil, err

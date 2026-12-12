@@ -9,6 +9,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -1196,6 +1197,7 @@ func (s *Server) migrateMemberAddressKeys(c *ctx) (J, error) {
 			return errf(http.StatusUnprocessableEntity, codeNotAllowed, "The organization does not manage this user's keys")
 		}
 		seen := map[string]bool{}
+		var addresses []string
 		for _, k := range req.AddressKeys {
 			if seen[k.ID] {
 				return errf(http.StatusUnprocessableEntity, codeInvalidRequirements, "A key is listed twice")
@@ -1205,8 +1207,8 @@ func (s *Server) migrateMemberAddressKeys(c *ctx) (J, error) {
 			if err != nil {
 				return err
 			}
-			if err := req.SignedKeyLists[addressID].check(); err != nil {
-				return err
+			if !slices.Contains(addresses, addressID) {
+				addresses = append(addresses, addressID)
 			}
 			if k.Token == "" || k.Signature == "" {
 				return errf(http.StatusUnprocessableEntity, codeInvalidRequirements, "Address keys need a token and a signature")
@@ -1224,6 +1226,11 @@ func (s *Server) migrateMemberAddressKeys(c *ctx) (J, error) {
 					k.ID, k.OrgSignature); err != nil {
 					return err
 				}
+			}
+		}
+		for _, addressID := range addresses {
+			if err := s.migrationSKL(tx, addressID, req.SignedKeyLists[addressID]); err != nil {
+				return err
 			}
 		}
 		return nil

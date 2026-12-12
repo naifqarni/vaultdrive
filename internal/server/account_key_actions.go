@@ -17,8 +17,9 @@ import (
 //   - POST /core/v4/keys/address/{id}/delete deletes a key that is not the
 //     primary one.
 //
-// Like the other key routes, the SignedKeyList the requests carry is not
-// kept: there is no key transparency log.
+// Like the other key routes, each change comes with the address's new
+// signed key list, checked and kept in the same transaction
+// (signed_key_lists.go).
 
 const (
 	keyFlagNotCompromised = 1
@@ -85,8 +86,14 @@ func (s *Server) setPrimaryAddressKey(c *ctx) (J, error) {
 			return errf(http.StatusUnprocessableEntity, codeInvalidRequirements,
 				"An obsolete or compromised key can't become the primary key. Clear that mark first.")
 		}
-		_, err = tx.Exec(`UPDATE address_keys SET is_primary=CASE WHEN id=? THEN 1 ELSE 0 END WHERE address_id=?`, keyID, k.addressID)
-		return err
+		// One primary key per OpenPGP version: making a v4 key primary
+		// leaves the post-quantum primary key as it is, and the other way
+		// round.
+		if _, err = tx.Exec(`UPDATE address_keys SET is_primary=CASE WHEN id=? THEN 1 ELSE 0 END
+			WHERE address_id=? AND key_version=(SELECT key_version FROM address_keys WHERE id=?)`, keyID, k.addressID, keyID); err != nil {
+			return err
+		}
+		return s.requireSKL(tx, k.addressID, req.SignedKeyList)
 	})
 	if err != nil {
 		return nil, err
@@ -125,8 +132,10 @@ func (s *Server) setAddressKeyFlags(c *ctx) (J, error) {
 			return errf(http.StatusUnprocessableEntity, codeInvalidRequirements,
 				"The primary key can't be marked obsolete or compromised. Make another key primary first.")
 		}
-		_, err = tx.Exec(`UPDATE address_keys SET flags=? WHERE id=?`, flags, keyID)
-		return err
+		if _, err = tx.Exec(`UPDATE address_keys SET flags=? WHERE id=?`, flags, keyID); err != nil {
+			return err
+		}
+		return s.requireSKL(tx, k.addressID, req.SignedKeyList)
 	})
 	if err != nil {
 		return nil, err
@@ -136,8 +145,10 @@ func (s *Server) setAddressKeyFlags(c *ctx) (J, error) {
 
 func (s *Server) deleteAddressKey(c *ctx) (J, error) {
 	// The body carries a SignedKeyList, which may be null (an organization
-	// member's client deletes its inactive keys that way); it is not kept.
-	if err := c.bodyOpt(&struct{ SignedKeyList *signedKeyList }{}); err != nil {
+	// member's client deletes its inactive keys that way). An inactive key
+	// is not in the list, so its deletion needs none; any other does.
+	var req struct{ SignedKeyList *signedKeyList }
+	if err := c.bodyOpt(&req); err != nil {
 		return nil, err
 	}
 	keyID := c.r.PathValue("keyID")
@@ -170,7 +181,11 @@ func (s *Server) deleteAddressKey(c *ctx) (J, error) {
 				return err
 			}
 		}
-		return nil
+		l := req.SignedKeyList
+		if !k.active && (l == nil || (l.Data == "" && l.Signature == "")) {
+			return nil
+		}
+		return s.recordSKL(tx, k.addressID, l)
 	})
 	if err != nil {
 		return nil, err
