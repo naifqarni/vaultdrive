@@ -149,7 +149,11 @@
                 await wipe();
                 sessionStorage.removeItem(WIPE);
             }
-            if (!(await drive.ready)) {
+            // A signed-out connector never says so (the account's sign-in page takes its place),
+            // so Sign in is offered after a few seconds; should the connector come up after all,
+            // the page goes on by itself (whenUp).
+            const quick = await Promise.race([drive.ready, new Promise((r) => setTimeout(() => r(null), 6000))]);
+            if (quick !== true) {
                 signInPage();
                 return;
             }
