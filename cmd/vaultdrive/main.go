@@ -178,6 +178,11 @@ func serve(args []string) error {
 	auditRetention := fs.Duration("audit-retention", envDuration("VAULTDRIVE_AUDIT_RETENTION", server.DefaultAuditRetention), "keep audit events this long; negative keeps them forever (env VAULTDRIVE_AUDIT_RETENTION)")
 	activityRetention := fs.Duration("activity-retention", envDuration("VAULTDRIVE_ACTIVITY_RETENTION", server.DefaultActivityRetention), "keep activity entries this long; negative keeps them forever (env VAULTDRIVE_ACTIVITY_RETENTION)")
 	eventRetention := fs.Duration("event-retention", envDuration("VAULTDRIVE_EVENT_RETENTION", server.DefaultEventRetention), "keep sync events this long; clients further behind reload everything; negative keeps them forever (env VAULTDRIVE_EVENT_RETENTION)")
+	ktDomain := fs.String("kt-domain", envString("VAULTDRIVE_KT_DOMAIN", ""), "domain under which each key transparency epoch gets a public certificate over ACME HTTP-01; its names (a wildcard DNS record) must reach this server on port 80 (env VAULTDRIVE_KT_DOMAIN; default: epochs get no certificate; docs/key-transparency.md)")
+	ktIssuer := fs.String("kt-acme-issuer", envString("VAULTDRIVE_KT_ACME_ISSUER", "letsencrypt"), "certificate authority of the epoch certificates: letsencrypt or zerossl (env VAULTDRIVE_KT_ACME_ISSUER)")
+	ktDirectory := fs.String("kt-acme-directory", envString("VAULTDRIVE_KT_ACME_DIRECTORY", ""), "ACME directory URL of the epoch certificates (env VAULTDRIVE_KT_ACME_DIRECTORY; default: the issuer's)")
+	ktEmail := fs.String("kt-acme-email", envString("VAULTDRIVE_KT_ACME_EMAIL", ""), "contact address of the ACME account (env VAULTDRIVE_KT_ACME_EMAIL)")
+	ktEABKeyID := fs.String("kt-acme-eab-kid", envString("VAULTDRIVE_KT_ACME_EAB_KID", ""), "ACME external account binding key ID, which ZeroSSL needs; its HMAC key goes in VAULTDRIVE_KT_ACME_EAB_HMAC (env VAULTDRIVE_KT_ACME_EAB_KID)")
 	ktEpochInterval := fs.Duration("kt-epoch-interval", envDuration("VAULTDRIVE_KT_EPOCH_INTERVAL", server.KTEpochEvery), "how often to start a key transparency epoch (env VAULTDRIVE_KT_EPOCH_INTERVAL; 0 turns epochs off)")
 	gcInterval := fs.Duration("gc-interval", envDuration("VAULTDRIVE_GC_INTERVAL", 10*time.Minute), "how often to clean up abandoned drafts and blocks, and (at most hourly) trim logs, dead sessions and expired codes (env VAULTDRIVE_GC_INTERVAL; 0 turns it off)")
 	proxies := fs.String("trusted-proxies", envString("VAULTDRIVE_TRUSTED_PROXIES", "default"), "comma-separated proxies whose X-Forwarded-For is believed; \"default\" is loopback and private networks, \"none\" trusts none (env VAULTDRIVE_TRUSTED_PROXIES)")
@@ -298,13 +303,18 @@ func serve(args []string) error {
 		NextcloudDemoPassword: envString("VAULTDRIVE_NEXTCLOUD_DEMO_PASSWORD", ""),
 		AccessLog:             *accessLog,
 		ChatSecret:            envString("VAULTDRIVE_CHAT_SECRET", ""),
-		LicenseKeys:           licenseKeys,
-		BackupDir:             *backupDir,
-		ChatAdminURL:          envString("VAULTDRIVE_CHAT_ADMIN_URL", ""),
-		ChatAdminToken:        envString("VAULTDRIVE_CHAT_ADMIN_TOKEN", ""),
-		ChatServerName:        envString("VAULTDRIVE_CHAT_SERVER_NAME", ""),
-		Keycloak:              keycloakFromEnv(smtpSender),
-		CustomerDomain:        envString("VAULTDRIVE_CUSTOMER_DOMAIN", ""),
+		KTDomain:              *ktDomain,
+		KTACME: server.KTACMEConfig{
+			Issuer: *ktIssuer, Directory: *ktDirectory, Email: *ktEmail,
+			EABKeyID: *ktEABKeyID, EABHMAC: envString("VAULTDRIVE_KT_ACME_EAB_HMAC", ""),
+		},
+		LicenseKeys:    licenseKeys,
+		BackupDir:      *backupDir,
+		ChatAdminURL:   envString("VAULTDRIVE_CHAT_ADMIN_URL", ""),
+		ChatAdminToken: envString("VAULTDRIVE_CHAT_ADMIN_TOKEN", ""),
+		ChatServerName: envString("VAULTDRIVE_CHAT_SERVER_NAME", ""),
+		Keycloak:       keycloakFromEnv(smtpSender),
+		CustomerDomain: envString("VAULTDRIVE_CUSTOMER_DOMAIN", ""),
 	}, st)
 	if err != nil {
 		return err

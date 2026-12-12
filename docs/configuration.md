@@ -96,6 +96,12 @@ Types: *bool* is `true` or `false` (also `1`, `0`); *duration* is a Go duration 
 | `VAULTDRIVE_DRAFT_TTL` | `-draft-ttl` | `3h` | *duration.* Delete an unfinished upload after this long without block activity. |
 | `VAULTDRIVE_GC_INTERVAL` | `-gc-interval` | `10m` | *duration.* How often abandoned drafts and orphan blocks are cleaned up and retention is applied. `0` turns it off. |
 | `VAULTDRIVE_KT_EPOCH_INTERVAL` | `-kt-epoch-interval` | `8h` | *duration.* How often a key transparency epoch starts (docs/key-transparency.md). `0` turns epochs off. |
+| `VAULTDRIVE_KT_DOMAIN` | `-kt-domain` | | Domain under which each key transparency epoch gets a publicly trusted certificate over ACME HTTP-01, such as `kt.example.com` (at most 40 characters). Its names need a wildcard DNS record (`*.kt.example.com`) that reaches this server on port 80. Without it, epochs get no certificate and clients cannot verify them (docs/key-transparency.md). |
+| `VAULTDRIVE_KT_ACME_ISSUER` | `-kt-acme-issuer` | `letsencrypt` | Certificate authority of the epoch certificates: `letsencrypt` or `zerossl`, the two the clients accept. |
+| `VAULTDRIVE_KT_ACME_DIRECTORY` | `-kt-acme-directory` | the issuer's | ACME directory URL (https), for example Let's Encrypt's staging directory while testing. |
+| `VAULTDRIVE_KT_ACME_EMAIL` | `-kt-acme-email` | | Contact address of the ACME account. |
+| `VAULTDRIVE_KT_ACME_EAB_KID` | `-kt-acme-eab-kid` | | External account binding key ID, which ZeroSSL needs. |
+| `VAULTDRIVE_KT_ACME_EAB_HMAC` | | | External account binding HMAC key (base64url), which ZeroSSL needs. Read from the environment only, so it does not show in the process list. |
 | `VAULTDRIVE_AUDIT_RETENTION` | `-audit-retention` | `8760h` (1 year) | *duration.* Keep audit events (the admin panel's Audit log) this long. Negative keeps them forever. Applied by the clean-up run. |
 | `VAULTDRIVE_ACTIVITY_RETENTION` | `-activity-retention` | `8760h` | *duration.* Keep Drive's Activity entries this long. Negative keeps them forever. |
 

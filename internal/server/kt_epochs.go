@@ -135,7 +135,19 @@ func (s *Server) RunKTEpochs(ctx context.Context, every time.Duration) {
 	}
 	t := time.NewTicker(time.Minute)
 	defer t.Stop()
+	// After a failure the next try waits longer each time, up to an hour,
+	// so that a certificate authority that refuses is not asked each minute.
+	var fails int
+	var retryAt time.Time
 	for {
+		if s.now().Before(retryAt) {
+			select {
+			case <-ctx.Done():
+				return
+			case <-t.C:
+			}
+			continue
+		}
 		due, err := s.ktEpochDue(ctx, every)
 		if err == nil && due {
 			var id int64
@@ -143,8 +155,14 @@ func (s *Server) RunKTEpochs(ctx context.Context, every time.Duration) {
 				s.log.Info("key transparency: new epoch", "epoch", id)
 			}
 		}
-		if err != nil && ctx.Err() == nil {
-			s.log.Error("key transparency: epoch", "err", err)
+		switch {
+		case err == nil || errors.Is(err, errKTBusy):
+			fails, retryAt = 0, time.Time{}
+		case ctx.Err() == nil:
+			fails++
+			wait := min(time.Minute<<min(fails-1, 6), time.Hour)
+			retryAt = s.now().Add(wait)
+			s.log.Error("key transparency: epoch", "err", err, "retry_in", wait)
 		}
 		select {
 		case <-ctx.Done():
@@ -184,6 +202,18 @@ func (s *Server) KTEpoch(ctx context.Context) (int64, error) {
 	}
 	ctx = store.System(ctx, "key transparency epochs")
 	q := s.st.With(ctx)
+	// With certificates, one replica at a time makes an epoch, so that
+	// they do not each get a certificate for it.
+	if s.ktCerts != nil {
+		ok, err := s.ktCerts.lease(ctx)
+		if err != nil {
+			return 0, err
+		}
+		if !ok {
+			return 0, errKTBusy
+		}
+		defer s.ktCerts.release(ctx)
+	}
 
 	var last int64
 	prevChain := hex.EncodeToString(make([]byte, sha256.Size))
@@ -277,6 +307,16 @@ func (s *Server) KTEpoch(ctx context.Context) (int64, error) {
 		return 0, fmt.Errorf("kt: epoch %d has a bad chain hash", last)
 	}
 	chain := sha256.Sum256(append(prev, root[:]...))
+	chainHex := hex.EncodeToString(chain[:])
+
+	// The epoch's certificate, got before the epoch is written: an epoch
+	// is published with its certificate or not at all.
+	cert := ktEpochCert{claimedMS: s.now().UnixMilli()}
+	if s.ktCerts != nil {
+		if cert, err = s.ktCerts.certify(ctx, next, chainHex); err != nil {
+			return 0, err
+		}
+	}
 
 	err = s.st.TxContext(ctx, func(tx *sql.Tx) error {
 		var latest int64
@@ -315,8 +355,9 @@ func (s *Server) KTEpoch(ctx context.Context) (int64, error) {
 			next); err != nil {
 			return err
 		}
-		_, err := tx.Exec(`INSERT INTO kt_epochs(epoch_id, tree_hash, chain_hash, prev_chain_hash, claimed_time) VALUES(?,?,?,?,?)`,
-			next, hex.EncodeToString(root[:]), hex.EncodeToString(chain[:]), prevChain, s.now().UnixMilli())
+		_, err := tx.Exec(`INSERT INTO kt_epochs(epoch_id, tree_hash, chain_hash, prev_chain_hash, claimed_time,
+			certificate, certificate_issuer, certificate_time, domain) VALUES(?,?,?,?,?,?,?,?,?)`,
+			next, hex.EncodeToString(root[:]), chainHex, prevChain, cert.claimedMS, cert.pem, cert.issuer, cert.certTime, cert.domain)
 		return err
 	})
 	if err != nil {
