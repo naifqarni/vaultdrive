@@ -1,0 +1,174 @@
+# Backups and restore
+
+vaultdrive keeps its state in two places: the **database** (SQLite `drive.db` in the data
+directory, or Postgres) and the **block store** (`blocks/` in the data directory, or an S3
+bucket). The database holds accounts, the locked user and address keys, SRP verifiers, shares,
+links, file and folder metadata, and the server's own signing secrets (the `meta` table). The
+blocks are the encrypted file contents. A backup needs both, taken at the same moment, and
+`vaultdrive backup` takes them together on every combination of backends while the server keeps
+running.
+
+The third thing a server needs is its **configuration**: `vaultdrive.env` or the `-config`
+file (host name, admin token, SMTP and S3 credentials). It is not in the database. A backup
+includes it only when the server reads a config file (`-config` / `VAULTDRIVE_CONFIG`); with
+Docker Compose it lives on the host, so keep a copy of `deploy/vaultdrive.env` next to your
+backups yourself.
+
+Everything in a backup is as private as the server: the keys are locked with the users'
+passwords, but the database still holds everything an attacker needs to try guessing them.
+Encrypt copies you move off the machine (restic and borg do).
+
+## What a backup looks like
+
+```
+/backups/set/
+  LATEST                    name of the newest snapshot
+  blocks/                   every block any kept snapshot needs, shared between them
+  snapshots/
+    20261211T031500Z/
+      manifest.json         when, from which backend, schema version, row and block counts, SHA-256 of drive.db
+      drive.db              the whole database as a SQLite file, whatever the server runs on
+      config.env            the config file, when there is one
+```
+
+`drive.db` is a SQLite copy even when the server runs on Postgres: the backup reads every table
+in one consistent Postgres transaction and writes it out, so no `pg_dump` is needed and a backup
+taken on Postgres can be restored onto SQLite and the other way round. Blocks never change once
+written, so the shared `blocks/` pool only grows by what was uploaded since the last snapshot,
+and copying the set off the machine with rsync or restic only moves new blocks.
+
+`vaultdrive backup -out DIR` writes the same thing without the set around it (one snapshot,
+with its own `blocks/`), replacing the database and copying only new blocks when run again.
+
+## Scheduled backups
+
+`deploy/compose.yaml` turns them on: the server writes a snapshot to `/backups/set` (the
+`vaultdrive-backups` volume) when it starts with no recent snapshot and then once a day, and
+keeps the newest 7 plus the newest snapshot of each of the 4 weeks before them. Blocks no kept
+snapshot needs are deleted from the pool. Without Compose:
+
+```sh
+vaultdrive serve -backup-dir /srv/vaultdrive-backups   # VAULTDRIVE_BACKUP_DIR
+    -backup-interval 24h                               # VAULTDRIVE_BACKUP_INTERVAL
+    -backup-keep 7                                     # VAULTDRIVE_BACKUP_KEEP
+    -backup-keep-weekly 4                              # VAULTDRIVE_BACKUP_KEEP_WEEKLY, -1 for none
+```
+
+Put the backup set on another disk than the data when you can: the set holds a second copy of
+every block, and a backup on the same disk does not survive that disk failing. With several
+servers sharing one Postgres, only one of them takes each scheduled backup (a Postgres advisory
+lock), so give them the same `-backup-dir` on shared storage or turn it on for one server only.
+
+To take one by hand, for example before an upgrade:
+
+```sh
+docker compose exec vaultdrive vaultdrive backup -dir /backups/set    # adds a snapshot and prunes the set
+docker compose exec vaultdrive vaultdrive backup -out /backups/before-upgrade
+```
+
+**Monitoring.** With `-backup-dir` set, the operations listener serves
+`vaultdrive_backup_last_success_timestamp_seconds` (read from the set, so it also counts backups
+taken by hand) and `vaultdrive_backup_runs_total{result}`. The alerts `VaultdriveBackupStale`
+(no snapshot for more than 26 hours) and `VaultdriveBackupFailing` (two failed runs in 6
+hours) in `deploy/monitoring` warn about both. A failed run is logged as `scheduled backup
+failed` and tried again within the hour.
+
+## Copying backups off the machine
+
+A backup on the server's own machine protects against mistakes and a damaged database, not
+against losing the machine. Copy the set somewhere else every day, after the scheduled backup
+(it runs at the time of day the server started, so check the newest name in `LATEST`). With
+restic, from the host:
+
+```sh
+VOL=$(docker volume inspect -f '{{ .Mountpoint }}' vaultdrive_vaultdrive-backups)
+restic -r sftp:backup@example.net:/vaultdrive backup "$VOL/set" /path/to/vaultdrive/deploy/vaultdrive.env
+```
+
+rsync works the same way (`rsync -a --delete "$VOL/set/" backup@example.net:vaultdrive/`). A
+snapshot is renamed into `snapshots/` only once it is complete, so a copy taken while a backup
+runs holds whole snapshots only (and possibly some extra blocks).
+
+## Checking a backup
+
+```sh
+docker compose exec vaultdrive vaultdrive verify-backup -from /backups/set          # newest snapshot
+docker compose exec vaultdrive vaultdrive verify-backup -from /backups/set -deep    # also hash every block
+```
+
+It checks the database against the SHA-256 in the manifest, runs SQLite's integrity check,
+counts the rows, and checks that every block the database names is there with the right size
+(with `-deep`, the right SHA-256 too). It exits non-zero when anything is wrong. Run it on the
+copy you keep off the machine as well, with any vaultdrive binary.
+
+## Restore
+
+`vaultdrive restore` puts a snapshot into the database and block store the server is configured
+with: SQLite or Postgres, local blocks or S3, whatever the backup came from. It creates the
+schema if the database is new, refuses to write over a database that already has accounts
+unless given `-replace`, copies the blocks first and the database rows last, all in one
+transaction, and checks the foreign keys before it commits. A backup from an older version is
+migrated on the way in; a backup from a newer version is refused (upgrade the binary first).
+
+`-from` takes a backup set (its newest snapshot) or one snapshot directory, such as
+`/backups/set/snapshots/20261209T031500Z` for an older one.
+
+### The same machine, after a mistake
+
+```sh
+cd deploy
+docker compose stop vaultdrive
+docker compose run --rm --no-deps vaultdrive restore -from /backups/set -replace
+docker compose start vaultdrive
+```
+
+`-replace` empties every table of the current database before it writes the backup's rows, so
+everything since the snapshot is lost. Take a `vaultdrive backup -out /backups/before-restore`
+first if you might want it back.
+
+### A new machine
+
+1. Install Docker, check out the same or a newer vaultdrive, and put your saved
+   `vaultdrive.env` in `deploy/`. Do not start the stack yet.
+2. Copy the backup onto the host and give it to the container's user:
+   ```sh
+   restic -r sftp:backup@example.net:/vaultdrive restore latest --target /srv/restore
+   sudo chown -R 65532:65532 /srv/restore
+   ```
+3. Restore it into the fresh data volume:
+   ```sh
+   cd deploy
+   docker compose run --rm --no-deps -v /srv/restore/set:/restore:ro vaultdrive verify-backup -from /restore -deep
+   docker compose run --rm --no-deps -v /srv/restore/set:/restore:ro vaultdrive restore -from /restore
+   docker compose up -d
+   ```
+4. Sign in with a client. Sessions from before the backup still work, because the server's
+   session and storage secrets come back with the database. Files uploaded after the snapshot
+   are gone, and clients that kept a newer copy may show sync errors for them.
+
+With Postgres or S3, set `VAULTDRIVE_DB` and `VAULTDRIVE_BLOCKS` in `vaultdrive.env` first;
+restore writes into an empty Postgres database (it creates the schema) and an empty bucket.
+This is also how to move an existing SQLite server to Postgres or to S3: back it up, point the
+config at the new backends, restore, and start the server.
+
+## How it is tested
+
+- `internal/backup` round-trips a database with rows in every table (SQLite and Postgres,
+  snapshots each way) and checks retention and the backup set layout.
+- `TestBackupRestoreDecrypts` in `internal/server` creates an account with a real key chain and
+  an encrypted file, backs the server up, restores it onto a fresh SQLite server and onto the
+  same backend (Postgres and S3 in the `backends` CI job), and checks that the account signs in,
+  the old session still works, and the file decrypts to the same bytes from the password alone.
+- The `docker` CI job runs the drill above on the image: backup, `verify-backup -deep`,
+  restore into an empty data directory, a second server on the copy, and that server's first
+  scheduled backup.
+
+## What a backup does not cover
+
+- The config file under Docker Compose (keep `vaultdrive.env` yourself, see above), Caddy's
+  certificates (Caddy gets new ones) and the monitoring stack's history.
+- Uploads in progress: a file half uploaded at backup time comes back as an unfinished draft,
+  which the server deletes after `VAULTDRIVE_DRAFT_TTL` like any other.
+- A block deleted between the database copy and the block copy (a file emptied from the trash
+  while the backup ran). The backup notes it as missing; restore refuses such a backup unless
+  given `-allow-missing`, and the files those blocks belonged to were being deleted anyway.

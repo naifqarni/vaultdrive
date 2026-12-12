@@ -84,6 +84,7 @@ input[type=search]:focus { background: var(--surface); }
 .signin-card label { font-weight: 500; font-size: 13px; margin-top: 10px; }
 .signin-card button.primary { margin-top: 8px; padding: 8px; justify-content: center; }
 .signin-card .prefs { justify-content: center; margin-top: 8px; }
+.signin-card button.ghost { white-space: normal; justify-content: center; text-align: center; padding: 6px 8px; color: var(--accent); }
 
 /* Shell: Drive's sidebar, white on the warm page, with the seal and wordmark at the top. */
 .shell { display: grid; grid-template-columns: 240px 1fr; min-height: 100vh; }
@@ -223,3 +224,9 @@ dialog .foot { padding: 12px 18px; border-top: 1px solid var(--line); display: f
   th, td { padding-inline: 12px; }
   .toolbar { padding-inline: 12px; }
 }
+/* Operator accounts (sign-in forms, operators page) */
+.signin-card .note { font-size: 13px; }
+.signin-card .uri { display: block; word-break: break-all; font-size: 12px; margin-top: 4px; }
+.signin-card details { margin: 0 0 4px; }
+.signin-card .secret { word-break: break-all; }
+#whoami { padding: 0 4px 8px; }

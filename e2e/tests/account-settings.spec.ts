@@ -62,6 +62,10 @@ test('Identity and addresses opens', async () => {
     await expect(page.getByText('Display name', { exact: true })).toBeVisible();
     await page.waitForTimeout(2000);
     expect(new URL(page.url()).pathname).toBe('/u/0/mail/identity-addresses');
+    // No Mail plan offers, and the address table offers nothing the server can't do.
+    await expect(page.getByText(/People share files, folders and calendars with you/)).toBeVisible();
+    await expect(page.getByText(/Get more addresses|Short domain|Proton Pass/)).toHaveCount(0);
+    await expect(page.getByRole('button', { name: /^Edit address/ })).toHaveCount(0);
 });
 
 test('other Mail pages still go to Drive, and the switcher has no Mail', async () => {

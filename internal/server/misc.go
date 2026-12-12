@@ -494,6 +494,9 @@ func (s *Server) copyTree(tx *sql.Tx, volumeID, targetVolume string, src *link, 
 		}
 		size += n
 	}
+	if err := s.checkWritable(tx, targetVolume); err != nil {
+		return "", err
+	}
 	used, maxSpace, err := s.volumeSpace(tx, targetVolume)
 	if err != nil {
 		return "", err
@@ -580,6 +583,13 @@ func (s *Server) copyTree(tx *sql.Tx, volumeID, targetVolume string, src *link, 
 			id, targetVolume, parent, l.Type, name, hash, l.NodeKey, pass, passSig, sigEmail, nameSigEmail, hashKey,
 			nullStr(l.XAttr), nullStr(l.MIME), nullStr(l.ContentKeyPacket), keySig, revID, now, now); err != nil {
 			return "", err
+		}
+		if isDocument(l) {
+			// A Proton Docs document's content is its commits, not its
+			// (empty) revision.
+			if err := copyDocumentData(tx, volumeID, l.ID, targetVolume, id); err != nil {
+				return "", err
+			}
 		}
 		if err := addEvent(tx, targetVolume, evCreate, &link{ID: id, ParentID: sql.NullString{String: parent, Valid: true}, State: stateActive}); err != nil {
 			return "", err

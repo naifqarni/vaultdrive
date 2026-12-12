@@ -5,6 +5,8 @@
 //   - unset or "": nil, so the server uses its default local directory;
 //   - "fake": an in-process S3 server (gofakes3), which exercises the S3
 //     code without any service running;
+//   - "mirror": a mirrored store (blobstore.Mirror) of a local directory
+//     and the fake S3, so every block is written to both;
 //   - an s3:// URL as for the server's -blocks flag (e.g. a MinIO
 //     container: s3://vaultdrive-test?endpoint=127.0.0.1:9000&insecure=1&path-style=1&create=1),
 //     with credentials in VAULTDRIVE_S3_ACCESS_KEY_ID and
@@ -35,6 +37,12 @@ func Store(t testing.TB) blobstore.Store {
 		return nil
 	case "fake":
 		return Fake(t)
+	case "mirror":
+		d, err := blobstore.NewDir(t.TempDir())
+		if err != nil {
+			t.Fatal(err)
+		}
+		return blobstore.NewMirror(d, Fake(t), blobstore.MirrorOptions{})
 	}
 	u, err := url.Parse(spec)
 	if err != nil {

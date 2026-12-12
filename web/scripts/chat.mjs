@@ -38,6 +38,7 @@ const patch = (file, from, to, what) => {
 };
 
 copyFileSync(join(here, '../chat/ChatContainer.tsx'), join(app, 'containers/ChatContainer.tsx'));
+copyFileSync(join(here, '../chat/chatOrigin.ts'), join(app, 'containers/chatOrigin.ts'));
 copyFileSync(join(here, '../chat/ChatShareModal.tsx'), join(app, 'containers/ChatShareModal.tsx'));
 
 // A Drive item shared in Conversations is posted as one link for the whole room

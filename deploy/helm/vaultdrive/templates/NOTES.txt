@@ -1,0 +1,12 @@
+vaultdrive is starting in namespace {{ .Release.Namespace }}.
+
+Point DNS for *.{{ .Values.domain }} at your ingress controller, then open:
+
+  Drive:     https://drive.{{ .Values.domain }}
+  Sign-in:   https://account.{{ .Values.domain }}/drive
+
+Check it:    helm test {{ .Release.Name }} -n {{ .Release.Namespace }}
+Admin panel: kubectl -n {{ .Release.Namespace }} port-forward svc/{{ include "vaultdrive.fullname" . }}-server 8081
+             then http://localhost:8081, with the token from
+             kubectl -n {{ .Release.Namespace }} get secret {{ include "vaultdrive.fullname" . }} -o jsonpath='{.data.VAULTDRIVE_ADMIN_TOKEN}' | base64 -d
+First user:  kubectl -n {{ .Release.Namespace }} exec -it deploy/{{ include "vaultdrive.fullname" . }}-server -- vaultdrive user add -name admin -email admin@{{ .Values.domain }}

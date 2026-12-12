@@ -860,7 +860,11 @@ func (s *Server) authAsMember(c *ctx) (J, error) {
 	if err != nil {
 		return nil, err
 	}
-	if _, err := c.db().Exec(`UPDATE session_info SET parent_uid=? WHERE uid=?`, c.uid, uid); err != nil {
+	// by_admin marks the session as the admin's, not the member's own, for
+	// good: it is never cleared and every fork of it carries it (pullFork).
+	// What stays the member's alone, such as their chat recovery key
+	// (chat.go), refuses it.
+	if _, err := c.db().Exec(`UPDATE session_info SET parent_uid=?, by_admin=1 WHERE uid=?`, c.uid, uid); err != nil {
 		return nil, err
 	}
 	if _, err := c.db().Exec(`UPDATE sessions SET created=COALESCE((SELECT created FROM sessions WHERE uid=?1), created) WHERE uid=?2`, c.uid, uid); err != nil {

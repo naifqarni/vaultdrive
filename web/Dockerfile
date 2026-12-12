@@ -8,7 +8,9 @@
 # from different WebClients commits and Node versions (e2e/webclients.lock and
 # e2e/docs-webclients.lock); keep the Node images below in step with them.
 # --build-arg BRAND_DOMAIN=example.com [--build-arg BRAND_NAME=...] rebrands the
-# apps (e2e/scripts/brand.mjs).
+# apps (e2e/scripts/brand.mjs). BRAND_TERMS_URL and BRAND_PRIVACY_URL give the
+# sign-in and sign-up pages links to your terms and privacy policy; without
+# them the pages show none (web/scripts/minimal.mjs).
 
 FROM node:26.13.1-bookworm@sha256:893ea48106e988a5f91e69629d6472600daa9d0494adf7db87eb0b886ce82255 AS drive
 RUN apt-get update && apt-get install -y --no-install-recommends git ca-certificates curl unzip && rm -rf /var/lib/apt/lists/*
@@ -32,15 +34,19 @@ COPY web/outside-sharing web/outside-sharing
 COPY web/pqc web/pqc
 COPY web/openpgp/build.sh web/openpgp/cnsa.patch web/openpgp/
 COPY web/chat web/chat
+COPY web/org-overview web/org-overview
 COPY web/calendar web/calendar
 COPY web/dashboard web/dashboard
 # Spell-check languages for the office editor: all by default, or e.g. "en_US ar" (web/office/README.md).
 ARG OFFICE_DICTIONARIES=all
 ARG BRAND_DOMAIN=
 ARG BRAND_NAME=
+ARG BRAND_TERMS_URL=
+ARG BRAND_PRIVACY_URL=
 # The checkout and its node_modules (several GB) are removed in the same step, so
 # they never become a layer.
-RUN BRAND_DOMAIN="$BRAND_DOMAIN" BRAND_NAME="$BRAND_NAME" WEB_BUILD_CACHE=/tmp/webclients \
+RUN BRAND_DOMAIN="$BRAND_DOMAIN" BRAND_NAME="$BRAND_NAME" \
+    BRAND_TERMS_URL="$BRAND_TERMS_URL" BRAND_PRIVACY_URL="$BRAND_PRIVACY_URL" WEB_BUILD_CACHE=/tmp/webclients \
     OFFICE_DICTIONARIES="$OFFICE_DICTIONARIES" web/build.sh /out drive \
  && rm -rf /tmp/webclients /root/.local/share/pnpm /root/.cache /root/.npm
 
@@ -59,9 +65,12 @@ COPY web/watermark web/watermark
 COPY sdk/watermark/src sdk/watermark/src
 ARG BRAND_DOMAIN=
 ARG BRAND_NAME=
+ARG BRAND_TERMS_URL=
+ARG BRAND_PRIVACY_URL=
 # The checkout and its node_modules (several GB) are removed in the same step, so
 # they never become a layer.
-RUN BRAND_DOMAIN="$BRAND_DOMAIN" BRAND_NAME="$BRAND_NAME" WEB_BUILD_CACHE=/tmp/webclients \
+RUN BRAND_DOMAIN="$BRAND_DOMAIN" BRAND_NAME="$BRAND_NAME" \
+    BRAND_TERMS_URL="$BRAND_TERMS_URL" BRAND_PRIVACY_URL="$BRAND_PRIVACY_URL" WEB_BUILD_CACHE=/tmp/webclients \
     web/build.sh /out docs \
  && rm -rf /tmp/webclients /root/.local/share/pnpm /root/.cache /root/.npm
 
@@ -71,4 +80,5 @@ COPY --from=drive /out/account /srv/apps/account
 COPY --from=drive /out/calendar /srv/apps/calendar
 COPY --from=docs /out/docs /srv/apps/docs
 COPY --from=docs /out/docs-editor /srv/apps/docs-editor
+COPY web/landing /srv/apps/landing
 COPY web/Caddyfile /etc/caddy/Caddyfile
