@@ -43,8 +43,9 @@ const (
 	// mailClaim is how long a claimed message is left to the node that
 	// claimed it.
 	mailClaim = 2 * time.Minute
-	// mailKeep is how long finished rows are kept, without their bodies,
-	// for the operator to see what was sent.
+	// mailKeep is how long finished rows are kept for the operator to see
+	// what was sent: without their bodies once sent, with them once given
+	// up, so the operator can send a failed message again (mail_admin.go).
 	mailKeep = 7 * 24 * time.Hour
 	// mailBatch is how many messages one worker run takes.
 	mailBatch = 50
@@ -64,6 +65,7 @@ const (
 	mailCalendar       = "calendar_invitation"
 	mailCalendarShare  = "calendar_share_invitation"
 	mailLinkCode       = "public_link_code"
+	mailOrgDeletion    = "organization_deletion"
 	mailDeviceAdmin    = "device_admin_reset"
 	mailAdminSignIn    = "admin_sign_in_as_member"
 	mailForgotUsername = "forgot_username"
@@ -180,7 +182,14 @@ func (s *Server) deliverMail(ctx context.Context, id int64) (bool, error) {
 	if attempts >= len(mailRetry) {
 		s.m.mail.With(kind, "gave_up").Inc()
 		s.log.Error("email given up", "kind", kind, "attempts", attempts+1, "err", sendErr)
-		_, err := s.st.DB.ExecContext(ctx, `UPDATE mail_outbox SET state=?, body='', mime=NULL, last_error=?, finished=? WHERE id=?`, mailGaveUp, msg, s.now().Unix(), id)
+		// The text stays, for mailKeep, so the operator can try again
+		// once the provider is fixed (mail_admin.go).
+		// Not a short-lived code, which has expired by then (mailSecretSubject).
+		q := `UPDATE mail_outbox SET state=?, last_error=?, finished=? WHERE id=?`
+		if mailSecretSubject[kind] {
+			q = `UPDATE mail_outbox SET state=?, body='', mime=NULL, last_error=?, finished=? WHERE id=?`
+		}
+		_, err := s.st.DB.ExecContext(ctx, q, mailGaveUp, msg, s.now().Unix(), id)
 		return false, err
 	}
 	s.m.mail.With(kind, "retry").Inc()

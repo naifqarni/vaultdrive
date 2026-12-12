@@ -350,7 +350,7 @@ func (s *Server) orgLicenseSummary(orgID string) any {
 }
 
 // The operator panel's license routes (docs/licensing.md).
-func (a *adminAPI) licenseRoutes(mux *http.ServeMux) {
+func (a *adminAPI) licenseRoutes(mux *adminMux) {
 	a.handle(mux, "GET /api/license", a.getLicense)
 	a.handle(mux, "PUT /api/license", a.putLicense)
 	a.handle(mux, "DELETE /api/license", a.deleteLicense(false))

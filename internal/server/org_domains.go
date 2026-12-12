@@ -538,7 +538,7 @@ func (s *Server) tlsHostAllowed(ctx context.Context, host string) (bool, error) 
 
 // ---- The operator's admin panel (admin.go) ----
 
-func (a *adminAPI) domainRoutes(mux *http.ServeMux) {
+func (a *adminAPI) domainRoutes(mux *adminMux) {
 	a.handle(mux, "GET /api/organizations/{id}/domain", a.orgDomain)
 	a.handle(mux, "PUT /api/organizations/{id}/domain", a.setOrgDomain)
 	a.handle(mux, "DELETE /api/organizations/{id}/domain", a.deleteOrgDomain)

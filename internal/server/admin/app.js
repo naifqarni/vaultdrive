@@ -6,11 +6,32 @@
 
 const $ = (id) => document.getElementById(id);
 const publicPaths = ["api/login", "api/bootstrap", "api/enroll", "api/enroll/confirm", "api/state"];
-const state = { oplog: { offset: 0, q: "" }, setupCode: "", users: { offset: 0, q: "" }, orgs: { offset: 0, q: "" }, audit: { offset: 0, q: "" }, openUser: null, overview: null };
+const state = { oplog: { offset: 0, q: "" }, setupCode: "", users: { offset: 0, q: "" }, orgs: { offset: 0, q: "" }, audit: { offset: 0, q: "" }, openUser: null, overview: null, mail: { offset: 0, q: "", state: "" } };
 
 // ---- Language and theme ----------------------------------------------------
 
 const AR = {
+  "Customer's realm {name}": "نطاق العميل {name}",
+  "Admin group": "مجموعة المشرفين",
+  "administrators: {n}": "المشرفون: {n}",
+  "Synced: {d} deactivated, {r} reactivated, {p} made administrators, {m} no longer administrators.": "تمت المزامنة: {d} أوقف، {r} أعيد تفعيله، {p} أصبحوا مشرفين، {m} لم يعودوا مشرفين.",
+  "Set the admin group": "تعيين مجموعة المشرفين",
+  "Members of this realm group become the organization's administrators within a minute; leaving it demotes them. Empty: administrators are chosen in the web app.": "يصبح أعضاء هذه المجموعة في النطاق مشرفين على المؤسسة خلال دقيقة، ومن يغادرها يفقد ذلك. فارغ: يُختار المشرفون من تطبيق الويب.",
+  "This realm is the customer's own: its users, passwords and two-factor are managed where the realm is run, not from here.": "هذا النطاق خاص بالعميل: مستخدموه وكلمات مرورهم والتحقق بخطوتين تُدار حيث يُشغَّل النطاق، لا من هنا.",
+  "Detach the realm": "فصل النطاق",
+  "The realm and its users stay; only Drive's client is removed from it. Its people can no longer sign in to Drive until it is attached again.": "يبقى النطاق ومستخدموه؛ يُزال منه عميل Drive فقط. لن يتمكن أفراده من الدخول إلى Drive حتى يُربط من جديد.",
+  "Attach a realm that already exists": "ربط نطاق موجود",
+  "For a customer whose realm we already run for their other apps. Only Drive's client is added to it; its users and settings are never changed.": "لعميل نشغّل نطاقه بالفعل لتطبيقاته الأخرى. يُضاف إليه عميل Drive فقط؛ لا يتغير مستخدموه ولا إعداداته أبداً.",
+  "Realm": "النطاق",
+  "Email domains it signs in": "نطاقات البريد التي يُدخلها",
+  "Or one email domain they own": "أو نطاق بريد واحد يملكونه",
+  "Admin group (optional)": "مجموعة المشرفين (اختياري)",
+  "With shared domains such as gmail.com, people sign in at the organization's own web address only. With one domain they own, they can sign in anywhere.": "مع النطاقات المشتركة مثل gmail.com يدخل الأفراد من عنوان المؤسسة الخاص فقط. ومع نطاق واحد يملكونه يمكنهم الدخول من أي مكان.",
+  "Attach realm": "ربط النطاق",
+  "Match people": "مطابقة الأفراد",
+  "by email domain, anywhere": "حسب نطاق البريد، من أي مكان",
+  "on its own web address only": "من عنوانها الخاص فقط",
+  "{state} for addresses on {domains}, on the organization's own web address · {n} people sign in this way.": "{state} للعناوين على {domains}، من عنوان المؤسسة الخاص · {n} يدخلون بهذه الطريقة.",
   "vaultdrive": "vaultdrive",
   "Operator": "المشغّل",
   "Operator console": "لوحة المشغّل",
@@ -243,6 +264,38 @@ const AR = {
   "Signed out": "تم تسجيل الخروج",
   "Request failed ({status})": "فشل الطلب ({status})",
   "Quick actions": "إجراءات سريعة",
+  "Email": "البريد",
+  "Export data": "تصدير البيانات",
+  "Export the organization's data": "تصدير بيانات المؤسسة",
+  "Everything the server keeps for it, still encrypted, as one .tar.gz: its rows and its files' encrypted blocks.": "كل ما يحفظه الخادم لها، مشفّرًا كما هو، في ملف ‎.tar.gz‎ واحد: سجلاتها والكتل المشفّرة لملفاتها.",
+  "Suspends it now and deletes it with all its users, files, sign-in realm and web address after the grace period. Its owners are emailed the date.": "يوقفها الآن ويحذفها مع كل مستخدميها وملفاتها ونطاق الدخول وعنوانها بعد مهلة السماح. يُبلَّغ مالكوها بالتاريخ بالبريد.",
+  "Days before it is deleted": "الأيام قبل الحذف",
+  "Suspend and delete with all {n} users": "إيقاف وحذف مع كل المستخدمين ({n})",
+  "Deleting on {date}": "تُحذف في {date}",
+  "Scheduled for deletion": "مجدولة للحذف",
+  "It is suspended and will be deleted on {date}, with all its users and files.": "إنها موقوفة وستُحذف في {date} مع كل مستخدميها وملفاتها.",
+  "Not deleted: {error}": "لم تُحذف: {error}",
+  "Cancel deletion": "إلغاء الحذف",
+  "Delete now": "احذف الآن",
+  "All messages": "كل الرسائل",
+  "Failed": "فشلت",
+  "Waiting": "بالانتظار",
+  "Sent": "أُرسلت",
+  "Search by recipient": "ابحث بالمستلم",
+  "No messages": "لا توجد رسائل",
+  "To": "إلى",
+  "What": "الموضوع",
+  "Send again": "أرسل مجددًا",
+  "Send now": "أرسل الآن",
+  "Discard": "تجاهل",
+  "{n} tries": "{n} محاولات",
+  "1 try": "محاولة واحدة",
+  "next {time}": "التالية {time}",
+  "sent {time}": "أُرسلت {time}",
+  "This server has no email set up (SMTP). Messages wait here until it has.": "لم يُعدّ البريد (SMTP) على هذا الخادم. تنتظر الرسائل هنا حتى يُعدّ.",
+  "Not sent: {error}. It will be tried again.": "لم تُرسل: {error}. ستُعاد المحاولة.",
+  "{n} failed": "{n} فشلت",
+  "{n} waiting": "{n} بالانتظار",
 };
 
 const prefs = {
@@ -350,6 +403,7 @@ const icons = {
   plus: "M12 5v14|M5 12h14",
   operators: "M12 3l7 3v5c0 4.5-3 8.5-7 10c-4-1.5-7-5.5-7-10V6z|M9.5 12l2 2l3.5-4",
   oplog: "M12 8v4l2.5 2.5|M12 21a9 9 0 1 0 0-18a9 9 0 0 0 0 18",
+  mail: "M4 6h16v12H4z|M4 7l8 6l8-6",
 };
 
 const GiB = 1024 ** 3;
@@ -427,7 +481,7 @@ function pager(res, st, reload) {
 // ---- Shell, sign-in and routing -----------------------------------------
 
 const pages = [
-  ["overview", "Overview"], ["orgs", "Organizations"], ["users", "Users"], ["audit", "Audit log"], ["signup", "Sign-up"],
+  ["overview", "Overview"], ["orgs", "Organizations"], ["users", "Users"], ["mail", "Email"], ["audit", "Audit log"], ["signup", "Sign-up"],
   ["operators", "Operators"], ["oplog", "Operator log"],
 ];
 
@@ -555,6 +609,7 @@ async function route() {
         break;
       case "users": await usersPage(page); break;
       case "audit": await auditPage(page); break;
+      case "mail": await mailPage(page); break;
       case "signup": await signupPage(page); break;
       case "operators": await operatorsPage(page); break;
       case "oplog": await oplogPage(page); break;
@@ -581,6 +636,8 @@ async function overviewPage(page) {
       tile(t("Users in total"), String(o.Users), o.Suspended ? t("{n} suspended", { n: o.Suspended }) : null),
       tile(t("Stored"), size(o.UsedSpace), t("{size} allotted", { size: size(o.AllocatedSpace) })),
       tile(t("Sign-in sessions"), String(o.Sessions)),
+      tile(t("Email"), o.MailConfigured ? (o.Mail && o.Mail.failed ? t("{n} failed", { n: o.Mail.failed }) : t("On")) : t("not set up"),
+        o.Mail && o.Mail.waiting ? t("{n} waiting", { n: o.Mail.waiting }) : null),
       tile(t("Our sign-in"), o.SingleSignOnService ? t("On") : t("Off")),
       tile(t("Customer web addresses"), o.CustomerDomain ? "*." + o.CustomerDomain : t("not set up"),
         t("Sign-up is {mode}", { mode: modes[o.SignupMode] || o.SignupMode }))),
@@ -632,7 +689,7 @@ async function orgsPage(page) {
           el("th", { class: "wide" }, t("Owner")), el("th", { class: "wide" }, t("Created")))),
         el("tbody", {}, res.Organizations.map((o) => {
           const tr = el("tr", { class: "link" },
-            el("td", {}, el("div", { class: "row" }, el("span", { class: "name" }, o.Name || t("(unnamed)")), o.Suspended ? chip(t("Suspended"), "bad") : null)),
+            el("td", {}, el("div", { class: "row" }, el("span", { class: "name" }, o.Name || t("(unnamed)")), o.DeleteTime ? chip(t("Deleting on {date}", { date: date(o.DeleteTime) }), "bad") : o.Suspended ? chip(t("Suspended"), "bad") : null)),
             el("td", {}, t("{used} of {max}", { used: o.Members, max: o.MaxMembers }), o.Invited ? el("div", { class: "sub" }, t("{n} invited", { n: o.Invited })) : null),
             el("td", {}, t("{used} of {max}", { used: size(o.UsedSpace), max: size(o.MaxSpace) }), bar(o.UsedSpace, o.MaxSpace)),
             el("td", { class: "wide" }, o.Owner || "—"),
@@ -657,7 +714,7 @@ async function orgPage(page, id) {
     return;
   }
   const name = o.Name || t("(unnamed)");
-  setPage("orgs", name, [back, " / ", el("span", {}, name)], [o.Suspended ? chip(t("Suspended"), "bad") : chip(t("Active"), "ok")]);
+  setPage("orgs", name, [back, " / ", el("span", {}, name)], [o.DeleteTime ? chip(t("Deleting on {date}", { date: date(o.DeleteTime) }), "bad") : o.Suspended ? chip(t("Suspended"), "bad") : chip(t("Active"), "ok")]);
   const reload = () => orgPage(page, id);
   const tile = (label, value, extra) => el("div", { class: "tile" }, el("div", { class: "label" }, label), el("div", { class: "value" }, value), extra || null);
   const address = el("div", {}), signin = el("div", {}), limits = el("div", {}), wm = el("div", {}), danger = el("div", {});
@@ -748,26 +805,35 @@ async function signinSection(o, box, reload) {
   const out = el("div", {});
   if (res.Realm) {
     const r = res.Realm;
-    status = r.SyncError ? chip(t("Needs attention"), "bad") : chip(t("Realm {name}", { name: r.Name }), "ok");
+    status = r.SyncError ? chip(t("Needs attention"), "bad") : chip(t(r.Attached ? "Customer's realm {name}" : "Realm {name}", { name: r.Name }), "ok");
     body.push(el("dl", { class: "kv" },
       el("dt", {}, t("People")), el("dd", {}, String(r.Members)),
       el("dt", {}, t("Deactivated")), el("dd", {}, String(r.Deactivated)),
       el("dt", {}, t("Last sync")), el("dd", {}, r.SyncTime ? when(r.SyncTime) : t("not yet")),
-      r.TwoFactor !== undefined ? [el("dt", {}, t("Two-factor required")), el("dd", {}, r.TwoFactor ? t("On") : t("Off"))] : null));
+      r.AdminGroup ? [el("dt", {}, t("Admin group")), el("dd", {}, r.AdminGroup + " · " + t("administrators: {n}", { n: r.GroupAdmins }))] : null,
+      r.TwoFactor !== undefined && !r.Attached ? [el("dt", {}, t("Two-factor required")), el("dd", {}, r.TwoFactor ? t("On") : t("Off"))] : null));
     if (r.SyncError) body.push(el("div", { class: "callout bad" }, el("p", {}, t("Last sync failed: {err}", { err: r.SyncError }))));
     body.push(el("div", { class: "row" },
       r.ConsoleURL ? el("a", { href: r.ConsoleURL, target: "_blank", rel: "noopener" }, el("button", { type: "button" }, t("Open console"))) : null,
       action(t("Sync now"), async () => {
         const s = await api("POST", path + "/sync");
         await signinSection(o, box, reload);
-        box.querySelector(".body").append(el("p", { class: "sub" }, t("Synced: {d} deactivated, {r} reactivated.", { d: s.Deactivated, r: s.Reactivated })));
+        box.querySelector(".body").append(el("p", { class: "sub" }, t("Synced: {d} deactivated, {r} reactivated, {p} made administrators, {m} no longer administrators.",
+          { d: s.Deactivated, r: s.Reactivated, p: s.Promoted || 0, m: s.Demoted || 0 })));
       }),
-      r.TwoFactor !== undefined ? action(r.TwoFactor ? t("Stop requiring two-factor") : t("Require two-factor"), async () => {
+      r.TwoFactor !== undefined && !r.Attached ? action(r.TwoFactor ? t("Stop requiring two-factor") : t("Require two-factor"), async () => {
         await api("PUT", path, { TwoFactor: !r.TwoFactor });
         await signinSection(o, box, reload);
       }) : null));
-    const email = el("input", { type: "email", placeholder: "name@" + ((o.Owner || "").split("@")[1] || "acme.com"), "aria-label": t("Realm user") });
+    const group = el("input", { value: r.AdminGroup || "", placeholder: "drive-admins", "aria-label": t("Admin group") });
     body.push(el("form", { class: "row", onsubmit: (ev) => { ev.preventDefault(); run(async () => {
+      await api("PUT", path, { AdminGroup: group.value.trim() });
+      await signinSection(o, box, reload);
+    }); } }, field(t("Admin group"), group), el("button", { type: "submit" }, t("Set the admin group"))));
+    body.push(el("p", { class: "hint" }, t("Members of this realm group become the organization's administrators within a minute; leaving it demotes them. Empty: administrators are chosen in the web app.")));
+    const email = el("input", { type: "email", placeholder: "name@" + ((o.Owner || "").split("@")[1] || "acme.com"), "aria-label": t("Realm user") });
+    if (r.Attached) body.push(el("p", { class: "muted" }, t("This realm is the customer's own: its users, passwords and two-factor are managed where the realm is run, not from here.")));
+    else body.push(el("form", { class: "row", onsubmit: (ev) => { ev.preventDefault(); run(async () => {
       const a = await api("POST", path + "/admin", { Email: email.value });
       fill(out, el("div", { class: "callout" }, el("p", {},
         t(a.Created ? "New realm user {email}:" : "New temporary password for {email}:", { email: a.AdminEmail }), " ",
@@ -775,12 +841,13 @@ async function signinSection(o, box, reload) {
     }); } }, field(t("Realm user"), email), el("button", { type: "submit" }, t("Reset password or add user"))));
     body.push(out);
     const confirmRealm = el("input", { placeholder: r.Name, "aria-label": t("Type {name} to confirm", { name: r.Name }) });
-    body.push(el("details", { class: "advanced" }, el("summary", {}, t("Delete the realm")),
-      el("p", { class: "muted" }, t("Its people can no longer sign in until it is made again. Their files stay.")),
+    body.push(el("details", { class: "advanced" }, el("summary", {}, t(r.Attached ? "Detach the realm" : "Delete the realm")),
+      el("p", { class: "muted" }, t(r.Attached ? "The realm and its users stay; only Drive's client is removed from it. Its people can no longer sign in to Drive until it is attached again."
+        : "Its people can no longer sign in until it is made again. Their files stay.")),
       el("form", { class: "row", onsubmit: (ev) => { ev.preventDefault(); run(async () => {
         await api("DELETE", path + "?confirm=" + encodeURIComponent(confirmRealm.value.trim()));
         await signinSection(o, box, reload);
-      }); } }, field(t("Type {name} to confirm", { name: r.Name }), confirmRealm), el("button", { type: "submit", class: "danger" }, t("Delete the realm")))));
+      }); } }, field(t("Type {name} to confirm", { name: r.Name }), confirmRealm), el("button", { type: "submit", class: "danger" }, t(r.Attached ? "Detach the realm" : "Delete the realm")))));
   } else if (res.Available) {
     const domain = el("input", { placeholder: "acme.com", required: true, "aria-label": t("Email domain") });
     const realm = el("input", { placeholder: slug(o.Name || "") || "acme", "aria-label": t("Realm name (optional)") });
@@ -796,11 +863,30 @@ async function signinSection(o, box, reload) {
       el("p", { class: "sub" }, t("The email domain is that of the company's staff, such as acme.com: everyone with an address on it signs in through this realm. The first user signs in to Drive; your team keeps running the realm.")),
       el("div", { class: "row" }, el("label", { class: "check" }, twoFactor, t("Two-factor for everyone")), el("span", { class: "spacer" }),
         el("button", { type: "submit", class: "primary" }, t("Create realm")))));
+    body.push(attachRealm(o, path, () => signinSection(o, box, reload)));
   } else {
     body.push(el("p", { class: "muted" }, t("Our single sign-on is not set up on this server (VAULTDRIVE_KEYCLOAK_URL).")));
   }
   body.push(ssoDetails(o, sso, !!res.Realm, () => signinSection(o, box, reload)));
   fill(box, card(t("Sign-in"), status, ...body));
+}
+
+// A realm we already run for the customer's other apps: only Drive's client
+// is added to it.
+function attachRealm(o, path, redraw) {
+  const realm = el("input", { required: true, placeholder: "demo-customer", "aria-label": t("Realm") });
+  const domains = el("input", { placeholder: "gmail.com outlook.com", "aria-label": t("Email domains it signs in") });
+  const domain = el("input", { placeholder: "acme.com", "aria-label": t("Or one email domain they own") });
+  const group = el("input", { placeholder: "drive-admins", "aria-label": t("Admin group (optional)") });
+  return el("details", { class: "advanced" }, el("summary", {}, t("Attach a realm that already exists")),
+    el("p", { class: "muted" }, t("For a customer whose realm we already run for their other apps. Only Drive's client is added to it; its users and settings are never changed.")),
+    el("form", { class: "stack", onsubmit: (ev) => { ev.preventDefault(); run(async () => {
+      await api("POST", path + "/attach", { Realm: realm.value.trim(), RealmDomains: domains.value, EmailDomain: domain.value.trim(), AdminGroup: group.value.trim() });
+      await redraw();
+    }); } },
+      el("div", { class: "fields" }, field(t("Realm"), realm), field(t("Email domains it signs in"), domains), field(t("Or one email domain they own"), domain), field(t("Admin group (optional)"), group)),
+      el("p", { class: "hint" }, t("With shared domains such as gmail.com, people sign in at the organization's own web address only. With one domain they own, they can sign in anywhere.")),
+      el("div", { class: "row" }, el("span", { class: "spacer" }), el("button", { type: "submit", class: "primary" }, t("Attach realm")))));
 }
 
 function realmCreated(r) {
@@ -821,21 +907,34 @@ function ssoDetails(o, res, hasRealm, redraw) {
   const path = "api/organizations/" + encodeURIComponent(o.ID) + "/sso";
   const cur = res.SSO || {};
   const domain = el("input", { value: cur.Domain || "", placeholder: "example.com", "aria-label": t("Email domain") });
+  const realmDomains = el("input", { value: (cur.RealmDomains || []).join(" "), placeholder: "gmail.com outlook.com", "aria-label": t("Email domains it signs in") });
+  const matchBy = el("select", { "aria-label": t("Match people") },
+    el("option", { value: "domain" }, t("by email domain, anywhere")), el("option", { value: "realm" }, t("on its own web address only")));
+  matchBy.value = cur.MatchBy || "domain";
+  const domainField = field(t("Email domain"), domain), realmDomainsField = field(t("Email domains it signs in"), realmDomains);
+  const showMatch = () => { domainField.hidden = matchBy.value === "realm"; realmDomainsField.hidden = matchBy.value !== "realm"; };
+  matchBy.addEventListener("change", showMatch);
+  showMatch();
   const issuer = el("input", { value: cur.Issuer || "", placeholder: "https://keycloak.example.com/realms/acme", "aria-label": t("Issuer URL") });
   const client = el("input", { value: cur.ClientID || "", placeholder: "vaultdrive", "aria-label": t("Client ID") });
   const secret = el("input", { type: "password", autocomplete: "off", placeholder: res.SSO ? t("unchanged") : "", "aria-label": t("Client secret") });
   const save = (enabled) => run(async () => {
-    await api("PUT", path, { Domain: domain.value, Issuer: issuer.value, ClientID: client.value, ClientSecret: secret.value, Enabled: enabled });
+    const byRealm = matchBy.value === "realm";
+    await api("PUT", path, { MatchBy: matchBy.value, Domain: byRealm ? "" : domain.value, RealmDomains: byRealm ? realmDomains.value : "",
+      Issuer: issuer.value, ClientID: client.value, ClientSecret: secret.value, Enabled: enabled });
     await redraw();
   });
-  const status = !res.SSO ? t("Not set up.") : t("{state} for addresses on {domain} · {n} people sign in this way.",
-    { state: cur.Enabled ? t("On") : t("Off"), domain: cur.Domain, n: cur.Members });
+  const status = !res.SSO ? t("Not set up.") : cur.MatchBy === "realm"
+    ? t("{state} for addresses on {domains}, on the organization's own web address · {n} people sign in this way.",
+      { state: cur.Enabled ? t("On") : t("Off"), domains: (cur.RealmDomains || []).join(", "), n: cur.Members })
+    : t("{state} for addresses on {domain} · {n} people sign in this way.",
+      { state: cur.Enabled ? t("On") : t("Off"), domain: cur.Domain, n: cur.Members });
   const d = el("details", { class: "advanced" },
     el("summary", {}, hasRealm ? t("External identity provider") : t("Use the customer's own identity provider instead (advanced)")),
     el("div", { class: "stack" },
       el("p", { class: "sub" }, status),
       el("form", { class: "stack", onsubmit: (ev) => { ev.preventDefault(); save(true); } },
-        el("div", { class: "fields" }, field(t("Email domain"), domain), field(t("Issuer URL"), issuer), field(t("Client ID"), client), field(t("Client secret"), secret)),
+        el("div", { class: "fields" }, field(t("Match people"), matchBy), domainField, realmDomainsField, field(t("Issuer URL"), issuer), field(t("Client ID"), client), field(t("Client secret"), secret)),
         el("p", { class: "hint" }, rich("In the provider, register a confidential client with the redirect URI {uri}.", { uri: copyable(res.CallbackURL || res.CallbackPath || "") })),
         el("div", { class: "row" },
           el("button", { type: "submit" }, res.SSO && cur.Enabled ? t("Save") : t("Turn on")),
@@ -893,18 +992,31 @@ async function watermarkSection(o, box) {
       el("div", { class: "row" }, el("button", { type: "submit", class: "primary" }, t("Save"))))));
 }
 
+// Export, suspend and delete (docs/admin.md, "Export and delete an
+// organization"). Deleting is scheduled: the organization is suspended for
+// a grace period, then deleted, unless the operator cancels.
 function dangerSection(o, box, reload) {
   const id = encodeURIComponent(o.ID);
   const want = o.Name || o.ID;
   const confirm = el("input", { placeholder: t("Type {name} to confirm", { name: want }), "aria-label": t("Type {name} to confirm", { name: want }) });
-  const del = el("button", { type: "button", class: "danger solid" }, t("Delete with all {n} users", { n: o.Members }));
+  const deleteNow = !!o.DeleteTime;
+  const del = el("button", { type: "button", class: "danger solid" },
+    deleteNow ? t("Delete now") : t("Suspend and delete with all {n} users", { n: o.Members }));
   del.disabled = true;
   confirm.addEventListener("input", () => { del.disabled = confirm.value.trim().toLowerCase() !== want.toLowerCase(); });
+  const days = el("input", { type: "number", min: "1", max: "90", value: "7", "aria-label": t("Days before it is deleted") });
+  days.style.width = "72px";
   del.addEventListener("click", () => run(async () => {
     del.disabled = true;
-    await api("DELETE", "api/organizations/" + id + "?confirm=" + encodeURIComponent(confirm.value.trim()));
-    go("#/orgs");
+    if (deleteNow) {
+      await api("DELETE", "api/organizations/" + id + "?confirm=" + encodeURIComponent(confirm.value.trim()));
+      go("#/orgs");
+      return;
+    }
+    await api("POST", "api/organizations/" + id + "/deletion", { Confirm: confirm.value.trim(), GraceDays: Math.round(Number(days.value || 7)) });
+    await reload();
   }));
+  const exportLink = el("a", { class: "button", href: "api/organizations/" + id + "/export", download: "" }, t("Export data"));
   const item = (title, text, ...controls) => el("div", { class: "item" }, el("div", {}, el("b", {}, title), el("p", { class: "sub" }, text)), el("div", { class: "row" }, ...controls));
   fill(box, el("section", { class: "card danger-zone" },
     el("div", { class: "head" }, el("h2", {}, t("Suspend or delete"))),
@@ -913,12 +1025,22 @@ function dangerSection(o, box, reload) {
         const res = await api("POST", "api/organizations/" + id + "/invite");
         b.textContent = t("A new link was emailed to {email}", { email: res.AdminEmail });
       })) : null,
-      item(t("Suspend the organization"), t("Its people cannot sign in until you unsuspend it. Nothing is deleted."),
+      item(t("Export the organization's data"), t("Everything the server keeps for it, still encrypted, as one .tar.gz: its rows and its files' encrypted blocks."), exportLink),
+      el("div", { class: "divider" }),
+      deleteNow ? null : item(t("Suspend the organization"), t("Its people cannot sign in until you unsuspend it. Nothing is deleted."),
         o.Suspended
           ? action(t("Unsuspend all users"), async () => { await api("POST", "api/organizations/" + id + "/unsuspend"); await reload(); })
           : action(t("Suspend"), async () => { await api("POST", "api/organizations/" + id + "/suspend"); await reload(); }, "danger")),
-      el("div", { class: "divider" }),
-      item(t("Delete the organization"), t("Deletes it with all its users, files, sign-in realm and web address. This cannot be undone."), confirm, del))));
+      deleteNow ? null : el("div", { class: "divider" }),
+      deleteNow
+        ? el("div", {},
+          item(t("Scheduled for deletion"), t("It is suspended and will be deleted on {date}, with all its users and files.", { date: when(o.DeleteTime) }),
+            action(t("Cancel deletion"), async () => { await api("DELETE", "api/organizations/" + id + "/deletion"); await reload(); })),
+          o.DeleteError ? el("p", { class: "sub bad" }, t("Not deleted: {error}", { error: o.DeleteError })) : null,
+          el("div", { class: "divider" }),
+          item(t("Delete the organization"), t("Deletes it with all its users, files, sign-in realm and web address. This cannot be undone."), confirm, del))
+        : item(t("Delete the organization"), t("Suspends it now and deletes it with all its users, files, sign-in realm and web address after the grace period. Its owners are emailed the date."),
+          confirm, days, el("span", { class: "sub" }, t("Days before it is deleted")), del))));
 }
 
 // ---- Create organization -------------------------------------------------
@@ -1111,6 +1233,59 @@ async function auditPage(page) {
     const q = new URLSearchParams({ offset: state.audit.offset, q: state.audit.q });
     const res = await api("GET", "api/audit?" + q);
     fill(holder, auditTable(res.Events), pager(res, state.audit, load));
+  }
+  await load();
+}
+
+// ---- Email ----------------------------------------------------------------
+
+// The mail outbox (docs/admin.md, "Email"): what the server is sending or
+// sent this week, never the text. A failed message can be sent again.
+const mailTag = { waiting: ["Waiting", ""], sent: ["Sent", "ok"], failed: ["Failed", "bad"] };
+async function mailPage(page) {
+  setPage("mail", t("Email"));
+  const search = el("input", { type: "search", placeholder: t("Search by recipient"), value: state.mail.q, "aria-label": t("Search by recipient") });
+  const filter = el("select", { "aria-label": t("All messages") },
+    ...[["", "All messages"], ["failed", "Failed"], ["waiting", "Waiting"], ["sent", "Sent"]].map(([v, l]) => {
+      const opt = el("option", { value: v }, t(l));
+      if (v === state.mail.state) opt.selected = true;
+      return opt;
+    }));
+  const off = el("p", { class: "error banner" }, t("This server has no email set up (SMTP). Messages wait here until it has."));
+  off.hidden = true;
+  const holder = el("div", {});
+  search.addEventListener("input", debounce(() => { state.mail = { offset: 0, q: search.value.trim(), state: state.mail.state }; run(load); }, 250));
+  filter.addEventListener("change", () => { state.mail = { offset: 0, q: state.mail.q, state: filter.value }; run(load); });
+  fill(page, off, el("section", { class: "card" }, el("div", { class: "toolbar" }, filter, search), holder));
+  async function load() {
+    const q = new URLSearchParams({ offset: state.mail.offset, q: state.mail.q, state: state.mail.state });
+    const res = await api("GET", "api/mail?" + q);
+    off.hidden = res.MailConfigured;
+    if (!res.Messages.length) { fill(holder, el("div", { class: "empty" }, t("No messages"))); return; }
+    fill(holder, el("table", {},
+      el("thead", {}, el("tr", {}, el("th", {}, t("When")), el("th", {}, t("To")), el("th", { class: "wide" }, t("What")),
+        el("th", {}, t("Status")), el("th", {}, ""))),
+      el("tbody", {}, res.Messages.map((m) => {
+        const [label, kind] = mailTag[m.State] || [m.State, ""];
+        let detail = m.Attempts === 1 ? t("1 try") : t("{n} tries", { n: m.Attempts });
+        if (m.State === "waiting" && m.NextTry) detail += ", " + t("next {time}", { time: when(m.NextTry) });
+        if (m.State === "sent") detail = t("sent {time}", { time: when(m.FinishTime) });
+        const actions = el("div", { class: "row" });
+        if (m.CanRetry) actions.append(action(m.State === "failed" ? t("Send again") : t("Send now"), async () => {
+          const r = await api("POST", "api/mail/" + m.ID + "/retry");
+          await load();
+          if (!r.Sent) showError(t("Not sent: {error}. It will be tried again.", { error: r.LastError || "" }));
+        }, "small"));
+        if (m.State !== "sent") actions.append(action(t("Discard"), async () => { await api("DELETE", "api/mail/" + m.ID); await load(); }, "small danger"));
+        return el("tr", {},
+          el("td", { class: "sub" }, when(m.CreateTime)),
+          el("td", {}, m.To),
+          el("td", { class: "wide" }, m.Subject, el("div", { class: "sub" }, m.Kind.replaceAll("_", " "))),
+          el("td", {}, chip(t(label), kind), el("div", { class: "sub" }, detail),
+            m.LastError && m.State !== "sent" ? el("div", { class: "sub bad" }, m.LastError) : null),
+          el("td", {}, actions));
+      }))),
+    pager(res, state.mail, load));
   }
   await load();
 }

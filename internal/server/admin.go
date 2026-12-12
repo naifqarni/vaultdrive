@@ -99,7 +99,7 @@ func (s *Server) AdminHandler(token string) (http.Handler, error) {
 	if err != nil {
 		return nil, err
 	}
-	mux := http.NewServeMux()
+	mux := &adminMux{ServeMux: http.NewServeMux()}
 	files := http.FileServer(http.FS(static))
 	mux.Handle("GET /{$}", files)
 	mux.Handle("GET /app.js", files)
@@ -118,6 +118,9 @@ func (s *Server) AdminHandler(token string) (http.Handler, error) {
 	a.handle(mux, "POST /api/organizations/{id}/suspend", a.orgSuspend(true))
 	a.handle(mux, "POST /api/organizations/{id}/unsuspend", a.orgSuspend(false))
 	a.handle(mux, "DELETE /api/organizations/{id}", a.deleteOrg)
+	a.handle(mux, "POST /api/organizations/{id}/deletion", a.scheduleOrgDelete)
+	a.handle(mux, "DELETE /api/organizations/{id}/deletion", a.cancelOrgDelete)
+	a.handleStream(mux, "GET /api/organizations/{id}/export", a.exportOrg)
 	a.handle(mux, "POST /api/organizations/{id}/invite", a.resendOrgInvite)
 	a.handle(mux, "GET /api/organizations/{id}/sso", a.orgSSO)
 	a.handle(mux, "PUT /api/organizations/{id}/sso", a.setOrgSSO)
@@ -129,10 +132,12 @@ func (s *Server) AdminHandler(token string) (http.Handler, error) {
 	a.realmRoutes(mux)
 	a.watermarkRoutes(mux)
 	a.handle(mux, "GET /api/audit", a.auditLog)
+	a.mailRoutes(mux)
 	a.handle(mux, "GET /api/signup", a.signup)
 	a.handle(mux, "PUT /api/signup", a.setSignup)
 	a.handle(mux, "POST /api/signup/invites", a.addInvite)
 	a.handle(mux, "DELETE /api/signup/invites/{pattern}", a.removeInvite)
+	s.adminPatterns = mux.patterns
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		h := w.Header()
 		h.Set("Content-Security-Policy", "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data:; font-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'")
@@ -140,8 +145,53 @@ func (s *Server) AdminHandler(token string) (http.Handler, error) {
 		h.Set("X-Content-Type-Options", "nosniff")
 		h.Set("Referrer-Policy", "no-referrer")
 		h.Set("Cache-Control", "no-store")
-		mux.ServeHTTP(w, r)
+		if s.OnSuccess == nil {
+			mux.ServeHTTP(w, r)
+			return
+		}
+		_, pattern := mux.Handler(r)
+		sw := &statusWriter{ResponseWriter: w}
+		mux.ServeHTTP(sw, r)
+		if pattern != "" && sw.status < 300 { // 0: nothing written, a 200
+			s.OnSuccess(AdminRoutePrefix + pattern)
+		}
 	}), nil
+}
+
+// AdminRoutePrefix marks an operator console route in Routes, AdminRoutes and
+// the patterns given to OnSuccess, apart from the client API on the main port.
+const AdminRoutePrefix = "ADMIN "
+
+// adminMux is the operator console's router. It remembers every pattern so
+// that the coverage report can list the console's routes.
+type adminMux struct {
+	*http.ServeMux
+	patterns []string
+}
+
+func (m *adminMux) Handle(pattern string, h http.Handler) {
+	m.patterns = append(m.patterns, pattern)
+	m.ServeMux.Handle(pattern, h)
+}
+
+func (m *adminMux) HandleFunc(pattern string, h func(http.ResponseWriter, *http.Request)) {
+	m.patterns = append(m.patterns, pattern)
+	m.ServeMux.HandleFunc(pattern, h)
+}
+
+// AdminRoutes lists the operator console's API routes, each prefixed with
+// AdminRoutePrefix. The static files of the console are left out.
+func (s *Server) AdminRoutes() ([]string, error) {
+	if _, err := s.AdminHandler(""); err != nil {
+		return nil, err
+	}
+	var out []string
+	for _, p := range s.adminPatterns {
+		if strings.Contains(p, " /api/") {
+			out = append(out, AdminRoutePrefix+p)
+		}
+	}
+	return out, nil
 }
 
 type adminAPI struct {
@@ -155,7 +205,7 @@ type adminAPI struct {
 type adminHandler func(r *http.Request) (any, error)
 
 // handle registers an API route that needs a signed-in operator.
-func (a *adminAPI) handle(mux *http.ServeMux, pattern string, h adminHandler) {
+func (a *adminAPI) handle(mux *adminMux, pattern string, h adminHandler) {
 	mux.HandleFunc(pattern, func(w http.ResponseWriter, r *http.Request) {
 		op, msg := a.authorize(r)
 		if op == nil {
@@ -220,7 +270,12 @@ func (a *adminAPI) overview(r *http.Request) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	return J{"Users": users, "Suspended": suspended, "Organizations": orgs, "Sessions": sessions,
+	mailCounts, err := a.s.mailCounts(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return J{"Mail": mailCounts, "MailConfigured": a.s.cfg.Mailer != nil,
+		"Users": users, "Suspended": suspended, "Organizations": orgs, "Sessions": sessions,
 		"UsedSpace": used, "AllocatedSpace": allocated, "SignupMode": mode, "Invites": invites,
 		"SingleSignOnService": a.s.cfg.Keycloak != nil, "CustomerDomain": a.s.customerParent()}, nil
 }
@@ -515,38 +570,7 @@ func (a *adminAPI) orgSuspend(on bool) adminHandler {
 		if err != nil {
 			return nil, err
 		}
-		err = a.s.st.TxContext(r.Context(), func(tx *sql.Tx) error {
-			if _, err := tx.Exec(`UPDATE organizations SET suspended=? WHERE id=?`, boolInt(on), id); err != nil {
-				return err
-			}
-			if !on {
-				_, err := tx.Exec(`UPDATE users SET suspended=0 WHERE scim_suspended=0 AND id IN (SELECT user_id FROM org_members WHERE org_id=? AND user_id IS NOT NULL)`, id)
-				return err
-			}
-			rows, err := tx.Query(`SELECT user_id FROM org_members WHERE org_id=? AND user_id IS NOT NULL`, id)
-			if err != nil {
-				return err
-			}
-			var users []string
-			for rows.Next() {
-				var u string
-				if err := rows.Scan(&u); err != nil {
-					rows.Close()
-					return err
-				}
-				users = append(users, u)
-			}
-			rows.Close()
-			if err := rows.Err(); err != nil {
-				return err
-			}
-			for _, u := range users {
-				if err := suspendUserTx(tx, u); err != nil {
-					return err
-				}
-			}
-			return nil
-		})
+		err = a.s.st.TxContext(r.Context(), func(tx *sql.Tx) error { return suspendOrgTx(tx, id, on) })
 		if err != nil {
 			return nil, err
 		}
@@ -557,6 +581,41 @@ func (a *adminAPI) orgSuspend(on bool) adminHandler {
 		a.record(r, id, action, "organization="+id)
 		return J{}, nil
 	}
+}
+
+// suspendOrgTx sets an organization's suspended flag and suspends every
+// account in it, or lifts the suspension (orgSuspend).
+func suspendOrgTx(tx *sql.Tx, id string, on bool) error {
+	if _, err := tx.Exec(`UPDATE organizations SET suspended=? WHERE id=?`, boolInt(on), id); err != nil {
+		return err
+	}
+	if !on {
+		_, err := tx.Exec(`UPDATE users SET suspended=0 WHERE scim_suspended=0 AND id IN (SELECT user_id FROM org_members WHERE org_id=? AND user_id IS NOT NULL)`, id)
+		return err
+	}
+	rows, err := tx.Query(`SELECT user_id FROM org_members WHERE org_id=? AND user_id IS NOT NULL`, id)
+	if err != nil {
+		return err
+	}
+	var users []string
+	for rows.Next() {
+		var u string
+		if err := rows.Scan(&u); err != nil {
+			rows.Close()
+			return err
+		}
+		users = append(users, u)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	for _, u := range users {
+		if err := suspendUserTx(tx, u); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // deleteOrg deletes an organization with all of its accounts and their
@@ -574,18 +633,12 @@ func (a *adminAPI) deleteOrg(r *http.Request) (any, error) {
 	if !strings.EqualFold(strings.TrimSpace(r.URL.Query().Get("confirm")), want) {
 		return nil, adminErr(http.StatusBadRequest, "Confirm the deletion with the organization's name")
 	}
-	var realm string
-	if err := a.s.st.DB.QueryRowContext(r.Context(), `SELECT realm FROM org_realms WHERE org_id=?`, id).Scan(&realm); err != nil && !errors.Is(err, sql.ErrNoRows) {
-		return nil, err
-	}
-	if err := a.s.st.TxContext(r.Context(), func(tx *sql.Tx) error { return deleteOrganizationTx(tx, id) }); err != nil {
-		return nil, err
-	}
-	// Its realm in our single sign-on goes with it.
-	if realm != "" && a.s.cfg.Keycloak != nil {
-		if err := a.s.cfg.Keycloak.DeleteRealm(context.WithoutCancel(r.Context()), realm); err != nil {
-			a.s.log.Error("our single sign-on: deleting a deleted organization's realm", "realm", realm, "err", err)
+	if err := a.s.deleteOrganization(r.Context(), id); err != nil {
+		var ae *apiError
+		if errors.As(err, &ae) {
+			return nil, adminErr(http.StatusConflict, ae.Message)
 		}
+		return nil, err
 	}
 	a.record(r, id, "operator.org_delete", "organization="+id)
 	return J{}, nil
@@ -669,7 +722,7 @@ func (a *adminAPI) organizations(r *http.Request) (any, error) {
 		COALESCE((SELECT SUM(u.max_space) FROM users u WHERE u.tenant_id=o.id),0),
 		COALESCE((SELECT a.email FROM org_members m JOIN addresses a ON a.user_id=m.user_id WHERE m.org_id=o.id AND m.owner=1 ORDER BY a.ord LIMIT 1),''),
 		(SELECT COUNT(*) FROM org_members m JOIN org_join_tokens t ON t.member_id=m.id WHERE m.org_id=o.id AND m.owner=1),
-		o.suspended
+		o.suspended, o.delete_at, o.delete_by, o.delete_error
 		FROM organizations o `+where+` ORDER BY o.created DESC, o.id LIMIT ? OFFSET ?`, append(args, adminPageSize, offset)...)
 	if err != nil {
 		return nil, err
@@ -680,7 +733,10 @@ func (a *adminAPI) organizations(r *http.Request) (any, error) {
 		var id, name, owner string
 		var created, maxSpace, maxMembers, members, invited, suspended, used, allocated, ownerPending int64
 		var orgSuspended bool
-		if err := rows.Scan(&id, &name, &created, &maxSpace, &maxMembers, &members, &invited, &suspended, &used, &allocated, &owner, &ownerPending, &orgSuspended); err != nil {
+		var deleteAt int64
+		var deleteBy, deleteErr string
+		if err := rows.Scan(&id, &name, &created, &maxSpace, &maxMembers, &members, &invited, &suspended, &used, &allocated, &owner, &ownerPending, &orgSuspended,
+			&deleteAt, &deleteBy, &deleteErr); err != nil {
 			return nil, err
 		}
 		// CustomLimits tells the panel which limits are the organization's
@@ -702,7 +758,10 @@ func (a *adminAPI) organizations(r *http.Request) (any, error) {
 			// OwnerPending: the first administrator was invited by email and
 			// has not chosen a password yet.
 			"OwnerPending": ownerPending > 0,
-			"License":      a.s.orgLicenseSummary(id)})
+			// DeleteTime: when a scheduled deletion happens, 0 if none
+			// (org_offboard.go).
+			"DeleteTime": deleteAt, "DeleteBy": deleteBy, "DeleteError": deleteErr,
+			"License": a.s.orgLicenseSummary(id)})
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
@@ -729,7 +788,15 @@ func (a *adminAPI) setOrgSSO(r *http.Request) (any, error) {
 	id := r.PathValue("id")
 	var req struct {
 		Domain, Issuer, ClientID, ClientSecret string
-		Enabled, Required                      *bool
+		// MatchBy: "domain" (the default) or "realm", for a provider that
+		// signs in only on the organization's own web address, with no
+		// email domain (sso.go, ssoAddressAllowed).
+		MatchBy string
+		// RealmDomains: for MatchBy "realm", the email domains whose
+		// addresses the provider may vouch for (several organizations may
+		// share one, such as gmail.com).
+		RealmDomains      string
+		Enabled, Required *bool
 	}
 	if err := json.NewDecoder(http.MaxBytesReader(nil, r.Body, 16<<10)).Decode(&req); err != nil {
 		return nil, adminErr(http.StatusBadRequest, "Invalid request")
@@ -740,13 +807,25 @@ func (a *adminAPI) setOrgSSO(r *http.Request) (any, error) {
 	domain := strings.ToLower(strings.TrimSpace(req.Domain))
 	issuer := strings.TrimRight(strings.TrimSpace(req.Issuer), "/")
 	clientID := strings.TrimSpace(req.ClientID)
+	match := orDefault(strings.TrimSpace(req.MatchBy), ssoMatchDomain)
 	switch {
-	case domain == "" || len(domain) > 253 || strings.ContainsAny(domain, "@/ :") || !strings.Contains(domain, "."):
+	case match != ssoMatchDomain && match != ssoMatchRealm:
+		return nil, adminErr(http.StatusBadRequest, "MatchBy must be domain or realm")
+	case match == ssoMatchRealm && domain != "":
+		return nil, adminErr(http.StatusBadRequest, "A provider matched by realm has no email domain: leave Domain empty")
+	case match == ssoMatchRealm && !validRealmDomains(req.RealmDomains):
+		return nil, adminErr(http.StatusBadRequest, "List the email domains whose addresses this provider signs in, such as gmail.com")
+	case match == ssoMatchDomain && !validEmailDomain(domain):
 		return nil, adminErr(http.StatusBadRequest, "Domain must be an email domain, such as example.com")
 	case !validIssuer(issuer):
 		return nil, adminErr(http.StatusBadRequest, "Issuer must be the provider's https URL, such as https://keycloak.example.com/realms/acme")
 	case clientID == "" || len(clientID) > 255 || len(req.ClientSecret) > 1024:
 		return nil, adminErr(http.StatusBadRequest, "The client ID is required")
+	}
+	var realmDomains []string
+	if match == ssoMatchRealm {
+		domain = realmMatchDomain(id)
+		realmDomains, _ = parseRealmDomains(req.RealmDomains)
 	}
 	if _, err := a.s.oidc.discover(r.Context(), issuer); err != nil {
 		return nil, adminErr(http.StatusBadGateway, "The provider did not answer as an OpenID Connect issuer ("+plainNetErr(err)+"). Check the issuer URL: it is the realm's address, such as https://keycloak.example.com/realms/acme")
@@ -768,6 +847,16 @@ func (a *adminAPI) setOrgSSO(r *http.Request) (any, error) {
 		if other > 0 {
 			return adminErr(http.StatusConflict, "Another organization already signs in addresses on that domain")
 		}
+		if match == ssoMatchDomain {
+			if listed, err := domainListedByRealm(tx, id, domain); err != nil {
+				return err
+			} else if listed {
+				return adminErr(http.StatusConflict, "Another organization's realm signs in addresses on that domain")
+			}
+		}
+		if err := realmDomainsFree(tx, id, realmDomains); err != nil {
+			return err
+		}
 		secret := req.ClientSecret
 		if secret == "" {
 			err := tx.QueryRow(`SELECT client_secret FROM sso_providers WHERE org_id=?`, id).Scan(&secret)
@@ -786,10 +875,11 @@ func (a *adminAPI) setOrgSSO(r *http.Request) (any, error) {
 		if req.Required != nil {
 			required = *req.Required
 		}
-		_, err := tx.Exec(`INSERT INTO sso_providers(org_id,domain,issuer,client_id,client_secret,enabled,required,created) VALUES(?,?,?,?,?,?,?,?)
+		_, err := tx.Exec(`INSERT INTO sso_providers(org_id,domain,issuer,client_id,client_secret,enabled,required,created,match_by,realm_domains) VALUES(?,?,?,?,?,?,?,?,?,?)
 			ON CONFLICT(org_id) DO UPDATE SET domain=excluded.domain, issuer=excluded.issuer, client_id=excluded.client_id,
-			client_secret=excluded.client_secret, enabled=excluded.enabled, required=excluded.required, org_set=0`,
-			id, domain, issuer, clientID, secret, boolInt(enabled), boolInt(required), store.Now())
+			client_secret=excluded.client_secret, enabled=excluded.enabled, required=excluded.required, org_set=0, match_by=excluded.match_by,
+			realm_domains=excluded.realm_domains`,
+			id, domain, issuer, clientID, secret, boolInt(enabled), boolInt(required), store.Now(), match, strings.Join(realmDomains, " "))
 		if err == nil && enabled && required {
 			endSessions = true
 		}
@@ -798,12 +888,12 @@ func (a *adminAPI) setOrgSSO(r *http.Request) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	if endSessions {
+	if endSessions && match == ssoMatchDomain { // a realm-matched provider converts no password accounts
 		if err := a.s.endPasswordSessions(r.Context(), id, domain); err != nil {
 			return nil, err
 		}
 	}
-	a.record(r, id, "operator.org_sso", "organization="+id+",domain="+domain+",issuer="+issuer+",enabled="+strconv.FormatBool(enabled))
+	a.record(r, id, "operator.org_sso", "organization="+id+",domain="+domain+",issuer="+issuer+",enabled="+strconv.FormatBool(enabled)+",match="+match)
 	return a.orgSSO(r)
 }
 

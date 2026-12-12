@@ -14,7 +14,7 @@ import (
 // policy its administrators set in the web app (watermark.go): for a hosted
 // customer who asked for it, or to lock it on so shares cannot turn it off.
 
-func (a *adminAPI) watermarkRoutes(mux *http.ServeMux) {
+func (a *adminAPI) watermarkRoutes(mux *adminMux) {
 	a.handle(mux, "GET /api/organizations/{id}/watermark", a.orgWatermarkAdmin)
 	a.handle(mux, "PUT /api/organizations/{id}/watermark", a.setOrgWatermarkAdmin)
 }

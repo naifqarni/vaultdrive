@@ -304,8 +304,8 @@ func (m *Mirror) Open(ctx context.Context, id string) (Object, error) {
 		o    Object
 		err  error
 	}
-	// A call already cancelled does not start: otherwise a store that
-	// answers at once and ctx.Done would race in the select below.
+	// A cancelled caller gets its error at once: a store that answers
+	// without looking at ctx could otherwise win the race with ctx.Done.
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
