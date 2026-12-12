@@ -25,6 +25,7 @@ var configKeys = map[string]bool{
 	"VAULTDRIVE_BACKUP_KEEP":                   true,
 	"VAULTDRIVE_BACKUP_KEEP_WEEKLY":            true,
 	"VAULTDRIVE_CHAT_SECRET":                   true,
+	"VAULTDRIVE_CHAT_URL":                      true,
 	"VAULTDRIVE_CHAT_ADMIN_URL":                true,
 	"VAULTDRIVE_CHAT_ADMIN_TOKEN":              true,
 	"VAULTDRIVE_CHAT_SERVER_NAME":              true,
@@ -66,11 +67,6 @@ var configKeys = map[string]bool{
 	"VAULTDRIVE_BLOCKS":                        true,
 	"VAULTDRIVE_S3_ACCESS_KEY_ID":              true,
 	"VAULTDRIVE_S3_SECRET_ACCESS_KEY":          true,
-	"VAULTDRIVE_BLOCKS_MIRROR":                 true,
-	"VAULTDRIVE_BLOCKS_MIRROR_DEGRADED_WRITES": true,
-	"VAULTDRIVE_BLOCKS_MIRROR_SYNC":            true,
-	"VAULTDRIVE_S3_MIRROR_ACCESS_KEY_ID":       true,
-	"VAULTDRIVE_S3_MIRROR_SECRET_ACCESS_KEY":   true,
 	"VAULTDRIVE_AUDIT_RETENTION":               true,
 	"VAULTDRIVE_ACTIVITY_RETENTION":            true,
 	"VAULTDRIVE_TENANT_RATE_LIMIT":             true,
@@ -100,6 +96,11 @@ var configKeys = map[string]bool{
 	"VAULTDRIVE_KEYCLOAK_LOGIN_THEME":          true,
 	"VAULTDRIVE_CRYPTO_PROFILE":                true,
 	"VAULTDRIVE_CUSTOMER_DOMAIN":               true,
+	"VAULTDRIVE_BLOCKS_MIRROR":                 true,
+	"VAULTDRIVE_BLOCKS_MIRROR_DEGRADED_WRITES": true,
+	"VAULTDRIVE_BLOCKS_MIRROR_SYNC":            true,
+	"VAULTDRIVE_S3_MIRROR_ACCESS_KEY_ID":       true,
+	"VAULTDRIVE_S3_MIRROR_SECRET_ACCESS_KEY":   true,
 }
 
 // configPath returns the config file named by -config in args, or by

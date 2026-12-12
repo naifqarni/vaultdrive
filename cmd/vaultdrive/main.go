@@ -191,6 +191,7 @@ func serve(args []string) error {
 	calendarPrivate := fs.Bool("calendar-fetch-private", envBool("VAULTDRIVE_CALENDAR_FETCH_PRIVATE", false), "let calendars subscribed by URL be fetched from a private-network address (env VAULTDRIVE_CALENDAR_FETCH_PRIVATE)")
 	nextcloudPrivate := fs.Bool("nextcloud-allow-private", envBool("VAULTDRIVE_NEXTCLOUD_ALLOW_PRIVATE", false), "let people move from a Nextcloud they type in at a private-network address (env VAULTDRIVE_NEXTCLOUD_ALLOW_PRIVATE)")
 	oidcPrivate := fs.Bool("oidc-allow-private", envBool("VAULTDRIVE_OIDC_ALLOW_PRIVATE", false), "let organization admins set an identity provider at a private-network or local address; providers the operator sets may always be there (env VAULTDRIVE_OIDC_ALLOW_PRIVATE)")
+	chatURL := fs.String("chat-url", envString("VAULTDRIVE_CHAT_URL", ""), "where vaultdrive Chat runs, e.g. https://chat.example.com; Drive frames chat from this origin only and gives its key to no other (env VAULTDRIVE_CHAT_URL; default: no Chat page; see docs/chat.md)")
 	logFormat := fs.String("log-format", envString("VAULTDRIVE_LOG_FORMAT", "text"), "log format, text or json (env VAULTDRIVE_LOG_FORMAT)")
 	accessLog := fs.Bool("access-log", envBool("VAULTDRIVE_ACCESS_LOG", false), "log one line per request (env VAULTDRIVE_ACCESS_LOG)")
 	metricsAddr := fs.String("metrics-addr", envString("VAULTDRIVE_METRICS_ADDR", ""), "serve Prometheus metrics, /stats, /errors and the Alertmanager webhook /alerts on this address, e.g. 127.0.0.1:9090; keep it off the public network (env VAULTDRIVE_METRICS_ADDR; default off; see docs/monitoring.md)")
@@ -204,6 +205,9 @@ func serve(args []string) error {
 	fs.Parse(args)
 	log, err := newLogger(*logFormat)
 	if err != nil {
+		return err
+	}
+	if _, err := server.ChatOrigin(*chatURL); err != nil {
 		return err
 	}
 	if *memberAddresses != "email" && *memberAddresses != server.MemberAddressesDomain {
@@ -276,6 +280,7 @@ func serve(args []string) error {
 		InvitedUsers:          *invitedUsers,
 		Mailer:                mailer,
 		BrandName:             envString("VAULTDRIVE_BRAND_NAME", ""),
+		ChatURL:               *chatURL,
 		NextcloudURL:          *nextcloudURL,
 		NextcloudAllowPrivate: *nextcloudPrivate,
 		OIDCAllowPrivate:      *oidcPrivate,

@@ -584,6 +584,13 @@ func (s *Server) copyTree(tx *sql.Tx, volumeID, targetVolume string, src *link, 
 			nullStr(l.XAttr), nullStr(l.MIME), nullStr(l.ContentKeyPacket), keySig, revID, now, now); err != nil {
 			return "", err
 		}
+		if isDocument(l) {
+			// A Proton Docs document's content is its commits, not its
+			// (empty) revision.
+			if err := copyDocumentData(tx, volumeID, l.ID, targetVolume, id); err != nil {
+				return "", err
+			}
+		}
 		if err := addEvent(tx, targetVolume, evCreate, &link{ID: id, ParentID: sql.NullString{String: parent, Valid: true}, State: stateActive}); err != nil {
 			return "", err
 		}

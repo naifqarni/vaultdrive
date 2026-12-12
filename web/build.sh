@@ -211,10 +211,12 @@ build_drive() {
     (cd "$src" && "${pnpm[@]}" rebuild "${filters[@]}")
     node "$repo/web/scripts/crypto-profile.mjs" "$src" --deps
 
-    # The flags of each app's own "build:web" script.
+    # The flags of each app's own "build:web" script, but Drive's --convert-logical-css: it turns
+    # the stylesheet's logical properties into left-to-right ones, and Drive has Arabic. Without
+    # it Drive ships logical CSS like Account, with an .ltr.css copy for browsers lacking them.
     local apps=" ${WEB_APPS:-drive account calendar} "
     if [[ $apps == *" drive "* ]]; then
-        build_app "$src" drive --app-mode=sso --handle-support-and-errors --convert-logical-css
+        build_app "$src" drive --app-mode=sso --handle-support-and-errors
         "$repo/web/office/install.sh" "$out/drive"
     fi
     if [[ $apps == *" account "* ]]; then

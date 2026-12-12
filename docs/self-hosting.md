@@ -74,6 +74,11 @@ machine is the admin. `vaultdrive user delete -name alice` removes an account (s
 it lists accounts and organizations with their storage, suspends, deletes and resizes
 accounts, and switches sign-up between open, invite only and closed.
 
+People can also delete their own account under Settings → Delete account, after entering
+their password. That works for an account that is not part of an organization with other
+members. A member of such an organization is told to ask the organization's administrators,
+and is named who they are.
+
 ## Settings
 
 Every setting can be given in three ways. The first one that is set wins:
@@ -108,6 +113,7 @@ The same file also works as a config file for the plain binary.
 | `VAULTDRIVE_ACTIVITY_RETENTION` | `-activity-retention` | `8760h` | Keep Activity entries this long. Negative keeps them forever. |
 | `VAULTDRIVE_EVENT_RETENTION` | `-event-retention` | `2160h` | Keep sync events this long; a client further behind reloads everything once. Negative keeps them forever. See [retention.md](retention.md). |
 | `VAULTDRIVE_NEXTCLOUD_URL` | `-nextcloud-url` | none | Pre-fills the Nextcloud address in the "Move from old drive" page. Without it each person types theirs. See [nextcloud-migration.md](nextcloud-migration.md). |
+| `VAULTDRIVE_CHAT_URL` | `-chat-url` | none | Where vaultdrive Chat runs, e.g. `https://chat.example.com`: https, origin only. Drive's Chat page frames chat from this origin and hands its recovery key to no other. Without it the Chat page says chat is not set up. See [chat.md](chat.md). |
 | `VAULTDRIVE_NEXTCLOUD_UPSTREAMS` | `-nextcloud-upstreams` | none | `host=URL` pairs: a Nextcloud host people type, and where the server reaches it instead (a VPN-only Nextcloud's container, e.g. `cloud.example.com=http://nextcloud-app`). |
 | `VAULTDRIVE_NEXTCLOUD_ALLOW_PRIVATE` | `-nextcloud-allow-private` | `false` | Let a typed-in Nextcloud address be on a private network. |
 | `VAULTDRIVE_OIDC_ALLOW_PRIVATE` | `-oidc-allow-private` | `false` | Let an organization admin set a single sign-on provider at a private-network or local address. A provider the operator sets in the admin panel may always be there. |
@@ -130,7 +136,7 @@ The same file also works as a config file for the plain binary.
 | `VAULTDRIVE_KEYCLOAK_URL`, `VAULTDRIVE_KEYCLOAK_CLIENT_ID`, `VAULTDRIVE_KEYCLOAK_CLIENT_SECRET` | | | Our own single sign-on service for hosted customers: the Keycloak where the admin panel makes one realm per organization, and a master-realm service account (client credentials, Keycloak's `admin` role) to do it with. All three are needed; unset, the panel offers no realms. The realms send their emails (such as "choose your password") through the server's `VAULTDRIVE_SMTP_*` settings. Environment or config file only ([admin.md, "Our single sign-on"](admin.md#our-single-sign-on)). |
 | `VAULTDRIVE_KEYCLOAK_PUBLIC_URL` | | `VAULTDRIVE_KEYCLOAK_URL` | The https address browsers and issuers use, when the server reaches Keycloak at another one (such as `http://keycloak:8080` in the same Docker network). |
 | `VAULTDRIVE_KEYCLOAK_LOGIN_THEME` | | | Login theme given to each new realm. |
-| `VAULTDRIVE_SMTP_HOST` | | | SMTP server for invitation emails (sent when someone shares a file or folder with a person) and the activity emails people turn on in Drive's Activity page ([docs/activity.md](activity.md)), invitations to an organization and sign-up verification codes. Mail the server could not hand over is kept and tried again for about nine hours (after 1, 5 and 30 minutes, then 2 and 6 hours) before it is given up; `vaultdrive_mail_total` counts both. Unset: no mail is sent. |
+| `VAULTDRIVE_SMTP_HOST` | | | SMTP server for invitation emails (sent when someone shares a file or folder with a person) and the activity emails people turn on in Drive's Activity page ([docs/activity.md](activity.md)), invitations to an organization, sign-up verification codes and the sign-in page's "Forgot username?" (the usernames that use a recovery email address). Mail the server could not hand over is kept and tried again for about nine hours (after 1, 5 and 30 minutes, then 2 and 6 hours) before it is given up; `vaultdrive_mail_total` counts both. Unset: no mail is sent. |
 | `VAULTDRIVE_SMTP_PORT` | | `587` | SMTP port. |
 | `VAULTDRIVE_SMTP_SECURITY` | | `starttls` (`tls` on port 465) | `starttls`, `tls` or `none`. |
 | `VAULTDRIVE_SMTP_USERNAME`, `VAULTDRIVE_SMTP_PASSWORD` | | | SMTP sign-in. Environment or config file only. |
@@ -162,6 +168,10 @@ Drive app when they have an account, or a sign-up link on the Account app when t
 Mail is sent after the request is answered; a delivery failure is logged and never fails the
 share. Addresses on the server's own domain (`VAULTDRIVE_DOMAIN`) receive no mail. Check the
 settings with `vaultdrive mail-test -to you@example.com`.
+
+The same mail setting lets people verify their recovery email address: saving one in the
+Account app offers "Verify with email", which mails a link that works for 24 hours. Without
+mail, that button says the server cannot send email and the address stays unverified.
 
 To run behind a reverse proxy you already have instead of this Caddy, see
 [deploy-behind-proxy.md](deploy-behind-proxy.md).
@@ -228,7 +238,10 @@ docker compose -f compose.yaml -f compose.web.yaml up -d
 
 To replace Proton's names, logos and links with your own, build with
 `BRAND_DOMAIN=example.com BRAND_NAME=MyDrive docker compose -f compose.yaml -f compose.web.yaml build caddy`
-(see `e2e/scripts/brand.mjs`).
+(see `e2e/scripts/brand.mjs`). The sign-in and sign-up pages link to your terms of service and
+privacy policy when you add `BRAND_TERMS_URL=https://example.com/terms` and
+`BRAND_PRIVACY_URL=https://example.com/privacy` to that command; without them they show no such
+links and no "you agree to our terms" line.
 
 Open `https://account.example.com/drive` to sign in, or `https://account.example.com/drive/signup`
 to create an account; you land in Drive at `https://drive.example.com`. Docs opens from Drive's

@@ -80,6 +80,11 @@ type Config struct {
 	// they can try the move. For demonstrations only.
 	NextcloudDemoLogin, NextcloudDemoPassword string
 
+	// ChatURL is where vaultdrive Chat runs (deploy/chat, docs/chat.md), e.g.
+	// https://chat.example.com. Drive frames chat from this origin only and
+	// hands its key to no other (chat.go); empty means chat is not set up.
+	ChatURL string
+
 	// AllowSignup lets anyone who can reach the server create an account.
 	AllowSignup bool
 	SignupQuota int64  // storage quota of a signed-up account, in bytes
@@ -769,6 +774,7 @@ func (s *Server) registerRoutes() {
 	s.documentRoutes()
 	s.extraRoutes()
 	s.accountExtraRoutes()
+	s.registerForgotUsername()
 	s.contactGroupRoutes()
 	s.planRoutes()
 	s.organizationRoutes()

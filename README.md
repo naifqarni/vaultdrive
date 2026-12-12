@@ -25,20 +25,20 @@ The inventory is one route list per client in `docs/inventory/<client>-api.txt`,
 
 | Client | Routes it calls | Implemented | Contract-tested | Refused on purpose |
 |---|---:|---:|---:|---:|
-| SDK and CLI | 211 | 204 (96%) | 187 (88%) | 2 |
+| SDK and CLI | 211 | 204 (96%) | 188 (89%) | 2 |
 | Android | 202 | 201 (99%) | 188 (93%) | 12 |
-| Apple | 170 | 170 (100%) | 162 (95%) | 8 |
+| Apple | 170 | 170 (100%) | 163 (95%) | 7 |
 | Calendar web | 63 | 62 (98%) | 55 (87%) | 7 |
 | Docs | 35 | 34 (97%) | 34 (97%) | 0 |
-| Web | 291 | 291 (100%) | 282 (96%) | 9 |
+| Web | 299 | 299 (100%) | 290 (96%) | 9 |
 | Windows | 74 | 74 (100%) | 74 (100%) | 0 |
-| **All clients (distinct routes)** | 590 | 580 (98%) | 536 (90%) | 28 |
+| **All clients (distinct routes)** | 597 | 587 (98%) | 545 (91%) | 27 |
 
 **By feature area (all clients)**
 
 | Area | Routes | Implemented | Contract-tested | Refused on purpose |
 |---|---:|---:|---:|---:|
-| Account (login, keys, sessions) | 164 | 162 (98%) | 157 (95%) | 4 |
+| Account (login, keys, sessions) | 171 | 169 (98%) | 165 (96%) | 3 |
 | Calendar | 63 | 62 (98%) | 55 (87%) | 7 |
 | Computers (sync devices) | 5 | 5 (100%) | 5 (100%) | 0 |
 | Docs (documents, comments, real-time) | 32 | 32 (100%) | 32 (100%) | 0 |
@@ -49,7 +49,7 @@ The inventory is one route list per client in `docs/inventory/<client>-api.txt`,
 | Other | 18 | 18 (100%) | 18 (100%) | 0 |
 | Other services (payments, feature flags, telemetry, ...) | 58 | 58 (100%) | 43 (74%) | 15 |
 | Photos and albums | 29 | 29 (100%) | 28 (96%) | 1 |
-| Public links | 37 | 37 (100%) | 22 (59%) | 0 |
+| Public links | 37 | 37 (100%) | 23 (62%) | 0 |
 | Search | 6 | 6 (100%) | 6 (100%) | 0 |
 | Sharing with people | 23 | 23 (100%) | 23 (100%) | 0 |
 | Trash and delete | 14 | 14 (100%) | 14 (100%) | 0 |

@@ -487,3 +487,62 @@ func TestDocsComments(t *testing.T) {
 		t.Fatal("a public session locked a document")
 	}
 }
+
+// TestDocsCopy: "Make a copy" of a document, or of a folder holding one, in
+// Drive gives a document with the same content: the original's newest
+// commit and the updates still waiting to be committed.
+func TestDocsCopy(t *testing.T) {
+	c, v, root := setup(t)
+	folder := c.folder(v, root, "folder")
+	doc := c.createDoc(v, folder, 1)
+	dp := "/docs/volumes/" + v + "/documents/" + doc
+	du1, _ := newUpdate("alice@example.test")
+	status, body := c.raw("POST", dp+"/seed-initial-commit", (&rts.Commit{Updates: [][]byte{du1}, Version: 1}).Marshal(), nil)
+	var seeded J
+	json.Unmarshal(body, &seeded)
+	if status != 200 {
+		t.Fatalf("seed: %d %s", status, body)
+	}
+	// An edit not committed yet: its editor is still connected.
+	ed := connect(t, c.base, token(t, c, dp, seeded["CommitID"]))
+	ed.joined(0)
+	du2, id2 := newUpdate("alice@example.test")
+	ed.send(rts.MarshalClientUpdates([][]byte{du2}))
+	if m := ed.read(); m.Type != rts.ServerMessageAck || m.Acks[0] != id2 {
+		t.Fatalf("ack: %+v", m)
+	}
+
+	copyReq := func(name string) J {
+		return J{"TargetVolumeID": v, "TargetParentLinkID": root, "Name": "enc:" + name, "Hash": "hash:" + name,
+			"NodePassphrase": "p2", "NameSignatureEmail": "alice@example.test"}
+	}
+	check := func(linkID string) {
+		t.Helper()
+		cp := "/docs/volumes/" + v + "/documents/" + linkID
+		ids := c.ok("GET", cp+"/meta", nil)["Document"].(J)["CommitIDs"].([]any)
+		if len(ids) != 1 {
+			t.Fatalf("commits of the copy: %v", ids)
+		}
+		status, body := c.raw("GET", cp+"/commits/"+ids[0].(string), nil, nil)
+		got, err := rts.UnmarshalCommit(body)
+		if status != 200 || err != nil || len(got.Updates) != 2 || !bytes.Equal(got.Updates[0], du1) || !bytes.Equal(got.Updates[1], du2) {
+			t.Fatalf("content of the copy: %d %v", status, err)
+		}
+	}
+	check(c.ok("POST", "/drive/volumes/"+v+"/links/"+doc+"/copy", copyReq("doc copy"))["LinkID"].(string))
+
+	folderCopy := c.ok("POST", "/drive/volumes/"+v+"/links/"+folder+"/copy", copyReq("folder copy"))["LinkID"].(string)
+	kids := c.children(v, folderCopy)
+	if len(kids) != 1 {
+		t.Fatalf("children of the folder copy: %v", kids)
+	}
+	check(kids[0].(string))
+
+	// The copies are documents of their own: the original keeps its content.
+	ed.ws.Close(websocket.StatusNormalClosure, "")
+	ids := c.ok("GET", dp+"/meta", nil)["Document"].(J)["CommitIDs"].([]any)
+	status, body = c.raw("GET", dp+"/commits/"+ids[len(ids)-1].(string), nil, nil)
+	if got, err := rts.UnmarshalCommit(body); status != 200 || err != nil || len(got.Updates) != 2 {
+		t.Fatalf("original after the copies: %d %v", status, err)
+	}
+}

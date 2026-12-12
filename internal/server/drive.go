@@ -1,11 +1,16 @@
 package server
 
 import (
+	"bytes"
+	"cmp"
 	"context"
 	"database/sql"
 	"encoding/base64"
+	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -729,6 +734,9 @@ func (s *Server) shareJSON(q querier, userID, shareID string) (J, error) {
 		// A member sees the share through their own address and key packet.
 		var m member
 		m, err = getMember(q, shareID, userID)
+		if errors.Is(err, errNotFound) {
+			return nil, s.noShareAccess(q, userID, volumeID)
+		}
 		if err != nil {
 			return nil, err
 		}
@@ -791,6 +799,25 @@ func (s *Server) holderMembershipJSON(q querier, shareID string) (J, error) {
 		"InviterSharePassphraseKeyPacketSignature": nil, "InviteeSharePassphraseSessionKeySignature": nil,
 		"SharePassphrase": pass, "SharePassphraseSignature": passSig, "ShareCreatorEmail": creator, "ShareKey": key,
 	}, nil
+}
+
+// noShareAccess is the error for a share of volumeID that userID is not a
+// member of. Someone who reaches part of that volume through another share,
+// or has an invitation waiting there, is told they are not allowed (2011),
+// as Proton does: the web app then asks user-link-access how they reach the
+// item, which opens a link to the owner's view of it (/{share}/folder/{link})
+// through their own share, or accepts their invitation. Anyone else does not
+// learn that the share exists.
+func (s *Server) noShareAccess(q querier, userID, volumeID string) error {
+	var n int
+	if err := q.QueryRow(`SELECT (SELECT COUNT(*) FROM members m JOIN shares s ON s.id=m.share_id WHERE s.volume_id=?1 AND m.user_id=?2)
+		+ (SELECT COUNT(*) FROM invitations i JOIN shares s ON s.id=i.share_id WHERE s.volume_id=?1 AND i.invitee_user_id=?2)`, volumeID, userID).Scan(&n); err != nil {
+		return err
+	}
+	if n == 0 {
+		return errNotFound
+	}
+	return errf(http.StatusUnprocessableEntity, codeNotAllowed, "You do not have access to this share")
 }
 
 func (s *Server) getShare(c *ctx) (J, error) {
@@ -1266,6 +1293,13 @@ func (s *Server) folderSize(c *ctx) (J, error) {
 
 // perLink applies fn to each link and reports one result per link.
 func (s *Server) perLink(c *ctx, want int, fn func(tx *sql.Tx, volumeID string, l *link) error) (J, error) {
+	return s.perLinkSettled(c, want, fn, nil)
+}
+
+// perLinkSettled is perLink with settle, when not nil, told how each link
+// went once its transaction is over; what it returns is that link's result.
+func (s *Server) perLinkSettled(c *ctx, want int, fn func(tx *sql.Tx, volumeID string, l *link) error,
+	settle func(id string, err error) error) (J, error) {
 	a, err := c.access()
 	if err != nil {
 		return nil, err
@@ -1293,6 +1327,9 @@ func (s *Server) perLink(c *ctx, want int, fn func(tx *sql.Tx, volumeID string, 
 			}
 			return fn(tx, volumeID, l)
 		})
+		if settle != nil {
+			err = settle(id, err)
+		}
 		resp := J{"Code": codeOK}
 		if err != nil {
 			var ae *apiError
@@ -1323,17 +1360,66 @@ func (s *Server) trashLinks(c *ctx) (J, error) {
 		if err := addEvent(tx, volumeID, evUpdateMeta, l); err != nil {
 			return err
 		}
+		if err := notifySharedItemMembers(tx, volumeID, l.ID); err != nil {
+			return err
+		}
 		return linkActivity(tx, volumeID, c.userID, actTrash, l)
 	})
 }
 
 func (s *Server) restoreLinks(c *ctx) (J, error) {
-	return s.perLink(c, permAdmin, func(tx *sql.Tx, volumeID string, l *link) error {
+	// An item trashed before its folder is in the trash beside it. Restored
+	// together, the folder must come back first, whatever order the items
+	// were selected in: an item only goes back where no folder above it is
+	// still in the trash. So the items are restored from the top of the
+	// tree down, and the results put back in the order they were asked for.
+	a, err := c.access()
+	if err != nil {
+		return nil, err
+	}
+	ids, err := c.linkIDs()
+	if err != nil {
+		return nil, err
+	}
+	depth := make([]int, len(ids))
+	order := make([]int, len(ids))
+	for i, id := range ids {
+		order[i] = i
+		if err := c.db().QueryRow(`WITH RECURSIVE up(id, d) AS (SELECT ?2, 0 UNION ALL
+			SELECT l.parent_id, up.d+1 FROM links l JOIN up ON l.id=up.id WHERE l.volume_id=?1 AND l.parent_id IS NOT NULL AND up.d<1000)
+			SELECT MAX(d) FROM up`, a.volumeID, id).Scan(&depth[i]); err != nil {
+			return nil, err
+		}
+	}
+	slices.SortStableFunc(order, func(x, y int) int { return cmp.Compare(depth[x], depth[y]) })
+	sorted := make([]string, len(ids))
+	for k, i := range order {
+		sorted[k] = ids[i]
+	}
+	body, err := json.Marshal(linkIDsReq{LinkIDs: sorted})
+	if err != nil {
+		return nil, err
+	}
+	c.r.Body = io.NopCloser(bytes.NewReader(body))
+	res, err := s.perLink(c, permAdmin, func(tx *sql.Tx, volumeID string, l *link) error {
 		if l.State != stateTrashed {
 			return errf(422, codeInvalidRequirements, "The item is not in the trash")
 		}
 		if _, err := activeFolder(tx, volumeID, l.ParentID.String); err != nil {
 			return err
+		}
+		// A folder further up still in the trash would hide the item: it
+		// would leave the trash without showing up anywhere.
+		for cur, depth := l.ParentID.String, 0; cur != "" && depth < 1000; depth++ {
+			var parent sql.NullString
+			var state int
+			if err := tx.QueryRow(`SELECT parent_id, state FROM links WHERE volume_id=? AND id=?`, volumeID, cur).Scan(&parent, &state); err != nil {
+				return err
+			}
+			if state == stateTrashed {
+				return errf(422, codeInvalidRequirements, "The parent folder is not available")
+			}
+			cur = parent.String
 		}
 		if err := nameConflict(tx, volumeID, l.ParentID.String, l.NameHash.String, l.ID); err != nil {
 			return err
@@ -1345,8 +1431,21 @@ func (s *Server) restoreLinks(c *ctx) (J, error) {
 		if err := addEvent(tx, volumeID, evUpdateMeta, l); err != nil {
 			return err
 		}
+		if err := notifySharedItemMembers(tx, volumeID, l.ID); err != nil {
+			return err
+		}
 		return linkActivity(tx, volumeID, c.userID, actRestore, l)
 	})
+	if err != nil {
+		return nil, err
+	}
+	done := res["Responses"].([]J)
+	inOrder := make([]J, len(done))
+	for k, i := range order {
+		inOrder[i] = done[k]
+	}
+	res["Responses"] = inOrder
+	return res, nil
 }
 
 // deleteTree permanently removes a link, its descendants and their revisions.
@@ -1423,14 +1522,35 @@ func (s *Server) removeOrphanBlocks() {
 }
 
 func (s *Server) deleteTrashedLinks(c *ctx) (J, error) {
-	return s.perLink(c, permAdmin, func(tx *sql.Tx, volumeID string, l *link) error {
+	// An item trashed before its folder is listed in the trash beside it, so
+	// both can be asked for at once. Deleting the folder deletes the item
+	// with it: when the item's turn comes it is gone, and it counts as
+	// deleted rather than as missing.
+	gone := map[string]bool{}
+	var below []string
+	return s.perLinkSettled(c, permAdmin, func(tx *sql.Tx, volumeID string, l *link) error {
 		if l.State != stateTrashed {
 			return errf(422, codeInvalidRequirements, "The item is not in the trash")
 		}
+		ids, err := descendants(tx, volumeID, l.ID)
+		if err != nil {
+			return err
+		}
+		below = ids
 		if err := deleteTree(tx, volumeID, l); err != nil {
 			return err
 		}
 		return linkActivity(tx, volumeID, c.userID, actDelete, l)
+	}, func(id string, err error) error {
+		switch {
+		case err == nil:
+			for _, x := range below {
+				gone[x] = true
+			}
+		case errors.Is(err, errNotFound) && gone[id]:
+			return nil
+		}
+		return err
 	})
 }
 
@@ -1553,7 +1673,25 @@ func (s *Server) latestEvent(c *ctx) (J, error) {
 // listEventsV1 is the older event route used by the Windows and Android
 // apps. It carries the full link in each event and numeric More and Refresh.
 func (s *Server) listEventsV1(c *ctx) (J, error) {
-	return s.legacyEvents(c, "")
+	res, err := s.legacyEvents(c, "")
+	if errors.Is(err, errNotFound) && wasInVolume(s.st.SystemQ("lost shared volume"), c.tenantID, c.userID, c.r.PathValue("volumeID")) {
+		// iOS drops a shared volume's event loop on 2011 (no membership
+		// left) and would keep polling it on 2501. The caller already had
+		// the volume's random ID, so naming the reason reveals nothing new.
+		return nil, errf(http.StatusUnprocessableEntity, codeNotAllowed, "You are no longer a member of any share in this volume")
+	}
+	return res, err
+}
+
+// wasInVolume reports whether an active volume with this ID is one the
+// caller may be told about: their own tenant's, or one they were invited to
+// or removed from (the activity log names them). Any other volume, such as
+// another organization's, counts as missing.
+func wasInVolume(q querier, tenant, userID, volumeID string) bool {
+	var n int
+	return q.QueryRow(`SELECT COUNT(*) FROM volumes v WHERE v.id=?1 AND v.state=1
+		AND (v.tenant_id=?2 OR EXISTS (SELECT 1 FROM activity a WHERE a.volume_id=?1 AND a.target_user=?3))`,
+		volumeID, tenant, userID).Scan(&n) == nil && n > 0
 }
 
 // legacyEvents serves the legacy volume and share event routes. With a share
