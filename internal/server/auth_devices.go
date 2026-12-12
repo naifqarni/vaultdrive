@@ -319,6 +319,11 @@ func (s *Server) askAdminForAuthDevice(c *ctx) (J, error) {
 		if err != nil {
 			return err
 		}
+		if on, err := adminDeviceApproval(tx, org.id); err != nil {
+			return err
+		} else if !on {
+			return errAdminDeviceApprovalOff
+		}
 		if _, err := tx.Exec(`UPDATE auth_devices SET state=? WHERE id=?`, authDevicePendingAdmin, d.id); err != nil {
 			return err
 		}
@@ -420,6 +425,9 @@ func (s *Server) pendingMemberAuthDevices(c *ctx) (J, error) {
 	}
 	if org.role != memberRoleAdmin {
 		return J{"MemberAuthDevices": out}, nil
+	}
+	if on, err := adminDeviceApproval(c.db(), org.id); err != nil || !on {
+		return J{"MemberAuthDevices": out}, err
 	}
 	rows, err := c.db().QueryContext(c.Context(), `SELECT m.id, `+prefixColumns("d", authDeviceColumns)+` FROM auth_devices d
 		JOIN org_members m ON m.user_id=d.user_id WHERE m.org_id=? AND d.state=? ORDER BY d.created, d.id`, org.id, authDevicePendingAdmin)
@@ -523,6 +531,11 @@ func (s *Server) resetMemberAuthDevice(c *ctx) (J, error) {
 	var userID, keep string
 	var mails []int64
 	err = s.st.TxContext(c.Context(), func(tx *sql.Tx) error {
+		if on, err := adminDeviceApproval(tx, org.id); err != nil {
+			return err
+		} else if !on {
+			return errf(http.StatusUnprocessableEntity, codeNotAllowed, "Your organization does not let administrators approve new devices")
+		}
 		mails = nil
 		d, memberID, err := memberDevice(tx, org, req.AuthDeviceID, c.r.PathValue("id"))
 		if err != nil {
@@ -706,6 +719,19 @@ func replaceUserKeys(tx *sql.Tx, userID string, keys []userKeyInput) error {
 	}
 	seen := map[string]bool{}
 	for _, k := range keys {
+		// The same key under a new passphrase, never another key: whoever
+		// sends these could otherwise swap a member's keys for their own.
+		var stored string
+		err := tx.QueryRow(`SELECT private_key FROM user_keys WHERE id=? AND user_id=?`, k.ID, userID).Scan(&stored)
+		if errors.Is(err, sql.ErrNoRows) {
+			return errf(http.StatusUnprocessableEntity, codeNotExists, "Unknown key "+k.ID)
+		}
+		if err != nil {
+			return err
+		}
+		if err := sameKey(k.PrivateKey, stored); err != nil {
+			return err
+		}
 		res, err := tx.Exec(`UPDATE user_keys SET private_key=?, key_version=? WHERE id=? AND user_id=?`, k.PrivateKey, armoredKeyVersion(k.PrivateKey), k.ID, userID)
 		if err != nil {
 			return err

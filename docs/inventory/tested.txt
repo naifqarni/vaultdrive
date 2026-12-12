@@ -1,5 +1,7 @@
 ADMIN DELETE /api/license
+ADMIN DELETE /api/mail/{id}
 ADMIN DELETE /api/organizations/{id}
+ADMIN DELETE /api/organizations/{id}/deletion
 ADMIN DELETE /api/organizations/{id}/domain
 ADMIN DELETE /api/organizations/{id}/license
 ADMIN DELETE /api/organizations/{id}/networks
@@ -11,12 +13,14 @@ ADMIN DELETE /api/users/{id}
 ADMIN GET /api/audit
 ADMIN GET /api/domains
 ADMIN GET /api/license
+ADMIN GET /api/mail
 ADMIN GET /api/me
 ADMIN GET /api/operator-log
 ADMIN GET /api/operator-log/verify
 ADMIN GET /api/operators
 ADMIN GET /api/organizations
 ADMIN GET /api/organizations/{id}/domain
+ADMIN GET /api/organizations/{id}/export
 ADMIN GET /api/organizations/{id}/networks
 ADMIN GET /api/organizations/{id}/realm
 ADMIN GET /api/organizations/{id}/sso
@@ -35,15 +39,18 @@ ADMIN POST /api/enroll
 ADMIN POST /api/enroll/confirm
 ADMIN POST /api/login
 ADMIN POST /api/logout
+ADMIN POST /api/mail/{id}/retry
 ADMIN POST /api/operators
 ADMIN POST /api/operators/{id}/disable
 ADMIN POST /api/operators/{id}/enable
 ADMIN POST /api/operators/{id}/reset
 ADMIN POST /api/organizations
+ADMIN POST /api/organizations/{id}/deletion
 ADMIN POST /api/organizations/{id}/domain/check
 ADMIN POST /api/organizations/{id}/invite
 ADMIN POST /api/organizations/{id}/realm
 ADMIN POST /api/organizations/{id}/realm/admin
+ADMIN POST /api/organizations/{id}/realm/attach
 ADMIN POST /api/organizations/{id}/realm/sync
 ADMIN POST /api/organizations/{id}/suspend
 ADMIN POST /api/organizations/{id}/unsuspend
@@ -221,6 +228,7 @@ GET /core/v4/members/{id}/addresses
 GET /core/v4/members/{id}/sessions
 GET /core/v4/members/{id}/{deviceId}
 GET /core/v4/organizations
+GET /core/v4/organizations/device-approval
 GET /core/v4/organizations/guests
 GET /core/v4/organizations/keys
 GET /core/v4/organizations/keys/backup
@@ -675,6 +683,7 @@ PUT /core/v4/members/{id}/privatize
 PUT /core/v4/members/{id}/quota
 PUT /core/v4/members/{id}/role
 PUT /core/v4/members/{id}/vpn
+PUT /core/v4/organizations/device-approval
 PUT /core/v4/organizations/keys
 PUT /core/v4/organizations/keys/activate
 PUT /core/v4/organizations/keys/signature

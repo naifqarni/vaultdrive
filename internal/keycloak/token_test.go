@@ -63,3 +63,19 @@ func TestTokenAfterNewRealm(t *testing.T) {
 		t.Fatalf("tries: %d", tokens-before)
 	}
 }
+
+// A token too big for a request (431) says what to change.
+func TestOversizedToken(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "/token") {
+			fmt.Fprint(w, `{"access_token":"t","expires_in":300}`)
+			return
+		}
+		w.WriteHeader(http.StatusRequestHeaderFieldsTooLarge)
+	}))
+	defer srv.Close()
+	c := &Client{URL: srv.URL, ClientID: "vaultdrive-admin", Secret: "s"}
+	if _, err := c.Users(context.Background(), "acme"); err == nil || !strings.Contains(err.Error(), `remove the "roles" client scope from the vaultdrive-admin client`) {
+		t.Fatalf("431: %v", err)
+	}
+}

@@ -44,6 +44,7 @@ var errTeamReadOnly = errf(http.StatusUnprocessableEntity, codeNotAllowed,
 type contactGroup struct {
 	ID, OwnerID string
 	Team        bool
+	Realm       bool // made from a group of the organization's realm (org_realm_groups.go)
 }
 
 // colleagues maps the user IDs of the other enabled, unsuspended members of
@@ -73,8 +74,8 @@ func colleagues(q querier, userID string) (map[string]string, error) {
 // visibleGroups lists the contact groups userID sees: their own, and the
 // teams of colleagues that hold one of userID's addresses.
 func visibleGroups(q querier, userID string) ([]contactGroup, error) {
-	rows, err := q.Query(`SELECT id, user_id, team FROM labels WHERE type=2 AND user_id=?
-		UNION SELECT l.id, l.user_id, l.team FROM labels l
+	rows, err := q.Query(`SELECT id, user_id, team, realm_group<>'' FROM labels WHERE type=2 AND user_id=?
+		UNION SELECT l.id, l.user_id, l.team, l.realm_group<>'' FROM labels l
 		WHERE l.type=2 AND l.team=1 AND l.user_id<>? AND EXISTS(SELECT 1 FROM contact_group_members g
 			JOIN addresses a ON a.email=g.email COLLATE NOCASE WHERE g.label_id=l.id AND a.user_id=?)`, userID, userID, userID)
 	if err != nil {
@@ -84,7 +85,7 @@ func visibleGroups(q querier, userID string) ([]contactGroup, error) {
 	for rows.Next() {
 		var g contactGroup
 		var team int
-		if err := rows.Scan(&g.ID, &g.OwnerID, &team); err != nil {
+		if err := rows.Scan(&g.ID, &g.OwnerID, &team, &g.Realm); err != nil {
 			rows.Close()
 			return nil, err
 		}
@@ -156,7 +157,12 @@ func groupLabels(q querier, userID string) (map[string][]string, error) {
 			for _, e := range col {
 				inOrg[e] = true
 			}
-			kept := []string{col[g.OwnerID]}
+			// A team made in Drive takes in its owner; a team from the
+			// realm holds exactly the realm group's members.
+			var kept []string
+			if !g.Realm {
+				kept = append(kept, col[g.OwnerID])
+			}
 			for _, m := range members {
 				if inOrg[m] {
 					kept = append(kept, m)
@@ -238,6 +244,9 @@ func manageGroup(q querier, userID, id string) (contactGroup, error) {
 	for _, g := range groups {
 		if g.ID != id {
 			continue
+		}
+		if g.Realm {
+			return contactGroup{}, errRealmManaged
 		}
 		if g.OwnerID == userID {
 			return g, nil

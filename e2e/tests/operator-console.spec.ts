@@ -246,8 +246,13 @@ test('c. Organizations: create with a web address and our sign-in, watermark, de
         await expect(signin.locator('.chip').first()).toHaveText('Not set up');
         await expect.poll(() => keycloakRealmExists(orgSlug), { message: 'the realm is still in Keycloak' }).toBe(false);
     }
+    // Deleting is scheduled: the organization is suspended for a grace period first. The
+    // operator can then delete it at once.
     await page.getByLabel(`Type ${orgName} to confirm`).fill(orgName);
-    await page.getByRole('button', { name: /^Delete with all/ }).click();
+    await page.getByRole('button', { name: /^Suspend and delete with all/ }).click();
+    await expect(page.getByRole('button', { name: 'Cancel deletion' })).toBeVisible();
+    await page.getByLabel(`Type ${orgName} to confirm`).fill(orgName);
+    await page.getByRole('button', { name: 'Delete now' }).click();
     await expect(page).toHaveURL(/#\/orgs$/);
     await page.getByRole('searchbox', { name: 'Search by name or ID' }).fill(orgName);
     await expect(page.locator('#page')).toContainText('No organizations yet');

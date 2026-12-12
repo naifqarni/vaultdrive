@@ -34,7 +34,11 @@ const edits = [
         '    const authTypeData = getInitialAuthTypeData(state);\n',
         `    // ${marker} on an organization's own address (web/scripts/org-signin.mjs).
     useEffect(() => {
-        if (state || new URLSearchParams(window.location.search).has('password') || sessionStorage.getItem('vd-org-sso')) {
+        // A sign-in already under way (an address, a method or a provider's answer handed over by
+        // another page) is left alone; the redirect from / to /login only carries where to go
+        // afterwards ({ from }), which is no reason to skip the company sign-in.
+        const busy = state && (state.username || state.authTypeData || state.externalSSO);
+        if (busy || new URLSearchParams(window.location.search).has('password') || sessionStorage.getItem('vd-org-sso')) {
             return;
         }
         fetch('/api/auth/sso/org?check=1', { credentials: 'same-origin' })
