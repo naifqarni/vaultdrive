@@ -41,9 +41,10 @@ const edits = [
         // afterwards ({ from }), which is no reason to skip the company sign-in.
         const busy = state && (state.username || state.authTypeData || state.externalSSO);
         if (new URLSearchParams(window.location.search).has('password')) {
-            // The owner's password page: remembered in this browser, so the web proxy
-            // (web/Caddyfile, org_signin) stops sending this address to the provider.
-            document.cookie = 'vd-password=1; path=/; max-age=31536000; secure; samesite=lax';
+            // The owner's password page: remembered until the browser closes, so the web proxy
+            // (web/Caddyfile, org_signin) stops sending this address to the provider meanwhile.
+            // A session cookie, so the company sign-in comes back on its own afterwards.
+            document.cookie = 'vd-password=1; path=/; secure; samesite=lax';
             return;
         }
         if (busy || /(^|; )vd-password=1/.test(document.cookie) || sessionStorage.getItem('vd-org-sso')) {

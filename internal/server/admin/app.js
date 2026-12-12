@@ -1317,12 +1317,15 @@ function showOnce(box, title, secret, note) {
     el("div", {}, el("button", { class: "small", onclick: () => box.replaceChildren() }, t("Done")))));
 }
 
-async function operatorsPage(page) {
+// shown: a secret to show once on the page as it is drawn again after the change that made it
+// ({ box: "code" | "token", title, secret, note }). Shown in the boxes of the new page: the
+// ones of the page before are no longer on screen.
+async function operatorsPage(page, shown) {
   setPage("operators", t("Operators"));
   const me = await api("GET", "api/me");
   const res = await api("GET", "api/operators");
   const codeBox = el("div", {}), tokenBox = el("div", {});
-  const reload = () => operatorsPage(page);
+  const reload = (next) => operatorsPage(page, next);
   const status = (o) => o.Status === "active" ? chip(t("Active"), "ok")
     : o.Status === "pending" ? chip(o.SetupExpires ? t("Waiting for setup until {when}", { when: when(o.SetupExpires) }) : t("Waiting for setup"), "warn")
     : chip(t("Disabled"), "bad");
@@ -1351,9 +1354,8 @@ async function operatorsPage(page) {
   const newName = el("input", { placeholder: t("name, such as alice"), autocapitalize: "none", spellcheck: "false", required: true, "aria-label": t("Operator name") });
   const addForm = el("form", { class: "row", onsubmit: (ev) => { ev.preventDefault(); run(async () => {
     const r = await api("POST", "api/operators", { Name: newName.value });
-    await reload();
-    showOnce(codeBox, t("Setup code for {name}:", { name: r.Name }), r.SetupCode,
-      t("Give it to them. It works once, until {when}: they open this panel, choose Set up an account, and add an authenticator app.", { when: when(r.Expires) }));
+    await reload({ box: "code", title: t("Setup code for {name}:", { name: r.Name }), secret: r.SetupCode,
+      note: t("Give it to them. It works once, until {when}: they open this panel, choose Set up an account, and add an authenticator app.", { when: when(r.Expires) }) });
   }); } }, newName, el("button", { type: "submit", class: "primary" }, t("Add operator")));
 
   const tokens = await api("GET", "api/tokens");
@@ -1368,8 +1370,8 @@ async function operatorsPage(page) {
   days.style.width = "80px";
   const tokenForm = el("form", { class: "row", onsubmit: (ev) => { ev.preventDefault(); run(async () => {
     const r = await api("POST", "api/tokens", { Label: label.value, Days: Number(days.value) || 90 });
-    await reload();
-    showOnce(tokenBox, t("Your new API token:"), r.Token, t("It is shown once. It works until {date}.", { date: date(r.Expires) }));
+    await reload({ box: "token", title: t("Your new API token:"), secret: r.Token,
+      note: t("It is shown once. It works until {date}.", { date: date(r.Expires) }) });
   }); } }, label, days, el("button", { type: "submit", class: "primary" }, t("Make token")));
 
   const table = (head, body, emptyText) => body.length ? el("table", {}, el("thead", {}, el("tr", {}, head.map(([h, c]) => el("th", c ? { class: c } : {}, h)))), el("tbody", {}, body))
@@ -1383,6 +1385,11 @@ async function operatorsPage(page) {
       el("p", { class: "muted" }, t("Scripts send a token as Authorization: Bearer … and act as you. A token can use the API, but cannot add operators or make tokens.")),
       table([[t("Token")], [t("Created"), "wide"], [t("Expires")], [t("Last used"), "wide"], [""]], tokenRows, t("No tokens")),
       tokenForm, tokenBox)));
+  if (shown) {
+    const box = shown.box === "code" ? codeBox : tokenBox;
+    showOnce(box, shown.title, shown.secret, shown.note);
+    box.scrollIntoView({ block: "nearest" });
+  }
 }
 
 // ---- Operator log --------------------------------------------------------
