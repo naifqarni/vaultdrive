@@ -37,7 +37,7 @@ func redactSubject(kind, subject string) string {
 // mailStates names the outbox states for the panel, and back.
 var mailStates = map[int]string{mailWaiting: "waiting", mailSent: "sent", mailGaveUp: "failed"}
 
-func (a *adminAPI) mailRoutes(mux *http.ServeMux) {
+func (a *adminAPI) mailRoutes(mux *adminMux) {
 	a.handle(mux, "GET /api/mail", a.mailList)
 	a.handle(mux, "POST /api/mail/{id}/retry", a.mailRetry)
 	a.handle(mux, "DELETE /api/mail/{id}", a.mailDiscard)

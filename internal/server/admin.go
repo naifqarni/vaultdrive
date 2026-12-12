@@ -99,7 +99,7 @@ func (s *Server) AdminHandler(token string) (http.Handler, error) {
 	if err != nil {
 		return nil, err
 	}
-	mux := http.NewServeMux()
+	mux := &adminMux{ServeMux: http.NewServeMux()}
 	files := http.FileServer(http.FS(static))
 	mux.Handle("GET /{$}", files)
 	mux.Handle("GET /app.js", files)
@@ -137,6 +137,7 @@ func (s *Server) AdminHandler(token string) (http.Handler, error) {
 	a.handle(mux, "PUT /api/signup", a.setSignup)
 	a.handle(mux, "POST /api/signup/invites", a.addInvite)
 	a.handle(mux, "DELETE /api/signup/invites/{pattern}", a.removeInvite)
+	s.adminPatterns = mux.patterns
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		h := w.Header()
 		h.Set("Content-Security-Policy", "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data:; font-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'")
@@ -144,8 +145,53 @@ func (s *Server) AdminHandler(token string) (http.Handler, error) {
 		h.Set("X-Content-Type-Options", "nosniff")
 		h.Set("Referrer-Policy", "no-referrer")
 		h.Set("Cache-Control", "no-store")
-		mux.ServeHTTP(w, r)
+		if s.OnSuccess == nil {
+			mux.ServeHTTP(w, r)
+			return
+		}
+		_, pattern := mux.Handler(r)
+		sw := &statusWriter{ResponseWriter: w}
+		mux.ServeHTTP(sw, r)
+		if pattern != "" && sw.status < 300 { // 0: nothing written, a 200
+			s.OnSuccess(AdminRoutePrefix + pattern)
+		}
 	}), nil
+}
+
+// AdminRoutePrefix marks an operator console route in Routes, AdminRoutes and
+// the patterns given to OnSuccess, apart from the client API on the main port.
+const AdminRoutePrefix = "ADMIN "
+
+// adminMux is the operator console's router. It remembers every pattern so
+// that the coverage report can list the console's routes.
+type adminMux struct {
+	*http.ServeMux
+	patterns []string
+}
+
+func (m *adminMux) Handle(pattern string, h http.Handler) {
+	m.patterns = append(m.patterns, pattern)
+	m.ServeMux.Handle(pattern, h)
+}
+
+func (m *adminMux) HandleFunc(pattern string, h func(http.ResponseWriter, *http.Request)) {
+	m.patterns = append(m.patterns, pattern)
+	m.ServeMux.HandleFunc(pattern, h)
+}
+
+// AdminRoutes lists the operator console's API routes, each prefixed with
+// AdminRoutePrefix. The static files of the console are left out.
+func (s *Server) AdminRoutes() ([]string, error) {
+	if _, err := s.AdminHandler(""); err != nil {
+		return nil, err
+	}
+	var out []string
+	for _, p := range s.adminPatterns {
+		if strings.Contains(p, " /api/") {
+			out = append(out, AdminRoutePrefix+p)
+		}
+	}
+	return out, nil
 }
 
 type adminAPI struct {
@@ -159,7 +205,7 @@ type adminAPI struct {
 type adminHandler func(r *http.Request) (any, error)
 
 // handle registers an API route that needs a signed-in operator.
-func (a *adminAPI) handle(mux *http.ServeMux, pattern string, h adminHandler) {
+func (a *adminAPI) handle(mux *adminMux, pattern string, h adminHandler) {
 	mux.HandleFunc(pattern, func(w http.ResponseWriter, r *http.Request) {
 		op, msg := a.authorize(r)
 		if op == nil {

@@ -247,7 +247,15 @@ func (s *Server) ssoRoutes() {
 func (s *Server) rawRoute(pattern string, h func(c *ctx)) {
 	s.routes = append(s.routes, pattern)
 	s.mux.HandleFunc(pattern, func(w http.ResponseWriter, r *http.Request) {
-		h(&ctx{s: s, w: w, r: r})
+		if s.OnSuccess == nil {
+			h(&ctx{s: s, w: w, r: r})
+			return
+		}
+		sw := &statusWriter{ResponseWriter: w}
+		h(&ctx{s: s, w: sw, r: r})
+		if sw.status < 400 {
+			s.OnSuccess(pattern)
+		}
 	})
 }
 
