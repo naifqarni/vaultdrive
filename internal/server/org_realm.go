@@ -320,12 +320,7 @@ func (a *adminAPI) createOrgRealm(r *http.Request) (any, error) {
 		"TemporaryPassword": password, "TwoFactor": twoFactor, "RequireSingleSignOn": required, "EmailDomain": domain}, nil
 }
 
-// orgRealmName is the realm made for, or attached to, an organization.
-func (a *adminAPI) orgRealmName(r *http.Request) (string, string, error) {
-	id, realm, _, err := a.orgRealmInfo(r)
-	return id, realm, err
-}
-
+// orgRealmInfo is the realm made for, or attached to, an organization.
 func (a *adminAPI) orgRealmInfo(r *http.Request) (id, realm string, attached bool, err error) {
 	id = r.PathValue("id")
 	err = a.s.st.DB.QueryRowContext(r.Context(), `SELECT realm, attached FROM org_realms WHERE org_id=?`, id).Scan(&realm, &attached)
