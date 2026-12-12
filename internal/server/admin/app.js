@@ -5,7 +5,8 @@
 // #/signup. Texts go through t(), in English or Arabic.
 
 const $ = (id) => document.getElementById(id);
-const state = { users: { offset: 0, q: "" }, orgs: { offset: 0, q: "" }, audit: { offset: 0, q: "" }, openUser: null, overview: null };
+const publicPaths = ["api/login", "api/bootstrap", "api/enroll", "api/enroll/confirm", "api/state"];
+const state = { oplog: { offset: 0, q: "" }, setupCode: "", users: { offset: 0, q: "" }, orgs: { offset: 0, q: "" }, audit: { offset: 0, q: "" }, openUser: null, overview: null };
 
 // ---- Language and theme ----------------------------------------------------
 
@@ -260,7 +261,6 @@ function applyPrefs() {
     if (!n.dataset.en) n.dataset.en = n.textContent;
     n.textContent = t(n.dataset.en);
   }
-  $("token").placeholder = "";
   for (const box of [$("prefs"), $("signin-prefs")]) fill(box, ...prefControls());
 }
 
@@ -284,7 +284,7 @@ async function api(method, path, body) {
   }
   const res = await fetch(path, opts);
   const data = await res.json().catch(() => ({}));
-  if (res.status === 401 && path !== "api/login") {
+  if (res.status === 401 && !publicPaths.includes(path)) {
     showSignin();
     throw new Error("Signed out");
   }
@@ -341,6 +341,8 @@ const icons = {
   users: "M16 19v-1a4 4 0 0 0-4-4H7a4 4 0 0 0-4 4v1|M9.5 10a3.5 3.5 0 1 0 0-7a3.5 3.5 0 0 0 0 7|M21 19v-1a4 4 0 0 0-3-3.9|M15 3.1a3.5 3.5 0 0 1 0 6.8",
   audit: "M9 4h6|M8 4H6a1 1 0 0 0-1 1v15a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V5a1 1 0 0 0-1-1h-2|M8.5 11h7|M8.5 15h5",
   signup: "M15 19v-1a4 4 0 0 0-4-4H7a4 4 0 0 0-4 4v1|M9 10a3.5 3.5 0 1 0 0-7a3.5 3.5 0 0 0 0 7|M19 8v6|M16 11h6",
+  operators: "M12 3l7 3v5c0 4.5-3 8.5-7 10c-4-1.5-7-5.5-7-10V6z|M9.5 12l2 2l3.5-4",
+  oplog: "M12 8v4l2.5 2.5|M12 21a9 9 0 1 0 0-18a9 9 0 0 0 0 18",
 };
 
 const GiB = 1024 ** 3;
@@ -419,24 +421,89 @@ function pager(res, st, reload) {
 
 const pages = [
   ["overview", "Overview"], ["orgs", "Organizations"], ["users", "Users"], ["audit", "Audit log"], ["signup", "Sign-up"],
+  ["operators", "Operators"], ["oplog", "Operator log"],
 ];
 
-function showSignin() {
+// The sign-in page has four forms: sign-in, the first operator from the
+// shared token, a setup code with a new password, and the authenticator app.
+const forms = ["signin-form", "bootstrap-form", "setup-form", "totp-form"];
+function showForm(id) {
+  for (const f of forms) $(f).hidden = f !== id;
+  for (const p of document.querySelectorAll("#signin .error")) p.textContent = "";
+  const first = $(id).querySelector("input");
+  if (first) first.focus();
+}
+
+async function showSignin() {
   $("app").hidden = true;
   $("signin").hidden = false;
-  $("token").focus();
+  showForm("signin-form");
+  const st = await api("GET", "api/state").catch(() => ({}));
+  $("to-bootstrap").hidden = !st.Bootstrap;
+  $("no-operators").hidden = st.Operators !== false || st.Bootstrap;
 }
+
+const formError = (id, e) => { $(id).textContent = e.message; };
 
 $("signin-form").addEventListener("submit", async (ev) => {
   ev.preventDefault();
   $("signin-error").textContent = "";
   try {
-    await api("POST", "api/login", { Token: $("token").value });
-    $("token").value = "";
+    await api("POST", "api/login", { Name: $("op-name").value, Password: $("op-password").value, Code: $("op-code").value });
+    $("op-password").value = "";
+    $("op-code").value = "";
     start();
   } catch (e) {
-    $("signin-error").textContent = e.message;
+    $("op-code").value = "";
+    formError("signin-error", e);
   }
+});
+
+$("to-setup").addEventListener("click", () => showForm("setup-form"));
+$("to-bootstrap").addEventListener("click", () => showForm("bootstrap-form"));
+for (const b of document.querySelectorAll("#signin .back")) b.addEventListener("click", () => showSignin());
+
+$("bootstrap-form").addEventListener("submit", async (ev) => {
+  ev.preventDefault();
+  try {
+    const res = await api("POST", "api/bootstrap", { Token: $("bs-token").value, Name: $("bs-name").value });
+    $("bs-token").value = "";
+    showForm("setup-form");
+    $("su-code").value = res.SetupCode;
+    $("su-password").focus();
+  } catch (e) { formError("bootstrap-error", e); }
+});
+
+$("setup-form").addEventListener("submit", async (ev) => {
+  ev.preventDefault();
+  if ($("su-password").value !== $("su-password2").value) {
+    $("setup-error").textContent = t("The two passwords are not the same");
+    return;
+  }
+  try {
+    const res = await api("POST", "api/enroll", { SetupCode: $("su-code").value, Password: $("su-password").value });
+    state.setupCode = $("su-code").value;
+    $("su-password").value = $("su-password2").value = "";
+    showForm("totp-form");
+    $("totp-name").textContent = res.Name;
+    $("totp-secret").textContent = res.Secret.replace(/(.{4})/g, "$1 ").trim();
+    $("totp-uri").textContent = res.URI;
+    $("op-name").value = res.Name;
+  } catch (e) { formError("setup-error", e); }
+});
+
+$("totp-form").addEventListener("submit", async (ev) => {
+  ev.preventDefault();
+  try {
+    await api("POST", "api/enroll/confirm", { SetupCode: state.setupCode, Code: $("totp-code").value });
+    state.setupCode = "";
+    $("totp-code").value = "";
+    $("su-code").value = "";
+    $("totp-secret").textContent = $("totp-uri").textContent = "";
+    await showSignin();
+    $("signin-error").textContent = t("Your account is ready. Sign in with it now.");
+    $("op-password").focus();
+  } catch (e) { formError("totp-error", e); }
 });
 
 $("signout").addEventListener("click", async () => {
@@ -447,6 +514,7 @@ $("signout").addEventListener("click", async () => {
 function start() {
   $("signin").hidden = true;
   $("app").hidden = false;
+  api("GET", "api/me").then((me) => { $("whoami").textContent = t("Signed in as {name}", { name: me.Name }); }, () => {});
   route();
 }
 
@@ -481,6 +549,8 @@ async function route() {
       case "users": await usersPage(page); break;
       case "audit": await auditPage(page); break;
       case "signup": await signupPage(page); break;
+      case "operators": await operatorsPage(page); break;
+      case "oplog": await oplogPage(page); break;
       default: await overviewPage(page);
     }
   });
@@ -1068,8 +1138,115 @@ async function signupPage(page) {
         : el("li", { class: "muted" }, t("No invitations"))))));
 }
 
+// ---- Operators and their API tokens ----------------------------------------
+
+function showOnce(box, title, secret, note) {
+  fill(box, el("div", { class: "callout" },
+    el("p", {}, title),
+    el("code", { class: "secret" }, secret),
+    el("p", { class: "sub" }, note),
+    el("div", {}, el("button", { class: "small", onclick: () => box.replaceChildren() }, t("Done")))));
+}
+
+async function operatorsPage(page) {
+  setPage("operators", t("Operators"));
+  const me = await api("GET", "api/me");
+  const res = await api("GET", "api/operators");
+  const codeBox = el("div", {}), tokenBox = el("div", {});
+  const reload = () => operatorsPage(page);
+  const status = (o) => o.Status === "active" ? chip(t("Active"), "ok")
+    : o.Status === "pending" ? chip(o.SetupExpires ? t("Waiting for setup until {when}", { when: when(o.SetupExpires) }) : t("Waiting for setup"), "warn")
+    : chip(t("Disabled"), "bad");
+  const rows = res.Operators.map((o) => {
+    let acts;
+    if (o.ID === me.ID) acts = el("span", { class: "sub" }, t("you"));
+    else {
+      const act = (label, path, confirmText, cls) => action(label, async () => {
+        if (confirmText && !window.confirm(confirmText)) return;
+        const r = await api("POST", "api/operators/" + encodeURIComponent(o.ID) + "/" + path);
+        await reload();
+        if (r.SetupCode) showOnce(codeBox, t("New setup code for {name}:", { name: o.Name }), r.SetupCode,
+          t("It works once, until {when}. Their old password, app, sessions and tokens no longer work.", { when: when(r.Expires) }));
+      }, cls || "ghost small");
+      acts = el("div", { class: "row" },
+        o.Status === "disabled" ? act(t("Enable"), "enable") : act(t("Disable"), "disable", t("Disable {name}? They are signed out and their tokens stop working.", { name: o.Name }), "danger small"),
+        act(t("Reset password and app"), "reset", t("Reset {name}? Their password and authenticator app stop working, and they get a new setup code.", { name: o.Name })));
+    }
+    return el("tr", {},
+      el("td", {}, o.Name, o.CreatedBy ? el("div", { class: "sub" }, t("added by {name}", { name: o.CreatedBy })) : null),
+      el("td", {}, status(o)),
+      el("td", { class: "wide sub" }, date(o.Created)),
+      el("td", { class: "wide sub" }, o.LastSignIn ? when(o.LastSignIn) : t("never")),
+      el("td", {}, acts));
+  });
+  const newName = el("input", { placeholder: t("name, such as alice"), autocapitalize: "none", spellcheck: "false", required: true, "aria-label": t("Operator name") });
+  const addForm = el("form", { class: "row", onsubmit: (ev) => { ev.preventDefault(); run(async () => {
+    const r = await api("POST", "api/operators", { Name: newName.value });
+    await reload();
+    showOnce(codeBox, t("Setup code for {name}:", { name: r.Name }), r.SetupCode,
+      t("Give it to them. It works once, until {when}: they open this panel, choose Set up an account, and add an authenticator app.", { when: when(r.Expires) }));
+  }); } }, newName, el("button", { type: "submit", class: "primary" }, t("Add operator")));
+
+  const tokens = await api("GET", "api/tokens");
+  const tokenRows = tokens.Tokens.map((tk) => el("tr", {},
+    el("td", {}, tk.Label || t("(no label)"), el("div", { class: "sub" }, tk.ID)),
+    el("td", { class: "wide sub" }, date(tk.Created)),
+    el("td", { class: "sub" }, date(tk.Expires)),
+    el("td", { class: "wide sub" }, tk.LastUsed ? when(tk.LastUsed) : t("never")),
+    el("td", {}, action(t("Revoke"), async () => { await api("DELETE", "api/tokens/" + encodeURIComponent(tk.ID)); await reload(); }, "danger small"))));
+  const label = el("input", { placeholder: t("label, such as backup script"), "aria-label": t("Label") });
+  const days = el("input", { type: "number", min: "1", max: "365", value: "90", title: t("Days"), "aria-label": t("Days") });
+  days.style.width = "80px";
+  const tokenForm = el("form", { class: "row", onsubmit: (ev) => { ev.preventDefault(); run(async () => {
+    const r = await api("POST", "api/tokens", { Label: label.value, Days: Number(days.value) || 90 });
+    await reload();
+    showOnce(tokenBox, t("Your new API token:"), r.Token, t("It is shown once. It works until {date}.", { date: date(r.Expires) }));
+  }); } }, label, days, el("button", { type: "submit", class: "primary" }, t("Make token")));
+
+  const table = (head, body, emptyText) => body.length ? el("table", {}, el("thead", {}, el("tr", {}, head.map(([h, c]) => el("th", c ? { class: c } : {}, h)))), el("tbody", {}, body))
+    : el("div", { class: "empty" }, emptyText);
+  fill(page, el("div", { class: "stack" },
+    card(t("Operators"), null,
+      el("p", { class: "muted" }, t("Everyone who runs this server has their own account, with a password and an authenticator app. What each of them does is in the operator log.")),
+      table([[t("Operator")], [t("Status")], [t("Created"), "wide"], [t("Last sign-in"), "wide"], [""]], rows, t("No operators")),
+      addForm, codeBox),
+    card(t("Your API tokens"), null,
+      el("p", { class: "muted" }, t("Scripts send a token as Authorization: Bearer … and act as you. A token can use the API, but cannot add operators or make tokens.")),
+      table([[t("Token")], [t("Created"), "wide"], [t("Expires")], [t("Last used"), "wide"], [""]], tokenRows, t("No tokens")),
+      tokenForm, tokenBox)));
+}
+
+// ---- Operator log --------------------------------------------------------
+
+async function oplogPage(page) {
+  setPage("oplog", t("Operator log"));
+  const search = el("input", { type: "search", placeholder: t("Search by operator, action or ID"), value: state.oplog.q, "aria-label": t("Search by operator, action or ID") });
+  const check = el("div", {}), holder = el("div", {});
+  search.addEventListener("input", debounce(() => { state.oplog = { offset: 0, q: search.value.trim() }; run(load); }, 250));
+  fill(page, el("section", { class: "card" }, el("div", { class: "toolbar" }, search), el("div", { class: "body" }, check), holder));
+  async function load() {
+    const q = new URLSearchParams({ offset: state.oplog.offset, q: state.oplog.q });
+    const [res, v] = await Promise.all([api("GET", "api/operator-log?" + q), api("GET", "api/operator-log/verify")]);
+    fill(check, el("div", { class: "callout " + (v.Intact ? "ok" : "bad") }, el("p", {}, v.Intact
+      ? t("Chain intact: {n} entries. Latest hash {hash}… (keep it elsewhere now and then to check later).", { n: v.Entries, hash: v.HeadHash.slice(0, 16) })
+      : t("The operator log does not check out: {problem}.", { problem: v.Problem }))));
+    const rows = res.Entries.map((e) => el("tr", {},
+      el("td", { class: "sub" }, String(e.Seq)),
+      el("td", { class: "sub" }, when(e.Time)),
+      el("td", {}, e.Operator),
+      el("td", {}, el("code", {}, e.Action)),
+      el("td", { class: "wide sub" }, (e.Target || "").replaceAll(",", ", ")),
+      el("td", { class: "wide sub" }, e.ClientIP)));
+    fill(holder, rows.length ? el("table", {},
+      el("thead", {}, el("tr", {}, el("th", {}, "#"), el("th", {}, t("When")), el("th", {}, t("Operator")), el("th", {}, t("Action")),
+        el("th", { class: "wide" }, t("Details")), el("th", { class: "wide" }, t("Address")))),
+      el("tbody", {}, rows)) : el("div", { class: "empty" }, t("No entries")), pager(res, state.oplog, load));
+  }
+  await load();
+}
+
 // ---- Start ----------------------------------------------------------------
 
 applyPrefs();
 // Signed in already (a cookie from earlier)?
-api("GET", "api/overview").then(start, () => showSignin());
+api("GET", "api/state").then((st) => (st.SignedIn ? start() : showSignin()), () => showSignin());
