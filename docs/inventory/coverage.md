@@ -42,8 +42,8 @@ Each client's route list is a `docs/inventory/<client>-api.txt` file. Routes are
 
 | Kind | Routes | Contract-tested | Refused on purpose |
 |---|---:|---:|---:|
-| Extensions on the client API (chat, activity, favorites, SCIM, SSO, ...) | 152 | 151 (99%) | 1 |
-| Operator console API (admin port) | 57 | 57 (100%) | 0 |
+| Extensions on the client API (chat, activity, favorites, SCIM, SSO, ...) | 156 | 155 (99%) | 1 |
+| Operator console API (admin port) | 64 | 64 (100%) | 0 |
 
 ## All routes
 
@@ -687,6 +687,8 @@ Routes the server implements that no client inventory lists.
 | `GET /core/v4/events/{id}` | yes | – |
 | `GET /core/v4/groups/members/internal` | yes | – |
 | `GET /core/v4/groups` | yes | – |
+| `PUT /core/v4/keys/signedkeylists/signature` | yes | – |
+| `POST /core/v4/keys/signedkeylists` | yes | – |
 | `DELETE /core/v4/logs/auth` | yes | – |
 | `GET /core/v4/logs/auth` | yes | – |
 | `PUT /core/v4/members/{id}/2fa-grace` | yes | – |
@@ -695,6 +697,8 @@ Routes the server implements that no client inventory lists.
 | `DELETE /core/v4/members/{id}/sessions/{uid}` | yes | – |
 | `GET /core/v4/members/{id}/sessions` | yes | – |
 | `GET /core/v4/members/{id}/{deviceId}` | yes | – |
+| `GET /core/v4/organizations/device-approval` | yes | – |
+| `PUT /core/v4/organizations/device-approval` | yes | – |
 | `DELETE /core/v4/organizations/guests/{guestID}` | yes | – |
 | `GET /core/v4/organizations/guests` | yes | – |
 | `DELETE /core/v4/organizations/legal-holds/{holdID}` | yes | – |
@@ -822,6 +826,9 @@ Routes the server implements that no client inventory lists.
 | `PUT /api/license` | yes | – |
 | `POST /api/login` | yes | – |
 | `POST /api/logout` | yes | – |
+| `POST /api/mail/{id}/retry` | yes | – |
+| `DELETE /api/mail/{id}` | yes | – |
+| `GET /api/mail` | yes | – |
 | `GET /api/me` | yes | – |
 | `GET /api/operator-log/verify` | yes | – |
 | `GET /api/operator-log` | yes | – |
@@ -830,16 +837,20 @@ Routes the server implements that no client inventory lists.
 | `POST /api/operators/{id}/reset` | yes | – |
 | `GET /api/operators` | yes | – |
 | `POST /api/operators` | yes | – |
+| `DELETE /api/organizations/{id}/deletion` | yes | – |
+| `POST /api/organizations/{id}/deletion` | yes | – |
 | `POST /api/organizations/{id}/domain/check` | yes | – |
 | `DELETE /api/organizations/{id}/domain` | yes | – |
 | `GET /api/organizations/{id}/domain` | yes | – |
 | `PUT /api/organizations/{id}/domain` | yes | – |
+| `GET /api/organizations/{id}/export` | yes | – |
 | `POST /api/organizations/{id}/invite` | yes | – |
 | `DELETE /api/organizations/{id}/license` | yes | – |
 | `PUT /api/organizations/{id}/limits` | yes | – |
 | `DELETE /api/organizations/{id}/networks` | yes | – |
 | `GET /api/organizations/{id}/networks` | yes | – |
 | `POST /api/organizations/{id}/realm/admin` | yes | – |
+| `POST /api/organizations/{id}/realm/attach` | yes | – |
 | `POST /api/organizations/{id}/realm/sync` | yes | – |
 | `DELETE /api/organizations/{id}/realm` | yes | – |
 | `GET /api/organizations/{id}/realm` | yes | – |
