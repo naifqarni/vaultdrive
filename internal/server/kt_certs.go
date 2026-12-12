@@ -82,6 +82,9 @@ const (
 	// Encrypt allows 50 per registered domain a week; an epoch every 8 hours
 	// needs 21, and the rest is left for the domain's other certificates.
 	ktWeeklyCap = 30
+	// ktReuseFor is how long a certificate got for an epoch that was not
+	// written may be used for it again.
+	ktReuseFor = time.Hour
 )
 
 var ktIssuers = map[string]struct {
@@ -222,12 +225,13 @@ func (k *ktCerts) certify(ctx context.Context, epoch int64, chainHash string) (k
 		return ktEpochCert{}, errors.New("kt: bad chain hash")
 	}
 	db := k.s.st.With(ctx)
-	// A certificate got for this very epoch and tree before (its epoch was
-	// not written in the end) is used again while it is valid.
+	// A certificate got for this very epoch and tree within the last hour
+	// (its epoch was not written in the end) is used again.
 	var c ktEpochCert
 	var notBefore, notAfter int64
 	err := db.QueryRow(`SELECT certificate, certificate_issuer, certificate_time, not_before, not_after, domain FROM kt_issued
-		WHERE epoch_id=? AND chain_hash=? AND domain=?`, epoch, chainHash, k.domain).
+		WHERE epoch_id=? AND chain_hash=? AND domain=? AND certificate<>'' AND issued_at>? ORDER BY issued_at DESC LIMIT 1`,
+		epoch, chainHash, k.domain, k.s.now().Add(-ktReuseFor).Unix()).
 		Scan(&c.pem, &c.issuer, &c.certTime, &notBefore, &notAfter, &c.domain)
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
@@ -250,14 +254,21 @@ func (k *ktCerts) certify(ctx context.Context, epoch int64, chainHash string) (k
 			return ktEpochCert{}, err
 		}
 		c = ktEpochCert{issuer: k.issuer, certTime: k.s.now().Unix(), domain: k.domain}
+		// Counted before it is asked for, so that one got but not
+		// recorded (a crash, a failed write) still counts.
+		id := store.NewID()
+		if _, err := db.Exec(`INSERT INTO kt_issued(id, epoch_id, chain_hash, certificate, certificate_issuer, certificate_time,
+			not_before, not_after, domain, issued_at) VALUES(?,?,?,'',?,?,0,0,?,?)`,
+			id, epoch, chainHash, c.issuer, c.certTime, c.domain, c.certTime); err != nil {
+			return ktEpochCert{}, err
+		}
 		chain, leaf, err := k.issue(ctx, k.names(epoch, chainHash, c.certTime))
 		if err != nil {
 			return ktEpochCert{}, fmt.Errorf("kt: certificate of epoch %d: %w", epoch, err)
 		}
 		c.pem, notBefore, notAfter = chain, leaf.NotBefore.Unix(), leaf.NotAfter.Unix()
-		if _, err := db.Exec(`INSERT INTO kt_issued(epoch_id, chain_hash, certificate, certificate_issuer, certificate_time,
-			not_before, not_after, domain, issued_at) VALUES(?,?,?,?,?,?,?,?,?)`,
-			epoch, chainHash, c.pem, c.issuer, c.certTime, notBefore, notAfter, c.domain, k.s.now().Unix()); err != nil {
+		if _, err := db.Exec(`UPDATE kt_issued SET certificate=?, not_before=?, not_after=? WHERE id=?`,
+			c.pem, notBefore, notAfter, id); err != nil {
 			return ktEpochCert{}, err
 		}
 	case err != nil:
@@ -281,7 +292,13 @@ func (k *ktCerts) certify(ctx context.Context, epoch int64, chainHash string) (k
 // the epoch to the other server.
 func (k *ktCerts) stillHeld(tx *sql.Tx) error {
 	var holder string
-	if err := tx.QueryRow(`SELECT holder FROM kt_lease WHERE id=1`).Scan(&holder); err != nil && !errors.Is(err, sql.ErrNoRows) {
+	q := `SELECT holder FROM kt_lease WHERE id=1`
+	if k.s.st.Dialect == "postgres" {
+		// Held until the commit, so the lease cannot change hands between
+		// this check and the write.
+		q += ` FOR UPDATE`
+	}
+	if err := tx.QueryRow(q).Scan(&holder); err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return err
 	}
 	if holder != k.holder {

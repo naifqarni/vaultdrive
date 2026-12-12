@@ -264,14 +264,45 @@ func TestKeyTransparencyCertificates(t *testing.T) {
 	if err := st.DB.QueryRow(`SELECT COUNT(*) FROM signed_key_lists WHERE address_id=?`, addrID).Scan(&n); err != nil || n != 0 {
 		t.Fatalf("the list was not deleted during issuance: %d %v", n, err)
 	}
-	if err := st.DB.QueryRow(`SELECT COUNT(*) FROM kt_issued`).Scan(&n); err != nil || n != 4 {
+	// Four epochs, and the try while the authority was down: a certificate
+	// asked for counts against the weekly limit even when none came.
+	if err := st.DB.QueryRow(`SELECT COUNT(*) FROM kt_issued`).Scan(&n); err != nil || n != 5 {
 		t.Fatalf("certificates got: %d %v", n, err)
 	}
 
+	// The lease changes hands while the certificate is being got: the epoch
+	// is left to the other server, and the next try (once the lease runs
+	// out) uses the same certificate rather than asking for another.
+	var once2 sync.Once
+	a.mu.Lock()
+	a.before = func(r *http.Request) {
+		if strings.Contains(r.URL.Path, "finalize") {
+			once2.Do(func() {
+				if _, err := st.DB.Exec(`UPDATE kt_lease SET holder='other', expires=?`, time.Now().Add(-time.Minute).Unix()); err != nil {
+					t.Error(err)
+				}
+			})
+		}
+	}
+	a.mu.Unlock()
+	if _, err := srv.KTEpoch(ctx); err == nil {
+		t.Fatal("epoch written under another's lease")
+	}
+	if e := c.ok("GET", "/kt/epochs", nil); e["Total"] != 4.0 {
+		t.Fatalf("epochs: %v", e["Total"])
+	}
+	if id, err := srv.KTEpoch(ctx); err != nil || id != 5 {
+		t.Fatalf("epoch after losing the lease: %d %v", id, err)
+	}
+	checkEpochCert(t, a, c.ok("GET", "/kt/epochs/5", nil))
+	if err := st.DB.QueryRow(`SELECT COUNT(*) FROM kt_issued`).Scan(&n); err != nil || n != 6 {
+		t.Fatalf("certificates asked for after a reuse: %d %v", n, err)
+	}
+
 	// Near the weekly limit the server stops asking.
-	for i := 0; i < 26; i++ {
-		if _, err := st.DB.Exec(`INSERT INTO kt_issued(epoch_id, chain_hash, certificate, certificate_issuer, certificate_time,
-			not_before, not_after, domain, issued_at) VALUES(?,'x','',0,0,0,0,'',?)`, 1000+i, time.Now().Unix()); err != nil {
+	for i := 0; i < 24; i++ {
+		if _, err := st.DB.Exec(`INSERT INTO kt_issued(id, epoch_id, chain_hash, certificate, certificate_issuer, certificate_time,
+			not_before, not_after, domain, issued_at) VALUES(?,?,'x','',0,0,0,0,'',?)`, fmt.Sprint("cap", i), 1000+i, time.Now().Unix()); err != nil {
 			t.Fatal(err)
 		}
 	}

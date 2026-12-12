@@ -216,8 +216,13 @@ How it is got:
   renewed just before the certificate is asked for) to make an epoch, so
   that only one asks for a certificate; the transaction that writes the
   epoch checks that the lease is still this server's.
-- Every certificate got is kept (`kt_issued`), so a retry of the same epoch
-  and tree uses it again rather than asking for another.
+- Every certificate asked for is recorded first (`kt_issued`), so it counts
+  against the weekly limit even if the server stops before storing it, and
+  a retry of the same epoch and tree within the hour uses it again rather
+  than asking for another.
+- The epoch's new holders of canonical addresses (`kt_identities`) are
+  written before the certificate is asked for, so an address made meanwhile
+  with the same canonical form is refused rather than shut out of the tree.
 - What users do while the certificate is being got does not undo the epoch:
   a list whose address is deleted meanwhile keeps its leaf, as a deleted
   address's leaves always do. Otherwise anyone could make the server burn

@@ -235,6 +235,7 @@ func (s *Server) KTEpoch(ctx context.Context) (int64, error) {
 	}
 	var adds []include
 	claims := map[string]string{} // VRF prefix -> address, new holders
+	claimEmails := map[string]string{}
 	outputs := map[string][]byte{}
 	held := map[string]bool{}
 	for _, p := range pending {
@@ -256,6 +257,7 @@ func (s *Server) KTEpoch(ctx context.Context) (int64, error) {
 						holder = c
 					} else {
 						claims[prefix], holder = p.addressID, p.addressID
+						claimEmails[prefix] = p.email
 					}
 				case err != nil:
 					return 0, err
@@ -309,6 +311,15 @@ func (s *Server) KTEpoch(ctx context.Context) (int64, error) {
 	chain := sha256.Sum256(append(prev, root[:]...))
 	chainHex := hex.EncodeToString(chain[:])
 
+	// The new holders are written now, before the certificate is got, so
+	// that an address made meanwhile with the same canonical form (after
+	// its holder was deleted) is refused instead of being shut out of the
+	// tree later. A holder whose address is gone by now starts the build
+	// over, before any certificate is spent.
+	if err := s.ktClaim(ctx, next, claims, claimEmails); err != nil {
+		return 0, err
+	}
+
 	// The epoch's certificate, got before the epoch is written: an epoch
 	// is published with its certificate or not at all.
 	cert := ktEpochCert{claimedMS: s.now().UnixMilli()}
@@ -331,9 +342,14 @@ func (s *Server) KTEpoch(ctx context.Context) (int64, error) {
 				return err
 			}
 		}
-		// A primary key stops a second holder (or a second replica).
+		// The holders written above are still these (a primary key stops
+		// a second one).
 		for prefix, addressID := range claims {
-			if _, err := tx.Exec(`INSERT INTO kt_identities(vrf_prefix, holder, epoch_id) VALUES(?,?,?)`, prefix, addressID, next); err != nil {
+			var holder string
+			if err := tx.QueryRow(`SELECT holder FROM kt_identities WHERE vrf_prefix=?`, prefix).Scan(&holder); err != nil || holder != addressID {
+				if err == nil {
+					err = errKTRace
+				}
 				return err
 			}
 		}
@@ -371,6 +387,40 @@ func (s *Server) KTEpoch(ctx context.Context) (int64, error) {
 	}
 	s.ktKeepTree(next, tree)
 	return next, nil
+}
+
+// ktClaim writes an epoch's new holders of canonical addresses (prefix ->
+// address, with each address's email) before its certificate is got.
+func (s *Server) ktClaim(ctx context.Context, next int64, claims, emails map[string]string) error {
+	if len(claims) == 0 {
+		return nil
+	}
+	return s.st.TxContext(ctx, func(tx *sql.Tx) error {
+		for prefix, addressID := range claims {
+			if err := store.Lock(tx, "address-canonical:"+kt.CanonicalEmail(emails[prefix])); err != nil {
+				return err
+			}
+			var n int
+			if err := tx.QueryRow(`SELECT COUNT(*) FROM addresses WHERE id=?`, addressID).Scan(&n); err != nil {
+				return err
+			}
+			if n == 0 {
+				return errKTRace
+			}
+			if _, err := tx.Exec(`INSERT INTO kt_identities(vrf_prefix, holder, epoch_id) VALUES(?,?,?)
+				ON CONFLICT(vrf_prefix) DO NOTHING`, prefix, addressID, next); err != nil {
+				return err
+			}
+			var holder string
+			if err := tx.QueryRow(`SELECT holder FROM kt_identities WHERE vrf_prefix=?`, prefix).Scan(&holder); err != nil {
+				return err
+			}
+			if holder != addressID {
+				return errKTRace
+			}
+		}
+		return nil
+	})
 }
 
 // ktPendingLists are the lists published since the last epoch, of
