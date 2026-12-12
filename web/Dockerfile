@@ -35,6 +35,7 @@ COPY web/pqc web/pqc
 COPY web/openpgp/build.sh web/openpgp/cnsa.patch web/openpgp/
 COPY web/chat web/chat
 COPY web/org-overview web/org-overview
+COPY web/org-setup web/org-setup
 COPY web/calendar web/calendar
 COPY web/dashboard web/dashboard
 # Spell-check languages for the office editor: all by default, or e.g. "en_US ar" (web/office/README.md).
