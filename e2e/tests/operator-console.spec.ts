@@ -10,6 +10,7 @@
  *      organization comes with its realm in Keycloak, and the dialog shows the realm
  *      administrator's temporary password once. On its page the operator syncs the realm,
  *      sets the organization's watermark, and deletes the realm and the organization;
+ *   c2. Operators: a new API token is shown once and works;
  *   d. the operator log lists what was done, and the operator signs out.
  *
  * The server needs the admin port, the shared token for the first operator and a public URL
@@ -256,6 +257,22 @@ test('c. Organizations: create with a web address and our sign-in, watermark, de
     await expect(page).toHaveURL(/#\/orgs$/);
     await page.getByRole('searchbox', { name: 'Search by name or ID' }).fill(orgName);
     await expect(page.locator('#page')).toContainText('No organizations yet');
+});
+
+test('c2. Operators: a new API token is shown once, and works', async () => {
+    await tab('Operators').click();
+    await page.getByRole('textbox', { name: 'Label' }).fill(`ci-${run}`);
+    await page.getByRole('spinbutton', { name: 'Days' }).fill('1');
+    await page.getByRole('button', { name: 'Make token' }).click();
+    // The page is drawn again with the new token in its list; the secret stays on screen.
+    const secret = page.locator('#page code.secret');
+    await expect(secret).toHaveText(/^vdop_/, { timeout: 15_000 });
+    await expect(page.locator('#page')).toContainText(`ci-${run}`);
+    const token = (await secret.textContent()) || '';
+    const res = await page.request.get(`${adminURL}/api/organizations`, { headers: { Authorization: `Bearer ${token}` } });
+    expect(res.status()).toBe(200);
+    await page.getByRole('button', { name: 'Done' }).click();
+    await expect(secret).toBeHidden();
 });
 
 test('d. the operator log lists the actions, and the operator signs out', async () => {
