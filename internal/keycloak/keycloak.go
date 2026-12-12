@@ -256,10 +256,42 @@ func (c *Client) CreateRealm(ctx context.Context, s RealmSpec) error {
 	}
 	// The token we hold may have no rights in the new realm yet.
 	c.forgetToken()
+	if err := c.OptionalNames(ctx, s.Name); err != nil {
+		return err
+	}
 	if s.TwoFactor {
 		return c.SetTwoFactor(ctx, s.Name, true)
 	}
 	return nil
+}
+
+// OptionalNames makes first and last names optional in a realm's user
+// profile. Keycloak requires both by default, so a person made without them
+// (a one-word name, or none, as the Users page and an operator often give)
+// would be stopped at their first sign-in by an "Update your profile" page
+// asking for names the server never asked for.
+func (c *Client) OptionalNames(ctx context.Context, realm string) error {
+	var profile map[string]any
+	if _, err := c.do(ctx, http.MethodGet, rp(realm, "users", "profile"), nil, &profile); err != nil {
+		return err
+	}
+	attrs, _ := profile["attributes"].([]any)
+	changed := false
+	for _, a := range attrs {
+		m, ok := a.(map[string]any)
+		if !ok {
+			continue
+		}
+		if n := m["name"]; (n == "firstName" || n == "lastName") && m["required"] != nil {
+			delete(m, "required")
+			changed = true
+		}
+	}
+	if !changed {
+		return nil
+	}
+	_, err := c.do(ctx, http.MethodPut, rp(realm, "users", "profile"), profile, nil)
+	return err
 }
 
 // SetTwoFactor makes setting up an authenticator app a default action for

@@ -3,6 +3,7 @@ package keycloak
 import (
 	"context"
 	"errors"
+	"net/http"
 	"os"
 	"strings"
 	"testing"
@@ -35,6 +36,25 @@ func TestAgainstKeycloak(t *testing.T) {
 	}
 	if on, err := c.TwoFactor(ctx, realm); err != nil || !on {
 		t.Fatalf("two-factor: %v %v", on, err)
+	}
+	// Names are optional in the realm's user profile, so Keycloak does not
+	// stop a person made without them at an "Update your profile" page.
+	var profile struct {
+		Attributes []struct {
+			Name     string
+			Required any
+		}
+	}
+	if _, err := c.do(ctx, http.MethodGet, rp(realm, "users", "profile"), nil, &profile); err != nil {
+		t.Fatal(err)
+	}
+	for _, a := range profile.Attributes {
+		if (a.Name == "firstName" || a.Name == "lastName") && a.Required != nil {
+			t.Fatalf("the realm requires %s: %v", a.Name, a.Required)
+		}
+	}
+	if err := c.OptionalNames(ctx, realm); err != nil { // again: nothing to change
+		t.Fatal(err)
 	}
 	if err := c.SetTwoFactor(ctx, realm, false); err != nil {
 		t.Fatal(err)

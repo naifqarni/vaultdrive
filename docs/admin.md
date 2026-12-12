@@ -120,7 +120,8 @@ sign-in* (`acme.com`). Besides the organization and its first administrator, the
 
 1. makes the realm (named after the organization, such as `acme-holding`): sign-in by email
    address, no self-registration, brute-force protection, a 12-character password policy,
-   English and Arabic, and its frontend address set to the public one;
+   English and Arabic, first and last names optional (so nobody is stopped by Keycloak's
+   "Update your profile" page), and its frontend address set to the public one;
 2. registers the `vaultdrive` client in it, with the redirect address
    `https://account.<domain>/api/auth/sso/callback` (and the organization's custom domain, once
    verified), PKCE and the back-channel logout address;

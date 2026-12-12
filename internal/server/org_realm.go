@@ -337,6 +337,10 @@ func (a *adminAPI) syncOrgRealm(r *http.Request) (any, error) {
 	if err := kc.UpdateClient(r.Context(), realm, spec); err != nil {
 		return nil, adminErr(http.StatusBadGateway, "Updating the realm's client failed: "+err.Error())
 	}
+	// Realms made before names were optional get the same profile.
+	if err := kc.OptionalNames(r.Context(), realm); err != nil {
+		return nil, adminErr(http.StatusBadGateway, "Updating the realm's user profile failed: "+err.Error())
+	}
 	res, err := a.s.syncRealm(r.Context(), id, realm)
 	if err != nil {
 		return nil, adminErr(http.StatusBadGateway, "Syncing with the realm failed: "+err.Error())
