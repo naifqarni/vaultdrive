@@ -40,8 +40,11 @@ services:
       SYNAPSE_CONFIG_PATH: /data/homeserver.yaml
       CHAT_HOST: ${CHAT_HOST:?}
       REGISTRATION_SECRET: ${REGISTRATION_SECRET:?}
+      # synapse/modules/vaultdrive_reach.py, named in homeserver.yaml
+      PYTHONPATH: /modules
     volumes:
       - ./data:/data
+      - ./synapse/modules:/modules:ro
       - ./synapse/log.yaml:/config/log.yaml:ro
       - ./scripts:/scripts:ro
     networks:

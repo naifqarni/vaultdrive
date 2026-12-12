@@ -59,7 +59,7 @@ The inventory is one route list per client in `docs/inventory/<client>-api.txt`,
 
 | Kind | Routes | Contract-tested | Refused on purpose |
 |---|---:|---:|---:|
-| Extensions on the client API (chat, activity, favorites, SCIM, SSO, ...) | 157 | 156 (99%) | 1 |
+| Extensions on the client API (chat, activity, favorites, SCIM, SSO, ...) | 155 | 154 (99%) | 1 |
 | Operator console API (admin port) | 64 | 64 (100%) | 0 |
 <!-- coverage:end -->
 
@@ -70,7 +70,7 @@ The full per-route list is in [docs/inventory/coverage.md](docs/inventory/covera
 - **Refused on purpose**: the server answers with a deliberate error the clients already handle, such as payments, organization keys, single sign-on and volume restore. The routes and reasons are in [docs/inventory/refused.txt](docs/inventory/refused.txt). These can never be contract-tested, so an implemented route that is neither contract-tested nor refused on purpose is real remaining work.
 - Verified with a real client: not a column yet. The web apps are exercised by the browser tests in `e2e/`, which cover flows, not single routes.
 
-vaultdrive's own routes, which no Proton client calls, are not in these tables: the Activity feed (`/drive/v2/activity`, [docs/activity.md](docs/activity.md)), moving from Nextcloud (`/drive/v2/migration/nextcloud`, [docs/nextcloud-migration.md](docs/nextcloud-migration.md)), the office co-editing relay (`/drive/v2/office/ws` and `.../links/{linkID}/office/token`, [docs/office-relay.md](docs/office-relay.md)), watermark policies and view reports ([docs/watermark.md](docs/watermark.md)), Recent and Favorites of the Files page (`/drive/v2/recent`, `/drive/v2/favorites`, `internal/server/favorites.go`), email codes on public links ([docs/public-link-email-codes.md](docs/public-link-email-codes.md)), handing over shares whose owner was suspended, disabled or removed (`/drive/v2/organization/orphaned-shares`, `/drive/v2/shares/{shareID}/members/{memberID}/succession`, [docs/share-succession.md](docs/share-succession.md)), chat sign-in, the chat recovery key, starting a chat from Contacts and sharing Drive files in it (`/drive/v2/chat/session`, `/drive/v2/chat/recovery`, `/drive/v2/chat/people`, `/drive/v2/chat/recipients`, `/drive/v2/chat/shares`, [docs/chat.md](docs/chat.md)) and the operator admin API. They have contract tests all the same.
+vaultdrive's own routes, which no Proton client calls, are not in these tables: the Activity feed (`/drive/v2/activity`, [docs/activity.md](docs/activity.md)), moving from Nextcloud (`/drive/v2/migration/nextcloud`, [docs/nextcloud-migration.md](docs/nextcloud-migration.md)), the office co-editing relay (`/drive/v2/office/ws` and `.../links/{linkID}/office/token`, [docs/office-relay.md](docs/office-relay.md)), watermark policies and view reports ([docs/watermark.md](docs/watermark.md)), Recent and Favorites of the Files page (`/drive/v2/recent`, `/drive/v2/favorites`, `internal/server/favorites.go`), email codes on public links ([docs/public-link-email-codes.md](docs/public-link-email-codes.md)), handing over shares whose owner was suspended, disabled or removed (`/drive/v2/organization/orphaned-shares`, `/drive/v2/shares/{shareID}/members/{memberID}/succession`, [docs/share-succession.md](docs/share-succession.md)), the Conversations app's sign-in, its recovery key and who may reach whom in it (`/chat/v1/config`, `/chat/v1/session`, `/chat/v1/recovery`, `/chat/v1/reach`, [docs/chat.md](docs/chat.md)) and the operator admin API. They have contract tests all the same.
 
 
 ## Quality

@@ -1,9 +1,9 @@
-// The chat origin Drive frames and talks to. A vaultdrive addition, copied into the Drive app
-// beside ChatContainer.tsx by web/scripts/chat.mjs.
+// The chat origin Drive links to and answers. A vaultdrive addition, copied into the Drive app
+// beside ChatConnect.tsx by web/scripts/chat.mjs.
 //
-// Only the origin the server is configured with (GET /drive/v2/chat/config, VAULTDRIVE_CHAT_URL)
+// Only the origin the server is configured with (GET /chat/v1/config, VAULTDRIVE_CHAT_URL)
 // counts. Nothing is derived from the host Drive happens to be reached at: a custom domain, or a
-// look-alike host, must never be framed as chat and handed the chat recovery key.
+// look-alike host, must never be answered as chat and handed the chat recovery key.
 
 const isLoopback = (host: string) => host === 'localhost' || host === '127.0.0.1' || host === '[::1]';
 

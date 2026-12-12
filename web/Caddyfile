@@ -107,7 +107,7 @@
 
 	# The API, for the web apps under /api and for the SDK, the CLI and the
 	# native apps at the root. Same list as deploy/Caddyfile.
-	@api path /api/* /internal-api/* /account/* /addresses /addresses/* /auth/* /calendar/* /challenge/* /contacts/* /core/* /data/* /docs/* /domains /domains/* /drive/* /feature/* /importer/* /keys/* /kt/* /logs/* /mail/* /members/* /oauth-token/* /payments/* /permissions/* /reports/* /scim/* /settings/* /storage/* /tests/* /users /users/* /v4/* /vpn/* /websockets /websockets/*
+	@api path /api/* /internal-api/* /account/* /addresses /addresses/* /auth/* /calendar/* /challenge/* /chat/* /contacts/* /core/* /data/* /docs/* /domains /domains/* /drive/* /feature/* /importer/* /keys/* /kt/* /logs/* /mail/* /members/* /oauth-token/* /payments/* /permissions/* /reports/* /scim/* /settings/* /storage/* /tests/* /users /users/* /v4/* /vpn/* /websockets /websockets/*
 
 	route {
 		handle @api {
@@ -205,6 +205,25 @@
 			try_files {path} {path}/index.html /index.html
 			file_server
 		}
+	}
+}
+
+# An organization's own Account address (account.acme.<domain>) whose
+# organization signs in through its identity provider: the sign-in page goes
+# straight to the provider, before the app loads. The server answers 204 where
+# there is no company sign-in, and the page is served as usual
+# (internal/server/sso.go, ssoOrgStart). /login?password=1, and a browser that
+# has used it (the vd-password cookie, web/scripts/org-signin.mjs), keep the
+# password page, for the organization's owner.
+(org_signin) {
+	@orgsignin {
+		method GET
+		path / /login
+		not query password=*
+		not header Cookie *vd-password=1*
+	}
+	forward_auth @orgsignin {$VAULTDRIVE_UPSTREAM:vaultdrive:8080} {
+		uri /api/auth/sso/org?direct=1
 	}
 }
 
@@ -310,7 +329,10 @@
 	}
 	@account expression `{host}.startsWith("account.")`
 	handle @account {
-		import account_site
+		route {
+			import org_signin
+			import account_site
+		}
 	}
 	@calendar expression `{host}.startsWith("calendar.")`
 	handle @calendar {
