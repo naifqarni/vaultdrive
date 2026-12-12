@@ -134,7 +134,10 @@ start_pebble() {
         echo "ci-run: key-transparency needs a test build of the apps: E2E_KT_TEST=1 npm run build:client" >&2
         return 1
     fi
+    # go list -m names the module's directory only once it is downloaded.
+    (cd "$repo" && go mod download github.com/letsencrypt/pebble/v2) || return 1
     src="$(cd "$repo" && go list -m -f '{{.Dir}}' github.com/letsencrypt/pebble/v2)" || return 1
+    [ -n "$src" ] || return 1
     if [ ! -x "$p/pebble" ]; then
         (cd "$repo" && go build -o "$p/pebble" github.com/letsencrypt/pebble/v2/cmd/pebble &&
             go build -o "$p/challtestsrv" github.com/letsencrypt/pebble/v2/cmd/pebble-challtestsrv) || return 1
