@@ -218,7 +218,8 @@ test('b. the administrator is asked to set up the organization, and does', async
     // A company the operator created: its administrator cannot skip making the organization's
     // key (web/org-setup), and the name is the one the operator gave it.
     await adminPage.goto(`${accountURL}/u/0/`);
-    const gate = adminPage.getByTestId('vd-org-setup');
+    // Proton's Prompt puts the test id on its header; the dialog is the whole prompt.
+    const gate = adminPage.getByRole('dialog').filter({ has: adminPage.getByTestId('vd-org-setup') });
     await expect(gate).toBeVisible({ timeout: 60_000 });
     await expect(gate).toContainText(`You are the administrator of ${org}.`);
     await adminPage.keyboard.press('Escape');
