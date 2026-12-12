@@ -6,9 +6,6 @@
 # MDM login: no managed devices here.
 POST /vpn/v1/business/mdm-login
 # Organization shared volumes: not offered yet (docs/system-map.md, step 12).
-# Key transparency: the server publishes no epochs.
-GET /kt/v1/epochs/{epochID}
-GET /kt/v1/epochs/{epochID}/proof/{email}
 # Payments: nothing is sold (every account has the server's plan), so there is no
 # checkout, token or renewal.
 GET /payments/v4/tokens/{token}
@@ -26,12 +23,10 @@ POST /drive/volumes/{volumeID}/photos/share
 # Volume restore: volumes are never locked here, so there is nothing to restore.
 PUT /drive/volumes/{volumeID}/restore
 # Web routes reached through shared packages (web-shared-api.txt): no
-# organization membership, no pending sign-in approvals, no Chargebee site and
-# no key transparency log.
+# organization membership, no pending sign-in approvals and no Chargebee site.
 POST /account/v1/session-verifications/{uid}/approve
 POST /account/v1/session-verifications/{uid}/deny
 GET /payments/v5/web-configuration
-GET /kt/v1/epochs/{epochID}/proof
 # Legacy address key activation (key encrypted with the key password, no
 # token): every address key on this server is token-based, so the client is
 # pointed to PUT /core/v4/keys/address/{id}.

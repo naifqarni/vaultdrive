@@ -47,6 +47,7 @@ var configKeys = map[string]bool{
 	"VAULTDRIVE_MAX_FOLDER_DEPTH":              true,
 	"VAULTDRIVE_DRAFT_TTL":                     true,
 	"VAULTDRIVE_GC_INTERVAL":                   true,
+	"VAULTDRIVE_KT_EPOCH_INTERVAL":             true,
 	"VAULTDRIVE_TRUSTED_PROXIES":               true,
 	"VAULTDRIVE_RATE_LIMIT":                    true,
 	"VAULTDRIVE_SESSION_MAX_AGE":               true,

@@ -39,9 +39,6 @@ func (s *Server) accountExtraRoutes() {
 	s.handle("GET /contacts/v4/contacts/{id}", true, s.getContact)
 	s.handle("PUT /contacts/v4/contacts/{id}", true, s.updateContact)
 
-	s.handle("GET /kt/v1/epochs", true, func(c *ctx) (J, error) { return J{"Total": 0, "Epochs": []J{}}, nil })
-	s.handle("GET /kt/v1/epochs/{epochID}", true, s.noKT)
-	s.handle("GET /kt/v1/epochs/{epochID}/proof/{email}", true, s.noKT)
 	s.handle("GET /kt/v1/verifiedepoch/{addressID}", true, s.getVerifiedEpoch)
 	s.handle("PUT /kt/v1/verifiedepoch/{addressID}", true, s.putVerifiedEpoch)
 
@@ -819,11 +816,8 @@ func (s *Server) deleteContacts(c *ctx) (J, error) {
 
 // ---- Key transparency ----
 
-// This server keeps no key transparency log, so there are no epochs. The
-// verified epoch a client uploads for its own address is kept and returned.
-func (s *Server) noKT(c *ctx) (J, error) {
-	return nil, errf(http.StatusUnprocessableEntity, codeNotExists, "Key transparency is not available on this server")
-}
+// The verified epoch a client uploads for its own address (the last epoch
+// its self-audit checked) is kept and returned. Epochs are in kt_epochs.go.
 
 func (s *Server) ownAddress(c *ctx, id string) error {
 	var n int

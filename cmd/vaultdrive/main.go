@@ -178,6 +178,7 @@ func serve(args []string) error {
 	auditRetention := fs.Duration("audit-retention", envDuration("VAULTDRIVE_AUDIT_RETENTION", server.DefaultAuditRetention), "keep audit events this long; negative keeps them forever (env VAULTDRIVE_AUDIT_RETENTION)")
 	activityRetention := fs.Duration("activity-retention", envDuration("VAULTDRIVE_ACTIVITY_RETENTION", server.DefaultActivityRetention), "keep activity entries this long; negative keeps them forever (env VAULTDRIVE_ACTIVITY_RETENTION)")
 	eventRetention := fs.Duration("event-retention", envDuration("VAULTDRIVE_EVENT_RETENTION", server.DefaultEventRetention), "keep sync events this long; clients further behind reload everything; negative keeps them forever (env VAULTDRIVE_EVENT_RETENTION)")
+	ktEpochInterval := fs.Duration("kt-epoch-interval", envDuration("VAULTDRIVE_KT_EPOCH_INTERVAL", server.KTEpochEvery), "how often to start a key transparency epoch (env VAULTDRIVE_KT_EPOCH_INTERVAL; 0 turns epochs off)")
 	gcInterval := fs.Duration("gc-interval", envDuration("VAULTDRIVE_GC_INTERVAL", 10*time.Minute), "how often to clean up abandoned drafts and blocks, and (at most hourly) trim logs, dead sessions and expired codes (env VAULTDRIVE_GC_INTERVAL; 0 turns it off)")
 	proxies := fs.String("trusted-proxies", envString("VAULTDRIVE_TRUSTED_PROXIES", "default"), "comma-separated proxies whose X-Forwarded-For is believed; \"default\" is loopback and private networks, \"none\" trusts none (env VAULTDRIVE_TRUSTED_PROXIES)")
 	rateLimit := fs.Int("rate-limit", int(envInt("VAULTDRIVE_RATE_LIMIT", 0)), "requests per minute one address may send without a session (env VAULTDRIVE_RATE_LIMIT; default 120, -1 turns it off)")
@@ -355,6 +356,8 @@ func serve(args []string) error {
 	// Chat: suspended, disabled and deleted people and deleted organizations
 	// leave the chat server too (internal/server/chat_reconcile.go).
 	go srv.RunChatReconcile(ctx, time.Minute)
+	// Key transparency epochs (internal/server/kt_epochs.go).
+	go srv.RunKTEpochs(ctx, *ktEpochInterval)
 	// Custom domains waiting for their DNS records (internal/server/org_domains.go).
 	go srv.RunDomainChecks(ctx, time.Minute)
 	errc := make(chan error, 3)

@@ -26,13 +26,13 @@ The inventory is one route list per client in `docs/inventory/<client>-api.txt`,
 | Client | Routes it calls | Implemented | Contract-tested | Refused on purpose |
 |---|---:|---:|---:|---:|
 | SDK and CLI | 211 | 204 (96%) | 202 (95%) | 2 |
-| Android | 202 | 201 (99%) | 188 (93%) | 13 |
+| Android | 202 | 201 (99%) | 190 (94%) | 11 |
 | Apple | 170 | 170 (100%) | 163 (95%) | 7 |
 | Calendar web | 63 | 62 (98%) | 55 (87%) | 7 |
 | Docs | 35 | 34 (97%) | 34 (97%) | 0 |
-| Web | 299 | 299 (100%) | 290 (96%) | 9 |
+| Web | 299 | 299 (100%) | 291 (97%) | 8 |
 | Windows | 74 | 74 (100%) | 74 (100%) | 0 |
-| **All clients (distinct routes)** | 597 | 587 (98%) | 559 (93%) | 28 |
+| **All clients (distinct routes)** | 597 | 587 (98%) | 562 (94%) | 25 |
 
 **By feature area (all clients)**
 
@@ -47,7 +47,7 @@ The inventory is one route list per client in `docs/inventory/<client>-api.txt`,
 | Folders and links | 21 | 19 (90%) | 19 (90%) | 0 |
 | Organizations and multi-user | 72 | 72 (100%) | 72 (100%) | 0 |
 | Other | 18 | 18 (100%) | 18 (100%) | 0 |
-| Other services (payments, feature flags, telemetry, ...) | 58 | 58 (100%) | 43 (74%) | 15 |
+| Other services (payments, feature flags, telemetry, ...) | 58 | 58 (100%) | 46 (79%) | 12 |
 | Photos and albums | 29 | 29 (100%) | 28 (96%) | 1 |
 | Public links | 37 | 37 (100%) | 37 (100%) | 0 |
 | Search | 6 | 6 (100%) | 6 (100%) | 0 |
@@ -59,7 +59,7 @@ The inventory is one route list per client in `docs/inventory/<client>-api.txt`,
 
 | Kind | Routes | Contract-tested | Refused on purpose |
 |---|---:|---:|---:|
-| Extensions on the client API (chat, activity, favorites, SCIM, SSO, ...) | 154 | 153 (99%) | 1 |
+| Extensions on the client API (chat, activity, favorites, SCIM, SSO, ...) | 155 | 154 (99%) | 1 |
 | Operator console API (admin port) | 64 | 64 (100%) | 0 |
 <!-- coverage:end -->
 

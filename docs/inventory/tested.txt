@@ -374,7 +374,11 @@ GET /importer/v1/sync
 GET /internal/tls/ask
 GET /keys/salts
 GET /kt/epochs
+GET /kt/epochs/{epochID}
 GET /kt/v1/epochs
+GET /kt/v1/epochs/{epochID}
+GET /kt/v1/epochs/{epochID}/proof
+GET /kt/v1/epochs/{epochID}/proof/{email}
 GET /kt/v1/verifiedepoch/{addressID}
 GET /mail/v4/events/latest
 GET /mail/v4/events/{id}

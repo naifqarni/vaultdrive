@@ -241,6 +241,8 @@ type Server struct {
 	mux        *http.ServeMux
 	secret     []byte
 	m          *metrics
+	// kt holds the key transparency VRF key and trees (kt_epochs.go).
+	kt ktState
 	// oidc caches identity providers' metadata (oidc.go).
 	oidc oidcCache
 	// lic caches the installed licenses (license.go).
@@ -375,6 +377,11 @@ func New(cfg Config, st *store.Store) (*Server, error) {
 		twoFAFails: map[string]*failCount{}, usedChallenges: map[string]time.Time{},
 	}
 	if s.sessionKey, err = st.Secret("session-token-key"); err != nil {
+		return nil, err
+	}
+	// The key transparency VRF key, loaded now so that the transactions
+	// that check new addresses against it never write the secret.
+	if _, err := s.ktVRF(); err != nil {
 		return nil, err
 	}
 	n := cfg.MaxBlockBuffers
@@ -804,6 +811,7 @@ func (s *Server) registerRoutes() {
 	s.challengeRoutes()
 	s.addressKeyMaintenanceRoutes()
 	s.signedKeyListRoutes()
+	s.ktRoutes()
 	s.orgDomainRoutes()
 	s.calendarRoutes() // Proton Calendar, see calendar.go
 }

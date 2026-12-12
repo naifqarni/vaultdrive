@@ -5,6 +5,7 @@ go 1.26.0
 toolchain go1.26.12
 
 require (
+	filippo.io/edwards25519 v1.2.0
 	github.com/ProtonMail/bcrypt v0.0.0-20210511135022-227b4adcab57
 	github.com/ProtonMail/go-crypto v1.5.2
 	github.com/ProtonMail/go-srp v0.0.7

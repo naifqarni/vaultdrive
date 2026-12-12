@@ -232,7 +232,10 @@ func TestContractAccountKeyTransparency(t *testing.T) {
 	c, _ := newAlice(t)
 	anon := c.as("", "")
 
-	for _, path := range []string{"/kt/v1/epochs/1", "/kt/v1/epochs/1/proof/alice@example.test"} {
+	// Before the first epoch there is none to read or prove against;
+	// TestKeyTransparencyEpochs covers them once there are.
+	for _, path := range []string{"/kt/epochs/1", "/kt/v1/epochs/1", "/kt/v1/epochs/1/proof/alice@example.test",
+		"/kt/v1/epochs/1/proof?Identifier=alice@example.test&Revision=1"} {
 		caRefused(anon, "GET", path, nil, 401, 401)
 		caRefused(c, "GET", path, nil, 422, 2501)
 	}
