@@ -125,6 +125,9 @@ for (const setup of [
         const requests: { url: string; frame: string; blocked?: string; failed?: string }[] = [];
         const byRequest = new Map<unknown, (typeof requests)[number]>();
         const sockets: string[] = [];
+        // The revision each opened file's co-editing room started from, by the file's volume~link
+        // (the editor's first checkpoint names it).
+        const revisions = new Map<string, string>();
 
         test.beforeAll(async ({ browser }) => {
             canary = await startCanary();
@@ -150,7 +153,19 @@ for (const setup of [
                 }
             });
             page = await context.newPage();
-            page.on('websocket', (ws) => sockets.push(ws.url()));
+            page.on('websocket', (ws) => {
+                sockets.push(ws.url());
+                ws.on('framesent', ({ payload }) => {
+                    try {
+                        const f = JSON.parse(String(payload));
+                        if (f.t === 'cp' && typeof f.rev === 'string') {
+                            revisions.set(f.rev.split('~').slice(0, 2).join('~'), f.rev);
+                        }
+                    } catch {
+                        /* not a frame of ours */
+                    }
+                });
+            });
             await handleOnboarding(page);
         });
 
@@ -351,6 +366,34 @@ for (const setup of [
                     return tries;
                 }, canary.url);
                 console.log(`office isolation (${setup.label}): ${frame === outer ? 'editor.html' : 'frameEditor'}: ${JSON.stringify(results)}`);
+            }
+            // Asking Drive for a "saved version" gets versions of the open file only: a checkpoint
+            // on the relay (written by the server or another editor) or an exploit in the editor
+            // must not get Drive to decrypt another file into this one.
+            const open = decodeURIComponent(new URL(page.url()).pathname).match(/\/office\/([^/]+)\/([^/]+)/)!;
+            const own = revisions.get(`${open[1]}~${open[2]}`);
+            const others = [...revisions.values()].filter((r) => r !== own);
+            expect(own, 'the open file\'s revision').toBeTruthy();
+            expect(others.length, 'revisions of the files opened before').toBeGreaterThan(0);
+            const ask = (rev: string) =>
+                outer.evaluate(
+                    ([rev, drive]) =>
+                        new Promise<{ type: string; bytes: number }>((resolve) => {
+                            const on = (ev: MessageEvent) => {
+                                const m = ev.data || {};
+                                if ((m.vdOffice === 'revision' || m.vdOffice === 'revisionFailed') && m.rev === rev) {
+                                    window.removeEventListener('message', on);
+                                    resolve({ type: m.vdOffice, bytes: m.bytes ? m.bytes.byteLength : 0 });
+                                }
+                            };
+                            window.addEventListener('message', on);
+                            window.parent.postMessage({ vdOffice: 'needRevision', rev }, drive);
+                        }),
+                    [rev, setup.drive]
+                );
+            expect((await ask(own!)).type, "the open file's own version").toBe('revision');
+            for (const rev of [...others, `${own}~x`, `${others[0]}#${own}`]) {
+                expect(await ask(rev), `another file's version (${rev})`).toEqual({ type: 'revisionFailed', bytes: 0 });
             }
             // A link opened from the document goes through Drive, which asks first.
             const dialog = page.waitForEvent('dialog');

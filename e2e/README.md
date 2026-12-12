@@ -170,6 +170,21 @@ eval "$(scripts/keycloak-setup.sh)"
 scripts/ci-run.sh operator-console
 ```
 
+`tests/calendar-feeds.spec.ts` is Calendar to and from outside the server, with one user: A
+creates an event, makes a full-view and a limited-view public link in the calendar's settings
+("Share with anyone"), reads each link's ICS feed (the event's title in the full one, "Busy" in
+the limited one), subscribes to the full link with "Add calendar from URL" and sees the event in
+the subscribed calendar too, deletes a link, whose feed then answers 404, and adds the United
+States public holidays calendar ("Add public holidays"), sees Christmas Day in it, and deletes it
+again. Use a fresh `E2E_DATA` for each run. Same build and server as
+`calendar.spec.ts`:
+
+```sh
+VAULTDRIVE_DOMAIN=example.test E2E_DATA=/tmp/feeddata scripts/start-server.sh
+API_TARGET=http://127.0.0.1:8080 E2E_USERNAME=alice E2E_PASSWORD='correct horse battery' \
+npx playwright test tests/calendar-feeds.spec.ts --reporter=list
+```
+
 `tests/search.spec.ts` runs on its own: it signs in, uploads a file into a new folder, turns on
 Drive's in-browser search, finds the file by part of its name and by a word with a typo, checks
 that an unrelated word finds nothing and that no request carried the search terms, then deletes

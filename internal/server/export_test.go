@@ -3,6 +3,8 @@ package server
 import (
 	"context"
 	"database/sql"
+
+	"github.com/naifqarni/vaultdrive/internal/officerelay"
 )
 
 // SetMaxPendingSRP lowers the cap on pending SRP challenges for a test and
@@ -42,4 +44,20 @@ func (s *Server) AppendAuditAt(tenant string, at int64, action string) error {
 func (s *Server) VerifyAuditChain(tenant string) (intact bool, firstSeq, lastSeq int64, problem string, err error) {
 	r, err := s.verifyAuditChain(context.Background(), tenant)
 	return r.Intact, r.FirstSeq, r.LastSeq, r.Problem, err
+}
+
+// SyncCalendarSubscription syncs one subscribed calendar now.
+func (s *Server) SyncCalendarSubscription(ctx context.Context, calendarID string) error {
+	return s.syncCalendarSubscription(ctx, calendarID)
+}
+
+// OfficeHub exposes the office co-editing relay, for tests to shorten its
+// timings before the first connection.
+func (s *Server) OfficeHub() *officerelay.Hub { return s.office }
+
+// ActivityEmailBody is the body of an activity email to reader with no
+// entries, for tests of its link.
+func (s *Server) ActivityEmailBody(reader string) (string, error) {
+	_, body, err := s.activityEmail(reader, nil, false)
+	return body, err
 }

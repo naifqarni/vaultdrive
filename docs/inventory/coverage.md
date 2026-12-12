@@ -11,18 +11,18 @@ Each client's route list is a `docs/inventory/<client>-api.txt` file. Routes are
 | SDK and CLI | 211 | 204 (96%) | 202 (95%) | 2 |
 | Android | 202 | 201 (99%) | 188 (93%) | 13 |
 | Apple | 170 | 170 (100%) | 163 (95%) | 7 |
-| Calendar web | 63 | 56 (88%) | 48 (76%) | 8 |
+| Calendar web | 63 | 62 (98%) | 55 (87%) | 7 |
 | Docs | 35 | 34 (97%) | 34 (97%) | 0 |
 | Web | 299 | 299 (100%) | 290 (96%) | 9 |
 | Windows | 74 | 74 (100%) | 74 (100%) | 0 |
-| **All clients (distinct routes)** | 597 | 581 (97%) | 552 (92%) | 29 |
+| **All clients (distinct routes)** | 597 | 587 (98%) | 559 (93%) | 28 |
 
 **By feature area (all clients)**
 
 | Area | Routes | Implemented | Contract-tested | Refused on purpose |
 |---|---:|---:|---:|---:|
 | Account (login, keys, sessions) | 171 | 169 (98%) | 165 (96%) | 4 |
-| Calendar | 63 | 56 (88%) | 48 (76%) | 8 |
+| Calendar | 63 | 62 (98%) | 55 (87%) | 7 |
 | Computers (sync devices) | 5 | 5 (100%) | 5 (100%) | 0 |
 | Docs (documents, comments, real-time) | 32 | 32 (100%) | 32 (100%) | 0 |
 | Events | 5 | 5 (100%) | 5 (100%) | 0 |
@@ -42,8 +42,8 @@ Each client's route list is a `docs/inventory/<client>-api.txt` file. Routes are
 
 | Kind | Routes | Contract-tested | Refused on purpose |
 |---|---:|---:|---:|
-| Extensions on the client API (chat, activity, favorites, SCIM, SSO, ...) | 147 | 146 (99%) | 1 |
-| Operator console API (admin port) | 56 | 56 (100%) | 0 |
+| Extensions on the client API (chat, activity, favorites, SCIM, SSO, ...) | 151 | 150 (99%) | 1 |
+| Operator console API (admin port) | 57 | 57 (100%) | 0 |
 
 ## All routes
 
@@ -234,7 +234,7 @@ Each client's route list is a `docs/inventory/<client>-api.txt` file. Routes are
 | `GET /calendar/v1/events` | Calendar | Calendar web | yes | yes | – |
 | `GET /calendar/v1/invitations` | Calendar | Calendar web | yes | yes | – |
 | `POST /calendar/v1/keys/reset` | Calendar | Calendar web | yes | yes | – |
-| `POST /calendar/v1/subscription/validate` | Calendar | Calendar web | – | – | – |
+| `POST /calendar/v1/subscription/validate` | Calendar | Calendar web | yes | yes | – |
 | `GET /calendar/v1/timezones` | Calendar | Calendar web | yes | yes | – |
 | `GET /calendar/v1/user-settings` | Calendar | Calendar web | yes | yes | – |
 | `PUT /calendar/v1/user-settings` | Calendar | Calendar web | yes | yes | – |
@@ -255,7 +255,7 @@ Each client's route list is a `docs/inventory/<client>-api.txt` file. Routes are
 | `PUT /calendar/v1/{calendarID}/events/{eventID}/upgrade` | Calendar | Calendar web | yes | yes | – |
 | `GET /calendar/v1/{calendarID}/invitations` | Calendar | Calendar web | yes | yes | – |
 | `PUT /calendar/v1/{calendarID}/invitations/{addressID}/accept` | Calendar | Calendar web | yes | yes | – |
-| `POST /calendar/v1/{calendarID}/invitations/{addressID}/join` | Calendar | Calendar web | – | – | – |
+| `POST /calendar/v1/{calendarID}/invitations/{addressID}/join` | Calendar | Calendar web | yes | yes | – |
 | `PUT /calendar/v1/{calendarID}/invitations/{addressID}/reject` | Calendar | Calendar web | yes | yes | – |
 | `GET /calendar/v1/{calendarID}/invitations/{invitationID}` | Calendar | Calendar web | yes | yes | – |
 | `PUT /calendar/v1/{calendarID}/invitations/{invitationID}` | Calendar | Calendar web | yes | yes | – |
@@ -263,7 +263,7 @@ Each client's route list is a `docs/inventory/<client>-api.txt` file. Routes are
 | `POST /calendar/v1/{calendarID}/keys` | Calendar | Calendar web | yes | yes | – |
 | `GET /calendar/v1/{calendarID}/keys/all` | Calendar | Calendar web | yes | yes | – |
 | `PUT /calendar/v1/{calendarID}/keys/{keyID}` | Calendar | Calendar web | yes | yes | – |
-| `DELETE /calendar/v1/{calendarID}/managed` | Calendar | Calendar web | – | – | – |
+| `DELETE /calendar/v1/{calendarID}/managed` | Calendar | Calendar web | yes | yes | – |
 | `GET /calendar/v1/{calendarID}/members` | Calendar | Calendar web | yes | yes | – |
 | `POST /calendar/v1/{calendarID}/members` | Calendar | Calendar web | yes | yes | – |
 | `GET /calendar/v1/{calendarID}/members/all` | Calendar | Calendar web | yes | yes | – |
@@ -274,11 +274,11 @@ Each client's route list is a `docs/inventory/<client>-api.txt` file. Routes are
 | `GET /calendar/v1/{calendarID}/modelevents/{eventID}` | Calendar | Calendar web | yes | yes | – |
 | `GET /calendar/v1/{calendarID}/passphrases` | Calendar | Calendar web | yes | yes | – |
 | `PUT /calendar/v1/{calendarID}/settings` | Calendar | Calendar web | yes | yes | – |
-| `GET /calendar/v1/{calendarID}/subscription` | Calendar | Calendar web | – | – | – |
+| `GET /calendar/v1/{calendarID}/subscription` | Calendar | Calendar web | yes | yes | – |
 | `GET /calendar/v1/{calendarID}/urls` | Calendar | Calendar web | yes | yes | – |
-| `POST /calendar/v1/{calendarID}/urls` | Calendar | Calendar web | yes | – | yes |
-| `PUT /calendar/v1/{calendarID}/urls/{urlID}` | Calendar | Calendar web | – | – | – |
-| `DELETE /calendar/v1/{calendarID}/urls/{urlID}` | Calendar | Calendar web | – | – | – |
+| `POST /calendar/v1/{calendarID}/urls` | Calendar | Calendar web | yes | yes | – |
+| `PUT /calendar/v1/{calendarID}/urls/{urlID}` | Calendar | Calendar web | yes | yes | – |
+| `DELETE /calendar/v1/{calendarID}/urls/{urlID}` | Calendar | Calendar web | yes | yes | – |
 | `GET /calendar/v1/{emailAddress}/busy-schedule` | Calendar | Calendar web | yes | yes | – |
 | `GET /calendar/v2/{calendarID}/bootstrap` | Calendar | Calendar web | yes | yes | – |
 | `GET /calendar/v6/events/latest` | Calendar | Calendar web | yes | yes | – |
@@ -745,10 +745,12 @@ Routes the server implements that no client inventory lists.
 | `GET /drive/v2/activity` | yes | – |
 | `GET /drive/v2/chat/config` | yes | – |
 | `POST /drive/v2/chat/people` | yes | – |
+| `POST /drive/v2/chat/recipients` | yes | – |
 | `DELETE /drive/v2/chat/recovery` | yes | – |
 | `GET /drive/v2/chat/recovery` | yes | – |
 | `PUT /drive/v2/chat/recovery` | yes | – |
 | `POST /drive/v2/chat/session` | yes | – |
+| `POST /drive/v2/chat/shares/{volumeID}/{linkID}` | yes | – |
 | `DELETE /drive/v2/favorites/{volumeID}/{linkID}` | yes | – |
 | `PUT /drive/v2/favorites/{volumeID}/{linkID}` | yes | – |
 | `GET /drive/v2/favorites` | yes | – |
@@ -763,9 +765,11 @@ Routes the server implements that no client inventory lists.
 | `GET /drive/v2/migration/nextcloud` | yes | – |
 | `PUT /drive/v2/migration/nextcloud` | yes | – |
 | `GET /drive/v2/office/ws` | yes | – |
+| `GET /drive/v2/organization/orphaned-shares` | yes | – |
 | `GET /drive/v2/organization/watermark` | yes | – |
 | `PUT /drive/v2/organization/watermark` | yes | – |
 | `GET /drive/v2/recent` | yes | – |
+| `POST /drive/v2/shares/{shareID}/members/{memberID}/succession` | yes | – |
 | `GET /drive/v2/shares/{shareID}/watermark` | yes | – |
 | `PUT /drive/v2/shares/{shareID}/watermark` | yes | – |
 | `POST /drive/v2/volumes/{volumeID}/links/{linkID}/office/token` | yes | – |
@@ -809,6 +813,7 @@ Routes the server implements that no client inventory lists.
 |---|:-:|:-:|
 | `GET /api/audit` | yes | – |
 | `POST /api/bootstrap` | yes | – |
+| `GET /api/domains` | yes | – |
 | `POST /api/enroll/confirm` | yes | – |
 | `POST /api/enroll` | yes | – |
 | `DELETE /api/license` | yes | – |

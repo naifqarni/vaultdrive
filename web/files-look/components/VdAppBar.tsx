@@ -1,6 +1,6 @@
-// vaultdrive: Nextcloud's app bar across the top of Drive: the apps on the left (Files, Activity,
-// Chat, Contacts, Photos, Shared), search on the right. The account menu stays where Proton puts it.
-// Outline icons; the app you are in also shows its name.
+// vaultdrive: Nextcloud's app bar across the top of Drive: the apps on the left (Dashboard, Files,
+// Activity, Conversations, Calendar, Contacts, Photos, Shared), search on the right. The account menu stays where Proton puts it.
+// Outline icons, each with its name.
 import { useEffect, useState } from 'react';
 import { NavLink, useLocation } from 'react-router-dom-v5-compat';
 
@@ -9,12 +9,15 @@ import { c } from 'ttag';
 import { Tooltip } from '@proton/atoms/Tooltip/Tooltip';
 import useDrawer from '@proton/components/hooks/drawer/useDrawer';
 import { IcBolt } from '@proton/icons/icons/IcBolt';
+import { IcCalendarGrid } from '@proton/icons/icons/IcCalendarGrid';
+import { IcGrid2 } from '@proton/icons/icons/IcGrid2';
 import { IcCardIdentity } from '@proton/icons/icons/IcCardIdentity';
 import { IcFolder } from '@proton/icons/icons/IcFolder';
 import { IcImage } from '@proton/icons/icons/IcImage';
 import { IcLink } from '@proton/icons/icons/IcLink';
 import { IcMagnifier } from '@proton/icons/icons/IcMagnifier';
 import { IcSpeechBubble } from '@proton/icons/icons/IcSpeechBubble';
+import { useActiveShare } from '../legacy/hooks/drive/useActiveShare';
 import { DRAWER_NATIVE_APPS } from '@proton/shared/lib/drawer/interfaces';
 import clsx from '@proton/utils/clsx';
 
@@ -64,16 +67,21 @@ export const VdAppBar = () => {
     const { toggleDrawerApp } = useDrawer();
     const unread = useChatUnread();
     const { pathname } = useLocation();
+    // My files: the root opens the Dashboard (web/scripts/dashboard.mjs).
+    const { defaultShareRoot } = useActiveShare();
+    const filesHome = `/${defaultShareRoot.shareId}/folder/${defaultShareRoot.linkId}`;
     // Files is every page that is not one of the other apps.
-    const inOtherApp = /\/(activity|chat|photos|shared-urls)(\/|$)/.test(pathname);
+    const inOtherApp = /\/(dashboard|activity|chat|cal|photos|shared-urls)(\/|$)/.test(pathname);
     const files = c('vd:Files').t`Files`;
     const contacts = c('Title').t`Contacts`;
     const search = c('Action').t`Search`;
     return (
         <nav className="vd-appbar flex flex-nowrap items-center w-full" aria-label={c('vd:Files').t`Apps`}>
-            <AppLink to="/" title={files} icon={IcFolder} active={!inOtherApp} />
+            <AppLink to="/dashboard" title={c('vd:Dashboard').t`Dashboard`} icon={IcGrid2} active={/\/dashboard(\/|$)/.test(pathname)} />
+            <AppLink to={filesHome} title={files} icon={IcFolder} active={!inOtherApp} />
             <AppLink to="/activity" title={c('vd:Activity').t`Activity`} icon={IcBolt} active={/\/activity(\/|$)/.test(pathname)} />
             <AppLink to="/chat" title={c('vd:Chat').t`Conversations`} icon={IcSpeechBubble} active={/\/chat(\/|$)/.test(pathname)} badge={unread} />
+            <AppLink to="/cal" title={c('vd:Calendar').t`Calendar`} icon={IcCalendarGrid} active={/\/cal(\/|$)/.test(pathname)} />
             <Tooltip title={contacts} originalPlacement="bottom">
                 <button
                     type="button"
@@ -81,7 +89,7 @@ export const VdAppBar = () => {
                     onClick={() => toggleDrawerApp({ app: DRAWER_NATIVE_APPS.CONTACTS })()}
                 >
                     <IcCardIdentity size={5} />
-                    <span className="sr-only">{contacts}</span>
+                    <span className="vd-appbar-label">{contacts}</span>
                 </button>
             </Tooltip>
             <AppLink to="/photos" title={c('Link').t`Photos`} icon={IcImage} active={/\/photos(\/|$)/.test(pathname)} />

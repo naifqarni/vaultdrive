@@ -7,12 +7,14 @@
 //    person is signed in as their Drive account with no second password. When the chat
 //    account in this browser is not the Drive account, it is signed out first.
 //  - On its own (chat.<domain> opened directly) and signed out: a page that sends people to
-//    Chat in Drive, with company SSO as the other way in.
+//    Chat in Drive (and offers company SSO when the chat server has it on).
 //  - Everywhere: Element's "download the mobile app" page is skipped; chat works in phone
 //    browsers.
 (() => {
     'use strict';
     const DRIVE = '@DRIVE_URL@';
+    // Company SSO is a way in only when the chat server has it turned on (deploy/chat/.env).
+    const SSO = '@CHAT_SSO@' === 'on';
     const log = (...a) => console.info('[vaultdrive-signin]', ...a);
     try {
         sessionStorage.setItem('skip_mobile_redirect', 'true');
@@ -173,14 +175,16 @@
         return;
     }
 
-    if (signedIn() || params.get('vd') === 'sso') {
+    if (signedIn() || (SSO && params.get('vd') === 'sso')) {
         return; // Element as usual (with vd=sso it goes straight to company SSO)
     }
-    const { card } = page('Conversations', 'Conversations is part of vaultdrive Drive. Open it there and you are signed in with your Drive account.');
+    const { card } = page('Conversations', 'Conversations is part of vaultdrive. Open it in Drive and you are signed in with your Drive account.');
     if (DRIVE.startsWith('http')) {
         const open = el(card, 'a', 'Open Conversations in Drive', button);
         open.href = DRIVE + '/u/0/chat';
     }
-    const sso = el(card, 'a', 'Sign in with company SSO instead', 'display:inline-block;margin-top:16px;color:#2563eb;font-size:14px');
-    sso.href = location.pathname + '?vd=sso' + location.hash;
+    if (SSO) {
+        const sso = el(card, 'a', 'Sign in with company SSO instead', 'display:inline-block;margin-top:16px;color:#2563eb;font-size:14px');
+        sso.href = location.pathname + '?vd=sso' + location.hash;
+    }
 })();

@@ -1243,6 +1243,15 @@
 ],
 "words out of": [
 "كلمة من أصل"
+],
+"Back": [
+"رجوع"
+],
+"Cancel": [
+"إلغاء"
+],
+"Next": [
+"التالي"
 ]
 },
 "Action subscription": {
@@ -2736,7 +2745,7 @@
 },
 "Footer": {
 "${ BRAND_NAME }. Privacy by default.": [
-"${ BRAND_NAME }، الخصوصية أولًا."
+"${ BRAND_NAME }. الخصوصية افتراضيًا."
 ]
 },
 "Gateway monitor upsell": {
@@ -15029,6 +15038,11 @@
 "المحفظة"
 ]
 },
+"vd:Signup": {
+"Sign up with a username instead": [
+"التسجيل باسم مستخدم بدلًا من ذلك"
+]
+},
 "vd:Chat": {
 "Could not start a conversation with this person": [
 "تعذّر بدء محادثة مع هذا الشخص"
@@ -15059,6 +15073,46 @@
 ],
 "Chat could not be loaded. Reload the page to try again.": [
 "تعذّر تحميل المحادثة. أعد تحميل الصفحة للمحاولة مرة أخرى."
+],
+"Could not share this item": [
+"تعذّرت مشاركة هذا العنصر"
+],
+"Share from Drive": [
+"مشاركة من Drive"
+],
+"Share \"${ name }\"?": [
+"مشاركة \"${ name }\"؟"
+],
+"Pick a file or folder. The people in ${ room } get access to it in Drive, and a link to it is posted in the conversation.": [
+"اختر ملفًا أو مجلدًا. سيحصل الأشخاص في ${ room } على صلاحية الوصول إليه في Drive، ويُنشر رابط إليه في المحادثة."
+],
+"Loading your files": [
+"جارٍ تحميل ملفاتك"
+],
+"${ n } person in ${ room } will be able to view \"${ name }\" in Drive:": [
+"سيتمكن ${ n } شخص في ${ room } من عرض \"${ name }\" في Drive:",
+"سيتمكن شخص واحد في ${ room } من عرض \"${ name }\" في Drive:",
+"سيتمكن شخصان في ${ room } من عرض \"${ name }\" في Drive:",
+"سيتمكن ${ n } أشخاص في ${ room } من عرض \"${ name }\" في Drive:",
+"سيتمكن ${ n } شخصًا في ${ room } من عرض \"${ name }\" في Drive:",
+"سيتمكن ${ n } شخص في ${ room } من عرض \"${ name }\" في Drive:"
+],
+"No one in ${ room } can be given access to this item.": [
+"لا يمكن منح أي شخص في ${ room } صلاحية الوصول إلى هذا العنصر."
+],
+"${ left } person is left out: not on Drive, or outside who your organization lets you share with.": [
+"تم استبعاد ${ left } شخص: ليس على Drive، أو خارج من تسمح لك مؤسستك بالمشاركة معهم.",
+"تم استبعاد شخص واحد: ليس على Drive، أو خارج من تسمح لك مؤسستك بالمشاركة معهم.",
+"تم استبعاد شخصين: ليسا على Drive، أو خارج من تسمح لك مؤسستك بالمشاركة معهم.",
+"تم استبعاد ${ left } أشخاص: ليسوا على Drive، أو خارج من تسمح لك مؤسستك بالمشاركة معهم.",
+"تم استبعاد ${ left } شخصًا: ليسوا على Drive، أو خارج من تسمح لك مؤسستك بالمشاركة معهم.",
+"تم استبعاد ${ left } شخص: ليسوا على Drive، أو خارج من تسمح لك مؤسستك بالمشاركة معهم."
+],
+"They can view it, not change it. You can change or remove their access any time from Share in Drive.": [
+"يمكنهم عرضه دون تعديله. يمكنك تغيير صلاحيتهم أو إزالتها في أي وقت من خيار المشاركة في Drive."
+],
+"Share and post": [
+"مشاركة ونشر"
 ]
 },
 "vd:Activity": {
@@ -15413,6 +15467,48 @@
 ],
 "Deleted files": [
 "الملفات المحذوفة"
+],
+"removed": [
+"محذوف"
+],
+"disabled": [
+"معطّل"
+],
+"suspended": [
+"موقوف"
+],
+"The new manager can now share it and change who has access.": [
+"يمكن للمدير الجديد الآن مشاركته وتغيير من يمكنه الوصول إليه."
+],
+"Needs a new manager": [
+"بحاجة إلى مدير جديد"
+],
+"Nobody can share these or change who has access, because their owner's account was suspended, disabled or removed. Choose a member who already has access to manage them.": [
+"لا يمكن لأحد مشاركة هذه العناصر أو تغيير من يمكنه الوصول إليها، لأن حساب مالكها أُوقف أو عُطّل أو حُذف. اختر عضوًا لديه وصول بالفعل ليديرها."
+],
+"A folder or file shared by ${ owner }": [
+"مجلد أو ملف شاركه ${ owner }"
+],
+"Owner ${ owner }, ${ st }": [
+"المالك ${ owner }، ${ st }"
+],
+"New manager": [
+"المدير الجديد"
+],
+"Make manager": [
+"تعيين مديرًا"
+],
+"Nobody else in your organization has access": [
+"لا يملك أحد آخر في مؤسستك وصولًا"
+],
+"Make ${ email } the manager?": [
+"هل تريد تعيين ${ email } مديرًا؟"
+],
+"${ email } will be able to share ${ what } with anyone and change or remove anyone's access. This is recorded in your organization's audit log.": [
+"سيتمكن ${ email } من مشاركة ${ what } مع أي شخص وتغيير وصول أي شخص أو إزالته. يُسجَّل ذلك في سجل التدقيق لمؤسستك."
+],
+"${ email } will be able to share what ${ what } shared with them, and change or remove anyone's access. This is recorded in your organization's audit log.": [
+"سيتمكن ${ email } من مشاركة ما شاركه ${ what } معه، وتغيير وصول أي شخص أو إزالته. يُسجَّل ذلك في سجل التدقيق لمؤسستك."
 ]
 },
 "vd:OrgSSO": {
@@ -16453,6 +16549,76 @@
 ],
 "New presentation": [
 "عرض تقديمي جديد"
+]
+},
+"vd:Dashboard": {
+"Dashboard": [
+"لوحة المعلومات"
+],
+"Recent files": [
+"الملفات الأخيرة"
+],
+"Open Files": [
+"فتح الملفات"
+],
+"Files you upload, change or open show up here.": [
+"تظهر هنا الملفات التي ترفعها أو تعدّلها أو تفتحها."
+],
+"Recent activity": [
+"آخر النشاطات"
+],
+"See all activity": [
+"كل النشاطات"
+],
+"When you or people you share with change files, it shows up here.": [
+"عندما تغيّر أنت أو من تشاركهم الملفات، يظهر ذلك هنا."
+],
+"Open Conversations": [
+"فتح المحادثات"
+],
+"Talk with the people you work with, end-to-end encrypted. Open Conversations to start.": [
+"تحدّث مع من تعمل معهم بتشفير تام بين الطرفين. افتح المحادثات للبدء."
+],
+"No conversations yet.": [
+"لا توجد محادثات بعد."
+],
+"(no title)": [
+"(بدون عنوان)"
+],
+"Upcoming events": [
+"المواعيد القادمة"
+],
+"Open Calendar": [
+"فتح التقويم"
+],
+"Nothing planned for the next two weeks.": [
+"لا شيء مخطط له في الأسبوعين القادمين."
+],
+"All day": [
+"طوال اليوم"
+],
+"Good evening, ${ name }": [
+"مساء الخير يا ${ name }"
+],
+"Good evening": [
+"مساء الخير"
+],
+"Good morning, ${ name }": [
+"صباح الخير يا ${ name }"
+],
+"Good morning": [
+"صباح الخير"
+],
+"Good afternoon, ${ name }": [
+"مساء الخير يا ${ name }"
+],
+"Good afternoon": [
+"مساء الخير"
+]
+},
+"vd:Calendar": {
+"Calendar": [
+"التقويم"
 ]
 }
 },

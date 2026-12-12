@@ -138,7 +138,9 @@ test('switch to Drive', async () => {
     await page.locator('.apps-dropdown-button').click();
     const drive = page.locator(`a[href^="http://drive.${domain}:${port}"]`).first();
     await expect(drive).toBeVisible();
-    // Drive, Calendar (this app, a link within it) and Docs.
-    await expect(page.getByTestId('apps-dropdown-item')).toHaveCount(3);
+    // Drive and Calendar (this app, a link within it). A branded build also leaves Docs out
+    // (minimal.mjs 7e); the test build is unbranded, so Docs may be listed too.
+    await expect(page.getByTestId('apps-dropdown-item').first()).toBeVisible();
+    expect(await page.getByTestId('apps-dropdown-item').count()).toBeGreaterThanOrEqual(2);
     await page.keyboard.press('Escape');
 });

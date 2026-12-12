@@ -97,6 +97,7 @@ The same file also works as a config file for the plain binary.
 |---|---|---|---|
 | `VAULTDRIVE_HOST` | | | Host name Caddy serves and gets a certificate for. Only Caddy reads it. |
 | `VAULTDRIVE_PUBLIC_URL` | `-public-url` | taken from each request | The external address, such as `https://drive.example.com`. Block upload and download URLs and public share links are built from it. Set it whenever there is a proxy in front. |
+| `VAULTDRIVE_CUSTOMER_DOMAIN` | | the public host without its first label | The parent of organizations' web addresses: `acme.<it>`. Set it to make addresses such as `acme.drive.example.com`. |
 | `VAULTDRIVE_DATA` | `-data` | `./data` (`/data` in the image) | Directory for `drive.db` and `blocks/`. |
 | `VAULTDRIVE_LISTEN` | `-listen` | `127.0.0.1:8080` (`0.0.0.0:8080` in the image) | Address and port the server listens on. |
 | `VAULTDRIVE_ALLOW_SIGNUP` | `-allow-signup` | `false` | Let anyone who can reach the server create an account from a client. The [admin panel](admin.md) can override it at run time (open, invite only or closed). |
@@ -116,6 +117,7 @@ The same file also works as a config file for the plain binary.
 | `VAULTDRIVE_NEXTCLOUD_UPSTREAMS` | `-nextcloud-upstreams` | none | `host=URL` pairs: a Nextcloud host people type, and where the server reaches it instead (a VPN-only Nextcloud's container, e.g. `cloud.example.com=http://nextcloud-app`). |
 | `VAULTDRIVE_NEXTCLOUD_ALLOW_PRIVATE` | `-nextcloud-allow-private` | `false` | Let a typed-in Nextcloud address be on a private network. |
 | `VAULTDRIVE_OIDC_ALLOW_PRIVATE` | `-oidc-allow-private` | `false` | Let an organization admin set a single sign-on provider at a private-network or local address. A provider the operator sets in the admin panel may always be there. |
+| `VAULTDRIVE_CALENDAR_FETCH_PRIVATE` | `-calendar-fetch-private` | `false` | Let calendars subscribed by URL be fetched from a private-network address. |
 | `VAULTDRIVE_NEXTCLOUD_DEMO_LOGIN` | none | none | With `VAULTDRIVE_NEXTCLOUD_DEMO_PASSWORD`: a throwaway account on the old Nextcloud, shown to everyone on the welcome screen to try the move with. |
 | `VAULTDRIVE_NEXTCLOUD_DEMO_PASSWORD` | none | none | The demo account's password, shown on the welcome screen. |
 | `VAULTDRIVE_GC_INTERVAL` | `-gc-interval` | `10m` | How often abandoned upload drafts and orphan blocks are cleaned up. `0` turns it off. |
@@ -428,7 +430,7 @@ other.
 ## Custom domains for organizations
 
 An organization can use its own domain, such as `drive.acme.com` and `account.acme.com`
-([admin.md, "Custom domains"](admin.md#custom-domains)).
+([admin.md, "Web addresses"](admin.md#web-addresses)).
 
 **What the organization does.** It creates DNS records pointing its hosts at the server's
 public host, for example with the server at `drive.example.net`:
@@ -498,6 +500,11 @@ backends, the alerts, and what a backup does not cover.
 
 To also keep certificates, back up the `caddy-data` volume; Caddy can always get new ones, so
 it is optional.
+
+With Conversations (deploy/chat), back up chat too: `deploy/chat/scripts/backup.sh DIR` saves its
+database, signing key, media and `.env`, and `scripts/restore.sh DIR` puts them back. A tested
+runbook for both, with a test restore beside a live server and measured restore times, is in
+[backup-drill.md](backup-drill.md).
 
 ## Upgrades
 

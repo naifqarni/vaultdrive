@@ -46,9 +46,6 @@ DELETE /calendar/v1/booking/{bookingUID}
 GET /calendar/v1/booking/external/{bookingUID}
 GET /calendar/v1/booking/external/{bookingUID}/next-slot
 POST /calendar/v1/booking/external/{bookingUID}/slots/{slotID}/confirm
-# Public calendar links: the server serves no calendar feeds yet, so a calendar
-# has none (GET .../urls) and making one is refused (docs/calendar.md).
-POST /calendar/v1/{calendarID}/urls
 # Reactivating a user key: user keys are never made inactive here, so the
 # only answer is "already active" (account_extras.go).
 PUT /core/v4/keys/user/{userKeyId}

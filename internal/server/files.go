@@ -208,6 +208,9 @@ func (s *Server) createDraftFile(c *ctx) (J, error) {
 	if err := s.intendedSizeFits(c.db(), volumeID, req.IntendedUploadSize); err != nil {
 		return nil, err
 	}
+	if err := s.requireDriveKeysIn(c, volumeID, req.NodeKey); err != nil {
+		return nil, err
+	}
 	var linkID, revisionID string
 	err = s.st.TxContext(c.Context(), func(tx *sql.Tx) error {
 		if err := a.need(tx, req.ParentLinkID, permWrite); err != nil {
@@ -413,8 +416,13 @@ func (s *Server) requestBlockUpload(c *ctx) (J, error) {
 // SHA-256. Blocks are small, so the data is read into memory first: the size
 // limit is checked before anything is stored, and stores that need the length
 // up front (S3) get it.
-func (s *Server) storeBlock(id string, src io.Reader) (int64, []byte, error) {
-	data, err := readBlock(src)
+func (s *Server) storeBlock(ctx context.Context, id string, src io.Reader) (int64, []byte, error) {
+	release, err := s.blockBuffer(ctx)
+	if err != nil {
+		return 0, nil, err
+	}
+	defer release()
+	data, err := readBlock(src, 0)
 	if err != nil {
 		return 0, nil, err
 	}
@@ -425,13 +433,43 @@ func (s *Server) storeBlock(id string, src io.Reader) (int64, []byte, error) {
 	return int64(len(data)), sum[:], nil
 }
 
+// defaultBlockBuffers is how many blocks may be held in memory at once by
+// default (Config.MaxBlockBuffers).
+const defaultBlockBuffers = 64
+
+// blockBuffer waits for room to hold one block in memory, and returns the
+// function that gives the room back. Each upload reads its block (up to
+// 8 MiB) into memory before storing it; without a cap, memory grew with
+// the number of uploads in flight (the web client sends five blocks at
+// once per file), and a few hundred concurrent uploads took a 4 GB server
+// past 1.4 GB (docs/performance.md, "What the load test found and fixed"). Waiting
+// uploads hold their connection unread, so the clients slow down instead of
+// failing. A request that is cancelled while waiting gives up.
+func (s *Server) blockBuffer(ctx context.Context) (func(), error) {
+	select {
+	case s.blockBuffers <- struct{}{}:
+		return func() { <-s.blockBuffers }, nil
+	case <-ctx.Done():
+		return nil, clientReadErr{ctx.Err()}
+	}
+}
+
 // readBlock reads one block of a request into memory, refusing one over the
 // block size limit.
-func readBlock(src io.Reader) ([]byte, error) {
-	data, err := io.ReadAll(io.LimitReader(clientReader{src}, maxBlockSize+1))
+//
+// hint, when positive, is about how long the block is (the request's
+// Content-Length): the buffer is made that size at once instead of growing
+// by doubling, which for a 4 MiB block allocated about twice its size.
+func readBlock(src io.Reader, hint int64) ([]byte, error) {
+	var buf bytes.Buffer
+	if hint > 0 {
+		buf.Grow(int(min(hint, maxBlockSize+1)))
+	}
+	_, err := buf.ReadFrom(io.LimitReader(clientReader{src}, maxBlockSize+1))
 	if err != nil {
 		return nil, clientReadError(err)
 	}
+	data := buf.Bytes()
 	if len(data) > maxBlockSize {
 		return nil, errf(http.StatusRequestEntityTooLarge, codeInvalidValue, "Block is too large")
 	}
@@ -559,6 +597,11 @@ func (s *Server) uploadBlock(w http.ResponseWriter, r *http.Request) {
 		if uploaded == 1 {
 			s.st.SystemQ("block upload with a signed storage token").QueryRow(`SELECT COALESCE(size,0), hash FROM blocks WHERE id=?`, id).Scan(&oldSize, &oldHash)
 		}
+		release, err := s.blockBuffer(r.Context())
+		if err != nil {
+			return err
+		}
+		defer release()
 		r.Body = http.MaxBytesReader(w, r.Body, maxBlockSize+(1<<20))
 		mr, err := r.MultipartReader()
 		if err != nil {
@@ -580,7 +623,7 @@ func (s *Server) uploadBlock(w http.ResponseWriter, r *http.Request) {
 		// was, because the client was told that one is stored (several
 		// attempts of one block can be in flight at once, and a commit may
 		// already rely on it).
-		data, err := readBlock(part)
+		data, err := readBlock(part, r.ContentLength)
 		if err != nil {
 			return err
 		}
@@ -999,6 +1042,13 @@ func (s *Server) smallUpload(c *ctx, newFile bool) (J, error) {
 				cleanup()
 				return nil, err
 			}
+			// A new file brings a new node key (crypto_profile.go).
+			if newFile && meta.NodeKey != "" {
+				if err := s.requireDriveKeysIn(c, volumeID, meta.NodeKey); err != nil {
+					cleanup()
+					return nil, err
+				}
+			}
 			continue
 		}
 		part := smallPart{id: store.NewID()}
@@ -1010,7 +1060,7 @@ func (s *Server) smallUpload(c *ctx, newFile bool) (J, error) {
 		default:
 			continue
 		}
-		if part.size, part.hash, err = s.storeBlock(part.id, p); err != nil {
+		if part.size, part.hash, err = s.storeBlock(c.Context(), part.id, p); err != nil {
 			cleanup()
 			return nil, err
 		}

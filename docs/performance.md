@@ -8,6 +8,7 @@ Measured numbers for one vaultdrive node, from `tools/loadtest`
 ```sh
 go run ./tools/loadtest -clients 50 -duration 30s            # in-process server on SQLite
 go run ./tools/loadtest -clients 200 -db 'postgres://user:pass@localhost/load?sslmode=disable'  # on Postgres
+go run ./tools/loadtest -scenario blocks -blocks-mirror data    # blocks mirrored to a second directory
 go run ./tools/loadtest -url https://drive.example.com -clients 200 -prefix load -password '...'
 ```
 
@@ -19,25 +20,145 @@ plus a batch of up to 50 links) 12%, `GET /core/v4/users` 8%, folder creation
 50 clients load the server far more than 50 people do: a real client polls
 about every 30 seconds.
 
-`-json report.json` and `-markdown report.md` write the report in those
-formats too, and `-max-errors 0` fails the run when any request failed.
+`-scenario` picks one path at a time instead of that mix (`tools/loadtest/scenarios.go`):
+
+| Scenario | Each client loops over |
+|---|---|
+| `web` | the mix above (the default) |
+| `signin` | SRP sign-in on a fresh session (`auth/info`, `auth`), then sign-out |
+| `blocks` | a file of `-file-mib` MiB (16): draft, upload links, its 4 MiB blocks five at a time, commit; then its block list and blocks, five at a time; then trash and delete |
+| `share` | a folder shared with the next client: share, invite, the invitee lists and accepts, lists what is shared with them; unshare |
+| `chat` | `POST /drive/v2/chat/session` |
+| `office` | groups of `-room-size` (5) editors on one file each, over the co-edit relay's websocket, each sending `-office-rate` (2) edits a second; every delivery is timed from the sender's clock, and the first editor saves every 100 edits |
+| `active` | people at a human pace (below) |
+
+`-levels 10,50,200` runs the scenario at each client count in turn and ends
+with the curve. Against a running server, `-create-users N -db URL` first
+makes the users in its database. The client's half of SRP (bcrypt and the
+modulus checks) is done once per user and reused, so `signin` measures the
+server; even so it costs the load generator about 70 ms of CPU a sign-in.
 
 `LOADTEST_CPUPROFILE=cpu.prof` writes a CPU profile of the run and
 `LOADTEST_GOROUTINES=g.txt` a goroutine dump at its end. `-max-p99 250ms`
 fails the run when any operation's p99 is above the limit.
 
-## In CI
+## One small server: how many people (2026-12-11)
 
-`.github/workflows/load.yml` runs the tool on an in-process server, on SQLite
-and on Postgres: 20 clients for 20 s on every pull request, 50 clients for
-60 s on every push to main and nightly (and by hand, with other numbers).
-A run fails on any failed request or a p99 over 1 s, a tripwire about ten
-times the numbers below, since shared runners vary too much for a tighter
-one. Each run's report (text, JSON, Markdown, a CPU profile and the binary
-that wrote it, for `go tool pprof`) is kept as the artifact
-`loadtest-sqlite` or `loadtest-postgres`, and the table is on the run's
-summary page. Compare those, not single runs, before updating the tables
-below.
+**A 2-vCPU, 4 GB server running vaultdrive, Postgres and an S3 service
+together handles about 4,000 to 5,000 people actively using the web app:
+at 4,000 every operation's p99 is under 150 ms except 4 MiB uploads
+(340 ms). At 6,000 it is at the knee (polls p99 450 ms, uploads 1 s), and
+at 8,000 the two cores are saturated (polls p99 1.4 s). Nothing failed at
+any level; past the knee everything waits.**
+On a server shared with other services (ranlab.dev also runs a VPN and other
+apps), count on about half: 2,000 to 2,500 active people.
+
+"Active" is the `active` scenario: a browser tab open and in use, which
+polls the core and volume event loops every 30 s and, per hour, opens 60
+folders, uploads 12 small files and six 4 MiB files, downloads twelve
+4 MiB files, makes 3 folders, reads the user 12 times, shares once, signs
+in to chat twice and signs in once (6 operations a minute in all). People
+who are signed in but idle cost far less (4 polls a minute each).
+
+### Set-up
+
+A 4-vCPU Xeon (2.1 GHz) container. vaultdrive (`GOMAXPROCS=2`), Postgres 16
+(`shared_buffers=512MB`) and SeaweedFS's S3 server all pinned to the same two
+cores with `taskset`, as on a 2-vCPU server that runs everything; the load
+generator on the other two. 5,000 users, made with `-create-users`. The
+rate limits are off (`-rate-limit -1 -session-rate-limit -1
+-tenant-rate-limit -1`) because every simulated person comes from one
+address. Each step ran 30 s (120 s for `active`).
+
+### People at a human pace (`active`, with the fixes below)
+
+| People | ops/s | blocks MiB/s (up + down) | all ops p99 | core poll p95 / p99 | 4 MiB upload p99 | errors | server CPU (of 200%) |
+|---:|---:|---:|---:|---:|---:|---:|---|
+| 1,000 | 104 | 8.6 | 76 ms | 6 / 10 ms | 110 ms | 0 | |
+| 2,000 | 207 | 18.7 | 95 ms | 10 / 21 ms | 165 ms | 0 | |
+| 4,000 | 420 | 40.0 | 145 ms | 32 / 68 ms | 337 ms | 0 | |
+| 6,000 | 614 | 52.9 | | 141 / 451 ms | 1.07 s | 0 | 165%: vaultdrive 55, Postgres 52, SeaweedFS 54 |
+| 8,000 | 801 | 68.9 | | 847 ms / 1.40 s | 2.33 s | 0 | 185%: vaultdrive 62, Postgres 60, SeaweedFS 65 |
+
+At 8,000 the queue shows: event polls p95 850 ms and p99 1.4 s, folder
+listings p99 1.2 s, 4 MiB uploads p99 2.3 s. Nothing fails; everything
+waits. 6,000 and 8,000 are 4,000 clients each acting 1.5 and 2 times as
+often as one person (`-speed`). SeaweedFS takes a third of the CPU at that
+point; with blocks on local disk or an S3 service elsewhere, the same two
+cores go further.
+
+### One path at a time, before and after the fixes
+
+| Scenario | Clients | Before | After |
+|---|---:|---|---|
+| `web` (closed loop) | 10 | 259 ops/s, p50 31 ms | 732 ops/s, p50 10 ms |
+| `web` | 200 | 1,020 ops/s, p99 535 ms | 1,060 ops/s, p99 495 ms |
+| `signin` | 64 | 20 sign-ins/s | 29 sign-ins/s (the load generator's limit) |
+| `blocks`, 16 MiB files | 48 | 132 MiB/s, upload p99 10 s, **1.4 GB RSS** | 203 MiB/s, upload p99 ~8 s, **630 MB RSS** |
+| `share` | 128 | 179 share cycles/s (7 requests each), p99 1.2 s | |
+| `chat` | 128 | 5,361 chat sign-ins/s, p99 64 ms | |
+| `office`, rooms of 5, 2 edits/s each | 1,000 | | 1,954 edits/s in, 9,671 deliveries/s, delivery p99 1.3 ms |
+
+- **Sign-in** costs the server about 32 ms of CPU (vaultdrive 29 ms,
+  Postgres 3 ms; measured at 29.6 sign-ins a second, which is what the load
+  generator could send). Nearly all of it is go-srp's constant-time
+  exponentiations in `auth/info` and `auth`, which stay as they are. Two
+  cores therefore sign in at most about 60 people a second: a morning rush
+  of 3,600 people in one minute.
+- **Chat sign-in** only signs a short token: 5,000 a second.
+- **Co-edit relay** is not a limit: 1,000 editors in 200 files used 28% of
+  one core and 240 MB, and deliveries stayed under 2 ms at p99.
+- **Block transfer** is bounded by CPU shared with the S3 service: about
+  200 MiB/s up and down together on two cores.
+- **Sharing** is about 1,250 requests a second, like the web mix.
+
+### What the load test found and fixed
+
+| Problem | Effect | Fix |
+|---|---|---|
+| `database/sql` keeps 2 idle connections unless told otherwise; the pool allows 16 (Postgres) or 8 (SQLite) | under any concurrency nearly every query closed a connection and opened a new one: on Postgres a new backend process, a handshake and an empty statement cache. The forked backends' CPU never showed in the server's own numbers | keep the whole pool idle (`SetMaxIdleConns`); `TestPoolKeepsConnections`. 3 times the throughput at light load, blocks +50% |
+| Every uploaded block is read into memory before it is stored, with no cap, and the buffer grew by doubling | 240 block uploads in flight (48 people sending 5 blocks each) took the server to 1.4 GB; a few hundred more would take a 4 GB server out of memory | at most 64 blocks in memory at once (`Config.MaxBlockBuffers`), further uploads wait unread; the buffer is sized from `Content-Length`; `TestBlockUploadsWaitForMemory`. 630 MB at the same load |
+| The office relay capped each room's log at 64 MiB, but not all rooms together, and keeps rooms a day after the last editor leaves | a few dozen files with large unsaved edits (pasted images) could take a small server out of memory | fixed at the same time by the office relay limits (#261): all rooms' logs together capped at 512 MiB, and connections per room and per user capped |
+| Each chat sign-in queued behind one process-wide lock, and while the chat server failed, every queued sign-in retried the whole organization sync in turn | a burst of chat sign-ins during a chat outage piled up goroutines that kept hitting the chat server long after | one sync per organization at a time, none for a minute after a failure; `TestChatOrganizationSyncFailureBackoff` |
+
+### Where it breaks, in order
+
+1. **CPU.** Every path is CPU-bound on two cores, shared about equally
+   between vaultdrive, Postgres and the S3 service once uploads are in the
+   mix. Moving Postgres or S3 to another machine is the first step up.
+2. **Event polls** are two thirds of all requests; core polls are the
+   costliest read (they rebuild the User object to compare it). They are the
+   first to slow down: p95 grows from 32 ms at 4,000 people to 141 ms at
+   6,000 and 850 ms at 8,000.
+3. **Sign-in rush**: about 60 a second on two cores (above).
+4. **Memory** is no longer the first limit: with the caps, RSS stayed under
+   650 MB in every run, including 240 uploads in flight.
+
+### What pins people to one node
+
+Running two nodes behind a load balancer needs the per-node state in
+docs/architecture.md, section 7, moved first. The load test found more of it
+than was listed there: the office co-edit rooms, sign-up email codes,
+second-factor failure counters, recently answered invitations and the chat
+organization sync, now in that table. Until then, one node per deployment,
+or session affinity at the proxy (by `x-pm-uid`, and by file for the
+websockets).
+
+### Mirrored block storage (2026-12-11)
+
+`-scenario blocks -clients 20 -duration 20s`, in-process server on SQLite,
+4-vCPU container, 16 MiB files in 4 MiB blocks; the mirror is a second
+directory on the same disk (`-blocks-mirror data`):
+
+| Block store | ops/s | MiB/s up / down | upload p99 | download p99 | errors |
+|---|---:|---:|---:|---:|---:|
+| one directory | 476 | 762 / 762 | 252 ms | 125 ms | 0 |
+| mirrored to a second directory | 405 | 648 / 648 | 285 ms | 128 ms | 0 |
+
+Every block is written twice (at once, to both stores), so uploads cost
+about 15% more on a shared disk; downloads read one store and are
+unchanged. With the stores on different disks or services the two writes
+overlap and the cost is the slower store's latency.
 
 ## Results
 
