@@ -44,6 +44,7 @@ scenario() {
     server_env=(VAULTDRIVE_ACCESS_LOG=1)
     spec_env=()
     operator_bootstrap="" # the shared admin token: mint an operator API token once the server runs
+    kt=0                  # 1: a test certificate authority (Pebble) for key transparency epochs
     case "$1" in
     drive-flows)
         # New accounts get an address on this domain; with no public URL the server has none.
@@ -53,6 +54,14 @@ scenario() {
     trash-links)
         # A throwaway server: "Empty trash" may empty the whole account's trash.
         spec_env+=(E2E_EMPTY_TRASH=1) ;;
+    key-transparency)
+        # Epoch certificates from Pebble, Let's Encrypt's test authority, which validates the
+        # KT domain's names against this server (start_pebble); short epochs so that new key
+        # lists get in while the spec runs.
+        users="alice bob carol dave"; org=1; kt=1
+        server_env+=(VAULTDRIVE_KT_DOMAIN=kt.vaultdrive.localhost VAULTDRIVE_KT_ACME_DIRECTORY=https://127.0.0.1:14000/dir
+            "SSL_CERT_FILE=$work/pebble/pebble.minica.pem" VAULTDRIVE_KT_EPOCH_INTERVAL=15s VAULTDRIVE_KT_CLIENTS=warn)
+        spec_env+=(E2E_SHARE_MEMBER=bob "KT_TEST_ROOTS=$work/pebble/root.pem") ;;
     sharing | contacts-teams | shared-drives | concurrency)
         users="alice bob carol dave"; org=1
         spec_env+=(E2E_SHARE_MEMBER=bob E2E_SHARE_OTHER=carol E2E_TEAM_MEMBER=bob E2E_TEAM_OTHER=carol E2E_OUTSIDER=dave) ;;
@@ -114,6 +123,51 @@ scenario() {
     esac
 }
 
+# start_pebble runs Pebble (on 127.0.0.1:14000, management on :15000) with its DNS
+# (pebble-challtestsrv), which sends every name to 127.0.0.1, and HTTP-01 checks on the server's
+# port; then saves its root, which the test build of the apps trusts (KT_TEST_ROOTS).
+start_pebble() {
+    local p="$work/pebble" src
+    mkdir -p "$p"
+    # The apps must be a test build, which trusts Pebble's root (E2E_KT_TEST, scripts/build-client.sh).
+    if ! grep -qs 'kt-test-roots.js' "$e2e/.cache/WebClients/applications/drive/dist/index.html"; then
+        echo "ci-run: key-transparency needs a test build of the apps: E2E_KT_TEST=1 npm run build:client" >&2
+        return 1
+    fi
+    src="$(cd "$repo" && go list -m -f '{{.Dir}}' github.com/letsencrypt/pebble/v2)" || return 1
+    if [ ! -x "$p/pebble" ]; then
+        (cd "$repo" && go build -o "$p/pebble" github.com/letsencrypt/pebble/v2/cmd/pebble &&
+            go build -o "$p/challtestsrv" github.com/letsencrypt/pebble/v2/cmd/pebble-challtestsrv) || return 1
+    fi
+    cp "$src/test/certs/pebble.minica.pem" "$p/pebble.minica.pem"
+    cat >"$p/config.json" <<EOF
+{"pebble": {"listenAddress": "127.0.0.1:14000", "managementListenAddress": "127.0.0.1:15000",
+  "certificate": "$src/test/certs/localhost/cert.pem", "privateKey": "$src/test/certs/localhost/key.pem",
+  "httpPort": $port, "tlsPort": 5001, "ocspResponderURL": "", "externalAccountBindingRequired": false,
+  "retryAfter": {"authz": 1, "order": 1}, "keyAlgorithm": "ecdsa"}}
+EOF
+    setsid "$p/challtestsrv" -defaultIPv4 127.0.0.1 -defaultIPv6 "" -dnsserver 127.0.0.1:8053 \
+        -http01 "" -https01 "" -tlsalpn01 "" -doh "" -management 127.0.0.1:8055 </dev/null >>"$dir/pebble.log" 2>&1 &
+    pebble_pids="$!"
+    PEBBLE_VA_NOSLEEP=1 PEBBLE_WFE_NONCEREJECT=0 setsid "$p/pebble" -config "$p/config.json" -dnsserver 127.0.0.1:8053 \
+        </dev/null >>"$dir/pebble.log" 2>&1 &
+    pebble_pids="$pebble_pids $!"
+    for _ in $(seq 100); do
+        curl -fsk -o "$p/root.pem" https://127.0.0.1:15000/roots/0 && return 0
+        sleep 0.2
+    done
+    echo "ci-run: Pebble did not start; its log:" >&2
+    tail -30 "$dir/pebble.log" >&2
+    return 1
+}
+
+stop_pebble() {
+    # shellcheck disable=SC2086 # two PIDs
+    [ -n "${pebble_pids:-}" ] && kill $pebble_pids 2>/dev/null
+    pebble_pids=""
+    rm -f "$work/pebble/root.pem"
+}
+
 stop_server() {
     pkill -f "$bin serve -data $data" 2>/dev/null
     for _ in $(seq 50); do
@@ -160,18 +214,21 @@ for item in "$@"; do
     IFS=+ read -r -a specs <<<"$item"
     echo "::group::$item"
     # Accounts and server settings are the union of what the specs in the group need.
-    all_users="" all_args=() all_env=() all_spec=() all_org=0 all_bootstrap=""
+    all_users="" all_args=() all_env=() all_spec=() all_org=0 all_bootstrap="" all_kt=0
     for s in "${specs[@]}"; do
         scenario "$s"
         all_users="$all_users $users"; all_args+=("${server_args[@]}"); all_env+=("${server_env[@]}"); all_spec+=("${spec_env[@]}")
         [ "$org" = 1 ] && all_org=1
         [ -n "$operator_bootstrap" ] && all_bootstrap=$operator_bootstrap
+        [ "$kt" = 1 ] && all_kt=1
     done
     users="$(echo "$all_users" | tr ' ' '\n' | awk 'NF && !seen[$0]++' | tr '\n' ' ')"
     server_args=("${all_args[@]}") server_env=("${all_env[@]}") spec_env=("${all_spec[@]}") org=$all_org
     item_status=0
     # Accounts first, while nothing else has the database open.
-    if ! { add_users && start_server; }; then
+    if [ "$all_kt" = 1 ] && ! start_pebble; then
+        item_status=1
+    elif ! { add_users && start_server; }; then
         item_status=1
         echo "ci-run: setting up the accounts or the server failed; the end of its log:"
         tail -30 "$dir/server.log"
@@ -201,6 +258,7 @@ for item in "$@"; do
         item_status=${PIPESTATUS[0]}
     fi
     stop_server
+    [ "$all_kt" = 1 ] && stop_pebble
     if [ "$item_status" != 0 ]; then
         # Artifacts are not always at hand: put what explains a failure in the job log too.
         # Playwright's error-context.md is the page (its accessibility tree) when the step failed.

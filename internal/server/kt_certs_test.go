@@ -3,6 +3,7 @@ package server_test
 import (
 	"context"
 	"crypto/x509"
+	"encoding/hex"
 	"encoding/pem"
 	"fmt"
 	"io"
@@ -25,6 +26,7 @@ import (
 	"github.com/miekg/dns"
 
 	"github.com/naifqarni/vaultdrive/internal/account"
+	"github.com/naifqarni/vaultdrive/internal/kt"
 	"github.com/naifqarni/vaultdrive/internal/server"
 )
 
@@ -145,6 +147,10 @@ func parseChain(t *testing.T, s string) []*x509.Certificate {
 func checkEpochCert(t *testing.T, a *testACME, e J) {
 	t.Helper()
 	chain := parseChain(t, e["Certificate"].(string))
+	// The web client splits the chain on blank lines (parseCertChain).
+	if n := len(strings.Split(e["Certificate"].(string), "-----END CERTIFICATE-----\n\n-----BEGIN CERTIFICATE-----")); n != len(chain) || n < 2 {
+		t.Fatalf("epoch %v: the chain splits into %d parts, not %d", e["EpochID"], n, len(chain))
+	}
 	roots := x509.NewCertPool()
 	roots.AddCert(a.ca.GetRootCert(0).Cert)
 	inter := x509.NewCertPool()
@@ -395,5 +401,84 @@ func TestKeyTransparencyCertificateSettings(t *testing.T) {
 	if _, err := server.New(testConfig(t, server.Config{DataDir: t.TempDir(), KTDomain: "KT.Example.test.",
 		KTACME: server.KTACMEConfig{Issuer: "zerossl", EABKeyID: "kid", EABHMAC: "c2VjcmV0"}}), st); err != nil {
 		t.Errorf("ZeroSSL with a binding: %v", err)
+	}
+}
+
+func ktClientState(t *testing.T, c *client) (config string, toggles []string, mailKT any) {
+	t.Helper()
+	res, err := http.Get(c.base + "/api/kt/config.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, _ := io.ReadAll(res.Body)
+	res.Body.Close()
+	if res.StatusCode != 200 || !strings.HasPrefix(res.Header.Get("Content-Type"), "text/javascript") {
+		t.Fatalf("config.js: %d %s", res.StatusCode, res.Header.Get("Content-Type"))
+	}
+	for _, tg := range c.ok("GET", "/feature/v2/frontend", nil)["toggles"].([]any) {
+		if name := tg.(J)["name"].(string); strings.HasPrefix(name, "KeyTransparency") {
+			toggles = append(toggles, name)
+		}
+	}
+	return string(b), toggles, c.ok("GET", "/mail/v4/settings", nil)["MailSettings"].(J)["KT"]
+}
+
+func TestKeyTransparencyClients(t *testing.T) {
+	// Without a KT domain: the clients keep key transparency off.
+	c, st, _ := newServerWith(t, server.Config{})
+	if _, err := account.Create(st, account.Params{Name: "alice", Email: "alice@example.test", Password: []byte("password alice"), MaxSpace: 1 << 30}); err != nil {
+		t.Fatal(err)
+	}
+	if status, res := c.login("alice", "password alice"); status != 200 {
+		t.Fatalf("login: %v", res)
+	}
+	cfg, toggles, mailKT := ktClientState(t, c)
+	if cfg != "window.__vaultdriveKT = null;\n" || len(toggles) != 0 || mailKT != 0.0 {
+		t.Fatalf("off: %q %v %v", cfg, toggles, mailKT)
+	}
+
+	// With one: log by default, or warn.
+	a := newTestACME(t)
+	for _, tc := range []struct {
+		mode    string
+		toggles string
+		mailKT  float64
+	}{
+		{"", "KeyTransparencyLogOnly", 0},
+		{"warn", "KeyTransparencyLogOnly KeyTransparencyShowUI", 1},
+		{"log", "KeyTransparencyLogOnly", 0},
+	} {
+		c, st, _ := newServerWith(t, server.Config{KTDomain: ktTestDomain, KTACME: a.config(), KTClients: tc.mode})
+		if _, err := account.Create(st, account.Params{Name: "alice", Email: "alice@example.test", Password: []byte("password alice"), MaxSpace: 1 << 30}); err != nil {
+			t.Fatal(err)
+		}
+		if status, res := c.login("alice", "password alice"); status != 200 {
+			t.Fatalf("login: %v", res)
+		}
+		seed, err := st.Secret("kt-vrf-key")
+		if err != nil {
+			t.Fatal(err)
+		}
+		vrf, err := kt.NewVRFKey(seed)
+		if err != nil {
+			t.Fatal(err)
+		}
+		cfg, toggles, mailKT := ktClientState(t, c)
+		want := fmt.Sprintf("window.__vaultdriveKT = {\"domain\":%q,\"vrfKey\":%q};\n", ktTestDomain, hex.EncodeToString(vrf.Public()))
+		if cfg != want || strings.Join(toggles, " ") != tc.toggles || mailKT != tc.mailKT {
+			t.Fatalf("mode %q: %q %v %v", tc.mode, cfg, toggles, mailKT)
+		}
+	}
+
+	// Log and warn need a KT domain; anything else is refused.
+	for _, mode := range []string{"log", "warn", "on"} {
+		st := openTestStore(t, t.TempDir())
+		if _, err := server.New(testConfig(t, server.Config{DataDir: t.TempDir(), KTClients: mode}), st); err == nil {
+			t.Errorf("clients %q without a domain: accepted", mode)
+		}
+	}
+	st = openTestStore(t, t.TempDir())
+	if _, err := server.New(testConfig(t, server.Config{DataDir: t.TempDir(), KTDomain: ktTestDomain, KTACME: a.config(), KTClients: "on"}), st); err == nil {
+		t.Error("clients \"on\": accepted")
 	}
 }

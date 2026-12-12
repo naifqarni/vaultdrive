@@ -29,6 +29,12 @@ declare -A apps=(
 )
 for app in "${!apps[@]}"; do
     test -f "${apps[$app]}/index.html" || { echo "package: no $app build in ${apps[$app]}" >&2; exit 1; }
+    # A build for the key transparency browser tests trusts a test authority (E2E_KT_TEST).
+    if grep -rqs --include='*.html' 'kt-test-roots.js' "${apps[$app]}" ||
+        grep -rqs --include='*.js' '__vaultdriveKTTest' "${apps[$app]}"; then
+        echo "package: the $app build in ${apps[$app]} is a test build (E2E_KT_TEST=1); rebuild without it" >&2
+        exit 1
+    fi
 done
 
 stage="$(mktemp -d)"

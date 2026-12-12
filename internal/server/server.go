@@ -71,6 +71,11 @@ type Config struct {
 	KTDomain string
 	// KTACME says where and how the certificates are got.
 	KTACME KTACMEConfig
+	// KTClients is what the web clients do with key transparency (needs
+	// KTDomain): "off", "log" (they verify keys and log what fails) or
+	// "warn" (they also warn the user); empty is "warn" with a KT domain
+	// and "off" without (kt_clients.go).
+	KTClients string
 	// OIDCAllowPrivate lets an organization's administrator set an identity
 	// provider on a private network or this machine. Without it, only a
 	// provider the operator set may be at such an address (oidc.go).
@@ -252,6 +257,8 @@ type Server struct {
 	kt ktState
 	// ktCerts gets epoch certificates; nil without a KT domain (kt_certs.go).
 	ktCerts *ktCerts
+	// ktClients is the web clients' key transparency mode (kt_clients.go).
+	ktClients string
 	// oidc caches identity providers' metadata (oidc.go).
 	oidc oidcCache
 	// lic caches the installed licenses (license.go).
@@ -394,6 +401,9 @@ func New(cfg Config, st *store.Store) (*Server, error) {
 		return nil, err
 	}
 	if s.ktCerts, err = newKTCerts(s, cfg.KTDomain, cfg.KTACME); err != nil {
+		return nil, err
+	}
+	if s.ktClients, err = ktClientMode(cfg.KTClients, s.ktCerts != nil); err != nil {
 		return nil, err
 	}
 	n := cfg.MaxBlockBuffers
@@ -829,6 +839,7 @@ func (s *Server) registerRoutes() {
 	s.addressKeyMaintenanceRoutes()
 	s.signedKeyListRoutes()
 	s.ktRoutes()
+	s.ktClientRoutes()
 	s.orgDomainRoutes()
 	s.calendarRoutes() // Proton Calendar, see calendar.go
 }

@@ -78,6 +78,9 @@ jobs:
           # pkg.protontech.ch does not answer GitHub's runners; npmjs has the same
           # tarballs, as in web/build.sh (README, "Requirements").
           E2E_NO_PROTON_REGISTRY: "1"
+          # The key transparency spec's test authority (web/scripts/key-transparency.mjs).
+          # Never deployed: deploy/proxy/package.sh refuses such a build.
+          E2E_KT_TEST: "1"
         run: |
           npm install -g "pnpm@${{ steps.versions.outputs.pnpm }}"
           # Drive standalone (its own /login page), the Account app and Calendar.
@@ -164,7 +167,7 @@ jobs:
           - { shard: organizations, specs: "multi-user+org-admin org-onboarding outside-sharing guests-orgs" }
           - { shard: watermark-mail, specs: "watermark link-email-codes" }
           - { shard: apps, specs: "arabic calendar docs-flows chat-app" }
-          - { shard: account, specs: "account-settings post-quantum calendar-collab" }
+          - { shard: account, specs: "account-settings post-quantum calendar-collab key-transparency" }
           - { shard: operator, specs: "operator-console", keycloak: true }
           - { shard: nextcloud, specs: "nextcloud-migration", nextcloud: true }
     steps:
