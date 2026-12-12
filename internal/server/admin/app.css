@@ -59,7 +59,8 @@ p { margin: 0; }
 /* Controls, as in Drive: 8px corners, a hairline border, blue only for the main action. */
 button, input, select, textarea { font: inherit; color: inherit; }
 button { cursor: pointer; border: 1px solid var(--line-2); background: var(--surface); border-radius: 8px; padding: 6px 12px; font-weight: 500; white-space: nowrap; display: inline-flex; align-items: center; gap: 6px; }
-button:hover { background: var(--hover); }
+a.button { cursor: pointer; border: 1px solid var(--line-2); background: var(--surface); border-radius: 8px; padding: 6px 12px; font-weight: 500; white-space: nowrap; display: inline-flex; align-items: center; gap: 6px; color: inherit; text-decoration: none; }
+button:hover, a.button:hover { background: var(--hover); }
 button:disabled { opacity: .5; cursor: default; }
 button svg { width: 16px; height: 16px; flex: none; }
 button.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-fg); }

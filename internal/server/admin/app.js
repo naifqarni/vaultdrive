@@ -6,7 +6,7 @@
 
 const $ = (id) => document.getElementById(id);
 const publicPaths = ["api/login", "api/bootstrap", "api/enroll", "api/enroll/confirm", "api/state"];
-const state = { oplog: { offset: 0, q: "" }, setupCode: "", users: { offset: 0, q: "" }, orgs: { offset: 0, q: "" }, audit: { offset: 0, q: "" }, openUser: null, overview: null };
+const state = { oplog: { offset: 0, q: "" }, setupCode: "", users: { offset: 0, q: "" }, orgs: { offset: 0, q: "" }, audit: { offset: 0, q: "" }, openUser: null, overview: null, mail: { offset: 0, q: "", state: "" } };
 
 // ---- Language and theme ----------------------------------------------------
 
@@ -243,6 +243,38 @@ const AR = {
   "Signed out": "تم تسجيل الخروج",
   "Request failed ({status})": "فشل الطلب ({status})",
   "Quick actions": "إجراءات سريعة",
+  "Email": "البريد",
+  "Export data": "تصدير البيانات",
+  "Export the organization's data": "تصدير بيانات المؤسسة",
+  "Everything the server keeps for it, still encrypted, as one .tar.gz: its rows and its files' encrypted blocks.": "كل ما يحفظه الخادم لها، مشفّرًا كما هو، في ملف ‎.tar.gz‎ واحد: سجلاتها والكتل المشفّرة لملفاتها.",
+  "Suspends it now and deletes it with all its users, files, sign-in realm and web address after the grace period. Its owners are emailed the date.": "يوقفها الآن ويحذفها مع كل مستخدميها وملفاتها ونطاق الدخول وعنوانها بعد مهلة السماح. يُبلَّغ مالكوها بالتاريخ بالبريد.",
+  "Days before it is deleted": "الأيام قبل الحذف",
+  "Suspend and delete with all {n} users": "إيقاف وحذف مع كل المستخدمين ({n})",
+  "Deleting on {date}": "تُحذف في {date}",
+  "Scheduled for deletion": "مجدولة للحذف",
+  "It is suspended and will be deleted on {date}, with all its users and files.": "إنها موقوفة وستُحذف في {date} مع كل مستخدميها وملفاتها.",
+  "Not deleted: {error}": "لم تُحذف: {error}",
+  "Cancel deletion": "إلغاء الحذف",
+  "Delete now": "احذف الآن",
+  "All messages": "كل الرسائل",
+  "Failed": "فشلت",
+  "Waiting": "بالانتظار",
+  "Sent": "أُرسلت",
+  "Search by recipient": "ابحث بالمستلم",
+  "No messages": "لا توجد رسائل",
+  "To": "إلى",
+  "What": "الموضوع",
+  "Send again": "أرسل مجددًا",
+  "Send now": "أرسل الآن",
+  "Discard": "تجاهل",
+  "{n} tries": "{n} محاولات",
+  "1 try": "محاولة واحدة",
+  "next {time}": "التالية {time}",
+  "sent {time}": "أُرسلت {time}",
+  "This server has no email set up (SMTP). Messages wait here until it has.": "لم يُعدّ البريد (SMTP) على هذا الخادم. تنتظر الرسائل هنا حتى يُعدّ.",
+  "Not sent: {error}. It will be tried again.": "لم تُرسل: {error}. ستُعاد المحاولة.",
+  "{n} failed": "{n} فشلت",
+  "{n} waiting": "{n} بالانتظار",
 };
 
 const prefs = {
@@ -350,6 +382,7 @@ const icons = {
   plus: "M12 5v14|M5 12h14",
   operators: "M12 3l7 3v5c0 4.5-3 8.5-7 10c-4-1.5-7-5.5-7-10V6z|M9.5 12l2 2l3.5-4",
   oplog: "M12 8v4l2.5 2.5|M12 21a9 9 0 1 0 0-18a9 9 0 0 0 0 18",
+  mail: "M4 6h16v12H4z|M4 7l8 6l8-6",
 };
 
 const GiB = 1024 ** 3;
@@ -427,7 +460,7 @@ function pager(res, st, reload) {
 // ---- Shell, sign-in and routing -----------------------------------------
 
 const pages = [
-  ["overview", "Overview"], ["orgs", "Organizations"], ["users", "Users"], ["audit", "Audit log"], ["signup", "Sign-up"],
+  ["overview", "Overview"], ["orgs", "Organizations"], ["users", "Users"], ["mail", "Email"], ["audit", "Audit log"], ["signup", "Sign-up"],
   ["operators", "Operators"], ["oplog", "Operator log"],
 ];
 
@@ -555,6 +588,7 @@ async function route() {
         break;
       case "users": await usersPage(page); break;
       case "audit": await auditPage(page); break;
+      case "mail": await mailPage(page); break;
       case "signup": await signupPage(page); break;
       case "operators": await operatorsPage(page); break;
       case "oplog": await oplogPage(page); break;
@@ -581,6 +615,8 @@ async function overviewPage(page) {
       tile(t("Users in total"), String(o.Users), o.Suspended ? t("{n} suspended", { n: o.Suspended }) : null),
       tile(t("Stored"), size(o.UsedSpace), t("{size} allotted", { size: size(o.AllocatedSpace) })),
       tile(t("Sign-in sessions"), String(o.Sessions)),
+      tile(t("Email"), o.MailConfigured ? (o.Mail && o.Mail.failed ? t("{n} failed", { n: o.Mail.failed }) : t("On")) : t("not set up"),
+        o.Mail && o.Mail.waiting ? t("{n} waiting", { n: o.Mail.waiting }) : null),
       tile(t("Our sign-in"), o.SingleSignOnService ? t("On") : t("Off")),
       tile(t("Customer web addresses"), o.CustomerDomain ? "*." + o.CustomerDomain : t("not set up"),
         t("Sign-up is {mode}", { mode: modes[o.SignupMode] || o.SignupMode }))),
@@ -632,7 +668,7 @@ async function orgsPage(page) {
           el("th", { class: "wide" }, t("Owner")), el("th", { class: "wide" }, t("Created")))),
         el("tbody", {}, res.Organizations.map((o) => {
           const tr = el("tr", { class: "link" },
-            el("td", {}, el("div", { class: "row" }, el("span", { class: "name" }, o.Name || t("(unnamed)")), o.Suspended ? chip(t("Suspended"), "bad") : null)),
+            el("td", {}, el("div", { class: "row" }, el("span", { class: "name" }, o.Name || t("(unnamed)")), o.DeleteTime ? chip(t("Deleting on {date}", { date: date(o.DeleteTime) }), "bad") : o.Suspended ? chip(t("Suspended"), "bad") : null)),
             el("td", {}, t("{used} of {max}", { used: o.Members, max: o.MaxMembers }), o.Invited ? el("div", { class: "sub" }, t("{n} invited", { n: o.Invited })) : null),
             el("td", {}, t("{used} of {max}", { used: size(o.UsedSpace), max: size(o.MaxSpace) }), bar(o.UsedSpace, o.MaxSpace)),
             el("td", { class: "wide" }, o.Owner || "—"),
@@ -657,7 +693,7 @@ async function orgPage(page, id) {
     return;
   }
   const name = o.Name || t("(unnamed)");
-  setPage("orgs", name, [back, " / ", el("span", {}, name)], [o.Suspended ? chip(t("Suspended"), "bad") : chip(t("Active"), "ok")]);
+  setPage("orgs", name, [back, " / ", el("span", {}, name)], [o.DeleteTime ? chip(t("Deleting on {date}", { date: date(o.DeleteTime) }), "bad") : o.Suspended ? chip(t("Suspended"), "bad") : chip(t("Active"), "ok")]);
   const reload = () => orgPage(page, id);
   const tile = (label, value, extra) => el("div", { class: "tile" }, el("div", { class: "label" }, label), el("div", { class: "value" }, value), extra || null);
   const address = el("div", {}), signin = el("div", {}), limits = el("div", {}), wm = el("div", {}), danger = el("div", {});
@@ -893,18 +929,31 @@ async function watermarkSection(o, box) {
       el("div", { class: "row" }, el("button", { type: "submit", class: "primary" }, t("Save"))))));
 }
 
+// Export, suspend and delete (docs/admin.md, "Export and delete an
+// organization"). Deleting is scheduled: the organization is suspended for
+// a grace period, then deleted, unless the operator cancels.
 function dangerSection(o, box, reload) {
   const id = encodeURIComponent(o.ID);
   const want = o.Name || o.ID;
   const confirm = el("input", { placeholder: t("Type {name} to confirm", { name: want }), "aria-label": t("Type {name} to confirm", { name: want }) });
-  const del = el("button", { type: "button", class: "danger solid" }, t("Delete with all {n} users", { n: o.Members }));
+  const deleteNow = !!o.DeleteTime;
+  const del = el("button", { type: "button", class: "danger solid" },
+    deleteNow ? t("Delete now") : t("Suspend and delete with all {n} users", { n: o.Members }));
   del.disabled = true;
   confirm.addEventListener("input", () => { del.disabled = confirm.value.trim().toLowerCase() !== want.toLowerCase(); });
+  const days = el("input", { type: "number", min: "1", max: "90", value: "7", "aria-label": t("Days before it is deleted") });
+  days.style.width = "72px";
   del.addEventListener("click", () => run(async () => {
     del.disabled = true;
-    await api("DELETE", "api/organizations/" + id + "?confirm=" + encodeURIComponent(confirm.value.trim()));
-    go("#/orgs");
+    if (deleteNow) {
+      await api("DELETE", "api/organizations/" + id + "?confirm=" + encodeURIComponent(confirm.value.trim()));
+      go("#/orgs");
+      return;
+    }
+    await api("POST", "api/organizations/" + id + "/deletion", { Confirm: confirm.value.trim(), GraceDays: Math.round(Number(days.value || 7)) });
+    await reload();
   }));
+  const exportLink = el("a", { class: "button", href: "api/organizations/" + id + "/export", download: "" }, t("Export data"));
   const item = (title, text, ...controls) => el("div", { class: "item" }, el("div", {}, el("b", {}, title), el("p", { class: "sub" }, text)), el("div", { class: "row" }, ...controls));
   fill(box, el("section", { class: "card danger-zone" },
     el("div", { class: "head" }, el("h2", {}, t("Suspend or delete"))),
@@ -913,12 +962,22 @@ function dangerSection(o, box, reload) {
         const res = await api("POST", "api/organizations/" + id + "/invite");
         b.textContent = t("A new link was emailed to {email}", { email: res.AdminEmail });
       })) : null,
-      item(t("Suspend the organization"), t("Its people cannot sign in until you unsuspend it. Nothing is deleted."),
+      item(t("Export the organization's data"), t("Everything the server keeps for it, still encrypted, as one .tar.gz: its rows and its files' encrypted blocks."), exportLink),
+      el("div", { class: "divider" }),
+      deleteNow ? null : item(t("Suspend the organization"), t("Its people cannot sign in until you unsuspend it. Nothing is deleted."),
         o.Suspended
           ? action(t("Unsuspend all users"), async () => { await api("POST", "api/organizations/" + id + "/unsuspend"); await reload(); })
           : action(t("Suspend"), async () => { await api("POST", "api/organizations/" + id + "/suspend"); await reload(); }, "danger")),
-      el("div", { class: "divider" }),
-      item(t("Delete the organization"), t("Deletes it with all its users, files, sign-in realm and web address. This cannot be undone."), confirm, del))));
+      deleteNow ? null : el("div", { class: "divider" }),
+      deleteNow
+        ? el("div", {},
+          item(t("Scheduled for deletion"), t("It is suspended and will be deleted on {date}, with all its users and files.", { date: when(o.DeleteTime) }),
+            action(t("Cancel deletion"), async () => { await api("DELETE", "api/organizations/" + id + "/deletion"); await reload(); })),
+          o.DeleteError ? el("p", { class: "sub bad" }, t("Not deleted: {error}", { error: o.DeleteError })) : null,
+          el("div", { class: "divider" }),
+          item(t("Delete the organization"), t("Deletes it with all its users, files, sign-in realm and web address. This cannot be undone."), confirm, del))
+        : item(t("Delete the organization"), t("Suspends it now and deletes it with all its users, files, sign-in realm and web address after the grace period. Its owners are emailed the date."),
+          confirm, days, el("span", { class: "sub" }, t("Days before it is deleted")), del))));
 }
 
 // ---- Create organization -------------------------------------------------
@@ -1111,6 +1170,59 @@ async function auditPage(page) {
     const q = new URLSearchParams({ offset: state.audit.offset, q: state.audit.q });
     const res = await api("GET", "api/audit?" + q);
     fill(holder, auditTable(res.Events), pager(res, state.audit, load));
+  }
+  await load();
+}
+
+// ---- Email ----------------------------------------------------------------
+
+// The mail outbox (docs/admin.md, "Email"): what the server is sending or
+// sent this week, never the text. A failed message can be sent again.
+const mailTag = { waiting: ["Waiting", ""], sent: ["Sent", "ok"], failed: ["Failed", "bad"] };
+async function mailPage(page) {
+  setPage("mail", t("Email"));
+  const search = el("input", { type: "search", placeholder: t("Search by recipient"), value: state.mail.q, "aria-label": t("Search by recipient") });
+  const filter = el("select", { "aria-label": t("All messages") },
+    ...[["", "All messages"], ["failed", "Failed"], ["waiting", "Waiting"], ["sent", "Sent"]].map(([v, l]) => {
+      const opt = el("option", { value: v }, t(l));
+      if (v === state.mail.state) opt.selected = true;
+      return opt;
+    }));
+  const off = el("p", { class: "error banner" }, t("This server has no email set up (SMTP). Messages wait here until it has."));
+  off.hidden = true;
+  const holder = el("div", {});
+  search.addEventListener("input", debounce(() => { state.mail = { offset: 0, q: search.value.trim(), state: state.mail.state }; run(load); }, 250));
+  filter.addEventListener("change", () => { state.mail = { offset: 0, q: state.mail.q, state: filter.value }; run(load); });
+  fill(page, off, el("section", { class: "card" }, el("div", { class: "toolbar" }, filter, search), holder));
+  async function load() {
+    const q = new URLSearchParams({ offset: state.mail.offset, q: state.mail.q, state: state.mail.state });
+    const res = await api("GET", "api/mail?" + q);
+    off.hidden = res.MailConfigured;
+    if (!res.Messages.length) { fill(holder, el("div", { class: "empty" }, t("No messages"))); return; }
+    fill(holder, el("table", {},
+      el("thead", {}, el("tr", {}, el("th", {}, t("When")), el("th", {}, t("To")), el("th", { class: "wide" }, t("What")),
+        el("th", {}, t("Status")), el("th", {}, ""))),
+      el("tbody", {}, res.Messages.map((m) => {
+        const [label, kind] = mailTag[m.State] || [m.State, ""];
+        let detail = m.Attempts === 1 ? t("1 try") : t("{n} tries", { n: m.Attempts });
+        if (m.State === "waiting" && m.NextTry) detail += ", " + t("next {time}", { time: when(m.NextTry) });
+        if (m.State === "sent") detail = t("sent {time}", { time: when(m.FinishTime) });
+        const actions = el("div", { class: "row" });
+        if (m.CanRetry) actions.append(action(m.State === "failed" ? t("Send again") : t("Send now"), async () => {
+          const r = await api("POST", "api/mail/" + m.ID + "/retry");
+          await load();
+          if (!r.Sent) showError(t("Not sent: {error}. It will be tried again.", { error: r.LastError || "" }));
+        }, "small"));
+        if (m.State !== "sent") actions.append(action(t("Discard"), async () => { await api("DELETE", "api/mail/" + m.ID); await load(); }, "small danger"));
+        return el("tr", {},
+          el("td", { class: "sub" }, when(m.CreateTime)),
+          el("td", {}, m.To),
+          el("td", { class: "wide" }, m.Subject, el("div", { class: "sub" }, m.Kind.replaceAll("_", " "))),
+          el("td", {}, chip(t(label), kind), el("div", { class: "sub" }, detail),
+            m.LastError && m.State !== "sent" ? el("div", { class: "sub bad" }, m.LastError) : null),
+          el("td", {}, actions));
+      }))),
+    pager(res, state.mail, load));
   }
   await load();
 }

@@ -118,6 +118,9 @@ func (s *Server) AdminHandler(token string) (http.Handler, error) {
 	a.handle(mux, "POST /api/organizations/{id}/suspend", a.orgSuspend(true))
 	a.handle(mux, "POST /api/organizations/{id}/unsuspend", a.orgSuspend(false))
 	a.handle(mux, "DELETE /api/organizations/{id}", a.deleteOrg)
+	a.handle(mux, "POST /api/organizations/{id}/deletion", a.scheduleOrgDelete)
+	a.handle(mux, "DELETE /api/organizations/{id}/deletion", a.cancelOrgDelete)
+	a.handleStream(mux, "GET /api/organizations/{id}/export", a.exportOrg)
 	a.handle(mux, "POST /api/organizations/{id}/invite", a.resendOrgInvite)
 	a.handle(mux, "GET /api/organizations/{id}/sso", a.orgSSO)
 	a.handle(mux, "PUT /api/organizations/{id}/sso", a.setOrgSSO)
@@ -129,6 +132,7 @@ func (s *Server) AdminHandler(token string) (http.Handler, error) {
 	a.realmRoutes(mux)
 	a.watermarkRoutes(mux)
 	a.handle(mux, "GET /api/audit", a.auditLog)
+	a.mailRoutes(mux)
 	a.handle(mux, "GET /api/signup", a.signup)
 	a.handle(mux, "PUT /api/signup", a.setSignup)
 	a.handle(mux, "POST /api/signup/invites", a.addInvite)
@@ -220,7 +224,12 @@ func (a *adminAPI) overview(r *http.Request) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	return J{"Users": users, "Suspended": suspended, "Organizations": orgs, "Sessions": sessions,
+	mailCounts, err := a.s.mailCounts(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return J{"Mail": mailCounts, "MailConfigured": a.s.cfg.Mailer != nil,
+		"Users": users, "Suspended": suspended, "Organizations": orgs, "Sessions": sessions,
 		"UsedSpace": used, "AllocatedSpace": allocated, "SignupMode": mode, "Invites": invites,
 		"SingleSignOnService": a.s.cfg.Keycloak != nil, "CustomerDomain": a.s.customerParent()}, nil
 }
@@ -515,38 +524,7 @@ func (a *adminAPI) orgSuspend(on bool) adminHandler {
 		if err != nil {
 			return nil, err
 		}
-		err = a.s.st.TxContext(r.Context(), func(tx *sql.Tx) error {
-			if _, err := tx.Exec(`UPDATE organizations SET suspended=? WHERE id=?`, boolInt(on), id); err != nil {
-				return err
-			}
-			if !on {
-				_, err := tx.Exec(`UPDATE users SET suspended=0 WHERE scim_suspended=0 AND id IN (SELECT user_id FROM org_members WHERE org_id=? AND user_id IS NOT NULL)`, id)
-				return err
-			}
-			rows, err := tx.Query(`SELECT user_id FROM org_members WHERE org_id=? AND user_id IS NOT NULL`, id)
-			if err != nil {
-				return err
-			}
-			var users []string
-			for rows.Next() {
-				var u string
-				if err := rows.Scan(&u); err != nil {
-					rows.Close()
-					return err
-				}
-				users = append(users, u)
-			}
-			rows.Close()
-			if err := rows.Err(); err != nil {
-				return err
-			}
-			for _, u := range users {
-				if err := suspendUserTx(tx, u); err != nil {
-					return err
-				}
-			}
-			return nil
-		})
+		err = a.s.st.TxContext(r.Context(), func(tx *sql.Tx) error { return suspendOrgTx(tx, id, on) })
 		if err != nil {
 			return nil, err
 		}
@@ -557,6 +535,41 @@ func (a *adminAPI) orgSuspend(on bool) adminHandler {
 		a.record(r, id, action, "organization="+id)
 		return J{}, nil
 	}
+}
+
+// suspendOrgTx sets an organization's suspended flag and suspends every
+// account in it, or lifts the suspension (orgSuspend).
+func suspendOrgTx(tx *sql.Tx, id string, on bool) error {
+	if _, err := tx.Exec(`UPDATE organizations SET suspended=? WHERE id=?`, boolInt(on), id); err != nil {
+		return err
+	}
+	if !on {
+		_, err := tx.Exec(`UPDATE users SET suspended=0 WHERE scim_suspended=0 AND id IN (SELECT user_id FROM org_members WHERE org_id=? AND user_id IS NOT NULL)`, id)
+		return err
+	}
+	rows, err := tx.Query(`SELECT user_id FROM org_members WHERE org_id=? AND user_id IS NOT NULL`, id)
+	if err != nil {
+		return err
+	}
+	var users []string
+	for rows.Next() {
+		var u string
+		if err := rows.Scan(&u); err != nil {
+			rows.Close()
+			return err
+		}
+		users = append(users, u)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	for _, u := range users {
+		if err := suspendUserTx(tx, u); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // deleteOrg deletes an organization with all of its accounts and their
@@ -574,18 +587,12 @@ func (a *adminAPI) deleteOrg(r *http.Request) (any, error) {
 	if !strings.EqualFold(strings.TrimSpace(r.URL.Query().Get("confirm")), want) {
 		return nil, adminErr(http.StatusBadRequest, "Confirm the deletion with the organization's name")
 	}
-	var realm string
-	if err := a.s.st.DB.QueryRowContext(r.Context(), `SELECT realm FROM org_realms WHERE org_id=?`, id).Scan(&realm); err != nil && !errors.Is(err, sql.ErrNoRows) {
-		return nil, err
-	}
-	if err := a.s.st.TxContext(r.Context(), func(tx *sql.Tx) error { return deleteOrganizationTx(tx, id) }); err != nil {
-		return nil, err
-	}
-	// Its realm in our single sign-on goes with it.
-	if realm != "" && a.s.cfg.Keycloak != nil {
-		if err := a.s.cfg.Keycloak.DeleteRealm(context.WithoutCancel(r.Context()), realm); err != nil {
-			a.s.log.Error("our single sign-on: deleting a deleted organization's realm", "realm", realm, "err", err)
+	if err := a.s.deleteOrganization(r.Context(), id); err != nil {
+		var ae *apiError
+		if errors.As(err, &ae) {
+			return nil, adminErr(http.StatusConflict, ae.Message)
 		}
+		return nil, err
 	}
 	a.record(r, id, "operator.org_delete", "organization="+id)
 	return J{}, nil
@@ -669,7 +676,7 @@ func (a *adminAPI) organizations(r *http.Request) (any, error) {
 		COALESCE((SELECT SUM(u.max_space) FROM users u WHERE u.tenant_id=o.id),0),
 		COALESCE((SELECT a.email FROM org_members m JOIN addresses a ON a.user_id=m.user_id WHERE m.org_id=o.id AND m.owner=1 ORDER BY a.ord LIMIT 1),''),
 		(SELECT COUNT(*) FROM org_members m JOIN org_join_tokens t ON t.member_id=m.id WHERE m.org_id=o.id AND m.owner=1),
-		o.suspended
+		o.suspended, o.delete_at, o.delete_by, o.delete_error
 		FROM organizations o `+where+` ORDER BY o.created DESC, o.id LIMIT ? OFFSET ?`, append(args, adminPageSize, offset)...)
 	if err != nil {
 		return nil, err
@@ -680,7 +687,10 @@ func (a *adminAPI) organizations(r *http.Request) (any, error) {
 		var id, name, owner string
 		var created, maxSpace, maxMembers, members, invited, suspended, used, allocated, ownerPending int64
 		var orgSuspended bool
-		if err := rows.Scan(&id, &name, &created, &maxSpace, &maxMembers, &members, &invited, &suspended, &used, &allocated, &owner, &ownerPending, &orgSuspended); err != nil {
+		var deleteAt int64
+		var deleteBy, deleteErr string
+		if err := rows.Scan(&id, &name, &created, &maxSpace, &maxMembers, &members, &invited, &suspended, &used, &allocated, &owner, &ownerPending, &orgSuspended,
+			&deleteAt, &deleteBy, &deleteErr); err != nil {
 			return nil, err
 		}
 		// CustomLimits tells the panel which limits are the organization's
@@ -702,7 +712,10 @@ func (a *adminAPI) organizations(r *http.Request) (any, error) {
 			// OwnerPending: the first administrator was invited by email and
 			// has not chosen a password yet.
 			"OwnerPending": ownerPending > 0,
-			"License":      a.s.orgLicenseSummary(id)})
+			// DeleteTime: when a scheduled deletion happens, 0 if none
+			// (org_offboard.go).
+			"DeleteTime": deleteAt, "DeleteBy": deleteBy, "DeleteError": deleteErr,
+			"License": a.s.orgLicenseSummary(id)})
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
