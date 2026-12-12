@@ -667,9 +667,16 @@ func (s *Server) provisionSSOMember(tx *sql.Tx, orgID, email, name string, maxSp
 	// An address on a domain the operator did not give this organization
 	// (a shared one, such as gmail.com, that a realm matched by realm
 	// vouches for) may belong to someone else: it stands for the account
-	// only inside the organization (addresses.unvouched).
+	// only inside the organization (addresses.unvouched), so only a
+	// vouched one claims its canonical spelling.
+	vouched := s.addressVouched(tx, orgID, email)
+	if vouched {
+		if err := s.checkAddressFree(tx, email); err != nil {
+			return "", "", err
+		}
+	}
 	if _, err := tx.Exec(`INSERT INTO addresses(id,user_id,email,ord,unvouched) VALUES(?,?,?,1,?)`, store.NewID(), userID, email,
-		boolInt(!s.addressVouched(tx, orgID, email))); err != nil {
+		boolInt(!vouched)); err != nil {
 		return "", "", err
 	}
 	// No invitation to check: the provider vouches for them. The browser
