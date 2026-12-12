@@ -1,0 +1,24 @@
+# helm test RELEASE: the API answers through the web pods, as the ingress reaches it.
+apiVersion: v1
+kind: Pod
+metadata:
+  name: {{ include "vaultdrive.fullname" . }}-test-ping
+  labels:
+    {{- include "vaultdrive.labels" . | nindent 4 }}
+  annotations:
+    helm.sh/hook: test
+    helm.sh/hook-delete-policy: before-hook-creation,hook-succeeded
+spec:
+  restartPolicy: Never
+  securityContext:
+    runAsNonRoot: true
+    runAsUser: 65532
+    seccompProfile: { type: RuntimeDefault }
+  containers:
+    - name: ping
+      image: {{ include "vaultdrive.image" (dict "ctx" . "name" "vaultdrive") }}
+      imagePullPolicy: {{ .Values.image.pullPolicy }}
+      args: [healthcheck, -url, "http://{{ include "vaultdrive.fullname" . }}-web/api"]
+      securityContext:
+        allowPrivilegeEscalation: false
+        capabilities: { drop: [ALL] }

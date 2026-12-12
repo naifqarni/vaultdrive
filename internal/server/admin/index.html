@@ -13,12 +13,56 @@
   <form id="signin-form" class="signin-card">
     <div class="brand"><span class="logo" aria-hidden="true"></span><span data-t>vaultdrive</span></div>
     <h1 data-t>Operator console</h1>
-    <p class="muted" data-t>Sign in with the server's operator token.</p>
-    <label for="token" data-t>Operator token</label>
-    <input id="token" type="password" autocomplete="current-password" required autofocus>
+    <p class="muted" data-t>Sign in with your operator account.</p>
+    <label for="op-name" data-t>Operator name</label>
+    <input id="op-name" autocomplete="username" autocapitalize="none" spellcheck="false" required autofocus>
+    <label for="op-password" data-t>Password</label>
+    <input id="op-password" type="password" autocomplete="current-password" required>
+    <label for="op-code" data-t>Code from your authenticator app</label>
+    <input id="op-code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9 ]{6,7}" maxlength="7" required>
     <button type="submit" class="primary" data-t>Sign in</button>
     <p class="error" id="signin-error" role="alert"></p>
+    <p class="muted note" id="no-operators" hidden><span data-t>No operator account exists yet. On the server, run</span>
+      <code>vaultdrive operator add -name YOUR-NAME</code> <span data-t>and use the setup code it prints.</span></p>
+    <button type="button" class="ghost" id="to-setup" data-t>Set up an account with a setup code</button>
+    <button type="button" class="ghost" id="to-bootstrap" hidden data-t>Set up the first operator with the shared admin token</button>
     <div class="prefs" id="signin-prefs"></div>
+  </form>
+
+  <form id="bootstrap-form" class="signin-card" hidden>
+    <h1 data-t>First operator</h1>
+    <p class="muted" data-t>The shared admin token now only sets up the first operator account. Once that account is active, the token no longer signs in, and you can remove VAULTDRIVE_ADMIN_TOKEN from the server's settings.</p>
+    <label for="bs-token" data-t>Shared admin token</label>
+    <input id="bs-token" type="password" autocomplete="off" required>
+    <label for="bs-name" data-t>Your operator name</label>
+    <input id="bs-name" autocapitalize="none" spellcheck="false" required>
+    <button type="submit" class="primary" data-t>Continue</button>
+    <p class="error" id="bootstrap-error" role="alert"></p>
+    <button type="button" class="ghost back" data-t>Back to sign-in</button>
+  </form>
+
+  <form id="setup-form" class="signin-card" hidden>
+    <h1 data-t>Set up your account</h1>
+    <label for="su-code" data-t>Setup code</label>
+    <input id="su-code" autocomplete="off" autocapitalize="none" spellcheck="false" required>
+    <label for="su-password" data-t>Choose a password (at least 12 characters)</label>
+    <input id="su-password" type="password" autocomplete="new-password" minlength="12" required>
+    <label for="su-password2" data-t>The password again</label>
+    <input id="su-password2" type="password" autocomplete="new-password" minlength="12" required>
+    <button type="submit" class="primary" data-t>Continue</button>
+    <p class="error" id="setup-error" role="alert"></p>
+    <button type="button" class="ghost back" data-t>Back to sign-in</button>
+  </form>
+
+  <form id="totp-form" class="signin-card" hidden>
+    <h1 data-t>Add an authenticator app</h1>
+    <p class="muted"><span data-t>In your authenticator app (such as 1Password, Google Authenticator or Microsoft Authenticator), add an account by entering this key by hand. The account is</span> <b id="totp-name"></b>.</p>
+    <code class="secret" id="totp-secret"></code>
+    <details><summary class="sub" data-t>Setup address, for apps that take one</summary><code class="uri" id="totp-uri"></code></details>
+    <label for="totp-code" data-t>Then enter the code the app shows</label>
+    <input id="totp-code" inputmode="numeric" autocomplete="one-time-code" maxlength="7" required>
+    <button type="submit" class="primary" data-t>Finish</button>
+    <p class="error" id="totp-error" role="alert"></p>
   </form>
 </main>
 
@@ -27,6 +71,7 @@
     <div class="brand"><span class="logo" aria-hidden="true"></span><span><span data-t>vaultdrive</span><small data-t>Operator</small></span></div>
     <nav id="nav"></nav>
     <div class="sidebar-foot">
+      <div class="sub" id="whoami"></div>
       <div class="prefs" id="prefs"></div>
       <button id="signout" class="ghost" data-t>Sign out</button>
     </div>

@@ -1,8 +1,10 @@
 // The Chat page: vaultdrive Chat (Matrix, deploy/chat) inside Drive's own shell. A vaultdrive
 // addition, copied into the Drive app by web/scripts/chat.mjs.
 //
-// Chat runs in a frame from its own host (chat.<domain> beside drive.<domain>), so Drive and
-// chat never share an origin: neither can read the other's storage. The chat host only lets
+// Chat runs in a frame from its own host (Config.ChatURL on the server, VAULTDRIVE_CHAT_URL), so
+// Drive and chat never share an origin: neither can read the other's storage. Drive frames chat
+// only from the origin the server is configured with (GET /drive/v2/chat/config); it never derives
+// one from its own host name, so a custom domain or a look-alike host never gets the key. The chat host only lets
 // Drive frame it (Content-Security-Policy frame-ancestors). The frame lives in ChatHost, once
 // for the whole app: on /chat it covers the page's slot, elsewhere it keeps running out of
 // sight (once the person has used chat in this browser), so new messages still notify and
@@ -11,7 +13,9 @@
 //   chat -> Drive  vd-chat-session-request       sign me in: Drive answers with a one-minute token
 //   Drive -> chat  vd-chat-session {token, localpart, displayName} | {error}
 //   chat -> Drive  vd-chat-ready                 chat has loaded; Drive answers with the key
-//   Drive -> chat  vd-chat-key {keyId, key}      this person's Matrix recovery key, or none
+//   Drive -> chat  vd-chat-key {keyId, key}      this person's Matrix recovery key
+//   Drive -> chat  vd-chat-key {none: true}      Drive keeps no key for this person yet
+//   Drive -> chat  vd-chat-key {error: true}     Drive could not tell (offline, refused, can't decrypt)
 //   chat -> Drive  vd-chat-store {keyId, key}    first time: keep this new recovery key
 //   Drive -> chat  vd-chat-stored {keyId, ok}
 //   chat -> Drive  vd-chat-theme-request         Drive answers, and again on every change:
@@ -31,7 +35,13 @@
 // Chat signs people in as their Drive account (POST /drive/v2/chat/session): no second login.
 // The recovery key is kept on the server encrypted to the user's primary user key
 // (GET/PUT /drive/v2/chat/recovery, docs/chat.md), so unlocking Drive unlocks chat and nobody
-// handles a second recovery phrase. The server never sees it in the clear.
+// handles a second recovery phrase. The server never sees it in the clear, and an admin signed in
+// as the user can't fetch it.
+//
+// An error is never sent as "no key": chat makes a new key only on {none: true}, and making one
+// replaces chat's secret storage, which would cut the person off from older messages. Drive only
+// stores a key after it answered {none: true}, and the server refuses to replace a kept key with
+// another one.
 import { type CSSProperties, useEffect, useMemo, useRef, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom-v5-compat';
 
@@ -44,13 +54,7 @@ import useAppTitle from '@proton/components/hooks/useAppTitle';
 import { CryptoProxy, VERIFICATION_STATUS } from '@protontech/crypto';
 
 import { type ChatShareRequest, ChatShareModal } from './ChatShareModal';
-
-/** chat.<domain> for drive.<domain>; a chat. label in front of anything else. */
-export const chatOrigin = (location: Location = window.location) => {
-    const [first, ...rest] = location.hostname.split('.');
-    const host = first === 'drive' && rest.length ? ['chat', ...rest].join('.') : `chat.${location.hostname}`;
-    return `${location.protocol}//${host}${location.port ? `:${location.port}` : ''}`;
-};
+import { chatOriginFrom } from './chatOrigin';
 
 const USED = 'vd-chat-used';
 const NOTIFY_ASKED = 'vd-chat-notify-asked';
@@ -102,7 +106,20 @@ export const ChatHost = () => {
     const onChatRef = useRef(onChat);
     onChatRef.current = onChat;
     const [used, setUsed] = useState(() => localStorage.getItem(USED) === '1');
-    const origin = useMemo(() => chatOrigin(), []);
+    // Only the configured origin (GET /drive/v2/chat/config); '' until known, or when chat is off.
+    const [origin, setOrigin] = useState('');
+    useEffect(() => {
+        if (!used) {
+            return;
+        }
+        let live = true;
+        api<{ ChatURL: string | null }>({ url: 'drive/v2/chat/config', method: 'get', silence: true })
+            .then(({ ChatURL }) => live && setOrigin(chatOriginFrom(ChatURL) || ''))
+            .catch((e) => console.warn('chat: no chat address', e));
+        return () => {
+            live = false;
+        };
+    }, [used]);
     const frame = useRef<HTMLIFrameElement>(null);
     const { createNotification } = useNotifications();
     // The first screen when the frame is made: what Contacts asked for, or the page's own.
@@ -111,7 +128,7 @@ export const ChatHost = () => {
     const [slot, setSlot] = useState<{ top: number; left: number; width: number; height: number } | null>(null);
     // /chat#/room/!id:host opens that room, the same fragment Element itself uses.
     const src = useMemo(
-        () => `${origin}/${firstHash.current || (onChat && hash && hash.startsWith('#/') ? hash : '')}`,
+        () => (origin ? `${origin}/${firstHash.current || (onChat && hash && hash.startsWith('#/') ? hash : '')}` : ''),
         [origin, used]
     );
 
@@ -197,9 +214,12 @@ export const ChatHost = () => {
     }, [onChat]);
 
     useEffect(() => {
-        if (!used) {
+        if (!used || !origin) {
             return;
         }
+        // Set only after Drive told chat that it keeps no key: the one case where chat may hand
+        // over a new one.
+        let noKeyKept = false;
         const post = (msg: object) => frame.current?.contentWindow?.postMessage(msg, origin);
 
         const sendSession = async () => {
@@ -216,6 +236,7 @@ export const ChatHost = () => {
         };
 
         const sendKey = async () => {
+            noKeyKept = false;
             try {
                 const { Recovery } = await api<{ Recovery: Recovery }>({
                     url: 'drive/v2/chat/recovery',
@@ -223,7 +244,8 @@ export const ChatHost = () => {
                     silence: true,
                 });
                 if (!Recovery) {
-                    post({ type: 'vd-chat-key' });
+                    noKeyKept = true;
+                    post({ type: 'vd-chat-key', none: true });
                     return;
                 }
                 const userKeys = await getUserKeys();
@@ -242,13 +264,19 @@ export const ChatHost = () => {
                 }
                 post({ type: 'vd-chat-key', keyId: Recovery.KeyID, key: data });
             } catch (e) {
-                console.warn('chat: no recovery key for chat', e);
-                post({ type: 'vd-chat-key' });
+                // Not "no key": chat must not make a new one because of this.
+                console.warn('chat: could not read the chat recovery key', e);
+                post({ type: 'vd-chat-key', error: true });
             }
         };
 
         const storeKey = async (keyId: string, key: string) => {
             let ok = false;
+            if (!noKeyKept) {
+                console.warn('chat: a new recovery key was offered while one may be kept; not stored');
+                post({ type: 'vd-chat-stored', keyId, ok });
+                return;
+            }
             try {
                 const [primary] = await getUserKeys();
                 const { message } = await CryptoProxy.encryptMessage({
@@ -256,8 +284,10 @@ export const ChatHost = () => {
                     encryptionKeys: [primary.privateKey],
                     signingKeys: [primary.privateKey],
                 });
-                await api({ url: 'drive/v2/chat/recovery', method: 'put', data: { KeyID: keyId, Blob: message } });
+                // No ReplaceKeyID: if another key got kept meanwhile, the server refuses this one.
+                await api({ url: 'drive/v2/chat/recovery', method: 'put', data: { KeyID: keyId, Blob: message }, silence: true });
                 ok = true;
+                noKeyKept = false;
             } catch (e) {
                 console.warn('chat: recovery key not kept', e);
             }
@@ -364,7 +394,7 @@ export const ChatHost = () => {
         };
     }, [origin, used]);
 
-    if (!used) {
+    if (!used || !origin) {
         return null;
     }
     const style: CSSProperties =

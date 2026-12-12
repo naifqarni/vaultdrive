@@ -16,6 +16,7 @@
 // quietly.
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { deflateSync } from 'node:zlib';
 
 const [src, ...onlyApps] = process.argv.slice(2);
 if (!src || !existsSync(join(src, 'packages'))) {
@@ -135,9 +136,105 @@ patch(`packages/atoms/${existsSync(join(src, 'packages/atoms/Href/Href.tsx')) ? 
     ],
 ]);
 
+// Sign-in and sign-up pages. Their logo, Terms and Privacy policy links went to Proton's website,
+// which brand.mjs points at BRAND_DOMAIN itself, where no such pages exist. The logo goes to the
+// app the page signs in to. The legal links go to BRAND_TERMS_URL and BRAND_PRIVACY_URL when the
+// build sets them, and are left out otherwise, with the "By continuing, you agree to our terms and
+// privacy policy" line on sign-up (a link with an empty address renders nothing, see above).
+const termsURL = process.env.BRAND_TERMS_URL || '';
+const privacyURL = process.env.BRAND_PRIVACY_URL || '';
+patch('applications/account/src/app/public-app/layout/Layout.tsx', 'logo goes to the app, not the website', [
+    ["return getStaticURL('/drive');", "return getAppHref('/', APPS.PROTONDRIVE);"],
+    ["return getStaticURL('/calendar');", "return getAppHref('/', APPS.PROTONCALENDAR);"],
+    ["return getStaticURL('');", "return getAppHref('/', APPS.PROTONDRIVE);"],
+]);
+patch('packages/shared/lib/helpers/url.ts', 'terms and privacy policy links', [
+    [/(export const getPrivacyPolicyURL = \([^)]*\) => \{)[\s\S]*?\n\};/, `$1\n    return ${JSON.stringify(privacyURL)};\n};`],
+    [/(export const getTermsURL = \([^)]*\) => \{)[\s\S]*?\n\};/, `$1\n    return ${JSON.stringify(termsURL)};\n};`],
+]);
+patch('applications/account/src/app/public-app/single-signup-v2/Step1.tsx', 'agree to terms line without legal pages', [
+    ['const terms = (', 'const terms = !getLocaleTermsURL(app) || !getPrivacyPolicyURL(app) ? null : ('],
+]);
+// The footer's "Terms | Privacy policy | Version 5.999.999": the links that exist, and no build
+// number (the vaultdrive build has none of its own).
+patch('applications/account/src/app/public-app/layout/LayoutFooter.tsx', 'footer links and version', [
+    [
+        /<div className="text-center m-0 pt-4 pb-0 sm:pb-4 shrink-0">[\s\S]*?Version \$\{version\}`\}<\/span>\s*<\/div>/,
+        `<div className="text-center m-0 pt-4 pb-0 sm:pb-4 shrink-0">
+                {[
+                    getLocaleTermsURL(app) && (
+                        <Href key="terms" className="signup-link link-focus" href={getLocaleTermsURL(app)}>
+                            {c('Link').t\`Terms\`}
+                        </Href>
+                    ),
+                    getPrivacyPolicyURL(app) && (
+                        <Href key="privacy" className="signup-link link-focus old-link" href={getPrivacyPolicyURL(app)}>
+                            {c('Link').t\`Privacy policy\`}
+                        </Href>
+                    ),
+                ]
+                    .filter(Boolean)
+                    .map((link, i) => (
+                        <span key={i} className="block sm:inline">
+                            {i > 0 && (
+                                <span className="color-border px-2 hidden sm:inline" aria-hidden="true">
+                                    |
+                                </span>
+                            )}
+                            {link}
+                        </span>
+                    ))}
+            </div>`,
+    ],
+]);
+
+// A shared link's page, seen by people without an account: "Sign up" went to Proton's pricing page
+// and "Back to Homepage" (link not found) to Proton's Drive page, both on BRAND_DOMAIN's website.
+// They go to sign-up and to Drive instead.
+patch('applications/drive/src/app/utils/driveUrls.ts', "shared link page's sign-up and homepage buttons", [
+    ["export const DRIVE_LANDING_PAGE = getStaticURL('/drive');", "export const DRIVE_LANDING_PAGE = getAppHref('/', APPS.PROTONDRIVE);"],
+    [
+        "export const DRIVE_PRICING_PAGE = getStaticURL('/drive/pricing?product=drive');",
+        "export const DRIVE_PRICING_PAGE = getAppHref('/drive/signup', APPS.PROTONACCOUNT);",
+    ],
+]);
+
+// "Sign in with QR code" needs a signed-in Proton Mail mobile app to scan the code, and no such
+// app works with this server: the entries under "Trouble signing in?" and "Forgot password" and
+// the account setting that allows scanning go. The dropdown already skips an empty path.
+patch('applications/account/src/app/public-app/helper.ts', 'sign in with QR code', [
+    ['signinAnotherDevice: `${prefix}${ACCOUNT_PATHS.SIGN_IN_WITH_ANOTHER_DEVICE}`,', "signinAnotherDevice: '',"],
+]);
+patch('applications/account/src/app/public-app/sign-in/SigninHelpContainer.tsx', 'sign in with QR code', [
+    [/(<Link\s+className="[^"]*"\s+to=\{paths\.signinAnotherDevice\}\s*>[\s\S]*?<\/Link>)/, '{paths.signinAnotherDevice && ($1)}'],
+]);
+hide('packages/account-recovery/recovery/SignInWithAnotherDeviceSettings.tsx', 'QR code sign-in setting', 'const SignInWithAnotherDeviceSettings = () => {');
+
+// "Forgot username?": the server mails usernames to a recovery email address
+// (internal/server/account_forgot_username.go) and sends no text messages, so the Phone tab goes.
+patch('applications/account/src/app/public-app/forgotUsername/ForgotUsernameContainer.tsx', 'Phone tab', [
+    [/,\s*\{\s*title: c\('Title'\)\.t`Phone`,[\s\S]*?\n\s*\},\n(\s*)\]\}/, '\n$1]}'],
+]);
+
 hide('applications/account/src/app/public-app/signup/SignupSupportDropdown.tsx', 'need help on sign-up', 'const SignupSupportDropdown = ({ isDarkBg }: Props) => {');
 patch('applications/account/src/app/public-app/sign-in/steps/credentials/fields/TroubleSigningInDropdown.tsx', 'Lumo and help center under trouble signing in', [
     [/\s*<button type="button" onClick=\{\(\) => openTroubleshootWithLumo\(\)\}[\s\S]*?<\/button>\s*<hr className="m-0" \/>/, ''],
+    // Signing in with a QR code needs Proton's mobile apps.
+    ['paths.signinAnotherDevice && (', 'false && paths.signinAnotherDevice && ('],
+]);
+
+// Recovery phone: the server sends no text messages and has no route to store a phone number
+// (PUT core/v4/settings/phone answers "Unknown endpoint"), so the "SMS verification" page of the
+// recovery settings, the phone field for accounts an organization manages and the "add a
+// recovery phone" item of the recovery score go.
+patch('packages/settings/src/containers/account/routes.ts', 'SMS verification recovery page', [
+    [/(phone: \{\s*id: 'phone',\s*text: c\('Title'\)\.t`SMS verification`,)/, '$1\n                    available: false,'],
+]);
+patch('packages/account-recovery/recovery/NonPrivateRecoveySection.tsx', 'notification phone number', [
+    [/\s*<DashboardCardDivider \/>\s*<RecoveryPhone[\s\S]*?\n {12}\/>\n/, '\n'],
+]);
+patch('packages/account/safetyReview/recoveryState/recoveryState.ts', 'recovery phone in the recovery score', [
+    [/(id: 'recoveryPhone',\s*)isAvailable: accountRecoveryData\.isAccountRecoveryAvailable,/, '$1isAvailable: false,'],
 ]);
 
 // 3. Plans, upgrades and offers.
@@ -165,6 +262,29 @@ patch('applications/account/src/app/public-app/components/PublicFooter.tsx', 'Sw
 patch('packages/payments-ui/ui/components/ChargebeeIframe.tsx', 'no error toast from the payment form', [
     ['api<GetChargebeeConfigurationResponse>(getChargebeeConfiguration())', 'api<GetChargebeeConfigurationResponse>({ ...getChargebeeConfiguration(), silence: true })'],
 ]);
+// Sign-up starts from Proton's paid default (Proton Unlimited for Drive), priced from plans
+// cached in the app, until the server's empty plan list arrives: the page first shows a
+// checkout in CHF with card and PayPal fields, then drops it. Starting from the free plan
+// shows only the account form from the first paint.
+patch('applications/account/src/app/public-app/single-signup-v2/SingleSignupContainerV2.tsx', 'paid plan checkout while sign-up loads', [
+    [
+        '            defaults: signupConfiguration.defaults,\n            plansMap,',
+        '            defaults: { ...signupConfiguration.defaults, plan: PLANS.FREE },\n            plansMap,',
+    ],
+]);
+// With no plan cards and no benefits box, the account form sat in the left half of a 57rem
+// box next to an invisible right column. Without that column the box is the form's width,
+// so the form is centred under the heading.
+patch('applications/account/src/app/public-app/single-signup-v2/Step1.tsx', 'sign-up form off centre', [
+    [
+        "    const boxWidth = { '--max-w-custom': planCards[audience].length === 4 && hasPlanSelector ? '74rem' : '57rem' };",
+        "    const boxWidth = {\n        '--max-w-custom':\n            planCards[audience].length === 4 && hasPlanSelector\n                ? '74rem'\n                : hasPlanSelector || showCheckoutStep || selectedPlan.Name === PLANS.PASS_LIFETIME\n                  ? '57rem'\n                  : '33rem',\n    };",
+    ],
+    [
+        "                                return (\n                                    <RightSummary",
+        "                                if (!hasBenefits) {\n                                    return null;\n                                }\n\n                                return (\n                                    <RightSummary",
+    ],
+]);
 patch('applications/account/src/app/public-app/single-signup-v2/Audience.tsx', 'For individuals / For businesses tabs', [
     ['if (audiences === undefined || audience === undefined) {', 'if (true || audiences === undefined || audience === undefined) {'],
 ]);
@@ -191,6 +311,8 @@ const hiddenSubsections = [
     'breaches', // dark web monitoring, a Proton service
     'logs', // the account monitor: this server keeps no sign-in log
     'third-party', // video conferencing integrations (Proton Meet, Zoom)
+    'pmme', // Identity and addresses: the short-domain address, a paid Proton Mail address
+    'alias-promotion', // Identity and addresses: "Try Proton Pass" for email aliases
 ];
 patch('packages/components/containers/layout/helper.ts', 'settings pages the server lacks', [
     [
@@ -201,6 +323,52 @@ patch('packages/components/containers/layout/helper.ts', 'settings pages the ser
         'export const getIsSectionAvailable = (section: SectionConfig) => {',
         `const minimalHiddenSections = new Set(${JSON.stringify(hiddenSections)});\n\nexport const getIsSectionAvailable = (section: SectionConfig) => {\n    if (minimalHiddenSections.has(section.to)) {\n        return false;\n    }`,
     ],
+]);
+
+// "Allow recovery by email": the server has no password reset by email (forgot password offers
+// the recovery phrase only, and PUT core/v4/settings/email/reset refuses Reset 1), so the switch
+// and the recovery score's "Enable email recovery" step go, a verified recovery email counts as
+// done, and the page says what the address is used for.
+patch('packages/settings/src/containers/account/recovery/recoverySubpages/RecoveryEmailSubpage.tsx', 'allow recovery by email switch', [
+    [/\n {24}\{!!emailRecovery\.value && \(\s*<div className="fade-in">\s*<DashboardCardDivider \/>\s*<SettingsToggleRow\s+id="passwordEmailResetToggle"[\s\S]*?<\/div>\s*\)\}/, ''],
+    [
+        /\.t`We can use your recovery email to send you a verification code to reset your password, and to contact you if we notice suspicious activity\.`/,
+        ".t`We use your recovery email to contact you about your account, for example if we notice suspicious activity. It can't be used to reset your password: keep your recovery phrase for that.`",
+    ],
+    ['DashboardCardContent, DashboardCardDivider }', 'DashboardCardContent }'],
+    [/\nimport \{ SettingsToggleRow \} from '[^']+';/, ''],
+    [/\nimport \{ BRAND_NAME \} from '@proton\/shared\/lib\/constants';/, ''],
+]);
+patch('packages/account/safetyReview/recoveryState/recoveryState.ts', 'email recovery in the recovery score', [
+    ['isEnabled: accountRecoveryData.emailRecovery.perfect,', 'isEnabled: !!accountRecoveryData.emailRecovery.value && accountRecoveryData.emailRecovery.isVerified,'],
+    [/(id: 'enableRecoveryEmail',\s*recoveryItem: \{\s*\.\.\.recoveryItem,\s*)isAvailable: recoveryItem\.isAvailable && recoveryItem\.data\.hasValue,/, '$1isAvailable: false,'],
+]);
+patch('packages/account-recovery/recovery/RecoveryScoreBanner/recoveryScoreCopy.ts', 'enable email recovery score item', [
+    [/(\.t`Verify recovery email`;\s*\})\s*if \(!item\.data\.hasReset\) \{\s*return c\('Recovery score item'\)\.t`Enable email recovery`;\s*\}/, '$1'],
+    ["c('Recovery score item').t`Email recovery enabled`", "c('Recovery score item').t`Recovery email verified`"],
+]);
+// 4a. Encryption and keys: a user key that can't be decrypted (after a password reset) is kept,
+//    so it can be reactivated later with a recovery phrase or file; the server has no route to
+//    delete one, so the key table doesn't offer it.
+patch('packages/settings/src/containers/keys/shared/getPermissions.ts', 'no Delete on user keys', [
+    ['            if (isUserKey) {\n                return !isDecrypted;\n            }', '            if (isUserKey) {\n                return false;\n            }'],
+]);
+// 4b. Identity and addresses > My addresses: no "Get more addresses" upsell (it opens a Mail plan
+//    offer), a description that fits this server, and no Edit on an address: renaming one needs a
+//    route the server lacks, and the display name is edited just above, under Display name and
+//    signature.
+patch('packages/settings/src/containers/addresses/MyAddresses.tsx', 'Get more addresses upsell', [
+    ['        !user.hasPaidMail && !showClaimProtonAddressButton && (', '        false && !user.hasPaidMail && !showClaimProtonAddressButton && ('],
+]);
+patch('packages/settings/src/containers/addresses/AddressesSection.tsx', 'Mail description and help link', [
+    [
+        "{c('Info')\n                        .t`Use multiple email addresses with ${MAIL_APP_NAME}. Add a new ${BRAND_NAME} address or connect another email account to manage everything from one inbox.`}{' '}\n                    <Href href={getKnowledgeBaseUrl('/addresses-and-aliases')}>{c('Link').t`Learn more`}</Href>",
+        "{c('Info').t`The addresses on your account. People share files, folders and calendars with you at these addresses.`}",
+    ],
+    ["import { Href } from '@proton/atoms/Href/Href';\nimport { BRAND_NAME, MAIL_APP_NAME } from '@proton/shared/lib/constants';\nimport { getKnowledgeBaseUrl } from '@proton/shared/lib/helpers/url';\n", ''],
+]);
+patch('packages/mail-settings/addresses/helper.ts', 'no Edit on an address', [
+    ['    const canEditInternalAddress = Type !== ADDRESS_TYPE.TYPE_EXTERNAL;', '    const canEditInternalAddress = false;'],
 ]);
 
 // 5. Mobile and desktop app promotions, and Proton's selling points on sign-up ("Email,
@@ -223,6 +391,31 @@ patch('applications/drive/src/app/modals/DriveOnboardingModal/useDriveOnboarding
 
 patch('applications/drive/src/app/photos/PhotosWithAlbums/EmptyPhotos.tsx', 'app store badges', [
     [/"mt-10 mb-4 flex items-center justify-center gap-5"(\s*data-testid="photos-empty-page:mobile-apps")/, '"hidden"$1'],
+]);
+
+// 5a. Delete account. The server deletes an account whose organization is its own and refuses one
+//     that shares an organization, naming who can remove it (account_delete.go). The check runs
+//     when the button is pressed, so a member reads that answer before typing a reason and a
+//     password. The server keeps no reason or feedback and has no support team, so the feedback
+//     box, the "too expensive" reason and the support ticket link go.
+patch('packages/components/containers/account/DeleteSection.tsx', 'delete account pre-check', [
+    [
+        "import { useConfig } from '@proton/app-context/useConfig';",
+        "import { useApi } from '@proton/app-context/useApi';\nimport { useConfig } from '@proton/app-context/useConfig';\nimport { canDelete } from '@proton/shared/lib/api/user';",
+    ],
+    ['    const { APP_NAME } = useConfig();', '    const { APP_NAME } = useConfig();\n    const api = useApi();'],
+    [
+        /(setVisionaryLossModal\(true\);\s*return;\s*\}\s*)setDeleteAccountModalOpen\(true\);(\s*\}\}\s*>)/,
+        '$1api(canDelete())\n                                .then(() => setDeleteAccountModalOpen(true))\n                                .catch(() => {});$2',
+    ],
+]);
+patch('packages/components/containers/account/DeleteAccountModal.tsx', 'deletion feedback and support link', [
+    [/\n\s*isAdmin && <Option title=\{c\('Option'\)\.t`It's too expensive`\} value=\{TOO_EXPENSIVE\} key=\{TOO_EXPENSIVE\} \/>,/, ''],
+    [
+        'const includeFeedback = !reasonsWhichIgnoreFeedback.includes(model.reason as ACCOUNT_DELETION_REASONS);',
+        'const includeFeedback = false && !reasonsWhichIgnoreFeedback.includes(model.reason as ACCOUNT_DELETION_REASONS);',
+    ],
+    [/\n\s*<p className="text-sm color-weak mt-0">\s*\{\s*\/\/ translator: Full sentence: "This message won't reach the support team[\s\S]*?<\/p>/, ''],
 ]);
 
 // 6. Calendar: the Calendar app (applications/calendar) and the calendar parts of the settings
@@ -397,6 +590,148 @@ if (!calendarFeatures.subscriptions) {
     ]);
 }
 
+// 6. Pictures with Proton's names drawn into them.
+//    - Docs' start page illustration shows "Proton Docs ... Proton Drive" in its mock document:
+//      the start page uses Docs' plain document picture instead, at its own size.
+patch('applications/docs/src/app/homepage/HomepageContent/HomepageContent.tsx', 'Docs start page illustration', [
+    ["variant === 'recents' ? 'w-[38.3125rem] scale-110 xsmall:scale-100' : 'w-[8.125rem]'", "'w-[8.125rem]'"],
+    ["src={variant === 'recents' ? emptyStateRecentsImage : emptyStateImage}", 'src={emptyStateImage}'],
+]);
+//    - Drive's "suggestions in Docs" announcement shows a Proton Drive document.
+hide(
+    'applications/drive/src/app/legacy/components/modals/DocsSuggestionsOnboardingModal.tsx',
+    'Docs suggestions announcement',
+    /export const DocsSuggestionsOnboardingModal = \([^)]*\)(: [\w.]+)? => \{/
+);
+//    - The tour of Proton's products after sign-up (Proton Drive, Pass, VPN, ...).
+hide('packages/components/components/featureTour/FeatureTour.tsx', 'tour of Proton products', 'const FeatureTour = () => {');
+//    - Proton's "P" mark: in the middle of the sign-in QR code, and on the browser extension's
+//      sign-in page. Both draw the brand glyph instead.
+const glyphSvg = `<svg xmlns="http://www.w3.org/2000/svg" width="36" height="36" viewBox="0 0 36 36" fill="none">
+    <defs>
+        <linearGradient id="vd-g" x1="0" y1="0" x2="36" y2="36" gradientUnits="userSpaceOnUse">
+            <stop stop-color="#14B8A6" />
+            <stop offset="1" stop-color="#4F46E5" />
+        </linearGradient>
+    </defs>
+    <rect x="1" y="1" width="34" height="34" rx="9" fill="url(#vd-g)" />
+    <circle cx="18" cy="18" r="8.5" stroke="#fff" stroke-width="2.5" />
+    <circle cx="18" cy="18" r="2.75" fill="#fff" />
+    <path d="M18 6.5v3M18 26.5v3M6.5 18h3M26.5 18h3" stroke="#fff" stroke-width="2.5" stroke-linecap="round" />
+</svg>
+`;
+for (const file of ['packages/account-security/signInWithAnotherDevice/proton-qr-logo.svg', 'packages/styles/assets/img/onboarding/proton-welcome.svg']) {
+    if (existsSync(join(src, file))) {
+        writeFileSync(join(src, file), glyphSvg);
+        applied++;
+    }
+}
+//    - The link preview picture (og:image) of every app is Proton's wordmark. It is drawn again as
+//      the brand's glyph on a plain background, so shared links don't show Proton's name.
+for (const app of ['drive', 'account', 'docs', 'docs-editor']) {
+    const file = `applications/${app}/public/assets/proton-og-image.png`;
+    if ((!onlyApps.length || onlyApps.includes(app)) && existsSync(join(src, file))) {
+        writeFileSync(join(src, file), ogImage());
+        applied++;
+    }
+}
+
+/**
+ * A 1200x630 PNG: the brand glyph (the gradient tile with a ring, a dot and four ticks that
+ * e2e/scripts/brand.mjs draws, in its 36-unit square) centred on a light background.
+ */
+function ogImage() {
+    const W = 1200;
+    const H = 630;
+    const size = 300;
+    const x0 = (W - size) / 2;
+    const y0 = (H - size) / 2;
+    const bg = [245, 243, 255];
+    const from = [0x14, 0xb8, 0xa6];
+    const to = [0x4f, 0x46, 0xe5];
+    const ticks = [
+        [18, 6.5, 18, 9.5],
+        [18, 26.5, 18, 29.5],
+        [6.5, 18, 9.5, 18],
+        [26.5, 18, 29.5, 18],
+    ];
+    const segment = (u, v, [ax, ay, bx, by]) => {
+        const t = Math.max(0, Math.min(1, ((u - ax) * (bx - ax) + (v - ay) * (by - ay)) / ((bx - ax) ** 2 + (by - ay) ** 2)));
+        return Math.hypot(u - ax - t * (bx - ax), v - ay - t * (by - ay));
+    };
+    const tile = (u, v) => {
+        const dx = Math.max(10 - u, 0, u - 26);
+        const dy = Math.max(10 - v, 0, v - 26);
+        return u >= 1 && u <= 35 && v >= 1 && v <= 35 && Math.hypot(dx, dy) <= 9;
+    };
+    const colour = (u, v) => {
+        if (!tile(u, v)) {
+            return bg;
+        }
+        const d = Math.hypot(u - 18, v - 18);
+        if (Math.abs(d - 8.5) <= 1.25 || d <= 2.75 || ticks.some((s) => segment(u, v, s) <= 1.25)) {
+            return [255, 255, 255];
+        }
+        const t = (u + v) / 72;
+        return from.map((c, i) => c + (to[i] - c) * t);
+    };
+    const raw = Buffer.alloc((W * 3 + 1) * H);
+    const n = 4; // samples per side, for smooth edges
+    for (let y = 0; y < H; y++) {
+        const row = y * (W * 3 + 1);
+        for (let x = 0; x < W; x++) {
+            let rgb = bg;
+            if (x >= x0 && x < x0 + size && y >= y0 && y < y0 + size) {
+                const sum = [0, 0, 0];
+                for (let i = 0; i < n; i++) {
+                    for (let j = 0; j < n; j++) {
+                        const c = colour(((x - x0 + (i + 0.5) / n) / size) * 36, ((y - y0 + (j + 0.5) / n) / size) * 36);
+                        sum[0] += c[0];
+                        sum[1] += c[1];
+                        sum[2] += c[2];
+                    }
+                }
+                rgb = sum.map((c) => c / (n * n));
+            }
+            raw[row + 1 + x * 3] = Math.round(rgb[0]);
+            raw[row + 2 + x * 3] = Math.round(rgb[1]);
+            raw[row + 3 + x * 3] = Math.round(rgb[2]);
+        }
+    }
+    const crcTable = Array.from({ length: 256 }, (_, k) => {
+        let c = k;
+        for (let i = 0; i < 8; i++) {
+            c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+        }
+        return c >>> 0;
+    });
+    const crc = (buf) => {
+        let c = 0xffffffff;
+        for (const b of buf) {
+            c = crcTable[(c ^ b) & 0xff] ^ (c >>> 8);
+        }
+        return (c ^ 0xffffffff) >>> 0;
+    };
+    const chunk = (type, data) => {
+        const body = Buffer.concat([Buffer.from(type), data]);
+        const out = Buffer.alloc(body.length + 8);
+        out.writeUInt32BE(data.length, 0);
+        body.copy(out, 4);
+        out.writeUInt32BE(crc(body), body.length + 4);
+        return out;
+    };
+    const header = Buffer.alloc(13);
+    header.writeUInt32BE(W, 0);
+    header.writeUInt32BE(H, 4);
+    header[8] = 8; // bit depth
+    header[9] = 2; // RGB
+    return Buffer.concat([
+        Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+        chunk('IHDR', header),
+        chunk('IDAT', deflateSync(raw)),
+        chunk('IEND', Buffer.alloc(0)),
+    ]);
+}
 // 7. Coherence: pages and links Proton built for its other products, or for proton.me, that lead
 //    nowhere on a vaultdrive server.
 // 7a. Sign-up: the Mail, Calendar and Docs sign-ups sell "vaultdrive Mail" and ask for a
@@ -420,13 +755,8 @@ patch('applications/account/src/app/public-app/single-signup-v2/AccountStepDetai
     // Its hint promised Mail and "all services" with an address.
     [/\s*<Info\s+buttonTabIndex=\{-1\}\s+className="ml-2"[\s\S]*?\/>/, ''],
 ]);
-// 7b. Sign in with QR code needs Proton's mobile apps ("open the vaultdrive Mail app").
-patch('applications/account/src/app/public-app/helper.ts', 'no QR sign-in link', [
-    ['signinAnotherDevice: `${prefix}${ACCOUNT_PATHS.SIGN_IN_WITH_ANOTHER_DEVICE}`,', "signinAnotherDevice: '',"],
-]);
-patch('applications/account/src/app/public-app/sign-in/SigninHelpContainer.tsx', 'no QR sign-in on the help page', [
-    [/<Link\s[^>]*?to=\{paths\.signinAnotherDevice\}[\s\S]*?<\/Link>/, '{/* minimal: no QR sign-in */}'],
-]);
+// 7b. Sign in with QR code needs Proton's mobile apps ("open the vaultdrive Mail app"). Its links
+//    are gone already (the "sign in with QR code" patches above); its page goes to sign-in.
 patch('applications/account/src/app/public-app/PublicAppMainRoutes.tsx', 'QR sign-in page goes to sign-in', [
     ['<SignInWithAnotherDeviceContainer />', '<Redirect to={ACCOUNT_PATHS.LOGIN} />'],
 ]);

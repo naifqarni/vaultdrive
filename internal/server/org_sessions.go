@@ -197,7 +197,7 @@ func sessionPolicyJSON(p orgSessionPolicy, s *Server) J {
 }
 
 func (s *Server) getSessionPolicy(c *ctx) (J, error) {
-	m, err := c.requireOrgAdmin()
+	m, err := c.requireOrgAdminFor("account.security_policy.read")
 	if err != nil {
 		return nil, err
 	}
@@ -216,7 +216,7 @@ func (s *Server) putSessionPolicy(c *ctx) (J, error) {
 	if req.MaxSessionHours == nil && req.IdleTimeoutMinutes == nil {
 		return nil, errBadInput
 	}
-	m, err := c.requireOrgAdmin()
+	m, err := c.requireOrgAdminFor("account.security_policy.update")
 	if err != nil {
 		return nil, err
 	}
