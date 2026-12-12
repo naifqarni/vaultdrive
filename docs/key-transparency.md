@@ -212,12 +212,23 @@ How it is got:
 - An epoch is written with its certificate or not at all. If the authority
   fails, nothing is written and the next try waits longer each time (1
   minute, doubling, up to an hour). New lists keep waiting meanwhile.
-- Replicas sharing a database take a lease (`kt_lease`, 20 minutes) to make
-  an epoch, so that only one asks for a certificate.
+- Replicas sharing a database take a lease (`kt_lease`, 20 minutes,
+  renewed just before the certificate is asked for) to make an epoch, so
+  that only one asks for a certificate; the transaction that writes the
+  epoch checks that the lease is still this server's.
+- Every certificate got is kept (`kt_issued`), so a retry of the same epoch
+  and tree uses it again rather than asking for another.
+- What users do while the certificate is being got does not undo the epoch:
+  a list whose address is deleted meanwhile keeps its leaf, as a deleted
+  address's leaves always do. Otherwise anyone could make the server burn
+  certificates by deleting an address at the right moment.
+- The answers to the authority's challenges do not count against the
+  anonymous rate limit; only requests for unknown tokens do.
 
 Let's Encrypt allows 50 certificates per registered domain a week. At one
-epoch every 8 hours that is 21, so the KT domain can share its registered
-domain with a few other certificates, but not with many.
+epoch every 8 hours that is 21. The server stops asking at 30 in 7 days, to
+leave room for the domain's other certificates; a KT domain under a
+registered domain with many other certificates should get its own.
 
 Epochs made before a KT domain was set keep no certificate. Set the domain
 before turning on the client patch.

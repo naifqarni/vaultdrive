@@ -5,8 +5,10 @@ import (
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
+	"crypto/sha256"
 	"crypto/x509"
 	"crypto/x509/pkix"
+	"database/sql"
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/pem"
@@ -76,6 +78,10 @@ const (
 	ktLeaseFor = 20 * time.Minute
 	// ktChallengeFor is how long a challenge answer is served.
 	ktChallengeFor = 15 * time.Minute
+	// ktWeeklyCap is the most certificates the server gets in 7 days. Let's
+	// Encrypt allows 50 per registered domain a week; an epoch every 8 hours
+	// needs 21, and the rest is left for the domain's other certificates.
+	ktWeeklyCap = 30
 )
 
 var ktIssuers = map[string]struct {
@@ -162,9 +168,13 @@ func newKTCerts(s *Server, domain string, cfg KTACMEConfig) (*ktCerts, error) {
 	if err != nil {
 		return nil, err
 	}
-	key, err := ecdsa.ParseRawPrivateKey(elliptic.P256(), seed)
+	key, err := ktAccountKey(seed)
 	if err != nil {
-		return nil, fmt.Errorf("key transparency: ACME account key: %w", err)
+		return nil, err
+	}
+	if cfg.Directory != "" && cfg.Directory != iss.directory {
+		s.log.Warn("key transparency: epoch certificates come from a directory other than the issuer's; clients accept only certificates of Let's Encrypt and ZeroSSL",
+			"directory", cfg.Directory, "issuer", name)
 	}
 	k.client = &acme.Client{Key: key, DirectoryURL: dir, HTTPClient: cfg.HTTPClient, UserAgent: "vaultdrive-kt"}
 	var b [16]byte
@@ -173,6 +183,19 @@ func newKTCerts(s *Server, domain string, cfg KTACMEConfig) (*ktCerts, error) {
 	}
 	k.holder = hex.EncodeToString(b[:])
 	return k, nil
+}
+
+// ktAccountKey derives the ACME account key from a persistent secret. A
+// hash that is not a valid P-256 scalar (about one in 2^32) is hashed again.
+func ktAccountKey(seed []byte) (*ecdsa.PrivateKey, error) {
+	h := sha256.Sum256(append([]byte("vaultdrive kt acme account\x00"), seed...))
+	for range 16 {
+		if key, err := ecdsa.ParseRawPrivateKey(elliptic.P256(), h[:]); err == nil {
+			return key, nil
+		}
+		h = sha256.Sum256(h[:])
+	}
+	return nil, errors.New("key transparency: no ACME account key from the secret")
 }
 
 // ktEpochNames are an epoch's certificate names: a short one first (the
@@ -198,22 +221,73 @@ func (k *ktCerts) certify(ctx context.Context, epoch int64, chainHash string) (k
 	if len(chainHash) != 64 {
 		return ktEpochCert{}, errors.New("kt: bad chain hash")
 	}
-	certTime := k.s.now().Unix()
-	names := k.names(epoch, chainHash, certTime)
-	chain, leaf, err := k.issue(ctx, names)
-	if err != nil {
-		return ktEpochCert{}, fmt.Errorf("kt: certificate of epoch %d: %w", epoch, err)
+	db := k.s.st.With(ctx)
+	// A certificate got for this very epoch and tree before (its epoch was
+	// not written in the end) is used again while it is valid.
+	var c ktEpochCert
+	var notBefore, notAfter int64
+	err := db.QueryRow(`SELECT certificate, certificate_issuer, certificate_time, not_before, not_after, domain FROM kt_issued
+		WHERE epoch_id=? AND chain_hash=? AND domain=?`, epoch, chainHash, k.domain).
+		Scan(&c.pem, &c.issuer, &c.certTime, &notBefore, &notAfter, &c.domain)
+	switch {
+	case errors.Is(err, sql.ErrNoRows):
+		if _, err := db.Exec(`DELETE FROM kt_issued WHERE issued_at<?`, k.s.now().Add(-30*24*time.Hour).Unix()); err != nil {
+			return ktEpochCert{}, err
+		}
+		var n int
+		if err := db.QueryRow(`SELECT COUNT(*) FROM kt_issued WHERE issued_at>?`, k.s.now().Add(-7*24*time.Hour).Unix()).Scan(&n); err != nil {
+			return ktEpochCert{}, err
+		}
+		if n >= ktWeeklyCap {
+			return ktEpochCert{}, fmt.Errorf("kt: %d epoch certificates in the last 7 days; waiting, to stay under the authority's limit", n)
+		}
+		// The lease runs from here for as long as getting a certificate
+		// may take.
+		if ok, err := k.lease(ctx); err != nil || !ok {
+			if err == nil {
+				err = errKTBusy
+			}
+			return ktEpochCert{}, err
+		}
+		c = ktEpochCert{issuer: k.issuer, certTime: k.s.now().Unix(), domain: k.domain}
+		chain, leaf, err := k.issue(ctx, k.names(epoch, chainHash, c.certTime))
+		if err != nil {
+			return ktEpochCert{}, fmt.Errorf("kt: certificate of epoch %d: %w", epoch, err)
+		}
+		c.pem, notBefore, notAfter = chain, leaf.NotBefore.Unix(), leaf.NotAfter.Unix()
+		if _, err := db.Exec(`INSERT INTO kt_issued(epoch_id, chain_hash, certificate, certificate_issuer, certificate_time,
+			not_before, not_after, domain, issued_at) VALUES(?,?,?,?,?,?,?,?,?)`,
+			epoch, chainHash, c.pem, c.issuer, c.certTime, notBefore, notAfter, c.domain, k.s.now().Unix()); err != nil {
+			return ktEpochCert{}, err
+		}
+	case err != nil:
+		return ktEpochCert{}, err
 	}
 	// The clients check the chain at ClaimedTime, so it must fall within
 	// the certificate.
 	claimed := k.s.now()
-	if claimed.Before(leaf.NotBefore) {
-		claimed = leaf.NotBefore
+	if nb := time.Unix(notBefore, 0); claimed.Before(nb) {
+		claimed = nb
 	}
-	if !claimed.Before(leaf.NotAfter) {
-		return ktEpochCert{}, fmt.Errorf("kt: certificate of epoch %d expires at once", epoch)
+	if !claimed.Before(time.Unix(notAfter, 0)) {
+		return ktEpochCert{}, fmt.Errorf("kt: the certificate of epoch %d has expired", epoch)
 	}
-	return ktEpochCert{pem: chain, issuer: k.issuer, certTime: certTime, claimedMS: claimed.UnixMilli(), domain: k.domain}, nil
+	c.claimedMS = claimed.UnixMilli()
+	return c, nil
+}
+
+// stillHeld checks, in the transaction that writes the epoch, that this
+// server still holds the lease: one that ran out and was taken over leaves
+// the epoch to the other server.
+func (k *ktCerts) stillHeld(tx *sql.Tx) error {
+	var holder string
+	if err := tx.QueryRow(`SELECT holder FROM kt_lease WHERE id=1`).Scan(&holder); err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return err
+	}
+	if holder != k.holder {
+		return errKTRace
+	}
+	return nil
 }
 
 func (k *ktCerts) register(ctx context.Context) error {
@@ -377,19 +451,20 @@ func (k *ktCerts) serveChallenge(w http.ResponseWriter, r *http.Request) bool {
 		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
 		return true
 	}
-	if err := k.s.allowAnon(r); err != nil {
-		k.s.writeErr(w, r, err)
-		return true
-	}
-	if !reACMEToken.MatchString(token) {
-		http.NotFound(w, r)
-		return true
-	}
 	var answer string
 	var expires int64
-	err := k.s.st.With(store.System(r.Context(), "key transparency ACME challenge")).
-		QueryRow(`SELECT key_authorization, expires FROM kt_acme_challenges WHERE token=?`, token).Scan(&answer, &expires)
+	err := sql.ErrNoRows
+	if reACMEToken.MatchString(token) {
+		err = k.s.st.With(store.System(r.Context(), "key transparency ACME challenge")).
+			QueryRow(`SELECT key_authorization, expires FROM kt_acme_challenges WHERE token=?`, token).Scan(&answer, &expires)
+	}
 	if err != nil || expires < k.s.now().Unix() {
+		// Only misses count against the address, so that others behind
+		// the same proxy cannot use up the authority's requests.
+		if err := k.s.allowAnon(r); err != nil {
+			k.s.writeErr(w, r, err)
+			return true
+		}
 		http.NotFound(w, r)
 		return true
 	}

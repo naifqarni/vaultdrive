@@ -17,6 +17,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ProtonMail/gopenpgp/v2/crypto"
 	"github.com/letsencrypt/pebble/v2/ca"
 	"github.com/letsencrypt/pebble/v2/db"
 	"github.com/letsencrypt/pebble/v2/va"
@@ -33,11 +34,13 @@ const ktTestDomain = "kt.example.test"
 // HTTP-01 for real: a DNS server sends every name to 127.0.0.1, and the
 // validation goes to the vaultdrive test server's port.
 type testACME struct {
-	srv     *httptest.Server
-	ca      *ca.CAImpl
-	mu      sync.Mutex
-	h       http.Handler
-	down    bool
+	srv  *httptest.Server
+	ca   *ca.CAImpl
+	mu   sync.Mutex
+	h    http.Handler
+	down bool
+	// before sees each request to the authority before it is served.
+	before  func(*http.Request)
 	dnsAddr string
 }
 
@@ -69,8 +72,11 @@ func newTestACME(t *testing.T) *testACME {
 	a.dnsAddr = ln.Addr().String()
 	a.srv = httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		a.mu.Lock()
-		h, down := a.h, a.down
+		h, down, before := a.h, a.down, a.before
 		a.mu.Unlock()
+		if before != nil {
+			before(r)
+		}
 		if h == nil || down {
 			http.Error(w, "down", http.StatusServiceUnavailable)
 			return
@@ -225,6 +231,53 @@ func TestKeyTransparencyCertificates(t *testing.T) {
 		t.Fatalf("lease left: %d %v", n, err)
 	}
 	checkEpochCert(t, a, c.ok("GET", "/kt/epochs/3", nil))
+
+	// A list whose address goes away while the certificate is being got
+	// does not undo the epoch (else anyone could burn certificates).
+	userKey, err := c.unlockUserKey("password alice")
+	if err != nil {
+		t.Fatal(err)
+	}
+	userKR, _ := crypto.NewKeyRing(userKey)
+	addr := c.ok("GET", "/core/v4/addresses", nil)["Addresses"].([]any)[0].(J)
+	addrID := addr["ID"].(string)
+	key := addr["Keys"].([]any)[0].(J)
+	signer := v3Key(t, unlockedAddressKeys(t, c, userKR, addrID)[key["ID"].(string)])
+	c.ok("POST", "/core/v4/keys/signedkeylists", J{"AddressID": addrID,
+		"SignedKeyList": signedKeyListOf(t, []sklEntry{{key["PublicKey"].(string), 1, 3}}, signer)})
+	var once sync.Once
+	a.mu.Lock()
+	a.before = func(r *http.Request) {
+		if strings.Contains(r.URL.Path, "finalize") {
+			once.Do(func() {
+				if _, err := st.DB.Exec(`DELETE FROM signed_key_lists WHERE address_id=?`, addrID); err != nil {
+					t.Error(err)
+				}
+			})
+		}
+	}
+	a.mu.Unlock()
+	if id, err := srv.KTEpoch(ctx); err != nil || id != 4 {
+		t.Fatalf("epoch with a list deleted meanwhile: %d %v", id, err)
+	}
+	checkEpochCert(t, a, c.ok("GET", "/kt/epochs/4", nil))
+	if err := st.DB.QueryRow(`SELECT COUNT(*) FROM signed_key_lists WHERE address_id=?`, addrID).Scan(&n); err != nil || n != 0 {
+		t.Fatalf("the list was not deleted during issuance: %d %v", n, err)
+	}
+	if err := st.DB.QueryRow(`SELECT COUNT(*) FROM kt_issued`).Scan(&n); err != nil || n != 4 {
+		t.Fatalf("certificates got: %d %v", n, err)
+	}
+
+	// Near the weekly limit the server stops asking.
+	for i := 0; i < 26; i++ {
+		if _, err := st.DB.Exec(`INSERT INTO kt_issued(epoch_id, chain_hash, certificate, certificate_issuer, certificate_time,
+			not_before, not_after, domain, issued_at) VALUES(?,'x','',0,0,0,0,'',?)`, 1000+i, time.Now().Unix()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := srv.KTEpoch(ctx); err == nil || !strings.Contains(err.Error(), "last 7 days") {
+		t.Fatalf("epoch past the weekly limit: %v", err)
+	}
 }
 
 func TestKeyTransparencyACMEChallenge(t *testing.T) {

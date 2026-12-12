@@ -187,7 +187,7 @@ type ktPending struct {
 }
 
 // errKTRace is a build that another one overtook (another replica started
-// the same epoch, or a list changed): the next run starts over.
+// the same epoch, or took over the lease): the next run starts over.
 var errKTRace = errors.New("kt: the epoch changed while it was being built")
 
 // KTEpoch starts the next epoch and returns its ID.
@@ -326,6 +326,11 @@ func (s *Server) KTEpoch(ctx context.Context) (int64, error) {
 		if latest != last {
 			return errKTRace
 		}
+		if s.ktCerts != nil {
+			if err := s.ktCerts.stillHeld(tx); err != nil {
+				return err
+			}
+		}
 		// A primary key stops a second holder (or a second replica).
 		for prefix, addressID := range claims {
 			if _, err := tx.Exec(`INSERT INTO kt_identities(vrf_prefix, holder, epoch_id) VALUES(?,?,?)`, prefix, addressID, next); err != nil {
@@ -342,10 +347,11 @@ func (s *Server) KTEpoch(ctx context.Context) (int64, error) {
 			if err != nil {
 				return err
 			}
-			if n, err := res.RowsAffected(); err != nil || n != 1 {
-				if err == nil {
-					err = errKTRace
-				}
+			// No row: the list went with its address (deleted meanwhile).
+			// Its leaf stays, as a deleted address's leaves do, so that the
+			// epoch and its certificate do not depend on what users do
+			// while the certificate is being got.
+			if _, err := res.RowsAffected(); err != nil {
 				return err
 			}
 		}

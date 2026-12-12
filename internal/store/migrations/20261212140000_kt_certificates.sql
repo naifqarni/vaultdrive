@@ -19,3 +19,22 @@ CREATE TABLE IF NOT EXISTS kt_lease(
   holder TEXT NOT NULL,
   expires INTEGER NOT NULL
 );
+
+-- kt_issued: every epoch certificate got, kept even when its epoch was not
+-- written in the end (another replica overtook it), so that a retry of the
+-- same epoch and tree uses it again instead of asking for another, and so
+-- that the server can stop short of the authority's weekly limit.
+-- claimed_time is in milliseconds, cert_time and issued_at in seconds.
+CREATE TABLE IF NOT EXISTS kt_issued(
+  epoch_id INTEGER NOT NULL,
+  chain_hash TEXT NOT NULL,
+  certificate TEXT NOT NULL,
+  certificate_issuer INTEGER NOT NULL,
+  certificate_time INTEGER NOT NULL,
+  not_before INTEGER NOT NULL,
+  not_after INTEGER NOT NULL,
+  domain TEXT NOT NULL,
+  issued_at INTEGER NOT NULL,
+  PRIMARY KEY(epoch_id, chain_hash)
+);
+CREATE INDEX IF NOT EXISTS kt_issued_at ON kt_issued(issued_at);

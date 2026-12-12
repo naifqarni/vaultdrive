@@ -148,6 +148,7 @@ var orgExportNotOrg = map[string]bool{
 	// The key-transparency log is the server's, one chain for every
 	// account; it holds hashes and VRF prefixes, no plaintext addresses.
 	"kt_epochs": true, "kt_leaves": true, "kt_identities": true, "kt_acme_challenges": true, "kt_lease": true,
+	"kt_issued": true,
 }
 
 // tableColumns lists every table of the database with its columns.
