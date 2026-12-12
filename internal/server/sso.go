@@ -372,6 +372,14 @@ func (s *Server) ssoOrgStart(c *ctx) {
 		return
 	}
 	if n == 0 {
+		// ?direct=1: the web proxy asks before it serves the Account app's
+		// sign-in page on an organization's address (web/Caddyfile,
+		// org_signin). No company sign-in: 204, and the page is served.
+		if c.r.URL.Query().Get("direct") == "1" {
+			c.w.Header().Set("Cache-Control", "no-store")
+			c.w.WriteHeader(http.StatusNoContent)
+			return
+		}
 		s.ssoFail(c, http.StatusNotFound, "This organization has no company sign-in.")
 		return
 	}

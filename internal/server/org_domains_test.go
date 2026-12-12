@@ -472,6 +472,17 @@ func TestOrgDomainSingleSignOn(t *testing.T) {
 	if status, _ := rawGet(t, s.c.base+"/api/auth/sso/org", map[string]string{"Host": "account.vault.test"}); status != 404 {
 		t.Errorf("company sign-in on the main host: %d", status)
 	}
+	// ?direct=1, the web proxy's question before it serves the sign-in page:
+	// 204 (serve the page) where there is no company sign-in, the provider
+	// where there is one.
+	for _, host := range []string{"account.vault.test", "account.rival.test"} {
+		if status, _ := rawGet(t, s.c.base+"/api/auth/sso/org?direct=1", map[string]string{"Host": host}); status != 204 {
+			t.Errorf("direct on %s: %d", host, status)
+		}
+	}
+	if status, loc := rawGet(t, s.c.base+"/api/auth/sso/org?direct=1", map[string]string{"Host": "account.acme.test"}); status != 302 || !strings.HasPrefix(loc, idp.URL) {
+		t.Errorf("direct on acme: %d %s", status, loc)
+	}
 	status, loc := rawGet(t, s.c.base+"/api/auth/sso/org", map[string]string{"Host": "account.acme.test"})
 	u, _ := url.Parse(loc)
 	q := u.Query()

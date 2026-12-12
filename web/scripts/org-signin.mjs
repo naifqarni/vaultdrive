@@ -3,7 +3,9 @@
 // through its identity provider, the Account app's sign-in page goes straight to that
 // provider in the same tab, without asking for an address first: GET /api/auth/sso/org
 // (internal/server/sso.go, ssoOrgStart) starts the sign-in, and the provider's answer comes
-// back to /sso/login as a redirect sign-in. /login?password=1 keeps the page, for the
+// back to /sso/login as a redirect sign-in. The web proxy already does this before the app
+// loads for / and /login (web/Caddyfile, org_signin); this covers the pages it cannot see,
+// such as a move to /login inside the app. /login?password=1 keeps the page, for the
 // organization's owner, who signs in with a password. Once per tab, so a failed or cancelled
 // sign-in shows the page instead of going round again.
 //
@@ -38,7 +40,13 @@ const edits = [
         // another page) is left alone; the redirect from / to /login only carries where to go
         // afterwards ({ from }), which is no reason to skip the company sign-in.
         const busy = state && (state.username || state.authTypeData || state.externalSSO);
-        if (busy || new URLSearchParams(window.location.search).has('password') || sessionStorage.getItem('vd-org-sso')) {
+        if (new URLSearchParams(window.location.search).has('password')) {
+            // The owner's password page: remembered in this browser, so the web proxy
+            // (web/Caddyfile, org_signin) stops sending this address to the provider.
+            document.cookie = 'vd-password=1; path=/; max-age=31536000; secure; samesite=lax';
+            return;
+        }
+        if (busy || /(^|; )vd-password=1/.test(document.cookie) || sessionStorage.getItem('vd-org-sso')) {
             return;
         }
         fetch('/api/auth/sso/org?check=1', { credentials: 'same-origin' })
