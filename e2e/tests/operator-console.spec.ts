@@ -84,7 +84,7 @@ const driveSignIn = async (): Promise<string> => {
         await p.locator('#username').fill(username);
         await p.locator('#password').fill(password);
         await p.getByRole('button', { name: 'Sign in' }).click();
-        const opened = p.getByTestId('toolbar-new-folder');
+        const opened = p.getByRole('navigation', { name: 'Main' });
         const refused = p.getByText(/suspended/i).first();
         await expect(opened.or(refused)).toBeVisible({ timeout: 60_000 });
         return (await refused.isVisible()) ? (await refused.textContent()) || 'suspended' : '';
