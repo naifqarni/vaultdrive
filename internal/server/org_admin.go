@@ -879,6 +879,16 @@ func (s *Server) authAsMember(c *ctx) (J, error) {
 	if err != nil {
 		return nil, err
 	}
+	// The member is told, as when an administrator lets a device of theirs in.
+	var mails []int64
+	if err := s.st.TxContext(c.Context(), func(tx *sql.Tx) error {
+		var err error
+		mails, err = s.mailMemberNotice(tx, c, r.userID.String, mailAdminSignIn, adminSignInMail)
+		return err
+	}); err != nil {
+		return nil, err
+	}
+	s.deliverSoon(mails)
 	if err := s.setSessionCookies(c, uid, access, refresh); err != nil {
 		return nil, err
 	}
