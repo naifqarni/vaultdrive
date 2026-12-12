@@ -73,7 +73,8 @@ Routes:
 | Route | What it does |
 | --- | --- |
 | `POST /core/v4/keys/setup`, `POST /core/v4/keys/address`, `POST /core/v4/keys` | first keys and new keys; the list is optional until the address has one |
-| `PUT /core/v4/keys/address/active`, `PUT /core/v4/keys/address/{id}` | a list is always required |
+| `PUT /core/v4/keys/address/active`, `PUT /core/v4/keys/address/{id}`, `PUT /core/v4/keys/{id}/primary`, `PUT /core/v4/keys/{id}/flags` | a list is always required |
+| `POST /core/v4/keys/address/{id}/delete` | a list is required, except to delete an inactive key, which is in no list |
 | `POST /core/v4/keys/migrate` | a list is required while the address has none |
 | organization admin: member key setup, member address keys, `POST /members/{id}/keys/migrate` | the same rules for a member's addresses |
 | `POST /core/v4/keys/signedkeylists` | publish a list without a key change; a list with the latest data adds no revision |
