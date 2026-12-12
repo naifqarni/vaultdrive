@@ -1,8 +1,9 @@
 # vaultdrive Chat
 
-End-to-end encrypted team chat for vaultdrive: a [Matrix](https://matrix.org) homeserver
-(Synapse) and Element Web, skinned as vaultdrive, signed in with the Drive account (Drive hands chat a one-minute JWT; see
-docs/chat.md). Company SSO (Keycloak) is an optional second way in, off by default: see "Company SSO" below. Design and reasons: the "vaultdrive Chat: design note".
+End-to-end encrypted team chat for vaultdrive, as an app of its own at `chat.<domain>`: a
+[Matrix](https://matrix.org) homeserver (Synapse) and Element Web, skinned as vaultdrive, signed in
+with the person's account (the account's connector, Drive's `/chat-connect`, hands chat a
+one-minute JWT; see docs/chat.md). Company SSO (Keycloak) is an optional second way in, off by default: see "Company SSO" below. Design and reasons: the "vaultdrive Chat: design note".
 
 | Piece | What | Where |
 | --- | --- | --- |
@@ -48,7 +49,7 @@ docker exec nextcloud-gateway-1 sh -c 'cp /etc/nginx/templates/vaultdrive-chat.c
 
 Every organization shares this chat server, and a chat ID follows from an email address. So
 Synapse asks Drive before anyone reaches anyone (`synapse/modules/vaultdrive_reach.py`, loaded
-through `modules:` in `homeserver.yaml`; Drive answers on `POST /drive/v2/chat/reach`):
+through `modules:` in `homeserver.yaml`; Drive answers on `POST /chat/v1/reach`):
 
 - an invitation or a new direct message goes through only between people Drive lets share
   with each other: the same organization, a linked one, or two people in no organization;
@@ -162,28 +163,30 @@ docker exec nextcloud-certbot-1 certbot delete --cert-name vaultdrive-chat
 # Keycloak, if company SSO was on: delete client vaultdrive-chat in realm vaultdrive
 ```
 
-## Inside Drive, and one set of keys
+## Its own app, and one set of keys
 
-Drive's sidebar has a Chat entry whose page frames this Element ([docs/chat.md](../../docs/chat.md)).
+Conversations runs on its own; Drive only links to it ([docs/chat.md](../../docs/chat.md)).
 Tell the Drive server where chat is with `VAULTDRIVE_CHAT_URL=https://chat.ranlab.dev`
-(`-chat-url`): Drive frames chat from that origin only and gives the key to no other.
-`element/vaultdrive/vaultdrive-keys.js` (loaded by index.html) asks Drive for the person's
-Matrix recovery key over `postMessage`; the first time, it makes one and gives it to Drive to
-keep, encrypted to the Drive user key (`/drive/v2/chat/recovery`). Any later browser is then
-verified and reads its message backup with no prompt. Opened on its own, chat behaves like
-plain Element. It makes a new key only when Drive answers that it keeps none: an error, no
-answer, or a key for other secret storage leaves the account's keys alone.
+(`-chat-url`): Drive's app bar links there, and Drive's connector page (`/chat-connect`, which
+chat loads in a hidden frame, `element/vaultdrive/vaultdrive-bridge.js`) answers that origin
+only. Chat's `DRIVE_URL` is the Drive address whose connector it loads; signing in to chat
+goes through it, so put both on sibling hosts of one domain (`chat.ranlab.dev`,
+`drive.ranlab.dev`): a frame from another site does not see the account's sign-in.
+Nobody may frame chat (`frame-ancestors 'none'`).
 
-Drive sign-in: put the same random value in chat's `.env` as `CHAT_JWT_SECRET` and in Drive's
+`element/vaultdrive/vaultdrive-keys.js` (loaded by index.html) asks the connector for the
+person's Matrix recovery key; the first time, it makes one and hands it over to keep, encrypted
+to the account's user key (`/chat/v1/recovery`). Any later browser is then verified and reads
+its message backup with no prompt. It makes a new key only when the connector answers that it
+keeps none: an error, no answer, or a key for other secret storage leaves the account's keys
+alone.
+
+Sign-in: put the same random value in chat's `.env` as `CHAT_JWT_SECRET` and in Drive's
 environment as `VAULTDRIVE_CHAT_SECRET` (`openssl rand -hex 32`), run `./scripts/render.sh`,
 `./scripts/install-element.sh` and restart synapse.
 
-With company SSO on, for the Keycloak sign-in page to show inside Drive's frame, run once:
-`./keycloak/allow-drive-frame.sh https://drive.ranlab.dev`.
-
 ## Not yet
 
-- "Share to chat" on Drive files.
 - One space per vaultdrive organization; today everyone shares one workspace.
 - New members can't read #general messages sent before they joined: Matrix shares message
   keys only with members present at the time.

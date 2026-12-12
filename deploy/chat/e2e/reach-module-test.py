@@ -2,7 +2,7 @@
 """Runs the vaultdrive_reach Synapse module against a real Synapse.
 
 Starts a throwaway Synapse (SQLite, no federation) with the module loaded, and
-a stand-in for Drive's POST /drive/v2/chat/reach that knows two organizations:
+a stand-in for Drive's POST /chat/v1/reach that knows two organizations:
 alice and bob in one, carol in the other. Then checks, through the Matrix
 client API, that people only reach who Drive lets them reach.
 
@@ -33,7 +33,7 @@ class Drive(BaseHTTPRequestHandler):
             self.send_response(503)
             self.end_headers()
             return
-        if self.path != "/drive/v2/chat/reach" or self.headers.get("Authorization") != "Bearer " + TOKEN:
+        if self.path != "/chat/v1/reach" or self.headers.get("Authorization") != "Bearer " + TOKEN:
             self.send_response(401)
             self.end_headers()
             return

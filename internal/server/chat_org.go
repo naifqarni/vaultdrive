@@ -27,7 +27,7 @@ import (
 //
 // The Drive server does this through Synapse's admin API as the chat
 // server's admin bot (Config.ChatAdminURL, ChatAdminToken, ChatServerName),
-// whenever a member signs in to chat (POST /drive/v2/chat/session), at most
+// whenever a member signs in to chat (POST /chat/v1/session), at most
 // once a minute per organization, and within a minute of a change of its
 // members (chat_reconcile.go).
 

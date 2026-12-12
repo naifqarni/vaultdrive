@@ -3,7 +3,7 @@
 Every organization shares this chat server, and a chat ID follows from an
 email address, so without a rule anyone could invite or message anyone else's
 people. This Synapse module asks Drive before an invitation goes through
-(POST /drive/v2/chat/reach, internal/server/chat_reach.go): the same reach as
+(POST /chat/v1/reach, internal/server/chat_reach.go): the same reach as
 a Drive invitation, so the same organization, a linked one, or two people who
 are in no organization.
 
@@ -46,7 +46,7 @@ CACHE_MAX = 4096
 class VaultdriveReach:
     def __init__(self, config: Dict[str, Any], api: ModuleApi):
         self._api = api
-        self._url = config["drive_url"].rstrip("/") + "/drive/v2/chat/reach"
+        self._url = config["drive_url"].rstrip("/") + "/chat/v1/reach"
         self._headers = {b"Authorization": [("Bearer " + config["token"]).encode()]}
         self._cache: Dict[Tuple[str, str], Tuple[float, bool]] = {}
         api.register_spam_checker_callbacks(

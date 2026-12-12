@@ -1,11 +1,12 @@
 # vaultdrive Chat
 
-People see it as **Conversations** (Arabic: المحادثات): the app bar button, page title and
-Element's brand. The code and hosts keep the name chat.
+People see it as **Conversations** (Arabic: المحادثات): the page title and Element's brand.
+The code and hosts keep the name chat.
 
-End-to-end encrypted team chat beside Drive: Matrix (Synapse) and Element Web, skinned as
-vaultdrive, signed in with the person's Drive account. The stack, its install and its
-tests are in [deploy/chat](../deploy/chat/README.md).
+End-to-end encrypted team chat as an app of its own, at its own address (`chat.<domain>`):
+Matrix (Synapse) and Element Web, skinned as vaultdrive, signed in with the person's account
+(the one Drive, Calendar and Docs use, with the organization's company sign-in where it has
+one). The stack, its install and its tests are in [deploy/chat](../deploy/chat/README.md).
 
 | Slack idea | vaultdrive Chat |
 | --- | --- |
@@ -13,30 +14,29 @@ tests are in [deploy/chat](../deploy/chat/README.md).
 | Channels | Rooms in the space, encrypted; each organization's `#general` is made with it |
 | DMs, threads, reactions, files | Element's own, all encrypted |
 
-## Inside Drive
+## Its own app
 
-Drive's app bar across the top has a **Chat** button (on phones, beside the search field;
-`web/files-look/components/VdAppBar.tsx`). The `/chat` route is `web/scripts/chat.mjs`, `web/chat`. Its `/chat` page
-shows chat in a frame from the chat address the server is configured with
-(`VAULTDRIVE_CHAT_URL`, `-chat-url`, served to the page by `GET /drive/v2/chat/config`). Drive
-never works the chat host out from its own host name, so a custom domain or a look-alike host is
-never framed or handed the key; with no chat address the page says chat is not set up. The two
-apps never share an origin: chat's server lets only Drive frame it (`frame-ancestors`), and they
-talk only through `postMessage` with exact origin checks. `/chat#/room/<id>` opens a room.
+Conversations is not part of Drive. It runs at its own address, in its own tab, and Drive keeps
+no chat page, frame, badge or composer button. Drive's app bar (and its Dashboard) only has a
+**Conversations** link that opens the chat app in a new tab, shown when the server has a chat
+address (`VAULTDRIVE_CHAT_URL`, `-chat-url`, served by `GET /chat/v1/config`). Drive's old
+`/chat` page sends people on to the chat app (`/chat#/room/<id>` opens that room). The
+Contacts "Message in Conversations" button and "Share from Drive" in the composer are gone
+with it; people paste Drive links, which open in Drive as usual.
 
-## Looks and behaves like Drive
+What chat still needs from the account, it asks through one narrow connector: Drive's
+`/chat-connect` page (`web/chat/ChatConnect.tsx`), which chat loads in a hidden frame
+(`deploy/chat/element/vaultdrive/vaultdrive-bridge.js`). It renders nothing and answers only
+three things: a sign-in token, the person's chat recovery key, and keeping a new one (below).
+The connector answers only a parent page from the configured chat origin (it checks both the
+message's origin and its source window, and posts only to that origin); Drive never works the
+chat host out from its own host name, so a custom domain or a look-alike host is never answered.
+Chat listens only to that frame from the Drive origin. Nobody may frame chat itself
+(`frame-ancestors 'none'`).
 
-Inside Drive, chat takes Drive's theme (`vaultdrive-theme.js`): Drive sends its resolved
-theme colours, font, language and direction, again whenever the person changes them, and
-chat switches Element to its light or dark theme and paints Element's colour tokens with
-Drive's. Element's space bar is hidden; Drive's own bars are the navigation.
-
-The chat frame lives once for the whole app (`ChatHost` in `web/chat/ChatContainer.tsx`): on
-`/chat` it covers the page, elsewhere it keeps running out of sight once the person has used
-chat in that browser. Browsers do not let a framed page from another site ask for
-notification permission, so Drive asks (a "Turn on notifications" bar on the Chat page) and
-shows them: `vaultdrive-notify.js` gives Element a stand-in `Notification` that hands each one
-to Drive, and reports the unread count for the badge on Chat in the app bar.
+Element's own notifications, theme (following the device's light or dark setting) and room
+list apply. The room list is styled like Drive's sidebar, and Element's room directory
+(Explore) is hidden, since it takes no rooms.
 
 ## Organizations
 
@@ -55,16 +55,7 @@ token, `data/bot-token` on the chat server) and `VAULTDRIVE_CHAT_SERVER_NAME`.
 
 People have the same name in chat as in Contacts: the Drive server sets each chat account's
 display name from the person's primary address display name, falling back to their account
-name, and corrects it on every sync. Contacts shows a **Message in Conversations** button on
-each email that belongs to a Drive user the caller may reach (someone in their organization,
-or a personal contact who has a Drive account their organization may share with: the same
-reach as a Drive invitation). It calls `POST /drive/v2/chat/people`
-(`{"Email": ...}` → `{"UserID", "Name"}`), which makes sure that person's chat account exists
-and returns its Matrix ID, and then opens a direct conversation with them in Conversations.
-Guests, suspended accounts, yourself, people of an organization the caller's may not share
-with and unknown addresses get 422 "This person is not on
-Drive yet". The chat page also hides Element's room directory (Explore), and has an **Open in
-full window** button in the room list header that opens the same session in its own tab.
+name, and corrects it on every sync.
 
 ## Leaving
 
@@ -94,34 +85,6 @@ A chat server that does not answer changes nothing; the next run does it. What a
 already decrypted and shows on screen cannot be taken back from here: once the account is
 locked or deactivated, Element can load nothing more and signs the person out.
 
-## Share from Drive
-
-Inside Drive, the message composer has a Drive button (`vaultdrive-share.js`). It sends the
-room and its people to Drive (`vd-chat-share`), which opens **Share from Drive**
-(`web/chat/ChatShareModal.tsx`):
-
-1. The person picks a file or folder of their own Drive.
-2. Drive turns the room's chat accounts back into Drive people with
-   `POST /drive/v2/chat/recipients` (`{"UserIDs": [...]}` → `{"Recipients": [{"UserID", "Email",
-   "Name"}], "Unknown": [...]}`). Only people the caller may share with are listed: the same
-   reach as a Drive invitation, so another organization's people, guests, suspended accounts and
-   other chat servers are "Unknown" and left out.
-3. A confirmation names everyone who gets access and how many, says how many are left out, and
-   that they get view access they can lose any time from Share in Drive.
-4. On **Share and post**, Drive invites them to the item as viewers with the Drive SDK: the same
-   end-to-end encrypted invitation as Drive's own Share dialog. The server applies the
-   organization's sharing policy to each invitation and audits it (`drive.share_invite`).
-   People who already have access keep the access they have.
-5. Drive records the post with `POST /drive/v2/chat/shares/{volumeID}/{linkID}`
-   (`{"RoomID", "Recipients"}`, audited as `chat.file_share`; 422 for an item the caller cannot
-   read) and hands Element a link back into Drive (`vd-chat-send`), posted in the room as an
-   ordinary encrypted message: `/<volume>/<link>?invitation=chat`.
-
-Nothing is copied into chat. Opening the link (in chat it opens in Drive itself, `vd-chat-go`)
-accepts the person's pending invitation to that item, whatever its ID
-(`web/scripts/chat.mjs` patches `useRedirectOrAcceptInvitation`), or opens it when they
-already have access. Someone without access lands on Drive's no-access page.
-
 ## Who reaches whom
 
 All organizations share one chat server, and a chat ID follows from an email address. The
@@ -130,7 +93,7 @@ join goes through (a Synapse module, `deploy/chat/synapse/modules/vaultdrive_rea
 
 | Route | What |
 | --- | --- |
-| `POST /drive/v2/chat/reach` | `{"From", "To"}` (chat IDs) → `{"Allowed": true or false}` |
+| `POST /chat/v1/reach` | `{"From", "To"}` (chat IDs) → `{"Allowed": true or false}` |
 
 `Allowed` is true when both are Drive people and `From`'s organization may share with `To`:
 the reach of a Drive invitation (`internal/server/org_links.go`), so the same organization, a
@@ -142,14 +105,15 @@ else gets 401, and 404 when chat is not set up. If the chat server gets no answe
 Contract test: `TestChatReach`; the module against a real Synapse:
 `deploy/chat/e2e/reach-module-test.py`.
 
-## Sign-in: the Drive account
+## Sign-in: the account
 
-Nobody signs in to chat separately. Inside Drive, chat's page (`vaultdrive-signin.js`, loaded
-before Element) asks Drive for a sign-in token and trades it with Synapse:
+Nobody has a chat password. When a browser is not signed in to chat, chat's page
+(`vaultdrive-signin.js`, loaded before Element) asks the connector for a sign-in token and trades
+it with Synapse:
 
 | Step | What |
 | --- | --- |
-| `POST /drive/v2/chat/session` | `{Token, Localpart, DisplayName, ExpiresIn}`: a JWT (HS256, `VAULTDRIVE_CHAT_SECRET`, issuer `vaultdrive`, audience `vaultdrive-chat`, one minute), subject the Matrix localpart |
+| `POST /chat/v1/session` | `{Token, Localpart, DisplayName, ExpiresIn}`: a JWT (HS256, `VAULTDRIVE_CHAT_SECRET`, issuer `vaultdrive`, audience `vaultdrive-chat`, one minute), subject the Matrix localpart |
 | Synapse `org.matrix.login.jwt` | `jwt_config` with the same secret (`CHAT_JWT_SECRET`) signs the person in, and makes the account the first time, named after `DisplayName` |
 | Synapse `login/get_token` | a login token Element finishes the sign-in with (`?loginToken=`), as after SSO |
 
@@ -171,11 +135,14 @@ person's own (`chatClaim` in `internal/server/chat.go`, table `chat_names`):
   from `chat_names`.
 
 The same check runs before Drive makes someone's chat account or joins it to their
-organization's rooms. When the chat
-account in a browser is not the Drive account (someone else signed in to Drive), chat signs it
-out first. Synapse gives each person one login token a minute, so a second browser signing in
-within that minute waits for it. Opened on its own, signed out, `chat.<domain>` sends people
-to Chat in Drive. Company SSO (Keycloak) as a second way in is optional and off by default,
+organization's rooms. When the person is not signed in to their account in this browser either,
+the connector does not answer, and chat shows a **Sign in** button: it goes to the account's own
+sign-in (through Drive's `/chat-connect`, so the organization's company sign-in applies) and,
+signed in, comes back to chat. When the chat account in a browser is not the account signed in
+there (someone else signed in), chat signs it out first. Signing out of the account does not
+sign chat out: it is its own app, with its own **Sign out**; suspending, disabling or deleting
+the account does (below, "Leaving"). Synapse gives each person one login token a minute, so a
+second browser signing in within that minute waits for it. Company SSO (Keycloak) as a second way in is optional and off by default,
 because it signs people in without Drive's checks (`deploy/chat/README.md`, "Company SSO";
 test `TestChatCompanySSOIsOffByDefault`). Element's "download the
 mobile app" page is turned off: chat runs in phone browsers.
@@ -186,14 +153,15 @@ Contract test: `TestChatSession`.
 
 Chat's encryption (Matrix cross-signing and message backup) sits behind one Matrix recovery
 key. The browser encrypts that key to the user's primary user key and keeps it on the server,
-so unlocking Drive also unlocks chat and nobody keeps a second recovery phrase:
+so unlocking the account also unlocks chat and nobody keeps a second recovery phrase. Chat asks
+for it through the connector (`vaultdrive-keys.js`):
 
 | Route | What |
 | --- | --- |
-| `GET /drive/v2/chat/config` | `{ChatURL}`: the configured chat origin, or `null` |
-| `GET /drive/v2/chat/recovery` | `{Recovery: {KeyID, Blob, UpdateTime}}`, or `{Recovery: null}` |
-| `PUT /drive/v2/chat/recovery` | `{KeyID, Blob, ReplaceKeyID?}`: `Blob` is an armored OpenPGP message (at most 16 KiB), `KeyID` the Matrix secret-storage key ID. Another `KeyID` than the kept one is refused (409) unless `ReplaceKeyID` names the kept one |
-| `DELETE /drive/v2/chat/recovery` | Forget it |
+| `GET /chat/v1/config` | `{ChatURL}`: the configured chat origin, or `null` |
+| `GET /chat/v1/recovery` | `{Recovery: {KeyID, Blob, UpdateTime}}`, or `{Recovery: null}` |
+| `PUT /chat/v1/recovery` | `{KeyID, Blob, ReplaceKeyID?}`: `Blob` is an armored OpenPGP message (at most 16 KiB), `KeyID` the Matrix secret-storage key ID. Another `KeyID` than the kept one is refused (409) unless `ReplaceKeyID` names the kept one |
+| `DELETE /chat/v1/recovery` | Forget it |
 
 The server stores the message as is and cannot read it (`internal/server/chat.go`,
 contract tests `TestChatRecovery*`, `TestChatConfig`).

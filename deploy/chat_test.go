@@ -35,7 +35,7 @@ func TestChatHomeserverIsolated(t *testing.T) {
 		"password_config:\n  enabled: false",
 		"encryption_enabled_by_default_for_room_type: all",
 		"- names: [client]",
-		// Drive signs people in (POST /drive/v2/chat/session): only its JWTs, for one audience.
+		// Drive signs people in (POST /chat/v1/session): only its JWTs, for one audience.
 		"jwt_config:\n  enabled: true",
 		"algorithm: HS256",
 		"issuer: vaultdrive",
@@ -81,8 +81,9 @@ func TestChatElementConfig(t *testing.T) {
 		t.Error("config.json.in: Element offers registration")
 	}
 	ng := readChat(t, "element/nginx.conf")
-	if n := strings.Count(ng, "frame-ancestors 'self' @DRIVE_URL@"); n < 5 {
-		t.Errorf("element/nginx.conf: frame-ancestors set in %d places, want every location", n)
+	// Conversations is its own app: no page may frame it (clickjacking), Drive included.
+	if n := strings.Count(ng, "frame-ancestors 'none'"); n < 5 || strings.Contains(ng, "frame-ancestors 'self'") {
+		t.Errorf("element/nginx.conf: frame-ancestors 'none' set in %d places, want every location and nothing else", n)
 	}
 	// Phones get chat, not Element's "download the app" page.
 	if !strings.Contains(ng, "absolute_redirect off;") {
@@ -92,10 +93,14 @@ func TestChatElementConfig(t *testing.T) {
 		t.Error("element/nginx.conf: the mobile app page is still served")
 	}
 	install := readChat(t, "scripts/install-element.sh")
-	if !strings.Contains(install, `rm -rf "$webroot.new/mobile_guide"`) || !strings.Contains(install, "vaultdrive/vaultdrive-signin.js") ||
-		!strings.Contains(install, "vaultdrive/vaultdrive-theme.js") || !strings.Contains(install, "vaultdrive/vaultdrive-notify.js") ||
-		!strings.Contains(install, "vaultdrive/vaultdrive-share.js") {
+	// The connector comes first: sign-in and keys use it.
+	if !strings.Contains(install, `rm -rf "$webroot.new/mobile_guide"`) ||
+		!strings.Contains(install, `<script src="vaultdrive/vaultdrive-bridge.js"></script><script src="vaultdrive/vaultdrive-signin.js"></script><script src="vaultdrive/vaultdrive-keys.js"></script>`) {
 		t.Error("install-element.sh: a vaultdrive script or the mobile page change is missing")
+	}
+	if b := readChat(t, "element/vaultdrive/vaultdrive-bridge.js"); !strings.Contains(b, "event.origin !== DRIVE || event.source !== frame.contentWindow") ||
+		!strings.Contains(b, "frame.contentWindow.postMessage(msg, DRIVE)") {
+		t.Error("vaultdrive-bridge.js: the connector must hear only its own frame and post only to the Drive origin")
 	}
 	if !strings.Contains(readChat(t, "element/vaultdrive/vaultdrive-signin.js"), "skip_mobile_redirect") {
 		t.Error("vaultdrive-signin.js: Element's mobile redirect is not skipped")
@@ -152,7 +157,7 @@ func TestChatAsksDriveWhoMayReachWhom(t *testing.T) {
 	}
 	mod := readChat(t, "synapse/modules/vaultdrive_reach.py")
 	for _, want := range []string{
-		"class VaultdriveReach:", `"/drive/v2/chat/reach"`, "user_may_invite=self.user_may_invite",
+		"class VaultdriveReach:", `"/chat/v1/reach"`, "user_may_invite=self.user_may_invite",
 		"user_may_join_room=self.user_may_join_room", "user_may_send_3pid_invite=self.user_may_send_3pid_invite",
 		// No answer from Drive is a no.
 		"except Exception as e:  # Drive is down or refused: nobody new is reached",

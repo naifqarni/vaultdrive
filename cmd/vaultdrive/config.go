@@ -29,6 +29,7 @@ var configKeys = map[string]bool{
 	"VAULTDRIVE_CHAT_ADMIN_URL":                true,
 	"VAULTDRIVE_CHAT_ADMIN_TOKEN":              true,
 	"VAULTDRIVE_CHAT_SERVER_NAME":              true,
+	"VAULTDRIVE_CHAT_COMPANY_SSO":              true,
 	"VAULTDRIVE_EVENT_RETENTION":               true,
 	"VAULTDRIVE_LICENSE_FILE":                  true,
 	"VAULTDRIVE_LICENSE_PUBLIC_KEY":            true,

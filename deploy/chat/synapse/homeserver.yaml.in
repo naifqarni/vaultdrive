@@ -49,7 +49,7 @@ limit_profile_requests_to_users_who_share_rooms: true
 require_auth_for_profile_requests: true
 
 # Accounts come from vaultdrive Drive (a signed-in Drive user gets a one-minute
-# JWT from POST /drive/v2/chat/session and trades it here).
+# JWT from POST /chat/v1/session and trades it here).
 enable_registration: false
 registration_shared_secret: "@REGISTRATION_SECRET@"
 password_config:
@@ -120,7 +120,7 @@ default_room_version: "11"
 # People only reach who Drive lets them reach: their own organization, a
 # linked one, or (outside any organization) each other. The module asks Drive
 # before an invitation or an uninvited join goes through
-# (synapse/modules/vaultdrive_reach.py, POST /drive/v2/chat/reach); when Drive
+# (synapse/modules/vaultdrive_reach.py, POST /chat/v1/reach); when Drive
 # cannot be asked the answer is no. The room directory is shared by every
 # organization, so nothing is listed in it.
 modules:

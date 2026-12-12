@@ -67,6 +67,8 @@ test('dashboard: the first screen after signing in', async () => {
     await page.getByRole('button', { name: 'Sign in' }).click();
     await expect(page).toHaveURL(/\/dashboard$/, { timeout: 60_000 });
     await expect(page.getByTestId('vd-dashboard')).toBeVisible();
+    // Conversations is its own app: its card and app bar entry only open it, when the server
+    // has a chat address (ci-run.sh gives it one).
     for (const card of ['vd-dash-calendar', 'vd-dash-chat', 'vd-dash-files', 'vd-dash-activity']) {
         await expect(page.getByTestId(card)).toBeVisible();
     }

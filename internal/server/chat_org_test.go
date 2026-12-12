@@ -193,7 +193,7 @@ func TestChatOrganizationSync(t *testing.T) {
 	if status, res := alice.login("alice", "password alice"); status != 200 {
 		t.Fatalf("login: %v", res)
 	}
-	alice.ok("POST", "/drive/v2/chat/session", nil)
+	alice.ok("POST", "/chat/v1/session", nil)
 	var space, room string
 	for i := 0; i < 100 && room == ""; i++ {
 		time.Sleep(20 * time.Millisecond)
@@ -218,7 +218,7 @@ func TestChatOrganizationSync(t *testing.T) {
 	// Bob leaves: the next sync takes him out.
 	exec(`UPDATE org_members SET state=0 WHERE user_id=?`, ids["bob"])
 	exec(`UPDATE chat_orgs SET synced=0`)
-	alice.ok("POST", "/drive/v2/chat/session", nil)
+	alice.ok("POST", "/chat/v1/session", nil)
 	for i := 0; i < 100 && f.members(room) != "@alice:chat.test @vaultdrive:chat.test"; i++ {
 		time.Sleep(20 * time.Millisecond)
 	}
@@ -226,58 +226,12 @@ func TestChatOrganizationSync(t *testing.T) {
 		t.Errorf("after bob left: %s", got)
 	}
 
-	// Contacts can start a chat with Alice's organization (Bob has left: not
-	// any more), and with a personal contact who has a Drive account; nobody else.
-	if status, _ := alice.call("POST", "/drive/v2/chat/people", J{"Email": "bob@example.test"}); status != 422 {
-		t.Errorf("bob after leaving: %d", status)
-	}
-	exec(`UPDATE org_members SET state=1 WHERE user_id=?`, ids["bob"])
-	exec(`INSERT INTO address_settings(address_id,display_name,signature) SELECT id,'Bob, the Builder','' FROM addresses WHERE user_id=?`, ids["bob"])
-	if r := alice.ok("POST", "/drive/v2/chat/people", J{"Email": "BOB@example.test"}); r["UserID"] != "@bob:chat.test" || r["Name"] != "Bob, the Builder" {
-		t.Errorf("bob: %v", r)
-	}
-	f.mu.Lock()
-	if f.users["@bob:chat.test"] != "Bob, the Builder" {
-		t.Errorf("bob's chat name: %q", f.users["@bob:chat.test"])
-	}
-	f.mu.Unlock()
-	for _, email := range []string{"dave@example.test", "alice@example.test", "nobody@example.test", "erin@example.test"} {
-		if status, _ := alice.call("POST", "/drive/v2/chat/people", J{"Email": email}); status != 422 {
-			t.Errorf("%s: %d, want 422", email, status)
-		}
-	}
-	exec(`INSERT INTO contact_emails(id,contact_id,user_id,name,email,ord) VALUES('ce1','c1',?,'Dave','dave@example.test',0)`, ids["alice"])
-	if r := alice.ok("POST", "/drive/v2/chat/people", J{"Email": "dave@example.test"}); r["UserID"] != "@dave:chat.test" {
-		t.Errorf("dave as a contact: %v", r)
-	}
-	f.mu.Lock()
-	delete(f.users, "@dave:chat.test")
-	f.mu.Unlock()
-	// A personal contact reaches no further than a Drive invitation: once
-	// Dave belongs to a real organization that is not linked to Alice's, his
-	// address in her Contacts finds nobody and makes no chat account.
-	var daveTenant string
-	if err := st.DB.QueryRow(`SELECT tenant_id FROM users WHERE id=?`, ids["dave"]).Scan(&daveTenant); err != nil {
-		t.Fatal(err)
-	}
-	exec(`INSERT INTO organizations(id,name,created,private_key) VALUES(?,'Initech',1,'key')
-		ON CONFLICT(id) DO UPDATE SET private_key='key'`, daveTenant)
-	if status, res := alice.call("POST", "/drive/v2/chat/people", J{"Email": "dave@example.test"}); status != 422 || res["Code"] != 2501.0 {
-		t.Errorf("dave in another organization: %d %v, want 422", status, res)
-	}
-	f.mu.Lock()
-	if _, ok := f.users["@dave:chat.test"]; ok {
-		t.Error("a chat account was made for someone of another organization")
-	}
-	f.mu.Unlock()
-	exec(`UPDATE organizations SET private_key=NULL WHERE id=?`, daveTenant)
-
 	// Dave, in no organization, signs in without any of it.
 	dave := &client{t: t, base: c.base}
 	if status, res := dave.login("dave", "password dave"); status != 200 {
 		t.Fatalf("login: %v", res)
 	}
-	dave.ok("POST", "/drive/v2/chat/session", nil)
+	dave.ok("POST", "/chat/v1/session", nil)
 	time.Sleep(100 * time.Millisecond)
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -330,12 +284,12 @@ func TestChatOrganizationSyncFailureBackoff(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			alice.ok("POST", "/drive/v2/chat/session", nil)
+			alice.ok("POST", "/chat/v1/session", nil)
 		}()
 	}
 	wg.Wait()
 	time.Sleep(500 * time.Millisecond)
-	alice.ok("POST", "/drive/v2/chat/session", nil)
+	alice.ok("POST", "/chat/v1/session", nil)
 	time.Sleep(200 * time.Millisecond)
 	mu.Lock()
 	defer mu.Unlock()
@@ -392,7 +346,7 @@ func TestChatLeavers(t *testing.T) {
 		}
 	}
 	alice, carol := signIn("alice"), signIn("carol")
-	alice.ok("POST", "/drive/v2/chat/session", nil)
+	alice.ok("POST", "/chat/v1/session", nil)
 	var space, room string
 	for i := 0; i < 100 && room == ""; i++ {
 		time.Sleep(20 * time.Millisecond)
@@ -431,7 +385,7 @@ func TestChatLeavers(t *testing.T) {
 	}
 	// A disabled member's every request is refused (errMemberDisabled, 422),
 	// before the chat route's own check (403).
-	if status, res := carol.call("POST", "/drive/v2/chat/session", nil); (status != 403 && status != 422) || res["Token"] != nil {
+	if status, res := carol.call("POST", "/chat/v1/session", nil); (status != 403 && status != 422) || res["Token"] != nil {
 		t.Errorf("a disabled member's chat token: %d %v", status, res)
 	}
 
@@ -447,7 +401,7 @@ func TestChatLeavers(t *testing.T) {
 	if got := f.members(room); got != everyone {
 		t.Errorf("#general after coming back: %s", got)
 	}
-	carol.ok("POST", "/drive/v2/chat/session", nil)
+	carol.ok("POST", "/chat/v1/session", nil)
 
 	// Someone who had a chat account before Drive kept chat names, and was
 	// suspended meanwhile, is found when the server starts.
@@ -474,7 +428,7 @@ func TestChatLeavers(t *testing.T) {
 	if _, err := account.Create(st, account.Params{Name: "deleted-foo", Email: "foo@example.test", Password: []byte("password deleted-foo"), MaxSpace: 1 << 20}); err != nil {
 		t.Fatal(err)
 	}
-	signIn("deleted-foo").ok("POST", "/drive/v2/chat/session", nil)
+	signIn("deleted-foo").ok("POST", "/chat/v1/session", nil)
 	reconcile()
 	f.mu.Lock()
 	if len(f.deactivated) != 0 {
@@ -496,7 +450,7 @@ func TestChatLeavers(t *testing.T) {
 	if _, err := account.Create(st, account.Params{Name: "dave", Email: "dave2@example.test", Password: []byte("password dave"), MaxSpace: 1 << 20}); err != nil {
 		t.Fatal(err)
 	}
-	if status, res := signIn("dave").call("POST", "/drive/v2/chat/session", nil); status != 409 || res["Token"] != nil {
+	if status, res := signIn("dave").call("POST", "/chat/v1/session", nil); status != 409 || res["Token"] != nil {
 		t.Errorf("dave's name, reused: %d %v", status, res)
 	}
 
@@ -608,7 +562,7 @@ func TestChatAccountsWithoutDriveAccount(t *testing.T) {
 		if status, res := ghost.login("ghost", "password ghost"); status != 200 {
 			t.Fatalf("login: %v", res)
 		}
-		ghost.ok("POST", "/drive/v2/chat/session", nil)
+		ghost.ok("POST", "/chat/v1/session", nil)
 		if err := srv.ChatReconcile(context.Background()); err != nil {
 			t.Fatal(err)
 		}

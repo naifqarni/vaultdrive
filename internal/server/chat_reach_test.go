@@ -7,7 +7,7 @@ import (
 	"github.com/naifqarni/vaultdrive/internal/server"
 )
 
-// POST /drive/v2/chat/reach: the chat server asks whether one chat account
+// POST /chat/v1/reach: the chat server asks whether one chat account
 // may invite another. Only people Drive lets share with each other may: the
 // same organization, a linked one, or two people in no real organization.
 func TestChatReach(t *testing.T) {
@@ -44,7 +44,7 @@ func TestChatReach(t *testing.T) {
 	chat := &client{t: t, base: c.base}
 	allowed := func(from, to string) bool {
 		t.Helper()
-		status, _, res, raw := chat.callJSON("POST", "/drive/v2/chat/reach", J{"From": from, "To": to}, auth)
+		status, _, res, raw := chat.callJSON("POST", "/chat/v1/reach", J{"From": from, "To": to}, auth)
 		if status != 200 {
 			t.Fatalf("%s -> %s: %d %s", from, to, status, raw)
 		}
@@ -99,7 +99,7 @@ func TestChatReach(t *testing.T) {
 		"the chat secret":  {"Authorization": "Bearer " + secret},
 		"not a bearer one": {"Authorization": server.ChatReachToken(secret)},
 	} {
-		if status, _, _, raw := chat.callJSON("POST", "/drive/v2/chat/reach", body, h); status != 401 {
+		if status, _, _, raw := chat.callJSON("POST", "/chat/v1/reach", body, h); status != 401 {
 			t.Errorf("%s: %d %s, want 401", name, status, raw)
 		}
 	}
@@ -107,18 +107,18 @@ func TestChatReach(t *testing.T) {
 	if status, res := alice.login("alice", "password alice"); status != 200 {
 		t.Fatalf("login: %v", res)
 	}
-	if status, _ := alice.call("POST", "/drive/v2/chat/reach", body); status != 401 {
+	if status, _ := alice.call("POST", "/chat/v1/reach", body); status != 401 {
 		t.Errorf("a signed-in person: %d, want 401", status)
 	}
 	for name, b := range map[string]J{"nothing": {}, "no To": {"From": id("alice")}} {
-		if status, _, _, raw := chat.callJSON("POST", "/drive/v2/chat/reach", b, auth); status != 422 {
+		if status, _, _, raw := chat.callJSON("POST", "/chat/v1/reach", b, auth); status != 422 {
 			t.Errorf("%s: %d %s, want 422", name, status, raw)
 		}
 	}
 
 	// Without chat set up there is nothing to ask.
 	off, _ := newServerCfg(t, server.Config{})
-	if status, _, _, _ := (&client{t: t, base: off.base}).callJSON("POST", "/drive/v2/chat/reach", body, auth); status != 404 {
+	if status, _, _, _ := (&client{t: t, base: off.base}).callJSON("POST", "/chat/v1/reach", body, auth); status != 404 {
 		t.Errorf("chat off: %d, want 404", status)
 	}
 }

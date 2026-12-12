@@ -1,18 +1,20 @@
-// vaultdrive Chat: sign in with Drive. Loaded by index.html before Element starts.
+// vaultdrive Conversations: sign in with the account. Loaded by index.html before Element starts,
+// after vaultdrive-bridge.js.
 //
-//  - Inside Drive (the /chat page frames chat): when this browser is not signed in to chat yet,
-//    Element is not started. The page asks Drive for a one-minute sign-in token
-//    (POST /drive/v2/chat/session, docs/chat.md), trades it with Synapse for a login token
+//  - Not signed in to chat yet in this browser: Element is not started. The page asks the
+//    connector (vaultdrive-bridge.js, Drive's /chat-connect) for a one-minute sign-in token
+//    (POST /chat/v1/session, docs/chat.md), trades it with Synapse for a login token
 //    (org.matrix.login.jwt, then login/get_token) and reloads into Element with it, so the
-//    person is signed in as their Drive account with no second password. When the chat
-//    account in this browser is not the Drive account, it is signed out first.
-//  - On its own (chat.<domain> opened directly) and signed out: a page that sends people to
-//    Chat in Drive (and offers company SSO when the chat server has it on).
+//    person is signed in as their account with no second password.
+//  - Not signed in to their account either: a page with a Sign in button. It opens the
+//    account's own sign-in (the organization's, with its company sign-in where it has one) in a
+//    new tab, and this page goes on by itself once the connector answers.
+//  - Signed in to chat already: when the account signed in in this browser is another one, chat
+//    signs out first.
 //  - Everywhere: Element's "download the mobile app" page is skipped; chat works in phone
 //    browsers.
 (() => {
     'use strict';
-    const DRIVE = '@DRIVE_URL@';
     // Company SSO is a way in only when the chat server has it turned on (deploy/chat/.env).
     const SSO = '@CHAT_SSO@' === 'on';
     const log = (...a) => console.info('[vaultdrive-signin]', ...a);
@@ -25,7 +27,7 @@
     if (params.has('loginToken')) {
         return; // Element finishes the sign-in with it
     }
-    const framed = window.parent !== window && DRIVE.startsWith('http');
+    const drive = window.vdDrive;
     const signedIn = () => localStorage.getItem('mx_has_access_token') === 'true' || !!localStorage.getItem('mx_access_token');
     const WIPE = 'vd-chat-wipe';
 
@@ -33,21 +35,19 @@
     // never loaded.
     function takeOver() {
         window.stop();
-        // Drive's colours when it sent them before (vaultdrive-theme.js keeps them).
-        let t = {};
-        try {
-            t = (JSON.parse(localStorage.getItem('vd-chat-theme') || 'null') || {}).colors || {};
-        } catch (e) {
-            // light
-        }
-        const ok = (v, d) => (typeof v === 'string' && /^[#(),.%\w\s-]{1,64}$/.test(v) ? v : d);
+        const dark = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
         const body = document.body || document.documentElement.appendChild(document.createElement('body'));
-        body.replaceChildren();
+        // Everything but the connector's hidden frame (vaultdrive-bridge.js).
+        for (const child of [...body.children]) {
+            if (child.tagName !== 'IFRAME') {
+                child.remove();
+            }
+        }
         body.style.cssText =
-            `margin:0;height:100%;display:flex;align-items:center;justify-content:center;background:${ok(t.bgWeak, '#f7f9f8')};` +
-            `font:16px/1.5 Inter,system-ui,-apple-system,"Segoe UI",sans-serif;color:${ok(t.text, '#1b1d1c')}`;
+            `margin:0;height:100%;display:flex;align-items:center;justify-content:center;background:${dark ? '#15171a' : '#f7f9f8'};` +
+            `font:16px/1.5 Inter,system-ui,-apple-system,"Segoe UI",sans-serif;color:${dark ? '#e8eaed' : '#1b1d1c'}`;
         const card = document.createElement('main');
-        card.style.cssText = `max-width:380px;margin:24px;padding:32px 28px;background:${ok(t.bg, '#fff')};border-radius:16px;` +
+        card.style.cssText = `max-width:380px;margin:24px;padding:32px 28px;background:${dark ? '#1f2226' : '#fff'};border-radius:16px;` +
             'box-shadow:0 2px 12px rgba(0,0,0,.08);text-align:center';
         body.appendChild(card);
         return card;
@@ -89,20 +89,23 @@
         })));
     }
 
-    // Asks Drive (the parent page) for a sign-in token: {token, localpart, displayName}.
+    // Asks the connector for a sign-in token: {token, localpart, displayName}.
     function askDrive() {
         return new Promise((resolve, reject) => {
-            const timer = setTimeout(() => reject(new Error('Drive did not answer')), 20000);
-            window.addEventListener('message', function on(event) {
-                const msg = event.data;
-                if (event.origin !== DRIVE || event.source !== window.parent || !msg || msg.type !== 'vd-chat-session') {
+            let done = false;
+            const timer = setTimeout(() => {
+                done = true;
+                reject(new Error('your account did not answer'));
+            }, 20000);
+            drive.listen((msg) => {
+                if (done || msg.type !== 'vd-chat-session') {
                     return;
                 }
-                window.removeEventListener('message', on);
+                done = true;
                 clearTimeout(timer);
-                msg.token ? resolve(msg) : reject(new Error(msg.error || 'Drive could not sign you in to chat'));
+                msg.token ? resolve(msg) : reject(new Error(msg.error || 'could not sign you in'));
             });
-            window.parent.postMessage({ type: 'vd-chat-session-request' }, DRIVE);
+            drive.send({ type: 'vd-chat-session-request' });
         });
     }
 
@@ -121,12 +124,34 @@
         return data;
     }
 
-    async function signInWithDrive() {
-        const { p, card } = page('Opening Conversations', 'Signing you in with your Drive account…');
+    // Signing in happens in another tab, the account's own; this page carries on by itself
+    // once the person is signed in there.
+    function signInPage() {
+        const { card, p } = page('Conversations', 'Sign in with your account to open your conversations.');
+        const go = el(card, 'a', 'Sign in', button);
+        go.href = drive.signInUrl;
+        go.target = '_blank';
+        go.rel = 'noopener';
+        go.addEventListener('click', () => {
+            p.textContent = 'Sign in in the new tab. Conversations opens here once you are signed in.';
+        });
+        drive.whenUp(() => location.reload());
+        if (SSO) {
+            const sso = el(card, 'a', 'Sign in with company SSO instead', 'display:inline-block;margin-top:16px;color:#2563eb;font-size:14px');
+            sso.href = location.pathname + '?vd=sso' + location.hash;
+        }
+    }
+
+    async function signIn() {
+        const { p, card } = page('Opening Conversations', 'Signing you in with your account…');
         try {
             if (sessionStorage.getItem(WIPE)) {
                 await wipe();
                 sessionStorage.removeItem(WIPE);
+            }
+            if (!(await drive.ready)) {
+                signInPage();
+                return;
             }
             const s = await askDrive();
             const login = await matrix('/_matrix/client/v3/login', {
@@ -134,12 +159,18 @@
                 token: s.token,
                 initial_device_display_name: 'vaultdrive sign-in',
             });
+            if (typeof login.access_token !== 'string' || !login.access_token) {
+                throw new Error('the chat server did not sign you in');
+            }
             // Synapse hands out one login token per person a minute: a second browser signing in
             // within that minute waits for it.
             let loginToken;
             for (let tries = 0; !loginToken; tries++) {
                 try {
                     loginToken = (await matrix('/_matrix/client/v1/login/get_token', {}, login.access_token)).login_token;
+                    if (typeof loginToken !== 'string' || !loginToken) {
+                        throw new Error('the chat server gave no sign-in token');
+                    }
                 } catch (e) {
                     if (!e.retryAfter || tries >= 2) {
                         throw e;
@@ -153,38 +184,32 @@
             location.replace(location.pathname + '?loginToken=' + encodeURIComponent(loginToken) + (location.hash || '#/home'));
         } catch (e) {
             log('sign-in failed', e);
-            p.textContent = 'Conversations could not sign you in with your Drive account (' + (e && e.message) + ').';
+            p.textContent = 'Conversations could not sign you in with your account (' + (e && e.message) + ').';
             const again = el(card, 'button', 'Try again', button);
             again.onclick = () => location.reload();
         }
     }
 
-    if (framed) {
-        if (sessionStorage.getItem(WIPE) || !signedIn()) {
-            signInWithDrive();
-            return;
-        }
-        // Signed in already: make sure it is as the Drive account.
-        askDrive().then((s) => {
-            const user = localStorage.getItem('mx_user_id') || '';
-            if (s.localpart && user && !user.startsWith('@' + s.localpart + ':')) {
-                log('chat is signed in as', user, 'not the Drive account; switching');
-                wipeAndReload();
-            }
-        }, (e) => log('could not check the chat account', e && e.message));
+    if (SSO && params.get('vd') === 'sso') {
+        return; // Element straight to company SSO
+    }
+    if (!drive) {
+        return; // no account to sign in with: Element as it is
+    }
+    if (sessionStorage.getItem(WIPE) || !signedIn()) {
+        signIn();
         return;
     }
-
-    if (signedIn() || (SSO && params.get('vd') === 'sso')) {
-        return; // Element as usual (with vd=sso it goes straight to company SSO)
-    }
-    const { card } = page('Conversations', 'Conversations is part of vaultdrive. Open it in Drive and you are signed in with your Drive account.');
-    if (DRIVE.startsWith('http')) {
-        const open = el(card, 'a', 'Open Conversations in Drive', button);
-        open.href = DRIVE + '/u/0/chat';
-    }
-    if (SSO) {
-        const sso = el(card, 'a', 'Sign in with company SSO instead', 'display:inline-block;margin-top:16px;color:#2563eb;font-size:14px');
-        sso.href = location.pathname + '?vd=sso' + location.hash;
-    }
+    // Signed in already: make sure it is as the account signed in in this browser. When the
+    // person is signed out of their account, chat keeps its own session (it is its own app).
+    drive.ready
+        .then((ok) => (ok ? askDrive() : null))
+        .then((s) => {
+            const user = localStorage.getItem('mx_user_id') || '';
+            if (s && s.localpart && user && !user.startsWith('@' + s.localpart + ':')) {
+                log('chat is signed in as', user, 'not the account signed in here; switching');
+                wipeAndReload();
+            }
+        })
+        .catch((e) => log('could not check the chat account', e && e.message));
 })();

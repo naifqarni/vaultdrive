@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"net/http"
+	"strconv"
 	"strings"
 )
 
@@ -18,7 +19,7 @@ import (
 // else's people. The chat server asks Drive before it lets an invitation
 // through (deploy/chat/synapse/vaultdrive_reach.py, a Synapse module):
 //
-//	POST /drive/v2/chat/reach {From, To}  ->  {Allowed: true|false}
+//	POST /chat/v1/reach {From, To}  ->  {Allowed: true|false}
 //
 // From and To are chat IDs (@localpart:server). Allowed is true when both
 // are Drive people and From's organization may share with To: the same
@@ -31,11 +32,11 @@ import (
 // from the secret the two already share. A vaultdrive extension.
 
 func (s *Server) chatReachRoutes() {
-	s.mux.HandleFunc("POST /drive/v2/chat/reach", s.wrapWith("POST /drive/v2/chat/reach", s.chatServerOnly, s.postChatReach))
+	s.mux.HandleFunc("POST /chat/v1/reach", s.wrapWith("POST /chat/v1/reach", s.chatServerOnly, s.postChatReach))
 }
 
 // ChatReachToken is the bearer token the chat server presents to
-// POST /drive/v2/chat/reach: HMAC-SHA256 of a fixed label under the chat
+// POST /chat/v1/reach: HMAC-SHA256 of a fixed label under the chat
 // secret, in hex. Knowing it does not give the secret that signs sign-in
 // tokens.
 func ChatReachToken(secret string) string {
@@ -127,4 +128,28 @@ func (s *Server) chatPerson(c *ctx, matrixID string) (string, error) {
 		return "", err
 	}
 	return userID, nil
+}
+
+// chatLogin undoes chatLocalpart: "ann=40acme.com" is "ann@acme.com".
+func chatLogin(local string) (string, bool) {
+	if local == "" || len(local) > 255 {
+		return "", false
+	}
+	var b []byte
+	for i := 0; i < len(local); i++ {
+		if local[i] != '=' {
+			b = append(b, local[i])
+			continue
+		}
+		if i+2 >= len(local) {
+			return "", false
+		}
+		x, err := strconv.ParseUint(local[i+1:i+3], 16, 8)
+		if err != nil {
+			return "", false
+		}
+		b = append(b, byte(x))
+		i += 2
+	}
+	return string(b), true
 }
