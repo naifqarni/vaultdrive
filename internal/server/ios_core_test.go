@@ -2149,9 +2149,9 @@ func TestIOSCore_AccountBootstrapAux(t *testing.T) {
 	}, authHdrs)
 	iocCheckEnvelope(t, devResp)
 
-	// GET /core/v4/users/delete (refused on self-hosted server).
-	delResp := iocCall(t, c.base, "GET", "/core/v4/users/delete", nil, authHdrs)
-	iocCheckErrorEnvelope(t, delResp, http.StatusUnprocessableEntity, 2011)
+	// GET /core/v4/users/delete: an account outside any organization may
+	// delete itself (the app then opens the lite app's delete page).
+	iocCheckEnvelope(t, iocCall(t, c.base, "GET", "/core/v4/users/delete", nil, authHdrs))
 
 	// POST /account/v1/recovery/session/abort (PasswordVerifier proof + 8002 on wrong password).
 	iocCheckEnvelope(t, iocCall(t, c.base, "POST", "/account/v1/recovery/session", nil, authHdrs))

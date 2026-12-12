@@ -91,6 +91,7 @@ var orgEventNames = map[string]struct {
 	"member.revoke_session":               {"User signed out of one session", 0},
 	"organization.session_policy":         {"Session rules changed", 0},
 	"auth.session_policy_end":             {"Session ended by the session rules", 0},
+	"organization.report_export":          {"Report downloaded", 0},
 
 	"drive.org_volume_create":   {"Shared drive created", 0},
 	"drive.share_create":        {"Item shared", 0},
@@ -293,7 +294,13 @@ func (s *Server) orgEvents(c *ctx, orgID string, limit, offset int) ([]orgEventR
 		where, args = where+` AND LOWER(a.email)=?`, append(args, email)
 	}
 	if search := strings.TrimSpace(q.Get("Search")); search != "" {
-		where, args = where+` AND LOWER(e.target) LIKE ? ESCAPE '\'`, append(args, likePattern(strings.ToLower(search)))
+		// The detail as stored, or as shown: the address of the user an
+		// event is about (nameOrgEventTargets).
+		pattern := likePattern(strings.ToLower(search))
+		where, args = where+` AND (LOWER(e.target) LIKE ? ESCAPE '\' OR ((e.action LIKE 'member.%' OR e.action LIKE 'sso.%') AND e.target IN (
+			SELECT k.prefix||m.id FROM org_members m JOIN (SELECT 'id=' AS prefix UNION ALL SELECT 'member=') k ON 1=1
+			WHERE m.org_id=? AND LOWER(COALESCE((SELECT email FROM addresses WHERE user_id=m.user_id ORDER BY ord LIMIT 1), m.invite_email, '')) LIKE ? ESCAPE '\')))`,
+			append(args, pattern, orgID, pattern)
 	}
 	rows, total, err := s.orgEventRows(c, where, args, strings.EqualFold(q.Get("Sort"), "asc"), limit, offset)
 	if err != nil {

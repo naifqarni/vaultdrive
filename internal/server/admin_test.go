@@ -91,6 +91,42 @@ func (a *adminClient) want(status int, method, path string, body any) J {
 	return out
 }
 
+const operatorPassword = "operator password 1"
+
+// enroll sets up the pending operator account a setup code is for, as its
+// owner does in the panel, and returns the authenticator key and the TOTP
+// step whose code it used.
+func (a *adminClient) enroll(code string) (secret string, step int64) {
+	a.t.Helper()
+	res := a.ok("POST", "/api/enroll", J{"SetupCode": code, "Password": operatorPassword})
+	secret = res["Secret"].(string)
+	if uri, _ := res["URI"].(string); !strings.HasPrefix(uri, "otpauth://totp/") || !strings.Contains(uri, "secret="+secret) {
+		a.t.Fatalf("setup address: %q", uri)
+	}
+	step = totpStep()
+	a.ok("POST", "/api/enroll/confirm", J{"SetupCode": code, "Code": totpAt(a.t, secret, step)})
+	return secret, step
+}
+
+// signIn signs in with name, the test password and the code of step.
+func (a *adminClient) signIn(name, secret string, step int64) J {
+	a.t.Helper()
+	return a.ok("POST", "/api/login", J{"Name": name, "Password": operatorPassword, "Code": totpAt(a.t, secret, step)})
+}
+
+// newOperator makes an operator with the command line's AddOperator, sets
+// it up and signs a in as it.
+func (a *adminClient) newOperator(st *store.Store, name string) string {
+	a.t.Helper()
+	code, err := server.AddOperator(st, name, "tester")
+	if err != nil {
+		a.t.Fatal(err)
+	}
+	secret, step := a.enroll(code)
+	a.signIn(name, secret, step+1)
+	return secret
+}
+
 func TestAdminSignIn(t *testing.T) {
 	_, st, srv := newServerWith(t, server.Config{})
 	if _, err := srv.AdminHandler("short"); err == nil {
@@ -98,14 +134,14 @@ func TestAdminSignIn(t *testing.T) {
 	}
 	a := newAdmin(t, srv)
 
-	// The page itself is public; it asks for the token.
+	// The page itself is public; it asks for a name, password and code.
 	resp, err := http.Get(a.base + "/")
 	if err != nil {
 		t.Fatal(err)
 	}
 	page, _ := io.ReadAll(resp.Body)
 	resp.Body.Close()
-	if resp.StatusCode != 200 || !strings.Contains(string(page), "Admin token") {
+	if resp.StatusCode != 200 || !strings.Contains(string(page), "Operator name") || !strings.Contains(string(page), "authenticator app") {
 		t.Fatalf("admin page: %d", resp.StatusCode)
 	}
 	if csp := resp.Header.Get("Content-Security-Policy"); !strings.Contains(csp, "script-src 'self'") {
@@ -122,14 +158,60 @@ func TestAdminSignIn(t *testing.T) {
 	// Nothing works before signing in.
 	a.want(401, "GET", "/api/overview", nil)
 	a.want(401, "GET", "/api/users", nil)
+	if s := a.ok("GET", "/api/state", nil); s["SignedIn"] != false || s["Operators"] != false {
+		t.Fatalf("state: %v", s)
+	}
 
-	// Signing in needs the anti-forgery header and the right token.
+	code, err := server.AddOperator(st, "Alice", "tester")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := server.AddOperator(st, "alice", "tester"); err == nil {
+		t.Fatal("a second operator named alice")
+	}
+	for _, bad := range []string{"", "-x", "a b", strings.Repeat("a", 65), "a/b"} {
+		if _, err := server.AddOperator(st, bad, "tester"); err == nil {
+			t.Fatalf("operator name %q accepted", bad)
+		}
+	}
+	// Setting up needs the code, a long enough password, then a code from
+	// the app with the key it was given.
+	a.want(401, "POST", "/api/enroll", J{"SetupCode": "wrong", "Password": operatorPassword})
+	a.want(400, "POST", "/api/enroll", J{"SetupCode": code, "Password": "short"})
+	a.want(409, "POST", "/api/enroll/confirm", J{"SetupCode": code, "Code": "123456"})
+	res := a.ok("POST", "/api/enroll", J{"SetupCode": code, "Password": operatorPassword})
+	if res["Name"] != "alice" {
+		t.Fatalf("enroll: %v", res)
+	}
+	a.want(401, "POST", "/api/enroll/confirm", J{"SetupCode": code, "Code": "000000"})
+	secret, step := a.enroll(code)
+	// The setup code works once.
+	a.want(401, "POST", "/api/enroll", J{"SetupCode": code, "Password": operatorPassword})
+
+	// Signing in needs the anti-forgery header, and name, password and a
+	// fresh code together.
 	a.noHeader = true
-	a.want(403, "POST", "/api/login", J{"Token": adminToken})
+	a.want(403, "POST", "/api/login", J{"Name": "alice", "Password": operatorPassword, "Code": totpAt(t, secret, step+1)})
 	a.noHeader = false
-	a.want(401, "POST", "/api/login", J{"Token": "wrong"})
-	a.ok("POST", "/api/login", J{"Token": adminToken})
+	a.want(401, "POST", "/api/login", J{"Name": "alice", "Password": "wrong password!", "Code": totpAt(t, secret, step+1)})
+	a.want(401, "POST", "/api/login", J{"Name": "alice", "Password": operatorPassword, "Code": "000000"})
+	a.want(401, "POST", "/api/login", J{"Name": "alice", "Password": operatorPassword})
+	// The code that finished the setup has been used.
+	a.want(401, "POST", "/api/login", J{"Name": "alice", "Password": operatorPassword, "Code": totpAt(t, secret, step)})
+	a.want(401, "POST", "/api/login", J{"Name": "nobody", "Password": operatorPassword, "Code": totpAt(t, secret, step+1)})
+	// The shared token signs nothing in.
+	a.want(401, "POST", "/api/login", J{"Token": adminToken})
+	a.signIn("ALICE", secret, step+1)
+	if me := a.ok("GET", "/api/me", nil); me["Name"] != "alice" || me["Session"] != true {
+		t.Fatalf("me: %v", me)
+	}
 	a.ok("GET", "/api/overview", nil)
+	if s := a.ok("GET", "/api/state", nil); s["SignedIn"] != true || s["Name"] != "alice" || s["Bootstrap"] != false {
+		t.Fatalf("state: %v", s)
+	}
+	// Each code works once, even right after.
+	b := newAdmin(t, srv)
+	b.want(401, "POST", "/api/login", J{"Name": "alice", "Password": operatorPassword, "Code": totpAt(t, secret, step+1)})
 
 	// A change without the header is refused even with the cookie.
 	a.noHeader = true
@@ -140,44 +222,36 @@ func TestAdminSignIn(t *testing.T) {
 	a.ok("POST", "/api/logout", nil)
 	a.want(401, "GET", "/api/overview", nil)
 
-	// Scripts may send the token as a bearer token instead.
-	b := &adminClient{t: t, base: a.base, hc: http.DefaultClient, bearer: adminToken}
-	b.ok("GET", "/api/overview", nil)
-	b.bearer = "wrong-token-wrong-token-wrong"
-	b.want(401, "GET", "/api/overview", nil)
-
-	// A cookie made with an old token stops working when the token changes.
-	a.ok("POST", "/api/login", J{"Token": adminToken})
-	h2, err := srv.AdminHandler(adminToken + "-rotated")
-	if err != nil {
-		t.Fatal(err)
+	// The old bearer token gets a message that says what to do instead.
+	old := &adminClient{t: t, base: a.base, hc: http.DefaultClient, bearer: adminToken}
+	if res := old.want(401, "GET", "/api/overview", nil); !strings.Contains(res["Error"].(string), "API token") {
+		t.Fatalf("old token: %v", res)
 	}
-	hs2 := httptest.NewServer(h2)
-	defer hs2.Close()
-	u, _ := url.Parse(a.base)
-	u2, _ := url.Parse(hs2.URL)
-	a.hc.Jar.SetCookies(u2, a.hc.Jar.Cookies(u))
-	c2 := &adminClient{t: t, base: hs2.URL, hc: a.hc}
-	c2.want(401, "GET", "/api/overview", nil)
 
-	// Guessing is limited per address: one wrong token above, nine here.
+	// Guessing is limited per address: the failures above, then these.
 	g := newAdmin(t, srv)
 	for range 9 {
-		g.want(401, "POST", "/api/login", J{"Token": "guess"})
+		g.call("POST", "/api/login", J{"Name": "alice", "Password": "guess guess guess", "Code": "000000"})
 	}
-	g.want(429, "POST", "/api/login", J{"Token": adminToken})
+	g.want(429, "POST", "/api/login", J{"Name": "alice", "Password": operatorPassword, "Code": totpAt(t, secret, step+1)})
 
-	// Sign-ins are audited.
+	// Sign-ins are in the audit log and, with the operator, in the operator log.
 	var n int
-	if err := st.SystemQ("test").QueryRow(`SELECT COUNT(*) FROM audit_events WHERE action='operator.sign_in'`).Scan(&n); err != nil || n < 2 {
+	if err := st.SystemQ("test").QueryRow(`SELECT COUNT(*) FROM audit_events WHERE action='operator.sign_in'`).Scan(&n); err != nil || n != 1 {
 		t.Fatalf("audited operator sign-ins: %d %v", n, err)
+	}
+	if err := st.DB.QueryRow(`SELECT COUNT(*) FROM operator_audit WHERE action='operator.sign_in' AND operator_name='alice'`).Scan(&n); err != nil || n != 1 {
+		t.Fatalf("logged operator sign-ins: %d %v", n, err)
+	}
+	if err := st.DB.QueryRow(`SELECT COUNT(*) FROM operator_audit WHERE action='operator.sign_in_failed'`).Scan(&n); err != nil || n < 6 {
+		t.Fatalf("logged failed sign-ins: %d %v", n, err)
 	}
 }
 
 func newAdminServer(t *testing.T, cfg server.Config) (*client, *store.Store, *server.Server, *adminClient) {
 	c, st, srv := newServerWith(t, cfg)
 	a := newAdmin(t, srv)
-	a.ok("POST", "/api/login", J{"Token": adminToken})
+	a.newOperator(st, "root")
 	return c, st, srv, a
 }
 
@@ -584,7 +658,7 @@ func TestAdminOrganizationSuspendAndDelete(t *testing.T) {
 
 	// Delete: the name must be confirmed; then the organization, its
 	// accounts and its invitation are gone, and nobody else's.
-	a.want(http.StatusBadRequest, "DELETE", "/api/organizations/org1?confirm=acme", nil)
+	a.want(http.StatusBadRequest, "DELETE", "/api/organizations/org1?confirm=acm", nil)
 	a.ok("DELETE", "/api/organizations/org1?confirm=Acme", nil)
 	if n := count(`SELECT (SELECT COUNT(*) FROM organizations WHERE id='org1') + (SELECT COUNT(*) FROM org_members WHERE org_id='org1')
 		+ (SELECT COUNT(*) FROM users WHERE name IN ('owner','member')) + (SELECT COUNT(*) FROM sessions WHERE user_id IN (?,?))`, ids["owner"], ids["member"]); n != 0 {

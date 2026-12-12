@@ -103,7 +103,7 @@ func (s *Server) heldOrganizations(ctx context.Context) ([]string, error) {
 }
 
 func (s *Server) listLegalHolds(c *ctx) (J, error) {
-	m, err := c.requireOrgAdmin()
+	m, err := c.requireOrgAdminFor("account.data_retention.read")
 	if err != nil {
 		return nil, err
 	}

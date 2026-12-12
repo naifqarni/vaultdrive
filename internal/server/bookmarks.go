@@ -62,10 +62,18 @@ func (s *Server) tokenJSON(q querier, u *shareURL) (J, error) {
 	if l.Type == linkFolder {
 		mime = "Folder"
 	}
+	// Whoever reads the token has the share key but not the parent of the
+	// link: give the passphrase and name the key packets made for the share
+	// (withKeyPacket), as the public link's root gets in linkJSON. The SDK
+	// decrypts a saved link's name this way.
+	var passKP, nameKP sql.NullString
+	if err := q.QueryRow(`SELECT passphrase_key_packet, name_key_packet FROM shares WHERE id=?`, u.ShareID).Scan(&passKP, &nameKP); err != nil {
+		return nil, err
+	}
 	return J{
 		"Token": u.Token, "LinkType": l.Type, "VolumeID": u.VolumeID, "LinkID": u.LinkID,
 		"SharePasswordSalt": u.SharePasswordSalt, "SharePassphrase": withKeyPacket(u.SharePassphrase, u.KeyPacket), "ShareKey": u.ShareKey,
-		"NodePassphrase": l.NodePass, "NodeKey": l.NodeKey, "Name": l.Name, "ContentKeyPacket": nullStr(l.ContentKeyPacket),
+		"NodePassphrase": withKeyPacket(l.NodePass, passKP.String), "NodeKey": l.NodeKey, "Name": withKeyPacket(l.Name, nameKP.String), "ContentKeyPacket": nullStr(l.ContentKeyPacket),
 		"MIMEType": mime, "Permissions": u.Permissions, "Size": size, "ThumbnailURLInfo": nil,
 		"NodeHashKey": nullStr(l.HashKey), "SignatureEmail": nullStr(l.SigEmail), "NodePassphraseSignature": l.NodePassSig,
 	}, nil
@@ -224,9 +232,12 @@ func (s *Server) listBookmarks(c *ctx) (J, error) {
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
+	// A saved link is usually another organization's: its link, share and
+	// item are read as a visitor of the public link reads them.
+	pub := s.st.SystemQ("saved public links")
 	out := []J{}
 	for _, b := range list {
-		u, err := s.activeURLIn(c.db(), b.urlID)
+		u, err := s.activeURLIn(pub, b.urlID)
 		var ae *apiError
 		if errors.As(err, &ae) || errors.Is(err, sql.ErrNoRows) {
 			continue // revoked or expired links drop out of the list
@@ -234,12 +245,12 @@ func (s *Server) listBookmarks(c *ctx) (J, error) {
 		if err != nil {
 			return nil, err
 		}
-		if r, err := urlRestricted(c.db(), u.ID); err != nil {
+		if r, err := urlRestricted(pub, u.ID); err != nil {
 			return nil, err
-		} else if r && !s.userPassesGate(c.db(), c.userID, u) {
+		} else if r && !s.userPassesGate(pub, c.userID, u) {
 			continue // restricted to addresses this user does not have
 		}
-		t, err := s.tokenJSON(c.db(), u)
+		t, err := s.tokenJSON(pub, u)
 		if err != nil {
 			return nil, err
 		}

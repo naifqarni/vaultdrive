@@ -4,7 +4,7 @@ A small web page for whoever runs the server: the **operator**, not the admins o
 organizations on it (they manage their users in the Account app, as on Proton).
 For the hosted service, the step-by-step walk-through is
 [guides/operator-guide.md](guides/operator-guide.md), and customers' administrators get
-[guides/customer-admin-guide.md](guides/customer-admin-guide.md).
+[guides/customer-admin-guide.md](guides/customer-admin-guide.md). The in-app administrators' reference is [docs/admin/](admin/README.md).
 
 It shows:
 
@@ -25,7 +25,8 @@ It shows:
   cannot be undone.
 - **Audit log**: security-relevant actions, newest first: sign-ins, password and two-factor
   changes, changes to users and roles, sharing, public links, permanent deletions and
-  everything done in this panel. It shows who did it, in which organization, from which
+  everything done in this panel (with the operator as "Operator"; the **Operator log** names
+  the person). It shows who did it, in which organization, from which
   address and to which IDs; names of files are encrypted and never appear. Events are
   kept for a year (`-audit-retention`), or as long as the organization's administrators
   chose ([retention.md](retention.md)).
@@ -60,12 +61,16 @@ in as a user.
   is refused: an organization admin removes it first (or suspend it instead).
 - **Quota** sets the account's storage limit. The apps pick it up at their next event poll.
 
-Every action is written to the audit log (`audit_events`, actor `operator`).
+Every action is written to the operator log with the operator who took it, and to the
+audit log (`audit_events`, actor `operator`), where the organization's admins see it.
 
 ## Creating an organization
 
 **Organizations, Create organization** makes a company's organization in one step: its
-name, how many users it may have, its storage pool, and its first administrator's email.
+name, its web address ([Web addresses](#web-addresses)), how many users it may have, its storage
+pool, its first administrator's email and, with our single sign-on, its email domain and whether
+everyone needs two-factor. The web address is set before the invitation goes out, so its link
+already uses `account.<address>` (`POST /api/organizations` takes it as `"Domain"`).
 
 With email set up (SMTP and `VAULTDRIVE_PUBLIC_URL`), the administrator is **invited**: they
 get an email with a link that works for 7 days, open it, and choose their own password. Their
@@ -85,6 +90,15 @@ Either way, they then:
 
 An account that already exists can also start an organization by itself, from the same
 Multi-user support page; it then appears in the panel.
+
+Once the key exists, the organization's administrators land on **Organization, Overview**
+in the Account app. It shows seats and storage used, how many active accounts have
+two-factor sign-in and a way to recover their data, and a setup checklist that puts what
+needs attention first: the organization key, the custom domain (which only you set),
+single sign-on, user provisioning, requiring two-factor sign-in and the outside-sharing
+policy. From it they can email a reminder to the accounts without two-factor sign-in or
+recovery. The figures come from `GET /core/v4/organizations/overview`, which only the
+organization's administrators can read and which counts only their own organization.
 
 The organization's administrators read their own audit log in the web app under
 Organization, Activity monitor: the "Organization" tab lists what was done to users,
@@ -354,26 +368,37 @@ the organization's audit log ("User provisioned by the identity provider" and so
 | `DELETE /scim/v2/Users/{id}` | Removes the entry and suspends the account. |
 | `GET /scim/v2/Groups` | Always empty. |
 
-## Custom domains
+## Web addresses
 
-An organization can have its own base domain, such as `acme.com`, so that its people use
-`https://drive.acme.com`, `https://account.acme.com` and so on. A subdomain of the server's
-own domain works too: `acme.ranlab.dev` (apps at `drive.acme.ranlab.dev`, ...) for a server at
-`drive.ranlab.dev`. One domain per organization.
+Each organization can have its own web address under the server's domain, such as
+`acme.ranlab.dev` for a server at `drive.ranlab.dev`: its people use
+`https://drive.acme.ranlab.dev`, `https://account.acme.ranlab.dev` and so on, and see only their
+company's sign-in there. The parent domain is the server's own (its public host without the
+first label), or `VAULTDRIVE_CUSTOMER_DOMAIN` when set, for example `drive.ranlab.dev` to make
+`acme.drive.ranlab.dev`. One address per organization.
 
-Open the organization in the Organizations tab and fill in **Custom domain**:
+Set it when creating the organization (**Web address** in the dialog), or later on the
+organization's page under **Web address**: type the name and **Save**. The panel then shows
+three steps:
 
-1. Enter the base domain (`acme.com`, without `drive.` or `https://`) and **Save**. The
-   server's own hosts and domain are refused, and so is a domain inside another
-   organization's.
-2. The organization creates DNS records for its hosts, pointing at the server's public host
-   (the panel names it): CNAMEs for `drive`, `account`, `docs` and `docs-rts` (and
-   `docs-editor`, `calendar`, `drive-api`, `account-api`, `calendar-api`, `docs-api` with the
-   separate-hosts web apps), or one wildcard `*.acme.com`.
-3. **Check DNS**. The server looks up `drive.<domain>` and `account.<domain>` and accepts a
-   CNAME to its public host or the same addresses as that host. The panel shows what it found
-   wrong. The domain is used only once a check passed; run it again after any DNS change.
-   It needs `VAULTDRIVE_PUBLIC_URL`.
+1. **Address points here.** Names under the server's own domain are covered by its wildcard DNS
+   record (`*.ranlab.dev`), so the check passes at once when you save. The server looks up
+   `drive.<address>` and `account.<address>` and accepts a CNAME to its public host or the same
+   addresses as that host. Until it passes, it is checked again every five minutes for a week.
+2. **Security certificate.** A wildcard certificate for `*.ranlab.dev` does not cover
+   `drive.acme.ranlab.dev`, so each organization needs its own, for all 11 hosts. With Caddy
+   this happens on demand. With nginx, `deploy/proxy/customer-certs.sh` (run every minute by
+   `deploy/proxy/systemd/vaultdrive-customer-certs.timer`) reads `GET /api/domains`, gets a
+   certificate with certbot for each verified address that has none, writes a server block from
+   `deploy/proxy/customer-host.conf.template`, tests and reloads nginx, and removes the block and
+   certificate of an address that is gone. The panel shows the certificate's state, checked over
+   TLS from the server, and when it expires.
+3. **Sign-in follows.** The organization's realm in our single sign-on sends people back to the
+   new address.
+
+The server's own hosts are refused, and so is an address inside another organization's.
+Organizations that still have a customer's own domain from before keep working; the panel offers
+only to remove it.
 
 Once verified:
 
@@ -384,8 +409,14 @@ Once verified:
   (Single sign-on above), whatever name is typed, except for accounts that have a password.
   Add `https://account.<domain>/api/auth/sso/callback` to the client's redirect URIs; the
   panel shows it.
-- **Links use the organization's hosts**: public links, block URLs and links in mail sent
-  for actions taken there.
+- **Every email links to the address of the organization its recipient belongs to**, whichever
+  host the sender used: the first administrator's invitation (also when sent again), member
+  invitations, reminders, share and calendar invitations, and activity emails. People outside
+  any organization, and people invited to sign up, get the server's own address, where their
+  personal account lives. The single sign-on callback the panel shows uses the address too.
+  Public links and block URLs follow the host the request came on.
+- **A session works only on its own organization's host.** Signed in to one organization, a
+  session is refused on another's host on every request, not only at sign-in.
 - Session cookies stay host-only, as on the main host.
 - With `deploy/Caddyfile` or the `vaultdrive-web` image, Caddy gets the certificates on
   demand ([self-hosting.md](self-hosting.md#custom-domains-for-organizations)).
@@ -395,37 +426,125 @@ seconds, so on several nodes a change shows up everywhere within that time.
 
 ## Turning it on
 
-The panel is off by default. It needs two settings:
+The panel is off by default. Set `VAULTDRIVE_ADMIN_ADDR` (`-admin-addr`), the address it
+listens on. It is served only there, never on the public API listener.
 
-- `VAULTDRIVE_ADMIN_ADDR` (`-admin-addr`): the address it listens on. It is served only
-  there, never on the public API listener.
-- `VAULTDRIVE_ADMIN_TOKEN`: the sign-in token, at least 24 characters, from the environment
-  or the config file only. Make one with `openssl rand -hex 32`.
-
-With Docker Compose, add the token to `vaultdrive.env` and start with `compose.admin.yaml`,
-which publishes the panel on the machine's loopback address only:
+With Docker Compose, start with `compose.admin.yaml`, which publishes the panel on the
+machine's loopback address only:
 
 ```sh
 docker compose -f compose.yaml -f compose.admin.yaml up -d                      # API-only stack
 docker compose -f compose.yaml -f compose.web.yaml -f compose.admin.yaml up -d  # with the web apps
 ```
 
-Then open it through an SSH tunnel from your computer:
+Then make your own operator account (next section) and open the panel through an SSH
+tunnel from your computer:
 
 ```sh
 ssh -L 8081:127.0.0.1:8081 you@your-server
 # and browse to http://localhost:8081
 ```
 
+## Operators
+
+Everyone who runs the server has their own **operator account**: a name, a password and an
+authenticator app (TOTP: 1Password, Google or Microsoft Authenticator, and the like). Signing
+in needs all three, and each code works once. Operators are not accounts of the drive: they
+cannot sign in to the apps, and users cannot sign in here.
+
+**The first operator.** On the server:
+
+```sh
+vaultdrive operator add -name alice
+# with Docker Compose:
+docker compose exec vaultdrive vaultdrive operator add -name alice
+```
+
+It prints a **setup code**, valid for 24 hours and good once. In the panel, choose **Set up an
+account with a setup code**, enter it, choose a password (at least 12 characters), add the
+key shown to the authenticator app and enter the code it shows. The account is then active;
+sign in with it.
+
+**More operators.** Signed in, open **Operators**, **Add operator**. The panel shows the new
+person's setup code once; pass it on, and they set up their own password and app the same
+way. Nobody else ever sees either.
+
+On the same tab:
+
+- **Disable** signs the operator out at once, stops their API tokens and refuses their
+  sign-in; **Enable** lets them back in.
+- **Reset password and app** is for someone who lost either: their password, authenticator
+  app, sessions and tokens stop working, and you get a new setup code for them.
+- Nobody disables or resets their own account here, and the last active operator cannot be
+  reset, so the panel always has someone who can sign in.
+- **Your API tokens**: scripts send `Authorization: Bearer vdop_...` and act as you, in your
+  name in the operator log. A token lasts 1 to 365 days (90 by default), is shown once, and
+  can use the API but cannot add or change operators or make tokens. Revoke it here, or with
+  `DELETE /api/tokens/{id}` using the token itself.
+
+**Locked out?** The commands work on the server's database, without the panel:
+
+```sh
+vaultdrive operator list
+vaultdrive operator reset -name alice      # a new setup code; the old password and app stop working
+vaultdrive operator disable -name alice
+vaultdrive operator enable -name alice
+vaultdrive operator verify-log             # checks the operator log's chain
+```
+
+They are written to the operator log as `cli:<system user>`.
+
+## Operator log
+
+The **Operator log** tab lists everything operators did, newest first, numbered from 1: who
+(the operator's name, or `cli:<user>` for the commands), what (`operator.user_suspend`,
+`operator.org_sso`, ...), on what (IDs and settings), when, and from which address, with the
+request ID the audit log also carries. It includes sign-ins, failed sign-ins with the name that
+was typed, sign-outs, setting accounts up, and adding, disabling, resetting and enabling
+operators and tokens. Reading lists is not logged.
+
+The log is append-only:
+
+- The database refuses to change or delete an entry (triggers on `operator_audit`), and
+  retention never removes any; it is kept for as long as the server is.
+- Each entry carries the SHA-256 of its fields and of the entry before it, and
+  `operator_audit_head` the last number and hash. The tab, `GET /api/operator-log/verify` and
+  `vaultdrive operator verify-log` walk the chain and say where it breaks: an entry changed,
+  one missing, or the newest ones removed.
+- Someone who can write to the database could still rewrite the whole chain. Note the latest
+  number and hash the tab shows from time to time, somewhere else: a later log must hold that
+  hash at that number.
+
+## Upgrading from the shared token
+
+Before operator accounts, one shared `VAULTDRIVE_ADMIN_TOKEN` signed everyone in, and the
+audit log could only say "operator". After the upgrade:
+
+1. Nothing signs in with the token any more, in the browser or as a bearer token for scripts.
+2. While no operator account is active, the sign-in page offers **Set up the first operator
+   with the shared admin token**: enter the token and your name, and you get a setup code for
+   that account (running it again before the account is set up replaces the code).
+   `vaultdrive operator add` on the server does the same without the token.
+3. As soon as one operator account is active, the token does nothing at all, the log says
+   `operator.shared_token_retired`, and the server warns at start while it is still set.
+   Remove `VAULTDRIVE_ADMIN_TOKEN` from `vaultdrive.env` or the config file.
+4. Scripts that sent the token: make an API token under **Operators** and send that instead.
+   The browser tests (`E2E_ADMIN_TOKEN`) take such a token too.
+
+Browsers signed in with the token are signed out by the upgrade.
+
 ## Security
 
 - Separate listener, off unless configured; keep it off the internet. If you do put it
   behind your reverse proxy, use its own host name over HTTPS, and preferably restrict it
   to your own addresses.
-- The token is compared in constant time. Ten wrong tokens from one address (100 from
-  everywhere) lock sign-in for 15 minutes.
-- A correct token gives the browser a signed, `HttpOnly`, `SameSite=Strict` cookie valid for
-  12 hours (`Secure` over HTTPS). Changing the token signs every browser out.
+- Each person has their own account with a password (PBKDF2-SHA256, 600,000 rounds) and a
+  TOTP second factor; a code works once. Ten failed sign-ins from one address, or for one
+  name, (100 from everywhere) lock sign-in for 15 minutes. Setup codes and API tokens are
+  random, stored only as SHA-256 hashes, and setup codes expire after 24 hours.
+- Signing in gives the browser a random session cookie (`HttpOnly`, `SameSite=Strict`, and
+  `Secure` over HTTPS) valid for 12 hours, kept on the server as a hash, so signing out,
+  disabling or resetting an operator ends it at once.
 - Every request that changes something must carry the `X-Vaultdrive-Admin: 1` header,
   which another site cannot add, so cross-site request forgery is refused.
 - The page has a strict Content Security Policy (no inline scripts, no framing) and never
@@ -433,8 +552,8 @@ ssh -L 8081:127.0.0.1:8081 you@your-server
 
 ## API
 
-Scripts can use the same API with `Authorization: Bearer <token>` (plus
-`X-Vaultdrive-Admin: 1` on changes). Errors are an HTTP status with `{"Error": "..."}`.
+Scripts use the same API with an operator's API token, `Authorization: Bearer vdop_...`
+(plus `X-Vaultdrive-Admin: 1` on changes). Errors are an HTTP status with `{"Error": "..."}`.
 
 | Route | What it does |
 |---|---|
@@ -450,10 +569,29 @@ Scripts can use the same API with `Authorization: Bearer <token>` (plus
 | `GET /api/organizations/{id}/sso` | The organization's identity provider, without its secret, and the redirect URI to register. |
 | `PUT /api/organizations/{id}/sso` | `{"Domain", "Issuer", "ClientID", "ClientSecret", "Enabled", "Required"}`; an empty secret keeps the stored one, and `Required` left out keeps the stored policy. |
 | `DELETE /api/organizations/{id}/sso` | Removes the provider. |
+| `GET /api/organizations/{id}/domain` | The organization's web address, its hosts, its DNS check and, once verified, its certificate (`?certificate=0` skips the TLS check). |
+| `PUT /api/organizations/{id}/domain` | `{"Domain": "acme.ranlab.dev"}`; an address under the server's own domain is checked at once. |
+| `POST /api/organizations/{id}/domain/check`, `DELETE /api/organizations/{id}/domain` | Checks the DNS now; removes the address. |
+| `GET /api/domains` | Every organization's address, whether it is verified, and the hosts it needs certificates for (`deploy/proxy/customer-certs.sh`). |
 | `GET /api/audit?q=&offset=` | 50 audit events per page, newest first. `q` is an organization ID, a user ID, a login name or the start of an action. |
 | `GET /api/signup`, `PUT /api/signup` | `{"Mode": "open" \| "invite" \| "closed"}` |
 | `POST /api/signup/invites`, `DELETE /api/signup/invites/{pattern}` | `{"Pattern": "alice@example.com" \| "@example.com"}` |
-| `POST /api/login`, `POST /api/logout` | `{"Token": "..."}`: the browser sign-in. |
+| `GET /api/license` | Whether licensing is on, and the server's and each organization's license with seats and storage used, state and days left ([licensing.md](licensing.md)). |
+| `PUT /api/license` | `{"License": "<the license file's text>"}`: installs it for the server or the organization it names, replacing the one there. |
+| `DELETE /api/license`, `DELETE /api/organizations/{id}/license` | Removes the server's, or the organization's, license. |
+| `GET /api/me` | The operator signed in, and whether by session or token. |
+| `GET /api/operators` | Every operator: name, status (`pending`, `active`, `disabled`), creator, last sign-in. |
+| `POST /api/operators` | `{"Name"}`: a pending operator; answers its `SetupCode`. Session only. |
+| `POST /api/operators/{id}/reset`, `.../disable`, `.../enable` | See [Operators](#operators). Session only. |
+| `GET /api/tokens`, `POST /api/tokens`, `DELETE /api/tokens/{id}` | Your API tokens; `{"Label", "Days"}` makes one and answers `Token` once. Making one needs a session. |
+| `GET /api/operator-log?q=&offset=` | 50 entries per page, newest first. `q` is an operator's name, the start of an action, or text in its details. |
+| `GET /api/operator-log/verify` | `{"Intact", "Entries", "HeadSeq", "HeadHash", "BrokenAt", "Problem"}` |
+
+The sign-in page's own routes need no sign-in (but the header): `GET /api/state`,
+`POST /api/login` `{"Name", "Password", "Code"}`, `POST /api/logout`,
+`POST /api/bootstrap` `{"Token", "Name"}`, `POST /api/enroll` `{"SetupCode", "Password"}`
+(answers the authenticator key `Secret` and its `otpauth://` `URI`) and
+`POST /api/enroll/confirm` `{"SetupCode", "Code"}`.
 
 ## Shared drives of an organization
 

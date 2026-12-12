@@ -35,6 +35,9 @@ func (a *adminAPI) createOrg(r *http.Request) (any, error) {
 		// password, in place of the one-time password. Left out, it is
 		// used whenever the server can send the email.
 		Invite *bool
+		// Domain is the organization's web address (org_domains.go), set
+		// before the invitation goes out so that its link uses it.
+		Domain string
 	}
 	if err := json.NewDecoder(http.MaxBytesReader(nil, r.Body, 4096)).Decode(&req); err != nil {
 		return nil, adminErr(http.StatusBadRequest, "Invalid request")
@@ -79,12 +82,26 @@ func (a *adminAPI) createOrg(r *http.Request) (any, error) {
 		return nil, adminErr(http.StatusConflict, "An organization with this name already exists")
 	}
 
+	domain := ""
+	if strings.TrimSpace(req.Domain) != "" {
+		d, err := a.normOrgDomain(req.Domain)
+		if err != nil {
+			return nil, err
+		}
+		if other, err := a.domainUser(r.Context(), d); err != nil {
+			return nil, err
+		} else if other != "" {
+			return nil, adminErr(http.StatusConflict, "Another organization already uses "+other)
+		}
+		domain = d
+	}
+
 	canInvite, why := a.canInviteAdmin(email)
 	if req.Invite != nil && *req.Invite && !canInvite {
 		return nil, adminErr(http.StatusBadRequest, why)
 	}
 	if canInvite && (req.Invite == nil || *req.Invite) {
-		return a.createOrgInvited(r, name, email, strings.TrimSpace(req.AdminName), req.MaxSpace, req.MaxMembers, quota)
+		return a.createOrgInvited(r, name, email, strings.TrimSpace(req.AdminName), domain, req.MaxSpace, req.MaxMembers, quota)
 	}
 
 	raw := make([]byte, 10)
@@ -92,6 +109,9 @@ func (a *adminAPI) createOrg(r *http.Request) (any, error) {
 		return nil, err
 	}
 	password := strings.ToLower(base32.StdEncoding.WithPadding(base32.NoPadding).EncodeToString(raw))
+	if err := a.s.st.TxContext(r.Context(), func(tx *sql.Tx) error { return a.s.checkServerLicense(tx, true, quota) }); err != nil {
+		return nil, licenseAdminErr(err)
+	}
 	userID, err := account.Create(a.s.st, account.Params{Name: email, Email: email, Password: []byte(password), MaxSpace: quota})
 	if err != nil {
 		return nil, err
@@ -119,8 +139,10 @@ func (a *adminAPI) createOrg(r *http.Request) (any, error) {
 		return nil, err
 	}
 	a.record(r, orgID, "operator.org_create", "organization="+orgID+",admin="+email)
-	return J{"ID": orgID, "Name": name, "AdminEmail": email, "AdminUserID": userID, "TemporaryPassword": password,
-		"Invited": false, "InviteUnavailable": why}, nil
+	out := J{"ID": orgID, "Name": name, "AdminEmail": email, "AdminUserID": userID, "TemporaryPassword": password,
+		"Invited": false, "InviteUnavailable": why}
+	a.createOrgDomain(r, orgID, domain, out)
+	return out, nil
 }
 
 // canInviteAdmin reports whether the first administrator can be invited by
@@ -143,7 +165,7 @@ func (a *adminAPI) canInviteAdmin(email string) (bool, string) {
 // There they choose their password and their browser makes their keys, as
 // for a user an administrator invites by email (member_invite.go); the
 // operator never sees a password of theirs.
-func (a *adminAPI) createOrgInvited(r *http.Request, name, email, display string, maxSpace, maxMembers, quota int64) (any, error) {
+func (a *adminAPI) createOrgInvited(r *http.Request, name, email, display, domain string, maxSpace, maxMembers, quota int64) (any, error) {
 	if display == "" || len(display) > maxMemberNameLength {
 		display = email
 	}
@@ -160,6 +182,9 @@ func (a *adminAPI) createOrgInvited(r *http.Request, name, email, display string
 	}
 	verifier[255] = 0
 	err := a.s.st.TxContext(r.Context(), func(tx *sql.Tx) error {
+		if err := a.s.checkServerLicense(tx, true, quota); err != nil {
+			return licenseAdminErr(err)
+		}
 		if _, err := tx.Exec(`INSERT INTO users(id,name,display_name,srp_salt,srp_verifier,key_salt,max_space,created) VALUES(?,?,?,?,?,'',?,?)`,
 			userID, email, display, salt, verifier, quota, now); err != nil {
 			return err
@@ -184,14 +209,16 @@ func (a *adminAPI) createOrgInvited(r *http.Request, name, email, display string
 	if err != nil {
 		return nil, err
 	}
-	a.mailAdminJoinLink(name, email, token)
 	a.record(r, orgID, "operator.org_create", "organization="+orgID+",admin="+email+",invited=true")
-	return J{"ID": orgID, "Name": name, "AdminEmail": email, "AdminUserID": userID, "Invited": true}, nil
+	out := J{"ID": orgID, "Name": name, "AdminEmail": email, "AdminUserID": userID, "Invited": true}
+	a.createOrgDomain(r, orgID, domain, out)
+	a.mailAdminJoinLink(r.Context(), orgID, name, email, token)
+	return out, nil
 }
 
 // mailAdminJoinLink emails a new organization's first administrator the
 // link that lets them choose their password.
-func (a *adminAPI) mailAdminJoinLink(orgName, email, token string) {
+func (a *adminAPI) mailAdminJoinLink(ctx context.Context, orgID, orgName, email, token string) {
 	brand := a.s.brand()
 	org := fmt.Sprintf("%q", strings.TrimSpace(strings.NewReplacer("\r", " ", "\n", " ").Replace(orgName)))
 	a.s.queueMail(mailOrgInvite, email, fmt.Sprintf("Set up %s on %s", org, brand), fmt.Sprintf(
@@ -206,7 +233,7 @@ The link works for 7 days. Your account is %s, and you sign in with this email a
 After that, open Settings, Multi-user support, and enable it. Then you can add your users.
 
 If you did not expect this, you can ignore this email.
-`, org, brand, appURLFrom(strings.TrimRight(a.s.cfg.PublicURL, "/"), "account"), token, email))
+`, org, brand, appURLFrom(a.s.orgSiteURLOrServer(ctx, orgID), "account"), token, email))
 }
 
 // resendOrgInvite emails a new link to an organization's first
@@ -230,7 +257,51 @@ func (a *adminAPI) resendOrgInvite(r *http.Request) (any, error) {
 	if err := a.s.st.TxContext(r.Context(), func(tx *sql.Tx) error { return setJoinToken(tx, memberID, userID, token) }); err != nil {
 		return nil, err
 	}
-	a.mailAdminJoinLink(name, email, token)
+	a.mailAdminJoinLink(r.Context(), id, name, email, token)
 	a.record(r, id, "operator.org_invite_resent", "organization="+id+",admin="+email)
 	return J{"AdminEmail": email}, nil
+}
+
+// createOrgDomain gives a new organization its web address, when the
+// operator chose one, and says in out how it went: the organization exists
+// either way, and the operator can set the address again from its page.
+func (a *adminAPI) createOrgDomain(r *http.Request, orgID, domain string, out J) {
+	if domain == "" {
+		return
+	}
+	if _, err := a.assignOrgDomain(r.Context(), orgID, domain); err != nil {
+		var ae *adminError
+		if errors.As(err, &ae) {
+			out["DomainError"] = ae.msg
+		} else {
+			a.s.log.Error("operator: setting a new organization's domain", "org", orgID, "err", err)
+			out["DomainError"] = "The web address could not be set"
+		}
+		return
+	}
+	a.record(r, orgID, "operator.org_domain", "organization="+orgID+",domain="+domain)
+	var verified bool
+	a.s.st.DB.QueryRowContext(r.Context(), `SELECT verified FROM org_domains WHERE org_id=?`, orgID).Scan(&verified)
+	out["Domain"] = domain
+	out["DomainVerified"] = verified
+}
+
+// domainUser is the domain of another organization that domain would
+// overlap, or "" when it is free.
+func (a *adminAPI) domainUser(ctx context.Context, domain string) (string, error) {
+	rows, err := a.s.st.DB.QueryContext(ctx, `SELECT domain FROM org_domains`)
+	if err != nil {
+		return "", err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var o string
+		if err := rows.Scan(&o); err != nil {
+			return "", err
+		}
+		if o == domain || strings.HasSuffix(domain, "."+o) || strings.HasSuffix(o, "."+domain) {
+			return o, nil
+		}
+	}
+	return "", rows.Err()
 }

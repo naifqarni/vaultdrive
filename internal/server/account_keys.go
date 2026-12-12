@@ -36,13 +36,13 @@ func (s *Server) addressKeyMaintenanceRoutes() {
 		return nil, errf(http.StatusUnprocessableEntity, codeInvalidRequirements,
 			"Address keys on this server are token-based: reactivate with PUT /core/v4/keys/address/{id}")
 	}
-	// These three collide in Go's router ("/core/v4/keys/user/activate"
+	// These collide in Go's router ("/core/v4/keys/user/activate"
 	// matches two of them), so one pattern serves them.
-	s.dispatch("PUT /core/v4/keys/{a}/{b}", []alt{
+	s.dispatch("PUT /core/v4/keys/{a}/{b}", append([]alt{
 		{first: "user", param: "userKeyId", h: s.wrap("PUT /core/v4/keys/user/{userKeyId}", true, s.reactivateUserKey)},
 		{first: "address", param: "keyID", h: s.wrap("PUT /core/v4/keys/address/{keyID}", true, s.reactivateAddressKey)},
 		{second: "activate", param: "keyID", h: s.wrap("PUT /core/v4/keys/{keyID}/activate", true, legacyActivate)},
-	})
+	}, s.addressKeyActionRoutes()...))
 }
 
 // ownAddressKey returns the address and public key of one of the user's

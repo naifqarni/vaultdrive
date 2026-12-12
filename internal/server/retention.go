@@ -341,7 +341,7 @@ func (s *Server) effectiveAuditDays(days int64) int64 {
 // for a number of days after forever, makes the next retention run destroy
 // events, so it asks for the password again; keeping it longer does not.
 func (s *Server) setOrgAuditRetention(c *ctx) (J, error) {
-	org, err := c.requireOrgAdmin()
+	org, err := c.requireOrgAdminFor("account.data_retention.update")
 	if err != nil {
 		return nil, err
 	}
