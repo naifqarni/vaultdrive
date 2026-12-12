@@ -271,6 +271,8 @@ test('c2. Operators: a new API token is shown once, and works', async () => {
 
 test('d. the operator log lists the actions, and the operator signs out', async () => {
     await tab('Operator log').click();
+    // The page before (Operators, with two tables) stays until the log is drawn.
+    await expect(page.locator('#title')).toHaveText('Operator log');
     const log = page.locator('#page table');
     await expect(log).toContainText(operatorName);
     await expect(page.locator('#page')).toContainText('Chain intact');
