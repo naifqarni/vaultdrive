@@ -417,7 +417,7 @@ func (s *Server) succeedShare(c *ctx) (J, error) {
 		}
 		if err := appendAuditTx(tx, auditRecord{tenant: o.orgID, user: c.userID, session: c.uid, action: "drive.share_succession",
 			target: fmt.Sprintf("shareID=%s,memberID=%s,heir=%s,from=%d,holder=%s,holderState=%s", o.id, heir.memberID, heir.userID, heir.perms, o.holderID, o.holderState),
-			ip: s.clientIP(c.r), requestID: obs.RequestID(c.Context())}); err != nil {
+			ip:     s.clientIP(c.r), requestID: obs.RequestID(c.Context())}); err != nil {
 			return err
 		}
 		if err := notifyShareMembers(tx, `s.id=?`, o.id); err != nil {
