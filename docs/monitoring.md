@@ -70,6 +70,10 @@ anyway).
 | `vaultdrive_backup_last_success_timestamp_seconds` | | Unix time of the newest snapshot in the backup set, 0 when there is none; only with `-backup-dir` |
 | `vaultdrive_gc_last_success_timestamp_seconds` | | last successful cleanup |
 | `vaultdrive_retention_deleted_total` | table | rows the retention run deleted ([retention.md](retention.md)) |
+| `vaultdrive_blocks_mirror_primary_write_errors_total`, `vaultdrive_blocks_mirror_secondary_write_errors_total` | | with `-blocks-mirror`: block writes and deletes that failed on that store |
+| `vaultdrive_blocks_mirror_primary_read_fallbacks_total`, `vaultdrive_blocks_mirror_secondary_read_fallbacks_total` | | with `-blocks-mirror`: reads that store could not serve, served by the other |
+| `vaultdrive_blocks_mirror_sync_last_success_timestamp_seconds`, `vaultdrive_blocks_mirror_sync_copied_total` | | with `-blocks-mirror`: the last successful sync, and blocks it has copied |
+| `vaultdrive_blocks_mirror_lost_blocks`, `vaultdrive_blocks_mirror_conflicting_blocks` | | with `-blocks-mirror`: blocks the last sync found in neither store (data loss), or different in each |
 | `vaultdrive_go_goroutines`, `vaultdrive_go_heap_bytes`, `vaultdrive_go_sys_bytes`, `vaultdrive_go_gc_total`, `vaultdrive_go_gc_pause_seconds_total` | | Go runtime |
 | `vaultdrive_start_time_seconds` | | process start, for uptime |
 | `vaultdrive_build_info` | version, go_version, revision, db | the running build |
