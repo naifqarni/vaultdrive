@@ -63,6 +63,7 @@ const (
 	mailSignupCode     = "signup_code"
 	mailActivity       = "activity_digest"
 	mailCalendar       = "calendar_invitation"
+	mailCalendarShare  = "calendar_share_invitation"
 	mailLinkCode       = "public_link_code"
 	mailOrgDeletion    = "organization_deletion"
 	mailForgotUsername = "forgot_username"

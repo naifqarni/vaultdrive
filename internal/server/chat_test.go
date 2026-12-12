@@ -5,6 +5,8 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 
@@ -151,6 +153,8 @@ func TestChatRecoveryNoSilentReplace(t *testing.T) {
 // organization manages ("access account") can unlock that member's keys,
 // so the member's chat recovery key must stay out of reach of that session
 // and of every session forked from it, or the admin could read their chats.
+// The same sessions get no chat sign-in token (POST /drive/v2/chat/session),
+// or the admin could sign in to chat as the member and be sent new keys.
 func TestChatRecoveryNotForAdminSessions(t *testing.T) {
 	alice, bob := orgWithManagedMember(t)
 	bob.ok("PUT", chatPath, J{"KeyID": "bobs", "Blob": chatBlob})
@@ -173,6 +177,9 @@ func TestChatRecoveryNotForAdminSessions(t *testing.T) {
 			if status, res := c.call(req.method, chatPath, req.body); status != 403 || res["Code"] != 2011.0 {
 				t.Errorf("%s: %s: %d %v, want 403", name, req.method, status, res)
 			}
+		}
+		if status, res := c.call("POST", "/drive/v2/chat/session", nil); status != 403 || res["Code"] != 2011.0 {
+			t.Errorf("%s: chat session: %d %v, want 403", name, status, res)
 		}
 	}
 	refusedAll("admin as member", asBob)
@@ -204,6 +211,9 @@ func TestChatRecoveryNotForAdminSessions(t *testing.T) {
 	}
 	if got := fork(bob.client, 1).ok("GET", chatPath, nil)["Recovery"].(J); got["KeyID"] != "bobs" {
 		t.Fatalf("bob's own fork: %v", got)
+	}
+	if tok, _ := bob.ok("POST", "/drive/v2/chat/session", nil)["Token"].(string); tok == "" {
+		t.Fatal("bob's own session got no chat token")
 	}
 }
 
@@ -269,7 +279,7 @@ type orgMember struct {
 // made whose keys the organization manages, signed in with his password.
 func orgWithManagedMember(t *testing.T) (alice *client, bob orgMember) {
 	t.Helper()
-	alice = newOrgAdmin(t, server.Config{})
+	alice = newOrgAdmin(t, server.Config{ChatSecret: "chat-test-secret"})
 	alice.ok("PUT", "/core/v4/organizations/name", J{"Name": "Team"})
 	dom := alice.ok("GET", "/domains", nil)["Domains"].([]any)[0].(J)["DomainName"].(string)
 	m := alice.ok("POST", "/core/v4/members", J{"Name": "Bob", "Private": 0, "MaxSpace": 1 << 20, "Auth": verifierFor(t, alice, "bob password")})["Member"].(J)
@@ -280,4 +290,110 @@ func orgWithManagedMember(t *testing.T) (alice *client, bob orgMember) {
 	}
 	bob.userID = bob.ok("GET", "/core/v4/users", nil)["User"].(J)["ID"].(string)
 	return alice, bob
+}
+
+// A chat token is the chat account it names. A Drive account gets one only
+// for the chat account that is its own: never the chat server's admin bot,
+// never a name another account came under first, and never another
+// person's through Unicode case folding.
+func TestChatSessionOnlyForOwnChatAccount(t *testing.T) {
+	c, st := newServerCfg(t, server.Config{ChatSecret: "s"})
+	mk := func(name string) {
+		t.Helper()
+		if _, err := account.Create(st, account.Params{Name: name, Email: name, Password: []byte("password1"), MaxSpace: 1 << 20}); err != nil {
+			t.Fatal(name, err)
+		}
+	}
+	signIn := func(name string) *client {
+		t.Helper()
+		cl := &client{t: t, base: c.base}
+		if status, res := cl.login(name, "password1"); status != 200 {
+			t.Fatalf("login %s: %v", name, res)
+		}
+		return cl
+	}
+	const session = "/drive/v2/chat/session"
+
+	// The bot: an account that signed up with an email address picks the
+	// bot's name as its user name.
+	mk("mallory@evil.test")
+	mallory := signIn("mallory@evil.test")
+	if r := mallory.ok("POST", session, nil); r["Localpart"] != "mallory=40evil.test" {
+		t.Fatalf("mallory: %v", r)
+	}
+	mallory.ok("PUT", "/core/v4/settings/username", J{"Username": "VaultDrive"})
+	if status, res := mallory.call("POST", session, nil); status != 409 || res["Token"] != nil {
+		t.Fatalf("the bot's name: %d %v", status, res)
+	}
+
+	// Unicode: the Kelvin sign lower-cases to k, but this name is not
+	// "bjork@acme.test", and does not get that chat account. (SQLite holds
+	// the two to be different login names; Postgres, the same.)
+	mk("frank@acme.test")
+	mk("bjor\u212A@acme.test")
+	if r := signIn("frank@acme.test").ok("POST", session, nil); r["Localpart"] != "frank=40acme.test" {
+		t.Fatalf("frank: %v", r)
+	}
+	if r := signIn("bjor\u212A@acme.test").ok("POST", session, nil); r["Localpart"] != "bjor=e2=84=aa=40acme.test" {
+		t.Fatalf("the Kelvin sign: %v", r)
+	}
+
+	// A freed login name: Olga's chat account stays hers after her account
+	// is renamed, and whoever gets the name next is not let into it.
+	mk("olga@acme.test")
+	olga := signIn("olga@acme.test")
+	olga.ok("POST", session, nil)
+	if _, err := st.DB.Exec(`UPDATE users SET name='olga-left' WHERE name='olga@acme.test'`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.DB.Exec(`UPDATE users SET name='olga@acme.test' WHERE name='VaultDrive'`); err != nil {
+		t.Fatal(err)
+	}
+	if status, res := mallory.call("POST", session, nil); status != 409 || res["Token"] != nil {
+		t.Fatalf("a freed name: %d %v", status, res)
+	}
+	// Olga herself is not locked out: under her new name she has a new chat account.
+	if r := olga.ok("POST", session, nil); r["Localpart"] != "olga-left" {
+		t.Fatalf("olga, renamed: %v", r)
+	}
+}
+
+// With the chat server's admin API set up, the bot is whoever the chat
+// server says it is, whatever it is called; and when the chat server does
+// not answer, nobody gets a token that might be the bot's.
+func TestChatSessionNeverForTheBot(t *testing.T) {
+	up := true
+	hs := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !up {
+			w.WriteHeader(503)
+			return
+		}
+		if r.URL.Path == "/_matrix/client/v3/account/whoami" {
+			json.NewEncoder(w).Encode(map[string]any{"user_id": "@drivebot:chat.test"})
+			return
+		}
+		json.NewEncoder(w).Encode(map[string]any{})
+	}))
+	defer hs.Close()
+	c, st := newServerCfg(t, server.Config{ChatSecret: "s", ChatAdminURL: hs.URL, ChatAdminToken: "bot-token", ChatServerName: "chat.test"})
+	for _, n := range []string{"DriveBot", "dana"} {
+		if _, err := account.Create(st, account.Params{Name: n, Email: n + "@example.test", Password: []byte("password1"), MaxSpace: 1 << 20}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	bot, dana := &client{t: t, base: c.base}, &client{t: t, base: c.base}
+	bot.login("DriveBot", "password1")
+	dana.login("dana", "password1")
+
+	up = false
+	if status, res := dana.call("POST", "/drive/v2/chat/session", nil); status != 502 || res["Token"] != nil {
+		t.Fatalf("chat server down: %d %v", status, res)
+	}
+	up = true
+	if status, res := bot.call("POST", "/drive/v2/chat/session", nil); status != 409 || res["Token"] != nil {
+		t.Fatalf("the bot's name: %d %v", status, res)
+	}
+	if r := dana.ok("POST", "/drive/v2/chat/session", nil); r["Localpart"] != "dana" {
+		t.Fatalf("dana: %v", r)
+	}
 }

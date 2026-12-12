@@ -7,7 +7,7 @@
 // keys of a new drive are made here in the browser, exactly as Drive makes the keys of "My files";
 // a new name for a drive is encrypted here too, to the drive's share key, as Drive encrypts the
 // name of any folder at the top of a share.
-import type { FormEvent } from 'react';
+import type { CSSProperties, FormEvent } from 'react';
 import { useCallback, useEffect, useState } from 'react';
 import { Navigate, Route, Routes } from 'react-router-dom-v5-compat';
 
@@ -358,6 +358,196 @@ const DriveTrashModal = ({ drive, ...modalProps }: { drive: SharedDrive } & Moda
     );
 };
 
+type OrphanCandidate = { MemberID: string; Email: string; Permissions: number };
+type OrphanedShare = {
+    ShareID: string;
+    Kind: 'drive' | 'share';
+    DriveName: string;
+    HolderEmail: string;
+    HolderState: 'suspended' | 'disabled' | 'removed';
+    Candidates: OrphanCandidate[];
+};
+
+// Asks before making someone the manager of a share; the server then asks for the password.
+const HandOverModal = ({
+    share,
+    heir,
+    onConfirm,
+    ...modalProps
+}: {
+    share: OrphanedShare;
+    heir: OrphanCandidate;
+    onConfirm: () => Promise<void>;
+    onClose?: () => void;
+    open?: boolean;
+}) => {
+    const [busy, setBusy] = useState(false);
+    const email = heir.Email;
+    const what = share.Kind === 'drive' ? share.DriveName : share.HolderEmail;
+    return (
+        <ModalTwo size="small" {...modalProps}>
+            <ModalTwoHeader title={c('vd:SharedDrives').t`Make ${email} the manager?`} />
+            <ModalTwoContent>
+                <p className="m-0">
+                    {share.Kind === 'drive'
+                        ? c('vd:SharedDrives')
+                              .t`${email} will be able to share ${what} with anyone and change or remove anyone's access. This is recorded in your organization's audit log.`
+                        : c('vd:SharedDrives')
+                              .t`${email} will be able to share what ${what} shared with them, and change or remove anyone's access. This is recorded in your organization's audit log.`}
+                </p>
+            </ModalTwoContent>
+            <ModalTwoFooter>
+                <Button onClick={modalProps.onClose}>{c('Action').t`Cancel`}</Button>
+                <Button
+                    color="norm"
+                    loading={busy}
+                    data-testid="orphaned-share-confirm"
+                    onClick={async () => {
+                        setBusy(true);
+                        try {
+                            await onConfirm();
+                            modalProps.onClose?.();
+                        } catch {
+                            // The API layer already showed the error.
+                        } finally {
+                            setBusy(false);
+                        }
+                    }}
+                >
+                    {c('vd:SharedDrives').t`Make manager`}
+                </Button>
+            </ModalTwoFooter>
+        </ModalTwo>
+    );
+};
+
+// Shares and drives nobody can manage any more, because their owner was suspended, disabled or
+// removed (internal/server/share_succession.go). An administrator names one of the remaining
+// editors as the new manager. No key moves: that member already has access, and the server
+// cannot give access to anyone who does not.
+const OrphanedShares = () => {
+    const api = useApi();
+    const { createNotification } = useNotifications();
+    const [shares, setShares] = useState<OrphanedShare[]>([]);
+    const [choice, setChoice] = useState<Record<string, string>>({});
+    const [reload, setReload] = useState(0);
+    const [confirmProps, setConfirmOpen, renderConfirm] = useModalState();
+    const [pending, setPending] = useState<{ share: OrphanedShare; heir: OrphanCandidate }>();
+
+    useEffect(() => {
+        const ac = new AbortController();
+        api<{ Shares: OrphanedShare[] }>({
+            url: 'drive/v2/organization/orphaned-shares',
+            method: 'get',
+            signal: ac.signal,
+            silence: true,
+        })
+            .then((r) => setShares(r.Shares))
+            .catch(() => undefined);
+        return () => ac.abort();
+    }, [api, reload]);
+
+    if (!shares.length) {
+        return null;
+    }
+    const state = (s: OrphanedShare) =>
+        s.HolderState === 'removed'
+            ? c('vd:SharedDrives').t`removed`
+            : s.HolderState === 'disabled'
+              ? c('vd:SharedDrives').t`disabled`
+              : c('vd:SharedDrives').t`suspended`;
+    const ask = (s: OrphanedShare) => {
+        const memberID = choice[s.ShareID] || s.Candidates[0]?.MemberID;
+        const heir = s.Candidates.find((m) => m.MemberID === memberID);
+        if (heir) {
+            setPending({ share: s, heir });
+            setConfirmOpen(true);
+        }
+    };
+    const handOver = async () => {
+        if (!pending) {
+            return;
+        }
+        await api({
+            url: `drive/v2/shares/${pending.share.ShareID}/members/${pending.heir.MemberID}/succession`,
+            method: 'post',
+        });
+        createNotification({ text: c('vd:SharedDrives').t`The new manager can now share it and change who has access.` });
+        setReload((n) => n + 1);
+    };
+
+    return (
+        <section className="mt-8" data-testid="orphaned-shares">
+            <h2 className="text-lg text-semibold mb-1">{c('vd:SharedDrives').t`Needs a new manager`}</h2>
+            <p className="color-weak mt-0 mb-2">
+                {c('vd:SharedDrives')
+                    .t`Nobody can share these or change who has access, because their owner's account was suspended, disabled or removed. Choose a member who already has access to manage them.`}
+            </p>
+            <ul className="unstyled m-0">
+                {shares.map((s) => {
+                    const owner = s.HolderEmail;
+                    const st = state(s);
+                    const what = s.Kind === 'drive' ? s.DriveName : c('vd:SharedDrives').t`A folder or file shared by ${owner}`;
+                    return (
+                        <li
+                            key={s.ShareID}
+                            className="flex flex-nowrap items-center gap-2 py-3 border-bottom border-weak"
+                            data-testid="orphaned-share"
+                        >
+                            <IcFolders className="shrink-0 color-weak" />
+                            <span className="flex-1 min-w-0">
+                                <span className="block text-ellipsis">{what}</span>
+                                <span className="block color-weak text-sm text-ellipsis">
+                                    {c('vd:SharedDrives').t`Owner ${owner}, ${st}`}
+                                </span>
+                            </span>
+                            {s.Candidates.length ? (
+                                <>
+                                    <select
+                                        className="field w-custom"
+                                        style={{ '--w-custom': '16em' } as CSSProperties}
+                                        aria-label={c('vd:SharedDrives').t`New manager`}
+                                        data-testid="orphaned-share-heir"
+                                        value={choice[s.ShareID] || s.Candidates[0].MemberID}
+                                        onChange={(e) => setChoice({ ...choice, [s.ShareID]: e.target.value })}
+                                    >
+                                        {s.Candidates.map((m) => (
+                                            <option key={m.MemberID} value={m.MemberID}>
+                                                {m.Email}
+                                            </option>
+                                        ))}
+                                    </select>
+                                    <Button
+                                        size="small"
+                                        color="norm"
+                                        data-testid="orphaned-share-hand-over"
+                                        onClick={() => ask(s)}
+                                    >
+                                        {c('vd:SharedDrives').t`Make manager`}
+                                    </Button>
+                                </>
+                            ) : (
+                                <span className="color-weak text-sm">
+                                    {c('vd:SharedDrives').t`Nobody else in your organization has access`}
+                                </span>
+                            )}
+                        </li>
+                    );
+                })}
+            </ul>
+            {renderConfirm && pending && (
+                <HandOverModal
+                    key={pending.share.ShareID}
+                    share={pending.share}
+                    heir={pending.heir}
+                    onConfirm={handOver}
+                    {...confirmProps}
+                />
+            )}
+        </section>
+    );
+};
+
 const SharedDrivesView = () => {
     useAppTitle(c('vd:SharedDrives').t`Shared drives`);
     const api = useApi();
@@ -524,6 +714,7 @@ const SharedDrivesView = () => {
                                   .t`No shared drives yet. Drives your organization shares with you show up here.`}
                     </p>
                 )}
+                {user.isAdmin && <OrphanedShares />}
             </div>
             {sharingModal}
             {renderNew && <NewDriveModal {...newProps} onCreated={() => setReload((n) => n + 1)} />}

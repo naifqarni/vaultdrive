@@ -222,7 +222,8 @@ var userColumns = map[string]string{
 	"members.user_id": "user", "invitations.invitee_user_id": "user", "org_join_tokens.user_id": "user", "doc_comments.author_user_id": "user",
 	"activity_settings.user_id": "user", "favorites.user_id": "user", "auth_devices.user_id": "user", "sso_logins.user_id": "user",
 	"nextcloud_migrations.user_id": "user", "chat_recovery.user_id": "user", "sso_subjects.user_id": "user",
-	"calendars.owner_user_id": "user", "calendar_members.user_id": "user", "calendar_user_settings.user_id": "user",
+	"calendar_holiday_offers.user_id": "user",
+	"calendars.owner_user_id":         "user", "calendar_members.user_id": "user", "calendar_user_settings.user_id": "user",
 	"calendar_members.address_id": "address", "calendar_invitations.invitee_user_id": "user",
 	"calendar_invitations.invitee_address_id": "address", "calendar_invitations.inviter_address_id": "address",
 
@@ -272,7 +273,9 @@ var userColumnsIgnored = map[string]bool{
 	// Emptied with their calendar by deleteUserCalendars; an attendee's
 	// copy lives in the attendee's own calendar.
 	"calendar_events.uid": true, "calendar_events.address_id": true, "org_member_keys.key_id": true,
-	"bookmarks.address_key_id": true, "shares.address_id": true, "shares.address_key_id": true,
+	// A calendar key's ID, emptied with the calendar.
+	"calendar_subscriptions.key_id": true,
+	"bookmarks.address_key_id":      true, "shares.address_id": true, "shares.address_key_id": true,
 	"shares.link_id": true, "devices.link_id": true, "events.link_id": true, "activity.link_id": true, "revisions.link_id": true,
 	"recently_accessed.link_id": true, "favorites.link_id": true, "search_extracts.link_id": true, "search_issues.link_id": true,
 	"search_leases.link_id": true, "doc_commits.link_id": true, "doc_updates.link_id": true,

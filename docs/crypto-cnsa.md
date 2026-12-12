@@ -33,6 +33,28 @@ the profile in force when it first signs in: the post-quantum upgrade (docs/cryp
 makes its v6 user and address keys of that profile, and the server takes those first keys without
 the password only when they are of that profile. There is no re-encryption of existing data.
 
+The server enforces the profile, as a floor:
+
+- **Account keys.** A new v6 user or address key that is not of the account's profile (the other
+  profile, or a v6 key with no post-quantum algorithm) is refused with 422, code 2011, whether
+  or not the password was given.
+- **Share, folder and file keys.** A new key may not be weaker than the caller's profile (for a
+  visitor of a public link, the link owner's). Under `cnsa` only CNSA keys are taken, so clients
+  that make v4 keys cannot create anything there. Under `standard` a v6 key must be a
+  post-quantum key of either profile; v4 keys, which Proton's mobile and desktop clients make,
+  still pass. A key that lands in a volume of another organization must also meet that
+  organization's profile when it is stronger. Existing keys are never checked, and a copy keeps
+  the key of what it copies.
+- **Organizations.** An organization may choose a stronger profile than the server's, not a
+  weaker one: on a `cnsa` server `PUT /core/v4/crypto/profile {"Profile": "standard"}` is refused
+  (422, code 2011), and a weaker choice stored earlier no longer counts.
+
+The web client fails closed: when it cannot read the profile it makes no key (the upgrade waits
+for the next sign-in, an upload or a new folder fails) instead of falling back to `standard`.
+A page that never signs in (a public link) asks for the profile without a session and so gets
+the server's; where the link owner's organization chose a stronger one, the server refuses the
+visitor's upload.
+
 ## What changed where
 
 | Part | Change |

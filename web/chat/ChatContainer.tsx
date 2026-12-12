@@ -23,8 +23,14 @@
 //   chat -> Drive  vd-chat-notify {id, title, body}    Drive shows it (frames may not notify)
 //   Drive -> chat  vd-chat-notify-click {id}
 //   chat -> Drive  vd-chat-unread {count, dot}   the badge on Chat in the app bar
+//   chat -> Drive  vd-chat-rooms {rooms}         the latest rooms, for the Dashboard's card:
+//                                                [{id, name, last, ts, unread}] (web/dashboard)
 //   Drive -> chat  vd-chat-open {hash}           show this Element screen, e.g. a chat with
 //                                                someone picked in Contacts ("Message")
+//   chat -> Drive  vd-chat-share {roomId, roomName, members}   the composer's Drive button:
+//                                                Drive picks and shares an item (ChatShareModal.tsx)
+//   Drive -> chat  vd-chat-send {roomId, name, url, folder}    post the link to it in the room
+//   chat -> Drive  vd-chat-go {path}             a Drive link clicked in chat: open it in Drive
 //
 // Chat signs people in as their Drive account (POST /drive/v2/chat/session): no second login.
 // The recovery key is kept on the server encrypted to the user's primary user key
@@ -45,8 +51,9 @@ import { useGetUserKeys } from '@proton/account/userKeys/hooks';
 import { useApi } from '@proton/app-context/useApi';
 import { useNotifications } from '@proton/app-context/useNotifications';
 import useAppTitle from '@proton/components/hooks/useAppTitle';
-import { CryptoProxy } from '@protontech/crypto';
+import { CryptoProxy, VERIFICATION_STATUS } from '@protontech/crypto';
 
+import { type ChatShareRequest, ChatShareModal } from './ChatShareModal';
 import { chatOriginFrom } from './chatOrigin';
 
 const USED = 'vd-chat-used';
@@ -117,6 +124,7 @@ export const ChatHost = () => {
     const { createNotification } = useNotifications();
     // The first screen when the frame is made: what Contacts asked for, or the page's own.
     const firstHash = useRef('');
+    const [shareRequest, setShareRequest] = useState<ChatShareRequest | null>(null);
     const [slot, setSlot] = useState<{ top: number; left: number; width: number; height: number } | null>(null);
     // /chat#/room/!id:host opens that room, the same fragment Element itself uses.
     const src = useMemo(
@@ -128,6 +136,20 @@ export const ChatHost = () => {
     // Element opens or makes the conversation with them (#/user/<id>?action=chat).
     useEffect(() => {
         (window as any).vdChatHost = true;
+        // The Dashboard's Conversations card: open this room (Element's own #/room/ screen).
+        const onOpenRoom = (event: Event) => {
+            const id = String((event as CustomEvent).detail || '');
+            const target = `#/room/${id}`;
+            if (!/^#\/room\/[^\s<>"']{1,300}$/.test(target)) {
+                return;
+            }
+            if (frame.current?.contentWindow) {
+                frame.current.contentWindow.postMessage({ type: 'vd-chat-open', hash: target }, origin);
+            } else {
+                firstHash.current = target;
+            }
+        };
+        window.addEventListener('vd-chat-open-room', onOpenRoom);
         const onMessagePerson = async (event: Event) => {
             const email = String((event as CustomEvent).detail || '');
             try {
@@ -156,6 +178,7 @@ export const ChatHost = () => {
         window.addEventListener('vd-chat-message', onMessagePerson);
         return () => {
             window.removeEventListener('vd-chat-message', onMessagePerson);
+            window.removeEventListener('vd-chat-open-room', onOpenRoom);
             delete (window as any).vdChatHost;
         };
     }, [origin]);
@@ -226,10 +249,19 @@ export const ChatHost = () => {
                     return;
                 }
                 const userKeys = await getUserKeys();
-                const { data } = await CryptoProxy.decryptMessage({
+                // The key was signed with this person's own user key when it was kept (storeKey).
+                // One that is not is not theirs: whoever can write to the server could otherwise
+                // plant a recovery key they know. It is not handed to chat, and chat gets no
+                // answer at all, so it does not make a new key over the real one either.
+                const { data, verificationStatus } = await CryptoProxy.decryptMessage({
                     armoredMessage: Recovery.Blob,
                     decryptionKeys: userKeys.map(({ privateKey }) => privateKey),
+                    verificationKeys: userKeys.map(({ publicKey }) => publicKey),
                 });
+                if (verificationStatus !== VERIFICATION_STATUS.SIGNED_AND_VALID) {
+                    console.warn('chat: the kept recovery key is not signed by this account; not used');
+                    return;
+                }
                 post({ type: 'vd-chat-key', keyId: Recovery.KeyID, key: data });
             } catch (e) {
                 // Not "no key": chat must not make a new one because of this.
@@ -317,6 +349,35 @@ export const ChatHost = () => {
                 sendTheme(true);
             } else if (msg.type === 'vd-chat-notify' && typeof msg.id === 'number') {
                 notify(msg.id, String(msg.title || ''), String(msg.body || ''));
+            } else if (msg.type === 'vd-chat-rooms' && Array.isArray(msg.rooms)) {
+                const rooms = msg.rooms.slice(0, 20).flatMap((r: any) =>
+                    r && typeof r.id === 'string' && typeof r.name === 'string'
+                        ? [
+                              {
+                                  id: r.id.slice(0, 300),
+                                  name: r.name.slice(0, 200),
+                                  last: String(r.last || '').slice(0, 300),
+                                  ts: Number(r.ts) || 0,
+                                  unread: Number(r.unread) || 0,
+                              },
+                          ]
+                        : []
+                );
+                (window as any).vdChatRooms = rooms;
+                window.dispatchEvent(new CustomEvent('vd-chat-rooms', { detail: rooms }));
+            } else if (
+                msg.type === 'vd-chat-share' &&
+                typeof msg.roomId === 'string' &&
+                msg.roomId.startsWith('!') &&
+                Array.isArray(msg.members)
+            ) {
+                setShareRequest({
+                    roomId: msg.roomId,
+                    roomName: String(msg.roomName || '').slice(0, 200),
+                    members: msg.members.filter((m: unknown) => typeof m === 'string').slice(0, 200),
+                });
+            } else if (msg.type === 'vd-chat-go' && typeof msg.path === 'string' && /^\/[^/\\]/.test(msg.path)) {
+                navigate(msg.path);
             } else if (msg.type === 'vd-chat-unread' && typeof msg.count === 'number') {
                 // A count of rooms, or -1 for new activity without a notification (a dot).
                 const unread = msg.count > 0 ? msg.count : msg.dot ? -1 : 0;
@@ -341,6 +402,19 @@ export const ChatHost = () => {
             ? { position: 'fixed', top: slot.top, left: slot.left, width: slot.width, height: slot.height, zIndex: 1 }
             : { position: 'fixed', top: 0, left: -10000, width: 1024, height: 768, visibility: 'hidden', pointerEvents: 'none' };
     return (
+        <>
+        {shareRequest && (
+            <ChatShareModal
+                request={shareRequest}
+                onClose={() => setShareRequest(null)}
+                onShared={(shared) =>
+                    frame.current?.contentWindow?.postMessage(
+                        { type: 'vd-chat-send', roomId: shareRequest.roomId, ...shared },
+                        origin
+                    )
+                }
+            />
+        )}
         <iframe
             ref={frame}
             title={c('vd:Chat').t`Conversations`}
@@ -352,6 +426,7 @@ export const ChatHost = () => {
             allow="clipboard-read; clipboard-write; fullscreen"
             data-testid="vd-chat-frame"
         />
+        </>
     );
 };
 

@@ -45,7 +45,21 @@ type S3Config struct {
 
 // ParseS3URL reads an s3:// URL as described on [S3Config], taking the
 // credentials from the environment.
-func ParseS3URL(u *url.URL) (S3Config, error) {
+func ParseS3URL(u *url.URL) (S3Config, error) { return parseS3URL(u, s3EnvPrefix) }
+
+// ParseMirrorS3URL is [ParseS3URL] for the mirror of the block store
+// ([OpenMirrored]): the credentials come from
+// VAULTDRIVE_S3_MIRROR_ACCESS_KEY_ID and VAULTDRIVE_S3_MIRROR_SECRET_ACCESS_KEY.
+func ParseMirrorS3URL(u *url.URL) (S3Config, error) { return parseS3URL(u, s3MirrorEnvPrefix) }
+
+// The environment variables of the credentials of the block store and of
+// its mirror (OpenMirrored).
+const (
+	s3EnvPrefix       = "VAULTDRIVE_S3_"
+	s3MirrorEnvPrefix = "VAULTDRIVE_S3_MIRROR_"
+)
+
+func parseS3URL(u *url.URL, envPrefix string) (S3Config, error) {
 	q := u.Query()
 	flag := func(k string) bool { b, _ := strconv.ParseBool(q.Get(k)); return b }
 	c := S3Config{
@@ -56,14 +70,20 @@ func ParseS3URL(u *url.URL) (S3Config, error) {
 		Insecure:  flag("insecure"),
 		PathStyle: flag("path-style"),
 		Create:    flag("create"),
-		AccessKey: os.Getenv("VAULTDRIVE_S3_ACCESS_KEY_ID"),
-		SecretKey: os.Getenv("VAULTDRIVE_S3_SECRET_ACCESS_KEY"),
+		AccessKey: os.Getenv(envPrefix + "ACCESS_KEY_ID"),
+		SecretKey: os.Getenv(envPrefix + "SECRET_ACCESS_KEY"),
+	}
+	if envPrefix == s3MirrorEnvPrefix && (c.AccessKey == "" || c.SecretKey == "") {
+		// The usual AWS sources would hand the mirror the first store's
+		// keys (AWS_*, an instance role), and send them to a second
+		// provider.
+		return c, fmt.Errorf("s3 block store mirror: set %sACCESS_KEY_ID and %sSECRET_ACCESS_KEY", envPrefix, envPrefix)
 	}
 	if c.Bucket == "" {
 		return c, errors.New("s3 block store: the URL has no bucket (s3://BUCKET/...)")
 	}
 	if u.User != nil {
-		return c, errors.New("s3 block store: put credentials in VAULTDRIVE_S3_ACCESS_KEY_ID and VAULTDRIVE_S3_SECRET_ACCESS_KEY, not in the URL")
+		return c, fmt.Errorf("s3 block store: put credentials in %sACCESS_KEY_ID and %sSECRET_ACCESS_KEY, not in the URL", envPrefix, envPrefix)
 	}
 	return c, nil
 }

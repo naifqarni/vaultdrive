@@ -114,6 +114,12 @@ func (s *Server) authenticate(c *ctx) error {
 	if !ok {
 		return unauthorized
 	}
+	// An organization's own host serves only its accounts: a session of
+	// another account is refused there on every request, not only at
+	// sign-in (mayUseHost).
+	if org, onOrgHost := s.hostOrg(c.r); onOrgHost && org != tenantID {
+		return unauthorized
+	}
 	// Suspending or disabling ends the account's sessions; one made in
 	// that very moment stops working here (session_tokens.go ends it at
 	// its next refresh).
@@ -391,7 +397,7 @@ func (s *Server) startSession(c *ctx, userID string, persistent bool) (J, string
 	if err != nil {
 		return nil, "", err
 	}
-	if err := s.openPQUpgrade(userID); err != nil {
+	if err := s.openPQUpgrade(uid); err != nil {
 		return nil, "", err
 	}
 	if persistent {

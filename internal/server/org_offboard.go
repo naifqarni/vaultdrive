@@ -85,6 +85,7 @@ var orgExportColumns = map[string]string{
 	"licenses.scope":                     "org",
 	"calendar_subscriptions.calendar_id": "calendar", "calendar_subscription_events.calendar_id": "calendar",
 	"calendar_holiday_offers.user_id": "user",
+	"chat_names.holder":               "user",
 }
 
 // orgExportForeign are account columns whose rows can belong to another

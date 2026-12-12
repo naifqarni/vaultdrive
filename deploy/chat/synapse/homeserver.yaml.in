@@ -1,8 +1,9 @@
 # vaultdrive Chat: Synapse homeserver. Rendered into data/homeserver.yaml by
 # deploy/chat/scripts/render.sh from the values in .env; never edit the copy.
 #
-# One server, one host name (@CHAT_HOST@), no federation. Sign-in only through
-# the vaultdrive Keycloak realm. Every room is end-to-end encrypted.
+# One server, one host name (@CHAT_HOST@), no federation. Sign-in only with the
+# Drive account (and company SSO when it is turned on). Every room is
+# end-to-end encrypted.
 
 server_name: "@CHAT_HOST@"
 public_baseurl: "@CHAT_URL@/"
@@ -48,7 +49,7 @@ limit_profile_requests_to_users_who_share_rooms: true
 require_auth_for_profile_requests: true
 
 # Accounts come from vaultdrive Drive (a signed-in Drive user gets a one-minute
-# JWT from POST /drive/v2/chat/session and trades it here) or from Keycloak.
+# JWT from POST /drive/v2/chat/session and trades it here).
 enable_registration: false
 registration_shared_secret: "@REGISTRATION_SECRET@"
 password_config:
@@ -60,6 +61,13 @@ enable_set_avatar_url: true
 macaroon_secret_key: "@MACAROON_SECRET@"
 form_secret: "@FORM_SECRET@"
 
+# Company SSO (Keycloak), a second way in, is off unless OIDC_ISSUER is set in
+# .env: render.sh leaves this block out. Turn it on only when every user of that
+# realm is the same person as the Drive account of that name: a Keycloak user
+# is signed in to the chat account named after their preferred_username, with
+# none of Drive's checks (the admin bot's name, a suspended or removed person,
+# a name someone else held before).
+# @OIDC_BEGIN@
 oidc_providers:
   - idp_id: vaultdrive
     idp_name: "vaultdrive"
@@ -76,6 +84,7 @@ oidc_providers:
         display_name_template: "{{ user.name or user.preferred_username }}"
         email_template: "{{ user.email }}"
         confirm_localpart: false
+# @OIDC_END@
 
 jwt_config:
   enabled: true
@@ -93,10 +102,12 @@ login_via_existing_session:
   require_ui_auth: false
   token_timeout: 1m
 
+# @OIDC_BEGIN@
 sso:
   client_whitelist:
     - "@CHAT_URL@/"
   update_profile_information: true
+# @OIDC_END@
 
 # Organizations: the Drive server makes each organization's space and #general
 # and joins its members (internal/server/chat_org.go), so nobody is joined to
