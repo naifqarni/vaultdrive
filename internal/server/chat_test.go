@@ -15,11 +15,11 @@ import (
 )
 
 const (
-	chatPath = "/drive/v2/chat/recovery"
+	chatPath = "/chat/v1/recovery"
 	chatBlob = "-----BEGIN PGP MESSAGE-----\n\nwcBMA0x...\n-----END PGP MESSAGE-----\n"
 )
 
-// GET/PUT/DELETE /drive/v2/chat/recovery: each user's chat recovery key,
+// GET/PUT/DELETE /chat/v1/recovery: each user's chat recovery key,
 // encrypted to their own key, kept as is and only for them.
 func TestChatRecovery(t *testing.T) {
 	alice, bob := twoUsers(t)
@@ -69,7 +69,7 @@ func TestChatRecovery(t *testing.T) {
 	}
 }
 
-// POST /drive/v2/chat/session: a one-minute JWT that signs the Drive user in
+// POST /chat/v1/session: a one-minute JWT that signs the Drive user in
 // to Chat, signed with the configured secret, subject the Matrix localpart.
 func TestChatSession(t *testing.T) {
 	const secret = "chat-test-secret"
@@ -83,7 +83,7 @@ func TestChatSession(t *testing.T) {
 	if status, res := naif.login("Naif", "password Naif"); status != 200 {
 		t.Fatalf("login: %v", res)
 	}
-	r := naif.ok("POST", "/drive/v2/chat/session", nil)
+	r := naif.ok("POST", "/chat/v1/session", nil)
 	if r["Localpart"] != "naif" || r["DisplayName"] == "" || r["ExpiresIn"].(float64) != 60 {
 		t.Fatalf("session: %v", r)
 	}
@@ -112,16 +112,16 @@ func TestChatSession(t *testing.T) {
 	if status, res := ann.login("ann@acme.test", "password ann@acme.test"); status != 200 {
 		t.Fatalf("login: %v", res)
 	}
-	if r := ann.ok("POST", "/drive/v2/chat/session", nil); r["Localpart"] != "ann=40acme.test" {
+	if r := ann.ok("POST", "/chat/v1/session", nil); r["Localpart"] != "ann=40acme.test" {
 		t.Fatalf("email name: %v", r)
 	}
 
-	if status, _ := (&client{t: t, base: c.base}).call("POST", "/drive/v2/chat/session", nil); status != 401 {
+	if status, _ := (&client{t: t, base: c.base}).call("POST", "/chat/v1/session", nil); status != 401 {
 		t.Fatalf("signed out: %d", status)
 	}
 	// Without a secret, chat sign-in is off.
 	alice, _ := twoUsers(t)
-	if status, _ := alice.call("POST", "/drive/v2/chat/session", nil); status != 404 {
+	if status, _ := alice.call("POST", "/chat/v1/session", nil); status != 404 {
 		t.Fatalf("no secret: %d", status)
 	}
 }
@@ -153,7 +153,7 @@ func TestChatRecoveryNoSilentReplace(t *testing.T) {
 // organization manages ("access account") can unlock that member's keys,
 // so the member's chat recovery key must stay out of reach of that session
 // and of every session forked from it, or the admin could read their chats.
-// The same sessions get no chat sign-in token (POST /drive/v2/chat/session),
+// The same sessions get no chat sign-in token (POST /chat/v1/session),
 // or the admin could sign in to chat as the member and be sent new keys.
 func TestChatRecoveryNotForAdminSessions(t *testing.T) {
 	alice, bob := orgWithManagedMember(t)
@@ -178,7 +178,7 @@ func TestChatRecoveryNotForAdminSessions(t *testing.T) {
 				t.Errorf("%s: %s: %d %v, want 403", name, req.method, status, res)
 			}
 		}
-		if status, res := c.call("POST", "/drive/v2/chat/session", nil); status != 403 || res["Code"] != 2011.0 {
+		if status, res := c.call("POST", "/chat/v1/session", nil); status != 403 || res["Code"] != 2011.0 {
 			t.Errorf("%s: chat session: %d %v, want 403", name, status, res)
 		}
 	}
@@ -212,30 +212,30 @@ func TestChatRecoveryNotForAdminSessions(t *testing.T) {
 	if got := fork(bob.client, 1).ok("GET", chatPath, nil)["Recovery"].(J); got["KeyID"] != "bobs" {
 		t.Fatalf("bob's own fork: %v", got)
 	}
-	if tok, _ := bob.ok("POST", "/drive/v2/chat/session", nil)["Token"].(string); tok == "" {
+	if tok, _ := bob.ok("POST", "/chat/v1/session", nil)["Token"].(string); tok == "" {
 		t.Fatal("bob's own session got no chat token")
 	}
 }
 
-// GET /drive/v2/chat/config: Drive frames chat only from the configured
+// GET /chat/v1/config: Drive frames chat only from the configured
 // origin; nothing is derived from the host Drive is reached at.
 func TestChatConfig(t *testing.T) {
 	alice, _ := newAliceWith(t, server.Config{})
-	if got := alice.ok("GET", "/drive/v2/chat/config", nil); got["ChatURL"] != nil {
+	if got := alice.ok("GET", "/chat/v1/config", nil); got["ChatURL"] != nil {
 		t.Fatalf("no chat configured: %v", got)
 	}
 	// A custom domain in the Host header changes nothing.
 	alice.host = "files.customer.example"
-	if got := alice.ok("GET", "/drive/v2/chat/config", nil); got["ChatURL"] != nil {
+	if got := alice.ok("GET", "/chat/v1/config", nil); got["ChatURL"] != nil {
 		t.Fatalf("custom domain: %v", got)
 	}
 
 	alice, _ = newAliceWith(t, server.Config{ChatURL: "https://Chat.Example.com/"})
 	alice.host = "files.customer.example"
-	if got := alice.ok("GET", "/drive/v2/chat/config", nil); got["ChatURL"] != "https://chat.example.com" {
+	if got := alice.ok("GET", "/chat/v1/config", nil); got["ChatURL"] != "https://chat.example.com" {
 		t.Fatalf("configured chat: %v", got)
 	}
-	if status, _ := (&client{t: t, base: alice.base}).call("GET", "/drive/v2/chat/config", nil); status != 401 {
+	if status, _ := (&client{t: t, base: alice.base}).call("GET", "/chat/v1/config", nil); status != 401 {
 		t.Fatalf("signed out: %d", status)
 	}
 }
@@ -312,7 +312,7 @@ func TestChatSessionOnlyForOwnChatAccount(t *testing.T) {
 		}
 		return cl
 	}
-	const session = "/drive/v2/chat/session"
+	const session = "/chat/v1/session"
 
 	// The bot: an account that signed up with an email address picks the
 	// bot's name as its user name.
@@ -386,14 +386,14 @@ func TestChatSessionNeverForTheBot(t *testing.T) {
 	dana.login("dana", "password1")
 
 	up = false
-	if status, res := dana.call("POST", "/drive/v2/chat/session", nil); status != 502 || res["Token"] != nil {
+	if status, res := dana.call("POST", "/chat/v1/session", nil); status != 502 || res["Token"] != nil {
 		t.Fatalf("chat server down: %d %v", status, res)
 	}
 	up = true
-	if status, res := bot.call("POST", "/drive/v2/chat/session", nil); status != 409 || res["Token"] != nil {
+	if status, res := bot.call("POST", "/chat/v1/session", nil); status != 409 || res["Token"] != nil {
 		t.Fatalf("the bot's name: %d %v", status, res)
 	}
-	if r := dana.ok("POST", "/drive/v2/chat/session", nil); r["Localpart"] != "dana" {
+	if r := dana.ok("POST", "/chat/v1/session", nil); r["Localpart"] != "dana" {
 		t.Fatalf("dana: %v", r)
 	}
 }

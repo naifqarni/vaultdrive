@@ -42,7 +42,7 @@ Each client's route list is a `docs/inventory/<client>-api.txt` file. Routes are
 
 | Kind | Routes | Contract-tested | Refused on purpose |
 |---|---:|---:|---:|
-| Extensions on the client API (chat, activity, favorites, SCIM, SSO, ...) | 157 | 156 (99%) | 1 |
+| Extensions on the client API (chat, activity, favorites, SCIM, SSO, ...) | 155 | 154 (99%) | 1 |
 | Operator console API (admin port) | 64 | 64 (100%) | 0 |
 
 ## All routes
@@ -674,6 +674,12 @@ Routes the server implements that no client inventory lists.
 | `GET /calendar/v5/events/{id}` | yes | – |
 | `GET /challenge/v4/html` | yes | – |
 | `GET /challenge/v5/html` | yes | – |
+| `GET /chat/v1/config` | yes | – |
+| `POST /chat/v1/reach` | yes | – |
+| `DELETE /chat/v1/recovery` | yes | – |
+| `GET /chat/v1/recovery` | yes | – |
+| `PUT /chat/v1/recovery` | yes | – |
+| `POST /chat/v1/session` | yes | – |
 | `GET /contacts/v4/events/latest` | yes | – |
 | `GET /contacts/v4/events/{id}` | yes | – |
 | `GET /contacts/v5/events/latest` | yes | – |
@@ -748,14 +754,6 @@ Routes the server implements that no client inventory lists.
 | `GET /drive/v2/activity/settings` | yes | – |
 | `PUT /drive/v2/activity/settings` | yes | – |
 | `GET /drive/v2/activity` | yes | – |
-| `GET /drive/v2/chat/config` | yes | – |
-| `POST /drive/v2/chat/people` | yes | – |
-| `POST /drive/v2/chat/recipients` | yes | – |
-| `DELETE /drive/v2/chat/recovery` | yes | – |
-| `GET /drive/v2/chat/recovery` | yes | – |
-| `PUT /drive/v2/chat/recovery` | yes | – |
-| `POST /drive/v2/chat/session` | yes | – |
-| `POST /drive/v2/chat/shares/{volumeID}/{linkID}` | yes | – |
 | `DELETE /drive/v2/favorites/{volumeID}/{linkID}` | yes | – |
 | `PUT /drive/v2/favorites/{volumeID}/{linkID}` | yes | – |
 | `GET /drive/v2/favorites` | yes | – |

@@ -107,6 +107,10 @@ scenario() {
         spec_env+=(E2E_SHARE_MEMBER=bob) ;;
     upload-speed)
         spec_env+=(E2E_UPLOAD_BENCH=1) ;;
+    chat-app | dashboard)
+        # Conversations' address: another port of the same host, so the same site as Drive.
+        server_env+=(VAULTDRIVE_CHAT_URL=http://127.0.0.1:4175 VAULTDRIVE_CHAT_SECRET=e2e-chat-secret-0123456789abcdef)
+        spec_env+=(E2E_CHAT_ORIGIN=http://127.0.0.1:4175 E2E_OTHER_ORIGIN=http://127.0.0.1:4176) ;;
     esac
 }
 

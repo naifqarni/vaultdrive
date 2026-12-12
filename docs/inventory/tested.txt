@@ -78,6 +78,7 @@ DELETE /calendar/v1/{calendarID}/invitations/{invitationID}
 DELETE /calendar/v1/{calendarID}/managed
 DELETE /calendar/v1/{calendarID}/members/{memberID}
 DELETE /calendar/v1/{calendarID}/urls/{urlID}
+DELETE /chat/v1/recovery
 DELETE /contacts/v4/contacts
 DELETE /core/v4/auth
 DELETE /core/v4/labels
@@ -108,7 +109,6 @@ DELETE /drive/shares/{shareID}/files/{linkID}/revisions/{revisionID}
 DELETE /drive/shares/{shareID}/trash
 DELETE /drive/shares/{shareID}/urls/{urlID}
 DELETE /drive/unauth/v2/volumes/{volumeID}/files/{linkID}/revisions/{revisionID}
-DELETE /drive/v2/chat/recovery
 DELETE /drive/v2/favorites/{volumeID}/{linkID}
 DELETE /drive/v2/shares/{shareID}/external-invitations/{invitationID}
 DELETE /drive/v2/shares/{shareID}/invitations/{invitationID}
@@ -182,6 +182,8 @@ GET /calendar/v6/events/latest
 GET /calendar/v6/events/{id}
 GET /challenge/v4/html
 GET /challenge/v5/html
+GET /chat/v1/config
+GET /chat/v1/recovery
 GET /contacts/v4/contacts
 GET /contacts/v4/contacts/emails
 GET /contacts/v4/contacts/export
@@ -325,8 +327,6 @@ GET /drive/urls/{token}/links/{linkID}/path
 GET /drive/urls/{token}/watermark
 GET /drive/v2/activity
 GET /drive/v2/activity/settings
-GET /drive/v2/chat/config
-GET /drive/v2/chat/recovery
 GET /drive/v2/checklist/get-started
 GET /drive/v2/devices
 GET /drive/v2/favorites
@@ -454,6 +454,8 @@ POST /calendar/v1/{calendarID}/invitations/{addressID}/join
 POST /calendar/v1/{calendarID}/keys
 POST /calendar/v1/{calendarID}/members
 POST /calendar/v1/{calendarID}/urls
+POST /chat/v1/reach
+POST /chat/v1/session
 POST /contacts/v4/contacts
 POST /core/v4/addresses/setup
 POST /core/v4/auth
@@ -580,10 +582,6 @@ POST /drive/urls/{token}/folders/{parentID}/delete_multiple
 POST /drive/urls/{token}/links/fetch_metadata
 POST /drive/urls/{token}/security
 POST /drive/urls/{token}/watermark/events
-POST /drive/v2/chat/people
-POST /drive/v2/chat/recipients
-POST /drive/v2/chat/session
-POST /drive/v2/chat/shares/{volumeID}/{linkID}
 POST /drive/v2/checklist/get-started/seen-completed-list
 POST /drive/v2/migration/nextcloud/connect
 POST /drive/v2/migration/nextcloud/disconnect
@@ -655,6 +653,7 @@ PUT /calendar/v1/{calendarID}/members/{memberID}
 PUT /calendar/v1/{calendarID}/members/{memberID}/permission
 PUT /calendar/v1/{calendarID}/settings
 PUT /calendar/v1/{calendarID}/urls/{urlID}
+PUT /chat/v1/recovery
 PUT /contacts/v4/contacts/delete
 PUT /contacts/v4/contacts/emails/label
 PUT /contacts/v4/contacts/emails/unlabel
@@ -763,7 +762,6 @@ PUT /drive/unauth/v2/volumes/{volumeID}/links/{linkID}/rename
 PUT /drive/urls/{token}/emails
 PUT /drive/urls/{token}/links/{linkID}/rename
 PUT /drive/v2/activity/settings
-PUT /drive/v2/chat/recovery
 PUT /drive/v2/favorites/{volumeID}/{linkID}
 PUT /drive/v2/migration/nextcloud
 PUT /drive/v2/organization/watermark
