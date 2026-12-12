@@ -195,6 +195,14 @@ def run():
     status, r2 = join(carol, r["room_id"])
     check("and such a room is still closed to another organization", status == 403, (status, r2))
 
+    # Knocking (asking to join, with a reason the members read) is a door too.
+    knockable = room(alice, initial_state=[{"type": "m.room.join_rules", "state_key": "", "content": {"join_rule": "knock"}}])
+    status, r = call("POST", f"/_matrix/client/v3/knock/{knockable}", {"reason": "hi"}, carol)
+    check("another organization's person cannot knock", status == 403, (status, r))
+    check("and the room sees no knock", uid("carol") not in members(alice, knockable))
+    status, r = call("POST", f"/_matrix/client/v3/knock/{knockable}", {"reason": "hi"}, bob)
+    check("a colleague can knock", status == 200, (status, r))
+
     # Drive, through the admin bot, still arranges each organization's rooms.
     org = room(bot, name="general")
     for who in ("alice", "carol"):

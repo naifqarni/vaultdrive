@@ -83,11 +83,43 @@ func (s *Server) postChatReach(c *ctx) (J, error) {
 	if err != nil {
 		return nil, err
 	}
-	ok, err := s.userReachable(s.st.DB, tenant, to)
+	ok, err := s.chatReachable(tenant, to)
 	if err != nil {
 		return nil, err
 	}
 	return J{"Allowed": ok}, nil
+}
+
+// chatReachable is the reach of a Drive invitation (checkDirectShareFrom),
+// without its audit: from's tenant may reach the person, and neither
+// organization's external sharing policy keeps them apart ("internal only"
+// on either side, or "linked only" between organizations that are not).
+func (s *Server) chatReachable(from, userID string) (bool, error) {
+	q := s.st.DB
+	to, err := tenantOf(q, userID)
+	if err != nil {
+		return false, err
+	}
+	if from == to {
+		return true, nil
+	}
+	if ok, err := s.userReachable(q, from, userID); err != nil || !ok {
+		return false, err
+	}
+	linked, err := orgsLinked(q, from, to)
+	if err != nil {
+		return false, err
+	}
+	for _, t := range []string{from, to} {
+		policy, err := externalSharing(q, t)
+		if err != nil {
+			return false, err
+		}
+		if policy == sharingInternalOnly || (policy == sharingLinkedOnly && !linked) {
+			return false, nil
+		}
+	}
+	return true, nil
 }
 
 // chatPerson finds the Drive account behind a chat ID of this chat server:
@@ -126,6 +158,17 @@ func (s *Server) chatPerson(c *ctx, matrixID string) (string, error) {
 	}
 	if g, err := guestHost(s.st.DB, userID); err != nil || g != "" {
 		return "", err
+	}
+	// A member their organization disabled reaches nobody, even before the
+	// chat server locks their account (chat_reconcile.go), and without its
+	// admin API, when nothing locks it.
+	var disabled bool
+	if err := s.st.DB.QueryRowContext(c.Context(), `SELECT EXISTS(SELECT 1 FROM org_members WHERE user_id=?1 AND state=0)
+		AND NOT EXISTS(SELECT 1 FROM org_members WHERE user_id=?1 AND state=1)`, userID).Scan(&disabled); err != nil {
+		return "", err
+	}
+	if disabled {
+		return "", nil
 	}
 	return userID, nil
 }

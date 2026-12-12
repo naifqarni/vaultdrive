@@ -97,8 +97,14 @@ join goes through (a Synapse module, `deploy/chat/synapse/modules/vaultdrive_rea
 
 `Allowed` is true when both are Drive people and `From`'s organization may share with `To`:
 the reach of a Drive invitation (`internal/server/org_links.go`), so the same organization, a
-linked one, or two people neither of whom is in a real organization. Unknown, suspended and
-guest accounts, and IDs of another server, are not reachable. The caller is the chat server,
+linked one, or two people neither of whom is in a real organization, and neither
+organization's external sharing policy keeps them apart ("internal only" on either side, or
+"linked only" between organizations that are not linked). Unknown, suspended, disabled and
+guest accounts, and IDs of another server, are not reachable. The module asks before an
+invitation (a new direct message is one), an uninvited join and a knock (creator of the room
+→ the person), and remembers each answer for 30 seconds. Reach is checked pair by pair, as
+for Drive sharing: someone linked to two organizations can bring a person of each into one
+room. It stops new contact only: rooms that already cross organizations stay as they are. The caller is the chat server,
 not a person: it sends `Authorization: Bearer <token>`, where the token is HMAC-SHA256 of
 `vaultdrive-chat-reach` under `VAULTDRIVE_CHAT_SECRET`, in hex (`ChatReachToken`); anything
 else gets 401, and 404 when chat is not set up. If the chat server gets no answer it refuses.

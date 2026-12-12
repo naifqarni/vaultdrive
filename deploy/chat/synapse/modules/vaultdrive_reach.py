@@ -15,6 +15,8 @@ are in no organization.
     (each organization's space and #general) are joined as Drive arranges.
   - The server's room directory, which every organization would see, takes
     no rooms at all: room_list_publication_rules in homeserver.yaml.
+  - Asking to join a room (a knock, whose reason reaches the room's members)
+    needs Drive's yes for the room's creator -> the person knocking.
   - Invitations by email address (third-party invites) are off.
 
 The chat server's admin (the bot Drive works through) is not asked about:
@@ -54,6 +56,8 @@ class VaultdriveReach:
             user_may_send_3pid_invite=self.user_may_send_3pid_invite,
             user_may_join_room=self.user_may_join_room,
         )
+        # Knocks get no spam check of their own: they are looked at as events.
+        api.register_third_party_rules_callbacks(check_event_allowed=self.check_event_allowed)
 
     @staticmethod
     def parse_config(config: Dict[str, Any]) -> Dict[str, Any]:
@@ -112,3 +116,15 @@ class VaultdriveReach:
             return NOT_SPAM
         logger.info("vaultdrive_reach: join refused: %s into %s made by %s", user_id, room_id, creator)
         return errors.Codes.FORBIDDEN
+
+    async def check_event_allowed(self, event, state_events):
+        """A knock (asking to join; its reason reaches the room's members) needs
+        Drive's yes for the room's creator -> the person knocking."""
+        if event.type != "m.room.member" or (event.content or {}).get("membership") != "knock":
+            return True, None
+        create = state_events.get(("m.room.create", ""))
+        creator = create.sender if create is not None else None
+        if creator is not None and (creator == event.sender or await self._allowed(creator, event.sender)):
+            return True, None
+        logger.info("vaultdrive_reach: knock refused: %s on %s", event.sender, event.room_id)
+        return False, None

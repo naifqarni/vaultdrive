@@ -84,6 +84,30 @@ func TestChatReach(t *testing.T) {
 			t.Errorf("%s -> %s (%s): allowed %v, want %v", tc.from, tc.to, tc.why, got, tc.want)
 		}
 	}
+	// The organizations' sharing policies hold in chat as for a Drive
+	// invitation: "internal only" on either side keeps linked organizations
+	// apart, both ways.
+	for _, o := range []string{"org-acme", "org-globex"} {
+		exec(`UPDATE organizations SET external_sharing=2 WHERE id=?`, o)
+		if allowed(id("alice"), id("heidi")) || allowed(id("heidi"), id("alice")) {
+			t.Errorf("%s is internal only, and its people reach a linked organization in chat", o)
+		}
+		if !allowed(id("alice"), id("bob")) {
+			t.Errorf("%s internal only: colleagues no longer reach each other", o)
+		}
+		exec(`UPDATE organizations SET external_sharing=0 WHERE id=?`, o)
+	}
+	if !allowed(id("alice"), id("heidi")) {
+		t.Error("linked organizations, policies back: not reachable")
+	}
+
+	// A member their organization disabled reaches nobody and is reached by nobody.
+	exec(`UPDATE org_members SET state=0 WHERE user_id=?`, ids["bob"])
+	if allowed(id("alice"), id("bob")) || allowed(id("bob"), id("alice")) {
+		t.Error("a disabled member is reachable in chat")
+	}
+	exec(`UPDATE org_members SET state=1 WHERE user_id=?`, ids["bob"])
+
 	// A guest of Acme is only what was shared with them: not reachable in chat.
 	exec(`UPDATE users SET guest_of='org-acme', tenant_id='org-acme' WHERE id=?`, ids["erin"])
 	if allowed(id("alice"), id("erin")) || allowed(id("erin"), id("alice")) {
