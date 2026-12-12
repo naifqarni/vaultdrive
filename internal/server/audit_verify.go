@@ -627,7 +627,7 @@ const maxSavedCheckpoints = 1000
 
 // orgAuditIntegrity serves GET /account/organization/events/integrity.
 func (s *Server) orgAuditIntegrity(c *ctx) (J, error) {
-	org, err := c.requireOrgAdmin()
+	org, err := c.requireOrgAdminFor("account.activity_log.read")
 	if err != nil {
 		return nil, err
 	}
@@ -642,7 +642,7 @@ func (s *Server) orgAuditIntegrity(c *ctx) (J, error) {
 // the chain checked against signed heads the caller kept, which it must
 // still pass through.
 func (s *Server) checkOrgAuditIntegrity(c *ctx) (J, error) {
-	org, err := c.requireOrgAdmin()
+	org, err := c.requireOrgAdminFor("account.activity_log.read")
 	if err != nil {
 		return nil, err
 	}

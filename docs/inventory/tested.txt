@@ -158,10 +158,14 @@ GET /core/v4/organizations/keys
 GET /core/v4/organizations/keys/backup
 GET /core/v4/organizations/keys/signature
 GET /core/v4/organizations/legal-holds
+GET /core/v4/organizations/license
 GET /core/v4/organizations/links
 GET /core/v4/organizations/logo/{logoId}
 GET /core/v4/organizations/members/without-recovery/count
 GET /core/v4/organizations/networks
+GET /core/v4/organizations/overview
+GET /core/v4/organizations/reports/members
+GET /core/v4/organizations/reports/sharing
 GET /core/v4/organizations/scim
 GET /core/v4/organizations/session-policy
 GET /core/v4/organizations/settings
@@ -181,6 +185,7 @@ GET /core/v4/users
 GET /core/v4/users/apps
 GET /core/v4/users/available
 GET /core/v4/users/availableExternal
+GET /core/v4/users/delete
 GET /core/v4/users/invitations
 GET /core/v4/users/invitations/{id}
 GET /core/v4/users/reset
@@ -238,6 +243,7 @@ GET /drive/urls/{token}/links/{linkID}/path
 GET /drive/urls/{token}/watermark
 GET /drive/v2/activity
 GET /drive/v2/activity/settings
+GET /drive/v2/chat/config
 GET /drive/v2/chat/recovery
 GET /drive/v2/checklist/get-started
 GET /drive/v2/devices
@@ -247,6 +253,7 @@ GET /drive/v2/migration/nextcloud/file
 GET /drive/v2/office/ws
 GET /drive/v2/onboarding
 GET /drive/v2/onboarding/fresh-account
+GET /drive/v2/organization/orphaned-shares
 GET /drive/v2/organization/watermark
 GET /drive/v2/recent
 GET /drive/v2/shared-bookmarks
@@ -363,6 +370,7 @@ POST /core/v4/auth/refresh
 POST /core/v4/devices
 POST /core/v4/keys
 POST /core/v4/keys/address
+POST /core/v4/keys/address/{keyID}/delete
 POST /core/v4/keys/migrate
 POST /core/v4/keys/setup
 POST /core/v4/keys/user
@@ -391,6 +399,7 @@ POST /core/v4/organizations/settings/logo
 POST /core/v4/reports/bug
 POST /core/v4/reports/sentry/api/{projectID}/envelope
 POST /core/v4/reports/tls
+POST /core/v4/reset/username
 POST /core/v4/settings/2fa/register
 POST /core/v4/settings/2fa/totp
 POST /core/v4/settings/2fa/{credentialID}/remove
@@ -404,6 +413,8 @@ POST /core/v4/users/invitations/{id}/accept
 POST /core/v4/users/invitations/{id}/reject
 POST /core/v4/validate/email
 POST /core/v4/validate/phone
+POST /core/v4/verify/send
+POST /core/v4/verify/validate
 POST /data/v1/metrics
 POST /data/v1/stats
 POST /data/v1/stats/multiple
@@ -452,6 +463,7 @@ POST /drive/shares/{shareID}/links/fetch_metadata
 POST /drive/shares/{shareID}/links/{linkID}/checkAvailableHashes
 POST /drive/shares/{shareID}/trash/delete_multiple
 POST /drive/shares/{shareID}/urls
+POST /drive/shares/{shareID}/urls/delete_multiple
 POST /drive/unauth/report/share
 POST /drive/unauth/v2/volumes/{volumeID}/folders
 POST /drive/unauth/v2/volumes/{volumeID}/links
@@ -482,6 +494,7 @@ POST /drive/v2/shares/{shareID}/external-invitations
 POST /drive/v2/shares/{shareID}/external-invitations/{invitationID}/sendemail
 POST /drive/v2/shares/{shareID}/invitations
 POST /drive/v2/shares/{shareID}/invitations/{invitationID}/sendemail
+POST /drive/v2/shares/{shareID}/members/{memberID}/succession
 POST /drive/v2/shares/{shareID}/security
 POST /drive/v2/urls/{token}/bookmark
 POST /drive/v2/volumes/{volumeID}/delete_multiple
@@ -551,6 +564,8 @@ PUT /core/v4/keys/address/active
 PUT /core/v4/keys/address/{keyID}
 PUT /core/v4/keys/private
 PUT /core/v4/keys/tokens
+PUT /core/v4/keys/{keyID}/flags
+PUT /core/v4/keys/{keyID}/primary
 PUT /core/v4/labels/{id}
 PUT /core/v4/members/invitations/{id}
 PUT /core/v4/members/{id}/2fa-grace
@@ -608,6 +623,7 @@ PUT /core/v4/settings/username
 PUT /core/v4/settings/weekstart
 PUT /core/v4/settings/welcome
 PUT /core/v4/users/check
+PUT /core/v4/users/delete
 PUT /core/v4/users/lock
 PUT /core/v4/users/password
 PUT /core/v4/users/unlock

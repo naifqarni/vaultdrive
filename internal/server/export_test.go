@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"database/sql"
+	"path/filepath"
 
 	"github.com/naifqarni/vaultdrive/internal/auditchain"
 	"github.com/naifqarni/vaultdrive/internal/officerelay"
@@ -69,3 +70,7 @@ func (s *Server) ActivityEmailBody(reader string) (string, error) {
 	_, body, err := s.activityEmail(reader, nil, false)
 	return body, err
 }
+
+// AuditKeyPath is where the server keeps its audit signing key, which a
+// backup leaves out: the operator carries it to a restored server.
+func (s *Server) AuditKeyPath() string { return filepath.Join(s.cfg.DataDir, auditKeyFile) }

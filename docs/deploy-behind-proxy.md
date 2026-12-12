@@ -90,6 +90,22 @@ VAULTDRIVE_SMTP_FROM=vaultdrive <noreply@example.com>
 can stay unset here. Check mail with
 `docker compose exec vaultdrive vaultdrive mail-test -to you@example.com`.
 
+## The landing page
+
+The landing page for organizations (`web/landing`) comes with the package. To
+serve it on the bare domain, put its host names in `.env` next to
+`compose.yaml`, **separated by spaces**, and forward them from the front proxy
+like the app hosts (`nginx.conf.example` lists `example.com` and
+`www.example.com`):
+
+```sh
+VAULTDRIVE_LANDING_HOSTS=example.com www.example.com
+VAULTDRIVE_APPS_DOMAIN=example.com        # where "Sign in" goes: account.example.com
+VAULTDRIVE_CONTACT_EMAIL=sales@example.com  # empty: the demo form says no address is set
+```
+
+Then `docker compose up -d` again. Unset, only `landing.localhost` gets the page.
+
 ## The front proxy
 
 [`deploy/proxy/nginx.conf.example`](../deploy/proxy/nginx.conf.example) is a complete nginx

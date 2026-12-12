@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/naifqarni/vaultdrive/internal/backup"
 	"github.com/naifqarni/vaultdrive/internal/obs"
 )
 
@@ -39,6 +40,7 @@ type metrics struct {
 	gcLastSuccess  *obs.Gauge
 	retained       *obs.CounterVec // table
 	mail           *obs.CounterVec // kind, result
+	backupRuns     *obs.CounterVec // result
 }
 
 func newMetrics(s *Server) *metrics {
@@ -87,8 +89,32 @@ func newMetrics(s *Server) *metrics {
 		"Rows deleted by the retention run, by table (expired counts codes, grants, join tokens and leases together).", "table")
 	m.mail = reg.NewCounterVec("vaultdrive_mail_total",
 		"Emails by kind and result (sent, retry, gave_up).", "kind", "result")
+	m.backupRuns = reg.NewCounterVec("vaultdrive_backup_runs_total",
+		"Scheduled backup runs by result (ok, error).", "result")
+	if dir := s.cfg.BackupDir; dir != "" {
+		// Read from the backup set, so it survives restarts and counts a
+		// backup taken by hand with "vaultdrive backup -dir" too.
+		reg.NewGaugeFunc("vaultdrive_backup_last_success_timestamp_seconds",
+			"Unix time the newest finished snapshot in the backup set was taken; 0 when there is none.", func() float64 {
+				t := backup.Latest(dir)
+				if t.IsZero() {
+					return 0
+				}
+				return float64(t.Unix())
+			})
+	}
 	s.registerMonitorMetrics(reg)
+	s.registerMirrorMetrics(reg)
 	return m
+}
+
+// BackupDone records the end of a scheduled backup run (backup.Schedule).
+func (s *Server) BackupDone(err error) {
+	if err != nil {
+		s.m.backupRuns.With("error").Inc()
+		return
+	}
+	s.m.backupRuns.With("ok").Inc()
 }
 
 // MetricsHandler serves the Prometheus metrics. cmd/vaultdrive serves it on

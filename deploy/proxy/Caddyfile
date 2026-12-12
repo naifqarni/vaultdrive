@@ -51,6 +51,27 @@
 	header @drivehost Content-Security-Policy "frame-src 'self' blob: data: *.{re.drivebase.1}{re.drivebase.2}"
 }
 
+# The landing page for organizations (web/landing), as web/Caddyfile serves it, on the host
+# names in VAULTDRIVE_LANDING_HOSTS (space-separated here, such as "example.com www.example.com";
+# the front proxy forwards them like the app hosts). Unset, only landing.localhost gets it.
+# Templates fill in the contact address (VAULTDRIVE_CONTACT_EMAIL; empty, the demo form says
+# none is set) and the domain "Sign in" goes to (VAULTDRIVE_APPS_DOMAIN).
+(landing_site) {
+	root * /srv/web/landing
+	header {
+		Content-Security-Policy "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'none'; form-action 'none'; base-uri 'none'; frame-ancestors 'none'"
+		Referrer-Policy "strict-origin-when-cross-origin"
+		X-Content-Type-Options "nosniff"
+		Permissions-Policy "camera=(), microphone=(), geolocation=(), payment=()"
+	}
+	@page path / /index.html
+	header @page Cache-Control "no-cache"
+	templates @page
+	@assets path *.css *.js *.svg
+	header @assets Cache-Control "public, max-age=3600"
+	file_server
+}
+
 :80 {
 	encode zstd gzip
 
@@ -74,7 +95,12 @@
 	# A missing script or image is a 404, not an app page.
 	@asset path_regexp \.[A-Za-z0-9]+$
 
+	@landing host {$VAULTDRIVE_LANDING_HOSTS:landing.localhost}
+
 	route {
+		handle @landing {
+			import landing_site
+		}
 		handle @apihost {
 			reverse_proxy vaultdrive:8080 {
 				flush_interval -1

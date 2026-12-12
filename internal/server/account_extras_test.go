@@ -124,9 +124,7 @@ func TestAndroidAccountRoutes(t *testing.T) {
 	}
 	c.ok("GET", "/payments/v4/subscription/latest", nil)
 	c.ok("GET", "/contacts/v4/emails", nil)
-	if status, _ := c.call("GET", "/core/v4/users/delete", nil); status != 422 {
-		t.Fatal("account deletion pre-check passed")
-	}
+	c.ok("GET", "/core/v4/users/delete", nil)
 	if status, _ := c.call("GET", "/core/v4/captcha?Token=x", nil); status != 200 {
 		t.Fatal("captcha page missing")
 	}

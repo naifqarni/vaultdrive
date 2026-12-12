@@ -18,10 +18,13 @@ services:
     environment:
       VAULTDRIVE_DATA: /data
       VAULTDRIVE_LISTEN: 0.0.0.0:8080
+      # A daily backup set in the backups volume: 7 daily and 4 weekly
+      # snapshots (docs/backup-restore.md). Copy /backups off the machine.
+      VAULTDRIVE_BACKUP_DIR: /backups/set
     volumes:
       - vaultdrive-data:/data
-      # Written by `vaultdrive backup -out /backups/...`; copy it off the
-      # machine with `docker compose cp`. See docs/self-hosting.md.
+      # The scheduled backup set (/backups/set) and any `vaultdrive backup
+      # -out /backups/...`. Copy it off the machine: docs/backup-restore.md.
       - vaultdrive-backups:/backups
     # Not published: only Caddy talks to it.
     expose:
