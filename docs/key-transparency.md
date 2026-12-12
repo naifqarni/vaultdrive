@@ -174,12 +174,20 @@ Trade-offs of the spelling rule, as with Proton: an address that was ever in
 the tree can never be made again, even by its own organization for a member
 it deleted (single sign-on then refuses that person); and two different
 outside mailboxes that differ only in dots (`j.doe@mail.example` and
-`jdoe@mail.example`) cannot both sign up. Obsolescence tokens (next phase)
-are the way to retire an address properly. Lists of an address that another
+`jdoe@mail.example`) cannot both sign up. Lists of an address that another
 spelling holds stay waiting, and each epoch logs them.
 
-Not yet: obsolescence tokens for disabled and deleted addresses (a deleted
-address's leaves stay, and no list is served for it).
+Obsolescence tokens are not used, on purpose. In Proton's protocol they
+mark an address that has no keys any more, a disabled one or one with all
+its keys removed, so that its owner's self-audit and others' lookups can
+prove it is retired rather than missing. Here no address goes without keys:
+the server has no way to disable an address and refuses to delete an
+address's primary key. A deleted address answers key lookups with
+33102 (address missing), which the clients take as an unknown recipient
+and do not check against the tree, and its own self-audit is gone with it.
+Its leaves stay, so its history cannot be rewritten, and its canonical
+spelling stays held. If addresses can ever be disabled, that change must
+publish an obsolescence list.
 
 ## Phase 3: epoch certificates (`internal/server/kt_certs.go`)
 
@@ -240,10 +248,9 @@ before turning on the client patch.
 
 ## Next phases
 
-1. **Obsolescence tokens** for disabled and deleted addresses.
-2. **Client patch and flags.** `web/scripts/key-transparency.mjs`, the feature
+1. **Client patch and flags.** `web/scripts/key-transparency.mjs`, the feature
    flags and `MailSettings.KT`, and e2e flows including a tampering test.
-3. **Monitor, docs and review.** A `kt-monitor` that follows the CT logs for
+2. **Monitor, docs and review.** A `kt-monitor` that follows the CT logs for
    the KT domain and checks the epoch chain.
 
 Limits that stay: KT detects a key swap after the fact rather than preventing
