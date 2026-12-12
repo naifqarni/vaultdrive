@@ -7,9 +7,8 @@ change that moves a line on this page must say so in its RFC
 ([rfcs/0000-template.md](rfcs/0000-template.md)) and update the page in the
 same pull request.
 
-It describes `main` at commit `97cf886` (11 December 2026). Work that is
-written but not merged (mainly the beta merge, #237, #242 and #255) is marked
-**pending** with its number. Related pages:
+It describes `main` at commit `9e1db9e` (12 December 2026). Work that is
+written but not merged (#266 and #267) is marked **pending** with its number. Related pages:
 [security-review.md](security-review.md) (route-level findings),
 [crypto.md](crypto.md) (what the server stores and checks),
 [architecture.md, 3a](architecture.md#3a-organizations-and-tenant-isolation)
@@ -93,7 +92,7 @@ the SDK and CLI) are built and signed by someone else, so for them the rest of
 this section holds.
 
 Partial mitigations: reproducible, signed releases and supply-chain checks
-(**pending**, #181 in #237) let a customer check the image they run; a browser
+(#181) let a customer check the image they run; a browser
 extension or desktop shell that pins bundle hashes would be needed to check
 the page itself.
 
@@ -195,12 +194,12 @@ do what section 5.2 describes, if they are also an organization admin in
 Drive. They are not, by default; giving the operator that role would make them
 one.
 
-Every panel action is in the audit log with actor `operator`. The operator is
-one shared token today, so the log cannot say which person acted
-(system-map.md, gaps); named operator accounts are **pending** in #228/#244.
+Every panel action is in the audit log under the named operator account that
+took it (#228/#244), each with two-factor sign-in and an append-only operator
+log. The old shared token only bootstraps the first account and signs nothing
+once one operator is active.
 The audit log is a table the operator's own server writes, so it records the
-honest operator, not a malicious one; the hash chain (**pending**, #169 in
-#237) makes later edits detectable once the head is published outside.
+honest operator, not a malicious one; the hash chain (#169) makes later edits detectable once the head is published outside.
 
 ## 5. Keycloak administrators
 
@@ -270,14 +269,14 @@ they type their old password once in their own browser.
 | Read everything of a **managed** member: sign in as them (`POST /core/v4/members/{id}/auth`, audited as `member.admin_sign_in`) | Read a **private** member's files. Unprivatizing needs the member's consent in their own browser |
 | Approve an SSO member's new device, which gives the admin the member's keys (5.2; audited, and the member is emailed) | Read files of people in other organizations, linked ones included, beyond what was shared with them |
 | Turn off backup passwords, so admin approval is the only way back in for SSO members | Exceed the operator's limits: pool, seats, the server's crypto profile floor (#259) |
-| Invite, disable, delete members; change roles and quotas | Make an outside address count as proven by inviting it and sending the link elsewhere (#255, **pending**) |
+| Invite, disable, delete members; change roles and quotas | Make an outside address count as proven by inviting it and sending the link elsewhere (closed by #255) |
 | Hold shared drives: their keys are encrypted to the admin who made them | |
 | Set sharing policy, public links on or off, watermark, SCIM token, two-factor requirement | |
 | Read the organization's audit log | |
 | Delete a shared drive with everything in it, for every member | |
 
 Leaving an organization ends the leaver's memberships of its shares, shared
-drives and (with #255, **pending**) calendars.
+drives and calendars (#255).
 
 ## 7. Removed member or leaver
 
@@ -303,7 +302,7 @@ What stops them is that they cannot get the ciphertext any more:
 | Office co-editing relay | Rights re-read every 30 seconds and before each edit (#261) |
 | Docs real-time relay | Rights and session re-read on open, every 30 seconds and before each update or event (RFC 0001) |
 | Chat | Leaver locked out of chat within a minute (#252) |
-| Shared calendars | Removed on leaving (#255, **pending**) and on unlinking organizations (#253) |
+| Shared calendars | Removed on leaving (#255) and on unlinking organizations (#253) |
 | A stolen backup, a storage leak, a malicious server | **Not closed.** Keys they kept still work on ciphertext from any of these |
 
 Moving or copying does not help: a copy keeps the node keys of everything it
@@ -367,7 +366,7 @@ automatic HTTPS redirects and does not set HSTS itself.
 ## 11. Multi-tenancy isolation layers
 
 From outermost to innermost. A layer marked **pending** is written and waiting
-in the beta merge (#237).
+in an open pull request.
 
 | # | Layer | What it stops | Where |
 |---|---|---|---|
@@ -377,10 +376,10 @@ in the beta merge (#237).
 | 4 | Per-handler access checks | Every route checks volume ownership, share membership or link session; cross-tenant IDs answer as not found | `perms` in `drive.go` and each handler; contract tests |
 | 5 | Reach rules | Key lookups, invitations, chat lookups and calendar shares only reach the same organization, linked organizations and their guests; sharing policy on both sides | `org_links.go`, `guests.go`, `userReachable` |
 | 6 | Tenant column | `users.tenant_id` and `volumes.tenant_id`, kept by database triggers; the request carries its tenant | migration 0008 |
-| 7 | Cross-organization route sweep | Calls every registered route as tenant A with tenant B's IDs and expects the not-found answer | **pending**, #185 in #237 |
-| 8 | Scope guard and Postgres row-level security | A query that forgets its tenant filter returns nothing | **pending**, #196 in #237 |
+| 7 | Cross-organization route sweep | Calls every registered route as tenant A with tenant B's IDs and expects the not-found answer | `isolation_sweep_test.go` (#185) |
+| 8 | Scope guard and Postgres row-level security | A query that forgets its tenant filter returns nothing | `scope.go` and migrations (#196) |
 | 9 | Per-tenant limits | Pool and seat limits per organization; per-tenant rate limit; relay memory caps | `ratelimit.go`, `members.go`, `officerelay` |
-| 10 | Per-tenant audit log and retention | Each organization reads only its own log | `audit.go`; hash chain **pending** (#169) |
+| 10 | Per-tenant audit log and retention | Each organization reads only its own log | `audit.go`; hash chain (#169) |
 | 11 | Chat reach | The shared Synapse asks Drive before invitations, direct messages and joins across organizations | **pending**, #266 |
 
 What is shared by every tenant and so is not isolated beyond layers 1 to 5:
@@ -410,8 +409,8 @@ Found and fixed (or fixed in an open pull request) in the reviews of that day:
 | Medium | Leavers kept chat sessions | Leaver | #252 | Merged |
 | Medium | Chat invitations and messages across organizations | Another tenant | #266 | Open |
 | Medium | Chat accounts with no Drive account kept their sessions | Leaver, SSO-only account | #266 | Open |
-| Medium | An admin could make an outside address count as proven through an invitation mailed elsewhere | Organization admin | #255 | Open |
-| Medium | Leavers kept colleagues' shared calendars | Leaver | #255 | Open |
+| Medium | An admin could make an outside address count as proven through an invitation mailed elsewhere | Organization admin | #255 | Merged |
+| Medium | Leavers kept colleagues' shared calendars | Leaver | #255 | Merged |
 | Medium | A copy could bring weaker keys into a CNSA volume; a password change could swap in a different key | Member, session thief | #267 | Open |
 | Low | Public-link watermark routes ignored the link's email restriction | Link holder | #253 | Merged |
 | Low | The office editor's linked-picture filter could be bypassed and freeze a tab | Co-editor | #261 | Merged |
@@ -431,13 +430,13 @@ New in this threat model (not yet fixed):
 |---|---|---|---|---|
 | 13.1 | Server-supplied public keys, no key transparency | Server can read future shares (3.2) | Key transparency log the clients already verify, plus an independent auditor; or fingerprint pinning in the web client | Large |
 | 13.2 | Admin device approval cannot be turned off | An org admin who also runs the realm can read any SSO member's files (5.2). Since #273 it is audited and the member is emailed | An organization setting to turn admin approval off (in progress); optionally a delay before the device activates | Small |
-| 13.3 | The web client is served by the server | Malicious server equals full access for web users (3.1) | Signed releases (#181), published bundle hashes, and a pinning shell or extension | Large |
+| 13.3 | The web client is served by the server | Malicious server equals full access for web users (3.1) | Published bundle hashes (signed releases are in since #181), and a pinning shell or extension | Large |
 | 13.4 | No re-keying on removal | Removed members keep the keys to new content under shared folders (7) | A "re-key share" action in the client: new share and node keys for the subtree, old ones dropped | Large, client work |
 | 13.5 | Rollback and forks undetected | Server can show stale or different state (3.3) | Signed, client-checked tree heads; out of reach without client changes | Large |
 | 13.6 | Shared chat server without reach checks on `main` | Cross-tenant chat contact | Merge #266 | Done in PR |
-| 13.7 | Tenant boundary enforced per handler on `main` | A handler bug can cross tenants (ciphertext only) | Merge #237 (sweep, scope guard, RLS); per-tenant block prefixes | Medium |
+| 13.7 | Tenants share one database and block store | A handler bug can cross tenants (ciphertext only). Since #237 the route sweep, scope guard and Postgres RLS back up the handler checks; SQLite has no RLS | Per-tenant block prefixes or keys | Medium |
 | 13.8 | Refresh-token reuse not detected | A stolen refresh token stays useful until the session ends (security-review.md, 7) | Reuse detection with a short grace period | Small |
-| 13.9 | One shared operator token | Audit log cannot name the operator | Named operator accounts (#228) | In PR |
+| 13.9 | One shared operator token | Audit log cannot name the operator | Named operator accounts (#228/#244) | Done |
 | 13.10 | Offline password guessing from a database copy | Weak passwords fall to whoever has a backup (3.4) | Minimum password strength at sign-up; encrypted backups; SSO with no backup password | Small to medium |
 | 13.11 | No body read timeout | Slow-body connections need the proxy (10) | `ReadTimeout` on JSON routes, per-route deadline on block bodies | Small |
 | 13.12 | ~~Docs relay keeps connections after rights change~~ | Fixed in #270 | | |

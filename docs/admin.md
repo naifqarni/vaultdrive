@@ -64,6 +64,54 @@ in as a user.
 Every action is written to the operator log with the operator who took it, and to the
 audit log (`audit_events`, actor `operator`), where the organization's admins see it.
 
+## Export and delete an organization
+
+For a hosted customer who leaves, an organization's row in **Organizations** has
+**Export data** and **Delete…**.
+
+**Export data** downloads one `organization-<id>-<date>.tar.gz` with everything the
+server keeps for the organization:
+
+- `tables/<table>.jsonl`: its rows, one JSON object per line (users, addresses, keys,
+  volumes, shares, links, revisions, blocks, calendars, contacts, the audit log, ...).
+  Bytes that are not text are `{"base64": "..."}`.
+- `blocks/<id>`: the encrypted blocks of its files, named by `blocks.id`.
+- `manifest.json`: the organization, the export time and schema version, row counts per
+  table, and every file with its size and SHA-256. `MissingBlocks` lists blocks that a row
+  names but the block store no longer has (an upload that never finished).
+
+Everything stays encrypted as the server holds it: files and names with the members'
+keys, the keys with the members' passwords. The server's own credentials (sessions, API
+and SCIM tokens, second factors, the identity provider's secret, join links) are left out.
+Treat the file as carefully as the data itself. The export is logged as
+`operator.org_export`.
+
+**Delete…** asks for the organization's name and a grace period (7 days unless you
+change it, at most 90). The organization is suspended at once, its owners are emailed the
+date, and the row shows **Deleting on <date>** with **Cancel deletion** and **Delete now**.
+Cancelling lifts the suspension, unless the organization was suspended before. When the
+period ends, the garbage collector's next run (`-gc-interval`) deletes the organization,
+its accounts and their data, and its realm in our single sign-on; the blocks become
+stray files that the same collector removes. A legal hold refuses the deletion, and one
+placed during the grace period stops it: the row then shows why, and the deletion is
+tried again on each run until the hold is released or you cancel. Each step is in the
+operator log and the audit log (`operator.org_delete_scheduled`,
+`operator.org_delete_cancelled`, `operator.org_delete`).
+
+## Email
+
+Every email the server sends for a user (invitations, sign-up and shared-link codes,
+activity digests, calendar invitations, deletion notices) goes through the mail outbox:
+it is stored first, sent in the background, and tried again with growing pauses (1, 5 and
+30 minutes, 2 and 6 hours) while the provider refuses it. The **Email** tab lists the
+outbox with each message's kind, recipient, subject, tries and the provider's last error,
+never its text (sign-up and shared-link codes are hidden from the subject too). A message given up after its last try stays as **Failed** for 7 days with
+its text, so you can **Send again** once the provider works, or **Discard** it; a failed
+code is not kept, since it has expired by then. A waiting
+message can be sent at once. Sent messages are listed, without their text, for 7 days.
+The summary line counts failed and waiting messages, and says when the server has no
+email set up (SMTP), in which case messages wait until it has.
+
 ## Creating an organization
 
 **Organizations, Create organization** makes a company's organization in one step: its
@@ -605,7 +653,7 @@ Scripts use the same API with an operator's API token, `Authorization: Bearer vd
 
 | Route | What it does |
 |---|---|
-| `GET /api/overview` | Counts: users, suspended, organizations, sessions, used and allotted bytes, sign-up mode, invitations. |
+| `GET /api/overview` | Counts: users, suspended, organizations, sessions, used and allotted bytes, sign-up mode, invitations, and `Mail` (waiting, sent, failed) with `MailConfigured`. |
 | `GET /api/users?q=&offset=` | 50 users per page, newest first. |
 | `PUT /api/users/{id}/quota` | `{"MaxSpace": bytes}` |
 | `POST /api/users/{id}/suspend`, `.../unsuspend` | |
@@ -613,10 +661,16 @@ Scripts use the same API with an operator's API token, `Authorization: Bearer vd
 | `GET /api/organizations?q=&offset=` | 50 organizations per page. |
 | `PUT /api/organizations/{id}/limits` | `{"MaxSpace": bytes, "MaxMembers": n}`; 0 means the server's default. |
 | `POST /api/organizations/{id}/suspend`, `.../unsuspend` | Suspends, or unsuspends, every account of the organization. |
-| `DELETE /api/organizations/{id}?confirm=<name>` | Deletes the organization with all of its accounts and their data. `confirm` is its name, or its ID while it has none. |
+| `DELETE /api/organizations/{id}?confirm=<name>` | Deletes the organization with all of its accounts and their data, now. `confirm` is its name, or its ID while it has none. |
+| `POST /api/organizations/{id}/deletion` | `{"Confirm": "<name>", "GraceDays": 7}`: suspends the organization and deletes it when the grace period (1 to 90 days) ends; answers `DeleteTime`. The organization list shows `DeleteTime`, `DeleteBy` and `DeleteError`. |
+| `DELETE /api/organizations/{id}/deletion` | Cancels a scheduled deletion. |
+| `GET /api/organizations/{id}/export` | The organization's export, a `.tar.gz` (see [Export and delete an organization](#export-and-delete-an-organization)). |
 | `GET /api/organizations/{id}/sso` | The organization's identity provider, without its secret, and the redirect URI to register. |
 | `PUT /api/organizations/{id}/sso` | `{"Domain", "Issuer", "ClientID", "ClientSecret", "Enabled", "Required", "MatchBy", "RealmDomains"}`; an empty secret keeps the stored one, and `Required` left out keeps the stored policy. `MatchBy` is `domain` (the default) or `realm`, which takes `RealmDomains` instead of `Domain` and signs in only on the organization's own web address. |
 | `DELETE /api/organizations/{id}/sso` | Removes the provider. |
+| `GET /api/mail?state=&q=&offset=` | The mail outbox, 50 messages per page, newest first, with `Counts` per state and `MailConfigured`. `state` is `waiting`, `sent` or `failed`; `q` is part of a recipient. |
+| `POST /api/mail/{id}/retry` | Sends a failed or waiting message now, with a fresh set of tries; answers `{Sent, LastError}`. |
+| `DELETE /api/mail/{id}` | Discards a message. |
 | `GET /api/organizations/{id}/domain` | The organization's web address, its hosts, its DNS check and, once verified, its certificate (`?certificate=0` skips the TLS check). |
 | `PUT /api/organizations/{id}/domain` | `{"Domain": "acme.ranlab.dev"}`; an address under the server's own domain is checked at once. |
 | `POST /api/organizations/{id}/domain/check`, `DELETE /api/organizations/{id}/domain` | Checks the DNS now; removes the address. |

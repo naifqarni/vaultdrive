@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"errors"
 	"net/http"
+	"slices"
 
 	"github.com/ProtonMail/gopenpgp/v2/crypto"
 )
@@ -22,8 +23,8 @@ import (
 //     on this server is token-based, so it is refused with a pointer to the
 //     token-based route.
 //
-// No signed key list is stored (there is no key transparency log), so the
-// SignedKeyList each request carries is accepted and not kept.
+// Each of them carries the address's new signed key list, which is checked
+// and kept with the change (signed_key_lists.go).
 func (s *Server) addressKeyMaintenanceRoutes() {
 	s.handle("PUT /core/v4/keys/address/active", true, s.updateActiveAddressKeys)
 	s.handle("POST /core/v4/keys/migrate", true, s.migrateAddressKeys)
@@ -73,15 +74,6 @@ func sameKey(armoredPrivate, storedPublic string) error {
 	}
 	if k.GetFingerprint() != pub.GetFingerprint() {
 		return errf(http.StatusUnprocessableEntity, codeInvalidValue, "The private key does not match the stored key")
-	}
-	return nil
-}
-
-type signedKeyList struct{ Data, Signature string }
-
-func (l *signedKeyList) check() error {
-	if l == nil || l.Data == "" || l.Signature == "" {
-		return errf(http.StatusUnprocessableEntity, codeInvalidRequirements, "A signed key list is required")
 	}
 	return nil
 }
@@ -150,7 +142,7 @@ func (s *Server) updateActiveAddressKeys(c *ctx) (J, error) {
 				return err
 			}
 		}
-		return nil
+		return s.requireSKL(tx, req.AddressID, req.SignedKeyList)
 	})
 	if err != nil {
 		return nil, err
@@ -167,7 +159,7 @@ func (s *Server) reactivateAddressKey(c *ctx) (J, error) {
 		return nil, err
 	}
 	keyID := c.r.PathValue("keyID")
-	_, pub, err := s.ownAddressKey(c.userID, keyID)
+	addressID, pub, err := s.ownAddressKey(c.userID, keyID)
 	if err != nil {
 		return nil, err
 	}
@@ -185,8 +177,10 @@ func (s *Server) reactivateAddressKey(c *ctx) (J, error) {
 			req.PrivateKey, req.Token, req.Signature, keyID); err != nil {
 			return err
 		}
-		_, err := tx.Exec(`DELETE FROM inactive_address_keys WHERE key_id=?`, keyID)
-		return err
+		if _, err := tx.Exec(`DELETE FROM inactive_address_keys WHERE key_id=?`, keyID); err != nil {
+			return err
+		}
+		return s.requireSKL(tx, addressID, req.SignedKeyList)
 	})
 	if err != nil {
 		return nil, err
@@ -208,6 +202,7 @@ func (s *Server) migrateAddressKeys(c *ctx) (J, error) {
 		return nil, errf(http.StatusUnprocessableEntity, codeInvalidRequirements, "No keys to migrate")
 	}
 	seen := map[string]bool{}
+	var addresses []string
 	for _, k := range req.AddressKeys {
 		if seen[k.ID] {
 			return nil, errf(http.StatusUnprocessableEntity, codeInvalidRequirements, "A key is listed twice")
@@ -217,8 +212,8 @@ func (s *Server) migrateAddressKeys(c *ctx) (J, error) {
 		if err != nil {
 			return nil, err
 		}
-		if err := req.SignedKeyLists[addressID].check(); err != nil {
-			return nil, err
+		if !slices.Contains(addresses, addressID) {
+			addresses = append(addresses, addressID)
 		}
 		if k.Token == "" || k.Signature == "" {
 			return nil, errf(http.StatusUnprocessableEntity, codeInvalidRequirements, "Address keys need a token and a signature")
@@ -231,6 +226,11 @@ func (s *Server) migrateAddressKeys(c *ctx) (J, error) {
 		for _, k := range req.AddressKeys {
 			if _, err := tx.Exec(`UPDATE address_keys SET private_key=?, token=?, signature=? WHERE id=?`,
 				k.PrivateKey, k.Token, k.Signature, k.ID); err != nil {
+				return err
+			}
+		}
+		for _, addressID := range addresses {
+			if err := s.migrationSKL(tx, addressID, req.SignedKeyLists[addressID]); err != nil {
 				return err
 			}
 		}
