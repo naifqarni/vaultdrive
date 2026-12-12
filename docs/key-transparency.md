@@ -8,8 +8,9 @@ signed lists go into a Merkle tree, and each tree root (an epoch) is published
 inside a publicly trusted TLS certificate, so it ends up in the public
 Certificate Transparency logs where the server cannot rewrite it.
 
-vaultdrive builds this in phases. **Phase 1, signed key lists, is done.**
-Epochs are not run yet, and the web clients keep KT switched off.
+vaultdrive builds this in phases. **Phases 1 to 3 (signed key lists, epochs
+and proofs, epoch certificates) are done.** The web clients still keep KT
+switched off until the client patch (phase 4).
 
 ## What the web client needs
 
@@ -152,7 +153,8 @@ Routes (signed in):
 An epoch has `EpochID`, `TreeHash`, `ChainHash`, `PrevChainHash`,
 `ClaimedTime` (milliseconds: the web client reads it as a Date value),
 `CertificateTime` (seconds, as written in the certificate name), and
-`Certificate`, `CertificateIssuer` and `Domain`, empty until phase 3. An
+`Certificate`, `CertificateIssuer` and `Domain`, empty without a KT domain
+(phase 3). An
 unknown epoch is 422 with code 2501 (the clients treat 422 as a stale epoch
 and start over).
 
@@ -177,14 +179,68 @@ are the way to retire an address properly. Lists of an address that another
 spelling holds stay waiting, and each epoch logs them.
 
 Not yet: obsolescence tokens for disabled and deleted addresses (a deleted
-address's leaves stay, and no list is served for it), and the certificates
-that tie each epoch to a public CT log.
+address's leaves stay, and no list is served for it).
+
+## Phase 3: epoch certificates (`internal/server/kt_certs.go`)
+
+With `VAULTDRIVE_KT_DOMAIN` set (for example `kt.example.com`), every epoch
+gets a publicly trusted certificate before it is published, so that it lands
+in the public Certificate Transparency logs. The certificate names the epoch
+twice: a short name `<EpochID>.<KT domain>` (the common name) and the one the
+clients check,
+`<ChainHash[0:32]>.<ChainHash[32:64]>.<CertificateTime>.<EpochID>.1.<KT domain>`.
+
+How it is got:
+
+- ACME with HTTP-01, from Let's Encrypt by default or ZeroSSL
+  (`VAULTDRIVE_KT_ACME_ISSUER`, with an external account binding), or any
+  directory (`VAULTDRIVE_KT_ACME_DIRECTORY`, such as Let's Encrypt's staging
+  one while testing). The account key is a persistent server secret
+  (`kt-acme-account-key`).
+- The operator points a wildcard DNS record (`*.kt.example.com`) at the
+  server, and port 80 for those names at it (a proxy that redirects to HTTPS
+  works too: the authority follows the redirect). The server answers
+  `/.well-known/acme-challenge/<token>` for hosts under the KT domain only,
+  from `kt_acme_challenges`, so any replica can answer; the rows go once the
+  certificate is issued and are refused after 15 minutes.
+- The certificate's private key is thrown away: the certificate is only
+  published, never served for TLS. The server checks that it holds exactly
+  the two names asked for and its own key, and that its issuer's
+  certificate comes with it (the clients check the SCTs against it).
+- `ClaimedTime` is when the certificate was got (at least its notBefore),
+  since the clients check the chain at that time.
+- An epoch is written with its certificate or not at all. If the authority
+  fails, nothing is written and the next try waits longer each time (1
+  minute, doubling, up to an hour). New lists keep waiting meanwhile.
+- Replicas sharing a database take a lease (`kt_lease`, 20 minutes,
+  renewed just before the certificate is asked for) to make an epoch, so
+  that only one asks for a certificate; the transaction that writes the
+  epoch checks that the lease is still this server's.
+- Every certificate asked for is recorded first (`kt_issued`), so it counts
+  against the weekly limit even if the server stops before storing it, and
+  a retry of the same epoch and tree within the hour uses it again rather
+  than asking for another.
+- The epoch's new holders of canonical addresses (`kt_identities`) are
+  written before the certificate is asked for, so an address made meanwhile
+  with the same canonical form is refused rather than shut out of the tree.
+- What users do while the certificate is being got does not undo the epoch:
+  a list whose address is deleted meanwhile keeps its leaf, as a deleted
+  address's leaves always do. Otherwise anyone could make the server burn
+  certificates by deleting an address at the right moment.
+- The answers to the authority's challenges do not count against the
+  anonymous rate limit; only requests for unknown tokens do.
+
+Let's Encrypt allows 50 certificates per registered domain a week. At one
+epoch every 8 hours that is 21. The server stops asking at 30 in 7 days, to
+leave room for the domain's other certificates; a KT domain under a
+registered domain with many other certificates should get its own.
+
+Epochs made before a KT domain was set keep no certificate. Set the domain
+before turning on the client patch.
 
 ## Next phases
 
-1. **Epoch certificates.** ACME DNS-01 (or HTTP-01 with wildcard DNS) under a
-   KT domain, every 8 hours, with ZeroSSL as an alternative issuer.
-   Obsolescence tokens for disabled and deleted addresses.
+1. **Obsolescence tokens** for disabled and deleted addresses.
 2. **Client patch and flags.** `web/scripts/key-transparency.mjs`, the feature
    flags and `MailSettings.KT`, and e2e flows including a tampering test.
 3. **Monitor, docs and review.** A `kt-monitor` that follows the CT logs for

@@ -166,21 +166,14 @@ curl -sI https://drive.acme.<our domain>
 
 It should answer 200. The organization's row then shows **Custom domain: Verified**.
 
-### 3.3 Set the watermark (if the customer wants one)
+### 3.3 The watermark is the customer's
 
-In the organization's row, under **Watermark**:
-
-- turn it **On** and set the text with placeholders: `{email}`, `{name}`, `{date}`,
-  `{time}`, `{ip}`, `{file}`;
-- set the opacity, and where it applies: preview, download, print;
-- choose whether the drive's owner sees it too;
-- tick **Locked** so that shares cannot turn it off.
-
-This is the same policy the customer's administrators set in the web app. The change is
-recorded in their audit log as `operator.org_watermark`. What a watermark can and cannot do
+The watermark is set by the organization's own administrators, in the web app
+(**Settings → Organization → Watermark**), not from this panel: on or off, its text, where it
+applies, and **Locked** so that shares cannot turn it off. What a watermark can and cannot do
 is in [watermark.md](../watermark.md): it deters and traces, but it does not enforce.
 
-![An organization's row: our sign-in, single sign-on, custom domain and a locked watermark](img/operator-org-row.png)
+![An organization's row: our sign-in, single sign-on and custom domain](img/operator-org-row.png)
 
 ### 3.4 Hand over
 

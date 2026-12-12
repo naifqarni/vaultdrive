@@ -64,6 +64,13 @@ type Config struct {
 	// be on a private network, for a Nextcloud on the same LAN.
 	NextcloudURL          string
 	NextcloudAllowPrivate bool
+	// KTDomain turns on key transparency epoch certificates: each epoch
+	// gets a publicly trusted certificate under this domain over ACME
+	// (kt_certs.go, docs/key-transparency.md). Empty leaves epochs without
+	// certificates, which the clients cannot verify.
+	KTDomain string
+	// KTACME says where and how the certificates are got.
+	KTACME KTACMEConfig
 	// OIDCAllowPrivate lets an organization's administrator set an identity
 	// provider on a private network or this machine. Without it, only a
 	// provider the operator set may be at such an address (oidc.go).
@@ -243,6 +250,8 @@ type Server struct {
 	m          *metrics
 	// kt holds the key transparency VRF key and trees (kt_epochs.go).
 	kt ktState
+	// ktCerts gets epoch certificates; nil without a KT domain (kt_certs.go).
+	ktCerts *ktCerts
 	// oidc caches identity providers' metadata (oidc.go).
 	oidc oidcCache
 	// lic caches the installed licenses (license.go).
@@ -384,6 +393,9 @@ func New(cfg Config, st *store.Store) (*Server, error) {
 	if _, err := s.ktVRF(); err != nil {
 		return nil, err
 	}
+	if s.ktCerts, err = newKTCerts(s, cfg.KTDomain, cfg.KTACME); err != nil {
+		return nil, err
+	}
 	n := cfg.MaxBlockBuffers
 	if n <= 0 {
 		n = defaultBlockBuffers
@@ -434,6 +446,11 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
 		s.log.Error("handler panic", "request_id", requestID(r), "method", r.Method, "path", r.URL.Path, "panic", p, "stack", string(debug.Stack()))
 		writeJSON(w, http.StatusInternalServerError, J{"Code": 0, "Error": "Internal error"})
 	}()
+	// The certificate authority checking that this server holds a name
+	// under the KT domain (kt_certs.go).
+	if s.ktCerts != nil && s.ktCerts.serveChallenge(w, r) {
+		return
+	}
 	// Web clients reach the API under /api; native clients use the root.
 	if strings.HasPrefix(r.URL.Path, "/api/") {
 		r.URL.Path = strings.TrimPrefix(r.URL.Path, "/api")

@@ -60,7 +60,7 @@ The inventory is one route list per client in `docs/inventory/<client>-api.txt`,
 | Kind | Routes | Contract-tested | Refused on purpose |
 |---|---:|---:|---:|
 | Extensions on the client API (chat, activity, favorites, SCIM, SSO, ...) | 155 | 154 (99%) | 1 |
-| Operator console API (admin port) | 64 | 64 (100%) | 0 |
+| Operator console API (admin port) | 62 | 62 (100%) | 0 |
 <!-- coverage:end -->
 
 The full per-route list is in [docs/inventory/coverage.md](docs/inventory/coverage.md). What the columns mean:

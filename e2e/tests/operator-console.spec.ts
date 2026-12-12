@@ -9,7 +9,7 @@
  *      when the server has our single sign-on (VAULTDRIVE_KEYCLOAK_*), an email domain: the
  *      organization comes with its realm in Keycloak, and the dialog shows the realm
  *      administrator's temporary password once. On its page the operator syncs the realm,
- *      sets the organization's watermark, and deletes the realm and the organization;
+ *      sees no watermark panel (the organization sets its own), and deletes the realm and the organization;
  *   c2. Operators: a new API token is shown once and works;
  *   d. the operator log lists what was done, and the operator signs out.
  *
@@ -188,7 +188,7 @@ test('b. Users: quota, suspend and unsuspend', async () => {
     expect(await driveSignIn(), 'the user cannot sign in after the suspension was lifted').toBe('');
 });
 
-test('c. Organizations: create with a web address and our sign-in, watermark, delete', async () => {
+test('c. Organizations: create with a web address and our sign-in, no watermark, delete', async () => {
     await tab('Organizations').click();
     await page.locator('#top-actions').getByRole('button', { name: /Create organization/ }).click();
     const form = page.locator('#dialog form');
@@ -229,14 +229,8 @@ test('c. Organizations: create with a web address and our sign-in, watermark, de
         await expect(signin).toContainText('Synced: 0 deactivated');
     }
 
-    const wm = card('Watermark');
-    await expect(wm.locator('.chip')).toHaveText('Off');
-    await expect(wm.getByLabel('Text', { exact: true })).toHaveValue(/\{email\}/);
-    await wm.getByLabel('Text', { exact: true }).fill('Confidential {email}');
-    await wm.getByLabel('Watermark on').check();
-    await wm.getByRole('button', { name: 'Save' }).click();
-    await expect(wm.locator('.chip')).toHaveText('On');
-    await expect(wm.getByLabel('Text', { exact: true })).toHaveValue('Confidential {email}');
+    // The watermark is the organization's own setting: the operator has no panel for it.
+    await expect(page.locator('#page')).not.toContainText('Watermark');
     await page.screenshot({ path: 'results/operator-console-org.png', fullPage: true });
 
     if (keycloakURL) {

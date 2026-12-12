@@ -1,11 +1,13 @@
 // The "Overview" page of an organization's settings: the first page its administrators see.
-// It answers three questions at a glance, from one read of GET /core/v4/organizations/overview
+// It answers these questions at a glance, from one read of GET /core/v4/organizations/overview
 // (internal/server/org_overview.go):
 //
+//   - What does the organization have? Its plan, and the license that covers it.
 //   - How full is the organization? Seats and the storage pool, with what is assigned.
 //   - How well are its accounts protected? Two-factor sign-in and recovery, with reminders.
 //   - What is left to set up? A checklist that links to the page where each step is done,
 //     and says whom to ask for the steps only the server's operator can start.
+//   - What does it enforce? Each policy as it stands, with a link to the page that sets it.
 //
 // web/scripts/org-overview.mjs adds the page to the Account app, with overview.ts next to it.
 // Everything here lays out with logical properties, so it reads the same in Arabic.
@@ -19,6 +21,7 @@ import { useNotifications } from '@proton/app-context/useNotifications';
 import { Button } from '@proton/atoms/Button/Button';
 import { ButtonLike } from '@proton/atoms/Button/ButtonLike';
 import { CircleLoader } from '@proton/atoms/CircleLoader/CircleLoader';
+import { Badge } from '@proton/components/components/badge/Badge';
 import { useConfirmActionModal } from '@proton/components/components/confirmActionModal/ConfirmActionModal';
 import SettingsLink from '@proton/components/components/link/SettingsLink';
 import Meter from '@proton/components/components/progress/Meter';
@@ -42,6 +45,7 @@ import {
     percent,
     readiness,
     steps,
+    subscriptionState,
 } from './overview';
 
 const locale = () => (typeof document !== 'undefined' && document.documentElement.lang) || undefined;
@@ -91,6 +95,62 @@ const StateIcon = ({ state }: { state: StepState }) => {
             return <IcCircle className="color-weak shrink-0" size={5} alt={c('vd:OrgOverview').t`To do`} />;
     }
 };
+
+const dateText = (unix: number) =>
+    new Intl.DateTimeFormat(locale(), { year: 'numeric', month: 'long', day: 'numeric' }).format(new Date(unix * 1000));
+
+const SubBadge = ({ o }: { o: Overview }) => {
+    const st = subscriptionState(o.Subscription?.License);
+    const [type, text] =
+        st === 'read_only'
+            ? (['error', c('vd:OrgOverview').t`Expired: read-only`] as const)
+            : st === 'grace'
+              ? (['warning', c('vd:OrgOverview').t`Expired: renew soon`] as const)
+              : st === 'ending'
+                ? (['warning', c('vd:OrgOverview').t`Ending soon`] as const)
+                : (['success', c('vd:OrgOverview').t`Active`] as const);
+    return (
+        <Badge type={type} className="" data-testid="org-overview-subscription-state" data-state={st}>
+            {text}
+        </Badge>
+    );
+};
+
+// One line of a list: what it is, where it stands, and where to change it.
+const Row = ({
+    label,
+    value,
+    path,
+    action,
+    testId,
+    first,
+}: {
+    label: string;
+    value: ReactNode;
+    path?: string;
+    action?: string;
+    testId: string;
+    first?: boolean;
+}) => (
+    <li className={`flex flex-nowrap items-center gap-3 p-4 ${first ? '' : 'border-top border-weak'}`} data-testid={testId}>
+        <div className="flex-1 min-w-0">
+            <div className="text-semibold">{label}</div>
+            <div className="color-weak text-sm text-break">{value}</div>
+        </div>
+        {path && action && (
+            <ButtonLike as={SettingsLink} path={path} size="small" shape="outline" className="shrink-0">
+                {action}
+            </ButtonLike>
+        )}
+    </li>
+);
+
+const twoFactorName = (r: number) =>
+    r === 2
+        ? c('vd:OrgOverview').t`Required of everyone`
+        : r === 1
+          ? c('vd:OrgOverview').t`Required of administrators`
+          : c('vd:OrgOverview').t`Not required`;
 
 const policyName = (p: number) =>
     p === 2
@@ -398,6 +458,56 @@ const OrgOverviewPage = (_: { app: APP_NAMES }) => {
                 </div>
             </SettingsSectionWide>
 
+            {o.Subscription && (
+                <SettingsSectionWide>
+                    <div className="flex flex-nowrap items-baseline justify-space-between gap-2 mb-2">
+                        <h2 className="text-bold text-xl m-0">{c('vd:OrgOverview').t`Subscription`}</h2>
+                        <SubBadge o={o} />
+                    </div>
+                    <ul className="unstyled m-0 border border-weak rounded-xl" data-testid="org-overview-subscription">
+                        <Row
+                            first
+                            testId="org-overview-subscription-plan"
+                            label={c('vd:OrgOverview').t`Plan`}
+                            value={o.Subscription.Title || o.Subscription.Plan}
+                        />
+                        <Row
+                            testId="org-overview-subscription-seats"
+                            label={c('vd:OrgOverview').t`Seats`}
+                            value={c('vd:OrgOverview').t`${seatsUsed} of ${seatsMax} in use`}
+                            path="/users-addresses"
+                            action={c('vd:OrgOverview').t`Manage users`}
+                        />
+                        <Row
+                            testId="org-overview-subscription-storage"
+                            label={c('vd:OrgOverview').t`Storage`}
+                            value={c('vd:OrgOverview').t`${maxSpace} for the organization, ${usedSpace} used`}
+                        />
+                        {o.Subscription.License && (
+                            <Row
+                                testId="org-overview-subscription-license"
+                                label={c('vd:OrgOverview').t`License`}
+                                value={
+                                    o.Subscription.License.Expires > 0
+                                        ? (() => {
+                                              const end = dateText(o.Subscription.License.Expires);
+                                              return subscriptionState(o.Subscription.License) === 'read_only' ||
+                                                  subscriptionState(o.Subscription.License) === 'grace'
+                                                  ? c('vd:OrgOverview').t`Ended on ${end}`
+                                                  : c('vd:OrgOverview').t`Renews or ends on ${end}`;
+                                          })()
+                                        : c('vd:OrgOverview').t`No end date`
+                                }
+                            />
+                        )}
+                    </ul>
+                    <p className="color-weak text-sm mt-2 mb-0">
+                        {c('vd:OrgOverview')
+                            .t`To add seats or storage, or to renew, contact your provider: they manage your subscription.`}
+                    </p>
+                </SettingsSectionWide>
+            )}
+
             <SettingsSectionWide>
                 <div className="flex flex-nowrap items-baseline justify-space-between gap-2 mb-2">
                     <h2 className="text-bold text-xl m-0">{c('vd:OrgOverview').t`Setup`}</h2>
@@ -456,6 +566,61 @@ const OrgOverviewPage = (_: { app: APP_NAMES }) => {
                             </li>
                         );
                     })}
+                </ul>
+            </SettingsSectionWide>
+
+            <SettingsSectionWide>
+                <h2 className="text-bold text-xl mb-2">{c('vd:OrgOverview').t`Policies`}</h2>
+                <SettingsParagraph>
+                    {c('vd:OrgOverview')
+                        .t`What your organization enforces on everyone in it. Only its administrators can change these.`}
+                </SettingsParagraph>
+                <ul className="unstyled m-0 border border-weak rounded-xl" data-testid="org-overview-policies">
+                    <Row
+                        first
+                        testId="org-overview-policy-2fa"
+                        label={c('vd:OrgOverview').t`Two-factor sign-in`}
+                        value={twoFactorName(o.Security.TwoFactorRequired)}
+                        path="/authentication-security"
+                        action={c('vd:OrgOverview').t`Change`}
+                    />
+                    {o.SSO.Available && (
+                        <Row
+                            testId="org-overview-policy-sso"
+                            label={c('vd:OrgOverview').t`Single sign-on`}
+                            value={
+                                o.SSO.Required
+                                    ? c('vd:OrgOverview').t`Required: everyone signs in with your identity provider`
+                                    : o.SSO.Enabled
+                                      ? c('vd:OrgOverview').t`On, not required`
+                                      : c('vd:OrgOverview').t`Off`
+                            }
+                            path="/single-sign-on"
+                            action={c('vd:OrgOverview').t`Change`}
+                        />
+                    )}
+                    <Row
+                        testId="org-overview-policy-sharing"
+                        label={c('vd:OrgOverview').t`Sharing outside the organization`}
+                        value={policyName(o.Sharing.Policy)}
+                        path="/outside-sharing"
+                        action={c('vd:OrgOverview').t`Change`}
+                    />
+                    {o.Policies && (
+                        <Row
+                            testId="org-overview-policy-watermark"
+                            label={c('vd:OrgOverview').t`Watermark`}
+                            value={
+                                !o.Policies.Watermark.Enabled
+                                    ? c('vd:OrgOverview').t`Off`
+                                    : o.Policies.Watermark.Locked
+                                      ? c('vd:OrgOverview').t`On for every file, shares cannot turn it off`
+                                      : c('vd:OrgOverview').t`On for every file`
+                            }
+                            path="/watermark"
+                            action={c('vd:OrgOverview').t`Change`}
+                        />
+                    )}
                 </ul>
             </SettingsSectionWide>
 
