@@ -284,6 +284,13 @@ func TestAuditRetentionKeepsChainIntact(t *testing.T) {
 	if audit != 4+1+2 {
 		t.Errorf("pruned %d", audit)
 	}
+	// Retention records itself in each chain it trimmed: one event more.
+	lastOf := func(o org) int64 {
+		if o.firstSeq > 1 {
+			return 8
+		}
+		return 7
+	}
 	check := func(when string) {
 		t.Helper()
 		for id, o := range orgs {
@@ -291,10 +298,10 @@ func TestAuditRetentionKeepsChainIntact(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if !intact || first != o.firstSeq || last != 7 {
-				t.Errorf("%s, %s: intact %v, events %d to %d (%s); want %d to 7", when, id, intact, first, last, problem, o.firstSeq)
+			if !intact || first != o.firstSeq || last != lastOf(o) {
+				t.Errorf("%s, %s: intact %v, events %d to %d (%s); want %d to %d", when, id, intact, first, last, problem, o.firstSeq, lastOf(o))
 			}
-			if n := countRows(t, st, `SELECT COUNT(*) FROM audit_events WHERE tenant_id=?`, id); int64(n) != 8-o.firstSeq {
+			if n := countRows(t, st, `SELECT COUNT(*) FROM audit_events WHERE tenant_id=?`, id); int64(n) != lastOf(o)+1-o.firstSeq {
 				t.Errorf("%s, %s: %d events left", when, id, n)
 			}
 		}
@@ -309,7 +316,7 @@ func TestAuditRetentionKeepsChainIntact(t *testing.T) {
 		if err := srv.AppendAuditAt(id, now.Unix(), "organization.test"); err != nil {
 			t.Fatal(err)
 		}
-		if intact, _, last, problem, _ := srv.VerifyAuditChain(id); !intact || last != 8 {
+		if intact, _, last, problem, _ := srv.VerifyAuditChain(id); !intact || last != lastOf(orgs[id])+1 {
 			t.Errorf("%s after a new event: %v %d %s", id, intact, last, problem)
 		}
 	}

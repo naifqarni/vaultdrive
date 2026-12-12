@@ -96,6 +96,12 @@ Types: *bool* is `true` or `false` (also `1`, `0`); *duration* is a Go duration 
 | `VAULTDRIVE_DRAFT_TTL` | `-draft-ttl` | `3h` | *duration.* Delete an unfinished upload after this long without block activity. |
 | `VAULTDRIVE_GC_INTERVAL` | `-gc-interval` | `10m` | *duration.* How often abandoned drafts and orphan blocks are cleaned up and retention is applied. `0` turns it off. |
 | `VAULTDRIVE_AUDIT_RETENTION` | `-audit-retention` | `8760h` (1 year) | *duration.* Keep audit events (the admin panel's Audit log) this long. Negative keeps them forever. Applied by the clean-up run. |
+| `VAULTDRIVE_AUDIT_SIGNING_KEY` | `-audit-signing-key` | `DATA/audit-signing.key`, made on first start | PEM Ed25519 key that signs each organization's audit log. Keep it off the database host and out of database backups, and carry it to a restored server ([audit-integrity.md](audit-integrity.md)). |
+| `VAULTDRIVE_AUDIT_TRUSTED_KEYS` | `-audit-trusted-keys` | none | More base64 public keys whose audit signatures still verify, such as the key before a rotation. |
+| `VAULTDRIVE_AUDIT_ACCEPT_NEW_KEY` | `-audit-accept-new-key` | `false` | Make a new signing key although the database holds logs signed by another one. Without it such a server refuses to start. |
+| `VAULTDRIVE_AUDIT_ADOPT` | `-audit-adopt` | `false` | Adopt audit logs whose start is not signed (retention from before signing) after this server already adopted once, for a database restored from before the upgrade. |
+| `VAULTDRIVE_AUDIT_ACCEPT_ROLLBACK` | none | none | `TENANT:SEQ:HASH12`, as the server's log names it: accept that an organization's audit log went back to an older state after a restore or crash. The acceptance is recorded in the log. |
+| `VAULTDRIVE_AUDIT_CHECKPOINT_INTERVAL` | `-audit-checkpoint-interval` | `1h` | *duration.* How often each organization's signed audit head is kept as a checkpoint. |
 | `VAULTDRIVE_ACTIVITY_RETENTION` | `-activity-retention` | `8760h` | *duration.* Keep Drive's Activity entries this long. Negative keeps them forever. |
 
 ## Email

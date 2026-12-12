@@ -247,7 +247,12 @@ var userColumns = map[string]string{
 // userColumnsIgnored are columns with a checked name that never hold an id
 // of the deleted account's (or hold ids that are not the account's to delete).
 var userColumnsIgnored = map[string]bool{
-	"org_members.user_id": true, // refused below
+	// The ids of the keys that sign the audit log (audit_sign.go).
+	"audit_chain_heads.key_id":        true,
+	"audit_chain_heads.anchor_key_id": true,
+	"audit_checkpoints.key_id":        true,
+	"audit_signing_key.key_id":        true,
+	"org_members.user_id":             true, // refused below
 	// A hold on the account refuses the delete (org_holds.go); the hold
 	// itself stays in the organization's list.
 	"legal_holds.member_user_id": true,

@@ -40,11 +40,16 @@ const usage = `Usage:
                          [-admin-addr ADDR] [-license-public-key KEYS] [-license-file FILE]
                          [-backup-dir DIR] [-backup-interval DURATION]
                          [-backup-keep N] [-backup-keep-weekly N]
+                         [-audit-signing-key FILE] [-audit-trusted-keys KEYS] [-audit-accept-new-key]
+                         [-audit-adopt] [-audit-checkpoint-interval DURATION]
   vaultdrive user add    [-config FILE] [-data DIR] [-db URL] -name NAME -email EMAIL [-quota-gb N]
   vaultdrive user disable-2fa [-config FILE] [-data DIR] [-db URL] -name NAME
   vaultdrive user 2fa-grace [-config FILE] [-data DIR] [-db URL] -name NAME
   vaultdrive user delete [-config FILE] [-data DIR] [-db URL] -name NAME
   vaultdrive user prune  [-config FILE] [-data DIR] [-db URL] -prefix PREFIX [-older-than DURATION]
+  vaultdrive audit verify [-config FILE] [-data DIR] [-db URL] [-org ID] [-checkpoint FILE]...
+  vaultdrive audit verify -file EXPORT.jsonl -pubkey KEY [-checkpoint FILE]...
+  vaultdrive audit pubkey [-config FILE] [-data DIR] [-audit-signing-key FILE]
   vaultdrive operator add|reset|disable|enable [-config FILE] [-data DIR] [-db URL] -name NAME
   vaultdrive operator list|verify-log [-config FILE] [-data DIR] [-db URL]
   vaultdrive blocks sync [-config FILE] [-data DIR] [-db URL] [-blocks URL] -blocks-mirror URL
@@ -105,6 +110,10 @@ active the token no longer signs in. See docs/admin.md.
 
 "user add" reads the password from the VAULTDRIVE_PASSWORD environment
 variable, or from standard input when it is not set.
+
+"audit verify" checks the tamper-evident audit log: every organization's
+hash chain, its signatures and the checkpoints given with -checkpoint, and
+exits 1 if anything was changed. See docs/audit-integrity.md.
 `
 
 func main() {
@@ -126,6 +135,10 @@ func main() {
 		err = userDelete(os.Args[3:])
 	case os.Args[1] == "user" && len(os.Args) > 2 && os.Args[2] == "prune":
 		err = userPrune(os.Args[3:])
+	case os.Args[1] == "audit" && len(os.Args) > 2 && os.Args[2] == "verify":
+		err = auditVerify(os.Args[3:], os.Stdout)
+	case os.Args[1] == "audit" && len(os.Args) > 2 && os.Args[2] == "pubkey":
+		err = auditPubkey(os.Args[3:], os.Stdout)
 	case os.Args[1] == "operator":
 		err = operatorCmd(os.Args[2:], os.Stdout)
 	case os.Args[1] == "blocks" && len(os.Args) > 2 && os.Args[2] == "sync":
@@ -176,6 +189,11 @@ func serve(args []string) error {
 	maxDepth := fs.Int("max-folder-depth", int(envInt("VAULTDRIVE_MAX_FOLDER_DEPTH", 0)), "deepest a file or folder may be nested (env VAULTDRIVE_MAX_FOLDER_DEPTH; default 100)")
 	draftTTL := fs.Duration("draft-ttl", envDuration("VAULTDRIVE_DRAFT_TTL", server.DefaultDraftTTL), "delete upload drafts after this long without block activity (env VAULTDRIVE_DRAFT_TTL)")
 	auditRetention := fs.Duration("audit-retention", envDuration("VAULTDRIVE_AUDIT_RETENTION", server.DefaultAuditRetention), "keep audit events this long; negative keeps them forever (env VAULTDRIVE_AUDIT_RETENTION)")
+	auditKey := fs.String("audit-signing-key", envString("VAULTDRIVE_AUDIT_SIGNING_KEY", ""), "PEM Ed25519 key that signs the audit log; keep it off the database host and out of database backups (env VAULTDRIVE_AUDIT_SIGNING_KEY; default DATA/audit-signing.key, made on first start)")
+	auditTrusted := fs.String("audit-trusted-keys", envString("VAULTDRIVE_AUDIT_TRUSTED_KEYS", ""), "more base64 public keys whose audit signatures verify, such as the key before a rotation (env VAULTDRIVE_AUDIT_TRUSTED_KEYS)")
+	auditAdopt := fs.Bool("audit-adopt", envBool("VAULTDRIVE_AUDIT_ADOPT", false), "adopt audit chains whose start is not signed (retention from before signing) although this server adopted once already, for a database restored from before the upgrade (env VAULTDRIVE_AUDIT_ADOPT)")
+	auditNewKey := fs.Bool("audit-accept-new-key", envBool("VAULTDRIVE_AUDIT_ACCEPT_NEW_KEY", false), "make a new audit signing key although the database holds chains signed by another one (env VAULTDRIVE_AUDIT_ACCEPT_NEW_KEY)")
+	auditCheckpoints := fs.Duration("audit-checkpoint-interval", envDuration("VAULTDRIVE_AUDIT_CHECKPOINT_INTERVAL", time.Hour), "how often each organization's signed audit head is kept as a checkpoint (env VAULTDRIVE_AUDIT_CHECKPOINT_INTERVAL)")
 	activityRetention := fs.Duration("activity-retention", envDuration("VAULTDRIVE_ACTIVITY_RETENTION", server.DefaultActivityRetention), "keep activity entries this long; negative keeps them forever (env VAULTDRIVE_ACTIVITY_RETENTION)")
 	eventRetention := fs.Duration("event-retention", envDuration("VAULTDRIVE_EVENT_RETENTION", server.DefaultEventRetention), "keep sync events this long; clients further behind reload everything; negative keeps them forever (env VAULTDRIVE_EVENT_RETENTION)")
 	gcInterval := fs.Duration("gc-interval", envDuration("VAULTDRIVE_GC_INTERVAL", 10*time.Minute), "how often to clean up abandoned drafts and blocks, and (at most hourly) trim logs, dead sessions and expired codes (env VAULTDRIVE_GC_INTERVAL; 0 turns it off)")
@@ -267,43 +285,49 @@ func serve(args []string) error {
 		DataDir: *data, Blocks: bs, PublicURL: *publicURL, Logger: log,
 		AllowSignup: *allowSignup, SignupQuota: *signupQuota << 30, Domain: *domain,
 		MaxFolderChildren: *maxChildren, MaxFolderDepth: *maxDepth,
-		DraftTTL:              *draftTTL,
-		AuditRetention:        *auditRetention,
-		ActivityRetention:     *activityRetention,
-		EventRetention:        *eventRetention,
-		SessionRecoveryDelay:  *recoveryDelay,
-		TrustedProxies:        trusted,
-		AnonRateLimit:         *rateLimit,
-		SessionMaxAge:         *sessionMaxAge,
-		TwoFactorGrace:        graceConfig(*twoFactorGrace),
-		SessionRateLimit:      *sessionRate,
-		TenantRateLimit:       *tenantRate,
-		MaxLinks:              *maxLinks,
-		Plan:                  *plan,
-		CryptoProfile:         *cryptoProfile,
-		PlanMaxMembers:        *planMembers,
-		OrgMaxSpace:           *orgQuota << 30,
-		MemberAddresses:       *memberAddresses,
-		InvitedUsers:          *invitedUsers,
-		Mailer:                mailer,
-		BrandName:             envString("VAULTDRIVE_BRAND_NAME", ""),
-		ChatURL:               *chatURL,
-		NextcloudURL:          *nextcloudURL,
-		NextcloudAllowPrivate: *nextcloudPrivate,
-		OIDCAllowPrivate:      *oidcPrivate,
-		CalendarFetchPrivate:  *calendarPrivate,
-		NextcloudUpstreams:    upstreams,
-		NextcloudDemoLogin:    envString("VAULTDRIVE_NEXTCLOUD_DEMO_LOGIN", ""),
-		NextcloudDemoPassword: envString("VAULTDRIVE_NEXTCLOUD_DEMO_PASSWORD", ""),
-		AccessLog:             *accessLog,
-		ChatSecret:            envString("VAULTDRIVE_CHAT_SECRET", ""),
-		LicenseKeys:           licenseKeys,
-		BackupDir:             *backupDir,
-		ChatAdminURL:          envString("VAULTDRIVE_CHAT_ADMIN_URL", ""),
-		ChatAdminToken:        envString("VAULTDRIVE_CHAT_ADMIN_TOKEN", ""),
-		ChatServerName:        envString("VAULTDRIVE_CHAT_SERVER_NAME", ""),
-		Keycloak:              keycloakFromEnv(smtpSender),
-		CustomerDomain:        envString("VAULTDRIVE_CUSTOMER_DOMAIN", ""),
+		DraftTTL:                *draftTTL,
+		AuditRetention:          *auditRetention,
+		AuditSigningKey:         *auditKey,
+		AuditTrustedKeys:        *auditTrusted,
+		AuditAcceptNewKey:       *auditNewKey,
+		AuditAdopt:              *auditAdopt,
+		AuditAcceptRollback:     envString("VAULTDRIVE_AUDIT_ACCEPT_ROLLBACK", ""),
+		AuditCheckpointInterval: *auditCheckpoints,
+		ActivityRetention:       *activityRetention,
+		EventRetention:          *eventRetention,
+		SessionRecoveryDelay:    *recoveryDelay,
+		TrustedProxies:          trusted,
+		AnonRateLimit:           *rateLimit,
+		SessionMaxAge:           *sessionMaxAge,
+		TwoFactorGrace:          graceConfig(*twoFactorGrace),
+		SessionRateLimit:        *sessionRate,
+		TenantRateLimit:         *tenantRate,
+		MaxLinks:                *maxLinks,
+		Plan:                    *plan,
+		CryptoProfile:           *cryptoProfile,
+		PlanMaxMembers:          *planMembers,
+		OrgMaxSpace:             *orgQuota << 30,
+		MemberAddresses:         *memberAddresses,
+		InvitedUsers:            *invitedUsers,
+		Mailer:                  mailer,
+		BrandName:               envString("VAULTDRIVE_BRAND_NAME", ""),
+		ChatURL:                 *chatURL,
+		NextcloudURL:            *nextcloudURL,
+		NextcloudAllowPrivate:   *nextcloudPrivate,
+		OIDCAllowPrivate:        *oidcPrivate,
+		CalendarFetchPrivate:    *calendarPrivate,
+		NextcloudUpstreams:      upstreams,
+		NextcloudDemoLogin:      envString("VAULTDRIVE_NEXTCLOUD_DEMO_LOGIN", ""),
+		NextcloudDemoPassword:   envString("VAULTDRIVE_NEXTCLOUD_DEMO_PASSWORD", ""),
+		AccessLog:               *accessLog,
+		ChatSecret:              envString("VAULTDRIVE_CHAT_SECRET", ""),
+		LicenseKeys:             licenseKeys,
+		BackupDir:               *backupDir,
+		ChatAdminURL:            envString("VAULTDRIVE_CHAT_ADMIN_URL", ""),
+		ChatAdminToken:          envString("VAULTDRIVE_CHAT_ADMIN_TOKEN", ""),
+		ChatServerName:          envString("VAULTDRIVE_CHAT_SERVER_NAME", ""),
+		Keycloak:                keycloakFromEnv(smtpSender),
+		CustomerDomain:          envString("VAULTDRIVE_CUSTOMER_DOMAIN", ""),
 	}, st)
 	if err != nil {
 		return err
@@ -334,6 +358,9 @@ func serve(args []string) error {
 	if *gcInterval > 0 {
 		go srv.RunGC(ctx, *gcInterval)
 	}
+	// Sign the heads of the audit log's hash chains and keep checkpoints
+	// (internal/server/audit_sign.go).
+	go srv.RunAuditChain(ctx, 2*time.Second)
 	if *backupDir != "" {
 		if *backupInterval <= 0 {
 			return errors.New("-backup-interval must be positive")

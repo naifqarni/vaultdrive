@@ -19,7 +19,9 @@ documentation is in [self-hosting.md](self-hosting.md#backups).
 
 The Drive server's signing secrets and every user's locked keys are in `drive.db`, so a server
 started on a restored copy needs no secrets from `vaultdrive.env` to sign people in and serve
-their files: the drill below ran with only `VAULTDRIVE_DATA` and `VAULTDRIVE_LISTEN` set. You still
+their files: the drill below ran with only `VAULTDRIVE_DATA` and `VAULTDRIVE_LISTEN` set. The one
+file it needs beside the backup is the audit signing key (`audit-signing.key`), which backups
+leave out on purpose ([backup-restore.md](backup-restore.md)). You still
 want `vaultdrive.env` back for mail, the domain, chat and Keycloak links.
 
 ## Back up
@@ -99,6 +101,8 @@ docker exec vaultdrive vaultdrive backup -out /backups/drill
 # Drive: hard-link the blocks (they never change) and copy the database
 mkdir -p /root/drill/drive-data && chmod 700 /root/drill
 cp -al $B/blocks /root/drill/drive-data/blocks && cp $B/drive.db /root/drill/drive-data/
+# the audit signing key is never in a backup: bring it from the live data volume
+docker cp vaultdrive:/data/audit-signing.key /root/drill/drive-data/
 chown -R 65532:65532 /root/drill/drive-data
 printf 'VAULTDRIVE_DATA=/data\nVAULTDRIVE_LISTEN=0.0.0.0:8080\n' > /root/drill/scratch.env
 docker network create drill-net

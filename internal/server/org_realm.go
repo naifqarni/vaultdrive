@@ -518,9 +518,7 @@ func (s *Server) syncRealm(ctx context.Context, orgID, realm string) (realmSyncR
 				if _, err := tx.Exec(`UPDATE users SET scim_suspended=1 WHERE id=?`, m.userID); err != nil {
 					return err
 				}
-				_, err := tx.Exec(`INSERT INTO audit_events(tenant_id,time,actor_user,actor_session,action,target,client_ip,request_id) VALUES(?,?,'sso','',?,?,'','')`,
-					orgID, now, "sso.member_deactivated", "user="+m.email)
-				return err
+				return appendAuditTx(tx, auditRecord{tenant: orgID, at: now, user: "sso", action: "sso.member_deactivated", target: "user=" + m.email})
 			})
 			if err != nil {
 				return res, err
@@ -531,9 +529,7 @@ func (s *Server) syncRealm(ctx context.Context, orgID, realm string) (realmSyncR
 				if _, err := tx.Exec(`UPDATE users SET suspended=0, scim_suspended=0 WHERE id=?`, m.userID); err != nil {
 					return err
 				}
-				_, err := tx.Exec(`INSERT INTO audit_events(tenant_id,time,actor_user,actor_session,action,target,client_ip,request_id) VALUES(?,?,'sso','',?,?,'','')`,
-					orgID, now, "sso.member_reactivated", "user="+m.email)
-				return err
+				return appendAuditTx(tx, auditRecord{tenant: orgID, at: now, user: "sso", action: "sso.member_reactivated", target: "user=" + m.email})
 			})
 			if err != nil {
 				return res, err

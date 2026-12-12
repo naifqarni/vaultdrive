@@ -415,10 +415,9 @@ func (s *Server) succeedShare(c *ctx) (J, error) {
 		if err := changed(tx.Exec(`UPDATE members SET permissions=? WHERE id=? AND share_id=?`, permAdmin, heir.memberID, o.id)); err != nil {
 			return err
 		}
-		if _, err := tx.Exec(`INSERT INTO audit_events(tenant_id,time,actor_user,actor_session,action,target,client_ip,request_id)
-			VALUES(?,?,?,?,?,?,?,?)`, o.orgID, store.Now(), c.userID, c.uid, "drive.share_succession",
-			fmt.Sprintf("shareID=%s,memberID=%s,heir=%s,from=%d,holder=%s,holderState=%s", o.id, heir.memberID, heir.userID, heir.perms, o.holderID, o.holderState),
-			s.clientIP(c.r), obs.RequestID(c.Context())); err != nil {
+		if err := appendAuditTx(tx, auditRecord{tenant: o.orgID, user: c.userID, session: c.uid, action: "drive.share_succession",
+			target: fmt.Sprintf("shareID=%s,memberID=%s,heir=%s,from=%d,holder=%s,holderState=%s", o.id, heir.memberID, heir.userID, heir.perms, o.holderID, o.holderState),
+			ip:     s.clientIP(c.r), requestID: obs.RequestID(c.Context())}); err != nil {
 			return err
 		}
 		if err := notifyShareMembers(tx, `s.id=?`, o.id); err != nil {

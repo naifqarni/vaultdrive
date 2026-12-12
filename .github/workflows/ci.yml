@@ -252,6 +252,8 @@ jobs:
           if docker exec vd vaultdrive restore -from /backups/set -data /backups/restored; then
             echo "a second restore over the same accounts succeeded"; exit 1
           fi
+          # The audit signing key is never in a backup: the operator carries it.
+          docker exec vd cp /data/audit-signing.key /backups/restored/
           docker exec -d -e VAULTDRIVE_LISTEN=0.0.0.0:8081 -e VAULTDRIVE_METRICS_ADDR=0.0.0.0:9091 \
             -e VAULTDRIVE_BACKUP_DIR=/backups/scheduled vd vaultdrive serve -data /backups/restored
           for i in $(seq 30); do curl -fs http://127.0.0.1:8081/tests/ping && break; sleep 1; done

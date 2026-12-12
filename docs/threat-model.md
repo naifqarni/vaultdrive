@@ -199,8 +199,10 @@ Every panel action is in the audit log with actor `operator`. The operator is
 one shared token today, so the log cannot say which person acted
 (system-map.md, gaps); named operator accounts are **pending** in #228/#244.
 The audit log is a table the operator's own server writes, so it records the
-honest operator, not a malicious one; the hash chain (**pending**, #169 in
-#237) makes later edits detectable once the head is published outside.
+honest operator, not a malicious one. Its hash chain and signed heads
+(docs/audit-integrity.md) make edits by anyone without the signing key
+detectable, and the operator's own rewrites detectable against signed heads
+an organization kept outside.
 
 ## 5. Keycloak administrators
 
@@ -380,7 +382,7 @@ in the beta merge (#237).
 | 7 | Cross-organization route sweep | Calls every registered route as tenant A with tenant B's IDs and expects the not-found answer | **pending**, #185 in #237 |
 | 8 | Scope guard and Postgres row-level security | A query that forgets its tenant filter returns nothing | **pending**, #196 in #237 |
 | 9 | Per-tenant limits | Pool and seat limits per organization; per-tenant rate limit; relay memory caps | `ratelimit.go`, `members.go`, `officerelay` |
-| 10 | Per-tenant audit log and retention | Each organization reads only its own log | `audit.go`; hash chain **pending** (#169) |
+| 10 | Per-tenant audit log and retention | Each organization reads only its own log | `audit.go`; signed hash chain, `audit_sign.go` (docs/audit-integrity.md) |
 | 11 | Chat reach | The shared Synapse asks Drive before invitations, direct messages and joins across organizations | **pending**, #266 |
 
 What is shared by every tenant and so is not isolated beyond layers 1 to 5:

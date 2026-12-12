@@ -810,8 +810,8 @@ func (s *Server) CheckPendingDomains(ctx context.Context) {
 		}
 		if verified {
 			s.log.Info("custom domains: verified", "org", id, "domain", domain)
-			s.st.DB.ExecContext(ctx, `INSERT INTO audit_events(tenant_id,time,actor_user,actor_session,action,target,client_ip,request_id) VALUES(?,?,'operator','',?,?,'','')`,
-				id, store.Now(), "operator.org_domain_check", "organization="+id+",domain="+domain+",result=verified,automatic=true")
+			s.appendAudit(ctx, auditRecord{tenant: id, user: "operator", action: "operator.org_domain_check",
+				target: "organization=" + id + ",domain=" + domain + ",result=verified,automatic=true"})
 		}
 	}
 }

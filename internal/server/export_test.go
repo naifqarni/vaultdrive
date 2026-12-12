@@ -3,7 +3,9 @@ package server
 import (
 	"context"
 	"database/sql"
+	"path/filepath"
 
+	"github.com/naifqarni/vaultdrive/internal/auditchain"
 	"github.com/naifqarni/vaultdrive/internal/officerelay"
 )
 
@@ -42,8 +44,15 @@ func (s *Server) AppendAuditAt(tenant string, at int64, action string) error {
 
 // VerifyAuditChain checks tenant's audit chain.
 func (s *Server) VerifyAuditChain(tenant string) (intact bool, firstSeq, lastSeq int64, problem string, err error) {
-	r, err := s.verifyAuditChain(context.Background(), tenant)
+	r, err := s.verifyAuditChain(context.Background(), tenant, nil, 0)
 	return r.Intact, r.FirstSeq, r.LastSeq, r.Problem, err
+}
+
+// CheckAudit checks tenant's audit chain as an administrator's check does,
+// against extra checkpoints too.
+func (s *Server) CheckAudit(tenant string, extra ...auditchain.Checkpoint) (intact bool, problems []string, err error) {
+	r, err := s.verifyAuditChain(context.Background(), tenant, extra, 0)
+	return r.Intact, r.Problems, err
 }
 
 // SyncCalendarSubscription syncs one subscribed calendar now.
@@ -61,3 +70,7 @@ func (s *Server) ActivityEmailBody(reader string) (string, error) {
 	_, body, err := s.activityEmail(reader, nil, false)
 	return body, err
 }
+
+// AuditKeyPath is where the server keeps its audit signing key, which a
+// backup leaves out: the operator carries it to a restored server.
+func (s *Server) AuditKeyPath() string { return filepath.Join(s.cfg.DataDir, auditKeyFile) }
