@@ -211,12 +211,15 @@ func TestContractAccountOrganizationsAndDelete(t *testing.T) {
 		{"/core/v4/organizations/keys", 2501},
 		{"/core/v4/organizations/keys/signature", 2501},
 		{"/core/v4/organizations/logo/logo-1", 2501},
-		{"/core/v4/users/delete", 2011},
 	}
 	for _, tc := range cases {
 		caRefused(anon, "GET", tc.path, nil, 401, 401)
 		caRefused(c, "GET", tc.path, nil, 422, tc.wantCode)
 	}
+
+	// An account with an organization of its own may delete itself.
+	caRefused(anon, "GET", "/core/v4/users/delete", nil, 401, 401)
+	c.ok("GET", "/core/v4/users/delete", nil)
 
 	// Logo refusal is a JSON API error (not an image body).
 	status, hdr, _ := caGetRaw(t, c.base+"/core/v4/organizations/logo/logo-1", c.uid, c.tok)

@@ -90,3 +90,37 @@ func assertAllOK(t *testing.T, label string, res J) {
 		}
 	}
 }
+
+// A file trashed before its folder is listed in the trash beside the folder,
+// and the web app's trash lists folders first: selecting both and deleting
+// them permanently sends the folder, then the file. Deleting the folder
+// deletes the file with it, so the file is reported deleted (1000), not as
+// missing (2501, which the app shows as "1 item failed to be deleted").
+func TestPermanentDeleteFolderAndItemTrashedInsideIt(t *testing.T) {
+	c, v, root := setup(t)
+	vp := "/drive/v2/volumes/" + v
+	dir := c.folder(v, root, "dir")
+	sub := c.folder(v, dir, "sub")
+	f, _, _ := c.smallFile(v, sub, "inside.txt")
+	other, _, _ := c.smallFile(v, root, "other.txt")
+	c.ok("POST", vp+"/trash_multiple", J{"LinkIDs": []string{f}})
+	c.ok("POST", vp+"/trash_multiple", J{"LinkIDs": []string{dir, other}})
+
+	res := c.ok("POST", vp+"/trash/delete_multiple", J{"LinkIDs": []string{dir, f, other}})
+	for _, id := range []string{dir, f, other} {
+		if got := code(responses(res)[id]); got != 1000 {
+			t.Fatalf("delete %s: want 1000, got %v", id, res)
+		}
+	}
+	if got := c.links(v, dir, sub, f, other); len(got) != 0 {
+		t.Fatalf("deleted links still there: %v", got)
+	}
+	if tr := c.ok("GET", "/drive/volumes/"+v+"/trash", nil)["Trash"].([]any); len(tr) != 0 {
+		t.Fatalf("trash not empty: %v", tr)
+	}
+	// An item that was already gone before the request is still missing.
+	res = c.ok("POST", vp+"/trash/delete_multiple", J{"LinkIDs": []string{f}})
+	if got := code(responses(res)[f]); got != 2501 {
+		t.Fatalf("delete an item deleted by an earlier request: want 2501, got %v", res)
+	}
+}

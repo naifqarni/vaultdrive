@@ -135,6 +135,7 @@ db.commit()
         await expect(guests).toContainText(`gina-${run}@outside.test`);
         await a.screenshot({ path: join(shots, 'outside-sharing.png'), fullPage: true });
         await guests.getByRole('button', { name: 'Remove' }).click();
+        await a.getByRole('dialog').getByRole('button', { name: 'Remove' }).click();
         await expect(a.getByText('No guests yet.')).toBeVisible({ timeout: 15_000 });
     } else {
         await a.screenshot({ path: join(shots, 'outside-sharing.png'), fullPage: true });
@@ -143,6 +144,8 @@ db.commit()
     // Unlink from Rival's side; Acme sees it gone. Policy back to the default.
     await openPage(b);
     await b.getByTestId('outside-sharing-links').getByRole('button', { name: 'Unlink' }).click();
+    await b.getByRole('dialog').getByRole('button', { name: 'Unlink' }).click();
+    await expect(b.getByTestId('outside-sharing-no-links')).toBeVisible({ timeout: 15_000 });
     await expect(b.getByTestId('outside-sharing-links')).toHaveCount(0, { timeout: 15_000 });
     await openPage(a);
     await expect(a.getByTestId('outside-sharing-links')).toHaveCount(0);

@@ -66,6 +66,7 @@ const (
 	mailLinkCode       = "public_link_code"
 	mailDeviceAdmin    = "device_admin_reset"
 	mailAdminSignIn    = "admin_sign_in_as_member"
+	mailForgotUsername = "forgot_username"
 )
 
 // queueMail stores a message and sends it in the background. A failure to

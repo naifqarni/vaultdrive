@@ -9,6 +9,12 @@
 //
 // It talks only to the Drive origin below, through postMessage, and does nothing when chat is
 // opened on its own (Element's usual verification applies there).
+//
+// It never makes a new key because something went wrong. Only Drive's explicit {none: true}
+// ("I keep no key for this person") leads to a new one; an error, no answer, an answer it does not
+// understand, or a key for other secret storage leaves the account's keys as they are, and
+// Element's own prompts take over. A new key replaces the account's secret storage, so making one
+// by mistake would cut the person off from their older messages.
 (() => {
     'use strict';
     const DRIVE = '@DRIVE_URL@';
@@ -21,6 +27,8 @@
     const unb64 = (s) => Uint8Array.from(atob(s), (ch) => ch.charCodeAt(0));
     const send = (msg) => window.parent.postMessage(msg, DRIVE);
 
+    // Drive's answer: {keyId, key}, null for "no key kept", ERROR, or undefined for no answer.
+    const ERROR = Object.freeze({ error: true });
     let gotKey;
     const fromDrive = new Promise((resolve) => (gotKey = resolve));
     const stored = new Map();
@@ -30,7 +38,20 @@
         }
         const msg = event.data;
         if (msg.type === 'vd-chat-key') {
-            gotKey(msg.keyId && msg.key ? { keyId: String(msg.keyId), key: unb64(String(msg.key)) } : null);
+            if (typeof msg.keyId === 'string' && msg.keyId && typeof msg.key === 'string' && msg.key) {
+                let key;
+                try {
+                    key = unb64(msg.key);
+                } catch {
+                    gotKey(ERROR);
+                    return;
+                }
+                gotKey({ keyId: msg.keyId, key });
+            } else if (msg.none === true && !msg.error) {
+                gotKey(null);
+            } else {
+                gotKey(ERROR);
+            }
         } else if (msg.type === 'vd-chat-stored' && stored.has(msg.keyId)) {
             stored.get(msg.keyId)(msg.ok === true);
         }
@@ -51,8 +72,6 @@
         }
     }
 
-    // Element asks for the secret-storage key through the client's crypto callbacks; answer
-    // with Drive's key when it is the one asked for, and leave every other request to Element.
     // Element asks for the secret-storage key through the client's crypto callbacks; answer
     // with Drive's key whenever it opens the key asked for, and leave anything else to Element.
     function useKey(client, key) {
@@ -101,11 +120,20 @@
             setupNewKeyBackup: true,
         });
         const keyId = await client.secretStorage.getDefaultKeyId();
-        const ok = await new Promise((resolve) => {
-            stored.set(keyId, resolve);
-            send({ type: 'vd-chat-store', keyId, key: b64(recovery.privateKey) });
-            setTimeout(() => resolve(false), 30000);
-        });
+        // Drive may be briefly unreachable: ask it a few times before giving up, since this
+        // browser alone now holds the new key.
+        let ok = false;
+        for (let attempt = 0; attempt < 3 && !ok; attempt++) {
+            if (attempt) {
+                await sleep(2000 * attempt);
+            }
+            ok = await new Promise((resolve) => {
+                stored.set(keyId, resolve);
+                send({ type: 'vd-chat-store', keyId, key: b64(recovery.privateKey) });
+                setTimeout(() => resolve(false), 30000);
+            });
+        }
+        stored.delete(keyId);
         log(ok ? 'recovery key set up and kept by Drive' : 'Drive did not keep the recovery key');
         recheck();
     }
@@ -165,17 +193,26 @@
         const client = await readyClient();
         const fromDriveKey = await fromDrive;
         if (fromDriveKey === undefined) {
-            log('no answer from Drive');
+            log('no answer from Drive; keys left as they are');
             return;
         }
-        const defaultKey = await client.secretStorage.getDefaultKeyId();
-        if (fromDriveKey && fromDriveKey.keyId === defaultKey) {
-            await unlock(client, fromDriveKey.keyId, fromDriveKey.key);
+        if (fromDriveKey === ERROR) {
+            log('Drive could not read the recovery key; keys left as they are');
             return;
         }
-        // No key in Drive for this account's secret storage. This browser can make one when it
-        // holds the cross-signing keys itself (the first browser, where Element set them up);
-        // Element's own first-run storage has a key nobody was shown, so it is replaced.
+        if (fromDriveKey) {
+            const defaultKey = await client.secretStorage.getDefaultKeyId();
+            if (fromDriveKey.keyId === defaultKey) {
+                await unlock(client, fromDriveKey.keyId, fromDriveKey.key);
+            } else {
+                // Drive keeps a key, but for other secret storage: never replace either.
+                log('the key from Drive is for other secret storage; keys left as they are');
+            }
+            return;
+        }
+        // Drive said it keeps no key for this person. This browser can make one when it holds
+        // the cross-signing keys itself (the first browser, where Element set them up); Element's
+        // own first-run storage has a key nobody was shown, so it is replaced.
         const status = await client.getCrypto().getCrossSigningStatus();
         const local = status.privateKeysCachedLocally;
         if (local.masterKey && local.selfSigningKey && local.userSigningKey) {
