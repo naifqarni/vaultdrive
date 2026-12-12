@@ -72,6 +72,8 @@ node "$here/../web/scripts/org-overview.mjs" "$src"
 node "$here/../web/scripts/office.mjs" "$src"
 # The organization's Single sign-on page in the Account app (web/scripts/org-sso.mjs).
 node "$here/../web/scripts/org-sso.mjs" "$src"
+# The sign-in page goes to the company sign-in on organization addresses (web/scripts/org-signin.mjs).
+node "$here/../web/scripts/org-signin.mjs" "$src"
 # Teams: the contact group editor's "Share with members as a team" checkbox.
 node "$here/../web/scripts/teams.mjs" "$src"
 # Post-quantum keys by default (web/scripts/pqc-default.mjs).

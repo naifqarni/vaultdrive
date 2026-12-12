@@ -149,7 +149,7 @@ func (s *Server) removeStrayFiles(cutoff time.Time) (int, error) {
 			return nil
 		}
 		var one int
-		if err := s.st.SystemQ("garbage collection").QueryRow(`SELECT 1 FROM blocks WHERE id=?`, id).Scan(&one); err == nil {
+		if err := s.st.SystemQ("garbage collection").QueryRow(`SELECT 1 FROM blocks WHERE id=? OR (storage_key=? AND storage_key<>'')`, id, id).Scan(&one); err == nil {
 			return nil
 		} else if err != sql.ErrNoRows {
 			return err

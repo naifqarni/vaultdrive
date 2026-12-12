@@ -256,7 +256,7 @@ func exportValue(v any) any {
 // exportTable writes the rows of table that hang on the given ids to w as
 // JSON lines, each row once, and returns how many it wrote. blockIDs
 // collects the ids of the blocks table's rows.
-func (s *Server) exportTable(ctx context.Context, w io.Writer, table string, cols []string, sets map[string][]any, blockIDs *[]string) (int, error) {
+func (s *Server) exportTable(ctx context.Context, w io.Writer, table string, cols []string, sets map[string][]any, blockIDs *[][2]string) (int, error) {
 	seen := map[[32]byte]bool{}
 	n := 0
 	enc := json.NewEncoder(w)
@@ -305,7 +305,8 @@ func (s *Server) exportTable(ctx context.Context, w io.Writer, table string, col
 				n++
 				if table == "blocks" {
 					if id, ok := row["id"].(string); ok {
-						*blockIDs = append(*blockIDs, id)
+						key, _ := row["storage_key"].(string)
+						*blockIDs = append(*blockIDs, [2]string{id, blockKey(id, key)})
 					}
 				}
 			}
@@ -374,7 +375,7 @@ keep it as safe as the data itself.
 		names = append(names, t)
 	}
 	slices.Sort(names)
-	var blockIDs []string
+	var blockIDs [][2]string // block ID, and the key its data is stored under
 	tmp, err := os.CreateTemp("", "vaultdrive-export-*.jsonl")
 	if err != nil {
 		return err
@@ -423,11 +424,12 @@ keep it as safe as the data itself.
 	}
 	var blockBytes int64
 	var missing []string
-	for _, id := range blockIDs {
+	for _, b := range blockIDs {
+		id := b[0]
 		if strings.ContainsAny(id, "/\\") || id == "" || id == "." || id == ".." {
 			continue
 		}
-		obj, err := s.blocks.Open(ctx, id)
+		obj, err := s.blocks.Open(ctx, b[1])
 		if errors.Is(err, blobstore.ErrNotExist) {
 			missing = append(missing, id) // an upload never finished, or deleted meanwhile
 			continue

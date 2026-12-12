@@ -455,6 +455,46 @@ func TestOrgDomainSingleSignOn(t *testing.T) {
 	if u := bob.ok("GET", "/core/v4/users", nil)["User"].(J); u["Email"] != "bob@acme.test" {
 		t.Fatalf("bob: %v", u)
 	}
+
+	// With its own address, Acme's email domain no longer sends anyone to
+	// its provider on the main host: it may be a public one, like gmail.com.
+	if res := main.ok("POST", "/auth/v4/info", J{"Username": "carl@acme.test", "Intent": "Auto"}); res["SSOChallengeToken"] != nil {
+		t.Fatalf("Acme's domain on the main host: %v", res)
+	}
+
+	// Acme's sign-in page goes straight to its provider, without an address,
+	// and the answer comes back to this tab as a redirect sign-in.
+	for host, want := range map[string]string{"account.acme.test": `{"SSO":true}`, "account.vault.test": `{"SSO":false}`, "account.rival.test": `{"SSO":false}`} {
+		if status, body := rawGet(t, s.c.base+"/api/auth/sso/org?check=1", map[string]string{"Host": host}); status != 200 || body != want {
+			t.Errorf("check on %s: %d %s", host, status, body)
+		}
+	}
+	if status, _ := rawGet(t, s.c.base+"/api/auth/sso/org", map[string]string{"Host": "account.vault.test"}); status != 404 {
+		t.Errorf("company sign-in on the main host: %d", status)
+	}
+	status, loc := rawGet(t, s.c.base+"/api/auth/sso/org", map[string]string{"Host": "account.acme.test"})
+	u, _ := url.Parse(loc)
+	q := u.Query()
+	if status != 302 || !strings.HasPrefix(loc, idp.URL) || q.Get("redirect_uri") != "https://account.acme.test/api/auth/sso/callback" || q.Has("login_hint") {
+		t.Fatalf("company sign-in start: %d %v", status, loc)
+	}
+	code := string(randomToken())
+	idp.mu.Lock()
+	idp.codes[code] = idpGrant{challenge: q.Get("code_challenge"), nonce: q.Get("nonce"), redirect: q.Get("redirect_uri"),
+		claims: J{"email": "dora@acme.test", "email_verified": true, "name": "Dora"}}
+	idp.mu.Unlock()
+	status, loc = rawGet(t, s.c.base+"/api/auth/sso/callback?code="+url.QueryEscape(code)+"&state="+url.QueryEscape(q.Get("state")),
+		map[string]string{"Host": "account.acme.test"})
+	if status != 302 || !strings.HasPrefix(loc, "https://account.acme.test/sso/login?flow=redirect#token=") || strings.Contains(loc, "uid=") {
+		t.Fatalf("company sign-in callback: %d %v", status, loc)
+	}
+	u, _ = url.Parse(loc)
+	frag, _ := url.ParseQuery(u.Fragment)
+	sess = acmeHost.ok("POST", "/core/v4/auth", J{"SSOResponseToken": frag.Get("token")})
+	dora := acmeHost.as(sess["UID"].(string), sess["AccessToken"].(string))
+	if u := dora.ok("GET", "/core/v4/users", nil)["User"].(J); u["Email"] != "dora@acme.test" {
+		t.Fatalf("dora: %v", u)
+	}
 }
 
 // Caddy's on-demand TLS question.

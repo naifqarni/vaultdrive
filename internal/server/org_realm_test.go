@@ -44,6 +44,8 @@ type fakeRealm struct {
 	users     map[string]*fakeKCUser
 	order     []string
 	smtp      J
+	// profile is the realm's user profile (GET/PUT users/profile).
+	profile J
 	// emails are the "choose your password" emails sent, by user ID.
 	emails []fakeKCEmail
 }
@@ -134,7 +136,10 @@ func (k *fakeKeycloak) serve(w http.ResponseWriter, r *http.Request) {
 			send(409, J{"errorMessage": "Conflict detected"})
 			return
 		}
-		rm := &fakeRealm{rep: body, clients: map[string]J{}, secrets: map[string]string{}, users: map[string]*fakeKCUser{}}
+		rm := &fakeRealm{rep: body, clients: map[string]J{}, secrets: map[string]string{}, users: map[string]*fakeKCUser{},
+			// Keycloak's default: first and last name required.
+			profile: J{"attributes": []any{J{"name": "username"}, J{"name": "email"},
+				J{"name": "firstName", "required": J{"roles": []any{"user"}}}, J{"name": "lastName", "required": J{"roles": []any{"user"}}}}}}
 		rm.clients["mgmt"] = J{"id": "mgmt", "clientId": "realm-management"}
 		k.realms[name] = rm
 		send(201, nil)
@@ -155,6 +160,13 @@ func (k *fakeKeycloak) serve(w http.ResponseWriter, r *http.Request) {
 			rm.smtp = m
 		}
 		send(204, nil)
+	case len(rest) == 2 && rest[0] == "users" && rest[1] == "profile":
+		if r.Method == "PUT" {
+			rm.profile = body
+			send(200, body)
+		} else {
+			send(200, rm.profile)
+		}
 	case len(rest) == 2 && rest[0] == "users" && (r.Method == "PUT" || r.Method == "DELETE"):
 		u, ok := rm.users[rest[1]]
 		if !ok {
@@ -377,13 +389,20 @@ func TestOurSingleSignOn(t *testing.T) {
 	pw, _ := res["TemporaryPassword"].(string)
 	if res["Realm"] != "acme-holding" || res["Issuer"] != kc.URL+"/realms/acme-holding" || res["AdminEmail"] != "dana@acme.test" ||
 		len(pw) < 12 || res["TwoFactor"] != true || res["RequireSingleSignOn"] != true ||
-		res["ConsoleURL"] != kc.URL+"/admin/acme-holding/console/" {
+		res["ConsoleURL"] != nil {
 		t.Fatalf("created: %v", res)
 	}
 	rm := kc.realms["acme-holding"]
 	if rm == nil || rm.rep["displayName"] != "Acme Holding" || rm.rep["registrationAllowed"] != false || !rm.twoFactor ||
 		rm.rep["attributes"].(J)["frontendUrl"] != kc.URL {
 		t.Fatalf("realm: %+v", rm)
+	}
+	// Names are optional, so a person made with a one-word name or none is
+	// not stopped by Keycloak's "Update your profile" page.
+	for _, a := range rm.profile["attributes"].([]any) {
+		if a.(J)["required"] != nil {
+			t.Fatalf("the realm still requires %v", a.(J)["name"])
+		}
 	}
 	var cl J
 	for _, x := range rm.clients {
@@ -400,8 +419,10 @@ func TestOurSingleSignOn(t *testing.T) {
 		t.Fatalf("users: %v", rm.users)
 	}
 	for _, u := range rm.users {
-		if u.Email != "dana@acme.test" || u.password != pw || !u.temporary || !u.EmailVerified || len(u.roles) != 1 {
-			t.Fatalf("realm administrator: %+v", u)
+		// A user of the realm, not its administrator: the operator's team
+		// runs the realm.
+		if u.Email != "dana@acme.test" || u.password != pw || !u.temporary || !u.EmailVerified || len(u.roles) != 0 {
+			t.Fatalf("realm's first user: %+v", u)
 		}
 	}
 	sso := admin.ok("GET", "/api/organizations/"+orgID+"/sso", nil)["SSO"].(J)
@@ -417,7 +438,6 @@ func TestOurSingleSignOn(t *testing.T) {
 	// Another organization cannot take the realm name or the domain.
 	other := admin.ok("POST", "/api/organizations", J{"Name": "Other", "AdminEmail": "olga@acme2.test", "Invite": false})["ID"].(string)
 	admin.want(409, "POST", "/api/organizations/"+other+"/realm", J{"EmailDomain": "acme2.test", "Realm": "acme-holding"})
-
 	// Two-factor for new users can be turned off and on.
 	if got := admin.ok("PUT", path, J{"TwoFactor": false})["Realm"].(J); got["TwoFactor"] != false || rm.twoFactor {
 		t.Fatalf("two-factor off: %v", got)
@@ -431,7 +451,13 @@ func TestOurSingleSignOn(t *testing.T) {
 		t.Fatalf("reset: %v", again)
 	}
 	if added := admin.ok("POST", path+"/admin", J{"Email": "it@acme.test", "Name": "IT Desk"}); added["Created"] != true || len(rm.users) != 2 {
-		t.Fatalf("new administrator: %v", added)
+		t.Fatalf("new user: %v", added)
+	}
+	// No customer is ever made an administrator of the realm.
+	for _, u := range rm.users {
+		if len(u.roles) != 0 {
+			t.Fatalf("a realm administrator: %+v", u)
+		}
 	}
 	admin.want(400, "POST", path+"/admin", J{"Email": "it@elsewhere.test"})
 

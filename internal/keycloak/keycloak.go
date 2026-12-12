@@ -256,10 +256,42 @@ func (c *Client) CreateRealm(ctx context.Context, s RealmSpec) error {
 	}
 	// The token we hold may have no rights in the new realm yet.
 	c.forgetToken()
+	if err := c.OptionalNames(ctx, s.Name); err != nil {
+		return err
+	}
 	if s.TwoFactor {
 		return c.SetTwoFactor(ctx, s.Name, true)
 	}
 	return nil
+}
+
+// OptionalNames makes first and last names optional in a realm's user
+// profile. Keycloak requires both by default, so a person made without them
+// (a one-word name, or none, as the Users page and an operator often give)
+// would be stopped at their first sign-in by an "Update your profile" page
+// asking for names the server never asked for.
+func (c *Client) OptionalNames(ctx context.Context, realm string) error {
+	var profile map[string]any
+	if _, err := c.do(ctx, http.MethodGet, rp(realm, "users", "profile"), nil, &profile); err != nil {
+		return err
+	}
+	attrs, _ := profile["attributes"].([]any)
+	changed := false
+	for _, a := range attrs {
+		m, ok := a.(map[string]any)
+		if !ok {
+			continue
+		}
+		if n := m["name"]; (n == "firstName" || n == "lastName") && m["required"] != nil {
+			delete(m, "required")
+			changed = true
+		}
+	}
+	if !changed {
+		return nil
+	}
+	_, err := c.do(ctx, http.MethodPut, rp(realm, "users", "profile"), profile, nil)
+	return err
 }
 
 // SetTwoFactor makes setting up an authenticator app a default action for
@@ -431,37 +463,6 @@ func (c *Client) FindUser(ctx context.Context, realm, email string) (User, error
 func (c *Client) ResetPassword(ctx context.Context, realm, userID, temporaryPassword string) error {
 	_, err := c.do(ctx, http.MethodPut, rp(realm, "users", userID, "reset-password"),
 		map[string]any{"type": "password", "value": temporaryPassword, "temporary": true}, nil)
-	return err
-}
-
-// realmAdminRoles are what a customer's administrator gets in their realm:
-// they manage its users and see its settings and sign-in events, and cannot
-// change its clients or delete it.
-var realmAdminRoles = []string{"manage-users", "view-users", "query-users", "query-groups", "view-realm", "view-events"}
-
-// GrantRealmAdmin gives a user the right to manage the realm's users in its
-// admin console.
-func (c *Client) GrantRealmAdmin(ctx context.Context, realm, userID string) error {
-	mgmt, err := c.clientUUID(ctx, realm, "realm-management")
-	if err != nil {
-		return err
-	}
-	var roles []map[string]any
-	if _, err := c.do(ctx, http.MethodGet, rp(realm, "clients", mgmt, "roles"), nil, &roles); err != nil {
-		return err
-	}
-	var grant []map[string]any
-	for _, r := range roles {
-		for _, want := range realmAdminRoles {
-			if r["name"] == want {
-				grant = append(grant, r)
-			}
-		}
-	}
-	if len(grant) == 0 {
-		return errors.New("keycloak: the realm has no realm-management roles")
-	}
-	_, err = c.do(ctx, http.MethodPost, rp(realm, "users", userID, "role-mappings", "clients", mgmt), grant, nil)
 	return err
 }
 
