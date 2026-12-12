@@ -268,7 +268,7 @@ func (s *Server) verifyAuditChain(ctx context.Context, tenant string) (auditInte
 
 // orgAuditIntegrity serves GET /account/organization/events/integrity.
 func (s *Server) orgAuditIntegrity(c *ctx) (J, error) {
-	org, err := c.requireOrgAdmin()
+	org, err := c.requireOrgAdminFor("account.activity_log.read")
 	if err != nil {
 		return nil, err
 	}

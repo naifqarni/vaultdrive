@@ -7,7 +7,8 @@
 #     -d drive.example.com -d account.example.com -d calendar.example.com \
 #     -d docs.example.com -d docs-editor.example.com -d docs-rts.example.com \
 #     -d office.example.com -d account-api.example.com -d drive-api.example.com \
-#     -d calendar-api.example.com -d docs-api.example.com
+#     -d calendar-api.example.com -d docs-api.example.com \
+#     -d example.com -d www.example.com   # the landing page, if served here
 
 # Hybrid post-quantum key exchange (X25519 + ML-KEM-768) first, classic
 # curves for older browsers. Needs nginx built with OpenSSL 3.5 or newer
@@ -23,7 +24,10 @@ server {
     server_name drive.example.com account.example.com calendar.example.com
                 docs.example.com docs-editor.example.com docs-rts.example.com office.example.com
                 account-api.example.com drive-api.example.com
-                calendar-api.example.com docs-api.example.com;
+                calendar-api.example.com docs-api.example.com
+                # The landing page (VAULTDRIVE_LANDING_HOSTS in .env); drop these
+                # if the bare domain is served elsewhere.
+                example.com www.example.com;
     ssl_certificate     /etc/letsencrypt/live/vaultdrive/fullchain.pem;
     ssl_certificate_key /etc/letsencrypt/live/vaultdrive/privkey.pem;
 

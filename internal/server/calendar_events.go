@@ -179,7 +179,12 @@ func calendarEventJSON(q querier, e *calEvent) (J, error) {
 	return out, nil
 }
 
-func calendarEventsJSON(q querier, events []*calEvent, metaOnly bool) ([]J, error) {
+// calendarEventsJSON gives events as userID sees them, with their own
+// reminders and colour.
+func calendarEventsJSON(q querier, userID string, events []*calEvent, metaOnly bool) ([]J, error) {
+	if err := personalizeEvents(q, userID, events...); err != nil {
+		return nil, err
+	}
 	out := make([]J, 0, len(events))
 	for _, e := range events {
 		if metaOnly {
@@ -741,7 +746,7 @@ func (s *Server) listCalendarEvents(c *ctx) (J, error) {
 	if int64(len(events)) > size {
 		events, more = events[:size], 1
 	}
-	out, err := calendarEventsJSON(c.db(), events, metaOnly)
+	out, err := calendarEventsJSON(c.db(), c.userID, events, metaOnly)
 	if err != nil {
 		return nil, err
 	}
@@ -755,6 +760,9 @@ func (s *Server) getCalendarEvent(c *ctx) (J, error) {
 	}
 	e, err := loadCalEvent(c.db(), calID, c.r.PathValue("eventID"))
 	if err != nil {
+		return nil, err
+	}
+	if err := personalizeEvents(c.db(), c.userID, e); err != nil {
 		return nil, err
 	}
 	out, err := calendarEventJSON(c.db(), e)
@@ -1146,11 +1154,11 @@ func (s *Server) createCalendarEventOp(c *ctx, tx *sql.Tx, m *calMember, overwri
 	if linked && d.UID != "" && d.UID != meta.UID {
 		return nil, errf(http.StatusUnprocessableEntity, codeInvalidValue, "UID does not match the event")
 	}
-	_, notif, err := checkEventNotifications(d.Notifications)
+	setN, notif, err := checkEventNotifications(d.Notifications)
 	if err != nil {
 		return nil, err
 	}
-	_, color, err := checkColor(d.Color)
+	setC, color, err := checkColor(d.Color)
 	if err != nil {
 		return nil, err
 	}
@@ -1180,11 +1188,15 @@ func (s *Server) createCalendarEventOp(c *ctx, tx *sql.Tx, m *calMember, overwri
 	}
 	if _, err := tx.Exec(`INSERT INTO calendar_events(id, calendar_id, shared_event_id, uid, author, permissions, is_organizer,
 		is_personal_single_edit, start_time, start_timezone, end_time, end_timezone, full_day, rrule, recurrence_id, exdates,
-		series_end, calendar_key_packet, shared_key_packet, color, notifications, calendar_cards, shared_cards, attendees_cards,
-		create_time, modify_time) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+		series_end, calendar_key_packet, shared_key_packet, calendar_cards, shared_cards, attendees_cards,
+		create_time, modify_time) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
 		id, m.CalendarID, sharedID, meta.UID, m.Email, perms, isOrganizer, single, meta.StartTime, meta.StartTimezone,
 		meta.EndTime, meta.EndTimezone, meta.FullDay, meta.RRule, meta.RecurrenceID, meta.Exdates, meta.SeriesEnd,
-		ptrNull(d.CalendarKeyPacket), *d.SharedKeyPacket, color, notif, calJSON, sharedJSON, attJSON, now, now); err != nil {
+		ptrNull(d.CalendarKeyPacket), *d.SharedKeyPacket, calJSON, sharedJSON, attJSON, now, now); err != nil {
+		return nil, err
+	}
+	// The reminders and colour sent are the creator's own.
+	if err := savePersonalPart(tx, m, &calEvent{ID: id}, setN, notif, setC, color); err != nil {
 		return nil, err
 	}
 	if err := addCalendarModelEvent(tx, m.CalendarID, calModelEvent, id, calActionCreate, ""); err != nil {
@@ -1217,6 +1229,9 @@ func (s *Server) afterCalendarEventSaved(c *ctx, tx *sql.Tx, hook calendarEventH
 	}
 	e, err := loadCalEvent(tx, hook.CalendarID, hook.EventID)
 	if err != nil {
+		return nil, err
+	}
+	if err := personalizeEvents(tx, c.userID, e); err != nil {
 		return nil, err
 	}
 	return calendarEventJSON(tx, e)
@@ -1274,15 +1289,15 @@ func (s *Server) updateCalendarEventOp(c *ctx, tx *sql.Tx, m *calMember, id stri
 	if err != nil {
 		return nil, err
 	}
-	if set, v, err := checkEventNotifications(d.Notifications); err != nil {
+	// The reminders and colour sent are the editor's own (saved below); the
+	// event's columns keep what they held for the other members.
+	setN, notif, err := checkEventNotifications(d.Notifications)
+	if err != nil {
 		return nil, err
-	} else if set {
-		e.Notifications = v
 	}
-	if set, v, err := checkColor(d.Color); err != nil {
+	setC, color, err := checkColor(d.Color)
+	if err != nil {
 		return nil, err
-	} else if set {
-		e.Color = v
 	}
 	if d.Permissions != nil {
 		e.Permissions = *d.Permissions
@@ -1305,6 +1320,9 @@ func (s *Server) updateCalendarEventOp(c *ctx, tx *sql.Tx, m *calMember, id stri
 		calKey, sharedKey, e.Color, e.Notifications, calJSON, sharedJSON, attJSON, store.Now(), e.ID); err != nil {
 		return nil, err
 	}
+	if err := savePersonalPart(tx, m, e, setN, notif, setC, color); err != nil {
+		return nil, err
+	}
 	if err := addCalendarModelEvent(tx, m.CalendarID, calModelEvent, e.ID, calActionUpdate, ""); err != nil {
 		return nil, err
 	}
@@ -1325,6 +1343,9 @@ func (s *Server) deleteCalendarEventOp(c *ctx, tx *sql.Tx, m *calMember, id stri
 		}
 	}
 	if _, err := tx.Exec(`DELETE FROM calendar_events WHERE id=?`, e.ID); err != nil {
+		return err
+	}
+	if err := deletePersonalParts(tx, e.ID); err != nil {
 		return err
 	}
 	return addCalendarModelEvent(tx, m.CalendarID, calModelEvent, e.ID, calActionDelete, "")
@@ -1502,6 +1523,9 @@ func (s *Server) calendarModelEvents(c *ctx) (J, error) {
 					continue
 				}
 				if err != nil {
+					return nil, err
+				}
+				if err := personalizeEvents(c.db(), c.userID, e); err != nil {
 					return nil, err
 				}
 				out = append(out, J{"ID": id, "Action": co.actions[id], "Event": calendarEventMetaJSON(e)})

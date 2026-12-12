@@ -20,7 +20,8 @@
 //     for E2E_SSO_EMAIL and E2E_MEMBER_EMAIL with verified addresses.
 //
 //   E2E_ACCOUNT_URL    default http://account.vaultdrive.localhost:4173
-//   E2E_ADMIN_URL, E2E_ADMIN_TOKEN   the operator's admin API (default http://127.0.0.1:8097)
+//   E2E_ADMIN_URL, E2E_ADMIN_TOKEN   the operator's admin API (default http://127.0.0.1:8097) and an
+//                      operator's API token (vdop_..., made in the panel under Operators)
 //   E2E_PASSWORD       the organization owner's password
 //   E2E_OIDC_ISSUER, E2E_OIDC_CLIENT, E2E_OIDC_SECRET   the Keycloak client
 //   E2E_SSO_EMAIL      the person to provision (default bob@acme.test)

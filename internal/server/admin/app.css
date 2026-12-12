@@ -194,3 +194,10 @@ dialog .foot { padding: 14px 22px; border-top: 1px solid var(--line); display: f
   .toolbar { padding-inline: 12px; }
 }
 .tile code { display: inline-block; max-width: 100%; }
+
+/* Operator accounts (sign-in forms, operators page) */
+.signin-card .note { font-size: 13px; }
+.signin-card .uri { display: block; word-break: break-all; font-size: 12px; margin-top: 4px; }
+.signin-card details { margin: 0 0 4px; }
+.signin-card .secret { word-break: break-all; }
+#whoami { padding: 0 4px 8px; }

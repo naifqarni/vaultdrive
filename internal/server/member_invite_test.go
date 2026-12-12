@@ -179,6 +179,26 @@ func TestMemberInvitationWithoutMailer(t *testing.T) {
 		"Invitation": J{"Email": "ali@company.example", "Data": `{"Address":"ali@company.example"}`, "Signature": "s"}}, 422, 2011)
 }
 
+// An admin who removes a user invited by email before they joined takes
+// back the invitation: the link in the email no longer signs anyone in.
+func TestRemovedInviteeJoinLinkStopsWorking(t *testing.T) {
+	mails := make(fakeMailer, 8)
+	alice := newOrgAdmin(t, server.Config{Mailer: mails, Domain: "drive.test", BrandName: "Vault"})
+	invite := J{"Name": "Ali", "MaxSpace": 1 << 20, "Invitation": J{"Email": "ali@company.example",
+		"Data": `{"Address":"ali@company.example","Revision":1}`, "Signature": "sig", "PrivateIntent": false}}
+	id := alice.ok("POST", "/core/v4/members", invite)["Member"].(J)["ID"].(string)
+	token := joinToken(t, mails.next(t))
+
+	alice.ok("DELETE", "/core/v4/members/"+id, nil)
+	anon := alice.as("", "")
+	anon.refused("POST", "/core/v4/auth/jwt", J{"Token": token}, 422, 2001)
+
+	// The address is free again: inviting it anew sends a new link that works.
+	alice.ok("POST", "/core/v4/members", invite)
+	anon.ok("POST", "/core/v4/auth/jwt", J{"Token": joinToken(t, mails.next(t))})
+	anon.refused("POST", "/core/v4/auth/jwt", J{"Token": token}, 422, 2001)
+}
+
 // The address of an invited user is the admin's choice; the link goes to
 // the invitation email. An admin who invites someone under an outside
 // address but has the link sent elsewhere has not shown that the mailbox
