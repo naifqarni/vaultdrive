@@ -261,20 +261,27 @@ logs, its name, the self-audit of the user's own addresses) is Proton's.
   ignored.
 - `KT_BUILD_DOMAIN` and `KT_BUILD_VRF_KEY` at build time compile both in
   instead, for a web client served from somewhere other than the server it
-  checks: then the server cannot change them.
-- The CT log list is Google's current one when the build can fetch it, else
-  the one the pinned client came with. The clients turn key transparency off
-  70 days after the list was made, so rebuild at least that often.
+  checks: then the server cannot change them, and cannot turn verification or
+  its warnings off either (they are on whatever the toggles and mail settings
+  below say). The settings are read once, when the app loads, and frozen.
+- The CT log list is Google's current one when the build can fetch it
+  (checked against Google's signing key), else the one the pinned client came
+  with. The clients turn key transparency off 70 days after the list was made,
+  so rebuild at least that often: the build prints the list's date, and fails
+  when the list is over 30 days old (`KT_ALLOW_OLD_CT_LIST=1` lets it).
 - The server turns key transparency on in the clients with the Unleash
   toggles they read: `KeyTransparencyLogOnly` (they verify and record what
-  fails) and, for `VAULTDRIVE_KT_CLIENTS=warn` (the default with a KT domain),
-  `KeyTransparencyShowUI` and `MailSettings.KT`, so they also warn the user.
+  fails; `VAULTDRIVE_KT_CLIENTS=log`, the default with a KT domain) and, for
+  `warn`, `KeyTransparencyShowUI` and `MailSettings.KT`, so they also warn the
+  user. Turn `warn` on after a while in `log`: epochs made before the KT domain
+  was set have no certificate.
 
 The browser test (`e2e/tests/key-transparency.spec.ts`, run by
 `ci-run.sh key-transparency`) uses Pebble, Let's Encrypt's test authority, for
-the epoch certificates, and a test build (`KT_E2E_TEST=1`, never a release)
-that trusts Pebble's root, skips the SCT check (Pebble adds none) and logs key
-transparency errors to the console. It checks that an honest server passes the
+the epoch certificates, and a test build (`E2E_KT_TEST=1 npm run build:client`,
+never a release: `deploy/proxy/package.sh` refuses it) that trusts Pebble's
+root and skips the SCT check (Pebble adds none), both only on a loopback host,
+and logs key transparency errors to the console. It checks that an honest server passes the
 self-audit and that an epoch the browser rewrites, as a lying server would
 serve it, is caught.
 

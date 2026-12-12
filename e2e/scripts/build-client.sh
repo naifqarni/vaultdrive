@@ -94,9 +94,15 @@ node "$here/../web/scripts/files-look.mjs" "$src"
 # No request to proton.me from the welcome dialog (web/scripts/no-desktop-check.mjs).
 node "$here/../web/scripts/no-desktop-check.mjs" "$src"
 node "$here/../web/scripts/add-arabic.mjs" "$src" drive account calendar
-# Key transparency against this server's log, with the test authority's roots, no SCT check and
-# errors on the console (web/scripts/key-transparency.mjs, KT_E2E_TEST).
-KT_E2E_TEST=1 node "$here/../web/scripts/key-transparency.mjs" "$src"
+# Key transparency against this server's log (web/scripts/key-transparency.mjs). With E2E_KT_TEST=1
+# (CI's e2e build, and ci-run.sh key-transparency) the clients also trust a test authority's roots,
+# skip the SCT check on loopback hosts and log errors to the console. Such a build is for the tests
+# only: deploy/proxy/package.sh refuses it.
+if [ "${E2E_KT_TEST:-}" = 1 ]; then
+    KT_E2E_TEST=1 node "$here/../web/scripts/key-transparency.mjs" "$src"
+else
+    env -u KT_E2E_TEST node "$here/../web/scripts/key-transparency.mjs" "$src"
+fi
 
 # Optional: E2E_NO_PROTON_REGISTRY=1 builds without pkg.protontech.ch, which is not reachable from
 # every network.

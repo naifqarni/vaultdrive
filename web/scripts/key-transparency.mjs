@@ -28,6 +28,7 @@
 // authority adds none) and log key transparency errors to the console.
 //
 // Usage: node key-transparency.mjs <path-to-WebClients>
+import { verify } from 'node:crypto';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
@@ -37,6 +38,25 @@ if (!root) {
     process.exit(2);
 }
 const marker = 'vaultdrive (web/scripts/key-transparency.mjs)';
+
+// Google's key for its CT log lists
+// (https://www.gstatic.com/ct/log_list/v3/log_list_pubkey.pem; RSA 4096,
+// SHA-256 of the DER f1d8b68e50210d8e73d9a3e97f571773c52d7f28c0b1a71beee81d8562e6fd85).
+const googleLogListKey = `-----BEGIN PUBLIC KEY-----
+MIICIjANBgkqhkiG9w0BAQEFAAOCAg8AMIICCgKCAgEAsu0BHGnQ++W2CTdyZyxv
+HHRALOZPlnu/VMVgo2m+JZ8MNbAOH2cgXb8mvOj8flsX/qPMuKIaauO+PwROMjiq
+fUpcFm80Kl7i97ZQyBDYKm3MkEYYpGN+skAR2OebX9G2DfDqFY8+jUpOOWtBNr3L
+rmVcwx+FcFdMjGDlrZ5JRmoJ/SeGKiORkbbu9eY1Wd0uVhz/xI5bQb0OgII7hEj+
+i/IPbJqOHgB8xQ5zWAJJ0DmG+FM6o7gk403v6W3S8qRYiR84c50KppGwe4YqSMkF
+bLDleGQWLoaDSpEWtESisb4JiLaY4H+Kk0EyAhPSb+49JfUozYl+lf7iFN3qRq/S
+IXXTh6z0S7Qa8EYDhKGCrpI03/+qprwy+my6fpWHi6aUIk4holUCmWvFxZDfixox
+K0RlqbFDl2JXMBquwlQpm8u5wrsic1ksIv9z8x9zh4PJqNpCah0ciemI3YGRQqSe
+/mRRXBiSn9YQBUPcaeqCYan+snGADFwHuXCd9xIAdFBolw9R9HTedHGUfVXPJDiF
+4VusfX6BRR/qaadB+bqEArF/TzuDUr6FvOR4o8lUUxgLuZ/7HO+bHnaPFKYHHSm+
++z1lVDhhYuSZ8ax3T0C3FZpb7HMjZtpEorSV5ElKJEJwrhrBCMOD8L01EoSPrGlS
+1w22i9uGHMn/uGQKo28u7AsCAwEAAQ==
+-----END PUBLIC KEY-----
+`;
 
 function patch(file, from, to) {
     const path = join(root, file);
@@ -86,7 +106,8 @@ patch(
     'packages/key-transparency/lib/helpers/utils.ts',
     '/**\n * Derive which base domain is being used, whether production or test\n */',
     `// ${marker}: the vaultdrive server's key transparency settings, or undefined.\n` +
-        'export const getVaultdriveKT = (): { domain: string; vrfKey: string } | undefined => {\n' +
+        '// Read once, when the app loads, and frozen: later changes to the global do nothing.\n' +
+        'const vaultdriveKT = ((): Readonly<{ domain: string; vrfKey: string }> | undefined => {\n' +
         `    const kt = ${source};\n` +
         "    if (!kt || typeof kt.domain !== 'string' || typeof kt.vrfKey !== 'string') {\n" +
         '        return undefined;\n' +
@@ -94,9 +115,36 @@ patch(
         '    if (!/^[0-9a-f]{64}$/.test(kt.vrfKey) || !/^([a-z0-9]([a-z0-9-]*[a-z0-9])?\\.)+[a-z0-9]([a-z0-9-]*[a-z0-9])?$/.test(kt.domain)) {\n' +
         '        return undefined;\n' +
         '    }\n' +
-        '    return { domain: kt.domain, vrfKey: kt.vrfKey };\n' +
-        '};\n\n' +
+        '    return Object.freeze({ domain: kt.domain, vrfKey: kt.vrfKey });\n' +
+        '})();\n' +
+        'export const getVaultdriveKT = () => vaultdriveKT;\n' +
+        `// ${marker}: true when KT_BUILD_DOMAIN compiled the settings in.\n` +
+        `export const vaultdriveKTPinned: boolean = ${buildDomain !== '' ? 'true' : 'false'};\n\n` +
         '/**\n * Derive which base domain is being used, whether production or test\n */'
+);
+// With the settings compiled in, the server cannot turn verification or its
+// warnings off: they are on whatever its feature flags and mail settings say.
+patch(
+    'packages/key-transparency/lib/helpers/ktActivation.ts',
+    'export const getKTFlag = ({ logOnly, showUI }: { logOnly: boolean; showUI: boolean }): KtFeatureEnum => {\n',
+    'export const getKTFlag = ({ logOnly, showUI }: { logOnly: boolean; showUI: boolean }): KtFeatureEnum => {\n' +
+        `    // ${marker}: KT_BUILD_DOMAIN, always on.\n` +
+        '    if (vaultdriveKTPinned) {\n' +
+        '        return KtFeatureEnum.ENABLE_UI;\n' +
+        '    }\n'
+);
+patch(
+    'packages/key-transparency/lib/helpers/ktActivation.ts',
+    '        if (mailSettings?.KT === KEY_TRANSPARENCY_SETTING.ENABLED) {\n',
+    `        // ${marker}: KT_BUILD_DOMAIN, warnings shown whatever the mail settings say.\n` +
+        '        if (vaultdriveKTPinned || mailSettings?.KT === KEY_TRANSPARENCY_SETTING.ENABLED) {\n'
+);
+patch(
+    'packages/key-transparency/lib/helpers/ktActivation.ts',
+    "import { KtFeatureEnum, isKTActive } from '../shared/ktStatus';\n",
+    "import { KtFeatureEnum, isKTActive } from '../shared/ktStatus';\n" +
+        `// ${marker}: vaultdriveKTPinned.\n` +
+        "import { vaultdriveKTPinned } from './utils';\n"
 );
 patch(
     'packages/key-transparency/lib/verification/verifyProofs.ts',
@@ -148,45 +196,94 @@ const certs = 'packages/key-transparency/lib/constants/certificates.ts';
     }
     let list;
     try {
-        const res = await fetch('https://www.gstatic.com/ct/log_list/v3/log_list.json', { signal: AbortSignal.timeout(20000) });
-        if (!res.ok) {
-            throw new Error(`HTTP ${res.status}`);
-        }
-        list = await res.json();
-        if (!Array.isArray(list.operators) || typeof list.log_list_timestamp !== 'string') {
-            throw new Error('not a v3 log list');
-        }
-        for (const op of list.operators) {
-            for (const log of [...(op.logs || []), ...(op.tiled_logs || [])]) {
-                if (typeof log.log_id !== 'string' || typeof log.key !== 'string') {
-                    throw new Error('a log without an ID or key');
-                }
-            }
-        }
+        list = await fetchLogList();
     } catch (e) {
         console.warn(`key-transparency: CT log list not fetched (${e.message}); keeping the one from ${pinned[1]}`);
     }
+    let effective = pinned[1];
     if (list && Date.parse(list.log_list_timestamp) > Date.parse(pinned[1])) {
         writeFileSync(
             path,
             text.replace(m[0], `// ${marker}: Google's CT log list at build time.\nexport const ctLogs = ${JSON.stringify(list, null, 4)};\n`)
         );
-        console.log(`key-transparency: CT log list of ${list.log_list_timestamp}`);
+        effective = list.log_list_timestamp;
     }
+    // The clients turn key transparency off 70 days after the list was made.
+    const age = Math.floor((Date.now() - Date.parse(effective)) / 86400000);
+    console.log(`key-transparency: CT log list of ${effective} (${age} days old; key transparency stops ${70 - age} days from now)`);
+    if (age > 30 && process.env.KT_E2E_TEST !== '1' && process.env.KT_ALLOW_OLD_CT_LIST !== '1') {
+        console.error(
+            'key-transparency: the CT log list is over 30 days old, so key transparency would switch itself off soon after ' +
+                'this build is deployed. Let the build reach www.gstatic.com, or set KT_ALLOW_OLD_CT_LIST=1.'
+        );
+        process.exit(1);
+    }
+}
+
+// Google's CT log list, checked against Google's signature
+// (https://googlechrome.github.io/CertificateTransparency/log_lists.html).
+async function fetchLogList() {
+    const base = 'https://www.gstatic.com/ct/log_list/v3/';
+    const get = async (name) => {
+        const res = await fetch(base + name, { signal: AbortSignal.timeout(20000) });
+        if (!res.ok) {
+            throw new Error(`${name}: HTTP ${res.status}`);
+        }
+        return Buffer.from(await res.arrayBuffer());
+    };
+    const [json, sig] = await Promise.all([get('log_list.json'), get('log_list.sig')]);
+    if (!verify('sha256', json, googleLogListKey, sig)) {
+        throw new Error('bad signature');
+    }
+    const list = JSON.parse(json.toString('utf8'));
+    if (!Array.isArray(list.operators) || list.operators.length === 0 || Number.isNaN(Date.parse(list.log_list_timestamp))) {
+        throw new Error('not a v3 log list');
+    }
+    for (const op of list.operators) {
+        if (typeof op.name !== 'string' || !Array.isArray(op.logs) || !Array.isArray(op.tiled_logs)) {
+            throw new Error('an operator without a name, logs or tiled_logs');
+        }
+        for (const log of [...op.logs, ...op.tiled_logs]) {
+            if (
+                typeof log.log_id !== 'string' ||
+                !/^[A-Za-z0-9+/]{43}=$/.test(log.log_id) ||
+                typeof log.key !== 'string' ||
+                !/^[A-Za-z0-9+/]+=*$/.test(log.key) ||
+                (log.state !== undefined && (typeof log.state !== 'object' || log.state === null))
+            ) {
+                throw new Error('a log with a malformed ID, key or state');
+            }
+        }
+    }
+    return list;
 }
 
 // The browser tests only.
 if (process.env.KT_E2E_TEST === '1') {
     patch(
         certs,
+        'export const rootCertificates: Map<KT_CERTIFICATE_ISSUER, string[]> = new Map([\n',
+        `// ${marker}: KT_E2E_TEST, the page is served from this machine.\n` +
+            'const vaultdriveKTTestHost = () => {\n' +
+            "    const host: string = (globalThis as any).location?.hostname ?? '';\n" +
+            "    return host === 'localhost' || host === '127.0.0.1' || host.endsWith('.localhost');\n" +
+            '};\n\n' +
+            'export const rootCertificates: Map<KT_CERTIFICATE_ISSUER, string[]> = new Map([\n'
+    );
+    patch(
+        certs,
         '    [KT_CERTIFICATE_ISSUER.LETSENCRYPT, letsEncryptCerts],\n',
         `    // ${marker}: KT_E2E_TEST, the test authority's roots instead of Let's Encrypt's.\n` +
-            '    [KT_CERTIFICATE_ISSUER.LETSENCRYPT, (globalThis as any).__vaultdriveKTTest?.roots ?? []],\n'
+            '    // Only on a loopback host: anywhere else the real roots stay.\n' +
+            '    [KT_CERTIFICATE_ISSUER.LETSENCRYPT, vaultdriveKTTestHost() && Array.isArray((globalThis as any).__vaultdriveKTTest?.roots) ? (globalThis as any).__vaultdriveKTTest.roots : letsEncryptCerts],\n'
     );
     patch(
         'packages/key-transparency/lib/verification/verifyEpochs.ts',
         '    await verifySCT(epochCert, issuerCert);\n',
-        `    // ${marker}: KT_E2E_TEST, the test authority adds no SCTs.\n    void verifySCT;\n    void issuerCert;\n`
+        `    // ${marker}: KT_E2E_TEST, the test authority adds no SCTs (loopback hosts only).\n` +
+            "    if (!['localhost', '127.0.0.1'].includes((globalThis as any).location?.hostname ?? '') && !((globalThis as any).location?.hostname ?? '').endsWith('.localhost')) {\n" +
+            '        await verifySCT(epochCert, issuerCert);\n' +
+            '    }\n'
     );
     patch(
         'packages/key-transparency/lib/helpers/utils.ts',

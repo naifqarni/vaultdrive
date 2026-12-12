@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"net/http"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -608,6 +609,11 @@ func (s *Server) ktRoutes() {
 	s.handle("GET /kt/v1/epochs/{epochID}/proof/{email}", true, s.getKTProof)
 }
 
+const (
+	ktPEMBegin = "-----BEGIN CERTIFICATE-----"
+	ktPEMEnd   = "-----END CERTIFICATE-----"
+)
+
 const ktEpochColumns = `epoch_id, tree_hash, chain_hash, prev_chain_hash, claimed_time, certificate, certificate_issuer, certificate_time, domain`
 
 func scanKTEpoch(row interface{ Scan(...any) error }) (J, error) {
@@ -616,6 +622,9 @@ func scanKTEpoch(row interface{ Scan(...any) error }) (J, error) {
 	if err := row.Scan(&id, &tree, &chain, &prev, &claimed, &cert, &issuer, &certTime, &domain); err != nil {
 		return nil, err
 	}
+	// The web client splits the chain on a blank line between certificates
+	// (parseCertChain), which certificates stored before that was so lack.
+	cert = strings.ReplaceAll(cert, ktPEMEnd+"\n"+ktPEMBegin, ktPEMEnd+"\n\n"+ktPEMBegin)
 	// ClaimedTime is in milliseconds: the web client reads it as a Date
 	// value (fetchEpochByEpochID). CertificateTime is in seconds, as it is
 	// written in the certificate's name (verifyAltName).

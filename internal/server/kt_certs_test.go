@@ -147,6 +147,10 @@ func parseChain(t *testing.T, s string) []*x509.Certificate {
 func checkEpochCert(t *testing.T, a *testACME, e J) {
 	t.Helper()
 	chain := parseChain(t, e["Certificate"].(string))
+	// The web client splits the chain on blank lines (parseCertChain).
+	if n := len(strings.Split(e["Certificate"].(string), "-----END CERTIFICATE-----\n\n-----BEGIN CERTIFICATE-----")); n != len(chain) || n < 2 {
+		t.Fatalf("epoch %v: the chain splits into %d parts, not %d", e["EpochID"], n, len(chain))
+	}
 	roots := x509.NewCertPool()
 	roots.AddCert(a.ca.GetRootCert(0).Cert)
 	inter := x509.NewCertPool()
@@ -433,14 +437,14 @@ func TestKeyTransparencyClients(t *testing.T) {
 		t.Fatalf("off: %q %v %v", cfg, toggles, mailKT)
 	}
 
-	// With one: warn by default, or log.
+	// With one: log by default, or warn.
 	a := newTestACME(t)
 	for _, tc := range []struct {
 		mode    string
 		toggles string
 		mailKT  float64
 	}{
-		{"", "KeyTransparencyLogOnly KeyTransparencyShowUI", 1},
+		{"", "KeyTransparencyLogOnly", 0},
 		{"warn", "KeyTransparencyLogOnly KeyTransparencyShowUI", 1},
 		{"log", "KeyTransparencyLogOnly", 0},
 	} {

@@ -60,7 +60,7 @@ scenario() {
         # lists get in while the spec runs.
         users="alice bob carol dave"; org=1; kt=1
         server_env+=(VAULTDRIVE_KT_DOMAIN=kt.vaultdrive.localhost VAULTDRIVE_KT_ACME_DIRECTORY=https://127.0.0.1:14000/dir
-            "SSL_CERT_FILE=$work/pebble/pebble.minica.pem" VAULTDRIVE_KT_EPOCH_INTERVAL=15s)
+            "SSL_CERT_FILE=$work/pebble/pebble.minica.pem" VAULTDRIVE_KT_EPOCH_INTERVAL=15s VAULTDRIVE_KT_CLIENTS=warn)
         spec_env+=(E2E_SHARE_MEMBER=bob "KT_TEST_ROOTS=$work/pebble/root.pem") ;;
     sharing | contacts-teams | shared-drives | concurrency)
         users="alice bob carol dave"; org=1
@@ -129,6 +129,11 @@ scenario() {
 start_pebble() {
     local p="$work/pebble" src
     mkdir -p "$p"
+    # The apps must be a test build, which trusts Pebble's root (E2E_KT_TEST, scripts/build-client.sh).
+    if ! grep -qs 'kt-test-roots.js' "$e2e/.cache/WebClients/applications/drive/dist/index.html"; then
+        echo "ci-run: key-transparency needs a test build of the apps: E2E_KT_TEST=1 npm run build:client" >&2
+        return 1
+    fi
     src="$(cd "$repo" && go list -m -f '{{.Dir}}' github.com/letsencrypt/pebble/v2)" || return 1
     if [ ! -x "$p/pebble" ]; then
         (cd "$repo" && go build -o "$p/pebble" github.com/letsencrypt/pebble/v2/cmd/pebble &&
@@ -143,8 +148,10 @@ start_pebble() {
 EOF
     setsid "$p/challtestsrv" -defaultIPv4 127.0.0.1 -defaultIPv6 "" -dnsserver 127.0.0.1:8053 \
         -http01 "" -https01 "" -tlsalpn01 "" -doh "" -management 127.0.0.1:8055 </dev/null >>"$dir/pebble.log" 2>&1 &
+    pebble_pids="$!"
     PEBBLE_VA_NOSLEEP=1 PEBBLE_WFE_NONCEREJECT=0 setsid "$p/pebble" -config "$p/config.json" -dnsserver 127.0.0.1:8053 \
         </dev/null >>"$dir/pebble.log" 2>&1 &
+    pebble_pids="$pebble_pids $!"
     for _ in $(seq 100); do
         curl -fsk -o "$p/root.pem" https://127.0.0.1:15000/roots/0 && return 0
         sleep 0.2
@@ -155,8 +162,9 @@ EOF
 }
 
 stop_pebble() {
-    pkill -f "$work/pebble/pebble -config" 2>/dev/null
-    pkill -f "$work/pebble/challtestsrv" 2>/dev/null
+    # shellcheck disable=SC2086 # two PIDs
+    [ -n "${pebble_pids:-}" ] && kill $pebble_pids 2>/dev/null
+    pebble_pids=""
     rm -f "$work/pebble/root.pem"
 }
 

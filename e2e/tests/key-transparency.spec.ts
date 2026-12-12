@@ -9,7 +9,7 @@
  *      compromised server would answer): the self-audit catches it.
  *
  * ci-run.sh key-transparency runs it with Pebble, Let's Encrypt's test authority, issuing the
- * epoch certificates, and a test build of the apps (KT_E2E_TEST) that trusts Pebble's root and
+ * epoch certificates, and a test build of the apps (E2E_KT_TEST=1 npm run build:client) that trusts Pebble's root and
  * logs key transparency errors to the console, since Pebble's certificates carry no SCTs.
  *
  * Needs the Account app (E2E_BUILD_ACCOUNT=1).
@@ -53,7 +53,10 @@ const open = async (browser: Browser, tamper: boolean): Promise<Watch> => {
         // A server showing a tree it did not publish: the chain hash no longer follows from
         // the tree hash, and the certificate no longer names it.
         await page.route(/\/api\/kt\/epochs(\/\d+)?(\?.*)?$/, async (route) => {
-            const res = await route.fetch();
+            // Fetched from Node, which does not resolve *.localhost; the API is the same on any host.
+            const url = new URL(route.request().url());
+            url.hostname = '127.0.0.1';
+            const res = await route.fetch({ url: url.toString() });
             const body = await res.json();
             const flip = (e: { TreeHash: string }) => {
                 e.TreeHash = (e.TreeHash[0] === '0' ? '1' : '0') + e.TreeHash.slice(1);
@@ -82,19 +85,37 @@ const open = async (browser: Browser, tamper: boolean): Promise<Watch> => {
     return w;
 };
 
-test('the server gives the apps its KT domain and VRF key, and turns key transparency on', async ({ request }) => {
-    const config = await (await request.get(`${accountURL}/api/kt/config.js`)).text();
+test('the server gives the apps its KT domain and VRF key, and turns key transparency on', async ({ page }) => {
+    // Through the browser, which resolves *.localhost.
+    await page.goto(`${accountURL}/login`);
+    const get = (path: string) => page.evaluate(async (p) => (await fetch(p)).text(), path);
+    const config = await get('/api/kt/config.js');
     expect(config).toMatch(/^window\.__vaultdriveKT = \{"domain":"kt\.vaultdrive\.localhost","vrfKey":"[0-9a-f]{64}"\};/);
-    const flags = await (await request.get(`${accountURL}/api/feature/v2/frontend`)).json();
+    const flags = JSON.parse(await get('/api/feature/v2/frontend'));
     const names = flags.toggles.map((t: { name: string }) => t.name);
     expect(names).toEqual(expect.arrayContaining(['KeyTransparencyLogOnly', 'KeyTransparencyShowUI']));
 });
 
 test('an honest server: the self-audit verifies the epochs and proofs', async ({ browser }) => {
-    const w = await open(browser, false);
-    // The own address's key list goes into an epoch (every 15 s here), then the self-audit
-    // proves it there; it runs again every few seconds while a list is waiting.
-    await expect.poll(() => w.proofs.filter((s) => s === 200).length, { timeout: 150_000, intervals: [2000] }).toBeGreaterThan(0);
+    test.setTimeout(420_000);
+    // The first sign-ins make the user's keys, then the address's keys and key list. The server
+    // checks each minute whether an epoch is due (every 15 s here), so within a minute the list
+    // is in an epoch. The self-audit runs at sign-in and then waits hours (its result is kept in
+    // local storage), so a new browser signs in again until one's self-audit proves the list.
+    let w = await open(browser, false);
+    for (let attempt = 1; ; attempt++) {
+        const proved = await expect
+            .poll(() => w.proofs.filter((s) => s === 200).length, { timeout: 75_000, intervals: [2000] })
+            .toBeGreaterThan(0)
+            .then(() => true, () => false);
+        if (proved) {
+            break;
+        }
+        expect(w.ktErrors, 'no key transparency errors while the list waits for an epoch').toEqual([]);
+        expect(attempt, 'a self-audit that proves the key list').toBeLessThan(5);
+        await w.page.context().close();
+        w = await open(browser, false);
+    }
     expect(w.epochs.length).toBeGreaterThan(0);
     await w.page.waitForTimeout(5000);
     expect(w.ktErrors, 'no key transparency errors').toEqual([]);
@@ -102,6 +123,7 @@ test('an honest server: the self-audit verifies the epochs and proofs', async ({
 });
 
 test('a server that lies about an epoch is caught', async ({ browser }) => {
+    test.setTimeout(240_000);
     const w = await open(browser, true);
     await expect.poll(() => w.ktErrors.length, { timeout: 150_000, intervals: [2000] }).toBeGreaterThan(0);
     expect(w.ktErrors.join('\n')).toMatch(/[Cc]hain hash|alternative name|certificate/);

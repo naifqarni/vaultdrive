@@ -212,7 +212,7 @@ build_drive() {
     node "$repo/web/scripts/outside-sharing.mjs" "$src"
     node "$repo/web/scripts/no-desktop-check.mjs" "$src"
     node "$repo/web/scripts/org-overview.mjs" "$src"
-    node "$repo/web/scripts/key-transparency.mjs" "$src"
+    env -u KT_E2E_TEST node "$repo/web/scripts/key-transparency.mjs" "$src"
     node "$repo/web/scripts/add-arabic.mjs" "$src" account drive calendar
 
     local filters=(--filter 'proton-drive...' --filter 'proton-account...' --filter 'proton-calendar...')

@@ -25,12 +25,15 @@ const (
 )
 
 // ktClientMode checks the KTClients setting. Clients can verify epochs only
-// when they have certificates, so log and warn need a KT domain.
+// when they have certificates, so log and warn need a KT domain. The default
+// with one is log, not warn: epochs made before the domain was set have no
+// certificate, and warnings users cannot act on teach them to ignore warnings,
+// so warn is for after a clean run in log mode.
 func ktClientMode(mode string, certs bool) (string, error) {
 	switch mode {
 	case "":
 		if certs {
-			return ktClientsWarn, nil
+			return ktClientsLog, nil
 		}
 		return ktClientsOff, nil
 	case ktClientsOff:
