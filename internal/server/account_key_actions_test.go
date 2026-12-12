@@ -91,6 +91,9 @@ func TestAddressKeyActions(t *testing.T) {
 	c.refused("PUT", "/core/v4/keys/nope/primary", J{"Primary": 1, "SignedKeyList": list(firstID, nil, firstID)}, 422, 2501)
 
 	// Obsolete: others stop encrypting to it; it can't become primary.
+	// The list must carry the marks the key gets.
+	c.refused("PUT", "/core/v4/keys/"+secondID+"/flags", J{"Flags": 1, "SignedKeyList": list(firstID, nil, both...)}, 422, 2000)
+	c.refused("PUT", "/core/v4/keys/"+secondID+"/flags", J{"Flags": 3, "SignedKeyList": list(firstID, map[string]int{secondID: 0}, both...)}, 422, 2000)
 	c.ok("PUT", "/core/v4/keys/"+secondID+"/flags", J{"Flags": 1, "SignedKeyList": list(firstID, map[string]int{secondID: 1}, both...)})
 	if _, flags := addressKeyState(t, c, secondID); flags != 1 {
 		t.Fatalf("obsolete key flags %v", flags)

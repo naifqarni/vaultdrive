@@ -86,7 +86,11 @@ func (s *Server) setPrimaryAddressKey(c *ctx) (J, error) {
 			return errf(http.StatusUnprocessableEntity, codeInvalidRequirements,
 				"An obsolete or compromised key can't become the primary key. Clear that mark first.")
 		}
-		if _, err = tx.Exec(`UPDATE address_keys SET is_primary=CASE WHEN id=? THEN 1 ELSE 0 END WHERE address_id=?`, keyID, k.addressID); err != nil {
+		// One primary key per OpenPGP version: making a v4 key primary
+		// leaves the post-quantum primary key as it is, and the other way
+		// round.
+		if _, err = tx.Exec(`UPDATE address_keys SET is_primary=CASE WHEN id=? THEN 1 ELSE 0 END
+			WHERE address_id=? AND key_version=(SELECT key_version FROM address_keys WHERE id=?)`, keyID, k.addressID, keyID); err != nil {
 			return err
 		}
 		return s.requireSKL(tx, k.addressID, req.SignedKeyList)

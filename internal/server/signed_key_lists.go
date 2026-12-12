@@ -186,12 +186,13 @@ type sklKey struct {
 	id, publicKey      string
 	primary, active    bool
 	version            int
+	flags              int // address_keys.flags: the obsolete and compromised marks
 	fingerprint        string
 	sha256Fingerprints []string
 }
 
 func addressKeysForSKL(q querier, addressID string) ([]sklKey, error) {
-	rows, err := q.Query(`SELECT k.id, k.public_key, k.is_primary, ik.key_id IS NULL, k.key_version FROM address_keys k
+	rows, err := q.Query(`SELECT k.id, k.public_key, k.is_primary, ik.key_id IS NULL, k.key_version, k.flags FROM address_keys k
 		LEFT JOIN inactive_address_keys ik ON ik.key_id=k.id WHERE k.address_id=?`, addressID)
 	if err != nil {
 		return nil, err
@@ -199,7 +200,7 @@ func addressKeysForSKL(q querier, addressID string) ([]sklKey, error) {
 	var keys []sklKey
 	for rows.Next() {
 		var k sklKey
-		if err := rows.Scan(&k.id, &k.publicKey, &k.primary, &k.active, &k.version); err != nil {
+		if err := rows.Scan(&k.id, &k.publicKey, &k.primary, &k.active, &k.version, &k.flags); err != nil {
 			rows.Close()
 			return nil, err
 		}
@@ -269,6 +270,13 @@ func verifySKL(q querier, addressID string, l *signedKeyList) error {
 		listed[keys[i].id] = true
 		if (it.Primary == 1) != keys[i].primary {
 			return invalidSKL("primary keys do not match")
+		}
+		// The obsolete and compromised marks must be the ones served with
+		// the key (the clients compare them, compareKeyInfo), so that the
+		// owner's signature covers them. Bits 4 and 8 (Proton Mail's email
+		// marks) are not kept here and not compared.
+		if it.Flags&3 != keyFlags(true)&keys[i].flags {
+			return invalidSKL("key flags do not match")
 		}
 	}
 	if signer == "" {
