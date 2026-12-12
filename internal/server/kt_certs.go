@@ -417,8 +417,13 @@ func (k *ktCerts) issue(ctx context.Context, names []string) (string, *x509.Cert
 	if !slices.Equal(got, want) || !key.PublicKey.Equal(leaf.PublicKey) {
 		return "", nil, errors.New("the certificate is not the one asked for")
 	}
+	// A blank line between the certificates: the web client splits the
+	// chain on it (parseCertChain).
 	var b strings.Builder
-	for _, d := range der {
+	for i, d := range der {
+		if i > 0 {
+			b.WriteString("\n")
+		}
 		if err := pem.Encode(&b, &pem.Block{Type: "CERTIFICATE", Bytes: d}); err != nil {
 			return "", nil, err
 		}

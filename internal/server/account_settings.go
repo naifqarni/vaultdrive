@@ -461,8 +461,8 @@ func (s *Server) accountMiscRoutes() {
 	// keeps the Owner role of permissions/v1 in step with member roles, as
 	// org_roles.go serves.)
 	s.handle("GET /feature/v2/frontend", false, func(c *ctx) (J, error) {
-		toggles := make([]J, 0, len(frontendToggles))
-		for _, name := range frontendToggles {
+		toggles := make([]J, 0, len(frontendToggles)+2)
+		for _, name := range append(append([]string{}, frontendToggles...), s.ktToggles()...) {
 			toggles = append(toggles, J{"name": name, "enabled": true, "impressionData": false,
 				"variant": J{"name": "disabled", "enabled": false}})
 		}

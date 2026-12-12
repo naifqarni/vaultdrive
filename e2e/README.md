@@ -44,6 +44,11 @@ browser sees a single origin: no CORS, and cookies work over plain http.
   which is only on Proton's registry, is replaced by the drop-in in
   [`packages/proton-foundation-search`](packages/proton-foundation-search/README.md). Search
   keeps working, in the browser.
+- Network access to `www.gstatic.com` for a current CT log list (key transparency,
+  `web/scripts/key-transparency.mjs`). Without it the build fails once the pinned list is over
+  30 days old; `KT_ALLOW_OLD_CT_LIST=1` lets it through. `E2E_KT_TEST=1` makes the test build
+  for `ci-run.sh key-transparency` (as CI does), which also lets an old list through; never
+  deploy that build.
 - The server under test, running, with one existing account.
 
 ## Run it
