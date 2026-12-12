@@ -133,6 +133,12 @@ export const handleOnboarding = async (page: Page, { keepNextcloudPrompt = false
             await nextcloud.locator('.modal-two-footer button:not([data-testid])').first().click();
         });
     }
+    // An organization's admin who has not made its key yet is reminded in Drive
+    // (web/org-setup); Drive's flows put it off.
+    const orgSetup = page.getByTestId('vd-org-setup-notice:later');
+    await page.addLocatorHandler(orgSetup, async () => {
+        await orgSetup.click();
+    });
     const modal = page.getByTestId('drive-onboarding-v2');
     const steps = onboardingButtons();
     await page.addLocatorHandler(modal, async () => {

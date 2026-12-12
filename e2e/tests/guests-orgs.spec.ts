@@ -262,8 +262,16 @@ const setUpOrganization = async (page: Page, name: string) => {
     const enable = page.getByRole('button', { name: 'Enable multi-user support' });
     const users = page.getByRole('link', { name: /^Users( and addresses)?$/ });
     const setUp = page.getByRole('button', { name: /^Set up organization|^Get started/ });
-    await expect(enable.or(users).or(setUp).first()).toBeVisible({ timeout: 30_000 });
-    if (await enable.isVisible()) {
+    // An organization made for the admin, with a name and no key yet, asks for its setup
+    // first (web/org-setup); its name is filled in already.
+    const gate = page.getByTestId('vd-org-setup:start');
+    await expect(enable.or(users).or(setUp).or(gate).first()).toBeVisible({ timeout: 30_000 });
+    if (await gate.isVisible()) {
+        await gate.click();
+        await reauth(page);
+        await page.getByRole('dialog').getByRole('button', { name: 'Submit' }).click();
+        await expect(page.getByText('Organization activated')).toBeVisible({ timeout: 30_000 });
+    } else if (await enable.isVisible()) {
         await enable.click();
         await reauth(page);
         await page.locator('#organization-name').fill(name);

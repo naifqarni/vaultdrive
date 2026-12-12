@@ -134,7 +134,7 @@ Either way, they then:
 
 1. set up the organization, which makes its key in their browser (the server cannot make it
    for them). On their first sign-in the Account app asks for this before anything else, and
-   it cannot be put off; Drive sends them there until it is done. The name you gave the
+   it cannot be put off; Drive reminds them on each visit until it is done. The name you gave the
    organization is filled in;
 2. add users, or ask you to set up single sign-on below.
 
