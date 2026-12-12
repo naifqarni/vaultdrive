@@ -269,6 +269,8 @@ const setUpOrganization = async (page: Page, name: string) => {
     if (await gate.isVisible()) {
         await gate.click();
         await reauth(page);
+        // The admin may still rename it; the steps below look for this run's name.
+        await page.locator('#organization-name').fill(name);
         await page.getByRole('dialog').getByRole('button', { name: 'Submit' }).click();
         await expect(page.getByText('Organization activated')).toBeVisible({ timeout: 30_000 });
     } else if (await enable.isVisible()) {
