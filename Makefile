@@ -52,9 +52,11 @@ race-pr:
 	go test -race -count=1 $$(go list ./... | grep -v '/internal/server$$')
 	go test -race -count=1 -run 'Concurren|TestGCCustomTTLAndRun|^Fuzz' ./internal/server/
 
-# Statement coverage per package, failing below COVER_MIN.
+# Statement coverage per package, failing below COVER_MIN. Coverage makes the
+# server package take about 560 of go test's default 600 seconds on CI, so
+# the limit is raised here.
 cover:
-	go test -count=1 -skip '^Fuzz' -coverpkg=./cmd/...,./internal/... -coverprofile=cover.out \
+	go test -count=1 -timeout 30m -skip '^Fuzz' -coverpkg=./cmd/...,./internal/... -coverprofile=cover.out \
 		$$(go list -f '{{if or .TestGoFiles .XTestGoFiles}}{{.ImportPath}}{{end}}' ./...)
 	go run ./tools/covercheck -profile cover.out -min $(COVER_MIN)
 

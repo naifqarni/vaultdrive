@@ -102,6 +102,12 @@ func TestChatElementConfig(t *testing.T) {
 		!strings.Contains(b, "frame.contentWindow.postMessage(msg, DRIVE)") {
 		t.Error("vaultdrive-bridge.js: the connector must hear only its own frame and post only to the Drive origin")
 	}
+	// The sign-in token goes back to this origin's root only: with location.pathname, a
+	// path like //evil.example would send it to another site.
+	if signin := readChat(t, "element/vaultdrive/vaultdrive-signin.js"); strings.Contains(signin, "location.pathname") ||
+		!strings.Contains(signin, "location.replace(location.origin + '/?loginToken='") {
+		t.Error("vaultdrive-signin.js: the login token must go to location.origin + '/', never to a path from the address")
+	}
 	if !strings.Contains(readChat(t, "element/vaultdrive/vaultdrive-signin.js"), "skip_mobile_redirect") {
 		t.Error("vaultdrive-signin.js: Element's mobile redirect is not skipped")
 	}

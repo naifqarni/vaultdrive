@@ -152,7 +152,7 @@ test('chat app: signed out, chat offers Sign in, and goes on by itself once sign
         const chat = await fresh.newPage();
         await chat.goto(`${chatOrigin}/signin`, { waitUntil: 'commit' });
         const signIn = chat.getByRole('link', { name: 'Sign in' });
-        await expect(signIn).toBeVisible({ timeout: 60_000 });
+        await expect(signIn).toBeVisible({ timeout: 15_000 }); // well before the connector's 25 s wait
         await expect(signIn).toHaveAttribute('href', `${drive}/chat-connect`);
         await expect(signIn).toHaveAttribute('target', '_blank');
         // The account's sign-in, in its own tab (followed as a plain link: Chromium does not

@@ -95,9 +95,10 @@
                 if (frame) {
                     frame.src = DRIVE + '/chat-connect';
                 }
-                setTimeout(again, 8000);
+                setTimeout(again, 15000);
             };
-            setTimeout(again, 8000);
+            // The first load may still be on its way: give it the whole wait before reloading.
+            setTimeout(again, WAIT);
         },
     });
 })();

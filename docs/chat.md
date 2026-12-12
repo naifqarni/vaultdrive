@@ -144,7 +144,9 @@ The same check runs before Drive makes someone's chat account or joins it to the
 organization's rooms. When the person is not signed in to their account in this browser either,
 the connector does not answer, and chat shows a **Sign in** button: it goes to the account's own
 sign-in (through Drive's `/chat-connect`, so the organization's company sign-in applies) and,
-signed in, comes back to chat. When the chat account in a browser is not the account signed in
+signed in, comes back to chat. Sign in shows after a few seconds without an answer, and chat
+goes on by itself if the connector answers later. The connector is the one at chat's `DRIVE_URL`:
+someone signed in only at their organization's own web address signs in there once more. When the chat account in a browser is not the account signed in
 there (someone else signed in), chat signs it out first. Signing out of the account does not
 sign chat out: it is its own app, with its own **Sign out**; suspending, disabling or deleting
 the account does (below, "Leaving"). Synapse gives each person one login token a minute, so a
