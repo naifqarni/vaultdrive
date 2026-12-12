@@ -130,7 +130,6 @@ func (s *Server) AdminHandler(token string) (http.Handler, error) {
 	a.domainRoutes(mux)
 	a.licenseRoutes(mux)
 	a.realmRoutes(mux)
-	a.watermarkRoutes(mux)
 	a.handle(mux, "GET /api/audit", a.auditLog)
 	a.mailRoutes(mux)
 	a.handle(mux, "GET /api/signup", a.signup)

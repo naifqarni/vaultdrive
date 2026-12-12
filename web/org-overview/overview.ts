@@ -17,6 +17,38 @@ export type Overview = {
     SCIM: { Enabled: boolean; Users: number };
     Sharing: { Policy: 0 | 1 | 2; Guests: number; LinkedOrganizations: number; PendingLinks: number };
     SharedDrives: number;
+    // Older servers leave these two out.
+    Subscription?: { Plan: string; Title: string; License: License | null };
+    Policies?: { Watermark: { Enabled: boolean; Locked: boolean } };
+};
+
+// The license that covers the organization (internal/server/license.go): its own, with seats
+// and storage, or the server's, with its state and dates only.
+export type License = {
+    ID: string;
+    Customer?: string;
+    State: 'active' | 'grace' | 'read_only' | string;
+    Seats?: number;
+    Storage?: number;
+    Expires: number;
+    GraceEnds: number;
+    DaysLeft?: number | null;
+};
+
+// The subscription's state, for the badge on the Subscription card. A plan without a license
+// (licensing off) is simply active. A license ending within 30 days is flagged ahead of time.
+export type SubState = 'active' | 'ending' | 'grace' | 'read_only';
+export const subscriptionState = (l: License | null | undefined): SubState => {
+    if (!l) {
+        return 'active';
+    }
+    if (l.State === 'read_only') {
+        return 'read_only';
+    }
+    if (l.State === 'grace') {
+        return 'grace';
+    }
+    return l.Expires > 0 && typeof l.DaysLeft === 'number' && l.DaysLeft <= 30 ? 'ending' : 'active';
 };
 
 // done: nothing left to do. todo: the administrator can do it now. attention: something is

@@ -4,7 +4,7 @@
  *
  *   a. the operator creates the organization (POST /api/organizations on the admin port); its
  *      first administrator gets an email with a link, opens it, and chooses a password;
- *   b. the administrator enables multi-user support, which makes the organization's key;
+ *   b. the administrator is asked to set up the organization, which makes its key;
  *   c. the administrator adds a user;
  *   d. the administrator makes a shared drive on the Shared drives page, puts a folder in
  *      it, and shares the drive with the user;
@@ -214,15 +214,23 @@ test('a. the operator creates the organization; its administrator joins from the
     expect(orgs.Organizations[0]).toMatchObject({ Name: org, Owner: admin.email, OwnerPending: false });
 });
 
-test('b. the administrator enables multi-user support', async () => {
-    await adminPage.goto(`${accountURL}/u/0/drive/multi-user-support`);
-    const enable = adminPage.getByRole('button', { name: 'Enable multi-user support' });
-    await expect(enable).toBeVisible({ timeout: 60_000 });
-    await enable.click();
+test('b. the administrator is asked to set up the organization, and does', async () => {
+    // A company the operator created: its administrator cannot skip making the organization's
+    // key (web/org-setup), and the name is the one the operator gave it.
+    await adminPage.goto(`${accountURL}/u/0/`);
+    const gate = adminPage.getByTestId('vd-org-setup');
+    await expect(gate).toBeVisible({ timeout: 60_000 });
+    await expect(gate).toContainText(`You are the administrator of ${org}.`);
+    await adminPage.keyboard.press('Escape');
+    await expect(gate).toBeVisible();
+    await adminPage.getByTestId('vd-org-setup:start').click();
     await reauth(adminPage, admin.password);
-    await adminPage.locator('#organization-name').fill(org);
+    await expect(adminPage.locator('#organization-name')).toHaveValue(org, { timeout: 30_000 });
     await adminPage.getByRole('dialog').getByRole('button', { name: 'Submit' }).click();
     await expect(adminPage.getByText('Organization activated')).toBeVisible({ timeout: 30_000 });
+    await adminPage.reload();
+    await expect(adminPage.getByRole('navigation').first()).toBeVisible({ timeout: 60_000 });
+    await expect(gate).toBeHidden({ timeout: 10_000 });
 });
 
 test('c. the administrator adds a user', async () => {

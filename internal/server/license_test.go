@@ -361,5 +361,10 @@ func TestOrganizationSeesItsLicense(t *testing.T) {
 	if got["OrganizationID"] != l.orgID || got["Seats"] != float64(5) || got["SeatsUsed"] != float64(1) {
 		t.Fatalf("organization license: %v", got)
 	}
+	// The overview's Subscription card shows the same license.
+	sub := l.alice.ok("GET", "/core/v4/organizations/overview", nil)["Overview"].(J)["Subscription"].(J)
+	if lic, _ := sub["License"].(J); lic == nil || lic["ID"] != got["ID"] || lic["Seats"] != float64(5) {
+		t.Fatalf("overview subscription: %v", sub)
+	}
 	l.c.as("", "").refused("GET", "/core/v4/organizations/license", nil, 401, 401)
 }

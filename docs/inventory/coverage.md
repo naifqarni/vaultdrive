@@ -43,7 +43,7 @@ Each client's route list is a `docs/inventory/<client>-api.txt` file. Routes are
 | Kind | Routes | Contract-tested | Refused on purpose |
 |---|---:|---:|---:|
 | Extensions on the client API (chat, activity, favorites, SCIM, SSO, ...) | 156 | 155 (99%) | 1 |
-| Operator console API (admin port) | 64 | 64 (100%) | 0 |
+| Operator console API (admin port) | 62 | 62 (100%) | 0 |
 
 ## All routes
 
@@ -861,8 +861,6 @@ Routes the server implements that no client inventory lists.
 | `PUT /api/organizations/{id}/sso` | yes | – |
 | `POST /api/organizations/{id}/suspend` | yes | – |
 | `POST /api/organizations/{id}/unsuspend` | yes | – |
-| `GET /api/organizations/{id}/watermark` | yes | – |
-| `PUT /api/organizations/{id}/watermark` | yes | – |
 | `DELETE /api/organizations/{id}` | yes | – |
 | `GET /api/organizations` | yes | – |
 | `POST /api/organizations` | yes | – |

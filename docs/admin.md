@@ -132,19 +132,25 @@ instead, which the panel shows once. Pass it on; they sign in with it and change
 
 Either way, they then:
 
-1. open Settings, Multi-user support, and enable it, which makes the organization's key in
-   their browser (the server cannot make it for them);
+1. set up the organization, which makes its key in their browser (the server cannot make it
+   for them). On their first sign-in the Account app asks for this before anything else, and
+   it cannot be put off; Drive sends them there until it is done. The name you gave the
+   organization is filled in;
 2. add users, or ask you to set up single sign-on below.
 
 An account that already exists can also start an organization by itself, from the same
 Multi-user support page; it then appears in the panel.
 
 Once the key exists, the organization's administrators land on **Organization, Overview**
-in the Account app. It shows seats and storage used, how many active accounts have
+in the Account app. It shows their subscription (the plan, seats and storage, and the
+license that covers them with its end date; to change it they contact you), seats and
+storage used, how many active accounts have
 two-factor sign-in and a way to recover their data, and a setup checklist that puts what
 needs attention first: the organization key, the custom domain (which only you set),
 single sign-on, user provisioning, requiring two-factor sign-in and the outside-sharing
-policy. From it they can email a reminder to the accounts without two-factor sign-in or
+policy. A Policies list shows what the organization enforces (two-factor sign-in, single
+sign-on, sharing outside the organization and the watermark), each with a link to the page
+that changes it. From it they can email a reminder to the accounts without two-factor sign-in or
 recovery. The figures come from `GET /core/v4/organizations/overview`, which only the
 organization's administrators can read and which counts only their own organization.
 
@@ -316,7 +322,7 @@ subgroup that goes away takes its team with it. Emptying the field keeps the tea
 ordinary teams of the owner. A team group the realm does not have changes no team.
 
 **What stays in Drive.** Storage, sharing rules, public links, the watermark and the key
-profile are set in Drive (the web app, or this panel), not in the realm. Drive checks those
+profile are set in Drive, not in the realm; the watermark only by the organization's administrators. Drive checks those
 values, asks before removing anyone's access, and records who changed them; realm attributes
 can do none of that.
 
@@ -342,15 +348,6 @@ for customers' administrators, `/admin/` (the realm consoles and their API) to K
 | `POST /api/organizations/{id}/realm/admin` | `{Email, Name?}`: reset a realm user's password, or add a user (refused for an attached realm). |
 | `DELETE /api/organizations/{id}/realm?confirm=<realm>` | Delete the realm (an attached one: only Drive's client) and the organization's single sign-on. |
 | `POST /api/auth/sso/backchannel-logout` (public) | OpenID Connect back-channel logout, for any provider set on an organization. |
-
-## Watermark
-
-An organization's watermark (docs/watermark.md) can also be set from its row: on or off, the
-text with its placeholders, opacity, whether it applies to previews, downloads and printing,
-whether the drive's owner sees it too, and **Locked**, so shares cannot turn it off or replace
-it. It is the same policy the organization's administrators set in the web app, and the
-change is in the audit log (`operator.org_watermark`). `GET` and `PUT
-/api/organizations/{id}/watermark` with `{Policy}`.
 
 ## Single sign-on
 
