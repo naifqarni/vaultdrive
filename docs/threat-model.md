@@ -301,7 +301,7 @@ What stops them is that they cannot get the ciphertext any more:
 | Listing and download routes | Access checks on every request |
 | Block URLs handed out before removal | Tokens tied to the session, at most 1 hour for downloads (security-review.md, 10) |
 | Office co-editing relay | Rights re-read every 30 seconds and before each edit (#261) |
-| Docs real-time relay | **Not closed while connected.** The 5-minute token is checked when the websocket opens and never again (`internal/rts/hub.go`), so an open connection keeps receiving every update after removal. Gap 13.12 |
+| Docs real-time relay | Rights and session re-read on open, every 30 seconds and before each update or event (RFC 0001) |
 | Chat | Leaver locked out of chat within a minute (#252) |
 | Shared calendars | Removed on leaving (#255, **pending**) and on unlinking organizations (#253) |
 | A stolen backup, a storage leak, a malicious server | **Not closed.** Keys they kept still work on ciphertext from any of these |
@@ -422,7 +422,7 @@ New in this threat model (not yet fixed):
 |---|---|---|
 | Medium | Admin device approval (`POST /core/v4/members/{id}/devices/reset`) gives the admin the member's keys and is neither audited nor mailed to the member | 5.2, 13.2 |
 | Medium | No key transparency: a malicious server can substitute public keys | 3.2, 13.1 |
-| Medium | The Docs real-time relay checks rights only when a connection opens, so a removed member keeps receiving a document's updates while connected (the office relay had the same flaw until #261) | 7, 13.12 |
+| Medium | The Docs real-time relay checked rights only when a connection opened, so a removed member kept receiving a document's updates while connected. **Fixed** in #270 (RFC 0001) | 7 |
 | Low | All-in-one Caddy image sends no HSTS header | 9 |
 
 ## 13. Known gaps and what would close them
@@ -440,7 +440,7 @@ New in this threat model (not yet fixed):
 | 13.9 | One shared operator token | Audit log cannot name the operator | Named operator accounts (#228) | In PR |
 | 13.10 | Offline password guessing from a database copy | Weak passwords fall to whoever has a backup (3.4) | Minimum password strength at sign-up; encrypted backups; SSO with no backup password | Small to medium |
 | 13.11 | No body read timeout | Slow-body connections need the proxy (10) | `ReadTimeout` on JSON routes, per-route deadline on block bodies | Small |
-| 13.12 | Docs relay keeps connections after rights change | A removed member, or a viewer made from an editor, keeps reading or writing a document while connected (7) | Re-read rights on open, periodically and before each write, as `officerelay` does since #261 | Small |
+| 13.12 | ~~Docs relay keeps connections after rights change~~ | Fixed in #270 | | |
 
 When a pull request closes one of these, it moves the row to section 12 (or
 removes it) in the same pull request.
