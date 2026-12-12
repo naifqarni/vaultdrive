@@ -334,8 +334,17 @@ func (s *Server) recordSKL(tx *sql.Tx, addressID string, l *signedKeyList) error
 	if replays > 0 {
 		return invalidSKL("this list was already published")
 	}
-	_, err = tx.Exec(`INSERT INTO signed_key_lists(address_id, revision, data, signature, created) VALUES(?,?,?,?,?)`,
-		addressID, rev+1, l.Data, l.Signature, s.now().Unix())
+	if rev+1 > ktMaxRevision {
+		return invalidSKL("this address has too many revisions")
+	}
+	// The epoch that will include the list, which the clients note down to
+	// check later that it was (ExpectedMinEpochID).
+	var expected int64
+	if err := tx.QueryRow(`SELECT COALESCE(MAX(epoch_id), 0)+1 FROM kt_epochs`).Scan(&expected); err != nil {
+		return err
+	}
+	_, err = tx.Exec(`INSERT INTO signed_key_lists(address_id, revision, data, signature, expected_min_epoch_id, created) VALUES(?,?,?,?,?,?)`,
+		addressID, rev+1, l.Data, l.Signature, expected, s.now().Unix())
 	return err
 }
 
@@ -412,7 +421,7 @@ func (s *Server) signedKeyListRoutes() {
 // sklAddress resolves the Identifier (an email) of the list routes to an
 // address the caller may read keys of: the same rule as /core/v4/keys/all.
 func (s *Server) sklAddress(c *ctx) (string, error) {
-	_, addrID, found, err := s.addressFor(s.st.DB, c.tenantID, c.r.URL.Query().Get("Identifier"))
+	_, addrID, found, err := s.ktAddressFor(c, c.r.URL.Query().Get("Identifier"))
 	if err != nil {
 		return "", err
 	}

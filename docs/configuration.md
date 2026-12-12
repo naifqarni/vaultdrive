@@ -95,6 +95,7 @@ Types: *bool* is `true` or `false` (also `1`, `0`); *duration* is a Go duration 
 | `VAULTDRIVE_EVENT_RETENTION` | `-event-retention` | the server's default | How long sync events are kept; clients further behind reload everything. Negative keeps them forever ([retention.md](retention.md)). |
 | `VAULTDRIVE_DRAFT_TTL` | `-draft-ttl` | `3h` | *duration.* Delete an unfinished upload after this long without block activity. |
 | `VAULTDRIVE_GC_INTERVAL` | `-gc-interval` | `10m` | *duration.* How often abandoned drafts and orphan blocks are cleaned up and retention is applied. `0` turns it off. |
+| `VAULTDRIVE_KT_EPOCH_INTERVAL` | `-kt-epoch-interval` | `8h` | *duration.* How often a key transparency epoch starts (docs/key-transparency.md). `0` turns epochs off. |
 | `VAULTDRIVE_AUDIT_RETENTION` | `-audit-retention` | `8760h` (1 year) | *duration.* Keep audit events (the admin panel's Audit log) this long. Negative keeps them forever. Applied by the clean-up run. |
 | `VAULTDRIVE_ACTIVITY_RETENTION` | `-activity-retention` | `8760h` | *duration.* Keep Drive's Activity entries this long. Negative keeps them forever. |
 
