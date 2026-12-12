@@ -44,6 +44,8 @@ type fakeRealm struct {
 	users     map[string]*fakeKCUser
 	order     []string
 	smtp      J
+	// profile is the realm's user profile (GET/PUT users/profile).
+	profile J
 	// emails are the "choose your password" emails sent, by user ID.
 	emails []fakeKCEmail
 }
@@ -134,7 +136,10 @@ func (k *fakeKeycloak) serve(w http.ResponseWriter, r *http.Request) {
 			send(409, J{"errorMessage": "Conflict detected"})
 			return
 		}
-		rm := &fakeRealm{rep: body, clients: map[string]J{}, secrets: map[string]string{}, users: map[string]*fakeKCUser{}}
+		rm := &fakeRealm{rep: body, clients: map[string]J{}, secrets: map[string]string{}, users: map[string]*fakeKCUser{},
+			// Keycloak's default: first and last name required.
+			profile: J{"attributes": []any{J{"name": "username"}, J{"name": "email"},
+				J{"name": "firstName", "required": J{"roles": []any{"user"}}}, J{"name": "lastName", "required": J{"roles": []any{"user"}}}}}}
 		rm.clients["mgmt"] = J{"id": "mgmt", "clientId": "realm-management"}
 		k.realms[name] = rm
 		send(201, nil)
@@ -155,6 +160,13 @@ func (k *fakeKeycloak) serve(w http.ResponseWriter, r *http.Request) {
 			rm.smtp = m
 		}
 		send(204, nil)
+	case len(rest) == 2 && rest[0] == "users" && rest[1] == "profile":
+		if r.Method == "PUT" {
+			rm.profile = body
+			send(200, body)
+		} else {
+			send(200, rm.profile)
+		}
 	case len(rest) == 2 && rest[0] == "users" && (r.Method == "PUT" || r.Method == "DELETE"):
 		u, ok := rm.users[rest[1]]
 		if !ok {
@@ -384,6 +396,13 @@ func TestOurSingleSignOn(t *testing.T) {
 	if rm == nil || rm.rep["displayName"] != "Acme Holding" || rm.rep["registrationAllowed"] != false || !rm.twoFactor ||
 		rm.rep["attributes"].(J)["frontendUrl"] != kc.URL {
 		t.Fatalf("realm: %+v", rm)
+	}
+	// Names are optional, so a person made with a one-word name or none is
+	// not stopped by Keycloak's "Update your profile" page.
+	for _, a := range rm.profile["attributes"].([]any) {
+		if a.(J)["required"] != nil {
+			t.Fatalf("the realm still requires %v", a.(J)["name"])
+		}
 	}
 	var cl J
 	for _, x := range rm.clients {
