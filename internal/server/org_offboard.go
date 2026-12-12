@@ -477,7 +477,7 @@ func (s *Server) schemaVersion(ctx context.Context) int64 {
 
 // handleStream registers an operator route that writes its own answer, as
 // a download does. Errors before the first byte are JSON, as elsewhere.
-func (a *adminAPI) handleStream(mux *http.ServeMux, pattern string, h func(w http.ResponseWriter, r *http.Request) error) {
+func (a *adminAPI) handleStream(mux *adminMux, pattern string, h func(w http.ResponseWriter, r *http.Request) error) {
 	mux.HandleFunc(pattern, func(w http.ResponseWriter, r *http.Request) {
 		op, msg := a.authorize(r)
 		if op == nil {

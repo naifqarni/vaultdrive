@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"sort"
 	"strings"
 	"sync"
 	"testing"
@@ -48,7 +49,8 @@ type fakeRealm struct {
 	profile J
 	// emails are the "choose your password" emails sent, by user ID.
 	emails []fakeKCEmail
-	// groups are the realm's top-level groups: their members' user IDs.
+	// groups are the realm's groups: their members' user IDs. A subgroup's
+	// key is its parent's, "~" and its own name.
 	groups map[string][]string
 }
 
@@ -169,6 +171,24 @@ func (k *fakeKeycloak) serve(w http.ResponseWriter, r *http.Request) {
 			if name == r.URL.Query().Get("search") {
 				list = append(list, J{"id": "group-" + name, "name": name})
 			}
+		}
+		send(200, list)
+	case len(rest) == 3 && rest[0] == "groups" && rest[2] == "children":
+		parent := strings.TrimPrefix(rest[1], "group-")
+		if _, ok := rm.groups[parent]; !ok {
+			send(404, nil)
+			return
+		}
+		var names []string
+		for key := range rm.groups {
+			if name, ok := strings.CutPrefix(key, parent+"~"); ok {
+				names = append(names, name)
+			}
+		}
+		sort.Strings(names)
+		list := []J{}
+		for _, n := range names {
+			list = append(list, J{"id": "group-" + parent + "~" + n, "name": n})
 		}
 		send(200, list)
 	case len(rest) == 3 && rest[0] == "groups" && rest[2] == "members":
