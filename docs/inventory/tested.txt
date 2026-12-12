@@ -24,7 +24,6 @@ ADMIN GET /api/organizations/{id}/export
 ADMIN GET /api/organizations/{id}/networks
 ADMIN GET /api/organizations/{id}/realm
 ADMIN GET /api/organizations/{id}/sso
-ADMIN GET /api/organizations/{id}/watermark
 ADMIN GET /api/overview
 ADMIN GET /api/signup
 ADMIN GET /api/state
@@ -63,7 +62,6 @@ ADMIN PUT /api/organizations/{id}/domain
 ADMIN PUT /api/organizations/{id}/limits
 ADMIN PUT /api/organizations/{id}/realm
 ADMIN PUT /api/organizations/{id}/sso
-ADMIN PUT /api/organizations/{id}/watermark
 ADMIN PUT /api/signup
 ADMIN PUT /api/users/{id}/quota
 DELETE /auth/v4

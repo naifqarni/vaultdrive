@@ -16368,6 +16368,87 @@
 "تُرسل رسالة إلى ${ n } حسابات معنية، تطلب منها إعداد ذلك في إعدادات حساباتها.",
 "تُرسل رسالة إلى ${ n } حسابًا معنيًا، تطلب منها إعداد ذلك في إعدادات حساباتها.",
 "تُرسل رسالة إلى ${ n } حساب معني، تطلب منها إعداد ذلك في إعدادات حساباتها."
+],
+"Expired: read-only": [
+"منتهٍ: للقراءة فقط"
+],
+"Expired: renew soon": [
+"منتهٍ: جدّد قريبًا"
+],
+"Ending soon": [
+"ينتهي قريبًا"
+],
+"Active": [
+"نشط"
+],
+"Required of everyone": [
+"مطلوب من الجميع"
+],
+"Required of administrators": [
+"مطلوب من المسؤولين"
+],
+"Not required": [
+"غير مطلوب"
+],
+"Subscription": [
+"الاشتراك"
+],
+"Plan": [
+"الخطة"
+],
+"Seats": [
+"المقاعد"
+],
+"${ seatsUsed } of ${ seatsMax } in use": [
+"${ seatsUsed } من ${ seatsMax } مستخدمة"
+],
+"Manage users": [
+"إدارة المستخدمين"
+],
+"${ maxSpace } for the organization, ${ usedSpace } used": [
+"${ maxSpace } للمؤسسة، المستخدم ${ usedSpace }"
+],
+"License": [
+"الترخيص"
+],
+"Ended on ${ end }": [
+"انتهى في ${ end }"
+],
+"Renews or ends on ${ end }": [
+"يتجدد أو ينتهي في ${ end }"
+],
+"No end date": [
+"بلا تاريخ انتهاء"
+],
+"To add seats or storage, or to renew, contact your provider: they manage your subscription.": [
+"لإضافة مقاعد أو مساحة تخزين، أو للتجديد، تواصل مع مزوّد الخدمة: فهو يدير اشتراكك."
+],
+"Policies": [
+"السياسات"
+],
+"What your organization enforces on everyone in it. Only its administrators can change these.": [
+"ما تفرضه مؤسستك على جميع أعضائها. لا يغيّرها إلا مسؤولوها."
+],
+"Change": [
+"تغيير"
+],
+"Required: everyone signs in with your identity provider": [
+"مطلوب: يسجّل الجميع الدخول عبر مزوّد الهوية لديكم"
+],
+"On, not required": [
+"مفعّل، غير مطلوب"
+],
+"Off": [
+"متوقف"
+],
+"Watermark": [
+"العلامة المائية"
+],
+"On for every file, shares cannot turn it off": [
+"مفعّلة لكل ملف، ولا يمكن للمشاركات إيقافها"
+],
+"On for every file": [
+"مفعّلة لكل ملف"
 ]
 },
 "vd:Watermark": {
@@ -16622,6 +16703,26 @@
 "vd:Calendar": {
 "Calendar": [
 "التقويم"
+]
+},
+"vd:OrgSetup": {
+"Finish setting up ${ name }": [
+"أكمل إعداد ${ name }"
+],
+"Set up the organization": [
+"إعداد المؤسسة"
+],
+"You are the administrator of ${ name }.": [
+"أنت مسؤول ${ name }."
+],
+"Before your team can join, create the organization's encryption key in your account settings. It takes a few seconds.": [
+"قبل أن ينضم فريقك، أنشئ مفتاح التشفير الخاص بالمؤسسة من إعدادات حسابك. يستغرق ذلك بضع ثوانٍ."
+],
+"Before your team can join, create the organization's encryption key. It is made in your browser with your password, and takes a few seconds.": [
+"قبل أن ينضم فريقك، أنشئ مفتاح التشفير الخاص بالمؤسسة. يُنشأ في متصفحك بكلمة مرورك، ويستغرق بضع ثوانٍ."
+],
+"Later": [
+"لاحقًا"
 ]
 }
 },

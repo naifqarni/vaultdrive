@@ -25,7 +25,7 @@
 import { type BrowserContext, type Locator, type Page, expect, test } from '@playwright/test';
 import http from 'node:http';
 
-import { ApiRecorder } from './helpers';
+import { ApiRecorder, handleOrgSetup } from './helpers';
 
 const username = process.env.E2E_USERNAME || '';
 const password = process.env.E2E_PASSWORD || '';
@@ -79,6 +79,9 @@ let bob: User;
 const watch = async (browser: import('@playwright/test').Browser, name: string, pass: string): Promise<User> => {
     const context = await browser.newContext({ viewport: { width: 1400, height: 900 }, timezoneId: 'UTC' });
     const page = await context.newPage();
+    // Calendar's settings are in the Account app, where the admin of the test organization
+    // is asked to set it up first.
+    await handleOrgSetup(page, pass);
     const recorder = new ApiRecorder();
     recorder.watch(page);
     const failures: string[] = [];

@@ -436,19 +436,26 @@ func (s *Server) getOrgLicense(c *ctx) (J, error) {
 	if err != nil {
 		return nil, err
 	}
+	l, err := s.orgLicenseView(c.db(), org.id)
+	if err != nil {
+		return nil, err
+	}
+	return J{"License": l}, nil
+}
+
+// orgLicenseView is what an organization's administrators see of the license
+// that covers it (getOrgLicense, and the Subscription card of the overview),
+// or nil.
+func (s *Server) orgLicenseView(q store.Q, orgID string) (J, error) {
 	if !s.licensingOn() {
-		return J{"License": nil}, nil
+		return nil, nil
 	}
-	if l, ok := s.licensesFrom(c.db())[org.id]; ok {
-		st, err := s.licenseStatus(c.db(), l)
-		if err != nil {
-			return nil, err
-		}
-		return J{"License": st}, nil
+	if l, ok := s.licensesFrom(q)[orgID]; ok {
+		return s.licenseStatus(q, l)
 	}
-	l, ok := s.licensesFrom(c.db())[serverScope]
+	l, ok := s.licensesFrom(q)[serverScope]
 	if !ok {
-		return J{"License": nil}, nil
+		return nil, nil
 	}
 	st := l.State(s.now())
 	out := J{"ID": l.ID, "OrganizationID": serverScope, "State": string(st), "Expires": l.Expires, "GraceDays": l.GraceDays,
@@ -459,5 +466,5 @@ func (s *Server) getOrgLicense(c *ctx) (J, error) {
 	if l.Expires > 0 {
 		out["GraceEnds"] = l.GraceEnds().Unix()
 	}
-	return J{"License": out}, nil
+	return out, nil
 }

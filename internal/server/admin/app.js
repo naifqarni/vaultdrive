@@ -724,20 +724,19 @@ async function orgPage(page, id) {
   setPage("orgs", name, [back, " / ", el("span", {}, name)], [o.DeleteTime ? chip(t("Deleting on {date}", { date: date(o.DeleteTime) }), "bad") : o.Suspended ? chip(t("Suspended"), "bad") : chip(t("Active"), "ok")]);
   const reload = () => orgPage(page, id);
   const tile = (label, value, extra) => el("div", { class: "tile" }, el("div", { class: "label" }, label), el("div", { class: "value" }, value), extra || null);
-  const address = el("div", {}), signin = el("div", {}), limits = el("div", {}), wm = el("div", {}), danger = el("div", {});
+  const address = el("div", {}), signin = el("div", {}), limits = el("div", {}), danger = el("div", {});
   fill(page, 
     el("div", { class: "tiles" },
       tile(t("Members"), t("{used} of {max}", { used: o.Members, max: o.MaxMembers }), o.Invited ? el("div", { class: "note" }, t("{n} invited", { n: o.Invited })) : null),
       tile(t("Storage"), size(o.UsedSpace), el("div", {}, el("div", { class: "note" }, t("{used} of {max}", { used: size(o.UsedSpace), max: size(o.MaxSpace) })), bar(o.UsedSpace, o.MaxSpace))),
       tile(t("Owner"), el("span", { class: "sub" }, o.Owner || "—"), el("div", { class: "note" }, t("Created") + " " + date(o.CreateTime))),
       tile(t("ID"), el("span", { class: "sub" }, copyable(o.ID)))),
-    el("div", { class: "stack" }, address, signin, el("div", { class: "grid2" }, limits, wm), danger));
+    el("div", { class: "stack" }, address, signin, limits, danger));
   // Sections load on their own, so a slow one (the certificate check) does
   // not hold up the rest.
   run(() => addressSection(o, address, reload));
   run(() => signinSection(o, signin, reload));
   limitsSection(o, limits, reload);
-  run(() => watermarkSection(o, wm));
   dangerSection(o, danger, reload);
 }
 
@@ -976,36 +975,6 @@ function limitsSection(o, box, reload) {
       el("p", { class: "hint" }, t("Leave a field empty to use the server's default. Storage is what the organization's admins share out among its users.")),
       el("div", { class: "row" }, el("button", { type: "submit", class: "primary" }, t("Save")),
         el("button", { type: "button", onclick: () => { state.users = { offset: 0, q: o.ID }; go("#/users"); } }, t("Show users"))))));
-}
-
-async function watermarkSection(o, box) {
-  const path = "api/organizations/" + encodeURIComponent(o.ID) + "/watermark";
-  const res = await api("GET", path);
-  const p = res.Set ? res.Policy : Object.assign({}, res.Default, { Enabled: false });
-  const check = (label, on) => { const i = el("input", { type: "checkbox" }); i.checked = !!on; return [el("label", { class: "check" }, i, label), i]; };
-  const [enabledL, enabled] = check(t("Watermark on"), p.Enabled);
-  const [lockedL, locked] = check(t("Locked (shares cannot turn it off)"), p.Locked);
-  const [ownerL, owner] = check(t("Also for the drive's owner"), p.IncludeOwner);
-  const [previewL, preview] = check(t("Preview"), p.Apply && p.Apply.Preview);
-  const [downloadL, download] = check(t("Download"), p.Apply && p.Apply.Download);
-  const [printL, print] = check(t("Print"), p.Apply && p.Apply.Print);
-  const template = el("input", { value: p.Template || "", maxlength: "200", "aria-label": t("Text") });
-  const opacity = el("input", { type: "number", min: "2", max: "100", step: "1", value: String(Math.round((p.Opacity || 0.18) * 100)), "aria-label": t("Opacity %") });
-  const status = !res.Set || !p.Enabled ? chip(t("Off")) : chip(p.Locked ? t("Locked") : t("On"), "blue");
-  fill(box, card(t("Watermark"), status,
-    el("form", { class: "stack", onsubmit: (ev) => { ev.preventDefault(); run(async () => {
-      const policy = Object.assign({}, p, { Enabled: enabled.checked, Locked: locked.checked, IncludeOwner: owner.checked, Template: template.value,
-        Opacity: Number(opacity.value) / 100, Apply: { Preview: preview.checked, Download: download.checked, Print: print.checked } });
-      await api("PUT", path, { Policy: policy });
-      await watermarkSection(o, box);
-    }); } },
-      enabledL,
-      el("div", { class: "fields" }, field(t("Text"), template), field(t("Opacity %"), opacity)),
-      el("div", { class: "row" }, el("span", { class: "sub" }, t("Applies to")), previewL, downloadL, printL),
-      ownerL, lockedL,
-      res.ShareOverrides ? el("p", { class: "sub" }, t("{n} shares have their own setting", { n: res.ShareOverrides })) : null,
-      el("p", { class: "hint" }, t("Placeholders: {email} {name} {date} {time} {ip} {file}. The viewer's apps draw it after decrypting; the server never sees the files.")),
-      el("div", { class: "row" }, el("button", { type: "submit", class: "primary" }, t("Save"))))));
 }
 
 // Export, suspend and delete (docs/admin.md, "Export and delete an

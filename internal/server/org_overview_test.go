@@ -38,12 +38,20 @@ func TestOrganizationOverview(t *testing.T) {
 	if st := ov["Storage"].(J); st["Max"].(float64) <= 0 || st["Used"].(float64) != 0 {
 		t.Fatalf("storage: %v", st)
 	}
+	// The subscription: the server's plan, and no license on an unlicensed server.
+	if sub := ov["Subscription"].(J); sub["Plan"] == "" || sub["Title"] == "" || sub["License"] != nil {
+		t.Fatalf("subscription: %v", sub)
+	}
+	if wm := ov["Policies"].(J)["Watermark"].(J); wm["Enabled"] != false || wm["Locked"] != false {
+		t.Fatalf("watermark before any: %v", wm)
+	}
 
 	// An invitation takes a seat and is counted as invited, not as an active account.
 	alice.ok("POST", "/core/v4/members", J{"Name": "Ali", "MaxSpace": 1 << 20, "MaxVPN": 0, "MaxAI": 0, "TemporaryPassword": false,
 		"Invitation": J{"Email": "ali@company.example", "Data": `{"Address":"ali@company.example","Revision":1}`, "Signature": "sig", "PrivateIntent": false}})
 	alice.ok("PUT", "/core/v4/organizations/sharing-policy", J{"ExternalSharing": 2})
 	alice.ok("PUT", "/core/v4/organizations/require2fa", J{"Require": 2})
+	alice.ok("PUT", "/drive/v2/organization/watermark", J{"Policy": wmPolicy(J{"Locked": true})})
 	ov = alice.ok("GET", "/core/v4/organizations/overview", nil)["Overview"].(J)
 	if ov["Seats"].(J)["Used"].(float64) != 2 {
 		t.Fatalf("seats after an invitation: %v", ov["Seats"])
@@ -58,13 +66,17 @@ func TestOrganizationOverview(t *testing.T) {
 	if ov["Sharing"].(J)["Policy"].(float64) != 2 || ov["Security"].(J)["TwoFactorRequired"].(float64) != 2 {
 		t.Fatalf("policies after changing them: sharing %v, security %v", ov["Sharing"], ov["Security"])
 	}
+	if wm := ov["Policies"].(J)["Watermark"].(J); wm["Enabled"] != true || wm["Locked"] != true {
+		t.Fatalf("watermark after setting it: %v", wm)
+	}
 
 	// Another organization's administrator sees only their own organization.
 	mallory := newPerson(t, st, alice, "mallory", "mallory@rival.test")
 	giveOrgKey(t, mallory, "password mallory", "Rival")
 	mo := mallory.ok("GET", "/core/v4/organizations/overview", nil)["Overview"].(J)
 	if mo["Name"] != "Rival" || mo["Seats"].(J)["Used"].(float64) != 1 || mo["Members"].(J)["Invited"].(float64) != 0 ||
-		mo["Sharing"].(J)["Policy"].(float64) != 0 || mo["Security"].(J)["TwoFactorRequired"].(float64) != 0 {
+		mo["Sharing"].(J)["Policy"].(float64) != 0 || mo["Security"].(J)["TwoFactorRequired"].(float64) != 0 ||
+		mo["Policies"].(J)["Watermark"].(J)["Enabled"] != false {
 		t.Fatalf("another organization's overview shows Acme: %v", mo)
 	}
 }

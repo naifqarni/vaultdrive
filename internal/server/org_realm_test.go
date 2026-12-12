@@ -648,32 +648,6 @@ func TestOurSingleSignOn(t *testing.T) {
 	}
 }
 
-func TestAdminOrganizationWatermark(t *testing.T) {
-	_, _, _, admin := newAdminServer(t, server.Config{SignupQuota: 1 << 20})
-	orgID := admin.ok("POST", "/api/organizations", J{"Name": "Acme", "AdminEmail": "dana@acme.test", "Invite": false})["ID"].(string)
-	path := "/api/organizations/" + orgID + "/watermark"
-	admin.want(404, "GET", "/api/organizations/nope/watermark", nil)
-	got := admin.ok("GET", path, nil)
-	if got["Set"] != false || got["Policy"].(J)["Enabled"] != false || got["Default"].(J)["Template"] == "" {
-		t.Fatalf("before: %v", got)
-	}
-	policy := got["Default"].(J)
-	policy["Enabled"], policy["Locked"], policy["Template"] = true, true, "{email} · CONFIDENTIAL"
-	admin.want(400, "PUT", path, J{"Policy": merge(policy, J{"Opacity": 5})})
-	admin.want(400, "PUT", path, J{"Policy": merge(policy, J{"Color": "red"})})
-	set := admin.ok("PUT", path, J{"Policy": policy})
-	if set["Set"] != true || set["Policy"].(J)["Locked"] != true || set["Policy"].(J)["Template"] != "{email} · CONFIDENTIAL" {
-		t.Fatalf("set: %v", set)
-	}
-	found := false
-	for _, e := range admin.ok("GET", "/api/audit", nil)["Events"].([]any) {
-		found = found || e.(J)["Action"] == "operator.org_watermark" && e.(J)["TenantID"] == orgID
-	}
-	if !found {
-		t.Fatal("the change is not in the audit log")
-	}
-}
-
 // A customer gets a web address under ours (drive.acme.vault.test). Once its
 // DNS points here, on the operator's check or on its own a few minutes
 // later, the realm's sign-in addresses follow.
