@@ -379,13 +379,19 @@ func TestKeyTransparencyCertificateSettings(t *testing.T) {
 		{"ZeroSSL without a binding", ktTestDomain, server.KTACMEConfig{Issuer: "zerossl"}},
 		{"binding without a key", ktTestDomain, server.KTACMEConfig{EABKeyID: "kid"}},
 		{"bad email", ktTestDomain, server.KTACMEConfig{Email: "a@b, c@d"}},
+		{"ZeroSSL without a domain", "", server.KTACMEConfig{Issuer: "zerossl"}},
 	} {
 		st := openTestStore(t, t.TempDir())
 		if _, err := server.New(testConfig(t, server.Config{DataDir: t.TempDir(), KTDomain: tc.domain, KTACME: tc.cfg}), st); err == nil {
 			t.Errorf("%s: accepted", tc.name)
 		}
 	}
+	// The command line's default issuer without a domain: certificates off.
 	st := openTestStore(t, t.TempDir())
+	if _, err := server.New(testConfig(t, server.Config{DataDir: t.TempDir(), KTACME: server.KTACMEConfig{Issuer: "letsencrypt"}}), st); err != nil {
+		t.Errorf("default issuer without a domain: %v", err)
+	}
+	st = openTestStore(t, t.TempDir())
 	if _, err := server.New(testConfig(t, server.Config{DataDir: t.TempDir(), KTDomain: "KT.Example.test.",
 		KTACME: server.KTACMEConfig{Issuer: "zerossl", EABKeyID: "kid", EABHMAC: "c2VjcmV0"}}), st); err != nil {
 		t.Errorf("ZeroSSL with a binding: %v", err)

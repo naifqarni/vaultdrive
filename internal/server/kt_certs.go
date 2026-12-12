@@ -123,7 +123,8 @@ type ktCerts struct {
 // newKTCerts checks the KT settings; nil without a KT domain.
 func newKTCerts(s *Server, domain string, cfg KTACMEConfig) (*ktCerts, error) {
 	if domain == "" {
-		if cfg != (KTACMEConfig{HTTPClient: cfg.HTTPClient}) {
+		// The issuer alone may be the default the command line passes.
+		if cfg != (KTACMEConfig{HTTPClient: cfg.HTTPClient, Issuer: cfg.Issuer}) || (cfg.Issuer != "" && cfg.Issuer != "letsencrypt") {
 			return nil, errors.New("key transparency: the ACME settings need a KT domain")
 		}
 		return nil, nil
