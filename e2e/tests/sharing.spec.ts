@@ -394,7 +394,7 @@ test('owner sees the editor changes', async () => {
     await shot(alice, '07-sees-changes');
 
     // Activity, newest first, names what the colleague did.
-    await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Activity' }).click();
+    await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Activity' }).first().click();
     const entries = page.getByTestId('activity-entry');
     await expect(entries.first()).toBeVisible({ timeout: 30_000 });
     await expect(entries.filter({ hasText: `from-bob-${run}.txt` }).first()).toBeVisible({ timeout: 30_000 });
