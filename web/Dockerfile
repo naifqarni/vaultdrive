@@ -51,7 +51,7 @@ RUN BRAND_DOMAIN="$BRAND_DOMAIN" BRAND_NAME="$BRAND_NAME" \
     OFFICE_DICTIONARIES="$OFFICE_DICTIONARIES" web/build.sh /out drive \
  && rm -rf /tmp/webclients /root/.local/share/pnpm /root/.cache /root/.npm
 
-FROM node:24.22.2-bookworm@sha256:8fa96264f302f58bbb13aa7339c541547b56975766ce956c875da149452a3e40 AS docs
+FROM node:24.24.0-bookworm@sha256:2eff7bfe375e165896a9398f15ec98647a1882909c9fb31fca16dd3e1dfe3624 AS docs
 RUN apt-get update && apt-get install -y --no-install-recommends git ca-certificates && rm -rf /var/lib/apt/lists/*
 WORKDIR /src
 COPY e2e/webclients.lock e2e/docs-webclients.lock e2e/

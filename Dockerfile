@@ -13,7 +13,7 @@
 # rewrite-timestamp, which makes the image digest repeatable too
 # (docs/releasing.md, "Reproducible builds"; checked by .github/workflows/release.yml).
 
-FROM --platform=$BUILDPLATFORM golang:1.26.12-alpine@sha256:e48d0fb2a2d1aa6959b08cc4424ac6ec0f166af3812b6beec13b56dfc401c674 AS build
+FROM --platform=$BUILDPLATFORM golang:1.27.4-alpine@sha256:70bd7ddea8b6cbe5d6943cde279d6b67feb10cc924fb9100d1d8757c1575b280 AS build
 WORKDIR /src
 COPY go.mod go.sum ./
 # go.mod replaces github.com/ProtonMail/go-crypto with this vendored copy.
