@@ -198,6 +198,15 @@ const openNewEvent = async (page: Page) => {
 
 const eventIn = (page: Page, title: string): Locator => page.getByText(title, { exact: true }).first();
 
+/**
+ * The events/sync call that stores a new event. Calendar shows the event and closes the modal at
+ * once and saves in the background, so a step that navigates right after Save must wait for it.
+ */
+const eventSynced = (page: Page) =>
+    page.waitForResponse((r) => r.request().method() === 'PUT' && /\/calendar\/v1\/[^/]+\/events\/sync$/.test(new URL(r.url()).pathname), {
+        timeout: 60_000,
+    });
+
 test('calendar settings load', async () => {
     await openCalendar(alice);
     const { page } = alice;
@@ -227,9 +236,11 @@ test('share a calendar, the colleague accepts and sees its events', async () => 
     await reloadCalendar(a);
     await openNewEvent(a);
     await a.getByPlaceholder('Add title').fill(sharedTitle);
+    const stored = eventSynced(a);
     await a.getByTestId('create-event-modal:save').click();
     await expect(a.getByTestId('create-event-modal:save')).toBeHidden({ timeout: 30_000 });
     await expect(eventIn(a, sharedTitle)).toBeVisible();
+    expect((await stored).status(), 'events/sync').toBe(200);
 
     // Settings > Calendars > My calendar > Share with Proton users.
     await a.goto(calendarSettings);
@@ -281,6 +292,7 @@ test('invite a colleague to an event, who answers yes', async () => {
     await participants.fill(memberEmail);
     await participants.press('Enter');
     await expect(a.getByTitle(new RegExp(memberEmail)).first()).toBeVisible();
+    const stored = eventSynced(a);
     await a.getByTestId('create-event-modal:save').click();
     // Proton asks before sending the invitations.
     const send = a.getByRole('dialog').getByRole('button', { name: /^(Send|Send invitation|Save)$/ });
@@ -289,6 +301,7 @@ test('invite a colleague to an event, who answers yes', async () => {
     }
     await expect(a.getByTestId('create-event-modal:save')).toBeHidden({ timeout: 30_000 });
     await expect(eventIn(a, inviteTitle)).toBeVisible();
+    expect((await stored).status(), 'events/sync').toBe(200);
     await noErrorToast(a);
 
     // B: the invitation is in their calendar, with no email.

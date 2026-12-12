@@ -72,6 +72,7 @@ func TestCompatAccountPaths(t *testing.T) {
 	if status, _ := c.call("HEAD", "/core/v4/tests/ping", nil); status != 200 {
 		t.Fatalf("HEAD ping: %d", status)
 	}
+	c.ok("GET", "/core/v4/tests/ping", nil)
 	if f := c.ok("GET", "/core/v4/features/RatingIOSDrive", nil)["Feature"].(J); f["Value"] != false {
 		t.Fatalf("rating flag: %v", f)
 	}

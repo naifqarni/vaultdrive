@@ -46,3 +46,9 @@ DELETE /calendar/v1/booking/{bookingUID}
 GET /calendar/v1/booking/external/{bookingUID}
 GET /calendar/v1/booking/external/{bookingUID}/next-slot
 POST /calendar/v1/booking/external/{bookingUID}/slots/{slotID}/confirm
+# Reactivating a user key: user keys are never made inactive here, so the
+# only answer is "already active" (account_extras.go).
+PUT /core/v4/keys/user/{userKeyId}
+# Wiping an organization's audit log: entries leave only when they pass the
+# organization's retention time (org_events.go).
+DELETE /logs/organization/auth

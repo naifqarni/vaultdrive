@@ -60,6 +60,12 @@ func TestCoreEvents(t *testing.T) {
 			t.Fatalf("%s core events after upload: %v", ver, page)
 		}
 	}
+	// Every version names the newest event the same way.
+	for _, ver := range []string{"v4", "v5", "v6"} {
+		if id := alice.ok("GET", "/core/"+ver+"/events/latest", nil)["EventID"]; id == "" || id == nil {
+			t.Fatalf("%s latest event: %v", ver, id)
+		}
+	}
 	page, cur2 := alice.coreEvents("v5", cur)
 	if page2, cur3 := alice.coreEvents("v5", cur2); cur3 != cur2 || page2["User"] != nil {
 		t.Fatalf("core events repeated: %v", page2)

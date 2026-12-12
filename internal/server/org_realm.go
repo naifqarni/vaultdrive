@@ -603,7 +603,7 @@ func (s *Server) RunRealmSync(ctx context.Context, every time.Duration) {
 	}
 }
 
-func (a *adminAPI) realmRoutes(mux *http.ServeMux) {
+func (a *adminAPI) realmRoutes(mux *adminMux) {
 	a.handle(mux, "GET /api/organizations/{id}/realm", a.orgRealm)
 	a.handle(mux, "POST /api/organizations/{id}/realm", a.createOrgRealm)
 	a.handle(mux, "PUT /api/organizations/{id}/realm", a.setOrgRealm)
