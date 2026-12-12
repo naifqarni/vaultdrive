@@ -636,17 +636,27 @@ If you need a copy of your organization's data, or more time, contact whoever ru
 }
 
 // deleteOrganization deletes an organization for good: its accounts and
-// their data (deleteOrganizationTx), and its realm in our single sign-on.
+// their data (deleteOrganizationTx), and its realm in our single sign-on. A
+// realm the infra team attached is not ours: it stays, and only Drive's
+// client is removed from it, by the ID it had when we added it.
 func (s *Server) deleteOrganization(ctx context.Context, id string) error {
-	var realm string
-	if err := s.st.DB.QueryRowContext(ctx, `SELECT realm FROM org_realms WHERE org_id=?`, id).Scan(&realm); err != nil && !errors.Is(err, sql.ErrNoRows) {
+	var realm, clientID string
+	var attached bool
+	if err := s.st.DB.QueryRowContext(ctx, `SELECT realm, attached, kc_client_id FROM org_realms WHERE org_id=?`, id).Scan(&realm, &attached, &clientID); err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return err
 	}
 	if err := s.st.TxContext(ctx, func(tx *sql.Tx) error { return deleteOrganizationTx(tx, id) }); err != nil {
 		return err
 	}
 	if realm != "" && s.cfg.Keycloak != nil {
-		if err := s.cfg.Keycloak.DeleteRealm(context.WithoutCancel(ctx), realm); err != nil {
+		kctx := context.WithoutCancel(ctx)
+		if attached {
+			if clientID != "" {
+				if err := s.cfg.Keycloak.DeleteClientByID(kctx, realm, clientID); err != nil {
+					s.log.Error("our single sign-on: removing Drive's client from a deleted organization's realm", "realm", realm, "err", err)
+				}
+			}
+		} else if err := s.cfg.Keycloak.DeleteRealm(kctx, realm); err != nil {
 			s.log.Error("our single sign-on: deleting a deleted organization's realm", "realm", realm, "err", err)
 		}
 	}

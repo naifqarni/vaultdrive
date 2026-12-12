@@ -242,7 +242,53 @@ logout address and their sessions here end at once.
 | Delete the realm and its sign-in | After you type the realm's name: the realm with its users, and the organization's single sign-on. Accounts and files stay; people cannot sign in until single sign-on is set up again. |
 
 Every change is in the audit log (`operator.org_realm_*`, `sso.member_deactivated`,
-`sso.member_reactivated`, `sso.backchannel_logout`).
+`sso.member_reactivated`, `sso.member_promoted`, `sso.member_demoted`, `sso.backchannel_logout`).
+
+**A realm the customer already has.** Our Keycloak may already hold a realm for a customer,
+run by the team that runs Keycloak and used by the customer's other apps (chat, meetings, ...),
+with all their people in it. Attach that realm instead
+of making one: in the organization's row, under **Our sign-in**, fill in *Attach the
+customer's existing realm*. The server checks that the realm exists and adds only its own
+`vaultdrive` client to it (refusing if the realm already has a client of that name, which
+stays theirs). It never changes the realm's settings or users:
+
+- **Two-factor** is set in the realm's own console; the panel's switch is not offered.
+- **Drive's Users page** does not add, disable or delete people in an attached realm. People
+  are managed in the realm, and get their Drive account at their first sign-in.
+- **Detach** (or deleting the organization) removes Drive's client only. The realm and its
+  users stay.
+
+The sync works the same as for a realm we made: someone disabled or deleted in the realm is
+suspended here within a minute. **Reset or add a realm administrator** is refused: the realm's
+users and passwords are managed by whoever runs the realm, not from Drive. Drive's client is removed by the ID it had when it was added,
+so a client of the customer's made later under the same name is never touched.
+
+**Matching people by realm instead of by email domain.** A realm we made, or one attached with
+*one domain they own*, signs in addresses on that email domain, wherever they are typed, and no
+other organization may use the domain. Customers whose people use shared mail domains
+(`gmail.com`) list those domains instead (*email domains it signs in*). The organization's
+sign-in is then matched by its **own web address**: people sign in at
+`https://account.<their address>`, and only there; on our main host, those addresses are not
+sent to the realm. Several organizations may list the same shared domain, but not a domain
+that another organization signs in by domain. The same choice is in the generic **Single
+sign-on** form (*on its own web address only*).
+
+Since the realm vouches for these addresses, a realm's administrator could give someone an
+address that belongs to a person outside the company. An account made this way therefore holds
+its address *unvouched* unless the domain is one the operator gave the organization: it stands
+for the account inside its organization only, and shares or invitations from anyone else to
+that address go to its real owner as an outside invitation. A provider matched by realm also
+never moves password accounts to single sign-on, even when it is required.
+
+**Administrators from a realm group.** Set **Admin group** (for example `drive-admins`, a
+top-level group in the realm) and, at each sync, every single sign-on member in that group
+becomes an administrator of the organization; someone who leaves the group, or is disabled,
+stops being one. Membership of the group is Drive admin rights: members, policies, links,
+single sign-on and the audit log. Administrators chosen in the web app, and the owner, are
+never demoted by the sync. A group the realm does not have changes no one and shows as the sync's error. Files stay
+end-to-end encrypted, so a new administrator has no copy of the organization's key at first:
+an administrator who has it grants it in the web app (Users, the member's row), as for any new
+administrator. Emptying the field keeps everyone's role as it is.
 
 **In front of Keycloak.** The reverse proxy must pass `/realms/` (sign-in), `/resources/` and,
 for customers' administrators, `/admin/` (the realm consoles and their API) to Keycloak.
@@ -251,10 +297,11 @@ for customers' administrators, `/admin/` (the realm consoles and their API) to K
 | --- | --- |
 | `GET /api/organizations/{id}/realm` | `{Available, Realm}`: whether the service is set up, and the realm with its console, issuer, member counts, two-factor and last sync. |
 | `POST /api/organizations/{id}/realm` | `{EmailDomain, Realm?, AdminEmail?, AdminName?, TwoFactor?, RequireSingleSignOn?}` makes it all; the answer carries the `TemporaryPassword` once. |
-| `PUT /api/organizations/{id}/realm` | `{TwoFactor}`. |
+| `PUT /api/organizations/{id}/realm` | `{TwoFactor?, AdminGroup?}`. Two-factor only for a realm we made. |
+| `POST /api/organizations/{id}/realm/attach` | `{Realm, EmailDomain?, RealmDomains?, AdminGroup?, RequireSingleSignOn?}`: attach an existing realm. Either `EmailDomain` (match by domain) or `RealmDomains` (match by the organization's web address). |
 | `POST /api/organizations/{id}/realm/sync` | Sync now. |
-| `POST /api/organizations/{id}/realm/admin` | `{Email, Name?}`: reset a realm user's password, or add a user. |
-| `DELETE /api/organizations/{id}/realm?confirm=<realm>` | Delete the realm and the organization's single sign-on. |
+| `POST /api/organizations/{id}/realm/admin` | `{Email, Name?}`: reset a realm user's password, or add a user (refused for an attached realm). |
+| `DELETE /api/organizations/{id}/realm?confirm=<realm>` | Delete the realm (an attached one: only Drive's client) and the organization's single sign-on. |
 | `POST /api/auth/sso/backchannel-logout` (public) | OpenID Connect back-channel logout, for any provider set on an organization. |
 
 ## Watermark
@@ -619,7 +666,7 @@ Scripts use the same API with an operator's API token, `Authorization: Bearer vd
 | `DELETE /api/organizations/{id}/deletion` | Cancels a scheduled deletion. |
 | `GET /api/organizations/{id}/export` | The organization's export, a `.tar.gz` (see [Export and delete an organization](#export-and-delete-an-organization)). |
 | `GET /api/organizations/{id}/sso` | The organization's identity provider, without its secret, and the redirect URI to register. |
-| `PUT /api/organizations/{id}/sso` | `{"Domain", "Issuer", "ClientID", "ClientSecret", "Enabled", "Required"}`; an empty secret keeps the stored one, and `Required` left out keeps the stored policy. |
+| `PUT /api/organizations/{id}/sso` | `{"Domain", "Issuer", "ClientID", "ClientSecret", "Enabled", "Required", "MatchBy", "RealmDomains"}`; an empty secret keeps the stored one, and `Required` left out keeps the stored policy. `MatchBy` is `domain` (the default) or `realm`, which takes `RealmDomains` instead of `Domain` and signs in only on the organization's own web address. |
 | `DELETE /api/organizations/{id}/sso` | Removes the provider. |
 | `GET /api/mail?state=&q=&offset=` | The mail outbox, 50 messages per page, newest first, with `Counts` per state and `MailConfigured`. `state` is `waiting`, `sent` or `failed`; `q` is part of a recipient. |
 | `POST /api/mail/{id}/retry` | Sends a failed or waiting message now, with a fresh set of tries; answers `{Sent, LastError}`. |

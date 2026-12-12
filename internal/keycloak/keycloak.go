@@ -322,6 +322,51 @@ func (c *Client) DeleteRealm(ctx context.Context, realm string) error {
 	return err
 }
 
+// RealmExists checks that a realm is there: nil, ErrNotFound, or the
+// failure to ask.
+func (c *Client) RealmExists(ctx context.Context, realm string) error {
+	var rep struct {
+		Realm string `json:"realm"`
+	}
+	if _, err := c.do(ctx, http.MethodGet, rp(realm), nil, &rep); err != nil {
+		return err
+	}
+	if rep.Realm != realm {
+		return ErrNotFound
+	}
+	return nil
+}
+
+// DeleteClient removes a client from a realm. A client that is already gone
+// is not an error.
+func (c *Client) DeleteClient(ctx context.Context, realm, clientID string) error {
+	id, err := c.clientUUID(ctx, realm, clientID)
+	if errors.Is(err, ErrNotFound) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	_, err = c.do(ctx, http.MethodDelete, rp(realm, "clients", id), nil, nil)
+	if errors.Is(err, ErrNotFound) {
+		return nil
+	}
+	return err
+}
+
+// DeleteClientByID removes the client with this ID (not client ID) from a
+// realm. Gone already, or an empty ID, is not an error.
+func (c *Client) DeleteClientByID(ctx context.Context, realm, id string) error {
+	if id == "" {
+		return nil
+	}
+	_, err := c.do(ctx, http.MethodDelete, rp(realm, "clients", id), nil, nil)
+	if errors.Is(err, ErrNotFound) {
+		return nil
+	}
+	return err
+}
+
 // ClientSpec is the vaultdrive client of a realm.
 type ClientSpec struct {
 	ClientID     string
@@ -382,10 +427,25 @@ func (c *Client) UpdateClient(ctx context.Context, realm string, s ClientSpec) e
 	if err != nil {
 		return err
 	}
+	return c.UpdateClientByID(ctx, realm, id, s)
+}
+
+// UpdateClientByID is UpdateClient for the client with this ID (not client
+// ID), so that no other client of that name is ever changed.
+func (c *Client) UpdateClientByID(ctx context.Context, realm, id string, s ClientSpec) error {
+	if id == "" {
+		return ErrNotFound
+	}
 	rep := s.rep()
 	rep["id"] = id
-	_, err = c.do(ctx, http.MethodPut, rp(realm, "clients", id), rep, nil)
+	_, err := c.do(ctx, http.MethodPut, rp(realm, "clients", id), rep, nil)
 	return err
+}
+
+// ClientUUID is the ID of the realm's client with this client ID, or
+// ErrNotFound.
+func (c *Client) ClientUUID(ctx context.Context, realm, clientID string) (string, error) {
+	return c.clientUUID(ctx, realm, clientID)
 }
 
 func (c *Client) clientUUID(ctx context.Context, realm, clientID string) (string, error) {
@@ -473,6 +533,41 @@ func (c *Client) Users(ctx context.Context, realm string) ([]User, error) {
 	for first := 0; ; first += page {
 		var list []User
 		if _, err := c.do(ctx, http.MethodGet, fmt.Sprintf("%s?briefRepresentation=true&first=%d&max=%d", rp(realm, "users"), first, page), nil, &list); err != nil {
+			return nil, err
+		}
+		all = append(all, list...)
+		if len(list) < page || len(all) > 1_000_000 {
+			return all, nil
+		}
+	}
+}
+
+// GroupMembers lists the direct members of the realm's top-level group with
+// exactly this name. ErrNotFound when the realm has no such group, so that a
+// caller can tell a missing group from an empty one.
+func (c *Client) GroupMembers(ctx context.Context, realm, group string) ([]User, error) {
+	var groups []struct {
+		ID   string `json:"id"`
+		Name string `json:"name"`
+	}
+	if _, err := c.do(ctx, http.MethodGet, rp(realm, "groups")+"?exact=true&briefRepresentation=true&search="+url.QueryEscape(group), nil, &groups); err != nil {
+		return nil, err
+	}
+	id := ""
+	for _, g := range groups {
+		if g.Name == group {
+			id = g.ID
+			break
+		}
+	}
+	if id == "" {
+		return nil, ErrNotFound
+	}
+	const page = 200
+	var all []User
+	for first := 0; ; first += page {
+		var list []User
+		if _, err := c.do(ctx, http.MethodGet, fmt.Sprintf("%s?briefRepresentation=true&first=%d&max=%d", rp(realm, "groups", id, "members"), first, page), nil, &list); err != nil {
 			return nil, err
 		}
 		all = append(all, list...)
