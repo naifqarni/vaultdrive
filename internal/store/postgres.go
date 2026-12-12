@@ -99,7 +99,8 @@ func OpenPostgresReadOnly(dsn string) (*Store, error) {
 //     PRIMARY KEY AUTOINCREMENT an identity column;
 //   - BLOB becomes BYTEA;
 //   - CREATE TRIGGER ... BEGIN ... END becomes a PL/pgSQL function and a
-//     row trigger that runs it (see pgTriggers);
+//     row trigger that runs it (see pgTriggers), and a SELECT RAISE(ABORT,
+//     'message') in its body a RAISE EXCEPTION;
 //   - COLLATE NOCASE refers to a case-insensitive ICU collation of the same
 //     name, created first in the current schema.
 func pgSchema(s string) string {
@@ -128,6 +129,9 @@ var (
 	reTablePK = regexp.MustCompile(`(?i)\bPRIMARY\s+KEY\s*\(([^)]*)\)`)
 )
 
+// reRaise is SQLite's way for a trigger to refuse the statement that fired it.
+var reRaise = regexp.MustCompile(`(?is)SELECT\s+RAISE\s*\(\s*ABORT\s*,\s*'([^']*)'\s*\)\s*;`)
+
 var reTrigger = regexp.MustCompile(`(?is)CREATE\s+TRIGGER\s+IF\s+NOT\s+EXISTS\s+(\w+)\s+(AFTER|BEFORE)\s+(.*?)\s+ON\s+(\w+)(?:\s+FOR\s+EACH\s+ROW)?(?:\s+WHEN\s+(.*?))?\s+BEGIN\b(.*?)\bEND\s*;`)
 
 // pgTriggers rewrites SQLite triggers. SQLite puts the body inline; Postgres
@@ -138,6 +142,7 @@ func pgTriggers(s string) string {
 	return reTrigger.ReplaceAllStringFunc(s, func(m string) string {
 		p := reTrigger.FindStringSubmatch(m)
 		name, when, event, table, cond, body := p[1], p[2], p[3], p[4], strings.TrimSpace(p[5]), strings.TrimSpace(p[6])
+		body = reRaise.ReplaceAllString(body, "RAISE EXCEPTION '$1';")
 		ret := "NULL"
 		if strings.EqualFold(when, "BEFORE") {
 			ret = "COALESCE(NEW, OLD)"

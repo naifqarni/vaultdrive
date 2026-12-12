@@ -5,7 +5,8 @@
 # settings.ts, settingsMnemonic.ts, settingsRecovery.ts, sessionRecovery.ts).
 # Routes already listed in account-api.txt are left out. The email and SMS
 # password reset routes (reset.ts, verify.ts) are not listed: they need a
-# mail or SMS service.
+# mail or SMS service. The sign-in page's "Forgot username?" (reset.ts
+# requestUsername) is listed: the server mails the username when mail is set up.
 # The post-quantum keys opt-in (keys.ts createUserKeyRoute and
 # replaceAddressTokens; forwardings.ts, which its settings page reads) is
 # listed too.
@@ -49,6 +50,7 @@ POST /auth/v4/sessions/payload
 POST /core/v4/addresses/setup
 POST /core/v4/keys/address
 POST /core/v4/keys/setup
+POST /core/v4/reset/username
 POST /core/v4/keys/user
 POST /core/v4/settings/2fa/register
 POST /core/v4/settings/2fa/totp
@@ -97,3 +99,17 @@ PUT /core/v4/users/check
 PUT /core/v4/users/lock
 PUT /core/v4/users/password
 PUT /core/v4/users/unlock
+# Verifying the recovery email (verify.ts postVerifySend, postVerifyValidate):
+# the Account app offers it whenever a recovery email is saved, and the server
+# mails the link when mail is set up.
+POST /core/v4/verify/send
+POST /core/v4/verify/validate
+# Account deletion (packages/shared/lib/api/user.ts: canDelete, deleteUser):
+# a user outside any organization deletes their own account.
+GET /core/v4/users/delete
+PUT /core/v4/users/delete
+# Address key actions on Settings > Encryption and keys (keys.ts: setKeyPrimaryRoute,
+# setKeyFlagsRoute, removeAddressKeyRoute).
+PUT /core/v4/keys/{id}/primary
+PUT /core/v4/keys/{id}/flags
+POST /core/v4/keys/address/{id}/delete
