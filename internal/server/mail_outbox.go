@@ -64,6 +64,7 @@ const (
 	mailCalendar       = "calendar_invitation"
 	mailCalendarShare  = "calendar_share_invitation"
 	mailLinkCode       = "public_link_code"
+	mailForgotUsername = "forgot_username"
 )
 
 // queueMail stores a message and sends it in the background. A failure to

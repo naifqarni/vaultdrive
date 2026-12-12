@@ -8,6 +8,7 @@ Measured numbers for one vaultdrive node, from `tools/loadtest`
 ```sh
 go run ./tools/loadtest -clients 50 -duration 30s            # in-process server on SQLite
 go run ./tools/loadtest -clients 200 -db 'postgres://user:pass@localhost/load?sslmode=disable'  # on Postgres
+go run ./tools/loadtest -scenario blocks -blocks-mirror data    # blocks mirrored to a second directory
 go run ./tools/loadtest -url https://drive.example.com -clients 200 -prefix load -password '...'
 ```
 
@@ -142,6 +143,22 @@ second-factor failure counters, recently answered invitations and the chat
 organization sync, now in that table. Until then, one node per deployment,
 or session affinity at the proxy (by `x-pm-uid`, and by file for the
 websockets).
+
+### Mirrored block storage (2026-12-11)
+
+`-scenario blocks -clients 20 -duration 20s`, in-process server on SQLite,
+4-vCPU container, 16 MiB files in 4 MiB blocks; the mirror is a second
+directory on the same disk (`-blocks-mirror data`):
+
+| Block store | ops/s | MiB/s up / down | upload p99 | download p99 | errors |
+|---|---:|---:|---:|---:|---:|
+| one directory | 476 | 762 / 762 | 252 ms | 125 ms | 0 |
+| mirrored to a second directory | 405 | 648 / 648 | 285 ms | 128 ms | 0 |
+
+Every block is written twice (at once, to both stores), so uploads cost
+about 15% more on a shared disk; downloads read one store and are
+unchanged. With the stores on different disks or services the two writes
+overlap and the cost is the slower store's latency.
 
 ## Results
 

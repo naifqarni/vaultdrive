@@ -333,8 +333,19 @@ func (s *Server) calendarAlarms(c *ctx) (J, error) {
 		return nil, err
 	}
 	evs := make([]calrecur.Event, len(events))
+	ids := make([]string, len(events))
 	for i, e := range events {
-		evs[i] = e.Event
+		evs[i], ids[i] = e.Event, e.ID
+	}
+	// The caller's own reminders, where they set some (calendar_personal.go).
+	parts, err := personalParts(c.db(), c.userID, ids)
+	if err != nil {
+		return nil, err
+	}
+	for i := range events {
+		if p, ok := parts[events[i].ID]; ok {
+			events[i].Notifications = p.Notifications
+		}
 	}
 	type found struct {
 		eventID string

@@ -217,7 +217,7 @@ func (s *Server) orgNetworksJSON(c *ctx, orgID string) (J, error) {
 
 // getOrgNetworks serves GET /core/v4/organizations/networks.
 func (s *Server) getOrgNetworks(c *ctx) (J, error) {
-	org, err := c.requireOrgAdmin()
+	org, err := c.requireOrgAdminFor("account.security_policy.read")
 	if err != nil {
 		return nil, err
 	}
@@ -267,7 +267,7 @@ func parseNetworks(in []orgNetwork) ([]orgNetwork, []netip.Prefix, error) {
 // putOrgNetworks serves PUT /core/v4/organizations/networks with Enabled
 // (0 or 1), IncludeGuests (0 or 1) and Networks [{CIDR, Label}].
 func (s *Server) putOrgNetworks(c *ctx) (J, error) {
-	org, err := c.requireOrgAdmin()
+	org, err := c.requireOrgAdminFor("account.security_policy.update")
 	if err != nil {
 		return nil, err
 	}

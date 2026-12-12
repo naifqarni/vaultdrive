@@ -1,0 +1,45 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "vaultdrive.fullname" . }}
+  labels:
+    {{- include "vaultdrive.labels" . | nindent 4 }}
+data:
+  VAULTDRIVE_APPS_DOMAIN: {{ .Values.domain | quote }}
+  VAULTDRIVE_HOST: {{ printf "drive.%s" .Values.domain | quote }}
+  VAULTDRIVE_PUBLIC_URL: {{ printf "https://drive.%s" .Values.domain | quote }}
+  VAULTDRIVE_DOCS_RTS_HOST: {{ printf "docs-rts.%s" .Values.domain | quote }}
+  VAULTDRIVE_DOMAIN: {{ .Values.server.env.VAULTDRIVE_DOMAIN | default .Values.domain | quote }}
+  VAULTDRIVE_DATA: /data
+  VAULTDRIVE_LISTEN: 0.0.0.0:8080
+  VAULTDRIVE_ADMIN_ADDR: 0.0.0.0:8081
+  VAULTDRIVE_METRICS_ADDR: 0.0.0.0:9090
+  {{- if .Values.smtp.host }}
+  VAULTDRIVE_SMTP_HOST: {{ .Values.smtp.host | quote }}
+  VAULTDRIVE_SMTP_PORT: {{ .Values.smtp.port | quote }}
+  VAULTDRIVE_SMTP_SECURITY: {{ .Values.smtp.security | quote }}
+  VAULTDRIVE_SMTP_USERNAME: {{ .Values.smtp.username | quote }}
+  VAULTDRIVE_SMTP_FROM: {{ .Values.smtp.from | quote }}
+  {{- end }}
+  {{- range $k, $v := .Values.server.env }}
+  {{- if ne $k "VAULTDRIVE_DOMAIN" }}
+  {{ $k }}: {{ $v | quote }}
+  {{- end }}
+  {{- end }}
+---
+# Caddy in the web pods serves plain http on 8080; the ingress ends TLS (web/Caddyfile,
+# VAULTDRIVE_SCHEME). It believes X-Forwarded-For from the cluster's private networks.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "vaultdrive.fullname" . }}-caddy
+  labels:
+    {{- include "vaultdrive.labels" . | nindent 4 }}
+data:
+  kubernetes.caddy: |
+    auto_https off
+    http_port 8080
+    admin 127.0.0.1:2019
+    servers {
+      trusted_proxies static private_ranges
+    }

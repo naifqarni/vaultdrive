@@ -3,6 +3,7 @@ package server
 
 import (
 	"context"
+	"crypto/ed25519"
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/base64"
@@ -78,6 +79,11 @@ type Config struct {
 	// default Nextcloud server, shown to everyone on the welcome screen so
 	// they can try the move. For demonstrations only.
 	NextcloudDemoLogin, NextcloudDemoPassword string
+
+	// ChatURL is where vaultdrive Chat runs (deploy/chat, docs/chat.md), e.g.
+	// https://chat.example.com. Drive frames chat from this origin only and
+	// hands its key to no other (chat.go); empty means chat is not set up.
+	ChatURL string
 
 	// AllowSignup lets anyone who can reach the server create an account.
 	AllowSignup bool
@@ -183,6 +189,11 @@ type Config struct {
 	// section 4).
 	AccessLog bool
 
+	// BackupDir is the backup set the server's scheduled backups go to
+	// (internal/backup), when they are on. It only feeds the backup metrics;
+	// cmd/vaultdrive runs the schedule.
+	BackupDir string
+
 	// AuditRetention and ActivityRetention are how long audit events and
 	// activity entries are kept (logs.go). Zero means a year; negative keeps
 	// them forever.
@@ -195,6 +206,10 @@ type Config struct {
 	// Now is the clock of the garbage collector and of upload activity.
 	// Tests replace it; nil means time.Now.
 	Now func() time.Time
+
+	// LicenseKeys are the keys license files must be signed with
+	// (license.go). None turns licensing off.
+	LicenseKeys []ed25519.PublicKey
 
 	// Resolver answers the DNS check of organizations' custom domains
 	// (org_domains.go). Nil means net.DefaultResolver.
@@ -214,12 +229,17 @@ type Server struct {
 	cfg    Config
 	st     *store.Store
 	blocks blobstore.Store
-	log    *slog.Logger
-	mux    *http.ServeMux
-	secret []byte
-	m      *metrics
+	// mirrorSync is what the last periodic sync of a mirrored block
+	// store found (mirror_sync.go).
+	mirrorSync mirrorSyncState
+	log        *slog.Logger
+	mux        *http.ServeMux
+	secret     []byte
+	m          *metrics
 	// oidc caches identity providers' metadata (oidc.go).
 	oidc oidcCache
+	// lic caches the installed licenses (license.go).
+	lic licenseCache
 	// orgHosts holds the verified custom domains (org_domains.go).
 	orgHosts orgHostCache
 	// networks caches organizations' network allow-lists (org_networks.go).
@@ -754,14 +774,18 @@ func (s *Server) registerRoutes() {
 	s.documentRoutes()
 	s.extraRoutes()
 	s.accountExtraRoutes()
+	s.registerForgotUsername()
 	s.contactGroupRoutes()
 	s.planRoutes()
 	s.organizationRoutes()
 	s.orgVolumeRoutes()
+	s.shareSuccessionRoutes() // a vaultdrive extension, see share_succession.go
 	s.orgEventRoutes()
 	s.orgHoldRoutes()
+	s.orgLicenseRoutes()
 	s.orgNetworkRoutes()
 	s.orgSessionRoutes()
+	s.orgReportRoutes()
 	s.orgSSORoutes()
 	s.scimRoutes()
 	s.miscRoutes()

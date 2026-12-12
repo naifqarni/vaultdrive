@@ -15,6 +15,8 @@ import { useApi } from '@proton/app-context/useApi';
 import { useNotifications } from '@proton/app-context/useNotifications';
 import { Button } from '@proton/atoms/Button/Button';
 import { CircleLoader } from '@proton/atoms/CircleLoader/CircleLoader';
+import { Badge } from '@proton/components/components/badge/Badge';
+import { useConfirmActionModal } from '@proton/components/components/confirmActionModal/ConfirmActionModal';
 import Toggle from '@proton/components/components/toggle/Toggle';
 import { InputField as InputFieldTwo } from '@proton/components/components/v2/field/InputField';
 import SettingsLayout from '@proton/components/containers/account/SettingsLayout';
@@ -37,6 +39,36 @@ const Row = ({ label, children }: { label: string; children: React.ReactNode }) 
     </SettingsLayout>
 );
 
+// A value to paste into the identity provider, with a button that copies it.
+const Copyable = ({ value, testId }: { value: string; testId: string }) => {
+    const { createNotification } = useNotifications();
+    return (
+        <div className="flex flex-nowrap items-start gap-2">
+            <code className="user-select text-break flex-1 min-w-0" data-testid={testId}>
+                {value}
+            </code>
+            <Button
+                size="small"
+                shape="outline"
+                className="shrink-0"
+                onClick={() =>
+                    void navigator.clipboard
+                        ?.writeText(value)
+                        .then(() => createNotification({ text: c('vd:OrgSSO').t`Copied` }))
+                }
+            >
+                {c('vd:OrgSSO').t`Copy`}
+            </Button>
+        </div>
+    );
+};
+
+const OnOff = ({ on, testId }: { on: boolean; testId: string }) => (
+    <Badge type={on ? 'success' : 'light'} className="" data-testid={testId}>
+        {on ? c('vd:OrgSSO').t`On` : c('vd:OrgSSO').t`Off`}
+    </Badge>
+);
+
 interface ScimStatus {
     State: 0 | 1;
     SCIMBaseURL: string;
@@ -51,6 +83,7 @@ const ScimSection = () => {
     const [scim, setScim] = useState<ScimStatus>();
     const [token, setToken] = useState('');
     const [working, withWorking] = useLoading();
+    const [confirmModal, showConfirm] = useConfirmActionModal();
 
     useEffect(() => {
         const ac = new AbortController();
@@ -89,27 +122,24 @@ const ScimSection = () => {
 
     return (
         <div className="mt-8" data-testid="org-scim">
+            {confirmModal}
             <h3 className="text-bold text-rg mb-2">{c('vd:OrgSSO').t`User provisioning (SCIM)`}</h3>
             <SettingsParagraph>
                 {c('vd:OrgSSO')
                     .t`Let your identity provider manage who has an account. While this is on, only people your provider has assigned get an account when they first sign in, and deactivating someone there ends their access here at once. Their files are kept until an administrator deletes the user.`}
             </SettingsParagraph>
             <Row label={c('vd:OrgSSO').t`Status`}>
-                <span data-testid="org-scim-status">{scim.State ? c('vd:OrgSSO').t`On` : c('vd:OrgSSO').t`Off`}</span>
+                <OnOff on={!!scim.State} testId="org-scim-status" />
             </Row>
             {!!scim.State && (
                 <>
                     <Row label={c('vd:OrgSSO').t`SCIM base URL`}>
-                        <code className="user-select text-break" data-testid="org-scim-url">
-                            {scim.SCIMBaseURL}
-                        </code>
+                        <Copyable value={scim.SCIMBaseURL} testId="org-scim-url" />
                     </Row>
                     <Row label={c('vd:OrgSSO').t`SCIM token`}>
                         {token ? (
                             <>
-                                <code className="user-select text-break" data-testid="org-scim-token">
-                                    {token}
-                                </code>
+                                <Copyable value={token} testId="org-scim-token" />
                                 <div className="color-weak text-sm">
                                     {c('vd:OrgSSO')
                                         .t`Copy the token into your identity provider now. It is not shown again.`}
@@ -133,7 +163,18 @@ const ScimSection = () => {
                         color="norm"
                         shape={scim.State ? 'outline' : 'solid'}
                         loading={working}
-                        onClick={() => void withWorking(generate()).catch(() => undefined)}
+                        onClick={() =>
+                            scim.State
+                                ? showConfirm({
+                                      title: c('vd:OrgSSO').t`Make a new token`,
+                                      message: c('vd:OrgSSO')
+                                          .t`The current token stops working at once. Provisioning pauses until you paste the new token into your identity provider.`,
+                                      submitText: c('vd:OrgSSO').t`Make a new token`,
+                                      actionType: 'danger',
+                                      onSubmit: () => withWorking(generate()).catch(() => undefined),
+                                  })
+                                : void withWorking(generate()).catch(() => undefined)
+                        }
                         data-testid="org-scim-generate"
                     >
                         {scim.State ? c('vd:OrgSSO').t`Make a new token` : c('vd:OrgSSO').t`Turn on provisioning`}
@@ -143,7 +184,17 @@ const ScimSection = () => {
                             color="danger"
                             shape="outline"
                             disabled={working}
-                            onClick={() => void withWorking(turnOff()).catch(() => undefined)}
+                            onClick={() =>
+                                showConfirm({
+                                    title: c('vd:OrgSSO').t`Turn off provisioning`,
+                                    message: c('vd:OrgSSO')
+                                        .t`Your identity provider can no longer add or deactivate people here. Accounts stay as they are, and you can turn it on again with a new token.`,
+                                    submitText: c('vd:OrgSSO').t`Turn off`,
+                                    actionType: 'danger',
+                                    canUndo: true,
+                                    onSubmit: () => withWorking(turnOff()).catch(() => undefined),
+                                })
+                            }
                             data-testid="org-scim-off"
                         >
                             {c('vd:OrgSSO').t`Turn off provisioning`}
@@ -165,6 +216,7 @@ const SsoPage = (_: { app: APP_NAMES }) => {
     const [saving, withSaving] = useLoading();
     const [toggling, withToggling] = useLoading();
     const [requiring, withRequiring] = useLoading();
+    const [confirmModal, showConfirm] = useConfirmActionModal();
 
     const show = (next: Status) => {
         setStatus(next);
@@ -232,6 +284,7 @@ const SsoPage = (_: { app: APP_NAMES }) => {
 
     return (
         <SettingsSectionWide>
+            {confirmModal}
             <SettingsParagraph>
                 {c('vd:OrgSSO')
                     .jt`People whose email address ends in @${domain} sign in with your organization's identity provider. Their accounts are created the first time they sign in.`}
@@ -250,8 +303,8 @@ const SsoPage = (_: { app: APP_NAMES }) => {
                         loading={toggling}
                         onChange={(e) => void withToggling(toggle(e.target.checked)).catch(() => undefined)}
                     />
-                    <label htmlFor="org-sso-enabled" data-testid="org-sso-status">
-                        {sso.Enabled ? c('vd:OrgSSO').t`On` : c('vd:OrgSSO').t`Off`}
+                    <label htmlFor="org-sso-enabled">
+                        <OnOff on={sso.Enabled} testId="org-sso-status" />
                     </label>
                 </div>
             </Row>
@@ -261,10 +314,24 @@ const SsoPage = (_: { app: APP_NAMES }) => {
                         id="org-sso-required"
                         checked={sso.Required}
                         loading={requiring}
-                        onChange={(e) => void withRequiring(require(e.target.checked)).catch(() => undefined)}
+                        onChange={(e) => {
+                            const on = e.target.checked;
+                            if (!on) {
+                                void withRequiring(require(false)).catch(() => undefined);
+                                return;
+                            }
+                            showConfirm({
+                                title: c('vd:OrgSSO').t`Require single sign-on`,
+                                message: c('vd:OrgSSO')
+                                    .t`Everyone on this domain will have to sign in through your identity provider from their next sign-in. Someone who has been moved cannot go back to signing in with a password. Check that your identity provider works for everyone first.`,
+                                submitText: c('vd:OrgSSO').t`Require`,
+                                actionType: 'danger',
+                                onSubmit: () => withRequiring(require(true)).catch(() => undefined),
+                            });
+                        }}
                     />
-                    <label htmlFor="org-sso-required" data-testid="org-sso-required-status">
-                        {sso.Required ? c('vd:OrgSSO').t`On` : c('vd:OrgSSO').t`Off`}
+                    <label htmlFor="org-sso-required">
+                        <OnOff on={sso.Required} testId="org-sso-required-status" />
                     </label>
                 </div>
                 <div className="color-weak text-sm mt-1">
@@ -280,9 +347,7 @@ const SsoPage = (_: { app: APP_NAMES }) => {
                 <span data-testid="org-sso-members">{sso.Members}</span>
             </Row>
             <Row label={c('vd:OrgSSO').t`Redirect URI`}>
-                <code className="user-select text-break" data-testid="org-sso-callback">
-                    {callback}
-                </code>
+                <Copyable value={callback} testId="org-sso-callback" />
                 <div className="color-weak text-sm">
                     {c('vd:OrgSSO').t`Enter this as the valid redirect URI of the client in your identity provider.`}
                 </div>

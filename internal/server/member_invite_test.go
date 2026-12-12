@@ -10,13 +10,21 @@ import (
 
 	"github.com/naifqarni/vaultdrive/internal/account"
 	"github.com/naifqarni/vaultdrive/internal/server"
+	"github.com/naifqarni/vaultdrive/internal/store"
 )
 
 // newOrgAdmin is alice with an organization key, signed in with the
 // password scope, on a server that emails through mails.
 func newOrgAdmin(t *testing.T, cfg server.Config) *client {
 	t.Helper()
-	alice, _ := newAliceWith(t, cfg)
+	alice, _ := newOrgAdminStore(t, cfg)
+	return alice
+}
+
+// newOrgAdminStore is newOrgAdmin with the server's store.
+func newOrgAdminStore(t *testing.T, cfg server.Config) (*client, *store.Store) {
+	t.Helper()
+	alice, st := newAliceWith(t, cfg)
 	aliceKey, err := alice.unlockUserKey("correct horse")
 	if err != nil {
 		t.Fatal(err)
@@ -28,7 +36,7 @@ func newOrgAdmin(t *testing.T, cfg server.Config) *client {
 	alice.ok("PUT", "/core/v4/users/unlock", alice.proof("correct horse"))
 	alice.ok("POST", "/core/v4/organizations/keys", J{"PrivateKey": orgArm, "Signature": tokenSig, "Token": tokenArm, "Members": []J{},
 		"AdminInvitations": []J{}, "AdminActivations": []J{}, "GroupAddressKeyTokens": []J{}, "IsKeyReset": false})
-	return alice
+	return alice, st
 }
 
 var joinLinkRE = regexp.MustCompile(`/join#token=([A-Za-z0-9_-]+)`)
@@ -169,4 +177,90 @@ func TestMemberInvitationWithoutMailer(t *testing.T) {
 	alice := newOrgAdmin(t, server.Config{})
 	alice.refused("POST", "/core/v4/members", J{"Name": "Ali", "MaxSpace": 1 << 20,
 		"Invitation": J{"Email": "ali@company.example", "Data": `{"Address":"ali@company.example"}`, "Signature": "s"}}, 422, 2011)
+}
+
+// An admin who removes a user invited by email before they joined takes
+// back the invitation: the link in the email no longer signs anyone in.
+func TestRemovedInviteeJoinLinkStopsWorking(t *testing.T) {
+	mails := make(fakeMailer, 8)
+	alice := newOrgAdmin(t, server.Config{Mailer: mails, Domain: "drive.test", BrandName: "Vault"})
+	invite := J{"Name": "Ali", "MaxSpace": 1 << 20, "Invitation": J{"Email": "ali@company.example",
+		"Data": `{"Address":"ali@company.example","Revision":1}`, "Signature": "sig", "PrivateIntent": false}}
+	id := alice.ok("POST", "/core/v4/members", invite)["Member"].(J)["ID"].(string)
+	token := joinToken(t, mails.next(t))
+
+	alice.ok("DELETE", "/core/v4/members/"+id, nil)
+	anon := alice.as("", "")
+	anon.refused("POST", "/core/v4/auth/jwt", J{"Token": token}, 422, 2001)
+
+	// The address is free again: inviting it anew sends a new link that works.
+	alice.ok("POST", "/core/v4/members", invite)
+	anon.ok("POST", "/core/v4/auth/jwt", J{"Token": joinToken(t, mails.next(t))})
+	anon.refused("POST", "/core/v4/auth/jwt", J{"Token": token}, 422, 2001)
+}
+
+// The address of an invited user is the admin's choice; the link goes to
+// the invitation email. An admin who invites someone under an outside
+// address but has the link sent elsewhere has not shown that the mailbox
+// agreed: the account does not stand in for it, so an email-restricted
+// public link still asks it for a code. An invitation sent to the address
+// itself does prove it.
+func TestMemberInvitationOutsideAddress(t *testing.T) {
+	mails := make(fakeMailer, 8)
+	alice, st := newOrgAdminStore(t, server.Config{Mailer: mails, Domain: "drive.test", BrandName: "Vault"})
+	alice.ok("PUT", "/core/v4/organizations/name", J{"Name": "Acme"})
+
+	// Olga, outside Acme, restricts a public link to two mailboxes.
+	if _, err := account.Create(st, account.Params{Name: "olga", Email: "olga@drive.test", Password: []byte("password olga"), MaxSpace: 1 << 30}); err != nil {
+		t.Fatal(err)
+	}
+	olga := alice.as("", "")
+	if status, res := olga.login("olga", "password olga"); status != 200 {
+		t.Fatalf("olga login: %v", res)
+	}
+	v, root := olga.bootstrap()
+	_, _, token := newPublicURL(t, olga, v, olga.folder(v, root, "restricted"), "abcdefghijkl")
+	olga.ok("PUT", "/drive/urls/"+token+"/emails", J{"Emails": []string{"frank@mail.test", "gina@mail.test"}})
+
+	invited := func(email, address, password string) *client {
+		t.Helper()
+		alice.ok("POST", "/core/v4/members", J{"Name": "New", "MaxSpace": 1 << 20, "TemporaryPassword": false,
+			"Invitation": J{"Email": email, "Data": `{"Address":"` + address + `","Revision":1}`, "Signature": "sig", "PrivateIntent": false}})
+		m := mails.next(t)
+		if m.to != email {
+			t.Fatalf("join link went to %q, not %q", m.to, email)
+		}
+		if status, res := joinWith(t, alice.as("", ""), joinToken(t, m), password, nil); status != 200 {
+			t.Fatalf("join: %d %v", status, res)
+		}
+		c := alice.as("", "")
+		if status, res := c.login(address, password); status != 200 {
+			t.Fatalf("sign in as %s: %v", address, res)
+		}
+		return c
+	}
+	unvouched := func(address string) (n int) {
+		t.Helper()
+		if err := st.SystemQ("test").QueryRow(`SELECT unvouched FROM addresses WHERE email=?`, address).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+
+	// Alice names a new user frank@mail.test and has the link sent to a
+	// mailbox of her own: the account is not frank's mailbox.
+	frank := invited("helper@elsewhere.example", "frank@mail.test", "password of the helper")
+	if unvouched("frank@mail.test") != 1 {
+		t.Fatal("an address invited through another mailbox counts as proven")
+	}
+	frank.refused("GET", "/drive/urls/"+token, nil, 422, 200700)
+	frank.refused("GET", "/drive/urls/"+token+"/info", nil, 422, 200700)
+
+	// Gina is invited at her own address: joining from the link proves it.
+	gina := invited("gina@mail.test", "gina@mail.test", "gina's own password")
+	if unvouched("gina@mail.test") != 0 {
+		t.Fatal("an address proven by its invitation counts as unproven")
+	}
+	gina.ok("GET", "/drive/urls/"+token, nil)
+	gina.ok("GET", "/drive/urls/"+token+"/info", nil)
 }

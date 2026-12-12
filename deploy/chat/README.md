@@ -70,6 +70,22 @@ Synapse reaches Keycloak at its public address (`https://sso.ranlab.dev`). If th
 cannot reach the server's own public IP, add `extra_hosts: ["sso.ranlab.dev:host-gateway"]`
 to the `synapse` service.
 
+### Forgot password on the sign-in page
+
+Keycloak's sign-in page for the chat has no "Forgot password?" link until the realm allows
+it, so someone who forgets their password has nowhere to go. Keycloak sends the reset link
+by email, so set up the realm's email first (Realm settings, Email: sender address and SMTP
+server, then Test connection), then turn the link on:
+
+```sh
+# the admin login is KC_ADMIN_USER and KC_ADMIN_PASSWORD in /opt/nextcloud/.env
+kc() { docker exec -i nextcloud-keycloak-1 /opt/keycloak/bin/kcadm.sh "$@"; }
+kc config credentials --server http://localhost:8080 --realm master --user "$KC_ADMIN_USER" --password "$KC_ADMIN_PASSWORD"
+kc update realms/vaultdrive -s resetPasswordAllowed=true
+```
+
+Or in the admin console: realm vaultdrive, Realm settings, Login, Forgot password on. Leave it
+off while the realm cannot send email: the link would promise a mail that never arrives.
 ## Backup and restore
 
 ```sh
@@ -116,11 +132,14 @@ docker exec nextcloud-certbot-1 certbot delete --cert-name vaultdrive-chat
 ## Inside Drive, and one set of keys
 
 Drive's sidebar has a Chat entry whose page frames this Element ([docs/chat.md](../../docs/chat.md)).
+Tell the Drive server where chat is with `VAULTDRIVE_CHAT_URL=https://chat.ranlab.dev`
+(`-chat-url`): Drive frames chat from that origin only and gives the key to no other.
 `element/vaultdrive/vaultdrive-keys.js` (loaded by index.html) asks Drive for the person's
 Matrix recovery key over `postMessage`; the first time, it makes one and gives it to Drive to
 keep, encrypted to the Drive user key (`/drive/v2/chat/recovery`). Any later browser is then
 verified and reads its message backup with no prompt. Opened on its own, chat behaves like
-plain Element.
+plain Element. It makes a new key only when Drive answers that it keeps none: an error, no
+answer, or a key for other secret storage leaves the account's keys alone.
 
 Drive sign-in: put the same random value in chat's `.env` as `CHAT_JWT_SECRET` and in Drive's
 environment as `VAULTDRIVE_CHAT_SECRET` (`openssl rand -hex 32`), run `./scripts/render.sh`,

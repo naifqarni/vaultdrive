@@ -4,7 +4,7 @@ A small web page for whoever runs the server: the **operator**, not the admins o
 organizations on it (they manage their users in the Account app, as on Proton).
 For the hosted service, the step-by-step walk-through is
 [guides/operator-guide.md](guides/operator-guide.md), and customers' administrators get
-[guides/customer-admin-guide.md](guides/customer-admin-guide.md).
+[guides/customer-admin-guide.md](guides/customer-admin-guide.md). The in-app administrators' reference is [docs/admin/](admin/README.md).
 
 It shows:
 
@@ -25,7 +25,8 @@ It shows:
   cannot be undone.
 - **Audit log**: security-relevant actions, newest first: sign-ins, password and two-factor
   changes, changes to users and roles, sharing, public links, permanent deletions and
-  everything done in this panel. It shows who did it, in which organization, from which
+  everything done in this panel (with the operator as "Operator"; the **Operator log** names
+  the person). It shows who did it, in which organization, from which
   address and to which IDs; names of files are encrypted and never appear. Events are
   kept for a year (`-audit-retention`), or as long as the organization's administrators
   chose ([retention.md](retention.md)).
@@ -60,7 +61,8 @@ in as a user.
   is refused: an organization admin removes it first (or suspend it instead).
 - **Quota** sets the account's storage limit. The apps pick it up at their next event poll.
 
-Every action is written to the audit log (`audit_events`, actor `operator`).
+Every action is written to the operator log with the operator who took it, and to the
+audit log (`audit_events`, actor `operator`), where the organization's admins see it.
 
 ## Creating an organization
 
@@ -88,6 +90,15 @@ Either way, they then:
 
 An account that already exists can also start an organization by itself, from the same
 Multi-user support page; it then appears in the panel.
+
+Once the key exists, the organization's administrators land on **Organization, Overview**
+in the Account app. It shows seats and storage used, how many active accounts have
+two-factor sign-in and a way to recover their data, and a setup checklist that puts what
+needs attention first: the organization key, the custom domain (which only you set),
+single sign-on, user provisioning, requiring two-factor sign-in and the outside-sharing
+policy. From it they can email a reminder to the accounts without two-factor sign-in or
+recovery. The figures come from `GET /core/v4/organizations/overview`, which only the
+organization's administrators can read and which counts only their own organization.
 
 The organization's administrators read their own audit log in the web app under
 Organization, Activity monitor: the "Organization" tab lists what was done to users,
@@ -462,37 +473,125 @@ seconds, so on several nodes a change shows up everywhere within that time.
 
 ## Turning it on
 
-The panel is off by default. It needs two settings:
+The panel is off by default. Set `VAULTDRIVE_ADMIN_ADDR` (`-admin-addr`), the address it
+listens on. It is served only there, never on the public API listener.
 
-- `VAULTDRIVE_ADMIN_ADDR` (`-admin-addr`): the address it listens on. It is served only
-  there, never on the public API listener.
-- `VAULTDRIVE_ADMIN_TOKEN`: the sign-in token, at least 24 characters, from the environment
-  or the config file only. Make one with `openssl rand -hex 32`.
-
-With Docker Compose, add the token to `vaultdrive.env` and start with `compose.admin.yaml`,
-which publishes the panel on the machine's loopback address only:
+With Docker Compose, start with `compose.admin.yaml`, which publishes the panel on the
+machine's loopback address only:
 
 ```sh
 docker compose -f compose.yaml -f compose.admin.yaml up -d                      # API-only stack
 docker compose -f compose.yaml -f compose.web.yaml -f compose.admin.yaml up -d  # with the web apps
 ```
 
-Then open it through an SSH tunnel from your computer:
+Then make your own operator account (next section) and open the panel through an SSH
+tunnel from your computer:
 
 ```sh
 ssh -L 8081:127.0.0.1:8081 you@your-server
 # and browse to http://localhost:8081
 ```
 
+## Operators
+
+Everyone who runs the server has their own **operator account**: a name, a password and an
+authenticator app (TOTP: 1Password, Google or Microsoft Authenticator, and the like). Signing
+in needs all three, and each code works once. Operators are not accounts of the drive: they
+cannot sign in to the apps, and users cannot sign in here.
+
+**The first operator.** On the server:
+
+```sh
+vaultdrive operator add -name alice
+# with Docker Compose:
+docker compose exec vaultdrive vaultdrive operator add -name alice
+```
+
+It prints a **setup code**, valid for 24 hours and good once. In the panel, choose **Set up an
+account with a setup code**, enter it, choose a password (at least 12 characters), add the
+key shown to the authenticator app and enter the code it shows. The account is then active;
+sign in with it.
+
+**More operators.** Signed in, open **Operators**, **Add operator**. The panel shows the new
+person's setup code once; pass it on, and they set up their own password and app the same
+way. Nobody else ever sees either.
+
+On the same tab:
+
+- **Disable** signs the operator out at once, stops their API tokens and refuses their
+  sign-in; **Enable** lets them back in.
+- **Reset password and app** is for someone who lost either: their password, authenticator
+  app, sessions and tokens stop working, and you get a new setup code for them.
+- Nobody disables or resets their own account here, and the last active operator cannot be
+  reset, so the panel always has someone who can sign in.
+- **Your API tokens**: scripts send `Authorization: Bearer vdop_...` and act as you, in your
+  name in the operator log. A token lasts 1 to 365 days (90 by default), is shown once, and
+  can use the API but cannot add or change operators or make tokens. Revoke it here, or with
+  `DELETE /api/tokens/{id}` using the token itself.
+
+**Locked out?** The commands work on the server's database, without the panel:
+
+```sh
+vaultdrive operator list
+vaultdrive operator reset -name alice      # a new setup code; the old password and app stop working
+vaultdrive operator disable -name alice
+vaultdrive operator enable -name alice
+vaultdrive operator verify-log             # checks the operator log's chain
+```
+
+They are written to the operator log as `cli:<system user>`.
+
+## Operator log
+
+The **Operator log** tab lists everything operators did, newest first, numbered from 1: who
+(the operator's name, or `cli:<user>` for the commands), what (`operator.user_suspend`,
+`operator.org_sso`, ...), on what (IDs and settings), when, and from which address, with the
+request ID the audit log also carries. It includes sign-ins, failed sign-ins with the name that
+was typed, sign-outs, setting accounts up, and adding, disabling, resetting and enabling
+operators and tokens. Reading lists is not logged.
+
+The log is append-only:
+
+- The database refuses to change or delete an entry (triggers on `operator_audit`), and
+  retention never removes any; it is kept for as long as the server is.
+- Each entry carries the SHA-256 of its fields and of the entry before it, and
+  `operator_audit_head` the last number and hash. The tab, `GET /api/operator-log/verify` and
+  `vaultdrive operator verify-log` walk the chain and say where it breaks: an entry changed,
+  one missing, or the newest ones removed.
+- Someone who can write to the database could still rewrite the whole chain. Note the latest
+  number and hash the tab shows from time to time, somewhere else: a later log must hold that
+  hash at that number.
+
+## Upgrading from the shared token
+
+Before operator accounts, one shared `VAULTDRIVE_ADMIN_TOKEN` signed everyone in, and the
+audit log could only say "operator". After the upgrade:
+
+1. Nothing signs in with the token any more, in the browser or as a bearer token for scripts.
+2. While no operator account is active, the sign-in page offers **Set up the first operator
+   with the shared admin token**: enter the token and your name, and you get a setup code for
+   that account (running it again before the account is set up replaces the code).
+   `vaultdrive operator add` on the server does the same without the token.
+3. As soon as one operator account is active, the token does nothing at all, the log says
+   `operator.shared_token_retired`, and the server warns at start while it is still set.
+   Remove `VAULTDRIVE_ADMIN_TOKEN` from `vaultdrive.env` or the config file.
+4. Scripts that sent the token: make an API token under **Operators** and send that instead.
+   The browser tests (`E2E_ADMIN_TOKEN`) take such a token too.
+
+Browsers signed in with the token are signed out by the upgrade.
+
 ## Security
 
 - Separate listener, off unless configured; keep it off the internet. If you do put it
   behind your reverse proxy, use its own host name over HTTPS, and preferably restrict it
   to your own addresses.
-- The token is compared in constant time. Ten wrong tokens from one address (100 from
-  everywhere) lock sign-in for 15 minutes.
-- A correct token gives the browser a signed, `HttpOnly`, `SameSite=Strict` cookie valid for
-  12 hours (`Secure` over HTTPS). Changing the token signs every browser out.
+- Each person has their own account with a password (PBKDF2-SHA256, 600,000 rounds) and a
+  TOTP second factor; a code works once. Ten failed sign-ins from one address, or for one
+  name, (100 from everywhere) lock sign-in for 15 minutes. Setup codes and API tokens are
+  random, stored only as SHA-256 hashes, and setup codes expire after 24 hours.
+- Signing in gives the browser a random session cookie (`HttpOnly`, `SameSite=Strict`, and
+  `Secure` over HTTPS) valid for 12 hours, kept on the server as a hash, so signing out,
+  disabling or resetting an operator ends it at once.
 - Every request that changes something must carry the `X-Vaultdrive-Admin: 1` header,
   which another site cannot add, so cross-site request forgery is refused.
 - The page has a strict Content Security Policy (no inline scripts, no framing) and never
@@ -500,8 +599,8 @@ ssh -L 8081:127.0.0.1:8081 you@your-server
 
 ## API
 
-Scripts can use the same API with `Authorization: Bearer <token>` (plus
-`X-Vaultdrive-Admin: 1` on changes). Errors are an HTTP status with `{"Error": "..."}`.
+Scripts use the same API with an operator's API token, `Authorization: Bearer vdop_...`
+(plus `X-Vaultdrive-Admin: 1` on changes). Errors are an HTTP status with `{"Error": "..."}`.
 
 | Route | What it does |
 |---|---|
@@ -524,7 +623,22 @@ Scripts can use the same API with `Authorization: Bearer <token>` (plus
 | `GET /api/audit?q=&offset=` | 50 audit events per page, newest first. `q` is an organization ID, a user ID, a login name or the start of an action. |
 | `GET /api/signup`, `PUT /api/signup` | `{"Mode": "open" \| "invite" \| "closed"}` |
 | `POST /api/signup/invites`, `DELETE /api/signup/invites/{pattern}` | `{"Pattern": "alice@example.com" \| "@example.com"}` |
-| `POST /api/login`, `POST /api/logout` | `{"Token": "..."}`: the browser sign-in. |
+| `GET /api/license` | Whether licensing is on, and the server's and each organization's license with seats and storage used, state and days left ([licensing.md](licensing.md)). |
+| `PUT /api/license` | `{"License": "<the license file's text>"}`: installs it for the server or the organization it names, replacing the one there. |
+| `DELETE /api/license`, `DELETE /api/organizations/{id}/license` | Removes the server's, or the organization's, license. |
+| `GET /api/me` | The operator signed in, and whether by session or token. |
+| `GET /api/operators` | Every operator: name, status (`pending`, `active`, `disabled`), creator, last sign-in. |
+| `POST /api/operators` | `{"Name"}`: a pending operator; answers its `SetupCode`. Session only. |
+| `POST /api/operators/{id}/reset`, `.../disable`, `.../enable` | See [Operators](#operators). Session only. |
+| `GET /api/tokens`, `POST /api/tokens`, `DELETE /api/tokens/{id}` | Your API tokens; `{"Label", "Days"}` makes one and answers `Token` once. Making one needs a session. |
+| `GET /api/operator-log?q=&offset=` | 50 entries per page, newest first. `q` is an operator's name, the start of an action, or text in its details. |
+| `GET /api/operator-log/verify` | `{"Intact", "Entries", "HeadSeq", "HeadHash", "BrokenAt", "Problem"}` |
+
+The sign-in page's own routes need no sign-in (but the header): `GET /api/state`,
+`POST /api/login` `{"Name", "Password", "Code"}`, `POST /api/logout`,
+`POST /api/bootstrap` `{"Token", "Name"}`, `POST /api/enroll` `{"SetupCode", "Password"}`
+(answers the authenticator key `Secret` and its `otpauth://` `URI`) and
+`POST /api/enroll/confirm` `{"SetupCode", "Code"}`.
 
 ## Shared drives of an organization
 
