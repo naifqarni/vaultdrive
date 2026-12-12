@@ -7,8 +7,8 @@
  *      and lifts the suspension (they sign in again);
  *   c. Organizations: Create organization with a web address (drive.<name>.<our domain>) and,
  *      when the server has our single sign-on (VAULTDRIVE_KEYCLOAK_*), an email domain: the
- *      organization comes with its realm in Keycloak, and the form shows the realm
- *      administrator's temporary password once. From its row the operator syncs the realm,
+ *      organization comes with its realm in Keycloak, and the dialog shows the realm
+ *      administrator's temporary password once. On its page the operator syncs the realm,
  *      sets the organization's watermark, and deletes the realm and the organization;
  *   d. the operator log lists what was done, and the operator signs out.
  *
@@ -105,15 +105,16 @@ const keycloakRealmExists = async (realm: string): Promise<boolean> => {
     return res.status === 200;
 };
 
-const tab = (name: string) => page.locator('nav').getByRole('button', { name, exact: true });
-const userRow = () => page.locator('#users tr.item', { hasText: username }).first();
-const orgRow = () => page.locator('#orgs tr.item', { hasText: orgName }).first();
-const detail = () => page.locator('section:not([hidden]) tr.detail');
-/** Opens a row's details; a row stays open across the list's reloads, and a click closes it. */
-const open = async (row: () => ReturnType<Page['locator']>) => {
-    await expect(row()).toBeVisible();
+const tab = (name: string) => page.locator('#nav').getByRole('link', { name, exact: true });
+const userRow = () => page.locator('#page tr.link', { hasText: username }).first();
+const detail = () => page.locator('#page tr.detail');
+/** A card of the organization's page, by its heading. */
+const card = (title: string) => page.locator('#page section.card', { has: page.getByRole('heading', { name: title, exact: true }) });
+/** Opens a user's details; a row stays open across the list's reloads, and a click closes it. */
+const openUser = async () => {
+    await expect(userRow()).toBeVisible();
     if (!(await detail().isVisible())) {
-        await row().click();
+        await userRow().click();
     }
     await expect(detail()).toBeVisible();
 };
@@ -162,24 +163,25 @@ test('a. the first operator sets up their account and signs in', async () => {
     await page.locator('#signin-form button[type=submit]').click();
     await expect(page.locator('#app')).toBeVisible();
     await expect(page.locator('#whoami')).toContainText(operatorName);
-    await expect(page.locator('#summary')).not.toBeEmpty();
+    // The overview's tiles.
+    await expect(page.locator('#page .tiles')).toContainText('Users in total');
 });
 
 test('b. Users: quota, suspend and unsuspend', async () => {
     await tab('Users').click();
-    await page.locator('#user-search').fill(username);
-    await open(userRow);
+    await page.getByRole('searchbox', { name: 'Search by name or email' }).fill(username);
+    await openUser();
     await detail().getByLabel('Quota in GB').fill('7');
     await detail().getByRole('button', { name: 'Set quota' }).click();
     await expect(userRow()).toContainText('of 7 GB');
 
-    await open(userRow);
+    await openUser();
     await detail().getByRole('button', { name: 'Suspend', exact: true }).click();
     await expect(userRow()).toContainText('Suspended');
     await page.screenshot({ path: 'results/operator-console-suspended.png' });
     expect(await driveSignIn(), 'a suspended user signed in to Drive').not.toBe('');
 
-    await open(userRow);
+    await openUser();
     await detail().getByRole('button', { name: 'Unsuspend' }).click();
     await expect(userRow()).not.toContainText('Suspended');
     expect(await driveSignIn(), 'the user cannot sign in after the suspension was lifted').toBe('');
@@ -187,75 +189,75 @@ test('b. Users: quota, suspend and unsuspend', async () => {
 
 test('c. Organizations: create with a web address and our sign-in, watermark, delete', async () => {
     await tab('Organizations').click();
-    await page.locator('#org-new').click();
-    const form = page.locator('#org-create form');
+    await page.locator('#top-actions').getByRole('button', { name: /Create organization/ }).click();
+    const form = page.locator('#dialog form');
     await form.getByLabel('Organization name').fill(orgName);
     await form.getByLabel("First administrator's email").fill(`dana@${orgDomain}`);
     await form.getByLabel("Administrator's name (optional)").fill('Dana');
     await form.getByLabel('Users (seats)').fill('5');
     // The web address follows the name until the operator edits it.
-    const web = form.getByLabel(/^Web address: drive\.<name>\./);
-    await expect(web).toHaveValue(orgSlug);
+    await expect(form.getByLabel('Web address')).toHaveValue(orgSlug);
+    const ssoDomain = form.getByLabel(/^Email domain for our sign-in/);
     if (keycloakURL) {
-        await form.getByLabel('Email domain for our sign-in (optional)').fill(orgDomain);
+        // It follows the administrator's address.
+        await expect(ssoDomain).toHaveValue(orgDomain);
     } else {
-        await expect(form.getByLabel('Email domain for our sign-in (optional)')).toHaveCount(0);
+        await expect(ssoDomain).toHaveCount(0);
     }
-    await page.locator('#org-invite').uncheck();
+    await form.getByLabel(/^Email the administrator a link/).uncheck();
     await form.getByRole('button', { name: 'Create', exact: true }).click();
 
-    const card = page.locator('#org-create .card').first();
-    await expect(card).toContainText(`${orgName} is created.`);
-    await expect(card.locator('code.secret').first()).not.toBeEmpty();
+    const result = page.locator('#dialog');
+    await expect(result).toContainText(`${orgName} is created.`);
+    await expect(result.locator('code.secret').first()).not.toBeEmpty();
     // The web address was set: verified, or waiting for its DNS records.
-    await expect(card).toContainText(new RegExp(`drive\\.${orgSlug}\\.`));
+    await expect(result).toContainText(new RegExp(`drive\\.${orgSlug}\\.`));
     if (keycloakURL) {
-        await expect(card).toContainText(`Sign-in realm ${orgSlug} is ready.`);
+        await expect(result).toContainText(`Sign-in realm ${orgSlug} is ready.`);
         expect(await keycloakRealmExists(orgSlug), 'the realm is not in Keycloak').toBe(true);
     }
     await page.screenshot({ path: 'results/operator-console-created.png' });
-    await card.getByRole('button', { name: 'Done' }).click();
+    await result.getByRole('button', { name: 'Open the organization' }).click();
 
-    // The new organization's row is open.
-    await page.locator('#org-search').fill(orgName);
-    await expect(orgRow()).toContainText('of 5');
-    await open(orgRow);
-    const d = detail();
+    await expect(page.locator('#title')).toHaveText(orgName);
+    await expect(page.locator('#page .tiles')).toContainText('of 5');
     if (keycloakURL) {
-        await expect(d).toContainText(`Realm ${orgSlug}`);
-        await d.getByRole('button', { name: 'Sync now' }).click();
-        await expect(d).toContainText('Synced: 0 deactivated');
+        const signin = card('Sign-in');
+        await expect(signin).toContainText(`Realm ${orgSlug}`);
+        await signin.getByRole('button', { name: 'Sync now' }).click();
+        await expect(signin).toContainText('Synced: 0 deactivated');
     }
 
-    // The row's parts load one after the other, and the search above reloads the list (and
-    // the open row) after a pause: let it settle before typing into the row.
-    await expect(d).toContainText('Watermark Off.');
-    await page.waitForLoadState('networkidle');
-    await page.waitForTimeout(1000);
-    await expect(d.getByLabel('Watermark text')).toHaveValue(/\{email\}/);
-    await d.getByLabel('Watermark text').fill('Confidential {email}');
-    const wmForm = d.locator('form', { has: page.getByLabel('Watermark text') });
-    await wmForm.getByRole('checkbox', { name: 'On', exact: true }).check();
-    await wmForm.getByRole('button', { name: 'Save' }).click();
-    await expect(d).toContainText('On: Confidential {email}');
-    await page.screenshot({ path: 'results/operator-console-org.png' });
+    const wm = card('Watermark');
+    await expect(wm.locator('.chip')).toHaveText('Off');
+    await expect(wm.getByLabel('Text', { exact: true })).toHaveValue(/\{email\}/);
+    await wm.getByLabel('Text', { exact: true }).fill('Confidential {email}');
+    await wm.getByLabel('Watermark on').check();
+    await wm.getByRole('button', { name: 'Save' }).click();
+    await expect(wm.locator('.chip')).toHaveText('On');
+    await expect(wm.getByLabel('Text', { exact: true })).toHaveValue('Confidential {email}');
+    await page.screenshot({ path: 'results/operator-console-org.png', fullPage: true });
 
     if (keycloakURL) {
-        await d.getByLabel("Type the realm's name to confirm").fill(orgSlug);
-        await d.getByRole('button', { name: 'Delete the realm and its sign-in' }).click();
+        const signin = card('Sign-in');
+        await signin.locator('details summary', { hasText: 'Delete the realm' }).click();
+        await signin.getByLabel(`Type ${orgSlug} to confirm`).fill(orgSlug);
+        await signin.getByRole('button', { name: 'Delete the realm' }).click();
+        await expect(signin.locator('.chip').first()).toHaveText('Not set up');
         await expect.poll(() => keycloakRealmExists(orgSlug), { message: 'the realm is still in Keycloak' }).toBe(false);
-        await open(orgRow);
     }
-    await detail().getByRole('button', { name: 'Delete…' }).click();
-    await detail().getByLabel("Type the organization's name to confirm").fill(orgName);
-    await detail().getByRole('button', { name: /^Delete with all/ }).click();
-    await expect(page.locator('#orgs')).not.toContainText(orgName);
+    await page.getByLabel(`Type ${orgName} to confirm`).fill(orgName);
+    await page.getByRole('button', { name: /^Delete with all/ }).click();
+    await expect(page).toHaveURL(/#\/orgs$/);
+    await page.getByRole('searchbox', { name: 'Search by name or ID' }).fill(orgName);
+    await expect(page.locator('#page')).toContainText('No organizations yet');
 });
 
 test('d. the operator log lists the actions, and the operator signs out', async () => {
     await tab('Operator log').click();
-    const log = page.locator('#oplog');
+    const log = page.locator('#page table');
     await expect(log).toContainText(operatorName);
+    await expect(page.locator('#page')).toContainText('Chain intact');
     for (const action of ['suspend', 'unsuspend', 'quota', 'org']) {
         await expect(log, `no ${action} entry in the operator log`).toContainText(action);
     }
