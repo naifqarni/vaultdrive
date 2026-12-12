@@ -27,10 +27,13 @@ mkdir -p "$webroot.new"
 tar -xzf "$cache" -C "$webroot.new" --strip-components=1
 cp -R "$here/element/vaultdrive" "$webroot.new/vaultdrive"
 
+# Company SSO is offered on the sign-in page only when it is on (OIDC_ISSUER in .env).
+if [ -n "${OIDC_ISSUER:-}" ]; then sso=on; else sso=off; fi
 esc() { printf '%s' "$1" | sed -e 's/[\\&|]/\\&/g'; }
 render() {
     sed -e "s|@CHAT_HOST@|$(esc "$CHAT_HOST")|g" \
         -e "s|@CHAT_URL@|$(esc "$CHAT_URL")|g" \
+        -e "s|@CHAT_SSO@|$sso|g" \
         -e "s|@DRIVE_URL@|$(esc "$DRIVE_URL")|g" "$1"
 }
 render "$here/element/config.json.in" > "$webroot.new/config.json"
@@ -39,6 +42,7 @@ render "$here/element/vaultdrive/vaultdrive-keys.js" > "$webroot.new/vaultdrive/
 render "$here/element/vaultdrive/vaultdrive-signin.js" > "$webroot.new/vaultdrive/vaultdrive-signin.js"
 render "$here/element/vaultdrive/vaultdrive-theme.js" > "$webroot.new/vaultdrive/vaultdrive-theme.js"
 render "$here/element/vaultdrive/vaultdrive-notify.js" > "$webroot.new/vaultdrive/vaultdrive-notify.js"
+render "$here/element/vaultdrive/vaultdrive-share.js" > "$webroot.new/vaultdrive/vaultdrive-share.js"
 
 # Brand the page: title, icons, theme colour, and the vaultdrive stylesheet.
 idx=$webroot.new/index.html
@@ -46,7 +50,7 @@ sed -i \
     -e 's|<title>Element</title>|<title>Conversations</title>|' \
     -e 's|href="vector-icons/\([0-9]*\)\.[0-9a-f]*\.png"|href="vaultdrive/icons/\1.png"|g' \
     -e 's|<meta name="theme-color" content="#ffffff">|<meta name="theme-color" content="#2563eb">|' \
-    -e 's|</head>|<link rel="stylesheet" href="vaultdrive/vaultdrive.css"><script src="vaultdrive/vaultdrive-theme.js"></script><script src="vaultdrive/vaultdrive-notify.js"></script><script src="vaultdrive/vaultdrive-signin.js"></script><script src="vaultdrive/vaultdrive-keys.js"></script></head>|' \
+    -e 's|</head>|<link rel="stylesheet" href="vaultdrive/vaultdrive.css"><script src="vaultdrive/vaultdrive-theme.js"></script><script src="vaultdrive/vaultdrive-notify.js"></script><script src="vaultdrive/vaultdrive-share.js"></script><script src="vaultdrive/vaultdrive-signin.js"></script><script src="vaultdrive/vaultdrive-keys.js"></script></head>|' \
     "$idx"
 for s in 24 120 144 152 180 512 1024; do
     for f in "$webroot.new"/vector-icons/$s.*png; do cp "$here/element/vaultdrive/icons/$s.png" "$f"; done

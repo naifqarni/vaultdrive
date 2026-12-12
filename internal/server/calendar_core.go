@@ -9,6 +9,7 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/ProtonMail/gopenpgp/v2/crypto"
 
@@ -144,12 +145,18 @@ func (s *Server) createCalendar(c *ctx) (J, error) {
 		return nil, err
 	}
 	req.Name = strings.TrimSpace(req.Name)
-	if req.Name == "" || len(req.Name) > 100 || len(req.Description) > 255 || req.AddressID == "" {
+	// MAX_CHARS_API counts characters: the app's truncated names end in "…".
+	if req.Name == "" || utf8.RuneCountInString(req.Name) > 100 || utf8.RuneCountInString(req.Description) > 255 || req.AddressID == "" {
 		return nil, errBadInput
 	}
+	calType, feedURL := 0, ""
 	if req.URL != "" {
-		// Subscribed calendars (by URL) are not offered yet.
-		return nil, errf(422, codeInvalidValue, "Subscribing to calendars by URL is not supported")
+		// A calendar subscribed by URL (calendar_subscriptions.go).
+		u, err := normalizeSubscriptionURL(req.URL)
+		if err != nil {
+			return nil, err
+		}
+		calType, feedURL = calTypeSubscription, u
 	}
 	display := 1
 	if req.Display != nil {
@@ -173,8 +180,13 @@ func (s *Server) createCalendar(c *ctx) (J, error) {
 		if err := tx.QueryRow(`SELECT COALESCE(MAX(priority),0)+1 FROM calendar_members WHERE user_id=?`, c.userID).Scan(&priority); err != nil {
 			return err
 		}
-		if _, err := tx.Exec(`INSERT INTO calendars(id,owner_user_id,type,created) VALUES(?,?,0,?)`, calID, c.userID, now); err != nil {
+		if _, err := tx.Exec(`INSERT INTO calendars(id,owner_user_id,type,created) VALUES(?,?,?,?)`, calID, c.userID, calType, now); err != nil {
 			return err
+		}
+		if feedURL != "" {
+			if err := addCalendarSubscription(tx, calID, feedURL, now); err != nil {
+				return err
+			}
 		}
 		if _, err := tx.Exec(`INSERT INTO calendar_members(id,calendar_id,user_id,address_id,email,permissions,name,description,color,display,priority,flags,created)
 			VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)`, memberID, calID, c.userID, req.AddressID, email, calPermOwns,
@@ -332,6 +344,7 @@ func (s *Server) setupCalendar(c *ctx) (J, error) {
 	if err != nil {
 		return nil, err
 	}
+	s.kickCalendarSubscription(calID)
 	return out, nil
 }
 

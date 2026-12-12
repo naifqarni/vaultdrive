@@ -103,8 +103,26 @@ var (
 
 var ncCGNAT = netip.MustParsePrefix("100.64.0.0/10")
 
+// ncSpecial are ranges that look public but can lead inside on some
+// networks: NAT64, 6to4 and Teredo (which embed an IPv4 address), IETF
+// protocol assignments, benchmarking and reserved space.
+var ncSpecial = []netip.Prefix{
+	netip.MustParsePrefix("64:ff9b::/96"), netip.MustParsePrefix("64:ff9b:1::/48"),
+	netip.MustParsePrefix("2002::/16"), netip.MustParsePrefix("2001::/32"),
+	netip.MustParsePrefix("192.0.0.0/24"), netip.MustParsePrefix("198.18.0.0/15"),
+	netip.MustParsePrefix("240.0.0.0/4"),
+}
+
 func ncPublicAddr(a netip.Addr) bool {
-	return a.IsValid() && a.IsGlobalUnicast() && !a.IsPrivate() && !ncCGNAT.Contains(a)
+	if !a.IsValid() || !a.IsGlobalUnicast() || a.IsPrivate() || ncCGNAT.Contains(a) {
+		return false
+	}
+	for _, p := range ncSpecial {
+		if p.Contains(a) {
+			return false
+		}
+	}
+	return true
 }
 
 func (s *Server) nextcloudRoutes() {
@@ -481,7 +499,31 @@ func (s *Server) ncLoginStart(c *ctx) (J, error) {
 	if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&out); err != nil || out.Poll.Token == "" || out.Login == "" {
 		return nil, errf(http.StatusBadGateway, codeInvalidRequirements, "Your old drive did not start a sign-in")
 	}
-	return J{"LoginURL": out.Login, "Token": out.Poll.Token}, nil
+	// The browser opens LoginURL, and the answer came from a server the
+	// person typed in: a web address only, never javascript: or data:, which
+	// would run that server's script as the Drive page.
+	if dest, err := s.ncTarget(c); err != nil || !ncSafeLoginURL(out.Login, dest.base) {
+		return nil, errf(http.StatusBadGateway, codeInvalidRequirements, "Your old drive did not start a sign-in")
+	}
+	return J{"LoginURL": strings.TrimSpace(out.Login), "Token": out.Poll.Token}, nil
+}
+
+// ncSafeLoginURL reports whether a sign-in page address Nextcloud answered
+// is one a browser may be sent to: https with a host, or http when the
+// Nextcloud server itself is reached over http (the operator's own, on a
+// private network).
+func ncSafeLoginURL(raw, base string) bool {
+	u, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil || u.Hostname() == "" || u.User != nil || u.Opaque != "" {
+		return false
+	}
+	switch strings.ToLower(u.Scheme) {
+	case "https":
+		return true
+	case "http":
+		return strings.HasPrefix(strings.ToLower(base), "http://")
+	}
+	return false
 }
 
 // ncLoginPoll asks Nextcloud whether the sign-in started by ncLoginStart is

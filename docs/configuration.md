@@ -45,12 +45,19 @@ Types: *bool* is `true` or `false` (also `1`, `0`); *duration* is a Go duration 
 | `VAULTDRIVE_BLOCKS` | `-blocks` | `blocks/` in the data directory | Block store: a directory, or `s3://BUCKET/PREFIX?endpoint=HOST:PORT&path-style=1&insecure=1` for an S3-compatible bucket (MinIO, Ceph, AWS, R2, B2) ([storage.md](storage.md)). |
 | `VAULTDRIVE_S3_ACCESS_KEY_ID` | | | S3 access key. Never put credentials in the URL. Without it the usual AWS sources (environment, shared config, instance role) are tried. |
 | `VAULTDRIVE_S3_SECRET_ACCESS_KEY` | | | S3 secret key. |
+| `VAULTDRIVE_BLOCKS_MIRROR` | `-blocks-mirror` | off | A second block store that keeps a copy of every block and is read when the first fails: a directory or `s3://` URL, as for `VAULTDRIVE_BLOCKS` ([storage.md](storage.md)). |
+| `VAULTDRIVE_BLOCKS_MIRROR_DEGRADED_WRITES` | `-blocks-mirror-degraded-writes` | `0` | With a mirror, accept writes that only one store took while the other is down; the sync copies them later. |
+| `VAULTDRIVE_BLOCKS_MIRROR_SYNC` | `-blocks-mirror-sync` | `1h` | With a mirror, how often to copy blocks that one store lacks to it; `0` turns it off. |
+| `VAULTDRIVE_S3_MIRROR_ACCESS_KEY_ID` | | | S3 access key for an S3 mirror. Required: the mirror never uses the first store's credentials. |
+| `VAULTDRIVE_S3_MIRROR_SECRET_ACCESS_KEY` | | | S3 secret key for an S3 mirror. |
 
 ## Accounts, plans and organizations
 
 | Variable | Flag | Default | Meaning |
 |---|---|---|---|
 | `VAULTDRIVE_OIDC_ALLOW_PRIVATE` | `-oidc-allow-private` | `false` | Let organization admins set an identity provider at a private-network or local address. Providers the operator sets may always be there. |
+| `VAULTDRIVE_CALENDAR_FETCH_PRIVATE` | `-calendar-fetch-private` | `false` | Let calendars subscribed by URL be fetched from a private-network address. |
+| `VAULTDRIVE_CUSTOMER_DOMAIN` | | the public host without its first label | The parent of organizations' web addresses: `acme.<it>`. Set it to make addresses such as `acme.drive.example.com`. |
 | `VAULTDRIVE_TWO_FACTOR_GRACE` | `-two-factor-grace` | `336h` (14 days) | How long members an organization's two-factor requirement covers may go on without a second factor; `0` enforces it at once (someone who joins later still gets a day). An organization may set its own. |
 | `VAULTDRIVE_LICENSE_PUBLIC_KEY` | `-license-public-key` | licensing off | Comma-separated Ed25519 keys (`ed25519:BASE64`) license files must be signed with; ignored by builds that carry the vendor's key ([licensing.md](licensing.md)). |
 | `VAULTDRIVE_LICENSE_FILE` | `-license-file` | | License file installed at start-up, unless a license issued later is installed ([licensing.md](licensing.md)). |

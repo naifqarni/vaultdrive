@@ -243,6 +243,14 @@ export function OfficeContainer() {
                         return;
                     }
                     const rev = String(msg.rev);
+                    // The revision's name comes from the relay (a checkpoint, which the server or
+                    // another editor wrote) by way of the editor, and the SDK downloads whatever
+                    // file a revision UID names. Only revisions of the file that is open: the
+                    // editor must never be handed, and then save into this file, another one.
+                    if (!rev.startsWith(`${nodeUid}~`) || rev.split('~').length !== 3) {
+                        post({ vdOffice: 'revisionFailed', rev, message: 'not a version of this file' });
+                        return;
+                    }
                     void downloadContent(getDrive(), nodeUid, new AbortController().signal, rev)
                         .then(({ contents }) => new Blob(contents).arrayBuffer())
                         .then(

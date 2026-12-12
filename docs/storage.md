@@ -5,7 +5,7 @@ The server keeps two kinds of data, and each has a pluggable backend. The defaul
 | Data | Default | Alternative | Flag (env) |
 |---|---|---|---|
 | Metadata (accounts, links, revisions, events...) | SQLite in `DATA/drive.db` | Postgres 12+ | `-db` (`VAULTDRIVE_DB`) |
-| Encrypted file blocks | files in `DATA/blocks/` | any S3-compatible bucket | `-blocks` (`VAULTDRIVE_BLOCKS`) |
+| Encrypted file blocks | files in `DATA/blocks/` | any S3-compatible bucket, optionally mirrored to a second store | `-blocks` (`VAULTDRIVE_BLOCKS`), `-blocks-mirror` |
 
 The API behaves the same on every combination: CI runs the full contract suite on SQLite with local blocks, and again on Postgres with a real S3-compatible service (SeaweedFS) and with an in-process fake S3.
 
@@ -164,6 +164,46 @@ Credentials never go in the URL. Without the `VAULTDRIVE_S3_*` variables the usu
 
 Blocks are still uploaded to and downloaded from this server (clients only know its storage URLs and tokens); the server streams them to and from the bucket. Copies (`/drive/.../copy`) are server-side copies inside the bucket. Each block is one object named by its block ID; objects hold only client-side ciphertext.
 
+## Mirrored block storage (RAID 1)
+
+A second block store can keep a copy of every block, so losing one disk, bucket or provider loses nothing and does not stop downloads:
+
+```sh
+export VAULTDRIVE_S3_ACCESS_KEY_ID=...        VAULTDRIVE_S3_SECRET_ACCESS_KEY=...         # first store
+export VAULTDRIVE_S3_MIRROR_ACCESS_KEY_ID=... VAULTDRIVE_S3_MIRROR_SECRET_ACCESS_KEY=...  # mirror
+vaultdrive serve -blocks 's3://blocks/vd?endpoint=minio:9000&path-style=1' \
+                 -blocks-mirror 's3://blocks-copy/vd?endpoint=s3.eu-central-003.backblazeb2.com'
+```
+
+`-blocks-mirror` (`VAULTDRIVE_BLOCKS_MIRROR`) takes a directory or an `s3://` URL, as `-blocks` does; any pairing works (disk + S3, two S3 providers, two disks). A mirror in the same place as the first store is refused at start. An S3 mirror needs its own `VAULTDRIVE_S3_MIRROR_*` credentials: it never falls back to the first store's variables or to the AWS sources (`AWS_*`, an instance role), so neither provider is sent the other's keys.
+
+How each operation behaves (`internal/blobstore/mirror.go`):
+
+| Operation | Behaviour |
+|---|---|
+| upload (`Put`), copy, delete | sent to both stores at once, each given at most 2 minutes, so a store that hangs instead of failing cannot hold uploads. A store that timed out is passed over for 30 seconds (reads go to the other store first, writes skip it), so a hung store costs one timeout, not one per request. By default it succeeds only when both took it, so a block the client was told is stored always has two copies; while one store is down uploads fail and the client retries |
+| download (`Open`) | from the first store; from the mirror when the first fails or lacks the block, or has not answered within 5 seconds (then whichever answers first with the block serves it). A read that breaks part-way through goes on from the mirror at the same offset, when its copy has the same size |
+| copy of a block one store lacks | that store gets the copy from the other store's data |
+| listing (garbage collection) | the blocks of both stores, each once. It fails when either store cannot be listed, so the collector never deletes from half the picture |
+
+With `-blocks-mirror-degraded-writes` (`VAULTDRIVE_BLOCKS_MIRROR_DEGRADED_WRITES=1`) uploads, copies and deletes succeed when one store took them, and keep working while a store is down. Those blocks have a single copy until the next sync.
+
+### Sync and repair
+
+The server syncs every `-blocks-mirror-sync` (`VAULTDRIVE_BLOCKS_MIRROR_SYNC`, 1 hour; 0 turns it off): every block of a committed revision that one store lacks is copied from the other. Blocks of drafts wait until they are committed, since a retried upload may still rewrite them. A copy is checked against the SHA-256 the server recorded when the block arrived before it is written, so a corrupt copy is never spread. To run it by hand, or to read every copy and replace those that fail their hash (bit rot, a tampered bucket):
+
+```sh
+vaultdrive blocks sync -blocks-mirror URL [-verify] [-dry-run]
+```
+
+It prints what it found and exits with an error when a block is lost (in neither store, or only as copies that fail their hash) or conflicting (different data in both stores and no hash to tell which is right). Blocks no row names are left to the garbage collector. The metrics `vaultdrive_blocks_mirror_*` (docs/monitoring.md) count failures per store and what the last sync found.
+
+The periodic sync trusts a copy that is present. Run `vaultdrive blocks sync -verify` regularly (weekly, say, from cron) to read every copy: it also catches a draft block whose retried upload reached only one store in strict mode, leaving that store with data that does not match the recorded hash.
+
+Before a block is copied or reported lost, the sync checks that its row still exists. A block deleted in the instant between that check and the copy can still come back as a stray in one store, which the next collection removes (it has no row). Each sync lists both stores into memory (about 150 bytes per block); with one node per deployment it runs once. Warnings about a failing store are logged at most once every 10 seconds per store; the metrics count every failure. Neither store sees anything but client-side ciphertext, as with a single store.
+
+The mirror costs about 15% of block throughput when both stores share one disk (docs/performance.md); downloads read one store and cost nothing extra.
+
 ## Writing SQL that runs on both
 
 Handlers write SQLite SQL against `c.db()` (the request's `Store.DB` with its organization scope); a statement on drive data without a scope fails with `store.ErrNoScope` (`internal/store/scope.go`). On Postgres, the driver in `internal/store/postgres.go` translates each statement: `?` and `?N` placeholders, `INSERT OR IGNORE`, `INSERT OR REPLACE` (as an upsert on the primary key), `LIKE` (as a case-insensitive `ILIKE`), and the two-argument `MAX(a, b)`/`MIN(a, b)`. Each migration gets `BIGINT` for `INTEGER`, `BYTEA` for `BLOB`, identity columns for `AUTOINCREMENT`, and a `rowid` identity column on every table. Beyond that, keep to SQL both databases share:
@@ -179,6 +219,7 @@ Handlers write SQLite SQL against `c.db()` (the request's `Store.DB` with its or
 |---|---|
 | `VAULTDRIVE_TEST_POSTGRES=postgres://...` | metadata on Postgres; each test uses a fresh schema, dropped afterwards. The user needs `CREATEROLE` (or the `_rls` role granted, see above) for the row-level security test |
 | `VAULTDRIVE_TEST_S3=fake` | blocks in an in-process fake S3 (no service needed) |
+| `VAULTDRIVE_TEST_S3=mirror` | blocks mirrored to a local directory and the in-process fake S3 |
 | `VAULTDRIVE_TEST_S3=s3://...` | blocks in a real bucket, with `VAULTDRIVE_S3_*` credentials; each test uses its own key prefix |
 
 `make test-backends` runs the store, block store and contract tests with these (the fake S3 by default).

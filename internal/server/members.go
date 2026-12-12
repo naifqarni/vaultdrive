@@ -1124,8 +1124,11 @@ func (s *Server) setupMemberKeys(c *ctx) (J, error) {
 	if salt, err := base64.StdEncoding.DecodeString(req.KeySalt); err != nil || len(salt) != 16 {
 		return nil, errf(http.StatusUnprocessableEntity, codeInvalidValue, "Invalid key salt")
 	}
-	if _, err := parseLockedKey(req.UserKey.PrivateKey); err != nil {
+	if k, err := parseLockedKey(req.UserKey.PrivateKey); err != nil {
 		return nil, err
+	} else if keyVersion(k) != 4 {
+		// As at sign-up: post-quantum (v6) keys come with the upgrade (keys_pqc.go).
+		return nil, errV6NotEnabled()
 	}
 	if _, err := parseLockedKey(req.UserKey.OrgPrivateKey); err != nil {
 		return nil, err
@@ -1472,6 +1475,11 @@ func (s *Server) deleteMember(c *ctx) (J, error) {
 				`DELETE FROM address_settings WHERE address_id IN (SELECT id FROM addresses WHERE user_id=?)`,
 				`DELETE FROM addresses WHERE user_id=?`,
 				`DELETE FROM org_member_keys WHERE key_id IN (SELECT id FROM user_keys WHERE user_id=?)`,
+				// No recovery phrase either: a closed account must not open
+				// again, or its shares would count as the organization's
+				// (share_succession.go).
+				`DELETE FROM mnemonic_keys WHERE user_id=?`,
+				`DELETE FROM mnemonics WHERE user_id=?`,
 			} {
 				if _, err := tx.Exec(q, uid); err != nil {
 					return err
@@ -1479,7 +1487,9 @@ func (s *Server) deleteMember(c *ctx) (J, error) {
 			}
 			// The account can no longer sign in: its name is freed and its
 			// verifier replaced with one no password matches.
-			if _, err := tx.Exec(`UPDATE users SET name=?, srp_verifier=? WHERE id=?`, "deleted-"+uid, make([]byte, 256), uid); err != nil {
+			// closed_org keeps the organization's say over the shares the
+			// account held (share_succession.go).
+			if _, err := tx.Exec(`UPDATE users SET name=?, srp_verifier=?, closed_org=? WHERE id=?`, "deleted-"+uid, make([]byte, 256), org.id, uid); err != nil {
 				return err
 			}
 		}

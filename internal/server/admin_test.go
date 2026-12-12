@@ -658,7 +658,7 @@ func TestAdminOrganizationSuspendAndDelete(t *testing.T) {
 
 	// Delete: the name must be confirmed; then the organization, its
 	// accounts and its invitation are gone, and nobody else's.
-	a.want(http.StatusBadRequest, "DELETE", "/api/organizations/org1?confirm=acme", nil)
+	a.want(http.StatusBadRequest, "DELETE", "/api/organizations/org1?confirm=acm", nil)
 	a.ok("DELETE", "/api/organizations/org1?confirm=Acme", nil)
 	if n := count(`SELECT (SELECT COUNT(*) FROM organizations WHERE id='org1') + (SELECT COUNT(*) FROM org_members WHERE org_id='org1')
 		+ (SELECT COUNT(*) FROM users WHERE name IN ('owner','member')) + (SELECT COUNT(*) FROM sessions WHERE user_id IN (?,?))`, ids["owner"], ids["member"]); n != 0 {

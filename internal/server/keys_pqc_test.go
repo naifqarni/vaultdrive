@@ -101,7 +101,7 @@ func TestPostQuantumDefaultUpgrade(t *testing.T) {
 	pqUser := pqKey(t, email)
 
 	// Outside the window (signed in long ago) the password is needed.
-	if _, err := st.DB.Exec(`UPDATE users SET pq_upgrade_until=0`); err != nil {
+	if _, err := st.DB.Exec(`UPDATE session_info SET pq_upgrade_until=0`); err != nil {
 		t.Fatal(err)
 	}
 	c.ok("PUT", "/core/v4/settings/flags", J{"SupportPgpV6Keys": 1})

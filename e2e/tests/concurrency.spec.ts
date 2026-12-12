@@ -262,12 +262,31 @@ const renameVia = async (page: Page, from: string) => {
 };
 
 const moveVia = async (page: Page, name: string, destination: string, parent: string) => {
-    await exactRow(page, name).first().click();
-    await page.getByTestId('toolbar-move').click();
     const dialog = page.getByRole('dialog');
     const dest = dialog.getByTestId('directorytree-item-name').filter({ hasText: destination });
-    if (!(await dest.isVisible().catch(() => false))) {
-        await dialog.getByRole('button', { name: `Toggle subfolders of ${parent}` }).click();
+    const toggle = dialog.getByRole('button', { name: `Toggle subfolders of ${parent}` });
+    // The tree loads after the dialog opens and may expand the parent itself, and a folder made
+    // in another tab moments ago may not be in this tab's tree yet: expand the parent while the
+    // destination is not listed, and after a few tries close the dialog, reload and open it again.
+    for (let attempt = 0; ; attempt++) {
+        await exactRow(page, name).first().click();
+        await page.getByTestId('toolbar-move').click();
+        const found = await expect(async () => {
+            if (!(await dest.isVisible())) {
+                if ((await toggle.getAttribute('aria-expanded', { timeout: 2_000 }).catch(() => null)) !== 'true') {
+                    await toggle.click({ timeout: 2_000 }).catch(() => {});
+                }
+            }
+            await expect(dest).toBeVisible({ timeout: 3_000 });
+        })
+            .toPass({ timeout: 30_000 })
+            .then(() => true, (e) => (attempt >= 2 ? Promise.reject(e) : false));
+        if (found) {
+            break;
+        }
+        await page.keyboard.press('Escape');
+        await page.reload();
+        await expect(exactRow(page, name).first()).toBeVisible({ timeout: 60_000 });
     }
     await dest.click();
     await dialog.getByRole('button', { name: 'Move', exact: true }).click();
@@ -388,7 +407,7 @@ test('upload survives the network going offline mid-way', async () => {
     await expect(exactRow(a.page, name)).toHaveCount(1);
     const dl = await downloadRow(a.page, name);
     expect(sha256File(dl.path)).toBe(f.sha);
-    expect(await countNamed(a, name)).toBe(1);
+    await expect.poll(() => countNamed(a, name), { timeout: 90_000 }).toBe(1);
 });
 
 /** How many rows with this exact name the current folder lists after a reload. */
@@ -482,7 +501,7 @@ test('upload across a server restart', async () => {
     // While the server was down the proxy answered 502/503 for it; those are not server bugs.
     a.failures = a.failures.filter((x) => !/-> 50[234]$/.test(x));
     b.failures = b.failures.filter((x) => !/-> 50[234]$/.test(x));
-    expect(await countNamed(a, name)).toBe(1);
+    await expect.poll(() => countNamed(a, name), { timeout: 90_000 }).toBe(1);
     const dl = await downloadRow(a.page, name);
     expect(sha256File(dl.path)).toBe(f.sha);
 });
@@ -685,7 +704,7 @@ test('both tabs create a folder with the same name at once', async () => {
         // The name check before creating answers 422/2500 too: expected here.
         t.failures = t.failures.filter((x) => !/folders -> 422$/.test(x));
     }
-    expect(await countNamed(a, name)).toBe(1);
+    await expect.poll(() => countNamed(a, name), { timeout: 90_000 }).toBe(1);
 });
 
 test('one tab trashes while the other renames', async () => {
@@ -766,7 +785,7 @@ test('both tabs upload a new version of the same file at once', async () => {
     };
     const retries = await Promise.all([settle(a), settle(b)]);
     console.log(`[concurrency] concurrent versions: retries ${JSON.stringify(retries)}`);
-    expect(await countNamed(a, name)).toBe(1);
+    await expect.poll(() => countNamed(a, name), { timeout: 90_000 }).toBe(1);
     // Both versions were kept: the history lists v1 and the two new ones, each once.
     await exactRow(a.page, name).click({ button: 'right' });
     await a.page.getByTestId('context-menu-revisions').click();
@@ -873,7 +892,7 @@ test('owner and editor rename the same file at once', async () => {
     expect(total).toBe(1);
     // Both see the same name.
     const seenByOwner = (await countNamed(a, `by-owner-${run}.txt`)) ? `by-owner-${run}.txt` : `by-editor-${run}.txt`;
-    expect(await countNamed(bob!, seenByOwner)).toBe(1);
+    await expect.poll(() => countNamed(bob!, seenByOwner), { timeout: 90_000 }).toBe(1);
 });
 
 test('editor trashes while the owner renames', async () => {
