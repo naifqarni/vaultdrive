@@ -28,6 +28,7 @@ ADMIN GET /api/tokens
 ADMIN GET /api/users
 ADMIN GET /app.css
 ADMIN GET /app.js
+ADMIN GET /inter.woff2
 ADMIN GET /{$}
 ADMIN POST /api/bootstrap
 ADMIN POST /api/enroll
@@ -125,6 +126,7 @@ GET /account/v4/breaches/unread/count
 GET /addresses
 GET /auth/modulus
 GET /auth/sso/callback
+GET /auth/sso/org
 GET /auth/sso/{token}
 GET /auth/v4/devices
 GET /auth/v4/devices/{deviceId}

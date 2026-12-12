@@ -42,7 +42,7 @@ Each client's route list is a `docs/inventory/<client>-api.txt` file. Routes are
 
 | Kind | Routes | Contract-tested | Refused on purpose |
 |---|---:|---:|---:|
-| Extensions on the client API (chat, activity, favorites, SCIM, SSO, ...) | 151 | 150 (99%) | 1 |
+| Extensions on the client API (chat, activity, favorites, SCIM, SSO, ...) | 152 | 151 (99%) | 1 |
 | Operator console API (admin port) | 57 | 57 (100%) | 0 |
 
 ## All routes
@@ -664,6 +664,7 @@ Routes the server implements that no client inventory lists.
 | `GET /account/v4/breaches` | yes | – |
 | `POST /auth/sso/backchannel-logout` | yes | – |
 | `GET /auth/sso/callback` | yes | – |
+| `GET /auth/sso/org` | yes | – |
 | `GET /auth/sso/{token}` | yes | – |
 | `GET /auth/v4/devices/{deviceId}` | yes | – |
 | `DELETE /auth/v4/devices` | yes | – |
