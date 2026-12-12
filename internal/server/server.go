@@ -80,9 +80,9 @@ type Config struct {
 	// they can try the move. For demonstrations only.
 	NextcloudDemoLogin, NextcloudDemoPassword string
 
-	// ChatURL is where vaultdrive Chat runs (deploy/chat, docs/chat.md), e.g.
-	// https://chat.example.com. Drive frames chat from this origin only and
-	// hands its key to no other (chat.go); empty means chat is not set up.
+	// ChatURL is where the Conversations app runs (deploy/chat, docs/chat.md),
+	// e.g. https://chat.example.com. Drive links there, and its chat connector
+	// answers this origin only (chat.go); empty means chat is not set up.
 	ChatURL string
 
 	// AllowSignup lets anyone who can reach the server create an account.
@@ -175,6 +175,11 @@ type Config struct {
 	// Synapse's address from here (e.g. http://vaultdrive-synapse:8008), its
 	// admin bot's access token, and its server_name. Any empty turns that off.
 	ChatAdminURL, ChatAdminToken, ChatServerName string
+	// ChatCompanySSO says the chat server also lets people in through
+	// company SSO (deploy/chat, OIDC_ISSUER), so chat accounts without a
+	// Drive account are meant to be there. Without it such accounts are
+	// locked (chat_reconcile.go).
+	ChatCompanySSO bool
 
 	// Keycloak, when set, is our own single sign-on service: the operator
 	// gives each hosted customer a realm there (org_realm.go).
@@ -236,6 +241,8 @@ type Server struct {
 	mux        *http.ServeMux
 	secret     []byte
 	m          *metrics
+	// kt holds the key transparency VRF key and trees (kt_epochs.go).
+	kt ktState
 	// oidc caches identity providers' metadata (oidc.go).
 	oidc oidcCache
 	// lic caches the installed licenses (license.go).
@@ -370,6 +377,11 @@ func New(cfg Config, st *store.Store) (*Server, error) {
 		twoFAFails: map[string]*failCount{}, usedChallenges: map[string]time.Time{},
 	}
 	if s.sessionKey, err = st.Secret("session-token-key"); err != nil {
+		return nil, err
+	}
+	// The key transparency VRF key, loaded now so that the transactions
+	// that check new addresses against it never write the secret.
+	if _, err := s.ktVRF(); err != nil {
 		return nil, err
 	}
 	n := cfg.MaxBlockBuffers
@@ -764,7 +776,7 @@ func (s *Server) registerRoutes() {
 	s.sharingRoutes()
 	s.activityRoutes()  // a vaultdrive extension, see activity.go
 	s.chatRoutes()      // a vaultdrive extension, see chat.go
-	s.chatShareRoutes() // sharing Drive files in Conversations, see chat_share.go
+	s.chatReachRoutes() // who may reach whom in chat, asked by the chat server, see chat_reach.go
 	s.watermarkRoutes() // a vaultdrive extension, see watermark.go
 	s.nextcloudRoutes() // a vaultdrive extension, see nextcloud.go
 	s.favoriteRoutes()  // a vaultdrive extension, see favorites.go
@@ -799,6 +811,7 @@ func (s *Server) registerRoutes() {
 	s.challengeRoutes()
 	s.addressKeyMaintenanceRoutes()
 	s.signedKeyListRoutes()
+	s.ktRoutes()
 	s.orgDomainRoutes()
 	s.calendarRoutes() // Proton Calendar, see calendar.go
 }

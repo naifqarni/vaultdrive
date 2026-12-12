@@ -178,6 +178,7 @@ func serve(args []string) error {
 	auditRetention := fs.Duration("audit-retention", envDuration("VAULTDRIVE_AUDIT_RETENTION", server.DefaultAuditRetention), "keep audit events this long; negative keeps them forever (env VAULTDRIVE_AUDIT_RETENTION)")
 	activityRetention := fs.Duration("activity-retention", envDuration("VAULTDRIVE_ACTIVITY_RETENTION", server.DefaultActivityRetention), "keep activity entries this long; negative keeps them forever (env VAULTDRIVE_ACTIVITY_RETENTION)")
 	eventRetention := fs.Duration("event-retention", envDuration("VAULTDRIVE_EVENT_RETENTION", server.DefaultEventRetention), "keep sync events this long; clients further behind reload everything; negative keeps them forever (env VAULTDRIVE_EVENT_RETENTION)")
+	ktEpochInterval := fs.Duration("kt-epoch-interval", envDuration("VAULTDRIVE_KT_EPOCH_INTERVAL", server.KTEpochEvery), "how often to start a key transparency epoch (env VAULTDRIVE_KT_EPOCH_INTERVAL; 0 turns epochs off)")
 	gcInterval := fs.Duration("gc-interval", envDuration("VAULTDRIVE_GC_INTERVAL", 10*time.Minute), "how often to clean up abandoned drafts and blocks, and (at most hourly) trim logs, dead sessions and expired codes (env VAULTDRIVE_GC_INTERVAL; 0 turns it off)")
 	proxies := fs.String("trusted-proxies", envString("VAULTDRIVE_TRUSTED_PROXIES", "default"), "comma-separated proxies whose X-Forwarded-For is believed; \"default\" is loopback and private networks, \"none\" trusts none (env VAULTDRIVE_TRUSTED_PROXIES)")
 	rateLimit := fs.Int("rate-limit", int(envInt("VAULTDRIVE_RATE_LIMIT", 0)), "requests per minute one address may send without a session (env VAULTDRIVE_RATE_LIMIT; default 120, -1 turns it off)")
@@ -198,7 +199,7 @@ func serve(args []string) error {
 	calendarPrivate := fs.Bool("calendar-fetch-private", envBool("VAULTDRIVE_CALENDAR_FETCH_PRIVATE", false), "let calendars subscribed by URL be fetched from a private-network address (env VAULTDRIVE_CALENDAR_FETCH_PRIVATE)")
 	nextcloudPrivate := fs.Bool("nextcloud-allow-private", envBool("VAULTDRIVE_NEXTCLOUD_ALLOW_PRIVATE", false), "let people move from a Nextcloud they type in at a private-network address (env VAULTDRIVE_NEXTCLOUD_ALLOW_PRIVATE)")
 	oidcPrivate := fs.Bool("oidc-allow-private", envBool("VAULTDRIVE_OIDC_ALLOW_PRIVATE", false), "let organization admins set an identity provider at a private-network or local address; providers the operator sets may always be there (env VAULTDRIVE_OIDC_ALLOW_PRIVATE)")
-	chatURL := fs.String("chat-url", envString("VAULTDRIVE_CHAT_URL", ""), "where vaultdrive Chat runs, e.g. https://chat.example.com; Drive frames chat from this origin only and gives its key to no other (env VAULTDRIVE_CHAT_URL; default: no Chat page; see docs/chat.md)")
+	chatURL := fs.String("chat-url", envString("VAULTDRIVE_CHAT_URL", ""), "where the Conversations app runs, e.g. https://chat.example.com; Drive links there and its chat connector answers this origin only (env VAULTDRIVE_CHAT_URL; default: no chat; see docs/chat.md)")
 	logFormat := fs.String("log-format", envString("VAULTDRIVE_LOG_FORMAT", "text"), "log format, text or json (env VAULTDRIVE_LOG_FORMAT)")
 	accessLog := fs.Bool("access-log", envBool("VAULTDRIVE_ACCESS_LOG", false), "log one line per request (env VAULTDRIVE_ACCESS_LOG)")
 	metricsAddr := fs.String("metrics-addr", envString("VAULTDRIVE_METRICS_ADDR", ""), "serve Prometheus metrics, /stats, /errors and the Alertmanager webhook /alerts on this address, e.g. 127.0.0.1:9090; keep it off the public network (env VAULTDRIVE_METRICS_ADDR; default off; see docs/monitoring.md)")
@@ -302,6 +303,7 @@ func serve(args []string) error {
 		ChatAdminURL:          envString("VAULTDRIVE_CHAT_ADMIN_URL", ""),
 		ChatAdminToken:        envString("VAULTDRIVE_CHAT_ADMIN_TOKEN", ""),
 		ChatServerName:        envString("VAULTDRIVE_CHAT_SERVER_NAME", ""),
+		ChatCompanySSO:        envString("VAULTDRIVE_CHAT_COMPANY_SSO", "") == "1",
 		Keycloak:              keycloakFromEnv(smtpSender),
 		CustomerDomain:        envString("VAULTDRIVE_CUSTOMER_DOMAIN", ""),
 	}, st)
@@ -354,6 +356,8 @@ func serve(args []string) error {
 	// Chat: suspended, disabled and deleted people and deleted organizations
 	// leave the chat server too (internal/server/chat_reconcile.go).
 	go srv.RunChatReconcile(ctx, time.Minute)
+	// Key transparency epochs (internal/server/kt_epochs.go).
+	go srv.RunKTEpochs(ctx, *ktEpochInterval)
 	// Custom domains waiting for their DNS records (internal/server/org_domains.go).
 	go srv.RunDomainChecks(ctx, time.Minute)
 	errc := make(chan error, 3)

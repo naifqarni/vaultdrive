@@ -189,6 +189,9 @@ func (a *adminAPI) createOrgInvited(r *http.Request, name, email, display, domai
 			userID, email, display, salt, verifier, quota, now); err != nil {
 			return err
 		}
+		if err := a.s.checkAddressFree(tx, email); err != nil {
+			return err
+		}
 		if _, err := tx.Exec(`INSERT INTO addresses(id,user_id,email,ord) VALUES(?,?,?,1)`, store.NewID(), userID, email); err != nil {
 			return err
 		}

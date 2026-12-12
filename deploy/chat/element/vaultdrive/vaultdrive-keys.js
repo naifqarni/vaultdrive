@@ -1,14 +1,15 @@
-// vaultdrive Chat: one set of keys. When chat runs inside Drive (the /chat page frames it),
-// Drive holds this person's Matrix recovery key, encrypted to their Drive key on the server
-// (GET/PUT /drive/v2/chat/recovery, docs/chat.md). This script, loaded by index.html:
+// vaultdrive Conversations: one set of keys. The person's account keeps their Matrix recovery
+// key, encrypted to their account's key on the server (GET/PUT /chat/v1/recovery, docs/chat.md),
+// and chat asks for it through the connector (vaultdrive-bridge.js, Drive's /chat-connect). This
+// script, loaded by index.html:
 //
 //  - first time in chat: makes a recovery key, sets up secret storage and key backup with it,
 //    and hands the key to Drive to keep;
 //  - later, on any browser: takes the key from Drive and unlocks cross-signing and the message
 //    backup with it, so the browser is verified and old messages read, with no prompt.
 //
-// It talks only to the Drive origin below, through postMessage, and does nothing when chat is
-// opened on its own (Element's usual verification applies there).
+// It talks only to the connector, which answers only when the person is signed in to their
+// account in this browser; without it, Element's usual verification applies.
 //
 // It never makes a new key because something went wrong. Only Drive's explicit {none: true}
 // ("I keep no key for this person") leads to a new one; an error, no answer, an answer it does not
@@ -17,26 +18,22 @@
 // by mistake would cut the person off from their older messages.
 (() => {
     'use strict';
-    const DRIVE = '@DRIVE_URL@';
     const log = (...a) => console.info('[vaultdrive-keys]', ...a);
-    if (window.parent === window || !DRIVE.startsWith('http')) {
+    const drive = window.vdDrive;
+    if (!drive) {
         return;
     }
 
     const b64 = (bytes) => btoa(String.fromCharCode(...bytes));
     const unb64 = (s) => Uint8Array.from(atob(s), (ch) => ch.charCodeAt(0));
-    const send = (msg) => window.parent.postMessage(msg, DRIVE);
+    const send = (msg) => drive.send(msg);
 
     // Drive's answer: {keyId, key}, null for "no key kept", ERROR, or undefined for no answer.
     const ERROR = Object.freeze({ error: true });
     let gotKey;
     const fromDrive = new Promise((resolve) => (gotKey = resolve));
     const stored = new Map();
-    window.addEventListener('message', (event) => {
-        if (event.origin !== DRIVE || event.source !== window.parent || !event.data || typeof event.data !== 'object') {
-            return;
-        }
-        const msg = event.data;
+    drive.listen((msg) => {
         if (msg.type === 'vd-chat-key') {
             if (typeof msg.keyId === 'string' && msg.keyId && typeof msg.key === 'string' && msg.key) {
                 let key;
@@ -56,9 +53,15 @@
             stored.get(msg.keyId)(msg.ok === true);
         }
     });
-    send({ type: 'vd-chat-ready' });
-    // Drive answers within a moment; without an answer chat goes on as usual.
-    setTimeout(() => gotKey(undefined), 30000);
+    // The connector answers within a moment once it is up; without it chat goes on as usual.
+    drive.ready.then((ok) => {
+        if (!ok) {
+            gotKey(undefined);
+            return;
+        }
+        send({ type: 'vd-chat-ready' });
+        setTimeout(() => gotKey(undefined), 30000);
+    });
 
     const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     async function readyClient() {

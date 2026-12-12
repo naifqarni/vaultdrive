@@ -26,13 +26,13 @@ The inventory is one route list per client in `docs/inventory/<client>-api.txt`,
 | Client | Routes it calls | Implemented | Contract-tested | Refused on purpose |
 |---|---:|---:|---:|---:|
 | SDK and CLI | 211 | 204 (96%) | 202 (95%) | 2 |
-| Android | 202 | 201 (99%) | 188 (93%) | 13 |
+| Android | 202 | 201 (99%) | 190 (94%) | 11 |
 | Apple | 170 | 170 (100%) | 163 (95%) | 7 |
 | Calendar web | 63 | 62 (98%) | 55 (87%) | 7 |
 | Docs | 35 | 34 (97%) | 34 (97%) | 0 |
-| Web | 299 | 299 (100%) | 290 (96%) | 9 |
+| Web | 299 | 299 (100%) | 291 (97%) | 8 |
 | Windows | 74 | 74 (100%) | 74 (100%) | 0 |
-| **All clients (distinct routes)** | 597 | 587 (98%) | 559 (93%) | 28 |
+| **All clients (distinct routes)** | 597 | 587 (98%) | 562 (94%) | 25 |
 
 **By feature area (all clients)**
 
@@ -47,7 +47,7 @@ The inventory is one route list per client in `docs/inventory/<client>-api.txt`,
 | Folders and links | 21 | 19 (90%) | 19 (90%) | 0 |
 | Organizations and multi-user | 72 | 72 (100%) | 72 (100%) | 0 |
 | Other | 18 | 18 (100%) | 18 (100%) | 0 |
-| Other services (payments, feature flags, telemetry, ...) | 58 | 58 (100%) | 43 (74%) | 15 |
+| Other services (payments, feature flags, telemetry, ...) | 58 | 58 (100%) | 46 (79%) | 12 |
 | Photos and albums | 29 | 29 (100%) | 28 (96%) | 1 |
 | Public links | 37 | 37 (100%) | 37 (100%) | 0 |
 | Search | 6 | 6 (100%) | 6 (100%) | 0 |
@@ -59,7 +59,7 @@ The inventory is one route list per client in `docs/inventory/<client>-api.txt`,
 
 | Kind | Routes | Contract-tested | Refused on purpose |
 |---|---:|---:|---:|
-| Extensions on the client API (chat, activity, favorites, SCIM, SSO, ...) | 156 | 155 (99%) | 1 |
+| Extensions on the client API (chat, activity, favorites, SCIM, SSO, ...) | 155 | 154 (99%) | 1 |
 | Operator console API (admin port) | 62 | 62 (100%) | 0 |
 <!-- coverage:end -->
 
@@ -70,7 +70,7 @@ The full per-route list is in [docs/inventory/coverage.md](docs/inventory/covera
 - **Refused on purpose**: the server answers with a deliberate error the clients already handle, such as payments, organization keys, single sign-on and volume restore. The routes and reasons are in [docs/inventory/refused.txt](docs/inventory/refused.txt). These can never be contract-tested, so an implemented route that is neither contract-tested nor refused on purpose is real remaining work.
 - Verified with a real client: not a column yet. The web apps are exercised by the browser tests in `e2e/`, which cover flows, not single routes.
 
-vaultdrive's own routes, which no Proton client calls, are not in these tables: the Activity feed (`/drive/v2/activity`, [docs/activity.md](docs/activity.md)), moving from Nextcloud (`/drive/v2/migration/nextcloud`, [docs/nextcloud-migration.md](docs/nextcloud-migration.md)), the office co-editing relay (`/drive/v2/office/ws` and `.../links/{linkID}/office/token`, [docs/office-relay.md](docs/office-relay.md)), watermark policies and view reports ([docs/watermark.md](docs/watermark.md)), Recent and Favorites of the Files page (`/drive/v2/recent`, `/drive/v2/favorites`, `internal/server/favorites.go`), email codes on public links ([docs/public-link-email-codes.md](docs/public-link-email-codes.md)), handing over shares whose owner was suspended, disabled or removed (`/drive/v2/organization/orphaned-shares`, `/drive/v2/shares/{shareID}/members/{memberID}/succession`, [docs/share-succession.md](docs/share-succession.md)), chat sign-in, the chat recovery key, starting a chat from Contacts and sharing Drive files in it (`/drive/v2/chat/session`, `/drive/v2/chat/recovery`, `/drive/v2/chat/people`, `/drive/v2/chat/recipients`, `/drive/v2/chat/shares`, [docs/chat.md](docs/chat.md)) and the operator admin API. They have contract tests all the same.
+vaultdrive's own routes, which no Proton client calls, are not in these tables: the Activity feed (`/drive/v2/activity`, [docs/activity.md](docs/activity.md)), moving from Nextcloud (`/drive/v2/migration/nextcloud`, [docs/nextcloud-migration.md](docs/nextcloud-migration.md)), the office co-editing relay (`/drive/v2/office/ws` and `.../links/{linkID}/office/token`, [docs/office-relay.md](docs/office-relay.md)), watermark policies and view reports ([docs/watermark.md](docs/watermark.md)), Recent and Favorites of the Files page (`/drive/v2/recent`, `/drive/v2/favorites`, `internal/server/favorites.go`), email codes on public links ([docs/public-link-email-codes.md](docs/public-link-email-codes.md)), handing over shares whose owner was suspended, disabled or removed (`/drive/v2/organization/orphaned-shares`, `/drive/v2/shares/{shareID}/members/{memberID}/succession`, [docs/share-succession.md](docs/share-succession.md)), the Conversations app's sign-in, its recovery key and who may reach whom in it (`/chat/v1/config`, `/chat/v1/session`, `/chat/v1/recovery`, `/chat/v1/reach`, [docs/chat.md](docs/chat.md)) and the operator admin API. They have contract tests all the same.
 
 
 ## Quality

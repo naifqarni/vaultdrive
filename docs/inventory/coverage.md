@@ -9,13 +9,13 @@ Each client's route list is a `docs/inventory/<client>-api.txt` file. Routes are
 | Client | Routes it calls | Implemented | Contract-tested | Refused on purpose |
 |---|---:|---:|---:|---:|
 | SDK and CLI | 211 | 204 (96%) | 202 (95%) | 2 |
-| Android | 202 | 201 (99%) | 188 (93%) | 13 |
+| Android | 202 | 201 (99%) | 190 (94%) | 11 |
 | Apple | 170 | 170 (100%) | 163 (95%) | 7 |
 | Calendar web | 63 | 62 (98%) | 55 (87%) | 7 |
 | Docs | 35 | 34 (97%) | 34 (97%) | 0 |
-| Web | 299 | 299 (100%) | 290 (96%) | 9 |
+| Web | 299 | 299 (100%) | 291 (97%) | 8 |
 | Windows | 74 | 74 (100%) | 74 (100%) | 0 |
-| **All clients (distinct routes)** | 597 | 587 (98%) | 559 (93%) | 28 |
+| **All clients (distinct routes)** | 597 | 587 (98%) | 562 (94%) | 25 |
 
 **By feature area (all clients)**
 
@@ -30,7 +30,7 @@ Each client's route list is a `docs/inventory/<client>-api.txt` file. Routes are
 | Folders and links | 21 | 19 (90%) | 19 (90%) | 0 |
 | Organizations and multi-user | 72 | 72 (100%) | 72 (100%) | 0 |
 | Other | 18 | 18 (100%) | 18 (100%) | 0 |
-| Other services (payments, feature flags, telemetry, ...) | 58 | 58 (100%) | 43 (74%) | 15 |
+| Other services (payments, feature flags, telemetry, ...) | 58 | 58 (100%) | 46 (79%) | 12 |
 | Photos and albums | 29 | 29 (100%) | 28 (96%) | 1 |
 | Public links | 37 | 37 (100%) | 37 (100%) | 0 |
 | Search | 6 | 6 (100%) | 6 (100%) | 0 |
@@ -42,7 +42,7 @@ Each client's route list is a `docs/inventory/<client>-api.txt` file. Routes are
 
 | Kind | Routes | Contract-tested | Refused on purpose |
 |---|---:|---:|---:|
-| Extensions on the client API (chat, activity, favorites, SCIM, SSO, ...) | 156 | 155 (99%) | 1 |
+| Extensions on the client API (chat, activity, favorites, SCIM, SSO, ...) | 155 | 154 (99%) | 1 |
 | Operator console API (admin port) | 62 | 62 (100%) | 0 |
 
 ## All routes
@@ -485,9 +485,9 @@ Each client's route list is a `docs/inventory/<client>-api.txt` file. Routes are
 | `GET /importer/v1/importers` | Other services (payments, feature flags, telemetry, ...) | Web | yes | yes | – |
 | `GET /kt/epochs` | Other services (payments, feature flags, telemetry, ...) | Web | yes | yes | – |
 | `GET /kt/v1/epochs` | Other services (payments, feature flags, telemetry, ...) | Android | yes | yes | – |
-| `GET /kt/v1/epochs/{epochID}` | Other services (payments, feature flags, telemetry, ...) | Android | yes | – | yes |
-| `GET /kt/v1/epochs/{epochID}/proof/{email}` | Other services (payments, feature flags, telemetry, ...) | Android | yes | – | yes |
-| `GET /kt/v1/epochs/{param}/proof` | Other services (payments, feature flags, telemetry, ...) | Web | yes | – | yes |
+| `GET /kt/v1/epochs/{epochID}` | Other services (payments, feature flags, telemetry, ...) | Android | yes | yes | – |
+| `GET /kt/v1/epochs/{epochID}/proof/{email}` | Other services (payments, feature flags, telemetry, ...) | Android | yes | yes | – |
+| `GET /kt/v1/epochs/{param}/proof` | Other services (payments, feature flags, telemetry, ...) | Web | yes | yes | – |
 | `GET /kt/v1/verifiedepoch/{addressID}` | Other services (payments, feature flags, telemetry, ...) | Android | yes | yes | – |
 | `PUT /kt/v1/verifiedepoch/{addressID}` | Other services (payments, feature flags, telemetry, ...) | Android | yes | yes | – |
 | `GET /mail/v4/forwardings/incoming` | Other services (payments, feature flags, telemetry, ...) | Web | yes | yes | – |
@@ -674,6 +674,12 @@ Routes the server implements that no client inventory lists.
 | `GET /calendar/v5/events/{id}` | yes | – |
 | `GET /challenge/v4/html` | yes | – |
 | `GET /challenge/v5/html` | yes | – |
+| `GET /chat/v1/config` | yes | – |
+| `POST /chat/v1/reach` | yes | – |
+| `DELETE /chat/v1/recovery` | yes | – |
+| `GET /chat/v1/recovery` | yes | – |
+| `PUT /chat/v1/recovery` | yes | – |
+| `POST /chat/v1/session` | yes | – |
 | `GET /contacts/v4/events/latest` | yes | – |
 | `GET /contacts/v4/events/{id}` | yes | – |
 | `GET /contacts/v5/events/latest` | yes | – |
@@ -748,14 +754,6 @@ Routes the server implements that no client inventory lists.
 | `GET /drive/v2/activity/settings` | yes | – |
 | `PUT /drive/v2/activity/settings` | yes | – |
 | `GET /drive/v2/activity` | yes | – |
-| `GET /drive/v2/chat/config` | yes | – |
-| `POST /drive/v2/chat/people` | yes | – |
-| `POST /drive/v2/chat/recipients` | yes | – |
-| `DELETE /drive/v2/chat/recovery` | yes | – |
-| `GET /drive/v2/chat/recovery` | yes | – |
-| `PUT /drive/v2/chat/recovery` | yes | – |
-| `POST /drive/v2/chat/session` | yes | – |
-| `POST /drive/v2/chat/shares/{volumeID}/{linkID}` | yes | – |
 | `DELETE /drive/v2/favorites/{volumeID}/{linkID}` | yes | – |
 | `PUT /drive/v2/favorites/{volumeID}/{linkID}` | yes | – |
 | `GET /drive/v2/favorites` | yes | – |
@@ -784,6 +782,7 @@ Routes the server implements that no client inventory lists.
 | `GET /drive/v2/volumes/{volumeID}/links/{linkID}/watermark` | yes | – |
 | `GET /importer/v1/sync` | yes | – |
 | `GET /internal/tls/ask` | yes | – |
+| `GET /kt/epochs/{epochID}` | yes | – |
 | `DELETE /logs/organization/auth` | – | yes |
 | `GET /mail/v4/events/latest` | yes | – |
 | `GET /mail/v4/events/{id}` | yes | – |

@@ -94,55 +94,28 @@
     color: var(--cpd-color-text-secondary);
 }
 
-/* Inside Drive (vaultdrive-theme.js marks the page): Drive's own bars are the navigation,
- * so Element's space bar goes, and the room list sits on Drive's sidebar colour. */
-.vd-framed .mx_SpacePanel {
-    display: none !important;
-}
-.vd-framed .mx_LeftPanel,
-.vd-framed .mx_RoomListPanel {
-    background-color: var(--cpd-color-bg-subtle-secondary) !important;
-}
-
-/* Inside Drive, the room list reads like Drive's sidebar: 14px rows, rounded, the open room
+/* The room list reads like Drive's sidebar: 14px rows, rounded, the open room
  * tinted with the accent and marked by a bar on its leading edge. */
-.vd-framed .mx_RoomListItemView {
+.mx_RoomListItemView {
     border-radius: 10px !important;
     font-size: 14px;
 }
-.vd-framed .mx_RoomListItemView[aria-selected="true"] {
+.mx_RoomListItemView[aria-selected="true"] {
     background: color-mix(in srgb, var(--cpd-color-bg-accent-rest) 12%, transparent) !important;
     box-shadow: inset 3px 0 0 var(--cpd-color-bg-accent-rest);
 }
-.vd-framed[dir="rtl"] .mx_RoomListItemView[aria-selected="true"] {
+[dir="rtl"] .mx_RoomListItemView[aria-selected="true"] {
     box-shadow: inset -3px 0 0 var(--cpd-color-bg-accent-rest);
 }
-.vd-framed .mx_RoomListItemView:hover {
+.mx_RoomListItemView:hover {
     background: color-mix(in srgb, var(--cpd-color-bg-accent-rest) 6%, transparent);
 }
-.vd-framed .mx_RoomView_MessageList,
-.vd-framed .mx_RoomHeader {
+.mx_RoomView_MessageList,
+.mx_RoomHeader {
     font-family: var(--cpd-font-family-sans);
 }
 
-/* Inside Drive there is one org space and its rooms, so the public room
-   directory (Explore) has nothing to show. */
-.vd-framed [data-testid="room-list-search"] > button:not(#room-list-search-button) { display: none; }
+/* There is one org space and its rooms, and the room directory takes no rooms
+   (homeserver.yaml), so Explore has nothing to show. */
+[data-testid="room-list-search"] > button:not(#room-list-search-button) { display: none; }
 
-/* Share from Drive (vaultdrive-share.js): the composer's Drive button, beside Element's own. */
-.vd-share-drive {
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    width: 32px;
-    height: 32px;
-    border-radius: 8px;
-    cursor: pointer;
-    color: var(--cpd-color-icon-secondary, currentColor);
-    flex: none;
-}
-.vd-share-drive:hover,
-.vd-share-drive:focus-visible {
-    color: var(--cpd-color-icon-primary, currentColor);
-    background: var(--cpd-color-bg-subtle-secondary, rgba(127, 127, 127, 0.12));
-}

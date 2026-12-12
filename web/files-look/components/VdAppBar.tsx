@@ -1,12 +1,13 @@
 // vaultdrive: Nextcloud's app bar across the top of Drive: the apps on the left (Dashboard, Files,
 // Activity, Conversations, Calendar, Contacts, Photos, Shared), search on the right. The account menu stays where Proton puts it.
-// Outline icons, each with its name.
-import { useEffect, useState } from 'react';
+// Outline icons, each with its name. Conversations is its own app (deploy/chat): its entry opens it
+// in a new tab, and is left out when the server has no chat address.
 import { NavLink, useLocation } from 'react-router-dom-v5-compat';
 
 import { c } from 'ttag';
 
 import { Tooltip } from '@proton/atoms/Tooltip/Tooltip';
+import { useApi } from '@proton/app-context/useApi';
 import useDrawer from '@proton/components/hooks/drawer/useDrawer';
 import { IcBolt } from '@proton/icons/icons/IcBolt';
 import { IcCalendarGrid } from '@proton/icons/icons/IcCalendarGrid';
@@ -18,6 +19,7 @@ import { IcLink } from '@proton/icons/icons/IcLink';
 import { IcMagnifier } from '@proton/icons/icons/IcMagnifier';
 import { IcSpeechBubble } from '@proton/icons/icons/IcSpeechBubble';
 import { useActiveShare } from '../legacy/hooks/drive/useActiveShare';
+import { useChatOrigin } from '../containers/chatLink';
 import { DRAWER_NATIVE_APPS } from '@proton/shared/lib/drawer/interfaces';
 import clsx from '@proton/utils/clsx';
 
@@ -28,13 +30,11 @@ const AppLink = ({
     title,
     icon: Icon,
     active,
-    badge,
 }: {
     to: string;
     title: string;
     icon: Icon;
     active?: boolean;
-    badge?: number;
 }) => (
     <Tooltip title={title} originalPlacement="bottom">
         <NavLink
@@ -43,35 +43,35 @@ const AppLink = ({
         >
             <Icon size={5} />
             <span className="vd-appbar-label">{title}</span>
-            {badge ? (
-                <span className={clsx('vd-appbar-badge', badge < 0 && 'is-dot')} aria-label={c('vd:Chat').t`Unread`}>
-                    {badge < 0 ? '' : badge > 99 ? '99+' : badge}
-                </span>
-            ) : null}
         </NavLink>
     </Tooltip>
 );
 
-/** Rooms with unread messages, from the chat frame (web/chat/ChatContainer.tsx). */
-const useChatUnread = () => {
-    const [count, setCount] = useState<number>(() => (window as any).vdChatUnread || 0);
-    useEffect(() => {
-        const on = (e: Event) => setCount(Number((e as CustomEvent).detail) || 0);
-        window.addEventListener('vd-chat-unread', on);
-        return () => window.removeEventListener('vd-chat-unread', on);
-    }, []);
-    return count;
+/** Conversations, its own app: a link out (a new tab), none when chat is not set up. */
+const ChatAppLink = () => {
+    const origin = useChatOrigin(useApi());
+    const title = c('vd:Chat').t`Conversations`;
+    if (!origin) {
+        return null;
+    }
+    return (
+        <Tooltip title={title} originalPlacement="bottom">
+            <a href={`${origin}/`} target="_blank" rel="noopener noreferrer" className="vd-appbar-item relative" data-testid="vd-chat-app-link">
+                <IcSpeechBubble size={5} />
+                <span className="vd-appbar-label">{title}</span>
+            </a>
+        </Tooltip>
+    );
 };
 
 export const VdAppBar = () => {
     const { toggleDrawerApp } = useDrawer();
-    const unread = useChatUnread();
     const { pathname } = useLocation();
     // My files: the root opens the Dashboard (web/scripts/dashboard.mjs).
     const { defaultShareRoot } = useActiveShare();
     const filesHome = `/${defaultShareRoot.shareId}/folder/${defaultShareRoot.linkId}`;
     // Files is every page that is not one of the other apps.
-    const inOtherApp = /\/(dashboard|activity|chat|cal|photos|shared-urls)(\/|$)/.test(pathname);
+    const inOtherApp = /\/(dashboard|activity|cal|photos|shared-urls)(\/|$)/.test(pathname);
     const files = c('vd:Files').t`Files`;
     const contacts = c('Title').t`Contacts`;
     const search = c('Action').t`Search`;
@@ -80,7 +80,7 @@ export const VdAppBar = () => {
             <AppLink to="/dashboard" title={c('vd:Dashboard').t`Dashboard`} icon={IcGrid2} active={/\/dashboard(\/|$)/.test(pathname)} />
             <AppLink to={filesHome} title={files} icon={IcFolder} active={!inOtherApp} />
             <AppLink to="/activity" title={c('vd:Activity').t`Activity`} icon={IcBolt} active={/\/activity(\/|$)/.test(pathname)} />
-            <AppLink to="/chat" title={c('vd:Chat').t`Conversations`} icon={IcSpeechBubble} active={/\/chat(\/|$)/.test(pathname)} badge={unread} />
+            <ChatAppLink />
             <AppLink to="/cal" title={c('vd:Calendar').t`Calendar`} icon={IcCalendarGrid} active={/\/cal(\/|$)/.test(pathname)} />
             <Tooltip title={contacts} originalPlacement="bottom">
                 <button
@@ -110,8 +110,4 @@ export const VdAppBar = () => {
 };
 
 /** Chat on phones, beside the search field (the app bar is for wider screens). */
-export const VdChatLink = () => {
-    const { pathname } = useLocation();
-    const unread = useChatUnread();
-    return <AppLink badge={unread} to="/chat" title={c('vd:Chat').t`Conversations`} icon={IcSpeechBubble} active={/\/chat(\/|$)/.test(pathname)} />;
-};
+export const VdChatLink = ChatAppLink;

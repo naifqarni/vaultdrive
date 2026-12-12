@@ -62,9 +62,10 @@ Types: *bool* is `true` or `false` (also `1`, `0`); *duration* is a Go duration 
 | `VAULTDRIVE_LICENSE_PUBLIC_KEY` | `-license-public-key` | licensing off | Comma-separated Ed25519 keys (`ed25519:BASE64`) license files must be signed with; ignored by builds that carry the vendor's key ([licensing.md](licensing.md)). |
 | `VAULTDRIVE_LICENSE_FILE` | `-license-file` | | License file installed at start-up, unless a license issued later is installed ([licensing.md](licensing.md)). |
 | `VAULTDRIVE_CHAT_SECRET` | | | Secret that signs the short-lived tokens signing a Drive user in to Chat (`deploy/chat`). Unset, Chat sign-in is off. |
-| `VAULTDRIVE_CHAT_URL` | `-chat-url` | | Where vaultdrive Chat runs, such as `https://chat.example.com` (https, or http on localhost only; no path). Drive frames chat from this origin only and gives its key to no other. Unset, the Chat page shows nothing. See [chat.md](chat.md). |
+| `VAULTDRIVE_CHAT_URL` | `-chat-url` | | Where vaultdrive Chat runs, such as `https://chat.example.com` (https, or http on localhost only; no path). Drive links to Conversations there, and its chat connector (`/chat-connect`) answers this origin only. Unset, Drive shows no Conversations link and the connector answers nobody. See [chat.md](chat.md). |
 | `VAULTDRIVE_CRYPTO_PROFILE` | `-crypto-profile` | `standard` | Post-quantum algorithms of every new key the web client makes: `standard` (Proton's ML-KEM-768 + X25519, ML-DSA-65 + Ed25519) or `cnsa` (ML-KEM-1024 + P-521, ML-DSA-87 + P-521). An organization admin can override it for their organization. See [crypto-cnsa.md](crypto-cnsa.md). |
 | `VAULTDRIVE_CHAT_ADMIN_URL`, `VAULTDRIVE_CHAT_ADMIN_TOKEN`, `VAULTDRIVE_CHAT_SERVER_NAME` | | | Keep each organization's people and rooms on the chat server: Synapse's address from the Drive server, its admin bot's token and its server_name ([docs/chat.md](chat.md)). |
+| `VAULTDRIVE_CHAT_COMPANY_SSO` | | | `1` when the chat server lets people in with company SSO (Keycloak) too: chat accounts with no Drive account are then left unlocked ([docs/chat.md](chat.md)). |
 | `VAULTDRIVE_ALLOW_SIGNUP` | `-allow-signup` | `false` | **installer** (`--signup open`). Let anyone who can reach the server create an account from a client. The [admin panel](admin.md) can override it at run time (open, invite only, closed). |
 | `VAULTDRIVE_SIGNUP_QUOTA_GB` | `-signup-quota-gb` | `5` | *size.* Storage quota of an account created by sign-up. |
 | `VAULTDRIVE_QUOTA_GB` | `-quota-gb` (on `user add`) | `100` | *size.* Default quota for `vaultdrive user add`. |
@@ -95,6 +96,7 @@ Types: *bool* is `true` or `false` (also `1`, `0`); *duration* is a Go duration 
 | `VAULTDRIVE_EVENT_RETENTION` | `-event-retention` | the server's default | How long sync events are kept; clients further behind reload everything. Negative keeps them forever ([retention.md](retention.md)). |
 | `VAULTDRIVE_DRAFT_TTL` | `-draft-ttl` | `3h` | *duration.* Delete an unfinished upload after this long without block activity. |
 | `VAULTDRIVE_GC_INTERVAL` | `-gc-interval` | `10m` | *duration.* How often abandoned drafts and orphan blocks are cleaned up and retention is applied. `0` turns it off. |
+| `VAULTDRIVE_KT_EPOCH_INTERVAL` | `-kt-epoch-interval` | `8h` | *duration.* How often a key transparency epoch starts (docs/key-transparency.md). `0` turns epochs off. |
 | `VAULTDRIVE_AUDIT_RETENTION` | `-audit-retention` | `8760h` (1 year) | *duration.* Keep audit events (the admin panel's Audit log) this long. Negative keeps them forever. Applied by the clean-up run. |
 | `VAULTDRIVE_ACTIVITY_RETENTION` | `-activity-retention` | `8760h` | *duration.* Keep Drive's Activity entries this long. Negative keeps them forever. |
 

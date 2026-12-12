@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"database/sql"
 	"encoding/hex"
+	"errors"
 	"net/http"
 	"net/url"
 	"strings"
@@ -79,6 +80,7 @@ func (s *Server) ChatReconcile(ctx context.Context) error {
 	}
 	keep(s.chatBackfillNames(ctx))
 	keep(s.chatReconcileAccounts(ctx, a))
+	keep(s.chatLockStrangers(ctx, a))
 	keep(s.chatReconcileOrgs(ctx, a))
 	keep(s.chatRemoveGoneOrgs(ctx, a))
 	return first
@@ -125,6 +127,72 @@ func (s *Server) chatBackfillNames(ctx context.Context) error {
 	s.chatBackfilled = true
 	s.chatBotMu.Unlock()
 	return nil
+}
+
+// chatLockStrangers locks the chat accounts that are nobody's on Drive: ones
+// of people deleted before chat names were kept, or made on the chat server
+// some other way (company SSO that has since been turned off). Their
+// sessions would otherwise go on for ever, with no Drive account to suspend.
+// A lock loses nothing: an account whose name a Drive account holds, in use,
+// is unlocked again here, so someone who gets a Drive account later is let
+// back in. The chat server's admins are left alone.
+//
+// It only runs once every Drive account has its chat name (the backfill),
+// and not at all with Config.ChatCompanySSO, where accounts without a Drive
+// account are meant to be.
+func (s *Server) chatLockStrangers(ctx context.Context, a *chatAdmin) error {
+	s.chatBotMu.Lock()
+	ready := s.chatBackfilled
+	s.chatBotMu.Unlock()
+	if !ready || s.cfg.ChatCompanySSO {
+		return nil
+	}
+	var first error
+	suffix := ":" + a.server
+	for from, pages := "0", 0; from != "" && pages < 1000; pages++ {
+		var page struct {
+			Users []struct {
+				Name        string `json:"name"`
+				Admin       bool   `json:"admin"`
+				Locked      bool   `json:"locked"`
+				Deactivated bool   `json:"deactivated"`
+			} `json:"users"`
+			Next string `json:"next_token"`
+		}
+		if _, err := a.call(ctx, "GET", "/_synapse/admin/v2/users?guests=false&deactivated=false&locked=true&limit=100&from="+url.QueryEscape(from), nil, &page); err != nil {
+			return err
+		}
+		for _, u := range page.Users {
+			local, ok := strings.CutSuffix(strings.TrimPrefix(u.Name, "@"), suffix)
+			if !ok || !strings.HasPrefix(u.Name, "@") || u.Admin || u.Deactivated {
+				continue
+			}
+			var state int
+			err := s.st.DB.QueryRowContext(ctx, `SELECT state FROM chat_names WHERE localpart=?`, local).Scan(&state)
+			known := err == nil
+			if err != nil && !errors.Is(err, sql.ErrNoRows) {
+				return err
+			}
+			var lock bool
+			switch {
+			case !known && !u.Locked:
+				lock = true
+			case known && state == chatNameActive && u.Locked:
+				lock = false
+			default:
+				continue
+			}
+			if _, err := a.call(ctx, "PUT", "/_synapse/admin/v2/users/"+url.PathEscape(u.Name), map[string]any{"locked": lock}, nil, http.StatusOK, http.StatusCreated); err != nil {
+				if first == nil {
+					first = err
+				}
+				continue
+			}
+			s.log.Info("chat: account without a Drive account brought in step", "user", u.Name, "locked", lock)
+		}
+		from = page.Next
+	}
+	return first
 }
 
 // chatReconcileAccounts locks, unlocks and deactivates chat accounts.

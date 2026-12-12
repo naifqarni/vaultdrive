@@ -37,8 +37,4 @@ func (s *Server) webSharedRoutes() {
 	s.handle("GET /payments/v5/web-configuration", false, func(c *ctx) (J, error) {
 		return nil, errf(http.StatusUnprocessableEntity, codeNotAllowed, "Payments are not available on this server")
 	})
-
-	// Key transparency, older web paths: there is no epoch log.
-	s.handle("GET /kt/epochs", true, func(c *ctx) (J, error) { return J{"Total": 0, "Epochs": []J{}}, nil })
-	s.handle("GET /kt/v1/epochs/{epochID}/proof", true, s.noKT)
 }

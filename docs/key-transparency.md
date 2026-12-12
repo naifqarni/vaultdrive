@@ -86,8 +86,10 @@ The latest list is served as `SignedKeyList` on `GET /core/v4/addresses`,
 `GET /core/v4/addresses/{id}`, `GET /core/v4/keys/all` and `GET /core/v4/keys`.
 Lists are readable by whoever may read the address's public keys (the same
 rule as `/core/v4/keys/all`, which also answers 33102 for an address without
-keys). `MinEpochID`, `MaxEpochID` and
-`ExpectedMinEpochID` stay null until epochs run.
+keys). The canonical form the clients send (`j.doe+x@` as `jdoe@`) finds the
+caller's own address too. `ExpectedMinEpochID` is the next epoch when the
+list is published; `MinEpochID` and `MaxEpochID` are set by the epochs
+(phase 2).
 
 What phase 1 protects on its own: the lists the server stores and serves
 always match the keys it serves and carry the owner's signature, so a later
@@ -96,19 +98,96 @@ a list (Proton's clients do once KT is on) has something to check. It does not
 yet stop a malicious server: without epochs nothing pins which list is the
 real one.
 
+## Phase 2: epochs and proofs (`internal/server/kt_epochs.go`, `internal/kt`)
+
+Every 8 hours (`VAULTDRIVE_KT_EPOCH_INTERVAL`, 0 turns it off) the server
+starts an epoch:
+
+1. Each list published since the last epoch becomes a leaf of a sparse Merkle
+   tree of depth 256, at `VRF(address)[0:28] || revision` and with value
+   `SHA256(SHA256(data) || MinEpochID)`, MinEpochID being this epoch. Leaves
+   never change or go away (`kt_leaves`), so the tree of any epoch is the
+   leaves added up to it.
+2. The list gets `MinEpochID`, and each address's latest list in the tree gets
+   this epoch as `MaxEpochID`.
+3. The epoch records the tree hash and `ChainHash = SHA256(PrevChainHash ||
+   TreeHash)` (the first epoch's previous hash is 32 zero bytes).
+
+The VRF is ECVRF-EDWARDS25519-SHA512-TAI (draft-irtf-cfrg-vrf-10) as the web
+client's `vrf.ts` verifies it, with a key from a persistent server secret
+(`kt-vrf-key` in `meta`). Its input is the canonical address
+(`canonicalizeInternalEmail`: no `+tag`, no `.`, `_` or `-` in the local part,
+lower case). The tree hashing, the leaf path (including the client writing a
+revision's second byte as `revision >>> 18`, which caps revisions at 65535)
+and the VRF are checked against the client's own code: `internal/kt/testdata`
+has the client's functions and fixtures, and `TestKeyTransparencyEpochs` can
+write the route answers for them (`KT_CLIENT_FIXTURES`).
+
+Which lists go in:
+
+- only addresses that are the server's own: not guests, and not outside
+  addresses an organization attached without proof (`unvouched`), which the
+  server cannot speak for;
+- a canonical address belongs to the first address included with it
+  (`kt_identities`), for good. A new address that is another spelling of an
+  existing one (`j.doe@` next to `jdoe@`), or of one that was ever in the
+  tree even if deleted since, is refused wherever addresses are made
+  (sign-up, the setup of the first address, organization invitations, single
+  sign-on, the operator's tools; 409 with code 12107, and the availability
+  checks say taken), as Proton does. Unvouched outside addresses are not
+  checked, as they stay out. An older server may already have two spellings:
+  then the older account's address is taken in and the other stays out, so
+  it cannot add revisions to the first one's history;
+- non-ASCII addresses stay out: the client turns the VRF input into bytes one
+  character at a time, which cannot tell some of them apart.
+
+Routes (signed in):
+
+| Route | What it does |
+| --- | --- |
+| `GET /kt/epochs?SinceEpochID=&Page=&PageSize=` (Android: `/kt/v1/epochs`) | epochs after SinceEpochID, newest first, up to 100 a page, and `Total` |
+| `GET /kt/epochs/{id}` (Android: `/kt/v1/epochs/{id}`) | one epoch |
+| `GET /kt/v1/epochs/{id}/proof?Identifier=&Revision=` (Android: `/kt/v1/epochs/{id}/proof/{email}`) | the VRF proof for the address and the 256 neighbours of the revision's path in that epoch's tree: Type 1 (existence) when the revision is a leaf, 0 (absence) otherwise |
+
+An epoch has `EpochID`, `TreeHash`, `ChainHash`, `PrevChainHash`,
+`ClaimedTime` (milliseconds: the web client reads it as a Date value),
+`CertificateTime` (seconds, as written in the certificate name), and
+`Certificate`, `CertificateIssuer` and `Domain`, empty until phase 3. An
+unknown epoch is 422 with code 2501 (the clients treat 422 as a stale epoch
+and start over).
+
+The epoch's tree is worked out before the transaction that writes it, which
+only checks that nothing it relied on changed, so the write lock is not held
+while hashing. Proofs come from trees kept in memory (the 4 most recently
+used, never dropping the newest epoch's); a tree not in memory is built once
+however many requests ask for it, one build at a time.
+
+A proof is answered for the addresses the caller may read the public keys
+of (the same rule as `/core/v4/keys/all`), and for the caller's own
+addresses before their first epoch. Any other identifier gets the
+unknown-address answer (422, 33102), so the proof route tells nobody about
+addresses they could not look up anyway.
+
+Trade-offs of the spelling rule, as with Proton: an address that was ever in
+the tree can never be made again, even by its own organization for a member
+it deleted (single sign-on then refuses that person); and two different
+outside mailboxes that differ only in dots (`j.doe@mail.example` and
+`jdoe@mail.example`) cannot both sign up. Obsolescence tokens (next phase)
+are the way to retire an address properly. Lists of an address that another
+spelling holds stay waiting, and each epoch logs them.
+
+Not yet: obsolescence tokens for disabled and deleted addresses (a deleted
+address's leaves stay, and no list is served for it), and the certificates
+that tie each epoch to a public CT log.
+
 ## Next phases
 
-1. **Epochs and proofs.** ECVRF-EDWARDS25519-SHA512-TAI (draft-irtf-cfrg-vrf-10)
-   in Go, a sparse Merkle tree of depth 256 keyed by `VRF(email)[0:28] ||
-   revision`, leaves `SHA256(SHA256(list data) || MinEpochID)`, the hash chain
-   of epochs, obsolescence tokens for disabled and deleted addresses, and the
-   routes the client calls: `GET /kt/epochs`, `GET /kt/epochs/{id}`,
-   `GET /kt/v1/epochs/{id}/proof?Identifier=&Revision=`.
-2. **Epoch certificates.** ACME DNS-01 (or HTTP-01 with wildcard DNS) under a
+1. **Epoch certificates.** ACME DNS-01 (or HTTP-01 with wildcard DNS) under a
    KT domain, every 8 hours, with ZeroSSL as an alternative issuer.
-3. **Client patch and flags.** `web/scripts/key-transparency.mjs`, the feature
+   Obsolescence tokens for disabled and deleted addresses.
+2. **Client patch and flags.** `web/scripts/key-transparency.mjs`, the feature
    flags and `MailSettings.KT`, and e2e flows including a tampering test.
-4. **Monitor, docs and review.** A `kt-monitor` that follows the CT logs for
+3. **Monitor, docs and review.** A `kt-monitor` that follows the CT logs for
    the KT domain and checks the epoch chain.
 
 Limits that stay: KT detects a key swap after the fact rather than preventing

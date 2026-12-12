@@ -11,6 +11,7 @@ import (
 
 	"github.com/ProtonMail/gopenpgp/v2/crypto"
 
+	"github.com/naifqarni/vaultdrive/internal/kt"
 	"github.com/naifqarni/vaultdrive/internal/srpmod"
 	"github.com/naifqarni/vaultdrive/internal/store"
 )
@@ -121,6 +122,12 @@ func (s *Server) usernameAvailable(c *ctx) (J, error) {
 	if err == nil && !taken {
 		taken, err = s.nameTaken(name + "@" + c.domain())
 	}
+	if err == nil && !taken {
+		taken, err = s.spellingTaken(name + "@" + c.domain())
+	}
+	if err == nil && !taken {
+		taken, err = s.nameSpellingTaken(name)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -128,6 +135,36 @@ func (s *Server) usernameAvailable(c *ctx) (J, error) {
 		return nil, errf(http.StatusConflict, codeUsernameTaken, "Username already used")
 	}
 	return J{}, nil
+}
+
+// nameSpellingTaken says whether another account's name (one that gets its
+// address name@domain at its first sign-in) is another spelling of name.
+func (s *Server) nameSpellingTaken(name string) (bool, error) {
+	want := kt.CanonicalEmail(name + "@x")
+	rows, err := s.st.DB.Query(`SELECT name FROM users WHERE name NOT LIKE '%@%'`)
+	if err != nil {
+		return false, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var n string
+		if err := rows.Scan(&n); err != nil {
+			return false, err
+		}
+		if kt.CanonicalEmail(n+"@x") == want {
+			return true, nil
+		}
+	}
+	return false, rows.Err()
+}
+
+// spellingTaken is checkAddressFree as a yes or no, outside a transaction.
+func (s *Server) spellingTaken(email string) (bool, error) {
+	err := s.checkAddressFree(s.st.DB, email)
+	if errors.Is(err, errAddressTaken) {
+		return true, nil
+	}
+	return false, err
 }
 
 func (s *Server) emailAvailable(c *ctx) (J, error) {
@@ -146,6 +183,9 @@ func (s *Server) emailAvailable(c *ctx) (J, error) {
 		return nil, errf(http.StatusUnprocessableEntity, codeInvalidValue, "Invalid email address")
 	}
 	taken, err := s.nameTaken(name)
+	if err == nil && !taken {
+		taken, err = s.spellingTaken(name)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -268,6 +308,18 @@ func (s *Server) insertSignup(c *ctx, name, email string, auth *srpAuth) (J, err
 	if err == nil && !taken && email == "" {
 		taken, err = s.nameTaken(name + "@" + c.domain())
 	}
+	if err == nil && !taken {
+		// The address the account gets now (email) or at its first sign-in
+		// (setupAddress) must not be another spelling of one in use.
+		if email != "" {
+			taken, err = s.spellingTaken(email)
+		} else {
+			taken, err = s.spellingTaken(name + "@" + c.domain())
+			if err == nil && !taken {
+				taken, err = s.nameSpellingTaken(name)
+			}
+		}
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -288,6 +340,9 @@ func (s *Server) insertSignup(c *ctx, name, email string, auth *srpAuth) (J, err
 			return err
 		}
 		if email != "" {
+			if err := s.checkAddressFree(tx, email); err != nil {
+				return err
+			}
 			if _, err := tx.Exec(`INSERT INTO addresses(id,user_id,email,ord) VALUES(?,?,?,1)`, store.NewID(), userID, email); err != nil {
 				return err
 			}
@@ -334,7 +389,14 @@ func (s *Server) setupAddress(c *ctx) (J, error) {
 		return nil, errf(http.StatusUnprocessableEntity, codeAlreadyExists, "The account already has an address")
 	}
 	addrID := store.NewID()
-	if _, err := c.db().Exec(`INSERT INTO addresses(id,user_id,email,ord) VALUES(?,?,?,1)`, addrID, c.userID, name+"@"+domain); err != nil {
+	err = s.st.TxContext(c.Context(), func(tx *sql.Tx) error {
+		if err := s.checkAddressFree(tx, name+"@"+domain); err != nil {
+			return err
+		}
+		_, err := tx.Exec(`INSERT INTO addresses(id,user_id,email,ord) VALUES(?,?,?,1)`, addrID, c.userID, name+"@"+domain)
+		return err
+	})
+	if err != nil {
 		if strings.Contains(err.Error(), "UNIQUE") {
 			return nil, errf(http.StatusConflict, codeEmailTaken, "Email address already used")
 		}
