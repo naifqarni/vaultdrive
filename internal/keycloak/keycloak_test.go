@@ -79,9 +79,6 @@ func TestAgainstKeycloak(t *testing.T) {
 	if _, err := c.CreateUser(ctx, realm, User{Email: "dana@acme.test"}, "Vd1-temporary-password"); !errors.Is(err, ErrConflict) {
 		t.Fatalf("second user with the address: %v", err)
 	}
-	if err := c.GrantRealmAdmin(ctx, realm, id); err != nil {
-		t.Fatal(err)
-	}
 	u, err := c.FindUser(ctx, realm, "DANA@acme.test")
 	if err != nil || u.ID != id || !u.Enabled || !u.EmailVerified {
 		t.Fatalf("find: %+v %v", u, err)
