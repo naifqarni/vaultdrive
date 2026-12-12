@@ -4,7 +4,7 @@ A small web page for whoever runs the server: the **operator**, not the admins o
 organizations on it (they manage their users in the Account app, as on Proton).
 For the hosted service, the step-by-step walk-through is
 [guides/operator-guide.md](guides/operator-guide.md), and customers' administrators get
-[guides/customer-admin-guide.md](guides/customer-admin-guide.md).
+[guides/customer-admin-guide.md](guides/customer-admin-guide.md). The in-app administrators' reference is [docs/admin/](admin/README.md).
 
 It shows:
 
@@ -88,6 +88,15 @@ Either way, they then:
 
 An account that already exists can also start an organization by itself, from the same
 Multi-user support page; it then appears in the panel.
+
+Once the key exists, the organization's administrators land on **Organization, Overview**
+in the Account app. It shows seats and storage used, how many active accounts have
+two-factor sign-in and a way to recover their data, and a setup checklist that puts what
+needs attention first: the organization key, the custom domain (which only you set),
+single sign-on, user provisioning, requiring two-factor sign-in and the outside-sharing
+policy. From it they can email a reminder to the accounts without two-factor sign-in or
+recovery. The figures come from `GET /core/v4/organizations/overview`, which only the
+organization's administrators can read and which counts only their own organization.
 
 The organization's administrators read their own audit log in the web app under
 Organization, Activity monitor: the "Organization" tab lists what was done to users,
@@ -477,6 +486,9 @@ Scripts can use the same API with `Authorization: Bearer <token>` (plus
 | `GET /api/audit?q=&offset=` | 50 audit events per page, newest first. `q` is an organization ID, a user ID, a login name or the start of an action. |
 | `GET /api/signup`, `PUT /api/signup` | `{"Mode": "open" \| "invite" \| "closed"}` |
 | `POST /api/signup/invites`, `DELETE /api/signup/invites/{pattern}` | `{"Pattern": "alice@example.com" \| "@example.com"}` |
+| `GET /api/license` | Whether licensing is on, and the server's and each organization's license with seats and storage used, state and days left ([licensing.md](licensing.md)). |
+| `PUT /api/license` | `{"License": "<the license file's text>"}`: installs it for the server or the organization it names, replacing the one there. |
+| `DELETE /api/license`, `DELETE /api/organizations/{id}/license` | Removes the server's, or the organization's, license. |
 | `POST /api/login`, `POST /api/logout` | `{"Token": "..."}`: the browser sign-in. |
 
 ## Shared drives of an organization

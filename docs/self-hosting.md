@@ -5,6 +5,11 @@ which gets and renews a TLS certificate by itself. It also covers running the pl
 every setting, creating accounts, Proton's web apps (Drive, sign-up, Calendar and Docs) on your
 own domain, backups and upgrades.
 
+To install for an organization on its own servers (one command, offline bundles for
+machines without internet access, certificates from your own CA, a Helm chart), use the
+on-premises bundle in [install.md](install.md) instead. This page is the from-source setup and
+the background behind it. Every setting is in [configuration.md](configuration.md).
+
 vaultdrive is early software. Proton's web apps are tested against it with a headless browser
 (`e2e/`), but treat a deployment as a test install and keep backups.
 
@@ -29,7 +34,7 @@ The stack in [`deploy/compose.yaml`](../deploy/compose.yaml) has two containers:
 
 | Service | What it does | Storage |
 |---|---|---|
-| `vaultdrive` | The API server, listening on port 8080 inside the compose network only. Runs as a non-root user in a distroless image. | volume `vaultdrive-data` at `/data` (database and encrypted blocks), volume `vaultdrive-backups` at `/backups` |
+| `vaultdrive` | The API server, listening on port 8080 inside the compose network only. Runs as a non-root user in a distroless image. | volume `vaultdrive-data` at `/data` (database and encrypted blocks), volume `vaultdrive-backups` at `/backups` (the daily backup set) |
 | `caddy` | TLS, http to https redirect, compression, the reverse proxy, and the web client if you add one. Publishes ports 80 and 443. | volumes `caddy-data` (certificates) and `caddy-config`, plus `./web` for the web client |
 
 Check it is up:
@@ -265,6 +270,33 @@ What to know:
 `VAULTDRIVE_HOST` for the SDK, CLI and native apps, with an optional single-host web build in
 `deploy/web` (the e2e rig's development build; see `e2e/README.md`).
 
+## Landing page for organizations
+
+`web/landing` is a one-page site for organizations evaluating vaultdrive: security and data
+sovereignty, administration (single sign-on, SCIM, sharing policy, watermarks, audit log),
+the workspace apps, deployment options, what is available and what is coming, and a demo
+request. It has English and Arabic (with right-to-left layout) and follows the light or dark
+setting, with toggles for both. It loads nothing from other hosts and sends nothing: the
+demo request opens an email in the visitor's own mail app.
+
+The vaultdrive-web image serves it from `/srv/apps/landing` on the hosts in
+`VAULTDRIVE_LANDING_HOSTS`, usually the bare domain and `www`:
+
+```sh
+VAULTDRIVE_LANDING_HOSTS=example.com, www.example.com   # each needs a DNS record pointing here
+VAULTDRIVE_CONTACT_EMAIL=sales@example.com             # where "Request a demo" writes to
+```
+
+Leave `VAULTDRIVE_LANDING_HOSTS` out, or commented, rather than empty: unset, the page
+answers only on `http://landing.localhost`, so Caddy asks for no certificate, while an empty
+value leaves Caddy with a site that has no address and it refuses to start. "Sign in" goes to
+`https://account.<VAULTDRIVE_APPS_DOMAIN>/drive`. Without a contact address, the form says
+that none is set.
+
+Claims on the page follow what the server does today; anything still being built is marked
+**Coming**. Keep it that way when features or the roadmap change. `deploy/landing_test.go`
+checks that the page loads only its own files and that every text has an Arabic version.
+
 ## Drive and Account on sibling hosts (sign-in and sign-up, as Proton deploys)
 
 Proton runs each web app on its own host: Drive on `drive.proton.me` and sign-in and sign-up
@@ -435,28 +467,23 @@ The main metrics are `vaultdrive_http_requests_total{route,status,code}`, `vault
 
 ## Backups
 
-All state is in the data volume: `drive.db` (SQLite in WAL mode) and `blocks/`, the encrypted
-file blocks. Everything stored there is already encrypted by the clients, but the database
-holds the locked keys and SRP verifiers, so keep backups as private as the server.
-
-`vaultdrive backup` copies a consistent snapshot while the server keeps running. It writes the
-database with SQLite's `VACUUM INTO`, then copies the blocks. Blocks never change once written,
-so every block the snapshot needs is already there. Running it again into the same directory
-replaces the database and only copies new blocks.
+The compose file takes a backup every day into the `vaultdrive-backups` volume
+(`/backups/set`): the database (SQLite or Postgres) and every block it names, keeping the
+newest 7 snapshots and one for each of the 4 weeks before them. The database holds the locked
+keys and SRP verifiers, so keep backups as private as the server, and copy them off the
+machine together with `vaultdrive.env`, which is not in them.
 
 ```sh
-docker compose exec vaultdrive vaultdrive backup -out /backups/latest
-docker compose cp vaultdrive:/backups/latest ./vaultdrive-backup-$(date +%F)
+docker compose exec vaultdrive vaultdrive backup -dir /backups/set         # one more snapshot now
+docker compose exec vaultdrive vaultdrive verify-backup -from /backups/set -deep
+docker compose stop vaultdrive
+docker compose run --rm --no-deps vaultdrive restore -from /backups/set -replace
+docker compose start vaultdrive
 ```
 
-Then move that directory off the machine (restic, borg, rsync, ...). A daily cron entry:
-
-```cron
-15 3 * * * cd /path/to/vaultdrive/deploy && docker compose exec -T vaultdrive vaultdrive backup -out /backups/latest && docker compose cp vaultdrive:/backups/latest /srv/backups/vaultdrive
-```
-
-Blocks deleted on the server stay in a backup directory that is reused. To prune them, start
-a fresh directory now and then.
+[backup-restore.md](backup-restore.md) is the runbook: what a backup holds, the schedule and
+its settings, copying it off the machine, restoring onto a new machine or onto other
+backends, the alerts, and what a backup does not cover.
 
 To also keep certificates, back up the `caddy-data` volume; Caddy can always get new ones, so
 it is optional.
@@ -465,19 +492,6 @@ With Conversations (deploy/chat), back up chat too: `deploy/chat/scripts/backup.
 database, signing key, media and `.env`, and `scripts/restore.sh DIR` puts them back. A tested
 runbook for both, with a test restore beside a live server and measured restore times, is in
 [backup-drill.md](backup-drill.md).
-
-### Restore
-
-```sh
-cd deploy
-docker compose down                                  # stops both containers, keeps volumes
-docker run --rm -v vaultdrive_vaultdrive-data:/data -v "$PWD/vaultdrive-backup-2026-12-09:/backup:ro" \
-  alpine sh -c 'rm -rf /data/* && cp -a /backup/. /data/ && chown -R 65532:65532 /data'
-docker compose up -d
-```
-
-The volume name is the compose project name (`vaultdrive`) followed by the volume name; check
-it with `docker volume ls`.
 
 ## Upgrades
 
@@ -541,6 +555,8 @@ WantedBy=multi-user.target
 | `vaultdrive user prune -prefix PREFIX [-older-than 24h]` | Deletes every account whose login name starts with `PREFIX` and that is at least that old. For throwaway test accounts: the iOS client test runs sign up `ci-ios-<run>` accounts, so `user prune -prefix ci-ios- -older-than 6h` from cron cleans them up. |
 | `vaultdrive user disable-2fa -name NAME` | Removes every second factor of an account. |
 | `vaultdrive user 2fa-grace -name NAME` | Gives an organization member a new grace period to set up two-factor authentication, for one locked out by the organization's requirement with no administrator to let them in. |
-| `vaultdrive backup -out DIR` | Writes a consistent backup of the data directory to `DIR`. |
+| `vaultdrive backup -out DIR` / `-dir SET` | Writes a consistent backup of the database and blocks to `DIR`, or adds a snapshot to the backup set `SET` and prunes it ([backup-restore.md](backup-restore.md)). |
+| `vaultdrive verify-backup -from DIR [-deep]` | Checks a backup without restoring it. |
+| `vaultdrive restore -from DIR [-replace]` | Restores a backup into the configured database and block store; the server must be stopped. |
 | `vaultdrive migrate [-apply]` | Shows the database schema version and pending migrations; `-apply` applies them (after a backup copy). Every other command migrates on start anyway. |
 | `vaultdrive healthcheck [-url URL]` | Exits 0 when the server answers its ping route. The image's `HEALTHCHECK` uses it. |

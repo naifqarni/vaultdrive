@@ -1,0 +1,95 @@
+# vaultdrive Helm chart. Every server setting is described in docs/configuration.md.
+
+# The domain the apps are served under: drive.DOMAIN, account.DOMAIN, calendar.DOMAIN,
+# docs.DOMAIN, docs-editor.DOMAIN, docs-rts.DOMAIN, office.DOMAIN and drive-api.,
+# account-api., calendar-api., docs-api. Point a wildcard DNS record *.DOMAIN at the ingress.
+domain: example.com
+
+image:
+  # A mirror for air-gapped clusters: registry.corp.internal/vaultdrive (docs/install.md,
+  # "Mirroring the images").
+  registry: ghcr.io/naifqarni
+  # Defaults to the chart's appVersion.
+  tag: ""
+  pullPolicy: IfNotPresent
+imagePullSecrets: []
+
+server:
+  # One replica: the server keeps sign-in challenges, rate limits and Docs rooms in memory
+  # (docs/architecture.md). Scale up the machine, not the replica count.
+  resources:
+    requests: { cpu: 250m, memory: 512Mi }
+    limits: { memory: 2Gi }
+  # Settings as environment variables (docs/configuration.md). Secrets go in
+  # existingSecret or the sections below, not here.
+  env:
+    VAULTDRIVE_ALLOW_SIGNUP: "false"
+    VAULTDRIVE_LOG_FORMAT: json
+  # A Secret whose keys are added to the server's environment (e.g. VAULTDRIVE_SMTP_PASSWORD,
+  # VAULTDRIVE_S3_SECRET_ACCESS_KEY, VAULTDRIVE_DB).
+  existingSecret: ""
+  nodeSelector: {}
+  tolerations: []
+  affinity: {}
+  podAnnotations: {}
+
+# The admin panel's token and Alertmanager's token. Generated on install and kept on upgrade
+# when empty. Read the admin token with:
+#   kubectl get secret RELEASE-vaultdrive -o jsonpath='{.data.VAULTDRIVE_ADMIN_TOKEN}' | base64 -d
+adminToken: ""
+alertToken: ""
+
+persistence:
+  # The data volume: SQLite metadata and encrypted blocks (unless database.url and
+  # VAULTDRIVE_BLOCKS move them out). See docs/sizing.md.
+  enabled: true
+  size: 100Gi
+  storageClass: ""
+  accessModes: [ReadWriteOnce]
+  existingClaim: ""
+
+database:
+  # postgres://user:password@host:5432/vaultdrive?sslmode=require. Empty: SQLite on the data
+  # volume. Prefer putting VAULTDRIVE_DB in server.existingSecret.
+  url: ""
+
+smtp:
+  host: ""
+  port: 587
+  security: starttls
+  username: ""
+  password: ""
+  from: ""
+
+web:
+  # Caddy with the web apps. Stateless, so it can have several replicas.
+  replicas: 2
+  resources:
+    requests: { cpu: 50m, memory: 64Mi }
+    limits: { memory: 512Mi }
+  nodeSelector: {}
+  tolerations: []
+  affinity: {}
+
+ingress:
+  enabled: true
+  className: ""
+  # Defaults suit ingress-nginx: stream uploads and downloads, no body size limit, long
+  # websocket timeouts. Add cert-manager's annotation here to get certificates.
+  annotations:
+    nginx.ingress.kubernetes.io/proxy-body-size: "0"
+    nginx.ingress.kubernetes.io/proxy-request-buffering: "off"
+    nginx.ingress.kubernetes.io/proxy-buffering: "off"
+    nginx.ingress.kubernetes.io/proxy-read-timeout: "3600"
+    nginx.ingress.kubernetes.io/proxy-send-timeout: "3600"
+  tls:
+    enabled: true
+    # A Secret with a certificate for *.DOMAIN (or every app host). With cert-manager, the
+    # Secret it should create.
+    secretName: vaultdrive-tls
+
+metrics:
+  serviceMonitor:
+    # Needs the Prometheus Operator's CRDs.
+    enabled: false
+    interval: 30s

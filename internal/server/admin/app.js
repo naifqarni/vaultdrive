@@ -497,7 +497,8 @@ async function overviewPage(page) {
     el("div", { class: "label" }, label), el("div", { class: "value" }, value), note ? el("div", { class: "note" }, note) : null);
   const modes = { open: t("open"), invite: t("invite only"), closed: t("closed") };
   const audit = await api("GET", "api/audit?offset=0&q=");
-  fill(page, 
+  const license = await licenseCard(() => overviewPage(page));
+  fill(page, license,
     el("div", { class: "tiles" },
       tile(t("Organizations served"), String(o.Organizations)),
       tile(t("Users in total"), String(o.Users), o.Suspended ? t("{n} suspended", { n: o.Suspended }) : null),
@@ -509,6 +510,31 @@ async function overviewPage(page) {
     el("section", { class: "card" },
       el("div", { class: "head" }, el("h2", {}, t("Recent activity")), el("a", { href: "#/audit" }, t("See all"))),
       el("div", { class: "body flush" }, auditTable(audit.Events.slice(0, 8)))));
+}
+
+// The license status card (docs/licensing.md). Shown only when the server
+// trusts a license key.
+const licenseStates = { active: "active", grace: "expired, in grace period", read_only: "expired, read-only" };
+function licenseLine(l, who) {
+  const seats = l.Seats ? l.SeatsUsed + " of " + l.Seats + " seats" : l.SeatsUsed + " seats (no limit)";
+  const storage = l.Storage ? size(l.StorageUsed) + " of " + size(l.Storage) + " allotted" : null;
+  const until = l.Expires ? (l.State === "active" ? "expires " + date(l.Expires) : "read-only from " + date(l.GraceEnds)) : "never expires";
+  return el("p", {}, el("b", {}, who + ": "), [l.Customer, seats, storage, until].filter(Boolean).join(" · ") + " ",
+    el("span", { class: "tag" + (l.State === "active" ? "" : " bad") }, licenseStates[l.State] || l.State));
+}
+async function licenseCard(reload) {
+  const lic = await api("GET", "api/license");
+  if (!lic.Enabled) return null;
+  const lines = [lic.Server ? licenseLine(lic.Server, "Server") : el("p", {}, "No server license: accounts are not limited by a license.")];
+  for (const o of lic.Organizations) lines.push(licenseLine(o, o.OrganizationName || o.OrganizationID));
+  const text = el("textarea", { rows: "3", placeholder: "Paste a license file" });
+  lines.push(el("form", { class: "row", onsubmit: (ev) => { ev.preventDefault(); run(async () => {
+    await api("PUT", "api/license", { License: text.value });
+    await reload();
+  }); } }, text, el("button", { type: "submit" }, "Install license")));
+  const box = card("License", null, ...lines);
+  box.id = "license";
+  return box;
 }
 
 // ---- Organizations list -------------------------------------------------

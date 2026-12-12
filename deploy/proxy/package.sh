@@ -37,6 +37,8 @@ mkdir -p "$stage/vaultdrive/web" "$out"
 for app in "${!apps[@]}"; do
     cp -r "${apps[$app]}" "$stage/vaultdrive/web/$app"
 done
+# The landing page is plain files from the repository (web/landing).
+cp -r "$repo/web/landing" "$stage/vaultdrive/web/landing"
 cp "$here/compose.yaml" "$here/Caddyfile" "$here/nginx.conf.example" "$stage/vaultdrive/"
 cp "$repo/deploy/vaultdrive.env.example" "$stage/vaultdrive/vaultdrive.env.example"
 # The monitoring stack (docs/monitoring.md), without secrets.

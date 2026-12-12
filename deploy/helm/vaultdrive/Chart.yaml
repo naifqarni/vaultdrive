@@ -1,0 +1,11 @@
+apiVersion: v2
+name: vaultdrive
+description: >-
+  vaultdrive, a self-hosted server for Proton Drive's open-source clients, with Proton's
+  Drive, Account, Calendar and Docs web apps. See docs/install.md, "Kubernetes".
+type: application
+version: 0.1.0
+appVersion: "latest"
+home: https://github.com/naifqarni/vaultdrive
+sources:
+  - https://github.com/naifqarni/vaultdrive

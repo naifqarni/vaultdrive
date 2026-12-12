@@ -32,6 +32,7 @@ COPY web/outside-sharing web/outside-sharing
 COPY web/pqc web/pqc
 COPY web/openpgp/build.sh web/openpgp/cnsa.patch web/openpgp/
 COPY web/chat web/chat
+COPY web/org-overview web/org-overview
 COPY web/calendar web/calendar
 COPY web/dashboard web/dashboard
 # Spell-check languages for the office editor: all by default, or e.g. "en_US ar" (web/office/README.md).
@@ -71,4 +72,5 @@ COPY --from=drive /out/account /srv/apps/account
 COPY --from=drive /out/calendar /srv/apps/calendar
 COPY --from=docs /out/docs /srv/apps/docs
 COPY --from=docs /out/docs-editor /srv/apps/docs-editor
+COPY web/landing /srv/apps/landing
 COPY web/Caddyfile /etc/caddy/Caddyfile

@@ -69,6 +69,9 @@
 #     (web/scripts/nextcloud-migration.mjs, web/nextcloud, docs/nextcloud-migration.md).
 #   - Outside sharing: an Account app page for organization admins, with the sharing policy,
 #     linked organizations and guests (web/scripts/outside-sharing.mjs, web/outside-sharing).
+#   - Organization overview: the first Account app page for organization admins, with seats,
+#     storage, two-factor and recovery coverage and the setup steps left
+#     (web/scripts/org-overview.mjs, web/org-overview, internal/server/org_overview.go).
 #   - Optional branding: with BRAND_DOMAIN (and BRAND_NAME) set, e2e/scripts/brand.mjs replaces
 #     Proton's names, logos and links.
 #   - Calendar: built from the same checkout as Drive, signs in through the Account app like Drive,
@@ -200,6 +203,7 @@ build_drive() {
     node "$repo/web/scripts/nextcloud-migration.mjs" "$src"
     node "$repo/web/scripts/outside-sharing.mjs" "$src"
     node "$repo/web/scripts/no-desktop-check.mjs" "$src"
+    node "$repo/web/scripts/org-overview.mjs" "$src"
     node "$repo/web/scripts/add-arabic.mjs" "$src" account drive calendar
 
     local filters=(--filter 'proton-drive...' --filter 'proton-account...' --filter 'proton-calendar...')
