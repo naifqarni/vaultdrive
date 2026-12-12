@@ -4,7 +4,7 @@ A small web page for whoever runs the server: the **operator**, not the admins o
 organizations on it (they manage their users in the Account app, as on Proton).
 For the hosted service, the step-by-step walk-through is
 [guides/operator-guide.md](guides/operator-guide.md), and customers' administrators get
-[guides/customer-admin-guide.md](guides/customer-admin-guide.md).
+[guides/customer-admin-guide.md](guides/customer-admin-guide.md). The in-app administrators' reference is [docs/admin/](admin/README.md).
 
 It shows:
 
@@ -25,7 +25,8 @@ It shows:
   cannot be undone.
 - **Audit log**: security-relevant actions, newest first: sign-ins, password and two-factor
   changes, changes to users and roles, sharing, public links, permanent deletions and
-  everything done in this panel. It shows who did it, in which organization, from which
+  everything done in this panel (with the operator as "Operator"; the **Operator log** names
+  the person). It shows who did it, in which organization, from which
   address and to which IDs; names of files are encrypted and never appear. Events are
   kept for a year (`-audit-retention`), or as long as the organization's administrators
   chose ([retention.md](retention.md)).
@@ -60,7 +61,56 @@ in as a user.
   is refused: an organization admin removes it first (or suspend it instead).
 - **Quota** sets the account's storage limit. The apps pick it up at their next event poll.
 
-Every action is written to the audit log (`audit_events`, actor `operator`).
+Every action is written to the operator log with the operator who took it, and to the
+audit log (`audit_events`, actor `operator`), where the organization's admins see it.
+
+## Export and delete an organization
+
+For a hosted customer who leaves, an organization's row in **Organizations** has
+**Export data** and **Delete…**.
+
+**Export data** downloads one `organization-<id>-<date>.tar.gz` with everything the
+server keeps for the organization:
+
+- `tables/<table>.jsonl`: its rows, one JSON object per line (users, addresses, keys,
+  volumes, shares, links, revisions, blocks, calendars, contacts, the audit log, ...).
+  Bytes that are not text are `{"base64": "..."}`.
+- `blocks/<id>`: the encrypted blocks of its files, named by `blocks.id`.
+- `manifest.json`: the organization, the export time and schema version, row counts per
+  table, and every file with its size and SHA-256. `MissingBlocks` lists blocks that a row
+  names but the block store no longer has (an upload that never finished).
+
+Everything stays encrypted as the server holds it: files and names with the members'
+keys, the keys with the members' passwords. The server's own credentials (sessions, API
+and SCIM tokens, second factors, the identity provider's secret, join links) are left out.
+Treat the file as carefully as the data itself. The export is logged as
+`operator.org_export`.
+
+**Delete…** asks for the organization's name and a grace period (7 days unless you
+change it, at most 90). The organization is suspended at once, its owners are emailed the
+date, and the row shows **Deleting on <date>** with **Cancel deletion** and **Delete now**.
+Cancelling lifts the suspension, unless the organization was suspended before. When the
+period ends, the garbage collector's next run (`-gc-interval`) deletes the organization,
+its accounts and their data, and its realm in our single sign-on; the blocks become
+stray files that the same collector removes. A legal hold refuses the deletion, and one
+placed during the grace period stops it: the row then shows why, and the deletion is
+tried again on each run until the hold is released or you cancel. Each step is in the
+operator log and the audit log (`operator.org_delete_scheduled`,
+`operator.org_delete_cancelled`, `operator.org_delete`).
+
+## Email
+
+Every email the server sends for a user (invitations, sign-up and shared-link codes,
+activity digests, calendar invitations, deletion notices) goes through the mail outbox:
+it is stored first, sent in the background, and tried again with growing pauses (1, 5 and
+30 minutes, 2 and 6 hours) while the provider refuses it. The **Email** tab lists the
+outbox with each message's kind, recipient, subject, tries and the provider's last error,
+never its text (sign-up and shared-link codes are hidden from the subject too). A message given up after its last try stays as **Failed** for 7 days with
+its text, so you can **Send again** once the provider works, or **Discard** it; a failed
+code is not kept, since it has expired by then. A waiting
+message can be sent at once. Sent messages are listed, without their text, for 7 days.
+The summary line counts failed and waiting messages, and says when the server has no
+email set up (SMTP), in which case messages wait until it has.
 
 ## Creating an organization
 
@@ -88,6 +138,15 @@ Either way, they then:
 
 An account that already exists can also start an organization by itself, from the same
 Multi-user support page; it then appears in the panel.
+
+Once the key exists, the organization's administrators land on **Organization, Overview**
+in the Account app. It shows seats and storage used, how many active accounts have
+two-factor sign-in and a way to recover their data, and a setup checklist that puts what
+needs attention first: the organization key, the custom domain (which only you set),
+single sign-on, user provisioning, requiring two-factor sign-in and the outside-sharing
+policy. From it they can email a reminder to the accounts without two-factor sign-in or
+recovery. The figures come from `GET /core/v4/organizations/overview`, which only the
+organization's administrators can read and which counts only their own organization.
 
 The organization's administrators read their own audit log in the web app under
 Organization, Activity monitor: the "Organization" tab lists what was done to users,
@@ -117,13 +176,14 @@ sign-in* (`acme.com`). Besides the organization and its first administrator, the
 
 1. makes the realm (named after the organization, such as `acme-holding`): sign-in by email
    address, no self-registration, brute-force protection, a 12-character password policy,
-   English and Arabic, and its frontend address set to the public one;
+   English and Arabic, first and last names optional (so nobody is stopped by Keycloak's
+   "Update your profile" page), and its frontend address set to the public one;
 2. registers the `vaultdrive` client in it, with the redirect address
    `https://account.<domain>/api/auth/sso/callback` (and the organization's custom domain, once
    verified), PKCE and the back-channel logout address;
-3. makes the customer's first realm administrator (the organization's owner by default) with
-   a temporary password, shown once, and the right to manage the realm's users (not its
-   clients or settings);
+3. makes the realm's first user (the organization's owner by default) with a temporary
+   password, shown once. It is a normal user of the realm: your team runs the realm, and no
+   customer is ever made an administrator of it or given its console;
 4. sets the organization's single sign-on to the realm for the email domain, with **Require
    single sign-on** on.
 
@@ -147,10 +207,10 @@ Each customer's hosts need a certificate. The all-in-one image gets them on its 
 hosts under `acme.<our domain>`), or a wildcard `*.acme.<our domain>`, and route them to the
 web container with the `Host` header unchanged.
 
-**What the customer's administrator does.** They sign in to the realm's console
-(`https://<keycloak>/admin/<realm>/console/`) with the temporary password, choose their own,
-and set up an authenticator app when two-factor is on. Under **Users** they add their people,
-with addresses on the domain; each person then signs in to Drive with that address. As with
+**What the customer's administrator does.** They sign in to Drive with the temporary password,
+choose their own, and set up an authenticator app when two-factor is on. They add their people
+from Drive's Users page (below), with addresses on the domain; each person then signs in to
+Drive with that address. As with
 any single sign-on, a person's keys are made and unlocked in their own browser; the realm only
 says who they are.
 
@@ -183,10 +243,10 @@ logout address and their sessions here end at once.
 
 | Control | What it does |
 | --- | --- |
-| Open the realm's console | Keycloak's own console for the realm. |
+| Open the realm's console | Keycloak's own console for the realm, for your team. |
 | Sync now | Sets the client's redirect addresses again (after a custom domain is verified) and syncs the members. |
 | Require / Stop requiring two-factor | Whether new users must set up an authenticator app. |
-| Reset or add a realm administrator | A new temporary password for an administrator who lost theirs, or a new administrator on the domain. |
+| Reset password or add user | A new temporary password for a realm user who lost theirs, or a new user on the domain. Never an administrator of the realm. |
 | Delete the realm and its sign-in | After you type the realm's name: the realm with its users, and the organization's single sign-on. Accounts and files stay; people cannot sign in until single sign-on is set up again. |
 
 Every change is in the audit log (`operator.org_realm_*`, `sso.member_deactivated`,
@@ -279,7 +339,7 @@ for customers' administrators, `/admin/` (the realm consoles and their API) to K
 | `PUT /api/organizations/{id}/realm` | `{TwoFactor?, AdminGroup?, UserAdminGroup?, SecurityAdminGroup?, TeamGroup?}`. Two-factor only for a realm we made. |
 | `POST /api/organizations/{id}/realm/attach` | `{Realm, EmailDomain?, RealmDomains?, AdminGroup?, RequireSingleSignOn?}`: attach an existing realm. Either `EmailDomain` (match by domain) or `RealmDomains` (match by the organization's web address). |
 | `POST /api/organizations/{id}/realm/sync` | Sync now. |
-| `POST /api/organizations/{id}/realm/admin` | `{Email, Name?}`: reset or add a realm administrator. |
+| `POST /api/organizations/{id}/realm/admin` | `{Email, Name?}`: reset a realm user's password, or add a user (refused for an attached realm). |
 | `DELETE /api/organizations/{id}/realm?confirm=<realm>` | Delete the realm (an attached one: only Drive's client) and the organization's single sign-on. |
 | `POST /api/auth/sso/backchannel-logout` (public) | OpenID Connect back-channel logout, for any provider set on an organization. |
 
@@ -501,37 +561,125 @@ seconds, so on several nodes a change shows up everywhere within that time.
 
 ## Turning it on
 
-The panel is off by default. It needs two settings:
+The panel is off by default. Set `VAULTDRIVE_ADMIN_ADDR` (`-admin-addr`), the address it
+listens on. It is served only there, never on the public API listener.
 
-- `VAULTDRIVE_ADMIN_ADDR` (`-admin-addr`): the address it listens on. It is served only
-  there, never on the public API listener.
-- `VAULTDRIVE_ADMIN_TOKEN`: the sign-in token, at least 24 characters, from the environment
-  or the config file only. Make one with `openssl rand -hex 32`.
-
-With Docker Compose, add the token to `vaultdrive.env` and start with `compose.admin.yaml`,
-which publishes the panel on the machine's loopback address only:
+With Docker Compose, start with `compose.admin.yaml`, which publishes the panel on the
+machine's loopback address only:
 
 ```sh
 docker compose -f compose.yaml -f compose.admin.yaml up -d                      # API-only stack
 docker compose -f compose.yaml -f compose.web.yaml -f compose.admin.yaml up -d  # with the web apps
 ```
 
-Then open it through an SSH tunnel from your computer:
+Then make your own operator account (next section) and open the panel through an SSH
+tunnel from your computer:
 
 ```sh
 ssh -L 8081:127.0.0.1:8081 you@your-server
 # and browse to http://localhost:8081
 ```
 
+## Operators
+
+Everyone who runs the server has their own **operator account**: a name, a password and an
+authenticator app (TOTP: 1Password, Google or Microsoft Authenticator, and the like). Signing
+in needs all three, and each code works once. Operators are not accounts of the drive: they
+cannot sign in to the apps, and users cannot sign in here.
+
+**The first operator.** On the server:
+
+```sh
+vaultdrive operator add -name alice
+# with Docker Compose:
+docker compose exec vaultdrive vaultdrive operator add -name alice
+```
+
+It prints a **setup code**, valid for 24 hours and good once. In the panel, choose **Set up an
+account with a setup code**, enter it, choose a password (at least 12 characters), add the
+key shown to the authenticator app and enter the code it shows. The account is then active;
+sign in with it.
+
+**More operators.** Signed in, open **Operators**, **Add operator**. The panel shows the new
+person's setup code once; pass it on, and they set up their own password and app the same
+way. Nobody else ever sees either.
+
+On the same tab:
+
+- **Disable** signs the operator out at once, stops their API tokens and refuses their
+  sign-in; **Enable** lets them back in.
+- **Reset password and app** is for someone who lost either: their password, authenticator
+  app, sessions and tokens stop working, and you get a new setup code for them.
+- Nobody disables or resets their own account here, and the last active operator cannot be
+  reset, so the panel always has someone who can sign in.
+- **Your API tokens**: scripts send `Authorization: Bearer vdop_...` and act as you, in your
+  name in the operator log. A token lasts 1 to 365 days (90 by default), is shown once, and
+  can use the API but cannot add or change operators or make tokens. Revoke it here, or with
+  `DELETE /api/tokens/{id}` using the token itself.
+
+**Locked out?** The commands work on the server's database, without the panel:
+
+```sh
+vaultdrive operator list
+vaultdrive operator reset -name alice      # a new setup code; the old password and app stop working
+vaultdrive operator disable -name alice
+vaultdrive operator enable -name alice
+vaultdrive operator verify-log             # checks the operator log's chain
+```
+
+They are written to the operator log as `cli:<system user>`.
+
+## Operator log
+
+The **Operator log** tab lists everything operators did, newest first, numbered from 1: who
+(the operator's name, or `cli:<user>` for the commands), what (`operator.user_suspend`,
+`operator.org_sso`, ...), on what (IDs and settings), when, and from which address, with the
+request ID the audit log also carries. It includes sign-ins, failed sign-ins with the name that
+was typed, sign-outs, setting accounts up, and adding, disabling, resetting and enabling
+operators and tokens. Reading lists is not logged.
+
+The log is append-only:
+
+- The database refuses to change or delete an entry (triggers on `operator_audit`), and
+  retention never removes any; it is kept for as long as the server is.
+- Each entry carries the SHA-256 of its fields and of the entry before it, and
+  `operator_audit_head` the last number and hash. The tab, `GET /api/operator-log/verify` and
+  `vaultdrive operator verify-log` walk the chain and say where it breaks: an entry changed,
+  one missing, or the newest ones removed.
+- Someone who can write to the database could still rewrite the whole chain. Note the latest
+  number and hash the tab shows from time to time, somewhere else: a later log must hold that
+  hash at that number.
+
+## Upgrading from the shared token
+
+Before operator accounts, one shared `VAULTDRIVE_ADMIN_TOKEN` signed everyone in, and the
+audit log could only say "operator". After the upgrade:
+
+1. Nothing signs in with the token any more, in the browser or as a bearer token for scripts.
+2. While no operator account is active, the sign-in page offers **Set up the first operator
+   with the shared admin token**: enter the token and your name, and you get a setup code for
+   that account (running it again before the account is set up replaces the code).
+   `vaultdrive operator add` on the server does the same without the token.
+3. As soon as one operator account is active, the token does nothing at all, the log says
+   `operator.shared_token_retired`, and the server warns at start while it is still set.
+   Remove `VAULTDRIVE_ADMIN_TOKEN` from `vaultdrive.env` or the config file.
+4. Scripts that sent the token: make an API token under **Operators** and send that instead.
+   The browser tests (`E2E_ADMIN_TOKEN`) take such a token too.
+
+Browsers signed in with the token are signed out by the upgrade.
+
 ## Security
 
 - Separate listener, off unless configured; keep it off the internet. If you do put it
   behind your reverse proxy, use its own host name over HTTPS, and preferably restrict it
   to your own addresses.
-- The token is compared in constant time. Ten wrong tokens from one address (100 from
-  everywhere) lock sign-in for 15 minutes.
-- A correct token gives the browser a signed, `HttpOnly`, `SameSite=Strict` cookie valid for
-  12 hours (`Secure` over HTTPS). Changing the token signs every browser out.
+- Each person has their own account with a password (PBKDF2-SHA256, 600,000 rounds) and a
+  TOTP second factor; a code works once. Ten failed sign-ins from one address, or for one
+  name, (100 from everywhere) lock sign-in for 15 minutes. Setup codes and API tokens are
+  random, stored only as SHA-256 hashes, and setup codes expire after 24 hours.
+- Signing in gives the browser a random session cookie (`HttpOnly`, `SameSite=Strict`, and
+  `Secure` over HTTPS) valid for 12 hours, kept on the server as a hash, so signing out,
+  disabling or resetting an operator ends it at once.
 - Every request that changes something must carry the `X-Vaultdrive-Admin: 1` header,
   which another site cannot add, so cross-site request forgery is refused.
 - The page has a strict Content Security Policy (no inline scripts, no framing) and never
@@ -539,12 +687,12 @@ ssh -L 8081:127.0.0.1:8081 you@your-server
 
 ## API
 
-Scripts can use the same API with `Authorization: Bearer <token>` (plus
-`X-Vaultdrive-Admin: 1` on changes). Errors are an HTTP status with `{"Error": "..."}`.
+Scripts use the same API with an operator's API token, `Authorization: Bearer vdop_...`
+(plus `X-Vaultdrive-Admin: 1` on changes). Errors are an HTTP status with `{"Error": "..."}`.
 
 | Route | What it does |
 |---|---|
-| `GET /api/overview` | Counts: users, suspended, organizations, sessions, used and allotted bytes, sign-up mode, invitations. |
+| `GET /api/overview` | Counts: users, suspended, organizations, sessions, used and allotted bytes, sign-up mode, invitations, and `Mail` (waiting, sent, failed) with `MailConfigured`. |
 | `GET /api/users?q=&offset=` | 50 users per page, newest first. |
 | `PUT /api/users/{id}/quota` | `{"MaxSpace": bytes}` |
 | `POST /api/users/{id}/suspend`, `.../unsuspend` | |
@@ -552,10 +700,16 @@ Scripts can use the same API with `Authorization: Bearer <token>` (plus
 | `GET /api/organizations?q=&offset=` | 50 organizations per page. |
 | `PUT /api/organizations/{id}/limits` | `{"MaxSpace": bytes, "MaxMembers": n}`; 0 means the server's default. |
 | `POST /api/organizations/{id}/suspend`, `.../unsuspend` | Suspends, or unsuspends, every account of the organization. |
-| `DELETE /api/organizations/{id}?confirm=<name>` | Deletes the organization with all of its accounts and their data. `confirm` is its name, or its ID while it has none. |
+| `DELETE /api/organizations/{id}?confirm=<name>` | Deletes the organization with all of its accounts and their data, now. `confirm` is its name, or its ID while it has none. |
+| `POST /api/organizations/{id}/deletion` | `{"Confirm": "<name>", "GraceDays": 7}`: suspends the organization and deletes it when the grace period (1 to 90 days) ends; answers `DeleteTime`. The organization list shows `DeleteTime`, `DeleteBy` and `DeleteError`. |
+| `DELETE /api/organizations/{id}/deletion` | Cancels a scheduled deletion. |
+| `GET /api/organizations/{id}/export` | The organization's export, a `.tar.gz` (see [Export and delete an organization](#export-and-delete-an-organization)). |
 | `GET /api/organizations/{id}/sso` | The organization's identity provider, without its secret, and the redirect URI to register. |
 | `PUT /api/organizations/{id}/sso` | `{"Domain", "Issuer", "ClientID", "ClientSecret", "Enabled", "Required", "MatchBy", "RealmDomains"}`; an empty secret keeps the stored one, and `Required` left out keeps the stored policy. `MatchBy` is `domain` (the default) or `realm`, which takes `RealmDomains` instead of `Domain` and signs in only on the organization's own web address. |
 | `DELETE /api/organizations/{id}/sso` | Removes the provider. |
+| `GET /api/mail?state=&q=&offset=` | The mail outbox, 50 messages per page, newest first, with `Counts` per state and `MailConfigured`. `state` is `waiting`, `sent` or `failed`; `q` is part of a recipient. |
+| `POST /api/mail/{id}/retry` | Sends a failed or waiting message now, with a fresh set of tries; answers `{Sent, LastError}`. |
+| `DELETE /api/mail/{id}` | Discards a message. |
 | `GET /api/organizations/{id}/domain` | The organization's web address, its hosts, its DNS check and, once verified, its certificate (`?certificate=0` skips the TLS check). |
 | `PUT /api/organizations/{id}/domain` | `{"Domain": "acme.ranlab.dev"}`; an address under the server's own domain is checked at once. |
 | `POST /api/organizations/{id}/domain/check`, `DELETE /api/organizations/{id}/domain` | Checks the DNS now; removes the address. |
@@ -563,7 +717,22 @@ Scripts can use the same API with `Authorization: Bearer <token>` (plus
 | `GET /api/audit?q=&offset=` | 50 audit events per page, newest first. `q` is an organization ID, a user ID, a login name or the start of an action. |
 | `GET /api/signup`, `PUT /api/signup` | `{"Mode": "open" \| "invite" \| "closed"}` |
 | `POST /api/signup/invites`, `DELETE /api/signup/invites/{pattern}` | `{"Pattern": "alice@example.com" \| "@example.com"}` |
-| `POST /api/login`, `POST /api/logout` | `{"Token": "..."}`: the browser sign-in. |
+| `GET /api/license` | Whether licensing is on, and the server's and each organization's license with seats and storage used, state and days left ([licensing.md](licensing.md)). |
+| `PUT /api/license` | `{"License": "<the license file's text>"}`: installs it for the server or the organization it names, replacing the one there. |
+| `DELETE /api/license`, `DELETE /api/organizations/{id}/license` | Removes the server's, or the organization's, license. |
+| `GET /api/me` | The operator signed in, and whether by session or token. |
+| `GET /api/operators` | Every operator: name, status (`pending`, `active`, `disabled`), creator, last sign-in. |
+| `POST /api/operators` | `{"Name"}`: a pending operator; answers its `SetupCode`. Session only. |
+| `POST /api/operators/{id}/reset`, `.../disable`, `.../enable` | See [Operators](#operators). Session only. |
+| `GET /api/tokens`, `POST /api/tokens`, `DELETE /api/tokens/{id}` | Your API tokens; `{"Label", "Days"}` makes one and answers `Token` once. Making one needs a session. |
+| `GET /api/operator-log?q=&offset=` | 50 entries per page, newest first. `q` is an operator's name, the start of an action, or text in its details. |
+| `GET /api/operator-log/verify` | `{"Intact", "Entries", "HeadSeq", "HeadHash", "BrokenAt", "Problem"}` |
+
+The sign-in page's own routes need no sign-in (but the header): `GET /api/state`,
+`POST /api/login` `{"Name", "Password", "Code"}`, `POST /api/logout`,
+`POST /api/bootstrap` `{"Token", "Name"}`, `POST /api/enroll` `{"SetupCode", "Password"}`
+(answers the authenticator key `Secret` and its `otpauth://` `URI`) and
+`POST /api/enroll/confirm` `{"SetupCode", "Code"}`.
 
 ## Shared drives of an organization
 

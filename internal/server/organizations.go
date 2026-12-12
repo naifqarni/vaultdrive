@@ -198,6 +198,7 @@ func (s *Server) organizationRoutes() {
 		return J{"EntityID": "", "CallbackURL": ""}, nil
 	})
 	s.orgAdminRoutes()
+	s.orgOverviewRoutes()
 	s.orgLinkRoutes()
 	s.guestRoutes()
 	s.orgRoleRoutes()
@@ -309,11 +310,13 @@ func (s *Server) organizationJSON(q querier, userID string) (J, error) {
 	if err := q.QueryRow(`SELECT name, private_key IS NOT NULL FROM organizations WHERE id=?`, m.id).Scan(&name, &hasKey); err != nil {
 		return nil, err
 	}
-	var members, addresses, assigned int64
-	if err := q.QueryRow(`SELECT COUNT(*), COALESCE(SUM(u.max_space),0) FROM org_members m LEFT JOIN users u ON u.id=m.user_id
-		WHERE m.org_id=?`, m.id).Scan(&members, &assigned); err != nil {
+	// The Account app offers a user the storage the pool has left
+	// (MaxSpace - AssignedSpace), so this is what checkOrgCapacity counts.
+	members, assigned, err := orgAssignedSpace(q, m.id, noMember)
+	if err != nil {
 		return nil, err
 	}
+	var addresses int64
 	if err := q.QueryRow(`SELECT COUNT(*) FROM addresses a JOIN org_members m ON m.user_id=a.user_id WHERE m.org_id=?`, m.id).Scan(&addresses); err != nil {
 		return nil, err
 	}
@@ -326,7 +329,9 @@ func (s *Server) organizationJSON(q querier, userID string) (J, error) {
 		"ID": m.id, "Name": name, "DisplayName": name, "PlanName": p.Name, "VPNPlanName": nil,
 		"TwoFactorRequired": twoFA, "TwoFactorGracePeriod": twoFAGrace, "Theme": nil, "ToMigrate": 0, "BrokenSKL": 0, "Email": nil,
 		"MaxDomains": planMaxDomains, "MaxAddresses": planMaxAddresses, "MaxCalendars": planMaxCalendars,
-		"MaxSpace": p.OrgMaxSpace, "MaxMembers": p.MaxMembers, "MaxAI": 0, "MaxVPN": planMaxVPN * p.MaxMembers,
+		"MaxSpace": p.OrgMaxSpace, "MaxMembers": p.MaxMembers, "MaxAI": 0,
+		// No VPN here: 0 keeps the Users page from listing VPN connections.
+		"MaxVPN":  0,
 		"MaxLumo": 0, "MaxMeet": 0, "MaxWallets": 0, "MaxSubWallets": 0, "MaxDedicatedIPs": 0,
 		"UsedDomains": 1, "UsedAddresses": addresses, "UsedCalendars": 0, "UsedSpace": used, "UsedMembers": members,
 		"UsedAI": 0, "UsedLumo": 0, "UsedMeet": 0, "UsedVPN": 0, "AssignedSpace": assigned,

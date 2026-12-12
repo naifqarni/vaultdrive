@@ -66,10 +66,14 @@ node "$here/../web/scripts/shared-drives.mjs" "$src"
 node "$here/../web/scripts/nextcloud-migration.mjs" "$src"
 # The Outside sharing page for organization admins (web/scripts/outside-sharing.mjs).
 node "$here/../web/scripts/outside-sharing.mjs" "$src"
+# The organization Overview page for organization admins (web/scripts/org-overview.mjs).
+node "$here/../web/scripts/org-overview.mjs" "$src"
 # The office editor's page and entries (web/scripts/office.mjs; its files: web/office/install.sh).
 node "$here/../web/scripts/office.mjs" "$src"
 # The organization's Single sign-on page in the Account app (web/scripts/org-sso.mjs).
 node "$here/../web/scripts/org-sso.mjs" "$src"
+# The sign-in page goes to the company sign-in on organization addresses (web/scripts/org-signin.mjs).
+node "$here/../web/scripts/org-signin.mjs" "$src"
 # Teams: the contact group editor's "Share with members as a team" checkbox.
 node "$here/../web/scripts/teams.mjs" "$src"
 # Post-quantum keys by default (web/scripts/pqc-default.mjs).
@@ -141,11 +145,11 @@ rm -rf dist
 # Development mode on purpose: the standalone sign-in page (/login) is only added to
 # non-production builds. --api /api keeps API_URL relative, so the same build can be pointed
 # at any server by the proxy in serve-client.mjs.
+# No --convert-logical-css, as in web/build.sh: Drive keeps logical CSS for Arabic.
 TS_NODE_PROJECT="../../tsconfig.webpack.json" pnpm exec proton-pack build \
     --app-mode="$app_mode" \
     --api /api \
     --handle-support-and-errors \
-    --convert-logical-css \
     --no-sri
 
 # The office editor's own files, under dist/assets/office.

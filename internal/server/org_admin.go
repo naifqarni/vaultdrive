@@ -9,6 +9,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -625,12 +626,19 @@ func (s *Server) unprivatizeMemberKeys(c *ctx) (J, error) {
 		return nil, errf(http.StatusUnprocessableEntity, codeInvalidRequirements, "The user keys are required")
 	}
 	return s.updateOrgMember(c, func(tx *sql.Tx, org orgMembership, r memberRow) error {
-		if !r.userID.Valid || r.private == 0 {
+		if !r.userID.Valid {
 			return errf(http.StatusUnprocessableEntity, codeNotAllowed, "The user's keys are already managed by the organization")
 		}
 		u, ok, err := getUnpriv(tx, r.id)
 		if err != nil {
 			return err
+		}
+		// A member who joined through the identity provider, or by an
+		// invitation that let the organization manage their keys, is not
+		// private, but their copy for the organization still waits here
+		// for an administrator's browser to take it (finishSSOJoin).
+		if r.private == 0 && (!ok || u.state != unprivReady) {
+			return errf(http.StatusUnprocessableEntity, codeNotAllowed, "The user's keys are already managed by the organization")
 		}
 		if !ok || u.state != unprivReady {
 			return errf(http.StatusUnprocessableEntity, codeNotAllowed, "The user has not accepted to let the organization manage their keys")
@@ -853,7 +861,11 @@ func (s *Server) authAsMember(c *ctx) (J, error) {
 	if err != nil {
 		return nil, err
 	}
-	if _, err := c.db().Exec(`UPDATE session_info SET parent_uid=? WHERE uid=?`, c.uid, uid); err != nil {
+	// by_admin marks the session as the admin's, not the member's own, for
+	// good: it is never cleared and every fork of it carries it (pullFork).
+	// What stays the member's alone, such as their chat recovery key
+	// (chat.go), refuses it.
+	if _, err := c.db().Exec(`UPDATE session_info SET parent_uid=?, by_admin=1 WHERE uid=?`, c.uid, uid); err != nil {
 		return nil, err
 	}
 	if _, err := c.db().Exec(`UPDATE sessions SET created=COALESCE((SELECT created FROM sessions WHERE uid=?1), created) WHERE uid=?2`, c.uid, uid); err != nil {
@@ -868,6 +880,16 @@ func (s *Server) authAsMember(c *ctx) (J, error) {
 	if err != nil {
 		return nil, err
 	}
+	// The member is told, as when an administrator lets a device of theirs in.
+	var mails []int64
+	if err := s.st.TxContext(c.Context(), func(tx *sql.Tx) error {
+		var err error
+		mails, err = s.mailMemberNotice(tx, c, r.userID.String, mailAdminSignIn, adminSignInMail)
+		return err
+	}); err != nil {
+		return nil, err
+	}
+	s.deliverSoon(mails)
 	if err := s.setSessionCookies(c, uid, access, refresh); err != nil {
 		return nil, err
 	}
@@ -1175,6 +1197,7 @@ func (s *Server) migrateMemberAddressKeys(c *ctx) (J, error) {
 			return errf(http.StatusUnprocessableEntity, codeNotAllowed, "The organization does not manage this user's keys")
 		}
 		seen := map[string]bool{}
+		var addresses []string
 		for _, k := range req.AddressKeys {
 			if seen[k.ID] {
 				return errf(http.StatusUnprocessableEntity, codeInvalidRequirements, "A key is listed twice")
@@ -1184,8 +1207,8 @@ func (s *Server) migrateMemberAddressKeys(c *ctx) (J, error) {
 			if err != nil {
 				return err
 			}
-			if err := req.SignedKeyLists[addressID].check(); err != nil {
-				return err
+			if !slices.Contains(addresses, addressID) {
+				addresses = append(addresses, addressID)
 			}
 			if k.Token == "" || k.Signature == "" {
 				return errf(http.StatusUnprocessableEntity, codeInvalidRequirements, "Address keys need a token and a signature")
@@ -1203,6 +1226,11 @@ func (s *Server) migrateMemberAddressKeys(c *ctx) (J, error) {
 					k.ID, k.OrgSignature); err != nil {
 					return err
 				}
+			}
+		}
+		for _, addressID := range addresses {
+			if err := s.migrationSKL(tx, addressID, req.SignedKeyLists[addressID]); err != nil {
+				return err
 			}
 		}
 		return nil

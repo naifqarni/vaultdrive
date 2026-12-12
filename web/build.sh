@@ -61,7 +61,8 @@
 #     (web/scripts/office.mjs, web/office). The editor's files are downloaded at pinned versions
 #     and checksums by web/office/install.sh into drive/assets/office.
 #   - the Account app's Single sign-on page shows the organization's OpenID Connect
-#     sign-in (web/scripts/org-sso.mjs, web/org-sso).
+#     sign-in (web/scripts/org-sso.mjs, web/org-sso). On an organization's own address the sign-in
+#     page goes straight to its company sign-in (web/scripts/org-signin.mjs).
 #   - Files look: Drive's file pages laid out like Nextcloud Files, for people moving from
 #     Nextcloud, with Recent and Favorites (web/scripts/files-look.mjs, web/files-look).
 #   - Moving from Nextcloud: a question at first sign-in and a page that copies a user's Nextcloud
@@ -69,6 +70,9 @@
 #     (web/scripts/nextcloud-migration.mjs, web/nextcloud, docs/nextcloud-migration.md).
 #   - Outside sharing: an Account app page for organization admins, with the sharing policy,
 #     linked organizations and guests (web/scripts/outside-sharing.mjs, web/outside-sharing).
+#   - Organization overview: the first Account app page for organization admins, with seats,
+#     storage, two-factor and recovery coverage and the setup steps left
+#     (web/scripts/org-overview.mjs, web/org-overview, internal/server/org_overview.go).
 #   - Optional branding: with BRAND_DOMAIN (and BRAND_NAME) set, e2e/scripts/brand.mjs replaces
 #     Proton's names, logos and links.
 #   - Calendar: built from the same checkout as Drive, signs in through the Account app like Drive,
@@ -196,10 +200,12 @@ build_drive() {
     node "$repo/web/scripts/shared-drives.mjs" "$src"
     node "$repo/web/scripts/office.mjs" "$src"
     node "$repo/web/scripts/org-sso.mjs" "$src"
+    node "$repo/web/scripts/org-signin.mjs" "$src"
     node "$repo/web/scripts/files-look.mjs" "$src"
     node "$repo/web/scripts/nextcloud-migration.mjs" "$src"
     node "$repo/web/scripts/outside-sharing.mjs" "$src"
     node "$repo/web/scripts/no-desktop-check.mjs" "$src"
+    node "$repo/web/scripts/org-overview.mjs" "$src"
     node "$repo/web/scripts/add-arabic.mjs" "$src" account drive calendar
 
     local filters=(--filter 'proton-drive...' --filter 'proton-account...' --filter 'proton-calendar...')
@@ -207,10 +213,12 @@ build_drive() {
     (cd "$src" && "${pnpm[@]}" rebuild "${filters[@]}")
     node "$repo/web/scripts/crypto-profile.mjs" "$src" --deps
 
-    # The flags of each app's own "build:web" script.
+    # The flags of each app's own "build:web" script, but Drive's --convert-logical-css: it turns
+    # the stylesheet's logical properties into left-to-right ones, and Drive has Arabic. Without
+    # it Drive ships logical CSS like Account, with an .ltr.css copy for browsers lacking them.
     local apps=" ${WEB_APPS:-drive account calendar} "
     if [[ $apps == *" drive "* ]]; then
-        build_app "$src" drive --app-mode=sso --handle-support-and-errors --convert-logical-css
+        build_app "$src" drive --app-mode=sso --handle-support-and-errors
         "$repo/web/office/install.sh" "$out/drive"
     fi
     if [[ $apps == *" account "* ]]; then

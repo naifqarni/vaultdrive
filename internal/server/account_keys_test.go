@@ -56,18 +56,24 @@ func TestAddressKeyMaintenance(t *testing.T) {
 	addr := c.ok("GET", "/core/v4/addresses", nil)["Addresses"].([]any)[0].(J)
 	addrID := addr["ID"].(string)
 	primaryID := addr["Keys"].([]any)[0].(J)["ID"].(string)
+	primaryPub := addr["Keys"].([]any)[0].(J)["PublicKey"].(string)
+	primaryKey := v3Key(t, unlockedAddressKeys(t, c, userKR, addrID)[primaryID])
 
 	// A second key on the address.
 	second, err := crypto.GenerateKey(email, email, "x25519", 0)
 	if err != nil {
 		t.Fatal(err)
 	}
+	secondPub, _ := second.GetArmoredPublicKey()
+	// The signed key lists of the address with both keys active, and with
+	// only the primary one (signed_key_lists_test.go covers the lists).
+	both := func() J { return signedKeyListOf(t, []sklEntry{{primaryPub, 1, 3}, {secondPub, 0, 3}}, primaryKey) }
+	skl := signedKeyListOf(t, []sklEntry{{primaryPub, 1, 3}}, primaryKey)
 	arm, token, sig := tokenFor(t, userKR, second)
 	secondID := c.ok("POST", "/core/v4/keys/address", merge(J{
 		"AddressID": addrID, "PrivateKey": arm, "Token": token, "Signature": sig, "Primary": 0,
-		"SignedKeyList": J{"Data": "[]", "Signature": "sig"},
+		"SignedKeyList": both(),
 	}, c.proof("correct horse")))["Key"].(J)["ID"].(string)
-	skl := J{"Data": "[]", "Signature": "-----BEGIN PGP SIGNATURE-----"}
 
 	// Mark it inactive: others stop encrypting to it, signatures still verify.
 	keys := []J{{"AddressKeyID": primaryID, "Active": 1}, {"AddressKeyID": secondID, "Active": 0}}
@@ -98,7 +104,8 @@ func TestAddressKeyMaintenance(t *testing.T) {
 
 	// Reactivate it: the same key under a new token.
 	arm, token, sig = tokenFor(t, userKR, second)
-	c.ok("PUT", "/core/v4/keys/address/"+secondID, J{"PrivateKey": arm, "Token": token, "Signature": sig, "SignedKeyList": skl})
+	c.ok("PUT", "/core/v4/keys/address/"+secondID, J{"PrivateKey": arm, "Token": token, "Signature": sig, "SignedKeyList": both()})
+	skl = both()
 	if active, flags := addressKeyState(t, c, secondID); active != 1 || flags != 3 {
 		t.Fatalf("reactivated key: Active %v Flags %v", active, flags)
 	}
@@ -136,9 +143,10 @@ func TestAddressKeyMaintenance(t *testing.T) {
 		"AddressKeys":    []J{{"ID": secondID, "PrivateKey": arm, "Token": token, "Signature": sig}, {"ID": secondID, "PrivateKey": arm, "Token": token, "Signature": sig}},
 		"SignedKeyLists": J{addrID: skl},
 	}, 422, 2000)
-	c.refused("POST", "/core/v4/keys/migrate", J{
+	// The address has a signed key list, so migration needs no new one.
+	c.ok("POST", "/core/v4/keys/migrate", J{
 		"AddressKeys": []J{{"ID": secondID, "PrivateKey": arm, "Token": token, "Signature": sig}},
-	}, 422, 2000)
+	})
 	c.refused("POST", "/core/v4/keys/migrate", J{"AddressKeys": []J{}}, 422, 2000)
 
 	// Legacy (token-less) activation: every key here is token-based.

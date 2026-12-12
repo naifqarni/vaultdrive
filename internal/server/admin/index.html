@@ -5,28 +5,74 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex">
 <title>vaultdrive operator</title>
+<link rel="preload" href="inter.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="app.css">
-<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 36 36%27%3E%3Crect x=%271%27 y=%271%27 width=%2734%27 height=%2734%27 rx=%279%27 fill=%27%232563eb%27/%3E%3Cpath d=%27M13 15a5 5 0 1 0 10 0a5 5 0 1 0-10 0zM16.2 18.5h3.6l1.2 8h-6z%27 fill=%27%23fff%27/%3E%3C/svg%3E">
+<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 36 36%27%3E%3Crect x=%271%27 y=%271%27 width=%2734%27 height=%2734%27 rx=%279%27 fill=%27%232F64D6%27/%3E%3Cpath d=%27M13 15a5 5 0 1 0 10 0a5 5 0 1 0-10 0zM16.2 18.5h3.6l1.2 8h-6z%27 fill=%27%23fff%27/%3E%3C/svg%3E">
 </head>
 <body>
 <main id="signin" class="signin-page" hidden>
   <form id="signin-form" class="signin-card">
-    <div class="brand"><span class="logo" aria-hidden="true"></span><span data-t>vaultdrive</span></div>
+    <div class="brand"><svg class="logo" viewBox="0 0 123.02 36" role="img" aria-label="vaultdrive"><rect x="1" y="1" width="34" height="34" rx="9" fill="#2F64D6"/><path d="M13 15a5 5 0 1 0 10 0a5 5 0 1 0-10 0zM16.2 18.5h3.6l1.2 8h-6z" fill="#fff"/><path transform="translate(42 0)" d="M5.98 24L3.67 24L0.34 14.82L2.65 14.82L4.83 21.18L7 14.82L9.32 14.82M12.89 24.25Q11.90 24.25 11.22 23.88Q10.53 23.50 10.18 22.87Q9.83 22.23 9.83 21.47Q9.83 20.83 10.02 20.30Q10.22 19.78 10.65 19.37Q11.09 18.97 11.83 18.70Q12.34 18.51 13.05 18.36Q13.75 18.22 14.65 18.08Q15.17 18.01 15.76 17.92Q15.69 17.35 15.38 17.06Q14.99 16.67 14.08 16.67Q13.57 16.67 13.01 16.92Q12.46 17.17 12.24 17.80L10.15 17.13Q10.50 15.99 11.46 15.28Q12.42 14.56 14.08 14.56Q15.29 14.56 16.23 14.94Q17.18 15.31 17.66 16.23Q17.94 16.74 17.99 17.25Q18.04 17.76 18.04 18.39L18.04 24L16.01 24L16.01 22.87Q15.47 23.52 14.86 23.84Q14.08 24.25 12.89 24.25M13.38 22.44Q14.02 22.44 14.45 22.21Q14.89 21.99 15.15 21.70Q15.41 21.41 15.50 21.21Q15.68 20.84 15.72 20.34Q15.73 20.04 15.73 19.79Q15.16 19.89 14.76 19.96Q14.12 20.08 13.73 20.18Q13.34 20.27 13.04 20.38Q12.70 20.52 12.49 20.67Q12.28 20.83 12.18 21.02Q12.09 21.20 12.09 21.43Q12.09 21.75 12.24 21.97Q12.40 22.20 12.69 22.32Q12.98 22.44 13.38 22.44M23.15 24.27Q22.07 24.27 21.39 23.91Q20.71 23.54 20.34 22.98Q19.96 22.42 19.80 21.81Q19.63 21.20 19.60 20.70Q19.57 20.20 19.57 19.97L19.57 14.82L21.91 14.82L21.91 19.16Q21.91 19.47 21.95 19.96Q21.98 20.45 22.16 20.94Q22.34 21.43 22.74 21.76Q23.15 22.10 23.88 22.10Q24.18 22.10 24.52 22Q24.86 21.91 25.16 21.64Q25.46 21.37 25.65 20.85Q25.84 20.33 25.84 19.48L25.84 14.82L28.17 14.82L28.17 24L26.13 24L26.13 23.06Q25.81 23.41 25.40 23.69Q24.51 24.27 23.15 24.27M32.52 24L30.21 24L30.21 11.50L32.52 11.50M40.07 22.08L40.07 24Q39.12 24.18 38.20 24.16Q37.29 24.14 36.57 23.83Q35.85 23.53 35.48 22.86Q35.14 22.23 35.12 21.58Q35.10 20.93 35.10 20.11L35.10 16.61L33.54 16.61L33.54 14.82L35.10 14.82L35.10 12.27L37.42 12.27L37.42 14.82L40.07 14.82L40.07 16.61L37.42 16.61L37.42 19.97Q37.42 20.51 37.43 20.94Q37.44 21.36 37.60 21.62Q37.91 22.10 38.58 22.15Q39.25 22.19 40.07 22.08M45.32 24.25Q44.06 24.25 43.10 23.62Q42.15 22.98 41.62 21.88Q41.09 20.79 41.09 19.41Q41.09 18.01 41.63 16.92Q42.17 15.82 43.15 15.19Q44.12 14.56 45.44 14.56Q46.66 14.56 47.51 15.12L47.51 11.76L49.84 11.76L49.84 24L47.80 24L47.80 23.47Q47.71 23.55 47.61 23.62Q46.69 24.25 45.32 24.25M45.70 22.20Q46.47 22.20 46.93 21.85Q47.40 21.50 47.60 20.87Q47.80 20.24 47.80 19.41Q47.80 18.58 47.60 17.95Q47.40 17.32 46.95 16.97Q46.50 16.62 45.78 16.62Q45.01 16.62 44.51 17Q44.01 17.38 43.77 18.01Q43.54 18.64 43.54 19.41Q43.54 20.18 43.77 20.82Q44 21.45 44.47 21.82Q44.95 22.20 45.70 22.20M54.04 24L51.71 24L51.71 14.82L53.75 14.82L53.75 16.30Q53.86 16.09 54.01 15.91Q54.31 15.52 54.74 15.26Q55.07 15.06 55.46 14.94Q55.85 14.83 56.27 14.80Q56.69 14.77 57.10 14.82L57.10 16.98Q56.72 16.86 56.21 16.90Q55.71 16.94 55.30 17.13Q54.89 17.32 54.61 17.63Q54.33 17.94 54.19 18.36Q54.04 18.78 54.04 19.31M60.69 13.54L58.38 13.54L58.38 11.50L60.69 11.50L60.69 13.54M60.69 24L58.38 24L58.38 14.82L60.69 14.82M67.52 24L65.21 24L61.88 14.82L64.19 14.82L66.37 21.18L68.54 14.82L70.86 14.82M76.14 24.25Q74.73 24.25 73.66 23.65Q72.58 23.04 71.97 21.97Q71.37 20.91 71.37 19.53Q71.37 18.02 71.96 16.91Q72.56 15.80 73.60 15.18Q74.65 14.56 76.01 14.56Q77.45 14.56 78.46 15.24Q79.47 15.92 79.96 17.16Q80.44 18.39 80.30 20.06L73.86 20.06Q73.97 20.88 74.38 21.39Q74.93 22.10 76.01 22.10Q76.69 22.10 77.17 21.80Q77.66 21.50 77.91 20.94L80.22 21.60Q79.70 22.86 78.59 23.56Q77.47 24.25 76.14 24.25M73.92 18.34L77.96 18.34Q77.86 17.59 77.57 17.18Q77.12 16.57 76.11 16.57Q74.93 16.57 74.38 17.29Q74.05 17.70 73.92 18.34" fill="currentColor"/></svg></div>
     <h1 data-t>Operator console</h1>
-    <p class="muted" data-t>Sign in with the server's operator token.</p>
-    <label for="token" data-t>Operator token</label>
-    <input id="token" type="password" autocomplete="current-password" required autofocus>
+    <p class="muted" data-t>Sign in with your operator account.</p>
+    <label for="op-name" data-t>Operator name</label>
+    <input id="op-name" autocomplete="username" autocapitalize="none" spellcheck="false" required autofocus>
+    <label for="op-password" data-t>Password</label>
+    <input id="op-password" type="password" autocomplete="current-password" required>
+    <label for="op-code" data-t>Code from your authenticator app</label>
+    <input id="op-code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9 ]{6,7}" maxlength="7" required>
     <button type="submit" class="primary" data-t>Sign in</button>
     <p class="error" id="signin-error" role="alert"></p>
+    <p class="muted note" id="no-operators" hidden><span data-t>No operator account exists yet. On the server, run</span>
+      <code>vaultdrive operator add -name YOUR-NAME</code> <span data-t>and use the setup code it prints.</span></p>
+    <button type="button" class="ghost" id="to-setup" data-t>Set up an account with a setup code</button>
+    <button type="button" class="ghost" id="to-bootstrap" hidden data-t>Set up the first operator with the shared admin token</button>
     <div class="prefs" id="signin-prefs"></div>
+  </form>
+
+  <form id="bootstrap-form" class="signin-card" hidden>
+    <h1 data-t>First operator</h1>
+    <p class="muted" data-t>The shared admin token now only sets up the first operator account. Once that account is active, the token no longer signs in, and you can remove VAULTDRIVE_ADMIN_TOKEN from the server's settings.</p>
+    <label for="bs-token" data-t>Shared admin token</label>
+    <input id="bs-token" type="password" autocomplete="off" required>
+    <label for="bs-name" data-t>Your operator name</label>
+    <input id="bs-name" autocapitalize="none" spellcheck="false" required>
+    <button type="submit" class="primary" data-t>Continue</button>
+    <p class="error" id="bootstrap-error" role="alert"></p>
+    <button type="button" class="ghost back" data-t>Back to sign-in</button>
+  </form>
+
+  <form id="setup-form" class="signin-card" hidden>
+    <h1 data-t>Set up your account</h1>
+    <label for="su-code" data-t>Setup code</label>
+    <input id="su-code" autocomplete="off" autocapitalize="none" spellcheck="false" required>
+    <label for="su-password" data-t>Choose a password (at least 12 characters)</label>
+    <input id="su-password" type="password" autocomplete="new-password" minlength="12" required>
+    <label for="su-password2" data-t>The password again</label>
+    <input id="su-password2" type="password" autocomplete="new-password" minlength="12" required>
+    <button type="submit" class="primary" data-t>Continue</button>
+    <p class="error" id="setup-error" role="alert"></p>
+    <button type="button" class="ghost back" data-t>Back to sign-in</button>
+  </form>
+
+  <form id="totp-form" class="signin-card" hidden>
+    <h1 data-t>Add an authenticator app</h1>
+    <p class="muted"><span data-t>In your authenticator app (such as 1Password, Google Authenticator or Microsoft Authenticator), add an account by entering this key by hand. The account is</span> <b id="totp-name"></b>.</p>
+    <code class="secret" id="totp-secret"></code>
+    <details><summary class="sub" data-t>Setup address, for apps that take one</summary><code class="uri" id="totp-uri"></code></details>
+    <label for="totp-code" data-t>Then enter the code the app shows</label>
+    <input id="totp-code" inputmode="numeric" autocomplete="one-time-code" maxlength="7" required>
+    <button type="submit" class="primary" data-t>Finish</button>
+    <p class="error" id="totp-error" role="alert"></p>
   </form>
 </main>
 
 <div id="app" class="shell" hidden>
   <aside class="sidebar">
-    <div class="brand"><span class="logo" aria-hidden="true"></span><span><span data-t>vaultdrive</span><small data-t>Operator</small></span></div>
+    <div class="brand"><svg class="logo" viewBox="0 0 123.02 36" role="img" aria-label="vaultdrive"><rect x="1" y="1" width="34" height="34" rx="9" fill="#2F64D6"/><path d="M13 15a5 5 0 1 0 10 0a5 5 0 1 0-10 0zM16.2 18.5h3.6l1.2 8h-6z" fill="#fff"/><path transform="translate(42 0)" d="M5.98 24L3.67 24L0.34 14.82L2.65 14.82L4.83 21.18L7 14.82L9.32 14.82M12.89 24.25Q11.90 24.25 11.22 23.88Q10.53 23.50 10.18 22.87Q9.83 22.23 9.83 21.47Q9.83 20.83 10.02 20.30Q10.22 19.78 10.65 19.37Q11.09 18.97 11.83 18.70Q12.34 18.51 13.05 18.36Q13.75 18.22 14.65 18.08Q15.17 18.01 15.76 17.92Q15.69 17.35 15.38 17.06Q14.99 16.67 14.08 16.67Q13.57 16.67 13.01 16.92Q12.46 17.17 12.24 17.80L10.15 17.13Q10.50 15.99 11.46 15.28Q12.42 14.56 14.08 14.56Q15.29 14.56 16.23 14.94Q17.18 15.31 17.66 16.23Q17.94 16.74 17.99 17.25Q18.04 17.76 18.04 18.39L18.04 24L16.01 24L16.01 22.87Q15.47 23.52 14.86 23.84Q14.08 24.25 12.89 24.25M13.38 22.44Q14.02 22.44 14.45 22.21Q14.89 21.99 15.15 21.70Q15.41 21.41 15.50 21.21Q15.68 20.84 15.72 20.34Q15.73 20.04 15.73 19.79Q15.16 19.89 14.76 19.96Q14.12 20.08 13.73 20.18Q13.34 20.27 13.04 20.38Q12.70 20.52 12.49 20.67Q12.28 20.83 12.18 21.02Q12.09 21.20 12.09 21.43Q12.09 21.75 12.24 21.97Q12.40 22.20 12.69 22.32Q12.98 22.44 13.38 22.44M23.15 24.27Q22.07 24.27 21.39 23.91Q20.71 23.54 20.34 22.98Q19.96 22.42 19.80 21.81Q19.63 21.20 19.60 20.70Q19.57 20.20 19.57 19.97L19.57 14.82L21.91 14.82L21.91 19.16Q21.91 19.47 21.95 19.96Q21.98 20.45 22.16 20.94Q22.34 21.43 22.74 21.76Q23.15 22.10 23.88 22.10Q24.18 22.10 24.52 22Q24.86 21.91 25.16 21.64Q25.46 21.37 25.65 20.85Q25.84 20.33 25.84 19.48L25.84 14.82L28.17 14.82L28.17 24L26.13 24L26.13 23.06Q25.81 23.41 25.40 23.69Q24.51 24.27 23.15 24.27M32.52 24L30.21 24L30.21 11.50L32.52 11.50M40.07 22.08L40.07 24Q39.12 24.18 38.20 24.16Q37.29 24.14 36.57 23.83Q35.85 23.53 35.48 22.86Q35.14 22.23 35.12 21.58Q35.10 20.93 35.10 20.11L35.10 16.61L33.54 16.61L33.54 14.82L35.10 14.82L35.10 12.27L37.42 12.27L37.42 14.82L40.07 14.82L40.07 16.61L37.42 16.61L37.42 19.97Q37.42 20.51 37.43 20.94Q37.44 21.36 37.60 21.62Q37.91 22.10 38.58 22.15Q39.25 22.19 40.07 22.08M45.32 24.25Q44.06 24.25 43.10 23.62Q42.15 22.98 41.62 21.88Q41.09 20.79 41.09 19.41Q41.09 18.01 41.63 16.92Q42.17 15.82 43.15 15.19Q44.12 14.56 45.44 14.56Q46.66 14.56 47.51 15.12L47.51 11.76L49.84 11.76L49.84 24L47.80 24L47.80 23.47Q47.71 23.55 47.61 23.62Q46.69 24.25 45.32 24.25M45.70 22.20Q46.47 22.20 46.93 21.85Q47.40 21.50 47.60 20.87Q47.80 20.24 47.80 19.41Q47.80 18.58 47.60 17.95Q47.40 17.32 46.95 16.97Q46.50 16.62 45.78 16.62Q45.01 16.62 44.51 17Q44.01 17.38 43.77 18.01Q43.54 18.64 43.54 19.41Q43.54 20.18 43.77 20.82Q44 21.45 44.47 21.82Q44.95 22.20 45.70 22.20M54.04 24L51.71 24L51.71 14.82L53.75 14.82L53.75 16.30Q53.86 16.09 54.01 15.91Q54.31 15.52 54.74 15.26Q55.07 15.06 55.46 14.94Q55.85 14.83 56.27 14.80Q56.69 14.77 57.10 14.82L57.10 16.98Q56.72 16.86 56.21 16.90Q55.71 16.94 55.30 17.13Q54.89 17.32 54.61 17.63Q54.33 17.94 54.19 18.36Q54.04 18.78 54.04 19.31M60.69 13.54L58.38 13.54L58.38 11.50L60.69 11.50L60.69 13.54M60.69 24L58.38 24L58.38 14.82L60.69 14.82M67.52 24L65.21 24L61.88 14.82L64.19 14.82L66.37 21.18L68.54 14.82L70.86 14.82M76.14 24.25Q74.73 24.25 73.66 23.65Q72.58 23.04 71.97 21.97Q71.37 20.91 71.37 19.53Q71.37 18.02 71.96 16.91Q72.56 15.80 73.60 15.18Q74.65 14.56 76.01 14.56Q77.45 14.56 78.46 15.24Q79.47 15.92 79.96 17.16Q80.44 18.39 80.30 20.06L73.86 20.06Q73.97 20.88 74.38 21.39Q74.93 22.10 76.01 22.10Q76.69 22.10 77.17 21.80Q77.66 21.50 77.91 20.94L80.22 21.60Q79.70 22.86 78.59 23.56Q77.47 24.25 76.14 24.25M73.92 18.34L77.96 18.34Q77.86 17.59 77.57 17.18Q77.12 16.57 76.11 16.57Q74.93 16.57 74.38 17.29Q74.05 17.70 73.92 18.34" fill="currentColor"/></svg><small data-t>Operator</small></div>
     <nav id="nav"></nav>
     <div class="sidebar-foot">
+      <div class="sub" id="whoami"></div>
       <div class="prefs" id="prefs"></div>
       <button id="signout" class="ghost" data-t>Sign out</button>
     </div>

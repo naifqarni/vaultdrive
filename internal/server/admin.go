@@ -2,13 +2,9 @@ package server
 
 import (
 	"context"
-	"crypto/hmac"
 	"crypto/sha256"
-	"crypto/subtle"
 	"database/sql"
 	"embed"
-	"encoding/base64"
-	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"io/fs"
@@ -29,11 +25,14 @@ import (
 // stores in the clear: login names, addresses, sizes and dates. Files,
 // names of files and keys stay encrypted, and nothing here can decrypt them.
 //
-// It is off unless the operator gives it an address (-admin-addr) and a
-// token (VAULTDRIVE_ADMIN_TOKEN), and it is served on that address only,
-// never on the public API listener. The token signs in the browser, which
-// then holds a short-lived signed cookie; scripts may send the token as a
-// bearer token instead. Changing the token signs every browser out.
+// It is off unless the operator gives it an address (-admin-addr), and it is
+// served on that address only, never on the public API listener. Each
+// person signs in with their own operator account: name, password and a
+// code from an authenticator app (operators.go, admin_operators.go). The
+// browser then holds a session cookie; scripts send a personal API token.
+// Everything an operator does is written to the append-only operator log
+// (operator_audit.go). The old shared token (VAULTDRIVE_ADMIN_TOKEN) only
+// sets up the first operator account, and stops working once one is active.
 
 //go:embed admin
 var adminFiles embed.FS
@@ -51,7 +50,7 @@ const (
 	// handler never answers, so it stops cross-site request forgery even if
 	// a browser ignores SameSite.
 	adminHeader = "X-Vaultdrive-Admin"
-	// Wrong tokens allowed per address, and in total, per loginFailWindow.
+	// Failed sign-ins allowed per address, and in total, per loginFailWindow.
 	adminFailsPerIP = 10
 	adminFailsTotal = 100
 	// minAdminToken is the shortest token accepted, in bytes.
@@ -80,18 +79,22 @@ func (e *adminError) Error() string { return e.msg }
 
 func adminErr(status int, msg string) error { return &adminError{status, msg} }
 
-// AdminHandler serves the admin panel and its API. token is the operator's
-// secret; it must be at least 24 characters long.
+// AdminHandler serves the admin panel and its API. token is the old shared
+// admin token, or empty: when set it must be at least 24 characters long,
+// and it can only set up the first operator account.
 func (s *Server) AdminHandler(token string) (http.Handler, error) {
-	if len(token) < minAdminToken {
+	if token != "" && len(token) < minAdminToken {
 		return nil, errors.New("the admin token (VAULTDRIVE_ADMIN_TOKEN) must be at least 24 characters long")
 	}
-	key, err := s.st.Secret("admin-session-key")
-	if err != nil {
-		return nil, err
-	}
-	a := &adminAPI{s: s, key: key}
+	a := &adminAPI{s: s, legacy: token != ""}
 	a.tokenHash = sha256.Sum256([]byte(token))
+	if a.legacy {
+		if n, err := activeOperators(s.st.DB); err != nil {
+			return nil, err
+		} else if n > 0 {
+			s.log.Warn("admin: VAULTDRIVE_ADMIN_TOKEN is set but no longer signs in, because operator accounts exist; remove it")
+		}
+	}
 	static, err := fs.Sub(adminFiles, "admin")
 	if err != nil {
 		return nil, err
@@ -101,8 +104,8 @@ func (s *Server) AdminHandler(token string) (http.Handler, error) {
 	mux.Handle("GET /{$}", files)
 	mux.Handle("GET /app.js", files)
 	mux.Handle("GET /app.css", files)
-	mux.HandleFunc("POST /api/login", a.login)
-	mux.HandleFunc("POST /api/logout", a.logout)
+	mux.Handle("GET /inter.woff2", files)
+	a.operatorRoutes(mux)
 	a.handle(mux, "GET /api/overview", a.overview)
 	a.handle(mux, "GET /api/users", a.users)
 	a.handle(mux, "POST /api/users/{id}/suspend", a.suspend)
@@ -115,6 +118,9 @@ func (s *Server) AdminHandler(token string) (http.Handler, error) {
 	a.handle(mux, "POST /api/organizations/{id}/suspend", a.orgSuspend(true))
 	a.handle(mux, "POST /api/organizations/{id}/unsuspend", a.orgSuspend(false))
 	a.handle(mux, "DELETE /api/organizations/{id}", a.deleteOrg)
+	a.handle(mux, "POST /api/organizations/{id}/deletion", a.scheduleOrgDelete)
+	a.handle(mux, "DELETE /api/organizations/{id}/deletion", a.cancelOrgDelete)
+	a.handleStream(mux, "GET /api/organizations/{id}/export", a.exportOrg)
 	a.handle(mux, "POST /api/organizations/{id}/invite", a.resendOrgInvite)
 	a.handle(mux, "GET /api/organizations/{id}/sso", a.orgSSO)
 	a.handle(mux, "PUT /api/organizations/{id}/sso", a.setOrgSSO)
@@ -122,16 +128,18 @@ func (s *Server) AdminHandler(token string) (http.Handler, error) {
 	a.handle(mux, "GET /api/organizations/{id}/networks", a.orgNetworks)
 	a.handle(mux, "DELETE /api/organizations/{id}/networks", a.disableOrgNetworks)
 	a.domainRoutes(mux)
+	a.licenseRoutes(mux)
 	a.realmRoutes(mux)
 	a.watermarkRoutes(mux)
 	a.handle(mux, "GET /api/audit", a.auditLog)
+	a.mailRoutes(mux)
 	a.handle(mux, "GET /api/signup", a.signup)
 	a.handle(mux, "PUT /api/signup", a.setSignup)
 	a.handle(mux, "POST /api/signup/invites", a.addInvite)
 	a.handle(mux, "DELETE /api/signup/invites/{pattern}", a.removeInvite)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		h := w.Header()
-		h.Set("Content-Security-Policy", "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data:; form-action 'self'; frame-ancestors 'none'; base-uri 'none'")
+		h.Set("Content-Security-Policy", "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data:; font-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'")
 		h.Set("X-Frame-Options", "DENY")
 		h.Set("X-Content-Type-Options", "nosniff")
 		h.Set("Referrer-Policy", "no-referrer")
@@ -141,8 +149,10 @@ func (s *Server) AdminHandler(token string) (http.Handler, error) {
 }
 
 type adminAPI struct {
-	s         *Server
-	key       []byte
+	s *Server
+	// legacy is set when the old shared token is configured; tokenHash is
+	// its hash.
+	legacy    bool
 	tokenHash [sha256.Size]byte
 }
 
@@ -151,10 +161,12 @@ type adminHandler func(r *http.Request) (any, error)
 // handle registers an API route that needs a signed-in operator.
 func (a *adminAPI) handle(mux *http.ServeMux, pattern string, h adminHandler) {
 	mux.HandleFunc(pattern, func(w http.ResponseWriter, r *http.Request) {
-		if !a.authorized(r) {
-			writeJSON(w, http.StatusUnauthorized, J{"Error": "Sign in with the admin token"})
+		op, msg := a.authorize(r)
+		if op == nil {
+			writeJSON(w, http.StatusUnauthorized, J{"Error": msg})
 			return
 		}
+		r = r.WithContext(withOperator(r.Context(), op))
 		if r.Method != http.MethodGet && r.Header.Get(adminHeader) != "1" {
 			writeJSON(w, http.StatusForbidden, J{"Error": "Missing " + adminHeader + " header"})
 			return
@@ -177,80 +189,15 @@ func (a *adminAPI) handle(mux *http.ServeMux, pattern string, h adminHandler) {
 	})
 }
 
-// authorized checks the bearer token or the session cookie.
-func (a *adminAPI) authorized(r *http.Request) bool {
-	if t, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer "); ok {
-		return a.tokenOK(t)
-	}
-	ck, err := r.Cookie(adminCookie)
-	if err != nil {
-		return false
-	}
-	raw, err := base64.RawURLEncoding.DecodeString(ck.Value)
-	if err != nil || len(raw) != 8+sha256.Size {
-		return false
-	}
-	exp := int64(binary.BigEndian.Uint64(raw[:8]))
-	return exp > time.Now().Unix() && hmac.Equal(raw[8:], a.cookieMAC(raw[:8]))
-}
-
-func (a *adminAPI) tokenOK(t string) bool {
-	h := sha256.Sum256([]byte(t))
-	return subtle.ConstantTimeCompare(h[:], a.tokenHash[:]) == 1
-}
-
-// cookieMAC signs a cookie's expiry together with the token's hash, so a new
-// token ends every cookie made with the old one.
-func (a *adminAPI) cookieMAC(exp []byte) []byte {
-	m := hmac.New(sha256.New, a.key)
-	m.Write([]byte("admin-session\x00"))
-	m.Write(exp)
-	m.Write(a.tokenHash[:])
-	return m.Sum(nil)
-}
-
-func (a *adminAPI) login(w http.ResponseWriter, r *http.Request) {
-	if r.Header.Get(adminHeader) != "1" {
-		writeJSON(w, http.StatusForbidden, J{"Error": "Missing " + adminHeader + " header"})
-		return
-	}
-	ip := "admin-ip:" + a.s.clientIP(r)
-	if a.s.blocked(ip, adminFailsPerIP) || a.s.blocked("admin-all", adminFailsTotal) {
-		writeJSON(w, http.StatusTooManyRequests, J{"Error": "Too many wrong tokens. Try again later"})
-		return
-	}
-	var req struct{ Token string }
-	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&req); err != nil || !a.tokenOK(req.Token) {
-		a.s.failed(ip)
-		a.s.failed("admin-all")
-		a.s.log.Warn("admin: wrong token", "client_ip", a.s.clientIP(r))
-		writeJSON(w, http.StatusUnauthorized, J{"Error": "Wrong token"})
-		return
-	}
-	exp := make([]byte, 8)
-	binary.BigEndian.PutUint64(exp, uint64(time.Now().Add(adminSessionTTL).Unix()))
-	http.SetCookie(w, &http.Cookie{
-		Name: adminCookie, Value: base64.RawURLEncoding.EncodeToString(append(exp, a.cookieMAC(exp)...)),
-		Path: "/", MaxAge: int(adminSessionTTL.Seconds()), HttpOnly: true, SameSite: http.SameSiteStrictMode,
-		Secure: isHTTPS(r),
-	})
-	a.record(r, "", "operator.sign_in", "")
-	writeJSON(w, http.StatusOK, J{})
-}
-
-func (a *adminAPI) logout(w http.ResponseWriter, r *http.Request) {
-	http.SetCookie(w, &http.Cookie{Name: adminCookie, Value: "", Path: "/", MaxAge: -1, HttpOnly: true,
-		SameSite: http.SameSiteStrictMode, Secure: isHTTPS(r)})
-	writeJSON(w, http.StatusOK, J{})
-}
-
 func isHTTPS(r *http.Request) bool {
 	return r.TLS != nil || r.Header.Get("X-Forwarded-Proto") == "https"
 }
 
-// record writes an operator action to the audit log, under the tenant of
-// the account it touched ("operator" for server-wide actions).
+// record writes an operator action to the operator log, with the operator
+// who took it, and to the audit log, under the tenant of the account it
+// touched ("operator" for server-wide actions).
 func (a *adminAPI) record(r *http.Request, tenant, action, target string) {
+	a.logOperator(r, nil, tenant, action, target)
 	if tenant == "" {
 		tenant = "operator"
 	}
@@ -277,7 +224,12 @@ func (a *adminAPI) overview(r *http.Request) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	return J{"Users": users, "Suspended": suspended, "Organizations": orgs, "Sessions": sessions,
+	mailCounts, err := a.s.mailCounts(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return J{"Mail": mailCounts, "MailConfigured": a.s.cfg.Mailer != nil,
+		"Users": users, "Suspended": suspended, "Organizations": orgs, "Sessions": sessions,
 		"UsedSpace": used, "AllocatedSpace": allocated, "SignupMode": mode, "Invites": invites,
 		"SingleSignOnService": a.s.cfg.Keycloak != nil, "CustomerDomain": a.s.customerParent()}, nil
 }
@@ -391,12 +343,24 @@ func (a *adminAPI) quota(r *http.Request) (any, error) {
 			WHERE m.user_id=? AND `+sharedOrg, id).Scan(&orgID, &memberID)
 		switch {
 		case errors.Is(err, sql.ErrNoRows):
+			// The server's license, if any, still bounds the storage
+			// shared out (license.go).
+			var old int64
+			if err := tx.QueryRow(`SELECT max_space FROM users WHERE id=?`, id).Scan(&old); err != nil {
+				return err
+			}
+			if err := a.s.checkServerLicense(tx, false, req.MaxSpace-old); err != nil {
+				return licenseAdminErr(err)
+			}
 		case err != nil:
 			return err
 		default:
 			if err := a.s.checkOrgCapacity(tx, orgID, req.MaxSpace, memberID); err != nil {
 				var ae *apiError
 				if errors.As(err, &ae) {
+					if ae == errNoLicensedStorage || ae == errLicenseReadOnly {
+						return licenseAdminErr(err)
+					}
 					return adminErr(http.StatusConflict, "The user's organization has too little storage left for this quota. Raise the organization's storage first")
 				}
 				return err
@@ -560,38 +524,7 @@ func (a *adminAPI) orgSuspend(on bool) adminHandler {
 		if err != nil {
 			return nil, err
 		}
-		err = a.s.st.TxContext(r.Context(), func(tx *sql.Tx) error {
-			if _, err := tx.Exec(`UPDATE organizations SET suspended=? WHERE id=?`, boolInt(on), id); err != nil {
-				return err
-			}
-			if !on {
-				_, err := tx.Exec(`UPDATE users SET suspended=0 WHERE scim_suspended=0 AND id IN (SELECT user_id FROM org_members WHERE org_id=? AND user_id IS NOT NULL)`, id)
-				return err
-			}
-			rows, err := tx.Query(`SELECT user_id FROM org_members WHERE org_id=? AND user_id IS NOT NULL`, id)
-			if err != nil {
-				return err
-			}
-			var users []string
-			for rows.Next() {
-				var u string
-				if err := rows.Scan(&u); err != nil {
-					rows.Close()
-					return err
-				}
-				users = append(users, u)
-			}
-			rows.Close()
-			if err := rows.Err(); err != nil {
-				return err
-			}
-			for _, u := range users {
-				if err := suspendUserTx(tx, u); err != nil {
-					return err
-				}
-			}
-			return nil
-		})
+		err = a.s.st.TxContext(r.Context(), func(tx *sql.Tx) error { return suspendOrgTx(tx, id, on) })
 		if err != nil {
 			return nil, err
 		}
@@ -602,6 +535,41 @@ func (a *adminAPI) orgSuspend(on bool) adminHandler {
 		a.record(r, id, action, "organization="+id)
 		return J{}, nil
 	}
+}
+
+// suspendOrgTx sets an organization's suspended flag and suspends every
+// account in it, or lifts the suspension (orgSuspend).
+func suspendOrgTx(tx *sql.Tx, id string, on bool) error {
+	if _, err := tx.Exec(`UPDATE organizations SET suspended=? WHERE id=?`, boolInt(on), id); err != nil {
+		return err
+	}
+	if !on {
+		_, err := tx.Exec(`UPDATE users SET suspended=0 WHERE scim_suspended=0 AND id IN (SELECT user_id FROM org_members WHERE org_id=? AND user_id IS NOT NULL)`, id)
+		return err
+	}
+	rows, err := tx.Query(`SELECT user_id FROM org_members WHERE org_id=? AND user_id IS NOT NULL`, id)
+	if err != nil {
+		return err
+	}
+	var users []string
+	for rows.Next() {
+		var u string
+		if err := rows.Scan(&u); err != nil {
+			rows.Close()
+			return err
+		}
+		users = append(users, u)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	for _, u := range users {
+		if err := suspendUserTx(tx, u); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // deleteOrg deletes an organization with all of its accounts and their
@@ -619,25 +587,12 @@ func (a *adminAPI) deleteOrg(r *http.Request) (any, error) {
 	if !strings.EqualFold(strings.TrimSpace(r.URL.Query().Get("confirm")), want) {
 		return nil, adminErr(http.StatusBadRequest, "Confirm the deletion with the organization's name")
 	}
-	var realm, clientUUID string
-	var attached bool
-	if err := a.s.st.DB.QueryRowContext(r.Context(), `SELECT realm, attached, kc_client_id FROM org_realms WHERE org_id=?`, id).Scan(&realm, &attached, &clientUUID); err != nil && !errors.Is(err, sql.ErrNoRows) {
-		return nil, err
-	}
-	if err := a.s.st.TxContext(r.Context(), func(tx *sql.Tx) error { return deleteOrganizationTx(tx, id) }); err != nil {
-		return nil, err
-	}
-	// Its realm in our single sign-on goes with it; a realm the customer
-	// attached is theirs and stays, without our client.
-	if realm != "" && a.s.cfg.Keycloak != nil {
-		ctx := context.WithoutCancel(r.Context())
-		if attached {
-			if err := a.s.cfg.Keycloak.DeleteClientByID(ctx, realm, clientUUID); err != nil {
-				a.s.log.Error("our single sign-on: removing Drive's client from a deleted organization's realm", "realm", realm, "err", err)
-			}
-		} else if err := a.s.cfg.Keycloak.DeleteRealm(ctx, realm); err != nil {
-			a.s.log.Error("our single sign-on: deleting a deleted organization's realm", "realm", realm, "err", err)
+	if err := a.s.deleteOrganization(r.Context(), id); err != nil {
+		var ae *apiError
+		if errors.As(err, &ae) {
+			return nil, adminErr(http.StatusConflict, ae.Message)
 		}
+		return nil, err
 	}
 	a.record(r, id, "operator.org_delete", "organization="+id)
 	return J{}, nil
@@ -699,6 +654,9 @@ func (a *adminAPI) orgLimits(r *http.Request) (any, error) {
 }
 
 func (a *adminAPI) organizations(r *http.Request) (any, error) {
+	// Read the licenses now: the list below holds a connection while it
+	// shows each organization's (orgLicenseSummary).
+	a.s.licenses()
 	offset, q := page(r)
 	where, args := "WHERE "+sharedOrg, []any{}
 	if q != "" {
@@ -718,7 +676,7 @@ func (a *adminAPI) organizations(r *http.Request) (any, error) {
 		COALESCE((SELECT SUM(u.max_space) FROM users u WHERE u.tenant_id=o.id),0),
 		COALESCE((SELECT a.email FROM org_members m JOIN addresses a ON a.user_id=m.user_id WHERE m.org_id=o.id AND m.owner=1 ORDER BY a.ord LIMIT 1),''),
 		(SELECT COUNT(*) FROM org_members m JOIN org_join_tokens t ON t.member_id=m.id WHERE m.org_id=o.id AND m.owner=1),
-		o.suspended
+		o.suspended, o.delete_at, o.delete_by, o.delete_error
 		FROM organizations o `+where+` ORDER BY o.created DESC, o.id LIMIT ? OFFSET ?`, append(args, adminPageSize, offset)...)
 	if err != nil {
 		return nil, err
@@ -729,7 +687,10 @@ func (a *adminAPI) organizations(r *http.Request) (any, error) {
 		var id, name, owner string
 		var created, maxSpace, maxMembers, members, invited, suspended, used, allocated, ownerPending int64
 		var orgSuspended bool
-		if err := rows.Scan(&id, &name, &created, &maxSpace, &maxMembers, &members, &invited, &suspended, &used, &allocated, &owner, &ownerPending, &orgSuspended); err != nil {
+		var deleteAt int64
+		var deleteBy, deleteErr string
+		if err := rows.Scan(&id, &name, &created, &maxSpace, &maxMembers, &members, &invited, &suspended, &used, &allocated, &owner, &ownerPending, &orgSuspended,
+			&deleteAt, &deleteBy, &deleteErr); err != nil {
 			return nil, err
 		}
 		// CustomLimits tells the panel which limits are the organization's
@@ -750,7 +711,11 @@ func (a *adminAPI) organizations(r *http.Request) (any, error) {
 			"CustomLimits": custom, "Owner": owner,
 			// OwnerPending: the first administrator was invited by email and
 			// has not chosen a password yet.
-			"OwnerPending": ownerPending > 0})
+			"OwnerPending": ownerPending > 0,
+			// DeleteTime: when a scheduled deletion happens, 0 if none
+			// (org_offboard.go).
+			"DeleteTime": deleteAt, "DeleteBy": deleteBy, "DeleteError": deleteErr,
+			"License": a.s.orgLicenseSummary(id)})
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
@@ -789,6 +754,9 @@ func (a *adminAPI) setOrgSSO(r *http.Request) (any, error) {
 	}
 	if err := json.NewDecoder(http.MaxBytesReader(nil, r.Body, 16<<10)).Decode(&req); err != nil {
 		return nil, adminErr(http.StatusBadRequest, "Invalid request")
+	}
+	if !a.s.featureAllowed(id, featureSSO) {
+		return nil, adminErr(http.StatusForbidden, "The organization's license does not include single sign-on")
 	}
 	domain := strings.ToLower(strings.TrimSpace(req.Domain))
 	issuer := strings.TrimRight(strings.TrimSpace(req.Issuer), "/")

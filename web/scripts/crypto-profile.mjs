@@ -47,16 +47,25 @@ function patchFile(path, label, why, edits) {
     }
     let text = readFileSync(path, 'utf8');
     const before = text;
-    for (const [find, to] of edits) {
+    for (const [find, to, earlier = []] of edits) {
         if (text.includes(to)) {
             continue; // already applied
+        }
+        // An earlier version of this patch, applied to a node_modules that the build keeps
+        // between runs (web/build.sh cleans the checkout but not node_modules).
+        // Each earlier version comes as [its text, the text that makes it this version].
+        const old = earlier.find(([e, n]) => text.includes(e) && text.replace(e, () => n).includes(to));
+        if (old) {
+            text = text.replace(old[0], () => old[1]);
+            applied++;
+            continue;
         }
         if (!text.includes(find)) {
             console.warn(`crypto-profile: warning: ${label}: ${why}: ${find.slice(0, 80)} not found, skipped`);
             warnings++;
             continue;
         }
-        text = text.replace(find, to);
+        text = text.replace(find, () => to);
         applied++;
     }
     if (text !== before) {
@@ -157,6 +166,21 @@ if (!deps) {
                     "            .catch((e) => { globalThis.__vaultdriveCryptoProfile = undefined; throw e; }));\n" +
                     "        const privateKey = await this.cryptoProxy.generateKey({\n            userIDs: [\n                {\n                    name: 'Drive key'\n                }\n            ],\n" +
                     "            type: profile === 'cnsa' ? 'pqc-cnsa' : 'pqc',\n            config: {\n                v6Keys: true,\n                aeadProtect: options.enableAead\n            }\n        });",
+                // PR 187's version, which fell back to the standard profile.
+                [
+                    [
+                        "        // public link) asks the server once.\n" +
+                            "        const profile = await (globalThis.__vaultdriveCryptoProfile ??= fetch('/api/core/v4/crypto/profile', { credentials: 'same-origin' })\n" +
+                            "            .then((r) => (r.ok ? r.json() : {}))\n" +
+                            "            .then((j) => (j.Profile === 'cnsa' ? 'cnsa' : 'standard'), () => 'standard'));\n",
+                        "        // public link) asks the server; without an answer no key is made.\n" +
+                            "        const profile = await (globalThis.__vaultdriveCryptoProfile ??= fetch('/api/core/v4/crypto/profile', { credentials: 'same-origin' })\n" +
+                            "            .then((r) => (r.ok ? r.json() : Promise.reject(new Error('crypto profile: ' + r.status))))\n" +
+                            "            .then((j) => (j.Profile === 'cnsa' || j.Profile === 'standard' ? j.Profile : Promise.reject(new Error('crypto profile: none named'))))\n" +
+                            "            // Fail closed: no key without a profile. The failure is not kept, so the next key asks again.\n" +
+                            "            .catch((e) => { globalThis.__vaultdriveCryptoProfile = undefined; throw e; }));\n",
+                    ],
+                ],
             ],
         ]);
     }

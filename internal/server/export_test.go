@@ -5,6 +5,7 @@ import (
 	"database/sql"
 
 	"github.com/naifqarni/vaultdrive/internal/officerelay"
+	"github.com/naifqarni/vaultdrive/internal/rts"
 )
 
 // SetMaxPendingSRP lowers the cap on pending SRP challenges for a test and
@@ -54,6 +55,9 @@ func (s *Server) SyncCalendarSubscription(ctx context.Context, calendarID string
 // OfficeHub exposes the office co-editing relay, for tests to shorten its
 // timings before the first connection.
 func (s *Server) OfficeHub() *officerelay.Hub { return s.office }
+
+// DocsHub is the Docs real-time relay, for tests that shorten its rights checks.
+func (s *Server) DocsHub() *rts.Hub { return s.rts }
 
 // ActivityEmailBody is the body of an activity email to reader with no
 // entries, for tests of its link.

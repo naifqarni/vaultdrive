@@ -3,9 +3,11 @@ package server
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
 	"crypto/sha256"
 	"database/sql"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"io"
@@ -164,6 +166,9 @@ func (s *Server) insertDraftFile(tx *sql.Tx, volumeID string, req *draftFileReq)
 	}
 	if req.MIMEType == "" {
 		req.MIMEType = "application/octet-stream"
+	}
+	if err := s.checkWritable(tx, volumeID); err != nil {
+		return "", "", err
 	}
 	if _, err := activeFolder(tx, volumeID, req.ParentLinkID); err != nil {
 		return "", "", err
@@ -543,6 +548,9 @@ func verifyBlockHead(data []byte, token string, code []byte) error {
 // quotaLeft fails when storing size more bytes would exceed the quota the
 // volume counts against (volumeSpace).
 func (s *Server) quotaLeft(q querier, volumeID string, size int64) error {
+	if err := s.checkWritable(q, volumeID); err != nil {
+		return err
+	}
 	used, maxSpace, err := s.volumeSpace(q, volumeID)
 	if err != nil {
 		return err
@@ -644,23 +652,25 @@ func (s *Server) uploadBlock(w http.ResponseWriter, r *http.Request) {
 				return err
 			}
 		}
-		if err := s.blocks.Put(context.Background(), id, bytes.NewReader(data), size); err != nil {
+		// Each attempt stores its data under a key of its own, never over
+		// data already stored: an attempt that arrives late (the draft was
+		// committed while its data was read or stored) must not change the
+		// content of a committed file, and two attempts in flight must not
+		// leave a row whose hash names the other's data.
+		key := newBlockKey(id)
+		if err := s.blocks.Put(context.Background(), key, bytes.NewReader(data), size); err != nil {
+			s.deleteBlock(key) // a store may hold part of it
 			return err
 		}
-		// Only a block of a draft that still exists is marked as arrived.
-		// Stored data that ends up without a row is never deleted here:
-		// another attempt of the same block may have arrived and been
-		// committed meanwhile. Orphans go with removeOrphanBlocks and the
-		// garbage collection of stray files.
-		res, err := s.st.SystemQ("block upload with a signed storage token").Exec(`UPDATE blocks SET uploaded=1, size=?, hash=? WHERE id=?
-			AND EXISTS (SELECT 1 FROM revisions r WHERE r.id=blocks.revision_id AND r.state=0)`, size, hash, id)
+		oldKey, err := s.attachBlockData(revisionID, id, key, size, hash)
 		if err != nil {
+			s.deleteBlock(key)
 			return err
 		}
-		if n, _ := res.RowsAffected(); n == 0 {
-			// The draft was committed or deleted, or the block declared
-			// again, while the data arrived.
-			return errStorageGone
+		// The data this attempt replaced belonged to the draft's row
+		// alone.
+		if oldKey != "" && oldKey != key {
+			s.deleteBlock(oldKey)
 		}
 		if err := s.touchUpload(s.st.SystemQ("block upload with a signed storage token"), revisionID); err != nil {
 			s.log.Error("record upload activity", "revision", revisionID, "err", err)
@@ -672,6 +682,65 @@ func (s *Server) uploadBlock(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, J{"Code": codeOK})
+}
+
+// newBlockKey returns a fresh key in the block store for data of block id.
+// Keys are the block ID, a dot and 96 random bits, so they stay URL-safe
+// and the garbage collector can tell them apart.
+func newBlockKey(id string) string {
+	var b [12]byte
+	rand.Read(b[:])
+	return id + "." + hex.EncodeToString(b[:])
+}
+
+// blockKey is where the data of a block is stored: the key its row names,
+// or the block ID for blocks stored before keys existed and for blocks
+// written in one request with their row (small uploads, copies).
+func blockKey(id, key string) string {
+	if key != "" {
+		return key
+	}
+	return id
+}
+
+// attachBlockData points block id of draft revision revisionID at the data
+// stored under key, with its size and hash. It returns the key of the data
+// it replaced, or "" when none was stored. It fails with errStorageGone when
+// the draft was committed or deleted, or the block declared again, while
+// the data arrived: the committed row keeps the data it had.
+//
+// It runs in a transaction that takes the revision's lock, as commit does,
+// so on Postgres a commit cannot count the blocks while an attempt swaps
+// one (on SQLite transactions run one at a time anyway).
+func (s *Server) attachBlockData(revisionID, id, key string, size int64, hash string) (string, error) {
+	ctx := store.WithLocks(store.System(context.Background(), "block upload with a signed storage token"), "rev:"+revisionID)
+	var replaced string
+	err := s.st.TxContext(ctx, func(tx *sql.Tx) error {
+		replaced = ""
+		var old string
+		var had int
+		err := tx.QueryRow(`SELECT b.storage_key, b.uploaded FROM blocks b JOIN revisions r ON r.id=b.revision_id
+			WHERE b.id=? AND r.id=? AND r.state=0`, id, revisionID).Scan(&old, &had)
+		if errors.Is(err, sql.ErrNoRows) {
+			return errStorageGone
+		}
+		if err != nil {
+			return err
+		}
+		res, err := tx.Exec(`UPDATE blocks SET uploaded=1, size=?, hash=?, storage_key=? WHERE id=? AND revision_id=?`,
+			size, hash, key, id, revisionID)
+		if err != nil {
+			return err
+		}
+		if n, _ := res.RowsAffected(); n != 1 {
+			return errStorageGone
+		}
+		if had == 1 || old != "" {
+			replaced = blockKey(id, old)
+		}
+		return nil
+	})
+	return replaced, err
 }
 
 func (s *Server) downloadBlock(w http.ResponseWriter, r *http.Request) {
@@ -687,7 +756,17 @@ func (s *Server) downloadBlock(w http.ResponseWriter, r *http.Request) {
 		s.writeErr(w, r, err)
 		return
 	}
-	f, err := s.blocks.Open(r.Context(), id)
+	var key string
+	err := s.st.SystemQ("block download with a signed storage token").QueryRow(`SELECT storage_key FROM blocks WHERE id=?`, id).Scan(&key)
+	if errors.Is(err, sql.ErrNoRows) {
+		s.writeErr(w, r, errStorageGone)
+		return
+	}
+	if err != nil {
+		s.writeErr(w, r, err)
+		return
+	}
+	f, err := s.blocks.Open(r.Context(), blockKey(id, key))
 	if errors.Is(err, blobstore.ErrNotExist) {
 		s.writeErr(w, r, errStorageGone)
 		return
@@ -711,6 +790,11 @@ type commitReq struct {
 // commit makes a fully uploaded draft revision the active one. actor is the
 // user who uploaded it, for the activity feed ("" for a public-link visitor).
 func commit(tx *sql.Tx, volumeID, actor string, l *link, rev *revision, req *commitReq) error {
+	// Upload attempts swap a block's data under this lock
+	// (attachBlockData): the blocks counted here stay the blocks committed.
+	if err := store.Lock(tx, "rev:"+rev.ID); err != nil {
+		return err
+	}
 	if rev.State != revDraft {
 		return errf(422, codeNotDraft, "The revision is not a draft")
 	}

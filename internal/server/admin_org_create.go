@@ -109,6 +109,9 @@ func (a *adminAPI) createOrg(r *http.Request) (any, error) {
 		return nil, err
 	}
 	password := strings.ToLower(base32.StdEncoding.WithPadding(base32.NoPadding).EncodeToString(raw))
+	if err := a.s.st.TxContext(r.Context(), func(tx *sql.Tx) error { return a.s.checkServerLicense(tx, true, quota) }); err != nil {
+		return nil, licenseAdminErr(err)
+	}
 	userID, err := account.Create(a.s.st, account.Params{Name: email, Email: email, Password: []byte(password), MaxSpace: quota})
 	if err != nil {
 		return nil, err
@@ -179,6 +182,9 @@ func (a *adminAPI) createOrgInvited(r *http.Request, name, email, display, domai
 	}
 	verifier[255] = 0
 	err := a.s.st.TxContext(r.Context(), func(tx *sql.Tx) error {
+		if err := a.s.checkServerLicense(tx, true, quota); err != nil {
+			return licenseAdminErr(err)
+		}
 		if _, err := tx.Exec(`INSERT INTO users(id,name,display_name,srp_salt,srp_verifier,key_salt,max_space,created) VALUES(?,?,?,?,?,'',?,?)`,
 			userID, email, display, salt, verifier, quota, now); err != nil {
 			return err
@@ -224,7 +230,9 @@ Choose your password here to activate your account:
 
 The link works for 7 days. Your account is %s, and you sign in with this email address.
 
-After that, open Settings, Multi-user support, and enable it. Then you can add your users.
+After that, open Settings, Multi-user support, and enable it: it makes your organization's encryption key in your browser. Then you can add your users.
+
+If your organization signs in through its own company sign-in, use it from then on. The password you choose here stays as your backup password, which unlocks your keys on a new browser.
 
 If you did not expect this, you can ignore this email.
 `, org, brand, appURLFrom(a.s.orgSiteURLOrServer(ctx, orgID), "account"), token, email))

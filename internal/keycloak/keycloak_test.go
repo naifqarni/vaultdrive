@@ -3,6 +3,7 @@ package keycloak
 import (
 	"context"
 	"errors"
+	"net/http"
 	"os"
 	"strings"
 	"testing"
@@ -36,6 +37,25 @@ func TestAgainstKeycloak(t *testing.T) {
 	if on, err := c.TwoFactor(ctx, realm); err != nil || !on {
 		t.Fatalf("two-factor: %v %v", on, err)
 	}
+	// Names are optional in the realm's user profile, so Keycloak does not
+	// stop a person made without them at an "Update your profile" page.
+	var profile struct {
+		Attributes []struct {
+			Name     string
+			Required any
+		}
+	}
+	if _, err := c.do(ctx, http.MethodGet, rp(realm, "users", "profile"), nil, &profile); err != nil {
+		t.Fatal(err)
+	}
+	for _, a := range profile.Attributes {
+		if (a.Name == "firstName" || a.Name == "lastName") && a.Required != nil {
+			t.Fatalf("the realm requires %s: %v", a.Name, a.Required)
+		}
+	}
+	if err := c.OptionalNames(ctx, realm); err != nil { // again: nothing to change
+		t.Fatal(err)
+	}
 	if err := c.SetTwoFactor(ctx, realm, false); err != nil {
 		t.Fatal(err)
 	}
@@ -58,9 +78,6 @@ func TestAgainstKeycloak(t *testing.T) {
 	}
 	if _, err := c.CreateUser(ctx, realm, User{Email: "dana@acme.test"}, "Vd1-temporary-password"); !errors.Is(err, ErrConflict) {
 		t.Fatalf("second user with the address: %v", err)
-	}
-	if err := c.GrantRealmAdmin(ctx, realm, id); err != nil {
-		t.Fatal(err)
 	}
 	u, err := c.FindUser(ctx, realm, "DANA@acme.test")
 	if err != nil || u.ID != id || !u.Enabled || !u.EmailVerified {

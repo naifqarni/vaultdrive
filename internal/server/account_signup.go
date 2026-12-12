@@ -280,6 +280,9 @@ func (s *Server) insertSignup(c *ctx, name, email string, auth *srpAuth) (J, err
 	}
 	userID := store.NewID()
 	err = s.st.TxContext(c.Context(), func(tx *sql.Tx) error {
+		if err := s.checkServerLicense(tx, true, quota); err != nil {
+			return err
+		}
 		if _, err := tx.Exec(`INSERT INTO users(id,name,display_name,srp_salt,srp_verifier,key_salt,max_space,created) VALUES(?,?,?,?,?,'',?,?)`,
 			userID, name, strings.SplitN(name, "@", 2)[0], salt, verifier, quota, store.Now()); err != nil {
 			return err
@@ -366,6 +369,9 @@ type addressKeyInput struct {
 	Token      string
 	Signature  string
 	Primary    int
+	// The address's signed key list with this key in it. Optional until the
+	// address has one (signed_key_lists.go).
+	SignedKeyList *signedKeyList
 }
 
 func parseLockedKey(armored string) (*crypto.Key, error) {
@@ -474,6 +480,9 @@ func (s *Server) setupKeys(c *ctx) (J, error) {
 				return err
 			}
 		}
+		if err := s.recordSetupSKLs(tx, req.AddressKeys); err != nil {
+			return err
+		}
 		if err := setSessionDeviceSecret(tx, c.userID, c.uid, req.EncryptedSecret); err != nil {
 			return err
 		}
@@ -487,4 +496,27 @@ func (s *Server) setupKeys(c *ctx) (J, error) {
 		return nil, err
 	}
 	return s.getUser(c)
+}
+
+// recordSetupSKLs keeps the signed key lists that came with a batch of new
+// address keys: for each address, the last list sent for it, checked against
+// all of the address's new keys.
+func (s *Server) recordSetupSKLs(tx *sql.Tx, keys []addressKeyInput) error {
+	var order []string
+	lists := map[string]*signedKeyList{}
+	for _, ak := range keys {
+		if _, ok := lists[ak.AddressID]; !ok {
+			order = append(order, ak.AddressID)
+			lists[ak.AddressID] = nil
+		}
+		if ak.SignedKeyList != nil {
+			lists[ak.AddressID] = ak.SignedKeyList
+		}
+	}
+	for _, id := range order {
+		if err := s.recordSKL(tx, id, lists[id]); err != nil {
+			return err
+		}
+	}
+	return nil
 }

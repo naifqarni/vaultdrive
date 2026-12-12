@@ -43,6 +43,7 @@ scenario() {
     # One log line per request, so a failure shows which calls the server refused.
     server_env=(VAULTDRIVE_ACCESS_LOG=1)
     spec_env=()
+    operator_bootstrap="" # the shared admin token: mint an operator API token once the server runs
     case "$1" in
     drive-flows)
         # New accounts get an address on this domain; with no public URL the server has none.
@@ -70,7 +71,8 @@ scenario() {
         users=""
         server_args+=(-admin-addr 127.0.0.1:8097 -public-url http://drive.vaultdrive.localhost:4173)
         server_env+=(VAULTDRIVE_ADMIN_TOKEN=$token VAULTDRIVE_SMTP_HOST=127.0.0.1 VAULTDRIVE_SMTP_PORT=2526 VAULTDRIVE_SMTP_SECURITY=none VAULTDRIVE_SMTP_FROM=drive@vaultdrive.localhost)
-        spec_env+=(E2E_ADMIN_URL=http://127.0.0.1:8097 E2E_ADMIN_TOKEN=$token E2E_SMTP_PORT=2526) ;;
+        operator_bootstrap=$token
+        spec_env+=(E2E_ADMIN_URL=http://127.0.0.1:8097 E2E_SMTP_PORT=2526) ;;
     outside-sharing)
         users="alice mallory"
         spec_env+=(E2E_PEER_USERNAME=mallory "E2E_PEER_PASSWORD=$pass" "E2E_GUEST_SQL_DB=$data/drive.db") ;;
@@ -131,11 +133,12 @@ for item in "$@"; do
     IFS=+ read -r -a specs <<<"$item"
     echo "::group::$item"
     # Accounts and server settings are the union of what the specs in the group need.
-    all_users="" all_args=() all_env=() all_spec=() all_org=0
+    all_users="" all_args=() all_env=() all_spec=() all_org=0 all_bootstrap=""
     for s in "${specs[@]}"; do
         scenario "$s"
         all_users="$all_users $users"; all_args+=("${server_args[@]}"); all_env+=("${server_env[@]}"); all_spec+=("${spec_env[@]}")
         [ "$org" = 1 ] && all_org=1
+        [ -n "$operator_bootstrap" ] && all_bootstrap=$operator_bootstrap
     done
     users="$(echo "$all_users" | tr ' ' '\n' | awk 'NF && !seen[$0]++' | tr '\n' ' ')"
     server_args=("${all_args[@]}") server_env=("${all_env[@]}") spec_env=("${all_spec[@]}") org=$all_org
@@ -145,6 +148,15 @@ for item in "$@"; do
         item_status=1
         echo "ci-run: setting up the accounts or the server failed; the end of its log:"
         tail -30 "$dir/server.log"
+    fi
+    # The operator's API takes a named operator's API token (docs/admin.md, "Operators").
+    if [ "$item_status" = 0 ] && [ -n "$all_bootstrap" ]; then
+        if op_token=$(node "$e2e/scripts/operator-token.mjs" http://127.0.0.1:8097 "$all_bootstrap"); then
+            spec_env+=(E2E_ADMIN_TOKEN=$op_token)
+        else
+            item_status=1
+            echo "ci-run: could not set up an operator API token"
+        fi
     fi
     if [ "$item_status" = 0 ]; then
         files=()

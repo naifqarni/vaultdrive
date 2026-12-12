@@ -101,11 +101,10 @@ func iocChallengePayload() J {
 	}
 }
 
+// iocSignedKeyList is the "no list" a client may send with a key change
+// (signed lists themselves are covered by signed_key_lists_test.go).
 func iocSignedKeyList() J {
-	return J{
-		"Data":      `[{"Fingerprint":"0000000000000000000000000000000000000000","SHA256Fingerprints":["0000000000000000000000000000000000000000000000000000000000000000"],"Primary":1,"Flags":3}]`,
-		"Signature": "-----BEGIN PGP SIGNATURE-----\nfake\n-----END PGP SIGNATURE-----",
-	}
+	return J{}
 }
 
 func iocCheckHeaders(t *testing.T, r iocResp) {
@@ -2150,9 +2149,9 @@ func TestIOSCore_AccountBootstrapAux(t *testing.T) {
 	}, authHdrs)
 	iocCheckEnvelope(t, devResp)
 
-	// GET /core/v4/users/delete (refused on self-hosted server).
-	delResp := iocCall(t, c.base, "GET", "/core/v4/users/delete", nil, authHdrs)
-	iocCheckErrorEnvelope(t, delResp, http.StatusUnprocessableEntity, 2011)
+	// GET /core/v4/users/delete: an account outside any organization may
+	// delete itself (the app then opens the lite app's delete page).
+	iocCheckEnvelope(t, iocCall(t, c.base, "GET", "/core/v4/users/delete", nil, authHdrs))
 
 	// POST /account/v1/recovery/session/abort (PasswordVerifier proof + 8002 on wrong password).
 	iocCheckEnvelope(t, iocCall(t, c.base, "POST", "/account/v1/recovery/session", nil, authHdrs))

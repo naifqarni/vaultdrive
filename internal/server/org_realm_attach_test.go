@@ -1,6 +1,7 @@
 package server_test
 
 import (
+	"context"
 	"net/http"
 	"net/url"
 	"strings"
@@ -17,7 +18,7 @@ import (
 // the organization here.
 func TestAttachedRealm(t *testing.T) {
 	kc := newFakeKeycloak(t)
-	c, st, _, admin := newAdminServer(t, server.Config{SignupQuota: 1 << 20, PublicURL: "https://drive.vault.test", Keycloak: kc.client()})
+	c, st, srv, admin := newAdminServer(t, server.Config{SignupQuota: 1 << 20, PublicURL: "https://drive.vault.test", Keycloak: kc.client()})
 	orgID := admin.ok("POST", "/api/organizations", J{"Name": "Acme", "AdminEmail": "dana@acme.test", "Invite": false})["ID"].(string)
 	path := "/api/organizations/" + orgID + "/realm"
 
@@ -115,6 +116,9 @@ func TestAttachedRealm(t *testing.T) {
 		t.Fatalf("status: %v", got)
 	}
 	admin.ok("POST", path+"/sync", nil) // nothing changes
+	if theirs.profile != nil {
+		t.Fatal("a sync changed the customer's realm user profile")
+	}
 	if r, _, _ := role("carol@gmail.test"); r != 2 {
 		t.Fatal("carol lost her role on a quiet sync")
 	}
@@ -209,6 +213,22 @@ func TestAttachedRealm(t *testing.T) {
 	st.DB.QueryRow(`SELECT COUNT(*) FROM org_realms`).Scan(&left)
 	if left != 0 {
 		t.Fatal("the organization's realm row is left")
+	}
+	// And a scheduled deletion, once its grace period ends.
+	beta := admin.ok("POST", "/api/organizations", J{"Name": "Beta", "AdminEmail": "erin@beta.test", "Invite": false})["ID"].(string)
+	admin.ok("POST", "/api/organizations/"+beta+"/realm/attach", attach)
+	if _, err := st.DB.Exec(`UPDATE organizations SET delete_at=1 WHERE id=?`, beta); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := srv.DeleteDueOrganizations(context.Background()); err != nil || n != 1 {
+		t.Fatalf("scheduled deletion: %d %v", n, err)
+	}
+	kc.mu.Lock()
+	_, still = kc.realms["Customer-Realm"]
+	clients = len(theirs.clients)
+	kc.mu.Unlock()
+	if !still || clients != 2 {
+		t.Fatalf("after a scheduled deletion: realm %v, %d clients", still, clients)
 	}
 }
 

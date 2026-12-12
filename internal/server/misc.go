@@ -222,7 +222,7 @@ func (s *Server) putDriveSettings(c *ctx) (J, error) {
 
 // ---- Copy ----
 
-// cloneBlock gives a stored block a second ID. Blocks are never changed in
+// cloneBlock stores the data under key (blockKey) again as block newID. Blocks are never changed in
 // place, so the stores share or copy the data as they can.
 func (s *Server) cloneBlock(oldID, newID string) error {
 	return s.blocks.Copy(context.Background(), oldID, newID)
@@ -494,6 +494,9 @@ func (s *Server) copyTree(tx *sql.Tx, volumeID, targetVolume string, src *link, 
 		}
 		size += n
 	}
+	if err := s.checkWritable(tx, targetVolume); err != nil {
+		return "", err
+	}
 	used, maxSpace, err := s.volumeSpace(tx, targetVolume)
 	if err != nil {
 		return "", err
@@ -539,12 +542,12 @@ func (s *Server) copyTree(tx *sql.Tx, volumeID, targetVolume string, src *link, 
 				return "", err
 			}
 			type block struct {
-				id, hash         string
+				id, key, hash    string
 				kind, idx        int
 				size             int64
 				sig, email, verf sql.NullString
 			}
-			brows, err := tx.Query(`SELECT id, kind, idx, hash, size, enc_signature, signature_email, verifier
+			brows, err := tx.Query(`SELECT id, storage_key, kind, idx, hash, size, enc_signature, signature_email, verifier
 				FROM blocks WHERE revision_id=? AND uploaded=1`, rev.ID)
 			if err != nil {
 				return "", err
@@ -552,7 +555,7 @@ func (s *Server) copyTree(tx *sql.Tx, volumeID, targetVolume string, src *link, 
 			var blocks []block
 			for brows.Next() {
 				var b block
-				if err := brows.Scan(&b.id, &b.kind, &b.idx, &b.hash, &b.size, &b.sig, &b.email, &b.verf); err != nil {
+				if err := brows.Scan(&b.id, &b.key, &b.kind, &b.idx, &b.hash, &b.size, &b.sig, &b.email, &b.verf); err != nil {
 					brows.Close()
 					return "", err
 				}
@@ -563,7 +566,7 @@ func (s *Server) copyTree(tx *sql.Tx, volumeID, targetVolume string, src *link, 
 			}
 			for _, b := range blocks {
 				newBlock := store.NewID()
-				if err := s.cloneBlock(b.id, newBlock); err != nil {
+				if err := s.cloneBlock(blockKey(b.id, b.key), newBlock); err != nil {
 					return "", err
 				}
 				*cloned = append(*cloned, newBlock)
@@ -580,6 +583,13 @@ func (s *Server) copyTree(tx *sql.Tx, volumeID, targetVolume string, src *link, 
 			id, targetVolume, parent, l.Type, name, hash, l.NodeKey, pass, passSig, sigEmail, nameSigEmail, hashKey,
 			nullStr(l.XAttr), nullStr(l.MIME), nullStr(l.ContentKeyPacket), keySig, revID, now, now); err != nil {
 			return "", err
+		}
+		if isDocument(l) {
+			// A Proton Docs document's content is its commits, not its
+			// (empty) revision.
+			if err := copyDocumentData(tx, volumeID, l.ID, targetVolume, id); err != nil {
+				return "", err
+			}
 		}
 		if err := addEvent(tx, targetVolume, evCreate, &link{ID: id, ParentID: sql.NullString{String: parent, Valid: true}, State: stateActive}); err != nil {
 			return "", err

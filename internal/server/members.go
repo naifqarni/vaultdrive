@@ -842,23 +842,57 @@ func (s *Server) checkOrgCapacity(tx *sql.Tx, orgID string, maxSpace int64, exce
 	if maxSpace < 0 {
 		return errf(http.StatusUnprocessableEntity, codeInvalidValue, "Invalid storage")
 	}
-	var members, assigned int64
-	if err := tx.QueryRow(`SELECT COUNT(*), COALESCE(SUM(COALESCE(u.max_space, m.invite_max_space, 0)),0) FROM org_members m
-		LEFT JOIN users u ON u.id=m.user_id WHERE m.org_id=? AND m.id<>?`, orgID, exceptMember).Scan(&members, &assigned); err != nil {
+	members, assigned, err := orgAssignedSpace(tx, orgID, exceptMember)
+	if err != nil {
 		return err
 	}
-	var drives int64
-	if err := tx.QueryRow(`SELECT COALESCE(SUM(max_space),0) FROM volumes WHERE org_id=? AND state=1`, orgID).Scan(&drives); err != nil {
-		return err
-	}
-	assigned += drives
 	if exceptMember == "" && members >= p.MaxMembers {
+		if l, ok := s.licensesFrom(tx)[orgID]; ok && orgID != serverScope && l.Seats == p.MaxMembers {
+			return errNoSeats
+		}
 		return errf(http.StatusUnprocessableEntity, codeNotAllowed, "The organization has no users left")
 	}
 	if assigned+maxSpace > p.OrgMaxSpace {
 		return errf(http.StatusUnprocessableEntity, codeNotAllowed, "Not enough storage left in the organization")
 	}
-	return nil
+	return s.checkCapacityLicense(tx, orgID, maxSpace, exceptMember)
+}
+
+// checkCapacityLicense applies the licenses (license.go) to what
+// checkOrgCapacity is asked for: a new seat when exceptMember is empty, and
+// maxSpace in place of what exceptMember had.
+func (s *Server) checkCapacityLicense(tx *sql.Tx, orgID string, maxSpace int64, exceptMember string) error {
+	if !s.licensingOn() {
+		return nil
+	}
+	newSeat := exceptMember == ""
+	var old int64
+	if !newSeat && exceptMember != noMember {
+		if err := tx.QueryRow(`SELECT COALESCE(u.max_space, m.invite_max_space, 0) FROM org_members m
+			LEFT JOIN users u ON u.id=m.user_id WHERE m.id=?`, exceptMember).Scan(&old); err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return err
+		}
+	}
+	growth := maxSpace - old
+	if err := s.checkOrgLicense(tx, orgID, newSeat, growth); err != nil {
+		return err
+	}
+	return s.checkServerLicense(tx, newSeat, growth)
+}
+
+// orgAssignedSpace counts an organization's members, but exceptMember, and
+// the storage given out of its pool: to its members, to the invitations
+// they have not accepted yet, and to its shared drives.
+func orgAssignedSpace(q querier, orgID, exceptMember string) (members, assigned int64, err error) {
+	if err := q.QueryRow(`SELECT COUNT(*), COALESCE(SUM(COALESCE(u.max_space, m.invite_max_space, 0)),0) FROM org_members m
+		LEFT JOIN users u ON u.id=m.user_id WHERE m.org_id=? AND m.id<>?`, orgID, exceptMember).Scan(&members, &assigned); err != nil {
+		return 0, 0, err
+	}
+	var drives int64
+	if err := q.QueryRow(`SELECT COALESCE(SUM(max_space),0) FROM volumes WHERE org_id=? AND state=1`, orgID).Scan(&drives); err != nil {
+		return 0, 0, err
+	}
+	return members, assigned + drives, nil
 }
 
 func nullIfEmpty(s string) any {
@@ -1083,6 +1117,7 @@ func (s *Server) setupMemberKeys(c *ctx) (J, error) {
 		KeySalt     string
 		AddressKeys []struct {
 			AddressID, PrivateKey, Token, Signature, OrgSignature string
+			SignedKeyList                                         *signedKeyList
 		}
 		UserKey struct{ PrivateKey, OrgPrivateKey, OrgToken string }
 		Auth    *srpAuth
@@ -1142,8 +1177,11 @@ func (s *Server) setupMemberKeys(c *ctx) (J, error) {
 				return err
 			}
 		}
+		inputs := make([]addressKeyInput, 0, len(req.AddressKeys))
 		for i, ak := range req.AddressKeys {
-			id, err := s.insertAddressKey(tx, uid, addressKeyInput{AddressID: ak.AddressID, PrivateKey: ak.PrivateKey, Token: ak.Token, Signature: ak.Signature, Primary: boolInt(i == 0)})
+			in := addressKeyInput{AddressID: ak.AddressID, PrivateKey: ak.PrivateKey, Token: ak.Token, Signature: ak.Signature, Primary: boolInt(i == 0), SignedKeyList: ak.SignedKeyList}
+			inputs = append(inputs, in)
+			id, err := s.insertAddressKey(tx, uid, in)
 			if err != nil {
 				return err
 			}
@@ -1152,6 +1190,9 @@ func (s *Server) setupMemberKeys(c *ctx) (J, error) {
 					return err
 				}
 			}
+		}
+		if err := s.recordSetupSKLs(tx, inputs); err != nil {
+			return err
 		}
 		if err := addUserEvent(tx, uid, userEventUser); err != nil {
 			return err
@@ -1169,6 +1210,7 @@ func (s *Server) createMemberAddressKey(c *ctx) (J, error) {
 	var req struct {
 		AddressID, PrivateKey, Token, Signature, OrgSignature string
 		Primary                                               int
+		SignedKeyList                                         *signedKeyList
 	}
 	if err := c.body(&req); err != nil {
 		return nil, err
@@ -1184,6 +1226,9 @@ func (s *Server) createMemberAddressKey(c *ctx) (J, error) {
 	err = s.st.TxContext(c.Context(), func(tx *sql.Tx) error {
 		var err error
 		if id, err = s.insertAddressKey(tx, r.userID.String, addressKeyInput{AddressID: req.AddressID, PrivateKey: req.PrivateKey, Token: req.Token, Signature: req.Signature, Primary: req.Primary}); err != nil {
+			return err
+		}
+		if err := s.recordSKL(tx, req.AddressID, req.SignedKeyList); err != nil {
 			return err
 		}
 		if req.OrgSignature != "" {
@@ -1441,7 +1486,10 @@ func (s *Server) deleteMember(c *ctx) (J, error) {
 				return err
 			}
 		}
-		for _, q := range []string{`DELETE FROM org_unprivatizations WHERE member_id=?`, `DELETE FROM org_invited_members WHERE member_id=?`, `DELETE FROM org_role_assignments WHERE member_id=?`} {
+		// The link in an invitation email no longer signs in a user who
+		// was removed before joining.
+		for _, q := range []string{`DELETE FROM org_unprivatizations WHERE member_id=?`, `DELETE FROM org_invited_members WHERE member_id=?`,
+			`DELETE FROM org_role_assignments WHERE member_id=?`, `DELETE FROM org_join_tokens WHERE member_id=?`} {
 			if _, err := tx.Exec(q, r.id); err != nil {
 				return err
 			}
@@ -1463,8 +1511,15 @@ func (s *Server) deleteMember(c *ctx) (J, error) {
 				`DELETE FROM org_address_keys WHERE key_id IN (SELECT k.id FROM address_keys k JOIN addresses a ON a.id=k.address_id WHERE a.user_id=?)`,
 				`DELETE FROM address_keys WHERE address_id IN (SELECT id FROM addresses WHERE user_id=?)`,
 				`DELETE FROM address_settings WHERE address_id IN (SELECT id FROM addresses WHERE user_id=?)`,
+				`DELETE FROM signed_key_lists WHERE address_id IN (SELECT id FROM addresses WHERE user_id=?)`,
+				`DELETE FROM kt_verified_epochs WHERE address_id IN (SELECT id FROM addresses WHERE user_id=?)`,
 				`DELETE FROM addresses WHERE user_id=?`,
 				`DELETE FROM org_member_keys WHERE key_id IN (SELECT id FROM user_keys WHERE user_id=?)`,
+				// No recovery phrase either: a closed account must not open
+				// again, or its shares would count as the organization's
+				// (share_succession.go).
+				`DELETE FROM mnemonic_keys WHERE user_id=?`,
+				`DELETE FROM mnemonics WHERE user_id=?`,
 			} {
 				if _, err := tx.Exec(q, uid); err != nil {
 					return err
@@ -1472,7 +1527,9 @@ func (s *Server) deleteMember(c *ctx) (J, error) {
 			}
 			// The account can no longer sign in: its name is freed and its
 			// verifier replaced with one no password matches.
-			if _, err := tx.Exec(`UPDATE users SET name=?, srp_verifier=? WHERE id=?`, "deleted-"+uid, make([]byte, 256), uid); err != nil {
+			// closed_org keeps the organization's say over the shares the
+			// account held (share_succession.go).
+			if _, err := tx.Exec(`UPDATE users SET name=?, srp_verifier=?, closed_org=? WHERE id=?`, "deleted-"+uid, make([]byte, 256), org.id, uid); err != nil {
 				return err
 			}
 		}

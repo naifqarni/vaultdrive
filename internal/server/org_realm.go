@@ -24,8 +24,9 @@ import (
 // With Config.Keycloak set, the operator gives an organization its own realm
 // in the server's Keycloak in one step: the realm, a vaultdrive client with
 // the redirect and back-channel logout addresses, and the customer's first
-// administrator, who manages the realm's users in its admin console. The
-// organization's single sign-on is set to that realm.
+// user, who signs in to Drive and manages people from its Users page. The
+// operator's team runs the realm: no customer is ever an administrator of
+// it. The organization's single sign-on is set to that realm.
 //
 // The server then keeps members in step with the realm:
 //
@@ -210,7 +211,7 @@ func (a *adminAPI) orgRealm(r *http.Request) (any, error) {
 }
 
 // createOrgRealm serves POST /api/organizations/{id}/realm: the realm, its
-// client and its first administrator, and the organization's single
+// client and its first user, and the organization's single
 // sign-on set to it.
 func (a *adminAPI) createOrgRealm(r *http.Request) (any, error) {
 	kc, err := a.keycloak()
@@ -240,8 +241,8 @@ func (a *adminAPI) createOrgRealm(r *http.Request) (any, error) {
 	if !realmName.MatchString(realm) || reservedRealm(realm) {
 		return nil, adminErr(http.StatusBadRequest, "The realm name must be 3 to 40 lower-case letters, digits and dashes, and not a reserved name")
 	}
-	// The customer's first realm administrator: the organization's owner
-	// unless the operator names someone else on the domain.
+	// The realm's first user: the organization's owner unless the operator
+	// names someone else on the domain.
 	adminEmail := normEmail(req.AdminEmail)
 	if adminEmail == "" {
 		if err := a.s.st.DB.QueryRowContext(r.Context(), `SELECT a.email FROM org_members m JOIN addresses a ON a.user_id=m.user_id AND a.ord=1
@@ -250,7 +251,7 @@ func (a *adminAPI) createOrgRealm(r *http.Request) (any, error) {
 		}
 	}
 	if _, d, ok := cutLastAt(adminEmail); !ok || d != domain {
-		return nil, adminErr(http.StatusBadRequest, "Enter the email address of the realm's first administrator, on "+domain)
+		return nil, adminErr(http.StatusBadRequest, "Enter the email address of the realm's first user, on "+domain)
 	}
 	var taken int
 	if err := a.s.st.DB.QueryRowContext(r.Context(), `SELECT (SELECT COUNT(*) FROM org_realms WHERE org_id=?) + (SELECT COUNT(*) FROM sso_providers WHERE org_id=?)`,
@@ -302,13 +303,12 @@ func (a *adminAPI) createOrgRealm(r *http.Request) (any, error) {
 		return undo(err)
 	}
 	first, last, _ := strings.Cut(strings.TrimSpace(req.AdminName), " ")
-	kcUser, err := kc.CreateUser(ctx, realm, keycloak.User{Email: adminEmail, FirstName: first, LastName: last}, password)
+	_, err = kc.CreateUser(ctx, realm, keycloak.User{Email: adminEmail, FirstName: first, LastName: last}, password)
 	if err != nil {
 		return undo(err)
 	}
-	if err := kc.GrantRealmAdmin(ctx, realm, kcUser); err != nil {
-		return undo(err)
-	}
+	// A user of the realm, never its administrator: the operator's team
+	// runs the realm, and the customer manages people from Drive.
 	required := req.RequireSingleSignOn == nil || *req.RequireSingleSignOn
 	err = a.s.st.TxContext(ctx, func(tx *sql.Tx) error {
 		now := store.Now()
@@ -323,16 +323,11 @@ func (a *adminAPI) createOrgRealm(r *http.Request) (any, error) {
 		return undo(err)
 	}
 	a.record(r, id, "operator.org_realm_created", "organization="+id+",realm="+realm+",domain="+domain+",admin="+adminEmail)
-	return J{"Realm": realm, "Issuer": kc.Issuer(realm), "ConsoleURL": kc.ConsoleURL(realm), "AdminEmail": adminEmail,
+	return J{"Realm": realm, "Issuer": kc.Issuer(realm), "AdminEmail": adminEmail,
 		"TemporaryPassword": password, "TwoFactor": twoFactor, "RequireSingleSignOn": required, "EmailDomain": domain}, nil
 }
 
-// orgRealmName is the realm made for, or attached to, an organization.
-func (a *adminAPI) orgRealmName(r *http.Request) (string, string, error) {
-	id, realm, _, err := a.orgRealmInfo(r)
-	return id, realm, err
-}
-
+// orgRealmInfo is the realm made for, or attached to, an organization.
 func (a *adminAPI) orgRealmInfo(r *http.Request) (id, realm string, attached bool, err error) {
 	id = r.PathValue("id")
 	err = a.s.st.DB.QueryRowContext(r.Context(), `SELECT realm, attached FROM org_realms WHERE org_id=?`, id).Scan(&realm, &attached)
@@ -516,11 +511,11 @@ func (a *adminAPI) attachOrgRealm(r *http.Request) (any, error) {
 // addresses are set again (after a custom domain is verified, say), and the
 // members are brought in step with the realm's users now.
 func (a *adminAPI) syncOrgRealm(r *http.Request) (any, error) {
-	_, err := a.keycloak()
+	kc, err := a.keycloak()
 	if err != nil {
 		return nil, err
 	}
-	id, realm, err := a.orgRealmName(r)
+	id, realm, attached, err := a.orgRealmInfo(r)
 	if err != nil {
 		return nil, err
 	}
@@ -530,6 +525,13 @@ func (a *adminAPI) syncOrgRealm(r *http.Request) (any, error) {
 	}
 	if err := a.s.updateRealmClient(r.Context(), id, realm, spec); err != nil {
 		return nil, adminErr(http.StatusBadGateway, "Updating the realm's client failed: "+err.Error())
+	}
+	// Realms made before names were optional get the same profile. An
+	// attached realm's profile is its owner's, never changed from here.
+	if !attached {
+		if err := kc.OptionalNames(r.Context(), realm); err != nil {
+			return nil, adminErr(http.StatusBadGateway, "Updating the realm's user profile failed: "+err.Error())
+		}
 	}
 	res, err := a.s.syncRealm(r.Context(), id, realm)
 	if err != nil {
@@ -623,8 +625,8 @@ func (a *adminAPI) setOrgRealm(r *http.Request) (any, error) {
 }
 
 // resetRealmAdmin serves POST /api/organizations/{id}/realm/admin: a new
-// temporary password for a realm administrator who lost theirs, or a new
-// administrator account in the realm.
+// temporary password for a realm user who lost theirs, or a new user in the
+// realm. It makes no one an administrator of the realm.
 func (a *adminAPI) resetRealmAdmin(r *http.Request) (any, error) {
 	kc, err := a.keycloak()
 	if err != nil {
@@ -676,11 +678,8 @@ func (a *adminAPI) resetRealmAdmin(r *http.Request) (any, error) {
 			return nil, adminErr(http.StatusBadGateway, err.Error())
 		}
 	}
-	if err := kc.GrantRealmAdmin(ctx, realm, u.ID); err != nil {
-		return nil, adminErr(http.StatusBadGateway, err.Error())
-	}
 	a.record(r, id, "operator.org_realm_admin", "organization="+id+",realm="+realm+",admin="+email+",created="+strconv.FormatBool(created))
-	return J{"AdminEmail": email, "TemporaryPassword": password, "Created": created, "ConsoleURL": kc.ConsoleURL(realm)}, nil
+	return J{"AdminEmail": email, "TemporaryPassword": password, "Created": created}, nil
 }
 
 // deleteOrgRealm serves DELETE /api/organizations/{id}/realm?confirm=<realm>:

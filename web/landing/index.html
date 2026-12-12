@@ -1,0 +1,399 @@
+<!DOCTYPE html>
+<html lang="en" dir="ltr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>vaultdrive: the end-to-end encrypted drive your organization runs itself</title>
+<meta name="description" content="End-to-end encrypted files, documents and calendars for companies, on servers you control. Single sign-on, SCIM provisioning, isolated organizations, sharing policy, watermarks and an audit log.">
+<meta name="color-scheme" content="light dark">
+<meta name="theme-color" content="#0b7d5e">
+<!-- Where "Request a demo" sends its email. Caddy fills it in from VAULTDRIVE_CONTACT_EMAIL (web/Caddyfile, templates). -->
+<meta name="vd-contact" content="{{env `VAULTDRIVE_CONTACT_EMAIL`}}">
+<!-- "Sign in" goes to account.<this domain>. Caddy fills it in from VAULTDRIVE_APPS_DOMAIN. -->
+<meta name="vd-apps-domain" content="{{env `VAULTDRIVE_APPS_DOMAIN`}}">
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="landing.css">
+<script src="landing.js" defer></script>
+</head>
+<body>
+<svg width="0" height="0" class="sprite" aria-hidden="true">
+  <symbol id="i-lock" viewBox="0 0 24 24"><rect x="4.5" y="10.5" width="15" height="10" rx="2.5"/><path d="M8 10.5V7.5a4 4 0 0 1 8 0v3"/></symbol>
+  <symbol id="i-key" viewBox="0 0 24 24"><circle cx="8" cy="15" r="4"/><path d="M11 12l8-8M16 7l2 2M14 9l2 2"/></symbol>
+  <symbol id="i-server" viewBox="0 0 24 24"><rect x="3.5" y="4" width="17" height="6.5" rx="1.5"/><rect x="3.5" y="13.5" width="17" height="6.5" rx="1.5"/><path d="M7 7.25h.01M7 16.75h.01"/></symbol>
+  <symbol id="i-walls" viewBox="0 0 24 24"><rect x="3" y="5" width="7.5" height="14" rx="1.5"/><rect x="13.5" y="5" width="7.5" height="14" rx="1.5"/><path d="M6.75 9.5v5M17.25 9.5v5"/></symbol>
+  <symbol id="i-id" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2"/><circle cx="9" cy="11" r="2.2"/><path d="M5.8 16c.6-1.6 1.8-2.4 3.2-2.4s2.6.8 3.2 2.4M14.5 10h4M14.5 13.5h3"/></symbol>
+  <symbol id="i-sync" viewBox="0 0 24 24"><path d="M4 12a8 8 0 0 1 13.7-5.6L20 8.7M20 4v4.7h-4.7M20 12a8 8 0 0 1-13.7 5.6L4 15.3M4 20v-4.7h4.7"/></symbol>
+  <symbol id="i-share" viewBox="0 0 24 24"><circle cx="6" cy="12" r="2.5"/><circle cx="18" cy="6" r="2.5"/><circle cx="18" cy="18" r="2.5"/><path d="M8.3 10.9l7.4-3.8M8.3 13.1l7.4 3.8"/></symbol>
+  <symbol id="i-user-plus" viewBox="0 0 24 24"><circle cx="10" cy="8" r="3.5"/><path d="M3.5 19.5c.9-3.3 3.4-5 6.5-5s5.6 1.7 6.5 5M18.5 7v6M15.5 10h6"/></symbol>
+  <symbol id="i-drop" viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h10"/><path d="M17 15l2 2 3-3.5" /></symbol>
+  <symbol id="i-list" viewBox="0 0 24 24"><path d="M9 6h11M9 12h11M9 18h11"/><circle cx="4.75" cy="6" r="1"/><circle cx="4.75" cy="12" r="1"/><circle cx="4.75" cy="18" r="1"/></symbol>
+  <symbol id="i-link" viewBox="0 0 24 24"><path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1"/><path d="M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1"/></symbol>
+  <symbol id="i-folder" viewBox="0 0 24 24"><path d="M3.5 7.5a2 2 0 0 1 2-2h4l2 2h7a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2z"/><path d="M8 13h8"/></symbol>
+  <symbol id="i-globe" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M3.5 12h17M12 3.5c2.4 2.4 3.5 5.2 3.5 8.5s-1.1 6.1-3.5 8.5c-2.4-2.4-3.5-5.2-3.5-8.5s1.1-6.1 3.5-8.5z"/></symbol>
+  <symbol id="i-gauge" viewBox="0 0 24 24"><path d="M4 17a8 8 0 1 1 16 0"/><path d="M12 17l4-5"/></symbol>
+  <symbol id="i-shield" viewBox="0 0 24 24"><path d="M12 3l7.5 3v5.5c0 4.6-3.1 8.2-7.5 9.5-4.4-1.3-7.5-4.9-7.5-9.5V6z"/><path d="M8.8 12.2l2.2 2.2 4.4-4.6"/></symbol>
+  <symbol id="i-doc" viewBox="0 0 24 24"><path d="M6.5 3.5h7l4 4v13h-11z"/><path d="M13.5 3.5v4h4M9 12h6M9 15.5h6"/></symbol>
+  <symbol id="i-grid" viewBox="0 0 24 24"><rect x="3.5" y="3.5" width="17" height="17" rx="2"/><path d="M3.5 9.5h17M3.5 15h17M9.5 3.5v17"/></symbol>
+  <symbol id="i-cal" viewBox="0 0 24 24"><rect x="3.5" y="5" width="17" height="15" rx="2"/><path d="M3.5 10h17M8 3v4M16 3v4"/></symbol>
+  <symbol id="i-pulse" viewBox="0 0 24 24"><path d="M3 12h4l2.5-6 5 12 2.5-6h4"/></symbol>
+  <symbol id="i-move" viewBox="0 0 24 24"><path d="M4 12h13M13 7l5 5-5 5"/><path d="M20.5 5v14"/></symbol>
+  <symbol id="i-lang" viewBox="0 0 24 24"><path d="M4 6h9M8.5 4v2M6 6c.6 3 2.7 5.4 5.5 6.5M11 6c-.7 3.4-3 6-6.5 7.5"/><path d="M13 20l3.5-9 3.5 9M14.2 17h4.6"/></symbol>
+  <symbol id="i-box" viewBox="0 0 24 24"><path d="M12 3l8 4.5v9L12 21l-8-4.5v-9z"/><path d="M4 7.5l8 4.5 8-4.5M12 12v9"/></symbol>
+  <symbol id="i-cloud" viewBox="0 0 24 24"><path d="M7 18.5a4.5 4.5 0 0 1-.6-9 6 6 0 0 1 11.5 1.7A3.7 3.7 0 0 1 17.5 18.5z"/></symbol>
+  <symbol id="i-air" viewBox="0 0 24 24"><rect x="4" y="8" width="16" height="11" rx="2"/><path d="M8 8V6a4 4 0 0 1 8 0v2M3 3l18 18"/></symbol>
+  <symbol id="i-check" viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></symbol>
+  <symbol id="i-arrow" viewBox="0 0 24 24"><path d="M5 12h14M13 6l6 6-6 6"/></symbol>
+  <symbol id="i-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2.5v2M12 19.5v2M2.5 12h2M19.5 12h2M5.3 5.3l1.4 1.4M17.3 17.3l1.4 1.4M5.3 18.7l1.4-1.4M17.3 6.7l1.4-1.4"/></symbol>
+  <symbol id="i-moon" viewBox="0 0 24 24"><path d="M19.5 14.5A8 8 0 0 1 9.5 4.5a8 8 0 1 0 10 10z"/></symbol>
+  <symbol id="i-menu" viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h16"/></symbol>
+</svg>
+
+<a class="skip" href="#main" data-i18n="skip">Skip to content</a>
+
+<header class="nav" id="top">
+  <div class="wrap nav-row">
+    <a class="brand" href="#top" aria-label="vaultdrive">
+      <img src="favicon.svg" width="32" height="32" alt="">
+      <span>vaultdrive</span>
+    </a>
+    <nav class="nav-links" id="nav-links" aria-label="Sections">
+      <a href="#security" data-i18n="nav.security">Security</a>
+      <a href="#admin" data-i18n="nav.admin">Administration</a>
+      <a href="#workspace" data-i18n="nav.workspace">Workspace</a>
+      <a href="#deploy" data-i18n="nav.deploy">Deployment</a>
+      <a href="#faq" data-i18n="nav.faq">FAQ</a>
+    </nav>
+    <div class="nav-actions">
+      <button class="icon-btn" id="lang-toggle" type="button" lang="ar" aria-label="العربية">ع</button>
+      <button class="icon-btn" id="theme-toggle" type="button" data-i18n-aria="theme" aria-label="Switch between light and dark">
+        <svg class="ic show-light"><use href="#i-moon"/></svg>
+        <svg class="ic show-dark"><use href="#i-sun"/></svg>
+      </button>
+      <a class="btn btn-ghost hide-sm" id="signin" href="#" data-i18n="signin">Sign in</a>
+      <a class="btn btn-primary hide-xs" href="#demo" data-i18n="cta.demo">Request a demo</a>
+      <button class="icon-btn show-md" id="menu-toggle" type="button" aria-expanded="false" aria-controls="nav-links" data-i18n-aria="menu" aria-label="Menu">
+        <svg class="ic"><use href="#i-menu"/></svg>
+      </button>
+    </div>
+  </div>
+</header>
+
+<main id="main">
+
+<section class="hero">
+  <div class="wrap hero-grid">
+    <div class="hero-copy">
+      <p class="pill"><span class="dot"></span><span data-i18n="hero.badge">Early access for organizations</span></p>
+      <h1 data-i18n="hero.title">The encrypted drive your organization runs itself</h1>
+      <p class="lead" data-i18n="hero.lead">Files, documents, spreadsheets and calendars for your whole company, end-to-end encrypted and on servers you control. Your identity provider signs people in, your policies decide who sees what, and the server only ever stores ciphertext.</p>
+      <div class="hero-ctas">
+        <a class="btn btn-primary btn-lg" href="#demo"><span data-i18n="cta.demo">Request a demo</span><svg class="ic flip-rtl"><use href="#i-arrow"/></svg></a>
+        <a class="btn btn-ghost btn-lg" href="#deploy" data-i18n="cta.deploy">See how it's deployed</a>
+      </div>
+      <ul class="hero-points">
+        <li><svg class="ic"><use href="#i-check"/></svg><span data-i18n="hero.p1">Zero-knowledge: no one at the server can read your files</span></li>
+        <li><svg class="ic"><use href="#i-check"/></svg><span data-i18n="hero.p2">Single sign-on and SCIM with your own identity provider</span></li>
+        <li><svg class="ic"><use href="#i-check"/></svg><span data-i18n="hero.p3">Every organization isolated from every other by default</span></li>
+      </ul>
+    </div>
+
+    <div class="hero-visual" aria-hidden="true">
+      <div class="glow"></div>
+      <div class="panel panel-main">
+        <div class="panel-head">
+          <span class="org-badge">AC</span>
+          <div>
+            <strong>Acme Holding</strong>
+            <small data-i18n="mock.sub">Organization policy</small>
+          </div>
+          <span class="tag tag-ok" data-i18n="mock.live">Enforced</span>
+        </div>
+        <ul class="policy">
+          <li><svg class="ic"><use href="#i-id"/></svg><span data-i18n="mock.sso">Require single sign-on</span><span class="switch on"></span></li>
+          <li><svg class="ic"><use href="#i-user-plus"/></svg><span data-i18n="mock.scim">SCIM provisioning</span><span class="switch on"></span></li>
+          <li><svg class="ic"><use href="#i-share"/></svg><span data-i18n="mock.ext">External sharing</span><span class="select" data-i18n="mock.extv">Linked organizations</span></li>
+          <li><svg class="ic"><use href="#i-drop"/></svg><span data-i18n="mock.wm">Watermark on view</span><span class="switch on"></span></li>
+          <li><svg class="ic"><use href="#i-link"/></svg><span data-i18n="mock.links">Public links need an email code</span><span class="switch on"></span></li>
+        </ul>
+        <div class="seats">
+          <div class="seats-row"><span data-i18n="mock.pool">Storage pool</span><span>3.1 / 5 TB</span></div>
+          <div class="bar"><span class="bar-62"></span></div>
+        </div>
+      </div>
+      <div class="panel panel-float panel-audit">
+        <div class="audit-head"><svg class="ic"><use href="#i-list"/></svg><strong data-i18n="mock.audit">Audit log</strong></div>
+        <div class="audit-row"><span class="a-dot ok"></span><span data-i18n="mock.a1">User provisioned by the identity provider</span></div>
+        <div class="audit-row"><span class="a-dot warn"></span><span data-i18n="mock.a2">Share outside the organization refused</span></div>
+        <div class="audit-row"><span class="a-dot"></span><span data-i18n="mock.a3">File viewed with watermark</span></div>
+      </div>
+      <div class="panel panel-float panel-cipher">
+        <svg class="ic"><use href="#i-lock"/></svg>
+        <div>
+          <small data-i18n="mock.stored">What the server stores</small>
+          <code>wcBMA8x1…Q7f2Rk9=</code>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section class="strip">
+  <div class="wrap strip-row">
+    <p data-i18n="strip.lead">Built on open standards and the open-source Proton Drive apps</p>
+    <ul>
+      <li>OpenPGP</li>
+      <li>SRP</li>
+      <li>OpenID Connect</li>
+      <li>SCIM 2.0</li>
+      <li>SQLite · PostgreSQL</li>
+      <li data-i18n="strip.s3">S3-compatible storage</li>
+    </ul>
+  </div>
+</section>
+
+<section class="section" id="security">
+  <div class="wrap">
+    <div class="section-head">
+      <p class="eyebrow" data-i18n="sec.eyebrow">Security and data sovereignty</p>
+      <h2 data-i18n="sec.title">Your keys, your servers, your jurisdiction</h2>
+      <p data-i18n="sec.lead">Encryption happens on each person's device before anything is uploaded. Whoever runs the server, your IT team or a hosting partner, holds only ciphertext and cannot hand over what it cannot read.</p>
+    </div>
+    <div class="cards cards-4">
+      <article class="card">
+        <span class="card-ic"><svg class="ic"><use href="#i-lock"/></svg></span>
+        <h3 data-i18n="sec.c1t">End-to-end encrypted</h3>
+        <p data-i18n="sec.c1">File contents, names, keys, passphrases and attributes are encrypted with OpenPGP in the browser or app. Sign-in uses SRP, so the server never sees a password either.</p>
+      </article>
+      <article class="card">
+        <span class="card-ic"><svg class="ic"><use href="#i-server"/></svg></span>
+        <h3 data-i18n="sec.c2t">Runs where you decide</h3>
+        <p data-i18n="sec.c2">Your data center, your private cloud, your country. The database and the encrypted blocks live on storage you choose: local disk or any S3-compatible store.</p>
+      </article>
+      <article class="card">
+        <span class="card-ic"><svg class="ic"><use href="#i-walls"/></svg></span>
+        <h3 data-i18n="sec.c3t">Isolated organizations</h3>
+        <p data-i18n="sec.c3">People in one organization cannot find or invite people in another unless both sides link up. Outsiders join as view-only guests with no storage and no sharing.</p>
+      </article>
+      <article class="card">
+        <span class="card-ic"><svg class="ic"><use href="#i-key"/></svg></span>
+        <h3 data-i18n="sec.c4t">Strong accounts</h3>
+        <p data-i18n="sec.c4">Two-factor sign-in with an app or a security key, which administrators can require, a recovery phrase, lockout after repeated failed sign-ins, and sessions that expire. Each new browser of a single sign-on user is approved before it can unlock keys.</p>
+      </article>
+    </div>
+
+    <div class="flow" aria-label="How a file travels">
+      <div class="flow-step">
+        <span class="flow-n">1</span>
+        <h4 data-i18n="flow.1t">Encrypted on the device</h4>
+        <p data-i18n="flow.1">A colleague drops a contract into a shared folder. Their browser encrypts it with keys only your people hold.</p>
+      </div>
+      <svg class="ic flow-arrow flip-rtl" aria-hidden="true"><use href="#i-arrow"/></svg>
+      <div class="flow-step flow-mid">
+        <span class="flow-n">2</span>
+        <h4 data-i18n="flow.2t">Stored as ciphertext</h4>
+        <p data-i18n="flow.2">Your server keeps encrypted blocks and encrypted names. A stolen disk or a curious administrator sees noise.</p>
+      </div>
+      <svg class="ic flow-arrow flip-rtl" aria-hidden="true"><use href="#i-arrow"/></svg>
+      <div class="flow-step">
+        <span class="flow-n">3</span>
+        <h4 data-i18n="flow.3t">Decrypted by the right people</h4>
+        <p data-i18n="flow.3">Only the people it is shared with can open it, and your watermark and audit policies follow the file.</p>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section class="section section-alt" id="admin">
+  <div class="wrap">
+    <div class="section-head">
+      <p class="eyebrow" data-i18n="adm.eyebrow">For administrators</p>
+      <h2 data-i18n="adm.title">Control without access to the content</h2>
+      <p data-i18n="adm.lead">Administrators set the rules for the whole organization: who can sign in, who can share with whom, and what gets recorded. They do all of it without ever being able to read anyone's files.</p>
+    </div>
+    <div class="feature-grid">
+      <div class="feature"><svg class="ic"><use href="#i-id"/></svg><div><h3 data-i18n="adm.f1t">Single sign-on</h3><p data-i18n="adm.f1">Sign people in through your identity provider over OpenID Connect, and require it for everyone on your domain. The owner keeps a way in if the provider is down.</p></div></div>
+      <div class="feature"><svg class="ic"><use href="#i-user-plus"/></svg><div><h3 data-i18n="adm.f2t">SCIM provisioning</h3><p data-i18n="adm.f2">Let Okta, Microsoft Entra ID or another SCIM 2.0 directory assign and deactivate people. Deactivating someone ends their sessions at once.</p></div></div>
+      <div class="feature"><svg class="ic"><use href="#i-share"/></svg><div><h3 data-i18n="adm.f3t">Sharing policy</h3><p data-i18n="adm.f3">Allow sharing with guests and linked organizations, with linked organizations only, or with nobody outside. Every refused attempt is logged.</p></div></div>
+      <div class="feature"><svg class="ic"><use href="#i-drop"/></svg><div><h3 data-i18n="adm.f4t">Watermarks and view reports</h3><p data-i18n="adm.f4">Stamp the viewer's name, time and address across files, documents and downloads, and record each view, download and print.</p></div></div>
+      <div class="feature"><svg class="ic"><use href="#i-list"/></svg><div><h3 data-i18n="adm.f5t">Audit log</h3><p data-i18n="adm.f5">See sign-ins, membership and role changes, provisioning, policy changes and refused shares for your organization in one place, and export it.</p></div></div>
+      <div class="feature"><svg class="ic"><use href="#i-link"/></svg><div><h3 data-i18n="adm.f6t">Public link controls</h3><p data-i18n="adm.f6">Limit a link to named email addresses that must enter a code sent to them, and give links a password and an expiry date.</p></div></div>
+      <div class="feature"><svg class="ic"><use href="#i-folder"/></svg><div><h3 data-i18n="adm.f7t">Shared drives</h3><p data-i18n="adm.f7">Team drives owned by the organization, not by whoever created them, with their own storage allowance.</p></div></div>
+      <div class="feature"><svg class="ic"><use href="#i-globe"/></svg><div><h3 data-i18n="adm.f8t">Your own domain</h3><p data-i18n="adm.f8">Serve the apps on your company's domain, such as drive.yourcompany.com, with certificates issued automatically.</p></div></div>
+      <div class="feature"><svg class="ic"><use href="#i-gauge"/></svg><div><h3 data-i18n="adm.f9t">Seats and storage pools</h3><p data-i18n="adm.f9">Divide the organization's storage between members, invite or remove people, and manage roles from one console.</p></div></div>
+    </div>
+  </div>
+</section>
+
+<section class="section" id="workspace">
+  <div class="wrap">
+    <div class="section-head">
+      <p class="eyebrow" data-i18n="ws.eyebrow">One encrypted workspace</p>
+      <h2 data-i18n="ws.title">Everything your teams work on, in one place</h2>
+      <p data-i18n="ws.lead">People get familiar apps on the web, and their colleagues show up as contacts and teams. Nothing they create leaves the encryption.</p>
+    </div>
+    <div class="cards cards-3">
+      <article class="card card-soft"><span class="card-ic"><svg class="ic"><use href="#i-folder"/></svg></span><h3 data-i18n="ws.c1t">Drive and photos</h3><p data-i18n="ws.c1">Folders, version history, trash, Recent and Favorites, and photo albums, with sharing to people and teams.</p></article>
+      <article class="card card-soft"><span class="card-ic"><svg class="ic"><use href="#i-doc"/></svg></span><h3 data-i18n="ws.c2t">Documents in real time</h3><p data-i18n="ws.c2">Write together with live cursors and comments, encrypted end to end.</p></article>
+      <article class="card card-soft"><span class="card-ic"><svg class="ic"><use href="#i-grid"/></svg></span><h3 data-i18n="ws.c3t">Word, Excel and PowerPoint files</h3><p data-i18n="ws.c3">Open and co-edit .docx, .xlsx and .pptx in an office editor that runs entirely in the browser, so the server never sees the file.</p></article>
+      <article class="card card-soft"><span class="card-ic"><svg class="ic"><use href="#i-cal"/></svg></span><h3 data-i18n="ws.c4t">Calendar</h3><p data-i18n="ws.c4">Encrypted calendars and events that sync across the apps.</p></article>
+      <article class="card card-soft"><span class="card-ic"><svg class="ic"><use href="#i-pulse"/></svg></span><h3 data-i18n="ws.c5t">Activity</h3><p data-i18n="ws.c5">A feed of what changed in the folders you share, with email digests.</p></article>
+      <article class="card card-soft"><span class="card-ic"><svg class="ic"><use href="#i-move"/></svg></span><h3 data-i18n="ws.c6t">Move in from Nextcloud</h3><p data-i18n="ws.c6">People bring their files and shares over at their first sign-in. Everything is encrypted in their browser on the way.</p></article>
+    </div>
+    <p class="note"><svg class="ic"><use href="#i-lang"/></svg><span data-i18n="ws.lang">Arabic and English interfaces, with full right-to-left layout.</span></p>
+  </div>
+</section>
+
+<section class="section section-alt" id="deploy">
+  <div class="wrap">
+    <div class="section-head">
+      <p class="eyebrow" data-i18n="dep.eyebrow">Deployment</p>
+      <h2 data-i18n="dep.title">Deploy it on infrastructure you trust</h2>
+      <p data-i18n="dep.lead">vaultdrive is one server program and a set of web apps. It runs on a single Linux machine to start and grows with your organization.</p>
+    </div>
+    <div class="cards cards-3 deploy">
+      <article class="card">
+        <div class="card-top"><span class="card-ic"><svg class="ic"><use href="#i-server"/></svg></span><span class="tag tag-ok" data-i18n="tag.ready">Available</span></div>
+        <h3 data-i18n="dep.c1t">Your data center</h3>
+        <p data-i18n="dep.c1">Run it on your own hardware with Docker Compose. Caddy issues TLS certificates, the database schema upgrades itself after a backup copy, and backups are one command.</p>
+      </article>
+      <article class="card">
+        <div class="card-top"><span class="card-ic"><svg class="ic"><use href="#i-cloud"/></svg></span><span class="tag tag-ok" data-i18n="tag.ready">Available</span></div>
+        <h3 data-i18n="dep.c2t">Your private cloud</h3>
+        <p data-i18n="dep.c2">Any Linux virtual machine in the region you choose, with PostgreSQL and S3-compatible storage, and Prometheus and Grafana for monitoring and alerts.</p>
+      </article>
+      <article class="card">
+        <div class="card-top"><span class="card-ic"><svg class="ic"><use href="#i-air"/></svg></span><span class="tag tag-soon" data-i18n="tag.soon">Coming</span></div>
+        <h3 data-i18n="dep.c3t">Offline and on-premises installer</h3>
+        <p data-i18n="dep.c3">A guided installer for networks with no internet access, with signed releases you can verify before you install.</p>
+      </article>
+    </div>
+  </div>
+</section>
+
+<section class="section" id="status">
+  <div class="wrap">
+    <div class="section-head">
+      <p class="eyebrow" data-i18n="st.eyebrow">Where things stand</p>
+      <h2 data-i18n="st.title">Clear about what is ready and what is next</h2>
+      <p data-i18n="st.lead">vaultdrive is in early access. Here is what organizations can use today and what we are building now.</p>
+    </div>
+    <div class="status-grid">
+      <div class="status-col">
+        <h3><span class="tag tag-ok" data-i18n="tag.ready">Available</span></h3>
+        <ul class="ticks">
+          <li data-i18n="st.r1">End-to-end encrypted Drive, Docs, office files, photos and Calendar on the web</li>
+          <li data-i18n="st.r2">Organizations, isolation, guests and linked organizations</li>
+          <li data-i18n="st.r3">Single sign-on over OpenID Connect, and SCIM 2.0 provisioning</li>
+          <li data-i18n="st.r4">Sharing policy, public link email codes, watermarks and the audit log</li>
+          <li data-i18n="st.r5">Custom domains, shared drives, storage pools</li>
+          <li data-i18n="st.r6">Self-hosting with Docker Compose, backups and monitoring</li>
+        </ul>
+      </div>
+      <div class="status-col">
+        <h3><span class="tag tag-soon" data-i18n="tag.soon">Coming</span></h3>
+        <ul class="ticks ticks-soon">
+          <li data-i18n="st.s1">Tamper-evident audit log with export</li>
+          <li data-i18n="st.s2">Post-quantum encryption keys for every new account</li>
+          <li data-i18n="st.s3">Offline installer and signed releases</li>
+          <li data-i18n="st.s4">Seat licensing for organizations</li>
+          <li data-i18n="st.s5">Compliance documentation pack</li>
+          <li data-i18n="st.s6">Desktop and mobile apps verified end to end</li>
+        </ul>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section class="section section-alt" id="faq">
+  <div class="wrap narrow">
+    <div class="section-head">
+      <p class="eyebrow" data-i18n="faq.eyebrow">Questions</p>
+      <h2 data-i18n="faq.title">What security teams ask us</h2>
+    </div>
+    <div class="faq">
+      <details>
+        <summary data-i18n="faq.q1">Can the people who run the server read our files?</summary>
+        <p data-i18n="faq.a1">No. Files, file names and the keys that open them are encrypted on your people's devices, and passwords never reach the server. An administrator can manage accounts, storage and policies, but holds no key that opens content.</p>
+      </details>
+      <details>
+        <summary data-i18n="faq.q2">Can we use our existing identity provider?</summary>
+        <p data-i18n="faq.a2">Yes. Any provider that supports OpenID Connect works; we test against Keycloak. With SCIM 2.0, your directory decides who has an account, and removing someone there suspends them here at once.</p>
+      </details>
+      <details>
+        <summary data-i18n="faq.q3">How do single sign-on and end-to-end encryption work together?</summary>
+        <p data-i18n="faq.a3">A single sign-on user has no password to unlock their keys, so each of their browsers holds a device secret. A new browser is approved from one they already use, by an administrator, or with a backup password. The server never sees that secret.</p>
+      </details>
+      <details>
+        <summary data-i18n="faq.q4">What stops our data from reaching another organization?</summary>
+        <p data-i18n="faq.a4">Organizations are isolated by default. People outside yours cannot look your people up or invite them directly, and you decide whether anyone outside can receive shares at all.</p>
+      </details>
+      <details>
+        <summary data-i18n="faq.q5">Is vaultdrive certified?</summary>
+        <p data-i18n="faq.a5">Not yet. We are preparing compliance documentation and will say exactly what is covered when it is ready. Because you host it, the data stays in the location and under the controls you already certify.</p>
+      </details>
+      <details>
+        <summary data-i18n="faq.q6">Is vaultdrive part of Proton?</summary>
+        <p data-i18n="faq.a6">No. vaultdrive is an independent server that speaks the API of Proton's open-source Drive apps. It is not affiliated with or endorsed by Proton AG.</p>
+      </details>
+    </div>
+  </div>
+</section>
+
+<section class="section cta" id="demo">
+  <div class="wrap cta-grid">
+    <div class="cta-copy">
+      <h2 data-i18n="demo.title">See vaultdrive with your own policies</h2>
+      <p data-i18n="demo.lead">Tell us about your organization. We will walk your team through the admin console, single sign-on and deployment on your infrastructure.</p>
+      <ul class="ticks ticks-light">
+        <li data-i18n="demo.p1">A walkthrough for your IT and security teams</li>
+        <li data-i18n="demo.p2">A test organization to try with your identity provider</li>
+        <li data-i18n="demo.p3">A deployment plan that fits your network</li>
+      </ul>
+    </div>
+    <form class="demo-form" id="demo-form" novalidate>
+      <div class="row2">
+        <label><span data-i18n="f.name">Full name</span><input name="name" autocomplete="name" required></label>
+        <label><span data-i18n="f.email">Work email</span><input name="email" type="email" autocomplete="email" required></label>
+      </div>
+      <div class="row2">
+        <label><span data-i18n="f.org">Organization</span><input name="org" autocomplete="organization" required></label>
+        <label><span data-i18n="f.size">Number of people</span>
+          <select name="size">
+            <option value="1-50" data-i18n="f.size1">1 to 50</option>
+            <option value="51-250" data-i18n="f.size2">51 to 250</option>
+            <option value="251-1000" data-i18n="f.size3">251 to 1,000</option>
+            <option value="1000+" data-i18n="f.size4">More than 1,000</option>
+          </select>
+        </label>
+      </div>
+      <label><span data-i18n="f.deploy">Where would you run it?</span>
+        <select name="deploy">
+          <option value="data center" data-i18n="f.d1">Our data center</option>
+          <option value="private cloud" data-i18n="f.d2">Our private cloud</option>
+          <option value="offline" data-i18n="f.d3">An offline network</option>
+          <option value="not sure" data-i18n="f.d4">Not sure yet</option>
+        </select>
+      </label>
+      <label><span data-i18n="f.msg">What should we know?</span><textarea name="message" rows="3"></textarea></label>
+      <button class="btn btn-primary btn-lg btn-block" type="submit" data-i18n="cta.demo">Request a demo</button>
+      <p class="form-note" id="form-note" data-i18n="f.note">This opens an email to our team with your details. Nothing is sent until you press Send.</p>
+    </form>
+  </div>
+</section>
+
+</main>
+
+<footer class="footer">
+  <div class="wrap footer-row">
+    <div class="brand"><img src="favicon.svg" width="26" height="26" alt=""><span>vaultdrive</span></div>
+    <p data-i18n="foot.disclaimer">vaultdrive is an independent project. It is not affiliated with or endorsed by Proton AG.</p>
+    <nav aria-label="Footer">
+      <a href="#security" data-i18n="nav.security">Security</a>
+      <a href="#admin" data-i18n="nav.admin">Administration</a>
+      <a href="#deploy" data-i18n="nav.deploy">Deployment</a>
+      <a href="#demo" data-i18n="nav.contact">Contact</a>
+    </nav>
+  </div>
+</footer>
+</body>
+</html>

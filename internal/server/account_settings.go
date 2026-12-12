@@ -23,6 +23,7 @@ func (s *Server) accountRoutes() {
 	s.accountMiscRoutes()
 	s.account2FARoutes()
 	s.accountRecoveryRoutes()
+	s.registerRecoveryEmailVerify()
 	s.accountLogRoutes()
 }
 
@@ -77,6 +78,14 @@ func (s *Server) loadSettings(userID string) (J, error) {
 	tf, err := s.twoFactorSettings(userID)
 	if err != nil {
 		return nil, err
+	}
+	// No password reset by email or text message: a stored Reset of 1 from
+	// an older version is reported as 0, so the clients don't count the
+	// recovery email as a way back into the account (updateEmailReset).
+	for _, k := range []string{"Email", "Phone"} {
+		if m, ok := out[k].(map[string]any); ok {
+			m["Reset"] = 0
+		}
 	}
 	out["2FA"] = tf
 	if e, ok := tf["Enabled"].(int); ok {
@@ -219,12 +228,12 @@ func (s *Server) accountSettingsRoutes() {
 	})
 	s.handle("PUT /core/v4/settings/email", true, s.updateRecoveryEmail)
 	s.handle("PUT /core/v4/settings/email/notify", true, s.updateEmailFlag("Notify"))
-	s.handle("PUT /core/v4/settings/email/reset", true, s.updateEmailFlag("Reset"))
+	s.handle("PUT /core/v4/settings/email/reset", true, s.updateEmailReset)
 	s.handle("PUT /core/v4/settings/username", true, s.updateUsername)
 }
 
-// The recovery email is stored but no mail is ever sent: there is no mail
-// service, so it is always reported unverified.
+// The recovery email is stored unverified; the link from POST
+// core/v4/verify/send verifies it (account_recovery_email_verify.go).
 func (s *Server) updateRecoveryEmail(c *ctx) (J, error) {
 	var req struct {
 		srpProof
@@ -279,6 +288,34 @@ func (s *Server) updateEmailFlag(field string) handler {
 	}
 }
 
+// updateEmailReset is "Allow recovery by email". The server has no password
+// reset by email (recoveryMethods offers the recovery phrase only), so it
+// can only be turned off.
+func (s *Server) updateEmailReset(c *ctx) (J, error) {
+	var req J
+	if err := c.body(&req); err != nil {
+		return nil, err
+	}
+	switch req["Reset"] {
+	case float64(0):
+	case float64(1):
+		return nil, errf(http.StatusUnprocessableEntity, codeNotAllowed,
+			"This server cannot reset a password by email. Use your recovery phrase instead.")
+	default:
+		return nil, errBadInput
+	}
+	cur, err := s.loadSettings(c.userID)
+	if err != nil {
+		return nil, err
+	}
+	email, _ := cur["Email"].(map[string]any)
+	if email == nil {
+		email = J{}
+	}
+	email["Reset"] = 0
+	return s.saveSetting(c.userID, "Email", email)
+}
+
 // updateUsername gives an account that signed up with an external email
 // address a username. Accounts that already have one cannot change it.
 func (s *Server) updateUsername(c *ctx) (J, error) {
@@ -315,9 +352,6 @@ func (s *Server) updateUsername(c *ctx) (J, error) {
 func (s *Server) accountKeyRoutes() {
 	s.handle("GET /core/v4/keys", true, s.getPublicKeysLegacy)
 	s.handle("POST /core/v4/keys/address", true, s.createAddressKey)
-	s.handle("GET /core/v4/keys/signedkeylists", true, func(c *ctx) (J, error) {
-		return J{"SignedKeyLists": []any{}}, nil
-	})
 	s.handle("GET /core/v4/addresses/{id}", true, func(c *ctx) (J, error) {
 		return s.addressByID(c, c.r.PathValue("id"))
 	})
@@ -330,7 +364,7 @@ func (s *Server) getPublicKeysLegacy(c *ctx) (J, error) {
 	if err != nil {
 		return nil, err
 	}
-	return J{"RecipientType": 1, "MIMEType": "text/html", "Keys": all["Address"].(J)["Keys"], "SignedKeyList": nil}, nil
+	return J{"RecipientType": 1, "MIMEType": "text/html", "Keys": all["Address"].(J)["Keys"], "SignedKeyList": all["Address"].(J)["SignedKeyList"]}, nil
 }
 
 // createAddressKey adds a key to one of the user's addresses. The first key
@@ -362,8 +396,10 @@ func (s *Server) createAddressKey(c *ctx) (J, error) {
 	var id string
 	err := s.st.TxContext(c.Context(), func(tx *sql.Tx) error {
 		var err error
-		id, err = s.insertAddressKey(tx, c.userID, req)
-		return err
+		if id, err = s.insertAddressKey(tx, c.userID, req); err != nil {
+			return err
+		}
+		return s.recordSKL(tx, req.AddressID, req.SignedKeyList)
 	})
 	if err != nil {
 		return nil, err

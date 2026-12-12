@@ -193,3 +193,26 @@ func TestOrganizationAuditLogNamesEveryChange(t *testing.T) {
 		}
 	}
 }
+
+// The Activity monitor shows the detail of an event about a user as that
+// user's address, so searching the log for that address, or part of it,
+// finds the event, not only searching for the user's internal ID.
+func TestOrganizationAuditLogSearchesShownDetail(t *testing.T) {
+	alice, _, _, _, _, _ := newOrgWithMembers(t)
+	alice.bootstrap()
+	alice.ok("PUT", "/core/v4/members/m-carol/quota", J{"MaxSpace": 1 << 19})
+	alice.ok("PUT", "/core/v4/members/m-bob/quota", J{"MaxSpace": 1 << 19})
+	search := func(q string) []any {
+		t.Helper()
+		return alice.ok("GET", "/account/organization/events/organization?Search="+url.QueryEscape(q), nil)["Items"].([]any)
+	}
+	for q, want := range map[string]int{"carol": 1, "CAROL@": 1, "carol@example.test": 1, "example.test": 2, "m-carol": 1, "nobody": 0, "%": 0} {
+		got := search(q)
+		if len(got) != want {
+			t.Fatalf("Search=%s: %d events, want %d: %v", q, len(got), want, got)
+		}
+		if want == 1 && got[0].(J)["EventDetail"] != "carol@example.test" {
+			t.Fatalf("Search=%s found %v", q, got[0])
+		}
+	}
+}
