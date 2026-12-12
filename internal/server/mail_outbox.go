@@ -64,6 +64,8 @@ const (
 	mailCalendar       = "calendar_invitation"
 	mailCalendarShare  = "calendar_share_invitation"
 	mailLinkCode       = "public_link_code"
+	mailDeviceAdmin    = "device_admin_reset"
+	mailAdminSignIn    = "admin_sign_in_as_member"
 	mailForgotUsername = "forgot_username"
 )
 
@@ -90,6 +92,28 @@ func (s *Server) enqueueMail(ctx context.Context, kind, to, subject, body string
 	err := s.st.DB.QueryRowContext(ctx, `INSERT INTO mail_outbox(kind,recipient,subject,body,next_try,created) VALUES(?,?,?,?,?,?) RETURNING id`,
 		kind, to, subject, body, now, now).Scan(&id)
 	return id, err
+}
+
+// enqueueMailTx stores a message in tx, so that it is sent if and only if
+// the change it announces is committed. Deliver the returned IDs after the
+// commit (deliverSoon); the worker sends them otherwise.
+func (s *Server) enqueueMailTx(tx *sql.Tx, kind, to, subject, body string) (int64, error) {
+	now := s.now().Unix()
+	var id int64
+	err := tx.QueryRow(`INSERT INTO mail_outbox(kind,recipient,subject,body,next_try,created) VALUES(?,?,?,?,?,?) RETURNING id`,
+		kind, to, subject, body, now, now).Scan(&id)
+	return id, err
+}
+
+// deliverSoon sends stored messages in the background.
+func (s *Server) deliverSoon(ids []int64) {
+	for _, id := range ids {
+		go func() {
+			if _, err := s.deliverMail(context.Background(), id); err != nil {
+				s.log.Error("mail outbox", "id", id, "err", err)
+			}
+		}()
+	}
 }
 
 // enqueueRawMail stores a complete message (headers and MIME body) for the

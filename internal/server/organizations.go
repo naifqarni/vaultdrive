@@ -306,7 +306,9 @@ func (s *Server) organizationJSON(q querier, userID string) (J, error) {
 		"ID": m.id, "Name": name, "DisplayName": name, "PlanName": p.Name, "VPNPlanName": nil,
 		"TwoFactorRequired": twoFA, "TwoFactorGracePeriod": twoFAGrace, "Theme": nil, "ToMigrate": 0, "BrokenSKL": 0, "Email": nil,
 		"MaxDomains": planMaxDomains, "MaxAddresses": planMaxAddresses, "MaxCalendars": planMaxCalendars,
-		"MaxSpace": p.OrgMaxSpace, "MaxMembers": p.MaxMembers, "MaxAI": 0, "MaxVPN": planMaxVPN * p.MaxMembers,
+		"MaxSpace": p.OrgMaxSpace, "MaxMembers": p.MaxMembers, "MaxAI": 0,
+		// No VPN here: 0 keeps the Users page from listing VPN connections.
+		"MaxVPN":  0,
 		"MaxLumo": 0, "MaxMeet": 0, "MaxWallets": 0, "MaxSubWallets": 0, "MaxDedicatedIPs": 0,
 		"UsedDomains": 1, "UsedAddresses": addresses, "UsedCalendars": 0, "UsedSpace": used, "UsedMembers": members,
 		"UsedAI": 0, "UsedLumo": 0, "UsedMeet": 0, "UsedVPN": 0, "AssignedSpace": assigned,

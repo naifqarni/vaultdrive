@@ -389,7 +389,7 @@ func TestOurSingleSignOn(t *testing.T) {
 	pw, _ := res["TemporaryPassword"].(string)
 	if res["Realm"] != "acme-holding" || res["Issuer"] != kc.URL+"/realms/acme-holding" || res["AdminEmail"] != "dana@acme.test" ||
 		len(pw) < 12 || res["TwoFactor"] != true || res["RequireSingleSignOn"] != true ||
-		res["ConsoleURL"] != kc.URL+"/admin/acme-holding/console/" {
+		res["ConsoleURL"] != nil {
 		t.Fatalf("created: %v", res)
 	}
 	rm := kc.realms["acme-holding"]
@@ -419,8 +419,10 @@ func TestOurSingleSignOn(t *testing.T) {
 		t.Fatalf("users: %v", rm.users)
 	}
 	for _, u := range rm.users {
-		if u.Email != "dana@acme.test" || u.password != pw || !u.temporary || !u.EmailVerified || len(u.roles) != 1 {
-			t.Fatalf("realm administrator: %+v", u)
+		// A user of the realm, not its administrator: the operator's team
+		// runs the realm.
+		if u.Email != "dana@acme.test" || u.password != pw || !u.temporary || !u.EmailVerified || len(u.roles) != 0 {
+			t.Fatalf("realm's first user: %+v", u)
 		}
 	}
 	sso := admin.ok("GET", "/api/organizations/"+orgID+"/sso", nil)["SSO"].(J)
@@ -436,7 +438,6 @@ func TestOurSingleSignOn(t *testing.T) {
 	// Another organization cannot take the realm name or the domain.
 	other := admin.ok("POST", "/api/organizations", J{"Name": "Other", "AdminEmail": "olga@acme2.test", "Invite": false})["ID"].(string)
 	admin.want(409, "POST", "/api/organizations/"+other+"/realm", J{"EmailDomain": "acme2.test", "Realm": "acme-holding"})
-
 	// Two-factor for new users can be turned off and on.
 	if got := admin.ok("PUT", path, J{"TwoFactor": false})["Realm"].(J); got["TwoFactor"] != false || rm.twoFactor {
 		t.Fatalf("two-factor off: %v", got)
@@ -450,7 +451,13 @@ func TestOurSingleSignOn(t *testing.T) {
 		t.Fatalf("reset: %v", again)
 	}
 	if added := admin.ok("POST", path+"/admin", J{"Email": "it@acme.test", "Name": "IT Desk"}); added["Created"] != true || len(rm.users) != 2 {
-		t.Fatalf("new administrator: %v", added)
+		t.Fatalf("new user: %v", added)
+	}
+	// No customer is ever made an administrator of the realm.
+	for _, u := range rm.users {
+		if len(u.roles) != 0 {
+			t.Fatalf("a realm administrator: %+v", u)
+		}
 	}
 	admin.want(400, "POST", path+"/admin", J{"Email": "it@elsewhere.test"})
 

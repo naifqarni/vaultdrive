@@ -3,6 +3,7 @@ package server_test
 import (
 	"crypto/rand"
 	"encoding/base64"
+	"strings"
 	"testing"
 
 	"github.com/ProtonMail/gopenpgp/v2/crypto"
@@ -15,7 +16,12 @@ import (
 // marked as an account that signs in through an identity provider.
 func newSSOAlice(t *testing.T) (*client, *store.Store) {
 	t.Helper()
-	alice, st := newAliceWith(t, server.Config{})
+	return newSSOAliceWith(t, server.Config{})
+}
+
+func newSSOAliceWith(t *testing.T, cfg server.Config) (*client, *store.Store) {
+	t.Helper()
+	alice, st := newAliceWith(t, cfg)
 	aliceKey, err := alice.unlockUserKey("correct horse")
 	if err != nil {
 		t.Fatal(err)
@@ -156,14 +162,15 @@ func TestAuthDeviceActivatedByAnotherDevice(t *testing.T) {
 // An administrator lets a member's device in by locking the member's keys
 // under a new passphrase; the member then chooses a new backup password.
 func TestAuthDeviceApprovedByAdmin(t *testing.T) {
-	alice, st := newSSOAlice(t)
+	mails := make(fakeMailer, 4)
+	alice, st := newSSOAliceWith(t, server.Config{Mailer: mails, Domain: "vault.test", BrandName: "Vault"})
 	memberID := alice.ok("GET", "/core/v4/members/me", nil)["Member"].(J)["ID"].(string)
 	user := alice.ok("GET", "/core/v4/users", nil)["User"].(J)
 	keyID := user["Keys"].([]any)[0].(J)["ID"].(string)
 
 	// The new browser asks an administrator.
 	browser := anotherSession(t, st, alice)
-	dev := browser.ok("POST", "/auth/v4/devices", J{"Name": "Edge, Windows", "ActivationToken": "pgp-message", "ConfirmationCodeVersion": 1})["AuthDevice"].(J)
+	dev := browser.ok("POST", "/auth/v4/devices", J{"Name": "Edge, \u202eWindows\r\nBcc: x\"", "ActivationToken": "pgp-message", "ConfirmationCodeVersion": 1})["AuthDevice"].(J)
 	id, token := dev["ID"].(string), dev["DeviceToken"].(string)
 	if p := alice.ok("GET", "/core/v4/members/devices/pending", nil)["MemberAuthDevices"].([]any); len(p) != 0 {
 		t.Fatalf("pending before asking: %v", p)
@@ -190,7 +197,37 @@ func TestAuthDeviceApprovedByAdmin(t *testing.T) {
 	alice.refused("POST", "/core/v4/members/"+memberID+"/devices/reset", J{"AuthDeviceID": id, "EncryptedSecret": "x", "UserKeys": []J{}}, 422, 2000)
 	alice.refused("POST", "/core/v4/members/"+memberID+"/devices/reset", merge(reset, J{"AuthDeviceID": "nope"}), 422, 10300)
 	alice.refused("POST", "/core/v4/members/nope/devices/reset", reset, 422, 10300)
+	// An address an administrator put first, or one on the server's own
+	// domain (which receives no mail), does not keep the member from hearing
+	// of it: every outside address of the member is written to.
+	if _, err := st.DB.Exec(`INSERT INTO addresses(id,user_id,email,ord) SELECT 'extra1', id, 'admin-inbox@evil.test', 0 FROM users WHERE name='alice'`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.DB.Exec(`INSERT INTO addresses(id,user_id,email,ord) SELECT 'extra2', id, 'alice@vault.test', -1 FROM users WHERE name='alice'`); err != nil {
+		t.Fatal(err)
+	}
 	alice.ok("POST", "/core/v4/members/"+memberID+"/devices/reset", reset)
+
+	// The reset gives the device the member's keys, so it is in the audit
+	// log and the member is told by email, whoever asked for it.
+	var target string
+	if err := st.DB.QueryRow(`SELECT target FROM audit_events WHERE action='member.device_admin_reset'`).Scan(&target); err != nil || target != "id="+memberID+",device="+id {
+		t.Fatalf("audit of the reset: %q %v", target, err)
+	}
+	sentTo := map[string]bool{}
+	var m sentMail
+	for range 2 {
+		next := mails.next(t)
+		sentTo[next.to] = true
+		if next.to == "alice@example.test" {
+			m = next
+		}
+	}
+	if !sentTo["admin-inbox@evil.test"] || m.to != "alice@example.test" || !strings.Contains(m.subject, "new device") ||
+		!strings.Contains(m.body, "Device name, as the device gave it: \"Edge, Windows Bcc: x\"\n") || !strings.Contains(m.body, "an administrator of your organization") {
+		t.Fatalf("email to the member: %+v", m)
+	}
+	mails.none(t)
 
 	// The administrator's own session was not the device's, so it ended:
 	// every session but the new browser's holds the old passphrase.
@@ -242,5 +279,36 @@ func TestAuthDeviceApprovedByAdmin(t *testing.T) {
 	browser.refused("POST", "/auth/v4/devices/"+next["ID"].(string)+"/associate", J{"DeviceToken": next["DeviceToken"]}, 422, 10303)
 	if p := browser.ok("GET", "/core/v4/members/devices/pending", nil)["MemberAuthDevices"].([]any); len(p) != 0 {
 		t.Fatalf("pending after rejecting: %v", p)
+	}
+}
+
+// An administrator signing in as a member whose keys the organization
+// manages can open all of the member's files, as with letting a device in,
+// so the member is told by email too.
+func TestAdminSignInAsMemberEmailsMember(t *testing.T) {
+	mails := make(fakeMailer, 4)
+	alice, st := newAliceWith(t, server.Config{Mailer: mails, Domain: "vault.test", BrandName: "Vault"})
+	alice.ok("GET", "/core/v4/organizations", nil)
+	var orgID string
+	if err := st.DB.QueryRow(`SELECT org_id FROM org_members WHERE user_id=(SELECT id FROM users WHERE name='alice')`).Scan(&orgID); err != nil {
+		t.Fatal(err)
+	}
+	id, err := account.Create(st, account.Params{Name: "carol", Email: "carol@mail.test", Password: []byte("correct horse"), MaxSpace: 1 << 20})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.DB.Exec(`INSERT INTO org_members(id,org_id,user_id,role,private,state,created) VALUES('m-carol',?,?,1,0,1,1)`, orgID, id); err != nil {
+		t.Fatal(err)
+	}
+	alice.ok("POST", "/core/v4/members/m-carol/auth", J{})
+	m := mails.next(t)
+	if m.to != "carol@mail.test" || m.subject != "An administrator signed in to your Vault account" ||
+		!strings.Contains(m.body, "alice@example.test, an administrator") {
+		t.Fatalf("email to the member: %+v", m)
+	}
+	mails.none(t)
+	var n int
+	if err := st.DB.QueryRow(`SELECT COUNT(*) FROM audit_events WHERE action='member.admin_sign_in' AND target='id=m-carol'`).Scan(&n); err != nil || n != 1 {
+		t.Fatalf("audit of the sign-in: %d %v", n, err)
 	}
 }

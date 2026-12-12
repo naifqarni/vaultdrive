@@ -128,6 +128,7 @@ func (s *Server) passwordRefusedBySSO(q querier, userID string) (bool, error) {
 func (s *Server) ssoRoutes() {
 	s.rawRoute("GET /auth/sso/callback", s.ssoCallback)
 	s.rawRoute("GET /auth/sso/{token}", s.ssoStart)
+	s.rawRoute("GET /auth/sso/org", s.ssoOrgStart)
 	s.rawRoute("POST /auth/sso/backchannel-logout", s.ssoBackchannelLogout)
 }
 
@@ -234,9 +235,57 @@ func (s *Server) ssoFail(c *ctx, status int, msg string) {
 		`<h1 style="font-size:1.25rem">Sign-in failed</h1><p>` + esc + `</p><p>Close this tab and try again.</p>`))
 }
 
+// ssoOrgStart serves GET /api/auth/sso/org on an organization's own host:
+// its sign-in page sends the browser here, which goes straight on to the
+// organization's provider, in the same tab, without asking for an address
+// first. The answer comes back to the Account app as a redirect sign-in.
+func (s *Server) ssoOrgStart(c *ctx) {
+	org, ok := s.hostOrg(c.r)
+	var n int
+	if ok {
+		if err := c.db().QueryRowContext(c.Context(), `SELECT COUNT(*) FROM sso_providers WHERE org_id=? AND enabled=1`, org).Scan(&n); err != nil {
+			s.writeErr(c.w, c.r, err)
+			return
+		}
+	}
+	// ?check=1: does this address have one? The sign-in page asks before
+	// coming here (web/scripts/org-signin.mjs).
+	if c.r.URL.Query().Get("check") == "1" {
+		c.w.Header().Set("Content-Type", "application/json")
+		c.w.Header().Set("Cache-Control", "no-store")
+		if n > 0 {
+			c.w.Write([]byte(`{"SSO":true}`))
+		} else {
+			c.w.Write([]byte(`{"SSO":false}`))
+		}
+		return
+	}
+	if n == 0 {
+		s.ssoFail(c, http.StatusNotFound, "This organization has no company sign-in.")
+		return
+	}
+	token := newToken()
+	// No address: the provider names the person. The marker tells the
+	// callback to hand the answer back in this tab.
+	if _, err := c.db().ExecContext(c.Context(), `INSERT INTO sso_logins(challenge_hash,org_id,email,guest_uid,expires) VALUES(?,?,'',?,?)`,
+		hashToken(token), org, ssoRedirectFlow, s.now().Add(ssoLoginTTL).Unix()); err != nil {
+		s.writeErr(c.w, c.r, err)
+		return
+	}
+	s.ssoStartToken(c, token)
+}
+
+// ssoRedirectFlow marks, in sso_logins.guest_uid, a sign-in that started
+// with ssoOrgStart: there is no tab waiting for the answer.
+const ssoRedirectFlow = "redirect"
+
 // ssoStart sends the browser to the provider.
 func (s *Server) ssoStart(c *ctx) {
-	hash := hashToken(c.r.PathValue("token"))
+	s.ssoStartToken(c, c.r.PathValue("token"))
+}
+
+func (s *Server) ssoStartToken(c *ctx, challenge string) {
+	hash := hashToken(challenge)
 	var orgID, email string
 	var expires int64
 	var started sql.NullString
@@ -282,7 +331,9 @@ func (s *Server) ssoStart(c *ctx) {
 		"response_type": "code", "client_id": p.clientID, "redirect_uri": ssoRedirectURI(origin), "scope": "openid email profile",
 		"state": state, "nonce": nonce, "code_challenge": pkceChallenge(verifier), "code_challenge_method": "S256", "login_hint": email,
 	} {
-		q.Set(k, v)
+		if v != "" {
+			q.Set(k, v)
+		}
 	}
 	u.RawQuery = q.Encode()
 	c.w.Header().Set("Cache-Control", "no-store")
@@ -374,11 +425,17 @@ func (s *Server) ssoCallback(c *ctx) {
 	// The client only treats the answer as its own when it carries a UID.
 	// It is the browser's session from before the sign-in when there was
 	// one; the session itself starts with the response token.
+	c.w.Header().Set("Cache-Control", "no-store")
+	c.w.Header().Set("Referrer-Policy", "no-referrer")
+	if guest == ssoRedirectFlow {
+		// Started from the organization's sign-in page in this tab: the
+		// Account app signs in here (ExternalSSOConsumer, flow=redirect).
+		http.Redirect(c.w, c.r, origin+"/sso/login?flow=redirect#token="+url.QueryEscape(token), http.StatusFound)
+		return
+	}
 	if guest == "" {
 		guest = newToken()
 	}
-	c.w.Header().Set("Cache-Control", "no-store")
-	c.w.Header().Set("Referrer-Policy", "no-referrer")
 	http.Redirect(c.w, c.r, origin+"/sso/login#token="+url.QueryEscape(token)+"&uid="+url.QueryEscape(guest), http.StatusFound)
 }
 

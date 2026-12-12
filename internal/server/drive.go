@@ -1492,28 +1492,28 @@ const detachBlocks = `UPDATE blocks SET revision_id='', idx=-rowid WHERE `
 
 // removeOrphanBlocks deletes the stored data of blocks whose revision is gone.
 func (s *Server) removeOrphanBlocks() {
-	rows, err := s.st.SystemQ("clean-up of abandoned uploads").Query(`SELECT id FROM blocks WHERE revision_id=''`)
+	rows, err := s.st.SystemQ("clean-up of abandoned uploads").Query(`SELECT id, storage_key FROM blocks WHERE revision_id=''`)
 	if err != nil {
 		s.log.Error("list orphan blocks", "err", err)
 		return
 	}
-	var ids []string
+	var ids, keys []string
 	for rows.Next() {
-		var id string
-		if err := rows.Scan(&id); err != nil {
+		var id, key string
+		if err := rows.Scan(&id, &key); err != nil {
 			rows.Close()
 			s.log.Error("list orphan blocks", "err", err)
 			return
 		}
-		ids = append(ids, id)
+		ids, keys = append(ids, id), append(keys, blockKey(id, key))
 	}
 	rows.Close()
 	if err := rows.Err(); err != nil {
 		s.log.Error("list orphan blocks", "err", err)
 		return
 	}
-	for _, id := range ids {
-		if err := s.blocks.Delete(context.Background(), id); err != nil {
+	for i, id := range ids {
+		if err := s.blocks.Delete(context.Background(), keys[i]); err != nil {
 			s.log.Error("remove block", "id", id, "err", err)
 			continue
 		}

@@ -61,7 +61,8 @@
 #     (web/scripts/office.mjs, web/office). The editor's files are downloaded at pinned versions
 #     and checksums by web/office/install.sh into drive/assets/office.
 #   - the Account app's Single sign-on page shows the organization's OpenID Connect
-#     sign-in (web/scripts/org-sso.mjs, web/org-sso).
+#     sign-in (web/scripts/org-sso.mjs, web/org-sso). On an organization's own address the sign-in
+#     page goes straight to its company sign-in (web/scripts/org-signin.mjs).
 #   - Files look: Drive's file pages laid out like Nextcloud Files, for people moving from
 #     Nextcloud, with Recent and Favorites (web/scripts/files-look.mjs, web/files-look).
 #   - Moving from Nextcloud: a question at first sign-in and a page that copies a user's Nextcloud
@@ -199,6 +200,7 @@ build_drive() {
     node "$repo/web/scripts/shared-drives.mjs" "$src"
     node "$repo/web/scripts/office.mjs" "$src"
     node "$repo/web/scripts/org-sso.mjs" "$src"
+    node "$repo/web/scripts/org-signin.mjs" "$src"
     node "$repo/web/scripts/files-look.mjs" "$src"
     node "$repo/web/scripts/nextcloud-migration.mjs" "$src"
     node "$repo/web/scripts/outside-sharing.mjs" "$src"
