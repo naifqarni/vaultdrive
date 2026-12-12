@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -69,6 +70,31 @@ func newFakeSynapse(t *testing.T) (*fakeSynapse, *httptest.Server) {
 			room := strings.TrimSuffix(strings.TrimPrefix(p, "/_matrix/client/v3/rooms/"), "/kick")
 			delete(f.rooms[room], body["user_id"].(string))
 			reply(map[string]any{})
+		case p == "/_synapse/admin/v2/users" && r.Method == "GET":
+			// Every account that is not deactivated, the locked ones too when
+			// asked for, two to a page.
+			q := r.URL.Query()
+			if q.Get("deactivated") != "false" || q.Get("locked") != "true" {
+				t.Errorf("fake synapse: accounts listed with %s", r.URL.RawQuery)
+			}
+			ids := []string{bot}
+			for id := range f.users {
+				if !f.deactivated[id] {
+					ids = append(ids, id)
+				}
+			}
+			sort.Strings(ids)
+			from, _ := strconv.Atoi(q.Get("from"))
+			out := map[string]any{"total": len(ids)}
+			var page []map[string]any
+			for i := from; i < len(ids) && i < from+2; i++ {
+				page = append(page, map[string]any{"name": ids[i], "admin": ids[i] == bot, "locked": f.locked[ids[i]], "deactivated": false})
+			}
+			out["users"] = page
+			if from+2 < len(ids) {
+				out["next_token"] = strconv.Itoa(from + 2)
+			}
+			reply(out)
 		case strings.HasPrefix(p, "/_synapse/admin/v2/users/"):
 			id := strings.TrimPrefix(p, "/_synapse/admin/v2/users/")
 			if r.Method == "PUT" {
@@ -514,4 +540,92 @@ func (f *fakeSynapse) setDown(down bool) {
 	f.mu.Lock()
 	f.down = down
 	f.mu.Unlock()
+}
+
+// A chat account that is nobody's on Drive (someone deleted before chat
+// names were kept, or let in some other way) is locked; the chat server's
+// admin and Drive people are not. It is unlocked once a Drive account holds
+// its name. Where company SSO is on, such accounts are left alone.
+func TestChatAccountsWithoutDriveAccount(t *testing.T) {
+	for _, sso := range []bool{false, true} {
+		f, hs := newFakeSynapse(t)
+		dir := t.TempDir()
+		st := openTestStore(t, dir)
+		srv, err := server.New(testConfig(t, server.Config{DataDir: dir, ChatSecret: "s", ChatAdminURL: hs.URL, ChatAdminToken: "bot-token",
+			ChatServerName: "chat.test", ChatCompanySSO: sso}), st)
+		if err != nil {
+			t.Fatal(err)
+		}
+		web := httptest.NewServer(srv)
+		t.Cleanup(web.Close)
+		for _, n := range []string{"alice", "bob", "carol"} {
+			if _, err := account.Create(st, account.Params{Name: n, Email: n + "@example.test", Password: []byte("password " + n), MaxSpace: 1 << 20}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		f.mu.Lock()
+		for _, id := range []string{"@alice:chat.test", "@bob:chat.test", "@carol:chat.test", "@ghost:chat.test", "@old=40acme.test:chat.test"} {
+			f.users[id] = id
+		}
+		f.mu.Unlock()
+		if err := srv.ChatReconcile(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		locked := func() string {
+			f.mu.Lock()
+			defer f.mu.Unlock()
+			var ids []string
+			for id, l := range f.locked {
+				if l {
+					ids = append(ids, id)
+				}
+			}
+			sort.Strings(ids)
+			return strings.Join(ids, " ")
+		}
+		if sso {
+			if got := locked(); got != "" {
+				t.Errorf("with company SSO: locked %q, want nobody", got)
+			}
+			continue
+		}
+		if got, want := locked(), "@ghost:chat.test @old=40acme.test:chat.test"; got != want {
+			t.Errorf("locked %q, want %q", got, want)
+		}
+		// Again changes nothing, and asks the chat server to lock nobody twice.
+		if err := srv.ChatReconcile(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		if got, want := locked(), "@ghost:chat.test @old=40acme.test:chat.test"; got != want {
+			t.Errorf("second round: locked %q, want %q", got, want)
+		}
+		// Ghost gets a Drive account and opens chat: the name is theirs, and
+		// the next round lets them in.
+		if _, err := account.Create(st, account.Params{Name: "ghost", Email: "ghost@example.test", Password: []byte("password ghost"), MaxSpace: 1 << 20}); err != nil {
+			t.Fatal(err)
+		}
+		ghost := &client{t: t, base: web.URL}
+		if status, res := ghost.login("ghost", "password ghost"); status != 200 {
+			t.Fatalf("login: %v", res)
+		}
+		ghost.ok("POST", "/drive/v2/chat/session", nil)
+		if err := srv.ChatReconcile(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		if got, want := locked(), "@old=40acme.test:chat.test"; got != want {
+			t.Errorf("after ghost joined Drive: locked %q, want %q", got, want)
+		}
+		// A suspended Drive person stays locked: that lock is Drive's.
+		if _, err := st.DB.Exec(`UPDATE users SET suspended=1 WHERE name='bob'`); err != nil {
+			t.Fatal(err)
+		}
+		for i := 0; i < 2; i++ {
+			if err := srv.ChatReconcile(context.Background()); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if got, want := locked(), "@bob:chat.test @old=40acme.test:chat.test"; got != want {
+			t.Errorf("after suspending bob: locked %q, want %q", got, want)
+		}
+	}
 }

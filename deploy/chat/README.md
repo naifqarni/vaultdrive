@@ -12,6 +12,7 @@ docs/chat.md). Company SSO (Keycloak) is an optional second way in, off by defau
 | Gateway vhost | `/_matrix`, `/_synapse/client` to Synapse, the rest to Element; federation paths 404 | `gateway/chat.conf.template` |
 | Keycloak client (optional) | `vaultdrive-chat` in the `vaultdrive` realm, only for company SSO | `keycloak/create-client.sh` |
 | Workspace | `#vaultdrive` space and encrypted `#general`, owned by `@vaultdrive` | `scripts/bootstrap.py` |
+| Reach module | Synapse asks Drive who may invite whom: no contact across organizations | `synapse/modules/vaultdrive_reach.py` |
 | Smoke test | Two people sign in, talk in #general and a DM; the server holds only ciphertext | `e2e/chat-smoke.cjs` |
 
 Each organization gets its own space and `#general`, made by the Drive server with every enabled member joined (`internal/server/chat_org.go`; Drive needs `VAULTDRIVE_CHAT_ADMIN_URL`, `VAULTDRIVE_CHAT_ADMIN_TOKEN` = the bot token in `data/bot-token`, and `VAULTDRIVE_CHAT_SERVER_NAME`). People find only those they share a room with (`search_all_users: false`).
@@ -43,6 +44,34 @@ cp gateway/chat.conf.template /opt/nextcloud/zt/nginx/templates/vaultdrive-chat.
 docker exec nextcloud-gateway-1 sh -c 'cp /etc/nginx/templates/vaultdrive-chat.conf.template /etc/nginx/conf.d/vaultdrive-chat.conf && nginx -t && nginx -s reload'
 ```
 
+## Who reaches whom
+
+Every organization shares this chat server, and a chat ID follows from an email address. So
+Synapse asks Drive before anyone reaches anyone (`synapse/modules/vaultdrive_reach.py`, loaded
+through `modules:` in `homeserver.yaml`; Drive answers on `POST /drive/v2/chat/reach`):
+
+- an invitation or a new direct message goes through only between people Drive lets share
+  with each other: the same organization, a linked one, or two people in no organization;
+- joining a room without an invitation needs the same between the room's creator and the
+  person joining, so a public room is no door between organizations;
+- the server's room directory lists nothing, and invitations by email address are off;
+- the admin bot is not asked about: Drive still arranges each organization's rooms.
+
+When Synapse gets no answer from Drive, invitations are refused. So Drive must be reachable
+from the `synapse` container at `DRIVE_URL`, or at `DRIVE_INTERNAL_URL` when set, and must
+run a version that has the route, with `VAULTDRIVE_CHAT_SECRET` and
+`VAULTDRIVE_CHAT_SERVER_NAME` set: upgrade Drive first, then `./scripts/render.sh` and
+`docker compose up -d synapse`. The token Synapse shows Drive is derived from
+`CHAT_JWT_SECRET` by `render.sh` (it needs `openssl`). Rooms and conversations that already
+exist stay as they are.
+
+Test against a real Synapse (not part of `make test`):
+
+```sh
+python3 -m venv /tmp/syn && /tmp/syn/bin/pip install matrix-synapse==1.167.0
+/tmp/syn/bin/python deploy/chat/e2e/reach-module-test.py
+```
+
 ## Company SSO (optional, off by default)
 
 People sign in to chat with their Drive account, and Drive decides who gets which chat
@@ -62,6 +91,10 @@ register in the realm or change their own username, and no realm user is named l
 ./keycloak/create-client.sh https://chat.ranlab.dev | tail -1     # -> OIDC_CLIENT_SECRET in .env
 ./scripts/render.sh && ./scripts/install-element.sh && docker compose restart synapse
 ```
+
+While it is on, set `VAULTDRIVE_CHAT_COMPANY_SSO=1` on Drive: otherwise Drive locks every chat
+account that belongs to no Drive account (docs/chat.md, "Leaving"), which is what you want
+without SSO and not with it.
 
 To turn it off on a server that has it: empty `OIDC_ISSUER`, then the same three commands.
 People keep their accounts and sign in through Drive.

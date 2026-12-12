@@ -8,6 +8,8 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+
+	"github.com/naifqarni/vaultdrive/internal/server"
 )
 
 // The chat stack (deploy/chat) must stay closed to other Matrix servers, keep
@@ -100,6 +102,67 @@ func TestChatElementConfig(t *testing.T) {
 	}
 }
 
+const chatEnv = "CHAT_HOST=chat.example.test\nDRIVE_URL=https://drive.example.test\nDB_PASSWORD=a\nREGISTRATION_SECRET=b\nMACAROON_SECRET=c\nFORM_SECRET=d\nCHAT_JWT_SECRET=chat-secret\n"
+
+// renderChat runs deploy/chat/scripts/render.sh on an .env and returns the
+// homeserver.yaml it writes, or the script's output with its error.
+func renderChat(t *testing.T, env string) (string, error) {
+	t.Helper()
+	dir := t.TempDir()
+	envFile, out := filepath.Join(dir, "env"), filepath.Join(dir, "homeserver.yaml")
+	if err := os.WriteFile(envFile, []byte(env), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if b, err := exec.Command("sh", "chat/scripts/render.sh", envFile, out).CombinedOutput(); err != nil {
+		return string(b), err
+	}
+	b, err := os.ReadFile(out)
+	return string(b), err
+}
+
+// Every organization shares the chat server, so it asks Drive before anyone
+// reaches anyone (synapse/modules/vaultdrive_reach.py): the module is loaded
+// with Drive's address and the token Drive expects, the container can import
+// it, and the room directory all organizations would share lists nothing.
+func TestChatAsksDriveWhoMayReachWhom(t *testing.T) {
+	for _, tool := range []string{"sh", "openssl"} {
+		if _, err := exec.LookPath(tool); err != nil {
+			t.Skip("no " + tool)
+		}
+	}
+	hs, err := renderChat(t, chatEnv)
+	if err != nil {
+		t.Fatalf("render: %v\n%s", err, hs)
+	}
+	for _, want := range []string{
+		"modules:\n  - module: vaultdrive_reach.VaultdriveReach\n    config:\n      drive_url: \"https://drive.example.test\"\n      token: \"" + server.ChatReachToken("chat-secret") + "\"",
+		"room_list_publication_rules:\n  - action: deny",
+	} {
+		if !strings.Contains(hs, want) {
+			t.Errorf("homeserver.yaml lacks:\n%s", want)
+		}
+	}
+	// Drive's address inside the Docker network, when it has one.
+	if hs, err := renderChat(t, chatEnv+"DRIVE_INTERNAL_URL=http://vaultdrive:8080\n"); err != nil || !strings.Contains(hs, `drive_url: "http://vaultdrive:8080"`) {
+		t.Errorf("DRIVE_INTERNAL_URL is not used: %v", err)
+	}
+	compose := readChat(t, "compose.yaml")
+	if !strings.Contains(compose, "PYTHONPATH: /modules") || !strings.Contains(compose, "./synapse/modules:/modules:ro") {
+		t.Error("compose.yaml: the synapse container cannot import the module")
+	}
+	mod := readChat(t, "synapse/modules/vaultdrive_reach.py")
+	for _, want := range []string{
+		"class VaultdriveReach:", `"/drive/v2/chat/reach"`, "user_may_invite=self.user_may_invite",
+		"user_may_join_room=self.user_may_join_room", "user_may_send_3pid_invite=self.user_may_send_3pid_invite",
+		// No answer from Drive is a no.
+		"except Exception as e:  # Drive is down or refused: nobody new is reached",
+	} {
+		if !strings.Contains(mod, want) {
+			t.Errorf("vaultdrive_reach.py lacks %q", want)
+		}
+	}
+}
+
 // Company SSO is a second way in to chat that skips Drive's checks (the admin
 // bot's name, suspended or removed people, admins signed in as a member): the
 // rendered homeserver.yaml has it only when OIDC_ISSUER is set, and the
@@ -108,19 +171,8 @@ func TestChatCompanySSOIsOffByDefault(t *testing.T) {
 	if _, err := exec.LookPath("sh"); err != nil {
 		t.Skip("no sh")
 	}
-	base := "CHAT_HOST=chat.example.test\nDB_PASSWORD=a\nREGISTRATION_SECRET=b\nMACAROON_SECRET=c\nFORM_SECRET=d\nCHAT_JWT_SECRET=e\n"
-	render := func(env string) (string, error) {
-		dir := t.TempDir()
-		envFile, out := filepath.Join(dir, "env"), filepath.Join(dir, "homeserver.yaml")
-		if err := os.WriteFile(envFile, []byte(env), 0o600); err != nil {
-			t.Fatal(err)
-		}
-		if b, err := exec.Command("sh", "chat/scripts/render.sh", envFile, out).CombinedOutput(); err != nil {
-			return string(b), err
-		}
-		b, err := os.ReadFile(out)
-		return string(b), err
-	}
+	base := chatEnv
+	render := func(env string) (string, error) { return renderChat(t, env) }
 
 	off, err := render(base + "OIDC_ISSUER=\n")
 	if err != nil {
