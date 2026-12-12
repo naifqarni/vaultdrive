@@ -261,9 +261,10 @@ logs, its name, the self-audit of the user's own addresses) is Proton's.
   ignored.
 - `KT_BUILD_DOMAIN` and `KT_BUILD_VRF_KEY` at build time compile both in
   instead, for a web client served from somewhere other than the server it
-  checks: then the server cannot change them, and cannot turn verification or
-  its warnings off either (they are on whatever the toggles and mail settings
-  below say). The settings are read once, when the app loads, and frozen.
+  checks: then the server cannot change them, and cannot turn verification off
+  either, with its toggles or a skewed clock. Users are warned when the server
+  turns warnings on, or always with `KT_BUILD_MODE=warn` (default `log`). The
+  settings are read once, when the app loads, and frozen.
 - The CT log list is Google's current one when the build can fetch it
   (checked against Google's signing key), else the one the pinned client came
   with. The clients turn key transparency off 70 days after the list was made,

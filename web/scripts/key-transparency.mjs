@@ -15,7 +15,10 @@
 //      check (Proton domains only), so key transparency stays off.
 //      With KT_BUILD_DOMAIN and KT_BUILD_VRF_KEY set at build time, those are
 //      compiled in instead and the server's script is not read: for a web
-//      client served from somewhere other than the server it checks.
+//      client served from somewhere other than the server it checks. Such a
+//      build keeps verification on whatever the server says (its toggles, its
+//      clock), and warns users when the server turns warnings on or with
+//      KT_BUILD_MODE=warn (default log).
 //   2. The CT log list, which the clients use to check the certificates' SCTs
 //      and which turns key transparency off 70 days after it was made, is
 //      Google's current list when it can be fetched at build time
@@ -85,6 +88,15 @@ if (buildDomain !== '' && !/^([a-z0-9]([a-z0-9-]*[a-z0-9])?\.)+[a-z0-9]([a-z0-9-
     console.error('key-transparency: KT_BUILD_DOMAIN is not a domain name');
     process.exit(1);
 }
+const buildMode = process.env.KT_BUILD_MODE || 'log';
+if (!['log', 'warn'].includes(buildMode)) {
+    console.error('key-transparency: KT_BUILD_MODE must be log or warn');
+    process.exit(1);
+}
+if (buildDomain !== '' && process.env.KT_E2E_TEST === '1') {
+    console.error('key-transparency: KT_E2E_TEST is for the browser tests, not a build with KT_BUILD_DOMAIN');
+    process.exit(1);
+}
 const source =
     buildDomain !== ''
         ? `{ domain: ${JSON.stringify(buildDomain)}, vrfKey: ${JSON.stringify(buildKey)} }`
@@ -119,32 +131,56 @@ patch(
         '})();\n' +
         'export const getVaultdriveKT = () => vaultdriveKT;\n' +
         `// ${marker}: true when KT_BUILD_DOMAIN compiled the settings in.\n` +
-        `export const vaultdriveKTPinned: boolean = ${buildDomain !== '' ? 'true' : 'false'};\n\n` +
+        `export const vaultdriveKTPinned: boolean = ${buildDomain !== '' ? 'true' : 'false'};\n` +
+        `// ${marker}: KT_BUILD_MODE=warn, warnings on whatever the server says.\n` +
+        `export const vaultdriveKTPinnedWarn: boolean = ${buildDomain !== '' && buildMode === 'warn' ? 'true' : 'false'};\n\n` +
         '/**\n * Derive which base domain is being used, whether production or test\n */'
 );
-// With the settings compiled in, the server cannot turn verification or its
-// warnings off: they are on whatever its feature flags and mail settings say.
+// With the settings compiled in, the server cannot turn verification off: it is
+// on whatever its feature flags say, with warnings when the server turns them on
+// or the build does (KT_BUILD_MODE=warn).
 patch(
     'packages/key-transparency/lib/helpers/ktActivation.ts',
     'export const getKTFlag = ({ logOnly, showUI }: { logOnly: boolean; showUI: boolean }): KtFeatureEnum => {\n',
     'export const getKTFlag = ({ logOnly, showUI }: { logOnly: boolean; showUI: boolean }): KtFeatureEnum => {\n' +
         `    // ${marker}: KT_BUILD_DOMAIN, always on.\n` +
         '    if (vaultdriveKTPinned) {\n' +
-        '        return KtFeatureEnum.ENABLE_UI;\n' +
+        '        return showUI || vaultdriveKTPinnedWarn ? KtFeatureEnum.ENABLE_UI : KtFeatureEnum.ENABLE_CORE;\n' +
         '    }\n'
 );
 patch(
     'packages/key-transparency/lib/helpers/ktActivation.ts',
     '        if (mailSettings?.KT === KEY_TRANSPARENCY_SETTING.ENABLED) {\n',
-    `        // ${marker}: KT_BUILD_DOMAIN, warnings shown whatever the mail settings say.\n` +
-        '        if (vaultdriveKTPinned || mailSettings?.KT === KEY_TRANSPARENCY_SETTING.ENABLED) {\n'
+    `        // ${marker}: KT_BUILD_MODE=warn, warnings shown whatever the mail settings say.\n` +
+        '        if (vaultdriveKTPinnedWarn || mailSettings?.KT === KEY_TRANSPARENCY_SETTING.ENABLED) {\n'
+);
+// With the settings compiled in, the server's clock (the Date header, which
+// serverTime() follows) cannot turn key transparency off: a skewed clock leaves
+// it on, where verification then fails, and the CT list's age is measured on
+// this device's clock.
+patch(
+    'packages/key-transparency/lib/shared/ktStatus.ts',
+    '    const keyTransparencyDataAge = serverTime().getTime() - ctLogTimestamp.getTime();\n',
+    `    // ${marker}: KT_BUILD_DOMAIN, this device's clock.\n` +
+        '    const keyTransparencyDataAge = (vaultdriveKTPinned ? Date.now() : serverTime().getTime()) - ctLogTimestamp.getTime();\n'
+);
+patch(
+    'packages/key-transparency/lib/shared/ktStatus.ts',
+    '    if (Math.abs(timeOffset) > 24 * HOUR) {\n',
+    `    // ${marker}: KT_BUILD_DOMAIN, a skewed server clock does not turn it off.\n` +
+        '    if (!vaultdriveKTPinned && Math.abs(timeOffset) > 24 * HOUR) {\n'
+);
+patch(
+    'packages/key-transparency/lib/shared/ktStatus.ts',
+    "import { getBaseDomain } from '../helpers/utils';\n",
+    `// ${marker}: vaultdriveKTPinned.\n` + "import { getBaseDomain, vaultdriveKTPinned } from '../helpers/utils';\n"
 );
 patch(
     'packages/key-transparency/lib/helpers/ktActivation.ts',
     "import { KtFeatureEnum, isKTActive } from '../shared/ktStatus';\n",
     "import { KtFeatureEnum, isKTActive } from '../shared/ktStatus';\n" +
         `// ${marker}: vaultdriveKTPinned.\n` +
-        "import { vaultdriveKTPinned } from './utils';\n"
+        "import { vaultdriveKTPinned, vaultdriveKTPinnedWarn } from './utils';\n"
 );
 patch(
     'packages/key-transparency/lib/verification/verifyProofs.ts',
@@ -231,9 +267,16 @@ async function fetchLogList() {
         }
         return Buffer.from(await res.arrayBuffer());
     };
-    const [json, sig] = await Promise.all([get('log_list.json'), get('log_list.sig')]);
-    if (!verify('sha256', json, googleLogListKey, sig)) {
-        throw new Error('bad signature');
+    // Fetched together, the two can straddle an update of the list: try again once.
+    let json, sig;
+    for (let attempt = 0; ; attempt++) {
+        [json, sig] = await Promise.all([get('log_list.json'), get('log_list.sig')]);
+        if (verify('sha256', json, googleLogListKey, sig)) {
+            break;
+        }
+        if (attempt === 1) {
+            throw new Error('bad signature');
+        }
     }
     const list = JSON.parse(json.toString('utf8'));
     if (!Array.isArray(list.operators) || list.operators.length === 0 || Number.isNaN(Date.parse(list.log_list_timestamp))) {
@@ -266,7 +309,7 @@ if (process.env.KT_E2E_TEST === '1') {
         `// ${marker}: KT_E2E_TEST, the page is served from this machine.\n` +
             'const vaultdriveKTTestHost = () => {\n' +
             "    const host: string = (globalThis as any).location?.hostname ?? '';\n" +
-            "    return host === 'localhost' || host === '127.0.0.1' || host.endsWith('.localhost');\n" +
+            "    return host === 'localhost' || host === '127.0.0.1' || host.endsWith('.vaultdrive.localhost');\n" +
             '};\n\n' +
             'export const rootCertificates: Map<KT_CERTIFICATE_ISSUER, string[]> = new Map([\n'
     );
@@ -281,7 +324,7 @@ if (process.env.KT_E2E_TEST === '1') {
         'packages/key-transparency/lib/verification/verifyEpochs.ts',
         '    await verifySCT(epochCert, issuerCert);\n',
         `    // ${marker}: KT_E2E_TEST, the test authority adds no SCTs (loopback hosts only).\n` +
-            "    if (!['localhost', '127.0.0.1'].includes((globalThis as any).location?.hostname ?? '') && !((globalThis as any).location?.hostname ?? '').endsWith('.localhost')) {\n" +
+            "    if (!['localhost', '127.0.0.1'].includes((globalThis as any).location?.hostname ?? '') && !((globalThis as any).location?.hostname ?? '').endsWith('.vaultdrive.localhost')) {\n" +
             '        await verifySCT(epochCert, issuerCert);\n' +
             '    }\n'
     );
