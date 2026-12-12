@@ -30,6 +30,7 @@
     const drive = window.vdDrive;
     const signedIn = () => localStorage.getItem('mx_has_access_token') === 'true' || !!localStorage.getItem('mx_access_token');
     const WIPE = 'vd-chat-wipe';
+    const PATIENT = 'vd-chat-patient';
 
     // A page of our own in place of Element: the rest of index.html (Element's scripts) is
     // never loaded.
@@ -135,10 +136,15 @@
         go.addEventListener('click', () => {
             p.textContent = 'Sign in in the new tab. Conversations opens here once you are signed in.';
         });
-        drive.whenUp(() => location.reload());
+        // Up after all (signed in meanwhile, or just slow): start again, and this time give the
+        // connector its whole wait, so a slow one does not bring this page back here for ever.
+        drive.whenUp(() => {
+            sessionStorage.setItem(PATIENT, '1');
+            location.reload();
+        });
         if (SSO) {
             const sso = el(card, 'a', 'Sign in with company SSO instead', 'display:inline-block;margin-top:16px;color:#2563eb;font-size:14px');
-            sso.href = location.pathname + '?vd=sso' + location.hash;
+            sso.href = location.origin + '/?vd=sso' + location.hash;
         }
     }
 
@@ -152,7 +158,11 @@
             // A signed-out connector never says so (the account's sign-in page takes its place),
             // so Sign in is offered after a few seconds; should the connector come up after all,
             // the page goes on by itself (whenUp).
-            const quick = await Promise.race([drive.ready, new Promise((r) => setTimeout(() => r(null), 6000))]);
+            const patient = sessionStorage.getItem(PATIENT) === '1';
+            sessionStorage.removeItem(PATIENT);
+            const quick = patient
+                ? await drive.ready
+                : await Promise.race([drive.ready, new Promise((r) => setTimeout(() => r(null), 6000))]);
             if (quick !== true) {
                 signInPage();
                 return;
@@ -185,7 +195,9 @@
             }
             await matrix('/_matrix/client/v3/logout', {}, login.access_token).catch(() => {});
             localStorage.setItem('mx_sso_hs_url', location.origin);
-            location.replace(location.pathname + '?loginToken=' + encodeURIComponent(loginToken) + (location.hash || '#/home'));
+            // Always this origin's root: a path such as //evil.example would otherwise make the
+            // address another site's and hand it the token.
+            location.replace(location.origin + '/?loginToken=' + encodeURIComponent(loginToken) + (location.hash || '#/home'));
         } catch (e) {
             log('sign-in failed', e);
             p.textContent = 'Conversations could not sign you in with your account (' + (e && e.message) + ').';
