@@ -76,6 +76,10 @@
 #     (web/scripts/org-overview.mjs, web/org-overview, internal/server/org_overview.go).
 #   - Optional branding: with BRAND_DOMAIN (and BRAND_NAME) set, e2e/scripts/brand.mjs replaces
 #     Proton's names, logos and links.
+#   - Key transparency: the apps verify keys against this server's key transparency log
+#     instead of Proton's, with the KT domain and VRF key the server gives them
+#     (/api/kt/config.js) or KT_BUILD_DOMAIN and KT_BUILD_VRF_KEY, and a current CT log list
+#     (web/scripts/key-transparency.mjs, docs/key-transparency.md).
 #   - Calendar: built from the same checkout as Drive, signs in through the Account app like Drive,
 #     and is listed in the app switcher next to Drive and Docs. minimal.mjs (section 6) takes out
 #     its offers, Zoom and Proton Meet, booking pages, and turns on what only Proton's plans gate
@@ -208,6 +212,7 @@ build_drive() {
     node "$repo/web/scripts/outside-sharing.mjs" "$src"
     node "$repo/web/scripts/no-desktop-check.mjs" "$src"
     node "$repo/web/scripts/org-overview.mjs" "$src"
+    node "$repo/web/scripts/key-transparency.mjs" "$src"
     node "$repo/web/scripts/add-arabic.mjs" "$src" account drive calendar
 
     local filters=(--filter 'proton-drive...' --filter 'proton-account...' --filter 'proton-calendar...')

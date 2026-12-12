@@ -49,6 +49,7 @@ var configKeys = map[string]bool{
 	"VAULTDRIVE_GC_INTERVAL":                   true,
 	"VAULTDRIVE_KT_EPOCH_INTERVAL":             true,
 	"VAULTDRIVE_KT_DOMAIN":                     true,
+	"VAULTDRIVE_KT_CLIENTS":                    true,
 	"VAULTDRIVE_KT_ACME_ISSUER":                true,
 	"VAULTDRIVE_KT_ACME_DIRECTORY":             true,
 	"VAULTDRIVE_KT_ACME_EMAIL":                 true,

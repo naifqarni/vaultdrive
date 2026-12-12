@@ -179,6 +179,7 @@ func serve(args []string) error {
 	activityRetention := fs.Duration("activity-retention", envDuration("VAULTDRIVE_ACTIVITY_RETENTION", server.DefaultActivityRetention), "keep activity entries this long; negative keeps them forever (env VAULTDRIVE_ACTIVITY_RETENTION)")
 	eventRetention := fs.Duration("event-retention", envDuration("VAULTDRIVE_EVENT_RETENTION", server.DefaultEventRetention), "keep sync events this long; clients further behind reload everything; negative keeps them forever (env VAULTDRIVE_EVENT_RETENTION)")
 	ktDomain := fs.String("kt-domain", envString("VAULTDRIVE_KT_DOMAIN", ""), "domain under which each key transparency epoch gets a public certificate over ACME HTTP-01; its names (a wildcard DNS record) must reach this server on port 80 (env VAULTDRIVE_KT_DOMAIN; default: epochs get no certificate; docs/key-transparency.md)")
+	ktClients := fs.String("kt-clients", envString("VAULTDRIVE_KT_CLIENTS", ""), "what the web clients do with key transparency: off, log (verify keys, log failures) or warn (also warn the user) (env VAULTDRIVE_KT_CLIENTS; default: warn with -kt-domain, off without)")
 	ktIssuer := fs.String("kt-acme-issuer", envString("VAULTDRIVE_KT_ACME_ISSUER", "letsencrypt"), "certificate authority of the epoch certificates: letsencrypt or zerossl (env VAULTDRIVE_KT_ACME_ISSUER)")
 	ktDirectory := fs.String("kt-acme-directory", envString("VAULTDRIVE_KT_ACME_DIRECTORY", ""), "ACME directory URL of the epoch certificates (env VAULTDRIVE_KT_ACME_DIRECTORY; default: the issuer's)")
 	ktEmail := fs.String("kt-acme-email", envString("VAULTDRIVE_KT_ACME_EMAIL", ""), "contact address of the ACME account (env VAULTDRIVE_KT_ACME_EMAIL)")
@@ -304,6 +305,7 @@ func serve(args []string) error {
 		AccessLog:             *accessLog,
 		ChatSecret:            envString("VAULTDRIVE_CHAT_SECRET", ""),
 		KTDomain:              *ktDomain,
+		KTClients:             *ktClients,
 		KTACME: server.KTACMEConfig{
 			Issuer: *ktIssuer, Directory: *ktDirectory, Email: *ktEmail,
 			EABKeyID: *ktEABKeyID, EABHMAC: envString("VAULTDRIVE_KT_ACME_EAB_HMAC", ""),

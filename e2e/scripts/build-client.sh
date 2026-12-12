@@ -94,6 +94,9 @@ node "$here/../web/scripts/files-look.mjs" "$src"
 # No request to proton.me from the welcome dialog (web/scripts/no-desktop-check.mjs).
 node "$here/../web/scripts/no-desktop-check.mjs" "$src"
 node "$here/../web/scripts/add-arabic.mjs" "$src" drive account calendar
+# Key transparency against this server's log, with the test authority's roots, no SCT check and
+# errors on the console (web/scripts/key-transparency.mjs, KT_E2E_TEST).
+KT_E2E_TEST=1 node "$here/../web/scripts/key-transparency.mjs" "$src"
 
 # Optional: E2E_NO_PROTON_REGISTRY=1 builds without pkg.protontech.ch, which is not reachable from
 # every network.

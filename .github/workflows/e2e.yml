@@ -164,7 +164,7 @@ jobs:
           - { shard: organizations, specs: "multi-user+org-admin org-onboarding outside-sharing guests-orgs" }
           - { shard: watermark-mail, specs: "watermark link-email-codes" }
           - { shard: apps, specs: "arabic calendar docs-flows chat-app" }
-          - { shard: account, specs: "account-settings post-quantum calendar-collab" }
+          - { shard: account, specs: "account-settings post-quantum calendar-collab key-transparency" }
           - { shard: operator, specs: "operator-console", keycloak: true }
           - { shard: nextcloud, specs: "nextcloud-migration", nextcloud: true }
     steps:

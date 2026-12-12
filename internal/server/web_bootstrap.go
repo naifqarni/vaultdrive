@@ -114,7 +114,7 @@ func (s *Server) webBootstrapRoutes() {
 		return J{"MailSettings": J{"DisplayName": "", "Signature": "", "Theme": "", "RecipientLimit": 100,
 			"AutoSaveContacts": 1, "ComposerMode": 0, "ViewMode": 0, "ViewLayout": 0, "PageSize": 50,
 			"NumMessagePerPage": 50, "Shortcuts": 1, "ConfirmLink": 1, "DelaySendSeconds": 10, "HideRemoteImages": 0,
-			"HideEmbeddedImages": 0, "ImageProxy": 1, "Sign": 0, "AttachPublicKey": 0, "RightToLeft": 0, "KT": 0}}, nil
+			"HideEmbeddedImages": 0, "ImageProxy": 1, "Sign": 0, "AttachPublicKey": 0, "RightToLeft": 0, "KT": s.ktMailSetting()}}, nil
 	})
 	// Client-side usage metrics: accepted and dropped.
 	s.handle("POST /feature/v2/frontend/client/metrics", false, func(c *ctx) (J, error) {

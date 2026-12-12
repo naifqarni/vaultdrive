@@ -8,9 +8,9 @@ signed lists go into a Merkle tree, and each tree root (an epoch) is published
 inside a publicly trusted TLS certificate, so it ends up in the public
 Certificate Transparency logs where the server cannot rewrite it.
 
-vaultdrive builds this in phases. **Phases 1 to 3 (signed key lists, epochs
-and proofs, epoch certificates) are done.** The web clients still keep KT
-switched off until the client patch (phase 4).
+vaultdrive builds this in phases. **Phases 1 to 4 (signed key lists, epochs
+and proofs, epoch certificates, the web clients) are done.** With a KT domain
+set, the web apps verify keys against the server's log.
 
 ## What the web client needs
 
@@ -246,12 +246,42 @@ registered domain with many other certificates should get its own.
 Epochs made before a KT domain was set keep no certificate. Set the domain
 before turning on the client patch.
 
+## Phase 4: the web clients (`web/scripts/key-transparency.mjs`, `internal/server/kt_clients.go`)
+
+The build patch points Proton's verification code at this server and changes
+nothing else: every check (VRF proofs, Merkle paths, the epoch chain, the
+epoch certificate's chain to Let's Encrypt or ZeroSSL, its SCTs from known CT
+logs, its name, the self-audit of the user's own addresses) is Proton's.
+
+- `getBaseDomain()` returns the server's KT domain and the VRF key is the
+  server's, both from `window.__vaultdriveKT`, which each app's page loads from
+  `/api/kt/config.js` before its code. With key transparency off the script
+  gives `null`, and the clients keep their own rule (Proton domains only), so
+  it stays off. A value that is not a domain name and a 32-byte hex key is
+  ignored.
+- `KT_BUILD_DOMAIN` and `KT_BUILD_VRF_KEY` at build time compile both in
+  instead, for a web client served from somewhere other than the server it
+  checks: then the server cannot change them.
+- The CT log list is Google's current one when the build can fetch it, else
+  the one the pinned client came with. The clients turn key transparency off
+  70 days after the list was made, so rebuild at least that often.
+- The server turns key transparency on in the clients with the Unleash
+  toggles they read: `KeyTransparencyLogOnly` (they verify and record what
+  fails) and, for `VAULTDRIVE_KT_CLIENTS=warn` (the default with a KT domain),
+  `KeyTransparencyShowUI` and `MailSettings.KT`, so they also warn the user.
+
+The browser test (`e2e/tests/key-transparency.spec.ts`, run by
+`ci-run.sh key-transparency`) uses Pebble, Let's Encrypt's test authority, for
+the epoch certificates, and a test build (`KT_E2E_TEST=1`, never a release)
+that trusts Pebble's root, skips the SCT check (Pebble adds none) and logs key
+transparency errors to the console. It checks that an honest server passes the
+self-audit and that an epoch the browser rewrites, as a lying server would
+serve it, is caught.
+
 ## Next phases
 
-1. **Client patch and flags.** `web/scripts/key-transparency.mjs`, the feature
-   flags and `MailSettings.KT`, and e2e flows including a tampering test.
-2. **Monitor, docs and review.** A `kt-monitor` that follows the CT logs for
-   the KT domain and checks the epoch chain.
+1. **Monitor.** A `kt-monitor` that follows the CT logs for the KT domain and
+   checks the epoch chain.
 
 Limits that stay: KT detects a key swap after the fact rather than preventing
 it, and a server that also serves the web client can serve one with KT
