@@ -251,9 +251,9 @@ people's data. But it should be visible, and today it is not enough:
 |---|---|
 | The member's other browsers are signed out of their device (all other devices are deleted) | Yes, they find out at their next sign-in |
 | The member must choose a new backup password (`sso_temporary`) | Yes, but the admin's browser is the one asked |
-| Audit log entry for `devices/reset` | **No.** The route is not in `internal/server/audit.go`. Gap 13.2 |
-| Email to the member | **No.** Gap 13.2 |
-| An organization can turn admin approval off | **No.** Every SSO member's keys are copied to the organization |
+| Audit log entry for `devices/reset` | Yes, `member.device_admin_reset` with the member and device, written in the same transaction as the key hand-over (RFC 0002) |
+| Email to the member | Yes, to every address of the member and their single sign-on login, also committed with the hand-over (RFC 0002). Signing in as a member emails them too |
+| An organization can turn admin approval off | Not yet: in progress (`organizations.admin_device_approval`). Gap 13.2 |
 
 A realm administrator who is not an organization admin gets section 5.1's
 session-without-keys power, limited to their realm.
@@ -268,7 +268,7 @@ they type their old password once in their own browser.
 | Can | Cannot |
 |---|---|
 | Read everything of a **managed** member: sign in as them (`POST /core/v4/members/{id}/auth`, audited as `member.admin_sign_in`) | Read a **private** member's files. Unprivatizing needs the member's consent in their own browser |
-| Approve an SSO member's new device, which gives the admin the member's keys (5.2, not audited) | Read files of people in other organizations, linked ones included, beyond what was shared with them |
+| Approve an SSO member's new device, which gives the admin the member's keys (5.2; audited, and the member is emailed) | Read files of people in other organizations, linked ones included, beyond what was shared with them |
 | Turn off backup passwords, so admin approval is the only way back in for SSO members | Exceed the operator's limits: pool, seats, the server's crypto profile floor (#259) |
 | Invite, disable, delete members; change roles and quotas | Make an outside address count as proven by inviting it and sending the link elsewhere (#255, **pending**) |
 | Hold shared drives: their keys are encrypted to the admin who made them | |
@@ -301,7 +301,7 @@ What stops them is that they cannot get the ciphertext any more:
 | Listing and download routes | Access checks on every request |
 | Block URLs handed out before removal | Tokens tied to the session, at most 1 hour for downloads (security-review.md, 10) |
 | Office co-editing relay | Rights re-read every 30 seconds and before each edit (#261) |
-| Docs real-time relay | **Not closed while connected.** The 5-minute token is checked when the websocket opens and never again (`internal/rts/hub.go`), so an open connection keeps receiving every update after removal. Gap 13.12 |
+| Docs real-time relay | Rights and session re-read on open, every 30 seconds and before each update or event (RFC 0001) |
 | Chat | Leaver locked out of chat within a minute (#252) |
 | Shared calendars | Removed on leaving (#255, **pending**) and on unlinking organizations (#253) |
 | A stolen backup, a storage leak, a malicious server | **Not closed.** Keys they kept still work on ciphertext from any of these |
@@ -420,9 +420,9 @@ New in this threat model (not yet fixed):
 
 | Severity | Finding | Section |
 |---|---|---|
-| Medium | Admin device approval (`POST /core/v4/members/{id}/devices/reset`) gives the admin the member's keys and is neither audited nor mailed to the member | 5.2, 13.2 |
+| Medium | Admin device approval (`POST /core/v4/members/{id}/devices/reset`) gave the admin the member's keys and was neither audited nor mailed to the member. **Fixed** in #273 (RFC 0002) | 5.2 |
 | Medium | No key transparency: a malicious server can substitute public keys | 3.2, 13.1 |
-| Medium | The Docs real-time relay checks rights only when a connection opens, so a removed member keeps receiving a document's updates while connected (the office relay had the same flaw until #261) | 7, 13.12 |
+| Medium | The Docs real-time relay checked rights only when a connection opened, so a removed member kept receiving a document's updates while connected. **Fixed** in #270 (RFC 0001) | 7 |
 | Low | All-in-one Caddy image sends no HSTS header | 9 |
 
 ## 13. Known gaps and what would close them
@@ -430,7 +430,7 @@ New in this threat model (not yet fixed):
 | # | Gap | Effect | What would close it | Size |
 |---|---|---|---|---|
 | 13.1 | Server-supplied public keys, no key transparency | Server can read future shares (3.2) | Key transparency log the clients already verify, plus an independent auditor; or fingerprint pinning in the web client | Large |
-| 13.2 | Admin device approval is silent | An org admin who also runs the realm reads any SSO member's files without a trace (5.2) | Audit `devices/reset` as `member.device_admin_reset`; email the member; an organization setting to turn admin approval off; optionally a delay before the device activates | Small |
+| 13.2 | Admin device approval cannot be turned off | An org admin who also runs the realm can read any SSO member's files (5.2). Since #273 it is audited and the member is emailed | An organization setting to turn admin approval off (in progress); optionally a delay before the device activates | Small |
 | 13.3 | The web client is served by the server | Malicious server equals full access for web users (3.1) | Signed releases (#181), published bundle hashes, and a pinning shell or extension | Large |
 | 13.4 | No re-keying on removal | Removed members keep the keys to new content under shared folders (7) | A "re-key share" action in the client: new share and node keys for the subtree, old ones dropped | Large, client work |
 | 13.5 | Rollback and forks undetected | Server can show stale or different state (3.3) | Signed, client-checked tree heads; out of reach without client changes | Large |
@@ -440,7 +440,7 @@ New in this threat model (not yet fixed):
 | 13.9 | One shared operator token | Audit log cannot name the operator | Named operator accounts (#228) | In PR |
 | 13.10 | Offline password guessing from a database copy | Weak passwords fall to whoever has a backup (3.4) | Minimum password strength at sign-up; encrypted backups; SSO with no backup password | Small to medium |
 | 13.11 | No body read timeout | Slow-body connections need the proxy (10) | `ReadTimeout` on JSON routes, per-route deadline on block bodies | Small |
-| 13.12 | Docs relay keeps connections after rights change | A removed member, or a viewer made from an editor, keeps reading or writing a document while connected (7) | Re-read rights on open, periodically and before each write, as `officerelay` does since #261 | Small |
+| 13.12 | ~~Docs relay keeps connections after rights change~~ | Fixed in #270 | | |
 
 When a pull request closes one of these, it moves the row to section 12 (or
 removes it) in the same pull request.

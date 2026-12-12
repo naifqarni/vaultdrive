@@ -153,9 +153,9 @@ const AR = {
   "Last sync": "آخر مزامنة",
   "not yet": "ليس بعد",
   "Last sync failed: {err}": "فشلت آخر مزامنة: {err}",
-  "Realm administrator": "مسؤول النطاق",
-  "Reset password or add administrator": "إعادة تعيين كلمة المرور أو إضافة مسؤول",
-  "New realm administrator {email}:": "مسؤول نطاق جديد {email}:",
+  "Realm user": "مستخدم النطاق",
+  "Reset password or add user": "إعادة تعيين كلمة المرور أو إضافة مستخدم",
+  "New realm user {email}:": "مستخدم نطاق جديد {email}:",
   "New temporary password for {email}:": "كلمة مرور مؤقتة جديدة لـ {email}:",
   "Shown only now.": "تظهر الآن فقط.",
   "Synced: {d} deactivated, {r} reactivated.": "تمت المزامنة: {d} معطّل، {r} أعيد تفعيله.",
@@ -202,7 +202,7 @@ const AR = {
   "Placeholders: {email} {name} {date} {time} {ip} {file}. The viewer's apps draw it after decrypting; the server never sees the files.": "العناصر: {email} {name} {date} {time} {ip} {file}. ترسمها تطبيقات المشاهد بعد فك التشفير، ولا يرى الخادم الملفات أبدًا.",
   "{n} shares have their own setting": "{n} مشاركة لها إعدادها الخاص",
   "Locked": "مقفلة",
-  "Danger zone": "منطقة الخطر",
+  "Suspend or delete": "الإيقاف أو الحذف",
   "Suspend the organization": "إيقاف المؤسسة",
   "Its people cannot sign in until you unsuspend it. Nothing is deleted.": "لا يستطيع موظفوها الدخول حتى تلغي الإيقاف. لا يُحذف شيء.",
   "Unsuspend all users": "إلغاء إيقاف جميع المستخدمين",
@@ -211,6 +211,12 @@ const AR = {
   "Delete with all {n} users": "حذف مع كل المستخدمين ({n})",
   "Send the administrator's invitation again": "إرسال دعوة المسؤول مرة أخرى",
   "A new link was emailed to {email}": "أُرسل رابط جديد إلى {email}",
+  "First user (default: the owner)": "المستخدم الأول (الافتراضي: المالك)",
+  "The email domain is that of the company's staff, such as acme.com: everyone with an address on it signs in through this realm. The first user signs in to Drive; your team keeps running the realm.": "نطاق البريد هو نطاق بريد موظفي الشركة، مثل acme.com: كل من له عنوان عليه يسجّل الدخول عبر هذا النطاق. المستخدم الأول يسجّل الدخول إلى Drive، ويبقى فريقك من يدير النطاق.",
+  "Give {email} this temporary password. It is shown only now:": "أعطِ {email} كلمة المرور المؤقتة هذه. تظهر الآن فقط:",
+  "First they open the invitation email, choose their Drive password, and turn on Multi-user support in Settings. That makes the organization's encryption key in their browser.": "أولًا يفتحون رسالة الدعوة، ويختارون كلمة مرور Drive، ويفعّلون دعم المستخدمين المتعددين من الإعدادات. هذا ينشئ مفتاح التشفير الخاص بالمؤسسة في متصفحهم.",
+  "From then on they sign in through the company sign-in with this password, and choose a new one. Their Drive password stays as the backup password that unlocks their keys on a new browser.": "بعد ذلك يسجّلون الدخول عبر تسجيل دخول الشركة بكلمة المرور هذه، ويختارون كلمة جديدة. تبقى كلمة مرور Drive كلمة احتياطية تفتح مفاتيحهم في متصفح جديد.",
+  "They add their people in Drive's Users page, with addresses on {domain}.": "يضيفون موظفيهم من صفحة المستخدمين في Drive، بعناوين على {domain}.",
   "Delete the realm": "حذف النطاق",
   "Its people can no longer sign in until it is made again. Their files stay.": "لن يتمكن موظفوها من تسجيل الدخول حتى يُنشأ النطاق من جديد. تبقى ملفاتهم.",
   "Deletes the realm and everyone in it. People of this organization then sign in with a password.": "يحذف النطاق وكل من فيه. يسجّل موظفو المؤسسة بعدها الدخول بكلمة مرور.",
@@ -345,7 +351,7 @@ const svg = (d) => {
   s.setAttribute("viewBox", "0 0 24 24");
   s.setAttribute("fill", "none");
   s.setAttribute("stroke", "currentColor");
-  s.setAttribute("stroke-width", "1.8");
+  s.setAttribute("stroke-width", "1.6");
   s.setAttribute("stroke-linecap", "round");
   s.setAttribute("stroke-linejoin", "round");
   s.setAttribute("aria-hidden", "true");
@@ -362,6 +368,7 @@ const icons = {
   users: "M16 19v-1a4 4 0 0 0-4-4H7a4 4 0 0 0-4 4v1|M9.5 10a3.5 3.5 0 1 0 0-7a3.5 3.5 0 0 0 0 7|M21 19v-1a4 4 0 0 0-3-3.9|M15 3.1a3.5 3.5 0 0 1 0 6.8",
   audit: "M9 4h6|M8 4H6a1 1 0 0 0-1 1v15a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V5a1 1 0 0 0-1-1h-2|M8.5 11h7|M8.5 15h5",
   signup: "M15 19v-1a4 4 0 0 0-4-4H7a4 4 0 0 0-4 4v1|M9 10a3.5 3.5 0 1 0 0-7a3.5 3.5 0 0 0 0 7|M19 8v6|M16 11h6",
+  plus: "M12 5v14|M5 12h14",
   operators: "M12 3l7 3v5c0 4.5-3 8.5-7 10c-4-1.5-7-5.5-7-10V6z|M9.5 12l2 2l3.5-4",
   oplog: "M12 8v4l2.5 2.5|M12 21a9 9 0 1 0 0-18a9 9 0 0 0 0 18",
 };
@@ -577,14 +584,14 @@ async function route() {
   });
 }
 
-const newOrgButton = () => el("button", { class: "primary", onclick: openCreateOrg }, "+ " + t("Create organization"));
+const newOrgButton = () => el("button", { class: "primary", onclick: openCreateOrg }, svg(icons.plus), t("Create organization"));
 
 // ---- Overview ------------------------------------------------------------
 
 async function overviewPage(page) {
   const o = state.overview;
   setPage("overview", t("Overview"), null, [newOrgButton()]);
-  const tile = (label, value, note) => el("div", { class: "card tile" },
+  const tile = (label, value, note) => el("div", { class: "tile" },
     el("div", { class: "label" }, label), el("div", { class: "value" }, value), note ? el("div", { class: "note" }, note) : null);
   const modes = { open: t("open"), invite: t("invite only"), closed: t("closed") };
   const audit = await api("GET", "api/audit?offset=0&q=");
@@ -673,7 +680,7 @@ async function orgPage(page, id) {
   const name = o.Name || t("(unnamed)");
   setPage("orgs", name, [back, " / ", el("span", {}, name)], [o.Suspended ? chip(t("Suspended"), "bad") : chip(t("Active"), "ok")]);
   const reload = () => orgPage(page, id);
-  const tile = (label, value, extra) => el("div", { class: "card tile" }, el("div", { class: "label" }, label), el("div", { class: "value" }, value), extra || null);
+  const tile = (label, value, extra) => el("div", { class: "tile" }, el("div", { class: "label" }, label), el("div", { class: "value" }, value), extra || null);
   const address = el("div", {}), signin = el("div", {}), limits = el("div", {}), wm = el("div", {}), danger = el("div", {});
   fill(page, 
     el("div", { class: "tiles" },
@@ -788,14 +795,14 @@ async function signinSection(o, box, reload) {
       await signinSection(o, box, reload);
     }); } }, field(t("Admin group"), group), el("button", { type: "submit" }, t("Set the admin group"))));
     body.push(el("p", { class: "hint" }, t("Members of this realm group become the organization's administrators within a minute; leaving it demotes them. Empty: administrators are chosen in the web app.")));
-    const email = el("input", { type: "email", placeholder: "admin@" + ((o.Owner || "").split("@")[1] || "acme.com"), "aria-label": t("Realm administrator") });
+    const email = el("input", { type: "email", placeholder: "name@" + ((o.Owner || "").split("@")[1] || "acme.com"), "aria-label": t("Realm user") });
     if (r.Attached) body.push(el("p", { class: "muted" }, t("This realm is the customer's own: its users, passwords and two-factor are managed where the realm is run, not from here.")));
     else body.push(el("form", { class: "row", onsubmit: (ev) => { ev.preventDefault(); run(async () => {
       const a = await api("POST", path + "/admin", { Email: email.value });
       fill(out, el("div", { class: "callout" }, el("p", {},
-        t(a.Created ? "New realm administrator {email}:" : "New temporary password for {email}:", { email: a.AdminEmail }), " ",
+        t(a.Created ? "New realm user {email}:" : "New temporary password for {email}:", { email: a.AdminEmail }), " ",
         el("code", { class: "secret" }, a.TemporaryPassword), " ", el("span", { class: "sub" }, t("Shown only now.")))));
-    }); } }, field(t("Realm administrator"), email), el("button", { type: "submit" }, t("Reset password or add administrator"))));
+    }); } }, field(t("Realm user"), email), el("button", { type: "submit" }, t("Reset password or add user"))));
     body.push(out);
     const confirmRealm = el("input", { placeholder: r.Name, "aria-label": t("Type {name} to confirm", { name: r.Name }) });
     body.push(el("details", { class: "advanced" }, el("summary", {}, t(r.Attached ? "Detach the realm" : "Delete the realm")),
@@ -808,7 +815,7 @@ async function signinSection(o, box, reload) {
   } else if (res.Available) {
     const domain = el("input", { placeholder: "acme.com", required: true, "aria-label": t("Email domain") });
     const realm = el("input", { placeholder: slug(o.Name || "") || "acme", "aria-label": t("Realm name (optional)") });
-    const admin = el("input", { type: "email", placeholder: o.Owner || "", "aria-label": t("Administrator (default: the owner)") });
+    const admin = el("input", { type: "email", placeholder: o.Owner || "", "aria-label": t("First user (default: the owner)") });
     const twoFactor = el("input", { type: "checkbox", checked: true });
     body.push(el("p", { class: "muted" }, t("Give this organization its own realm in our single sign-on. Its people sign in there; you set the password rules and two-factor.")));
     body.push(el("form", { class: "stack", onsubmit: (ev) => { ev.preventDefault(); run(async () => {
@@ -816,7 +823,8 @@ async function signinSection(o, box, reload) {
       await signinSection(o, box, reload);
       box.querySelector(".body").prepend(realmCreated(r));
     }); } },
-      el("div", { class: "fields" }, field(t("Email domain"), domain), field(t("Realm name (optional)"), realm), field(t("Administrator (default: the owner)"), admin)),
+      el("div", { class: "fields" }, field(t("Email domain"), domain), field(t("Realm name (optional)"), realm), field(t("First user (default: the owner)"), admin)),
+      el("p", { class: "sub" }, t("The email domain is that of the company's staff, such as acme.com: everyone with an address on it signs in through this realm. The first user signs in to Drive; your team keeps running the realm.")),
       el("div", { class: "row" }, el("label", { class: "check" }, twoFactor, t("Two-factor for everyone")), el("span", { class: "spacer" }),
         el("button", { type: "submit", class: "primary" }, t("Create realm")))));
     body.push(attachRealm(o, path, () => signinSection(o, box, reload)));
@@ -848,12 +856,13 @@ function attachRealm(o, path, redraw) {
 function realmCreated(r) {
   return el("div", { class: "callout ok" },
     el("b", {}, t("Sign-in realm {realm} is ready.", { realm: r.Realm })),
-    el("p", {}, t("Give {email} this temporary password for the realm's console. It is shown only now:", { email: r.AdminEmail }), " ",
+    el("p", {}, t("Give {email} this temporary password. It is shown only now:", { email: r.AdminEmail }), " ",
       el("code", { class: "secret" }, r.TemporaryPassword)),
     el("ol", {},
-      el("li", {}, rich("They sign in at {url} and choose a new password.", { url: el("a", { href: r.ConsoleURL, target: "_blank", rel: "noopener" }, r.ConsoleURL) })),
+      el("li", {}, t("First they open the invitation email, choose their Drive password, and turn on Multi-user support in Settings. That makes the organization's encryption key in their browser.")),
+      el("li", {}, t("From then on they sign in through the company sign-in with this password, and choose a new one. Their Drive password stays as the backup password that unlocks their keys on a new browser.")),
       r.TwoFactor ? el("li", {}, t("They set up an authenticator app (two-factor is on).")) : null,
-      el("li", {}, t("They add their people in Drive's Users page, or in the realm's console, with addresses on {domain}.", { domain: r.EmailDomain }))));
+      el("li", {}, t("They add their people in Drive's Users page, with addresses on {domain}.", { domain: r.EmailDomain }))));
 }
 
 // An external OpenID Connect provider. With our realm it shows what the
@@ -961,7 +970,7 @@ function dangerSection(o, box, reload) {
   }));
   const item = (title, text, ...controls) => el("div", { class: "item" }, el("div", {}, el("b", {}, title), el("p", { class: "sub" }, text)), el("div", { class: "row" }, ...controls));
   fill(box, el("section", { class: "card danger-zone" },
-    el("div", { class: "head" }, el("h2", { class: "bad" }, t("Danger zone"))),
+    el("div", { class: "head" }, el("h2", {}, t("Suspend or delete"))),
     el("div", { class: "body" },
       o.OwnerPending ? item(t("Send the administrator's invitation again"), "", action(t("Send the administrator's invitation again"), async (b) => {
         const res = await api("POST", "api/organizations/" + id + "/invite");

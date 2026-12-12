@@ -115,6 +115,9 @@ func TestAttachedRealm(t *testing.T) {
 		t.Fatalf("status: %v", got)
 	}
 	admin.ok("POST", path+"/sync", nil) // nothing changes
+	if theirs.profile != nil {
+		t.Fatal("a sync changed the customer's realm user profile")
+	}
 	if r, _, _ := role("carol@gmail.test"); r != 2 {
 		t.Fatal("carol lost her role on a quiet sync")
 	}

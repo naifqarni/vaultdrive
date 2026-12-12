@@ -625,12 +625,19 @@ func (s *Server) unprivatizeMemberKeys(c *ctx) (J, error) {
 		return nil, errf(http.StatusUnprocessableEntity, codeInvalidRequirements, "The user keys are required")
 	}
 	return s.updateOrgMember(c, func(tx *sql.Tx, org orgMembership, r memberRow) error {
-		if !r.userID.Valid || r.private == 0 {
+		if !r.userID.Valid {
 			return errf(http.StatusUnprocessableEntity, codeNotAllowed, "The user's keys are already managed by the organization")
 		}
 		u, ok, err := getUnpriv(tx, r.id)
 		if err != nil {
 			return err
+		}
+		// A member who joined through the identity provider, or by an
+		// invitation that let the organization manage their keys, is not
+		// private, but their copy for the organization still waits here
+		// for an administrator's browser to take it (finishSSOJoin).
+		if r.private == 0 && (!ok || u.state != unprivReady) {
+			return errf(http.StatusUnprocessableEntity, codeNotAllowed, "The user's keys are already managed by the organization")
 		}
 		if !ok || u.state != unprivReady {
 			return errf(http.StatusUnprocessableEntity, codeNotAllowed, "The user has not accepted to let the organization manage their keys")
@@ -872,6 +879,16 @@ func (s *Server) authAsMember(c *ctx) (J, error) {
 	if err != nil {
 		return nil, err
 	}
+	// The member is told, as when an administrator lets a device of theirs in.
+	var mails []int64
+	if err := s.st.TxContext(c.Context(), func(tx *sql.Tx) error {
+		var err error
+		mails, err = s.mailMemberNotice(tx, c, r.userID.String, mailAdminSignIn, adminSignInMail)
+		return err
+	}); err != nil {
+		return nil, err
+	}
+	s.deliverSoon(mails)
 	if err := s.setSessionCookies(c, uid, access, refresh); err != nil {
 		return nil, err
 	}

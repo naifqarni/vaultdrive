@@ -4,10 +4,14 @@ import (
 	"crypto/subtle"
 	"database/sql"
 	"errors"
+	"fmt"
 	"net/http"
 	"strings"
+	"time"
+	"unicode"
 	"unicode/utf8"
 
+	"github.com/naifqarni/vaultdrive/internal/obs"
 	"github.com/naifqarni/vaultdrive/internal/store"
 )
 
@@ -517,7 +521,9 @@ func (s *Server) resetMemberAuthDevice(c *ctx) (J, error) {
 		return nil, err
 	}
 	var userID, keep string
+	var mails []int64
 	err = s.st.TxContext(c.Context(), func(tx *sql.Tx) error {
+		mails = nil
 		d, memberID, err := memberDevice(tx, org, req.AuthDeviceID, c.r.PathValue("id"))
 		if err != nil {
 			return err
@@ -547,16 +553,147 @@ func (s *Server) resetMemberAuthDevice(c *ctx) (J, error) {
 		if err := addUserEvent(tx, userID, userEventOrg); err != nil {
 			return err
 		}
+		// The device now holds the member's keys. The audit entry and the
+		// member's email commit with the keys, so nothing that happens
+		// after (a dropped connection, a crash) can leave the hand-over
+		// without a trace (docs/threat-model.md, section 5.2).
+		if err := appendAuditTx(tx, auditRecord{tenant: org.id, user: c.userID, session: c.uid, action: "member.device_admin_reset",
+			target: "id=" + c.r.PathValue("id") + ",device=" + d.id, ip: s.clientIP(c.r), requestID: obs.RequestID(c.Context())}); err != nil {
+			return err
+		}
+		if mails, err = s.mailMemberNotice(tx, c, userID, mailDeviceAdmin, deviceAdminResetMail(d.name)); err != nil {
+			return err
+		}
 		return s.notifyOrg(tx, org.id)
 	})
 	if err != nil {
 		return nil, err
 	}
+	s.deliverSoon(mails)
 	// The member's other sessions hold the old passphrase.
 	if err := s.endUserSessionsExcept(c, userID, keep); err != nil {
 		return nil, err
 	}
 	return J{}, nil
+}
+
+// memberNotice is a security email to a member about something an
+// administrator did to their account: subject and body, given the brand,
+// the member's address, the administrator's address and the time.
+type memberNotice func(brand, member, admin, when string) (subject, body string)
+
+// mailMemberNotice stores a memberNotice in tx for every address of the
+// member that receives mail, and for the address their identity provider
+// vouched for (a single sign-on account's login). Every address, because an
+// administrator can add addresses to a member and reorder them: the email
+// must still reach the member's real mailbox, so it cannot go to the first
+// address only. Whether an address receives mail is decided by the server's
+// configured domain, never by the request's Host header.
+func (s *Server) mailMemberNotice(tx *sql.Tx, c *ctx, userID, kind string, n memberNotice) ([]int64, error) {
+	if s.cfg.Mailer == nil {
+		return nil, nil
+	}
+	to, err := memberNoticeRecipients(tx, userID)
+	if err != nil {
+		return nil, err
+	}
+	var admin string
+	if err := tx.QueryRow(`SELECT email FROM addresses WHERE user_id=? ORDER BY ord LIMIT 1`, c.userID).Scan(&admin); err != nil {
+		admin = "An administrator"
+	} else {
+		admin = publicEmail(admin)
+	}
+	brand := s.brand()
+	when := time.Unix(store.Now(), 0).UTC().Format("2 January 2006, 15:04 UTC")
+	var ids []int64
+	for _, addr := range to {
+		if !s.outsideAddress(addr, s.cfg.PublicURL) {
+			continue
+		}
+		subject, body := n(brand, addr, admin, when)
+		id, err := s.enqueueMailTx(tx, kind, addr, subject, body)
+		if err != nil {
+			return nil, err
+		}
+		ids = append(ids, id)
+	}
+	return ids, nil
+}
+
+// memberNoticeRecipients lists the addresses of a member, and the login of a
+// single sign-on account (the address its provider vouched for), once each.
+func memberNoticeRecipients(q querier, userID string) ([]string, error) {
+	rows, err := q.Query(`SELECT email FROM addresses WHERE user_id=?
+		UNION SELECT name FROM users WHERE id=? AND sso=1 AND name LIKE '%@%'`, userID, userID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	seen := map[string]bool{}
+	var out []string
+	for rows.Next() {
+		var e string
+		if err := rows.Scan(&e); err != nil {
+			return nil, err
+		}
+		e = strings.ToLower(publicEmail(e))
+		if e != "" && !seen[e] {
+			seen[e] = true
+			out = append(out, e)
+		}
+	}
+	return out, rows.Err()
+}
+
+// deviceAdminResetMail tells a member that an administrator let a new
+// device of theirs in. The administrator's browser gave that device the
+// member's keys, so whoever holds it can read everything the member can.
+func deviceAdminResetMail(deviceName string) memberNotice {
+	return func(brand, member, admin, when string) (string, string) {
+		return fmt.Sprintf("A new device was let in to your %s account", brand), fmt.Sprintf(
+			`%s, an administrator of your organization, let a new device in to your %s account (%s) on %s.
+
+Device name, as the device gave it: "%s"
+
+That device now has your keys and can open all of your files. Your other browsers were signed out, and you will be asked to choose a new backup password.
+
+If you asked your administrator for this, there is nothing to do. If you did not, tell your organization's administrators or security team at once: someone may be signing in as you.
+`, admin, brand, member, when, deviceLabel(deviceName))
+	}
+}
+
+// adminSignInMail tells a member that an administrator signed in to their
+// account. The administrator's app unlocks the member's keys with the
+// organization key, so this is as strong as letting a device in.
+func adminSignInMail(brand, member, admin, when string) (string, string) {
+	return fmt.Sprintf("An administrator signed in to your %s account", brand), fmt.Sprintf(
+		`%s, an administrator of your organization, signed in to your %s account (%s) on %s.
+
+While signed in they can open all of your files.
+
+If you expected this, there is nothing to do. If you did not, tell your organization's administrators or security team.
+`, admin, brand, member, when)
+}
+
+// deviceLabel is a device's name as the client sent it, made safe to put in
+// a plain-text email: one line, no control or format characters (such as
+// bidirectional overrides, which could reorder the line) and no quotes, at
+// most 80 characters.
+func deviceLabel(name string) string {
+	name = strings.Map(func(r rune) rune {
+		if unicode.Is(unicode.Cf, r) || r == '"' {
+			return -1
+		}
+		return r
+	}, name)
+	name = strings.Join(strings.FieldsFunc(name, func(r rune) bool { return unicode.IsControl(r) || unicode.IsSpace(r) }), " ")
+	if r := []rune(name); len(r) > 80 {
+		name = string(r[:80]) + "..."
+	}
+	if name == "" {
+		return "(no name)"
+	}
+	return name
 }
 
 // replaceUserKeys stores every user key of an account locked under a new

@@ -90,7 +90,14 @@ func (s *Server) scimStatus(c *ctx, orgID string) (J, error) {
 	if err := c.db().QueryRowContext(c.Context(), `SELECT COUNT(*) FROM scim_users WHERE org_id=?`, orgID).Scan(&users); err != nil {
 		return nil, err
 	}
-	return J{"State": boolInt(enabled), "SCIMBaseURL": c.scimBaseURL(), "Users": users}, nil
+	// On the organization's own address when it has one, like its other links.
+	base := c.scimBaseURL()
+	if site, err := s.orgSiteURL(c.Context(), orgID); err != nil {
+		return nil, err
+	} else if site != "" {
+		base = site + "/api/scim/v2"
+	}
+	return J{"State": boolInt(enabled), "SCIMBaseURL": base, "Users": users}, nil
 }
 
 func (s *Server) getOrgSCIM(c *ctx) (J, error) {
