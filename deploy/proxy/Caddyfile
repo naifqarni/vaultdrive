@@ -104,10 +104,11 @@
 		Cross-Origin-Resource-Policy "same-origin"
 		Permissions-Policy "camera=(), microphone=(), geolocation=(), payment=(), publickey-credentials-get=()"
 		Cross-Origin-Opener-Policy "same-origin"
-		# The page's address can carry the start token and the address: not kept by caches.
-		# Hashed assets keep the caching headers set for them.
-		?Cache-Control "no-store"
 	}
+	# The page's address can carry the start token and the address: not kept by caches.
+	# This overrides the no-cache set for every page; hashed assets keep their caching.
+	@verify_nostore not path /assets/*
+	header @verify_nostore Cache-Control "no-store"
 }
 
 :80 {
@@ -203,10 +204,17 @@
 				reverse_proxy @checkcode vaultdrive:8080
 				respond @otherapi 404
 				root * /srv/web/verify
-				# Every page is index.html; a missing asset is a 404.
-				@page not path_regexp \.[A-Za-z0-9]+$
-				rewrite @page /index.html
-				file_server
+				# Hashed assets are only files: no page fallback under /assets/, so the
+				# page never gets their year-long caching.
+				handle /assets/* {
+					file_server
+				}
+				# Every other page is index.html; a missing asset is a 404.
+				handle {
+					@page not path_regexp \.[A-Za-z0-9]+$
+					rewrite @page /index.html
+					file_server
+				}
 			}
 		}
 

@@ -27,7 +27,7 @@ func TestVerifyPageIsLockedDown(t *testing.T) {
 		}
 		snippet, _, _ := strings.Cut(rest, "\n}\n")
 		snippets[file] = snippet
-		for _, want := range []string{"default-src 'none'", "script-src 'self';", "connect-src 'self';", "frame-ancestors 'none'", "X-Frame-Options \"DENY\"", "Referrer-Policy \"no-referrer\"", "Cross-Origin-Opener-Policy \"same-origin\"", "?Cache-Control \"no-store\""} {
+		for _, want := range []string{"default-src 'none'", "script-src 'self';", "connect-src 'self';", "frame-ancestors 'none'", "X-Frame-Options \"DENY\"", "Referrer-Policy \"no-referrer\"", "Cross-Origin-Opener-Policy \"same-origin\"", "header @verify_nostore Cache-Control \"no-store\""} {
 			if !strings.Contains(snippet, want) {
 				t.Errorf("%s: verify_headers lacks %q", file, want)
 			}
