@@ -18,7 +18,9 @@ on:
     paths-ignore:
       - "**.md"
       - "docs/**"
-      - "deploy/**"
+      - "deploy/onprem/**"
+      - "deploy/helm/**"
+      - "deploy/monitoring/**"
       - "Dockerfile*"
       - ".dockerignore"
       - ".github/dependabot.yml"
@@ -216,7 +218,6 @@ jobs:
         with:
           path: ~/.cache/playwright-debs
           key: playwright-debs-${{ env.ImageOS }}-${{ hashFiles('e2e/package-lock.json') }}
-          restore-keys: playwright-debs-${{ env.ImageOS }}-
       - name: Install Playwright and Chromium
         working-directory: e2e
         run: ../.github/ci/playwright-install.sh
@@ -311,7 +312,6 @@ jobs:
         with:
           path: ~/.cache/playwright-debs
           key: playwright-debs-${{ env.ImageOS }}-${{ hashFiles('e2e/package-lock.json') }}
-          restore-keys: playwright-debs-${{ env.ImageOS }}-
       - name: Install Playwright and Chromium
         working-directory: e2e
         run: ../.github/ci/playwright-install.sh

@@ -4,10 +4,11 @@
 #
 # The system packages come from the runner's Ubuntu mirror, which is sometimes
 # very slow (36 MB took 16 minutes on 2026-12-14). So the .deb files are kept in
-# ~/.cache/playwright-debs, which the workflow caches: apt copies them into its
-# own archive directory and uses one only when its size and SHA-256 match the
-# signed package index, so a stale or altered file is fetched again, never
-# installed. The download is a network step, so it gets two more tries.
+# ~/.cache/playwright-debs, which the workflow caches. apt itself only checks a
+# cached file's size, so each one is checked here against the SHA-256 in the
+# signed package index (after apt-get update) and dropped unless it matches:
+# an altered or stale file is fetched again, never installed. The download is
+# a network step, so it gets two more tries.
 set -euo pipefail
 
 debs="$HOME/.cache/playwright-debs"
@@ -15,8 +16,25 @@ mkdir -p "$debs"
 echo 'APT::Keep-Downloaded-Packages "true";' | sudo tee /etc/apt/apt.conf.d/99-keep-debs >/dev/null
 sudo rm -f /etc/apt/apt.conf.d/docker-clean
 if compgen -G "$debs/*.deb" >/dev/null; then
-	sudo cp "$debs"/*.deb /var/cache/apt/archives/
-	echo "restored $(ls "$debs" | wc -l) cached .deb files"
+	sudo apt-get update -qq
+	ok=0 bad=0
+	for f in "$debs"/*.deb; do
+		[ -f "$f" ] && [ ! -L "$f" ] || { rm -f "$f"; continue; }
+		# pkg_version_arch.deb, the version's epoch colon written as %3a.
+		IFS=_ read -r pkg ver _ <<<"$(basename "$f" .deb)"
+		ver=${ver//%3a/:}
+		# Every architecture's record of that version (amd64, all, amd64v3...).
+		want=$(apt-cache show "$pkg=$ver" 2>/dev/null | awk '/^SHA256:/ {print $2}' || true)
+		have=$(sha256sum "$f" | cut -d' ' -f1)
+		if [ -n "$want" ] && grep -qxF "$have" <<<"$want"; then
+			sudo cp "$f" /var/cache/apt/archives/
+			ok=$((ok + 1))
+		else
+			rm -f "$f"
+			bad=$((bad + 1))
+		fi
+	done
+	echo "cached .deb files: $ok match the signed index, $bad dropped"
 fi
 
 npm ci

@@ -27,7 +27,10 @@ else
 	if [ "${GITHUB_EVENT_NAME:-}" != pull_request ]; then emit_all true; fi
 	# actions/checkout of a pull_request event is GitHub's test merge commit;
 	# its first parent is the base branch, so this is exactly the PR's diff.
-	if ! files=$(git diff --name-only HEAD^1 HEAD 2>/dev/null); then
+	# --no-renames lists both sides of a rename, so moving a file out of an
+	# area still runs that area's jobs; quotePath=false keeps non-ASCII names
+	# as they are, so they match the rules below.
+	if ! files=$(git -c core.quotePath=false diff --no-renames --name-only HEAD^1 HEAD 2>/dev/null); then
 		echo "::warning::could not list the changed files; running every job"
 		emit_all true
 	fi
@@ -64,7 +67,7 @@ while IFS= read -r f; do
 	web/* | sdk/* | e2e/packages/*) on[node]=true on[e2e]=true matched=true ;;
 	esac
 	case "$f" in
-	web/* | e2e/webclients.lock | e2e/docs-webclients.lock) on[webdeps]=true ;;
+	web/* | e2e/webclients.lock | e2e/docs-webclients.lock | e2e/scripts/*deps*.mjs) on[webdeps]=true ;;
 	esac
 	case "$f" in
 	e2e/package.json | e2e/package-lock.json | tools/cryptovectors/package*.json) on[repodeps]=true ;;
