@@ -579,7 +579,8 @@ func scimText(dst *string, v *string) error {
 // not. Other format characters, such as the zero-width non-joiner that
 // Persian names need, are allowed.
 func isBidiControl(r rune) bool {
-	return (r >= 0x202A && r <= 0x202E) || (r >= 0x2066 && r <= 0x2069) || r == 0x200E || r == 0x200F || r == 0x061C
+	return (r >= 0x202A && r <= 0x202E) || (r >= 0x2066 && r <= 0x2069) || r == 0x200E || r == 0x200F || r == 0x061C ||
+		r == 0x2028 || r == 0x2029 || r == 0xFEFF // line and paragraph separators, a stray byte-order mark
 }
 
 // scimString reads a string value. null, and a remove, clear it.
@@ -824,6 +825,13 @@ func (c *scimCtx) change(id string, fn func(u *scimUser) error) (int, any, error
 			return err
 		}
 		u.finish()
+		if !u.active {
+			// An inactive entry keeps its tier: a tier change is taken with
+			// the activation, so that one waiting change can never block
+			// the organization's other storage changes, nor an
+			// offboarding with a stale tier name.
+			u.storageTier = tierWas
+		}
 		if err := c.checkTier(tx, u); err != nil {
 			return err
 		}

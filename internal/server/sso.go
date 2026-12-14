@@ -611,18 +611,26 @@ func (s *Server) ssoUser(tx *sql.Tx, p ssoProvider, email, name string) (string,
 	if !errors.Is(err, sql.ErrNoRows) {
 		return "", err
 	}
-	// New here. With provisioning on, the provider decides who gets an
-	// account (scim.go), and names them.
+	// New here. Everything below is read under the organization's lock,
+	// which SCIM changes and tier changes take too: a deactivation or a
+	// tier change that commits meanwhile is seen.
+	if err := store.Lock(tx, "org:"+p.orgID); err != nil {
+		return "", err
+	}
+	if off, err := orgSuspended(tx, p.orgID); err != nil || off {
+		if err == nil {
+			err = errOrgSuspended
+		}
+		return "", err
+	}
+	// With provisioning on, the provider decides who gets an account
+	// (scim.go), and names them.
 	if provisioned, err := scimAllowsNewMember(tx, p.orgID, email); err != nil {
 		return "", err
 	} else if provisioned != "" {
 		name = provisioned
 	}
-	// The storage tier the provider chose, or the default (storage_tiers.go),
-	// read under the lock that changes to tiers take.
-	if err := store.Lock(tx, "org:"+p.orgID); err != nil {
-		return "", err
-	}
+	// The storage tier the provider chose, or the default (storage_tiers.go).
 	maxSpace := s.cfg.SignupQuota
 	tier, onTier, err := tierForNewMember(tx, p.orgID, email)
 	if err != nil {

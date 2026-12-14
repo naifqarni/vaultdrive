@@ -1280,7 +1280,10 @@ func (s *Server) setMemberQuota(c *ctx) (J, error) {
 	}
 	return s.updateOrgMember(c, func(tx *sql.Tx, org orgMembership, r memberRow) error {
 		// Storage from a tier is changed where the tier comes from
-		// (storage_tiers.go).
+		// (storage_tiers.go); checked under the lock tier changes take.
+		if err := store.Lock(tx, "org:"+org.id); err != nil {
+			return err
+		}
 		if err := memberOnTier(tx, r.id); err != nil {
 			return err
 		}

@@ -221,9 +221,13 @@ func TestSCIMStorageTiers(t *testing.T) {
 	}
 	// A storage check never holds back a deactivation: the tier waits
 	// until the entry is active again, and then has to fit.
-	patch(bobID, J{"op": "replace", "value": J{"active": false, driveSchema: J{"storageTier": "Huge"}}})
+	// A tier sent with a deactivation, even one Drive does not have, is
+	// left for the activation.
+	if got := patch(bobID, J{"op": "replace", "value": J{"active": false, driveSchema: J{"storageTier": "Gold"}}}); got[driveSchema].(J)["storageTier"] != "Power users" {
+		t.Fatalf("an inactive entry's tier changed: %v", got)
+	}
 	bobClient.refused("GET", "/core/v4/users", nil, 401, 401)
-	want(403, "", "PATCH", "/Users/"+bobID, J{"Operations": []J{{"op": "replace", "path": "active", "value": true}}})
+	want(403, "", "PATCH", "/Users/"+bobID, J{"Operations": []J{{"op": "replace", "value": J{"active": true, driveSchema: J{"storageTier": "Huge"}}}}})
 	patch(bobID, J{"op": "replace", "value": J{"active": true, driveSchema: J{"storageTier": "Power users"}}})
 	if status, sess = ssoSignIn("bob@acme.test"); status != 200 {
 		t.Fatalf("bob after reactivation: %d", status)
@@ -329,7 +333,7 @@ func TestSCIMStorageTiers(t *testing.T) {
 
 	// Everything is in the audit log.
 	for action, n := range map[string]int{"storage.tier_create": 3, "storage.tier_update": 6, "storage.tier_delete": 2,
-		"scim.user_storage_tier": 12} {
+		"scim.user_storage_tier": 10} {
 		if got := audits(action); got != n {
 			t.Errorf("%d audit rows for %s, want %d", got, action, n)
 		}

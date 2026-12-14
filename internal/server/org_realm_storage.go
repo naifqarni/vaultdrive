@@ -125,7 +125,7 @@ func (s *Server) setRealmTiers(ctx context.Context, orgID string, want map[strin
 		if err := store.Lock(tx, "org:"+orgID); err != nil {
 			return err
 		}
-		rows, err := tx.Query(`SELECT m.id, LOWER(a.email), m.realm_storage_tier FROM org_members m JOIN users u ON u.id=m.user_id AND u.sso=1
+		rows, err := tx.Query(`SELECT m.id, a.email, m.realm_storage_tier FROM org_members m JOIN users u ON u.id=m.user_id AND u.sso=1
 			JOIN addresses a ON a.user_id=u.id AND a.ord=1 WHERE m.org_id=? ORDER BY m.id`, orgID)
 		if err != nil {
 			return err
@@ -138,6 +138,7 @@ func (s *Server) setRealmTiers(ctx context.Context, orgID string, want map[strin
 				rows.Close()
 				return err
 			}
+			r.email = strings.ToLower(r.email) // Go's folding: SQL's only knows ASCII
 			list = append(list, r)
 		}
 		rows.Close()

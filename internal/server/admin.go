@@ -402,6 +402,9 @@ func (a *adminAPI) quota(r *http.Request) (any, error) {
 		default:
 			// Storage from a tier is changed where the tier comes from
 			// (storage_tiers.go); otherwise the next tier change undoes it.
+			if err := store.Lock(tx, "org:"+orgID); err != nil {
+				return err
+			}
 			if err := memberOnTier(tx, memberID); err != nil {
 				return adminErr(http.StatusConflict, "This user's storage comes from a storage tier of their organization: change the tier, or take them off it in the organization's sign-in service")
 			}
