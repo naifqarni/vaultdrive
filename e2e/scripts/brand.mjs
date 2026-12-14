@@ -23,7 +23,7 @@ if (!src || !domain || !/^[a-z0-9.-]+\.[a-z]{2,}$/.test(domain)) {
     process.exit(2);
 }
 
-const apps = ['drive', 'account', 'calendar', 'docs', 'docs-editor'].filter((app) => {
+const apps = ['drive', 'account', 'calendar', 'docs', 'docs-editor', 'verify'].filter((app) => {
     try {
         execFileSync('git', ['-C', src, 'ls-files', '--error-unmatch', `applications/${app}/package.json`], {
             stdio: 'ignore',

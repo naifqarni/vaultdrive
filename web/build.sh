@@ -3,7 +3,7 @@
 #
 #   web/build.sh <out-dir> [drive|docs|all]
 #
-# WEB_APPS=calendar (a space-separated subset of drive, account and calendar) builds only those
+# WEB_APPS=calendar (a space-separated subset of drive, account, calendar and verify) builds only those
 # apps of the drive part, for a quicker rebuild.
 #
 # Builds, from ProtonMail/WebClients at the commits pinned in e2e/webclients.lock (Drive,
@@ -12,6 +12,7 @@
 #   <out-dir>/drive        drive.<domain>        Proton Drive
 #   <out-dir>/account      account.<domain>      sign-in, sign-up and account settings
 #   <out-dir>/calendar     calendar.<domain>     Proton Calendar
+#   <out-dir>/verify       verify.<domain>       the email check the native apps open at sign-up
 #   <out-dir>/docs         docs.<domain>         Proton Docs
 #   <out-dir>/docs-editor  docs-editor.<domain>  the Docs editor (loaded by Docs in a frame)
 #
@@ -188,6 +189,7 @@ build_drive() {
     no_sentry "$src/applications/drive"
     no_sentry "$src/applications/account"
     no_sentry "$src/applications/calendar"
+    no_sentry "$src/applications/verify"
     brand "$src"
     minimal "$src" drive account calendar
     node "$repo/web/scripts/teams.mjs" "$src"
@@ -215,7 +217,7 @@ build_drive() {
     env -u KT_E2E_TEST node "$repo/web/scripts/key-transparency.mjs" "$src"
     node "$repo/web/scripts/add-arabic.mjs" "$src" account drive calendar
 
-    local filters=(--filter 'proton-drive...' --filter 'proton-account...' --filter 'proton-calendar...')
+    local filters=(--filter 'proton-drive...' --filter 'proton-account...' --filter 'proton-calendar...' --filter 'proton-verify...')
     (cd "$src" && CI=1 "${pnpm[@]}" install --frozen-lockfile --ignore-scripts "${filters[@]}")
     (cd "$src" && "${pnpm[@]}" rebuild "${filters[@]}")
     node "$repo/web/scripts/crypto-profile.mjs" "$src" --deps
@@ -223,7 +225,7 @@ build_drive() {
     # The flags of each app's own "build:web" script, but Drive's --convert-logical-css: it turns
     # the stylesheet's logical properties into left-to-right ones, and Drive has Arabic. Without
     # it Drive ships logical CSS like Account, with an .ltr.css copy for browsers lacking them.
-    local apps=" ${WEB_APPS:-drive account calendar} "
+    local apps=" ${WEB_APPS:-drive account calendar verify} "
     if [[ $apps == *" drive "* ]]; then
         build_app "$src" drive --app-mode=sso --handle-support-and-errors
         "$repo/web/office/install.sh" "$out/drive"
@@ -233,6 +235,13 @@ build_drive() {
     fi
     if [[ $apps == *" calendar "* ]]; then
         build_app "$src" calendar --app-mode=sso
+    fi
+    if [[ $apps == *" verify "* ]]; then
+        build_app "$src" verify --app-mode=standalone --convert-logical-css
+        # The page title and icon name come from the app's description, which brand.mjs leaves alone.
+        if [ -n "${BRAND_DOMAIN:-}" ]; then
+            sed -i "s/Proton Human Verification/Verification/g" "$out/verify/index.html"
+        fi
     fi
 }
 
