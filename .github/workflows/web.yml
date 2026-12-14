@@ -99,6 +99,11 @@ jobs:
           check calendar.vaultdrive.localhost / '<html'
           check calendar.vaultdrive.localhost /u/0/week '<html'
           check docs.vaultdrive.localhost / '<html'
+          # The verification page: never framed, and only its two routes reach the API.
+          v=verify.vaultdrive.localhost
+          check $v '/?methods=email&token=x' '<html'
+          curl -sk -o /dev/null -D - --resolve $v:443:127.0.0.1 https://$v/ | grep -i '^content-security-policy:' | grep -q "frame-ancestors 'none'"
+          test "$(curl -sk -o /dev/null -w '%{http_code}' --resolve $v:443:127.0.0.1 https://$v/api/core/v4/users)" = 404
           check docs-editor.vaultdrive.localhost / '<html'
           test "$(curl -sk -o /dev/null -w '%{http_code}' --resolve drive.vaultdrive.localhost:443:127.0.0.1 https://drive.vaultdrive.localhost/assets/missing.js)" = 404
           # The office editor (web/office): its page, the editor, x2t, a template, and Brotli copies.

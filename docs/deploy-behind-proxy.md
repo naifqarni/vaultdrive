@@ -16,13 +16,14 @@ With apps under `example.com` you need these names, all pointing at the front pr
 | `drive.example.com` | Drive web app, and the API at `/api` and at the root (SDK, CLI, native apps) |
 | `account.example.com` | Account app: sign-in and sign-up (`/drive/signup`) |
 | `calendar.example.com` | Calendar, and its booking pages (`/bookings/...`) |
+| `verify.example.com` | the email check the native apps open at sign-up (Proton's `verify` app; only its two API routes, never framed) |
 | `docs.example.com` | Docs |
 | `docs-editor.example.com` | the Docs editor, framed by Docs |
 | `docs-rts.example.com` | Docs' real-time relay (websockets) |
 | `office.example.com` | the office editor, framed by Drive from its own host ([web/office/README.md](../web/office/README.md#security)) |
 | `account-api.example.com`, `drive-api.example.com`, `calendar-api.example.com`, `docs-api.example.com` | the API; the Account app loads its sign-up anti-abuse frame from `account-api` |
 
-A wildcard DNS record (`*.example.com`) covers them all. One certificate with all eleven names
+A wildcard DNS record (`*.example.com`) covers them all. One certificate with all twelve names
 is enough. Without `office`, the office editor does not open (Drive on `drive.` frames it from
 `office.`). Calendar's API (`/calendar/...`) is part of the server, like Drive's and Docs'.
 

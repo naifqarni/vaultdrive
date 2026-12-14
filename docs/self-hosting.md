@@ -209,6 +209,7 @@ their own (here `example.com`) with these DNS records pointing at the machine:
 | `drive.example.com` | Drive, and the API for every client (`/api/...` for the web apps, the root for the SDK, CLI and native apps) |
 | `account.example.com` | sign-in, sign-up (`/drive/signup`), account settings |
 | `calendar.example.com` | Calendar, and its booking pages (`/bookings/...`) |
+| `verify.example.com` | the email check the native apps open at sign-up (Proton's `verify` app; only its two API routes, never framed) |
 | `docs.example.com`, `docs-editor.example.com` | Docs and its editor |
 | `docs-rts.example.com` | Docs' real-time relay (websocket) |
 | `office.example.com` | the office editor, framed by Drive, on a host of its own so it shares no storage with Drive ([web/office/README.md](../web/office/README.md#security)) |
