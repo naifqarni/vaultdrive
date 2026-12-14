@@ -132,7 +132,7 @@ func TestSCIMStorageTiers(t *testing.T) {
 		t.Fatalf("before: %v", got)
 	}
 	alice.refused("POST", tiers, J{"Name": "", "MaxSpace": 2 * mib}, 422, 2001)
-	alice.refused("POST", tiers, J{"Name": "Gold‮", "MaxSpace": 2 * mib}, 422, 2001) // a bidi override
+	alice.refused("POST", tiers, J{"Name": "Gold\u202e", "MaxSpace": 2 * mib}, 422, 2001) // a bidi override
 	alice.refused("POST", tiers, J{"Name": strings.Repeat("x", 65), "MaxSpace": 2 * mib}, 422, 2001)
 	alice.refused("POST", tiers, J{"Name": "Standard", "MaxSpace": 0}, 422, 2001)
 	alice.refused("POST", tiers, J{"Name": "Standard", "MaxSpace": 41 * mib}, 422, 2011) // more than the organization has
@@ -233,6 +233,9 @@ func TestSCIMStorageTiers(t *testing.T) {
 		t.Fatalf("bob after reactivation: %d", status)
 	}
 	bobClient = anon.as(sess["UID"].(string), sess["AccessToken"].(string))
+	if u := bobClient.ok("GET", "/core/v4/users", nil)["User"].(J); u["MaxSpace"].(float64) != float64(4*mib) {
+		t.Fatalf("bob's storage after reactivation: %v", u["MaxSpace"])
+	}
 	if n := maxSpace("bob@acme.test"); n != 4*mib {
 		t.Fatalf("after reactivation: %d", n)
 	}
@@ -243,7 +246,7 @@ func TestSCIMStorageTiers(t *testing.T) {
 	// The same attribute twice is refused; two spellings resolve the same
 	// way every time.
 	want(400, "invalidSyntax", "PATCH", "/Users/"+bobID, J{"Operations": []J{{"op": "replace", "value": J{"active": true, "Active": true}}}})
-	want(400, "invalidValue", "PATCH", "/Users/"+bobID, J{"Operations": []J{{"op": "replace", "path": "displayName", "value": "Pay‮gnp.exe"}}})
+	want(400, "invalidValue", "PATCH", "/Users/"+bobID, J{"Operations": []J{{"op": "replace", "path": "displayName", "value": "Pay\u202egnp.exe"}}})
 
 	// No tier from the provider: the default, for members who sign in
 	// through it. Carol has a password: her storage stays hers.
