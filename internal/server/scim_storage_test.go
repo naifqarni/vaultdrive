@@ -295,4 +295,3 @@ func TestSCIMStorageTiers(t *testing.T) {
 		t.Errorf("the lowering is not in the audit log: %d", over)
 	}
 }
-
