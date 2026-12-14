@@ -7,7 +7,10 @@ a ratchet moves.
 
 ## What CI enforces
 
-Every pull request must pass these jobs (`.github/workflows/ci.yml`):
+Every pull request must pass these jobs (`.github/workflows/ci.yml`), each
+when the pull request touches what it checks (see "Which checks run when"
+below). The single **CI result** check sums the run up: it fails when any job
+failed or was cancelled, and counts a skipped job as a pass.
 
 | Check | Command | What it guards |
 |---|---|---|
@@ -20,7 +23,34 @@ Every pull request must pass these jobs (`.github/workflows/ci.yml`):
 | Fuzz seeds | part of `make test` | Every fuzz target's seed corpus runs as an ordinary test |
 | Docker | image build, Caddyfile, start and ping | The shipped image works |
 | Browser tests | `e2e/scripts/ci-run.sh` (`.github/workflows/e2e.yml`) | Proton's real web apps against a fresh server per spec, through Playwright ([e2e/README.md](../e2e/README.md#ci)) |
-| Load test, small | `tools/loadtest -clients 20 -duration 20s` (`.github/workflows/load.yml`) | No failed request, no p99 over 1 s, on SQLite and Postgres |
+| Postgres backend | `make test-backends` on Postgres (fake S3 blocks) | The server's SQL works on Postgres, not only SQLite |
+| Load test, small | `tools/loadtest -clients 20 -duration 20s` (`.github/workflows/load.yml`) | No failed request, no p99 over 1 s, on SQLite |
+
+### Which checks run when
+
+A pull request runs only the jobs that what it changes can affect, so a
+typical PR is green in minutes instead of waiting for runners behind the
+whole suite. `.github/ci/changes.sh` decides, from the PR's diff; try it with
+`.github/ci/changes.sh path/one path/two`. Pushes to `main` and release
+branches, the nightly schedule and a manual run (`workflow_dispatch`) run
+everything.
+
+| Job | On a pull request |
+|---|---|
+| `make test` (with vet and gofmt), `make coverage`, Docker image | Always |
+| Lint, race detector, statement coverage, one database connection, Postgres backend, load test, govulncheck | Go code changed (`*.go`, `go.mod`, `internal/`, `cmd/`, `tools/`, `Makefile`, or any path no rule names) |
+| S3 and mirrored block backends, upgrade from the previous release | The storage layer changed (`internal/store`, `internal/blobstore`, `internal/backup`, `tools/upgradetest`) |
+| Against a real Keycloak | `internal/keycloak`, the server's Keycloak and realm files, or `e2e/scripts/keycloak-setup.sh` |
+| On-premises installer and Helm chart | `deploy/onprem`, `deploy/helm`, `web/Caddyfile`, `Dockerfile` |
+| Monitoring config | `deploy/monitoring` |
+| Node tests | `web/`, `sdk/`, `e2e/packages/` |
+| Browser tests (`e2e.yml`) | Anything but prose, `docs/` and deployment files |
+| npm audits, server image scan | Their lockfiles, or the web client pins; the image scan with Go code or the Dockerfile |
+| Source tree scan, pinned actions | Always |
+
+A change to `.github/workflows/` or `.github/ci/` runs everything. Pull
+requests cancel their older runs when a new commit lands; runs on `main` are
+never cancelled midway (the newest waits for the one in progress).
 
 A nightly workflow (`.github/workflows/quality-nightly.yml`, also runnable by
 hand) runs the slow checks: the race detector over the whole server test

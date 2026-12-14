@@ -13,6 +13,17 @@ name: Browser tests
 
 on:
   pull_request:
+    # Changes that cannot affect the browser tests: prose, deployment files
+    # (the installer has its own CI job) and repository settings.
+    paths-ignore:
+      - "**.md"
+      - "docs/**"
+      - "deploy/**"
+      - "Dockerfile*"
+      - ".dockerignore"
+      - ".github/dependabot.yml"
+      - ".github/pr-screenshots/**"
+      - "LICENSE*"
   push:
     branches: [main]
   schedule:
@@ -24,7 +35,7 @@ permissions:
 
 concurrency:
   group: e2e-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
   # Bump to throw away the cached client builds.
@@ -199,11 +210,24 @@ jobs:
           path: |
             e2e/.cache/docs-WebClients/applications/docs/dist
             e2e/.cache/docs-WebClients/applications/docs-editor/dist
+      - name: Restore Playwright's system packages
+        id: debs
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: ~/.cache/playwright-debs
+          key: playwright-debs-${{ env.ImageOS }}-${{ hashFiles('e2e/package-lock.json') }}
+          restore-keys: playwright-debs-${{ env.ImageOS }}-
       - name: Install Playwright and Chromium
         working-directory: e2e
-        run: |
-          npm ci
-          npx playwright install --with-deps chromium
+        run: ../.github/ci/playwright-install.sh
+      # Saved from main and the nightly only, by one job, so a pull request
+      # never writes a cache that other runs read.
+      - name: Save Playwright's system packages
+        if: github.event_name != 'pull_request' && steps.debs.outputs.cache-hit != 'true' && strategy.job-index == 0
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: ~/.cache/playwright-debs
+          key: playwright-debs-${{ env.ImageOS }}-${{ hashFiles('e2e/package-lock.json') }}
       - name: Start Nextcloud
         if: matrix.nextcloud
         run: |
@@ -281,11 +305,24 @@ jobs:
             e2e/.cache/WebClients/applications/drive/locales/ar_SA.json
             e2e/.cache/WebClients/applications/account/dist
             e2e/.cache/WebClients/applications/calendar/dist
+      - name: Restore Playwright's system packages
+        id: debs
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: ~/.cache/playwright-debs
+          key: playwright-debs-${{ env.ImageOS }}-${{ hashFiles('e2e/package-lock.json') }}
+          restore-keys: playwright-debs-${{ env.ImageOS }}-
       - name: Install Playwright and Chromium
         working-directory: e2e
-        run: |
-          npm ci
-          npx playwright install --with-deps chromium
+        run: ../.github/ci/playwright-install.sh
+      # Saved from main and the nightly only, by one job, so a pull request
+      # never writes a cache that other runs read.
+      - name: Save Playwright's system packages
+        if: github.event_name != 'pull_request' && steps.debs.outputs.cache-hit != 'true' && strategy.job-index == 0
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: ~/.cache/playwright-debs
+          key: playwright-debs-${{ env.ImageOS }}-${{ hashFiles('e2e/package-lock.json') }}
       - run: e2e/scripts/ci-run.sh upload-speed
       - name: Summary
         if: always()
