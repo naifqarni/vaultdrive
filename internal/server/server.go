@@ -199,7 +199,7 @@ type Config struct {
 
 	// Mailer sends invitation emails (see notify.go); nil sends none.
 	Mailer mail.Sender
-	// BrandName is the product name used in emails; empty means vaultdrive.
+	// BrandName is the product name used in emails; empty means FSS.
 	BrandName string
 
 	// AccessLog writes one log line per request (docs/architecture.md,

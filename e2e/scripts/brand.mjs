@@ -5,7 +5,7 @@
 //
 //   node brand.mjs <WebClients checkout>
 //
-//   BRAND_NAME    product name shown in the apps            (default vaultdrive)
+//   BRAND_NAME    product name shown in the apps            (default FSS)
 //   BRAND_DOMAIN  domain that replaces proton.me and co.    (required, e.g. example.com)
 //
 // It only edits tracked files, so `git checkout -- applications packages` undoes it; the build
@@ -16,10 +16,10 @@ import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 const src = process.argv[2];
-const brand = process.env.BRAND_NAME || 'vaultdrive';
+const brand = process.env.BRAND_NAME || 'FSS';
 const domain = process.env.BRAND_DOMAIN;
 if (!src || !domain || !/^[a-z0-9.-]+\.[a-z]{2,}$/.test(domain)) {
-    console.error('usage: BRAND_DOMAIN=example.com [BRAND_NAME=vaultdrive] node brand.mjs <WebClients checkout>');
+    console.error('usage: BRAND_DOMAIN=example.com [BRAND_NAME=FSS] node brand.mjs <WebClients checkout>');
     process.exit(2);
 }
 
@@ -105,34 +105,39 @@ for (const file of files) {
 //    per app: Drive, Docs, Sheets, Calendar, Account) and, for the wordmark variants, the logo's title as
 //    text. The SVG is sized to its text and always laid out left to right, so the wordmark
 //    neither overflows nor runs back over the glyph on a right-to-left page.
-//    The look ("Seal"): a flat accent tile with a white keyhole for Drive, and the same tile with a
-//    page, a grid or a person for the other apps. The wordmark is Manrope, outlined into paths
-//    (brand-wordmark.json) so it does not depend on the fonts the browser has.
-const accent = '#2F64D6'; // the brand's blue, a little softer than pure #2563EB
+//    The look ("FSS"): a deep blue tile, lighter at the top left, with a white file whose corner
+//    is folded over in gold and a second file behind it; the other apps (Docs, Sheets, Calendar,
+//    Account) keep the same tile with a page, a grid or a person. The wordmark is Manrope, outlined
+//    into paths (brand-wordmark.json) so it does not depend on the fonts the browser has.
+const accent = '#2F64D6'; // the interface's accent (buttons, links, focus), as before
+const tileFrom = '#3E6FE3'; // the tile: blue at the top left ...
+const tileTo = '#16307A'; // ... to navy at the bottom right
+const ink = '#1C3F9E'; // the lines on the file
+const gold = '#EFB54A'; // the folded corner
 const glyphs = {
     drive: {
-        from: accent,
-        to: accent,
-        body: `<path d="M13 15a5 5 0 1 0 10 0a5 5 0 1 0-10 0zM16.2 18.5h3.6l1.2 8h-6z" fill="#fff" />`,
+        from: tileFrom,
+        to: tileTo,
+        body: `<path d="M1 10a9 9 0 0 1 9-9h16a9 9 0 0 1 9 9v2C24 9 12 9 1 15z" fill="#fff" fillOpacity=".07" /><path d="M13.6 7.5a2 2 0 0 1 2-2h8.2a2 2 0 0 1 1.4.6l3.2 3.2a2 2 0 0 1 .6 1.4V23a2 2 0 0 1-2 2h-11.4a2 2 0 0 1-2-2z" fill="#fff" fillOpacity=".35" /><path d="M6.6 12.5a2 2 0 0 1 2-2h8.6l6.4 6.4V28.5a2 2 0 0 1-2 2H8.6a2 2 0 0 1-2-2z" fill="#fff" /><path d="M17.2 10.5v4.4a2 2 0 0 0 2 2h4.4z" fill="${gold}" /><path d="M10.1 21.6h9.2M10.1 25.6h5.6" stroke="${ink}" strokeWidth="2" strokeLinecap="round" />`,
     },
     docs: {
-        from: accent,
-        to: accent,
+        from: tileFrom,
+        to: tileTo,
         body: `<path d="M11 7.5h9.5l5.5 5.5v15.5H11z" fill="#fff" /><path d="M20.5 7.5V13H26" fill="#DCE6FB" /><path d="M14 17.5h8M14 21h8M14 24.5h5" stroke="${accent}" strokeWidth="1.8" strokeLinecap="round" />`,
     },
     sheets: {
-        from: accent,
-        to: accent,
+        from: tileFrom,
+        to: tileTo,
         body: `<rect x="9.5" y="9.5" width="17" height="17" rx="2" fill="#fff" /><path d="M9.5 15.5h17M9.5 21h17M15.5 9.5v17" stroke="${accent}" strokeWidth="1.8" />`,
     },
     calendar: {
-        from: accent,
-        to: accent,
+        from: tileFrom,
+        to: tileTo,
         body: `<rect x="9.5" y="11" width="17" height="16" rx="2.5" fill="#fff" /><path d="M9.5 16.5h17" stroke="${accent}" strokeWidth="1.8" /><path d="M14 8.5v4.5M22 8.5v4.5" stroke="#fff" strokeWidth="2.2" strokeLinecap="round" /><rect x="19.5" y="20" width="4" height="4" rx="1" fill="${accent}" />`,
     },
     account: {
-        from: accent,
-        to: accent,
+        from: tileFrom,
+        to: tileTo,
         body: `<circle cx="18" cy="14" r="5" fill="#fff" /><path d="M9.5 27c.8-4.6 4.3-7 8.5-7s7.7 2.4 8.5 7" fill="#fff" />`,
     },
 };
@@ -400,7 +405,7 @@ ${card(186, 32, 'sheets', sheetLines)}
 }
 
 // The loading screen's animated logo (ProtonLoader): the brand's Drive glyph with the same light
-// sweeping across it, instead of Proton's "P".
+// sweeping across it, instead of Proton's "P". It is the same on light and dark ("negative") screens.
 {
     const file = 'packages/atoms/src/ProtonLoader/ProtonLoader.tsx';
     let text;
@@ -412,7 +417,6 @@ ${card(186, 32, 'sheets', sheetLines)}
     if (!text || !text.includes('export const ProtonLoader = (') || !text.includes('export enum ProtonLoaderType')) {
         warn(`${file}: loader not replaced, the code changed`);
     } else {
-        const keyhole = /d="([^"]+)"/.exec(glyphs.drive.body)[1];
         write(
             file,
             `import type { ComponentPropsWithoutRef } from 'react';
@@ -432,10 +436,10 @@ export interface ProtonLoaderProps extends ComponentPropsWithoutRef<'svg'> {
 }
 
 export const ProtonLoader = ({ className, type = ProtonLoaderType.Default, ...rest }: ProtonLoaderProps) => {
-    const negative = type === 'negative';
     const tileId = \`vd-loader-tile-\${type}\`;
     const lightGradientId = \`vd-loader-light-gradient-\${type}\`;
     const lightMaskId = \`vd-loader-light-mask-\${type}\`;
+    const tileGradientId = \`vd-loader-tile-gradient-\${type}\`;
     return (
         <svg
             xmlns="http://www.w3.org/2000/svg"
@@ -449,8 +453,8 @@ export const ProtonLoader = ({ className, type = ProtonLoaderType.Default, ...re
             style={{ '--w-custom': '5em' }}
             {...rest}
         >
-            <rect id={tileId} x="1.5" y="1.5" width="53" height="53" rx="14" fill={negative ? '#fff' : '${accent}'} />
-            <path transform="scale(1.5556)" d="${keyhole}" fill={negative ? '${accent}' : '#fff'} />
+            <rect id={tileId} x="1.5" y="1.5" width="53" height="53" rx="14" fill={\`url(#\${tileGradientId})\`} />
+            <g transform="scale(1.5556)">${glyphs.drive.body}</g>
             <mask id={lightMaskId} style={{ maskType: 'alpha' }}>
                 <use href={\`#\${tileId}\`} />
             </mask>
@@ -458,6 +462,10 @@ export const ProtonLoader = ({ className, type = ProtonLoaderType.Default, ...re
                 <circle className="proton-loader-light" cx="40" cy="-52" r="50" fill={\`url(#\${lightGradientId})\`} />
             </g>
             <defs>
+                <linearGradient id={tileGradientId} x1="0" y1="0" x2="56" y2="56" gradientUnits="userSpaceOnUse">
+                    <stop stopColor="${tileFrom}" />
+                    <stop offset="1" stopColor="${tileTo}" />
+                </linearGradient>
                 <radialGradient id={lightGradientId}>
                     <stop stopColor="#fff" stopOpacity=".35" />
                     <stop stopColor="#fff" stopOpacity="0" offset="1" />

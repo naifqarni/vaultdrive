@@ -36,7 +36,7 @@ func TestSessionListNamesApp(t *testing.T) {
 		map[string]string{"x-pm-appversion": "web-drive@5.2.0.4"})
 	c.tok = ref["AccessToken"].(string)
 	s := sessions()
-	if s["LocalizedClientName"] != "vaultdrive Drive for web" || s["ClientID"] != "WebDrive" {
+	if s["LocalizedClientName"] != "FSS Drive for web" || s["ClientID"] != "WebDrive" {
 		t.Fatalf("after drive refresh: %v", s)
 	}
 }

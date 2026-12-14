@@ -1,4 +1,4 @@
-// vaultdrive landing page: theme, language (English and Arabic), menu, sign-in link and the demo request.
+// FSS landing page: theme, language (English and Arabic), menu, sign-in link and the demo request.
 // The page is fully readable without this script; it only adds the toggles and the email.
 (() => {
   'use strict';
@@ -94,7 +94,7 @@
     'ws.lang': 'واجهات بالعربية والإنجليزية، مع دعم كامل للكتابة من اليمين إلى اليسار.',
     'dep.eyebrow': 'النشر',
     'dep.title': 'انشره على بنية تحتية تثق بها',
-    'dep.lead': 'يتكوّن vaultdrive من برنامج خادم واحد ومجموعة تطبيقات ويب. يبدأ على خادم Linux واحد ويكبر مع مؤسستك.',
+    'dep.lead': 'يتكوّن FSS من برنامج خادم واحد ومجموعة تطبيقات ويب. يبدأ على خادم Linux واحد ويكبر مع مؤسستك.',
     'tag.ready': 'متاح',
     'tag.soon': 'قريبًا',
     'dep.c1t': 'مركز بياناتك',
@@ -105,7 +105,7 @@
     'dep.c3': 'مثبّت موجَّه للشبكات غير المتصلة بالإنترنت، مع إصدارات موقّعة يمكنك التحقق منها قبل التثبيت.',
     'st.eyebrow': 'أين نحن الآن',
     'st.title': 'وضوح فيما هو جاهز وما هو قادم',
-    'st.lead': 'vaultdrive في مرحلة الوصول المبكر. هذا ما يمكن للمؤسسات استخدامه اليوم وما نبنيه الآن.',
+    'st.lead': 'FSS في مرحلة الوصول المبكر. هذا ما يمكن للمؤسسات استخدامه اليوم وما نبنيه الآن.',
     'st.r1': 'الملفات والمستندات والملفات المكتبية والصور والتقويم على الويب، مشفّرة من طرف إلى طرف',
     'st.r2': 'المؤسسات والعزل والضيوف والمؤسسات المرتبطة',
     'st.r3': 'الدخول الموحّد عبر OpenID Connect، والتزويد عبر SCIM 2.0',
@@ -128,11 +128,11 @@
     'faq.a3': 'لا يملك مستخدم الدخول الموحّد كلمة مرور تفتح مفاتيحه، لذا يحتفظ كل متصفح له بسرّ خاص بالجهاز. ويُعتمد المتصفح الجديد من متصفح يستخدمه مسبقًا، أو من المسؤول، أو بكلمة مرور احتياطية. ولا يرى الخادم ذلك السرّ أبدًا.',
     'faq.q4': 'ما الذي يمنع وصول بياناتنا إلى مؤسسة أخرى؟',
     'faq.a4': 'المؤسسات معزولة افتراضيًا. لا يستطيع من هم خارج مؤسستك البحث عن موظفيك أو دعوتهم مباشرة، وأنت من يقرر إن كان يحق لأحد من الخارج استلام مشاركات أصلًا.',
-    'faq.q5': 'هل vaultdrive حاصل على شهادات؟',
+    'faq.q5': 'هل FSS حاصل على شهادات؟',
     'faq.a5': 'ليس بعد. نعدّ وثائق الامتثال، وسنوضح بدقة ما تغطيه حين تجهز. ولأنك تستضيفه بنفسك، تبقى البيانات في الموقع وتحت الضوابط التي تعتمدها أصلًا.',
-    'faq.q6': 'هل vaultdrive جزء من Proton؟',
-    'faq.a6': 'لا. vaultdrive خادم مستقل يتوافق مع واجهة برمجة تطبيقات Proton Drive مفتوحة المصدر، ولا يرتبط بشركة Proton AG ولا تعتمده.',
-    'demo.title': 'شاهد vaultdrive بسياساتكم أنتم',
+    'faq.q6': 'هل FSS جزء من Proton؟',
+    'faq.a6': 'لا. FSS خادم مستقل يتوافق مع واجهة برمجة تطبيقات Proton Drive مفتوحة المصدر، ولا يرتبط بشركة Proton AG ولا تعتمده.',
+    'demo.title': 'شاهد FSS بسياساتكم أنتم',
     'demo.lead': 'أخبرنا عن مؤسستك، وسنعرض لفريقك لوحة الإدارة والدخول الموحّد والنشر على بنيتكم التحتية.',
     'demo.p1': 'جولة تعريفية لفرق تقنية المعلومات والأمن لديكم',
     'demo.p2': 'مؤسسة تجريبية لتجربتها مع مزوّد الهوية لديكم',
@@ -154,7 +154,7 @@
     'f.note': 'سيفتح هذا رسالة بريد إلى فريقنا ببياناتك. لن يُرسل شيء حتى تضغط إرسال.',
     'f.missing': 'أكمل الاسم وبريد العمل والمؤسسة.',
     'f.nocontact': 'لم يحدد مشغّل هذا الموقع عنوانًا للتواصل بعد.',
-    'foot.disclaimer': 'vaultdrive مشروع مستقل، ولا يرتبط بشركة Proton AG ولا تعتمده.',
+    'foot.disclaimer': 'FSS مشروع مستقل، ولا يرتبط بشركة Proton AG ولا تعتمده.',
   };
   const en = {
     'f.missing': 'Fill in your name, work email and organization.',
@@ -195,7 +195,7 @@
     for (const el of document.querySelectorAll('[data-i18n-aria]')) {
       el.setAttribute('aria-label', l === 'ar' && ar[el.dataset.i18nAria] ? ar[el.dataset.i18nAria] : original.get(el));
     }
-    document.title = l === 'ar' ? 'vaultdrive: منصة الملفات المشفّرة التي تديرها مؤسستك بنفسها' : englishTitle;
+    document.title = l === 'ar' ? 'FSS: منصة الملفات المشفّرة التي تديرها مؤسستك بنفسها' : englishTitle;
     const btn = document.getElementById('lang-toggle');
     btn.textContent = l === 'ar' ? 'EN' : 'ع';
     btn.lang = l === 'ar' ? 'en' : 'ar';
@@ -262,7 +262,7 @@
     note.textContent = lang === 'ar' ? ar['f.note'] : original.get(note);
     const sizeLabel = form.elements.size.selectedOptions[0].textContent;
     const deployLabel = form.elements.deploy.selectedOptions[0].textContent;
-    const subject = `vaultdrive demo request: ${data.get('org')}`;
+    const subject = `FSS demo request: ${data.get('org')}`;
     const body = [
       `Name: ${data.get('name')}`,
       `Work email: ${data.get('email')}`,
