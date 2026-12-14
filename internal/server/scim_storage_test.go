@@ -114,6 +114,20 @@ func TestSCIMStorageTiers(t *testing.T) {
 	carol.refused("POST", tiers, J{"Name": "Standard", "MaxSpace": 2 * mib}, 403, 2011)
 	carol.refused("PUT", tiers+"/standard", J{"MaxSpace": mib}, 403, 2011)
 	carol.refused("DELETE", tiers+"/standard", nil, 403, 2011)
+	// The operator's per-user change is refused for a member on a tier
+	// (checked below); for others it works as before.
+	// A User Admin sees the tiers but does not change them: a tier sets
+	// administrators' storage too.
+	if _, err := st.SystemQ("test").Exec(`UPDATE org_members SET role=2 WHERE id='m-carol'`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.SystemQ("test").Exec(`INSERT INTO org_role_assignments(member_id, role_id, created) VALUES('m-carol','predefined-user-admin',1)`); err != nil {
+		t.Fatal(err)
+	}
+	carol.ok("GET", tiers, nil)
+	carol.refused("POST", tiers, J{"Name": "Standard", "MaxSpace": 2 * mib}, 403, 2011)
+	carol.refused("PUT", tiers+"/standard", J{"Default": 1}, 403, 2011)
+	carol.refused("DELETE", tiers+"/standard", nil, 403, 2011)
 	if got := alice.ok("GET", tiers, nil); len(got["Tiers"].([]any)) != 0 {
 		t.Fatalf("before: %v", got)
 	}
@@ -205,6 +219,27 @@ func TestSCIMStorageTiers(t *testing.T) {
 	if got := want(200, "", "GET", "/Users/"+bobID, nil); got[driveSchema].(J)["storageTier"] != "Power users" {
 		t.Fatalf("a refused tier was kept: %v", got)
 	}
+	// A storage check never holds back a deactivation: the tier waits
+	// until the entry is active again, and then has to fit.
+	patch(bobID, J{"op": "replace", "value": J{"active": false, driveSchema: J{"storageTier": "Huge"}}})
+	bobClient.refused("GET", "/core/v4/users", nil, 401, 401)
+	want(403, "", "PATCH", "/Users/"+bobID, J{"Operations": []J{{"op": "replace", "path": "active", "value": true}}})
+	patch(bobID, J{"op": "replace", "value": J{"active": true, driveSchema: J{"storageTier": "Power users"}}})
+	if status, sess = ssoSignIn("bob@acme.test"); status != 200 {
+		t.Fatalf("bob after reactivation: %d", status)
+	}
+	bobClient = anon.as(sess["UID"].(string), sess["AccessToken"].(string))
+	if n := maxSpace("bob@acme.test"); n != 4*mib {
+		t.Fatalf("after reactivation: %d", n)
+	}
+	// The operator does not change it behind the tier's back.
+	var bobUser string
+	st.SystemQ("test").QueryRow(`SELECT id FROM users WHERE name='bob@acme.test'`).Scan(&bobUser)
+	admin.want(409, "PUT", "/api/users/"+bobUser+"/quota", J{"MaxSpace": 3 * mib})
+	// The same attribute twice is refused; two spellings resolve the same
+	// way every time.
+	want(400, "invalidSyntax", "PATCH", "/Users/"+bobID, J{"Operations": []J{{"op": "replace", "value": J{"active": true, "Active": true}}}})
+	want(400, "invalidValue", "PATCH", "/Users/"+bobID, J{"Operations": []J{{"op": "replace", "path": "displayName", "value": "Pay‮gnp.exe"}}})
 
 	// No tier from the provider: the default, for members who sign in
 	// through it. Carol has a password: her storage stays hers.
@@ -235,6 +270,19 @@ func TestSCIMStorageTiers(t *testing.T) {
 	}
 	alice.ok("PUT", "/core/v4/members/"+bobMember+"/quota", J{"MaxSpace": 5 * mib})
 	alice.ok("DELETE", tiers+"/Power%20users", nil)
+
+	// The owner's storage is never the provider's.
+	aliceEntry := want(200, "", "GET", "/Users?filter="+url.QueryEscape(`userName eq "alice@acme.test"`), nil)["Resources"].([]any)[0].(J)
+	before := maxSpace("alice")
+	patch(aliceEntry["id"].(string), J{"op": "replace", "path": driveSchema + ":storageTier", "value": "standard"})
+	if n := maxSpace("alice"); n != before {
+		t.Fatalf("the provider changed the owner's storage: %d", n)
+	}
+	// Null removes, as a remove does.
+	patch(aliceEntry["id"].(string), J{"op": "replace", "path": driveSchema, "value": nil})
+	if got := want(200, "", "GET", "/Users/"+aliceEntry["id"].(string), nil); got[driveSchema] != nil {
+		t.Fatalf("null did not clear: %v", got)
+	}
 
 	// Lowering a tier below what someone stores keeps their files: only
 	// new uploads stop.
@@ -281,7 +329,7 @@ func TestSCIMStorageTiers(t *testing.T) {
 
 	// Everything is in the audit log.
 	for action, n := range map[string]int{"storage.tier_create": 3, "storage.tier_update": 6, "storage.tier_delete": 2,
-		"scim.user_storage_tier": 8} {
+		"scim.user_storage_tier": 12} {
 		if got := audits(action); got != n {
 			t.Errorf("%d audit rows for %s, want %d", got, action, n)
 		}

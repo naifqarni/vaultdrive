@@ -618,7 +618,11 @@ func (s *Server) ssoUser(tx *sql.Tx, p ssoProvider, email, name string) (string,
 	} else if provisioned != "" {
 		name = provisioned
 	}
-	// The storage tier the provider chose, or the default (storage_tiers.go).
+	// The storage tier the provider chose, or the default (storage_tiers.go),
+	// read under the lock that changes to tiers take.
+	if err := store.Lock(tx, "org:"+p.orgID); err != nil {
+		return "", err
+	}
 	maxSpace := s.cfg.SignupQuota
 	tier, onTier, err := tierForNewMember(tx, p.orgID, email)
 	if err != nil {

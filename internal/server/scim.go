@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -473,7 +474,7 @@ func (c *scimCtx) account(tx *sql.Tx, userName string) (userID string, owner boo
 
 // apply makes the account behind an entry follow it: suspended while the
 // entry is inactive, named as the provider names it.
-func (c *scimCtx) apply(tx *sql.Tx, u scimUser) error {
+func (c *scimCtx) apply(tx *sql.Tx, u scimUser, tier bool) error {
 	userID, owner, err := c.account(tx, u.userName)
 	if err != nil || userID == "" {
 		return err
@@ -506,7 +507,12 @@ func (c *scimCtx) apply(tx *sql.Tx, u scimUser) error {
 			return err
 		}
 	}
-	// The storage tier the entry names (storage_tiers.go).
+	// The storage tier the entry names (storage_tiers.go), only when it
+	// changed or the entry came back: a storage check must never hold
+	// back a deactivation or a rename.
+	if !tier || !u.active {
+		return nil
+	}
 	var memberID string
 	if err := tx.QueryRow(`SELECT id FROM org_members WHERE org_id=? AND user_id=?`, c.orgID, userID).Scan(&memberID); err != nil {
 		return err
@@ -561,11 +567,19 @@ func scimText(dst *string, v *string) error {
 	if len(t) > scimMaxNameLength {
 		return scimErr(http.StatusBadRequest, "invalidValue", "A value is too long")
 	}
-	if strings.ContainsFunc(t, unicode.IsControl) {
-		return scimErr(http.StatusBadRequest, "invalidValue", "A value has control characters")
+	if strings.ContainsFunc(t, func(r rune) bool { return unicode.IsControl(r) || isBidiControl(r) }) {
+		return scimErr(http.StatusBadRequest, "invalidValue", "A value has control or text-direction characters")
 	}
 	*dst = t
 	return nil
+}
+
+// isBidiControl reports the characters that reorder text (embeddings,
+// overrides and isolates), with which a value could show as something it is
+// not. Other format characters, such as the zero-width non-joiner that
+// Persian names need, are allowed.
+func isBidiControl(r rune) bool {
+	return (r >= 0x202A && r <= 0x202E) || (r >= 0x2066 && r <= 0x2069) || r == 0x200E || r == 0x200F || r == 0x061C
 }
 
 // scimString reads a string value. null, and a remove, clear it.
@@ -682,6 +696,9 @@ func (u *scimUser) set(path string, raw json.RawMessage, remove bool) error {
 // setObject applies an object of attributes under prefix: name's
 // sub-attributes, or a schema extension's attributes. remove clears them.
 func (u *scimUser) setObject(prefix, sep string, raw json.RawMessage, remove bool) error {
+	if strings.TrimSpace(string(raw)) == "null" {
+		remove = true // RFC 7644 section 3.5.2.3: replacing with null removes
+	}
 	if remove {
 		switch prefix {
 		case "name":
@@ -693,32 +710,53 @@ func (u *scimUser) setObject(prefix, sep string, raw json.RawMessage, remove boo
 		}
 		return nil
 	}
-	var m map[string]json.RawMessage
-	if err := json.Unmarshal(raw, &m); err != nil {
-		return scimErr(http.StatusBadRequest, "invalidValue", prefix+" must be an object")
+	m, keys, err := scimObject(raw)
+	if err != nil {
+		return err
 	}
-	for k, v := range m {
-		if err := u.set(prefix+sep+k, v, false); err != nil {
+	for _, k := range keys {
+		if err := u.set(prefix+sep+k, m[k], false); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
+// scimObject reads an object of attributes, with its keys in order (case
+// folded), so that a body that names an attribute in two forms always
+// gives the same result. The same key twice, in any case, is refused.
+func scimObject(raw json.RawMessage) (map[string]json.RawMessage, []string, error) {
+	var m map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &m); err != nil || m == nil {
+		return nil, nil, scimErr(http.StatusBadRequest, "invalidValue", "The value must be an object of attributes")
+	}
+	keys := make([]string, 0, len(m))
+	seen := map[string]bool{}
+	for k := range m {
+		if seen[strings.ToLower(k)] {
+			return nil, nil, scimErr(http.StatusBadRequest, "invalidSyntax", "The attribute "+strconv.Quote(k)+" is named twice")
+		}
+		seen[strings.ToLower(k)] = true
+		keys = append(keys, k)
+	}
+	sort.Slice(keys, func(i, j int) bool { return strings.ToLower(keys[i]) < strings.ToLower(keys[j]) })
+	return m, keys, nil
+}
+
 // setAll applies an object of attributes: a whole User (POST, PUT) or a
 // PATCH operation without a path. replace is PUT: what the body leaves out
 // is cleared.
 func (u *scimUser) setAll(raw json.RawMessage, replace bool) error {
-	var m map[string]json.RawMessage
-	if err := json.Unmarshal(raw, &m); err != nil || m == nil {
-		return scimErr(http.StatusBadRequest, "invalidValue", "The value must be an object of attributes")
+	m, keys, err := scimObject(raw)
+	if err != nil {
+		return err
 	}
 	if replace {
 		u.externalID, u.givenName, u.familyName, u.display, u.formatted, u.active = "", "", "", "", "", true
 		u.title, u.storageTier, u.ent = "", "", scimEnterprise{}
 	}
-	for k, v := range m {
-		if err := u.set(k, v, false); err != nil {
+	for _, k := range keys {
+		if err := u.set(k, m[k], false); err != nil {
 			return err
 		}
 	}
@@ -746,7 +784,7 @@ func (c *scimCtx) checkTier(tx *sql.Tx, u scimUser) error {
 	return errUnknownTier(tx, c.orgID, u.storageTier)
 }
 
-func (c *scimCtx) save(tx *sql.Tx, u *scimUser) error {
+func (c *scimCtx) save(tx *sql.Tx, u *scimUser, tier bool) error {
 	u.modified = store.Now()
 	ent, err := entJSON(u.ent)
 	if err != nil {
@@ -757,7 +795,7 @@ func (c *scimCtx) save(tx *sql.Tx, u *scimUser) error {
 		u.externalID, u.givenName, u.familyName, u.display, u.title, u.storageTier, ent, boolInt(u.active), u.modified, c.orgID, u.id); err != nil {
 		return err
 	}
-	return c.apply(tx, *u)
+	return c.apply(tx, *u, tier)
 }
 
 func entJSON(e scimEnterprise) (string, error) {
@@ -794,7 +832,8 @@ func (c *scimCtx) change(id string, fn func(u *scimUser) error) (int, any, error
 				return err
 			}
 		}
-		return c.save(tx, &u)
+		// The tier is applied when it changed, or the entry came back.
+		return c.save(tx, &u, u.active && (!was || tierKey(tierWas) != tierKey(u.storageTier)))
 	})
 	if err != nil {
 		return 0, nil, err
@@ -975,7 +1014,7 @@ func (s *Server) scimDeleteUser(c *scimCtx) (int, any, error) {
 			return err
 		}
 		u.active = false
-		if err := c.apply(tx, u); err != nil {
+		if err := c.apply(tx, u, false); err != nil {
 			return err
 		}
 		_, err = tx.Exec(`DELETE FROM scim_users WHERE org_id=? AND id=?`, c.orgID, u.id)

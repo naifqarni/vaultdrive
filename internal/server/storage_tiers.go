@@ -138,11 +138,35 @@ func errUnknownTier(q querier, orgID, name string) error {
 // provisioned entry names, else the one the realm puts them in, else the
 // default for members who sign in through the provider. Empty: none.
 func wantedTier(q querier, orgID, userID, realmTier string, sso bool) (string, error) {
-	var explicit string
-	err := q.QueryRow(`SELECT storage_tier FROM scim_users WHERE org_id=? AND storage_tier<>''
-		AND user_name IN (SELECT LOWER(email) FROM addresses WHERE user_id=?) ORDER BY user_name LIMIT 1`, orgID, userID).Scan(&explicit)
-	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+	// Entries are keyed by the address in lower case (Go's, not SQL's,
+	// which only folds ASCII); the first of the member's addresses with a
+	// tier counts.
+	rows, err := q.Query(`SELECT email FROM addresses WHERE user_id=? ORDER BY ord`, userID)
+	if err != nil {
 		return "", err
+	}
+	var addrs []string
+	for rows.Next() {
+		var e string
+		if err := rows.Scan(&e); err != nil {
+			rows.Close()
+			return "", err
+		}
+		addrs = append(addrs, strings.ToLower(e))
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return "", err
+	}
+	var explicit string
+	for _, a := range addrs {
+		err := q.QueryRow(`SELECT storage_tier FROM scim_users WHERE org_id=? AND user_name=?`, orgID, a).Scan(&explicit)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return "", err
+		}
+		if explicit != "" {
+			break
+		}
 	}
 	switch {
 	case explicit != "":
@@ -184,17 +208,25 @@ func (s *Server) applyMemberTier(tx *sql.Tx, orgID, memberID string, actor audit
 	var ch tierChange
 	var userID sql.NullString
 	var current, realmTier string
-	var sso bool
-	if err := tx.QueryRow(`SELECT m.user_id, m.storage_tier, m.realm_storage_tier, COALESCE(u.sso,0) FROM org_members m
-		LEFT JOIN users u ON u.id=m.user_id WHERE m.id=? AND m.org_id=?`, memberID, orgID).Scan(&userID, &current, &realmTier, &sso); err != nil {
+	var sso, owner bool
+	if err := tx.QueryRow(`SELECT m.user_id, m.storage_tier, m.realm_storage_tier, COALESCE(u.sso,0), m.owner FROM org_members m
+		LEFT JOIN users u ON u.id=m.user_id WHERE m.id=? AND m.org_id=?`, memberID, orgID).Scan(&userID, &current, &realmTier, &sso, &owner); err != nil {
 		return ch, err
 	}
 	if !userID.Valid {
-		return ch, nil // an invitation: the tier applies when it is accepted
+		// An invitation: its storage is the one the administrator gave
+		// it, and a tier applies at the next change once it is accepted.
+		return ch, nil
 	}
-	key, err := wantedTier(tx, orgID, userID.String, realmTier, sso)
-	if err != nil {
-		return ch, err
+	var key string
+	if !owner {
+		// The owner's storage is never the provider's to set, as their
+		// access is not (scim.go): a broken or hostile provider must not
+		// lock them out of their own uploads.
+		var err error
+		if key, err = wantedTier(tx, orgID, userID.String, realmTier, sso); err != nil {
+			return ch, err
+		}
 	}
 	audit := func(action, target string) error {
 		r := actor
@@ -316,6 +348,11 @@ func memberOnTier(q querier, memberID string) error {
 }
 
 // ---- The administrators' routes ----
+//
+// Anyone who may see members sees the tiers. Making, resizing and removing
+// them, and choosing the default, is for Owners: a tier sets the storage of
+// everyone on it, administrators included, which a User Admin may not
+// change (members.go, manages).
 
 func (s *Server) storageTierRoutes() {
 	s.handle("GET /core/v4/organizations/storage-tiers", true, s.listStorageTiers)
@@ -390,7 +427,7 @@ func (s *Server) createStorageTier(c *ctx) (J, error) {
 	if err := c.body(&req); err != nil {
 		return nil, err
 	}
-	org, err := c.requireOrgAdminFor("account.user.update")
+	org, err := c.requireOrgAdminFor(permOwner)
 	if err != nil {
 		return nil, err
 	}
@@ -460,7 +497,7 @@ func (s *Server) updateStorageTier(c *ctx) (J, error) {
 	if (req.MaxSpace == nil && req.Default == nil) || (req.Default != nil && *req.Default != 0 && *req.Default != 1) {
 		return nil, errBadInput
 	}
-	org, err := c.requireOrgAdminFor("account.user.update")
+	org, err := c.requireOrgAdminFor(permOwner)
 	if err != nil {
 		return nil, err
 	}
@@ -512,7 +549,7 @@ func (s *Server) updateStorageTier(c *ctx) (J, error) {
 // or realm names, and that is not the default: removing one in use would
 // leave its members' storage to nobody.
 func (s *Server) deleteStorageTier(c *ctx) (J, error) {
-	org, err := c.requireOrgAdminFor("account.user.update")
+	org, err := c.requireOrgAdminFor(permOwner)
 	if err != nil {
 		return nil, err
 	}

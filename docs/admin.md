@@ -496,9 +496,13 @@ the organization's audit log ("User provisioned by the identity provider" and so
 | `GET /scim/v2/ServiceProviderConfig`, `/ResourceTypes`, `/Schemas` | What is supported: patch and filter, no bulk, sort or ETags. |
 | `GET /scim/v2/Users` | The directory. `filter=userName eq "..."` or `externalId eq "..."`, `startIndex`, `count` (at most 200). |
 | `POST /scim/v2/Users` | Assigns an address. `409 uniqueness` when it is taken. |
-| `GET`, `PUT`, `PATCH /scim/v2/Users/{id}` | Reads or changes `active`, `name`, `displayName`, `externalId`. Other attributes are accepted and not kept. |
+| `GET`, `PUT`, `PATCH /scim/v2/Users/{id}` | Reads or changes `active`, `name`, `displayName`, `externalId`, `title`, the enterprise extension and the storage tier. Other attributes are accepted and not kept. |
 | `DELETE /scim/v2/Users/{id}` | Removes the entry and suspends the account. |
 | `GET /scim/v2/Groups` | Always empty. |
+
+The provider can also choose each member's **storage tier**, and keeps HR attributes
+(department, manager, title) on the entry. See [scim.md](scim.md) for the attributes and
+how to map them in Keycloak, Microsoft Entra ID and Okta.
 
 ## Web addresses
 

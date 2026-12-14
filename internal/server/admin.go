@@ -400,6 +400,11 @@ func (a *adminAPI) quota(r *http.Request) (any, error) {
 		case err != nil:
 			return err
 		default:
+			// Storage from a tier is changed where the tier comes from
+			// (storage_tiers.go); otherwise the next tier change undoes it.
+			if err := memberOnTier(tx, memberID); err != nil {
+				return adminErr(http.StatusConflict, "This user's storage comes from a storage tier of their organization: change the tier, or take them off it in the organization's sign-in service")
+			}
 			if err := a.s.checkOrgCapacity(tx, orgID, req.MaxSpace, memberID); err != nil {
 				var ae *apiError
 				if errors.As(err, &ae) {
