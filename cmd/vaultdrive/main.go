@@ -610,5 +610,5 @@ func keycloakFromEnv(m *mail.SMTP) *keycloak.Client {
 		return nil
 	}
 	return &keycloak.Client{URL: u, PublicURL: envString("VAULTDRIVE_KEYCLOAK_PUBLIC_URL", ""), ClientID: id, Secret: secret,
-		LoginTheme: envString("VAULTDRIVE_KEYCLOAK_LOGIN_THEME", ""), SMTP: keycloakSMTP(m, envString("VAULTDRIVE_BRAND_NAME", "vaultdrive"))}
+		LoginTheme: envString("VAULTDRIVE_KEYCLOAK_LOGIN_THEME", ""), SMTP: keycloakSMTP(m, envString("VAULTDRIVE_BRAND_NAME", "FSS"))}
 }

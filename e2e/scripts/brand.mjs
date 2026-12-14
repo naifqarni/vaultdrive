@@ -5,7 +5,7 @@
 //
 //   node brand.mjs <WebClients checkout>
 //
-//   BRAND_NAME    product name shown in the apps            (default vaultdrive)
+//   BRAND_NAME    product name shown in the apps            (default FSS)
 //   BRAND_DOMAIN  domain that replaces proton.me and co.    (required, e.g. example.com)
 //
 // It only edits tracked files, so `git checkout -- applications packages` undoes it; the build
@@ -16,10 +16,10 @@ import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 const src = process.argv[2];
-const brand = process.env.BRAND_NAME || 'vaultdrive';
+const brand = process.env.BRAND_NAME || 'FSS';
 const domain = process.env.BRAND_DOMAIN;
 if (!src || !domain || !/^[a-z0-9.-]+\.[a-z]{2,}$/.test(domain)) {
-    console.error('usage: BRAND_DOMAIN=example.com [BRAND_NAME=vaultdrive] node brand.mjs <WebClients checkout>');
+    console.error('usage: BRAND_DOMAIN=example.com [BRAND_NAME=FSS] node brand.mjs <WebClients checkout>');
     process.exit(2);
 }
 
@@ -105,34 +105,36 @@ for (const file of files) {
 //    per app: Drive, Docs, Sheets, Calendar, Account) and, for the wordmark variants, the logo's title as
 //    text. The SVG is sized to its text and always laid out left to right, so the wordmark
 //    neither overflows nor runs back over the glyph on a right-to-left page.
-//    The look ("Seal"): a flat accent tile with a white keyhole for Drive, and the same tile with a
-//    page, a grid or a person for the other apps. The wordmark is Manrope, outlined into paths
+//    The look ("FSS"): flat, one ink tile and one accent. Drive's glyph is a white sheet whose folded
+//    corner is the accent; the other apps (Docs, Sheets, Calendar, Account) put a page, a grid or a
+//    person on the same tile. No gradients. The wordmark is Manrope, outlined into paths
 //    (brand-wordmark.json) so it does not depend on the fonts the browser has.
-const accent = '#2F64D6'; // the brand's blue, a little softer than pure #2563EB
+const accent = '#2F64D6'; // the interface's accent (buttons, links, focus) and the folded corner
+const tile = '#121417'; // the tile: near-black ink
 const glyphs = {
     drive: {
-        from: accent,
-        to: accent,
-        body: `<path d="M13 15a5 5 0 1 0 10 0a5 5 0 1 0-10 0zM16.2 18.5h3.6l1.2 8h-6z" fill="#fff" />`,
+        from: tile,
+        to: tile,
+        body: `<path d="M12.1 7H20.5L26 12.5V27.4a1.6 1.6 0 0 1-1.6 1.6H12.1a1.6 1.6 0 0 1-1.6-1.6V8.6a1.6 1.6 0 0 1 1.6-1.6z" fill="#fff" /><path d="M20.5 7V11.3a1.2 1.2 0 0 0 1.2 1.2H26z" fill="${accent}" />`,
     },
     docs: {
-        from: accent,
-        to: accent,
+        from: tile,
+        to: tile,
         body: `<path d="M11 7.5h9.5l5.5 5.5v15.5H11z" fill="#fff" /><path d="M20.5 7.5V13H26" fill="#DCE6FB" /><path d="M14 17.5h8M14 21h8M14 24.5h5" stroke="${accent}" strokeWidth="1.8" strokeLinecap="round" />`,
     },
     sheets: {
-        from: accent,
-        to: accent,
+        from: tile,
+        to: tile,
         body: `<rect x="9.5" y="9.5" width="17" height="17" rx="2" fill="#fff" /><path d="M9.5 15.5h17M9.5 21h17M15.5 9.5v17" stroke="${accent}" strokeWidth="1.8" />`,
     },
     calendar: {
-        from: accent,
-        to: accent,
+        from: tile,
+        to: tile,
         body: `<rect x="9.5" y="11" width="17" height="16" rx="2.5" fill="#fff" /><path d="M9.5 16.5h17" stroke="${accent}" strokeWidth="1.8" /><path d="M14 8.5v4.5M22 8.5v4.5" stroke="#fff" strokeWidth="2.2" strokeLinecap="round" /><rect x="19.5" y="20" width="4" height="4" rx="1" fill="${accent}" />`,
     },
     account: {
-        from: accent,
-        to: accent,
+        from: tile,
+        to: tile,
         body: `<circle cx="18" cy="14" r="5" fill="#fff" /><path d="M9.5 27c.8-4.6 4.3-7 8.5-7s7.7 2.4 8.5 7" fill="#fff" />`,
     },
 };
@@ -177,6 +179,37 @@ const signup = 'applications/account/src/app/public-app/single-signup-v2';
 patch(`${signup}/Step1.tsx`, 'let hasPlanSelector =\n        !model.planParameters?.defined &&', 'let hasPlanSelector =\n        false &&\n        !model.planParameters?.defined &&', 'plan selector');
 // Sign-up's feature strip: a shield instead of the Swiss flag.
 patch(`${signup}/configuration/helper.tsx`, '<img width="24" alt="" src={swissFlag} className="rounded-sm" />', '<IcShield size={6} className="color-primary" />', 'Swiss flag');
+
+// Sign-in and sign-up pages: flat backgrounds. Proton's are gradients and a glow; the brand's look
+// has none. Appended last, so these win over the rules above them in each file.
+for (const file of [
+    'applications/account/src/app/public-app/layout/Layout.scss',
+    'applications/account/src/app/public-app/single-signup-v2/Layout.scss',
+]) {
+    let text;
+    try {
+        text = read(file);
+    } catch {
+        continue; // not in this checkout
+    }
+    write(
+        file,
+        text +
+            `
+// FSS (e2e/scripts/brand.mjs): flat backgrounds.
+.sign-layout-bg,
+.sign-layout-bg--dark,
+.signup-v2-bg,
+.signup-v2-account-gradient,
+.signup-v2-account-gradient.ui-prominent {
+	background: var(--background-weak) !important;
+}
+.sign-layout-bg--dark::after {
+	content: none !important;
+}
+`
+    );
+}
 
 // Brand icons (the Docs and Sheets document headers, the app switcher, Calendar): each app's own glyph.
 const iconGlyph = (g) => `{title ? <title>{title}</title> : null}
@@ -400,7 +433,7 @@ ${card(186, 32, 'sheets', sheetLines)}
 }
 
 // The loading screen's animated logo (ProtonLoader): the brand's Drive glyph with the same light
-// sweeping across it, instead of Proton's "P".
+// sweeping across it, instead of Proton's "P". It is the same on light and dark ("negative") screens.
 {
     const file = 'packages/atoms/src/ProtonLoader/ProtonLoader.tsx';
     let text;
@@ -412,7 +445,6 @@ ${card(186, 32, 'sheets', sheetLines)}
     if (!text || !text.includes('export const ProtonLoader = (') || !text.includes('export enum ProtonLoaderType')) {
         warn(`${file}: loader not replaced, the code changed`);
     } else {
-        const keyhole = /d="([^"]+)"/.exec(glyphs.drive.body)[1];
         write(
             file,
             `import type { ComponentPropsWithoutRef } from 'react';
@@ -432,10 +464,10 @@ export interface ProtonLoaderProps extends ComponentPropsWithoutRef<'svg'> {
 }
 
 export const ProtonLoader = ({ className, type = ProtonLoaderType.Default, ...rest }: ProtonLoaderProps) => {
-    const negative = type === 'negative';
     const tileId = \`vd-loader-tile-\${type}\`;
     const lightGradientId = \`vd-loader-light-gradient-\${type}\`;
     const lightMaskId = \`vd-loader-light-mask-\${type}\`;
+    const tileGradientId = \`vd-loader-tile-gradient-\${type}\`;
     return (
         <svg
             xmlns="http://www.w3.org/2000/svg"
@@ -449,8 +481,8 @@ export const ProtonLoader = ({ className, type = ProtonLoaderType.Default, ...re
             style={{ '--w-custom': '5em' }}
             {...rest}
         >
-            <rect id={tileId} x="1.5" y="1.5" width="53" height="53" rx="14" fill={negative ? '#fff' : '${accent}'} />
-            <path transform="scale(1.5556)" d="${keyhole}" fill={negative ? '${accent}' : '#fff'} />
+            <rect id={tileId} x="1.5" y="1.5" width="53" height="53" rx="14" fill={\`url(#\${tileGradientId})\`} />
+            <g transform="scale(1.5556)">${glyphs.drive.body}</g>
             <mask id={lightMaskId} style={{ maskType: 'alpha' }}>
                 <use href={\`#\${tileId}\`} />
             </mask>
@@ -458,6 +490,10 @@ export const ProtonLoader = ({ className, type = ProtonLoaderType.Default, ...re
                 <circle className="proton-loader-light" cx="40" cy="-52" r="50" fill={\`url(#\${lightGradientId})\`} />
             </g>
             <defs>
+                <linearGradient id={tileGradientId} x1="0" y1="0" x2="56" y2="56" gradientUnits="userSpaceOnUse">
+                    <stop stopColor="${tile}" />
+                    <stop offset="1" stopColor="${tile}" />
+                </linearGradient>
                 <radialGradient id={lightGradientId}>
                     <stop stopColor="#fff" stopOpacity=".35" />
                     <stop stopColor="#fff" stopOpacity="0" offset="1" />

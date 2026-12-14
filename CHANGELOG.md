@@ -51,6 +51,12 @@ manual step).
 
 ### Changed
 
+- The product is now called FSS (File Sharing System) in its apps, emails,
+  passkey prompts, operator console, landing page and chat, with a new flat
+  mark: a white sheet with a blue folded corner on a near-black tile. The
+  landing page and the sign-in pages lose their gradients and glows.
+  `BRAND_NAME` and `VAULTDRIVE_BRAND_NAME` still override the name.
+
 - The Go toolchain is pinned in go.mod (go1.26.12), so CI, release builds and
   the vulnerability scan use the same patched standard library.
 - The server image cross-compiles for linux/amd64 and linux/arm64.
