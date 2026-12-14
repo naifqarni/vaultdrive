@@ -171,12 +171,12 @@ func (a *adminAPI) orgRealm(r *http.Request) (any, error) {
 		return nil, err
 	}
 	out := J{"Available": a.s.cfg.Keycloak != nil, "Realm": nil}
-	var realm, syncErr, adminGroup, userAdminGroup, securityAdminGroup, teamGroup string
+	var realm, syncErr, adminGroup, userAdminGroup, securityAdminGroup, teamGroup, storageGroup string
 	var created, synced int64
 	var attached bool
-	err := a.s.st.DB.QueryRowContext(r.Context(), `SELECT realm, created, synced, sync_error, attached, admin_group, user_admin_group, security_admin_group, team_group
+	err := a.s.st.DB.QueryRowContext(r.Context(), `SELECT realm, created, synced, sync_error, attached, admin_group, user_admin_group, security_admin_group, team_group, storage_group
 		FROM org_realms WHERE org_id=?`, id).
-		Scan(&realm, &created, &synced, &syncErr, &attached, &adminGroup, &userAdminGroup, &securityAdminGroup, &teamGroup)
+		Scan(&realm, &created, &synced, &syncErr, &attached, &adminGroup, &userAdminGroup, &securityAdminGroup, &teamGroup, &storageGroup)
 	if errors.Is(err, sql.ErrNoRows) {
 		return out, nil
 	}
@@ -198,7 +198,8 @@ func (a *adminAPI) orgRealm(r *http.Request) (any, error) {
 	}
 	info := J{"Name": realm, "CreateTime": created, "SyncTime": synced, "SyncError": syncErr,
 		"Members": members, "Deactivated": suspended, "Attached": attached, "AdminGroup": adminGroup, "GroupAdmins": admins,
-		"UserAdminGroup": userAdminGroup, "SecurityAdminGroup": securityAdminGroup, "TeamGroup": teamGroup, "Teams": teams}
+		"UserAdminGroup": userAdminGroup, "SecurityAdminGroup": securityAdminGroup, "TeamGroup": teamGroup, "Teams": teams,
+		"StorageGroup": storageGroup}
 	if kc := a.s.cfg.Keycloak; kc != nil {
 		info["Issuer"] = kc.Issuer(realm)
 		info["ConsoleURL"] = kc.ConsoleURL(realm)
@@ -539,7 +540,7 @@ func (a *adminAPI) syncOrgRealm(r *http.Request) (any, error) {
 	}
 	a.record(r, id, "operator.org_realm_synced", "organization="+id+",realm="+realm)
 	return J{"Deactivated": res.deactivated, "Reactivated": res.reactivated, "Promoted": res.promoted, "Demoted": res.demoted,
-		"RolesChanged": res.rolesChanged, "TeamsChanged": res.teamsChanged,
+		"RolesChanged": res.rolesChanged, "TeamsChanged": res.teamsChanged, "StorageChanged": res.storageChanged,
 		"RedirectURIs": spec.RedirectURIs}, nil
 }
 
@@ -557,18 +558,18 @@ func (a *adminAPI) setOrgRealm(r *http.Request) (any, error) {
 		return nil, err
 	}
 	var req struct {
-		TwoFactor                                                 *bool
-		AdminGroup, UserAdminGroup, SecurityAdminGroup, TeamGroup *string
+		TwoFactor                                                               *bool
+		AdminGroup, UserAdminGroup, SecurityAdminGroup, TeamGroup, StorageGroup *string
 	}
 	if err := json.NewDecoder(http.MaxBytesReader(nil, r.Body, 4096)).Decode(&req); err != nil ||
-		(req.TwoFactor == nil && req.AdminGroup == nil && req.UserAdminGroup == nil && req.SecurityAdminGroup == nil && req.TeamGroup == nil) {
+		(req.TwoFactor == nil && req.AdminGroup == nil && req.UserAdminGroup == nil && req.SecurityAdminGroup == nil && req.TeamGroup == nil && req.StorageGroup == nil) {
 		return nil, adminErr(http.StatusBadRequest, "Invalid request")
 	}
 	groups := []struct {
 		field        *string
 		column, role string
 	}{{req.AdminGroup, "admin_group", roleOwner}, {req.UserAdminGroup, "user_admin_group", roleUserAdmin},
-		{req.SecurityAdminGroup, "security_admin_group", roleSecurityAdmin}, {req.TeamGroup, "team_group", ""}}
+		{req.SecurityAdminGroup, "security_admin_group", roleSecurityAdmin}, {req.TeamGroup, "team_group", ""}, {req.StorageGroup, "storage_group", ""}}
 	for _, g := range groups {
 		if g.field != nil && !validAdminGroup(strings.TrimSpace(*g.field)) {
 			return nil, adminErr(http.StatusBadRequest, "Each group must be the name of a top-level group in the realm")
@@ -728,7 +729,9 @@ func (a *adminAPI) deleteOrgRealm(r *http.Request) (any, error) {
 	return J{}, nil
 }
 
-type realmSyncResult struct{ deactivated, reactivated, promoted, demoted, rolesChanged, teamsChanged int }
+type realmSyncResult struct {
+	deactivated, reactivated, promoted, demoted, rolesChanged, teamsChanged, storageChanged int
+}
 
 // syncRealm brings an organization's single sign-on members in step with its
 // realm: someone disabled or deleted there is suspended here, with their
@@ -824,6 +827,9 @@ func (s *Server) syncRealm(ctx context.Context, orgID, realm string) (realmSyncR
 	if err := s.syncRealmTeams(ctx, orgID, realm, enabled, &res); err != nil {
 		problems = append(problems, err.Error())
 	}
+	if err := s.syncRealmStorage(ctx, orgID, realm, enabled, &res); err != nil {
+		problems = append(problems, err.Error())
+	}
 	if len(problems) > 0 {
 		err := errors.New(strings.Join(problems, "; "))
 		s.st.DB.ExecContext(ctx, `UPDATE org_realms SET synced=?, sync_error=? WHERE org_id=?`, now, err.Error(), orgID)
@@ -871,9 +877,9 @@ func (s *Server) SyncRealms(ctx context.Context) {
 					s.log.Error("our single sign-on: sync", "org", p.org, "realm", p.realm, "err", err)
 					continue
 				}
-				if res.deactivated+res.reactivated+res.promoted+res.demoted+res.rolesChanged+res.teamsChanged > 0 {
+				if res.deactivated+res.reactivated+res.promoted+res.demoted+res.rolesChanged+res.teamsChanged+res.storageChanged > 0 {
 					s.log.Info("our single sign-on: sync", "org", p.org, "realm", p.realm, "deactivated", res.deactivated, "reactivated", res.reactivated,
-						"promoted", res.promoted, "demoted", res.demoted, "roles", res.rolesChanged, "teams", res.teamsChanged)
+						"promoted", res.promoted, "demoted", res.demoted, "roles", res.rolesChanged, "teams", res.teamsChanged, "storage", res.storageChanged)
 				}
 			}
 		}()

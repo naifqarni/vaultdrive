@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/naifqarni/vaultdrive/internal/license"
 	"github.com/naifqarni/vaultdrive/internal/obs"
@@ -60,6 +61,12 @@ const (
 	scimUserSchema  = "urn:ietf:params:scim:schemas:core:2.0:User"
 	scimListSchema  = "urn:ietf:params:scim:api:messages:2.0:ListResponse"
 	scimErrorSchema = "urn:ietf:params:scim:api:messages:2.0:Error"
+	// RFC 7643 section 4.3.
+	scimEnterpriseSchema = "urn:ietf:params:scim:schemas:extension:enterprise:2.0:User"
+	// This server's extension: the storage tier (storage_tiers.go). It is
+	// spelled like an IETF extension because Microsoft Entra ID only maps
+	// custom attributes under urn:ietf:params:scim:schemas:extension.
+	scimDriveSchema = "urn:ietf:params:scim:schemas:extension:vaultdrive:2.0:User"
 
 	scimPageSize    = 100
 	scimMaxPageSize = 200
@@ -317,6 +324,8 @@ func (s *Server) scimAuth(c *ctx) (*scimCtx, error) {
 	if sc.domain == "" && !sc.byRealm {
 		return nil, scimErr(http.StatusForbidden, "", "Single sign-on is not set up for this organization")
 	}
+	// The token's organization is the only one the request may touch.
+	c.r = c.r.WithContext(store.WithScope(c.r.Context(), store.TenantScope(sc.orgID)))
 	// Reactivating a user would undo the operator's suspension.
 	if off, err := orgSuspended(s.st.DB, sc.orgID); err != nil {
 		return nil, err
@@ -335,22 +344,42 @@ func (c *scimCtx) audit(action, target string) {
 type scimUser struct {
 	id, userName, externalID       string
 	givenName, familyName, display string
+	title, storageTier             string
+	ent                            scimEnterprise
 	active                         bool
 	created, modified              int64
+	formatted                      string // name.formatted, read but not kept
 }
 
-const scimUserColumns = `id, user_name, external_id, given_name, family_name, display_name, active, created, modified`
+// scimEnterprise is the enterprise extension (RFC 7643 section 4.3). It is
+// kept so that the provider reads back what it wrote; Drive grants nothing
+// on it. manager is the manager's id in the provider.
+type scimEnterprise struct {
+	EmployeeNumber string `json:"employeeNumber,omitempty"`
+	CostCenter     string `json:"costCenter,omitempty"`
+	Organization   string `json:"organization,omitempty"`
+	Division       string `json:"division,omitempty"`
+	Department     string `json:"department,omitempty"`
+	Manager        string `json:"manager,omitempty"`
+}
+
+const scimUserColumns = `id, user_name, external_id, given_name, family_name, display_name, title, storage_tier, enterprise, active, created, modified`
 
 func scanScimUser(row interface{ Scan(...any) error }) (scimUser, error) {
 	var u scimUser
-	err := row.Scan(&u.id, &u.userName, &u.externalID, &u.givenName, &u.familyName, &u.display, &u.active, &u.created, &u.modified)
+	var ent string
+	err := row.Scan(&u.id, &u.userName, &u.externalID, &u.givenName, &u.familyName, &u.display, &u.title, &u.storageTier, &ent,
+		&u.active, &u.created, &u.modified)
+	if err == nil && ent != "" {
+		err = json.Unmarshal([]byte(ent), &u.ent)
+	}
 	return u, err
 }
 
 func (c *scimCtx) userJSON(u scimUser) J {
 	stamp := func(t int64) string { return time.Unix(t, 0).UTC().Format(time.RFC3339) }
+	schemas := []string{scimUserSchema}
 	out := J{
-		"schemas":  []string{scimUserSchema},
 		"id":       u.id,
 		"userName": u.userName,
 		"name":     J{"givenName": u.givenName, "familyName": u.familyName},
@@ -365,6 +394,28 @@ func (c *scimCtx) userJSON(u scimUser) J {
 	if u.externalID != "" {
 		out["externalId"] = u.externalID
 	}
+	if u.title != "" {
+		out["title"] = u.title
+	}
+	if u.ent != (scimEnterprise{}) {
+		e := J{}
+		for k, v := range map[string]string{"employeeNumber": u.ent.EmployeeNumber, "costCenter": u.ent.CostCenter,
+			"organization": u.ent.Organization, "division": u.ent.Division, "department": u.ent.Department} {
+			if v != "" {
+				e[k] = v
+			}
+		}
+		if u.ent.Manager != "" {
+			e["manager"] = J{"value": u.ent.Manager}
+		}
+		schemas = append(schemas, scimEnterpriseSchema)
+		out[scimEnterpriseSchema] = e
+	}
+	if u.storageTier != "" {
+		schemas = append(schemas, scimDriveSchema)
+		out[scimDriveSchema] = J{"storageTier": u.storageTier}
+	}
+	out["schemas"] = schemas
 	return out
 }
 
@@ -455,7 +506,20 @@ func (c *scimCtx) apply(tx *sql.Tx, u scimUser) error {
 			return err
 		}
 	}
-	return nil
+	// The storage tier the entry names (storage_tiers.go).
+	var memberID string
+	if err := tx.QueryRow(`SELECT id FROM org_members WHERE org_id=? AND user_id=?`, c.orgID, userID).Scan(&memberID); err != nil {
+		return err
+	}
+	ch, err := c.s.applyMemberTier(tx, c.orgID, memberID, auditRecord{user: "scim", ip: c.s.clientIP(c.r)})
+	if err == nil {
+		err = c.s.checkTierGrowth(tx, c.orgID, ch.growth)
+	}
+	var ae *apiError
+	if errors.As(err, &ae) {
+		return scimErr(http.StatusForbidden, "", ae.Message)
+	}
+	return err
 }
 
 func (c *scimCtx) load(tx *sql.Tx, id string) (scimUser, error) {
@@ -464,20 +528,6 @@ func (c *scimCtx) load(tx *sql.Tx, id string) (scimUser, error) {
 		return u, errScimNotFound
 	}
 	return u, err
-}
-
-// scimUserBody is a User as a provider sends it. Only what this server
-// keeps is read; the rest of the core schema is accepted and dropped.
-type scimUserBody struct {
-	UserName   *string `json:"userName"`
-	ExternalID *string `json:"externalId"`
-	Name       *struct {
-		GivenName  *string `json:"givenName"`
-		FamilyName *string `json:"familyName"`
-		Formatted  *string `json:"formatted"`
-	} `json:"name"`
-	DisplayName *string `json:"displayName"`
-	Active      any     `json:"active"`
 }
 
 func (c *scimCtx) readBody(v any) error {
@@ -511,62 +561,218 @@ func scimText(dst *string, v *string) error {
 	if len(t) > scimMaxNameLength {
 		return scimErr(http.StatusBadRequest, "invalidValue", "A value is too long")
 	}
+	if strings.ContainsFunc(t, unicode.IsControl) {
+		return scimErr(http.StatusBadRequest, "invalidValue", "A value has control characters")
+	}
 	*dst = t
 	return nil
 }
 
-// merge applies what a body carries to an entry. replace is PUT: what the
-// body leaves out is cleared.
-func (u *scimUser) merge(b scimUserBody, replace bool) error {
-	if b.UserName != nil && !strings.EqualFold(strings.TrimSpace(*b.UserName), u.userName) {
-		// The address is the account: its keys and shares hang on it.
-		return scimErr(http.StatusBadRequest, "mutability", "userName cannot be changed")
+// scimString reads a string value. null, and a remove, clear it.
+func scimString(raw json.RawMessage, remove bool) (*string, error) {
+	empty := ""
+	if remove || len(raw) == 0 || string(raw) == "null" {
+		return &empty, nil
 	}
-	if replace {
-		u.externalID, u.givenName, u.familyName, u.display, u.active = "", "", "", "", true
+	var v string
+	if err := json.Unmarshal(raw, &v); err != nil {
+		return nil, scimErr(http.StatusBadRequest, "invalidValue", "The value must be a string")
 	}
-	if err := scimText(&u.externalID, b.ExternalID); err != nil {
-		return err
+	return &v, nil
+}
+
+var (
+	scimEnterprisePath = strings.ToLower(scimEnterpriseSchema)
+	scimDrivePath      = strings.ToLower(scimDriveSchema)
+)
+
+// set applies one attribute, named by its SCIM path ("active",
+// "name.givenName", "urn:...:enterprise:2.0:User:department"), with or
+// without the core schema in front, in any case. Providers write the same
+// attribute several ways: as a path with a value, as a key of an object of
+// attributes, or inside its schema's object; each comes here. Attributes
+// this server does not keep (emails, phone numbers, addresses, roles,
+// filtered paths) are accepted and dropped.
+func (u *scimUser) set(path string, raw json.RawMessage, remove bool) error {
+	p := strings.ToLower(strings.TrimSpace(path))
+	p = strings.TrimPrefix(p, strings.ToLower(scimUserSchema)+":")
+	switch p {
+	case "name":
+		return u.setObject(p, ".", raw, remove)
+	case scimEnterprisePath, scimDrivePath:
+		return u.setObject(p, ":", raw, remove)
 	}
-	if err := scimText(&u.display, b.DisplayName); err != nil {
-		return err
-	}
-	if b.Name != nil {
-		if err := scimText(&u.givenName, b.Name.GivenName); err != nil {
+	text := func(dst *string) error {
+		v, err := scimString(raw, remove)
+		if err != nil {
 			return err
 		}
-		if err := scimText(&u.familyName, b.Name.FamilyName); err != nil {
-			return err
-		}
-		if u.display == "" && b.Name.GivenName == nil && b.Name.FamilyName == nil {
-			if err := scimText(&u.display, b.Name.Formatted); err != nil {
-				return err
-			}
-		}
+		return scimText(dst, v)
 	}
-	if b.Active != nil {
-		active, ok := scimBool(b.Active)
+	switch p {
+	case "active":
+		if remove {
+			return scimErr(http.StatusBadRequest, "mutability", "active cannot be removed")
+		}
+		var v any
+		if err := json.Unmarshal(raw, &v); err != nil {
+			return scimErr(http.StatusBadRequest, "invalidValue", "active must be true or false")
+		}
+		if v == nil {
+			return nil
+		}
+		b, ok := scimBool(v)
 		if !ok {
 			return scimErr(http.StatusBadRequest, "invalidValue", "active must be true or false")
 		}
-		u.active = active
+		u.active = b
+	case "username":
+		v, err := scimString(raw, remove)
+		if err != nil {
+			return err
+		}
+		if remove || !strings.EqualFold(strings.TrimSpace(*v), u.userName) {
+			// The address is the account: its keys and shares hang on it.
+			return scimErr(http.StatusBadRequest, "mutability", "userName cannot be changed")
+		}
+	case "externalid":
+		return text(&u.externalID)
+	case "displayname":
+		return text(&u.display)
+	case "title":
+		return text(&u.title)
+	case "name.givenname":
+		return text(&u.givenName)
+	case "name.familyname":
+		return text(&u.familyName)
+	case "name.formatted":
+		return text(&u.formatted)
+	case scimEnterprisePath + ":employeenumber":
+		return text(&u.ent.EmployeeNumber)
+	case scimEnterprisePath + ":costcenter":
+		return text(&u.ent.CostCenter)
+	case scimEnterprisePath + ":organization":
+		return text(&u.ent.Organization)
+	case scimEnterprisePath + ":division":
+		return text(&u.ent.Division)
+	case scimEnterprisePath + ":department":
+		return text(&u.ent.Department)
+	case scimEnterprisePath + ":manager", scimEnterprisePath + ":manager.value":
+		// Entra ID sends the manager's id as a string, others an object.
+		var obj struct {
+			Value *string `json:"value"`
+		}
+		if t := strings.TrimSpace(string(raw)); !remove && strings.HasPrefix(t, "{") {
+			if err := json.Unmarshal(raw, &obj); err != nil {
+				return scimErr(http.StatusBadRequest, "invalidValue", "manager must be an object with a value")
+			}
+			if obj.Value == nil {
+				empty := ""
+				obj.Value = &empty
+			}
+			return scimText(&u.ent.Manager, obj.Value)
+		}
+		return text(&u.ent.Manager)
+	case scimDrivePath + ":storagetier":
+		return text(&u.storageTier)
 	}
 	return nil
 }
 
+// setObject applies an object of attributes under prefix: name's
+// sub-attributes, or a schema extension's attributes. remove clears them.
+func (u *scimUser) setObject(prefix, sep string, raw json.RawMessage, remove bool) error {
+	if remove {
+		switch prefix {
+		case "name":
+			u.givenName, u.familyName, u.formatted = "", "", ""
+		case scimEnterprisePath:
+			u.ent = scimEnterprise{}
+		case scimDrivePath:
+			u.storageTier = ""
+		}
+		return nil
+	}
+	var m map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &m); err != nil {
+		return scimErr(http.StatusBadRequest, "invalidValue", prefix+" must be an object")
+	}
+	for k, v := range m {
+		if err := u.set(prefix+sep+k, v, false); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// setAll applies an object of attributes: a whole User (POST, PUT) or a
+// PATCH operation without a path. replace is PUT: what the body leaves out
+// is cleared.
+func (u *scimUser) setAll(raw json.RawMessage, replace bool) error {
+	var m map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &m); err != nil || m == nil {
+		return scimErr(http.StatusBadRequest, "invalidValue", "The value must be an object of attributes")
+	}
+	if replace {
+		u.externalID, u.givenName, u.familyName, u.display, u.formatted, u.active = "", "", "", "", "", true
+		u.title, u.storageTier, u.ent = "", "", scimEnterprise{}
+	}
+	for k, v := range m {
+		if err := u.set(k, v, false); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// finish completes an entry after its attributes were set: a provider that
+// sends only a formatted name has it shown.
+func (u *scimUser) finish() {
+	if u.display == "" && u.givenName == "" && u.familyName == "" {
+		u.display = u.formatted
+	}
+	u.formatted = ""
+}
+
+// checkTier refuses a storage tier Drive does not have.
+func (c *scimCtx) checkTier(tx *sql.Tx, u scimUser) error {
+	if u.storageTier == "" {
+		return nil
+	}
+	_, ok, err := loadTier(tx, c.orgID, tierKey(u.storageTier))
+	if err != nil || ok {
+		return err
+	}
+	return errUnknownTier(tx, c.orgID, u.storageTier)
+}
+
 func (c *scimCtx) save(tx *sql.Tx, u *scimUser) error {
 	u.modified = store.Now()
-	if _, err := tx.Exec(`UPDATE scim_users SET external_id=?, given_name=?, family_name=?, display_name=?, active=?, modified=? WHERE org_id=? AND id=?`,
-		u.externalID, u.givenName, u.familyName, u.display, boolInt(u.active), u.modified, c.orgID, u.id); err != nil {
+	ent, err := entJSON(u.ent)
+	if err != nil {
+		return err
+	}
+	if _, err := tx.Exec(`UPDATE scim_users SET external_id=?, given_name=?, family_name=?, display_name=?, title=?, storage_tier=?, enterprise=?,
+		active=?, modified=? WHERE org_id=? AND id=?`,
+		u.externalID, u.givenName, u.familyName, u.display, u.title, u.storageTier, ent, boolInt(u.active), u.modified, c.orgID, u.id); err != nil {
 		return err
 	}
 	return c.apply(tx, *u)
+}
+
+func entJSON(e scimEnterprise) (string, error) {
+	if e == (scimEnterprise{}) {
+		return "", nil
+	}
+	b, err := json.Marshal(e)
+	return string(b), err
 }
 
 // change runs an update of one entry and records what it did to access.
 func (c *scimCtx) change(id string, fn func(u *scimUser) error) (int, any, error) {
 	var u scimUser
 	var was bool
+	var tierWas string
 	err := c.s.st.TxContext(c.Context(), func(tx *sql.Tx) error {
 		if err := store.Lock(tx, "org:"+c.orgID); err != nil {
 			return err
@@ -575,8 +781,12 @@ func (c *scimCtx) change(id string, fn func(u *scimUser) error) (int, any, error
 		if u, err = c.load(tx, id); err != nil {
 			return err
 		}
-		was = u.active
+		was, tierWas = u.active, u.storageTier
 		if err := fn(&u); err != nil {
+			return err
+		}
+		u.finish()
+		if err := c.checkTier(tx, u); err != nil {
 			return err
 		}
 		if !was && u.active {
@@ -595,15 +805,21 @@ func (c *scimCtx) change(id string, fn func(u *scimUser) error) (int, any, error
 	case !was && u.active:
 		c.audit("scim.user_reactivate", "user="+u.userName)
 	}
+	if tierKey(tierWas) != tierKey(u.storageTier) {
+		c.audit("scim.user_storage_tier", "user="+u.userName+",tier="+tierKey(u.storageTier))
+	}
 	return http.StatusOK, c.userJSON(u), nil
 }
 
 func (s *Server) scimCreateUser(c *scimCtx) (int, any, error) {
-	var b scimUserBody
-	if err := c.readBody(&b); err != nil {
+	var raw json.RawMessage
+	if err := c.readBody(&raw); err != nil {
 		return 0, nil, err
 	}
-	if b.UserName == nil {
+	var b struct {
+		UserName *string `json:"userName"`
+	}
+	if err := json.Unmarshal(raw, &b); err != nil || b.UserName == nil {
 		return 0, nil, scimErr(http.StatusBadRequest, "invalidValue", "userName is required")
 	}
 	email := strings.ToLower(strings.TrimSpace(*b.UserName))
@@ -624,10 +840,15 @@ func (s *Server) scimCreateUser(c *scimCtx) (int, any, error) {
 	}
 	now := store.Now()
 	u := scimUser{id: store.NewID(), userName: email, active: true, created: now, modified: now}
-	if err := u.merge(b, false); err != nil {
+	if err := u.setAll(raw, false); err != nil {
 		return 0, nil, err
 	}
-	err := s.st.TxContext(c.Context(), func(tx *sql.Tx) error {
+	u.finish()
+	ent, err := entJSON(u.ent)
+	if err != nil {
+		return 0, nil, err
+	}
+	err = s.st.TxContext(c.Context(), func(tx *sql.Tx) error {
 		if err := store.Lock(tx, "org:"+c.orgID); err != nil {
 			return err
 		}
@@ -650,19 +871,26 @@ func (s *Server) scimCreateUser(c *scimCtx) (int, any, error) {
 		if n > 0 {
 			return taken
 		}
+		if err := c.checkTier(tx, u); err != nil {
+			return err
+		}
 		if u.active {
 			if err := c.seatForEntry(tx, u.userName); err != nil {
 				return err
 			}
 		}
-		_, err := tx.Exec(`INSERT INTO scim_users(id,org_id,user_name,external_id,given_name,family_name,display_name,active,created,modified)
-			VALUES(?,?,?,?,?,?,?,?,?,?)`, u.id, c.orgID, u.userName, u.externalID, u.givenName, u.familyName, u.display, boolInt(u.active), now, now)
+		_, err := tx.Exec(`INSERT INTO scim_users(id,org_id,user_name,external_id,given_name,family_name,display_name,title,storage_tier,enterprise,active,created,modified)
+			VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)`, u.id, c.orgID, u.userName, u.externalID, u.givenName, u.familyName, u.display,
+			u.title, u.storageTier, ent, boolInt(u.active), now, now)
 		return err
 	})
 	if err != nil {
 		return 0, nil, err
 	}
 	c.audit("scim.user_provision", "user="+u.userName)
+	if u.storageTier != "" {
+		c.audit("scim.user_storage_tier", "user="+u.userName+",tier="+tierKey(u.storageTier))
+	}
 	c.w.Header().Set("Location", c.base+"/Users/"+u.id)
 	return http.StatusCreated, c.userJSON(u), nil
 }
@@ -680,16 +908,18 @@ func (s *Server) scimGetUser(c *scimCtx) (int, any, error) {
 }
 
 func (s *Server) scimReplaceUser(c *scimCtx) (int, any, error) {
-	var b scimUserBody
-	if err := c.readBody(&b); err != nil {
+	var raw json.RawMessage
+	if err := c.readBody(&raw); err != nil {
 		return 0, nil, err
 	}
-	return c.change(c.r.PathValue("id"), func(u *scimUser) error { return u.merge(b, true) })
+	return c.change(c.r.PathValue("id"), func(u *scimUser) error { return u.setAll(raw, true) })
 }
 
 // scimPatchUser applies a PatchOp. Providers send two shapes: a path with a
 // value ({"op":"replace","path":"active","value":false}) and no path with
-// an object of attributes ({"op":"replace","value":{"active":false}}).
+// an object of attributes ({"op":"replace","value":{"active":false}}),
+// whose keys may be paths themselves ("name.givenName", or an extension
+// attribute with its schema in front).
 func (s *Server) scimPatchUser(c *scimCtx) (int, any, error) {
 	var req struct {
 		Operations []struct {
@@ -710,64 +940,19 @@ func (s *Server) scimPatchUser(c *scimCtx) (int, any, error) {
 			if kind != "replace" && kind != "add" && kind != "remove" {
 				return scimErr(http.StatusBadRequest, "invalidSyntax", "Unknown operation "+op.Op)
 			}
-			var b scimUserBody
 			if op.Path == "" {
 				if kind == "remove" {
 					return scimErr(http.StatusBadRequest, "noTarget", "remove needs a path")
 				}
-				if err := json.Unmarshal(op.Value, &b); err != nil {
-					return scimErr(http.StatusBadRequest, "invalidValue", "The value must be an object of attributes")
+				if err := u.setAll(op.Value, false); err != nil {
+					return err
 				}
-			} else {
-				var text *string
-				var raw any
-				if kind != "remove" {
-					if err := json.Unmarshal(op.Value, &raw); err != nil {
-						return scimErr(http.StatusBadRequest, "invalidValue", "Invalid value")
-					}
-					if t, ok := raw.(string); ok {
-						text = &t
-					}
-				} else {
-					empty := ""
-					text = &empty
-				}
-				name := func(given, family *string) {
-					b.Name = &struct {
-						GivenName  *string `json:"givenName"`
-						FamilyName *string `json:"familyName"`
-						Formatted  *string `json:"formatted"`
-					}{GivenName: given, FamilyName: family}
-				}
-				switch strings.ToLower(strings.TrimPrefix(op.Path, scimUserSchema+":")) {
-				case "active":
-					if kind == "remove" {
-						return scimErr(http.StatusBadRequest, "mutability", "active cannot be removed")
-					}
-					b.Active = raw
-				case "username":
-					if text == nil || kind == "remove" {
-						return scimErr(http.StatusBadRequest, "mutability", "userName cannot be changed")
-					}
-					b.UserName = text
-				case "externalid":
-					b.ExternalID = text
-				case "displayname":
-					b.DisplayName = text
-				case "name.givenname":
-					name(text, nil)
-				case "name.familyname":
-					name(nil, text)
-				default:
-					// An attribute this server does not keep (title, phone
-					// numbers, a second email): nothing to change.
-					continue
-				}
-				if b.Active == nil && text == nil {
-					return scimErr(http.StatusBadRequest, "invalidValue", "The value must be a string")
-				}
+				continue
 			}
-			if err := u.merge(b, false); err != nil {
+			if kind != "remove" && len(op.Value) == 0 {
+				return scimErr(http.StatusBadRequest, "invalidValue", "Invalid value")
+			}
+			if err := u.set(op.Path, op.Value, kind == "remove"); err != nil {
 				return err
 			}
 		}
@@ -914,8 +1099,9 @@ func (s *Server) scimResourceTypes(c *scimCtx) (int, any, error) {
 	user := J{
 		"schemas": []string{"urn:ietf:params:scim:schemas:core:2.0:ResourceType"},
 		"id":      "User", "name": "User", "endpoint": "/Users", "description": "A user of the organization",
-		"schema": scimUserSchema,
-		"meta":   J{"resourceType": "ResourceType", "location": c.base + "/ResourceTypes/User"},
+		"schema":           scimUserSchema,
+		"schemaExtensions": []J{{"schema": scimEnterpriseSchema, "required": false}, {"schema": scimDriveSchema, "required": false}},
+		"meta":             J{"resourceType": "ResourceType", "location": c.base + "/ResourceTypes/User"},
 	}
 	return http.StatusOK, J{"schemas": []string{scimListSchema}, "totalResults": 1, "startIndex": 1, "itemsPerPage": 1, "Resources": []J{user}}, nil
 }
@@ -929,13 +1115,26 @@ func (s *Server) scimSchemas(c *scimCtx) (int, any, error) {
 	userName["uniqueness"] = "server"
 	name := attr("name", "complex", "readWrite", false)
 	name["subAttributes"] = []J{attr("givenName", "string", "readWrite", false), attr("familyName", "string", "readWrite", false)}
-	user := J{
-		"schemas": []string{"urn:ietf:params:scim:schemas:core:2.0:Schema"},
-		"id":      scimUserSchema, "name": "User", "description": "A user of the organization",
-		"attributes": []J{userName, name, attr("displayName", "string", "readWrite", false), attr("active", "boolean", "readWrite", false)},
-		"meta":       J{"resourceType": "Schema", "location": c.base + "/Schemas/" + scimUserSchema},
+	schema := func(id, name, description string, attributes []J) J {
+		return J{
+			"schemas": []string{"urn:ietf:params:scim:schemas:core:2.0:Schema"},
+			"id":      id, "name": name, "description": description, "attributes": attributes,
+			"meta": J{"resourceType": "Schema", "location": c.base + "/Schemas/" + id},
+		}
 	}
-	return http.StatusOK, J{"schemas": []string{scimListSchema}, "totalResults": 1, "startIndex": 1, "itemsPerPage": 1, "Resources": []J{user}}, nil
+	text := func(name string) J { return attr(name, "string", "readWrite", false) }
+	manager := attr("manager", "complex", "readWrite", false)
+	manager["subAttributes"] = []J{text("value")}
+	tier := text("storageTier")
+	tier["description"] = "The name of a storage tier made in Drive. The member's storage is that tier's size."
+	list := []J{
+		schema(scimUserSchema, "User", "A user of the organization",
+			[]J{userName, name, text("displayName"), text("title"), attr("active", "boolean", "readWrite", false)}),
+		schema(scimEnterpriseSchema, "EnterpriseUser", "Enterprise user",
+			[]J{text("employeeNumber"), text("costCenter"), text("organization"), text("division"), text("department"), manager}),
+		schema(scimDriveSchema, "DriveUser", "Drive settings of a user", []J{tier}),
+	}
+	return http.StatusOK, J{"schemas": []string{scimListSchema}, "totalResults": len(list), "startIndex": 1, "itemsPerPage": len(list), "Resources": list}, nil
 }
 
 // seatForEntry checks that the license (license.go) has a seat for an

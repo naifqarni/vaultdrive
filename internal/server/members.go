@@ -1279,6 +1279,11 @@ func (s *Server) setMemberQuota(c *ctx) (J, error) {
 		return nil, err
 	}
 	return s.updateOrgMember(c, func(tx *sql.Tx, org orgMembership, r memberRow) error {
+		// Storage from a tier is changed where the tier comes from
+		// (storage_tiers.go).
+		if err := memberOnTier(tx, r.id); err != nil {
+			return err
+		}
 		if err := s.checkOrgCapacity(tx, org.id, req.MaxSpace, r.id); err != nil {
 			return err
 		}
