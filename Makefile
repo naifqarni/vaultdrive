@@ -7,8 +7,10 @@ FUZZTIME ?= 30s
 FUZZPKGS ?= ./internal/server ./internal/rts ./internal/calrecur
 GOLANGCI_LINT ?= golangci-lint
 
+# The server package alone takes close to go test's default 10 minutes on a
+# CI runner, so the limit is raised here, as for the targets below.
 test:
-	go test ./...
+	go test -timeout 20m ./...
 
 # Run the contract tests on other storage backends: Postgres when
 # VAULTDRIVE_TEST_POSTGRES is a postgres:// URL, and S3 when VAULTDRIVE_TEST_S3
@@ -24,7 +26,7 @@ test-backends:
 # regenerate docs/inventory/coverage.md and the table in README.md.
 coverage:
 	rm -f docs/inventory/tested.txt
-	VAULTDRIVE_RECORD_ROUTES=$(CURDIR)/docs/inventory/tested.txt go test -count=1 ./internal/server/
+	VAULTDRIVE_RECORD_ROUTES=$(CURDIR)/docs/inventory/tested.txt go test -count=1 -timeout 20m ./internal/server/
 	sort -u -o docs/inventory/tested.txt docs/inventory/tested.txt
 	go run ./tools/coverage
 
@@ -36,7 +38,7 @@ coverage:
 # every transaction (runs it twice, the first time rolled back), which fails
 # a transaction function that is not safe to retry (docs/storage.md).
 test-one-conn:
-	GOTRACEBACK=all VAULTDRIVE_TEST_ONE_CONN=1 VAULTDRIVE_TEST_TX_REPLAY=1 go test -count=1 ./internal/server/
+	GOTRACEBACK=all VAULTDRIVE_TEST_ONE_CONN=1 VAULTDRIVE_TEST_TX_REPLAY=1 go test -count=1 -timeout 20m ./internal/server/
 
 lint:
 	$(GOLANGCI_LINT) run ./...

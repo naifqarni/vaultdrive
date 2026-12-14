@@ -42,7 +42,7 @@ Each client's route list is a `docs/inventory/<client>-api.txt` file. Routes are
 
 | Kind | Routes | Contract-tested | Refused on purpose |
 |---|---:|---:|---:|
-| Extensions on the client API (chat, activity, favorites, SCIM, SSO, ...) | 155 | 154 (99%) | 1 |
+| Extensions on the client API (chat, activity, favorites, SCIM, SSO, ...) | 159 | 158 (99%) | 1 |
 | Operator console API (admin port) | 62 | 62 (100%) | 0 |
 
 ## All routes
@@ -733,6 +733,10 @@ Routes the server implements that no client inventory lists.
 | `PUT /core/v4/organizations/sharing-policy` | yes | – |
 | `GET /core/v4/organizations/sso` | yes | – |
 | `PUT /core/v4/organizations/sso` | yes | – |
+| `DELETE /core/v4/organizations/storage-tiers/{name}` | yes | – |
+| `PUT /core/v4/organizations/storage-tiers/{name}` | yes | – |
+| `GET /core/v4/organizations/storage-tiers` | yes | – |
+| `POST /core/v4/organizations/storage-tiers` | yes | – |
 | `GET /core/v4/referrals/info` | yes | – |
 | `GET /core/v4/saml/configs` | yes | – |
 | `GET /core/v4/saml/sp/info` | yes | – |

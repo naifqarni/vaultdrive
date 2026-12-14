@@ -19,10 +19,11 @@ const AR = {
   "User Admin group": "مجموعة مشرفي المستخدمين",
   "Security Admin group": "مجموعة مشرفي الأمان",
   "Team group": "مجموعة الفرق",
+  "Storage group": "مجموعة مساحة التخزين",
   "teams: {n}": "الفرق: {n}",
   "Set the realm groups": "تعيين مجموعات النطاق",
   "Roles changed: {c}. Teams changed: {k}.": "أدوار تغيّرت: {c}. فرق تغيّرت: {k}.",
-  "Top-level groups of the realm. Members of a role group get that role within a minute (the admin group: Owner), and leaving it removes it. Each subgroup of the team group is a read-only team. Empty: chosen in the web app.": "مجموعات المستوى الأعلى في النطاق. يحصل أعضاء مجموعة الدور على ذلك الدور خلال دقيقة (مجموعة المشرفين: المالك)، ومن يغادرها يفقده. كل مجموعة فرعية من مجموعة الفرق فريقٌ للقراءة فقط. فارغ: يُختار من تطبيق الويب.",
+  "Top-level groups of the realm. Members of a role group get that role within a minute (the admin group: Owner), and leaving it removes it. Each subgroup of the team group is a read-only team. Each subgroup of the storage group named after a storage tier puts its members on that tier. Empty: chosen in the web app.": "مجموعات المستوى الأعلى في النطاق. يحصل أعضاء مجموعة الدور على ذلك الدور خلال دقيقة (مجموعة المشرفين: المالك)، ومن يغادرها يفقده. كل مجموعة فرعية من مجموعة الفرق فريقٌ للقراءة فقط. كل مجموعة فرعية من مجموعة التخزين تحمل اسم فئة تخزين تضع أعضاءها في تلك الفئة. فارغ: يُختار من تطبيق الويب.",
   "Members of this realm group become the organization's administrators within a minute; leaving it demotes them. Empty: administrators are chosen in the web app.": "يصبح أعضاء هذه المجموعة في النطاق مشرفين على المؤسسة خلال دقيقة، ومن يغادرها يفقد ذلك. فارغ: يُختار المشرفون من تطبيق الويب.",
   "This realm is the customer's own: its users, passwords and two-factor are managed where the realm is run, not from here.": "هذا النطاق خاص بالعميل: مستخدموه وكلمات مرورهم والتحقق بخطوتين تُدار حيث يُشغَّل النطاق، لا من هنا.",
   "Detach the realm": "فصل النطاق",
@@ -818,6 +819,7 @@ async function signinSection(o, box, reload) {
       el("dt", {}, t("Last sync")), el("dd", {}, r.SyncTime ? when(r.SyncTime) : t("not yet")),
       r.AdminGroup ? [el("dt", {}, t("Admin group")), el("dd", {}, r.AdminGroup + " · " + t("administrators: {n}", { n: r.GroupAdmins }))] : null,
       r.TeamGroup ? [el("dt", {}, t("Team group")), el("dd", {}, r.TeamGroup + " · " + t("teams: {n}", { n: r.Teams }))] : null,
+      r.StorageGroup ? [el("dt", {}, t("Storage group")), el("dd", {}, r.StorageGroup)] : null,
       r.TwoFactor !== undefined && !r.Attached ? [el("dt", {}, t("Two-factor required")), el("dd", {}, r.TwoFactor ? t("On") : t("Off"))] : null));
     if (r.SyncError) body.push(el("div", { class: "callout bad" }, el("p", {}, t("Last sync failed: {err}", { err: r.SyncError }))));
     body.push(el("div", { class: "row" },
@@ -839,13 +841,14 @@ async function signinSection(o, box, reload) {
     const users = groupInput(r.UserAdminGroup, "drive-user-admins", "User Admin group");
     const security = groupInput(r.SecurityAdminGroup, "drive-security-admins", "Security Admin group");
     const teams = groupInput(r.TeamGroup, "drive-teams", "Team group");
+    const storage = groupInput(r.StorageGroup, "drive-storage", "Storage group");
     body.push(el("form", { class: "stack", onsubmit: (ev) => { ev.preventDefault(); run(async () => {
-      await api("PUT", path, { AdminGroup: owner.value.trim(), UserAdminGroup: users.value.trim(), SecurityAdminGroup: security.value.trim(), TeamGroup: teams.value.trim() });
+      await api("PUT", path, { AdminGroup: owner.value.trim(), UserAdminGroup: users.value.trim(), SecurityAdminGroup: security.value.trim(), TeamGroup: teams.value.trim(), StorageGroup: storage.value.trim() });
       await signinSection(o, box, reload);
     }); } },
-      el("div", { class: "fields" }, field(t("Admin group"), owner), field(t("User Admin group"), users), field(t("Security Admin group"), security), field(t("Team group"), teams)),
+      el("div", { class: "fields" }, field(t("Admin group"), owner), field(t("User Admin group"), users), field(t("Security Admin group"), security), field(t("Team group"), teams), field(t("Storage group"), storage)),
       el("div", { class: "row" }, el("button", { type: "submit" }, t("Set the realm groups")))));
-    body.push(el("p", { class: "hint" }, t("Top-level groups of the realm. Members of a role group get that role within a minute (the admin group: Owner), and leaving it removes it. Each subgroup of the team group is a read-only team. Empty: chosen in the web app.")));
+    body.push(el("p", { class: "hint" }, t("Top-level groups of the realm. Members of a role group get that role within a minute (the admin group: Owner), and leaving it removes it. Each subgroup of the team group is a read-only team. Each subgroup of the storage group named after a storage tier puts its members on that tier. Empty: chosen in the web app.")));
     const email = el("input", { type: "email", placeholder: "name@" + ((o.Owner || "").split("@")[1] || "acme.com"), "aria-label": t("Realm user") });
     if (r.Attached) body.push(el("p", { class: "muted" }, t("This realm is the customer's own: its users, passwords and two-factor are managed where the realm is run, not from here.")));
     else body.push(el("form", { class: "row", onsubmit: (ev) => { ev.preventDefault(); run(async () => {

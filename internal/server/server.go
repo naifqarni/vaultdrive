@@ -829,6 +829,7 @@ func (s *Server) registerRoutes() {
 	s.orgReportRoutes()
 	s.orgSSORoutes()
 	s.scimRoutes()
+	s.storageTierRoutes()
 	s.miscRoutes()
 	s.photoRoutes()
 	s.docsRoutes()
