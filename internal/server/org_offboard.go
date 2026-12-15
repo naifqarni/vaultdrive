@@ -149,6 +149,9 @@ var orgExportNotOrg = map[string]bool{
 	// account; it holds hashes and VRF prefixes, no plaintext addresses.
 	"kt_epochs": true, "kt_leaves": true, "kt_identities": true, "kt_acme_challenges": true, "kt_lease": true,
 	"kt_issued": true,
+	// The audit log's signing key record (a public key) and the watermark
+	// of rows from before signing are the server's.
+	"audit_signing_key": true, "audit_legacy_watermark": true,
 }
 
 // tableColumns lists every table of the database with its columns.
