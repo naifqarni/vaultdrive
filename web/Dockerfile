@@ -51,7 +51,7 @@ RUN BRAND_DOMAIN="$BRAND_DOMAIN" BRAND_NAME="$BRAND_NAME" \
     OFFICE_DICTIONARIES="$OFFICE_DICTIONARIES" web/build.sh /out drive \
  && rm -rf /tmp/webclients /root/.local/share/pnpm /root/.cache /root/.npm
 
-FROM node:24.22.2-bookworm@sha256:8fa96264f302f58bbb13aa7339c541547b56975766ce956c875da149452a3e40 AS docs
+FROM node:24.24.0-bookworm@sha256:2eff7bfe375e165896a9398f15ec98647a1882909c9fb31fca16dd3e1dfe3624 AS docs
 RUN apt-get update && apt-get install -y --no-install-recommends git ca-certificates && rm -rf /var/lib/apt/lists/*
 WORKDIR /src
 COPY e2e/webclients.lock e2e/docs-webclients.lock e2e/
@@ -75,7 +75,7 @@ RUN BRAND_DOMAIN="$BRAND_DOMAIN" BRAND_NAME="$BRAND_NAME" \
     web/build.sh /out docs \
  && rm -rf /tmp/webclients /root/.local/share/pnpm /root/.cache /root/.npm
 
-FROM caddy:2.11@sha256:05d7be1eb161002c57802c6e55758fb833decec4de0ad085a91306d42c7dba41
+FROM caddy:2.11@sha256:ba5419d52b77fc3e52d78418342ed27f009d9d36dbae790d12a5dfbbde1b4ab7
 COPY --from=drive /out/drive /srv/apps/drive
 COPY --from=drive /out/account /srv/apps/account
 COPY --from=drive /out/calendar /srv/apps/calendar
