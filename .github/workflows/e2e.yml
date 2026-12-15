@@ -44,28 +44,9 @@ env:
   CLIENT_CACHE_VERSION: v2
 
 jobs:
-  where:
-    name: which machines
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    outputs:
-      runner: ${{ steps.pc.outputs.runner }}
-      big: ${{ steps.pc.outputs.big }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - id: pc
-        env:
-          CI_PC: ${{ vars.CI_PC }}
-          PR_REPO: ${{ github.event.pull_request.head.repo.full_name }}
-          PR_AUTHOR: ${{ github.event.pull_request.user.login }}
-        run: .github/ci/pc.sh
-
   clients:
     name: build web clients
-    needs: where
-    runs-on: ${{ needs.where.outputs.big }}
+    runs-on: ubuntu-latest
     timeout-minutes: 150
     outputs:
       key: ${{ steps.key.outputs.key }}
@@ -134,8 +115,7 @@ jobs:
 
   docs-clients:
     name: build Docs web apps
-    needs: where
-    runs-on: ${{ needs.where.outputs.big }}
+    runs-on: ubuntu-latest
     timeout-minutes: 120
     outputs:
       key: ${{ steps.key.outputs.key }}
@@ -183,8 +163,8 @@ jobs:
 
   browser:
     name: e2e ${{ matrix.shard }}
-    needs: [where, clients, docs-clients]
-    runs-on: ${{ needs.where.outputs.runner }}
+    needs: [clients, docs-clients]
+    runs-on: ubuntu-latest
     timeout-minutes: 75
     strategy:
       fail-fast: false
@@ -208,7 +188,6 @@ jobs:
       - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
         with:
           go-version-file: go.mod
-          cache: ${{ runner.environment == 'github-hosted' }} # the PC's image has its own
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 22
@@ -304,15 +283,14 @@ jobs:
   upload-speed:
     name: e2e upload speed
     if: github.event_name != 'pull_request'
-    needs: [where, clients]
-    runs-on: ${{ needs.where.outputs.runner }}
+    needs: [clients]
+    runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
         with:
           go-version-file: go.mod
-          cache: ${{ runner.environment == 'github-hosted' }} # the PC's image has its own
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 22
