@@ -34,6 +34,8 @@ relay's encrypted messages (below).
 - Caching: `editor.html` is revalidated on every load (`no-cache`) and names `editor.js` and the
   worker with a version query, so a new build reaches the browser at once. The editor's and
   x2t's own files keep their names across versions and are cached for an hour.
+  Drive opens `editor.html?v=<hash of our files>`, so a browser that still holds an
+  `editor.html` from builds that served it immutable gets the new page too.
 - Read only: shared files the user may only view, and older formats (.xls, .ods, .doc, .odt,
   .rtf, .ppt, .odp), which open for viewing because saving would change their format.
 - New files: "New spreadsheet", "New document" and "New presentation" in the sidebar's "New"
