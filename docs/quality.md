@@ -51,9 +51,12 @@ everything.
 Main and the nightly run every shard and every backend. When one of those
 runs fails, `.github/workflows/main-red.yml` opens an issue titled "main is
 red" (or comments on the open one): fix main before merging more, then close
-it. A change to `.github/workflows/` or `.github/ci/` runs everything. Pull
-requests cancel their older runs when a new commit lands; runs on `main` are
-never cancelled midway (the newest waits for the one in progress).
+it. A change to `.github/workflows/` or `.github/ci/` runs everything. A new
+commit cancels its branch's older CI and browser test runs, on `main` as well
+(so the newest merge is the one checked in full, and runners stay free for
+pull requests). Release branches, manual runs and the nightly are never
+cancelled; the nightly is the backstop for a failure in a cancelled main run. Markdown files change
+no test, wherever they are.
 
 A nightly workflow (`.github/workflows/quality-nightly.yml`, also runnable by
 hand) runs the slow checks: the race detector over the whole server test

@@ -18,11 +18,15 @@ on:
 permissions:
   contents: read
 
-# A new push to a pull request cancels its older run. On main and release
-# branches runs are never cancelled midway: one runs, the newest waits.
+# A new push cancels the older run of the same branch, on main too: main runs
+# every suite, and checking each merge in full would hold runners that open
+# pull requests are waiting for, so the newest commit is the one checked.
+# Release branches, manual runs and the nightly each have their own group
+# and are never cancelled; the nightly is the backstop for a failure in a
+# main run that a later push cancelled.
 concurrency:
-  group: ci-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  group: ci-${{ github.ref }}-${{ github.event_name }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/main') }}
 
 jobs:
   changes:
