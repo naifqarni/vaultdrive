@@ -110,6 +110,12 @@ The same file also works as a config file for the plain binary.
 | `VAULTDRIVE_MAX_FOLDER_DEPTH` | `-max-folder-depth` | `100` | Deepest a file or folder may be nested. |
 | `VAULTDRIVE_DRAFT_TTL` | `-draft-ttl` | `3h` | Delete an unfinished upload after this long without block activity (Go duration: `30m`, `24h`). |
 | `VAULTDRIVE_AUDIT_RETENTION` | `-audit-retention` | `8760h` | Keep audit events (the operator panel's Audit log) this long, unless an organization chose otherwise ([retention.md](retention.md)). Negative keeps them forever. Trimmed by the clean-up run, so not with `-gc-interval 0`. |
+| `VAULTDRIVE_AUDIT_SIGNING_KEY` | `-audit-signing-key` | `DATA/audit-signing.key` | Ed25519 key (PEM PKCS #8) that signs the audit log's hash chains ([audit-integrity.md](audit-integrity.md)). Made on first start when it is the default; a named file that is missing stops the server. Back it up apart from database backups. Servers sharing one database must share it. |
+| `VAULTDRIVE_AUDIT_TRUSTED_KEYS` | `-audit-trusted-keys` | | More base64 public keys whose audit signatures verify, such as the key before a rotation. |
+| `VAULTDRIVE_AUDIT_ACCEPT_NEW_KEY` | `-audit-accept-new-key` | off | Start with a new audit key although the database's chains are signed with another one (the old key was lost). |
+| `VAULTDRIVE_AUDIT_ACCEPT_ROLLBACK` | | | `TENANT:SEQ:HASH,...`: accept, once, that these organizations' audit chains went back from the head this server saw signed, after a restored backup or a crash (the server logs the setting when it refuses a chain); recorded in their logs. |
+| `VAULTDRIVE_AUDIT_ADOPT` | `-audit-adopt` | off | Adopt audit chains whose start is not signed (retention from before signing) on this start, for a database restored from before the upgrade. |
+| `VAULTDRIVE_AUDIT_CHECKPOINT_INTERVAL` | `-audit-checkpoint-interval` | `1h` | How often each organization's signed audit head is kept as a checkpoint. |
 | `VAULTDRIVE_ACTIVITY_RETENTION` | `-activity-retention` | `8760h` | Keep Activity entries this long. Negative keeps them forever. |
 | `VAULTDRIVE_EVENT_RETENTION` | `-event-retention` | `2160h` | Keep sync events this long; a client further behind reloads everything once. Negative keeps them forever. See [retention.md](retention.md). |
 | `VAULTDRIVE_NEXTCLOUD_URL` | `-nextcloud-url` | none | Pre-fills the Nextcloud address in the "Move from old drive" page. Without it each person types theirs. See [nextcloud-migration.md](nextcloud-migration.md). |

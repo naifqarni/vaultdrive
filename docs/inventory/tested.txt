@@ -427,6 +427,7 @@ GET /websockets
 HEAD /core/v4/tests/ping
 PATCH /core/v4/settings/news
 PATCH /scim/v2/Users/{id}
+POST /account/organization/events/integrity
 POST /account/v1/recovery/session
 POST /account/v1/recovery/session/abort
 POST /account/v1/recovery/session/consume

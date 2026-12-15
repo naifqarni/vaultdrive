@@ -70,9 +70,11 @@ retries with the password proof in the body or after unlocking the session.
 Keeping it longer, or forever, does not ask.
 
 Retention removes an organization's oldest events through the audit chain
-(docs/audit-integrity.md): each batch records the number and hash of the last
-event removed in the same transaction as the delete, so the integrity check
-still reports the rest as intact.
+(docs/audit-integrity.md): it checks the chain first and removes only a
+verified prefix, each batch signing the number and hash of the last event
+removed in the same transaction as the delete and recording the removal in
+the chain (`audit.pruned`), so the integrity check still reports the rest as
+intact. A chain that does not verify is not trimmed.
 
 A legal hold (docs/org-holds.md), on the whole organization or on one of
 its members, is honoured in `auditRetentionOverrides`: while it is active the

@@ -14,6 +14,15 @@ includes it only when the server reads a config file (`-config` / `VAULTDRIVE_CO
 Docker Compose it lives on the host, so keep a copy of `deploy/vaultdrive.env` next to your
 backups yourself.
 
+The fourth is the **audit signing key** (`audit-signing.key` in the data directory, or the file
+`VAULTDRIVE_AUDIT_SIGNING_KEY` names), which signs the organizations' audit logs. It is kept out
+of the database and out of backups on purpose, so that someone with only the database or a
+backup cannot re-sign an edited log (docs/audit-integrity.md). Keep a copy of it apart from
+the backups, and put it back in the data directory before you start a restored server. A
+server that finds signed logs but no key refuses to start, and says how to go on. If the key
+is lost, `VAULTDRIVE_AUDIT_ACCEPT_NEW_KEY=1` starts a new key. The old signatures then verify
+only with the old public key, listed in `VAULTDRIVE_AUDIT_TRUSTED_KEYS`.
+
 Everything in a backup is as private as the server: the keys are locked with the users'
 passwords, but the database still holds everything an attacker needs to try guessing them.
 Encrypt copies you move off the machine (restic and borg do).
@@ -140,6 +149,7 @@ first if you might want it back.
    cd deploy
    docker compose run --rm --no-deps -v /srv/restore/set:/restore:ro vaultdrive verify-backup -from /restore -deep
    docker compose run --rm --no-deps -v /srv/restore/set:/restore:ro vaultdrive restore -from /restore
+   # put the audit signing key you kept back as audit-signing.key in the data volume
    docker compose up -d
    ```
 4. Sign in with a client. Sessions from before the backup still work, because the server's

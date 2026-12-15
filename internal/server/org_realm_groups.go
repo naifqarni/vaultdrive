@@ -182,9 +182,7 @@ func (s *Server) syncRealmRoles(ctx context.Context, orgID, realm string, enable
 			if err := s.notifyOrg(tx, orgID); err != nil {
 				return err
 			}
-			_, err = tx.Exec(`INSERT INTO audit_events(tenant_id,time,actor_user,actor_session,action,target,client_ip,request_id) VALUES(?,?,'sso','',?,?,'','')`,
-				orgID, store.Now(), action, "user="+m.email+",roles="+strings.Join(sortedKeys(w), " "))
-			return err
+			return appendAuditTx(tx, auditRecord{tenant: orgID, user: "sso", action: action, target: "user=" + m.email + ",roles=" + strings.Join(sortedKeys(w), " ")})
 		})
 		if errors.Is(err, errHoldsSharedDrive) {
 			held = append(held, m.email)
@@ -346,15 +344,18 @@ func (s *Server) syncRealmTeams(ctx context.Context, orgID, realm string, enable
 	}
 	prefix := orgID + ":"
 	if group == "" {
-		r, err := s.st.DB.ExecContext(ctx, `UPDATE labels SET realm_group='' WHERE realm_group<>'' AND substr(realm_group,1,?)=?`, len(prefix), prefix)
-		if err != nil {
-			return err
-		}
-		if n, _ := r.RowsAffected(); n > 0 {
-			_, err = s.st.DB.ExecContext(ctx, `INSERT INTO audit_events(tenant_id,time,actor_user,actor_session,action,target,client_ip,request_id) VALUES(?,?,'sso','',?,?,'','')`,
-				orgID, store.Now(), "sso.teams_released", fmt.Sprintf("teams=%d", n))
-		}
-		return err
+		// The release and its audit event in one transaction, so the
+		// event goes through the chain.
+		return s.st.TxContext(ctx, func(tx *sql.Tx) error {
+			r, err := tx.Exec(`UPDATE labels SET realm_group='' WHERE realm_group<>'' AND substr(realm_group,1,?)=?`, len(prefix), prefix)
+			if err != nil {
+				return err
+			}
+			if n, _ := r.RowsAffected(); n > 0 {
+				return appendAuditTx(tx, auditRecord{tenant: orgID, user: "sso", action: "sso.teams_released", target: fmt.Sprintf("teams=%d", n)})
+			}
+			return nil
+		})
 	}
 	var owner string
 	err := s.st.DB.QueryRowContext(ctx, `SELECT user_id FROM org_members WHERE org_id=? AND owner=1 AND state=1 AND user_id IS NOT NULL`, orgID).Scan(&owner)
@@ -454,8 +455,8 @@ func (s *Server) syncRealmTeams(ctx context.Context, orgID, realm string, enable
 			}
 			if changed {
 				changes = append(changes, t.name)
-				if _, err := tx.Exec(`INSERT INTO audit_events(tenant_id,time,actor_user,actor_session,action,target,client_ip,request_id) VALUES(?,?,'sso','',?,?,'','')`,
-					orgID, store.Now(), "sso.team_synced", fmt.Sprintf("team=%s,added=%s,removed=%s", t.name, strings.Join(added, " "), strings.Join(removed, " "))); err != nil {
+				if err := appendAuditTx(tx, auditRecord{tenant: orgID, user: "sso", action: "sso.team_synced",
+					target: fmt.Sprintf("team=%s,added=%s,removed=%s", t.name, strings.Join(added, " "), strings.Join(removed, " "))}); err != nil {
 					return err
 				}
 			}
@@ -489,8 +490,7 @@ func (s *Server) syncRealmTeams(ctx context.Context, orgID, realm string, enable
 				return err
 			}
 			changes = append(changes, g.name)
-			if _, err := tx.Exec(`INSERT INTO audit_events(tenant_id,time,actor_user,actor_session,action,target,client_ip,request_id) VALUES(?,?,'sso','',?,?,'','')`,
-				orgID, store.Now(), "sso.team_removed", "team="+g.name); err != nil {
+			if err := appendAuditTx(tx, auditRecord{tenant: orgID, user: "sso", action: "sso.team_removed", target: "team=" + g.name}); err != nil {
 				return err
 			}
 		}

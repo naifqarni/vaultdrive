@@ -23,6 +23,10 @@ func TestBackupVerifyRestoreCommands(t *testing.T) {
 	}
 	// Keep the source open, as a running server would.
 	defer st.Close()
+	// A server that ran signed its audit log; restore reminds about the key.
+	if _, err := st.DB.Exec(`INSERT INTO audit_signing_key(id, key_id, public_key) VALUES(1, 'c56898960beb88c9', 'pk')`); err != nil {
+		t.Fatal(err)
+	}
 	t.Setenv("VAULTDRIVE_DB", "")
 	t.Setenv("VAULTDRIVE_BLOCKS", "")
 	t.Setenv("VAULTDRIVE_CONFIG", "")

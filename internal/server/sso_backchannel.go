@@ -176,9 +176,8 @@ func (s *Server) ssoBackchannelLogout(c *ctx) {
 		if ended, err = endSessionsTx(tx, userID); err != nil {
 			return err
 		}
-		_, err = tx.Exec(`INSERT INTO audit_events(tenant_id,time,actor_user,actor_session,action,target,client_ip,request_id) VALUES(?,?,?,'',?,?,?,'')`,
-			p.orgID, store.Now(), userID, "sso.backchannel_logout", "sessions="+strconv.FormatInt(ended, 10), s.clientIP(c.r))
-		return err
+		return appendAuditTx(tx, auditRecord{tenant: p.orgID, at: s.now().Unix(), user: userID, action: "sso.backchannel_logout",
+			target: "sessions=" + strconv.FormatInt(ended, 10), ip: s.clientIP(c.r)})
 	})
 	if err != nil {
 		s.writeErr(w, c.r, err)

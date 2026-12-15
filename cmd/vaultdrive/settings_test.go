@@ -14,6 +14,9 @@ import (
 var notInConfigFile = map[string]bool{
 	"VAULTDRIVE_CONFIG":   true, // names the config file
 	"VAULTDRIVE_PASSWORD": true, // `user add`'s password, never kept in a file
+	// One start only: left in a file they would turn an audit guard off for good.
+	"VAULTDRIVE_AUDIT_ACCEPT_NEW_KEY": true,
+	"VAULTDRIVE_AUDIT_ADOPT":          true,
 }
 
 // settingsInSource lists every VAULTDRIVE_* name a non-test Go file of the server quotes.

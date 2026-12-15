@@ -63,7 +63,7 @@ The inventory is one route list per client in `docs/inventory/<client>-api.txt`,
 
 | Kind | Routes | Contract-tested | Refused on purpose |
 |---|---:|---:|---:|
-| Extensions on the client API (chat, activity, favorites, SCIM, SSO, ...) | 159 | 158 (99%) | 1 |
+| Extensions on the client API (chat, activity, favorites, SCIM, SSO, ...) | 160 | 159 (99%) | 1 |
 | Operator console API (admin port) | 62 | 62 (100%) | 0 |
 <!-- coverage:end -->
 
@@ -117,7 +117,7 @@ docker compose exec vaultdrive vaultdrive user add -name alice -email alice@exam
 |---|---|
 | `cmd/vaultdrive` | The server binary and its `user add`, `backup`, `restore` and `healthcheck` commands |
 | `deploy/` | Docker Compose stack, Caddyfile and example config |
-| `internal/server` | HTTP API, by part: accounts and sessions (`core.go`, `account_*.go`), organizations (`organizations.go`, `members.go`, `org_*.go`), Drive (`drive.go`, `files.go`, `photos.go`), sharing (`sharing.go`, `public.go`), Docs (`docs*.go`), office co-editing (`office.go`), activity and audit (`activity*.go`, `audit.go`), email (`mail_outbox.go`, `notify.go`), the operator panel (`admin.go`) and monitoring (`monitor.go`) |
+| `internal/server` | HTTP API, by part: accounts and sessions (`core.go`, `account_*.go`), organizations (`organizations.go`, `members.go`, `org_*.go`), Drive (`drive.go`, `files.go`, `photos.go`), sharing (`sharing.go`, `public.go`), Docs (`docs*.go`), office co-editing (`office.go`), activity and the signed audit log (`activity*.go`, `audit*.go`, `internal/auditchain`), email (`mail_outbox.go`, `notify.go`), the operator panel (`admin.go`) and monitoring (`monitor.go`) |
 | `internal/rts` | The Proton Docs real-time relay: protobuf framing, connection tokens, rooms |
 | `internal/officerelay` | The office co-editing relay: orders and forwards the editors' encrypted messages, in memory |
 | `internal/store` | Database access for SQLite and Postgres, and the schema migrations |

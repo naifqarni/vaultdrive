@@ -11,7 +11,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/naifqarni/vaultdrive/internal/obs"
 	"github.com/naifqarni/vaultdrive/internal/store"
 )
 
@@ -179,10 +178,7 @@ func (s *Server) auditNetworkRefusal(r *http.Request, userID, tenant string, add
 	nc.refused[key] = time.Now()
 	nc.mu.Unlock()
 	ctx := context.WithoutCancel(r.Context())
-	if _, err := s.st.DB.ExecContext(ctx, `INSERT INTO audit_events(tenant_id,time,actor_user,actor_session,action,target,client_ip,request_id)
-		VALUES(?,?,?,'',?,?,?,?)`, tenant, store.Now(), userID, "auth.network_refused", "ip="+addr.String(), s.clientIP(r), obs.RequestID(ctx)); err != nil {
-		s.log.Error("audit: insert", "err", err, "action", "auth.network_refused")
-	}
+	s.appendAudit(ctx, auditRecord{tenant: tenant, user: userID, action: "auth.network_refused", target: "ip=" + addr.String(), ip: s.clientIP(r)})
 }
 
 type orgNetwork struct {

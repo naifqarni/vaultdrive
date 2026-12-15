@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/base64"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"testing"
 
@@ -119,6 +120,17 @@ func TestBackupRestoreDecrypts(t *testing.T) {
 	sqliteCfg := server.Config{DataDir: sqliteDir}
 	sqliteCfg.Blocks = mustDir(t, filepath.Join(sqliteDir, "blocks"))
 
+	// The audit signing key is not in the backup: the operator brings it
+	// (docs/backup-restore.md).
+	key, err := os.ReadFile(srv.AuditKeyPath())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, dir := range []string{sameDir, sqliteDir} {
+		if err := os.WriteFile(filepath.Join(dir, "audit-signing.key"), key, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
 	for _, target := range []struct {
 		name string
 		st   *store.Store

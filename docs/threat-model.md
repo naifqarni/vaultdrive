@@ -199,7 +199,10 @@ took it (#228/#244), each with two-factor sign-in and an append-only operator
 log. The old shared token only bootstraps the first account and signs nothing
 once one operator is active.
 The audit log is a table the operator's own server writes, so it records the
-honest operator, not a malicious one; the hash chain (#169) makes later edits detectable once the head is published outside.
+honest operator, not a malicious one. Its hash chain and signed heads
+(docs/audit-integrity.md) make edits by anyone without the signing key
+detectable, and the operator's own rewrites detectable against signed heads
+an organization kept outside.
 
 ## 5. Keycloak administrators
 
@@ -379,7 +382,7 @@ in an open pull request.
 | 7 | Cross-organization route sweep | Calls every registered route as tenant A with tenant B's IDs and expects the not-found answer | `isolation_sweep_test.go` (#185) |
 | 8 | Scope guard and Postgres row-level security | A query that forgets its tenant filter returns nothing | `scope.go` and migrations (#196) |
 | 9 | Per-tenant limits | Pool and seat limits per organization; per-tenant rate limit; relay memory caps | `ratelimit.go`, `members.go`, `officerelay` |
-| 10 | Per-tenant audit log and retention | Each organization reads only its own log | `audit.go`; hash chain (#169) |
+| 10 | Per-tenant audit log and retention | Each organization reads only its own log | `audit.go`; signed hash chain, `audit_sign.go` (docs/audit-integrity.md) |
 | 11 | Chat reach | The shared Synapse asks Drive before invitations, direct messages and joins across organizations | **pending**, #266 |
 
 What is shared by every tenant and so is not isolated beyond layers 1 to 5:
