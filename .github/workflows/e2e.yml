@@ -68,6 +68,10 @@ jobs:
           if [ "$SHARDS" = all ]; then
             m=$(jq -c '{include: .}' .github/ci/e2e-shards.json)
           else
+            for s in $SHARDS; do
+              jq -e --arg s "$s" 'any(.[]; .shard == $s)' .github/ci/e2e-shards.json >/dev/null ||
+                { echo "::error::changes.sh asked for shard $s, which e2e-shards.json does not have"; exit 1; }
+            done
             m=$(jq -c --arg s "$SHARDS" '{include: [.[] | select(.shard as $x | $s | split(" ") | index($x))]}' .github/ci/e2e-shards.json)
           fi
           echo "matrix=$m" >> "$GITHUB_OUTPUT"

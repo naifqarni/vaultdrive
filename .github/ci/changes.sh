@@ -33,7 +33,7 @@ declare -A shards
 add_shards() { local s; for s in "$@"; do shards[$s]=1; done; }
 go_shards() {
 	local f=$1 b
-	b=$(basename "$f" .go)
+	b=$(basename -- "$f" .go)
 	case "$f" in
 	*_test.go) return ;; # a test of its own package; make test runs it
 	internal/store/* | internal/blobstore/*) add_shards all ;;
@@ -136,7 +136,7 @@ while IFS= read -r f; do
 	case "$f" in
 	e2e/tests/*.spec.ts)
 		on[e2e]=true matched=true
-		spec=$(basename "$f" .spec.ts)
+		spec=$(basename -- "$f" .spec.ts)
 		shard=$(jq -r --arg s "$spec" '.[] | select(.specs | split(" ") | map(split("+")) | flatten | index($s)) | .shard' "$root/.github/ci/e2e-shards.json")
 		if [ -n "$shard" ]; then add_shards $shard; fi ;;
 	e2e/*) on[e2e]=true matched=true; add_shards all ;;
