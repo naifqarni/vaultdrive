@@ -119,10 +119,10 @@ func restoreCmd(args []string) error {
 	}
 	// The audit signing key is never in a backup (docs/backup-restore.md).
 	var keyID string
-	if err := st.DB.QueryRow(`SELECT COALESCE(MAX(key_id),'') FROM audit_signing_key`).Scan(&keyID); err == nil && keyID != "" &&
-		envString("VAULTDRIVE_AUDIT_SIGNING_KEY", "") == "" {
-		if _, err := os.Stat(filepath.Join(*data, "audit-signing.key")); errors.Is(err, fs.ErrNotExist) {
-			fmt.Printf("copy the audit signing key (key %s, audit-signing.key) into %s before starting the server: backups leave it out\n", keyID, *data)
+	if err := st.DB.QueryRow(`SELECT COALESCE(MAX(key_id),'') FROM audit_signing_key`).Scan(&keyID); err == nil && keyID != "" {
+		keyPath := envString("VAULTDRIVE_AUDIT_SIGNING_KEY", filepath.Join(*data, "audit-signing.key"))
+		if _, err := os.Stat(keyPath); errors.Is(err, fs.ErrNotExist) {
+			fmt.Printf("put the audit signing key (key %s) at %s before starting the server: backups leave it out\n", keyID, keyPath)
 		}
 	}
 	return nil

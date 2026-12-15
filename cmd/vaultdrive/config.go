@@ -22,8 +22,6 @@ import (
 var configKeys = map[string]bool{
 	"VAULTDRIVE_AUDIT_SIGNING_KEY":             true,
 	"VAULTDRIVE_AUDIT_TRUSTED_KEYS":            true,
-	"VAULTDRIVE_AUDIT_ADOPT":                   true,
-	"VAULTDRIVE_AUDIT_ACCEPT_NEW_KEY":          true,
 	"VAULTDRIVE_AUDIT_ACCEPT_ROLLBACK":         true,
 	"VAULTDRIVE_AUDIT_CHECKPOINT_INTERVAL":     true,
 	"VAULTDRIVE_BACKUP_DIR":                    true,
