@@ -153,6 +153,11 @@ func (s *Store) Secret(name string) ([]byte, error) {
 		return nil, err
 	}
 	if _, err := s.DB.Exec(`INSERT INTO meta(k,v) VALUES(?,?)`, name, v); err != nil {
+		// Another server sharing the database may have made it first.
+		var theirs []byte
+		if rerr := s.DB.QueryRow(`SELECT v FROM meta WHERE k=?`, name).Scan(&theirs); rerr == nil {
+			return theirs, nil
+		}
 		return nil, err
 	}
 	return v, nil

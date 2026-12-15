@@ -153,7 +153,7 @@ func (s *Server) sendDirect(c *ctx) (J, error) {
 		return nil, err
 	}
 
-	out, recipients, skipped, err := s.packageMessages(&req, env, listed, att.Filename, attData)
+	out, recipients, skipped, err := s.packageMessages(c.tenantID, &req, env, listed, att.Filename, attData)
 	if err != nil {
 		return nil, err
 	}
@@ -241,7 +241,7 @@ func (s *Server) sendEnvelope(c *ctx, m *sendMessage) (mail.Envelope, map[string
 
 // packageMessages builds one outgoing message per external recipient of
 // the packages. Recipients hosted here get nothing: the calendar delivers.
-func (s *Server) packageMessages(req *sendDirectReq, env mail.Envelope, listed map[string]bool, filename string, attData []byte) ([]outgoing, int, int, error) {
+func (s *Server) packageMessages(tenant string, req *sendDirectReq, env mail.Envelope, listed map[string]bool, filename string, attData []byte) ([]outgoing, int, int, error) {
 	var out []outgoing
 	seen := map[string]bool{}
 	recipients, skipped, internal := 0, 0, 0
@@ -270,7 +270,7 @@ func (s *Server) packageMessages(req *sendDirectReq, env mail.Envelope, listed m
 			if recipients++; recipients > maxSendRecipients {
 				return nil, 0, 0, sendInvalid("Too many recipients")
 			}
-			local, err := s.hostedAddress(addr)
+			local, err := s.hostedAddress(tenant, addr)
 			if err != nil {
 				return nil, 0, 0, err
 			}
@@ -340,11 +340,24 @@ func checkRecipient(s string) (string, error) {
 }
 
 // hostedAddress reports whether an address belongs to an account on this
-// server.
-func (s *Server) hostedAddress(email string) (bool, error) {
-	var n int
-	err := s.st.DB.QueryRow(`SELECT COUNT(*) FROM addresses WHERE email=? COLLATE NOCASE`, email).Scan(&n)
-	return n > 0, err
+// server, as seen from tenant. An outside address an admin attached without
+// proof (guests.go) is that account only inside its own organization: mail
+// from anyone else still goes out to the real mailbox.
+func (s *Server) hostedAddress(tenant, email string) (bool, error) {
+	var userID string
+	var unvouched bool
+	err := s.st.DB.QueryRow(`SELECT user_id, unvouched FROM addresses WHERE email=? COLLATE NOCASE`, email).Scan(&userID, &unvouched)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil || !unvouched {
+		return err == nil, err
+	}
+	owner, err := tenantOf(s.st.DB, userID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	return err == nil && owner == tenant, err
 }
 
 func isCalendarType(t string) bool {

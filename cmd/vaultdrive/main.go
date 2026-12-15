@@ -196,6 +196,13 @@ func serve(args []string) error {
 	auditCheckpoints := fs.Duration("audit-checkpoint-interval", envDuration("VAULTDRIVE_AUDIT_CHECKPOINT_INTERVAL", time.Hour), "how often each organization's signed audit head is kept as a checkpoint (env VAULTDRIVE_AUDIT_CHECKPOINT_INTERVAL)")
 	activityRetention := fs.Duration("activity-retention", envDuration("VAULTDRIVE_ACTIVITY_RETENTION", server.DefaultActivityRetention), "keep activity entries this long; negative keeps them forever (env VAULTDRIVE_ACTIVITY_RETENTION)")
 	eventRetention := fs.Duration("event-retention", envDuration("VAULTDRIVE_EVENT_RETENTION", server.DefaultEventRetention), "keep sync events this long; clients further behind reload everything; negative keeps them forever (env VAULTDRIVE_EVENT_RETENTION)")
+	ktDomain := fs.String("kt-domain", envString("VAULTDRIVE_KT_DOMAIN", ""), "domain under which each key transparency epoch gets a public certificate over ACME HTTP-01; its names (a wildcard DNS record) must reach this server on port 80 (env VAULTDRIVE_KT_DOMAIN; default: epochs get no certificate; docs/key-transparency.md)")
+	ktClients := fs.String("kt-clients", envString("VAULTDRIVE_KT_CLIENTS", ""), "what the web clients do with key transparency: off, log (verify keys, log failures) or warn (also warn the user) (env VAULTDRIVE_KT_CLIENTS; default: log with -kt-domain, off without)")
+	ktIssuer := fs.String("kt-acme-issuer", envString("VAULTDRIVE_KT_ACME_ISSUER", "letsencrypt"), "certificate authority of the epoch certificates: letsencrypt or zerossl (env VAULTDRIVE_KT_ACME_ISSUER)")
+	ktDirectory := fs.String("kt-acme-directory", envString("VAULTDRIVE_KT_ACME_DIRECTORY", ""), "ACME directory URL of the epoch certificates (env VAULTDRIVE_KT_ACME_DIRECTORY; default: the issuer's)")
+	ktEmail := fs.String("kt-acme-email", envString("VAULTDRIVE_KT_ACME_EMAIL", ""), "contact address of the ACME account (env VAULTDRIVE_KT_ACME_EMAIL)")
+	ktEABKeyID := fs.String("kt-acme-eab-kid", envString("VAULTDRIVE_KT_ACME_EAB_KID", ""), "ACME external account binding key ID, which ZeroSSL needs; its HMAC key goes in VAULTDRIVE_KT_ACME_EAB_HMAC (env VAULTDRIVE_KT_ACME_EAB_KID)")
+	ktEpochInterval := fs.Duration("kt-epoch-interval", envDuration("VAULTDRIVE_KT_EPOCH_INTERVAL", server.KTEpochEvery), "how often to start a key transparency epoch (env VAULTDRIVE_KT_EPOCH_INTERVAL; 0 turns epochs off)")
 	gcInterval := fs.Duration("gc-interval", envDuration("VAULTDRIVE_GC_INTERVAL", 10*time.Minute), "how often to clean up abandoned drafts and blocks, and (at most hourly) trim logs, dead sessions and expired codes (env VAULTDRIVE_GC_INTERVAL; 0 turns it off)")
 	proxies := fs.String("trusted-proxies", envString("VAULTDRIVE_TRUSTED_PROXIES", "default"), "comma-separated proxies whose X-Forwarded-For is believed; \"default\" is loopback and private networks, \"none\" trusts none (env VAULTDRIVE_TRUSTED_PROXIES)")
 	rateLimit := fs.Int("rate-limit", int(envInt("VAULTDRIVE_RATE_LIMIT", 0)), "requests per minute one address may send without a session (env VAULTDRIVE_RATE_LIMIT; default 120, -1 turns it off)")
@@ -216,7 +223,7 @@ func serve(args []string) error {
 	calendarPrivate := fs.Bool("calendar-fetch-private", envBool("VAULTDRIVE_CALENDAR_FETCH_PRIVATE", false), "let calendars subscribed by URL be fetched from a private-network address (env VAULTDRIVE_CALENDAR_FETCH_PRIVATE)")
 	nextcloudPrivate := fs.Bool("nextcloud-allow-private", envBool("VAULTDRIVE_NEXTCLOUD_ALLOW_PRIVATE", false), "let people move from a Nextcloud they type in at a private-network address (env VAULTDRIVE_NEXTCLOUD_ALLOW_PRIVATE)")
 	oidcPrivate := fs.Bool("oidc-allow-private", envBool("VAULTDRIVE_OIDC_ALLOW_PRIVATE", false), "let organization admins set an identity provider at a private-network or local address; providers the operator sets may always be there (env VAULTDRIVE_OIDC_ALLOW_PRIVATE)")
-	chatURL := fs.String("chat-url", envString("VAULTDRIVE_CHAT_URL", ""), "where vaultdrive Chat runs, e.g. https://chat.example.com; Drive frames chat from this origin only and gives its key to no other (env VAULTDRIVE_CHAT_URL; default: no Chat page; see docs/chat.md)")
+	chatURL := fs.String("chat-url", envString("VAULTDRIVE_CHAT_URL", ""), "where the Conversations app runs, e.g. https://chat.example.com; Drive links there and its chat connector answers this origin only (env VAULTDRIVE_CHAT_URL; default: no chat; see docs/chat.md)")
 	logFormat := fs.String("log-format", envString("VAULTDRIVE_LOG_FORMAT", "text"), "log format, text or json (env VAULTDRIVE_LOG_FORMAT)")
 	accessLog := fs.Bool("access-log", envBool("VAULTDRIVE_ACCESS_LOG", false), "log one line per request (env VAULTDRIVE_ACCESS_LOG)")
 	metricsAddr := fs.String("metrics-addr", envString("VAULTDRIVE_METRICS_ADDR", ""), "serve Prometheus metrics, /stats, /errors and the Alertmanager webhook /alerts on this address, e.g. 127.0.0.1:9090; keep it off the public network (env VAULTDRIVE_METRICS_ADDR; default off; see docs/monitoring.md)")
@@ -321,13 +328,20 @@ func serve(args []string) error {
 		NextcloudDemoPassword:   envString("VAULTDRIVE_NEXTCLOUD_DEMO_PASSWORD", ""),
 		AccessLog:               *accessLog,
 		ChatSecret:              envString("VAULTDRIVE_CHAT_SECRET", ""),
-		LicenseKeys:             licenseKeys,
-		BackupDir:               *backupDir,
-		ChatAdminURL:            envString("VAULTDRIVE_CHAT_ADMIN_URL", ""),
-		ChatAdminToken:          envString("VAULTDRIVE_CHAT_ADMIN_TOKEN", ""),
-		ChatServerName:          envString("VAULTDRIVE_CHAT_SERVER_NAME", ""),
-		Keycloak:                keycloakFromEnv(smtpSender),
-		CustomerDomain:          envString("VAULTDRIVE_CUSTOMER_DOMAIN", ""),
+		KTDomain:                *ktDomain,
+		KTClients:               *ktClients,
+		KTACME: server.KTACMEConfig{
+			Issuer: *ktIssuer, Directory: *ktDirectory, Email: *ktEmail,
+			EABKeyID: *ktEABKeyID, EABHMAC: envString("VAULTDRIVE_KT_ACME_EAB_HMAC", ""),
+		},
+		LicenseKeys:    licenseKeys,
+		BackupDir:      *backupDir,
+		ChatAdminURL:   envString("VAULTDRIVE_CHAT_ADMIN_URL", ""),
+		ChatAdminToken: envString("VAULTDRIVE_CHAT_ADMIN_TOKEN", ""),
+		ChatServerName: envString("VAULTDRIVE_CHAT_SERVER_NAME", ""),
+		ChatCompanySSO: envString("VAULTDRIVE_CHAT_COMPANY_SSO", "") == "1",
+		Keycloak:       keycloakFromEnv(smtpSender),
+		CustomerDomain: envString("VAULTDRIVE_CUSTOMER_DOMAIN", ""),
 	}, st)
 	if err != nil {
 		return err
@@ -381,6 +395,8 @@ func serve(args []string) error {
 	// Chat: suspended, disabled and deleted people and deleted organizations
 	// leave the chat server too (internal/server/chat_reconcile.go).
 	go srv.RunChatReconcile(ctx, time.Minute)
+	// Key transparency epochs (internal/server/kt_epochs.go).
+	go srv.RunKTEpochs(ctx, *ktEpochInterval)
 	// Custom domains waiting for their DNS records (internal/server/org_domains.go).
 	go srv.RunDomainChecks(ctx, time.Minute)
 	errc := make(chan error, 3)
@@ -621,5 +637,5 @@ func keycloakFromEnv(m *mail.SMTP) *keycloak.Client {
 		return nil
 	}
 	return &keycloak.Client{URL: u, PublicURL: envString("VAULTDRIVE_KEYCLOAK_PUBLIC_URL", ""), ClientID: id, Secret: secret,
-		LoginTheme: envString("VAULTDRIVE_KEYCLOAK_LOGIN_THEME", ""), SMTP: keycloakSMTP(m, envString("VAULTDRIVE_BRAND_NAME", "vaultdrive"))}
+		LoginTheme: envString("VAULTDRIVE_KEYCLOAK_LOGIN_THEME", ""), SMTP: keycloakSMTP(m, envString("VAULTDRIVE_BRAND_NAME", "FSS"))}
 }

@@ -172,12 +172,16 @@ func TestOfficeRoomExpiry(t *testing.T) {
 	k := Key{"v", "l"}
 	a := newConn("a", true)
 	rm := h.join(k, a)
-	next(t, a)
+	room := next(t, a)["room"]
+	if s, _ := room.(string); len(s) < 20 {
+		t.Fatalf("welcome without a room id: %v", room)
+	}
 	send(h, rm, a, frame{"t": "m", "d": "QQ"})
 	next(t, a)
 	h.leave(rm, a)
 
-	// A late joiner within the retention gets the unsaved message.
+	// A late joiner within the retention gets the unsaved message, in the
+	// same room: an editor that reconnects learns its edits are still there.
 	clk.add(59 * time.Minute)
 	h.Sweep()
 	b := newConn("b", true)
@@ -186,7 +190,7 @@ func TestOfficeRoomExpiry(t *testing.T) {
 		t.Fatal("the room was dropped early")
 	}
 	w := next(t, b)
-	if w["you"] != 2.0 || w["seq"] != 1.0 || len(w["log"].([]any)) != 1 || len(w["members"].([]any)) != 1 {
+	if w["room"] != room || w["you"] != 2.0 || w["seq"] != 1.0 || len(w["log"].([]any)) != 1 || len(w["members"].([]any)) != 1 {
 		t.Fatalf("welcome: %v", w)
 	}
 	h.leave(rm2, b)
@@ -213,7 +217,7 @@ func TestOfficeRoomExpiry(t *testing.T) {
 	}
 	d := newConn("d", true)
 	h.join(k, d)
-	if w := next(t, d); w["you"] != 1.0 || w["seq"] != 0.0 || len(w["log"].([]any)) != 0 {
+	if w := next(t, d); w["room"] == room || w["you"] != 1.0 || w["seq"] != 0.0 || len(w["log"].([]any)) != 0 {
 		t.Fatalf("welcome to a new room: %v", w)
 	}
 }

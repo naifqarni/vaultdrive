@@ -1,29 +1,27 @@
 // deploy/chat/element/vaultdrive/vaultdrive-keys.js, the script inside chat that takes the
-// recovery key from Drive, run against a fake Element client: whatever goes wrong on Drive's side,
-// the account's keys are only ever replaced when Drive says it keeps none.
+// recovery key from the account's connector (vaultdrive-bridge.js), run against a fake Element
+// client and a fake connector: whatever goes wrong on the account's side, the account's keys are
+// only ever replaced when the connector says it keeps none.
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import vm from 'node:vm';
 
-const DRIVE = 'https://drive.example.com';
-const source = readFileSync(new URL('../../../deploy/chat/element/vaultdrive/vaultdrive-keys.js', import.meta.url), 'utf8').replace(
-    '@DRIVE_URL@',
-    DRIVE
-);
+const source = readFileSync(new URL('../../../deploy/chat/element/vaultdrive/vaultdrive-keys.js', import.meta.url), 'utf8');
 
-type Answer = object | 'silence';
+type Answer = object | 'silence' | 'signed-out';
 
-/** Runs the script with Drive giving answer, and reports what it did to the account's keys. */
+/** Runs the script with the connector giving answer, and reports what it did to the account's keys. */
 async function run(answer: Answer, opts: { defaultKeyId?: string; storeOk?: boolean } = {}) {
     const calls: string[] = [];
-    const listeners: ((e: object) => void)[] = [];
-    const parent = {
-        postMessage(msg: { type: string; keyId?: string }, target: string) {
-            assert.equal(target, DRIVE, 'talks only to the configured Drive origin');
+    const listeners: ((msg: object) => void)[] = [];
+    const vdDrive = {
+        ready: Promise.resolve(answer !== 'signed-out'),
+        listen: (l: (msg: object) => void) => listeners.push(l),
+        send(msg: { type: string; keyId?: string }) {
             calls.push(`drive:${msg.type}`);
-            const reply = (data: object) => setTimeout(() => listeners.forEach((l) => l({ origin: DRIVE, source: parent, data })), 0);
-            if (msg.type === 'vd-chat-ready' && answer !== 'silence') {
+            const reply = (data: object) => setTimeout(() => listeners.forEach((l) => l(data)), 0);
+            if (msg.type === 'vd-chat-ready' && answer !== 'silence' && answer !== 'signed-out') {
                 reply(answer);
             } else if (msg.type === 'vd-chat-store') {
                 reply({ type: 'vd-chat-stored', keyId: msg.keyId, ok: opts.storeOk !== false });
@@ -55,9 +53,8 @@ async function run(answer: Answer, opts: { defaultKeyId?: string; storeOk?: bool
     };
     const logs: string[] = [];
     const window = {
-        parent,
+        vdDrive,
         mxMatrixClientPeg: { get: () => client },
-        addEventListener: (type: string, l: (e: object) => void) => type === 'message' && listeners.push(l),
     };
     vm.runInNewContext(source, {
         window,
@@ -91,6 +88,12 @@ test('the old error answer, a bare vd-chat-key, never replaces the keys', async 
 test('no answer from Drive never replaces the keys', async () => {
     const { calls } = await run('silence');
     assert.equal(resets(calls), false, calls.join());
+});
+
+test('signed out of the account: nothing asked, the keys left as they are', async () => {
+    const { calls } = await run('signed-out');
+    assert.equal(resets(calls), false, calls.join());
+    assert.ok(!calls.includes('drive:vd-chat-ready'), calls.join());
 });
 
 test('a key that does not decode never replaces the keys', async () => {

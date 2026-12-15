@@ -35,6 +35,7 @@ COPY web/pqc web/pqc
 COPY web/openpgp/build.sh web/openpgp/cnsa.patch web/openpgp/
 COPY web/chat web/chat
 COPY web/org-overview web/org-overview
+COPY web/org-setup web/org-setup
 COPY web/calendar web/calendar
 COPY web/dashboard web/dashboard
 # Spell-check languages for the office editor: all by default, or e.g. "en_US ar" (web/office/README.md).
@@ -78,6 +79,7 @@ FROM caddy:2.11@sha256:05d7be1eb161002c57802c6e55758fb833decec4de0ad085a91306d42
 COPY --from=drive /out/drive /srv/apps/drive
 COPY --from=drive /out/account /srv/apps/account
 COPY --from=drive /out/calendar /srv/apps/calendar
+COPY --from=drive /out/verify /srv/apps/verify
 COPY --from=docs /out/docs /srv/apps/docs
 COPY --from=docs /out/docs-editor /srv/apps/docs-editor
 COPY web/landing /srv/apps/landing

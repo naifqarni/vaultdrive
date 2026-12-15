@@ -9,8 +9,9 @@ import (
 // The organization's overview: one read for the first page an administrator
 // sees in the Account app's Organization settings (web/org-overview). It
 // counts what the other pages manage one at a time, so the page can show at
-// a glance how full the organization is, how well its accounts are
-// protected, and what is left to set up:
+// a glance its subscription, how full the organization is, how well its
+// accounts are protected, which policies it enforces, and what is left to
+// set up:
 //
 //	GET /core/v4/organizations/overview
 //
@@ -127,8 +128,23 @@ func (s *Server) orgOverview(ctx context.Context, orgID string) (J, error) {
 		return nil, err
 	}
 
+	// The subscription: the plan, and the license that covers the
+	// organization when the server is licensed.
+	lic, err := s.orgLicenseView(db, orgID)
+	if err != nil {
+		return nil, err
+	}
+	// The policies the administrators enforce that the other counts do not
+	// already show: the organization's watermark.
+	_, wm, wmSet, err := readWatermark(db, wmScopeOrg, orgID)
+	if err != nil {
+		return nil, err
+	}
+
 	return J{
 		"Name": name, "CreateTime": created,
+		"Subscription": J{"Plan": p.Name, "Title": p.Title, "License": lic},
+		"Policies":     J{"Watermark": J{"Enabled": wmSet && wm.Enabled, "Locked": wmSet && wm.Locked}},
 		"KeyReady":     hasKey == 1 && hasIdentity == 1,
 		"Seats":        J{"Used": seats, "Max": p.MaxMembers},
 		"Storage":      J{"Used": used, "Assigned": assigned, "Max": p.OrgMaxSpace},

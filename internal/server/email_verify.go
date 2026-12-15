@@ -40,6 +40,11 @@ const (
 	// login-limit window; maxEmailCodeTries how many wrong codes it allows.
 	maxEmailCodeSends = 5
 	maxEmailCodeTries = 5
+	// maxEmailCodeSendsIP and maxEmailCodeSendsAll cap the codes one client
+	// address, and the whole server, can have mailed per window, so that
+	// open sign-up cannot be used to mail many strangers.
+	maxEmailCodeSendsIP  = 10
+	maxEmailCodeSendsAll = 200
 )
 
 const codeHumanVerificationRequired = 9001
@@ -87,11 +92,18 @@ func (s *Server) sendSignupCode(c *ctx) (J, error) {
 	if !s.mailable(c, addr) {
 		return nil, errf(http.StatusUnprocessableEntity, codeInvalidValue, "This address cannot receive mail")
 	}
-	key := "emailsend:" + addr
-	if s.blocked(key, maxEmailCodeSends) {
+	if s.blocked("emailsend:"+addr, maxEmailCodeSends) {
 		return nil, errf(http.StatusUnprocessableEntity, codeTooManyAttempts, "Too many codes sent to this address. Please try again later")
 	}
-	s.failed(key)
+	others := []failLimit{
+		{"emailsend-ip:" + s.clientIP(c.r), maxEmailCodeSendsIP},
+		{"emailsend-all", maxEmailCodeSendsAll},
+	}
+	if s.limited(others) {
+		return nil, errf(http.StatusUnprocessableEntity, codeTooManyAttempts, "Too many codes sent. Please try again later")
+	}
+	s.failed("emailsend:" + addr)
+	s.failedAll(others)
 	n, err := rand.Int(rand.Reader, big.NewInt(1000000))
 	if err != nil {
 		return nil, err

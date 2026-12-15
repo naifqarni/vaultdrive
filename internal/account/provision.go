@@ -124,8 +124,18 @@ func Create(st *store.Store, p Params) (string, error) {
 		return "", err
 	}
 
+	vrf, err := LoadVRFKey(st.Secret)
+	if err != nil {
+		return "", err
+	}
 	userID, addrID := store.NewID(), store.NewID()
 	err = st.Tx(func(tx *sql.Tx) error {
+		if taken, err := AddressTaken(tx, vrf, p.Email); err != nil || taken {
+			if err == nil {
+				err = fmt.Errorf("%s is another spelling of an address in use", p.Email)
+			}
+			return err
+		}
 		if _, err := tx.Exec(`INSERT INTO users(id,name,display_name,srp_salt,srp_verifier,key_salt,max_space,created) VALUES(?,?,?,?,?,?,?,?)`,
 			userID, p.Name, p.Name, srpSalt, verifier, base64.StdEncoding.EncodeToString(keySalt), p.MaxSpace, store.Now()); err != nil {
 			return err

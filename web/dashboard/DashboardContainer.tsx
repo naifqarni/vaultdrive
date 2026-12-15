@@ -5,8 +5,8 @@
 //
 // Everything on it is end-to-end encrypted, so it is decrypted here in the browser the way each
 // app does it: file names with the Drive SDK (the Recent page's code), activity with the Activity
-// page's code, calendar events with the calendar keys (below), and conversations come from the
-// chat frame Drive already runs (web/chat/ChatContainer.tsx), which reads them from Element.
+// page's code and calendar events with the calendar keys (below). Conversations is its own app
+// (deploy/chat): its card only opens it.
 import type { ReactNode } from 'react';
 import { useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom-v5-compat';
@@ -36,6 +36,7 @@ import { vdDecryptListed, vdFriendlyDate, type VdRow } from '../vaultdrive/VdNod
 import { ActivityRow, type Activity, type NodeInfo, resolveNodes } from './ActivityContainer';
 import { nodeRefs } from './activityNodes';
 import { calendarOrigin } from './CalendarPageContainer';
+import { useChatOrigin } from './chatLink';
 
 const LIMIT = 6;
 
@@ -191,77 +192,21 @@ const RecentActivity = () => {
 
 // ---- Conversations ----------------------------------------------------------------------
 
-/** What the chat frame reports (web/chat/ChatContainer.tsx, deploy/chat/element/vaultdrive). */
-type ChatRoom = { id: string; name: string; last: string; ts: number; unread: number };
-
-const useChatRooms = () => {
-    const [rooms, setRooms] = useState<ChatRoom[] | undefined>(() => (window as any).vdChatRooms);
-    const [unread, setUnread] = useState<number>(() => (window as any).vdChatUnread || 0);
-    useEffect(() => {
-        const onRooms = (e: Event) => setRooms((e as CustomEvent).detail);
-        const onUnread = (e: Event) => setUnread(Number((e as CustomEvent).detail) || 0);
-        window.addEventListener('vd-chat-rooms', onRooms);
-        window.addEventListener('vd-chat-unread', onUnread);
-        return () => {
-            window.removeEventListener('vd-chat-rooms', onRooms);
-            window.removeEventListener('vd-chat-unread', onUnread);
-        };
-    }, []);
-    return { rooms, unread };
-};
-
-const roomColors = ['#3B7BF0', '#E8772E', '#1F9D5C', '#8E5CE6', '#D6457A', '#0E9AA7', '#596273'];
-const colorFor = (id: string) => roomColors[[...id].reduce((n, ch) => n + ch.charCodeAt(0), 0) % roomColors.length];
-
-const timeShort = (ts: number) => {
-    if (!ts) {
-        return '';
-    }
-    const d = new Date(ts);
-    if (d.toDateString() === new Date().toDateString()) {
-        return new Intl.DateTimeFormat(dateLocale.code, { hour: 'numeric', minute: '2-digit' }).format(d);
-    }
-    return new Intl.DateTimeFormat(dateLocale.code, { month: 'short', day: 'numeric' }).format(d);
-};
-
+/** Conversations is its own app (deploy/chat): a way in, in a new tab. None when chat is off. */
 const Conversations = () => {
-    const navigate = useNavigate();
-    const { rooms, unread } = useChatRooms();
-    const used = localStorage.getItem('vd-chat-used') === '1';
-    const open = (id?: string) => {
-        if (id) {
-            window.dispatchEvent(new CustomEvent('vd-chat-open-room', { detail: id }));
-        }
-        navigate('/chat');
-    };
+    const origin = useChatOrigin(useApi());
+    if (!origin) {
+        return null;
+    }
     return (
         <Card
             icon={<IcSpeechBubble />}
             title={c('vd:Chat').t`Conversations`}
-            badge={unread > 0 ? unread : undefined}
             footer={c('vd:Dashboard').t`Open Conversations`}
-            onFooter={() => open()}
+            onFooter={() => window.open(`${origin}/`, '_blank', 'noopener,noreferrer')}
             testId="vd-dash-chat"
         >
-            {!used && <Empty>{c('vd:Dashboard').t`Talk with the people you work with, end-to-end encrypted. Open Conversations to start.`}</Empty>}
-            {used && !rooms && <Loading />}
-            {used && rooms?.length === 0 && <Empty>{c('vd:Dashboard').t`No conversations yet.`}</Empty>}
-            {used &&
-                rooms?.slice(0, LIMIT).map((r) => (
-                    <button key={r.id} type="button" className="vd-dash-item" onClick={() => open(r.id)} data-testid="vd-dash-room">
-                        <span className="vd-dash-room" style={{ background: colorFor(r.id) }} aria-hidden="true">
-                            {[...r.name.replace(/^[#@!]/, '')][0]?.toUpperCase() || '#'}
-                        </span>
-                        <span className="vd-dash-text">
-                            <span className={r.unread ? 'vd-dash-main text-bold' : 'vd-dash-main'}>{r.name}</span>
-                            <span className="vd-dash-sub">{r.last}</span>
-                        </span>
-                        <span className="vd-dash-meta">
-                            <span>{timeShort(r.ts)}</span>
-                            {r.unread > 0 && <span className="vd-dash-dot" aria-label={c('vd:Chat').t`Unread`} />}
-                        </span>
-                    </button>
-                ))}
+            <Empty>{c('vd:Dashboard').t`Talk with the people you work with, end-to-end encrypted, in the Conversations app.`}</Empty>
         </Card>
     );
 };

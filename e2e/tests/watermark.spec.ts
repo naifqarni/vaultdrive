@@ -453,16 +453,22 @@ test('watermark: the organization locks one in, owners included', async () => {
         await admin.goto(`${accountURL}/u/0/drive/multi-user-support`);
         const enable = admin.getByRole('button', { name: 'Enable multi-user support' });
         // Once the organization is set up, this page sends the admin on to the users page.
-        await expect(enable.or(admin.getByRole('button', { name: 'Add user', exact: true })).first()).toBeVisible({ timeout: 30_000 });
-        if (await enable.isVisible()) {
-            await enable.click();
+        // An organization made for the admin, with a name and no key yet, asks for its setup
+        // first instead (web/org-setup), with its name filled in.
+        const gate = admin.getByTestId('vd-org-setup:start');
+        await expect(enable.or(gate).or(admin.getByRole('button', { name: 'Add user', exact: true })).first()).toBeVisible({ timeout: 30_000 });
+        const gated = await gate.isVisible();
+        if (gated || (await enable.isVisible())) {
+            await (gated ? gate : enable).click();
             const prompt = admin.getByRole('dialog').filter({ hasText: 'confirm it’s really you' });
             const button = prompt.getByRole('button', { name: 'Authenticate' });
             if (await button.waitFor({ timeout: 6000 }).then(() => true, () => false)) {
                 await prompt.getByPlaceholder('Password').fill(password);
                 await button.click();
             }
-            await admin.locator('#organization-name').fill(`Watermark Org ${run}`);
+            if (!gated) {
+                await admin.locator('#organization-name').fill(`Watermark Org ${run}`);
+            }
             await admin.getByRole('dialog').getByRole('button', { name: 'Submit' }).click();
             await expect(admin.getByText('Organization activated')).toBeVisible({ timeout: 30_000 });
         }

@@ -52,18 +52,18 @@ func SyncMirror(ctx context.Context, st *store.Store, m *blobstore.Mirror, opt b
 	if err != nil {
 		return stats, err
 	}
-	type row struct{ id, hash string }
+	type row struct{ id, key, hash string }
 	after := ""
 	for {
 		var page []row
-		rows, err := st.DB.QueryContext(ctx, `SELECT b.id, b.hash FROM blocks b JOIN revisions r ON r.id=b.revision_id
+		rows, err := st.DB.QueryContext(ctx, `SELECT b.id, b.storage_key, b.hash FROM blocks b JOIN revisions r ON r.id=b.revision_id
 			WHERE b.uploaded=1 AND r.state<>0 AND b.id>? ORDER BY b.id LIMIT ?`, after, mirrorSyncPage)
 		if err != nil {
 			return stats, err
 		}
 		for rows.Next() {
 			var r row
-			if err := rows.Scan(&r.id, &r.hash); err != nil {
+			if err := rows.Scan(&r.id, &r.key, &r.hash); err != nil {
 				rows.Close()
 				return stats, err
 			}
@@ -87,7 +87,8 @@ func SyncMirror(ctx context.Context, st *store.Store, m *blobstore.Mirror, opt b
 				}
 			}
 			stats.Checked++
-			present := [2]bool{inv[0][r.id], inv[1][r.id]}
+			key := blockKey(r.id, r.key)
+			present := [2]bool{inv[0][key], inv[1][key]}
 			if present[0] && present[1] && !opt.Verify {
 				stats.OK++
 				continue
@@ -100,7 +101,7 @@ func SyncMirror(ctx context.Context, st *store.Store, m *blobstore.Mirror, opt b
 				stats.Gone++
 				continue
 			}
-			res, err := m.Repair(ctx, r.id, present, want, opt)
+			res, err := m.Repair(ctx, key, present, want, opt)
 			if err != nil {
 				return stats, err
 			}

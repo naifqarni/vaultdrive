@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"net/http"
 	"sort"
 	"strings"
 	"time"
@@ -86,6 +87,16 @@ func deleteAccountTx(tx *sql.Tx, userID string) error {
 // everything those accounts own, and its pending invitations. It is the
 // operator's way to close an organization (admin.go).
 func deleteOrganizationTx(tx *sql.Tx, orgID string) error {
+	// Checked first: once its members are gone, a hold on the organization
+	// no longer reaches their accounts (refuseIfUserHeld).
+	var holds int
+	if err := tx.QueryRow(`SELECT COUNT(*) FROM legal_holds WHERE org_id=? AND released=0`, orgID).Scan(&holds); err != nil {
+		return err
+	}
+	if holds > 0 {
+		return errf(http.StatusUnprocessableEntity, codeNotAllowed,
+			"This organization is under a legal hold and cannot be deleted until its administrators release it")
+	}
 	rows, err := tx.Query(`SELECT user_id FROM org_members WHERE org_id=? AND user_id IS NOT NULL`, orgID)
 	if err != nil {
 		return err
@@ -231,7 +242,8 @@ var userColumns = map[string]string{
 	"share_url_emails.share_url_id": "shareurl", "share_url_codes.share_url_id": "shareurl", "share_url_grants.share_url_id": "shareurl",
 
 	"address_keys.address_id": "address", "address_settings.address_id": "address", "kt_verified_epochs.address_id": "address",
-	"members.address_id": "address", "invitations.invitee_address_id": "address", "bookmarks.address_id": "address",
+	"signed_key_lists.address_id": "address",
+	"members.address_id":          "address", "invitations.invitee_address_id": "address", "bookmarks.address_id": "address",
 
 	"inactive_address_keys.key_id": "key", "recovery_secrets.key_id": "key", "mnemonic_keys.key_id": "key",
 

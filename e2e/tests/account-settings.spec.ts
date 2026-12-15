@@ -9,7 +9,8 @@
  *   API_TARGET=http://127.0.0.1:8080 E2E_USERNAME=alice E2E_PASSWORD=... \
  *   npx playwright test tests/account-settings.spec.ts
  *
- * Needs the Account app (E2E_BUILD_ACCOUNT=1).
+ * Needs the Account app (E2E_BUILD_ACCOUNT=1). E2E_BRANDED=1 also checks what web/scripts/minimal.mjs
+ * takes out of a branded build.
  */
 import { type Page, expect, test } from '@playwright/test';
 
@@ -17,6 +18,8 @@ const username = process.env.E2E_USERNAME || '';
 const password = process.env.E2E_PASSWORD || '';
 const port = Number(process.env.PORT || 4173);
 const accountURL = process.env.E2E_ACCOUNT_URL || `http://account.vaultdrive.localhost:${port}`;
+// Set E2E_BRANDED=1 for a client built with BRAND_DOMAIN (README, "Run it").
+const branded = process.env.E2E_BRANDED === '1';
 
 test.describe.configure({ mode: 'serial' });
 test.skip(!username || !password, 'set E2E_USERNAME and E2E_PASSWORD');
@@ -62,10 +65,13 @@ test('Identity and addresses opens', async () => {
     await expect(page.getByText('Display name', { exact: true })).toBeVisible();
     await page.waitForTimeout(2000);
     expect(new URL(page.url()).pathname).toBe('/u/0/mail/identity-addresses');
-    // No Mail plan offers, and the address table offers nothing the server can't do.
-    await expect(page.getByText(/People share files, folders and calendars with you/)).toBeVisible();
-    await expect(page.getByText(/Get more addresses|Short domain|Proton Pass/)).toHaveCount(0);
-    await expect(page.getByRole('button', { name: /^Edit address/ })).toHaveCount(0);
+    // A branded build (build-client.sh with BRAND_DOMAIN, which runs web/scripts/minimal.mjs)
+    // has no Mail plan offers, and its address table offers nothing the server can't do.
+    if (branded) {
+        await expect(page.getByText(/People share files, folders and calendars with you/)).toBeVisible();
+        await expect(page.getByText(/Get more addresses|Short domain|Proton Pass/)).toHaveCount(0);
+        await expect(page.getByRole('button', { name: /^Edit address/ })).toHaveCount(0);
+    }
 });
 
 test('other Mail pages still go to Drive, and the switcher has no Mail', async () => {

@@ -63,11 +63,6 @@ func (s *Server) compatAccountRoutes() {
 	s.handle("PUT /core/v4/features/RatingIOSDrive/value", true, func(c *ctx) (J, error) {
 		return J{"Feature": featureJSON("RatingIOSDrive")}, nil
 	})
-	// Android reads one signed key list at an epoch. Key transparency is not
-	// run here, so there is no list, as with the plural route.
-	s.handle("GET /core/v4/keys/signedkeylist", true, func(c *ctx) (J, error) {
-		return J{"SignedKeyList": J{"Data": nil, "Signature": nil, "MinEpochID": nil, "MaxEpochID": nil, "ExpectedMinEpochID": nil}}, nil
-	})
 	// The StoreKit account token of the iOS payment screens: a stable UUID
 	// per user that reveals nothing about the user ID.
 	s.handle("GET /auth/v4/sessions/uuid", true, func(c *ctx) (J, error) {

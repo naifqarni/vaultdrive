@@ -72,6 +72,10 @@ node "$here/../web/scripts/org-overview.mjs" "$src"
 node "$here/../web/scripts/office.mjs" "$src"
 # The organization's Single sign-on page in the Account app (web/scripts/org-sso.mjs).
 node "$here/../web/scripts/org-sso.mjs" "$src"
+# The sign-in page goes to the company sign-in on organization addresses (web/scripts/org-signin.mjs).
+node "$here/../web/scripts/org-signin.mjs" "$src"
+# The administrator's required organization setup step (web/scripts/org-setup.mjs).
+node "$here/../web/scripts/org-setup.mjs" "$src"
 # Teams: the contact group editor's "Share with members as a team" checkbox.
 node "$here/../web/scripts/teams.mjs" "$src"
 # Post-quantum keys by default (web/scripts/pqc-default.mjs).
@@ -90,6 +94,15 @@ node "$here/../web/scripts/files-look.mjs" "$src"
 # No request to proton.me from the welcome dialog (web/scripts/no-desktop-check.mjs).
 node "$here/../web/scripts/no-desktop-check.mjs" "$src"
 node "$here/../web/scripts/add-arabic.mjs" "$src" drive account calendar
+# Key transparency against this server's log (web/scripts/key-transparency.mjs). With E2E_KT_TEST=1
+# (CI's e2e build, and ci-run.sh key-transparency) the clients also trust a test authority's roots,
+# skip the SCT check on loopback hosts and log errors to the console. Such a build is for the tests
+# only: deploy/proxy/package.sh refuses it.
+if [ "${E2E_KT_TEST:-}" = 1 ]; then
+    KT_E2E_TEST=1 node "$here/../web/scripts/key-transparency.mjs" "$src"
+else
+    env -u KT_E2E_TEST node "$here/../web/scripts/key-transparency.mjs" "$src"
+fi
 
 # Optional: E2E_NO_PROTON_REGISTRY=1 builds without pkg.protontech.ch, which is not reachable from
 # every network.

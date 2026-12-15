@@ -137,8 +137,16 @@ func (s *Server) inviteNewMember(c *ctx, org orgMembership, name string, maxSpac
 			// could invite "ceo@other.example" with the link sent to
 			// themselves.
 			proven := private && address == invitee
+			vouched := proven || s.addressVouched(tx, org.id, address)
+			// An unvouched address stays out of key transparency, so it
+			// takes no spelling from anyone (checkAddressFree).
+			if vouched {
+				if err := s.checkAddressFree(tx, address); err != nil {
+					return err
+				}
+			}
 			if _, err := tx.Exec(`INSERT INTO addresses(id,user_id,email,ord,unvouched) VALUES(?,?,?,1,?)`, store.NewID(), userID, address,
-				boolInt(!proven && !s.addressVouched(tx, org.id, address))); err != nil {
+				boolInt(!vouched)); err != nil {
 				return err
 			}
 		}

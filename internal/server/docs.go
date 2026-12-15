@@ -38,7 +38,7 @@ func (s *Server) docsRoutes() {
 		s.docsSecret = secret
 	}
 	s.rts = rts.NewHub(docsBackend{s}, s.log)
-	s.rts.Allowed = s.docTokenAllowed
+	s.rts.Check = s.docsCheck
 	if s.cfg.RealtimeRecheck > 0 {
 		s.rts.RecheckInterval = s.cfg.RealtimeRecheck
 	}
@@ -603,7 +603,7 @@ func (s *Server) realtimeToken(c *ctx) (J, error) {
 		return nil, errf(http.StatusUnprocessableEntity, codeCommitIDOutOfSync, "The commit is not the latest")
 	}
 	token := rts.SignToken(s.docsSecret, rts.Claims{VolumeID: d.doc.VolumeID, LinkID: d.doc.LinkID, CommitID: latest,
-		Permissions: d.perms, UserID: d.userID, ShareURLID: d.urlID})
+		Permissions: d.perms, UserID: d.userID, ShareURLID: d.urlID, SessionUID: c.uid})
 	wsBase := strings.Replace(strings.Replace(c.baseURL(), "https://", "wss://", 1), "http://", "ws://", 1)
 	return J{"ValetToken": J{
 		"Token":       token,

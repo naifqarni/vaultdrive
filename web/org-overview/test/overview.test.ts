@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { type Overview, bytes, coverage, level, ordered, percent, readiness, steps } from '../overview.ts';
+import { type Overview, bytes, coverage, level, ordered, percent, readiness, steps, subscriptionState } from '../overview.ts';
 
 const fresh = (): Overview => ({
     Name: 'Acme',
@@ -114,4 +114,15 @@ test('bytes in the locale given', () => {
     assert.equal(bytes(1.25 * 1024 ** 4, 'en'), '1.3 TB');
     assert.equal(bytes(-5, 'en'), '0 B');
     assert.match(bytes(1536, 'ar-SA'), /^[٠-٩]/);
+});
+
+test('the subscription state: no license is active, an ending one is flagged a month ahead', () => {
+    const lic = { ID: 'l', State: 'active', Expires: 1, GraceEnds: 2 };
+    assert.equal(subscriptionState(null), 'active');
+    assert.equal(subscriptionState(undefined), 'active');
+    assert.equal(subscriptionState({ ...lic, DaysLeft: 200 }), 'active');
+    assert.equal(subscriptionState({ ...lic, DaysLeft: 30 }), 'ending');
+    assert.equal(subscriptionState({ ...lic, Expires: 0, DaysLeft: null }), 'active');
+    assert.equal(subscriptionState({ ...lic, State: 'grace', DaysLeft: 10 }), 'grace');
+    assert.equal(subscriptionState({ ...lic, State: 'read_only', DaysLeft: 0 }), 'read_only');
 });

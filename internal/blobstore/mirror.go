@@ -304,6 +304,11 @@ func (m *Mirror) Open(ctx context.Context, id string) (Object, error) {
 		o    Object
 		err  error
 	}
+	// A cancelled caller gets its error at once: a store that answers
+	// without looking at ctx could otherwise win the race with ctx.Done.
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	results := make(chan opened, 2)
 	start := func(i int) {
 		go func() {

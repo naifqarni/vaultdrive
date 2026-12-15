@@ -293,6 +293,16 @@ func (s *Server) activateOrganizationKey(c *ctx) (J, error) {
 		return nil, err
 	}
 	err = s.st.TxContext(c.Context(), func(tx *sql.Tx) error {
+		// Only an invitation from an administrator who holds the key can
+		// be turned into an activation: otherwise an administrator could
+		// mark themselves as holding a key nobody gave them.
+		var state int
+		if err := tx.QueryRow(`SELECT org_key_state FROM org_members WHERE id=?`, m.memberID).Scan(&state); err != nil {
+			return err
+		}
+		if state != orgKeyPending && state != orgKeyActive {
+			return errf(http.StatusUnprocessableEntity, codeNotAllowed, "No administrator has invited you to the organization key")
+		}
 		var token sql.NullString
 		if err := tx.QueryRow(`SELECT token FROM organizations WHERE id=?`, m.id).Scan(&token); err != nil {
 			return err
@@ -1044,8 +1054,16 @@ func (s *Server) createMemberAddress(c *ctx) (J, error) {
 		if err := tx.QueryRow(`SELECT COALESCE(MAX(ord),0)+1 FROM addresses WHERE user_id=?`, uid).Scan(&ord); err != nil {
 			return err
 		}
+		vouched := s.addressVouched(tx, org.id, email)
+		// An unvouched outside address stays out of key transparency, so
+		// another organization may attach another spelling of it.
+		if vouched {
+			if err := s.checkAddressFree(tx, email); err != nil {
+				return err
+			}
+		}
 		if _, err := tx.Exec(`INSERT INTO addresses(id,user_id,email,ord,unvouched) VALUES(?,?,?,?,?)`, addrID, uid, email, ord,
-			boolInt(!s.addressVouched(tx, org.id, email))); err != nil {
+			boolInt(!vouched)); err != nil {
 			if strings.Contains(err.Error(), "UNIQUE") {
 				return errf(http.StatusConflict, codeEmailTaken, "Email address already used")
 			}
@@ -1107,6 +1125,7 @@ func (s *Server) setupMemberKeys(c *ctx) (J, error) {
 		KeySalt     string
 		AddressKeys []struct {
 			AddressID, PrivateKey, Token, Signature, OrgSignature string
+			SignedKeyList                                         *signedKeyList
 		}
 		UserKey struct{ PrivateKey, OrgPrivateKey, OrgToken string }
 		Auth    *srpAuth
@@ -1166,8 +1185,11 @@ func (s *Server) setupMemberKeys(c *ctx) (J, error) {
 				return err
 			}
 		}
+		inputs := make([]addressKeyInput, 0, len(req.AddressKeys))
 		for i, ak := range req.AddressKeys {
-			id, err := s.insertAddressKey(tx, uid, addressKeyInput{AddressID: ak.AddressID, PrivateKey: ak.PrivateKey, Token: ak.Token, Signature: ak.Signature, Primary: boolInt(i == 0)})
+			in := addressKeyInput{AddressID: ak.AddressID, PrivateKey: ak.PrivateKey, Token: ak.Token, Signature: ak.Signature, Primary: boolInt(i == 0), SignedKeyList: ak.SignedKeyList}
+			inputs = append(inputs, in)
+			id, err := s.insertAddressKey(tx, uid, in)
 			if err != nil {
 				return err
 			}
@@ -1176,6 +1198,9 @@ func (s *Server) setupMemberKeys(c *ctx) (J, error) {
 					return err
 				}
 			}
+		}
+		if err := s.recordSetupSKLs(tx, inputs); err != nil {
+			return err
 		}
 		if err := addUserEvent(tx, uid, userEventUser); err != nil {
 			return err
@@ -1193,6 +1218,7 @@ func (s *Server) createMemberAddressKey(c *ctx) (J, error) {
 	var req struct {
 		AddressID, PrivateKey, Token, Signature, OrgSignature string
 		Primary                                               int
+		SignedKeyList                                         *signedKeyList
 	}
 	if err := c.body(&req); err != nil {
 		return nil, err
@@ -1208,6 +1234,9 @@ func (s *Server) createMemberAddressKey(c *ctx) (J, error) {
 	err = s.st.TxContext(c.Context(), func(tx *sql.Tx) error {
 		var err error
 		if id, err = s.insertAddressKey(tx, r.userID.String, addressKeyInput{AddressID: req.AddressID, PrivateKey: req.PrivateKey, Token: req.Token, Signature: req.Signature, Primary: req.Primary}); err != nil {
+			return err
+		}
+		if err := s.recordSKL(tx, req.AddressID, req.SignedKeyList); err != nil {
 			return err
 		}
 		if req.OrgSignature != "" {
@@ -1250,6 +1279,14 @@ func (s *Server) setMemberQuota(c *ctx) (J, error) {
 		return nil, err
 	}
 	return s.updateOrgMember(c, func(tx *sql.Tx, org orgMembership, r memberRow) error {
+		// Storage from a tier is changed where the tier comes from
+		// (storage_tiers.go); checked under the lock tier changes take.
+		if err := store.Lock(tx, "org:"+org.id); err != nil {
+			return err
+		}
+		if err := memberOnTier(tx, r.id); err != nil {
+			return err
+		}
 		if err := s.checkOrgCapacity(tx, org.id, req.MaxSpace, r.id); err != nil {
 			return err
 		}
@@ -1347,6 +1384,20 @@ func (s *Server) setMemberRole(c *ctx) (J, error) {
 		if !r.userID.Valid {
 			return errf(http.StatusUnprocessableEntity, codeNotAllowed, "The user has not joined yet")
 		}
+		// An administrator made by the realm keeps the roles the realm
+		// gives; this route only hands them the organization key, and only
+		// when one of those roles needs it.
+		if byIdP, err := adminByRealm(tx, r.id); err != nil {
+			return err
+		} else if byIdP {
+			stored, err := storedRoles(tx, r.id)
+			if err != nil {
+				return err
+			}
+			if req.Role != memberRoleAdmin || !holdsOrgKeyRole(stored) {
+				return errRealmManaged
+			}
+		}
 		if err := syncRolesWithAdmin(tx, r.id, req.Role == memberRoleAdmin); err != nil {
 			return err
 		}
@@ -1366,6 +1417,9 @@ func (s *Server) setMemberRole(c *ctx) (J, error) {
 		t, state := req.OrganizationKeyActivation, orgKeyActive
 		if t == nil {
 			t, state = req.OrganizationKeyInvitation, orgKeyPending
+		}
+		if t != nil && r.id == org.memberID {
+			return errf(http.StatusUnprocessableEntity, codeNotAllowed, "Another administrator who holds the organization key has to give it to you")
 		}
 		if t != nil {
 			var token sql.NullString
@@ -1473,6 +1527,8 @@ func (s *Server) deleteMember(c *ctx) (J, error) {
 				`DELETE FROM org_address_keys WHERE key_id IN (SELECT k.id FROM address_keys k JOIN addresses a ON a.id=k.address_id WHERE a.user_id=?)`,
 				`DELETE FROM address_keys WHERE address_id IN (SELECT id FROM addresses WHERE user_id=?)`,
 				`DELETE FROM address_settings WHERE address_id IN (SELECT id FROM addresses WHERE user_id=?)`,
+				`DELETE FROM signed_key_lists WHERE address_id IN (SELECT id FROM addresses WHERE user_id=?)`,
+				`DELETE FROM kt_verified_epochs WHERE address_id IN (SELECT id FROM addresses WHERE user_id=?)`,
 				`DELETE FROM addresses WHERE user_id=?`,
 				`DELETE FROM org_member_keys WHERE key_id IN (SELECT id FROM user_keys WHERE user_id=?)`,
 				// No recovery phrase either: a closed account must not open

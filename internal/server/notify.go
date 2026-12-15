@@ -29,7 +29,7 @@ func (s *Server) brand() string {
 	if s.cfg.BrandName != "" {
 		return s.cfg.BrandName
 	}
-	return "vaultdrive"
+	return "FSS"
 }
 
 // mailable reports whether mail to addr can be delivered: a mailer is set

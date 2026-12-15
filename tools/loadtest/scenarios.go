@@ -58,7 +58,7 @@ func init() {
 	}}}}
 	scenarios["share"] = scenario{name: "share", mix: []op{{"share cycle", 1, (*client).shareCycle}}}
 	scenarios["chat"] = scenario{name: "chat", mix: []op{{"chat sign-in", 1, func(c *client) error {
-		return c.ok("POST", "/drive/v2/chat/session", J{}, nil)
+		return c.ok("POST", "/chat/v1/session", J{}, nil)
 	}}}}
 	scenarios["office"] = scenario{name: "office", prepare: prepareOffice, run: runOffice}
 	scenarios["active"] = activeScenario()
@@ -100,7 +100,7 @@ func activeScenario() scenario {
 			return c.downloadFile(f)
 		}},
 		{"share cycle", 1, (*client).shareCycle},
-		{"chat sign-in", 2, func(c *client) error { return c.ok("POST", "/drive/v2/chat/session", J{}, nil) }},
+		{"chat sign-in", 2, func(c *client) error { return c.ok("POST", "/chat/v1/session", J{}, nil) }},
 		{"sign in (SRP)", 1, (*client).signInOut},
 	}
 	sum := 0

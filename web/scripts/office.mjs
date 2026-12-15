@@ -13,6 +13,7 @@
 // Usage: node web/scripts/office.mjs <path-to-WebClients>
 //
 // Like the other patch scripts, a patch whose upstream code moved is skipped with a warning.
+import { createHash } from 'node:crypto';
 import { copyFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -56,7 +57,17 @@ const addImport = (file, line) => {
 };
 
 copyFileSync(join(src, 'OfficeContainer.tsx'), join(app, 'containers/OfficeContainer.tsx'));
-copyFileSync(join(src, 'officeFiles.ts'), join(app, 'utils/officeFiles.ts'));
+// The editor page's address carries a hash of the files it is built from (editor.html, editor.js,
+// the x2t worker and install.sh, which pins the ONLYOFFICE build), so a new build is a new address.
+const editorHash = createHash('sha256');
+for (const f of ['editor.html', 'editor.js', 'x2t-worker.js', 'install.sh']) {
+    editorHash.update(readFileSync(join(here, '../office', f)));
+}
+const editorVersion = editorHash.digest('hex').slice(0, 12);
+writeFileSync(
+    join(app, 'utils/officeFiles.ts'),
+    readFileSync(join(src, 'officeFiles.ts'), 'utf8').replace('@OFFICE_EDITOR_VERSION@', editorVersion)
+);
 copyFileSync(join(src, 'OfficeNewButtons.tsx'), join(app, 'containers/OfficeNewButtons.tsx'));
 
 // The page.

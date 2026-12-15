@@ -1,23 +1,57 @@
 name: CI
 
+# Which jobs run when (docs/quality.md, "Which checks run when"):
+#  - every pull request: make test, make coverage and the Docker image, always;
+#    the other jobs only when the PR touches what they test (.github/ci/changes.sh).
+#  - pushes to main and release branches, the nightly schedule and a manual
+#    run: everything, including all three storage backend variants.
+# "CI result" sums the run up: it fails when any job failed or was cancelled.
+
 on:
   pull_request:
   push:
     branches: [main, "release/**"]
+  schedule:
+    - cron: "11 1 * * *"
+  workflow_dispatch:
 
 permissions:
   contents: read
 
+# A new push to a pull request cancels its older run. On main and release
+# branches runs are never cancelled midway: one runs, the newest waits.
 concurrency:
   group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  changes:
+    name: what changed
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      go: ${{ steps.c.outputs.go }}
+      store: ${{ steps.c.outputs.store }}
+      keycloak: ${{ steps.c.outputs.keycloak }}
+      onprem: ${{ steps.c.outputs.onprem }}
+      monitoring: ${{ steps.c.outputs.monitoring }}
+      node: ${{ steps.c.outputs.node }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - id: c
+        run: .github/ci/changes.sh
+
   test:
     name: make test
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
@@ -33,9 +67,14 @@ jobs:
 
   one-conn:
     name: one database connection
+    needs: changes
+    if: needs.changes.outputs.go == 'true'
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
@@ -46,22 +85,35 @@ jobs:
 
   lint:
     name: golangci-lint
+    needs: changes
+    if: needs.changes.outputs.go == 'true'
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
       # Built from source so the linter uses the same Go version as the code.
       - name: Install golangci-lint
-        run: go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.16.0
+        run: |
+          # A network fetch: one retry, so a proxy hiccup doesn't fail the job.
+          go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.16.0 ||
+            { sleep 10; go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.16.0; }
       - run: make lint
 
   race:
     name: race detector
+    needs: changes
+    if: needs.changes.outputs.go == 'true'
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
@@ -69,9 +121,14 @@ jobs:
 
   cover:
     name: statement coverage floor
+    needs: changes
+    if: needs.changes.outputs.go == 'true'
     runs-on: ubuntu-latest
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
@@ -80,11 +137,21 @@ jobs:
         if: always()
         run: go run ./tools/covercheck -profile cover.out >> "$GITHUB_STEP_SUMMARY" || true
 
-  # The contract suite on the other storage backends: Postgres metadata with
-  # S3 blocks (SeaweedFS), and the in-process fake S3 (docs/storage.md).
+  # The contract suite on the other storage backends (docs/storage.md), three
+  # variants side by side. Pull requests run them when the storage layer
+  # changes; main, release branches and the nightly run them always, so a
+  # Postgres-only bug in a handler's SQL shows up on main within the hour
+  # and opens a "main is red" issue (main-red.yml).
   backends:
-    name: Postgres and S3 backends
+    name: Postgres backend (${{ matrix.blocks }} blocks)
+    needs: changes
+    if: needs.changes.outputs.store == 'true'
     runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        blocks: ["fake S3", "SeaweedFS S3", "mirrored"]
     services:
       postgres:
         image: postgres:16
@@ -101,30 +168,41 @@ jobs:
       VAULTDRIVE_S3_SECRET_ACCESS_KEY: test-secret
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
       # MinIO no longer publishes images on Docker Hub; SeaweedFS's S3
       # gateway stands in as the real S3-compatible service.
       - name: Start SeaweedFS S3
+        if: matrix.blocks == 'SeaweedFS S3'
         run: |
-          docker run -d --name s3 -p 8333:8333 chrislusf/seaweedfs:latest server -s3
+          docker run -d --name s3 -p 127.0.0.1:8333:8333 chrislusf/seaweedfs:latest server -s3
           for i in $(seq 60); do curl -s -o /dev/null http://127.0.0.1:8333/ && break; sleep 1; done
-      - name: Postgres + SeaweedFS S3
-        run: make test-backends VAULTDRIVE_TEST_S3='s3://vaultdrive-test?endpoint=127.0.0.1:8333&insecure=1&path-style=1&create=1'
+      - name: make test-backends
+        env:
+          BLOCKS: ${{ matrix.blocks }}
+        run: |
+          case "$BLOCKS" in
+          "fake S3") s3=fake ;;
+          "SeaweedFS S3") s3='s3://vaultdrive-test?endpoint=127.0.0.1:8333&insecure=1&path-style=1&create=1' ;;
+          mirrored) s3=mirror ;;
+          *) echo "unknown blocks: $BLOCKS"; exit 1 ;;
+          esac
+          make test-backends VAULTDRIVE_TEST_S3="$s3"
       - name: S3 server log
-        if: failure()
+        if: failure() && matrix.blocks == 'SeaweedFS S3'
         run: docker logs s3 2>&1 | tail -50
-      - name: Postgres + fake S3
-        run: make test-backends
-      - name: Postgres + mirrored blocks (directory and fake S3)
-        run: make test-backends VAULTDRIVE_TEST_S3=mirror
 
   # Start the previous release, fill it with data, upgrade to this code and
   # check every account, folder and file (tools/upgradetest, docs/releasing.md).
   upgrade:
     name: upgrade from the previous release (${{ matrix.db }})
+    needs: changes
+    if: needs.changes.outputs.store == 'true'
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
@@ -143,24 +221,62 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
+          persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
       - name: make upgrade-test
+        env:
+          BRANCH: ${{ github.base_ref || github.ref_name }}
+          DB_KIND: ${{ matrix.db }}
         run: |
           git fetch --quiet --tags origin
-          branch="${{ github.base_ref || github.ref_name }}"
-          case "$branch" in release/*) export RELEASE_LINE="${branch#release/}" ;; esac
-          if [ "${{ matrix.db }}" = postgres ]; then
+          case "$BRANCH" in release/*) export RELEASE_LINE="${BRANCH#release/}" ;; esac
+          if [ "$DB_KIND" = postgres ]; then
             export DB='postgres://vault:vault@127.0.0.1:5432/vault?sslmode=disable'
           fi
           make upgrade-test
 
+  # The tests that need a real Keycloak (our single sign-on, docs/admin.md),
+  # skipped in every other job: the admin client against Keycloak's own
+  # API, a member's sign-in through a realm's login pages, and the realm
+  # flow from the operator's one step to deleting the realm.
+  keycloak:
+    name: against a real Keycloak
+    needs: changes
+    if: needs.changes.outputs.keycloak == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - name: Start Keycloak
+        run: |
+          docker run -d --name keycloak -p 127.0.0.1:8180:8080 \
+            -e KC_BOOTSTRAP_ADMIN_USERNAME=admin -e KC_BOOTSTRAP_ADMIN_PASSWORD=admin \
+            quay.io/keycloak/keycloak:26.4 start-dev
+      - name: Keycloak tests
+        run: |
+          eval "$(e2e/scripts/keycloak-setup.sh)"
+          go test -count=1 -v -run 'Keycloak' ./internal/keycloak/ ./internal/server/ | tee keycloak.log
+          # Each of them must have run, not skipped.
+          if grep -q -- '--- SKIP' keycloak.log; then echo "::error::a Keycloak test was skipped"; exit 1; fi
+      - name: Keycloak log
+        if: failure()
+        run: docker logs keycloak 2>&1 | tail -80
+
   coverage:
     name: make coverage
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
@@ -172,49 +288,44 @@ jobs:
             exit 1
           fi
 
-  search-dropin:
-    name: web client search drop-in
+  # The Node test suites: the web client's search drop-in, the watermark SDK,
+  # the web pages and the npm audit gate. One job, since each takes seconds.
+  node:
+    name: Node tests (search drop-in, watermark SDK, web pages)
+    needs: changes
+    if: needs.changes.outputs.node == 'true'
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
-      - name: node --test
+      - name: web client search drop-in
         working-directory: e2e/packages/proton-foundation-search
         run: node --test
-
-  watermark-sdk:
-    name: watermark SDK
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: 22
-      - name: node --test
+      - name: watermark SDK
+        if: success() || failure()
         working-directory: sdk/watermark
         run: node --test --experimental-strip-types test/*.test.ts
-
-  web-pages:
-    name: web client pages
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: 22
-      - name: node --test
+      - name: web client pages
+        if: success() || failure()
         working-directory: web
-        run: node --test --experimental-strip-types activity/test/*.test.ts account-settings/test/*.test.ts org-overview/test/*.test.ts locales/test/*.test.ts chat/test/*.test.ts
+        run: node --test --experimental-strip-types activity/test/*.test.ts account-settings/test/*.test.ts org-overview/test/*.test.ts org-setup/test/*.test.ts locales/test/*.test.ts chat/test/*.test.ts
       - name: npm audit gate (web/audit)
+        if: success() || failure()
         run: node --test web/audit/audit.test.mjs
 
   docker:
     name: docker image and Caddyfile
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - name: Build the image
         run: docker build -t vaultdrive:ci .
       - name: Validate the Caddyfile
@@ -273,16 +384,21 @@ jobs:
 
   onprem:
     name: on-premises installer and Helm chart
+    needs: changes
+    if: needs.changes.outputs.onprem == 'true'
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - name: shellcheck
         run: shellcheck -S warning deploy/onprem/install.sh deploy/onprem/vaultdrivectl deploy/onprem/bundle.sh deploy/onprem/ci-smoke.sh
       - name: Install, health checks, backup, re-run and a certificate change
         # docs/install.md, "Testing an install". The .test hosts resolve through --resolve.
         run: deploy/onprem/ci-smoke.sh
       - uses: azure/setup-helm@1a275c3b69536ee54be43f2070a358922e12c8d4 # v4.3.1
-      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
       - name: Helm chart lints and renders valid Kubernetes objects
@@ -295,9 +411,14 @@ jobs:
 
   monitoring:
     name: monitoring config (promtool, amtool)
+    needs: changes
+    if: needs.changes.outputs.monitoring == 'true'
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - name: Prometheus config and alert rules, with their unit tests
         run: >
           docker run --rm --entrypoint /bin/sh -v "$PWD/deploy/monitoring/prometheus:/etc/prometheus:ro"
@@ -316,3 +437,21 @@ jobs:
           sed -i 's/^GRAFANA_ADMIN_PASSWORD=$/GRAFANA_ADMIN_PASSWORD=ci/' .env
           touch alert-token
           docker compose config --quiet
+
+  # One check that sums up the run, for branch protection and for anyone
+  # deciding whether a PR can merge: a skipped job (nothing it tests changed)
+  # counts as a pass, a failed or cancelled one does not.
+  result:
+    name: CI result
+    if: always()
+    needs: [changes, test, one-conn, lint, race, cover, backends, upgrade, keycloak, coverage, node, docker, onprem, monitoring]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          echo "job results: $RESULTS"
+          for r in $RESULTS; do
+            case "$r" in success | skipped) ;; *) echo "::error::a job ended as $r"; exit 1 ;; esac
+          done

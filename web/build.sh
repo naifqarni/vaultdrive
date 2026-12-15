@@ -3,7 +3,7 @@
 #
 #   web/build.sh <out-dir> [drive|docs|all]
 #
-# WEB_APPS=calendar (a space-separated subset of drive, account and calendar) builds only those
+# WEB_APPS=calendar (a space-separated subset of drive, account, calendar and verify) builds only those
 # apps of the drive part, for a quicker rebuild.
 #
 # Builds, from ProtonMail/WebClients at the commits pinned in e2e/webclients.lock (Drive,
@@ -12,6 +12,7 @@
 #   <out-dir>/drive        drive.<domain>        Proton Drive
 #   <out-dir>/account      account.<domain>      sign-in, sign-up and account settings
 #   <out-dir>/calendar     calendar.<domain>     Proton Calendar
+#   <out-dir>/verify       verify.<domain>       the email check the native apps open at sign-up
 #   <out-dir>/docs         docs.<domain>         Proton Docs
 #   <out-dir>/docs-editor  docs-editor.<domain>  the Docs editor (loaded by Docs in a frame)
 #
@@ -61,7 +62,9 @@
 #     (web/scripts/office.mjs, web/office). The editor's files are downloaded at pinned versions
 #     and checksums by web/office/install.sh into drive/assets/office.
 #   - the Account app's Single sign-on page shows the organization's OpenID Connect
-#     sign-in (web/scripts/org-sso.mjs, web/org-sso).
+#     sign-in (web/scripts/org-sso.mjs, web/org-sso). On an organization's own address the sign-in
+#     page goes straight to its company sign-in (web/scripts/org-signin.mjs). An organization's
+#     administrator must set up the organization's key before using the apps (web/scripts/org-setup.mjs).
 #   - Files look: Drive's file pages laid out like Nextcloud Files, for people moving from
 #     Nextcloud, with Recent and Favorites (web/scripts/files-look.mjs, web/files-look).
 #   - Moving from Nextcloud: a question at first sign-in and a page that copies a user's Nextcloud
@@ -74,6 +77,10 @@
 #     (web/scripts/org-overview.mjs, web/org-overview, internal/server/org_overview.go).
 #   - Optional branding: with BRAND_DOMAIN (and BRAND_NAME) set, e2e/scripts/brand.mjs replaces
 #     Proton's names, logos and links.
+#   - Key transparency: the apps verify keys against this server's key transparency log
+#     instead of Proton's, with the KT domain and VRF key the server gives them
+#     (/api/kt/config.js) or KT_BUILD_DOMAIN and KT_BUILD_VRF_KEY, and a current CT log list
+#     (web/scripts/key-transparency.mjs, docs/key-transparency.md).
 #   - Calendar: built from the same checkout as Drive, signs in through the Account app like Drive,
 #     and is listed in the app switcher next to Drive and Docs. minimal.mjs (section 6) takes out
 #     its offers, Zoom and Proton Meet, booking pages, and turns on what only Proton's plans gate
@@ -182,6 +189,7 @@ build_drive() {
     no_sentry "$src/applications/drive"
     no_sentry "$src/applications/account"
     no_sentry "$src/applications/calendar"
+    no_sentry "$src/applications/verify"
     brand "$src"
     minimal "$src" drive account calendar
     node "$repo/web/scripts/teams.mjs" "$src"
@@ -199,14 +207,17 @@ build_drive() {
     node "$repo/web/scripts/shared-drives.mjs" "$src"
     node "$repo/web/scripts/office.mjs" "$src"
     node "$repo/web/scripts/org-sso.mjs" "$src"
+    node "$repo/web/scripts/org-signin.mjs" "$src"
+    node "$repo/web/scripts/org-setup.mjs" "$src"
     node "$repo/web/scripts/files-look.mjs" "$src"
     node "$repo/web/scripts/nextcloud-migration.mjs" "$src"
     node "$repo/web/scripts/outside-sharing.mjs" "$src"
     node "$repo/web/scripts/no-desktop-check.mjs" "$src"
     node "$repo/web/scripts/org-overview.mjs" "$src"
+    env -u KT_E2E_TEST node "$repo/web/scripts/key-transparency.mjs" "$src"
     node "$repo/web/scripts/add-arabic.mjs" "$src" account drive calendar
 
-    local filters=(--filter 'proton-drive...' --filter 'proton-account...' --filter 'proton-calendar...')
+    local filters=(--filter 'proton-drive...' --filter 'proton-account...' --filter 'proton-calendar...' --filter 'proton-verify...')
     (cd "$src" && CI=1 "${pnpm[@]}" install --frozen-lockfile --ignore-scripts "${filters[@]}")
     (cd "$src" && "${pnpm[@]}" rebuild "${filters[@]}")
     node "$repo/web/scripts/crypto-profile.mjs" "$src" --deps
@@ -214,7 +225,7 @@ build_drive() {
     # The flags of each app's own "build:web" script, but Drive's --convert-logical-css: it turns
     # the stylesheet's logical properties into left-to-right ones, and Drive has Arabic. Without
     # it Drive ships logical CSS like Account, with an .ltr.css copy for browsers lacking them.
-    local apps=" ${WEB_APPS:-drive account calendar} "
+    local apps=" ${WEB_APPS:-drive account calendar verify} "
     if [[ $apps == *" drive "* ]]; then
         build_app "$src" drive --app-mode=sso --handle-support-and-errors
         "$repo/web/office/install.sh" "$out/drive"
@@ -224,6 +235,13 @@ build_drive() {
     fi
     if [[ $apps == *" calendar "* ]]; then
         build_app "$src" calendar --app-mode=sso
+    fi
+    if [[ $apps == *" verify "* ]]; then
+        build_app "$src" verify --app-mode=standalone --convert-logical-css
+        # The page title and icon name come from the app's description, which brand.mjs leaves alone.
+        if [ -n "${BRAND_DOMAIN:-}" ]; then
+            sed -i "s/Proton Human Verification/Verification/g" "$out/verify/index.html"
+        fi
     fi
 }
 

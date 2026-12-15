@@ -420,7 +420,7 @@ test('what happens in the drive shows on the Activity page', async () => {
     for (const p of [alice, carol]) {
         const page = p.page;
         await page.goto('/');
-        await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Activity' }).click();
+        await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Activity' }).first().click();
         const entries = page.getByTestId('activity-entry');
         await expect(entries.first()).toBeVisible({ timeout: 30_000 });
         await expect(entries.filter({ hasText: `${bob.name} created ${folder}` }).first()).toBeVisible({ timeout: 30_000 });

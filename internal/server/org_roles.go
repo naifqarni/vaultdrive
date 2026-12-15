@@ -359,6 +359,11 @@ func (s *Server) updateMemberRoles(c *ctx) (J, error) {
 	if !r.userID.Valid {
 		return nil, errf(http.StatusUnprocessableEntity, codeNotAllowed, "The user has not joined yet")
 	}
+	if byIdP, err := adminByRealm(c.db(), r.id); err != nil {
+		return nil, err
+	} else if byIdP {
+		return nil, errRealmManaged
+	}
 	// Read before the transaction: a read through c.db() inside it would
 	// need a second connection.
 	passwordScope := s.hasPasswordScope(c)
@@ -414,6 +419,14 @@ func (s *Server) updateMemberRoles(c *ctx) (J, error) {
 		return nil, err
 	}
 	return J{"RoleAssignments": list, "RequiresOrgKeyPromotion": promote}, nil
+}
+
+// adminByRealm reports whether the realm's role groups made the member an
+// administrator (org_realm_groups.go): their roles then change in the realm.
+func adminByRealm(q querier, memberID string) (bool, error) {
+	var by bool
+	err := q.QueryRow(`SELECT admin_by_idp FROM org_members WHERE id=?`, memberID).Scan(&by)
+	return by, err
 }
 
 // demoteMember makes an admin a plain member without the organization key.

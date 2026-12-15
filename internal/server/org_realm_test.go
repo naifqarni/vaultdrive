@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"sort"
 	"strings"
 	"sync"
 	"testing"
@@ -44,8 +45,13 @@ type fakeRealm struct {
 	users     map[string]*fakeKCUser
 	order     []string
 	smtp      J
+	// profile is the realm's user profile (GET/PUT users/profile).
+	profile J
 	// emails are the "choose your password" emails sent, by user ID.
 	emails []fakeKCEmail
+	// groups are the realm's groups: their members' user IDs. A subgroup's
+	// key is its parent's, "~" and its own name.
+	groups map[string][]string
 }
 
 type fakeKCEmail struct {
@@ -134,7 +140,10 @@ func (k *fakeKeycloak) serve(w http.ResponseWriter, r *http.Request) {
 			send(409, J{"errorMessage": "Conflict detected"})
 			return
 		}
-		rm := &fakeRealm{rep: body, clients: map[string]J{}, secrets: map[string]string{}, users: map[string]*fakeKCUser{}}
+		rm := &fakeRealm{rep: body, clients: map[string]J{}, secrets: map[string]string{}, users: map[string]*fakeKCUser{},
+			// Keycloak's default: first and last name required.
+			profile: J{"attributes": []any{J{"name": "username"}, J{"name": "email"},
+				J{"name": "firstName", "required": J{"roles": []any{"user"}}}, J{"name": "lastName", "required": J{"roles": []any{"user"}}}}}}
 		rm.clients["mgmt"] = J{"id": "mgmt", "clientId": "realm-management"}
 		k.realms[name] = rm
 		send(201, nil)
@@ -147,6 +156,54 @@ func (k *fakeKeycloak) serve(w http.ResponseWriter, r *http.Request) {
 	}
 	rest := p[3:]
 	switch {
+	case len(rest) == 0 && r.Method == "GET":
+		send(200, J{"realm": p[2], "enabled": true})
+	case len(rest) == 2 && rest[0] == "clients" && r.Method == "DELETE":
+		if _, ok := rm.clients[rest[1]]; !ok {
+			send(404, nil)
+			return
+		}
+		delete(rm.clients, rest[1])
+		send(204, nil)
+	case len(rest) == 1 && rest[0] == "groups" && r.Method == "GET":
+		var list []J
+		for name := range rm.groups {
+			if name == r.URL.Query().Get("search") {
+				list = append(list, J{"id": "group-" + name, "name": name})
+			}
+		}
+		send(200, list)
+	case len(rest) == 3 && rest[0] == "groups" && rest[2] == "children":
+		parent := strings.TrimPrefix(rest[1], "group-")
+		if _, ok := rm.groups[parent]; !ok {
+			send(404, nil)
+			return
+		}
+		var names []string
+		for key := range rm.groups {
+			if name, ok := strings.CutPrefix(key, parent+"~"); ok {
+				names = append(names, name)
+			}
+		}
+		sort.Strings(names)
+		list := []J{}
+		for _, n := range names {
+			list = append(list, J{"id": "group-" + parent + "~" + n, "name": n})
+		}
+		send(200, list)
+	case len(rest) == 3 && rest[0] == "groups" && rest[2] == "members":
+		ids, ok := rm.groups[strings.TrimPrefix(rest[1], "group-")]
+		if !ok {
+			send(404, nil)
+			return
+		}
+		var list []keycloak.User
+		for _, id := range ids {
+			if u, ok := rm.users[id]; ok {
+				list = append(list, u.User)
+			}
+		}
+		send(200, list)
 	case len(rest) == 0 && r.Method == "DELETE":
 		delete(k.realms, p[2])
 		send(204, nil)
@@ -155,6 +212,13 @@ func (k *fakeKeycloak) serve(w http.ResponseWriter, r *http.Request) {
 			rm.smtp = m
 		}
 		send(204, nil)
+	case len(rest) == 2 && rest[0] == "users" && rest[1] == "profile":
+		if r.Method == "PUT" {
+			rm.profile = body
+			send(200, body)
+		} else {
+			send(200, rm.profile)
+		}
 	case len(rest) == 2 && rest[0] == "users" && (r.Method == "PUT" || r.Method == "DELETE"):
 		u, ok := rm.users[rest[1]]
 		if !ok {
@@ -187,6 +251,12 @@ func (k *fakeKeycloak) serve(w http.ResponseWriter, r *http.Request) {
 			send(200, J{"alias": "CONFIGURE_TOTP", "defaultAction": rm.twoFactor})
 		}
 	case len(rest) == 1 && rest[0] == "clients" && r.Method == "POST":
+		for _, c := range rm.clients {
+			if c["clientId"] == body["clientId"] {
+				send(409, J{"errorMessage": "Client vaultdrive already exists"})
+				return
+			}
+		}
 		id := k.id()
 		body["id"] = id
 		rm.clients[id] = body
@@ -201,6 +271,10 @@ func (k *fakeKeycloak) serve(w http.ResponseWriter, r *http.Request) {
 		}
 		send(200, list)
 	case len(rest) == 2 && rest[0] == "clients" && r.Method == "PUT":
+		if _, ok := rm.clients[rest[1]]; !ok {
+			send(404, nil)
+			return
+		}
 		rm.clients[rest[1]] = body
 		send(204, nil)
 	case len(rest) == 3 && rest[0] == "clients" && rest[2] == "client-secret":
@@ -377,13 +451,20 @@ func TestOurSingleSignOn(t *testing.T) {
 	pw, _ := res["TemporaryPassword"].(string)
 	if res["Realm"] != "acme-holding" || res["Issuer"] != kc.URL+"/realms/acme-holding" || res["AdminEmail"] != "dana@acme.test" ||
 		len(pw) < 12 || res["TwoFactor"] != true || res["RequireSingleSignOn"] != true ||
-		res["ConsoleURL"] != kc.URL+"/admin/acme-holding/console/" {
+		res["ConsoleURL"] != nil {
 		t.Fatalf("created: %v", res)
 	}
 	rm := kc.realms["acme-holding"]
 	if rm == nil || rm.rep["displayName"] != "Acme Holding" || rm.rep["registrationAllowed"] != false || !rm.twoFactor ||
 		rm.rep["attributes"].(J)["frontendUrl"] != kc.URL {
 		t.Fatalf("realm: %+v", rm)
+	}
+	// Names are optional, so a person made with a one-word name or none is
+	// not stopped by Keycloak's "Update your profile" page.
+	for _, a := range rm.profile["attributes"].([]any) {
+		if a.(J)["required"] != nil {
+			t.Fatalf("the realm still requires %v", a.(J)["name"])
+		}
 	}
 	var cl J
 	for _, x := range rm.clients {
@@ -400,8 +481,10 @@ func TestOurSingleSignOn(t *testing.T) {
 		t.Fatalf("users: %v", rm.users)
 	}
 	for _, u := range rm.users {
-		if u.Email != "dana@acme.test" || u.password != pw || !u.temporary || !u.EmailVerified || len(u.roles) != 1 {
-			t.Fatalf("realm administrator: %+v", u)
+		// A user of the realm, not its administrator: the operator's team
+		// runs the realm.
+		if u.Email != "dana@acme.test" || u.password != pw || !u.temporary || !u.EmailVerified || len(u.roles) != 0 {
+			t.Fatalf("realm's first user: %+v", u)
 		}
 	}
 	sso := admin.ok("GET", "/api/organizations/"+orgID+"/sso", nil)["SSO"].(J)
@@ -417,7 +500,6 @@ func TestOurSingleSignOn(t *testing.T) {
 	// Another organization cannot take the realm name or the domain.
 	other := admin.ok("POST", "/api/organizations", J{"Name": "Other", "AdminEmail": "olga@acme2.test", "Invite": false})["ID"].(string)
 	admin.want(409, "POST", "/api/organizations/"+other+"/realm", J{"EmailDomain": "acme2.test", "Realm": "acme-holding"})
-
 	// Two-factor for new users can be turned off and on.
 	if got := admin.ok("PUT", path, J{"TwoFactor": false})["Realm"].(J); got["TwoFactor"] != false || rm.twoFactor {
 		t.Fatalf("two-factor off: %v", got)
@@ -431,7 +513,13 @@ func TestOurSingleSignOn(t *testing.T) {
 		t.Fatalf("reset: %v", again)
 	}
 	if added := admin.ok("POST", path+"/admin", J{"Email": "it@acme.test", "Name": "IT Desk"}); added["Created"] != true || len(rm.users) != 2 {
-		t.Fatalf("new administrator: %v", added)
+		t.Fatalf("new user: %v", added)
+	}
+	// No customer is ever made an administrator of the realm.
+	for _, u := range rm.users {
+		if len(u.roles) != 0 {
+			t.Fatalf("a realm administrator: %+v", u)
+		}
 	}
 	admin.want(400, "POST", path+"/admin", J{"Email": "it@elsewhere.test"})
 
@@ -557,32 +645,6 @@ func TestOurSingleSignOn(t *testing.T) {
 	admin.ok("DELETE", "/api/organizations/"+other+"?confirm=Other", nil)
 	if _, ok := kc.realms["other"]; ok {
 		t.Fatal("the deleted organization's realm is still there")
-	}
-}
-
-func TestAdminOrganizationWatermark(t *testing.T) {
-	_, _, _, admin := newAdminServer(t, server.Config{SignupQuota: 1 << 20})
-	orgID := admin.ok("POST", "/api/organizations", J{"Name": "Acme", "AdminEmail": "dana@acme.test", "Invite": false})["ID"].(string)
-	path := "/api/organizations/" + orgID + "/watermark"
-	admin.want(404, "GET", "/api/organizations/nope/watermark", nil)
-	got := admin.ok("GET", path, nil)
-	if got["Set"] != false || got["Policy"].(J)["Enabled"] != false || got["Default"].(J)["Template"] == "" {
-		t.Fatalf("before: %v", got)
-	}
-	policy := got["Default"].(J)
-	policy["Enabled"], policy["Locked"], policy["Template"] = true, true, "{email} · CONFIDENTIAL"
-	admin.want(400, "PUT", path, J{"Policy": merge(policy, J{"Opacity": 5})})
-	admin.want(400, "PUT", path, J{"Policy": merge(policy, J{"Color": "red"})})
-	set := admin.ok("PUT", path, J{"Policy": policy})
-	if set["Set"] != true || set["Policy"].(J)["Locked"] != true || set["Policy"].(J)["Template"] != "{email} · CONFIDENTIAL" {
-		t.Fatalf("set: %v", set)
-	}
-	found := false
-	for _, e := range admin.ok("GET", "/api/audit", nil)["Events"].([]any) {
-		found = found || e.(J)["Action"] == "operator.org_watermark" && e.(J)["TenantID"] == orgID
-	}
-	if !found {
-		t.Fatal("the change is not in the audit log")
 	}
 }
 

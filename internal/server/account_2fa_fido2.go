@@ -227,7 +227,7 @@ func (s *Server) fido2RegistrationOptions(c *ctx) (J, error) {
 	userHandle := sha256.Sum256([]byte("user:" + c.userID))
 	return J{
 		"RegistrationOptions": J{"publicKey": J{
-			"rp":        J{"id": c.rpID(), "name": "vaultdrive"},
+			"rp":        J{"id": c.rpID(), "name": s.brand()},
 			"user":      J{"id": byteList(userHandle[:16]), "name": name, "displayName": name},
 			"challenge": byteList(s.newChallenge(challengeRegister, c.userID)),
 			"pubKeyCredParams": []J{
