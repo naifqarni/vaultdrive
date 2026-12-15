@@ -292,6 +292,18 @@ func (s *Server) ssoProviderOnHost(c *ctx, email string) (ssoProvider, bool, err
 	if ok && onOrgHost && p.orgID != org {
 		return ssoProvider{}, false, nil
 	}
+	// An organization with its own web address signs in there only: its
+	// email domain may be a public one (gmail.com) that must not send every
+	// such address on the server's main host to its provider.
+	if ok && !onOrgHost {
+		var n int
+		if err := c.db().QueryRowContext(c.Context(), `SELECT COUNT(*) FROM org_domains WHERE org_id=? AND verified=1`, p.orgID).Scan(&n); err != nil {
+			return ssoProvider{}, false, err
+		}
+		if n > 0 {
+			return ssoProvider{}, false, nil
+		}
+	}
 	return p, ok, err
 }
 
@@ -526,7 +538,7 @@ func (s *Server) tlsHostAllowed(ctx context.Context, host string) (bool, error) 
 
 // ---- The operator's admin panel (admin.go) ----
 
-func (a *adminAPI) domainRoutes(mux *http.ServeMux) {
+func (a *adminAPI) domainRoutes(mux *adminMux) {
 	a.handle(mux, "GET /api/organizations/{id}/domain", a.orgDomain)
 	a.handle(mux, "PUT /api/organizations/{id}/domain", a.setOrgDomain)
 	a.handle(mux, "DELETE /api/organizations/{id}/domain", a.deleteOrgDomain)

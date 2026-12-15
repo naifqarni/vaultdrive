@@ -21,7 +21,7 @@ map $http_upgrade $vaultdrive_connection { default upgrade; '' ''; }
 server {
     listen 443 ssl;
     http2 on;
-    server_name drive.example.com account.example.com calendar.example.com
+    server_name drive.example.com account.example.com calendar.example.com verify.example.com
                 docs.example.com docs-editor.example.com docs-rts.example.com office.example.com
                 account-api.example.com drive-api.example.com
                 calendar-api.example.com docs-api.example.com

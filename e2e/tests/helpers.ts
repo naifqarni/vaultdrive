@@ -133,6 +133,12 @@ export const handleOnboarding = async (page: Page, { keepNextcloudPrompt = false
             await nextcloud.locator('.modal-two-footer button:not([data-testid])').first().click();
         });
     }
+    // An organization's admin who has not made its key yet is reminded in Drive
+    // (web/org-setup); Drive's flows put it off.
+    const orgSetup = page.getByTestId('vd-org-setup-notice:later');
+    await page.addLocatorHandler(orgSetup, async () => {
+        await orgSetup.click();
+    });
     const modal = page.getByTestId('drive-onboarding-v2');
     const steps = onboardingButtons();
     await page.addLocatorHandler(modal, async () => {
@@ -276,4 +282,25 @@ export const startMailSink = async (port: number) => {
         throw new Error(`no email to ${to}`);
     };
     return { messages, waitFor, close: () => server.close() };
+};
+
+/**
+ * In the Account app, an organization's admin whose organization has a name and no key yet
+ * must set it up first (web/org-setup). For flows that are about something else: when the
+ * prompt shows, go through it as the admin would (the password, then Proton's setup dialog,
+ * with the organization's name filled in).
+ */
+export const handleOrgSetup = async (page: Page, password: string) => {
+    const start = page.getByTestId('vd-org-setup:start');
+    await page.addLocatorHandler(start, async () => {
+        await start.click();
+        const auth = page.getByRole('dialog').filter({ hasText: 'confirm it’s really you' });
+        const button = auth.getByRole('button', { name: 'Authenticate' });
+        if (await button.waitFor({ timeout: 10_000 }).then(() => true, () => false)) {
+            await auth.getByPlaceholder('Password').fill(password);
+            await button.click();
+        }
+        await page.getByRole('dialog').getByRole('button', { name: 'Submit' }).click();
+        await page.getByText('Organization activated').waitFor({ timeout: 30_000 });
+    });
 };

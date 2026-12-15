@@ -296,6 +296,22 @@ func TestSingleSignOn(t *testing.T) {
 	if waiting != 1 {
 		t.Fatal("the organization's copy of the key was not kept")
 	}
+	// An administrator's browser takes it ("Confirm" on the Users page): the
+	// member is not private, and their copy is still taken, once.
+	var takeMember string
+	st.SystemQ("test").QueryRow(`SELECT id FROM org_members WHERE user_id=?`, sess["UserID"]).Scan(&takeMember)
+	orgLocked, lerr := userKey.Lock([]byte("organization token"))
+	if lerr != nil {
+		t.Fatal(lerr)
+	}
+	takeArm, _ := orgLocked.Armor()
+	take := J{"UserKeys": []J{{"OrgPrivateKey": takeArm, "OrgToken": "org token"}}}
+	alice.ok("POST", "/core/v4/members/"+takeMember+"/keys/unprivatize", take)
+	st.SystemQ("test").QueryRow(`SELECT COUNT(*) FROM org_unprivatizations WHERE member_id=?`, takeMember).Scan(&waiting)
+	if waiting != 0 {
+		t.Fatal("the member still waits for confirmation")
+	}
+	alice.refused("POST", "/core/v4/members/"+takeMember+"/keys/unprivatize", take, 422, 2011)
 
 	// The backup password is not a sign-in password.
 	if status, _ := anon.login("bob@acme.test", "backup password"); status == 200 {

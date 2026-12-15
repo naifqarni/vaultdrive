@@ -609,8 +609,14 @@ test('copy a file and a folder', async () => {
                 await toggle.click();
             }
         }
-        await destination.click();
-        await dialog.getByRole('button', { name: 'Make a copy', exact: true }).click();
+        // The tree can still be loading when the folder first shows, and a click then does not
+        // select it: click again until the button turns on.
+        const make = dialog.getByRole('button', { name: 'Make a copy', exact: true });
+        await expect(async () => {
+            await destination.click();
+            await expect(make).toBeEnabled({ timeout: 2_000 });
+        }).toPass({ timeout: 30_000 });
+        await make.click();
         await expect(dialog).toBeHidden({ timeout: 60_000 });
     };
     await copyInto(docName);

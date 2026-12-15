@@ -44,6 +44,8 @@ type gcEnv struct {
 	blocks  blobstore.Store
 	v, root string
 	addr    any
+	// keys maps uploaded blocks to where their data is stored.
+	keys map[string]string
 }
 
 func newGCEnv(t *testing.T) *gcEnv {
@@ -85,6 +87,9 @@ func (e *gcEnv) count(query string, args ...any) int {
 // stored reports whether the block store holds data for block id.
 func (e *gcEnv) stored(id string) bool {
 	e.t.Helper()
+	if key := e.keys[id]; key != "" {
+		id = key
+	}
 	o, err := e.blocks.Open(context.Background(), id)
 	if errors.Is(err, blobstore.ErrNotExist) {
 		return false
@@ -130,7 +135,12 @@ func (e *gcEnv) upload(linkID, revID string, code []byte, blocks ...[]byte) []st
 			e.t.Fatalf("upload: %d %s", st, body)
 		}
 		var id string
-		e.st.SystemQ("test").QueryRow(`SELECT id FROM blocks WHERE revision_id=? AND idx=?`, revID, i+1).Scan(&id)
+		var key string
+		e.st.SystemQ("test").QueryRow(`SELECT id, storage_key FROM blocks WHERE revision_id=? AND idx=?`, revID, i+1).Scan(&id, &key)
+		if e.keys == nil {
+			e.keys = map[string]string{}
+		}
+		e.keys[id] = key
 		ids = append(ids, id)
 	}
 	return ids

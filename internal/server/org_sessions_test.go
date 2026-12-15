@@ -152,4 +152,13 @@ func TestAdminMemberSessions(t *testing.T) {
 	if n != 1 {
 		t.Fatalf("revoke audited: %d, want 1", n)
 	}
+
+	// The legacy path the web client uses signs a session out the same way.
+	tablet := alice.as("", "")
+	if status, res := tablet.login("carol", "correct horse"); status != 200 {
+		t.Fatalf("login: %v", res)
+	}
+	alice.ok("DELETE", "/members/m-carol/sessions/"+tablet.uid, nil)
+	tablet.refused("GET", "/core/v4/users", nil, 401, 401)
+	carol.ok("GET", "/core/v4/users", nil)
 }

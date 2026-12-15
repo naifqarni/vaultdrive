@@ -198,6 +198,10 @@ func TestSignupAndPasswordChange(t *testing.T) {
 	}
 	g.refused("GET", "/core/v4/users/available?Name=BOB", nil, 409, 12106)
 	g.refused("POST", "/core/v4/users", J{"Username": "Bob", "Type": 1, "Auth": verifierFor(t, c, "x")}, 409, 12106)
+	// Another spelling of bob (key transparency's canonical form) is taken
+	// too, before bob has an address and after.
+	g.refused("GET", "/core/v4/users/available?Name=b.o-b", nil, 409, 12106)
+	g.refused("POST", "/core/v4/users", J{"Username": "b_ob", "Type": 1, "Auth": verifierFor(t, c, "x")}, 409, 12106)
 
 	if status, res := c.login("bob", "first password"); status != 200 {
 		t.Fatalf("login after sign-up: %v", res)

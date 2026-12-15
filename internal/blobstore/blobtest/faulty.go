@@ -33,6 +33,9 @@ type Faulty struct {
 	// Stuck makes Put and Open block, ignoring their context, until
 	// Unstick is called: a local disk that hangs.
 	stuck atomic.Pointer[chan struct{}]
+	// BeforePut, when set, is called with the key of every Put before it
+	// reaches the wrapped store; a test can hold a write there.
+	BeforePut atomic.Pointer[func(id string)]
 	// Puts counts the Put calls that reached the wrapped store.
 	Puts atomic.Int64
 }
@@ -78,6 +81,9 @@ func (f *Faulty) Put(ctx context.Context, id string, r io.Reader, size int64) er
 	}
 	if f.FailWrites.Load() {
 		return ErrInjected
+	}
+	if hook := f.BeforePut.Load(); hook != nil {
+		(*hook)(id)
 	}
 	f.Puts.Add(1)
 	return f.Store.Put(ctx, id, r, size)

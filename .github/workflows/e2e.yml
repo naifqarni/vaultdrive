@@ -13,6 +13,19 @@ name: Browser tests
 
 on:
   pull_request:
+    # Changes that cannot affect the browser tests: prose, deployment files
+    # (the installer has its own CI job) and repository settings.
+    paths-ignore:
+      - "**.md"
+      - "docs/**"
+      - "deploy/onprem/**"
+      - "deploy/helm/**"
+      - "deploy/monitoring/**"
+      - "Dockerfile*"
+      - ".dockerignore"
+      - ".github/dependabot.yml"
+      - ".github/pr-screenshots/**"
+      - "LICENSE*"
   push:
     branches: [main]
   schedule:
@@ -24,15 +37,51 @@ permissions:
 
 concurrency:
   group: e2e-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
   # Bump to throw away the cached client builds.
   CLIENT_CACHE_VERSION: v2
 
 jobs:
+  # Which shards this run needs (.github/ci/changes.sh): on a pull request,
+  # the ones its changes can affect, with "drive" as the smoke test for any
+  # server change; on main, the nightly and a manual run, all of them.
+  changes:
+    name: which browser tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      matrix: ${{ steps.m.outputs.matrix }}
+      any: ${{ steps.m.outputs.any }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - id: c
+        run: .github/ci/changes.sh
+      - id: m
+        env:
+          SHARDS: ${{ steps.c.outputs.e2e_shards }}
+        run: |
+          if [ "$SHARDS" = all ]; then
+            m=$(jq -c '{include: .}' .github/ci/e2e-shards.json)
+          else
+            for s in $SHARDS; do
+              jq -e --arg s "$s" 'any(.[]; .shard == $s)' .github/ci/e2e-shards.json >/dev/null ||
+                { echo "::error::changes.sh asked for shard $s, which e2e-shards.json does not have"; exit 1; }
+            done
+            m=$(jq -c --arg s "$SHARDS" '{include: [.[] | select(.shard as $x | $s | split(" ") | index($x))]}' .github/ci/e2e-shards.json)
+          fi
+          echo "matrix=$m" >> "$GITHUB_OUTPUT"
+          echo "any=$(jq -r '.include | length > 0' <<<"$m")" >> "$GITHUB_OUTPUT"
+          echo "shards: $(jq -r '[.include[].shard] | join(", ")' <<<"$m")" >> "$GITHUB_STEP_SUMMARY"
+
   clients:
     name: build web clients
+    needs: changes
+    if: needs.changes.outputs.any == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 150
     outputs:
@@ -78,6 +127,9 @@ jobs:
           # pkg.protontech.ch does not answer GitHub's runners; npmjs has the same
           # tarballs, as in web/build.sh (README, "Requirements").
           E2E_NO_PROTON_REGISTRY: "1"
+          # The key transparency spec's test authority (web/scripts/key-transparency.mjs).
+          # Never deployed: deploy/proxy/package.sh refuses such a build.
+          E2E_KT_TEST: "1"
         run: |
           npm install -g "pnpm@${{ steps.versions.outputs.pnpm }}"
           # Drive standalone (its own /login page), the Account app and Calendar.
@@ -99,6 +151,8 @@ jobs:
 
   docs-clients:
     name: build Docs web apps
+    needs: changes
+    if: needs.changes.outputs.any == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 120
     outputs:
@@ -147,24 +201,12 @@ jobs:
 
   browser:
     name: e2e ${{ matrix.shard }}
-    needs: [clients, docs-clients]
+    needs: [changes, clients, docs-clients]
     runs-on: ubuntu-latest
     timeout-minutes: 75
     strategy:
       fail-fast: false
-      matrix:
-        include:
-          # Each name is tests/<name>.spec.ts, run on its own fresh server;
-          # a+b runs b on the server a left behind.
-          - { shard: drive, specs: "drive-flows activity favorites search" }
-          - { shard: files, specs: "files-deep trash-links" }
-          - { shard: photos-office, specs: "photos office office-coedit office-isolation" }
-          - { shard: sharing, specs: "sharing contacts-teams shared-drives" }
-          - { shard: concurrency, specs: "concurrency" }
-          - { shard: organizations, specs: "multi-user+org-admin org-onboarding outside-sharing guests-orgs" }
-          - { shard: watermark-mail, specs: "watermark link-email-codes" }
-          - { shard: apps, specs: "arabic calendar docs-flows" }
-          - { shard: nextcloud, specs: "nextcloud-migration", nextcloud: true }
+      matrix: ${{ fromJSON(needs.changes.outputs.matrix) }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
@@ -194,11 +236,23 @@ jobs:
           path: |
             e2e/.cache/docs-WebClients/applications/docs/dist
             e2e/.cache/docs-WebClients/applications/docs-editor/dist
+      - name: Restore Playwright's system packages
+        id: debs
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: ~/.cache/playwright-debs
+          key: playwright-debs-${{ env.ImageOS }}-${{ hashFiles('e2e/package-lock.json') }}
       - name: Install Playwright and Chromium
         working-directory: e2e
-        run: |
-          npm ci
-          npx playwright install --with-deps chromium
+        run: ../.github/ci/playwright-install.sh
+      # Saved from main and the nightly only, by one job, so a pull request
+      # never writes a cache that other runs read.
+      - name: Save Playwright's system packages
+        if: github.event_name != 'pull_request' && steps.debs.outputs.cache-hit != 'true' && strategy.job-index == 0
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: ~/.cache/playwright-debs
+          key: playwright-debs-${{ env.ImageOS }}-${{ hashFiles('e2e/package-lock.json') }}
       - name: Start Nextcloud
         if: matrix.nextcloud
         run: |
@@ -210,8 +264,19 @@ jobs:
             sleep 2
           done
           curl -fsS http://127.0.0.1:8081/status.php
+      - name: Start Keycloak
+        if: matrix.keycloak
+        run: |
+          docker run -d --name keycloak -p 127.0.0.1:8180:8080 \
+            -e KC_BOOTSTRAP_ADMIN_USERNAME=admin -e KC_BOOTSTRAP_ADMIN_PASSWORD=admin \
+            quay.io/keycloak/keycloak:26.4 start-dev
+          # The service account the server's single sign-on uses (VAULTDRIVE_TEST_KEYCLOAK_*).
+          e2e/scripts/keycloak-setup.sh | sed 's/^export //' >> "$GITHUB_ENV"
       - name: Run ${{ matrix.specs }}
-        run: e2e/scripts/ci-run.sh ${{ matrix.specs }}
+        env:
+          SPECS: ${{ matrix.specs }}
+        # Word splitting on purpose: one argument per spec name.
+        run: e2e/scripts/ci-run.sh $SPECS
       - name: Summary
         if: always()
         run: |
@@ -268,11 +333,23 @@ jobs:
             e2e/.cache/WebClients/applications/drive/locales/ar_SA.json
             e2e/.cache/WebClients/applications/account/dist
             e2e/.cache/WebClients/applications/calendar/dist
+      - name: Restore Playwright's system packages
+        id: debs
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: ~/.cache/playwright-debs
+          key: playwright-debs-${{ env.ImageOS }}-${{ hashFiles('e2e/package-lock.json') }}
       - name: Install Playwright and Chromium
         working-directory: e2e
-        run: |
-          npm ci
-          npx playwright install --with-deps chromium
+        run: ../.github/ci/playwright-install.sh
+      # Saved from main and the nightly only, by one job, so a pull request
+      # never writes a cache that other runs read.
+      - name: Save Playwright's system packages
+        if: github.event_name != 'pull_request' && steps.debs.outputs.cache-hit != 'true' && strategy.job-index == 0
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: ~/.cache/playwright-debs
+          key: playwright-debs-${{ env.ImageOS }}-${{ hashFiles('e2e/package-lock.json') }}
       - run: e2e/scripts/ci-run.sh upload-speed
       - name: Summary
         if: always()

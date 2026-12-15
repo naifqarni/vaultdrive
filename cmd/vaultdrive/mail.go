@@ -58,7 +58,7 @@ func mailTest(args []string) error {
 	if m == nil {
 		return errors.New("mail-test: VAULTDRIVE_SMTP_HOST is not set")
 	}
-	brand := envString("VAULTDRIVE_BRAND_NAME", "vaultdrive")
+	brand := envString("VAULTDRIVE_BRAND_NAME", "FSS")
 	if err := m.Send(context.Background(), *to, brand+" test email",
 		"This is a test email from "+brand+". Mail delivery works.\n"); err != nil {
 		return err

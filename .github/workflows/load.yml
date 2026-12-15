@@ -2,13 +2,23 @@ name: Load test
 
 # tools/loadtest against an in-process server (docs/performance.md,
 # docs/architecture.md section 10). Pull requests get a short run at small
-# scale that fails on any failed request or a p99 far over the service levels;
-# main and the nightly schedule run the full mix on SQLite and on Postgres.
+# scale on SQLite, when Go code changes, that fails on any failed request or a
+# p99 far over the service levels (Postgres's SQL is checked by the CI
+# backends job); main and the nightly schedule run the full mix on SQLite and
+# on Postgres.
 # Every run keeps its report (text, JSON, Markdown and a CPU profile) as the
 # artifact loadtest-<database>.
 
 on:
   pull_request:
+    paths:
+      - "**.go"
+      - "go.mod"
+      - "go.sum"
+      - "internal/**"
+      - "cmd/**"
+      - "tools/**"
+      - ".github/workflows/load.yml"
   push:
     branches: [main]
   schedule:
@@ -27,7 +37,7 @@ permissions:
 
 concurrency:
   group: load-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   loadtest:
@@ -37,7 +47,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        db: [sqlite, postgres]
+        db: ${{ fromJSON(github.event_name == 'pull_request' && '["sqlite"]' || '["sqlite", "postgres"]') }}
     services:
       postgres:
         image: postgres:16
@@ -55,14 +65,20 @@ jobs:
           go-version-file: go.mod
       - name: Settings
         id: s
+        env:
+          EVENT: ${{ github.event_name }}
+          IN_CLIENTS: ${{ inputs.clients || '50' }}
+          IN_DURATION: ${{ inputs.duration || '60s' }}
+          DB_KIND: ${{ matrix.db }}
         run: |
-          if [ "${{ github.event_name }}" = pull_request ]; then
+          if [ "$EVENT" = pull_request ]; then
             clients=20 duration=20s
           else
-            clients="${{ inputs.clients || '50' }}" duration="${{ inputs.duration || '60s' }}"
+            clients="$IN_CLIENTS" duration="$IN_DURATION"
           fi
+          [[ "$clients" =~ ^[0-9]+$ && "$duration" =~ ^[0-9]+[smh]$ ]] || { echo "bad clients or duration"; exit 1; }
           db=""
-          if [ "${{ matrix.db }}" = postgres ]; then db='postgres://load:load@127.0.0.1:5432/load?sslmode=disable'; fi
+          if [ "$DB_KIND" = postgres ]; then db='postgres://load:load@127.0.0.1:5432/load?sslmode=disable'; fi
           echo "clients=$clients" >> "$GITHUB_OUTPUT"
           echo "duration=$duration" >> "$GITHUB_OUTPUT"
           echo "db=$db" >> "$GITHUB_OUTPUT"

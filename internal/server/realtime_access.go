@@ -5,6 +5,7 @@ import (
 	"errors"
 
 	"github.com/naifqarni/vaultdrive/internal/rts"
+	"github.com/naifqarni/vaultdrive/internal/store"
 )
 
 // Access of open realtime connections (Docs relay, office editor relay).
@@ -50,13 +51,52 @@ func (s *Server) fileAccessNow(userID, urlID, volumeID, linkID string) (perms in
 	return perms, perms != 0, nil
 }
 
-// docTokenAllowed keeps a Docs connection while its token's permissions
-// still hold.
-func (s *Server) docTokenAllowed(cl *rts.Claims) bool {
+// docsCheck reads again what a Docs real-time token was issued for: that
+// its session still exists and is the token's (docsSessionAlive) and what the
+// holder may do with the document now. The relay asks when a connection
+// opens, every RecheckInterval while it stays open, and before taking
+// updates or events (rts.Hub.Check). A database error is returned as an
+// error, so a busy database does not cut editors off for good.
+func (s *Server) docsCheck(cl *rts.Claims) (int, error) {
+	alive, err := s.docsSessionAlive(cl)
+	if err != nil {
+		return 0, err
+	}
+	if !alive {
+		return 0, rts.ErrRevoked
+	}
 	perms, ok, err := s.fileAccessNow(cl.UserID, cl.ShareURLID, cl.VolumeID, cl.LinkID)
 	if err != nil {
-		s.log.Warn("realtime access check", "err", err)
-		return true
+		return 0, err
 	}
-	return ok && perms&cl.Permissions == cl.Permissions
+	if !ok || perms&permRead != permRead {
+		return 0, rts.ErrRevoked
+	}
+	return perms, nil
+}
+
+// docsSessionAlive reports whether the session a token was issued to still
+// exists and is the one the token names: the user's own session (not signed
+// out, the user not suspended or deleted), or a public-link session for the
+// token's link that has not expired.
+func (s *Server) docsSessionAlive(cl *rts.Claims) (bool, error) {
+	if cl.SessionUID == "" {
+		return false, nil
+	}
+	q := s.st.SystemQ("live editing: re-check session")
+	if cl.ShareURLID == "" {
+		var n int
+		err := q.QueryRow(`SELECT COUNT(*) FROM sessions WHERE uid=? AND user_id=?`, cl.SessionUID, cl.UserID).Scan(&n)
+		return n > 0, err
+	}
+	var urlID string
+	var expires int64
+	err := q.QueryRow(`SELECT share_url_id, expires FROM public_sessions WHERE uid=?`, cl.SessionUID).Scan(&urlID, &expires)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return urlID == cl.ShareURLID && expires >= store.Now(), nil
 }

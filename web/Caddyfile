@@ -7,6 +7,7 @@
 #   drive.example.com        Drive, and the API for every client
 #   account.example.com      sign-in, sign-up, account settings
 #   calendar.example.com     Calendar
+#   verify.example.com       the email check the native apps open at sign-up
 #   docs.example.com         Docs
 #   docs-editor.example.com  the Docs editor, framed by Docs
 #   docs-rts.example.com     Docs' real-time relay (websocket)
@@ -107,7 +108,7 @@
 
 	# The API, for the web apps under /api and for the SDK, the CLI and the
 	# native apps at the root. Same list as deploy/Caddyfile.
-	@api path /api/* /internal-api/* /account/* /addresses /addresses/* /auth/* /calendar/* /challenge/* /contacts/* /core/* /data/* /docs/* /domains /domains/* /drive/* /feature/* /importer/* /keys/* /kt/* /logs/* /mail/* /members/* /oauth-token/* /payments/* /permissions/* /reports/* /scim/* /settings/* /storage/* /tests/* /users /users/* /v4/* /vpn/* /websockets /websockets/*
+	@api path /api/* /internal-api/* /account/* /addresses /addresses/* /auth/* /calendar/* /challenge/* /chat/* /contacts/* /core/* /data/* /docs/* /domains /domains/* /drive/* /feature/* /importer/* /keys/* /kt/* /logs/* /mail/* /members/* /oauth-token/* /payments/* /permissions/* /reports/* /scim/* /settings/* /storage/* /tests/* /users /users/* /v4/* /vpn/* /websockets /websockets/*
 
 	route {
 		handle @api {
@@ -208,6 +209,25 @@
 	}
 }
 
+# An organization's own Account address (account.acme.<domain>) whose
+# organization signs in through its identity provider: the sign-in page goes
+# straight to the provider, before the app loads. The server answers 204 where
+# there is no company sign-in, and the page is served as usual
+# (internal/server/sso.go, ssoOrgStart). /login?password=1, and a browser that
+# has used it (the vd-password cookie, web/scripts/org-signin.mjs), keep the
+# password page, for the organization's owner.
+(org_signin) {
+	@orgsignin {
+		method GET
+		path / /login
+		not query password=*
+		not header Cookie *vd-password=1*
+	}
+	forward_auth @orgsignin {$VAULTDRIVE_UPSTREAM:vaultdrive:8080} {
+		uri /api/auth/sso/org?direct=1
+	}
+}
+
 {$VAULTDRIVE_SCHEME:https}://account.{$VAULTDRIVE_APPS_DOMAIN} {
 	import site_tls
 	import account_site
@@ -236,6 +256,65 @@
 {$VAULTDRIVE_SCHEME:https}://calendar.{$VAULTDRIVE_APPS_DOMAIN} {
 	import site_tls
 	import calendar_site
+}
+
+# The human verification page (Proton's "verify" app), which the native apps open in a web view
+# when sign-up answers 9001 (internal/server/email_verify.go). Outside a native app it posts the
+# verified "address:code" token to its parent window, whatever its origin, so no page may frame
+# it (frame-ancestors 'none'). Its host forwards only the two routes it calls, and it may load
+# and contact nothing but its own host. The start token and the address can be in its URL:
+# no referrer. deploy/verify_test.go checks that both Caddyfiles carry the same snippet.
+(verify_headers) {
+	header {
+		Content-Security-Policy "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:; connect-src 'self'; manifest-src 'self'; object-src 'none'; base-uri 'self'; form-action 'none'; frame-ancestors 'none'"
+		X-Frame-Options "DENY"
+		Referrer-Policy "no-referrer"
+		X-Content-Type-Options "nosniff"
+		Cross-Origin-Resource-Policy "same-origin"
+		Permissions-Policy "camera=(), microphone=(), geolocation=(), payment=(), publickey-credentials-get=()"
+		Cross-Origin-Opener-Policy "same-origin"
+	}
+	# The page's address can carry the start token and the address: not kept by caches.
+	# This overrides the no-cache set for every page; hashed assets keep their caching.
+	@verify_nostore not path /assets/*
+	header @verify_nostore Cache-Control "no-store"
+}
+
+(verify_site) {
+	encode zstd gzip
+	import caching
+	import verify_headers
+	@sendcode {
+		method POST
+		path /api/core/v4/users/code
+	}
+	@checkcode {
+		method PUT
+		path /api/core/v4/users/check
+	}
+	@otherapi path /api /api/* /internal-api /internal-api/*
+	route {
+		handle @sendcode {
+			import api
+		}
+		handle @checkcode {
+			import api
+		}
+		respond @otherapi 404
+		root * /srv/apps/verify
+		handle /assets/* {
+			file_server
+		}
+		handle {
+			try_files {path} /index.html
+			file_server
+		}
+	}
+}
+
+{$VAULTDRIVE_SCHEME:https}://verify.{$VAULTDRIVE_APPS_DOMAIN} {
+	import site_tls
+	import verify_site
 }
 
 (docs_site) {
@@ -310,7 +389,10 @@
 	}
 	@account expression `{host}.startsWith("account.")`
 	handle @account {
-		import account_site
+		route {
+			import org_signin
+			import account_site
+		}
 	}
 	@calendar expression `{host}.startsWith("calendar.")`
 	handle @calendar {

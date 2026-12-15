@@ -101,11 +101,10 @@ func iocChallengePayload() J {
 	}
 }
 
+// iocSignedKeyList is the "no list" a client may send with a key change
+// (signed lists themselves are covered by signed_key_lists_test.go).
 func iocSignedKeyList() J {
-	return J{
-		"Data":      `[{"Fingerprint":"0000000000000000000000000000000000000000","SHA256Fingerprints":["0000000000000000000000000000000000000000000000000000000000000000"],"Primary":1,"Flags":3}]`,
-		"Signature": "-----BEGIN PGP SIGNATURE-----\nfake\n-----END PGP SIGNATURE-----",
-	}
+	return J{}
 }
 
 func iocCheckHeaders(t *testing.T, r iocResp) {

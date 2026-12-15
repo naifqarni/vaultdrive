@@ -83,7 +83,7 @@ func Verify(ctx context.Context, dir string, deep bool) (*Report, error) {
 }
 
 func checkBlock(d *blobstore.Dir, b block, deep bool) (bool, error) {
-	path := d.Path(b.id)
+	path := d.Path(b.key)
 	info, err := os.Stat(path)
 	if err != nil {
 		return false, err
@@ -106,14 +106,15 @@ func checkBlock(d *blobstore.Dir, b block, deep bool) (bool, error) {
 	return base64.StdEncoding.EncodeToString(h.Sum(nil)) == b.hash, nil
 }
 
-// referencedBlocks lists the block IDs the snapshot in dir needs.
+// referencedBlocks lists the stored blocks (storage keys, or IDs) the
+// snapshot in dir needs.
 func referencedBlocks(dir string, into map[string]bool) error {
 	db, err := openSnapshotDB(filepath.Join(dir, DBName))
 	if err != nil {
 		return err
 	}
 	defer db.Close()
-	rows, err := db.Query(`SELECT id FROM blocks WHERE uploaded=1`)
+	rows, err := db.Query(`SELECT ` + storageKeyColumn(db) + ` FROM blocks WHERE uploaded=1`)
 	if err != nil {
 		return err
 	}

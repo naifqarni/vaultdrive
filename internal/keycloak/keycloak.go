@@ -180,6 +180,13 @@ func (c *Client) doOnce(ctx context.Context, method, p string, hasBody bool, pay
 		return "", ErrNotFound
 	case res.StatusCode == http.StatusConflict:
 		return "", ErrConflict
+	case res.StatusCode == http.StatusRequestHeaderFieldsTooLarge:
+		// The master realm's admin role grows with every realm, and so
+		// does a token that lists roles: past about 130 realms it no longer
+		// fits in a request. Keycloak checks admin rights from its own
+		// records, so the token needs none.
+		return "", fmt.Errorf("keycloak: the service account's token (%d bytes) is too big for a request: "+
+			"remove the \"roles\" client scope from the %s client in the master realm (docs/admin.md, \"Our single sign-on\")", len(tok), c.ClientID)
 	case res.StatusCode == http.StatusUnauthorized:
 		c.mu.Lock()
 		c.token = ""
@@ -256,10 +263,42 @@ func (c *Client) CreateRealm(ctx context.Context, s RealmSpec) error {
 	}
 	// The token we hold may have no rights in the new realm yet.
 	c.forgetToken()
+	if err := c.OptionalNames(ctx, s.Name); err != nil {
+		return err
+	}
 	if s.TwoFactor {
 		return c.SetTwoFactor(ctx, s.Name, true)
 	}
 	return nil
+}
+
+// OptionalNames makes first and last names optional in a realm's user
+// profile. Keycloak requires both by default, so a person made without them
+// (a one-word name, or none, as the Users page and an operator often give)
+// would be stopped at their first sign-in by an "Update your profile" page
+// asking for names the server never asked for.
+func (c *Client) OptionalNames(ctx context.Context, realm string) error {
+	var profile map[string]any
+	if _, err := c.do(ctx, http.MethodGet, rp(realm, "users", "profile"), nil, &profile); err != nil {
+		return err
+	}
+	attrs, _ := profile["attributes"].([]any)
+	changed := false
+	for _, a := range attrs {
+		m, ok := a.(map[string]any)
+		if !ok {
+			continue
+		}
+		if n := m["name"]; (n == "firstName" || n == "lastName") && m["required"] != nil {
+			delete(m, "required")
+			changed = true
+		}
+	}
+	if !changed {
+		return nil
+	}
+	_, err := c.do(ctx, http.MethodPut, rp(realm, "users", "profile"), profile, nil)
+	return err
 }
 
 // SetTwoFactor makes setting up an authenticator app a default action for
@@ -284,6 +323,51 @@ func (c *Client) TwoFactor(ctx context.Context, realm string) (bool, error) {
 // DeleteRealm deletes a realm and every user in it.
 func (c *Client) DeleteRealm(ctx context.Context, realm string) error {
 	_, err := c.do(ctx, http.MethodDelete, rp(realm), nil, nil)
+	if errors.Is(err, ErrNotFound) {
+		return nil
+	}
+	return err
+}
+
+// RealmExists checks that a realm is there: nil, ErrNotFound, or the
+// failure to ask.
+func (c *Client) RealmExists(ctx context.Context, realm string) error {
+	var rep struct {
+		Realm string `json:"realm"`
+	}
+	if _, err := c.do(ctx, http.MethodGet, rp(realm), nil, &rep); err != nil {
+		return err
+	}
+	if rep.Realm != realm {
+		return ErrNotFound
+	}
+	return nil
+}
+
+// DeleteClient removes a client from a realm. A client that is already gone
+// is not an error.
+func (c *Client) DeleteClient(ctx context.Context, realm, clientID string) error {
+	id, err := c.clientUUID(ctx, realm, clientID)
+	if errors.Is(err, ErrNotFound) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	_, err = c.do(ctx, http.MethodDelete, rp(realm, "clients", id), nil, nil)
+	if errors.Is(err, ErrNotFound) {
+		return nil
+	}
+	return err
+}
+
+// DeleteClientByID removes the client with this ID (not client ID) from a
+// realm. Gone already, or an empty ID, is not an error.
+func (c *Client) DeleteClientByID(ctx context.Context, realm, id string) error {
+	if id == "" {
+		return nil
+	}
+	_, err := c.do(ctx, http.MethodDelete, rp(realm, "clients", id), nil, nil)
 	if errors.Is(err, ErrNotFound) {
 		return nil
 	}
@@ -350,10 +434,25 @@ func (c *Client) UpdateClient(ctx context.Context, realm string, s ClientSpec) e
 	if err != nil {
 		return err
 	}
+	return c.UpdateClientByID(ctx, realm, id, s)
+}
+
+// UpdateClientByID is UpdateClient for the client with this ID (not client
+// ID), so that no other client of that name is ever changed.
+func (c *Client) UpdateClientByID(ctx context.Context, realm, id string, s ClientSpec) error {
+	if id == "" {
+		return ErrNotFound
+	}
 	rep := s.rep()
 	rep["id"] = id
-	_, err = c.do(ctx, http.MethodPut, rp(realm, "clients", id), rep, nil)
+	_, err := c.do(ctx, http.MethodPut, rp(realm, "clients", id), rep, nil)
 	return err
+}
+
+// ClientUUID is the ID of the realm's client with this client ID, or
+// ErrNotFound.
+func (c *Client) ClientUUID(ctx context.Context, realm, clientID string) (string, error) {
+	return c.clientUUID(ctx, realm, clientID)
 }
 
 func (c *Client) clientUUID(ctx context.Context, realm, clientID string) (string, error) {
@@ -434,37 +533,6 @@ func (c *Client) ResetPassword(ctx context.Context, realm, userID, temporaryPass
 	return err
 }
 
-// realmAdminRoles are what a customer's administrator gets in their realm:
-// they manage its users and see its settings and sign-in events, and cannot
-// change its clients or delete it.
-var realmAdminRoles = []string{"manage-users", "view-users", "query-users", "query-groups", "view-realm", "view-events"}
-
-// GrantRealmAdmin gives a user the right to manage the realm's users in its
-// admin console.
-func (c *Client) GrantRealmAdmin(ctx context.Context, realm, userID string) error {
-	mgmt, err := c.clientUUID(ctx, realm, "realm-management")
-	if err != nil {
-		return err
-	}
-	var roles []map[string]any
-	if _, err := c.do(ctx, http.MethodGet, rp(realm, "clients", mgmt, "roles"), nil, &roles); err != nil {
-		return err
-	}
-	var grant []map[string]any
-	for _, r := range roles {
-		for _, want := range realmAdminRoles {
-			if r["name"] == want {
-				grant = append(grant, r)
-			}
-		}
-	}
-	if len(grant) == 0 {
-		return errors.New("keycloak: the realm has no realm-management roles")
-	}
-	_, err = c.do(ctx, http.MethodPost, rp(realm, "users", userID, "role-mappings", "clients", mgmt), grant, nil)
-	return err
-}
-
 // Users lists every user of the realm.
 func (c *Client) Users(ctx context.Context, realm string) ([]User, error) {
 	const page = 200
@@ -476,6 +544,74 @@ func (c *Client) Users(ctx context.Context, realm string) ([]User, error) {
 		}
 		all = append(all, list...)
 		if len(list) < page || len(all) > 1_000_000 {
+			return all, nil
+		}
+	}
+}
+
+// Group is a realm group.
+type Group struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
+}
+
+// TopGroup finds the realm's top-level group with exactly this name.
+// ErrNotFound when the realm has no such group.
+func (c *Client) TopGroup(ctx context.Context, realm, name string) (Group, error) {
+	var groups []Group
+	if _, err := c.do(ctx, http.MethodGet, rp(realm, "groups")+"?exact=true&briefRepresentation=true&search="+url.QueryEscape(name), nil, &groups); err != nil {
+		return Group{}, err
+	}
+	for _, g := range groups {
+		if g.Name == name && g.ID != "" {
+			return g, nil
+		}
+	}
+	return Group{}, ErrNotFound
+}
+
+// GroupMembers lists the direct members of the realm's top-level group with
+// exactly this name. ErrNotFound when the realm has no such group, so that a
+// caller can tell a missing group from an empty one.
+func (c *Client) GroupMembers(ctx context.Context, realm, group string) ([]User, error) {
+	g, err := c.TopGroup(ctx, realm, group)
+	if err != nil {
+		return nil, err
+	}
+	return c.Members(ctx, realm, g.ID)
+}
+
+// Members lists the direct members of the group with this ID.
+func (c *Client) Members(ctx context.Context, realm, groupID string) ([]User, error) {
+	const page = 200
+	var all []User
+	for first := 0; ; first += page {
+		var list []User
+		if _, err := c.do(ctx, http.MethodGet, fmt.Sprintf("%s?briefRepresentation=true&first=%d&max=%d", rp(realm, "groups", groupID, "members"), first, page), nil, &list); err != nil {
+			return nil, err
+		}
+		all = append(all, list...)
+		if len(list) < page || len(all) > 1_000_000 {
+			return all, nil
+		}
+	}
+}
+
+// SubGroups lists the direct subgroups of the group with this ID, at most
+// limit of them (Keycloak 23 or later).
+func (c *Client) SubGroups(ctx context.Context, realm, groupID string, limit int) ([]Group, error) {
+	const page = 100
+	var all []Group
+	for first := 0; ; first += page {
+		var list []Group
+		if _, err := c.do(ctx, http.MethodGet, fmt.Sprintf("%s?briefRepresentation=true&first=%d&max=%d", rp(realm, "groups", groupID, "children"), first, page), nil, &list); err != nil {
+			return nil, err
+		}
+		all = append(all, list...)
+		if len(all) > limit {
+			return nil, fmt.Errorf("keycloak: the group has more than %d subgroups", limit)
+		}
+		if len(list) < page {
 			return all, nil
 		}
 	}

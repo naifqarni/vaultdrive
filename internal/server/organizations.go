@@ -114,7 +114,29 @@ func (c *ctx) requireOrgAdminFor(perm string) (orgMembership, error) {
 	if !ok {
 		return m, errf(http.StatusForbidden, codeNotAllowed, "Your administrator role does not allow this")
 	}
+	// A permission that works through the organization key is refused to
+	// an administrator who has not been given it yet (such as one the
+	// realm just made): they could otherwise replace or delete members'
+	// keys without being able to read them.
+	if permNeedsOrgKey(perm) {
+		var state int
+		if err := c.s.st.DB.QueryRow(`SELECT org_key_state FROM org_members WHERE id=?`, m.memberID).Scan(&state); err != nil {
+			return m, err
+		}
+		if state == orgKeyMissing || state == orgKeyPending {
+			return m, errf(http.StatusForbidden, codeNotAllowed, "You need the organization key for this. An administrator who has it can grant it to you.")
+		}
+	}
 	return m, nil
+}
+
+func permNeedsOrgKey(perm string) bool {
+	for _, p := range permissionCatalog {
+		if p.name == perm {
+			return p.flags&permRequiresOrgKey != 0
+		}
+	}
+	return false
 }
 
 // memberGrants reports whether a member's roles grant perm; the Owner role
@@ -180,6 +202,7 @@ func (s *Server) organizationRoutes() {
 	s.orgLinkRoutes()
 	s.guestRoutes()
 	s.orgRoleRoutes()
+	s.orgDeviceApprovalRoutes()
 	s.memberRoutes()
 }
 
@@ -306,7 +329,9 @@ func (s *Server) organizationJSON(q querier, userID string) (J, error) {
 		"ID": m.id, "Name": name, "DisplayName": name, "PlanName": p.Name, "VPNPlanName": nil,
 		"TwoFactorRequired": twoFA, "TwoFactorGracePeriod": twoFAGrace, "Theme": nil, "ToMigrate": 0, "BrokenSKL": 0, "Email": nil,
 		"MaxDomains": planMaxDomains, "MaxAddresses": planMaxAddresses, "MaxCalendars": planMaxCalendars,
-		"MaxSpace": p.OrgMaxSpace, "MaxMembers": p.MaxMembers, "MaxAI": 0, "MaxVPN": planMaxVPN * p.MaxMembers,
+		"MaxSpace": p.OrgMaxSpace, "MaxMembers": p.MaxMembers, "MaxAI": 0,
+		// No VPN here: 0 keeps the Users page from listing VPN connections.
+		"MaxVPN":  0,
 		"MaxLumo": 0, "MaxMeet": 0, "MaxWallets": 0, "MaxSubWallets": 0, "MaxDedicatedIPs": 0,
 		"UsedDomains": 1, "UsedAddresses": addresses, "UsedCalendars": 0, "UsedSpace": used, "UsedMembers": members,
 		"UsedAI": 0, "UsedLumo": 0, "UsedMeet": 0, "UsedVPN": 0, "AssignedSpace": assigned,

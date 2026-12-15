@@ -301,7 +301,11 @@ test('viewer finds it in Shared with me, previews and downloads', async () => {
     await row(page, file).dblclick();
     await expect(page.getByText(fileBody.trim()).first()).toBeVisible({ timeout: 30_000 });
     await shot(bob, '03-preview');
-    await page.keyboard.press('Escape');
+    // The preview's own close button: Escape could land before the preview took focus and
+    // leave it open over the list.
+    const preview = page.getByTestId('file-preview');
+    await preview.getByTestId('preview:button:close').click();
+    await expect(preview).toBeHidden();
     await closeDialogs(page);
 
     // Download.
@@ -390,7 +394,7 @@ test('owner sees the editor changes', async () => {
     await shot(alice, '07-sees-changes');
 
     // Activity, newest first, names what the colleague did.
-    await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Activity' }).click();
+    await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Activity' }).first().click();
     const entries = page.getByTestId('activity-entry');
     await expect(entries.first()).toBeVisible({ timeout: 30_000 });
     await expect(entries.filter({ hasText: `from-bob-${run}.txt` }).first()).toBeVisible({ timeout: 30_000 });

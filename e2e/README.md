@@ -44,6 +44,11 @@ browser sees a single origin: no CORS, and cookies work over plain http.
   which is only on Proton's registry, is replaced by the drop-in in
   [`packages/proton-foundation-search`](packages/proton-foundation-search/README.md). Search
   keeps working, in the browser.
+- Network access to `www.gstatic.com` for a current CT log list (key transparency,
+  `web/scripts/key-transparency.mjs`). Without it the build fails once the pinned list is over
+  30 days old; `KT_ALLOW_OLD_CT_LIST=1` lets it through. `E2E_KT_TEST=1` makes the test build
+  for `ci-run.sh key-transparency` (as CI does), which also lets an old list through; never
+  deploy that build.
 - The server under test, running, with one existing account.
 
 ## Run it
@@ -152,6 +157,22 @@ VAULTDRIVE_DOMAIN=example.test E2E_DATA=/tmp/caldata scripts/start-server.sh
 E2E_DATA=/tmp/caldata scripts/sharing-users.sh       # bob and carol, in alice's organization
 API_TARGET=http://127.0.0.1:8080 E2E_USERNAME=alice E2E_PASSWORD='correct horse battery' \
 E2E_SHARE_MEMBER=bob npx playwright test tests/calendar-collab.spec.ts --reporter=list
+```
+
+`tests/operator-console.spec.ts` is the operator console on the admin port: the first operator
+sets up their account with the shared admin token, a password and an authenticator code; an
+operator sets a user's quota, suspends them (Drive refuses their sign-in) and lifts it; creates
+an organization with a web address and, when the server has our single sign-on, its realm in
+Keycloak (checked in Keycloak, synced, deleted); sets the organization's watermark; deletes it;
+and finds it all in the operator log. CI runs it with a Keycloak container
+(`scripts/keycloak-setup.sh` prepares one; the same script serves the Go tests that need a real
+Keycloak, `go test -run Keycloak ./internal/keycloak/ ./internal/server/`):
+
+```sh
+docker run -d -p 127.0.0.1:8180:8080 -e KC_BOOTSTRAP_ADMIN_USERNAME=admin \
+    -e KC_BOOTSTRAP_ADMIN_PASSWORD=admin quay.io/keycloak/keycloak:26.4 start-dev
+eval "$(scripts/keycloak-setup.sh)"
+scripts/ci-run.sh operator-console
 ```
 
 `tests/calendar-feeds.spec.ts` is Calendar to and from outside the server, with one user: A

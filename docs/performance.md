@@ -28,7 +28,7 @@ about every 30 seconds.
 | `signin` | SRP sign-in on a fresh session (`auth/info`, `auth`), then sign-out |
 | `blocks` | a file of `-file-mib` MiB (16): draft, upload links, its 4 MiB blocks five at a time, commit; then its block list and blocks, five at a time; then trash and delete |
 | `share` | a folder shared with the next client: share, invite, the invitee lists and accepts, lists what is shared with them; unshare |
-| `chat` | `POST /drive/v2/chat/session` |
+| `chat` | `POST /chat/v1/session` |
 | `office` | groups of `-room-size` (5) editors on one file each, over the co-edit relay's websocket, each sending `-office-rate` (2) edits a second; every delivery is timed from the sender's clock, and the first editor saves every 100 edits |
 | `active` | people at a human pace (below) |
 

@@ -18,21 +18,25 @@ import (
 	"github.com/naifqarni/vaultdrive/internal/store"
 )
 
-// vaultdrive Chat (deploy/chat, docs/chat.md) keeps its end-to-end encryption
+// Conversations, the chat app (deploy/chat, docs/chat.md), is not part of
+// Drive: it runs at its own address and asks the account's web app for what
+// it needs through one connector page (web/chat/ChatConnect.tsx), which calls
+// these routes as the signed-in person. Hence their own prefix, /chat/v1.
+//
+// Chat keeps its end-to-end encryption
 // behind one Matrix recovery key. The browser encrypts that key to the user's
 // primary user key and keeps the result here, so the person never handles a
 // second recovery phrase: unlocking Drive unlocks chat. The server sees only
 // an armored OpenPGP message and the Matrix key ID it belongs to.
 //
-//	GET    /drive/v2/chat/config     {ChatURL: "https://chat.example.com" | null}
-//	GET    /drive/v2/chat/recovery   {Recovery: {KeyID, Blob, UpdateTime} | null}
-//	PUT    /drive/v2/chat/recovery   {KeyID, Blob, ReplaceKeyID?}
-//	DELETE /drive/v2/chat/recovery
+//	GET    /chat/v1/config     {ChatURL: "https://chat.example.com" | null}
+//	GET    /chat/v1/recovery   {Recovery: {KeyID, Blob, UpdateTime} | null}
+//	PUT    /chat/v1/recovery   {KeyID, Blob, ReplaceKeyID?}
+//	DELETE /chat/v1/recovery
 //
-// Chat signs people in with their Drive session, not a second password:
+// Chat signs people in with their account's session, not a second password:
 //
-//	POST   /drive/v2/chat/session    {Token, Localpart, DisplayName, ExpiresIn}
-//	POST   /drive/v2/chat/people     {Email} -> {UserID, Name}: start a chat from Contacts
+//	POST   /chat/v1/session    {Token, Localpart, DisplayName, ExpiresIn}
 //
 // Token is a JWT (HS256, Config.ChatSecret) that Synapse's jwt_config
 // accepts for one minute as an org.matrix.login.jwt login. Its subject is the
@@ -56,90 +60,11 @@ const (
 )
 
 func (s *Server) chatRoutes() {
-	s.handle("GET /drive/v2/chat/config", true, s.getChatConfig)
-	s.handle("GET /drive/v2/chat/recovery", true, s.getChatRecovery)
-	s.handle("PUT /drive/v2/chat/recovery", true, s.putChatRecovery)
-	s.handle("DELETE /drive/v2/chat/recovery", true, s.deleteChatRecovery)
-	s.handle("POST /drive/v2/chat/session", true, s.postChatSession)
-	s.handle("POST /drive/v2/chat/people", true, s.postChatPerson)
-}
-
-// postChatPerson finds the chat account of someone in the caller's Contacts
-// (a member of their organization or a linked one, or a personal contact who
-// has a Drive account the caller's organization may share with), making it
-// if needed, so Contacts can start a chat with them. Anyone else is "not
-// found": the route does not reveal who has an account.
-//
-//	POST /drive/v2/chat/people {Email}  ->  {UserID, Name}
-func (s *Server) postChatPerson(c *ctx) (J, error) {
-	if s.cfg.ChatServerName == "" {
-		return nil, errChatOff
-	}
-	if err := c.notGuest(); err != nil {
-		return nil, err
-	}
-	var req struct{ Email string }
-	if err := c.body(&req); err != nil {
-		return nil, err
-	}
-	email := strings.TrimSpace(req.Email)
-	if email == "" || len(email) > 320 {
-		return nil, errBadInput
-	}
-	var personID string
-	if list, err := orgContacts(s.st.DB, c.userID, email); err != nil {
-		return nil, err
-	} else if len(list) > 0 {
-		personID = list[0].UserID
-	} else {
-		err := s.st.DB.QueryRowContext(c.Context(), `SELECT a.user_id FROM contact_emails ce
-			JOIN addresses a ON a.email=ce.email COLLATE NOCASE
-			JOIN users u ON u.id=a.user_id AND u.suspended=0
-			WHERE ce.user_id=? AND ce.email=? COLLATE NOCASE LIMIT 1`, c.userID, email).Scan(&personID)
-		if err != nil && !errors.Is(err, sql.ErrNoRows) {
-			return nil, err
-		}
-		// A personal contact is only an address the caller typed in: it
-		// reaches no further than a Drive invitation would (org_links.go),
-		// or adding any address to Contacts would tell who has an account
-		// and make a chat account for people of another organization.
-		if personID != "" {
-			reach, err := s.userReachable(s.st.DB, c.tenantID, personID)
-			if err != nil {
-				return nil, err
-			}
-			if !reach {
-				personID = ""
-			}
-		}
-	}
-	var login string
-	if personID != "" {
-		if err := s.st.DB.QueryRowContext(c.Context(), `SELECT name FROM users WHERE id=?`, personID).Scan(&login); err != nil {
-			return nil, err
-		}
-	}
-	if personID == "" || personID == c.userID || strings.HasPrefix(login, guestPrefix) {
-		return nil, errf(http.StatusUnprocessableEntity, codeNotExists, "This person is not on Drive yet")
-	}
-	name, err := s.chatName(c.Context(), personID)
-	if err != nil {
-		return nil, err
-	}
-	m := chatMember{localpart: chatLocalpart(login), name: name}
-	// Only the chat account that is theirs (chatClaim).
-	if ok, err := s.chatClaim(c.Context(), personID, m.localpart); err != nil {
-		return nil, err
-	} else if !ok {
-		return nil, errf(http.StatusUnprocessableEntity, codeNotExists, "This person is not on Drive yet")
-	}
-	if a := s.chatAdmin(); a != nil {
-		if err := a.ensureUser(c.Context(), m); err != nil {
-			s.log.Warn("chat: account not made", "err", err)
-			return nil, errf(http.StatusBadGateway, codeNotAllowed, "Conversations is not reachable right now")
-		}
-	}
-	return J{"UserID": "@" + m.localpart + ":" + s.cfg.ChatServerName, "Name": name}, nil
+	s.handle("GET /chat/v1/config", true, s.getChatConfig)
+	s.handle("GET /chat/v1/recovery", true, s.getChatRecovery)
+	s.handle("PUT /chat/v1/recovery", true, s.putChatRecovery)
+	s.handle("DELETE /chat/v1/recovery", true, s.deleteChatRecovery)
+	s.handle("POST /chat/v1/session", true, s.postChatSession)
 }
 
 const (
@@ -315,8 +240,8 @@ func signChatToken(secret, sub, name string, now time.Time) (string, error) {
 }
 
 // ChatOrigin checks the configured address of vaultdrive Chat
-// (Config.ChatURL) and returns its origin, scheme://host[:port]: Drive frames
-// chat from it and talks to no other origin. It must be https, or http on a
+// (Config.ChatURL) and returns its origin, scheme://host[:port]: Drive's chat
+// connector answers it and no other origin. It must be https, or http on a
 // loopback host for local testing, with no path, query, fragment or user.
 // An empty address means chat is not set up and gives "".
 func ChatOrigin(raw string) (string, error) {
@@ -351,8 +276,8 @@ func isLoopbackHost(h string) bool {
 	return ip != nil && ip.IsLoopback()
 }
 
-// getChatConfig tells Drive where chat is. Only this configured origin is
-// framed and given the key; Drive never derives one from its own host name.
+// getChatConfig tells Drive where the chat app is. Drive's connector answers
+// only this configured origin; Drive never derives one from its own host name.
 func (s *Server) getChatConfig(c *ctx) (J, error) {
 	// The server refuses to start with an invalid one (main.go), so an
 	// error here only means chat is not set up.

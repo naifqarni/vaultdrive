@@ -7,8 +7,10 @@ FUZZTIME ?= 30s
 FUZZPKGS ?= ./internal/server ./internal/rts ./internal/calrecur
 GOLANGCI_LINT ?= golangci-lint
 
+# The server package alone takes close to go test's default 10 minutes on a
+# CI runner, so the limit is raised here, as for the targets below.
 test:
-	go test ./...
+	go test -timeout 20m ./...
 
 # Run the contract tests on other storage backends: Postgres when
 # VAULTDRIVE_TEST_POSTGRES is a postgres:// URL, and S3 when VAULTDRIVE_TEST_S3
@@ -24,7 +26,7 @@ test-backends:
 # regenerate docs/inventory/coverage.md and the table in README.md.
 coverage:
 	rm -f docs/inventory/tested.txt
-	VAULTDRIVE_RECORD_ROUTES=$(CURDIR)/docs/inventory/tested.txt go test -count=1 ./internal/server/
+	VAULTDRIVE_RECORD_ROUTES=$(CURDIR)/docs/inventory/tested.txt go test -count=1 -timeout 20m ./internal/server/
 	sort -u -o docs/inventory/tested.txt docs/inventory/tested.txt
 	go run ./tools/coverage
 
@@ -36,7 +38,7 @@ coverage:
 # every transaction (runs it twice, the first time rolled back), which fails
 # a transaction function that is not safe to retry (docs/storage.md).
 test-one-conn:
-	GOTRACEBACK=all VAULTDRIVE_TEST_ONE_CONN=1 VAULTDRIVE_TEST_TX_REPLAY=1 go test -count=1 ./internal/server/
+	GOTRACEBACK=all VAULTDRIVE_TEST_ONE_CONN=1 VAULTDRIVE_TEST_TX_REPLAY=1 go test -count=1 -timeout 20m ./internal/server/
 
 lint:
 	$(GOLANGCI_LINT) run ./...
@@ -52,9 +54,11 @@ race-pr:
 	go test -race -count=1 $$(go list ./... | grep -v '/internal/server$$')
 	go test -race -count=1 -run 'Concurren|TestGCCustomTTLAndRun|^Fuzz' ./internal/server/
 
-# Statement coverage per package, failing below COVER_MIN.
+# Statement coverage per package, failing below COVER_MIN. Coverage makes the
+# server package take about 560 of go test's default 600 seconds on CI, so
+# the limit is raised here.
 cover:
-	go test -count=1 -skip '^Fuzz' -coverpkg=./cmd/...,./internal/... -coverprofile=cover.out \
+	go test -count=1 -timeout 30m -skip '^Fuzz' -coverpkg=./cmd/...,./internal/... -coverprofile=cover.out \
 		$$(go list -f '{{if or .TestGoFiles .XTestGoFiles}}{{.ImportPath}}{{end}}' ./...)
 	go run ./tools/covercheck -profile cover.out -min $(COVER_MIN)
 

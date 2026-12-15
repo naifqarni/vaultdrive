@@ -659,6 +659,12 @@ func (s *Server) getAddresses(c *ctx) (J, error) {
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
+	rows.Close()
+	for _, a := range out {
+		if a["SignedKeyList"], err = latestSKL(s.st.DB, a["ID"].(string)); err != nil {
+			return nil, err
+		}
+	}
 	// Addresses on the server's domain belong to the organization's domain
 	// (GET /domains). Other addresses are a user's own email, such as a work
 	// address (memberEmail): external addresses, as Proton calls them. The
@@ -742,8 +748,13 @@ func (s *Server) getPublicKeys(c *ctx) (J, error) {
 	if len(keys) == 0 {
 		return nil, errf(http.StatusUnprocessableEntity, 33102, "This address does not exist")
 	}
+	rows.Close()
+	skl, err := latestSKL(s.st.DB, addrID)
+	if err != nil {
+		return nil, err
+	}
 	return J{
-		"Address":  J{"Keys": keys, "SignedKeyList": nil},
+		"Address":  J{"Keys": keys, "SignedKeyList": skl},
 		"CatchAll": nil, "Unverified": nil, "Warnings": []string{}, "ProtonMX": true, "IsProton": 1,
 	}, nil
 }

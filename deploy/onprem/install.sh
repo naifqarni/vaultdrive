@@ -189,7 +189,7 @@ if [ -z "$running" ]; then
 	done
 fi
 
-hosts="drive account calendar docs docs-editor docs-rts office drive-api account-api calendar-api docs-api"
+hosts="drive account calendar verify docs docs-editor docs-rts office drive-api account-api calendar-api docs-api"
 if command -v getent >/dev/null; then
 	missing=""
 	for h in $hosts; do

@@ -15,6 +15,13 @@ else
     oidc='/@OIDC_BEGIN@/,/@OIDC_END@/d'
 fi
 CHAT_URL=${CHAT_URL:-https://$CHAT_HOST}
+# Where Synapse asks Drive who may reach whom (synapse/modules/vaultdrive_reach.py):
+# Drive's address as the synapse container sees it, its public one by default.
+DRIVE_INTERNAL_URL=${DRIVE_INTERNAL_URL:-${DRIVE_URL:?set DRIVE_URL, e.g. https://drive.example.com}}
+# The token Synapse shows Drive for that: derived from the chat secret, as
+# ChatReachToken does in internal/server/chat_reach.go.
+CHAT_REACH_TOKEN=$(printf '%s' vaultdrive-chat-reach | openssl dgst -sha256 -hmac "$CHAT_JWT_SECRET" -r | cut -d' ' -f1)
+[ ${#CHAT_REACH_TOKEN} -eq 64 ] || { echo "render.sh: openssl could not derive the reach token" >&2; exit 1; }
 mkdir -p "$(dirname "$out")"
 # Values go through a file-safe escape: & | and \ are literal in sed replacements.
 esc() { printf '%s' "$1" | sed -e 's/[\\&|]/\\&/g'; }
@@ -28,6 +35,8 @@ sed -e "s|@CHAT_HOST@|$(esc "$CHAT_HOST")|g" \
     -e "s|@MACAROON_SECRET@|$(esc "$MACAROON_SECRET")|g" \
     -e "s|@FORM_SECRET@|$(esc "$FORM_SECRET")|g" \
     -e "s|@CHAT_JWT_SECRET@|$(esc "$CHAT_JWT_SECRET")|g" \
+    -e "s|@DRIVE_INTERNAL_URL@|$(esc "$DRIVE_INTERNAL_URL")|g" \
+    -e "s|@CHAT_REACH_TOKEN@|$CHAT_REACH_TOKEN|g" \
     -e "$oidc" \
     -e "s|@OIDC_ISSUER@|$(esc "${OIDC_ISSUER:-}")|g" \
     -e "s|@OIDC_CLIENT_ID@|$(esc "${OIDC_CLIENT_ID:-vaultdrive-chat}")|g" \
