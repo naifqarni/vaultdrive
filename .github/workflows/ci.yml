@@ -21,10 +21,12 @@ permissions:
 # A new push cancels the older run of the same branch, on main too: main runs
 # every suite, and checking each merge in full would hold runners that open
 # pull requests are waiting for, so the newest commit is the one checked.
-# The nightly has its own group and is never cancelled by a push.
+# Release branches, manual runs and the nightly each have their own group
+# and are never cancelled; the nightly is the backstop for a failure in a
+# main run that a later push cancelled.
 concurrency:
-  group: ci-${{ github.ref }}-${{ github.event_name == 'schedule' && 'nightly' || 'push' }}
-  cancel-in-progress: ${{ github.event_name != 'schedule' }}
+  group: ci-${{ github.ref }}-${{ github.event_name }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/main') }}
 
 jobs:
   changes:
