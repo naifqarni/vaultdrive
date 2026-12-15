@@ -136,7 +136,7 @@ test('sign-in: no version, no dead links, no QR code, two languages', async ({ p
     await expect(page.getByText('Forgot password?')).toBeVisible();
     await expect(page.getByText('Sign in with QR code')).toHaveCount(0);
     await page.keyboard.press('Escape');
-    await page.locator('header').getByText('English').click();
+    await page.getByTestId('language-dropdown').click();
     const menu = page.locator('.dropdown-content');
     await expect(menu.getByRole('button', { name: 'English' })).toBeVisible();
     await expect(menu.getByRole('button', { name: 'عربي' })).toBeVisible();
@@ -176,4 +176,15 @@ test('the email code goes to the address on the form', async ({ page }) => {
     await expect(page.getByRole('checkbox', { name: /I understand that if I lose my recovery phrase/ })).toBeVisible({
         timeout: 60_000,
     });
+});
+
+test('phone: the language button is the globe alone', async ({ browser }) => {
+    const page = await (await browser.newContext({ viewport: { width: 375, height: 812 } })).newPage();
+    await page.goto(`${accountURL}/login`);
+    await expect(page.locator('#username')).toBeVisible({ timeout: 60_000 });
+    const button = page.getByTestId('language-dropdown');
+    await expect(button.locator('svg').first()).toBeVisible();
+    await expect(button.locator('span[lang]')).toBeHidden();
+    await page.screenshot({ path: `${shots}/phone-signin.png` });
+    await page.context().close();
 });

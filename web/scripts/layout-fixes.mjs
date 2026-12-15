@@ -47,4 +47,20 @@ patch(
     'size cell ellipsis'
 );
 
+// The language button on the sign-in and sign-up pages: on a phone the globe was hidden and the
+// language name cut to its first letter ("E") beside the logo. Phones show the globe alone (it
+// carries the language's name for screen readers); wider screens the globe and the name.
+patch(
+    'applications/account/src/app/public-app/layout/LanguageSelect.tsx',
+    `<IcGlobe className="mr-2 shrink-0 hidden sm:inline-block" />`,
+    `<IcGlobe className="sm:mr-2 shrink-0" alt={LOCALES[localeCode]} />`,
+    'language button globe on phones'
+);
+patch(
+    'applications/account/src/app/public-app/layout/LanguageSelect.tsx',
+    `<span className="text-ellipsis" lang={getLanguageCode(localeCode)}>`,
+    `<span className={clsx('text-ellipsis', globe && 'hidden sm:inline')} lang={getLanguageCode(localeCode)}>`,
+    'language button name on phones'
+);
+
 console.log(`layout-fixes: ${applied} patches applied`);
