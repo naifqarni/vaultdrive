@@ -97,7 +97,7 @@ func (s *Server) collectStats(ctx context.Context, now time.Time) (Stats, error)
 		{&st.StorageQuotaBytes, `SELECT COALESCE(SUM(max_space),0) FROM users`, nil},
 		{&st.PublicLinks, `SELECT COUNT(*) FROM share_urls`, nil},
 	} {
-		if err := s.st.DB.QueryRowContext(ctx, q.sql, q.arg...).Scan(q.dst); err != nil {
+		if err := s.st.SystemQ("server metrics").QueryRowContext(ctx, q.sql, q.arg...).Scan(q.dst); err != nil {
 			return Stats{}, fmt.Errorf("stats: %s: %w", q.sql, err)
 		}
 	}

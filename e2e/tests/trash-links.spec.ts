@@ -106,7 +106,7 @@ const selectMany = async (page: Page, names: string[]) => {
 };
 
 const goToTrash = async (page: Page) => {
-    await page.getByRole('link', { name: 'Trash' }).click();
+    await page.getByRole('link', { name: /^(Trash|Deleted files)$/ }).click();
     await expect(page).toHaveURL(/\/trash/);
 };
 
@@ -334,7 +334,8 @@ test.describe.serial('trash', () => {
         await expect(row(page, many[0])).toBeVisible();
         await page.getByTestId('empty-trash').click();
         await page.getByRole('dialog').getByRole('button', { name: 'Empty trash', exact: true }).click();
-        await expect(page.getByText('All items deleted permanently from trash')).toBeVisible();
+        // The toast and its screen-reader copy (aria-live) both carry the text.
+        await expect(page.getByText('All items deleted permanently from trash').first()).toBeVisible();
         await expect(page.getByTestId('drive-explorer-row')).toHaveCount(0);
         await page.reload();
         await expect(row(page, many[0])).toBeHidden();

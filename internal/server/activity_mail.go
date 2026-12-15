@@ -75,7 +75,7 @@ func (s *Server) SendActivityEmails(ctx context.Context) (int, error) {
 		user   string
 		mailed int64
 	}
-	rows, err := s.st.DB.QueryContext(ctx, `SELECT user_id, mailed_id FROM activity_settings WHERE email_on=1`)
+	rows, err := s.st.SystemQ("activity emails").QueryContext(ctx, `SELECT user_id, mailed_id FROM activity_settings WHERE email_on=1`)
 	if err != nil {
 		return 0, err
 	}
@@ -116,7 +116,7 @@ func (s *Server) sendActivityEmail(ctx context.Context, userID string, mailed in
 	if err != nil || addr == "" {
 		return false, err
 	}
-	st, err := loadActivitySettings(s.st.DB, userID)
+	st, err := loadActivitySettings(s.st.SystemQ("activity emails"), userID)
 	if err != nil {
 		return false, err
 	}
@@ -129,7 +129,7 @@ func (s *Server) sendActivityEmail(ctx context.Context, userID string, mailed in
 		return false, nil // not due yet
 	}
 	// Claim the entries; another instance that got here first wins.
-	res, err := s.st.DB.ExecContext(ctx, `UPDATE activity_settings SET mailed_id=?, mailed_at=? WHERE user_id=? AND mailed_id=?`,
+	res, err := s.st.SystemQ("activity emails").ExecContext(ctx, `UPDATE activity_settings SET mailed_id=?, mailed_at=? WHERE user_id=? AND mailed_id=?`,
 		last, now, userID, mailed)
 	if err != nil {
 		return false, err
@@ -225,7 +225,7 @@ func (s *Server) activityEmail(reader string, entries []activityRow, more bool) 
 		b.WriteString("- and more\n")
 	}
 	b.WriteString("\nFile and folder names are end-to-end encrypted, so they are not in this email. See them in the app:\n\n")
-	if base := strings.TrimRight(s.cfg.PublicURL, "/"); base != "" {
+	if base := s.userSiteURL(context.Background(), reader); base != "" {
 		fmt.Fprintf(&b, "%s/activity\n\n", appURLFrom(base, "drive"))
 	}
 	fmt.Fprintf(&b, "You receive this because you turned on activity emails. Change or turn them off on the Activity page, under Settings.\n")
@@ -251,7 +251,10 @@ func activityName(a J) string {
 	return "A deleted account"
 }
 
-// appURLFrom is the address of a sibling web app of base (see ctx.appURL).
+// appURLFrom is the address of a sibling web app of base: its host with the
+// first label replaced, the way the apps find each other
+// (drive.example.com -> account.example.com). A host with fewer than three
+// labels is kept as it is.
 func appURLFrom(base, app string) string {
 	u, err := url.Parse(base)
 	if err != nil {

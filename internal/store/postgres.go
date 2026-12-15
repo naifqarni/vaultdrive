@@ -46,6 +46,10 @@ func OpenPostgres(dsn string) (*Store, error) {
 		s.Close()
 		return nil, err
 	}
+	if err := s.enableRLS(context.Background()); err != nil {
+		s.Close()
+		return nil, err
+	}
 	return s, nil
 }
 
@@ -71,13 +75,21 @@ func OpenPostgresReadOnly(dsn string) (*Store, error) {
 	if err != nil {
 		return nil, fmt.Errorf("postgres: %w", err)
 	}
-	db := sql.OpenDB(&pgConnector{inner: stdlib.GetConnector(*cfg)})
+	rls := &rlsConfig{}
+	db := sql.OpenDB(&guardConnector{inner: &pgConnector{inner: stdlib.GetConnector(*cfg)}, pg: rls})
 	db.SetMaxOpenConns(16)
+	// Keep every connection open between queries. database/sql keeps only two
+	// idle by default, so under load nearly every query closed a connection
+	// and opened a new one (on Postgres a new backend process, a TLS and
+	// authentication handshake, and an empty statement cache), which capped
+	// throughput (docs/performance.md, "What the load test
+	// found and fixed").
+	db.SetMaxIdleConns(16)
 	if err := db.Ping(); err != nil {
 		db.Close()
 		return nil, fmt.Errorf("postgres: %w", err)
 	}
-	return &Store{DB: db, Dialect: "postgres"}, nil
+	return &Store{DB: db, Dialect: "postgres", rls: rls}, nil
 }
 
 // pgSchema translates schema SQL (a migration) from SQLite's dialect:
@@ -87,7 +99,8 @@ func OpenPostgresReadOnly(dsn string) (*Store, error) {
 //     PRIMARY KEY AUTOINCREMENT an identity column;
 //   - BLOB becomes BYTEA;
 //   - CREATE TRIGGER ... BEGIN ... END becomes a PL/pgSQL function and a
-//     row trigger that runs it (see pgTriggers);
+//     row trigger that runs it (see pgTriggers), and a SELECT RAISE(ABORT,
+//     'message') in its body a RAISE EXCEPTION;
 //   - COLLATE NOCASE refers to a case-insensitive ICU collation of the same
 //     name, created first in the current schema.
 func pgSchema(s string) string {
@@ -116,6 +129,9 @@ var (
 	reTablePK = regexp.MustCompile(`(?i)\bPRIMARY\s+KEY\s*\(([^)]*)\)`)
 )
 
+// reRaise is SQLite's way for a trigger to refuse the statement that fired it.
+var reRaise = regexp.MustCompile(`(?is)SELECT\s+RAISE\s*\(\s*ABORT\s*,\s*'([^']*)'\s*\)\s*;`)
+
 var reTrigger = regexp.MustCompile(`(?is)CREATE\s+TRIGGER\s+IF\s+NOT\s+EXISTS\s+(\w+)\s+(AFTER|BEFORE)\s+(.*?)\s+ON\s+(\w+)(?:\s+FOR\s+EACH\s+ROW)?(?:\s+WHEN\s+(.*?))?\s+BEGIN\b(.*?)\bEND\s*;`)
 
 // pgTriggers rewrites SQLite triggers. SQLite puts the body inline; Postgres
@@ -126,6 +142,7 @@ func pgTriggers(s string) string {
 	return reTrigger.ReplaceAllStringFunc(s, func(m string) string {
 		p := reTrigger.FindStringSubmatch(m)
 		name, when, event, table, cond, body := p[1], p[2], p[3], p[4], strings.TrimSpace(p[5]), strings.TrimSpace(p[6])
+		body = reRaise.ReplaceAllString(body, "RAISE EXCEPTION '$1';")
 		ret := "NULL"
 		if strings.EqualFold(when, "BEFORE") {
 			ret = "COALESCE(NEW, OLD)"

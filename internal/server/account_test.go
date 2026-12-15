@@ -198,6 +198,10 @@ func TestSignupAndPasswordChange(t *testing.T) {
 	}
 	g.refused("GET", "/core/v4/users/available?Name=BOB", nil, 409, 12106)
 	g.refused("POST", "/core/v4/users", J{"Username": "Bob", "Type": 1, "Auth": verifierFor(t, c, "x")}, 409, 12106)
+	// Another spelling of bob (key transparency's canonical form) is taken
+	// too, before bob has an address and after.
+	g.refused("GET", "/core/v4/users/available?Name=b.o-b", nil, 409, 12106)
+	g.refused("POST", "/core/v4/users", J{"Username": "b_ob", "Type": 1, "Auth": verifierFor(t, c, "x")}, 409, 12106)
 
 	if status, res := c.login("bob", "first password"); status != 200 {
 		t.Fatalf("login after sign-up: %v", res)
@@ -474,7 +478,7 @@ func TestCookieSessions(t *testing.T) {
 	if status != 200 || out["State"] != "s1" || out["UID"] != c.uid {
 		t.Fatalf("cookies: %d %v", status, out)
 	}
-	if _, err := st.DB.Exec(`UPDATE sessions SET rotated_at=rotated_at-3600 WHERE uid=?`, c.uid); err != nil {
+	if _, err := st.SystemQ("test").Exec(`UPDATE sessions SET rotated_at=rotated_at-3600 WHERE uid=?`, c.uid); err != nil {
 		t.Fatal(err)
 	}
 	if status, _ := c.call("GET", "/core/v4/users", nil); status != 401 {
@@ -521,6 +525,14 @@ func TestCookieSessions(t *testing.T) {
 
 	// Revoking one session, then all others.
 	third := newLogin(t, c)
+	// Oldest first, as Proton's API lists them: the web client reverses the
+	// list, and its first Revoke button must be the newest session's.
+	if _, err := st.DB.Exec(`UPDATE sessions SET created=created+60 WHERE uid=?`, third.uid); err != nil {
+		t.Fatal(err)
+	}
+	if s := other.ok("GET", "/auth/v4/sessions", nil)["Sessions"].([]any); len(s) != 3 || s[2].(J)["UID"] != third.uid {
+		t.Fatalf("sessions are not oldest first: %v", s)
+	}
 	other.ok("DELETE", "/auth/v4/sessions/"+third.uid, nil)
 	if status, _ := third.call("GET", "/core/v4/users", nil); status != 401 {
 		t.Fatal("revoked session still works")
@@ -543,7 +555,7 @@ func newLogin(t *testing.T, c *client) *client {
 }
 
 func TestUserSettings(t *testing.T) {
-	c, _ := newAlice(t)
+	c, st := newAlice(t)
 	numbers := map[string]string{
 		"telemetry": "Telemetry", "crashreports": "CrashReports", "density": "Density", "weekstart": "WeekStart",
 		"dateformat": "DateFormat", "timeformat": "TimeFormat", "earlyaccess": "EarlyAccess", "logauth": "LogAuth",
@@ -582,8 +594,22 @@ func TestUserSettings(t *testing.T) {
 		t.Fatalf("email: %v", got)
 	}
 	c.ok("PUT", "/core/v4/settings/email/notify", J{"Notify": 1})
-	c.ok("PUT", "/core/v4/settings/email/reset", J{"Reset": 1})
+	// No password reset by email: "Allow recovery by email" can only be off.
+	c.refused("PUT", "/core/v4/settings/email/reset", J{"Reset": 1}, 422, 2011)
+	got = c.ok("PUT", "/core/v4/settings/email/reset", J{"Reset": 0})
+	if r := got["UserSettings"].(J)["Email"].(J)["Reset"]; r != float64(0) {
+		t.Fatalf("reset: %v", r)
+	}
 	c.expectErr("PUT", "/core/v4/settings/email/reset", J{"Reset": 7}, 2001)
+	// A Reset of 1 stored by an older version is reported as 0.
+	if _, err := st.DB.Exec(`UPDATE user_settings SET data=? WHERE user_id=(SELECT id FROM users WHERE name='alice')`,
+		`{"Email":{"Value":"alice@recovery.test","Status":0,"Notify":1,"Reset":1},"Phone":{"Value":null,"Reset":1}}`); err != nil {
+		t.Fatal(err)
+	}
+	set = c.ok("GET", "/core/v4/settings", nil)["UserSettings"].(J)
+	if set["Email"].(J)["Reset"] != float64(0) || set["Phone"].(J)["Reset"] != float64(0) {
+		t.Fatalf("stored reset: %v %v", set["Email"], set["Phone"])
+	}
 }
 
 func TestAccountMisc(t *testing.T) {

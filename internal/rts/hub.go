@@ -35,7 +35,17 @@ const (
 	maxUpdateSize                               = 2_000_000 // RTSConfig.MAX_DU_SIZE
 	defaultCommitInterval                       = 30 * time.Second
 	defaultCommitThreshold                      = 100
+	// How often a connection's rights are read again, so that someone whose
+	// access was taken away, or who signed out, stops receiving updates, and
+	// how old that reading may be when the connection sends updates.
+	DefaultRecheckInterval = 30 * time.Second
+	DefaultWriteRecheck    = 5 * time.Second
+	maxFailedChecks        = 5 // rights checks in a row that may fail to answer
 )
+
+// ErrRevoked is what Hub.Check returns when the holder of a token may no
+// longer open the document at all, or their session has ended.
+var ErrRevoked = errors.New("rts: access revoked")
 
 // Doc names a document: a file link in a volume.
 type Doc struct{ VolumeID, LinkID string }
@@ -65,6 +75,22 @@ type Hub struct {
 	// CommitThreshold commits as soon as this many updates are pending.
 	CommitThreshold int
 
+	// Check reads the rights behind a connection's token again and returns
+	// the permissions the holder has now, or ErrRevoked when they may not
+	// read the document any more (or their session ended). It is asked when
+	// a connection opens, every RecheckInterval while it is open, and before
+	// taking updates when the last reading is older than WriteRecheck. A
+	// connection that lost read access is closed as unauthorized (the editor
+	// does not reconnect); one that lost write access is closed with "read
+	// only mode required" (the editor reopens read-only). Any other error
+	// leaves the connection as it is until the next check, five times in a
+	// row at most, and then closes it as an internal error, which the editor
+	// retries; so does an error when the connection opens. Nil: never
+	// checked again.
+	Check           func(*Claims) (int, error)
+	RecheckInterval time.Duration
+	WriteRecheck    time.Duration
+
 	mu    sync.Mutex
 	rooms map[Doc]*room
 }
@@ -72,7 +98,8 @@ type Hub struct {
 // NewHub creates a hub.
 func NewHub(b Backend, log *slog.Logger) *Hub {
 	return &Hub{backend: b, log: log, rooms: map[Doc]*room{},
-		CommitInterval: defaultCommitInterval, CommitThreshold: defaultCommitThreshold}
+		CommitInterval: defaultCommitInterval, CommitThreshold: defaultCommitThreshold,
+		RecheckInterval: DefaultRecheckInterval, WriteRecheck: DefaultWriteRecheck}
 }
 
 type room struct {
@@ -93,6 +120,11 @@ type conn struct {
 	cancel context.CancelFunc
 	closed sync.Once
 	done   chan struct{} // closed once a close this side started has finished
+
+	authMu  sync.Mutex // guards the fields below
+	checked time.Time  // when the rights were last read
+	failed  int        // checks in a row that failed to answer
+	revoked bool
 }
 
 func newConnID() string {
@@ -120,6 +152,50 @@ func (c *conn) close(code websocket.StatusCode, reason string) {
 			close(c.done)
 		}()
 	})
+}
+
+// recheck reads the connection's rights again if they were last read more
+// than maxAge ago, and reports whether the connection may go on. One that may
+// no longer read the document, or that connected with write access it no
+// longer has, is closed.
+func (h *Hub) recheck(c *conn, maxAge time.Duration) bool {
+	if h.Check == nil {
+		return true
+	}
+	c.authMu.Lock()
+	defer c.authMu.Unlock()
+	if c.revoked {
+		return false
+	}
+	now := time.Now()
+	if !c.checked.IsZero() && now.Sub(c.checked) < maxAge {
+		return true
+	}
+	perms, err := h.Check(c.claims)
+	if err != nil && !errors.Is(err, ErrRevoked) {
+		// Such as a busy database: asked again next time. Not for ever, and
+		// not when the connection opens: a connection whose rights cannot be
+		// read is closed, with a code the editor retries.
+		h.log.Warn("rts rights check", "err", err)
+		if c.failed++; c.failed < maxFailedChecks && !c.checked.IsZero() {
+			return true
+		}
+		c.revoked = true
+		c.close(CloseInternalError, "Internal error")
+		return false
+	}
+	c.checked, c.failed = now, 0
+	switch {
+	case err != nil:
+		c.revoked = true
+		c.close(CloseUnauthorized, "Access to the document changed")
+		return false
+	case c.claims.CanWrite() && perms&2 == 0:
+		c.revoked = true
+		c.close(CloseReadOnlyRequired, "Read only mode required")
+		return false
+	}
+	return true
 }
 
 func serverEvent(typ int, content any) *Event {
@@ -163,6 +239,10 @@ func (h *Hub) Serve(w http.ResponseWriter, r *http.Request, claims *Claims) {
 		}
 	}()
 
+	// The token may be up to TokenTTL old: read the rights behind it now.
+	if !h.recheck(c, 0) {
+		return
+	}
 	doc := Doc{claims.VolumeID, claims.LinkID}
 	rm, err := h.join(doc, c)
 	if err != nil {
@@ -178,6 +258,7 @@ func (h *Hub) Serve(w http.ResponseWriter, r *http.Request, claims *Claims) {
 	defer h.leave(rm, c)
 
 	go c.writeLoop(ctx)
+	go h.recheckLoop(ctx, c)
 	for {
 		typ, data, err := ws.Read(ctx)
 		if err != nil {
@@ -197,6 +278,9 @@ func (h *Hub) Serve(w http.ResponseWriter, r *http.Request, claims *Claims) {
 				c.close(CloseReadOnlyRequired, "Read only mode required")
 				return
 			}
+			if !h.recheck(c, h.WriteRecheck) {
+				return
+			}
 			if err := rm.updates(c, msg.Updates); err != nil {
 				if errors.Is(err, errTooBig) {
 					c.close(CloseMaxDUSize, "Document update too large")
@@ -208,7 +292,30 @@ func (h *Hub) Serve(w http.ResponseWriter, r *http.Request, claims *Claims) {
 			}
 		}
 		if len(msg.Events) > 0 {
+			if !h.recheck(c, h.WriteRecheck) {
+				return
+			}
 			rm.events(c, msg.Events)
+		}
+	}
+}
+
+// recheckLoop reads the connection's rights again every RecheckInterval, on
+// its own so that a slow database does not hold up the connection's writes.
+func (h *Hub) recheckLoop(ctx context.Context, c *conn) {
+	if h.Check == nil {
+		return
+	}
+	t := time.NewTicker(h.RecheckInterval)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+			if !h.recheck(c, 0) {
+				return
+			}
 		}
 	}
 }
@@ -292,6 +399,13 @@ func (rm *room) admit(c *conn) error {
 	if err != nil {
 		return err
 	}
+	// A commit outside this room (CommitNow, a squash) may have landed
+	// between the two reads and taken the pending updates with it.
+	if again, err := b.LatestCommit(rm.doc); err != nil {
+		return err
+	} else if again != latest {
+		return errStale
+	}
 	rm.pending = len(pending)
 	if len(pending) > 0 {
 		c.out <- MarshalServerUpdates(pending)
@@ -314,30 +428,33 @@ func (rm *room) admit(c *conn) error {
 }
 
 // leave removes a connection. The last one out commits what is pending and
-// closes the room.
+// closes the room. The room stays listed until the commit is done, so that a
+// join in the meantime waits for it (and then finds its commit stale) rather
+// than opening a new room that reads the commit before it lands and the
+// pending updates after: that join would show the document empty.
 func (h *Hub) leave(rm *room, c *conn) {
 	rm.mu.Lock()
+	defer rm.mu.Unlock()
 	if c != nil {
 		delete(rm.conns, c)
 	}
-	empty := len(rm.conns) == 0
-	if empty {
-		h.mu.Lock()
-		if h.rooms[rm.doc] == rm {
-			delete(h.rooms, rm.doc)
-		}
-		h.mu.Unlock()
-		if rm.timer != nil {
-			rm.timer.Stop()
-			rm.timer = nil
-		}
-		if rm.pending > 0 {
-			if _, err := h.backend.Commit(rm.doc); err != nil {
-				h.log.Error("rts commit", "err", err)
-			}
+	if len(rm.conns) > 0 {
+		return
+	}
+	if rm.timer != nil {
+		rm.timer.Stop()
+		rm.timer = nil
+	}
+	if rm.pending > 0 {
+		if _, err := h.backend.Commit(rm.doc); err != nil {
+			h.log.Error("rts commit", "err", err)
 		}
 	}
-	rm.mu.Unlock()
+	h.mu.Lock()
+	if h.rooms[rm.doc] == rm {
+		delete(h.rooms, rm.doc)
+	}
+	h.mu.Unlock()
 }
 
 func (rm *room) updates(from *conn, updates [][]byte) error {

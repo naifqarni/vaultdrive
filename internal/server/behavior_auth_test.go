@@ -125,7 +125,7 @@ func authCreateUser(t *testing.T, st *store.Store, name, password string) {
 
 func authExpireAccess(t *testing.T, st *store.Store, uid string) {
 	t.Helper()
-	res, err := st.DB.Exec(`UPDATE sessions SET access_expires=? WHERE uid=?`, time.Now().Unix()-60, uid)
+	res, err := st.SystemQ("test").Exec(`UPDATE sessions SET access_expires=? WHERE uid=?`, time.Now().Unix()-60, uid)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -138,7 +138,7 @@ func authExpireAccess(t *testing.T, st *store.Store, uid string) {
 // marks its current tokens as used, as if time had passed since the refresh.
 func authAgeRotation(t *testing.T, st *store.Store, uid string) {
 	t.Helper()
-	if _, err := st.DB.Exec(`UPDATE sessions SET rotated_at=rotated_at-3600, current_used=1 WHERE uid=?`, uid); err != nil {
+	if _, err := st.SystemQ("test").Exec(`UPDATE sessions SET rotated_at=rotated_at-3600, current_used=1 WHERE uid=?`, uid); err != nil {
 		t.Fatal(err)
 	}
 }

@@ -390,7 +390,8 @@ test('e. the user signs in to Drive', async () => {
         await bobPage.locator('#password').fill(member.password);
         await bobPage.keyboard.press('Enter');
         await expect(bobPage.getByText('All files').first()).toBeVisible({ timeout: 60_000 });
-        await expect(bobPage.getByText(member.renamed).first()).toBeVisible();
+        // The header shows only the avatar (web/files-look); the name is in its title.
+        await expect(bobPage.getByTestId('heading:userdropdown')).toHaveAttribute('title', new RegExp(`^${member.renamed}\\b`));
         await expect(bobPage.getByText(/3\.00 GB/).first()).toBeVisible();
         // Keys unlocked: no warning, and a folder can be made (it needs the address key).
         await expect(bobPage.getByText(/could not be decrypted|keys? (are|is) (inactive|locked)/i)).toHaveCount(0);

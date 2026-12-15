@@ -131,7 +131,10 @@ func TestOrganizationLinksAndSharingPolicy(t *testing.T) {
 		t.Fatalf("default policy: %v", p)
 	}
 	alice.refused("PUT", policy, J{"ExternalSharing": 3}, 422, 2001)
-	alice.ok("PUT", policy, J{"ExternalSharing": 2})
+	// Closing up removes the invitation to Mallory, once confirmed
+	// (sharing_policy_cut.go; TestTighteningSharingPolicyRemovesOutsideAccess).
+	alice.refused("PUT", policy, J{"ExternalSharing": 2}, 409, 2000)
+	alice.ok("PUT", policy, J{"ExternalSharing": 2, "RemoveOutsideAccess": 1})
 	other := sharedFolder(alice, "budget")
 	alice.refused("POST", "/drive/v2/shares/"+other+"/invitations", inviteBody("alice@acme.test", "mallory@rival.test", 4), 422, 2011)
 	ext := "/drive/v2/shares/" + other + "/external-invitations"
@@ -143,7 +146,8 @@ func TestOrganizationLinksAndSharingPolicy(t *testing.T) {
 	alice.refused("POST", ext, extBody, 422, 2011) // no guests with linked-only
 	// The receiving organization's policy counts too.
 	alice.ok("PUT", policy, J{"ExternalSharing": 0})
-	mallory.ok("PUT", policy, J{"ExternalSharing": 2})
+	// Mallory's own invitation to Acme's "budget" goes when Rival closes up.
+	mallory.ok("PUT", policy, J{"ExternalSharing": 2, "RemoveOutsideAccess": 1})
 	third := sharedFolder(alice, "third")
 	alice.refused("POST", "/drive/v2/shares/"+third+"/invitations", inviteBody("alice@acme.test", "mallory@rival.test", 4), 422, 2011)
 	mallory.ok("PUT", policy, J{"ExternalSharing": 0})
@@ -213,7 +217,7 @@ func TestGuestAccounts(t *testing.T) {
 	giveOrgKey(t, alice, "password alice", "Acme")
 	giveOrgKey(t, mallory, "password mallory", "Rival")
 	var malloryID string
-	st.DB.QueryRow(`SELECT id FROM users WHERE name='mallory'`).Scan(&malloryID)
+	st.SystemQ("test").QueryRow(`SELECT id FROM users WHERE name='mallory'`).Scan(&malloryID)
 
 	share := sharedFolder(alice, "plans")
 	addr := alice.ok("GET", "/core/v4/addresses", nil)["Addresses"].([]any)[0].(J)["ID"]
@@ -235,9 +239,9 @@ func TestGuestAccounts(t *testing.T) {
 		t.Fatalf("guest user: %v", gUser)
 	}
 	var host, tenant string
-	st.DB.QueryRow(`SELECT guest_of, tenant_id FROM users WHERE id=?`, gUser["ID"]).Scan(&host, &tenant)
+	st.SystemQ("test").QueryRow(`SELECT guest_of, tenant_id FROM users WHERE id=?`, gUser["ID"]).Scan(&host, &tenant)
 	var acme string
-	st.DB.QueryRow(`SELECT tenant_id FROM users WHERE name='alice'`).Scan(&acme)
+	st.SystemQ("test").QueryRow(`SELECT tenant_id FROM users WHERE name='alice'`).Scan(&acme)
 	if host != acme || tenant != acme {
 		t.Fatalf("guest of %q in tenant %q, want Acme %q", host, tenant, acme)
 	}
@@ -266,7 +270,7 @@ func TestGuestAccounts(t *testing.T) {
 	body["Invitation"].(J)["ExternalInvitationID"] = ginaInv
 	alice.ok("POST", "/drive/v2/shares/"+share+"/invitations", body)
 	var perms int
-	st.DB.QueryRow(`SELECT permissions FROM invitations WHERE invitee_user_id=?`, gUser["ID"]).Scan(&perms)
+	st.SystemQ("test").QueryRow(`SELECT permissions FROM invitations WHERE invitee_user_id=?`, gUser["ID"]).Scan(&perms)
 	if perms != 4 {
 		t.Fatalf("a guest was invited with permissions %d", perms)
 	}
@@ -321,7 +325,8 @@ func TestGuestAccounts(t *testing.T) {
 
 	// With guests turned off, an outside address signs up as anyone else
 	// would (here: not at all, sign-up being closed).
-	alice.ok("PUT", "/core/v4/organizations/sharing-policy", J{"ExternalSharing": 1})
+	// (This also removes the pending invitation by email.)
+	alice.ok("PUT", "/core/v4/organizations/sharing-policy", J{"ExternalSharing": 1, "RemoveOutsideAccess": 1})
 	s := base.ok("POST", "/auth/v4/sessions", nil)
 	base.as(s["UID"].(string), s["AccessToken"].(string)).refused("GET", "/core/v4/users/availableExternal?Name=gina@outside.test", nil, 422, 12087)
 }

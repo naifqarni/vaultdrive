@@ -65,10 +65,12 @@ func (s *Server) RunGC(ctx context.Context, interval time.Duration) {
 			s.log.Info("garbage collection", "draft_revisions", st.DraftRevisions, "draft_links", st.DraftLinks,
 				"blocks", st.Blocks, "stray_files", st.StrayFiles)
 		}
-		if audit, activity, err := s.PruneLogs(ctx); err != nil {
-			s.log.Error("log retention", "err", err)
-		} else if audit+activity > 0 {
-			s.log.Info("log retention", "audit_events", audit, "activity", activity)
+		s.maybeRunRetention(ctx)
+		// Organizations whose deletion grace period is over (org_offboard.go).
+		if n, err := s.DeleteDueOrganizations(ctx); err != nil {
+			s.log.Error("scheduled organization deletion", "err", err)
+		} else if n > 0 {
+			s.log.Info("scheduled organization deletion", "deleted", n)
 		}
 		if err := s.pruneSSOLogins(); err != nil {
 			s.log.Error("single sign-on: pruning unfinished sign-ins", "err", err)
@@ -88,7 +90,7 @@ func (s *Server) CollectGarbage() (GCStats, error) {
 	var st GCStats
 	cutoff := s.now().Add(-s.draftTTL()).Unix()
 	// One collection at a time, across every node.
-	err := s.st.TxContext(store.WithLocks(context.Background(), "gc"), func(tx *sql.Tx) error {
+	err := s.st.TxContext(store.WithLocks(store.System(context.Background(), "garbage collection"), "gc"), func(tx *sql.Tx) error {
 		// A draft is quiet when neither its creation nor its last block
 		// activity is newer than the cutoff. Each statement re-checks the
 		// draft state of the row it deletes, so a revision committed
@@ -126,9 +128,9 @@ func (s *Server) CollectGarbage() (GCStats, error) {
 	}
 
 	var before, after int
-	s.st.DB.QueryRow(`SELECT COUNT(*) FROM blocks`).Scan(&before)
+	s.st.SystemQ("garbage collection").QueryRow(`SELECT COUNT(*) FROM blocks`).Scan(&before)
 	s.removeOrphanBlocks()
-	s.st.DB.QueryRow(`SELECT COUNT(*) FROM blocks`).Scan(&after)
+	s.st.SystemQ("garbage collection").QueryRow(`SELECT COUNT(*) FROM blocks`).Scan(&after)
 	st.Blocks = before - after
 
 	n, err := s.removeStrayFiles(time.Unix(cutoff, 0))
@@ -147,7 +149,7 @@ func (s *Server) removeStrayFiles(cutoff time.Time) (int, error) {
 			return nil
 		}
 		var one int
-		if err := s.st.DB.QueryRow(`SELECT 1 FROM blocks WHERE id=?`, id).Scan(&one); err == nil {
+		if err := s.st.SystemQ("garbage collection").QueryRow(`SELECT 1 FROM blocks WHERE id=? OR (storage_key=? AND storage_key<>'')`, id, id).Scan(&one); err == nil {
 			return nil
 		} else if err != sql.ErrNoRows {
 			return err

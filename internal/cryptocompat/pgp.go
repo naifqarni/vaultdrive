@@ -532,3 +532,14 @@ func VerifyDetached(armoredPublicKeys []string, data, signature []byte, armoredS
 func VerifyManifestSignature(armoredPublicKeys []string, manifest []byte, armoredSignature string) error {
 	return VerifyDetached(armoredPublicKeys, manifest, []byte(armoredSignature), true, "")
 }
+
+// KeyFingerprints returns the fingerprint of an armored key's primary key,
+// in lowercase hex, and the SHA-256 fingerprints of the primary key and every
+// subkey, the way Proton's clients list them in a signed key list.
+func KeyFingerprints(armored string) (fingerprint string, sha256Fingerprints []string, err error) {
+	key, err := crypto.NewKeyFromArmored(armored)
+	if err != nil {
+		return "", nil, fmt.Errorf("cryptocompat: key: %w", err)
+	}
+	return key.GetFingerprint(), key.GetSHA256Fingerprints(), nil
+}

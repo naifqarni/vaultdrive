@@ -5,6 +5,8 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"net/url"
 	"strconv"
 	"strings"
 	"time"
@@ -239,10 +241,10 @@ func membersJSON(list []*calMember) []J {
 // and gets theirs. The calendar's settings list everyone with members/all.
 func (s *Server) queryCalendarMembers(c *ctx) (J, error) {
 	calID := c.r.PathValue("calendarID")
-	if _, err := c.calendarMember(s.st.DB, calID, 0); err != nil {
+	if _, err := c.calendarMember(c.db(), calID, 0); err != nil {
 		return nil, err
 	}
-	all, err := ownCalendarMembers(s.st.DB, c.userID, calID)
+	all, err := ownCalendarMembers(c.db(), c.userID, calID)
 	if err != nil {
 		return nil, err
 	}
@@ -259,10 +261,10 @@ func (s *Server) queryCalendarMembers(c *ctx) (J, error) {
 
 func (s *Server) allCalendarMembers(c *ctx) (J, error) {
 	calID := c.r.PathValue("calendarID")
-	if _, err := c.calendarMember(s.st.DB, calID, calPermReadMemberList); err != nil {
+	if _, err := c.calendarMember(c.db(), calID, calPermReadMemberList); err != nil {
 		return nil, err
 	}
-	all, err := calendarMembers(s.st.DB, calID)
+	all, err := calendarMembers(c.db(), calID)
 	if err != nil {
 		return nil, err
 	}
@@ -306,7 +308,35 @@ func (s *Server) addCalendarMembers(c *ctx) (J, error) {
 	if err != nil {
 		return nil, err
 	}
+	for _, inv := range out {
+		s.mailCalendarShare(c, inv)
+	}
 	return J{"Invitations": calendarInvitationsJSON(out)}, nil
+}
+
+// mailCalendarShare tells an invitee, by email, that a calendar was shared
+// with them, with the link the Calendar app opens the invitation from
+// (ShareInvitationContainer: /share?CalendarID=&InvitationID=). Addresses on
+// the server's own domain receive no mail; their app shows the invitation.
+func (s *Server) mailCalendarShare(c *ctx, inv *calInvitation) {
+	if !s.mailable(c, inv.InviteeEmail) {
+		return
+	}
+	brand := s.brand()
+	name := itemPhrase(inv.CalendarName)
+	link := fmt.Sprintf("%s/share?CalendarID=%s&InvitationID=%s", c.mailAppURL("calendar", inv.InviteeEmail),
+		url.QueryEscape(inv.CalendarID), url.QueryEscape(inv.ID))
+	s.queueMail(mailCalendarShare, inv.InviteeEmail, fmt.Sprintf("%s shared the calendar %s with you", inv.InviterEmail, name), fmt.Sprintf(
+		`%s shared the calendar %s with you on %s.
+
+Open it here to accept or decline, signed in as %s:
+
+%s
+
+The invitation expires on %s.
+
+You received this because someone shared a calendar with your %s account.
+`, inv.InviterEmail, name, brand, inv.InviteeEmail, link, time.Unix(inv.ExpirationTime, 0).UTC().Format("2 January 2006"), brand))
 }
 
 func (s *Server) inviteCalendarMembers(c *ctx, tx *sql.Tx, calID string, req *calendarInviteRequest) ([]*calInvitation, error) {
@@ -526,7 +556,7 @@ func calendarMemberGone(q querier, m *calMember) error {
 // myCalendarInvitations lists the pending invitations to the caller's
 // addresses, across calendars.
 func (s *Server) myCalendarInvitations(c *ctx) (J, error) {
-	list, err := calInvitations(s.st.DB, `i.invitee_user_id=? AND i.status=?`, c.userID, calInvitePending)
+	list, err := calInvitations(c.db(), `i.invitee_user_id=? AND i.status=?`, c.userID, calInvitePending)
 	if err != nil {
 		return nil, err
 	}
@@ -537,10 +567,10 @@ func (s *Server) myCalendarInvitations(c *ctx) (J, error) {
 // included, for its administrators.
 func (s *Server) listCalendarInvitations(c *ctx) (J, error) {
 	calID := c.r.PathValue("calendarID")
-	if _, err := c.calendarMember(s.st.DB, calID, calPermAdmin); err != nil {
+	if _, err := c.calendarMember(c.db(), calID, calPermAdmin); err != nil {
 		return nil, err
 	}
-	list, err := calInvitations(s.st.DB, `i.calendar_id=?`, calID)
+	list, err := calInvitations(c.db(), `i.calendar_id=?`, calID)
 	if err != nil {
 		return nil, err
 	}
@@ -551,12 +581,12 @@ func (s *Server) listCalendarInvitations(c *ctx) (J, error) {
 // calendar's administrators.
 func (s *Server) getCalendarInvitation(c *ctx) (J, error) {
 	calID := c.r.PathValue("calendarID")
-	inv, err := calInvitationByID(s.st.DB, calID, c.r.PathValue("invitationID"))
+	inv, err := calInvitationByID(c.db(), calID, c.r.PathValue("invitationID"))
 	if err != nil {
 		return nil, err
 	}
 	if inv.InviteeUserID != c.userID {
-		if _, err := c.calendarMember(s.st.DB, calID, calPermAdmin); err != nil {
+		if _, err := c.calendarMember(c.db(), calID, calPermAdmin); err != nil {
 			if errors.Is(err, errCalendarPermission) {
 				return nil, errNotFound
 			}

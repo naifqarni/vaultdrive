@@ -8,3 +8,7 @@ Houlahan, Copyright (c) 2022 Proton AG).
 The endpoint inventory under docs/inventory lists route names extracted from
 the API description in github.com/ProtonDriveApps/sdk (MIT License,
 Copyright (c) 2025-2026 Proton AG).
+
+Holiday dates come from github.com/rickar/cal/v2 (BSD 3-Clause License,
+Copyright (c) 2014 Rick Arnold) and github.com/hablullah/go-hijri (MIT
+License, Copyright (c) 2019 Radhi Fadlillah).

@@ -4,10 +4,14 @@ import (
 	"crypto/subtle"
 	"database/sql"
 	"errors"
+	"fmt"
 	"net/http"
 	"strings"
+	"time"
+	"unicode"
 	"unicode/utf8"
 
+	"github.com/naifqarni/vaultdrive/internal/obs"
 	"github.com/naifqarni/vaultdrive/internal/store"
 )
 
@@ -125,7 +129,7 @@ func validDeviceCiphertext(v string) bool {
 }
 
 func (s *Server) listAuthDevices(c *ctx) (J, error) {
-	rows, err := s.st.DB.QueryContext(c.Context(), `SELECT `+authDeviceColumns+` FROM auth_devices WHERE user_id=? ORDER BY created, id`, c.userID)
+	rows, err := c.db().QueryContext(c.Context(), `SELECT `+authDeviceColumns+` FROM auth_devices WHERE user_id=? ORDER BY created, id`, c.userID)
 	if err != nil {
 		return nil, err
 	}
@@ -142,7 +146,7 @@ func (s *Server) listAuthDevices(c *ctx) (J, error) {
 }
 
 func (s *Server) getAuthDevice(c *ctx) (J, error) {
-	d, err := ownAuthDevice(s.st.DB, c.userID, c.r.PathValue("deviceId"))
+	d, err := ownAuthDevice(c.db(), c.userID, c.r.PathValue("deviceId"))
 	if err != nil {
 		return nil, err
 	}
@@ -274,7 +278,7 @@ func (s *Server) associateAuthDevice(c *ctx) (J, error) {
 	if err := c.body(&req); err != nil {
 		return nil, err
 	}
-	d, err := ownAuthDevice(s.st.DB, c.userID, c.r.PathValue("deviceId"))
+	d, err := ownAuthDevice(c.db(), c.userID, c.r.PathValue("deviceId"))
 	if err != nil {
 		return nil, err
 	}
@@ -286,12 +290,12 @@ func (s *Server) associateAuthDevice(c *ctx) (J, error) {
 		return nil, errf(http.StatusUnprocessableEntity, codeAuthDeviceRejected, "This device was rejected")
 	case d.state != authDeviceActive || !d.secret.Valid:
 		// Still seen, so the member's other devices show it as waiting.
-		if _, err := s.st.DB.ExecContext(c.Context(), `UPDATE auth_devices SET last_activity=?, session_uid=? WHERE id=?`, store.Now(), c.uid, d.id); err != nil {
+		if _, err := c.db().ExecContext(c.Context(), `UPDATE auth_devices SET last_activity=?, session_uid=? WHERE id=?`, store.Now(), c.uid, d.id); err != nil {
 			return nil, err
 		}
 		return nil, errf(http.StatusUnprocessableEntity, codeAuthDeviceNotActive, "This device is not active yet")
 	}
-	if _, err := s.st.DB.ExecContext(c.Context(), `UPDATE auth_devices SET last_activity=?, session_uid=? WHERE id=?`, store.Now(), c.uid, d.id); err != nil {
+	if _, err := c.db().ExecContext(c.Context(), `UPDATE auth_devices SET last_activity=?, session_uid=? WHERE id=?`, store.Now(), c.uid, d.id); err != nil {
 		return nil, err
 	}
 	return J{"AuthDevice": J{"ID": d.id, "EncryptedSecret": d.secret.String}}, nil
@@ -315,6 +319,11 @@ func (s *Server) askAdminForAuthDevice(c *ctx) (J, error) {
 		if err != nil {
 			return err
 		}
+		if on, err := adminDeviceApproval(tx, org.id); err != nil {
+			return err
+		} else if !on {
+			return errAdminDeviceApprovalOff
+		}
 		if _, err := tx.Exec(`UPDATE auth_devices SET state=? WHERE id=?`, authDevicePendingAdmin, d.id); err != nil {
 			return err
 		}
@@ -327,11 +336,11 @@ func (s *Server) askAdminForAuthDevice(c *ctx) (J, error) {
 }
 
 func (s *Server) rejectAuthDevice(c *ctx) (J, error) {
-	d, err := ownAuthDevice(s.st.DB, c.userID, c.r.PathValue("deviceId"))
+	d, err := ownAuthDevice(c.db(), c.userID, c.r.PathValue("deviceId"))
 	if err != nil {
 		return nil, err
 	}
-	if err := rejectDevice(s.st.DB, d.id); err != nil {
+	if err := rejectDevice(c.db(), d.id); err != nil {
 		return nil, err
 	}
 	return J{}, nil
@@ -346,7 +355,7 @@ func rejectDevice(q querier, id string) error {
 }
 
 func (s *Server) deleteAuthDevice(c *ctx) (J, error) {
-	res, err := s.st.DB.ExecContext(c.Context(), `DELETE FROM auth_devices WHERE id=? AND user_id=?`, c.r.PathValue("deviceId"), c.userID)
+	res, err := c.db().ExecContext(c.Context(), `DELETE FROM auth_devices WHERE id=? AND user_id=?`, c.r.PathValue("deviceId"), c.userID)
 	if err != nil {
 		return nil, err
 	}
@@ -358,7 +367,7 @@ func (s *Server) deleteAuthDevice(c *ctx) (J, error) {
 
 // deleteOtherAuthDevices keeps only the device this session uses.
 func (s *Server) deleteOtherAuthDevices(c *ctx) (J, error) {
-	if _, err := s.st.DB.ExecContext(c.Context(), `DELETE FROM auth_devices WHERE user_id=? AND session_uid<>?`, c.userID, c.uid); err != nil {
+	if _, err := c.db().ExecContext(c.Context(), `DELETE FROM auth_devices WHERE user_id=? AND session_uid<>?`, c.userID, c.uid); err != nil {
 		return nil, err
 	}
 	return J{}, nil
@@ -410,14 +419,17 @@ func (s *Server) pendingMemberAuthDevices(c *ctx) (J, error) {
 	if !s.planEnabled() {
 		return J{"MemberAuthDevices": out}, nil
 	}
-	org, err := s.orgOf(s.st.DB, c.userID)
+	org, err := s.orgOf(c.db(), c.userID)
 	if err != nil {
 		return nil, err
 	}
 	if org.role != memberRoleAdmin {
 		return J{"MemberAuthDevices": out}, nil
 	}
-	rows, err := s.st.DB.QueryContext(c.Context(), `SELECT m.id, `+prefixColumns("d", authDeviceColumns)+` FROM auth_devices d
+	if on, err := adminDeviceApproval(c.db(), org.id); err != nil || !on {
+		return J{"MemberAuthDevices": out}, err
+	}
+	rows, err := c.db().QueryContext(c.Context(), `SELECT m.id, `+prefixColumns("d", authDeviceColumns)+` FROM auth_devices d
 		JOIN org_members m ON m.user_id=d.user_id WHERE m.org_id=? AND d.state=? ORDER BY d.created, d.id`, org.id, authDevicePendingAdmin)
 	if err != nil {
 		return nil, err
@@ -475,12 +487,15 @@ func (s *Server) getMemberAuthDevice(c *ctx) (J, error) {
 	if c.r.PathValue("id") != "devices" {
 		return nil, errNotFound
 	}
-	org, err := c.requireOrgAdmin()
+	org, err := c.requireOrgAdminFor("account.user.read")
 	if err != nil {
 		return nil, err
 	}
-	d, memberID, err := memberDevice(s.st.DB, org, c.r.PathValue("deviceId"), "")
+	d, memberID, err := memberDevice(c.db(), org, c.r.PathValue("deviceId"), "")
 	if err != nil {
+		return nil, err
+	}
+	if err := c.managesMember(c.db(), org, memberID); err != nil {
 		return nil, err
 	}
 	return J{"MemberAuthDevice": memberDeviceJSON(d, memberID)}, nil
@@ -509,14 +524,24 @@ func (s *Server) resetMemberAuthDevice(c *ctx) (J, error) {
 			return nil, err
 		}
 	}
-	org, err := c.requireOrgAdmin()
+	org, err := c.requireOrgAdminFor("account.user.update")
 	if err != nil {
 		return nil, err
 	}
 	var userID, keep string
+	var mails []int64
 	err = s.st.TxContext(c.Context(), func(tx *sql.Tx) error {
-		d, _, err := memberDevice(tx, org, req.AuthDeviceID, c.r.PathValue("id"))
+		if on, err := adminDeviceApproval(tx, org.id); err != nil {
+			return err
+		} else if !on {
+			return errf(http.StatusUnprocessableEntity, codeNotAllowed, "Your organization does not let administrators approve new devices")
+		}
+		mails = nil
+		d, memberID, err := memberDevice(tx, org, req.AuthDeviceID, c.r.PathValue("id"))
 		if err != nil {
+			return err
+		}
+		if err := c.managesMember(tx, org, memberID); err != nil {
 			return err
 		}
 		if d.state != authDevicePending && d.state != authDevicePendingAdmin {
@@ -541,16 +566,147 @@ func (s *Server) resetMemberAuthDevice(c *ctx) (J, error) {
 		if err := addUserEvent(tx, userID, userEventOrg); err != nil {
 			return err
 		}
+		// The device now holds the member's keys. The audit entry and the
+		// member's email commit with the keys, so nothing that happens
+		// after (a dropped connection, a crash) can leave the hand-over
+		// without a trace (docs/threat-model.md, section 5.2).
+		if err := appendAuditTx(tx, auditRecord{tenant: org.id, user: c.userID, session: c.uid, action: "member.device_admin_reset",
+			target: "id=" + c.r.PathValue("id") + ",device=" + d.id, ip: s.clientIP(c.r), requestID: obs.RequestID(c.Context())}); err != nil {
+			return err
+		}
+		if mails, err = s.mailMemberNotice(tx, c, userID, mailDeviceAdmin, deviceAdminResetMail(d.name)); err != nil {
+			return err
+		}
 		return s.notifyOrg(tx, org.id)
 	})
 	if err != nil {
 		return nil, err
 	}
+	s.deliverSoon(mails)
 	// The member's other sessions hold the old passphrase.
 	if err := s.endUserSessionsExcept(c, userID, keep); err != nil {
 		return nil, err
 	}
 	return J{}, nil
+}
+
+// memberNotice is a security email to a member about something an
+// administrator did to their account: subject and body, given the brand,
+// the member's address, the administrator's address and the time.
+type memberNotice func(brand, member, admin, when string) (subject, body string)
+
+// mailMemberNotice stores a memberNotice in tx for every address of the
+// member that receives mail, and for the address their identity provider
+// vouched for (a single sign-on account's login). Every address, because an
+// administrator can add addresses to a member and reorder them: the email
+// must still reach the member's real mailbox, so it cannot go to the first
+// address only. Whether an address receives mail is decided by the server's
+// configured domain, never by the request's Host header.
+func (s *Server) mailMemberNotice(tx *sql.Tx, c *ctx, userID, kind string, n memberNotice) ([]int64, error) {
+	if s.cfg.Mailer == nil {
+		return nil, nil
+	}
+	to, err := memberNoticeRecipients(tx, userID)
+	if err != nil {
+		return nil, err
+	}
+	var admin string
+	if err := tx.QueryRow(`SELECT email FROM addresses WHERE user_id=? ORDER BY ord LIMIT 1`, c.userID).Scan(&admin); err != nil {
+		admin = "An administrator"
+	} else {
+		admin = publicEmail(admin)
+	}
+	brand := s.brand()
+	when := time.Unix(store.Now(), 0).UTC().Format("2 January 2006, 15:04 UTC")
+	var ids []int64
+	for _, addr := range to {
+		if !s.outsideAddress(addr, s.cfg.PublicURL) {
+			continue
+		}
+		subject, body := n(brand, addr, admin, when)
+		id, err := s.enqueueMailTx(tx, kind, addr, subject, body)
+		if err != nil {
+			return nil, err
+		}
+		ids = append(ids, id)
+	}
+	return ids, nil
+}
+
+// memberNoticeRecipients lists the addresses of a member, and the login of a
+// single sign-on account (the address its provider vouched for), once each.
+func memberNoticeRecipients(q querier, userID string) ([]string, error) {
+	rows, err := q.Query(`SELECT email FROM addresses WHERE user_id=?
+		UNION SELECT name FROM users WHERE id=? AND sso=1 AND name LIKE '%@%'`, userID, userID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	seen := map[string]bool{}
+	var out []string
+	for rows.Next() {
+		var e string
+		if err := rows.Scan(&e); err != nil {
+			return nil, err
+		}
+		e = strings.ToLower(publicEmail(e))
+		if e != "" && !seen[e] {
+			seen[e] = true
+			out = append(out, e)
+		}
+	}
+	return out, rows.Err()
+}
+
+// deviceAdminResetMail tells a member that an administrator let a new
+// device of theirs in. The administrator's browser gave that device the
+// member's keys, so whoever holds it can read everything the member can.
+func deviceAdminResetMail(deviceName string) memberNotice {
+	return func(brand, member, admin, when string) (string, string) {
+		return fmt.Sprintf("A new device was let in to your %s account", brand), fmt.Sprintf(
+			`%s, an administrator of your organization, let a new device in to your %s account (%s) on %s.
+
+Device name, as the device gave it: "%s"
+
+That device now has your keys and can open all of your files. Your other browsers were signed out, and you will be asked to choose a new backup password.
+
+If you asked your administrator for this, there is nothing to do. If you did not, tell your organization's administrators or security team at once: someone may be signing in as you.
+`, admin, brand, member, when, deviceLabel(deviceName))
+	}
+}
+
+// adminSignInMail tells a member that an administrator signed in to their
+// account. The administrator's app unlocks the member's keys with the
+// organization key, so this is as strong as letting a device in.
+func adminSignInMail(brand, member, admin, when string) (string, string) {
+	return fmt.Sprintf("An administrator signed in to your %s account", brand), fmt.Sprintf(
+		`%s, an administrator of your organization, signed in to your %s account (%s) on %s.
+
+While signed in they can open all of your files.
+
+If you expected this, there is nothing to do. If you did not, tell your organization's administrators or security team.
+`, admin, brand, member, when)
+}
+
+// deviceLabel is a device's name as the client sent it, made safe to put in
+// a plain-text email: one line, no control or format characters (such as
+// bidirectional overrides, which could reorder the line) and no quotes, at
+// most 80 characters.
+func deviceLabel(name string) string {
+	name = strings.Map(func(r rune) rune {
+		if unicode.Is(unicode.Cf, r) || r == '"' {
+			return -1
+		}
+		return r
+	}, name)
+	name = strings.Join(strings.FieldsFunc(name, func(r rune) bool { return unicode.IsControl(r) || unicode.IsSpace(r) }), " ")
+	if r := []rune(name); len(r) > 80 {
+		name = string(r[:80]) + "..."
+	}
+	if name == "" {
+		return "(no name)"
+	}
+	return name
 }
 
 // replaceUserKeys stores every user key of an account locked under a new
@@ -563,6 +719,19 @@ func replaceUserKeys(tx *sql.Tx, userID string, keys []userKeyInput) error {
 	}
 	seen := map[string]bool{}
 	for _, k := range keys {
+		// The same key under a new passphrase, never another key: whoever
+		// sends these could otherwise swap a member's keys for their own.
+		var stored string
+		err := tx.QueryRow(`SELECT private_key FROM user_keys WHERE id=? AND user_id=?`, k.ID, userID).Scan(&stored)
+		if errors.Is(err, sql.ErrNoRows) {
+			return errf(http.StatusUnprocessableEntity, codeNotExists, "Unknown key "+k.ID)
+		}
+		if err != nil {
+			return err
+		}
+		if err := sameKey(k.PrivateKey, stored); err != nil {
+			return err
+		}
 		res, err := tx.Exec(`UPDATE user_keys SET private_key=?, key_version=? WHERE id=? AND user_id=?`, k.PrivateKey, armoredKeyVersion(k.PrivateKey), k.ID, userID)
 		if err != nil {
 			return err
@@ -580,7 +749,7 @@ func replaceUserKeys(tx *sql.Tx, userID string, keys []userKeyInput) error {
 
 // endUserSessionsExcept ends every session of an account except one.
 func (s *Server) endUserSessionsExcept(c *ctx, userID, keep string) error {
-	rows, err := s.st.DB.QueryContext(c.Context(), `SELECT uid FROM sessions WHERE user_id=? AND uid<>?`, userID, keep)
+	rows, err := c.db().QueryContext(c.Context(), `SELECT uid FROM sessions WHERE user_id=? AND uid<>?`, userID, keep)
 	if err != nil {
 		return err
 	}
@@ -606,12 +775,15 @@ func (s *Server) endUserSessionsExcept(c *ctx, userID, keep string) error {
 }
 
 func (s *Server) rejectMemberAuthDevice(c *ctx) (J, error) {
-	org, err := c.requireOrgAdmin()
+	org, err := c.requireOrgAdminFor("account.user.update")
 	if err != nil {
 		return nil, err
 	}
-	d, _, err := memberDevice(s.st.DB, org, c.r.PathValue("deviceId"), c.r.PathValue("id"))
+	d, memberID, err := memberDevice(c.db(), org, c.r.PathValue("deviceId"), c.r.PathValue("id"))
 	if err != nil {
+		return nil, err
+	}
+	if err := c.managesMember(c.db(), org, memberID); err != nil {
 		return nil, err
 	}
 	err = s.st.TxContext(c.Context(), func(tx *sql.Tx) error {

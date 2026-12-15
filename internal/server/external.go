@@ -87,10 +87,16 @@ func (s *Server) inviteExternal(c *ctx) (J, error) {
 	if in.InviteeEmail == "" || in.ExternalInvitationSignature == "" || !validPerms(in.Permissions) {
 		return nil, errBadInput
 	}
+	if err := s.chargeInviteMail(c, in.InviteeEmail); err != nil {
+		return nil, err
+	}
 	id := store.NewID()
 	err := s.st.TxContext(c.Context(), func(tx *sql.Tx) error {
 		sh, err := s.manageShare(tx, c.userID, c.r.PathValue("shareID"))
 		if err != nil {
+			return err
+		}
+		if err := sh.mayGrant(in.Permissions); err != nil {
 			return err
 		}
 		if err := s.checkGuestShare(c, tx, sh.ID); err != nil {
@@ -115,7 +121,7 @@ func (s *Server) inviteExternal(c *ctx) (J, error) {
 			return errf(422, codeInvalidValue, "This person has an account; invite them directly")
 		}
 		var n int
-		if err := tx.QueryRow(`SELECT COUNT(*) FROM external_invitations WHERE share_id=? AND invitee_email=?`, sh.ID, in.InviteeEmail).Scan(&n); err != nil {
+		if err := tx.QueryRow(`SELECT COUNT(*) FROM external_invitations WHERE share_id=? AND LOWER(invitee_email)=LOWER(?)`, sh.ID, in.InviteeEmail).Scan(&n); err != nil {
 			return err
 		}
 		if n > 0 {
@@ -128,7 +134,7 @@ func (s *Server) inviteExternal(c *ctx) (J, error) {
 	if err != nil {
 		return nil, err
 	}
-	j, err := s.externalJSON(s.st.DB, id)
+	j, err := s.externalJSON(c.db(), id)
 	if err != nil {
 		return nil, err
 	}
@@ -143,12 +149,17 @@ func (s *Server) externalOf(q querier, c *ctx) (string, error) {
 		return "", err
 	}
 	id := c.r.PathValue("invitationID")
-	var n int
-	if err := q.QueryRow(`SELECT COUNT(*) FROM external_invitations WHERE id=? AND share_id=?`, id, sh.ID).Scan(&n); err != nil {
+	var perms int
+	err = q.QueryRow(`SELECT permissions FROM external_invitations WHERE id=? AND share_id=?`, id, sh.ID).Scan(&perms)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", errNotFound
+	}
+	if err != nil {
 		return "", err
 	}
-	if n == 0 {
-		return "", errNotFound
+	// An invitation for more than the caller holds is not theirs to change.
+	if err := sh.mayGrant(perms); err != nil {
+		return "", err
 	}
 	return id, nil
 }
@@ -161,20 +172,27 @@ func (s *Server) updateExternalInvitation(c *ctx) (J, error) {
 	if !validPerms(req.Permissions) {
 		return nil, errBadInput
 	}
-	id, err := s.externalOf(s.st.DB, c)
+	sh, err := s.manageShare(c.db(), c.userID, c.r.PathValue("shareID"))
 	if err != nil {
 		return nil, err
 	}
-	_, err = s.st.DB.Exec(`UPDATE external_invitations SET permissions=? WHERE id=?`, req.Permissions, id)
+	if err := sh.mayGrant(req.Permissions); err != nil {
+		return nil, err
+	}
+	id, err := s.externalOf(c.db(), c)
+	if err != nil {
+		return nil, err
+	}
+	_, err = c.db().Exec(`UPDATE external_invitations SET permissions=? WHERE id=?`, req.Permissions, id)
 	return J{}, err
 }
 
 func (s *Server) deleteExternalInvitation(c *ctx) (J, error) {
-	id, err := s.externalOf(s.st.DB, c)
+	id, err := s.externalOf(c.db(), c)
 	if err != nil {
 		return nil, err
 	}
-	_, err = s.st.DB.Exec(`DELETE FROM external_invitations WHERE id=?`, id)
+	_, err = c.db().Exec(`DELETE FROM external_invitations WHERE id=?`, id)
 	return J{}, err
 }
 
@@ -182,12 +200,15 @@ func (s *Server) deleteExternalInvitation(c *ctx) (J, error) {
 // mailer it is accepted without sending anything, and the inviter tells the
 // person themselves.
 func (s *Server) resendExternalInvitation(c *ctx) (J, error) {
-	id, err := s.externalOf(s.st.DB, c)
+	id, err := s.externalOf(c.db(), c)
 	if err != nil {
 		return nil, err
 	}
-	inviter, invitee, err := s.invitationEmails(s.st.DB, "external_invitations", id, c.r.PathValue("shareID"))
+	inviter, invitee, err := s.invitationEmails(c.db(), "external_invitations", id, c.r.PathValue("shareID"))
 	if err != nil {
+		return nil, err
+	}
+	if err := s.chargeInviteMail(c, invitee); err != nil {
 		return nil, err
 	}
 	s.mailExternalInvitation(c, inviter, invitee, emailDetails{})
@@ -195,11 +216,11 @@ func (s *Server) resendExternalInvitation(c *ctx) (J, error) {
 }
 
 func (s *Server) listExternalInvitations(c *ctx) (J, error) {
-	sh, err := s.manageShare(s.st.DB, c.userID, c.r.PathValue("shareID"))
+	sh, err := s.manageShare(c.db(), c.userID, c.r.PathValue("shareID"))
 	if err != nil {
 		return nil, err
 	}
-	rows, err := s.st.DB.Query(`SELECT id FROM external_invitations WHERE share_id=? ORDER BY created`, sh.ID)
+	rows, err := c.db().Query(`SELECT id FROM external_invitations WHERE share_id=? ORDER BY created`, sh.ID)
 	if err != nil {
 		return nil, err
 	}
@@ -218,7 +239,7 @@ func (s *Server) listExternalInvitations(c *ctx) (J, error) {
 	}
 	out := []J{}
 	for _, id := range ids {
-		j, err := s.externalJSON(s.st.DB, id)
+		j, err := s.externalJSON(c.db(), id)
 		if err != nil {
 			return nil, err
 		}
@@ -230,7 +251,7 @@ func (s *Server) listExternalInvitations(c *ctx) (J, error) {
 // listConvertibleInvitations lists, across the shares the caller can manage,
 // the external invitations whose invitee now has an account.
 func (s *Server) listConvertibleInvitations(c *ctx) (J, error) {
-	rows, err := s.st.DB.Query(`SELECT e.id, s.id, s.volume_id, v.tenant_id, e.invitee_email FROM external_invitations e JOIN shares s ON s.id=e.share_id
+	rows, err := c.db().Query(`SELECT e.id, s.id, s.volume_id, v.tenant_id, e.invitee_email FROM external_invitations e JOIN shares s ON s.id=e.share_id
 		JOIN volumes v ON v.id=s.volume_id
 		WHERE (v.user_id=?1 OR EXISTS (SELECT 1 FROM members m WHERE m.share_id=s.id AND m.user_id=?1 AND (`+memberPermsSQL+` & ?2)=?2))
 		ORDER BY e.created`, c.userID, permAdmin)
@@ -253,7 +274,7 @@ func (s *Server) listConvertibleInvitations(c *ctx) (J, error) {
 	}
 	out := []J{}
 	for _, x := range found {
-		if st, err := s.externalState(s.st.DB, x.tenant, x.email); err != nil {
+		if st, err := s.externalState(c.db(), x.tenant, x.email); err != nil {
 			return nil, err
 		} else if st != extRegistered {
 			continue

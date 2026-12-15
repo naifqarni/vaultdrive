@@ -4,7 +4,7 @@
  *
  *   a. the operator creates the organization (POST /api/organizations on the admin port); its
  *      first administrator gets an email with a link, opens it, and chooses a password;
- *   b. the administrator enables multi-user support, which makes the organization's key;
+ *   b. the administrator is asked to set up the organization, which makes its key;
  *   c. the administrator adds a user;
  *   d. the administrator makes a shared drive on the Shared drives page, puts a folder in
  *      it, and shares the drive with the user;
@@ -14,7 +14,7 @@
  * Nothing has to exist beforehand: each run makes its own organization. The server needs
  * organizations on, the admin port, a public URL and mail to this test's sink:
  *
- *   VAULTDRIVE_ADMIN_TOKEN=<token> VAULTDRIVE_PUBLIC_URL=http://drive.vaultdrive.localhost:4183 \
+ *   VAULTDRIVE_PUBLIC_URL=http://drive.vaultdrive.localhost:4183 \
  *   VAULTDRIVE_SMTP_HOST=127.0.0.1 VAULTDRIVE_SMTP_PORT=2526 VAULTDRIVE_SMTP_SECURITY=none \
  *   VAULTDRIVE_SMTP_FROM=drive@vaultdrive.localhost \
  *   vaultdrive serve -listen 127.0.0.1:8096 -admin-addr 127.0.0.1:8097 ...
@@ -22,6 +22,9 @@
  *   PORT=4183 E2E_BASE_URL=http://127.0.0.1:4183 API_TARGET=http://127.0.0.1:8096 \
  *   E2E_ADMIN_URL=http://127.0.0.1:8097 E2E_ADMIN_TOKEN=<token> E2E_SMTP_PORT=2526 \
  *   npx playwright test tests/org-onboarding.spec.ts --reporter=list
+ *
+ * E2E_ADMIN_TOKEN is an operator's API token (vdop_...): sign in to the panel as an operator
+ * and make one under Operators, Your API tokens (docs/admin.md).
  */
 import { type Browser, type BrowserContext, type Page, expect, test } from '@playwright/test';
 import { type Server as NetServer, createServer } from 'node:net';
@@ -211,15 +214,24 @@ test('a. the operator creates the organization; its administrator joins from the
     expect(orgs.Organizations[0]).toMatchObject({ Name: org, Owner: admin.email, OwnerPending: false });
 });
 
-test('b. the administrator enables multi-user support', async () => {
-    await adminPage.goto(`${accountURL}/u/0/drive/multi-user-support`);
-    const enable = adminPage.getByRole('button', { name: 'Enable multi-user support' });
-    await expect(enable).toBeVisible({ timeout: 60_000 });
-    await enable.click();
+test('b. the administrator is asked to set up the organization, and does', async () => {
+    // A company the operator created: its administrator cannot skip making the organization's
+    // key (web/org-setup), and the name is the one the operator gave it.
+    await adminPage.goto(`${accountURL}/u/0/`);
+    // Proton's Prompt puts the test id on its header; the dialog is the whole prompt.
+    const gate = adminPage.getByRole('dialog').filter({ has: adminPage.getByTestId('vd-org-setup') });
+    await expect(gate).toBeVisible({ timeout: 60_000 });
+    await expect(gate).toContainText(`You are the administrator of ${org}.`);
+    await adminPage.keyboard.press('Escape');
+    await expect(gate).toBeVisible();
+    await adminPage.getByTestId('vd-org-setup:start').click();
     await reauth(adminPage, admin.password);
-    await adminPage.locator('#organization-name').fill(org);
+    await expect(adminPage.locator('#organization-name')).toHaveValue(org, { timeout: 30_000 });
     await adminPage.getByRole('dialog').getByRole('button', { name: 'Submit' }).click();
     await expect(adminPage.getByText('Organization activated')).toBeVisible({ timeout: 30_000 });
+    await adminPage.reload();
+    await expect(adminPage.getByRole('navigation').first()).toBeVisible({ timeout: 60_000 });
+    await expect(gate).toBeHidden({ timeout: 10_000 });
 });
 
 test('c. the administrator adds a user', async () => {

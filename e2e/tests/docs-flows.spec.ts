@@ -42,8 +42,9 @@ const newDocument = async () => {
     const [page] = await Promise.all([
         context.waitForEvent('page'),
         (async () => {
-            await drive.getByRole('button', { name: /^New/ }).first().click();
-            await drive.getByText('New document', { exact: true }).first().click();
+            // The toolbar's button (the first "New..." button can be New folder, and the menu's
+            // text also matches the toolbar icon's hidden label).
+            await drive.getByTestId('toolbar-new-document').click();
         })(),
     ]);
     api.watch(page);

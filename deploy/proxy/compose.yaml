@@ -39,10 +39,16 @@ services:
     restart: unless-stopped
     depends_on:
       - vaultdrive
+    # The landing page's settings (deploy/proxy/Caddyfile), from .env next to
+    # this file: only these, so no secret of vaultdrive.env reaches Caddy.
+    environment:
+      VAULTDRIVE_LANDING_HOSTS: ${VAULTDRIVE_LANDING_HOSTS:-landing.localhost}
+      VAULTDRIVE_CONTACT_EMAIL: ${VAULTDRIVE_CONTACT_EMAIL:-}
+      VAULTDRIVE_APPS_DOMAIN: ${VAULTDRIVE_APPS_DOMAIN:-}
     volumes:
       - ./Caddyfile:/etc/caddy/Caddyfile:ro
       # The web app builds: web/drive, web/account, web/calendar,
-      # web/docs, web/docs-editor.
+      # web/docs, web/docs-editor, and the landing page in web/landing.
       - ./web:/srv/web:ro
     networks:
       backend: {}

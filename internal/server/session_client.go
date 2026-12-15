@@ -19,7 +19,7 @@ func (s *Server) recordSessionClient(c *ctx, res J) {
 		ver = ver[:maxAppVersion]
 	}
 	// Best effort: a failure only leaves the App column empty.
-	_, _ = s.st.DB.ExecContext(c.Context(), `UPDATE session_info SET app_version=? WHERE uid=? AND app_version<>?`, ver, uid, ver)
+	_, _ = c.db().ExecContext(c.Context(), `UPDATE session_info SET app_version=? WHERE uid=? AND app_version<>?`, ver, uid, ver)
 }
 
 var clientProducts = map[string]string{

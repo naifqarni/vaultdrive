@@ -44,6 +44,11 @@ browser sees a single origin: no CORS, and cookies work over plain http.
   which is only on Proton's registry, is replaced by the drop-in in
   [`packages/proton-foundation-search`](packages/proton-foundation-search/README.md). Search
   keeps working, in the browser.
+- Network access to `www.gstatic.com` for a current CT log list (key transparency,
+  `web/scripts/key-transparency.mjs`). Without it the build fails once the pinned list is over
+  30 days old; `KT_ALLOW_OLD_CT_LIST=1` lets it through. `E2E_KT_TEST=1` makes the test build
+  for `ci-run.sh key-transparency` (as CI does), which also lets an old list through; never
+  deploy that build.
 - The server under test, running, with one existing account.
 
 ## Run it
@@ -89,6 +94,33 @@ npm run report                       # prints results/flows.md
 | `CALENDAR_DIST` | `.cache/WebClients/applications/calendar/dist` | serve-client: the built Calendar app. |
 | `E2E_NO_PROTON_REGISTRY` | unset | Build step: install `@protontech/*` from registry.npmjs.org instead of `pkg.protontech.ch`. |
 
+## CI
+
+`.github/workflows/e2e.yml` runs the specs on every pull request, on every push to main and
+nightly. A job builds Drive (standalone and SSO), Account and Calendar, another builds Docs, and
+both cache the result keyed by the files that go into it (the lock files, the build scripts,
+`web/` and `sdk/`), so a pull request that changes none of them reuses the last build. The specs
+then run in parallel shards, through `scripts/ci-run.sh`:
+
+```sh
+scripts/ci-run.sh drive-flows activity 'multi-user+org-admin'
+```
+
+Each name is `tests/<name>.spec.ts`. Each one gets a fresh server with its own data directory,
+the accounts it needs (alice, bob, carol, dave and mallory, password `correct horse battery`,
+organizations as `scripts/sharing-users.sh` makes them) and its settings (mail sink, admin
+port, sign-up, Nextcloud), so specs cannot leave state for each other. `a+b` runs `b` on the
+server `a` left behind. Everything listens on 127.0.0.1. The same command runs locally once
+the clients are built.
+
+Results go to `ci-out/<name>/`: the server log, `results/` (flows.md and the specs' reports and
+screenshots), `test-results/` (failure screenshots and Playwright traces, open them with
+`npx playwright show-trace`), `junit.xml` and an HTML report (`report/index.html`). CI keeps
+them as the artifact `e2e-<shard>` and puts each shard's flow table on the run's summary page.
+
+`upload-speed.spec.ts` runs on main and nightly only. The Nextcloud spec starts a
+`nextcloud:stable` container on the runner.
+
 ## Flows
 
 | Flow | What it does |
@@ -125,6 +157,37 @@ VAULTDRIVE_DOMAIN=example.test E2E_DATA=/tmp/caldata scripts/start-server.sh
 E2E_DATA=/tmp/caldata scripts/sharing-users.sh       # bob and carol, in alice's organization
 API_TARGET=http://127.0.0.1:8080 E2E_USERNAME=alice E2E_PASSWORD='correct horse battery' \
 E2E_SHARE_MEMBER=bob npx playwright test tests/calendar-collab.spec.ts --reporter=list
+```
+
+`tests/operator-console.spec.ts` is the operator console on the admin port: the first operator
+sets up their account with the shared admin token, a password and an authenticator code; an
+operator sets a user's quota, suspends them (Drive refuses their sign-in) and lifts it; creates
+an organization with a web address and, when the server has our single sign-on, its realm in
+Keycloak (checked in Keycloak, synced, deleted); sets the organization's watermark; deletes it;
+and finds it all in the operator log. CI runs it with a Keycloak container
+(`scripts/keycloak-setup.sh` prepares one; the same script serves the Go tests that need a real
+Keycloak, `go test -run Keycloak ./internal/keycloak/ ./internal/server/`):
+
+```sh
+docker run -d -p 127.0.0.1:8180:8080 -e KC_BOOTSTRAP_ADMIN_USERNAME=admin \
+    -e KC_BOOTSTRAP_ADMIN_PASSWORD=admin quay.io/keycloak/keycloak:26.4 start-dev
+eval "$(scripts/keycloak-setup.sh)"
+scripts/ci-run.sh operator-console
+```
+
+`tests/calendar-feeds.spec.ts` is Calendar to and from outside the server, with one user: A
+creates an event, makes a full-view and a limited-view public link in the calendar's settings
+("Share with anyone"), reads each link's ICS feed (the event's title in the full one, "Busy" in
+the limited one), subscribes to the full link with "Add calendar from URL" and sees the event in
+the subscribed calendar too, deletes a link, whose feed then answers 404, and adds the United
+States public holidays calendar ("Add public holidays"), sees Christmas Day in it, and deletes it
+again. Use a fresh `E2E_DATA` for each run. Same build and server as
+`calendar.spec.ts`:
+
+```sh
+VAULTDRIVE_DOMAIN=example.test E2E_DATA=/tmp/feeddata scripts/start-server.sh
+API_TARGET=http://127.0.0.1:8080 E2E_USERNAME=alice E2E_PASSWORD='correct horse battery' \
+npx playwright test tests/calendar-feeds.spec.ts --reporter=list
 ```
 
 `tests/search.spec.ts` runs on its own: it signs in, uploads a file into a new folder, turns on

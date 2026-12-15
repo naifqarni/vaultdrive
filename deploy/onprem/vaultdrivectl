@@ -1,0 +1,118 @@
+#!/usr/bin/env bash
+# Day-to-day operations of a vaultdrive install made by install.sh. Run it from the install
+# folder (or give its path in VAULTDRIVE_HOME). See docs/install.md, "Operations".
+set -euo pipefail
+# Backups and copied files hold the locked keys: keep them private.
+umask 077
+
+cd "${VAULTDRIVE_HOME:-$(cd "$(dirname "$0")" && pwd)}"
+[ -f compose.yaml ] && [ -f .env ] || { echo "error: not an install folder (run install.sh first)" >&2; exit 1; }
+
+get() { sed -n "s/^$2=//p" "$1" 2>/dev/null | tail -n 1; }
+dc() { docker compose "$@"; }
+
+usage() {
+	cat <<'EOF'
+Usage: ./vaultdrivectl COMMAND
+
+  status                 containers, their health, version and storage used
+  health                 ask every app host over HTTPS, through this machine's own Caddy
+  logs [SERVICE]         follow the logs (vaultdrive, web, postgres)
+  backup [NAME]          consistent backup into the backups volume (/backups/NAME, default
+                         a timestamp), then copied to ./backups/NAME; see docs/install.md
+  upgrade [--images DIR] [--version TAG]
+                         back up, load or pull the new images, restart, check health
+  user-add NAME EMAIL [QUOTA_GB]
+                         create an account; the password is read from the terminal
+  admin-token            print the admin panel's sign-in token
+  restart | stop | start
+EOF
+}
+
+health() {
+	local domain port tls ca failed=0 code
+	domain=$(get .env VAULTDRIVE_APPS_DOMAIN)
+	port=$(get .env VAULTDRIVE_HTTPS_PORT)
+	port=${port:-443}
+	tls=$(get .env VAULTDRIVE_TLS)
+	ca=()
+	if [ "$tls" = internal ] && [ -s certs/internal-root-ca.crt ]; then ca=(--cacert certs/internal-root-ca.crt); fi
+	if [ "$tls" != internal ] && [ -s certs/ca-root.pem ]; then ca=(--cacert certs/ca-root.pem); fi
+	# host, path, text the answer must hold: each app's page, and the API on the hosts that forward it.
+	while read -r host path want; do
+		[ -n "$host" ] || continue
+		code=$(curl -sS -o /tmp/vaultdrive-health.$$ -w '%{http_code}' --max-time 15 "${ca[@]}" \
+			--resolve "$host.$domain:$port:127.0.0.1" "https://$host.$domain:$port$path" 2>/tmp/vaultdrive-health-err.$$ || true)
+		if [ "$code" = 200 ] && grep -q -- "$want" /tmp/vaultdrive-health.$$; then
+			printf '  ok    https://%s.%s%s\n' "$host" "$domain" "$path"
+		else
+			printf '  FAIL  https://%s.%s%s (%s %s)\n' "$host" "$domain" "$path" "${code:-no answer}" "$(head -c 200 /tmp/vaultdrive-health-err.$$)"
+			failed=1
+		fi
+	done <<'EOF'
+drive /api/tests/ping {"Code":1000}
+drive / <html
+account /drive/signup <html
+calendar / <html
+docs / <html
+docs-editor / <html
+drive-api /core/v4/tests/ping {"Code":1000}
+account-api /tests/ping {"Code":1000}
+docs-rts /tests/ping {"Code":1000}
+EOF
+	rm -f /tmp/vaultdrive-health.$$ /tmp/vaultdrive-health-err.$$
+	return $failed
+}
+
+backup() {
+	local name=${1:-$(date -u +%Y%m%dT%H%M%SZ)}
+	if [ -n "$(get vaultdrive.env VAULTDRIVE_DB)" ]; then
+		# Metadata in PostgreSQL: pg_dump, then the blocks from the data volume.
+		mkdir -p "backups/$name"
+		dc exec -T postgres pg_dump -U vaultdrive -d vaultdrive --format=custom >"backups/$name/vaultdrive.pgdump"
+		dc cp vaultdrive:/data/blocks "backups/$name/blocks"
+	else
+		dc exec -T vaultdrive vaultdrive backup -out "/backups/$name"
+		mkdir -p backups
+		dc cp "vaultdrive:/backups/$name" "backups/$name"
+	fi
+	chmod -R go-rwx "backups/$name"
+	echo "backup written to $(pwd)/backups/$name; copy it off this machine"
+}
+
+cmd=${1:-}
+[ $# -gt 0 ] && shift
+case "$cmd" in
+status)
+	dc ps
+	echo
+	printf "version: %s\n" "$(dc exec -T vaultdrive vaultdrive version 2>/dev/null || echo unknown)"
+	docker system df -v 2>/dev/null | awk '/^VOLUME NAME/ { p = 1 } p && /vaultdrive_/' || true
+	;;
+health) health ;;
+logs) dc logs -f --tail 200 "$@" ;;
+backup) backup "$@" ;;
+upgrade)
+	args=()
+	while [ $# -gt 0 ]; do
+		case "$1" in
+		--images | --version) args+=("$1" "${2:?}"); shift ;;
+		*) echo "error: unknown option $1" >&2; exit 1 ;;
+		esac
+		shift
+	done
+	echo "==> Backing up before the upgrade"
+	backup "before-upgrade-$(date -u +%Y%m%dT%H%M%SZ)"
+	./install.sh --yes --skip-checks "${args[@]}"
+	;;
+user-add)
+	[ $# -ge 2 ] || { usage >&2; exit 1; }
+	quota=()
+	[ -n "${3:-}" ] && quota=(-quota-gb "$3")
+	dc exec vaultdrive vaultdrive user add -name "$1" -email "$2" "${quota[@]}"
+	;;
+admin-token) get vaultdrive.env VAULTDRIVE_ADMIN_TOKEN ;;
+restart | stop | start) dc "$cmd" ;;
+-h | --help | help | "") usage ;;
+*) usage >&2; exit 1 ;;
+esac

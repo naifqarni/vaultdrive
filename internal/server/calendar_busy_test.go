@@ -46,7 +46,7 @@ func insertCalEvent(t *testing.T, st *store.Store, calendarID string, e calEvent
 	} else if e.RRule == "" {
 		seriesEnd = e.End
 	}
-	_, err := st.DB.Exec(`INSERT INTO calendar_events(id,calendar_id,shared_event_id,uid,is_organizer,start_time,start_timezone,end_time,end_timezone,
+	_, err := st.SystemQ("test").Exec(`INSERT INTO calendar_events(id,calendar_id,shared_event_id,uid,is_organizer,start_time,start_timezone,end_time,end_timezone,
 		full_day,rrule,recurrence_id,series_end,notifications,create_time,modify_time) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,1,1)`,
 		id, calendarID, "shared-"+id, e.UID, org, e.Start, tz, e.End, tz, full, rrule, e.RecurrenceID, seriesEnd, e.Notifications)
 	if err != nil {
@@ -80,15 +80,15 @@ func busyUsers(t *testing.T) (alice, bob, carol, dave *client, st *store.Store) 
 	}
 	tenant := func(name string) string {
 		var id string
-		if err := st.DB.QueryRow(`SELECT tenant_id FROM users WHERE name=?`, name).Scan(&id); err != nil {
+		if err := st.SystemQ("test").QueryRow(`SELECT tenant_id FROM users WHERE name=?`, name).Scan(&id); err != nil {
 			t.Fatal(err)
 		}
 		return id
 	}
-	if _, err := st.DB.Exec(`UPDATE users SET tenant_id=? WHERE name='bob'`, tenant("alice")); err != nil {
+	if _, err := st.SystemQ("test").Exec(`UPDATE users SET tenant_id=? WHERE name='bob'`, tenant("alice")); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := st.DB.Exec(`INSERT INTO org_links(id,org_a,org_b,state,created) VALUES('link-1',?,?,2,1)`, tenant("alice"), tenant("dave")); err != nil {
+	if _, err := st.SystemQ("test").Exec(`INSERT INTO org_links(id,org_a,org_b,state,created) VALUES('link-1',?,?,2,1)`, tenant("alice"), tenant("dave")); err != nil {
 		t.Fatal(err)
 	}
 	for _, name := range []string{"alice", "bob", "carol", "dave"} {
@@ -122,7 +122,7 @@ func TestCalendarBusySchedule(t *testing.T) {
 	alice, bob, carol, dave, st := busyUsers(t)
 	work, _ := alice.newCalendar("Work")
 	hidden, hiddenMember := alice.newCalendar("Private")
-	if _, err := st.DB.Exec(`UPDATE calendar_settings SET makes_user_busy=0 WHERE member_id=?`, hiddenMember); err != nil {
+	if _, err := st.SystemQ("test").Exec(`UPDATE calendar_settings SET makes_user_busy=0 WHERE member_id=?`, hiddenMember); err != nil {
 		t.Fatal(err)
 	}
 
@@ -238,7 +238,7 @@ func alarms(t *testing.T, res J, calendarID, memberID string) []alarm {
 func TestCalendarAlarms(t *testing.T) {
 	alice, st := newAlice(t)
 	cal, member := alice.newCalendar("Work")
-	if _, err := st.DB.Exec(`UPDATE calendar_settings SET default_part_day_notifications=?, default_full_day_notifications=? WHERE member_id=?`,
+	if _, err := st.SystemQ("test").Exec(`UPDATE calendar_settings SET default_part_day_notifications=?, default_full_day_notifications=? WHERE member_id=?`,
 		`[{"Type":1,"Trigger":"-PT15M"},{"Type":0,"Trigger":"-PT1H"}]`, `[{"Type":1,"Trigger":"-PT15H"}]`, member); err != nil {
 		t.Fatal(err)
 	}

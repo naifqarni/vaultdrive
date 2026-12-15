@@ -5,12 +5,13 @@
 # of them signs in for the first time. With E2E_OUTSIDER set it also makes that user, the
 # administrator of a second organization ("Globex"), for tests that check the two are kept
 # apart (tests/shared-drives.spec.ts). Needs python3 (sqlite3 module); SQLite data dir only.
-#   E2E_DATA (default /tmp/e2edata), E2E_USERNAME (alice), E2E_PASSWORD (correct horse battery)
+#   E2E_DATA (default /tmp/e2edata), E2E_USERNAME (alice), E2E_PASSWORD (correct horse battery),
+#   E2E_VAULTDRIVE_BIN (default $E2E_DATA/vaultdrive)
 set -euo pipefail
 data="${E2E_DATA:-/tmp/e2edata}"
 owner="${E2E_USERNAME:-alice}"
 pass="${E2E_PASSWORD:-correct horse battery}"
-bin="$data/vaultdrive"
+bin="${E2E_VAULTDRIVE_BIN:-$data/vaultdrive}"
 for u in "${E2E_SHARE_MEMBER:-bob}" "${E2E_SHARE_OTHER:-carol}" ${E2E_OUTSIDER:-}; do
   if [ ! -f "$data/.user-$u" ]; then
     VAULTDRIVE_PASSWORD="$pass" "$bin" user add -data "$data" -name "$u" -email "$u@example.test"

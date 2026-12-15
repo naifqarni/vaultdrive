@@ -13,6 +13,9 @@ not trust each other:
 - **Low**: a small leak or a hardening gap that needs another weakness to matter.
 - **Info**: worth knowing; no change planned.
 
+Who each finding protects against, and the gaps that remain by design, are in
+[threat-model.md](threat-model.md).
+
 Regression tests for every fixed finding are in `internal/server/security_test.go`.
 
 ## Summary
@@ -270,7 +273,12 @@ contain volume and link IDs.
 - **Public links**: 10-character tokens (50 bits) plus an SRP-checked
   password; a password change cuts off existing visitor sessions; visitor
   rights stop at the shared link and are re-checked against the URL on
-  every request.
+  every request. The web app re-sends the password fields with a new salt
+  on every save of the link's settings, so in such a save only adding or
+  removing the custom password counts as a change: a visitor keeps the
+  link while the owner edits its expiry or permissions, and a custom
+  password changed for another custom password from the web app leaves
+  visitors already in until their 12-hour session ends.
 - **Sharing**: share management requires the volume owner or an admin
   member; invitations can be read, accepted and rejected only by the
   invitee; members' events are filtered to what was shared with them.

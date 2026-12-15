@@ -179,7 +179,12 @@ func calendarEventJSON(q querier, e *calEvent) (J, error) {
 	return out, nil
 }
 
-func calendarEventsJSON(q querier, events []*calEvent, metaOnly bool) ([]J, error) {
+// calendarEventsJSON gives events as userID sees them, with their own
+// reminders and colour.
+func calendarEventsJSON(q querier, userID string, events []*calEvent, metaOnly bool) ([]J, error) {
+	if err := personalizeEvents(q, userID, events...); err != nil {
+		return nil, err
+	}
 	out := make([]J, 0, len(events))
 	for _, e := range events {
 		if metaOnly {
@@ -666,7 +671,7 @@ func floatingTime(t int64, loc *time.Location) int64 {
 // Each answers {Events, More}, paged by Page and PageSize.
 func (s *Server) listCalendarEvents(c *ctx) (J, error) {
 	calID := c.r.PathValue("calendarID")
-	if _, err := c.calendarMember(s.st.DB, calID, calPermRead); err != nil {
+	if _, err := c.calendarMember(c.db(), calID, calPermRead); err != nil {
 		return nil, err
 	}
 	page, size, err := pageParams(c)
@@ -732,7 +737,7 @@ func (s *Server) listCalendarEvents(c *ctx) (J, error) {
 			where, args = "id>=?", []any{b}
 		}
 	}
-	events, err := queryCalEvents(s.st.DB, `SELECT `+calEventCols+` FROM calendar_events WHERE calendar_id=? AND `+where+
+	events, err := queryCalEvents(c.db(), `SELECT `+calEventCols+` FROM calendar_events WHERE calendar_id=? AND `+where+
 		` ORDER BY `+order+` LIMIT ? OFFSET ?`, append(append([]any{calID}, args...), size+1, page*size)...)
 	if err != nil {
 		return nil, err
@@ -741,7 +746,7 @@ func (s *Server) listCalendarEvents(c *ctx) (J, error) {
 	if int64(len(events)) > size {
 		events, more = events[:size], 1
 	}
-	out, err := calendarEventsJSON(s.st.DB, events, metaOnly)
+	out, err := calendarEventsJSON(c.db(), c.userID, events, metaOnly)
 	if err != nil {
 		return nil, err
 	}
@@ -750,14 +755,17 @@ func (s *Server) listCalendarEvents(c *ctx) (J, error) {
 
 func (s *Server) getCalendarEvent(c *ctx) (J, error) {
 	calID := c.r.PathValue("calendarID")
-	if _, err := c.calendarMember(s.st.DB, calID, calPermRead); err != nil {
+	if _, err := c.calendarMember(c.db(), calID, calPermRead); err != nil {
 		return nil, err
 	}
-	e, err := loadCalEvent(s.st.DB, calID, c.r.PathValue("eventID"))
+	e, err := loadCalEvent(c.db(), calID, c.r.PathValue("eventID"))
 	if err != nil {
 		return nil, err
 	}
-	out, err := calendarEventJSON(s.st.DB, e)
+	if err := personalizeEvents(c.db(), c.userID, e); err != nil {
+		return nil, err
+	}
+	out, err := calendarEventJSON(c.db(), e)
 	if err != nil {
 		return nil, err
 	}
@@ -768,11 +776,11 @@ func (s *Server) getCalendarEvent(c *ctx) (J, error) {
 // for the export's progress (ExportingModalContent).
 func (s *Server) countCalendarEvents(c *ctx) (J, error) {
 	calID := c.r.PathValue("calendarID")
-	if _, err := c.calendarMember(s.st.DB, calID, calPermRead); err != nil {
+	if _, err := c.calendarMember(c.db(), calID, calPermRead); err != nil {
 		return nil, err
 	}
 	var n int64
-	if err := s.st.DB.QueryRow(`SELECT COUNT(*) FROM calendar_events WHERE calendar_id=?`, calID).Scan(&n); err != nil {
+	if err := c.db().QueryRow(`SELECT COUNT(*) FROM calendar_events WHERE calendar_id=?`, calID).Scan(&n); err != nil {
 		return nil, err
 	}
 	return J{"Total": n}, nil
@@ -782,7 +790,7 @@ func (s *Server) countCalendarEvents(c *ctx) (J, error) {
 // after AfterID (export and encrypted search page this way).
 func (s *Server) calendarEventIDs(c *ctx) (J, error) {
 	calID := c.r.PathValue("calendarID")
-	if _, err := c.calendarMember(s.st.DB, calID, calPermRead); err != nil {
+	if _, err := c.calendarMember(c.db(), calID, calPermRead); err != nil {
 		return nil, err
 	}
 	limit, err := queryInt(c, "Limit", calEventsPageSize)
@@ -792,7 +800,7 @@ func (s *Server) calendarEventIDs(c *ctx) (J, error) {
 	if limit < 1 || limit > calEventsMaxPageSize {
 		return nil, errBadInput
 	}
-	rows, err := s.st.DB.Query(`SELECT id FROM calendar_events WHERE calendar_id=? AND id>? ORDER BY id LIMIT ?`,
+	rows, err := c.db().Query(`SELECT id FROM calendar_events WHERE calendar_id=? AND id>? ORDER BY id LIMIT ?`,
 		calID, c.r.URL.Query().Get("AfterID"), limit)
 	if err != nil {
 		return nil, err
@@ -1146,11 +1154,11 @@ func (s *Server) createCalendarEventOp(c *ctx, tx *sql.Tx, m *calMember, overwri
 	if linked && d.UID != "" && d.UID != meta.UID {
 		return nil, errf(http.StatusUnprocessableEntity, codeInvalidValue, "UID does not match the event")
 	}
-	_, notif, err := checkEventNotifications(d.Notifications)
+	setN, notif, err := checkEventNotifications(d.Notifications)
 	if err != nil {
 		return nil, err
 	}
-	_, color, err := checkColor(d.Color)
+	setC, color, err := checkColor(d.Color)
 	if err != nil {
 		return nil, err
 	}
@@ -1180,11 +1188,15 @@ func (s *Server) createCalendarEventOp(c *ctx, tx *sql.Tx, m *calMember, overwri
 	}
 	if _, err := tx.Exec(`INSERT INTO calendar_events(id, calendar_id, shared_event_id, uid, author, permissions, is_organizer,
 		is_personal_single_edit, start_time, start_timezone, end_time, end_timezone, full_day, rrule, recurrence_id, exdates,
-		series_end, calendar_key_packet, shared_key_packet, color, notifications, calendar_cards, shared_cards, attendees_cards,
-		create_time, modify_time) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+		series_end, calendar_key_packet, shared_key_packet, calendar_cards, shared_cards, attendees_cards,
+		create_time, modify_time) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
 		id, m.CalendarID, sharedID, meta.UID, m.Email, perms, isOrganizer, single, meta.StartTime, meta.StartTimezone,
 		meta.EndTime, meta.EndTimezone, meta.FullDay, meta.RRule, meta.RecurrenceID, meta.Exdates, meta.SeriesEnd,
-		ptrNull(d.CalendarKeyPacket), *d.SharedKeyPacket, color, notif, calJSON, sharedJSON, attJSON, now, now); err != nil {
+		ptrNull(d.CalendarKeyPacket), *d.SharedKeyPacket, calJSON, sharedJSON, attJSON, now, now); err != nil {
+		return nil, err
+	}
+	// The reminders and colour sent are the creator's own.
+	if err := savePersonalPart(tx, m, &calEvent{ID: id}, setN, notif, setC, color); err != nil {
 		return nil, err
 	}
 	if err := addCalendarModelEvent(tx, m.CalendarID, calModelEvent, id, calActionCreate, ""); err != nil {
@@ -1217,6 +1229,9 @@ func (s *Server) afterCalendarEventSaved(c *ctx, tx *sql.Tx, hook calendarEventH
 	}
 	e, err := loadCalEvent(tx, hook.CalendarID, hook.EventID)
 	if err != nil {
+		return nil, err
+	}
+	if err := personalizeEvents(tx, c.userID, e); err != nil {
 		return nil, err
 	}
 	return calendarEventJSON(tx, e)
@@ -1274,15 +1289,15 @@ func (s *Server) updateCalendarEventOp(c *ctx, tx *sql.Tx, m *calMember, id stri
 	if err != nil {
 		return nil, err
 	}
-	if set, v, err := checkEventNotifications(d.Notifications); err != nil {
+	// The reminders and colour sent are the editor's own (saved below); the
+	// event's columns keep what they held for the other members.
+	setN, notif, err := checkEventNotifications(d.Notifications)
+	if err != nil {
 		return nil, err
-	} else if set {
-		e.Notifications = v
 	}
-	if set, v, err := checkColor(d.Color); err != nil {
+	setC, color, err := checkColor(d.Color)
+	if err != nil {
 		return nil, err
-	} else if set {
-		e.Color = v
 	}
 	if d.Permissions != nil {
 		e.Permissions = *d.Permissions
@@ -1305,6 +1320,9 @@ func (s *Server) updateCalendarEventOp(c *ctx, tx *sql.Tx, m *calMember, id stri
 		calKey, sharedKey, e.Color, e.Notifications, calJSON, sharedJSON, attJSON, store.Now(), e.ID); err != nil {
 		return nil, err
 	}
+	if err := savePersonalPart(tx, m, e, setN, notif, setC, color); err != nil {
+		return nil, err
+	}
 	if err := addCalendarModelEvent(tx, m.CalendarID, calModelEvent, e.ID, calActionUpdate, ""); err != nil {
 		return nil, err
 	}
@@ -1325,6 +1343,9 @@ func (s *Server) deleteCalendarEventOp(c *ctx, tx *sql.Tx, m *calMember, id stri
 		}
 	}
 	if _, err := tx.Exec(`DELETE FROM calendar_events WHERE id=?`, e.ID); err != nil {
+		return err
+	}
+	if err := deletePersonalParts(tx, e.ID); err != nil {
 		return err
 	}
 	return addCalendarModelEvent(tx, m.CalendarID, calModelEvent, e.ID, calActionDelete, "")
@@ -1356,7 +1377,7 @@ func (s *Server) latestCalendarModelEvent(calendarID string) (string, error) {
 
 func (s *Server) calendarModelLatest(c *ctx) (J, error) {
 	calID := c.r.PathValue("calendarID")
-	if _, err := c.calendarMember(s.st.DB, calID, 0); err != nil {
+	if _, err := c.calendarMember(c.db(), calID, 0); err != nil {
 		return nil, err
 	}
 	id, err := s.latestCalendarModelEvent(calID)
@@ -1414,7 +1435,7 @@ func calendarModelSettingsJSON(q querier, calendarID, id string) (memberID strin
 // answers Refresh with the full-refresh bit.
 func (s *Server) calendarModelEvents(c *ctx) (J, error) {
 	calID := c.r.PathValue("calendarID")
-	if _, err := c.calendarMember(s.st.DB, calID, 0); err != nil {
+	if _, err := c.calendarMember(c.db(), calID, 0); err != nil {
 		return nil, err
 	}
 	latest, err := s.latestCalendarModelEvent(calID)
@@ -1423,7 +1444,7 @@ func (s *Server) calendarModelEvents(c *ctx) (J, error) {
 	}
 	res := J{"CalendarEvents": []J{}, "CalendarKeys": []J{}, "CalendarSettings": []J{}, "More": 0, "Refresh": 0}
 	var newest int64
-	if err := s.st.DB.QueryRow(`SELECT COALESCE(MAX(id),0) FROM calendar_model_events`).Scan(&newest); err != nil {
+	if err := c.db().QueryRow(`SELECT COALESCE(MAX(id),0) FROM calendar_model_events`).Scan(&newest); err != nil {
 		return nil, err
 	}
 	since, ok := eventCursor(c.r.PathValue("eventID"), newest)
@@ -1431,7 +1452,7 @@ func (s *Server) calendarModelEvents(c *ctx) (J, error) {
 		res["CalendarModelEventID"], res["Refresh"] = latest, calRefreshAll
 		return res, nil
 	}
-	members, err := calendarMembers(s.st.DB, calID)
+	members, err := calendarMembers(c.db(), calID)
 	if err != nil {
 		return nil, err
 	}
@@ -1445,7 +1466,7 @@ func (s *Server) calendarModelEvents(c *ctx) (J, error) {
 			}
 		}
 	}
-	rows, err := s.st.DB.Query(`SELECT id, kind, object_id, action, member_id FROM calendar_model_events
+	rows, err := c.db().Query(`SELECT id, kind, object_id, action, member_id FROM calendar_model_events
 		WHERE calendar_id=? AND id>? ORDER BY id LIMIT ?`, calID, since, calModelEventsPage+1)
 	if err != nil {
 		return nil, err
@@ -1480,6 +1501,14 @@ func (s *Server) calendarModelEvents(c *ctx) (J, error) {
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
+	// Retention deleted entries after this cursor (retention.go): reload.
+	// Read after the page, so a deletion meanwhile is noticed.
+	if floor, err := eventFloor(s.st.DB, calendarSyncLog.prefix, calID); err != nil {
+		return nil, err
+	} else if since < floor {
+		res["CalendarModelEventID"], res["Refresh"] = latest, calRefreshAll
+		return res, nil
+	}
 	res["CalendarModelEventID"], res["More"] = strconv.FormatInt(last, 10), more
 	sort.Ints(order)
 	for _, kind := range order {
@@ -1488,12 +1517,15 @@ func (s *Server) calendarModelEvents(c *ctx) (J, error) {
 		case calModelEvent:
 			out := []J{}
 			for _, id := range co.ids {
-				e, err := loadCalEvent(s.st.DB, calID, id)
+				e, err := loadCalEvent(c.db(), calID, id)
 				if errors.Is(err, errNotFound) || co.actions[id] == calActionDelete {
 					out = append(out, J{"ID": id, "Action": calActionDelete})
 					continue
 				}
 				if err != nil {
+					return nil, err
+				}
+				if err := personalizeEvents(c.db(), c.userID, e); err != nil {
 					return nil, err
 				}
 				out = append(out, J{"ID": id, "Action": co.actions[id], "Event": calendarEventMetaJSON(e)})
@@ -1504,7 +1536,7 @@ func (s *Server) calendarModelEvents(c *ctx) (J, error) {
 			for _, id := range co.ids {
 				var passID, key string
 				var flags int
-				err := s.st.DB.QueryRow(`SELECT passphrase_id, private_key, flags FROM calendar_keys WHERE id=? AND calendar_id=?`,
+				err := c.db().QueryRow(`SELECT passphrase_id, private_key, flags FROM calendar_keys WHERE id=? AND calendar_id=?`,
 					id, calID).Scan(&passID, &key, &flags)
 				if errors.Is(err, sql.ErrNoRows) || co.actions[id] == calActionDelete {
 					out = append(out, J{"ID": id, "Action": calActionDelete})
@@ -1520,7 +1552,7 @@ func (s *Server) calendarModelEvents(c *ctx) (J, error) {
 		case calModelSettings:
 			out := []J{}
 			for _, id := range co.ids {
-				member, set, err := calendarModelSettingsJSON(s.st.DB, calID, id)
+				member, set, err := calendarModelSettingsJSON(c.db(), calID, id)
 				if errors.Is(err, errNotFound) {
 					continue // settings go with their member
 				}
@@ -1542,7 +1574,7 @@ func (s *Server) calendarModelEvents(c *ctx) (J, error) {
 			for _, id := range co.ids {
 				item := J{"ID": id, "Action": co.actions[id]}
 				if co.actions[id] != calActionDelete {
-					j, err := obj.JSON(s.st.DB, first, id)
+					j, err := obj.JSON(c.db(), first, id)
 					if errors.Is(err, errNotFound) {
 						item["Action"] = calActionDelete
 					} else if err != nil {
@@ -1586,7 +1618,7 @@ func (s *Server) calendarV6Events(c *ctx) (J, error) {
 	}
 	res := J{"Calendars": []J{}, "CalendarMembers": []J{}, "CalendarUserSettings": []J{}, "More": 0, "Refresh": 0}
 	var newest int64
-	if err := s.st.DB.QueryRow(`SELECT COALESCE(MAX(id),0) FROM user_events`).Scan(&newest); err != nil {
+	if err := c.db().QueryRow(`SELECT COALESCE(MAX(id),0) FROM user_events`).Scan(&newest); err != nil {
 		return nil, err
 	}
 	cursor := c.r.PathValue("id")
@@ -1600,7 +1632,7 @@ func (s *Server) calendarV6Events(c *ctx) (J, error) {
 		res["EventID"], res["Refresh"] = latest, 1
 		return res, nil
 	}
-	rows, err := s.st.DB.Query(`SELECT id, kind, target FROM user_events WHERE user_id=? AND id>? AND kind IN (?,?,?)
+	rows, err := c.db().Query(`SELECT id, kind, target FROM user_events WHERE user_id=? AND id>? AND kind IN (?,?,?)
 		ORDER BY id LIMIT ?`, c.userID, since, userEventCalendar, userEventCalendarMember, userEventCalendarUserSettings,
 		coreEventsPage+1)
 	if err != nil {
@@ -1654,7 +1686,7 @@ func (s *Server) calendarV6Events(c *ctx) (J, error) {
 	exists := func(query string) func(string) (bool, error) {
 		return func(id string) (bool, error) {
 			var n int
-			if err := s.st.DB.QueryRow(query, id, c.userID).Scan(&n); err != nil {
+			if err := c.db().QueryRow(query, id, c.userID).Scan(&n); err != nil {
 				return false, err
 			}
 			return n == 0, nil

@@ -53,8 +53,8 @@ func TestOrganizationRemindersReachMembers(t *testing.T) {
 	}
 	// With a recovery phrase set, and an hour later, nobody is left to remind.
 	var id string
-	st.DB.QueryRow(`SELECT id FROM users WHERE name='alice'`).Scan(&id)
-	if _, err := st.DB.Exec(`INSERT INTO mnemonics(user_id,status) VALUES(?,3) ON CONFLICT(user_id) DO UPDATE SET status=3`, id); err != nil {
+	st.SystemQ("test").QueryRow(`SELECT id FROM users WHERE name='alice'`).Scan(&id)
+	if _, err := st.SystemQ("test").Exec(`INSERT INTO mnemonics(user_id,status) VALUES(?,3) ON CONFLICT(user_id) DO UPDATE SET status=3`, id); err != nil {
 		t.Fatal(err)
 	}
 	now = now.Add(61 * time.Minute)
@@ -62,7 +62,7 @@ func TestOrganizationRemindersReachMembers(t *testing.T) {
 		t.Fatalf("recovery reminder with a phrase set: %v", res)
 	}
 	var kinds int
-	st.DB.QueryRow(`SELECT COUNT(DISTINCT kind) FROM mail_outbox WHERE kind LIKE 'reminder_%'`).Scan(&kinds)
+	st.SystemQ("test").QueryRow(`SELECT COUNT(DISTINCT kind) FROM mail_outbox WHERE kind LIKE 'reminder_%'`).Scan(&kinds)
 	if kinds != 2 {
 		t.Fatalf("reminder kinds in the outbox: %d", kinds)
 	}

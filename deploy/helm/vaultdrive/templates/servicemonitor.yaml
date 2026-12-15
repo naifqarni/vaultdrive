@@ -1,0 +1,16 @@
+{{- if .Values.metrics.serviceMonitor.enabled }}
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: {{ include "vaultdrive.fullname" . }}
+  labels:
+    {{- include "vaultdrive.labels" . | nindent 4 }}
+spec:
+  selector:
+    matchLabels:
+      {{- include "vaultdrive.selector" . | nindent 6 }}
+      app.kubernetes.io/component: server
+  endpoints:
+    - port: metrics
+      interval: {{ .Values.metrics.serviceMonitor.interval }}
+{{- end }}

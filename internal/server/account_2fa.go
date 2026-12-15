@@ -57,6 +57,12 @@ var sessionLimitRoutes = map[string]map[string]bool{
 		"POST /auth/v4/mnemonic/info":   true,
 		"POST /auth/v4/mnemonic/reauth": true,
 	},
+	limitTwoFactorLocked: {
+		"DELETE /auth/v4":          true,
+		"DELETE /core/v4/auth":     true,
+		"GET /auth/v4/scopes":      true,
+		"GET /core/v4/auth/scopes": true,
+	},
 	limitMnemonic: {
 		"GET /core/v4/settings/mnemonic/reset":  true,
 		"POST /core/v4/settings/mnemonic/reset": true,
@@ -100,8 +106,16 @@ func (s *Server) checkLimit(c *ctx, kind string) error {
 		return nil
 	}
 	msg := "Please complete two-factor authentication"
-	if kind == limitMnemonic {
+	switch kind {
+	case limitMnemonic:
 		msg = "This session can only reset the password"
+	case limitTwoFactorSetup:
+		if twoFactorSetupAllows(c.r.Method, c.r.URL.Path) {
+			return nil
+		}
+		msg = twoFactorSetupText
+	case limitTwoFactorLocked:
+		msg = twoFactorLockedText
 	}
 	return errf(http.StatusForbidden, codeMissingScope, msg)
 }
@@ -261,7 +275,7 @@ func (s *Server) hasTwoFactorScope(c *ctx) bool {
 		return true
 	}
 	var until int64
-	s.st.DB.QueryRow(`SELECT until FROM session_scope_2fa WHERE uid=?`, c.uid).Scan(&until)
+	c.db().QueryRow(`SELECT until FROM session_scope_2fa WHERE uid=?`, c.uid).Scan(&until)
 	return until >= store.Now()
 }
 
@@ -359,7 +373,7 @@ func (s *Server) totpSecret(c *ctx) (J, error) {
 		return nil, err
 	}
 	secret := base32NoPad.EncodeToString(key)
-	if _, err := s.st.DB.Exec(`INSERT INTO totp(user_id,pending) VALUES(?,?)
+	if _, err := c.db().Exec(`INSERT INTO totp(user_id,pending) VALUES(?,?)
 		ON CONFLICT(user_id) DO UPDATE SET pending=excluded.pending`, c.userID, secret); err != nil {
 		return nil, err
 	}
@@ -380,7 +394,7 @@ func (s *Server) enableTOTP(c *ctx) (J, error) {
 	}
 	var pending sql.NullString
 	var secret sql.NullString
-	err = s.st.DB.QueryRow(`SELECT pending, secret FROM totp WHERE user_id=?`, c.userID).Scan(&pending, &secret)
+	err = c.db().QueryRow(`SELECT pending, secret FROM totp WHERE user_id=?`, c.userID).Scan(&pending, &secret)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return nil, err
 	}

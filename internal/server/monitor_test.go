@@ -115,7 +115,7 @@ func TestMonitorInternalErrors(t *testing.T) {
 	}
 	// A broken database: the settings route and the totals both fail.
 	for _, table := range []string{"drive_settings", "share_urls"} {
-		if _, err := st.DB.Exec(`DROP TABLE ` + table); err != nil {
+		if _, err := st.SystemQ("test").Exec(`DROP TABLE ` + table); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -199,7 +199,8 @@ func TestAlertWebhook(t *testing.T) {
 // the alert rules and the dashboard use exists, so renaming a metric cannot
 // silently turn an alert off.
 func TestMonitoringConfigNamesRealMetrics(t *testing.T) {
-	_, _, srv := newServerWith(t, server.Config{})
+	// BackupDir turns on the backup gauge the alerts watch.
+	_, _, srv := newServerWith(t, server.Config{BackupDir: t.TempDir()})
 	out := scrape(t, srv)
 	exists := map[string]bool{}
 	for _, line := range strings.Split(out, "\n") {

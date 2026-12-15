@@ -401,8 +401,9 @@ const checkDocs = async () => {
             const [doc] = await Promise.all([
                 ctx.waitForEvent('page'),
                 (async () => {
-                    await drive.getByRole('button', { name: 'New', exact: true }).first().click();
-                    await drive.getByText('New document', { exact: true }).first().click();
+                    // The toolbar's button (the first "New..." button can be New folder, and the menu's
+                    // text also matches the toolbar icon's hidden label).
+                    await drive.getByTestId('toolbar-new-document').click();
                 })(),
             ]);
             return doc;
@@ -452,16 +453,22 @@ test('watermark: the organization locks one in, owners included', async () => {
         await admin.goto(`${accountURL}/u/0/drive/multi-user-support`);
         const enable = admin.getByRole('button', { name: 'Enable multi-user support' });
         // Once the organization is set up, this page sends the admin on to the users page.
-        await expect(enable.or(admin.getByRole('button', { name: 'Add user', exact: true })).first()).toBeVisible({ timeout: 30_000 });
-        if (await enable.isVisible()) {
-            await enable.click();
+        // An organization made for the admin, with a name and no key yet, asks for its setup
+        // first instead (web/org-setup), with its name filled in.
+        const gate = admin.getByTestId('vd-org-setup:start');
+        await expect(enable.or(gate).or(admin.getByRole('button', { name: 'Add user', exact: true })).first()).toBeVisible({ timeout: 30_000 });
+        const gated = await gate.isVisible();
+        if (gated || (await enable.isVisible())) {
+            await (gated ? gate : enable).click();
             const prompt = admin.getByRole('dialog').filter({ hasText: 'confirm it’s really you' });
             const button = prompt.getByRole('button', { name: 'Authenticate' });
             if (await button.waitFor({ timeout: 6000 }).then(() => true, () => false)) {
                 await prompt.getByPlaceholder('Password').fill(password);
                 await button.click();
             }
-            await admin.locator('#organization-name').fill(`Watermark Org ${run}`);
+            if (!gated) {
+                await admin.locator('#organization-name').fill(`Watermark Org ${run}`);
+            }
             await admin.getByRole('dialog').getByRole('button', { name: 'Submit' }).click();
             await expect(admin.getByText('Organization activated')).toBeVisible({ timeout: 30_000 });
         }
@@ -763,12 +770,14 @@ test('watermark: an administrator turns it on and a member sees their own name',
         .toBeGreaterThanOrEqual(5);
     expect(member.recorder.find('POST', '/watermark/events').every((e) => e.status === 200)).toBe(true);
 
-    // The owner of the drive is left out by default.
+    // The owner of the drive is left out by default: they see a labelled sample of what others
+    // see (docs/watermark.md, "Owner sample"), which is never printed, not a watermark.
     await p.goto('/');
     await openFolder(p, teamFolder);
     await preview(p, teamText);
     await expect(p.getByText('Do not forward.')).toBeVisible({ timeout: 30_000 });
-    await expect(overlayOf(p)).toHaveCount(0);
+    await expect(p.getByTestId('watermark-owner-sample')).toBeVisible({ timeout: 15_000 });
+    await expect(p.locator('[data-testid="file-preview"] .vd-watermark[data-print="1"]')).toHaveCount(0);
     await closePreview(p);
 
     // The organization's audit log names the member, the files and whether they were stamped.

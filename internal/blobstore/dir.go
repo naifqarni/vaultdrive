@@ -95,7 +95,11 @@ func (d *Dir) Copy(_ context.Context, src, dst string) error {
 		return err
 	}
 	if err := os.Link(sp, dp); err == nil {
-		return nil
+		// The copy is a new block: the garbage collector must not take
+		// it for an old stray (with the original's time) before its row
+		// is committed.
+		now := time.Now()
+		return os.Chtimes(dp, now, now)
 	}
 	in, err := os.Open(sp)
 	if errors.Is(err, fs.ErrNotExist) {

@@ -31,6 +31,12 @@ const v2 = `version two, a bit longer ${run}\n`;
 const v3 = `third version ${run}\n`;
 
 test.describe.configure({ mode: 'serial' });
+// Full Chromium in its headless mode for this spec: Playwright's headless shell, which the other
+// specs use, has no PDF viewer, so Drive offers no PDF preview there. (Full Chromium is not used
+// everywhere: with several windows open, a dialog sometimes stayed on screen after closing.)
+if (!process.env.E2E_CHROMIUM_PATH) {
+    test.use({ channel: 'chromium' });
+}
 
 let context: BrowserContext;
 let page: Page;
@@ -603,8 +609,14 @@ test('copy a file and a folder', async () => {
                 await toggle.click();
             }
         }
-        await destination.click();
-        await dialog.getByRole('button', { name: 'Make a copy', exact: true }).click();
+        // The tree can still be loading when the folder first shows, and a click then does not
+        // select it: click again until the button turns on.
+        const make = dialog.getByRole('button', { name: 'Make a copy', exact: true });
+        await expect(async () => {
+            await destination.click();
+            await expect(make).toBeEnabled({ timeout: 2_000 });
+        }).toPass({ timeout: 30_000 });
+        await make.click();
         await expect(dialog).toBeHidden({ timeout: 60_000 });
     };
     await copyInto(docName);

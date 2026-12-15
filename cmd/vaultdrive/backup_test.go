@@ -3,14 +3,16 @@ package main
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/naifqarni/vaultdrive/internal/account"
+	"github.com/naifqarni/vaultdrive/internal/backup"
 	"github.com/naifqarni/vaultdrive/internal/store"
 )
 
-func TestBackupCopiesDatabaseAndBlocks(t *testing.T) {
-	data, out := t.TempDir(), filepath.Join(t.TempDir(), "backup")
+func TestBackupVerifyRestoreCommands(t *testing.T) {
+	data, out, set := t.TempDir(), filepath.Join(t.TempDir(), "backup"), filepath.Join(t.TempDir(), "set")
 	st, err := openStore(data, "")
 	if err != nil {
 		t.Fatal(err)
@@ -21,30 +23,69 @@ func TestBackupCopiesDatabaseAndBlocks(t *testing.T) {
 	}
 	// Keep the source open, as a running server would.
 	defer st.Close()
-	block := filepath.Join(data, "blocks", "ab", "block1")
-	os.MkdirAll(filepath.Dir(block), 0o700)
-	os.WriteFile(block, []byte("ciphertext"), 0o600)
+	t.Setenv("VAULTDRIVE_DB", "")
+	t.Setenv("VAULTDRIVE_BLOCKS", "")
+	t.Setenv("VAULTDRIVE_CONFIG", "")
 
-	if err := backup([]string{"-data", data, "-out", out}); err != nil {
+	if err := backupCmd([]string{"-data", data}); err == nil {
+		t.Fatal("backup without -out or -dir succeeded")
+	}
+	if err := backupCmd([]string{"-data", data, "-out", out}); err != nil {
 		t.Fatal(err)
 	}
-	if b, err := os.ReadFile(filepath.Join(out, "blocks", "ab", "block1")); err != nil || string(b) != "ciphertext" {
-		t.Fatalf("block copy = %q, %v", b, err)
+	// A second run into the same directory replaces the database.
+	if err := backupCmd([]string{"-data", data, "-out", out}); err != nil {
+		t.Fatal(err)
 	}
-	copyStore, err := store.Open(out)
+	if err := verifyBackupCmd([]string{"-from", out, "-deep"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := backupCmd([]string{"-data", data, "-dir", set, "-keep", "2"}); err != nil {
+		t.Fatal(err)
+	}
+	if snaps, err := backup.Snapshots(set); err != nil || len(snaps) != 1 {
+		t.Fatalf("snapshots in set = %v, %v", snaps, err)
+	}
+	if err := verifyBackupCmd([]string{"-from", set}); err != nil {
+		t.Fatal(err)
+	}
+	if err := verifyBackupCmd(nil); err == nil {
+		t.Fatal("verify-backup without -from succeeded")
+	}
+
+	// Damage the copy: verify must notice.
+	broken := filepath.Join(t.TempDir(), "broken")
+	if err := backupCmd([]string{"-data", data, "-out", broken}); err != nil {
+		t.Fatal(err)
+	}
+	f, _ := os.OpenFile(filepath.Join(broken, backup.DBName), os.O_WRONLY|os.O_APPEND, 0)
+	f.Write([]byte("x"))
+	f.Close()
+	if err := verifyBackupCmd([]string{"-from", broken}); err == nil || !strings.Contains(err.Error(), "does not match its manifest") {
+		t.Fatalf("verify of damaged backup = %v", err)
+	}
+
+	target := t.TempDir()
+	if err := restoreCmd([]string{"-data", target}); err == nil {
+		t.Fatal("restore without -from succeeded")
+	}
+	if err := restoreCmd([]string{"-data", target, "-from", set}); err != nil {
+		t.Fatal(err)
+	}
+	if err := restoreCmd([]string{"-data", target, "-from", out}); err == nil || !strings.Contains(err.Error(), "-replace") {
+		t.Fatalf("restore over accounts = %v", err)
+	}
+	if err := restoreCmd([]string{"-data", target, "-from", out, "-replace"}); err != nil {
+		t.Fatal(err)
+	}
+	restored, err := store.Open(target)
 	if err != nil {
 		t.Fatal(err)
 	}
 	var n int
-	err = copyStore.DB.QueryRow("SELECT count(*) FROM users WHERE id = ?", id).Scan(&n)
-	copyStore.Close()
+	err = restored.DB.QueryRow("SELECT count(*) FROM users WHERE id = ?", id).Scan(&n)
+	restored.Close()
 	if err != nil || n != 1 {
-		t.Fatalf("user in backup: n=%d err=%v", n, err)
-	}
-
-	// A second run into the same directory replaces the database and keeps
-	// the blocks that are already there.
-	if err := backup([]string{"-data", data, "-out", out}); err != nil {
-		t.Fatal(err)
+		t.Fatalf("user after restore: n=%d err=%v", n, err)
 	}
 }

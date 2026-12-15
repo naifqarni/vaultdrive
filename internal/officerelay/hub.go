@@ -14,6 +14,8 @@ package officerelay
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -144,6 +146,11 @@ type checkpoint struct {
 
 type room struct {
 	key Key
+	// A random name for this room's lifetime, in every welcome: an editor
+	// that reconnects learns from it whether its room, with the edits it has
+	// already sent, still exists, or was dropped (a server restart) and
+	// started again.
+	id string
 	// Guarded by Hub.mu: connections counted in (joining or joined), and
 	// since when the room has had none.
 	users      int
@@ -226,6 +233,12 @@ func (h *Hub) recheck(c *conn, maxAge time.Duration) bool {
 		return false
 	}
 	return true
+}
+
+func newRoomID() string {
+	b := make([]byte, 16)
+	_, _ = rand.Read(b) // never fails (crypto/rand)
+	return base64.RawURLEncoding.EncodeToString(b)
 }
 
 func marshal(v any) []byte {
@@ -334,7 +347,7 @@ func (h *Hub) join(key Key, c *conn) *room {
 		return nil
 	}
 	if rm == nil {
-		rm = &room{key: key, conns: map[*conn]bool{}}
+		rm = &room{key: key, id: newRoomID(), conns: map[*conn]bool{}}
 		h.rooms[key] = rm
 	}
 	rm.users++
@@ -356,13 +369,14 @@ func (h *Hub) join(key Key, c *conn) *room {
 	}
 	c.enqueue(marshal(struct {
 		T       string     `json:"t"`
+		Room    string     `json:"room"`
 		You     int        `json:"you"`
 		Write   bool       `json:"write"`
 		Members []Member   `json:"members"`
 		CP      checkpoint `json:"cp"`
 		Log     []entry    `json:"log"`
 		Seq     int64      `json:"seq"`
-	}{"welcome", c.m.ID, c.m.Write, members, rm.cp, log, rm.seq}))
+	}{"welcome", rm.id, c.m.ID, c.m.Write, members, rm.cp, log, rm.seq}))
 	rm.broadcast(marshal(struct {
 		T      string `json:"t"`
 		Member Member `json:"member"`

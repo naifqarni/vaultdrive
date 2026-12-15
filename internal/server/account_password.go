@@ -32,10 +32,10 @@ func (s *Server) accountPasswordRoutes() {
 		s.handle("PUT "+p, true, s.unlockScope)
 	}
 	s.handle("PUT /core/v4/users/lock", true, func(c *ctx) (J, error) {
-		if _, err := s.st.DB.Exec(`DELETE FROM session_scope_2fa WHERE uid=?`, c.uid); err != nil {
+		if _, err := c.db().Exec(`DELETE FROM session_scope_2fa WHERE uid=?`, c.uid); err != nil {
 			return nil, err
 		}
-		_, err := s.st.DB.Exec(`UPDATE session_info SET scope_until=0 WHERE uid=?`, c.uid)
+		_, err := c.db().Exec(`UPDATE session_info SET scope_until=0 WHERE uid=?`, c.uid)
 		return J{}, err
 	})
 	for _, p := range []string{"/core/v4/auth/scopes", "/auth/v4/scopes"} {
@@ -85,7 +85,7 @@ func (s *Server) verifyReauth(c *ctx, p srpProof) (string, error) {
 
 func (s *Server) hasPasswordScope(c *ctx) bool {
 	var until int64
-	s.st.DB.QueryRow(`SELECT scope_until FROM session_info WHERE uid=?`, c.uid).Scan(&until)
+	c.db().QueryRow(`SELECT scope_until FROM session_info WHERE uid=?`, c.uid).Scan(&until)
 	return until >= store.Now()
 }
 
@@ -129,7 +129,7 @@ func (s *Server) unlockScope(c *ctx) (J, error) {
 		return nil, err
 	}
 	until := time.Now().Add(passwordScopeTTL).Unix()
-	if _, err := s.st.DB.Exec(`INSERT INTO session_info(uid,scope_until) VALUES(?,?)
+	if _, err := c.db().Exec(`INSERT INTO session_info(uid,scope_until) VALUES(?,?)
 		ON CONFLICT(uid) DO UPDATE SET scope_until=excluded.scope_until`, c.uid, until); err != nil {
 		return nil, err
 	}
@@ -142,8 +142,8 @@ func (s *Server) unlockScope(c *ctx) (J, error) {
 }
 
 func (s *Server) getScopes(c *ctx) (J, error) {
-	if kind := s.sessionLimit(c.uid); kind != "" {
-		return J{"Scopes": []string{kind}}, nil
+	if c.limit != "" {
+		return J{"Scopes": []string{c.limit}}, nil
 	}
 	scopes := []string{"full", "self", "drive", "keys", "settings"}
 	if s.hasPasswordScope(c) {
@@ -191,7 +191,7 @@ func (s *Server) updatePrivateKeys(c *ctx) (J, error) {
 			return nil, err
 		}
 	}
-	sso, err := isSSO(s.st.DB, c.userID)
+	sso, err := isSSO(c.db(), c.userID)
 	if err != nil {
 		return nil, err
 	}
@@ -254,7 +254,7 @@ func (s *Server) updateLoginPassword(c *ctx) (J, error) {
 	if err != nil {
 		return nil, err
 	}
-	if _, err := s.st.DB.Exec(`UPDATE users SET srp_salt=?, srp_verifier=? WHERE id=?`, salt, verifier, c.userID); err != nil {
+	if _, err := c.db().Exec(`UPDATE users SET srp_salt=?, srp_verifier=? WHERE id=?`, salt, verifier, c.userID); err != nil {
 		return nil, err
 	}
 	if err := s.endOtherSessions(c); err != nil {

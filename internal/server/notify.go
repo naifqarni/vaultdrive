@@ -29,7 +29,7 @@ func (s *Server) brand() string {
 	if s.cfg.BrandName != "" {
 		return s.cfg.BrandName
 	}
-	return "vaultdrive"
+	return "FSS"
 }
 
 // mailable reports whether mail to addr can be delivered: a mailer is set
@@ -65,12 +65,6 @@ func hostOnly(base string) string {
 	return u.Hostname()
 }
 
-// appURL is the address of a sibling web app: the server's public host with
-// its first label replaced, the way the apps find each other
-// (drive.example.com -> account.example.com). A host with fewer than three
-// labels is kept as it is.
-func (c *ctx) appURL(app string) string { return appURLFrom(c.baseURL(), app) }
-
 func quoteMessage(msg string) string {
 	msg = strings.TrimSpace(msg)
 	if msg == "" {
@@ -87,6 +81,25 @@ func itemPhrase(name string) string {
 	return fmt.Sprintf("%q", name)
 }
 
+// Invitation emails each account may set off, and each address may be sent,
+// per limiter window. They carry the inviter's own message to any address,
+// so without a limit the server's domain could be used to send spam.
+const (
+	inviteMailsPerUser      = 100
+	inviteMailsPerRecipient = 10
+)
+
+// chargeInviteMail counts one invitation email from the caller to invitee,
+// and refuses it when either has had its share.
+func (s *Server) chargeInviteMail(c *ctx, invitee string) error {
+	limits := []failLimit{{"invitemail-user:" + c.userID, inviteMailsPerUser}, {"invitemail-to:" + normEmail(invitee), inviteMailsPerRecipient}}
+	if s.limited(limits) {
+		return errf(422, codeTooManyAttempts, "Too many invitations sent. Please try again later")
+	}
+	s.failedAll(limits)
+	return nil
+}
+
 // mailInvitation tells someone with an account that an item was shared with them.
 func (s *Server) mailInvitation(c *ctx, inviter, invitee string, d emailDetails) {
 	if !s.mailable(c, invitee) {
@@ -101,7 +114,7 @@ Open it here, signed in as %s:
 %s/shared-with-me
 
 You received this because someone shared an item with your %s account.
-`, inviter, itemPhrase(d.ItemName), brand, quoteMessage(d.Message), invitee, c.appURL("drive"), brand))
+`, inviter, itemPhrase(d.ItemName), brand, quoteMessage(d.Message), invitee, c.mailAppURL("drive", invitee), brand))
 }
 
 // mailExternalInvitation asks someone without an account to create one.
@@ -120,7 +133,7 @@ To open it, create an account with this email address (%s):
 Once you have an account, %s's app gives you access the next time it is open.
 
 If you did not expect this, you can ignore this email.
-`, inviter, itemPhrase(d.ItemName), brand, quoteMessage(d.Message), invitee, c.appURL("account"), url.QueryEscape(invitee), inviter))
+`, inviter, itemPhrase(d.ItemName), brand, quoteMessage(d.Message), invitee, c.mailAppURL("account", invitee), url.QueryEscape(invitee), inviter))
 }
 
 // invitationEmails loads the inviter and invitee of an invitation of shareID.

@@ -135,16 +135,25 @@ func (s *Server) orgPlan(q querier, orgID string) (planInfo, error) {
 	if maxMembers > 0 {
 		p.MaxMembers = maxMembers
 	}
+	// The organization's own license caps both (license.go).
+	if l, ok := s.licensesFrom(q)[orgID]; ok && orgID != serverScope {
+		if l.Seats > 0 && l.Seats < p.MaxMembers {
+			p.MaxMembers = l.Seats
+		}
+		if l.Storage > 0 && l.Storage < p.OrgMaxSpace {
+			p.OrgMaxSpace = l.Storage
+		}
+	}
 	return p, nil
 }
 
 // callerPlan is the plan of the caller's organization.
 func (s *Server) callerPlan(c *ctx) (planInfo, error) {
-	org, err := s.orgOf(s.st.DB, c.userID)
+	org, err := s.orgOf(c.db(), c.userID)
 	if err != nil {
 		return planInfo{}, err
 	}
-	return s.orgPlan(s.st.DB, org.id)
+	return s.orgPlan(c.db(), org.id)
 }
 
 // planEntitlements are what the plan grants, by name. Only features this
@@ -245,7 +254,7 @@ func (s *Server) accountEntitlements(c *ctx) (J, error) {
 	org, member := []J{}, []J{}
 	if s.planEnabled() {
 		var maxSpace int64
-		if err := s.st.DB.QueryRow(`SELECT max_space FROM users WHERE id=?`, c.userID).Scan(&maxSpace); err != nil {
+		if err := c.db().QueryRow(`SELECT max_space FROM users WHERE id=?`, c.userID).Scan(&maxSpace); err != nil {
 			return nil, err
 		}
 		p, err := s.callerPlan(c)
@@ -268,14 +277,14 @@ func (s *Server) subscriptionJSON(c *ctx) (J, error) {
 	if !s.planEnabled() {
 		return nil, nil
 	}
-	org, err := s.orgOf(s.st.DB, c.userID)
+	org, err := s.orgOf(c.db(), c.userID)
 	if err != nil {
 		return nil, err
 	}
 	if org.role != memberRoleAdmin {
 		return nil, nil // members cannot see their organization's subscription
 	}
-	p, err := s.orgPlan(s.st.DB, org.id)
+	p, err := s.orgPlan(c.db(), org.id)
 	if err != nil {
 		return nil, err
 	}

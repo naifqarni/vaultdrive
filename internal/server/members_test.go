@@ -397,6 +397,10 @@ func TestMultiUser(t *testing.T) {
 		t.Fatalf("disabled member: %v", m)
 	}
 	bobc.refused("GET", "/core/v4/users", nil, 401, 401)
+	// Signing in again with the password does not bring them back.
+	if status, res := bobc.login(bobEmail, "bob password"); status == 200 && res["Code"] == float64(1000) {
+		t.Fatalf("a disabled member signed in again: %v", res)
+	}
 	alice.refused("PUT", "/core/v4/members/"+members[0].(J)["ID"].(string)+"/disable", nil, 422, 2011)
 	alice.ok("PUT", "/core/v4/members/"+bobID+"/enable", nil)
 	if status, res := bobc.login(bobEmail, "bob password"); status != 200 {

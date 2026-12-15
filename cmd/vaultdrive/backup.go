@@ -1,121 +1,149 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"flag"
 	"fmt"
-	"io"
-	"io/fs"
+	"log/slog"
 	"os"
-	"path/filepath"
-	"time"
+	"strings"
+
+	"github.com/naifqarni/vaultdrive/internal/backup"
+	"github.com/naifqarni/vaultdrive/internal/blobstore"
 )
 
-// backup writes a consistent copy of a data directory to another directory
-// while the server keeps running. The database is copied first with VACUUM
-// INTO, which reads one snapshot; the block files are copied after it. Blocks
-// are written once under their id and never changed, so every block the
-// snapshot refers to is already on disk, and a block that is deleted during
-// the copy is simply skipped. Running it again into the same directory only
-// copies new blocks.
-func backup(args []string) error {
+// backupCmd writes a consistent copy of everything the server keeps (the
+// database, SQLite or Postgres, and the blocks it names, on disk or in S3)
+// while the server keeps running. With -out it writes one backup to a
+// directory, replacing the database and copying only new blocks when run
+// again; with -dir it adds a dated snapshot to a backup set and deletes the
+// ones its retention does not keep, as the server's -backup-dir schedule
+// does. See internal/backup and docs/backup-restore.md.
+func backupCmd(args []string) error {
 	if err := loadConfig(configPath(args)); err != nil {
 		return err
 	}
 	fset := flag.NewFlagSet("backup", flag.ExitOnError)
-	fset.String("config", "", "KEY=VALUE config file (env VAULTDRIVE_CONFIG)")
+	fset.String("config", "", "KEY=VALUE config file (env VAULTDRIVE_CONFIG); copied into the backup")
 	data := fset.String("data", envString("VAULTDRIVE_DATA", "./data"), "data directory (env VAULTDRIVE_DATA)")
-	out := fset.String("out", "", "directory to write the backup to")
+	db := fset.String("db", envString("VAULTDRIVE_DB", ""), "metadata database: empty for SQLite in the data directory, or a postgres:// URL (env VAULTDRIVE_DB)")
+	blocks := fset.String("blocks", envString("VAULTDRIVE_BLOCKS", ""), "block store (env VAULTDRIVE_BLOCKS)")
+	out := fset.String("out", "", "write one backup to this directory")
+	dir := fset.String("dir", "", "add a dated snapshot to the backup set in this directory and prune it")
+	keep := fset.Int("keep", int(envInt("VAULTDRIVE_BACKUP_KEEP", 7)), "with -dir: newest snapshots to keep (env VAULTDRIVE_BACKUP_KEEP)")
+	weekly := fset.Int("keep-weekly", int(envInt("VAULTDRIVE_BACKUP_KEEP_WEEKLY", 4)), "with -dir: also keep the newest snapshot of this many earlier weeks, -1 for none (env VAULTDRIVE_BACKUP_KEEP_WEEKLY)")
 	fset.Parse(args)
-	if *out == "" {
-		return errors.New("backup: -out is required")
+	if (*out == "") == (*dir == "") {
+		return errors.New("backup: give either -out DIR (one backup) or -dir DIR (a backup set)")
 	}
-	if envString("VAULTDRIVE_DB", "") != "" || envString("VAULTDRIVE_BLOCKS", "") != "" {
-		return errors.New("backup: copies the SQLite database and block directory only; with Postgres or S3, back up those services (pg_dump, bucket replication); see docs/storage.md")
-	}
-	if _, err := os.Stat(filepath.Join(*data, "drive.db")); err != nil {
-		return fmt.Errorf("backup: no database in %s: %w", *data, err)
-	}
-	if err := os.MkdirAll(*out, 0o700); err != nil {
-		return err
-	}
-	st, err := openStore(*data, "")
+	st, err := openStore(*data, *db)
 	if err != nil {
 		return err
 	}
 	defer st.Close()
-
-	tmp := filepath.Join(*out, fmt.Sprintf(".drive.db.%d", time.Now().UnixNano()))
-	if _, err := st.DB.Exec("VACUUM INTO ?", tmp); err != nil {
-		os.Remove(tmp)
-		return fmt.Errorf("backup: copy database: %w", err)
-	}
-	// Remove a previous copy's WAL files before the rename, so they cannot be
-	// replayed over the new snapshot.
-	for _, suffix := range []string{"-wal", "-shm"} {
-		os.Remove(filepath.Join(*out, "drive.db"+suffix))
-	}
-	if err := os.Rename(tmp, filepath.Join(*out, "drive.db")); err != nil {
-		return err
-	}
-
-	copied, kept := 0, 0
-	src := filepath.Join(*data, "blocks")
-	err = filepath.WalkDir(src, func(path string, d fs.DirEntry, err error) error {
-		if err != nil {
-			if errors.Is(err, fs.ErrNotExist) {
-				return nil // deleted while we walked
-			}
-			return err
-		}
-		rel, _ := filepath.Rel(src, path)
-		dst := filepath.Join(*out, "blocks", rel)
-		if d.IsDir() {
-			return os.MkdirAll(dst, 0o700)
-		}
-		info, err := d.Info()
-		if err != nil {
-			return nil //nolint:nilerr // the file was deleted while we walked; skip it
-		}
-		if have, err := os.Stat(dst); err == nil && have.Size() == info.Size() {
-			kept++
-			return nil
-		}
-		ok, err := copyFile(path, dst)
-		if ok {
-			copied++
-		}
-		return err
-	})
+	bs, err := blobstore.Open(*blocks, *data)
 	if err != nil {
-		return fmt.Errorf("backup: copy blocks: %w", err)
+		return err
 	}
-	fmt.Printf("backup written to %s (%d blocks copied, %d already there)\n", *out, copied, kept)
+	log := slog.New(slog.NewTextHandler(os.Stderr, nil))
+	ctx := context.Background()
+	var m *backup.Manifest
+	where := *out
+	if *out != "" {
+		m, err = backup.Snapshot(ctx, st, bs, *out, backup.Options{ConfigFile: configPath(args), Log: log})
+	} else {
+		where, m, err = backup.RunSet(ctx, st, bs, backup.SetConfig{
+			Dir: *dir, Keep: *keep, KeepWeekly: *weekly, ConfigFile: configPath(args), Log: log,
+		})
+	}
+	if err != nil {
+		return err
+	}
+	fmt.Printf("backup written to %s (%s, schema version %d, %d blocks, %d bytes)\n", where, m.Source, m.SchemaVersion, m.BlockCount, m.BlockBytes)
+	if m.Missing > 0 {
+		fmt.Printf("%d blocks were deleted while the backup ran and are not in it\n", m.Missing)
+	}
 	return nil
 }
 
-// copyFile copies src to dst through a temporary file. It reports false
-// without an error when src no longer exists.
-func copyFile(src, dst string) (bool, error) {
-	in, err := os.Open(src)
-	if errors.Is(err, fs.ErrNotExist) {
-		return false, nil
-	} else if err != nil {
-		return false, err
+// restoreCmd puts a backup into a fresh server: the database named by
+// -data/-db and the block store named by -blocks. -from is a backup
+// directory or a backup set (its newest snapshot). The server must be
+// stopped.
+func restoreCmd(args []string) error {
+	if err := loadConfig(configPath(args)); err != nil {
+		return err
 	}
-	defer in.Close()
-	tmp, err := os.CreateTemp(filepath.Dir(dst), ".block-*")
+	fset := flag.NewFlagSet("restore", flag.ExitOnError)
+	fset.String("config", "", "KEY=VALUE config file (env VAULTDRIVE_CONFIG)")
+	data := fset.String("data", envString("VAULTDRIVE_DATA", "./data"), "data directory to restore into (env VAULTDRIVE_DATA)")
+	db := fset.String("db", envString("VAULTDRIVE_DB", ""), "database to restore into: empty for SQLite in the data directory, or a postgres:// URL (env VAULTDRIVE_DB)")
+	blocks := fset.String("blocks", envString("VAULTDRIVE_BLOCKS", ""), "block store to restore into (env VAULTDRIVE_BLOCKS)")
+	from := fset.String("from", "", "backup directory, or backup set (its newest snapshot)")
+	replace := fset.Bool("replace", false, "overwrite a database that already has accounts")
+	allowMissing := fset.Bool("allow-missing", false, "restore even when blocks the backup needs are missing")
+	fset.Parse(args)
+	if *from == "" {
+		return errors.New("restore: -from is required")
+	}
+	snap, err := backup.Resolve(*from)
 	if err != nil {
-		return false, err
+		return err
 	}
-	if _, err := io.Copy(tmp, in); err != nil {
-		tmp.Close()
-		os.Remove(tmp.Name())
-		return false, err
+	st, err := openStore(*data, *db)
+	if err != nil {
+		return err
 	}
-	if err := tmp.Close(); err != nil {
-		os.Remove(tmp.Name())
-		return false, err
+	defer st.Close()
+	bs, err := blobstore.Open(*blocks, *data)
+	if err != nil {
+		return err
 	}
-	return true, os.Rename(tmp.Name(), dst)
+	rep, err := backup.Restore(context.Background(), snap, st, bs, backup.RestoreOptions{
+		Replace: *replace, AllowMissing: *allowMissing, Log: slog.New(slog.NewTextHandler(os.Stderr, nil)),
+	})
+	if err != nil {
+		return err
+	}
+	fmt.Printf("restored %s (taken %s from %s) into %s: %d accounts, %d blocks (%d copied), schema version %d\n",
+		snap, rep.Manifest.Created.Format("2006-01-02 15:04 MST"), rep.Manifest.Source, st.Dialect,
+		rep.Tables["users"], rep.Blocks, rep.BlocksCopied, rep.SchemaVersion)
+	if len(rep.Missing) > 0 {
+		fmt.Printf("%d blocks were not in the backup; the files they belong to cannot be read\n", len(rep.Missing))
+	}
+	if rep.Manifest.Config != "" {
+		fmt.Printf("the server's config file is in %s/%s\n", snap, rep.Manifest.Config)
+	}
+	return nil
+}
+
+// verifyBackupCmd checks a backup without restoring it.
+func verifyBackupCmd(args []string) error {
+	fset := flag.NewFlagSet("verify-backup", flag.ExitOnError)
+	from := fset.String("from", "", "backup directory, or backup set (its newest snapshot)")
+	deep := fset.Bool("deep", false, "read every block and check its hash, not only its size")
+	fset.Parse(args)
+	if *from == "" {
+		return errors.New("verify-backup: -from is required")
+	}
+	snap, err := backup.Resolve(*from)
+	if err != nil {
+		return err
+	}
+	rep, err := backup.Verify(context.Background(), snap, *deep)
+	if rep != nil {
+		m := rep.Manifest
+		fmt.Printf("%s: taken %s from %s, schema version %d, %d accounts, %d blocks, %d missing, %d damaged\n",
+			snap, m.Created.Format("2006-01-02 15:04 MST"), m.Source, rep.SchemaVersion, rep.Tables["users"],
+			rep.Blocks, len(rep.Missing), len(rep.Corrupt))
+		if len(rep.Missing) > 0 && err == nil {
+			fmt.Printf("the missing blocks were deleted while the backup ran: %s\n", strings.Join(rep.Missing[:min(len(rep.Missing), 5)], ", "))
+		}
+	}
+	if err != nil {
+		return err
+	}
+	fmt.Println("ok")
+	return nil
 }

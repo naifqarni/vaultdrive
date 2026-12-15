@@ -120,6 +120,30 @@ func TestDir(t *testing.T) {
 	testStore(t, s)
 }
 
+// A copy is a new block: it does not inherit the original's age, or the
+// garbage collector could take it for an old stray before its row commits.
+func TestDirCopyIsFresh(t *testing.T) {
+	s, err := blobstore.NewDir(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	s.Put(ctx, "a", bytes.NewReader([]byte("x")), 1)
+	old := time.Now().Add(-48 * time.Hour)
+	os.Chtimes(s.Path("a"), old, old)
+	if err := s.Copy(ctx, "a", "b"); err != nil {
+		t.Fatal(err)
+	}
+	o, err := s.Open(ctx, "b")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer o.Close()
+	if time.Since(o.ModTime()) > time.Hour {
+		t.Fatalf("copy has the original's time %v", o.ModTime())
+	}
+}
+
 func TestS3Fake(t *testing.T) { testStore(t, blobtest.Fake(t)) }
 
 // TestS3 runs against the service in VAULTDRIVE_TEST_S3, when it names one.

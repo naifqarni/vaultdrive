@@ -169,7 +169,13 @@ func TestOfficeRelay(t *testing.T) {
 	}
 
 	// A bad token is refused before the upgrade.
-	for _, bad := range []string{"bogus", tokA[:len(tokA)-2] + "xx"} {
+	// Change the first character: it carries six whole bits, so the token always changes
+	// (the last characters can carry padding bits, and could already read "xx").
+	flipped := "A"
+	if tokA[0] == 'A' {
+		flipped = "B"
+	}
+	for _, bad := range []string{"bogus", flipped + tokA[1:]} {
 		resp, err := http.Get(alice.base + "/drive/v2/office/ws?token=" + bad)
 		if err != nil {
 			t.Fatal(err)

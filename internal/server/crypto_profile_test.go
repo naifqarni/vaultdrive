@@ -108,14 +108,23 @@ func TestCryptoProfile(t *testing.T) {
 // TestCryptoProfileServerDefault: VAULTDRIVE_CRYPTO_PROFILE=cnsa makes CNSA
 // the default for everyone without a choice of their own.
 func TestCryptoProfileServerDefault(t *testing.T) {
-	c, _ := newAliceWith(t, server.Config{CryptoProfile: server.CryptoProfileCNSA})
+	c, st := newAliceWith(t, server.Config{CryptoProfile: server.CryptoProfileCNSA})
 	for _, cl := range []*client{c, c.as("", "")} {
 		got := cl.ok("GET", "/core/v4/crypto/profile", nil)
 		if p, s := profileOf(t, got); p != "cnsa" || s != "server" || got["ServerProfile"] != "cnsa" {
 			t.Fatalf("%v", got)
 		}
 	}
-	if p, s := profileOf(t, c.ok("PUT", "/core/v4/crypto/profile", J{"Profile": "standard"})); p != "standard" || s != "organization" {
-		t.Fatalf("org override: %s from %s", p, s)
+	// The server's profile is a floor: an organization cannot choose a
+	// weaker one, and a weaker choice stored earlier no longer counts.
+	c.refused("PUT", "/core/v4/crypto/profile", J{"Profile": "standard"}, 422, 2011)
+	if p, s := profileOf(t, c.ok("PUT", "/core/v4/crypto/profile", J{"Profile": "cnsa"})); p != "cnsa" || s != "organization" {
+		t.Fatalf("org choice: %s from %s", p, s)
+	}
+	if _, err := st.DB.Exec(`UPDATE organizations SET crypto_profile='standard'`); err != nil {
+		t.Fatal(err)
+	}
+	if p, s := profileOf(t, c.ok("GET", "/core/v4/crypto/profile", nil)); p != "cnsa" || s != "server" {
+		t.Fatalf("stored weaker choice: %s from %s", p, s)
 	}
 }

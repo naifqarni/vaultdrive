@@ -33,8 +33,27 @@ const signIn = async (page: Page, name: string) => {
 };
 
 const openContacts = async (page: Page) => {
-    await page.getByRole('button', { name: /Toggle Contacts app/ }).first().click();
+    // The app bar's Contacts button (web/files-look), or Proton's drawer button without it.
+    await page
+        .getByRole('navigation', { name: 'Apps' })
+        .getByRole('button', { name: 'Contacts', exact: true })
+        .or(page.getByRole('button', { name: /Toggle Contacts app/ }))
+        .filter({ visible: true })
+        .first()
+        .click();
     await expect(page.getByTestId('drawer-app-header').or(page.getByRole('tab', { name: /Contacts/ })).first()).toBeVisible();
+};
+
+const closeContacts = async (page: Page) => {
+    // Escape only clears the drawer's search box; the drawer stays open over the toolbar.
+    const drawer = page.locator('aside.drawer-app');
+    const close = page.getByTestId('drawer-app-header:close').filter({ visible: true }).first();
+    if (await close.isVisible()) {
+        await close.click();
+    } else {
+        await page.getByRole('navigation', { name: 'Apps' }).getByRole('button', { name: 'Contacts', exact: true }).click();
+    }
+    await expect(drawer).toBeHidden();
 };
 
 test.describe.configure({ mode: 'serial' });
@@ -68,7 +87,7 @@ test('the member sees the team and finds people when sharing', async ({ page }) 
     await page.getByRole('tab', { name: /Groups/ }).click();
     await expect(page.getByText(team).first()).toBeVisible();
     await page.screenshot({ path: `${shots}/5-member-groups.png` });
-    await page.keyboard.press('Escape');
+    await closeContacts(page);
 
     // The share dialog's people search: colleagues by name, and the team.
     const folder = `share-${Date.now().toString(36)}`;

@@ -17,32 +17,51 @@ import (
 	"time"
 
 	"github.com/naifqarni/vaultdrive/internal/account"
-	"github.com/naifqarni/vaultdrive/internal/blobstore"
+	"github.com/naifqarni/vaultdrive/internal/backup"
 	"github.com/naifqarni/vaultdrive/internal/keycloak"
+	"github.com/naifqarni/vaultdrive/internal/license"
 	"github.com/naifqarni/vaultdrive/internal/mail"
 	"github.com/naifqarni/vaultdrive/internal/server"
 )
 
 const usage = `Usage:
   vaultdrive serve       [-config FILE] [-data DIR] [-db URL] [-blocks URL]
+                         [-blocks-mirror URL] [-blocks-mirror-degraded-writes]
+                         [-blocks-mirror-sync DURATION]
                          [-listen ADDR] [-public-url URL]
                          [-allow-signup] [-signup-quota-gb N] [-domain DOMAIN]
                          [-max-folder-children N] [-max-folder-depth N]
                          [-draft-ttl DURATION] [-gc-interval DURATION]
                          [-trusted-proxies LIST] [-rate-limit N] [-session-rate-limit N] [-tenant-rate-limit N]
-                         [-session-max-age DURATION] [-max-links N]
+                         [-session-max-age DURATION] [-two-factor-grace DURATION] [-max-links N]
                          [-session-recovery-delay DURATION] [-plan NAME]
                          [-plan-max-members N] [-org-quota-gb N]
                          [-log-format text|json] [-access-log] [-metrics-addr ADDR]
-                         [-admin-addr ADDR]
+                         [-admin-addr ADDR] [-license-public-key KEYS] [-license-file FILE]
+                         [-backup-dir DIR] [-backup-interval DURATION]
+                         [-backup-keep N] [-backup-keep-weekly N]
   vaultdrive user add    [-config FILE] [-data DIR] [-db URL] -name NAME -email EMAIL [-quota-gb N]
   vaultdrive user disable-2fa [-config FILE] [-data DIR] [-db URL] -name NAME
+  vaultdrive user 2fa-grace [-config FILE] [-data DIR] [-db URL] -name NAME
   vaultdrive user delete [-config FILE] [-data DIR] [-db URL] -name NAME
   vaultdrive user prune  [-config FILE] [-data DIR] [-db URL] -prefix PREFIX [-older-than DURATION]
-  vaultdrive backup      [-config FILE] [-data DIR] -out DIR
+  vaultdrive operator add|reset|disable|enable [-config FILE] [-data DIR] [-db URL] -name NAME
+  vaultdrive operator list|verify-log [-config FILE] [-data DIR] [-db URL]
+  vaultdrive blocks sync [-config FILE] [-data DIR] [-db URL] [-blocks URL] -blocks-mirror URL
+                         [-verify] [-dry-run]
+  vaultdrive backup      [-config FILE] [-data DIR] [-db URL] [-blocks URL]
+                         (-out DIR | -dir DIR [-keep N] [-keep-weekly N])
+  vaultdrive restore     [-config FILE] [-data DIR] [-db URL] [-blocks URL]
+                         -from DIR [-replace] [-allow-missing]
+  vaultdrive verify-backup -from DIR [-deep]
   vaultdrive migrate     [-config FILE] [-data DIR] [-db URL] [-apply]
   vaultdrive mail-test   [-config FILE] -to ADDRESS
   vaultdrive healthcheck [-url URL]
+  vaultdrive license keygen -out FILE
+  vaultdrive license issue  -key FILE -customer NAME [-org ID] [-seats N] [-storage-gb N]
+                            [-expires YYYY-MM-DD | -days N] [-grace-days N] [-features LIST] [-out FILE]
+  vaultdrive license verify [-public-key KEYS] FILE
+  vaultdrive version
 
 Every flag can also be set with an environment variable named VAULTDRIVE_
 plus the flag name in capitals with dashes as underscores (-public-url is
@@ -58,14 +77,31 @@ Storage (both default to files in the data directory; see docs/storage.md):
             s3://BUCKET/PREFIX?endpoint=HOST:PORT&region=R&path-style=1&insecure=1&create=1
             with credentials in VAULTDRIVE_S3_ACCESS_KEY_ID and
             VAULTDRIVE_S3_SECRET_ACCESS_KEY (or the usual AWS sources).
+  -blocks-mirror
+            a second block store, written with every block and read when
+            the first fails (RAID 1): a directory or s3:// URL as for
+            -blocks, with credentials in VAULTDRIVE_S3_MIRROR_ACCESS_KEY_ID
+            and VAULTDRIVE_S3_MIRROR_SECRET_ACCESS_KEY. "blocks sync"
+            copies blocks that one store lacks, and with -verify replaces
+            copies that fail their hash.
 
 Mail is sent only when VAULTDRIVE_SMTP_HOST is set; the other SMTP settings
 (VAULTDRIVE_SMTP_PORT, _USERNAME, _PASSWORD, _FROM, _SECURITY) and
 VAULTDRIVE_BRAND_NAME are read from the environment or the config file only.
 
+Backups (see docs/backup-restore.md): with -backup-dir the server adds a
+snapshot of the database and blocks to that backup set every
+-backup-interval (default 24h), keeping -backup-keep (default 7) and the
+newest of -backup-keep-weekly (default 4) earlier weeks. "vaultdrive
+backup" makes one by hand, "verify-backup" checks one and "restore" puts one
+on a fresh server.
+
 The operator's admin panel is served only when -admin-addr is set, on that
-address, and needs VAULTDRIVE_ADMIN_TOKEN (at least 24 characters, from the
-environment or the config file only) to sign in. See docs/admin.md.
+address. Each operator signs in with their own account (name, password and an
+authenticator app code); "operator add" prints the one-time setup code of a
+new account. A server that used the shared VAULTDRIVE_ADMIN_TOKEN can set up
+its first operator account with it from the panel; once one account is
+active the token no longer signs in. See docs/admin.md.
 
 "user add" reads the password from the VAULTDRIVE_PASSWORD environment
 variable, or from standard input when it is not set.
@@ -84,18 +120,32 @@ func main() {
 		err = userAdd(os.Args[3:])
 	case os.Args[1] == "user" && len(os.Args) > 2 && os.Args[2] == "disable-2fa":
 		err = userDisable2FA(os.Args[3:])
+	case os.Args[1] == "user" && len(os.Args) > 2 && os.Args[2] == "2fa-grace":
+		err = userTwoFactorGrace(os.Args[3:])
 	case os.Args[1] == "user" && len(os.Args) > 2 && os.Args[2] == "delete":
 		err = userDelete(os.Args[3:])
 	case os.Args[1] == "user" && len(os.Args) > 2 && os.Args[2] == "prune":
 		err = userPrune(os.Args[3:])
+	case os.Args[1] == "operator":
+		err = operatorCmd(os.Args[2:], os.Stdout)
+	case os.Args[1] == "blocks" && len(os.Args) > 2 && os.Args[2] == "sync":
+		err = blocksSync(os.Args[3:])
 	case os.Args[1] == "backup":
-		err = backup(os.Args[2:])
+		err = backupCmd(os.Args[2:])
+	case os.Args[1] == "restore":
+		err = restoreCmd(os.Args[2:])
+	case os.Args[1] == "verify-backup":
+		err = verifyBackupCmd(os.Args[2:])
 	case os.Args[1] == "migrate":
 		err = migrate(os.Args[2:])
 	case os.Args[1] == "mail-test":
 		err = mailTest(os.Args[2:])
+	case os.Args[1] == "license":
+		err = licenseCmd(os.Args[2:])
 	case os.Args[1] == "healthcheck":
 		err = healthcheck(os.Args[2:])
+	case os.Args[1] == "version" || os.Args[1] == "-version" || os.Args[1] == "--version":
+		fmt.Println(server.Version)
 	default:
 		fmt.Fprint(os.Stderr, usage)
 		os.Exit(2)
@@ -115,6 +165,8 @@ func serve(args []string) error {
 	data := fs.String("data", envString("VAULTDRIVE_DATA", "./data"), "data directory (env VAULTDRIVE_DATA)")
 	db := fs.String("db", envString("VAULTDRIVE_DB", ""), "metadata database: empty for SQLite in the data directory, or a postgres:// URL (env VAULTDRIVE_DB)")
 	blocks := fs.String("blocks", envString("VAULTDRIVE_BLOCKS", ""), "block store: empty for the data directory, a directory, or s3://BUCKET/PREFIX?endpoint=... (env VAULTDRIVE_BLOCKS)")
+	mirror := mirrorFlags(fs)
+	mirrorSync := fs.Duration("blocks-mirror-sync", envDuration("VAULTDRIVE_BLOCKS_MIRROR_SYNC", time.Hour), "with -blocks-mirror, how often to copy blocks that one store lacks to it (env VAULTDRIVE_BLOCKS_MIRROR_SYNC; 0 turns it off)")
 	listen := fs.String("listen", envString("VAULTDRIVE_LISTEN", "127.0.0.1:8080"), "listen address (env VAULTDRIVE_LISTEN)")
 	publicURL := fs.String("public-url", envString("VAULTDRIVE_PUBLIC_URL", ""), "external base URL, e.g. https://drive.example.com (env VAULTDRIVE_PUBLIC_URL; default: taken from each request)")
 	allowSignup := fs.Bool("allow-signup", envBool("VAULTDRIVE_ALLOW_SIGNUP", false), "let anyone who can reach the server create an account (env VAULTDRIVE_ALLOW_SIGNUP)")
@@ -125,12 +177,21 @@ func serve(args []string) error {
 	draftTTL := fs.Duration("draft-ttl", envDuration("VAULTDRIVE_DRAFT_TTL", server.DefaultDraftTTL), "delete upload drafts after this long without block activity (env VAULTDRIVE_DRAFT_TTL)")
 	auditRetention := fs.Duration("audit-retention", envDuration("VAULTDRIVE_AUDIT_RETENTION", server.DefaultAuditRetention), "keep audit events this long; negative keeps them forever (env VAULTDRIVE_AUDIT_RETENTION)")
 	activityRetention := fs.Duration("activity-retention", envDuration("VAULTDRIVE_ACTIVITY_RETENTION", server.DefaultActivityRetention), "keep activity entries this long; negative keeps them forever (env VAULTDRIVE_ACTIVITY_RETENTION)")
-	gcInterval := fs.Duration("gc-interval", envDuration("VAULTDRIVE_GC_INTERVAL", 10*time.Minute), "how often to clean up abandoned drafts and blocks (env VAULTDRIVE_GC_INTERVAL; 0 turns it off)")
+	eventRetention := fs.Duration("event-retention", envDuration("VAULTDRIVE_EVENT_RETENTION", server.DefaultEventRetention), "keep sync events this long; clients further behind reload everything; negative keeps them forever (env VAULTDRIVE_EVENT_RETENTION)")
+	ktDomain := fs.String("kt-domain", envString("VAULTDRIVE_KT_DOMAIN", ""), "domain under which each key transparency epoch gets a public certificate over ACME HTTP-01; its names (a wildcard DNS record) must reach this server on port 80 (env VAULTDRIVE_KT_DOMAIN; default: epochs get no certificate; docs/key-transparency.md)")
+	ktClients := fs.String("kt-clients", envString("VAULTDRIVE_KT_CLIENTS", ""), "what the web clients do with key transparency: off, log (verify keys, log failures) or warn (also warn the user) (env VAULTDRIVE_KT_CLIENTS; default: log with -kt-domain, off without)")
+	ktIssuer := fs.String("kt-acme-issuer", envString("VAULTDRIVE_KT_ACME_ISSUER", "letsencrypt"), "certificate authority of the epoch certificates: letsencrypt or zerossl (env VAULTDRIVE_KT_ACME_ISSUER)")
+	ktDirectory := fs.String("kt-acme-directory", envString("VAULTDRIVE_KT_ACME_DIRECTORY", ""), "ACME directory URL of the epoch certificates (env VAULTDRIVE_KT_ACME_DIRECTORY; default: the issuer's)")
+	ktEmail := fs.String("kt-acme-email", envString("VAULTDRIVE_KT_ACME_EMAIL", ""), "contact address of the ACME account (env VAULTDRIVE_KT_ACME_EMAIL)")
+	ktEABKeyID := fs.String("kt-acme-eab-kid", envString("VAULTDRIVE_KT_ACME_EAB_KID", ""), "ACME external account binding key ID, which ZeroSSL needs; its HMAC key goes in VAULTDRIVE_KT_ACME_EAB_HMAC (env VAULTDRIVE_KT_ACME_EAB_KID)")
+	ktEpochInterval := fs.Duration("kt-epoch-interval", envDuration("VAULTDRIVE_KT_EPOCH_INTERVAL", server.KTEpochEvery), "how often to start a key transparency epoch (env VAULTDRIVE_KT_EPOCH_INTERVAL; 0 turns epochs off)")
+	gcInterval := fs.Duration("gc-interval", envDuration("VAULTDRIVE_GC_INTERVAL", 10*time.Minute), "how often to clean up abandoned drafts and blocks, and (at most hourly) trim logs, dead sessions and expired codes (env VAULTDRIVE_GC_INTERVAL; 0 turns it off)")
 	proxies := fs.String("trusted-proxies", envString("VAULTDRIVE_TRUSTED_PROXIES", "default"), "comma-separated proxies whose X-Forwarded-For is believed; \"default\" is loopback and private networks, \"none\" trusts none (env VAULTDRIVE_TRUSTED_PROXIES)")
 	rateLimit := fs.Int("rate-limit", int(envInt("VAULTDRIVE_RATE_LIMIT", 0)), "requests per minute one address may send without a session (env VAULTDRIVE_RATE_LIMIT; default 120, -1 turns it off)")
 	tenantRate := fs.Int("tenant-rate-limit", int(envInt("VAULTDRIVE_TENANT_RATE_LIMIT", 0)), "requests per minute all sessions of one organization may send to this node (env VAULTDRIVE_TENANT_RATE_LIMIT; default 30000, -1 turns it off)")
 	sessionRate := fs.Int("session-rate-limit", int(envInt("VAULTDRIVE_SESSION_RATE_LIMIT", 0)), "requests per minute one signed-in session may send (env VAULTDRIVE_SESSION_RATE_LIMIT; default 1200, -1 turns it off)")
 	sessionMaxAge := fs.Duration("session-max-age", envDuration("VAULTDRIVE_SESSION_MAX_AGE", 0), "sign sessions out this long after sign-in, however often they refresh (env VAULTDRIVE_SESSION_MAX_AGE; default 4320h, 180 days)")
+	twoFactorGrace := fs.Duration("two-factor-grace", envDuration("VAULTDRIVE_TWO_FACTOR_GRACE", 14*24*time.Hour), "how long members an organization's two-factor requirement covers may go on without a second factor, from when it was set or they joined; after it they can only set one up (env VAULTDRIVE_TWO_FACTOR_GRACE; 0 enforces it at once)")
 	maxLinks := fs.Int("max-links", int(envInt("VAULTDRIVE_MAX_LINKS", 0)), "most files and folders one account may have (env VAULTDRIVE_MAX_LINKS; default 1000000)")
 	cryptoProfile := fs.String("crypto-profile", envString("VAULTDRIVE_CRYPTO_PROFILE", server.CryptoProfileStandard), "post-quantum profile of new keys: standard (ML-KEM-768/ML-DSA-65 with Curve25519) or cnsa (ML-KEM-1024/ML-DSA-87 with P-521) (env VAULTDRIVE_CRYPTO_PROFILE)")
 	plan := fs.String("plan", envString("VAULTDRIVE_PLAN", server.DefaultPlan), "plan every account is subscribed to; \"free\" turns plans and multi-user support off (env VAULTDRIVE_PLAN)")
@@ -141,14 +202,26 @@ func serve(args []string) error {
 	recoveryDelay := fs.Duration("session-recovery-delay", envDuration("VAULTDRIVE_SESSION_RECOVERY_DELAY", 72*time.Hour), "wait before a signed-in session that started account recovery may set a new password (env VAULTDRIVE_SESSION_RECOVERY_DELAY)")
 	nextcloudURL := fs.String("nextcloud-url", envString("VAULTDRIVE_NEXTCLOUD_URL", ""), "the Nextcloud server people move their files from, pre-filled in the migration page, e.g. https://cloud.example.com (env VAULTDRIVE_NEXTCLOUD_URL; default: each person types theirs; see docs/nextcloud-migration.md)")
 	nextcloudUpstreams := fs.String("nextcloud-upstreams", envString("VAULTDRIVE_NEXTCLOUD_UPSTREAMS", ""), "comma-separated host=URL pairs: a Nextcloud host people type in, and where this server reaches it instead, e.g. cloud.example.com=http://nextcloud (env VAULTDRIVE_NEXTCLOUD_UPSTREAMS)")
+	calendarPrivate := fs.Bool("calendar-fetch-private", envBool("VAULTDRIVE_CALENDAR_FETCH_PRIVATE", false), "let calendars subscribed by URL be fetched from a private-network address (env VAULTDRIVE_CALENDAR_FETCH_PRIVATE)")
 	nextcloudPrivate := fs.Bool("nextcloud-allow-private", envBool("VAULTDRIVE_NEXTCLOUD_ALLOW_PRIVATE", false), "let people move from a Nextcloud they type in at a private-network address (env VAULTDRIVE_NEXTCLOUD_ALLOW_PRIVATE)")
+	oidcPrivate := fs.Bool("oidc-allow-private", envBool("VAULTDRIVE_OIDC_ALLOW_PRIVATE", false), "let organization admins set an identity provider at a private-network or local address; providers the operator sets may always be there (env VAULTDRIVE_OIDC_ALLOW_PRIVATE)")
+	chatURL := fs.String("chat-url", envString("VAULTDRIVE_CHAT_URL", ""), "where the Conversations app runs, e.g. https://chat.example.com; Drive links there and its chat connector answers this origin only (env VAULTDRIVE_CHAT_URL; default: no chat; see docs/chat.md)")
 	logFormat := fs.String("log-format", envString("VAULTDRIVE_LOG_FORMAT", "text"), "log format, text or json (env VAULTDRIVE_LOG_FORMAT)")
 	accessLog := fs.Bool("access-log", envBool("VAULTDRIVE_ACCESS_LOG", false), "log one line per request (env VAULTDRIVE_ACCESS_LOG)")
 	metricsAddr := fs.String("metrics-addr", envString("VAULTDRIVE_METRICS_ADDR", ""), "serve Prometheus metrics, /stats, /errors and the Alertmanager webhook /alerts on this address, e.g. 127.0.0.1:9090; keep it off the public network (env VAULTDRIVE_METRICS_ADDR; default off; see docs/monitoring.md)")
-	adminAddr := fs.String("admin-addr", envString("VAULTDRIVE_ADMIN_ADDR", ""), "serve the operator's admin panel on this address, e.g. 127.0.0.1:8081; needs VAULTDRIVE_ADMIN_TOKEN (env VAULTDRIVE_ADMIN_ADDR; default off)")
+	licenseKey := fs.String("license-public-key", envString("VAULTDRIVE_LICENSE_PUBLIC_KEY", ""), "comma-separated Ed25519 keys (ed25519:BASE64) that license files must be signed with; ignored by builds that carry the vendor's key (env VAULTDRIVE_LICENSE_PUBLIC_KEY; default: licensing off; see docs/licensing.md)")
+	licenseFile := fs.String("license-file", envString("VAULTDRIVE_LICENSE_FILE", ""), "install this license file at start-up (env VAULTDRIVE_LICENSE_FILE; see docs/licensing.md)")
+	backupDir := fs.String("backup-dir", envString("VAULTDRIVE_BACKUP_DIR", ""), "take scheduled backups into this backup set, ideally on another disk (env VAULTDRIVE_BACKUP_DIR; default off; see docs/backup-restore.md)")
+	backupInterval := fs.Duration("backup-interval", envDuration("VAULTDRIVE_BACKUP_INTERVAL", 24*time.Hour), "with -backup-dir: time between backups (env VAULTDRIVE_BACKUP_INTERVAL)")
+	backupKeep := fs.Int("backup-keep", int(envInt("VAULTDRIVE_BACKUP_KEEP", 7)), "with -backup-dir: newest backups to keep (env VAULTDRIVE_BACKUP_KEEP)")
+	backupWeekly := fs.Int("backup-keep-weekly", int(envInt("VAULTDRIVE_BACKUP_KEEP_WEEKLY", 4)), "with -backup-dir: also keep the newest backup of this many earlier weeks, -1 for none (env VAULTDRIVE_BACKUP_KEEP_WEEKLY)")
+	adminAddr := fs.String("admin-addr", envString("VAULTDRIVE_ADMIN_ADDR", ""), "serve the operator's admin panel on this address, e.g. 127.0.0.1:8081; operators sign in with their own accounts, see vaultdrive operator (env VAULTDRIVE_ADMIN_ADDR; default off)")
 	fs.Parse(args)
 	log, err := newLogger(*logFormat)
 	if err != nil {
+		return err
+	}
+	if _, err := server.ChatOrigin(*chatURL); err != nil {
 		return err
 	}
 	if *memberAddresses != "email" && *memberAddresses != server.MemberAddressesDomain {
@@ -177,12 +250,23 @@ func serve(args []string) error {
 		mailer = smtpSender
 	}
 
+	licenseKeys, builtinKeys, err := license.TrustedKeys(*licenseKey)
+	if err != nil {
+		return fmt.Errorf("-license-public-key: %w", err)
+	}
+	if builtinKeys && strings.TrimSpace(*licenseKey) != "" {
+		log.Warn("this build trusts only the vendor's license key: -license-public-key is ignored")
+	}
+
 	st, err := openStore(*data, *db)
 	if err != nil {
 		return err
 	}
 	defer st.Close()
-	bs, err := blobstore.Open(*blocks, *data)
+	if on, why := st.RLS(); st.Dialect == "postgres" && !on {
+		slog.Warn("Postgres row-level security is off; organizations are kept apart by the scope check alone", "reason", why)
+	}
+	bs, err := mirror.open(*blocks, *data, log)
 	if err != nil {
 		return err
 	}
@@ -193,10 +277,12 @@ func serve(args []string) error {
 		DraftTTL:              *draftTTL,
 		AuditRetention:        *auditRetention,
 		ActivityRetention:     *activityRetention,
+		EventRetention:        *eventRetention,
 		SessionRecoveryDelay:  *recoveryDelay,
 		TrustedProxies:        trusted,
 		AnonRateLimit:         *rateLimit,
 		SessionMaxAge:         *sessionMaxAge,
+		TwoFactorGrace:        graceConfig(*twoFactorGrace),
 		SessionRateLimit:      *sessionRate,
 		TenantRateLimit:       *tenantRate,
 		MaxLinks:              *maxLinks,
@@ -208,20 +294,48 @@ func serve(args []string) error {
 		InvitedUsers:          *invitedUsers,
 		Mailer:                mailer,
 		BrandName:             envString("VAULTDRIVE_BRAND_NAME", ""),
+		ChatURL:               *chatURL,
 		NextcloudURL:          *nextcloudURL,
 		NextcloudAllowPrivate: *nextcloudPrivate,
+		OIDCAllowPrivate:      *oidcPrivate,
+		CalendarFetchPrivate:  *calendarPrivate,
 		NextcloudUpstreams:    upstreams,
 		NextcloudDemoLogin:    envString("VAULTDRIVE_NEXTCLOUD_DEMO_LOGIN", ""),
 		NextcloudDemoPassword: envString("VAULTDRIVE_NEXTCLOUD_DEMO_PASSWORD", ""),
 		AccessLog:             *accessLog,
 		ChatSecret:            envString("VAULTDRIVE_CHAT_SECRET", ""),
-		ChatAdminURL:          envString("VAULTDRIVE_CHAT_ADMIN_URL", ""),
-		ChatAdminToken:        envString("VAULTDRIVE_CHAT_ADMIN_TOKEN", ""),
-		ChatServerName:        envString("VAULTDRIVE_CHAT_SERVER_NAME", ""),
-		Keycloak:              keycloakFromEnv(smtpSender),
+		KTDomain:              *ktDomain,
+		KTClients:             *ktClients,
+		KTACME: server.KTACMEConfig{
+			Issuer: *ktIssuer, Directory: *ktDirectory, Email: *ktEmail,
+			EABKeyID: *ktEABKeyID, EABHMAC: envString("VAULTDRIVE_KT_ACME_EAB_HMAC", ""),
+		},
+		LicenseKeys:    licenseKeys,
+		BackupDir:      *backupDir,
+		ChatAdminURL:   envString("VAULTDRIVE_CHAT_ADMIN_URL", ""),
+		ChatAdminToken: envString("VAULTDRIVE_CHAT_ADMIN_TOKEN", ""),
+		ChatServerName: envString("VAULTDRIVE_CHAT_SERVER_NAME", ""),
+		ChatCompanySSO: envString("VAULTDRIVE_CHAT_COMPANY_SSO", "") == "1",
+		Keycloak:       keycloakFromEnv(smtpSender),
+		CustomerDomain: envString("VAULTDRIVE_CUSTOMER_DOMAIN", ""),
 	}, st)
 	if err != nil {
 		return err
+	}
+	if *licenseFile != "" {
+		b, err := os.ReadFile(*licenseFile)
+		if err != nil {
+			return fmt.Errorf("-license-file: %w", err)
+		}
+		l, installed, err := srv.InstallLicenseAtStart(context.Background(), string(b))
+		if err != nil {
+			return fmt.Errorf("-license-file %s: %w", *licenseFile, err)
+		}
+		if !installed {
+			log.Info("license file skipped: a newer license is installed", "file", *licenseFile, "installed_id", l.ID)
+		} else {
+			log.Info("license installed", "id", l.ID, "customer", l.Customer, "organization", l.Org, "seats", l.Seats, "state", l.State(time.Now()))
+		}
 	}
 	log.Info("listening", "addr", *listen, "data", *data, "db", st.Dialect, "blocks", fmt.Sprintf("%T", bs), "public_url", *publicURL, "allow_signup", *allowSignup, "mail", mailer != nil)
 	// No read or write timeout: block uploads and downloads can be slow.
@@ -234,15 +348,28 @@ func serve(args []string) error {
 	if *gcInterval > 0 {
 		go srv.RunGC(ctx, *gcInterval)
 	}
+	if *backupDir != "" {
+		if *backupInterval <= 0 {
+			return errors.New("-backup-interval must be positive")
+		}
+		log.Info("scheduled backups", "dir", *backupDir, "interval", *backupInterval, "keep", *backupKeep, "keep_weekly", *backupWeekly)
+		go backup.Schedule(ctx, st, bs, backup.SetConfig{
+			Dir: *backupDir, Keep: *backupKeep, KeepWeekly: *backupWeekly, ConfigFile: configPath(args), Log: log,
+		}, *backupInterval, srv.BackupDone)
+	}
+	go srv.RunMirrorSync(ctx, *mirrorSync) // nothing without -blocks-mirror
 	// Activity emails (internal/server/activity_mail.go); nothing without a mailer.
 	go srv.RunActivityMail(ctx, time.Minute)
 	// The mail outbox: messages the mail provider did not take at first (internal/server/mail_outbox.go).
 	go srv.RunMail(ctx, time.Minute)
+	go srv.RunCalendarSubscriptions(ctx, time.Minute)
 	// Our single sign-on: keep members in step with their realms (internal/server/org_realm.go).
 	go srv.RunRealmSync(ctx, time.Minute)
 	// Chat: suspended, disabled and deleted people and deleted organizations
 	// leave the chat server too (internal/server/chat_reconcile.go).
 	go srv.RunChatReconcile(ctx, time.Minute)
+	// Key transparency epochs (internal/server/kt_epochs.go).
+	go srv.RunKTEpochs(ctx, *ktEpochInterval)
 	// Custom domains waiting for their DNS records (internal/server/org_domains.go).
 	go srv.RunDomainChecks(ctx, time.Minute)
 	errc := make(chan error, 3)
@@ -376,6 +503,29 @@ func userDisable2FA(args []string) error {
 	return nil
 }
 
+// userTwoFactorGrace gives an organization member locked out by the
+// organization's two-factor requirement a new grace period to set one up.
+func userTwoFactorGrace(args []string) error {
+	fs := flag.NewFlagSet("user 2fa-grace", flag.ExitOnError)
+	data := fs.String("data", "./data", "data directory")
+	db := fs.String("db", envString("VAULTDRIVE_DB", ""), "metadata database: empty for SQLite in the data directory, or a postgres:// URL (env VAULTDRIVE_DB)")
+	name := fs.String("name", "", "login name")
+	fs.Parse(args)
+	if *name == "" {
+		return fmt.Errorf("-name is required")
+	}
+	st, err := openStore(*data, *db)
+	if err != nil {
+		return err
+	}
+	defer st.Close()
+	if err := server.GrantTwoFactorGrace(st, *name); err != nil {
+		return err
+	}
+	fmt.Println("new grace period to set up two-factor authentication for", *name)
+	return nil
+}
+
 // userDelete removes one account and everything it owns.
 func userDelete(args []string) error {
 	if err := loadConfig(configPath(args)); err != nil {
@@ -460,5 +610,5 @@ func keycloakFromEnv(m *mail.SMTP) *keycloak.Client {
 		return nil
 	}
 	return &keycloak.Client{URL: u, PublicURL: envString("VAULTDRIVE_KEYCLOAK_PUBLIC_URL", ""), ClientID: id, Secret: secret,
-		LoginTheme: envString("VAULTDRIVE_KEYCLOAK_LOGIN_THEME", ""), SMTP: keycloakSMTP(m, envString("VAULTDRIVE_BRAND_NAME", "vaultdrive"))}
+		LoginTheme: envString("VAULTDRIVE_KEYCLOAK_LOGIN_THEME", ""), SMTP: keycloakSMTP(m, envString("VAULTDRIVE_BRAND_NAME", "FSS"))}
 }

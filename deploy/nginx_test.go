@@ -60,7 +60,7 @@ func TestNginxExamplesKeepUploadsFast(t *testing.T) {
 		return m[1], true
 	}
 	checked := 0
-	for _, file := range []string{"proxy/nginx.conf.example", "../docs/self-hosting.md"} {
+	for _, file := range []string{"proxy/nginx.conf.example", "../docs/self-hosting.md", "proxy/customer-host.conf.template"} {
 		for _, server := range nginxServers(t, file) {
 			if !strings.Contains(server, "client_max_body_size 0;") {
 				continue // this host takes no uploads
@@ -81,7 +81,7 @@ func TestNginxExamplesKeepUploadsFast(t *testing.T) {
 			}
 		}
 	}
-	if checked < 2 {
+	if checked < 3 {
 		t.Fatalf("checked %d nginx upload server blocks, want one in each example", checked)
 	}
 }
@@ -91,7 +91,7 @@ func TestNginxExamplesKeepUploadsFast(t *testing.T) {
 // "Transport"). Browsers have sent it by default since 2024.
 func TestNginxExamplesOfferPostQuantumTLS(t *testing.T) {
 	re := regexp.MustCompile(`(?m)^\s*ssl_ecdh_curve\s+([^;]+);`)
-	for _, file := range []string{"proxy/nginx.conf.example", "../docs/self-hosting.md"} {
+	for _, file := range []string{"proxy/nginx.conf.example", "../docs/self-hosting.md", "proxy/customer-host.conf.template"} {
 		b, err := os.ReadFile(file)
 		if err != nil {
 			t.Fatal(err)

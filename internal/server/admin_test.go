@@ -91,6 +91,42 @@ func (a *adminClient) want(status int, method, path string, body any) J {
 	return out
 }
 
+const operatorPassword = "operator password 1"
+
+// enroll sets up the pending operator account a setup code is for, as its
+// owner does in the panel, and returns the authenticator key and the TOTP
+// step whose code it used.
+func (a *adminClient) enroll(code string) (secret string, step int64) {
+	a.t.Helper()
+	res := a.ok("POST", "/api/enroll", J{"SetupCode": code, "Password": operatorPassword})
+	secret = res["Secret"].(string)
+	if uri, _ := res["URI"].(string); !strings.HasPrefix(uri, "otpauth://totp/") || !strings.Contains(uri, "secret="+secret) {
+		a.t.Fatalf("setup address: %q", uri)
+	}
+	step = totpStep()
+	a.ok("POST", "/api/enroll/confirm", J{"SetupCode": code, "Code": totpAt(a.t, secret, step)})
+	return secret, step
+}
+
+// signIn signs in with name, the test password and the code of step.
+func (a *adminClient) signIn(name, secret string, step int64) J {
+	a.t.Helper()
+	return a.ok("POST", "/api/login", J{"Name": name, "Password": operatorPassword, "Code": totpAt(a.t, secret, step)})
+}
+
+// newOperator makes an operator with the command line's AddOperator, sets
+// it up and signs a in as it.
+func (a *adminClient) newOperator(st *store.Store, name string) string {
+	a.t.Helper()
+	code, err := server.AddOperator(st, name, "tester")
+	if err != nil {
+		a.t.Fatal(err)
+	}
+	secret, step := a.enroll(code)
+	a.signIn(name, secret, step+1)
+	return secret
+}
+
 func TestAdminSignIn(t *testing.T) {
 	_, st, srv := newServerWith(t, server.Config{})
 	if _, err := srv.AdminHandler("short"); err == nil {
@@ -98,20 +134,20 @@ func TestAdminSignIn(t *testing.T) {
 	}
 	a := newAdmin(t, srv)
 
-	// The page itself is public; it asks for the token.
+	// The page itself is public; it asks for a name, password and code.
 	resp, err := http.Get(a.base + "/")
 	if err != nil {
 		t.Fatal(err)
 	}
 	page, _ := io.ReadAll(resp.Body)
 	resp.Body.Close()
-	if resp.StatusCode != 200 || !strings.Contains(string(page), "Admin token") {
+	if resp.StatusCode != 200 || !strings.Contains(string(page), "Operator name") || !strings.Contains(string(page), "authenticator app") {
 		t.Fatalf("admin page: %d", resp.StatusCode)
 	}
 	if csp := resp.Header.Get("Content-Security-Policy"); !strings.Contains(csp, "script-src 'self'") {
 		t.Fatalf("admin page CSP: %q", csp)
 	}
-	for _, f := range []string{"/app.js", "/app.css"} {
+	for _, f := range []string{"/app.js", "/app.css", "/inter.woff2"} {
 		if r, err := http.Get(a.base + f); err != nil || r.StatusCode != 200 {
 			t.Fatalf("GET %s: %v %v", f, err, r)
 		} else {
@@ -122,14 +158,60 @@ func TestAdminSignIn(t *testing.T) {
 	// Nothing works before signing in.
 	a.want(401, "GET", "/api/overview", nil)
 	a.want(401, "GET", "/api/users", nil)
+	if s := a.ok("GET", "/api/state", nil); s["SignedIn"] != false || s["Operators"] != false {
+		t.Fatalf("state: %v", s)
+	}
 
-	// Signing in needs the anti-forgery header and the right token.
+	code, err := server.AddOperator(st, "Alice", "tester")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := server.AddOperator(st, "alice", "tester"); err == nil {
+		t.Fatal("a second operator named alice")
+	}
+	for _, bad := range []string{"", "-x", "a b", strings.Repeat("a", 65), "a/b"} {
+		if _, err := server.AddOperator(st, bad, "tester"); err == nil {
+			t.Fatalf("operator name %q accepted", bad)
+		}
+	}
+	// Setting up needs the code, a long enough password, then a code from
+	// the app with the key it was given.
+	a.want(401, "POST", "/api/enroll", J{"SetupCode": "wrong", "Password": operatorPassword})
+	a.want(400, "POST", "/api/enroll", J{"SetupCode": code, "Password": "short"})
+	a.want(409, "POST", "/api/enroll/confirm", J{"SetupCode": code, "Code": "123456"})
+	res := a.ok("POST", "/api/enroll", J{"SetupCode": code, "Password": operatorPassword})
+	if res["Name"] != "alice" {
+		t.Fatalf("enroll: %v", res)
+	}
+	a.want(401, "POST", "/api/enroll/confirm", J{"SetupCode": code, "Code": "000000"})
+	secret, step := a.enroll(code)
+	// The setup code works once.
+	a.want(401, "POST", "/api/enroll", J{"SetupCode": code, "Password": operatorPassword})
+
+	// Signing in needs the anti-forgery header, and name, password and a
+	// fresh code together.
 	a.noHeader = true
-	a.want(403, "POST", "/api/login", J{"Token": adminToken})
+	a.want(403, "POST", "/api/login", J{"Name": "alice", "Password": operatorPassword, "Code": totpAt(t, secret, step+1)})
 	a.noHeader = false
-	a.want(401, "POST", "/api/login", J{"Token": "wrong"})
-	a.ok("POST", "/api/login", J{"Token": adminToken})
+	a.want(401, "POST", "/api/login", J{"Name": "alice", "Password": "wrong password!", "Code": totpAt(t, secret, step+1)})
+	a.want(401, "POST", "/api/login", J{"Name": "alice", "Password": operatorPassword, "Code": "000000"})
+	a.want(401, "POST", "/api/login", J{"Name": "alice", "Password": operatorPassword})
+	// The code that finished the setup has been used.
+	a.want(401, "POST", "/api/login", J{"Name": "alice", "Password": operatorPassword, "Code": totpAt(t, secret, step)})
+	a.want(401, "POST", "/api/login", J{"Name": "nobody", "Password": operatorPassword, "Code": totpAt(t, secret, step+1)})
+	// The shared token signs nothing in.
+	a.want(401, "POST", "/api/login", J{"Token": adminToken})
+	a.signIn("ALICE", secret, step+1)
+	if me := a.ok("GET", "/api/me", nil); me["Name"] != "alice" || me["Session"] != true {
+		t.Fatalf("me: %v", me)
+	}
 	a.ok("GET", "/api/overview", nil)
+	if s := a.ok("GET", "/api/state", nil); s["SignedIn"] != true || s["Name"] != "alice" || s["Bootstrap"] != false {
+		t.Fatalf("state: %v", s)
+	}
+	// Each code works once, even right after.
+	b := newAdmin(t, srv)
+	b.want(401, "POST", "/api/login", J{"Name": "alice", "Password": operatorPassword, "Code": totpAt(t, secret, step+1)})
 
 	// A change without the header is refused even with the cookie.
 	a.noHeader = true
@@ -140,44 +222,36 @@ func TestAdminSignIn(t *testing.T) {
 	a.ok("POST", "/api/logout", nil)
 	a.want(401, "GET", "/api/overview", nil)
 
-	// Scripts may send the token as a bearer token instead.
-	b := &adminClient{t: t, base: a.base, hc: http.DefaultClient, bearer: adminToken}
-	b.ok("GET", "/api/overview", nil)
-	b.bearer = "wrong-token-wrong-token-wrong"
-	b.want(401, "GET", "/api/overview", nil)
-
-	// A cookie made with an old token stops working when the token changes.
-	a.ok("POST", "/api/login", J{"Token": adminToken})
-	h2, err := srv.AdminHandler(adminToken + "-rotated")
-	if err != nil {
-		t.Fatal(err)
+	// The old bearer token gets a message that says what to do instead.
+	old := &adminClient{t: t, base: a.base, hc: http.DefaultClient, bearer: adminToken}
+	if res := old.want(401, "GET", "/api/overview", nil); !strings.Contains(res["Error"].(string), "API token") {
+		t.Fatalf("old token: %v", res)
 	}
-	hs2 := httptest.NewServer(h2)
-	defer hs2.Close()
-	u, _ := url.Parse(a.base)
-	u2, _ := url.Parse(hs2.URL)
-	a.hc.Jar.SetCookies(u2, a.hc.Jar.Cookies(u))
-	c2 := &adminClient{t: t, base: hs2.URL, hc: a.hc}
-	c2.want(401, "GET", "/api/overview", nil)
 
-	// Guessing is limited per address: one wrong token above, nine here.
+	// Guessing is limited per address: the failures above, then these.
 	g := newAdmin(t, srv)
 	for range 9 {
-		g.want(401, "POST", "/api/login", J{"Token": "guess"})
+		g.call("POST", "/api/login", J{"Name": "alice", "Password": "guess guess guess", "Code": "000000"})
 	}
-	g.want(429, "POST", "/api/login", J{"Token": adminToken})
+	g.want(429, "POST", "/api/login", J{"Name": "alice", "Password": operatorPassword, "Code": totpAt(t, secret, step+1)})
 
-	// Sign-ins are audited.
+	// Sign-ins are in the audit log and, with the operator, in the operator log.
 	var n int
-	if err := st.DB.QueryRow(`SELECT COUNT(*) FROM audit_events WHERE action='operator.sign_in'`).Scan(&n); err != nil || n < 2 {
+	if err := st.SystemQ("test").QueryRow(`SELECT COUNT(*) FROM audit_events WHERE action='operator.sign_in'`).Scan(&n); err != nil || n != 1 {
 		t.Fatalf("audited operator sign-ins: %d %v", n, err)
+	}
+	if err := st.DB.QueryRow(`SELECT COUNT(*) FROM operator_audit WHERE action='operator.sign_in' AND operator_name='alice'`).Scan(&n); err != nil || n != 1 {
+		t.Fatalf("logged operator sign-ins: %d %v", n, err)
+	}
+	if err := st.DB.QueryRow(`SELECT COUNT(*) FROM operator_audit WHERE action='operator.sign_in_failed'`).Scan(&n); err != nil || n < 6 {
+		t.Fatalf("logged failed sign-ins: %d %v", n, err)
 	}
 }
 
 func newAdminServer(t *testing.T, cfg server.Config) (*client, *store.Store, *server.Server, *adminClient) {
 	c, st, srv := newServerWith(t, cfg)
 	a := newAdmin(t, srv)
-	a.ok("POST", "/api/login", J{"Token": adminToken})
+	a.newOperator(st, "root")
 	return c, st, srv, a
 }
 
@@ -253,7 +327,7 @@ func TestAdminUsers(t *testing.T) {
 	// is not listed. Once she shares it, she cannot be deleted; alone in it
 	// again, she is deleted with it.
 	var orgID string
-	if err := st.DB.QueryRow(`SELECT org_id FROM org_members WHERE user_id=?`, id).Scan(&orgID); err != nil {
+	if err := st.SystemQ("test").QueryRow(`SELECT org_id FROM org_members WHERE user_id=?`, id).Scan(&orgID); err != nil {
 		t.Fatalf("alice's own organization: %v", err)
 	}
 	if o := a.ok("GET", "/api/organizations", nil); o["Total"] != float64(0) {
@@ -263,25 +337,25 @@ func TestAdminUsers(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := st.DB.Exec(`INSERT INTO org_members(id,org_id,user_id,role,private,created) VALUES('m-carol',?,?,1,1,1)`, orgID, carol); err != nil {
+	if _, err := st.SystemQ("test").Exec(`INSERT INTO org_members(id,org_id,user_id,role,private,created) VALUES('m-carol',?,?,1,1,1)`, orgID, carol); err != nil {
 		t.Fatal(err)
 	}
 	if o := a.ok("GET", "/api/organizations", nil); o["Total"] != float64(1) {
 		t.Fatalf("a shared organization is not listed: %v", o)
 	}
 	a.want(409, "DELETE", "/api/users/"+id+"?confirm=alice", nil)
-	if _, err := st.DB.Exec(`DELETE FROM org_members WHERE id='m-carol'`); err != nil {
+	if _, err := st.SystemQ("test").Exec(`DELETE FROM org_members WHERE id='m-carol'`); err != nil {
 		t.Fatal(err)
 	}
 	a.ok("DELETE", "/api/users/"+id+"?confirm=alice", nil)
 	var orgs int
-	if err := st.DB.QueryRow(`SELECT COUNT(*) FROM organizations WHERE id=?`, orgID).Scan(&orgs); err != nil || orgs != 0 {
+	if err := st.SystemQ("test").QueryRow(`SELECT COUNT(*) FROM organizations WHERE id=?`, orgID).Scan(&orgs); err != nil || orgs != 0 {
 		t.Fatalf("alice's organization outlived her: %d %v", orgs, err)
 	}
 
 	// Every change is in the audit log under the user's tenant.
 	var n int
-	if err := st.DB.QueryRow(`SELECT COUNT(*) FROM audit_events WHERE actor_user='operator' AND action IN
+	if err := st.SystemQ("test").QueryRow(`SELECT COUNT(*) FROM audit_events WHERE actor_user='operator' AND action IN
 		('operator.user_quota','operator.user_suspend','operator.user_unsuspend','operator.user_delete')`).Scan(&n); err != nil || n != 5 {
 		t.Fatalf("audit events: %d %v", n, err)
 	}
@@ -297,7 +371,7 @@ func TestAdminOrganizations(t *testing.T) {
 	ids := map[string]string{}
 	for _, name := range []string{"owner", "member"} {
 		var id string
-		st.DB.QueryRow(`SELECT id FROM users WHERE name=?`, name).Scan(&id)
+		st.SystemQ("test").QueryRow(`SELECT id FROM users WHERE name=?`, name).Scan(&id)
 		ids[name] = id
 	}
 	for _, q := range []string{
@@ -306,7 +380,7 @@ func TestAdminOrganizations(t *testing.T) {
 		`INSERT INTO org_members(id,org_id,user_id,role,private,owner,created) VALUES('m2','org1','` + ids["member"] + `',1,0,0,100)`,
 		`INSERT INTO org_members(id,org_id,user_id,role,private,state,invite_email,created) VALUES('m3','org1',NULL,1,1,2,'new@acme.test',100)`,
 	} {
-		if _, err := st.DB.Exec(q); err != nil {
+		if _, err := st.SystemQ("test").Exec(q); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -356,7 +430,7 @@ func TestAdminOrganizations(t *testing.T) {
 	a.ok("PUT", "/api/organizations/org1/limits", J{})
 	a.ok("PUT", "/api/users/"+ids["member"]+"/quota", J{"MaxSpace": 5 << 30})
 	var n int
-	st.DB.QueryRow(`SELECT COUNT(*) FROM audit_events WHERE action='operator.org_limits' AND tenant_id='org1'`).Scan(&n)
+	st.SystemQ("test").QueryRow(`SELECT COUNT(*) FROM audit_events WHERE action='operator.org_limits' AND tenant_id='org1'`).Scan(&n)
 	if n != 2 {
 		t.Fatalf("audit rows for limits: %d", n)
 	}
@@ -476,7 +550,7 @@ func TestAdminAuditLog(t *testing.T) {
 		t.Fatalf("sign-in: %d %v", status, res)
 	}
 	var id string
-	st.DB.QueryRow(`SELECT id FROM users WHERE name='alice'`).Scan(&id)
+	st.SystemQ("test").QueryRow(`SELECT id FROM users WHERE name='alice'`).Scan(&id)
 	a.ok("PUT", "/api/users/"+id+"/quota", J{"MaxSpace": 2 << 30})
 
 	res := a.ok("GET", "/api/audit", nil)
@@ -507,12 +581,12 @@ func TestLogRetention(t *testing.T) {
 	_, st, srv := newServerWith(t, server.Config{Now: func() time.Time { return now }, ActivityRetention: 24 * time.Hour})
 	old, recent := now.Add(-366*24*time.Hour).Unix(), now.Add(-2*time.Hour).Unix()
 	for _, at := range []int64{old, old, recent} {
-		if _, err := st.DB.Exec(`INSERT INTO audit_events(tenant_id,time,action) VALUES('t',?,'x')`, at); err != nil {
+		if _, err := st.SystemQ("test").Exec(`INSERT INTO audit_events(tenant_id,time,action) VALUES('t',?,'x')`, at); err != nil {
 			t.Fatal(err)
 		}
 	}
 	for _, at := range []int64{now.Add(-25 * time.Hour).Unix(), recent} {
-		if _, err := st.DB.Exec(`INSERT INTO activity(volume_id,link_id,action,created) VALUES('v','l','rename',?)`, at); err != nil {
+		if _, err := st.SystemQ("test").Exec(`INSERT INTO activity(volume_id,link_id,action,created) VALUES('v','l','rename',?)`, at); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -521,7 +595,7 @@ func TestLogRetention(t *testing.T) {
 		t.Fatalf("pruned %d audit, %d activity: %v", audit, activity, err)
 	}
 	var n int
-	st.DB.QueryRow(`SELECT (SELECT COUNT(*) FROM audit_events) + (SELECT COUNT(*) FROM activity)`).Scan(&n)
+	st.SystemQ("test").QueryRow(`SELECT (SELECT COUNT(*) FROM audit_events) + (SELECT COUNT(*) FROM activity)`).Scan(&n)
 	if n != 2 {
 		t.Fatalf("rows left: %d", n)
 	}
@@ -535,7 +609,7 @@ func TestAdminOrganizationSuspendAndDelete(t *testing.T) {
 			t.Fatal(err)
 		}
 		var id string
-		st.DB.QueryRow(`SELECT id FROM users WHERE name=?`, name).Scan(&id)
+		st.SystemQ("test").QueryRow(`SELECT id FROM users WHERE name=?`, name).Scan(&id)
 		ids[name] = id
 	}
 	for _, q := range []string{
@@ -544,7 +618,7 @@ func TestAdminOrganizationSuspendAndDelete(t *testing.T) {
 		`INSERT INTO org_members(id,org_id,user_id,role,private,owner,created) VALUES('m2','org1','` + ids["member"] + `',1,0,0,100)`,
 		`INSERT INTO org_members(id,org_id,user_id,role,private,state,invite_email,created) VALUES('m3','org1',NULL,1,1,2,'new@acme.test',100)`,
 	} {
-		if _, err := st.DB.Exec(q); err != nil {
+		if _, err := st.SystemQ("test").Exec(q); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -553,7 +627,7 @@ func TestAdminOrganizationSuspendAndDelete(t *testing.T) {
 	}
 	count := func(q string, args ...any) (n int) {
 		t.Helper()
-		if err := st.DB.QueryRow(q, args...).Scan(&n); err != nil {
+		if err := st.SystemQ("test").QueryRow(q, args...).Scan(&n); err != nil {
 			t.Fatal(err)
 		}
 		return n
@@ -584,7 +658,7 @@ func TestAdminOrganizationSuspendAndDelete(t *testing.T) {
 
 	// Delete: the name must be confirmed; then the organization, its
 	// accounts and its invitation are gone, and nobody else's.
-	a.want(http.StatusBadRequest, "DELETE", "/api/organizations/org1?confirm=acme", nil)
+	a.want(http.StatusBadRequest, "DELETE", "/api/organizations/org1?confirm=acm", nil)
 	a.ok("DELETE", "/api/organizations/org1?confirm=Acme", nil)
 	if n := count(`SELECT (SELECT COUNT(*) FROM organizations WHERE id='org1') + (SELECT COUNT(*) FROM org_members WHERE org_id='org1')
 		+ (SELECT COUNT(*) FROM users WHERE name IN ('owner','member')) + (SELECT COUNT(*) FROM sessions WHERE user_id IN (?,?))`, ids["owner"], ids["member"]); n != 0 {
