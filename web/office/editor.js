@@ -874,6 +874,13 @@
             case 'sunlock':
                 dropFromSaveQueue(from);
                 break;
+            case 'sexpire':
+                // Someone saw the lock held, unused, for SAVE_LOCK_EXPIRE_MS. Applied in the order,
+                // so every editor drops the holder alike, unless it moved on meanwhile.
+                if (session.saveQueue[0] === msg.holder && session.headSince === msg.since) {
+                    dropFromSaveQueue(msg.holder);
+                }
+                break;
             case 'changes': {
                 if (msg.end !== false) {
                     // The last part of a batch gives the save lock back; the next editor is
@@ -945,11 +952,35 @@
     // an edit ordered before it (a lock that a joining editor did not know about, a batch sent
     // again after a reconnect) is dropped by everyone, and its sender opens the file again.
     var SAVE_LOCK_IDLE_MS = 5000;
+    // A holder that neither sends nor gives the lock back (a frozen tab, a laptop gone to sleep
+    // before the relay notices it left) loses it after this long, so the others are not held up.
+    var SAVE_LOCK_EXPIRE_MS = 15000;
+    // Called after every change to the queue: notes since when the first in it holds the lock
+    // (the order's position then, the same for every editor) and watches it.
+    var noteHead = function () {
+        var head = session.saveQueue[0];
+        if (head === session.head) {
+            return;
+        }
+        session.head = head;
+        session.headSince = session.lastSeq;
+        clearTimeout(session.expireTimer);
+        if (head === undefined || session.mine[head]) {
+            return;
+        }
+        var since = session.headSince;
+        session.expireTimer = setTimeout(function () {
+            if (session.saveQueue[0] === head && session.headSince === since && session.write) {
+                publish({ k: 'sexpire', holder: head, since: since });
+            }
+        }, SAVE_LOCK_EXPIRE_MS);
+    };
     var holdsSaveLock = function () {
         var head = session.saveQueue[0];
         return head !== undefined && !!session.mine[head];
     };
     var grantIfMine = function () {
+        noteHead();
         if (session.ready && session.wantSaveLock && holdsSaveLock()) {
             session.wantSaveLock = false;
             session.grantBase = session.changeSeq;
@@ -1708,6 +1739,7 @@
         // Locks belonged to the old room; the editor is alone in the new one.
         session.locks = {};
         session.saveQueue = [];
+        noteHead();
         session.accepted = [];
         session.grantBase = 0;
         Object.keys(session.pending).forEach(function (n) {
@@ -1786,6 +1818,7 @@
         session.saveQueue = session.saveQueue.filter(function (id) {
             return !!session.members[id];
         });
+        noteHead();
         Object.keys(session.pending).forEach(function (n) {
             if (session.pending[n].k === 'slock' || session.pending[n].k === 'sunlock') {
                 delete session.pending[n];
