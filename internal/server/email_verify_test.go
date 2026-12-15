@@ -87,3 +87,23 @@ func TestExternalSignupWithoutMailer(t *testing.T) {
 	c.ok("POST", "/core/v4/users/code", J{"Type": "email", "Destination": J{"Address": "carol@mail.test"}})
 	c.ok("POST", "/core/v4/users/external", J{"Email": "carol@mail.test", "Type": 1, "Auth": verifierFor(t, c, "pw")})
 }
+
+// One client cannot have sign-up codes mailed to many addresses: after
+// maxEmailCodeSendsIP sends from one address, more are refused (2028).
+func TestSignupCodeSendsLimitedPerClient(t *testing.T) {
+	mails := make(fakeMailer, 32)
+	c, _ := newServerCfg(t, server.Config{AllowSignup: true, Mailer: mails, Domain: "drive.test", BrandName: "Vault"})
+	send := func(i int) (int, J) {
+		status, _, res, _ := c.callJSON("POST", "/core/v4/users/code",
+			J{"Type": "email", "Destination": J{"Address": "stranger" + string(rune('a'+i)) + "@mail.test"}}, nil)
+		return status, res
+	}
+	for i := 0; i < 10; i++ {
+		if status, res := send(i); status != 200 {
+			t.Fatalf("send %d: %d %v", i, status, res)
+		}
+	}
+	if status, res := send(10); status != 422 || code(res) != 2028 {
+		t.Fatalf("send 11 from one client: %d %v, want 422 2028", status, res)
+	}
+}

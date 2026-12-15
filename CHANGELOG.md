@@ -18,6 +18,15 @@ manual step).
 
 ### Added
 
+- Storage tiers set by the identity provider. Owners make named tiers in Drive
+  (`/core/v4/organizations/storage-tiers`); SCIM's new `storageTier`
+  attribute, or a Keycloak realm's storage group, puts members on them. Drive
+  checks every tier against the organization's storage and license, applies
+  it to open apps at once, never deletes files when a tier shrinks, and
+  records every change in the audit log. See docs/scim.md.
+- SCIM keeps `title` and the enterprise extension (department, manager,
+  employee number, cost center, organization, division), so providers read
+  back what they wrote instead of re-sending it.
 - Signed, reproducible releases: multi-platform server images and binaries
   built in GitHub Actions, signed with cosign (keyless), with SLSA build
   provenance and SPDX and CycloneDX SBOMs. See docs/releasing.md for how to
@@ -50,6 +59,12 @@ manual step).
   log retention; one mail outbox with retries.
 
 ### Changed
+
+- The product is now called FSS (File Sharing System) in its apps, emails,
+  passkey prompts, operator console, landing page and chat, with a new flat
+  mark: a white sheet with a blue folded corner on a near-black tile. The
+  landing page and the sign-in pages lose their gradients and glows.
+  `BRAND_NAME` and `VAULTDRIVE_BRAND_NAME` still override the name.
 
 - The Go toolchain is pinned in go.mod (go1.26.12), so CI, release builds and
   the vulnerability scan use the same patched standard library.

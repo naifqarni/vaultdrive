@@ -1,4 +1,8 @@
-# vaultdrive
+# vaultdrive (FSS)
+
+The product's name in its apps is **FSS**, short for File Sharing System; vaultdrive stays the name of
+the repository, the server program and its settings (`VAULTDRIVE_*`). The brand assets are drawn by
+`e2e/scripts/brand.mjs`.
 
 A self-hosted, end-to-end encrypted drive server that speaks the API used by the open-source Proton Drive clients, so those clients can be pointed at a server you run yourself.
 
@@ -59,7 +63,7 @@ The inventory is one route list per client in `docs/inventory/<client>-api.txt`,
 
 | Kind | Routes | Contract-tested | Refused on purpose |
 |---|---:|---:|---:|
-| Extensions on the client API (chat, activity, favorites, SCIM, SSO, ...) | 155 | 154 (99%) | 1 |
+| Extensions on the client API (chat, activity, favorites, SCIM, SSO, ...) | 159 | 158 (99%) | 1 |
 | Operator console API (admin port) | 62 | 62 (100%) | 0 |
 <!-- coverage:end -->
 

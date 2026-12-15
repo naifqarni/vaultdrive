@@ -5,6 +5,7 @@
 #
 # writes <drive-dist-dir>/assets/office/:
 #   editor.html, editor.js   our page around the editor (web/office), AGPL-3.0
+#   x2t/x2t-worker.js        runs x2t in a Web Worker, off the page's main thread, AGPL-3.0
 #   oo/                      CryptPad's build of the ONLYOFFICE / Euro-Office editors, AGPL-3.0
 #   x2t/                     ONLYOFFICE's x2t converter compiled to WebAssembly by CryptPad, AGPL-3.0
 #   templates/               the empty files "New spreadsheet" and friends start from
@@ -80,9 +81,10 @@ rm -rf "$out/oo/web-apps/vendor/monaco" "$out/oo/sdkjs/common/serviceworker"
 
 # Cache busting: the assets are not content-hashed, so the page asks for them with ?v=<version
 # and hash of our own files>. editor.html itself is served with no-cache.
-version="$(cat "$here/editor.html" "$here/editor.js" | sha256sum | cut -c1-12)-${EDITOR_VERSION//+/-}"
+version="$(cat "$here/editor.html" "$here/editor.js" "$here/x2t-worker.js" | sha256sum | cut -c1-12)-${EDITOR_VERSION//+/-}"
 sed "s/@VERSION@/$version/g" "$here/editor.html" > "$out/editor.html"
 cp "$here/editor.js" "$out/editor.js"
+cp "$here/x2t-worker.js" "$out/x2t/x2t-worker.js"
 cp "$here"/templates/blank.* "$out/templates/"
 cp "$here/LICENSE.md" "$out/LICENSE.md"
 echo "office: editor $EDITOR_VERSION and x2t $X2T_VERSION installed in $out ($(du -sh "$out" | cut -f1))"

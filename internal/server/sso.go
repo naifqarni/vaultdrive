@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 
@@ -610,14 +611,34 @@ func (s *Server) ssoUser(tx *sql.Tx, p ssoProvider, email, name string) (string,
 	if !errors.Is(err, sql.ErrNoRows) {
 		return "", err
 	}
-	// New here. With provisioning on, the provider decides who gets an
-	// account (scim.go), and names them.
+	// New here. Everything below is read under the organization's lock,
+	// which SCIM changes and tier changes take too: a deactivation or a
+	// tier change that commits meanwhile is seen.
+	if err := store.Lock(tx, "org:"+p.orgID); err != nil {
+		return "", err
+	}
+	if off, err := orgSuspended(tx, p.orgID); err != nil || off {
+		if err == nil {
+			err = errOrgSuspended
+		}
+		return "", err
+	}
+	// With provisioning on, the provider decides who gets an account
+	// (scim.go), and names them.
 	if provisioned, err := scimAllowsNewMember(tx, p.orgID, email); err != nil {
 		return "", err
 	} else if provisioned != "" {
 		name = provisioned
 	}
+	// The storage tier the provider chose, or the default (storage_tiers.go).
 	maxSpace := s.cfg.SignupQuota
+	tier, onTier, err := tierForNewMember(tx, p.orgID, email)
+	if err != nil {
+		return "", err
+	}
+	if onTier {
+		maxSpace = tier.maxSpace
+	}
 	if err := s.checkOrgCapacity(tx, p.orgID, maxSpace, ""); err != nil {
 		var ae *apiError
 		if errors.As(err, &ae) {
@@ -625,8 +646,15 @@ func (s *Server) ssoUser(tx *sql.Tx, p ssoProvider, email, name string) (string,
 		}
 		return "", err
 	}
-	userID, _, err = s.provisionSSOMember(tx, p.orgID, email, name, maxSpace, "")
-	return userID, err
+	userID, memberID, err := s.provisionSSOMember(tx, p.orgID, email, name, maxSpace, "")
+	if err != nil || !onTier {
+		return userID, err
+	}
+	if _, err := tx.Exec(`UPDATE org_members SET storage_tier=? WHERE id=?`, tier.key, memberID); err != nil {
+		return "", err
+	}
+	return userID, appendAuditTx(tx, auditRecord{tenant: p.orgID, user: userID, action: "storage.tier_applied",
+		target: "member=" + memberID + ",tier=" + tier.key + ",max_space=" + strconv.FormatInt(maxSpace, 10) + ",previous=0"})
 }
 
 // provisionSSOMember makes the account of a person who signs in through the

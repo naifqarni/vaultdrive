@@ -7,6 +7,7 @@
 #   drive.example.com        Drive, and the API for every client
 #   account.example.com      sign-in, sign-up, account settings
 #   calendar.example.com     Calendar
+#   verify.example.com       the email check the native apps open at sign-up
 #   docs.example.com         Docs
 #   docs-editor.example.com  the Docs editor, framed by Docs
 #   docs-rts.example.com     Docs' real-time relay (websocket)
@@ -255,6 +256,65 @@
 {$VAULTDRIVE_SCHEME:https}://calendar.{$VAULTDRIVE_APPS_DOMAIN} {
 	import site_tls
 	import calendar_site
+}
+
+# The human verification page (Proton's "verify" app), which the native apps open in a web view
+# when sign-up answers 9001 (internal/server/email_verify.go). Outside a native app it posts the
+# verified "address:code" token to its parent window, whatever its origin, so no page may frame
+# it (frame-ancestors 'none'). Its host forwards only the two routes it calls, and it may load
+# and contact nothing but its own host. The start token and the address can be in its URL:
+# no referrer. deploy/verify_test.go checks that both Caddyfiles carry the same snippet.
+(verify_headers) {
+	header {
+		Content-Security-Policy "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:; connect-src 'self'; manifest-src 'self'; object-src 'none'; base-uri 'self'; form-action 'none'; frame-ancestors 'none'"
+		X-Frame-Options "DENY"
+		Referrer-Policy "no-referrer"
+		X-Content-Type-Options "nosniff"
+		Cross-Origin-Resource-Policy "same-origin"
+		Permissions-Policy "camera=(), microphone=(), geolocation=(), payment=(), publickey-credentials-get=()"
+		Cross-Origin-Opener-Policy "same-origin"
+	}
+	# The page's address can carry the start token and the address: not kept by caches.
+	# This overrides the no-cache set for every page; hashed assets keep their caching.
+	@verify_nostore not path /assets/*
+	header @verify_nostore Cache-Control "no-store"
+}
+
+(verify_site) {
+	encode zstd gzip
+	import caching
+	import verify_headers
+	@sendcode {
+		method POST
+		path /api/core/v4/users/code
+	}
+	@checkcode {
+		method PUT
+		path /api/core/v4/users/check
+	}
+	@otherapi path /api /api/* /internal-api /internal-api/*
+	route {
+		handle @sendcode {
+			import api
+		}
+		handle @checkcode {
+			import api
+		}
+		respond @otherapi 404
+		root * /srv/apps/verify
+		handle /assets/* {
+			file_server
+		}
+		handle {
+			try_files {path} /index.html
+			file_server
+		}
+	}
+}
+
+{$VAULTDRIVE_SCHEME:https}://verify.{$VAULTDRIVE_APPS_DOMAIN} {
+	import site_tls
+	import verify_site
 }
 
 (docs_site) {

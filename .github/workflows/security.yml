@@ -20,12 +20,35 @@ permissions:
 
 concurrency:
   group: security-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
+# Pull requests run the scans that what they change can affect
+# (.github/ci/changes.sh); main, release branches and the nightly run all of
+# them, which also catches advisories published after a change merged.
 jobs:
+  changes:
+    name: what changed
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      go: ${{ steps.c.outputs.go }}
+      onprem: ${{ steps.c.outputs.onprem }}
+      webdeps: ${{ steps.c.outputs.webdeps }}
+      repodeps: ${{ steps.c.outputs.repodeps }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - id: c
+        run: .github/ci/changes.sh
+
   govulncheck:
     name: govulncheck
+    needs: changes
+    if: needs.changes.outputs.go == 'true'
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -40,6 +63,7 @@ jobs:
   source:
     name: grype (source tree)
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -56,7 +80,10 @@ jobs:
 
   image:
     name: grype (server image)
+    needs: changes
+    if: needs.changes.outputs.go == 'true' || needs.changes.outputs.onprem == 'true'
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -80,7 +107,10 @@ jobs:
 
   web-deps:
     name: npm audit (web apps, ${{ matrix.part }})
+    needs: changes
+    if: needs.changes.outputs.webdeps == 'true'
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
@@ -96,7 +126,10 @@ jobs:
 
   repo-deps:
     name: npm audit (repository packages)
+    needs: changes
+    if: needs.changes.outputs.repodeps == 'true'
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -114,6 +147,7 @@ jobs:
   pinned:
     name: actions and base images pinned by digest
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

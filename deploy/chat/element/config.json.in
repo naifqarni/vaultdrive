@@ -23,7 +23,7 @@
     "branding": {
         "auth_header_logo_url": "vaultdrive/logo-wordmark.svg",
         "welcome_background_url": "vaultdrive/background.svg",
-        "auth_footer_links": [{ "text": "vaultdrive", "url": "@DRIVE_URL@" }]
+        "auth_footer_links": [{ "text": "FSS", "url": "@DRIVE_URL@" }]
     },
     "embedded_pages": {
         "home_url": "vaultdrive/home.html",
