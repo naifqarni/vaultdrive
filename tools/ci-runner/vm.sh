@@ -16,8 +16,8 @@ base=/var/lib/vdci/base.qcow2
 user=vdci
 release=resolute
 img=ubuntu-26.04-minimal-cloudimg-amd64.img
-# A job that hangs is cut off here, above every job timeout we route (75 min).
-max_minutes=90
+# A job that hangs is cut off here, above every job timeout we route (150 min).
+max_minutes=160
 
 die() { echo "vm.sh: $*" >&2; exit 1; }
 
@@ -66,22 +66,38 @@ firewall() {
 }
 
 # qemu NAME CPUS MEM DISK [extra args]: boots DISK and returns when the VM powers off.
+# QEMU is the wall between a job and this PC, so it is locked in itself, as a
+# systemd unit that sees an empty file system with /usr and its own VM's files: no
+# Windows drives, no homes, no WSL sockets (which start Windows programs), no
+# network but IPv4. It can't write a file above 40 GB.
 qemu() {
-    local name=$1 cpus=$2 mem=$3 disk=$4
+    local name=$1 cpus=$2 mem=$3 disk=$4 d=/var/lib/vdci/run/$1
     shift 4
     # cache=unsafe: the disk is thrown away, so its syncs need not reach the SSD.
     # No port is forwarded in, no host folder is shared.
-    (
-        cd /
-        exec env -i PATH=/usr/bin:/bin:/usr/sbin timeout --kill-after=10 ${max_minutes}m \
-            setpriv --reuid $user --regid $user --init-groups --no-new-privs nice -n 10 \
-            qemu-system-x86_64 -name "vdci-$name" -nodefaults -no-user-config -no-reboot -display none \
-            -machine q35,accel=kvm -cpu host -smp "$cpus" -m "$mem" \
-            -sandbox on,obsolete=deny,elevateprivileges=deny,spawn=deny,resourcecontrol=deny \
-            -drive "file=$disk,if=virtio,format=qcow2,cache=unsafe,discard=unmap,detect-zeroes=unmap" \
-            -netdev user,id=n0,ipv6=off -device virtio-net-pci,netdev=n0 \
-            -device virtio-rng-pci -serial "file:/var/lib/vdci/run/$name/console.log" "$@" </dev/null
-    )
+    systemd-run --quiet --wait --collect --unit="vdci-$name" \
+        -p User=$user -p Group=$user -p SupplementaryGroups=kvm -p Nice=10 \
+        -p NoNewPrivileges=yes -p CapabilityBoundingSet= -p RestrictSUIDSGID=yes -p LockPersonality=yes \
+        -p TemporaryFileSystem=/:ro -p PrivateTmp=yes -p ProtectProc=invisible -p PrivateIPC=yes \
+        -p "BindReadOnlyPaths=/usr /lib /lib64 /bin /etc/ld.so.cache /etc/resolv.conf -$base" \
+        -p "BindPaths=$d /dev/kvm" -p DevicePolicy=closed -p "DeviceAllow=/dev/kvm rw" \
+        -p "RestrictAddressFamilies=AF_INET AF_UNIX" -p RestrictNamespaces=yes \
+        -p "SystemCallFilter=~@debug @mount @reboot @swap @module @raw-io" -p SystemCallErrorNumber=EPERM \
+        -p LimitFSIZE=40G -p LimitCORE=0 -p RuntimeMaxSec=${max_minutes}m -p TimeoutStopSec=5 -p KillMode=control-group \
+        /usr/bin/qemu-system-x86_64 -name "vdci-$name" -nodefaults -no-user-config -no-reboot -display none \
+        -machine q35,accel=kvm -cpu host,-svm,-vmx -smp "$cpus" -m "$mem" \
+        -sandbox on,obsolete=deny,elevateprivileges=deny,spawn=deny,resourcecontrol=deny \
+        -drive "file=$disk,if=virtio,format=qcow2,cache=unsafe,discard=unmap,detect-zeroes=unmap" \
+        -netdev user,id=n0,ipv6=off -device virtio-net-pci,netdev=n0 \
+        -device virtio-rng-pci -serial "file:$d/console.log" "$@" </dev/null
+}
+
+# A VM's folder belongs to root; QEMU may write only the files handed to it here.
+make_dir() {
+    check_name "$1"
+    drop_dir "$1"
+    install -d -m 750 -o root -g $user "/var/lib/vdci/run/$1"
+    install -m 660 -o root -g $user /dev/null "/var/lib/vdci/run/$1/console.log"
 }
 
 install_files() {
@@ -98,8 +114,7 @@ build() {
     local repo=$1 d=/var/lib/vdci/run/build f
     [[ "$repo" =~ ^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$ ]] || die "bad repository: $repo"
     firewall
-    drop_dir build
-    install -d -m 700 -o $user -g $user $d
+    make_dir build
     # Canonical's image, checked against its signed checksum list.
     local url=https://cloud-images.ubuntu.com/minimal/releases/$release/release
     curl -fsS -o $d/SHA256SUMS "$url/SHA256SUMS"
@@ -123,7 +138,9 @@ build() {
     } >$d/user-data
     echo "instance-id: vdci-$(date +%s)" >$d/meta-data
     cloud-localds $d/seed.img $d/user-data $d/meta-data
-    chown -R $user: $d
+    chown root:$user $d/disk.qcow2 $d/seed.img
+    chmod 660 $d/disk.qcow2
+    chmod 640 $d/seed.img
     qemu build 8 4096 $d/disk.qcow2 -drive "file=$d/seed.img,if=virtio,format=raw,readonly=on" || true
     grep -aq 'VDCI-PROVISIONED-OK' $d/console.log || { tail -40 $d/console.log >&2; die "provisioning failed ($d/console.log)"; }
     # VMs read the base and never write it. (Already compact: the VM trims its disk.)
@@ -141,19 +158,22 @@ run_job() {
     [ -f $base ] || die "no image: run runner.ps1 build"
     d=/var/lib/vdci/run/$name
     firewall
-    install -d -m 700 -o $user -g $user "$d"
     vm_name=$name
+    make_dir "$name"
     trap 'drop_dir "$vm_name"' EXIT
     # The one-job runner registration, on a small read-only disk of its own.
-    (umask 077; head -c 65536 >"$d/jit")
+    install -m 640 -o root -g $user /dev/null "$d/jit"
+    head -c 65536 >"$d/jit"
     [ -s "$d/jit" ] || die "no JIT config on stdin"
     truncate -s 64K "$d/jit"
     qemu-img create -q -f qcow2 -b $base -F qcow2 "$d/disk.qcow2"
-    chown -R $user: "$d"
+    chown root:$user "$d/disk.qcow2"
+    chmod 660 "$d/disk.qcow2"
     qemu "$name" "$cpus" "$mem" "$d/disk.qcow2" \
         -drive "file=$d/jit,if=none,id=jit,format=raw,readonly=on" -device virtio-blk-pci,drive=jit,serial=vdcijit || true
     # How the job ended, for the controller's log.
-    tr -d '\r' <"$d/console.log" | grep -a 'VDCI:' | tail -8 || true
+    # The VM wrote this: keep it short and printable.
+    tail -c 65536 "$d/console.log" | tr -cd '\n -~' | grep 'VDCI:' | cut -c1-300 | tail -8 || true
     echo "VDCI: disk written $(du -m "$d/disk.qcow2" | cut -f1) MB"
 }
 
@@ -163,10 +183,15 @@ build) build "$2" ;;
 run) run_job "$2" "$3" "$4" ;;
 kill)
     check_name "$2"
-    pkill -u $user -f "^qemu-system-x86_64 -name vdci-$2 " || true
+    systemctl kill --signal=KILL "vdci-$2.service" 2>/dev/null || true
     ;;
-kill-all) pkill -u $user qemu-system || true ;;
-list) pgrep -u $user -a qemu-system | sed -n 's/.*-name vdci-\([a-z0-9-]*\).*/\1/p' | sort -u ;;
+kill-all)
+    systemctl kill --signal=KILL 'vdci-pc-*.service' 2>/dev/null || true
+    for f in /var/lib/vdci/run/pc-*; do
+        [ ! -d "$f" ] || [ -L "$f" ] || drop_dir "$(basename "$f")"
+    done
+    ;;
+list) systemctl list-units --plain --no-legend 'vdci-*.service' | sed -n 's/^vdci-\([a-z0-9-]*\)\.service .*/\1/p' ;;
 info)
     age=-1
     [ -f $base ] && age=$((($(date +%s) - $(stat -c %Y $base)) / 3600))

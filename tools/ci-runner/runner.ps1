@@ -38,7 +38,9 @@ $spareMB = 4096         # memory Windows must have left after a VM has started
 $patience = 5           # minutes a job may wait for memory or disk before GitHub gets it
 New-Item -ItemType Directory -Force $state | Out-Null
 
-function Say($text) {
+function Say([string]$text) {
+    # Job and branch names and the VM's own lines are not ours: no control characters.
+    $text = $text -replace '[^\x20-\x7E]', '?'
     $line = '{0:yyyy-MM-dd HH:mm:ss}  {1}' -f (Get-Date), $text
     Write-Host $line
     Add-Content -Path $log -Value $line -Encoding utf8
@@ -75,18 +77,30 @@ function Invoke-Wsl([string[]]$WslArgs) {
     try { & wsl.exe -d $distro -u root -e @WslArgs } finally { $ErrorActionPreference = $old }
 }
 
+# All pages of a list, so nothing hides behind the first one.
+function Get-GhList([string]$Path, [string]$Key) {
+    for ($page = 1; $page -le 20; $page++) {
+        $items = @((Get-Gh ($Path + $(if ($Path.Contains('?')) { '&' } else { '?' }) + "per_page=100&page=$page")).$Key)
+        $items
+        if ($items.Count -lt 100) { return }
+    }
+}
+
+# Forks', other people's and bots' runs are not ours: no VM, no restart.
+function Test-Trusted($run) {
+    $run.head_repository.full_name -eq $repo -and $run.actor.login -eq $owner -and
+    $run.triggering_actor.login -eq $owner -and $events -contains $run.event
+}
+
+# The unfinished jobs of our own runs that ask for this PC.
 function Get-OurJobs {
-    # Runs that are under way, and their jobs that ask for this PC.
     $runs = @()
-    foreach ($s in 'queued', 'in_progress') { $runs += (Get-Gh "actions/runs?status=$s&per_page=50").workflow_runs }
-    foreach ($r in ($runs | Sort-Object id -Unique)) {
-        # Fork pull requests, other people's and bots' runs never get a VM.
-        $trusted = $r.head_repository.full_name -eq $repo -and $r.actor.login -eq $owner -and
-            $r.triggering_actor.login -eq $owner -and $events -contains $r.event
-        foreach ($j in (Get-Gh "actions/runs/$($r.id)/jobs?per_page=100").jobs) {
+    foreach ($s in 'queued', 'in_progress') { $runs += @(Get-GhList "actions/runs?status=$s" 'workflow_runs') }
+    foreach ($r in ($runs | Where-Object { Test-Trusted $_ } | Sort-Object id -Unique)) {
+        foreach ($j in @(Get-GhList "actions/runs/$($r.id)/jobs" 'jobs')) {
             $label = @($j.labels | Where-Object { $sizes.ContainsKey($_) })[0]
             if ($label -and $j.status -ne 'completed') {
-                [pscustomobject]@{ Run = $r.id; Id = $j.id; Label = $label; Job = $j.name; Status = $j.status; Runner = $j.runner_name; Trusted = $trusted; Workflow = $r.name; Branch = $r.head_branch }
+                [pscustomobject]@{ Run = $r.id; Id = $j.id; Label = $label; Job = $j.name; Status = $j.status; Runner = $j.runner_name; Workflow = $r.name; Branch = $r.head_branch }
             }
         }
     }
@@ -118,24 +132,35 @@ function Start-JobVM([string]$Label) {
     $out = $p.StandardOutput.ReadToEndAsync(); $err = $p.StandardError.ReadToEndAsync()
     # On stdin, so it is in no command line and no file on Windows.
     $p.StandardInput.Write($reg.encoded_jit_config); $p.StandardInput.Close()
-    return [pscustomobject]@{ Name = $name; Process = $p; Out = $out; Err = $err; RunnerId = $reg.runner.id; Started = Get-Date; Job = ''; Label = $Label; MemMB = $size.MemMB }
+    return [pscustomobject]@{ Name = $name; Process = $p; Out = $out; Err = $err; RunnerId = $reg.runner.id; Started = Get-Date; Job = ''; Unknown = 0; Gone = 0; Label = $Label; MemMB = $size.MemMB }
 }
 
 # Runs with unfinished jobs for this PC: cancel them and start them over. The
-# fresh run sees CI_PC off and uses GitHub's machines.
+# fresh run sees CI_PC off and uses GitHub's machines. Only a run that did end
+# cancelled, and only while it is still its branch's newest commit: an older one
+# would push the newer one's run aside.
 function Restart-StrandedRuns {
-    $ids = @(Get-OurJobs | Where-Object Trusted | Select-Object -ExpandProperty Run -Unique)
-    foreach ($id in $ids) {
+    foreach ($id in @(Get-OurJobs | Select-Object -ExpandProperty Run -Unique)) {
         Say "moving run $id to GitHub's machines"
         Invoke-Gh @('-X', 'POST', "repos/$repo/actions/runs/$id/cancel") | Out-Null
         for ($i = 0; $i -lt 40; $i++) {
-            if ((Get-Gh "actions/runs/$id").status -eq 'completed') { break }
+            $r = Get-Gh "actions/runs/$id"
+            if ($r.status -eq 'completed') { break }
             if ($i -eq 12) { Invoke-Gh @('-X', 'POST', "repos/$repo/actions/runs/$id/force-cancel") | Out-Null }
             Start-Sleep 5
         }
+        $head = Invoke-Gh @("repos/$repo/commits/$([uri]::EscapeDataString($r.head_branch))", '--jq', '.sha')
+        if ($r.conclusion -ne 'cancelled' -or $head -ne $r.head_sha -or $r.run_attempt -ge 4) { Say "run $id needs no restart"; continue }
         if ($null -eq (Invoke-Gh @('-X', 'POST', "repos/$repo/actions/runs/$id/rerun"))) { Say "could not restart run $id" }
     }
 }
+
+# Without this setting a stranger who once contributed could start CI unasked.
+function Test-ForkApproval {
+    (Get-Gh 'actions/permissions/fork-pr-contributor-approval').approval_policy -eq 'all_external_contributors'
+}
+
+function Stop-VM([string]$Name) { Invoke-Wsl @('/opt/vdci/vm.sh', 'kill', $Name) | Out-Null }
 
 function Test-Running {
     $m = New-Object System.Threading.Mutex($false, 'Local\vaultdrive-ci-runner')
@@ -167,6 +192,7 @@ function Start-Loop {
     try {
         # VMs of a window that was closed.
         Invoke-Wsl @('/opt/vdci/vm.sh', 'kill-all') | Out-Null
+        if (-not (Test-ForkApproval)) { throw 'On GitHub, Settings > Actions > General must be "Require approval for all external contributors". Not starting.' }
         $age = [int](Invoke-Wsl @('/opt/vdci/vm.sh', 'info'))
         if ($age -lt 0 -or $age -gt 168) { Update-Image }
         Say "ready, with $BudgetMB MB for jobs. Stop with stop.cmd."
@@ -184,15 +210,28 @@ function Start-Loop {
                 $jobs = @(Get-OurJobs)
                 foreach ($v in $vms) {
                     $j = $jobs | Where-Object Runner -eq $v.Name | Select-Object -First 1
-                    if ($j -and -not $v.Job) { $v.Job = "$($j.Workflow) / $($j.Job) ($($j.Branch))"; Say "$($v.Name) runs $($v.Job)" }
-                    # GitHub hands a job to any free runner with the label. The VM refuses
-                    # foreign jobs itself (job-started.sh); this is the check it can't touch.
-                    if ($j -and -not $j.Trusted) { Say "$($v.Name) got a foreign job: killed"; Invoke-Wsl @('/opt/vdci/vm.sh', 'kill', $v.Name) }
-                    # Its job was cancelled before it came: don't wait for another.
-                    if (-not $v.Job -and ((Get-Date) - $v.Started).TotalMinutes -gt 5) { Invoke-Wsl @('/opt/vdci/vm.sh', 'kill', $v.Name) }
+                    if ($j) {
+                        $v.Unknown = 0; $v.Gone = 0
+                        if (-not $v.Job) { $v.Job = "$($j.Workflow) / $($j.Job) ($($j.Branch))"; Say "$($v.Name) runs $($v.Job)" }
+                    } elseif ($v.Job) {
+                        # Its job is over, so the VM should be too. Nothing lingers.
+                        if (++$v.Gone -ge 4) { Say "$($v.Name) outlived its job: killed"; Stop-VM $v.Name }
+                    } else {
+                        # GitHub hands a job to any free runner with the label. The VM refuses
+                        # foreign jobs itself (job-started.sh); this is the check it can't touch:
+                        # busy, but with none of our jobs.
+                        if ((Get-Gh "actions/runners?name=$($v.Name)").runners[0].busy -and ++$v.Unknown -ge 2) { Say "$($v.Name) has a job that is not ours: killed"; Stop-VM $v.Name }
+                        # Its job was cancelled before it came: don't wait for another.
+                        elseif (((Get-Date) - $v.Started).TotalMinutes -gt 5) { Stop-VM $v.Name }
+                    }
+                }
+                # Running low while jobs run: lose the newest job rather than WSL or Windows.
+                $left = (Get-CimInstance Win32_OperatingSystem).FreeVirtualMemory / 1KB
+                if ($vms.Count -and ($left -lt 2048 -or (Get-PSDrive $vmDrive).Free / 1GB -lt 2)) {
+                    Say ('{0}: killed, the PC is running out of memory or disk' -f $vms[-1].Name); Stop-VM $vms[-1].Name
                 }
                 # Oldest first, and nothing overtakes a big job that waits for room.
-                $queued = @($jobs | Where-Object { $_.Status -eq 'queued' -and $_.Trusted } | Sort-Object Id)
+                $queued = @($jobs | Where-Object { $_.Status -eq 'queued' } | Sort-Object Id)
                 $waiting = @{}
                 foreach ($l in $sizes.Keys) { $waiting[$l] = @($vms | Where-Object { -not $_.Job -and $_.Label -eq $l }).Count }
                 $blocked = ''
@@ -222,7 +261,7 @@ function Start-Loop {
             } catch { Say "will retry: $($_.Exception.Message)" }
             # Keep the PC awake only while a job runs.
             [Vd.Power]::SetThreadExecutionState($(if ($vms.Count) { [uint32]2147483649 } else { [uint32]2147483648 })) | Out-Null
-            Start-Sleep 12
+            Start-Sleep 15
         }
     } finally {
         Publish-State 'off'

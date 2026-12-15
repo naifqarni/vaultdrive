@@ -13,6 +13,7 @@ on:
 
 permissions:
   actions: write # cancel and re-run
+  contents: read # is it still the newest commit?
 
 concurrency:
   group: pc-rescue
@@ -35,11 +36,14 @@ jobs:
           if [[ "$CI_PC" =~ ^(on|draining)\ ([0-9]{10})$ ]] && [ $(($(date +%s) - BASH_REMATCH[2])) -le 300 ]; then
             echo "the PC is on"; exit 0
           fi
+          # Our own runs only (a fork could name the label too), four tries at most.
           for status in queued in_progress; do
-            gh api "$R/runs?status=$status&per_page=100" --jq '.workflow_runs[].id'
+            gh api --paginate "$R/runs?status=$status&per_page=100" --jq '.workflow_runs[]
+              | select(.head_repository.full_name == env.GITHUB_REPOSITORY and .actor.login == env.GITHUB_REPOSITORY_OWNER
+                  and .run_attempt < 4) | .id'
           done | sort -u | while read -r id; do
-            n=$(gh api "$R/runs/$id/jobs?per_page=100" \
-              --jq '[.jobs[] | select(.status != "completed" and (.labels | any(startswith("vaultdrive-pc"))))] | length')
+            n=$(gh api --paginate "$R/runs/$id/jobs?per_page=100" \
+              --jq '.jobs[] | select(.status != "completed" and (.labels | any(startswith("vaultdrive-pc")))) | .id' | wc -l)
             [ "$n" -gt 0 ] || continue
             echo "run $id has $n jobs waiting for the PC: starting it over"
             gh api -X POST "$R/runs/$id/cancel" >/dev/null || true
@@ -48,5 +52,9 @@ jobs:
               [ "$i" != 12 ] || gh api -X POST "$R/runs/$id/force-cancel" >/dev/null || true
               sleep 5
             done
+            # An older commit's run would push its branch's newest one aside.
+            IFS=$'\t' read -r conclusion sha branch < <(gh api "$R/runs/$id" --jq '[.conclusion // "none", .head_sha, .head_branch] | @tsv')
+            head=$(gh api "repos/$GITHUB_REPOSITORY/commits/$(jq -rn --arg b "$branch" '$b | @uri')" --jq .sha || true)
+            if [ "$conclusion" != cancelled ] || [ "$head" != "$sha" ]; then echo "run $id needs no restart"; continue; fi
             gh api -X POST "$R/runs/$id/rerun" >/dev/null || echo "::warning::could not restart run $id"
           done

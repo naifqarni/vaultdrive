@@ -51,31 +51,45 @@ nightly runs, so they don't depend on a PC at night.
 
 The repository is public: anyone can open a pull request whose workflow names the label
 `vaultdrive-pc`. GitHub advises against self-hosted runners on public repositories for
-this reason, so a foreign job has to get past all of these, each on its own enough:
+this reason. Against that there are four layers. They back each other up; don't drop one
+because the others exist.
 
 1. **Approval.** The repository setting "Require approval for all external contributors"
-   keeps a fork's workflows from starting until the owner approves them.
+   keeps a fork's workflows from starting until the owner approves them. The controller
+   does not start without it. Read a fork's workflow changes before approving.
 2. **No runner.** The controller boots a VM only for runs of this repository's own
    branches, started by the owner. Forks and bots (Dependabot included, whose updates
    bring in new third-party code) never cause one.
 3. **The VM refuses.** GitHub could hand a foreign job to a VM booted for another job.
-   `job-started.sh` runs before the job's containers and steps and fails it.
-4. **The controller checks again** from outside the VM which job each one got, and kills
-   the VM of a foreign one.
+   `job-started.sh` runs before the job's containers and steps, and powers the VM off.
+4. **The controller checks** from outside which job each VM got, and kills one that is
+   busy with a job that isn't ours, usually within half a minute.
 
 What a job, ours or not, can reach:
 
 - It runs in a virtual machine of its own (QEMU/KVM), not a container: the jobs need Docker
   and root, which in WSL would mean every file of Windows and WSL. The VM has no shared
   folder and no port forwarded in.
-- QEMU runs as the user `vdci`, which owns nothing else, with its seccomp sandbox on.
+- QEMU runs as the user `vdci`, locked in by systemd: it sees `/usr` and its own VM's files,
+  and not the Windows drives, the homes in WSL or the sockets that start Windows programs.
+  So a job that breaks out of the VM still has another wall in front of it.
 - Firewall rules on that user let the VM reach public internet addresses and this PC's
   name resolver only: not the PC's own services, WSL's containers or the home network.
   `vm.sh` sets and checks them before every VM and does not start one without them.
 - The maintainer's `gh` login stays on Windows. The VM gets only its one-job registration.
-- Nothing is kept: the base image is read-only and built from main, Ubuntu's signed image
-  and checksum-verified downloads. A job's changes go with its disk.
+- A job's changes go with its disk. The VM is killed if it outlives its job.
+- If the PC runs low on memory or disk, the newest VM is killed, and its job fails.
 
-What remains: a job can use the internet from the home connection's address, and a flaw in
-QEMU or KVM could let it out. A push to a branch here runs on the PC without approval, so
-anyone who can push to the repository is trusted with that.
+The base image is built from Ubuntu's signed image. Its warm-up runs main's code and
+dependencies as a user without root, and keeps only the Go and Chromium caches.
+
+What remains:
+
+- A job can use the internet from the home connection's address, and might reach the home
+  router through its public address. Keep the router's admin page off that side.
+- A flaw in QEMU or KVM plus one in the Linux kernel could still let a job out.
+- A push to a branch here runs on the PC without approval, so anyone who can push to the
+  repository is trusted with that.
+- A bad dependency in main could spoil the image's Go cache until the next weekly build.
+- Closing the controller's window, unlike `stop.cmd`, leaves running VMs until their job
+  ends or the next `start.cmd`.
