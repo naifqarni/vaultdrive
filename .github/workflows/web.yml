@@ -40,9 +40,28 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  where:
+    name: which machines
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      runner: ${{ steps.pc.outputs.runner }}
+      big: ${{ steps.pc.outputs.big }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - id: pc
+        env:
+          CI_PC: ${{ vars.CI_PC }}
+          PR_REPO: ${{ github.event.pull_request.head.repo.full_name }}
+          PR_AUTHOR: ${{ github.event.pull_request.user.login }}
+        run: .github/ci/pc.sh
+
   image:
     name: build vaultdrive-web
-    runs-on: ubuntu-latest
+    needs: where
+    runs-on: ${{ github.event_name == 'pull_request' && needs.where.outputs.big || 'ubuntu-latest' }} # publishing stays on GitHub's machines
     timeout-minutes: 120
     steps:
       - name: Free disk space

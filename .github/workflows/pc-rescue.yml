@@ -1,0 +1,60 @@
+name: PC runner rescue
+
+# CI jobs run on the maintainer's PC while it is on
+# (docs/ci-runner.md). If it loses power or sleeps with jobs under way, they
+# would wait for it for up to a day. Every ten minutes this looks for jobs whose
+# PC has gone silent and starts their runs over, which then use GitHub's
+# machines. It runs main's copy of this file only and checks out no code.
+
+on:
+  schedule:
+    - cron: "4-59/10 * * * *"
+  workflow_dispatch:
+
+permissions:
+  actions: write # cancel and re-run
+  contents: read # is it still the newest commit?
+
+concurrency:
+  group: pc-rescue
+  cancel-in-progress: false
+
+jobs:
+  rescue:
+    name: restart jobs the PC left behind
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      GH_TOKEN: ${{ github.token }}
+      CI_PC: ${{ vars.CI_PC }}
+      R: repos/${{ github.repository }}/actions
+    steps:
+      - name: Look for them
+        run: |
+          set -euo pipefail
+          if [[ "$CI_PC" =~ ^(on|draining)\ ([0-9]{10})$ ]] && [ $(($(date +%s) - BASH_REMATCH[2])) -le 300 ]; then
+            echo "the PC is on"; exit 0
+          fi
+          # Our own runs only (a fork could name the label too), four tries at most.
+          for status in queued in_progress; do
+            gh api --paginate "$R/runs?status=$status&per_page=100" --jq '.workflow_runs[]
+              | select(.head_repository.full_name == env.GITHUB_REPOSITORY and .actor.login == env.GITHUB_REPOSITORY_OWNER
+                  and .run_attempt < 4) | .id'
+          done | sort -u | while read -r id; do
+            n=$(gh api --paginate "$R/runs/$id/jobs?per_page=100" \
+              --jq '.jobs[] | select(.status != "completed" and (.labels | any(startswith("vaultdrive-pc")))) | .id' | wc -l)
+            [ "$n" -gt 0 ] || continue
+            echo "run $id has $n jobs waiting for the PC: starting it over"
+            gh api -X POST "$R/runs/$id/cancel" >/dev/null || true
+            for i in $(seq 40); do
+              [ "$(gh api "$R/runs/$id" --jq .status)" != completed ] || break
+              [ "$i" != 12 ] || gh api -X POST "$R/runs/$id/force-cancel" >/dev/null || true
+              sleep 5
+            done
+            # An older commit's run would push its branch's newest one aside.
+            IFS=$'\t' read -r conclusion sha branch < <(gh api "$R/runs/$id" --jq '[.conclusion // "none", .head_sha, .head_branch] | @tsv')
+            head=$(gh api "repos/$GITHUB_REPOSITORY/commits/$(jq -rn --arg b "$branch" '$b | @uri')" --jq .sha || true)
+            if [ "$conclusion" != cancelled ] || [ "$head" != "$sha" ]; then echo "run $id needs no restart"; continue; fi
+            gh api -X POST "$R/runs/$id/rerun" >/dev/null || echo "::warning::could not restart run $id"
+          done

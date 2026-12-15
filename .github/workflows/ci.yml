@@ -6,6 +6,9 @@ name: CI
 #  - pushes to main and release branches, the nightly schedule and a manual
 #    run: everything, including all three storage backend variants.
 # "CI result" sums the run up: it fails when any job failed or was cancelled.
+#
+# While the maintainer's PC runner is on, the jobs run there instead of on
+# GitHub's machines (.github/ci/pc.sh, docs/ci-runner.md).
 
 on:
   pull_request:
@@ -36,6 +39,7 @@ jobs:
       onprem: ${{ steps.c.outputs.onprem }}
       monitoring: ${{ steps.c.outputs.monitoring }}
       node: ${{ steps.c.outputs.node }}
+      runner: ${{ steps.pc.outputs.runner }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -43,10 +47,17 @@ jobs:
           persist-credentials: false
       - id: c
         run: .github/ci/changes.sh
+      - id: pc
+        env:
+          CI_PC: ${{ vars.CI_PC }}
+          PR_REPO: ${{ github.event.pull_request.head.repo.full_name }}
+          PR_AUTHOR: ${{ github.event.pull_request.user.login }}
+        run: .github/ci/pc.sh
 
   test:
     name: make test
-    runs-on: ubuntu-latest
+    needs: changes
+    runs-on: ${{ needs.changes.outputs.runner }}
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -55,6 +66,7 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
+          cache: ${{ runner.environment == 'github-hosted' }} # the PC's image has its own
       - name: go vet
         run: go vet ./...
       - name: gofmt
@@ -69,7 +81,7 @@ jobs:
     name: one database connection
     needs: changes
     if: needs.changes.outputs.go == 'true'
-    runs-on: ubuntu-latest
+    runs-on: ${{ needs.changes.outputs.runner }}
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -78,6 +90,7 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
+          cache: ${{ runner.environment == 'github-hosted' }} # the PC's image has its own
       # A handler that asks for a second connection while it holds one
       # deadlocks a busy server; with one connection it blocks at once.
       # Every transaction also runs twice, to prove it is safe to retry.
@@ -87,7 +100,7 @@ jobs:
     name: golangci-lint
     needs: changes
     if: needs.changes.outputs.go == 'true'
-    runs-on: ubuntu-latest
+    runs-on: ${{ needs.changes.outputs.runner }}
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -96,6 +109,7 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
+          cache: ${{ runner.environment == 'github-hosted' }} # the PC's image has its own
       # Built from source so the linter uses the same Go version as the code.
       - name: Install golangci-lint
         run: |
@@ -108,7 +122,7 @@ jobs:
     name: race detector
     needs: changes
     if: needs.changes.outputs.go == 'true'
-    runs-on: ubuntu-latest
+    runs-on: ${{ needs.changes.outputs.runner }}
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -117,13 +131,14 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
+          cache: ${{ runner.environment == 'github-hosted' }} # the PC's image has its own
       - run: make race-pr
 
   cover:
     name: statement coverage floor
     needs: changes
     if: needs.changes.outputs.go == 'true'
-    runs-on: ubuntu-latest
+    runs-on: ${{ needs.changes.outputs.runner }}
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -132,6 +147,7 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
+          cache: ${{ runner.environment == 'github-hosted' }} # the PC's image has its own
       - run: make cover
       - name: Coverage summary
         if: always()
@@ -146,7 +162,7 @@ jobs:
     name: Postgres backend (${{ matrix.blocks }} blocks)
     needs: changes
     if: needs.changes.outputs.go == 'true'
-    runs-on: ubuntu-latest
+    runs-on: ${{ needs.changes.outputs.runner }}
     timeout-minutes: 45
     strategy:
       fail-fast: false
@@ -173,6 +189,7 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
+          cache: ${{ runner.environment == 'github-hosted' }} # the PC's image has its own
       # MinIO no longer publishes images on Docker Hub; SeaweedFS's S3
       # gateway stands in as the real S3-compatible service.
       - name: Start SeaweedFS S3
@@ -201,7 +218,7 @@ jobs:
     name: upgrade from the previous release (${{ matrix.db }})
     needs: changes
     if: needs.changes.outputs.store == 'true'
-    runs-on: ubuntu-latest
+    runs-on: ${{ needs.changes.outputs.runner }}
     timeout-minutes: 20
     strategy:
       fail-fast: false
@@ -225,6 +242,7 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
+          cache: ${{ runner.environment == 'github-hosted' }} # the PC's image has its own
       - name: make upgrade-test
         env:
           BRANCH: ${{ github.base_ref || github.ref_name }}
@@ -245,7 +263,7 @@ jobs:
     name: against a real Keycloak
     needs: changes
     if: needs.changes.outputs.keycloak == 'true'
-    runs-on: ubuntu-latest
+    runs-on: ${{ needs.changes.outputs.runner }}
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -254,6 +272,7 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
+          cache: ${{ runner.environment == 'github-hosted' }} # the PC's image has its own
       - name: Start Keycloak
         run: |
           docker run -d --name keycloak -p 127.0.0.1:8180:8080 \
@@ -271,7 +290,8 @@ jobs:
 
   coverage:
     name: make coverage
-    runs-on: ubuntu-latest
+    needs: changes
+    runs-on: ${{ needs.changes.outputs.runner }}
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -280,6 +300,7 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
+          cache: ${{ runner.environment == 'github-hosted' }} # the PC's image has its own
       - run: make coverage
       - name: README and coverage.md are up to date
         run: |
@@ -294,7 +315,7 @@ jobs:
     name: Node tests (search drop-in, watermark SDK, web pages)
     needs: changes
     if: needs.changes.outputs.node == 'true'
-    runs-on: ubuntu-latest
+    runs-on: ${{ needs.changes.outputs.runner }}
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -320,7 +341,8 @@ jobs:
 
   docker:
     name: docker image and Caddyfile
-    runs-on: ubuntu-latest
+    needs: changes
+    runs-on: ${{ needs.changes.outputs.runner }}
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -384,7 +406,7 @@ jobs:
     name: on-premises installer and Helm chart
     needs: changes
     if: needs.changes.outputs.onprem == 'true'
-    runs-on: ubuntu-latest
+    runs-on: ${{ needs.changes.outputs.runner }}
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -399,6 +421,7 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
+          cache: ${{ runner.environment == 'github-hosted' }} # the PC's image has its own
       - name: Helm chart lints and renders valid Kubernetes objects
         run: |
           go install github.com/yannh/kubeconform/cmd/kubeconform@v0.7.0
@@ -411,7 +434,7 @@ jobs:
     name: monitoring config (promtool, amtool)
     needs: changes
     if: needs.changes.outputs.monitoring == 'true'
-    runs-on: ubuntu-latest
+    runs-on: ${{ needs.changes.outputs.runner }}
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
