@@ -52,9 +52,6 @@ A change to `.github/workflows/` or `.github/ci/` runs everything. Pull
 requests cancel their older runs when a new commit lands; runs on `main` are
 never cancelled midway (the newest waits for the one in progress).
 
-While the maintainer's PC runner is on, these jobs run there; otherwise they run
-on GitHub's machines ([ci-runner.md](ci-runner.md)).
-
 A nightly workflow (`.github/workflows/quality-nightly.yml`, also runnable by
 hand) runs the slow checks: the race detector over the whole server test
 suite (about 20 minutes, because SRP's bcrypt is slow under `-race`) and
