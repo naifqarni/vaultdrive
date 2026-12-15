@@ -129,8 +129,20 @@
 
 	@html path / *.html
 	header @html Cache-Control "no-cache"
-	# Hashed build assets never change.
-	header /assets/* Cache-Control "public, max-age=31536000, immutable"
+	# Hashed build assets never change. The office editor's files are not hashed: its page,
+	# editor.html, must be revalidated so that a new build reaches the browser (it names
+	# editor.js with a version query), and the editor's own files keep their names across
+	# versions, so they are cached for an hour only.
+	@immutable {
+		path /assets/*
+		not path *.html /assets/office/*
+	}
+	header @immutable Cache-Control "public, max-age=31536000, immutable"
+	@officeassets {
+		path /assets/office/*
+		not path *.html
+	}
+	header @officeassets Cache-Control "public, max-age=3600"
 
 	# A missing script or image is a 404, not an app page.
 	@asset path_regexp \.[A-Za-z0-9]+$

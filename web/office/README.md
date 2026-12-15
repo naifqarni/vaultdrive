@@ -28,6 +28,12 @@ relay's encrypted messages (below).
 - Saving: about four seconds after the last change, on the editor's Save button or Ctrl+S, on
   the page's Save button, and before the page is closed. Each save is a new revision, so Drive's
   version history works as usual.
+  x2t runs in a Web Worker: converting a large file takes a few hundred milliseconds, and on the
+  page's own thread every autosave froze typing for that long. Only the editor's own export
+  (`asc_nativeGetFile`) still runs on the page's thread.
+- Caching: `editor.html` is revalidated on every load (`no-cache`) and names `editor.js` and the
+  worker with a version query, so a new build reaches the browser at once. The editor's and
+  x2t's own files keep their names across versions and are cached for an hour.
 - Read only: shared files the user may only view, and older formats (.xls, .ods, .doc, .odt,
   .rtf, .ppt, .odp), which open for viewing because saving would change their format.
 - New files: "New spreadsheet", "New document" and "New presentation" in the sidebar's "New"
@@ -40,7 +46,8 @@ relay's encrypted messages (below).
 
 | File | |
 |---|---|
-| `editor.html`, `editor.js` | the page in the frame: loads the editor and x2t, the mock server, conversions |
+| `editor.html`, `editor.js` | the page in the frame: loads the editor, the mock server, conversions |
+| `x2t-worker.js` | runs x2t in a Web Worker (installed as `x2t/x2t-worker.js`), so conversions never hold up typing |
 | `drive/OfficeContainer.tsx` | the Drive page: download, decrypt, upload |
 | `drive/officeFiles.ts` | which files open here, and creating new ones |
 | `drive/OfficeNewButtons.tsx` | the "New" entries |

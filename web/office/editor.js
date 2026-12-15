@@ -209,94 +209,68 @@
     };
 
     // x2t -------------------------------------------------------------------------------------
+    //
+    // x2t runs in a Web Worker (x2t-worker.js, installed as x2t/x2t-worker.js): a conversion takes hundreds of milliseconds on a
+    // large file, and on the page's own thread it froze typing at every autosave.
 
-    var x2tPromise = null;
+    var worker = null;
+    var workerReady = null;
+    var jobs = {};
+    var jobSeq = 0;
     var getX2T = function () {
-        if (x2tPromise) {
-            return x2tPromise;
+        if (workerReady) {
+            return workerReady;
         }
-        x2tPromise = new Promise(function (resolve, reject) {
-            // x2t.js is an Emscripten build that picks up a global Module.
-            window.Module = {
-                onRuntimeInitialized: function () {
-                    var x2t = window.Module;
-                    ['/working', '/working/media', '/working/fonts', '/working/themes'].forEach(function (d) {
-                        try {
-                            x2t.FS.mkdir(d);
-                        } catch (e) {
-                            /* exists */
-                        }
-                    });
-                    resolve(x2t);
-                },
-            };
-            var s = document.createElement('script');
-            // x2t.js reads its own src attribute as an absolute URL.
-            s.src = new URL('x2t/x2t.js' + versionQuery, location.href).href;
-            s.onerror = function () {
+        workerReady = new Promise(function (resolve, reject) {
+            try {
+                worker = new Worker(new URL('x2t/x2t-worker.js' + versionQuery, location.href).href);
+            } catch (e) {
                 reject(new Error('could not load the converter'));
-            };
-            document.head.appendChild(s);
-        });
-        return x2tPromise;
-    };
-
-    var clearDir = function (x2t, dir) {
-        try {
-            x2t.FS.readdir(dir).forEach(function (f) {
-                if (f !== '.' && f !== '..') {
-                    try {
-                        x2t.FS.unlink(dir + '/' + f);
-                    } catch (e) {
-                        /* a directory */
-                    }
+                return;
+            }
+            worker.onmessage = function (ev) {
+                var m = ev.data || {};
+                var job = jobs[m.id];
+                if (!job) {
+                    return;
                 }
-            });
-        } catch (e) {
-            /* missing */
-        }
+                delete jobs[m.id];
+                if (m.error) {
+                    job.reject(new Error(m.error));
+                } else {
+                    job.resolve({ bytes: m.bytes, images: m.images || {} });
+                }
+            };
+            worker.onerror = function (e) {
+                if (e && e.preventDefault) {
+                    e.preventDefault();
+                }
+                var err = new Error('could not load the converter');
+                Object.keys(jobs).forEach(function (id) {
+                    jobs[id].reject(err);
+                    delete jobs[id];
+                });
+                reject(err);
+            };
+            resolve(worker);
+        });
+        return workerReady;
     };
 
     // Converts bytes of `from` (a file extension, or "bin") to `to`. Media are written in for
-    // exports; on imports the extracted media are returned.
+    // exports; on imports the extracted media are returned. The input bytes are handed to the
+    // worker (transferred), so the caller must not use them afterwards.
     var convert = function (bytes, from, to, media) {
-        return getX2T().then(function (x2t) {
-            clearDir(x2t, '/working/media');
-            clearDir(x2t, '/working');
-            var input = '/working/in.' + from;
-            var output = '/working/out.' + to;
-            x2t.FS.writeFile(input, bytes);
-            Object.keys(media || {}).forEach(function (name) {
-                x2t.FS.writeFile('/working/media/' + name, media[name]);
+        return getX2T().then(function (w) {
+            return new Promise(function (resolve, reject) {
+                var id = ++jobSeq;
+                jobs[id] = { resolve: resolve, reject: reject };
+                var data = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
+                if (data.byteOffset !== 0 || data.byteLength !== data.buffer.byteLength) {
+                    data = data.slice();
+                }
+                w.postMessage({ id: id, bytes: data, from: from, to: to, media: media || {} }, [data.buffer]);
             });
-            var params =
-                '<?xml version="1.0" encoding="utf-8"?>' +
-                '<TaskQueueDataConvert xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:xsd="http://www.w3.org/2001/XMLSchema">' +
-                '<m_sFileFrom>' + input + '</m_sFileFrom>' +
-                '<m_sThemeDir>/working/themes</m_sThemeDir>' +
-                '<m_sFileTo>' + output + '</m_sFileTo>' +
-                '<m_bIsNoBase64>false</m_bIsNoBase64>' +
-                '</TaskQueueDataConvert>';
-            x2t.FS.writeFile('/working/params.xml', params);
-            var code = x2t.ccall('main1', 'number', ['string'], ['/working/params.xml']);
-            var result;
-            try {
-                result = x2t.FS.readFile(output);
-            } catch (e) {
-                throw new Error('conversion ' + from + ' to ' + to + ' failed (x2t ' + code + ')');
-            }
-            var images = {};
-            if (to === 'bin') {
-                x2t.FS.readdir('/working/media').forEach(function (f) {
-                    if (f !== '.' && f !== '..') {
-                        images[f] = x2t.FS.readFile('/working/media/' + f);
-                    }
-                });
-            }
-            // Leave no copy of the file in the converter's memory.
-            clearDir(x2t, '/working/media');
-            clearDir(x2t, '/working');
-            return { bytes: result, images: images };
         });
     };
 
