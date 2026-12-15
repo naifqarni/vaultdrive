@@ -16583,6 +16583,12 @@
 ]
 },
 "vd:Office": {
+"Reconnecting…": [
+"جارٍ إعادة الاتصال…"
+],
+"The connection was lost and the file was opened again. Changes made in the last seconds before that may be missing.": [
+"انقطع الاتصال وأُعيد فتح الملف. قد تكون التغييرات التي أُجريت في الثواني الأخيرة قبل ذلك مفقودة."
+],
 "Editor": [
 "المحرر"
 ],
