@@ -42,7 +42,7 @@ Each client's route list is a `docs/inventory/<client>-api.txt` file. Routes are
 
 | Kind | Routes | Contract-tested | Refused on purpose |
 |---|---:|---:|---:|
-| Extensions on the client API (chat, activity, favorites, SCIM, SSO, ...) | 159 | 158 (99%) | 1 |
+| Extensions on the client API (chat, activity, favorites, SCIM, SSO, ...) | 160 | 159 (99%) | 1 |
 | Operator console API (admin port) | 62 | 62 (100%) | 0 |
 
 ## All routes
@@ -656,6 +656,7 @@ Routes the server implements that no client inventory lists.
 | `GET /account/organization/events/auth` | yes | – |
 | `GET /account/organization/events/export/organization` | yes | – |
 | `GET /account/organization/events/integrity` | yes | – |
+| `POST /account/organization/events/integrity` | yes | – |
 | `GET /account/organization/events/organization/event-types` | yes | – |
 | `GET /account/organization/events/organization` | yes | – |
 | `GET /account/v1/access/incoming` | yes | – |
