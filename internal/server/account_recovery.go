@@ -478,6 +478,16 @@ func (s *Server) resetPassword(c *ctx, keys []userKeyInput, keySalt string, auth
 			return err
 		}
 		for _, k := range keys {
+			// The same key under the new passphrase, never another key
+			// (as replaceUserKeys): a reset must not be a way past the
+			// checks new keys get, such as the crypto profile.
+			var stored string
+			if err := tx.QueryRow(`SELECT private_key FROM user_keys WHERE id=? AND user_id=?`, k.ID, c.userID).Scan(&stored); err != nil {
+				return err
+			}
+			if err := sameKey(k.PrivateKey, stored); err != nil {
+				return err
+			}
 			if _, err := tx.Exec(`UPDATE user_keys SET private_key=?, key_version=? WHERE id=? AND user_id=?`, k.PrivateKey, armoredKeyVersion(k.PrivateKey), k.ID, c.userID); err != nil {
 				return err
 			}
