@@ -1,0 +1,52 @@
+name: PC runner rescue
+
+# CI jobs run on the maintainer's PC while it is on
+# (docs/ci-runner.md). If it loses power or sleeps with jobs under way, they
+# would wait for it for up to a day. Every ten minutes this looks for jobs whose
+# PC has gone silent and starts their runs over, which then use GitHub's
+# machines. It runs main's copy of this file only and checks out no code.
+
+on:
+  schedule:
+    - cron: "4-59/10 * * * *"
+  workflow_dispatch:
+
+permissions:
+  actions: write # cancel and re-run
+
+concurrency:
+  group: pc-rescue
+  cancel-in-progress: false
+
+jobs:
+  rescue:
+    name: restart jobs the PC left behind
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      GH_TOKEN: ${{ github.token }}
+      CI_PC: ${{ vars.CI_PC }}
+      R: repos/${{ github.repository }}/actions
+    steps:
+      - name: Look for them
+        run: |
+          set -euo pipefail
+          if [[ "$CI_PC" =~ ^(on|draining)\ ([0-9]{10})$ ]] && [ $(($(date +%s) - BASH_REMATCH[2])) -le 300 ]; then
+            echo "the PC is on"; exit 0
+          fi
+          for status in queued in_progress; do
+            gh api "$R/runs?status=$status&per_page=100" --jq '.workflow_runs[].id'
+          done | sort -u | while read -r id; do
+            n=$(gh api "$R/runs/$id/jobs?per_page=100" \
+              --jq '[.jobs[] | select(.status != "completed" and (.labels | any(startswith("vaultdrive-pc"))))] | length')
+            [ "$n" -gt 0 ] || continue
+            echo "run $id has $n jobs waiting for the PC: starting it over"
+            gh api -X POST "$R/runs/$id/cancel" >/dev/null || true
+            for i in $(seq 40); do
+              [ "$(gh api "$R/runs/$id" --jq .status)" != completed ] || break
+              [ "$i" != 12 ] || gh api -X POST "$R/runs/$id/force-cancel" >/dev/null || true
+              sleep 5
+            done
+            gh api -X POST "$R/runs/$id/rerun" >/dev/null || echo "::warning::could not restart run $id"
+          done
