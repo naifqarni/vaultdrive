@@ -80,6 +80,10 @@ for a in "${areas[@]}"; do on[$a]=false; done
 
 while IFS= read -r f; do
 	[ -n "$f" ] || continue
+	# Prose anywhere (e2e/README.md, web/*/README.md) changes no test.
+	case "$f" in
+	*.md) continue ;;
+	esac
 	case "$f" in
 	.github/workflows/* | .github/ci/*) emit_all true ;;
 	esac

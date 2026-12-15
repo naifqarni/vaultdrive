@@ -35,9 +35,11 @@ on:
 permissions:
   contents: read
 
+# As in ci.yml: a new push cancels the branch's older run, main included;
+# the nightly has its own group.
 concurrency:
-  group: e2e-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  group: e2e-${{ github.ref }}-${{ github.event_name == 'schedule' && 'nightly' || 'push' }}
+  cancel-in-progress: ${{ github.event_name != 'schedule' }}
 
 env:
   # Bump to throw away the cached client builds.
