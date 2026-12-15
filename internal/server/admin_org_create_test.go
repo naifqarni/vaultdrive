@@ -171,7 +171,7 @@ func TestAdminCreateOrganizationInvite(t *testing.T) {
 		t.Fatalf("user: %v", u)
 	}
 	var tenant string
-	st.DB.QueryRow(`SELECT tenant_id FROM users WHERE name='dana@acme.test'`).Scan(&tenant)
+	st.SystemQ("test").QueryRow(`SELECT tenant_id FROM users WHERE name='dana@acme.test'`).Scan(&tenant)
 	if tenant != orgID {
 		t.Fatalf("tenant %q, want %q", tenant, orgID)
 	}

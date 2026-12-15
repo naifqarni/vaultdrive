@@ -1,0 +1,112 @@
+{{- $fullname := include "vaultdrive.fullname" . -}}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $fullname }}-server
+  labels:
+    {{- include "vaultdrive.labels" . | nindent 4 }}
+    app.kubernetes.io/component: server
+spec:
+  # One server at a time (values.yaml, server): Recreate, so two never share the volume.
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      {{- include "vaultdrive.selector" . | nindent 6 }}
+      app.kubernetes.io/component: server
+  template:
+    metadata:
+      labels:
+        {{- include "vaultdrive.selector" . | nindent 8 }}
+        app.kubernetes.io/component: server
+      annotations:
+        checksum/config: {{ include (print $.Template.BasePath "/configmap.yaml") . | sha256sum }}
+        {{- with .Values.server.podAnnotations }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+    spec:
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets: {{ toYaml . | nindent 8 }}
+      {{- end }}
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        fsGroup: 65532
+        seccompProfile: { type: RuntimeDefault }
+      containers:
+        - name: vaultdrive
+          image: {{ include "vaultdrive.image" (dict "ctx" . "name" "vaultdrive") }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          args: [serve]
+          envFrom:
+            - configMapRef:
+                name: {{ $fullname }}
+            - secretRef:
+                name: {{ $fullname }}
+            {{- with .Values.server.existingSecret }}
+            - secretRef:
+                name: {{ . }}
+            {{- end }}
+          ports:
+            - { name: api, containerPort: 8080 }
+            - { name: admin, containerPort: 8081 }
+            - { name: metrics, containerPort: 9090 }
+          readinessProbe:
+            httpGet: { path: /tests/ping, port: api }
+            periodSeconds: 10
+          livenessProbe:
+            httpGet: { path: /tests/ping, port: api }
+            initialDelaySeconds: 30
+            periodSeconds: 30
+            failureThreshold: 4
+          resources: {{ toYaml .Values.server.resources | nindent 12 }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: [ALL] }
+          volumeMounts:
+            - { name: data, mountPath: /data }
+            - { name: backups, mountPath: /backups }
+            - { name: tmp, mountPath: /tmp }
+      volumes:
+        - name: data
+          {{- if .Values.persistence.enabled }}
+          persistentVolumeClaim:
+            claimName: {{ .Values.persistence.existingClaim | default (printf "%s-data" $fullname) }}
+          {{- else }}
+          emptyDir: {}
+          {{- end }}
+        # `vaultdrive backup -out /backups/...` writes here; copy it out with kubectl cp
+        # (docs/install.md, "Kubernetes").
+        - name: backups
+          emptyDir: {}
+        - name: tmp
+          emptyDir: {}
+      {{- with .Values.server.nodeSelector }}
+      nodeSelector: {{ toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.server.tolerations }}
+      tolerations: {{ toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.server.affinity }}
+      affinity: {{ toYaml . | nindent 8 }}
+      {{- end }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $fullname }}-server
+  labels:
+    {{- include "vaultdrive.labels" . | nindent 4 }}
+    app.kubernetes.io/component: server
+spec:
+  selector:
+    {{- include "vaultdrive.selector" . | nindent 4 }}
+    app.kubernetes.io/component: server
+  ports:
+    - { name: api, port: 8080, targetPort: api }
+    # Reach the admin panel with: kubectl port-forward svc/{{ $fullname }}-server 8081
+    - { name: admin, port: 8081, targetPort: admin }
+    - { name: metrics, port: 9090, targetPort: metrics }

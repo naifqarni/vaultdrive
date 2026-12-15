@@ -167,7 +167,7 @@ func driveSettingsJSON(stored J) J {
 }
 
 func (s *Server) getDriveSettings(c *ctx) (J, error) {
-	stored, err := loadDriveSettings(s.st.DB, c.userID)
+	stored, err := loadDriveSettings(c.db(), c.userID)
 	if err != nil {
 		return nil, err
 	}
@@ -222,7 +222,7 @@ func (s *Server) putDriveSettings(c *ctx) (J, error) {
 
 // ---- Copy ----
 
-// cloneBlock gives a stored block a second ID. Blocks are never changed in
+// cloneBlock stores the data under key (blockKey) again as block newID. Blocks are never changed in
 // place, so the stores share or copy the data as they can.
 func (s *Server) cloneBlock(oldID, newID string) error {
 	return s.blocks.Copy(context.Background(), oldID, newID)
@@ -261,7 +261,7 @@ func (s *Server) copyLink(c *ctx) (J, error) {
 	if req.Name == "" || req.NodePassphrase == "" || req.Hash == "" || req.TargetVolumeID == "" || req.TargetParentLinkID == "" || !req.Photos.valid() {
 		return nil, errBadInput
 	}
-	target, err := s.volumeAccess(c.userID, req.TargetVolumeID)
+	target, err := s.volumeAccessIn(c.db(), c.userID, req.TargetVolumeID)
 	if err != nil {
 		return nil, err
 	}
@@ -512,6 +512,9 @@ func (s *Server) copyTree(tx *sql.Tx, volumeID, targetVolume, wantProfile string
 		}
 		size += n
 	}
+	if err := s.checkWritable(tx, targetVolume); err != nil {
+		return "", err
+	}
 	used, maxSpace, err := s.volumeSpace(tx, targetVolume)
 	if err != nil {
 		return "", err
@@ -557,12 +560,12 @@ func (s *Server) copyTree(tx *sql.Tx, volumeID, targetVolume, wantProfile string
 				return "", err
 			}
 			type block struct {
-				id, hash         string
+				id, key, hash    string
 				kind, idx        int
 				size             int64
 				sig, email, verf sql.NullString
 			}
-			brows, err := tx.Query(`SELECT id, kind, idx, hash, size, enc_signature, signature_email, verifier
+			brows, err := tx.Query(`SELECT id, storage_key, kind, idx, hash, size, enc_signature, signature_email, verifier
 				FROM blocks WHERE revision_id=? AND uploaded=1`, rev.ID)
 			if err != nil {
 				return "", err
@@ -570,7 +573,7 @@ func (s *Server) copyTree(tx *sql.Tx, volumeID, targetVolume, wantProfile string
 			var blocks []block
 			for brows.Next() {
 				var b block
-				if err := brows.Scan(&b.id, &b.kind, &b.idx, &b.hash, &b.size, &b.sig, &b.email, &b.verf); err != nil {
+				if err := brows.Scan(&b.id, &b.key, &b.kind, &b.idx, &b.hash, &b.size, &b.sig, &b.email, &b.verf); err != nil {
 					brows.Close()
 					return "", err
 				}
@@ -581,7 +584,7 @@ func (s *Server) copyTree(tx *sql.Tx, volumeID, targetVolume, wantProfile string
 			}
 			for _, b := range blocks {
 				newBlock := store.NewID()
-				if err := s.cloneBlock(b.id, newBlock); err != nil {
+				if err := s.cloneBlock(blockKey(b.id, b.key), newBlock); err != nil {
 					return "", err
 				}
 				*cloned = append(*cloned, newBlock)
@@ -598,6 +601,13 @@ func (s *Server) copyTree(tx *sql.Tx, volumeID, targetVolume, wantProfile string
 			id, targetVolume, parent, l.Type, name, hash, l.NodeKey, pass, passSig, sigEmail, nameSigEmail, hashKey,
 			nullStr(l.XAttr), nullStr(l.MIME), nullStr(l.ContentKeyPacket), keySig, revID, now, now); err != nil {
 			return "", err
+		}
+		if isDocument(l) {
+			// A Proton Docs document's content is its commits, not its
+			// (empty) revision.
+			if err := copyDocumentData(tx, volumeID, l.ID, targetVolume, id); err != nil {
+				return "", err
+			}
 		}
 		if err := addEvent(tx, targetVolume, evCreate, &link{ID: id, ParentID: sql.NullString{String: parent, Valid: true}, State: stateActive}); err != nil {
 			return "", err
@@ -662,7 +672,7 @@ func (s *Server) reportRecentlyAccessed(c *ctx) (J, error) {
 	}
 	rights := readRights{}
 	for _, it := range req.RecentlyAccessedItems {
-		ok, err := s.canRead(rights, s.st.DB, c.userID, it.VolumeID, it.LinkID)
+		ok, err := s.canRead(rights, c.db(), c.userID, it.VolumeID, it.LinkID)
 		if err != nil {
 			return nil, err
 		}
@@ -670,13 +680,13 @@ func (s *Server) reportRecentlyAccessed(c *ctx) (J, error) {
 			continue
 		}
 		at := min(it.AccessTime, store.Now()) // a clock that runs ahead must not pin an item to the top
-		if _, err := s.st.DB.Exec(`INSERT INTO recently_accessed(user_id,volume_id,link_id,access_time) VALUES(?,?,?,?)
+		if _, err := c.db().Exec(`INSERT INTO recently_accessed(user_id,volume_id,link_id,access_time) VALUES(?,?,?,?)
 			ON CONFLICT(user_id,volume_id,link_id) DO UPDATE SET access_time=MAX(recently_accessed.access_time, excluded.access_time)`,
 			c.userID, it.VolumeID, it.LinkID, at); err != nil {
 			return nil, err
 		}
 	}
-	_, err := s.st.DB.Exec(`DELETE FROM recently_accessed WHERE user_id=?1 AND rowid NOT IN
+	_, err := c.db().Exec(`DELETE FROM recently_accessed WHERE user_id=?1 AND rowid NOT IN
 		(SELECT rowid FROM recently_accessed WHERE user_id=?1 ORDER BY access_time DESC, link_id LIMIT ?2)`, c.userID, recentlyAccessedKept)
 	return J{}, err
 }
@@ -724,7 +734,7 @@ func decodeBase64(v string) ([]byte, bool) {
 func (s *Server) getSearchKey(c *ctx) (J, error) {
 	var key string
 	var version int
-	err := s.st.DB.QueryRow(`SELECT encrypted_key, version FROM search_keys WHERE user_id=?`, c.userID).Scan(&key, &version)
+	err := c.db().QueryRow(`SELECT encrypted_key, version FROM search_keys WHERE user_id=?`, c.userID).Scan(&key, &version)
 	if errors.Is(err, sql.ErrNoRows) {
 		return J{"EncryptedSearchKey": nil, "Version": nil}, nil
 	}
@@ -803,7 +813,7 @@ func (s *Server) extractionQueue(c *ctx) (J, error) {
 			upToDate = append(upToDate, J{"Extractor": ex.Name, "UpToDate": true})
 			continue
 		}
-		rows, err := s.st.DB.Query(`SELECT r.volume_id, r.link_id, (SELECT COALESCE(MAX(id),0) FROM events WHERE volume_id=r.volume_id AND link_id=r.link_id), COALESCE(l.active_revision_id,''),
+		rows, err := c.db().Query(`SELECT r.volume_id, r.link_id, (SELECT COALESCE(MAX(id),0) FROM events WHERE volume_id=r.volume_id AND link_id=r.link_id), COALESCE(l.active_revision_id,''),
 			e.version, e.revision_id, e.link_event, i.version, i.revision_id, i.link_event, q.client_uid, q.deadline
 			FROM recently_accessed r
 			JOIN volumes v ON v.id=r.volume_id AND v.state=1
@@ -844,7 +854,7 @@ func (s *Server) extractionQueue(c *ctx) (J, error) {
 			return nil, err
 		}
 		for _, it := range candidates {
-			ok, err := s.canRead(rights, s.st.DB, c.userID, it.volumeID, it.linkID)
+			ok, err := s.canRead(rights, c.db(), c.userID, it.volumeID, it.linkID)
 			if err != nil {
 				return nil, err
 			}
@@ -858,7 +868,7 @@ func (s *Server) extractionQueue(c *ctx) (J, error) {
 			due = append(due, it)
 		}
 		for _, it := range due {
-			if _, err := s.st.DB.Exec(`INSERT INTO search_leases(user_id,volume_id,link_id,extractor,client_uid,deadline) VALUES(?,?,?,?,?,?)
+			if _, err := c.db().Exec(`INSERT INTO search_leases(user_id,volume_id,link_id,extractor,client_uid,deadline) VALUES(?,?,?,?,?,?)
 				ON CONFLICT(user_id,volume_id,link_id,extractor) DO UPDATE SET client_uid=excluded.client_uid, deadline=excluded.deadline`,
 				c.userID, it.volumeID, it.linkID, ex.Name, req.ClientUID, now+searchLease); err != nil {
 				return nil, err
@@ -966,7 +976,7 @@ func (s *Server) submitExtractedData(c *ctx) (J, error) {
 		}
 	}
 	var n int
-	if err := s.st.DB.QueryRow(`SELECT COUNT(*) FROM search_keys WHERE user_id=?`, c.userID).Scan(&n); err != nil {
+	if err := c.db().QueryRow(`SELECT COUNT(*) FROM search_keys WHERE user_id=?`, c.userID).Scan(&n); err != nil {
 		return nil, err
 	}
 	if n == 0 {
@@ -1086,7 +1096,7 @@ func (s *Server) listExtractedData(c *ctx) (J, error) {
 		}
 		anchor = a
 	}
-	rows, err := s.st.DB.Query(`SELECT r.volume_id, r.link_id, r.access_time, e.version, e.blob_id, e.data, e.key_user, e.key_v1, e.key_v2
+	rows, err := c.db().Query(`SELECT r.volume_id, r.link_id, r.access_time, e.version, e.blob_id, e.data, e.key_user, e.key_v1, e.key_v2
 		FROM recently_accessed r
 		JOIN volumes v ON v.id=r.volume_id AND v.state=1
 		JOIN links l ON l.volume_id=r.volume_id AND l.id=r.link_id AND l.state=1
@@ -1122,7 +1132,7 @@ func (s *Server) listExtractedData(c *ctx) (J, error) {
 	rights := readRights{}
 	for _, r := range page {
 		anchor = s.newAnchor(c.userID, r.accessTime, r.linkID)
-		ok, err := s.canRead(rights, s.st.DB, c.userID, r.volumeID, r.linkID)
+		ok, err := s.canRead(rights, c.db(), c.userID, r.volumeID, r.linkID)
 		if err != nil {
 			return nil, err
 		}

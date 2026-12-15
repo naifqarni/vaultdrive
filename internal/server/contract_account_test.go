@@ -211,12 +211,15 @@ func TestContractAccountOrganizationsAndDelete(t *testing.T) {
 		{"/core/v4/organizations/keys", 2501},
 		{"/core/v4/organizations/keys/signature", 2501},
 		{"/core/v4/organizations/logo/logo-1", 2501},
-		{"/core/v4/users/delete", 2011},
 	}
 	for _, tc := range cases {
 		caRefused(anon, "GET", tc.path, nil, 401, 401)
 		caRefused(c, "GET", tc.path, nil, 422, tc.wantCode)
 	}
+
+	// An account with an organization of its own may delete itself.
+	caRefused(anon, "GET", "/core/v4/users/delete", nil, 401, 401)
+	c.ok("GET", "/core/v4/users/delete", nil)
 
 	// Logo refusal is a JSON API error (not an image body).
 	status, hdr, _ := caGetRaw(t, c.base+"/core/v4/organizations/logo/logo-1", c.uid, c.tok)
@@ -229,7 +232,10 @@ func TestContractAccountKeyTransparency(t *testing.T) {
 	c, _ := newAlice(t)
 	anon := c.as("", "")
 
-	for _, path := range []string{"/kt/v1/epochs/1", "/kt/v1/epochs/1/proof/alice@example.test"} {
+	// Before the first epoch there is none to read or prove against;
+	// TestKeyTransparencyEpochs covers them once there are.
+	for _, path := range []string{"/kt/epochs/1", "/kt/v1/epochs/1", "/kt/v1/epochs/1/proof/alice@example.test",
+		"/kt/v1/epochs/1/proof?Identifier=alice@example.test&Revision=1"} {
 		caRefused(anon, "GET", path, nil, 401, 401)
 		caRefused(c, "GET", path, nil, 422, 2501)
 	}

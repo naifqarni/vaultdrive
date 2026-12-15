@@ -88,6 +88,21 @@ groups:
           summary: Cleanup of abandoned uploads keeps failing
           description: The garbage collector failed {{ $value | humanize }} times in an hour, so abandoned uploads are not freed. The log line "garbage collection" has the error.
 
+      - alert: VaultdriveBackupStale
+        expr: time() - vaultdrive_backup_last_success_timestamp_seconds > 26 * 3600
+        for: 2h
+        labels: { severity: warning }
+        annotations:
+          summary: No backup for {{ $value | humanizeDuration }}
+          description: The newest snapshot in the scheduled backup set (VAULTDRIVE_BACKUP_DIR) is more than a day old. The log line "scheduled backup failed" has the error; docs/backup-restore.md says how to take one by hand.
+
+      - alert: VaultdriveBackupFailing
+        expr: increase(vaultdrive_backup_runs_total{result="error"}[6h]) >= 2
+        labels: { severity: warning }
+        annotations:
+          summary: Scheduled backups keep failing
+          description: The scheduled backup failed {{ $value | humanize }} times in 6 hours. The log line "scheduled backup failed" has the error.
+
       - alert: VaultdriveDataDiskLow
         expr: vaultdrive_data_disk_free_bytes / vaultdrive_data_disk_size_bytes < 0.10 and vaultdrive_data_disk_size_bytes > 0
         for: 15m

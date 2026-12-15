@@ -86,7 +86,7 @@ func TestOrganizationAuditLog(t *testing.T) {
 		t.Fatalf("mallory sees %d events", got)
 	}
 	var tenants int
-	st.DB.QueryRow(`SELECT COUNT(DISTINCT tenant_id) FROM audit_events`).Scan(&tenants)
+	st.SystemQ("test").QueryRow(`SELECT COUNT(DISTINCT tenant_id) FROM audit_events`).Scan(&tenants)
 	if tenants < 2 || orgID == "" {
 		t.Fatalf("the log holds %d organizations", tenants)
 	}
@@ -146,7 +146,73 @@ func TestOrganizationAuditLog(t *testing.T) {
 	alice.refused("DELETE", "/logs/organization/auth", nil, 422, 2011)
 	carol.refused("PUT", "/core/v4/organizations/settings/logauth", J{"LogAuth": 1}, 403, 2011)
 	carol.refused("DELETE", "/logs/organization/auth", nil, 403, 2011)
-	if got := count(alice, ""); got != 3 {
+	// Setting it is a settings change, logged like the others, and so is
+	// the download.
+	if got := count(alice, ""); got != 5 {
 		t.Fatalf("%d events after the refused wipe", got)
+	}
+}
+
+// Renaming members, the organization and its shared drives, changing its
+// logo and settings, and deleting a shared drive are in the log, named; so
+// are the server operator's actions on the organization and its users.
+func TestOrganizationAuditLogNamesEveryChange(t *testing.T) {
+	alice, _, _, _, _, _ := newOrgWithMembers(t)
+	alice.bootstrap()
+	drive := alice.ok("POST", "/drive/organization/volumes", orgVolumeBody(alice, "Projects", 2000))["Volume"].(J)["VolumeID"].(string)
+	alice.ok("PUT", "/core/v4/members/m-carol/name", J{"Name": "Carol C"})
+	alice.ok("PUT", "/core/v4/organizations/name", J{"Name": "Acme"})
+	alice.ok("PUT", "/core/v4/organizations/settings", J{"MailCategoryViewEnabled": false})
+	alice.ok("PUT", "/drive/organization/volumes/"+drive, J{"VolumeName": "Projects 2027"})
+	alice.ok("DELETE", "/drive/organization/volumes/"+drive, nil)
+
+	names := map[string]string{}
+	for _, it := range alice.ok("GET", "/account/organization/events/organization", nil)["Items"].([]any) {
+		names[it.(J)["EventType"].(string)] = it.(J)["EventTypeName"].(string)
+	}
+	for action, name := range map[string]string{
+		"member.rename":                "User renamed",
+		"organization.rename":          "Organization renamed",
+		"organization.settings_change": "Organization settings changed",
+		"drive.org_volume_rename":      "Shared drive renamed",
+		"drive.org_volume_delete":      "Shared drive deleted",
+	} {
+		if names[action] != name {
+			t.Errorf("%s: logged as %q, want %q (log: %v)", action, names[action], name, names)
+		}
+	}
+
+	types := map[string]bool{}
+	for _, it := range alice.ok("GET", "/account/organization/events/organization/event-types", nil)["Items"].([]any) {
+		types[it.(J)["EventType"].(string)] = true
+	}
+	for _, a := range []string{"operator.user_suspend", "operator.user_unsuspend", "operator.user_quota", "operator.org_suspend",
+		"operator.org_unsuspend", "operator.org_domain", "drive.public_link_code_sent", "organization.logo_change"} {
+		if !types[a] {
+			t.Errorf("%s is not among the event types the Organization tab offers", a)
+		}
+	}
+}
+
+// The Activity monitor shows the detail of an event about a user as that
+// user's address, so searching the log for that address, or part of it,
+// finds the event, not only searching for the user's internal ID.
+func TestOrganizationAuditLogSearchesShownDetail(t *testing.T) {
+	alice, _, _, _, _, _ := newOrgWithMembers(t)
+	alice.bootstrap()
+	alice.ok("PUT", "/core/v4/members/m-carol/quota", J{"MaxSpace": 1 << 19})
+	alice.ok("PUT", "/core/v4/members/m-bob/quota", J{"MaxSpace": 1 << 19})
+	search := func(q string) []any {
+		t.Helper()
+		return alice.ok("GET", "/account/organization/events/organization?Search="+url.QueryEscape(q), nil)["Items"].([]any)
+	}
+	for q, want := range map[string]int{"carol": 1, "CAROL@": 1, "carol@example.test": 1, "example.test": 2, "m-carol": 1, "nobody": 0, "%": 0} {
+		got := search(q)
+		if len(got) != want {
+			t.Fatalf("Search=%s: %d events, want %d: %v", q, len(got), want, got)
+		}
+		if want == 1 && got[0].(J)["EventDetail"] != "carol@example.test" {
+			t.Fatalf("Search=%s found %v", q, got[0])
+		}
 	}
 }

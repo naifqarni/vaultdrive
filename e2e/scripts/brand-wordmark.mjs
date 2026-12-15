@@ -9,7 +9,7 @@ import { join } from 'node:path';
 
 const require = createRequire(join(process.cwd(), 'noop.js'));
 const opentype = require('opentype.js');
-const name = process.argv[2] || 'vaultdrive';
+const name = process.argv[2] || 'FSS';
 const font = (weight) => {
     const buf = readFileSync(require.resolve(`@fontsource/manrope/files/manrope-latin-${weight}-normal.woff`));
     return opentype.parse(buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength));

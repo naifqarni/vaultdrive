@@ -18,16 +18,16 @@ import (
 func joinOrg(t *testing.T, st *store.Store, admin, name string) {
 	t.Helper()
 	var org, uid string
-	if err := st.DB.QueryRow(`SELECT tenant_id FROM users WHERE name=?`, admin).Scan(&org); err != nil {
+	if err := st.SystemQ("test").QueryRow(`SELECT tenant_id FROM users WHERE name=?`, admin).Scan(&org); err != nil {
 		t.Fatal(err)
 	}
-	if err := st.DB.QueryRow(`SELECT id FROM users WHERE name=?`, name).Scan(&uid); err != nil {
+	if err := st.SystemQ("test").QueryRow(`SELECT id FROM users WHERE name=?`, name).Scan(&uid); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := st.DB.Exec(`DELETE FROM org_members WHERE user_id=?`, uid); err != nil {
+	if _, err := st.SystemQ("test").Exec(`DELETE FROM org_members WHERE user_id=?`, uid); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := st.DB.Exec(`INSERT INTO org_members(id,org_id,user_id,role,private,state,owner,created) VALUES(?,?,?,1,1,1,0,1)`,
+	if _, err := st.SystemQ("test").Exec(`INSERT INTO org_members(id,org_id,user_id,role,private,state,owner,created) VALUES(?,?,?,1,1,1,0,1)`,
 		store.NewID(), org, uid); err != nil {
 		t.Fatal(err)
 	}
@@ -39,8 +39,8 @@ func makeGuest(t *testing.T, st *store.Store, base *client, admin, name, email s
 	t.Helper()
 	newPerson(t, st, base, name, email)
 	var org, id string
-	st.DB.QueryRow(`SELECT tenant_id FROM users WHERE name=?`, admin).Scan(&org)
-	st.DB.QueryRow(`SELECT id FROM users WHERE name=?`, name).Scan(&id)
+	st.SystemQ("test").QueryRow(`SELECT tenant_id FROM users WHERE name=?`, admin).Scan(&org)
+	st.SystemQ("test").QueryRow(`SELECT id FROM users WHERE name=?`, name).Scan(&id)
 	scoped := "guest:" + org + ":" + email
 	// Each statement gets only the arguments it uses: Postgres cannot type a
 	// parameter that a statement never mentions.
@@ -52,7 +52,7 @@ func makeGuest(t *testing.T, st *store.Store, base *client, admin, name, email s
 		{`UPDATE users SET guest_of=?, tenant_id=?, name=? WHERE id=?`, []any{org, org, scoped, id}},
 		{`UPDATE addresses SET email=? WHERE user_id=?`, []any{scoped, id}},
 	} {
-		if _, err := st.DB.Exec(q.sql, q.args...); err != nil {
+		if _, err := st.SystemQ("test").Exec(q.sql, q.args...); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -237,13 +237,13 @@ func TestUnlinkRevokesAccessAcross(t *testing.T) {
 	mallory.ok("DELETE", "/core/v4/organizations/links/"+link, nil)
 
 	var annID, malloryID, aliceID, mikeID string
-	st.DB.QueryRow(`SELECT id FROM users WHERE name='ann'`).Scan(&annID)
-	st.DB.QueryRow(`SELECT id FROM users WHERE name='mallory'`).Scan(&malloryID)
-	st.DB.QueryRow(`SELECT id FROM users WHERE name='alice'`).Scan(&aliceID)
-	st.DB.QueryRow(`SELECT id FROM users WHERE name='mike'`).Scan(&mikeID)
+	st.SystemQ("test").QueryRow(`SELECT id FROM users WHERE name='ann'`).Scan(&annID)
+	st.SystemQ("test").QueryRow(`SELECT id FROM users WHERE name='mallory'`).Scan(&malloryID)
+	st.SystemQ("test").QueryRow(`SELECT id FROM users WHERE name='alice'`).Scan(&aliceID)
+	st.SystemQ("test").QueryRow(`SELECT id FROM users WHERE name='mike'`).Scan(&mikeID)
 	members := func(share string) map[string]bool {
 		out := map[string]bool{}
-		rows, err := st.DB.Query(`SELECT user_id FROM members WHERE share_id=?`, share)
+		rows, err := st.SystemQ("test").Query(`SELECT user_id FROM members WHERE share_id=?`, share)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -306,7 +306,7 @@ func TestGuestInvitationStaysViewOnly(t *testing.T) {
 
 	// An invitation stored with more (written before guests were checked)
 	// still makes a viewer.
-	if _, err := st.DB.Exec(`UPDATE invitations SET permissions=22 WHERE id=?`, id); err != nil {
+	if _, err := st.SystemQ("test").Exec(`UPDATE invitations SET permissions=22 WHERE id=?`, id); err != nil {
 		t.Fatal(err)
 	}
 	acceptAll(gina)
@@ -336,7 +336,7 @@ func TestGuestInvitationStaysViewOnly(t *testing.T) {
 		t.Fatalf("guest's photos share creator: %v", got)
 	}
 	var stored string
-	st.DB.QueryRow(`SELECT creator FROM shares WHERE id=?`, photoShare).Scan(&stored)
+	st.SystemQ("test").QueryRow(`SELECT creator FROM shares WHERE id=?`, photoShare).Scan(&stored)
 	if stored != "gina@outside.test" {
 		t.Fatalf("stored photos share creator: %q", stored)
 	}

@@ -250,7 +250,7 @@ func TestPasswordChangeEndsOtherSessions(t *testing.T) {
 	c.ok("GET", "/core/v4/users", nil)
 
 	_, res := c.login("alice", "new horse")
-	if _, err := st.DB.Exec(`UPDATE sessions SET created=created-200*86400 WHERE uid=?`, c.uid); err != nil {
+	if _, err := st.SystemQ("test").Exec(`UPDATE sessions SET created=created-200*86400 WHERE uid=?`, c.uid); err != nil {
 		t.Fatal(err)
 	}
 	c.refused("POST", "/auth/v4/refresh", J{"UID": c.uid, "RefreshToken": res["RefreshToken"]}, 422, 10013)
@@ -270,7 +270,7 @@ func TestExtraAddressKeyNeedsPassword(t *testing.T) {
 		t.Fatal(err)
 	}
 	kr, _ := crypto.NewKeyRing(uk)
-	if _, err := st.DB.Exec(`DELETE FROM address_keys WHERE address_id=?`, id); err != nil {
+	if _, err := st.SystemQ("test").Exec(`DELETE FROM address_keys WHERE address_id=?`, id); err != nil {
 		t.Fatal(err)
 	}
 	c.ok("POST", "/core/v4/keys/address", addressKey(t, kr, id, "alice@example.test", 1))

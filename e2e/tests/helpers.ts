@@ -1,4 +1,7 @@
 import { type Locator, type Page, type Response, type TestInfo, expect } from '@playwright/test';
+import { existsSync, readFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 export interface ApiCall {
     method: string;
@@ -71,8 +74,42 @@ export const selectItem = async (page: Page, name: string) => {
 export const openFolder = async (page: Page, name: string) => {
     const item = row(page, name);
     await expect(item).toBeVisible();
+    const before = page.url();
     await item.dblclick();
-    await expect(item).toBeHidden();
+    // The address names the folder. (Waiting for the row to go is not enough: row() matches
+    // any text in a row, so a child row's "Today" still matches a folder named "a".)
+    await expect(page).not.toHaveURL(before);
+};
+
+// The welcome dialog's buttons that step through it without installing or inviting anyone, in
+// English and in the other languages the specs switch to (the build's own translations: Escape
+// closes the dialog without marking it seen, so it comes back on the next load).
+const onboardingSteps = ['Get started', 'Next', 'Select theme', 'Skip', 'Install later', 'Continue', 'Done', 'Close', 'Maybe later', 'Not now'];
+let onboardingPattern: RegExp | undefined;
+const onboardingButtons = () => {
+    if (!onboardingPattern) {
+        const here = dirname(fileURLToPath(import.meta.url));
+        const dist = process.env.CLIENT_DIST || join(here, '..', '.cache/WebClients/applications/drive/dist');
+        const labels = new Set(onboardingSteps);
+        for (const locale of ['ar_SA']) {
+            const file = join(dist, '..', 'locales', `${locale}.json`);
+            if (!existsSync(file)) {
+                continue;
+            }
+            const contexts: Record<string, Record<string, string[]>> = JSON.parse(readFileSync(file, 'utf8')).contexts ?? {};
+            for (const msgid of onboardingSteps) {
+                for (const ctx of ['Onboarding Action', 'Action']) {
+                    const t = contexts[ctx]?.[msgid]?.[0];
+                    if (t) {
+                        labels.add(t);
+                    }
+                }
+            }
+        }
+        const quoted = [...labels].map((t) => t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
+        onboardingPattern = new RegExp(`^(${quoted.join('|')})$`, 'i');
+    }
+    return onboardingPattern;
 };
 
 /**
@@ -90,15 +127,23 @@ export const handleOnboarding = async (page: Page, { keepNextcloudPrompt = false
     if (!keepNextcloudPrompt) {
         const nextcloud = page.getByTestId('nextcloud-prompt');
         await page.addLocatorHandler(nextcloud, async () => {
-            await nextcloud.getByRole('button', { name: 'Not now' }).click();
+            // "Not now" (or "Later", when it offers to finish a move) is the footer's one button
+            // without a test id. Found that way, not by its English name, it works in Arabic too.
+            // (Escape is no good: it goes to whichever dialog or preview is on top.)
+            await nextcloud.locator('.modal-two-footer button:not([data-testid])').first().click();
         });
     }
+    // An organization's admin who has not made its key yet is reminded in Drive
+    // (web/org-setup); Drive's flows put it off.
+    const orgSetup = page.getByTestId('vd-org-setup-notice:later');
+    await page.addLocatorHandler(orgSetup, async () => {
+        await orgSetup.click();
+    });
     const modal = page.getByTestId('drive-onboarding-v2');
+    const steps = onboardingButtons();
     await page.addLocatorHandler(modal, async () => {
         for (let i = 0; i < 10 && (await modal.isVisible().catch(() => false)); i++) {
-            const button = modal
-                .getByRole('button', { name: /^(Get started|Next|Select theme|Skip|Install later|Continue|Done|Close|Maybe later|Not now)$/i })
-                .last();
+            const button = modal.getByRole('button', { name: steps }).last();
             if (await button.isVisible().catch(() => false)) {
                 await button.click();
             } else {
@@ -106,6 +151,20 @@ export const handleOnboarding = async (page: Page, { keepNextcloudPrompt = false
             }
             await page.waitForTimeout(300);
         }
+        if (!(await modal.isVisible().catch(() => false))) {
+            return;
+        }
+        // Still there after its last step. Proton's dialogs leave the page only when their closing
+        // animation ends, and a window that is not in front may not play it: bring it forward.
+        await page.bringToFront();
+        if (await modal.waitFor({ state: 'hidden', timeout: 10_000 }).then(() => true, () => false)) {
+            return;
+        }
+        // Say what it shows, so the CI log has it, then load the page again: it was marked seen
+        // when its last step was pressed, so it does not come back.
+        const text = (await modal.innerText().catch(() => '')).replace(/\s+/g, ' ').slice(0, 300);
+        console.warn(`welcome dialog still shown after its last step on ${page.url()}: ${text}`);
+        await page.reload();
     });
 };
 
@@ -223,4 +282,25 @@ export const startMailSink = async (port: number) => {
         throw new Error(`no email to ${to}`);
     };
     return { messages, waitFor, close: () => server.close() };
+};
+
+/**
+ * In the Account app, an organization's admin whose organization has a name and no key yet
+ * must set it up first (web/org-setup). For flows that are about something else: when the
+ * prompt shows, go through it as the admin would (the password, then Proton's setup dialog,
+ * with the organization's name filled in).
+ */
+export const handleOrgSetup = async (page: Page, password: string) => {
+    const start = page.getByTestId('vd-org-setup:start');
+    await page.addLocatorHandler(start, async () => {
+        await start.click();
+        const auth = page.getByRole('dialog').filter({ hasText: 'confirm it’s really you' });
+        const button = auth.getByRole('button', { name: 'Authenticate' });
+        if (await button.waitFor({ timeout: 10_000 }).then(() => true, () => false)) {
+            await auth.getByPlaceholder('Password').fill(password);
+            await button.click();
+        }
+        await page.getByRole('dialog').getByRole('button', { name: 'Submit' }).click();
+        await page.getByText('Organization activated').waitFor({ timeout: 30_000 });
+    });
 };

@@ -51,7 +51,7 @@ The server enforces the profile, as a floor:
   copied to another of its volumes (from a personal drive to a shared drive, say); they have to
   be downloaded and uploaded again, which gives them CNSA keys.
 - **Password change and reset.** A user key sent with a new password must be the stored key,
-  locked again (same fingerprint), else 422, code 2001. No other key can take an existing key's
+  locked again (same primary key fingerprint), else 422, code 2001. No other key can take an existing key's
   place that way.
 - **Organizations.** An organization may choose a stronger profile than the server's, not a
   weaker one: on a `cnsa` server `PUT /core/v4/crypto/profile {"Profile": "standard"}` is refused

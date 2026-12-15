@@ -11,6 +11,7 @@ import (
 
 	"github.com/ProtonMail/gopenpgp/v2/crypto"
 
+	"github.com/naifqarni/vaultdrive/internal/kt"
 	"github.com/naifqarni/vaultdrive/internal/srpmod"
 	"github.com/naifqarni/vaultdrive/internal/store"
 )
@@ -121,6 +122,12 @@ func (s *Server) usernameAvailable(c *ctx) (J, error) {
 	if err == nil && !taken {
 		taken, err = s.nameTaken(name + "@" + c.domain())
 	}
+	if err == nil && !taken {
+		taken, err = s.spellingTaken(name + "@" + c.domain())
+	}
+	if err == nil && !taken {
+		taken, err = s.nameSpellingTaken(name)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -128,6 +135,36 @@ func (s *Server) usernameAvailable(c *ctx) (J, error) {
 		return nil, errf(http.StatusConflict, codeUsernameTaken, "Username already used")
 	}
 	return J{}, nil
+}
+
+// nameSpellingTaken says whether another account's name (one that gets its
+// address name@domain at its first sign-in) is another spelling of name.
+func (s *Server) nameSpellingTaken(name string) (bool, error) {
+	want := kt.CanonicalEmail(name + "@x")
+	rows, err := s.st.DB.Query(`SELECT name FROM users WHERE name NOT LIKE '%@%'`)
+	if err != nil {
+		return false, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var n string
+		if err := rows.Scan(&n); err != nil {
+			return false, err
+		}
+		if kt.CanonicalEmail(n+"@x") == want {
+			return true, nil
+		}
+	}
+	return false, rows.Err()
+}
+
+// spellingTaken is checkAddressFree as a yes or no, outside a transaction.
+func (s *Server) spellingTaken(email string) (bool, error) {
+	err := s.checkAddressFree(s.st.DB, email)
+	if errors.Is(err, errAddressTaken) {
+		return true, nil
+	}
+	return false, err
 }
 
 func (s *Server) emailAvailable(c *ctx) (J, error) {
@@ -146,6 +183,9 @@ func (s *Server) emailAvailable(c *ctx) (J, error) {
 		return nil, errf(http.StatusUnprocessableEntity, codeInvalidValue, "Invalid email address")
 	}
 	taken, err := s.nameTaken(name)
+	if err == nil && !taken {
+		taken, err = s.spellingTaken(name)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -240,6 +280,16 @@ func (s *Server) createUserExternal(c *ctx) (J, error) {
 		}
 		return s.signupGuest(c, host, email, req.Auth)
 	}
+	// An address on a domain an organization claimed belongs to that
+	// organization: its accounts come from the organization (members it
+	// adds, its identity provider, its directory), never from sign-up.
+	if _, domain, ok := cutLastAt(normEmail(email)); ok {
+		if taken, err := domainClaimedByOther(c.db(), domain, ""); err != nil {
+			return nil, err
+		} else if taken {
+			return nil, errf(http.StatusUnprocessableEntity, codeNotAllowed, "Accounts with addresses on this domain are created by their organization")
+		}
+	}
 	if err := s.signupAllowed(c, email); err != nil {
 		return nil, err
 	}
@@ -258,6 +308,18 @@ func (s *Server) insertSignup(c *ctx, name, email string, auth *srpAuth) (J, err
 	if err == nil && !taken && email == "" {
 		taken, err = s.nameTaken(name + "@" + c.domain())
 	}
+	if err == nil && !taken {
+		// The address the account gets now (email) or at its first sign-in
+		// (setupAddress) must not be another spelling of one in use.
+		if email != "" {
+			taken, err = s.spellingTaken(email)
+		} else {
+			taken, err = s.spellingTaken(name + "@" + c.domain())
+			if err == nil && !taken {
+				taken, err = s.nameSpellingTaken(name)
+			}
+		}
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -270,11 +332,17 @@ func (s *Server) insertSignup(c *ctx, name, email string, auth *srpAuth) (J, err
 	}
 	userID := store.NewID()
 	err = s.st.TxContext(c.Context(), func(tx *sql.Tx) error {
+		if err := s.checkServerLicense(tx, true, quota); err != nil {
+			return err
+		}
 		if _, err := tx.Exec(`INSERT INTO users(id,name,display_name,srp_salt,srp_verifier,key_salt,max_space,created) VALUES(?,?,?,?,?,'',?,?)`,
 			userID, name, strings.SplitN(name, "@", 2)[0], salt, verifier, quota, store.Now()); err != nil {
 			return err
 		}
 		if email != "" {
+			if err := s.checkAddressFree(tx, email); err != nil {
+				return err
+			}
 			if _, err := tx.Exec(`INSERT INTO addresses(id,user_id,email,ord) VALUES(?,?,?,1)`, store.NewID(), userID, email); err != nil {
 				return err
 			}
@@ -293,7 +361,11 @@ func (s *Server) insertSignup(c *ctx, name, email string, auth *srpAuth) (J, err
 		}
 		return nil, err
 	}
-	return s.getUser(&ctx{s: s, w: c.w, r: c.r, userID: userID})
+	uc, err := s.asUser(c, userID)
+	if err != nil {
+		return nil, err
+	}
+	return s.getUser(uc)
 }
 
 func (s *Server) setupAddress(c *ctx) (J, error) {
@@ -310,21 +382,28 @@ func (s *Server) setupAddress(c *ctx) (J, error) {
 	}
 	var name string
 	var n int
-	if err := s.st.DB.QueryRow(`SELECT name, (SELECT COUNT(*) FROM addresses WHERE user_id=?1) FROM users WHERE id=?1`, c.userID).Scan(&name, &n); err != nil {
+	if err := c.db().QueryRow(`SELECT name, (SELECT COUNT(*) FROM addresses WHERE user_id=?1) FROM users WHERE id=?1`, c.userID).Scan(&name, &n); err != nil {
 		return nil, err
 	}
 	if n > 0 {
 		return nil, errf(http.StatusUnprocessableEntity, codeAlreadyExists, "The account already has an address")
 	}
 	addrID := store.NewID()
-	if _, err := s.st.DB.Exec(`INSERT INTO addresses(id,user_id,email,ord) VALUES(?,?,?,1)`, addrID, c.userID, name+"@"+domain); err != nil {
+	err = s.st.TxContext(c.Context(), func(tx *sql.Tx) error {
+		if err := s.checkAddressFree(tx, name+"@"+domain); err != nil {
+			return err
+		}
+		_, err := tx.Exec(`INSERT INTO addresses(id,user_id,email,ord) VALUES(?,?,?,1)`, addrID, c.userID, name+"@"+domain)
+		return err
+	})
+	if err != nil {
 		if strings.Contains(err.Error(), "UNIQUE") {
 			return nil, errf(http.StatusConflict, codeEmailTaken, "Email address already used")
 		}
 		return nil, err
 	}
 	if req.DisplayName != "" {
-		if _, err := s.st.DB.Exec(`UPDATE users SET display_name=? WHERE id=?`, req.DisplayName, c.userID); err != nil {
+		if _, err := c.db().Exec(`UPDATE users SET display_name=? WHERE id=?`, req.DisplayName, c.userID); err != nil {
 			return nil, err
 		}
 	}
@@ -352,6 +431,9 @@ type addressKeyInput struct {
 	Token      string
 	Signature  string
 	Primary    int
+	// The address's signed key list with this key in it. Optional until the
+	// address has one (signed_key_lists.go).
+	SignedKeyList *signedKeyList
 }
 
 func parseLockedKey(armored string) (*crypto.Key, error) {
@@ -460,6 +542,9 @@ func (s *Server) setupKeys(c *ctx) (J, error) {
 				return err
 			}
 		}
+		if err := s.recordSetupSKLs(tx, req.AddressKeys); err != nil {
+			return err
+		}
 		if err := setSessionDeviceSecret(tx, c.userID, c.uid, req.EncryptedSecret); err != nil {
 			return err
 		}
@@ -473,4 +558,27 @@ func (s *Server) setupKeys(c *ctx) (J, error) {
 		return nil, err
 	}
 	return s.getUser(c)
+}
+
+// recordSetupSKLs keeps the signed key lists that came with a batch of new
+// address keys: for each address, the last list sent for it, checked against
+// all of the address's new keys.
+func (s *Server) recordSetupSKLs(tx *sql.Tx, keys []addressKeyInput) error {
+	var order []string
+	lists := map[string]*signedKeyList{}
+	for _, ak := range keys {
+		if _, ok := lists[ak.AddressID]; !ok {
+			order = append(order, ak.AddressID)
+			lists[ak.AddressID] = nil
+		}
+		if ak.SignedKeyList != nil {
+			lists[ak.AddressID] = ak.SignedKeyList
+		}
+	}
+	for _, id := range order {
+		if err := s.recordSKL(tx, id, lists[id]); err != nil {
+			return err
+		}
+	}
+	return nil
 }

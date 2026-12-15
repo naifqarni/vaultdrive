@@ -94,7 +94,7 @@ func (s *Server) inviteNewMember(c *ctx, org orgMembership, name string, maxSpac
 	private := s.invitedPrivate(inv.PrivateIntent)
 	memberID, userID := store.NewID(), store.NewID()
 	token := newToken()
-	err := s.st.Tx(func(tx *sql.Tx) error {
+	err := s.st.TxContext(c.bg(), func(tx *sql.Tx) error {
 		if err := s.checkOrgCapacity(tx, org.id, maxSpace, ""); err != nil {
 			return err
 		}
@@ -128,7 +128,25 @@ func (s *Server) inviteNewMember(c *ctx, org orgMembership, name string, maxSpac
 			return err
 		}
 		if address != "" {
-			if _, err := tx.Exec(`INSERT INTO addresses(id,user_id,email,ord) VALUES(?,?,?,1)`, store.NewID(), userID, address); err != nil {
+			// The address is the admin's choice (the invitation data), the
+			// link goes to the invitation email. Only when the two are the
+			// same, and the user is private (nobody but the holder of the
+			// link can choose the password), does joining prove the mailbox
+			// is theirs. Otherwise an outside address is unproven, as one
+			// an admin adds to a member (createMemberAddress): an admin
+			// could invite "ceo@other.example" with the link sent to
+			// themselves.
+			proven := private && address == invitee
+			vouched := proven || s.addressVouched(tx, org.id, address)
+			// An unvouched address stays out of key transparency, so it
+			// takes no spelling from anyone (checkAddressFree).
+			if vouched {
+				if err := s.checkAddressFree(tx, address); err != nil {
+					return err
+				}
+			}
+			if _, err := tx.Exec(`INSERT INTO addresses(id,user_id,email,ord,unvouched) VALUES(?,?,?,1,?)`, store.NewID(), userID, address,
+				boolInt(!vouched)); err != nil {
 				return err
 			}
 		}
@@ -167,8 +185,8 @@ func setJoinToken(tx *sql.Tx, memberID, userID, token string) error {
 // mailJoinLink emails an invited user the link that lets them join.
 func (s *Server) mailJoinLink(c *ctx, orgID, invitee, token string) {
 	var orgName string
-	s.st.DB.QueryRow(`SELECT name FROM organizations WHERE id=?`, orgID).Scan(&orgName)
-	inviter := primaryEmail(s.st.DB, c.userID)
+	c.db().QueryRow(`SELECT name FROM organizations WHERE id=?`, orgID).Scan(&orgName)
+	inviter := primaryEmail(c.db(), c.userID)
 	brand := s.brand()
 	org := strings.TrimSpace(strings.NewReplacer("\r", " ", "\n", " ").Replace(orgName))
 	if org == "" {
@@ -186,7 +204,7 @@ Choose your password here to activate your account:
 The link works for 7 days. Your account is %s, and you sign in with this email address.
 
 If you did not expect this invitation, you can ignore this email.
-`, inviter, org, brand, c.appURL("account"), token, invitee))
+`, inviter, org, brand, appURLFrom(s.orgSiteURLOrServerFor(c, orgID), "account"), token, invitee))
 }
 
 // resendJoinLink emails a new link to an invited user who has not joined.
@@ -198,17 +216,17 @@ func (s *Server) resendJoinLink(c *ctx) (J, error) {
 	if s.cfg.Mailer == nil {
 		return nil, errf(http.StatusUnprocessableEntity, codeNotAllowed, "This server has no email set up (SMTP), so it cannot send invitations")
 	}
-	u, ok, err := getUnpriv(s.st.DB, r.id)
+	u, ok, err := getUnpriv(c.db(), r.id)
 	if err != nil {
 		return nil, err
 	}
 	var pending int
-	s.st.DB.QueryRow(`SELECT COUNT(*) FROM org_join_tokens WHERE member_id=?`, r.id).Scan(&pending)
+	c.db().QueryRow(`SELECT COUNT(*) FROM org_join_tokens WHERE member_id=?`, r.id).Scan(&pending)
 	if !ok || pending == 0 || !r.userID.Valid {
 		return nil, errf(http.StatusUnprocessableEntity, codeNotAllowed, "This user has already joined")
 	}
 	token := newToken()
-	if err := s.st.Tx(func(tx *sql.Tx) error { return setJoinToken(tx, r.id, r.userID.String, token) }); err != nil {
+	if err := s.st.TxContext(c.bg(), func(tx *sql.Tx) error { return setJoinToken(tx, r.id, r.userID.String, token) }); err != nil {
 		return nil, err
 	}
 	s.mailJoinLink(c, org.id, u.invitationEmail, token)
@@ -224,7 +242,7 @@ func (s *Server) authJoinLink(c *ctx) (J, error) {
 	}
 	var userID string
 	var expires int64
-	err := s.st.DB.QueryRow(`SELECT user_id, expires FROM org_join_tokens WHERE token_hash=?`, hashToken(strings.TrimSpace(req.Token))).Scan(&userID, &expires)
+	err := c.db().QueryRow(`SELECT user_id, expires FROM org_join_tokens WHERE token_hash=?`, hashToken(strings.TrimSpace(req.Token))).Scan(&userID, &expires)
 	if errors.Is(err, sql.ErrNoRows) || (err == nil && time.Now().Unix() > expires) {
 		return nil, errf(http.StatusUnprocessableEntity, codeInvalidValue, "This invitation link is invalid or has expired. Ask your administrator to send a new one")
 	}

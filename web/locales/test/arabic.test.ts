@@ -1,0 +1,106 @@
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { test } from 'node:test';
+import { fileURLToPath } from 'node:url';
+
+const web = join(dirname(fileURLToPath(import.meta.url)), '../..');
+const ours = JSON.parse(readFileSync(join(web, 'locales/ar_SA.json'), 'utf8')).contexts;
+
+// ttag looks a message up by its template with each ${...} written as "${ expr }".
+const norm = (s: string) => s.replace(/\$\{\s*([^}]*?)\s*\}/g, '${ $1 }');
+const placeholders = (s: string) => (s.match(/\$\{ [^}]* \}/g) || []).sort();
+
+// Every message of vaultdrive's own pages and patches: c('vd:...').t`...`, .jt`...` and
+// .ngettext(msgid`...`, ...). The patch scripts hold the same calls with escaped backticks.
+const used = () => {
+    const found = new Map<string, string>();
+    const walk = (dir: string) => {
+        for (const name of readdirSync(dir)) {
+            const path = join(dir, name);
+            if (name === 'node_modules' || name === 'test' || name === 'locales') {
+                continue;
+            }
+            if (statSync(path).isDirectory()) {
+                walk(path);
+            } else if (/\.(tsx?|mjs|js)$/.test(name)) {
+                const text = readFileSync(path, 'utf8');
+                const calls = [
+                    /c\('(vd:[^']+)'\)\s*\.(?:t|jt)\\?`((?:[^`\\]|\\[^`])*)\\?`/g,
+                    /c\('(vd:[^']+)'\)\s*\.ngettext\(\s*msgid\\?`((?:[^`\\]|\\[^`])*)\\?`/g,
+                ];
+                for (const re of calls) {
+                    for (const m of text.matchAll(re)) {
+                        found.set(`${m[1]}\u0004${norm(m[2])}`, path.slice(web.length + 1));
+                    }
+                }
+            }
+        }
+    };
+    walk(web);
+    return found;
+};
+
+test("every message on vaultdrive's own pages has an Arabic translation", () => {
+    const messages = used();
+    assert.ok(messages.size > 200, `only ${messages.size} messages found`);
+    const missing = [];
+    for (const [key, file] of messages) {
+        const [ctx, id] = key.split('\u0004');
+        if (!ours[ctx]?.[id]?.some((f: string) => f)) {
+            missing.push(`${file}: ${ctx} "${id}"`);
+        }
+    }
+    assert.deepEqual(missing, []);
+});
+
+test('Arabic translations keep the placeholders of their message', () => {
+    const broken = [];
+    for (const [key] of used()) {
+        const [ctx, id] = key.split('\u0004');
+        const forms: string[] = ours[ctx]?.[id] || [];
+        const want = placeholders(id);
+        for (const form of forms) {
+            const got = placeholders(form);
+            // A plural form may leave the number out ("one share"), never add or rename one.
+            const ok = forms.length === 1 ? got.join() === want.join() : got.every((p) => want.includes(p));
+            if (!ok) {
+                broken.push(`${ctx} "${id}" -> "${form}"`);
+            }
+        }
+    }
+    assert.deepEqual(broken, []);
+});
+
+test('add-arabic gives each app the messages of the vaultdrive pages it shows', () => {
+    const root = mkdtempSync(join(tmpdir(), 'vd-arabic-'));
+    try {
+        for (const app of ['account', 'drive']) {
+            const dir = join(root, 'applications', app, 'locales');
+            mkdirSync(join(dir, 'config'), { recursive: true });
+            writeFileSync(join(dir, 'fr_FR.json'), JSON.stringify({ contexts: { Action: { Save: ['Enregistrer'] } } }));
+            writeFileSync(join(dir, 'config/locales.json'), JSON.stringify({ fr_FR: 'Français' }));
+            if (app === 'account') {
+                writeFileSync(join(dir, 'ar_SA.json'), JSON.stringify({ headers: {}, contexts: { Action: { Save: ['حفظ'] } } }));
+                writeFileSync(join(dir, 'config/locales.json'), JSON.stringify({ fr_FR: 'Français', ar_SA: 'العربية' }));
+            }
+        }
+        execFileSync(process.execPath, [join(web, 'scripts/add-arabic.mjs'), root, 'account', 'drive'], { stdio: 'pipe' });
+        const contexts = (app: string) =>
+            Object.keys(JSON.parse(readFileSync(join(root, 'applications', app, 'locales/ar_SA.json'), 'utf8')).contexts);
+        const account = contexts('account');
+        const drive = contexts('drive');
+        // The organization's Watermark, single sign-on and Outside sharing pages are Account's.
+        for (const ctx of ['vd:Watermark', 'vd:OrgSSO', 'vd:OutsideSharing']) {
+            assert.ok(account.includes(ctx), `account lacks ${ctx}`);
+        }
+        // Drive's sharing dialog has the Watermark section.
+        for (const ctx of ['vd:Watermark', 'vd:Activity', 'vd:SharedDrives', 'vd:Office']) {
+            assert.ok(drive.includes(ctx), `drive lacks ${ctx}`);
+        }
+    } finally {
+        rmSync(root, { recursive: true, force: true });
+    }
+});

@@ -173,7 +173,7 @@ func TestUpgradeLegacyDatabase(t *testing.T) {
 	var name, email, key string
 	var editors int
 	var pkp sql.NullString
-	if err := s.DB.QueryRow(`SELECT u.name, a.email, sh.key, sh.editors_can_share, sh.passphrase_key_packet
+	if err := s.SystemQ("test").QueryRow(`SELECT u.name, a.email, sh.key, sh.editors_can_share, sh.passphrase_key_packet
 		FROM users u JOIN addresses a ON a.user_id=u.id JOIN volumes v ON v.user_id=u.id JOIN shares sh ON sh.volume_id=v.id`).
 		Scan(&name, &email, &key, &editors, &pkp); err != nil {
 		t.Fatal(err)
@@ -186,8 +186,8 @@ func TestUpgradeLegacyDatabase(t *testing.T) {
 		t.Fatalf("meta lost: %v %x", err, secret)
 	}
 	var links, events int
-	s.DB.QueryRow(`SELECT COUNT(*) FROM links`).Scan(&links)
-	s.DB.QueryRow(`SELECT COUNT(*) FROM events`).Scan(&events)
+	s.SystemQ("test").QueryRow(`SELECT COUNT(*) FROM links`).Scan(&links)
+	s.SystemQ("test").QueryRow(`SELECT COUNT(*) FROM events`).Scan(&events)
 	if links != 1 || events != 1 {
 		t.Fatalf("links %d events %d", links, events)
 	}

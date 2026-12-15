@@ -21,6 +21,7 @@ type Claims struct {
 	Permissions int    `json:"Permissions"`
 	UserID      string `json:"UserID,omitempty"`
 	ShareURLID  string `json:"ShareURLID,omitempty"` // set for a public-link visitor
+	SessionUID  string `json:"UID,omitempty"`        // the session the token was issued to
 	Expires     int64  `json:"exp"`
 }
 
@@ -28,7 +29,8 @@ type Claims struct {
 func (c *Claims) CanWrite() bool { return c.Permissions&2 != 0 }
 
 // TokenTTL is how long a connection token can be used to open a connection.
-// The connection itself outlives it.
+// The connection itself outlives it; its rights are read again while it is
+// open (Hub.Check).
 const TokenTTL = 5 * time.Minute
 
 var jwtHeader = base64.RawURLEncoding.EncodeToString([]byte(`{"alg":"HS256","typ":"JWT"}`))

@@ -260,7 +260,7 @@ func TestContractMailSendDirect(t *testing.T) {
 	deadline := time.Now().Add(5 * time.Second)
 	for {
 		var waiting int
-		if err := st.DB.QueryRow(`SELECT COUNT(*) FROM mail_outbox WHERE mime IS NOT NULL`).Scan(&waiting); err != nil {
+		if err := st.SystemQ("test").QueryRow(`SELECT COUNT(*) FROM mail_outbox WHERE mime IS NOT NULL`).Scan(&waiting); err != nil {
 			t.Fatal(err)
 		}
 		if waiting == 0 {
@@ -271,7 +271,7 @@ func TestContractMailSendDirect(t *testing.T) {
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
-	rows, err := st.DB.Query(`SELECT recipient FROM mail_outbox WHERE kind='calendar_invitation' AND state=1`)
+	rows, err := st.SystemQ("test").Query(`SELECT recipient FROM mail_outbox WHERE kind='calendar_invitation' AND state=1`)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -349,5 +349,33 @@ func TestContractMailSendDirectInternalAndRateLimit(t *testing.T) {
 	case m := <-mails:
 		t.Fatalf("mail to an internal recipient: %s", m.to)
 	case <-time.After(100 * time.Millisecond):
+	}
+}
+
+// An outside address an admin gave an account without proof is that
+// account only inside its own organization: an invitation anyone else
+// sends to the address still goes out to the real mailbox.
+func TestMailGoesOutPastAnUnprovenAddress(t *testing.T) {
+	alice, _, st, mails := mailUsers(t)
+	if _, err := st.SystemQ("test").Exec(`INSERT INTO addresses(id,user_id,email,ord,unvouched)
+		SELECT 'planted', id, 'carol@elsewhere.test', 2, 1 FROM users WHERE name='frank'`); err != nil {
+		t.Fatal(err)
+	}
+	signer, dave := mailKeyRing(t, "alice@example.test"), mailKeyRing(t, "dave@pgp.test")
+	ics := "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//Proton AG//WebCalendar//EN\r\nMETHOD:REQUEST" +
+		"\r\nBEGIN:VEVENT\r\nUID:abc@proton.me\r\nSUMMARY:Lunch\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n"
+	mimeBody := "Content-Type: multipart/mixed; boundary=b\r\n\r\n--b\r\nContent-Type: text/plain\r\n\r\nhi\r\n--b--\r\n"
+	alice.ok("POST", "/mail/v4/messages/send/direct", invitation(t, signer, dave, ics, "Alice invited you.", mimeBody))
+	got := map[string]bool{}
+	for range 2 {
+		select {
+		case m := <-mails:
+			got[m.to] = true
+		case <-time.After(5 * time.Second):
+			t.Fatalf("delivered %v", got)
+		}
+	}
+	if !got["carol@elsewhere.test"] {
+		t.Fatalf("carol's own mailbox got nothing: %v", got)
 	}
 }

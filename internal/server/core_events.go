@@ -60,7 +60,18 @@ func addUserEventTarget(q querier, userID string, kind int, target string) error
 // notifyShareMembers records a share-access event for every member of the
 // shares selected by where (a condition on the shares table, aliased s).
 func notifyShareMembers(q querier, where string, args ...any) error {
-	rows, err := q.Query(`SELECT DISTINCT m.user_id FROM members m JOIN shares s ON s.id=m.share_id WHERE `+where, args...)
+	return notifyUsers(q, `SELECT DISTINCT m.user_id FROM members m JOIN shares s ON s.id=m.share_id WHERE `+where, args...)
+}
+
+// notifyInvitees does the same for the people with a pending invitation to
+// those shares, whose lists show the invitation.
+func notifyInvitees(q querier, where string, args ...any) error {
+	return notifyUsers(q, `SELECT DISTINCT i.invitee_user_id FROM invitations i JOIN shares s ON s.id=i.share_id WHERE `+where, args...)
+}
+
+// notifyUsers records a share-access event for each user the query selects.
+func notifyUsers(q querier, query string, args ...any) error {
+	rows, err := q.Query(query, args...)
 	if err != nil {
 		return err
 	}
@@ -85,6 +96,14 @@ func notifyShareMembers(q querier, where string, args ...any) error {
 	return nil
 }
 
+// notifySharedItemMembers tells the members of the shares on a link that it
+// left or came back to their Shared with me: trashing a shared item hides
+// it from them, restoring it shows it again. Their apps reload that list
+// on DriveShareRefresh; they do not follow the owner's volume events.
+func notifySharedItemMembers(q querier, volumeID, linkID string) error {
+	return notifyShareMembers(q, `s.volume_id=? AND s.link_id=? AND s.type<>1`, volumeID, linkID)
+}
+
 // latestUserEvent is the newest core event ID of a user, as clients store it.
 func (s *Server) latestUserEvent(userID string) (string, error) {
 	var id int64
@@ -96,8 +115,8 @@ func (s *Server) latestUserEvent(userID string) (string, error) {
 // records a user event when it differs. Used space changes through uploads,
 // deletes, copies and restores, and account settings change the User object;
 // comparing here catches all of them without hooking every write.
-func (s *Server) checkUserChanged(userID string) error {
-	u, err := s.userJSON(userID)
+func (s *Server) checkUserChanged(q store.Q, userID string) error {
+	u, err := s.userJSON(q, userID)
 	if err != nil {
 		return err
 	}
@@ -111,10 +130,10 @@ func (s *Server) checkUserChanged(userID string) error {
 	// transaction takes the database's write lock and every poll would
 	// queue behind every write.
 	var seen string
-	if err := s.st.DB.QueryRow(`SELECT hash FROM user_snapshots WHERE user_id=?`, userID).Scan(&seen); err == nil && seen == hash {
+	if err := q.QueryRow(`SELECT hash FROM user_snapshots WHERE user_id=?`, userID).Scan(&seen); err == nil && seen == hash {
 		return nil
 	}
-	return s.st.TxContext(store.WithLocks(context.Background(), "user:"+userID), func(tx *sql.Tx) error {
+	return s.st.TxContext(store.WithLocks(context.WithoutCancel(q.Context()), "user:"+userID), func(tx *sql.Tx) error {
 		var old string
 		err := tx.QueryRow(`SELECT hash FROM user_snapshots WHERE user_id=?`, userID).Scan(&old)
 		if errors.Is(err, sql.ErrNoRows) {
@@ -133,7 +152,7 @@ func (s *Server) checkUserChanged(userID string) error {
 }
 
 func (s *Server) coreLatestEvent(c *ctx) (J, error) {
-	if err := s.checkUserChanged(c.userID); err != nil {
+	if err := s.checkUserChanged(c.db(), c.userID); err != nil {
 		return nil, err
 	}
 	id, err := s.latestUserEvent(c.userID)
@@ -149,18 +168,18 @@ func (s *Server) coreEvents(c *ctx) (J, error) {
 		return nil, err
 	}
 	since, perr := strconv.ParseInt(strings.TrimSpace(c.r.PathValue("id")), 10, 64)
-	var newest int64
-	if err := s.st.DB.QueryRow(`SELECT COALESCE(MAX(id),0) FROM user_events`).Scan(&newest); err != nil {
-		return nil, err
-	}
+	// The newest event of this user, not of the server: compared with the
+	// server-wide counter, a cursor would tell any user how much every
+	// other tenant is doing.
+	newest, _ := strconv.ParseInt(latest, 10, 64)
 	if perr != nil || since < 0 || since > newest {
 		// A cursor this server never issued: the client reloads everything.
 		return J{"EventID": latest, "More": 0, "Refresh": refreshAll}, nil
 	}
-	if err := s.checkUserChanged(c.userID); err != nil {
+	if err := s.checkUserChanged(c.db(), c.userID); err != nil {
 		return nil, err
 	}
-	rows, err := s.st.DB.Query(`SELECT id, kind, target FROM user_events WHERE user_id=? AND id>? ORDER BY id LIMIT ?`,
+	rows, err := c.db().Query(`SELECT id, kind, target FROM user_events WHERE user_id=? AND id>? ORDER BY id LIMIT ?`,
 		c.userID, since, coreEventsPage+1)
 	if err != nil {
 		return nil, err
@@ -195,9 +214,16 @@ func (s *Server) coreEvents(c *ctx) (J, error) {
 		return nil, err
 	}
 	rows.Close()
+	// Retention deleted events after this cursor (retention.go): reload
+	// everything. Read after the page, so a deletion meanwhile is noticed.
+	if floor, err := eventFloor(s.st.DB, coreSyncLog.prefix, c.userID); err != nil {
+		return nil, err
+	} else if since < floor {
+		return J{"EventID": latest, "More": 0, "Refresh": refreshAll}, nil
+	}
 	res := J{"EventID": strconv.FormatInt(last, 10), "More": more, "Refresh": 0}
 	if kinds[userEventUser] {
-		u, err := s.userJSON(c.userID)
+		u, err := s.userJSON(c.db(), c.userID)
 		if err != nil {
 			return nil, err
 		}
@@ -207,7 +233,7 @@ func (s *Server) coreEvents(c *ctx) (J, error) {
 		res["ProductUsedSpace"] = u["ProductUsedSpace"]
 	}
 	if kinds[userEventOrg] && s.planEnabled() {
-		o, err := s.organizationJSON(c.userID)
+		o, err := s.organizationJSON(c.db(), c.userID)
 		if err != nil {
 			return nil, err
 		}
@@ -229,7 +255,7 @@ func (s *Server) coreEvents(c *ctx) (J, error) {
 		}
 	}
 	if len(calTargets) > 0 {
-		if err := s.calendarCoreEvents(s.st.DB, c.userID, calTargets, res); err != nil {
+		if err := s.calendarCoreEvents(c.db(), c.userID, calTargets, res); err != nil {
 			return nil, err
 		}
 	}

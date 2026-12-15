@@ -73,7 +73,7 @@ func TestMailOutboxRetries(t *testing.T) {
 	}
 	var state, attempts int
 	var body string
-	if err := st.DB.QueryRow(`SELECT state, attempts, body FROM mail_outbox WHERE id=?`, id).Scan(&state, &attempts, &body); err != nil {
+	if err := st.SystemQ("test").QueryRow(`SELECT state, attempts, body FROM mail_outbox WHERE id=?`, id).Scan(&state, &attempts, &body); err != nil {
 		t.Fatal(err)
 	}
 	if state != 1 || attempts != 3 || body != "" {
@@ -83,13 +83,14 @@ func TestMailOutboxRetries(t *testing.T) {
 	advance(8 * 24 * time.Hour)
 	run(0)
 	var n int
-	st.DB.QueryRow(`SELECT COUNT(*) FROM mail_outbox`).Scan(&n)
+	st.SystemQ("test").QueryRow(`SELECT COUNT(*) FROM mail_outbox`).Scan(&n)
 	if n != 0 {
 		t.Fatalf("rows left: %d", n)
 	}
 }
 
-// A message that keeps failing is given up, and its text erased.
+// A message that keeps failing is given up. Its text is kept, for the
+// operator to send it again (mail_admin.go), until the row goes after mailKeep.
 func TestMailOutboxGivesUp(t *testing.T) {
 	now := time.Unix(2_000_000_000, 0)
 	var mu sync.Mutex
@@ -110,10 +111,10 @@ func TestMailOutboxGivesUp(t *testing.T) {
 	}
 	var state, attempts int
 	var body, lastErr string
-	if err := st.DB.QueryRow(`SELECT state, attempts, body, last_error FROM mail_outbox WHERE id=?`, id).Scan(&state, &attempts, &body, &lastErr); err != nil {
+	if err := st.SystemQ("test").QueryRow(`SELECT state, attempts, body, last_error FROM mail_outbox WHERE id=?`, id).Scan(&state, &attempts, &body, &lastErr); err != nil {
 		t.Fatal(err)
 	}
-	if tries, _ := m.counts(); state != 2 || attempts != 6 || tries != 6 || body != "" || lastErr == "" {
+	if tries, _ := m.counts(); state != 2 || attempts != 6 || tries != 6 || body != "secret link" || lastErr == "" {
 		t.Fatalf("state %d, attempts %d, tries %d, body %q, error %q", state, attempts, tries, body, lastErr)
 	}
 }

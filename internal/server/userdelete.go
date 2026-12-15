@@ -1,9 +1,11 @@
 package server
 
 import (
+	"context"
 	"database/sql"
 	"errors"
 	"fmt"
+	"net/http"
 	"sort"
 	"strings"
 	"time"
@@ -29,7 +31,7 @@ func DeleteUser(st *store.Store, userName string) error {
 		}
 		return err
 	}
-	return st.Tx(func(tx *sql.Tx) error { return deleteAccountTx(tx, userID) })
+	return st.TxContext(store.System(context.Background(), "operator: delete an account"), func(tx *sql.Tx) error { return deleteAccountTx(tx, userID) })
 }
 
 // errInOrganization refuses to delete a user who shares an organization with
@@ -41,6 +43,9 @@ var errInOrganization = errors.New("the user is in an organization with other us
 // only member); that organization is deleted with it. An account that
 // shares its organization with other users is refused.
 func deleteAccountTx(tx *sql.Tx, userID string) error {
+	if err := refuseIfUserHeld(tx, userID); err != nil { // org_holds.go
+		return err
+	}
 	var orgID, memberID string
 	err := tx.QueryRow(`SELECT org_id, id FROM org_members WHERE user_id=?`, userID).Scan(&orgID, &memberID)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
@@ -82,6 +87,16 @@ func deleteAccountTx(tx *sql.Tx, userID string) error {
 // everything those accounts own, and its pending invitations. It is the
 // operator's way to close an organization (admin.go).
 func deleteOrganizationTx(tx *sql.Tx, orgID string) error {
+	// Checked first: once its members are gone, a hold on the organization
+	// no longer reaches their accounts (refuseIfUserHeld).
+	var holds int
+	if err := tx.QueryRow(`SELECT COUNT(*) FROM legal_holds WHERE org_id=? AND released=0`, orgID).Scan(&holds); err != nil {
+		return err
+	}
+	if holds > 0 {
+		return errf(http.StatusUnprocessableEntity, codeNotAllowed,
+			"This organization is under a legal hold and cannot be deleted until its administrators release it")
+	}
 	rows, err := tx.Query(`SELECT user_id FROM org_members WHERE org_id=? AND user_id IS NOT NULL`, orgID)
 	if err != nil {
 		return err
@@ -207,7 +222,8 @@ var userColumns = map[string]string{
 	"members.user_id": "user", "invitations.invitee_user_id": "user", "org_join_tokens.user_id": "user", "doc_comments.author_user_id": "user",
 	"activity_settings.user_id": "user", "favorites.user_id": "user", "auth_devices.user_id": "user", "sso_logins.user_id": "user",
 	"nextcloud_migrations.user_id": "user", "chat_recovery.user_id": "user", "sso_subjects.user_id": "user",
-	"calendars.owner_user_id": "user", "calendar_members.user_id": "user", "calendar_user_settings.user_id": "user",
+	"calendar_holiday_offers.user_id": "user",
+	"calendars.owner_user_id":         "user", "calendar_members.user_id": "user", "calendar_user_settings.user_id": "user",
 	"calendar_members.address_id": "address", "calendar_invitations.invitee_user_id": "user",
 	"calendar_invitations.invitee_address_id": "address", "calendar_invitations.inviter_address_id": "address",
 
@@ -226,7 +242,8 @@ var userColumns = map[string]string{
 	"share_url_emails.share_url_id": "shareurl", "share_url_codes.share_url_id": "shareurl", "share_url_grants.share_url_id": "shareurl",
 
 	"address_keys.address_id": "address", "address_settings.address_id": "address", "kt_verified_epochs.address_id": "address",
-	"members.address_id": "address", "invitations.invitee_address_id": "address", "bookmarks.address_id": "address",
+	"signed_key_lists.address_id": "address",
+	"members.address_id":          "address", "invitations.invitee_address_id": "address", "bookmarks.address_id": "address",
 
 	"inactive_address_keys.key_id": "key", "recovery_secrets.key_id": "key", "mnemonic_keys.key_id": "key",
 
@@ -243,6 +260,9 @@ var userColumns = map[string]string{
 // of the deleted account's (or hold ids that are not the account's to delete).
 var userColumnsIgnored = map[string]bool{
 	"org_members.user_id": true, // refused below
+	// A hold on the account refuses the delete (org_holds.go); the hold
+	// itself stays in the organization's list.
+	"legal_holds.member_user_id": true,
 	// Rows of auth_devices go by user_id.
 	"auth_devices.activation_address_id": true, "auth_devices.session_uid": true,
 	"sso_logins.guest_uid": true, // an unfinished sign-in, gone within the hour
@@ -254,7 +274,9 @@ var userColumnsIgnored = map[string]bool{
 	// Emptied with their calendar by deleteUserCalendars; an attendee's
 	// copy lives in the attendee's own calendar.
 	"calendar_events.uid": true, "calendar_events.address_id": true, "org_member_keys.key_id": true,
-	"bookmarks.address_key_id": true, "shares.address_id": true, "shares.address_key_id": true,
+	// A calendar key's ID, emptied with the calendar.
+	"calendar_subscriptions.key_id": true,
+	"bookmarks.address_key_id":      true, "shares.address_id": true, "shares.address_key_id": true,
 	"shares.link_id": true, "devices.link_id": true, "events.link_id": true, "activity.link_id": true, "revisions.link_id": true,
 	"recently_accessed.link_id": true, "favorites.link_id": true, "search_extracts.link_id": true, "search_issues.link_id": true,
 	"search_leases.link_id": true, "doc_commits.link_id": true, "doc_updates.link_id": true,
@@ -265,6 +287,9 @@ var userColumnsIgnored = map[string]bool{
 }
 
 func deleteUserTx(tx *sql.Tx, userID string) error {
+	if err := refuseIfUserHeld(tx, userID); err != nil {
+		return err
+	}
 	var orgs int
 	if err := tx.QueryRow(`SELECT COUNT(*) FROM org_members WHERE user_id=?`, userID).Scan(&orgs); err != nil {
 		return err

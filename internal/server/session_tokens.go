@@ -107,6 +107,9 @@ const (
 	refreshExpired  refreshResult = "expired"
 	refreshIdle     refreshResult = "idle"
 	refreshUnknown  refreshResult = "unknown_session"
+	// The account may no longer hold a session: the session is ended.
+	refreshSuspended refreshResult = "suspended"
+	refreshDisabled  refreshResult = "disabled"
 )
 
 // rotateSession refreshes a session of the given table (sessions or
@@ -140,14 +143,37 @@ func (s *Server) rotateSession(ctx context.Context, table, uid, presented string
 			res = refreshInvalid
 			return nil
 		}
+		// A suspended account or a disabled member keeps no session.
+		if table == "sessions" {
+			var userID string
+			if err := tx.QueryRowContext(ctx, `SELECT user_id FROM sessions WHERE uid=?`, uid).Scan(&userID); err != nil {
+				return err
+			}
+			switch err := signInRefusal(tx, userID); {
+			case err == nil:
+			case errors.Is(err, errSuspended):
+				res = refreshSuspended
+				return nil
+			case errors.Is(err, errMemberDisabled):
+				res = refreshDisabled
+				return nil
+			default:
+				return err
+			}
+		}
 		// Lifetimes: refreshing cannot keep a session alive past its
 		// absolute lifetime (security review, finding 7), nor revive one
-		// that has not been used for the idle timeout.
-		if time.Unix(created, 0).Add(s.sessionMaxAge()).Before(now) {
+		// that has not been used for the idle timeout. An organization can
+		// shorten both (org_sessions.go).
+		maxAge, idle, lastSeen, err := s.refreshLimits(ctx, tx, table, uid)
+		if err != nil {
+			return err
+		}
+		if time.Unix(created, 0).Add(maxAge).Before(now) {
 			res = refreshExpired
 			return nil
 		}
-		if time.Unix(max(created, rotatedAt), 0).Add(s.sessionIdle()).Before(now) {
+		if time.Unix(max(created, rotatedAt, lastSeen), 0).Add(idle).Before(now) {
 			res = refreshIdle
 			return nil
 		}
@@ -195,9 +221,19 @@ func (s *Server) refreshFailed(c *ctx, table, uid string, res refreshResult) err
 	ctx := c.Context()
 	s.m.refreshes.With(string(res)).Inc()
 	switch res {
+	case refreshSuspended, refreshDisabled:
+		// The forks made from the session end with it.
+		s.m.sessionsEnded.With(string(res)).Inc()
+		if err := s.endSession(c, uid, true); err != nil {
+			return err
+		}
+		if res == refreshSuspended {
+			return errSuspended
+		}
+		return errMemberDisabled
 	case refreshExpired, refreshIdle, refreshReused:
 		if table == "guest_sessions" {
-			if _, err := s.st.DB.ExecContext(ctx, `DELETE FROM guest_sessions WHERE uid=?`, uid); err != nil {
+			if _, err := c.db().ExecContext(ctx, `DELETE FROM guest_sessions WHERE uid=?`, uid); err != nil {
 				return err
 			}
 			break

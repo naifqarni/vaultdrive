@@ -63,11 +63,6 @@ func (s *Server) compatAccountRoutes() {
 	s.handle("PUT /core/v4/features/RatingIOSDrive/value", true, func(c *ctx) (J, error) {
 		return J{"Feature": featureJSON("RatingIOSDrive")}, nil
 	})
-	// Android reads one signed key list at an epoch. Key transparency is not
-	// run here, so there is no list, as with the plural route.
-	s.handle("GET /core/v4/keys/signedkeylist", true, func(c *ctx) (J, error) {
-		return J{"SignedKeyList": J{"Data": nil, "Signature": nil, "MinEpochID": nil, "MaxEpochID": nil, "ExpectedMinEpochID": nil}}, nil
-	})
 	// The StoreKit account token of the iOS payment screens: a stable UUID
 	// per user that reveals nothing about the user ID.
 	s.handle("GET /auth/v4/sessions/uuid", true, func(c *ctx) (J, error) {
@@ -170,7 +165,7 @@ func (s *Server) legacyTrash(c *ctx) (J, error) {
 	if err != nil {
 		return nil, err
 	}
-	email, err := s.ownerEmail(a.volumeID)
+	email, err := s.ownerEmail(c.db(), a.volumeID)
 	if err != nil {
 		return nil, err
 	}
@@ -185,14 +180,14 @@ func (s *Server) legacyTrash(c *ctx) (J, error) {
 				if x.parent && (x.id == "" || parents[x.id] != nil) {
 					continue
 				}
-				l, err := getLink(s.st.DB, a.volumeID, x.id)
+				l, err := getLink(c.db(), a.volumeID, x.id)
 				if errors.Is(err, errNotFound) {
 					continue
 				}
 				if err != nil {
 					return nil, err
 				}
-				j, err := s.legacyLinkJSON(s.st.DB, a, l, email)
+				j, err := s.legacyLinkJSON(c.db(), a, l, email)
 				if err != nil {
 					return nil, err
 				}

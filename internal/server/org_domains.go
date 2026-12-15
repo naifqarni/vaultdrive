@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"crypto/tls"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -60,8 +61,85 @@ var orgHostLabels = map[string]bool{
 	"drive": true, "account": true, "docs": true, "docs-rts": true, "docs-editor": true,
 	"sheets": true, "photos": true, "calendar": true, "mail": true, "contacts": true,
 	"pass": true, "vpn": true, "wallet": true, "lumo": true,
-	"drive-api": true, "account-api": true, "docs-api": true,
+	"drive-api": true, "account-api": true, "docs-api": true, "calendar-api": true,
 	"office": true, // the office editor, web/office
+}
+
+// customerHosts are the app hosts an organization's base domain needs in
+// DNS and a certificate for: the ones the web stack serves (deploy/web).
+var customerHosts = []string{"drive", "account", "calendar", "docs", "docs-editor", "docs-rts", "office",
+	"drive-api", "account-api", "calendar-api", "docs-api"}
+
+// certTimeout bounds the certificate check of one domain's hosts.
+const certTimeout = 5 * time.Second
+
+// certExpiry dials host:443 and returns when its certificate expires. The
+// certificate must be valid for host from the system's roots.
+func certExpiry(ctx context.Context, host string) (time.Time, error) {
+	d := &tls.Dialer{Config: &tls.Config{ServerName: host, MinVersion: tls.VersionTLS12}}
+	conn, err := d.DialContext(ctx, "tcp", net.JoinHostPort(host, "443"))
+	if err != nil {
+		var v *tls.CertificateVerificationError
+		if errors.As(err, &v) {
+			return time.Time{}, errors.New("its certificate is not valid for it")
+		}
+		return time.Time{}, errors.New("it does not answer over HTTPS")
+	}
+	defer conn.Close()
+	certs := conn.(*tls.Conn).ConnectionState().PeerCertificates
+	if len(certs) == 0 {
+		return time.Time{}, errors.New("it sent no certificate")
+	}
+	return certs[0].NotAfter, nil
+}
+
+// certStatus checks the certificates of a verified domain's hosts at once.
+// State is "valid" when every host has one, "missing" when some do not.
+func (s *Server) certStatus(ctx context.Context, base string) J {
+	check := s.cfg.CertCheck
+	if check == nil {
+		check = certExpiry
+	}
+	ctx, cancel := context.WithTimeout(ctx, certTimeout)
+	defer cancel()
+	type result struct {
+		host string
+		exp  time.Time
+		err  error
+	}
+	out := make([]result, len(customerHosts))
+	var wg sync.WaitGroup
+	for i, l := range customerHosts {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			h := l + "." + base
+			exp, err := check(ctx, h)
+			out[i] = result{h, exp, err}
+		}()
+	}
+	wg.Wait()
+	missing, problems := []string{}, []string{}
+	var first time.Time
+	for _, r := range out {
+		if r.err != nil {
+			missing = append(missing, r.host)
+			problems = append(problems, r.host+": "+r.err.Error())
+			continue
+		}
+		if first.IsZero() || r.exp.Before(first) {
+			first = r.exp
+		}
+	}
+	state := "valid"
+	if len(missing) > 0 {
+		state = "missing"
+	}
+	res := J{"State": state, "Missing": missing, "Problems": problems, "Expires": int64(0)}
+	if !first.IsZero() {
+		res["Expires"] = first.Unix()
+	}
+	return res
 }
 
 // orgHostCache is this node's copy of the verified domains, so that
@@ -183,26 +261,16 @@ func (s *Server) mayUseHost(r *http.Request, userID string) (bool, error) {
 }
 
 // loginHostRefusal decides what POST /auth/v4/info answers for an account
-// that may not sign in on this host: a pointer to its own organization's
-// sign-in page when it has a custom domain of its own (err), or else the
-// same answer as for an unknown name (hide).
+// that may not sign in on this host: the same answer as for an unknown name
+// (hide). It used to point the account to its own organization's sign-in
+// page, which told anyone who typed an address on this host that it is an
+// account of another organization, and which one (docs/isolation.md).
 func (s *Server) loginHostRefusal(c *ctx, userID string) (hide bool, err error) {
 	ok, err := s.mayUseHost(c.r, userID)
 	if err != nil || ok {
 		return false, err
 	}
-	var domain string
-	err = s.st.DB.QueryRowContext(c.Context(), `SELECT d.domain FROM org_domains d JOIN users u ON u.tenant_id=d.org_id
-		WHERE u.id=? AND d.verified=1`, userID).Scan(&domain)
-	if errors.Is(err, sql.ErrNoRows) {
-		return true, nil
-	}
-	if err != nil {
-		return false, err
-	}
-	u := c.orgScheme() + "://account." + domain
-	return false, &apiError{Status: http.StatusUnprocessableEntity, Code: codeNotAllowed,
-		Message: "This account belongs to another organization. Sign in at " + u, Details: J{"RedirectURL": u + "/"}}
+	return true, nil
 }
 
 // ssoProviderOnHost is the identity provider a sign-in on this request's
@@ -212,7 +280,7 @@ func (s *Server) loginHostRefusal(c *ctx, userID string) (hide bool, err error) 
 func (s *Server) ssoProviderOnHost(c *ctx, email string) (ssoProvider, bool, error) {
 	org, onOrgHost := s.hostOrg(c.r)
 	if onOrgHost {
-		p, err := scanSSOProvider(s.st.DB.QueryRowContext(c.Context(), `SELECT `+ssoProviderColumns+` FROM sso_providers WHERE org_id=? AND enabled=1`, org))
+		p, err := scanSSOProvider(c.db().QueryRowContext(c.Context(), `SELECT `+ssoProviderColumns+` FROM sso_providers WHERE org_id=? AND enabled=1`, org))
 		if err == nil {
 			return p, true, nil
 		}
@@ -220,9 +288,21 @@ func (s *Server) ssoProviderOnHost(c *ctx, email string) (ssoProvider, bool, err
 			return p, false, err
 		}
 	}
-	p, ok, err := ssoProviderFor(s.st.DB, email)
+	p, ok, err := ssoProviderFor(c.db(), email)
 	if ok && onOrgHost && p.orgID != org {
 		return ssoProvider{}, false, nil
+	}
+	// An organization with its own web address signs in there only: its
+	// email domain may be a public one (gmail.com) that must not send every
+	// such address on the server's main host to its provider.
+	if ok && !onOrgHost {
+		var n int
+		if err := c.db().QueryRowContext(c.Context(), `SELECT COUNT(*) FROM org_domains WHERE org_id=? AND verified=1`, p.orgID).Scan(&n); err != nil {
+			return ssoProvider{}, false, err
+		}
+		if n > 0 {
+			return ssoProvider{}, false, nil
+		}
 	}
 	return p, ok, err
 }
@@ -289,9 +369,33 @@ func reservedSubdomain(label string) bool {
 	return false
 }
 
-// customerParent is the domain customers' subdomains go under: the server's
-// own app domain (example.com for drive.example.com), or "" when it has none.
-func (s *Server) customerParent() string { return ownParent(s.ownHost()) }
+// customerParent is the domain customers' web addresses go under:
+// Config.CustomerDomain, or else the server's own app domain (example.com
+// for drive.example.com), or "" when it has none.
+func (s *Server) customerParent() string {
+	if d := strings.Trim(strings.ToLower(strings.TrimSpace(s.cfg.CustomerDomain)), "."); d != "" {
+		return d
+	}
+	return ownParent(s.ownHost())
+}
+
+// plainNetErr says in words what went wrong reaching a host, without the
+// resolver's or the dialer's internals.
+func plainNetErr(err error) string {
+	var dns *net.DNSError
+	var op *net.OpError
+	switch {
+	case errors.As(err, &dns) && dns.IsNotFound:
+		return "no DNS record for it"
+	case errors.As(err, &dns) && dns.IsTimeout, errors.Is(err, context.DeadlineExceeded):
+		return "the lookup timed out"
+	case errors.As(err, &dns):
+		return "the DNS lookup failed"
+	case errors.As(err, &op):
+		return "it does not answer"
+	}
+	return err.Error()
+}
 
 // ownParent is the domain the server's app hosts share: own without its
 // first label, when it has three labels or more (see appURLFrom).
@@ -347,7 +451,7 @@ func (s *Server) checkOrgDomain(ctx context.Context, base string) error {
 	res := s.resolver()
 	want, err := lookupAddrs(ctx, res, own)
 	if err != nil {
-		return fmt.Errorf("this server's own host %s does not resolve: %w", own, err)
+		return fmt.Errorf("this server's own host %s does not resolve: %s", own, plainNetErr(err))
 	}
 	for _, app := range []string{"drive", "account"} {
 		host := app + "." + base
@@ -356,7 +460,7 @@ func (s *Server) checkOrgDomain(ctx context.Context, base string) error {
 		}
 		got, err := lookupAddrs(ctx, res, host)
 		if err != nil {
-			return fmt.Errorf("%s does not resolve: %w", host, err)
+			return fmt.Errorf("%s does not resolve yet: %s", host, plainNetErr(err))
 		}
 		for _, a := range got {
 			if !slices.Contains(want, a) {
@@ -434,11 +538,41 @@ func (s *Server) tlsHostAllowed(ctx context.Context, host string) (bool, error) 
 
 // ---- The operator's admin panel (admin.go) ----
 
-func (a *adminAPI) domainRoutes(mux *http.ServeMux) {
+func (a *adminAPI) domainRoutes(mux *adminMux) {
 	a.handle(mux, "GET /api/organizations/{id}/domain", a.orgDomain)
 	a.handle(mux, "PUT /api/organizations/{id}/domain", a.setOrgDomain)
 	a.handle(mux, "DELETE /api/organizations/{id}/domain", a.deleteOrgDomain)
 	a.handle(mux, "POST /api/organizations/{id}/domain/check", a.checkOrgDomain)
+	a.handle(mux, "GET /api/domains", a.listDomains)
+}
+
+// listDomains lists every organization's domain and the hosts it needs a
+// certificate for, for the script that issues them
+// (deploy/proxy/customer-certs.sh).
+func (a *adminAPI) listDomains(r *http.Request) (any, error) {
+	rows, err := a.s.st.DB.QueryContext(r.Context(), `SELECT d.org_id, COALESCE(o.name,''), d.domain, d.verified FROM org_domains d
+		JOIN organizations o ON o.id=d.org_id ORDER BY d.domain`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	list := []J{}
+	for rows.Next() {
+		var id, name, d string
+		var verified bool
+		if err := rows.Scan(&id, &name, &d, &verified); err != nil {
+			return nil, err
+		}
+		hosts := []string{}
+		for _, l := range customerHosts {
+			hosts = append(hosts, l+"."+d)
+		}
+		list = append(list, J{"OrganizationID": id, "Organization": name, "Domain": d, "Verified": verified, "Hosts": hosts})
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return J{"Domains": list}, nil
 }
 
 // orgDomain shows an organization's custom domain and what the customer
@@ -452,7 +586,7 @@ func (a *adminAPI) orgDomain(r *http.Request) (any, error) {
 	if found == 0 {
 		return nil, adminErr(http.StatusNotFound, "No such organization")
 	}
-	out := J{"Domain": nil, "Target": a.s.ownHost()}
+	out := J{"Domain": nil, "Target": a.s.ownHost(), "CustomerParent": a.s.customerParent()}
 	var d string
 	var verified bool
 	var checked, created int64
@@ -470,12 +604,21 @@ func (a *adminAPI) orgDomain(r *http.Request) (any, error) {
 		scheme = "https"
 	}
 	hosts := []string{}
-	for _, l := range []string{"drive", "account", "docs", "docs-rts"} {
+	for _, l := range customerHosts {
 		hosts = append(hosts, l+"."+d)
 	}
-	out["Domain"] = J{"Domain": d, "Verified": verified, "CheckTime": checked, "CheckError": checkErr, "CreateTime": created,
-		"Hosts": hosts, "SignInURL": scheme + "://account." + d + "/",
-		"SSOCallbackURL": ssoRedirectURI(scheme + "://account." + d)}
+	parent := a.s.customerParent()
+	dom := J{"Domain": d, "Verified": verified, "CheckTime": checked, "CheckError": checkErr, "CreateTime": created,
+		"Hosts": hosts, "SignInURL": scheme + "://account." + d + "/", "DriveURL": scheme + "://drive." + d + "/",
+		"SSOCallbackURL": ssoRedirectURI(scheme + "://account." + d),
+		// Ours: a name under the server's own domain, which our DNS and
+		// certificates cover; otherwise the customer's own domain.
+		"Ours": parent != "" && strings.HasSuffix(d, "."+parent), "Certificate": nil}
+	if verified && r.URL.Query().Get("certificate") != "0" {
+		dom["Certificate"] = a.s.certStatus(r.Context(), d)
+	}
+	out["Domain"] = dom
+	out["CustomerParent"] = parent
 	return out, nil
 }
 
@@ -487,23 +630,45 @@ func (a *adminAPI) setOrgDomain(r *http.Request) (any, error) {
 	if err := json.NewDecoder(http.MaxBytesReader(nil, r.Body, 4096)).Decode(&req); err != nil {
 		return nil, adminErr(http.StatusBadRequest, "Invalid request")
 	}
-	domain := strings.TrimSuffix(strings.ToLower(strings.TrimSpace(req.Domain)), ".")
+	domain, err := a.assignOrgDomain(r.Context(), id, req.Domain)
+	if err != nil {
+		return nil, err
+	}
+	a.record(r, id, "operator.org_domain", "organization="+id+",domain="+domain)
+	return a.orgDomain(r)
+}
+
+// normOrgDomain checks a domain the operator gives an organization and
+// returns it in its plain form.
+func (a *adminAPI) normOrgDomain(raw string) (string, error) {
+	domain := strings.TrimSuffix(strings.ToLower(strings.TrimSpace(raw)), ".")
 	if !validBaseDomain(domain) {
-		return nil, adminErr(http.StatusBadRequest, "Domain must be a domain name such as acme.com or acme.example.com, without drive. or https://")
+		return "", adminErr(http.StatusBadRequest, "Domain must be a domain name such as acme.com or acme.example.com, without drive. or https://")
 	}
 	if own := a.s.ownHost(); own != "" {
 		if domain == own || strings.HasSuffix(own, "."+domain) || a.s.isOwnHost(domain) {
-			return nil, adminErr(http.StatusBadRequest, "That domain is the server's own; give the organization a domain of its own, or a subdomain such as acme."+orDefault(ownParent(own), own))
+			return "", adminErr(http.StatusBadRequest, "That domain is the server's own; give the organization a domain of its own, or a subdomain such as acme."+orDefault(ownParent(own), own))
 		}
 		// A customer's subdomain of ours, such as acme.example.com: not a
 		// name the server or its neighbours use.
-		if parent := ownParent(own); parent != "" {
-			if label, rest, _ := strings.Cut(domain, "."); rest == parent && reservedSubdomain(label) {
-				return nil, adminErr(http.StatusBadRequest, label+"."+parent+" is reserved; choose another name for the organization")
+		for _, parent := range []string{ownParent(own), a.s.customerParent()} {
+			if label, rest, _ := strings.Cut(domain, "."); parent != "" && rest == parent && reservedSubdomain(label) {
+				return "", adminErr(http.StatusBadRequest, label+"."+parent+" is reserved; choose another name for the organization")
 			}
 		}
 	}
-	err := a.s.st.TxContext(r.Context(), func(tx *sql.Tx) error {
+	return domain, nil
+}
+
+// assignOrgDomain sets an organization's domain. A new domain starts
+// unverified; a name under the server's own domain (customerParent), which
+// our DNS already covers, is checked at once, so it works right away.
+func (a *adminAPI) assignOrgDomain(ctx context.Context, id, raw string) (string, error) {
+	domain, err := a.normOrgDomain(raw)
+	if err != nil {
+		return "", err
+	}
+	err = a.s.st.TxContext(ctx, func(tx *sql.Tx) error {
 		var found int
 		if err := tx.QueryRow(`SELECT COUNT(*) FROM organizations WHERE id=?`, id).Scan(&found); err != nil {
 			return err
@@ -542,11 +707,15 @@ func (a *adminAPI) setOrgDomain(r *http.Request) (any, error) {
 		return err
 	})
 	if err != nil {
-		return nil, err
+		return "", err
 	}
-	a.s.reloadOrgHosts(r.Context())
-	a.record(r, id, "operator.org_domain", "organization="+id+",domain="+domain)
-	return a.orgDomain(r)
+	a.s.reloadOrgHosts(ctx)
+	if parent := a.s.customerParent(); parent != "" && strings.HasSuffix(domain, "."+parent) {
+		if _, _, _, err := a.s.verifyOrgDomain(ctx, id); err != nil {
+			return "", err
+		}
+	}
+	return domain, nil
 }
 
 func orDefault(s, def string) string {

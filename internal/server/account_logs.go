@@ -5,12 +5,8 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
-	"log/slog"
 	"strconv"
 	"strings"
-
-	"github.com/naifqarni/vaultdrive/internal/obs"
-	"github.com/naifqarni/vaultdrive/internal/store"
 )
 
 // A user's own security log (Account app, "Security and privacy", "Session
@@ -124,12 +120,12 @@ func (s *Server) listAuthLogs(c *ctx) (J, error) {
 	where := `tenant_id=(SELECT tenant_id FROM users WHERE id=?) AND actor_user=? AND id>? AND action IN (` + marks + `)`
 	args := append([]any{c.userID, c.userID, since}, actions...)
 	var total int
-	if err := s.st.DB.QueryRowContext(c.Context(), `SELECT COUNT(*) FROM audit_events WHERE `+where, args...).Scan(&total); err != nil {
+	if err := c.db().QueryRowContext(c.Context(), `SELECT COUNT(*) FROM audit_events WHERE `+where, args...).Scan(&total); err != nil {
 		return nil, err
 	}
 	// A sign-in that went on to ask for the second factor shows as
 	// "awaiting 2FA"; the second factor is the sign-in's success.
-	rows, err := s.st.DB.QueryContext(c.Context(), `SELECT e.time, e.action, e.client_ip,
+	rows, err := c.db().QueryContext(c.Context(), `SELECT e.time, e.action, e.client_ip,
 		EXISTS(SELECT 1 FROM audit_events f WHERE f.actor_session=e.actor_session AND f.actor_session<>''
 			AND f.action IN ('auth.second_factor','auth.second_factor_failed'))
 		FROM audit_events e WHERE `+strings.ReplaceAll(where, "id>?", "e.id>?")+` ORDER BY e.time DESC, e.id DESC LIMIT ? OFFSET ?`,
@@ -171,7 +167,7 @@ func (s *Server) listAuthLogs(c *ctx) (J, error) {
 
 func (s *Server) clearAuthLogs(c *ctx) (J, error) {
 	var last int64
-	if err := s.st.DB.QueryRowContext(c.Context(), `SELECT COALESCE(MAX(id),0) FROM audit_events WHERE actor_user=?`, c.userID).Scan(&last); err != nil {
+	if err := c.db().QueryRowContext(c.Context(), `SELECT COALESCE(MAX(id),0) FROM audit_events WHERE actor_user=?`, c.userID).Scan(&last); err != nil {
 		return nil, err
 	}
 	if _, err := s.saveSetting(c.userID, authLogsClearedKey, last); err != nil {
@@ -185,13 +181,10 @@ func (s *Server) clearAuthLogs(c *ctx) (J, error) {
 func (s *Server) auditFailure(c *ctx, userID, action string) {
 	ctx := context.WithoutCancel(c.Context())
 	var tenant string
-	if err := s.st.DB.QueryRowContext(ctx, `SELECT tenant_id FROM users WHERE id=?`, userID).Scan(&tenant); err != nil {
+	if err := c.db().QueryRowContext(ctx, `SELECT tenant_id FROM users WHERE id=?`, userID).Scan(&tenant); err != nil {
 		return
 	}
-	if _, err := s.st.DB.ExecContext(ctx, `INSERT INTO audit_events(tenant_id,time,actor_user,actor_session,action,client_ip,request_id)
-		VALUES(?,?,?,?,?,?,?)`, tenant, store.Now(), userID, c.uid, action, s.clientIP(c.r), obs.RequestID(c.Context())); err != nil {
-		s.log.Error("audit: insert", "err", err, "action", action, slog.String("request_id", obs.RequestID(c.Context())))
-	}
+	s.appendAudit(ctx, auditRecord{tenant: tenant, user: userID, session: c.uid, action: action, ip: s.clientIP(c.r)})
 }
 
 // savedNumber reads one numeric value of the user's saved settings, 0 when

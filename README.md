@@ -1,4 +1,8 @@
-# vaultdrive
+# vaultdrive (FSS)
+
+The product's name in its apps is **FSS**, short for File Sharing System; vaultdrive stays the name of
+the repository, the server program and its settings (`VAULTDRIVE_*`). The brand assets are drawn by
+`e2e/scripts/brand.mjs`.
 
 A self-hosted, end-to-end encrypted drive server that speaks the API used by the open-source Proton Drive clients, so those clients can be pointed at a server you run yourself.
 
@@ -25,21 +29,21 @@ The inventory is one route list per client in `docs/inventory/<client>-api.txt`,
 
 | Client | Routes it calls | Implemented | Contract-tested | Refused on purpose |
 |---|---:|---:|---:|---:|
-| SDK and CLI | 211 | 204 (96%) | 187 (88%) | 2 |
-| Android | 202 | 201 (99%) | 188 (93%) | 12 |
-| Apple | 170 | 170 (100%) | 162 (95%) | 8 |
-| Calendar web | 63 | 56 (88%) | 48 (76%) | 8 |
+| SDK and CLI | 211 | 204 (96%) | 202 (95%) | 2 |
+| Android | 202 | 201 (99%) | 190 (94%) | 11 |
+| Apple | 170 | 170 (100%) | 163 (95%) | 7 |
+| Calendar web | 63 | 62 (98%) | 55 (87%) | 7 |
 | Docs | 35 | 34 (97%) | 34 (97%) | 0 |
-| Web | 291 | 291 (100%) | 282 (96%) | 9 |
+| Web | 299 | 299 (100%) | 291 (97%) | 8 |
 | Windows | 74 | 74 (100%) | 74 (100%) | 0 |
-| **All clients (distinct routes)** | 590 | 574 (97%) | 529 (89%) | 29 |
+| **All clients (distinct routes)** | 597 | 587 (98%) | 562 (94%) | 25 |
 
 **By feature area (all clients)**
 
 | Area | Routes | Implemented | Contract-tested | Refused on purpose |
 |---|---:|---:|---:|---:|
-| Account (login, keys, sessions) | 164 | 162 (98%) | 157 (95%) | 4 |
-| Calendar | 63 | 56 (88%) | 48 (76%) | 8 |
+| Account (login, keys, sessions) | 171 | 169 (98%) | 165 (96%) | 4 |
+| Calendar | 63 | 62 (98%) | 55 (87%) | 7 |
 | Computers (sync devices) | 5 | 5 (100%) | 5 (100%) | 0 |
 | Docs (documents, comments, real-time) | 32 | 32 (100%) | 32 (100%) | 0 |
 | Events | 5 | 5 (100%) | 5 (100%) | 0 |
@@ -47,13 +51,20 @@ The inventory is one route list per client in `docs/inventory/<client>-api.txt`,
 | Folders and links | 21 | 19 (90%) | 19 (90%) | 0 |
 | Organizations and multi-user | 72 | 72 (100%) | 72 (100%) | 0 |
 | Other | 18 | 18 (100%) | 18 (100%) | 0 |
-| Other services (payments, feature flags, telemetry, ...) | 58 | 58 (100%) | 43 (74%) | 15 |
+| Other services (payments, feature flags, telemetry, ...) | 58 | 58 (100%) | 46 (79%) | 12 |
 | Photos and albums | 29 | 29 (100%) | 28 (96%) | 1 |
-| Public links | 37 | 37 (100%) | 22 (59%) | 0 |
+| Public links | 37 | 37 (100%) | 37 (100%) | 0 |
 | Search | 6 | 6 (100%) | 6 (100%) | 0 |
 | Sharing with people | 23 | 23 (100%) | 23 (100%) | 0 |
 | Trash and delete | 14 | 14 (100%) | 14 (100%) | 0 |
 | Volumes and shares | 14 | 14 (100%) | 13 (92%) | 1 |
+
+**Server routes no client inventory lists**
+
+| Kind | Routes | Contract-tested | Refused on purpose |
+|---|---:|---:|---:|
+| Extensions on the client API (chat, activity, favorites, SCIM, SSO, ...) | 159 | 158 (99%) | 1 |
+| Operator console API (admin port) | 62 | 62 (100%) | 0 |
 <!-- coverage:end -->
 
 The full per-route list is in [docs/inventory/coverage.md](docs/inventory/coverage.md). What the columns mean:
@@ -63,7 +74,7 @@ The full per-route list is in [docs/inventory/coverage.md](docs/inventory/covera
 - **Refused on purpose**: the server answers with a deliberate error the clients already handle, such as payments, organization keys, single sign-on and volume restore. The routes and reasons are in [docs/inventory/refused.txt](docs/inventory/refused.txt). These can never be contract-tested, so an implemented route that is neither contract-tested nor refused on purpose is real remaining work.
 - Verified with a real client: not a column yet. The web apps are exercised by the browser tests in `e2e/`, which cover flows, not single routes.
 
-vaultdrive's own routes, which no Proton client calls, are not in these tables: the Activity feed (`/drive/v2/activity`, [docs/activity.md](docs/activity.md)), moving from Nextcloud (`/drive/v2/migration/nextcloud`, [docs/nextcloud-migration.md](docs/nextcloud-migration.md)), the office co-editing relay (`/drive/v2/office/ws` and `.../links/{linkID}/office/token`, [docs/office-relay.md](docs/office-relay.md)), watermark policies and view reports ([docs/watermark.md](docs/watermark.md)), Recent and Favorites of the Files page (`/drive/v2/recent`, `/drive/v2/favorites`, `internal/server/favorites.go`), email codes on public links ([docs/public-link-email-codes.md](docs/public-link-email-codes.md)), chat sign-in, the chat recovery key, starting a chat from Contacts and sharing Drive files in it (`/drive/v2/chat/session`, `/drive/v2/chat/recovery`, `/drive/v2/chat/people`, `/drive/v2/chat/recipients`, `/drive/v2/chat/shares`, [docs/chat.md](docs/chat.md)) and the operator admin API. They have contract tests all the same.
+vaultdrive's own routes, which no Proton client calls, are not in these tables: the Activity feed (`/drive/v2/activity`, [docs/activity.md](docs/activity.md)), moving from Nextcloud (`/drive/v2/migration/nextcloud`, [docs/nextcloud-migration.md](docs/nextcloud-migration.md)), the office co-editing relay (`/drive/v2/office/ws` and `.../links/{linkID}/office/token`, [docs/office-relay.md](docs/office-relay.md)), watermark policies and view reports ([docs/watermark.md](docs/watermark.md)), Recent and Favorites of the Files page (`/drive/v2/recent`, `/drive/v2/favorites`, `internal/server/favorites.go`), email codes on public links ([docs/public-link-email-codes.md](docs/public-link-email-codes.md)), handing over shares whose owner was suspended, disabled or removed (`/drive/v2/organization/orphaned-shares`, `/drive/v2/shares/{shareID}/members/{memberID}/succession`, [docs/share-succession.md](docs/share-succession.md)), the Conversations app's sign-in, its recovery key and who may reach whom in it (`/chat/v1/config`, `/chat/v1/session`, `/chat/v1/recovery`, `/chat/v1/reach`, [docs/chat.md](docs/chat.md)) and the operator admin API. They have contract tests all the same.
 
 
 ## Quality
@@ -71,6 +82,8 @@ vaultdrive's own routes, which no Proton client calls, are not in these tables: 
 [![CI](https://github.com/naifqarni/vaultdrive/actions/workflows/ci.yml/badge.svg)](https://github.com/naifqarni/vaultdrive/actions/workflows/ci.yml)
 
 Every pull request must pass `go vet`, `golangci-lint` (`.golangci.yml`), the race detector, the contract and behaviour tests, the fuzz seed corpus and a statement-coverage floor (now 78%; 79.3% measured). The full race run and longer fuzzing run nightly. [docs/quality.md](docs/quality.md) has the baseline numbers, the linters still to be tightened, complexity hotspots and an architecture review. Run the same checks locally with `make quality`.
+
+Releases are versioned (`CHANGELOG.md`), built reproducibly in GitHub Actions, signed with cosign, and ship with SLSA provenance and SBOMs; every pull request also runs govulncheck, Grype and an npm audit of the web apps, and an upgrade test from the previous release. [docs/releasing.md](docs/releasing.md) covers cutting a release, verifying one, and upgrading a deployment.
 
 ## Run it
 
@@ -96,13 +109,13 @@ docker compose up -d --build
 docker compose exec vaultdrive vaultdrive user add -name alice -email alice@example.com
 ```
 
-[docs/self-hosting.md](docs/self-hosting.md) covers every setting (flags, environment variables or a config file), accounts, the web apps, backups and upgrades (the database schema migrates itself, after a backup copy; see [docs/storage.md](docs/storage.md)). [docs/contacts-and-teams.md](docs/contacts-and-teams.md) explains how colleagues show up as contacts and how teams work. For the hosted service, [docs/guides/operator-guide.md](docs/guides/operator-guide.md) walks us through onboarding, suspending and offboarding a customer, deploys, backups and monitoring, and [docs/guides/customer-admin-guide.md](docs/guides/customer-admin-guide.md) is the guide we give a customer's administrators.
+[docs/self-hosting.md](docs/self-hosting.md) covers every setting (flags, environment variables or a config file), accounts, the web apps, backups and upgrades ([docs/backup-restore.md](docs/backup-restore.md) is the backup and restore runbook) (the database schema migrates itself, after a backup copy; see [docs/storage.md](docs/storage.md)). [docs/contacts-and-teams.md](docs/contacts-and-teams.md) explains how colleagues show up as contacts and how teams work. For the hosted service, [docs/guides/operator-guide.md](docs/guides/operator-guide.md) walks us through onboarding, suspending and offboarding a customer, deploys, backups and monitoring, and [docs/guides/customer-admin-guide.md](docs/guides/customer-admin-guide.md) is the guide we give a customer's administrators.
 
 ## Layout
 
 | Path | What it is |
 |---|---|
-| `cmd/vaultdrive` | The server binary and its `user add`, `backup` and `healthcheck` commands |
+| `cmd/vaultdrive` | The server binary and its `user add`, `backup`, `restore` and `healthcheck` commands |
 | `deploy/` | Docker Compose stack, Caddyfile and example config |
 | `internal/server` | HTTP API, by part: accounts and sessions (`core.go`, `account_*.go`), organizations (`organizations.go`, `members.go`, `org_*.go`), Drive (`drive.go`, `files.go`, `photos.go`), sharing (`sharing.go`, `public.go`), Docs (`docs*.go`), office co-editing (`office.go`), activity and audit (`activity*.go`, `audit.go`), email (`mail_outbox.go`, `notify.go`), the operator panel (`admin.go`) and monitoring (`monitor.go`) |
 | `internal/rts` | The Proton Docs real-time relay: protobuf framing, connection tokens, rooms |
@@ -113,4 +126,4 @@ docker compose exec vaultdrive vaultdrive user add -name alice -email alice@exam
 | `docs/` | Architecture, roadmap and the endpoint inventory |
 | `tools/` | Inventory extraction and the coverage report |
 
-See [docs/system-map.md](docs/system-map.md) for how the parts fit together and where the design is going, [docs/architecture.md](docs/architecture.md) for sessions, scale and the data layer, and [docs/roadmap.md](docs/roadmap.md) for the plan.
+See [docs/system-map.md](docs/system-map.md) for how the parts fit together and where the design is going, [docs/architecture.md](docs/architecture.md) for sessions, scale and the data layer, [docs/threat-model.md](docs/threat-model.md) for who the server protects people from and the known gaps (security changes add an RFC, [docs/rfcs](docs/rfcs/README.md)), and [docs/roadmap.md](docs/roadmap.md) for the plan.

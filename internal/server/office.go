@@ -31,6 +31,9 @@ func (s *Server) officeRoutes() {
 		s.officeSecret = secret
 	}
 	s.office = officerelay.NewHub()
+	if s.cfg.RealtimeRecheck > 0 {
+		s.office.RecheckInterval = s.cfg.RealtimeRecheck
+	}
 
 	s.handle("POST /drive/v2/volumes/{volumeID}/links/{linkID}/office/token", true, s.officeToken)
 	// The connection is authenticated by the token alone, like the Docs relay.
@@ -58,18 +61,20 @@ func (s *Server) officeToken(c *ctx) (J, error) {
 // officeRights is what a user may do with a file in the office editor right
 // now: open it (else an error), and change it.
 func (s *Server) officeRights(userID, volumeID, linkID string) (*link, bool, error) {
-	a, err := s.volumeAccess(userID, volumeID)
+	// The relay asks outside any request; the user's own access decides.
+	q := s.st.SystemQ("office editor: rights")
+	a, err := s.volumeAccessIn(q, userID, volumeID)
 	if err != nil {
 		return nil, false, err
 	}
-	l, err := a.link(s.st.DB, linkID, permRead)
+	l, err := a.link(q, linkID, permRead)
 	if err != nil {
 		return nil, false, err
 	}
 	if l.Type != 2 || l.State == stateDraft {
 		return nil, false, errNotFound
 	}
-	perms, err := a.perms(s.st.DB, l.ID)
+	perms, err := a.perms(q, l.ID)
 	if err != nil {
 		return nil, false, err
 	}
@@ -111,7 +116,7 @@ func (s *Server) officeRevision(volumeID, linkID, rev string) bool {
 		return false
 	}
 	var n int
-	err := s.st.DB.QueryRow(`SELECT COUNT(*) FROM revisions WHERE id=? AND volume_id=? AND link_id=? AND state<>0`, id, volumeID, linkID).Scan(&n)
+	err := s.st.SystemQ("office editor: checkpoint revision").QueryRow(`SELECT COUNT(*) FROM revisions WHERE id=? AND volume_id=? AND link_id=? AND state<>0`, id, volumeID, linkID).Scan(&n)
 	return err == nil && n == 1
 }
 

@@ -7,6 +7,7 @@
 #   drive.example.com        Drive, and the API for every client
 #   account.example.com      sign-in, sign-up, account settings
 #   calendar.example.com     Calendar
+#   verify.example.com       the email check the native apps open at sign-up
 #   docs.example.com         Docs
 #   docs-editor.example.com  the Docs editor, framed by Docs
 #   docs-rts.example.com     Docs' real-time relay (websocket)
@@ -24,14 +25,29 @@
 #
 # Organizations' custom domains get certificates on demand, once the server
 # says a host is one of a verified domain (the https:// site at the end).
+#
+# Installers (deploy/onprem, deploy/helm) adjust this file without editing it:
+#   VAULTDRIVE_UPSTREAM          the server's address (default vaultdrive:8080)
+#   VAULTDRIVE_SCHEME            https (default), or http behind a Kubernetes ingress that ends TLS
+#   /etc/caddy/global.d/*.caddy  extra global options, such as `auto_https off`
+#   /etc/caddy/tls.d/*.caddy     a tls directive for every named site: your own certificate
+#                                (`tls /certs/fullchain.pem /certs/privkey.pem`), an internal
+#                                CA (`tls internal`) or a private ACME server
+# With none of them set, it behaves as before: public ACME certificates for every host.
 {
+	import /etc/caddy/global.d/*.caddy
 	on_demand_tls {
-		ask http://vaultdrive:8080/internal/tls/ask
+		ask http://{$VAULTDRIVE_UPSTREAM:vaultdrive:8080}/internal/tls/ask
 	}
 }
 
+# The TLS policy of every named site; see above. Nothing by default (automatic ACME).
+(site_tls) {
+	import /etc/caddy/tls.d/*.caddy
+}
+
 (api) {
-	reverse_proxy vaultdrive:8080 {
+	reverse_proxy {$VAULTDRIVE_UPSTREAM:vaultdrive:8080} {
 		# Block uploads and downloads stream; do not buffer them.
 		flush_interval -1
 	}
@@ -92,7 +108,7 @@
 
 	# The API, for the web apps under /api and for the SDK, the CLI and the
 	# native apps at the root. Same list as deploy/Caddyfile.
-	@api path /api/* /internal-api/* /account/* /addresses /addresses/* /auth/* /calendar/* /challenge/* /contacts/* /core/* /data/* /docs/* /domains /domains/* /drive/* /feature/* /importer/* /keys/* /kt/* /logs/* /mail/* /members/* /oauth-token/* /payments/* /permissions/* /reports/* /scim/* /settings/* /storage/* /tests/* /users /users/* /v4/* /vpn/* /websockets /websockets/*
+	@api path /api/* /internal-api/* /account/* /addresses /addresses/* /auth/* /calendar/* /challenge/* /chat/* /contacts/* /core/* /data/* /docs/* /domains /domains/* /drive/* /feature/* /importer/* /keys/* /kt/* /logs/* /mail/* /members/* /oauth-token/* /payments/* /permissions/* /reports/* /scim/* /settings/* /storage/* /tests/* /users /users/* /v4/* /vpn/* /websockets /websockets/*
 
 	route {
 		handle @api {
@@ -130,7 +146,8 @@
 	}
 }
 
-drive.{$VAULTDRIVE_APPS_DOMAIN} {
+{$VAULTDRIVE_SCHEME:https}://drive.{$VAULTDRIVE_APPS_DOMAIN} {
+	import site_tls
 	import drive_site
 }
 
@@ -158,7 +175,8 @@ drive.{$VAULTDRIVE_APPS_DOMAIN} {
 	}
 }
 
-office.{$VAULTDRIVE_APPS_DOMAIN} {
+{$VAULTDRIVE_SCHEME:https}://office.{$VAULTDRIVE_APPS_DOMAIN} {
+	import site_tls
 	import office_site
 }
 
@@ -191,7 +209,27 @@ office.{$VAULTDRIVE_APPS_DOMAIN} {
 	}
 }
 
-account.{$VAULTDRIVE_APPS_DOMAIN} {
+# An organization's own Account address (account.acme.<domain>) whose
+# organization signs in through its identity provider: the sign-in page goes
+# straight to the provider, before the app loads. The server answers 204 where
+# there is no company sign-in, and the page is served as usual
+# (internal/server/sso.go, ssoOrgStart). /login?password=1, and a browser that
+# has used it (the vd-password cookie, web/scripts/org-signin.mjs), keep the
+# password page, for the organization's owner.
+(org_signin) {
+	@orgsignin {
+		method GET
+		path / /login
+		not query password=*
+		not header Cookie *vd-password=1*
+	}
+	forward_auth @orgsignin {$VAULTDRIVE_UPSTREAM:vaultdrive:8080} {
+		uri /api/auth/sso/org?direct=1
+	}
+}
+
+{$VAULTDRIVE_SCHEME:https}://account.{$VAULTDRIVE_APPS_DOMAIN} {
+	import site_tls
 	import account_site
 }
 
@@ -215,8 +253,68 @@ account.{$VAULTDRIVE_APPS_DOMAIN} {
 	}
 }
 
-calendar.{$VAULTDRIVE_APPS_DOMAIN} {
+{$VAULTDRIVE_SCHEME:https}://calendar.{$VAULTDRIVE_APPS_DOMAIN} {
+	import site_tls
 	import calendar_site
+}
+
+# The human verification page (Proton's "verify" app), which the native apps open in a web view
+# when sign-up answers 9001 (internal/server/email_verify.go). Outside a native app it posts the
+# verified "address:code" token to its parent window, whatever its origin, so no page may frame
+# it (frame-ancestors 'none'). Its host forwards only the two routes it calls, and it may load
+# and contact nothing but its own host. The start token and the address can be in its URL:
+# no referrer. deploy/verify_test.go checks that both Caddyfiles carry the same snippet.
+(verify_headers) {
+	header {
+		Content-Security-Policy "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:; connect-src 'self'; manifest-src 'self'; object-src 'none'; base-uri 'self'; form-action 'none'; frame-ancestors 'none'"
+		X-Frame-Options "DENY"
+		Referrer-Policy "no-referrer"
+		X-Content-Type-Options "nosniff"
+		Cross-Origin-Resource-Policy "same-origin"
+		Permissions-Policy "camera=(), microphone=(), geolocation=(), payment=(), publickey-credentials-get=()"
+		Cross-Origin-Opener-Policy "same-origin"
+	}
+	# The page's address can carry the start token and the address: not kept by caches.
+	# This overrides the no-cache set for every page; hashed assets keep their caching.
+	@verify_nostore not path /assets/*
+	header @verify_nostore Cache-Control "no-store"
+}
+
+(verify_site) {
+	encode zstd gzip
+	import caching
+	import verify_headers
+	@sendcode {
+		method POST
+		path /api/core/v4/users/code
+	}
+	@checkcode {
+		method PUT
+		path /api/core/v4/users/check
+	}
+	@otherapi path /api /api/* /internal-api /internal-api/*
+	route {
+		handle @sendcode {
+			import api
+		}
+		handle @checkcode {
+			import api
+		}
+		respond @otherapi 404
+		root * /srv/apps/verify
+		handle /assets/* {
+			file_server
+		}
+		handle {
+			try_files {path} /index.html
+			file_server
+		}
+	}
+}
+
+{$VAULTDRIVE_SCHEME:https}://verify.{$VAULTDRIVE_APPS_DOMAIN} {
+	import site_tls
+	import verify_site
 }
 
 (docs_site) {
@@ -227,7 +325,8 @@ calendar.{$VAULTDRIVE_APPS_DOMAIN} {
 	}
 }
 
-docs.{$VAULTDRIVE_APPS_DOMAIN} {
+{$VAULTDRIVE_SCHEME:https}://docs.{$VAULTDRIVE_APPS_DOMAIN} {
+	import site_tls
 	import docs_site
 }
 
@@ -239,20 +338,48 @@ docs.{$VAULTDRIVE_APPS_DOMAIN} {
 	}
 }
 
-docs-editor.{$VAULTDRIVE_APPS_DOMAIN} {
+{$VAULTDRIVE_SCHEME:https}://docs-editor.{$VAULTDRIVE_APPS_DOMAIN} {
+	import site_tls
 	import docs_editor_site
 }
 
 # Docs' real-time relay, and the API hosts: everything goes to the server.
-docs-rts.{$VAULTDRIVE_APPS_DOMAIN}, drive-api.{$VAULTDRIVE_APPS_DOMAIN}, account-api.{$VAULTDRIVE_APPS_DOMAIN}, calendar-api.{$VAULTDRIVE_APPS_DOMAIN}, docs-api.{$VAULTDRIVE_APPS_DOMAIN} {
+{$VAULTDRIVE_SCHEME:https}://docs-rts.{$VAULTDRIVE_APPS_DOMAIN}, {$VAULTDRIVE_SCHEME:https}://drive-api.{$VAULTDRIVE_APPS_DOMAIN}, {$VAULTDRIVE_SCHEME:https}://account-api.{$VAULTDRIVE_APPS_DOMAIN}, {$VAULTDRIVE_SCHEME:https}://calendar-api.{$VAULTDRIVE_APPS_DOMAIN}, {$VAULTDRIVE_SCHEME:https}://docs-api.{$VAULTDRIVE_APPS_DOMAIN} {
+	import site_tls
 	import api
+}
+
+# The landing page for organizations (web/landing), on the hosts in VAULTDRIVE_LANDING_HOSTS,
+# for example "example.com, www.example.com" (each needs a DNS record pointing here). Unset, it
+# answers only on http://landing.localhost, so no certificate is requested for a host that may
+# point elsewhere. Templates fill in the page's contact address (VAULTDRIVE_CONTACT_EMAIL) and
+# the domain its "Sign in" goes to (VAULTDRIVE_APPS_DOMAIN). The page loads nothing from other hosts.
+(landing_site) {
+	encode zstd gzip
+	root * /srv/apps/landing
+	header {
+		Content-Security-Policy "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'none'; form-action 'none'; base-uri 'none'; frame-ancestors 'none'"
+		Referrer-Policy "strict-origin-when-cross-origin"
+		X-Content-Type-Options "nosniff"
+		Permissions-Policy "camera=(), microphone=(), geolocation=(), payment=()"
+	}
+	@page path / /index.html
+	header @page Cache-Control "no-cache"
+	templates @page
+	@assets path *.css *.js *.svg
+	header @assets Cache-Control "public, max-age=3600"
+	file_server
+}
+
+{$VAULTDRIVE_LANDING_HOSTS:http://landing.localhost} {
+	import landing_site
 }
 
 # Organizations' custom domains (docs/self-hosting.md, "Custom domains"):
 # drive.acme.com, account.acme.com, ... serve the same apps, with
 # certificates obtained on demand once the server says the host is a
 # verified organization domain. The app is the host's first label.
-https:// {
+{$VAULTDRIVE_SCHEME:https}:// {
 	tls {
 		on_demand
 	}
@@ -262,7 +389,10 @@ https:// {
 	}
 	@account expression `{host}.startsWith("account.")`
 	handle @account {
-		import account_site
+		route {
+			import org_signin
+			import account_site
+		}
 	}
 	@calendar expression `{host}.startsWith("calendar.")`
 	handle @calendar {

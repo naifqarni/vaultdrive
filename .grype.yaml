@@ -1,0 +1,10 @@
+# Grype settings for .github/workflows/security.yml and release.yml
+# (docs/releasing.md, "Vulnerability scanning"). Accept a finding only with a
+# reason and a review date in the comment above it, and remove it once fixed:
+#
+#   ignore:
+#     # Not reachable: <why>. Review by 2027-03-01.
+#     - vulnerability: GHSA-xxxx-xxxx-xxxx
+#       package:
+#         name: example
+ignore: []

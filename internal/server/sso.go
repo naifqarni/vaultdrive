@@ -1,11 +1,14 @@
 package server
 
 import (
+	"context"
 	"crypto/rand"
 	"database/sql"
 	"errors"
 	"net/http"
 	"net/url"
+	"regexp"
+	"strconv"
 	"strings"
 	"time"
 
@@ -41,15 +44,126 @@ type ssoProvider struct {
 	// required: accounts on the domain that have a password are moved to
 	// the provider too (ssoConverts).
 	required bool
+	// orgSet: the issuer was set by the organization's administrator, not
+	// the operator, so the server reaches it at public addresses only.
+	orgSet bool
+	// byRealm: the provider is matched by the organization's web address,
+	// not by an email domain (match_by 'realm'); domain is then empty, and
+	// verified addresses on realmDomains sign in (ssoAddressAllowed).
+	byRealm      bool
+	realmDomains []string
 }
 
-const ssoProviderColumns = `org_id, domain, issuer, client_id, client_secret, enabled, required`
+const ssoProviderColumns = `org_id, domain, issuer, client_id, client_secret, enabled, required, org_set, match_by, realm_domains`
+
+const (
+	ssoMatchDomain = "domain"
+	ssoMatchRealm  = "realm"
+)
+
+// realmMatchDomain is what the domain column holds for a provider matched
+// by realm: unique per organization, and never an email domain (a '#' is
+// refused in any domain we are given), so no address's domain finds it.
+func realmMatchDomain(orgID string) string { return "#realm:" + orgID }
 
 func scanSSOProvider(row interface{ Scan(...any) error }) (ssoProvider, error) {
 	var p ssoProvider
-	err := row.Scan(&p.orgID, &p.domain, &p.issuer, &p.clientID, &p.clientSecret, &p.enabled, &p.required)
+	var match, domains string
+	err := row.Scan(&p.orgID, &p.domain, &p.issuer, &p.clientID, &p.clientSecret, &p.enabled, &p.required, &p.orgSet, &match, &domains)
+	if match == ssoMatchRealm {
+		p.byRealm, p.domain, p.realmDomains = true, "", strings.Fields(domains)
+	}
 	return p, err
 }
+
+// onProviderDomain reports whether an address is on one of the email
+// domains the provider signs in.
+func onProviderDomain(p ssoProvider, email string) bool {
+	_, domain, ok := cutLastAt(email)
+	if !ok {
+		return false
+	}
+	if p.byRealm {
+		for _, d := range p.realmDomains {
+			if strings.EqualFold(domain, d) {
+				return true
+			}
+		}
+		return false
+	}
+	return strings.EqualFold(domain, p.domain)
+}
+
+// ssoAddressAllowed reports whether a provider may vouch for an address
+// that is new here. A provider matched by email domain vouches for its
+// domain alone. One matched by realm vouches for the domains the operator
+// listed for it, except a domain that another organization signs in by
+// domain: that organization's provider, not this realm, speaks for those
+// addresses.
+func ssoAddressAllowed(q querier, p ssoProvider, email string) (bool, error) {
+	_, domain, ok := cutLastAt(email)
+	if !ok || !onProviderDomain(p, email) {
+		return false, nil
+	}
+	if !p.byRealm {
+		return true, nil
+	}
+	var other int
+	err := q.QueryRow(`SELECT COUNT(*) FROM sso_providers WHERE domain=? AND org_id<>? AND match_by='domain'`, strings.ToLower(domain), p.orgID).Scan(&other)
+	return other == 0, err
+}
+
+// parseRealmDomains reads the email domains of a provider matched by
+// realm: one to twenty, space or comma separated. ok is false for a bad list.
+func parseRealmDomains(list string) (domains []string, ok bool) {
+	seen := map[string]bool{}
+	for _, d := range strings.FieldsFunc(strings.ToLower(list), func(r rune) bool { return r == ' ' || r == ',' || r == '\n' || r == '\t' }) {
+		if !validEmailDomain(d) {
+			return nil, false
+		}
+		if !seen[d] {
+			seen[d] = true
+			domains = append(domains, d)
+		}
+	}
+	return domains, len(domains) > 0 && len(domains) <= 20
+}
+
+func validRealmDomains(list string) bool { _, ok := parseRealmDomains(list); return ok }
+
+// realmDomainsFree refuses email domains for a provider matched by realm
+// that another organization signs in by domain.
+func realmDomainsFree(q querier, orgID string, domains []string) error {
+	for _, d := range domains {
+		var other int
+		if err := q.QueryRow(`SELECT COUNT(*) FROM sso_providers WHERE domain=? AND org_id<>? AND match_by='domain'`, d, orgID).Scan(&other); err != nil {
+			return err
+		}
+		if other > 0 {
+			return adminErr(http.StatusConflict, "Another organization signs in addresses on "+d)
+		}
+	}
+	return nil
+}
+
+// domainListedByRealm reports whether another organization's provider
+// matched by realm lists an email domain: an organization taking that
+// domain by domain would cut off that organization's new members.
+func domainListedByRealm(q querier, orgID, domain string) (bool, error) {
+	var n int
+	err := q.QueryRow(`SELECT COUNT(*) FROM sso_providers WHERE org_id<>? AND match_by='realm' AND (' ' || realm_domains || ' ') LIKE ?`,
+		orgID, "% "+domain+" %").Scan(&n)
+	return n > 0, err
+}
+
+// validEmailDomain checks a domain the operator gives for sign-in.
+func validEmailDomain(domain string) bool {
+	return len(domain) <= 253 && emailDomainRe.MatchString(domain)
+}
+
+// emailDomainRe: lower-case ASCII labels (internationalized domains in
+// their xn-- form), at least two.
+var emailDomainRe = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)+$`)
 
 // ssoProviderFor finds the enabled provider for an email address's domain.
 func ssoProviderFor(q querier, email string) (ssoProvider, bool, error) {
@@ -57,7 +171,7 @@ func ssoProviderFor(q querier, email string) (ssoProvider, bool, error) {
 	if !ok {
 		return ssoProvider{}, false, nil
 	}
-	p, err := scanSSOProvider(q.QueryRow(`SELECT `+ssoProviderColumns+` FROM sso_providers WHERE domain=? AND enabled=1`, strings.ToLower(domain)))
+	p, err := scanSSOProvider(q.QueryRow(`SELECT `+ssoProviderColumns+` FROM sso_providers WHERE domain=? AND enabled=1 AND match_by='domain'`, strings.ToLower(domain)))
 	if errors.Is(err, sql.ErrNoRows) {
 		return p, false, nil
 	}
@@ -70,12 +184,24 @@ func ssoProviderFor(q querier, email string) (ssoProvider, bool, error) {
 // and it is not the organization's owner, who keeps a password so that a
 // broken provider cannot lock the organization out.
 func ssoConverts(q querier, p ssoProvider, userID, email string) (bool, error) {
-	if _, domain, ok := cutLastAt(email); !p.required || !ok || !strings.EqualFold(domain, p.domain) {
+	// A provider matched by realm moves no password account: its domains
+	// may be shared ones, whose addresses the realm cannot prove.
+	if !p.required || p.byRealm || !onProviderDomain(p, email) {
 		return false, nil
 	}
 	var member int
 	err := q.QueryRow(`SELECT COUNT(*) FROM org_members WHERE org_id=? AND user_id=? AND state=1 AND owner=0`, p.orgID, userID).Scan(&member)
 	return member > 0, err
+}
+
+// oidcContext is ctx for the requests to p's provider: limited to public
+// addresses when the organization's administrator set it, unless the
+// operator allows private ones (Config.OIDCAllowPrivate).
+func (s *Server) oidcContext(ctx context.Context, p ssoProvider) context.Context {
+	if p.orgSet && !s.cfg.OIDCAllowPrivate {
+		return oidcPublicOnly(ctx)
+	}
+	return ctx
 }
 
 // passwordRefusedBySSO reports whether an account's password no longer
@@ -91,8 +217,8 @@ func (s *Server) passwordRefusedBySSO(q querier, userID string) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	if sso, err := isSSO(q, userID); err != nil || sso {
-		return false, err // nothing to refuse: it has no password
+	if sso, err := isSSO(q, userID); err != nil || sso || p.byRealm {
+		return false, err // nothing to refuse: it has no password, or the provider moves none (ssoConverts)
 	}
 	rows, err := q.Query(`SELECT email FROM addresses WHERE user_id=?`, userID)
 	if err != nil {
@@ -104,7 +230,7 @@ func (s *Server) passwordRefusedBySSO(q querier, userID string) (bool, error) {
 		if err := rows.Scan(&email); err != nil {
 			return false, err
 		}
-		if _, domain, ok := cutLastAt(email); ok && strings.EqualFold(domain, p.domain) {
+		if onProviderDomain(p, email) {
 			return true, nil
 		}
 	}
@@ -114,6 +240,7 @@ func (s *Server) passwordRefusedBySSO(q querier, userID string) (bool, error) {
 func (s *Server) ssoRoutes() {
 	s.rawRoute("GET /auth/sso/callback", s.ssoCallback)
 	s.rawRoute("GET /auth/sso/{token}", s.ssoStart)
+	s.rawRoute("GET /auth/sso/org", s.ssoOrgStart)
 	s.rawRoute("POST /auth/sso/backchannel-logout", s.ssoBackchannelLogout)
 }
 
@@ -121,7 +248,15 @@ func (s *Server) ssoRoutes() {
 func (s *Server) rawRoute(pattern string, h func(c *ctx)) {
 	s.routes = append(s.routes, pattern)
 	s.mux.HandleFunc(pattern, func(w http.ResponseWriter, r *http.Request) {
-		h(&ctx{s: s, w: w, r: r})
+		if s.OnSuccess == nil {
+			h(&ctx{s: s, w: w, r: r})
+			return
+		}
+		sw := &statusWriter{ResponseWriter: w}
+		h(&ctx{s: s, w: sw, r: r})
+		if sw.status < 400 {
+			s.OnSuccess(pattern)
+		}
 	})
 }
 
@@ -148,12 +283,12 @@ func (s *Server) ssoInfo(c *ctx, username, intent string) (J, error) {
 	// requires single sign-on.
 	var userID string
 	var sso bool
-	err = s.st.DB.QueryRowContext(c.Context(), `SELECT id, sso FROM users WHERE name=?1 OR id IN (SELECT user_id FROM addresses WHERE email=?1)`, email).Scan(&userID, &sso)
+	err = c.db().QueryRowContext(c.Context(), `SELECT id, sso FROM users WHERE name=?1 OR id IN (SELECT user_id FROM addresses WHERE email=?1)`, email).Scan(&userID, &sso)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return nil, err
 	}
 	if err == nil && !sso {
-		converts, err := ssoConverts(s.st.DB, p, userID, email)
+		converts, err := ssoConverts(c.db(), p, userID, email)
 		if err != nil {
 			return nil, err
 		}
@@ -166,7 +301,7 @@ func (s *Server) ssoInfo(c *ctx, username, intent string) (J, error) {
 		guest = c.uid
 	}
 	token := newToken()
-	if _, err := s.st.DB.ExecContext(c.Context(), `INSERT INTO sso_logins(challenge_hash,org_id,email,guest_uid,expires) VALUES(?,?,?,?,?)`,
+	if _, err := c.db().ExecContext(c.Context(), `INSERT INTO sso_logins(challenge_hash,org_id,email,guest_uid,expires) VALUES(?,?,?,?,?)`,
 		hashToken(token), p.orgID, email, guest, s.now().Add(ssoLoginTTL).Unix()); err != nil {
 		return nil, err
 	}
@@ -185,6 +320,16 @@ func (c *ctx) requestOrigin() string {
 	if p := c.r.Header.Get("X-Forwarded-Proto"); p == "https" || p == "http" {
 		scheme = p
 	}
+	// The Host header is the client's to choose. Use it only when it names
+	// one of this server's own hosts or a verified organization domain;
+	// otherwise the provider's redirect, and the response token after it,
+	// could be sent to a host the client picked.
+	host := hostName(c.r.Host)
+	if c.s.cfg.PublicURL != "" && !c.s.isOwnHost(host) {
+		if _, _, ok := c.s.hostOrgBase(c.r); !ok {
+			return strings.TrimRight(c.s.cfg.PublicURL, "/")
+		}
+	}
 	return scheme + "://" + c.r.Host
 }
 
@@ -202,13 +347,69 @@ func (s *Server) ssoFail(c *ctx, status int, msg string) {
 		`<h1 style="font-size:1.25rem">Sign-in failed</h1><p>` + esc + `</p><p>Close this tab and try again.</p>`))
 }
 
+// ssoOrgStart serves GET /api/auth/sso/org on an organization's own host:
+// its sign-in page sends the browser here, which goes straight on to the
+// organization's provider, in the same tab, without asking for an address
+// first. The answer comes back to the Account app as a redirect sign-in.
+func (s *Server) ssoOrgStart(c *ctx) {
+	org, ok := s.hostOrg(c.r)
+	var n int
+	if ok {
+		if err := c.db().QueryRowContext(c.Context(), `SELECT COUNT(*) FROM sso_providers WHERE org_id=? AND enabled=1`, org).Scan(&n); err != nil {
+			s.writeErr(c.w, c.r, err)
+			return
+		}
+	}
+	// ?check=1: does this address have one? The sign-in page asks before
+	// coming here (web/scripts/org-signin.mjs).
+	if c.r.URL.Query().Get("check") == "1" {
+		c.w.Header().Set("Content-Type", "application/json")
+		c.w.Header().Set("Cache-Control", "no-store")
+		if n > 0 {
+			c.w.Write([]byte(`{"SSO":true}`))
+		} else {
+			c.w.Write([]byte(`{"SSO":false}`))
+		}
+		return
+	}
+	if n == 0 {
+		// ?direct=1: the web proxy asks before it serves the Account app's
+		// sign-in page on an organization's address (web/Caddyfile,
+		// org_signin). No company sign-in: 204, and the page is served.
+		if c.r.URL.Query().Get("direct") == "1" {
+			c.w.Header().Set("Cache-Control", "no-store")
+			c.w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		s.ssoFail(c, http.StatusNotFound, "This organization has no company sign-in.")
+		return
+	}
+	token := newToken()
+	// No address: the provider names the person. The marker tells the
+	// callback to hand the answer back in this tab.
+	if _, err := c.db().ExecContext(c.Context(), `INSERT INTO sso_logins(challenge_hash,org_id,email,guest_uid,expires) VALUES(?,?,'',?,?)`,
+		hashToken(token), org, ssoRedirectFlow, s.now().Add(ssoLoginTTL).Unix()); err != nil {
+		s.writeErr(c.w, c.r, err)
+		return
+	}
+	s.ssoStartToken(c, token)
+}
+
+// ssoRedirectFlow marks, in sso_logins.guest_uid, a sign-in that started
+// with ssoOrgStart: there is no tab waiting for the answer.
+const ssoRedirectFlow = "redirect"
+
 // ssoStart sends the browser to the provider.
 func (s *Server) ssoStart(c *ctx) {
-	hash := hashToken(c.r.PathValue("token"))
+	s.ssoStartToken(c, c.r.PathValue("token"))
+}
+
+func (s *Server) ssoStartToken(c *ctx, challenge string) {
+	hash := hashToken(challenge)
 	var orgID, email string
 	var expires int64
 	var started sql.NullString
-	err := s.st.DB.QueryRowContext(c.Context(), `SELECT org_id, email, expires, state_hash FROM sso_logins WHERE challenge_hash=?`, hash).
+	err := c.db().QueryRowContext(c.Context(), `SELECT org_id, email, expires, state_hash FROM sso_logins WHERE challenge_hash=?`, hash).
 		Scan(&orgID, &email, &expires, &started)
 	if errors.Is(err, sql.ErrNoRows) || (err == nil && (expires < s.now().Unix() || started.Valid)) {
 		s.ssoFail(c, http.StatusBadRequest, "This sign-in link has expired or was already used.")
@@ -218,7 +419,7 @@ func (s *Server) ssoStart(c *ctx) {
 		s.writeErr(c.w, c.r, err)
 		return
 	}
-	p, err := scanSSOProvider(s.st.DB.QueryRowContext(c.Context(), `SELECT `+ssoProviderColumns+` FROM sso_providers WHERE org_id=? AND enabled=1`, orgID))
+	p, err := scanSSOProvider(c.db().QueryRowContext(c.Context(), `SELECT `+ssoProviderColumns+` FROM sso_providers WHERE org_id=? AND enabled=1`, orgID))
 	if errors.Is(err, sql.ErrNoRows) {
 		s.ssoFail(c, http.StatusBadRequest, "Single sign-on was turned off for this organization.")
 		return
@@ -227,14 +428,14 @@ func (s *Server) ssoStart(c *ctx) {
 		s.writeErr(c.w, c.r, err)
 		return
 	}
-	meta, err := s.oidc.discover(c.Context(), p.issuer)
+	meta, err := s.oidc.discover(s.oidcContext(c.Context(), p), p.issuer)
 	if err != nil {
 		s.log.Error("single sign-on: provider unreachable", "org", orgID, "err", err)
 		s.ssoFail(c, http.StatusBadGateway, "The organization's identity provider could not be reached. Try again in a moment, or tell your administrator.")
 		return
 	}
 	state, nonce, verifier, origin := newToken(), newToken(), newToken(), c.requestOrigin()
-	res, err := s.st.DB.ExecContext(c.Context(), `UPDATE sso_logins SET state_hash=?, nonce=?, verifier=?, origin=? WHERE challenge_hash=? AND state_hash IS NULL`,
+	res, err := c.db().ExecContext(c.Context(), `UPDATE sso_logins SET state_hash=?, nonce=?, verifier=?, origin=? WHERE challenge_hash=? AND state_hash IS NULL`,
 		hashToken(state), nonce, verifier, origin, hash)
 	if err != nil {
 		s.writeErr(c.w, c.r, err)
@@ -250,7 +451,9 @@ func (s *Server) ssoStart(c *ctx) {
 		"response_type": "code", "client_id": p.clientID, "redirect_uri": ssoRedirectURI(origin), "scope": "openid email profile",
 		"state": state, "nonce": nonce, "code_challenge": pkceChallenge(verifier), "code_challenge_method": "S256", "login_hint": email,
 	} {
-		q.Set(k, v)
+		if v != "" {
+			q.Set(k, v)
+		}
 	}
 	u.RawQuery = q.Encode()
 	c.w.Header().Set("Cache-Control", "no-store")
@@ -270,7 +473,7 @@ func (s *Server) ssoCallback(c *ctx) {
 	var orgID, nonce, verifier, origin, guest string
 	var expires int64
 	var done sql.NullString
-	err := s.st.DB.QueryRowContext(c.Context(), `SELECT org_id, nonce, verifier, origin, guest_uid, expires, response_hash FROM sso_logins WHERE state_hash=?`, stateHash).
+	err := c.db().QueryRowContext(c.Context(), `SELECT org_id, nonce, verifier, origin, guest_uid, expires, response_hash FROM sso_logins WHERE state_hash=?`, stateHash).
 		Scan(&orgID, &nonce, &verifier, &origin, &guest, &expires, &done)
 	if errors.Is(err, sql.ErrNoRows) || (err == nil && (expires < s.now().Unix() || done.Valid)) {
 		s.ssoFail(c, http.StatusBadRequest, "This sign-in has expired or was already used.")
@@ -281,11 +484,11 @@ func (s *Server) ssoCallback(c *ctx) {
 		return
 	}
 	if e := q.Get("error"); e != "" {
-		s.st.DB.ExecContext(c.Context(), `DELETE FROM sso_logins WHERE state_hash=?`, stateHash)
+		c.db().ExecContext(c.Context(), `DELETE FROM sso_logins WHERE state_hash=?`, stateHash)
 		s.ssoFail(c, http.StatusForbidden, "The identity provider did not sign you in ("+e+").")
 		return
 	}
-	p, err := scanSSOProvider(s.st.DB.QueryRowContext(c.Context(), `SELECT `+ssoProviderColumns+` FROM sso_providers WHERE org_id=? AND enabled=1`, orgID))
+	p, err := scanSSOProvider(c.db().QueryRowContext(c.Context(), `SELECT `+ssoProviderColumns+` FROM sso_providers WHERE org_id=? AND enabled=1`, orgID))
 	if errors.Is(err, sql.ErrNoRows) {
 		s.ssoFail(c, http.StatusBadRequest, "Single sign-on was turned off for this organization.")
 		return
@@ -294,7 +497,7 @@ func (s *Server) ssoCallback(c *ctx) {
 		s.writeErr(c.w, c.r, err)
 		return
 	}
-	claims, err := s.oidc.exchange(c.Context(), p, q.Get("code"), verifier, ssoRedirectURI(origin), nonce, s.now())
+	claims, err := s.oidc.exchange(s.oidcContext(c.Context(), p), p, q.Get("code"), verifier, ssoRedirectURI(origin), nonce, s.now())
 	if err != nil {
 		s.log.Error("single sign-on: provider answer rejected", "org", orgID, "err", err)
 		s.m.signIns.With("sso_rejected").Inc()
@@ -302,14 +505,24 @@ func (s *Server) ssoCallback(c *ctx) {
 		return
 	}
 	email := strings.ToLower(strings.TrimSpace(claims.Email))
-	if _, domain, ok := cutLastAt(email); !ok || !strings.EqualFold(domain, p.domain) || !claims.emailVerified() {
+	allowed, err := ssoAddressAllowed(s.st.DB, p, email)
+	if err != nil {
+		s.writeErr(c.w, c.r, err)
+		return
+	}
+	if !allowed || !claims.emailVerified() {
 		s.m.signIns.With("sso_rejected").Inc()
-		s.ssoFail(c, http.StatusForbidden, "The identity provider did not confirm an email address on "+p.domain+" for you. Tell your administrator.")
+		msg := "The identity provider did not confirm an email address on " + p.domain + " for you. Tell your administrator."
+		if p.byRealm {
+			msg = "The identity provider did not confirm an email address this organization may sign in. Tell your administrator."
+		}
+		s.ssoFail(c, http.StatusForbidden, msg)
 		return
 	}
 	token := newToken()
 	var userID string
-	err = s.st.TxContext(c.Context(), func(tx *sql.Tx) error {
+	// The sign-in happens in the organization that set up the provider.
+	err = s.st.TxContext(store.WithScope(c.Context(), store.TenantScope(p.orgID)), func(tx *sql.Tx) error {
 		var err error
 		if userID, err = s.ssoUser(tx, p, email, claims.Name); err != nil {
 			return err
@@ -341,26 +554,44 @@ func (s *Server) ssoCallback(c *ctx) {
 	// The client only treats the answer as its own when it carries a UID.
 	// It is the browser's session from before the sign-in when there was
 	// one; the session itself starts with the response token.
+	c.w.Header().Set("Cache-Control", "no-store")
+	c.w.Header().Set("Referrer-Policy", "no-referrer")
+	if guest == ssoRedirectFlow {
+		// Started from the organization's sign-in page in this tab: the
+		// Account app signs in here (ExternalSSOConsumer, flow=redirect).
+		http.Redirect(c.w, c.r, origin+"/sso/login?flow=redirect#token="+url.QueryEscape(token), http.StatusFound)
+		return
+	}
 	if guest == "" {
 		guest = newToken()
 	}
-	c.w.Header().Set("Cache-Control", "no-store")
-	c.w.Header().Set("Referrer-Policy", "no-referrer")
 	http.Redirect(c.w, c.r, origin+"/sso/login#token="+url.QueryEscape(token)+"&uid="+url.QueryEscape(guest), http.StatusFound)
 }
 
 // ssoUser finds the account the provider vouched for, or creates it in the
 // provider's organization the first time they sign in.
 func (s *Server) ssoUser(tx *sql.Tx, p ssoProvider, email, name string) (string, error) {
+	// Its accounts are suspended already; this keeps the provider from
+	// making a new one, or moving a password account to it, meanwhile.
+	if off, err := orgSuspended(tx, p.orgID); err != nil || off {
+		if err == nil {
+			err = errOrgSuspended
+		}
+		return "", err
+	}
 	var userID string
 	var sso bool
 	err := tx.QueryRow(`SELECT u.id, u.sso FROM users u WHERE u.id IN (SELECT user_id FROM addresses WHERE email=?)`, email).Scan(&userID, &sso)
 	if err == nil {
-		var member int
-		if err := tx.QueryRow(`SELECT COUNT(*) FROM org_members WHERE org_id=? AND user_id=? AND state=1`, p.orgID, userID).Scan(&member); err != nil {
+		var state int
+		err := tx.QueryRow(`SELECT state FROM org_members WHERE org_id=? AND user_id=?`, p.orgID, userID).Scan(&state)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
 			return "", err
 		}
-		if member == 0 {
+		if err == nil && state == memberStateDisabled {
+			return "", errf(http.StatusForbidden, codeAccountSuspended, errMemberDisabled.Message+".")
+		}
+		if err != nil || state != memberStateEnabled {
 			return "", errf(http.StatusForbidden, codeNotAllowed, "This account signs in with its password, not through the identity provider.")
 		}
 		if !sso {
@@ -380,14 +611,34 @@ func (s *Server) ssoUser(tx *sql.Tx, p ssoProvider, email, name string) (string,
 	if !errors.Is(err, sql.ErrNoRows) {
 		return "", err
 	}
-	// New here. With provisioning on, the provider decides who gets an
-	// account (scim.go), and names them.
+	// New here. Everything below is read under the organization's lock,
+	// which SCIM changes and tier changes take too: a deactivation or a
+	// tier change that commits meanwhile is seen.
+	if err := store.Lock(tx, "org:"+p.orgID); err != nil {
+		return "", err
+	}
+	if off, err := orgSuspended(tx, p.orgID); err != nil || off {
+		if err == nil {
+			err = errOrgSuspended
+		}
+		return "", err
+	}
+	// With provisioning on, the provider decides who gets an account
+	// (scim.go), and names them.
 	if provisioned, err := scimAllowsNewMember(tx, p.orgID, email); err != nil {
 		return "", err
 	} else if provisioned != "" {
 		name = provisioned
 	}
+	// The storage tier the provider chose, or the default (storage_tiers.go).
 	maxSpace := s.cfg.SignupQuota
+	tier, onTier, err := tierForNewMember(tx, p.orgID, email)
+	if err != nil {
+		return "", err
+	}
+	if onTier {
+		maxSpace = tier.maxSpace
+	}
 	if err := s.checkOrgCapacity(tx, p.orgID, maxSpace, ""); err != nil {
 		var ae *apiError
 		if errors.As(err, &ae) {
@@ -395,8 +646,15 @@ func (s *Server) ssoUser(tx *sql.Tx, p ssoProvider, email, name string) (string,
 		}
 		return "", err
 	}
-	userID, _, err = s.provisionSSOMember(tx, p.orgID, email, name, maxSpace, "")
-	return userID, err
+	userID, memberID, err := s.provisionSSOMember(tx, p.orgID, email, name, maxSpace, "")
+	if err != nil || !onTier {
+		return userID, err
+	}
+	if _, err := tx.Exec(`UPDATE org_members SET storage_tier=? WHERE id=?`, tier.key, memberID); err != nil {
+		return "", err
+	}
+	return userID, appendAuditTx(tx, auditRecord{tenant: p.orgID, user: userID, action: "storage.tier_applied",
+		target: "member=" + memberID + ",tier=" + tier.key + ",max_space=" + strconv.FormatInt(maxSpace, 10) + ",previous=0"})
 }
 
 // provisionSSOMember makes the account of a person who signs in through the
@@ -442,7 +700,19 @@ func (s *Server) provisionSSOMember(tx *sql.Tx, orgID, email, name string, maxSp
 		VALUES(?,?,?,?,0,1,0,0,0,0,0,?)`, memberID, orgID, userID, memberRoleMember, now); err != nil {
 		return "", "", err
 	}
-	if _, err := tx.Exec(`INSERT INTO addresses(id,user_id,email,ord) VALUES(?,?,?,1)`, store.NewID(), userID, email); err != nil {
+	// An address on a domain the operator did not give this organization
+	// (a shared one, such as gmail.com, that a realm matched by realm
+	// vouches for) may belong to someone else: it stands for the account
+	// only inside the organization (addresses.unvouched), so only a
+	// vouched one claims its canonical spelling.
+	vouched := s.addressVouched(tx, orgID, email)
+	if vouched {
+		if err := s.checkAddressFree(tx, email); err != nil {
+			return "", "", err
+		}
+	}
+	if _, err := tx.Exec(`INSERT INTO addresses(id,user_id,email,ord,unvouched) VALUES(?,?,?,1,?)`, store.NewID(), userID, email,
+		boolInt(!vouched)); err != nil {
 		return "", "", err
 	}
 	// No invitation to check: the provider vouches for them. The browser
@@ -451,8 +721,7 @@ func (s *Server) provisionSSOMember(tx *sql.Tx, orgID, email, name string, maxSp
 		memberID, unprivPending, fpAddr.String, email, now); err != nil {
 		return "", "", err
 	}
-	if _, err := tx.Exec(`INSERT INTO audit_events(tenant_id,time,actor_user,actor_session,action,target,client_ip,request_id) VALUES(?,?,?,'',?,?,'','')`,
-		orgID, now, actor, "sso.member_created", "member="+memberID); err != nil {
+	if err := appendAuditTx(tx, auditRecord{tenant: orgID, at: now, user: actor, action: "sso.member_created", target: "member=" + memberID}); err != nil {
 		return "", "", err
 	}
 	return userID, memberID, s.notifyOrg(tx, orgID)
@@ -464,7 +733,7 @@ func (s *Server) ssoLogin(c *ctx, token string, persistent bool) (J, error) {
 	hash := hashToken(token)
 	var userID sql.NullString
 	var expires int64
-	err := s.st.DB.QueryRowContext(c.Context(), `SELECT user_id, expires FROM sso_logins WHERE response_hash=?`, hash).Scan(&userID, &expires)
+	err := c.db().QueryRowContext(c.Context(), `SELECT user_id, expires FROM sso_logins WHERE response_hash=?`, hash).Scan(&userID, &expires)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, invalid
 	}
@@ -472,14 +741,14 @@ func (s *Server) ssoLogin(c *ctx, token string, persistent bool) (J, error) {
 		return nil, err
 	}
 	// One use, whoever gets there first.
-	res, err := s.st.DB.ExecContext(c.Context(), `DELETE FROM sso_logins WHERE response_hash=?`, hash)
+	res, err := c.db().ExecContext(c.Context(), `DELETE FROM sso_logins WHERE response_hash=?`, hash)
 	if err != nil {
 		return nil, err
 	}
 	if n, _ := res.RowsAffected(); n == 0 || !userID.Valid || expires < s.now().Unix() {
 		return nil, invalid
 	}
-	if sso, err := isSSO(s.st.DB, userID.String); errors.Is(err, sql.ErrNoRows) || (err == nil && !sso) {
+	if sso, err := isSSO(c.db(), userID.String); errors.Is(err, sql.ErrNoRows) || (err == nil && !sso) {
 		return nil, invalid
 	} else if err != nil {
 		return nil, err
@@ -499,7 +768,7 @@ func (s *Server) ssoLogin(c *ctx, token string, persistent bool) (J, error) {
 	out["TwoFactor"] = 0
 	out["SSOBackupPasswordDisabled"] = false
 	var converted bool
-	if err := s.st.DB.QueryRowContext(c.Context(), `SELECT sso_converted FROM users WHERE id=?`, userID.String).Scan(&converted); err != nil {
+	if err := c.db().QueryRowContext(c.Context(), `SELECT sso_converted FROM users WHERE id=?`, userID.String).Scan(&converted); err != nil {
 		return nil, err
 	}
 	out["FirstLoginAfterConversion"] = converted
@@ -523,9 +792,7 @@ func (s *Server) convertToSSO(tx *sql.Tx, orgID, userID string) error {
 	if _, err := tx.Exec(`UPDATE users SET sso=1, sso_converted=1, srp_salt=?, srp_verifier=? WHERE id=?`, salt, verifier, userID); err != nil {
 		return err
 	}
-	_, err := tx.Exec(`INSERT INTO audit_events(tenant_id,time,actor_user,actor_session,action,target,client_ip,request_id) VALUES(?,?,?,'',?,?,'','')`,
-		orgID, store.Now(), userID, "sso.member_converted", "user="+userID)
-	return err
+	return appendAuditTx(tx, auditRecord{tenant: orgID, user: userID, action: "sso.member_converted", target: "user=" + userID})
 }
 
 // pruneSSOLogins removes sign-ins nobody finished.

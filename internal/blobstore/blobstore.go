@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"io"
 	"net/url"
+	"path/filepath"
 	"time"
 )
 
@@ -53,6 +54,50 @@ type Store interface {
 //   - "s3://bucket/optional/prefix?endpoint=host:port&region=...": an
 //     S3-compatible bucket; see [S3Config] for the parameters.
 func Open(spec, dataDir string) (Store, error) {
+	return open(spec, dataDir, s3EnvPrefix)
+}
+
+// OpenMirrored opens spec as [Open] does. When mirrorSpec is not empty it
+// also opens a second store from it and returns a [Mirror] that keeps every
+// block in both, reading from the first. An S3 mirror takes its
+// credentials from VAULTDRIVE_S3_MIRROR_ACCESS_KEY_ID and
+// VAULTDRIVE_S3_MIRROR_SECRET_ACCESS_KEY, which are required: never from
+// the first store's variables or the usual AWS sources: the two stores are often with
+// different providers, and neither should see the other's keys.
+func OpenMirrored(spec, mirrorSpec, dataDir string, opt MirrorOptions) (Store, error) {
+	primary, err := open(spec, dataDir, s3EnvPrefix)
+	if err != nil || mirrorSpec == "" {
+		return primary, err
+	}
+	secondary, err := open(mirrorSpec, dataDir, s3MirrorEnvPrefix)
+	if err != nil {
+		return nil, fmt.Errorf("block store mirror: %w", err)
+	}
+	if location(primary) == location(secondary) {
+		return nil, fmt.Errorf("block store mirror: %s is the same place as the block store; a mirror must be somewhere else", location(secondary))
+	}
+	return NewMirror(primary, secondary, opt), nil
+}
+
+// location names where a store keeps its blocks, to tell two stores apart.
+func location(s Store) string {
+	switch s := s.(type) {
+	case *Dir:
+		root := s.root
+		if abs, err := filepath.Abs(root); err == nil {
+			root = abs
+		}
+		if resolved, err := filepath.EvalSymlinks(root); err == nil {
+			root = resolved
+		}
+		return "file://" + filepath.Clean(root)
+	case *S3:
+		return "s3://" + s.bucket + "/" + s.prefix + " at " + s.c.EndpointURL().Host
+	}
+	return fmt.Sprintf("%p", s)
+}
+
+func open(spec, dataDir, envPrefix string) (Store, error) {
 	if spec == "" {
 		return NewDir(dataDir + "/blocks")
 	}
@@ -64,7 +109,7 @@ func Open(spec, dataDir string) (Store, error) {
 	case "file":
 		return NewDir(u.Path)
 	case "s3":
-		cfg, err := ParseS3URL(u)
+		cfg, err := parseS3URL(u, envPrefix)
 		if err != nil {
 			return nil, err
 		}

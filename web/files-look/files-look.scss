@@ -15,9 +15,9 @@
 //
 // Wide screens only (above 680px) for the layout; the list details apply on phones too.
 //
-// Drive is built with --convert-logical-css, which turns logical properties into left-to-right
-// ones, so in Arabic they would land on the wrong side. Side-dependent values are therefore
-// written as left/right, with a [dir='rtl'] variant.
+// Side-dependent values are written as left/right, with a [dir='rtl'] variant, so they hold
+// however Drive's stylesheet is built (with or without --convert-logical-css, which turns
+// logical properties into left-to-right ones).
 
 $vd-radius-panel: 12px;
 $vd-radius-bar: 0;

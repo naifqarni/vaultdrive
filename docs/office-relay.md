@@ -48,7 +48,7 @@ From the server:
 
 | Frame | Meaning |
 |---|---|
-| `{"t":"welcome","you":ID,"write":bool,"members":[...],"cp":{"rev":"...","seq":N},"log":[...],"seq":N}` | The first frame. `members` lists every connection, this one included, as `{"id":ID,"user":"<user ID>","name":"...","write":bool}`. `cp` is the last checkpoint (`""` and 0 when there is none), `log` the edits after it in order, as `{"seq":N,"from":ID,"d":"..."}`, and `seq` the last sequence number. |
+| `{"t":"welcome","room":"...","you":ID,"write":bool,"members":[...],"cp":{"rev":"...","seq":N},"log":[...],"seq":N}` | The first frame. `room` is a random name the room keeps for its lifetime: an editor that reconnects compares it with the one it had, to tell whether the room (with its log) is still there or was dropped and started again. `members` lists every connection, this one included, as `{"id":ID,"user":"<user ID>","name":"...","write":bool}`. `cp` is the last checkpoint (`""` and 0 when there is none), `log` the edits after it in order, as `{"seq":N,"from":ID,"d":"..."}`, and `seq` the last sequence number. |
 | `{"t":"m","seq":N,"from":ID,"d":"..."}` | An edit. |
 | `{"t":"cp","rev":"...","seq":N}` | A checkpoint. |
 | `{"t":"p","from":ID,"d":"..."}` | Presence. |
@@ -61,6 +61,18 @@ Error codes: `read-only` (an edit from a viewer), `too-large` (`d` over its limi
 The server pings each connection to keep it alive. A connection that does not read fast enough is closed; it reconnects and catches up from the welcome. So is one whose user's rights changed (see "Security model").
 
 A new editor starts from the revision the welcome's checkpoint names, or the file's latest revision when there is no checkpoint, applies the edits in `log`, then every edit after that in sequence order.
+
+### Reconnecting
+
+When the connection drops (a server restart or deploy, a network change, a laptop waking up), the editor keeps working and connects again with a fresh token from the Drive page, waiting 1 s, then 2 s, 4 s and so on up to 30 s between tries. It stops for good when the relay closed with a reason other than "Client is not reading fast enough" (rights changed, too many connections) or the Drive page cannot get a token any more (signed out, no access). The welcome then decides:
+
+- The same `room`, and its checkpoint is not past the last edit the editor applied: the editor applies the log entries it missed and sends again, oldest first, its messages that were not in the order yet.
+- A different `room` with no edits and nobody else in it (the server restarted): the editor saves its document, which holds every edit including its own unsent ones, as a new revision and starts the room from it.
+- Anything else (other editors already started a new room, or the edits it missed are only in a saved revision now): the Drive page opens the file again from its latest saved revision. Edits this editor had not got into the order are lost; the page says so.
+
+### Edits in order: the save lock
+
+The editors (ONLYOFFICE in fast co-editing mode) do not merge concurrent batches of edits. With ONLYOFFICE's own document server an editor asks for a save lock before it sends a batch, so every batch is made on top of all the batches before it. Here the relay's order plays that part, inside the encrypted messages (the relay sees none of it): an editor asks with an `slock` message, every editor queues the askers in the order in which their requests arrive, and the first in the queue may send; its batch's last part (or an `sunlock`, or leaving) gives the lock to the next. Each batch also names the editor that sent it and the last batch that editor had applied; a batch made without some other editor's batch ordered before it is dropped by every editor alike, and its sender opens the file again. So the documents cannot drift apart, even when a lock was missed (an editor joining while another held it, or a batch sent again after a reconnect).
 
 ## Code
 

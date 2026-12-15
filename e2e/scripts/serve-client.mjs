@@ -13,6 +13,8 @@
 //   ACCOUNT_DIST      built Account app (sign-in, sign-up)    (default .cache/WebClients/applications/account/dist)
 //   DRIVE_SSO_DIST    Drive built in SSO mode, for drive.*    (default dist-sso next to CLIENT_DIST)
 //   CALENDAR_DIST     built Calendar app, for calendar.*      (default .cache/WebClients/applications/calendar/dist)
+//   KT_TEST_ROOTS     PEM file of the test certificate authority's roots, which the test build of
+//                     the apps trusts for epoch certificates (web/scripts/key-transparency.mjs)
 //
 // Proton's apps find each other by host name: Drive opens a document at docs.<its domain>,
 // Docs loads its editor from docs-editor.<domain> and opens its realtime websocket at
@@ -261,6 +263,17 @@ const serveOffice = (req, res, pathname) => {
 
 const server = http.createServer((req, res) => {
     const { pathname } = new URL(req.url, 'http://localhost');
+    // The test build of the apps loads this before its code (KT_E2E_TEST in
+    // web/scripts/key-transparency.mjs): the roots its key transparency trusts.
+    if (pathname === '/kt-test-roots.js') {
+        const file = process.env.KT_TEST_ROOTS;
+        const pem = file && existsSync(file) ? readFileSync(file, 'utf8') : '';
+        const roots = pem.match(/-----BEGIN CERTIFICATE-----[\s\S]*?-----END CERTIFICATE-----/g) || [];
+        res.writeHead(200, { 'content-type': 'text/javascript; charset=utf-8', 'cache-control': 'no-store' }).end(
+            `window.__vaultdriveKTTest = ${roots.length ? JSON.stringify({ roots }) : 'null'};\n`
+        );
+        return;
+    }
     const root = appFor(req);
     if (root === 'office') {
         if (pathname === officeRelay) {

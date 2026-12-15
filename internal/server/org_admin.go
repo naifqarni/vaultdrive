@@ -9,6 +9,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -92,20 +93,35 @@ func (s *Server) orgAdminRoutes() {
 
 // ---- Invitations ----
 
-// userByEmail finds the account that owns an address on this server.
+// errNotInvitable answers every invitation an organization cannot send
+// for a reason that lies outside it: no account has the address, the
+// account is a guest of some organization, or it belongs to an
+// organization with other users. One answer for all three, so that an
+// administrator cannot use the invitation form to learn who is in another
+// organization.
+var errNotInvitable = errf(http.StatusUnprocessableEntity, codeNotExists,
+	"This address can't be invited. Only accounts on this server that are not in another organization can be invited")
+
+// userByEmail finds the account that owns an address on this server. Guest
+// addresses ("guest:<organization>:<email>") are not addresses of their
+// own: they exist only for the organization that invited the guest.
 func userByEmail(q querier, email string) (string, error) {
 	var uid string
-	err := q.QueryRow(`SELECT user_id FROM addresses WHERE lower(email)=lower(?)`, strings.TrimSpace(email)).Scan(&uid)
+	err := q.QueryRow(`SELECT a.user_id FROM addresses a JOIN users u ON u.id=a.user_id
+		WHERE lower(a.email)=lower(?) AND a.email NOT LIKE 'guest:%' AND u.guest_of=''`, strings.TrimSpace(email)).Scan(&uid)
 	if errors.Is(err, sql.ErrNoRows) {
-		return "", errf(http.StatusUnprocessableEntity, codeNotExists,
-			"No account on this server has that address. Only accounts on this server can be invited")
+		return "", errNotInvitable
 	}
 	return uid, err
 }
 
 // joinableOrg reports whether a user may leave their current organization
-// for another one: they only own an organization nobody else is in.
+// for another one: they only own an organization nobody else is in. A guest
+// belongs to the organization that invited them and joins no other.
 func (s *Server) joinableOrg(q querier, userID string) (orgMembership, bool, error) {
+	if host, err := guestHost(q, userID); err != nil || host != "" {
+		return orgMembership{}, false, err
+	}
 	m, err := s.orgOf(q, userID)
 	if err != nil {
 		return m, false, err
@@ -125,7 +141,7 @@ func (s *Server) inviteMember(c *ctx) (J, error) {
 	if err := c.body(&req); err != nil {
 		return nil, err
 	}
-	org, err := c.requireOrgAdmin()
+	org, err := c.requireOrgAdminFor("account.user.create")
 	if err != nil {
 		return nil, err
 	}
@@ -135,6 +151,13 @@ func (s *Server) inviteMember(c *ctx) (J, error) {
 	}
 	memberID := store.NewID()
 	err = s.st.TxContext(c.Context(), func(tx *sql.Tx) error {
+		// What depends only on this organization is checked first, and
+		// everything about the account (does it exist, is it free to join)
+		// gets one answer, errNotInvitable: the order of the checks must
+		// not tell one case from another either.
+		if err := s.checkOrgCapacity(tx, org.id, req.MaxSpace, ""); err != nil {
+			return err
+		}
 		uid, err := userByEmail(tx, email)
 		if err != nil {
 			return err
@@ -152,10 +175,7 @@ func (s *Server) inviteMember(c *ctx) (J, error) {
 		if _, ok, err := s.joinableOrg(tx, uid); err != nil {
 			return err
 		} else if !ok {
-			return errf(http.StatusUnprocessableEntity, codeNotAllowed, "That account already belongs to an organization with other users")
-		}
-		if err := s.checkOrgCapacity(tx, org.id, req.MaxSpace, ""); err != nil {
-			return err
+			return errNotInvitable
 		}
 		if _, err := tx.Exec(`INSERT INTO org_members(id,org_id,user_id,role,private,state,owner,max_vpn,max_ai,max_lumo,invite_email,invite_max_space,created)
 			VALUES(?,?,NULL,?,1,?,0,?,?,?,?,?,?)`, memberID, org.id, memberRoleMember, memberStateInvited,
@@ -242,13 +262,13 @@ func (s *Server) listUserInvitations(c *ctx) (J, error) {
 	if !s.planEnabled() {
 		return J{"UserInvitations": []J{}}, nil
 	}
-	rows, err := s.pendingInvitations(s.st.DB, c.userID, "")
+	rows, err := s.pendingInvitations(c.db(), c.userID, "")
 	if err != nil {
 		return nil, err
 	}
 	out := []J{}
 	for _, r := range rows {
-		j, err := s.invitationJSON(s.st.DB, c.userID, r)
+		j, err := s.invitationJSON(c.db(), c.userID, r)
 		if err != nil {
 			return nil, err
 		}
@@ -272,11 +292,11 @@ func (s *Server) oneInvitation(q querier, c *ctx) (invitationRow, error) {
 }
 
 func (s *Server) getUserInvitation(c *ctx) (J, error) {
-	r, err := s.oneInvitation(s.st.DB, c)
+	r, err := s.oneInvitation(c.db(), c)
 	if err != nil {
 		return nil, err
 	}
-	j, err := s.invitationJSON(s.st.DB, c.userID, r)
+	j, err := s.invitationJSON(c.db(), c.userID, r)
 	if err != nil {
 		return nil, err
 	}
@@ -284,6 +304,9 @@ func (s *Server) getUserInvitation(c *ctx) (J, error) {
 }
 
 func (s *Server) acceptUserInvitation(c *ctx) (J, error) {
+	if err := c.notGuest(); err != nil {
+		return nil, err
+	}
 	err := s.st.TxContext(c.Context(), func(tx *sql.Tx) error {
 		inv, err := s.oneInvitation(tx, c)
 		if err != nil {
@@ -295,6 +318,16 @@ func (s *Server) acceptUserInvitation(c *ctx) (J, error) {
 		}
 		if !ok {
 			return errf(http.StatusUnprocessableEntity, codeNotAllowed, "Remove the users of your own organization before joining another one")
+		}
+		// Shared drives belong to the organization, not to the account, and
+		// the organization is about to go: they would be left without one,
+		// while the tenant triggers moved them into the organization joined.
+		var drives int
+		if err := tx.QueryRow(`SELECT COUNT(*) FROM volumes WHERE org_id=? AND state=1`, own.id).Scan(&drives); err != nil {
+			return err
+		}
+		if drives > 0 {
+			return errf(http.StatusUnprocessableEntity, codeNotAllowed, "Delete your organization's shared drives before joining another organization")
 		}
 		// The account's own organization had nobody else in it: it goes.
 		if _, err := tx.Exec(`DELETE FROM org_role_assignments WHERE member_id=?`, own.memberID); err != nil {
@@ -322,6 +355,8 @@ func (s *Server) acceptUserInvitation(c *ctx) (J, error) {
 	if err != nil {
 		return nil, err
 	}
+	// The caller's tenant is now the organization joined.
+	tenantMoved(c.db())
 	return J{}, nil
 }
 
@@ -445,11 +480,11 @@ func (s *Server) ownUnpriv(c *ctx) (orgMembership, unprivRow, error) {
 	if !s.planEnabled() {
 		return orgMembership{}, unprivRow{}, errNotFound
 	}
-	m, err := s.orgOf(s.st.DB, c.userID)
+	m, err := s.orgOf(c.db(), c.userID)
 	if err != nil {
 		return m, unprivRow{}, err
 	}
-	u, ok, err := getUnpriv(s.st.DB, m.memberID)
+	u, ok, err := getUnpriv(c.db(), m.memberID)
 	if err == nil && !ok {
 		err = errf(http.StatusUnprocessableEntity, codeNotExists, "No request to manage your keys")
 	}
@@ -469,7 +504,7 @@ func (s *Server) getOwnUnprivatization(c *ctx) (J, error) {
 		}, nil
 	}
 	var orgKey, fpSig sql.NullString
-	s.st.DB.QueryRow(`SELECT private_key, fingerprint_signature FROM organizations WHERE id=?`, m.id).Scan(&orgKey, &fpSig)
+	c.db().QueryRow(`SELECT private_key, fingerprint_signature FROM organizations WHERE id=?`, m.id).Scan(&orgKey, &fpSig)
 	var pub any
 	if orgKey.Valid {
 		if p, err := armoredPublicKey(orgKey.String); err == nil {
@@ -591,12 +626,19 @@ func (s *Server) unprivatizeMemberKeys(c *ctx) (J, error) {
 		return nil, errf(http.StatusUnprocessableEntity, codeInvalidRequirements, "The user keys are required")
 	}
 	return s.updateOrgMember(c, func(tx *sql.Tx, org orgMembership, r memberRow) error {
-		if !r.userID.Valid || r.private == 0 {
+		if !r.userID.Valid {
 			return errf(http.StatusUnprocessableEntity, codeNotAllowed, "The user's keys are already managed by the organization")
 		}
 		u, ok, err := getUnpriv(tx, r.id)
 		if err != nil {
 			return err
+		}
+		// A member who joined through the identity provider, or by an
+		// invitation that let the organization manage their keys, is not
+		// private, but their copy for the organization still waits here
+		// for an administrator's browser to take it (finishSSOJoin).
+		if r.private == 0 && (!ok || u.state != unprivReady) {
+			return errf(http.StatusUnprocessableEntity, codeNotAllowed, "The user's keys are already managed by the organization")
 		}
 		if !ok || u.state != unprivReady {
 			return errf(http.StatusUnprocessableEntity, codeNotAllowed, "The user has not accepted to let the organization manage their keys")
@@ -792,6 +834,10 @@ func (s *Server) authAsMember(c *ctx) (J, error) {
 	if err := c.bodyOpt(&req); err != nil {
 		return nil, err
 	}
+	// Signing in as a member opens their mail and files: the Owner's alone.
+	if _, err := c.requireOrgAdmin(); err != nil {
+		return nil, err
+	}
 	_, r, err := c.memberOf(c.r.PathValue("id"), true)
 	if err != nil {
 		return nil, err
@@ -815,14 +861,18 @@ func (s *Server) authAsMember(c *ctx) (J, error) {
 	if err != nil {
 		return nil, err
 	}
-	if _, err := s.st.DB.Exec(`UPDATE session_info SET parent_uid=? WHERE uid=?`, c.uid, uid); err != nil {
+	// by_admin marks the session as the admin's, not the member's own, for
+	// good: it is never cleared and every fork of it carries it (pullFork).
+	// What stays the member's alone, such as their chat recovery key
+	// (chat.go), refuses it.
+	if _, err := c.db().Exec(`UPDATE session_info SET parent_uid=?, by_admin=1 WHERE uid=?`, c.uid, uid); err != nil {
 		return nil, err
 	}
-	if _, err := s.st.DB.Exec(`UPDATE sessions SET created=COALESCE((SELECT created FROM sessions WHERE uid=?1), created) WHERE uid=?2`, c.uid, uid); err != nil {
+	if _, err := c.db().Exec(`UPDATE sessions SET created=COALESCE((SELECT created FROM sessions WHERE uid=?1), created) WHERE uid=?2`, c.uid, uid); err != nil {
 		return nil, err
 	}
 	if req.Unlock {
-		if _, err := s.st.DB.Exec(`UPDATE session_info SET scope_until=? WHERE uid=?`, time.Now().Add(passwordScopeTTL).Unix(), uid); err != nil {
+		if _, err := c.db().Exec(`UPDATE session_info SET scope_until=? WHERE uid=?`, time.Now().Add(passwordScopeTTL).Unix(), uid); err != nil {
 			return nil, err
 		}
 	}
@@ -830,6 +880,16 @@ func (s *Server) authAsMember(c *ctx) (J, error) {
 	if err != nil {
 		return nil, err
 	}
+	// The member is told, as when an administrator lets a device of theirs in.
+	var mails []int64
+	if err := s.st.TxContext(c.Context(), func(tx *sql.Tx) error {
+		var err error
+		mails, err = s.mailMemberNotice(tx, c, r.userID.String, mailAdminSignIn, adminSignInMail)
+		return err
+	}); err != nil {
+		return nil, err
+	}
+	s.deliverSoon(mails)
 	if err := s.setSessionCookies(c, uid, access, refresh); err != nil {
 		return nil, err
 	}
@@ -842,7 +902,7 @@ func (s *Server) authAsMember(c *ctx) (J, error) {
 // ---- Search and demotions ----
 
 func (s *Server) searchMembersSummary(c *ctx) (J, error) {
-	org, err := c.requireOrgAdmin()
+	org, err := c.requireOrgAdminFor("account.user.read")
 	if err != nil {
 		return nil, err
 	}
@@ -852,7 +912,7 @@ func (s *Server) searchMembersSummary(c *ctx) (J, error) {
 		limit = n
 	}
 	pattern := "%" + strings.NewReplacer(`\`, `\\`, "%", `\%`, "_", `\_`).Replace(q) + "%"
-	rows, err := s.st.DB.Query(`SELECT m.id, COALESCE(NULLIF(u.display_name,''), u.name), a.email FROM org_members m
+	rows, err := c.db().Query(`SELECT m.id, COALESCE(NULLIF(u.display_name,''), u.name), a.email FROM org_members m
 		JOIN users u ON u.id=m.user_id JOIN addresses a ON a.user_id=m.user_id
 		WHERE m.org_id=? AND (lower(a.email) LIKE ? ESCAPE '\' OR lower(COALESCE(u.display_name,'')) LIKE ? ESCAPE '\')
 		ORDER BY a.email LIMIT ?`, org.id, pattern, pattern, limit)
@@ -888,7 +948,7 @@ func (s *Server) orgKeyDemotions(c *ctx) (J, error) {
 	}
 	for _, id := range req.MemberIDs {
 		var n int
-		s.st.DB.QueryRow(`SELECT COUNT(*) FROM org_members WHERE id=? AND org_id=?`, id, org.id).Scan(&n)
+		c.db().QueryRow(`SELECT COUNT(*) FROM org_members WHERE id=? AND org_id=?`, id, org.id).Scan(&n)
 		if n == 0 {
 			return nil, errf(http.StatusUnprocessableEntity, codeNotExists, "Member not found")
 		}
@@ -919,24 +979,23 @@ func (s *Server) updateOrgSettings(orgID string, fn func(J) error) error {
 	})
 }
 
-// twoFactorRequired is the organization's two-factor requirement: 0 none,
-// 1 admins, 2 everyone.
-func (s *Server) twoFactorRequired(orgID string) (int, any) {
+// twoFactorRequired is the organization's two-factor requirement
+// (org_2fa_enforce.go).
+func (s *Server) twoFactorRequired(orgID string) orgTwoFactor {
 	var raw string
 	s.st.DB.QueryRow(`SELECT settings FROM organizations WHERE id=?`, orgID).Scan(&raw)
-	stored := J{}
-	json.Unmarshal([]byte(raw), &stored)
-	req, _ := stored["_TwoFactorRequired"].(float64)
-	since, ok := stored["_TwoFactorRequiredSince"].(float64)
-	if req == 0 || !ok {
-		return int(req), nil
-	}
-	return int(req), int64(since)
+	return orgTwoFactorSetting(raw)
 }
 
 func (s *Server) setRequire2FA(on bool) handler {
 	return func(c *ctx) (J, error) {
-		var req struct{ Require int }
+		var req struct {
+			Require int
+			// GracePeriodDays is the organization's own grace period, in
+			// place of the server's (org_2fa_enforce.go). Left out, the
+			// one already set stays.
+			GracePeriodDays *int64
+		}
 		if on {
 			if err := c.body(&req); err != nil {
 				return nil, err
@@ -944,19 +1003,55 @@ func (s *Server) setRequire2FA(on bool) handler {
 			if req.Require != 1 && req.Require != 2 {
 				return nil, errf(http.StatusUnprocessableEntity, codeInvalidValue, "Require is 1 (administrators) or 2 (everyone)")
 			}
+			if g := req.GracePeriodDays; g != nil && (*g < 0 || *g > maxTwoFactorGraceDays) {
+				return nil, errf(http.StatusUnprocessableEntity, codeInvalidValue, "GracePeriodDays is 0 to 90")
+			}
 		}
-		org, err := c.requireOrgAdmin()
+		org, err := c.requireOrgAdminFor("account.security_policy.update")
 		if err != nil {
 			return nil, err
+		}
+		// An administrator with no second factor must not set a
+		// requirement that is enforced on them at once: they would lose
+		// the console on their next request.
+		var self *twoFactorPolicyRow
+		if on {
+			p := s.twoFactorPolicyOf(c.Context(), c.userID)
+			enabled, err := s.twoFactorEnabled(c.userID)
+			if err != nil {
+				return nil, err
+			}
+			if enabled == 0 && !p.sso {
+				self = &p
+			}
 		}
 		err = s.updateOrgSettings(org.id, func(st J) error {
 			if !on {
 				delete(st, "_TwoFactorRequired")
 				delete(st, "_TwoFactorRequiredSince")
+				delete(st, "_TwoFactorGraceDays")
 				return nil
 			}
-			st["_TwoFactorRequired"] = req.Require
-			st["_TwoFactorRequiredSince"] = store.Now()
+			// Turning the requirement on, or widening it from the
+			// administrators to everyone, starts a new grace period.
+			// Narrowing it, or sending the same one again, keeps the
+			// running one.
+			o := orgTwoFactorOf(st)
+			if o.req == 0 || o.req < req.Require {
+				o.since = store.Now()
+			}
+			o.req = req.Require
+			if req.GracePeriodDays != nil {
+				o.graceDays = *req.GracePeriodDays
+				st["_TwoFactorGraceDays"] = o.graceDays
+			}
+			st["_TwoFactorRequired"], st["_TwoFactorRequiredSince"] = o.req, o.since
+			if self != nil {
+				if deadline, ok := s.twoFactorDeadline(o, self.role, self.memberCreated, self.graceFrom); ok && s.now().Unix() >= deadline {
+					return errf(http.StatusUnprocessableEntity, codeNotAllowed,
+						"Set up two-factor authentication on your own account first, or give members a grace period")
+				}
+			}
 			return nil
 		})
 		if err != nil {
@@ -974,7 +1069,7 @@ func (s *Server) setAdminOptionalForPasswordChange(c *ctx) (J, error) {
 	if req.AdminOptionalForPasswordChange == nil {
 		return nil, errf(http.StatusUnprocessableEntity, codeInvalidRequirements, "AdminOptionalForPasswordChange is required")
 	}
-	org, err := c.requireOrgAdmin()
+	org, err := c.requireOrgAdminFor("account.security_policy.update")
 	if err != nil {
 		return nil, err
 	}
@@ -1062,12 +1157,12 @@ func (s *Server) getOrganizationLogo(c *ctx) ([]byte, error) {
 	if !s.planEnabled() {
 		return nil, errNotFound
 	}
-	org, err := s.orgOf(s.st.DB, c.userID)
+	org, err := s.orgOf(c.db(), c.userID)
 	if err != nil {
 		return nil, err
 	}
 	var img []byte
-	err = s.st.DB.QueryRow(`SELECT logo FROM organizations WHERE id=? AND logo_id=? AND logo IS NOT NULL`, org.id, c.r.PathValue("logoId")).Scan(&img)
+	err = c.db().QueryRow(`SELECT logo FROM organizations WHERE id=? AND logo_id=? AND logo IS NOT NULL`, org.id, c.r.PathValue("logoId")).Scan(&img)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, errNotFound
 	}
@@ -1102,6 +1197,7 @@ func (s *Server) migrateMemberAddressKeys(c *ctx) (J, error) {
 			return errf(http.StatusUnprocessableEntity, codeNotAllowed, "The organization does not manage this user's keys")
 		}
 		seen := map[string]bool{}
+		var addresses []string
 		for _, k := range req.AddressKeys {
 			if seen[k.ID] {
 				return errf(http.StatusUnprocessableEntity, codeInvalidRequirements, "A key is listed twice")
@@ -1111,8 +1207,8 @@ func (s *Server) migrateMemberAddressKeys(c *ctx) (J, error) {
 			if err != nil {
 				return err
 			}
-			if err := req.SignedKeyLists[addressID].check(); err != nil {
-				return err
+			if !slices.Contains(addresses, addressID) {
+				addresses = append(addresses, addressID)
 			}
 			if k.Token == "" || k.Signature == "" {
 				return errf(http.StatusUnprocessableEntity, codeInvalidRequirements, "Address keys need a token and a signature")
@@ -1130,6 +1226,11 @@ func (s *Server) migrateMemberAddressKeys(c *ctx) (J, error) {
 					k.ID, k.OrgSignature); err != nil {
 					return err
 				}
+			}
+		}
+		for _, addressID := range addresses {
+			if err := s.migrationSKL(tx, addressID, req.SignedKeyLists[addressID]); err != nil {
+				return err
 			}
 		}
 		return nil

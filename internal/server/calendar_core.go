@@ -9,6 +9,7 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/ProtonMail/gopenpgp/v2/crypto"
 
@@ -78,7 +79,7 @@ func (s *Server) calendarJSON(q querier, userID, calendarID string) (J, error) {
 // without flags for an active one until then.
 func (s *Server) listCalendars(c *ctx) (J, error) {
 	withFlags := c.r.URL.Query().Get("ReturnFlags") != "0"
-	rows, err := s.st.DB.QueryContext(c.Context(), `SELECT DISTINCT m.calendar_id, c.created FROM calendar_members m
+	rows, err := c.db().QueryContext(c.Context(), `SELECT DISTINCT m.calendar_id, c.created FROM calendar_members m
 		JOIN calendars c ON c.id=m.calendar_id WHERE m.user_id=? ORDER BY c.created, m.calendar_id`, c.userID)
 	if err != nil {
 		return nil, err
@@ -99,7 +100,7 @@ func (s *Server) listCalendars(c *ctx) (J, error) {
 	}
 	out := []J{}
 	for _, id := range ids {
-		cal, err := s.calendarJSON(s.st.DB, c.userID, id)
+		cal, err := s.calendarJSON(c.db(), c.userID, id)
 		if err != nil {
 			return nil, err
 		}
@@ -114,7 +115,7 @@ func (s *Server) listCalendars(c *ctx) (J, error) {
 }
 
 func (s *Server) getCalendar(c *ctx) (J, error) {
-	cal, err := s.calendarJSON(s.st.DB, c.userID, c.r.PathValue("calendarID"))
+	cal, err := s.calendarJSON(c.db(), c.userID, c.r.PathValue("calendarID"))
 	if err != nil {
 		return nil, err
 	}
@@ -144,12 +145,18 @@ func (s *Server) createCalendar(c *ctx) (J, error) {
 		return nil, err
 	}
 	req.Name = strings.TrimSpace(req.Name)
-	if req.Name == "" || len(req.Name) > 100 || len(req.Description) > 255 || req.AddressID == "" {
+	// MAX_CHARS_API counts characters: the app's truncated names end in "…".
+	if req.Name == "" || utf8.RuneCountInString(req.Name) > 100 || utf8.RuneCountInString(req.Description) > 255 || req.AddressID == "" {
 		return nil, errBadInput
 	}
+	calType, feedURL := 0, ""
 	if req.URL != "" {
-		// Subscribed calendars (by URL) are not offered yet.
-		return nil, errf(422, codeInvalidValue, "Subscribing to calendars by URL is not supported")
+		// A calendar subscribed by URL (calendar_subscriptions.go).
+		u, err := normalizeSubscriptionURL(req.URL)
+		if err != nil {
+			return nil, err
+		}
+		calType, feedURL = calTypeSubscription, u
 	}
 	display := 1
 	if req.Display != nil {
@@ -173,8 +180,13 @@ func (s *Server) createCalendar(c *ctx) (J, error) {
 		if err := tx.QueryRow(`SELECT COALESCE(MAX(priority),0)+1 FROM calendar_members WHERE user_id=?`, c.userID).Scan(&priority); err != nil {
 			return err
 		}
-		if _, err := tx.Exec(`INSERT INTO calendars(id,owner_user_id,type,created) VALUES(?,?,0,?)`, calID, c.userID, now); err != nil {
+		if _, err := tx.Exec(`INSERT INTO calendars(id,owner_user_id,type,created) VALUES(?,?,?,?)`, calID, c.userID, calType, now); err != nil {
 			return err
+		}
+		if feedURL != "" {
+			if err := addCalendarSubscription(tx, calID, feedURL, now); err != nil {
+				return err
+			}
 		}
 		if _, err := tx.Exec(`INSERT INTO calendar_members(id,calendar_id,user_id,address_id,email,permissions,name,description,color,display,priority,flags,created)
 			VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)`, memberID, calID, c.userID, req.AddressID, email, calPermOwns,
@@ -332,6 +344,7 @@ func (s *Server) setupCalendar(c *ctx) (J, error) {
 	if err != nil {
 		return nil, err
 	}
+	s.kickCalendarSubscription(calID)
 	return out, nil
 }
 
@@ -368,7 +381,7 @@ func calendarUserSettingsJSON(q querier, userID string) (J, error) {
 }
 
 func (s *Server) getCalendarUserSettings(c *ctx) (J, error) {
-	out, err := calendarUserSettingsJSON(s.st.DB, c.userID)
+	out, err := calendarUserSettingsJSON(c.db(), c.userID)
 	if err != nil {
 		return nil, err
 	}
@@ -629,10 +642,10 @@ func (s *Server) calendarBootstrap(c *ctx) (J, error) {
 // getCalendarKeys lists every key of a calendar, active or not.
 func (s *Server) getCalendarKeys(c *ctx) (J, error) {
 	calID := c.r.PathValue("calendarID")
-	if _, err := c.calendarMember(s.st.DB, calID, 0); err != nil {
+	if _, err := c.calendarMember(c.db(), calID, 0); err != nil {
 		return nil, err
 	}
-	keys, err := calendarKeys(s.st.DB, calID)
+	keys, err := calendarKeys(c.db(), calID)
 	if err != nil {
 		return nil, err
 	}
@@ -644,14 +657,14 @@ func (s *Server) getCalendarKeys(c *ctx) (J, error) {
 // reactivate the keys they lock.
 func (s *Server) getCalendarPassphrases(c *ctx) (J, error) {
 	calID := c.r.PathValue("calendarID")
-	if _, err := c.calendarMember(s.st.DB, calID, 0); err != nil {
+	if _, err := c.calendarMember(c.db(), calID, 0); err != nil {
 		return nil, err
 	}
-	own, err := ownCalendarMembers(s.st.DB, c.userID, calID)
+	own, err := ownCalendarMembers(c.db(), c.userID, calID)
 	if err != nil {
 		return nil, err
 	}
-	passes, err := calendarPassphrases(s.st.DB, calID, memberIDs(own), false)
+	passes, err := calendarPassphrases(c.db(), calID, memberIDs(own), false)
 	if err != nil {
 		return nil, err
 	}

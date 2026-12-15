@@ -262,8 +262,18 @@ const setUpOrganization = async (page: Page, name: string) => {
     const enable = page.getByRole('button', { name: 'Enable multi-user support' });
     const users = page.getByRole('link', { name: /^Users( and addresses)?$/ });
     const setUp = page.getByRole('button', { name: /^Set up organization|^Get started/ });
-    await expect(enable.or(users).or(setUp).first()).toBeVisible({ timeout: 30_000 });
-    if (await enable.isVisible()) {
+    // An organization made for the admin, with a name and no key yet, asks for its setup
+    // first (web/org-setup); its name is filled in already.
+    const gate = page.getByTestId('vd-org-setup:start');
+    await expect(enable.or(users).or(setUp).or(gate).first()).toBeVisible({ timeout: 30_000 });
+    if (await gate.isVisible()) {
+        await gate.click();
+        await reauth(page);
+        // The admin may still rename it; the steps below look for this run's name.
+        await page.locator('#organization-name').fill(name);
+        await page.getByRole('dialog').getByRole('button', { name: 'Submit' }).click();
+        await expect(page.getByText('Organization activated')).toBeVisible({ timeout: 30_000 });
+    } else if (await enable.isVisible()) {
         await enable.click();
         await reauth(page);
         await page.locator('#organization-name').fill(name);
@@ -465,7 +475,14 @@ test('d. the policy: linked organizations only, public links off', async ({ brow
     const admin = await accountPage(alice);
     await openOutsideSharing(admin);
     await admin.getByText('Linked organizations only', { exact: true }).click();
-    await expect(admin.getByText('Sharing policy saved')).toBeVisible({ timeout: 15_000 });
+    // Bob's pending guest invitation (b.) is outside access this policy no longer allows: the
+    // page lists what goes and saves once Alice confirms.
+    const confirmRemove = admin.getByTestId('outside-sharing-confirm-remove');
+    await expect(confirmRemove).toBeVisible({ timeout: 15_000 });
+    await shot({ ...alice, page: admin }, 'd-confirm-removal');
+    await confirmRemove.click();
+    await expect(admin.getByText(/Sharing policy saved/).first()).toBeVisible({ timeout: 15_000 });
+    alice.failures = alice.failures.filter((f) => !/organizations\/sharing-policy 409$/.test(f));
     await openOutsideSharing(admin);
     await expect(admin.getByLabel('Linked organizations only')).toBeChecked();
     await shot({ ...alice, page: admin }, 'd-policy');
@@ -654,6 +671,8 @@ test('e. a guest gets exactly what was shared, and nothing else', async ({ brows
     await expect(guests).toContainText(guestEmail);
     await shot({ ...alice, page: admin }, 'e-guests');
     await guests.locator('tr, li, div').filter({ hasText: guestEmail }).getByRole('button', { name: 'Remove' }).last().click();
+    // The page asks before it removes a guest.
+    await admin.getByRole('dialog').filter({ hasText: 'Remove guest' }).getByRole('button', { name: 'Remove' }).click();
     await expect(guests.getByText(guestEmail)).toHaveCount(0, { timeout: 15_000 });
     expect((await api(gina, 'GET', 'core/v4/users')).status).toBe(401);
     await admin.close();
@@ -710,6 +729,7 @@ test('g. unlinking takes back what the link allowed', async () => {
     const d = await accountPage(dave);
     await openOutsideSharing(d);
     await d.getByTestId('outside-sharing-links').getByRole('button', { name: 'Unlink' }).click();
+    await d.getByRole('dialog').getByRole('button', { name: 'Unlink' }).click();
     await expect(d.getByTestId('outside-sharing-links')).toHaveCount(0, { timeout: 15_000 });
     await d.close();
 
@@ -759,6 +779,7 @@ test('h. the Outside sharing page has no console errors', async () => {
     await page.getByTestId('outside-sharing-new-code').click();
     await expect(page.getByTestId('outside-sharing-links')).toContainText('Waiting for the other administrator');
     await page.getByTestId('outside-sharing-links').getByRole('button').last().click();
+    await page.getByRole('dialog').getByRole('button', { name: 'Cancel code' }).click();
     await expect(page.getByTestId('outside-sharing-links')).toHaveCount(0, { timeout: 15_000 });
     await shot({ ...alice, page }, 'h-page');
     await page.close();

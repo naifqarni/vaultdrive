@@ -72,7 +72,7 @@ func TestLostRefreshResponseCanBeRetried(t *testing.T) {
 	c, st, login := aliceSession(t)
 	refresh := login["RefreshToken"].(string)
 	first := c.ok("POST", "/auth/v4/refresh", refreshBody(c.uid, refresh))
-	if _, err := st.DB.Exec(`UPDATE sessions SET rotated_at=rotated_at-3600 WHERE uid=?`, c.uid); err != nil {
+	if _, err := st.SystemQ("test").Exec(`UPDATE sessions SET rotated_at=rotated_at-3600 WHERE uid=?`, c.uid); err != nil {
 		t.Fatal(err)
 	}
 	retry := c.ok("POST", "/auth/v4/refresh", refreshBody(c.uid, refresh))
@@ -99,12 +99,12 @@ func TestWrongRefreshTokenLeavesSession(t *testing.T) {
 func TestIdleSessionEnds(t *testing.T) {
 	c, st, login := aliceSession(t)
 	old := time.Now().Add(-100 * 24 * time.Hour).Unix()
-	if _, err := st.DB.Exec(`UPDATE sessions SET created=?, rotated_at=? WHERE uid=?`, old, old, c.uid); err != nil {
+	if _, err := st.SystemQ("test").Exec(`UPDATE sessions SET created=?, rotated_at=? WHERE uid=?`, old, old, c.uid); err != nil {
 		t.Fatal(err)
 	}
 	c.as("", "").refused("POST", "/auth/v4/refresh", refreshBody(c.uid, login["RefreshToken"].(string)), 422, 10013)
 	var n int
-	st.DB.QueryRow(`SELECT COUNT(*) FROM sessions WHERE uid=?`, c.uid).Scan(&n)
+	st.SystemQ("test").QueryRow(`SELECT COUNT(*) FROM sessions WHERE uid=?`, c.uid).Scan(&n)
 	if n != 0 {
 		t.Fatal("idle session kept")
 	}
@@ -121,7 +121,7 @@ func TestForksOutliveExpiredParent(t *testing.T) {
 	}
 	child := fork()
 	// The parent passes its absolute lifetime and refreshes: it ends alone.
-	if _, err := st.DB.Exec(`UPDATE sessions SET created=created-200*86400 WHERE uid=?`, parent.uid); err != nil {
+	if _, err := st.SystemQ("test").Exec(`UPDATE sessions SET created=created-200*86400 WHERE uid=?`, parent.uid); err != nil {
 		t.Fatal(err)
 	}
 	parent.as("", "").refused("POST", "/auth/v4/refresh", refreshBody(parent.uid, login["RefreshToken"].(string)), 422, 10013)

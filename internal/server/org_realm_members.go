@@ -37,13 +37,17 @@ func realmWelcomeURL(accountOrigin string) string {
 }
 
 // orgRealmProvider is the realm and the sign-in settings of an organization
-// that signs in through our single sign-on. ok is false for any other.
+// that signs in through a realm we made for it. ok is false for any other,
+// and for a realm the customer attached: that realm is theirs (they sign in
+// to other apps with it), so nothing in Drive's Users page adds, disables or
+// deletes its users.
 func (s *Server) orgRealmProvider(ctx context.Context, q querier, orgID string) (realm string, p ssoProvider, ok bool, err error) {
 	if s.cfg.Keycloak == nil {
 		return "", p, false, nil
 	}
-	err = q.QueryRow(`SELECT realm FROM org_realms WHERE org_id=?`, orgID).Scan(&realm)
-	if errors.Is(err, sql.ErrNoRows) {
+	var attached bool
+	err = q.QueryRow(`SELECT realm, attached FROM org_realms WHERE org_id=?`, orgID).Scan(&realm, &attached)
+	if errors.Is(err, sql.ErrNoRows) || (err == nil && attached) {
 		return "", p, false, nil
 	}
 	if err != nil {
@@ -59,11 +63,8 @@ func (s *Server) orgRealmProvider(ctx context.Context, q querier, orgID string) 
 	return realm, p, p.issuer == s.cfg.Keycloak.Issuer(realm), nil
 }
 
-// onSignInDomain reports whether an address is on the provider's domain.
-func onSignInDomain(p ssoProvider, email string) bool {
-	_, domain, ok := cutLastAt(email)
-	return ok && strings.EqualFold(domain, p.domain)
-}
+// onSignInDomain reports whether an address is one the provider signs in.
+func onSignInDomain(p ssoProvider, email string) bool { return onProviderDomain(p, email) }
 
 // realmErr turns a failure of our sign-in service into an answer for the
 // web app.

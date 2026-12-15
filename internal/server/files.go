@@ -3,9 +3,11 @@ package server
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
 	"crypto/sha256"
 	"database/sql"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"io"
@@ -165,6 +167,9 @@ func (s *Server) insertDraftFile(tx *sql.Tx, volumeID string, req *draftFileReq)
 	if req.MIMEType == "" {
 		req.MIMEType = "application/octet-stream"
 	}
+	if err := s.checkWritable(tx, volumeID); err != nil {
+		return "", "", err
+	}
 	if _, err := activeFolder(tx, volumeID, req.ParentLinkID); err != nil {
 		return "", "", err
 	}
@@ -202,7 +207,7 @@ func (s *Server) createDraftFile(c *ctx) (J, error) {
 	if err := c.body(&req); err != nil {
 		return nil, err
 	}
-	if err := s.intendedSizeFits(s.st.DB, volumeID, req.IntendedUploadSize); err != nil {
+	if err := s.intendedSizeFits(c.db(), volumeID, req.IntendedUploadSize); err != nil {
 		return nil, err
 	}
 	if err := s.requireDriveKeysIn(c, volumeID, req.NodeKey); err != nil {
@@ -284,11 +289,11 @@ func verificationCode(contentKeyPacket string) ([]byte, error) {
 }
 
 func (s *Server) getVerification(c *ctx) (J, error) {
-	_, l, err := c.fileLink(s.st.DB, permWrite)
+	_, l, err := c.fileLink(c.db(), permWrite)
 	if err != nil {
 		return nil, err
 	}
-	if _, err := getRevision(s.st.DB, l.ID, c.r.PathValue("revisionID")); err != nil {
+	if _, err := getRevision(c.db(), l.ID, c.r.PathValue("revisionID")); err != nil {
 		return nil, err
 	}
 	code, err := verificationCode(l.ContentKeyPacket.String)
@@ -329,23 +334,23 @@ func (s *Server) requestBlockUpload(c *ctx) (J, error) {
 	if req.VolumeID != nil {
 		volumeID = *req.VolumeID
 	} else if req.ShareID != nil {
-		s.st.DB.QueryRow(`SELECT volume_id FROM shares WHERE id=?`, *req.ShareID).Scan(&volumeID)
+		c.db().QueryRow(`SELECT volume_id FROM shares WHERE id=?`, *req.ShareID).Scan(&volumeID)
 	}
 	a, err := c.accessTo(volumeID)
 	if err != nil {
 		return nil, err
 	}
-	if err := a.need(s.st.DB, req.LinkID, permWrite); err != nil {
+	if err := a.need(c.db(), req.LinkID, permWrite); err != nil {
 		return nil, err
 	}
 	// Refuse early when the declared block sizes cannot fit (clients that
 	// send no sizes are still checked when the blocks arrive).
-	if err := s.quotaLeft(volumeID, declared); err != nil {
+	if err := s.quotaLeft(c.db(), volumeID, declared); err != nil {
 		return nil, err
 	}
 	var email sql.NullString
 	if req.AddressID != nil && *req.AddressID != "" && !a.public {
-		if err := s.st.DB.QueryRow(`SELECT email FROM addresses WHERE id=? AND user_id=?`, *req.AddressID, c.userID).Scan(&email); err != nil {
+		if err := c.db().QueryRow(`SELECT email FROM addresses WHERE id=? AND user_id=?`, *req.AddressID, c.userID).Scan(&email); err != nil {
 			return nil, errf(422, codeInvalidValue, "Unknown address")
 		}
 		email.String = publicEmail(email.String)
@@ -413,8 +418,13 @@ func (s *Server) requestBlockUpload(c *ctx) (J, error) {
 // SHA-256. Blocks are small, so the data is read into memory first: the size
 // limit is checked before anything is stored, and stores that need the length
 // up front (S3) get it.
-func (s *Server) storeBlock(id string, src io.Reader) (int64, []byte, error) {
-	data, err := readBlock(src)
+func (s *Server) storeBlock(ctx context.Context, id string, src io.Reader) (int64, []byte, error) {
+	release, err := s.blockBuffer(ctx)
+	if err != nil {
+		return 0, nil, err
+	}
+	defer release()
+	data, err := readBlock(src, 0)
 	if err != nil {
 		return 0, nil, err
 	}
@@ -425,13 +435,43 @@ func (s *Server) storeBlock(id string, src io.Reader) (int64, []byte, error) {
 	return int64(len(data)), sum[:], nil
 }
 
+// defaultBlockBuffers is how many blocks may be held in memory at once by
+// default (Config.MaxBlockBuffers).
+const defaultBlockBuffers = 64
+
+// blockBuffer waits for room to hold one block in memory, and returns the
+// function that gives the room back. Each upload reads its block (up to
+// 8 MiB) into memory before storing it; without a cap, memory grew with
+// the number of uploads in flight (the web client sends five blocks at
+// once per file), and a few hundred concurrent uploads took a 4 GB server
+// past 1.4 GB (docs/performance.md, "What the load test found and fixed"). Waiting
+// uploads hold their connection unread, so the clients slow down instead of
+// failing. A request that is cancelled while waiting gives up.
+func (s *Server) blockBuffer(ctx context.Context) (func(), error) {
+	select {
+	case s.blockBuffers <- struct{}{}:
+		return func() { <-s.blockBuffers }, nil
+	case <-ctx.Done():
+		return nil, clientReadErr{ctx.Err()}
+	}
+}
+
 // readBlock reads one block of a request into memory, refusing one over the
 // block size limit.
-func readBlock(src io.Reader) ([]byte, error) {
-	data, err := io.ReadAll(io.LimitReader(clientReader{src}, maxBlockSize+1))
+//
+// hint, when positive, is about how long the block is (the request's
+// Content-Length): the buffer is made that size at once instead of growing
+// by doubling, which for a 4 MiB block allocated about twice its size.
+func readBlock(src io.Reader, hint int64) ([]byte, error) {
+	var buf bytes.Buffer
+	if hint > 0 {
+		buf.Grow(int(min(hint, maxBlockSize+1)))
+	}
+	_, err := buf.ReadFrom(io.LimitReader(clientReader{src}, maxBlockSize+1))
 	if err != nil {
 		return nil, clientReadError(err)
 	}
+	data := buf.Bytes()
 	if len(data) > maxBlockSize {
 		return nil, errf(http.StatusRequestEntityTooLarge, codeInvalidValue, "Block is too large")
 	}
@@ -507,8 +547,11 @@ func verifyBlockHead(data []byte, token string, code []byte) error {
 
 // quotaLeft fails when storing size more bytes would exceed the quota the
 // volume counts against (volumeSpace).
-func (s *Server) quotaLeft(volumeID string, size int64) error {
-	used, maxSpace, err := s.volumeSpace(s.st.DB, volumeID)
+func (s *Server) quotaLeft(q querier, volumeID string, size int64) error {
+	if err := s.checkWritable(q, volumeID); err != nil {
+		return err
+	}
+	used, maxSpace, err := s.volumeSpace(q, volumeID)
 	if err != nil {
 		return err
 	}
@@ -520,16 +563,16 @@ func (s *Server) quotaLeft(volumeID string, size int64) error {
 
 func (s *Server) uploadBlock(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("blockID")
-	if !s.checkStorageToken("put", id, r.Header.Get("pm-storage-token")) {
+	if err := s.checkStorageToken(r, "put", id, r.Header.Get("pm-storage-token")); err != nil {
 		// Clients ask for a fresh URL on 404, so an expired token must be 404.
-		s.writeErr(w, r, errStorageGone)
+		s.writeErr(w, r, err)
 		return
 	}
 	err := func() error {
 		var volumeID, revisionID string
 		var kind, uploaded int
 		var verifier sql.NullString
-		err := s.st.DB.QueryRow(`SELECT volume_id, revision_id, kind, uploaded, verifier FROM blocks WHERE id=?`, id).
+		err := s.st.SystemQ("block upload with a signed storage token").QueryRow(`SELECT volume_id, revision_id, kind, uploaded, verifier FROM blocks WHERE id=?`, id).
 			Scan(&volumeID, &revisionID, &kind, &uploaded, &verifier)
 		if errors.Is(err, sql.ErrNoRows) || revisionID == "" {
 			return errStorageGone
@@ -540,7 +583,7 @@ func (s *Server) uploadBlock(w http.ResponseWriter, r *http.Request) {
 		// Blocks of a committed revision are immutable: an upload token that
 		// is still valid must not rewrite the content of an active file.
 		var revState int
-		if err := s.st.DB.QueryRow(`SELECT state FROM revisions WHERE id=?`, revisionID).Scan(&revState); err != nil {
+		if err := s.st.SystemQ("block upload with a signed storage token").QueryRow(`SELECT state FROM revisions WHERE id=?`, revisionID).Scan(&revState); err != nil {
 			if errors.Is(err, sql.ErrNoRows) {
 				return errStorageGone
 			}
@@ -554,8 +597,13 @@ func (s *Server) uploadBlock(w http.ResponseWriter, r *http.Request) {
 		var oldSize int64
 		var oldHash string
 		if uploaded == 1 {
-			s.st.DB.QueryRow(`SELECT COALESCE(size,0), hash FROM blocks WHERE id=?`, id).Scan(&oldSize, &oldHash)
+			s.st.SystemQ("block upload with a signed storage token").QueryRow(`SELECT COALESCE(size,0), hash FROM blocks WHERE id=?`, id).Scan(&oldSize, &oldHash)
 		}
+		release, err := s.blockBuffer(r.Context())
+		if err != nil {
+			return err
+		}
+		defer release()
 		r.Body = http.MaxBytesReader(w, r.Body, maxBlockSize+(1<<20))
 		mr, err := r.MultipartReader()
 		if err != nil {
@@ -577,7 +625,7 @@ func (s *Server) uploadBlock(w http.ResponseWriter, r *http.Request) {
 		// was, because the client was told that one is stored (several
 		// attempts of one block can be in flight at once, and a commit may
 		// already rely on it).
-		data, err := readBlock(part)
+		data, err := readBlock(part, r.ContentLength)
 		if err != nil {
 			return err
 		}
@@ -585,15 +633,15 @@ func (s *Server) uploadBlock(w http.ResponseWriter, r *http.Request) {
 		hash := base64.StdEncoding.EncodeToString(sum[:])
 		if uploaded == 1 && hash == oldHash {
 			// The same bytes again: nothing to write.
-			return s.touchUpload(s.st.DB, revisionID)
+			return s.touchUpload(s.st.SystemQ("block upload with a signed storage token"), revisionID)
 		}
 		size := int64(len(data))
-		if err := s.quotaLeft(volumeID, size-oldSize); err != nil {
+		if err := s.quotaLeft(s.st.SystemQ("block upload with a signed storage token"), volumeID, size-oldSize); err != nil {
 			return err
 		}
 		if kind == blockContent && verifier.Valid {
 			var ckp string
-			if err := s.st.DB.QueryRow(`SELECT l.content_key_packet FROM links l JOIN revisions r ON r.link_id=l.id WHERE r.id=?`, revisionID).Scan(&ckp); err != nil {
+			if err := s.st.SystemQ("block upload with a signed storage token").QueryRow(`SELECT l.content_key_packet FROM links l JOIN revisions r ON r.link_id=l.id WHERE r.id=?`, revisionID).Scan(&ckp); err != nil {
 				return err
 			}
 			code, err := verificationCode(ckp)
@@ -604,25 +652,27 @@ func (s *Server) uploadBlock(w http.ResponseWriter, r *http.Request) {
 				return err
 			}
 		}
-		if err := s.blocks.Put(context.Background(), id, bytes.NewReader(data), size); err != nil {
+		// Each attempt stores its data under a key of its own, never over
+		// data already stored: an attempt that arrives late (the draft was
+		// committed while its data was read or stored) must not change the
+		// content of a committed file, and two attempts in flight must not
+		// leave a row whose hash names the other's data.
+		key := newBlockKey(id)
+		if err := s.blocks.Put(context.Background(), key, bytes.NewReader(data), size); err != nil {
+			s.deleteBlock(key) // a store may hold part of it
 			return err
 		}
-		// Only a block of a draft that still exists is marked as arrived.
-		// Stored data that ends up without a row is never deleted here:
-		// another attempt of the same block may have arrived and been
-		// committed meanwhile. Orphans go with removeOrphanBlocks and the
-		// garbage collection of stray files.
-		res, err := s.st.DB.Exec(`UPDATE blocks SET uploaded=1, size=?, hash=? WHERE id=?
-			AND EXISTS (SELECT 1 FROM revisions r WHERE r.id=blocks.revision_id AND r.state=0)`, size, hash, id)
+		oldKey, err := s.attachBlockData(revisionID, id, key, size, hash)
 		if err != nil {
+			s.deleteBlock(key)
 			return err
 		}
-		if n, _ := res.RowsAffected(); n == 0 {
-			// The draft was committed or deleted, or the block declared
-			// again, while the data arrived.
-			return errStorageGone
+		// The data this attempt replaced belonged to the draft's row
+		// alone.
+		if oldKey != "" && oldKey != key {
+			s.deleteBlock(oldKey)
 		}
-		if err := s.touchUpload(s.st.DB, revisionID); err != nil {
+		if err := s.touchUpload(s.st.SystemQ("block upload with a signed storage token"), revisionID); err != nil {
 			s.log.Error("record upload activity", "revision", revisionID, "err", err)
 		}
 		return nil
@@ -634,6 +684,65 @@ func (s *Server) uploadBlock(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, J{"Code": codeOK})
 }
 
+// newBlockKey returns a fresh key in the block store for data of block id.
+// Keys are the block ID, a dot and 96 random bits, so they stay URL-safe
+// and the garbage collector can tell them apart.
+func newBlockKey(id string) string {
+	var b [12]byte
+	rand.Read(b[:])
+	return id + "." + hex.EncodeToString(b[:])
+}
+
+// blockKey is where the data of a block is stored: the key its row names,
+// or the block ID for blocks stored before keys existed and for blocks
+// written in one request with their row (small uploads, copies).
+func blockKey(id, key string) string {
+	if key != "" {
+		return key
+	}
+	return id
+}
+
+// attachBlockData points block id of draft revision revisionID at the data
+// stored under key, with its size and hash. It returns the key of the data
+// it replaced, or "" when none was stored. It fails with errStorageGone when
+// the draft was committed or deleted, or the block declared again, while
+// the data arrived: the committed row keeps the data it had.
+//
+// It runs in a transaction that takes the revision's lock, as commit does,
+// so on Postgres a commit cannot count the blocks while an attempt swaps
+// one (on SQLite transactions run one at a time anyway).
+func (s *Server) attachBlockData(revisionID, id, key string, size int64, hash string) (string, error) {
+	ctx := store.WithLocks(store.System(context.Background(), "block upload with a signed storage token"), "rev:"+revisionID)
+	var replaced string
+	err := s.st.TxContext(ctx, func(tx *sql.Tx) error {
+		replaced = ""
+		var old string
+		var had int
+		err := tx.QueryRow(`SELECT b.storage_key, b.uploaded FROM blocks b JOIN revisions r ON r.id=b.revision_id
+			WHERE b.id=? AND r.id=? AND r.state=0`, id, revisionID).Scan(&old, &had)
+		if errors.Is(err, sql.ErrNoRows) {
+			return errStorageGone
+		}
+		if err != nil {
+			return err
+		}
+		res, err := tx.Exec(`UPDATE blocks SET uploaded=1, size=?, hash=?, storage_key=? WHERE id=? AND revision_id=?`,
+			size, hash, key, id, revisionID)
+		if err != nil {
+			return err
+		}
+		if n, _ := res.RowsAffected(); n != 1 {
+			return errStorageGone
+		}
+		if had == 1 || old != "" {
+			replaced = blockKey(id, old)
+		}
+		return nil
+	})
+	return replaced, err
+}
+
 func (s *Server) downloadBlock(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("blockID")
 	tok := r.Header.Get("pm-storage-token")
@@ -642,12 +751,22 @@ func (s *Server) downloadBlock(w http.ResponseWriter, r *http.Request) {
 		// verbatim (legacy iOS/macOS DownloadBlockEndpoint).
 		tok = r.URL.Query().Get("Token")
 	}
-	if !s.checkStorageToken("get", id, tok) {
+	if err := s.checkStorageToken(r, "get", id, tok); err != nil {
 		// Clients ask for a fresh URL on 404, so an expired token must be 404.
+		s.writeErr(w, r, err)
+		return
+	}
+	var key string
+	err := s.st.SystemQ("block download with a signed storage token").QueryRow(`SELECT storage_key FROM blocks WHERE id=?`, id).Scan(&key)
+	if errors.Is(err, sql.ErrNoRows) {
 		s.writeErr(w, r, errStorageGone)
 		return
 	}
-	f, err := s.blocks.Open(r.Context(), id)
+	if err != nil {
+		s.writeErr(w, r, err)
+		return
+	}
+	f, err := s.blocks.Open(r.Context(), blockKey(id, key))
 	if errors.Is(err, blobstore.ErrNotExist) {
 		s.writeErr(w, r, errStorageGone)
 		return
@@ -671,6 +790,11 @@ type commitReq struct {
 // commit makes a fully uploaded draft revision the active one. actor is the
 // user who uploaded it, for the activity feed ("" for a public-link visitor).
 func commit(tx *sql.Tx, volumeID, actor string, l *link, rev *revision, req *commitReq) error {
+	// Upload attempts swap a block's data under this lock
+	// (attachBlockData): the blocks counted here stay the blocks committed.
+	if err := store.Lock(tx, "rev:"+rev.ID); err != nil {
+		return err
+	}
 	if rev.State != revDraft {
 		return errf(422, codeNotDraft, "The revision is not a draft")
 	}
@@ -752,14 +876,14 @@ func (s *Server) commitRevision(c *ctx) (J, error) {
 }
 
 func (s *Server) listRevisions(c *ctx) (J, error) {
-	_, l, err := c.fileLink(s.st.DB, permRead)
+	_, l, err := c.fileLink(c.db(), permRead)
 	if err != nil {
 		return nil, err
 	}
 	// The active revision first: Proton's clients (web RevisionsModal, the SDK) take the first
 	// entry as the current version. After a restore the active one is older than the
 	// revision it replaced, so creation order alone would show the wrong one as current.
-	rows, err := s.st.DB.Query(`SELECT `+revCols+` FROM revisions WHERE link_id=? AND state IN (1,2) ORDER BY CASE WHEN state=1 THEN 0 ELSE 1 END, created DESC, rowid DESC`, l.ID)
+	rows, err := c.db().Query(`SELECT `+revCols+` FROM revisions WHERE link_id=? AND state IN (1,2) ORDER BY CASE WHEN state=1 THEN 0 ELSE 1 END, created DESC, rowid DESC`, l.ID)
 	if err != nil {
 		return nil, err
 	}
@@ -778,7 +902,7 @@ func (s *Server) listRevisions(c *ctx) (J, error) {
 	}
 	out := []J{}
 	for _, v := range revs {
-		j, err := s.revisionJSON(s.st.DB, v)
+		j, err := s.revisionJSON(c.db(), v)
 		if err != nil {
 			return nil, err
 		}
@@ -788,15 +912,15 @@ func (s *Server) listRevisions(c *ctx) (J, error) {
 }
 
 func (s *Server) getRevisionDetails(c *ctx) (J, error) {
-	_, l, err := c.fileLink(s.st.DB, permRead)
+	_, l, err := c.fileLink(c.db(), permRead)
 	if err != nil {
 		return nil, err
 	}
-	rev, err := getRevision(s.st.DB, l.ID, c.r.PathValue("revisionID"))
+	rev, err := getRevision(c.db(), l.ID, c.r.PathValue("revisionID"))
 	if err != nil {
 		return nil, err
 	}
-	out, err := s.revisionJSON(s.st.DB, rev)
+	out, err := s.revisionJSON(c.db(), rev)
 	if err != nil {
 		return nil, err
 	}
@@ -810,7 +934,7 @@ func (s *Server) getRevisionDetails(c *ctx) (J, error) {
 		size = 500
 	}
 	noURLs := q.Get("NoBlockUrls") == "true" || q.Get("NoBlockUrls") == "1"
-	rows, err := s.st.DB.Query(`SELECT id, idx, hash, enc_signature, signature_email FROM blocks
+	rows, err := c.db().Query(`SELECT id, idx, hash, enc_signature, signature_email FROM blocks
 		WHERE revision_id=? AND kind=0 AND uploaded=1 AND idx>=? ORDER BY idx LIMIT ?`, rev.ID, from, size)
 	if err != nil {
 		return nil, err
@@ -841,7 +965,7 @@ func (s *Server) getRevisionDetails(c *ctx) (J, error) {
 
 func (s *Server) deleteRevision(c *ctx) (J, error) {
 	err := s.st.TxContext(c.Context(), func(tx *sql.Tx) error {
-		_, l, err := c.fileLink(tx, permWrite)
+		volumeID, l, err := c.fileLink(tx, permWrite)
 		if err != nil {
 			return err
 		}
@@ -851,6 +975,11 @@ func (s *Server) deleteRevision(c *ctx) (J, error) {
 		}
 		if rev.State == revActive {
 			return errf(422, codeInvalidRequirements, "The active revision cannot be deleted")
+		}
+		if rev.State != revDraft {
+			if err := refuseIfVolumeHeld(tx, volumeID); err != nil {
+				return err
+			}
 		}
 		if _, err := tx.Exec(detachBlocks+`revision_id=?`, rev.ID); err != nil {
 			return err
@@ -909,15 +1038,15 @@ func (s *Server) getThumbnails(c *ctx) (J, error) {
 	thumbs, errs := []J{}, []J{}
 	for _, id := range req.ThumbnailIDs {
 		var n int
-		if err := s.st.DB.QueryRow(`SELECT COUNT(*) FROM blocks WHERE id=? AND volume_id=? AND kind=1 AND uploaded=1 AND revision_id<>''`, id, volumeID).Scan(&n); err != nil {
+		if err := c.db().QueryRow(`SELECT COUNT(*) FROM blocks WHERE id=? AND volume_id=? AND kind=1 AND uploaded=1 AND revision_id<>''`, id, volumeID).Scan(&n); err != nil {
 			return nil, err
 		}
 		if n == 1 && !a.owner {
 			var linkID string
-			if err := s.st.DB.QueryRow(`SELECT r.link_id FROM revisions r JOIN blocks b ON b.revision_id=r.id WHERE b.id=?`, id).Scan(&linkID); err != nil {
+			if err := c.db().QueryRow(`SELECT r.link_id FROM revisions r JOIN blocks b ON b.revision_id=r.id WHERE b.id=?`, id).Scan(&linkID); err != nil {
 				return nil, err
 			}
-			if a.need(s.st.DB, linkID, permRead) != nil {
+			if a.need(c.db(), linkID, permRead) != nil {
 				n = 0
 			}
 		}
@@ -1009,7 +1138,7 @@ func (s *Server) smallUpload(c *ctx, newFile bool) (J, error) {
 		default:
 			continue
 		}
-		if part.size, part.hash, err = s.storeBlock(part.id, p); err != nil {
+		if part.size, part.hash, err = s.storeBlock(c.Context(), part.id, p); err != nil {
 			cleanup()
 			return nil, err
 		}
@@ -1023,7 +1152,7 @@ func (s *Server) smallUpload(c *ctx, newFile bool) (J, error) {
 	for _, p := range parts {
 		total += p.size
 	}
-	if err := s.quotaLeft(volumeID, total); err != nil {
+	if err := s.quotaLeft(c.db(), volumeID, total); err != nil {
 		cleanup()
 		return nil, err
 	}

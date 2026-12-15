@@ -1,0 +1,439 @@
+name: Release
+
+# Publishes a release when a version tag is pushed: vX.Y.Z, or a pre-release
+# such as vX.Y.Z-beta.1 or vX.Y.Z-rc.1. Tags are cut from main or from a
+# release/X.Y branch (docs/releasing.md). The workflow:
+#
+#   1. checks the tag: semver, on main or a release/* branch, with a
+#      CHANGELOG.md section;
+#   2. runs the tests and the upgrade test from the previous release;
+#   3. builds the binaries twice and fails if the bytes differ, then signs
+#      SHA256SUMS with cosign (keyless, GitHub's OIDC token), and attests SLSA
+#      build provenance and an SBOM for them;
+#   4. builds the server image for linux/amd64 and linux/arm64, rebuilds it and
+#      fails if the digest differs, scans it with Grype, then signs it and
+#      attaches provenance and SBOM attestations;
+#   5. builds, scans, signs and attests the web apps image (vaultdrive-web);
+#   6. publishes the GitHub release with the changelog section, the archives,
+#      SBOMs, checksums and the signature bundle.
+#
+# Every third-party action is pinned to a commit SHA (checked by security.yml).
+
+on:
+  push:
+    tags: ["v[0-9]+.[0-9]+.[0-9]+", "v[0-9]+.[0-9]+.[0-9]+-*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing tag to (re)build and publish, e.g. v0.2.0-beta.1
+        required: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.event.inputs.tag || github.ref_name }}
+  cancel-in-progress: false
+
+env:
+  TAG: ${{ github.event.inputs.tag || github.ref_name }}
+
+jobs:
+  prepare:
+    name: check the tag
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.v.outputs.version }}
+      prerelease: ${{ steps.v.outputs.prerelease }}
+      minor: ${{ steps.v.outputs.minor }}
+      epoch: ${{ steps.v.outputs.epoch }}
+      sha: ${{ steps.v.outputs.sha }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ env.TAG }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Version, branch and changelog
+        id: v
+        run: |
+          set -euo pipefail
+          if ! [[ "$TAG" =~ ^v([0-9]+)\.([0-9]+)\.([0-9]+)(-[0-9A-Za-z.-]+)?$ ]]; then
+            echo "::error::$TAG is not a version tag (vMAJOR.MINOR.PATCH[-pre])"; exit 1
+          fi
+          major=${BASH_REMATCH[1]} minor=${BASH_REMATCH[2]}
+          sha=$(git rev-parse "$TAG^{commit}")
+          # The tagged commit must be on main or on this version's release branch.
+          git fetch --quiet origin main "+refs/heads/release/*:refs/remotes/origin/release/*" || true
+          if ! git merge-base --is-ancestor "$sha" origin/main &&
+             ! git merge-base --is-ancestor "$sha" "origin/release/$major.$minor" 2>/dev/null; then
+            echo "::error::$TAG ($sha) is on neither main nor release/$major.$minor"; exit 1
+          fi
+          tools/release/notes.sh "$TAG" > /dev/null
+          pre=false; [ -n "${BASH_REMATCH[4]}" ] && pre=true
+          {
+            echo "version=${TAG#v}"
+            echo "prerelease=$pre"
+            echo "minor=$major.$minor"
+            echo "epoch=$(git log -1 --format=%ct "$sha")"
+            echo "sha=$sha"
+          } >> "$GITHUB_OUTPUT"
+
+  test:
+    name: tests and upgrade test
+    needs: prepare
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.prepare.outputs.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - run: make test
+      - name: Upgrade from the previous release
+        run: |
+          git fetch --quiet --tags origin
+          if [ -z "$(git tag --list 'v[0-9]*' --no-points-at HEAD)" ]; then
+            echo "no earlier release; nothing to upgrade from"; exit 0
+          fi
+          RELEASE_LINE=${{ needs.prepare.outputs.minor }} make upgrade-test
+
+  binaries:
+    name: binaries
+    needs: [prepare, test]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write # cosign keyless signing and attestations
+      attestations: write
+    env:
+      SOURCE_DATE_EPOCH: ${{ needs.prepare.outputs.epoch }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.prepare.outputs.sha }}
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Build
+        run: tools/release/build.sh "$TAG" dist
+      - name: Build again and compare (reproducible)
+        run: |
+          go clean -cache
+          tools/release/build.sh "$TAG" /tmp/again > /dev/null
+          diff -u dist/SHA256SUMS /tmp/again/SHA256SUMS
+      # Syft reads the module list Go embeds in the binary; every platform's
+      # binary has the same one, so the linux/amd64 binary stands for all.
+      - name: Unpack one binary for the SBOM
+        run: |
+          mkdir /tmp/sbom-src
+          tar -xzf dist/vaultdrive_${{ needs.prepare.outputs.version }}_linux_amd64.tar.gz -C /tmp/sbom-src
+      - name: SBOM (SPDX and CycloneDX)
+        uses: anchore/sbom-action@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4
+        with:
+          path: /tmp/sbom-src
+          format: spdx-json
+          output-file: dist/vaultdrive_${{ needs.prepare.outputs.version }}_sbom.spdx.json
+          upload-artifact: false
+          upload-release-assets: false
+      - uses: anchore/sbom-action@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4
+        with:
+          path: /tmp/sbom-src
+          format: cyclonedx-json
+          output-file: dist/vaultdrive_${{ needs.prepare.outputs.version }}_sbom.cdx.json
+          upload-artifact: false
+          upload-release-assets: false
+      - name: Scan the binaries' dependencies
+        uses: anchore/scan-action@11983a512817154c80a9db660c1a184be7513ed6 # v7.4.3
+        with:
+          sbom: dist/vaultdrive_${{ needs.prepare.outputs.version }}_sbom.spdx.json
+          fail-build: true
+          severity-cutoff: high
+          only-fixed: true
+          output-format: table
+      - name: Checksums of the SBOMs
+        run: |
+          cd dist
+          sha256sum vaultdrive_*_sbom.* >> SHA256SUMS
+          LC_ALL=C sort -k2 -o SHA256SUMS SHA256SUMS
+          cat SHA256SUMS
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+      - name: Sign SHA256SUMS (keyless)
+        run: cosign sign-blob --yes --bundle dist/SHA256SUMS.sigstore.json dist/SHA256SUMS
+      - name: SLSA build provenance
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-checksums: dist/SHA256SUMS
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: dist
+          path: dist/
+          if-no-files-found: error
+
+  server-image:
+    name: server image
+    needs: [prepare, test]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+      attestations: write
+    outputs:
+      digest: ${{ steps.build.outputs.digest }}
+      image: ${{ steps.name.outputs.image }}
+    env:
+      SOURCE_DATE_EPOCH: ${{ needs.prepare.outputs.epoch }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.prepare.outputs.sha }}
+          persist-credentials: false
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Image name and tags
+        id: name
+        run: |
+          image="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/vaultdrive"
+          tags="$image:${{ needs.prepare.outputs.version }}"
+          if [ "${{ needs.prepare.outputs.prerelease }}" = false ]; then
+            tags="$tags,$image:${{ needs.prepare.outputs.minor }},$image:latest"
+          fi
+          echo "image=$image" >> "$GITHUB_OUTPUT"
+          echo "tags=$tags" >> "$GITHUB_OUTPUT"
+      - name: Build and push (linux/amd64, linux/arm64)
+        id: build
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          platforms: linux/amd64,linux/arm64
+          build-args: |
+            VERSION=${{ env.TAG }}
+            SOURCE_DATE_EPOCH=${{ env.SOURCE_DATE_EPOCH }}
+          outputs: type=image,push=true,rewrite-timestamp=true
+          tags: ${{ steps.name.outputs.tags }}
+          labels: |
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.revision=${{ needs.prepare.outputs.sha }}
+            org.opencontainers.image.version=${{ needs.prepare.outputs.version }}
+          provenance: mode=max
+          sbom: true
+          no-cache: true
+      - name: Rebuild and compare (reproducible)
+        run: |
+          set -euo pipefail
+          ref="${{ steps.name.outputs.image }}@${{ steps.build.outputs.digest }}"
+          docker buildx build --no-cache --platform linux/amd64 \
+            --build-arg VERSION="$TAG" --build-arg SOURCE_DATE_EPOCH \
+            --label org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }} \
+            --label org.opencontainers.image.revision=${{ needs.prepare.outputs.sha }} \
+            --label org.opencontainers.image.version=${{ needs.prepare.outputs.version }} \
+            --provenance=false --sbom=false \
+            --output type=oci,dest=/tmp/again.tar,rewrite-timestamp=true .
+          mkdir /tmp/again && tar -xf /tmp/again.tar -C /tmp/again
+          again=$(jq -r '.manifests[0].digest' /tmp/again/index.json)
+          pushed=$(docker buildx imagetools inspect "$ref" --raw |
+            jq -r '.manifests[] | select(.platform.os=="linux" and .platform.architecture=="amd64") | .digest')
+          echo "pushed linux/amd64: $pushed"; echo "rebuilt:            $again"
+          test "$pushed" = "$again"
+      - name: SBOM of the image
+        uses: anchore/sbom-action@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4
+        with:
+          image: ${{ steps.name.outputs.image }}@${{ steps.build.outputs.digest }}
+          format: spdx-json
+          output-file: vaultdrive-image.spdx.json
+          upload-artifact: false
+          upload-release-assets: false
+      - name: Scan the image
+        uses: anchore/scan-action@11983a512817154c80a9db660c1a184be7513ed6 # v7.4.3
+        with:
+          sbom: vaultdrive-image.spdx.json
+          fail-build: true
+          severity-cutoff: high
+          only-fixed: true
+          output-format: table
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+      - name: Sign the image and attach the SBOM (keyless)
+        run: |
+          ref="${{ steps.name.outputs.image }}@${{ steps.build.outputs.digest }}"
+          cosign sign --yes "$ref"
+          cosign attest --yes --type spdxjson --predicate vaultdrive-image.spdx.json "$ref"
+      - name: SLSA build provenance
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-name: ${{ steps.name.outputs.image }}
+          subject-digest: ${{ steps.build.outputs.digest }}
+          push-to-registry: true
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: server-image-sbom
+          path: vaultdrive-image.spdx.json
+
+  web-image:
+    name: web apps image
+    needs: [prepare, test]
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+      attestations: write
+    outputs:
+      digest: ${{ steps.build.outputs.digest }}
+      image: ${{ steps.name.outputs.image }}
+    env:
+      SOURCE_DATE_EPOCH: ${{ needs.prepare.outputs.epoch }}
+    steps:
+      - name: Free disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL /usr/local/share/boost
+          docker system prune -af
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.prepare.outputs.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+      - name: Audit the npm packages the image ships
+        run: |
+          web/audit/run.sh drive
+          web/audit/run.sh docs
+          rm -rf web/.cache
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Image name and tags
+        id: name
+        run: |
+          image="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/vaultdrive-web"
+          tags="$image:${{ needs.prepare.outputs.version }}"
+          if [ "${{ needs.prepare.outputs.prerelease }}" = false ]; then
+            tags="$tags,$image:${{ needs.prepare.outputs.minor }}"
+          fi
+          echo "image=$image" >> "$GITHUB_OUTPUT"
+          echo "tags=$tags" >> "$GITHUB_OUTPUT"
+      # linux/amd64 only: Caddy and static files, but the build itself is
+      # 20-40 minutes of Node and would take hours under emulation.
+      - name: Build and push
+        id: build
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: web/Dockerfile
+          platforms: linux/amd64
+          build-args: |
+            SOURCE_DATE_EPOCH=${{ env.SOURCE_DATE_EPOCH }}
+          outputs: type=image,push=true,rewrite-timestamp=true
+          tags: ${{ steps.name.outputs.tags }}
+          labels: |
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.revision=${{ needs.prepare.outputs.sha }}
+            org.opencontainers.image.version=${{ needs.prepare.outputs.version }}
+          provenance: mode=max
+          sbom: true
+      - name: SBOM of the image
+        uses: anchore/sbom-action@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4
+        with:
+          image: ${{ steps.name.outputs.image }}@${{ steps.build.outputs.digest }}
+          format: spdx-json
+          output-file: vaultdrive-web-image.spdx.json
+          upload-artifact: false
+          upload-release-assets: false
+      - name: Scan the image
+        uses: anchore/scan-action@11983a512817154c80a9db660c1a184be7513ed6 # v7.4.3
+        with:
+          sbom: vaultdrive-web-image.spdx.json
+          fail-build: true
+          severity-cutoff: high
+          only-fixed: true
+          output-format: table
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+      - name: Sign the image and attach the SBOM (keyless)
+        run: |
+          ref="${{ steps.name.outputs.image }}@${{ steps.build.outputs.digest }}"
+          cosign sign --yes "$ref"
+          cosign attest --yes --type spdxjson --predicate vaultdrive-web-image.spdx.json "$ref"
+      - name: SLSA build provenance
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-name: ${{ steps.name.outputs.image }}
+          subject-digest: ${{ steps.build.outputs.digest }}
+          push-to-registry: true
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: web-image-sbom
+          path: vaultdrive-web-image.spdx.json
+
+  publish:
+    name: publish the GitHub release
+    needs: [prepare, binaries, server-image, web-image]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.prepare.outputs.sha }}
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: artifacts
+      - name: Release notes
+        run: |
+          server="${{ needs.server-image.outputs.image }}@${{ needs.server-image.outputs.digest }}"
+          web="${{ needs.web-image.outputs.image }}@${{ needs.web-image.outputs.digest }}"
+          id="https://github.com/${{ github.repository }}/.github/workflows/release.yml@refs/tags/$TAG"
+          {
+            tools/release/notes.sh "$TAG"
+            echo
+            echo "## Images"
+            echo
+            echo '```'
+            echo "$server"
+            echo "$web"
+            echo '```'
+            echo
+            echo "## Verify"
+            echo
+            echo "Every artifact is signed with cosign (keyless, by this repository's release workflow) and has SLSA build provenance. See [docs/releasing.md](https://github.com/${{ github.repository }}/blob/$TAG/docs/releasing.md#verifying-a-release)."
+            echo
+            echo '```sh'
+            echo "cosign verify $server \\"
+            echo "  --certificate-identity '$id' \\"
+            echo "  --certificate-oidc-issuer https://token.actions.githubusercontent.com"
+            echo "gh attestation verify oci://$server --repo ${{ github.repository }}"
+            echo "cosign verify-blob SHA256SUMS --bundle SHA256SUMS.sigstore.json \\"
+            echo "  --certificate-identity '$id' \\"
+            echo "  --certificate-oidc-issuer https://token.actions.githubusercontent.com"
+            echo "sha256sum --ignore-missing -c SHA256SUMS"
+            echo '```'
+          } > notes.md
+          cat notes.md
+      - name: Create the release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          pre=(); [ "${{ needs.prepare.outputs.prerelease }}" = true ] && pre=(--prerelease)
+          cp artifacts/server-image-sbom/vaultdrive-image.spdx.json "artifacts/dist/vaultdrive_${{ needs.prepare.outputs.version }}_image.spdx.json"
+          cp artifacts/web-image-sbom/vaultdrive-web-image.spdx.json "artifacts/dist/vaultdrive-web_${{ needs.prepare.outputs.version }}_image.spdx.json"
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
+            gh release upload "$TAG" artifacts/dist/* --clobber --repo "$GITHUB_REPOSITORY"
+            gh release edit "$TAG" --notes-file notes.md "${pre[@]}" --repo "$GITHUB_REPOSITORY"
+          else
+            gh release create "$TAG" artifacts/dist/* --verify-tag --title "vaultdrive $TAG" \
+              --notes-file notes.md "${pre[@]}" --repo "$GITHUB_REPOSITORY"
+          fi

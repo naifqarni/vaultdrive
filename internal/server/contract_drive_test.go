@@ -360,7 +360,7 @@ func TestContractSanitizationMHK(t *testing.T) {
 		{`UPDATE links SET node_hash_key=NULL WHERE id=?`, fAtomic},
 		{`UPDATE links SET node_hash_key=NULL WHERE id=?`, fShared},
 	} {
-		if _, err := st.DB.Exec(s.query, s.id); err != nil {
+		if _, err := st.SystemQ("test").Exec(s.query, s.id); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -640,7 +640,7 @@ func TestContractVolumeRestore(t *testing.T) {
 
 	// A volume marked locked (state 3, rule 10.4) disappears from GET /drive/volumes
 	// and currently returns 422 / 2501 on restore because volumeAccess requires state 1.
-	if _, err := st.DB.Exec(`UPDATE volumes SET state=3 WHERE id=?`, bv); err != nil {
+	if _, err := st.SystemQ("test").Exec(`UPDATE volumes SET state=3 WHERE id=?`, bv); err != nil {
 		t.Fatal(err)
 	}
 	if vols := bob.ok("GET", "/drive/volumes", nil)["Volumes"].([]any); len(vols) != 0 {
