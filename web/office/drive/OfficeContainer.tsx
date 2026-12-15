@@ -35,7 +35,7 @@ import { bufferToStream } from '../utils/stream';
 import { isOfficeEditable, officeEditorOrigin, officeEditorURL, openOfficeLink } from '../utils/officeFiles';
 import { type Watermark, mountViewerWatermark, report, watermarkFor } from '../vaultdrive/watermark/watermark';
 
-type Status = 'loading' | 'ready' | 'saving' | 'saved' | 'unsaved' | 'offline' | 'error';
+type Status = 'loading' | 'ready' | 'saving' | 'saved' | 'unsaved' | 'reconnecting' | 'offline' | 'error';
 
 type Member = { id: number; name: string; write: boolean; me: boolean };
 
@@ -56,20 +56,26 @@ async function relayKey(sessionKey: Uint8Array, volumeId: string, linkId: string
     );
 }
 
+// The relay's address with a new connection token (valid for 5 minutes).
+async function relayURL(api: ReturnType<typeof useApi>, volumeId: string, linkId: string) {
+    const r = await api<{ Token: string; Write: boolean; Path: string }>({
+        url: `drive/v2/volumes/${volumeId}/links/${linkId}/office/token`,
+        method: 'post',
+        silence: true,
+    });
+    // The editor connects from its own origin, whose host forwards the relay (connect-src 'self').
+    const origin = officeEditorOrigin().replace(/^http/, 'ws');
+    return { url: `${origin}/api${r.Path}?token=${encodeURIComponent(r.Token)}`, write: r.Write };
+}
+
 // Connection details for the relay, or undefined when the server has none (then the editor
 // works alone, as before).
 async function relayFor(api: ReturnType<typeof useApi>, nodeUid: string, volumeId: string, linkId: string) {
     try {
-        const r = await api<{ Token: string; Write: boolean; Path: string }>({
-            url: `drive/v2/volumes/${volumeId}/links/${linkId}/office/token`,
-            method: 'post',
-            silence: true,
-        });
+        const { url, write } = await relayURL(api, volumeId, linkId);
         const sessionKey = await getDrive().experimental.getDocsKey(nodeUid);
         const key = await relayKey(sessionKey.data, volumeId, linkId);
-        // The editor connects from its own origin, whose host forwards the relay (connect-src 'self').
-        const origin = officeEditorOrigin().replace(/^http/, 'ws');
-        return { url: `${origin}/api${r.Path}?token=${encodeURIComponent(r.Token)}`, key, write: r.Write };
+        return { url, key, write };
     } catch (e) {
         console.warn('office: no co-editing', e);
         return undefined;
@@ -107,6 +113,9 @@ export function OfficeContainer() {
     const dirty = useRef(false);
     const saving = useRef(0);
     const closeAfterSave = useRef(false);
+    // Opening the file again (the editor asks when it cannot rejoin its co-editing session)
+    // starts over with a new frame.
+    const [generation, setGeneration] = useState(0);
 
     useAppTitle(name || c('vd:Office').t`Editor`);
 
@@ -181,7 +190,7 @@ export function OfficeContainer() {
             }
         })();
         return () => ac.abort();
-    }, [nodeUid]);
+    }, [nodeUid, generation]);
 
     useEffect(() => {
         const host = editorArea.current;
@@ -227,6 +236,55 @@ export function OfficeContainer() {
                 case 'offline':
                     setStatus('offline');
                     setError(c('vd:Office').t`The connection to the other editors was lost. Reopen the file to keep editing.`);
+                    break;
+                case 'connection':
+                    // The relay connection dropped (a server restart, a network change); the
+                    // editor keeps working and connects again by itself.
+                    if (msg.state === 'reconnecting') {
+                        setStatus('reconnecting');
+                    } else if (msg.state === 'online') {
+                        setError('');
+                        setStatus(saving.current ? 'saving' : dirty.current ? 'unsaved' : 'saved');
+                    }
+                    break;
+                case 'relay': {
+                    // A new connection token for a reconnect.
+                    if (!volumeId || !linkId) {
+                        return;
+                    }
+                    relayURL(api, volumeId, linkId).then(
+                        ({ url, write }) => {
+                            if (!write) {
+                                // No longer allowed to edit: open the file again, read only.
+                                post({ vdOffice: 'relay', permanent: true, message: 'read only' });
+                                return;
+                            }
+                            post({ vdOffice: 'relay', url });
+                        },
+                        (e: any) => {
+                            const status = e?.status ?? e?.response?.status;
+                            // Signed out, or no longer allowed to open the file: stop trying.
+                            const permanent = status === 401 || status === 403 || status === 404 || status === 422;
+                            post({ vdOffice: 'relay', permanent, message: String(e?.message || e) });
+                        }
+                    );
+                    break;
+                }
+                case 'reload':
+                    // The editor could not rejoin its co-editing session: open the file again.
+                    post({ vdOffice: 'close' });
+                    opened.current = false;
+                    editorLoaded.current = false;
+                    file.current = undefined;
+                    dirty.current = false;
+                    setMembers([]);
+                    setStatus('loading');
+                    setError(
+                        msg.lost
+                            ? c('vd:Office').t`The connection was lost and the file was opened again. Changes made in the last seconds before that may be missing.`
+                            : ''
+                    );
+                    setGeneration((g) => g + 1);
                     break;
                 case 'idle':
                     // Nothing for this editor to store: alone and unchanged, or another editor saves.
@@ -299,7 +357,7 @@ export function OfficeContainer() {
         };
         window.addEventListener('message', onMessage);
         return () => window.removeEventListener('message', onMessage);
-    }, [nodeUid, openInEditor, post, close]);
+    }, [nodeUid, volumeId, linkId, api, openInEditor, post, close]);
 
     // Leave the relay when the page goes away.
     useEffect(() => () => post({ vdOffice: 'close' }), [post]);
@@ -332,6 +390,7 @@ export function OfficeContainer() {
         saving: c('vd:Office').t`Saving…`,
         saved: c('vd:Office').t`Saved, end-to-end encrypted`,
         unsaved: c('vd:Office').t`Unsaved changes`,
+        reconnecting: c('vd:Office').t`Reconnecting…`,
         offline: c('vd:Office').t`Offline`,
         error: '',
     }[status];
@@ -388,6 +447,7 @@ export function OfficeContainer() {
                     </div>
                 ) : (
                     <iframe
+                        key={generation}
                         ref={frame}
                         title={name}
                         src={officeEditorURL()}

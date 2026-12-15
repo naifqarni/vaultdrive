@@ -183,12 +183,19 @@ shared with can decrypt. The server orders the messages and cannot read them.
   one in Drive if a save is still running) and applies the messages after it.
 - Viewers open the latest saved revision and do not connect.
 - Alone, the editor uses the same code with an in-page loop instead of the relay.
+- One editor sends its edits at a time (a save lock, as ONLYOFFICE's document server has), in
+  the relay's order, so editors typing at the same time stay in step. Paragraph locks for
+  documents and presentations are granted at once when nobody else holds the paragraph (the
+  editor drops the keys typed while it waits for one), and the relay's order settles a race.
+- A dropped connection (a server deploy, a network change) is reconnected by itself; see
+  "Reconnecting" in docs/office-relay.md.
 
 ## Known limits
 
 - Co-editing needs every editor of a file on the same server instance; the relay keeps its log
-  in memory, so a server restart ends the session. If the connection drops, the page says so
-  and the file has to be reopened (edits made after the drop are not saved).
+  in memory, so a server restart ends the session. The editor reconnects by itself: alone, it
+  keeps every edit; with others, an editor that cannot rejoin opens the file again and loses
+  the edits it had not sent yet.
 - Viewers see the last saved revision, not live edits.
 - x2t imports spreadsheet cells stored as inline strings (as openpyxl, pandas and many exporters
   write them) wrongly: every such cell shows the sheet's first string. editor.js rewrites such

@@ -665,7 +665,8 @@
     //   base {rev}                   the revision a new room starts from
     //   lock {uid, lock}             a lock request; granted unless another user holds that block
     //   unlock {uids}                locks given back
-    //   changes {changes, excel, end} a batch of edits; gives back the sender's locks
+    //   changes {changes, excel, end, e, base} a batch of edits; gives back the sender's locks
+    //   slock {}                     asks for the save lock; sunlock {} gives it back unused
     // and, passing, cursor {cursor}.
 
     var now = function () {
@@ -676,24 +677,44 @@
     var session = {
         transport: null,
         me: 0, // this connection's id
+        mine: {}, // id -> true: this editor's connections, the current one and earlier ones
+        ooMe: 0, // the id the editor knows this editor by: its first connection's
+        room: '', // the relay's name for the room, to tell after a reconnect whether it is the same
         write: false,
         members: {}, // id -> {id, user, name, write}
         locks: {}, // uid -> {lock: {time, user, block}, owner: member id}
         lastSeq: 0, // the last message applied
         changeSeq: 0, // the last message with edits
         cpSeq: 0, // the last message the saved revision has
-        pending: {}, // nonce -> true: our messages not yet back in the order
+        pending: {}, // nonce -> message: our messages not yet back in the order, to send again after a reconnect
         ready: false, // the editor has the document
         queue: [], // messages that came before that
         initialChanges: [],
         nonce: 0,
+        // The save lock (see "Saving edits in order" below).
+        editorId: Math.random().toString(36).slice(2) + now().toString(36), // this editor, across its connections
+        saveQueue: [], // member ids that asked for the save lock, in the order; the first holds it
+        wantSaveLock: false, // the editor asked and has no answer yet
+        grantBase: 0, // the last edit applied when the editor was told it may send
+        accepted: [], // recent edits in the order: {seq, e}, e the editor that sent them
+        idleRelease: null,
     };
 
+    // The editor is told who it is once, when it starts. After a reconnect this editor has a new
+    // connection id, so all of its connections go by the first one's id; another member who gets
+    // that number in a new room is moved out of the way.
+    var ooIndex = function (id) {
+        id = Number(id);
+        if (session.mine[id]) {
+            return session.ooMe;
+        }
+        return id === session.ooMe ? id + 1000000 : id;
+    };
     var ooUser = function (id) {
-        return String(1000 + Number(id));
+        return String(1000 + ooIndex(id));
     };
     var ooUnique = function (id) {
-        return ooUser(id) + (Number(id) + 2);
+        return ooUser(id) + (ooIndex(id) + 2);
     };
     var send = function (obj) {
         state.docEditor.sendMessageToOO(obj);
@@ -709,15 +730,25 @@
                 return session.locks[u].lock;
             });
         }
+        // Documents (and presentations, which read the block's guid) take a map; the editor of
+        // documents looks a lock up by its key, so the key must be the block itself. Keyed by our
+        // own lock id, no lock ever reached the editor that asked for it: everything that needs
+        // one (a new paragraph, bold, any formatting) waited, then failed, and typing stopped.
         var res = {};
         uids.forEach(function (u) {
-            res[u] = session.locks[u].lock;
+            var l = session.locks[u].lock;
+            res[typeof l.block === 'string' ? l.block : u] = l;
         });
         return res;
     };
     var locksOf = function (owner) {
         return Object.keys(session.locks).filter(function (u) {
             return session.locks[u].owner === owner;
+        });
+    };
+    var myLocks = function () {
+        return Object.keys(session.locks).filter(function (u) {
+            return !!session.mine[session.locks[u].owner];
         });
     };
     var releaseLocks = function (uids, tell) {
@@ -754,7 +785,7 @@
                 id: ooUnique(m.id),
                 idOriginal: ooUser(m.id),
                 username: m.name || 'Guest',
-                indexUser: Number(m.id) + 2,
+                indexUser: ooIndex(m.id) + 2,
                 connectionId: 'c' + m.id,
                 isCloseCoAuthoring: false,
                 view: !m.write,
@@ -801,7 +832,7 @@
     // Applies one message of the order. `from` is the member id that sent it.
     var apply = function (seq, from, msg) {
         session.lastSeq = Math.max(session.lastSeq, seq);
-        var mine = from === session.me;
+        var mine = !!session.mine[from];
         if (mine && msg.n) {
             delete session.pending[msg.n];
         }
@@ -810,12 +841,15 @@
                 break;
             case 'lock': {
                 var key = JSON.stringify(msg.lock.block);
+                // Locks granted ahead of the order (see getLock) do not count: the order decides.
                 var taken = Object.keys(session.locks).some(function (u) {
                     var l = session.locks[u];
-                    return l.owner !== from && JSON.stringify(l.lock.block) === key;
+                    return !l.early && l.owner !== from && JSON.stringify(l.lock.block) === key;
                 });
                 if (!taken) {
                     session.locks[msg.uid] = { lock: msg.lock, owner: from };
+                } else if (mine) {
+                    delete session.locks[msg.uid];
                 }
                 // The asking editor learns whether it got the lock from whose name is on the block.
                 if (session.ready && (mine || !taken)) {
@@ -831,7 +865,31 @@
                     !mine
                 );
                 break;
+            case 'slock':
+                if (session.saveQueue.indexOf(from) === -1) {
+                    session.saveQueue.push(from);
+                }
+                grantIfMine();
+                break;
+            case 'sunlock':
+                dropFromSaveQueue(from);
+                break;
             case 'changes': {
+                if (msg.end !== false) {
+                    // The last part of a batch gives the save lock back; the next editor is
+                    // told it may send only once this batch is in its document (below).
+                    dropFromSaveQueue(from, true, true);
+                }
+                if (!changesInOrder(seq, msg)) {
+                    // Sent by an editor that had not applied an edit ordered before it: every
+                    // editor drops it alike. Only its sender then differs from the others.
+                    if (mine) {
+                        console.warn('office: an edit of ours came out of order; opening the file again');
+                        reloadAll();
+                    }
+                    grantIfMine();
+                    break;
+                }
                 session.changeSeq = Math.max(session.changeSeq, seq);
                 var theirs = locksOf(from);
                 if (mine) {
@@ -866,15 +924,102 @@
                     setDirty(true);
                 }
                 scheduleAutosave();
+                grantIfMine();
                 break;
             }
         }
     };
 
+    // Saving edits in order -------------------------------------------------------------------
+    //
+    // ONLYOFFICE's editors do not merge two editors' concurrent edits: before an editor sends its
+    // edits it asks the server for the save lock (isSaveLock), and its document server lets one
+    // editor at a time send, so every batch is made on top of every batch before it. Answering
+    // "free" at once, as this page did, let two editors typing at the same time each apply the
+    // other's edits at the wrong place, and their documents drifted apart.
+    //
+    // Here the relay's order is the server: an editor asks with an "slock" message, the editors
+    // queue the askers in the order, and the first one holds the lock until its batch ("changes",
+    // the last part) or an "sunlock" comes back in the order, or it leaves. Every batch also says
+    // which editor sent it and the last batch that editor had applied (base): one made without
+    // an edit ordered before it (a lock that a joining editor did not know about, a batch sent
+    // again after a reconnect) is dropped by everyone, and its sender opens the file again.
+    var SAVE_LOCK_IDLE_MS = 5000;
+    var holdsSaveLock = function () {
+        var head = session.saveQueue[0];
+        return head !== undefined && !!session.mine[head];
+    };
+    var grantIfMine = function () {
+        if (session.ready && session.wantSaveLock && holdsSaveLock()) {
+            session.wantSaveLock = false;
+            session.grantBase = session.changeSeq;
+            send({ type: 'saveLock', saveLock: false });
+            // An editor that asked but then had nothing to send must not hold everyone up.
+            clearTimeout(session.idleRelease);
+            session.idleRelease = setTimeout(function () {
+                if (holdsSaveLock()) {
+                    publish({ k: 'sunlock' });
+                }
+            }, SAVE_LOCK_IDLE_MS);
+        }
+    };
+    var dropFromSaveQueue = function (id, onlyHead, later) {
+        var i = session.saveQueue.indexOf(id);
+        if (i === 0 || (i > 0 && !onlyHead)) {
+            session.saveQueue.splice(i, 1);
+            if (!later) {
+                grantIfMine();
+            }
+        }
+    };
+    var changesInOrder = function (seq, msg) {
+        var ok =
+            msg.base === undefined ||
+            !session.accepted.some(function (a) {
+                return a.seq > msg.base && a.seq < seq && a.e !== msg.e;
+            });
+        if (ok) {
+            session.accepted.push({ seq: seq, e: msg.e });
+            if (session.accepted.length > 200) {
+                session.accepted.shift();
+            }
+        }
+        return ok;
+    };
+    var askSaveLock = function () {
+        if (holdsSaveLock()) {
+            session.wantSaveLock = true;
+            grantIfMine();
+            return;
+        }
+        session.wantSaveLock = true;
+        var asked = session.saveQueue.some(function (id) {
+            return !!session.mine[id];
+        });
+        var pendingAsk = Object.keys(session.pending).some(function (n) {
+            return session.pending[n].k === 'slock';
+        });
+        if (!asked && !pendingAsk) {
+            publish({ k: 'slock' });
+        }
+    };
+
     var publish = function (msg) {
         msg.n = String(++session.nonce);
-        session.pending[msg.n] = true;
-        session.transport.send(msg);
+        session.pending[msg.n] = msg;
+        if (!session.holding) {
+            session.transport.send(msg);
+        }
+    };
+    // Our messages not yet in the order, oldest first.
+    var pendingInOrder = function () {
+        return Object.keys(session.pending)
+            .sort(function (a, b) {
+                return Number(a) - Number(b);
+            })
+            .map(function (n) {
+                return session.pending[n];
+            });
     };
 
     // A transport for one editor alone: every message comes straight back.
@@ -889,6 +1034,7 @@
             },
             passing: function () {},
             checkpoint: function () {},
+            rejoin: function () {},
             close: function () {},
         };
         setTimeout(function () {
@@ -933,32 +1079,76 @@
             });
     };
 
+    // The relay: a websocket, with every message encrypted. When the connection drops (a server
+    // restart or deploy, a network change, a laptop waking up) it connects again, with a new
+    // token from the Drive page, waiting a little longer after each failed try; the editor keeps
+    // working meanwhile and its messages wait (session.pending). Only a close that says the
+    // user's rights changed, or a Drive page that can no longer get a token, ends it for good.
+    var RECONNECT_MIN_MS = 1000;
+    var RECONNECT_MAX_MS = 30000;
     var relayTransport = function (opts, handlers) {
         var key = opts.key;
-        var ws = new WebSocket(opts.url);
+        var ws = null;
+        var gen = 0; // which connection this is
+        var joined = false; // its welcome is handled: messages may go
+        var welcomed = false;
+        var sentOn = {}; // nonce -> the connection a message went on
+        var closing = false;
+        var tries = 0;
+        var timer = null;
         // Frames are handled one at a time, in order: decryption is asynchronous.
         var chain = Promise.resolve();
         var outChain = Promise.resolve();
+        var live = function (sock) {
+            return sock === ws && sock.readyState === 1;
+        };
         var t = {
             send: function (msg) {
+                var sock = ws;
+                if (!live(sock) || !joined) {
+                    return; // stays in session.pending, for rejoin
+                }
+                sentOn[msg.n] = gen;
                 outChain = outChain.then(function () {
                     return seal(key, msg).then(function (d) {
-                        ws.send(JSON.stringify({ t: 'm', d: d }));
+                        // Not connected: the message stays in session.pending and goes again
+                        // after the reconnect.
+                        if (live(sock)) {
+                            sock.send(JSON.stringify({ t: 'm', d: d }));
+                        }
                     });
                 });
             },
             passing: function (msg) {
+                var sock = ws;
                 seal(key, msg).then(function (d) {
-                    if (ws.readyState === 1) {
-                        ws.send(JSON.stringify({ t: 'p', d: d }));
+                    if (live(sock)) {
+                        sock.send(JSON.stringify({ t: 'p', d: d }));
                     }
                 });
             },
             checkpoint: function (rev, seq) {
-                ws.send(JSON.stringify({ t: 'cp', rev: rev, seq: seq }));
+                // Lost when not connected; the next save sends one again.
+                if (live(ws)) {
+                    ws.send(JSON.stringify({ t: 'cp', rev: rev, seq: seq }));
+                }
+            },
+            // After a reconnect's welcome: messages may go again, starting with those (oldest
+            // first) that did not go on this connection.
+            rejoin: function (list) {
+                joined = true;
+                (list || []).forEach(function (m) {
+                    if (sentOn[m.n] !== gen) {
+                        t.send(m);
+                    }
+                });
             },
             close: function () {
-                ws.close();
+                closing = true;
+                clearTimeout(timer);
+                if (ws) {
+                    ws.close();
+                }
             },
         };
         var decryptLog = function (log) {
@@ -975,53 +1165,110 @@
                 })
             );
         };
-        ws.onmessage = function (ev) {
-            var f;
-            try {
-                f = JSON.parse(ev.data);
-            } catch (e) {
-                return;
-            }
-            chain = chain.then(function () {
-                switch (f.t) {
-                    case 'welcome':
-                        return decryptLog(f.log).then(function (log) {
-                            f.log = log;
-                            return handlers.welcome(f);
-                        });
-                    case 'm':
-                        return open_(key, f.d).then(
-                            function (msg) {
-                                return handlers.message(f.seq, f.from, msg);
-                            },
-                            function () {
-                                handlers.message(f.seq, f.from, { k: 'unreadable' });
-                            }
-                        );
-                    case 'p':
-                        return open_(key, f.d).then(
-                            function (msg) {
-                                handlers.passing(f.from, msg);
-                            },
-                            function () {}
-                        );
-                    case 'join':
-                        return handlers.join(f.member);
-                    case 'leave':
-                        return handlers.leave(f.id);
-                    case 'cp':
-                        return handlers.checkpoint(f.rev, f.seq);
-                    case 'error':
-                        console.warn('relay:', f.code, f.message || '');
-                        return handlers.error(f.code);
+        var connect = function (url) {
+            var sock = new WebSocket(url);
+            ws = sock;
+            gen++;
+            joined = false;
+            sock.onmessage = function (ev) {
+                var f;
+                try {
+                    f = JSON.parse(ev.data);
+                } catch (e) {
+                    return;
                 }
-            }).catch(function (e) {
-                console.error(e);
-            });
+                chain = chain
+                    .then(function () {
+                        if (sock !== ws) {
+                            return; // a frame from a connection that is gone
+                        }
+                        switch (f.t) {
+                            case 'welcome':
+                                tries = 0;
+                                // The first welcome opens the editor; a later one is a
+                                // reconnect, and messages wait for rejoin.
+                                if (!welcomed) {
+                                    joined = true;
+                                }
+                                welcomed = true;
+                                return decryptLog(f.log).then(function (log) {
+                                    f.log = log;
+                                    return handlers.welcome(f);
+                                });
+                            case 'm':
+                                return open_(key, f.d).then(
+                                    function (msg) {
+                                        return handlers.message(f.seq, f.from, msg);
+                                    },
+                                    function () {
+                                        handlers.message(f.seq, f.from, { k: 'unreadable' });
+                                    }
+                                );
+                            case 'p':
+                                return open_(key, f.d).then(
+                                    function (msg) {
+                                        handlers.passing(f.from, msg);
+                                    },
+                                    function () {}
+                                );
+                            case 'join':
+                                return handlers.join(f.member);
+                            case 'leave':
+                                return handlers.leave(f.id);
+                            case 'cp':
+                                return handlers.checkpoint(f.rev, f.seq);
+                            case 'error':
+                                console.warn('relay:', f.code, f.message || '');
+                                return handlers.error(f.code);
+                        }
+                    })
+                    .catch(function (e) {
+                        console.error(e);
+                    });
+            };
+            sock.onclose = function (ev) {
+                if (sock !== ws || closing) {
+                    return;
+                }
+                // The relay closes with 1008 and a reason when the user's rights changed or
+                // there are too many connections: connecting again would not help.
+                if (ev && ev.code === 1008 && ev.reason && !/not reading fast enough/i.test(ev.reason)) {
+                    closing = true;
+                    handlers.closed(ev.reason);
+                    return;
+                }
+                handlers.disconnected();
+                retry();
+            };
         };
-        ws.onclose = function () {
-            handlers.closed();
+        var retry = function () {
+            var wait = Math.min(RECONNECT_MAX_MS, RECONNECT_MIN_MS * Math.pow(2, tries));
+            tries++;
+            // Not everyone at once after a server restart.
+            wait = Math.round(wait * (0.75 + Math.random() * 0.5));
+            clearTimeout(timer);
+            timer = setTimeout(function () {
+                if (closing) {
+                    return;
+                }
+                handlers.freshURL().then(
+                    function (url) {
+                        if (!closing) {
+                            connect(url);
+                        }
+                    },
+                    function (e) {
+                        if (e && e.permanent) {
+                            closing = true;
+                            handlers.closed(e.message);
+                        } else if (!closing) {
+                            retry();
+                        }
+                    }
+                );
+            }, wait);
         };
+        connect(opts.url);
         return t;
     };
 
@@ -1031,12 +1278,33 @@
             case 'auth':
                 break; // answered by the build's connectMockServer
             case 'isSaveLock':
-                send({ type: 'saveLock', saveLock: false });
+                askSaveLock();
                 break;
             case 'getLock': {
                 var b = obj.block && obj.block[0];
                 var uid = session.me + '-' + now() + '-' + Math.random().toString(36).slice(2);
-                publish({ k: 'lock', uid: uid, lock: { time: now(), user: ooUnique(session.me), block: b } });
+                var lock = { time: now(), user: ooUnique(session.me), block: b };
+                publish({ k: 'lock', uid: uid, lock: lock });
+                // The document and presentation editors drop the keys typed while they wait
+                // for a lock (a new paragraph, formatting), so a round trip through the relay
+                // lost the first letters after every Enter. When nobody else holds the block,
+                // the lock is granted at once; if the order then gives it to someone who asked
+                // first, the editor is told it is theirs. Spreadsheets wait, as cells must.
+                if (!isSheet() && session.ready) {
+                    var bkey = JSON.stringify(b);
+                    var held = Object.keys(session.locks).some(function (u) {
+                        return !session.mine[session.locks[u].owner] && JSON.stringify(session.locks[u].lock.block) === bkey;
+                    });
+                    if (!held) {
+                        session.locks[uid] = { lock: lock, owner: session.me, early: true };
+                        // Answered after this call returns, as a server would.
+                        setTimeout(function () {
+                            if (session.locks[uid]) {
+                                send({ type: 'getLock', locks: lockList() });
+                            }
+                        }, 0);
+                    }
+                }
                 break;
             }
             case 'getMessages':
@@ -1058,19 +1326,32 @@
                         useridoriginal: ooUser(session.me),
                     };
                 });
-                publish({ k: 'changes', changes: changes, excel: obj.excelAdditionalInfo, start: obj.startSaveChanges, end: obj.endSaveChanges });
+                clearTimeout(session.idleRelease);
+                publish({
+                    k: 'changes',
+                    changes: changes,
+                    excel: obj.excelAdditionalInfo,
+                    start: obj.startSaveChanges,
+                    end: obj.endSaveChanges,
+                    e: session.editorId,
+                    base: session.grantBase,
+                });
                 setDirty(true);
                 break;
             }
             case 'unLockDocument':
                 if (obj.releaseLocks) {
-                    var mine = locksOf(session.me);
+                    var mine = myLocks();
                     if (mine.length) {
                         publish({ k: 'unlock', uids: mine });
                     }
                 }
                 if (obj.isSave) {
                     send({ type: 'unSaveLock', time: -1, index: -1 });
+                    if (holdsSaveLock()) {
+                        clearTimeout(session.idleRelease);
+                        publish({ k: 'sunlock' });
+                    }
                 }
                 break;
             case 'cursor':
@@ -1371,7 +1652,7 @@
                 state.docEditor.connectMockServer({
                     onMessage: fromOO,
                     getParticipants: function () {
-                        return { index: Number(session.me) + 2, list: participants() };
+                        return { index: ooIndex(session.me) + 2, list: participants() };
                     },
                     getImageURL: getImageURL,
                     getInitialChanges: function () {
@@ -1382,6 +1663,160 @@
                     onAuth: function () {},
                 });
             });
+    };
+
+    // Reconnecting ------------------------------------------------------------------------------
+
+    // A new relay address (with a new token) from the Drive page.
+    var relayWaiter = null;
+    var requestRelayURL = function () {
+        return new Promise(function (resolve, reject) {
+            relayWaiter = { resolve: resolve, reject: reject };
+            post({ vdOffice: 'relay' });
+        });
+    };
+
+    // Something this editor cannot repair by itself: the Drive page opens the file again.
+    var reloadAll = function () {
+        var lost = Object.keys(session.pending).length > 0 || session.changeSeq > session.cpSeq || state.dirty;
+        session.transport.close();
+        post({ vdOffice: 'reload', lost: lost });
+    };
+
+    // The relay lost the room (a server restart): start a new one from this editor's document,
+    // which has every edit, its own included, saved as a new revision first. Messages the editor
+    // sends meanwhile wait, and go after the new room's base.
+    var rebase = function (f) {
+        session.holding = true;
+        session.room = f.room;
+        session.lastSeq = 0;
+        session.changeSeq = 0;
+        session.cpSeq = 0;
+        pendingInOrder().forEach(function (m) {
+            if (m.k === 'changes' || m.k === 'base') {
+                // In the document already, so in the file saved below.
+                delete session.pending[m.n];
+                if (m.k === 'changes') {
+                    send(
+                        m.end === false
+                            ? { type: 'savePartChanges', changesIndex: -1, time: now() }
+                            : { type: 'unSaveLock', index: -1, time: now() }
+                    );
+                }
+            }
+        });
+        // Locks belonged to the old room; the editor is alone in the new one.
+        session.locks = {};
+        session.saveQueue = [];
+        session.accepted = [];
+        session.grantBase = 0;
+        Object.keys(session.pending).forEach(function (n) {
+            if (session.pending[n].k === 'slock' || session.pending[n].k === 'sunlock') {
+                delete session.pending[n];
+            }
+        });
+        var id = String(++state.saveSeq);
+        var entry = {};
+        entry.promise = new Promise(function (resolve, reject) {
+            entry.resolve = resolve;
+            entry.reject = reject;
+        });
+        state.pendingSaves[id] = entry;
+        state.saving = entry;
+        return exportFile()
+            .then(function (bytes) {
+                var buf = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength);
+                post({ vdOffice: 'save', id: id, bytes: buf, name: state.doc.name }, [buf]);
+                return entry.promise;
+            })
+            .then(
+                function (rev) {
+                    state.saving = null;
+                    session.holding = false;
+                    var waiting = pendingInOrder();
+                    session.transport.rejoin([]);
+                    publish({ k: 'base', rev: rev });
+                    session.transport.rejoin(waiting);
+                    if (session.wantSaveLock) {
+                        askSaveLock();
+                    }
+                    if (
+                        !waiting.some(function (m) {
+                            return m.k === 'changes';
+                        })
+                    ) {
+                        setDirty(false);
+                    }
+                },
+                function (e) {
+                    state.saving = null;
+                    session.holding = false;
+                    delete state.pendingSaves[id];
+                    throw e;
+                }
+            );
+    };
+
+    // A welcome after a reconnect. The same room, still holding everything this editor applied:
+    // apply what came meanwhile and send again what did not get through. A new, empty room:
+    // start it from this editor's document. Anything else (other editors started a new room,
+    // or the edits this editor missed are only in a saved revision now): open the file again.
+    var resume = function (f) {
+        var write = !!f.write && !state.doc.readOnly;
+        if (!session.ready || write !== session.write) {
+            return reloadAll();
+        }
+        session.me = f.you;
+        session.mine[f.you] = true;
+        session.members = {};
+        (f.members || []).forEach(function (m) {
+            session.members[m.id] = m;
+        });
+        if (!session.members[f.you]) {
+            session.members[f.you] = { id: f.you, name: myName, write: session.write };
+        }
+        Object.keys(session.locks).forEach(function (u) {
+            var owner = session.locks[u].owner;
+            if (!session.members[owner]) {
+                releaseLocks([u], !session.mine[owner]);
+            }
+        });
+        // Whoever left meanwhile, this editor's earlier connection included, no longer holds or
+        // waits for the save lock.
+        session.saveQueue = session.saveQueue.filter(function (id) {
+            return !!session.members[id];
+        });
+        Object.keys(session.pending).forEach(function (n) {
+            if (session.pending[n].k === 'slock' || session.pending[n].k === 'sunlock') {
+                delete session.pending[n];
+            }
+        });
+        var cp = f.cp || { rev: '', seq: 0 };
+        var alone = Object.keys(session.members).length === 1;
+        var done = function () {
+            post({ vdOffice: 'connection', state: 'online' });
+            membersChanged();
+        };
+        if (f.room === session.room && cp.seq <= session.lastSeq) {
+            (f.log || []).forEach(function (e) {
+                if (e.seq > session.lastSeq) {
+                    apply(e.seq, e.from, e.msg);
+                }
+            });
+            session.lastSeq = Math.max(session.lastSeq, f.seq || 0);
+            session.transport.rejoin(pendingInOrder());
+            if (session.wantSaveLock) {
+                askSaveLock();
+            }
+            return done();
+        }
+        if (f.room !== session.room && !(f.seq > 0) && alone) {
+            return rebase(f).then(done, function (e) {
+                console.error(e);
+                reloadAll();
+            });
+        }
+        return reloadAll();
     };
 
     var open = function (msg) {
@@ -1400,7 +1835,13 @@
         var given = new Uint8Array(msg.bytes);
         var handlers = {
             welcome: function (f) {
+                if (session.room) {
+                    return resume(f);
+                }
+                session.room = f.room || '-';
                 session.me = f.you;
+                session.mine[f.you] = true;
+                session.ooMe = Number(f.you);
                 session.write = !!f.write && !state.doc.readOnly;
                 (f.members || []).forEach(function (m) {
                     session.members[m.id] = m;
@@ -1441,7 +1882,7 @@
                     });
             },
             message: function (seq, from, m) {
-                if (m.k === 'base' && from === session.me && session.cpSeq === 0 && session.transport) {
+                if (m.k === 'base' && session.mine[from] && session.cpSeq === 0 && session.transport) {
                     // Our base is in the order: the room's first checkpoint is the revision we have.
                     session.transport.checkpoint(m.rev, seq);
                 }
@@ -1466,6 +1907,7 @@
             leave: function (id) {
                 delete session.members[id];
                 releaseLocks(locksOf(id), true);
+                dropFromSaveQueue(id);
                 membersChanged();
             },
             checkpoint: function (rev, seq) {
@@ -1479,7 +1921,13 @@
                     fail('This change is too large to share with the other editors.');
                 }
             },
-            closed: function () {
+            disconnected: function () {
+                post({ vdOffice: 'connection', state: 'reconnecting' });
+            },
+            freshURL: function () {
+                return requestRelayURL();
+            },
+            closed: function (reason) {
                 if (!state.closing) {
                     try {
                         var ed = getEditor();
@@ -1489,7 +1937,7 @@
                     } catch (e) {
                         /* ignore */
                     }
-                    post({ vdOffice: 'offline' });
+                    post({ vdOffice: 'offline', reason: reason || '' });
                 }
             },
         };
@@ -1524,6 +1972,18 @@
                         w.resolve(msg.bytes);
                     } else {
                         w.reject(new Error(msg.message || 'could not load the saved version'));
+                    }
+                }
+                break;
+            }
+            case 'relay': {
+                var rw = relayWaiter;
+                relayWaiter = null;
+                if (rw) {
+                    if (msg.url) {
+                        rw.resolve(String(msg.url));
+                    } else {
+                        rw.reject({ permanent: !!msg.permanent, message: String(msg.message || '') });
                     }
                 }
                 break;
