@@ -137,21 +137,21 @@ jobs:
         if: always()
         run: go run ./tools/covercheck -profile cover.out >> "$GITHUB_STEP_SUMMARY" || true
 
-  # The contract suite on the other storage backends (docs/storage.md). The
-  # server's handlers write SQL themselves, so Postgres runs on every pull
-  # request that changes Go code. The S3 variants only matter to the block
-  # store, so pull requests run them when the storage layer changes; main and
-  # the nightly run all three, side by side.
+  # The contract suite on the other storage backends (docs/storage.md), three
+  # variants side by side. Pull requests run them when the storage layer
+  # changes; main, release branches and the nightly run them always, so a
+  # Postgres-only bug in a handler's SQL shows up on main within the hour
+  # and opens a "main is red" issue (main-red.yml).
   backends:
     name: Postgres backend (${{ matrix.blocks }} blocks)
     needs: changes
-    if: needs.changes.outputs.go == 'true'
+    if: needs.changes.outputs.store == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
-        blocks: ${{ fromJSON(needs.changes.outputs.store == 'true' && '["fake S3", "SeaweedFS S3", "mirrored"]' || '["fake S3"]') }}
+        blocks: ["fake S3", "SeaweedFS S3", "mirrored"]
     services:
       postgres:
         image: postgres:16
