@@ -116,6 +116,8 @@ export function OfficeContainer() {
     // Opening the file again (the editor asks when it cannot rejoin its co-editing session)
     // starts over with a new frame.
     const [generation, setGeneration] = useState(0);
+    const reloads = useRef<number[]>([]);
+    const relayAsk = useRef({ busy: false, last: 0 });
 
     useAppTitle(name || c('vd:Office').t`Editor`);
 
@@ -247,45 +249,87 @@ export function OfficeContainer() {
                         setStatus(saving.current ? 'saving' : dirty.current ? 'unsaved' : 'saved');
                     }
                     break;
-                case 'relay': {
-                    // A new connection token for a reconnect.
-                    if (!volumeId || !linkId) {
+                case 'latestRev': {
+                    // Before the editor starts a new co-editing room from its own document: is
+                    // that document still built on the file's latest revision?
+                    if (!nodeUid) {
                         return;
                     }
-                    relayURL(api, volumeId, linkId).then(
-                        ({ url, write }) => {
-                            if (!write) {
-                                // No longer allowed to edit: open the file again, read only.
-                                post({ vdOffice: 'relay', permanent: true, message: 'read only' });
-                                return;
-                            }
-                            post({ vdOffice: 'relay', url });
-                        },
-                        (e: any) => {
-                            const status = e?.status ?? e?.response?.status;
-                            // Signed out, or no longer allowed to open the file: stop trying.
-                            const permanent = status === 401 || status === 403 || status === 404 || status === 422;
-                            post({ vdOffice: 'relay', permanent, message: String(e?.message || e) });
-                        }
-                    );
+                    void getDrive()
+                        .getNode(nodeUid)
+                        .then(
+                            (node) => post({ vdOffice: 'latestRev', rev: getNodeActiveRevisionUid(node) }),
+                            () => post({ vdOffice: 'latestRev' })
+                        );
                     break;
                 }
-                case 'reload':
-                    // The editor could not rejoin its co-editing session: open the file again.
-                    post({ vdOffice: 'close' });
-                    opened.current = false;
-                    editorLoaded.current = false;
-                    file.current = undefined;
-                    dirty.current = false;
-                    setMembers([]);
-                    setStatus('loading');
-                    setError(
-                        msg.lost
-                            ? c('vd:Office').t`The connection was lost and the file was opened again. Changes made in the last seconds before that may be missing.`
-                            : ''
-                    );
-                    setGeneration((g) => g + 1);
+                case 'relay': {
+                    // A new connection token for a reconnect: one request at a time, at most
+                    // one a second, for this page's file only.
+                    if (!volumeId || !linkId || relayAsk.current.busy) {
+                        return;
+                    }
+                    const wait = Math.max(0, relayAsk.current.last + 1000 - Date.now());
+                    relayAsk.current.busy = true;
+                    const done = () => {
+                        relayAsk.current = { busy: false, last: Date.now() };
+                    };
+                    void new Promise((r) => setTimeout(r, wait))
+                        .then(() => relayURL(api, volumeId, linkId))
+                        .finally(done)
+                        .then(
+                            ({ url, write }) => {
+                                if (!write) {
+                                    // No longer allowed to edit: open the file again, read only.
+                                    post({ vdOffice: 'relay', permanent: true, message: 'read only' });
+                                    return;
+                                }
+                                post({ vdOffice: 'relay', url });
+                            },
+                            (e: any) => {
+                                const status = e?.status ?? e?.response?.status;
+                                // Signed out, or no longer allowed to open the file: stop trying.
+                                const permanent = status === 401 || status === 403 || status === 404 || status === 422;
+                                post({ vdOffice: 'relay', permanent, message: String(e?.message || e) });
+                            }
+                        );
                     break;
+                }
+                case 'reload': {
+                    // The editor could not rejoin its co-editing session: open the file again,
+                    // once any upload still running has finished (else the file would open
+                    // without it). Three times in a minute is a fault or an attack: stop.
+                    const at = Date.now();
+                    reloads.current = reloads.current.filter((t) => at - t < 60_000).concat(at);
+                    if (reloads.current.length > 2) {
+                        post({ vdOffice: 'close' });
+                        setStatus('offline');
+                        setError(c('vd:Office').t`The connection to the other editors was lost. Reopen the file to keep editing.`);
+                        break;
+                    }
+                    const lost = !!msg.lost;
+                    const reopen = () => {
+                        if (saving.current) {
+                            setTimeout(reopen, 200);
+                            return;
+                        }
+                        post({ vdOffice: 'close' });
+                        opened.current = false;
+                        editorLoaded.current = false;
+                        file.current = undefined;
+                        dirty.current = false;
+                        setMembers([]);
+                        setStatus('loading');
+                        setError(
+                            lost
+                                ? c('vd:Office').t`The connection was lost and the file was opened again. Changes made in the last seconds before that may be missing.`
+                                : ''
+                        );
+                        setGeneration((g) => g + 1);
+                    };
+                    reopen();
+                    break;
+                }
                 case 'idle':
                     // Nothing for this editor to store: alone and unchanged, or another editor saves.
                     if (!saving.current) {

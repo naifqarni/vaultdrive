@@ -680,6 +680,7 @@
         mine: {}, // id -> true: this editor's connections, the current one and earlier ones
         ooMe: 0, // the id the editor knows this editor by: its first connection's
         room: '', // the relay's name for the room, to tell after a reconnect whether it is the same
+        knownRev: '', // the latest revision of the file this editor knows of (opened, checkpointed or saved)
         write: false,
         members: {}, // id -> {id, user, name, write}
         locks: {}, // uid -> {lock: {time, user, block}, owner: member id}
@@ -882,12 +883,18 @@
                 }
                 break;
             case 'changes': {
+                // Only the holder of the save lock may send, and only on top of every batch
+                // before it.
+                var holder = session.saveQueue[0] === from;
                 if (msg.end !== false) {
                     // The last part of a batch gives the save lock back; the next editor is
                     // told it may send only once this batch is in its document (below).
                     dropFromSaveQueue(from, true, true);
+                } else if (holder) {
+                    // Each part restarts the holder's clock (SAVE_LOCK_EXPIRE_MS).
+                    session.head = undefined;
                 }
-                if (!changesInOrder(seq, msg)) {
+                if (!holder || !changesInOrder(seq, msg)) {
                     // Sent by an editor that had not applied an edit ordered before it: every
                     // editor drops it alike. Only its sender then differs from the others.
                     if (mine) {
@@ -981,6 +988,18 @@
     };
     var grantIfMine = function () {
         noteHead();
+        if (session.resend && holdsSaveLock()) {
+            // Batches that did not get through before a reconnect go first, under the lock.
+            var list = session.resend;
+            session.resend = null;
+            list.forEach(function (m) {
+                session.transport.send(m);
+            });
+            return;
+        }
+        if (session.wantSaveLock && !session.resend && !holdsSaveLock()) {
+            askSaveLock();
+        }
         if (session.ready && session.wantSaveLock && holdsSaveLock()) {
             session.wantSaveLock = false;
             session.grantBase = session.changeSeq;
@@ -1005,7 +1024,7 @@
     };
     var changesInOrder = function (seq, msg) {
         var ok =
-            msg.base === undefined ||
+            typeof msg.base === 'number' &&
             !session.accepted.some(function (a) {
                 return a.seq > msg.base && a.seq < seq && a.e !== msg.e;
             });
@@ -1537,6 +1556,7 @@
         state.saving = entry;
         state.pendingSaves[id] = entry;
         var seq = 0;
+        var room = session.room;
         waitIdle()
             .then(function () {
                 // Everything up to here is in the file: nothing of ours is in flight and the
@@ -1555,7 +1575,17 @@
             });
         return entry.promise.then(
             function (rev) {
-                state.saving = null;
+                if (state.saving === entry) {
+                    state.saving = null;
+                }
+                if (rev) {
+                    session.knownRev = rev;
+                }
+                if (session.room !== room) {
+                    // The room was started again meanwhile (a rebase): this save's position in
+                    // the old room's order means nothing in the new one.
+                    return;
+                }
                 session.cpSeq = Math.max(session.cpSeq, seq);
                 if (rev) {
                     session.transport.checkpoint(rev, seq);
@@ -1707,6 +1737,15 @@
         });
     };
 
+    // The file's latest revision, from the Drive page.
+    var latestWaiter = null;
+    var requestLatestRev = function () {
+        return new Promise(function (resolve, reject) {
+            latestWaiter = { resolve: resolve, reject: reject };
+            post({ vdOffice: 'latestRev' });
+        });
+    };
+
     // Something this editor cannot repair by itself: the Drive page opens the file again.
     var reloadAll = function () {
         var lost = Object.keys(session.pending).length > 0 || session.changeSeq > session.cpSeq || state.dirty;
@@ -1720,6 +1759,10 @@
     var rebase = function (f) {
         session.holding = true;
         session.room = f.room;
+        // Ids start again at 1 in a new room: the old room's ids of this editor are someone
+        // else's now.
+        session.mine = {};
+        session.mine[f.you] = true;
         session.lastSeq = 0;
         session.changeSeq = 0;
         session.cpSeq = 0;
@@ -1740,6 +1783,7 @@
         session.locks = {};
         session.saveQueue = [];
         noteHead();
+        session.resend = null;
         session.accepted = [];
         session.grantBase = 0;
         Object.keys(session.pending).forEach(function (n) {
@@ -1753,9 +1797,15 @@
             entry.resolve = resolve;
             entry.reject = reject;
         });
-        state.pendingSaves[id] = entry;
-        state.saving = entry;
-        return exportFile()
+        // A save still uploading from the old room finishes first (its revision is then the one
+        // this document is built on).
+        var before = state.saving ? state.saving.promise.catch(function () {}) : Promise.resolve();
+        return before
+            .then(function () {
+                state.pendingSaves[id] = entry;
+                state.saving = entry;
+                return exportFile();
+            })
             .then(function (bytes) {
                 var buf = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength);
                 post({ vdOffice: 'save', id: id, bytes: buf, name: state.doc.name }, [buf]);
@@ -1765,6 +1815,7 @@
                 function (rev) {
                     state.saving = null;
                     session.holding = false;
+                    session.knownRev = rev;
                     var waiting = pendingInOrder();
                     session.transport.rejoin([]);
                     publish({ k: 'base', rev: rev });
@@ -1813,12 +1864,6 @@
                 releaseLocks([u], !session.mine[owner]);
             }
         });
-        // Whoever left meanwhile, this editor's earlier connection included, no longer holds or
-        // waits for the save lock.
-        session.saveQueue = session.saveQueue.filter(function (id) {
-            return !!session.members[id];
-        });
-        noteHead();
         Object.keys(session.pending).forEach(function (n) {
             if (session.pending[n].k === 'slock' || session.pending[n].k === 'sunlock') {
                 delete session.pending[n];
@@ -1830,24 +1875,58 @@
             post({ vdOffice: 'connection', state: 'online' });
             membersChanged();
         };
+        // Whoever left meanwhile, this editor's earlier connection included, no longer holds or
+        // waits for the save lock: after the entries this editor missed, which came before
+        // they left.
+        var dropLeft = function () {
+            session.saveQueue = session.saveQueue.filter(function (id) {
+                return !!session.members[id];
+            });
+            noteHead();
+        };
         if (f.room === session.room && cp.seq <= session.lastSeq) {
             (f.log || []).forEach(function (e) {
                 if (e.seq > session.lastSeq) {
                     apply(e.seq, e.from, e.msg);
                 }
             });
+            dropLeft();
             session.lastSeq = Math.max(session.lastSeq, f.seq || 0);
-            session.transport.rejoin(pendingInOrder());
-            if (session.wantSaveLock) {
+            var all = pendingInOrder();
+            var batches = all.filter(function (m) {
+                return m.k === 'changes';
+            });
+            session.transport.rejoin(
+                all.filter(function (m) {
+                    return m.k !== 'changes';
+                })
+            );
+            if (batches.length) {
+                // The save lock went with the old connection: ask again, then send them.
+                session.resend = batches;
+                publish({ k: 'slock' });
+            } else if (session.wantSaveLock) {
                 askSaveLock();
             }
             return done();
         }
         if (f.room !== session.room && !(f.seq > 0) && alone) {
-            return rebase(f).then(done, function (e) {
-                console.error(e);
-                reloadAll();
-            });
+            // Only if nobody saved the file since this editor last knew it (another editor that
+            // kept going while this one was asleep): this document must not replace theirs.
+            return requestLatestRev().then(
+                function (latest) {
+                    if (!latest || latest !== session.knownRev) {
+                        return reloadAll();
+                    }
+                    return rebase(f).then(done, function (e) {
+                        console.error(e);
+                        reloadAll();
+                    });
+                },
+                function () {
+                    reloadAll();
+                }
+            );
         }
         return reloadAll();
     };
@@ -1872,6 +1951,7 @@
                     return resume(f);
                 }
                 session.room = f.room || '-';
+                session.knownRev = (f.cp && f.cp.rev) || msg.rev || '';
                 session.me = f.you;
                 session.mine[f.you] = true;
                 session.ooMe = Number(f.you);
@@ -1944,6 +2024,7 @@
                 membersChanged();
             },
             checkpoint: function (rev, seq) {
+                session.knownRev = rev || session.knownRev;
                 session.cpSeq = Math.max(session.cpSeq, seq);
                 if (!isSaver() && Object.keys(session.pending).length === 0) {
                     setDirty(false);
@@ -1994,6 +2075,11 @@
                 if (session.transport) {
                     session.transport.close();
                 }
+                if (worker) {
+                    // Its memory held the plain file.
+                    worker.terminate();
+                    worker = null;
+                }
                 wipeStorage();
                 break;
             case 'revision':
@@ -2005,6 +2091,18 @@
                         w.resolve(msg.bytes);
                     } else {
                         w.reject(new Error(msg.message || 'could not load the saved version'));
+                    }
+                }
+                break;
+            }
+            case 'latestRev': {
+                var lw = latestWaiter;
+                latestWaiter = null;
+                if (lw) {
+                    if (msg.rev) {
+                        lw.resolve(String(msg.rev));
+                    } else {
+                        lw.reject(new Error('no revision'));
                     }
                 }
                 break;
