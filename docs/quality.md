@@ -23,7 +23,7 @@ failed or was cancelled, and counts a skipped job as a pass.
 | Fuzz seeds | part of `make test` | Every fuzz target's seed corpus runs as an ordinary test |
 | Docker | image build, Caddyfile, start and ping | The shipped image works |
 | Browser tests | `e2e/scripts/ci-run.sh` (`.github/workflows/e2e.yml`) | Proton's real web apps against a fresh server per spec, through Playwright ([e2e/README.md](../e2e/README.md#ci)) |
-| Postgres backend | `make test-backends` on Postgres (fake S3 blocks) | The server's SQL works on Postgres, not only SQLite |
+| Postgres and S3 backends | `make test-backends` on Postgres, three block stores | The server's SQL works on Postgres, not only SQLite |
 | Load test, small | `tools/loadtest -clients 20 -duration 20s` (`.github/workflows/load.yml`) | No failed request, no p99 over 1 s, on SQLite |
 
 ### Which checks run when
@@ -38,17 +38,20 @@ everything.
 | Job | On a pull request |
 |---|---|
 | `make test` (with vet and gofmt), `make coverage`, Docker image | Always |
-| Lint, race detector, statement coverage, one database connection, Postgres backend, load test, govulncheck | Go code changed (`*.go`, `go.mod`, `internal/`, `cmd/`, `tools/`, `Makefile`, or any path no rule names) |
-| S3 and mirrored block backends, upgrade from the previous release | The storage layer changed (`internal/store`, `internal/blobstore`, `internal/backup`, `tools/upgradetest`) |
+| Lint, race detector, statement coverage, one database connection, load test, govulncheck | Go code changed (`*.go`, `go.mod`, `internal/`, `cmd/`, `tools/`, `Makefile`, or any path no rule names) |
+| Postgres and S3 backends, upgrade from the previous release | The storage layer changed (`internal/store`, `internal/blobstore`, `internal/backup`, `tools/upgradetest`) |
 | Against a real Keycloak | `internal/keycloak`, the server's Keycloak and realm files, or `e2e/scripts/keycloak-setup.sh` |
 | On-premises installer and Helm chart | `deploy/onprem`, `deploy/helm`, `web/Caddyfile`, `Dockerfile` |
 | Monitoring config | `deploy/monitoring` |
 | Node tests | `web/`, `sdk/`, `e2e/packages/` |
-| Browser tests (`e2e.yml`) | Anything but prose, `docs/` and deployment files |
+| Browser tests (`e2e.yml`) | Only the shards (`.github/ci/e2e-shards.json`) the change can affect: "drive", the smoke test, for any server change, plus the shards for the areas it touches (for example `org_*.go` runs "organizations", `web/office/` runs "photos-office", an edited spec runs its own shard). A change to `go.mod`, the storage layer, the rig or shared web code runs them all. A test-only Go change runs none |
 | npm audits, server image scan | Their lockfiles, or the web client pins; the image scan with Go code or the Dockerfile |
 | Source tree scan, pinned actions | Always |
 
-A change to `.github/workflows/` or `.github/ci/` runs everything. Pull
+Main and the nightly run every shard and every backend. When one of those
+runs fails, `.github/workflows/main-red.yml` opens an issue titled "main is
+red" (or comments on the open one): fix main before merging more, then close
+it. A change to `.github/workflows/` or `.github/ci/` runs everything. Pull
 requests cancel their older runs when a new commit lands; runs on `main` are
 never cancelled midway (the newest waits for the one in progress).
 
