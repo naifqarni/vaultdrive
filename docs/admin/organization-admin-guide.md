@@ -39,7 +39,9 @@ An organization is created in one of two ways:
 The first step after that is always the same: on the Multi-user support page, enable
 multi-user support. This makes the **organization key** in your browser; only an Owner can
 do it. The server only stores the key and cannot make it for you. Until it exists you cannot
-invite new people by email.
+invite new people by email. Until then, an administrator also sees **Finish setting up
+\<name\>** in the Account app, which cannot be put off, and a notice in Drive that can be put
+off for the session.
 
 Limits per organization are set by the operator: by default **100 users** and a **10 TiB
 storage pool**. When the organization has a license, the lower of the two applies (see
@@ -63,6 +65,13 @@ whatever their role, even before the organization key exists.
   recovered, Sharing outside the organization. Steps that only the operator can do are shown
   as such and not counted. "Two-factor sign-in required" counts as done only when it is
   required of everyone, or when single sign-on is required.
+- **Subscription**: the plan; seats "X of Y in use", with a **Manage users** button; the
+  organization's storage and how much is used; and the license: when it renews or ends, or
+  that it has no end date. A badge says Active, Ending soon (30 days or less), "Expired: renew
+  soon" or "Expired: read-only". To add seats or storage, or to renew, contact your provider.
+- **Policies**: Two-factor sign-in, Single sign-on (only once the operator has set it up),
+  Sharing outside the organization, and Watermark (Off, "On for every file", or "On for every
+  file, shares cannot turn it off"), each with a **Change** link to its page.
 - **At a glance**: active accounts, administrators, suspended, signed in with single
   sign-on, guests, linked organizations, shared drives. *Suspended* counts accounts the
   operator or your identity provider suspended, not members an administrator disabled.
@@ -92,7 +101,8 @@ or sign in as them. The operator can change this for the whole server.
 You can also:
 
 - set each member's storage quota (it comes out of the organization's pool, together with
-  pending invitations' quotas and shared drives);
+  pending invitations' quotas and shared drives). A member on a storage tier can't be changed
+  by hand (see [Storage tiers](#storage-tiers));
 - rename them;
 - sign them out everywhere (**Revoke sessions**), or list their sessions and end one
   (API only: `GET /core/v4/members/{id}/sessions`, `DELETE .../sessions/{uid}`);
@@ -150,12 +160,26 @@ How the roles work:
   administrator ("Only an Owner can manage another administrator").
 - A refused action answers "Your administrator role does not allow this". Someone who is not
   an enabled administrator gets "Only organization administrators can do this".
+- **Actions that work through the organization key need it**, whatever the role. An
+  administrator who hasn't been given the key yet gets "You need the organization key for
+  this. An administrator who has it can grant it to you." This covers adding, inviting,
+  editing, disabling and removing members, their addresses and keys, listing or ending their
+  sessions, approving their devices, Access account, removing a guest, and assigning roles.
+  An Owner who holds the key grants it from the person's row on the Users page (asks for
+  your password).
+- When the organization uses the operator's own sign-in service, **roles can come from groups
+  there** (see [Groups, teams and storage from the sign-in
+  service](#groups-teams-and-storage-from-the-sign-in-service)). Those roles are changed in
+  the sign-in service, not in Drive: "This is managed in your organization's sign-in service,
+  not in Drive". The Users page doesn't show which administrators these are.
 
 | Action | Owner | User Admin | Security Admin |
 | --- | :-: | :-: | :-: |
 | Invite, create, edit, disable, remove members; quotas; members' sessions and devices; a new two-factor grace period | ✓ | ✓ | |
 | Guests: list and remove | ✓ | ✓ | |
 | Members report | ✓ | ✓ | |
+| Storage tiers: list | ✓ | ✓ | |
+| New-device approval setting: read | ✓ | | ✓ |
 | Two-factor requirement and reminders, sharing policy, watermark, sign-in log switch | ✓ | | ✓ |
 | Single sign-on settings | ✓ | | ✓ |
 | Audit log: read, export, check integrity; audit log retention | ✓ | | ✓ |
@@ -163,7 +187,7 @@ How the roles work:
 | Legal holds: list | ✓ | | ✓ |
 | Sharing report | ✓ | | ✓ |
 | Overview, license status, shares that need a new manager | ✓ | ✓ | ✓ |
-| Roles, Access account, organization key, name, logo and other settings, shared drives, linked organizations, SCIM, two-factor lock-out, placing and releasing legal holds | ✓ | | |
+| Roles, Access account, organization key, name, logo and other settings, shared drives, linked organizations, SCIM, two-factor lock-out, placing and releasing legal holds, making and changing storage tiers, changing new-device approval | ✓ | | |
 
 A User Admin can act on plain members and on themselves, not on other administrators.
 
@@ -191,9 +215,11 @@ Who may do it: Owner, Security Admin.
 What members get:
 
 - Anyone who types an address on the domain is sent to your provider, which must mark the
-  address as verified. On your organization's own web address, sign-in goes to your provider
-  whatever name is typed. An address with no account yet gets one on first sign-in, within
-  the user limit.
+  address as verified. An address with no account yet gets one on first sign-in, within the
+  user limit.
+- **On your organization's own Account address**, opening the address or its sign-in page goes
+  straight to your provider, before the page loads. The owner can still reach the password
+  page at `/login?password=1`; that browser then keeps skipping the provider.
 - Accounts that already have a password keep using it, which includes administrators, so
   turning SSO on cannot lock you out.
 - **Require single sign-on** (off by default) moves password users on the domain to the
@@ -224,8 +250,52 @@ Then your provider can:
 - **rename** a user who signs in through single sign-on.
 
 While provisioning is on, only assigned, active addresses get a new account. Groups are not
-provisioned. The owner cannot be deactivated through SCIM. If the operator suspends the
-organization, SCIM is refused. Changes appear in the audit log.
+provisioned. SCIM keeps a user's job title and HR attributes, but the only one that changes
+anything is `storageTier` (see [Storage tiers](#storage-tiers)). The owner cannot be
+deactivated through SCIM. If the operator suspends the organization, SCIM is refused. Changes
+appear in the audit log.
+
+### Groups, teams and storage from the sign-in service
+
+This applies only when your organization signs in through **the operator's own sign-in
+service** (a Keycloak realm the operator made for you or attached), not to another OpenID
+Connect provider. **The operator** chooses which groups there do what; you can't see or change
+that setting, and sync problems are shown only to the operator.
+
+- **Roles.** Members of the chosen groups become administrators with the matching role: Owner,
+  User Admin or Security Admin. Someone in several groups holds each role they give. Only
+  enabled single sign-on members with a verified address count, and the founding owner is never
+  changed.
+- These roles are **read-only in Drive**, and the groups change only the administrators they
+  made: someone you made an administrator in Drive is left alone. An Owner can still give a
+  group-made Owner or User Admin the organization key, which they start without.
+- **Someone who leaves the group** becomes a member again, loses the key, and their shared
+  drives are handed over. If they hold a shared drive no other administrator is in, they are
+  kept until there is one.
+- **Teams.** Each subgroup of a chosen team group becomes a team in Drive, read-only for
+  everyone, owners included (at most 500 teams, names up to 100 characters).
+- **Storage.** Subgroups of a chosen storage group put people on [storage
+  tiers](#storage-tiers).
+- The service is read **every minute**. If a group suddenly answers with nobody in it, nothing
+  changes until the next read says the same, so one bad answer doesn't demote everyone.
+
+### Approving a single sign-on member's new device
+
+When a single sign-on member signs in on a new browser, it needs their keys. By default an
+administrator can let it in: this **resets the member's keys** under a new passphrase, signs
+them out on their other devices, removes those devices, asks them to choose a new backup
+password, and emails them that a new device was let in. Approving needs Owner or User Admin and
+the organization key.
+
+You can turn this off, so that only the member's own signed-in browsers or their backup
+password can let a new device in. Then whoever controls the sign-in service can't approve their
+own browser into a member's files. API only: `GET`/`PUT /core/v4/organizations/device-approval`
+with `AdminApproval` 0 or 1. Reading it: Owner, Security Admin. Changing it: an Owner chosen in
+Drive, not one made by a group ("Only an Owner chosen in Drive can change who approves
+devices"); turning it back on also needs the organization key. Turning it off sends waiting
+requests back to the member. While it is off, members asking for approval see "Your
+organization does not let administrators approve new devices. Use your backup password or one
+of your signed-in devices."
 
 ## 5. Requiring two-factor authentication
 
@@ -282,7 +352,9 @@ linked organizations, which only an Owner may see, so at the moment it needs an 
 | **Nobody outside the organization** | only members of this organization |
 
 The other organization's policy counts too: "This person's organization does not accept
-shares from outside it". Refused shares are recorded in the audit log.
+shares from outside it". Refused shares are recorded in the audit log. The same settings, on
+both sides, decide who can be invited to a chat or ask to join one, and members an
+organization disabled can't be reached there.
 
 When a stricter setting would cut access people outside already have, saving asks first:
 **Remove access from people outside?**, with how many people and invitations are affected.
@@ -433,6 +505,28 @@ Admin.
 The organization's storage pool is set by the operator. You give each member a quota out of it;
 pending invitations and shared drives take their share of it too.
 
+### Storage tiers
+
+A tier is a named size, such as "Standard" at 50 GiB, that sets the storage of everyone on it.
+API only: `GET /core/v4/organizations/storage-tiers` lists them (Owner, User Admin); `POST`,
+and `PUT` or `DELETE .../storage-tiers/{name}`, make, change and remove them (Owner only).
+
+- Up to 50 tiers. Names are 1 to 64 letters, digits, spaces, `-`, `_` or `.`, and match whatever
+  the case. A tier can't be larger than the organization's storage.
+- Which tier a member is on comes from the identity provider: first the `storageTier` attribute
+  of their SCIM entry, then the storage subgroups of the operator's sign-in service (the
+  largest if they are in several), then the **default tier**, which applies to single sign-on
+  members only. The founding owner is never put on a tier.
+- While a member is on a tier, their quota can't be changed by hand: "This member's storage
+  comes from the storage tier your sign-in service puts them in. Change the tier there, or the
+  tier's size in Drive."
+- A change that adds storage is checked against the pool and the license, and is refused as a
+  whole if it doesn't fit: "Not enough storage left in the organization for this tier".
+- Making a tier smaller never deletes files: people over their new size can't upload until they
+  are under it.
+- You can't remove the default tier, or a tier people are on; move them in the identity provider
+  first.
+
 **Reports** (API only; JSON, and CSV downloads under `.../export`):
 
 - **Members** (`GET /core/v4/organizations/reports/members`; Owner, User Admin): each member,
@@ -506,8 +600,21 @@ These are the operator's, not yours:
 
 - the user limit and the storage pool;
 - the single sign-on provider and email domain, and custom domains;
+- which groups in the operator's sign-in service give roles, teams and storage tiers;
 - suspending or deleting an account, and deleting an organization;
 - removing a member's lost second factor, or giving a member a new grace period from the server;
 - switching off your allowed networks if everyone is locked out;
 - the server-wide defaults for the audit log, sessions and the two-factor grace period;
 - installing or renewing a license.
+
+### If the operator closes the organization
+
+The operator can export an organization and delete it after a waiting period (7 days by
+default, up to 90). From the moment it is scheduled, the organization and every account in it
+are suspended and signed out: signing in shows "This account has been suspended by the server
+administrator". Every administrator gets an email with the deletion date. Only the operator can
+export the data, give more time or cancel; contact them for any of these.
+
+An active legal hold stops the deletion: "This organization has a legal hold. It cannot be
+deleted until its administrators release it". Because administrators are suspended during the
+waiting period, the operator has to cancel the deletion before a hold can be released.
