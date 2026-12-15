@@ -22,9 +22,14 @@ export const officeEditorOrigin = () => {
     return origin;
 };
 
+// A hash of the editor's own files, filled in by web/scripts/office.mjs. Browsers that kept an
+// older editor.html (builds before it was served no-cache kept it for a year) fetch it anew
+// when the address changes.
+const editorVersion = '@OFFICE_EDITOR_VERSION@';
+
 // The editor page; it answers only the Drive origin named here (editor.js checks it is ours).
 export const officeEditorURL = () =>
-    `${officeEditorOrigin()}/assets/office/editor.html#parent=${encodeURIComponent(window.location.origin)}`;
+    `${officeEditorOrigin()}/assets/office/editor.html?v=${editorVersion}#parent=${encodeURIComponent(window.location.origin)}`;
 
 // What the editor may ask Drive to open in a new tab: web and mail links, after the person agrees.
 export const openOfficeLink = (url: unknown) => {
