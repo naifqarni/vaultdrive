@@ -65,13 +65,20 @@ const VdAppSwitcherBody = ({ title, chatOrigin }: { title: string; chatOrigin: s
 
     // The apps use different routers (and Docs a different version), so the path is read from
     // the address bar rather than from a router hook.
-    const inContacts = APP_NAME === APPS.PROTONDRIVE && isContactsPath(window.location.pathname);
+    const inDrive = APP_NAME === APPS.PROTONDRIVE;
+    const inContacts = inDrive && isContactsPath(window.location.pathname);
+    // A page of this app is linked on this very host (Drive may be served on a host of its own,
+    // such as localhost or an organization's domain, not only at drive.<domain>).
+    const driveHref = (path: string) =>
+        inDrive
+            ? `${window.location.origin}${localID !== undefined ? `/u/${localID}` : ''}${path}`
+            : getAppHref(path, APPS.PROTONDRIVE, localID);
     const entries = [
         {
             app: 'drive',
             title: c('vd:Apps').t`Drive`,
-            href: getAppHref('/', APPS.PROTONDRIVE, localID),
-            current: APP_NAME === APPS.PROTONDRIVE && !inContacts,
+            href: driveHref('/'),
+            current: inDrive && !inContacts,
         },
         served.includes(APPS.PROTONDOCS) && {
             app: 'docs',
@@ -91,7 +98,7 @@ const VdAppSwitcherBody = ({ title, chatOrigin }: { title: string; chatOrigin: s
         {
             app: 'contacts',
             title: c('vd:Apps').t`Contacts`,
-            href: getAppHref(VD_CONTACTS_PATH, APPS.PROTONDRIVE, localID),
+            href: driveHref(VD_CONTACTS_PATH),
             current: inContacts,
         },
     ].filter((e): e is Entry => !!e);
