@@ -67,6 +67,9 @@
 #     administrator must set up the organization's key before using the apps (web/scripts/org-setup.mjs).
 #   - Files look: Drive's file pages laid out like Nextcloud Files, for people moving from
 #     Nextcloud, with Recent and Favorites (web/scripts/files-look.mjs, web/files-look).
+#   - Phone layout: below 680px Drive has a one-line top bar with the search under it, bottom
+#     tabs (Files, Recent, Shared, Photos) and a + button for New, like the mobile apps
+#     (web/scripts/phone-layout.mjs, web/files-look/files-look-phone.scss).
 #   - Moving from Nextcloud: a question at first sign-in and a page that copies a user's Nextcloud
 #     files into Drive, encrypted in the browser, when the server names a Nextcloud server
 #     (web/scripts/nextcloud-migration.mjs, web/nextcloud, docs/nextcloud-migration.md).
@@ -214,6 +217,7 @@ build_drive() {
     node "$repo/web/scripts/outside-sharing.mjs" "$src"
     node "$repo/web/scripts/no-desktop-check.mjs" "$src"
     node "$repo/web/scripts/org-overview.mjs" "$src"
+    node "$repo/web/scripts/phone-layout.mjs" "$src"
     env -u KT_E2E_TEST node "$repo/web/scripts/key-transparency.mjs" "$src"
     node "$repo/web/scripts/add-arabic.mjs" "$src" account drive calendar
 
