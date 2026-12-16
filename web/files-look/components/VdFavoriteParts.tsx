@@ -1,4 +1,4 @@
-// The star of the Files page: "Add to favorites" in the context menu of the file list, and a
+// The star of the Files page: "Add to Starred" in the context menu of the file list, and a
 // small star after the name of an item that is a favorite (vdFavorites.ts).
 import { c } from 'ttag';
 
@@ -20,7 +20,7 @@ export const VdFavoriteButton = ({ selectedItems, close }: { selectedItems: { ui
     }
     const uids = selectedItems.map((i) => i.uid);
     const allStarred = uids.every((uid) => favorites.has(uid));
-    const name = allStarred ? c('vd:Files').t`Remove from favorites` : c('vd:Files').t`Add to favorites`;
+    const name = allStarred ? c('vd:Files').t`Remove from Starred` : c('vd:Files').t`Add to Starred`;
     return (
         <ContextMenuButton
             name={name}
@@ -30,7 +30,7 @@ export const VdFavoriteButton = ({ selectedItems, close }: { selectedItems: { ui
                 try {
                     await setFavorite(api, uids, !allStarred);
                 } catch {
-                    createNotification({ type: 'error', text: c('vd:Files').t`Could not change favorites` });
+                    createNotification({ type: 'error', text: c('vd:Files').t`Could not change Starred` });
                 }
             }}
             close={close}
@@ -46,7 +46,7 @@ export const VdFavoriteStar = ({ uid }: { uid: string }) => {
     return (
         <IcStarFilled
             className="vd-favorite-star shrink-0 ml-2"
-            alt={c('vd:Files').t`Favorite`}
+            alt={c('vd:Files').t`Starred`}
             data-testid="favorite-star"
         />
     );
