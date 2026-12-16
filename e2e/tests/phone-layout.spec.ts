@@ -131,6 +131,43 @@ test('phone layout: + makes a folder, shown as a two-line row', async () => {
     }
 });
 
+/** Holds a finger on the element's centre for `ms`, the way a phone reports it. */
+const longPress = async (locator: ReturnType<Page['locator']>, ms = 700) => {
+    const box = await locator.boundingBox();
+    if (!box) {
+        throw new Error('long press: the element is not on screen');
+    }
+    const point = { x: Math.round(box.x + box.width / 2), y: Math.round(box.y + box.height / 2) };
+    const cdp = await context.newCDPSession(page);
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [point] });
+    await page.waitForTimeout(ms);
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+    await cdp.detach();
+};
+
+test('phone layout: a long press selects, a tap opens', async () => {
+    test.skip(!username || !password, 'Set E2E_USERNAME and E2E_PASSWORD.');
+    const item = row(page, folderName);
+    const checkbox = item.getByTestId('checkbox').locator('input');
+
+    // Long press: selected, and every row shows its check box.
+    await longPress(item);
+    await expect(checkbox).toBeVisible();
+    await expect(checkbox).toBeChecked();
+    // While something is selected, a tap takes it out again (and does not open it).
+    await item.tap();
+    await expect(item.getByTestId('checkbox')).toBeHidden();
+    await expect(title()).toHaveText('My files');
+
+    // One tap opens the folder.
+    const before = page.url();
+    await item.tap();
+    await expect(page).not.toHaveURL(before);
+    await expect(page.getByTestId('drive-explorer-row')).toHaveCount(0, { timeout: 30_000 });
+    await tab('Files').tap();
+    await expect(row(page, folderName)).toBeVisible({ timeout: 30_000 });
+});
+
 test('phone layout: tabs move between sections', async () => {
     test.skip(!username || !password, 'Set E2E_USERNAME and E2E_PASSWORD.');
     await tab('Recent').tap();

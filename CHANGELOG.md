@@ -22,8 +22,9 @@ manual step).
   top bar (menu, the section's title, the app switcher, the account) with the
   search under it, bottom tabs for Files, Recent, Shared and Photos, and a
   round + button whose New menu opens as a sheet from the bottom edge. File
-  rows show the name over the modified time and size, check boxes appear once
-  a row is chosen, and the app switcher opens under the top bar. Light, dark
+  rows show the name over the modified time and size; a tap opens an item and
+  a long press selects it, as in the mobile apps (check boxes appear once one
+  is selected), and the app switcher opens under the top bar. Light, dark
   and Arabic (right to left) follow the app.
 - Storage tiers set by the identity provider. Owners make named tiers in Drive
   (`/core/v4/organizations/storage-tiers`); SCIM's new `storageTier`
