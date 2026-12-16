@@ -129,9 +129,8 @@ test('Contacts is an app of its own, where a contact is added', async () => {
 });
 
 test("Drive's old Calendar page goes on to the Calendar app", async () => {
-    const leaving = page.waitForRequest((req) => req.isNavigationRequest() && new URL(req.url()).host === `calendar.localhost:${port}`);
-    await page.goto(`${driveURL}/cal`).catch(() => undefined);
-    await leaving;
+    await page.goto(`${driveURL}/cal`);
+    await page.waitForURL((url) => url.host === `calendar.localhost:${port}`, { timeout: 60_000, waitUntil: 'commit' });
     await page.goto(driveURL);
     await expect(page).toHaveURL(/\/folder\//, { timeout: 60_000 });
 });
