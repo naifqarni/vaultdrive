@@ -134,13 +134,18 @@ test('create an event', async () => {
 });
 
 test('switch to Drive', async () => {
-    // The app switcher lists the apps the server has (GET /core/v4/users/apps).
-    await page.locator('.apps-dropdown-button').click();
-    const drive = page.locator(`a[href^="http://drive.${domain}:${port}"]`).first();
-    await expect(drive).toBeVisible();
-    // Drive and Calendar (this app, a link within it). A branded build also leaves Docs out
-    // (minimal.mjs 7e); the test build is unbranded, so Docs may be listed too.
-    await expect(page.getByTestId('apps-dropdown-item').first()).toBeVisible();
-    expect(await page.getByTestId('apps-dropdown-item').count()).toBeGreaterThanOrEqual(2);
+    // The app switcher every app shares (web/scripts/app-switcher.mjs), in place of Proton's.
+    await page.getByTestId('vd-app-switcher').first().click();
+    const switcher = page.locator('.vd-switcher');
+    const drive = switcher.getByTestId('vd-app-switcher-drive');
+    await expect(drive).toHaveAttribute('href', new RegExp(`^http://drive\\.${domain.replace('.', '\\.')}:${port}/`));
+    await expect(drive).toHaveAttribute('target', '_blank');
+    // Calendar is this app: current, and opens in this tab.
+    await expect(switcher.getByTestId('vd-app-switcher-calendar')).toHaveAttribute('aria-current', 'page');
+    await expect(switcher.getByTestId('vd-app-switcher-calendar')).toHaveAttribute('target', '_self');
+    for (const app of ['docs', 'contacts']) {
+        await expect(switcher.getByTestId(`vd-app-switcher-${app}`)).toBeVisible();
+    }
+    await page.screenshot({ path: 'test-results/app-switcher/calendar.png' });
     await page.keyboard.press('Escape');
 });

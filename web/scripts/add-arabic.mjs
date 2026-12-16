@@ -81,6 +81,8 @@ const vdApps = {
     'vd:OrgSSO': ['account'],
     'vd:OutsideSharing': ['account'],
     'vd:Signup': ['account'],
+    // The app switcher is in every app (web/apps).
+    'vd:Apps': ['account', 'drive', 'calendar', 'docs'],
     'vd:Watermark': ['account', 'drive'],
 };
 const appsOf = (ctx) => vdApps[ctx] || ['drive'];
