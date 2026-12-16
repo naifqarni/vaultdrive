@@ -226,7 +226,7 @@ const signInAccount = async (page: Page, user: string, pass: string, totpSecret 
 const signInDrive = async (page: Page, user: string, pass: string) => {
     await page.goto(`${driveURL}/login`);
     await fillSignIn(page, user, pass);
-    // "All files" with the Nextcloud look (web/scripts/files-look.mjs).
+    // My files, the first page after sign-in.
     await expect(page.getByText(/^(My files|All files)$/).first()).toBeVisible({ timeout: 60_000 });
 };
 

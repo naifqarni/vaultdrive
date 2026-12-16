@@ -120,7 +120,6 @@ while IFS= read -r f; do
 	web/office/*) add_shards photos-office ;;
 	web/chat/*) add_shards apps ;;
 	web/apps/*) add_shards apps account ;;
-	web/calendar/*) add_shards apps account ;;
 	web/activity/*) add_shards drive ;;
 	web/account-settings/* | web/pqc/*) add_shards account ;;
 	web/org-overview/* | web/org-setup/* | web/outside-sharing/*) add_shards organizations ;;

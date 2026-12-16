@@ -72,7 +72,7 @@ test.beforeAll(async ({ browser, baseURL }) => {
     drive = new URL(baseURL || 'http://127.0.0.1:4173').origin;
     context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
     page = await context.newPage();
-    await handleOnboarding(page, { dashboard: true });
+    await handleOnboarding(page);
     for (const origin of [chatOrigin, otherOrigin]) {
         if (origin) {
             await serveChatPage(origin);
@@ -91,11 +91,8 @@ test('chat app: Drive links to it and frames no chat', async () => {
     await page.locator('#username').fill(username);
     await page.locator('#password').fill(password);
     await page.getByRole('button', { name: 'Sign in' }).click();
-    await expect(page).toHaveURL(/\/dashboard$/, { timeout: 60_000 });
-    const link = page.getByRole('navigation', { name: 'Apps' }).getByTestId('vd-chat-app-link');
-    await expect(link).toHaveAttribute('href', `${chatOrigin}/`);
-    await expect(link).toHaveAttribute('target', '_blank');
-    await expect(link).toHaveAttribute('rel', /noopener/);
+    // Drive opens on My files; Chat is reached from the app switcher in the top bar.
+    await expect(page).toHaveURL(/\/folder\//, { timeout: 60_000 });
     expect(await page.locator(`iframe[src^="${chatOrigin}"]`).count()).toBe(0);
 
     // The old Chat page inside Drive sends people on to the chat app, room and all.

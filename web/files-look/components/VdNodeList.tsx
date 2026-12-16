@@ -1,4 +1,4 @@
-// The Recent and Favorites views of the Files page. The server lists ids (GET /drive/v2/recent,
+// The Recent and Starred views of the Files page. The server lists ids (GET /drive/v2/recent,
 // GET /drive/v2/favorites, internal/server/favorites.go); names, types and sizes are decrypted
 // here with the Drive SDK, as every other view does. Clicking a row opens the item.
 import type { ReactNode } from 'react';
@@ -21,31 +21,11 @@ import { dateLocale } from '@proton/shared/lib/i18n';
 
 import useDriveNavigation from '../legacy/hooks/drive/useNavigate';
 import { ToolbarRow } from '../statelessComponents/ToolbarRow/ToolbarRow';
+import { vdFriendlyDate } from './vdDate';
 import { type VdListed, setFavorite, useVdFavorites } from './vdFavorites';
 
 export type VdRow = Row;
 type Row = { uid: string; time: number; name: string; type: NodeType; mediaType?: string; size?: number; modified: Date };
-
-export const vdFriendlyDate = (date: Date) => {
-    const locale = dateLocale.code || 'en-US';
-    const seconds = (date.getTime() - Date.now()) / 1000;
-    const abs = Math.abs(seconds);
-    const relative = new Intl.RelativeTimeFormat(locale, { numeric: 'auto' });
-    const steps: [number, number, Intl.RelativeTimeFormatUnit][] = [
-        [60, 1, 'second'],
-        [3600, 60, 'minute'],
-        [86400, 3600, 'hour'],
-        [7 * 86400, 86400, 'day'],
-        [30 * 86400, 7 * 86400, 'week'],
-    ];
-    for (const [limit, unit, name] of steps) {
-        if (abs < limit) {
-            return relative.format(name === 'second' ? 0 : Math.round(seconds / unit), name);
-        }
-    }
-    const sameYear = date.getFullYear() === new Date().getFullYear();
-    return date.toLocaleDateString(locale, { month: 'long', day: 'numeric', ...(sameYear ? {} : { year: 'numeric' }) });
-};
 
 const decrypt = async (items: VdListed[]): Promise<Row[]> => {
     const times = new Map(items.map((i) => [generateNodeUid(i.VolumeID, i.LinkID), i.Time]));
@@ -87,9 +67,9 @@ const NodeTable = ({ rows, starred }: { rows: Row[]; starred?: boolean }) => {
             <thead>
                 <tr>
                     <th className="vd-node-name">{c('Label').t`Name`}</th>
-                    {starred && <th className="vd-node-action" aria-hidden="true" />}
-                    <th className="vd-node-size">{c('Label').t`Size`}</th>
                     <th className="vd-node-modified">{c('Label').t`Modified`}</th>
+                    <th className="vd-node-size">{c('Label').t`Size`}</th>
+                    {starred && <th className="vd-node-action" aria-hidden="true" />}
                 </tr>
             </thead>
             <tbody>
@@ -115,27 +95,27 @@ const NodeTable = ({ rows, starred }: { rows: Row[]; starred?: boolean }) => {
                                     </span>
                                 </span>
                             </td>
-                            {starred && (
-                                <td className="vd-node-action">
-                                    <button
-                                        type="button"
-                                        className="vd-star-button"
-                                        title={c('vd:Files').t`Remove from favorites`}
-                                        onClick={(e) => {
-                                            e.stopPropagation();
-                                            void setFavorite(api, [r.uid], false);
-                                        }}
-                                    >
-                                        <IcStarFilled alt={c('vd:Files').t`Remove from favorites`} />
-                                    </button>
-                                </td>
-                            )}
-                            <td className="vd-node-size">{r.size !== undefined ? humanSize({ bytes: r.size }) : ''}</td>
                             <td className="vd-node-modified">
                                 <time dateTime={r.modified.toISOString()} title={r.modified.toLocaleString(dateLocale.code)}>
                                     {vdFriendlyDate(r.modified)}
                                 </time>
                             </td>
+                            <td className="vd-node-size">{r.size !== undefined ? humanSize({ bytes: r.size }) : ''}</td>
+                            {starred && (
+                                <td className="vd-node-action">
+                                    <button
+                                        type="button"
+                                        className="vd-star-button"
+                                        title={c('vd:Files').t`Remove from Starred`}
+                                        onClick={(e) => {
+                                            e.stopPropagation();
+                                            void setFavorite(api, [r.uid], false);
+                                        }}
+                                    >
+                                        <IcStarFilled alt={c('vd:Files').t`Remove from Starred`} />
+                                    </button>
+                                </td>
+                            )}
                         </tr>
                     );
                 })}
@@ -217,7 +197,7 @@ export const VdFavoritesView = () => {
         };
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [key]);
-    const title = c('vd:Files').t`Favorites`;
+    const title = c('vd:Files').t`Starred`;
     const shown = rows?.filter((r) => favorites?.has(r.uid));
     return (
         <View title={title} icon={<IcStar />}>
@@ -227,13 +207,13 @@ export const VdFavoritesView = () => {
                 <VdEmptyState
                     testId="favorites-empty"
                     icon={<IcStar size={8} />}
-                    title={c('vd:Files').t`No favorites yet`}
-                    text={c('vd:Files').t`Files and folders you mark as favorite show up here. Right-click an item and choose Add to favorites.`}
+                    title={c('vd:Files').t`Nothing starred yet`}
+                    text={c('vd:Files').t`Star files and folders to find them here. Right-click an item and choose Add to Starred.`}
                 />
             )}
         </View>
     );
 };
 
-/** Decrypts listed ids (recent, favorites) into rows, newest first: the Dashboard's Recent files. */
+/** Decrypts listed ids (recent, favorites) into rows, newest first. */
 export const vdDecryptListed = decrypt;
