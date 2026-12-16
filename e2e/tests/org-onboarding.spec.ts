@@ -158,7 +158,7 @@ const signInDrive = async (browser: Browser, email: string, pass: string) => {
     }
     await page.locator('#password').fill(pass);
     await page.keyboard.press('Enter');
-    await expect(page.getByText('All files').first()).toBeVisible({ timeout: 90_000 });
+    await expect(page.getByText('My files', { exact: true }).first()).toBeVisible({ timeout: 90_000 });
     return { context, page };
 };
 
@@ -251,7 +251,7 @@ test('c. the administrator adds a user', async () => {
 
 test('d. the administrator makes a shared drive and shares it with the user', async () => {
     await adminPage.goto(`${driveURL}/`);
-    await expect(adminPage.getByText('All files').first()).toBeVisible({ timeout: 90_000 });
+    await expect(adminPage.getByText('My files', { exact: true }).first()).toBeVisible({ timeout: 90_000 });
     await adminPage.getByRole('link', { name: 'Shared drives' }).click();
     await expect(adminPage.getByTestId('shared-drives-empty')).toBeVisible({ timeout: 30_000 });
     await adminPage.getByTestId('shared-drive-new').click();

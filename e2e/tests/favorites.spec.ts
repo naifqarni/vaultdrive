@@ -1,7 +1,8 @@
 /**
- * Recent and Favorites of the Files page (web/files-look, GET /drive/v2/recent and
- * /drive/v2/favorites), end to end: sign in, make a folder and upload a file into it, star both
- * from the item menu, see the star in the list and both on the Favorites page with decrypted
+ * The Files page's look and its Recent and Starred pages (web/files-look, GET /drive/v2/recent and
+ * /drive/v2/favorites), end to end: sign in and land on My files (no dashboard), check the sidebar's
+ * order and the list's columns and hover actions, make a folder and upload a file into it, star both
+ * from the item menu, see the star in the list and both on the Starred page with decrypted
  * names, open one from there, unstar it, then find the file on the Recent page.
  *
  * Independent of the other specs: it signs in by itself and deletes its folder at the end.
@@ -40,7 +41,7 @@ test.afterAll(async () => {
                 await item.click();
                 await page.getByTestId('toolbar-trash').click();
                 await expect(item).toBeHidden();
-                await page.getByRole('link', { name: 'Deleted files' }).click();
+                await page.getByRole('link', { name: 'Trash', exact: true }).click();
                 await selectItem(page, folderName);
                 await page.getByTestId('toolbar-delete').click();
                 await page.getByRole('dialog').getByRole('button', { name: 'Delete permanently' }).click();
@@ -66,7 +67,7 @@ const listed = (name: string) => page.getByTestId('vd-node-row').filter({ hasTex
 
 const star = async (name: string) => {
     await row(page, name).click({ button: 'right' });
-    await page.getByTestId('context-menu-favorite').filter({ hasText: 'Add to favorites' }).click();
+    await page.getByTestId('context-menu-favorite').filter({ hasText: 'Add to Starred' }).click();
     await expect(row(page, name).getByTestId('favorite-star')).toBeVisible({ timeout: 30_000 });
 };
 
@@ -94,8 +95,36 @@ test('favorites: set up', async () => {
     await star(fileName);
 });
 
+test('files look: Drive opens on My files, with the sidebar in order', async () => {
+    test.skip(!username || !password, 'Set E2E_USERNAME and E2E_PASSWORD.');
+    await page.goto('/');
+    await expect(page).toHaveURL(/\/folder\//, { timeout: 60_000 });
+    await expect(page).not.toHaveURL(/dashboard/);
+    const names = (await nav().getByRole('link').allInnerTexts()).map((t) => t.split('\n')[0].trim()).filter(Boolean);
+    const order = ['My files', 'Recent', 'Starred', 'Shared', 'Photos', 'Trash'];
+    const at = order.map((n) => names.indexOf(n));
+    expect(at, `sidebar: ${names.join(', ')}`).not.toContain(-1);
+    expect([...at].sort((a, b) => a - b)).toEqual(at);
+    await expect(page.getByRole('button', { name: 'New', exact: true }).first()).toBeVisible();
+});
+
+test('files look: Sharing column and the actions shown on hover', async () => {
+    test.skip(!username || !password, 'Set E2E_USERNAME and E2E_PASSWORD.');
+    await openFolder(page, folderName);
+    await expect(page.getByRole('columnheader', { name: 'Sharing' })).toBeVisible();
+    const item = row(page, fileName);
+    await expect(item.getByTestId('vd-sharing')).toHaveText('Only you');
+    await item.hover();
+    await expect(item.getByTestId('vd-row-download')).toBeVisible();
+    await expect(item.getByTestId('vd-row-share')).toBeVisible();
+    const download = page.waitForEvent('download', { timeout: 60_000 });
+    await item.getByTestId('vd-row-download').click();
+    expect((await download).suggestedFilename()).toBe(fileName);
+    await page.screenshot({ path: 'results/files-look.png' });
+});
+
 test('favorites: the page lists the starred items with decrypted names', async () => {
-    await nav().getByRole('link', { name: 'Favorites' }).click();
+    await nav().getByRole('link', { name: 'Starred' }).click();
     await expect(page).toHaveURL(/\/favorites$/);
     await expect(listed(fileName)).toBeVisible({ timeout: 30_000 });
     await expect(listed(folderName)).toBeVisible();
@@ -107,12 +136,12 @@ test('favorites: the page lists the starred items with decrypted names', async (
 test('favorites: clicking an item opens it', async () => {
     await listed(folderName).click();
     await expect(row(page, fileName)).toBeVisible({ timeout: 30_000 });
-    await nav().getByRole('link', { name: 'Favorites' }).click();
+    await nav().getByRole('link', { name: 'Starred' }).click();
     await expect(listed(folderName)).toBeVisible({ timeout: 30_000 });
 });
 
 test('favorites: unstar from the page and from the menu', async () => {
-    await listed(fileName).getByRole('button', { name: 'Remove from favorites' }).click();
+    await listed(fileName).getByRole('button', { name: 'Remove from Starred' }).click();
     await expect(listed(fileName)).toBeHidden({ timeout: 30_000 });
     await page.reload();
     await expect(listed(folderName)).toBeVisible({ timeout: 60_000 });
@@ -121,7 +150,7 @@ test('favorites: unstar from the page and from the menu', async () => {
     await page.goto('/');
     await expect(row(page, folderName).getByTestId('favorite-star')).toBeVisible({ timeout: 60_000 });
     await row(page, folderName).click({ button: 'right' });
-    await page.getByTestId('context-menu-favorite').filter({ hasText: 'Remove from favorites' }).click();
+    await page.getByTestId('context-menu-favorite').filter({ hasText: 'Remove from Starred' }).click();
     await expect(row(page, folderName).getByTestId('favorite-star')).toBeHidden({ timeout: 30_000 });
 });
 

@@ -106,7 +106,7 @@ const selectMany = async (page: Page, names: string[]) => {
 };
 
 const goToTrash = async (page: Page) => {
-    await page.getByRole('link', { name: /^(Trash|Deleted files)$/ }).click();
+    await page.getByRole('link', { name: 'Trash', exact: true }).click();
     await expect(page).toHaveURL(/\/trash/);
 };
 

@@ -129,7 +129,7 @@ test.afterAll(async () => {
                 await item.click();
                 await page.getByTestId('toolbar-trash').click();
                 await expect(item).toBeHidden();
-                await page.getByRole('link', { name: 'Deleted files' }).click();
+                await page.getByRole('link', { name: 'Trash', exact: true }).click();
                 await selectItem(page, folderName);
                 await page.getByTestId('toolbar-delete').click();
                 await page.getByRole('dialog').getByRole('button', { name: 'Delete permanently' }).click();

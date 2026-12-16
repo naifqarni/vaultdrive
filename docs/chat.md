@@ -17,7 +17,7 @@ one). The stack, its install and its tests are in [deploy/chat](../deploy/chat/R
 ## Its own app
 
 Conversations is not part of Drive. It runs at its own address, in its own tab, and Drive keeps
-no chat page, frame, badge or composer button. Drive's app bar (and its Dashboard) only has a
+no chat page, frame, badge or composer button. Drive's app switcher (in the top bar) has a
 **Conversations** link that opens the chat app in a new tab, shown when the server has a chat
 address (`VAULTDRIVE_CHAT_URL`, `-chat-url`, served by `GET /chat/v1/config`). Drive's old
 `/chat` page sends people on to the chat app (`/chat#/room/<id>` opens that room). The

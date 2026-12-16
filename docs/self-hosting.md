@@ -272,16 +272,17 @@ What to know:
   60% of Drive's text) are Arabic, and texts that exist only in Drive, Calendar or Docs stay
   English. A user picks
   the language on the sign-in page or in Settings.
-- **Files page look.** Drive's file pages are laid out like Nextcloud Files, so people moving
-  from Nextcloud find their way: the logo, search and navigation ("All files", with "Deleted
-  files", storage used and "Files settings" at the bottom) in the sidebar, an app bar with Files,
-  Activity, Contacts, Photos and Shared, "New" next to the folder path, and Nextcloud's list
-  (dimmed extensions, a share button on every row, size, relative dates). "Recent" lists the
-  files you opened or that changed lately, and "Favorites" what you starred with "Add to
-  favorites" in an item's menu (a gold star marks it in the list); both read vaultdrive's own
-  `/drive/v2/recent` and `/drive/v2/favorites`. It is placed by
-  `web/scripts/files-look.mjs` from `web/files-look` (a stylesheet and a few small components);
-  it follows the theme picker and right-to-left text, and a phone keeps Proton's own layout.
+- **Files page look.** Drive opens on My files, in the FSS look: one top bar across the page
+  (logo, a wide search field, settings, the app switcher and the account menu), "New" at the top
+  of the sidebar, then My files, Recent, Starred, Shared and Shared with me, a divider, Photos,
+  Computers, Shared drives, Activity and Trash, and the storage meter at the bottom. The list has
+  Name (the extension dimmed, a gold star on starred items), Sharing ("Only you", "Link" or
+  "Shared"), Modified (relative while recent) and Size, with Share, Download and the item menu
+  shown when a row is hovered. "Recent" lists the files you opened or that changed lately, and
+  "Starred" what you starred with "Add to Starred" in an item's menu; both read vaultdrive's own
+  `/drive/v2/recent` and `/drive/v2/favorites`. It is placed by `web/scripts/files-look.mjs`
+  from `web/files-look` (a stylesheet and a few small components); it follows the theme picker
+  (light and dark) and right-to-left text.
 - **Outside requests.** Drive asks `proton.me` for the latest desktop app versions (to offer the
   download); nothing else in the tested flows leaves your server.
 - **Upgrading the apps:** bump the commits in the lock files, rebuild, and run the e2e rig.

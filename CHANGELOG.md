@@ -60,6 +60,15 @@ manual step).
 
 ### Changed
 
+- Drive's web app has a new, simpler look (FSS v7): one top bar with search,
+  "New" at the top of the sidebar, a shorter sidebar (My files, Recent,
+  Starred, Shared, then Photos, Computers and Trash), and a file list with
+  Name, Sharing, Modified and Size, whose Share, Download and menu buttons
+  show on hover. Light, dark and Arabic follow the theme and language.
+  Drive now opens on My files: the Dashboard and the Calendar page inside
+  Drive are gone (Calendar, Chat, Docs and Contacts are their own apps).
+  "Favorites" is now "Starred".
+
 - The product is now called FSS (File Sharing System) in its apps, emails,
   passkey prompts, operator console, landing page and chat, with a new flat
   mark: a white sheet with a blue folded corner on a near-black tile. The
