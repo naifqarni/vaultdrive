@@ -68,6 +68,14 @@ for (const name of ['chatOrigin.ts', 'chatLink.ts']) {
     copyFileSync(join(web, 'chat', name), join(pkg, name));
 }
 
+// The package lists the files other packages and apps may import; Drive imports these two.
+patch(
+    'packages/components/package.json',
+    '        "./containers/app/AppsDropdown": "./containers/app/AppsDropdown.tsx",\n',
+    '        "./containers/app/AppsDropdown": "./containers/app/AppsDropdown.tsx",\n        "./containers/app/vaultdrive/VdAppIcon": "./containers/app/vaultdrive/VdAppIcon.tsx",\n        "./containers/app/vaultdrive/VdAppSwitcher": "./containers/app/vaultdrive/VdAppSwitcher.tsx",\n',
+    'package exports'
+)
+
 // Proton's switcher (Calendar's and the account settings' sidebars, Docs' header and home) is ours.
 const appsDropdown = 'packages/components/containers/app/AppsDropdown.tsx';
 patch(
