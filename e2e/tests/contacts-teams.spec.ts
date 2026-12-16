@@ -33,27 +33,18 @@ const signIn = async (page: Page, name: string) => {
 };
 
 const openContacts = async (page: Page) => {
-    // The app bar's Contacts button (web/files-look), or Proton's drawer button without it.
-    await page
-        .getByRole('navigation', { name: 'Apps' })
-        .getByRole('button', { name: 'Contacts', exact: true })
-        .or(page.getByRole('button', { name: /Toggle Contacts app/ }))
-        .filter({ visible: true })
-        .first()
-        .click();
-    await expect(page.getByTestId('drawer-app-header').or(page.getByRole('tab', { name: /Contacts/ })).first()).toBeVisible();
+    // Contacts is an app of its own, opened from the app switcher (web/scripts/app-switcher.mjs).
+    await page.getByTestId('vd-app-switcher').filter({ visible: true }).first().click();
+    await page.locator('.vd-switcher').getByTestId('vd-app-switcher-contacts').click();
+    await expect(page.getByTestId('vd-contacts-app')).toBeVisible({ timeout: 30_000 });
+    await expect(page.getByRole('tab', { name: /Contacts/ }).first()).toBeVisible();
 };
 
 const closeContacts = async (page: Page) => {
-    // Escape only clears the drawer's search box; the drawer stays open over the toolbar.
-    const drawer = page.locator('aside.drawer-app');
-    const close = page.getByTestId('drawer-app-header:close').filter({ visible: true }).first();
-    if (await close.isVisible()) {
-        await close.click();
-    } else {
-        await page.getByRole('navigation', { name: 'Apps' }).getByRole('button', { name: 'Contacts', exact: true }).click();
-    }
-    await expect(drawer).toBeHidden();
+    // Back to Drive, from the switcher.
+    await page.getByTestId('vd-app-switcher').filter({ visible: true }).first().click();
+    await page.locator('.vd-switcher').getByTestId('vd-app-switcher-drive').click();
+    await expect(page.getByRole('button', { name: /^New/ }).first()).toBeVisible({ timeout: 60_000 });
 };
 
 test.describe.configure({ mode: 'serial' });

@@ -776,8 +776,8 @@ hide('packages/components/components/version/AppVersion.tsx', 'no version in the
 patch('applications/account/src/app/public-app/layout/Layout.tsx', 'logo is not a link', [
     [/\{hasDecoration \? \(\s*<Href/, (m) => m.replace('hasDecoration', 'false')],
 ]);
-// 7e. Documents are made in the office suite; Proton Docs opens the documents people already
-//    have, from Drive, and is not listed in the app switcher.
+// 7e. Proton's app switcher does not list Docs. (vaultdrive's own switcher, which replaces it in
+//    every app, does: web/scripts/app-switcher.mjs.)
 patch('packages/components/containers/app/AppsDropdown.tsx', 'Docs not in the app switcher', [
     [
         ['        const isNgc = useIsNgc();\n', '        const isNgc = useIsNgc();\n        availableApps = availableApps.filter((name) => name !== APPS.PROTONDOCS);\n'],
