@@ -444,6 +444,28 @@ patch(
     }
 }
 
+// Drive opens on My files: the root, with or without an account prefix ("/u/0/"), goes there.
+// Proton's catch-all route does not match an empty path under "/u/:clientId", so an index route
+// does it.
+patch(
+    main,
+    `            <Route
+                path="*"
+                element={
+                    <Navigate to={\`\${defaultShareRoot?.shareId}/folder/\${defaultShareRoot?.linkId}\`} replace={true} />`,
+    `            <Route
+                index
+                element={
+                    <Navigate to={\`\${defaultShareRoot?.shareId}/folder/\${defaultShareRoot?.linkId}\`} replace={true} />
+                }
+            />
+            <Route
+                path="*"
+                element={
+                    <Navigate to={\`\${defaultShareRoot?.shareId}/folder/\${defaultShareRoot?.linkId}\`} replace={true} />`,
+    'My files at the root'
+);
+
 // Only the office suite makes new documents: Proton's "New document" and "New spreadsheet" are
 // hidden in the New menu, the toolbar and the folder's menu (components/vdProtonDocs.ts).
 for (const [file, from] of [
