@@ -161,13 +161,21 @@ if (!packagesOnly && existsSync(join(root, drive))) {
 import { VdContactsApp } from '../vaultdrive/VdContactsApp';
 import { getAppHref } from '@proton/shared/lib/apps/helper';
 import { APPS } from '@proton/shared/lib/constants';
+import { useAvailableApps } from '@proton/account/availableApps/hooks';
+import useAuthentication from '@proton/components/hooks/useAuthentication';
 
-// vaultdrive: Calendar was a page inside Drive (/cal); old links go on to the Calendar app.
+// vaultdrive: Calendar was a page inside Drive (/cal); old links go on to the Calendar app, as
+// the same signed-in account, when the server has it (GET /core/v4/users/apps), else to My files.
 const VdCalendarMoved = () => {
+    const served = useAvailableApps();
+    const { getLocalID } = useAuthentication();
+    const hasCalendar = served.includes(APPS.PROTONCALENDAR);
     useEffect(() => {
-        window.location.replace(getAppHref('/', APPS.PROTONCALENDAR));
-    }, []);
-    return null;
+        if (hasCalendar) {
+            window.location.replace(getAppHref('/', APPS.PROTONCALENDAR, getLocalID?.()));
+        }
+    }, [hasCalendar]);
+    return hasCalendar ? null : <Navigate to="/" replace={true} />;
 };`,
         'contacts and calendar imports'
     );

@@ -6,9 +6,12 @@
 //
 // Every address comes from the app's own host (getAppHref: drive.<domain>, docs.<domain>,
 // calendar.<domain>) or from the server's configuration (chat, GET /chat/v1/config), never from
-// anything a page or a link supplies.
+// anything a page or a link supplies. Docs and Calendar are listed only when the server says it
+// has them (GET /core/v4/users/apps, as for Proton's switcher), so a server without them never
+// links to hosts next to its own that may belong to someone else.
 import { c } from 'ttag';
 
+import { useAvailableApps } from '@proton/account/availableApps/hooks';
 import { useUser } from '@proton/account/user/hooks';
 import { useApi } from '@proton/app-context/useApi';
 import { useConfig } from '@proton/app-context/useConfig';
@@ -57,19 +60,20 @@ const VdAppSwitcherBody = ({ title, chatOrigin }: { title: string; chatOrigin: s
     const authentication = useAuthentication();
     const localID = authentication.getLocalID?.();
     const [user] = useUser();
+    const served = useAvailableApps();
     const account = user?.Email || user?.Name || '';
 
     // The apps use different routers (and Docs a different version), so the path is read from
     // the address bar rather than from a router hook.
     const inContacts = APP_NAME === APPS.PROTONDRIVE && isContactsPath(window.location.pathname);
-    const entries: Entry[] = [
+    const entries = [
         {
             app: 'drive',
             title: c('vd:Apps').t`Drive`,
             href: getAppHref('/', APPS.PROTONDRIVE, localID),
             current: APP_NAME === APPS.PROTONDRIVE && !inContacts,
         },
-        {
+        served.includes(APPS.PROTONDOCS) && {
             app: 'docs',
             title: c('vd:Apps').t`Docs`,
             href: getAppHref('/', APPS.PROTONDOCS, localID),
@@ -78,7 +82,7 @@ const VdAppSwitcherBody = ({ title, chatOrigin }: { title: string; chatOrigin: s
         ...(chatOrigin
             ? [{ app: 'chat' as const, title: c('vd:Apps').t`Chat`, href: `${chatOrigin}/`, current: false }]
             : []),
-        {
+        served.includes(APPS.PROTONCALENDAR) && {
             app: 'calendar',
             title: c('vd:Apps').t`Calendar`,
             href: getAppHref('/', APPS.PROTONCALENDAR, localID),
@@ -90,7 +94,7 @@ const VdAppSwitcherBody = ({ title, chatOrigin }: { title: string; chatOrigin: s
             href: getAppHref(VD_CONTACTS_PATH, APPS.PROTONDRIVE, localID),
             current: inContacts,
         },
-    ];
+    ].filter((e): e is Entry => !!e);
 
     return (
         <div className="vd-switcher-body">
