@@ -27,6 +27,7 @@ COPY sdk/watermark/src sdk/watermark/src
 COPY web/shared-drives web/shared-drives
 COPY web/org-sso web/org-sso
 COPY web/files-look web/files-look
+COPY web/apps web/apps
 COPY web/nextcloud web/nextcloud
 COPY web/office web/office
 COPY web/link-email-codes web/link-email-codes
@@ -63,6 +64,8 @@ COPY web/locales web/locales
 COPY web/pqc web/pqc
 COPY web/openpgp/build.sh web/openpgp/cnsa.patch web/openpgp/
 COPY web/watermark web/watermark
+COPY web/apps web/apps
+COPY web/chat/chatOrigin.ts web/chat/chatLink.ts web/chat/
 COPY sdk/watermark/src sdk/watermark/src
 ARG BRAND_DOMAIN=
 ARG BRAND_NAME=

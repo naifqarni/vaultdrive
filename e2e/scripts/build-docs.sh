@@ -53,6 +53,8 @@ node "$here/scripts/stub-docs-deps.mjs" "$src"
 node "$here/../web/scripts/watermark-docs.mjs" "$src"
 # One new document per "New document" (web/scripts/docs-create-once.mjs explains).
 node "$here/../web/scripts/docs-create-once.mjs" "$src"
+# The app switcher every app shares (web/scripts/app-switcher.mjs).
+node "$here/../web/scripts/app-switcher.mjs" "$src" --packages-only
 if [ -n "${BRAND_DOMAIN:-}" ]; then
     node "$here/scripts/brand.mjs" "$src"
     # A branded build is a deployment: take out Proton's other products, plans and support links.

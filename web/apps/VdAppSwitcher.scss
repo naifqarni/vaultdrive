@@ -1,0 +1,157 @@
+// vaultdrive: the app switcher (VdAppSwitcher.tsx), v7 look. Colours come from the theme (light
+// and dark follow it); Drive's --vd-* tokens (web/files-look/files-look.scss) win where present.
+.vd-switcher-button {
+	display: grid;
+	place-items: center;
+	inline-size: 2.5rem;
+	block-size: 2.5rem;
+	padding: 0;
+	border-radius: 50%;
+	color: var(--vd-weak, var(--text-weak));
+	background: none;
+
+	&:hover,
+	&[aria-expanded='true'] {
+		background: var(--vd-hover, var(--interaction-default-hover));
+		color: var(--text-norm);
+	}
+}
+
+.dropdown.vd-switcher {
+	--min-width: 20.75rem;
+	--max-width: 20.75rem;
+
+	border-radius: 1rem;
+	border: 1px solid var(--vd-line, var(--border-weak));
+	background: var(--vd-pop, var(--background-norm));
+}
+
+.vd-switcher-body {
+	padding-block: 0.875rem 0.625rem;
+	padding-inline: 0.75rem;
+}
+
+.vd-switcher-title {
+	margin-block: 0 0.625rem;
+	margin-inline: 0.5rem;
+	font-size: 0.8125rem;
+	font-weight: 600;
+	color: var(--text-weak);
+}
+
+.vd-switcher-apps {
+	display: grid;
+	grid-template-columns: repeat(3, 1fr);
+	gap: 0.25rem;
+	padding: 0;
+}
+
+.vd-switcher-app {
+	display: flex;
+	flex-direction: column;
+	align-items: center;
+	gap: 0.5rem;
+	padding-block: 0.75rem 0.625rem;
+	padding-inline: 0.25rem;
+	border-radius: 0.75rem;
+	color: var(--text-norm);
+	font-size: 0.8125rem;
+	font-weight: 500;
+	text-decoration: none;
+
+	&:hover,
+	&:focus-visible {
+		background: var(--vd-hover, var(--interaction-default-hover));
+		color: var(--text-norm);
+		text-decoration: none;
+	}
+
+	&.is-current {
+		background: var(--vd-accent-soft, var(--interaction-norm-minor-1));
+
+		span {
+			color: var(--vd-accent, var(--interaction-norm));
+			font-weight: 600;
+		}
+	}
+
+	.vd-app-icon {
+		display: block;
+	}
+}
+
+// A hairline edge on the ink tile: invisible on light themes, it keeps the tile off a dark popover.
+.vd-app-icon-tile {
+	stroke: var(--border-weak);
+}
+
+.vd-switcher-foot {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 0.75rem;
+	margin-block: 0.625rem 0;
+	margin-inline: -0.75rem;
+	padding-block: 0.625rem 0.125rem;
+	padding-inline: 1.25rem;
+	border-block-start: 1px solid var(--vd-line, var(--border-weak));
+	font-size: 0.78125rem;
+	color: var(--text-hint);
+
+	a {
+		flex-shrink: 0;
+		font-weight: 600;
+		color: var(--vd-accent, var(--interaction-norm));
+		text-decoration: none;
+	}
+}
+
+// The Contacts app (VdContactsApp.tsx): a top bar like the other apps', then the contacts in a
+// centred column the width of a readable list.
+.vd-contacts-app {
+	background: var(--background-norm);
+	color: var(--text-norm);
+}
+
+.vd-contacts-top {
+	gap: 0.75rem;
+	block-size: 4rem;
+	padding-inline: 1.25rem 1rem;
+	border-block-end: 1px solid var(--vd-line, var(--border-weak));
+}
+
+.vd-contacts-title {
+	margin: 0;
+	font-size: 1.0625rem;
+	font-weight: 600;
+}
+
+.vd-contacts-main {
+	padding-block: 1.5rem 0;
+	padding-inline: 1rem;
+}
+
+.vd-contacts-panel {
+	max-inline-size: 45rem;
+	border: 1px solid var(--vd-line, var(--border-weak));
+	border-block-end: 0;
+	border-start-start-radius: 1rem;
+	border-start-end-radius: 1rem;
+	overflow: hidden;
+
+	// The panel is the page here: no close button.
+	.drawer-app-header-actions > div:last-child {
+		display: none;
+	}
+}
+
+@media (max-width: 680px) {
+	.vd-contacts-main {
+		padding: 0;
+	}
+
+	.vd-contacts-panel {
+		border: 0;
+		border-radius: 0;
+	}
+}
