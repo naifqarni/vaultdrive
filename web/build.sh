@@ -48,6 +48,10 @@
 #     frame from chat.<domain> (web/scripts/chat.mjs, web/chat).
 #   - Calendar: an app bar entry and a /cal page that shows Calendar from calendar.<domain> in a
 #     frame (web/scripts/calendar-page.mjs, web/calendar).
+#   - Separate apps: Drive, Docs, Chat, Calendar and Contacts are apps of their own on the same
+#     account, reached from one app switcher in every app's top bar; Contacts is a page of its own
+#     at drive.<domain>/people, and /cal goes on to calendar.<domain> (web/scripts/app-switcher.mjs,
+#     web/apps).
 #   - Dashboard: the first screen, with upcoming events, Conversations, recent files and
 #     activity (web/scripts/dashboard.mjs, web/dashboard).
 #   - Email codes on public links: a switch in the sharing dialog restricts a link to some email
@@ -213,6 +217,7 @@ build_drive() {
     node "$repo/web/scripts/org-signin.mjs" "$src"
     node "$repo/web/scripts/org-setup.mjs" "$src"
     node "$repo/web/scripts/files-look.mjs" "$src"
+    node "$repo/web/scripts/app-switcher.mjs" "$src"
     node "$repo/web/scripts/nextcloud-migration.mjs" "$src"
     node "$repo/web/scripts/outside-sharing.mjs" "$src"
     node "$repo/web/scripts/no-desktop-check.mjs" "$src"
@@ -268,6 +273,7 @@ build_docs() {
     node "$repo/web/scripts/layout-fixes.mjs" "$src"
     node "$repo/web/scripts/modal-reopen.mjs" "$src"
     node "$repo/web/scripts/docs-create-once.mjs" "$src"
+    node "$repo/web/scripts/app-switcher.mjs" "$src" --packages-only
     node "$repo/web/scripts/add-arabic.mjs" "$src" docs docs-editor
     node "$repo/web/scripts/watermark-docs.mjs" "$src"
 

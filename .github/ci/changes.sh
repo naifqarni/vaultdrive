@@ -119,6 +119,7 @@ while IFS= read -r f; do
 	case "$f" in
 	web/office/*) add_shards photos-office ;;
 	web/chat/*) add_shards apps ;;
+	web/apps/*) add_shards apps account ;;
 	web/calendar/*) add_shards apps account ;;
 	web/activity/*) add_shards drive ;;
 	web/account-settings/* | web/pqc/*) add_shards account ;;
