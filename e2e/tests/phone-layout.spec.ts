@@ -41,11 +41,7 @@ test.afterAll(async () => {
     try {
         if (page && !page.isClosed()) {
             await page.setViewportSize({ width: 1280, height: 800 });
-            await page.goto('/');
-            await expect(page.getByTestId('toolbar-new-folder')).toBeVisible({ timeout: 60_000 });
-            if (await row(page, folderName).isVisible({ timeout: 15_000 }).catch(() => false)) {
-                await deleteForever(page, [folderName]);
-            }
+            await deleteForever(page, [folderName]);
         }
     } catch (error) {
         console.warn(`phone layout flow: could not delete ${folderName}: ${String(error)}`);
@@ -155,6 +151,20 @@ test('phone layout: tabs move between sections', async () => {
     await tab('Files').tap();
     await expect(title()).toHaveText('My files');
     await expect(row(page, folderName)).toBeVisible({ timeout: 30_000 });
+});
+
+test('phone layout: the app switcher hangs from the top bar', async () => {
+    test.skip(!username || !password, 'Set E2E_USERNAME and E2E_PASSWORD.');
+    const button = page.locator('.vd-phone-switcher button').first();
+    test.skip((await button.count()) === 0, 'This build has no app switcher (web/apps).');
+    await button.tap();
+    const sheet = page.locator('.dropdown.vd-switcher .dropdown-content');
+    await expect(sheet).toBeVisible();
+    // Under the top bar, the width of the screen less 8px on each side (once it has opened).
+    await expect.poll(async () => Math.round((await sheet.boundingBox())?.width ?? 0)).toBeGreaterThanOrEqual(390 - 18);
+    expect((await sheet.boundingBox())?.y).toBeGreaterThanOrEqual(48);
+    await page.keyboard.press('Escape');
+    await expect(sheet).toBeHidden();
 });
 
 test('phone layout: none of it on a wide screen', async () => {

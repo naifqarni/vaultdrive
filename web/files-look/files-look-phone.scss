@@ -565,12 +565,51 @@ $vd-phone-tabs-height: 64px;
     }
 
     // ---------- the app switcher as a sheet under the top bar ----------
+    // (web/apps, VdAppSwitcher: Proton's Dropdown with dropdownClassName vd-switcher). On touch
+    // phones Proton centres a dropdown on a dimmed screen; this one hangs from the top bar, the
+    // full width of the screen less a margin, as in the v7 phone design.
     .dropdown.vd-switcher {
-        inset-inline: 8px !important;
-        inset-block-start: 52px !important;
+        position: fixed !important;
+        inset: 0 !important;
+        display: flex;
+        flex-flow: column nowrap;
+        justify-content: flex-start;
+        align-items: stretch;
         inline-size: auto !important;
+        block-size: auto !important;
         max-inline-size: none !important;
+        max-block-size: none !important;
+        padding: 52px 8px 0 !important;
+        border: 0 !important;
+        border-radius: 0 !important;
+        box-shadow: none !important;
+        background: transparent !important;
         transform: none !important;
+
+        .dropdown-backdrop {
+            position: absolute;
+            inset: 0;
+            display: block;
+            inline-size: 100%;
+            block-size: 100%;
+            margin: 0;
+            padding: 0;
+            border: 0;
+            background: none;
+        }
+
+        .dropdown-content {
+            position: relative;
+            z-index: 1;
+            inline-size: 100% !important;
+            max-inline-size: none !important;
+            block-size: auto !important;
+            max-block-size: calc(100vh - 64px) !important;
+            border: 1px solid var(--vd-p-line, var(--border-weak));
+            border-radius: 16px;
+            background: var(--vd-pop, var(--background-norm));
+            box-shadow: var(--vd-pop-shadow, 0 8px 28px rgb(18 20 23 / 0.1));
+        }
     }
 }
 
