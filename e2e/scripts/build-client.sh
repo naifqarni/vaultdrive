@@ -89,6 +89,8 @@ node "$here/../web/scripts/modal-reopen.mjs" "$src"
 node "$here/../web/scripts/files-look.mjs" "$src"
 # One app switcher for every app, and Contacts as an app of its own (web/scripts/app-switcher.mjs).
 node "$here/../web/scripts/app-switcher.mjs" "$src"
+# The phone layout: top bar, bottom tabs and the + button (web/scripts/phone-layout.mjs).
+node "$here/../web/scripts/phone-layout.mjs" "$src"
 # No request to proton.me from the welcome dialog (web/scripts/no-desktop-check.mjs).
 node "$here/../web/scripts/no-desktop-check.mjs" "$src"
 node "$here/../web/scripts/add-arabic.mjs" "$src" drive account calendar

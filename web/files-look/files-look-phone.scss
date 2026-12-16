@@ -1,0 +1,622 @@
+// vaultdrive: Drive's phone layout (v7 design). Everything here is below Proton's small breakpoint
+// (680px, viewportWidth['<=small']); the components are VdPhoneNav.tsx, placed by
+// web/scripts/phone-layout.mjs. Colours are the Files look's --vd-* tokens, with Proton's theme
+// variables as fallbacks, so light, dark and right-to-left follow the app.
+
+$vd-phone-tabs-height: 64px;
+
+.vd-phone-header,
+.vd-phone-tabs,
+.vd-phone-fab {
+    --vd-p-accent: var(--vd-accent, #2f64d6);
+    --vd-p-accent-soft: var(--vd-accent-soft, var(--interaction-default-hover));
+    --vd-p-accent-text: var(--vd-accent-text, var(--interaction-norm));
+    --vd-p-line: var(--vd-line, var(--border-weak));
+    --vd-p-field: var(--vd-field, var(--background-weak));
+    --vd-p-hint: var(--vd-hint, var(--text-hint));
+}
+
+@media (max-width: 680px) {
+    // ---------- top bar: [menu] title ........ [apps] [account] / search ----------
+    // The header wraps: its action area spills its children into the header row
+    // (display: contents) so the search field can take a full-width second line.
+    .header:has(.vd-phone-header) {
+        flex-wrap: wrap;
+        block-size: auto;
+        min-block-size: 0;
+        padding-block: 4px 8px;
+        padding-inline: 4px 8px;
+        border-block-end: 0;
+        background: var(--background-norm);
+        box-shadow: none;
+
+        > .flex-1:has(> .vd-phone-header) {
+            display: contents;
+        }
+
+        // Nothing else of Proton's top navbar is shown on phones (upsell and settings live in the menu).
+        > .topnav-container,
+        > nav:not(.vd-phone-tabs) {
+            display: none;
+        }
+    }
+
+    .vd-phone-header {
+        display: contents;
+    }
+
+    .vd-phone-title {
+        flex: 1 1 0;
+        min-inline-size: 0;
+        margin: 0;
+        margin-inline-start: 4px;
+        font-size: 17px;
+        font-weight: 600;
+        line-height: 56px;
+        color: var(--text-norm);
+    }
+
+    .vd-phone-switcher,
+    .vd-phone-account {
+        display: flex;
+        align-items: center;
+        flex: none;
+    }
+
+    .vd-phone-switcher .vd-switcher-button {
+        inline-size: 40px;
+        block-size: 40px;
+        border-radius: 20px;
+    }
+
+    // The account button is the avatar alone, like the mobile apps.
+    .vd-phone-account {
+        margin-inline: 2px 4px;
+
+        .user-dropdown-displayName,
+        .user-dropdown-text,
+        [data-testid='heading:userdropdown'] > span:not(.user-initials),
+        [data-testid='heading:userdropdown'] > svg {
+            display: none;
+        }
+
+        [data-testid='heading:userdropdown'] {
+            padding: 0;
+            border: 0;
+            background: none;
+        }
+
+        .user-dropdown-button .user-initials {
+            display: grid;
+            place-items: center;
+            inline-size: 32px;
+            block-size: 32px;
+            padding: 0;
+            border: 0;
+            border-radius: 50%;
+            background: var(--vd-p-accent);
+            color: #fff;
+            font-weight: 600;
+        }
+    }
+
+    .vd-phone-search {
+        flex: 1 0 100%;
+        inline-size: 100%;
+
+        > *,
+        .searchbox {
+            inline-size: 100%;
+            max-inline-size: none;
+        }
+
+        order: 10;
+        padding: 2px 8px 0;
+
+        // Proton's search field, as a rounded pill.
+        .searchfield-container,
+        .input,
+        input {
+            border-radius: 22px;
+        }
+
+        .searchfield-container,
+        .input {
+            min-block-size: 44px;
+            border-color: transparent;
+            background: var(--vd-p-field);
+        }
+    }
+
+    // The folder toolbar's New folder and Upload buttons: the + button has them on phones.
+    .toolbar {
+        [data-testid='toolbar-new-folder'],
+        [data-testid='toolbar-upload-folder'],
+        [data-testid='toolbar-upload-file'],
+        .vr {
+            display: none;
+        }
+    }
+
+    // ---------- file list: two-line rows, as in the mobile apps ----------
+    //   [icon]  Name.ext                    [more]
+    //           2 hours ago · 39 KB
+    // The cells stay Proton's; the row becomes a grid, and the name cell's box is dropped
+    // (display: contents) so its icon and name are placed on their own. The rows are measured
+    // by the list (measureElement), so the taller rows are spaced right.
+    [data-testid='drive-explorer-row'] {
+        display: grid !important;
+        grid-template-columns: auto 52px auto auto minmax(0, 1fr) auto 44px;
+        grid-template-rows: minmax(0, 1fr) minmax(0, 1fr);
+        grid-template-areas:
+            'check icon name name name star opts'
+            'check icon mod size . . opts';
+        align-items: center;
+        --min-h-custom: 4rem !important;
+        block-size: 4rem;
+        min-block-size: 4rem !important;
+        padding-inline-end: 4px;
+
+        > td[data-cell-id='name'],
+        > td[data-cell-id='name'] > span {
+            display: contents;
+        }
+
+        > td[data-testid='checkbox'] {
+            grid-area: check;
+            align-self: stretch;
+        }
+
+        .file-browser-list-item--icon,
+        .file-browser-list-item--thumbnail {
+            grid-area: icon;
+            justify-self: center;
+            inline-size: 28px;
+            block-size: 28px;
+            margin: 0 !important;
+        }
+
+        .file-browser-list-item--thumbnail {
+            inline-size: 36px;
+            block-size: 36px;
+            border-radius: 6px;
+            object-fit: cover;
+        }
+
+        [data-testid='name-cell'] {
+            grid-area: name;
+            align-self: end;
+            min-inline-size: 0;
+            font-size: 15px;
+            font-weight: 500;
+            line-height: 1.35;
+        }
+
+        [data-testid='name-cell'] ~ * {
+            grid-area: star;
+            align-self: end;
+            margin-inline-start: 6px;
+        }
+
+        > td[data-cell-id='modified'],
+        > td[data-cell-id='size'] {
+            align-self: start;
+            padding-inline: 0;
+            inline-size: auto !important;
+            min-inline-size: 0;
+            font-size: 12.5px;
+            line-height: 1.4;
+            color: var(--vd-p-hint);
+        }
+
+        > td[data-cell-id='modified'] {
+            grid-area: mod;
+        }
+
+        > td[data-cell-id='size'] {
+            grid-area: size;
+        }
+
+        // "2 hours ago · 39 KB"; folders have no size ("--").
+        > td[data-cell-id='modified']:not(:empty) ~ td[data-cell-id='size']::before {
+            content: '\00a0·\00a0';
+        }
+
+        > td[data-cell-id='size']:has(> span > span) {
+            visibility: hidden;
+        }
+
+        > td[data-testid='column-options'] {
+            grid-area: opts;
+            justify-content: center;
+
+            button {
+                opacity: 1;
+            }
+        }
+
+        > td[data-testid='column-share'],
+        > td[data-cell-id='share'] {
+            display: none;
+        }
+    }
+
+    // The thin separator starts at the name, like the mobile apps.
+    [data-testid='drive-explorer-row'] {
+        border-block-end: 0 !important;
+        background-image: linear-gradient(var(--vd-p-line), var(--vd-p-line));
+        background-size: calc(100% - 52px - var(--vd-p-check, 0px)) 1px;
+        background-position: bottom right;
+        background-repeat: no-repeat;
+    }
+
+    [dir='rtl'] [data-testid='drive-explorer-row'] {
+        background-position: bottom left;
+    }
+
+    // Check boxes only while choosing: a tap selects a row, as in Proton; once one is selected,
+    // every row shows its box so more can be added.
+    .file-browser:not(:has(.checkbox-input:checked)),
+    .vd-phone-main:not(:has([data-testid='drive-explorer-row'] .checkbox-input:checked)) {
+        [data-testid='drive-explorer-row'] > td[data-testid='checkbox'],
+        thead th:has([data-testid='checkbox-select-all']) {
+            display: none !important;
+        }
+    }
+
+    // The header row is just the sort: "Name", as on the mobile apps.
+    thead tr:has([data-testid='sort-by']) {
+        > th[data-testid='sort-by'] ~ th {
+            display: none !important;
+        }
+
+        > th[data-testid='sort-by'] {
+            padding-inline-start: 20px;
+            font-weight: 600;
+            color: var(--text-norm);
+        }
+    }
+
+    // ---------- main area: the page, then the tabs ----------
+    .vd-phone-main {
+        position: relative;
+        min-block-size: 0;
+
+        > :not(.vd-phone-tabs, .vd-phone-fab) {
+            flex: 1 1 auto;
+            min-block-size: 0;
+        }
+    }
+
+    .vd-phone-tabs {
+        display: flex;
+        flex: none;
+        block-size: calc(#{$vd-phone-tabs-height} + env(safe-area-inset-bottom, 0px));
+        padding-block-end: env(safe-area-inset-bottom, 0px);
+        border-block-start: 1px solid var(--vd-p-line);
+        background: var(--background-norm);
+    }
+
+    .vd-phone-tab {
+        flex: 1 1 0;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        gap: 3px;
+        min-inline-size: 0;
+        font-size: 11.5px;
+        font-weight: 500;
+        line-height: 1.2;
+        color: var(--vd-p-hint);
+        text-decoration: none;
+
+        &:hover,
+        &:focus {
+            text-decoration: none;
+        }
+
+        // Touch screens keep :hover after a tap; only a real pointer gets the hover colour.
+        @media (hover: hover) {
+            &:hover {
+                color: var(--text-norm);
+            }
+        }
+
+        &:focus-visible .vd-phone-tab-pill {
+            outline: 2px solid var(--vd-p-accent);
+            outline-offset: 1px;
+        }
+
+        &.is-active {
+            color: var(--text-norm);
+            font-weight: 600;
+
+            .vd-phone-tab-pill {
+                background: var(--vd-p-accent-soft);
+                color: var(--vd-p-accent-text);
+            }
+        }
+    }
+
+    .vd-phone-tab-pill {
+        display: grid;
+        place-items: center;
+        inline-size: 56px;
+        block-size: 30px;
+        border-radius: 15px;
+    }
+
+    .vd-phone-tab-label {
+        max-inline-size: 100%;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+    }
+
+    // ---------- the + button ----------
+    .vd-phone-fab {
+        position: absolute;
+        inset-inline-end: 16px;
+        inset-block-end: calc(#{$vd-phone-tabs-height} + env(safe-area-inset-bottom, 0px) + 16px);
+        z-index: 2;
+
+        > button,
+        .button {
+            display: grid !important;
+            place-items: center;
+            inline-size: 56px !important;
+            block-size: 56px;
+            min-block-size: 56px;
+            padding: 0 !important;
+            margin: 0;
+            border: 0;
+            border-radius: 16px;
+            background: var(--vd-p-accent);
+            color: #fff;
+            box-shadow:
+                0 4px 14px rgb(18 20 23 / 0.18),
+                0 1px 3px rgb(18 20 23 / 0.12);
+
+            &:hover,
+            &:focus-visible,
+            &[aria-expanded='true'] {
+                background: var(--vd-accent-strong, #2553b8);
+                color: #fff;
+            }
+
+            &[disabled] {
+                opacity: 0.5;
+            }
+
+            svg {
+                inline-size: 24px;
+                block-size: 24px;
+                margin: 0;
+            }
+        }
+    }
+
+    // Transfers and other floating cards sit above the tabs.
+    .floating-elements {
+        inset-block-end: calc(#{$vd-phone-tabs-height} + env(safe-area-inset-bottom, 0px));
+    }
+
+    // Leave room under the last row for the + button.
+    .vd-phone-main .file-browser,
+    .vd-phone-main .flex-1.overflow-auto {
+        padding-block-end: 88px;
+    }
+
+    // ---------- the New menu as a bottom sheet (Material's pattern for a + button) ----------
+    // Proton shows dropdowns on touch phones as a box in the middle of a dimmed screen; this one
+    // becomes a sheet along the bottom edge instead, on touch screens and narrow windows alike.
+    .dropdown:has([data-testid='dropdown-upload-file']) {
+        position: fixed !important;
+        inset: 0 !important;
+        display: flex;
+        flex-flow: column nowrap;
+        justify-content: flex-end;
+        align-items: stretch;
+        inline-size: auto !important;
+        block-size: auto !important;
+        max-inline-size: none !important;
+        max-block-size: none !important;
+        padding: 0 !important;
+        border: 0;
+        border-radius: 0;
+        box-shadow: none;
+        background-color: var(--backdrop-norm);
+        transform: none !important;
+
+        .dropdown-backdrop {
+            position: absolute;
+            inset: 0;
+            display: block;
+            inline-size: 100%;
+            block-size: 100%;
+            margin: 0;
+            padding: 0;
+            border: 0;
+            background: none;
+        }
+
+        .dropdown-content {
+            position: relative;
+            z-index: 1;
+            inline-size: 100% !important;
+            max-inline-size: none !important;
+            block-size: auto !important;
+            max-block-size: 80vh !important;
+            padding-block: 8px calc(8px + env(safe-area-inset-bottom, 0px));
+            border-radius: 16px 16px 0 0;
+            background: var(--background-norm);
+            animation: vd-phone-sheet-in 0.18s ease-out;
+        }
+
+        .dropdown-item-button {
+            min-block-size: 48px;
+            padding-inline: 20px;
+            font-size: 15px;
+        }
+    }
+
+    @keyframes vd-phone-sheet-in {
+        from {
+            transform: translateY(24px);
+            opacity: 0;
+        }
+    }
+
+    // ---------- Recent and Starred (VdNodeList): the same two-line rows ----------
+    // The page's own title row repeats the top bar's title.
+    .vd-phone-main > .toolbar-row:has(.vd-view-title) {
+        display: none;
+    }
+
+    .vd-node-view .vd-node-table {
+        display: block;
+
+        thead {
+            display: none;
+        }
+
+        tbody {
+            display: block;
+        }
+
+        tbody tr {
+            display: grid;
+            grid-template-columns: 52px auto auto minmax(0, 1fr) auto;
+            grid-template-rows: minmax(0, 1fr) minmax(0, 1fr);
+            grid-template-areas:
+                'icon name name name star'
+                'icon mod size . star';
+            align-items: center;
+            block-size: 64px;
+            padding-inline-end: 8px;
+            border-block-end: 0;
+            background-image: linear-gradient(var(--vd-p-line, var(--border-weak)), var(--vd-p-line, var(--border-weak)));
+            background-size: calc(100% - 52px) 1px;
+            background-position: bottom right;
+            background-repeat: no-repeat;
+        }
+
+        td {
+            display: block;
+            margin: 0;
+            padding: 0;
+            border: 0;
+            min-inline-size: 0;
+        }
+
+        td.vd-node-name,
+        td.vd-node-name > span {
+            display: contents;
+        }
+
+        td.vd-node-name .file-browser-list-item--icon {
+            grid-area: icon;
+            justify-self: center;
+            inline-size: 28px;
+            block-size: 28px;
+            margin: 0;
+        }
+
+        td.vd-node-name .text-ellipsis {
+            grid-area: name;
+            align-self: end;
+            min-inline-size: 0;
+            font-size: 15px;
+            font-weight: 500;
+            line-height: 1.35;
+        }
+
+        td.vd-node-action {
+            grid-area: star;
+        }
+
+        td.vd-node-modified,
+        td.vd-node-size {
+            display: block !important;
+            inline-size: auto;
+            text-align: start;
+            align-self: start;
+            font-size: 12.5px;
+            line-height: 1.4;
+            color: var(--text-hint);
+        }
+
+        td.vd-node-modified {
+            grid-area: mod;
+        }
+
+        td.vd-node-size {
+            grid-area: size;
+
+            &:not(:empty)::before {
+                content: '\00a0·\00a0';
+            }
+        }
+    }
+
+    [dir='rtl'] .vd-node-view .vd-node-table tbody tr {
+        background-position: bottom left;
+    }
+
+    // ---------- the app switcher as a sheet under the top bar ----------
+    // (web/apps, VdAppSwitcher: Proton's Dropdown with dropdownClassName vd-switcher). On touch
+    // phones Proton centres a dropdown on a dimmed screen; this one hangs from the top bar, the
+    // full width of the screen less a margin, as in the v7 phone design.
+    .dropdown.vd-switcher {
+        position: fixed !important;
+        inset: 0 !important;
+        display: flex;
+        flex-flow: column nowrap;
+        justify-content: flex-start;
+        align-items: stretch;
+        inline-size: auto !important;
+        block-size: auto !important;
+        max-inline-size: none !important;
+        max-block-size: none !important;
+        padding: 52px 8px 0 !important;
+        border: 0 !important;
+        border-radius: 0 !important;
+        box-shadow: none !important;
+        background: transparent !important;
+        transform: none !important;
+
+        .dropdown-backdrop {
+            position: absolute;
+            inset: 0;
+            display: block;
+            inline-size: 100%;
+            block-size: 100%;
+            margin: 0;
+            padding: 0;
+            border: 0;
+            background: none;
+        }
+
+        .dropdown-content {
+            position: relative;
+            z-index: 1;
+            inline-size: 100% !important;
+            max-inline-size: none !important;
+            block-size: auto !important;
+            max-block-size: calc(100vh - 64px) !important;
+            border: 1px solid var(--vd-p-line, var(--border-weak));
+            border-radius: 16px;
+            background: var(--vd-pop, var(--background-norm));
+            box-shadow: var(--vd-pop-shadow, 0 8px 28px rgb(18 20 23 / 0.1));
+        }
+    }
+}
+
+// Wider screens never show the phone pieces (they are not mounted there either).
+@media (min-width: 681px) {
+    .vd-phone-tabs,
+    .vd-phone-fab {
+        display: none;
+    }
+}

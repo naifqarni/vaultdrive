@@ -283,6 +283,9 @@ What to know:
   `/drive/v2/recent` and `/drive/v2/favorites`. It is placed by `web/scripts/files-look.mjs`
   from `web/files-look` (a stylesheet and a few small components); it follows the theme picker
   (light and dark) and right-to-left text.
+  Phones get a layout of their own, like the mobile apps: one top bar with search under it,
+  bottom tabs (Files, Recent, Shared, Photos) and a + button for New
+  (`web/scripts/phone-layout.mjs`, `web/files-look/files-look-phone.scss`).
 - **Outside requests.** Drive asks `proton.me` for the latest desktop app versions (to offer the
   download); nothing else in the tested flows leaves your server.
 - **Upgrading the apps:** bump the commits in the lock files, rebuild, and run the e2e rig.

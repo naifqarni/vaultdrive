@@ -68,6 +68,9 @@
 #   - Files look: Drive's file pages in the FSS look: one top bar, New and the places in the
 #     sidebar, Name, Sharing, Modified and Size in the list, Recent and Starred; Drive opens on
 #     My files (web/scripts/files-look.mjs, web/files-look).
+#   - Phone layout: below 680px Drive has a one-line top bar with the search under it, bottom
+#     tabs (Files, Recent, Shared, Photos) and a + button for New, like the mobile apps
+#     (web/scripts/phone-layout.mjs, web/files-look/files-look-phone.scss).
 #   - Moving from Nextcloud: a question at first sign-in and a page that copies a user's Nextcloud
 #     files into Drive, encrypted in the browser, when the server names a Nextcloud server
 #     (web/scripts/nextcloud-migration.mjs, web/nextcloud, docs/nextcloud-migration.md).
@@ -214,6 +217,7 @@ build_drive() {
     node "$repo/web/scripts/outside-sharing.mjs" "$src"
     node "$repo/web/scripts/no-desktop-check.mjs" "$src"
     node "$repo/web/scripts/org-overview.mjs" "$src"
+    node "$repo/web/scripts/phone-layout.mjs" "$src"
     env -u KT_E2E_TEST node "$repo/web/scripts/key-transparency.mjs" "$src"
     node "$repo/web/scripts/add-arabic.mjs" "$src" account drive calendar
 
