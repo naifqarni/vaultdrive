@@ -16580,6 +16580,12 @@
 ]
 },
 "vd:Diagram": {
+"Live editing with others stopped. Your changes are saved, but others no longer see them live.": [
+"توقّف التحرير المباشر مع الآخرين. تُحفظ تغييراتك، لكن الآخرين لم يعودوا يرونها مباشرةً."
+],
+"Diagrams can be edited only where the editors have a host of their own.": [
+"لا يمكن تحرير المخططات إلا حيث يكون للمحررات مضيف خاص بها."
+],
 "Access to this diagram changed, so it was opened again.": [
 "تغيّرت صلاحيات الوصول إلى هذا المخطط، فأُعيد فتحه."
 ],
