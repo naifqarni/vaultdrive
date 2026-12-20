@@ -1,0 +1,45 @@
+<!doctype html>
+<!--
+  vaultdrive diagram editor: draw.io (https://github.com/jgraph/drawio, Apache-2.0) in embed mode,
+  entirely in this page. The Drive app hands it the decrypted diagram over postMessage and gets the
+  edited one back the same way, then encrypts and uploads it itself; for co-editing it also
+  exchanges draw.io's changes with the others, end-to-end encrypted. This page never sees a key.
+  See web/diagrams/README.md. SPDX-License-Identifier: Apache-2.0
+-->
+<html>
+    <head>
+        <meta charset="utf-8" />
+        <meta name="referrer" content="no-referrer" />
+        <!--
+          The same policy as the Caddy configs send for /assets/office/* (office_headers in
+          web/Caddyfile), here too in case this page is served without them.
+        -->
+        <meta
+            http-equiv="Content-Security-Policy"
+            content="default-src 'none'; script-src 'self' 'unsafe-inline' 'unsafe-eval' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; font-src 'self' blob: data:; media-src 'self' blob: data:; connect-src 'self' blob: data:; worker-src 'self' blob:; frame-src 'self' blob:; child-src 'self' blob:; manifest-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'"
+        />
+        <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+        <title>Diagram</title>
+        <link rel="stylesheet" type="text/css" href="styles/grapheditor.css?v=@VERSION@" />
+        <link rel="stylesheet" media="(forced-colors: active)" href="styles/high-contrast.css?v=@VERSION@" id="high-contrast-stylesheet" />
+        <script src="guard.js?v=@VERSION@"></script>
+        <script src="js/bootstrap.js?v=@VERSION@"></script>
+        <style>
+            #geInfo {
+                display: flex;
+                align-items: center;
+                justify-content: center;
+                height: 100%;
+                font: 14px system-ui, sans-serif;
+                color: #555;
+            }
+            #geStatus:empty {
+                display: none;
+            }
+        </style>
+    </head>
+    <body class="geEditor geClassic">
+        <div id="geInfo"><div id="geStatus"></div></div>
+        <script src="js/main.js?v=@VERSION@"></script>
+    </body>
+</html>

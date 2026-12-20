@@ -30,6 +30,7 @@ COPY web/files-look web/files-look
 COPY web/apps web/apps
 COPY web/nextcloud web/nextcloud
 COPY web/office web/office
+COPY web/diagrams web/diagrams
 COPY web/link-email-codes web/link-email-codes
 COPY web/outside-sharing web/outside-sharing
 COPY web/pqc web/pqc

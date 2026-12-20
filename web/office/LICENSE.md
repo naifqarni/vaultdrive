@@ -1,6 +1,7 @@
 # Licenses of the office editor
 
-Everything under `assets/office/` is licensed under the GNU Affero General Public License,
+Everything under `assets/office/`, except the diagram editor in `assets/office/drawio/` (Apache-2.0,
+see its LICENSE.md), is licensed under the GNU Affero General Public License,
 version 3 (AGPL-3.0):
 
 - `oo/`: the ONLYOFFICE editors (sdkjs and web-apps), as modified by Euro-Office and by
