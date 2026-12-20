@@ -1,6 +1,8 @@
 # Office co-editing relay
 
-Several people can edit one spreadsheet, document or presentation (.xlsx, .docx, .pptx) at once in the web app's office editor ([web/office/README.md](../web/office/README.md)). The browsers send each other their edits through a relay on the server. Every message is end-to-end encrypted: the server orders and forwards opaque blobs it cannot read.
+Several people can edit one spreadsheet, document or presentation (.xlsx, .docx, .pptx) at once in the web app's office editor ([web/office/README.md](../web/office/README.md)), and one diagram (.drawio) in the diagram editor ([web/diagrams/README.md](../web/diagrams/README.md), "Co-editing"). The browsers send each other their edits through a relay on the server. Every message is end-to-end encrypted: the server orders and forwards opaque blobs it cannot read.
+
+The relay does not know which editor a room belongs to: a room is a file, and both editors use the same routes, tokens and frames. Their messages differ only inside the encryption (each editor derives its own key from the file's content key, with a salt of its own). The diagram editor connects from the Drive page itself rather than from the editor's frame.
 
 Proton's apps have no such feature and no such route, so this is a vaultdrive addition: two routes on the server. The other clients are unaffected.
 

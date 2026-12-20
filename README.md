@@ -18,6 +18,8 @@ Proton Sheets does not work, and the server switches it off (the `DocsSheetsDisa
 
 Instead, spreadsheets, documents and presentations (.xlsx, .docx, .pptx) open in an office editor of vaultdrive's own: ONLYOFFICE's editors running entirely in the browser, as CryptPad runs them, so the files stay end-to-end encrypted and the server never sees them. Drive's "New" menu makes new ones. See [web/office/README.md](web/office/README.md).
 
+Diagrams (.drawio) open in draw.io, self-hosted and running in the browser the same way, with live co-editing through the same end-to-end encrypted relay. See [web/diagrams/README.md](web/diagrams/README.md).
+
 Beyond Proton's API the server has parts of its own: organizations with their own limits, an operator admin panel, an audit log, an Activity feed with email digests, moving people's files over from Nextcloud at their first sign-in (encrypted in the browser, [docs/nextcloud-migration.md](docs/nextcloud-migration.md)), and monitoring. [docs/system-map.md](docs/system-map.md) says how these fit together and where the design is going: organization and business first, with single sign-on next.
 
 ## Coverage

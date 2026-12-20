@@ -16579,6 +16579,62 @@
 "نموذج للعلامة المائية: يراها من تشارك معهم مع بياناتهم الخاصة. أما أنت، بصفتك المالك، فلا تراها."
 ]
 },
+"vd:Diagram": {
+"Live editing with others stopped. Your changes are saved, but others no longer see them live.": [
+"توقّف التحرير المباشر مع الآخرين. تُحفظ تغييراتك، لكن الآخرين لم يعودوا يرونها مباشرةً."
+],
+"Diagrams can be edited only where the editors have a host of their own.": [
+"لا يمكن تحرير المخططات إلا حيث يكون للمحررات مضيف خاص بها."
+],
+"Access to this diagram changed, so it was opened again.": [
+"تغيّرت صلاحيات الوصول إلى هذا المخطط، فأُعيد فتحه."
+],
+"Diagram": [
+"مخطط"
+],
+"Exports of this diagram are not allowed: downloads of it must carry a watermark.": [
+"تصدير هذا المخطط غير مسموح: يجب أن تحمل تنزيلاته علامة مائية."
+],
+"New diagram": [
+"مخطط جديد"
+],
+"Offline": [
+"غير متصل"
+],
+"Opening…": [
+"جارٍ الفتح…"
+],
+"Read only": [
+"للقراءة فقط"
+],
+"Reconnecting…": [
+"جارٍ إعادة الاتصال…"
+],
+"Saved, end-to-end encrypted": [
+"تم الحفظ، مشفر من طرف إلى طرف"
+],
+"Saving…": [
+"جارٍ الحفظ…"
+],
+"The connection was lost and the diagram was opened again. Changes made in the last seconds before that may be missing.": [
+"انقطع الاتصال وأُعيد فتح المخطط. قد تكون التغييرات التي أُجريت في الثواني الأخيرة قبل ذلك مفقودة."
+],
+"The diagram could not be created.": [
+"تعذّر إنشاء المخطط."
+],
+"This diagram could not be opened.": [
+"تعذّر فتح هذا المخطط."
+],
+"Unsaved changes": [
+"تغييرات غير محفوظة"
+],
+"You": [
+"أنت"
+],
+"Your changes could not be saved. They will be saved again with your next change.": [
+"تعذّر حفظ تغييراتك. ستُحفظ مجددًا مع تغييرك التالي."
+]
+},
 "vd:Office": {
 "Reconnecting…": [
 "جارٍ إعادة الاتصال…"

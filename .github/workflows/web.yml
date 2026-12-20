@@ -118,6 +118,14 @@ jobs:
           curl -sk -o /dev/null -D - --resolve $o:443:127.0.0.1 https://$o/assets/office/editor.html | grep -i '^content-security-policy:' | grep -q "connect-src 'self' blob: data:;.*frame-ancestors 'self' drive.vaultdrive.localhost"
           test "$(curl -sk -o /dev/null -w '%{http_code}' --resolve $o:443:127.0.0.1 https://$o/)" = 404
           test "$(curl -sk -o /dev/null -w '%{http_code}' --resolve $o:443:127.0.0.1 https://$o/assets/office/oo/document_editor_service_worker.js)" = 404
+          # The diagram editor (web/diagrams): draw.io under the office host's /assets/office/drawio,
+          # with the same policy, and none of draw.io's own pages or its service worker.
+          check $o /assets/office/drawio/editor.html 'guard.js?v='
+          check $o /assets/office/drawio/js/PreConfig.js 'vaultdrive'
+          curl -sk -o /dev/null -D - --resolve $o:443:127.0.0.1 https://$o/assets/office/drawio/editor.html | grep -i '^content-security-policy:' | grep -q "connect-src 'self' blob: data:;.*frame-ancestors 'self' drive.vaultdrive.localhost"
+          test "$(curl -sk -o /dev/null -w '%{http_code}' --resolve $o:443:127.0.0.1 https://$o/assets/office/drawio/index.html)" = 404
+          test "$(curl -sk -o /dev/null -w '%{http_code}' --resolve $o:443:127.0.0.1 https://$o/assets/office/drawio/service-worker.js)" = 404
+          check drive.vaultdrive.localhost /assets/office/drawio/editor.html 'guard.js?v='
           curl -sk -o /dev/null -D - --resolve drive.vaultdrive.localhost:443:127.0.0.1 https://drive.vaultdrive.localhost/ | grep -i '^content-security-policy:' | grep -q 'frame-src .*\*\.vaultdrive\.localhost'
       - name: Caddy log
         if: always()
