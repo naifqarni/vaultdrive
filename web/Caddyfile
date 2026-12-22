@@ -8,8 +8,8 @@
 #   account.example.com      sign-in, sign-up, account settings
 #   calendar.example.com     Calendar
 #   verify.example.com       the email check the native apps open at sign-up
-#   docs.example.com         Docs
-#   docs-editor.example.com  the Docs editor, framed by Docs
+#   docs.example.com         old Proton Docs links: sent on to drive.example.com/docs
+#   docs-editor.example.com  the same
 #   docs-rts.example.com     Docs' real-time relay (websocket)
 #   office.example.com       the office editor, framed by Drive (web/office)
 #   drive-api.example.com,   API hosts the apps load a few frames from
@@ -318,12 +318,12 @@
 	import verify_site
 }
 
+# Proton Docs is no longer served: Docs is the office suite's page in Drive (/docs,
+# web/office/README.md). Its old hosts, and old links to them, go there.
 (docs_site) {
-	import app docs
-	handle {
-		try_files {path} /index.html
-		file_server
-	}
+	@docshost header_regexp docshost Host ^docs(?:-editor)?\.(.+)$
+	redir @docshost {http.request.scheme}://drive.{re.docshost.1}/docs 302
+	respond 404
 }
 
 {$VAULTDRIVE_SCHEME:https}://docs.{$VAULTDRIVE_APPS_DOMAIN} {
@@ -331,17 +331,9 @@
 	import docs_site
 }
 
-(docs_editor_site) {
-	import app docs-editor
-	handle {
-		try_files {path} /index.html
-		file_server
-	}
-}
-
 {$VAULTDRIVE_SCHEME:https}://docs-editor.{$VAULTDRIVE_APPS_DOMAIN} {
 	import site_tls
-	import docs_editor_site
+	import docs_site
 }
 
 # Docs' real-time relay, and the API hosts: everything goes to the server.
@@ -405,7 +397,7 @@
 	}
 	@editor expression `{host}.startsWith("docs-editor.")`
 	handle @editor {
-		import docs_editor_site
+		import docs_site
 	}
 	@office expression `{host}.startsWith("office.")`
 	handle @office {
