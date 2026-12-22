@@ -117,7 +117,7 @@ while IFS= read -r f; do
 	# Web pages we add to Proton's apps: the shards that use each one. Shared
 	# parts (build scripts, locales, crypto) and anything unlisted run them all.
 	case "$f" in
-	web/office/* | web/diagrams/*) add_shards photos-office ;;
+	web/office/*) add_shards photos-office ;;
 	web/chat/*) add_shards apps ;;
 	web/apps/*) add_shards apps account ;;
 	web/activity/*) add_shards drive ;;

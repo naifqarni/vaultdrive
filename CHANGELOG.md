@@ -18,17 +18,6 @@ manual step).
 
 ### Added
 
-- Diagrams: `.drawio` files open in Drive in draw.io, self-hosted and running
-  in the browser, end-to-end encrypted like every file. "New diagram" in the
-  New menu and a folder's menu makes one. Several people can edit a diagram
-  at once: their changes go through the office co-editing relay, encrypted
-  with a key only people the file is shared with have. draw.io runs on the
-  office editor's host in a sandboxed frame with no network access beyond that
-  host and every cloud, plugin and telemetry feature off; saves are new
-  revisions, a revision stored elsewhere meanwhile is merged rather than
-  overwritten, and exports are made in the browser. See
-  [web/diagrams/README.md](web/diagrams/README.md).
-
 - Drive's phone layout (FSS v7): on screens up to 680px wide Drive has one
   top bar (menu, the section's title, the app switcher, the account) with the
   search under it, bottom tabs for Files, Recent, Shared and Photos, and a
