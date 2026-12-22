@@ -128,7 +128,6 @@ func (s *Server) AdminHandler(token string) (http.Handler, error) {
 	a.handle(mux, "GET /api/organizations/{id}/networks", a.orgNetworks)
 	a.handle(mux, "DELETE /api/organizations/{id}/networks", a.disableOrgNetworks)
 	a.domainRoutes(mux)
-	a.licenseRoutes(mux)
 	a.realmRoutes(mux)
 	a.handle(mux, "GET /api/audit", a.auditLog)
 	a.mailRoutes(mux)
@@ -388,15 +387,6 @@ func (a *adminAPI) quota(r *http.Request) (any, error) {
 			WHERE m.user_id=? AND `+sharedOrg, id).Scan(&orgID, &memberID)
 		switch {
 		case errors.Is(err, sql.ErrNoRows):
-			// The server's license, if any, still bounds the storage
-			// shared out (license.go).
-			var old int64
-			if err := tx.QueryRow(`SELECT max_space FROM users WHERE id=?`, id).Scan(&old); err != nil {
-				return err
-			}
-			if err := a.s.checkServerLicense(tx, false, req.MaxSpace-old); err != nil {
-				return licenseAdminErr(err)
-			}
 		case err != nil:
 			return err
 		default:
@@ -411,9 +401,6 @@ func (a *adminAPI) quota(r *http.Request) (any, error) {
 			if err := a.s.checkOrgCapacity(tx, orgID, req.MaxSpace, memberID); err != nil {
 				var ae *apiError
 				if errors.As(err, &ae) {
-					if ae == errNoLicensedStorage || ae == errLicenseReadOnly {
-						return licenseAdminErr(err)
-					}
 					return adminErr(http.StatusConflict, "The user's organization has too little storage left for this quota. Raise the organization's storage first")
 				}
 				return err
@@ -707,9 +694,6 @@ func (a *adminAPI) orgLimits(r *http.Request) (any, error) {
 }
 
 func (a *adminAPI) organizations(r *http.Request) (any, error) {
-	// Read the licenses now: the list below holds a connection while it
-	// shows each organization's (orgLicenseSummary).
-	a.s.licenses()
 	offset, q := page(r)
 	where, args := "WHERE "+sharedOrg, []any{}
 	if q != "" {
@@ -767,8 +751,7 @@ func (a *adminAPI) organizations(r *http.Request) (any, error) {
 			"OwnerPending": ownerPending > 0,
 			// DeleteTime: when a scheduled deletion happens, 0 if none
 			// (org_offboard.go).
-			"DeleteTime": deleteAt, "DeleteBy": deleteBy, "DeleteError": deleteErr,
-			"License": a.s.orgLicenseSummary(id)})
+			"DeleteTime": deleteAt, "DeleteBy": deleteBy, "DeleteError": deleteErr})
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
@@ -807,9 +790,6 @@ func (a *adminAPI) setOrgSSO(r *http.Request) (any, error) {
 	}
 	if err := json.NewDecoder(http.MaxBytesReader(nil, r.Body, 16<<10)).Decode(&req); err != nil {
 		return nil, adminErr(http.StatusBadRequest, "Invalid request")
-	}
-	if !a.s.featureAllowed(id, featureSSO) {
-		return nil, adminErr(http.StatusForbidden, "The organization's license does not include single sign-on")
 	}
 	domain := strings.ToLower(strings.TrimSpace(req.Domain))
 	issuer := strings.TrimRight(strings.TrimSpace(req.Issuer), "/")

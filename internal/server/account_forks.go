@@ -233,3 +233,23 @@ func (s *Server) pullFork(c *ctx) (J, error) {
 	out["Payload"] = payload.String
 	return out, nil
 }
+
+// sessionByAdmin reports whether the request's session is one an
+// organization admin opened as a member, or a fork of one.
+func (s *Server) sessionByAdmin(c *ctx) (int, error) {
+	if c.uid == "" {
+		return 0, nil
+	}
+	var byAdmin int
+	err := s.st.DB.QueryRowContext(c.Context(), `SELECT by_admin FROM session_info WHERE uid=?`, c.uid).Scan(&byAdmin)
+	if errors.Is(err, sql.ErrNoRows) {
+		return 0, nil
+	}
+	if err != nil {
+		return 0, err
+	}
+	if byAdmin != 0 {
+		return 1, nil
+	}
+	return 0, nil
+}

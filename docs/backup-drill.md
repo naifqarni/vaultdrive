@@ -1,3 +1,5 @@
+> Chat (Conversations) was taken out in December 2026; its rows below are history.
+
 # Backup and restore drill
 
 A tested runbook for backing up a vaultdrive install with Conversations (chat) and restoring it,

@@ -419,7 +419,7 @@ patch(
     } else {
         const devicesAndPhotos = cut('            {devicesRoot && (\n                <DevicesSidebar', '            <DriveSidebarListItem to="/shared-urls"');
         const trash = cut('            <DriveSidebarListItem to="/trash"', '            <DriveSidebarListItem to="/activity"');
-        const activityAndDrives = cut('            <DriveSidebarListItem to="/activity"', '            <NextcloudMigrationSidebarItem');
+        const activityAndDrives = cut('            <DriveSidebarListItem to="/activity"', '            <EasySwitchSidebarSection');
         const anchor = '            {showSharedWithMeSection && <DriveSidebarSharedWithMe shareId={shareId} collapsed={isCollapsed} />}\n';
         if (!devicesAndPhotos || !trash || !activityAndDrives || !text.includes(anchor)) {
             console.warn(`files-look: ${sidebarList}: sidebar order not patched, the code changed`);

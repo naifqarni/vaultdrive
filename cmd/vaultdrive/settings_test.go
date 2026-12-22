@@ -84,7 +84,7 @@ func TestEverySettingIsKnownAndDocumented(t *testing.T) {
 // The example settings files only name settings the server knows.
 func TestExampleSettingsFilesUseKnownKeys(t *testing.T) {
 	re := regexp.MustCompile(`(?m)^#?(VAULTDRIVE_[A-Z0-9_]+)=`)
-	for _, file := range []string{"../../deploy/vaultdrive.env.example", "../../deploy/onprem/vaultdrive.env.example"} {
+	for _, file := range []string{"../../deploy/vaultdrive.env.example"} {
 		b, err := os.ReadFile(file)
 		if err != nil {
 			t.Fatal(err)
@@ -94,5 +94,26 @@ func TestExampleSettingsFilesUseKnownKeys(t *testing.T) {
 				t.Errorf("%s: unknown setting %s", file, m[1])
 			}
 		}
+	}
+}
+
+// A config file that still sets a removed feature's setting starts the
+// server; a typo still does not.
+func TestConfigIgnoresRetiredKeys(t *testing.T) {
+	path := t.TempDir() + "/vd.conf"
+	if err := os.WriteFile(path, []byte("VAULTDRIVE_CHAT_SECRET=x\nVAULTDRIVE_LICENSE_FILE=/x\nVAULTDRIVE_NEXTCLOUD_URL=https://nc\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := loadConfig(path); err != nil {
+		t.Fatalf("retired keys: %v", err)
+	}
+	if _, set := os.LookupEnv("VAULTDRIVE_CHAT_SECRET"); set {
+		t.Error("a retired key was set in the environment")
+	}
+	if err := os.WriteFile(path, []byte("VAULTDRIVE_CHATT=x\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := loadConfig(path); err == nil {
+		t.Error("an unknown key was accepted")
 	}
 }

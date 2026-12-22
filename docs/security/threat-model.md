@@ -74,7 +74,6 @@ block store, the binary, the TLS proxy and the web apps it serves.
 - Passwords, key passphrases, private keys in the clear, content session keys.
 - Public-link passwords (the random part travels in the URL fragment, the
   custom part is checked by SRP).
-- Team chat messages, when the optional Matrix stack in `deploy/chat` is used
   with end-to-end encryption on (Matrix still sees room membership and timing).
 
 ### Can see (metadata in clear)
@@ -131,7 +130,6 @@ to weigh them.
 | A8. Stolen database or backup | Read data | All content and keys are ciphertext | TOTP secrets and IdP client secrets are in clear (gap G5); all metadata in section 3 is readable |
 | A9. Stolen block store bucket | Read data | Ciphertext only | None for content; sizes and object counts leak |
 | A10. Malicious identity provider | Sign in as members | IdP can open sessions but not unlock keys (device secrets, `auth_devices.go`) | IdP plus a careless admin approving a device is enough |
-| A11. Malicious Nextcloud server during migration | Attack vaultdrive's network | Relay follows no redirects and refuses private addresses unless allowed (`VAULTDRIVE_NEXTCLOUD_ALLOW_PRIVATE`) | Plaintext of migrated files transits server memory |
 | A12. Denial of service | Exhaust resources | Per-address, per-session and per-tenant rate limits; field size limits (`fieldlimits.go`); link count limit; SRP challenge cap | No body or write timeout on the HTTP server (`cmd/vaultdrive/main.go`); a proxy is needed |
 
 ## 5. Assumptions a buyer must accept or cover

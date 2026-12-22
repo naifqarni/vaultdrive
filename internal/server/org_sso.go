@@ -108,8 +108,8 @@ func (s *Server) putOrgSSO(c *ctx) (J, error) {
 	// (oidcContext); one the operator set stays as it is.
 	next := current
 	next.issuer, next.orgSet = issuer, current.orgSet || issuer != strings.TrimRight(current.issuer, "/")
-	if _, err := s.oidc.discover(s.oidcContext(c.r.Context(), next), issuer); errors.Is(err, errNCPrivate) {
-		return nil, errNCPrivateAddr
+	if _, err := s.oidc.discover(s.oidcContext(c.r.Context(), next), issuer); errors.Is(err, errPrivate) {
+		return nil, errPrivateAddr
 	} else if err != nil {
 		// The reason goes to the log, not to the caller: the error text
 		// (status codes, connection errors) would tell an organization's

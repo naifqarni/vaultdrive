@@ -41,20 +41,19 @@ go_shards() {
 	internal/kt/* | internal/srpmod/* | internal/account/* | internal/cryptocompat/*) add_shards account ;;
 	internal/mail/*) add_shards watermark-mail organizations ;;
 	internal/calrecur/*) add_shards apps account ;;
-	internal/keycloak/* | internal/license/*) add_shards operator organizations ;;
+	internal/keycloak/*) add_shards operator organizations ;;
 	internal/server/*)
 		case "$b" in
 		account_* | keys_* | kt_* | signed_key_lists | crypto_profile | auth_devices | devices | email_verify | challenge) add_shards account ;;
 		calendar_collab) add_shards account apps ;;
-		calendar* | chat* | notify) add_shards apps ;;
+		calendar* | notify) add_shards apps ;;
 		docs* | documents) add_shards apps photos-office ;;
 		photos | office | office_files) add_shards photos-office ;;
 		sharing* | share_* | contact_groups | public | web_shared) add_shards sharing ;;
 		watermark | mail_* | activity_mail | public_email | org_links_mail) add_shards watermark-mail ;;
-		files | drive | linkbatch | gc | retention | bookmarks | diskspace_* | storage_tiers | scope | limits | fieldlimits) add_shards files ;;
-		admin* | operator* | sso* | oidc | org_sso | org_realm* | license) add_shards operator ;;
+		files | drive | linkbatch | gc | retention | bookmarks | diskspace_* | storage_tiers | scope | limits | fieldlimits | mirror_sync) add_shards files ;;
+		admin* | operator* | sso* | oidc | org_sso | org_realm*) add_shards operator ;;
 		org_* | organizations | member* | invitation* | guests | scim | domain_claims | external | plan) add_shards organizations ;;
-		nextcloud | mirror_sync) add_shards nextcloud ;;
 		realtime_access | core_events | throttle | limiter | ratelimit) add_shards concurrency ;;
 		esac ;;
 	esac
@@ -106,7 +105,7 @@ while IFS= read -r f; do
 	internal/keycloak/* | internal/server/*keycloak* | internal/server/*realm* | e2e/scripts/keycloak-setup.sh) on[keycloak]=true ;;
 	esac
 	case "$f" in
-	deploy/onprem/* | deploy/helm/* | web/Caddyfile | Dockerfile | .dockerignore) on[onprem]=true matched=true ;;
+	web/Caddyfile | Dockerfile | .dockerignore) on[onprem]=true matched=true ;;
 	esac
 	case "$f" in
 	deploy/monitoring/*) on[monitoring]=true matched=true ;;
@@ -118,14 +117,12 @@ while IFS= read -r f; do
 	# parts (build scripts, locales, crypto) and anything unlisted run them all.
 	case "$f" in
 	web/office/* | web/diagrams/*) add_shards photos-office ;;
-	web/chat/*) add_shards apps ;;
 	web/apps/*) add_shards apps account ;;
 	web/activity/*) add_shards drive ;;
 	web/account-settings/* | web/pqc/*) add_shards account ;;
 	web/org-overview/* | web/org-setup/* | web/outside-sharing/*) add_shards organizations ;;
 	web/org-sso/*) add_shards operator organizations ;;
 	web/shared-drives/*) add_shards sharing ;;
-	web/nextcloud/*) add_shards nextcloud ;;
 	web/watermark/* | web/link-email-codes/* | sdk/watermark/*) add_shards watermark-mail ;;
 	web/audit/*) ;; # the npm audit gate, run by the Node tests and security.yml
 	web/* | sdk/* | e2e/packages/*) add_shards all ;;

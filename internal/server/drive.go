@@ -1021,9 +1021,6 @@ func (s *Server) createFolder(c *ctx) (J, error) {
 	if req.NodeKey == "" || req.NodeHashKey == "" || req.NodePassphrase == "" || req.NodePassphraseSignature == "" || req.Name == "" || req.Hash == "" {
 		return nil, errBadInput
 	}
-	if err := s.checkWritable(c.db(), volumeID); err != nil {
-		return nil, err
-	}
 	if err := s.requireDriveKeysIn(c, volumeID, req.NodeKey); err != nil {
 		return nil, err
 	}

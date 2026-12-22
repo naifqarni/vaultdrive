@@ -42,8 +42,8 @@ Each client's route list is a `docs/inventory/<client>-api.txt` file. Routes are
 
 | Kind | Routes | Contract-tested | Refused on purpose |
 |---|---:|---:|---:|
-| Extensions on the client API (chat, activity, favorites, SCIM, SSO, ...) | 161 | 160 (99%) | 1 |
-| Operator console API (admin port) | 62 | 62 (100%) | 0 |
+| Extensions on the client API (activity, favorites, SCIM, SSO, ...) | 144 | 143 (99%) | 1 |
+| Operator console API (admin port) | 58 | 58 (100%) | 0 |
 
 ## All routes
 
@@ -675,12 +675,6 @@ Routes the server implements that no client inventory lists.
 | `GET /calendar/v5/events/{id}` | yes | – |
 | `GET /challenge/v4/html` | yes | – |
 | `GET /challenge/v5/html` | yes | – |
-| `GET /chat/v1/config` | yes | – |
-| `POST /chat/v1/reach` | yes | – |
-| `DELETE /chat/v1/recovery` | yes | – |
-| `GET /chat/v1/recovery` | yes | – |
-| `PUT /chat/v1/recovery` | yes | – |
-| `POST /chat/v1/session` | yes | – |
 | `GET /contacts/v4/events/latest` | yes | – |
 | `GET /contacts/v4/events/{id}` | yes | – |
 | `GET /contacts/v5/events/latest` | yes | – |
@@ -711,7 +705,6 @@ Routes the server implements that no client inventory lists.
 | `DELETE /core/v4/organizations/legal-holds/{holdID}` | yes | – |
 | `GET /core/v4/organizations/legal-holds` | yes | – |
 | `POST /core/v4/organizations/legal-holds` | yes | – |
-| `GET /core/v4/organizations/license` | yes | – |
 | `POST /core/v4/organizations/links/accept` | yes | – |
 | `DELETE /core/v4/organizations/links/{linkID}` | yes | – |
 | `GET /core/v4/organizations/links` | yes | – |
@@ -762,16 +755,6 @@ Routes the server implements that no client inventory lists.
 | `DELETE /drive/v2/favorites/{volumeID}/{linkID}` | yes | – |
 | `PUT /drive/v2/favorites/{volumeID}/{linkID}` | yes | – |
 | `GET /drive/v2/favorites` | yes | – |
-| `POST /drive/v2/migration/nextcloud/connect` | yes | – |
-| `POST /drive/v2/migration/nextcloud/disconnect` | yes | – |
-| `GET /drive/v2/migration/nextcloud/file` | yes | – |
-| `POST /drive/v2/migration/nextcloud/list` | yes | – |
-| `POST /drive/v2/migration/nextcloud/login/poll` | yes | – |
-| `POST /drive/v2/migration/nextcloud/login` | yes | – |
-| `POST /drive/v2/migration/nextcloud/server` | yes | – |
-| `POST /drive/v2/migration/nextcloud/shares` | yes | – |
-| `GET /drive/v2/migration/nextcloud` | yes | – |
-| `PUT /drive/v2/migration/nextcloud` | yes | – |
 | `GET /drive/v2/office/files` | yes | – |
 | `GET /drive/v2/office/ws` | yes | – |
 | `GET /drive/v2/organization/orphaned-shares` | yes | – |
@@ -826,9 +809,6 @@ Routes the server implements that no client inventory lists.
 | `GET /api/domains` | yes | – |
 | `POST /api/enroll/confirm` | yes | – |
 | `POST /api/enroll` | yes | – |
-| `DELETE /api/license` | yes | – |
-| `GET /api/license` | yes | – |
-| `PUT /api/license` | yes | – |
 | `POST /api/login` | yes | – |
 | `POST /api/logout` | yes | – |
 | `POST /api/mail/{id}/retry` | yes | – |
@@ -850,7 +830,6 @@ Routes the server implements that no client inventory lists.
 | `PUT /api/organizations/{id}/domain` | yes | – |
 | `GET /api/organizations/{id}/export` | yes | – |
 | `POST /api/organizations/{id}/invite` | yes | – |
-| `DELETE /api/organizations/{id}/license` | yes | – |
 | `PUT /api/organizations/{id}/limits` | yes | – |
 | `DELETE /api/organizations/{id}/networks` | yes | – |
 | `GET /api/organizations/{id}/networks` | yes | – |

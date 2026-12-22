@@ -16,7 +16,7 @@
 //
 // -scenario picks what the clients do (scenarios.go): the web client's mix
 // above ("web", the default), or one path at a time: SRP sign-in, block
-// upload and download, sharing, chat sign-in, office co-editing; or
+// upload and download, sharing, office co-editing; or
 // "active", people at a human pace. -levels runs the scenario at several
 // client counts and prints the curve.
 package main
@@ -69,7 +69,7 @@ func main() {
 	mdOut := flag.String("markdown", "", "also write the report as a Markdown table to this file (appended, for $GITHUB_STEP_SUMMARY)")
 	blocksSpec := flag.String("blocks", "", "block store of the in-process server (or, with -create-users, unused): empty for the data directory, or s3://...")
 	mirrorSpec := flag.String("blocks-mirror", "", "second block store of the in-process server, mirroring the first (docs/storage.md): a directory, s3://..., or \"data\" for a directory next to the database")
-	flag.StringVar(&opts.scenario, "scenario", "web", "what clients do: web, signin, blocks, share, chat, office or active (see scenarios.go)")
+	flag.StringVar(&opts.scenario, "scenario", "web", "what clients do: web, signin, blocks, share, office or active (see scenarios.go)")
 	levels := flag.String("levels", "", "comma-separated client counts to run one after another (default: -clients)")
 	flag.IntVar(&opts.fileMiB, "file-mib", 16, "blocks: size of each uploaded file in MiB, in 4 MiB blocks")
 	flag.IntVar(&opts.roomSize, "room-size", 5, "office: editors per file")
@@ -207,8 +207,7 @@ func startServer(n int, prefix, password, db, blocksSpec, mirrorSpec string) (st
 	if err != nil {
 		return "", nil, err
 	}
-	srv, err := server.New(server.Config{DataDir: dir, Blocks: blocks, AnonRateLimit: -1, SessionRateLimit: -1, TenantRateLimit: -1,
-		ChatSecret: "loadtest-chat-secret", Logger: logger()}, st)
+	srv, err := server.New(server.Config{DataDir: dir, Blocks: blocks, AnonRateLimit: -1, SessionRateLimit: -1, TenantRateLimit: -1, Logger: logger()}, st)
 	if err != nil {
 		return "", nil, err
 	}

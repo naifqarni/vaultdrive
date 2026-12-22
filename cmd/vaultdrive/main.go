@@ -9,7 +9,6 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
-	"net/url"
 	"os"
 	"os/signal"
 	"strings"
@@ -19,7 +18,6 @@ import (
 	"github.com/naifqarni/vaultdrive/internal/account"
 	"github.com/naifqarni/vaultdrive/internal/backup"
 	"github.com/naifqarni/vaultdrive/internal/keycloak"
-	"github.com/naifqarni/vaultdrive/internal/license"
 	"github.com/naifqarni/vaultdrive/internal/mail"
 	"github.com/naifqarni/vaultdrive/internal/server"
 )
@@ -37,7 +35,7 @@ const usage = `Usage:
                          [-session-recovery-delay DURATION] [-plan NAME]
                          [-plan-max-members N] [-org-quota-gb N]
                          [-log-format text|json] [-access-log] [-metrics-addr ADDR]
-                         [-admin-addr ADDR] [-license-public-key KEYS] [-license-file FILE]
+                         [-admin-addr ADDR]
                          [-backup-dir DIR] [-backup-interval DURATION]
                          [-backup-keep N] [-backup-keep-weekly N]
                          [-audit-signing-key FILE] [-audit-trusted-keys KEYS] [-audit-accept-new-key]
@@ -62,10 +60,7 @@ const usage = `Usage:
   vaultdrive migrate     [-config FILE] [-data DIR] [-db URL] [-apply]
   vaultdrive mail-test   [-config FILE] -to ADDRESS
   vaultdrive healthcheck [-url URL]
-  vaultdrive license keygen -out FILE
-  vaultdrive license issue  -key FILE -customer NAME [-org ID] [-seats N] [-storage-gb N]
                             [-expires YYYY-MM-DD | -days N] [-grace-days N] [-features LIST] [-out FILE]
-  vaultdrive license verify [-public-key KEYS] FILE
   vaultdrive version
 
 Every flag can also be set with an environment variable named VAULTDRIVE_
@@ -153,8 +148,6 @@ func main() {
 		err = migrate(os.Args[2:])
 	case os.Args[1] == "mail-test":
 		err = mailTest(os.Args[2:])
-	case os.Args[1] == "license":
-		err = licenseCmd(os.Args[2:])
 	case os.Args[1] == "healthcheck":
 		err = healthcheck(os.Args[2:])
 	case os.Args[1] == "version" || os.Args[1] == "-version" || os.Args[1] == "--version":
@@ -218,17 +211,11 @@ func serve(args []string) error {
 	invitedUsers := fs.String("invited-users", envString("VAULTDRIVE_INVITED_USERS", "private"), "users an organization admin invites by email: \"private\", their keys stay their own and admins cannot read their files, or \"managed\", the organization gets a copy of their key (env VAULTDRIVE_INVITED_USERS)")
 	orgQuota := fs.Int64("org-quota-gb", envInt("VAULTDRIVE_ORG_QUOTA_GB", 10240), "storage in GiB an organization admin can share out among its users (env VAULTDRIVE_ORG_QUOTA_GB)")
 	recoveryDelay := fs.Duration("session-recovery-delay", envDuration("VAULTDRIVE_SESSION_RECOVERY_DELAY", 72*time.Hour), "wait before a signed-in session that started account recovery may set a new password (env VAULTDRIVE_SESSION_RECOVERY_DELAY)")
-	nextcloudURL := fs.String("nextcloud-url", envString("VAULTDRIVE_NEXTCLOUD_URL", ""), "the Nextcloud server people move their files from, pre-filled in the migration page, e.g. https://cloud.example.com (env VAULTDRIVE_NEXTCLOUD_URL; default: each person types theirs; see docs/nextcloud-migration.md)")
-	nextcloudUpstreams := fs.String("nextcloud-upstreams", envString("VAULTDRIVE_NEXTCLOUD_UPSTREAMS", ""), "comma-separated host=URL pairs: a Nextcloud host people type in, and where this server reaches it instead, e.g. cloud.example.com=http://nextcloud (env VAULTDRIVE_NEXTCLOUD_UPSTREAMS)")
 	calendarPrivate := fs.Bool("calendar-fetch-private", envBool("VAULTDRIVE_CALENDAR_FETCH_PRIVATE", false), "let calendars subscribed by URL be fetched from a private-network address (env VAULTDRIVE_CALENDAR_FETCH_PRIVATE)")
-	nextcloudPrivate := fs.Bool("nextcloud-allow-private", envBool("VAULTDRIVE_NEXTCLOUD_ALLOW_PRIVATE", false), "let people move from a Nextcloud they type in at a private-network address (env VAULTDRIVE_NEXTCLOUD_ALLOW_PRIVATE)")
 	oidcPrivate := fs.Bool("oidc-allow-private", envBool("VAULTDRIVE_OIDC_ALLOW_PRIVATE", false), "let organization admins set an identity provider at a private-network or local address; providers the operator sets may always be there (env VAULTDRIVE_OIDC_ALLOW_PRIVATE)")
-	chatURL := fs.String("chat-url", envString("VAULTDRIVE_CHAT_URL", ""), "where the Conversations app runs, e.g. https://chat.example.com; Drive links there and its chat connector answers this origin only (env VAULTDRIVE_CHAT_URL; default: no chat; see docs/chat.md)")
 	logFormat := fs.String("log-format", envString("VAULTDRIVE_LOG_FORMAT", "text"), "log format, text or json (env VAULTDRIVE_LOG_FORMAT)")
 	accessLog := fs.Bool("access-log", envBool("VAULTDRIVE_ACCESS_LOG", false), "log one line per request (env VAULTDRIVE_ACCESS_LOG)")
 	metricsAddr := fs.String("metrics-addr", envString("VAULTDRIVE_METRICS_ADDR", ""), "serve Prometheus metrics, /stats, /errors and the Alertmanager webhook /alerts on this address, e.g. 127.0.0.1:9090; keep it off the public network (env VAULTDRIVE_METRICS_ADDR; default off; see docs/monitoring.md)")
-	licenseKey := fs.String("license-public-key", envString("VAULTDRIVE_LICENSE_PUBLIC_KEY", ""), "comma-separated Ed25519 keys (ed25519:BASE64) that license files must be signed with; ignored by builds that carry the vendor's key (env VAULTDRIVE_LICENSE_PUBLIC_KEY; default: licensing off; see docs/licensing.md)")
-	licenseFile := fs.String("license-file", envString("VAULTDRIVE_LICENSE_FILE", ""), "install this license file at start-up (env VAULTDRIVE_LICENSE_FILE; see docs/licensing.md)")
 	backupDir := fs.String("backup-dir", envString("VAULTDRIVE_BACKUP_DIR", ""), "take scheduled backups into this backup set, ideally on another disk (env VAULTDRIVE_BACKUP_DIR; default off; see docs/backup-restore.md)")
 	backupInterval := fs.Duration("backup-interval", envDuration("VAULTDRIVE_BACKUP_INTERVAL", 24*time.Hour), "with -backup-dir: time between backups (env VAULTDRIVE_BACKUP_INTERVAL)")
 	backupKeep := fs.Int("backup-keep", int(envInt("VAULTDRIVE_BACKUP_KEEP", 7)), "with -backup-dir: newest backups to keep (env VAULTDRIVE_BACKUP_KEEP)")
@@ -239,9 +226,6 @@ func serve(args []string) error {
 	if err != nil {
 		return err
 	}
-	if _, err := server.ChatOrigin(*chatURL); err != nil {
-		return err
-	}
 	if *memberAddresses != "email" && *memberAddresses != server.MemberAddressesDomain {
 		return fmt.Errorf("-member-addresses must be email or domain, not %q", *memberAddresses)
 	}
@@ -250,10 +234,6 @@ func serve(args []string) error {
 	}
 	if *invitedUsers != "private" && *invitedUsers != server.InvitedUsersManaged {
 		return fmt.Errorf("-invited-users must be private or managed, not %q", *invitedUsers)
-	}
-	upstreams, err := parseUpstreams(*nextcloudUpstreams)
-	if err != nil {
-		return err
 	}
 	trusted, err := parseProxies(*proxies)
 	if err != nil {
@@ -266,14 +246,6 @@ func serve(args []string) error {
 	var mailer mail.Sender
 	if smtpSender != nil {
 		mailer = smtpSender
-	}
-
-	licenseKeys, builtinKeys, err := license.TrustedKeys(*licenseKey)
-	if err != nil {
-		return fmt.Errorf("-license-public-key: %w", err)
-	}
-	if builtinKeys && strings.TrimSpace(*licenseKey) != "" {
-		log.Warn("this build trusts only the vendor's license key: -license-public-key is ignored")
 	}
 
 	st, err := openStore(*data, *db)
@@ -318,48 +290,21 @@ func serve(args []string) error {
 		InvitedUsers:            *invitedUsers,
 		Mailer:                  mailer,
 		BrandName:               envString("VAULTDRIVE_BRAND_NAME", ""),
-		ChatURL:                 *chatURL,
-		NextcloudURL:            *nextcloudURL,
-		NextcloudAllowPrivate:   *nextcloudPrivate,
 		OIDCAllowPrivate:        *oidcPrivate,
 		CalendarFetchPrivate:    *calendarPrivate,
-		NextcloudUpstreams:      upstreams,
-		NextcloudDemoLogin:      envString("VAULTDRIVE_NEXTCLOUD_DEMO_LOGIN", ""),
-		NextcloudDemoPassword:   envString("VAULTDRIVE_NEXTCLOUD_DEMO_PASSWORD", ""),
 		AccessLog:               *accessLog,
-		ChatSecret:              envString("VAULTDRIVE_CHAT_SECRET", ""),
 		KTDomain:                *ktDomain,
 		KTClients:               *ktClients,
 		KTACME: server.KTACMEConfig{
 			Issuer: *ktIssuer, Directory: *ktDirectory, Email: *ktEmail,
 			EABKeyID: *ktEABKeyID, EABHMAC: envString("VAULTDRIVE_KT_ACME_EAB_HMAC", ""),
 		},
-		LicenseKeys:    licenseKeys,
 		BackupDir:      *backupDir,
-		ChatAdminURL:   envString("VAULTDRIVE_CHAT_ADMIN_URL", ""),
-		ChatAdminToken: envString("VAULTDRIVE_CHAT_ADMIN_TOKEN", ""),
-		ChatServerName: envString("VAULTDRIVE_CHAT_SERVER_NAME", ""),
-		ChatCompanySSO: envString("VAULTDRIVE_CHAT_COMPANY_SSO", "") == "1",
 		Keycloak:       keycloakFromEnv(smtpSender),
 		CustomerDomain: envString("VAULTDRIVE_CUSTOMER_DOMAIN", ""),
 	}, st)
 	if err != nil {
 		return err
-	}
-	if *licenseFile != "" {
-		b, err := os.ReadFile(*licenseFile)
-		if err != nil {
-			return fmt.Errorf("-license-file: %w", err)
-		}
-		l, installed, err := srv.InstallLicenseAtStart(context.Background(), string(b))
-		if err != nil {
-			return fmt.Errorf("-license-file %s: %w", *licenseFile, err)
-		}
-		if !installed {
-			log.Info("license file skipped: a newer license is installed", "file", *licenseFile, "installed_id", l.ID)
-		} else {
-			log.Info("license installed", "id", l.ID, "customer", l.Customer, "organization", l.Org, "seats", l.Seats, "state", l.State(time.Now()))
-		}
 	}
 	log.Info("listening", "addr", *listen, "data", *data, "db", st.Dialect, "blocks", fmt.Sprintf("%T", bs), "public_url", *publicURL, "allow_signup", *allowSignup, "mail", mailer != nil)
 	// No read or write timeout: block uploads and downloads can be slow.
@@ -392,9 +337,6 @@ func serve(args []string) error {
 	go srv.RunCalendarSubscriptions(ctx, time.Minute)
 	// Our single sign-on: keep members in step with their realms (internal/server/org_realm.go).
 	go srv.RunRealmSync(ctx, time.Minute)
-	// Chat: suspended, disabled and deleted people and deleted organizations
-	// leave the chat server too (internal/server/chat_reconcile.go).
-	go srv.RunChatReconcile(ctx, time.Minute)
 	// Key transparency epochs (internal/server/kt_epochs.go).
 	go srv.RunKTEpochs(ctx, *ktEpochInterval)
 	// Custom domains waiting for their DNS records (internal/server/org_domains.go).
@@ -607,25 +549,6 @@ func userPrune(args []string) error {
 	}
 	fmt.Printf("%d accounts deleted\n", len(deleted))
 	return nil
-}
-
-// parseUpstreams reads -nextcloud-upstreams: "host=URL,host=URL".
-func parseUpstreams(v string) (map[string]string, error) {
-	out := map[string]string{}
-	for _, pair := range strings.Split(v, ",") {
-		pair = strings.TrimSpace(pair)
-		if pair == "" {
-			continue
-		}
-		host, target, ok := strings.Cut(pair, "=")
-		host = strings.ToLower(strings.TrimSpace(host))
-		u, err := url.Parse(strings.TrimSpace(target))
-		if !ok || host == "" || strings.ContainsAny(host, "/:") || err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
-			return nil, fmt.Errorf("-nextcloud-upstreams: want host=http://address, not %q", pair)
-		}
-		out[host] = strings.TrimRight(u.String(), "/")
-	}
-	return out, nil
 }
 
 // keycloakFromEnv is our own single sign-on service, when it is set up:

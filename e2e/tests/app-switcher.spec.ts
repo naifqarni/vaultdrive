@@ -1,18 +1,17 @@
 /**
- * Separate apps on one account (web/scripts/app-switcher.mjs): Drive, Docs, Chat, Calendar and
+ * Separate apps on one account (web/scripts/app-switcher.mjs): Drive, Docs, Calendar and
  * Contacts are reached from the app switcher in the top bar, not from tabs inside Drive.
  *
- *   - The switcher lists the five apps. Drive (this app), Docs and Contacts (pages of the Drive
- *     app) open in this tab; Calendar and Chat in a new one, each at its own host. Chat's address
- *     is the server's (VAULTDRIVE_CHAT_URL), and its entry is a plain link out (noopener).
+ *   - The switcher lists the four apps. Drive (this app), Docs and Contacts (pages of the Drive
+ *     app) open in this tab; Calendar in a new one, at its own host. There is no Chat.
  *   - Contacts is a page of its own at /people, with no Drive around it, where a contact is added.
  *   - Drive's old Calendar page (/cal) goes on to the Calendar app.
  *   - Drive's "New" menu makes office files only: no Proton document (the Docs page itself is
  *     checked in docs-home.spec.ts).
  *
  * Starts at http://localhost:<port>, like docs-flows: the apps find each other by host name
- * (calendar.localhost, account.localhost), which serve-client.mjs serves. The server runs with a chat
- * address (ci-run.sh, scenario app-switcher). Calendar's own switcher is checked in calendar.spec.ts.
+ * (calendar.localhost, account.localhost), which serve-client.mjs serves. Calendar's own switcher
+ * is checked in calendar.spec.ts.
  */
 import { type BrowserContext, type Page, expect, test } from '@playwright/test';
 
@@ -20,7 +19,6 @@ import { handleOnboarding } from './helpers';
 
 const username = process.env.E2E_USERNAME || '';
 const password = process.env.E2E_PASSWORD || '';
-const chatOrigin = process.env.E2E_CHAT_ORIGIN || '';
 const port = Number(process.env.PORT || 4173);
 const driveURL = `http://localhost:${port}`;
 const shots = 'test-results/app-switcher';
@@ -81,13 +79,8 @@ test('the switcher lists the apps, each at its own address', async () => {
     expect(docsURL.pathname).toMatch(/^(\/u\/\d+)?\/docs$/);
     await expect(docs).toHaveAttribute('target', '_self');
 
-    // Chat: the server's chat address, a plain link out; Drive frames no chat.
-    if (chatOrigin) {
-        const chat = entry('chat');
-        await expect(chat).toHaveAttribute('href', `${chatOrigin}/`);
-        await expect(chat).toHaveAttribute('target', '_blank');
-        await expect(chat).toHaveAttribute('rel', /noopener/);
-    }
+    // Chat was taken out: no entry, and nothing framed.
+    expect(await entry('chat').count()).toBe(0);
     expect(await page.locator('iframe[src*="chat"]').count()).toBe(0);
 
     await expect(page.locator('.vd-switcher-foot')).toContainText(username);

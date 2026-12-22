@@ -1,20 +1,18 @@
 // vaultdrive: the app switcher, the 9-dot button in the top bar of every app (Drive, Docs,
 // Calendar, account settings), the way Google Workspace and Proton move between their apps.
-// Chat, Calendar, Docs and Contacts are separate apps on the same account; this is the way between
+// Calendar, Docs and Contacts are separate apps on the same account; this is the way between
 // them. The current app opens in the same tab, the others in a new one, as in Proton's own
 // switcher, which this replaces (web/scripts/app-switcher.mjs).
 //
-// Every address comes from the app's own host (getAppHref: drive.<domain>, calendar.<domain>)
-// or from the server's configuration (chat, GET /chat/v1/config), never from anything a page or
-// a link supplies. Docs is the office suite's home, a page of the Drive app (/docs), so it is
-// always there. Calendar is listed only when the server says it has it (GET /core/v4/users/apps,
-// as for Proton's switcher), so a server without it never links to a host next to its own that
-// may belong to someone else.
+// Every address comes from the app's own host (getAppHref: drive.<domain>, calendar.<domain>),
+// never from anything a page or a link supplies. Docs is the office suite's home, a page of the
+// Drive app (/docs), so it is always there. Calendar is listed only when the server says it has
+// it (GET /core/v4/users/apps, as for Proton's switcher), so a server without it never links to
+// a host next to its own that may belong to someone else.
 import { c } from 'ttag';
 
 import { useAvailableApps } from '@proton/account/availableApps/hooks';
 import { useUser } from '@proton/account/user/hooks';
-import { useApi } from '@proton/app-context/useApi';
 import { useConfig } from '@proton/app-context/useConfig';
 import { getAppHref } from '@proton/shared/lib/apps/helper';
 import { APPS } from '@proton/shared/lib/constants';
@@ -24,7 +22,6 @@ import SimpleDropdown from '../../../components/dropdown/SimpleDropdown';
 import useAuthentication from '../../../hooks/useAuthentication';
 import type { VdApp } from './VdAppIcon';
 import { VdAppIcon } from './VdAppIcon';
-import { useChatOrigin } from './chatLink';
 
 import './VdAppSwitcher.scss';
 
@@ -62,7 +59,7 @@ const sameOrigin = (href: string) => {
 };
 
 /** The popover's content: built when it opens, so "current" follows the page the person is on. */
-const VdAppSwitcherBody = ({ title, chatOrigin }: { title: string; chatOrigin: string }) => {
+const VdAppSwitcherBody = ({ title }: { title: string }) => {
     const { APP_NAME } = useConfig();
     const authentication = useAuthentication();
     const localID = authentication.getLocalID?.();
@@ -94,9 +91,6 @@ const VdAppSwitcherBody = ({ title, chatOrigin }: { title: string; chatOrigin: s
             href: driveHref(VD_DOCS_PATH),
             current: inDocs,
         },
-        ...(chatOrigin
-            ? [{ app: 'chat' as const, title: c('vd:Apps').t`Chat`, href: `${chatOrigin}/`, current: false }]
-            : []),
         served.includes(APPS.PROTONCALENDAR) && {
             app: 'calendar',
             title: c('vd:Apps').t`Calendar`,
@@ -152,8 +146,6 @@ const VdAppSwitcherBody = ({ title, chatOrigin }: { title: string; chatOrigin: s
 };
 
 export const VdAppSwitcher = ({ className }: { className?: string }) => {
-    // Asked once per page load (chatLink.ts); the Chat entry is left out when chat is not set up.
-    const chatOrigin = useChatOrigin(useApi());
     const title = c('vd:Apps').t`Apps`;
 
     return (
@@ -169,7 +161,7 @@ export const VdAppSwitcher = ({ className }: { className?: string }) => {
             aria-label={title}
             data-testid="vd-app-switcher"
         >
-            <VdAppSwitcherBody title={title} chatOrigin={chatOrigin} />
+            <VdAppSwitcherBody title={title} />
         </SimpleDropdown>
     );
 };

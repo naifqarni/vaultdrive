@@ -128,12 +128,6 @@ func (s *Server) orgOverview(ctx context.Context, orgID string) (J, error) {
 		return nil, err
 	}
 
-	// The subscription: the plan, and the license that covers the
-	// organization when the server is licensed.
-	lic, err := s.orgLicenseView(db, orgID)
-	if err != nil {
-		return nil, err
-	}
 	// The policies the administrators enforce that the other counts do not
 	// already show: the organization's watermark.
 	_, wm, wmSet, err := readWatermark(db, wmScopeOrg, orgID)
@@ -143,7 +137,7 @@ func (s *Server) orgOverview(ctx context.Context, orgID string) (J, error) {
 
 	return J{
 		"Name": name, "CreateTime": created,
-		"Subscription": J{"Plan": p.Name, "Title": p.Title, "License": lic},
+		"Subscription": J{"Plan": p.Name, "Title": p.Title},
 		"Policies":     J{"Watermark": J{"Enabled": wmSet && wm.Enabled, "Locked": wmSet && wm.Locked}},
 		"KeyReady":     hasKey == 1 && hasIdentity == 1,
 		"Seats":        J{"Used": seats, "Max": p.MaxMembers},

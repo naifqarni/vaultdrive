@@ -16,11 +16,13 @@ Alpha. Proton's Drive, Account and Docs web apps run against the server, built f
 
 Proton Sheets does not work, and the server switches it off (the `DocsSheetsDisabled` flag), so Drive offers no spreadsheets. Its editor is not in Proton's public source: it ships only in `@proton-docs/sheets-editor` on Proton's private registry, built on the commercial Rows n' Columns spreadsheet. See "Sheets" in [docs/inventory/docs.md](docs/inventory/docs.md).
 
+The server keeps to three products: Drive, the office editor and Calendar. Chat, moving from Nextcloud, seat licensing and the on-premises bundle were taken out in December 2026; they are in the history before that change (commit `7a53726`).
+
 Instead, spreadsheets, documents and presentations (.xlsx, .docx, .pptx) open in an office editor of vaultdrive's own: ONLYOFFICE's editors running entirely in the browser, as CryptPad runs them, so the files stay end-to-end encrypted and the server never sees them. Docs in the app switcher is their home, laid out like CryptPad's: start a blank document, spreadsheet or presentation, upload one, or find and open any of them. Drive's "New" menu makes new ones too. See [web/office/README.md](web/office/README.md).
 
 Diagrams (.drawio) open in draw.io, self-hosted and running in the browser the same way, with live co-editing through the same end-to-end encrypted relay. See [web/diagrams/README.md](web/diagrams/README.md).
 
-Beyond Proton's API the server has parts of its own: organizations with their own limits, an operator admin panel, an audit log, an Activity feed with email digests, moving people's files over from Nextcloud at their first sign-in (encrypted in the browser, [docs/nextcloud-migration.md](docs/nextcloud-migration.md)), and monitoring. [docs/system-map.md](docs/system-map.md) says how these fit together and where the design is going: organization and business first, with single sign-on next.
+Beyond Proton's API the server has parts of its own: organizations with their own limits, an operator admin panel, an audit log, an Activity feed with email digests, and monitoring. [docs/system-map.md](docs/system-map.md) says how these fit together and where the design is going: organization and business first, with single sign-on next.
 
 ## Coverage
 
@@ -65,8 +67,8 @@ The inventory is one route list per client in `docs/inventory/<client>-api.txt`,
 
 | Kind | Routes | Contract-tested | Refused on purpose |
 |---|---:|---:|---:|
-| Extensions on the client API (chat, activity, favorites, SCIM, SSO, ...) | 161 | 160 (99%) | 1 |
-| Operator console API (admin port) | 62 | 62 (100%) | 0 |
+| Extensions on the client API (activity, favorites, SCIM, SSO, ...) | 144 | 143 (99%) | 1 |
+| Operator console API (admin port) | 58 | 58 (100%) | 0 |
 <!-- coverage:end -->
 
 The full per-route list is in [docs/inventory/coverage.md](docs/inventory/coverage.md). What the columns mean:
@@ -76,7 +78,7 @@ The full per-route list is in [docs/inventory/coverage.md](docs/inventory/covera
 - **Refused on purpose**: the server answers with a deliberate error the clients already handle, such as payments, organization keys, single sign-on and volume restore. The routes and reasons are in [docs/inventory/refused.txt](docs/inventory/refused.txt). These can never be contract-tested, so an implemented route that is neither contract-tested nor refused on purpose is real remaining work.
 - Verified with a real client: not a column yet. The web apps are exercised by the browser tests in `e2e/`, which cover flows, not single routes.
 
-vaultdrive's own routes, which no Proton client calls, are not in these tables: the Activity feed (`/drive/v2/activity`, [docs/activity.md](docs/activity.md)), moving from Nextcloud (`/drive/v2/migration/nextcloud`, [docs/nextcloud-migration.md](docs/nextcloud-migration.md)), the office co-editing relay (`/drive/v2/office/ws` and `.../links/{linkID}/office/token`, [docs/office-relay.md](docs/office-relay.md)), watermark policies and view reports ([docs/watermark.md](docs/watermark.md)), Recent and Favorites of the Files page (`/drive/v2/recent`, `/drive/v2/favorites`, `internal/server/favorites.go`), the Docs page's list of office files (`/drive/v2/office/files`, `internal/server/office_files.go`), email codes on public links ([docs/public-link-email-codes.md](docs/public-link-email-codes.md)), handing over shares whose owner was suspended, disabled or removed (`/drive/v2/organization/orphaned-shares`, `/drive/v2/shares/{shareID}/members/{memberID}/succession`, [docs/share-succession.md](docs/share-succession.md)), the Conversations app's sign-in, its recovery key and who may reach whom in it (`/chat/v1/config`, `/chat/v1/session`, `/chat/v1/recovery`, `/chat/v1/reach`, [docs/chat.md](docs/chat.md)) and the operator admin API. They have contract tests all the same.
+vaultdrive's own routes, which no Proton client calls, are not in these tables: the Activity feed (`/drive/v2/activity`, [docs/activity.md](docs/activity.md)), the office co-editing relay (`/drive/v2/office/ws` and `.../links/{linkID}/office/token`, [docs/office-relay.md](docs/office-relay.md)), watermark policies and view reports ([docs/watermark.md](docs/watermark.md)), Recent and Favorites of the Files page (`/drive/v2/recent`, `/drive/v2/favorites`, `internal/server/favorites.go`), the Docs page's list of office files (`/drive/v2/office/files`, `internal/server/office_files.go`), email codes on public links ([docs/public-link-email-codes.md](docs/public-link-email-codes.md)), handing over shares whose owner was suspended, disabled or removed (`/drive/v2/organization/orphaned-shares`, `/drive/v2/shares/{shareID}/members/{memberID}/succession`, [docs/share-succession.md](docs/share-succession.md)), and the operator admin API. They have contract tests all the same.
 
 
 ## Quality

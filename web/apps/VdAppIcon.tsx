@@ -3,7 +3,7 @@
 // no image files and follow the text direction and theme (the tile edge shows on dark themes).
 import type { ReactNode } from 'react';
 
-export type VdApp = 'drive' | 'docs' | 'chat' | 'calendar' | 'contacts';
+export type VdApp = 'drive' | 'docs' | 'calendar' | 'contacts';
 
 const ACCENT = '#2F64D6';
 const INK = '#121417';
@@ -25,17 +25,6 @@ const GLYPHS: Record<VdApp, ReactNode> = {
             <rect x="13.3" y="16" width="9.4" height="1.7" rx=".85" fill={INK} />
             <rect x="13.3" y="19.6" width="9.4" height="1.7" rx=".85" fill={INK} />
             <rect x="13.3" y="23.2" width="5.8" height="1.7" rx=".85" fill={INK} />
-        </>
-    ),
-    chat: (
-        <>
-            <path
-                d="M18 8.5c-5.6 0-9.7 3.8-9.7 8.5 0 2.5 1.2 4.8 3.1 6.3l-.8 4.7 4.9-2.3c.8.2 1.6.3 2.5.3 5.6 0 9.7-3.8 9.7-8.5S23.6 8.5 18 8.5z"
-                fill="#fff"
-            />
-            <circle cx="13.9" cy="17" r="1.5" fill={ACCENT} />
-            <circle cx="18" cy="17" r="1.5" fill={ACCENT} />
-            <circle cx="22.1" cy="17" r="1.5" fill={ACCENT} />
         </>
     ),
     calendar: (
