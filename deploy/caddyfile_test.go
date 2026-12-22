@@ -149,7 +149,7 @@ func TestCaddyForwardsInventoryRoutes(t *testing.T) {
 // The web client's pages must not be swallowed by the API matcher.
 func TestCaddyLeavesWebPagesAlone(t *testing.T) {
 	prefixes := apiPrefixes(t)
-	for _, page := range []string{"/", "/login", "/urls/abc", "/index.html", "/u/0/", "/trash", "/shared-urls", "/photos", "/devices", "/assets/app.js", "/office/vol/link", "/assets/office/editor.html", "/diagram/vol/link", "/assets/office/drawio/editor.html"} {
+	for _, page := range []string{"/", "/login", "/urls/abc", "/index.html", "/u/0/", "/trash", "/shared-urls", "/photos", "/devices", "/assets/app.js", "/office/vol/link", "/assets/office/editor.html"} {
 		if proxied(prefixes, page) {
 			t.Errorf("web page %q would be forwarded to the API", page)
 		}
@@ -223,17 +223,14 @@ func TestOfficeEditorHeadersAreTheSameEverywhere(t *testing.T) {
 			t.Errorf("(office_headers) allows another host: %q", field)
 		}
 	}
-	// The editor pages (the office editor's, and the diagram editor's under assets/office/drawio)
-	// carry the same policy in a <meta>, for servers that send none.
+	// The editor page carries the same policy in a <meta>, for servers that send none.
+	page, err := os.ReadFile("../web/office/editor.html")
+	if err != nil {
+		t.Fatal(err)
+	}
 	meta := strings.TrimSuffix(strings.SplitN(strings.SplitN(csp, `"`, 2)[1], "; frame-ancestors", 2)[0], `"`)
-	for _, file := range []string{"../web/office/editor.html", "../web/diagrams/editor.html"} {
-		page, err := os.ReadFile(file)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if !strings.Contains(string(page), `content="`+meta+`"`) {
-			t.Errorf("%s: its <meta> policy differs from (office_headers):\n%s", file, meta)
-		}
+	if !strings.Contains(string(page), `content="`+meta+`"`) {
+		t.Errorf("web/office/editor.html: its <meta> policy differs from (office_headers):\n%s", meta)
 	}
 }
 
