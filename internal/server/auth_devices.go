@@ -423,8 +423,9 @@ func (s *Server) pendingMemberAuthDevices(c *ctx) (J, error) {
 	if err != nil {
 		return nil, err
 	}
-	if org.role != memberRoleAdmin {
-		return J{"MemberAuthDevices": out}, nil
+	// The same role as the full list (getMemberAuthDevice) is needed.
+	if ok, err := c.orgAdminMay(c.db(), org, "account.user.read"); err != nil || !ok {
+		return J{"MemberAuthDevices": out}, err
 	}
 	if on, err := adminDeviceApproval(c.db(), org.id); err != nil || !on {
 		return J{"MemberAuthDevices": out}, err

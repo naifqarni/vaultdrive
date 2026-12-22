@@ -107,12 +107,23 @@ func (c *ctx) requireOrgAdminFor(perm string) (orgMembership, error) {
 	if err != nil {
 		return m, err
 	}
-	ok, err := c.s.memberGrants(c.s.st.DB, m.memberID, perm)
+	return m, c.s.adminGrant(c.s.st.DB, m, perm)
+}
+
+// errRoleRefuses is adminGrant's answer to an administrator whose roles do
+// not grant the permission asked for.
+var errRoleRefuses = errf(http.StatusForbidden, codeNotAllowed, "Your administrator role does not allow this")
+
+// adminGrant checks that the roles of m, an administrator, grant perm. It is
+// the one place where roles are checked: requireOrgAdminFor refuses with its
+// answer, and orgAdminMay turns it into a yes or no.
+func (s *Server) adminGrant(q querier, m orgMembership, perm string) error {
+	ok, err := s.memberGrants(q, m.memberID, perm)
 	if err != nil {
-		return m, err
+		return err
 	}
 	if !ok {
-		return m, errf(http.StatusForbidden, codeNotAllowed, "Your administrator role does not allow this")
+		return errRoleRefuses
 	}
 	// A permission that works through the organization key is refused to
 	// an administrator who has not been given it yet (such as one the
@@ -120,14 +131,42 @@ func (c *ctx) requireOrgAdminFor(perm string) (orgMembership, error) {
 	// keys without being able to read them.
 	if permNeedsOrgKey(perm) {
 		var state int
-		if err := c.s.st.DB.QueryRow(`SELECT org_key_state FROM org_members WHERE id=?`, m.memberID).Scan(&state); err != nil {
-			return m, err
+		if err := q.QueryRow(`SELECT org_key_state FROM org_members WHERE id=?`, m.memberID).Scan(&state); err != nil {
+			return err
 		}
 		if state == orgKeyMissing || state == orgKeyPending {
-			return m, errf(http.StatusForbidden, codeNotAllowed, "You need the organization key for this. An administrator who has it can grant it to you.")
+			return errf(http.StatusForbidden, codeNotAllowed, "You need the organization key for this. An administrator who has it can grant it to you.")
 		}
 	}
-	return m, nil
+	return nil
+}
+
+// isAdmin reports whether m is an enabled administrator of its
+// organization, whatever their roles.
+func (m orgMembership) isAdmin() bool {
+	return m.role == memberRoleAdmin && m.state != memberStateDisabled
+}
+
+// orgAdminMay reports whether the caller, whose membership is m, is an
+// enabled administrator (not a guest) whose roles grant perm: what
+// requireOrgAdminFor admits. It is for routes that answer differently,
+// rather than refuse, when the caller may not see everything, such as a
+// member list that shows a plain member only themselves.
+func (c *ctx) orgAdminMay(q querier, m orgMembership, perm string) (bool, error) {
+	if !m.isAdmin() {
+		return false, nil
+	}
+	// notGuest, but on q: inside a transaction c.db() would wait for a
+	// second connection.
+	if g, err := guestHost(q, c.userID); err != nil || g != "" {
+		return false, err
+	}
+	err := c.s.adminGrant(q, m, perm)
+	var e *apiError
+	if errors.As(err, &e) && e.Status == http.StatusForbidden {
+		return false, nil
+	}
+	return err == nil, err
 }
 
 func permNeedsOrgKey(perm string) bool {
@@ -172,7 +211,7 @@ func (c *ctx) requireAnyOrgAdmin() (orgMembership, error) {
 	if err != nil {
 		return m, err
 	}
-	if m.role != memberRoleAdmin || m.state == memberStateDisabled {
+	if !m.isAdmin() {
 		return m, errf(http.StatusForbidden, codeNotAllowed, "Only organization administrators can do this")
 	}
 	if err := c.notGuest(); err != nil {

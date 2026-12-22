@@ -262,7 +262,10 @@ func (s *Server) listOrphanedShares(c *ctx) (J, error) {
 	if err != nil {
 		return nil, err
 	}
-	if org.role != memberRoleAdmin {
+	// Taking over a departed holder's shares is managing users.
+	if ok, err := c.orgAdminMay(db, org, "account.user.update"); err != nil {
+		return nil, err
+	} else if !ok {
 		return nil, errAdmin
 	}
 	if st, err := userState(db, c.userID, org.id); err != nil || st != holderActive {
@@ -367,7 +370,12 @@ func (s *Server) succeedShare(c *ctx) (J, error) {
 		}
 		admin := false
 		if m, err := s.findOrg(tx, c.userID); err == nil {
-			admin = m.id == o.orgID && m.role == memberRoleAdmin
+			admin = m.id == o.orgID
+			if admin {
+				if admin, err = c.orgAdminMay(tx, m, "account.user.update"); err != nil {
+					return err
+				}
+			}
 			if admin {
 				if st, err := userState(tx, c.userID, o.orgID); err != nil || st != holderActive {
 					admin = false

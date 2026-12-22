@@ -114,6 +114,18 @@ Routes that other changes add later, such as an IP allow-list, session
 controls, legal holds, reports or an overview page, are the Owner's until
 someone maps them to a permission here.
 
+## Routes that answer instead of refusing
+
+A few routes answer a plain member too, with less: the member list and a
+member's details show a member only themselves, and the list of devices
+waiting for approval is empty. They show an administrator more only when
+the administrator's roles grant reading users (`account.user.read`), the
+same permission the refusing routes ask for. Listing and taking over the
+shares of a holder who is gone needs `account.user.update`. Before, any
+administrator saw all of it, whatever their roles. In the code, these
+routes ask `orgAdminMay`, which checks roles in the same place as
+`requireOrgAdminFor` (`adminGrant` in `org_organizations.go`).
+
 ## Refusals
 
 A caller who is not an enabled administrator gets 403 with code 2011 and

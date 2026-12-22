@@ -272,7 +272,7 @@ func (s *Server) subscriptionJSON(c *ctx) (J, error) {
 	if err != nil {
 		return nil, err
 	}
-	if org.role != memberRoleAdmin {
+	if !org.isAdmin() {
 		return nil, nil // members cannot see their organization's subscription
 	}
 	p, err := s.orgPlan(c.db(), org.id)
