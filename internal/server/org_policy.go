@@ -18,10 +18,10 @@ import (
 //   - choosing how to sign in (authInfo, core.go): the organization's own
 //     host (loginHostRefusal, org_domains.go) and single sign-on
 //     (passwordRefusedBySSO, idp_oidc_signin.go);
-//   - the password step (authenticateSRP, core.go): orgPasswordSignInRules
+//   - the password step (authLogin, core.go): orgPasswordSignInRules
 //     below;
 //   - sharing: who may be invited (checkDirectShare in sharing.go,
-//     checkCalendarShare in calendar_sharing.go, checkGuestShare in
+//     checkCalendarShare in calendar_sharing.go and calendar_attendees.go, checkGuestShare in
 //     external.go, all in org_links.go), what a guest may hold
 //     (refuseGuestWrite, org_guests.go), public links (checkPublicLink in
 //     public.go, org_links.go) and a share's watermark when the share goes
