@@ -145,10 +145,10 @@ func (c *ctx) calendarLinkOwner(q querier, calID string) (*calMember, error) {
 
 func (s *Server) listCalendarLinks(c *ctx) (J, error) {
 	calID := c.r.PathValue("calendarID")
-	if _, err := c.calendarMember(s.st.DB, calID, calPermAdmin); err != nil {
+	if _, err := c.calendarMember(c.db(), calID, calPermAdmin); err != nil {
 		return nil, err
 	}
-	rows, err := s.st.DB.Query(`SELECT `+calLinkCols+` FROM calendar_urls WHERE calendar_id=? ORDER BY create_time, id`, calID)
+	rows, err := c.db().Query(`SELECT `+calLinkCols+` FROM calendar_urls WHERE calendar_id=? ORDER BY create_time, id`, calID)
 	if err != nil {
 		return nil, err
 	}
@@ -370,7 +370,7 @@ func (s *Server) calendarFeed(w http.ResponseWriter, r *http.Request, urlID stri
 
 func (s *Server) calendarFeedICS(r *http.Request, urlID string) ([]byte, error) {
 	q := r.URL.Query()
-	db := s.st.DB
+	db := s.st.SystemQ("public calendar link: the feed of its calendar")
 	var calID string
 	if err := db.QueryRowContext(r.Context(), `SELECT calendar_id FROM calendar_urls WHERE id=?`, urlID).Scan(&calID); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {

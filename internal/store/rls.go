@@ -152,8 +152,10 @@ func (s *Store) enableRLS(ctx context.Context) error {
 			return err
 		}
 		tables := make([]string, 0, len(ScopedTables))
-		for t := range ScopedTables {
-			tables = append(tables, t)
+		for t, p := range ScopedTables {
+			if p != guardOnly {
+				tables = append(tables, t)
+			}
 		}
 		sort.Strings(tables)
 		for _, t := range tables {

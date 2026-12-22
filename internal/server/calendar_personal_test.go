@@ -28,7 +28,7 @@ func TestCalendarEventPersonalPartPerMember(t *testing.T) {
 	s := newEventSigner(t)
 	cal, aliceMember := alice.newCalendar("Team")
 	bobMember := addCalendarMember(t, st, bob, cal)
-	if _, err := st.DB.Exec(`UPDATE calendar_members SET permissions=? WHERE id=?`, 16|32|64, bobMember); err != nil {
+	if _, err := st.SystemQ("test").Exec(`UPDATE calendar_members SET permissions=? WHERE id=?`, 16|32|64, bobMember); err != nil {
 		t.Fatal(err)
 	}
 	get := func(c *client, id string) J {
@@ -120,7 +120,7 @@ func TestCalendarEventPersonalPartPerMember(t *testing.T) {
 		t.Fatalf("delete: %v", r)
 	}
 	var n int
-	if err := st.DB.QueryRow(`SELECT COUNT(*) FROM calendar_event_personal WHERE event_id=?`, id).Scan(&n); err != nil || n != 0 {
+	if err := st.SystemQ("test").QueryRow(`SELECT COUNT(*) FROM calendar_event_personal WHERE event_id=?`, id).Scan(&n); err != nil || n != 0 {
 		t.Fatalf("personal parts left after the event was deleted: %d %v", n, err)
 	}
 }

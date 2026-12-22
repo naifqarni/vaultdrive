@@ -452,11 +452,11 @@ func (s *Server) labelContacts(add bool) func(c *ctx) (J, error) {
 // contactGroupEvents is the Labels part of a core event page for the
 // contact groups ids: each one userID still sees, as it is now, and a
 // deletion for the others.
-func (s *Server) contactGroupEvents(userID string, ids []string) ([]J, error) {
+func (s *Server) contactGroupEvents(q querier, userID string, ids []string) ([]J, error) {
 	if len(ids) == 0 {
 		return nil, nil
 	}
-	groups, err := visibleGroups(s.st.DB, userID)
+	groups, err := visibleGroups(q, userID)
 	if err != nil {
 		return nil, err
 	}
@@ -475,7 +475,7 @@ func (s *Server) contactGroupEvents(userID string, ids []string) ([]J, error) {
 			out = append(out, J{"ID": id, "Action": 0})
 			continue
 		}
-		l, err := s.labelJSON(id)
+		l, err := s.labelJSON(q, id)
 		if errors.Is(err, errNotFound) {
 			out = append(out, J{"ID": id, "Action": 0})
 			continue

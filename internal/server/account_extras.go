@@ -152,11 +152,11 @@ type labelReq struct {
 	Team                     *int // contact groups: shared with their members (contact_groups.go)
 }
 
-func (s *Server) labelJSON(id string) (J, error) {
+func (s *Server) labelJSON(q querier, id string) (J, error) {
 	var parent sql.NullString
 	var name, color string
 	var typ, ord, notify, expanded, sticky, team int
-	err := s.st.DB.QueryRow(`SELECT parent_id, name, type, color, ord, notify, expanded, sticky, team FROM labels WHERE id=?`, id).
+	err := q.QueryRow(`SELECT parent_id, name, type, color, ord, notify, expanded, sticky, team FROM labels WHERE id=?`, id).
 		Scan(&parent, &name, &typ, &color, &ord, &notify, &expanded, &sticky, &team)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, errNotFound
@@ -210,7 +210,7 @@ func (s *Server) listLabels(c *ctx) (J, error) {
 	}
 	out := []J{}
 	for _, id := range ids {
-		l, err := s.labelJSON(id)
+		l, err := s.labelJSON(c.db(), id)
 		if err != nil {
 			return nil, err
 		}
@@ -273,7 +273,7 @@ func (s *Server) createLabel(c *ctx) (J, error) {
 	if err != nil {
 		return nil, err
 	}
-	l, err := s.labelJSON(id)
+	l, err := s.labelJSON(c.db(), id)
 	return J{"Label": l}, err
 }
 
@@ -320,7 +320,7 @@ func (s *Server) updateLabel(c *ctx) (J, error) {
 	if err != nil {
 		return nil, err
 	}
-	l, err := s.labelJSON(id)
+	l, err := s.labelJSON(c.db(), id)
 	return J{"Label": l}, err
 }
 
@@ -705,18 +705,18 @@ func (s *Server) getContact(c *ctx) (J, error) {
 			return nil, err
 		}
 		j := o.contactJSON(true)
-		return J{"Contact": j}, s.labelContact(c.userID, j)
+		return J{"Contact": j}, s.labelContact(c.db(), c.userID, j)
 	}
 	j, err := s.contactJSON(c.db(), c.userID, c.r.PathValue("id"), true)
 	if err != nil {
 		return nil, err
 	}
-	return J{"Contact": j}, s.labelContact(c.userID, j)
+	return J{"Contact": j}, s.labelContact(c.db(), c.userID, j)
 }
 
 // labelContact adds the contact groups to a contact.
-func (s *Server) labelContact(userID string, j J) error {
-	labels, err := groupLabels(s.st.DB, userID)
+func (s *Server) labelContact(q querier, userID string, j J) error {
+	labels, err := groupLabels(q, userID)
 	if err == nil {
 		applyContactGroupLabels(j, labels)
 	}

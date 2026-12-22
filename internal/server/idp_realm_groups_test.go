@@ -67,7 +67,7 @@ func TestRealmGroupsAndRoles(t *testing.T) {
 		t.Helper()
 		var s state
 		var id string
-		if err := st.DB.QueryRow(`SELECT m.id, m.role, m.org_key_state FROM org_members m JOIN users u ON u.id=m.user_id WHERE u.name=?`, email).
+		if err := st.SystemQ("test").QueryRow(`SELECT m.id, m.role, m.org_key_state FROM org_members m JOIN users u ON u.id=m.user_id WHERE u.name=?`, email).
 			Scan(&id, &s.role, &s.key); err != nil {
 			t.Fatal(err)
 		}
@@ -77,7 +77,7 @@ func TestRealmGroupsAndRoles(t *testing.T) {
 	memberID := func(email string) string {
 		t.Helper()
 		var id string
-		if err := st.DB.QueryRow(`SELECT m.id FROM org_members m JOIN users u ON u.id=m.user_id WHERE u.name=?`, email).Scan(&id); err != nil {
+		if err := st.SystemQ("test").QueryRow(`SELECT m.id FROM org_members m JOIN users u ON u.id=m.user_id WHERE u.name=?`, email).Scan(&id); err != nil {
 			t.Fatal(err)
 		}
 		return id
@@ -104,14 +104,14 @@ func TestRealmGroupsAndRoles(t *testing.T) {
 
 	// Their roles are the realm's: Drive does not change them, even for
 	// an Owner who holds the key.
-	if _, err := st.DB.Exec(`UPDATE org_members SET org_key_state=1 WHERE id=?`, memberID("carol@gmail.test")); err != nil {
+	if _, err := st.SystemQ("test").Exec(`UPDATE org_members SET org_key_state=1 WHERE id=?`, memberID("carol@gmail.test")); err != nil {
 		t.Fatal(err)
 	}
 	carol.refused("PUT", "/permissions/v1/members/"+memberID("bob@gmail.test")+"/roles", J{"Add": []string{"predefined-owner"}}, 422, 2011)
 
 	// A realm-made Owner cannot mark themselves as holding the key, nor
 	// touch who approves devices.
-	if _, err := st.DB.Exec(`UPDATE org_members SET org_key_state=2 WHERE id=?`, memberID("carol@gmail.test")); err != nil {
+	if _, err := st.SystemQ("test").Exec(`UPDATE org_members SET org_key_state=2 WHERE id=?`, memberID("carol@gmail.test")); err != nil {
 		t.Fatal(err)
 	}
 	carol.refused("PUT", "/core/v4/organizations/keys/activate", J{"TokenKeyPacket": "Z2FyYmFnZQ==", "Signature": "x"}, 422, 2011)
@@ -119,14 +119,14 @@ func TestRealmGroupsAndRoles(t *testing.T) {
 		t.Fatalf("carol activated a key nobody gave her: %+v", got)
 	}
 	carol.refused("PUT", "/core/v4/organizations/device-approval", J{"AdminApproval": 0}, 403, 2011)
-	if _, err := st.DB.Exec(`UPDATE org_members SET org_key_state=1 WHERE id=?`, memberID("carol@gmail.test")); err != nil {
+	if _, err := st.SystemQ("test").Exec(`UPDATE org_members SET org_key_state=1 WHERE id=?`, memberID("carol@gmail.test")); err != nil {
 		t.Fatal(err)
 	}
 	carol.refused("PUT", "/core/v4/organizations/device-approval", J{"AdminApproval": 1}, 403, 2011)
 
 	// Bob leaves the user admins but stays a security admin. Had he been
 	// given the organization key, it goes: Security Admin does not use it.
-	if _, err := st.DB.Exec(`UPDATE org_members SET org_key_state=1, org_key_token='token' WHERE id=?`, memberID("bob@gmail.test")); err != nil {
+	if _, err := st.SystemQ("test").Exec(`UPDATE org_members SET org_key_state=1, org_key_token='token' WHERE id=?`, memberID("bob@gmail.test")); err != nil {
 		t.Fatal(err)
 	}
 	kc.mu.Lock()
@@ -141,7 +141,7 @@ func TestRealmGroupsAndRoles(t *testing.T) {
 		t.Fatalf("sync after the group changes: %v", got)
 	}
 	var token *string
-	st.DB.QueryRow(`SELECT org_key_token FROM org_members WHERE id=?`, memberID("bob@gmail.test")).Scan(&token)
+	st.SystemQ("test").QueryRow(`SELECT org_key_token FROM org_members WHERE id=?`, memberID("bob@gmail.test")).Scan(&token)
 	if got := of("bob@gmail.test"); got != (state{2, 0, "predefined-security-admin"}) || token != nil {
 		t.Fatalf("bob as a security admin only: %+v, token %v", got, token)
 	}
@@ -154,7 +154,7 @@ func TestRealmGroupsAndRoles(t *testing.T) {
 	type team struct{ id, owner, name, members string }
 	teams := func() map[string]team {
 		t.Helper()
-		rows, err := st.DB.Query(`SELECT id, user_id, name FROM labels WHERE realm_group<>'' ORDER BY name`)
+		rows, err := st.SystemQ("test").Query(`SELECT id, user_id, name FROM labels WHERE realm_group<>'' ORDER BY name`)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -251,7 +251,7 @@ func TestRealmGroupsAndRoles(t *testing.T) {
 	admin.ok("PUT", path, J{"TeamGroup": ""})
 	admin.ok("POST", path+"/sync", nil)
 	var plain int
-	st.DB.QueryRow(`SELECT COUNT(*) FROM labels WHERE id=? AND realm_group='' AND team=1`, sales).Scan(&plain)
+	st.SystemQ("test").QueryRow(`SELECT COUNT(*) FROM labels WHERE id=? AND realm_group='' AND team=1`, sales).Scan(&plain)
 	if plain != 1 {
 		t.Fatal("the team did not become an ordinary team")
 	}
@@ -259,7 +259,7 @@ func TestRealmGroupsAndRoles(t *testing.T) {
 	// No role group left: the realm's administrators are the web app's now.
 	admin.ok("PUT", path, J{"AdminGroup": "", "UserAdminGroup": "", "SecurityAdminGroup": ""})
 	var byIdP int
-	st.DB.QueryRow(`SELECT COUNT(*) FROM org_members WHERE org_id=? AND admin_by_idp=1`, orgID).Scan(&byIdP)
+	st.SystemQ("test").QueryRow(`SELECT COUNT(*) FROM org_members WHERE org_id=? AND admin_by_idp=1`, orgID).Scan(&byIdP)
 	if byIdP != 0 {
 		t.Fatal("administrators are still the realm's")
 	}
@@ -313,11 +313,11 @@ func TestAdminDeviceApprovalSwitch(t *testing.T) {
 		J{"AuthDeviceID": id, "EncryptedSecret": "admin-ciphertext", "UserKeys": []J{{"ID": keyID, "PrivateKey": arm}}}, 422, 2011)
 
 	// Without the organization key, an Owner cannot turn it back on.
-	if _, err := st.DB.Exec(`UPDATE org_members SET org_key_state=2 WHERE id=?`, memberID); err != nil {
+	if _, err := st.SystemQ("test").Exec(`UPDATE org_members SET org_key_state=2 WHERE id=?`, memberID); err != nil {
 		t.Fatal(err)
 	}
 	alice.refused("PUT", "/core/v4/organizations/device-approval", J{"AdminApproval": 1}, 403, 2011)
-	if _, err := st.DB.Exec(`UPDATE org_members SET org_key_state=1 WHERE id=?`, memberID); err != nil {
+	if _, err := st.SystemQ("test").Exec(`UPDATE org_members SET org_key_state=1 WHERE id=?`, memberID); err != nil {
 		t.Fatal(err)
 	}
 	alice.ok("PUT", "/core/v4/organizations/device-approval", J{"AdminApproval": 1})
@@ -334,7 +334,7 @@ func TestAdminDeviceApprovalSwitch(t *testing.T) {
 // column reads one text column of a query's rows.
 func column(t *testing.T, st *store.Store, q string, args ...any) []string {
 	t.Helper()
-	rows, err := st.DB.Query(q, args...)
+	rows, err := st.SystemQ("test").Query(q, args...)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -234,8 +234,15 @@ func TestScopedTablesCoverVolumeData(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	for _, table := range tables {
+		if strings.HasPrefix(table, "calendar") || strings.HasPrefix(table, "contact") || table == "labels" {
+			if _, ok := ScopedTables[table]; !ok {
+				t.Errorf("table %s holds calendar or contact data but is not in ScopedTables", table)
+			}
+		}
+	}
 	for table, p := range ScopedTables {
-		if p.via == "" {
+		if p.via == "" || p == guardOnly {
 			continue
 		}
 		var n int
@@ -274,7 +281,10 @@ func TestPostgresRowLevelSecurity(t *testing.T) {
 		return n
 	}
 	for i := 0; i < 2; i++ {
-		for table := range ScopedTables {
+		for table, p := range ScopedTables {
+			if p == guardOnly {
+				continue // no row-level security
+			}
 			want := map[string]int{"volumes": 1, "links": 1, "shares": 1, "photo_tags": 1}[table]
 			if got := count(a, table); got != want {
 				t.Errorf("%s: tenant a sees %d rows, want %d", table, got, want)
