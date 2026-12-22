@@ -163,6 +163,19 @@ func TestShareSuccessionAfterOwnerRemoved(t *testing.T) {
 	alice.ok("PUT", "/core/v4/members/m-dave/disable", nil)
 	alice.ok("PUT", "/core/v4/members/m-frank/disable", nil)
 	alice.refused("POST", succ(shareA, m(shareA, "alice")), alice.proof("correct horse"), 403, 2011)
+	// Nor when her roles do not let her act as an administrator here: she
+	// is still one, and still never names herself.
+	aliceRole := func(q string) {
+		t.Helper()
+		if _, err := st.SystemQ("test").Exec(q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	aliceRole(`INSERT INTO org_role_assignments(member_id, role_id, created)
+		SELECT id, 'predefined-security-admin', 1 FROM org_members WHERE user_id=(SELECT id FROM users WHERE name='alice')`)
+	alice.refused("POST", succ(shareA, m(shareA, "alice")), alice.proof("correct horse"), 403, 2011)
+	alice.refused("GET", "/drive/v2/organization/orphaned-shares", nil, 403, 2011)
+	aliceRole(`DELETE FROM org_role_assignments WHERE role_id='predefined-security-admin'`)
 	alice.ok("PUT", "/core/v4/members/m-dave/enable", nil)
 	alice.ok("PUT", "/core/v4/members/m-frank/enable", nil)
 	for _, who := range []**client{&dave, &frank} { // disabling ended their sessions

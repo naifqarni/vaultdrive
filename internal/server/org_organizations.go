@@ -118,7 +118,7 @@ var errRoleRefuses = errf(http.StatusForbidden, codeNotAllowed, "Your administra
 // the one place where roles are checked: requireOrgAdminFor refuses with its
 // answer, and orgAdminMay turns it into a yes or no.
 func (s *Server) adminGrant(q querier, m orgMembership, perm string) error {
-	ok, err := s.memberGrants(q, m.memberID, perm)
+	ok, err := memberGrants(q, m.memberID, perm)
 	if err != nil {
 		return err
 	}
@@ -180,8 +180,8 @@ func permNeedsOrgKey(perm string) bool {
 
 // memberGrants reports whether a member's roles grant perm; the Owner role
 // grants everything, and permOwner is granted by the Owner role alone.
-func (s *Server) memberGrants(q querier, memberID, perm string) (bool, error) {
-	roles, err := s.memberRoles(q, memberID)
+func memberGrants(q querier, memberID, perm string) (bool, error) {
+	roles, err := memberRoles(q, memberID)
 	if err != nil {
 		return false, err
 	}
@@ -271,7 +271,7 @@ func (s *Server) getOrganizationKeys(c *ctx) (J, error) {
 	if pub, err := armoredPublicKey(pk.String); err == nil {
 		out["PublicKey"] = pub
 	}
-	if m.role != memberRoleAdmin {
+	if !m.isAdmin() {
 		return out, nil
 	}
 	out["PrivateKey"] = pk.String

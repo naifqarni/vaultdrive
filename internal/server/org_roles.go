@@ -141,7 +141,7 @@ func holdsOrgKeyRole(roles map[string]int64) bool {
 // memberRoles are a member's roles, with Owner implied for admins that hold
 // no stored role at all (as before roles existed). An admin who holds only
 // narrower roles holds those alone, never Owner.
-func (s *Server) memberRoles(q querier, memberID string) (map[string]int64, error) {
+func memberRoles(q querier, memberID string) (map[string]int64, error) {
 	roles, err := storedRoles(q, memberID)
 	if err != nil {
 		return nil, err
@@ -158,7 +158,7 @@ func (s *Server) memberRoles(q querier, memberID string) (map[string]int64, erro
 }
 
 func (s *Server) roleAssignmentsJSON(q querier, orgID, memberID string) ([]J, bool, error) {
-	roles, err := s.memberRoles(q, memberID)
+	roles, err := memberRoles(q, memberID)
 	if err != nil {
 		return nil, false, err
 	}
@@ -219,7 +219,7 @@ func (s *Server) orgRoleDetails(c *ctx) (J, error) {
 		return nil, err
 	}
 	for _, id := range ids {
-		roles, err := s.memberRoles(c.db(), id)
+		roles, err := memberRoles(c.db(), id)
 		if err != nil {
 			return nil, err
 		}
@@ -260,7 +260,7 @@ func (s *Server) ownPermissions(c *ctx) (J, error) {
 	if err != nil {
 		return nil, err
 	}
-	held, err := s.memberRoles(c.db(), m.memberID)
+	held, err := memberRoles(c.db(), m.memberID)
 	if err != nil {
 		return nil, err
 	}
@@ -368,7 +368,7 @@ func (s *Server) updateMemberRoles(c *ctx) (J, error) {
 	// need a second connection.
 	passwordScope := s.hasPasswordScope(c)
 	err = s.st.TxContext(c.Context(), func(tx *sql.Tx) error {
-		held, err := s.memberRoles(tx, r.id)
+		held, err := memberRoles(tx, r.id)
 		if err != nil {
 			return err
 		}

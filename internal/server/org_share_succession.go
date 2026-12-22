@@ -368,10 +368,13 @@ func (s *Server) succeedShare(c *ctx) (J, error) {
 		if err != nil {
 			return err
 		}
-		admin := false
+		// isAdmin: an administrator of the share's organization, whatever
+		// their roles, who never names themselves. admin: one whose roles
+		// let them act as one here.
+		admin, isAdmin := false, false
 		if m, err := s.findOrg(tx, c.userID); err == nil {
-			admin = m.id == o.orgID
-			if admin {
+			isAdmin = m.id == o.orgID && m.isAdmin()
+			if isAdmin {
 				if admin, err = c.orgAdminMay(tx, m, "account.user.update"); err != nil {
 					return err
 				}
@@ -408,7 +411,7 @@ func (s *Server) succeedShare(c *ctx) (J, error) {
 		}
 		selfTurn := heir == self && o.holderState == holderRemoved && heir == &o.candidates[0]
 		switch {
-		case heir == self && admin:
+		case heir == self && isAdmin:
 			// Not even on their own turn: an administrator could make it
 			// their turn by disabling the editors ranked above them.
 			return errNotYourself

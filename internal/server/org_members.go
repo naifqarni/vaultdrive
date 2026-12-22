@@ -508,7 +508,7 @@ func (c *ctx) manages(q querier, org orgMembership, memberID string, memberRole 
 	if memberRole != memberRoleAdmin || memberID == org.memberID {
 		return nil
 	}
-	owner, err := c.s.memberGrants(q, org.memberID, permOwner)
+	owner, err := memberGrants(q, org.memberID, permOwner)
 	if err != nil {
 		return err
 	}

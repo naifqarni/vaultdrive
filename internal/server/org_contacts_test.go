@@ -282,6 +282,19 @@ func TestContactGroupsAndTeams(t *testing.T) {
 		t.Fatalf("frank's groups: %s", got)
 	}
 	alice.ok("PUT", "/contacts/v4/contacts/label", J{"LabelID": gid, "ContactIDs": []string{"org-c-m-frank"}})
+	// Only if his roles may change groups: a Security Admin may not.
+	frankRole := func(q string) {
+		t.Helper()
+		if _, err := st.SystemQ("test").Exec(q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	frankRole(`INSERT INTO org_role_assignments(member_id, role_id, created)
+		SELECT id, 'predefined-security-admin', 1 FROM org_members WHERE user_id=(SELECT id FROM users WHERE name='frank')`)
+	if status, _ := frank.call("PUT", "/core/v4/labels/"+gid, J{"Name": "Frank's", "Color": "#00ff00", "Team": 1}); status != 422 {
+		t.Fatalf("a Security Admin changed another member's team: %d", status)
+	}
+	frankRole(`DELETE FROM org_role_assignments WHERE role_id='predefined-security-admin'`)
 	frank.ok("PUT", "/core/v4/labels/"+gid, J{"Name": "Design team", "Color": "#00ff00", "Team": 1})
 	if got := inGroup(bob, gid); got != "alice@example.test|frank@example.test" {
 		t.Fatalf("bob's view after frank joined: %s", got)
