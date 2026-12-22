@@ -50,7 +50,7 @@ echo "ports: http $http_port, https $https_port"
 echo "== images"
 docker image inspect "$reg/vaultdrive:$tag" >/dev/null 2>&1 || docker build -q -t "$reg/vaultdrive:$tag" "$root"
 mkdir -p "$work/web"
-for app in drive account calendar docs docs-editor; do
+for app in drive account calendar; do
 	mkdir -p "$work/web/apps/$app/drive/signup"
 	echo "<html><body>$app</body></html>" >"$work/web/apps/$app/index.html"
 done
