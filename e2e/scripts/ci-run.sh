@@ -85,10 +85,6 @@ scenario() {
     outside-sharing)
         users="alice mallory"
         spec_env+=(E2E_PEER_USERNAME=mallory "E2E_PEER_PASSWORD=$pass" "E2E_GUEST_SQL_DB=$data/drive.db") ;;
-    nextcloud-migration)
-        users="alice bob"
-        server_env+=(VAULTDRIVE_NEXTCLOUD_URL=${NC_URL:-http://127.0.0.1:8081})
-        spec_env+=(NC_URL=${NC_URL:-http://127.0.0.1:8081} NC_ADMIN=${NC_ADMIN:-ncadmin} NC_ADMIN_PASSWORD=${NC_ADMIN_PASSWORD:-nc-admin-pass-123}) ;;
     docs-flows)
         spec_env+=(E2E_DOCS=1) ;;
     operator-console)
@@ -116,10 +112,6 @@ scenario() {
         spec_env+=(E2E_SHARE_MEMBER=bob) ;;
     upload-speed)
         spec_env+=(E2E_UPLOAD_BENCH=1) ;;
-    chat-app | app-switcher)
-        # Conversations' address: another port of the same host, so the same site as Drive.
-        server_env+=(VAULTDRIVE_CHAT_URL=http://127.0.0.1:4175 VAULTDRIVE_CHAT_SECRET=e2e-chat-secret-0123456789abcdef)
-        spec_env+=(E2E_CHAT_ORIGIN=http://127.0.0.1:4175 E2E_OTHER_ORIGIN=http://127.0.0.1:4176) ;;
     esac
 }
 

@@ -37,11 +37,11 @@ var oidcHTTP = &http.Client{
 
 // oidcGuardedHTTP reaches a provider that an organization's administrator
 // set: public addresses only, checked on the address actually dialled
-// (ncClient), so that setting an issuer cannot point the server's requests
+// (outboundClient), so that setting an issuer cannot point the server's requests
 // at its own network or a cloud metadata address. A provider the operator
 // set is reached with oidcHTTP, wherever it is.
 var oidcGuardedHTTP = func() *http.Client {
-	c := ncClient(ncPublicAddr)
+	c := outboundClient(publicAddr)
 	c.Timeout = 15 * time.Second
 	return c
 }()

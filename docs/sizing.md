@@ -43,12 +43,6 @@ Disk: plan for **1.3 times the data you expect in the first year** for blocks (v
 trash), plus the same again on another machine for backups. Use SSDs for the metadata
 database in every row; blocks can live on slower disks or object storage.
 
-## Kubernetes
-
-The Helm chart's defaults (`deploy/helm/vaultdrive/values.yaml`) suit the "50 to 500" row:
-the server requests 250m CPU and 512 MiB and may use 2 GiB, the web pods 50m and 64 MiB each.
-Raise `server.resources` with the table above, and `persistence.size` with the expected
-data. The server runs as one replica; the web pods can scale freely.
 
 ## Monitoring
 
