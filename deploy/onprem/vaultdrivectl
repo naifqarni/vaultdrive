@@ -54,8 +54,6 @@ drive /api/tests/ping {"Code":1000}
 drive / <html
 account /drive/signup <html
 calendar / <html
-docs / <html
-docs-editor / <html
 drive-api /core/v4/tests/ping {"Code":1000}
 account-api /tests/ping {"Code":1000}
 docs-rts /tests/ping {"Code":1000}
