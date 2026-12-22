@@ -299,7 +299,7 @@ func (s *Server) checkTierGrowth(tx *sql.Tx, orgID string, growth int64) error {
 	if assigned > p.OrgMaxSpace {
 		return errf(http.StatusUnprocessableEntity, codeNotAllowed, "Not enough storage left in the organization for this tier")
 	}
-	return s.checkCapacityLicense(tx, orgID, growth, noMember)
+	return nil
 }
 
 // reapplyTiers puts every member of the organization on the tier they

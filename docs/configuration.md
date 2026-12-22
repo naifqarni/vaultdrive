@@ -11,12 +11,7 @@ The first of these that sets a value wins:
 2. an environment variable, such as `VAULTDRIVE_LISTEN=0.0.0.0:8080`;
 3. a config file of `KEY=VALUE` lines with the environment variable names, passed with
    `-config FILE` or `VAULTDRIVE_CONFIG=FILE`. Blank lines, `# comments`, `export` and quotes
-   around values are accepted. An unknown key is an error, so a typo does not pass silently.
-
-With the on-premises bundle ([install.md](install.md)) the settings live in
-`vaultdrive.env` in the install folder, which Docker Compose passes to the server container.
-`install.sh` writes the keys marked **installer** below and keeps every other line you add.
-After editing the file, apply it with `docker compose up -d` (or `./install.sh` again).
+   around values are accepted. An unknown key is an error, so a typo does not pass silently; the keys of features taken out (`VAULTDRIVE_CHAT_*`, `VAULTDRIVE_LICENSE_*`, `VAULTDRIVE_NEXTCLOUD_*`) are ignored with a warning.
 
 Types: *bool* is `true` or `false` (also `1`, `0`); *duration* is a Go duration such as `90s`,
 `30m`, `24h`; *size* is a whole number of GiB.
@@ -59,13 +54,7 @@ Types: *bool* is `true` or `false` (also `1`, `0`); *duration* is a Go duration 
 | `VAULTDRIVE_CALENDAR_FETCH_PRIVATE` | `-calendar-fetch-private` | `false` | Let calendars subscribed by URL be fetched from a private-network address. |
 | `VAULTDRIVE_CUSTOMER_DOMAIN` | | the public host without its first label | The parent of organizations' web addresses: `acme.<it>`. Set it to make addresses such as `acme.drive.example.com`. |
 | `VAULTDRIVE_TWO_FACTOR_GRACE` | `-two-factor-grace` | `336h` (14 days) | How long members an organization's two-factor requirement covers may go on without a second factor; `0` enforces it at once (someone who joins later still gets a day). An organization may set its own. |
-| `VAULTDRIVE_LICENSE_PUBLIC_KEY` | `-license-public-key` | licensing off | Comma-separated Ed25519 keys (`ed25519:BASE64`) license files must be signed with; ignored by builds that carry the vendor's key ([licensing.md](licensing.md)). |
-| `VAULTDRIVE_LICENSE_FILE` | `-license-file` | | License file installed at start-up, unless a license issued later is installed ([licensing.md](licensing.md)). |
-| `VAULTDRIVE_CHAT_SECRET` | | | Secret that signs the short-lived tokens signing a Drive user in to Chat (`deploy/chat`). Unset, Chat sign-in is off. |
-| `VAULTDRIVE_CHAT_URL` | `-chat-url` | | Where vaultdrive Chat runs, such as `https://chat.example.com` (https, or http on localhost only; no path). Drive links to Conversations there, and its chat connector (`/chat-connect`) answers this origin only. Unset, Drive shows no Conversations link and the connector answers nobody. See [chat.md](chat.md). |
 | `VAULTDRIVE_CRYPTO_PROFILE` | `-crypto-profile` | `standard` | Post-quantum algorithms of every new key the web client makes: `standard` (Proton's ML-KEM-768 + X25519, ML-DSA-65 + Ed25519) or `cnsa` (ML-KEM-1024 + P-521, ML-DSA-87 + P-521). An organization admin can override it for their organization. See [crypto-cnsa.md](crypto-cnsa.md). |
-| `VAULTDRIVE_CHAT_ADMIN_URL`, `VAULTDRIVE_CHAT_ADMIN_TOKEN`, `VAULTDRIVE_CHAT_SERVER_NAME` | | | Keep each organization's people and rooms on the chat server: Synapse's address from the Drive server, its admin bot's token and its server_name ([docs/chat.md](chat.md)). |
-| `VAULTDRIVE_CHAT_COMPANY_SSO` | | | `1` when the chat server lets people in with company SSO (Keycloak) too: chat accounts with no Drive account are then left unlocked ([docs/chat.md](chat.md)). |
 | `VAULTDRIVE_ALLOW_SIGNUP` | `-allow-signup` | `false` | **installer** (`--signup open`). Let anyone who can reach the server create an account from a client. The [admin panel](admin.md) can override it at run time (open, invite only, closed). |
 | `VAULTDRIVE_SIGNUP_QUOTA_GB` | `-signup-quota-gb` | `5` | *size.* Storage quota of an account created by sign-up. |
 | `VAULTDRIVE_QUOTA_GB` | `-quota-gb` (on `user add`) | `100` | *size.* Default quota for `vaultdrive user add`. |
@@ -149,33 +138,7 @@ email invitations and sign-up email codes are unavailable. Check the settings wi
 | `VAULTDRIVE_KEYCLOAK_LOGIN_THEME` | | | Login theme given to each new realm. |
 | `VAULTDRIVE_CONFIG` | `-config` | | Path of a config file as described above. Environment or flag only. |
 
-## Moving from Nextcloud
+## Web image
 
-See [nextcloud-migration.md](nextcloud-migration.md).
-
-| Variable | Flag | Default | Meaning |
-|---|---|---|---|
-| `VAULTDRIVE_NEXTCLOUD_URL` | `-nextcloud-url` | | Pre-fills the Nextcloud address in "Move from old drive". |
-| `VAULTDRIVE_NEXTCLOUD_UPSTREAMS` | `-nextcloud-upstreams` | | `host=URL` pairs: a Nextcloud host people type, and where the server reaches it instead. |
-| `VAULTDRIVE_NEXTCLOUD_ALLOW_PRIVATE` | `-nextcloud-allow-private` | `false` | Let a typed-in Nextcloud address be on a private network. |
-| `VAULTDRIVE_NEXTCLOUD_DEMO_LOGIN` | | | With the password below: a throwaway Nextcloud account shown on the welcome screen. Demo servers only. |
-| `VAULTDRIVE_NEXTCLOUD_DEMO_PASSWORD` | | | That account's password. |
-
-## Bundle variables (`.env`)
-
-`install.sh` also writes `.env` next to `compose.yaml`. Docker Compose reads it to fill in
-`compose.yaml`; the server never sees it. Change these with `install.sh` options rather than
-by hand.
-
-| Variable | Option | Meaning |
-|---|---|---|
-| `VAULTDRIVE_REGISTRY`, `VAULTDRIVE_VERSION` | `--registry`, `--version` | Where the images come from and their tag. |
-| `VAULTDRIVE_IMAGE`, `VAULTDRIVE_WEB_IMAGE`, `VAULTDRIVE_POSTGRES_IMAGE` | | The full image names, made from the two above. |
-| `VAULTDRIVE_TLS`, `VAULTDRIVE_ACME_CA` | `--tls`, `--acme-ca` | The certificate mode; the policy itself is in `tls.d/tls.caddy`. |
-| `VAULTDRIVE_HTTP_PORT`, `VAULTDRIVE_HTTPS_PORT` | `--http-port`, `--https-port` | Published ports. |
-| `VAULTDRIVE_ADMIN_PORT` | | Loopback port of the admin panel (default 8081). |
-| `COMPOSE_PROFILES` | `--postgres` | `postgres` runs the bundled PostgreSQL. |
-
-The web image's Caddy also reads `VAULTDRIVE_UPSTREAM` (the server's address, default
-`vaultdrive:8080`) and `VAULTDRIVE_SCHEME` (`https`, or `http` behind a Kubernetes ingress);
-the Helm chart sets both.
+The web image's Caddy reads `VAULTDRIVE_UPSTREAM` (the server's address, default
+`vaultdrive:8080`) and `VAULTDRIVE_SCHEME` (`https`, or `http` behind an ingress).

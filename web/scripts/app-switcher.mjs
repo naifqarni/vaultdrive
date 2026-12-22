@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Drive, Docs, Chat, Calendar and Contacts are separate apps on one account, reached from the
+// Drive, Docs, Calendar and Contacts are separate apps on one account, reached from the
 // app switcher in the top bar of each (the way Google Workspace and Proton do it), not tabs
 // inside Drive. All of them are still served by the one vaultdrive server.
 //
@@ -14,7 +14,7 @@
 //     in a new tab (Proton's own flow). The office suite keeps "New spreadsheet" and
 //     "New presentation", and still opens .docx files; its "New document" goes so the menu has one.
 //
-// Run after files-look.mjs, chat.mjs and office.mjs (it uses and adjusts their files). Every app
+// Run after files-look.mjs and office.mjs (it uses and adjusts their files). Every app
 // that has Proton's switcher gets this one, so the script patches the shared packages and, when
 // present, the Drive app.
 //
@@ -57,15 +57,11 @@ const patch = (file, from, to, what) => {
     applied++;
 };
 
-// The switcher, in the shared components so that every app has the same one. The chat address
-// helpers are the ones Drive's chat connector uses (web/chat), so chat is found the same way.
+// The switcher, in the shared components so that every app has the same one.
 const pkg = join(root, 'packages/components/containers/app/vaultdrive');
 mkdirSync(pkg, { recursive: true });
 for (const name of ['VdAppSwitcher.tsx', 'VdAppSwitcher.scss', 'VdAppIcon.tsx']) {
     copyFileSync(join(web, 'apps', name), join(pkg, name));
-}
-for (const name of ['chatOrigin.ts', 'chatLink.ts']) {
-    copyFileSync(join(web, 'chat', name), join(pkg, name));
 }
 
 // The package lists the files other packages and apps may import; Drive imports these two.

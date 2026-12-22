@@ -3,7 +3,6 @@ package server
 
 import (
 	"context"
-	"crypto/ed25519"
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/base64"
@@ -94,11 +93,6 @@ type Config struct {
 	// they can try the move. For demonstrations only.
 	NextcloudDemoLogin, NextcloudDemoPassword string
 
-	// ChatURL is where the Conversations app runs (deploy/chat, docs/chat.md),
-	// e.g. https://chat.example.com. Drive links there, and its chat connector
-	// answers this origin only (chat.go); empty means chat is not set up.
-	ChatURL string
-
 	// AllowSignup lets anyone who can reach the server create an account.
 	AllowSignup bool
 	SignupQuota int64  // storage quota of a signed-up account, in bytes
@@ -180,21 +174,6 @@ type Config struct {
 	// admin made them private).
 	InvitedUsers string
 
-	// ChatSecret signs the short-lived tokens that sign a Drive user in to
-	// vaultdrive Chat (chat.go, deploy/chat): Synapse's jwt_config holds the
-	// same secret. Empty turns that sign-in off.
-	ChatSecret string
-	// ChatAdminURL, ChatAdminToken and ChatServerName let the server keep each
-	// organization's people and rooms on the chat server (chat_org.go):
-	// Synapse's address from here (e.g. http://vaultdrive-synapse:8008), its
-	// admin bot's access token, and its server_name. Any empty turns that off.
-	ChatAdminURL, ChatAdminToken, ChatServerName string
-	// ChatCompanySSO says the chat server also lets people in through
-	// company SSO (deploy/chat, OIDC_ISSUER), so chat accounts without a
-	// Drive account are meant to be there. Without it such accounts are
-	// locked (chat_reconcile.go).
-	ChatCompanySSO bool
-
 	// Keycloak, when set, is our own single sign-on service: the operator
 	// gives each hosted customer a realm there (org_realm.go).
 	Keycloak *keycloak.Client
@@ -259,10 +238,6 @@ type Config struct {
 	// Tests replace it; nil means time.Now.
 	Now func() time.Time
 
-	// LicenseKeys are the keys license files must be signed with
-	// (license.go). None turns licensing off.
-	LicenseKeys []ed25519.PublicKey
-
 	// Resolver answers the DNS check of organizations' custom domains
 	// (org_domains.go). Nil means net.DefaultResolver.
 	Resolver DomainResolver
@@ -305,8 +280,6 @@ type Server struct {
 	ktClients string
 	// oidc caches identity providers' metadata (oidc.go).
 	oidc oidcCache
-	// lic caches the installed licenses (license.go).
-	lic licenseCache
 	// orgHosts holds the verified custom domains (org_domains.go).
 	orgHosts orgHostCache
 	// networks caches organizations' network allow-lists (org_networks.go).
@@ -359,15 +332,6 @@ type Server struct {
 	emailCodes map[string]*emailCode
 	// blockBuffers holds a token per block held in memory (files.go).
 	blockBuffers chan struct{}
-	// chatSyncs tracks the organization syncs to the chat server
-	// (chat_org.go).
-	chatSyncs chatSyncs
-	// chatBot is the chat server's admin bot (its Matrix user ID), once the
-	// chat server has said who it is (chat.go, chatReserved).
-	chatBotMu sync.Mutex
-	chatBot   string
-	// chatBackfilled: every account has its chat name (chat_reconcile.go).
-	chatBackfilled bool
 	// answered keeps recently accepted or rejected invitations readable for
 	// a moment (see invitation_answered.go).
 	answered answeredInvitations
@@ -849,10 +813,7 @@ func (s *Server) registerRoutes() {
 	s.fileRoutes()
 	s.sharingRoutes()
 	s.activityRoutes()  // a vaultdrive extension, see activity.go
-	s.chatRoutes()      // a vaultdrive extension, see chat.go
-	s.chatReachRoutes() // who may reach whom in chat, asked by the chat server, see chat_reach.go
 	s.watermarkRoutes() // a vaultdrive extension, see watermark.go
-	s.nextcloudRoutes() // a vaultdrive extension, see nextcloud.go
 	s.favoriteRoutes()  // a vaultdrive extension, see favorites.go
 	s.deviceRoutes()
 	s.publicRoutes()
@@ -870,7 +831,6 @@ func (s *Server) registerRoutes() {
 	s.shareSuccessionRoutes() // a vaultdrive extension, see share_succession.go
 	s.orgEventRoutes()
 	s.orgHoldRoutes()
-	s.orgLicenseRoutes()
 	s.orgNetworkRoutes()
 	s.orgSessionRoutes()
 	s.orgReportRoutes()

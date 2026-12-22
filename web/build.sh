@@ -44,9 +44,7 @@
 #     (web/scripts/layout-fixes.mjs).
 #   - Activity: one page Proton's Drive does not have, who did what and when, with its own
 #     sidebar entry and route (web/scripts/activity.mjs, web/activity).
-#   - Chat: an app bar entry and a /chat page that shows vaultdrive Chat (deploy/chat) in a
-#     frame from chat.<domain> (web/scripts/chat.mjs, web/chat).
-#   - Separate apps: Drive, Docs, Chat, Calendar and Contacts are apps of their own on the same
+#   - Separate apps: Drive, Docs, Calendar and Contacts are apps of their own on the same
 #     account, reached from one app switcher in every app's top bar; Contacts is a page of its own
 #     at drive.<domain>/people, and /cal goes on to calendar.<domain> (web/scripts/app-switcher.mjs,
 #     web/apps).
@@ -75,9 +73,6 @@
 #   - Phone layout: below 680px Drive has a one-line top bar with the search under it, bottom
 #     tabs (Files, Recent, Shared, Photos) and a + button for New, like the mobile apps
 #     (web/scripts/phone-layout.mjs, web/files-look/files-look-phone.scss).
-#   - Moving from Nextcloud: a question at first sign-in and a page that copies a user's Nextcloud
-#     files into Drive, encrypted in the browser, when the server names a Nextcloud server
-#     (web/scripts/nextcloud-migration.mjs, web/nextcloud, docs/nextcloud-migration.md).
 #   - Outside sharing: an Account app page for organization admins, with the sharing policy,
 #     linked organizations and guests (web/scripts/outside-sharing.mjs, web/outside-sharing).
 #   - Organization overview: the first Account app page for organization admins, with seats,
@@ -207,7 +202,6 @@ build_drive() {
     node "$repo/web/scripts/modal-reopen.mjs" "$src"
     node "$repo/web/scripts/account-settings.mjs" "$src"
     node "$repo/web/scripts/activity.mjs" "$src"
-    node "$repo/web/scripts/chat.mjs" "$src"
     node "$repo/web/scripts/watermark.mjs" "$src"
     node "$repo/web/scripts/link-email-codes.mjs" "$src"
     node "$repo/web/scripts/shared-drives.mjs" "$src"
@@ -218,7 +212,6 @@ build_drive() {
     node "$repo/web/scripts/org-setup.mjs" "$src"
     node "$repo/web/scripts/files-look.mjs" "$src"
     node "$repo/web/scripts/app-switcher.mjs" "$src"
-    node "$repo/web/scripts/nextcloud-migration.mjs" "$src"
     node "$repo/web/scripts/outside-sharing.mjs" "$src"
     node "$repo/web/scripts/no-desktop-check.mjs" "$src"
     node "$repo/web/scripts/org-overview.mjs" "$src"

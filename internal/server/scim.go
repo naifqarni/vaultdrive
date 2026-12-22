@@ -12,7 +12,6 @@ import (
 	"time"
 	"unicode"
 
-	"github.com/naifqarni/vaultdrive/internal/license"
 	"github.com/naifqarni/vaultdrive/internal/obs"
 	"github.com/naifqarni/vaultdrive/internal/store"
 )
@@ -120,11 +119,6 @@ func (s *Server) getOrgSCIM(c *ctx) (J, error) {
 // provisioning on. The token is the client's: it shows it to the
 // administrator once, and the server keeps its hash.
 func (s *Server) setScimToken(c *ctx, orgID, token string, proof srpProof) error {
-	// Both ways of turning provisioning on (POST, and PUT with State 1)
-	// need the license's SCIM feature (license.go).
-	if !s.featureAllowed(orgID, featureSCIM) {
-		return errFeature("SCIM provisioning")
-	}
 	if len(token) < scimMinTokenLength || len(token) > 512 {
 		return errf(http.StatusUnprocessableEntity, codeInvalidValue, "The SCIM token is too short")
 	}
@@ -835,11 +829,6 @@ func (c *scimCtx) change(id string, fn func(u *scimUser) error) (int, any, error
 		if err := c.checkTier(tx, u); err != nil {
 			return err
 		}
-		if !was && u.active {
-			if err := c.seatForEntry(tx, u.userName); err != nil {
-				return err
-			}
-		}
 		// The tier is applied when it changed, or the entry came back.
 		return c.save(tx, &u, u.active && (!was || tierKey(tierWas) != tierKey(u.storageTier)))
 	})
@@ -920,11 +909,6 @@ func (s *Server) scimCreateUser(c *scimCtx) (int, any, error) {
 		}
 		if err := c.checkTier(tx, u); err != nil {
 			return err
-		}
-		if u.active {
-			if err := c.seatForEntry(tx, u.userName); err != nil {
-				return err
-			}
 		}
 		_, err := tx.Exec(`INSERT INTO scim_users(id,org_id,user_name,external_id,given_name,family_name,display_name,title,storage_tier,enterprise,active,created,modified)
 			VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)`, u.id, c.orgID, u.userName, u.externalID, u.givenName, u.familyName, u.display,
@@ -1182,46 +1166,4 @@ func (s *Server) scimSchemas(c *scimCtx) (int, any, error) {
 		schema(scimDriveSchema, "DriveUser", "Drive settings of a user", []J{tier}),
 	}
 	return http.StatusOK, J{"schemas": []string{scimListSchema}, "totalResults": len(list), "startIndex": 1, "itemsPerPage": len(list), "Resources": list}, nil
-}
-
-// seatForEntry checks that the license (license.go) has a seat for an
-// active entry: one that is no member yet holds a seat from the moment it
-// is provisioned, so that its first single sign-on cannot fail for want of
-// one. Entries whose account exists hold the seat they had.
-func (c *scimCtx) seatForEntry(tx *sql.Tx, userName string) error {
-	l, ok := c.s.licenseOfFrom(tx, c.orgID)
-	if !ok {
-		return nil
-	}
-	if userID, _, err := c.account(tx, userName); err != nil || userID != "" {
-		return err
-	}
-	if l.State(c.s.now()) == license.ReadOnly {
-		return scimErr(http.StatusForbidden, "", errLicenseReadOnly.Message)
-	}
-	var pending int64
-	if err := tx.QueryRow(`SELECT COUNT(*) FROM scim_users s WHERE s.org_id=?1 AND s.active=1 AND s.user_name<>?2
-		AND NOT EXISTS (SELECT 1 FROM org_members m JOIN addresses a ON a.user_id=m.user_id WHERE m.org_id=?1 AND LOWER(a.email)=s.user_name)`,
-		c.orgID, userName).Scan(&pending); err != nil {
-		return err
-	}
-	var used, limit int64
-	var err error
-	if l.Org == serverScope {
-		used, err = serverSeatsUsed(tx)
-		limit = l.Seats
-	} else {
-		var p planInfo
-		if p, err = c.s.orgPlan(tx, c.orgID); err == nil {
-			used, err = orgSeatsUsed(tx, c.orgID)
-		}
-		limit = p.MaxMembers
-	}
-	if err != nil {
-		return err
-	}
-	if limit > 0 && used+pending >= limit {
-		return scimErr(http.StatusForbidden, "", errNoSeats.Message)
-	}
-	return nil
 }

@@ -40,9 +40,7 @@ The server needs these settings in `vaultdrive.env`, once.
 | `VAULTDRIVE_SMTP_*` | Invitations, the realm's "choose your password" emails, and alerts. Without SMTP, adding a person on a customer's sign-in domain is refused. |
 | `VAULTDRIVE_KEYCLOAK_URL`, `VAULTDRIVE_KEYCLOAK_CLIENT_ID`, `VAULTDRIVE_KEYCLOAK_CLIENT_SECRET` | A client in Keycloak's master realm, with client credentials and the `admin` role. Without all three, the panel offers no realms. Optional: `VAULTDRIVE_KEYCLOAK_PUBLIC_URL` and `VAULTDRIVE_KEYCLOAK_LOGIN_THEME`. |
 | `VAULTDRIVE_ADMIN_ADDR` | Turns the operator panel on, on its own listener. Keep it on loopback. |
-| `VAULTDRIVE_CHAT_ADMIN_URL`, `VAULTDRIVE_CHAT_ADMIN_TOKEN`, `VAULTDRIVE_CHAT_SERVER_NAME`, `VAULTDRIVE_CHAT_SECRET` | Conversations ([chat.md](../chat.md)). Drive creates each organization's space and `#general`. |
 | `VAULTDRIVE_METRICS_ADDR`, `VAULTDRIVE_ALERT_TOKEN`, `VAULTDRIVE_ALERT_EMAIL` | Monitoring and alert emails ([section 9](#9-monitoring)). |
-| `VAULTDRIVE_NEXTCLOUD_URL` (optional) | Pre-fills the "old drive" address for customers moving from Nextcloud ([nextcloud-migration.md](../nextcloud-migration.md)). |
 
 Two more things go in front of the server:
 

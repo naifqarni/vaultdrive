@@ -57,9 +57,6 @@ func init() {
 		return c.timed("delete file", func() error { return c.deleteFile(f.link) })
 	}}}}
 	scenarios["share"] = scenario{name: "share", mix: []op{{"share cycle", 1, (*client).shareCycle}}}
-	scenarios["chat"] = scenario{name: "chat", mix: []op{{"chat sign-in", 1, func(c *client) error {
-		return c.ok("POST", "/chat/v1/session", J{}, nil)
-	}}}}
 	scenarios["office"] = scenario{name: "office", prepare: prepareOffice, run: runOffice}
 	scenarios["active"] = activeScenario()
 }
@@ -69,7 +66,7 @@ func init() {
 // mean one hour over the sum of the rates). The web client polls the core
 // and volume event loops every 30 s while a tab is open; the rest is a
 // guess at a busy office worker: a folder opened every minute, a few
-// uploads and downloads an hour, a share and a chat sign-in now and then.
+// uploads and downloads an hour and a share now and then.
 func activeScenario() scenario {
 	perHour := []op{
 		{"poll core events", 120, webMix[0].do},
@@ -100,7 +97,6 @@ func activeScenario() scenario {
 			return c.downloadFile(f)
 		}},
 		{"share cycle", 1, (*client).shareCycle},
-		{"chat sign-in", 2, func(c *client) error { return c.ok("POST", "/chat/v1/session", J{}, nil) }},
 		{"sign in (SRP)", 1, (*client).signInOut},
 	}
 	sum := 0

@@ -1,6 +1,0 @@
-data/
-element/webroot/
-element/webroot.*
-element/*.tar.gz
-element/nginx.rendered.conf
-.env
