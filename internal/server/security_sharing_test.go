@@ -258,6 +258,33 @@ func TestAdminRoleRoutes(t *testing.T) {
 		}
 	}
 
+	// Routes that show an administrator more than a member, rather than
+	// refusing, show the extra only to a role that grants it, as the
+	// routes above do: here reading users, and managing them for shares
+	// whose holder is gone.
+	exec(`UPDATE organizations SET admin_device_approval=1 WHERE id=?`, orgID)
+	list := func(c *client, path, key string) []any {
+		t.Helper()
+		return c.ok("GET", path, nil)[key].([]any)
+	}
+	if p := list(bob, "/core/v4/members/devices/pending", "MemberAuthDevices"); len(p) == 0 {
+		t.Fatalf("pending devices for a User Admin: %v", p)
+	}
+	if p := list(dave, "/core/v4/members/devices/pending", "MemberAuthDevices"); len(p) != 0 {
+		t.Fatalf("pending devices for a Security Admin: %v", p)
+	}
+	if m := list(bob, "/core/v4/members", "Members"); len(m) < 4 {
+		t.Fatalf("members for a User Admin: %v", m)
+	}
+	if m := list(dave, "/core/v4/members", "Members"); len(m) != 1 || m[0].(J)["ID"] != "m-dave" {
+		t.Fatalf("members for a Security Admin: %v", m)
+	}
+	bob.ok("GET", "/core/v4/members/m-carol", nil)
+	dave.ok("GET", "/core/v4/members/m-dave", nil)
+	dave.refused("GET", "/core/v4/members/m-carol", nil, 422, 2501)
+	alice.ok("GET", "/drive/v2/organization/orphaned-shares", nil)
+	dave.refused("GET", "/drive/v2/organization/orphaned-shares", nil, 403, 2011)
+
 	// A User Admin manages plain members only: not the Owner's devices, nor
 	// another administrator's.
 	_, arm := lockedKey(t, "alice@example.test", []byte("pass"))

@@ -476,8 +476,15 @@ func (c *ctx) memberOf(memberID string, adminOnly bool) (orgMembership, memberRo
 	if memberID == "me" {
 		memberID = org.memberID
 	}
-	if !adminOnly && org.role != memberRoleAdmin && memberID != org.memberID {
-		return org, memberRow{}, errf(http.StatusUnprocessableEntity, codeNotExists, "Member not found")
+	if !adminOnly && memberID != org.memberID {
+		// Another member's details take the role that may read users.
+		ok, err := c.orgAdminMay(c.db(), org, "account.user.read")
+		if err != nil {
+			return org, memberRow{}, err
+		}
+		if !ok {
+			return org, memberRow{}, errf(http.StatusUnprocessableEntity, codeNotExists, "Member not found")
+		}
 	}
 	r, err := scanMember(c.db().QueryRow(`SELECT `+memberColumns+` FROM org_members m LEFT JOIN users u ON u.id=m.user_id
 		WHERE m.id=? AND m.org_id=?`, memberID, org.id))
@@ -501,7 +508,7 @@ func (c *ctx) manages(q querier, org orgMembership, memberID string, memberRole 
 	if memberRole != memberRoleAdmin || memberID == org.memberID {
 		return nil
 	}
-	owner, err := c.s.memberGrants(q, org.memberID, permOwner)
+	owner, err := memberGrants(q, org.memberID, permOwner)
 	if err != nil {
 		return err
 	}
@@ -654,7 +661,10 @@ func (s *Server) listOrgMembers(c *ctx) (J, error) {
 	}
 	withAddresses := q.Get("IncludeAddresses") == "1"
 	where, args := `m.org_id=?`, []any{org.id}
-	if org.role != memberRoleAdmin {
+	// Without the role that may read users, the list holds only the caller.
+	if ok, err := c.orgAdminMay(c.db(), org, "account.user.read"); err != nil {
+		return nil, err
+	} else if !ok {
 		where, args = `m.id=?`, []any{org.memberID}
 	}
 	var total int

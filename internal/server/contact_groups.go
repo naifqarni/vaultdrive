@@ -251,12 +251,20 @@ func manageGroup(q querier, userID, id string) (contactGroup, error) {
 		if g.OwnerID == userID {
 			return g, nil
 		}
-		var admin int
-		if err := q.QueryRow(`SELECT COUNT(*) FROM org_members me JOIN org_members o ON o.org_id=me.org_id
-			WHERE me.user_id=? AND me.role=2 AND me.state=1 AND o.user_id=?`, userID, g.OwnerID).Scan(&admin); err != nil {
+		// Another member's team takes an administrator of the same
+		// organization whose roles may change groups.
+		var adminID string
+		err := q.QueryRow(`SELECT me.id FROM org_members me JOIN org_members o ON o.org_id=me.org_id
+			WHERE me.user_id=? AND me.role=2 AND me.state=1 AND o.user_id=?`, userID, g.OwnerID).Scan(&adminID)
+		if errors.Is(err, sql.ErrNoRows) {
+			return contactGroup{}, errTeamReadOnly
+		}
+		if err != nil {
 			return contactGroup{}, err
 		}
-		if admin == 0 {
+		if ok, err := memberGrants(q, adminID, "account.group.update"); err != nil {
+			return contactGroup{}, err
+		} else if !ok {
 			return contactGroup{}, errTeamReadOnly
 		}
 		return g, nil
