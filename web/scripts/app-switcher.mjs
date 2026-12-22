@@ -10,9 +10,9 @@
 //     no Drive around it. Drive's Contacts side panel goes.
 //   - Calendar: the page that showed Calendar in a frame inside Drive (/cal) is gone; /cal, kept
 //     for old links and bookmarks, goes on to calendar.<domain>.
-//   - Docs: "New document" makes a Proton document in Drive's current folder and opens it in Docs,
-//     in a new tab (Proton's own flow). The office suite keeps "New spreadsheet" and
-//     "New presentation", and still opens .docx files; its "New document" goes so the menu has one.
+//   - Docs: the office suite's home, /docs in the Drive app (web/office/drive/VdDocsApp.tsx, copied
+//     by office.mjs), a page of its own like Contacts. Proton Docs is not in the switcher: new
+//     documents, spreadsheets and presentations are made in the office suite.
 //
 // Run after files-look.mjs and office.mjs (it uses and adjusts their files). Every app
 // that has Proton's switcher gets this one, so the script patches the shared packages and, when
@@ -155,6 +155,7 @@ if (!packagesOnly && existsSync(join(root, drive))) {
         "import TrashContainer from './TrashContainer';",
         `import TrashContainer from './TrashContainer';
 import { VdContactsApp } from '../vaultdrive/VdContactsApp';
+import { VdDocsApp } from '../vaultdrive/VdDocsApp';
 import { getAppHref } from '@proton/shared/lib/apps/helper';
 import { APPS } from '@proton/shared/lib/constants';
 import { useAvailableApps } from '@proton/account/availableApps/hooks';
@@ -186,6 +187,8 @@ const VdCalendarMoved = () => {
         `            <Routes>
                 <Route path="people/*" element={<VdContactsApp />} />
                 <Route path="u/:clientId/people/*" element={<VdContactsApp />} />
+                <Route path="docs/*" element={<VdDocsApp />} />
+                <Route path="u/:clientId/docs/*" element={<VdDocsApp />} />
                 <Route path="cal/*" element={<VdCalendarMoved />} />
                 <Route path="u/:clientId/cal/*" element={<VdCalendarMoved />} />
                 <Route
@@ -201,43 +204,6 @@ const VdCalendarMoved = () => {
                 />
             </Routes>`,
         'contacts page and old calendar links'
-    );
-
-    // "New document" makes a Proton document and opens Docs in a new tab, which the entry says
-    // with the usual "opens elsewhere" arrow. files-look.mjs hid it behind a test flag; spreadsheets
-    // (Proton Sheets) stay hidden.
-    const unhide = '\n    if (!vdProtonDocsCreation()) {\n        return null;\n    }';
-    for (const file of [
-        `${drive}/sections/sidebar/ActionMenu/ActionMenuButtons/CreateDocumentButton.tsx`,
-        `${drive}/sections/folders/buttons/CreateNewDocumentButton.tsx`,
-    ]) {
-        patch(file, unhide, '\n    // vaultdrive: "New document" opens Docs (web/scripts/app-switcher.mjs).', 'New document shown');
-    }
-    const createDoc = `${drive}/sections/sidebar/ActionMenu/ActionMenuButtons/CreateDocumentButton.tsx`;
-    patch(
-        createDoc,
-        "import { MimeProtonDoc } from '@proton/file-icons/icons/MimeProtonDoc';",
-        "import { MimeProtonDoc } from '@proton/file-icons/icons/MimeProtonDoc';\nimport { IcArrowOutSquare } from '@proton/icons/icons/IcArrowOutSquare';",
-        'new-tab arrow import'
-    );
-    patch(
-        createDoc,
-        `                }</span>
-            </span>
-        </DropdownMenuButton>`,
-        `                }</span>
-            </span>
-            <IcArrowOutSquare className="color-hint shrink-0" alt={c('vd:Apps').t\`Opens in Docs, in a new tab\`} />
-        </DropdownMenuButton>`,
-        'new-tab arrow'
-    );
-
-    // One "New document" in the menus: the office suite's (an empty .docx) goes.
-    patch(
-        `${drive}/containers/OfficeNewButtons.tsx`,
-        "    { kind: 'document', Icon: MimeDoc },\n",
-        "    // vaultdrive: no office \"New document\"; it opens Docs (web/scripts/app-switcher.mjs).\n",
-        "office's New document"
     );
 }
 

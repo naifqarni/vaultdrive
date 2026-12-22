@@ -36,6 +36,7 @@ func (s *Server) officeRoutes() {
 	}
 
 	s.handle("POST /drive/v2/volumes/{volumeID}/links/{linkID}/office/token", true, s.officeToken)
+	s.officeFileRoutes() // the Docs page's list, see office_files.go
 	// The connection is authenticated by the token alone, like the Docs relay.
 	s.routes = append(s.routes, "GET "+officeWSPath)
 	s.mux.HandleFunc("GET "+officeWSPath, s.officeConnect)

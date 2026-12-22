@@ -68,6 +68,7 @@ const MIME_TYPES = new Set([
     'application/vnd.oasis.opendocument.spreadsheet',
     'application/vnd.oasis.opendocument.text',
     'application/vnd.oasis.opendocument.presentation',
+    'application/rtf',
 ]);
 
 const extOf = (name?: string) => (name || '').split('.').pop()?.toLowerCase() || '';
@@ -117,3 +118,73 @@ export async function createOfficeFile(parentUid: string, kind: OfficeKind) {
     openInOffice(nodeUid);
     return nodeUid;
 }
+
+// Which of the three kinds a file is, by its type or else its extension (the Docs page's filters).
+const KIND_EXTS: Record<OfficeKind, string[]> = {
+    document: ['docx', 'doc', 'odt', 'rtf'],
+    spreadsheet: ['xlsx', 'xls', 'ods'],
+    presentation: ['pptx', 'ppt', 'odp'],
+};
+const KIND_MIMES: Record<string, OfficeKind> = {
+    [TEMPLATES.document.mimeType]: 'document',
+    [TEMPLATES.spreadsheet.mimeType]: 'spreadsheet',
+    [TEMPLATES.presentation.mimeType]: 'presentation',
+    'application/msword': 'document',
+    'application/vnd.oasis.opendocument.text': 'document',
+    'application/rtf': 'document',
+    'application/vnd.ms-excel': 'spreadsheet',
+    'application/vnd.oasis.opendocument.spreadsheet': 'spreadsheet',
+    'application/vnd.ms-powerpoint': 'presentation',
+    'application/vnd.oasis.opendocument.presentation': 'presentation',
+};
+export const officeKindOf = (mimeType?: string, name?: string): OfficeKind | undefined => {
+    const byMime = mimeType ? KIND_MIMES[mimeType] : undefined;
+    if (byMime) {
+        return byMime;
+    }
+    const ext = extOf(name);
+    return (Object.keys(KIND_EXTS) as OfficeKind[]).find((k) => KIND_EXTS[k].includes(ext));
+};
+
+// What the Docs page's upload accepts.
+export const OFFICE_UPLOAD_ACCEPT = VIEWABLE.map((e) => `.${e}`).join(',');
+
+const MIME_BY_EXT: Record<string, string> = {
+    docx: TEMPLATES.document.mimeType,
+    xlsx: TEMPLATES.spreadsheet.mimeType,
+    pptx: TEMPLATES.presentation.mimeType,
+    doc: 'application/msword',
+    xls: 'application/vnd.ms-excel',
+    ppt: 'application/vnd.ms-powerpoint',
+    odt: 'application/vnd.oasis.opendocument.text',
+    ods: 'application/vnd.oasis.opendocument.spreadsheet',
+    odp: 'application/vnd.oasis.opendocument.presentation',
+    rtf: 'application/rtf',
+};
+
+// Uploads office files into a folder, encrypted like any upload. Files of other types are skipped.
+// Returns the new files' uids.
+export async function uploadOfficeFiles(parentUid: string, files: File[]) {
+    const drive = getDrive();
+    const uids: string[] = [];
+    for (const file of files) {
+        const mimeType = MIME_BY_EXT[extOf(file.name)];
+        if (!mimeType) {
+            continue;
+        }
+        const name = await drive.getAvailableName(parentUid, file.name, NodeType.File);
+        const uploader = await drive.getFileUploader(parentUid, name, {
+            mediaType: mimeType,
+            expectedSize: file.size,
+            modificationTime: new Date(file.lastModified || Date.now()),
+        });
+        const controller = await uploader.uploadFromStream(file.stream(), []);
+        const { nodeUid } = await controller.completion();
+        uids.push(nodeUid);
+    }
+    return uids;
+}
+
+// Where the Docs page puts new and uploaded files: the top of My files, as CryptPad and Google
+// Docs do.
+export const myFilesRootUid = async () => (await getDrive().getMyFilesRootFolder()).uid;

@@ -150,7 +150,7 @@ export function OfficeContainer() {
 
     const close = useCallback(() => {
         const referer = new URLSearchParams(window.location.search).get('r');
-        if (referer && referer.startsWith('/')) {
+        if (referer && /^\/(?![/\\])/.test(referer)) {
             navigate(referer);
         } else {
             navigate('/');

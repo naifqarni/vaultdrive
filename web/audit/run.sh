@@ -42,6 +42,7 @@ git -C "$cache" checkout -q -f "$WEBCLIENTS_COMMIT"
 git -C "$cache" clean -q -fdx
 
 node "$repo/e2e/scripts/prune-internal-deps.mjs" "$cache" >/dev/null
+node "$repo/e2e/scripts/patched-deps.mjs" "$cache" >/dev/null
 if [ "$part" = drive ]; then
     node "$repo/e2e/scripts/replace-unpublished-deps.mjs" "$cache" >/dev/null
 else
