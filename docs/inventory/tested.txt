@@ -332,6 +332,7 @@ GET /drive/v2/devices
 GET /drive/v2/favorites
 GET /drive/v2/migration/nextcloud
 GET /drive/v2/migration/nextcloud/file
+GET /drive/v2/office/files
 GET /drive/v2/office/ws
 GET /drive/v2/onboarding
 GET /drive/v2/onboarding/fresh-account

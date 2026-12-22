@@ -2,15 +2,16 @@
  * Separate apps on one account (web/scripts/app-switcher.mjs): Drive, Docs, Chat, Calendar and
  * Contacts are reached from the app switcher in the top bar, not from tabs inside Drive.
  *
- *   - The switcher lists the five apps. Drive (this app) and Contacts (a page of the Drive app)
- *     open in this tab; Docs, Calendar and Chat in a new one, each at its own host. Chat's address
+ *   - The switcher lists the five apps. Drive (this app), Docs and Contacts (pages of the Drive
+ *     app) open in this tab; Calendar and Chat in a new one, each at its own host. Chat's address
  *     is the server's (VAULTDRIVE_CHAT_URL), and its entry is a plain link out (noopener).
  *   - Contacts is a page of its own at /people, with no Drive around it, where a contact is added.
  *   - Drive's old Calendar page (/cal) goes on to the Calendar app.
- *   - "New document" makes a Proton document and opens Docs in a new tab.
+ *   - Drive's "New" menu makes office files only: no Proton document (the Docs page itself is
+ *     checked in docs-home.spec.ts).
  *
  * Starts at http://localhost:<port>, like docs-flows: the apps find each other by host name
- * (docs.localhost, calendar.localhost), which serve-client.mjs serves. The server runs with a chat
+ * (calendar.localhost, account.localhost), which serve-client.mjs serves. The server runs with a chat
  * address (ci-run.sh, scenario app-switcher). Calendar's own switcher is checked in calendar.spec.ts.
  */
 import { type BrowserContext, type Page, expect, test } from '@playwright/test';
@@ -62,10 +63,7 @@ test('the switcher lists the apps, each at its own address', async () => {
     await expect(drive).toHaveAttribute('target', '_self');
     expect(new URL((await drive.getAttribute('href'))!).host).toBe(`localhost:${port}`);
 
-    for (const [app, host] of [
-        ['docs', `docs.localhost:${port}`],
-        ['calendar', `calendar.localhost:${port}`],
-    ]) {
+    for (const [app, host] of [['calendar', `calendar.localhost:${port}`]]) {
         const link = entry(app);
         expect(new URL((await link.getAttribute('href'))!).host, app).toBe(host);
         await expect(link).toHaveAttribute('target', '_blank');
@@ -76,6 +74,12 @@ test('the switcher lists the apps, each at its own address', async () => {
     const contacts = entry('contacts');
     expect(new URL((await contacts.getAttribute('href'))!).pathname).toMatch(/^(\/u\/\d+)?\/people$/);
     await expect(contacts).toHaveAttribute('target', '_self');
+    // Docs is the office suite's home in this app, not Proton Docs at docs.<domain>.
+    const docs = entry('docs');
+    const docsURL = new URL((await docs.getAttribute('href'))!);
+    expect(docsURL.host).toBe(`localhost:${port}`);
+    expect(docsURL.pathname).toMatch(/^(\/u\/\d+)?\/docs$/);
+    await expect(docs).toHaveAttribute('target', '_self');
 
     // Chat: the server's chat address, a plain link out; Drive frames no chat.
     if (chatOrigin) {
@@ -135,18 +139,14 @@ test("Drive's old Calendar page goes on to the Calendar app", async () => {
     await expect(page).toHaveURL(/\/folder\//, { timeout: 60_000 });
 });
 
-test('"New document" opens Docs in a new tab', async () => {
-    test.skip(process.env.E2E_DOCS !== '1', 'set E2E_DOCS=1 (needs the Docs build)');
+test('"New" makes office files, not Proton documents', async () => {
     await page.getByRole('button', { name: /^New/ }).first().click();
-    const item = page.getByTestId('dropdown-create-document');
-    await expect(item).toBeVisible();
+    for (const kind of ['document', 'spreadsheet', 'presentation']) {
+        await expect(page.getByTestId(`dropdown-office-new-${kind}`)).toBeVisible();
+    }
+    await expect(page.getByTestId('dropdown-create-document')).toHaveCount(0);
     await page.screenshot({ path: `${shots}/3-new-menu.png` });
-    // The office suite's own "New document" is gone, so the menu has one.
-    await expect(page.getByTestId('dropdown-office-new-document')).toHaveCount(0);
-    await expect(page.getByTestId('dropdown-office-new-spreadsheet')).toBeVisible();
-    const [docs] = await Promise.all([context.waitForEvent('page'), item.click()]);
-    await docs.waitForURL((url) => url.hostname.startsWith('docs.'), { timeout: 60_000 });
-    await docs.close();
+    await page.keyboard.press('Escape');
 });
 
 test('no page errors', () => {

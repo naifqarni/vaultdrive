@@ -42,7 +42,7 @@ Each client's route list is a `docs/inventory/<client>-api.txt` file. Routes are
 
 | Kind | Routes | Contract-tested | Refused on purpose |
 |---|---:|---:|---:|
-| Extensions on the client API (chat, activity, favorites, SCIM, SSO, ...) | 160 | 159 (99%) | 1 |
+| Extensions on the client API (chat, activity, favorites, SCIM, SSO, ...) | 161 | 160 (99%) | 1 |
 | Operator console API (admin port) | 62 | 62 (100%) | 0 |
 
 ## All routes
@@ -772,6 +772,7 @@ Routes the server implements that no client inventory lists.
 | `POST /drive/v2/migration/nextcloud/shares` | yes | – |
 | `GET /drive/v2/migration/nextcloud` | yes | – |
 | `PUT /drive/v2/migration/nextcloud` | yes | – |
+| `GET /drive/v2/office/files` | yes | – |
 | `GET /drive/v2/office/ws` | yes | – |
 | `GET /drive/v2/organization/orphaned-shares` | yes | – |
 | `GET /drive/v2/organization/watermark` | yes | – |

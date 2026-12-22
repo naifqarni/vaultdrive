@@ -6,7 +6,9 @@
 //   - one page and route, /office/:volumeId/:linkId (web/office/drive/OfficeContainer.tsx);
 //   - opening an office file from a folder, Shared with me, Shared by me or search goes there
 //     instead of the previewer;
-//   - the sidebar's "New" menu and a folder's right-click menu get the three "New" entries.
+//   - the sidebar's "New" menu and a folder's right-click menu get the three "New" entries;
+//   - the Docs page, /docs (web/office/drive/VdDocsApp.tsx): new files, uploads and every office
+//     file the person has, reached from the app switcher (its route: web/scripts/app-switcher.mjs).
 //
 // The editor's own files are installed next to the built app by web/office/install.sh.
 //
@@ -14,7 +16,7 @@
 //
 // Like the other patch scripts, a patch whose upstream code moved is skipped with a warning.
 import { createHash } from 'node:crypto';
-import { copyFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -69,6 +71,11 @@ writeFileSync(
     readFileSync(join(src, 'officeFiles.ts'), 'utf8').replace('@OFFICE_EDITOR_VERSION@', editorVersion)
 );
 copyFileSync(join(src, 'OfficeNewButtons.tsx'), join(app, 'containers/OfficeNewButtons.tsx'));
+// The Docs page (/docs), the office suite's home; web/scripts/app-switcher.mjs adds its route.
+mkdirSync(join(app, 'vaultdrive'), { recursive: true });
+for (const name of ['VdDocsApp.tsx', 'VdDocsApp.scss']) {
+    copyFileSync(join(src, name), join(app, 'vaultdrive', name));
+}
 
 // The page.
 addImport('containers/MainContainer.tsx', "import OfficeContainer from './OfficeContainer';");
@@ -120,6 +127,25 @@ open(
     'item.mediaType',
     "('name' in item ? String(item.name) : '')",
     '            '
+);
+
+// No "Open in Docs" for .docx, .md, .odt and the like: that converts the file into a Proton
+// document. Such files open in the office editor instead; Proton documents that already exist
+// still open as before.
+patch(
+    'utils/docs/openInDocs.ts',
+    '    if (\n        !openInDocsType ||',
+    '    if (\n        !openInDocsType ||\n        // vaultdrive: no converting into Proton Docs (web/scripts/office.mjs).\n        !openInDocsType.isNative ||',
+    'no "Open in Docs" conversion'
+);
+
+// Proton documents made before Docs became the office suite: the app that opens them is no longer
+// shipped, so opening one goes to the Docs page, which says so (VdDocsApp.tsx, ?old-doc=1).
+patch(
+    'utils/docs/openInDocs.ts',
+    '    if (isNative) {\n        await openDocument({ uid, type, openBehavior });',
+    "    if (isNative) {\n        // vaultdrive: Proton Docs is no longer shipped (web/scripts/office.mjs).\n        const prefix = window.location.pathname.match(/^\\/u\\/\\d+/)?.[0] ?? '';\n        window.location.assign(`${prefix}/docs?old-doc=1`);\n        void openDocument;\n        return;",
+    'old Proton documents'
 );
 
 // "New" entries.

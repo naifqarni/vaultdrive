@@ -16741,6 +16741,86 @@
 "Opens in Docs, in a new tab": [
 "يُفتح في المستندات، في علامة تبويب جديدة"
 ]
+},
+"vd:Docs": {
+"Document": [
+"مستند"
+],
+"Spreadsheet": [
+"جدول بيانات"
+],
+"Presentation": [
+"عرض تقديمي"
+],
+"Blank document": [
+"مستند فارغ"
+],
+"Blank spreadsheet": [
+"جدول بيانات فارغ"
+],
+"Blank presentation": [
+"عرض تقديمي فارغ"
+],
+"All": [
+"الكل"
+],
+"Documents": [
+"المستندات"
+],
+"Spreadsheets": [
+"جداول البيانات"
+],
+"Presentations": [
+"العروض التقديمية"
+],
+"Show in folder": [
+"إظهار في المجلد"
+],
+"Type": [
+"النوع"
+],
+"Search documents": [
+"البحث في المستندات"
+],
+"Start a new file": [
+"ابدأ ملفًا جديدًا"
+],
+"Upload a file": [
+"رفع ملف"
+],
+"Your files": [
+"ملفاتك"
+],
+"View": [
+"العرض"
+],
+"Grid": [
+"شبكة"
+],
+"List": [
+"قائمة"
+],
+"No documents yet": [
+"لا توجد مستندات بعد"
+],
+"Start a blank file above, or upload a Word, Excel or PowerPoint file. Everything is end-to-end encrypted.": [
+"ابدأ ملفًا فارغًا من الأعلى، أو ارفع ملف Word أو Excel أو PowerPoint. كل شيء مشفّر من طرف إلى طرف."
+],
+"Nothing matches": [
+"لا توجد نتائج مطابقة"
+],
+"Try another name or filter.": [
+"جرّب اسمًا أو تصفية أخرى."
+],
+"Only documents, spreadsheets and presentations can be added here.": [
+"يمكن إضافة المستندات وجداول البيانات والعروض التقديمية فقط هنا."
+],
+"The upload failed.": [
+"تعذّر الرفع."
+],
+"That file was made in the previous Docs editor, which is no longer available, so it can't be opened here. It is still in your Drive, unchanged. New documents, spreadsheets and presentations are made below.": [
+"أُنشئ هذا الملف في محرر المستندات السابق، الذي لم يعد متاحًا، لذا لا يمكن فتحه هنا. لا يزال الملف في Drive دون تغيير. تُنشأ المستندات وجداول البيانات والعروض التقديمية الجديدة أدناه."
+]
 }
 },
 "headers": {

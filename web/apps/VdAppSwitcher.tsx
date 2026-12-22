@@ -4,11 +4,12 @@
 // them. The current app opens in the same tab, the others in a new one, as in Proton's own
 // switcher, which this replaces (web/scripts/app-switcher.mjs).
 //
-// Every address comes from the app's own host (getAppHref: drive.<domain>, docs.<domain>,
-// calendar.<domain>) or from the server's configuration (chat, GET /chat/v1/config), never from
-// anything a page or a link supplies. Docs and Calendar are listed only when the server says it
-// has them (GET /core/v4/users/apps, as for Proton's switcher), so a server without them never
-// links to hosts next to its own that may belong to someone else.
+// Every address comes from the app's own host (getAppHref: drive.<domain>, calendar.<domain>)
+// or from the server's configuration (chat, GET /chat/v1/config), never from anything a page or
+// a link supplies. Docs is the office suite's home, a page of the Drive app (/docs), so it is
+// always there. Calendar is listed only when the server says it has it (GET /core/v4/users/apps,
+// as for Proton's switcher), so a server without it never links to a host next to its own that
+// may belong to someone else.
 import { c } from 'ttag';
 
 import { useAvailableApps } from '@proton/account/availableApps/hooks';
@@ -31,6 +32,12 @@ import './VdAppSwitcher.scss';
 export const VD_CONTACTS_PATH = '/people';
 
 const isContactsPath = (pathname: string) => /^(\/u\/\d+)?\/people(\/|$)/.test(pathname);
+
+/** Docs, the office suite's home: a page of the Drive app (web/office/drive/VdDocsApp.tsx). */
+export const VD_DOCS_PATH = '/docs';
+
+// The Docs page, and the office editor it opens files in.
+const isDocsPath = (pathname: string) => /^(\/u\/\d+)?\/(docs|office)(\/|$)/.test(pathname);
 
 const DOTS = (
     <svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor" aria-hidden="true" focusable="false">
@@ -67,6 +74,7 @@ const VdAppSwitcherBody = ({ title, chatOrigin }: { title: string; chatOrigin: s
     // the address bar rather than from a router hook.
     const inDrive = APP_NAME === APPS.PROTONDRIVE;
     const inContacts = inDrive && isContactsPath(window.location.pathname);
+    const inDocs = inDrive && isDocsPath(window.location.pathname);
     // A page of this app is linked on this very host (Drive may be served on a host of its own,
     // such as localhost or an organization's domain, not only at drive.<domain>).
     const driveHref = (path: string) =>
@@ -78,13 +86,13 @@ const VdAppSwitcherBody = ({ title, chatOrigin }: { title: string; chatOrigin: s
             app: 'drive',
             title: c('vd:Apps').t`Drive`,
             href: driveHref('/'),
-            current: inDrive && !inContacts,
+            current: inDrive && !inContacts && !inDocs,
         },
-        served.includes(APPS.PROTONDOCS) && {
+        {
             app: 'docs',
             title: c('vd:Apps').t`Docs`,
-            href: getAppHref('/', APPS.PROTONDOCS, localID),
-            current: APP_NAME === APPS.PROTONDOCS || APP_NAME === APPS.PROTONDOCSEDITOR,
+            href: driveHref(VD_DOCS_PATH),
+            current: inDocs,
         },
         ...(chatOrigin
             ? [{ app: 'chat' as const, title: c('vd:Apps').t`Chat`, href: `${chatOrigin}/`, current: false }]
