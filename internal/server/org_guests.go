@@ -353,3 +353,26 @@ func (s *Server) removeGuest(c *ctx) (J, error) {
 	}
 	return J{}, nil
 }
+
+// Where refuseGuestWrite looks for the guest: a pending invitation or a
+// member of the share.
+const (
+	guestInvitation = `SELECT COUNT(*) FROM invitations i JOIN users u ON u.id=i.invitee_user_id
+		WHERE i.id=? AND i.share_id=? AND u.guest_of<>''`
+	guestMember = `SELECT COUNT(*) FROM members m JOIN users u ON u.id=m.user_id
+		WHERE m.id=? AND m.share_id=? AND u.guest_of<>''`
+)
+
+// refuseGuestWrite refuses permissions other than viewing for the
+// invitation or member id of shareID when it is a guest: a guest only ever
+// views, as inviteUser makes sure too.
+func refuseGuestWrite(q querier, which, id, shareID string, perms int) error {
+	var guest int
+	if err := q.QueryRow(which, id, shareID).Scan(&guest); err != nil {
+		return err
+	}
+	if guest > 0 && perms != permRead {
+		return errGuestReadOnly
+	}
+	return nil
+}

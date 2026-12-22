@@ -318,32 +318,8 @@ func (s *Server) authLogin(c *ctx) (J, error) {
 	if ok, err := s.mayUseHost(c.r, sess.user); err != nil || !ok {
 		return fail()
 	}
-	// authInfo skips the single sign-on check for a re-authentication
-	// challenge, so check again here: a password must never start a new
-	// session for a member whose organization requires single sign-on,
-	// however the challenge was obtained.
-	if refused, err := s.passwordRefusedBySSO(s.st.DB, sess.user); err != nil {
-		return nil, err
-	} else if refused {
-		return nil, errf(http.StatusUnprocessableEntity, codeNotAllowed,
-			"Your organization requires single sign-on. Enter your email address and sign in through your organization")
-	}
-	// A member locked out under their organization's two-factor
-	// requirement gets no session (org_2fa_enforce.go).
-	if kind, err := s.twoFactorLimit(c.Context(), "", sess.user, s.twoFactorPolicyOf(c.Context(), sess.user)); err != nil {
-		return nil, err
-	} else if kind == limitTwoFactorLocked {
-		s.succeededAll(limits)
-		s.auditFailure(c, sess.user, "auth.login_two_factor_locked")
-		return nil, errf(http.StatusUnprocessableEntity, codeNotAllowed, twoFactorLockedText)
-	}
-	// The password step is refused outside the organization's allowed
-	// networks too, not only the requests after it (org_networks.go).
-	var tenant string
-	if err := s.st.DB.QueryRowContext(c.Context(), `SELECT tenant_id FROM users WHERE id=?`, sess.user).Scan(&tenant); err != nil {
-		return nil, err
-	}
-	if err := s.checkNetwork(c.r, sess.user, tenant); err != nil {
+	// The organization's rules for a password sign-in (org_policy.go).
+	if err := s.orgPasswordSignInRules(c, sess.user, limits); err != nil {
 		return nil, err
 	}
 	s.succeededAll(limits)
