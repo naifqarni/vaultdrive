@@ -1,9 +1,6 @@
 {
     "$comment": "Read by web/audit/audit.mjs; see docs/releasing.md (Vulnerability scanning). buildOnly: workspace packages that run only on the build machine (webpack, translation extraction), so advisories reached only through them are not in what the image serves. accepted: advisories judged not to affect vaultdrive, each with the reason and a date after which it fails again and must be looked at anew (at most 90 days out).",
-    "buildOnly": [
-        "@proton/pack",
-        "@proton/i18n"
-    ],
+    "buildOnly": ["@proton/pack", "@proton/i18n"],
     "accepted": [
         {
             "id": "GHSA-x8j4-g9rr-8j87",
@@ -16,12 +13,6 @@
             "package": "dompurify (Docs: @proton/app-context, @proton/recovery-kit)",
             "reason": "The bypass needs the SAFE_FOR_TEMPLATES option, which neither WebClients commit in e2e/*.lock uses (git grep SAFE_FOR_TEMPLATES finds nothing).",
             "expires": "2027-03-11"
-        },
-        {
-            "id": "GHSA-mc5p-3gj7-h877",
-            "package": "es-toolkit (Calendar, via @proton/meet > @excalidraw/excalidraw > mermaid)",
-            "reason": "The injection is in es-toolkit/compat's template(). Nothing in the pinned WebClients commit calls it: mermaid 11.17.2 imports only clone, isEmpty, memoize and merge from es-toolkit/compat, and no other workspace imports es-toolkit (git grep). Drive's build contains no mermaid at all. Fixed in es-toolkit 1.53.1; goes away when e2e/webclients.lock moves to a WebClients commit that resolves it.",
-            "expires": "2027-03-22"
         }
     ]
 }

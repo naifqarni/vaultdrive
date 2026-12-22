@@ -45,6 +45,8 @@ git -C "$src" checkout -q -- applications packages
 # prune-internal-deps.mjs explains why. Nothing in the Drive app uses them.
 git -C "$src" checkout -q -- pnpm-lock.yaml pnpm-workspace.yaml .npmrc applications/drive/package.json
 node "$here/scripts/prune-internal-deps.mjs" "$src"
+# Transitive dependencies moved to releases that fix an advisory (patched-deps.mjs).
+node "$here/scripts/patched-deps.mjs" "$src"
 if [ -n "${BRAND_DOMAIN:-}" ]; then
     node "$here/scripts/brand.mjs" "$src"
     # A branded build is a deployment: take out Proton's other products, plans and support links.
