@@ -61,7 +61,7 @@ jobs:
           caddy:2 caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
       - name: Log in to ghcr.io
-        if: github.event_name != 'pull_request'
+        # Pull requests log in only to read the build cache; they never push (below).
         uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           registry: ghcr.io
@@ -75,12 +75,13 @@ jobs:
           context: .
           file: web/Dockerfile
           load: true
-          # Every stage goes into the GitHub Actions cache (mode=max), above all drive-deps:
-          # Proton's code and packages, which only e2e/webclients.lock and the few files
-          # web/build-deps.sh reads change. A build after a change to our patches starts from it.
-          # Pull requests and other branches read main's cache too.
-          cache-from: type=gha,scope=vaultdrive-web
-          cache-to: type=gha,scope=vaultdrive-web,mode=max
+          # Every stage goes into a build cache (mode=max), above all drive-deps: Proton's code
+          # and packages, which only e2e/webclients.lock and the few files web/build-deps.sh
+          # reads change, so a build after a change to our patches starts from it. The cache is
+          # an image in ghcr.io that only this job on main writes; pull requests read it. Not the
+          # GitHub Actions cache: every job that runs on main could write main's entries there.
+          cache-from: type=registry,ref=${{ steps.name.outputs.image }}:buildcache
+          cache-to: ${{ github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && format('type=registry,ref={0}:buildcache,mode=max', steps.name.outputs.image) || '' }}
           tags: |
             ${{ steps.name.outputs.image }}:latest
             ${{ steps.name.outputs.image }}:${{ github.sha }}
