@@ -286,11 +286,10 @@ build_docs() {
 
 case "$part" in
     drive) build_drive ;;
+    # Proton Docs is no longer shipped (web/office/README.md); build_docs stays for the e2e rig
+    # until its Docs flows go.
     docs) build_docs ;;
-    all)
-        build_drive
-        build_docs
-        ;;
+    all) build_drive ;;
     *)
         echo "web/build.sh: unknown part '$part' (want drive, docs or all)" >&2
         exit 2
