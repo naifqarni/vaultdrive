@@ -13,6 +13,7 @@ on:
       - e2e/webclients.lock
       - e2e/scripts/prune-internal-deps.mjs
       - e2e/scripts/replace-unpublished-deps.mjs
+      - e2e/scripts/patched-deps.mjs
       - e2e/packages/**
       - .github/workflows/web.yml
   push:
@@ -23,6 +24,7 @@ on:
       - e2e/webclients.lock
       - e2e/scripts/prune-internal-deps.mjs
       - e2e/scripts/replace-unpublished-deps.mjs
+      - e2e/scripts/patched-deps.mjs
       - e2e/packages/**
       - .github/workflows/web.yml
   workflow_dispatch:

@@ -48,7 +48,7 @@ go_shards() {
 		calendar_collab) add_shards account apps ;;
 		calendar* | notify) add_shards apps ;;
 		docs* | documents) add_shards apps photos-office ;;
-		photos | office) add_shards photos-office ;;
+		photos | office | office_files) add_shards photos-office ;;
 		sharing* | share_* | contact_groups | public | web_shared) add_shards sharing ;;
 		watermark | mail_* | activity_mail | public_email | org_links_mail) add_shards watermark-mail ;;
 		files | drive | linkbatch | gc | retention | bookmarks | diskspace_* | storage_tiers | scope | limits | fieldlimits | mirror_sync) add_shards files ;;

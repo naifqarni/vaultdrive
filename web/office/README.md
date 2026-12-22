@@ -41,8 +41,20 @@ relay's encrypted messages (below).
 - New files: "New spreadsheet", "New document" and "New presentation" in the sidebar's "New"
   menu and a folder's right-click menu upload an empty file from `templates/` (made with
   ONLYOFFICE itself) and open it.
-- Proton Sheets stays switched off (`DocsSheetsDisabled`, see docs/inventory/docs.md): its
-  editor is not open source. Proton Docs is unchanged.
+- Docs, the office suite's home (`/docs` in the Drive app, `drive/VdDocsApp.tsx`), is what
+  "Docs" in the app switcher opens. It follows CryptPad's office home: one click starts a blank
+  document, spreadsheet or presentation; "Upload a file" adds .docx, .xlsx, .pptx and the older
+  formats; below, every office file the person has (their own, and shared ones they opened),
+  newest first, with filters by kind, search by name, grid or list, and "Show in folder". The
+  server lists ids only (`GET /drive/v2/office/files`, `internal/server/office_files.go`); names
+  are decrypted in the browser. New and uploaded files go to the top of My files, as in CryptPad
+  and Google Docs. The page follows CryptPad's design; no CryptPad code was needed for it (its
+  drive is jQuery, ours React), so it adds nothing under CryptPad's license beyond the editor
+  files listed in LICENSE.md.
+- Proton Docs is out of the interface: not in the app switcher, no "New document" for it in
+  Drive, and no "Open in Docs" for .docx and the like (which converted them into Proton
+  documents); those open here. Proton Sheets stays switched off (`DocsSheetsDisabled`, see
+  docs/inventory/docs.md): its editor is not open source.
 
 ## Files
 
@@ -53,6 +65,7 @@ relay's encrypted messages (below).
 | `drive/OfficeContainer.tsx` | the Drive page: download, decrypt, upload |
 | `drive/officeFiles.ts` | which files open here, and creating new ones |
 | `drive/OfficeNewButtons.tsx` | the "New" entries |
+| `drive/VdDocsApp.tsx`, `.scss` | the Docs page, `/docs` |
 | `templates/` | the empty files new ones start from |
 | `install.sh` | downloads the editor and x2t at pinned versions and checksums into a built app |
 
