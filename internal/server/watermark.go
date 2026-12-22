@@ -549,3 +549,10 @@ func (s *Server) watermarkRoutes() {
 	s.handle("GET /drive/urls/{token}/watermark", false, s.publicWatermark)
 	s.handle("POST /drive/urls/{token}/watermark/events", false, s.publicWatermarkEvent)
 }
+
+// deleteShareWatermarks removes the watermark policies of the shares of
+// linkID that are about to be deleted (all but a volume's root share).
+func deleteShareWatermarks(tx *sql.Tx, volumeID, linkID string) error {
+	_, err := tx.Exec(`DELETE FROM watermark_policies WHERE scope='share' AND scope_id IN (SELECT id FROM shares WHERE volume_id=? AND link_id=? AND type<>1)`, volumeID, linkID)
+	return err
+}

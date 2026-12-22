@@ -10,8 +10,10 @@ The areas fall into two groups: what the Proton clients call (the API they
 were written against) and what vaultdrive adds on top (organizations and the
 operator's tools). Code in the first group should read like the API it
 serves. Rules an organization sets belong in the second group, and the first
-calls them through a named check (`checkNetwork`, `checkSessionPolicy`,
-`checkLinkCap` and the like) rather than writing them inline.
+calls them through a named check rather than writing them inline.
+`org_policy.go` lists every such point (sign-in, each signed-in request,
+sharing, deleting for good) and the check it calls; a new organization rule
+in a Proton handler goes there too.
 
 ## The Proton API
 

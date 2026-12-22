@@ -180,12 +180,15 @@ func deleteSharesOf(tx *sql.Tx, volumeID, linkID string) error {
 	if err := notifyInvitees(tx, `s.volume_id=? AND s.link_id=? AND s.type<>1`, volumeID, linkID); err != nil {
 		return err
 	}
+	// The share's organization rules go with it (watermark.go).
+	if err := deleteShareWatermarks(tx, volumeID, linkID); err != nil {
+		return err
+	}
 	for _, q := range []string{
 		`DELETE FROM share_urls WHERE share_id IN (SELECT id FROM shares WHERE volume_id=? AND link_id=? AND type<>1)`,
 		`DELETE FROM members WHERE share_id IN (SELECT id FROM shares WHERE volume_id=? AND link_id=? AND type<>1)`,
 		`DELETE FROM invitations WHERE share_id IN (SELECT id FROM shares WHERE volume_id=? AND link_id=? AND type<>1)`,
 		`DELETE FROM external_invitations WHERE share_id IN (SELECT id FROM shares WHERE volume_id=? AND link_id=? AND type<>1)`,
-		`DELETE FROM watermark_policies WHERE scope='share' AND scope_id IN (SELECT id FROM shares WHERE volume_id=? AND link_id=? AND type<>1)`,
 		`DELETE FROM shares WHERE volume_id=? AND link_id=? AND type<>1`,
 	} {
 		if _, err := tx.Exec(q, volumeID, linkID); err != nil {
@@ -494,15 +497,9 @@ func (s *Server) updateInvitation(c *ctx) (J, error) {
 	if err := sh.mayGrant(current); err != nil {
 		return nil, err
 	}
-	// A guest only ever views (org_guests.go), as inviteUser and updateMember
-	// make sure too.
-	var guest int
-	if err := c.db().QueryRow(`SELECT COUNT(*) FROM invitations i JOIN users u ON u.id=i.invitee_user_id
-		WHERE i.id=? AND i.share_id=? AND u.guest_of<>''`, c.r.PathValue("invitationID"), sh.ID).Scan(&guest); err != nil {
+	// A guest only ever views (org_guests.go).
+	if err := refuseGuestWrite(c.db(), guestInvitation, c.r.PathValue("invitationID"), sh.ID, req.Permissions); err != nil {
 		return nil, err
-	}
-	if guest > 0 && req.Permissions != permRead {
-		return nil, errGuestReadOnly
 	}
 	return J{}, changed(c.db().Exec(`UPDATE invitations SET permissions=? WHERE id=? AND share_id=?`, req.Permissions, c.r.PathValue("invitationID"), sh.ID))
 }
@@ -594,13 +591,8 @@ func (s *Server) updateMember(c *ctx) (J, error) {
 		if err := sh.mayManageMember(tx, c.userID, c.r.PathValue("memberID")); err != nil {
 			return err
 		}
-		var guest int
-		if err := tx.QueryRow(`SELECT COUNT(*) FROM members m JOIN users u ON u.id=m.user_id WHERE m.id=? AND m.share_id=? AND u.guest_of<>''`,
-			c.r.PathValue("memberID"), sh.ID).Scan(&guest); err != nil {
+		if err := refuseGuestWrite(tx, guestMember, c.r.PathValue("memberID"), sh.ID, req.Permissions); err != nil {
 			return err
-		}
-		if guest > 0 && req.Permissions != permRead {
-			return errGuestReadOnly
 		}
 		if err := changed(tx.Exec(`UPDATE members SET permissions=? WHERE id=? AND share_id=?`, req.Permissions, c.r.PathValue("memberID"), sh.ID)); err != nil {
 			return err
