@@ -863,8 +863,6 @@ func (s *Server) authAsMember(c *ctx) (J, error) {
 	}
 	// by_admin marks the session as the admin's, not the member's own, for
 	// good: it is never cleared and every fork of it carries it (pullFork).
-	// What stays the member's alone, such as their chat recovery key
-	// (chat.go), refuses it.
 	if _, err := c.db().Exec(`UPDATE session_info SET parent_uid=?, by_admin=1 WHERE uid=?`, c.uid, uid); err != nil {
 		return nil, err
 	}

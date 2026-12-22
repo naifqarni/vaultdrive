@@ -36,8 +36,7 @@ import (
 //
 // Drive stays the enforcer, as Google Workspace, Dropbox and Box do:
 //
-//   - every tier is checked against the organization's storage and the
-//     license before it is given out, and a change that does not fit is
+//   - every tier is checked against the organization's storage before it is given out, and a change that does not fit is
 //     refused whole;
 //   - lowering a tier never deletes anything. A member over their new
 //     storage keeps every file and can read, download, move and delete
@@ -281,7 +280,7 @@ func (s *Server) applyMemberTier(tx *sql.Tx, orgID, memberID string, actor audit
 }
 
 // checkTierGrowth checks, after tier changes that added growth bytes in
-// all, that the organization and the license still have room. A change
+// all, that the organization still has room. A change
 // that only takes storage away always fits, even in an organization that is
 // over its storage already.
 func (s *Server) checkTierGrowth(tx *sql.Tx, orgID string, growth int64) error {

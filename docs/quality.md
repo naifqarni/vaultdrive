@@ -41,7 +41,6 @@ everything.
 | Lint, race detector, statement coverage, one database connection, load test, govulncheck | Go code changed (`*.go`, `go.mod`, `internal/`, `cmd/`, `tools/`, `Makefile`, or any path no rule names) |
 | Postgres and S3 backends, upgrade from the previous release | The storage layer changed (`internal/store`, `internal/blobstore`, `internal/backup`, `tools/upgradetest`) |
 | Against a real Keycloak | `internal/keycloak`, the server's Keycloak and realm files, or `e2e/scripts/keycloak-setup.sh` |
-| On-premises installer and Helm chart | `deploy/onprem`, `deploy/helm`, `web/Caddyfile`, `Dockerfile` |
 | Monitoring config | `deploy/monitoring` |
 | Node tests | `web/`, `sdk/`, `e2e/packages/` |
 | Browser tests (`e2e.yml`) | Only the shards (`.github/ci/e2e-shards.json`) the change can affect: "drive", the smoke test, for any server change, plus the shards for the areas it touches (for example `org_*.go` runs "organizations", `web/office/` runs "photos-office", an edited spec runs its own shard). A change to `go.mod`, the storage layer, the rig or shared web code runs them all. A test-only Go change runs none |

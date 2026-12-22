@@ -59,12 +59,6 @@ type Config struct {
 	PublicURL string // external base URL; derived from each request when empty
 	Logger    *slog.Logger
 
-	// NextcloudURL is the Nextcloud server people move their files from by
-	// default (nextcloud.go, docs/nextcloud-migration.md); without it each
-	// person types theirs in. NextcloudAllowPrivate lets a typed-in address
-	// be on a private network, for a Nextcloud on the same LAN.
-	NextcloudURL          string
-	NextcloudAllowPrivate bool
 	// KTDomain turns on key transparency epoch certificates: each epoch
 	// gets a publicly trusted certificate under this domain over ACME
 	// (kt_certs.go, docs/key-transparency.md). Empty leaves epochs without
@@ -84,14 +78,6 @@ type Config struct {
 	// CalendarFetchPrivate lets calendars subscribed by URL be fetched from
 	// a private-network address (calendar_subscriptions.go).
 	CalendarFetchPrivate bool
-	// NextcloudUpstreams maps a Nextcloud host name people type in to where
-	// the server reaches it instead, e.g. "cloud.example.com" to
-	// "http://nextcloud:80" for a Nextcloud only reachable over a VPN.
-	NextcloudUpstreams map[string]string
-	// NextcloudDemoLogin and NextcloudDemoPassword name a demo account on the
-	// default Nextcloud server, shown to everyone on the welcome screen so
-	// they can try the move. For demonstrations only.
-	NextcloudDemoLogin, NextcloudDemoPassword string
 
 	// AllowSignup lets anyone who can reach the server create an account.
 	AllowSignup bool

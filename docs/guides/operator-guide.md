@@ -425,8 +425,6 @@ docker compose cp vaultdrive:/backups/latest /srv/backups/vaultdrive       # the
   directory now and then.
 - Keycloak holds the realms. Back up its database too, such as `pg_dump` of the Keycloak
   database. Without it, a restored server has organizations whose realms are gone.
-- The chat server (Synapse and its database) is a separate stack with its own backup
-  ([deploy/chat](../../deploy/chat/README.md)).
 
 **Restore** (stops the server):
 

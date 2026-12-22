@@ -123,7 +123,7 @@ func configPath(args []string) string {
 // loadConfig reads a KEY=VALUE file and sets each variable that is not
 // already set in the environment.
 // retiredPrefixes name the settings of features that were taken out
-// (chat, licensing, moving from Nextcloud, watermarks). A config file that
+// (chat, licensing, moving from Nextcloud). A config file that
 // still sets them is accepted with a warning.
 var retiredPrefixes = []string{"VAULTDRIVE_CHAT_", "VAULTDRIVE_LICENSE_", "VAULTDRIVE_NEXTCLOUD_"}
 
