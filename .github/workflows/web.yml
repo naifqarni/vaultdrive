@@ -1,7 +1,7 @@
 name: Web apps image
 
 # Builds vaultdrive-web (web/Dockerfile): Caddy with production builds of
-# Proton's Drive, Account and Calendar web apps. Slow (20-40 minutes), so it runs
+# Proton's Drive, Account and Calendar web apps. Slow (about 10 minutes), so it runs
 # only when the build inputs change, and on demand. On main it is pushed to
 # ghcr.io/<owner>/vaultdrive-web. See docs/self-hosting.md.
 
@@ -44,11 +44,15 @@ jobs:
     timeout-minutes: 120
     steps:
       - name: Free disk space
-        # The two WebClients installs need more than the runner's free ~14 GB.
+        # The build needs about 15 GB. Today's runners have far more free, and clearing the
+        # preinstalled SDKs took two minutes, so that is done only on a runner that is short.
         run: |
-          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL /usr/local/share/boost
-          docker system prune -af
           df -h /
+          if [ "$(df --output=avail -k / | tail -1)" -lt $((30 * 1024 * 1024)) ]; then
+            sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL /usr/local/share/boost
+            docker system prune -af
+            df -h /
+          fi
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Validate web/Caddyfile
         run: >
@@ -71,6 +75,12 @@ jobs:
           context: .
           file: web/Dockerfile
           load: true
+          # Every stage goes into the GitHub Actions cache (mode=max), above all drive-deps:
+          # Proton's code and packages, which only e2e/webclients.lock and the few files
+          # web/build-deps.sh reads change. A build after a change to our patches starts from it.
+          # Pull requests and other branches read main's cache too.
+          cache-from: type=gha,scope=vaultdrive-web
+          cache-to: type=gha,scope=vaultdrive-web,mode=max
           tags: |
             ${{ steps.name.outputs.image }}:latest
             ${{ steps.name.outputs.image }}:${{ github.sha }}

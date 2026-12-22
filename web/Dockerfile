@@ -6,7 +6,9 @@
 #
 #   docker build -f web/Dockerfile -t vaultdrive-web .     # from the repository root
 #
-# The build takes 20-40 minutes and about 8 GB of memory. The apps build from the
+# A first build takes 10-40 minutes, depending on the machine, and about 8 GB of memory. Proton's
+# code and packages are a layer of their own (drive-deps below), so a rebuild after a change to
+# our patches starts from there. The apps build from the
 # WebClients commit and Node version in e2e/webclients.lock; keep the Node image
 # below in step with it.
 # --build-arg BRAND_DOMAIN=example.com [--build-arg BRAND_NAME=...] rebrands the
@@ -14,12 +16,25 @@
 # sign-in and sign-up pages links to your terms and privacy policy; without
 # them the pages show none (web/scripts/minimal.mjs).
 
-FROM node:26.13.1-bookworm@sha256:893ea48106e988a5f91e69629d6472600daa9d0494adf7db87eb0b886ce82255 AS drive
+FROM node:26.13.1-bookworm@sha256:893ea48106e988a5f91e69629d6472600daa9d0494adf7db87eb0b886ce82255 AS drive-deps
 RUN apt-get update && apt-get install -y --no-install-recommends git ca-certificates curl unzip && rm -rf /var/lib/apt/lists/*
 WORKDIR /src
+# Proton's code at the pinned commit with its packages installed (web/build-deps.sh): the
+# slow, several-GB part that our own patches never change. Only the files it reads are copied in
+# first, so Docker's layer cache (and the GitHub Actions cache in web.yml) reuses this layer until
+# one of them changes. Keep this list in step with the one at the top of web/build-deps.sh.
 COPY e2e/webclients.lock e2e/
-COPY e2e/scripts e2e/scripts
+COPY e2e/scripts/prune-internal-deps.mjs e2e/scripts/patched-deps.mjs e2e/scripts/replace-unpublished-deps.mjs e2e/scripts/
 COPY e2e/packages e2e/packages
+COPY web/scripts/crypto-profile.mjs web/scripts/
+COPY web/openpgp/build.sh web/openpgp/cnsa.patch web/openpgp/
+COPY web/build-deps.sh web/
+ENV WEB_BUILD_CACHE=/webclients
+RUN web/build-deps.sh && rm -rf web/openpgp/.cache
+
+# Our patches and the apps' production builds, on top of the layer above.
+FROM drive-deps AS drive
+COPY e2e/scripts e2e/scripts
 COPY web/build.sh web/
 COPY web/scripts web/scripts
 COPY web/locales web/locales
@@ -43,12 +58,12 @@ ARG BRAND_DOMAIN=
 ARG BRAND_NAME=
 ARG BRAND_TERMS_URL=
 ARG BRAND_PRIVACY_URL=
-# The checkout and its node_modules (several GB) are removed in the same step, so
-# they never become a layer.
+# Only /out goes on to the image below. The checkout is removed in the same step, so this layer
+# holds only the apps and stays small in the build cache.
 RUN BRAND_DOMAIN="$BRAND_DOMAIN" BRAND_NAME="$BRAND_NAME" \
-    BRAND_TERMS_URL="$BRAND_TERMS_URL" BRAND_PRIVACY_URL="$BRAND_PRIVACY_URL" WEB_BUILD_CACHE=/tmp/webclients \
+    BRAND_TERMS_URL="$BRAND_TERMS_URL" BRAND_PRIVACY_URL="$BRAND_PRIVACY_URL" \
     OFFICE_DICTIONARIES="$OFFICE_DICTIONARIES" web/build.sh /out drive \
- && rm -rf /tmp/webclients /root/.local/share/pnpm /root/.cache /root/.npm
+ && rm -rf /webclients /root/.cache
 
 FROM caddy:2.11@sha256:ba5419d52b77fc3e52d78418342ed27f009d9d36dbae790d12a5dfbbde1b4ab7
 COPY --from=drive /out/drive /srv/apps/drive
