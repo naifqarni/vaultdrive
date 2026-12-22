@@ -62,8 +62,6 @@ node "$here/../web/scripts/outside-sharing.mjs" "$src"
 node "$here/../web/scripts/org-overview.mjs" "$src"
 # The office editor's page and entries (web/scripts/office.mjs; its files: web/office/install.sh).
 node "$here/../web/scripts/office.mjs" "$src"
-# The diagram editor's page and entries (web/scripts/diagrams.mjs; its files: web/diagrams/install.sh).
-node "$here/../web/scripts/diagrams.mjs" "$src"
 # The organization's Single sign-on page in the Account app (web/scripts/org-sso.mjs).
 node "$here/../web/scripts/org-sso.mjs" "$src"
 # The sign-in page goes to the company sign-in on organization addresses (web/scripts/org-signin.mjs).
@@ -161,9 +159,8 @@ TS_NODE_PROJECT="../../tsconfig.webpack.json" pnpm exec proton-pack build \
     --handle-support-and-errors \
     --no-sri
 
-# The office editor's own files, under dist/assets/office, and draw.io under dist/assets/office/drawio.
+# The office editor's own files, under dist/assets/office.
 "$here/../web/office/install.sh" dist
-"$here/../web/diagrams/install.sh" dist
 
 if [ "$app_mode" = sso ]; then
     test -f dist/index.html
