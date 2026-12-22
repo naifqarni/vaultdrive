@@ -132,7 +132,7 @@ func TestOrganizationLinksAndSharingPolicy(t *testing.T) {
 	}
 	alice.refused("PUT", policy, J{"ExternalSharing": 3}, 422, 2001)
 	// Closing up removes the invitation to Mallory, once confirmed
-	// (sharing_policy_cut.go; TestTighteningSharingPolicyRemovesOutsideAccess).
+	// (org_sharing_policy_cut.go; TestTighteningSharingPolicyRemovesOutsideAccess).
 	alice.refused("PUT", policy, J{"ExternalSharing": 2}, 409, 2000)
 	alice.ok("PUT", policy, J{"ExternalSharing": 2, "RemoveOutsideAccess": 1})
 	other := sharedFolder(alice, "budget")

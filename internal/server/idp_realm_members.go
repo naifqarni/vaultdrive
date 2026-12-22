@@ -12,7 +12,7 @@ import (
 )
 
 // People management for organizations that sign in through our own
-// single sign-on (org_realm.go). Their administrators manage people in the
+// single sign-on (idp_realm.go). Their administrators manage people in the
 // web app's Users page, as in any organization, and the realm follows:
 //
 //   - Adding a user with an address on the organization's sign-in domain
@@ -25,7 +25,7 @@ import (
 //     again and come back as a new member.
 //
 // People added in the realm's own console still get their account at their
-// first sign-in, and realmSync (org_realm.go) still follows the realm.
+// first sign-in, and realmSync (idp_realm.go) still follows the realm.
 
 // realmSetupLinkTTL is how long the "choose your password" link works.
 const realmSetupLinkTTL = 7 * 24 * time.Hour
@@ -118,7 +118,7 @@ func (s *Server) enrolRealmUser(ctx context.Context, orgID, realm, email, name s
 
 // inviteRealmMember answers the app's invitation of a person whose address
 // is on the organization's sign-in domain. done is false for anyone else,
-// who is invited by email as before (member_invite.go).
+// who is invited by email as before (org_member_invite.go).
 func (s *Server) inviteRealmMember(c *ctx, org orgMembership, name, address string, maxSpace, maxVPN, maxAI, maxLumo int64) (J, bool, error) {
 	realm, p, ok, err := s.orgRealmProvider(c.Context(), s.st.DB, org.id)
 	if err != nil || !ok || !onSignInDomain(p, address) {

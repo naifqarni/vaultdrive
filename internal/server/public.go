@@ -131,7 +131,7 @@ func (s *Server) activeURLIn(q querier, id string) (*shareURL, error) {
 	if u.Expires.Valid && u.Expires.Int64 < store.Now() {
 		return nil, errf(422, codeNotExists, "This link has expired")
 	}
-	// The link must be active, its owner not suspended (admin.go), and the
+	// The link must be active, its owner not suspended (operator_panel.go), and the
 	// organization of its volume must allow public links (org_links.go).
 	var state int
 	var suspended int64

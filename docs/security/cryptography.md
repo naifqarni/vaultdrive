@@ -127,13 +127,13 @@ for its own tokens. These are the primitives, and where their keys live.
 | Block upload and download URLs | HMAC-SHA256 over block ID, expiry and session; 1 h download, 2 h upload | `storage-token-key`, random, **stored in the database** | `server.go`, `files.go` |
 | Email verification, public-link email codes, recovery and WebAuthn challenges | HMAC-SHA256 | `storage-token-key` (the same server secret) | `email_verify.go`, `public_email.go`, `account_recovery.go`, `account_2fa_fido2.go` |
 | Docs and office relay connection tokens | HS256 JWT, 5-minute validity | `docs-rts-token-key`, `office-relay-token-key`, random, **stored in the database** | `internal/rts/token.go`, `internal/officerelay/token.go` |
-| Operator panel cookie | HMAC-SHA256 over the expiry and the admin token's hash; 12-hour lifetime | `admin-session-key` (database) and `VAULTDRIVE_ADMIN_TOKEN` (min. 24 bytes) | `admin.go` |
+| Operator panel cookie | HMAC-SHA256 over the expiry and the admin token's hash; 12-hour lifetime | `admin-session-key` (database) and `VAULTDRIVE_ADMIN_TOKEN` (min. 24 bytes) | `operator_panel.go` |
 | TOTP second factor | RFC 6238, HMAC-SHA1, 30 s steps, replay blocked by `last_step` | per-user secret **stored in clear** | `account_2fa.go` |
 | TOTP recovery codes | SHA-256 hashes | — | `account_2fa.go` |
 | FIDO2 / WebAuthn | ES256 / EdDSA / RS256 assertions checked against stored public keys | — | `account_2fa_fido2.go` |
-| Single sign-on | OIDC authorization code with PKCE; ID token checked with the provider's JWKS, **RS256 only** | IdP client secret **stored in clear** | `oidc.go`, `sso.go` |
-| SCIM | Bearer token, stored as a hash | — | `scim.go` |
-| Organization invitations, join links | Random tokens stored as hashes | — | `member_invite.go` |
+| Single sign-on | OIDC authorization code with PKCE; ID token checked with the provider's JWKS, **RS256 only** | IdP client secret **stored in clear** | `idp_oidc_client.go`, `idp_oidc_signin.go` |
+| SCIM | Bearer token, stored as a hash | — | `idp_scim.go` |
+| Organization invitations, join links | Random tokens stored as hashes | — | `org_member_invite.go` |
 | Randomness | `crypto/rand` throughout | — | |
 
 **Gaps in the server's own cryptography:**

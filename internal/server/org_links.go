@@ -18,7 +18,7 @@ import (
 // find (public key lookup) or directly invite an account of another
 // organization: to the share dialog that person looks like someone without an
 // account, so sharing with them goes through an external invitation and a
-// view-only guest account inside the sharing organization (guests.go).
+// view-only guest account inside the sharing organization (org_guests.go).
 //
 // Two organizations whose administrators both agree are linked: their
 // members find each other and share directly, as colleagues do. A link
@@ -618,7 +618,7 @@ func (s *Server) getSharingPolicy(c *ctx) (J, error) {
 // organization's existing links (activeURLIn) until they are turned on again.
 func (s *Server) putSharingPolicy(c *ctx) (J, error) {
 	// RemoveOutsideAccess confirms what a stricter ExternalSharing removes:
-	// the total from the refusal that listed it (sharing_policy_cut.go).
+	// the total from the refusal that listed it (org_sharing_policy_cut.go).
 	var req struct{ ExternalSharing, PublicLinks, RemoveOutsideAccess *int }
 	if err := c.body(&req); err != nil {
 		return nil, err

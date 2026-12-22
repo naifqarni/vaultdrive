@@ -28,7 +28,7 @@ import (
 // It is off unless the operator gives it an address (-admin-addr), and it is
 // served on that address only, never on the public API listener. Each
 // person signs in with their own operator account: name, password and a
-// code from an authenticator app (operators.go, admin_operators.go). The
+// code from an authenticator app (operator_accounts.go, operator_signin.go). The
 // browser then holds a session cookie; scripts send a personal API token.
 // Everything an operator does is written to the append-only operator log
 // (operator_audit.go). The old shared token (VAULTDRIVE_ADMIN_TOKEN) only
@@ -391,7 +391,7 @@ func (a *adminAPI) quota(r *http.Request) (any, error) {
 			return err
 		default:
 			// Storage from a tier is changed where the tier comes from
-			// (storage_tiers.go); otherwise the next tier change undoes it.
+			// (org_storage_tiers.go); otherwise the next tier change undoes it.
 			if err := store.Lock(tx, "org:"+orgID); err != nil {
 				return err
 			}
@@ -557,7 +557,7 @@ func (a *adminAPI) orgName(r *http.Request) (id, name string, err error) {
 // links stop working; with its admins locked out, nobody can add users
 // either. Unsuspending lifts the suspension of every account in it, also of
 // one the operator had suspended by itself before, but not of one that the
-// organization's identity provider deactivated (scim.go).
+// organization's identity provider deactivated (idp_scim.go).
 func (a *adminAPI) orgSuspend(on bool) adminHandler {
 	return func(r *http.Request) (any, error) {
 		id, _, err := a.orgName(r)
@@ -750,7 +750,7 @@ func (a *adminAPI) organizations(r *http.Request) (any, error) {
 			// has not chosen a password yet.
 			"OwnerPending": ownerPending > 0,
 			// DeleteTime: when a scheduled deletion happens, 0 if none
-			// (org_offboard.go).
+			// (operator_org_offboard.go).
 			"DeleteTime": deleteAt, "DeleteBy": deleteBy, "DeleteError": deleteErr})
 	}
 	if err := rows.Err(); err != nil {
@@ -759,7 +759,7 @@ func (a *adminAPI) organizations(r *http.Request) (any, error) {
 	return J{"Organizations": list, "Total": total, "Offset": offset, "PageSize": adminPageSize}, nil
 }
 
-// ---- Single sign-on (sso.go) ----
+// ---- Single sign-on (idp_oidc_signin.go) ----
 
 // orgSSO shows an organization's identity provider, without its secret,
 // and what the operator needs to finish setting it up.
@@ -780,7 +780,7 @@ func (a *adminAPI) setOrgSSO(r *http.Request) (any, error) {
 		Domain, Issuer, ClientID, ClientSecret string
 		// MatchBy: "domain" (the default) or "realm", for a provider that
 		// signs in only on the organization's own web address, with no
-		// email domain (sso.go, ssoAddressAllowed).
+		// email domain (idp_oidc_signin.go, ssoAddressAllowed).
 		MatchBy string
 		// RealmDomains: for MatchBy "realm", the email domains whose
 		// addresses the provider may vouch for (several organizations may

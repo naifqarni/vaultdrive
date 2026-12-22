@@ -100,7 +100,7 @@ could lock any account out by sending 10 bad proofs, and unauthenticated
 routes (`/auth/info`, `/drive/urls/{token}/info`, the fork routes, sign-up)
 could be called as fast as the server answered.
 
-Now (`internal/server/ratelimit.go`):
+Now (`internal/server/limit_client.go`):
 
 - Routes that need no session are limited per client address with a token
   bucket (120 requests a minute by default, `VAULTDRIVE_RATE_LIMIT`).
@@ -152,7 +152,7 @@ retrying, which is how Proton's own server treats key changes.
 ### 9. Metadata size and quota (Medium, fixed in #32)
 
 Quota counts only uploaded block bytes, and every JSON body could be 8 MiB
-with most string fields unbounded. Now (`internal/server/fieldlimits.go`):
+with most string fields unbounded. Now (`internal/server/limit_fields.go`):
 
 - Every string in a JSON request body is limited to 64 KiB (422, code 2001
   naming the field). Names, hashes, keys and signatures that clients send

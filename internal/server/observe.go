@@ -31,7 +31,7 @@ type metrics struct {
 	refreshes     *obs.CounterVec // result
 	sessionsEnded *obs.CounterVec // reason
 	rateLimited   *obs.CounterVec // limit
-	// Traffic and failures (monitor.go).
+	// Traffic and failures (operator_monitor.go).
 	reqBytes       *obs.CounterVec // route
 	respBytes      *obs.CounterVec // route
 	internalErrors *obs.CounterVec // route

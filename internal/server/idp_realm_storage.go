@@ -10,7 +10,7 @@ import (
 	"github.com/naifqarni/vaultdrive/internal/store"
 )
 
-// Storage tiers from the realm (storage_tiers.go, docs/scim.md).
+// Storage tiers from the realm (org_storage_tiers.go, docs/scim.md).
 //
 // With org_realms.storage_group set, each direct subgroup of that realm
 // group whose name is a storage tier in Drive puts its members on that tier:

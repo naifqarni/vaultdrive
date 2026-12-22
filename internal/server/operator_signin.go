@@ -18,7 +18,7 @@ import (
 )
 
 // Signing in to the admin panel as a named operator, setting an account up,
-// and managing operators and their API tokens (operators.go has the
+// and managing operators and their API tokens (operator_accounts.go has the
 // accounts themselves, operator_audit.go the log).
 
 // operator is the person behind a panel request.

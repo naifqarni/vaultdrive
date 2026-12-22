@@ -173,7 +173,7 @@ func (s *Server) authInfo(c *ctx) (J, error) {
 	}
 	// An address that signs in through its organization's identity provider
 	// gets a challenge for that provider in place of a password challenge
-	// (sso.go).
+	// (idp_oidc_signin.go).
 	if req.Username != "" && req.Intent != "" && req.Intent != "Proton" {
 		if res, err := s.ssoInfo(c, req.Username, req.Intent); res != nil || err != nil {
 			return res, err
@@ -208,7 +208,7 @@ func (s *Server) authInfo(c *ctx) (J, error) {
 	}
 	if err == nil && !reauth {
 		// An organization that requires single sign-on: its members'
-		// passwords stop signing them in (sso.go).
+		// passwords stop signing them in (idp_oidc_signin.go).
 		if refused, rerr := s.passwordRefusedBySSO(c.db(), userID); rerr != nil {
 			return nil, rerr
 		} else if refused {

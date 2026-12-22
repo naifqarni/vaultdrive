@@ -335,7 +335,7 @@ func serve(args []string) error {
 	// The mail outbox: messages the mail provider did not take at first (internal/server/mail_outbox.go).
 	go srv.RunMail(ctx, time.Minute)
 	go srv.RunCalendarSubscriptions(ctx, time.Minute)
-	// Our single sign-on: keep members in step with their realms (internal/server/org_realm.go).
+	// Our single sign-on: keep members in step with their realms (internal/server/idp_realm.go).
 	go srv.RunRealmSync(ctx, time.Minute)
 	// Key transparency epochs (internal/server/kt_epochs.go).
 	go srv.RunKTEpochs(ctx, *ktEpochInterval)

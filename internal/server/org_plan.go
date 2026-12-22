@@ -121,7 +121,7 @@ type entitlement struct {
 
 // orgPlan is the plan as it applies to one organization: the server's plan
 // with the organization's own storage pool and member limit, where the
-// operator set them (admin.go). An unknown organization gets the defaults.
+// operator set them (operator_panel.go). An unknown organization gets the defaults.
 func (s *Server) orgPlan(q querier, orgID string) (planInfo, error) {
 	p := s.plan()
 	var maxSpace, maxMembers int64

@@ -444,7 +444,7 @@ func (s *Server) pruneExpired(ctx context.Context) (int64, error) {
 	for _, q := range []string{
 		`DELETE FROM share_url_codes WHERE expires < ?`,  // public_email.go
 		`DELETE FROM share_url_grants WHERE expires < ?`, // public_email.go
-		`DELETE FROM org_join_tokens WHERE expires < ?`,  // member_invite.go: "invalid or has expired"
+		`DELETE FROM org_join_tokens WHERE expires < ?`,  // org_member_invite.go: "invalid or has expired"
 		`DELETE FROM search_leases WHERE deadline < ?`,   // misc.go: a lease past its deadline is ignored
 	} {
 		res, err := s.st.DB.ExecContext(ctx, q, now)

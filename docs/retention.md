@@ -19,7 +19,7 @@ once an hour. With `-gc-interval 0` nothing is trimmed.
 | Failed second-factor counts (memory) | | 15 minutes | |
 
 Already trimmed elsewhere, before this run existed: upload drafts and stray
-blocks (`gc.go`), unfinished single sign-on logins (`sso.go`), sent mail
+blocks (`gc.go`), unfinished single sign-on logins (`idp_oidc_signin.go`), sent mail
 (`mail_outbox.go`), public link sessions (`public.go`), session forks
 (`account_forks.go`), the recently-accessed list (1000 per user, `misc.go`) and
 Proton Docs updates once committed (`docs.go`).

@@ -3,7 +3,7 @@
 When the person who holds a share leaves, it should not be stranded. This
 page says what vaultdrive does when the owner of a shared folder, file or
 organization shared drive is suspended, disabled or removed, and why the
-server never needs a key to do it. Code: `internal/server/share_succession.go`.
+server never needs a key to do it. Code: `internal/server/org_share_succession.go`.
 The idea comes from Parsec's owner succession (RFC 1027).
 
 ## The problem

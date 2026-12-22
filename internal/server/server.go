@@ -73,7 +73,7 @@ type Config struct {
 	KTClients string
 	// OIDCAllowPrivate lets an organization's administrator set an identity
 	// provider on a private network or this machine. Without it, only a
-	// provider the operator set may be at such an address (oidc.go).
+	// provider the operator set may be at such an address (idp_oidc_client.go).
 	OIDCAllowPrivate bool
 	// CalendarFetchPrivate lets calendars subscribed by URL be fetched from
 	// a private-network address (calendar_subscriptions.go).
@@ -140,7 +140,7 @@ type Config struct {
 	// choose their own (crypto_profile.go).
 	CryptoProfile string
 
-	// Plan is the plan every account is subscribed to (see plan.go). Empty
+	// Plan is the plan every account is subscribed to (see org_plan.go). Empty
 	// means DefaultPlan; "free" turns plans and organizations off.
 	Plan string
 	// PlanMaxMembers is how many members one organization may have. Zero
@@ -161,7 +161,7 @@ type Config struct {
 	InvitedUsers string
 
 	// Keycloak, when set, is our own single sign-on service: the operator
-	// gives each hosted customer a realm there (org_realm.go).
+	// gives each hosted customer a realm there (idp_realm.go).
 	Keycloak *keycloak.Client
 
 	// Mailer sends invitation emails (see notify.go); nil sends none.
@@ -179,7 +179,7 @@ type Config struct {
 	BackupDir string
 
 	// AuditRetention and ActivityRetention are how long audit events and
-	// activity entries are kept (logs.go). Zero means a year; negative keeps
+	// activity entries are kept (audit_retention.go). Zero means a year; negative keeps
 	// them forever.
 	AuditRetention    time.Duration
 	ActivityRetention time.Duration
@@ -264,7 +264,7 @@ type Server struct {
 	ktCerts *ktCerts
 	// ktClients is the web clients' key transparency mode (kt_clients.go).
 	ktClients string
-	// oidc caches identity providers' metadata (oidc.go).
+	// oidc caches identity providers' metadata (idp_oidc_client.go).
 	oidc oidcCache
 	// orgHosts holds the verified custom domains (org_domains.go).
 	orgHosts orgHostCache
@@ -272,12 +272,12 @@ type Server struct {
 	networks networkCache
 	// sessionKey derives refreshed session tokens (session_tokens.go).
 	sessionKey []byte
-	// sessionLimiter holds the per-session request buckets (limiter.go).
+	// sessionLimiter holds the per-session request buckets (limit_session.go).
 	sessionLimiter *limiter
 	// mailSendLimiter holds the per-user buckets for sending email to the
 	// outside (mail_send.go).
 	mailSendLimiter *limiter
-	// tenantLimiter holds the per-tenant request buckets (limiter.go).
+	// tenantLimiter holds the per-tenant request buckets (limit_session.go).
 	tenantLimiter *limiter
 
 	// Proton Docs: the real-time relay and the key of its connection tokens.
@@ -293,7 +293,7 @@ type Server struct {
 	adminPatterns []string
 	// sessionPolicies caches organizations' session rules (org_sessions.go).
 	sessionPolicies sessionPolicyCache
-	// stats and errs feed the operations listener (monitor.go).
+	// stats and errs feed the operations listener (operator_monitor.go).
 	stats statsCache
 	errs  errorRing
 	// OnSuccess, when set, is called with the route pattern of every request
@@ -814,7 +814,7 @@ func (s *Server) registerRoutes() {
 	s.planRoutes()
 	s.organizationRoutes()
 	s.orgVolumeRoutes()
-	s.shareSuccessionRoutes() // a vaultdrive extension, see share_succession.go
+	s.shareSuccessionRoutes() // a vaultdrive extension, see org_share_succession.go
 	s.orgEventRoutes()
 	s.orgHoldRoutes()
 	s.orgNetworkRoutes()

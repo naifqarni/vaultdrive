@@ -211,7 +211,7 @@ sign-on"). Keycloak says who someone is; it never sees a key. The server ties
 a sign-in to an account only when the ID token is valid for the organization's
 configured issuer and client, `email_verified` is true, the address is on the
 organization's domain, and the account is an active member of that same
-organization (`sso.go`, `ssoCallback` and `ssoUser`).
+organization (`idp_oidc_signin.go`, `ssoCallback` and `ssoUser`).
 
 ### 5.1 Master-realm administrator (us)
 
@@ -374,14 +374,14 @@ in an open pull request.
 | # | Layer | What it stops | Where |
 |---|---|---|---|
 | 1 | End-to-end encryption | A leaked row or block is ciphertext under another tenant's keys | Clients; crypto.md |
-| 2 | Separate sign-in per tenant | One Keycloak realm per hosted customer; a token from one organization's issuer cannot sign in to another's domain or member | `sso.go`, `org_realm.go` |
+| 2 | Separate sign-in per tenant | One Keycloak realm per hosted customer; a token from one organization's issuer cannot sign in to another's domain or member | `idp_oidc_signin.go`, `idp_realm.go` |
 | 3 | Host binding | Sign-in on a custom domain only for that organization's people (`mayUseHost`); sessions are not bound to the host afterwards | `org_domains.go` |
 | 4 | Per-handler access checks | Every route checks volume ownership, share membership or link session; cross-tenant IDs answer as not found | `perms` in `drive.go` and each handler; contract tests |
-| 5 | Reach rules | Key lookups, invitations, chat lookups and calendar shares only reach the same organization, linked organizations and their guests; sharing policy on both sides | `org_links.go`, `guests.go`, `userReachable` |
+| 5 | Reach rules | Key lookups, invitations, chat lookups and calendar shares only reach the same organization, linked organizations and their guests; sharing policy on both sides | `org_links.go`, `org_guests.go`, `userReachable` |
 | 6 | Tenant column | `users.tenant_id` and `volumes.tenant_id`, kept by database triggers; the request carries its tenant | migration 0008 |
 | 7 | Cross-organization route sweep | Calls every registered route as tenant A with tenant B's IDs and expects the not-found answer | `isolation_sweep_test.go` (#185) |
 | 8 | Scope guard and Postgres row-level security | A query that forgets its tenant filter returns nothing | `scope.go` and migrations (#196) |
-| 9 | Per-tenant limits | Pool and seat limits per organization; per-tenant rate limit; relay memory caps | `ratelimit.go`, `members.go`, `officerelay` |
+| 9 | Per-tenant limits | Pool and seat limits per organization; per-tenant rate limit; relay memory caps | `limit_client.go`, `org_members.go`, `officerelay` |
 | 10 | Per-tenant audit log and retention | Each organization reads only its own log | `audit.go`; signed hash chain, `audit_sign.go` (docs/audit-integrity.md) |
 | 11 | Chat reach | The shared Synapse asks Drive before invitations, direct messages and joins across organizations | **pending**, #266 |
 

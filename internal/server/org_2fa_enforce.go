@@ -45,7 +45,7 @@ import (
 //
 // Two kinds of session are not covered:
 //   - Members who sign in through the organization's identity provider
-//     (sso.go). The provider is the whole sign-in and the server has no
+//     (idp_oidc_signin.go). The provider is the whole sign-in and the server has no
 //     second factor of its own for them; the organization requires
 //     multi-factor sign-in at its provider.
 //   - Sessions an administrator opens as a managed member (authAsMember):
@@ -93,7 +93,7 @@ var twoFactorSetupRoutes = map[string]bool{
 	// Setting up the factor.
 	"POST /core/v4/settings/2fa/totp":     true,
 	"POST /core/v4/settings/2fa/register": true,
-	// An invited member's first password and keys (member_invite.go).
+	// An invited member's first password and keys (org_member_invite.go).
 	"POST /core/v4/keys/setup": true,
 	"POST /keys/setup":         true,
 	// Opening the other apps: their sessions are enroll-only too, and show

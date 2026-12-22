@@ -85,7 +85,7 @@ func deleteAccountTx(tx *sql.Tx, userID string) error {
 
 // deleteOrganizationTx deletes an organization with every account in it and
 // everything those accounts own, and its pending invitations. It is the
-// operator's way to close an organization (admin.go).
+// operator's way to close an organization (operator_panel.go).
 func deleteOrganizationTx(tx *sql.Tx, orgID string) error {
 	// Checked first: once its members are gone, a hold on the organization
 	// no longer reaches their accounts (refuseIfUserHeld).

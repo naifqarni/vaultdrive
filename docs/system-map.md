@@ -16,7 +16,7 @@ workspace. A person who signs up alone keeps working exactly as today.
 
 One rule already in the data makes both possible: **every account belongs to
 exactly one organization, and an account on its own is an organization of
-one** (`orgOf` in `internal/server/organizations.go`, `users.tenant_id`).
+one** (`orgOf` in `internal/server/org_organizations.go`, `users.tenant_id`).
 
 ## The parts today
 
@@ -46,16 +46,16 @@ flowchart TB
 | Part | Responsible for | Code | State |
 |---|---|---|---|
 | Identity and sessions | Accounts, addresses, SRP, two-factor, recovery phrase, sessions and forks between the apps | `core.go`, `account_*.go`, `session_*.go` | Solid. No sign-in through an identity provider. |
-| Organizations and members | The organization, members, roles, invitations, the organization key, managed and private members | `organizations.go`, `members.go`, `member_invite.go`, `org_admin.go`, `org_roles.go` | Works through the Account app. Policy is server-wide flags. Groups are a stub. |
+| Organizations and members | The organization, members, roles, invitations, the organization key, managed and private members | `org_organizations.go`, `org_members.go`, `org_member_invite.go`, `org_admin.go`, `org_roles.go` | Works through the Account app. Policy is server-wide flags. Groups are a stub. |
 | Keys | Stores locked user, address, organization, share and node keys | `account_keys.go` and the parts that own each key | Correct; see [crypto.md](crypto.md). |
 | Drive | Volumes, folders, files, revisions, blocks, trash, photos, devices | `drive.go`, `files.go`, `photos.go`, `devices.go`, `misc.go` | The most complete part. |
 | Sharing | Shares with people, invitations, public links, bookmarks | `sharing.go`, `public.go`, `external.go`, `bookmarks.go` | Works. Knows nothing of the organization. |
 | Docs | Documents, comments, the real-time relay | `docs.go`, `docs_comments.go`, `internal/rts` | Works on one node. |
 | Office co-editing | The relay between browsers editing one .xlsx, .docx or .pptx ([office-relay.md](office-relay.md)) | `office.go`, `internal/officerelay` | Memory only, one node. |
 | Activity, notifications, email | Activity feed, digests, invitation and verification mail | `activity.go`, `activity_mail.go`, `notify.go`, `email_verify.go`, `internal/mail` | Each feature writes and sends its own mail. |
-| Operator | Admin panel, sign-up mode, suspend, quotas, the command line | `admin.go`, `signup_mode.go`, `userdelete.go`, `cmd/vaultdrive` | Works on users, barely on organizations. |
+| Operator | Admin panel, sign-up mode, suspend, quotas, the command line | `operator_panel.go`, `operator_signup_mode.go`, `userdelete.go`, `cmd/vaultdrive` | Works on users, barely on organizations. |
 | Storage | Database, block storage, migrations, clean-up of abandoned uploads | `internal/store`, `internal/blobstore`, `gc.go` | Good. SQL is inline in handlers. |
-| Observability and deployment | Metrics, request logs, alerts, health, Compose, Caddy, the web build | `observe.go`, `monitor.go`, `internal/obs`, `deploy/`, `web/` | Good for one node. |
+| Observability and deployment | Metrics, request logs, alerts, health, Compose, Caddy, the web build | `observe.go`, `operator_monitor.go`, `internal/obs`, `deploy/`, `web/` | Good for one node. |
 
 Every part is a set of handlers in one package, and each handler reads and
 writes the database itself. Nothing sits between the parts, which is why a rule
@@ -65,7 +65,7 @@ exists in one part and not in the next.
 
 | Finding | Evidence | Effect |
 |---|---|---|
-| The operator can break an organization's storage pool | The organization admin's quota change checks the pool (`members.go`); the operator's writes `users.max_space` unchecked (`admin.go`, `quota`) | Members' quotas can add up to more than the pool |
+| The operator can break an organization's storage pool | The organization admin's quota change checks the pool (`org_members.go`); the operator's writes `users.max_space` unchecked (`operator_panel.go`, `quota`) | Members' quotas can add up to more than the pool |
 | Organization limits are server-wide | `OrgMaxSpace`, `PlanMaxMembers`, `MemberAddresses`, `InvitedUsers`, `Plan` are start-up flags | Two organizations cannot differ in size, seats or key policy |
 | No operator-side removal of a user in an organization, or of an organization | The panel and `user delete` refuse (`errInOrganization`) | The operator can only suspend |
 | Two rules for "can this address receive mail" | `mailable` (`notify.go`), `externalAddress` (`activity_mail.go`) | They can drift apart |
@@ -154,7 +154,7 @@ divide and no policy, and it can be invited into a company as today.
 
 ### Between organizations
 
-Organizations are isolated by default (`org_links.go`, `guests.go`):
+Organizations are isolated by default (`org_links.go`, `org_guests.go`):
 
 - **Not found across organizations.** A member's public key lookup and direct
   invitations only reach their own organization, its guests and linked

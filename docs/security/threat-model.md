@@ -39,9 +39,9 @@ flowchart LR
 | Device to server | Encrypted names, keys, file blocks and thumbnails; SRP proofs (never the password); the metadata the Proton protocol sends in clear (section 3). |
 | Server to database and block store | The same, plus what the server derives: hashes, counters, session token hashes, audit rows. |
 | Server to mail provider | Recipient addresses, sender display names, sign-in links and one-time codes, activity summaries without file names. |
-| Server to identity provider | OIDC authorization code flow with PKCE (`oidc.go`); SCIM calls from the provider with a bearer token (`scim.go`). |
+| Server to identity provider | OIDC authorization code flow with PKCE (`idp_oidc_client.go`); SCIM calls from the provider with a bearer token (`idp_scim.go`). |
 | Server to Nextcloud | During a user's migration only, the file bytes and the user's Nextcloud app password pass through server memory (`nextcloud.go`). |
-| Operator to server | The admin panel on a separate listener, one shared token (`admin.go`). |
+| Operator to server | The admin panel on a separate listener, one shared token (`operator_panel.go`). |
 
 ## 2. Assets
 
@@ -114,23 +114,23 @@ to weigh them.
 | O4 | Read and keep all the metadata above. | **No.** |
 | O5 | Edit or delete audit rows. | **No.** The audit log is an ordinary table. See gap G6. |
 | O6 | Sign a user in without their password. | **Partly.** A forged session reaches the API but not the keys: decrypting still needs the key password (password accounts) or a device secret (single sign-on accounts). For SSO accounts, a malicious operator together with the IdP can create a session and ask an org admin to approve a new device; the approval is a human step. |
-| O7 | Read the files of members whose keys the organization manages. | Only the **organization's admins** can (with the organization key, `members.go`, "access account"); the operator cannot, because the organization key is locked with the admin's keys. Private members are out of reach of both. |
+| O7 | Read the files of members whose keys the organization manages. | Only the **organization's admins** can (with the organization key, `org_members.go`, "access account"); the operator cannot, because the organization key is locked with the admin's keys. Private members are out of reach of both. |
 
 ## 4. Adversaries and how each is handled
 
 | Adversary | Goal | Mitigations in the code | Residual risk |
 |---|---|---|---|
 | A1. Outsider on the network | Read or change traffic | TLS by Caddy (`deploy/Caddyfile`); SRP means a captured login is useless; content is ciphertext anyway | Default Caddyfile sets no HSTS or CSP on the main site (gap G9) |
-| A2. Outsider guessing passwords | Take over an account | SRP with bcrypt-hardened verifier; per-account, per-address and global failure counters (`ratelimit.go`); fake SRP parameters for unknown names; 2FA (TOTP, FIDO2) | Org "require 2FA" is not enforced by the server (gap G4) |
+| A2. Outsider guessing passwords | Take over an account | SRP with bcrypt-hardened verifier; per-account, per-address and global failure counters (`limit_client.go`); fake SRP parameters for unknown names; 2FA (TOTP, FIDO2) | Org "require 2FA" is not enforced by the server (gap G4) |
 | A3. Outsider guessing public links | Open a shared link | 50-bit token plus SRP-checked password; access limits counted at `/auth`; at most 90-day expiry; optional email codes (`public_email.go`) | Links without a custom password are as strong as the URL is secret |
-| A4. A user of another organization | Read or change another tenant's data | Per-handler access checks; cross-organization lookups answer "no account" (`org_links.go`, `guests.go`); ciphertext even if a check fails | No data-layer tenant scope or row-level security yet (gap G1) |
+| A4. A user of another organization | Read or change another tenant's data | Per-handler access checks; cross-organization lookups answer "no account" (`org_links.go`, `org_guests.go`); ciphertext even if a check fails | No data-layer tenant scope or row-level security yet (gap G1) |
 | A5. A malicious member inside the organization | Reach files not shared with them; keep access after removal | Share membership checks; removal ends sessions; storage tokens bound to the session and short-lived (1 h download, 2 h upload) | A member keeps any plaintext they already downloaded (inherent) |
 | A6. A malicious organization admin | Read members' files | Private members' keys are never given to the organization; managed members' are (by design, as in Proton for business) | Buyers must decide per member; audit row `member.admin_sign_in` records it |
 | A7. Stolen session token | Act as the user | Token hashing; refresh rotation with reuse detection and a 2-minute grace (`session_tokens.go`); 90-day idle and 180-day absolute limits; password change ends other sessions; password scope needed for key changes | Access tokens live 24 h (`core.go`) |
 | A8. Stolen database or backup | Read data | All content and keys are ciphertext | TOTP secrets and IdP client secrets are in clear (gap G5); all metadata in section 3 is readable |
 | A9. Stolen block store bucket | Read data | Ciphertext only | None for content; sizes and object counts leak |
 | A10. Malicious identity provider | Sign in as members | IdP can open sessions but not unlock keys (device secrets, `auth_devices.go`) | IdP plus a careless admin approving a device is enough |
-| A12. Denial of service | Exhaust resources | Per-address, per-session and per-tenant rate limits; field size limits (`fieldlimits.go`); link count limit; SRP challenge cap | No body or write timeout on the HTTP server (`cmd/vaultdrive/main.go`); a proxy is needed |
+| A12. Denial of service | Exhaust resources | Per-address, per-session and per-tenant rate limits; field size limits (`limit_fields.go`); link count limit; SRP challenge cap | No body or write timeout on the HTTP server (`cmd/vaultdrive/main.go`); a proxy is needed |
 
 ## 5. Assumptions a buyer must accept or cover
 

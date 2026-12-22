@@ -341,7 +341,7 @@ func checkRecipient(s string) (string, error) {
 
 // hostedAddress reports whether an address belongs to an account on this
 // server, as seen from tenant. An outside address an admin attached without
-// proof (guests.go) is that account only inside its own organization: mail
+// proof (org_guests.go) is that account only inside its own organization: mail
 // from anyone else still goes out to the real mailbox.
 func (s *Server) hostedAddress(tenant, email string) (bool, error) {
 	var userID string

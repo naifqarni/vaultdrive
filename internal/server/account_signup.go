@@ -264,7 +264,7 @@ func (s *Server) createUserExternal(c *ctx) (J, error) {
 	if !strings.Contains(email, "@") || len(email) > 254 || strings.HasPrefix(strings.ToLower(email), guestPrefix) {
 		return nil, errf(http.StatusUnprocessableEntity, codeInvalidValue, "Invalid email address")
 	}
-	// Someone a real organization shared with becomes its guest (guests.go),
+	// Someone a real organization shared with becomes its guest (org_guests.go),
 	// whatever the sign-up mode: the invitation lets them in. Only with a
 	// verified address: the guest gets what was shared with that address.
 	host, err := s.guestHostFor(c, email)
@@ -344,7 +344,7 @@ func (s *Server) insertSignup(c *ctx, name, email string, auth *srpAuth) (J, err
 				return err
 			}
 		}
-		// An invitation for this one address is used up (signup_mode.go).
+		// An invitation for this one address is used up (operator_signup_mode.go).
 		addr := email
 		if addr == "" {
 			addr = name + "@" + c.domain()

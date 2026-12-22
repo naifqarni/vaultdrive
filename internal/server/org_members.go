@@ -910,7 +910,7 @@ func (s *Server) memberAddressAvailable(c *ctx) (J, error) {
 
 // memberEmail checks and joins the parts of a new member address: any email
 // address (memberEmails) on a domain no other organization claims
-// (domain_claims.go), or one on the server's domain.
+// (org_domain_claims.go), or one on the server's domain.
 func (c *ctx) memberEmail(local, domain string) (string, error) {
 	local, domain = strings.TrimSpace(local), strings.ToLower(strings.TrimSpace(domain))
 	if strings.EqualFold(domain, c.domain()) {
@@ -1255,7 +1255,7 @@ func (s *Server) setMemberQuota(c *ctx) (J, error) {
 	}
 	return s.updateOrgMember(c, func(tx *sql.Tx, org orgMembership, r memberRow) error {
 		// Storage from a tier is changed where the tier comes from
-		// (storage_tiers.go); checked under the lock tier changes take.
+		// (org_storage_tiers.go); checked under the lock tier changes take.
 		if err := store.Lock(tx, "org:"+org.id); err != nil {
 			return err
 		}
@@ -1294,7 +1294,7 @@ func (s *Server) setMemberLimit(column, field string) handler {
 func (s *Server) setMemberState(state int) handler {
 	return func(c *ctx) (J, error) {
 		// An organization on our single sign-on disables the person there
-		// too (org_realm_members.go).
+		// too (idp_realm_members.go).
 		if org, r, err := c.memberOf(c.r.PathValue("id"), true); err == nil && !r.owner && r.id != org.memberID {
 			action := "disable"
 			if state == memberStateEnabled {
@@ -1461,7 +1461,7 @@ func (s *Server) deleteMember(c *ctx) (J, error) {
 		return nil, errf(http.StatusUnprocessableEntity, codeNotAllowed, "You cannot delete yourself or the organization's owner")
 	}
 	// Out of our single sign-on first, so they cannot sign in again and come
-	// back as a new member (org_realm_members.go).
+	// back as a new member (idp_realm_members.go).
 	if err := s.realmFollowMember(c, org.id, r, "delete"); err != nil {
 		return nil, err
 	}
@@ -1508,7 +1508,7 @@ func (s *Server) deleteMember(c *ctx) (J, error) {
 				`DELETE FROM org_member_keys WHERE key_id IN (SELECT id FROM user_keys WHERE user_id=?)`,
 				// No recovery phrase either: a closed account must not open
 				// again, or its shares would count as the organization's
-				// (share_succession.go).
+				// (org_share_succession.go).
 				`DELETE FROM mnemonic_keys WHERE user_id=?`,
 				`DELETE FROM mnemonics WHERE user_id=?`,
 			} {
@@ -1519,7 +1519,7 @@ func (s *Server) deleteMember(c *ctx) (J, error) {
 			// The account can no longer sign in: its name is freed and its
 			// verifier replaced with one no password matches.
 			// closed_org keeps the organization's say over the shares the
-			// account held (share_succession.go).
+			// account held (org_share_succession.go).
 			if _, err := tx.Exec(`UPDATE users SET name=?, srp_verifier=?, closed_org=? WHERE id=?`, "deleted-"+uid, make([]byte, 256), org.id, uid); err != nil {
 				return err
 			}
