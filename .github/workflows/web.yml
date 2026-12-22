@@ -1,7 +1,7 @@
 name: Web apps image
 
 # Builds vaultdrive-web (web/Dockerfile): Caddy with production builds of
-# Proton's Drive, Account and Docs web apps. Slow (20-40 minutes), so it runs
+# Proton's Drive, Account and Calendar web apps. Slow (20-40 minutes), so it runs
 # only when the build inputs change, and on demand. On main it is pushed to
 # ghcr.io/<owner>/vaultdrive-web. See docs/self-hosting.md.
 
@@ -11,10 +11,8 @@ on:
       - web/**
       - sdk/watermark/**
       - e2e/webclients.lock
-      - e2e/docs-webclients.lock
       - e2e/scripts/prune-internal-deps.mjs
       - e2e/scripts/replace-unpublished-deps.mjs
-      - e2e/scripts/stub-docs-deps.mjs
       - e2e/packages/**
       - .github/workflows/web.yml
   push:
@@ -23,10 +21,8 @@ on:
       - web/**
       - sdk/watermark/**
       - e2e/webclients.lock
-      - e2e/docs-webclients.lock
       - e2e/scripts/prune-internal-deps.mjs
       - e2e/scripts/replace-unpublished-deps.mjs
-      - e2e/scripts/stub-docs-deps.mjs
       - e2e/packages/**
       - .github/workflows/web.yml
   workflow_dispatch:
@@ -98,13 +94,14 @@ jobs:
           check account.vaultdrive.localhost /ar/login 'lang="ar-SA"'
           check calendar.vaultdrive.localhost / '<html'
           check calendar.vaultdrive.localhost /u/0/week '<html'
-          check docs.vaultdrive.localhost / '<html'
+          # Proton Docs' old hosts go on to the Docs page in Drive.
+          test "$(curl -sk -o /dev/null -w '%{redirect_url}' --resolve docs.vaultdrive.localhost:443:127.0.0.1 https://docs.vaultdrive.localhost/doc)" = https://drive.vaultdrive.localhost/docs
           # The verification page: never framed, and only its two routes reach the API.
           v=verify.vaultdrive.localhost
           check $v '/?methods=email&token=x' '<html'
           curl -sk -o /dev/null -D - --resolve $v:443:127.0.0.1 https://$v/ | grep -i '^content-security-policy:' | grep -q "frame-ancestors 'none'"
           test "$(curl -sk -o /dev/null -w '%{http_code}' --resolve $v:443:127.0.0.1 https://$v/api/core/v4/users)" = 404
-          check docs-editor.vaultdrive.localhost / '<html'
+          test "$(curl -sk -o /dev/null -w '%{redirect_url}' --resolve docs-editor.vaultdrive.localhost:443:127.0.0.1 https://docs-editor.vaultdrive.localhost/)" = https://drive.vaultdrive.localhost/docs
           test "$(curl -sk -o /dev/null -w '%{http_code}' --resolve drive.vaultdrive.localhost:443:127.0.0.1 https://drive.vaultdrive.localhost/assets/missing.js)" = 404
           # The office editor (web/office): its page, the editor, x2t, a template, and Brotli copies.
           check drive.vaultdrive.localhost /assets/office/editor.html 'api.js?v='

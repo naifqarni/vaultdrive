@@ -7,14 +7,14 @@
 #   account.<domain>      Account app (sign-in, sign-up)
 #   calendar.<domain>     Calendar
 #   verify.<domain>       the email check the native apps open at sign-up
-#   docs.<domain>         Docs
-#   docs-editor.<domain>  the Docs editor, framed by Docs
+#   docs.<domain>         old Proton Docs links: sent on to drive.<domain>/docs
+#   docs-editor.<domain>  the same
 #   docs-rts.<domain>     Docs' real-time relay (websockets), all to the API
 #   office.<domain>       the office editor, framed by Drive (web/office), and the
 #                         co-editing relay's websocket
 #   <app>-api.<domain>    all to the API
 #
-# The builds go in ./web/{drive,account,calendar,docs,docs-editor}; see
+# The builds go in ./web/{drive,account,calendar}; see
 # docs/deploy-behind-proxy.md. deploy/caddyfile_test.go checks that the @api
 # line below matches the one in deploy/Caddyfile.
 
@@ -123,8 +123,7 @@
 	@account header_regexp account Host ^account\.
 	@calendar header_regexp calendar Host ^calendar\.
 	@verify header_regexp verify Host ^verify\.
-	@docs header_regexp docs Host ^docs\.
-	@editor header_regexp editor Host ^docs-editor\.
+	@docs header_regexp docs Host ^docs(?:-editor)?\.(.+)$
 	@office header_regexp officebase Host ^office\.([^:]+)(:[0-9]+)?$
 
 	@html path / *.html
@@ -230,18 +229,12 @@
 			}
 		}
 
+		# Proton Docs is no longer served: Docs is the office suite's page in
+		# Drive (/docs). Its old hosts, and old links to them, go there. TLS
+		# ends at the front proxy, so the scheme seen here is always http:
+		# https is written out.
 		handle @docs {
-			route {
-				reverse_proxy @appapi vaultdrive:8080 {
-					flush_interval -1
-				}
-				root * /srv/web/docs
-				# Every page, /login included, is index.html: a production
-				# (SSO) build takes the session forked from Account there.
-				@page not path_regexp \.[A-Za-z0-9]+$
-				rewrite @page /index.html
-				file_server
-			}
+			redir https://drive.{re.docs.1}/docs 302
 		}
 
 		# The office editor alone; everything else on its host is a 404.
@@ -258,18 +251,6 @@
 					}
 				}
 				respond 404
-			}
-		}
-
-		handle @editor {
-			route {
-				reverse_proxy @appapi vaultdrive:8080 {
-					flush_interval -1
-				}
-				root * /srv/web/docs-editor
-				@page not path_regexp \.[A-Za-z0-9]+$
-				rewrite @page /index.html
-				file_server
 			}
 		}
 
