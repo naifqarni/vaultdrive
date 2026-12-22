@@ -6,6 +6,9 @@
 # WEB_APPS=calendar (a space-separated subset of drive, account, calendar and verify) builds only those
 # apps of the drive part, for a quicker rebuild.
 #
+# Rebuilds: WEB_BUILD_CACHE (default web/.cache) keeps the checkout and its packages between runs
+# (web/build-deps.sh), so a rebuild after a change to our patches only applies them and compiles.
+#
 # Builds, from ProtonMail/WebClients at the commits pinned in e2e/webclients.lock (Drive,
 # Account, Calendar) and e2e/docs-webclients.lock (Docs, Docs editor):
 #
@@ -113,28 +116,9 @@ export NODE_OPTIONS="${NODE_OPTIONS:---max-old-space-size=8192}"
 # The build never uploads source maps to Sentry, so @sentry/cli need not fetch its binary.
 export SENTRYCLI_SKIP_DOWNLOAD=1
 
-checkout() { # <dir> <commit>
-    local src="$1" commit="$2"
-    if [ ! -d "$src/.git" ]; then
-        git init -q "$src"
-        git -C "$src" remote add origin https://github.com/ProtonMail/WebClients.git
-    fi
-    if [ "$(git -C "$src" rev-parse -q --verify HEAD 2>/dev/null || true)" != "$commit" ]; then
-        git -C "$src" fetch -q --depth 1 origin "$commit"
-    fi
-    # Start from the pristine commit every time, so the patches below apply exactly once.
-    git -C "$src" checkout -q -f "$commit"
-    git -C "$src" clean -q -fdx -e node_modules -e '**/node_modules'
-}
-
-check_node() { # <version>
-    local want="${1%%.*}" have
-    have="$(node -p 'process.versions.node.split(".")[0]')"
-    if [ "$have" != "$want" ]; then
-        echo "web/build.sh: Node $1 is required for this part (found $(node -v))." >&2
-        exit 1
-    fi
-}
+# checkout, check_node, npmjs_protontech and drive_deps (the pinned checkout and its packages).
+# shellcheck source=web/build-deps.sh
+source "$repo/web/build-deps.sh"
 
 no_sentry() { # <app dir>: empty the DSNs in appConfig.ts
     sed -i -E "s#(sentry(Desktop)?: )'[^']*'#\1''#" "$1/appConfig.ts"
@@ -156,10 +140,6 @@ minimal() { # <checkout> <app...>: take out Proton's other products, plans and s
     fi
 }
 
-npmjs_protontech() { # <checkout>
-    sed -i 's#^@protontech:registry=.*#@protontech:registry=https://registry.npmjs.org/#' "$1/.npmrc"
-}
-
 build_app() { # <checkout> <app> <extra proton-pack flags...>
     local src="$1" app="$2"
     shift 2
@@ -175,17 +155,8 @@ build_app() { # <checkout> <app> <extra proton-pack flags...>
 }
 
 build_drive() {
-    # shellcheck disable=SC1091
-    source "$repo/e2e/webclients.lock"
-    check_node "$NODE_VERSION"
-    pnpm=(npx -y "pnpm@$PNPM_VERSION")
-    local src="$cache/WebClients"
-    mkdir -p "$cache"
-    checkout "$src" "$WEBCLIENTS_COMMIT"
-    node "$repo/e2e/scripts/prune-internal-deps.mjs" "$src"
-    node "$repo/e2e/scripts/patched-deps.mjs" "$src"
-    npmjs_protontech "$src"
-    node "$repo/e2e/scripts/replace-unpublished-deps.mjs" "$src"
+    local src
+    drive_deps
     no_sentry "$src/applications/drive"
     no_sentry "$src/applications/account"
     no_sentry "$src/applications/calendar"
@@ -214,11 +185,6 @@ build_drive() {
     node "$repo/web/scripts/phone-layout.mjs" "$src"
     env -u KT_E2E_TEST node "$repo/web/scripts/key-transparency.mjs" "$src"
     node "$repo/web/scripts/add-arabic.mjs" "$src" account drive calendar
-
-    local filters=(--filter 'proton-drive...' --filter 'proton-account...' --filter 'proton-calendar...' --filter 'proton-verify...')
-    (cd "$src" && CI=1 "${pnpm[@]}" install --frozen-lockfile --ignore-scripts "${filters[@]}")
-    (cd "$src" && "${pnpm[@]}" rebuild "${filters[@]}")
-    node "$repo/web/scripts/crypto-profile.mjs" "$src" --deps
 
     # The flags of each app's own "build:web" script, but Drive's --convert-logical-css: it turns
     # the stylesheet's logical properties into left-to-right ones, and Drive has Arabic. Without

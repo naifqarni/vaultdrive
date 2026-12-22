@@ -1,7 +1,7 @@
 name: Web apps image
 
 # Builds vaultdrive-web (web/Dockerfile): Caddy with production builds of
-# Proton's Drive, Account and Calendar web apps. Slow (20-40 minutes), so it runs
+# Proton's Drive, Account and Calendar web apps. Slow (about 10 minutes), so it runs
 # only when the build inputs change, and on demand. On main it is pushed to
 # ghcr.io/<owner>/vaultdrive-web. See docs/self-hosting.md.
 
@@ -44,11 +44,15 @@ jobs:
     timeout-minutes: 120
     steps:
       - name: Free disk space
-        # The two WebClients installs need more than the runner's free ~14 GB.
+        # The build needs about 15 GB. Today's runners have far more free, and clearing the
+        # preinstalled SDKs took two minutes, so that is done only on a runner that is short.
         run: |
-          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL /usr/local/share/boost
-          docker system prune -af
           df -h /
+          if [ "$(df --output=avail -k / | tail -1)" -lt $((30 * 1024 * 1024)) ]; then
+            sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL /usr/local/share/boost
+            docker system prune -af
+            df -h /
+          fi
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Validate web/Caddyfile
         run: >
@@ -57,7 +61,7 @@ jobs:
           caddy:2 caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
       - name: Log in to ghcr.io
-        if: github.event_name != 'pull_request'
+        # Pull requests log in only to read the build cache; they never push (below).
         uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           registry: ghcr.io
@@ -71,6 +75,13 @@ jobs:
           context: .
           file: web/Dockerfile
           load: true
+          # Every stage goes into a build cache (mode=max), above all drive-deps: Proton's code
+          # and packages, which only e2e/webclients.lock and the few files web/build-deps.sh
+          # reads change, so a build after a change to our patches starts from it. The cache is
+          # an image in ghcr.io that only this job on main writes; pull requests read it. Not the
+          # GitHub Actions cache: every job that runs on main could write main's entries there.
+          cache-from: type=registry,ref=${{ steps.name.outputs.image }}:buildcache
+          cache-to: ${{ github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && format('type=registry,ref={0}:buildcache,mode=max', steps.name.outputs.image) || '' }}
           tags: |
             ${{ steps.name.outputs.image }}:latest
             ${{ steps.name.outputs.image }}:${{ github.sha }}

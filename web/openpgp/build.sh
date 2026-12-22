@@ -23,6 +23,31 @@ commit=36198c3369ab8d4a02d70372d62f1aa8bc247dcb
 cache="${OPENPGP_BUILD_CACHE:-$here/.cache}"
 src="$cache/openpgpjs"
 
+# The build is reproducible, so its output is pinned too: the sha256 over the sha256 of every
+# file in dist/ but the published type declarations. Update it with cnsa.patch or the tag (the
+# error below prints the new value; check the change before taking it).
+dist_sha256=331e3ac2afc1d1dfc5e202af427bac6c3b837c2a11539d39a2eb088a018640da
+dist_digest() { # <dist dir>
+    (cd "$1" && find . -type f ! -name .vaultdrive-cnsa ! -path './types/*' -print0 | sort -z | xargs -0 sha256sum | sha256sum | cut -d' ' -f1)
+}
+
+# A copy already built from this commit and patch, whose files still match the pinned digest, is
+# left alone, so a second run on the same node_modules (web/build.sh keeps it between runs,
+# web/Dockerfile in its drive-deps layer) is quick.
+stamp="$commit $(sha256sum "$here/cnsa.patch" | cut -d' ' -f1)"
+built=0 total=0
+for pkg in "$wc"/node_modules/.pnpm/@protontech+openpgp@6.3.1*/node_modules/@protontech/openpgp; do
+    [ -d "$pkg/dist" ] || continue
+    total=$((total + 1))
+    if [ "$(cat "$pkg/dist/.vaultdrive-cnsa" 2>/dev/null)" = "$stamp" ] && [ "$(dist_digest "$pkg/dist")" = "$dist_sha256" ]; then
+        built=$((built + 1))
+    fi
+done
+if [ "$total" -gt 0 ] && [ "$built" = "$total" ]; then
+    echo "openpgp: CNSA algorithms (38, 42) already built into $total copies of @protontech/openpgp"
+    exit 0
+fi
+
 mkdir -p "$cache"
 if [ ! -d "$src/.git" ]; then
     git init -q "$src"
@@ -36,6 +61,11 @@ fi
 git -C "$src" checkout -q -- .
 git -C "$src" apply "$here/cnsa.patch"
 (cd "$src" && npm ci --ignore-scripts --no-audit --no-fund >/dev/null && npx rollup --config >/dev/null 2>&1)
+got="$(dist_digest "$src/dist")"
+if [ "$got" != "$dist_sha256" ]; then
+    echo "openpgp: the build's dist/ is $got, not the pinned $dist_sha256" >&2
+    exit 1
+fi
 
 n=0
 for pkg in "$wc"/node_modules/.pnpm/@protontech+openpgp@6.3.1*/node_modules/@protontech/openpgp; do
@@ -43,6 +73,7 @@ for pkg in "$wc"/node_modules/.pnpm/@protontech+openpgp@6.3.1*/node_modules/@pro
     rm -rf "$pkg/dist.cnsa" && cp -r "$src/dist" "$pkg/dist.cnsa"
     # The published type declarations (the rollup build makes none).
     [ -d "$pkg/dist/types" ] && cp -r "$pkg/dist/types" "$pkg/dist.cnsa/types"
+    echo "$stamp" > "$pkg/dist.cnsa/.vaultdrive-cnsa"
     rm -rf "$pkg/dist" && mv "$pkg/dist.cnsa" "$pkg/dist"
     n=$((n + 1))
 done
