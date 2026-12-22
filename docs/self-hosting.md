@@ -228,9 +228,13 @@ Then build the image and start the stack with the web override:
 
 ```sh
 cd deploy
-docker compose -f compose.yaml -f compose.web.yaml build caddy    # 20-40 minutes, about 8 GB RAM
+docker compose -f compose.yaml -f compose.web.yaml build caddy    # 10-40 minutes, about 8 GB RAM
 docker compose -f compose.yaml -f compose.web.yaml up -d
 ```
+
+The first build downloads Proton's code and its packages and keeps them in a Docker layer of their
+own (`drive-deps` in `web/Dockerfile`), so later builds on the same machine, for example after
+pulling a change to the web apps, skip that part and only apply the patches and compile the apps.
 
 To replace Proton's names, logos and links with your own, build with
 `BRAND_DOMAIN=example.com BRAND_NAME=MyDrive docker compose -f compose.yaml -f compose.web.yaml build caddy`
