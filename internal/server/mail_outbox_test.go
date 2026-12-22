@@ -90,7 +90,7 @@ func TestMailOutboxRetries(t *testing.T) {
 }
 
 // A message that keeps failing is given up. Its text is kept, for the
-// operator to send it again (mail_admin.go), until the row goes after mailKeep.
+// operator to send it again (operator_mail.go), until the row goes after mailKeep.
 func TestMailOutboxGivesUp(t *testing.T) {
 	now := time.Unix(2_000_000_000, 0)
 	var mu sync.Mutex

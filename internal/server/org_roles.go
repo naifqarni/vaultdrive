@@ -422,7 +422,7 @@ func (s *Server) updateMemberRoles(c *ctx) (J, error) {
 }
 
 // adminByRealm reports whether the realm's role groups made the member an
-// administrator (org_realm_groups.go): their roles then change in the realm.
+// administrator (idp_realm_groups.go): their roles then change in the realm.
 func adminByRealm(q querier, memberID string) (bool, error) {
 	var by bool
 	err := q.QueryRow(`SELECT admin_by_idp FROM org_members WHERE id=?`, memberID).Scan(&by)

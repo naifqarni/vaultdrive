@@ -9,7 +9,7 @@ import (
 )
 
 // Single sign-on as an organization's administrators see it in the web app
-// (sso.go has the sign-in itself, admin.go the server operator's side).
+// (idp_oidc_signin.go has the sign-in itself, operator_panel.go the server operator's side).
 //
 // The operator decides which email domain an organization signs in, since
 // nothing here proves that an organization owns a domain. Within that, the
@@ -75,7 +75,7 @@ func (s *Server) putOrgSSO(c *ctx) (J, error) {
 		Issuer, ClientID, ClientSecret string
 		Enabled                        *bool
 		// Required: everyone on the domain signs in through the provider,
-		// accounts that had a password too (sso.go, ssoConverts).
+		// accounts that had a password too (idp_oidc_signin.go, ssoConverts).
 		Required *bool
 		srpProof
 	}

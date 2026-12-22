@@ -98,12 +98,12 @@ CT logs. Nothing else needs to leave the country.
 | Abandoned upload drafts | 3 hours without block activity | `VAULTDRIVE_DRAFT_TTL` | `gc.go` |
 | Orphan blocks (after delete) | Removed by the next garbage collection (every 10 minutes) | `VAULTDRIVE_GC_INTERVAL` | `gc.go` |
 | Public links | At most 90 days; expired links stop working | per link | `public.go` |
-| Audit log | 365 days | `VAULTDRIVE_AUDIT_RETENTION` (negative: forever) | `logs.go` |
-| Activity feed | 365 days | `VAULTDRIVE_ACTIVITY_RETENTION` | `logs.go` |
-| Sync event logs (`events`, `user_events`) | **Forever.** Clients hold cursors into them. | none (gap G8) | `logs.go` comment |
+| Audit log | 365 days | `VAULTDRIVE_AUDIT_RETENTION` (negative: forever) | `audit_retention.go` |
+| Activity feed | 365 days | `VAULTDRIVE_ACTIVITY_RETENTION` | `audit_retention.go` |
+| Sync event logs (`events`, `user_events`) | **Forever.** Clients hold cursors into them. | none (gap G8) | `audit_retention.go` comment |
 | Sent mail | Body emptied when sent; row deleted 7 days later | | `mail_outbox.go` |
 | Sessions | Usable 90 days idle, 180 days at most; rows of expired sessions are not cleaned up | `VAULTDRIVE_SESSION_MAX_AGE` | `session_tokens.go` |
-| Unfinished SSO sign-ins | 10 minutes, rows pruned after an hour | | `sso.go` |
+| Unfinished SSO sign-ins | 10 minutes, rows pruned after an hour | | `idp_oidc_signin.go` |
 | Pre-upgrade database copies | **Until the operator deletes them** | | `internal/store` |
 | Request logs | The operator's log system | | |
 
@@ -118,7 +118,7 @@ audit retention) belong there.
 |---|---|---|
 | User deletes a file permanently / empties trash | Link, revisions, block rows in one transaction; block objects at the next garbage collection | Sync events and activity entries naming the link ID; audit row |
 | Operator deletes an account (`vaultdrive user delete`, admin panel) | Keys, addresses, sessions, volumes, shares, links, memberships, bookmarks; the account's organization of one; blocks via GC | Audit rows (until retention), sync events of shared volumes. **Refused** for a member of a multi-user organization. |
-| Organization admin deletes a created member | Sessions, keys, addresses, sign-in | **The member's encrypted files stay** in the data store until removed by hand (`members.go`, `docs/self-hosting.md`) (gap G7) |
+| Organization admin deletes a created member | Sessions, keys, addresses, sign-in | **The member's encrypted files stay** in the data store until removed by hand (`org_members.go`, `docs/self-hosting.md`) (gap G7) |
 | Organization admin removes an invited member | Organization membership only | The account and its files (it is their own account) |
 | SCIM deactivate / delete | Suspends the account and ends sessions | Account and files, until an admin deletes the user |
 | Operator deletes an organization (admin panel, name must be confirmed) | The organization with all of its accounts and their data; blocks via GC | Audit rows, including the `operator.org_delete` row |

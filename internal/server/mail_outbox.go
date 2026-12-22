@@ -33,7 +33,7 @@ func ignoreNoRows(err error) error {
 // between claiming and sending leaves the row to be tried again when the
 // claim runs out.
 //
-// Operator alerts (monitor.go) are not queued: they report trouble, the
+// Operator alerts (operator_monitor.go) are not queued: they report trouble, the
 // database's included, and must not depend on it.
 const (
 	mailWaiting = 0
@@ -45,7 +45,7 @@ const (
 	mailClaim = 2 * time.Minute
 	// mailKeep is how long finished rows are kept for the operator to see
 	// what was sent: without their bodies once sent, with them once given
-	// up, so the operator can send a failed message again (mail_admin.go).
+	// up, so the operator can send a failed message again (operator_mail.go).
 	mailKeep = 7 * 24 * time.Hour
 	// mailBatch is how many messages one worker run takes.
 	mailBatch = 50
@@ -183,7 +183,7 @@ func (s *Server) deliverMail(ctx context.Context, id int64) (bool, error) {
 		s.m.mail.With(kind, "gave_up").Inc()
 		s.log.Error("email given up", "kind", kind, "attempts", attempts+1, "err", sendErr)
 		// The text stays, for mailKeep, so the operator can try again
-		// once the provider is fixed (mail_admin.go).
+		// once the provider is fixed (operator_mail.go).
 		// Not a short-lived code, which has expired by then (mailSecretSubject).
 		q := `UPDATE mail_outbox SET state=?, last_error=?, finished=? WHERE id=?`
 		if mailSecretSubject[kind] {

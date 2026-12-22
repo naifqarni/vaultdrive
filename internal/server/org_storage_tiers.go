@@ -20,7 +20,7 @@ import (
 // people in them:
 //
 //   - over SCIM, with the storageTier attribute of the vaultdrive extension
-//     (scim.go). Entra ID fills it from an app role, Okta from the group
+//     (idp_scim.go). Entra ID fills it from an app role, Okta from the group
 //     that assigned the app, Keycloak from a user attribute or a group
 //     mapper;
 //   - in our own single sign-on, with membership of a subgroup, named after
@@ -179,7 +179,7 @@ func wantedTier(q querier, orgID, userID, realmTier string, sso bool) (string, e
 }
 
 // tierForNewMember is the storage that a provisioned address gets at its
-// first single sign-on (sso.go): its entry's tier, else the default.
+// first single sign-on (idp_oidc_signin.go): its entry's tier, else the default.
 func tierForNewMember(q querier, orgID, email string) (storageTier, bool, error) {
 	var key string
 	err := q.QueryRow(`SELECT storage_tier FROM scim_users WHERE org_id=? AND user_name=?`, orgID, strings.ToLower(email)).Scan(&key)
@@ -220,7 +220,7 @@ func (s *Server) applyMemberTier(tx *sql.Tx, orgID, memberID string, actor audit
 	var key string
 	if !owner {
 		// The owner's storage is never the provider's to set, as their
-		// access is not (scim.go): a broken or hostile provider must not
+		// access is not (idp_scim.go): a broken or hostile provider must not
 		// lock them out of their own uploads.
 		var err error
 		if key, err = wantedTier(tx, orgID, userID.String, realmTier, sso); err != nil {
@@ -351,7 +351,7 @@ func memberOnTier(q querier, memberID string) error {
 // Anyone who may see members sees the tiers. Making, resizing and removing
 // them, and choosing the default, is for Owners: a tier sets the storage of
 // everyone on it, administrators included, which a User Admin may not
-// change (members.go, manages).
+// change (org_members.go, manages).
 
 func (s *Server) storageTierRoutes() {
 	s.handle("GET /core/v4/organizations/storage-tiers", true, s.listStorageTiers)

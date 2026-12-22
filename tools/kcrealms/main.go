@@ -5,7 +5,7 @@
 //
 // It adds realms in steps and, after each step, measures what grows with the
 // number of realms: making a realm, Drive's per-minute sync of every realm
-// (internal/server/org_realm.go and org_realm_groups.go), signing in, and
+// (internal/server/idp_realm.go and idp_realm_groups.go), signing in, and
 // the console's list of realms. Run it against a throwaway Keycloak only: it
 // makes realms named lt-0001 and up, and -clean deletes them.
 //

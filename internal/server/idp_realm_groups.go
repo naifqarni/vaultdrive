@@ -18,7 +18,7 @@ import (
 
 // Groups and roles from the realm (docs/admin.md, "Our single sign-on").
 //
-// The realm decides who is in the organization (org_realm.go). With these
+// The realm decides who is in the organization (idp_realm.go). With these
 // settings it also decides:
 //
 //   - Roles. Members of the realm's admin group hold the Owner role, of

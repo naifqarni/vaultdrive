@@ -457,7 +457,7 @@ Organization, Single sign-on** (`web/org-sso`, patched in by
 ### User provisioning (SCIM)
 
 With single sign-on set up, an administrator of the organization can let the identity
-provider manage who has an account (SCIM 2.0, `internal/server/scim.go`).
+provider manage who has an account (SCIM 2.0, `internal/server/idp_scim.go`).
 
 1. In the web app, **Settings, Organization, Single sign-on**, press **Turn on
    provisioning**. The page shows the **SCIM base URL** (`https://<your domain>/api/scim/v2`)

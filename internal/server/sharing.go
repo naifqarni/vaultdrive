@@ -494,7 +494,7 @@ func (s *Server) updateInvitation(c *ctx) (J, error) {
 	if err := sh.mayGrant(current); err != nil {
 		return nil, err
 	}
-	// A guest only ever views (guests.go), as inviteUser and updateMember
+	// A guest only ever views (org_guests.go), as inviteUser and updateMember
 	// make sure too.
 	var guest int
 	if err := c.db().QueryRow(`SELECT COUNT(*) FROM invitations i JOIN users u ON u.id=i.invitee_user_id

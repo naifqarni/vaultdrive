@@ -9,7 +9,7 @@ import (
 
 // Making the sharing policy stricter removes the outside access it no
 // longer allows, once the administrator has confirmed how much goes
-// (sharing_policy_cut.go, docs/isolation.md).
+// (org_sharing_policy_cut.go, docs/isolation.md).
 func TestTighteningSharingPolicyRemovesOutsideAccess(t *testing.T) {
 	base, st, _ := newServerWith(t, server.Config{})
 	alice := newPerson(t, st, base, "alice", "alice@acme.test")

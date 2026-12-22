@@ -44,7 +44,7 @@ var errTeamReadOnly = errf(http.StatusUnprocessableEntity, codeNotAllowed,
 type contactGroup struct {
 	ID, OwnerID string
 	Team        bool
-	Realm       bool // made from a group of the organization's realm (org_realm_groups.go)
+	Realm       bool // made from a group of the organization's realm (idp_realm_groups.go)
 }
 
 // colleagues maps the user IDs of the other enabled, unsuspended members of

@@ -24,7 +24,7 @@ import (
 //
 //   - Provision a user. The server keeps the entry; the account and its
 //     keys are made in the user's browser on their first single sign-on
-//     (sso.go), as for any new single sign-on member. While provisioning is
+//     (idp_oidc_signin.go), as for any new single sign-on member. While provisioning is
 //     on, only a provisioned, active address gets a new account that way.
 //   - Deactivate a user: the account is suspended and its sessions end at
 //     once. Reactivating lifts that suspension. Deleting the entry
@@ -63,7 +63,7 @@ const (
 	scimErrorSchema = "urn:ietf:params:scim:api:messages:2.0:Error"
 	// RFC 7643 section 4.3.
 	scimEnterpriseSchema = "urn:ietf:params:scim:schemas:extension:enterprise:2.0:User"
-	// This server's extension: the storage tier (storage_tiers.go). It is
+	// This server's extension: the storage tier (org_storage_tiers.go). It is
 	// spelled like an IETF extension because Microsoft Entra ID only maps
 	// custom attributes under urn:ietf:params:scim:schemas:extension.
 	scimDriveSchema = "urn:ietf:params:scim:schemas:extension:vaultdrive:2.0:User"
@@ -197,7 +197,7 @@ func scimEnabled(q querier, orgID string) (bool, error) {
 }
 
 // scimAllowsNewMember is asked before single sign-on makes an account for a
-// new address (sso.go): with provisioning on, the provider must have
+// new address (idp_oidc_signin.go): with provisioning on, the provider must have
 // provisioned that address and left it active. It returns the name the
 // provider gave, if any.
 func scimAllowsNewMember(q querier, orgID, email string) (name string, err error) {
@@ -255,7 +255,7 @@ type scimCtx struct {
 }
 
 // ownsAddress reports whether the organization's provider speaks for an
-// address (sso.go, ssoAddressAllowed).
+// address (idp_oidc_signin.go, ssoAddressAllowed).
 func (c *scimCtx) ownsAddress(q querier, email string) (bool, error) {
 	return ssoAddressAllowed(q, ssoProvider{orgID: c.orgID, domain: c.domain, byRealm: c.byRealm, realmDomains: c.realmDomains}, email)
 }
@@ -501,7 +501,7 @@ func (c *scimCtx) apply(tx *sql.Tx, u scimUser, tier bool) error {
 			return err
 		}
 	}
-	// The storage tier the entry names (storage_tiers.go), only when it
+	// The storage tier the entry names (org_storage_tiers.go), only when it
 	// changed or the entry came back: a storage check must never hold
 	// back a deactivation or a rename.
 	if !tier || !u.active {

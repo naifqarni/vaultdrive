@@ -80,7 +80,7 @@ func realmBrowser(t *testing.T, serverBase, start, user, password, newPassword s
 	return loc
 }
 
-// TestOurSignOnAgainstKeycloak runs "our single sign-on" (org_realm.go,
+// TestOurSignOnAgainstKeycloak runs "our single sign-on" (idp_realm.go,
 // docs/admin.md) against a real Keycloak: the operator makes an
 // organization's realm in one step, a person the realm knows signs in to
 // the server through Keycloak's own pages and becomes a member, the realm

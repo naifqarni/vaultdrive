@@ -70,7 +70,7 @@ func (s *Server) orgOf(q querier, userID string) (orgMembership, error) {
 		}
 		return m, err
 	}
-	// A guest stays in the organization that hosts it (guests.go): the
+	// A guest stays in the organization that hosts it (org_guests.go): the
 	// organization of one the apps need does not become its tenant.
 	if _, err := q.Exec(`UPDATE users SET tenant_id=guest_of WHERE id=? AND guest_of<>''`, userID); err != nil {
 		return m, err

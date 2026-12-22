@@ -160,7 +160,7 @@ func (a *adminAPI) canInviteAdmin(email string) (bool, string) {
 // createOrgInvited makes the organization with an administrator who has no
 // password yet, and emails them a link to the Account app's /join page.
 // There they choose their password and their browser makes their keys, as
-// for a user an administrator invites by email (member_invite.go); the
+// for a user an administrator invites by email (org_member_invite.go); the
 // operator never sees a password of theirs.
 func (a *adminAPI) createOrgInvited(r *http.Request, name, email, display, domain string, maxSpace, maxMembers, quota int64) (any, error) {
 	if display == "" || len(display) > maxMemberNameLength {

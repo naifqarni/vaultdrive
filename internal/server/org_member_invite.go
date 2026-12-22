@@ -83,7 +83,7 @@ func (s *Server) inviteNewMember(c *ctx, org orgMembership, name string, maxSpac
 		address = a
 	}
 	// People on the sign-in domain of an organization on our single sign-on
-	// are added there instead (org_realm_members.go).
+	// are added there instead (idp_realm_members.go).
 	signIn := address
 	if signIn == "" {
 		signIn = invitee

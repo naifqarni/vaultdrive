@@ -66,7 +66,7 @@ func (s *Server) RunGC(ctx context.Context, interval time.Duration) {
 				"blocks", st.Blocks, "stray_files", st.StrayFiles)
 		}
 		s.maybeRunRetention(ctx)
-		// Organizations whose deletion grace period is over (org_offboard.go).
+		// Organizations whose deletion grace period is over (operator_org_offboard.go).
 		if n, err := s.DeleteDueOrganizations(ctx); err != nil {
 			s.log.Error("scheduled organization deletion", "err", err)
 		} else if n > 0 {

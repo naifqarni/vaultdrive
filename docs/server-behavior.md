@@ -275,7 +275,7 @@ Source: [web: `apiErrorHelper.ts:69`](https://github.com/ProtonMail/WebClients/b
 
 **4.6 Sign-in limits answer 422 with code 2028, not 429**
 
-**Server decision.** Failed-login lockout, public-link password lockout, re-authentication limits, the per-address limit on routes without a session, and the cap on pending SRP challenges (`internal/server/throttle.go`) all answer HTTP 422 with `Code` 2028 and no `Retry-After`. Retrying a sign-in automatically cannot succeed, because the user has to wait or re-enter the password. A 429 would make the SDK retry up to 50 times, would make the web client retry silently, and would make Windows block every request to the host for the whole `Retry-After`, including the user's other sessions (4.2). A 422 ends the attempt cleanly in every client, and the web and Windows apps show the server's message. The pending-SRP cap only trips under a flood of `auth/v4/info` calls, and retrying would add to that flood, so it follows the same rule. 4.4 still holds for this case: the request is final, and the user decides when to try again.
+**Server decision.** Failed-login lockout, public-link password lockout, re-authentication limits, the per-address limit on routes without a session, and the cap on pending SRP challenges (`internal/server/limit_srp.go`) all answer HTTP 422 with `Code` 2028 and no `Retry-After`. Retrying a sign-in automatically cannot succeed, because the user has to wait or re-enter the password. A 429 would make the SDK retry up to 50 times, would make the web client retry silently, and would make Windows block every request to the host for the whole `Retry-After`, including the user's other sessions (4.2). A 422 ends the attempt cleanly in every client, and the web and Windows apps show the server's message. The pending-SRP cap only trips under a flood of `auth/v4/info` calls, and retrying would add to that flood, so it follows the same rule. 4.4 still holds for this case: the request is final, and the user decides when to try again.
 
 ## 5. Events and polling
 
@@ -715,7 +715,7 @@ Source: [web: `sharing.ts:79`](https://github.com/ProtonMail/WebClients/blob/901
 
 A quick read of `internal/server` against the rules above. No server code was changed in this pull request; the main thread owns these.
 
-- **Throttling answers HTTP 422 with code 2028 and no `Retry-After`** (`internal/server/ratelimit.go`). This covers failed logins and public-link passwords, re-authentication, the per-address limit on routes without a session, and the cap on pending SRP challenges (`throttle.go`). See 4.6. Per 4.1 and 4.2 a 429 would make the SDK sleep and retry and make Windows block every request to the host, while a 422 ends the attempt cleanly in every client.
+- **Throttling answers HTTP 422 with code 2028 and no `Retry-After`** (`internal/server/limit_client.go`). This covers failed logins and public-link passwords, re-authentication, the per-address limit on routes without a session, and the cap on pending SRP challenges (`limit_srp.go`). See 4.6. Per 4.1 and 4.2 a 429 would make the SDK sleep and retry and make Windows block every request to the host, while a 422 ends the attempt cleanly in every client.
 - **Unknown routes answer HTTP 404 with `Code` 2501.** That is fine, because the SDK treats any 404 as a plain HTTP error (1.5). Resource lookups already use 422 with 2501, which is what 2.4 needs.
 - **Multi-link replies already return `Code` 1000 with no `Error` per link and 1001 on top,** which matches 9.1 and 9.2.
 

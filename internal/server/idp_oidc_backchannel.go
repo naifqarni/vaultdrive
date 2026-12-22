@@ -16,7 +16,7 @@ import (
 // OpenID Connect Back-Channel Logout 1.0: when someone's session ends at the
 // identity provider (they sign out there, or an administrator signs them
 // out), the provider posts a signed logout token here and the server ends
-// that person's sessions too. Our single sign-on (org_realm.go) registers
+// that person's sessions too. Our single sign-on (idp_realm.go) registers
 // this address on every realm's client; another provider can be pointed at
 // it as well.
 //

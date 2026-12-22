@@ -8,7 +8,7 @@ import (
 	"strings"
 )
 
-// Sign-up modes, chosen by the operator in the admin panel (admin.go). With
+// Sign-up modes, chosen by the operator in the admin panel (operator_panel.go). With
 // no choice stored, Config.AllowSignup picks open or closed.
 const (
 	SignupOpen   = "open"   // anyone who can reach the server

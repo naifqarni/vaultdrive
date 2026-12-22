@@ -536,7 +536,7 @@ func (s *Server) tlsHostAllowed(ctx context.Context, host string) (bool, error) 
 	return n > 0, err
 }
 
-// ---- The operator's admin panel (admin.go) ----
+// ---- The operator's admin panel (operator_panel.go) ----
 
 func (a *adminAPI) domainRoutes(mux *adminMux) {
 	a.handle(mux, "GET /api/organizations/{id}/domain", a.orgDomain)
@@ -764,7 +764,7 @@ func (a *adminAPI) checkOrgDomain(r *http.Request) (any, error) {
 // verifyOrgDomain runs the DNS check of an organization's domain and stores
 // its result. When the domain becomes verified, or stops being so, the
 // organization's realm in our single sign-on gets its sign-in addresses
-// again (org_realm.go).
+// again (idp_realm.go).
 func (s *Server) verifyOrgDomain(ctx context.Context, orgID string) (domain string, verified bool, problem string, err error) {
 	var was bool
 	if err = s.st.DB.QueryRowContext(ctx, `SELECT domain, verified FROM org_domains WHERE org_id=?`, orgID).Scan(&domain, &was); err != nil {

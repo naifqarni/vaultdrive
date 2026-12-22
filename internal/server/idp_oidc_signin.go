@@ -624,13 +624,13 @@ func (s *Server) ssoUser(tx *sql.Tx, p ssoProvider, email, name string) (string,
 		return "", err
 	}
 	// With provisioning on, the provider decides who gets an account
-	// (scim.go), and names them.
+	// (idp_scim.go), and names them.
 	if provisioned, err := scimAllowsNewMember(tx, p.orgID, email); err != nil {
 		return "", err
 	} else if provisioned != "" {
 		name = provisioned
 	}
-	// The storage tier the provider chose, or the default (storage_tiers.go).
+	// The storage tier the provider chose, or the default (org_storage_tiers.go).
 	maxSpace := s.cfg.SignupQuota
 	tier, onTier, err := tierForNewMember(tx, p.orgID, email)
 	if err != nil {

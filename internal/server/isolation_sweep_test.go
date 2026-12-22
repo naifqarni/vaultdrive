@@ -40,14 +40,14 @@ var sweepUncovered = map[string]string{
 	"credentialID": "the caller's own security keys, looked up by user (account_2fa_fido2.go)",
 	"epochID":      "key transparency epochs are public, the same for everyone",
 	"email":        "key transparency proofs are for public keys, which are public",
-	"logoId":       "the logo of the caller's own organization only (organizations.go)",
+	"logoId":       "the logo of the caller's own organization only (org_organizations.go)",
 	"appVendor":    "payment provider name, not tenant data",
 	"iconName":     "payment icons, not tenant data",
 	"projectID":    "crash report sink",
 	"bookingUID":   "calendar booking pages are not offered: every booking route answers that the page does not exist (calendar_core.go)",
 	"slotID":       "a slot of a booking page, which is not offered (calendar_core.go)",
 	"holdID":       "legal holds are found within the caller's own organization only (org_holds.go)",
-	"name":         "storage tiers are found by name within the caller's own organization only (storage_tiers.go)",
+	"name":         "storage tiers are found by name within the caller's own organization only (org_storage_tiers.go)",
 }
 
 func TestCrossOrganizationSweep(t *testing.T) {

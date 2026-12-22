@@ -397,6 +397,6 @@ func TestOrgExportCoversEveryTable(t *testing.T) {
 	}
 	if len(missing) > 0 {
 		sort.Strings(missing)
-		t.Fatalf("tables neither exported, skipped nor listed as not the organization's (org_offboard.go): %v", missing)
+		t.Fatalf("tables neither exported, skipped nor listed as not the organization's (operator_org_offboard.go): %v", missing)
 	}
 }
