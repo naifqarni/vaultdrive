@@ -231,9 +231,11 @@
 		}
 
 		# Proton Docs is no longer served: Docs is the office suite's page in
-		# Drive (/docs). Its old hosts, and old links to them, go there.
+		# Drive (/docs). Its old hosts, and old links to them, go there. TLS
+		# ends at the front proxy, so the scheme seen here is always http:
+		# https is written out.
 		handle @docs {
-			redir {http.request.scheme}://drive.{re.docs.1}/docs 302
+			redir https://drive.{re.docs.1}/docs 302
 		}
 
 		# The office editor alone; everything else on its host is a 404.
