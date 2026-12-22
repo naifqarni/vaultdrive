@@ -18,8 +18,6 @@ on:
     paths-ignore:
       - "**.md"
       - "docs/**"
-      - "deploy/onprem/**"
-      - "deploy/helm/**"
       - "deploy/monitoring/**"
       - "Dockerfile*"
       - ".dockerignore"
@@ -255,17 +253,6 @@ jobs:
         with:
           path: ~/.cache/playwright-debs
           key: playwright-debs-${{ env.ImageOS }}-${{ hashFiles('e2e/package-lock.json') }}
-      - name: Start Nextcloud
-        if: matrix.nextcloud
-        run: |
-          docker run -d --name nc -p 127.0.0.1:8081:80 -e SQLITE_DATABASE=nc \
-            -e NEXTCLOUD_ADMIN_USER=ncadmin -e NEXTCLOUD_ADMIN_PASSWORD=nc-admin-pass-123 \
-            -e NEXTCLOUD_TRUSTED_DOMAINS='127.0.0.1 localhost' nextcloud:stable
-          for i in $(seq 120); do
-            curl -fs http://127.0.0.1:8081/status.php | grep -q '"installed":true' && break
-            sleep 2
-          done
-          curl -fsS http://127.0.0.1:8081/status.php
       - name: Start Keycloak
         if: matrix.keycloak
         run: |
@@ -295,9 +282,6 @@ jobs:
               echo "</details>"
             done
           } >> "$GITHUB_STEP_SUMMARY"
-      - name: Nextcloud log
-        if: failure() && matrix.nextcloud
-        run: docker logs nc 2>&1 | tail -100
       - name: Keep the results
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

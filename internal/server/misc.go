@@ -512,9 +512,6 @@ func (s *Server) copyTree(tx *sql.Tx, volumeID, targetVolume, wantProfile string
 		}
 		size += n
 	}
-	if err := s.checkWritable(tx, targetVolume); err != nil {
-		return "", err
-	}
 	used, maxSpace, err := s.volumeSpace(tx, targetVolume)
 	if err != nil {
 		return "", err

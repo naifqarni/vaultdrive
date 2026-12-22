@@ -117,18 +117,7 @@ const onboardingButtons = () => {
  * handler whenever the dialog shows up in front of an action, and it steps through to the end
  * without installing anything.
  */
-export const handleOnboarding = async (page: Page, { keepNextcloudPrompt = false } = {}) => {
-    // With a Nextcloud server configured, a new account is asked whether to move its files
-    // (web/nextcloud): flows other than that one answer "Not now".
-    if (!keepNextcloudPrompt) {
-        const nextcloud = page.getByTestId('nextcloud-prompt');
-        await page.addLocatorHandler(nextcloud, async () => {
-            // "Not now" (or "Later", when it offers to finish a move) is the footer's one button
-            // without a test id. Found that way, not by its English name, it works in Arabic too.
-            // (Escape is no good: it goes to whichever dialog or preview is on top.)
-            await nextcloud.locator('.modal-two-footer button:not([data-testid])').first().click();
-        });
-    }
+export const handleOnboarding = async (page: Page) => {
     // An organization's admin who has not made its key yet is reminded in Drive
     // (web/org-setup); Drive's flows put it off.
     const orgSetup = page.getByTestId('vd-org-setup-notice:later');

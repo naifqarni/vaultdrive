@@ -26,7 +26,7 @@
 # Organizations' custom domains get certificates on demand, once the server
 # says a host is one of a verified domain (the https:// site at the end).
 #
-# Installers (deploy/onprem, deploy/helm) adjust this file without editing it:
+# A deployment adjusts this file without editing it:
 #   VAULTDRIVE_UPSTREAM          the server's address (default vaultdrive:8080)
 #   VAULTDRIVE_SCHEME            https (default), or http behind a Kubernetes ingress that ends TLS
 #   /etc/caddy/global.d/*.caddy  extra global options, such as `auto_https off`
@@ -108,7 +108,7 @@
 
 	# The API, for the web apps under /api and for the SDK, the CLI and the
 	# native apps at the root. Same list as deploy/Caddyfile.
-	@api path /api/* /internal-api/* /account/* /addresses /addresses/* /auth/* /calendar/* /challenge/* /chat/* /contacts/* /core/* /data/* /docs/* /domains /domains/* /drive/* /feature/* /importer/* /keys/* /kt/* /logs/* /mail/* /members/* /oauth-token/* /payments/* /permissions/* /reports/* /scim/* /settings/* /storage/* /tests/* /users /users/* /v4/* /vpn/* /websockets /websockets/*
+	@api path /api/* /internal-api/* /account/* /addresses /addresses/* /auth/* /calendar/* /challenge/* /contacts/* /core/* /data/* /docs/* /domains /domains/* /drive/* /feature/* /importer/* /keys/* /kt/* /logs/* /mail/* /members/* /oauth-token/* /payments/* /permissions/* /reports/* /scim/* /settings/* /storage/* /tests/* /users /users/* /v4/* /vpn/* /websockets /websockets/*
 
 	route {
 		handle @api {

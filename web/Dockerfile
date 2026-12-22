@@ -30,13 +30,11 @@ COPY web/shared-drives web/shared-drives
 COPY web/org-sso web/org-sso
 COPY web/files-look web/files-look
 COPY web/apps web/apps
-COPY web/nextcloud web/nextcloud
 COPY web/office web/office
 COPY web/link-email-codes web/link-email-codes
 COPY web/outside-sharing web/outside-sharing
 COPY web/pqc web/pqc
 COPY web/openpgp/build.sh web/openpgp/cnsa.patch web/openpgp/
-COPY web/chat web/chat
 COPY web/org-overview web/org-overview
 COPY web/org-setup web/org-setup
 # Spell-check languages for the office editor: all by default, or e.g. "en_US ar" (web/office/README.md).

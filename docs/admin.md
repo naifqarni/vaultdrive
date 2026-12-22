@@ -142,8 +142,7 @@ An account that already exists can also start an organization by itself, from th
 Multi-user support page; it then appears in the panel.
 
 Once the key exists, the organization's administrators land on **Organization, Overview**
-in the Account app. It shows their subscription (the plan, seats and storage, and the
-license that covers them with its end date; to change it they contact you), seats and
+in the Account app. It shows their subscription (the plan, seats and storage), seats and
 storage used, how many active accounts have
 two-factor sign-in and a way to recover their data, and a setup checklist that puts what
 needs attention first: the organization key, the custom domain (which only you set),
@@ -718,9 +717,6 @@ Scripts use the same API with an operator's API token, `Authorization: Bearer vd
 | `GET /api/audit?q=&offset=` | 50 audit events per page, newest first. `q` is an organization ID, a user ID, a login name or the start of an action. |
 | `GET /api/signup`, `PUT /api/signup` | `{"Mode": "open" \| "invite" \| "closed"}` |
 | `POST /api/signup/invites`, `DELETE /api/signup/invites/{pattern}` | `{"Pattern": "alice@example.com" \| "@example.com"}` |
-| `GET /api/license` | Whether licensing is on, and the server's and each organization's license with seats and storage used, state and days left ([licensing.md](licensing.md)). |
-| `PUT /api/license` | `{"License": "<the license file's text>"}`: installs it for the server or the organization it names, replacing the one there. |
-| `DELETE /api/license`, `DELETE /api/organizations/{id}/license` | Removes the server's, or the organization's, license. |
 | `GET /api/me` | The operator signed in, and whether by session or token. |
 | `GET /api/operators` | Every operator: name, status (`pending`, `active`, `disabled`), creator, last sign-in. |
 | `POST /api/operators` | `{"Name"}`: a pending operator; answers its `SetupCode`. Session only. |

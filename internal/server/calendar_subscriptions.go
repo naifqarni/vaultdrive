@@ -228,11 +228,11 @@ func allowValidate(userID string, now time.Time) bool {
 }
 
 func (s *Server) calendarFeedClient() *http.Client {
-	guard := ncPublicAddr
+	guard := publicAddr
 	if s.cfg.CalendarFetchPrivate {
 		guard = nil
 	}
-	cl := ncClient(guard)
+	cl := outboundClient(guard)
 	cl.Timeout = 30 * time.Second
 	cl.CheckRedirect = func(req *http.Request, via []*http.Request) error {
 		if len(via) >= 5 {

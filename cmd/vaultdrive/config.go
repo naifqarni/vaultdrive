@@ -28,15 +28,7 @@ var configKeys = map[string]bool{
 	"VAULTDRIVE_BACKUP_INTERVAL":               true,
 	"VAULTDRIVE_BACKUP_KEEP":                   true,
 	"VAULTDRIVE_BACKUP_KEEP_WEEKLY":            true,
-	"VAULTDRIVE_CHAT_SECRET":                   true,
-	"VAULTDRIVE_CHAT_URL":                      true,
-	"VAULTDRIVE_CHAT_ADMIN_URL":                true,
-	"VAULTDRIVE_CHAT_ADMIN_TOKEN":              true,
-	"VAULTDRIVE_CHAT_SERVER_NAME":              true,
-	"VAULTDRIVE_CHAT_COMPANY_SSO":              true,
 	"VAULTDRIVE_EVENT_RETENTION":               true,
-	"VAULTDRIVE_LICENSE_FILE":                  true,
-	"VAULTDRIVE_LICENSE_PUBLIC_KEY":            true,
 	"VAULTDRIVE_OIDC_ALLOW_PRIVATE":            true,
 	"VAULTDRIVE_CALENDAR_FETCH_PRIVATE":        true,
 	"VAULTDRIVE_TWO_FACTOR_GRACE":              true,
@@ -86,11 +78,6 @@ var configKeys = map[string]bool{
 	"VAULTDRIVE_SESSION_RATE_LIMIT":            true,
 	"VAULTDRIVE_MEMBER_ADDRESSES":              true,
 	"VAULTDRIVE_INVITED_USERS":                 true,
-	"VAULTDRIVE_NEXTCLOUD_URL":                 true,
-	"VAULTDRIVE_NEXTCLOUD_UPSTREAMS":           true,
-	"VAULTDRIVE_NEXTCLOUD_ALLOW_PRIVATE":       true,
-	"VAULTDRIVE_NEXTCLOUD_DEMO_LOGIN":          true,
-	"VAULTDRIVE_NEXTCLOUD_DEMO_PASSWORD":       true,
 	"VAULTDRIVE_LOG_FORMAT":                    true,
 	"VAULTDRIVE_ACCESS_LOG":                    true,
 	"VAULTDRIVE_METRICS_ADDR":                  true,
@@ -135,6 +122,20 @@ func configPath(args []string) string {
 
 // loadConfig reads a KEY=VALUE file and sets each variable that is not
 // already set in the environment.
+// retiredPrefixes name the settings of features that were taken out
+// (chat, licensing, moving from Nextcloud). A config file that
+// still sets them is accepted with a warning.
+var retiredPrefixes = []string{"VAULTDRIVE_CHAT_", "VAULTDRIVE_LICENSE_", "VAULTDRIVE_NEXTCLOUD_"}
+
+func retiredKey(key string) bool {
+	for _, p := range retiredPrefixes {
+		if strings.HasPrefix(key, p) {
+			return true
+		}
+	}
+	return false
+}
+
 func loadConfig(path string) error {
 	if path == "" {
 		return nil
@@ -154,6 +155,12 @@ func loadConfig(path string) error {
 		key = strings.TrimSpace(strings.TrimPrefix(key, "export "))
 		if !ok || key == "" {
 			return fmt.Errorf("config %s:%d: expected KEY=VALUE", path, n)
+		}
+		if retiredKey(key) {
+			// A setting of a feature this version no longer has: an old
+			// config file still starts the server.
+			fmt.Fprintf(os.Stderr, "config %s:%d: %s is no longer used, ignored\n", path, n, key)
+			continue
 		}
 		if !configKeys[key] {
 			return fmt.Errorf("config %s:%d: unknown setting %s", path, n, key)

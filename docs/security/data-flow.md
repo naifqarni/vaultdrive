@@ -81,7 +81,6 @@ is no call home, no telemetry and no vendor-operated component.
 | Single sign-on | The organization's own IdP | Only sign-in and provisioning data |
 | Nextcloud migration | The old Nextcloud server | Plaintext transits the vaultdrive server's memory; nothing is stored |
 | Monitoring | Prometheus, Grafana, Alertmanager in `deploy/monitoring`, on the same host | Alerts can go out by email or webhook if configured |
-| Chat (optional) | Synapse and Element in `deploy/chat`, on the same host | |
 | TLS certificates | ACME CA (Let's Encrypt by default) | Host names become public in certificate transparency logs. An internal CA can be used instead. |
 
 For a Saudi government deployment: put the host, the Postgres server and the

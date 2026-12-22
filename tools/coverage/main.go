@@ -250,7 +250,7 @@ func main() {
 	}
 
 	// Routes the server implements that no client inventory lists: our own
-	// extensions on the client API (chat, activity, favorites, SCIM, ...)
+	// extensions on the client API (activity, favorites, SCIM, ...)
 	// and the operator console's API on the admin port. Every one needs a
 	// contract test too.
 	inInventory := map[string]bool{}
@@ -299,7 +299,7 @@ func main() {
 	for _, part := range []struct {
 		name string
 		list []extra
-	}{{"Extensions on the client API (chat, activity, favorites, SCIM, SSO, ...)", extensions}, {"Operator console API (admin port)", console}} {
+	}{{"Extensions on the client API (activity, favorites, SCIM, SSO, ...)", extensions}, {"Operator console API (admin port)", console}} {
 		n, ref := countTested(part.list)
 		fmt.Fprintf(&sum, "| %s | %d | %d (%s) | %d |\n", part.name, len(part.list), n, pct(n, len(part.list)), ref)
 	}
