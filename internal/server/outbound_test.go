@@ -31,10 +31,14 @@ func TestOutboundClientGuard(t *testing.T) {
 	}))
 	defer srv.Close()
 	req, _ := http.NewRequestWithContext(context.Background(), "GET", srv.URL, nil)
-	if _, err := outboundClient(publicAddr).Do(req); !errors.Is(err, errPrivate) {
+	resp, err := outboundClient(publicAddr).Do(req)
+	if err == nil {
+		resp.Body.Close()
+	}
+	if !errors.Is(err, errPrivate) {
 		t.Fatalf("guarded client reached a loopback server: %v", err)
 	}
-	resp, err := outboundClient(nil).Do(req)
+	resp, err = outboundClient(nil).Do(req)
 	if err != nil {
 		t.Fatal(err)
 	}
