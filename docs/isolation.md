@@ -50,14 +50,14 @@ the rules for sharing between organizations are in
 | Sharing | Direct sharing outside the organization only reaches linked organizations; anyone else gets a guest account inside the sharing organization, which can only view. The organization's sharing policy is checked on every invitation, refused attempts are in its audit log, and making the policy stricter removes the outside access it no longer allows, after the administrator confirms. |
 | Documents and comments | Stored per document, which belongs to a volume; read and written with the same access check as the file. |
 | Live editing (Docs and the office editor) | A connection starts with a short-lived signed token, and the server now checks the person's access again every 30 seconds while the connection is open. When access ends, the connection is closed. |
-| Calendars | Each calendar has its own members and keys; every route checks membership. |
+| Calendars and contacts | Each calendar has its own members and keys; every route checks membership. Calendar and contact tables are behind the database guard too (below), without row-level security yet. |
 | Search | Names are encrypted, so the search index is built on the device. What the server keeps of it is encrypted per person, and it returns entries only for files that person can still open. |
 | Events and sync | Each person's change feed holds only changes to what they can open; their event cursor is their own. |
 | Audit log | Each event is recorded under the organization that owns the data it touched, with the actor's address and name as they were at the time. An administrator reads only their organization's events. For actors from another organization (a linked organization opening a shared file) the log shows who they are, but not their network address. |
 | Storage limits and rate limits | An organization's storage pool is shared out as member quotas that cannot exceed it. Rate limits apply per session and per organization, so one organization's runaway client cannot slow the others down. |
-| Background jobs | The jobs are clean-up of abandoned uploads, activity emails and the mail outbox. Clean-up works per upload and never across volumes; activity emails are built with the same access check as the app, so they only mention what the person can open now. |
+| Background jobs | The jobs are clean-up of abandoned uploads, activity emails, the mail outbox, calendar subscription syncs and the sync of an organization's teams from its sign-in realm. Clean-up works per upload and never across volumes; activity emails are built with the same access check as the app, so they only mention what the person can open now. |
 | Logs | Server logs never hold file contents or names, which reach the server encrypted. |
-| Database | Every statement on drive data (volumes, files and folders, revisions, blocks, shares, members, invitations, public links, photos, Docs, events and the rest, 30 tables) needs an organization scope. The database driver checks this on every statement, in transactions and prepared statements too, on SQLite and Postgres. A signed-in request's scope is the caller's organization and the organizations that shared something with them; a public link's is the organization that owns the link. Work that crosses organizations on purpose (the operator console, clean-up jobs, activity emails, finding a public link by its token) names its reason in the code, so every crossing can be found in one search. On Postgres, the request's statements run as a role that is subject to row-level security, with policies that show a row only when its volume belongs to an organization in the scope. |
+| Database | Every statement on drive data (volumes, files and folders, revisions, blocks, shares, members, invitations, public links, photos, Docs, events and the rest, 30 tables) needs an organization scope, and so does every statement on calendars and contacts (21 more tables). The database driver checks this on every statement, in transactions and prepared statements too, on SQLite and Postgres. A signed-in request's scope is the caller's organization and the organizations that shared something with them; a public link's is the organization that owns the link. Work that crosses organizations on purpose (the operator console, clean-up jobs, activity emails, finding a public link by its token) names its reason in the code, so every crossing can be found in one search. On Postgres, the request's statements run as a role that is subject to row-level security, with policies that show a row only when its volume belongs to an organization in the scope. Calendar and contact tables have no such policy yet: calendars are shared across organizations on purpose, which the request scope does not cover, so on both databases they get the scope check alone. |
 
 ## What changed in this release
 
@@ -129,6 +129,10 @@ Set `VAULTDRIVE_TEST_POSTGRES` to a Postgres URL to run them on Postgres.
 
 We would rather you hear these from us:
 
+- **Accounts, keys and organization tables are not behind the database
+  guard.** They are read before sign-in and, for public keys, across linked
+  organizations on purpose. Each route's own check and the cross-organization
+  sweep keep them apart.
 - **On SQLite the database guard is the scope check alone.** SQLite has no
   row-level security, so a query that has a scope but forgets its own filter
   is caught by the route's access check, not by the database. SQLite is the

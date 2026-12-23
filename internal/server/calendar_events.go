@@ -1369,9 +1369,9 @@ func eventCursor(v string, newest int64) (since int64, ok bool) {
 	return since, err == nil && since >= 0 && since <= newest
 }
 
-func (s *Server) latestCalendarModelEvent(calendarID string) (string, error) {
+func (s *Server) latestCalendarModelEvent(q querier, calendarID string) (string, error) {
 	var id int64
-	err := s.st.DB.QueryRow(`SELECT COALESCE(MAX(id),0) FROM calendar_model_events WHERE calendar_id=?`, calendarID).Scan(&id)
+	err := q.QueryRow(`SELECT COALESCE(MAX(id),0) FROM calendar_model_events WHERE calendar_id=?`, calendarID).Scan(&id)
 	return strconv.FormatInt(id, 10), err
 }
 
@@ -1380,7 +1380,7 @@ func (s *Server) calendarModelLatest(c *ctx) (J, error) {
 	if _, err := c.calendarMember(c.db(), calID, 0); err != nil {
 		return nil, err
 	}
-	id, err := s.latestCalendarModelEvent(calID)
+	id, err := s.latestCalendarModelEvent(c.db(), calID)
 	if err != nil {
 		return nil, err
 	}
@@ -1438,7 +1438,7 @@ func (s *Server) calendarModelEvents(c *ctx) (J, error) {
 	if _, err := c.calendarMember(c.db(), calID, 0); err != nil {
 		return nil, err
 	}
-	latest, err := s.latestCalendarModelEvent(calID)
+	latest, err := s.latestCalendarModelEvent(c.db(), calID)
 	if err != nil {
 		return nil, err
 	}
@@ -1503,7 +1503,7 @@ func (s *Server) calendarModelEvents(c *ctx) (J, error) {
 	}
 	// Retention deleted entries after this cursor (retention.go): reload.
 	// Read after the page, so a deletion meanwhile is noticed.
-	if floor, err := eventFloor(s.st.DB, calendarSyncLog.prefix, calID); err != nil {
+	if floor, err := eventFloor(c.db(), calendarSyncLog.prefix, calID); err != nil {
 		return nil, err
 	} else if since < floor {
 		res["CalendarModelEventID"], res["Refresh"] = latest, calRefreshAll

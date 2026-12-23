@@ -140,10 +140,10 @@ func calendarSubscriptionJSON(q querier, calID string) (J, error) {
 
 func (s *Server) getCalendarSubscription(c *ctx) (J, error) {
 	calID := c.r.PathValue("calendarID")
-	if _, err := c.calendarMember(s.st.DB, calID, 0); err != nil {
+	if _, err := c.calendarMember(c.db(), calID, 0); err != nil {
 		return nil, err
 	}
-	sub, err := calendarSubscriptionJSON(s.st.DB, calID)
+	sub, err := calendarSubscriptionJSON(c.db(), calID)
 	if err != nil {
 		return nil, err
 	}
@@ -186,7 +186,7 @@ var feedFetchSlots = make(chan struct{}, 8)
 // with the same shape of URL is fetched.
 func (s *Server) calendarLinkExists(ctx context.Context, urlID string) bool {
 	var n int
-	err := s.st.DB.QueryRowContext(ctx, `SELECT COUNT(*) FROM calendar_urls WHERE id=?`, urlID).Scan(&n)
+	err := s.st.SystemQ("outbound check: is the address one of our own calendar links").QueryRowContext(ctx, `SELECT COUNT(*) FROM calendar_urls WHERE id=?`, urlID).Scan(&n)
 	return err == nil && n > 0
 }
 
@@ -595,11 +595,15 @@ func feedCard(props []string) string {
 
 // ---- Syncing ----
 
+// subscriptionSync is the reason the subscription sync reads and writes
+// calendars of every organization: it runs for no one request.
+const subscriptionSync = "calendar subscriptions: background sync"
+
 // kickCalendarSubscription syncs a subscribed calendar now, in the
 // background; it does nothing for other calendars.
 func (s *Server) kickCalendarSubscription(calID string) {
 	var n int
-	if err := s.st.DB.QueryRow(`SELECT COUNT(*) FROM calendar_subscriptions WHERE calendar_id=?`, calID).Scan(&n); err != nil || n == 0 {
+	if err := s.st.SystemQ(subscriptionSync).QueryRow(`SELECT COUNT(*) FROM calendar_subscriptions WHERE calendar_id=?`, calID).Scan(&n); err != nil || n == 0 {
 		return
 	}
 	go func() {
@@ -625,6 +629,7 @@ func (s *Server) RunCalendarSubscriptions(ctx context.Context, interval time.Dur
 }
 
 func (s *Server) syncDueSubscriptions(ctx context.Context) {
+	ctx = store.System(ctx, subscriptionSync)
 	now := store.Now()
 	rows, err := s.st.DB.QueryContext(ctx, `SELECT s.calendar_id, s.next_sync FROM calendar_subscriptions s
 		JOIN calendars c ON c.id=s.calendar_id JOIN users u ON u.id=c.owner_user_id
@@ -699,11 +704,12 @@ func subscriptionKey(q querier, calID string) (*crypto.KeyRing, string, error) {
 // ones deleted. A feed that cannot be read leaves the events as they are
 // and sets the status.
 func (s *Server) syncCalendarSubscription(ctx context.Context, calID string) error {
+	ctx = store.System(ctx, subscriptionSync)
 	var feedURL string
 	if err := s.st.DB.QueryRowContext(ctx, `SELECT url FROM calendar_subscriptions WHERE calendar_id=?`, calID).Scan(&feedURL); err != nil {
 		return ignoreNoRows(err)
 	}
-	keys, keyID, err := subscriptionKey(s.st.DB, calID)
+	keys, keyID, err := subscriptionKey(s.st.SystemQ(subscriptionSync), calID)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil // not set up yet: the key's setup syncs it
 	}

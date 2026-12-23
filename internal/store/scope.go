@@ -161,12 +161,45 @@ var ScopedTables = map[string]scopePath{
 	"album_photos":   {via: "link_id"},
 	"photo_tags":     {via: "link_id"},
 	"public_created": {via: "link_id"},
+
+	// Guarded without row-level security (see guardOnly): calendars and
+	// contacts.
+	"calendars":                    guardOnly,
+	"calendar_event_attendees":     guardOnly,
+	"calendar_event_personal":      guardOnly,
+	"calendar_events":              guardOnly,
+	"calendar_holiday_offers":      guardOnly,
+	"calendar_invitations":         guardOnly,
+	"calendar_keys":                guardOnly,
+	"calendar_member_passphrases":  guardOnly,
+	"calendar_members":             guardOnly,
+	"calendar_model_events":        guardOnly,
+	"calendar_passphrases":         guardOnly,
+	"calendar_settings":            guardOnly,
+	"calendar_shared_events":       guardOnly,
+	"calendar_subscription_events": guardOnly,
+	"calendar_subscriptions":       guardOnly,
+	"calendar_urls":                guardOnly,
+	"calendar_user_settings":       guardOnly,
+	"contacts":                     guardOnly,
+	"contact_emails":               guardOnly,
+	"contact_group_members":        guardOnly,
+	"labels":                       guardOnly,
 }
 
 // scopePath says how a scoped table's rows reach their organization: by
 // their own tenant_id (volumes), or by the volume, share or link they
 // belong to.
 type scopePath struct{ via string }
+
+// guardOnly marks a table whose statements need a scope, like any scoped
+// table, but that has no row-level security policy yet: its rows reach
+// their organization through an account (users.tenant_id) rather than a
+// volume, and calendars are shared across organizations on purpose, which
+// the request scope (the organizations that shared Drive items with the
+// caller) does not cover. On SQLite, which has no row-level security, it
+// is the same guard as for the drive tables.
+var guardOnly = scopePath{via: "guard"}
 
 var reTableRef = regexp.MustCompile(`(?i)\b(?:FROM|JOIN|UPDATE|INTO)\s+([A-Za-z_][A-Za-z0-9_]*)`)
 

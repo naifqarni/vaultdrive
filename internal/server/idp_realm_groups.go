@@ -338,6 +338,9 @@ type realmTeam struct {
 // Without a team group, the teams made before stay as ordinary teams of the
 // owner.
 func (s *Server) syncRealmTeams(ctx context.Context, orgID, realm string, enabled map[string]bool, res *realmSyncResult) error {
+	// The sync runs for the organization, not for one request: its team
+	// groups belong to its owner and members (labels, contact groups).
+	ctx = store.System(ctx, "realm sync: one organization's team groups")
 	var group string
 	if err := s.st.DB.QueryRowContext(ctx, `SELECT team_group FROM org_realms WHERE org_id=?`, orgID).Scan(&group); err != nil {
 		return err
