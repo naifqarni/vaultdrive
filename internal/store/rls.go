@@ -152,12 +152,31 @@ func (s *Store) enableRLS(ctx context.Context) error {
 			return err
 		}
 		tables := make([]string, 0, len(ScopedTables))
+		var guarded []string
 		for t, p := range ScopedTables {
 			if p != guardOnly {
 				tables = append(tables, t)
+			} else {
+				guarded = append(guarded, t)
 			}
 		}
 		sort.Strings(tables)
+		// A guardOnly table has no policy: one left from when it had,
+		// and row-level security with it, go.
+		sort.Strings(guarded)
+		for _, t := range guarded {
+			qt := pgx.Identifier{t}.Sanitize()
+			for k := range have {
+				if name, ok := strings.CutPrefix(k, t+"/"); ok && strings.HasPrefix(name, "vd_scope") {
+					if _, err := tx.Exec(`DROP POLICY ` + pgx.Identifier{name}.Sanitize() + ` ON ` + qt); err != nil {
+						return err
+					}
+				}
+			}
+			if _, err := tx.Exec(`ALTER TABLE ` + qt + ` DISABLE ROW LEVEL SECURITY`); err != nil {
+				return err
+			}
+		}
 		for _, t := range tables {
 			qt := pgx.Identifier{t}.Sanitize()
 			if _, err := tx.Exec(`ALTER TABLE ` + qt + ` ENABLE ROW LEVEL SECURITY`); err != nil {
