@@ -71,8 +71,8 @@ const fs = require("fs"), f = process.argv[1], d = process.argv[2];
 const from = "${new Date().toISOString().split(\x27T\x27)[0]}";
 const s = fs.readFileSync(f, "utf8");
 if (s.split(from).length !== 2) { console.error("openpgp: the banner date in " + f + " is not where it was"); process.exit(1); }
-fs.writeFileSync(f, s.replace(from, d));
-' "$src/rollup.config.js" "$banner_date"
+fs.writeFileSync(f, s.split(from).join(d));
+' -- "$src/rollup.config.js" "$banner_date"
 rm -rf "$src/dist"
 (cd "$src" && npm ci --ignore-scripts --no-audit --no-fund >/dev/null && npx rollup --config >/dev/null 2>&1)
 got="$(dist_digest "$src/dist")"
