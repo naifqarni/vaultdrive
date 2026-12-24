@@ -22,13 +22,15 @@ tag='@proton/v6.3.1'
 commit=36198c3369ab8d4a02d70372d62f1aa8bc247dcb
 cache="${OPENPGP_BUILD_CACHE:-$here/.cache}"
 src="$cache/openpgpjs"
+# The date in the banner of the published @protontech/openpgp 6.3.1 files (see below).
+banner_date=2026-07-31
 
 # The build is reproducible, so its output is pinned too: the sha256 over the sha256 of every
 # file in dist/ but the published type declarations. Update it with cnsa.patch or the tag (the
 # error below prints the new value; check the change before taking it).
-dist_sha256=331e3ac2afc1d1dfc5e202af427bac6c3b837c2a11539d39a2eb088a018640da
+dist_sha256=4b0bd86c83462b0af2f17fe567d02a604031b590696ec207e14763d5d28d47af
 dist_digest() { # <dist dir>
-    (cd "$1" && find . -type f ! -name .vaultdrive-cnsa ! -path './types/*' -print0 | sort -z | xargs -0 sha256sum | sha256sum | cut -d' ' -f1)
+    (cd "$1" && find . -type f ! -name .vaultdrive-cnsa ! -path './types/*' -print0 | LC_ALL=C sort -z | xargs -0 sha256sum | sha256sum | cut -d' ' -f1)
 }
 
 # A copy already built from this commit and patch, whose files still match the pinned digest, is
@@ -60,6 +62,18 @@ fi
 [ "$(git -C "$src" rev-parse HEAD)" = "$commit" ] || { echo "openpgp: $tag is not $commit" >&2; exit 1; }
 git -C "$src" checkout -q -- .
 git -C "$src" apply "$here/cnsa.patch"
+# rollup.config.js stamps the day of the build into every file's banner, which would make the
+# digest above depend on the calendar. Stamp the release's own date instead (the one in the
+# published 6.3.1 bundle), so every machine builds the same bytes on any day. Fails if upstream
+# changes that line, rather than quietly building with today's date.
+node -e '
+const fs = require("fs"), f = process.argv[1], d = process.argv[2];
+const from = "${new Date().toISOString().split(\x27T\x27)[0]}";
+const s = fs.readFileSync(f, "utf8");
+if (s.split(from).length !== 2) { console.error("openpgp: the banner date in " + f + " is not where it was"); process.exit(1); }
+fs.writeFileSync(f, s.replace(from, d));
+' "$src/rollup.config.js" "$banner_date"
+rm -rf "$src/dist"
 (cd "$src" && npm ci --ignore-scripts --no-audit --no-fund >/dev/null && npx rollup --config >/dev/null 2>&1)
 got="$(dist_digest "$src/dist")"
 if [ "$got" != "$dist_sha256" ]; then
