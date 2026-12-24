@@ -8,6 +8,7 @@ set -euo pipefail
 src="$(cd "$(dirname "$0")" && pwd)"
 t="$(mktemp -d)"; trap 'rm -rf "$t"' EXIT
 fail() { echo "FAIL: $*"; exit 1; }
+q() { "$@" >"$t/out" 2>&1 || { cat "$t/out"; return 1; }; } # quiet unless it fails
 
 mkdir -p "$t/bin" "$t/stub"
 cat >"$t/bin/docker" <<'EOF'
@@ -27,7 +28,7 @@ exit 0
 EOF
 printf '#!/bin/sh\nexit 0\n' >"$t/bin/sleep"
 chmod +x "$t/bin/"*
-export PATH="$t/bin:$PATH" STUB="$t/stub" VD_ROOT="$t/root" VD_VOL="$t/vol"
+export PATH="$t/bin:$PATH" STUB="$t/stub" VD_ROOT="$t/root" VD_VOL="$t/vol" VD_WEB_OWNER="" VD_DB_OWNER=""
 
 setup() { # fresh live install: image vaultdrive:prev, web apps "old"
     rm -rf "$t/root" "$t/vol" "$t/opt" "$t/stub"/*; mkdir -p "$t/root" "$t/vol" "$t/opt/web/drive" "$t/opt/web-next/drive"
@@ -44,12 +45,12 @@ image() { sed -n 's/^VAULTDRIVE_IMAGE=//p' "$R/.env"; }
 
 # 1. success, then rollback (no schema change: the database stays)
 setup 0
-"$rel/golive.sh" >/dev/null || fail "golive"
+q "$rel/golive.sh" || fail "golive"
 [ "$(image)" = vaultdrive:dev-abc-1 ] && [ "$(cat "$R/web/drive/index.html")" = new ] || fail "not live after golive"
 [ "$(cat "$t/root/vaultdrive-last-deploy")" = dev-abc-1 ] || fail "last deploy not recorded"
-[ -f "$t/vol/migration-backups/drive-pre-dev-abc-1.db" ] || fail "no database copy"
+ls "$t"/vol/migration-backups/drive-pre-*-dev-abc-1.db >/dev/null || fail "no database copy"
 echo db-after >"$t/vol/drive.db"
-"$rel/rollback.sh" >/dev/null || fail "rollback"
+q "$rel/rollback.sh" || fail "rollback"
 [ "$(image)" = vaultdrive:prev ] && [ "$(cat "$R/web/drive/index.html")" = old ] || fail "not back after rollback"
 [ "$(cat "$t/vol/drive.db")" = db-after ] || fail "rollback touched the database without a schema change"
 ! "$rel/rollback.sh" >/dev/null 2>&1 || fail "a second rollback ran"
@@ -74,12 +75,22 @@ echo "ok   failure after the server went live"
 
 # 4. schema change: rollback refuses without RESTORE_DB, restores with it and keeps the replaced one
 setup 1
-"$rel/golive.sh" >/dev/null || fail "golive"
+q "$rel/golive.sh" || fail "golive"
 echo db-after >"$t/vol/drive.db"
 ! "$rel/rollback.sh" >/dev/null 2>&1 || fail "rollback restored the database without RESTORE_DB"
 [ "$(image)" = vaultdrive:dev-abc-1 ] || fail "refused rollback changed something"
-RESTORE_DB=1 "$rel/rollback.sh" >/dev/null || fail "rollback with RESTORE_DB"
+RESTORE_DB=1 q "$rel/rollback.sh" || fail "rollback with RESTORE_DB"
 [ "$(cat "$t/vol/drive.db")" = db-before ] || fail "database not restored"
 grep -qx db-after "$t"/vol/migration-backups/drive-rolledback-dev-abc-1-*.db || fail "replaced database not kept"
 echo "ok   database restore on rollback"
+
+# 5. a rollback that stops partway (old server unhealthy at first) finishes when run again
+setup 0
+q "$rel/golive.sh" || fail "golive"
+echo vaultdrive:prev >"$t/stub/bad_image"
+! "$rel/rollback.sh" >/dev/null 2>&1 || fail "rollback with an unhealthy old server succeeded"
+rm "$t/stub/bad_image"
+q "$rel/rollback.sh" || fail "resumed rollback"
+[ "$(image)" = vaultdrive:prev ] && [ "$(cat "$R/web/drive/index.html")" = old ] || fail "not back after resumed rollback"
+echo "ok   resumed rollback"
 echo PASS

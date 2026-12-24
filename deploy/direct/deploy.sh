@@ -31,7 +31,7 @@ source "$here/deploy.env"
 [ -z "${EXTRA_PATH:-}" ] || export PATH="$EXTRA_PATH:$PATH"
 [[ "$REMOTE_DIR" =~ ^/[A-Za-z0-9/_.-]+$ ]] || { echo "deploy: REMOTE_DIR must be an absolute path" >&2; exit 1; }
 [[ "$KEEP_PREVIOUS" =~ ^[1-9]$ ]] || { echo "deploy: KEEP_PREVIOUS must be 1 to 9" >&2; exit 1; }
-case "$BUILD_DIR" in "$repo"/?*) ;; *) echo "deploy: BUILD_DIR must be inside the repository" >&2; exit 1 ;; esac
+case "$BUILD_DIR" in *..*) echo "deploy: BUILD_DIR must not contain .." >&2; exit 1 ;; "$repo"/?*) ;; *) echo "deploy: BUILD_DIR must be inside the repository" >&2; exit 1 ;; esac
 
 # The server's own checks run there; these options make sure we only ever talk to the pinned host.
 ssh_opts=(-o BatchMode=yes -o StrictHostKeyChecking=yes)
@@ -63,7 +63,7 @@ live_image="$(remote "sed -n 's/^VAULTDRIVE_IMAGE=//p' '$REMOTE_DIR/.env'")"
 [[ "$live_image" =~ ^vaultdrive:[a-z0-9.-]+$ ]] || { echo "deploy: unexpected live image '$live_image'" >&2; exit 1; }
 sha="$(git -C "$repo" rev-parse --short=7 HEAD)"
 dirty=""; [ -z "$(git -C "$repo" status --porcelain)" ] || dirty="-dirty"
-id="dev-$sha$dirty-$(date +%Y%m%d%H%M%S)"
+id="dev-$(date +%Y%m%d%H%M%S)-$sha$dirty" # the time first, so names sort by age
 new_image="vaultdrive:$id"
 [ "$do_server" = 1 ] || new_image="$live_image"
 echo "deploy: $id (live: $live_image)"
@@ -72,8 +72,11 @@ echo "deploy: $id (live: $live_image)"
 # version: any change under internal/store (migrations, and the ALTERs in migrate.go), untracked
 # files included, or a live version this checkout can't compare with.
 schema_changed=1
-live_commit="${live_image#vaultdrive:}"; live_commit="${live_commit#main-}"; live_commit="${live_commit#dev-}"; live_commit="${live_commit%%-*}"
-if git -C "$repo" cat-file -e "$live_commit^{commit}" 2>/dev/null &&
+live_tag="${live_image#vaultdrive:}" live_commit=""
+if [[ "$live_tag" =~ ^main-([0-9a-f]+)$ ]] || [[ "$live_tag" =~ ^dev-[0-9]+-([0-9a-f]+)(-dirty)?$ ]]; then
+    live_commit="${BASH_REMATCH[1]}"
+fi
+if [ -n "$live_commit" ] && [[ "$live_tag" != *-dirty ]] && git -C "$repo" cat-file -e "$live_commit^{commit}" 2>/dev/null &&
     git -C "$repo" diff --quiet "$live_commit" -- internal/store &&
     [ -z "$(git -C "$repo" ls-files --others --exclude-standard -- internal/store)" ]; then
     schema_changed=0
@@ -165,7 +168,7 @@ if [ "${DRY_RUN:-0}" = 1 ]; then
     exit 0
 fi
 if ! remote "$rdir/golive.sh"; then
-    echo "deploy: going live failed; the server should be back on $live_image (see above)." >&2
+    echo "deploy: going live failed (see above: the server's own messages say what it put back)." >&2
     echo "deploy: check with: deploy/direct/deploy.sh status" >&2
     exit 1
 fi

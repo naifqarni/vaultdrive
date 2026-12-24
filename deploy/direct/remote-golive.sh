@@ -8,6 +8,7 @@ here="$(cd "$(dirname "$0")" && pwd)"
 # shellcheck disable=SC1091
 source "$here/release.env" # ID PREV_IMAGE NEW_IMAGE R DO_SERVER DO_WEB SCHEMA_CHANGED KEEP
 VOL="${VD_VOL:-/var/lib/docker/volumes/vaultdrive_vaultdrive-data/_data}" ROOT="${VD_ROOT:-/root}" # overridable for tests
+WEB_OWNER="${VD_WEB_OWNER-1000:1000}" DB_OWNER="${VD_DB_OWNER-65532:65532}" # empty: no chown (tests)
 LAST="$ROOT/vaultdrive-last-deploy"
 compose() { docker compose "$@" </dev/null; }
 stage() { echo "$1" >"$here/STAGE"; }
@@ -23,7 +24,7 @@ set_image() { sed -i "s/^VAULTDRIVE_IMAGE=.*/VAULTDRIVE_IMAGE=$1/" "$R/.env"; }
 exec 9>"$ROOT/vaultdrive-deploy.lock"
 flock -n 9 || { echo "another deploy or rollback is running"; exit 1; }
 cd "$R"
-grep -qx "VAULTDRIVE_IMAGE=$PREV_IMAGE" .env || { echo "live version is not $PREV_IMAGE: stopping"; exit 1; }
+grep -Fqx "VAULTDRIVE_IMAGE=$PREV_IMAGE" .env || { echo "live version is not $PREV_IMAGE: stopping"; exit 1; }
 prev_last="$(cat "$LAST" 2>/dev/null || true)"
 T=$(date +%Y%m%d%H%M%S)
 : >"$here/DBCOPY"; : >"$here/WEBPREV"; stage started
@@ -37,7 +38,7 @@ if [ "$DO_SERVER" = 1 ]; then
 fi
 if [ "$DO_WEB" = 1 ]; then
     for a in web-next/*/; do test -f "$a/index.html" || { echo "web-next/$a has no index.html"; exit 1; }; done
-    chown -R 1000:1000 web-next
+    [ -z "$WEB_OWNER" ] || chown -R "$WEB_OWNER" web-next
 fi
 B=$ROOT/backup-vaultdrive-$T-$ID; mkdir -m 700 "$B"; cp -a .env vaultdrive.env compose.yaml Caddyfile "$B/"
 echo "$B" >"$here/BACKUP"
@@ -62,7 +63,7 @@ undo() {
             # The new server may have migrated the database: back to the copy made just before it.
             for e in "" -wal -shm; do
                 [ ! -e "$VOL/drive.db$e" ] || mv "$VOL/drive.db$e" "$VOL/migration-backups/drive-failed-$ID.db$e"
-                [ ! -e "$VOL/$C$e" ] || cp -a "$VOL/$C$e" "$VOL/drive.db$e"
+                [ ! -e "$VOL/$C$e" ] || cp --preserve=mode,ownership "$VOL/$C$e" "$VOL/drive.db$e"
             done
             echo "database restored from $C (the database as the failed version left it: migration-backups/drive-failed-$ID.db)"
         fi
@@ -78,11 +79,11 @@ trap undo ERR
 
 # --- server ------------------------------------------------------------------------------
 if [ "$DO_SERVER" = 1 ]; then
-    mkdir -p "$VOL/migration-backups"; chown 65532:65532 "$VOL/migration-backups"; chmod 700 "$VOL/migration-backups"
-    compose stop vaultdrive; stopped=1; stage server-stopped
-    C=migration-backups/drive-pre-$ID.db
-    cp -a "$VOL/drive.db" "$VOL/$C"
-    for e in -wal -shm; do [ ! -e "$VOL/drive.db$e" ] || cp -a "$VOL/drive.db$e" "$VOL/$C$e"; done
+    mkdir -p "$VOL/migration-backups"; [ -z "$DB_OWNER" ] || chown "$DB_OWNER" "$VOL/migration-backups"; chmod 700 "$VOL/migration-backups"
+    stopped=1; compose stop vaultdrive; stage server-stopped
+    # The time in the name orders the copies; --preserve without timestamps gives each its own time.
+    C=migration-backups/drive-pre-$T-$ID.db
+    for e in "" -wal -shm; do [ ! -e "$VOL/drive.db$e" ] || cp --preserve=mode,ownership "$VOL/drive.db$e" "$VOL/$C$e"; done
     echo "$C" >"$here/DBCOPY"
     set_image "$NEW_IMAGE"
     started_new=1
@@ -106,10 +107,12 @@ echo "$ID" >"$LAST"
 stage live
 
 # --- keep only what the rollback of this release needs, plus one older of each --------------
-prune() { # <keep> <glob...>: newest first by modification time
+# The release is live: a failure while cleaning up is reported, not fatal.
+set +e
+prune() { # <keep> <glob...>: newest first by the time in the name; never this release's own files
     local keep="$1"; shift
     [ "$#" -gt 0 ] || return 0
-    ls -1dt "$@" | tail -n +"$((keep + 1))" | while read -r p; do
+    printf '%s\n' "$@" | { grep -vF -e "$here" -e "$ID" || true; } | sort -r | tail -n +"$keep" | while read -r p; do
         echo "removing old $p"; rm -rf "$p" "$p-wal" "$p-shm"
     done
 }
@@ -117,7 +120,7 @@ shopt -s nullglob
 prune "$KEEP" web-prev/*/
 prune 2 "$ROOT"/vd-dev-*/
 prune 2 "$ROOT"/backup-vaultdrive-*-dev-*/
-prune 2 "$VOL"/migration-backups/drive-pre-dev-*.db
+prune 2 "$VOL"/migration-backups/drive-pre-2*-dev-*.db
 if [ "$DO_SERVER" = 1 ]; then
     docker images --format '{{.Repository}}:{{.Tag}}' vaultdrive | while read -r i; do
         case "$i" in "$NEW_IMAGE" | "$PREV_IMAGE") ;; *) echo "removing old image $i"; docker rmi "$i" >/dev/null || true ;; esac
