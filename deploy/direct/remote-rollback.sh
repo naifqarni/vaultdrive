@@ -82,7 +82,8 @@ fi
 
 # --- web ---------------------------------------------------------------------------------
 if [ "$DO_WEB" = 1 ] && ! did web; then
-    X=web-prev/web-rolledback-$ID
+    [ -s "$here/ROLLBACK_WEB_DIR" ] || echo "web-prev/web-$T-rolledback-$ID" >"$here/ROLLBACK_WEB_DIR"
+    X="$(cat "$here/ROLLBACK_WEB_DIR")"
     if ! did web-out; then
         mkdir -p "$X"
         for a in web/*; do [ -e "$a" ] && mv "$a" "$X/"; done

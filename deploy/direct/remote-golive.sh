@@ -26,6 +26,9 @@ flock -n 9 || { echo "another deploy or rollback is running"; exit 1; }
 cd "$R"
 grep -Fqx "VAULTDRIVE_IMAGE=$PREV_IMAGE" .env || { echo "live version is not $PREV_IMAGE: stopping"; exit 1; }
 prev_last="$(cat "$LAST" 2>/dev/null || true)"
+if [ -n "$prev_last" ] && [ -s "$ROOT/vd-$prev_last/ROLLBACK_DONE_STEPS" ]; then
+    echo "a rollback of $prev_last stopped partway: finish it (deploy.sh rollback) before deploying"; exit 1
+fi
 T=$(date +%Y%m%d%H%M%S)
 : >"$here/DBCOPY"; : >"$here/WEBPREV"; stage started
 
@@ -103,8 +106,8 @@ if [ "$DO_WEB" = 1 ]; then
     stage web-live
 fi
 trap - ERR
-echo "$ID" >"$LAST"
 stage live
+echo "$ID" >"$LAST"
 
 # --- keep only what the rollback of this release needs, plus one older of each --------------
 # The release is live: a failure while cleaning up is reported, not fatal.
@@ -121,6 +124,7 @@ prune "$KEEP" web-prev/*/
 prune 2 "$ROOT"/vd-dev-*/
 prune 2 "$ROOT"/backup-vaultdrive-*-dev-*/
 prune 2 "$VOL"/migration-backups/drive-pre-2*-dev-*.db
+prune 2 "$VOL"/migration-backups/drive-failed-dev-*.db "$VOL"/migration-backups/drive-rolledback-dev-*.db
 if [ "$DO_SERVER" = 1 ]; then
     docker images --format '{{.Repository}}:{{.Tag}}' vaultdrive | while read -r i; do
         case "$i" in "$NEW_IMAGE" | "$PREV_IMAGE") ;; *) echo "removing old image $i"; docker rmi "$i" >/dev/null || true ;; esac
