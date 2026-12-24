@@ -141,15 +141,16 @@ fi
 rdir="/root/vd-$id"
 remote "mkdir -m 700 '$rdir'"
 if [ "$do_server" = 1 ]; then
-    rsync -rl --chmod=D755,F755 -e "ssh ${ssh_opts[*]}" "$BUILD_DIR/image/" "$DEPLOY_SSH:$rdir/image/"
+    rsync -rlp -e "ssh ${ssh_opts[*]}" "$BUILD_DIR/image/" "$DEPLOY_SSH:$rdir/image/"
 fi
 if [ "$do_web" = 1 ]; then
     # web-next starts as hard links to the live files, so unchanged files cost neither upload nor
     # disk. rsync replaces a changed file with a new one (no --inplace), and without -a's owner,
-    # group, perms and times it never changes the metadata the links share with the live files.
+    # group, perms and times it never changes the metadata the links share with the live files
+    # (checked against the server). New files get the server's default mode; go-live sets the owner.
     remote "rm -rf '$REMOTE_DIR/web-next' && cp -al '$REMOTE_DIR/web' '$REMOTE_DIR/web-next'"
     for a in "${apps[@]}"; do
-        rsync -rlc --delete --chmod=D755,F644 -e "ssh ${ssh_opts[*]}" \
+        rsync -rlc --delete -e "ssh ${ssh_opts[*]}" \
             "$BUILD_DIR/web/$a/" "$DEPLOY_SSH:$REMOTE_DIR/web-next/$a/"
     done
 fi
@@ -160,7 +161,8 @@ printf 'ID=%q PREV_IMAGE=%q NEW_IMAGE=%q R=%q DO_SERVER=%q DO_WEB=%q SCHEMA_CHAN
     >"$BUILD_DIR/release.env"
 cp "$here/remote-golive.sh" "$BUILD_DIR/golive.sh"; cp "$here/remote-rollback.sh" "$BUILD_DIR/rollback.sh"
 chmod 755 "$BUILD_DIR/golive.sh" "$BUILD_DIR/rollback.sh"
-rsync -rl --chmod=F600 -e "ssh ${ssh_opts[*]}" "$BUILD_DIR/release.env" "$DEPLOY_SSH:$rdir/"
+chmod 600 "$BUILD_DIR/release.env"
+rsync -rlp -e "ssh ${ssh_opts[*]}" "$BUILD_DIR/release.env" "$DEPLOY_SSH:$rdir/"
 rsync -rlp -e "ssh ${ssh_opts[*]}" "$BUILD_DIR/golive.sh" "$BUILD_DIR/rollback.sh" "$DEPLOY_SSH:$rdir/"
 
 if [ "${DRY_RUN:-0}" = 1 ]; then
