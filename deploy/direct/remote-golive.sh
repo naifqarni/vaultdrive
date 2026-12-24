@@ -1,0 +1,126 @@
+#!/usr/bin/env bash
+# Runs on the dev server, as root, from /root/vd-<id>/ (deploy/direct/deploy.sh puts it there with
+# release.env beside it). Puts the release live, all or nothing: if any step fails after the live
+# version was touched, the ERR trap puts the previous server image, database and web apps back.
+# Undo a successful go-live with rollback.sh in the same directory. See deploy/direct/README.md.
+set -Eeuo pipefail
+here="$(cd "$(dirname "$0")" && pwd)"
+# shellcheck disable=SC1091
+source "$here/release.env" # ID PREV_IMAGE NEW_IMAGE R DO_SERVER DO_WEB SCHEMA_CHANGED KEEP
+VOL="${VD_VOL:-/var/lib/docker/volumes/vaultdrive_vaultdrive-data/_data}" ROOT="${VD_ROOT:-/root}" # overridable for tests
+LAST="$ROOT/vaultdrive-last-deploy"
+compose() { docker compose "$@" </dev/null; }
+stage() { echo "$1" >"$here/STAGE"; }
+healthy() { # wait up to 120 s
+    for _ in $(seq 60); do
+        [ "$(docker inspect -f '{{.State.Health.Status}}' vaultdrive 2>/dev/null)" = healthy ] && return 0
+        sleep 2
+    done
+    return 1
+}
+set_image() { sed -i "s/^VAULTDRIVE_IMAGE=.*/VAULTDRIVE_IMAGE=$1/" "$R/.env"; }
+
+exec 9>"$ROOT/vaultdrive-deploy.lock"
+flock -n 9 || { echo "another deploy or rollback is running"; exit 1; }
+cd "$R"
+grep -qx "VAULTDRIVE_IMAGE=$PREV_IMAGE" .env || { echo "live version is not $PREV_IMAGE: stopping"; exit 1; }
+prev_last="$(cat "$LAST" 2>/dev/null || true)"
+T=$(date +%Y%m%d%H%M%S)
+: >"$here/DBCOPY"; : >"$here/WEBPREV"; stage started
+
+# --- checks before anything live changes --------------------------------------------------
+if [ "$DO_SERVER" = 1 ]; then
+    need=$(( $(du -sk "$VOL/drive.db" | cut -f1) * 3 + 512 * 1024 )) # db copy, image, headroom (KiB)
+    free=$(df -Pk "$VOL" | awk 'NR==2 {print $4}')
+    [ "$free" -gt "$need" ] || { echo "not enough free disk: ${free} KiB free, ${need} KiB needed"; exit 1; }
+    docker build -q -t "$NEW_IMAGE" "$here/image"
+fi
+if [ "$DO_WEB" = 1 ]; then
+    for a in web-next/*/; do test -f "$a/index.html" || { echo "web-next/$a has no index.html"; exit 1; }; done
+    chown -R 1000:1000 web-next
+fi
+B=$ROOT/backup-vaultdrive-$T-$ID; mkdir -m 700 "$B"; cp -a .env vaultdrive.env compose.yaml Caddyfile "$B/"
+echo "$B" >"$here/BACKUP"
+
+# --- undo on any failure from here on ----------------------------------------------------
+stopped=0 started_new=0 web_moved=0 P=""
+undo() {
+    trap - ERR
+    set +e
+    echo "GOLIVE FAILED at stage $(cat "$here/STAGE"): putting $PREV_IMAGE back"
+    if [ "$web_moved" = 1 ]; then
+        mkdir -p "web-prev/web-$T-failed-$ID"
+        for a in web/*; do [ -e "$a" ] && mv "$a" "web-prev/web-$T-failed-$ID/"; done
+        for a in "$P"/*; do mv "$a" web/; done
+        rmdir "$P"; : >"$here/WEBPREV"
+        compose restart web
+    fi
+    if [ "$stopped" = 1 ]; then
+        compose stop vaultdrive
+        C="$(cat "$here/DBCOPY")"
+        if [ "$started_new" = 1 ] && [ "$SCHEMA_CHANGED" = 1 ] && [ -n "$C" ]; then
+            # The new server may have migrated the database: back to the copy made just before it.
+            for e in "" -wal -shm; do
+                [ ! -e "$VOL/drive.db$e" ] || mv "$VOL/drive.db$e" "$VOL/migration-backups/drive-failed-$ID.db$e"
+                [ ! -e "$VOL/$C$e" ] || cp -a "$VOL/$C$e" "$VOL/drive.db$e"
+            done
+            echo "database restored from $C (the database as the failed version left it: migration-backups/drive-failed-$ID.db)"
+        fi
+        set_image "$PREV_IMAGE"
+        compose up -d --no-deps --pull never vaultdrive
+        if healthy; then echo "$PREV_IMAGE is back and healthy"; else echo "WARNING: $PREV_IMAGE is not healthy"; docker logs --tail 40 vaultdrive; fi
+    fi
+    if [ -n "$prev_last" ]; then echo "$prev_last" >"$LAST"; else rm -f "$LAST"; fi
+    stage failed
+    exit 1
+}
+trap undo ERR
+
+# --- server ------------------------------------------------------------------------------
+if [ "$DO_SERVER" = 1 ]; then
+    mkdir -p "$VOL/migration-backups"; chown 65532:65532 "$VOL/migration-backups"; chmod 700 "$VOL/migration-backups"
+    compose stop vaultdrive; stopped=1; stage server-stopped
+    C=migration-backups/drive-pre-$ID.db
+    cp -a "$VOL/drive.db" "$VOL/$C"
+    for e in -wal -shm; do [ ! -e "$VOL/drive.db$e" ] || cp -a "$VOL/drive.db$e" "$VOL/$C$e"; done
+    echo "$C" >"$here/DBCOPY"
+    set_image "$NEW_IMAGE"
+    started_new=1
+    compose up -d --no-deps --pull never vaultdrive
+    if ! healthy; then echo "UNHEALTHY: $NEW_IMAGE"; docker logs --tail 40 vaultdrive; false; fi
+    stage server-live
+fi
+
+# --- web: the old apps move to web-prev/, the new ones in ------------------------------------
+if [ "$DO_WEB" = 1 ]; then
+    P=web-prev/web-$T-before-$ID; mkdir -p "$P"; echo "$P" >"$here/WEBPREV"
+    web_moved=1
+    for a in web/*; do mv "$a" "$P/"; done
+    for a in web-next/*; do mv "$a" web/; done
+    rmdir web-next
+    compose restart web
+    stage web-live
+fi
+trap - ERR
+echo "$ID" >"$LAST"
+stage live
+
+# --- keep only what the rollback of this release needs, plus one older of each --------------
+prune() { # <keep> <glob...>: newest first by modification time
+    local keep="$1"; shift
+    [ "$#" -gt 0 ] || return 0
+    ls -1dt "$@" | tail -n +"$((keep + 1))" | while read -r p; do
+        echo "removing old $p"; rm -rf "$p" "$p-wal" "$p-shm"
+    done
+}
+shopt -s nullglob
+prune "$KEEP" web-prev/*/
+prune 2 "$ROOT"/vd-dev-*/
+prune 2 "$ROOT"/backup-vaultdrive-*-dev-*/
+prune 2 "$VOL"/migration-backups/drive-pre-dev-*.db
+if [ "$DO_SERVER" = 1 ]; then
+    docker images --format '{{.Repository}}:{{.Tag}}' vaultdrive | while read -r i; do
+        case "$i" in "$NEW_IMAGE" | "$PREV_IMAGE") ;; *) echo "removing old image $i"; docker rmi "$i" >/dev/null || true ;; esac
+    done
+fi
+echo "GOLIVE_OK id=$ID image=$NEW_IMAGE backup=$B web-prev=$(cat "$here/WEBPREV") dbcopy=$(cat "$here/DBCOPY")"
