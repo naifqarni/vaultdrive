@@ -222,7 +222,7 @@ patch(
             ? c('vd:Ledger')
                   .t\`Your files are end-to-end encrypted and only you hold the keys, so no one else can reset your password for you. Set up your recovery phrase now: it's how you get back in if you forget your password.\`
             : c('vd:Ledger')
-                  .t\`Your files are end-to-end encrypted. Your organization manages your account, so its administrators can also open it; each time, it is logged and you get an email. Set up your recovery phrase so you can get back in yourself if you forget your password.\`,`,
+                  .t\`Your files are end-to-end encrypted. Your organization manages your account, so its administrators can also open it; each time, it is logged and you get an email. If you forget your password, ask your administrator.\`,`,
     'recovery intro'
 );
 // "Password reset options" held only the email address, which can't reset a password here.
@@ -239,6 +239,71 @@ patch(
     "title={c('vd:Ledger').t`Email address`}",
     'contact email row title'
 );
+// The recovery file and the device backup restore data after a password reset that lost the keys.
+// This server has no such reset: the recovery phrase relocks the keys it recovers, signed-in reset
+// relocks the keys the session holds, an organization opens only accounts whose keys it holds,
+// and nothing resets a private member's password (internal/server/account_recovery*.go,
+// org_admin.go). So their offers go from the Recovery page and the recovery score; a file or
+// backup someone already saved is untouched, as is any place the apps would use one (the data
+// recovery prompts for inactive keys are not changed).
+patch(
+    recoveryRoutes,
+    /(id: 'device-backup',[\s\S]*?)available: isRecoveryFileAvailable,/,
+    "$1available: false, // vaultdrive: no reset here loses keys (web/scripts/ledger-auth.mjs)",
+    'device backup offer'
+);
+patch(
+    recoveryRoutes,
+    /(id: 'backup-file',[\s\S]*?)available: isRecoveryFileAvailable,/,
+    "$1available: false, // vaultdrive: no reset here loses keys (web/scripts/ledger-auth.mjs)",
+    'recovery file offer'
+);
+// The recovery score counts only what gets someone back in here: the recovery phrase and
+// signed-in reset (and Proton's password reminder). A contact email resets nothing, so it no
+// longer counts or asks to be added from the score.
+const recoveryState = 'packages/account/safetyReview/recoveryState/recoveryState.ts';
+patch(
+    recoveryState,
+    /(id: 'deviceRecovery',\s*)isAvailable: recoveryFileData\.isRecoveryFileAvailable,/,
+    '$1isAvailable: false,',
+    'device backup in the recovery score'
+);
+patch(
+    recoveryState,
+    /(id: 'recoveryFile',\s*)isAvailable: recoveryFileData\.isRecoveryFileAvailable,/,
+    '$1isAvailable: false,',
+    'recovery file in the recovery score'
+);
+patch(
+    recoveryState,
+    /(id: 'recoveryEmail',\s*)isAvailable: accountRecoveryData\.isAccountRecoveryAvailable,/,
+    '$1isAvailable: false,',
+    'contact email in the recovery score'
+);
+
+// The score was a count out of 10 of Proton's options, so with only these few left nobody could
+// get past "Partial". It is now the share, out of 10, of what works here, weighted by how surely
+// each gets someone back in: the recovery phrase 7 (it works from any device), signed-in reset 2
+// (it needs a session still signed in), the password reminder 1. No phrase stays below 4; a phrase
+// alone is 8; all three make 10.
+patch(
+    'packages/account/safetyReview/recoveryScore/calculateRecoveryScore.ts',
+    /export const calculateRecoveryScore = \(recoveryItems: RecoveryItem\[\]\)[^{]*\{[\s\S]*?\n\};/,
+    `// vaultdrive: the weighted share of what works on this server (web/scripts/ledger-auth.mjs).
+const VD_WEIGHTS: Partial<Record<RecoveryItem['id'], number>> = { recoveryPhrase: 7, signedInReset: 2, passwordVerification: 1 };
+
+export const calculateRecoveryScore = (recoveryItems: RecoveryItem[]): { score: number; maxScore: number } => {
+    const weighed = recoveryItems.filter((item) => item.isAvailable && VD_WEIGHTS[item.id]);
+    const total = weighed.reduce((sum, item) => sum + (VD_WEIGHTS[item.id] ?? 0), 0);
+    const got = weighed
+        .filter((item) => item.isEnabled && item.countsTowardScore !== false)
+        .reduce((sum, item) => sum + (VD_WEIGHTS[item.id] ?? 0), 0);
+    const score = total ? clamp(Math.round((MAX_SCORE * got) / total), MIN_SCORE, MAX_SCORE) : MIN_SCORE;
+    return { score, maxScore: MAX_SCORE };
+};`,
+    'recovery score: share of what works'
+);
+
 // "Data recovery requires a password reset option (email or SMS)" asks for a reset this server
 // doesn't offer: not shown.
 const resetWarning = 'packages/settings/src/containers/account/recovery/recoverySubpages/shared/PasswordResetOptionRequiredWarning.tsx';
