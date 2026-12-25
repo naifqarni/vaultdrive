@@ -1,6 +1,7 @@
 // The Recent and Starred views of the Files page. The server lists ids (GET /drive/v2/recent,
 // GET /drive/v2/favorites, internal/server/favorites.go); names, types and sizes are decrypted
 // here with the Drive SDK, as every other view does. Clicking a row opens the item.
+// VdFileName and VdDriveLook come from web/drive-look (copied next to this file by drive-look.mjs).
 import type { ReactNode } from 'react';
 import { useEffect, useMemo, useState } from 'react';
 
@@ -21,6 +22,8 @@ import { dateLocale } from '@proton/shared/lib/i18n';
 
 import useDriveNavigation from '../legacy/hooks/drive/useNavigate';
 import { ToolbarRow } from '../statelessComponents/ToolbarRow/ToolbarRow';
+import { VdEmptyMark } from './VdDriveLook';
+import { VdFileName } from './VdFileName';
 import { vdFriendlyDate } from './vdDate';
 import { type VdListed, setFavorite, useVdFavorites } from './vdFavorites';
 
@@ -89,10 +92,7 @@ const NodeTable = ({ rows, starred }: { rows: Row[]; starred?: boolean }) => {
                             <td className="vd-node-name">
                                 <span className="flex flex-nowrap items-center min-w-0">
                                     <Icon className="file-browser-list-item--icon shrink-0" alt="" />
-                                    <span className="text-ellipsis" title={r.name}>
-                                        {base}
-                                        {ext && <span className="vd-ext">.{ext}</span>}
-                                    </span>
+                                    <VdFileName name={r.name} extension={ext && base ? `.${ext}` : ''} />
                                 </span>
                             </td>
                             <td className="vd-node-modified">
@@ -169,7 +169,7 @@ export const VdRecentView = () => {
             {rows?.length === 0 && (
                 <VdEmptyState
                     testId="recent-empty"
-                    icon={<IcClock size={8} />}
+                    icon={<VdEmptyMark />}
                     title={c('vd:Files').t`No recent files`}
                     text={c('vd:Files').t`Files you upload, change or open show up here.`}
                 />
@@ -206,7 +206,7 @@ export const VdFavoritesView = () => {
             {shown?.length === 0 && (
                 <VdEmptyState
                     testId="favorites-empty"
-                    icon={<IcStar size={8} />}
+                    icon={<VdEmptyMark />}
                     title={c('vd:Files').t`Nothing starred yet`}
                     text={c('vd:Files').t`Star files and folders to find them here. Right-click an item and choose Add to Starred.`}
                 />

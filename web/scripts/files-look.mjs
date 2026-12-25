@@ -429,13 +429,18 @@ patch(
             const photosAt = devicesAndPhotos.indexOf('            <DriveSidebarListItem to="/photos"');
             const devices = devicesAndPhotos.slice(0, photosAt);
             const photos = devicesAndPhotos.slice(photosAt);
+            // Shared drives before Activity: the places for files first, then the log.
+            const drivesAt = activityAndDrives.indexOf('            <DriveSidebarListItem to="/shared-drives"');
+            const activity = drivesAt < 0 ? activityAndDrives : activityAndDrives.slice(0, drivesAt);
+            const drives = drivesAt < 0 ? '' : activityAndDrives.slice(drivesAt);
             text = text.replace(
                 anchor,
                 anchor +
                     '\n            <li className="vd-nav-sep" aria-hidden="true" />\n\n' +
                     photos +
                     devices +
-                    activityAndDrives +
+                    drives +
+                    activity +
                     trash
             );
             writeFileSync(path, text);

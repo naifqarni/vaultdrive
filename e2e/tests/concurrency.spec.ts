@@ -218,7 +218,7 @@ const waitIdle = async (page: Page, timeout = 300_000) => {
             async () => {
                 const out: string[] = [];
                 for (const s of await page.getByTestId('transfer-row:status').allTextContents()) {
-                    if (/Uploading|Preparing|Waiting|Paused/.test(s)) {
+                    if (/uploading|Preparing|Waiting|Paused/i.test(s)) {
                         out.push(s);
                     }
                 }
@@ -823,7 +823,7 @@ test('owner shares a folder with an editor', async ({ browser }) => {
         await a.page.getByRole('button', { name: /^Editor/ }).click();
     }
     await dialog.getByRole('button', { name: 'Share', exact: true }).click();
-    await expect(dialog.getByTestId('share-members').filter({ hasText: `${memberName}@` })).toContainText('can edit', { timeout: 60_000 });
+    await expect(dialog.getByTestId('share-members').filter({ hasText: `${memberName}@` })).toContainText(/can edit/i, { timeout: 60_000 });
     for (let i = 0; i < 5 && (await a.page.getByRole('dialog').count()); i++) {
         await a.page.keyboard.press('Escape');
         await a.page.waitForTimeout(300);

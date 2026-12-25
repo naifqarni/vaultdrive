@@ -613,7 +613,7 @@ test('e. a guest gets exactly what was shared, and nothing else', async ({ brows
     await expect(async () => {
         const d = await openShareDialog(page, guestFolder);
         try {
-            await expect(d.getByTestId('share-members').filter({ hasText: guestEmail })).toContainText('can view', { timeout: 5_000 });
+            await expect(d.getByTestId('share-members').filter({ hasText: guestEmail })).toContainText(/can view/i, { timeout: 5_000 });
         } finally {
             await closeDialogs(page);
         }

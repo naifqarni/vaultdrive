@@ -166,7 +166,7 @@ const waitForUploads = async () => {
         const out: string[] = [];
         for (const r of await rows.all()) {
             const status = (await r.getByTestId('transfer-row:status').textContent().catch(() => '')) || '';
-            if (/Uploading|Preparing|Waiting|Paused/.test(status)) {
+            if (/uploading|Preparing|Waiting|Paused/i.test(status)) {
                 out.push(`${await r.getByTestId('transfer-row:name').textContent().catch(() => '?')}: ${status}`);
             }
         }
