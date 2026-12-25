@@ -480,7 +480,9 @@ func (s *Server) mnemonicResetPassword(c *ctx) (J, error) {
 
 // resetPassword replaces the user keys, key salt and SRP verifier, then
 // ends every other session of the user and any pending account recovery.
-// removeFactors also removes the user's second factors.
+// removeFactors, the recovery-phrase reset, also removes the user's second
+// factors and, once committed, sends the security notice
+// (account_recovery_notice.go).
 func (s *Server) resetPassword(c *ctx, keys []userKeyInput, keySalt string, auth *srpAuth, removeFactors bool) error {
 	if !validKeySalt(keySalt) {
 		return errf(http.StatusUnprocessableEntity, codeInvalidValue, "Invalid key salt")
@@ -494,7 +496,9 @@ func (s *Server) resetPassword(c *ctx, keys []userKeyInput, keySalt string, auth
 			return err
 		}
 	}
+	var factors int
 	err = s.st.TxContext(c.Context(), func(tx *sql.Tx) error {
+		factors = 0
 		if err := checkAllUserKeys(tx, c.userID, keys); err != nil {
 			return err
 		}
@@ -517,7 +521,6 @@ func (s *Server) resetPassword(c *ctx, keys []userKeyInput, keySalt string, auth
 			return err
 		}
 		if removeFactors {
-			var factors int
 			if err := tx.QueryRow(`SELECT (SELECT COUNT(*) FROM totp WHERE user_id=?1) + (SELECT COUNT(*) FROM fido2_keys WHERE user_id=?1)`,
 				c.userID).Scan(&factors); err != nil {
 				return err
@@ -553,6 +556,11 @@ func (s *Server) resetPassword(c *ctx, keys []userKeyInput, keySalt string, auth
 	})
 	if err != nil {
 		return err
+	}
+	if removeFactors {
+		// After the commit and in the background: the notice can neither
+		// hold up the reset nor undo it.
+		s.notifyPhraseReset(c, factors > 0)
 	}
 	return s.endOtherSessions(c)
 }

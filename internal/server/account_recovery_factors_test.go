@@ -3,6 +3,7 @@ package server_test
 import (
 	"encoding/base64"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -99,4 +100,87 @@ func TestRecoveryPhraseResetOrganizationRequires2FA(t *testing.T) {
 	m := phraseSignIn(t, bob, "bob", phrase)
 	m.ok("POST", "/core/v4/settings/mnemonic/reset", phraseResetBody(t, m, phrase, "new horse"))
 	enrollOnly(t, "bob after the phrase reset", m)
+}
+
+// After a phrase reset the account's owner is told by email, at its
+// addresses and at its verified recovery email: when, from where, and that
+// two-factor authentication went with it. The notice signs nothing in and
+// carries no secret. A reset that fails sends nothing.
+func TestRecoveryPhraseResetNotice(t *testing.T) {
+	mails := make(fakeMailer, 8)
+	c, _ := newAliceWith(t, server.Config{Mailer: mails, Domain: "drive.test", BrandName: "Vault"})
+	c.ok("PUT", "/core/v4/settings/email", merge(J{"Email": "alice@recovery.test"}, c.proof("correct horse")))
+	c.ok("POST", "/core/v4/verify/send", J{"Type": "recovery_email"})
+	link := verifyLink.FindStringSubmatch(mails.next(t).body)
+	if link == nil {
+		t.Fatal("no verification link")
+	}
+	c.as("", "").ok("POST", "/core/v4/verify/validate", J{"JWT": link[1]})
+	phrase := setPhrase(t, c, "/core/v4/settings/mnemonic", c.proof("correct horse"))
+	enableTOTP(t, c, totpStep())
+
+	m := phraseSignIn(t, c, "alice", phrase)
+	body := phraseResetBody(t, m, phrase, "new horse")
+	m.refused("POST", "/core/v4/settings/mnemonic/reset", merge(body, J{"KeysSalt": "not a salt"}), 422, 2001)
+	mails.none(t)
+	m.ok("POST", "/core/v4/settings/mnemonic/reset", body)
+
+	got := map[string]sentMail{}
+	for range 2 {
+		n := mails.next(t)
+		got[n.to] = n
+	}
+	mails.none(t)
+	for _, to := range []string{"alice@example.test", "alice@recovery.test"} {
+		n, ok := got[to]
+		if !ok {
+			t.Fatalf("no notice to %s: %v", to, got)
+		}
+		if n.subject != "Your Vault password was reset with your recovery phrase" ||
+			!strings.Contains(n.body, "Vault account (alice) was reset with its recovery phrase on ") ||
+			!strings.Contains(n.body, "From: 127.0.0.1\n") ||
+			!strings.Contains(n.body, "Two-factor authentication was turned off") ||
+			!strings.Contains(n.body, "Contact the administrator of Vault") ||
+			strings.Contains(n.body, "http") || strings.Contains(n.body, phrase) {
+			t.Fatalf("notice to %s: %+v", to, n)
+		}
+	}
+
+	// Without factors to remove, the notice does not say they were.
+	m = phraseSignIn(t, c, "alice", phrase)
+	m.ok("POST", "/core/v4/settings/mnemonic/reset", phraseResetBody(t, m, phrase, "newer horse"))
+	for range 2 {
+		if n := mails.next(t); strings.Contains(n.body, "Two-factor") {
+			t.Fatalf("second notice: %+v", n)
+		}
+	}
+	mails.none(t)
+}
+
+// For a member of an organization, the organization's administrators are
+// told of the reset too, and the member is told that they were.
+func TestRecoveryPhraseResetNoticeOrganization(t *testing.T) {
+	mails := make(fakeMailer, 8)
+	_, bob, _, _ := acmeWith(t, server.Config{Mailer: mails, Domain: "drive.test", BrandName: "Vault"}, false)
+	phrase := setPhrase(t, bob, "/core/v4/settings/mnemonic", bob.proof("correct horse"))
+	m := phraseSignIn(t, bob, "bob", phrase)
+	m.ok("POST", "/core/v4/settings/mnemonic/reset", phraseResetBody(t, m, phrase, "new horse"))
+
+	// Other mail (the invitation into the organization) may still be on
+	// its way; only the notices count.
+	got := map[string]sentMail{}
+	for len(got) < 2 {
+		if n := mails.next(t); strings.Contains(n.subject, "reset with") {
+			got[n.to] = n
+		}
+	}
+	member, admin := got["bob@acme.test"], got["alice@acme.test"]
+	if !strings.Contains(member.body, "Tell your organization's administrators") {
+		t.Fatalf("notice to the member: %+v", member)
+	}
+	if admin.subject != "A member's Vault password was reset with a recovery phrase" ||
+		!strings.Contains(admin.body, "The password of bob, a member of \"Acme\" on Vault") ||
+		!strings.Contains(admin.body, "suspend the account") || strings.Contains(admin.body, "http") {
+		t.Fatalf("notice to the administrator: %+v", admin)
+	}
 }
