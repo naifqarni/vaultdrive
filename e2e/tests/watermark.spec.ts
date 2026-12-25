@@ -298,8 +298,9 @@ test('watermark: a public link visitor sees and downloads it', async ({ browser 
         expect(doc.toString('latin1')).toContain('/VDWm Do');
 
         // Views and downloads were reported.
+        // They are sent in the background, the last one maybe just after the download.
+        await expect.poll(() => watermarkCalls(guestRecorder, 'POST', '/watermark/events').length, { timeout: 15_000 }).toBeGreaterThanOrEqual(4);
         const events = watermarkCalls(guestRecorder, 'POST', '/watermark/events');
-        expect(events.length).toBeGreaterThanOrEqual(4);
         expect(events.every((e) => e.status === 200)).toBe(true);
     } finally {
         await guestRecorder.attach(test.info());

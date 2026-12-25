@@ -164,7 +164,9 @@ const exactRow = (page: Page, name: string) =>
     page.getByTestId('drive-explorer-row').filter({ has: page.getByText(name, { exact: true }) });
 
 const goHome = async (page: Page) => {
-    await page.goto('/');
+    // Wait for the toolbar, not the "load" event: in Firefox a load once never came (a
+    // request the page keeps open), and the toolbar is what the test needs.
+    await page.goto('/', { waitUntil: 'commit' });
     await expect(page.getByTestId('toolbar-new-folder')).toBeVisible({ timeout: 60_000 });
 };
 
