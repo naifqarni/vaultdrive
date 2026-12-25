@@ -299,7 +299,51 @@ test('i. restore it', async () => {
     await expect(row(page, renamedName)).toBeVisible({ timeout: 30_000 });
 });
 
-test('j. switch back to English', async () => {
+// Arabic-Indic (٠-٩) and Persian (۰-۹) digits. The interface writes 0-9 in every language
+// (web/locales/western-digits.ts): one digit set for sizes, dates and times in every app.
+const easternDigits = /[\u0660-\u0669\u06F0-\u06F9]/;
+const visibleText = (p: Page) => p.evaluate(() => document.body.innerText);
+
+test('j. sizes, dates and times read in Western digits in Drive and Account', async () => {
+    // Drive: the file's row (its size and when it changed) and the whole page.
+    await page.goto(folderUrl);
+    const line = row(page, renamedName);
+    await expect(line).toBeVisible({ timeout: 30_000 });
+    const rowText = await line.innerText();
+    expect(rowText, 'the row shows its size and date in 0-9').toMatch(/[0-9]/);
+    expect(rowText).not.toMatch(easternDigits);
+    expect(await visibleText(page)).not.toMatch(easternDigits);
+    // What the page's own Intl writes: Proton's date helpers use it with the "ar-SA" locale.
+    const intl = await page.evaluate(() => {
+        const d = new Date(Date.UTC(2026, 11, 25, 13, 5));
+        return [
+            new Intl.DateTimeFormat('ar-SA', { dateStyle: 'medium', timeStyle: 'short' }).format(d),
+            new Intl.NumberFormat('ar-SA').format(1536.5),
+            d.toLocaleDateString('ar-SA'),
+            new Intl.RelativeTimeFormat('ar-SA').format(-3, 'day'),
+        ].join(' | ');
+    });
+    expect(intl).toMatch(/25.*13|1:05/);
+    expect(intl).not.toMatch(easternDigits);
+
+    // Account: Language and time. The time format choices show 1 pm in Arabic ("1:00 م"), not "1:00pm".
+    await account.goto(`${accountURL}/u/0/drive/language-time`);
+    const select = account.locator('#time-format-select');
+    await expect(select).toBeVisible({ timeout: 30_000 });
+    await select.click();
+    const options = account.getByRole('option');
+    await expect(options.first()).toBeVisible();
+    const choices = (await options.allInnerTexts()).map((t) => t.trim());
+    await account.keyboard.press('Escape');
+    expect(choices.join(' | ')).toContain('13:00');
+    expect(choices.some((t) => /1:00\s?\u0645/.test(t)), `time format choices: ${choices.join(' | ')}`).toBe(true);
+    expect(choices.join(' | ')).not.toMatch(/[ap]m\b/i);
+    expect(choices.join(' | ')).not.toMatch(easternDigits);
+    expect(await visibleText(account)).not.toMatch(easternDigits);
+    await account.screenshot({ path: join(shotsDir, 'account-time-format-arabic.png') });
+});
+
+test('k. switch back to English', async () => {
     await setLanguage('English');
     await expect(account.locator('html')).toHaveAttribute('dir', 'ltr', { timeout: 30_000 });
     await page.reload();

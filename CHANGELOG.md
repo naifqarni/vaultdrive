@@ -89,6 +89,11 @@ manual step).
 
 ### Fixed
 
+- Arabic shows one set of digits everywhere: sizes, dates and times in Drive,
+  Account, Calendar and Docs are written 0-9, as Saudi government services do,
+  where some pages mixed in Arabic-Indic digits (٠١٢). The Account app's time
+  format choices read "1:00 م" in Arabic instead of "1:00pm".
+
 - Interrupted uploads re-upload blocks correctly.
 
 ### Security

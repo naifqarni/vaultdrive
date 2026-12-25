@@ -20,8 +20,13 @@
 // Right-to-left layout comes from @proton/components, which sets <html dir="rtl"> for ar*
 // languages; the stylesheets use logical properties.
 //
+// Digits: Western (0-9) in every language and app (web/locales/western-digits.ts, imported first
+// by @proton/shared's i18n), so Intl's Arabic-Indic default (٠١٢) no longer sits next to the
+// 0-9 of date-fns and the size helpers. The Account app's time format examples ("1:00pm",
+// "13:00") are written in the interface's language ("1:00 م" in Arabic).
+//
 // Usage: node add-arabic.mjs <path-to-WebClients> <app> [<app> ...]
-import { existsSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -98,6 +103,62 @@ const vdApps = {
 // A context with a qualifier ("vd:OrgOverview storage", for a message that needs its own
 // context) is shown where its base context is.
 const appsOf = (ctx) => vdApps[ctx] || vdApps[ctx.split(' ')[0]] || ['drive'];
+
+// The shared package every app imports (packages/shared): Western digits, before anything else.
+const sharedEdit = (file, what, from, to) => {
+    const path = join(root, file);
+    const text = readFileSync(path, 'utf8');
+    if (text.includes(to)) {
+        return;
+    }
+    if (!text.includes(from)) {
+        console.error(`add-arabic: ${file}: cannot find where to ${what}`);
+        process.exit(1);
+    }
+    writeFileSync(path, text.replace(from, to));
+};
+copyFileSync(join(here, '..', 'locales', 'western-digits.ts'), join(root, 'packages/shared/lib/i18n/vdWesternDigits.ts'));
+sharedEdit(
+    'packages/shared/lib/i18n.ts',
+    'load the Western digits first',
+    "import { enUSLocale } from './i18n/dateFnLocales';\n",
+    "import './i18n/vdWesternDigits';\nimport { enUSLocale } from './i18n/dateFnLocales';\n"
+);
+// The time format choices show a time in the interface's language, not always "1:00pm".
+const timeSelector = 'packages/components/containers/general/TimeFormatSelector.tsx';
+if (existsSync(join(root, timeSelector))) {
+    sharedEdit(
+        timeSelector,
+        'name the time formats in the interface language',
+        `        { title: '1:00pm', value: SETTINGS_TIME_FORMAT.H12 },
+        { title: '13:00', value: SETTINGS_TIME_FORMAT.H24 },`,
+        `        // vaultdrive (web/scripts/add-arabic.mjs): 1 pm in the interface's language ("1:00 م").
+        { title: vdTimeExample('h12', '1:00pm'), value: SETTINGS_TIME_FORMAT.H12 },
+        { title: vdTimeExample('h23', '13:00'), value: SETTINGS_TIME_FORMAT.H24 },`
+    );
+    sharedEdit(
+        timeSelector,
+        'add the time example helper',
+        "interface Props {\n",
+        `const vdTimeExample = (hourCycle: 'h12' | 'h23', english: string) => {
+    if (!localeCode.toLowerCase().startsWith('ar')) {
+        return english;
+    }
+    return new Intl.DateTimeFormat(getIntlLocale(localeCode), { hour: 'numeric', minute: '2-digit', hourCycle, timeZone: 'UTC' }).format(
+        Date.UTC(2000, 0, 1, 13)
+    );
+};
+
+interface Props {
+`
+    );
+    sharedEdit(
+        timeSelector,
+        'import the interface language',
+        "import { dateLocaleCode } from '@proton/shared/lib/i18n';\nimport { getBrowserLocale } from '@proton/shared/lib/i18n/helper';\n",
+        "import { dateLocaleCode, localeCode } from '@proton/shared/lib/i18n';\nimport { getBrowserLocale, getIntlLocale } from '@proton/shared/lib/i18n/helper';\n"
+    );
+}
 
 for (const app of apps) {
     const dir = join(root, 'applications', app, 'locales');

@@ -127,7 +127,12 @@ test('add-arabic gives each app the messages of the vaultdrive pages it shows', 
                 writeFileSync(join(dir, 'config/locales.json'), JSON.stringify({ fr_FR: 'Français', ar_SA: 'العربية' }));
             }
         }
+        // The shared package every app imports, where the Western digits are loaded first.
+        mkdirSync(join(root, 'packages/shared/lib/i18n'), { recursive: true });
+        writeFileSync(join(root, 'packages/shared/lib/i18n.ts'), "import { enUSLocale } from './i18n/dateFnLocales';\nexport let localeCode = 'en_US';\n");
         execFileSync(process.execPath, [join(web, 'scripts/add-arabic.mjs'), root, 'account', 'drive'], { stdio: 'pipe' });
+        assert.match(readFileSync(join(root, 'packages/shared/lib/i18n.ts'), 'utf8'), /^import '\.\/i18n\/vdWesternDigits';\n/);
+        assert.ok(readFileSync(join(root, 'packages/shared/lib/i18n/vdWesternDigits.ts'), 'utf8').includes("numberingSystem: 'latn'"));
         const contexts = (app: string) =>
             Object.keys(JSON.parse(readFileSync(join(root, 'applications', app, 'locales/ar_SA.json'), 'utf8')).contexts);
         const account = contexts('account');
