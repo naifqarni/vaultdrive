@@ -1,6 +1,7 @@
 package server
 
 import (
+	"bytes"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -78,7 +79,9 @@ func (s *Server) recoveryContactTarget(c *ctx, email string) (accessTarget, erro
 var errContactOutsideOrg = errf(http.StatusUnprocessableEntity, codeNotAllowed, "Your recovery contacts must be members of your organization")
 
 // contactOpen says whether an account can act as a recovery contact: it is
-// not a guest, closed, suspended or a disabled member.
+// not a guest, closed, suspended, a disabled member or a member whose
+// organization manages its keys (whose administrator could open a token
+// encrypted to it).
 func contactOpen(q querier, userID string) (bool, error) {
 	var suspended, scimSuspended int
 	var name, closedOrg, guestOf string
@@ -90,11 +93,11 @@ func contactOpen(q querier, userID string) (bool, error) {
 	if suspended != 0 || scimSuspended != 0 || closedOrg != "" || guestOf != "" || name == "deleted-"+userID {
 		return false, nil
 	}
-	var disabled int
-	if err := q.QueryRow(`SELECT COUNT(*) FROM org_members WHERE user_id=? AND state=0`, userID).Scan(&disabled); err != nil {
+	var unfit int
+	if err := q.QueryRow(`SELECT COUNT(*) FROM org_members WHERE user_id=? AND (state=0 OR private=0)`, userID).Scan(&unfit); err != nil {
 		return false, err
 	}
-	return disabled == 0, nil
+	return unfit == 0, nil
 }
 
 // contactAllowed says whether target may be owner's recovery contact as
@@ -171,7 +174,9 @@ func (s *Server) checkAccessPayload(q querier, owner string, target accessTarget
 }
 
 // checkUserKeyCopies checks the owner's user key copies and returns them as
-// stored.
+// stored. A copy may not be the stored key itself, locked with the owner's
+// password: the contact could not help with it, and the server would hold
+// it for whoever learns the password.
 func checkUserKeyCopies(q querier, owner string, copies []struct{ UserKeyID, PrivateKey string }) (string, error) {
 	invalid := errf(http.StatusUnprocessableEntity, codeInvalidValue, "Invalid user keys")
 	if len(copies) == 0 || len(copies) > maxAccessUserKeys {
@@ -196,13 +201,24 @@ func checkUserKeyCopies(q querier, owner string, copies []struct{ UserKeyID, Pri
 			return "", err
 		}
 		copied, err := cryptocompat.ValidateLockedPrivateKey(k.PrivateKey)
-		if err != nil || copied.Fingerprint != have.Fingerprint {
+		if err != nil || copied.Fingerprint != have.Fingerprint || sameArmoredKey(k.PrivateKey, stored) {
 			return "", invalid
 		}
 		out = append(out, J{"UserKeyID": k.UserKeyID, "PrivateKey": k.PrivateKey})
 	}
 	b, err := json.Marshal(out)
 	return string(b), err
+}
+
+// sameArmoredKey says whether two armored private keys hold the same
+// packets, whatever their armor headers and line breaks.
+func sameArmoredKey(a, b string) bool {
+	if strings.TrimSpace(a) == strings.TrimSpace(b) {
+		return true
+	}
+	da, errA := cryptocompat.Dearmor(a, cryptocompat.ArmorPrivateKey)
+	db, errB := cryptocompat.Dearmor(b, cryptocompat.ArmorPrivateKey)
+	return errA == nil && errB == nil && bytes.Equal(da, db)
 }
 
 // checkMessageTo checks that armored is an encrypted OpenPGP message of a
@@ -282,7 +298,9 @@ func hasKeysToRecover(q querier, owner, userKeys string) (bool, error) {
 // account's new address keys can't open the tokens encrypted to it as
 // someone's contact, so those accesses are disabled until their owners
 // renew them. Its own contacts stay: they are how it gets its old keys
-// back.
+// back. But any request for help it made is called off, and any token a
+// contact sent for it dropped: a request is made again after each reset,
+// so that an approval given before can't serve the copies after it.
 func resetDelegatedAccessesTx(tx *sql.Tx, userID string) error {
 	list, err := listAccesses(tx, accessContact, userID)
 	if err != nil {
@@ -292,15 +310,37 @@ func resetDelegatedAccessesTx(tx *sql.Tx, userID string) error {
 		if a.state == accessStateDisabled {
 			continue
 		}
-		if _, err := tx.Exec(`UPDATE delegated_accesses SET state=?, recovery_token=NULL, recoverable_time=NULL, updated=?
-			WHERE id=?`, accessStateDisabled, store.Now(), a.id); err != nil {
+		if err := setAccessStateTx(tx, a, accessStateDisabled); err != nil {
 			return err
 		}
-		if err := accessEventsTx(tx, a); err != nil {
+	}
+	own, err := listAccesses(tx, accessOwner, userID)
+	if err != nil {
+		return err
+	}
+	for _, a := range own {
+		if a.state != accessStateRecoverable && !a.recoveryToken.Valid {
+			continue
+		}
+		state := a.state
+		if state == accessStateRecoverable {
+			state = accessStateEnabled
+		}
+		if err := setAccessStateTx(tx, a, state); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+// setAccessStateTx sets an access's state, ends any request for help on
+// it, and tells both sides.
+func setAccessStateTx(tx *sql.Tx, a *delegatedAccess, state int) error {
+	if _, err := tx.Exec(`UPDATE delegated_accesses SET state=?, recovery_token=NULL, recoverable_time=NULL, updated=?
+		WHERE id=?`, state, store.Now(), a.id); err != nil {
+		return err
+	}
+	return accessEventsTx(tx, a)
 }
 
 // resetDelegatedAccessesJSON lists the recovery contacts that can help
@@ -422,6 +462,16 @@ func (s *Server) recoveryAskedMails(c *ctx, a *delegatedAccess) {
 		"Your %s account asked its recovery contact %s to help unlock your data from before your password reset, at %s (UTC).\n\n"+
 			"If you did not do this, someone else may have reset your password: tell %s not to approve, and tell your administrator.\n",
 		brand, a.targetEmail, accessTime(), a.targetEmail))
+}
+
+func (s *Server) recoveryContactUpdatedMail(c *ctx, a *delegatedAccess) {
+	brand := s.brand()
+	s.noticeAccount(c, a.source, fmt.Sprintf("Your %s recovery contact %s was renewed", brand, a.targetEmail), fmt.Sprintf(
+		"Your %s account renewed what its recovery contact %s holds for you, at %s (UTC). Your apps do this on their own "+
+			"after your keys change, or once you unlocked your data with their help; any request for help is over.\n\n"+
+			"If you did not change your password or keys, or unlock your data, sign in, change your password, and check "+
+			"your recovery contacts in %s.\n",
+		brand, a.targetEmail, accessTime(), recoveryContactsWhere))
 }
 
 func (s *Server) recoveryApprovedMail(c *ctx, a *delegatedAccess) {

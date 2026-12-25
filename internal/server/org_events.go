@@ -44,6 +44,8 @@ var orgEventNames = map[string]struct {
 	"account.recovery_contact_request": {"Recovery contact asked for help", 0},
 	"account.recovery_contact_approve": {"Recovery contact approved a request for help", 0},
 	"account.recovery_contact_recover": {"Old keys unlocked with a recovery contact", 0},
+	"account.recovery_contact_update":  {"Recovery contact renewed", 0},
+	"account.recovery_contact_reset":   {"Recovery contact request called off or declined", 0},
 	"account.recovery_phrase_set":      {"Recovery phrase change", 23},
 	"account.recovery_phrase_disable":  {"Recovery phrase disabled", 36},
 	"account.2fa_totp_enable":          {"Authenticator app enabled", 32},

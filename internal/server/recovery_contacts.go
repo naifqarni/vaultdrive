@@ -76,6 +76,9 @@ const (
 	// recoveryAsksPerOwner is how many times an owner may ask contacts for
 	// help per login-limit window.
 	recoveryAsksPerOwner = 5
+	// recoveryAddsPerOwner is how many times an owner may try to add a
+	// contact per login-limit window: each try looks an address up.
+	recoveryAddsPerOwner = 10
 
 	// incomingRecoveryTokenSent stands for the token a contact sent, in the
 	// contact's own view of the access: the clients only test it for truth,
@@ -88,6 +91,8 @@ const (
 var (
 	errAccessNotFound = errf(http.StatusUnprocessableEntity, codeNotExists, "This recovery contact does not exist")
 	errAccessByAdmin  = errf(http.StatusUnprocessableEntity, codeNotAllowed, "Recovery contacts can't be changed from a session opened by an administrator")
+	errAccessTarget   = errf(http.StatusUnprocessableEntity, codeInvalidValue, "A recovery contact's address can't change. Remove the contact and add the new one")
+	errAccessPending  = errf(http.StatusUnprocessableEntity, codeNotAllowed, "This recovery contact is helping you unlock your data. Unlock it, or call off the request, first")
 )
 
 func (s *Server) recoveryContactRoutes() {
@@ -267,7 +272,21 @@ func (s *Server) accessJSONFor(q querier, a *delegatedAccess, owner bool) (J, er
 	return incomingJSON(q, a)
 }
 
+// requireOwnSessionToRead is requireOwnSession for reading one access:
+// an administrator's session as a member finds none, as in the lists.
+func (s *Server) requireOwnSessionToRead(c *ctx) error {
+	if err := s.requireOwnSession(c); errors.Is(err, errAccessByAdmin) {
+		return errAccessNotFound
+	} else if err != nil {
+		return err
+	}
+	return nil
+}
+
 func (s *Server) getOutgoingAccess(c *ctx) (J, error) {
+	if err := s.requireOwnSessionToRead(c); err != nil {
+		return nil, err
+	}
 	a, err := loadAccess(c.db(), c.r.PathValue("id"), c.userID, accessOwner)
 	if err != nil {
 		return nil, err
@@ -276,6 +295,9 @@ func (s *Server) getOutgoingAccess(c *ctx) (J, error) {
 }
 
 func (s *Server) getIncomingAccess(c *ctx) (J, error) {
+	if err := s.requireOwnSessionToRead(c); err != nil {
+		return nil, err
+	}
 	a, err := loadAccess(c.db(), c.r.PathValue("id"), c.userID, accessContact)
 	if err != nil {
 		return nil, err
@@ -332,6 +354,9 @@ func (s *Server) addRecoveryContact(c *ctx) (J, error) {
 	if reason, err := s.recoveryContactsBlocked(c.db(), c.userID); err != nil || reason != "" {
 		return nil, errOr(err, errf(http.StatusUnprocessableEntity, codeNotAllowed, reason))
 	}
+	if !s.reserve("recoveryadd:"+c.userID, recoveryAddsPerOwner) {
+		return nil, errf(http.StatusUnprocessableEntity, codeTooManyAttempts, "Too many recovery contacts added. Please try again later")
+	}
 	target, err := s.recoveryContactTarget(c, req.TargetEmail)
 	if err != nil {
 		return nil, err
@@ -379,6 +404,12 @@ func (s *Server) addRecoveryContact(c *ctx) (J, error) {
 // client renews the copies and the token, after the owner's keys changed
 // or recovered, or the contact's (a disabled access). Any request for help
 // ends with it.
+//
+// Proton's client calls it on its own after key changes, so it needs no
+// password; against a stolen session, it can't store the owner's own
+// password-locked key as a copy, can't end a request for help while the
+// access still holds a copy of a locked key, and is audited and told to
+// the owner when it changes the copies or the token.
 func (s *Server) updateRecoveryContact(c *ctx) (J, error) {
 	var req accessPayload
 	if err := c.body(&req); err != nil {
@@ -394,37 +425,78 @@ func (s *Server) updateRecoveryContact(c *ctx) (J, error) {
 	if err := s.requireOwnSession(c); err != nil {
 		return nil, err
 	}
-	target, err := s.recoveryContactTarget(c, req.TargetEmail)
+	target, err := s.sameRecoveryContact(c, a, req.TargetEmail)
 	if err != nil {
 		return nil, err
 	}
-	if target.userID != a.target {
-		return nil, errf(http.StatusUnprocessableEntity, codeInvalidValue, "A recovery contact's address can't change. Remove the contact and add the new one")
+	if err := updateAllowed(c.db(), a); err != nil {
+		return nil, err
 	}
 	checked, err := s.checkAccessPayload(c.db(), c.userID, target, &req)
 	if err != nil {
 		return nil, err
 	}
+	changed := req.UserKeyToken != a.userKeyToken || checked.userKeys != a.userKeys
 	err = s.st.TxContext(c.Context(), func(tx *sql.Tx) error {
 		res, err := tx.Exec(`UPDATE delegated_accesses SET source_address_id=?, signature_key_id=?, skl_revision=?, target_address_id=?,
 			target_email=?, state=?, user_key_token=?, user_keys=?, recovery_token=NULL, recoverable_time=NULL, updated=?
-			WHERE id=? AND source_user_id=?`, req.SourceAddressID, checked.signatureKey, checked.sklRevision, target.addressID,
-			target.email, accessStateEnabled, req.UserKeyToken, checked.userKeys, store.Now(), a.id, c.userID)
+			WHERE id=? AND source_user_id=? AND state=?`, req.SourceAddressID, checked.signatureKey, checked.sklRevision, target.addressID,
+			target.email, accessStateEnabled, req.UserKeyToken, checked.userKeys, store.Now(), a.id, c.userID, a.state)
 		if err != nil {
 			return err
 		}
 		if n, _ := res.RowsAffected(); n != 1 {
-			return errAccessNotFound
+			return errf(http.StatusUnprocessableEntity, codeNotAllowed, "This recovery contact changed meanwhile. Please try again")
 		}
-		return accessEventsTx(tx, a)
+		if err := accessEventsTx(tx, a); err != nil {
+			return err
+		}
+		if !changed {
+			return nil
+		}
+		return s.auditRecoveryContact(tx, c, auditRecord{action: "account.recovery_contact_update", target: a.id})
 	})
 	if err != nil {
 		return nil, err
+	}
+	if changed {
+		s.recoveryContactUpdatedMail(c, a)
 	}
 	if a, err = loadAccess(c.db(), a.id, c.userID, accessOwner); err != nil {
 		return nil, err
 	}
 	return J{"DelegatedAccess": outgoingJSON(a)}, nil
+}
+
+// sameRecoveryContact checks that a renewal names the access's own contact,
+// first by the address stored, so that it can't be used to look up other
+// addresses: every other address gets the same error.
+func (s *Server) sameRecoveryContact(c *ctx, a *delegatedAccess, email string) (accessTarget, error) {
+	if normEmail(email) == "" || normEmail(email) != normEmail(a.targetEmail) {
+		return accessTarget{}, errAccessTarget
+	}
+	target, err := s.recoveryContactTarget(c, email)
+	if err != nil {
+		return accessTarget{}, err
+	}
+	if target.userID != a.target {
+		return accessTarget{}, errAccessTarget
+	}
+	return target, nil
+}
+
+// updateAllowed refuses to renew an access a request for help is pending
+// on while the owner still has a locked key the access holds a copy of:
+// that would end the request, and leave the keys unrecoverable.
+func updateAllowed(q querier, a *delegatedAccess) error {
+	if a.state != accessStateRecoverable {
+		return nil
+	}
+	locked, err := hasKeysToRecover(q, a.source, a.userKeys)
+	if err != nil || locked {
+		return errOr(err, errAccessPending)
+	}
+	return nil
 }
 
 // deleteAccess answers PUT account/v1/access/{id}/delete, from the owner
@@ -477,11 +549,18 @@ func (s *Server) resetAccess(c *ctx) (J, error) {
 		return nil, err
 	}
 	err = s.st.TxContext(c.Context(), func(tx *sql.Tx) error {
-		if _, err := tx.Exec(`UPDATE delegated_accesses SET state=?, recovery_token=NULL, recoverable_time=NULL, updated=?
-			WHERE id=? AND state=?`, accessStateEnabled, store.Now(), a.id, accessStateRecoverable); err != nil {
+		res, err := tx.Exec(`UPDATE delegated_accesses SET state=?, recovery_token=NULL, recoverable_time=NULL, updated=?
+			WHERE id=? AND state=?`, accessStateEnabled, store.Now(), a.id, accessStateRecoverable)
+		if err != nil {
 			return err
 		}
-		return accessEventsTx(tx, a)
+		if err := accessEventsTx(tx, a); err != nil {
+			return err
+		}
+		if n, _ := res.RowsAffected(); n == 0 {
+			return nil
+		}
+		return s.auditRecoveryContact(tx, c, auditRecord{action: "account.recovery_contact_reset", target: a.id})
 	})
 	if err != nil {
 		return nil, err

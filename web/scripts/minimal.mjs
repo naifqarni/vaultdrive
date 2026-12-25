@@ -401,6 +401,60 @@ patch('packages/account-recovery/recovery/RecoveryScoreBanner/recoveryScoreCopy.
 // The safety review's "Verify recovery email" card sends a code through POST core/v4/verify/email
 // and Proton's ownership check, which the server doesn't have. A recovery email is verified from
 // Recovery > Email instead (the link sent by POST core/v4/verify/send), so the card goes.
+// A contact who approves a request for help re-encrypts the owner's token to the owner without
+// checking it: a server could hand them any message encrypted to them, and get it back encrypted
+// to a key of its choosing. The contact's client checks first that the owner's address key
+// signed it, with the context the owner's client signs it with, against the owner's public keys
+// it already fetched and verified (key transparency); otherwise it refuses.
+patch('packages/account/delegatedAccess/crypto.ts', 'recovery contact checks the owner signed the token', [
+    [
+        `export const getReEncryptedRecoveryToken = async ({
+    armoredMessage,
+    decryptionKeys,
+    encryptionKeys,
+}: {
+    armoredMessage: string;
+    decryptionKeys: PrivateKeyReference[];
+    encryptionKeys: PublicKeyReference[];
+}) => {
+    const { data, signatures } = await CryptoProxy.decryptMessage({ armoredMessage, decryptionKeys });
+`,
+        `export const getReEncryptedRecoveryToken = async ({
+    armoredMessage,
+    decryptionKeys,
+    encryptionKeys,
+    verificationKeys,
+}: {
+    armoredMessage: string;
+    decryptionKeys: PrivateKeyReference[];
+    encryptionKeys: PublicKeyReference[];
+    verificationKeys: PublicKeyReference[];
+}) => {
+    const { data, signatures, verificationStatus } = await CryptoProxy.decryptMessage({
+        armoredMessage,
+        decryptionKeys,
+        verificationKeys,
+        signatureContext: { value: DELEGATED_ACCESS_SIGNATURE_CONTEXT.KEY_TOKEN_SIGNATURE_CONTEXT, required: true },
+    });
+    if (!verificationKeys.length || verificationStatus !== VERIFICATION_STATUS.SIGNED_AND_VALID) {
+        const error = new Error(c('Error').t\`Signature verification failed\`);
+        error.name = 'SignatureError';
+        throw error;
+    }
+`,
+    ],
+]);
+patch('packages/account/delegatedAccess/incomingActions.ts', 'recovery contact checks the owner signed the token', [
+    [
+        `            decryptionKeys: addressKeys.map(({ privateKey }) => privateKey),
+            encryptionKeys: [primaryAddressKey],
+`,
+        `            decryptionKeys: addressKeys.map(({ privateKey }) => privateKey),
+            encryptionKeys: [primaryAddressKey],
+            verificationKeys: encryptionKeys,
+`,
+    ],
+]);
 patch('packages/account/safetyReview/recoveryState/recoveryState.ts', 'verify recovery email card in the safety review', [
     [/(id: 'verifyRecoveryEmail',\s*recoveryItem: \{\s*\.\.\.recoveryItem,\s*)isAvailable: recoveryItem\.isAvailable && recoveryItem\.data\.hasValue,/, '$1isAvailable: false,'],
 ]);

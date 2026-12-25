@@ -36,7 +36,16 @@ manual step).
   added and asked; each step is in the audit log, the reset page lists the
   contacts, and the apps' event loop follows the changes. A contact's own
   password reset disables the accesses naming them until the owner renews
-  them. Emergency access (signing in as the owner after a wait) stays
+  them, and the owner's own reset calls off its pending requests and drops
+  any approval. Renewing (which the apps do on their own after key changes)
+  can't store the owner's password-locked key as a copy, can't end a request
+  while old keys are still locked, only names the access's own contact (one
+  error for any other address), and is audited and emailed to the owner.
+  Adding is limited per owner; members whose organization manages their
+  keys can't be contacts; a session an administrator opened as a member
+  reads no access; organization exports leave accesses out; and the web
+  build's contact checks the owner's signature on the token before
+  re-encrypting it. Emergency access (signing in as the owner after a wait) stays
   refused and hidden (`account/v1/access/*`, `internal/server/recovery_contacts.go`,
   migration `20261225210000_recovery_contacts.sql`).
 - Password reset by text message, off until the operator configures a text

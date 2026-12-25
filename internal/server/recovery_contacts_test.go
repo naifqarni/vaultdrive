@@ -368,6 +368,15 @@ func TestRecoveryContactsRefusals(t *testing.T) {
 		alice.ok("PUT", "/core/v4/users/unlock", alice.proof("correct horse"))
 		alice.refused("POST", "/account/v1/access", outside, 422, 2011)
 		inside, _ := rcPayload(t, alice, "correct horse", "carol@example.test", "carol@example.test")
+		// Nor a member whose organization manages their keys, with the
+		// answer any other unreachable account gets.
+		if _, err := st.SystemQ("test").Exec(`UPDATE org_members SET private=0 WHERE id='m-carol'`); err != nil {
+			t.Fatal(err)
+		}
+		alice.refused("POST", "/account/v1/access", inside, 422, 2501)
+		if _, err := st.SystemQ("test").Exec(`UPDATE org_members SET private=1 WHERE id='m-carol'`); err != nil {
+			t.Fatal(err)
+		}
 		id := alice.ok("POST", "/account/v1/access", inside)["DelegatedAccess"].(J)["DelegatedAccessID"].(string)
 		// Mallory, the third account, can't read or change it.
 		for _, r := range []struct{ method, path string }{
@@ -427,4 +436,106 @@ func TestRecoveryContactsRefusals(t *testing.T) {
 			t.Fatalf("incoming after deleting the owner: %v", l)
 		}
 	})
+}
+
+// rcAudited counts the audit rows of an action on an access.
+func rcAudited(t *testing.T, st *store.Store, action, id string) int {
+	t.Helper()
+	var n int
+	if err := st.SystemQ("test").QueryRow(`SELECT COUNT(*) FROM audit_events WHERE action=? AND target=?`, action, id).Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	return n
+}
+
+// What a stolen session, or another account, can't do with an access: store
+// the owner's password-locked key as a copy, end a request for help while
+// old keys are still locked, renew it unseen, look up addresses through it,
+// read it as an administrator; and a later password reset drops any
+// approval given before.
+func TestRecoveryContactHardening(t *testing.T) {
+	mails := make(fakeMailer, 64)
+	alice, st := newAliceWith(t, server.Config{Mailer: mails, Domain: "example.test", BrandName: "Vault", EmailReset: true})
+	bob := rcUser(t, st, alice, "bob")
+	resetReady(t, alice, mails)
+	alice.ok("PUT", "/core/v4/users/unlock", alice.proof("correct horse"))
+
+	// The stored key, locked with the password, is no copy.
+	payload, _ := rcPayload(t, alice, "correct horse", "bob@example.test", "bob@example.test")
+	stored := alice.ok("GET", "/core/v4/users", nil)["User"].(J)["Keys"].([]any)[0].(J)
+	asStored := merge(payload, J{"UserKeys": []J{{"UserKeyID": stored["ID"], "PrivateKey": stored["PrivateKey"]}}})
+	alice.refused("POST", "/account/v1/access", asStored, 422, 2001)
+	id := alice.ok("POST", "/account/v1/access", payload)["DelegatedAccess"].(J)["DelegatedAccessID"].(string)
+	rcMail(t, mails, "alice@recovery.test", "is now your Vault recovery contact")
+	alice.refused("PUT", "/account/v1/access/"+id, asStored, 422, 2001)
+
+	// Renewing names the contact the access has: any other address, on
+	// this server or not, gets the same answer.
+	for _, email := range []string{"nobody@example.test", "alice@example.test", "", "bob@elsewhere.test"} {
+		alice.refused("PUT", "/account/v1/access/"+id, merge(payload, J{"TargetEmail": email}), 422, 2001)
+	}
+
+	// A session an administrator opened as bob finds no access.
+	if _, err := st.SystemQ("test").Exec(`UPDATE session_info SET by_admin=1 WHERE uid=?`, bob.uid); err != nil {
+		t.Fatal(err)
+	}
+	bob.refused("GET", "/account/v1/access/incoming/"+id, nil, 422, 2501)
+	bob.refused("GET", "/account/v1/access/outgoing/"+id, nil, 422, 2501)
+	if _, err := st.SystemQ("test").Exec(`UPDATE session_info SET by_admin=0 WHERE uid=?`, bob.uid); err != nil {
+		t.Fatal(err)
+	}
+	bob.ok("GET", "/account/v1/access/incoming/"+id, nil)
+
+	// While alice's old key is locked, a pending request can't be ended
+	// by renewing: only by calling it off, which is audited.
+	rcResetAlice(t, alice, mails)
+	alice.ok("PUT", "/account/v1/access/"+id+"/recover", nil)
+	rcMail(t, mails, "alice@recovery.test", "You asked bob@example.test")
+	renewed, _ := rcPayload(t, alice, "new password", "bob@example.test", "bob@example.test")
+	alice.refused("PUT", "/account/v1/access/"+id, renewed, 422, 2011)
+
+	// Bob approves; a second reset drops the approval and the request.
+	bobKR, _ := rcAddressKey(t, bob, "correct horse")
+	token := decryptToken(t, bob.ok("GET", "/account/v1/access/"+id+"/token", nil)["UserKeyToken"].(string), bobKR)
+	toAlice, _ := rcPublicKey(t, bob, "alice@example.test").Encrypt(crypto.NewPlainMessageFromString(token), nil)
+	toAliceArm, _ := toAlice.GetArmored()
+	bob.ok("PUT", "/account/v1/access/"+id+"/token", J{"RecoveryToken": toAliceArm})
+	rcMail(t, mails, "alice@recovery.test", "bob@example.test approved")
+	rcResetAlice(t, alice, mails)
+	if out := alice.ok("GET", "/account/v1/access/outgoing/"+id, nil)["DelegatedAccess"].(J); out["State"] != 1.0 || out["RecoveryToken"] != nil {
+		t.Fatalf("after a second reset: %v", out)
+	}
+	alice.refused("GET", "/account/v1/access/"+id+"/keys", nil, 422, 2011)
+	bob.refused("GET", "/account/v1/access/"+id+"/token", nil, 422, 2011)
+
+	alice.ok("PUT", "/account/v1/access/"+id+"/recover", nil)
+	alice.ok("PUT", "/account/v1/access/"+id+"/reset", nil)
+	if n := rcAudited(t, st, "account.recovery_contact_reset", id); n != 1 {
+		t.Fatalf("reset audit rows: %d", n)
+	}
+	// A reset with nothing to call off isn't audited again.
+	alice.ok("PUT", "/account/v1/access/"+id+"/reset", nil)
+	if n := rcAudited(t, st, "account.recovery_contact_reset", id); n != 1 {
+		t.Fatalf("reset audit rows: %d", n)
+	}
+
+	// Renewing is audited and told to alice.
+	renewed, _ = rcPayload(t, alice, "new password", "bob@example.test", "bob@example.test")
+	alice.ok("PUT", "/account/v1/access/"+id, renewed)
+	if n := rcAudited(t, st, "account.recovery_contact_update", id); n != 1 {
+		t.Fatalf("update audit rows: %d", n)
+	}
+	rcMail(t, mails, "alice@recovery.test", "recovery contact bob@example.test was renewed")
+}
+
+// Adding contacts is limited per owner, so it can't be used to look up
+// addresses one after another.
+func TestRecoveryContactAddLimit(t *testing.T) {
+	alice, _ := newAlice(t)
+	alice.ok("PUT", "/core/v4/users/unlock", alice.proof("correct horse"))
+	payload, _ := rcPayload(t, alice, "correct horse", "nobody@example.test", "alice@example.test")
+	for range 10 {
+		alice.refused("POST", "/account/v1/access", payload, 422, 2501)
+	}
+	alice.refused("POST", "/account/v1/access", payload, 422, 2028)
 }

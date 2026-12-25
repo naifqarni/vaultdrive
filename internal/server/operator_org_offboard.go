@@ -63,6 +63,10 @@ var orgExportSkip = map[string]bool{
 	// A calendar's public links: each holds the calendar's passphrase,
 	// encrypted to a key that only the link's URL carries.
 	"calendar_urls": true,
+	// Recovery contacts: copies of a member's user keys locked with a
+	// token, and that token encrypted to the contact. Both halves are in
+	// one table, and an access means nothing on another server.
+	"delegated_accesses": true,
 }
 
 // orgExportColumns maps "table.column" to the id set that selects a

@@ -353,6 +353,7 @@ func TestContractAccountRecoveryContacts(t *testing.T) {
 	}
 	renewed, token := rcPayload(t, alice, "correct horse", "bob@example.test", "bob@example.test")
 	alice.ok("PUT", "/account/v1/access/"+id, renewed)
+	rcMail(t, mails, "alice@recovery.test", "was renewed")
 
 	rcResetAlice(t, alice, mails)
 	alice.ok("PUT", "/account/v1/access/"+id+"/recover", nil)
