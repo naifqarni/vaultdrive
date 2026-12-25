@@ -118,7 +118,7 @@ The same file also works as a config file for the plain binary.
 | `VAULTDRIVE_OIDC_ALLOW_PRIVATE` | `-oidc-allow-private` | `false` | Let an organization admin set a single sign-on provider at a private-network or local address. A provider the operator sets in the admin panel may always be there. |
 | `VAULTDRIVE_CALENDAR_FETCH_PRIVATE` | `-calendar-fetch-private` | `false` | Let calendars subscribed by URL be fetched from a private-network address. |
 | `VAULTDRIVE_GC_INTERVAL` | `-gc-interval` | `10m` | How often abandoned upload drafts and orphan blocks are cleaned up. `0` turns it off. |
-| `VAULTDRIVE_TRUSTED_PROXIES` | `-trusted-proxies` | `default` | Comma-separated addresses or networks of reverse proxies whose `X-Forwarded-For` header names the client. `default` is loopback and the private networks (which covers Caddy in the compose stack), `none` trusts no proxy. The per-address limits below use the client address found this way. |
+| `VAULTDRIVE_TRUSTED_PROXIES` | `-trusted-proxies` | `default` (`caddy` in the compose stack) | Comma-separated addresses, networks or host names of reverse proxies whose `X-Forwarded-For` header names the client. `default` is loopback only, `private` the private networks, `none` trusts no proxy; the compose stack names its Caddy container. The per-address limits below use the client address found this way. See [deploy-behind-proxy.md](deploy-behind-proxy.md#client-addresses). |
 | `VAULTDRIVE_RATE_LIMIT` | `-rate-limit` | `120` | Requests per minute one client address may send to routes that need no session (sign-in, public-link info, sign-up, session forks). Past it the server answers 422 with code 2028. `-1` turns it off. |
 | `VAULTDRIVE_SESSION_MAX_AGE` | `-session-max-age` | `4320h` (180 days) | A session ends this long after its sign-in, however often it is refreshed; the app then asks to sign in again. |
 | `VAULTDRIVE_TWO_FACTOR_GRACE` | `-two-factor-grace` | `336h` (14 days) | When an organization requires two-factor authentication, how long the members it covers may go on without a second factor, counted from when the requirement was set or from when they joined. After it their sessions can only set up a factor. `0` enforces it at once. An organization can set its own grace period in place of this one. See [two-factor-and-recovery.md](two-factor-and-recovery.md). |
@@ -498,35 +498,40 @@ docker compose run --rm --no-deps vaultdrive restore -from /backups/set -replace
 docker compose start vaultdrive
 ```
 
-[backup-restore.md](backup-restore.md) is the runbook: what a backup holds, the schedule and
-its settings, copying it off the machine, restoring onto a new machine or onto other
-backends, the alerts, and what a backup does not cover.
+[runbook.md](runbook.md) is the step-by-step procedure (install, back up, restore, update and
+roll back, with RPO/RTO and the off-site copy). [backup-restore.md](backup-restore.md) explains
+what a backup holds, the schedule and its settings, restoring onto other backends, the alerts,
+and what a backup does not cover. The audit signing key is not in backups: save it once
+(runbook.md, 2.4).
 
 To also keep certificates, back up the `caddy-data` volume; Caddy can always get new ones, so
 it is optional.
 
-A tested backup runbook, with a test restore beside a live server and measured restore times, is in
+Each drill of the runbook, with measured restore times, is recorded in
 [backup-drill.md](backup-drill.md).
 
 ## Upgrades
 
+Follow [runbook.md, section 4](runbook.md#4-update--roll-back). In short, from a release tag
+rather than a branch:
+
 ```sh
-cd vaultdrive
-git pull
-cd deploy
+cd vaultdrive/deploy
 docker compose exec vaultdrive vaultdrive backup -out /backups/before-upgrade
-docker compose up -d --build
-docker compose ps                                    # wait for (healthy)
+git fetch --tags && git checkout <new tag>
+docker compose up -d --build --wait                  # returns when (healthy)
+docker compose exec vaultdrive vaultdrive migrate    # every migration applied
 ```
 
 On start, the new version migrates the database schema if it needs to. Before it changes
 anything it writes a copy of the old database to `/data/migration-backups/` and logs the path;
 see [storage.md](storage.md#schema-migrations). `docker compose exec vaultdrive vaultdrive
 migrate` shows the schema version. Going back to an older version is not supported, and an
-older version refuses to open a database a newer one has migrated: restore the backup taken
-before the upgrade instead.
+older version refuses to open a database a newer one has migrated: put the backup taken
+before the upgrade back into an empty database instead (runbook.md, 4.2).
 
-Update Caddy with `docker compose pull caddy && docker compose up -d caddy`.
+Caddy's image is pinned by digest in `compose.yaml` and moves with vaultdrive's releases;
+`docker compose pull caddy && docker compose up -d caddy` after an update fetches it.
 
 ## Running without Docker
 
@@ -568,7 +573,7 @@ WantedBy=multi-user.target
 | `vaultdrive user add -name NAME -email EMAIL [-quota-gb N]` | Creates an account. |
 | `vaultdrive user delete -name NAME` | Deletes an account and everything it owns: files, shares, public links, sessions, and its memberships in other people's shares. Its blocks are removed by the next garbage collection. An account alone in its own organization is deleted with it; one that shares an organization with other users is refused. |
 | `vaultdrive user prune -prefix PREFIX [-older-than 24h]` | Deletes every account whose login name starts with `PREFIX` and that is at least that old. For throwaway test accounts: the iOS client test runs sign up `ci-ios-<run>` accounts, so `user prune -prefix ci-ios- -older-than 6h` from cron cleans them up. |
-| `vaultdrive user disable-2fa -name NAME` | Removes every second factor of an account. |
+| `vaultdrive user disable-2fa -name NAME` | Removes every second factor of an account. Recorded in the account's audit log (`operator.user_2fa_disable`) and in the operator log as `cli:<system user>`, as are `user 2fa-grace` (`operator.member_2fa_grace`) and `user delete` and `prune` (`operator.user_delete`, operator log only). |
 | `vaultdrive user 2fa-grace -name NAME` | Gives an organization member a new grace period to set up two-factor authentication, for one locked out by the organization's requirement with no administrator to let them in. |
 | `vaultdrive backup -out DIR` / `-dir SET` | Writes a consistent backup of the database and blocks to `DIR`, or adds a snapshot to the backup set `SET` and prunes it ([backup-restore.md](backup-restore.md)). |
 | `vaultdrive verify-backup -from DIR [-deep]` | Checks a backup without restoring it. |

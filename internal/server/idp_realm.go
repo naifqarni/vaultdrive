@@ -789,10 +789,7 @@ func (s *Server) syncRealm(ctx context.Context, orgID, realm string) (realmSyncR
 		switch {
 		case !on && !m.suspended:
 			err := s.st.TxContext(ctx, func(tx *sql.Tx) error {
-				if err := suspendUserTx(tx, m.userID); err != nil {
-					return err
-				}
-				if _, err := tx.Exec(`UPDATE users SET scim_suspended=1 WHERE id=?`, m.userID); err != nil {
+				if err := deactivateByIdPTx(tx, m.userID); err != nil {
 					return err
 				}
 				return appendAuditTx(tx, auditRecord{tenant: orgID, at: now, user: "sso", action: "sso.member_deactivated", target: "user=" + m.email})

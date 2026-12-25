@@ -58,6 +58,11 @@ func (c *client) call(method, path string, body any) (int, J) {
 		req.Header.Set("x-pm-uid", c.uid)
 		req.Header.Set("Authorization", "Bearer "+c.tok)
 	}
+	if m, ok := body.(J); ok {
+		if tok, ok := m["SSOResponseToken"].(string); ok && tok != "" {
+			ssoBrowserSend(req, tok) // the browser that signed in at the provider
+		}
+	}
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
 		c.t.Fatal(err)

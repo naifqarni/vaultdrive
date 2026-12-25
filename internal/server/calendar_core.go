@@ -149,6 +149,11 @@ func (s *Server) createCalendar(c *ctx) (J, error) {
 	if req.Name == "" || utf8.RuneCountInString(req.Name) > 100 || utf8.RuneCountInString(req.Description) > 255 || req.AddressID == "" {
 		return nil, errBadInput
 	}
+	// The colour and display are checked as on update (updateOwnCalendarMember):
+	// the colour reaches every member's apps and styles.
+	if (req.Color != "" && !calendarColor.MatchString(req.Color)) || (req.Display != nil && *req.Display != 0 && *req.Display != 1) {
+		return nil, errBadInput
+	}
 	calType, feedURL := 0, ""
 	if req.URL != "" {
 		// A calendar subscribed by URL (calendar_subscriptions.go).

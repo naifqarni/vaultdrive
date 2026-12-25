@@ -270,6 +270,18 @@ func (s *Server) legacyDeleteChildren(c *ctx) (J, error) {
 		if l.State == stateActive {
 			return errf(422, codeInvalidRequirements, "Move the item to the trash first")
 		}
+		// Emptying the trash is the owner's alone, as on
+		// trash/delete_multiple: an editor may trash an item, which the
+		// owner can restore, but not destroy it for good.
+		if l.State == stateTrashed {
+			a, err := c.accessIn(tx)
+			if err != nil {
+				return err
+			}
+			if err := a.ownerOnly(); err != nil {
+				return err
+			}
+		}
 		// A visitor of a public link removes only what their own link
 		// session created, not the owner's trash or other people's
 		// unfinished uploads.
