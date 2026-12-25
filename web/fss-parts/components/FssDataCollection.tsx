@@ -39,7 +39,7 @@ export const FssDataCollectionStatement = () => {
                     <dt>{c('vd:Parts').t`Audit log`}</dt>
                     <dd>
                         {c('vd:Parts')
-                            .t`Security actions such as sign-ins and sharing changes are recorded for your organization. Entries name files by ID: file names are encrypted and never in the log.`}
+                            .t`Sign-ins, sharing changes, and file views, downloads and prints in the apps are recorded for your organization, with the device's network address. Entries name files by ID: file names are encrypted and never in the log.`}
                     </dd>
                 </div>
             </dl>

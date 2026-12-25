@@ -19137,8 +19137,8 @@
 "Audit log": [
 "سجل التدقيق"
 ],
-"Security actions such as sign-ins and sharing changes are recorded for your organization. Entries name files by ID: file names are encrypted and never in the log.": [
-"تُسجَّل الإجراءات الأمنية، مثل تسجيل الدخول وتغييرات المشاركة، لمؤسستك. تشير الإدخالات إلى الملفات بمعرّفاتها: أسماء الملفات مشفّرة ولا تظهر في السجل أبدًا."
+"Sign-ins, sharing changes, and file views, downloads and prints in the apps are recorded for your organization, with the device's network address. Entries name files by ID: file names are encrypted and never in the log.": [
+"تُسجَّل لمؤسستك عمليات تسجيل الدخول وتغييرات المشاركة، وعرض الملفات وتنزيلها وطباعتها في التطبيقات، مع عنوان الشبكة للجهاز. تشير السجلات إلى الملفات بمعرّفها: أسماء الملفات مشفّرة ولا تظهر في السجل أبدًا."
 ],
 "There is nothing to turn on or off here.": [
 "لا يوجد هنا ما يمكن تشغيله أو إيقافه."
@@ -19185,8 +19185,8 @@
 "Tell the administrators who run this server about a file that should not be here. The report names this file and the reason you choose.": [
 "أبلغ المسؤولين الذين يديرون هذا الخادم عن ملف لا ينبغي أن يكون هنا. يتضمن البلاغ هذا الملف والسبب الذي تختاره."
 ],
-"Report to administrator": [
-"إبلاغ المسؤول"
+"Report to server administrator": [
+"إبلاغ مسؤول الخادم"
 ],
 "Choose a reason": [
 "اختر سببًا"

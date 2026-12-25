@@ -10,7 +10,7 @@
 //      and who to ask for more, instead of "Get more licenses"; the same in the "Couldn't create
 //      accounts" dialog.
 //   3. (Sign-in and sign-up are web/scripts/ledger-auth.mjs.)
-//   4. Drive's abuse report becomes "Report to administrator", in words that say who gets it and
+//   4. Drive's abuse report becomes "Report to server administrator", in words that say who gets it and
 //      what it holds; Settings > Privacy > Data collection becomes a statement of what is true.
 //   5. Computers and "Get the apps": an FSS card, without Proton's download links or the request
 //      to proton.me for their versions.
@@ -229,7 +229,7 @@ patch(
         "const INFO_TEXT = c('vd:Parts').t`Tell the administrators who run this server about a file that should not be here. The report names this file and the reason you choose.`;",
         'report: who gets it'
     );
-    patch(file, "<ModalTwoHeader title={c('Action').t`Submit report`} />", "<ModalTwoHeader title={c('vd:Parts').t`Report to administrator`} />", 'report: title');
+    patch(file, "<ModalTwoHeader title={c('Action').t`Submit report`} />", "<ModalTwoHeader title={c('vd:Parts').t`Report to server administrator`} />", 'report: title');
     patch(file, "placeholder={c('Label').t`Select type of abuse`}", "placeholder={c('vd:Parts').t`Choose a reason`}", 'report: reason');
     patch(file, "label={c('Label').t`Category`}", "label={c('vd:Parts').t`Reason`}", 'report: reason label');
     patch(
@@ -246,12 +246,20 @@ patch(
         'report: no email check',
         { done: 'const requiresAdditionalValidation =\n        false &&' }
     );
+    // The fields are hidden, but share, folder and revision reports prefill the user's address; send
+    // neither, so the dialog's "names this file and the reason you choose" is exactly true.
+    patch(
+        file,
+        '            email: model.email || undefined,\n            comment: model.comment || undefined,\n',
+        '            email: undefined,\n            comment: undefined,\n',
+        'report: no email or comment sent'
+    );
     for (const f of [
         'applications/drive/src/app/sections/commonButtons/ReportAbuseButton.tsx',
         'applications/drive/src/app/modals/RevisionsModal/revisions/ContextMenuButtons/RevisionReportAbuseButton.tsx',
     ]) {
         if (has(f) && read(f).includes("c('Action').t`Report abuse`")) {
-            write(f, read(f).split("c('Action').t`Report abuse`").join("c('vd:Parts').t`Report to administrator`"));
+            write(f, read(f).split("c('Action').t`Report abuse`").join("c('vd:Parts').t`Report to server administrator`"));
             applied++;
         }
     }
