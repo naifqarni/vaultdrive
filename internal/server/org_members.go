@@ -1526,6 +1526,12 @@ func (s *Server) deleteMember(c *ctx) (J, error) {
 			}
 		} else if r.userID.Valid {
 			uid := r.userID.String
+			// The account stays on the server, closed: its own public
+			// links, Drive and Calendar, end with it, in the
+			// organization's audit log (F1).
+			if err := removeClosedAccountLinks(tx, org.id, uid, c.userID); err != nil {
+				return err
+			}
 			// Its calendar members name the addresses deleted below.
 			if err := closeAccountCalendars(tx, uid); err != nil {
 				return err

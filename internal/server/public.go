@@ -131,13 +131,15 @@ func (s *Server) activeURLIn(q querier, id string) (*shareURL, error) {
 	if u.Expires.Valid && u.Expires.Int64 < store.Now() {
 		return nil, errf(422, codeNotExists, "This link has expired")
 	}
-	// The link must be active, its owner not suspended (operator_panel.go), and the
-	// organization of its volume must allow public links (org_links.go).
+	// The link must be active, its owner neither suspended (operator_panel.go)
+	// nor closed by the organization that removed them (deleteMember), and
+	// the organization of its volume must allow public links (org_links.go).
 	var state int
-	var suspended int64
+	var off bool
 	var tenant string
-	if err := q.QueryRow(`SELECT l.state, u.suspended, v.tenant_id FROM links l JOIN volumes v ON v.id=l.volume_id JOIN users u ON u.id=v.user_id
-		WHERE l.id=?`, u.LinkID).Scan(&state, &suspended, &tenant); err != nil || state != stateActive || suspended != 0 {
+	if err := q.QueryRow(`SELECT l.state, `+linkHolderOff("u")+`, `+linkPolicyTenant("u", "v.tenant_id")+`
+		FROM links l JOIN volumes v ON v.id=l.volume_id JOIN users u ON u.id=v.user_id
+		WHERE l.id=?`, u.LinkID).Scan(&state, &off, &tenant); err != nil || state != stateActive || off {
 		return nil, errNotFound
 	}
 	// Nor in a folder the owner has trashed.

@@ -41,3 +41,81 @@ func TestDeleteMemberWithCalendars(t *testing.T) {
 		t.Fatalf("members of a colleague's calendar after the deletion: %v", m)
 	}
 }
+
+// F1: when an organization deletes a member whose account it made, the
+// account stays on the server, closed. The public links on its own drive
+// and calendars end with it, in the organization's audit log: they must not
+// go on serving the organization's files outside its policy, and they open
+// for nobody even when the organization's public link policy is on.
+func TestDeletedMemberPublicLinksEnd(t *testing.T) {
+	alice, _, carol, _, st, _ := newOrgWithMembers(t)
+	anon := alice.as("", "")
+
+	v, root := carol.bootstrap()
+	folder := carol.folder(v, root, "public")
+	_, urlID, token := newPublicURL(t, carol, v, folder, "abcdefghijkl")
+	cal := carol.newKeyedCalendar("Team")
+	body, cacheKey, _ := cal.linkPayload(t, false)
+	calURL := carol.ok("POST", "/calendar/v1/"+cal.ID+"/urls", body)["CalendarUrl"].(J)["CalendarUrlID"].(string)
+
+	if status, res := publicLogin(anon, token, "abcdefghijkl"); status != 200 {
+		t.Fatalf("public link before: %d %v", status, res)
+	}
+	if code, _ := feed(t, alice.base, calURL, cacheKey, ""); code != 200 {
+		t.Fatalf("calendar link before: %d", code)
+	}
+
+	alice.ok("PUT", "/core/v4/users/unlock", alice.proof("correct horse"))
+	alice.ok("DELETE", "/core/v4/members/m-carol", nil)
+
+	if status, _ := anon.call("GET", "/drive/urls/"+token+"/info", nil); status == 200 {
+		t.Fatal("a deleted member's public link still opens")
+	}
+	if code, _ := feed(t, alice.base, calURL, cacheKey, ""); code != 404 {
+		t.Fatalf("a deleted member's calendar link: %d", code)
+	}
+	var n int
+	st.SystemQ("test").QueryRow(`SELECT (SELECT COUNT(*) FROM share_urls WHERE id=?) + (SELECT COUNT(*) FROM calendar_urls WHERE id=?)`, urlID, calURL).Scan(&n)
+	if n != 0 {
+		t.Fatalf("links left after deletion: %d", n)
+	}
+	// In the organization's log, not the closed account's.
+	if got := orgEventsOf(alice, "drive.public_link_stop"); len(got) != 1 {
+		t.Fatalf("drive link removals in the organization's log: %v", got)
+	}
+	if got := orgEventsOf(alice, "calendar.public_link_stop"); len(got) != 1 {
+		t.Fatalf("calendar link removals in the organization's log: %v", got)
+	}
+}
+
+// F1, defence in depth: a link whose holder's account is closed does not
+// open, even if it was left behind, and its policy is the organization's
+// that closed it.
+func TestClosedAccountLinksRefused(t *testing.T) {
+	alice, _, carol, _, st, orgID := newOrgWithMembers(t)
+	anon := alice.as("", "")
+
+	v, root := carol.bootstrap()
+	folder := carol.folder(v, root, "public")
+	_, _, token := newPublicURL(t, carol, v, folder, "abcdefghijkl")
+	cal := carol.newKeyedCalendar("Team")
+	body, cacheKey, _ := cal.linkPayload(t, false)
+	calURL := carol.ok("POST", "/calendar/v1/"+cal.ID+"/urls", body)["CalendarUrl"].(J)["CalendarUrlID"].(string)
+
+	// Closed as deleteMember closes it, but with the links left in place.
+	db := st.SystemQ("test")
+	for _, q := range []string{
+		`UPDATE users SET name='deleted-'||id, closed_org=? WHERE name='carol'`,
+		`DELETE FROM org_members WHERE id='m-carol' AND org_id=?`,
+	} {
+		if _, err := db.Exec(q, orgID); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if status, _ := anon.call("GET", "/drive/urls/"+token+"/info", nil); status == 200 {
+		t.Fatal("a closed account's public link still opens")
+	}
+	if code, _ := feed(t, alice.base, calURL, cacheKey, ""); code != 404 {
+		t.Fatalf("a closed account's calendar link: %d", code)
+	}
+}

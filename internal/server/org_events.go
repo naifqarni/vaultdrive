@@ -106,6 +106,8 @@ var orgEventNames = map[string]struct {
 	"drive.public_link_create":  {"Public link created", 0},
 	"drive.public_link_change":  {"Public link changed", 0},
 	"drive.public_link_delete":  {"Public link deleted", 0},
+	"drive.public_link_stop":    {"Public link removed with a user who left", 0},
+	"calendar.public_link_stop": {"Calendar link removed with a user who left", 0},
 	"drive.delete_permanently":  {"Items deleted permanently", 0},
 	"drive.empty_trash":         {"Trash emptied", 0},
 	"drive.watermark_change":    {"Watermark of a shared item changed", 0},
