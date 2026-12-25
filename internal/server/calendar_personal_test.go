@@ -81,12 +81,13 @@ func TestCalendarEventPersonalPartPerMember(t *testing.T) {
 	check("alice after clearing", alice, id, nil)
 	check("bob after alice cleared", bob, id, "#F78400", "-PT5M")
 
-	// Lists and the device reminders follow the same split.
+	// Lists and the device reminders follow the same split: alice has her
+	// calendar's defaults, the client's (a device reminder 15 minutes before).
 	for _, u := range []struct {
 		c      *client
 		member string
 		want   string
-	}{{alice, aliceMember, "[]"}, {bob, bobMember, "[-PT5M]"}} {
+	}{{alice, aliceMember, "[-PT15M]"}, {bob, bobMember, "[-PT5M]"}} {
 		res := u.c.ok("GET", "/calendar/v1/"+cal+"/events?Start=1799000000&End=1800000000&Timezone=UTC&Type=0&PageSize=100&Page=0", nil)
 		for _, e := range res["Events"].([]any) {
 			if e.(J)["ID"] == id && u.c == bob && e.(J)["Color"] != "#F78400" {
