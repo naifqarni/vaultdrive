@@ -332,6 +332,10 @@ func (c *ctx) requestOrigin() string {
 			return strings.TrimRight(c.s.cfg.PublicURL, "/")
 		}
 	}
+	// Without a public URL, the same rule as serverBaseURL.
+	if c.s.cfg.PublicURL == "" && !c.s.requestHostAllowed(c.r) {
+		return scheme + "://" + c.s.fallbackHost(c.r)
+	}
 	return scheme + "://" + c.r.Host
 }
 

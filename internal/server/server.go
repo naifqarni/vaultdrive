@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net"
 	"net/http"
 	"net/netip"
 	"path/filepath"
@@ -434,7 +435,7 @@ func New(cfg Config, st *store.Store) (*Server, error) {
 	s.mailSendLimiter = newLimiter(defaultMailSendRate)
 	s.registerRoutes()
 	if cfg.PublicURL == "" {
-		s.log.Warn("no public URL set: block and public-link URLs are built from each request's Host header; set VAULTDRIVE_PUBLIC_URL in production")
+		s.log.Warn("no public URL set: block and public-link URLs are built from each request's Host header when it is loopback, the address domain or a verified organization domain; set VAULTDRIVE_PUBLIC_URL in production")
 		if cfg.AllowSignup && cfg.Domain == "" {
 			s.log.Warn("sign-up is on but no address domain is set: visitors cannot create addresses until VAULTDRIVE_DOMAIN or VAULTDRIVE_PUBLIC_URL is set")
 		}
@@ -692,6 +693,12 @@ func (c *ctx) baseURL() string {
 }
 
 // serverBaseURL is the server's own base URL, whatever host the request used.
+// Without a public URL it is the request's host, if that is one the server
+// may be reached at (requestHostAllowed); otherwise the configured domain,
+// else the address the connection came to. The Host header is the client's
+// to choose: an anonymous client could otherwise have the server mail a
+// genuine message linking to a host of its own (security review
+// 2026-12-25, F6).
 func (c *ctx) serverBaseURL() string {
 	if c.s.cfg.PublicURL != "" {
 		return strings.TrimRight(c.s.cfg.PublicURL, "/")
@@ -703,7 +710,52 @@ func (c *ctx) serverBaseURL() string {
 	if p := c.r.Header.Get("X-Forwarded-Proto"); p == "https" || p == "http" {
 		scheme = p
 	}
-	return scheme + "://" + c.r.Host
+	if c.s.requestHostAllowed(c.r) {
+		return scheme + "://" + c.r.Host
+	}
+	return scheme + "://" + c.s.fallbackHost(c.r)
+}
+
+// requestHostAllowed reports whether, with no public URL set, the request's
+// Host may go into links: loopback (a server tried out on its own machine),
+// the configured address domain or one of its app hosts (drive., account.
+// and the others of orgHostLabels), or a verified organization domain.
+func (s *Server) requestHostAllowed(r *http.Request) bool {
+	host := hostName(r.Host)
+	if host == "" {
+		return false
+	}
+	if host == "localhost" || strings.HasSuffix(host, ".localhost") {
+		return true
+	}
+	if a, err := netip.ParseAddr(host); err == nil && a.IsLoopback() {
+		return true
+	}
+	if d := hostName(s.cfg.Domain); d != "" {
+		if host == d {
+			return true
+		}
+		if label, parent, _ := strings.Cut(host, "."); orgHostLabels[label] && parent == d {
+			return true
+		}
+	}
+	_, _, ok := s.hostOrgBase(r)
+	return ok
+}
+
+// fallbackHost is the host links use when the request's is not allowed:
+// the configured domain, else the server's own address the connection came
+// to, which the client cannot choose.
+func (s *Server) fallbackHost(r *http.Request) string {
+	if d := hostName(s.cfg.Domain); d != "" {
+		return d
+	}
+	if a, ok := r.Context().Value(http.LocalAddrContextKey).(net.Addr); ok && a != nil {
+		if ap, err := netip.ParseAddrPort(a.String()); err == nil {
+			return netip.AddrPortFrom(ap.Addr().Unmap(), ap.Port()).String()
+		}
+	}
+	return "localhost"
 }
 
 // Storage tokens authorise uploads or downloads of one block. They carry an

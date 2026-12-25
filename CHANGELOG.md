@@ -101,6 +101,12 @@ manual step).
   limits and choose the address it was audited under. `-trusted-proxies` now
   takes host names (the compose files name their Caddy container) and the
   keywords `private` and `loopback`.
+- Without `VAULTDRIVE_PUBLIC_URL`, links in mail (forgot username, sharing,
+  notifications), public-link URLs and the single sign-on redirect use the
+  request's `Host` only when it is loopback, `VAULTDRIVE_DOMAIN` or one of its
+  app hosts, or a verified organization domain; otherwise `VAULTDRIVE_DOMAIN`
+  or the server's own address. An anonymous client could have a genuine
+  forgot-username mail point to a host of its choice.
 
 ### Upgrade notes
 
