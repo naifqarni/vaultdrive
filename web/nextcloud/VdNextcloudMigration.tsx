@@ -262,7 +262,7 @@ const MIGRATION_CSS = `
 .vdm-table{margin-top:1.4rem;list-style:none;padding:0}
 .vdm-row{display:grid;grid-template-columns:2.25rem minmax(0,1fr) 11rem 5.5rem;gap:.75rem;align-items:center;min-height:var(--row-h,44px);padding:.4rem .5rem;border-radius:10px;font:400 var(--t-body,14px/20px) var(--font-sans,inherit)}
 .vdm-row.vdm-th{font:400 12.5px/18px var(--font-sans,inherit);color:var(--text-weak);min-height:0;padding-block:.5rem;border-radius:0;border-bottom:1px solid var(--line,var(--border-weak))}
-.vdm-row:not(.vdm-th):hover{background:var(--sunken,var(--background-weak))}
+.vdm-row:not(.vdm-th):hover{background:var(--hover,var(--background-weak))}
 .vdm-ext{width:26px;height:28px;display:grid;place-items:end center;padding-bottom:5px;border:1.1px solid var(--fam-other-stroke);border-radius:2px;background:var(--fam-other-soft);clip-path:polygon(0 0,62% 0,100% 23%,100% 100%,0 100%);font:500 7px/1 var(--font-mono,monospace);color:var(--fam-other-ink);overflow:hidden}
 img.vdm-ext{padding:0;border-radius:var(--r-control,4px);clip-path:none;border:0}
 .vdm-f-doc{background:var(--fam-doc-soft);border-color:var(--fam-doc-stroke);color:var(--fam-doc-ink)}
