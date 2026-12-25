@@ -41,6 +41,11 @@
 	background: var(--bg);
 }
 
+.main-area-border {
+	border: 0;
+	border-radius: 0;
+}
+
 // The week header: day names small and weak, the numbers large and light.
 .calendar-grid-heading {
 	color: var(--text-weak);
