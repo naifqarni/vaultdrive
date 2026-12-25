@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"flag"
 	"fmt"
 	"os"
@@ -19,17 +20,43 @@ import (
 // be undone by putting the copy back as drive.db. Postgres is migrated in
 // place, each migration in its own transaction; back it up with pg_dump
 // before upgrading (docs/storage.md).
+//
+// The store gets the secrets key (VAULTDRIVE_SECRETS_KEY, or the key file)
+// when there is one; only serve makes a new key file.
 func openStore(dir, db string) (*store.Store, error) {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return nil, err
 	}
-	if db != "" {
-		return store.OpenURL(db, dir)
+	keys, _, err := store.LoadSecretsKeys(secretsKeySource(dir), false)
+	if err != nil && !errors.Is(err, store.ErrNoSecretsKey) {
+		return nil, err
 	}
-	return store.OpenWith(dir, store.Options{BeforeMigrate: func(s *store.Store, pending []store.Migration) error {
-		_, err := backupBeforeMigrate(s, dir, pending)
-		return err
-	}})
+	var st *store.Store
+	if db != "" {
+		st, err = store.OpenURL(db, dir)
+	} else {
+		st, err = store.OpenWith(dir, store.Options{BeforeMigrate: func(s *store.Store, pending []store.Migration) error {
+			_, err := backupBeforeMigrate(s, dir, pending)
+			return err
+		}})
+	}
+	if err != nil {
+		return nil, err
+	}
+	if keys != nil {
+		st.SetSecretsKeys(keys)
+	}
+	return st, nil
+}
+
+// secretsKeySource is where the secrets key comes from: the environment
+// variable, the key file it names, or DATA/secrets.key.
+func secretsKeySource(dir string) store.SecretsKeySource {
+	return store.SecretsKeySource{
+		Env:     envString("VAULTDRIVE_SECRETS_KEY", ""),
+		File:    envString("VAULTDRIVE_SECRETS_KEY_FILE", ""),
+		DataDir: dir,
+	}
 }
 
 // backupBeforeMigrate copies the database (one consistent snapshot, with

@@ -835,7 +835,11 @@ func (a *adminAPI) setOrgSSO(r *http.Request) (any, error) {
 	}
 	enabled := req.Enabled == nil || *req.Enabled
 	endSessions := false // the policy is on: password sessions end (endPasswordSessions)
-	err := a.s.st.TxContext(r.Context(), func(tx *sql.Tx) error {
+	sealedSecret, err := a.s.st.SealString(store.SealSSOClientSecret, id, req.ClientSecret)
+	if err != nil {
+		return nil, err
+	}
+	err = a.s.st.TxContext(r.Context(), func(tx *sql.Tx) error {
 		var found int
 		if err := tx.QueryRow(`SELECT COUNT(*) FROM organizations WHERE id=?`, id).Scan(&found); err != nil {
 			return err
@@ -860,7 +864,8 @@ func (a *adminAPI) setOrgSSO(r *http.Request) (any, error) {
 		if err := realmDomainsFree(tx, id, realmDomains); err != nil {
 			return err
 		}
-		secret := req.ClientSecret
+		// Kept as stored (sealed for this row), or the new one sealed.
+		secret := sealedSecret
 		if secret == "" {
 			err := tx.QueryRow(`SELECT client_secret FROM sso_providers WHERE org_id=?`, id).Scan(&secret)
 			if errors.Is(err, sql.ErrNoRows) {

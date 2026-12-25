@@ -184,6 +184,16 @@ manual step).
 
 ### Security
 
+- The secrets the database keeps are sealed at rest (review finding F8, gap
+  G5): the server's own keys (sessions, block URLs, relays, key transparency),
+  every user's and operator's TOTP seed and every identity provider client
+  secret are encrypted with AES-256-GCM under a key that is not in the
+  database or its backups: `DATA/secrets.key`, made on first start, or
+  `VAULTDRIVE_SECRETS_KEY` / `VAULTDRIVE_SECRETS_KEY_FILE`. A database copy or
+  backup alone no longer mints sessions or passes the second factor.
+  `vaultdrive secrets status|rotate|new-key` manage the key
+  (docs/security/cryptography.md, "Server secrets at rest").
+
 - A member whose keys their organization manages can no longer add a user
   key the organization has no copy of. Turning on post-quantum protection on
   their own Encryption and keys page did, and an administrator could then
@@ -217,6 +227,13 @@ manual step).
 
 ### Upgrade notes
 
+- On first start the server makes `DATA/secrets.key` and seals the secrets
+  still in clear. Save a copy of that file with the audit signing key, apart
+  from the backups (docs/runbook.md, 2.4): backups leave it out, and a restored
+  server refuses to start without it. Servers sharing one Postgres database
+  must share the key (give them the same file or `VAULTDRIVE_SECRETS_KEY`).
+  Upgrade them together: an older server cannot read sealed values. Backups
+  and `migration-backups/` copies from before hold the secrets in clear.
 - 17 schema migrations run on first start. On SQLite a copy of the database is
   written to `<data>/migration-backups/` first; on Postgres take a `pg_dump`
   before upgrading. `vaultdrive migrate` lists them without applying.

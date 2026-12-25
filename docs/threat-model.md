@@ -449,6 +449,7 @@ New in this threat model (not yet fixed):
 | 13.10 | Offline password guessing from a database copy | Weak passwords fall to whoever has a backup (3.4) | Minimum password strength at sign-up; encrypted backups; SSO with no backup password | Small to medium |
 | 13.11 | No body read timeout | Slow-body connections need the proxy (10) | `ReadTimeout` on JSON routes, per-route deadline on block bodies | Small |
 | 13.12 | ~~Docs relay keeps connections after rights change~~ | Fixed in #270 | | |
+| 13.13 | ~~Server secrets in clear in the database (G5, review finding F8)~~ | Done: TOTP seeds, IdP client secrets and the server's own keys are sealed with a key outside the database and its backups ([security/cryptography.md](security/cryptography.md), "Server secrets at rest"). A backup alone no longer mints sessions or block URLs or passes the second factor; the key file next to the server does. Backups from before still hold them in clear | Change the server's HMAC keys (signs everyone out) | Small |
 
 When a pull request closes one of these, it moves the row to section 12 (or
 removes it) in the same pull request.

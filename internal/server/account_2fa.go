@@ -379,6 +379,9 @@ func (s *Server) checkTOTPOrRecoveryCode(userID, code string) (bool, error) {
 		if err != nil {
 			return false, err
 		}
+		if secret, err = s.st.OpenString(store.SealTOTP, userID, secret); err != nil {
+			return false, err
+		}
 		step := matchTOTP(secret, code, last)
 		if step == 0 {
 			return false, nil
@@ -412,8 +415,12 @@ func (s *Server) totpSecret(c *ctx) (J, error) {
 		return nil, err
 	}
 	secret := base32NoPad.EncodeToString(key)
+	sealed, err := s.st.SealString(store.SealTOTP, c.userID, secret)
+	if err != nil {
+		return nil, err
+	}
 	if _, err := c.db().Exec(`INSERT INTO totp(user_id,pending) VALUES(?,?)
-		ON CONFLICT(user_id) DO UPDATE SET pending=excluded.pending`, c.userID, secret); err != nil {
+		ON CONFLICT(user_id) DO UPDATE SET pending=excluded.pending`, c.userID, sealed); err != nil {
 		return nil, err
 	}
 	return J{"Secret": secret}, nil
@@ -443,7 +450,11 @@ func (s *Server) enableTOTP(c *ctx) (J, error) {
 	if !pending.Valid {
 		return nil, errf(http.StatusUnprocessableEntity, codeInvalidRequirements, "Request a secret first")
 	}
-	step := matchTOTP(pending.String, strings.TrimSpace(req.TOTPConfirmation), 0)
+	pendingSecret, err := s.st.OpenString(store.SealTOTP, c.userID, pending.String)
+	if err != nil {
+		return nil, err
+	}
+	step := matchTOTP(pendingSecret, strings.TrimSpace(req.TOTPConfirmation), 0)
 	if step == 0 {
 		return nil, errf(http.StatusUnprocessableEntity, codeTOTPWrong, "Incorrect code. Please try again")
 	}

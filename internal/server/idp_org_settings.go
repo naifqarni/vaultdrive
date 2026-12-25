@@ -6,6 +6,8 @@ import (
 	"errors"
 	"net/http"
 	"strings"
+
+	"github.com/naifqarni/vaultdrive/internal/store"
 )
 
 // Single sign-on as an organization's administrators see it in the web app
@@ -133,7 +135,9 @@ func (s *Server) putOrgSSO(c *ctx) (J, error) {
 		if issuer != strings.TrimRight(current.issuer, "/") {
 			return nil, errf(http.StatusUnprocessableEntity, codeInvalidValue, "Enter the client secret: a new issuer needs the secret of its own client")
 		}
-		secret = current.clientSecret
+		secret = current.sealedSecret
+	} else if secret, err = s.st.SealString(store.SealSSOClientSecret, org.id, secret); err != nil {
+		return nil, err
 	}
 	res, err := s.st.DB.ExecContext(c.r.Context(), `UPDATE sso_providers SET issuer=?, client_id=?, client_secret=?, enabled=?, required=?, org_set=? WHERE org_id=?`,
 		issuer, clientID, secret, boolInt(enabled), boolInt(required), boolInt(next.orgSet), org.id)

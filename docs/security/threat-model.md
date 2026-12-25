@@ -54,8 +54,8 @@ flowchart LR
 | Metadata the protocol leaves in clear | Database | Server access control only (no cryptography) |
 | Audit log | Database | Per-organization hash chain, heads signed with a key kept outside the database (`audit_sign.go`): edits are detectable, not prevented |
 | Activity feed | Database | Server access control; operator can alter |
-| Second-factor secrets (TOTP, users' and operators') | Database, **in clear** | Server access control only |
-| Identity provider client secrets | Database, **in clear** | Server access control only |
+| Second-factor secrets (TOTP, users' and operators') | Database, sealed with the secrets key (AES-256-GCM), which is kept outside the database and its backups | The server process and whoever holds `secrets.key` |
+| Identity provider client secrets | Database, sealed with the secrets key | The server process and whoever holds `secrets.key` |
 
 ## 3. What the server and operator can see
 
@@ -127,7 +127,7 @@ to weigh them.
 | A5. A malicious member inside the organization | Reach files not shared with them; keep access after removal | Share membership checks on every request; removal from the organization ends the member's sessions; Docs and office relays re-check rights while connected | Removal from a share ends no session: block URLs already handed out stay valid until they expire (1 h download, 2 h upload, `storageGetTTL`, `storagePutTTL`). No re-keying, so a removed member who kept keys can read ciphertext they get later by other means; they keep any plaintext they already downloaded (inherent) |
 | A6. A malicious organization admin | Read members' files | Private members' keys are never given to the organization; managed members' are (by design, as in Proton for business) | Buyers must decide per member; audit row `member.admin_sign_in` records it |
 | A7. Stolen session token | Act as the user | Token hashing; refresh rotation with reuse detection and a 2-minute grace (`session_tokens.go`); 90-day idle and 180-day absolute limits; password change ends other sessions; password scope needed for key changes | Access tokens live 24 h (`core.go`) |
-| A8. Stolen database or backup | Read data | All content and keys are ciphertext | TOTP secrets, IdP client secrets and the server's HMAC keys are in clear (gap G5); all metadata in section 3 is readable; offline password guessing against SRP verifiers |
+| A8. Stolen database or backup | Read data | All content and keys are ciphertext | TOTP secrets, IdP client secrets and the server's HMAC keys are sealed with a key that is not in the database or its backups (G5, done), so they need the key file too; backups from before that change hold them in clear; all metadata in section 3 is readable; offline password guessing against SRP verifiers |
 | A9. Stolen block store bucket | Read data | Ciphertext only | None for content; sizes and object counts leak |
 | A10. Malicious identity provider | Sign in as members | IdP can open sessions but not unlock keys (device secrets, `auth_devices.go`) | IdP plus a careless admin approving a device is enough |
 | A11. Malicious Nextcloud server during migration | Attack vaultdrive's network | Relay follows no redirects and refuses private addresses unless allowed (`VAULTDRIVE_NEXTCLOUD_ALLOW_PRIVATE`); typed-in servers are reached through the shared outbound guard (`outbound.go`) | Plaintext of migrated files transits server memory |
