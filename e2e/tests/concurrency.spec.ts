@@ -28,7 +28,7 @@ import { closeSync, mkdirSync, openSync, readFileSync, rmSync, statSync, writeSy
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 
-import { deleteForever, handleOnboarding, openFolder, readDownload } from './helpers';
+import { deleteForever, handleOnboarding, openFolder, readDownload, selectOnly } from './helpers';
 
 const username = process.env.E2E_USERNAME || '';
 const password = process.env.E2E_PASSWORD || '';
@@ -230,7 +230,7 @@ const waitIdle = async (page: Page, timeout = 300_000) => {
 };
 
 const downloadRow = async (page: Page, name: string) => {
-    await exactRow(page, name).first().click();
+    await selectOnly(exactRow(page, name).first());
     return readDownload(page, () => page.getByTestId('toolbar-download').click());
 };
 
@@ -256,7 +256,7 @@ const goTo = async (page: Page, url: string) => {
 };
 
 const renameVia = async (page: Page, from: string) => {
-    await exactRow(page, from).first().click();
+    await selectOnly(exactRow(page, from).first());
     await page.getByTestId('toolbar-rename').click();
     return page.getByTestId('input-rename');
 };
@@ -269,7 +269,7 @@ const moveVia = async (page: Page, name: string, destination: string, parent: st
     // in another tab moments ago may not be in this tab's tree yet: expand the parent while the
     // destination is not listed, and after a few tries close the dialog, reload and open it again.
     for (let attempt = 0; ; attempt++) {
-        await exactRow(page, name).first().click();
+        await selectOnly(exactRow(page, name).first());
         await page.getByTestId('toolbar-move').click();
         const found = await expect(async () => {
             if (!(await dest.isVisible())) {
@@ -587,11 +587,11 @@ test('the other tab deletes the folder for good while an upload goes into it', a
     await chooseFiles(a.page, f.path);
     await hold.started;
     await goTo(b.page, rootUrl);
-    await exactRow(b.page, doomed).click();
+    await selectOnly(exactRow(b.page, doomed));
     await b.page.getByTestId('toolbar-trash').click();
     await expect(exactRow(b.page, doomed)).toHaveCount(0);
     await b.page.goto('/trash');
-    await exactRow(b.page, doomed).click();
+    await selectOnly(exactRow(b.page, doomed));
     await b.page.getByTestId('toolbar-delete').click();
     await b.page.getByRole('dialog').getByRole('button', { name: 'Delete permanently', exact: true }).click();
     await expect(exactRow(b.page, doomed)).toHaveCount(0);
@@ -716,7 +716,7 @@ test('one tab trashes while the other renames', async () => {
     await expect(exactRow(b.page, name)).toBeVisible({ timeout: 90_000 });
     const input = await renameVia(b.page, name);
     await input.fill(`trash-renamed-${run}.txt`);
-    await exactRow(a.page, name).click();
+    await selectOnly(exactRow(a.page, name));
     await Promise.all([
         a.page.getByTestId('toolbar-trash').click(),
         b.page.getByRole('dialog').getByRole('button', { name: 'Rename', exact: true }).click(),
@@ -811,7 +811,7 @@ test('owner shares a folder with an editor', async ({ browser }) => {
     await signIn(bob.page, memberName);
     await goTo(a.page, '/');
     await newFolder(a.page, shared);
-    await exactRow(a.page, shared).click();
+    await selectOnly(exactRow(a.page, shared));
     await a.page.getByTestId('toolbar-share-link').click();
     const dialog = a.page.getByRole('dialog');
     const input = dialog.getByPlaceholder(/Add people/).first();
@@ -904,7 +904,7 @@ test('editor trashes while the owner renames', async () => {
     await expect(exactRow(p, name)).toBeVisible({ timeout: 90_000 });
     const input = await renameVia(a.page, name);
     await input.fill(`owner-renamed-${run}.txt`);
-    await exactRow(p, name).click();
+    await selectOnly(exactRow(p, name));
     await Promise.all([
         p.getByTestId('toolbar-trash').click(),
         a.page.getByRole('dialog').getByRole('button', { name: 'Rename', exact: true }).click(),

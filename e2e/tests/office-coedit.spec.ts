@@ -14,7 +14,7 @@ import { inflateRawSync } from 'node:zlib';
 
 import { type BrowserContext, type Frame, type Page, expect, test } from '@playwright/test';
 
-import { handleOnboarding, openFolder, readDownload, row, selectItem } from './helpers';
+import { handleOnboarding, openFolder, readDownload, row, selectItem, selectOnly } from './helpers';
 
 const username = process.env.E2E_USERNAME || '';
 const password = process.env.E2E_PASSWORD || '';
@@ -114,7 +114,7 @@ test.afterAll(async () => {
             await expect(a.getByTestId('toolbar-new-folder')).toBeVisible({ timeout: 60_000 });
             const item = row(a, folderName);
             if (await item.isVisible({ timeout: 15_000 }).catch(() => false)) {
-                await item.click();
+                await selectOnly(item);
                 await a.getByTestId('toolbar-trash').click();
                 await expect(item).toBeHidden();
                 await a.getByRole('link', { name: 'Trash', exact: true }).click();
