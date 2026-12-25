@@ -11,8 +11,10 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net"
 	"net/http"
 	"net/netip"
+	"net/url"
 	"path/filepath"
 	"runtime/debug"
 	"strings"
@@ -105,9 +107,20 @@ type Config struct {
 	// once (each up to 8 MiB); further uploads wait. 0 means 64.
 	MaxBlockBuffers int
 	// TrustedProxies are the networks whose X-Forwarded-For header names the
-	// client address used by the per-address limits. Nil means
-	// DefaultTrustedProxies; an empty list trusts no proxy.
+	// client address used by the per-address limits, the organization
+	// network allow-lists and the audit log. Nil, with no TrustedProxyHosts,
+	// means DefaultTrustedProxies (loopback); an empty list trusts no proxy.
 	TrustedProxies []netip.Prefix
+	// TrustedProxyHosts are host names of trusted proxies, such as a proxy
+	// container whose address Docker assigns. They are resolved again
+	// regularly (limit_client.go, proxyHosts).
+	TrustedProxyHosts []string
+	// AdminTrustedProxies are the proxies whose X-Forwarded-For the admin
+	// listener believes, for the operator log and its sign-in limits.
+	// Empty, the default, it believes none: the admin listener normally has
+	// no proxy in front of it, and the public proxy, or another container
+	// on its network, must not be able to choose the address it records.
+	AdminTrustedProxies []netip.Prefix
 	// AnonRateLimit is how many requests without a session one client
 	// address may send per minute. Zero means 120; negative turns it off.
 	AnonRateLimit int
@@ -311,8 +324,12 @@ type Server struct {
 	srpPruned time.Time
 	// retentionRan is when the retention run last started (retention.go).
 	retentionRan time.Time
-	fails        map[string]*failCount
-	buckets      map[string]*bucket
+	// fails holds the failed sign-in counters (limit_srp.go), anon the
+	// anonymous rate-limit buckets (limit_client.go); each has its own locks.
+	fails *failTable
+	anon  *anonTable
+	// proxyHosts holds the addresses of Config.TrustedProxyHosts.
+	proxyHosts *proxyHosts
 	// twoFAFails counts wrong second factors per session.
 	twoFAFails map[string]*failCount
 	// usedChallenges holds WebAuthn challenges that were already answered,
@@ -345,6 +362,9 @@ type srpSession struct {
 type failCount struct {
 	n     int
 	since time.Time
+	// limit is the most attempts the counter's key allows (failTable): a
+	// counter at it is not dropped to make room.
+	limit int
 }
 
 // J is a JSON object.
@@ -391,8 +411,9 @@ func New(cfg Config, st *store.Store) (*Server, error) {
 	}
 	s := &Server{
 		cfg: cfg, st: st, blocks: blocks, log: cfg.Logger, mux: http.NewServeMux(), secret: secret,
-		srp: map[string]*srpSession{}, fails: map[string]*failCount{}, buckets: map[string]*bucket{},
+		srp: map[string]*srpSession{}, fails: newFailTable(), anon: newAnonTable(maxBuckets),
 		twoFAFails: map[string]*failCount{}, usedChallenges: map[string]time.Time{},
+		proxyHosts: newProxyHosts(cfg.TrustedProxyHosts),
 	}
 	if s.sessionKey, err = st.Secret("session-token-key"); err != nil {
 		return nil, err
@@ -432,7 +453,7 @@ func New(cfg Config, st *store.Store) (*Server, error) {
 	s.mailSendLimiter = newLimiter(defaultMailSendRate)
 	s.registerRoutes()
 	if cfg.PublicURL == "" {
-		s.log.Warn("no public URL set: block and public-link URLs are built from each request's Host header; set VAULTDRIVE_PUBLIC_URL in production")
+		s.log.Warn("no public URL set: block and public-link URLs are built from each request's Host header when it is loopback, the address domain or a verified organization domain; set VAULTDRIVE_PUBLIC_URL in production")
 		if cfg.AllowSignup && cfg.Domain == "" {
 			s.log.Warn("sign-up is on but no address domain is set: visitors cannot create addresses until VAULTDRIVE_DOMAIN or VAULTDRIVE_PUBLIC_URL is set")
 		}
@@ -642,7 +663,14 @@ func (s *Server) dispatch(pattern string, alts []alt) {
 }
 
 func writeJSON(w http.ResponseWriter, status int, v any) {
-	w.Header().Set("Content-Type", "application/json")
+	h := w.Header()
+	h.Set("Content-Type", "application/json")
+	h.Set("X-Content-Type-Options", "nosniff")
+	// Answers carry the account's keys, salts, names and settings: kept by
+	// no cache, the browser's included, unless the handler says otherwise.
+	if h.Get("Cache-Control") == "" {
+		h.Set("Cache-Control", "no-store")
+	}
 	w.WriteHeader(status)
 	json.NewEncoder(w).Encode(v)
 }
@@ -683,6 +711,12 @@ func (c *ctx) baseURL() string {
 }
 
 // serverBaseURL is the server's own base URL, whatever host the request used.
+// Without a public URL it is the request's host, if that is one the server
+// may be reached at (requestHostAllowed); otherwise the configured domain,
+// else the address the connection came to. The Host header is the client's
+// to choose: an anonymous client could otherwise have the server mail a
+// genuine message linking to a host of its own (security review
+// 2026-12-25, F6).
 func (c *ctx) serverBaseURL() string {
 	if c.s.cfg.PublicURL != "" {
 		return strings.TrimRight(c.s.cfg.PublicURL, "/")
@@ -694,7 +728,84 @@ func (c *ctx) serverBaseURL() string {
 	if p := c.r.Header.Get("X-Forwarded-Proto"); p == "https" || p == "http" {
 		scheme = p
 	}
-	return scheme + "://" + c.r.Host
+	if c.s.requestHostAllowed(c.r) {
+		return scheme + "://" + c.s.linkHost(c.r)
+	}
+	return scheme + "://" + c.s.fallbackHost(c.r)
+}
+
+// linkHost is the request's host as links name it: its name, and its port
+// only when that is one the server is reached at (the listener's, or the
+// port of the public URL or of the configured domain). The Host header is
+// the client's: an allowed name with a port of the client's choosing
+// (account.example.com:1) would otherwise go into mailed links.
+func (s *Server) linkHost(r *http.Request) string {
+	name := hostName(r.Host)
+	if strings.Contains(name, ":") && !strings.HasPrefix(name, "[") {
+		name = "[" + name + "]"
+	}
+	_, port, err := net.SplitHostPort(r.Host)
+	if err != nil || port == "" {
+		return name
+	}
+	ok := false
+	if a, isAddr := r.Context().Value(http.LocalAddrContextKey).(net.Addr); isAddr && a != nil {
+		if _, p, err := net.SplitHostPort(a.String()); err == nil && p == port {
+			ok = true
+		}
+	}
+	if u, err := url.Parse(s.cfg.PublicURL); err == nil && s.cfg.PublicURL != "" && u.Port() == port {
+		ok = true
+	}
+	if _, p, err := net.SplitHostPort(s.cfg.Domain); err == nil && p == port {
+		ok = true
+	}
+	if !ok {
+		return name
+	}
+	return net.JoinHostPort(strings.Trim(name, "[]"), port)
+}
+
+// requestHostAllowed reports whether, with no public URL set, the request's
+// Host may go into links: loopback (a server tried out on its own machine),
+// the configured address domain or one of its app hosts (drive., account.
+// and the others of orgHostLabels), or a verified organization domain.
+func (s *Server) requestHostAllowed(r *http.Request) bool {
+	host := hostName(r.Host)
+	if host == "" {
+		return false
+	}
+	if host == "localhost" || strings.HasSuffix(host, ".localhost") {
+		return true
+	}
+	if a, err := netip.ParseAddr(host); err == nil && a.IsLoopback() {
+		return true
+	}
+	if d := hostName(s.cfg.Domain); d != "" {
+		if host == d {
+			return true
+		}
+		if label, parent, _ := strings.Cut(host, "."); orgHostLabels[label] && parent == d {
+			return true
+		}
+	}
+	_, _, ok := s.hostOrgBase(r)
+	return ok
+}
+
+// fallbackHost is the host links use when the request's is not allowed:
+// the configured domain, else the server's own address the connection came
+// to, which the client cannot choose.
+func (s *Server) fallbackHost(r *http.Request) string {
+	if d := hostName(s.cfg.Domain); d != "" {
+		return d
+	}
+	if a, ok := r.Context().Value(http.LocalAddrContextKey).(net.Addr); ok && a != nil {
+		if ap, err := netip.ParseAddrPort(a.String()); err == nil {
+			return netip.AddrPortFrom(ap.Addr().Unmap(), ap.Port()).String()
+		}
+	}
+	return "localhost"
 }
 
 // Storage tokens authorise uploads or downloads of one block. They carry an

@@ -100,15 +100,8 @@ func (s *Server) publicTokenInfo(c *ctx) (J, error) {
 	// offline guess against it, so the same access limit applies as to
 	// opening the link, and each account and address gets only so many.
 	if c.publicURL != u.ID {
-		if _, err := s.manageShare(c.db(), c.userID, u.ShareID); err != nil {
-			if u.MaxAccesses > 0 && u.NumAccesses >= u.MaxAccesses {
-				return nil, errAccessLimit
-			}
-			limits := []failLimit{{"urlkeys-user:" + c.userID, tokenInfoBudget}, {"urlkeys-ip:" + s.clientIP(c.r), tokenInfoBudget}}
-			if s.limited(limits) {
-				return nil, errf(422, codeTooManyAttempts, "Too many links opened. Please try again later")
-			}
-			s.failedAll(limits)
+		if err := s.chargeTokenKeys(c, u); err != nil {
+			return nil, err
 		}
 	}
 	t, err := s.tokenJSON(c.db(), u)
@@ -116,6 +109,24 @@ func (s *Server) publicTokenInfo(c *ctx) (J, error) {
 		return nil, err
 	}
 	return J{"Token": t}, nil
+}
+
+// chargeTokenKeys lets a signed-in user who did not open a link through its
+// password have the link's keys: within the link's access limit, and only
+// so many links per account and address. Whoever manages the share passes.
+func (s *Server) chargeTokenKeys(c *ctx, u *shareURL) error {
+	if _, err := s.manageShare(c.db(), c.userID, u.ShareID); err == nil {
+		return nil
+	}
+	if u.MaxAccesses > 0 && u.NumAccesses >= u.MaxAccesses {
+		return errAccessLimit
+	}
+	limits := []failLimit{{"urlkeys-user:" + c.userID, tokenInfoBudget}, {"urlkeys-ip:" + s.clientIP(c.r), tokenInfoBudget}}
+	if s.limited(limits) {
+		return errf(422, codeTooManyAttempts, "Too many links opened. Please try again later")
+	}
+	s.failedAll(limits)
+	return nil
 }
 
 // publicDeleteChildren takes {Links: [{LinkID, AuthorizationToken?}]} and
@@ -184,6 +195,11 @@ func (s *Server) createBookmark(c *ctx) (J, error) {
 		return nil, err
 	}
 	if err := s.tokenGate(c, u); err != nil {
+		return nil, err
+	}
+	// The saved link's keys come back in the bookmark list: the same
+	// limits apply as to GET /drive/urls/{token}.
+	if err := s.chargeTokenKeys(c, u); err != nil {
 		return nil, err
 	}
 	now := store.Now()

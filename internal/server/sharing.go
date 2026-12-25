@@ -824,17 +824,35 @@ func (s *Server) sharedWithMe(c *ctx) (J, error) {
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
-	out := []J{}
+	type item struct {
+		volumeID, shareID, linkID string
+		linkType                  int
+	}
+	var items []item
 	for rows.Next() {
-		var volumeID, shareID, linkID string
-		var linkType int
-		if err := rows.Scan(&volumeID, &shareID, &linkID, &linkType); err != nil {
+		var x item
+		if err := rows.Scan(&x.volumeID, &x.shareID, &x.linkID, &x.linkType); err != nil {
+			rows.Close()
 			return nil, err
 		}
-		out = append(out, J{"VolumeID": volumeID, "ShareID": shareID, "LinkID": linkID, "ShareTargetType": targetType(linkType)})
+		items = append(items, x)
 	}
-	return J{"Links": out, "AnchorID": nil, "More": false}, rows.Err()
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	out := []J{}
+	for _, x := range items {
+		// A shared item in a folder the owner trashed opens for nobody
+		// (access.perms), so it is not listed either.
+		if trashed, err := underTrashedFolder(c.db(), x.volumeID, x.linkID); err != nil {
+			return nil, err
+		} else if trashed {
+			continue
+		}
+		out = append(out, J{"VolumeID": x.volumeID, "ShareID": x.shareID, "LinkID": x.linkID, "ShareTargetType": targetType(x.linkType)})
+	}
+	return J{"Links": out, "AnchorID": nil, "More": false}, nil
 }
 
 // userLinkAccess tells a user how they can reach a link: the share they

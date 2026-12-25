@@ -78,17 +78,28 @@ func TestExampleConfigLoads(t *testing.T) {
 }
 
 func TestParseProxies(t *testing.T) {
-	if p, err := parseProxies("default"); err != nil || p != nil {
-		t.Fatalf("default: %v %v", p, err)
+	if p, h, err := parseProxies("default"); err != nil || p != nil || h != nil {
+		t.Fatalf("default: %v %v %v", p, h, err)
 	}
-	if p, err := parseProxies("none"); err != nil || p == nil || len(p) != 0 {
-		t.Fatalf("none: %v %v", p, err)
+	if p, h, err := parseProxies("none"); err != nil || p == nil || len(p) != 0 || h != nil {
+		t.Fatalf("none: %v %v %v", p, h, err)
 	}
-	p, err := parseProxies("10.1.2.3, 172.18.0.0/16 ,::1")
-	if err != nil || len(p) != 3 || p[0].String() != "10.1.2.3/32" || p[1].String() != "172.18.0.0/16" || p[2].String() != "::1/128" {
-		t.Fatalf("list: %v %v", p, err)
+	p, h, err := parseProxies("10.1.2.3, 172.18.0.0/16 ,::1")
+	if err != nil || len(p) != 3 || p[0].String() != "10.1.2.3/32" || p[1].String() != "172.18.0.0/16" || p[2].String() != "::1/128" || h != nil {
+		t.Fatalf("list: %v %v %v", p, h, err)
 	}
-	if _, err := parseProxies("caddy"); err == nil {
-		t.Fatal("a host name was accepted")
+	// Host names (a proxy container) and the keywords.
+	p, h, err = parseProxies("caddy, loopback,private")
+	if err != nil || len(h) != 1 || h[0] != "caddy" || len(p) != 6 || p[0].String() != "127.0.0.0/8" || p[2].String() != "10.0.0.0/8" {
+		t.Fatalf("names: %v %v %v", p, h, err)
+	}
+	// Names alone still replace the default: loopback is not added.
+	if p, h, err := parseProxies("vaultdrive-web"); err != nil || p == nil || len(p) != 0 || len(h) != 1 {
+		t.Fatalf("one name: %v %v %v", p, h, err)
+	}
+	for _, bad := range []string{"10.0.0.0/33", "-caddy", "ca_ddy", "1.2.3"} {
+		if _, _, err := parseProxies(bad); err == nil {
+			t.Fatalf("%q was accepted", bad)
+		}
 	}
 }

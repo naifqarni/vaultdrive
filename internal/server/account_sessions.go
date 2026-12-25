@@ -120,7 +120,10 @@ func (s *Server) assignLocalID(c *ctx, uid, userID string) (int, error) {
 // endSession removes a session and its cookies. With cascade, which is for
 // a user who signs out or revokes the session, the sessions forked from it
 // (the other apps opened from it) end too; a session that ends by itself,
-// by expiring or idling, ends alone.
+// by expiring or idling, ends alone, except for the sessions an
+// administrator opened from it as a member (by_admin, authAsMember) and
+// their forks: those are the administrator's, and end with the session
+// they were opened from.
 func (s *Server) endSession(c *ctx, uid string, cascade bool) error {
 	ctx := context.Background()
 	if c != nil {
@@ -128,8 +131,12 @@ func (s *Server) endSession(c *ctx, uid string, cascade bool) error {
 	}
 	err := s.st.TxContext(ctx, func(tx *sql.Tx) error {
 		children := []string{uid}
-		for i := 0; cascade && i < len(children); i++ {
-			rows, err := tx.QueryContext(ctx, `SELECT uid FROM session_info WHERE parent_uid=?`, children[i])
+		for i := 0; i < len(children); i++ {
+			q := `SELECT uid FROM session_info WHERE parent_uid=?`
+			if !cascade && i == 0 {
+				q += ` AND by_admin=1` // forks of those are by_admin too
+			}
+			rows, err := tx.QueryContext(ctx, q, children[i])
 			if err != nil {
 				return err
 			}

@@ -24,14 +24,17 @@ import (
 // among other things to clean up the throwaway accounts that client test
 // runs sign up.
 func DeleteUser(st *store.Store, userName string) error {
-	var userID string
-	if err := st.DB.QueryRow(`SELECT id FROM users WHERE name=?`, userName).Scan(&userID); err != nil {
+	var userID, tenant string
+	if err := st.DB.QueryRow(`SELECT id, tenant_id FROM users WHERE name=?`, userName).Scan(&userID, &tenant); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return fmt.Errorf("no user %q", userName)
 		}
 		return err
 	}
-	return st.TxContext(store.System(context.Background(), "operator: delete an account"), func(tx *sql.Tx) error { return deleteAccountTx(tx, userID) })
+	if err := st.TxContext(store.System(context.Background(), "operator: delete an account"), func(tx *sql.Tx) error { return deleteAccountTx(tx, userID) }); err != nil {
+		return err
+	}
+	return logCLIAction(st, tenant, "operator.user_delete", "user="+userID+",name="+logName(userName))
 }
 
 // errInOrganization refuses to delete a user who shares an organization with
@@ -265,6 +268,10 @@ var userColumnsIgnored = map[string]bool{
 	"audit_checkpoints.key_id":        true,
 	"audit_signing_key.key_id":        true,
 	"org_members.user_id":             true, // refused below
+	// The administrator who opened a member's session (authAsMember): an
+	// account still in an organization is not deleted (above), and leaving
+	// it or being removed ended those sessions (endSessionsOpenedAsMembers).
+	"session_info.admin_user_id": true, "session_forks.admin_user_id": true,
 	// A hold on the account refuses the delete (org_holds.go); the hold
 	// itself stays in the organization's list.
 	"legal_holds.member_user_id": true,
@@ -274,7 +281,7 @@ var userColumnsIgnored = map[string]bool{
 	"links.id":             true, // covered by links.volume_id
 	"shares.id":            true, "share_urls.id": true, "addresses.id": true, "user_keys.id": true,
 	"address_keys.id": true, "sessions.uid": true, "revisions.id": true, "doc_threads.id": true,
-	"guest_sessions.uid": true, "public_created.uid": true, "public_sessions.uid": true,
+	"guest_sessions.uid": true, "public_created.uid": true, "revisions.public_uid": true, "public_sessions.uid": true,
 	"org_address_keys.key_id": true,
 	// Emptied with their calendar by deleteUserCalendars; an attendee's
 	// copy lives in the attendee's own calendar.
