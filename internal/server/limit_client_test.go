@@ -115,16 +115,16 @@ func TestFailTableBounded(t *testing.T) {
 	t.Cleanup(func() { maxFailEntries = old })
 	s := &Server{fails: newFailTable()}
 	for i := range 5000 {
-		s.failed(fmt.Sprintf("name:%d", i))
+		s.failed(fmt.Sprintf("name:%d", i), maxLoginFails)
 	}
 	if n := len(s.fails.m); n > maxFailEntries {
 		t.Fatalf("%d counters kept, cap %d", n, maxFailEntries)
 	}
-	if n := len(s.fails.q) - s.fails.head; n > maxFailEntries {
+	if n := len(s.fails.ev.q) - s.fails.ev.head; n > 2*maxFailEntries+64 {
 		t.Fatalf("%d queued, cap %d", n, maxFailEntries)
 	}
 	for range 5 {
-		s.failed("ip:198.51.100.1")
+		s.failed("ip:198.51.100.1", 5)
 	}
 	if !s.blocked("ip:198.51.100.1", 5) || s.blocked("ip:198.51.100.1", 6) {
 		t.Fatal("a live counter does not count")
@@ -139,9 +139,115 @@ func TestFailTableBounded(t *testing.T) {
 		fc.since = time.Now().Add(-2 * loginFailWindow)
 	}
 	s.fails.mu.Unlock()
-	s.failed("name:new")
+	s.failed("name:new", maxLoginFails)
 	if n := len(s.fails.m); n != 1 {
 		t.Fatalf("%d counters after expiry, want 1", n)
+	}
+}
+
+// An attacker with many addresses cannot flush the fail table to reset the
+// counters of an account they attack (security review, 4b4eb6d): account,
+// link and global counters, and counters at their limit, are never dropped
+// for room; only an address's or a typed name's are, and the table stays
+// bounded.
+func TestFailTableFlushKeepsVictimBlocked(t *testing.T) {
+	old := maxFailEntries
+	maxFailEntries = 200
+	t.Cleanup(func() { maxFailEntries = old })
+	s := &Server{fails: newFailTable()}
+	victims := []failLimit{
+		{"user:victim", maxAccountFails},
+		{"2fa-user:victim", maxTwoFactorAccountFails},
+		{"emailcode:victim@example.com", maxEmailCodeTries},
+		{"admin-all", adminFailsTotal},
+		{"emailsend-all", maxEmailCodeSendsAll},
+		{"mnemonic-user:victim", maxAccountFails},
+		{"forkcode:victim", maxCodeGuesses},
+	}
+	for _, v := range victims {
+		for range v.max {
+			s.failed(v.key, v.max)
+		}
+		if !s.blocked(v.key, v.max) {
+			t.Fatalf("%s not blocked after %d failures", v.key, v.max)
+		}
+	}
+	// A locked per-address counter is kept too.
+	for range maxIPFails {
+		s.failed("ip:198.51.100.7", maxIPFails)
+	}
+	// The flush: thousands of fresh addresses and names, one failure each.
+	for i := range 20 * maxFailEntries {
+		ip, name := fmt.Sprintf("2001:db8:%x::", i), fmt.Sprintf("name:x%d", i)
+		s.failedAll([]failLimit{{"ip:" + ip, maxIPFails}, {name + "|" + ip, maxLoginFails}, {name, maxAccountFails}})
+	}
+	for _, v := range victims {
+		if !s.blocked(v.key, v.max) {
+			t.Errorf("%s was flushed out of the fail table", v.key)
+		}
+		if s.reserve(v.key, v.max) {
+			t.Errorf("%s accepts another attempt after the flush", v.key)
+		}
+	}
+	if !s.blocked("ip:198.51.100.7", maxIPFails) {
+		t.Error("a locked address was flushed out of the fail table")
+	}
+	s.fails.mu.Lock()
+	n := len(s.fails.m)
+	queued := len(s.fails.ev.q) - s.fails.ev.head + len(s.fails.held.q) - s.fails.held.head + len(s.fails.prot.q) - s.fails.prot.head
+	s.fails.mu.Unlock()
+	if n > maxFailEntries {
+		t.Fatalf("%d counters kept, cap %d", n, maxFailEntries)
+	}
+	if queued > 3*maxFailEntries+3*64 {
+		t.Fatalf("%d queued for %d counters", queued, n)
+	}
+}
+
+// When every counter is protected or at its limit, a new one is refused and
+// its key counts as limited, rather than one being dropped.
+func TestFailTableFullOfLockedRefuses(t *testing.T) {
+	old := maxFailEntries
+	maxFailEntries = 50
+	t.Cleanup(func() { maxFailEntries = old })
+	s := &Server{fails: newFailTable()}
+	for i := range maxFailEntries {
+		s.failed(fmt.Sprintf("user:u%d", i), maxAccountFails)
+	}
+	if !s.blocked("ip:203.0.113.1", maxIPFails) {
+		t.Fatal("a new counter is not refused in a table full of account counters")
+	}
+	if s.reserve("ip:203.0.113.1", maxIPFails) {
+		t.Fatal("reserve passes with no room for its counter")
+	}
+	s.failed("ip:203.0.113.1", maxIPFails)
+	s.fails.mu.Lock()
+	n := len(s.fails.m)
+	s.fails.mu.Unlock()
+	if n != maxFailEntries {
+		t.Fatalf("%d counters, want %d", n, maxFailEntries)
+	}
+	// Clearing one makes room again.
+	s.succeeded("user:u0")
+	if s.blocked("ip:203.0.113.1", maxIPFails) {
+		t.Fatal("still refused with room")
+	}
+}
+
+func TestEvictableFailKeys(t *testing.T) {
+	for _, k := range []string{"ip:1.2.3.4", "name:bob", "user:u1|1.2.3.4", "url:t|1.2.3.4", "mnemonic:bob",
+		"forgotuser:a@b.c", "admin-ip:1.2.3.4", "emailsend-ip:1.2.3.4", "forgotuser-ip:1.2.3.4", "urlkeys-ip:1.2.3.4",
+		"linkcode-ip:1.2.3.4", "linkverify-ip:1.2.3.4"} {
+		if !evictableFailKey(k) {
+			t.Errorf("%s is not evictable", k)
+		}
+	}
+	for _, k := range []string{"user:u1", "2fa-user:u1", "mnemonic-user:u1", "forkcode:u1", "verifyrecovery:u1",
+		"urlkeys-user:u1", "invitemail-user:u1", "invitemail-to:a@b.c", "url:t", "linkcode:l:a@b.c", "linkcode-url:l",
+		"emailsend:a@b.c", "emailcode:a@b.c", "admin-all", "admin-name:root", "emailsend-all", "unknown:x"} {
+		if evictableFailKey(k) {
+			t.Errorf("%s is evictable", k)
+		}
 	}
 }
 

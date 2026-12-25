@@ -356,6 +356,9 @@ type srpSession struct {
 type failCount struct {
 	n     int
 	since time.Time
+	// limit is the most attempts the counter's key allows (failTable): a
+	// counter at it is not dropped to make room.
+	limit int
 }
 
 // J is a JSON object.

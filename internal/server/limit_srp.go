@@ -61,18 +61,31 @@ func loginFailKey(sess *srpSession, username string) string {
 	return "name:" + strings.ToLower(strings.TrimSpace(username))
 }
 
-// failTable holds the failed-attempt counters, in a map with a queue in the
+// failTable holds the failed-attempt counters, in a map with queues in the
 // order they were made (security review 2026-12-25, F5). Counters expire in
 // that order, so each new counter drops the expired ones at the front of the
-// queue: every counter is queued once and dropped once, constant time per
+// queues: every counter is queued once and dropped once, constant time per
 // insert on average, rather than a scan of the whole map under the server's
-// lock once it is large. The queue, and so the map, holds at most
-// maxFailEntries counters; past that the oldest is dropped, which takes
-// failures from hundreds of addresses within loginFailWindow (each stops
-// at maxIPFails). Its own lock keeps it off the server's.
+// lock once it is large. The map holds at most maxFailEntries counters. Its
+// own lock keeps it off the server's.
+//
+// Past the cap only a counter of one address or of one typed name
+// (evictableFailKey) that has not reached its limit is dropped to make room,
+// the oldest first. An account's, a link's or a global counter is never
+// dropped, nor a counter at its limit: otherwise anyone with enough addresses
+// (an IPv6 /64 each) could flush the table and reset the password, second
+// factor or code guesses of an account they attack. When nothing can be
+// dropped, a new counter is refused and its key counts as limited until
+// room is made, by expiry or by a counter being cleared.
 type failTable struct {
-	mu   sync.Mutex
-	m    map[string]*failCount
+	mu sync.Mutex
+	m  map[string]*failCount
+	// ev holds the counters that may be dropped for room; held the ones of
+	// ev found at their limit when room was needed; prot the others.
+	ev, held, prot failQueue
+}
+
+type failQueue struct {
 	q    []failRef
 	head int
 }
@@ -84,74 +97,180 @@ type failRef struct {
 
 func newFailTable() *failTable { return &failTable{m: map[string]*failCount{}} }
 
-// prune drops the counters at the front of the queue that expired, were
-// removed, or are past the cap.
-func (t *failTable) prune(now time.Time) {
-	for t.head < len(t.q) {
-		r := t.q[t.head]
-		live := t.m[r.key] == r.fc
-		if live && now.Sub(r.fc.since) <= loginFailWindow && len(t.q)-t.head < maxFailEntries {
-			break
+// evictableFailKey reports whether key counts the attempts of one client
+// address or of one typed, unchecked name, the counters an attacker can make
+// as many of as they have addresses. Every other key (an account's: user:,
+// 2fa-user:, mnemonic-user:, forkcode:, verifyrecovery:, urlkeys-user:,
+// invitemail-user:; a link's: url:, linkcode:, linkcode-url:; an address
+// that was sent a code: emailsend:, emailcode:, invitemail-to:; the
+// operator's: admin-all, admin-name:; and the global emailsend-all) is kept
+// until it expires. A key not listed here is kept: a new kind of counter is
+// safe by default.
+func evictableFailKey(key string) bool {
+	if strings.Contains(key, "|") { // an account or name from one address (loginLimits)
+		return true
+	}
+	prefix, _, ok := strings.Cut(key, ":")
+	if !ok {
+		return false
+	}
+	switch prefix {
+	case "ip", "name", "mnemonic", "forgotuser":
+		return true
+	}
+	return strings.HasSuffix(prefix, "-ip")
+}
+
+func (t *failTable) live(r failRef) bool { return t.m[r.key] == r.fc }
+
+func (q *failQueue) push(t *failTable, r failRef) {
+	// Counters cleared or expired out of order leave dead entries behind;
+	// they are compacted away once they outnumber the live ones, so the queue
+	// stays within a small multiple of the map.
+	if n := len(q.q) - q.head; n >= 64 && n >= 2*len(t.m) {
+		kept := make([]failRef, 0, len(t.m)+1)
+		for _, e := range q.q[q.head:] {
+			if t.live(e) {
+				kept = append(kept, e)
+			}
+		}
+		q.q, q.head = kept, 0
+	}
+	q.q = append(q.q, r)
+}
+
+func (q *failQueue) pop() {
+	q.q[q.head] = failRef{}
+	q.head++
+	if q.head > 64 && q.head*2 >= len(q.q) {
+		q.q = append([]failRef(nil), q.q[q.head:]...)
+		q.head = 0
+	}
+}
+
+// expire drops the counters at the front of q that expired or were removed.
+func (t *failTable) expire(q *failQueue, now time.Time) {
+	for q.head < len(q.q) {
+		r := q.q[q.head]
+		live := t.live(r)
+		if live && now.Sub(r.fc.since) <= loginFailWindow {
+			return
 		}
 		if live {
 			delete(t.m, r.key)
 		}
-		t.q[t.head] = failRef{}
-		t.head++
-	}
-	if t.head > 64 && t.head*2 >= len(t.q) {
-		t.q = append([]failRef(nil), t.q[t.head:]...)
-		t.head = 0
+		q.pop()
 	}
 }
 
-// blocked reports whether a key has used up its limit failed attempts.
+// room reports whether a new counter fits, after dropping the expired ones
+// and, if evict is set and the map is full, the oldest droppable one.
+func (t *failTable) room(now time.Time, evict bool) bool {
+	t.expire(&t.prot, now)
+	t.expire(&t.held, now)
+	t.expire(&t.ev, now)
+	if len(t.m) < maxFailEntries {
+		return true
+	}
+	for t.ev.head < len(t.ev.q) {
+		r := t.ev.q[t.ev.head]
+		if !t.live(r) {
+			t.ev.pop()
+			continue
+		}
+		if r.fc.n >= r.fc.limit {
+			// At its limit: kept until it expires. It moves once, so a full
+			// table costs no scan.
+			t.held.push(t, r)
+			t.ev.pop()
+			continue
+		}
+		if evict {
+			delete(t.m, r.key)
+			t.ev.pop()
+		}
+		return true
+	}
+	return false
+}
+
+// counter returns key's live counter, or nil.
+func (t *failTable) counter(key string, now time.Time) *failCount {
+	fc := t.m[key]
+	if fc != nil && now.Sub(fc.since) > loginFailWindow {
+		delete(t.m, key)
+		return nil
+	}
+	return fc
+}
+
+// add makes a counter for key, or returns nil when there is no room.
+func (t *failTable) add(key string, limit int, now time.Time) *failCount {
+	if !t.room(now, true) {
+		return nil
+	}
+	fc := &failCount{since: now, limit: limit}
+	t.m[key] = fc
+	if evictableFailKey(key) {
+		t.ev.push(t, failRef{key, fc})
+	} else {
+		t.prot.push(t, failRef{key, fc})
+	}
+	return fc
+}
+
+// blocked reports whether a key has used up its limit failed attempts. A key
+// with no counter is blocked when the table is full and no counter could be
+// made for it.
 func (s *Server) blocked(key string, limit int) bool {
 	t := s.fails
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	fc := t.m[key]
-	if fc != nil && time.Since(fc.since) > loginFailWindow {
-		delete(t.m, key)
-		return false
+	now := time.Now()
+	fc := t.counter(key, now)
+	if fc == nil {
+		return !t.room(now, false)
 	}
-	return fc != nil && fc.n >= limit
+	fc.limit = max(fc.limit, limit)
+	return fc.n >= limit
 }
 
-// failed records a failed attempt.
-func (s *Server) failed(key string) {
+// failed records a failed attempt against a key whose limit is limit. With
+// no room for a new counter nothing is recorded, and blocked reports the key
+// as limited.
+func (s *Server) failed(key string, limit int) {
 	t := s.fails
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	now := time.Now()
-	fc := t.m[key]
-	if fc == nil || now.Sub(fc.since) > loginFailWindow {
-		t.prune(now)
-		fc = &failCount{since: now}
-		t.m[key] = fc
-		t.q = append(t.q, failRef{key, fc})
+	fc := t.counter(key, now)
+	if fc == nil {
+		if fc = t.add(key, limit, now); fc == nil {
+			return
+		}
 	}
+	fc.limit = max(fc.limit, limit)
 	fc.n++
 }
 
 // reserve counts an attempt as failed before it is checked, unless key has
-// used up its limit already: it reports false then, and counts nothing.
-// Checking and counting are one step, so parallel attempts cannot all pass
-// the check before any of them is counted; an attempt that could not be
-// checked gives its reservation back (unreserve), and a correct one clears
-// the key (succeeded).
+// used up its limit already (or no counter can be made for it): it reports
+// false then, and counts nothing. Checking and counting are one step, so
+// parallel attempts cannot all pass the check before any of them is counted;
+// an attempt that could not be checked gives its reservation back
+// (unreserve), and a correct one clears the key (succeeded).
 func (s *Server) reserve(key string, limit int) bool {
 	t := s.fails
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	now := time.Now()
-	fc := t.m[key]
-	if fc == nil || now.Sub(fc.since) > loginFailWindow {
-		t.prune(now)
-		fc = &failCount{since: now}
-		t.m[key] = fc
-		t.q = append(t.q, failRef{key, fc})
+	fc := t.counter(key, now)
+	if fc == nil {
+		if fc = t.add(key, limit, now); fc == nil {
+			return false
+		}
 	}
+	fc.limit = max(fc.limit, limit)
 	if fc.n >= limit {
 		return false
 	}

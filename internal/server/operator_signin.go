@@ -179,10 +179,10 @@ func (a *adminAPI) limited(r *http.Request, name string) bool {
 }
 
 func (a *adminAPI) fail(r *http.Request, name string) {
-	a.s.failed("admin-ip:" + a.clientIP(r))
-	a.s.failed("admin-all")
+	a.s.failed("admin-ip:"+a.clientIP(r), adminFailsPerIP)
+	a.s.failed("admin-all", adminFailsTotal)
 	if name != "" {
-		a.s.failed("admin-name:" + name)
+		a.s.failed("admin-name:"+name, adminFailsPerName)
 	}
 }
 

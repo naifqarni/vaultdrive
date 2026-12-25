@@ -372,7 +372,7 @@ func (s *Server) limited(ls []failLimit) bool {
 // failedAll charges a failed attempt to every counter.
 func (s *Server) failedAll(ls []failLimit) {
 	for _, l := range ls {
-		s.failed(l.key)
+		s.failed(l.key, l.max)
 	}
 }
 

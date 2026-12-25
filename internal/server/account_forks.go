@@ -96,7 +96,7 @@ func (s *Server) pushFork(c *ctx) (J, error) {
 			return nil, err
 		}
 		if n, _ := res.RowsAffected(); n == 0 {
-			s.failed(codeGuessKey(c))
+			s.failed(codeGuessKey(c), maxCodeGuesses)
 			return nil, errf(http.StatusUnprocessableEntity, codeNotExists, "This code is invalid or has expired")
 		}
 		var sel string
@@ -161,7 +161,7 @@ func (s *Server) forkCodeLocation(c *ctx) (J, error) {
 	err := c.db().QueryRow(`SELECT selector FROM session_forks WHERE user_code=? AND user_id IS NULL AND expires>=?`,
 		normalizeUserCode(c.r.PathValue("code")), store.Now()).Scan(&sel)
 	if errors.Is(err, sql.ErrNoRows) {
-		s.failed(codeGuessKey(c))
+		s.failed(codeGuessKey(c), maxCodeGuesses)
 		return nil, errNotFound
 	}
 	if err != nil {
