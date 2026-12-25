@@ -124,6 +124,18 @@ export const handleOnboarding = async (page: Page) => {
     await page.addLocatorHandler(orgSetup, async () => {
         await orgSetup.click();
     });
+    // The guided first use (web/first-use) in place of Proton's dialog: its first step has
+    // "Skip the tour", which marks it seen.
+    const firstUse = page.getByTestId('vd-first-use');
+    await page.addLocatorHandler(firstUse, async () => {
+        const skip = firstUse.getByTestId('vd-first-use-skip');
+        if (await skip.isVisible().catch(() => false)) {
+            await skip.click();
+        } else {
+            await page.keyboard.press('Escape');
+        }
+        await firstUse.waitFor({ state: 'hidden', timeout: 10_000 }).catch(() => {});
+    });
     const modal = page.getByTestId('drive-onboarding-v2');
     const steps = onboardingButtons();
     await page.addLocatorHandler(modal, async () => {
