@@ -360,6 +360,8 @@ for (const app of ['drive', 'account', 'calendar', 'verify', 'docs', 'docs-edito
     }
 }
 copyFileSync(join(ledger, 'ledger.scss'), join(root, 'packages/styles/scss/_ledger.scss'));
+// Calendar's own part (ledger-calendar.scss), used by the Calendar app only.
+copyFileSync(join(ledger, 'ledger-calendar.scss'), join(root, 'packages/styles/scss/_ledger-calendar.scss'));
 mkdirSync(join(root, 'packages/components/components/ledger'), { recursive: true });
 for (const name of readdirSync(join(ledger, 'components'))) {
     copyFileSync(join(ledger, 'components', name), join(root, 'packages/components/components/ledger', name));
@@ -378,6 +380,7 @@ patch(
     const anchor = '        "./scss/proton-drive": "./scss/_proton-drive.scss",\n';
     const entries = [
         ['./scss/ledger', './scss/_ledger.scss'],
+        ['./scss/ledger-calendar', './scss/_ledger-calendar.scss'],
         ...readdirSync(join(ledger, 'fonts')).map((name) => [`./assets/fonts/${name}`, `./assets/fonts/${name}`]),
     ];
     patch(
@@ -411,7 +414,8 @@ for (const [app, first] of [
         continue;
     }
     const at = uses.length ? uses[uses.length - 1].index + uses[uses.length - 1][0].length : 0;
-    write(file, `${text.slice(0, at)}\n@use '~@proton/styles/scss/ledger';${text.slice(at)}`);
+    const extra = app === 'calendar' ? "\n@use '~@proton/styles/scss/ledger-calendar';" : '';
+    write(file, `${text.slice(0, at)}\n@use '~@proton/styles/scss/ledger';${extra}${text.slice(at)}`);
     applied++;
 }
 
@@ -551,6 +555,44 @@ patch(
     '                {description && <SettingsParagraph className="mb-6">{description}</SettingsParagraph>}\n',
     '                {description && <SettingsParagraph className="mb-6">{description}</SettingsParagraph>}\n                {!noTitle && <div className="ledger-rule" aria-hidden="true" />}\n',
     'settings page rule'
+);
+
+// ---------------------------------------------------------------------------------------------
+// 7. Calendar: 24-hour times when the person's setting says so (decision 20). The server's default
+// is 24-hour (internal/server/account_settings.go); Calendar's grid and event times format with the
+// locale's own pattern, which in English is still 12-hour, so the setting is applied here.
+patch(
+    'applications/calendar/src/app/helpers/date.ts',
+    `        }
+    }
+
+    return timeString;
+};`,
+    `        }
+    }
+
+    // vaultdrive: the 24-hour setting wins over the locale's pattern (web/scripts/ledger.mjs).
+    if (userSettings.TimeFormat === SETTINGS_TIME_FORMAT.H24) {
+        return format(utcDate, 'HH:mm', { locale: dateLocale });
+    }
+
+    return timeString;
+};`,
+    'Calendar 24-hour times'
+);
+// The grid's time formatter is memoised on the date locale and the view only, so it keeps the user
+// settings of the first render, before they are loaded; it follows them here.
+patch(
+    'applications/calendar/src/app/containers/calendar/InteractiveCalendarView.tsx',
+    `            return formatShortTime(utcDate, userSettings);
+        },
+        // eslint-disable-next-line react-hooks/exhaustive-deps -- autofix-eslint-223356
+        [dateLocale, view]`,
+    `            return formatShortTime(utcDate, userSettings);
+        },
+        // eslint-disable-next-line react-hooks/exhaustive-deps -- autofix-eslint-223356
+        [dateLocale, view, userSettings.TimeFormat]`,
+    'Calendar time format follows the settings'
 );
 
 console.log(`ledger: ${applied} changes, ${skipped} skipped`);

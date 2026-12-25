@@ -428,9 +428,11 @@ func (s *Server) createUserKey(c *ctx) (J, error) {
 		} else {
 			primary = 0
 		}
-		_, err := tx.Exec(`INSERT INTO user_keys(id,user_id,private_key,is_primary,key_version) VALUES(?,?,?,?,?)`,
-			id, c.userID, body.PrivateKey, primary, version)
-		return err
+		if _, err := tx.Exec(`INSERT INTO user_keys(id,user_id,private_key,is_primary,key_version) VALUES(?,?,?,?,?)`,
+			id, c.userID, body.PrivateKey, primary, version); err != nil {
+			return err
+		}
+		return markMnemonicOutdated(tx, c.userID)
 	})
 	if err != nil {
 		return nil, err

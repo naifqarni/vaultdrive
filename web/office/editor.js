@@ -1673,7 +1673,7 @@
                             goback: false,
                             about: false,
                             mentionShare: false,
-                            uiTheme: msg.dark ? 'theme-dark' : 'theme-classic-light',
+                            uiTheme: msg.dark ? 'theme-dark' : 'theme-white',
                         },
                     },
                     events: {

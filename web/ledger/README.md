@@ -121,3 +121,13 @@ hex values.
 - Theme-specific structure (HC: 2px controls, 3px focus) is written into the hc theme files, so
   it applies only there; `[data-theme-mode='dark']` (set by Proton) selects both dark themes.
 - Translations: context `vd:Ledger` (web/locales/ar_SA.json), shown in every app.
+
+### Docs, Contacts, the editor and Calendar
+
+- `VdAppFrame` / `VdPageHead` / `VdSideItem` (`web/apps/VdAppFrame.tsx`, copied to
+  `@proton/components/containers/app/vaultdrive/VdAppFrame` by `web/scripts/app-switcher.mjs`): the
+  Ledger template for app pages outside Drive's window (Docs at `/docs`, Contacts at `/people`).
+  `VdEditorBar` is the office editor's top bar.
+- `ledger-calendar.scss`: Calendar's part, used by the Calendar app only. `ledger.mjs` section 7
+  makes Calendar's short times follow the 24-hour setting (the server's default, with Sunday as the
+  first day of the week).
