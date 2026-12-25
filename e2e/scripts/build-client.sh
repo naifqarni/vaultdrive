@@ -90,6 +90,8 @@ node "$here/../web/scripts/account-settings.mjs" "$src"
 node "$here/../web/scripts/member-disable.mjs" "$src"
 # The production patches web/build.sh also applies: layout fixes, the Files page look, Arabic.
 node "$here/../web/scripts/layout-fixes.mjs" "$src"
+# No zod `new Function` probe under the apps' Content-Security-Policy (web/scripts/csp-fixes.mjs).
+node "$here/../web/scripts/csp-fixes.mjs" "$src"
 # A dialog opened again while it is still closing stays open (web/scripts/modal-reopen.mjs).
 node "$here/../web/scripts/modal-reopen.mjs" "$src"
 # Accessibility fixes: a live upload status, no popup on focus (web/scripts/a11y.mjs).

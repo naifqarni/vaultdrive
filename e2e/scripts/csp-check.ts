@@ -32,15 +32,17 @@ interface Report {
     unparsed?: string;
 }
 
+// A URL without its query and fragment, and signed-in pages' ids (/u/0/...) left in: enough to
+// tell violations apart without one line per file name or timestamp.
 const path = (url: string | undefined) => {
     if (!url) {
         return '';
     }
     try {
         const u = new URL(url);
-        return `${u.host}${u.pathname}`;
+        return `${u.protocol === 'http:' || u.protocol === 'https:' ? '' : u.protocol}${u.host}${u.pathname}`;
     } catch {
-        return url;
+        return url.split(/[?#]/)[0];
     }
 };
 
@@ -50,7 +52,7 @@ export const describe = (r: Report) => {
         return `an unreadable report: ${r.unparsed}`;
     }
     const directive = r['effective-directive'] || r.effectiveDirective || r['violated-directive'] || '?';
-    const blocked = r['blocked-uri'] ?? r.blockedURL ?? '';
+    const blocked = path(r['blocked-uri'] ?? r.blockedURL ?? '');
     const source = path(r['source-file'] || r.sourceFile);
     const line = r['line-number'] ?? r.lineNumber;
     const sample = r['script-sample'] || r.sample;

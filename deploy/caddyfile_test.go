@@ -542,7 +542,7 @@ func appPolicies(t *testing.T) (sibling, alone map[string][]string) {
 }
 
 // The apps' Content-Security-Policy: their own scripts and WebAssembly only, inline scripts by
-// hash alone, no plugins, no other host to send data to, and the same policy on every host but
+// hash alone, <object> for blob: alone, no other host to send data to, and the same policy on every host but
 // for the app hosts it may frame and be framed by.
 func TestAppPolicy(t *testing.T) {
 	sibling, alone := appPolicies(t)
@@ -550,11 +550,10 @@ func TestAppPolicy(t *testing.T) {
 		"default-src": "'self'",
 		"style-src":   "'self' 'unsafe-inline'",
 		"img-src":     "'self' blob: data:",
-		"font-src":    "'self' data:",
 		"media-src":   "'self' blob: data:",
 		"connect-src": "'self' blob: data:",
 		"worker-src":  "'self' blob:",
-		"object-src":  "'none'",
+		"object-src":  "blob:",
 		"base-uri":    "'self'",
 		"form-action": "'self'",
 	}
@@ -588,9 +587,9 @@ func TestAppPolicy(t *testing.T) {
 			t.Errorf("%s: frame-src or frame-ancestors does not start with 'self'", name)
 		}
 	}
-	// The same policy on both, but for the frames.
+	// The same policy on both, but for the apps' own hosts.
 	for d := range sibling {
-		if d == "frame-src" || d == "child-src" || d == "frame-ancestors" {
+		if d == "frame-src" || d == "child-src" || d == "frame-ancestors" || d == "font-src" {
 			continue
 		}
 		if strings.Join(sibling[d], " ") != strings.Join(alone[d], " ") {
@@ -600,13 +599,19 @@ func TestAppPolicy(t *testing.T) {
 	if len(sibling) != len(alone) {
 		t.Errorf("@appsibling has %d directives, @appalone %d", len(sibling), len(alone))
 	}
+	b := "{re.appbase.1}{re.appbase.2}"
 	if got := strings.Join(alone["frame-ancestors"], " "); got != "'self'" {
 		t.Errorf("@appalone: frame-ancestors %q, want 'self' alone", got)
+	}
+	if got := strings.Join(alone["font-src"], " "); got != "'self' data:" {
+		t.Errorf("@appalone: font-src %q, want 'self' data:", got)
+	}
+	if got, want := strings.Join(sibling["font-src"], " "), "'self' data: drive."+b+" account."+b+" calendar."+b; got != want {
+		t.Errorf("@appsibling: font-src %q, want %q", got, want)
 	}
 	if got := strings.Join(alone["frame-src"], " "); got != "'self' blob: data:" {
 		t.Errorf("@appalone: frame-src %q, want 'self' blob: data:", got)
 	}
-	b := "{re.appbase.1}{re.appbase.2}"
 	if got, want := strings.Join(sibling["frame-ancestors"], " "), "'self' drive."+b+" account."+b+" calendar."+b; got != want {
 		t.Errorf("@appsibling: frame-ancestors %q, want %q", got, want)
 	}

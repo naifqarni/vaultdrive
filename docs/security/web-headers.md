@@ -32,18 +32,18 @@ For a host with app siblings (`drive.<domain>`, `account.<domain>`, `calendar.<d
 | `script-src` | `'self' 'wasm-unsafe-eval' 'sha256-4dPh…' 'sha256-3yxP…'` | The apps' own script files; WebAssembly (OpenPGP's crypto, the sandboxed preview libraries); two inline scripts by hash: Drive's "something went wrong" script in `index.html` and `urls.html`, and the API's challenge frame (`internal/server/challenge.go`). No `'unsafe-inline'`, no `'unsafe-eval'`. |
 | `style-src` | `'self' 'unsafe-inline'` | Proton's apps set inline styles everywhere (style attributes, `<style>` from the design system). Styles cannot run script. |
 | `img-src`, `media-src` | `'self' blob: data:` | Thumbnails and previews are decrypted in the page into `blob:` URLs. No image from other hosts (no tracking pixels in calendar invitations or contacts). |
-| `font-src` | `'self' data:` | |
+| `font-src` | `'self' data: drive.<d> account.<d> calendar.<d>` | The challenge frame on `<app>-api.<d>` gets the app's styles, which name the app's fonts. |
 | `connect-src` | `'self' blob: data:` | The API and block storage are on the app's own host (`/api`, `/storage`); websockets to it are `'self'` too. Nothing can be sent to another host. |
 | `worker-src` | `'self' blob:` | Drive's download service worker, crypto workers. |
 | `frame-src`, `child-src` | `'self' blob: data: drive.<d> account.<d> calendar.<d> office.<d> drive-api.<d> account-api.<d> calendar-api.<d>` | Previews in `blob:` frames, the office editor on `office.<d>`, the challenge frame on `<app>-api.<d>`, Account's storage frame. Drive adds a second policy, `frame-src 'self' blob: data: *.<d>` (`drive_frames`), which predates this one. |
-| `object-src` | `'none'` | No plugins. |
+| `object-src` | `blob:` | Drive previews a PDF in an `<object>` of the decrypted file's `blob:` URL; nothing else may be embedded. A `blob:` document runs under the page's own policy, so a file posing as a PDF cannot bring script with it. |
 | `base-uri` | `'self'` | An injected `<base>` cannot point the app's relative script URLs elsewhere. |
 | `form-action` | `'self'` | A form can post only to the app itself. |
 | `frame-ancestors` | `'self' drive.<d> account.<d> calendar.<d>` | Only the apps may frame a page (no click-jacking). |
 
 A host whose first label is not one of the apps' (`vault.example.com`, `localhost`) has no app
-siblings: `frame-src`/`child-src 'self' blob: data:` and `frame-ancestors 'self'`, the rest
-the same.
+siblings: `frame-src`/`child-src 'self' blob: data:`, `font-src 'self' data:` and
+`frame-ancestors 'self'`, the rest the same.
 
 The policy is sent on every answer of those hosts, API answers included; the pages that need a
 stricter one replace it: the office editor (`office_headers`, its own host), the help pages
@@ -83,6 +83,10 @@ is served by the server on its own port with `default-src 'none'; script-src 'se
   `TestOwnPoliciesReplaceTheApps`) checks the snippet is the same in the three Caddyfiles, and
   that the policy has no `'unsafe-eval'`, no `'unsafe-inline'` scripts, no wildcard or scheme
   source, and nothing but hashes added to `script-src`.
+- **No needless reports.** zod (in Account's settings and the recovery kit) tries `new Function`
+  once to see whether it may compile its schemas; the policy refuses, zod carries on without, and
+  the browser reports the refusal. `web/scripts/csp-fixes.mjs` sets zod's `jitless` option in
+  Proton's `pre.ts`, which every Account and Calendar page runs before the app.
 
 ## Where this differs from Proton, and from "strict CSP"
 
@@ -95,7 +99,7 @@ is served by the server on its own port with `default-src 'none'; script-src 'se
   rewritten on every request, and `'strict-dynamic'` would need integrity hashes for every
   `<script src>` in the HTML. `'self'` is safe here because nothing on the apps' hosts serves
   content a user controls as JavaScript (`nosniff`, block downloads as
-  `application/octet-stream` behind a storage token header) and `object-src 'none'` and
+  `application/octet-stream` behind a storage token header) and `object-src blob:` and
   `base-uri 'self'` close the usual bypasses (OWASP CSP cheat sheet).
 - No Trusted Types: Proton's apps assign HTML strings in places, and `require-trusted-types-for`
   would break them. A later step, report-only first.

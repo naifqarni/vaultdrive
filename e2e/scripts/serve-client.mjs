@@ -245,8 +245,11 @@ const proxy = (req, res) => {
         },
         (upstreamRes) => {
             // The server's own policy (the challenge frame's) goes with the apps', as from Caddy.
+            // Not on docs-api.* and docs-rts.*: only Proton's old Docs app (docs.*, served here for
+            // docs-flows, a redirect to Drive in production) uses them, and frames docs-api.*.
             const { 'content-security-policy': own, ...rest } = upstreamRes.headers;
-            const headers = { ...rest, ...appHeaders(req.headers.host || '', own) };
+            const oldDocs = /^docs-(api|rts)\./.test(req.headers.host || '');
+            const headers = { ...rest, ...(oldDocs ? (own ? { 'content-security-policy': own } : {}) : appHeaders(req.headers.host || '', own)) };
             // Same as Proton's own dev proxy: the page is served over http on another host.
             delete headers['x-frame-options'];
             if (headers['set-cookie']) {

@@ -4,7 +4,7 @@
  * browser runs holds the keys, so script that is not the apps' own must not run at all.
  *
  *   - Drive, Account and Calendar pages carry the policy (script-src without 'unsafe-inline' or
- *     'unsafe-eval', object-src 'none', base-uri, form-action, frame-ancestors), a
+ *     'unsafe-eval', object-src blob: alone, base-uri, form-action, frame-ancestors), a
  *     Cross-Origin-Opener-Policy, Cross-Origin-Resource-Policy, nosniff, a referrer policy and a
  *     Permissions-Policy.
  *   - On Drive's and Account's sign-in pages, what an injected script would try is refused: an
@@ -71,7 +71,7 @@ for (const { app, url, probe } of pages) {
         expect(script, 'script-src').not.toContain("'unsafe-eval'");
         expect(script.filter((s) => /^'sha256-/.test(s)).length, 'inline scripts allowed by hash').toBeGreaterThan(0);
         expect(script.some((s) => s === '*' || /^(https?|data|blob):$/.test(s)), 'script-src allows a whole scheme').toBe(false);
-        expect(csp.get('object-src')).toEqual(["'none'"]);
+        expect(csp.get('object-src'), 'plugins: blob: alone (PDF previews)').toEqual(['blob:']);
         expect(csp.get('base-uri')).toEqual(["'self'"]);
         expect(csp.get('form-action')).toEqual(["'self'"]);
         expect(csp.get('default-src')).toEqual(["'self'"]);
