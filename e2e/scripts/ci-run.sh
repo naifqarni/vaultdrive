@@ -120,6 +120,9 @@ scenario() {
         spec_env+=(E2E_SHARE_MEMBER=bob) ;;
     upload-speed)
         spec_env+=(E2E_UPLOAD_BENCH=1) ;;
+    locales-themes)
+        # alice is the admin of an organization (its Users page is part of the walk).
+        org=1 ;;
     esac
 }
 
