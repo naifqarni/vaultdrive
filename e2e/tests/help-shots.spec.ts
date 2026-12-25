@@ -31,7 +31,7 @@ import http from 'node:http';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { handleOnboarding, handleOrgSetup, row } from './helpers';
+import { handleOnboarding, handleOrgSetup, row, selectOnly } from './helpers';
 
 type Lang = 'en' | 'ar';
 
@@ -565,7 +565,7 @@ const setUpFiles = async (page: Page, lang: Lang) => {
 
     await guard(page, `setup ${lang}: a folder shared with a colleague`, async () => {
         await openDrive(page);
-        await row(page, d.shared).click();
+        await selectOnly(row(page, d.shared));
         await page.getByTestId('toolbar-share-link').click();
         const dialog = page.getByRole('dialog');
         const input = dialog.getByPlaceholder(/Add people/).first();
@@ -652,7 +652,7 @@ const shots: { name: string; take: (page: Page, lang: Lang) => Promise<void> }[]
         name: 'staff-share-dialog',
         take: async (page, lang) => {
             await openDrive(page);
-            await row(page, demo[lang].shared).click();
+            await selectOnly(row(page, demo[lang].shared));
             await page.getByTestId('toolbar-share-link').click();
             const dialog = page.getByRole('dialog').filter({ has: page.getByTestId('share-members') }).first();
             await expect(dialog.getByTestId('share-members').filter({ hasText: email(heirName) })).toBeVisible({ timeout: 60_000 });

@@ -340,7 +340,8 @@ test('c. add a user', async () => {
     await dialog.getByRole('button', { name: 'Save' }).click();
     await reauth(page);
     await expect(memberRow(page)).toBeVisible({ timeout: 60_000 });
-    await expect(memberRow(page)).toContainText('2.00 GB');
+    // Each member's storage in its own unit, whole numbers kept whole (web/scripts/admin-look.mjs, 4).
+    await expect(memberRow(page)).toContainText('/ 2 GB');
 });
 
 test('d. edit the user (name, storage, admin and back)', async () => {
@@ -358,7 +359,7 @@ test('d. edit the user (name, storage, admin and back)', async () => {
     await expect(dialog).toBeHidden({ timeout: 30_000 });
     await expect(memberRow(page)).toContainText('Admin', { timeout: 30_000 });
     await expect(memberRow(page)).toContainText(member.renamed);
-    await expect(memberRow(page)).toContainText('3.00 GB');
+    await expect(memberRow(page)).toContainText('/ 3 GB');
     // The user's own email is their address: "External", not "Orphan".
     await memberAction(page, /^Edit/);
     dialog = page.getByRole('dialog').filter({ hasText: 'Edit user' });

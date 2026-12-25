@@ -406,7 +406,8 @@ test('a. admin signs in; the organization is set up', async () => {
 
 test('b. admin adds a member with 1 GB; the member sees 1 GB in Drive', async () => {
     await addUser(page, carol, '1', password);
-    await expect(userRow(page, carol.email)).toContainText('1.00 GB');
+    // Each member's storage in its own unit, whole numbers kept whole (web/scripts/admin-look.mjs, 4).
+    await expect(userRow(page, carol.email)).toContainText('/ 1 GB');
     carolDrive = await newPage();
     await signInDrive(carolDrive, carol.email, carol.password);
     await expect(carolDrive.getByText(/1\.00 GB/).first()).toBeVisible();
@@ -476,9 +477,9 @@ test('e. admin makes the member an admin; they manage users themselves', async (
     await openUsers(carolAccount);
     await expect(userRow(carolAccount, username)).toBeVisible();
     await addUser(carolAccount, dave, '1', carol.password);
-    await expect(userRow(carolAccount, dave.email)).toContainText('1.00 GB');
+    await expect(userRow(carolAccount, dave.email)).toContainText('/ 1 GB');
     await setStorage(carolAccount, dave.email, '2', carol.password);
-    await expect(userRow(carolAccount, dave.email)).toContainText('2.00 GB', { timeout: 30_000 });
+    await expect(userRow(carolAccount, dave.email)).toContainText('/ 2 GB', { timeout: 30_000 });
 
     // The new user can sign in, and the first admin sees them too.
     const davePage = await newPage();
@@ -650,7 +651,14 @@ test('k. the admin creates a recovery phrase', async () => {
         .catch(() => {});
     // "Show" saves the new phrase on the server (after the password) and shows it.
     const dialog = page.getByRole('dialog').filter({ hasText: 'Download your recovery phrase' });
-    await dialog.getByTestId('copy-recovery-phrase').click();
+    // The dialog opens on the PDF; "Or copy recovery phrase as text" shows the phrase instead.
+    const copy = dialog.getByTestId('copy-recovery-phrase');
+    const asText = dialog.getByTestId('switch-to-copy');
+    await expect(copy.or(asText).first()).toBeVisible({ timeout: 30_000 });
+    if (await asText.isVisible()) {
+        await asText.click();
+    }
+    await copy.click();
     await reauth(page, password);
     const shown = dialog.getByTestId('account:recovery:generatedRecoveryPhrase');
     await expect(shown).toBeVisible({ timeout: 30_000 });
