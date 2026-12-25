@@ -370,20 +370,8 @@ func (s *Server) authLogin(c *ctx) (J, error) {
 // startSession signs userID in and builds the sign-in answer, without the
 // parts that depend on how they proved who they are.
 func (s *Server) startSession(c *ctx, userID string, persistent bool) (J, string, error) {
-	var err error
-	// Web clients sign in over a guest session and keep using its UID, with
-	// the tokens in cookies: the guest session becomes the signed-in one.
-	var uid, access, refresh string
-	guestCookie := false
-	if s.authenticateGuest(c) {
-		_, err := c.r.Cookie(authCookie + c.uid)
-		guestCookie = err == nil && c.r.Header.Get("Authorization") == ""
-		uid, access, refresh, err = s.newSessionWithUID(c.uid, userID)
-		if err != nil {
-			return nil, "", err
-		}
-		c.uid = ""
-	} else if uid, access, refresh, err = s.newSession(userID); err != nil {
+	uid, access, refresh, guestCookie, err := s.newSignInSession(c, userID)
+	if err != nil {
 		return nil, "", err
 	}
 	localID, err := s.assignLocalID(c, uid, userID)
@@ -415,6 +403,23 @@ func (s *Server) startSession(c *ctx, userID string, persistent bool) (J, string
 		}
 	}
 	return res, uid, nil
+}
+
+// newSignInSession makes the session a sign-in gives. Web clients sign in
+// over a guest session and keep using its UID, with the tokens in cookies:
+// the guest session becomes the signed-in one, and guestCookie says that the
+// new tokens go in cookies too (setSessionCookies). Other clients get a new
+// session.
+func (s *Server) newSignInSession(c *ctx, userID string) (uid, access, refresh string, guestCookie bool, err error) {
+	if !s.authenticateGuest(c) {
+		uid, access, refresh, err = s.newSession(userID)
+		return uid, access, refresh, false, err
+	}
+	_, cookieErr := c.r.Cookie(authCookie + c.uid)
+	guestCookie = cookieErr == nil && c.r.Header.Get("Authorization") == ""
+	uid, access, refresh, err = s.newSessionWithUID(c.uid, userID)
+	c.uid = ""
+	return uid, access, refresh, guestCookie, err
 }
 
 func sessionJSON(uid, access, refresh string) J {

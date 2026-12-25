@@ -146,6 +146,11 @@ scenario() {
         spec_env+=(E2E_SHARE_MEMBER=bob E2E_SHARE_OTHER=carol) ;;
     upload-speed)
         spec_env+=(E2E_UPLOAD_BENCH=1) ;;
+    account-recovery)
+        # bob and carol are members of alice's organization with keys of their own (private),
+        # who recover by themselves; alice is its admin.
+        users="alice bob carol"; org=1
+        spec_env+=(E2E_RECOVERY_MEMBER=bob E2E_TOTP_MEMBER=carol) ;;
     locales-themes)
         # alice is the admin of an organization (its Users page is part of the walk).
         org=1 ;;

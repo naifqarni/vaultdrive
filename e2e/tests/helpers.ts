@@ -360,3 +360,53 @@ export const handleOrgSetup = async (page: Page, password: string) => {
         await page.getByText('Organization activated').waitFor({ timeout: 30_000 });
     });
 };
+
+// ---- An authenticator app: TOTP codes (RFC 6238: SHA-1, 30-second steps, 6 digits) ----
+
+const base32Decode = (s: string) => {
+    const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
+    let bits = '';
+    for (const ch of s.replace(/=+$/, '').toUpperCase().replace(/\s/g, '')) {
+        const v = alphabet.indexOf(ch);
+        if (v < 0) {
+            throw new Error(`not base32: ${ch}`);
+        }
+        bits += v.toString(2).padStart(5, '0');
+    }
+    const out: number[] = [];
+    for (let i = 0; i + 8 <= bits.length; i += 8) {
+        out.push(parseInt(bits.slice(i, i + 8), 2));
+    }
+    return Buffer.from(out);
+};
+
+export const totpAt = async (secret: string, step: number) => {
+    const { createHmac } = await import('node:crypto');
+    const counter = Buffer.alloc(8);
+    counter.writeBigUInt64BE(BigInt(step));
+    const mac = createHmac('sha1', base32Decode(secret)).update(counter).digest();
+    const offset = mac[mac.length - 1] & 0xf;
+    return ((mac.readUInt32BE(offset) & 0x7fffffff) % 1_000_000).toString().padStart(6, '0');
+};
+
+/**
+ * An authenticator app for one secret. The server takes each step's code once, so next() gives
+ * the code of the first step after the last one used, which the server accepts up to one step
+ * ahead of now, and waits when even that one is used.
+ */
+export const authenticator = (secret: string) => {
+    let lastStep = 0;
+    return {
+        next: async () => {
+            for (;;) {
+                const now = Math.floor(Date.now() / 1000 / 30);
+                const step = Math.max(now, lastStep + 1);
+                if (step <= now + 1 && (step === now || Date.now() / 1000 - now * 30 < 25)) {
+                    lastStep = step;
+                    return totpAt(secret, step);
+                }
+                await new Promise((r) => setTimeout(r, 1000));
+            }
+        },
+    };
+};

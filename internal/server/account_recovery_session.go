@@ -168,7 +168,7 @@ func (s *Server) consumeSessionRecovery(c *ctx) (J, error) {
 	if r == nil || r.state != recoveryStateInsecure || r.uid != c.uid {
 		return nil, errf(http.StatusUnprocessableEntity, codeNotAllowed, "This session cannot reset the password yet")
 	}
-	if err := s.resetPassword(c, req.UserKeys, req.KeySalt, req.Auth); err != nil {
+	if err := s.resetPassword(c, req.UserKeys, req.KeySalt, req.Auth, false); err != nil {
 		return nil, err
 	}
 	return J{}, nil
