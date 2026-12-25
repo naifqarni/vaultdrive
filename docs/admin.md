@@ -61,6 +61,19 @@ in as a user.
   is refused: an organization admin removes it first (or suspend it instead).
 - **Quota** sets the account's storage limit. The apps pick it up at their next event poll.
 
+**Calendars go with the account.** Deleting an account here, and an organization
+administrator deleting a member whose account the organization made (`DELETE
+/core/v4/members/{id}`, which closes the account), permanently deletes every calendar the
+account owns, as Proton does when an account is deleted: the calendars' keys are locked to
+the account's addresses, which go with it. That includes calendars the person shared with
+colleagues: the colleagues lose them, every event included, and their apps are told the
+calendar is gone. It cannot be undone. Before deleting someone whose calendars others still
+use, hand those over: the owner (or an administrator signed in as a managed member) exports
+the calendar from the Calendar app's settings as an .ics file, and a colleague imports it
+into a calendar of their own and shares that one. The person's memberships of colleagues'
+calendars only end; those calendars stay. Leaving the organization (an account that keeps
+existing), being disabled or being suspended deletes no calendar.
+
 Every action is written to the operator log with the operator who took it, and to the
 audit log (`audit_events`, actor `operator`), where the organization's admins see it.
 
@@ -484,6 +497,8 @@ What the provider can then do:
   administrator deletes the user, because encrypted files cannot be brought back after a
   mistaken delete. Deleting the member in Drive is what hands over their shared drives,
   detaches the organization's addresses or closes the account, and removes their links.
+  Closing the account also deletes the calendars it owns, those shared with colleagues
+  included ("Calendars go with the account", above): hand them over first.
 - **Rename a user**: a single sign-on account takes its display name from the provider.
 - People who were members before provisioning are listed, so the provider matches them by
   email address instead of failing to create them.
