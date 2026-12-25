@@ -362,7 +362,8 @@ test('5. a member with no recovery phrase who forgot the password is told it can
     // With no phrase, the one way left is a browser where she is still signed in (a signed-in
     // reset, after a grace period). She has none: the app says it cannot recover the account,
     // rather than sending a code that never comes.
-    await expect(page.getByText('Are you already signed in to Proton in a browser?')).toBeVisible({ timeout: 30_000 });
+    // The product name is the build's BRAND_NAME (FSS in CI, web/scripts/fss-parts.mjs; Proton unpatched).
+    await expect(page.getByText(/^Are you already signed in to .+ in a browser\?$/)).toBeVisible({ timeout: 30_000 });
     await page.getByRole('button', { name: 'No', exact: true }).click();
     await expect(page.getByText('Couldn’t recover your account')).toBeVisible({ timeout: 30_000 });
     await shot(page, '05-no-recovery-method');
