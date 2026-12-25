@@ -87,6 +87,8 @@ const vdApps = {
     'vd:Signup': ['account'],
     // The app switcher is in every app (web/apps).
     'vd:Apps': ['account', 'drive', 'calendar', 'docs'],
+    // Ledger's theme names, lockup and host chip are in every app (web/ledger).
+    'vd:Ledger': ['account', 'drive', 'calendar', 'docs'],
     'vd:Watermark': ['account', 'drive'],
 };
 const appsOf = (ctx) => vdApps[ctx] || ['drive'];
@@ -144,9 +146,18 @@ for (const app of apps) {
         if (ctx.startsWith('vd:')) {
             continue;
         }
+        // ttag keys a message by its text with each ${ expression } numbered (${0}, ${1}), so
+        // "Open ${ DRIVE_APP_NAME }" and Proton's "Open ${ applicationName }" are one key and a
+        // catalogue holding both fails the build (Duplicate msgid). Such a message is the app's own.
+        const ttagKey = (id) => {
+            let n = 0;
+            return id.replace(/\$\{[^}]*\}/g, () => `\${${n++}}`);
+        };
+        const taken = new Set(Object.keys(contexts[rebrand(ctx)] || {}).map(ttagKey));
         for (const [id, forms] of Object.entries(msgs)) {
             const key = rebrand(id);
-            if (!contexts[rebrand(ctx)]?.[key]) {
+            if (!contexts[rebrand(ctx)]?.[key] && !taken.has(ttagKey(key))) {
+                taken.add(ttagKey(key));
                 (contexts[rebrand(ctx)] ||= {})[key] = forms.map(rebrand);
                 fromUs++;
                 total++;

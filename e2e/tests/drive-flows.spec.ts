@@ -112,7 +112,7 @@ test('sign up', async ({ browser }) => {
         if (await confirm.waitFor({ timeout: 3_000 }).then(() => true, () => false)) {
             await confirm.fill(newPassword);
         }
-        await guest.getByRole('button', { name: 'Start using Proton Drive now' }).click();
+        await guest.getByRole('button', { name: /^(Start using Proton Drive now|Create account)$/ }).click();
 
         // No recovery phrase step: the first phrase is made after the post-quantum keys exist,
         // from the Account app (web/scripts/pqc-default.mjs). Display name: keep the suggested one.
