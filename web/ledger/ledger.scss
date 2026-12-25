@@ -172,6 +172,26 @@ pre,
 	outline-color: var(--focus);
 }
 
+// Keyboard focus: one ring, in the focus colour, on every button and link (WCAG 2.4.7). Proton's
+// toolbar and interactive resets set the outline to none, and the flat buttons here (New, the
+// account menu, the toolbar) drop Proton's halo, so many controls showed no focus at all. Only on
+// :focus-visible, so a click draws nothing. Left out: containers focused by script (tabindex -1),
+// the file rows' activator (its row draws the ring, ItemA11yActivator.scss), and Proton's
+// link-focus and interactive-pseudo elements (menu items, the mini calendar), which draw their own
+// inside their box.
+:where(button, a[href], summary, [role='button'], [role='link'], [role='tab'], [role='menuitem'], [role='option'], [role='switch'], [role='checkbox'], [role='radio']):not([tabindex='-1'], .item-a11y-activator, .link-focus, [class*='interactive-pseudo'], .dropdown-item-button, .dropdown-item-link, .minicalendar-day, .minicalendar-weeknumber):focus-visible {
+	outline: var(--focus-w, 2px) solid var(--focus);
+	outline-offset: 2px;
+}
+
+// Text fields draw focus on their box (Proton's .input wraps the real input): the border and one
+// more pixel in the focus colour, as Drive's search field does, instead of Proton's faint halo.
+.input:has(.input-element:focus-visible),
+.field:is(input, textarea, select):focus-visible {
+	border-color: var(--focus);
+	box-shadow: 0 0 0 calc(var(--focus-w, 2px) - 1px) var(--focus);
+}
+
 // A real value (host, hash, key, IP, ID): mono, left to right inside any text.
 .ledger-v {
 	font-family: var(--font-mono);

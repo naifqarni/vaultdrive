@@ -550,7 +550,7 @@ $vd-palette: background-norm background-strong background-weak border-norm borde
 	}
 
 	[data-testid='name-cell'] > span + span {
-		color: var(--vd-hint);
+		color: var(--vd-weak);
 		font-weight: 400;
 	}
 
@@ -566,17 +566,19 @@ $vd-palette: background-norm background-strong background-weak border-norm borde
 		border-width: 1.5px;
 	}
 
-	// Sharing: "Only you" and "Link" quiet, "Shared" in the text colour.
+	// Sharing: the words in the weak text (the hint is under 4.5:1 on the light sheet); the icon of
+	// "Only you" and "Link" quiet in the hint, of "Shared" in the weak text.
 	.vd-sharing {
 		display: inline-flex;
 		align-items: center;
 		gap: 8px;
 		min-inline-size: 0;
-		color: var(--vd-hint);
+		color: var(--vd-weak);
 
 		svg {
 			inline-size: 18px;
 			block-size: 18px;
+			color: var(--vd-hint);
 		}
 
 		&.is-shared {
@@ -705,7 +707,7 @@ $vd-palette: background-norm background-strong background-weak border-norm borde
 	}
 
 	.vd-ext {
-		color: var(--vd-hint);
+		color: var(--vd-weak);
 		font-weight: 400;
 	}
 
