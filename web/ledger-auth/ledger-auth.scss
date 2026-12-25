@@ -295,9 +295,12 @@ input[autocomplete='username'] {
 		border-block-start: 0;
 		background: var(--bg) !important;
 
-		// The lockup lives in the panel; the header keeps language and theme.
+		// The lockup lives in the panel; the header keeps language and theme. The link around the
+		// hidden lockup goes too, so it is not a nameless stop for the keyboard and screen readers.
 		header .ledger-lockup,
-		header .logo.with-wordmark {
+		header .logo.with-wordmark,
+		header a:has(.ledger-lockup),
+		header a:has(.logo.with-wordmark) {
 			visibility: hidden;
 		}
 

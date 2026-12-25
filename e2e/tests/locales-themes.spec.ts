@@ -37,7 +37,7 @@ import http from 'node:http';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { handleOnboarding, handleOrgSetup, row } from './helpers';
+import { handleOnboarding, handleOrgSetup, row, selectOnly } from './helpers';
 
 const username = process.env.E2E_USERNAME || '';
 const password = process.env.E2E_PASSWORD || '';
@@ -535,7 +535,8 @@ const walkDrive = async (cell: Cell, s: Session) => {
         await item.getByRole('button').last().tap();
         share = page.getByTestId('context-menu-share-link').or(page.getByTestId('context-menu-share'));
     } else {
-        await item.click();
+        // A plain click opens the row; its checkbox selects it (helpers.ts, selectOnly).
+        await selectOnly(item);
     }
     if (await tappable(cell, s, 'Drive folder', 'Share', share)) {
         await share.filter({ visible: true }).first().click();
@@ -658,7 +659,12 @@ const walkDocs = async (cell: Cell, s: Session) => {
     await page.goto(`${driveURL}/docs`);
     await expect(page.getByTestId('vd-docs-app')).toBeVisible({ timeout: 60_000 });
     await check(cell, s, 'Docs', 'Docs home');
-    await tappable(cell, s, 'Docs home', 'New document', page.getByTestId('vd-docs-new-document'));
+    // On a phone the quick-create buttons give way to New (web/office/drive/VdDocsApp.scss).
+    if (s.device === 'desktop') {
+        await tappable(cell, s, 'Docs home', 'New document', page.getByTestId('vd-docs-new-document'));
+    } else {
+        await tappable(cell, s, 'Docs home', 'New', page.getByTestId('vd-docs-new'));
+    }
     await reachable(cell, s, 'Docs home', 'app switcher', page.getByTestId('vd-app-switcher'));
 };
 

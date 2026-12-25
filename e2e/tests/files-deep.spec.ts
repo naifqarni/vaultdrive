@@ -420,6 +420,11 @@ test('details dialog', async () => {
     await page.reload();
     await selectOnly(exactRow(docName));
     await page.getByTestId('toolbar-details').click();
+    // On a wide window Details opens the panel beside the list (web/ledger/drive/VdDetailsPanel.tsx);
+    // its "All details" opens Proton's dialog.
+    const panel = page.getByTestId('vd-details-panel');
+    await expect(panel.getByText(docName, { exact: true })).toBeVisible();
+    await panel.getByTestId('vd-details-panel:all-details').click();
     const dialog = page.getByRole('dialog').filter({ hasText: 'Advanced details' });
     await expect(dialog).toBeVisible();
     await expect(dialog.getByText(docName, { exact: true })).toBeVisible();

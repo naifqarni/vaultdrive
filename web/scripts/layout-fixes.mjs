@@ -140,6 +140,20 @@ patch(
         LightTheme: themeType || PROTON_DEFAULT_THEME,`,
     'follow the device theme by default'
 );
+// The public link page set Proton's light Snow theme over that on every visit; it now keeps the
+// visitor's saved choice or the device's (the effect stays, it only deletes the stored password).
+patch(
+    'applications/drive/src/app/sections/publicPage/PublicPage.tsx',
+    `        deleteStoredUrlPassword();
+        setTheme(ThemeTypes.Snow);
+    }, [setTheme]);`,
+    `        deleteStoredUrlPassword();
+        // vaultdrive (web/scripts/layout-fixes.mjs): no fixed theme; the visitor's or the device's.
+        void setTheme;
+        void ThemeTypes;
+    }, [setTheme]);`,
+    'public link page follows the device theme'
+);
 
 // On a phone the sidebar (the navigation drawer) hid its logo row, and with it the app switcher:
 // in Calendar and the Account app a phone had no way to another app. The row shows at every

@@ -199,6 +199,9 @@ test('photos: preview', async () => {
 
 test('photos: favorite', async () => {
     const item = card(photos[1].name);
+    // The heart is in the card's top corner, which the sticky tag bar can cover when the grid is
+    // scrolled a little: bring the card to the middle first.
+    await item.evaluate((el) => el.scrollIntoView({ block: 'center' }));
     await item.hover();
     const heart = item.getByRole('button', { name: 'Mark as favorite' });
     await heart.click();

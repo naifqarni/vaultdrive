@@ -94,7 +94,11 @@ export const openFolder = async (page: Page, name: string) => {
     const item = row(page, name);
     await expect(item).toBeVisible();
     const before = page.url();
-    await item.dblclick();
+    // One click on the name opens (web/scripts/ledger-drive.mjs, section 7); the row's middle
+    // can be its sharing or action buttons. A double click's second click can land on a row of
+    // the folder it just opened.
+    const label = item.getByText(name, { exact: true }).first();
+    await ((await label.count()) ? label : item).click();
     // The address names the folder. (Waiting for the row to go is not enough: row() matches
     // any text in a row, so a child row's "Today" still matches a folder named "a".)
     await expect(page).not.toHaveURL(before);
@@ -197,6 +201,21 @@ export const handleOnboarding = async (page: Page, { keepNextcloudPrompt = false
         const text = (await modal.innerText().catch(() => '')).replace(/\s+/g, ' ').slice(0, 300);
         console.warn(`welcome dialog still shown after its last step on ${page.url()}: ${text}`);
         await page.reload();
+    });
+};
+
+/**
+ * Sign-up's last step asks for a recovery email or phone ("Set up a recovery method") now that it
+ * makes no recovery phrase (web/scripts/pqc-default.mjs): the flows put it off, as a person may,
+ * with "Maybe later" and the warning's "Confirm".
+ */
+export const skipRecoveryMethod = async (page: Page) => {
+    const step = page.getByRole('heading', { name: 'Set up a recovery method' });
+    await page.addLocatorHandler(step, async () => {
+        await page.getByRole('button', { name: 'Maybe later', exact: true }).click();
+        const warning = page.getByRole('dialog').filter({ hasText: 'Proceed without recovery method?' });
+        await warning.getByRole('button', { name: 'Confirm', exact: true }).click();
+        await step.waitFor({ state: 'hidden', timeout: 30_000 });
     });
 };
 
