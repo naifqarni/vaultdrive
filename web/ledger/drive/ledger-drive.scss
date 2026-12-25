@@ -122,14 +122,17 @@
 // ---- Page titles: every Drive page like My files ---------------------------------------------
 // Proton's pages put their name in a plain bold span (Trash, Shared, Shared with me; and our own
 // Activity and Shared drives); My files and Recent already use .vd-view-title.
-.toolbar-row .toolbar-row-titleArea > span.text-strong {
-	font: 600 var(--t-page, 24px/32px) var(--font-sans, inherit);
-	letter-spacing: -0.005em;
-	color: var(--text);
-}
+// On phones (below 680px, web/files-look/files-look-phone.scss) the top bar already names the page.
+@media (min-width: 680px) {
+	.toolbar-row .toolbar-row-titleArea > span.text-strong {
+		font: 600 var(--t-page, 24px/32px) var(--font-sans, inherit);
+		letter-spacing: -0.005em;
+		color: var(--text);
+	}
 
-:root:lang(ar) .toolbar-row .toolbar-row-titleArea > span.text-strong {
-	letter-spacing: 0;
+	:root:lang(ar) .toolbar-row .toolbar-row-titleArea > span.text-strong {
+		letter-spacing: 0;
+	}
 }
 
 // The page title carries no icon (Recent had a clock before it).
@@ -151,10 +154,12 @@
 
 	.banner-main::before {
 		content: '';
+		display: inline-block;
+		vertical-align: 1px;
+		margin-inline-end: var(--s-2, 8px);
 		flex: none;
 		inline-size: 8px;
 		block-size: 8px;
-		margin-block-start: 6px;
 		border-radius: var(--r-round, 999px);
 		background: var(--seal);
 	}

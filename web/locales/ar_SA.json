@@ -16813,8 +16813,8 @@
 "Nothing has been added here yet.": [
 "لم يُضَف أي شيء هنا بعد."
 ],
-"Encrypted on your device. A link carries its key, so share it like a password.": [
-"مشفّر على جهازك. يحمل الرابط مفتاحه، فشاركه كما تشارك كلمة مرور."
+"Encrypted on your device. Unless you add a password, the link carries its key, so share it like a password.": [
+"مشفّر على جهازك. ما لم تضف كلمة مرور، يحمل الرابط مفتاحه، فشاركه كما تشارك كلمة مرور."
 ]
 }
 },

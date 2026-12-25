@@ -212,7 +212,7 @@ patch(
     `<div className="ledger-share-foot flex items-center flex-nowrap gap-2 shrink-0">
                     <IcLockFilled className="shrink-0" />
                     <span data-dark={isDarkTheme ? 1 : 0}>{c('vd:LedgerDrive')
-                        .t\`Encrypted on your device. A link carries its key, so share it like a password.\`}</span>`,
+                        .t\`Encrypted on your device. Unless you add a password, the link carries its key, so share it like a password.\`}</span>`,
     'sharing dialog encryption line'
 );
 

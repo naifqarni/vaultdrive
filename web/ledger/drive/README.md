@@ -11,7 +11,7 @@ every test id stays.
 | Empty views | `DriveEmptyView` replaced (`DriveEmptyView.tsx`, same props): an ink-line sheet with the blue fold, or a quiet line icon for trash, links, photos and search. The empty folder says "This folder is empty" and that uploads are encrypted on this device first. | 2, 7 |
 | Page titles | Trash, Shared, Shared with me, Shared drives and Activity get the 24px page title of My files; "My Links" is called Shared, as in the sidebar; no icon before a title. | 4 |
 | Details dialog | A verified signature is one quiet seal-green line with a dot; a failed check keeps its red banner. | 8 |
-| Sharing dialog | One sheet instead of two floating cards; "Share" with the file name under it; the encryption line inside the dialog: "Encrypted on your device. A link carries its key, so share it like a password." | 7, 12 |
+| Sharing dialog | One sheet instead of two floating cards; "Share" with the file name under it; the encryption line inside the dialog: "Encrypted on your device. Unless you add a password, the link carries its key, so share it like a password." | 7, 12 |
 
 The server's default clock is 24-hour (`TimeFormat: 1` in `internal/server/account_settings.go`,
 decision 20); people can still choose 12-hour in their settings.
