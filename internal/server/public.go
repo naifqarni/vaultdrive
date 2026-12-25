@@ -137,7 +137,9 @@ func (s *Server) activeURLIn(q querier, id string) (*shareURL, error) {
 	// that removed them (deleteMember): linkHolderOff. A link someone made
 	// on a shared drive or a colleague's folder is their way of handing it
 	// out, as removeLeaverPublicLinks has it. And the organization of its
-	// volume must allow public links (org_links.go).
+	// volume must allow public links (org_links.go). ca.email=? ignores case:
+	// addresses.email is COLLATE NOCASE, and its unique index serves the
+	// lookup, which LOWER() on the column would not.
 	var state int
 	var off, creatorOff bool
 	var tenant string

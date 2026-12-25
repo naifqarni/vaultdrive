@@ -255,3 +255,31 @@ func TestSCIMDeactivationClosesLinks(t *testing.T) {
 	scim("DELETE", "/Users/"+carolID, nil)
 	open(false)
 }
+
+// A link whose creator address is written in another case than the
+// account's address still closes when its creator is disabled: addresses
+// compare without case (addresses.email is COLLATE NOCASE), as
+// removeLeaverPublicLinks compares them.
+func TestDisabledMemberLinkClosedWhateverTheCase(t *testing.T) {
+	alice, carol, _, st, _ := newAcme(t, server.Config{})
+	vol := alice.ok("POST", "/drive/organization/volumes", orgVolumeBody(alice, "Projects", 2000))["Volume"].(J)
+	driveShare := vol["Share"].(J)["ShareID"].(string)
+	joinDrive(alice, "alice@example.test", driveShare, carol, "carol@example.test", 22)
+	status, res := publicLinkAs(carol, driveShare, "carol@example.test")
+	if status != 200 {
+		t.Fatalf("public link: %d %v", status, res)
+	}
+	tok := res["ShareURL"].(J)["Token"].(string)
+	if _, err := st.SystemQ("test").Exec(`UPDATE share_urls SET creator_email='Carol@Example.TEST' WHERE token=?`, tok); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.SystemQ("test").Exec(`UPDATE addresses SET email='carol@EXAMPLE.test' WHERE email='carol@example.test'`); err != nil {
+		t.Fatal(err)
+	}
+	anon := alice.as("", "")
+	anon.ok("GET", "/drive/urls/"+tok+"/info", nil)
+	alice.ok("PUT", "/core/v4/members/m-carol/disable", nil)
+	if status, _ := anon.call("GET", "/drive/urls/"+tok+"/info", nil); status == 200 {
+		t.Fatal("a disabled member's link opens when its creator address differs in case")
+	}
+}
