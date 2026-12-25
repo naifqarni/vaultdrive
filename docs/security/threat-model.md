@@ -130,6 +130,7 @@ to weigh them.
 | A8. Stolen database or backup | Read data | All content and keys are ciphertext | TOTP secrets and IdP client secrets are in clear (gap G5); all metadata in section 3 is readable |
 | A9. Stolen block store bucket | Read data | Ciphertext only | None for content; sizes and object counts leak |
 | A10. Malicious identity provider | Sign in as members | IdP can open sessions but not unlock keys (device secrets, `auth_devices.go`) | IdP plus a careless admin approving a device is enough |
+| A11. Malicious Nextcloud server during migration | Attack vaultdrive's network | Relay follows no redirects and refuses private addresses unless allowed (`VAULTDRIVE_NEXTCLOUD_ALLOW_PRIVATE`); typed-in servers are reached through the shared outbound guard (`outbound.go`) | Plaintext of migrated files transits server memory |
 | A12. Denial of service | Exhaust resources | Per-address, per-session and per-tenant rate limits; field size limits (`limit_fields.go`); link count limit; SRP challenge cap | No body or write timeout on the HTTP server (`cmd/vaultdrive/main.go`); a proxy is needed |
 
 ## 5. Assumptions a buyer must accept or cover

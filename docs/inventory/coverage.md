@@ -42,7 +42,7 @@ Each client's route list is a `docs/inventory/<client>-api.txt` file. Routes are
 
 | Kind | Routes | Contract-tested | Refused on purpose |
 |---|---:|---:|---:|
-| Extensions on the client API (activity, favorites, SCIM, SSO, ...) | 144 | 143 (99%) | 1 |
+| Extensions on the client API (activity, favorites, SCIM, SSO, ...) | 154 | 153 (99%) | 1 |
 | Operator console API (admin port) | 58 | 58 (100%) | 0 |
 
 ## All routes
@@ -755,6 +755,16 @@ Routes the server implements that no client inventory lists.
 | `DELETE /drive/v2/favorites/{volumeID}/{linkID}` | yes | – |
 | `PUT /drive/v2/favorites/{volumeID}/{linkID}` | yes | – |
 | `GET /drive/v2/favorites` | yes | – |
+| `POST /drive/v2/migration/nextcloud/connect` | yes | – |
+| `POST /drive/v2/migration/nextcloud/disconnect` | yes | – |
+| `GET /drive/v2/migration/nextcloud/file` | yes | – |
+| `POST /drive/v2/migration/nextcloud/list` | yes | – |
+| `POST /drive/v2/migration/nextcloud/login/poll` | yes | – |
+| `POST /drive/v2/migration/nextcloud/login` | yes | – |
+| `POST /drive/v2/migration/nextcloud/server` | yes | – |
+| `POST /drive/v2/migration/nextcloud/shares` | yes | – |
+| `GET /drive/v2/migration/nextcloud` | yes | – |
+| `PUT /drive/v2/migration/nextcloud` | yes | – |
 | `GET /drive/v2/office/files` | yes | – |
 | `GET /drive/v2/office/ws` | yes | – |
 | `GET /drive/v2/organization/orphaned-shares` | yes | – |

@@ -11,5 +11,6 @@
   { "shard": "operator", "specs": "operator-console", "keycloak": true },
   { "shard": "firefox", "browser": "firefox", "specs": "drive-flows files-deep trash-links sharing calendar docs-flows arabic" },
   { "shard": "webkit", "browser": "webkit", "specs": "drive-flows files-deep trash-links sharing calendar docs-flows arabic" },
-  { "shard": "edge", "browser": "msedge", "specs": "drive-flows files-deep calendar" }
+  { "shard": "edge", "browser": "msedge", "specs": "drive-flows files-deep calendar" },
+  { "shard": "nextcloud", "specs": "nextcloud-migration", "nextcloud": true }
 ]

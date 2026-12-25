@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"fmt"
 	"net/netip"
+	"net/url"
 	"os"
 	"strconv"
 	"strings"
@@ -78,6 +79,11 @@ var configKeys = map[string]bool{
 	"VAULTDRIVE_SESSION_RATE_LIMIT":            true,
 	"VAULTDRIVE_MEMBER_ADDRESSES":              true,
 	"VAULTDRIVE_INVITED_USERS":                 true,
+	"VAULTDRIVE_NEXTCLOUD_URL":                 true,
+	"VAULTDRIVE_NEXTCLOUD_UPSTREAMS":           true,
+	"VAULTDRIVE_NEXTCLOUD_ALLOW_PRIVATE":       true,
+	"VAULTDRIVE_NEXTCLOUD_DEMO_LOGIN":          true,
+	"VAULTDRIVE_NEXTCLOUD_DEMO_PASSWORD":       true,
 	"VAULTDRIVE_LOG_FORMAT":                    true,
 	"VAULTDRIVE_ACCESS_LOG":                    true,
 	"VAULTDRIVE_METRICS_ADDR":                  true,
@@ -123,9 +129,9 @@ func configPath(args []string) string {
 // loadConfig reads a KEY=VALUE file and sets each variable that is not
 // already set in the environment.
 // retiredPrefixes name the settings of features that were taken out
-// (chat, licensing, moving from Nextcloud). A config file that
-// still sets them is accepted with a warning.
-var retiredPrefixes = []string{"VAULTDRIVE_CHAT_", "VAULTDRIVE_LICENSE_", "VAULTDRIVE_NEXTCLOUD_"}
+// (chat, licensing). A config file that still sets them is accepted
+// with a warning.
+var retiredPrefixes = []string{"VAULTDRIVE_CHAT_", "VAULTDRIVE_LICENSE_"}
 
 func retiredKey(key string) bool {
 	for _, p := range retiredPrefixes {
@@ -226,6 +232,26 @@ func graceConfig(d time.Duration) time.Duration {
 		return -1
 	}
 	return d
+}
+
+// parseUpstreams reads -nextcloud-upstreams: "host=URL,host=URL".
+func parseUpstreams(v string) (map[string]string, error) {
+	out := map[string]string{}
+	for _, pair := range strings.Split(v, ",") {
+		pair = strings.TrimSpace(pair)
+		if pair == "" {
+			continue
+		}
+		host, target, ok := strings.Cut(pair, "=")
+		host = strings.ToLower(strings.TrimSpace(host))
+		u, err := url.Parse(strings.TrimSpace(target))
+		if !ok || host == "" || strings.ContainsAny(host, "/:") || err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" ||
+			u.User != nil || u.RawQuery != "" || u.Fragment != "" || strings.Trim(u.Path, "/") != "" {
+			return nil, fmt.Errorf("-nextcloud-upstreams: want host=http://address, not %q", pair)
+		}
+		out[host] = strings.TrimRight(u.String(), "/")
+	}
+	return out, nil
 }
 
 // parseProxies reads a comma-separated list of networks or addresses.

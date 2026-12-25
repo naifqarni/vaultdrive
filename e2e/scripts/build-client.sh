@@ -58,6 +58,8 @@ node "$here/../web/scripts/activity.mjs" "$src"
 node "$here/../web/scripts/watermark.mjs" "$src"
 # The Shared drives page (web/scripts/shared-drives.mjs).
 node "$here/../web/scripts/shared-drives.mjs" "$src"
+# Moving from Nextcloud (web/scripts/nextcloud-migration.mjs).
+node "$here/../web/scripts/nextcloud-migration.mjs" "$src"
 # The Outside sharing page for organization admins (web/scripts/outside-sharing.mjs).
 node "$here/../web/scripts/outside-sharing.mjs" "$src"
 # The organization Overview page for organization admins (web/scripts/org-overview.mjs).

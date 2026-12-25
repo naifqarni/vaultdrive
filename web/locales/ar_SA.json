@@ -15953,6 +15953,39 @@
 ],
 "Encrypting": [
 "تشفير"
+],
+"Your old drive named a sign-in page on another site": [
+"صفحة تسجيل الدخول التي حددها التخزين القديم على موقع آخر"
+],
+"Your whole drive was shared: share folders one by one instead": [
+"كان التخزين بالكامل مشتركًا: شارك المجلدات واحدًا تلو الآخر بدلًا من ذلك"
+],
+"Already in your drive before the move: share it again by hand if you want": [
+"كان موجودًا في مساحتك قبل النقل: شاركه مرة أخرى يدويًا إن أردت"
+],
+"You chose not to share it again": [
+"اخترت عدم مشاركته مرة أخرى"
+],
+"Share these again?": [
+"هل تريد مشاركة هذه مرة أخرى؟"
+],
+"Your files are copied. In your old drive these were shared. Check the list: nothing is shared here until you say so.": [
+"تم نسخ ملفاتك. كانت هذه مشتركة في التخزين القديم. راجع القائمة: لن تتم مشاركة أي شيء هنا حتى توافق."
+],
+"a new public link, view only": [
+"رابط عام جديد، للعرض فقط"
+],
+"${ p.who } can edit": [
+"يمكن لـ ${ p.who } التعديل"
+],
+"${ p.who } can view": [
+"يمكن لـ ${ p.who } العرض"
+],
+"Share again": [
+"المشاركة مرة أخرى"
+],
+"Skip sharing": [
+"تخطي المشاركة"
 ]
 },
 "vd:OutsideSharing": {

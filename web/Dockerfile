@@ -45,6 +45,7 @@ COPY web/shared-drives web/shared-drives
 COPY web/org-sso web/org-sso
 COPY web/files-look web/files-look
 COPY web/apps web/apps
+COPY web/nextcloud web/nextcloud
 COPY web/office web/office
 COPY web/link-email-codes web/link-email-codes
 COPY web/outside-sharing web/outside-sharing
