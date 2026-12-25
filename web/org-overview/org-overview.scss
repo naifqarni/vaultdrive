@@ -1,0 +1,197 @@
+// The organization Overview in the Ledger look (web/ledger/README.md): the guided setup as a
+// numbered ledger column, hairline rows, ink for the current step's action, blue only for the
+// current step's marker, logical properties throughout.
+
+.vd-ov-h2 {
+	font: 600 var(--t-title) var(--font-sans);
+	color: var(--text);
+}
+
+.vd-ov-guide {
+	margin-block: var(--s-6) var(--s-8);
+	padding: var(--s-6);
+	border: var(--hair-w) solid var(--line);
+	border-radius: var(--r-surface);
+	background: var(--raised);
+
+	&[data-complete] {
+		margin-block-start: 0;
+	}
+}
+
+.vd-ov-guide-head {
+	display: flex;
+	align-items: flex-start;
+	justify-content: space-between;
+	gap: var(--s-4);
+	margin-block-end: var(--s-3);
+}
+
+.vd-ov-guide-lead {
+	margin: var(--s-1) 0 0;
+	font: var(--t-body) var(--font-sans);
+	color: var(--text-weak);
+	max-inline-size: 40rem;
+}
+
+.vd-ov-guide-count {
+	flex: 0 0 auto;
+	font: 500 var(--t-meta) var(--font-sans);
+	color: var(--text-weak);
+	font-variant-numeric: tabular-nums;
+	white-space: nowrap;
+}
+
+.vd-ov-stages {
+	list-style: none;
+	margin: 0;
+	padding: 0;
+}
+
+.vd-ov-stage {
+	position: relative;
+	display: grid;
+	grid-template-columns: 1.75rem minmax(0, 1fr);
+	gap: var(--s-4);
+	padding-block: var(--s-4);
+	border-block-start: var(--hair-w) solid var(--line);
+
+	&:first-child {
+		border-block-start: 0;
+	}
+}
+
+.vd-ov-stage-n {
+	display: inline-grid;
+	place-items: center;
+	inline-size: 1.75rem;
+	block-size: 1.75rem;
+	border-radius: var(--r-round);
+	border: var(--ctl-w) solid var(--line-strong);
+	background: var(--bg);
+	color: var(--text-weak);
+	font: 500 var(--t-meta) var(--font-sans);
+	font-variant-numeric: tabular-nums;
+
+	.vd-ov-stage[data-state='done'] & {
+		border-color: var(--ink);
+		background: var(--ink);
+		color: var(--text-on-ink);
+	}
+
+	.vd-ov-stage[aria-current='step'] & {
+		border-color: var(--signal);
+		border-width: 2px;
+		color: var(--signal-text);
+		font-weight: 600;
+	}
+
+	.vd-ov-stage[data-state='attention'] & {
+		border-color: var(--danger);
+		color: var(--danger);
+	}
+}
+
+.vd-ov-stage-row {
+	display: flex;
+	align-items: flex-start;
+	gap: var(--s-3);
+}
+
+.vd-ov-stage-title {
+	margin: 0;
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: var(--s-2);
+	font: 600 var(--t-section) var(--font-sans);
+	color: var(--text);
+	padding-block-start: 3px;
+
+	.vd-ov-stage[data-state='done']:not([aria-current='step']) & {
+		font-weight: 500;
+	}
+}
+
+.vd-ov-stage-detail {
+	margin-block-start: var(--s-1);
+	font: var(--t-meta) var(--font-sans);
+	color: var(--text-weak);
+	overflow-wrap: anywhere;
+}
+
+.vd-ov-tag {
+	font: 500 var(--t-label) var(--font-sans);
+	letter-spacing: var(--track-label);
+	color: var(--text-weak);
+	padding: 1px var(--s-2);
+	border: var(--hair-w) solid var(--line-strong);
+	border-radius: var(--r-control);
+}
+
+.vd-ov-subs {
+	list-style: none;
+	margin: var(--s-3) 0 0;
+	padding: 0;
+	border: var(--hair-w) solid var(--line);
+	border-radius: var(--r-surface);
+	background: var(--bg);
+}
+
+.vd-ov-sub {
+	display: flex;
+	align-items: flex-start;
+	gap: var(--s-3);
+	padding: var(--s-3) var(--s-4);
+	border-block-start: var(--hair-w) solid var(--line);
+
+	&:first-child {
+		border-block-start: 0;
+	}
+}
+
+.vd-ov-sub-title {
+	font: 500 var(--t-body) var(--font-sans);
+	color: var(--text);
+}
+
+.vd-ov-sub-detail {
+	font: var(--t-meta) var(--font-sans);
+	color: var(--text-weak);
+	overflow-wrap: anywhere;
+}
+
+// Phone: the action goes under its text instead of squeezing it.
+@media (max-width: 680px) {
+	.vd-ov-guide {
+		padding: var(--s-4);
+	}
+
+	.vd-ov-stage {
+		grid-template-columns: 1.75rem minmax(0, 1fr);
+		gap: var(--s-3);
+	}
+
+	.vd-ov-guide-head,
+	.vd-ov-stage-row,
+	.vd-ov-sub {
+		flex-wrap: wrap;
+	}
+
+	.vd-ov-guide-head > :first-child,
+	.vd-ov-stage-row > .flex-1 {
+		flex: 1 1 100%;
+	}
+
+	.vd-ov-sub {
+		padding: var(--s-3);
+
+		> .flex-1 {
+			flex: 1 1 calc(100% - 2rem);
+		}
+
+		> .button {
+			margin-inline-start: calc(1.25rem + var(--s-3));
+		}
+	}
+}

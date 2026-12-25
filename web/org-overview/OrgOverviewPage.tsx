@@ -27,28 +27,37 @@ import SettingsLink from '@proton/components/components/link/SettingsLink';
 import Meter from '@proton/components/components/progress/Meter';
 import SettingsParagraph from '@proton/components/containers/account/SettingsParagraph';
 import SettingsSectionWide from '@proton/components/containers/account/SettingsSectionWide';
+import useAuthentication from '@proton/components/hooks/useAuthentication';
+import { IcCheckmark } from '@proton/icons/icons/IcCheckmark';
 import { IcCheckmarkCircleFilled } from '@proton/icons/icons/IcCheckmarkCircleFilled';
 import { IcCircle } from '@proton/icons/icons/IcCircle';
 import { IcExclamationCircleFilled } from '@proton/icons/icons/IcExclamationCircleFilled';
 import { IcInfoCircle } from '@proton/icons/icons/IcInfoCircle';
 import useLoading from '@proton/hooks/useLoading';
-import type { APP_NAMES } from '@proton/shared/lib/constants';
+import { getAppHref } from '@proton/shared/lib/apps/helper';
+import { APPS, type APP_NAMES } from '@proton/shared/lib/constants';
 
 import {
     type Overview,
+    STAGE_PATHS,
     STEP_PATHS,
+    type Stage,
     type Step,
     type StepState,
     bytes,
     coverage,
-    ordered,
+    guide,
+    guideProgress,
     percent,
-    readiness,
-    steps,
     subscriptionState,
 } from './overview';
+import './org-overview.scss';
 
-const locale = () => (typeof document !== 'undefined' && document.documentElement.lang) || undefined;
+// The page's language, with Western digits in Arabic too (Ledger, decision 20).
+const locale = () => {
+    const lang = (typeof document !== 'undefined' && document.documentElement.lang) || undefined;
+    return lang && lang.startsWith('ar') ? `${lang}-u-nu-latn` : lang;
+};
 const num = (n: number) => new Intl.NumberFormat(locale()).format(n);
 
 // One figure in a card: a big number, what it is, and a line under it.
@@ -66,7 +75,7 @@ const Card = ({
     testId: string;
 }) => (
     <section
-        className="border border-weak rounded-xl p-4 bg-norm flex flex-column gap-2"
+        className="border border-weak rounded-lg p-4 bg-norm flex flex-column gap-2"
         aria-label={title}
         data-testid={testId}
     >
@@ -293,6 +302,75 @@ const stepText = (s: Step, o: Overview): { title: string; detail: string; action
     }
 };
 
+// The words of each stage of the guided setup: its title, where it stands, and its action.
+const stageText = (st: Stage, o: Overview): { title: string; detail: string; action?: string } => {
+    const done = st.state === 'done';
+    switch (st.id) {
+        case 'key':
+            return {
+                title: c('vd:OrgOverview').t`Create the organization key`,
+                detail: done
+                    ? c('vd:OrgOverview').t`Done. People can join, and you can help them recover their accounts.`
+                    : c('vd:OrgOverview')
+                          .t`Made in your browser with your password; the server keeps it only in locked form. Until it exists, nobody can join and accounts cannot be recovered.`,
+                action: done ? undefined : c('vd:OrgOverview').t`Set up`,
+            };
+        case 'security':
+            return {
+                title: c('vd:OrgOverview').t`Set sign-in security`,
+                detail: done
+                    ? o.SSO.Required
+                        ? c('vd:OrgOverview').t`Done. Everyone signs in through your identity provider.`
+                        : c('vd:OrgOverview').t`Done. Two-factor sign-in is required of everyone.`
+                    : c('vd:OrgOverview')
+                          .t`Require two-factor sign-in, so a stolen password is not enough, and connect your company sign-in if you have one.`,
+                action: done ? c('vd:OrgOverview').t`Review` : c('vd:OrgOverview').t`Open`,
+            };
+        case 'sharing': {
+            const policy = policyName(o.Sharing.Policy);
+            return {
+                title: c('vd:OrgOverview').t`Choose who people can share with`,
+                detail: done
+                    ? c('vd:OrgOverview').t`Done. Members may share with: ${policy}.`
+                    : c('vd:OrgOverview')
+                          .t`Members may share with guests and linked organizations, the default. Keep it, or limit it to what fits your organization.`,
+                action: done ? c('vd:OrgOverview').t`Change` : c('vd:OrgOverview').t`Choose`,
+            };
+        }
+        case 'watermark':
+            return {
+                title: c('vd:OrgOverview').t`Watermark`,
+                detail: done
+                    ? o.Policies?.Watermark.Locked
+                        ? c('vd:OrgOverview').t`On for every file, shares cannot turn it off.`
+                        : c('vd:OrgOverview').t`On for every file.`
+                    : c('vd:OrgOverview')
+                          .t`Stamp the viewer's name on previews, prints and image and PDF downloads in the apps. It deters and traces leaks; it cannot stop screenshots.`,
+                action: done ? c('vd:OrgOverview').t`Change` : c('vd:OrgOverview').t`Choose`,
+            };
+        case 'invite': {
+            const n = Math.max(0, o.Members.Active - 1) + o.Members.Invited;
+            return {
+                title: c('vd:OrgOverview').t`Invite people`,
+                detail: done
+                    ? c('vd:OrgOverview').ngettext(
+                          msgid`Done. ${n} person besides you has an account or an invitation.`,
+                          `Done. ${n} people besides you have an account or an invitation.`,
+                          n
+                      )
+                    : c('vd:OrgOverview').t`Add your team, by email invitation or with a first password.`,
+                action: done ? c('vd:OrgOverview').t`Manage users` : c('vd:OrgOverview').t`Add people`,
+            };
+        }
+        case 'migrate':
+            return {
+                title: c('vd:OrgOverview').t`Move from old cloud`,
+                detail: c('vd:OrgOverview').t`Bring files and folders over from your old cloud service, in Drive.`,
+                action: c('vd:OrgOverview').t`Open in Drive`,
+            };
+    }
+};
+
 // The two steps whose action is a reminder email to the accounts concerned.
 const REMINDERS: Partial<Record<Step['id'], string>> = {
     twoFactor: 'core/v4/organizations/2fa/remind',
@@ -306,6 +384,7 @@ const OrgOverviewPage = (_: { app: APP_NAMES }) => {
     const [failed, setFailed] = useState(false);
     const [reminding, withReminding] = useLoading();
     const [confirmModal, showConfirm] = useConfirmActionModal();
+    const authentication = useAuthentication();
 
     const load = async (signal?: AbortSignal) => {
         try {
@@ -348,8 +427,12 @@ const OrgOverviewPage = (_: { app: APP_NAMES }) => {
     }
 
     const o = overview;
-    const all = steps(o);
-    const { done, total } = readiness(all);
+    const stages = guide(o);
+    const progress = guideProgress(stages);
+    const complete = progress.done === progress.total;
+    const guideDoneText = num(progress.done);
+    const guideTotalText = num(progress.total);
+    const orgName = o.Name || c('vd:OrgOverview').t`your organization`;
     const twoFA = coverage(o.Members.Active, o.Security.WithoutTwoFactor);
     const recovery = coverage(o.Members.Active, o.Security.WithoutRecovery);
     const lang = locale();
@@ -360,8 +443,6 @@ const OrgOverviewPage = (_: { app: APP_NAMES }) => {
     const seatsMax = num(o.Seats.Max);
     const seatsLeft = num(Math.max(0, o.Seats.Max - o.Seats.Used));
     const invited = o.Members.Invited;
-    const doneText = num(done);
-    const totalText = num(total);
 
     const remind = (s: Step) => {
         const url = REMINDERS[s.id];
@@ -388,12 +469,125 @@ const OrgOverviewPage = (_: { app: APP_NAMES }) => {
         });
     };
 
+    // One sub-step of a stage (the sign-in and security checks): what it is, where it stands, and
+    // its action, a reminder email or a link to its page.
+    const subRow = (s: Step) => {
+        const t = stepText(s, o);
+        const path = STEP_PATHS[s.id];
+        const reminder = s.state !== 'done' && !!REMINDERS[s.id];
+        return (
+            <li key={s.id} className="vd-ov-sub" data-testid={`org-overview-step-${s.id}`} data-state={s.state}>
+                <StateIcon state={s.state} />
+                <div className="flex-1 min-w-0">
+                    <div className="vd-ov-sub-title">{t.title}</div>
+                    <div className="vd-ov-sub-detail">{t.detail}</div>
+                </div>
+                {reminder && (
+                    <Button size="small" shape="outline" className="shrink-0" loading={reminding} onClick={() => remind(s)}>
+                        {t.action}
+                    </Button>
+                )}
+                {!reminder && t.action && path && (
+                    <ButtonLike as={SettingsLink} path={path} size="small" shape="outline" className="shrink-0">
+                        {t.action}
+                    </ButtonLike>
+                )}
+            </li>
+        );
+    };
+
+    const guideBlock = (
+        <div className="vd-ov-guide" data-testid="org-overview-guide" data-complete={complete ? '' : undefined}>
+            <div className="vd-ov-guide-head">
+                <div className="min-w-0">
+                    <h2 className="vd-ov-h2 m-0">
+                        {complete
+                            ? c('vd:OrgOverview').t`Setup is complete`
+                            : c('vd:OrgOverview').t`Set up ${orgName}`}
+                    </h2>
+                    <p className="vd-ov-guide-lead">
+                        {complete
+                            ? c('vd:OrgOverview').t`Every required step is done. You can come back to any of them here.`
+                            : c('vd:OrgOverview')
+                                  .t`Work through these steps in order. Each one opens the page where it is done, and this list keeps your place.`}
+                    </p>
+                </div>
+                <span className="vd-ov-guide-count" data-testid="org-overview-readiness">
+                    {c('vd:OrgOverview').t`${guideDoneText} of ${guideTotalText} done`}
+                </span>
+            </div>
+            <Meter
+                className="mb-4"
+                value={percent(progress.done, progress.total)}
+                label={c('vd:OrgOverview').t`Setup progress`}
+                thin
+                optimum={100}
+                low={50}
+                high={99}
+            />
+            <ol className="vd-ov-stages" data-testid="org-overview-steps">
+                {stages.map((st, i) => {
+                    const t = stageText(st, o);
+                    const current = progress.current === st.id;
+                    const href =
+                        st.id === 'migrate' ? getAppHref(STAGE_PATHS.migrate, APPS.PROTONDRIVE, authentication.localID) : '';
+                    const showSubs = st.steps.length > 1 && (current || st.state === 'attention');
+                    return (
+                        <li
+                            key={st.id}
+                            className="vd-ov-stage"
+                            data-testid={`org-overview-stage-${st.id}`}
+                            data-state={st.state}
+                            aria-current={current ? 'step' : undefined}
+                        >
+                            <span className="vd-ov-stage-n" aria-hidden="true">
+                                {st.state === 'done' ? <IcCheckmark size={3} /> : i + 1}
+                            </span>
+                            <div className="vd-ov-stage-body">
+                                <div className="vd-ov-stage-row">
+                                    <div className="flex-1 min-w-0">
+                                        <h3 className="vd-ov-stage-title">
+                                            {t.title}
+                                            {st.optional && (
+                                                <span className="vd-ov-tag">{c('vd:OrgOverview').t`Optional`}</span>
+                                            )}
+                                        </h3>
+                                        <div className="vd-ov-stage-detail">{t.detail}</div>
+                                    </div>
+                                    {t.action && st.id === 'migrate' && (
+                                        <ButtonLike as="a" href={href} size="small" shape="outline" className="shrink-0">
+                                            {t.action}
+                                        </ButtonLike>
+                                    )}
+                                    {t.action && st.id !== 'migrate' && (
+                                        <ButtonLike
+                                            as={SettingsLink}
+                                            path={STAGE_PATHS[st.id]}
+                                            size="small"
+                                            color={current ? 'norm' : undefined}
+                                            shape={current ? undefined : 'outline'}
+                                            className="shrink-0"
+                                            data-testid={`org-overview-stage-${st.id}-go`}
+                                        >
+                                            {t.action}
+                                        </ButtonLike>
+                                    )}
+                                </div>
+                                {showSubs && <ul className="vd-ov-subs">{st.steps.map(subRow)}</ul>}
+                            </div>
+                        </li>
+                    );
+                })}
+            </ol>
+        </div>
+    );
+
     return (
         <>
             {confirmModal}
             <SettingsSectionWide>
                 <div className="flex flex-nowrap items-baseline gap-2 mb-2">
-                    <h2 className="text-bold text-xl m-0" data-testid="org-overview-name">
+                    <h2 className="vd-ov-h2 m-0" data-testid="org-overview-name">
                         {o.Name || c('vd:OrgOverview').t`Your organization`}
                     </h2>
                 </div>
@@ -401,6 +595,8 @@ const OrgOverviewPage = (_: { app: APP_NAMES }) => {
                     {c('vd:OrgOverview')
                         .t`How full your organization is, how well its accounts are protected, and what is left to set up. Files stay end-to-end encrypted: none of this reads them.`}
                 </SettingsParagraph>
+
+                {!complete && guideBlock}
 
                 <div
                     className="grid-auto-fill gap-4 mb-8"
@@ -461,10 +657,10 @@ const OrgOverviewPage = (_: { app: APP_NAMES }) => {
             {o.Subscription && (
                 <SettingsSectionWide>
                     <div className="flex flex-nowrap items-baseline justify-space-between gap-2 mb-2">
-                        <h2 className="text-bold text-xl m-0">{c('vd:OrgOverview').t`Subscription`}</h2>
+                        <h2 className="vd-ov-h2 m-0">{c('vd:OrgOverview').t`Subscription`}</h2>
                         <SubBadge o={o} />
                     </div>
-                    <ul className="unstyled m-0 border border-weak rounded-xl" data-testid="org-overview-subscription">
+                    <ul className="unstyled m-0 border border-weak rounded-lg" data-testid="org-overview-subscription">
                         <Row
                             first
                             testId="org-overview-subscription-plan"
@@ -501,81 +697,22 @@ const OrgOverviewPage = (_: { app: APP_NAMES }) => {
                             />
                         )}
                     </ul>
-                    <p className="color-weak text-sm mt-2 mb-0">
+                    <p className="color-weak text-sm mt-2 mb-8">
                         {c('vd:OrgOverview')
                             .t`To add seats or storage, or to renew, contact your provider: they manage your subscription.`}
                     </p>
                 </SettingsSectionWide>
             )}
 
-            <SettingsSectionWide>
-                <div className="flex flex-nowrap items-baseline justify-space-between gap-2 mb-2">
-                    <h2 className="text-bold text-xl m-0">{c('vd:OrgOverview').t`Setup`}</h2>
-                    <span className="color-weak text-tabular-nums" data-testid="org-overview-readiness">
-                        {c('vd:OrgOverview').t`${doneText} of ${totalText} done`}
-                    </span>
-                </div>
-                <Meter
-                    className="mb-4"
-                    value={percent(done, total)}
-                    label={c('vd:OrgOverview').t`Setup progress`}
-                    thin
-                    optimum={100}
-                    low={50}
-                    high={99}
-                />
-                <ul className="unstyled m-0 border border-weak rounded-xl" data-testid="org-overview-steps">
-                    {ordered(all).map((s, i) => {
-                        const t = stepText(s, o);
-                        const path = STEP_PATHS[s.id];
-                        const reminder = s.state !== 'done' && !!REMINDERS[s.id];
-                        return (
-                            <li
-                                key={s.id}
-                                className={`flex flex-nowrap items-start gap-3 p-4 ${i > 0 ? 'border-top border-weak' : ''}`}
-                                data-testid={`org-overview-step-${s.id}`}
-                                data-state={s.state}
-                            >
-                                <StateIcon state={s.state} />
-                                <div className="flex-1 min-w-0">
-                                    <div className="text-semibold">{t.title}</div>
-                                    <div className="color-weak text-sm text-break">{t.detail}</div>
-                                </div>
-                                {reminder && (
-                                    <Button
-                                        size="small"
-                                        shape="outline"
-                                        className="shrink-0"
-                                        loading={reminding}
-                                        onClick={() => remind(s)}
-                                    >
-                                        {t.action}
-                                    </Button>
-                                )}
-                                {!reminder && t.action && path && (
-                                    <ButtonLike
-                                        as={SettingsLink}
-                                        path={path}
-                                        size="small"
-                                        shape="outline"
-                                        className="shrink-0"
-                                    >
-                                        {t.action}
-                                    </ButtonLike>
-                                )}
-                            </li>
-                        );
-                    })}
-                </ul>
-            </SettingsSectionWide>
+            {complete && <SettingsSectionWide>{guideBlock}</SettingsSectionWide>}
 
             <SettingsSectionWide>
-                <h2 className="text-bold text-xl mb-2">{c('vd:OrgOverview').t`Policies`}</h2>
+                <h2 className="vd-ov-h2 mb-2">{c('vd:OrgOverview').t`Policies`}</h2>
                 <SettingsParagraph>
                     {c('vd:OrgOverview')
                         .t`What your organization enforces on everyone in it. Only its administrators can change these.`}
                 </SettingsParagraph>
-                <ul className="unstyled m-0 border border-weak rounded-xl" data-testid="org-overview-policies">
+                <ul className="unstyled m-0 border border-weak rounded-lg" data-testid="org-overview-policies">
                     <Row
                         first
                         testId="org-overview-policy-2fa"
@@ -625,7 +762,7 @@ const OrgOverviewPage = (_: { app: APP_NAMES }) => {
             </SettingsSectionWide>
 
             <SettingsSectionWide>
-                <h2 className="text-bold text-xl mb-4">{c('vd:OrgOverview').t`At a glance`}</h2>
+                <h2 className="vd-ov-h2 mb-4">{c('vd:OrgOverview').t`At a glance`}</h2>
                 <dl
                     className="grid-auto-fill gap-4 m-0"
                     style={{ '--min-grid-template-column-size': '11rem' } as CSSProperties}

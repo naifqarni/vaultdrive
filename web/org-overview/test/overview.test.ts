@@ -126,3 +126,48 @@ test('the subscription state: no license is active, an ending one is flagged a m
     assert.equal(subscriptionState({ ...lic, State: 'grace', DaysLeft: 10 }), 'grace');
     assert.equal(subscriptionState({ ...lic, State: 'read_only', DaysLeft: 0 }), 'read_only');
 });
+
+test('the guided setup: key, security, sharing, watermark, people, then the optional move', async () => {
+    const { guide, guideProgress } = await import('../overview.ts');
+    const o = fresh();
+    const g = guide(o);
+    assert.deepEqual(
+        g.map((s) => [s.id, s.state]),
+        [
+            ['key', 'done'],
+            ['security', 'attention'],
+            ['sharing', 'todo'],
+            ['watermark', 'optional'],
+            ['invite', 'done'],
+            ['migrate', 'optional'],
+        ]
+    );
+    assert.deepEqual(
+        g.find((s) => s.id === 'security')!.steps.map((s) => s.id),
+        ['require2fa', 'twoFactor', 'recovery', 'sso', 'domain']
+    );
+    assert.deepEqual(guideProgress(g), { done: 2, total: 4, current: 'security' });
+});
+
+test('the guided setup of a brand new organization starts at its key and has nobody invited', async () => {
+    const { guide, guideProgress } = await import('../overview.ts');
+    const o = { ...fresh(), KeyReady: false, Members: { Active: 1, Admins: 1, Invited: 0, Suspended: 0 } };
+    const g = guide(o);
+    assert.equal(g[0].state, 'attention');
+    assert.equal(g.find((s) => s.id === 'invite')!.state, 'todo');
+    assert.equal(guideProgress(g).current, 'key');
+});
+
+test('security waiting only on the operator counts as done; a watermark that is on is done', async () => {
+    const { guide, guideProgress } = await import('../overview.ts');
+    const o: Overview = {
+        ...fresh(),
+        Security: { TwoFactorRequired: 2, WithoutTwoFactor: 0, WithoutRecovery: 0 },
+        Sharing: { Policy: 2, Guests: 0, LinkedOrganizations: 0, PendingLinks: 0 },
+        Policies: { Watermark: { Enabled: true, Locked: false } },
+    };
+    const g = guide(o);
+    assert.equal(g.find((s) => s.id === 'security')!.state, 'done');
+    assert.equal(g.find((s) => s.id === 'watermark')!.state, 'done');
+    assert.deepEqual(guideProgress(g), { done: 4, total: 4, current: null });
+});

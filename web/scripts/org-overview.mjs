@@ -33,6 +33,7 @@ const here = dirname(fileURLToPath(import.meta.url));
 // Next to the router: @proton/organization only lets in the paths its package.json exports.
 copyFileSync(join(here, '../org-overview/OrgOverviewPage.tsx'), join(dir, 'OrgOverviewPage.tsx'));
 copyFileSync(join(here, '../org-overview/overview.ts'), join(dir, 'overview.ts'));
+copyFileSync(join(here, '../org-overview/org-overview.scss'), join(dir, 'org-overview.scss'));
 
 let applied = 0;
 const patch = (file, from, to) => {

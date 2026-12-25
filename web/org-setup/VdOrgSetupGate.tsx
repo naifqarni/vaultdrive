@@ -24,6 +24,7 @@ import { unlockPasswordChanges } from '@proton/shared/lib/api/user';
 import type { APP_NAMES } from '@proton/shared/lib/constants';
 
 import SetupOrganizationModal from './SetupOrganizationModal';
+import VdOrgSetupSteps from './VdOrgSetupSteps';
 import { needsOrgSetup } from './vdOrgSetup';
 
 const VdOrgSetupGate = ({ app }: { app: APP_NAMES }) => {
@@ -69,18 +70,23 @@ const VdOrgSetupGate = ({ app }: { app: APP_NAMES }) => {
                     open
                     disableCloseOnEscape
                     disableCloseWhenClickOutside
+                    className="vd-setup-prompt"
                     data-testid="vd-org-setup"
                     title={c('vd:OrgSetup').t`Finish setting up ${name}`}
                     buttons={[
                         <Button color="norm" loading={loading} onClick={handleSetup} data-testid="vd-org-setup:start">
-                            {c('vd:OrgSetup').t`Set up the organization`}
+                            {c('vd:OrgSetup').t`Create the organization key`}
                         </Button>,
                     ]}
                 >
                     <p className="mt-0">{c('vd:OrgSetup').t`You are the administrator of ${name}.`}</p>
                     <p className="mb-0">
                         {c('vd:OrgSetup')
-                            .t`Before your team can join, create the organization's encryption key. It is made in your browser with your password, and takes a few seconds.`}
+                            .t`Setup takes six steps. The first comes before anything else: the organization's encryption key. It is made in your browser with your password, the server keeps it only in locked form, and it takes a few seconds.`}
+                    </p>
+                    <VdOrgSetupSteps />
+                    <p className="mb-0 color-weak text-sm">
+                        {c('vd:OrgSetup').t`The other steps wait for you on the organization's Overview page.`}
                     </p>
                 </Prompt>
             )}

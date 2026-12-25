@@ -160,3 +160,70 @@ export const bytes = (n: number, locale?: string): string => {
     const digits = u === 0 || v >= 100 ? 0 : 1;
     return `${new Intl.NumberFormat(locale, { maximumFractionDigits: digits }).format(v)} ${UNITS[u]}`;
 };
+
+// The guided setup: the steps above grouped into the order an administrator works through them,
+// with the two that steps() leaves out (the watermark, inviting people) and the optional move
+// from an old cloud. The page shows one numbered stage after another and marks the first one
+// not done as the current one.
+export type StageID = 'key' | 'security' | 'sharing' | 'watermark' | 'invite' | 'migrate';
+// optional: the administrator may skip it; it is not counted in the progress.
+export type StageState = StepState | 'optional';
+export type Stage = { id: StageID; state: StageState; optional: boolean; steps: Step[] };
+
+export const STAGE_PATHS: Record<StageID, string> = {
+    key: '/multi-user-support',
+    security: '/authentication-security',
+    sharing: '/outside-sharing',
+    watermark: '/watermark',
+    invite: '/users-addresses',
+    // Drive's page, not a settings page (the page links to it in Drive).
+    migrate: '/migrate-nextcloud',
+};
+
+// A stage made of several steps: attention wins, then anything left to do; steps only the
+// operator can start do not hold it back.
+const merged = (list: Step[]): StepState => {
+    if (list.some((s) => s.state === 'attention')) {
+        return 'attention';
+    }
+    if (list.some((s) => s.state === 'todo')) {
+        return 'todo';
+    }
+    return list.some((s) => s.state === 'done') || list.length === 0 ? 'done' : 'operator';
+};
+
+export const guide = (o: Overview): Stage[] => {
+    const all = steps(o);
+    const pick = (...ids: StepID[]) => ids.flatMap((id) => all.filter((s) => s.id === id));
+    const key = pick('key');
+    const security = pick('require2fa', 'twoFactor', 'recovery', 'sso', 'scim', 'domain');
+    const sharing = pick('sharing');
+    const securityState = merged(security);
+    return [
+        { id: 'key', state: key[0].state, optional: false, steps: key },
+        // Only the operator's steps left (a domain, single sign-on) counts as done here: the
+        // administrator has nothing to do, and the rows say whom to ask.
+        { id: 'security', state: securityState === 'operator' ? 'done' : securityState, optional: false, steps: security },
+        { id: 'sharing', state: sharing[0].state, optional: false, steps: sharing },
+        { id: 'watermark', state: o.Policies?.Watermark.Enabled ? 'done' : 'optional', optional: true, steps: [] },
+        {
+            id: 'invite',
+            state: o.Members.Active > 1 || o.Members.Invited > 0 ? 'done' : 'todo',
+            optional: false,
+            steps: [],
+        },
+        { id: 'migrate', state: 'optional', optional: true, steps: [] },
+    ];
+};
+
+// Progress over the stages that are not optional, and the stage to show as the current one:
+// the first required one not done, else the first optional one not done, else none.
+export const guideProgress = (stages: Stage[]): { done: number; total: number; current: StageID | null } => {
+    const required = stages.filter((s) => !s.optional);
+    const next = required.find((s) => s.state !== 'done') || stages.find((s) => s.state !== 'done' && s.id !== 'migrate');
+    return {
+        done: required.filter((s) => s.state === 'done').length,
+        total: required.length,
+        current: next ? next.id : null,
+    };
+};

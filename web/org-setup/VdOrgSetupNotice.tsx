@@ -20,6 +20,7 @@ import useAuthentication from '@proton/components/hooks/useAuthentication';
 import { getAppHref } from '@proton/shared/lib/apps/helper';
 import { APPS } from '@proton/shared/lib/constants';
 
+import VdOrgSetupSteps from './VdOrgSetupSteps';
 import { needsOrgSetup } from './vdOrgSetup';
 
 const LATER = 'vd-org-setup-later';
@@ -48,6 +49,7 @@ const VdOrgSetupNotice = () => {
             open
             disableCloseOnEscape
             disableCloseWhenClickOutside
+            className="vd-setup-prompt"
             data-testid="vd-org-setup-notice"
             title={c('vd:OrgSetup').t`Finish setting up ${name}`}
             buttons={[
@@ -70,8 +72,9 @@ const VdOrgSetupNotice = () => {
             <p className="mt-0">{c('vd:OrgSetup').t`You are the administrator of ${name}.`}</p>
             <p className="mb-0">
                 {c('vd:OrgSetup')
-                    .t`Before your team can join, create the organization's encryption key in your account settings. It takes a few seconds.`}
+                    .t`Before your team can join, create the organization's encryption key in your account settings. It takes a few seconds, and the rest of the setup follows there.`}
             </p>
+            <VdOrgSetupSteps />
         </Prompt>
     );
 };

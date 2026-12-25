@@ -56,6 +56,8 @@ const org = join(root, 'packages/organization');
 if (existsSync(join(org, 'SetupOrganizationModal.tsx'))) {
     copyFileSync(join(src, 'VdOrgSetupGate.tsx'), join(org, 'VdOrgSetupGate.tsx'));
     copyFileSync(join(src, 'vdOrgSetup.ts'), join(org, 'vdOrgSetup.ts'));
+    copyFileSync(join(src, 'VdOrgSetupSteps.tsx'), join(org, 'VdOrgSetupSteps.tsx'));
+    copyFileSync(join(src, 'vd-org-setup.scss'), join(org, 'vd-org-setup.scss'));
     exportFrom('packages/organization/package.json', { './VdOrgSetupGate': './VdOrgSetupGate.tsx' });
     patch(
         'applications/account/src/app/private-app/MainContainer.tsx',
@@ -87,6 +89,8 @@ const comp = join(root, 'packages/components/containers/vdOrgSetup');
 mkdirSync(comp, { recursive: true });
 copyFileSync(join(src, 'VdOrgSetupNotice.tsx'), join(comp, 'VdOrgSetupNotice.tsx'));
 copyFileSync(join(src, 'vdOrgSetup.ts'), join(comp, 'vdOrgSetup.ts'));
+copyFileSync(join(src, 'VdOrgSetupSteps.tsx'), join(comp, 'VdOrgSetupSteps.tsx'));
+copyFileSync(join(src, 'vd-org-setup.scss'), join(comp, 'vd-org-setup.scss'));
 exportFrom('packages/components/package.json', {
     './containers/vdOrgSetup/VdOrgSetupNotice': './containers/vdOrgSetup/VdOrgSetupNotice.tsx',
 });
