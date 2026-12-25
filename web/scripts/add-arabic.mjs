@@ -95,7 +95,9 @@ const vdApps = {
     // Drive's words, and the storage meter ("of ... used") at the foot of every app's sidebar.
     'vd:Files': ['account', 'drive', 'calendar'],
 };
-const appsOf = (ctx) => vdApps[ctx] || ['drive'];
+// A context with a qualifier ("vd:OrgOverview storage", for a message that needs its own
+// context) is shown where its base context is.
+const appsOf = (ctx) => vdApps[ctx] || vdApps[ctx.split(' ')[0]] || ['drive'];
 
 for (const app of apps) {
     const dir = join(root, 'applications', app, 'locales');
