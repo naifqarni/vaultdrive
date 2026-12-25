@@ -1,7 +1,8 @@
 # Security and compliance pack
 
 The documents government and enterprise buyers ask for, written from the code
-on `main` at `74b21e9` (December 2026), not from plans. Where the code and
+of branch `sec/w2-docs` (December 2026: `main` at `954bf14` plus the security
+fixes merged on that branch), not from plans. Where the code and
 an older document disagree, these pages follow the code.
 
 | Document | What it answers |
@@ -24,38 +25,39 @@ elsewhere, so the list can be read as the beta backlog.
 
 | ID | Gap | Severity | Evidence | Covered by |
 |---|---|---|---|---|
-| G1 | **Tenant isolation is enforced only per handler.** `tenant_id` exists on `users` and `volumes` only; no data-layer scope, no Postgres row-level security, no per-tenant block prefix or bucket. | High | `docs/architecture.md` §3a; `internal/store/migrations/0008_tenants.sql` | Tenant isolation work |
-| G2 | **No key transparency.** The server hands out the public keys users encrypt shares to and can substitute its own. `/kt/v1/*` is refused. | High | `internal/server/account_extras.go`, `docs/inventory/refused.txt` | Nobody yet |
-| G3 | **Web-app code integrity depends on the operator.** The JavaScript that holds the keys is served by the same host that stores the ciphertext; no published hashes, pinning or signed builds to check against. | High (inherent to web E2EE; needs a documented mitigation) | `deploy/Caddyfile`, `web/build.sh` | Nobody yet |
-| G4 | **"Require two-factor" is not enforced by the server.** It is stored and shown to the apps, which prompt; sign-in without 2FA still succeeds. | High | `internal/server/org_admin.go` (`setRequire2FA`), `org_members.go`, `docs/self-hosting.md` | Enterprise admin controls (check) |
-| G5 | **Server-side secrets in clear, in the database, never rotated.** TOTP secrets, IdP client secrets, and the HMAC keys for storage URLs, sessions, relays and the admin cookie (`st.Secret`). No KMS or key-file option. | Medium | `account_2fa.go`, `idp_oidc_signin.go`, `server.go` | Nobody yet |
-| G6 | **Audit log is not evidence-grade.** Written after the change outside its transaction (a crash can lose a row), not tamper-evident, no export or SIEM streaming, ordinary downloads not audited (only watermarked ones). | Medium | `internal/server/audit.go` | Log retention work (partly) |
-| G7 | **Deleting an organization member leaves their files** in the store until removed by hand; no hand-over of a leaver's files to the organization. | Medium | `org_members.go` (`deleteMember`), `docs/self-hosting.md` | Enterprise admin controls (check) |
-| G8 | **Retention gaps.** No automatic trash purge; revisions kept forever; sync event logs never trimmed; expired session rows and pre-upgrade database copies never cleaned up; audit retention is server-wide, not per organization. | Medium | `audit_retention.go`, `extras.go`, `gc.go` | Log retention work (partly) |
+| G1 | **Tenant isolation is partly at the data layer.** `tenant_id` exists on `users` and `volumes` only. The database driver refuses any statement on a Drive, Calendar or contacts table that carries no organization scope (`store.ScopedTables`); on Postgres the Drive tables also have row-level security, but Calendar and contacts tables have the scope check only (no RLS), and SQLite has no RLS at all. Accounts, keys, sessions, organization, audit and mail tables are outside the guard and rely on per-handler checks. No per-tenant block prefix or bucket. | Medium | `internal/store/scope.go`, `guard.go`, `rls.go`; `docs/architecture.md` §3a; `docs/isolation.md` | Owner's choice to stop at Drive, Calendar and contacts for now |
+| G2 | **Key transparency is built but off by default and not yet independently monitored.** Signed key lists, epochs with Merkle proofs and epoch certificates in public CT logs exist (`signed_key_lists.go`, `kt_epochs.go`, `kt_certs.go`); the web apps verify only when a KT domain is configured, and by default only log failures (`VAULTDRIVE_KT_CLIENTS=log`) without warning the user. No independent monitor follows the epochs yet. A web client served by the same server can be served without KT (G3). | Medium | `docs/key-transparency.md` | Next phase: `kt-monitor` |
+| G3 | **Web-app code integrity depends on the operator.** The JavaScript that holds the keys is served by the same host that stores the ciphertext. Release images (server and web apps) are signed with cosign and carry SLSA provenance and an SBOM, so a deployer can check the image they run; nothing in the browser checks the page itself, and the web build is not yet byte-for-byte reproducible. | High (inherent to web E2EE; needs a documented mitigation) | `deploy/Caddyfile`, `web/build.sh`, `.github/workflows/release.yml`, `docs/releasing.md` | Nobody yet (browser side) |
+| G4 | ~~"Require two-factor" is not enforced.~~ **Closed.** After a grace period (14 days by default, at most 90) a covered member without a second factor gets an enroll-only session, or with `TwoFactorLockout` is locked out; worked out on every request. Remaining limit: members who sign in through the organization's identity provider are not covered (the IdP must require MFA). | Closed | `internal/server/org_2fa_enforce.go` | |
+| G5 | **Server-side secrets in clear, in the database, never rotated.** TOTP secrets (users' and operators'), IdP client secrets, and the HMAC keys for storage URLs, sessions and relays (`st.Secret`). No KMS or key-file option for them. (The audit signing key is the exception: a file outside the database, `audit-signing.key`.) | Medium | `account_2fa.go`, `idp_oidc_signin.go`, `server.go`, `internal/store/store.go` | Nobody yet |
+| G6 | **Audit log: tamper-evident, but still written outside the change's transaction.** Each organization's log is a SHA-256 hash chain whose head the server signs with an Ed25519 key kept outside the database, with an external witness file; `vaultdrive audit verify` and the integrity routes check it; admins export it as CSV or signed-chain JSONL. Remaining: most rows are written after the change, outside its transaction (a crash can lose a row); no SIEM streaming (export is a download); ordinary downloads are not audited (only watermarked ones). | Low | `internal/server/audit.go`, `audit_chain.go`, `audit_sign.go`, `audit_verify.go`, `org_events.go`; `docs/audit-integrity.md` | |
+| G7 | **Deleting an organization member leaves their files** in the store until removed by hand. Share management is handed over (owner succession), not the leaver's personal files. | Medium | `org_members.go` (`deleteMember`), `org_share_succession.go`, `docs/share-succession.md` | |
+| G8 | **Retention gaps.** No automatic trash purge; revisions kept forever (`MaxRevisionCount: 0`); pre-upgrade database copies never cleaned up. (Sync event logs now keep 90 days, expired sessions are ended, and audit retention can be set per organization, `retention.go`.) | Low | `retention.go`, `extras.go`, `gc.go`, `docs/retention.md` | |
 | G9 | **The main web apps have no script-src CSP and no Cross-Origin-Opener-Policy.** Every Caddyfile now sends HSTS (one year, the host only), `nosniff`, `strict-origin-when-cross-origin` and `frame-ancestors` limited to the apps' own hosts (`app_headers`); a script policy needs nonces or hashes for Proton's inline scripts. | Low | `web/Caddyfile`, `deploy/Caddyfile`, `deploy/proxy/Caddyfile` (`app_headers`) | Nobody yet |
-| G10 | **No export of an organization's or a user's metadata** (audit rows, sharing, sessions) for data-subject requests or exit. | Low | | Nobody yet |
-| G11 | **Cryptography assurance.** Folder and file keys are classical (X25519) even for post-quantum accounts; post-quantum is off by default (PR 151 on hold); no FIPS 140-validated module; not checked against the NCA National Cryptographic Standards. | Medium | `docs/crypto.md` §10, PR 151 | PR 151 (on hold) |
-| G12 | **Operator access is one shared token** with no MFA, no personal identity (audit rows say `operator.*` but not who), no roles. | High | `internal/server/operator_panel.go` | Org admin console redesign / enterprise admin controls (check) |
-| G13 | HTTP server has no body or write timeout; a proxy must provide them. | Low | `cmd/vaultdrive/main.go` | Nobody yet |
-| G14 | **Supply chain and testing.** No `govulncheck`, dependency or image scanning, no SBOM, no signed images, no third-party penetration test. | Medium | `.github/workflows/` | Second security audit (pentest part only) |
+| G10 | **No self-service export of a user's metadata** (sharing, sessions, their audit rows) for data-subject requests. Organization admins can export their audit log, and the operator can export a whole organization (rows and encrypted blocks, `operator_org_offboard.go`). | Low | | Nobody yet |
+| G11 | **Cryptography assurance.** The web apps make post-quantum keys for accounts and for share, folder and file keys (profile `standard` by default, `cnsa` optional), but Proton's native apps still make classical (v4) node keys and the `standard` profile accepts them; data made before an account's upgrade stays under classical keys. No FIPS 140-validated module; not checked against the NCA National Cryptographic Standards. | Medium | `docs/crypto.md` §10, `docs/crypto-cnsa.md`, `crypto_profile.go` | |
+| G12 | **Operator access: personal accounts, but no roles.** Each operator has a named account with password and TOTP (or a personal API token), and every action goes to a hash-chained, append-only operator log under that name; the old shared token only bootstraps the first account. Remaining: every operator has full rights (no roles or least privilege). | Medium | `internal/server/operator_accounts.go`, `operator_signin.go`, `operator_audit.go` | |
+| G13 | HTTP server has no body read or write timeout (`ReadHeaderTimeout` and `IdleTimeout` only); a proxy must provide them. | Low | `cmd/vaultdrive/main.go` | Nobody yet |
+| G14 | **Supply chain and testing.** `govulncheck`, Grype source and image scans, npm audit and SHA-pinned actions run on every PR and daily (`security.yml`); Dependabot (`dependabot.yml`); release binaries and server image are built twice and compared, then cosign-signed with SLSA provenance and SBOMs; the web apps image is signed too but not yet reproducible (`release.yml`). Remaining: no third-party penetration test; no SAST beyond `golangci-lint` (staticcheck and others). | Medium | `.github/workflows/security.yml`, `release.yml`, `.github/dependabot.yml`, `docs/releasing.md` | Second security audit (pentest part only) |
 | G15 | **Vendor paperwork.** No licence file, no `SECURITY.md` or disclosure policy, no incident response plan, no ISMS policies. | High for procurement | repository root | Nobody yet |
-| G16 | Backups are not encrypted by vaultdrive; `backup` covers SQLite and local blocks only. | Low | `cmd/vaultdrive/backup.go` | Backups and restore test work |
+| G16 | Backups are not encrypted by vaultdrive. `vaultdrive backup` covers every backend (SQLite or Postgres, disk or S3) and restores across them; the audit signing key is kept out of backups on purpose. | Low | `internal/backup`, `docs/backup-restore.md` | |
 | G17 | **Some state is memory-only** (SRP challenges, failure counters, Docs and office relay rooms), so high availability across nodes is partial. | Medium | `docs/system-map.md`, `docs/office-relay.md` | Nobody yet |
 | G18 | No data classification labels on files or folders. | Low | | Nobody yet |
 
-Security fixes already in review and not counted as done here: PR 163 (SSO
-redirect host, SSO-required bypasses, Nextcloud email lookup, private-address
-guard) and PR 165 (organization suspension via SSO and SCIM, reshare policy,
-office relay limits).
+PR 163 (SSO redirect host, SSO-required bypasses, private-address guard) and
+PR 165 (organization suspension via SSO and SCIM, reshare policy, office relay
+limits) are merged (in #237) and counted above. Chat and the Nextcloud
+migration were taken out of the product in December 2026 (`f6b36b2`), so
+nothing in this pack covers them.
 
 ### Suggested order for the beta
 
-1. G4, G12, G9, G15: small, and each one alone fails a review.
-2. G1 and G6: the tenant isolation and audit work already planned.
-3. G5, G8, G7: secrets at rest, retention, leavers' data.
-4. G2 and G3: need a design decision (key transparency or verified contacts;
-   a published web-build hash or a browser extension check).
-5. G14 and G11: scanning in CI, a pentest, and a crypto standards review.
+1. G15 and G9: small, and each one alone fails a review.
+2. G3 and G2: a published web-build hash or a browser extension check; turn
+   key transparency on and add the monitor.
+3. G5, G7, G8: secrets at rest, leavers' data, trash and revisions.
+4. G12 and G1: operator roles; RLS for Calendar and contacts if wanted.
+5. G14 and G11: a third-party pentest and a crypto standards review.
 
 ## Keeping this pack accurate
 
