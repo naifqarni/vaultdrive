@@ -343,6 +343,17 @@ addresses in the Account app. Proton files these account-wide pages under Mail, 
 switcher does not list, so the app used to send them on to the dashboard;
 `web/scripts/account-settings.mjs` keeps them. It also checks that other Mail pages still leave.
 
+`tests/account-recovery.spec.ts` (needs the Account app and Drive in SSO mode; `ci-run.sh
+account-recovery`) follows members of an organization getting back in on their own. One turns on
+an authenticator app, saves a recovery phrase and uploads a file, then forgets the password and
+loses the phone: "Forgot password?" with the phrase sets a new password, signs out the Drive he
+left open, turns two-factor authentication off as the app says it will, and the file still
+downloads byte for byte; the old password is refused. He downloads the recovery file the app
+offers. Another member signs in with a single-use recovery code (refused the second time); with
+no recovery phrase she cannot reset her password, and her administrator is offered no password
+change for her account. In Arabic, an outdated phrase is refused with the app's message, and ten
+wrong ones lock phrase sign-in for a while but not the password.
+
 `tests/arabic.spec.ts` switches the language to Arabic in the Account app, then checks that
 Drive is right to left and in Arabic, and that create folder, upload, rename, download, share,
 trash and restore work with Arabic names; then it switches back to English. Button names come

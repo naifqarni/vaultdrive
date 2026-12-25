@@ -3,6 +3,8 @@ package server_test
 import (
 	"crypto/rand"
 	"encoding/base64"
+	"net/http"
+	"net/http/cookiejar"
 	"testing"
 	"time"
 
@@ -163,6 +165,61 @@ func TestRecoveryPhrase(t *testing.T) {
 		t.Fatalf("status after disable: %v", s)
 	}
 	anon.refused("GET", "/core/v4/users/reset?Username=alice", nil, 422, 2029)
+}
+
+// The Account app's forgot-password page signs in with the phrase over its
+// guest cookie session and keeps that UID for the rest of the reset; a new
+// session there left it refreshing a guest session forever.
+func TestRecoveryPhraseOverGuestSession(t *testing.T) {
+	c, _ := newAlice(t)
+	phrase := setPhrase(t, c, "/core/v4/settings/mnemonic", c.proof("correct horse"))
+	// Who forgot the password lost the phone too.
+	enableTOTPWith(t, c, "correct horse", totpStep())
+	guest := c.ok("POST", "/auth/v4/sessions", J{})
+	jar, _ := cookiejar.New(nil)
+	g := &browser{t: t, base: c.base, hc: &http.Client{Jar: jar}, uid: guest["UID"].(string)}
+	if status, out := g.call("POST", "/auth/v4/cookies", J{"UID": guest["UID"], "RefreshToken": guest["RefreshToken"], "State": "g"},
+		map[string]string{"Authorization": "Bearer " + guest["AccessToken"].(string)}); status != 200 {
+		t.Fatalf("guest cookies: %d %v", status, out)
+	}
+	_, info := g.call("POST", "/auth/v4/mnemonic/info", J{"Username": "alice"}, nil)
+	status, res := g.call("POST", "/auth/v4/mnemonic", merge(srpAnswer(t, info, "alice", phrase), J{"Username": "alice", "PersistentCookies": 0}), nil)
+	if status != 200 || res["UID"] != guest["UID"] || !hasScope(res, "mnemonic") {
+		t.Fatalf("phrase sign-in over the guest session: %d %v", status, res)
+	}
+	if status, out := g.call("GET", "/core/v4/settings/mnemonic/reset", nil, nil); status != 200 || len(out["MnemonicUserKeys"].([]any)) != 1 {
+		t.Fatalf("key copies over the guest cookies: %d %v", status, out)
+	}
+	if status, _ := g.call("GET", "/core/v4/addresses", nil, nil); status != 403 {
+		t.Fatal("the phrase session reached account data before the reset")
+	}
+	if status, _ := g.call("POST", "/auth/refresh", J{}, nil); status != 200 {
+		t.Fatal("cookie refresh of the phrase session")
+	}
+	_, reset := g.call("GET", "/core/v4/settings/mnemonic/reset", nil, nil)
+	mk := reset["MnemonicUserKeys"].([]any)[0].(J)
+	saltRaw, _ := base64.StdEncoding.DecodeString(mk["Salt"].(string))
+	pass, _ := account.KeyPassphrase([]byte(phrase), saltRaw)
+	locked, _ := crypto.NewKeyFromArmored(mk["PrivateKey"].(string))
+	unlocked, err := locked.Unlock(pass)
+	if err != nil {
+		t.Fatal(err)
+	}
+	arm, salt := relock(t, unlocked, "new horse")
+	if status, out := g.call("POST", "/core/v4/settings/mnemonic/reset", J{"UserKeys": []J{{"ID": mk["ID"], "PrivateKey": arm}}, "KeysSalt": salt, "Auth": verifierFor(t, c, "new horse")}, nil); status != 200 {
+		t.Fatalf("reset over the guest cookies: %d %v", status, out)
+	}
+	if status, _ := g.call("GET", "/core/v4/addresses", nil, nil); status != 200 {
+		t.Fatal("the session is not a full one after the reset")
+	}
+	// As the app tells the user: the reset turned two-factor authentication off.
+	n := c.as("", "")
+	if status, res := n.login("alice", "new horse"); status != 200 || res["TwoFactor"] != 0.0 {
+		t.Fatalf("sign-in after the reset: %d %v", status, res)
+	}
+	if e := n.ok("GET", "/core/v4/settings", nil)["UserSettings"].(J)["2FA"].(J)["Enabled"]; e != 0.0 {
+		t.Fatalf("2FA after the phrase reset: %v", e)
+	}
 }
 
 // proofWith is proof for another password.

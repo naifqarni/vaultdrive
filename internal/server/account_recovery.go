@@ -224,7 +224,10 @@ func (s *Server) mnemonicLogin(c *ctx) (J, error) {
 	} else if !ok {
 		return nil, errf(http.StatusUnprocessableEntity, codeWrongCredentials, "Incorrect recovery phrase. Please try again")
 	}
-	uid, access, refresh, err := s.newSession(userID)
+	// Over the web client's guest session, as a password sign-in: the
+	// Account app's forgot-password page keeps using the guest session's UID
+	// and cookies for the rest of the reset.
+	uid, access, refresh, guestCookie, err := s.newSignInSession(c, userID)
 	if err != nil {
 		return nil, err
 	}
@@ -237,6 +240,11 @@ func (s *Server) mnemonicLogin(c *ctx) (J, error) {
 	}
 	if req.PersistentCookies == 1 {
 		if _, err := c.db().Exec(`UPDATE session_info SET persistent=1 WHERE uid=?`, uid); err != nil {
+			return nil, err
+		}
+	}
+	if guestCookie {
+		if err := s.setSessionCookies(c, uid, access, refresh); err != nil {
 			return nil, err
 		}
 	}
@@ -436,7 +444,12 @@ func (s *Server) disableMnemonic(c *ctx) (J, error) {
 
 // mnemonicResetPassword sets a new password from a recovery-phrase sign-in:
 // the user keys relocked with it, its key salt and its SRP verifier. Other
-// sessions are signed out.
+// sessions are signed out and the second factors removed: the Account app
+// says so before the reset ("This will sign you out of any active sessions
+// and disable 2-factor authentication"), as Proton's service does, and
+// someone who lost the password often lost the phone too. The phrase is the
+// stronger secret: whoever has it can already reset the password and sign
+// in.
 func (s *Server) mnemonicResetPassword(c *ctx) (J, error) {
 	if s.sessionLimit(c.uid) != limitMnemonic {
 		return nil, errf(http.StatusForbidden, codeMissingScope, "Sign in with the recovery phrase first")
@@ -449,7 +462,7 @@ func (s *Server) mnemonicResetPassword(c *ctx) (J, error) {
 	if err := c.body(&req); err != nil {
 		return nil, err
 	}
-	if err := s.resetPassword(c, req.UserKeys, req.KeysSalt, req.Auth); err != nil {
+	if err := s.resetPassword(c, req.UserKeys, req.KeysSalt, req.Auth, true); err != nil {
 		return nil, err
 	}
 	if err := s.setSessionLimit(c.uid, ""); err != nil {
@@ -460,7 +473,8 @@ func (s *Server) mnemonicResetPassword(c *ctx) (J, error) {
 
 // resetPassword replaces the user keys, key salt and SRP verifier, then
 // ends every other session of the user and any pending account recovery.
-func (s *Server) resetPassword(c *ctx, keys []userKeyInput, keySalt string, auth *srpAuth) error {
+// removeFactors also removes the user's second factors.
+func (s *Server) resetPassword(c *ctx, keys []userKeyInput, keySalt string, auth *srpAuth, removeFactors bool) error {
 	if !validKeySalt(keySalt) {
 		return errf(http.StatusUnprocessableEntity, codeInvalidValue, "Invalid key salt")
 	}
@@ -494,6 +508,14 @@ func (s *Server) resetPassword(c *ctx, keys []userKeyInput, keySalt string, auth
 		}
 		if _, err := tx.Exec(`DELETE FROM session_recovery WHERE user_id=?`, c.userID); err != nil {
 			return err
+		}
+		if removeFactors {
+			if err := s.removeTOTP(tx, c.userID); err != nil {
+				return err
+			}
+			if _, err := tx.Exec(`DELETE FROM fido2_keys WHERE user_id=?`, c.userID); err != nil {
+				return err
+			}
 		}
 		_, err := tx.Exec(`UPDATE users SET key_salt=?, srp_salt=?, srp_verifier=? WHERE id=?`, keySalt, salt, verifier, c.userID)
 		return err
