@@ -484,6 +484,11 @@ func (s *Server) disableTOTP(c *ctx) (J, error) {
 	if err := s.st.TxContext(c.Context(), func(tx *sql.Tx) error { return s.removeTOTP(tx, c.userID) }); err != nil {
 		return nil, err
 	}
+	// Removing a factor ends every other session, as a new password does:
+	// a stolen session must not outlive the factor it got past.
+	if err := s.endOtherSessions(c); err != nil {
+		return nil, err
+	}
 	return s.settingsResponse(c.userID, proof)
 }
 
@@ -508,12 +513,19 @@ func (s *Server) disableTwoFactor(c *ctx) (J, error) {
 	if err != nil {
 		return nil, err
 	}
+	// The caller's session stays; every other one ends (disableTOTP).
+	if err := s.endOtherSessions(c); err != nil {
+		return nil, err
+	}
 	return s.settingsResponse(c.userID, proof)
 }
 
 // DisableTwoFactor removes every second factor of a user. It is the
 // administrator's way out for a user who lost the factor and has no
-// recovery phrase.
+// recovery phrase. Someone other than the user removed the factors, so
+// every session of the user ends (endUserSessionsTx, with the sessions
+// they opened as members of their organization): whoever holds one signs
+// in again, with the password and without the factor, as the user will.
 func DisableTwoFactor(st *store.Store, userName string) error {
 	var userID, tenant string
 	if err := st.DB.QueryRow(`SELECT id, tenant_id FROM users WHERE name=?`, userName).Scan(&userID, &tenant); err != nil {
@@ -531,6 +543,9 @@ func DisableTwoFactor(st *store.Store, userName string) error {
 			if _, err := tx.Exec(q, userID); err != nil {
 				return err
 			}
+		}
+		if err := endUserSessionsTx(tx, userID); err != nil {
+			return err
 		}
 		// In the account's audit log with the change, so its
 		// organization's administrators see it (operator_panel.go, record).
