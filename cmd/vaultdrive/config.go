@@ -33,6 +33,7 @@ var configKeys = map[string]bool{
 	"VAULTDRIVE_BACKUP_KEEP_WEEKLY":            true,
 	"VAULTDRIVE_EVENT_RETENTION":               true,
 	"VAULTDRIVE_OIDC_ALLOW_PRIVATE":            true,
+	"VAULTDRIVE_SOURCE_URL":                    true,
 	"VAULTDRIVE_CALENDAR_FETCH_PRIVATE":        true,
 	"VAULTDRIVE_TWO_FACTOR_GRACE":              true,
 	"VAULTDRIVE_DATA":                          true,
