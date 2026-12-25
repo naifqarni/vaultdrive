@@ -625,20 +625,12 @@ func (s *Server) notifyOrgDeletion(ctx context.Context, orgID, orgName string, a
 		s.log.Error("organization deletion: owner addresses", "org", orgID, "err", err)
 		return
 	}
-	brand := s.brand()
 	if orgName == "" {
 		orgName = orgID
 	}
-	org := fmt.Sprintf("%q", strings.TrimSpace(strings.NewReplacer("\r", " ", "\n", " ").Replace(orgName)))
-	day := time.Unix(at, 0).UTC().Format("2 January 2006, 15:04 UTC")
 	for _, addr := range owners {
-		s.queueMail(mailOrgDeletion, addr, fmt.Sprintf("%s will be deleted from %s on %s", org, brand, day), fmt.Sprintf(
-			`The organization %s on %s has been suspended and is scheduled to be deleted on %s.
-
-Then its users, their files and everything else it keeps are deleted for good.
-
-If you need a copy of your organization's data, or more time, contact whoever runs %s before that date.
-`, org, brand, day, brand))
+		subject, body := orgDeletionMail(s.mailLang(s.st.DB, addr, ""), s.brand(), orgName, time.Unix(at, 0))
+		s.queueMail(mailOrgDeletion, addr, subject, body)
 	}
 }
 

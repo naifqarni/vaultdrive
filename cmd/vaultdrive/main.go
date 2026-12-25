@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"slices"
 	"strings"
 	"syscall"
 	"time"
@@ -247,6 +248,10 @@ func serve(args []string) error {
 	if smtpSender != nil {
 		mailer = smtpSender
 	}
+	mailLang := strings.ToLower(envString("VAULTDRIVE_MAIL_LANGUAGE", "en"))
+	if !slices.Contains(server.MailLanguages, mailLang) {
+		return fmt.Errorf("VAULTDRIVE_MAIL_LANGUAGE is %q: use en or ar", mailLang)
+	}
 
 	st, err := openStore(*data, *db)
 	if err != nil {
@@ -290,6 +295,7 @@ func serve(args []string) error {
 		InvitedUsers:            *invitedUsers,
 		Mailer:                  mailer,
 		BrandName:               envString("VAULTDRIVE_BRAND_NAME", ""),
+		MailLanguage:            mailLang,
 		OIDCAllowPrivate:        *oidcPrivate,
 		CalendarFetchPrivate:    *calendarPrivate,
 		AccessLog:               *accessLog,

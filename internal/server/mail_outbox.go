@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"time"
 
@@ -96,6 +97,20 @@ func (s *Server) enqueueMail(ctx context.Context, kind, to, subject, body string
 	return id, err
 }
 
+// enqueueMailWith stores a message with header options (mail.Options) for
+// the worker and returns its ID.
+func (s *Server) enqueueMailWith(ctx context.Context, kind, to, subject, body string, o mail.Options) (int64, error) {
+	opts, err := json.Marshal(o)
+	if err != nil {
+		return 0, err
+	}
+	now := s.now().Unix()
+	var id int64
+	err = s.st.DB.QueryRowContext(ctx, `INSERT INTO mail_outbox(kind,recipient,subject,body,options,next_try,created) VALUES(?,?,?,?,?,?,?) RETURNING id`,
+		kind, to, subject, body, string(opts), now, now).Scan(&id)
+	return id, err
+}
+
 // enqueueMailTx stores a message in tx, so that it is sent if and only if
 // the change it announces is committed. Deliver the returned IDs after the
 // commit (deliverSoon); the worker sends them otherwise.
@@ -128,9 +143,19 @@ func (s *Server) enqueueRawMail(ctx context.Context, kind, to, subject string, m
 	return id, err
 }
 
-// sendQueued sends one stored message, complete or plain.
-func sendQueued(ctx context.Context, m mail.Sender, to, subject, body string, raw []byte) error {
+// sendQueued sends one stored message, complete or plain, with its header
+// options (JSON of mail.Options) when the mailer takes them.
+func sendQueued(ctx context.Context, m mail.Sender, to, subject, body string, raw []byte, opts string) error {
 	if len(raw) == 0 {
+		var o mail.Options
+		if opts != "" {
+			if err := json.Unmarshal([]byte(opts), &o); err != nil {
+				return err
+			}
+		}
+		if ws, ok := m.(mail.OptionsSender); ok && o != (mail.Options{}) {
+			return ws.SendWith(ctx, to, subject, body, o)
+		}
 		return m.Send(ctx, to, subject, body)
 	}
 	rs, ok := m.(mail.RawSender)
@@ -148,12 +173,12 @@ func (s *Server) deliverMail(ctx context.Context, id int64) (bool, error) {
 	if m == nil {
 		return false, nil
 	}
-	var kind, to, subject, body string
+	var kind, to, subject, body, opts string
 	var raw []byte
 	var attempts int
 	var nextTry int64
-	err := s.st.DB.QueryRowContext(ctx, `SELECT kind, recipient, subject, body, mime, attempts, next_try FROM mail_outbox WHERE id=? AND state=?`,
-		id, mailWaiting).Scan(&kind, &to, &subject, &body, &raw, &attempts, &nextTry)
+	err := s.st.DB.QueryRowContext(ctx, `SELECT kind, recipient, subject, body, mime, options, attempts, next_try FROM mail_outbox WHERE id=? AND state=?`,
+		id, mailWaiting).Scan(&kind, &to, &subject, &body, &raw, &opts, &attempts, &nextTry)
 	if err != nil {
 		return false, ignoreNoRows(err)
 	}
@@ -169,7 +194,7 @@ func (s *Server) deliverMail(ctx context.Context, id int64) (bool, error) {
 	if n, err := res.RowsAffected(); err != nil || n == 0 {
 		return false, err // another node has it
 	}
-	sendErr := sendQueued(ctx, m, to, subject, body, raw)
+	sendErr := sendQueued(ctx, m, to, subject, body, raw, opts)
 	if sendErr == nil {
 		s.m.mail.With(kind, "sent").Inc()
 		_, err := s.st.DB.ExecContext(ctx, `UPDATE mail_outbox SET state=?, body='', mime=NULL, last_error='', finished=? WHERE id=?`, mailSent, s.now().Unix(), id)
