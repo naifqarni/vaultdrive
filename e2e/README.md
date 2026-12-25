@@ -120,7 +120,7 @@ screenshots), `test-results/` (failure screenshots and Playwright traces, open t
 them as the artifact `e2e-<shard>` and puts each shard's flow table on the run's summary page.
 
 Customers use Chrome, Edge, Firefox and Safari. The `firefox` and `webkit` shards run the key
-journeys (drive-flows, files-deep, sharing, calendar, docs-flows) in Firefox and in WebKit,
+journeys (drive-flows, files-deep, trash-links, sharing, calendar, docs-flows, arabic) in Firefox and in WebKit,
 Safari's engine, and `edge` runs drive-flows, files-deep and calendar in the runner's Microsoft
 Edge; the shard's `browser` in `.github/ci/e2e-shards.json` becomes `E2E_BROWSER`. They run
 for every change to `web/`, `sdk/`, the rig or its specs, and on main and nightly. A test that
