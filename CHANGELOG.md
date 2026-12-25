@@ -184,6 +184,13 @@ manual step).
 
 ### Security
 
+- Email codes on restricted public links have 24-hour caps kept in the
+  database: a listed address is mailed at most 10 codes a day per link (more
+  get the usual answer and no mail) and may type 15 wrong codes, and a link
+  takes 200 code requests and 50 wrong codes a day. After the 50th wrong code
+  the link refuses every code until the day is over or its owner saves the
+  list again, and the owner is mailed. Rotating client and listed addresses
+  used to allow about 500 guesses per link every 15 minutes.
 - Organizations' members now stay signed in at most 24 hours from sign-in
   and 1 hour without use (an open app counts as use) until their
   administrator sets their own session rules, the reauthentication timeouts

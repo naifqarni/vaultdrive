@@ -467,6 +467,24 @@ func linkCodeMail(lang, brand, code string) (subject, body string) {
 		brand, code)
 }
 
+// linkCodeLockedMail tells a link's owner that its email codes were guessed
+// at too often today (public_email.go). It names no link and no address:
+// the owner finds them in the audit log or the sharing dialog.
+func linkCodeLockedMail(lang, brand string, fails int) (subject, body string) {
+	if lang == langArabic {
+		return fmt.Sprintf("أُوقف أحد روابطك المقيّدة على %s بعد رموز خاطئة كثيرة", brand), fmt.Sprintf(
+			"أُدخل %d رمزًا خاطئًا اليوم على رابط عام لك يقتصر على عناوين بريد محددة، فلم يعد الرابط يقبل رموزًا حتى انقضاء 24 ساعة.\n\n"+
+				"قد يعني هذا أن أحدًا لديه الرابط يحاول تخمين رمز. ومن تريد مشاركتهم لا يستطيعون فتحه الآن.\n\n"+
+				"لإعادة فتحه، احفظ قائمة العناوين من جديد في نافذة المشاركة. وإن لم تتوقع هذا، فاحذف الرابط وشارك رابطًا جديدًا.\n",
+			fails)
+	}
+	return fmt.Sprintf("One of your restricted links on %s was locked after too many wrong codes", brand), fmt.Sprintf(
+		"%d wrong codes were typed today on one of your public links that is restricted to certain email addresses, so the link takes no more codes for 24 hours.\n\n"+
+			"Someone who has the link may be trying to guess a code. The people you shared it with cannot open it meanwhile.\n\n"+
+			"To open it again, save its list of addresses again in the sharing dialog. If you did not expect this, delete the link and share a new one.\n",
+		fails)
+}
+
 // recoveryEmailMail asks the owner of a new recovery address to confirm it
 // (account_recovery_email_verify.go).
 func recoveryEmailMail(lang, brand, link string) (subject, body string) {
