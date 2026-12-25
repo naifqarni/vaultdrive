@@ -19000,24 +19000,6 @@
 "Create account": [
 "إنشاء الحساب"
 ],
-"Your account has no recovery options set up. If you lose your password, you'll permanently lose access to your files, calendars and contacts.": [
-"لم تُعدّ أي خيارات استرداد لحسابك. إذا فقدت كلمة المرور، ستفقد الوصول إلى ملفاتك وتقويماتك وجهات اتصالك نهائيًا."
-],
-"Your recovery setup is barely there. If you lose your password, you could permanently lose access to your files, calendars and contacts.": [
-"إعدادات الاسترداد لديك شبه معدومة. إذا فقدت كلمة المرور، فقد تفقد الوصول إلى ملفاتك وتقويماتك وجهات اتصالك نهائيًا."
-],
-"You're still at high risk. If you forget your password, you could permanently lose your files, calendars and contacts.": [
-"ما زال الخطر مرتفعًا. إذا نسيت كلمة المرور، فقد تفقد ملفاتك وتقويماتك وجهات اتصالك نهائيًا."
-],
-"Your recovery setup is incomplete. A forgotten password could still mean losing access to your files, calendars and contacts.": [
-"إعدادات الاسترداد لديك غير مكتملة. قد يعني نسيان كلمة المرور فقدان الوصول إلى ملفاتك وتقويماتك وجهات اتصالك."
-],
-"Your account isn't fully protected. A forgotten password could still mean losing access to your files, calendars and contacts.": [
-"حسابك غير محمي بالكامل. قد يعني نسيان كلمة المرور فقدان الوصول إلى ملفاتك وتقويماتك وجهات اتصالك."
-],
-"You're partly there, but not safe yet. A forgotten password could still mean losing your files, calendars and contacts.": [
-"قطعت جزءًا من الطريق، لكن حسابك ليس آمنًا بعد. قد يعني نسيان كلمة المرور فقدان ملفاتك وتقويماتك وجهات اتصالك."
-],
 "End-to-end encrypted": [
 "تشفير تام بين الطرفين"
 ],
