@@ -7,8 +7,9 @@ a ratchet moves.
 
 ## What CI enforces
 
-Every pull request must pass these jobs (`.github/workflows/ci.yml`), each
-when the pull request touches what it checks (see "Which checks run when"
+CI runs these jobs (`.github/workflows/ci.yml` and the workflows named
+below). A pull request runs only the quick ones, each when it touches what it
+checks; the rest run on `main` after the merge (see "Which checks run when"
 below). The single **CI result** check sums the run up: it fails when any job
 failed or was cancelled, and counts a skipped job as a pass.
 
@@ -28,29 +29,29 @@ failed or was cancelled, and counts a skipped job as a pass.
 
 ### Which checks run when
 
-A pull request runs only the jobs that what it changes can affect, so a
-typical PR is green in minutes instead of waiting for runners behind the
-whole suite. `.github/ci/changes.sh` decides, from the PR's diff; try it with
+A pull request gets a quick check only, so it is green in minutes and can be
+merged at once: everything slow runs on `main` after the merge, and a failure
+there is fixed on `main` (the "main is red" issue below). `.github/ci/changes.sh`
+decides which of the quick jobs a PR needs, from its diff; try it with
 `.github/ci/changes.sh path/one path/two`. Pushes to `main` and release
-branches, the nightly schedule and a manual run (`workflow_dispatch`) run
-everything.
+branches, the nightly schedule and a manual run (`workflow_dispatch`, also on
+a branch, to run the full suite before merging) run everything.
 
 | Job | On a pull request |
 |---|---|
 | `make test` (with vet and gofmt), `make coverage`, Docker image | Always |
-| Lint, race detector, statement coverage, one database connection, load test, govulncheck | Go code changed (`*.go`, `go.mod`, `internal/`, `cmd/`, `tools/`, `Makefile`, or any path no rule names) |
-| Postgres and S3 backends, upgrade from the previous release | The storage layer changed (`internal/store`, `internal/blobstore`, `internal/backup`, `tools/upgradetest`) |
-| Against a real Keycloak | `internal/keycloak`, the server's Keycloak and realm files, or `e2e/scripts/keycloak-setup.sh` |
+| Lint, govulncheck | Go code changed (`*.go`, `go.mod`, `internal/`, `cmd/`, `tools/`, `Makefile`, or any path no rule names) |
 | Monitoring config | `deploy/monitoring` |
 | Node tests | `web/`, `sdk/`, `e2e/packages/` |
-| Browser tests (`e2e.yml`) | Only the shards (`.github/ci/e2e-shards.json`) the change can affect: "drive", the smoke test, for any server change, plus the shards for the areas it touches (for example `org_*.go` runs "organizations", `web/office/` runs "photos-office", an edited spec runs its own shard; a change to `web/` or `sdk/` also runs "firefox", "webkit" and "edge", the key journeys in those browsers). A change to `go.mod`, the storage layer, the rig or shared web code runs them all. A test-only Go change runs none |
-| npm audits, server image scan | Their lockfiles, or the web client pins; the image scan with Go code or the Dockerfile |
-| Source tree scan, pinned actions | Always |
+| npm audits | Their lockfiles, or the web client pins |
+| Pinned actions | Always |
+| Race detector, statement coverage, one database connection, Postgres and S3 backends, upgrade from the previous release, against a real Keycloak, source tree and server image scans | Never: `main`, nightly and manual runs only |
+| Browser tests (`e2e.yml`), load test (`load.yml`), web apps image (`web.yml`) | Never: `main` (web image: when its inputs change), nightly and manual runs only. On `main` the browser tests run every shard |
 
 Main and the nightly run every shard and every backend. When one of those
 runs fails, `.github/workflows/main-red.yml` opens an issue titled "main is
 red" (or comments on the open one): fix main before merging more, then close
-it. A change to `.github/workflows/` or `.github/ci/` runs everything. A new
+it. On a pull request, a change to `.github/workflows/` or `.github/ci/` turns on every quick job. A new
 commit cancels its branch's older CI and browser test runs, on `main` as well
 (so the newest merge is the one checked in full, and runners stay free for
 pull requests). Release branches, manual runs and the nightly are never

@@ -72,7 +72,7 @@ jobs:
   one-conn:
     name: one database connection
     needs: changes
-    if: needs.changes.outputs.go == 'true'
+    if: github.event_name != 'pull_request' && needs.changes.outputs.go == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -111,7 +111,7 @@ jobs:
   race:
     name: race detector
     needs: changes
-    if: needs.changes.outputs.go == 'true'
+    if: github.event_name != 'pull_request' && needs.changes.outputs.go == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -126,7 +126,7 @@ jobs:
   cover:
     name: statement coverage floor
     needs: changes
-    if: needs.changes.outputs.go == 'true'
+    if: github.event_name != 'pull_request' && needs.changes.outputs.go == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 40
     steps:
@@ -149,7 +149,7 @@ jobs:
   backends:
     name: Postgres backend (${{ matrix.blocks }} blocks)
     needs: changes
-    if: needs.changes.outputs.store == 'true'
+    if: github.event_name != 'pull_request' && needs.changes.outputs.store == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 45
     strategy:
@@ -204,7 +204,7 @@ jobs:
   upgrade:
     name: upgrade from the previous release (${{ matrix.db }})
     needs: changes
-    if: needs.changes.outputs.store == 'true'
+    if: github.event_name != 'pull_request' && needs.changes.outputs.store == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     strategy:
@@ -248,7 +248,7 @@ jobs:
   keycloak:
     name: against a real Keycloak
     needs: changes
-    if: needs.changes.outputs.keycloak == 'true'
+    if: github.event_name != 'pull_request' && needs.changes.outputs.keycloak == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:

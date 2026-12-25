@@ -12,18 +12,9 @@ name: Browser tests
 # report) are kept as the artifact e2e-<shard>.
 
 on:
-  pull_request:
-    # Changes that cannot affect the browser tests: prose, deployment files
-    # (the installer has its own CI job) and repository settings.
-    paths-ignore:
-      - "**.md"
-      - "docs/**"
-      - "deploy/monitoring/**"
-      - "Dockerfile*"
-      - ".dockerignore"
-      - ".github/dependabot.yml"
-      - ".github/pr-screenshots/**"
-      - "LICENSE*"
+  # Pull requests get only the quick check (CI: make test, make coverage, lint,
+  # Docker). This suite runs on main, nightly and on demand (workflow_dispatch
+  # on a branch); a failure on main opens the "main is red" issue.
   push:
     branches: [main]
   schedule:

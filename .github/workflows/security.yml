@@ -62,6 +62,7 @@ jobs:
 
   source:
     name: grype (source tree)
+    if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -81,7 +82,7 @@ jobs:
   image:
     name: grype (server image)
     needs: changes
-    if: needs.changes.outputs.go == 'true' || needs.changes.outputs.onprem == 'true'
+    if: github.event_name != 'pull_request' && (needs.changes.outputs.go == 'true' || needs.changes.outputs.onprem == 'true')
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:

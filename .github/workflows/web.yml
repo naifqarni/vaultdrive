@@ -6,16 +6,9 @@ name: Web apps image
 # ghcr.io/<owner>/vaultdrive-web. See docs/self-hosting.md.
 
 on:
-  pull_request:
-    paths:
-      - web/**
-      - sdk/watermark/**
-      - e2e/webclients.lock
-      - e2e/scripts/prune-internal-deps.mjs
-      - e2e/scripts/replace-unpublished-deps.mjs
-      - e2e/scripts/patched-deps.mjs
-      - e2e/packages/**
-      - .github/workflows/web.yml
+  # Pull requests get only the quick check (CI: make test, make coverage, lint,
+  # Docker). This suite runs on main, nightly and on demand (workflow_dispatch
+  # on a branch); a failure on main opens the "main is red" issue.
   push:
     branches: [main]
     paths:
