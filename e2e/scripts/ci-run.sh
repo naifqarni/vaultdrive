@@ -53,6 +53,14 @@ scenario() {
     drive-flows)
         # New accounts get an address on this domain; with no public URL the server has none.
         server_args+=(-allow-signup -domain vaultdrive.localhost) ;;
+    signup-recovery)
+        # Sign-up's recovery step with the defaults (email and text-message reset off).
+        server_args+=(-allow-signup -domain vaultdrive.localhost) ;;
+    signup-recovery-sms)
+        # The same with text-message reset on. No text is sent: the webhook only has to be set.
+        server_args+=(-allow-signup -domain vaultdrive.localhost)
+        server_env+=(VAULTDRIVE_SMS_PROVIDER=webhook VAULTDRIVE_SMS_WEBHOOK_URL=http://127.0.0.1:9/sms
+            VAULTDRIVE_SMS_WEBHOOK_SECRET=e2e-webhook-secret-0123456789abcdef VAULTDRIVE_SMS_PASSWORD_RESET=true) ;;
     photos)
         users="alice bob" ;;
     trash-links)

@@ -6,6 +6,7 @@
   { "shard": "concurrency", "specs": "concurrency" },
   { "shard": "offboarding", "specs": "offboarding" },
   { "shard": "organizations", "specs": "multi-user+org-admin org-onboarding outside-sharing guests-orgs" },
+  { "shard": "signup", "specs": "signup-recovery signup-recovery-sms" },
   { "shard": "watermark-mail", "specs": "watermark link-email-codes password-reset-email" },
   { "shard": "apps", "specs": "arabic calendar docs-flows app-switcher help accessibility" },
   { "shard": "locales-themes", "specs": "locales-themes" },

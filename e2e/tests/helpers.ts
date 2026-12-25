@@ -211,15 +211,17 @@ export const handleOnboarding = async (page: Page, { keepNextcloudPrompt = false
 };
 
 /**
- * Sign-up's last step asks for a recovery email or phone ("Set up a recovery method") now that it
+ * Sign-up's last step asks for a recovery email (and a phone where text-message reset is on) now that it
  * makes no recovery phrase (web/scripts/pqc-default.mjs): the flows put it off, as a person may,
  * with "Maybe later" and the warning's "Confirm".
  */
 export const skipRecoveryMethod = async (page: Page) => {
-    const step = page.getByRole('heading', { name: 'Set up a recovery method' });
+    // "Add a recovery email", or "Set up a recovery method" where text-message reset is on
+    // (web/scripts/ledger-auth.mjs).
+    const step = page.getByRole('heading', { name: /^(Add a recovery email|Set up a recovery method)$/ });
     await expect(step).toBeVisible({ timeout: 60_000 });
     await page.getByRole('button', { name: 'Maybe later', exact: true }).click();
-    const warning = page.getByRole('dialog').filter({ hasText: 'Proceed without recovery method?' });
+    const warning = page.getByRole('dialog').filter({ hasText: /Continue without one\?|Proceed without recovery method\?/ });
     await warning.getByRole('button', { name: 'Confirm', exact: true }).click();
     await expect(step).toBeHidden({ timeout: 30_000 });
 };
