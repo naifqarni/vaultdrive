@@ -10,6 +10,7 @@ import (
 
 	"github.com/ProtonMail/gopenpgp/v2/crypto"
 
+	"github.com/naifqarni/vaultdrive/internal/obs"
 	"github.com/naifqarni/vaultdrive/internal/store"
 )
 
@@ -460,6 +461,12 @@ var orgSettingDefaults = J{
 	// once the two-factor requirement's grace period is over
 	// (org_2fa_enforce.go).
 	"TwoFactorLockout": false,
+	// Ours: members may not reset a forgotten password with a code sent by
+	// email or text message (account_reset_email.go); the recovery phrase
+	// still works. Unset, it is on for a real organization (one with a key
+	// or more than one member) and off for an account's own one
+	// (resetByCodeDisabled).
+	"PasswordResetByCodeDisabled": false,
 }
 
 func (s *Server) orgSettings(orgID string) (J, error) {
@@ -490,7 +497,31 @@ func (s *Server) orgSettings(orgID string) (J, error) {
 			out[k] = sv
 		}
 	}
+	withOthers, err := orgWithOthers(s.st.DB, orgID)
+	if err != nil {
+		return nil, err
+	}
+	out["PasswordResetByCodeDisabled"] = resetByCodeDisabled(stored, withOthers)
 	return out, nil
+}
+
+// orgWithOthers says whether an organization is more than an account's own one:
+// it has a key, or more than one member (every account owns a solo one).
+func orgWithOthers(q querier, orgID string) (bool, error) {
+	var n int
+	err := q.QueryRow(`SELECT COUNT(*) FROM organizations o WHERE o.id=?
+		AND (COALESCE(o.private_key,'')<>'' OR (SELECT COUNT(*) FROM org_members x WHERE x.org_id=o.id)>1)`, orgID).Scan(&n)
+	return n > 0, err
+}
+
+// resetByCodeDisabled is an organization's PasswordResetByCodeDisabled: its
+// own choice, or else on for a real organization, so that businesses opt in
+// to a mailbox or phone being a way into their members' accounts.
+func resetByCodeDisabled(stored map[string]any, withOthers bool) bool {
+	if v, ok := stored["PasswordResetByCodeDisabled"].(bool); ok {
+		return v
+	}
+	return withOthers
 }
 
 // orgSettingOn reads one of an organization's switches (orgSettingDefaults).
@@ -545,14 +576,34 @@ func (s *Server) putOrganizationSettings(c *ctx) (J, error) {
 			if !ok {
 				return errf(http.StatusUnprocessableEntity, codeInvalidValue, "Invalid value for "+k)
 			}
-			if k == "SelfOutsideAddressesDisabled" && !b && !passwordScope {
+			// Turning a protection off asks for the password again.
+			if (k == "SelfOutsideAddressesDisabled" || k == "PasswordResetByCodeDisabled") && !b && !passwordScope {
 				return errNeedPassword()
 			}
 			stored[k] = b
 		}
 		out, _ := json.Marshal(stored)
-		_, err := tx.Exec(`UPDATE organizations SET settings=? WHERE id=?`, string(out), m.id)
-		return err
+		if _, err := tx.Exec(`UPDATE organizations SET settings=? WHERE id=?`, string(out), m.id); err != nil {
+			return err
+		}
+		// Reset by code: in the audit log by name, and turning it off voids
+		// the codes already sent, so turning it on again doesn't revive them.
+		if off, ok := req["PasswordResetByCodeDisabled"].(bool); ok {
+			if off {
+				if _, err := tx.Exec(`DELETE FROM password_reset_codes WHERE user_id IN (SELECT user_id FROM org_members WHERE org_id=?)`, m.id); err != nil {
+					return err
+				}
+			}
+			action := "organization.password_reset_by_code_on"
+			if off {
+				action = "organization.password_reset_by_code_off"
+			}
+			if err := appendAuditTx(tx, auditRecord{tenant: m.id, user: c.userID, session: c.uid, action: action,
+				ip: s.clientIP(c.r), requestID: obs.RequestID(c.Context())}); err != nil {
+				return err
+			}
+		}
+		return nil
 	})
 	if err != nil {
 		return nil, err

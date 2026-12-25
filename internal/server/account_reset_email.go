@@ -33,11 +33,11 @@ import (
 // The server cannot read the old keys, and a code proves only that someone
 // reads the recovery mailbox, so a reset gives the account back but not the
 // old data: files, calendars and contacts stay locked under the old keys.
-// They are kept (inactive), so that a later release can open them again
-// with a recovery file, a device backup or the old password. Nothing does
-// yet, and the reset marks the recovery phrase outdated (it held the old
-// keys), so the Recovery page and the reset page say before anyone resets
-// that the old files stay locked, and the done mail asks for a new phrase.
+// They are kept (inactive), so that the old password, a recovery file or a
+// device backup opens them again (reactivateUserKey, locked_volumes.go). The
+// reset marks the recovery phrase outdated (it held the old keys), so the
+// Recovery page and the reset page say before anyone resets that the old
+// files stay locked, and the done mail asks for a new phrase.
 //
 // Who can reset by email: an account with a verified recovery email whose
 // owner turned on "Allow recovery by email" (Email.Reset), on a server that
@@ -61,9 +61,12 @@ import (
 //   - Using the code ends every session of the account and any pending
 //     session recovery, in the same transaction, and emails the recovery
 //     address and the account's addresses that receive mail. Two-factor
-//     authentication stays on: the new password
+//     authentication stays on: for an account that has it, the new password
 //     alone does not sign in (Proton turns it off; this server does not, so
-//     that a mailbox is never enough to take over an account).
+//     that a mailbox is not enough to take over such an account). An
+//     account without a second factor is as safe as its recovery mailbox,
+//     as with any email reset; organizations turn it off for their members
+//     unless they choose otherwise (resetByCodeDisabled).
 const (
 	resetCodeDigits   = 8
 	resetCodeTTL      = 15 * time.Minute
@@ -173,7 +176,29 @@ func (s *Server) resetBlockedReason(q querier, userID string) (string, error) {
 	if admin > 0 {
 		return "Organization administrators can't reset their password by email or text message. Use your recovery phrase, or ask another administrator", nil
 	}
+	if off, err := resetByCodeDisabledByOrg(q, userID); err != nil || off {
+		return "Your organization doesn't allow password reset by email or text message. Use your recovery phrase", err
+	}
 	return "", nil
+}
+
+// resetByCodeDisabledByOrg says whether the account's organization turned
+// off reset by email and text message (resetByCodeDisabled; a real
+// organization has it off unless it turned it on). It reads through q, so
+// that it works inside resetKeys' transaction.
+func resetByCodeDisabledByOrg(q querier, userID string) (bool, error) {
+	var orgID, raw string
+	err := q.QueryRow(`SELECT o.id, o.settings FROM org_members m JOIN organizations o ON o.id=m.org_id WHERE m.user_id=?`, userID).Scan(&orgID, &raw)
+	if err != nil {
+		return false, ignoreNoRows(err)
+	}
+	var settings map[string]any
+	json.Unmarshal([]byte(raw), &settings)
+	withOthers, err := orgWithOthers(q, orgID)
+	if err != nil {
+		return false, err
+	}
+	return resetByCodeDisabled(settings, withOthers), nil
 }
 
 // resetOptedIn says whether the owner turned on "Allow recovery by email"
@@ -384,7 +409,8 @@ func (s *Server) requestResetCode(c *ctx) (J, error) {
 		"Someone asked to reset the password of the %s account %s.\n\n"+
 			"Your code is:\n\n    %s\n\nIt works for 15 minutes.\n\n"+
 			"Resetting the password gets you back into the account, but not your files, calendars and contacts from before: "+
-			"they are kept, locked, and can't be opened for now. If you have your recovery phrase, use it instead: it keeps them.\n\n"+
+			"they are kept, locked, until you unlock them with your old password, a recovery file or a device you used before. "+
+			"If you have your recovery phrase, use it instead: it keeps them.\n\n"+
 			"If you did not ask for this, do not share the code with anyone. Your password has not changed.\n",
 		brand, publicEmail(name), code))
 	return J{}, nil
@@ -760,7 +786,8 @@ func (s *Server) resetDoneMails(tx *sql.Tx, userID, channel, recovery, base stri
 		id, err := s.enqueueMailTx(tx, mailPasswordResetDone, addr, fmt.Sprintf("Your %s password was reset", brand), fmt.Sprintf(
 			"The password of your %s account was reset with %s, at %s (UTC). "+
 				"Every device was signed out.\n\n"+
-				"Your files, calendars and contacts from before are kept, locked, and can't be opened for now. "+
+				"Your files, calendars and contacts from before are kept, locked. To open them again, sign in and unlock them "+
+				"with your old password, a recovery file or a device you used before (Settings, under Recovery). "+
 				"Your old recovery phrase no longer works: sign in and make a new one in Settings, under Recovery.\n\n"+
 				"If you did not do this, %s\n",
 			brand, how, time.Now().UTC().Format("2006-01-02 15:04"), ifNot))

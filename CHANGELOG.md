@@ -50,13 +50,19 @@ manual step).
   in the audit log. This works for volumes made before this release too.
 - Password reset by email, off until the operator sets
   `VAULTDRIVE_EMAIL_PASSWORD_RESET=true` (needs mail). A person turns on
-  "Allow recovery by email" (with their password and second factor), then
+  "Allow recovery by email" (with their password, and second factor if they
+  have one), then
   "Forgot password" sends an 8-digit code to their verified recovery email
   (15 minutes, 5 tries, void once the address or password changes). The reset
   gives the account back but not the old files: the old keys are kept,
-  locked, and Drive starts a new volume. Unlocking them comes in a later
-  release, so the recovery phrase stays the better way back. Unlike Proton,
-  the second factor stays on. Every other session is signed out and the
+  locked, and Drive starts a new volume; the old password, a recovery file
+  or a device backup unlocks them later, and the recovery phrase keeps them
+  from the start. In an organization (one with a key or more than one
+  member) it is off unless the Owner turns it on with the
+  `PasswordResetByCodeDisabled` organization setting; changes, and each
+  person's own choice, are in the audit log. Unlike Proton,
+  the second factor stays on; an account without one is as safe as its
+  recovery mailbox. Every other session is signed out and the
   recovery email is told. Accounts that sign in through single sign-on, that
   an organization manages, or that administer an organization can't use it.
   Every username gets the same answer, without a masked address, so the page
