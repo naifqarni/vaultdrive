@@ -1,0 +1,256 @@
+// vaultdrive: the FSS parts (web/fss-parts/README.md) in the Ledger look: the account menu's org
+// identity and links, the storage-full card, the seats card, the data-collection statement and
+// the empty Computers page. Copied by web/scripts/fss-parts.mjs to
+// packages/styles/scss/_fss-parts.scss and used by Drive's, Account's and Calendar's app.scss,
+// after Ledger's stylesheet, whose tokens it uses (web/ledger/README.md). No colour of its own.
+//
+// Drive's stylesheet is built with --convert-logical-css, so nothing here depends on the inline
+// side (start/end): block sides and symmetric values only.
+
+// ---------------------------------------------------------------------------------------------
+// Account menu: "Al Noor Holding · Administrator" under the name and address.
+.fss-org-identity {
+	display: inline-flex;
+	align-items: baseline;
+	justify-content: center;
+	gap: var(--s-1);
+	max-inline-size: 100%;
+	font: var(--t-meta) var(--font-sans);
+	color: var(--text-weak);
+}
+
+.fss-org-identity-name {
+	min-inline-size: 0;
+	color: var(--text);
+	font-weight: 500;
+	unicode-bidi: plaintext;
+}
+
+.fss-org-identity-sep {
+	color: var(--text-hint);
+}
+
+.fss-org-identity-role {
+	flex-shrink: 0;
+	white-space: nowrap;
+}
+
+// Account menu: Guided start and Help, plain rows on a hairline.
+.fss-menu-links {
+	display: flex;
+	flex-direction: column;
+	margin-block-start: var(--s-2);
+	padding-block-start: var(--s-2);
+	border-block-start: var(--hair-w, 1px) solid var(--line);
+
+	&:empty {
+		display: none;
+	}
+}
+
+.fss-menu-link {
+	display: flex;
+	align-items: center;
+	min-block-size: 34px;
+	padding-block: 0;
+	padding-inline: var(--s-4);
+	font: var(--t-body) var(--font-sans);
+	color: var(--text);
+	text-align: start;
+	text-decoration: none;
+	background: transparent;
+	border: 0;
+	cursor: pointer;
+
+	&:hover,
+	&:focus-visible {
+		color: var(--text);
+		text-decoration: none;
+		background: var(--interaction-default-hover);
+	}
+
+	&:focus-visible {
+		outline: var(--focus-w, 2px) solid var(--focus);
+		outline-offset: -2px;
+	}
+}
+
+// ---------------------------------------------------------------------------------------------
+// Transfer manager: out of storage. A fact with the next step, not an alarm: the danger tint is
+// the soft one, the text stays ink.
+.fss-storage-full {
+	display: flex;
+	align-items: center;
+	gap: var(--s-3);
+	padding: var(--s-3);
+	color: var(--text);
+	background: var(--danger-soft);
+	border: var(--hair-w, 1px) solid var(--line);
+	border-radius: var(--r-surface, 6px);
+}
+
+.fss-storage-full-icon {
+	display: inline-flex;
+	flex-shrink: 0;
+	color: var(--danger);
+}
+
+.fss-storage-full-text {
+	flex: 1;
+	min-inline-size: 0;
+
+	p {
+		margin: 0;
+	}
+}
+
+.fss-storage-full-title {
+	font: 600 var(--t-body) var(--font-sans);
+}
+
+.fss-storage-full-desc {
+	font: var(--t-meta) var(--font-sans);
+	color: var(--text-weak);
+}
+
+// ---------------------------------------------------------------------------------------------
+// Organization > Users: the seats card.
+.fss-seats {
+	display: flex;
+	flex-direction: column;
+	gap: var(--s-2);
+	inline-size: min(100%, 36rem);
+	padding: var(--s-4);
+	color: var(--text);
+	background: var(--raised);
+	border: var(--hair-w, 1px) solid var(--line);
+	border-radius: var(--r-surface, 6px);
+}
+
+.fss-seats-head {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: baseline;
+	justify-content: space-between;
+	gap: var(--s-1) var(--s-4);
+}
+
+.fss-seats-count {
+	font: 600 var(--t-section) var(--font-sans);
+	font-variant-numeric: tabular-nums;
+}
+
+.fss-seats-ask {
+	font: var(--t-meta) var(--font-sans);
+	color: var(--text-weak);
+}
+
+.fss-seats-meter {
+	position: relative;
+	block-size: 4px;
+	overflow: hidden;
+	background: var(--sunken);
+	border-radius: var(--r-round, 999px);
+
+	> span {
+		display: block;
+		block-size: 100%;
+		background: var(--ink);
+		border-radius: inherit;
+	}
+}
+
+// ---------------------------------------------------------------------------------------------
+// Settings > Privacy > Data collection: a statement, as a key-value list, inside Proton's card.
+.fss-statement {
+	max-inline-size: 48rem;
+	color: var(--text);
+}
+
+.fss-statement-list {
+	margin: 0;
+}
+
+.fss-statement-row {
+	display: grid;
+	grid-template-columns: minmax(9rem, 12rem) 1fr;
+	gap: var(--s-4);
+	padding-block: var(--s-3);
+	border-block-end: var(--hair-w, 1px) solid var(--line);
+
+	&:first-child {
+		padding-block-start: 0;
+	}
+
+	dt {
+		font: 500 var(--t-body) var(--font-sans);
+	}
+
+	dd {
+		margin: 0;
+		font: var(--t-body) var(--font-sans);
+		color: var(--text-weak);
+	}
+
+	@media (max-width: 40em) {
+		grid-template-columns: 1fr;
+		gap: var(--s-1);
+	}
+}
+
+.fss-statement-foot {
+	margin: var(--s-3) 0 0;
+	font: var(--t-meta) var(--font-sans);
+	color: var(--text-hint);
+}
+
+// ---------------------------------------------------------------------------------------------
+// Drive > Computers with none, and the "Apps" dialog.
+.fss-empty {
+	display: flex;
+	flex-direction: column;
+	align-items: center;
+	gap: var(--s-2);
+	max-inline-size: 30rem;
+	margin: var(--s-12) auto;
+	padding-inline: var(--s-4);
+	text-align: center;
+}
+
+.fss-empty-title {
+	margin: 0;
+	font: 600 var(--t-title) var(--font-sans);
+	color: var(--text);
+}
+
+.fss-empty-text,
+.fss-apps-note {
+	margin: 0;
+	font: var(--t-body) var(--font-sans);
+	color: var(--text-weak);
+}
+
+.fss-apps-note {
+	font: var(--t-meta) var(--font-sans);
+}
+
+// ---------------------------------------------------------------------------------------------
+// Sign-up (Account's single-signup-v2): the paper ground and the form on a white sheet, like the
+// sign-in page (ledger.scss), and the headline at the display size.
+.signup-v2-bg,
+.signup-v2-wrapper {
+	background: var(--panel) !important;
+}
+
+.signup-v2-wrapper {
+	h1.large-font {
+		font: 600 var(--t-display) var(--font-sans);
+	}
+
+	.single-box {
+		padding: var(--s-8);
+		background: var(--bg);
+		border: var(--hair-w, 1px) solid var(--line);
+		border-radius: var(--r-dialog, 8px);
+	}
+}
