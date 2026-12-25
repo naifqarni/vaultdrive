@@ -7,6 +7,7 @@ import (
 	"net"
 	"net/http"
 	"net/netip"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -94,6 +95,9 @@ const (
 	// the addresses makes another: a proxy container that was recreated has
 	// a new address.
 	proxyHostsRetry = 2 * time.Second
+	// proxyHostsKeep is how long a name that no longer resolves keeps the
+	// addresses it last resolved to.
+	proxyHostsKeep = 10 * proxyHostsTTL
 )
 
 // proxyHosts holds the addresses of the trusted proxies named by host name
@@ -104,16 +108,24 @@ const (
 type proxyHosts struct {
 	names []string
 	mu    sync.Mutex
-	addrs []netip.Addr
-	at    time.Time // last lookup started; zero before the first
-	busy  bool
+	// byName holds each name's addresses from its last lookup that
+	// succeeded, okAt when that was; addrs is all of them, once each.
+	byName map[string][]netip.Addr
+	okAt   map[string]time.Time
+	addrs  []netip.Addr
+	at     time.Time // last lookup started; zero before the first
+	busy   bool
 }
 
+// newProxyHosts resolves the names once before the server takes requests,
+// so the first requests are not taken for the proxy's own.
 func newProxyHosts(names []string) *proxyHosts {
 	if len(names) == 0 {
 		return nil
 	}
-	return &proxyHosts{names: names}
+	p := &proxyHosts{names: names, byName: map[string][]netip.Addr{}, okAt: map[string]time.Time{}, at: time.Now()}
+	p.lookup()
+	return p
 }
 
 func (p *proxyHosts) contains(a netip.Addr) bool {
@@ -124,13 +136,7 @@ func (p *proxyHosts) contains(a netip.Addr) bool {
 		p.lookup()
 		p.mu.Lock()
 	}
-	found := false
-	for _, x := range p.addrs {
-		if x == a {
-			found = true
-			break
-		}
-	}
+	found := slices.Contains(p.addrs, a)
 	age := time.Since(p.at)
 	if !p.busy && (age > proxyHostsTTL || (!found && age > proxyHostsRetry)) {
 		p.busy, p.at = true, time.Now()
@@ -140,30 +146,49 @@ func (p *proxyHosts) contains(a netip.Addr) bool {
 	return found
 }
 
-// lookup resolves every name. A name that does not resolve keeps its
-// previous addresses: the proxy may be restarting.
+// lookup resolves every name. A name that does not resolve keeps the
+// addresses of its last lookup that did, for proxyHostsKeep: the proxy may
+// be restarting. Past that they are dropped, so an address Docker has since
+// given to another container is not believed for ever.
 func (p *proxyHosts) lookup() {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
-	var addrs []netip.Addr
-	failed := false
+	found := map[string][]netip.Addr{}
 	for _, n := range p.names {
 		as, err := lookupProxyHost(ctx, n)
 		if err != nil {
-			failed = true
 			continue
 		}
+		var addrs []netip.Addr
 		for _, a := range as {
-			addrs = append(addrs, a.Unmap())
+			if a = a.Unmap(); !slices.Contains(addrs, a) {
+				addrs = append(addrs, a)
+			}
 		}
+		found[n] = addrs
 	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.busy = false
-	if failed {
-		addrs = append(addrs, p.addrs...)
+	if p.byName == nil {
+		p.byName, p.okAt = map[string][]netip.Addr{}, map[string]time.Time{}
 	}
-	p.addrs = addrs
+	now := time.Now()
+	var all []netip.Addr
+	for _, n := range p.names {
+		if as, ok := found[n]; ok {
+			p.byName[n], p.okAt[n] = as, now
+		} else if now.Sub(p.okAt[n]) > proxyHostsKeep {
+			delete(p.byName, n)
+			delete(p.okAt, n)
+		}
+		for _, a := range p.byName[n] {
+			if !slices.Contains(all, a) {
+				all = append(all, a)
+			}
+		}
+	}
+	p.addrs = all
 }
 
 // clientIP returns the address a request came from. When the peer is a

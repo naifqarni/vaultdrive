@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
+	"slices"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -96,13 +97,59 @@ func TestTrustedProxyHosts(t *testing.T) {
 	if got := s.clientIP(xffRequest("172.18.0.3:4000", "203.0.113.5")); got != "172.18.0.3" {
 		t.Fatalf("the old address is still believed: %s", got)
 	}
-	// The admin listener believes the header from a named proxy only.
+	// The admin listener does not use this list: it believes the header
+	// only from VAULTDRIVE_ADMIN_TRUSTED_PROXIES (64e719e).
 	a := &adminAPI{s: s}
-	if got := a.clientIP(xffRequest("172.18.0.9:4000", "203.0.113.5")); got != "203.0.113.5" {
-		t.Fatalf("admin through the named proxy: %s", got)
+	if got := a.clientIP(xffRequest("172.18.0.9:4000", "203.0.113.5")); got != "172.18.0.9" {
+		t.Fatalf("admin through the API's named proxy: %s", got)
 	}
 	if got := a.clientIP(xffRequest("172.18.0.1:4000", "203.0.113.5")); got != "172.18.0.1" {
 		t.Fatalf("admin from the gateway: %s", got)
+	}
+}
+
+// The names are resolved before the first request; a name that stops
+// resolving keeps its own last addresses, once, for proxyHostsKeep, rather
+// than the whole list being appended again on every lookup (review of
+// 327e8dd).
+func TestTrustedProxyHostsFailedLookup(t *testing.T) {
+	var down atomic.Bool
+	old := lookupProxyHost
+	lookupProxyHost = func(_ context.Context, host string) ([]netip.Addr, error) {
+		switch {
+		case host == "caddy" && down.Load():
+			return nil, errors.New("no such host")
+		case host == "caddy":
+			return []netip.Addr{netip.MustParseAddr("172.18.0.3"), netip.MustParseAddr("::ffff:172.18.0.3")}, nil
+		case host == "web":
+			return []netip.Addr{netip.MustParseAddr("172.18.0.4")}, nil
+		}
+		return nil, errors.New("no such host")
+	}
+	t.Cleanup(func() { lookupProxyHost = old })
+	p := newProxyHosts([]string{"caddy", "web"})
+	addrs := func() []netip.Addr {
+		p.mu.Lock()
+		defer p.mu.Unlock()
+		return slices.Clone(p.addrs)
+	}
+	want := []netip.Addr{netip.MustParseAddr("172.18.0.3"), netip.MustParseAddr("172.18.0.4")}
+	if got := addrs(); !slices.Equal(got, want) {
+		t.Fatalf("at start: %v, want %v", got, want)
+	}
+	down.Store(true)
+	for range 20 {
+		p.lookup()
+	}
+	if got := addrs(); !slices.Equal(got, want) {
+		t.Fatalf("after failed lookups: %v, want %v", got, want)
+	}
+	p.mu.Lock()
+	p.okAt["caddy"] = time.Now().Add(-proxyHostsKeep - time.Second)
+	p.mu.Unlock()
+	p.lookup()
+	if got := addrs(); !slices.Equal(got, want[1:]) {
+		t.Fatalf("after %v unresolved: %v, want %v", proxyHostsKeep, got, want[1:])
 	}
 }
 
