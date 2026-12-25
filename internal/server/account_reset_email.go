@@ -57,7 +57,7 @@ import (
 //     sign-in limits.
 //   - Administrators of an organization, closed accounts and disabled
 //     members can't be reset; an old stored Email.Reset doesn't count
-//     without the opt-in made with the password (emailResetOptedIn).
+//     without the opt-in made with the password (resetOptedIn).
 //   - Using the code ends every session of the account and any pending
 //     session recovery, in the same transaction, and emails the recovery
 //     address and the account's addresses that receive mail. Two-factor
@@ -77,7 +77,7 @@ const (
 	mailPasswordResetDone = "password_reset_done"
 
 	// emailResetOptInKey, in user_settings, records that the owner turned
-	// on "Allow recovery by email" with their password (emailResetOptedIn).
+	// on "Allow recovery by email" with their password (resetOptedIn).
 	emailResetOptInKey = "_emailResetOptIn"
 )
 
@@ -85,6 +85,7 @@ func (s *Server) passwordResetRoutes() {
 	s.handle("POST /core/v4/reset", false, s.requestResetCode)
 	s.handle("GET /core/v4/reset/{username}/{token}", false, s.validateResetCode)
 	s.handle("POST /core/v4/keys/reset", false, s.resetKeys)
+	s.handle("POST /core/v4/verify/phone", true, s.verifyPhone)
 }
 
 // emailResetEnabled says whether this server offers password reset by
@@ -97,24 +98,7 @@ func (s *Server) resetEmailOf(q querier, userID string) (string, error) {
 	if userID == "" || !s.emailResetEnabled() {
 		return "", nil
 	}
-	var suspended, scimSuspended int
-	var name, closedOrg string
-	if err := q.QueryRow(`SELECT suspended, scim_suspended, name, closed_org FROM users WHERE id=?`, userID).Scan(&suspended, &scimSuspended, &name, &closedOrg); err != nil {
-		return "", ignoreNoRows(err)
-	}
-	// A closed account (an organization removed it, org_members.go
-	// deleteMember) must not open again, nor a disabled member's.
-	if suspended != 0 || scimSuspended != 0 || closedOrg != "" || name == "deleted-"+userID {
-		return "", nil
-	}
-	var disabled int
-	if err := q.QueryRow(`SELECT COUNT(*) FROM org_members WHERE user_id=? AND state=0`, userID).Scan(&disabled); err != nil || disabled > 0 {
-		return "", err
-	}
-	if ok, err := emailResetOptedIn(q, userID); err != nil || !ok {
-		return "", err
-	}
-	if reason, err := s.resetBlockedReason(q, userID); err != nil || reason != "" {
+	if ok, err := s.resettable(q, userID, emailResetOptInKey); err != nil || !ok {
 		return "", err
 	}
 	st, err := s.loadSettings(userID)
@@ -130,6 +114,33 @@ func (s *Server) resetEmailOf(q querier, userID string) (string, error) {
 		return "", nil
 	}
 	return addr, nil
+}
+
+// resettable says whether an account may be reset with a code (by email or
+// text message): it is open, not disabled, not blocked (resetBlockedReason),
+// and its owner opted in with their password (optInKey).
+func (s *Server) resettable(q querier, userID, optInKey string) (bool, error) {
+	var suspended, scimSuspended int
+	var name, closedOrg string
+	if err := q.QueryRow(`SELECT suspended, scim_suspended, name, closed_org FROM users WHERE id=?`, userID).Scan(&suspended, &scimSuspended, &name, &closedOrg); err != nil {
+		return false, ignoreNoRows(err)
+	}
+	// A closed account (an organization removed it, org_members.go
+	// deleteMember) must not open again, nor a disabled member's.
+	if suspended != 0 || scimSuspended != 0 || closedOrg != "" || name == "deleted-"+userID {
+		return false, nil
+	}
+	var disabled int
+	if err := q.QueryRow(`SELECT COUNT(*) FROM org_members WHERE user_id=? AND state=0`, userID).Scan(&disabled); err != nil || disabled > 0 {
+		return false, err
+	}
+	if ok, err := resetOptedIn(q, userID, optInKey); err != nil || !ok {
+		return false, err
+	}
+	if reason, err := s.resetBlockedReason(q, userID); err != nil || reason != "" {
+		return false, err
+	}
+	return true, nil
 }
 
 // resetBlockedReason says why an account can never be reset by email, or
@@ -160,16 +171,17 @@ func (s *Server) resetBlockedReason(q querier, userID string) (string, error) {
 		return "", err
 	}
 	if admin > 0 {
-		return "Organization administrators can't reset their password by email. Use your recovery phrase, or ask another administrator", nil
+		return "Organization administrators can't reset their password by email or text message. Use your recovery phrase, or ask another administrator", nil
 	}
 	return "", nil
 }
 
-// emailResetOptedIn says whether the owner turned on "Allow recovery by
-// email" on a server that offers it (updateEmailReset), with their password
-// and second factor. A stored Email.Reset alone may come from a version
-// that had no reset by email, and does not count.
-func emailResetOptedIn(q querier, userID string) (bool, error) {
+// resetOptedIn says whether the owner turned on "Allow recovery by email"
+// (emailResetOptInKey) or "by phone" (phoneResetOptInKey) on a server that
+// offers it (updateResetOptIn), with their password and second factor. A
+// stored Email.Reset alone may come from a version that had no reset by
+// email, and does not count.
+func resetOptedIn(q querier, userID, key string) (bool, error) {
 	var raw string
 	if err := q.QueryRow(`SELECT data FROM user_settings WHERE user_id=?`, userID).Scan(&raw); err != nil {
 		return false, ignoreNoRows(err)
@@ -178,21 +190,54 @@ func emailResetOptedIn(q querier, userID string) (bool, error) {
 	if err := json.Unmarshal([]byte(raw), &saved); err != nil {
 		return false, err
 	}
-	return saved[emailResetOptInKey] == true, nil
+	return saved[key] == true, nil
 }
 
-// recoveryMethodsWithEmail answers GET core/v4/users/reset on a server
-// with email reset: the same for every username, without looking it up, so
-// the answer does not tell who has an account, a recovery email or a
-// recovery phrase. A method the account lacks fails when used, like a wrong
-// code or phrase. Not even a masked address is shown: a made-up one can be
-// told apart from real ones (by spelling the name another way, or by its
-// shape), so the page says "its recovery email" (web/scripts/ledger-auth.mjs).
-func (s *Server) recoveryMethodsWithEmail(name string) (J, error) {
+// recoveryMethodsWithCodes answers GET core/v4/users/reset on a server
+// with reset by email or text message: the same for every username, without
+// looking it up, so the answer does not tell who has an account, a recovery
+// email or phone, or a recovery phrase. A method the account lacks fails
+// when used, like a wrong code or phrase. Not even a masked address or
+// number is shown: a made-up one can be told apart from real ones (by
+// spelling the name another way, or by its shape), so the page says "its
+// recovery email" (web/scripts/ledger-auth.mjs).
+func (s *Server) recoveryMethodsWithCodes(name string) (J, error) {
 	if strings.TrimSpace(name) == "" {
 		return nil, errBadInput
 	}
-	return J{"Type": "internal", "Methods": []string{"email", "mnemonic"}, "Email": "", "Phone": "", "HasEmergencyContacts": false}, nil
+	var methods []string
+	if s.emailResetEnabled() {
+		methods = append(methods, "email")
+	}
+	if s.smsResetEnabled() {
+		methods = append(methods, "sms")
+	}
+	return J{"Type": "internal", "Methods": append(methods, "mnemonic"), "Email": "", "Phone": "", "HasEmergencyContacts": false}, nil
+}
+
+// Where a reset code is sent: the column password_reset_codes.channel.
+const (
+	resetChannelEmail = "email"
+	resetChannelSMS   = "sms"
+)
+
+// resetDestOf returns where an account's code for channel goes (its
+// recovery email or phone), or "" when it cannot be reset that way.
+func (s *Server) resetDestOf(q querier, userID, channel string) (string, error) {
+	if channel == resetChannelSMS {
+		return s.resetPhoneOf(q, userID)
+	}
+	return s.resetEmailOf(q, userID)
+}
+
+// resetBinding is the destination a code's HMAC is bound to: the address
+// for email (as before there were channels), "sms:" and the number for SMS,
+// so that a code never redeems for another channel.
+func resetBinding(channel, dest string) string {
+	if channel == resetChannelSMS {
+		return "sms:" + dest
+	}
+	return dest
 }
 
 // resetCodeHash binds a code to the account, the recovery address it was
@@ -241,20 +286,27 @@ func newResetCode() (string, error) {
 	return fmt.Sprintf("%0*d", resetCodeDigits, n), nil
 }
 
-// requestResetCode mails a reset code to the recovery email. The answer is
-// the same whether or not the account exists or can be reset by email.
+// requestResetCode sends a reset code to the recovery email, or by text
+// message to the recovery phone. The answer is the same whether or not the
+// account exists or can be reset that way.
 func (s *Server) requestResetCode(c *ctx) (J, error) {
 	var req struct{ Username, Method, Email, Phone string }
 	if err := c.body(&req); err != nil {
 		return nil, err
 	}
-	if req.Method == "phone" || req.Phone != "" {
-		return nil, errf(http.StatusUnprocessableEntity, codeNotAllowed, "This server cannot send text messages. Use your recovery email or recovery phrase")
-	}
-	if req.Method != "" && req.Method != "email" {
+	// The web client asks for "phone" (requestLoginResetToken).
+	channel := resetChannelEmail
+	switch {
+	case req.Method == "phone" || req.Method == "sms" || (req.Method == "" && req.Phone != ""):
+		channel = resetChannelSMS
+	case req.Method != "" && req.Method != "email":
 		return nil, errBadInput
 	}
-	if !s.emailResetEnabled() {
+	if channel == resetChannelSMS {
+		if !s.smsResetEnabled() {
+			return nil, errf(http.StatusUnprocessableEntity, codeNotAllowed, "This server cannot send text messages. Use your recovery email or recovery phrase")
+		}
+	} else if !s.emailResetEnabled() {
 		return nil, errf(http.StatusUnprocessableEntity, codeNotAllowed, "This server cannot reset a password by email. Use your recovery phrase")
 	}
 	name := strings.ToLower(strings.TrimSpace(req.Username))
@@ -273,7 +325,7 @@ func (s *Server) requestResetCode(c *ctx) (J, error) {
 		}
 	}
 	// Counted per account (whichever of its names is typed), or per typed
-	// name, and per client address.
+	// name, and per client address, for both channels together.
 	account := name
 	if userID != "" {
 		account = userID
@@ -286,11 +338,25 @@ func (s *Server) requestResetCode(c *ctx) (J, error) {
 	if !s.reserveAll([]failLimit{{"resetsend:" + account, resetSendsAccount}}) {
 		return J{}, nil
 	}
-	addr, err := s.resetEmailOf(s.st.DB, userID)
+	dest, err := s.resetDestOf(s.st.DB, userID, channel)
 	if err != nil {
 		return nil, err
 	}
-	if addr == "" || (req.Email != "" && normEmail(req.Email) != addr) || !s.mailable(c, addr) {
+	if dest == "" {
+		return J{}, nil
+	}
+	if channel == resetChannelSMS {
+		if req.Phone != "" {
+			if p, ok := normPhone(req.Phone); !ok || p != dest {
+				return J{}, nil
+			}
+		}
+		// The server-wide cap answers like any other request (only real
+		// accounts spend it, so a different answer would tell them apart).
+		if !s.takeSMS(&s.smsHour) {
+			return J{}, nil
+		}
+	} else if (req.Email != "" && normEmail(req.Email) != dest) || !s.mailable(c, dest) {
 		return J{}, nil
 	}
 	salt, err := resetCodeBinding(s.st.DB, userID)
@@ -302,13 +368,19 @@ func (s *Server) requestResetCode(c *ctx) (J, error) {
 		return nil, err
 	}
 	now := time.Now()
-	if _, err := s.st.DB.ExecContext(c.Context(), `INSERT INTO password_reset_codes(user_id,code_hash,expires,attempts,created) VALUES(?,?,?,0,?)
-		ON CONFLICT(user_id) DO UPDATE SET code_hash=excluded.code_hash, expires=excluded.expires, attempts=0, created=excluded.created`,
-		userID, s.resetCodeHash(userID, addr, salt, code), now.Add(resetCodeTTL).Unix(), now.Unix()); err != nil {
+	if _, err := s.st.DB.ExecContext(c.Context(), `INSERT INTO password_reset_codes(user_id,code_hash,expires,attempts,created,channel) VALUES(?,?,?,0,?,?)
+		ON CONFLICT(user_id) DO UPDATE SET code_hash=excluded.code_hash, expires=excluded.expires, attempts=0, created=excluded.created, channel=excluded.channel`,
+		userID, s.resetCodeHash(userID, resetBinding(channel, dest), salt, code), now.Add(resetCodeTTL).Unix(), now.Unix(), channel); err != nil {
 		return nil, err
 	}
 	brand := s.brand()
-	s.queueMail(mailPasswordResetCode, addr, fmt.Sprintf("Your %s password reset code", brand), fmt.Sprintf(
+	if channel == resetChannelSMS {
+		s.sendSMS(smsPasswordResetCode, dest, fmt.Sprintf(
+			"Your %s password reset code is %s. It works for 15 minutes. Don't share it with anyone. If you didn't ask for it, ignore this message.",
+			brand, code))
+		return J{}, nil
+	}
+	s.queueMail(mailPasswordResetCode, dest, fmt.Sprintf("Your %s password reset code", brand), fmt.Sprintf(
 		"Someone asked to reset the password of the %s account %s.\n\n"+
 			"Your code is:\n\n    %s\n\nIt works for 15 minutes.\n\n"+
 			"Resetting the password gets you back into the account, but not your files, calendars and contacts from before: "+
@@ -319,15 +391,16 @@ func (s *Server) requestResetCode(c *ctx) (J, error) {
 }
 
 // checkResetCode checks a code against the account's, counting a wrong one
-// against the code's tries and the sign-in limits. It returns the account.
-func (s *Server) checkResetCode(c *ctx, username, code string) (string, error) {
+// against the code's tries and the sign-in limits. It returns the account
+// and the channel the code was sent through.
+func (s *Server) checkResetCode(c *ctx, username, code string) (string, string, error) {
 	wrong := errf(http.StatusUnprocessableEntity, codeInvalidValue, "The code is wrong or no longer valid")
-	if !s.emailResetEnabled() {
-		return "", wrong
+	if !s.emailResetEnabled() && !s.smsResetEnabled() {
+		return "", "", wrong
 	}
 	userID, _, _, err := s.lookupLogin(username)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
-		return "", err
+		return "", "", err
 	}
 	account := strings.ToLower(strings.TrimSpace(username))
 	if userID != "" {
@@ -336,52 +409,54 @@ func (s *Server) checkResetCode(c *ctx, username, code string) (string, error) {
 	limits := s.loginLimits(c.r, "reset:"+account)
 	// As for sending: only the client address's limit says so.
 	if !s.reserveAll(limits[:1]) {
-		return "", errf(http.StatusUnprocessableEntity, codeTooManyAttempts, "Too many failed attempts. Please try again later")
+		return "", "", errf(http.StatusUnprocessableEntity, codeTooManyAttempts, "Too many failed attempts. Please try again later")
 	}
 	if !s.reserveAll(limits[1:]) {
-		return "", wrong
+		return "", "", wrong
 	}
 	if userID == "" || len(code) != resetCodeDigits {
-		return "", wrong
+		return "", "", wrong
 	}
 	// The try is taken before the code is compared, so parallel guesses
 	// can't get more than resetCodeAttempts.
-	var hash string
+	var hash, channel string
 	err = s.st.DB.QueryRowContext(c.Context(), `UPDATE password_reset_codes SET attempts=attempts+1
-		WHERE user_id=? AND attempts<? AND expires>=? RETURNING code_hash`, userID, resetCodeAttempts, time.Now().Unix()).Scan(&hash)
+		WHERE user_id=? AND attempts<? AND expires>=? RETURNING code_hash, channel`, userID, resetCodeAttempts, time.Now().Unix()).Scan(&hash, &channel)
 	if errors.Is(err, sql.ErrNoRows) {
-		return "", wrong
+		return "", "", wrong
 	} else if err != nil {
-		return "", err
+		return "", "", err
 	}
-	addr, err := s.resetEmailOf(s.st.DB, userID)
+	dest, err := s.resetDestOf(s.st.DB, userID, channel)
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
 	salt, err := resetCodeBinding(s.st.DB, userID)
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
-	if addr == "" || !hmac.Equal([]byte(hash), []byte(s.resetCodeHash(userID, addr, salt, code))) {
-		return "", wrong
+	if dest == "" || !hmac.Equal([]byte(hash), []byte(s.resetCodeHash(userID, resetBinding(channel, dest), salt, code))) {
+		return "", "", wrong
 	}
 	// A right code gives its try back, and clears the account's counters.
 	if _, err := s.st.DB.ExecContext(c.Context(), `UPDATE password_reset_codes SET attempts=attempts-1 WHERE user_id=? AND attempts>0`, userID); err != nil {
-		return "", err
+		return "", "", err
 	}
 	s.succeededAll(limits)
-	return userID, nil
+	return userID, channel, nil
 }
 
+var errNotResettable = errf(http.StatusUnprocessableEntity, codeNotAllowed, "This account cannot be reset this way. Ask your administrator")
+
 func (s *Server) validateResetCode(c *ctx) (J, error) {
-	userID, err := s.checkResetCode(c, c.r.PathValue("username"), c.r.PathValue("token"))
+	userID, channel, err := s.checkResetCode(c, c.r.PathValue("username"), c.r.PathValue("token"))
 	if err != nil {
 		return nil, err
 	}
-	if addr, err := s.resetEmailOf(s.st.DB, userID); err != nil {
+	if dest, err := s.resetDestOf(s.st.DB, userID, channel); err != nil {
 		return nil, err
-	} else if addr == "" {
-		return nil, errf(http.StatusUnprocessableEntity, codeNotAllowed, "This account cannot be reset by email. Ask your administrator")
+	} else if dest == "" {
+		return nil, errNotResettable
 	}
 	c, err = s.asUser(c, userID)
 	if err != nil {
@@ -411,7 +486,7 @@ func (s *Server) validateResetCode(c *ctx) (J, error) {
 		"UserID": userID, "UserKeys": keys, "Addresses": addresses, "ToMigrate": 0,
 		"SupportPgpV6Keys": boolInt(v6), "PasswordPolicies": []any{}, "PasswordMode": 1,
 		"DelegatedAccesses": []any{}, "Sessions": sessions, "2FA": J{"Enabled": tf["Enabled"]},
-		"Methods": []string{"email"},
+		"Methods": []string{channel},
 	}, nil
 }
 
@@ -492,30 +567,35 @@ func (s *Server) resetKeys(c *ctx) (J, error) {
 		return nil, err
 	}
 	version := keyVersion(pk)
-	userID, err := s.checkResetCode(c, req.Username, req.Token)
+	userID, _, err := s.checkResetCode(c, req.Username, req.Token)
 	if err != nil {
 		return nil, err
 	}
 	if c, err = s.asUser(c, userID); err != nil {
 		return nil, err
 	}
-	var recovery string
+	var recovery, channel string
 	var mails []int64
 	err = s.st.TxContext(c.Context(), func(tx *sql.Tx) error {
 		mails = nil
+		if err := tx.QueryRow(`SELECT channel FROM password_reset_codes WHERE user_id=?`, userID).Scan(&channel); errors.Is(err, sql.ErrNoRows) {
+			return errf(http.StatusUnprocessableEntity, codeInvalidValue, "The code is wrong or no longer valid")
+		} else if err != nil {
+			return err
+		}
 		var err error
-		if recovery, err = s.resetEmailOf(tx, userID); err != nil {
+		if recovery, err = s.resetDestOf(tx, userID, channel); err != nil {
 			return err
 		} else if recovery == "" {
-			return errf(http.StatusUnprocessableEntity, codeNotAllowed, "This account cannot be reset by email. Ask your administrator")
+			return errNotResettable
 		}
 		oldSalt, err := resetCodeBinding(tx, userID)
 		if err != nil {
 			return err
 		}
 		// The code is used up with the reset, or not at all.
-		res, err := tx.Exec(`DELETE FROM password_reset_codes WHERE user_id=? AND code_hash=? AND expires>=? AND attempts<=?`,
-			userID, s.resetCodeHash(userID, recovery, oldSalt, req.Token), time.Now().Unix(), resetCodeAttempts)
+		res, err := tx.Exec(`DELETE FROM password_reset_codes WHERE user_id=? AND channel=? AND code_hash=? AND expires>=? AND attempts<=?`,
+			userID, channel, s.resetCodeHash(userID, resetBinding(channel, recovery), oldSalt, req.Token), time.Now().Unix(), resetCodeAttempts)
 		if err != nil {
 			return err
 		}
@@ -613,24 +693,48 @@ func (s *Server) resetKeys(c *ctx) (J, error) {
 		if err := tx.QueryRow(`SELECT tenant_id FROM users WHERE id=?`, userID).Scan(&tenant); err != nil {
 			return err
 		}
-		if err := appendAuditTx(tx, auditRecord{tenant: tenant, user: userID, action: "account.password_reset_email",
+		action := "account.password_reset_email"
+		if channel == resetChannelSMS {
+			action = "account.password_reset_sms"
+		}
+		if err := appendAuditTx(tx, auditRecord{tenant: tenant, user: userID, action: action,
 			ip: s.clientIP(c.r), requestID: obs.RequestID(c.Context())}); err != nil {
 			return err
 		}
-		mails, err = s.resetDoneMails(tx, userID, recovery, c.serverBaseURL())
+		mails, err = s.resetDoneMails(tx, userID, channel, recovery, c.serverBaseURL())
 		return err
 	})
 	if err != nil {
 		return nil, err
 	}
 	s.deliverSoon(mails)
+	if channel == resetChannelSMS && s.takeSMS(&s.smsHour) {
+		s.sendSMS(smsPasswordResetDone, recovery, fmt.Sprintf(
+			"The password of your %s account was reset with a code sent to this phone, and every device was signed out. "+
+				"If it wasn't you, reset it again from a safe device and tell your administrator.", s.brand()))
+	}
 	return J{}, nil
 }
 
 // resetDoneMails tells the account's recovery email and its own addresses
-// that the password was reset, in tx.
-func (s *Server) resetDoneMails(tx *sql.Tx, userID, recovery, base string) ([]int64, error) {
-	to := []string{recovery}
+// that the password was reset, in tx. After a reset by text message
+// (channel sms, recovery the phone), the recovery email is told if it was
+// verified.
+func (s *Server) resetDoneMails(tx *sql.Tx, userID, channel, recovery, base string) ([]int64, error) {
+	how, ifNot := "a code sent to its recovery email", "someone can read your recovery email. Reset your password again from a "+
+		"safe device, change your recovery email's password, and tell your administrator."
+	if channel == resetChannelSMS {
+		how, ifNot = "a code sent by text message to its recovery phone", "someone can read your recovery phone's messages. "+
+			"Reset your password again from a safe device, and tell your administrator and your phone company."
+		var err error
+		if recovery, err = s.verifiedRecoveryEmail(userID); err != nil {
+			return nil, err
+		}
+	}
+	var to []string
+	if recovery != "" {
+		to = append(to, recovery)
+	}
 	rows, err := tx.Query(`SELECT email FROM addresses WHERE user_id=? ORDER BY ord`, userID)
 	if err != nil {
 		return nil, err
@@ -654,13 +758,12 @@ func (s *Server) resetDoneMails(tx *sql.Tx, userID, recovery, base string) ([]in
 	var ids []int64
 	for _, addr := range to {
 		id, err := s.enqueueMailTx(tx, mailPasswordResetDone, addr, fmt.Sprintf("Your %s password was reset", brand), fmt.Sprintf(
-			"The password of your %s account was reset with a code sent to its recovery email, at %s (UTC). "+
+			"The password of your %s account was reset with %s, at %s (UTC). "+
 				"Every device was signed out.\n\n"+
 				"Your files, calendars and contacts from before are kept, locked, and can't be opened for now. "+
 				"Your old recovery phrase no longer works: sign in and make a new one in Settings, under Recovery.\n\n"+
-				"If you did not do this, someone can read your recovery email. Reset your password again from a "+
-				"safe device, change your recovery email's password, and tell your administrator.\n",
-			brand, time.Now().UTC().Format("2006-01-02 15:04")))
+				"If you did not do this, %s\n",
+			brand, how, time.Now().UTC().Format("2006-01-02 15:04"), ifNot))
 		if err != nil {
 			return nil, err
 		}

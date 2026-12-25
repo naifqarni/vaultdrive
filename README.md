@@ -65,7 +65,7 @@ The inventory is one route list per client in `docs/inventory/<client>-api.txt`,
 
 | Kind | Routes | Contract-tested | Refused on purpose |
 |---|---:|---:|---:|
-| Extensions on the client API (activity, favorites, SCIM, SSO, ...) | 136 | 134 (98%) | 2 |
+| Extensions on the client API (activity, favorites, SCIM, SSO, ...) | 139 | 137 (98%) | 2 |
 | Operator console API (admin port) | 58 | 58 (100%) | 0 |
 <!-- coverage:end -->
 

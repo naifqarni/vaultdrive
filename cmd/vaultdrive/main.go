@@ -221,6 +221,7 @@ func serve(args []string) error {
 	oidcPrivate := fs.Bool("oidc-allow-private", envBool("VAULTDRIVE_OIDC_ALLOW_PRIVATE", false), "let organization admins set an identity provider at a private-network or local address; providers the operator sets may always be there (env VAULTDRIVE_OIDC_ALLOW_PRIVATE)")
 	logFormat := fs.String("log-format", envString("VAULTDRIVE_LOG_FORMAT", "text"), "log format, text or json (env VAULTDRIVE_LOG_FORMAT)")
 	emailReset := fs.Bool("email-password-reset", envBool("VAULTDRIVE_EMAIL_PASSWORD_RESET", false), "offer password reset by email to people who turn it on; needs mail (env VAULTDRIVE_EMAIL_PASSWORD_RESET)")
+	smsReset := fs.Bool("sms-password-reset", envBool("VAULTDRIVE_SMS_PASSWORD_RESET", false), "offer password reset by text message to people who turn it on; needs VAULTDRIVE_SMS_PROVIDER (env VAULTDRIVE_SMS_PASSWORD_RESET)")
 	accessLog := fs.Bool("access-log", envBool("VAULTDRIVE_ACCESS_LOG", false), "log one line per request (env VAULTDRIVE_ACCESS_LOG)")
 	metricsAddr := fs.String("metrics-addr", envString("VAULTDRIVE_METRICS_ADDR", ""), "serve Prometheus metrics, /stats, /errors and the Alertmanager webhook /alerts on this address, e.g. 127.0.0.1:9090; keep it off the public network (env VAULTDRIVE_METRICS_ADDR; default off; see docs/monitoring.md)")
 	backupDir := fs.String("backup-dir", envString("VAULTDRIVE_BACKUP_DIR", ""), "take scheduled backups into this backup set, ideally on another disk (env VAULTDRIVE_BACKUP_DIR; default off; see docs/backup-restore.md)")
@@ -270,6 +271,13 @@ func serve(args []string) error {
 	var mailer mail.Sender
 	if smtpSender != nil {
 		mailer = smtpSender
+	}
+	smsCfg, err := smsFromEnv()
+	if err != nil {
+		return err
+	}
+	if *smsReset && smsCfg.sender == nil {
+		return errors.New("-sms-password-reset needs a text message provider: set VAULTDRIVE_SMS_PROVIDER")
 	}
 	mailLang := strings.ToLower(envString("VAULTDRIVE_MAIL_LANGUAGE", "en"))
 	if !slices.Contains(server.MailLanguages, mailLang) {
@@ -322,6 +330,10 @@ func serve(args []string) error {
 		InvitedUsers:            *invitedUsers,
 		Mailer:                  mailer,
 		EmailReset:              *emailReset,
+		SMS:                     smsCfg.sender,
+		SMSReset:                *smsReset,
+		SMSMaxPerHour:           smsCfg.maxPerHour,
+		SMSAllowedPrefixes:      smsCfg.prefixes,
 		BrandName:               envString("VAULTDRIVE_BRAND_NAME", ""),
 		NextcloudURL:            *nextcloudURL,
 		NextcloudAllowPrivate:   *nextcloudPrivate,
@@ -346,7 +358,7 @@ func serve(args []string) error {
 	if err != nil {
 		return err
 	}
-	log.Info("listening", "addr", *listen, "data", *data, "db", st.Dialect, "blocks", fmt.Sprintf("%T", bs), "public_url", *publicURL, "trusted_proxies", *proxies, "shared_addresses", *shared, "allow_signup", *allowSignup, "mail", mailer != nil)
+	log.Info("listening", "addr", *listen, "data", *data, "db", st.Dialect, "blocks", fmt.Sprintf("%T", bs), "public_url", *publicURL, "trusted_proxies", *proxies, "shared_addresses", *shared, "allow_signup", *allowSignup, "mail", mailer != nil, "sms", smsCfg.sender != nil)
 	// No read or write timeout: block uploads and downloads can be slow.
 	hs := &http.Server{Addr: *listen, Handler: srv, ReadHeaderTimeout: 30 * time.Second, IdleTimeout: 2 * time.Minute}
 

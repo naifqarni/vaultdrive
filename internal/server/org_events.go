@@ -36,6 +36,7 @@ var orgEventNames = map[string]struct {
 	"account.keys_change":             {"Key password change", 21},
 	"account.recovery_reset":          {"Password reset with recovery phrase", 24},
 	"account.password_reset_email":    {"Password reset by email", 24},
+	"account.password_reset_sms":      {"Password reset by text message", 24},
 	"account.key_reactivated":         {"Old keys unlocked", 0},
 	"account.recovery_phrase_set":     {"Recovery phrase change", 23},
 	"account.recovery_phrase_disable": {"Recovery phrase disabled", 36},
