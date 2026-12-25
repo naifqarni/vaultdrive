@@ -817,6 +817,10 @@ func (s *Server) privatizeMember(c *ctx) (J, error) {
 		if err := stripOrgAccess(tx, org.id, r.userID.String); err != nil {
 			return err
 		}
+		// Nor is anyone still signed in as them.
+		if err := endAdminSessionsOf(tx, r.userID.String); err != nil {
+			return err
+		}
 		if _, err := tx.Exec(`DELETE FROM org_unprivatizations WHERE member_id=?`, r.id); err != nil {
 			return err
 		}

@@ -316,8 +316,21 @@ func (s *Server) revokeMemberSession(c *ctx) (J, error) {
 // session is the administrator's, not the member's, and must not outlive
 // the rights it was opened with.
 func endSessionsOpenedAsMembers(tx querier, adminUserID string) error {
-	rows, err := tx.Query(`SELECT i.uid FROM session_info i JOIN sessions p ON p.uid=i.parent_uid
+	return endSessionTrees(tx, `SELECT i.uid FROM session_info i JOIN sessions p ON p.uid=i.parent_uid
 		WHERE p.user_id=? AND i.by_admin=1 AND i.uid NOT IN (SELECT uid FROM sessions WHERE user_id=?)`, adminUserID, adminUserID)
+}
+
+// endAdminSessionsOf ends the sessions administrators opened as this
+// member (authAsMember), with their forks: when the member becomes
+// private, nobody may be signed in as them any more.
+func endAdminSessionsOf(tx querier, memberUserID string) error {
+	return endSessionTrees(tx, `SELECT s.uid FROM sessions s JOIN session_info i ON i.uid=s.uid WHERE s.user_id=? AND i.by_admin=1`, memberUserID)
+}
+
+// endSessionTrees ends the sessions the query lists and every session
+// forked from them.
+func endSessionTrees(tx querier, query string, args ...any) error {
+	rows, err := tx.Query(query, args...)
 	if err != nil {
 		return err
 	}

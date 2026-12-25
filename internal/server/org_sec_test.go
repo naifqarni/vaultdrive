@@ -98,7 +98,7 @@ func TestOwnTwoFactorGraceRefused(t *testing.T) {
 // former administrator keeps the member's account open for as long as the
 // session can be refreshed.
 func TestAdminSessionAsMemberEndsWithAdminRights(t *testing.T) {
-	for _, how := range []string{"demoted", "disabled", "removed", "roles"} {
+	for _, how := range []string{"demoted", "disabled", "removed", "roles", "privatized"} {
 		t.Run(how, func(t *testing.T) {
 			alice, bob, _, _, _, _ := newOrgWithMembers(t)
 			alice.ok("PUT", "/core/v4/users/unlock", alice.proof("correct horse"))
@@ -116,12 +116,16 @@ func TestAdminSessionAsMemberEndsWithAdminRights(t *testing.T) {
 				alice.ok("DELETE", "/core/v4/members/m-bob", nil)
 			case "roles":
 				alice.ok("PUT", "/permissions/v1/members/m-bob/roles", J{"Remove": []string{"predefined-owner"}})
+			case "privatized":
+				// Ali's keys become hers alone: nobody stays signed in as her,
+				// though Bob is still an administrator.
+				alice.ok("PUT", "/core/v4/members/"+ali+"/privatize", nil)
 			}
 			if status, _ := asAli.call("GET", "/core/v4/users", nil); status != 401 {
 				t.Errorf("bob's session as Ali still works after he was %s: %d", how, status)
 			}
 			// His own session stays while he is still allowed one.
-			if how == "demoted" || how == "roles" {
+			if how == "demoted" || how == "roles" || how == "privatized" {
 				bob.ok("GET", "/core/v4/users", nil)
 			}
 		})
