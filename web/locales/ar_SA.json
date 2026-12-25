@@ -16833,6 +16833,9 @@
 ]
 },
 "vd:SharedDrives": {
+"No shared drives yet": ["لا توجد أقراص مشتركة بعد"],
+"A shared drive belongs to your organization, not to one person. Create one, open it, and share it with the people who need it.": ["القرص المشترك ملك لمؤسستك وليس لشخص واحد. أنشئ قرصًا وافتحه وشاركه مع من يحتاجه."],
+"Drives your organization shares with you show up here.": ["تظهر هنا الأقراص التي تشاركها مؤسستك معك."],
 "Shared drives": [
 "الأقراص المشتركة"
 ],
@@ -17194,8 +17197,8 @@
 "Not now": [
 "ليس الآن"
 ],
-"Only you and the people you share with can open them. Not even the administrators can.": [
-"لا يستطيع فتحها إلا أنت ومن تشاركها معهم. ولا حتى المسؤولون."
+"Only you and the people you share with can open them. If your organization manages your account, its administrators can open it too, and that access is logged.": [
+"لا يفتحها إلا أنت ومن تشاركها معهم. وإن كانت مؤسستك تدير حسابك، فيستطيع مسؤولوها فتحه أيضًا، ويُسجَّل ذلك."
 ],
 "Password": [
 "كلمة المرور"
@@ -17254,8 +17257,8 @@
 "User name": [
 "اسم المستخدم"
 ],
-"Welcome to the new drive. Everything you keep here is locked with keys that only you hold.": [
-"مرحبًا بك في مساحة ملفاتك الجديدة. كل ما تحفظه هنا مقفل بمفاتيح لا يملكها أحد سواك."
+"Welcome to the new drive. Files you keep here are end-to-end encrypted.": [
+"مرحبًا بك في مساحة ملفاتك الجديدة. الملفات التي تحفظها هنا مشفّرة من طرف إلى طرف."
 ],
 "You started moving your files from your old drive and the move did not finish. Continue where it stopped: what is already here is skipped.": [
 "بدأت نقل ملفاتك من سحابتك القديمة ولم يكتمل النقل. تابع من حيث توقف: ما هو موجود هنا سيتم تخطيه."
@@ -17263,8 +17266,8 @@
 "Your drive is now end-to-end encrypted": [
 "أصبحت ملفاتك مشفّرة من طرف إلى طرف"
 ],
-"Your files are encrypted with keys only you hold. If you forget your password, the recovery phrase is the only way to get your files back. Nobody else, not even the administrators, can.": [
-"ملفاتك مشفّرة بمفاتيح لا يملكها غيرك. إذا نسيت كلمة المرور فعبارة الاسترداد هي الطريقة الوحيدة لاستعادة ملفاتك. لا يستطيع أحد غيرك ذلك، ولا حتى المسؤولون."
+"Your files are encrypted on your devices. If you forget your password and have no recovery phrase, they may be lost, unless your organization manages your keys.": [
+"ملفاتك مشفّرة على أجهزتك. إذا نسيت كلمة المرور ولم تكن لديك عبارة استرداد، فقد تضيع، ما لم تكن مؤسستك تدير مفاتيحك."
 ],
 "Your files are here": [
 "ملفاتك هنا"
@@ -17272,8 +17275,8 @@
 "Your old drive's address": [
 "عنوان سحابتك القديمة"
 ],
-"Your recovery phrase is the only way back in if you forget your password. You'll be asked to save it.": [
-"عبارة الاسترداد هي الطريقة الوحيدة للعودة إذا نسيت كلمة المرور. سيُطلب منك حفظها."
+"If you forget your password, your recovery phrase gets you back in. You'll be asked to save it.": [
+"إذا نسيت كلمة المرور، فعبارة الاسترداد تعيدك إلى حسابك. سيُطلب منك حفظها."
 ],
 "${ doneCount } of ${ fileCount } file": [
 "${ doneCount } من ${ fileCount } ملف",
@@ -19154,6 +19157,196 @@
 ],
 "Contacts": [
 "جهات الاتصال"
+]
+},
+"vd:Drive": {
+"Decrypted in your browser. The part of the link after # and the password you typed are never sent to ${ host }.": [
+"فُكّ التشفير في متصفحك. الجزء الذي بعد # في الرابط وكلمة المرور التي أدخلتها لا يُرسَلان أبدًا إلى ${ host }."
+],
+"Decrypted in your browser. The key is in the part of the link after #, and that part never reaches ${ host }.": [
+"فُكّ التشفير في متصفحك. المفتاح في الجزء الذي بعد # في الرابط، وهذا الجزء لا يصل أبدًا إلى ${ host }."
+],
+"Check that the address bar shows ${ host } before you download anything.": [
+"تأكد أن شريط العنوان يعرض ${ host } قبل أن تنزّل أي شيء."
+],
+"Code": [
+"الرمز"
+],
+"Time": [
+"الوقت"
+],
+"Server": [
+"الخادم"
+],
+"Copied": [
+"نُسخ"
+],
+"Copy for support": [
+"نسخ للدعم"
+],
+"These lines contain nothing from the file. Send them to your IT team if you need help.": [
+"لا تحتوي هذه الأسطر على شيء من الملف. أرسلها إلى فريق تقنية المعلومات إن احتجت إلى مساعدة."
+],
+"Upload files or drag them here. They're encrypted on this device before they leave it.": [
+"ارفع الملفات أو اسحبها إلى هنا. تُشفَّر على هذا الجهاز قبل أن تغادره."
+],
+"This folder is empty": [
+"هذا المجلد فارغ"
+],
+"Nothing has been added here yet.": [
+"لم يُضَف شيء هنا بعد."
+],
+"Nothing in My files yet": [
+"لا شيء في ملفاتي بعد"
+],
+"Items you move to the trash stay here until you delete them for good.": [
+"تبقى العناصر التي تنقلها إلى سلة المهملات هنا حتى تحذفها نهائيًا."
+],
+"Nothing shared yet": [
+"لا شيء مُشارَك بعد"
+],
+"Files and folders you share with people or by link are listed here.": [
+"تظهر هنا الملفات والمجلدات التي تشاركها مع أشخاص أو برابط."
+],
+"Nothing shared with you yet": [
+"لم يشارك أحد شيئًا معك بعد"
+],
+"Files and folders people share with you show up here.": [
+"تظهر هنا الملفات والمجلدات التي يشاركها الآخرون معك."
+],
+"No computers": [
+"لا توجد أجهزة كمبيوتر"
+],
+"This server has no desktop sync app yet. Upload from the browser into My files.": [
+"لا يوفّر هذا الخادم تطبيق مزامنة لسطح المكتب بعد. ارفع من المتصفح إلى ملفاتي."
+],
+"No photos yet": [
+"لا صور بعد"
+],
+"Photos and videos you upload here are encrypted on this device first.": [
+"تُشفَّر الصور ومقاطع الفيديو التي ترفعها هنا على هذا الجهاز أولًا."
+],
+"No results": [
+"لا نتائج"
+],
+"Search looks through file and folder names, on this device. Items in the trash are not searched.": [
+"يبحث البحث في أسماء الملفات والمجلدات، على هذا الجهاز. لا يشمل البحث سلة المهملات."
+],
+"Drop files here or upload them. They're encrypted in your browser first.": [
+"أفلت الملفات هنا أو ارفعها. تُشفَّر في متصفحك أولًا."
+],
+"Encrypting on this device, then uploading": [
+"يُشفَّر على هذا الجهاز، ثم يُرفَع"
+],
+"Encrypted on your device. The key travels inside the link, so share it like a password.": [
+"مُشفَّر على جهازك. يسافر المفتاح داخل الرابط، فشاركه كما تشارك كلمة مرور."
+],
+"Encrypted on your device. The link and its password together open it: send the password another way.": [
+"مُشفَّر على جهازك. الرابط وكلمة مروره معًا يفتحانه: أرسل كلمة المرور بطريقة أخرى."
+],
+"Encrypted on your device. People you add open it with their own keys.": [
+"مُشفَّر على جهازك. يفتحه من تضيفهم بمفاتيحهم الخاصة."
+],
+"People with access": [
+"من لديهم وصول"
+],
+"Link access": [
+"الوصول عبر الرابط"
+],
+"Anyone with the link": [
+"أي شخص لديه الرابط"
+],
+"Public": [
+"عام"
+],
+"Anyone who has the link can open it, inside or outside your organization, unless you require an email code.": [
+"يستطيع أي شخص لديه الرابط فتحه، من داخل مؤسستك أو خارجها، ما لم تطلب رمزًا عبر البريد الإلكتروني."
+],
+"Can view": [
+"عرض فقط"
+],
+"Can edit": [
+"تعديل"
+],
+"Owner": [
+"المالك"
+],
+"This link is no longer available": [
+"هذا الرابط لم يعد متاحًا"
+],
+"The link has ended, the person who shared it stopped sharing, or the address is incomplete. Ask the person who sent it for a new link.": [
+"انتهى الرابط، أو أوقف من شاركه المشاركة، أو أن العنوان غير مكتمل. اطلب رابطًا جديدًا ممن أرسله."
+],
+"Refreshing this page will not fix it.": [
+"لن يحلّ تحديث هذه الصفحة المشكلة."
+],
+"Sign in": [
+"تسجيل الدخول"
+]
+},
+"vd:LinkEmailCodes": {
+"If ${ shownEmail } may open this link, a 6-digit code is on its way. It expires in 10 minutes.": [
+"إذا كان مسموحًا لـ ${ shownEmail } بفتح هذا الرابط، فرمز من 6 أرقام في طريقه إليك. تنتهي صلاحيته خلال 10 دقائق."
+],
+"Anyone with the link can open it": [
+"يستطيع أي شخص لديه الرابط فتحه"
+],
+"Check your inbox": [
+"تحقق من بريدك الوارد"
+],
+"Code": [
+"الرمز"
+],
+"Could not save the email addresses": [
+"تعذّر حفظ عناوين البريد الإلكتروني"
+],
+"Email address": [
+"عنوان البريد الإلكتروني"
+],
+"Files stay end-to-end encrypted. The code only proves who you are.": [
+"تبقى الملفات مشفّرة من طرف إلى طرف. الرمز يثبت هويتك فقط."
+],
+"Needs a mail server on this drive": [
+"يتطلب ربط خادم بريد بهذا النظام"
+],
+"Only people you list can open the link": [
+"لا يفتح الرابط إلا من تضيفهم إلى القائمة"
+],
+"Only the listed email addresses can open the link": [
+"لا تفتح الرابط إلا عناوين البريد المدرجة"
+],
+"Require an email code": [
+"طلب رمز عبر البريد الإلكتروني"
+],
+"Save": [
+"حفظ"
+],
+"Send a new code": [
+"إرسال رمز جديد"
+],
+"Send code": [
+"إرسال الرمز"
+],
+"Something went wrong. Please try again.": [
+"حدث خطأ ما. حاول مرة أخرى."
+],
+"The owner shared this link with specific people. Enter your email address to get a code.": [
+"شارك المالك هذا الرابط مع أشخاص محددين. أدخل عنوان بريدك الإلكتروني ليصلك رمز."
+],
+"Use another email": [
+"استخدام بريد آخر"
+],
+"Verify and open": [
+"تحقّق وافتح"
+],
+"Verify your email": [
+"تحقّق من بريدك الإلكتروني"
+],
+"Visitors enter their email and a code we send them. Files stay end-to-end encrypted.": [
+"يُدخل الزائر بريده الإلكتروني ورمزًا نرسله إليه. تبقى الملفات مشفّرة من طرف إلى طرف."
+],
+"name@example.com, one per line": [
+"name@example.com، عنوان في كل سطر"
 ]
 },
 "vd:LedgerDrive": {

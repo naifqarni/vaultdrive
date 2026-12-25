@@ -134,7 +134,7 @@ test('a holder makes a drive and adds an editor, who accepts', async () => {
     await expect(input).toBeVisible({ timeout: 30_000 });
     await input.fill(carol.email);
     await input.press('Enter');
-    const roleButton = dialog.getByRole('button', { name: /^can (view|edit)$/ }).first();
+    const roleButton = dialog.getByRole('button', { name: /^can (view|edit)$/i }).first();
     if (!(await roleButton.textContent())?.includes('edit')) {
         await roleButton.click();
         await page.getByRole('button', { name: /^Editor/ }).click();

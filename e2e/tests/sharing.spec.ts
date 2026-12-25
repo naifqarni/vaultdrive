@@ -190,7 +190,7 @@ const share = async (page: Page, name: string, who: string[], role: 'Viewer' | '
         }
     }
     // The role menu next to the input (it shows "can view" or "can edit").
-    const roleButton = dialog.getByRole('button', { name: /^can (view|edit)$/ }).first();
+    const roleButton = dialog.getByRole('button', { name: /^can (view|edit)$/i }).first();
     if (!(await roleButton.textContent())?.includes(role === 'Viewer' ? 'view' : 'edit')) {
         await roleButton.click();
         await page.getByRole('button', { name: new RegExp(`^${role}`) }).click();
@@ -609,7 +609,7 @@ test('owner shares a single file, then removes access', async () => {
 
     const again = await openShareDialog(page, single);
     const member = again.getByTestId('share-members').filter({ hasText: bob.email });
-    await member.getByRole('button', { name: /can (view|edit)/ }).click();
+    await member.getByRole('button', { name: /can (view|edit)/i }).click();
     await page.getByRole('button', { name: /Remove access/ }).click();
     await expect(member).toHaveCount(0, { timeout: 30_000 });
     await closeDialogs(page);

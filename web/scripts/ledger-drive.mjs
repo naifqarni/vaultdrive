@@ -210,8 +210,14 @@ patch(
                         .t\`Sharing is end-to-end encrypted\`}</span>`,
     `<div className="ledger-share-foot flex items-center flex-nowrap gap-2 shrink-0">
                     <IcLockFilled className="shrink-0" />
-                    <span data-dark={isDarkTheme ? 1 : 0}>{c('vd:LedgerDrive')
-                        .t\`Encrypted on your device. Unless you add a password, the link carries its key, so share it like a password.\`}</span>`,
+                    <span data-dark={isDarkTheme ? 1 : 0} data-testid="vd-share-foot">
+                        {/* What is true for this item: the key in the link, the link plus its password, or no link. */}
+                        {!isInvitationWorkflow && publicLink?.url && !publicLink.customPassword
+                            ? c('vd:Drive').t\`Encrypted on your device. The key travels inside the link, so share it like a password.\`
+                            : !isInvitationWorkflow && publicLink?.url
+                              ? c('vd:Drive').t\`Encrypted on your device. The link and its password together open it: send the password another way.\`
+                              : c('vd:Drive').t\`Encrypted on your device. People you add open it with their own keys.\`}
+                    </span>`,
     'sharing dialog encryption line'
 );
 
@@ -300,6 +306,110 @@ patch(
         "import { FolderBrowser } from './FolderBrowser';\n",
         "import { FolderBrowser } from './FolderBrowser';\nimport { VdDetailsPanel, VdListFooter, VdUploadRows } from '../../../vaultdrive/VdDetailsPanel';\n",
         'details panel import in the folder view'
+    );
+}
+
+// ---------------------------------------------------------------------------------------------
+// 6. From the parallel Drive pass (branch claude/ledger-drive): roles in sentence case, the link
+//    rung says who can open it, and a public link's error page says what happened, what to do,
+//    and Code / Time / Server for support (VdDriveLook.tsx; nothing from the file).
+{
+    if (has(`${drive}/sections/publicPage/PublicHeader.tsx`)) {
+        copyFileSync(join(src, 'VdDriveLook.tsx'), join(root, `${drive}/vaultdrive/VdDriveLook.tsx`));
+    }
+    const sharing = 'packages/drive/modals/sharingModal/internal';
+    const roles = `${sharing}/DirectSharing/helpers/DirectSharingTranslations.ts`;
+    patch(roles, /return c\('Label'\)\.t`can view`;/g, "return c('vd:Drive').t`Can view`;", 'role can view');
+    patch(roles, /return c\('Label'\)\.t`can edit`;/g, "return c('vd:Drive').t`Can edit`;", 'role can edit');
+    patch(
+        `${sharing}/DirectSharing/DirectSharingListing.tsx`,
+        "{c('Info').t`owner`}",
+        "{c('vd:Drive').t`Owner`}",
+        'owner role'
+    );
+    const publicRoles = `${sharing}/PublicSharing/PublicRoleDropdownMenu.tsx`;
+    patch(publicRoles, "[MemberRole.Viewer]: c('Label').t`can view`,", "[MemberRole.Viewer]: c('vd:Drive').t`Can view`,", 'link role can view');
+    for (const role of ['Editor', 'Admin', 'Inherited']) {
+        patch(publicRoles, `[MemberRole.${role}]: c('Label').t\`can edit\`,`, `[MemberRole.${role}]: c('vd:Drive').t\`Can edit\`,`, `link role ${role}`);
+    }
+    const publicSharing = `${sharing}/PublicSharing/PublicSharing.tsx`;
+    patch(
+        publicSharing,
+        "<div className=\"hidden sm:block\">{c('Label').t`can view`}</div>",
+        "<div className=\"hidden sm:block\">{c('vd:Drive').t`Can view`}</div>",
+        'link view only'
+    );
+    patch(
+        publicSharing,
+        /<span className=\{clsx\(!url \? 'color-hint' : undefined, 'text-ellipsis'\)\}>\{c\('Label'\)\s*\.t`Anyone on the Internet with the link`\}<\/span>/,
+        `<span className={clsx(!url ? 'color-hint' : undefined, 'flex flex-column')}>
+                                <span className="flex items-center gap-2">
+                                    {c('vd:Drive').t\`Anyone with the link\`}
+                                    {url && <span className="vd-tag vd-tag--public">{c('vd:Drive').t\`Public\`}</span>}
+                                </span>
+                                <span className="color-weak text-sm">{c('vd:Drive')
+                                    .t\`Anyone who has the link can open it, inside or outside your organization, unless you require an email code.\`}</span>
+                            </span>`,
+        'link rung'
+    );
+
+    const pub = `${drive}/sections/publicPage`;
+    const errorPage = `${pub}/PublicPageError.tsx`;
+    const ours = `// vaultdrive: the error page of a public link (Ledger, decision 15), web/scripts/ledger-drive.mjs.
+import { c } from 'ttag';
+
+import { ButtonLike } from '@proton/atoms/Button/ButtonLike';
+
+import { DRIVE_LANDING_PAGE } from '../../utils/driveUrls';
+import { VdEmptyMark, VdErrorFacts, vdLastPublicError } from '../../vaultdrive/VdDriveLook';
+
+export const PublicPageError = () => {
+    const { code, at } = vdLastPublicError();
+    return (
+        <div className="h-full flex flex-1 items-center">
+            <div className="vd-error" data-testid="vd-public-error">
+                <VdEmptyMark size={44} />
+                <h1 className="vd-error-title">{c('vd:Drive').t\`This link is no longer available\`}</h1>
+                <p className="vd-error-text">
+                    {c('vd:Drive')
+                        .t\`The link has ended, the person who shared it stopped sharing, or the address is incomplete. Ask the person who sent it for a new link.\`}
+                </p>
+                <p className="vd-error-hint">{c('vd:Drive').t\`Refreshing this page will not fix it.\`}</p>
+                <div className="vd-error-actions">
+                    <ButtonLike as="a" color="norm" href={DRIVE_LANDING_PAGE}>
+                        {c('vd:Drive').t\`Sign in\`}
+                    </ButtonLike>
+                </div>
+                <VdErrorFacts code={code} at={at} />
+            </div>
+        </div>
+    );
+};
+`;
+    if (has(errorPage)) {
+        const text = read(errorPage);
+        if (text === ours) {
+            // already applied
+        } else if (text.includes("c('Title').t`Hm, we couldn't find that one`")) {
+            write(errorPage, ours);
+            applied++;
+        } else {
+            console.warn(`ledger-drive: ${errorPage}: error page not replaced, the code changed`);
+            skipped++;
+        }
+    }
+    patch(
+        `${pub}/usePublicLink.ts`,
+        "import { API_CUSTOM_ERROR_CODES } from '@proton/shared/lib/errors';",
+        "import { API_CUSTOM_ERROR_CODES } from '@proton/shared/lib/errors';\n\nimport { vdNotePublicError } from '../../vaultdrive/VdDriveLook';",
+        'public error note import'
+    );
+    patch(
+        `${pub}/usePublicLink.ts`,
+        `                const isNotFound = e instanceof ValidationError && e.code === API_CUSTOM_ERROR_CODES.NOT_FOUND;`,
+        `                vdNotePublicError(e);
+                const isNotFound = e instanceof ValidationError && e.code === API_CUSTOM_ERROR_CODES.NOT_FOUND;`,
+        'public error note'
     );
 }
 
