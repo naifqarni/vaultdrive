@@ -348,6 +348,14 @@
 	white-space: nowrap;
 }
 
+// The host chip is not in the top bar any more (it stays in Settings and the details panel).
+.vd-frame-top .vd-frame-host,
+.vd-editor-bar .vd-frame-host,
+.vd-frame-top .ledger-host,
+.vd-editor-bar .ledger-host {
+	display: none;
+}
+
 @media (max-width: 680px) {
 	.vd-editor-mark,
 	.vd-editor-member {

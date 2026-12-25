@@ -159,11 +159,6 @@
 	border-radius: 18px;
 }
 
-// No host chip in the top bar (TEAL-SPEC: it stays in Settings and the details panel).
-.header .vd-host-chip {
-	display: none;
-}
-
 // The account button shows the avatar only, as in Drive's top bar (the name stays for screen readers).
 .header .user-dropdown-text {
 	position: absolute;
