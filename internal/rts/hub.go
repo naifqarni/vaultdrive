@@ -49,6 +49,10 @@ const (
 	DefaultMaxRoomConns     = 64  // connections to one document
 	DefaultMaxUserConns     = 32  // connections of one signed-in user, to all documents
 	DefaultMaxShareURLConns = 128 // connections through one public link, to all its documents
+	// Connections to one document through public links, all links together:
+	// the rest of the room is kept for signed-in users, so that visitors of
+	// a link cannot lock the owner and the editors out of their document.
+	DefaultMaxRoomPublicConns = DefaultMaxRoomConns / 2
 )
 
 // ErrRevoked is what Hub.Check returns when the holder of a token may no
@@ -100,9 +104,10 @@ type Hub struct {
 	WriteRecheck    time.Duration
 
 	// Connection limits; see the defaults.
-	MaxRoomConns     int
-	MaxUserConns     int
-	MaxShareURLConns int
+	MaxRoomConns       int
+	MaxRoomPublicConns int
+	MaxUserConns       int
+	MaxShareURLConns   int
 
 	mu     sync.Mutex
 	rooms  map[Doc]*room
@@ -114,7 +119,8 @@ func NewHub(b Backend, log *slog.Logger) *Hub {
 	return &Hub{backend: b, log: log, rooms: map[Doc]*room{}, holder: map[string]int{},
 		CommitInterval: defaultCommitInterval, CommitThreshold: defaultCommitThreshold,
 		RecheckInterval: DefaultRecheckInterval, WriteRecheck: DefaultWriteRecheck,
-		MaxRoomConns: DefaultMaxRoomConns, MaxUserConns: DefaultMaxUserConns, MaxShareURLConns: DefaultMaxShareURLConns}
+		MaxRoomConns: DefaultMaxRoomConns, MaxRoomPublicConns: DefaultMaxRoomPublicConns,
+		MaxUserConns: DefaultMaxUserConns, MaxShareURLConns: DefaultMaxShareURLConns}
 }
 
 // connHolder is who a connection is counted against, and how many that one
@@ -405,7 +411,8 @@ func (h *Hub) join(doc Doc, c *conn) (*room, error) {
 		}
 		holder, most := h.connHolder(c.claims)
 		h.mu.Lock()
-		full := len(rm.conns) >= h.MaxRoomConns || h.holder[holder] >= most
+		full := len(rm.conns) >= h.MaxRoomConns || h.holder[holder] >= most ||
+			(c.claims.UserID == "" && rm.publicConns() >= h.MaxRoomPublicConns)
 		if !full {
 			h.holder[holder]++ // taken back by leave
 		}
@@ -496,6 +503,18 @@ func (h *Hub) leave(rm *room, c *conn) {
 		delete(h.rooms, rm.doc)
 	}
 	h.mu.Unlock()
+}
+
+// publicConns counts the room's connections through public links. The
+// caller holds rm.mu.
+func (rm *room) publicConns() int {
+	n := 0
+	for c := range rm.conns {
+		if c.claims.UserID == "" {
+			n++
+		}
+	}
+	return n
 }
 
 // release gives back one of a holder's connections.

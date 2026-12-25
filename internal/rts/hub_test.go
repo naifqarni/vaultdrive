@@ -2,6 +2,7 @@ package rts
 
 import (
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"sync"
@@ -172,6 +173,45 @@ func TestConnectionLimits(t *testing.T) {
 	}
 	if n := len(rm.conns); n != 3 {
 		t.Fatalf("room has %d connections, want 3", n)
+	}
+}
+
+// Visitors of public links, all links together, get at most part of a
+// document's room: the rest stays for signed-in users, so that one visitor
+// (whose link allows more connections than a room) cannot lock the owner
+// and the editors out of their own document.
+func TestPublicConnectionsLeaveRoomForUsers(t *testing.T) {
+	h := NewHub(&openBackend{}, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	if h.MaxRoomPublicConns <= 0 || h.MaxRoomPublicConns > h.MaxRoomConns/2 {
+		t.Fatalf("public connections may take %d of a room of %d", h.MaxRoomPublicConns, h.MaxRoomConns)
+	}
+	as := func(user, url string) *conn {
+		c := testConn("")
+		c.claims.UserID, c.claims.ShareURLID = user, url
+		return c
+	}
+	doc := Doc{"vol", "a"}
+	public := 0
+	for i := 0; i < h.MaxRoomConns; i++ {
+		url := "url1"
+		if i%2 == 1 {
+			url = "url2"
+		}
+		if _, err := h.join(doc, as("", url)); err != nil {
+			if !errors.Is(err, errFull) {
+				t.Fatal(err)
+			}
+			break
+		}
+		public++
+	}
+	if public != h.MaxRoomPublicConns {
+		t.Fatalf("public links opened %d connections to one document, want %d", public, h.MaxRoomPublicConns)
+	}
+	for i := 0; i < h.MaxRoomConns-public; i++ {
+		if _, err := h.join(doc, as(fmt.Sprint("user", i), "")); err != nil {
+			t.Fatalf("signed-in connection %d with %d public ones: %v", i, public, err)
+		}
 	}
 }
 
