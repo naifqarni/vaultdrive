@@ -105,7 +105,7 @@ activity digests, calendar invitations, deletion notices) goes through the mail 
 it is stored first, sent in the background, and tried again with growing pauses (1, 5 and
 30 minutes, 2 and 6 hours) while the provider refuses it. The **Email** tab lists the
 outbox with each message's kind, recipient, subject, tries and the provider's last error,
-never its text (sign-up and shared-link codes are hidden from the subject too). A message given up after its last try stays as **Failed** for 7 days with
+never its text (sign-up and shared-link codes are hidden from the subject too, and so is the whole subject of a share or calendar invitation, which names the file, calendar or event). A message given up after its last try stays as **Failed** for 7 days with
 its text, so you can **Send again** once the provider works, or **Discard** it; a failed
 code is not kept, since it has expired by then. A waiting
 message can be sent at once. Sent messages are listed, without their text, for 7 days.
