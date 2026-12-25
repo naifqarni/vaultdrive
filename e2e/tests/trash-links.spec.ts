@@ -91,6 +91,25 @@ const upload = async (page: Page, files: { name: string; mimeType: string; buffe
     for (const file of files) {
         await expect(row(page, file.name)).toBeVisible({ timeout: 60_000 });
     }
+    // Done when the upload panel has none of them still going (a running upload reads
+    // "Encrypting on this device as it uploads", web/scripts/ledger-drive.mjs): the list
+    // redraws the row when its upload completes, and a selection made before that is lost.
+    await expect
+        .poll(
+            async () => {
+                const going: string[] = [];
+                for (const r of await page.getByTestId('transfer-item-row').all()) {
+                    const name = (await r.getByTestId('transfer-row:name').textContent().catch(() => '')) || '';
+                    const status = (await r.getByTestId('transfer-row:status').textContent().catch(() => '')) || '';
+                    if (files.some((f) => name.includes(f.name)) && /Uploading|Encrypting|Preparing|Waiting|Paused/.test(status)) {
+                        going.push(`${name}: ${status}`);
+                    }
+                }
+                return going;
+            },
+            { timeout: 120_000 }
+        )
+        .toEqual([]);
 };
 
 const text = (name: string, content: string) => ({ name, mimeType: 'text/plain', buffer: Buffer.from(content) });
