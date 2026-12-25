@@ -30,6 +30,8 @@ export const ledgerAppName = (app?: string): { name: string; latin: boolean } =>
             return { name: 'Docs', latin: true };
         case APPS.PROTONCALENDAR:
             return { name: c('vd:Ledger').t`Calendar`, latin: false };
+        case 'contacts':
+            return { name: c('vd:Ledger').t`Contacts`, latin: false };
         case APPS.PROTONACCOUNT:
             return { name: c('vd:Ledger').t`Settings`, latin: false };
         default:

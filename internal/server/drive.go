@@ -1928,14 +1928,19 @@ func (s *Server) listEvents(c *ctx) (J, error) {
 // invitation whose invitee has since got an account (docs/server-behavior.md
 // 11.5). Only people who can manage the share are told, since they are the
 // ones who can turn it into a normal invitation.
+// convertibleExternalQuery lists a volume's invitations of people without an
+// account. Every volume event poll runs it, so it must find the volume's
+// shares by index (shares_volume), not read every share on the server.
+const convertibleExternalQuery = `SELECT s.id, s.link_id, v.tenant_id, e.invitee_email FROM external_invitations e JOIN shares s ON s.id=e.share_id
+		JOIN volumes v ON v.id=s.volume_id
+		WHERE s.volume_id=? ORDER BY s.link_id LIMIT 2000`
+
 func (s *Server) convertibleExternal(q querier, a *access) ([]J, error) {
 	out := []J{}
 	if a.public {
 		return out, nil
 	}
-	rows, err := q.Query(`SELECT s.id, s.link_id, v.tenant_id, e.invitee_email FROM external_invitations e JOIN shares s ON s.id=e.share_id
-		JOIN volumes v ON v.id=s.volume_id
-		WHERE s.volume_id=? ORDER BY s.link_id LIMIT 2000`, a.volumeID)
+	rows, err := q.Query(convertibleExternalQuery, a.volumeID)
 	if err != nil {
 		return nil, err
 	}

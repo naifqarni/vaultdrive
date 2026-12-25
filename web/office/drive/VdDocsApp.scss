@@ -1,75 +1,77 @@
-// vaultdrive: the Docs page (VdDocsApp.tsx). Proton's theme variables, so light, dark and
-// right-to-left follow the rest of the app.
+// vaultdrive: the Docs page (VdDocsApp.tsx) in the Ledger frame (VdAppFrame.scss): Ledger tokens,
+// so the four themes, Arabic and phone sizes follow the rest of the apps. File-type colours are the
+// Ledger file families (doc, sheet, slide).
 .vd-docs-app {
-	--vd-docs-document: #2f64d6;
-	--vd-docs-spreadsheet: #1e8e5a;
-	--vd-docs-presentation: #d9682b;
-	--vd-docs-line: var(--vd-line, var(--border-weak));
-
-	background: var(--background-norm);
-	color: var(--text-norm);
+	--vd-docs-document: var(--fam-doc, #2f64d6);
+	--vd-docs-spreadsheet: var(--fam-sheet, #1e8e5a);
+	--vd-docs-presentation: var(--fam-slide, #d9682b);
+	--vd-docs-line: var(--line, var(--border-weak));
 }
 
-.vd-docs-top {
-	gap: 0.75rem;
-	block-size: 4rem;
-	padding-inline: 1.25rem 1rem;
-	border-block-end: 1px solid var(--vd-docs-line);
+// New, in the sidebar: the ink button and its menu.
+.vd-docs-new-wrap {
+	position: relative;
+	align-self: flex-start;
 }
 
-.vd-docs-title {
-	margin: 0;
-	font-size: 1.0625rem;
-	font-weight: 600;
-}
+.vd-docs-new-menu {
+	position: absolute;
+	inset-block-start: 44px;
+	inset-inline-start: 0;
+	z-index: 5;
+	min-inline-size: 240px;
+	padding-block: var(--s-1, 4px);
+	border: var(--hair-w, 1px) solid var(--line, var(--border-weak));
+	border-radius: 12px;
+	background: var(--pop, var(--background-norm));
+	box-shadow: var(--shadow-pop, 0 8px 24px rgb(0 0 0 / 0.12));
 
-.vd-docs-search {
-	gap: 0.5rem;
-	margin-inline-start: 1.5rem;
-	inline-size: min(32rem, 40vw);
-	block-size: 2.5rem;
-	padding-inline: 0.875rem;
-	border-radius: 999px;
-	background: var(--background-weak);
-	color: var(--text-weak);
-
-	&:focus-within {
-		outline: 2px solid var(--focus-outline, var(--interaction-norm));
-	}
-
-	input {
-		flex: 1;
-		min-inline-size: 0;
+	button {
+		display: flex;
+		align-items: center;
+		gap: var(--s-3, 12px);
+		inline-size: 100%;
+		min-block-size: var(--nav-h, 36px);
+		padding-inline: var(--s-3, 12px);
 		border: 0;
 		background: transparent;
-		color: var(--text-norm);
-		outline: none;
+		color: var(--text, var(--text-norm));
+		text-align: start;
+
+		&:hover,
+		&:focus-visible {
+			background: var(--sunken, var(--background-weak));
+		}
 	}
 }
 
-.vd-docs-main {
-	padding-block: 2rem 3rem;
-	padding-inline: 1.5rem;
+.vd-docs-new-menu-sep {
+	margin-block-start: var(--s-1, 4px);
+	padding-block-start: var(--s-1, 4px);
+	border-block-start: var(--hair-w, 1px) solid var(--line, var(--border-weak));
 }
 
-.vd-docs-inner {
-	max-inline-size: 72rem;
-	margin-inline: auto;
+// The quick-create buttons under the title.
+.vd-docs-tile {
+	svg {
+		flex: none;
+	}
 }
 
-.vd-docs-heading {
-	margin-block: 0 1rem;
-	font-size: 1rem;
-	font-weight: 600;
+.vd-docs-saved-in {
+	color: var(--text-weak, var(--text-weak));
+	font: var(--t-meta, 13px/18px) var(--font-sans, inherit);
 }
 
 .vd-docs-notice {
-	gap: 1rem;
-	margin-block-end: 2rem;
-	padding: 0.875rem 1rem;
-	border: 1px solid var(--signal-warning, #d9a400);
-	border-radius: 0.75rem;
-	background: color-mix(in srgb, var(--signal-warning, #d9a400) 10%, var(--background-norm));
+	gap: var(--s-4, 16px);
+	margin-block: 0 var(--s-4, 16px);
+	margin-inline: var(--gutter, 32px);
+	padding: var(--s-3, 12px) var(--s-4, 16px);
+	border: var(--hair-w, 1px) solid var(--warning-line, var(--signal-warning));
+	border-radius: 12px;
+	background: var(--warning-soft, var(--background-weak));
+	color: var(--text, var(--text-norm));
 }
 
 .vd-docs-notice-close {
@@ -80,149 +82,79 @@
 	line-height: 1;
 }
 
-// Start a new file: one tile per kind, in its colour, and Upload.
-.vd-docs-new {
-	margin-block-end: 2.5rem;
-}
-
-.vd-docs-tiles {
-	display: grid;
-	grid-template-columns: repeat(auto-fill, minmax(10.5rem, 1fr));
-	gap: 1rem;
-}
-
-.vd-docs-tile {
-	display: flex;
-	flex-direction: column;
-	inline-size: 100%;
-	overflow: hidden;
-	border: 1px solid var(--vd-docs-line);
-	border-radius: 0.75rem;
-	background: var(--background-norm);
-	color: var(--text-norm);
-	text-align: start;
-	transition:
-		border-color 0.15s,
-		box-shadow 0.15s;
-
-	&:hover:not(:disabled),
-	&:focus-visible {
-		border-color: var(--vd-docs-kind, var(--interaction-norm));
-		box-shadow: 0 0.25rem 1rem rgb(0 0 0 / 0.08);
-	}
-
-	&:disabled {
-		cursor: default;
-		opacity: 0.7;
-	}
-
-	&.is-document {
-		--vd-docs-kind: var(--vd-docs-document);
-	}
-	&.is-spreadsheet {
-		--vd-docs-kind: var(--vd-docs-spreadsheet);
-	}
-	&.is-presentation {
-		--vd-docs-kind: var(--vd-docs-presentation);
-	}
-	&.is-upload {
-		--vd-docs-kind: var(--text-weak);
-	}
-}
-
-.vd-docs-tile-art {
-	display: flex;
-	align-items: center;
-	justify-content: center;
-	block-size: 7rem;
-	background: color-mix(in srgb, var(--vd-docs-kind) 10%, var(--background-norm));
-	border-block-end: 3px solid var(--vd-docs-kind);
-	color: var(--vd-docs-kind);
-
-	.is-upload & {
-		background: var(--background-weak);
-		border-block-end-color: var(--vd-docs-line);
-	}
-}
-
-.vd-docs-tile-label {
-	padding: 0.75rem 0.875rem;
-	font-weight: 600;
-}
-
-// Your files.
-.vd-docs-files-head {
-	gap: 0.75rem 1.25rem;
-
-	.vd-docs-heading {
-		margin: 0;
-	}
-
-	margin-block-end: 1rem;
-}
-
-.vd-docs-filters {
-	gap: 0.25rem;
-	overflow-x: auto;
-}
-
-.vd-docs-filter {
-	padding: 0.375rem 0.875rem;
-	border: 1px solid var(--vd-docs-line);
-	border-radius: 999px;
-	background: transparent;
-	color: var(--text-weak);
-	white-space: nowrap;
-
-	&:hover {
-		color: var(--text-norm);
-	}
-
-	&.is-current {
-		border-color: transparent;
-		background: var(--interaction-norm);
-		color: var(--interaction-norm-contrast, #fff);
-	}
-}
-
 .vd-docs-layout {
-	border: 1px solid var(--vd-docs-line);
-	border-radius: 0.5rem;
-	overflow: hidden;
+	gap: 2px;
 
 	button {
 		display: flex;
-		padding: 0.4375rem 0.625rem;
+		align-items: center;
+		justify-content: center;
+		block-size: 36px;
+		inline-size: 36px;
 		border: 0;
+		border-radius: 18px;
 		background: transparent;
 		color: var(--text-weak);
 
+		&:hover {
+			background: var(--sunken, var(--background-weak));
+		}
+
 		&.is-current {
-			background: var(--background-strong, var(--background-weak));
-			color: var(--text-norm);
+			background: var(--signal-soft, var(--background-weak));
+			color: var(--signal-text, var(--text-norm));
 		}
 	}
 }
 
+// The files.
+.vd-docs-files {
+	padding-block-end: var(--s-12, 48px);
+	padding-inline: var(--s-4, 16px);
+}
+
+.vd-fn {
+	display: flex;
+	min-inline-size: 0;
+}
+
+.vd-fn-base {
+	min-inline-size: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	unicode-bidi: plaintext;
+}
+
+.vd-fn-ext {
+	flex: none;
+	color: var(--text-hint, var(--text-hint));
+	white-space: nowrap;
+}
+
 .vd-docs-grid {
 	display: grid;
-	grid-template-columns: repeat(auto-fill, minmax(12.5rem, 1fr));
-	gap: 1rem;
+	grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
+	gap: var(--s-4, 16px);
+	padding-block-start: var(--s-4, 16px);
+	padding-inline: var(--s-4, 16px);
 }
 
 .vd-docs-card {
 	display: flex;
 	flex-direction: column;
-	border: 1px solid var(--vd-docs-line);
-	border-radius: 0.75rem;
+	border: var(--hair-w, 1px) solid var(--line, var(--border-weak));
+	border-radius: 14px;
 	overflow: hidden;
 	cursor: pointer;
-	background: var(--background-norm);
+	background: var(--raised, var(--background-norm));
 
-	&:hover,
+	&:hover {
+		border-color: var(--line-strong, var(--border-norm));
+	}
+
 	&:focus-visible {
-		border-color: var(--vd-docs-kind);
-		box-shadow: 0 0.25rem 1rem rgb(0 0 0 / 0.08);
+		outline: var(--focus-w, 2px) solid var(--focus, var(--focus-outline));
 	}
 
 	&.is-document {
@@ -240,103 +172,139 @@
 	display: flex;
 	align-items: center;
 	justify-content: center;
-	block-size: 8rem;
-	background: color-mix(in srgb, var(--vd-docs-kind) 8%, var(--background-weak));
+	block-size: 120px;
+	background: var(--sunken, var(--background-weak));
 }
 
 .vd-docs-card-name {
-	gap: 0.5rem;
+	gap: var(--s-2, 8px);
 	min-inline-size: 0;
-	padding: 0.75rem 0.875rem 0.125rem;
-	font-weight: 600;
+	padding: var(--s-3, 12px) var(--s-3, 12px) 2px;
 }
 
 .vd-docs-card-meta {
-	padding: 0 0.5rem 0.5rem 0.875rem;
+	padding: 0 var(--s-2, 8px) var(--s-2, 8px) var(--s-3, 12px);
 	color: var(--text-weak);
-	font-size: 0.8125rem;
+	font: var(--t-meta, 13px/18px) var(--font-sans, inherit);
 }
 
 .vd-docs-folder-button {
 	display: flex;
 	flex-shrink: 0;
-
-	svg {
-		inline-size: 1rem;
-		block-size: 1rem;
-	}
-
-	padding: 0.375rem;
+	padding: 6px;
 	border: 0;
-	border-radius: 0.375rem;
+	border-radius: 50%;
 	background: transparent;
 	color: var(--text-weak);
 
+	svg {
+		inline-size: 16px;
+		block-size: 16px;
+	}
+
 	&:hover,
 	&:focus-visible {
-		background: var(--background-weak);
-		color: var(--text-norm);
+		background: var(--sunken, var(--background-weak));
+		color: var(--text, var(--text-norm));
 	}
 }
 
+// The list, as Drive's: one line under the column names, 48px rows with no lines, a rounded
+// hover fill.
 .vd-docs-table {
-	border-collapse: collapse;
+	border-collapse: separate;
+	border-spacing: 0;
 
 	th {
-		padding: 0.5rem 0.75rem;
-		border-block-end: 1px solid var(--vd-docs-line);
+		block-size: 40px;
+		padding-inline: var(--s-3, 12px);
+		border-block-end: var(--hair-w, 1px) solid var(--line, var(--border-weak));
 		color: var(--text-weak);
-		font-weight: 500;
-		font-size: 0.8125rem;
+		font: 400 12.5px/18px var(--font-sans, inherit);
 		text-align: start;
+		white-space: nowrap;
 	}
 
 	td {
-		padding: 0.5rem 0.75rem;
-		border-block-end: 1px solid var(--vd-docs-line);
+		block-size: 48px;
+		padding-inline: var(--s-3, 12px);
 		color: var(--text-weak);
+		white-space: nowrap;
+	}
+
+	td:first-child {
+		border-start-start-radius: 10px;
+		border-end-start-radius: 10px;
+	}
+
+	td:last-child {
+		border-start-end-radius: 10px;
+		border-end-end-radius: 10px;
+	}
+
+	th:first-child,
+	td:first-child {
+		padding-inline-start: var(--s-4, 16px);
+	}
+
+	th:last-child,
+	td:last-child {
+		padding-inline-end: var(--s-4, 16px);
 	}
 
 	tbody tr {
 		cursor: pointer;
 
-		&:hover,
+		&:hover td {
+			background: var(--row-hover, var(--sunken, var(--background-weak)));
+		}
+
 		&:focus-visible {
-			background: var(--background-weak);
+			outline: var(--focus-w, 2px) solid var(--focus, var(--focus-outline));
+			outline-offset: -2px;
 		}
 	}
 
 	.vd-docs-col-name {
-		color: var(--text-norm);
+		color: var(--text, var(--text-norm));
 		max-inline-size: 0;
 		inline-size: 55%;
+		font-weight: 400;
 
-		span {
-			gap: 0.625rem;
+		> span {
+			gap: var(--s-3, 12px);
 		}
 	}
 
 	.vd-docs-col-action {
-		inline-size: 2.5rem;
+		inline-size: 48px;
 	}
 }
 
+.vd-docs-count {
+	margin: 0;
+	padding-block: var(--s-4, 16px);
+	padding-inline: var(--gutter, 32px);
+	color: var(--text-weak);
+	font: var(--t-meta, 13px/18px) var(--font-sans, inherit);
+}
+
 .vd-docs-empty {
-	padding-block: 3rem;
+	padding-block: var(--s-12, 48px);
+	padding-inline: var(--s-4, 16px);
 	text-align: center;
 }
 
 .vd-docs-empty-icon {
 	display: flex;
 	justify-content: center;
-	margin-block-end: 1rem;
+	margin-block-end: var(--s-4, 16px);
 	color: var(--text-weak);
 }
 
 .vd-docs-empty-title {
-	margin-block: 0 0.5rem;
-	font-size: 1.0625rem;
-	font-weight: 600;
+	margin-block: 0 var(--s-2, 8px);
+	font: 500 17px/24px var(--font-sans, inherit);
 }
 
 .vd-docs-empty-text {
@@ -345,44 +313,58 @@
 	color: var(--text-weak);
 }
 
+@media (max-width: 1400px) {
+	.vd-docs-count {
+		padding-inline: var(--s-6, 24px);
+	}
+
+	.vd-docs-notice {
+		margin-inline: var(--s-6, 24px);
+	}
+
+
+}
+
 @media (max-width: 680px) {
-	.vd-docs-top {
-		padding-inline: 1rem 0.5rem;
+	.vd-docs-new-menu {
+		position: fixed;
+		inset-block-start: auto;
+		inset-block-end: var(--s-4, 16px);
+		inset-inline: var(--s-4, 16px);
 	}
 
-	.vd-docs-title {
+	// On a phone New and Upload by the title are enough: the quick-create buttons go.
+	.vd-docs-tile {
 		display: none;
 	}
 
-	.vd-docs-search {
-		flex: 1;
-		inline-size: auto;
-		min-inline-size: 0;
-		margin-inline-start: 0.25rem;
-	}
-
-	.vd-docs-top > .flex-1 {
-		display: none;
-	}
-
-	.vd-docs-main {
-		padding-inline: 1rem;
-	}
-
-	.vd-docs-tiles {
-		grid-template-columns: repeat(2, 1fr);
-	}
-
-	.vd-docs-tile-art {
-		block-size: 5rem;
+	.vd-docs-grid,
+	.vd-docs-count {
+		padding-inline: var(--s-4, 16px);
 	}
 
 	.vd-docs-grid {
 		grid-template-columns: repeat(2, 1fr);
+		gap: var(--s-3, 12px);
 	}
 
-	.vd-docs-table .vd-docs-col-kind,
-	.vd-docs-table .vd-docs-col-size {
-		display: none;
+	.vd-docs-notice {
+		margin-inline: var(--s-4, 16px);
+	}
+
+	.vd-docs-table {
+		th:first-child,
+		td:first-child {
+			padding-inline-start: var(--s-4, 16px);
+		}
+
+		.vd-docs-col-kind,
+		.vd-docs-col-size {
+			display: none;
+		}
+
+		td {
+			block-size: 56px;
+		}
 	}
 }

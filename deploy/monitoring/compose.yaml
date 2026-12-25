@@ -39,11 +39,20 @@ services:
     image: prom/alertmanager:v0.35.1
     container_name: vaultdrive-alertmanager
     restart: unless-stopped
-    command:
-      - --config.file=/etc/alertmanager/alertmanager.yml
-      - --storage.path=/alertmanager
+    # start.sh fills in the optional direct email and heartbeat from .env
+    # (alertmanager/alertmanager.yml says how) and starts Alertmanager.
+    entrypoint: ["/bin/sh", "/etc/alertmanager/start.sh"]
+    environment:
+      ALERT_EMAIL_TO: ${ALERT_EMAIL_TO:-}
+      ALERT_SMTP_SMARTHOST: ${ALERT_SMTP_SMARTHOST:-}
+      ALERT_SMTP_FROM: ${ALERT_SMTP_FROM:-}
+      ALERT_SMTP_USERNAME: ${ALERT_SMTP_USERNAME:-}
+      ALERT_SMTP_PASSWORD: ${ALERT_SMTP_PASSWORD:-}
+      ALERT_SMTP_REQUIRE_TLS: ${ALERT_SMTP_REQUIRE_TLS:-}
+      ALERT_HEARTBEAT_URL: ${ALERT_HEARTBEAT_URL:-}
     volumes:
       - ./alertmanager/alertmanager.yml:/etc/alertmanager/alertmanager.yml:ro
+      - ./alertmanager/start.sh:/etc/alertmanager/start.sh:ro
       # The bearer token vaultdrive's /alerts receiver expects.
       - ./alert-token:/etc/alertmanager/alert-token:ro
       - alertmanager-data:/alertmanager
@@ -57,7 +66,8 @@ services:
     image: grafana/grafana:13.3.3
     container_name: vaultdrive-grafana
     restart: unless-stopped
-    env_file: .env
+    # Only the settings below, not the whole .env: that file also holds the
+    # SMTP password and heartbeat URL, which Grafana has no use for.
     environment:
       GF_SERVER_ROOT_URL: ${GRAFANA_ROOT_URL:-http://localhost:3000}
       GF_SECURITY_ADMIN_USER: admin

@@ -322,21 +322,11 @@ func (s *Server) mailCalendarShare(c *ctx, inv *calInvitation) {
 	if !s.mailable(c, inv.InviteeEmail) {
 		return
 	}
-	brand := s.brand()
-	name := itemPhrase(inv.CalendarName)
 	link := fmt.Sprintf("%s/share?CalendarID=%s&InvitationID=%s", c.mailAppURL("calendar", inv.InviteeEmail),
 		url.QueryEscape(inv.CalendarID), url.QueryEscape(inv.ID))
-	s.queueMail(mailCalendarShare, inv.InviteeEmail, fmt.Sprintf("%s shared the calendar %s with you", inv.InviterEmail, name), fmt.Sprintf(
-		`%s shared the calendar %s with you on %s.
-
-Open it here to accept or decline, signed in as %s:
-
-%s
-
-The invitation expires on %s.
-
-You received this because someone shared a calendar with your %s account.
-`, inv.InviterEmail, name, brand, inv.InviteeEmail, link, time.Unix(inv.ExpirationTime, 0).UTC().Format("2 January 2006"), brand))
+	subject, body := calendarShareMail(s.mailLang(c.db(), inv.InviteeEmail, c.userID), s.brand(), inv.InviterEmail, inv.CalendarName,
+		inv.InviteeEmail, link, time.Unix(inv.ExpirationTime, 0))
+	s.queueMail(mailCalendarShare, inv.InviteeEmail, subject, body)
 }
 
 func (s *Server) inviteCalendarMembers(c *ctx, tx *sql.Tx, calID string, req *calendarInviteRequest) ([]*calInvitation, error) {

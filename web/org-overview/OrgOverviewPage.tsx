@@ -430,7 +430,7 @@ const OrgOverviewPage = (_: { app: APP_NAMES }) => {
                     <Card
                         testId="org-overview-storage"
                         title={c('vd:OrgOverview').t`Storage`}
-                        value={c('vd:OrgOverview').t`${usedSpace} of ${maxSpace}`}
+                        value={c('vd:OrgOverview storage').t`${usedSpace} of ${maxSpace}`}
                         note={c('vd:OrgOverview').t`${assigned} assigned to users`}
                     >
                         <Meter

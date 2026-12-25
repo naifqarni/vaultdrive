@@ -360,6 +360,8 @@ for (const app of ['drive', 'account', 'calendar', 'verify', 'docs', 'docs-edito
     }
 }
 copyFileSync(join(ledger, 'ledger.scss'), join(root, 'packages/styles/scss/_ledger.scss'));
+// Calendar's own part (ledger-calendar.scss), used by the Calendar app only.
+copyFileSync(join(ledger, 'ledger-calendar.scss'), join(root, 'packages/styles/scss/_ledger-calendar.scss'));
 mkdirSync(join(root, 'packages/components/components/ledger'), { recursive: true });
 for (const name of readdirSync(join(ledger, 'components'))) {
     copyFileSync(join(ledger, 'components', name), join(root, 'packages/components/components/ledger', name));
@@ -378,6 +380,7 @@ patch(
     const anchor = '        "./scss/proton-drive": "./scss/_proton-drive.scss",\n';
     const entries = [
         ['./scss/ledger', './scss/_ledger.scss'],
+        ['./scss/ledger-calendar', './scss/_ledger-calendar.scss'],
         ...readdirSync(join(ledger, 'fonts')).map((name) => [`./assets/fonts/${name}`, `./assets/fonts/${name}`]),
     ];
     patch(
@@ -411,7 +414,8 @@ for (const [app, first] of [
         continue;
     }
     const at = uses.length ? uses[uses.length - 1].index + uses[uses.length - 1][0].length : 0;
-    write(file, `${text.slice(0, at)}\n@use '~@proton/styles/scss/ledger';${text.slice(at)}`);
+    const extra = app === 'calendar' ? "\n@use '~@proton/styles/scss/ledger-calendar';" : '';
+    write(file, `${text.slice(0, at)}\n@use '~@proton/styles/scss/ledger';${extra}${text.slice(at)}`);
     applied++;
 }
 
@@ -443,8 +447,9 @@ patch(
     'app logo import'
 );
 
-// The sign-in and sign-up pages: the bare FSS lockup and, under it, the host the page is on, so
-// people can check it before they type a password.
+// The sign-in and sign-up pages: the bare FSS lockup. Not the page's own host: a copied phishing
+// page would show its own host just as truthfully. The address check under the card names the
+// deployment's real domain instead (web/ledger-auth, LedgerAuthFooter).
 const layout = 'applications/account/src/app/public-app/layout/Layout.tsx';
 patch(
     layout,
@@ -454,7 +459,6 @@ patch(
     `    const protonLogo = (
         <span className={clsx('ledger-signin-brand', onBack && 'ml-4 md:ml-0')}>
             <LedgerLockup />
-            <span className="ledger-host ledger-v">{window.location.host}</span>
         </span>
     );`,
     'sign-in lockup'
@@ -551,6 +555,229 @@ patch(
     '                {description && <SettingsParagraph className="mb-6">{description}</SettingsParagraph>}\n',
     '                {description && <SettingsParagraph className="mb-6">{description}</SettingsParagraph>}\n                {!noTitle && <div className="ledger-rule" aria-hidden="true" />}\n',
     'settings page rule'
+);
+
+// ---------------------------------------------------------------------------------------------
+// 7. Calendar: 24-hour times when the person's setting says so (decision 20). The server's default
+// is 24-hour (internal/server/account_settings.go); Calendar's grid and event times format with the
+// locale's own pattern, which in English is still 12-hour, so the setting is applied here.
+patch(
+    'applications/calendar/src/app/helpers/date.ts',
+    `        }
+    }
+
+    return timeString;
+};`,
+    `        }
+    }
+
+    // vaultdrive: the 24-hour setting wins over the locale's pattern (web/scripts/ledger.mjs).
+    if (userSettings.TimeFormat === SETTINGS_TIME_FORMAT.H24) {
+        return format(utcDate, 'HH:mm', { locale: dateLocale });
+    }
+
+    return timeString;
+};`,
+    'Calendar 24-hour times'
+);
+// The grid's time formatter is memoised on the date locale and the view only, so it keeps the user
+// settings of the first render, before they are loaded; it follows them here.
+patch(
+    'applications/calendar/src/app/containers/calendar/InteractiveCalendarView.tsx',
+    `            return formatShortTime(utcDate, userSettings);
+        },
+        // eslint-disable-next-line react-hooks/exhaustive-deps -- autofix-eslint-223356
+        [dateLocale, view]`,
+    `            return formatShortTime(utcDate, userSettings);
+        },
+        // eslint-disable-next-line react-hooks/exhaustive-deps -- autofix-eslint-223356
+        [dateLocale, view, userSettings.TimeFormat]`,
+    'Calendar time format follows the settings'
+);
+
+// ---------------------------------------------------------------------------------------------
+// 8. Colours for calendars and contact groups (decision 24): Ledger's six restrained hues at equal
+// lightness and chroma, each in a mid and a deep tone, replace Proton's twenty bright ones in the
+// colour picker and for new calendars and groups. Colours already saved keep their value; the
+// calendar stylesheet (ledger-calendar.scss) tints every event from its colour either way.
+const ledgerColours = [
+    ['slate', '#5385B0', 'slate'],
+    ['teal', '#35908D', 'teal'],
+    ['olive', '#7C874B', 'olive'],
+    ['sand', '#9C7A42', 'sand'],
+    ['clay', '#AC6E59', 'clay'],
+    ['rose', '#AB6A79', 'rose'],
+    ['deepslate', '#244B6B', 'deep slate'],
+    ['deepteal', '#005351', 'deep teal'],
+    ['deepolive', '#444D1D', 'deep olive'],
+    ['deepsand', '#5C4215', 'deep sand'],
+    ['deepclay', '#673A2A', 'deep clay'],
+    ['deeprose', '#673743', 'deep rose'],
+];
+{
+    const file = 'packages/shared/lib/colors.ts';
+    if (has(file)) {
+        const text = read(file);
+        const next = text.replace(
+            /export const ACCENT_COLORS_MAP = \{[\s\S]*?\n\};/,
+            `// vaultdrive: the Ledger calendar palette (web/scripts/ledger.mjs, section 8).
+export const ACCENT_COLORS_MAP = {
+${ledgerColours.map(([key, hex, name]) => `    ${key}: { color: '${hex}', getName: () => c('color').t\`${name}\` },`).join('\n')}
+    // Names other Proton code refers to.
+    purple: { color: '${ledgerColours[0][1]}', getName: () => c('color').t\`slate\` },
+    reef: { color: '${ledgerColours[1][1]}', getName: () => c('color').t\`teal\` },
+    carrot: { color: '${ledgerColours[4][1]}', getName: () => c('color').t\`clay\` },
+};`
+        );
+        if (next === text && !text.includes('the Ledger calendar palette')) {
+            console.warn(`ledger: ${file}: accent colours not replaced, the code changed`);
+            skipped++;
+        } else if (next !== text) {
+            // The aliases repeat colours; the picker lists each colour once.
+            write(
+                file,
+                next.replace(
+                    'export const ACCENT_COLORS = Object.values(ACCENT_COLORS_MAP).map(({ color }) => color);',
+                    'export const ACCENT_COLORS = [...new Set(Object.values(ACCENT_COLORS_MAP).map(({ color }) => color))];'
+                )
+            );
+            applied++;
+        }
+    }
+}
+const picker = 'packages/components/components/input/ColorPicker.tsx';
+if (has(picker) && read(picker).includes('ACCENT_COLORS_MAP')) {
+    const text = read(picker);
+    if (/Object\.(values|entries|keys)\(ACCENT_COLORS_MAP\)/.test(text) && !text.includes('vdLedgerColours')) {
+        write(
+            picker,
+            text.replace(
+                /Object\.(values|entries|keys)\(ACCENT_COLORS_MAP\)/g,
+                (m, how) => `Object.${how}(vdLedgerColours(ACCENT_COLORS_MAP))`
+            ) +
+                `
+// vaultdrive: the picker leaves out the aliases kept for other code (web/scripts/ledger.mjs).
+function vdLedgerColours<T extends object>(map: T): T {
+    const { purple, reef, carrot, ...rest } = map as any;
+    void purple;
+    void reef;
+    void carrot;
+    return rest as T;
+}
+`
+        );
+        applied++;
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// 9. The weekend (decision 24): Friday and Saturday columns are shaded in the week and month
+// grids. Each column says its weekday (0 = Sunday); ledger-calendar.scss shades 5 and 6.
+patch(
+    'applications/calendar/src/app/components/calendar/TimeGrid.tsx',
+    `                                        data-testid="calendar-week-day-view:weekday-column"
+                                        className="flex-1 relative calendar-grid-gridcell h-full"`,
+    `                                        data-testid="calendar-week-day-view:weekday-column"
+                                        data-vd-weekday={day.getUTCDay()}
+                                        className="flex-1 relative calendar-grid-gridcell h-full"`,
+    'weekday on the week grid columns'
+);
+patch(
+    'applications/calendar/src/app/components/calendar/DayGrid.tsx',
+    `                                                    data-testid="calendar-month-view:day-cell"
+                                                    className="flex-1 calendar-daygrid-column"`,
+    `                                                    data-testid="calendar-month-view:day-cell"
+                                                    data-vd-weekday={day.getUTCDay()}
+                                                    className="flex-1 calendar-daygrid-column"`,
+    'weekday on the month grid columns'
+);
+
+// ---------------------------------------------------------------------------------------------
+// 10. The Hijri date (decision 24), optional, under each day of Calendar's week and day views, with
+// its switch at the end of the sidebar (web/ledger/calendar/VdHijri.tsx).
+if (has('applications/calendar/src/app')) {
+    mkdirSync(join(root, 'applications/calendar/src/app/vaultdrive'), { recursive: true });
+    copyFileSync(join(ledger, 'calendar/VdHijri.tsx'), join(root, 'applications/calendar/src/app/vaultdrive/VdHijri.tsx'));
+}
+patch(
+    'applications/calendar/src/app/components/calendar/TimeGrid/DayButtons.tsx',
+    `                    {day.getUTCDate()}
+                </span>
+            </button>`,
+    `                    {day.getUTCDate()}
+                </span>
+                <VdHijriDay day={day} />
+            </button>`,
+    'Hijri date under the week days'
+);
+patch(
+    'applications/calendar/src/app/components/calendar/TimeGrid/DayButtons.tsx',
+    "import clsx from '@proton/utils/clsx';",
+    "import clsx from '@proton/utils/clsx';\n\nimport { VdHijriDay } from '../../../vaultdrive/VdHijri';",
+    'Hijri date import'
+);
+patch(
+    'applications/calendar/src/app/containers/calendar/CalendarSidebar.tsx',
+    `                        {displayContactsInHeader && <SidebarDrawerItems toggleHeaderDropdown={onToggleExpand} />}`,
+    `                        {displayContactsInHeader && <SidebarDrawerItems toggleHeaderDropdown={onToggleExpand} />}
+                        <VdHijriToggle />`,
+    'Hijri switch in the sidebar'
+);
+patch(
+    'applications/calendar/src/app/containers/calendar/CalendarSidebar.tsx',
+    "import { MyCalendars } from './sidebar/MyCalendars';",
+    "import { MyCalendars } from './sidebar/MyCalendars';\nimport { VdHijriToggle } from '../../vaultdrive/VdHijri';",
+    'Hijri switch import'
+);
+
+// ---------------------------------------------------------------------------------------------
+// 11. Arabic and the event form.
+// In Arabic the days run right to left, so the day under a click or drag is counted from the right
+// edge. Without this a click on Thursday opened, or created an event on, the day mirrored across
+// the week (Sunday). Rows (the month grid's weeks) still count from the top.
+const calApp = 'applications/calendar/src/app';
+patch(
+    `${calApp}/components/calendar/mouseHelpers/mathHelpers.ts`,
+    'export const toPercent =',
+    `/** vaultdrive: the day (column) under the pointer, counted from the right in a right-to-left page. */
+export const getTargetIndexX = (pagePosition: number, elementPosition: number, elementSize: number, total: number) => {
+    const index = getTargetIndex(pagePosition, elementPosition, elementSize, total);
+    return document.documentElement.dir === 'rtl' ? total - 1 - index : index;
+};
+
+export const toPercent =`,
+    'right-to-left days for clicks'
+);
+for (const [file, from, to] of [
+    ['timeGridMouseHandler.ts', 'getRelativePosition, getTargetIndex }', 'getRelativePosition, getTargetIndexX }'],
+    ['dayGridMouseHandler.ts', '{ getTargetIndex }', '{ getTargetIndex, getTargetIndexX }'],
+]) {
+    const path = `${calApp}/components/calendar/interactions/${file}`;
+    patch(path, from, to, 'right-to-left days for clicks (import)');
+    patch(path, /getTargetIndex\((e\.pageX|e\.x),/g, 'getTargetIndexX($1,', 'right-to-left days for clicks');
+}
+// Week headings with the whole Arabic day name ("الأحد"): date-fns' short Arabic names are cut.
+patch(
+    `${calApp}/containers/calendar/InteractiveCalendarView.tsx`,
+    "        return ['ccc', 'ccccc'].map((format) => getFormattedWeekdays(format, { locale: dateLocale }));",
+    "        return [dateLocale.code?.startsWith('ar') ? 'cccc' : 'ccc', 'ccccc'].map((format) => getFormattedWeekdays(format, { locale: dateLocale }));",
+    'whole day names in Arabic'
+);
+// The event form says once what is encrypted (Proton's shared encrypted part: title, location,
+// description) and what the server reads (time, repeat rule, guests: docs/calendar.md), in the
+// wording of the security review (ui-security-claims.md).
+patch(
+    `${calApp}/components/eventModal/EventForm.tsx`,
+    '            <RowDescription canEditSharedEventData={canEditSharedEventData} model={model} setModel={setModel} />\n',
+    `            <RowDescription canEditSharedEventData={canEditSharedEventData} model={model} setModel={setModel} />
+            {!isMinimal && canEditSharedEventData ? (
+                <p className="vd-cal-event-note" data-testid="vd-calendar-event-note">
+                    {c('vd:Ledger')
+                        .t\`The title, location and description are encrypted on this device. The time, repeat and guests are not.\`}
+                </p>
+            ) : null}
+`,
+    "the event form's note on what is encrypted"
 );
 
 console.log(`ledger: ${applied} changes, ${skipped} skipped`);

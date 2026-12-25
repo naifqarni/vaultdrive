@@ -21,28 +21,61 @@ moving metadata to PostgreSQL and blocks to S3-compatible storage.
 - **Network**: one person uploading or downloading at full speed takes 20 to 30 MiB/s
   (performance.md, "Uploads").
 
-A signed-in client polls about twice every 30 seconds. One 4-core node sustained 1,690
-requests per second of the web client's mix on SQLite and 2,700 on PostgreSQL, which is
-about 25,000 signed-in clients for polling alone; folder listings, uploads and sign-ins at
-the start of the working day are what set the real limit, hence the headroom below.
+One organization's busiest hour, measured (performance.md, "A first customer's
+organization"): everyone with Drive and Calendar open and polling, everyone signing in within
+15 minutes, 30% working (folders, uploads and downloads of 1 to 50 MiB, the Calendar week, sharing,
+the search index), 10% editing in Docs. On two cores, with Postgres on the same two:
+
+| People | Requests/s | vaultdrive CPU | Memory (RSS) | Slowest metadata p95 | Data written in that hour |
+|---:|---:|---:|---:|---:|---:|
+| 300 | 50 | 10% of a core | 80 to 90 MB | 21 ms | about 2 GB |
+| 1,000 | 170 | 25 to 30% of a core | 95 to 110 MB | 24 ms | 8 to 10 GB |
+| 4,000 | 660 | one core | 100 MB | 227 ms (Postgres), 68 ms (SQLite): the Calendar week, four requests | |
+| 10,000 | 1,150 | two cores, saturated | 180 MB | over 1 s: past the knee | |
+
+Disk traffic at 1,000 people is a few MB/s and well under 100 operations a second, so any SSD
+is enough; the data written is the uploads themselves. Postgres held at most 17 connections (the
+pool's 16 and one more).
 
 ## Recommended machines
 
 "Users" are accounts that use Drive during a working day. Storage is the files they keep,
 the most important number to get right: measure it on the system you are replacing.
 
-| Users | CPU | Memory | Metadata | Blocks | Notes |
-|---|---|---|---|---|---|
-| up to 50 (pilot) | 2 vCPU | 4 GB | SQLite | local disk, SSD | the minimum `install.sh` accepts is 2 GB of memory and 10 GB of disk |
-| 50 to 500 | 4 vCPU | 8 GB | SQLite | local SSD | the default bundle |
-| 500 to 2,000 | 8 vCPU | 16 GB | PostgreSQL (`--postgres`, or your own) | local SSD or S3-compatible | PostgreSQL on the same machine is fine; give it 4 GB of the 16 |
-| 2,000 to 10,000 | 16 vCPU | 32 GB | PostgreSQL on its own machine (4 vCPU, 16 GB, SSD) | S3-compatible (MinIO, Ceph) | separate the database first; put PgBouncer in transaction mode in front of it |
-| over 10,000 | | | | | talk to us: this needs the horizontal scaling steps in architecture.md |
+| Users | CPU | Memory | Metadata | Blocks | Disk | Notes |
+|---|---|---|---|---|---|---|
+| up to 50 (pilot) | 2 vCPU | 4 GB | SQLite | local disk, SSD | SSD | the minimum `install.sh` accepts is 2 GB of memory and 10 GB of disk |
+| 50 to 500, e.g. **300** | **4 vCPU** | **8 GB** | **SQLite** | local SSD | SSD, 1,000 IOPS and 50 MB/s sustained or more | the default bundle. 300 people at their busiest use a tenth of one core; the rest is headroom for sign-in rushes, backups and the web build |
+| 500 to 2,000, e.g. **1,000** | **8 vCPU** | **16 GB** | **PostgreSQL** (`--postgres`, or your own), 4 GB of the 16 | local SSD or S3-compatible | SSD, 3,000 IOPS and 125 MB/s or more (a cloud volume's baseline) | 1,000 people need a third of a core. The rest is headroom; SQLite also carries this load on one machine, but Postgres gives online backups, replicas and a second node later |
+| 2,000 to 10,000 | 16 vCPU | 32 GB | PostgreSQL on its own machine (4 vCPU, 16 GB, SSD) | S3-compatible (MinIO, Ceph) | | separate the database first; put PgBouncer in transaction mode in front of it. Above 3,000 people in one organization, raise `VAULTDRIVE_TENANT_RATE_LIMIT` (below) |
+| over 10,000 | | | | | | talk to us: this needs the horizontal scaling steps in architecture.md |
+
+The headroom is deliberate. The measured load is a fraction of these machines, but sign-in
+rushes, a backup or restore running during working hours, many large uploads at once, and an
+office that arrives at 9:00 sharp all arrive together. With 4 vCPU, the 300-person server stays
+under its service levels with ten times its people.
 
 Disk: plan for **1.3 times the data you expect in the first year** for blocks (versions and
 trash), plus the same again on another machine for backups. Use SSDs for the metadata
 database in every row; blocks can live on slower disks or object storage.
 
+
+## Settings a company needs
+
+- **Staff behind one public address.** If people reach a hosted server from an office through NAT,
+  a proxy or a VPN, the per-address limits treat the whole office as one person: in the load
+  test, 225 of 291 morning sign-ins from one address were refused. List each such address with
+  the number of people behind it in `VAULTDRIVE_SHARED_ADDRESSES`, e.g. `203.0.113.7=400`
+  (pull request 353, waiting for its security review). Until that is released, set
+  `VAULTDRIVE_RATE_LIMIT` to twice the number of people behind the busiest address (600 for
+  300 people); this raises the limit for every address. A server on the organization's own
+  network, where every person has their own address, needs nothing.
+- **Organizations above about 3,000 people.** `VAULTDRIVE_TENANT_RATE_LIMIT` (30,000 requests a
+  minute per organization on one node) is reached at about 3,000 people working at once
+  (166 requests a second per 1,000). For a larger organization, or a server that only hosts
+  one organization, set it to 15 times its headcount, or `-1`.
+- **Network.** 1,000 people at their busiest moved about 3 MiB/s up and 6 MiB/s down. One
+  person at full speed takes 20 to 30 MiB/s, so a 1 Gbit/s link keeps large downloads fast.
 
 ## Monitoring
 

@@ -679,3 +679,19 @@ func TestUserSettingsAppleFields(t *testing.T) {
 		t.Errorf("PasswordMode %v, TOTP %v", set["PasswordMode"], set["TOTP"])
 	}
 }
+
+// New accounts get Sunday as the first day of the week and 24-hour times (the Ledger design), and
+// can change both.
+func TestUserSettingsWeekAndTimeDefaults(t *testing.T) {
+	c, _ := newAlice(t)
+	set := c.ok("GET", "/core/v4/settings", nil)["UserSettings"].(J)
+	if set["WeekStart"] != 7.0 || set["TimeFormat"] != 1.0 {
+		t.Fatalf("WeekStart %v, TimeFormat %v; want 7 (Sunday) and 1 (24-hour)", set["WeekStart"], set["TimeFormat"])
+	}
+	c.ok("PUT", "/core/v4/settings/weekstart", J{"WeekStart": 1})
+	c.ok("PUT", "/core/v4/settings/timeformat", J{"TimeFormat": 2})
+	set = c.ok("GET", "/core/v4/settings", nil)["UserSettings"].(J)
+	if set["WeekStart"] != 1.0 || set["TimeFormat"] != 2.0 {
+		t.Fatalf("after changing: WeekStart %v, TimeFormat %v", set["WeekStart"], set["TimeFormat"])
+	}
+}

@@ -1,0 +1,456 @@
+// vaultdrive: the app frame for Docs and Contacts (VdAppFrame.tsx), in the calm "Teal" look
+// (/mnt/project-files/calm-design/TEAL-SPEC.md): one white surface, no borders between top bar,
+// sidebar and sheet, pill controls. Ledger token names only (web/ledger/README.md), with fallbacks.
+.vd-frame {
+	display: flex;
+	flex-direction: column;
+	block-size: 100%;
+	inline-size: 100%;
+	background: var(--panel, var(--background-weak));
+	color: var(--text, var(--text-norm));
+	font-family: var(--font-sans, inherit);
+}
+
+.vd-frame-top {
+	display: grid;
+	grid-template-columns: 240px minmax(0, 1fr) auto;
+	align-items: center;
+	column-gap: var(--s-4, 16px);
+	block-size: 64px;
+	padding-inline: 20px var(--s-4, 16px);
+	flex: none;
+}
+
+.vd-frame-brand {
+	display: inline-flex;
+	align-items: center;
+	color: inherit;
+	text-decoration: none;
+	min-inline-size: 0;
+
+	&:hover {
+		color: inherit;
+		text-decoration: none;
+	}
+}
+
+.vd-frame-search {
+	min-inline-size: 0;
+	max-inline-size: 560px;
+}
+
+.vd-frame-tools {
+	display: flex;
+	align-items: center;
+	gap: var(--s-2, 8px);
+	min-inline-size: 0;
+}
+
+// The search field, as Drive's: a filled pill with no border.
+.vd-frame-field {
+	display: flex;
+	align-items: center;
+	gap: var(--s-2, 8px);
+	block-size: 40px;
+	padding-inline: var(--s-4, 16px);
+	border: var(--ctl-w, 1px) solid transparent;
+	border-radius: 20px;
+	background: var(--sunken, var(--background-weak));
+	color: var(--text-weak, var(--text-weak));
+
+	&:focus-within {
+		border-color: var(--focus, var(--focus-outline));
+		box-shadow: 0 0 0 3px color-mix(in srgb, var(--focus, #0f6b66) 18%, transparent);
+	}
+
+	input {
+		flex: 1;
+		min-inline-size: 0;
+		border: 0;
+		background: transparent;
+		color: var(--text, var(--text-norm));
+		font: inherit;
+		outline: none;
+	}
+}
+
+.vd-frame-body {
+	display: flex;
+	flex: 1;
+	min-block-size: 0;
+}
+
+.vd-frame-side {
+	display: flex;
+	flex-direction: column;
+	gap: 2px;
+	inline-size: 240px;
+	flex: none;
+	padding: var(--s-3, 12px) var(--s-3, 12px) var(--s-4, 16px);
+	overflow-y: auto;
+}
+
+.vd-frame-sheet {
+	flex: 1;
+	min-inline-size: 0;
+	overflow: auto;
+	background: var(--bg, var(--background-norm));
+}
+
+// The filled New button, like Drive's Upload.
+.vd-frame-new {
+	display: inline-flex;
+	align-items: center;
+	align-self: flex-start;
+	gap: var(--s-2, 8px);
+	block-size: 40px;
+	margin-block-end: var(--s-5, 20px);
+	padding-inline: var(--s-4, 16px) 20px;
+	border: 0;
+	border-radius: 20px;
+	background: var(--ink, var(--interaction-norm));
+	color: var(--text-on-ink, var(--interaction-norm-contrast));
+	font-weight: 500;
+
+	&:hover {
+		background: var(--ink-hover, var(--interaction-norm-hover));
+	}
+
+	&:active {
+		background: var(--ink-press, var(--interaction-norm-active));
+	}
+
+	&[disabled] {
+		opacity: 0.6;
+	}
+}
+
+.vd-side-item {
+	position: relative;
+	display: flex;
+	align-items: center;
+	gap: var(--s-3, 12px);
+	inline-size: 100%;
+	min-block-size: var(--nav-h, 36px);
+	padding-inline: var(--s-3, 12px);
+	border: var(--hair-w, 1px) solid transparent;
+	border-radius: 18px;
+	background: transparent;
+	color: var(--text-weak, var(--text-weak));
+	text-align: start;
+	text-decoration: none;
+
+	&:hover {
+		background: var(--sunken, var(--background-strong));
+		color: var(--text, var(--text-norm));
+		text-decoration: none;
+	}
+
+	// The current place: a soft accent pill, accent text (TEAL-SPEC: --signal-soft).
+	&.is-current {
+		background: var(--signal-soft, var(--background-strong));
+		color: var(--signal-text, var(--text-norm));
+		font-weight: 500;
+
+		.vd-side-icon {
+			color: inherit;
+		}
+	}
+}
+
+.vd-side-icon {
+	display: inline-flex;
+	color: var(--text-weak, var(--text-weak));
+	flex: none;
+}
+
+.vd-side-label {
+	flex: 1;
+	min-inline-size: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.vd-side-end {
+	display: inline-flex;
+	color: var(--text-hint, var(--text-hint));
+	flex: none;
+}
+
+.vd-side-sep {
+	block-size: 0;
+	margin-block: var(--s-3, 12px);
+	margin-inline: var(--s-3, 12px);
+	border-block-start: var(--hair-w, 1px) solid var(--line, var(--border-weak));
+}
+
+.vd-side-note {
+	margin-block-start: auto;
+	padding-inline: var(--s-3, 12px);
+	color: var(--text-weak, var(--text-weak));
+	font: var(--t-meta, 13px/18px) var(--font-sans, inherit);
+}
+
+// The page head: title, then its buttons, then the page's own controls at the end.
+.vd-page-head {
+	padding-block: 20px var(--s-3, 12px);
+	padding-inline: var(--gutter, 32px);
+}
+
+.vd-page-head-row {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: var(--s-3, 12px);
+
+	.ledger-page-title {
+		min-inline-size: 0;
+		border: 0;
+		padding: 0;
+		margin: 0;
+		font: 500 22px/30px var(--font-sans, inherit);
+	}
+}
+
+.vd-page-head-buttons {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: var(--s-3, 12px);
+	margin-inline-start: var(--s-2, 8px);
+}
+
+// A filled pill: the page's main action (Upload).
+.vd-btn.vd-btn-primary {
+	border-color: transparent;
+	background: var(--ink, var(--interaction-norm));
+	color: var(--text-on-ink, var(--interaction-norm-contrast));
+
+	&:hover {
+		background: var(--ink-hover, var(--interaction-norm-hover));
+	}
+}
+
+.vd-page-head-actions {
+	margin-inline-start: auto;
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: var(--s-2, 8px);
+}
+
+.vd-page-head-sub {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: var(--s-3, 12px);
+	margin-block-start: var(--s-4, 16px);
+	color: var(--text-weak, var(--text-weak));
+}
+
+// A plain secondary button on the sheet: an outlined pill.
+.vd-btn {
+	display: inline-flex;
+	align-items: center;
+	gap: var(--s-2, 8px);
+	block-size: 38px;
+	padding-inline: var(--s-3, 12px) var(--s-4, 16px);
+	border: var(--ctl-w, 1px) solid var(--line-strong, var(--border-norm));
+	border-radius: 19px;
+	background: var(--bg, var(--background-norm));
+	color: var(--text, var(--text-norm));
+	font-weight: 500;
+	white-space: nowrap;
+
+	&:hover {
+		background: var(--sunken, var(--background-weak));
+	}
+
+	&[disabled] {
+		opacity: 0.6;
+	}
+}
+
+// The editor's top bar (VdEditorBar).
+.vd-editor-bar {
+	display: flex;
+	align-items: center;
+	gap: var(--s-3, 12px);
+	block-size: 64px;
+	padding-inline: var(--s-2, 8px) var(--s-4, 16px);
+	border-block-end: var(--hair-w, 1px) solid var(--line, var(--border-weak));
+	background: var(--panel, var(--background-weak));
+	color: var(--text, var(--text-norm));
+	font-family: var(--font-sans, inherit);
+	flex: none;
+}
+
+.vd-editor-mark,
+.vd-editor-icon {
+	display: inline-flex;
+	flex: none;
+}
+
+.vd-editor-file {
+	display: flex;
+	flex-direction: column;
+	flex: 1;
+	min-inline-size: 0;
+}
+
+.vd-editor-name {
+	display: flex;
+	min-inline-size: 0;
+	font: 500 var(--t-section, 15px/22px) var(--font-sans, inherit);
+
+	.base {
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+		unicode-bidi: plaintext;
+	}
+
+	.ext {
+		flex: none;
+		color: var(--text-hint, var(--text-hint));
+	}
+}
+
+.vd-editor-status {
+	overflow: hidden;
+	color: var(--text-weak, var(--text-weak));
+	font: var(--t-meta, 13px/18px) var(--font-sans, inherit);
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.vd-editor-tools {
+	display: flex;
+	align-items: center;
+	gap: var(--s-2, 8px);
+	flex: none;
+}
+
+.vd-editor-member {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	block-size: 28px;
+	max-inline-size: 8rem;
+	padding-inline: var(--s-2, 8px);
+	border-radius: var(--r-round, 999px);
+	background: var(--av-1, var(--background-strong));
+	color: var(--av-1-t, var(--text-norm));
+	font: 500 var(--t-label, 12px/16px) var(--font-sans, inherit);
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+@media (max-width: 680px) {
+	.vd-editor-mark,
+	.vd-editor-member {
+		display: none;
+	}
+}
+
+@media (max-width: 1400px) {
+	.vd-frame-top {
+		grid-template-columns: 220px minmax(0, 1fr) auto;
+	}
+
+	.vd-frame-side {
+		inline-size: 220px;
+	}
+
+	.vd-page-head {
+		padding-inline: var(--s-6, 24px);
+	}
+}
+
+// Phone: one line of top bar, the search under it, the places as a strip of chips.
+@media (max-width: 680px) {
+	.vd-frame-top {
+		grid-template-columns: minmax(0, 1fr) auto;
+		grid-template-rows: 56px auto;
+		block-size: auto;
+		padding-inline: var(--s-4, 16px) var(--s-2, 8px);
+		row-gap: 0;
+	}
+
+	.vd-frame-search {
+		grid-column: 1 / -1;
+		grid-row: 2;
+		max-inline-size: none;
+		padding-block-end: var(--s-3, 12px);
+		padding-inline-end: var(--s-2, 8px);
+
+		&:empty {
+			display: none;
+		}
+	}
+
+	.vd-frame-host {
+		display: none;
+	}
+
+	.vd-frame-body {
+		flex-direction: column;
+	}
+
+	.vd-frame-side {
+		flex-direction: row;
+		align-items: center;
+		gap: var(--s-2, 8px);
+		inline-size: auto;
+		padding: 0 var(--s-4, 16px) var(--s-3, 12px);
+		overflow-x: auto;
+		overflow-y: hidden;
+		scrollbar-width: none;
+	}
+
+	.vd-frame-new {
+		margin-block-end: 0;
+		flex: none;
+	}
+
+	.vd-side-item {
+		inline-size: auto;
+		flex: none;
+		min-block-size: 36px;
+		border-color: var(--line-strong, var(--border-norm));
+
+		&.is-current {
+			border-color: transparent;
+		}
+	}
+
+	.vd-side-sep,
+	.vd-side-note,
+	.vd-side-end {
+		display: none;
+	}
+
+
+
+	.vd-page-head {
+		padding-block: 20px var(--s-3, 12px);
+		padding-inline: var(--s-4, 16px);
+	}
+}
+
+// Back arrows point the reading way.
+[dir='rtl'] .vd-flip-rtl {
+	transform: scaleX(-1);
+}
+
+// The account button shows the avatar only, as in Drive's top bar (the name stays for screen readers).
+.vd-frame-tools .user-dropdown-text {
+	position: absolute;
+	inline-size: 1px;
+	block-size: 1px;
+	overflow: hidden;
+	clip-path: inset(50%);
+	white-space: nowrap;
+}

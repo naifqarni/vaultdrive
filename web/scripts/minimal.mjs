@@ -243,6 +243,12 @@ patch('packages/account/safetyReview/recoveryState/recoveryState.ts', 'recovery 
 patch('packages/components/containers/onboarding/useGenericSteps.tsx', 'discover all Proton services step', [
     ['        if (hideDiscoverApps) {', '        if (true || hideDiscoverApps) {'],
 ]);
+// Calendar's own welcome dialog ("Welcome to Proton Calendar", Proton's artwork and generic
+// steps): the account's one welcome is Drive's guided first use (web/first-use). Calendar shows no
+// dialog and leaves the welcome flag unset, so the first visit to Drive still opens the tour.
+patch('applications/calendar/src/app/containers/calendar/MainContainer.tsx', 'Proton Calendar welcome dialog', [
+    ['    if (!isDone) {\n        if (!isElectronMail && !drawerView) {', '    if (false && !isDone) {\n        if (!isElectronMail && !drawerView) {'],
+]);
 patch('packages/components/containers/heading/useUserDropdownInfo.ts', 'plan name and Upgrade in the account menu', [
     [/planNames: [^\n]*(?:\n[^\n]*){0,3}getSubscriptionPlanTitles[\s\S]*?,\n(\s+)name: nameToDisplay,/, 'planNames: [] as string[],\n$1name: nameToDisplay,'],
     ['display: displayUpgradeButton,', 'display: false,'],
@@ -950,6 +956,8 @@ patch('applications/drive/src/app/sections/publicPage/actions/actionsItemsChecke
 patch('applications/drive/src/app/sections/publicPage/DownloadDropdown.tsx', 'scan and download (no scanner)', [
     ['<div className="relative">\n                        <DropdownMenuButton\n                            className="flex items-center gap-2 pr-11"', '<div className="relative hidden">\n                        <DropdownMenuButton\n                            className="flex items-center gap-2 pr-11"'],
 ]);
+//    The recovery overview's "QR code sign-in" row (QR sign-in is hidden above: no app can scan it).
+hide('packages/account-recovery/recovery/navItems/RecoveryQrCode.tsx', 'QR code sign-in row', 'const RecoveryQrCode = ({ to }: Props) => {');
 //    Calendar: email reminders need Proton's mail servers; the server sends none.
 for (const file of [
     'packages/calendar-settings/notifications/inputs/NotificationInput.tsx',

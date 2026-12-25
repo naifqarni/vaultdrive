@@ -189,7 +189,8 @@ func (s *Server) sendEnvelope(c *ctx, m *sendMessage) (mail.Envelope, map[string
 		return mail.Envelope{}, nil, sendInvalid("No sender")
 	}
 	var addrID, fromEmail string
-	err := c.db().QueryRow(`SELECT id, email FROM addresses WHERE user_id=? AND email=? COLLATE NOCASE`, c.userID, strings.TrimSpace(m.Sender.Address)).Scan(&addrID, &fromEmail)
+	var unvouched bool
+	err := c.db().QueryRow(`SELECT id, email, unvouched<>0 FROM addresses WHERE user_id=? AND email=? COLLATE NOCASE`, c.userID, strings.TrimSpace(m.Sender.Address)).Scan(&addrID, &fromEmail, &unvouched)
 	if errors.Is(err, sql.ErrNoRows) || (err == nil && m.AddressID != "" && m.AddressID != addrID) {
 		return mail.Envelope{}, nil, errf(http.StatusUnprocessableEntity, codeNotAllowed, "You can only send from your own address")
 	}
@@ -200,6 +201,26 @@ func (s *Server) sendEnvelope(c *ctx, m *sendMessage) (mail.Envelope, map[string
 		return mail.Envelope{}, nil, sendInvalid("Invalid sender name")
 	}
 	from := &netmail.Address{Name: m.Sender.Name, Address: fromEmail}
+	var replyTo *netmail.Address
+	// Only an address the user is known to hold is vouched for this way: an
+	// address an administrator attached without proof, or one kept after
+	// leaving an organization, keeps its own From, as before.
+	proven := !unvouched && !strings.HasPrefix(fromEmail, "guest:") && !strings.HasPrefix(fromEmail, "left:")
+	if sys := s.systemFrom(); sys != nil && proven && !strings.EqualFold(mailDomain(fromEmail), mailDomain(sys.Address)) {
+		// The relay can sign and send for its own domain, not for the
+		// user's: a From on the user's domain fails DMARC at the
+		// recipient. Send as "Alice via <brand>" from the server's own
+		// address, with replies to Alice, as calendar services do. The
+		// invitation's ORGANIZER stays the user, so iMIP answers reach them.
+		name := m.Sender.Name
+		if name == "" {
+			// A display name holding an address looks like phishing to
+			// mail clients; use the address's local part.
+			name, _, _ = strings.Cut(fromEmail, "@")
+		}
+		replyTo = from
+		from = &netmail.Address{Name: name + " via " + s.brand(), Address: sys.Address}
+	}
 	if strings.ContainsAny(m.Subject, "\r\n") || len(m.Subject) > maxSendSubject {
 		return mail.Envelope{}, nil, sendInvalid("Invalid subject")
 	}
@@ -236,7 +257,22 @@ func (s *Server) sendEnvelope(c *ctx, m *sendMessage) (mail.Envelope, map[string
 	if _, err := header(m.BCCList); err != nil {
 		return mail.Envelope{}, nil, err
 	}
-	return mail.Envelope{From: from, To: to, Cc: cc, Subject: m.Subject}, listed, nil
+	return mail.Envelope{From: from, ReplyTo: replyTo, To: to, Cc: cc, Subject: m.Subject}, listed, nil
+}
+
+// systemFrom is the address the configured mailer sends from, or nil when
+// there is none or it does not say.
+func (s *Server) systemFrom() *netmail.Address {
+	f, ok := s.cfg.Mailer.(interface{ FromAddress() *netmail.Address })
+	if !ok {
+		return nil
+	}
+	return f.FromAddress()
+}
+
+// mailDomain is the part of an address after its last @.
+func mailDomain(addr string) string {
+	return addr[strings.LastIndexByte(addr, '@')+1:]
 }
 
 // packageMessages builds one outgoing message per external recipient of

@@ -134,13 +134,13 @@ test('a holder makes a drive and adds an editor, who accepts', async () => {
     await expect(input).toBeVisible({ timeout: 30_000 });
     await input.fill(carol.email);
     await input.press('Enter');
-    const roleButton = dialog.getByRole('button', { name: /^can (view|edit)$/ }).first();
+    const roleButton = dialog.getByRole('button', { name: /^can (view|edit)$/i }).first();
     if (!(await roleButton.textContent())?.includes('edit')) {
         await roleButton.click();
         await page.getByRole('button', { name: /^Editor/ }).click();
     }
     await dialog.getByRole('button', { name: 'Share', exact: true }).click();
-    await expect(dialog.getByTestId('share-members').filter({ hasText: carol.email })).toContainText('can edit', { timeout: 60_000 });
+    await expect(dialog.getByTestId('share-members').filter({ hasText: carol.email })).toContainText(/can edit/i, { timeout: 60_000 });
 
     const { body } = await api(bob, 'GET', 'drive/organization/volumes');
     shareID = body.Volumes.find((d: { Name: string }) => d.Name === driveName).ShareID;

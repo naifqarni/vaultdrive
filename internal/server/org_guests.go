@@ -270,7 +270,7 @@ func (s *Server) lookupLoginFor(c *ctx, name string) (id string, salt, verifier 
 			}
 		}
 	}
-	err = one(`SELECT id, srp_salt, srp_verifier FROM users WHERE name=?1 OR id IN (SELECT user_id FROM addresses WHERE email=?1)`, name)
+	err = one(loginByNameOrEmail, name)
 	if !errors.Is(err, sql.ErrNoRows) || !strings.Contains(name, "@") {
 		return
 	}

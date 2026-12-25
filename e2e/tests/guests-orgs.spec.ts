@@ -590,11 +590,7 @@ test('e. a guest gets exactly what was shared, and nothing else', async ({ brows
     const [, code] = await waitForMail(guestEmail, /Subject:[^\r\n]*?\b(\d{6})\b/, codeMails);
     await verify.getByRole('textbox', { name: 'Verification code' }).fill(code);
     await verify.getByRole('button', { name: 'Verify' }).click();
-    // The recovery phrase step, then the account is ready.
-    const understood = g.getByRole('checkbox', { name: /I understand that if I lose my recovery phrase/ });
-    await expect(understood).toBeVisible({ timeout: 60_000 });
-    await understood.check();
-    await g.getByRole('button', { name: 'Continue' }).click();
+    // No recovery phrase step (web/scripts/pqc-default.mjs): the display name, then the account is ready.
     const displayName = g.getByRole('textbox', { name: 'Display name' });
     await expect(displayName).toBeVisible({ timeout: 60_000 });
     await displayName.fill('Gina Guest');
@@ -613,7 +609,7 @@ test('e. a guest gets exactly what was shared, and nothing else', async ({ brows
     await expect(async () => {
         const d = await openShareDialog(page, guestFolder);
         try {
-            await expect(d.getByTestId('share-members').filter({ hasText: guestEmail })).toContainText('can view', { timeout: 5_000 });
+            await expect(d.getByTestId('share-members').filter({ hasText: guestEmail })).toContainText(/can view/i, { timeout: 5_000 });
         } finally {
             await closeDialogs(page);
         }

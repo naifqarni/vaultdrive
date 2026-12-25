@@ -31,6 +31,7 @@ about every 30 seconds.
 | `chat` | `POST /chat/v1/session` |
 | `office` | groups of `-room-size` (5) editors on one file each, over the co-edit relay's websocket, each sending `-office-rate` (2) edits a second; every delivery is timed from the sender's clock, and the first editor saves every 100 edits |
 | `active` | people at a human pace (below) |
+| `org` | one organization's busiest hour: everyone's tabs polling, the morning sign-ins, 30% working, 10% in Docs ("A first customer's organization") |
 
 `-levels 10,50,200` runs the scenario at each client count in turn and ends
 with the curve. Against a running server, `-create-users N -db URL` first
@@ -39,8 +40,169 @@ modulus checks) is done once per user and reused, so `signin` measures the
 server; even so it costs the load generator about 70 ms of CPU a sign-in.
 
 `LOADTEST_CPUPROFILE=cpu.prof` writes a CPU profile of the run and
-`LOADTEST_GOROUTINES=g.txt` a goroutine dump at its end. `-max-p99 250ms`
-fails the run when any operation's p99 is above the limit.
+`LOADTEST_GOROUTINES=g.txt` a goroutine dump at its end; `LOADTEST_SLOW=500ms`
+prints every operation slower than that with the time it ended, to line
+stalls up with the server's log. `-max-p99 250ms` fails the run when any
+operation's p99 is above the limit, and `-slo default` when any
+operation's p95 misses its service level (below).
+
+## A first customer's organization (2026-12-25)
+
+**One organization of 300 or 1,000 people, all working at once in the
+busiest hour of the morning, uses 10% (300 people) to 30% (1,000 people) of
+one core and about 100 MB of memory. Every metadata call answered within
+its service level with room to spare: p95 under 25 ms, against a target of
+300 ms. Nothing failed, on SQLite or on Postgres. The limits a customer
+meets first are not CPU but configuration and housekeeping:** the
+per-address sign-in limit when the whole office comes from one address,
+the per-organization request limit above about 3,000 people, and the
+collector's sweeps on a large store (below).
+
+### The profile (`-scenario org`, `tools/loadtest/org.go`)
+
+The users are members of **one organization**. They model 9:00 to 10:00
+on a working morning:
+
+| Who | Share | What they do |
+|---|---:|---|
+| Everyone | 100% | A Drive tab and a Calendar tab open. Each tab polls its event loops every 30 s, as the web apps do: `/core/v4/events` from both tabs, `/drive/v2/volumes/{id}/events` and `/calendar/v1/{id}/modelevents`. One sign-in per person in the 15-minute morning rush, through the web apps: guest session, SRP `auth/info` and `auth`, user, addresses, salts, then a session fork pulled by Drive and one pulled by Calendar (11 requests, 5 of them without a session). |
+| Working | 30% | At a human pace, per hour: opens 60 folders (children, then their links in batches of 50); views the Calendar week 10 times (four event windows each); uploads 10 small files and 3 files of 1 to 50 MiB (log-uniform, in 4 MiB blocks); downloads 6 of those; creates 2 meetings; reads the user 6 times; makes 2 folders; opens Docs' recent list twice; shares a folder once (share, invite, accept, unshare); walks the whole tree once, as Drive's search does when it builds its index. |
+| Writing in Docs | 10% | In rooms of 5 on one document, over the real-time relay's websocket. Each editor sends an update every 2 s. The relay's acknowledgement and the delivery to the other four are timed. |
+
+Each member starts with 4 folders and 100 small files, 20 meetings this
+week, and one file of 1 to 50 MiB if they are working. `-speed N` makes
+everyone act N times as often, so 1,000 clients at `-speed 4` stand for
+4,000 people.
+
+### Set-up
+
+The machine is a 4-vCPU Xeon (2.1 GHz) container, shared with other work,
+so expect a few percent of noise. vaultdrive runs as its own process
+(`vaultdrive serve`, `GOMAXPROCS=2`) with its default rate limits, pinned
+with Postgres 16 to two cores (`taskset -c 0,1`), as on a 2-vCPU server that
+runs everything. The load generator runs on the other two cores and drives
+it over HTTP with `-url`. Blocks are on local disk. Each person comes from
+an address of their own (`X-Forwarded-For`), except in the NAT runs.
+`-watch-pid`, `-watch-cpus`, `-watch-dir` and `-watch-db` report the
+server's CPU, memory and disk writes, the two cores' use, the data
+directory's growth and Postgres's size and connections during the mix.
+Runs at speed 1 last 5 minutes; the faster ones last 2 to 3 minutes.
+
+```sh
+go run ./tools/loadtest -create-users 1000 -org -data /srv/vd -password 'loadtest password'
+GOMAXPROCS=2 taskset -c 0,1 vaultdrive serve -data /srv/vd -listen 127.0.0.1:18080 &
+taskset -c 2,3 go run ./tools/loadtest -url http://127.0.0.1:18080 -scenario org -clients 1000 \
+  -duration 5m -watch-pid $! -watch-cpus 0,1 -watch-dir /srv/vd -slo default
+```
+
+### Results: the real load (speed 1)
+
+| | 300, SQLite | 300, Postgres | 1,000, SQLite | 1,000, Postgres |
+|---|---:|---:|---:|---:|
+| requests/s (HTTP) | 49 | 50 | 166 | 168 |
+| poll core events p50 / p95 / p99 | 1.4 / 2.7 / 4.8 ms | 2.9 / 5.9 / 9.8 ms | 1.6 / 4.6 / 9.4 ms | 2.9 / 9.1 / 19 ms |
+| poll volume events p95 | 1.8 ms | 3.8 ms | 4.5 ms | 7.6 ms |
+| poll calendar events p95 | 1.3 ms | 2.7 ms | 2.3 ms | 4.7 ms |
+| open a folder p95 | 14 ms | 12 ms | 15 ms | 17 ms |
+| calendar week view p95 (4 requests) | 12 ms | 21 ms | 17 ms | 24 ms |
+| upload small file p95 | 11 ms | 16 ms | 10 ms | 22 ms |
+| 4 MiB block up / down p95 | 54 / 21 ms | 73 / 22 ms | 73 / 21 ms | 97 / 24 ms |
+| web sign-in p95 (11 requests) | 164 ms | 180 ms | 162 ms | 231 ms |
+| Docs update ack p95 / delivery p95 | 2.8 / 2.8 ms | 5.6 / 5.7 ms | 5.1 / 5.4 ms | 10.0 / 10.2 ms |
+| errors | 0 | 0 | 0 | 0 |
+| vaultdrive CPU (of one core) | 9% | 9% | 29% | 24% |
+| both cores busy, incl. Postgres (of 200%) | 27% | 44% | 64% | 78% |
+| vaultdrive peak memory (RSS) | 79 MB | 88 MB | 93 to 110 MB | 96 MB |
+| Postgres connections, most at once | | 17 | | 17 |
+| data directory growth | about 30 MiB/min | 28 MiB/min | 130 to 150 MiB/min | 170 MiB/min |
+| database growth | | 1.6 MiB/min | | 5.4 MiB/min |
+
+The data directory grows with the uploads: about 8 to 10 GiB an hour for
+1,000 people in this hour, since 300 working people upload three files of
+12 MiB on average each. A real day averages far less than the peak hour.
+
+### Results: headroom (1,000 clients, faster)
+
+| | 4,000 people, SQLite | 4,000 people, Postgres | 10,000 people, SQLite | 10,000 people, Postgres |
+|---|---:|---:|---:|---:|
+| requests/s (HTTP) | 658 | 657 | 1,137 | 1,155 |
+| poll core events p95 / p99 | 34 / 66 ms | 99 / 178 ms | 966 ms / 1.2 s | 1.1 / 1.5 s |
+| open a folder p95 | 43 ms | 112 ms | 1.0 s | 1.2 s |
+| web sign-in p95 | 341 ms | 752 ms | 4.4 s | 5.6 s |
+| Docs delivery p95 | 37 ms | 43 ms | 9.7 s | 15.5 s |
+| errors | 0 | 0 | 1 (relay closed a slow reader) | 88 (same) |
+| vaultdrive CPU / both cores | 99% / 101% | 61% / 141% | 184% / 182% | 90% / 195% |
+
+On two cores the knee is between 4,000 and 10,000 people. At 4,000 every
+metadata call still meets its service level. At 10,000 the cores are
+saturated and everything queues; the Docs relay degrades first, because
+every update is a database write. With Postgres on the same two cores, it
+takes about as much CPU as vaultdrive. Give it its own cores, or keep
+SQLite, which needs less CPU on one machine at this size.
+
+Without `-tenant-rate-limit -1`, the 4,000-people runs failed 6% of their
+requests with 429. The default limit of 30,000 requests a minute per
+organization on one node is reached at about 3,000 people at this pace
+(166 requests a second per 1,000 people; see sizing.md).
+
+### Service levels
+
+The load-test workflow (`.github/workflows/load.yml`) runs this scenario on
+main, nightly and on demand, on SQLite and Postgres: 200 clients at
+`-speed 10`, standing for 2,000 people, with `-slo default`. It fails, and
+opens the "main is red" issue, when any operation's p95 misses its level
+(`tools/loadtest/slo.go`). Operations with fewer than 20 timings are not
+judged. `tools/loadtest -scenario org -clients 100 -speed 10 -duration 45s
+-seed-files 20 -slo default` runs the same check locally in a minute.
+
+| Operations | p95 at most |
+|---|---:|
+| every metadata call (polls, listings, user, calendar, sharing steps, uploads of small files, Docs' recent list) | 300 ms |
+| a web sign-in (11 requests, two SRP steps) | 1 s |
+| a 4 MiB block, up or down | 1 s |
+| Docs relay: acknowledgement and delivery | 250 ms |
+| connecting to a Docs room | 1 s |
+
+Whole-file operations, a share cycle and the search walk are made of
+requests that are judged on their own lines.
+
+### Many people behind one address
+
+Requests without a session are limited to 120 a minute per address, and
+failed sign-ins to 30 per 15 minutes. A web sign-in sends 5 requests without
+a session. Here, 300 people signed in within 5 minutes from **one** address
+(`-nat -rush 5m`), as from an office's NAT, a proxy or a VPN exit.
+**225 of 291 sign-ins were refused** (422, code 2028), and 30 mistyped
+passwords in a quarter of an hour would lock out the whole office. A
+server on the organization's own network, where each person has their own
+address, does not have this problem. A hosted server that the staff reach
+through one public address does: list that address with
+`VAULTDRIVE_SHARED_ADDRESSES`, which gives it its people's allowances
+(pull request 353), or meanwhile raise `VAULTDRIVE_RATE_LIMIT` (sizing.md).
+
+### What this test found and fixed
+
+| Problem | Effect | Fix |
+|---|---|---|
+| Every volume event poll listed the volume's invitations of people without an account by reading every share on the server (no index on `shares.volume_id`) | at 4,000 people this one query took 14% of the server's CPU, and the cost per poll grew with the number of shares of everyone | index `shares_volume`; `TestVolumePollFindsSharesByIndex`; `BenchmarkConvertibleExternal` 580 to 27 µs. At 4,000 people, volume polls p50 went from 5.8 to 2.6 ms and p95 from 27 to 17 ms |
+| The collector listed every block file and ran one query per file, and read every block row in its write transaction, every 10 minutes | 2 to 3 s per run with 100,000 blocks (8 GB); this grows with the data stored, not with use | sweeps in batches and at most hourly, and indexes on drafts (pull request 352) |
+| The per-address limits counted a whole office behind NAT as one person | most morning sign-ins refused | `VAULTDRIVE_SHARED_ADDRESSES` (pull request 353, waiting for its security review) |
+
+### Where the time goes now
+
+The CPU profile at 4,000 people on SQLite (`LOADTEST_CPUPROFILE`):
+
+- **Preparing SQLite statements: about a quarter of the server's CPU.**
+  The pure-Go driver prepares every statement again. A statement cache per
+  connection would be the largest single gain on SQLite; Postgres (pgx)
+  caches statements already.
+- **Core event polls: 21% of the server's CPU**, mostly rebuilding the User object
+  to compare it with the last one sent (including the used space).
+- **Looking up the session on every request: 15%**, one indexed query
+  whose cost is mostly that statement preparation.
+- The SRP lookup at sign-in reads the whole `users` table on Postgres (the
+  name-or-address condition uses no index; `enable_seqscan=off` shows it).
+  This costs nothing at 1,000 users but grows with the number of accounts.
 
 ## One small server: how many people (2026-12-11)
 

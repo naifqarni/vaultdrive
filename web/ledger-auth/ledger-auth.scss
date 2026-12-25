@@ -15,9 +15,40 @@
 }
 
 .sign-layout {
-	--max-w-custom: 30rem;
+	--max-w-custom: 25rem;
 
-	padding: var(--s-10) var(--s-10) var(--s-8) !important;
+	margin-block-start: 56px;
+	padding: 0 !important;
+	border: 0 !important;
+	border-radius: 0 !important;
+	background: transparent !important;
+}
+
+// Teal (calm-design/TEAL-SPEC.md): the form is the page. Title 28/36 at weight 500.
+.sign-layout-header .sign-layout-title,
+.sign-layout h1 {
+	font: 500 28px/36px var(--font-sans);
+}
+
+:root:lang(ar) .sign-layout-header .sign-layout-title,
+:root:lang(ar) .sign-layout h1 {
+	font: 500 28px/42px var(--font-sans);
+}
+
+// Links: the accent, weight 500, no underline (underlined on hover and focus).
+.sign-layout,
+.signup-v2-wrapper .single-box {
+	.link,
+	a:not(.button) {
+		color: var(--signal-text);
+		font-weight: 500;
+		text-decoration: none;
+
+		&:hover,
+		&:focus-visible {
+			text-decoration: underline;
+		}
+	}
 }
 
 // The headings and their sub line.
@@ -32,7 +63,8 @@
 
 // Controls at the large size: 44px fields, block primary button, control radius (no pills).
 .sign-layout .input:not(.input--textarea) {
-	min-block-size: 44px;
+	min-block-size: 48px;
+	border-radius: var(--r-control);
 }
 
 .sign-layout,
@@ -42,7 +74,8 @@
 	}
 
 	.button-large {
-		min-block-size: 44px;
+		min-block-size: 48px;
+		border-radius: var(--r-control);
 	}
 }
 
@@ -73,8 +106,8 @@ input[autocomplete='username'] {
 	display: flex;
 	gap: var(--s-2);
 	align-items: flex-start;
-	max-inline-size: 30rem;
-	margin: var(--s-5) auto 0;
+	max-inline-size: 25rem;
+	margin: var(--s-6) auto 0;
 	padding-inline: var(--s-1);
 	color: var(--text-weak);
 	font: var(--t-meta) var(--font-sans);
@@ -99,8 +132,7 @@ input[autocomplete='username'] {
 	gap: var(--s-2) var(--s-6);
 	inline-size: 100%;
 	margin-block-start: var(--s-12);
-	padding: var(--s-5) var(--s-12);
-	border-block-start: var(--hair-w, 1px) solid var(--line);
+	padding: var(--s-5) var(--s-8);
 	color: var(--text-weak);
 	font: var(--t-meta) var(--font-sans);
 	text-align: start;
@@ -123,17 +155,21 @@ input[autocomplete='username'] {
 }
 
 .signup-v2-wrapper .single-box:has(form) {
-	--max-w-custom: 30rem !important;
+	--max-w-custom: 25rem !important;
 
-	margin-block-start: var(--s-6) !important;
-	padding: var(--s-10) var(--s-10) var(--s-8);
-	border: var(--hair-w, 1px) solid var(--line);
-	border-radius: var(--r-dialog);
-	background: var(--bg);
+	margin-block-start: 56px !important;
+	padding: 0;
+	border: 0;
+	background: transparent;
 	box-shadow: none;
 
 	h2 {
-		font: 600 var(--t-page) var(--font-sans);
+		font: 500 28px/36px var(--font-sans);
+	}
+
+	.input:not(.input--textarea) {
+		min-block-size: 48px;
+		border-radius: var(--r-control);
 	}
 
 	.pricing-box-content {
@@ -193,7 +229,9 @@ input[autocomplete='username'] {
 		box-shadow: none !important;
 	}
 
-	.rounded-xl {
+	.rounded-xl,
+	.rounded-lg,
+	.DashboardCard {
 		border-radius: var(--r-surface);
 	}
 

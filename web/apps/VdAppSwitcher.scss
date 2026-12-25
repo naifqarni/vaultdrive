@@ -106,52 +106,106 @@
 	}
 }
 
-// The Contacts app (VdContactsApp.tsx): a top bar like the other apps', then the contacts in a
-// centred column the width of a readable list.
-.vd-contacts-app {
-	background: var(--background-norm);
-	color: var(--text-norm);
+// The Contacts app (VdContactsApp.tsx), in the Ledger frame (VdAppFrame.scss): Proton's contacts
+// panel on the sheet, under the page title, a readable list's width.
+.vd-contacts-app .vd-frame-sheet {
+	display: flex;
+	flex-direction: column;
+	overflow: hidden;
 }
 
-.vd-contacts-top {
-	gap: 0.75rem;
-	block-size: 4rem;
-	padding-inline: 1.25rem 1rem;
-	border-block-end: 1px solid var(--vd-line, var(--border-weak));
-}
-
-.vd-contacts-title {
-	margin: 0;
-	font-size: 1.0625rem;
-	font-weight: 600;
-}
-
-.vd-contacts-main {
-	padding-block: 1.5rem 0;
-	padding-inline: 1rem;
+.vd-contacts-app .vd-page-head {
+	padding-block-end: 0;
 }
 
 .vd-contacts-panel {
-	max-inline-size: 45rem;
-	border: 1px solid var(--vd-line, var(--border-weak));
-	border-block-end: 0;
-	border-start-start-radius: 1rem;
-	border-start-end-radius: 1rem;
-	overflow: hidden;
+	flex: 1;
+	min-block-size: 0;
+	max-inline-size: 960px;
+	padding-inline: var(--gutter, 32px);
 
 	// The panel is the page here: no close button.
 	.drawer-app-header-actions > div:last-child {
 		display: none;
 	}
+
+	// Proton's panel paints its header and footer on the paper; here they are on the sheet.
+	.drawer-app-view,
+	.drawer-app-header,
+	.drawer-app-footer,
+	.drawer-app-view > * {
+		background: transparent;
+	}
+
+	// The tabs sit on one hairline, the current one marked in the accent.
+	.drawer-app-header {
+		padding-inline: 0;
+	}
+
+	.drawer-contact-tabs {
+		inline-size: 100%;
+		border-block-end: var(--hair-w, 1px) solid var(--line, var(--border-weak));
+
+		.tabs-list-item {
+			border-block-end: 0;
+		}
+
+		.tabs-list-link {
+			min-block-size: 40px;
+			padding-inline: var(--s-4, 16px);
+			color: var(--text-weak);
+		}
+
+		[aria-selected='true'] .tabs-list-link,
+		.tabs-list-link[aria-selected='true'] {
+			color: var(--text, var(--text-norm));
+		}
+
+		.tabs-indicator {
+			background: var(--signal, var(--primary));
+		}
+	}
+
+	// Rows as Drive's (calm Teal): no lines, a rounded hover fill, round avatars; the search a
+	// filled pill.
+	.contacts-widget {
+		.item-container,
+		.item-container-row {
+			border-block-end: 0;
+			border-radius: 10px;
+		}
+
+		.item-container:hover,
+		.item-container-row:hover {
+			background: var(--sunken, var(--background-weak));
+		}
+
+		.item-icon,
+		.item-icon-compact {
+			border-radius: 50%;
+		}
+
+		.input {
+			border-color: transparent;
+			border-radius: 20px;
+			background: var(--sunken, var(--background-weak));
+		}
+	}
+
+	.drawer-app-footer,
+	.drawer-app-view > div:last-child:has(> .button) {
+		padding-inline: 0;
+	}
+}
+
+@media (max-width: 1400px) {
+	.vd-contacts-panel {
+		padding-inline: var(--s-6, 24px);
+	}
 }
 
 @media (max-width: 680px) {
-	.vd-contacts-main {
-		padding: 0;
-	}
-
 	.vd-contacts-panel {
-		border: 0;
-		border-radius: 0;
+		padding-inline: var(--s-4, 16px);
 	}
 }

@@ -49,13 +49,18 @@ export const LedgerHostCheck = () => {
     return (
         <p className="ledger-host-check" data-testid="ledger-host-check">
             <svg viewBox="0 0 20 20" width="16" height="16" aria-hidden="true" className="shrink-0">
-                <circle cx="10" cy="10" r="7.25" fill="none" stroke="currentColor" strokeWidth="1.5" />
-                <path d="M10 9v5M10 6.1v.3" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
+                <path
+                    d="M10 2.5 4 4.75v4.6c0 3.7 2.55 6.75 6 8.15 3.45-1.4 6-4.45 6-8.15v-4.6L10 2.5Z"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="1.5"
+                    strokeLinejoin="round"
+                />
             </svg>
             <span>
                 {domain
-                    ? c('vd:Ledger').jt`Before you type your password, check that the address in your browser's address bar ends in ${value}.`
-                    : c('vd:Ledger').t`Before you type your password, check the address in your browser's address bar.`}
+                    ? c('vd:Ledger').jt`Your password never leaves this device. Before you type it, check that the address in your browser's address bar ends in ${value}.`
+                    : c('vd:Ledger').t`Your password never leaves this device. Before you type it, check the address in your browser's address bar.`}
             </span>
         </p>
     );

@@ -43,6 +43,8 @@
 #     the server's profile, Proton's standard one or CNSA 2.0 (ML-KEM-1024 / ML-DSA-87 with P-521).
 #     OpenPGP.js is rebuilt from source with those algorithms (web/scripts/crypto-profile.mjs,
 #     web/openpgp, docs/crypto-cnsa.md).
+#   - Recovery kit: the PDF with the recovery phrase is our own page, the FSS mark in the Ledger
+#     look, English and Arabic (web/scripts/recovery-kit.mjs, web/recovery-kit).
 #   - Layout: a few fixes for phone-sized screens and right-to-left text
 #     (web/scripts/layout-fixes.mjs).
 #   - Offboarding: the Users page offers "Disable user" for every member who joined, not only
@@ -91,6 +93,11 @@
 #   - Organization admin pages in Ledger: an ink band naming the organization and what admins can
 #     open, ink-ruled compact tables and the overview's figures as one strip
 #     (web/scripts/admin-look.mjs, web/admin-look).
+#   - FSS parts: what replaces the Proton upsells and wording minimal.mjs hides: the organization
+#     and your role in the account menu with Help, storage-full and seat cards that point at
+#     Organization > Users or the FSS provider, FSS sign-in and sign-up wording, a report-to-
+#     administrator dialog, a data-collection statement, no Proton app downloads, and FSS product
+#     names (web/scripts/fss-parts.mjs, web/fss-parts).
 #   - Optional branding: with BRAND_DOMAIN (and BRAND_NAME) set, e2e/scripts/brand.mjs replaces
 #     Proton's names, logos and links.
 #   - Key transparency: the apps verify keys against this server's key transparency log
@@ -180,6 +187,9 @@ build_drive() {
     no_sentry "$src/applications/verify"
     brand "$src"
     minimal "$src" drive account calendar
+    if [ -n "${BRAND_DOMAIN:-}" ]; then
+        node "$repo/web/scripts/recovery-kit.mjs" "$src"
+    fi
     node "$repo/web/scripts/teams.mjs" "$src"
     node "$repo/web/scripts/pqc-default.mjs" "$src"
     node "$repo/web/scripts/crypto-profile.mjs" "$src"
@@ -213,6 +223,11 @@ build_drive() {
     node "$repo/web/scripts/admin-look.mjs" "$src"
     # Ledger on the signed-out pages and in personal Settings (web/scripts/ledger-auth.mjs).
     node "$repo/web/scripts/ledger-auth.mjs" "$src"
+    # The FSS parts in the places minimal.mjs empties: org identity and Help in the account menu,
+    # storage-full and seat cards, sign-in and sign-up wording, report and data-collection cards,
+    # FSS product names (web/scripts/fss-parts.mjs, web/fss-parts). After Ledger, whose components
+    # and tokens they use.
+    node "$repo/web/scripts/fss-parts.mjs" "$src"
     env -u KT_E2E_TEST node "$repo/web/scripts/key-transparency.mjs" "$src"
     node "$repo/web/scripts/add-arabic.mjs" "$src" account drive calendar
 
