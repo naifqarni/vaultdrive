@@ -241,6 +241,45 @@ const save = async (page: Page, name: string, lang: Lang, opts: { crop?: Locator
     taken.push({ name, lang, file });
 };
 
+// What each open page showed and was refused, for the job's log when a step fails (the
+// artifacts have the screenshots, but a log can be read without downloading anything).
+const pages = new Set<Page>();
+const trouble = new Map<Page, string[]>();
+const watch = (page: Page) => {
+    pages.add(page);
+    const log = (line: string) => {
+        const list = trouble.get(page) ?? [];
+        list.push(line.slice(0, 300));
+        trouble.set(page, list.slice(-15));
+    };
+    page.on('pageerror', (e) => log(`page error: ${e.message}`));
+    page.on('console', (m) => {
+        if (m.type() === 'error' && !/Failed to load resource|favicon|sentry|DevTools/.test(m.text())) {
+            log(`console: ${m.text()}`);
+        }
+    });
+    page.on('response', (r) => {
+        if (r.status() >= 400 && /\/api\//.test(r.url())) {
+            log(`${r.status()} ${r.request().method()} ${new URL(r.url()).pathname}`);
+        }
+    });
+    page.on('close', () => pages.delete(page));
+};
+const explain = async (what: string, lines: string[]) => {
+    const out = [`----- help-shots: "${what}" failed`, ...lines.slice(0, 12)];
+    for (const p of pages) {
+        if (p.isClosed()) {
+            continue;
+        }
+        out.push(`--- page ${p.url()}`, ...(trouble.get(p) ?? []).map((t) => `  ${t}`));
+        const dialog = p.getByRole('dialog').filter({ visible: true }).last();
+        const root = (await dialog.count().catch(() => 0)) ? dialog : p.locator('main, body').first();
+        const tree = await root.ariaSnapshot({ timeout: 5_000 }).catch(() => '(no snapshot)');
+        out.push(...tree.split('\n').slice(0, 70));
+    }
+    console.log(out.join('\n'));
+};
+
 /** One step or picture; a failure is noted with the page as it was, and the run goes on. */
 const guard = async (page: Page | undefined, what: string, step: () => Promise<void>) => {
     try {
@@ -248,6 +287,7 @@ const guard = async (page: Page | undefined, what: string, step: () => Promise<v
     } catch (e) {
         const lines = String((e as Error)?.message || e).replace(/\u001b\[[0-9;]*m/g, '').split('\n');
         failures.push(`${what}: ${[lines[0], ...lines.filter((l) => /^Locator:/.test(l.trim()))].join(' ').slice(0, 400)}`);
+        await explain(what, lines);
         if (page && !page.isClosed()) {
             await page.screenshot({ path: join(outDir, 'failed', `${langs.join('-')}-${what.replace(/\W+/g, '-')}.png`) }).catch(() => {});
             for (let i = 0; i < 3; i++) {
@@ -268,6 +308,7 @@ const newPage = async (browser: Browser): Promise<{ context: BrowserContext; pag
         timezoneId: 'Asia/Riyadh',
     });
     const page = await context.newPage();
+    watch(page);
     await handleOnboarding(page);
     await handleOrgSetup(page, password);
     return { context, page };
@@ -621,7 +662,7 @@ const shots: { name: string; take: (page: Page, lang: Lang) => Promise<void> }[]
         // staff/activity: the Activity page with its filters.
         name: 'staff-activity',
         take: async (page, lang) => {
-            await openDrive(page, '/activity');
+            await page.goto(`${driveURL}/activity`);
             await expect(page.getByTestId('activity-entry').first()).toBeVisible({ timeout: 60_000 });
             await save(page, 'staff-activity', lang, { style: hideTimes });
         },
