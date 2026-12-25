@@ -437,6 +437,12 @@ a:has(> .ledger-lockup):hover {
 	border-radius: 3px;
 }
 
+// Proton's radios share the checkbox-fakecheck class: keep them round, so a one-of-several
+// choice does not look like checkboxes.
+.radio-fakeradio.checkbox-fakecheck {
+	border-radius: 50%;
+}
+
 // A ticked box is a selection: the signal blue (Proton draws it in the action colour, ink here).
 .checkbox-input:checked + .checkbox-fakecheck {
 	border-color: var(--signal);
