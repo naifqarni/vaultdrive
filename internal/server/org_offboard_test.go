@@ -1,8 +1,11 @@
 package server_test
 
 import (
+	"encoding/json"
+	"net/url"
 	"testing"
 
+	"github.com/naifqarni/vaultdrive/internal/account"
 	"github.com/naifqarni/vaultdrive/internal/server"
 )
 
@@ -168,4 +171,87 @@ func TestDisabledMemberPublicLinksClosed(t *testing.T) {
 	open(false)
 	alice.ok("PUT", "/core/v4/members/m-carol/enable", nil)
 	open(true)
+}
+
+// An identity provider that deactivates someone over SCIM offboards them
+// as a disabled member is: suspended, their sessions end (with any they
+// opened as other members, endUserSessionsTx), and every public link they
+// hold or made closes, on their own drive, their calendars and a
+// colleague's folder alike, until the provider reactivates them. Removing
+// the entry (DELETE) does the same and leaves the account suspended.
+func TestSCIMDeactivationClosesLinks(t *testing.T) {
+	idp := newFakeIdP(t)
+	c, st, _, admin := newAdminServer(t, server.Config{SignupQuota: 1 << 20})
+	signIn := func(name, email string) *client {
+		if _, err := account.Create(st, account.Params{Name: name, Email: email, Password: []byte("correct horse"), MaxSpace: 1 << 20}); err != nil {
+			t.Fatal(err)
+		}
+		u := c.as("", "")
+		if status, res := u.login(name, "correct horse"); status != 200 {
+			t.Fatalf("login %s: %v", name, res)
+		}
+		return u
+	}
+	alice := signIn("alice", "alice@acme.test")
+	carol := signIn("carol", "carol@acme.test")
+	alice.ok("PUT", "/core/v4/organizations/name", J{"Name": "Acme"})
+	acme := admin.ok("GET", "/api/organizations", nil)["Organizations"].([]any)[0].(J)["ID"].(string)
+	if _, err := st.SystemQ("test").Exec(`INSERT INTO org_members(id,org_id,user_id,role,private,created) VALUES('m-carol',?,(SELECT id FROM users WHERE name='carol'),1,1,1)`, acme); err != nil {
+		t.Fatal(err)
+	}
+	admin.ok("PUT", "/api/organizations/"+acme+"/sso", J{"Domain": "acme.test", "Issuer": idp.URL, "ClientID": "vaultdrive", "ClientSecret": "idp-secret"})
+	alice.ok("PUT", "/core/v4/users/unlock", alice.proof("correct horse"))
+	token := "acme-scim-token-0123456789abcdef"
+	alice.ok("POST", "/core/v4/organizations/scim", J{"Password": token})
+	anon := c.as("", "")
+	scim := func(method, path string, body any) J {
+		t.Helper()
+		raw, _ := json.Marshal(body)
+		status, _, res := anon.callRaw(method, "/scim/v2"+path, raw, map[string]string{"Authorization": "Bearer " + token})
+		if status/100 != 2 {
+			t.Fatalf("%s %s: %d %s", method, path, status, res)
+		}
+		out := J{}
+		json.Unmarshal(res, &out)
+		return out
+	}
+	carolID := scim("GET", "/Users?filter="+url.QueryEscape(`userName eq "carol@acme.test"`), nil)["Resources"].([]any)[0].(J)["id"].(string)
+
+	// carol's links: on her own drive, on a folder alice shared with her,
+	// and on a calendar.
+	av, aroot := alice.bootstrap()
+	carol.bootstrap()
+	onAlices := alice.newShare(av, alice.folder(av, aroot, "team"))
+	joinDrive(alice, "alice@acme.test", onAlices, carol, "carol@acme.test", 22)
+	my := carol.ok("GET", "/drive/v2/shares/my-files", nil)
+	mine, mineRoot := my["Volume"].(J)["VolumeID"].(string), my["Link"].(J)["Link"].(J)["LinkID"].(string)
+	_, _, ownToken := newPublicURL(t, carol, mine, carol.folder(mine, mineRoot, "mine"), "abcdefghijkl")
+	status, res := publicLinkAs(carol, onAlices, "carol@acme.test")
+	if status != 200 {
+		t.Fatalf("carol's link on alice's folder: %d %v", status, res)
+	}
+	sharedToken := res["ShareURL"].(J)["Token"].(string)
+	cal := carol.newKeyedCalendar("Team")
+	body, cacheKey, _ := cal.linkPayload(t, false)
+	calURL := carol.ok("POST", "/calendar/v1/"+cal.ID+"/urls", body)["CalendarUrl"].(J)["CalendarUrlID"].(string)
+	open := func(want bool) {
+		t.Helper()
+		for _, tok := range []string{ownToken, sharedToken} {
+			if status, _ := anon.call("GET", "/drive/urls/"+tok+"/info", nil); (status == 200) != want {
+				t.Fatalf("link %s: %d, want open=%v", tok, status, want)
+			}
+		}
+		if code, _ := feed(t, c.base, calURL, cacheKey, ""); (code == 200) != want {
+			t.Fatalf("calendar link: %d, want open=%v", code, want)
+		}
+	}
+	open(true)
+
+	scim("PATCH", "/Users/"+carolID, J{"Operations": []J{{"op": "replace", "path": "active", "value": false}}})
+	carol.refused("GET", "/core/v4/users", nil, 401, 401)
+	open(false)
+	scim("PATCH", "/Users/"+carolID, J{"Operations": []J{{"op": "replace", "path": "active", "value": true}}})
+	open(true)
+	scim("DELETE", "/Users/"+carolID, nil)
+	open(false)
 }
