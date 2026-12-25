@@ -52,7 +52,7 @@ cp -r "$repo/deploy/monitoring" "$stage/vaultdrive/monitoring"
 echo "$version" > "$stage/vaultdrive/VERSION"
 tar -C "$stage" -czf "$out/vaultdrive-$version-deploy.tar.gz" vaultdrive
 
-docker build -t "vaultdrive:$version" --build-arg "VERSION=$version" --label "org.opencontainers.image.version=$version" \
+docker build -t "vaultdrive:$version" --build-arg "VERSION=$version" --build-arg "COMMIT=$(git -C "$repo" rev-parse HEAD)" --label "org.opencontainers.image.version=$version" \
     --label "org.opencontainers.image.revision=$(git -C "$repo" rev-parse HEAD)" "$repo"
 docker save "vaultdrive:$version" | gzip > "$out/vaultdrive-$version-image.tar.gz"
 

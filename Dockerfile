@@ -24,8 +24,10 @@ COPY . .
 # build stage runs on the builder's own platform and cross-compiles for the
 # target (a multi-platform build needs no emulation).
 ARG VERSION=dev
+# The git commit, for the source link (GET /source); optional.
+ARG COMMIT=
 ARG TARGETOS TARGETARCH
-RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build -trimpath -buildvcs=false -ldflags="-s -w -buildid= -X github.com/naifqarni/vaultdrive/internal/server.Version=${VERSION}" -o /out/vaultdrive ./cmd/vaultdrive \
+RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build -trimpath -buildvcs=false -ldflags="-s -w -buildid= -X github.com/naifqarni/vaultdrive/internal/server.Version=${VERSION} -X github.com/naifqarni/vaultdrive/internal/server.Commit=${COMMIT}" -o /out/vaultdrive ./cmd/vaultdrive \
  && mkdir -p /out/data /out/backups
 
 FROM gcr.io/distroless/static-debian12:nonroot@sha256:afa5c872c891853ca7fcf1f12c3edb23f7eeef36189728842dd51042ff57f7ab
