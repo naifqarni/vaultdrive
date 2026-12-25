@@ -80,7 +80,10 @@ func TestCalendarHolidays(t *testing.T) {
 	if cal := r["Calendar"].(J); cal["ID"] != calID || cal["Type"] != float64(2) {
 		t.Fatalf("joined: %v", r)
 	}
-	if set := r["CalendarSettings"].(J); set["MakesUserBusy"] != float64(0) || len(set["DefaultFullDayNotifications"].([]any)) != 1 {
+	// Holidays keep the reminders the client sent, and no part-day ones
+	// (not the defaults of other calendars).
+	if set := r["CalendarSettings"].(J); set["MakesUserBusy"] != float64(0) || len(set["DefaultFullDayNotifications"].([]any)) != 1 ||
+		len(set["DefaultPartDayNotifications"].([]any)) != 0 {
 		t.Fatalf("settings: %v", set)
 	}
 	if code, _ := joinHolidays(t, alice, e, kr); code != 422 {

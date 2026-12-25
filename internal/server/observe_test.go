@@ -96,7 +96,15 @@ func TestRequestIDAndAccessLog(t *testing.T) {
 	}
 	c.ok("GET", "/core/v4/users", nil)
 	c.call("GET", "/drive/shares/does-not-exist", nil)
+	// A route the server lacks is named, with IDs, tokens and addresses taken out.
+	c.call("GET", "/core/v4/no-such-route/aB3xYz9QwErTy-12/alice@example.test/v4", nil)
 	out := logs.String()
+	if !strings.Contains(out, `"route":"unmatched"`) || !strings.Contains(out, `"path":"/core/v4/no-such-route/{}/{}/v4"`) {
+		t.Errorf("access log lacks the redacted unmatched path:\n%s", out)
+	}
+	if strings.Contains(out, "aB3xYz9") || strings.Contains(out, "alice@example.test") {
+		t.Errorf("access log contains an ID or address from an unmatched path:\n%s", out)
+	}
 	for _, want := range []string{
 		`"route":"GET /tests/ping"`, `"request_id":"edge-123"`,
 		`"route":"GET /core/v4/users","status":200,"code":1000`,

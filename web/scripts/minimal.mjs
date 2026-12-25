@@ -313,6 +313,7 @@ const hiddenSubsections = [
     'third-party', // video conferencing integrations (Proton Meet, Zoom)
     'pmme', // Identity and addresses: the short-domain address, a paid Proton Mail address
     'alias-promotion', // Identity and addresses: "Try Proton Pass" for email aliases
+    'sign-in-protection', // restricting sign-in to some addresses: PUT core/v4/settings/loginidentifierpolicy is refused
 ];
 patch('packages/components/containers/layout/helper.ts', 'settings pages the server lacks', [
     [
@@ -346,6 +347,19 @@ patch('packages/account/safetyReview/recoveryState/recoveryState.ts', 'email rec
 patch('packages/account-recovery/recovery/RecoveryScoreBanner/recoveryScoreCopy.ts', 'enable email recovery score item', [
     [/(\.t`Verify recovery email`;\s*\})\s*if \(!item\.data\.hasReset\) \{\s*return c\('Recovery score item'\)\.t`Enable email recovery`;\s*\}/, '$1'],
     ["c('Recovery score item').t`Email recovery enabled`", "c('Recovery score item').t`Recovery email verified`"],
+]);
+// Emergency access and data recovery contacts (delegated access, account/v1/access/*): handing
+// an account's keys to another person is not offered, and the server refuses those routes. Proton
+// hides everything derived from delegated access when these say no: the Recovery subpages, the
+// recovery score and safety review items, and the top banners.
+patch('packages/account/delegatedAccess/available.ts', 'emergency access and recovery contacts', [
+    ['export const getIsIncomingDelegatedAccessAvailable = (user: User) => {', 'export const getIsIncomingDelegatedAccessAvailable = (user: User) => {\n    if (true) {\n        return false;\n    }'],
+]);
+// The safety review's "Verify recovery email" card sends a code through POST core/v4/verify/email
+// and Proton's ownership check, which the server doesn't have. A recovery email is verified from
+// Recovery > Email instead (the link sent by POST core/v4/verify/send), so the card goes.
+patch('packages/account/safetyReview/recoveryState/recoveryState.ts', 'verify recovery email card in the safety review', [
+    [/(id: 'verifyRecoveryEmail',\s*recoveryItem: \{\s*\.\.\.recoveryItem,\s*)isAvailable: recoveryItem\.isAvailable && recoveryItem\.data\.hasValue,/, '$1isAvailable: false,'],
 ]);
 // 4a. Encryption and keys: a user key that can't be decrypted (after a password reset) is kept,
 //    so it can be reactivated later with a recovery phrase or file; the server has no route to

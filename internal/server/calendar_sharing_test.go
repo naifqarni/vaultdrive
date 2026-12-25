@@ -125,6 +125,11 @@ func TestCalendarSharing(t *testing.T) {
 	if n := countRows(t, st, `SELECT COUNT(*) FROM calendar_settings WHERE member_id=?`, bobMember); n != 1 {
 		t.Fatalf("bob's settings: %d", n)
 	}
+	// With the client's default reminders, as a calendar of his own.
+	if set := bob.ok("GET", "/calendar/v2/"+calID+"/bootstrap", nil)["CalendarSettings"].(J); len(set["DefaultPartDayNotifications"].([]any)) != 2 ||
+		len(set["DefaultFullDayNotifications"].([]any)) != 2 {
+		t.Fatalf("bob's settings: %v", set)
+	}
 	if m := listOf(alice.ok("GET", cal+"/members/all", nil), "Members"); len(m) != 2 {
 		t.Fatalf("members after accepting: %v", m)
 	}

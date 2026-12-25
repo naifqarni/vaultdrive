@@ -366,6 +366,7 @@ GET /importer/v1/importers
 GET /importer/v1/sync
 GET /internal/tls/ask
 GET /keys/salts
+GET /keys/signedkeylist
 GET /kt/epochs
 GET /kt/epochs/{epochID}
 GET /kt/v1/epochs

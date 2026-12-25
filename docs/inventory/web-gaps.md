@@ -108,12 +108,42 @@ The rest were added in #37 (reminders, session verification, payments, key trans
 the key maintenance PR (`internal/server/account_keys.go`: active keys, reactivation, migration,
 legacy activation refused, password upgrade).
 
+## The Account and Calendar apps
+
+The sweep first covered only the Drive bundle. `sweep_web_client.py --app calendar` and
+`--app account` now walk the Calendar and Account apps from their own webpack entries
+(`web-calendar-sweep.txt`, `web-account-sweep.txt`), and `split_web_sweep.py --app <app>`
+splits each into `web-<app>-shared-api.txt` (counted for "Calendar web" and "Web") and
+`web-<app>-out-of-scope.md`, with the reason for every group left out.
+
+What the first run found (WebClients 90196cf3):
+
+| Route | What it was | Now |
+|---|---|---|
+| `GET /keys/signedkeylist` | Key transparency's self-audit asks without the `core/v4` prefix | Served, same handler as `core/v4/keys/signedkeylist` |
+| `POST /core/v4/verify/email` | The safety review's "Verify recovery email" card (a code by email) | Refused (2011); the card is hidden; Recovery > Email verifies by link |
+| `account/v1/access/*` (13 routes) | Emergency access and data recovery contacts, shown to every account owner | Refused (2011); hidden in the build (`getIsIncomingDelegatedAccessAvailable`) |
+| `PUT /core/v4/settings/loginidentifierpolicy` | Account > Sign-in protection, shown with more than one address | Refused (2011); subsection hidden |
+| `POST /calendar/v1/videoconferences` | Zoom links in the event form | Refused (2011) |
+
+The other 64 unserved Account routes cannot be reached from this build (the server's answers or
+the patches keep the page away): see `web-account-out-of-scope.md`. Password reset by email stays
+out on purpose (docs/system-map.md, Gaps).
+
+The browser run now also lists, per shard, every call the real clients made that the server
+did not answer with success (`e2e/reporter/api-report.mjs`, written to `ci-out/api-report.md`
+and shown as check annotations): routes the server lacks, server errors, and other refusals.
+
 ## Regenerating
 
 ```sh
 git clone https://github.com/ProtonMail/WebClients /tmp/wc   # at WEBCLIENTS_COMMIT
 python3 tools/inventory/sweep_web_client.py /tmp/wc > docs/inventory/web-sweep.txt
 python3 tools/inventory/split_web_sweep.py docs/inventory/web-sweep.txt
+for a in calendar account; do
+  python3 tools/inventory/sweep_web_client.py /tmp/wc --app $a > docs/inventory/web-$a-sweep.txt
+  python3 tools/inventory/split_web_sweep.py --app $a docs/inventory/web-$a-sweep.txt
+done
 make coverage
 ```
 

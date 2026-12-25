@@ -2,6 +2,8 @@
 """Split the web client sweep into routes a self-hosted Drive must answer and the rest.
 
 Usage: split_web_sweep.py docs/inventory/web-sweep.txt
+       split_web_sweep.py --app calendar docs/inventory/web-calendar-sweep.txt
+       split_web_sweep.py --app account docs/inventory/web-account-sweep.txt
 
 Reads the output of sweep_web_client.py and rewrites:
   docs/inventory/web-shared-api.txt   routes counted for the Web client by `make coverage`
@@ -44,6 +46,31 @@ OUT = [
     (r"^/data:|^/sw/", "Not an API request (a data: URL or the service-worker stream)"),
 ]
 
+# Extra rules for the Account app's sweep (--app account): pages and flows it carries code
+# for that this server's answers or the web build's patches keep out of reach (see web-gaps.md,
+# "The Account and Calendar apps").
+ACCOUNT_OUT = [
+    (r"^/(pass|vpn|partner)/|^/account/organization/events/(export/)?(pass|vpn)", "Pass, VPN and partner programmes"),
+    (r"subsidiaries", "Subsidiary organizations (managed service providers)"),
+    (r"^/account/retention/", "Data retention rules (needs Proton's retention flag and plan)"),
+    (r"^/account/v1/breaches/", "Dark-web breach alerts (hidden)"),
+    (r"^/account/v1/service-accounts/", "Service accounts (needs Proton's flag and entitlement)"),
+    (r"^/account/v1/session-verifications/\{[^}]*\}/status|^/auth/v4/sessions/external/", "Sign-in approval and session limits (the server never asks for them)"),
+    (r"^/auth/v4/organizations/loginlink/|^/core/v4/invites/check|^/core/v4/org-provisioning/|^/core/v4/trials/|^/account/v1/born-private/", "Proton's own sign-up, referral, sales and joining links"),
+    (r"^/auth/v4/recovery/devices|^/core/v4/members/\{[^}]*\}/recovery/devices/reset", "Recovery devices (only after a password reset by email)"),
+    (r"^/core/v4/reset$|^/core/v4/reset/\{[^}]*\}/|^/core/v4/keys/reset$|^/core/v4/verify/reauth/", "Password reset by email or text message: not offered (docs/system-map.md, Gaps); forgot password offers the recovery phrase"),
+    (r"^/auth/v4/zendesk/|^/core/v4/reports/bug/\{", "Proton's support desk"),
+    (r"^/contacts/v4/contacts/emails/\{", "Contacts v6 event loop (the server reports no contact changes there)"),
+    (r"^/core/v4/addresses$|^/core/v4/addresses/\{[^}]*\}/(delete|enable|disable|rename|type|encryption)", "Address management (every address here is the account's original address)"),
+    (r"^/core/v4/keys/group|^/core/v4/keys/private/upgrade", "Group keys and legacy key upgrades (no groups; every key is version 3)"),
+    (r"^/core/v4/labels/(by-ids|order)", "Mail labels and folders"),
+    (r"^/core/v4/members/\{[^}]*\}/saml|^/core/v4/saml/(configs/\{|edugain|setup)", "Proton's SAML setup pages (replaced by the server's own single sign-on page, web/scripts/org-sso.mjs)"),
+    (r"^/core/v4/organizations/settings/highsecurity", "Proton Sentinel (hidden)"),
+    (r"^/core/v4/settings/(news/external|phone|product-disabled)|^/core/v4/verify/(phone|validate)|^/core/v4/users/disable/", "Newsletters, text messages, Wallet and links from Proton's own emails"),
+    (r"^/oauth/", "Third-party OAuth clients and partners"),
+    (r"^/payments/v5/transactions", "Billing: transactions"),
+]
+
 # Routes that match a rule above but that the real client calls while starting up
 # (seen in the live run against the e2e rig), so they must be answered.
 STARTUP = {
@@ -67,9 +94,24 @@ def lines(path):
 
 
 def main():
-    sweep = [LITERAL.get(r, r) for r in lines(sys.argv[1])]
-    known = {norm(r) for f in ("docs/inventory/web-drive-api.txt", "docs/inventory/web-account-api.txt",
-                                "docs/inventory/web-organizations-api.txt") for r in lines(f)}
+    args = sys.argv[1:]
+    app = "drive"
+    if args[0] == "--app":
+        app, args = args[1], args[2:]
+    sweep = [LITERAL.get(r, r) for r in lines(args[0])]
+    lists = ["docs/inventory/web-drive-api.txt", "docs/inventory/web-account-api.txt",
+             "docs/inventory/web-organizations-api.txt"]
+    rules = OUT
+    if app == "calendar":
+        # The Calendar app's own routes are in scope; already listed ones are in web-calendar-api.txt.
+        lists = ["docs/inventory/web-calendar-api.txt"]
+        rules = [(rx, w) for rx, w in OUT if rx != r"^/calendar/"] + ACCOUNT_OUT
+    elif app == "account":
+        lists += ["docs/inventory/web-shared-api.txt"]
+        rules = OUT + ACCOUNT_OUT
+    if app != "drive":
+        return split_app(app, sweep, lists, rules)
+    known = {norm(r) for f in lists for r in lines(f)}
     keep, out = [], defaultdict(list)
     for r in sweep:
         path = r.split(" ", 1)[1]
@@ -105,6 +147,42 @@ def main():
             for r in sorted(out[why], key=lambda r: (r.split(' ', 1)[1], r)):
                 f.write(f"- `{r}`\n")
     print(f"web-shared-api.txt: {len(keep)} routes; out of scope: {sum(len(v) for v in out.values())}")
+
+
+def split_app(app, sweep, lists, rules):
+    """The Calendar or Account app's sweep: web-<app>-shared-api.txt and web-<app>-out-of-scope.md."""
+    known = {norm(r) for f in lists for r in lines(f)}
+    keep, out = [], defaultdict(list)
+    for r in sweep:
+        if norm(r) in known:
+            continue
+        why = next((w for rx, w in rules if re.search(rx, r.split(" ", 1)[1])), None)
+        if why:
+            out[why].append(r)
+        else:
+            keep.append(r)
+    name = {"calendar": "Calendar", "account": "Account"}[app]
+    with open(f"docs/inventory/web-{app}-shared-api.txt", "w", encoding="utf-8") as f:
+        f.write(
+            f"# Routes the {name} web app can call that no other web list has, found by\n"
+            f"# tools/inventory/sweep_web_client.py --app {app} following imports from the app's\n"
+            "# webpack entry points through Proton's shared packages. Generated by\n"
+            f"# tools/inventory/split_web_sweep.py --app {app}; see web-gaps.md. Out-of-scope\n"
+            f"# routes are in web-{app}-out-of-scope.md.\n")
+        for r in sorted(keep, key=lambda r: (r.split(" ", 1)[1], r)):
+            f.write(r + "\n")
+    with open(f"docs/inventory/web-{app}-out-of-scope.md", "w", encoding="utf-8") as f:
+        f.write(f"# {name} web routes left out of the coverage count\n\n"
+                f"Generated by `tools/inventory/split_web_sweep.py --app {app}`. Do not edit by hand.\n\n"
+                f"The {name} web app's code can reach these routes, but they belong to other Proton products, "
+                "to hosted-only services, or to pages and flows that this server's answers or the web build's "
+                "patches keep out of reach, so they are not counted in `coverage.md`.\n\n"
+                f"{sum(len(v) for v in out.values())} routes in {len(out)} groups.\n")
+        for why in sorted(out):
+            f.write(f"\n## {why}\n\n")
+            for r in sorted(out[why], key=lambda r: (r.split(' ', 1)[1], r)):
+                f.write(f"- `{r}`\n")
+    print(f"web-{app}-shared-api.txt: {len(keep)} routes; out of scope: {sum(len(v) for v in out.values())}")
 
 
 main()
