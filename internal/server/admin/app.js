@@ -77,6 +77,7 @@ const AR = {
   "Then enter the code the app shows": "ثم أدخل الرمز الذي يعرضه التطبيق",
   "Finish": "إنهاء",
   "Server operator": "مشغّل الخادم",
+  "View the log": "عرض السجل",
   "You run this server for every organization. Their files stay end-to-end encrypted: this console holds no key that opens them. What you do here is kept in the operator log.": "تشغّل هذا الخادم لكل المنظمات. تبقى ملفاتها مشفّرة من طرف إلى طرف: لا تملك هذه اللوحة أي مفتاح يفتحها. ما تفعله هنا يُحفظ في سجل المشغّلين.",
   "Server": "الخادم",
   "Operations": "التشغيل",
