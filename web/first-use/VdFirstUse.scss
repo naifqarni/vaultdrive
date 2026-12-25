@@ -120,7 +120,7 @@
 		grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
 		align-items: center;
 		gap: var(--s-4, 16px);
-		background: var(--tint, #f3f8f7);
+		background: var(--sunken, #f1f5f4);
 		border-radius: 14px;
 	}
 
@@ -213,7 +213,7 @@
 		margin-block-start: var(--s-5, 20px);
 		padding: var(--s-3, 12px) var(--s-4, 16px);
 		border-radius: 12px;
-		background: var(--hover, #f4f7f7);
+		background: var(--sunken, #f1f5f4);
 		font: 400 var(--t-body, 14px/20px) var(--font-sans, inherit);
 		color: var(--text, #18201f);
 
@@ -255,7 +255,7 @@
 		font: 500 var(--t-body, 14px/20px) var(--font-sans, inherit);
 
 		&:hover {
-			background: var(--hover, #f4f7f7);
+			background: var(--signal-soft, #e7f3f1);
 			color: var(--signal-text, #0d6560);
 			text-decoration: none;
 		}
@@ -309,7 +309,7 @@
 		gap: var(--s-3, 12px) var(--s-4, 16px);
 		margin-block-start: var(--s-5, 20px);
 		padding: var(--s-4, 16px) var(--s-5, 20px);
-		background: var(--tint, #f3f8f7);
+		background: var(--signal-soft, #e7f3f1);
 		border-radius: 14px;
 
 		> div {
