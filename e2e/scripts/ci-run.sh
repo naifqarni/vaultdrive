@@ -140,7 +140,10 @@ scenario() {
     help-shots)
         # The help pages' screenshots (.github/workflows/help-shots.yml, HELP_SHOTS=1): alice
         # owns the organization, bob and carol are in it, dave runs the one it links with.
+        # With the public URL, the links the server gives (block uploads, the single sign-on
+        # redirect) name the client's port, not the server's.
         users="alice bob carol dave"; org=1
+        server_args+=(-public-url http://drive.vaultdrive.localhost:4173)
         spec_env+=(E2E_SHARE_MEMBER=bob E2E_SHARE_OTHER=carol E2E_OUTSIDER=dave) ;;
     esac
 }

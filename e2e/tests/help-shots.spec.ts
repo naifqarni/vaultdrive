@@ -273,7 +273,8 @@ const explain = async (what: string, lines: string[]) => {
         }
         out.push(`--- page ${p.url()}`, ...(trouble.get(p) ?? []).map((t) => `  ${t}`));
         const dialog = p.getByRole('dialog').filter({ visible: true }).last();
-        const root = (await dialog.count().catch(() => 0)) ? dialog : p.locator('main, body').first();
+        const main = p.locator('#main-content, main').first();
+        const root = (await dialog.count().catch(() => 0)) ? dialog : (await main.count().catch(() => 0)) ? main : p.locator('body');
         const tree = await root.ariaSnapshot({ timeout: 5_000 }).catch(() => '(no snapshot)');
         out.push(...tree.split('\n').slice(0, 70));
     }
@@ -399,6 +400,7 @@ const openUsers = async (page: Page) => {
 
 /** The organization: an administrator, its watermark, a linked organization. Once per server. */
 const setUpOrganization = async (browser: Browser, page: Page) => {
+    const others: BrowserContext[] = [];
     await guard(page, 'setup: Lina is an administrator', async () => {
         await openUsers(page);
         await openUserActions(page, email(heirName));
@@ -407,6 +409,11 @@ const setUpOrganization = async (browser: Browser, page: Page) => {
         await expect(dialog.locator('#admin-toggle')).toBeAttached({ timeout: 30_000 });
         if (!(await dialog.locator('#admin-toggle').isChecked())) {
             await dialog.locator('label[for=admin-toggle]').first().click();
+            // "Change role": are you sure you want to give administrative privileges to this user?
+            const confirm = page.getByRole('dialog').getByRole('button', { name: 'Make admin', exact: true });
+            if (await confirm.waitFor({ timeout: 10_000 }).then(() => true, () => false)) {
+                await confirm.click();
+            }
             await reauth(page);
             await expect(dialog.locator('#admin-toggle')).toBeChecked({ timeout: 30_000 });
         }
@@ -437,25 +444,30 @@ const setUpOrganization = async (browser: Browser, page: Page) => {
         const code = ((await page.getByTestId('outside-sharing-code').textContent()) || '').trim();
         expect(code).toMatch(/^vdlink-/);
         const other = await newPage(browser);
-        try {
+        others.push(other.context);
+        {
             await signIn(other.page, outsiderName);
+            // His organization's key is made on its Users page first, as for alice (handleOrgSetup).
+            await other.page.goto(`${accountURL}/u/0/drive/users-addresses`);
+            await expect(userRow(other.page, email(outsiderName)).first()).toBeVisible({ timeout: 90_000 });
             await other.page.goto(`${accountURL}/u/0/drive/outside-sharing`);
             await expect(other.page.getByTestId('outside-sharing-accept-code')).toBeVisible({ timeout: 60_000 });
             await other.page.getByTestId('outside-sharing-accept-code').fill(code);
             await other.page.getByRole('button', { name: 'Link', exact: true }).click();
             await expect(other.page.getByText('Organizations linked')).toBeVisible({ timeout: 30_000 });
-        } finally {
-            await other.context.close();
         }
     });
+    for (const c of others.splice(0)) {
+        await c.close();
+    }
 
     // A shared drive whose holder (bob) is suspended, with an editor (carol) to take it over.
+    const holder = await newPage(browser);
+    const heir = await newPage(browser);
     await guard(page, 'setup: a shared drive that needs a new manager', async () => {
         const name = demo[langs[0]].sharedDrive;
         sql('UPDATE org_members SET role=2 WHERE user_id=(SELECT id FROM users WHERE name=?)', memberName);
-        const holder = await newPage(browser);
-        const heir = await newPage(browser);
-        try {
+        {
             await signIn(holder.page, memberName);
             await openDrive(holder.page);
             await holder.page.goto(`${driveURL}/shared-drives`);
@@ -474,13 +486,13 @@ const setUpOrganization = async (browser: Browser, page: Page) => {
             await expect(input).toBeVisible({ timeout: 30_000 });
             await input.fill(email(heirName));
             await input.press('Enter');
-            const roleButton = dialog.getByRole('button', { name: /^can (view|edit)$/ }).first();
-            if (!(await roleButton.textContent())?.includes('edit')) {
+            const roleButton = dialog.getByRole('button', { name: /^can (view|edit)$/i }).first();
+            if (!(await roleButton.textContent())?.toLowerCase().includes('edit')) {
                 await roleButton.click();
                 await holder.page.getByRole('button', { name: /^Editor/ }).click();
             }
             await dialog.getByRole('button', { name: 'Share', exact: true }).click();
-            await expect(dialog.getByTestId('share-members').filter({ hasText: email(heirName) })).toContainText('can edit', { timeout: 60_000 });
+            await expect(dialog.getByTestId('share-members').filter({ hasText: email(heirName) })).toContainText(/can edit/i, { timeout: 60_000 });
 
             await signIn(heir.page, heirName);
             await openDrive(heir.page, '/shared-with-me');
@@ -491,12 +503,11 @@ const setUpOrganization = async (browser: Browser, page: Page) => {
                 await accept.click();
                 await expect(accept).toBeHidden({ timeout: 30_000 });
             }
-        } finally {
-            await holder.context.close();
-            await heir.context.close();
         }
         sql('UPDATE users SET suspended=1 WHERE name=?', memberName);
     });
+    await holder.context.close();
+    await heir.context.close();
 
     // Calendar sets up its first calendar on the first visit; its welcome dialogs go here.
     await guard(page, 'setup: Calendar', async () => {
@@ -560,13 +571,13 @@ const setUpFiles = async (page: Page, lang: Lang) => {
         if (!(await member.count())) {
             await input.fill(email(heirName));
             await input.press('Enter');
-            const roleButton = dialog.getByRole('button', { name: /^can (view|edit)$/ }).first();
-            if (!(await roleButton.textContent())?.includes('view')) {
+            const roleButton = dialog.getByRole('button', { name: /^can (view|edit)$/i }).first();
+            if (!(await roleButton.textContent())?.toLowerCase().includes('view')) {
                 await roleButton.click();
                 await page.getByRole('button', { name: /^Viewer/ }).click();
             }
             await dialog.getByRole('button', { name: 'Share', exact: true }).click();
-            await expect(member).toContainText('can view', { timeout: 60_000 });
+            await expect(member).toContainText(/can view/i, { timeout: 60_000 });
         }
         await page.keyboard.press('Escape');
     });
