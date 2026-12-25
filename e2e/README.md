@@ -350,6 +350,21 @@ from the build's own `ar_SA.json`. `results/arabic.md` lists interface text stil
 Chromium names a download "download" when the system has no UTF-8 locale, so the spec sets
 `LC_ALL=C.UTF-8` for the browser if needed.
 
+`tests/accessibility.spec.ts` checks WCAG 2.2 AA (the base of the Saudi DGA web accessibility
+rules) in English and in Arabic. axe-core (`@axe-core/playwright`) scans sign-in and sign-up,
+the file list, an upload in progress, the share dialog, a public link logged out (and its
+password prompt), the Account settings pages (password and two-factor, recovery, organization
+users), Calendar's week view and event editor, and the Docs home. A keyboard-only journey (no
+mouse) signs in, uses the skip link and the sidebar, makes a folder, uploads, renames from the
+row's menu, makes and copies a public link and closes the dialog with Escape, with focus visible,
+never trapped and back where it was. It also checks what a screen reader gets: landmarks, named
+buttons, rows announced with name and type, upload progress in a live region, named modal
+dialogs, `lang` and `dir`. It fails on serious or critical WCAG violations that
+`tests/fixtures/accessibility-baseline.json` does not list for the page; color contrast is only
+reported (the design is changing). `results/accessibility.md` lists every violation,
+`results/accessibility-keyboard.md` the journey, `results/accessibility-baseline.json` what the
+baseline would be now.
+
 ## Report
 
 `results/flows.json` and `results/flows.md` are written after every run:

@@ -1,0 +1,23 @@
+{
+  "notes": {
+    "about": "Known accessibility failures that tests/accessibility.spec.ts does not fail on. pages: axe rules (serious or critical, WCAG) each page is known to break. known: screen reader checks known to fail (the start of their message). Remove an entry once it is fixed (results/accessibility.md lists entries no longer found); add one only with a reason here.",
+    "list": "Account settings: the sidebar's navigation list nests a <ul> directly in a <ul> (Proton's Sidebar).",
+    "label-content-name-mismatch (account-recovery)": "The recovery score shield is named 'View recovery setup details' while it shows a score (Proton's RecoveryScoreBanner).",
+    "label-content-name-mismatch (calendar)": "Mini calendar days are named 'Sunday, November 29th, 2026' while they show '29' (Proton Calendar).",
+    "scrollable-region-focusable": "Calendar's week grid scrolls but cannot take keyboard focus (tabindex=-1).",
+    "target-size": "Calendar in Arabic: the app version link at the bottom of the sidebar is smaller than 24px.",
+    "event editor: the dialog has no accessible name": "Calendar's event editor has no title: its title is the 'Add title' field.",
+    "keyboard: focus is lost to the page after renaming": "Rename is opened from a menu item that is gone when the dialog closes, so focus falls back to the page."
+  },
+  "pages": {
+    "account-password-2fa": ["list"],
+    "account-recovery": ["label-content-name-mismatch", "list"],
+    "account-org-users": ["list"],
+    "calendar-week": ["label-content-name-mismatch", "scrollable-region-focusable", "target-size"],
+    "calendar-event-editor": ["label-content-name-mismatch", "target-size"]
+  },
+  "known": [
+    "event editor: the dialog has no accessible name",
+    "keyboard: focus is lost to the page after renaming"
+  ]
+}

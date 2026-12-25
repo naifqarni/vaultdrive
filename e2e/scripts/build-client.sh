@@ -84,6 +84,8 @@ node "$here/../web/scripts/account-settings.mjs" "$src"
 node "$here/../web/scripts/layout-fixes.mjs" "$src"
 # A dialog opened again while it is still closing stays open (web/scripts/modal-reopen.mjs).
 node "$here/../web/scripts/modal-reopen.mjs" "$src"
+# Accessibility fixes: a live upload status, no popup on focus (web/scripts/a11y.mjs).
+node "$here/../web/scripts/a11y.mjs" "$src"
 node "$here/../web/scripts/files-look.mjs" "$src"
 # One app switcher for every app, and Contacts as an app of its own (web/scripts/app-switcher.mjs).
 node "$here/../web/scripts/app-switcher.mjs" "$src"
