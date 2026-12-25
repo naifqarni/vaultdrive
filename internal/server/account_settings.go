@@ -82,13 +82,37 @@ func (s *Server) loadSettings(userID string) (J, error) {
 	if err != nil {
 		return nil, err
 	}
-	// No password reset by email or text message: a stored Reset of 1 from
-	// an older version is reported as 0, so the clients don't count the
-	// recovery email as a way back into the account (updateEmailReset).
-	for _, k := range []string{"Email", "Phone"} {
-		if m, ok := out[k].(map[string]any); ok {
-			m["Reset"] = 0
+	// No password reset by text message, nor by email on a server that
+	// cannot send it (account_reset_email.go): a stored Reset of 1 is then
+	// reported as 0, so the clients don't count the recovery address as a
+	// way back into the account (updateEmailReset).
+	// VDResetAvailable (our own field) tells the web app whether to offer the
+	// "Allow recovery by email" switch at all (web/scripts/minimal.mjs).
+	emailReset := s.emailResetEnabled()
+	if emailReset {
+		why, err := s.resetBlockedReason(s.st.DB, userID)
+		if err != nil {
+			return nil, err
 		}
+		emailReset = why == ""
+	}
+	optedIn := saved[emailResetOptInKey] == true
+	for _, k := range []string{"Email", "Phone"} {
+		m, ok := out[k].(map[string]any)
+		if !ok {
+			continue
+		}
+		if k == "Email" {
+			// An account that opted in and can't be reset any more (it now
+			// administers an organization, say) still sees the switch, to
+			// turn it off; turning it on is refused.
+			stored, _ := m["Reset"].(float64)
+			m["VDResetAvailable"] = emailReset || (optedIn && stored == 1)
+			if emailReset && optedIn {
+				continue
+			}
+		}
+		m["Reset"] = 0
 	}
 	out["2FA"] = tf
 	if e, ok := tf["Enabled"].(int); ok {
@@ -291,21 +315,35 @@ func (s *Server) updateEmailFlag(field string) handler {
 	}
 }
 
-// updateEmailReset is "Allow recovery by email". The server has no password
-// reset by email (recoveryMethods offers the recovery phrase only), so it
-// can only be turned off.
+// updateEmailReset is "Allow recovery by email" (account_reset_email.go).
+// Turning it on makes the recovery mailbox a way into the account, so it
+// needs the password and second factor; turning it off needs nothing.
 func (s *Server) updateEmailReset(c *ctx) (J, error) {
-	var req J
+	var req struct {
+		srpProof
+		Reset *int
+	}
 	if err := c.body(&req); err != nil {
 		return nil, err
 	}
-	switch req["Reset"] {
-	case float64(0):
-	case float64(1):
-		return nil, errf(http.StatusUnprocessableEntity, codeNotAllowed,
-			"This server cannot reset a password by email. Use your recovery phrase instead.")
-	default:
+	if req.Reset == nil || (*req.Reset != 0 && *req.Reset != 1) {
 		return nil, errBadInput
+	}
+	proof := ""
+	if *req.Reset == 1 {
+		if !s.emailResetEnabled() {
+			return nil, errf(http.StatusUnprocessableEntity, codeNotAllowed,
+				"This server cannot reset a password by email. Use your recovery phrase instead.")
+		}
+		if addr, err := s.resetBlockedReason(c.db(), c.userID); err != nil {
+			return nil, err
+		} else if addr != "" {
+			return nil, errf(http.StatusUnprocessableEntity, codeNotAllowed, addr)
+		}
+		var err error
+		if proof, err = s.requirePassword(c, req.srpProof); err != nil {
+			return nil, err
+		}
 	}
 	cur, err := s.loadSettings(c.userID)
 	if err != nil {
@@ -315,8 +353,19 @@ func (s *Server) updateEmailReset(c *ctx) (J, error) {
 	if email == nil {
 		email = J{}
 	}
-	email["Reset"] = 0
-	return s.saveSetting(c.userID, "Email", email)
+	email["Reset"] = *req.Reset
+	// Turning it off, or on again, voids any code sent before.
+	if _, err := c.db().Exec(`DELETE FROM password_reset_codes WHERE user_id=?`, c.userID); err != nil {
+		return nil, err
+	}
+	if _, err := s.saveSetting(c.userID, emailResetOptInKey, *req.Reset == 1); err != nil {
+		return nil, err
+	}
+	res, err := s.saveSetting(c.userID, "Email", email)
+	if res != nil && proof != "" {
+		res["ServerProof"] = proof
+	}
+	return res, err
 }
 
 // updateUsername gives an account that signed up with an external email

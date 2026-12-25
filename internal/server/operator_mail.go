@@ -21,7 +21,7 @@ import (
 // mailSecretSubject are kinds whose subject carries a short-lived code:
 // the panel shows them without it, and they are not kept to be sent again
 // (the code has expired long before the operator could).
-var mailSecretSubject = map[string]bool{mailSignupCode: true, mailLinkCode: true}
+var mailSecretSubject = map[string]bool{mailSignupCode: true, mailLinkCode: true, mailPasswordResetCode: true}
 
 // mailItemSubject are kinds whose subject names a user's item as the
 // client revealed it for that email: a file's or calendar's name, an

@@ -248,6 +248,7 @@ GET /core/v4/organizations/sso
 GET /core/v4/organizations/storage-tiers
 GET /core/v4/pushes/active
 GET /core/v4/referrals/info
+GET /core/v4/reset/{username}/{token}
 GET /core/v4/saml/configs
 GET /core/v4/saml/sp/info
 GET /core/v4/settings
@@ -465,6 +466,7 @@ POST /core/v4/keys
 POST /core/v4/keys/address
 POST /core/v4/keys/address/{keyID}/delete
 POST /core/v4/keys/migrate
+POST /core/v4/keys/reset
 POST /core/v4/keys/setup
 POST /core/v4/keys/signedkeylists
 POST /core/v4/keys/user
@@ -494,6 +496,7 @@ POST /core/v4/organizations/storage-tiers
 POST /core/v4/reports/bug
 POST /core/v4/reports/sentry/api/{projectID}/envelope
 POST /core/v4/reports/tls
+POST /core/v4/reset
 POST /core/v4/reset/username
 POST /core/v4/settings/2fa/register
 POST /core/v4/settings/2fa/totp

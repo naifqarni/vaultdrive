@@ -103,7 +103,7 @@ func firstKeyOfProfile(q querier, userID, addressID, profile string) (bool, erro
 	var rows *sql.Rows
 	var err error
 	if addressID == "" {
-		rows, err = q.Query(`SELECT private_key FROM user_keys WHERE user_id=? AND key_version=6`, userID)
+		rows, err = q.Query(`SELECT private_key FROM user_keys WHERE user_id=? AND key_version=6 AND active=1`, userID)
 	} else {
 		rows, err = q.Query(`SELECT private_key FROM address_keys WHERE address_id=? AND key_version=6`, addressID)
 	}

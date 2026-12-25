@@ -18,6 +18,19 @@ manual step).
 
 ### Added
 
+- Password reset by email, off until the operator sets
+  `VAULTDRIVE_EMAIL_PASSWORD_RESET=true` (needs mail). A person turns on
+  "Allow recovery by email" (with their password and second factor), then
+  "Forgot password" sends an 8-digit code to their verified recovery email
+  (15 minutes, 5 tries, void once the address or password changes). The reset
+  gives the account back but not the old files: the old keys are kept,
+  locked, and Drive starts a new volume. Unlocking them comes in a later
+  release, so the recovery phrase stays the better way back. Unlike Proton,
+  the second factor stays on. Every other session is signed out and the
+  recovery email is told. Accounts that sign in through single sign-on, that
+  an organization manages, or that administer an organization can't use it.
+  Every username gets the same answer, without a masked address, so the page
+  doesn't tell who has an account.
 - Drive's phone layout (FSS v7): on screens up to 680px wide Drive has one
   top bar (menu, the section's title, the app switcher, the account) with the
   search under it, bottom tabs for Files, Recent, Shared and Photos, and a

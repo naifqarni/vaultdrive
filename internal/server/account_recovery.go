@@ -29,8 +29,8 @@ import (
 // user key; it encrypts the keys to it on the device, and the server only
 // keeps the secret and signature to hand them back.
 //
-// Email and SMS resets need a mail or SMS service, which a self-hosted
-// server does not have, so only the phrase is offered as a reset method.
+// Email reset needs the server to send mail (account_reset_email.go). SMS
+// reset needs a text message service, which this server does not have.
 
 const (
 	mnemonicDisabled = 0
@@ -59,6 +59,7 @@ func (s *Server) accountRecoveryRoutes() {
 	s.handle("POST /core/v4/settings/recovery/secret", true, s.setRecoverySecret)
 	s.handle("DELETE /core/v4/settings/recovery/secret", true, s.deleteRecoverySecrets)
 	s.sessionRecoveryRoutes()
+	s.passwordResetRoutes()
 }
 
 func (s *Server) mnemonicStatus(userID string) (int, error) {
@@ -336,13 +337,13 @@ func lockedReactivate(status int) bool {
 // checkAllUserKeys checks that keys names every user key exactly once.
 func checkAllUserKeys(tx *sql.Tx, userID string, keys []userKeyInput) error {
 	var n int
-	if err := tx.QueryRow(`SELECT COUNT(*) FROM user_keys WHERE user_id=?`, userID).Scan(&n); err != nil {
+	if err := tx.QueryRow(`SELECT COUNT(*) FROM user_keys WHERE user_id=? AND active=1`, userID).Scan(&n); err != nil {
 		return err
 	}
 	seen := map[string]bool{}
 	for _, k := range keys {
 		var owner string
-		err := tx.QueryRow(`SELECT user_id FROM user_keys WHERE id=?`, k.ID).Scan(&owner)
+		err := tx.QueryRow(`SELECT user_id FROM user_keys WHERE id=? AND active=1`, k.ID).Scan(&owner)
 		if errors.Is(err, sql.ErrNoRows) || (err == nil && owner != userID) || seen[k.ID] {
 			return errf(http.StatusUnprocessableEntity, codeNotExists, "Unknown key "+k.ID)
 		}
@@ -531,7 +532,7 @@ func (s *Server) resetPassword(c *ctx, keys []userKeyInput, keySalt string, auth
 			// (as replaceUserKeys): a reset must not be a way past the
 			// checks new keys get, such as the crypto profile.
 			var stored string
-			if err := tx.QueryRow(`SELECT private_key FROM user_keys WHERE id=? AND user_id=?`, k.ID, c.userID).Scan(&stored); err != nil {
+			if err := tx.QueryRow(`SELECT private_key FROM user_keys WHERE id=? AND user_id=? AND active=1`, k.ID, c.userID).Scan(&stored); err != nil {
 				return err
 			}
 			if err := sameKey(k.PrivateKey, stored); err != nil {
@@ -555,6 +556,9 @@ func (s *Server) resetPassword(c *ctx, keys []userKeyInput, keySalt string, auth
 
 func (s *Server) recoveryMethods(c *ctx) (J, error) {
 	name := c.r.URL.Query().Get("Username")
+	if s.emailResetEnabled() {
+		return s.recoveryMethodsWithEmail(name)
+	}
 	none := errf(http.StatusUnprocessableEntity, codeNoResetMethods, "This account has no recovery method that works on this server")
 	userID, _, _, err := s.lookupLogin(name)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -589,7 +593,7 @@ func (s *Server) setRecoverySecret(c *ctx) (J, error) {
 		return nil, errf(http.StatusUnprocessableEntity, codeInvalidValue, "Invalid recovery secret")
 	}
 	var keyID, armored string
-	if err := c.db().QueryRow(`SELECT id, private_key FROM user_keys WHERE user_id=? AND is_primary=1`, c.userID).Scan(&keyID, &armored); err != nil {
+	if err := c.db().QueryRow(`SELECT id, private_key FROM user_keys WHERE user_id=? AND is_primary=1 AND active=1`, c.userID).Scan(&keyID, &armored); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil, errf(http.StatusUnprocessableEntity, codeNotExists, "The account has no keys")
 		}

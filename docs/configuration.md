@@ -121,6 +121,7 @@ email invitations and sign-up email codes are unavailable. Check the settings wi
 | `VAULTDRIVE_SMTP_REPLY_TO` | | | Where replies to the server's emails go, such as `IT help desk <help@example.com>`. Without it replies go to the From address. |
 | `VAULTDRIVE_MAIL_LANGUAGE` | | `en` | `en` or `ar`: the language of emails to people whose own choice is not known. Someone with an account gets emails in the language they chose in the Account app; someone without one, in the language of whoever shared with or invited them, when that person chose one. Arabic emails are laid out right to left. |
 | `VAULTDRIVE_BRAND_NAME` | | `FSS` | Product name used in emails. |
+| `VAULTDRIVE_EMAIL_PASSWORD_RESET` | `-email-password-reset` | `false` | *bool.* Offer password reset by email (needs mail). A person who turns on "Allow recovery by email" (with their password and second factor) can then reset a forgotten password with a code sent to their verified recovery email. The reset gets them back in, but their files from before stay locked and can't be opened yet; the recovery phrase keeps them. Never offered to accounts that sign in through single sign-on, that an organization manages, or that administer an organization. The second factor stays on. |
 
 Every email carries a `Message-ID` on the From address's domain, `Auto-Submitted: auto-generated`
 (so out-of-office replies are not sent back), and is quoted-printable, so any relay takes it.

@@ -150,7 +150,7 @@ func (c *ctx) photoVolume() (string, error) {
 func (s *Server) userPhotoVolume(q querier, userID string) (string, error) {
 	var id string
 	err := q.QueryRow(`SELECT p.volume_id FROM photo_volumes p JOIN volumes v ON v.id=p.volume_id
-		WHERE p.user_id=? AND v.state=1 ORDER BY v.created LIMIT 1`, userID).Scan(&id)
+		WHERE p.user_id=? AND v.state=1 AND v.locked=0 ORDER BY v.created LIMIT 1`, userID).Scan(&id)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", errf(http.StatusUnprocessableEntity, codeNotExists, "Photo volume does not exist")
 	}
@@ -796,7 +796,7 @@ func (s *Server) createPhotoVolume(c *ctx) (J, error) {
 	volumeID, shareID, linkID, now := store.NewID(), store.NewID(), store.NewID(), store.Now()
 	err = s.st.TxContext(c.Context(), func(tx *sql.Tx) error {
 		var n int
-		if err := tx.QueryRow(`SELECT COUNT(*) FROM photo_volumes p JOIN volumes v ON v.id=p.volume_id WHERE p.user_id=? AND v.state=1`,
+		if err := tx.QueryRow(`SELECT COUNT(*) FROM photo_volumes p JOIN volumes v ON v.id=p.volume_id WHERE p.user_id=? AND v.state=1 AND v.locked=0`,
 			c.userID).Scan(&n); err != nil {
 			return err
 		}

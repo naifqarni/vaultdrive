@@ -69,6 +69,7 @@ var configKeys = map[string]bool{
 	"VAULTDRIVE_SMTP_USERNAME":                 true,
 	"VAULTDRIVE_SMTP_PASSWORD":                 true,
 	"VAULTDRIVE_SMTP_FROM":                     true,
+	"VAULTDRIVE_EMAIL_PASSWORD_RESET":          true,
 	"VAULTDRIVE_SMTP_REPLY_TO":                 true,
 	"VAULTDRIVE_MAIL_LANGUAGE":                 true,
 	"VAULTDRIVE_SMTP_SECURITY":                 true,
