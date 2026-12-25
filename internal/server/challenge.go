@@ -6,6 +6,8 @@ import (
 	"net/http"
 	"regexp"
 	"strings"
+
+	"golang.org/x/net/publicsuffix"
 )
 
 // The anti-abuse challenge frame (GET /challenge/v4/html and /challenge/v5/html).
@@ -124,7 +126,9 @@ var reHostPort = regexp.MustCompile(`^[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+(:[0-9]{1,5
 // or host when it is the configured address domain or an organization's
 // verified base domain. Any other host (vault.duckdns.org, example.com)
 // gets none: its first label is not ours, so its "siblings" (drive.duckdns.org,
-// drive.com) may well be someone else's.
+// drive.com) may well be someone else's; nor does an app host under a public
+// suffix (drive.duckdns.org, drive.co.uk), unless that suffix is the
+// configured domain or a verified organization's.
 func (s *Server) challengeFrameApps(host string) []string {
 	if !reHostPort.MatchString(host) {
 		return nil
@@ -135,11 +139,19 @@ func (s *Server) challengeFrameApps(host string) []string {
 		port = ":" + p
 	}
 	base := ""
-	if label, parent, _ := strings.Cut(name, "."); orgHostLabels[label] && (strings.Contains(parent, ".") || parent == "localhost") {
+	ours := func(b string) bool { // the configured domain, or a verified organization's
+		if d := hostName(s.cfg.Domain); d != "" && b == d {
+			return true
+		}
+		_, ob, ok := s.hostOrgBase(&http.Request{Host: b})
+		return ok && ob == b
+	}
+	if label, parent, _ := strings.Cut(name, "."); orgHostLabels[label] && (parent == "localhost" ||
+		strings.Contains(parent, ".") && (!isPublicSuffix(parent) || ours(parent))) {
+		// drive.duckdns.org or drive.co.uk: the parent is a public suffix,
+		// whose account. and calendar. anyone may register.
 		base = parent
-	} else if d := hostName(s.cfg.Domain); d != "" && name == d {
-		base = name
-	} else if _, b, ok := s.hostOrgBase(&http.Request{Host: name}); ok && b == name {
+	} else if ours(name) {
 		base = name
 	}
 	if base == "" {
@@ -150,4 +162,11 @@ func (s *Server) challengeFrameApps(host string) []string {
 		out = append(out, app+base+port)
 	}
 	return out
+}
+
+// isPublicSuffix reports whether name is a public suffix (com, co.uk,
+// duckdns.org): its subdomains belong to whoever registers them.
+func isPublicSuffix(name string) bool {
+	ps, _ := publicsuffix.PublicSuffix(strings.ToLower(strings.TrimSuffix(name, ".")))
+	return ps == strings.ToLower(strings.TrimSuffix(name, "."))
 }

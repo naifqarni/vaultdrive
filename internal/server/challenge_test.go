@@ -26,6 +26,13 @@ func TestChallengeFrameOnlyForTheApps(t *testing.T) {
 		"example.com":       "frame-ancestors 'self'",
 		"drive.com":         "frame-ancestors 'self'",
 		"bad host;x.com":    "frame-ancestors 'self'",
+		// An app host right under a public suffix: account.duckdns.org and
+		// calendar.co.uk are whoever registers them.
+		"drive.duckdns.org":     "frame-ancestors 'self'",
+		"drive-api.duckdns.org": "frame-ancestors 'self'",
+		"drive.co.uk":           "frame-ancestors 'self'",
+		"drive.github.io:8443":  "frame-ancestors 'self'",
+		"drive.vault.co.uk":     "frame-ancestors 'self' drive.vault.co.uk account.vault.co.uk calendar.vault.co.uk",
 	} {
 		for _, v := range []string{"v4", "v5"} {
 			req, _ := http.NewRequest("GET", c.base+"/api/challenge/"+v+"/html?Name=x", nil)
@@ -54,6 +61,24 @@ func TestChallengeFrameOnlyForTheApps(t *testing.T) {
 				t.Errorf("%s: the frame does not check its parent's origin", v)
 			}
 		}
+	}
+}
+
+// A server whose own domain is a public suffix's subdomain space, such as
+// one configured as duckdns.org, still frames its apps: the configured
+// domain is ours whatever the list says.
+func TestChallengeFramePublicSuffixConfigured(t *testing.T) {
+	c, _ := newServerCfg(t, server.Config{Domain: "duckdns.org"})
+	req, _ := http.NewRequest("GET", c.base+"/api/challenge/v4/html", nil)
+	req.Host = "drive.duckdns.org"
+	res, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	res.Body.Close()
+	want := "frame-ancestors 'self' drive.duckdns.org account.duckdns.org calendar.duckdns.org"
+	if got := res.Header.Get("Content-Security-Policy"); got != want {
+		t.Fatalf("CSP %q, want %q", got, want)
 	}
 }
 
