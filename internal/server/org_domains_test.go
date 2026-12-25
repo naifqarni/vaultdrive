@@ -78,11 +78,13 @@ func rawGet(t *testing.T, u string, header map[string]string) (int, string) {
 		}
 		req.Header.Set(k, v)
 	}
+	ssoBrowserSend(req, "")
 	res, err := noRedirect.Do(req)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer res.Body.Close()
+	ssoBrowserSaw(req, res)
 	b, _ := io.ReadAll(res.Body)
 	if loc := res.Header.Get("Location"); loc != "" {
 		return res.StatusCode, loc

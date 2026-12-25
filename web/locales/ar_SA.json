@@ -1253,6 +1253,9 @@
 "Next": [
 "التالي"
 ],
+"Set up organization": [
+"إعداد المؤسسة"
+],
 "Add a date": [
 "إضافة تاريخ"
 ],
@@ -6295,6 +6298,45 @@
 ],
 "you": [
 "أنت"
+],
+"Ask your server administrator to turn off two-factor authentication for your account, or recover your account another way.": [
+"اطلب من مسؤول الخادم إيقاف المصادقة الثنائية لحسابك، أو استرد حسابك بطريقة أخرى."
+],
+"Unfortunately there is no recovery method available for this account. If your organization manages your account, ask its administrator to reset your password.": [
+"للأسف لا تتوفر طريقة استرداد لهذا الحساب. إذا كانت مؤسستك تدير حسابك، فاطلب من مسؤولها إعادة تعيين كلمة مرورك."
+],
+"No computers yet": [
+"لا توجد أجهزة كمبيوتر بعد"
+],
+"Computers that sync their folders appear here.": [
+"تظهر هنا أجهزة الكمبيوتر التي تزامن مجلداتها."
+],
+"Upload photos and videos here.": [
+"ارفع الصور ومقاطع الفيديو هنا."
+],
+"Free up space, or ask your administrator for more.": [
+"أفرغ بعض المساحة، أو اطلب المزيد من المسؤول."
+],
+"The organization is not set up yet.": [
+"لم يتم إعداد المؤسسة بعد."
+],
+"The organization key lets administrators manage the keys of the users whose accounts the organization manages. This fingerprint can be used to verify that all administrators in your organization have the same key.": [
+"يتيح مفتاح المؤسسة للمسؤولين إدارة مفاتيح المستخدمين الذين تدير المؤسسة حساباتهم. يمكن استخدام هذه البصمة للتحقق من أن جميع المسؤولين في مؤسستك لديهم المفتاح نفسه."
+],
+"Add the people of your organization, give them storage, and manage their accounts.": [
+"أضف أفراد مؤسستك وامنحهم مساحة تخزين وأدِر حساباتهم."
+],
+"Your profile and changes to it will be visible to other people in your organization.": [
+"سيكون ملفك الشخصي والتغييرات عليه مرئية للأشخاص الآخرين في مؤسستك."
+],
+"They keep their own account but lose access to the organization and its shared files.": [
+"يحتفظ بحسابه الخاص لكنه يفقد الوصول إلى المؤسسة وملفاتها المشتركة."
+],
+"Enabling the data backup on this device will restore access to files, contacts, calendars, and any other encrypted data on your account after a password reset, simply by signing in on this device.": [
+"سيؤدي تفعيل النسخ الاحتياطي للبيانات على هذا الجهاز إلى استعادة الوصول إلى الملفات وجهات الاتصال والتقويمات وأي بيانات مشفرة أخرى في حسابك بعد إعادة تعيين كلمة المرور، بمجرد تسجيل الدخول على هذا الجهاز."
+],
+"Your recovery file will restore access to files, contacts, calendars, and any other encrypted data on your account after a password reset.": [
+"سيستعيد ملف الاسترداد الوصول إلى الملفات وجهات الاتصال والتقويمات وأي بيانات مشفرة أخرى في حسابك بعد إعادة تعيين كلمة المرور."
 ],
 "${ MEET_APP_NAME } video call": [
 "مكالمة فيديو ${ MEET_APP_NAME }"
@@ -11423,6 +11465,21 @@
 ],
 "macOS": [
 "macOS"
+],
+"Address encryption keys": [
+"مفاتيح تشفير العناوين"
+],
+"Addresses and keys": [
+"العناوين والمفاتيح"
+],
+"Organization profile": [
+"ملف المؤسسة"
+],
+"Set up your organization": [
+"إعداد مؤسستك"
+],
+"Password rules": [
+"قواعد كلمة المرور"
 ],
 "Add event location": [
 "إضافة موقع الحدث"
@@ -17300,6 +17357,39 @@
 ],
 "Encrypting": [
 "تشفير"
+],
+"Your old drive named a sign-in page on another site": [
+"صفحة تسجيل الدخول التي حددها التخزين القديم على موقع آخر"
+],
+"Your whole drive was shared: share folders one by one instead": [
+"كان التخزين بالكامل مشتركًا: شارك المجلدات واحدًا تلو الآخر بدلًا من ذلك"
+],
+"Already in your drive before the move: share it again by hand if you want": [
+"كان موجودًا في مساحتك قبل النقل: شاركه مرة أخرى يدويًا إن أردت"
+],
+"You chose not to share it again": [
+"اخترت عدم مشاركته مرة أخرى"
+],
+"Share these again?": [
+"هل تريد مشاركة هذه مرة أخرى؟"
+],
+"Your files are copied. In your old drive these were shared. Check the list: nothing is shared here until you say so.": [
+"تم نسخ ملفاتك. كانت هذه مشتركة في التخزين القديم. راجع القائمة: لن تتم مشاركة أي شيء هنا حتى توافق."
+],
+"a new public link, view only": [
+"رابط عام جديد، للعرض فقط"
+],
+"${ p.who } can edit": [
+"يمكن لـ ${ p.who } التعديل"
+],
+"${ p.who } can view": [
+"يمكن لـ ${ p.who } العرض"
+],
+"Share again": [
+"المشاركة مرة أخرى"
+],
+"Skip sharing": [
+"تخطي المشاركة"
 ]
 },
 "vd:OutsideSharing": {
@@ -18113,6 +18203,34 @@
 "أُنشئ هذا الملف في محرر المستندات السابق، الذي لم يعد متاحًا، لذا لا يمكن فتحه هنا. لا يزال الملف في Drive دون تغيير. تُنشأ المستندات وجداول البيانات والعروض التقديمية الجديدة أدناه."
 ]
 },
+"safety_review": {
+"You can save a data backup on this device. This will restore access to files, contacts, calendars, and any other encrypted data on your account after a password reset, simply by signing in on this device.": [
+"يمكنك حفظ نسخة احتياطية من البيانات على هذا الجهاز. سيستعيد ذلك الوصول إلى الملفات وجهات الاتصال والتقويمات وأي بيانات مشفرة أخرى في حسابك بعد إعادة تعيين كلمة المرور، بمجرد تسجيل الدخول على هذا الجهاز."
+],
+"This will restore access to files, contacts, calendars, and any other encrypted data on your account after a password reset.": [
+"سيستعيد ذلك الوصول إلى الملفات وجهات الاتصال والتقويمات وأي بيانات مشفرة أخرى في حسابك بعد إعادة تعيين كلمة المرور."
+]
+},
+"Recovery score": {
+"Your account has no recovery options set up. If you lose your password, you'll permanently lose access to your files, contacts, and calendars.": [
+"لم يتم إعداد أي خيارات استرداد لحسابك. إذا فقدت كلمة مرورك، فستفقد الوصول إلى ملفاتك وجهات اتصالك وتقويماتك نهائيًا."
+],
+"Your recovery setup is barely there. If you lose your password, you could permanently lose access to your files, contacts, and calendars.": [
+"إعداد الاسترداد لديك شبه معدوم. إذا فقدت كلمة مرورك، فقد تفقد الوصول إلى ملفاتك وجهات اتصالك وتقويماتك نهائيًا."
+],
+"You're still at high risk. If you forget your password, you could permanently lose your files, contacts, and calendars.": [
+"ما زلت معرضًا لخطر كبير. إذا نسيت كلمة مرورك، فقد تفقد ملفاتك وجهات اتصالك وتقويماتك نهائيًا."
+],
+"Your recovery setup is incomplete. A forgotten password could still mean losing access to your files, contacts, and calendars.": [
+"إعداد الاسترداد لديك غير مكتمل. قد يعني نسيان كلمة المرور فقدان الوصول إلى ملفاتك وجهات اتصالك وتقويماتك."
+],
+"Your account isn't fully protected. A forgotten password could still mean losing access to your files, contacts, and calendars.": [
+"حسابك غير محمي بالكامل. قد يعني نسيان كلمة المرور فقدان الوصول إلى ملفاتك وجهات اتصالك وتقويماتك."
+],
+"You're partly there, but not safe yet. A forgotten password could still mean losing your files, contacts, and calendars.": [
+"قطعت جزءًا من الطريق لكنك لست في أمان بعد. قد يعني نسيان كلمة المرور فقدان ملفاتك وجهات اتصالك وتقويماتك."
+]
+},
 "Action subline": {
 "Anyone with the link can view your calendar": [
 "يمكن لأي شخص لديه الرابط عرض تقويمك"
@@ -18867,6 +18985,57 @@
 "Recovery score item": {
 "Recovery email verified": [
 "تم التحقق من بريد الاسترداد"
+]
+},
+"vd:Ledger": {
+"Light": [
+"فاتح"
+],
+"Dark": [
+"داكن"
+],
+"High contrast": [
+"تباين عالٍ"
+],
+"High contrast dark": [
+"تباين عالٍ داكن"
+],
+"Calendar": [
+"التقويم"
+],
+"Settings": [
+"الإعدادات"
+],
+"Connected to ${ host }": [
+"متصل بالخادم ${ host }"
+],
+"All synced": [
+"كل شيء متزامن"
+],
+"Uploading ${ count } file": [
+"جارٍ رفع ${ count } ملف",
+"جارٍ رفع ملف واحد",
+"جارٍ رفع ملفين",
+"جارٍ رفع ${ count } ملفات",
+"جارٍ رفع ${ count } ملفًا",
+"جارٍ رفع ${ count } ملف"
+]
+},
+"vd:LedgerDrive": {
+"Share": [
+"مشاركة"
+],
+"This folder is empty": [
+"هذا المجلد فارغ"
+],
+"Upload files or drag them here. They're encrypted on this device before they leave it.": [
+"ارفع الملفات أو اسحبها إلى هنا. تُشفَّر على هذا الجهاز قبل أن تغادره."
+],
+"Nothing has been added here yet.": [
+"لم يُضَف أي شيء هنا بعد."
+],
+"Encrypted on your device. Unless you add a password, the link carries its key, so share it like a password.": [
+"مشفّر على جهازك. ما لم تضف كلمة مرور، يحمل الرابط مفتاحه، فشاركه كما تشارك كلمة مرور."
 ]
 }
 },

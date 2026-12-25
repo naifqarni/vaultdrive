@@ -34,7 +34,8 @@ test.describe.configure({ mode: 'serial' });
 // Full Chromium in its headless mode for this spec: Playwright's headless shell, which the other
 // specs use, has no PDF viewer, so Drive offers no PDF preview there. (Full Chromium is not used
 // everywhere: with several windows open, a dialog sometimes stayed on screen after closing.)
-if (!process.env.E2E_CHROMIUM_PATH) {
+// Only for the default Chromium: Firefox, WebKit and Edge (E2E_BROWSER) have PDF viewers.
+if (!process.env.E2E_CHROMIUM_PATH && (process.env.E2E_BROWSER || 'chromium') === 'chromium') {
     test.use({ channel: 'chromium' });
 }
 
@@ -44,6 +45,12 @@ let folderUrl = '';
 const recorder = new ApiRecorder();
 const serverErrors: string[] = [];
 const consoleErrors: string[] = [];
+
+// The file name a browser saves a download under, which is its own choice, not the client's:
+// Firefox collapses each run of spaces into one (its download name sanitizing), and the WebKit
+// that Playwright runs on Linux writes spaces as underscores.
+const savedAs = (name: string) =>
+    ({ firefox: name.replace(/\s+/g, ' '), webkit: name.replace(/ /g, '_') })[process.env.E2E_BROWSER || ''] ?? name;
 
 const sha256 = (data: Buffer) => createHash('sha256').update(data).digest('hex');
 const sha1 = (data: Buffer) => createHash('sha1').update(data).digest('hex');
@@ -477,8 +484,9 @@ test('unicode, Arabic and emoji names', async () => {
         const dl = await downloadSelected(name);
         // Chromium (headless) names a download from the service worker "download" when the
         // name is not ASCII, though the client sends RFC 6266 filename*; compare ASCII names.
+        // (The name in the list above is exact; this is what the browser saves it as.)
         if (/^[\x20-\x7e]*$/.test(name)) {
-            expect(dl.name).toBe(name);
+            expect(dl.name).toBe(savedAs(name));
         }
         expect(readFileSync(dl.path, 'utf8')).toBe(files[i].buffer.toString('utf8'));
     }

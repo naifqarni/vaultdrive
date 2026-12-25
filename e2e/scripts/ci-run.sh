@@ -17,6 +17,10 @@
 #
 #   E2E_SERVER_BIN   a built cmd/vaultdrive to use instead of building it here
 #   E2E_RETRIES      Playwright --retries (default 0)
+#   E2E_BROWSER      chromium (default), firefox, webkit or msedge (playwright.config.ts)
+#
+# On GitHub Actions, Playwright's github reporter also turns each failed test into an
+# annotation (its title, file, line and error), readable without the job's log.
 set -uo pipefail
 
 e2e="$(cd "$(dirname "$0")/.." && pwd)"
@@ -69,6 +73,9 @@ scenario() {
         users="alice bob carol dave"; org=1
         server_env+=(VAULTDRIVE_SMTP_HOST=127.0.0.1 VAULTDRIVE_SMTP_PORT=2588 VAULTDRIVE_SMTP_SECURITY=none VAULTDRIVE_SMTP_FROM=drive@vaultdrive.localhost)
         spec_env+=(E2E_SHARE_MEMBER=bob E2E_OUTSIDER=dave E2E_SMTP_PORT=2588) ;;
+    accessibility)
+        # alice administers an organization, for the organization users page.
+        users="alice bob carol"; org=1 ;;
     watermark)
         users="alice bob carol"; org=1
         spec_env+=(E2E_WM_MEMBER=bob) ;;
@@ -85,8 +92,23 @@ scenario() {
     outside-sharing)
         users="alice mallory"
         spec_env+=(E2E_PEER_USERNAME=mallory "E2E_PEER_PASSWORD=$pass" "E2E_GUEST_SQL_DB=$data/drive.db") ;;
+    nextcloud-migration)
+        users="alice bob"
+        server_env+=(VAULTDRIVE_NEXTCLOUD_URL=${NC_URL:-http://127.0.0.1:8081})
+        spec_env+=(NC_URL=${NC_URL:-http://127.0.0.1:8081} NC_ADMIN=${NC_ADMIN:-ncadmin} NC_ADMIN_PASSWORD=${NC_ADMIN_PASSWORD:-nc-admin-pass-123}) ;;
     docs-flows)
         spec_env+=(E2E_DOCS=1) ;;
+    company-signin)
+        # Single sign-on through a customer's own Keycloak (keycloak-setup.sh's variables in the
+        # environment): the operator makes the organization and sets its email domain on the
+        # admin port; its administrator, invited by mail, links the provider in the Account app.
+        local token=ci-admin-token-0123456789abcdef
+        users=""
+        server_args+=(-admin-addr 127.0.0.1:8097 -public-url http://drive.vaultdrive.localhost:4173)
+        server_env+=(VAULTDRIVE_ADMIN_TOKEN=$token VAULTDRIVE_SMTP_HOST=127.0.0.1 VAULTDRIVE_SMTP_PORT=2527 VAULTDRIVE_SMTP_SECURITY=none VAULTDRIVE_SMTP_FROM=drive@vaultdrive.localhost)
+        operator_bootstrap=$token
+        spec_env+=(E2E_ADMIN_URL=http://127.0.0.1:8097 E2E_SMTP_PORT=2527)
+        [ -n "${VAULTDRIVE_TEST_KEYCLOAK_ADMIN_URL:-}" ] && spec_env+=(E2E_KEYCLOAK_URL=$VAULTDRIVE_TEST_KEYCLOAK_ADMIN_URL) ;;
     operator-console)
         # The console on its own port; the spec sets up the first operator with the shared token.
         # With a Keycloak prepared by keycloak-setup.sh (its variables in the environment), the
@@ -251,7 +273,7 @@ for item in "$@"; do
                 PLAYWRIGHT_JUNIT_OUTPUT_NAME="$dir/junit.xml" PLAYWRIGHT_HTML_OUTPUT_DIR="$dir/report" PLAYWRIGHT_HTML_OPEN=never \
                 "${spec_env[@]}" \
                 npx playwright test "${files[@]}" --retries "${E2E_RETRIES:-0}" --trace retain-on-failure \
-                --reporter=list,./reporter/flow-reporter.ts,junit,html
+                --reporter="list,./reporter/flow-reporter.ts,junit,html${GITHUB_ACTIONS:+,github}"
         ) 2>&1 | tee "$dir/playwright.log"
         item_status=${PIPESTATUS[0]}
     fi
@@ -284,8 +306,11 @@ for item in "$@"; do
         echo "| $item | pass | $counts |" >>"$summary"
     else
         echo "| $item | **fail** | $counts |" >>"$summary"
-        echo "::error::browser spec $item failed (its logs, screenshots and traces are in ci-out/$item/ of this shard's e2e-* artifact)"
+        echo "::error::browser spec $item failed${E2E_BROWSER:+ in $E2E_BROWSER} (its logs, screenshots and traces are in ci-out/$item/ of this shard's e2e-* artifact)"
         status=1
     fi
 done
+# What the clients asked for and didn't get, across every spec of this run.
+# It writes $out/api-report.md and, in GitHub Actions, prints annotations (kept here).
+node "$e2e/reporter/api-report.mjs" "$out" | grep '^::' || true
 exit $status

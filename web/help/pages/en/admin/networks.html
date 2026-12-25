@@ -1,0 +1,29 @@
+<!-- title: Allowed networks | summary: Limit access to your organization to the networks you list. | order: 70 -->
+<p>You can limit where your people reach FSS from, for example to your office networks and your VPN. Owners and Security Admins can set it.</p>
+<p>API only: <code>GET</code> and <code>PUT /core/v4/organizations/networks</code>, with <code>Enabled</code> (0 or 1), <code>IncludeGuests</code> (0 or 1) and <code>Networks</code>, a list of entries with a <code>CIDR</code> and an optional <code>Label</code>. The answer to <code>GET</code> includes <code>YourIP</code>, the address the server sees you on.</p>
+
+<h2 id="list">The list</h2>
+<ul>
+<li>Up to <strong>100 entries</strong>, each an IPv4 or IPv6 address or range (CIDR), with an optional label. A list that is turned on must have at least one entry. A range that holds every address is refused.</li>
+<li>A change reaches every server within about 10 seconds. Open sessions are refused from their next request.</li>
+</ul>
+
+<h2 id="covers">What it covers</h2>
+<ul>
+<li>Every signed-in request of a member, from every app, administrators and the owner included.</li>
+<li>File uploads and downloads, so a download link handed out inside the office does not work outside it.</li>
+<li>The password step of sign-in.</li>
+<li>Guests only if you turn on <code>IncludeGuests</code>.</li>
+</ul>
+<p>Refused requests answer "Your organization only allows access from its own networks. Connect from an allowed network, or ask your administrator", and are written to the audit log, at most once a minute for each account and address.</p>
+
+<h2 id="not-covered">What it does not cover</h2>
+<ul>
+<li>Public links: they carry no account. Turn them off with the <a href="admin/sharing-policies#public-links">sharing policy</a> if you need to.</li>
+<li>Sign-in through single sign-on or a recovery phrase is not checked at that moment, but every request after it is.</li>
+<li>Your identity provider's SCIM requests.</li>
+</ul>
+
+<h2 id="lockout-guard">Not locking yourself out</h2>
+<p>You cannot turn on a list that leaves out the address you are saving it from: "Your current address (…) is not in the list. Add it, or you would lose access yourself". If everyone is locked out anyway, for example after a change of office address, the server operator can switch the list off.</p>
+<aside class="note">Recommended for government organizations: if your policy requires access from managed networks only, list your office ranges and your VPN, and turn the list on after testing from each.</aside>

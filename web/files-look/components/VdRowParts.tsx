@@ -9,7 +9,7 @@ import { Button } from '@proton/atoms/Button/Button';
 import { Tooltip } from '@proton/atoms/Tooltip/Tooltip';
 import { IcArrowDownLine } from '@proton/icons/icons/IcArrowDownLine';
 import { IcLink } from '@proton/icons/icons/IcLink';
-import { IcLock } from '@proton/icons/icons/IcLock';
+import { IcUser } from '@proton/icons/icons/IcUser';
 import { IcUsers } from '@proton/icons/icons/IcUsers';
 
 import { useDownloadActions } from '../sections/folders/useDownloadActions';
@@ -33,7 +33,7 @@ export const VdSharingLabel = ({ isShared, isSharedPublicly }: { isShared?: bool
     }
     return (
         <span className="vd-sharing" data-testid="vd-sharing">
-            <IcLock className="shrink-0" />
+            <IcUser className="shrink-0" />
             <span className="text-ellipsis">{c('vd:Files').t`Only you`}</span>
         </span>
     );

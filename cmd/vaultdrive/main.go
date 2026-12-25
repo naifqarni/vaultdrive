@@ -197,7 +197,7 @@ func serve(args []string) error {
 	ktEABKeyID := fs.String("kt-acme-eab-kid", envString("VAULTDRIVE_KT_ACME_EAB_KID", ""), "ACME external account binding key ID, which ZeroSSL needs; its HMAC key goes in VAULTDRIVE_KT_ACME_EAB_HMAC (env VAULTDRIVE_KT_ACME_EAB_KID)")
 	ktEpochInterval := fs.Duration("kt-epoch-interval", envDuration("VAULTDRIVE_KT_EPOCH_INTERVAL", server.KTEpochEvery), "how often to start a key transparency epoch (env VAULTDRIVE_KT_EPOCH_INTERVAL; 0 turns epochs off)")
 	gcInterval := fs.Duration("gc-interval", envDuration("VAULTDRIVE_GC_INTERVAL", 10*time.Minute), "how often to clean up abandoned drafts and blocks, and (at most hourly) trim logs, dead sessions and expired codes (env VAULTDRIVE_GC_INTERVAL; 0 turns it off)")
-	proxies := fs.String("trusted-proxies", envString("VAULTDRIVE_TRUSTED_PROXIES", "default"), "comma-separated proxies whose X-Forwarded-For is believed; \"default\" is loopback and private networks, \"none\" trusts none (env VAULTDRIVE_TRUSTED_PROXIES)")
+	proxies := fs.String("trusted-proxies", envString("VAULTDRIVE_TRUSTED_PROXIES", "default"), "comma-separated addresses, networks or host names of proxies whose X-Forwarded-For is believed; \"default\" is loopback only, \"private\" the private networks, \"none\" trusts none (env VAULTDRIVE_TRUSTED_PROXIES)")
 	rateLimit := fs.Int("rate-limit", int(envInt("VAULTDRIVE_RATE_LIMIT", 0)), "requests per minute one address may send without a session (env VAULTDRIVE_RATE_LIMIT; default 120, -1 turns it off)")
 	tenantRate := fs.Int("tenant-rate-limit", int(envInt("VAULTDRIVE_TENANT_RATE_LIMIT", 0)), "requests per minute all sessions of one organization may send to this node (env VAULTDRIVE_TENANT_RATE_LIMIT; default 30000, -1 turns it off)")
 	sessionRate := fs.Int("session-rate-limit", int(envInt("VAULTDRIVE_SESSION_RATE_LIMIT", 0)), "requests per minute one signed-in session may send (env VAULTDRIVE_SESSION_RATE_LIMIT; default 1200, -1 turns it off)")
@@ -211,7 +211,11 @@ func serve(args []string) error {
 	invitedUsers := fs.String("invited-users", envString("VAULTDRIVE_INVITED_USERS", "private"), "users an organization admin invites by email: \"private\", their keys stay their own and admins cannot read their files, or \"managed\", the organization gets a copy of their key (env VAULTDRIVE_INVITED_USERS)")
 	orgQuota := fs.Int64("org-quota-gb", envInt("VAULTDRIVE_ORG_QUOTA_GB", 10240), "storage in GiB an organization admin can share out among its users (env VAULTDRIVE_ORG_QUOTA_GB)")
 	recoveryDelay := fs.Duration("session-recovery-delay", envDuration("VAULTDRIVE_SESSION_RECOVERY_DELAY", 72*time.Hour), "wait before a signed-in session that started account recovery may set a new password (env VAULTDRIVE_SESSION_RECOVERY_DELAY)")
+	nextcloudURL := fs.String("nextcloud-url", envString("VAULTDRIVE_NEXTCLOUD_URL", ""), "the Nextcloud server people move their files from, pre-filled in the migration page, e.g. https://cloud.example.com (env VAULTDRIVE_NEXTCLOUD_URL; default: each person types theirs; see docs/nextcloud-migration.md)")
+	nextcloudUpstreams := fs.String("nextcloud-upstreams", envString("VAULTDRIVE_NEXTCLOUD_UPSTREAMS", ""), "comma-separated host=URL pairs: a Nextcloud host people type in, and where this server reaches it instead, e.g. cloud.example.com=http://nextcloud (env VAULTDRIVE_NEXTCLOUD_UPSTREAMS)")
+	nextcloudPrivate := fs.Bool("nextcloud-allow-private", envBool("VAULTDRIVE_NEXTCLOUD_ALLOW_PRIVATE", false), "let people move from a Nextcloud they type in at a private-network address (env VAULTDRIVE_NEXTCLOUD_ALLOW_PRIVATE)")
 	calendarPrivate := fs.Bool("calendar-fetch-private", envBool("VAULTDRIVE_CALENDAR_FETCH_PRIVATE", false), "let calendars subscribed by URL be fetched from a private-network address (env VAULTDRIVE_CALENDAR_FETCH_PRIVATE)")
+	sourceURL := fs.String("source-url", envString("VAULTDRIVE_SOURCE_URL", ""), "where users get the source code of the running version, which GET /source and the apps' Source code links point to (GNU AGPL section 13); an https URL, {version} is replaced by the release; set it to your own repository if you run a modified build (env VAULTDRIVE_SOURCE_URL; default "+server.DefaultSourceURL+")")
 	oidcPrivate := fs.Bool("oidc-allow-private", envBool("VAULTDRIVE_OIDC_ALLOW_PRIVATE", false), "let organization admins set an identity provider at a private-network or local address; providers the operator sets may always be there (env VAULTDRIVE_OIDC_ALLOW_PRIVATE)")
 	logFormat := fs.String("log-format", envString("VAULTDRIVE_LOG_FORMAT", "text"), "log format, text or json (env VAULTDRIVE_LOG_FORMAT)")
 	accessLog := fs.Bool("access-log", envBool("VAULTDRIVE_ACCESS_LOG", false), "log one line per request (env VAULTDRIVE_ACCESS_LOG)")
@@ -220,6 +224,7 @@ func serve(args []string) error {
 	backupInterval := fs.Duration("backup-interval", envDuration("VAULTDRIVE_BACKUP_INTERVAL", 24*time.Hour), "with -backup-dir: time between backups (env VAULTDRIVE_BACKUP_INTERVAL)")
 	backupKeep := fs.Int("backup-keep", int(envInt("VAULTDRIVE_BACKUP_KEEP", 7)), "with -backup-dir: newest backups to keep (env VAULTDRIVE_BACKUP_KEEP)")
 	backupWeekly := fs.Int("backup-keep-weekly", int(envInt("VAULTDRIVE_BACKUP_KEEP_WEEKLY", 4)), "with -backup-dir: also keep the newest backup of this many earlier weeks, -1 for none (env VAULTDRIVE_BACKUP_KEEP_WEEKLY)")
+	adminProxies := fs.String("admin-trusted-proxies", envString("VAULTDRIVE_ADMIN_TRUSTED_PROXIES", ""), "comma-separated addresses or networks of proxies in front of the admin listener whose X-Forwarded-For it believes; by default it believes none, not even -trusted-proxies (env VAULTDRIVE_ADMIN_TRUSTED_PROXIES)")
 	adminAddr := fs.String("admin-addr", envString("VAULTDRIVE_ADMIN_ADDR", ""), "serve the operator's admin panel on this address, e.g. 127.0.0.1:8081; operators sign in with their own accounts, see vaultdrive operator (env VAULTDRIVE_ADMIN_ADDR; default off)")
 	fs.Parse(args)
 	log, err := newLogger(*logFormat)
@@ -235,9 +240,20 @@ func serve(args []string) error {
 	if *invitedUsers != "private" && *invitedUsers != server.InvitedUsersManaged {
 		return fmt.Errorf("-invited-users must be private or managed, not %q", *invitedUsers)
 	}
-	trusted, err := parseProxies(*proxies)
+	upstreams, err := parseUpstreams(*nextcloudUpstreams)
 	if err != nil {
 		return err
+	}
+	trusted, trustedHosts, err := parseProxies(*proxies)
+	if err != nil {
+		return err
+	}
+	adminTrusted, adminHosts, err := parseProxies(*adminProxies)
+	if err != nil {
+		return fmt.Errorf("-admin-trusted-proxies: %w", err)
+	}
+	if len(adminHosts) > 0 {
+		return fmt.Errorf("-admin-trusted-proxies takes addresses and networks, not host names such as %q", adminHosts[0])
 	}
 	smtpSender, err := smtpFromEnv()
 	if err != nil {
@@ -276,6 +292,8 @@ func serve(args []string) error {
 		EventRetention:          *eventRetention,
 		SessionRecoveryDelay:    *recoveryDelay,
 		TrustedProxies:          trusted,
+		TrustedProxyHosts:       trustedHosts,
+		AdminTrustedProxies:     adminTrusted,
 		AnonRateLimit:           *rateLimit,
 		SessionMaxAge:           *sessionMaxAge,
 		TwoFactorGrace:          graceConfig(*twoFactorGrace),
@@ -290,7 +308,13 @@ func serve(args []string) error {
 		InvitedUsers:            *invitedUsers,
 		Mailer:                  mailer,
 		BrandName:               envString("VAULTDRIVE_BRAND_NAME", ""),
+		NextcloudURL:            *nextcloudURL,
+		NextcloudAllowPrivate:   *nextcloudPrivate,
+		NextcloudUpstreams:      upstreams,
+		NextcloudDemoLogin:      envString("VAULTDRIVE_NEXTCLOUD_DEMO_LOGIN", ""),
+		NextcloudDemoPassword:   envString("VAULTDRIVE_NEXTCLOUD_DEMO_PASSWORD", ""),
 		OIDCAllowPrivate:        *oidcPrivate,
+		SourceURL:               *sourceURL,
 		CalendarFetchPrivate:    *calendarPrivate,
 		AccessLog:               *accessLog,
 		KTDomain:                *ktDomain,
@@ -306,7 +330,7 @@ func serve(args []string) error {
 	if err != nil {
 		return err
 	}
-	log.Info("listening", "addr", *listen, "data", *data, "db", st.Dialect, "blocks", fmt.Sprintf("%T", bs), "public_url", *publicURL, "allow_signup", *allowSignup, "mail", mailer != nil)
+	log.Info("listening", "addr", *listen, "data", *data, "db", st.Dialect, "blocks", fmt.Sprintf("%T", bs), "public_url", *publicURL, "trusted_proxies", *proxies, "allow_signup", *allowSignup, "mail", mailer != nil)
 	// No read or write timeout: block uploads and downloads can be slow.
 	hs := &http.Server{Addr: *listen, Handler: srv, ReadHeaderTimeout: 30 * time.Second, IdleTimeout: 2 * time.Minute}
 

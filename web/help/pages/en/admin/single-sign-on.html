@@ -1,0 +1,67 @@
+<!-- title: Single sign-on and SCIM | summary: Sign people in with your identity provider, and let it add and remove accounts. | order: 40 -->
+<p>Single sign-on lets your people sign in with your own identity provider, such as Keycloak, Entra ID or Okta, instead of a password kept in FSS. It uses OpenID Connect; SAML is not supported. SCIM lets the same provider add people and end their access when they leave.</p>
+
+<h2 id="before">What the server operator sets up first</h2>
+<p>The operator sets the organization's <strong>email domain</strong> and the provider's first details. Nothing in FSS proves that an organization owns a domain, so only the operator can set or change it. Until then the <strong>Single sign-on</strong> page says that single sign-on is not set up for your organization, and to ask the operator.</p>
+
+<h2 id="settings">Single sign-on settings</h2>
+<p>In the Account app, open <strong>Single sign-on</strong> in the organization settings. Owners and Security Admins can use it.</p>
+<figure data-shot="admin-sso-page"><figcaption>The Single sign-on page, with the provider's details and user provisioning.</figcaption></figure>
+<ul>
+<li>Turn sign-in on or off, and change the <strong>Issuer</strong>, <strong>Client ID</strong> and <strong>Client secret</strong>. Leave the secret empty to keep the stored one. The issuer must be the provider's https address, reachable on a public address, and must answer as an OpenID Connect issuer.</li>
+<li>Copy the <strong>Redirect URI</strong> into your provider as the client's valid redirect URI. It uses your organization's own web address if it has one.</li>
+<li><strong>Email domain</strong> shows the domain the operator set, and <strong>People who signed in</strong> how many people have signed in through the provider.</li>
+</ul>
+<p>Every change on this page asks for your password, and your second factor if you have one.</p>
+
+<h2 id="what-members-get">What your people see</h2>
+<ul>
+<li>Anyone who types an address on the domain is sent to your provider, which must mark the address as verified. An address with no account yet gets one at its first sign-in, within the user limit. The organization key must exist for this.</li>
+<li>On your organization's own address, the sign-in page goes straight to your provider. The owner can still reach the password page at <code>/login?password=1</code>.</li>
+<li>Accounts that already have a password keep using it, administrators included, so turning single sign-on on cannot lock you out.</li>
+<li>A disabled member cannot sign in through the provider either.</li>
+</ul>
+
+<h2 id="require">Require single sign-on</h2>
+<p><strong>Require single sign-on</strong> (off by default) moves the password users on the domain to your provider. The page asks you to confirm first.</p>
+<ul>
+<li>Saving it <strong>signs them out at once</strong>. From then on their password and recovery phrase no longer sign them in: "Your organization requires single sign-on. Enter your email address and sign in through your organization".</li>
+<li>At their first sign-in through the provider, their old password becomes the backup password that opens their files on a new device.</li>
+<li>Only the organization's <strong>owner</strong> keeps a password, so one account can still sign in if the provider is down.</li>
+<li>Turning the requirement off does not move anyone back.</li>
+</ul>
+<aside class="warn">Someone who has been moved to single sign-on cannot go back to signing in with a password. Check that your provider works for everyone before you require it.</aside>
+<aside class="note">Recommended for government organizations: require single sign-on once your provider is tested, and require multi-factor sign-in at the provider. FSS's own two-factor requirement does not cover single sign-on accounts.</aside>
+
+<h2 id="scim">User provisioning (SCIM)</h2>
+<p><strong>User provisioning (SCIM)</strong> is on the same page. Only an Owner can turn it on or off, because its token can add and remove any member.</p>
+<ol class="steps">
+<li>Set up single sign-on first.</li>
+<li>Click <strong>Turn on provisioning</strong> and enter your password.</li>
+<li>Copy the <strong>SCIM base URL</strong> and the <strong>SCIM token</strong> into your provider. The token is shown once. Enter it as a bearer token, and map the user name to the email address on the single sign-on domain.</li>
+</ol>
+<p><strong>Make a new token</strong> replaces the token at once; provisioning pauses until you paste the new one into your provider. <strong>Turn off provisioning</strong> stops it and keeps accounts as they are.</p>
+<p>Then your provider can:</p>
+<ul>
+<li><strong>assign</strong> a person. While provisioning is on, only assigned, active addresses get an account at first sign-in. The account and its keys are still made in the person's browser;</li>
+<li><strong>deactivate</strong> or <strong>remove</strong> a person: the account is suspended and its sessions end at once. Nothing is deleted. Reactivating lifts only that suspension;</li>
+<li><strong>rename</strong> a person who signs in through single sign-on;</li>
+<li>place a person on a <a href="admin/reports-and-storage#tiers">storage tier</a> with the <code>storageTier</code> attribute.</li>
+</ul>
+<p>Groups are not provisioned. The owner cannot be deactivated through SCIM. If the operator suspends the organization, SCIM is refused. Provisioning changes appear in the audit log.</p>
+<aside class="note">Recommended for government organizations: turn on SCIM, so that ending someone's access in your directory ends it in FSS at once.</aside>
+
+<h2 id="groups">Groups, teams and storage from the operator's sign-in service</h2>
+<p>This applies only when your organization signs in through the server operator's own sign-in service, not through another OpenID Connect provider. The operator chooses which groups there do what; you cannot see or change that choice.</p>
+<ul>
+<li><strong>Roles.</strong> Members of the chosen groups become administrators with the matching role. These roles are read-only in FSS. Someone you made an administrator in FSS is left alone. An Owner still has to give a group-made Owner or User Admin the organization key.</li>
+<li><strong>Leaving the group</strong> makes the person a plain member again, takes the key away, and hands over their shared drives.</li>
+<li><strong>Teams.</strong> Subgroups of a chosen team group become teams in FSS, read-only for everyone.</li>
+<li><strong>Storage.</strong> Subgroups of a chosen storage group put people on storage tiers.</li>
+<li>The service is read every minute. If a group suddenly answers with nobody in it, nothing changes until the next read says the same.</li>
+</ul>
+
+<h2 id="device-approval">Approving a single sign-on member's new device</h2>
+<p>When a single sign-on member signs in on a new browser, that browser needs their keys. By default an Owner or User Admin who holds the organization key can let it in. This <strong>resets the member's keys</strong> under a new passphrase, signs them out on their other devices, removes those devices, asks them to choose a new backup password, and emails them that a new device was let in.</p>
+<p>You can turn administrator approval off, so that only the member's own signed-in browsers or their backup password can let a new device in. Then whoever controls the sign-in service cannot approve their own browser into a member's files. API only: <code>PUT /core/v4/organizations/device-approval</code> with <code>AdminApproval</code> 0 or 1. Only an Owner chosen in FSS (not one made by a group) can change it, and turning it back on also needs the organization key.</p>
+<aside class="note">Recommended for government organizations: turn administrator approval off if your identity provider is run by a different team or supplier from the one that owns your data.</aside>

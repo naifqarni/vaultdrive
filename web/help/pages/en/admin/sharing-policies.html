@@ -1,0 +1,54 @@
+<!-- title: Sharing policies | summary: Who members can share with, linked organizations, guests, public links and the watermark. | order: 60 -->
+<p>These settings decide how far your organization's files can travel. Shares refused by a policy are written to the audit log.</p>
+
+<h2 id="outside-sharing">Who members can share with</h2>
+<p>In the Account app, open <strong>Outside sharing</strong> in the organization settings. The page needs the organization key, and in practice it opens only for an Owner, because it also lists linked organizations.</p>
+<figure data-shot="admin-outside-sharing"><figcaption>The Outside sharing page: the sharing policy, linked organizations and guests.</figcaption></figure>
+<table>
+<thead><tr><th>Setting under <strong>Who members can share with</strong></th><th>Members can share with</th></tr></thead>
+<tbody>
+<tr><td><strong>Guests and linked organizations</strong> (the default)</td><td>Members of linked organizations, and anyone else as a guest: a view-only account that cannot upload, share or make links</td></tr>
+<tr><td><strong>Linked organizations only</strong></td><td>Members of organizations you have linked with</td></tr>
+<tr><td><strong>Nobody outside the organization</strong></td><td>Only members of this organization</td></tr>
+</tbody>
+</table>
+<p>The other organization's policy counts too: someone whose organization does not accept shares from outside cannot be shared with.</p>
+<p>When a stricter setting would cut access that people outside already have, saving asks first: <strong>Remove access from people outside?</strong>, with how many people and invitations are affected. <strong>Remove and save</strong> takes that access away at once, including your members' access to other organizations' shares that the new setting no longer allows. Public links are not affected.</p>
+<aside class="note">Recommended for government organizations: choose <strong>Linked organizations only</strong> or <strong>Nobody outside the organization</strong>, and link only with organizations you have an agreement with.</aside>
+
+<h2 id="linked">Linked organizations</h2>
+<ol class="steps">
+<li>Click <strong>Create link code</strong>. The code works once, for 7 days.</li>
+<li>Give it to the other organization's administrator. They enter it under <strong>Link code from another organization</strong> and click <strong>Link</strong>.</li>
+</ol>
+<p><strong>Unlink</strong> takes back what either side shared with the other, calendars included. Only an Owner can link and unlink.</p>
+
+<h2 id="guests">Guests</h2>
+<p>The <strong>Guests</strong> list shows the people outside who have guest accounts through your organization. <strong>Remove</strong> deletes the guest account and its access. Owners and User Admins can remove guests.</p>
+
+<h2 id="public-links">Public links</h2>
+<p>The person who makes a link chooses, for that link: an expiry date (at most 90 days ahead), a password, and whether only listed email addresses may open it, with a code sent to them.</p>
+<p>There is no organization-wide rule for link expiry or passwords: each person decides for their own links. The <a href="admin/reports-and-storage#reports">sharing report</a> lists every public link with its expiry, opens and whether it has a custom password, so you can check.</p>
+<p>You can turn public links off for the whole organization. API only: <code>PublicLinks</code> 0 or 1 in <code>PUT /core/v4/organizations/sharing-policy</code> (Owner or Security Admin). Off refuses new links, in Drive and Calendar ("Your organization does not allow public links"), and stops existing ones from opening until links are turned on again.</p>
+<aside class="note">Recommended for government organizations: turn public links off unless a team needs them. Where they stay on, ask people to set an expiry and limit links to named email addresses, and review the sharing report regularly.</aside>
+
+<h2 id="watermark">Watermark</h2>
+<p>A watermark stamps the name or email of the person viewing a file, the time and their network address across it. Open <strong>Watermark</strong> in the organization settings.</p>
+<figure data-shot="admin-watermark"><figcaption>The organization's Watermark page, with its preview.</figcaption></figure>
+<ul>
+<li><strong>Watermark shared files</strong> turns it on for the files your organization shares.</li>
+<li>Choose its text, where it shows (<strong>Previews</strong>, <strong>Downloads</strong>, <strong>Prints</strong>) and its style.</li>
+<li><strong>Lock: shared items can't change or turn off the watermark</strong> stops people who manage a share from changing it.</li>
+<li><strong>Also show it to the owner of the file</strong> watermarks a file for its owner too.</li>
+</ul>
+<p>Every view, download and print where a watermark applies is written to the audit log.</p>
+<aside class="secure">Files are end-to-end encrypted, so the watermark is drawn by the app after decryption, never by the server. It deters and traces leaks; it does not prevent them. A modified app could leave it out, and a photo of the screen is always possible.</aside>
+<aside class="note">Recommended for government organizations: turn the watermark on and lock it for organizations that handle classified or personal data.</aside>
+
+<h2 id="other-rules">Other rules members meet</h2>
+<ul>
+<li>Nobody can give more access than they have, or change their own access.</li>
+<li>Share invitation emails are limited to 100 per account and 10 per address every 15 minutes.</li>
+<li>By default an administrator cannot add an address outside the organization's domains to their own account (the <code>SelfOutsideAddressesDisabled</code> setting; only an Owner can change it, and turning it off asks for their password).</li>
+<li>An address on a domain that another organization has claimed cannot be used for your members.</li>
+</ul>

@@ -1,6 +1,7 @@
 package server_test
 
 import (
+	"fmt"
 	"net/url"
 	"strings"
 	"testing"
@@ -67,8 +68,11 @@ func TestCalendarBootstrapAndSettings(t *testing.T) {
 	if len(members) != 1 || members[0].(J)["ID"] != memberID || members[0].(J)["Flags"] != float64(1) {
 		t.Fatalf("bootstrap members: %v", members)
 	}
+	// A new calendar has the client's default reminders
+	// (DEFAULT_PART_DAY_NOTIFICATIONS, DEFAULT_FULL_DAY_NOTIFICATIONS).
 	if set["CalendarID"] != calID || set["DefaultEventDuration"] != float64(60) || set["MakesUserBusy"] != float64(1) ||
-		len(set["DefaultPartDayNotifications"].([]any)) != 0 {
+		fmt.Sprint(set["DefaultPartDayNotifications"]) != "[map[Trigger:-PT15M Type:1] map[Trigger:-PT15M Type:0]]" ||
+		fmt.Sprint(set["DefaultFullDayNotifications"]) != "[map[Trigger:-PT15H Type:1] map[Trigger:-PT15H Type:0]]" {
 		t.Fatalf("bootstrap settings: %v", set)
 	}
 
@@ -319,5 +323,37 @@ func TestCalendarBookings(t *testing.T) {
 	alice.ok("PUT", "/calendar/v1/"+calID+"/settings", J{"MakesUserBusy": 1})
 	if s, _ := alice.call("GET", "/calendar/v1/"+calID+"/unknown", nil); s != 404 {
 		t.Fatalf("unknown calendar route: %d", s)
+	}
+}
+
+// The own member's Name and Description are limited in characters, as at
+// creation (MAX_CHARS_API), not in bytes: an 80-character Arabic name is
+// 160 bytes, and the edit modal sends it back on every change.
+func TestCalendarMemberNameCountsCharacters(t *testing.T) {
+	alice, _ := newAlice(t)
+	name := strings.Repeat("تقويم", 16) // 80 characters
+	cal := alice.ok("POST", "/calendar/v1", J{"Name": name, "Color": "#8080FF", "AddressID": alice.firstAddressID()})["Calendar"].(J)
+	calID, memberID := cal["ID"].(string), cal["Members"].([]any)[0].(J)["ID"].(string)
+	path := "/calendar/v1/" + calID + "/members/" + memberID
+	desc := strings.Repeat("و", 255)
+	m := alice.ok("PUT", path, J{"Name": name, "Description": desc, "Color": "#DB60D6", "Display": 1})["Member"].(J)
+	if m["Name"] != name || m["Description"] != desc || m["Color"] != "#DB60D6" {
+		t.Fatalf("member: %v", m)
+	}
+	alice.refused("PUT", path, J{"Name": strings.Repeat("ع", 101)}, 422, 2001)
+	alice.refused("PUT", path, J{"Description": strings.Repeat("و", 256)}, 422, 2001)
+}
+
+// An account that never changed its Calendar settings has the client's
+// defaults: a 7-day week (packages/calendar/calendar.ts).
+func TestCalendarUserSettingsDefaults(t *testing.T) {
+	alice, _ := newAlice(t)
+	set := alice.ok("GET", "/calendar/v1/user-settings", nil)["CalendarUserSettings"].(J)
+	if set["WeekLength"] != float64(7) || set["PrimaryTimezone"] != "UTC" {
+		t.Fatalf("user settings: %v", set)
+	}
+	alice.ok("PUT", "/calendar/v1/user-settings", J{"WeekLength": 5})
+	if set := alice.ok("GET", "/calendar/v1/user-settings", nil)["CalendarUserSettings"].(J); set["WeekLength"] != float64(5) {
+		t.Fatalf("user settings after a change: %v", set)
 	}
 }
