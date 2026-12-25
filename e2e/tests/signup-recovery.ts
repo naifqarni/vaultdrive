@@ -33,7 +33,7 @@ const signUpToRecovery = async (browser: Browser, lang: 'en' | 'ar', name: strin
     await page.goto(`${accountURL}/drive/signup`);
     await domains;
     // The first choice on the form: a new address on this server (names differ by language).
-    await page.locator('button, [role="button"], label').filter({ hasText: /encrypted email address|بريد/ }).first().click();
+    await page.getByRole('button', { name: /^(Get a new encrypted email address|احصل على عنوان بريد إلكتروني جديد مشفر)$/ }).click();
     await page.frameLocator('iframe[src*="Name=email"]').locator('#username').fill(name);
     const password = `e2e sign-up ${name}`;
     await page.locator('#password').fill(password);
@@ -41,10 +41,10 @@ const signUpToRecovery = async (browser: Browser, lang: 'en' | 'ar', name: strin
     if (await confirm.waitFor({ timeout: 3_000 }).then(() => true, () => false)) {
         await confirm.fill(password);
     }
-    await page.locator('button[type="submit"]').first().click();
+    await page.getByRole('button', { name: /^(Start using FSS Drive now|Create account|إنشاء الحساب)$/ }).click();
     // Display name: keep the suggested one.
     await expect(page.locator('#displayName, input[name="displayName"]').first()).toBeVisible({ timeout: 60_000 });
-    await page.locator('button[type="submit"]').first().click();
+    await page.locator('form:has(#displayName) button[type="submit"], form:has(input[name="displayName"]) button[type="submit"]').first().click();
     await settings;
     return { context, page };
 };
@@ -78,7 +78,8 @@ export const defineSignupRecovery = (smsOn: boolean) => {
                 await page.screenshot({ path: test.info().outputPath(`recovery-${lang}-${smsOn ? 'sms' : 'default'}.png`), fullPage: true });
 
                 // Skipping shows our warning.
-                await page.locator('button[type="button"]').filter({ hasText: lang === 'en' ? /^Maybe later$/ : /./ }).last().click();
+                // "Maybe later": the form's last plain button, whatever the language.
+                await page.locator('form:has(#recovery-email) button[type="button"]').last().click();
                 const warning = page.getByRole('dialog');
                 await expect(warning).toContainText(say(lang, "Without a recovery email, a forgotten username or a change to your account's recovery reaches no one outside this server. Continue without one?"));
             } finally {
