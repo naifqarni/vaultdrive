@@ -4,10 +4,10 @@
 
 <h2 id="what-exists">What exists today</h2>
 <ul>
-<li><strong>Pinned sources.</strong> The web apps are built from one pinned commit of Proton's open-source web clients, with FSS's patches applied as plain, reviewable text replacements by scripts in the repository. The browser OpenPGP library is rebuilt from a pinned tag and checked against a pinned digest.</li>
+<li><strong>Pinned sources.</strong> The web apps are built from one pinned commit of Proton's open-source web clients, with FSS's patches applied as plain, reviewable text replacements by scripts in the repository. The browser OpenPGP library is rebuilt from a pinned tag and checked against a pinned digest. The office editor is not built from source: it is a prebuilt release of a third-party ONLYOFFICE build, downloaded and checked against pinned SHA-512 sums, so it is trusted as it was when the sums were pinned.</li>
 <li><strong>Signed release images.</strong> Release builds of the web apps image are signed with Sigstore cosign and published with build provenance and an SBOM. An operator can verify the image before running it, and an admission policy can enforce that. This shows which build was deployed; it does not let a browser check what it was served.</li>
 <li><strong>Revalidated pages.</strong> HTML pages are served with <code>no-cache</code>, so a new build takes effect at once rather than lingering in caches.</li>
-<li><strong>A separate origin for the office editor.</strong> The editor, which holds decrypted documents, runs on its own host under a strict Content Security Policy, so a flaw in it cannot reach the session, the keys or other files. See <a href="security/hardening#office-editor">The office editor</a>.</li>
+<li><strong>A separate origin for the office editor.</strong> The editor, which holds decrypted documents, runs on its own host under a strict Content Security Policy, so a flaw in it cannot reach the session, the keys or other files. It can still misuse the document that is open. See <a href="security/hardening#office-editor">The office editor</a>.</li>
 <li><strong>No error reporting to third parties.</strong> The error-reporting address compiled into each web app is emptied at build time, and the bug reports and metrics the apps send to their own API are accepted and discarded by the FSS server.</li>
 </ul>
 

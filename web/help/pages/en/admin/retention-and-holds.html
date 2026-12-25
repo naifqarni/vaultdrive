@@ -4,7 +4,7 @@
 <h2 id="audit-retention">Audit log retention</h2>
 <p>By default the audit log is kept for the server's retention, a year unless the operator changed it. You can set your own. API only: <code>PUT /core/v4/organizations/settings/audit-retention</code> with <code>Days</code>; Owners and Security Admins.</p>
 <ul>
-<li>90 to 36,500 days, -1 to keep it forever, or 0 for the server's retention. A time shorter than the server's applies.</li>
+<li>90 to 36,500 days, -1 to keep it forever, or 0 for the server's retention. A time shorter or longer than the server's applies.</li>
 <li>Making it shorter, or going from forever to a number of days, asks for your password.</li>
 <li>The change is recorded in the audit log with the old and new values. Removing old events is recorded too ("Old events removed by retention").</li>
 <li>While any legal hold is active, the organization's whole audit log is kept.</li>

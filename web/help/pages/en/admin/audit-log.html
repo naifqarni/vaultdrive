@@ -30,7 +30,7 @@
 </ul>
 
 <h2 id="download">Download it</h2>
-<p><strong>Download</strong> gives a CSV file (Time, User, User name, Event, Details, IP) of up to <strong>10,000 rows</strong>. The IP address is left out for people outside the organization.</p>
+<p><strong>Download</strong> gives a CSV file (Time, User, User name, Event, Details, IP) of up to <strong>10,000 rows</strong>. The IP address is left out for people outside the organization. This file holds the <strong>Organization</strong> tab's events; sign-ins on the <strong>Accounts</strong> tab have their own download.</p>
 <p>A few recorded events have no name in the Activity monitor and are left out of the CSV, such as failed sign-ins. They are in the JSON export.</p>
 <p><strong>JSON export</strong> (API only): <code>GET /account/organization/events/export/organization?Format=jsonl</code> gives one line per event with its hashes, oldest first, with no row limit, and the chain's head on the last line. Only the date filters apply. Use it to send the log to your own log store.</p>
 

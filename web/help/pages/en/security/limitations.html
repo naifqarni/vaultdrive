@@ -5,7 +5,7 @@
 <h3>The web code comes from the server</h3>
 <p>The web apps that hold users' keys are served by the deployment itself, and browsers cannot check them against a published build. An operator, or an attacker who can change the web host's files, can serve code that leaks keys. Mitigation: run the signed web image on hosts your own team controls and monitor them. See <a href="security/web-app-integrity">Web app integrity</a>.</p>
 <h3>Public keys are trusted as served</h3>
-<p>Key transparency exists but is off by default, needs internet access to a public certificate authority, has no independent monitor yet, and has not been shown to stop Drive from sharing to a substituted key. A web build served by the same host can leave it out. Mitigation: compare key fingerprints out of band for sensitive sharing.</p>
+<p>Key transparency exists but is off by default, needs internet access to a public certificate authority, stops working in a web build more than 70 days old, has no independent monitor yet, and has not been shown to stop Drive from sharing to a substituted key. A web build served by the same host can leave it out. Mitigation: compare key fingerprints out of band for sensitive sharing.</p>
 <h3>Operator accounts have no roles</h3>
 <p>Every operator has full rights in the operator panel, and operators sign in with a password and an authenticator app only (no security keys). An operator can change an organization's single sign-on provider. That gives sessions for single sign-on members, but not their keys: a new browser still needs the member's own device, their backup password or an administrator's approval. Organizations can turn administrator approval off.</p>
 
@@ -23,6 +23,7 @@
 <li>An audit event is written in its own transaction right after the action. A crash between the two can lose the event; the loss is logged.</li>
 <li>Someone who holds the server's data directory (the signing key and the witness) can rewrite and re-sign the log. Only signed heads saved by administrators outside FSS reveal it.</li>
 <li>There is no streaming to a SIEM or syslog; logs are pulled through the export API.</li>
+<li>A new route is audited only once it is added to the central list; no test fails when a security-relevant route is missing from it.</li>
 <li>Ordinary file downloads are not audit events; only views, downloads and prints of watermarked files are, as reported by the client.</li>
 </ul>
 
@@ -47,7 +48,7 @@
 <li>No automatic purge of the trash, and no limit on old revisions.</li>
 <li>When an administrator deletes an account the organization created, its own files stay in the store until removed by hand.</li>
 <li>Removing someone from a share does not re-key it.</li>
-<li>Backups are not encrypted by FSS.</li>
+<li>Backups are not encrypted by FSS, and each one holds a copy of the server's configuration file.</li>
 <li>There is no self-service export of one person's metadata for a data-subject request; the organization's audit records and reports can be exported, and the operator can export a whole organization.</li>
 <li>Files and folders have no data classification labels.</li>
 </ul>
@@ -64,6 +65,7 @@
 <ul>
 <li>Sign-in challenges, failure counters and the live rooms of Docs and the office editor are kept in memory. Editors of one file must reach the same server node, and a restart drops live rooms (the saved file remains).</li>
 <li>The HTTP server has no overall read or write timeout; run it behind a proxy that has them.</li>
+<li>By default the server believes <code>X-Forwarded-For</code> from any private address. Allowed networks, rate limits and the IP addresses in the logs depend on setting the trusted proxies correctly.</li>
 <li>The office editor is a third-party build that needs <code>'unsafe-inline'</code> and <code>'unsafe-eval'</code>; its co-editing messages are not bound to a sender or sequence, so a malicious server could reorder or replay them.</li>
 <li>Watermarks are drawn by the client. They deter and trace; a modified client can skip them.</li>
 </ul>

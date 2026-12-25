@@ -8,7 +8,9 @@ import { dirname, join } from 'node:path';
 import { after, describe, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
-import { build, checkFragment, helpHeaders, parseHref, parseMeta } from '../build.mjs';
+import http from 'node:http';
+
+import { build, checkFragment, helpHeaders, parseHref, parseMeta, serveHelp } from '../build.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const temp = mkdtempSync(join(tmpdir(), 'help-test-'));
@@ -89,6 +91,28 @@ describe('the page checks', () => {
         assert.match(errorsOf('<h2 id="a">A</h2><h2 id="a">B</h2>').join('\n'), /used twice/);
         assert.match(errorsOf('<h2 id="main">A</h2>').join('\n'), /used by the page frame/);
         assert.deepEqual(errorsOf('<p>Fish &amp; chips &rarr; <code>a &lt; b</code><br></p>\n<!-- a comment -->\n'), []);
+    });
+
+    test('links that hide a scheme or leave the help are refused', () => {
+        const hrefs = [
+            'java&#115;cript:alert(1)', 'java&#x73;cript:alert(1)', '&#106;avascript:x', ' javascript:x', '&#x20;javascript:x', '\tjavascript:x', '&#9;javascript:x',
+            'java&Tab;script:x', 'javascript&colon;x', 'data:text/html,x', 'vbscript:x', '\\\\evil.example', '/\\evil.example', '..', '../x', 'staff/../../x',
+            'staff/x#a&quot; onmouseover=&quot;y', 'staff/x?y=1',
+        ];
+        for (const href of hrefs) {
+            assert.ok(errorsOf(`<p><a href="${href}">x</a></p>`).length, href);
+        }
+        assert.ok(errorsOf('<p><a href=javascript:alert(1)>x</a></p>').length, 'unquoted');
+        for (const bad of ['<p><a href="#x" formaction="javascript:x">x</a></p>', '<base href="//evil.example">', '<p><img src="x" srcset="y"></p>', '<svg onload="x"></svg>', '<p><a/href="javascript:x">x</a></p>', '<p><a href="#x" href="javascript:y">x</a></p>', '<figure data-shot="../../etc/passwd"></figure>', '<figure data-shot="a/b"></figure>']) {
+            assert.ok(errorsOf(bad).length, bad);
+        }
+    });
+
+    test('a numeric reference past U+10FFFF is a page error, not a crash', () => {
+        assert.doesNotThrow(() => checkFragment('<h2 id="a">&#x110000;</h2>\n<p><a href="#&#x110000;">x</a></p>'));
+        const page = '<!-- title: T -->\n<h2 id="a">A &#x110000;</h2>\n<p><a href="#&#99999999;">x</a></p>\n';
+        const { errors } = buildSite({ 'en/index.html': page, 'ar/index.html': page });
+        assert.match(errors.join('\n'), /index.html:3: "#&#99999999;"/);
     });
 
     test('the metadata line', () => {
@@ -207,6 +231,19 @@ describe('the build', () => {
     });
 });
 
+describe('what a page becomes', () => {
+    test('comments, even ones a browser ends early, never reach the output', () => {
+        const page = (title) =>
+            `<!-- title: ${title} | summary: S. -->\n<!--> <script>alert(1)</script> -->\n<!-- --!> <p onclick="x">y</p> -->\n<p>Text &lt;script&gt; <a href="index">home</a></p>\n`;
+        const { errors, out } = buildSite({ 'en/index.html': page('T"><script>x</script>'), 'ar/index.html': page('ع') });
+        assert.deepEqual(errors, []);
+        const html = readFileSync(join(out, 'index.html'), 'utf8');
+        assert.doesNotMatch(html, /<script|onclick|<!--/i);
+        assert.match(html, /<title>T&quot;&gt;&lt;script&gt;x&lt;\/script&gt; · /);
+        assert.match(html, /Text &lt;script&gt;/);
+    });
+});
+
 describe('serving', () => {
     test('web/Caddyfile gives /help/ a strict policy', () => {
         const headers = helpHeaders(join(here, '../../Caddyfile'));
@@ -217,5 +254,34 @@ describe('serving', () => {
         assert.doesNotMatch(csp, /script-src|unsafe|https?:|\*/);
         assert.equal(headers['x-content-type-options'], 'nosniff');
         assert.equal(headers['referrer-policy'], 'no-referrer');
+    });
+
+    test('serveHelp answers only from its directory', async () => {
+        const { out } = buildSite(site);
+        writeFileSync(join(out, '..', 'secret.txt'), 'secret');
+        const server = http.createServer((req, res) => serveHelp(req, res, out, { 'x-help': '1' }) || res.writeHead(418).end());
+        await new Promise((ok) => server.listen(0, '127.0.0.1', ok));
+        const get = (path) =>
+            new Promise((ok, fail) =>
+                http.get({ host: '127.0.0.1', port: server.address().port, path }, (res) => {
+                    let body = '';
+                    res.on('data', (d) => (body += d));
+                    res.on('end', () => ok({ status: res.statusCode, body, headers: res.headers }));
+                }).on('error', fail)
+            );
+        try {
+            for (const path of ['/help/../secret.txt', '/help/..%2fsecret.txt', '/help/%2e%2e%2fsecret.txt', '/help/..%2F..%2F..%2Fetc%2Fpasswd', '/help//etc/passwd', '/help/%00', '/help/%E0%A4%A']) {
+                const r = await get(path);
+                assert.notEqual(r.status, 200, path);
+                assert.doesNotMatch(r.body, /secret|root:/, path);
+            }
+            const missing = await get('/help/no-such/');
+            assert.equal(missing.status, 404);
+            assert.equal(missing.headers['x-help'], '1');
+            assert.equal((await get('/help/')).status, 200);
+            assert.equal((await get('/helpfoo')).status, 418);
+        } finally {
+            server.close();
+        }
     });
 });

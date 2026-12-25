@@ -141,9 +141,12 @@ const PARENTS = {
 const RESERVED_IDS = new Set(['main', 'nav', 'toc-title', 'sections']);
 
 const ENTITIES = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: '\u00a0' };
+// A numeric reference past U+10FFFF (&#x110000;) stays as written: String.fromCodePoint would
+// throw, and the build would crash instead of reporting the page.
+const codePoint = (e) => (e[1] === 'x' || e[1] === 'X' ? parseInt(e.slice(2), 16) : Number(e.slice(1)));
 const decode = (s) =>
     s.replace(/&(#x[0-9a-f]+|#\d+|[a-z]+);/gi, (m, e) =>
-        e[0] === '#' ? String.fromCodePoint(e[1] === 'x' || e[1] === 'X' ? parseInt(e.slice(2), 16) : Number(e.slice(1))) : (ENTITIES[e.toLowerCase()] ?? m)
+        e[0] === '#' ? (codePoint(e) <= 0x10ffff ? String.fromCodePoint(codePoint(e)) : m) : (ENTITIES[e.toLowerCase()] ?? m)
     );
 const esc = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 

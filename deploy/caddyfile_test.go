@@ -354,6 +354,13 @@ func TestHelpPagesAreServedEverywhere(t *testing.T) {
 			t.Errorf("(help_headers) lacks %s", want)
 		}
 	}
+	// Only an asset that exists is cached for long: a 404 under /help/assets/ (a page asking for
+	// an asset another replica has not got yet, mid-upgrade) must be revalidated, not kept.
+	for _, want := range []string{"@helpassets {\n\t\tpath /help/assets/*\n\t\tfile\n\t}", "@helppages not {\n\t\tpath /help/assets/*\n\t\tfile\n\t}", `header @helppages Cache-Control "no-cache"`} {
+		if !strings.Contains(headers, want) {
+			t.Errorf("(help_headers) lacks %q", want)
+		}
+	}
 	docker, err := os.ReadFile("../web/Dockerfile")
 	if err != nil {
 		t.Fatal(err)

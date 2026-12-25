@@ -2,7 +2,7 @@
 <p>FSS keeps three records: the organization's <strong>audit log</strong>, which its administrators read; the <strong>operator log</strong> of everything the server's operators do; and the server's own technical logs. None of them contains file contents or names, which reach the server encrypted.</p>
 
 <h2 id="audit-log">The organization audit log</h2>
-<p>Security-relevant actions are recorded after they succeed, from one central list of routes that a test keeps in step with the router, so a new route cannot be forgotten silently. Each event holds the organization, the acting user and session, the action, the IDs it touched (never names), the client IP address, the time and a request ID. Examples:</p>
+<p>Security-relevant actions are recorded after they succeed, from one central list of routes. A test checks that every route on the list exists, so an audited route that is renamed cannot drop out silently; a new route is audited only once it is added to the list. Each event holds the organization, the acting user and session, the action, the IDs it touched (never names), the client IP address, the time and a request ID. Examples:</p>
 <ul>
 <li>sign-in, sign-out, second-factor use, password and key changes, recovery phrase changes;</li>
 <li>session ends by the user, an administrator or the session policy;</li>
@@ -21,7 +21,7 @@
 <ul>
 <li>Someone who can write only to the database cannot change, remove or reorder events without the check failing.</li>
 <li>Someone who also has the server's data directory (the key and the witness) can rewrite and re-sign the chain. This is caught only by signed heads that an administrator saved somewhere the operator cannot reach.</li>
-<li>Administrators can run the check from the API, optionally against signed heads they saved, and the operator can run <code>vaultdrive audit verify</code>. A downloaded log can be checked independently with the published public key.</li>
+<li>Administrators can run the check from the API, optionally against signed heads they saved, and the operator can run <code>vaultdrive audit verify</code>. A downloaded log can be checked independently with a public key saved earlier, not the one inside the file being checked.</li>
 <li>Events are written right after the action, in a transaction of their own. If the server stops between the two, the event can be lost; this is logged as an error.</li>
 </ul>
 <aside class="note">To keep the operator honest, save the signed head and the public key from the integrity check from time to time, outside FSS, and check against them later.</aside>

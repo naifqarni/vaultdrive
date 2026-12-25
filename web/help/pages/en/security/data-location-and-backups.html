@@ -25,7 +25,7 @@
 <h2 id="backups">Backups</h2>
 <ul>
 <li><code>vaultdrive backup</code> takes a consistent snapshot of the database and the blocks it names while the server runs, on any combination of SQLite or PostgreSQL and local or S3 storage. Scheduled backups keep a configurable number of daily and weekly snapshots. Each snapshot has a manifest with the SHA-256 of its database copy and can be checked with <code>verify-backup</code>.</li>
-<li>Backups are <strong>not encrypted by FSS</strong>. File contents and keys in them are ciphertext, but the database copy holds the metadata, the second-factor secrets and the server's HMAC keys in clear. Encrypt copies that leave the machine.</li>
+<li>Backups are <strong>not encrypted by FSS</strong>. File contents and keys in them are ciphertext, but the database copy holds the metadata, the second-factor secrets and the server's HMAC keys in clear, and each snapshot also holds a copy of the server's configuration file, with any passwords and access keys set in it. Encrypt copies that leave the machine.</li>
 <li>The audit signing key is kept out of backups on purpose, so that a backup cannot be used to re-sign an edited audit log. Back it up separately, away from database backups.</li>
 <li>Restoring an older backup rolls audit chains back; the server detects this and stops signing those chains until the operator accepts it, which is recorded in the organization's log.</li>
 </ul>

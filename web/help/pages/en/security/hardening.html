@@ -12,7 +12,7 @@
 <table>
 <thead><tr><th>Page</th><th>Headers set by the shipped configuration</th></tr></thead>
 <tbody>
-<tr><td>Office editor</td><td>A strict Content Security Policy (everything from its own host only, no forms, no objects, framing only by Drive), <code>nosniff</code>, <code>no-referrer</code>, cross-origin isolation headers and a restrictive Permissions Policy</td></tr>
+<tr><td>Office editor</td><td>A strict Content Security Policy (everything from its own host only, no forms, no objects, framing only by Drive), <code>nosniff</code>, <code>no-referrer</code>, cross-origin opener and resource policies and a restrictive Permissions Policy</td></tr>
 <tr><td>Email verification page</td><td>A strict Content Security Policy, <code>frame-ancestors 'none'</code> and <code>X-Frame-Options: DENY</code></td></tr>
 <tr><td>Landing page</td><td>A strict Content Security Policy with no connections and no framing</td></tr>
 <tr><td>Operator panel</td><td>A strict Content Security Policy (no inline scripts, no framing) and <code>X-Frame-Options: DENY</code></td></tr>
@@ -29,7 +29,7 @@
 <li>One account may hold at most 1,000,000 files and folders, one folder 100,000 items, and nesting is limited to 100 levels (all configurable).</li>
 <li>The HTTP server sets a header read timeout (30 seconds) and an idle timeout (2 minutes), but no overall read or write timeout, so that large blocks can stream. Put a proxy with its own limits in front of it.</li>
 <li>Block upload and download URLs are signed, expire after 2 and 1 hours, and stop working when the session that requested them ends.</li>
-<li>Public links expire after at most 90 days.</li>
+<li>A public link's expiry, when one is set, is at most 90 days ahead. A link can also have no expiry; the sharing policy can turn public links off, but cannot require an expiry.</li>
 </ul>
 
 <h2 id="isolation">Isolation between organizations</h2>
@@ -47,8 +47,8 @@
 <ul>
 <li>It runs on its own host (<code>office.</code> your domain), so it shares no storage, cookies or keys with Drive and cannot read Drive's page. On a single-host setup it runs on Drive's origin; the network rules still apply there, the storage separation does not.</li>
 <li>Its Content Security Policy allows scripts, connections, frames and workers from its own host only, so neither the editor nor a document can send anything to another host.</li>
-<li>It runs in a sandboxed frame with no popups, downloads, navigation or form submissions. Macros, plugins and loading images by URL are off, and content that a document links to by address is removed before import.</li>
+<li>It runs in a sandboxed frame with no popups, downloads, navigation or form submissions. Macros, plugins and loading images by URL are off, and content that a .docx, .xlsx or .pptx file links to by address is removed before import (in older formats the Content Security Policy blocks it).</li>
 <li>It clears its storage when it opens and closes. Saves are encrypted by Drive before upload, and co-editing messages are encrypted with a key derived from the file's content key.</li>
 <li>A browser test opens hostile documents and runs exploit-like code inside the editor, and fails on any request to another origin or plaintext left in storage.</li>
 </ul>
-<p>Limits: the editor is a third-party build of ONLYOFFICE and needs <code>'unsafe-inline'</code> and <code>'unsafe-eval'</code>. The co-editing relay cannot read messages, but a malicious server could drop, delay, replay or misattribute them.</p>
+<p>Limits: the editor is a third-party build of ONLYOFFICE and needs <code>'unsafe-inline'</code> and <code>'unsafe-eval'</code>. The co-editing relay cannot read messages, but a malicious server could drop, delay, replay or misattribute them. A compromised editor could send the open document into the co-editing relay as plaintext, where the server and the file's other editors would see it.</p>

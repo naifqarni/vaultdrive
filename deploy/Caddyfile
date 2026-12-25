@@ -44,10 +44,17 @@
 		Cross-Origin-Resource-Policy "same-origin"
 		Permissions-Policy "camera=(), microphone=(), geolocation=(), payment=()"
 	}
-	# Pages are revalidated on every load; styles, fonts and screenshots have hashed names.
-	@helpassets path /help/assets/*
+	# Pages are revalidated on every load; styles, fonts and screenshots have hashed names. A
+	# missing asset's 404 is revalidated too, so one asked for mid-upgrade is fetched again.
+	@helpassets {
+		path /help/assets/*
+		file
+	}
 	header @helpassets Cache-Control "public, max-age=1209600"
-	@helppages not path /help/assets/*
+	@helppages not {
+		path /help/assets/*
+		file
+	}
 	header @helppages Cache-Control "no-cache"
 }
 

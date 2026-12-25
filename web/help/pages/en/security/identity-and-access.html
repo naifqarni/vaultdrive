@@ -3,7 +3,7 @@
 
 <h2 id="sign-in">Password sign-in</h2>
 <ul>
-<li>Sign-in uses SRP-6a: the password never leaves the device, and the server stores a verifier, not a password hash it could compare against. A captured sign-in exchange cannot be replayed.</li>
+<li>Sign-in uses SRP-6a: the password never leaves the device, and the server stores an SRP verifier, not the password. As with any password hash, someone with a copy of the database can still try guesses against a verifier offline, each costing a bcrypt computation. A captured sign-in exchange cannot be replayed.</li>
 <li>Unknown names get stable fake SRP parameters, with a fresh server value on each request, so the answer does not show which accounts exist.</li>
 <li>Failed sign-ins are limited per account and address (10 per 15 minutes), per address across accounts (30), and per account across all addresses (100).</li>
 <li>A password change ends the user's other sessions.</li>
@@ -35,11 +35,11 @@
 <li>Server limits: 90 days idle, 180 days in total (both configurable by the operator).</li>
 <li>An organization can shorten both: a maximum session length from 1 hour to 180 days and an idle limit from 5 minutes to 90 days. The rule applies to sessions already open, on their next request.</li>
 <li>Administrators can list a member's sessions and end one or all of them.</li>
-<li>Tokens are random 256-bit values; the server stores only their SHA-256 hashes.</li>
+<li>Tokens are 256-bit values, random at sign-in and derived with the server's HMAC key on each refresh; the server stores only their SHA-256 hashes.</li>
 </ul>
 
 <h2 id="networks">Allowed networks</h2>
-<p>An organization can restrict its members to a list of up to 100 IPv4 or IPv6 ranges, such as the office network and the VPN. Outside them, password sign-in, every signed-in request and block downloads with a member's storage token are refused. Guests are covered only if the organization chooses. Public links are not covered; turn them off in the sharing policy if needed. The server refuses a list that would exclude the administrator saving it. The address checked is the one the server sees through its trusted proxies, so the proxy configuration matters.</p>
+<p>An organization can restrict its members to a list of up to 100 IPv4 or IPv6 ranges, such as the office network and the VPN. Outside them, password sign-in, every signed-in request and block downloads with a member's storage token are refused. Guests are covered only if the organization chooses. Public links are not covered; turn them off in the sharing policy if needed. The server refuses a list that would exclude the administrator saving it. The address checked is the one the server sees through its trusted proxies, so the proxy configuration matters: by default the server believes the <code>X-Forwarded-For</code> header from any loopback or private address. On an internal network, set the trusted proxies to your proxy's addresses only, and do not let clients reach the server's port directly, or they can choose the address the server sees.</p>
 
 <h2 id="roles">Administrator roles</h2>
 <table>

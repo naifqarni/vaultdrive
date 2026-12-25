@@ -3,11 +3,11 @@
 <aside class="secure">File contents, file and folder names, documents, comments and private keys are encrypted on the user's device before they reach the server. The server stores ciphertext and has no key that decrypts it.</aside>
 
 <h2 id="what-fss-is">What FSS is</h2>
-<p>FSS is a self-hosted drive with end-to-end encryption, Calendar, Docs and an office editor, for organizations. It consists of:</p>
+<p>FSS is a self-hosted drive with end-to-end encryption, Calendar and an office editor for documents, spreadsheets and presentations, for organizations. It consists of:</p>
 <ul>
 <li>one server program (the API, the real-time relays for Docs and the office editor, background jobs and the operator panel), written in Go;</li>
 <li>a database (SQLite for one server, or PostgreSQL) and a block store (a local disk or an S3-compatible bucket);</li>
-<li>web apps for Drive, Account, Calendar and Docs, built from Proton's open-source web clients at one pinned upstream commit, with FSS's own patches applied at build time, plus FSS's office editor;</li>
+<li>web apps for Drive, Account and Calendar, built from Proton's open-source web clients at one pinned upstream commit, with FSS's own patches applied at build time, plus FSS's office editor;</li>
 <li>a TLS proxy (Caddy, or nginx in front of it) that serves the web apps and forwards the API.</li>
 </ul>
 <p>The cryptography (OpenPGP keys, SRP sign-in) runs in the clients. The server checks the shape of what it receives, stores it and enforces access rules. It never decrypts user data.</p>
@@ -28,7 +28,7 @@
 
 <h2 id="server-sees">What the server and its operator can see</h2>
 <p>End-to-end encryption hides contents and names, not metadata. The server sees account names and email addresses, organization membership, the shape of the folder tree, encrypted sizes, file types, timestamps, who shares with whom, public links and their use, and client IP addresses in the audit log. The full list is in <a href="security/what-the-server-sees">What the server sees</a>.</p>
-<p>Someone who controls the server cannot read files, but can still deny service, delete data, read the metadata above and, most importantly for a web application, change the JavaScript it serves. See <a href="security/web-app-integrity">Web app integrity</a>.</p>
+<p>Someone who controls the server cannot read files from what it stores, but can still deny service, delete data, read the metadata above and, most importantly for a web application, change the JavaScript it serves. See <a href="security/web-app-integrity">Web app integrity</a>.</p>
 
 <h2 id="deployment">Deployment models</h2>
 <ul>
@@ -42,7 +42,7 @@
 <li>Sign-in with SRP, two-factor authentication (authenticator app or security key) that an organization can require, and single sign-on over OpenID Connect with SCIM provisioning.</li>
 <li>Per-organization session lifetime and idle limits, allowed networks, administrator roles, sharing policy, legal holds and watermarks.</li>
 <li>An organization audit log that is a hash chain signed with a key kept outside the database, exportable for an auditor.</li>
-<li>Post-quantum OpenPGP keys made by the web apps for every account and every new file and folder, with a stricter CNSA 2.0-aligned profile available.</li>
+<li>Post-quantum OpenPGP keys made by the web apps for every account that signs in to them and for every new share, folder and file they create, with a stricter CNSA 2.0-aligned profile available.</li>
 <li>Signed release images with an SBOM, and vulnerability scanning in CI.</li>
 </ul>
 

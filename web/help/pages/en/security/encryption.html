@@ -35,7 +35,7 @@
 <ul>
 <li>After a sign-in, the web apps give the account post-quantum user and address keys of the server's crypto profile. A new account gets them at its first sign-in, before Drive creates its first folder. The earlier v4 keys are kept, so older data still opens.</li>
 <li>The web apps also make every new share, folder and file key as a post-quantum key, so names, passphrases and content keys below it are encrypted with ML-KEM.</li>
-<li>The server enforces the profile as a floor for account keys, and refuses a new post-quantum node key that is weaker than the profile. Under the default profile it still accepts v4 node keys, which Proton's mobile and desktop apps make.</li>
+<li>The server refuses a new post-quantum account key that is not of the profile, and a new post-quantum node key that is weaker than the profile. It does not require an account to have post-quantum keys: an account that never signs in to the web apps keeps only its v4 keys. Under the default profile the server still accepts v4 account and node keys, which Proton's mobile and desktop apps make; under <code>cnsa</code> it refuses v4 node keys but still accepts v4 account keys.</li>
 </ul>
 <p>What stays classical or unproven:</p>
 <ul>
@@ -53,6 +53,7 @@
 <ul>
 <li>It is <strong>off by default</strong>. The operator turns it on by setting a key transparency domain, which needs public DNS, port 80 and a public certificate authority (Let's Encrypt or ZeroSSL). An installation with no internet access cannot use it as built.</li>
 <li>Turned on, the web apps verify in log mode by default; warnings to users are a separate setting.</li>
+<li>The web apps switch key transparency off by themselves 70 days after the list of Certificate Transparency logs built into them was made. The web apps image must be rebuilt at least that often for it to keep working.</li>
 <li>The browser test covers the self-audit of a user's own addresses, including a server that lies about an epoch. A test that Drive refuses to share to a key missing from the log does not exist, so do not rely on key transparency to stop a substituted key at the moment of sharing.</li>
 <li>A server that also serves the web apps can serve them without key transparency. It is meaningful against the server only for a web build served from elsewhere with the domain and key compiled in.</li>
 <li>No independent monitor of the log is shipped yet.</li>
