@@ -9,7 +9,7 @@
  */
 import { type BrowserContext, type Page, expect, test } from '@playwright/test';
 
-import { ApiRecorder, handleOnboarding, openFolder, row, selectItem } from './helpers';
+import { ApiRecorder, handleOnboarding, openFolder, row, selectItem, selectOnly } from './helpers';
 
 const username = process.env.E2E_USERNAME || '';
 const password = process.env.E2E_PASSWORD || '';
@@ -38,7 +38,7 @@ test.afterAll(async () => {
             await expect(page.getByTestId('toolbar-new-folder')).toBeVisible({ timeout: 60_000 });
             const item = row(page, folderName);
             if (await item.isVisible({ timeout: 15_000 }).catch(() => false)) {
-                await item.click();
+                await selectOnly(item);
                 await page.getByTestId('toolbar-trash').click();
                 await expect(item).toBeHidden();
                 await page.getByRole('link', { name: 'Trash', exact: true }).click();
