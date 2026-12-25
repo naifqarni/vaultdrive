@@ -53,12 +53,17 @@ func TestCoreEvents(t *testing.T) {
 	if used == 0 {
 		t.Fatal("no used space after upload")
 	}
-	for _, ver := range []string{"v4", "v5", "v6"} {
+	for _, ver := range []string{"v4", "v5"} {
 		page, next := alice.coreEvents(ver, cur)
 		if next == cur || page["UsedSpace"].(float64) != used || page["UsedDriveSpace"].(float64) != used ||
 			page["User"].(J)["UsedSpace"].(float64) != used || page["ProductUsedSpace"].(J)["Drive"].(float64) != used {
 			t.Fatalf("%s core events after upload: %v", ver, page)
 		}
+	}
+	// v6 names the user instead (core_events_v6_test.go covers the layout).
+	if page, next := alice.coreEvents("v6", cur); next == cur || page["User"] != nil || page["UsedSpace"].(float64) != used ||
+		len(page["Users"].([]any)) != 1 {
+		t.Fatalf("v6 core events after upload: %v", page)
 	}
 	// Every version names the newest event the same way.
 	for _, ver := range []string{"v4", "v5", "v6"} {
