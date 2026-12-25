@@ -389,6 +389,26 @@ a:has(> .ledger-lockup):hover {
 	margin-inline: 4px;
 }
 
+// Calm Teal: the top bar does not name the host (it stays in Settings and the details panel). Drive
+// keeps the transfer state alone, as a quiet borderless chip ("All synced", "Uploading 1 file").
+.topnav-list .vd-host-chip {
+	border: 0;
+	background: transparent;
+	color: var(--text-weak);
+
+	.vd-host-chip-host {
+		display: none;
+	}
+
+	> span + span {
+		border-inline-start: 0;
+	}
+}
+
+.topnav-list .vd-host-chip-item:not(:has(.vd-host-chip-status)) {
+	display: none;
+}
+
 // ---------------------------------------------------------------------------------------------
 // Proton's components in the Ledger look. Colours already come from the theme; these are the
 // shapes (Calm Teal): pill buttons, radius 10 for fields, 14 for cards, 20 for dialogs, one pop

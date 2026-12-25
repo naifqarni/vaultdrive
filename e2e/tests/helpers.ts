@@ -65,10 +65,29 @@ export class ApiRecorder {
 export const row = (page: Page, name: string): Locator =>
     page.getByTestId('drive-explorer-row').filter({ hasText: name });
 
-export const selectItem = async (page: Page, name: string) => {
-    const item = row(page, name);
+// A plain click on a row opens it (web/scripts/ledger-drive.mjs, section 7); the checkbox selects.
+// selectOnly leaves this row the only one selected, as a plain click used to.
+export const selectOnly = async (item: Locator) => {
+    const page = item.page();
     await expect(item).toBeVisible();
-    await item.click();
+    const box = (r: Locator) => r.locator('label:has(input[type="checkbox"])').first();
+    const target = await item.getAttribute('data-drive-explorer-item-uid');
+    const checked = page
+        .getByTestId('drive-explorer-row')
+        .filter({ has: page.locator('input[type="checkbox"]:checked') });
+    for (let i = (await checked.count()) - 1; i >= 0; i--) {
+        const r = checked.nth(i);
+        if ((await r.getAttribute('data-drive-explorer-item-uid')) !== target) {
+            await box(r).click();
+        }
+    }
+    if (!(await item.locator('input[type="checkbox"]').first().isChecked())) {
+        await box(item).click();
+    }
+};
+
+export const selectItem = async (page: Page, name: string) => {
+    await selectOnly(row(page, name));
 };
 
 export const openFolder = async (page: Page, name: string) => {
@@ -206,7 +225,7 @@ export const deleteForever = async (page: Page, names: string[]) => {
         if (!(await item.count())) {
             continue;
         }
-        await item.first().click();
+        await selectOnly(item.first());
         await page.getByTestId('toolbar-trash').click();
         await expect(item).toHaveCount(0);
     }
