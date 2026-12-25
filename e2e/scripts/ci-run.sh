@@ -87,6 +87,17 @@ scenario() {
         spec_env+=(E2E_PEER_USERNAME=mallory "E2E_PEER_PASSWORD=$pass" "E2E_GUEST_SQL_DB=$data/drive.db") ;;
     docs-flows)
         spec_env+=(E2E_DOCS=1) ;;
+    company-signin)
+        # Single sign-on through a customer's own Keycloak (keycloak-setup.sh's variables in the
+        # environment): the operator makes the organization and sets its email domain on the
+        # admin port; its administrator, invited by mail, links the provider in the Account app.
+        local token=ci-admin-token-0123456789abcdef
+        users=""
+        server_args+=(-admin-addr 127.0.0.1:8097 -public-url http://drive.vaultdrive.localhost:4173)
+        server_env+=(VAULTDRIVE_ADMIN_TOKEN=$token VAULTDRIVE_SMTP_HOST=127.0.0.1 VAULTDRIVE_SMTP_PORT=2527 VAULTDRIVE_SMTP_SECURITY=none VAULTDRIVE_SMTP_FROM=drive@vaultdrive.localhost)
+        operator_bootstrap=$token
+        spec_env+=(E2E_ADMIN_URL=http://127.0.0.1:8097 E2E_SMTP_PORT=2527)
+        [ -n "${VAULTDRIVE_TEST_KEYCLOAK_ADMIN_URL:-}" ] && spec_env+=(E2E_KEYCLOAK_URL=$VAULTDRIVE_TEST_KEYCLOAK_ADMIN_URL) ;;
     operator-console)
         # The console on its own port; the spec sets up the first operator with the shared token.
         # With a Keycloak prepared by keycloak-setup.sh (its variables in the environment), the

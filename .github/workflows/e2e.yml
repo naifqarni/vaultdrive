@@ -256,7 +256,9 @@ jobs:
       - name: Start Keycloak
         if: matrix.keycloak
         run: |
-          docker run -d --name keycloak -p 127.0.0.1:8180:8080 \
+          # On the runner's network, on 127.0.0.1:8180: Keycloak calls the server under test
+          # back (back-channel logout, company-signin.spec.ts) at 127.0.0.1:8080.
+          docker run -d --name keycloak --network host -e KC_HTTP_HOST=127.0.0.1 -e KC_HTTP_PORT=8180 \
             -e KC_BOOTSTRAP_ADMIN_USERNAME=admin -e KC_BOOTSTRAP_ADMIN_PASSWORD=admin \
             quay.io/keycloak/keycloak:26.4 start-dev
           # The service account the server's single sign-on uses (VAULTDRIVE_TEST_KEYCLOAK_*).
