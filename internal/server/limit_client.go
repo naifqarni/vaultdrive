@@ -113,6 +113,37 @@ func (s *Server) clientAddr(r *http.Request) (netip.Addr, bool) {
 type bucket struct {
 	tokens float64
 	at     time.Time
+	// rate is the bucket's size and refill per minute: the address's
+	// allowance, which a shared address multiplies.
+	rate float64
+}
+
+// SharedAddress is an address, or a network of addresses, that many people
+// share, such as an office's NAT or a VPN's exit (Config.SharedAddresses).
+// Each address in it has People times the per-address allowances: requests
+// without a session and failed sign-ins. Per-account limits are unchanged.
+type SharedAddress struct {
+	Prefix netip.Prefix
+	People int
+}
+
+// sharedBy is how many people the request's address stands for: the People
+// of the most specific SharedAddress that contains it, else 1.
+func (s *Server) sharedBy(r *http.Request) int {
+	if len(s.cfg.SharedAddresses) == 0 {
+		return 1
+	}
+	addr, ok := s.clientAddr(r)
+	if !ok {
+		return 1
+	}
+	people, bits := 1, -1
+	for _, sa := range s.cfg.SharedAddresses {
+		if sa.Prefix.Contains(addr) && sa.Prefix.Bits() > bits && sa.People > 0 {
+			people, bits = sa.People, sa.Prefix.Bits()
+		}
+	}
+	return people
 }
 
 func (s *Server) anonRate() float64 {
@@ -131,12 +162,15 @@ func (s *Server) allowAnon(r *http.Request) error {
 	if rate == 0 {
 		return nil
 	}
+	// The bucket of a shared address holds and refills its people's
+	// allowances together.
+	rate *= float64(s.sharedBy(r))
 	ip := s.clientIP(r)
 	now := time.Now()
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	refill := func(b *bucket) {
-		b.tokens = min(rate, b.tokens+now.Sub(b.at).Minutes()*rate)
+		b.tokens = min(b.rate, b.tokens+now.Sub(b.at).Minutes()*b.rate)
 		b.at = now
 	}
 	b := s.buckets[ip]
@@ -144,7 +178,7 @@ func (s *Server) allowAnon(r *http.Request) error {
 		if len(s.buckets) >= maxBuckets {
 			// A full bucket is the same as no bucket.
 			for k, v := range s.buckets {
-				if refill(v); v.tokens >= rate {
+				if refill(v); v.tokens >= v.rate {
 					delete(s.buckets, k)
 				}
 			}
@@ -152,9 +186,10 @@ func (s *Server) allowAnon(r *http.Request) error {
 				return errRateLimited
 			}
 		}
-		b = &bucket{tokens: rate, at: now}
+		b = &bucket{tokens: rate, at: now, rate: rate}
 		s.buckets[ip] = b
 	}
+	b.rate = rate // the configuration may differ from when it was made
 	refill(b)
 	if b.tokens < 1 {
 		return errRateLimited
@@ -175,7 +210,7 @@ type failLimit struct {
 func (s *Server) loginLimits(r *http.Request, account string) []failLimit {
 	ip := s.clientIP(r)
 	return []failLimit{
-		{"ip:" + ip, maxIPFails},
+		{"ip:" + ip, maxIPFails * s.sharedBy(r)},
 		{account + "|" + ip, maxLoginFails},
 		{account, maxAccountFails},
 	}
