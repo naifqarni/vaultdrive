@@ -283,7 +283,16 @@ const moveVia = async (page: Page, name: string, destination: string, parent: st
             await expect(dest).toBeVisible({ timeout: 3_000 });
         })
             .toPass({ timeout: 30_000 })
-            .then(() => true, (e) => (attempt >= 2 ? Promise.reject(e) : false));
+            .then(
+                () => true,
+                async (e) => {
+                    // Say what the tree listed instead (CI artifacts are not readable here).
+                    const items = await dialog.getByTestId('directorytree-item-name').allInnerTexts().catch(() => []);
+                    const dialogs = await page.getByRole('dialog').count().catch(() => -1);
+                    console.log(`::warning::concurrency moveVia attempt ${attempt}: ${destination} not in the tree; ${dialogs} dialog(s), tree: ${JSON.stringify(items).slice(0, 300)}`);
+                    return attempt >= 2 ? Promise.reject(e) : false;
+                }
+            );
         if (found) {
             break;
         }
