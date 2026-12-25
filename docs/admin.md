@@ -672,7 +672,10 @@ Browsers signed in with the token are signed out by the upgrade.
 
 - Separate listener, off unless configured; keep it off the internet. If you do put it
   behind your reverse proxy, use its own host name over HTTPS, and preferably restrict it
-  to your own addresses.
+  to your own addresses. The panel records and rate-limits the address each request
+  comes from; it believes `X-Forwarded-For` only from proxies named in
+  `-trusted-proxies` (`VAULTDRIVE_TRUSTED_PROXIES`), never from the default loopback and
+  private networks, so behind a proxy name it there.
 - Each person has their own account with a password (PBKDF2-SHA256, 600,000 rounds) and a
   TOTP second factor; a code works once. Ten failed sign-ins from one address, or for one
   name, (100 from everywhere) lock sign-in for 15 minutes. Setup codes and API tokens are
