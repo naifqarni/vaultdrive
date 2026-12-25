@@ -99,9 +99,10 @@ func onProviderDomain(p ssoProvider, email string) bool {
 // ssoAddressAllowed reports whether a provider may vouch for an address
 // that is new here. A provider matched by email domain vouches for its
 // domain alone. One matched by realm vouches for the domains the operator
-// listed for it, except a domain that another organization signs in by
-// domain: that organization's provider, not this realm, speaks for those
-// addresses.
+// listed for it, except a domain that another organization claims (by its
+// provider's domain or its custom domain, or a domain above it:
+// domainClaimedByOther): that organization, not this realm, speaks for
+// those addresses.
 func ssoAddressAllowed(q querier, p ssoProvider, email string) (bool, error) {
 	_, domain, ok := cutLastAt(email)
 	if !ok || !onProviderDomain(p, email) {
@@ -110,9 +111,8 @@ func ssoAddressAllowed(q querier, p ssoProvider, email string) (bool, error) {
 	if !p.byRealm {
 		return true, nil
 	}
-	var other int
-	err := q.QueryRow(`SELECT COUNT(*) FROM sso_providers WHERE domain=? AND org_id<>? AND match_by='domain'`, strings.ToLower(domain), p.orgID).Scan(&other)
-	return other == 0, err
+	claimed, err := domainClaimedByOther(q, domain, p.orgID)
+	return !claimed && err == nil, err
 }
 
 // parseRealmDomains reads the email domains of a provider matched by
@@ -134,14 +134,14 @@ func parseRealmDomains(list string) (domains []string, ok bool) {
 func validRealmDomains(list string) bool { _, ok := parseRealmDomains(list); return ok }
 
 // realmDomainsFree refuses email domains for a provider matched by realm
-// that another organization signs in by domain.
+// that another organization claims (domainClaimedByOther).
 func realmDomainsFree(q querier, orgID string, domains []string) error {
 	for _, d := range domains {
-		var other int
-		if err := q.QueryRow(`SELECT COUNT(*) FROM sso_providers WHERE domain=? AND org_id<>? AND match_by='domain'`, d, orgID).Scan(&other); err != nil {
+		claimed, err := domainClaimedByOther(q, d, orgID)
+		if err != nil {
 			return err
 		}
-		if other > 0 {
+		if claimed {
 			return adminErr(http.StatusConflict, "Another organization signs in addresses on "+d)
 		}
 	}

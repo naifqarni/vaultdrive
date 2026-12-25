@@ -288,6 +288,16 @@ func TestSingleSignOnByRealm(t *testing.T) {
 			t.Fatalf("%s: %d", email, status)
 		}
 	}
+	// Nor on a domain under one another organization signs in: a claim on
+	// rival.test covers eu.rival.test (org_domain_claims.go), whether the
+	// realm lists it before or after the claim was made.
+	s.admin.want(409, "PUT", ssoPath, merge(provider, J{"RealmDomains": "gmail.test eu.rival.test"}))
+	if _, err := s.st.SystemQ("test").Exec(`UPDATE sso_providers SET realm_domains='gmail.test mail.test eu.rival.test' WHERE org_id=?`, s.acme); err != nil {
+		t.Fatal(err)
+	}
+	if status, _ := signInPlain(t, idp, s.c.base, ssoChallenge(t, onAcme, "ceo@eu.rival.test"), J{"email": "ceo@eu.rival.test", "email_verified": true}, nil); status != 403 {
+		t.Fatalf("an address under another organization's domain: %d", status)
+	}
 	// The domain-matched provider still works as before, on the main host.
 	if tok := ssoChallenge(t, main, "rita@rival.test"); tok == "" {
 		t.Fatal("rival's provider")
