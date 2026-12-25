@@ -104,7 +104,15 @@ func (s *Server) AdminHandler(token string) (http.Handler, error) {
 	mux.Handle("GET /{$}", files)
 	mux.Handle("GET /app.js", files)
 	mux.Handle("GET /app.css", files)
-	mux.Handle("GET /inter.woff2", files)
+	mux.Handle("GET /ledger-themes.css", files)
+	// The Ledger fonts, one route each, so that the folder itself is never listed.
+	fonts, err := fs.Glob(static, "fonts/*.woff2")
+	if err != nil {
+		return nil, err
+	}
+	for _, f := range fonts {
+		mux.Handle("GET /"+f, files)
+	}
 	a.operatorRoutes(mux)
 	a.handle(mux, "GET /api/overview", a.overview)
 	a.handle(mux, "GET /api/users", a.users)
