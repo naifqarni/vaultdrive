@@ -1,10 +1,12 @@
 package server
 
 import (
+	"context"
 	"net"
 	"net/http"
 	"net/netip"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -37,20 +39,34 @@ var maxBuckets = 100000
 var errRateLimited = errf(http.StatusUnprocessableEntity, codeTooManyAttempts, "Too many requests. Please try again later")
 
 // DefaultTrustedProxies are the networks whose X-Forwarded-For header is
-// believed when Config.TrustedProxies is nil: loopback and private networks,
-// where a reverse proxy in front of the server normally sits.
+// believed when Config.TrustedProxies and Config.TrustedProxyHosts are both
+// unset: loopback only, for a proxy on the same machine. A proxy elsewhere,
+// such as one in another container, must be named (-trusted-proxies): a
+// client on a private network must not be able to name its own address by
+// sending the header (security review 2026-12-25, F4).
 var DefaultTrustedProxies = []netip.Prefix{
 	netip.MustParsePrefix("127.0.0.0/8"),
 	netip.MustParsePrefix("::1/128"),
+}
+
+// PrivateNetworks are the private (RFC 1918) and unique local (RFC 4193)
+// networks, which -trusted-proxies spells "private". The previous default.
+var PrivateNetworks = []netip.Prefix{
 	netip.MustParsePrefix("10.0.0.0/8"),
 	netip.MustParsePrefix("172.16.0.0/12"),
 	netip.MustParsePrefix("192.168.0.0/16"),
 	netip.MustParsePrefix("fc00::/7"),
 }
 
+// proxiesNamed reports whether the operator listed the trusted proxies,
+// rather than leaving the loopback default.
+func (s *Server) proxiesNamed() bool {
+	return s.cfg.TrustedProxies != nil || len(s.cfg.TrustedProxyHosts) > 0
+}
+
 func (s *Server) trusted(a netip.Addr) bool {
 	proxies := s.cfg.TrustedProxies
-	if proxies == nil {
+	if !s.proxiesNamed() {
 		proxies = DefaultTrustedProxies
 	}
 	for _, p := range proxies {
@@ -58,7 +74,93 @@ func (s *Server) trusted(a netip.Addr) bool {
 			return true
 		}
 	}
-	return false
+	return s.proxyHosts != nil && s.proxyHosts.contains(a)
+}
+
+// lookupProxyHost resolves a trusted proxy's host name. A variable so tests
+// can replace it.
+var lookupProxyHost = func(ctx context.Context, host string) ([]netip.Addr, error) {
+	return net.DefaultResolver.LookupNetIP(ctx, "ip", host)
+}
+
+const (
+	// proxyHostsTTL is how long the addresses of trusted proxy host names
+	// are kept.
+	proxyHostsTTL = 30 * time.Second
+	// proxyHostsRetry is how soon after a lookup a peer that is not one of
+	// the addresses makes another: a proxy container that was recreated has
+	// a new address.
+	proxyHostsRetry = 2 * time.Second
+)
+
+// proxyHosts holds the addresses of the trusted proxies named by host name
+// (Config.TrustedProxyHosts), such as the Caddy container in compose, whose
+// address Docker assigns. They are looked up again every proxyHostsTTL, and
+// sooner when a peer is not one of them, in the background: a request never
+// waits for DNS but the first.
+type proxyHosts struct {
+	names []string
+	mu    sync.Mutex
+	addrs []netip.Addr
+	at    time.Time // last lookup started; zero before the first
+	busy  bool
+}
+
+func newProxyHosts(names []string) *proxyHosts {
+	if len(names) == 0 {
+		return nil
+	}
+	return &proxyHosts{names: names}
+}
+
+func (p *proxyHosts) contains(a netip.Addr) bool {
+	p.mu.Lock()
+	if p.at.IsZero() {
+		p.at = time.Now()
+		p.mu.Unlock()
+		p.lookup()
+		p.mu.Lock()
+	}
+	found := false
+	for _, x := range p.addrs {
+		if x == a {
+			found = true
+			break
+		}
+	}
+	age := time.Since(p.at)
+	if !p.busy && (age > proxyHostsTTL || (!found && age > proxyHostsRetry)) {
+		p.busy, p.at = true, time.Now()
+		go p.lookup()
+	}
+	p.mu.Unlock()
+	return found
+}
+
+// lookup resolves every name. A name that does not resolve keeps its
+// previous addresses: the proxy may be restarting.
+func (p *proxyHosts) lookup() {
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	var addrs []netip.Addr
+	failed := false
+	for _, n := range p.names {
+		as, err := lookupProxyHost(ctx, n)
+		if err != nil {
+			failed = true
+			continue
+		}
+		for _, a := range as {
+			addrs = append(addrs, a.Unmap())
+		}
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.busy = false
+	if failed {
+		addrs = append(addrs, p.addrs...)
+	}
+	p.addrs = addrs
 }
 
 // clientIP returns the address a request came from. When the peer is a

@@ -111,7 +111,7 @@ Now (`internal/server/limit_client.go`):
   ten addresses, and password spraying from one address stops at 30 guesses.
   A correct password clears the account counters but not the address one.
 - The client address comes from `X-Forwarded-For` only when the request
-  arrives from a trusted proxy (loopback and private networks by default,
+  arrives from a trusted proxy (loopback by default, the Caddy container in compose,
   `VAULTDRIVE_TRUSTED_PROXIES`), read from the right so a client cannot
   choose its own address. IPv6 clients are grouped by /64.
 - Every refusal is HTTP 422 with code 2028 and no `Retry-After`, which ends

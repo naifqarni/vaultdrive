@@ -40,8 +40,11 @@ that holds every address (`/0`) is refused. Changes are audited as
 `organization.networks_change`.
 
 The address used is the one the server sees, through its trusted proxies
-(`VAULTDRIVE_TRUSTED_PROXIES`). Behind a proxy the server does not trust,
-every request seems to come from the proxy.
+(`VAULTDRIVE_TRUSTED_PROXIES`, by default loopback only; see
+[deploy-behind-proxy.md](deploy-behind-proxy.md#client-addresses)). Behind a
+proxy the server does not trust, every request seems to come from the proxy.
+List only the proxies themselves: a client at an address listed as a proxy
+can claim any address, and so pass the allow-list.
 
 ## Not locking yourself out
 

@@ -100,9 +100,14 @@ type Config struct {
 	// once (each up to 8 MiB); further uploads wait. 0 means 64.
 	MaxBlockBuffers int
 	// TrustedProxies are the networks whose X-Forwarded-For header names the
-	// client address used by the per-address limits. Nil means
-	// DefaultTrustedProxies; an empty list trusts no proxy.
+	// client address used by the per-address limits, the organization
+	// network allow-lists and the audit log. Nil, with no TrustedProxyHosts,
+	// means DefaultTrustedProxies (loopback); an empty list trusts no proxy.
 	TrustedProxies []netip.Prefix
+	// TrustedProxyHosts are host names of trusted proxies, such as a proxy
+	// container whose address Docker assigns. They are resolved again
+	// regularly (limit_client.go, proxyHosts).
+	TrustedProxyHosts []string
 	// AnonRateLimit is how many requests without a session one client
 	// address may send per minute. Zero means 120; negative turns it off.
 	AnonRateLimit int
@@ -308,6 +313,8 @@ type Server struct {
 	retentionRan time.Time
 	fails        map[string]*failCount
 	buckets      map[string]*bucket
+	// proxyHosts holds the addresses of Config.TrustedProxyHosts.
+	proxyHosts *proxyHosts
 	// twoFAFails counts wrong second factors per session.
 	twoFAFails map[string]*failCount
 	// usedChallenges holds WebAuthn challenges that were already answered,
@@ -385,6 +392,7 @@ func New(cfg Config, st *store.Store) (*Server, error) {
 		cfg: cfg, st: st, blocks: blocks, log: cfg.Logger, mux: http.NewServeMux(), secret: secret,
 		srp: map[string]*srpSession{}, fails: map[string]*failCount{}, buckets: map[string]*bucket{},
 		twoFAFails: map[string]*failCount{}, usedChallenges: map[string]time.Time{},
+		proxyHosts: newProxyHosts(cfg.TrustedProxyHosts),
 	}
 	if s.sessionKey, err = st.Secret("session-token-key"); err != nil {
 		return nil, err
