@@ -240,6 +240,69 @@ patch(
 );
 
 // ---------------------------------------------------------------------------------------------
+// 5. The details panel beside the file list (VdDetailsPanel.tsx): "Details" on one item opens it on
+//    wide screens (Proton's dialog stays for narrow ones, several items, and "All details").
+{
+    const folderView = `${drive}/sections/folders/FolderView/FolderView.tsx`;
+    const actions = `${drive}/sections/folders/useFolderActions.tsx`;
+    if (has(folderView) && has(actions)) {
+        copyFileSync(join(src, 'VdDetailsPanel.tsx'), join(root, `${drive}/vaultdrive/VdDetailsPanel.tsx`));
+    }
+    patch(
+        actions,
+        `            const item = selectedItems[0];
+            void showDetailsModal({ nodeUid: item.uid });`,
+        `            const item = selectedItems[0];
+            if (vdDetailsPanelFits()) {
+                openVdDetailsPanel();
+            } else {
+                void showDetailsModal({ nodeUid: item.uid });
+            }`,
+        'details opens the panel'
+    );
+    patch(
+        actions,
+        "import type { FolderViewItem } from './useFolder.store';\n",
+        "import type { FolderViewItem } from './useFolder.store';\nimport { openVdDetailsPanel, vdDetailsPanelFits } from '../../vaultdrive/VdDetailsPanel';\n",
+        'details panel import'
+    );
+    patch(
+        folderView,
+        `    return (
+        <>
+            {permissions.canEdit ? (`,
+        `    return (
+        <div className="vd-details-layout">
+          <div className="vd-list-column">
+            {permissions.canEdit ? (`,
+        'details panel beside the list'
+    );
+    patch(
+        folderView,
+        `            ) : (
+                folderBrowser
+            )}
+        </>
+    );`,
+        `            ) : (
+                folderBrowser
+            )}
+            <VdListFooter />
+          </div>
+            <VdDetailsPanel />
+        </div>
+    );`,
+        'details panel beside the list (end)'
+    );
+    patch(
+        folderView,
+        "import { FolderBrowser } from './FolderBrowser';\n",
+        "import { FolderBrowser } from './FolderBrowser';\nimport { VdDetailsPanel, VdListFooter } from '../../../vaultdrive/VdDetailsPanel';\n",
+        'details panel import in the folder view'
+    );
+}
+
+// ---------------------------------------------------------------------------------------------
 // 4. The stylesheet: after Ledger's, in the same file every app uses (ledger.mjs copies it).
 {
     const file = 'packages/styles/scss/_ledger.scss';
