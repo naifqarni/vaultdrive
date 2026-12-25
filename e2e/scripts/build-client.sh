@@ -103,7 +103,10 @@ node "$here/../web/scripts/no-desktop-check.mjs" "$src"
 # whose components it builds on (web/ledger/README.md); the guided first use imports its parts.
 node "$here/../web/scripts/ledger.mjs" "$src"
 node "$here/../web/scripts/ledger-drive.mjs" "$src"
+# The admin pages in Ledger and the FSS parts, as web/build.sh applies them: what customers run.
+node "$here/../web/scripts/admin-look.mjs" "$src"
 node "$here/../web/scripts/ledger-auth.mjs" "$src"
+node "$here/../web/scripts/fss-parts.mjs" "$src"
 node "$here/../web/scripts/add-arabic.mjs" "$src" drive account calendar
 # Key transparency against this server's log (web/scripts/key-transparency.mjs). With E2E_KT_TEST=1
 # (CI's e2e build, and ci-run.sh key-transparency) the clients also trust a test authority's roots,
