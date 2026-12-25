@@ -19022,6 +19022,106 @@
 ]
 },
 "vd:LedgerDrive": {
+"${ folders } folder": [
+"${ folders } مجلد",
+"مجلد واحد",
+"مجلدان",
+"${ folders } مجلدات",
+"${ folders } مجلدًا",
+"${ folders } مجلد"
+],
+"${ files } file": [
+"${ files } ملف",
+"ملف واحد",
+"ملفان",
+"${ files } ملفات",
+"${ files } ملفًا",
+"${ files } ملف"
+],
+"${ size } in this folder": [
+"${ size } في هذا المجلد"
+],
+"Can manage": [
+"يمكنه الإدارة"
+],
+"Can edit": [
+"تعديل"
+],
+"Can view": [
+"عرض فقط"
+],
+"Select one item to see its details.": [
+"حدّد عنصرًا واحدًا لعرض تفاصيله."
+],
+"Select a file or folder to see who can open it and its details.": [
+"حدّد ملفًا أو مجلدًا لترى من يمكنه فتحه وتفاصيله."
+],
+"Folder": [
+"مجلد"
+],
+"File": [
+"ملف"
+],
+"The details could not be loaded. Try again.": [
+"تعذّر تحميل التفاصيل. حاول مرة أخرى."
+],
+"Who can open this": [
+"من يمكنه فتح هذا"
+],
+"You": [
+"أنت"
+],
+"Invited": [
+"مدعو"
+],
+"Anyone with the link": [
+"أي شخص لديه الرابط"
+],
+"Ends ${ date }": [
+"ينتهي ${ date }"
+],
+"No end date": [
+"بلا تاريخ انتهاء"
+],
+"Password set": [
+"محمي بكلمة مرور"
+],
+"Only you. It isn't shared.": [
+"أنت فقط. لم تتم مشاركته."
+],
+"Shared with you. Its owner decides who else can open it.": [
+"تمت مشاركته معك. يقرر مالكه من يمكنه فتحه أيضًا."
+],
+"Manage sharing": [
+"إدارة المشاركة"
+],
+"Created by": [
+"أنشأه"
+],
+"Created": [
+"تاريخ الإنشاء"
+],
+"All details": [
+"كل التفاصيل"
+],
+"Proof": [
+"الإثبات"
+],
+"Signature verified": [
+"تم التحقق من التوقيع"
+],
+"Signature problem": [
+"مشكلة في التوقيع"
+],
+"Last version signed by ${ a }": [
+"آخر إصدار موقّع من ${ a }"
+],
+"End-to-end encrypted": [
+"مشفّر من طرف إلى طرف"
+],
+"${ h } stores it but can't read it.": [
+"يخزّنه ${ h } لكنه لا يستطيع قراءته."
+],
 "Encrypting on this device as it uploads": [
 "جارٍ التشفير على هذا الجهاز أثناء الرفع"
 ],
