@@ -1,0 +1,130 @@
+// vaultdrive: Calendar in the Ledger frame (FINAL.md decisions 4, 20, 24). Proton's calendar keeps
+// its layout; this puts it on the same template as Drive: the paper top bar and sidebar, the white
+// sheet with a hairline at its start, the range title at page-title weight, the week header on the
+// one ink rule, today as an ink tile, and hairline hour lines. 24-hour times and the Sunday week
+// start are the server's defaults (internal/server/account_settings.go).
+// Copied by web/scripts/ledger.mjs to packages/styles/scss/_ledger-calendar.scss and used by the
+// Calendar app's stylesheet only. Ledger tokens only (web/ledger/README.md).
+
+// The toolbar sits in the paper top bar with no box of its own.
+.header .toolbar--in-container,
+.toolbar--in-container {
+	--toolbar-background-color: transparent;
+
+	background-color: transparent;
+	border-radius: 0;
+}
+
+.toolbar-button {
+	border-radius: var(--r-control);
+}
+
+// The range ("December 2026"): the page title's weight, a step smaller to fit the bar.
+.toolbar .current-range {
+	font: 600 var(--t-title) var(--font-sans);
+	letter-spacing: -0.005em;
+}
+
+// Today: a secondary button with a visible edge, like the mockup's.
+.toolbar .button-outline-weak,
+.toolbar .button-ghost-weak[data-testid*='today'] {
+	border-color: var(--line-strong);
+	background: var(--bg);
+}
+
+// The sheet: white, a hairline at its start (no rounded floating card on the paper).
+.main.main--bordered,
+.main {
+	border-radius: 0;
+	border: 0;
+	border-inline-start: var(--hair-w) solid var(--line);
+	box-shadow: none;
+	background: var(--bg);
+}
+
+// The week header on the one ink rule.
+.calendar-grid-heading {
+	color: var(--text-weak);
+	font-weight: 500;
+}
+
+.calendar-row-heading,
+.calendar-grid-heading-container,
+.calendar-daygrid-header {
+	border-block-end-color: var(--rule);
+}
+
+.calendar-grid-heading-number {
+	color: var(--text);
+	font-weight: 600;
+	border-radius: var(--r-control);
+}
+
+@media screen {
+	.calendar-grid-heading[aria-current='date'] {
+		color: var(--text);
+
+		.calendar-grid-heading-number {
+			border-color: var(--ink);
+			background-color: var(--ink);
+			color: var(--text-on-ink);
+		}
+
+		&:hover .calendar-grid-heading-number,
+		&:focus .calendar-grid-heading-number {
+			border-color: var(--ink-hover);
+			background-color: var(--ink-hover);
+			color: var(--text-on-ink);
+		}
+	}
+}
+
+// Hour labels: the meta size, in the weak text.
+.calendar-time-grid .calendar-primary-timezone-cell,
+.calendar-time-grid-time,
+.calendar-aside-hour {
+	color: var(--text-weak);
+	font: var(--t-meta) var(--font-sans);
+	font-variant-numeric: tabular-nums;
+}
+
+// The mini calendar: today an ink tile, the selected week a paper band, the signal for focus only.
+.minicalendar {
+	.minicalendar-day {
+		border-radius: var(--r-control);
+	}
+
+	.minicalendar-day[aria-current='date'],
+	.minicalendar-day--today {
+		background-color: var(--ink);
+		color: var(--text-on-ink);
+		font-weight: 600;
+	}
+
+	.minicalendar-day[aria-pressed='true']:not([aria-current='date']) {
+		background-color: var(--sunken);
+		color: var(--text);
+	}
+}
+
+// Events: tinted blocks with a full border (decision 24), radius 4, no left-border cards.
+.calendar-eventcell {
+	border-radius: var(--r-control);
+}
+
+.calendar-eventcell-inner,
+.calendar-dayeventcell-inner {
+	border-radius: var(--r-control);
+}
+
+// The sidebar's calendar list: the density's row height, labels in the body size.
+.navigation-item .navigation-link {
+	min-block-size: var(--nav-h);
+}
+
+// The floating + on phones: the ink.
+.floating-button {
+	background-color: var(--ink);
+	color: var(--text-on-ink);
+	border-radius: var(--r-surface);
+}

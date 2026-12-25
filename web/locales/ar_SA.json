@@ -1486,6 +1486,9 @@
 ],
 "Download": [
 "تنزيل"
+],
+"Details": [
+"التفاصيل"
 ]
 },
 "Action subscription": {
@@ -6754,6 +6757,9 @@
 ],
 "The addresses on your account. People share files, folders and calendars with you at these addresses.": [
 "العناوين المرتبطة بحسابك. يشارك الآخرون معك الملفات والمجلدات والتقويمات على هذه العناوين."
+],
+"Loading": [
+"جارٍ التحميل"
 ]
 },
 "Info (Scribe)": {
@@ -18070,6 +18076,9 @@
 ],
 "New presentation": [
 "عرض تقديمي جديد"
+],
+"Saved · encrypted on this device": [
+"تم الحفظ · مشفّر على هذا الجهاز"
 ]
 },
 "vd:Calendar": {
@@ -18201,6 +18210,42 @@
 ],
 "That file was made in the previous Docs editor, which is no longer available, so it can't be opened here. It is still in your Drive, unchanged. New documents, spreadsheets and presentations are made below.": [
 "أُنشئ هذا الملف في محرر المستندات السابق، الذي لم يعد متاحًا، لذا لا يمكن فتحه هنا. لا يزال الملف في Drive دون تغيير. تُنشأ المستندات وجداول البيانات والعروض التقديمية الجديدة أدناه."
+],
+"Recent": [
+"الأحدث"
+],
+"New": [
+"جديد"
+],
+"New document": [
+"مستند جديد"
+],
+"New spreadsheet": [
+"جدول بيانات جديد"
+],
+"New presentation": [
+"عرض تقديمي جديد"
+],
+"Open in Drive": [
+"فتح في Drive"
+],
+"Docs shows the documents, spreadsheets and presentations in your Drive. Moving or sharing one here changes it in Drive too.": [
+"يعرض Docs المستندات وجداول البيانات والعروض التقديمية الموجودة في Drive. نقل أي منها أو مشاركته هنا يغيّره في Drive أيضًا."
+],
+"Search documents, spreadsheets and presentations": [
+"ابحث في المستندات وجداول البيانات والعروض التقديمية"
+],
+"New files are saved in My files.": [
+"تُحفظ الملفات الجديدة في ملفاتي."
+],
+"${ count } files in your Drive that Docs can open": [
+"${ count } ملفات في Drive يمكن فتحها في Docs"
+],
+"${ shown.length } of ${ count } files in your Drive that Docs can open": [
+"${ shown.length } من ${ count } ملفات في Drive يمكن فتحها في Docs"
+],
+"Start a blank file above, or upload a Word, Excel or PowerPoint file. Files are encrypted on this device before they are uploaded.": [
+"أنشئ ملفًا فارغًا من الأعلى، أو ارفع ملف Word أو Excel أو PowerPoint. تُشفَّر الملفات على هذا الجهاز قبل رفعها."
 ]
 },
 "safety_review": {
@@ -19073,9 +19118,118 @@
 "جارٍ رفع ${ count } ملفات",
 "جارٍ رفع ${ count } ملفًا",
 "جارٍ رفع ${ count } ملف"
+],
+"Contacts": [
+"جهات الاتصال"
 ]
 },
 "vd:LedgerDrive": {
+"Couldn't load who has access.": [
+"تعذّر تحميل من لديه حق الوصول."
+],
+"Not shared directly. People with access to a folder above it can also open it.": [
+"غير مشارك مباشرة. يمكن لمن لديه وصول إلى مجلد أعلى منه فتحه أيضًا."
+],
+"No signature": [
+"بلا توقيع"
+],
+"Uploaded anonymously, so there is no signature to check.": [
+"رُفع دون اسم، فلا يوجد توقيع للتحقق منه."
+],
+"${ h } stores it but can't read its contents or name.": [
+"يخزّنه ${ h } لكنه لا يستطيع قراءة محتواه أو اسمه."
+],
+"${ folders } folder": [
+"${ folders } مجلد",
+"مجلد واحد",
+"مجلدان",
+"${ folders } مجلدات",
+"${ folders } مجلدًا",
+"${ folders } مجلد"
+],
+"${ files } file": [
+"${ files } ملف",
+"ملف واحد",
+"ملفان",
+"${ files } ملفات",
+"${ files } ملفًا",
+"${ files } ملف"
+],
+"${ size } in this folder": [
+"${ size } في هذا المجلد"
+],
+"Can manage": [
+"يمكنه الإدارة"
+],
+"Can edit": [
+"تعديل"
+],
+"Can view": [
+"عرض فقط"
+],
+"Select one item to see its details.": [
+"حدّد عنصرًا واحدًا لعرض تفاصيله."
+],
+"Select a file or folder to see who can open it and its details.": [
+"حدّد ملفًا أو مجلدًا لترى من يمكنه فتحه وتفاصيله."
+],
+"Folder": [
+"مجلد"
+],
+"File": [
+"ملف"
+],
+"The details could not be loaded. Try again.": [
+"تعذّر تحميل التفاصيل. حاول مرة أخرى."
+],
+"Who can open this": [
+"من يمكنه فتح هذا"
+],
+"You": [
+"أنت"
+],
+"Invited": [
+"مدعو"
+],
+"Anyone with the link": [
+"أي شخص لديه الرابط"
+],
+"Ends ${ date }": [
+"ينتهي ${ date }"
+],
+"No end date": [
+"بلا تاريخ انتهاء"
+],
+"Password set": [
+"محمي بكلمة مرور"
+],
+"Shared with you. Its owner decides who else can open it.": [
+"تمت مشاركته معك. يقرر مالكه من يمكنه فتحه أيضًا."
+],
+"Manage sharing": [
+"إدارة المشاركة"
+],
+"Created by": [
+"أنشأه"
+],
+"Created": [
+"تاريخ الإنشاء"
+],
+"All details": [
+"كل التفاصيل"
+],
+"Proof": [
+"الإثبات"
+],
+"Signature verified": [
+"تم التحقق من التوقيع"
+],
+"Signature problem": [
+"مشكلة في التوقيع"
+],
+"End-to-end encrypted": [
+"مشفّر من طرف إلى طرف"
+],
 "Encrypting on this device as it uploads": [
 "جارٍ التشفير على هذا الجهاز أثناء الرفع"
 ],
