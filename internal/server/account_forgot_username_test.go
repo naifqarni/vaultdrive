@@ -46,3 +46,61 @@ func TestForgotUsernameWithoutMail(t *testing.T) {
 	anon := &client{t: t, base: c.base}
 	anon.refused("POST", "/core/v4/reset/username", J{"Email": "alice@example.test"}, 422, 2011)
 }
+
+// F6 (security review 2026-12-25): without a public URL, the link in the
+// mail is not taken from a Host header the client chose. An anonymous
+// client asking with Host: evil.example for someone's address must not get
+// a genuine mail pointing there.
+func TestForgotUsernameIgnoresForeignHost(t *testing.T) {
+	mails := make(fakeMailer, 4)
+	c, _ := newAliceWith(t, server.Config{Mailer: mails, Domain: "drive.test"})
+	c.ok("PUT", "/core/v4/settings/email", merge(J{"Email": "alice@recovery.test"}, c.proof("correct horse")))
+	for host, want := range map[string]string{
+		"evil.example":            "http://drive.test",
+		"drive.test.evil.example": "http://drive.test",
+		"account.drive.test":      "http://account.drive.test",
+	} {
+		anon := &client{t: t, base: c.base, host: host}
+		anon.ok("POST", "/core/v4/reset/username", J{"Email": "alice@recovery.test"})
+		m := mails.next(t)
+		if !strings.Contains(m.body, "at "+want) || strings.Contains(m.body, "evil") {
+			t.Fatalf("Host %s: mail %q, want a link to %s", host, m.body, want)
+		}
+	}
+}
+
+// With no public URL and no domain either, a foreign Host falls back to the
+// address the connection came to.
+func TestForgotUsernameForeignHostWithoutDomain(t *testing.T) {
+	mails := make(fakeMailer, 4)
+	c, _ := newAliceWith(t, server.Config{Mailer: mails})
+	c.ok("PUT", "/core/v4/settings/email", merge(J{"Email": "alice@recovery.test"}, c.proof("correct horse")))
+	anon := &client{t: t, base: c.base, host: "evil.example"}
+	anon.ok("POST", "/core/v4/reset/username", J{"Email": "alice@recovery.test"})
+	if m := mails.next(t); strings.Contains(m.body, "evil") || !strings.Contains(m.body, "at "+c.base) {
+		t.Fatalf("mail %q, want a link to %s", m.body, c.base)
+	}
+}
+
+// An allowed host name keeps its port in mailed links only when the server
+// is reached at that port: otherwise the client picks it
+// (account.drive.test:1 would send the reader to a port of the attacker's
+// choosing on a shared host).
+func TestForgotUsernameDropsForeignPort(t *testing.T) {
+	mails := make(fakeMailer, 4)
+	c, _ := newAliceWith(t, server.Config{Mailer: mails, Domain: "drive.test"})
+	c.ok("PUT", "/core/v4/settings/email", merge(J{"Email": "alice@recovery.test"}, c.proof("correct horse")))
+	_, listenerPort, _ := strings.Cut(strings.TrimPrefix(c.base, "http://"), ":")
+	for host, want := range map[string]string{
+		"account.drive.test:1":               "http://account.drive.test",
+		"account.drive.test:" + listenerPort: "http://account.drive.test:" + listenerPort,
+		"localhost:6666":                     "http://localhost",
+	} {
+		anon := &client{t: t, base: c.base, host: host}
+		anon.ok("POST", "/core/v4/reset/username", J{"Email": "alice@recovery.test"})
+		m := mails.next(t)
+		if !strings.Contains(m.body, "at "+want+".\n") {
+			t.Fatalf("Host %s: mail %q, want a link to %s", host, m.body, want)
+		}
+	}
+}

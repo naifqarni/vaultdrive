@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"strings"
@@ -305,9 +306,14 @@ func (s *Server) orgTwoFactorJSON(orgID string) (int, any) {
 // second factor: the organization's grace period (its own, or the
 // server's) from now, and at least a day. It is how an administrator lets in a member who was locked out.
 func (s *Server) resetMemberTwoFactorGrace(c *ctx) (J, error) {
-	return s.updateOrgMember(c, func(tx *sql.Tx, _ orgMembership, r memberRow) error {
+	return s.updateOrgMember(c, func(tx *sql.Tx, org orgMembership, r memberRow) error {
 		if !r.userID.Valid {
 			return errf(http.StatusUnprocessableEntity, codeNotAllowed, "This user has not joined yet")
+		}
+		// Not one's own: an administrator could otherwise put off the
+		// requirement for themselves for ever, one grace period at a time.
+		if r.id == org.memberID {
+			return errf(http.StatusUnprocessableEntity, codeNotAllowed, "Another administrator has to give you a new grace period")
 		}
 		_, err := tx.Exec(`UPDATE org_members SET two_factor_grace_from=? WHERE id=?`, s.now().Unix(), r.id)
 		return err
@@ -370,12 +376,21 @@ func (s *Server) auditTwoFactorRefusal(c *ctx) {
 // out with nobody to let them in, such as the organization's only
 // administrator.
 func GrantTwoFactorGrace(st *store.Store, userName string) error {
-	res, err := st.DB.Exec(`UPDATE org_members SET two_factor_grace_from=? WHERE user_id=(SELECT id FROM users WHERE name=?)`, time.Now().Unix(), userName)
+	var userID, orgID string
+	err := st.Tx(func(tx *sql.Tx) error {
+		if err := tx.QueryRow(`SELECT m.user_id, m.org_id FROM org_members m JOIN users u ON u.id=m.user_id WHERE u.name=?`, userName).Scan(&userID, &orgID); err != nil {
+			if errors.Is(err, sql.ErrNoRows) {
+				return fmt.Errorf("no organization member %q", userName)
+			}
+			return err
+		}
+		if _, err := tx.Exec(`UPDATE org_members SET two_factor_grace_from=? WHERE user_id=?`, time.Now().Unix(), userID); err != nil {
+			return err
+		}
+		return appendAuditTx(tx, auditRecord{tenant: orgID, user: "operator", action: "operator.member_2fa_grace", target: "user=" + userID})
+	})
 	if err != nil {
 		return err
 	}
-	if n, _ := res.RowsAffected(); n == 0 {
-		return fmt.Errorf("no organization member %q", userName)
-	}
-	return nil
+	return logCLIAction(st, orgID, "operator.member_2fa_grace", "user="+userID)
 }

@@ -153,6 +153,12 @@ func TestRecoveryPhrase(t *testing.T) {
 	if e := l.ok("PUT", "/core/v4/settings/2fa", nil)["UserSettings"].(J)["2FA"].(J)["Enabled"]; e != 0.0 {
 		t.Fatalf("2FA after phrase re-auth: %v", e)
 	}
+	// Switching the factors off signed the other sessions out.
+	n.refused("GET", "/core/v4/users", nil, 401, 401)
+	n = c.as("", "")
+	if status, res := n.login("alice", "new horse"); status != 200 {
+		t.Fatal(res)
+	}
 
 	// Reactivation (at sign-up) needs only the locked scope.
 	n.ok("PUT", "/core/v4/users/unlock", n.proofWith("new horse"))

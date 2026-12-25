@@ -2,8 +2,12 @@
 
 A public link can be restricted to a list of email addresses. Someone who opens the link then
 has to enter one of those addresses and a 6-digit code the server emails to it before the server
-hands out anything about the link. A forwarded or leaked link is useless to anyone who cannot
-read one of the listed mailboxes.
+hands out anything about the link. A forwarded or leaked link does not open for someone who
+cannot read one of the listed mailboxes, short of guessing a code: a 6-digit code allows 5 tries,
+and each listed address gets at most 5 codes per 15 minutes per link, so a guesser gets about 25
+tries per address per 15 minutes (roughly a 1 in 40,000 chance each time), and every code they
+ask for is mailed to the real address. The limits slow guessing down; they do not make it
+impossible.
 
 This is a vaultdrive extension: Proton has no such feature, so no Proton client calls these
 routes. vaultdrive's build of the Drive web app has the two pieces of UI

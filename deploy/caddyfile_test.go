@@ -292,3 +292,143 @@ func TestCaddyOffersPostQuantumTLS(t *testing.T) {
 		}
 	}
 }
+
+// The web apps' own headers (docs/security/README.md, G9) are the same in every Caddyfile and
+// reach every app: HSTS, no sniffing, and a frame-ancestors list of the apps themselves.
+func TestAppHeadersEverywhere(t *testing.T) {
+	want := snippet(t, "../web/Caddyfile", "app_headers")
+	for _, s := range []string{`Strict-Transport-Security "max-age=31536000"`, `X-Content-Type-Options "nosniff"`,
+		"frame-ancestors 'self' drive.{re.appbase.1}{re.appbase.2} account.{re.appbase.1}{re.appbase.2} calendar.{re.appbase.1}{re.appbase.2};",
+		"frame-ancestors 'self';", "+Content-Security-Policy"} {
+		if !strings.Contains(want, s) {
+			t.Errorf("(app_headers) lacks %q", s)
+		}
+	}
+	for _, file := range []string{"Caddyfile", "proxy/Caddyfile"} {
+		if got := snippet(t, file, "app_headers"); got != want {
+			t.Errorf("%s: (app_headers) differs from web/Caddyfile's:\n%s\nwant:\n%s", file, got, want)
+		}
+	}
+	// Where it is imported: the snippets that serve the apps.
+	for file, snippets := range map[string][]string{
+		"../web/Caddyfile": {"drive_site", "app", "office_site"},
+		"Caddyfile":        {"vaultdrive_site"},
+	} {
+		for _, name := range snippets {
+			if !strings.Contains(snippet(t, file, name), "\timport app_headers\n") {
+				t.Errorf("%s: (%s) does not import app_headers", file, name)
+			}
+		}
+	}
+	b, err := os.ReadFile("proxy/Caddyfile")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(b), ":80 {\n\tencode zstd gzip\n\timport app_headers\n") {
+		t.Error("proxy/Caddyfile: the :80 site does not import app_headers")
+	}
+	// drive_frames adds its frame-src (+), so that neither policy replaces the other.
+	if !strings.Contains(snippet(t, "../web/Caddyfile", "drive_frames"), "+Content-Security-Policy") {
+		t.Error("(drive_frames) replaces the apps' policy instead of adding to it")
+	}
+}
+
+// Only an app or API host (drive.x, drive-api.x) has app siblings that may frame it: a host
+// whose first label is not ours (vault.duckdns.org, example.com) gets frame-ancestors 'self'
+// alone, or whoever registers drive.duckdns.org or drive.com could frame its pages, the API's
+// challenge frame among them, and run script in our origin.
+func TestAppHeadersSiblingsOnlyOfAppHosts(t *testing.T) {
+	text := snippet(t, "../web/Caddyfile", "app_headers")
+	find := func(prefix string) *regexp.Regexp {
+		for _, line := range strings.Split(text, "\n") {
+			if rest, ok := strings.CutPrefix(strings.TrimSpace(line), prefix); ok {
+				return regexp.MustCompile(rest)
+			}
+		}
+		t.Fatalf("(app_headers) has no %q line", prefix)
+		return nil
+	}
+	// Organizations' API hosts (drive-api.acme.com) get them as the main domain's do.
+	web, err := os.ReadFile("../web/Caddyfile")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(web), "\thandle {\n\t\timport api\n\t}") {
+		t.Error("web/Caddyfile: a catch-all handle serves the API without app_headers")
+	}
+	sibling := find("@appsibling header_regexp appbase Host ")
+	alone := find("@appalone not header_regexp Host ")
+	for host, base := range map[string]string{
+		"drive.example.com":      "example.com",
+		"drive-api.example.com":  "example.com",
+		"account.acme.test:8443": "acme.test",
+		"docs-rts.example.com":   "example.com",
+		"drive.localhost:8080":   "localhost",
+		"vault.duckdns.org":      "",
+		"example.com":            "",
+		"drive.com":              "",
+		"localhost":              "",
+		"evildrive.example.com":  "",
+	} {
+		m := sibling.FindStringSubmatch(host)
+		got := ""
+		if m != nil {
+			got = m[1]
+		}
+		if got != base {
+			t.Errorf("%s: app siblings under %q, want %q", host, got, base)
+		}
+		if alone.MatchString(host) == (base == "") {
+			t.Errorf("%s: 'self'-only policy %v, want %v", host, !alone.MatchString(host), base == "")
+		}
+	}
+}
+
+// Every upstream to vaultdrive hands it exactly one client address, the one Caddy resolved
+// through its own trusted_proxies (header_up X-Forwarded-For {client_ip}). vaultdrive believes
+// X-Forwarded-For only from the Caddy container (VAULTDRIVE_TRUSTED_PROXIES=caddy / web) and
+// takes the last address in it; behind a front proxy Caddy would otherwise append the front
+// proxy's address, and every client would share its rate limits and sign-in lockout.
+func TestCaddyPassesOneClientAddressToVaultdrive(t *testing.T) {
+	for _, file := range []string{"Caddyfile", "proxy/Caddyfile", "../web/Caddyfile"} {
+		data, err := os.ReadFile(file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		lines := strings.Split(string(data), "\n")
+		upstreams := 0
+		for i, line := range lines {
+			f := strings.Fields(line)
+			if len(f) == 0 || (f[0] != "reverse_proxy" && f[0] != "forward_auth") || !strings.Contains(line, "vaultdrive:8080") {
+				continue
+			}
+			upstreams++
+			if f[len(f)-1] != "{" {
+				t.Errorf("%s:%d: %q has no block with header_up X-Forwarded-For {client_ip}", file, i+1, strings.TrimSpace(line))
+				continue
+			}
+			found := false
+			for depth, j := 1, i+1; j < len(lines) && depth > 0; j++ {
+				s := strings.TrimSpace(lines[j])
+				if depth == 1 && strings.Join(strings.Fields(s), " ") == "header_up X-Forwarded-For {client_ip}" {
+					found = true
+				}
+				// Placeholders ({client_ip}) open and close on the same line.
+				depth += strings.Count(s, "{") - strings.Count(s, "}")
+			}
+			if !found {
+				t.Errorf("%s:%d: %q does not set header_up X-Forwarded-For {client_ip}", file, i+1, strings.TrimSpace(line))
+			}
+		}
+		if upstreams == 0 {
+			t.Errorf("%s: no upstream to vaultdrive found", file)
+		}
+	}
+	proxy, err := os.ReadFile("proxy/Caddyfile")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(proxy), "\t\ttrusted_proxies_strict\n") {
+		t.Error("proxy/Caddyfile: trusted_proxies without trusted_proxies_strict lets a client choose its address with its own X-Forwarded-For")
+	}
+}

@@ -12,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
+	"os"
 	"regexp"
 	"strconv"
 	"strings"
@@ -210,6 +211,25 @@ func endOperatorAccess(tx *sql.Tx, id string) error {
 	}
 	_, err := tx.Exec(`DELETE FROM operator_tokens WHERE operator_id=?`, id)
 	return err
+}
+
+// cliUser names the system user running an operator command, for the logs.
+func cliUser() string {
+	user := os.Getenv("SUDO_USER")
+	if user == "" {
+		user = os.Getenv("USER")
+	}
+	return cliActor(user)
+}
+
+// logCLIAction appends an account command's action (vaultdrive user ...) to
+// the operator log, under tenant ("operator" when empty).
+func logCLIAction(st *store.Store, tenant, action, target string) error {
+	if tenant == "" {
+		tenant = "operator"
+	}
+	return appendOperatorLog(context.Background(), st, opEntry{OperatorID: cliOperator, OperatorName: cliUser(),
+		Action: action, Target: target, Tenant: tenant})
 }
 
 // cliActor names whoever ran an operator command: "cli", with the system
