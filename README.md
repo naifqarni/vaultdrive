@@ -36,15 +36,15 @@ The inventory is one route list per client in `docs/inventory/<client>-api.txt`,
 | Apple | 170 | 170 (100%) | 163 (95%) | 7 |
 | Calendar web | 182 | 182 (100%) | 168 (92%) | 14 |
 | Docs | 35 | 34 (97%) | 34 (97%) | 0 |
-| Web | 355 | 355 (100%) | 333 (93%) | 22 |
+| Web | 355 | 355 (100%) | 343 (96%) | 12 |
 | Windows | 74 | 74 (100%) | 74 (100%) | 0 |
-| **All clients (distinct routes)** | 639 | 630 (98%) | 591 (92%) | 40 |
+| **All clients (distinct routes)** | 639 | 630 (98%) | 601 (94%) | 30 |
 
 **By feature area (all clients)**
 
 | Area | Routes | Implemented | Contract-tested | Refused on purpose |
 |---|---:|---:|---:|---:|
-| Account (login, keys, sessions) | 204 | 202 (99%) | 185 (90%) | 18 |
+| Account (login, keys, sessions) | 204 | 202 (99%) | 195 (95%) | 8 |
 | Calendar | 63 | 63 (100%) | 55 (87%) | 8 |
 | Computers (sync devices) | 5 | 5 (100%) | 5 (100%) | 0 |
 | Docs (documents, comments, real-time) | 32 | 32 (100%) | 32 (100%) | 0 |
@@ -65,7 +65,7 @@ The inventory is one route list per client in `docs/inventory/<client>-api.txt`,
 
 | Kind | Routes | Contract-tested | Refused on purpose |
 |---|---:|---:|---:|
-| Extensions on the client API (activity, favorites, SCIM, SSO, ...) | 139 | 137 (98%) | 2 |
+| Extensions on the client API (activity, favorites, SCIM, SSO, ...) | 137 | 137 (100%) | 0 |
 | Operator console API (admin port) | 58 | 58 (100%) | 0 |
 <!-- coverage:end -->
 
