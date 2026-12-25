@@ -756,6 +756,11 @@ func (c *ctx) serverBaseURL() string {
 // port of the public URL or of the configured domain). The Host header is
 // the client's: an allowed name with a port of the client's choosing
 // (account.example.com:1) would otherwise go into mailed links.
+//
+// localhost and *.localhost keep their port: those names are the reader's
+// own computer (RFC 6761), so the port sends nobody to another host, and a
+// server run behind a local proxy on another port (the browser test rig,
+// a developer's machine) needs it in the block and link URLs it hands out.
 func (s *Server) linkHost(r *http.Request) string {
 	name := hostName(r.Host)
 	if strings.Contains(name, ":") && !strings.HasPrefix(name, "[") {
@@ -765,7 +770,7 @@ func (s *Server) linkHost(r *http.Request) string {
 	if err != nil || port == "" {
 		return name
 	}
-	ok := false
+	ok := name == "localhost" || strings.HasSuffix(name, ".localhost")
 	if a, isAddr := r.Context().Value(http.LocalAddrContextKey).(net.Addr); isAddr && a != nil {
 		if _, p, err := net.SplitHostPort(a.String()); err == nil && p == port {
 			ok = true

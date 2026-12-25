@@ -94,7 +94,9 @@ func TestForgotUsernameDropsForeignPort(t *testing.T) {
 	for host, want := range map[string]string{
 		"account.drive.test:1":               "http://account.drive.test",
 		"account.drive.test:" + listenerPort: "http://account.drive.test:" + listenerPort,
-		"localhost:6666":                     "http://localhost",
+		// The reader's own computer (a test rig or a developer's machine
+		// behind a local proxy): the port stays.
+		"account.localhost:4173": "http://account.localhost:4173",
 	} {
 		anon := &client{t: t, base: c.base, host: host}
 		anon.ok("POST", "/core/v4/reset/username", J{"Email": "alice@recovery.test"})
