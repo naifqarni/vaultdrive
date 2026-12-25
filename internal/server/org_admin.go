@@ -1297,8 +1297,9 @@ func detachOrgAddresses(tx *sql.Tx, orgID, uid string) error {
 		return err
 	}
 	for _, a := range gone {
-		// Last, so that the user's apps keep using an address of their own.
-		if _, err := tx.Exec(`UPDATE addresses SET email=?, ord=ord+100000 WHERE id=?`, leftAddressPrefix+a.id+":"+a.email, a.id); err != nil {
+		// Last, so that the user's apps keep using an address of their own;
+		// unvouched, so that key transparency and email checks leave it out.
+		if _, err := tx.Exec(`UPDATE addresses SET email=?, ord=ord+100000, unvouched=1 WHERE id=?`, leftAddressPrefix+a.id+":"+a.email, a.id); err != nil {
 			return err
 		}
 	}
