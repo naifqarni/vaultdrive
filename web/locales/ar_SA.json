@@ -1,5 +1,8 @@
 {
 "contexts": {
+"Signup label": {
+"Password": ["كلمة المرور"]
+},
 "Metadata title": {
 "Sign in to ${ BRAND_NAME } to reach your organization's encrypted files, calendar and contacts.": ["سجّل الدخول إلى ${ BRAND_NAME } للوصول إلى ملفات مؤسستك وتقويمها وجهات اتصالها المشفّرة."],
 "Forgot your ${ BRAND_NAME } password? Reset it here.": ["هل نسيت كلمة مرور ${ BRAND_NAME }؟ أعد تعيينها من هنا."],
@@ -2128,6 +2131,7 @@
 ]
 },
 "Error": {
+"Incorrect password": ["كلمة المرور غير صحيحة"],
 "Enter 6 digits": [
 "أدخل 6 أرقام"
 ],
@@ -6861,6 +6865,9 @@
 ]
 },
 "Label": {
+"Enter password": ["أدخل كلمة المرور"],
+"Password": ["كلمة المرور"],
+"Reveal password": ["إظهار كلمة المرور"],
 "Share with members as a team": [
 "مشاركة مع الأعضاء كفريق"
 ],
@@ -9137,6 +9144,7 @@
 ]
 },
 "Placeholder": {
+"Password": ["كلمة المرور"],
 "Add a comment...": [
 "أضف تعليقًا..."
 ],
@@ -10082,6 +10090,7 @@
 ]
 },
 "Success": {
+"Password updated": ["تم تحديث كلمة المرور"],
 "${ countMergeableContacts } contact look identical.": [
 "${ countMergeableContacts } جهة اتصال تبدو متطابقة.",
 "جهة اتصال واحدة تبدو متطابقة.",
@@ -10305,6 +10314,7 @@
 ]
 },
 "TableHeader": {
+"Password": ["كلمة المرور"],
 "Actions": [
 "الإجراءات"
 ],
@@ -10411,6 +10421,7 @@
 ]
 },
 "Title": {
+"Reset password?": ["إعادة تعيين كلمة المرور؟"],
 "Still preparing search": [
 "لا يزال البحث قيد التجهيز"
 ],
@@ -16467,6 +16478,7 @@
 ]
 },
 "user_modal": {
+"Confirm password": ["تأكيد كلمة المرور"],
 "This user gets administrator rights the next time they sign in.": [
 "يحصل هذا المستخدم على صلاحيات المسؤول عند تسجيل دخوله التالي."
 ]
