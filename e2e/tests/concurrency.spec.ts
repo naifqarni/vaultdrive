@@ -817,7 +817,7 @@ test('owner shares a folder with an editor', async ({ browser }) => {
     const input = dialog.getByPlaceholder(/Add people/).first();
     await input.fill(`${memberName}@${emailDomain}`);
     await input.press('Enter');
-    const roleButton = dialog.getByRole('button', { name: /^can (view|edit)$/ }).first();
+    const roleButton = dialog.getByRole('button', { name: /^can (view|edit)$/i }).first();
     if (!(await roleButton.textContent())?.includes('edit')) {
         await roleButton.click();
         await a.page.getByRole('button', { name: /^Editor/ }).click();

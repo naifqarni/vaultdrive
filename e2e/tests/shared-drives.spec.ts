@@ -190,7 +190,7 @@ const addMember = async (page: Page, email: string, role: 'Viewer' | 'Editor') =
     await expect(input).toBeVisible({ timeout: 30_000 });
     await input.fill(email);
     await input.press('Enter');
-    const roleButton = dialog.getByRole('button', { name: /^can (view|edit)$/ }).first();
+    const roleButton = dialog.getByRole('button', { name: /^can (view|edit)$/i }).first();
     if (!(await roleButton.textContent())?.includes(role === 'Viewer' ? 'view' : 'edit')) {
         await roleButton.click();
         await page.getByRole('button', { name: new RegExp(`^${role}`) }).click();
@@ -483,7 +483,7 @@ test('removing the viewer ends their access', async () => {
     const dialog = page.getByRole('dialog');
     const member = dialog.getByTestId('share-members').filter({ hasText: carol.email });
     await expect(member).toBeVisible({ timeout: 30_000 });
-    await member.getByRole('button', { name: /can (view|edit)/ }).click();
+    await member.getByRole('button', { name: /can (view|edit)/i }).click();
     await page.getByRole('button', { name: /Remove access/ }).click();
     await expect(member).toHaveCount(0, { timeout: 30_000 });
     await closeDialogs(page);
