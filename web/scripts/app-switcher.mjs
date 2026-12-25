@@ -60,7 +60,7 @@ const patch = (file, from, to, what) => {
 // The switcher, in the shared components so that every app has the same one.
 const pkg = join(root, 'packages/components/containers/app/vaultdrive');
 mkdirSync(pkg, { recursive: true });
-for (const name of ['VdAppSwitcher.tsx', 'VdAppSwitcher.scss', 'VdAppIcon.tsx']) {
+for (const name of ['VdAppSwitcher.tsx', 'VdAppSwitcher.scss', 'VdAppIcon.tsx', 'VdAppFrame.tsx', 'VdAppFrame.scss']) {
     copyFileSync(join(web, 'apps', name), join(pkg, name));
 }
 
@@ -68,7 +68,7 @@ for (const name of ['VdAppSwitcher.tsx', 'VdAppSwitcher.scss', 'VdAppIcon.tsx'])
 patch(
     'packages/components/package.json',
     '        "./containers/app/AppsDropdown": "./containers/app/AppsDropdown.tsx",\n',
-    '        "./containers/app/AppsDropdown": "./containers/app/AppsDropdown.tsx",\n        "./containers/app/vaultdrive/VdAppIcon": "./containers/app/vaultdrive/VdAppIcon.tsx",\n        "./containers/app/vaultdrive/VdAppSwitcher": "./containers/app/vaultdrive/VdAppSwitcher.tsx",\n',
+    '        "./containers/app/AppsDropdown": "./containers/app/AppsDropdown.tsx",\n        "./containers/app/vaultdrive/VdAppFrame": "./containers/app/vaultdrive/VdAppFrame.tsx",\n        "./containers/app/vaultdrive/VdAppIcon": "./containers/app/vaultdrive/VdAppIcon.tsx",\n        "./containers/app/vaultdrive/VdAppSwitcher": "./containers/app/vaultdrive/VdAppSwitcher.tsx",\n',
     'package exports'
 )
 
