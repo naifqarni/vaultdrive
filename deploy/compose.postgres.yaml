@@ -1,0 +1,46 @@
+# Keeps the database in Postgres instead of SQLite (docs/storage.md), in a
+# container of this stack. Use it on top of compose.yaml (and the other
+# overrides you use):
+#
+#   docker compose -f compose.yaml -f compose.postgres.yaml up -d
+#
+# vaultdrive.env needs both of these, with the same long random password:
+#
+#   POSTGRES_PASSWORD=...
+#   VAULTDRIVE_DB=postgres://vaultdrive:...@postgres:5432/vaultdrive?sslmode=disable
+#
+# The password only works inside the compose network: the database port is
+# not published. `vaultdrive backup` reads Postgres in one consistent
+# transaction, so the daily backup set covers it with no pg_dump
+# (docs/backup-restore.md). Postgres's own data is in the postgres-data volume.
+#
+# Upgrading Postgres to a new major version needs a dump and restore (or
+# `vaultdrive backup` and `restore` into the new one); move the tag below only
+# within one major version.
+services:
+  postgres:
+    image: postgres:17.12-alpine@sha256:84962f84a57fd2e6333de040999ad81cb6497e10bbf428579955fec06c5db325
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: vaultdrive
+      POSTGRES_DB: vaultdrive
+      POSTGRES_INITDB_ARGS: --encoding=UTF8 --locale=C
+    # POSTGRES_PASSWORD comes from vaultdrive.env.
+    env_file: vaultdrive.env
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "vaultdrive", "-d", "vaultdrive"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+    expose:
+      - "5432"
+
+  vaultdrive:
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+volumes:
+  postgres-data:
