@@ -61,3 +61,6 @@ export const wantsReplay = (search: string) => new URLSearchParams(search).has('
 
 /** Recovery phrase state, from User.MnemonicStatus (MNEMONIC_STATUS: 3 is SET). */
 export const hasRecoveryPhrase = (user: { MnemonicStatus?: number } | undefined) => user?.MnemonicStatus === 3;
+
+/** A phrase saved before a user key was added (MNEMONIC_STATUS.OUTDATED, 2) no longer recovers every file. */
+export const recoveryPhraseOutdated = (user: { MnemonicStatus?: number } | undefined) => user?.MnemonicStatus === 2;

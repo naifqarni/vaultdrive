@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { hasRecoveryPhrase, personOf, saveStep, savedStep, stepsFor, wantsReplay } from '../vdFirstUse.ts';
+import { hasRecoveryPhrase, recoveryPhraseOutdated, personOf, saveStep, savedStep, stepsFor, wantsReplay } from '../vdFirstUse.ts';
 
 const memory = () => {
     const m = new Map<string, string>();
@@ -60,4 +60,9 @@ test('a recovery phrase counts only when set (MnemonicStatus 3)', () => {
     assert.ok(hasRecoveryPhrase({ MnemonicStatus: 3 }));
     assert.ok(!hasRecoveryPhrase({ MnemonicStatus: 1 }));
     assert.ok(!hasRecoveryPhrase({ MnemonicStatus: 2 }));
+});
+
+test('an outdated phrase (MnemonicStatus 2) is told apart', () => {
+    assert.ok(recoveryPhraseOutdated({ MnemonicStatus: 2 }));
+    assert.ok(!recoveryPhraseOutdated({ MnemonicStatus: 3 }));
 });

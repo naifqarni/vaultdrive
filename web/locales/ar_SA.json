@@ -19278,6 +19278,12 @@
 ],
 "Because your organization manages this account, its administrators can too.": [
 "ولأن مؤسستك تدير هذا الحساب، يستطيع مسؤولوها ذلك أيضًا."
+],
+"Your recovery phrase is out of date: your keys changed since you saved it. Save a new one; it opens in a new tab.": [
+"عبارة الاسترداد قديمة: تغيّرت مفاتيحك منذ حفظتها. احفظ عبارة جديدة؛ تُفتح في علامة تبويب جديدة."
+],
+"Your recovery phrase is out of date.": [
+"عبارة الاسترداد قديمة."
 ]
 }
 },

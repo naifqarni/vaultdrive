@@ -50,6 +50,7 @@ import {
     REPLAY_EVENT,
     type StepId,
     hasRecoveryPhrase,
+    recoveryPhraseOutdated,
     personOf,
     saveStep,
     savedStep,
@@ -124,6 +125,7 @@ export const VdFirstUse = () => {
     const host = ledgerHost();
     const orgName = organization?.Name || '';
     const recovery = hasRecoveryPhrase(user);
+    const outdated = recoveryPhraseOutdated(user);
     const twoStep = !!settings?.['2FA']?.Enabled;
 
     // First use: open by itself, at the step a walk to Settings or a reload left it on.
@@ -294,8 +296,11 @@ export const VdFirstUse = () => {
                         ) : (
                             <>
                                 <span>
-                                    {c('vd:FirstUse')
-                                        .t`Not saved yet. It opens in a new tab; write it down or keep it in a password manager, not in this drive.`}
+                                    {outdated
+                                        ? c('vd:FirstUse')
+                                              .t`Your recovery phrase is out of date: your keys changed since you saved it. Save a new one; it opens in a new tab.`
+                                        : c('vd:FirstUse')
+                                              .t`Not saved yet. It opens in a new tab; write it down or keep it in a password manager, not in this drive.`}
                                 </span>
                                 {recoveryLink}
                             </>
@@ -378,7 +383,9 @@ export const VdFirstUse = () => {
                         <Fact done={recovery} action={recovery ? undefined : recoveryLink}>
                             {recovery
                                 ? c('vd:FirstUse').t`A recovery phrase is saved.`
-                                : c('vd:FirstUse').t`No recovery phrase yet.`}
+                                : outdated
+                                  ? c('vd:FirstUse').t`Your recovery phrase is out of date.`
+                                  : c('vd:FirstUse').t`No recovery phrase yet.`}
                         </Fact>
                         <Fact
                             done={twoStep}
