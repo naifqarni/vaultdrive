@@ -19241,8 +19241,8 @@
 "Your files are end-to-end encrypted and only you hold the keys, so no one else can reset your password for you. Set up your recovery phrase now: it's how you get back in if you forget your password.": [
 "ملفاتك مشفّرة تشفيرًا تامًا بين الطرفين ولا يملك مفاتيحها غيرك، لذا لا يستطيع أحد إعادة تعيين كلمة المرور نيابةً عنك. أعدّ عبارة الاسترداد الآن: بها تعود إلى حسابك إذا نسيت كلمة المرور."
 ],
-"Your files are end-to-end encrypted. Your organization manages your account, so its administrators can also open it; each time, it is logged and you get an email. If you forget your password, your administrator may be able to reset it.": [
-"ملفاتك مشفّرة تشفيرًا تامًا بين الطرفين. تدير مؤسستك حسابك، لذا يستطيع مسؤولوها فتحه أيضًا، ويُسجَّل ذلك في كل مرة وتصلك رسالة بريد إلكتروني. إذا نسيت كلمة المرور، فقد يتمكن مسؤول النظام من إعادة تعيينها."
+"Your files are end-to-end encrypted. Your organization manages your account and keeps a copy of your keys: its owner can sign in to your account, and administrators who manage users can restore your access if you forget your password. Each time is recorded in the organization's audit log, and you are emailed at any outside address on your account.": [
+"ملفاتك مشفّرة تشفيرًا تامًا بين الطرفين. تدير مؤسستك حسابك وتحتفظ بنسخة من مفاتيحك: يستطيع مالكها تسجيل الدخول إلى حسابك، ويستطيع المشرفون الذين يديرون المستخدمين استعادة وصولك إذا نسيت كلمة المرور. وتُسجَّل كل مرة في سجل تدقيق المؤسسة، ويصلك بريد إلكتروني على أي عنوان خارجي في حسابك."
 ],
 "Contact email": [
 "البريد الإلكتروني للتواصل"
