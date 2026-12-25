@@ -286,6 +286,18 @@ func TestShareSuccessionOfSuspendedDriveHolder(t *testing.T) {
 	if d := orgVolumeNames(dave, "/drive/organization/volumes")["Ops"]; d == nil || d["Manager"] != false {
 		t.Fatalf("a viewer's shared drives: %v", d)
 	}
+	// Manager only shows the button: the server still refuses a viewer
+	// who shares the drive, and lets the new manager.
+	invite := func(c *client, from string) (int, J) {
+		return c.call("POST", "/drive/v2/shares/"+share+"/invitations", J{"Invitation": J{"InviterEmail": from,
+			"InviteeEmail": "alice@example.test", "Permissions": 4, "KeyPacket": "a3A=", "KeyPacketSignature": "kps"}})
+	}
+	if status, res := invite(dave, "dave@example.test"); status == 200 {
+		t.Fatalf("a viewer shared the drive: %v", res)
+	}
+	if status, res := invite(carol, "carol@example.test"); status != 200 {
+		t.Fatalf("the new manager could not share the drive: %d %v", status, res)
+	}
 
 	// A suspended manager does not count: the drive is listed again, with
 	// nobody left who could take over.
