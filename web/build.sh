@@ -189,6 +189,8 @@ build_drive() {
     # Ledger, the FSS design: themes, Plex fonts, lockup and host chip in every app. After the
     # Files look and the phone layout, whose components it builds on (web/ledger/README.md).
     node "$repo/web/scripts/ledger.mjs" "$src"
+    # Ledger in Drive's own pages: file-type icons, empty views, page titles (web/ledger/drive).
+    node "$repo/web/scripts/ledger-drive.mjs" "$src"
     env -u KT_E2E_TEST node "$repo/web/scripts/key-transparency.mjs" "$src"
     node "$repo/web/scripts/add-arabic.mjs" "$src" account drive calendar
 
