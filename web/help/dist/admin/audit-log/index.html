@@ -1,0 +1,129 @@
+<!doctype html>
+<html lang="en" dir="ltr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta name="color-scheme" content="light dark">
+<title>Audit log · FSS Help</title>
+<meta name="description" content="What is recorded, what is not, and how to download and check it.">
+<link rel="stylesheet" href="../../assets/help.078aacb312.css">
+<link rel="icon" href="../../assets/mark.d44963eb9b.svg" type="image/svg+xml">
+<link rel="alternate" hreflang="ar" href="../../ar/admin/audit-log/">
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="topbar">
+<a class="lockup" href="../../"><svg class="mark" width="28" height="28" viewBox="0 0 36 36" aria-hidden="true" focusable="false"><rect class="tile" x=".5" y=".5" width="35" height="35" rx="7"/><path class="mk-page" d="M10.5 7h8.75L25.5 13.25V29h-15z"/><path class="mk-fold" d="M19.25 7v6.25h6.25z"/></svg><span class="wm"><b dir="ltr">FSS</b><span>Help</span></span></a>
+<nav class="toplinks" aria-label="Help">
+<a class="to-nav" href="#nav">Help sections</a>
+<a href="../../ar/admin/audit-log/" hreflang="ar" lang="ar" dir="rtl" title="اقرأ هذه الصفحة بالعربية">العربية</a>
+<a class="to-drive" href="/">Back to Drive</a>
+</nav>
+</header>
+<div class="layout">
+<nav class="sidebar" id="nav" aria-label="Help sections">
+<a class="nav-home" href="../../">Help home</a>
+<ul class="nav-list">
+<li class="nav-section"><a class="nav-group" href="../../staff/">Staff</a>
+<ul>
+<li><a href="../../staff/getting-started/">Getting started</a></li>
+<li><a href="../../staff/files/">Your files</a></li>
+<li><a href="../../staff/sharing/">Sharing</a></li>
+<li><a href="../../staff/documents/">Documents, spreadsheets and presentations</a></li>
+<li><a href="../../staff/calendar/">Calendar</a></li>
+<li><a href="../../staff/contacts-and-teams/">Contacts and teams</a></li>
+<li><a href="../../staff/activity/">Activity</a></li>
+<li><a href="../../staff/security-for-you/">Security and privacy</a></li>
+<li><a href="../../staff/troubleshooting/">Troubleshooting</a></li>
+</ul></li>
+<li class="nav-section"><a class="nav-group" href="../">Organization admins</a>
+<ul>
+<li><a href="../getting-started/">Getting started as an administrator</a></li>
+<li><a href="../members/">Members</a></li>
+<li><a href="../roles/">Administrator roles</a></li>
+<li><a href="../single-sign-on/">Single sign-on and SCIM</a></li>
+<li><a href="../two-factor/">Two-factor sign-in</a></li>
+<li><a href="../sharing-policies/">Sharing policies</a></li>
+<li><a href="../networks/">Allowed networks</a></li>
+<li><a href="../sessions/">Sessions</a></li>
+<li><a href="./" aria-current="page">Audit log</a></li>
+<li><a href="../retention-and-holds/">Retention and legal holds</a></li>
+<li><a href="../reports-and-storage/">Reports and storage</a></li>
+<li><a href="../leavers/">When a member leaves</a></li>
+<li><a href="../getting-help/">What the server operator does</a></li>
+</ul></li>
+<li class="nav-section"><a class="nav-group" href="../../security/">Security</a>
+<ul>
+<li><a href="../../security/overview/">Security overview</a></li>
+<li><a href="../../security/encryption/">Encryption</a></li>
+<li><a href="../../security/what-the-server-sees/">What the server sees</a></li>
+<li><a href="../../security/identity-and-access/">Identity and access</a></li>
+<li><a href="../../security/web-app-integrity/">Web app integrity</a></li>
+<li><a href="../../security/logging-and-audit/">Logging and audit</a></li>
+<li><a href="../../security/data-location-and-backups/">Data location and backups</a></li>
+<li><a href="../../security/hardening/">Hardening</a></li>
+<li><a href="../../security/secure-development/">Secure development</a></li>
+<li><a href="../../security/limitations/">Known limitations</a></li>
+<li><a href="../../security/compliance/">Compliance</a></li>
+<li><a href="../../security/report-a-vulnerability/">Report a vulnerability</a></li>
+</ul></li>
+</ul>
+</nav>
+<main id="main" tabindex="-1">
+<div class="sheet">
+<nav class="crumbs" aria-label="Breadcrumb"><ol><li><a href="../../">Help</a></li><li><a href="../">Organization admins</a></li></ol></nav>
+<h1>Audit log</h1>
+<p class="lead">What is recorded, what is not, and how to download and check it.</p>
+<hr class="ledger-rule">
+<nav class="toc" aria-labelledby="toc-title"><h2 id="toc-title">On this page</h2><ul><li><a href="#recorded">What is recorded</a></li><li><a href="#not-recorded">What is not recorded</a></li><li><a href="#read">Read the log</a></li><li><a href="#download">Download it</a></li><li><a href="#integrity">Tamper evidence</a></li><li><a href="#kept">How long it is kept</a></li></ul></nav>
+<div class="prose">
+<p>The audit log is always on. It holds only your organization's events, and administrators cannot wipe it or turn it off. Owners and Security Admins can read and download it.</p>
+
+<h2 id="recorded">What is recorded</h2>
+<ul>
+<li>Sign-ins, sign-outs and security changes of accounts: passwords, recovery phrases, authenticator apps, security keys, sessions ended.</li>
+<li>Members added, invited, removed, disabled and enabled, and changes to their roles, storage and names; administrators signing in as a member or letting in a member's new device.</li>
+<li>Changes to settings and policies: two-factor requirement, single sign-on, sharing policy, watermark, allowed networks, session rules, retention, legal holds.</li>
+<li>Sharing and public links, and shares refused by a policy.</li>
+<li>Views, downloads and prints of files where a watermark applies.</li>
+<li>Permanent deletions, and requests refused by the two-factor requirement or by allowed networks.</li>
+<li>Downloads of reports and of the audit log itself ("Audit log downloaded").</li>
+<li>Actions the server operator took on your organization.</li>
+</ul>
+<p>Each event has who did it, when, from which network address, and on which items, by ID.</p>
+
+<h2 id="not-recorded">What is not recorded</h2>
+<ul>
+<li><strong>File and folder names and contents never appear.</strong> They are end-to-end encrypted, and the server cannot read them. An event names an item by its ID and its owner.</li>
+<li>Ordinary views and downloads of files with no watermark are not recorded one by one.</li>
+</ul>
+<div class="callout secure" role="note"><p class="callout-label">How it is protected</p>Because names are encrypted, finding which file an event is about takes someone who can open it: the owner, or a member of the share, can match the ID in their own app.</div>
+
+<h2 id="read">Read the log</h2>
+<p>In the Account app, open <strong>Activity monitor</strong> in the organization settings.</p>
+
+<ul>
+<li>The <strong>Organization</strong> tab: what was done to members, sharing and settings. Filter by event type, person, text (which also matches the address of the member an event is about) and dates.</li>
+<li>The <strong>Accounts</strong> tab: sign-ins and security changes of the members you choose.</li>
+</ul>
+
+<h2 id="download">Download it</h2>
+<p><strong>Download</strong> gives a CSV file (Time, User, User name, Event, Details, IP) of up to <strong>10,000 rows</strong>. The IP address is left out for people outside the organization. This file holds the <strong>Organization</strong> tab's events; sign-ins on the <strong>Accounts</strong> tab have their own download.</p>
+<p>A few recorded events have no name in the Activity monitor and are left out of the CSV, such as failed sign-ins. They are in the JSON export.</p>
+<p><strong>JSON export</strong> (API only): <code>GET /account/organization/events/export/organization?Format=jsonl</code> gives one line per event with its hashes, oldest first, with no row limit, and the chain's head on the last line. Only the date filters apply. Use it to send the log to your own log store.</p>
+
+<h2 id="integrity">Tamper evidence</h2>
+<p>Every event is sealed into a chain of hashes, so an event that was changed, removed or reordered shows up. API only: <code>GET /account/organization/events/integrity</code> checks the whole chain and says where it breaks. Trimming old events, by retention, keeps the chain checkable. Your server operator can give your IT team the steps to check a downloaded export independently.</p>
+<div class="callout note" role="note"><p class="callout-label">Tip</p>Recommended for government organizations: download the JSON export on a fixed schedule into your own log store, and check the chain at the same time.</div>
+
+<h2 id="kept">How long it is kept</h2>
+<p>By default a year. You can choose a longer or shorter time, and a legal hold keeps the whole log. See <a href="../retention-and-holds/#audit-retention">Audit log retention</a>.</p>
+
+</div>
+<nav class="pager" aria-label="Previous and next guide"><a class="prev" rel="prev" href="../sessions/"><span>Previous</span>Sessions</a><a class="next" rel="next" href="../retention-and-holds/"><span>Next</span>Retention and legal holds</a></nav>
+</div>
+</main>
+</div>
+</body>
+</html>

@@ -1,0 +1,114 @@
+<!doctype html>
+<html lang="en" dir="ltr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta name="color-scheme" content="light dark">
+<title>Web app integrity · FSS Help</title>
+<meta name="description" content="The inherent risk of end-to-end encryption in a browser, and what FSS does and does not do about it.">
+<link rel="stylesheet" href="../../assets/help.078aacb312.css">
+<link rel="icon" href="../../assets/mark.d44963eb9b.svg" type="image/svg+xml">
+<link rel="alternate" hreflang="ar" href="../../ar/security/web-app-integrity/">
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="topbar">
+<a class="lockup" href="../../"><svg class="mark" width="28" height="28" viewBox="0 0 36 36" aria-hidden="true" focusable="false"><rect class="tile" x=".5" y=".5" width="35" height="35" rx="7"/><path class="mk-page" d="M10.5 7h8.75L25.5 13.25V29h-15z"/><path class="mk-fold" d="M19.25 7v6.25h6.25z"/></svg><span class="wm"><b dir="ltr">FSS</b><span>Help</span></span></a>
+<nav class="toplinks" aria-label="Help">
+<a class="to-nav" href="#nav">Help sections</a>
+<a href="../../ar/security/web-app-integrity/" hreflang="ar" lang="ar" dir="rtl" title="اقرأ هذه الصفحة بالعربية">العربية</a>
+<a class="to-drive" href="/">Back to Drive</a>
+</nav>
+</header>
+<div class="layout">
+<nav class="sidebar" id="nav" aria-label="Help sections">
+<a class="nav-home" href="../../">Help home</a>
+<ul class="nav-list">
+<li class="nav-section"><a class="nav-group" href="../../staff/">Staff</a>
+<ul>
+<li><a href="../../staff/getting-started/">Getting started</a></li>
+<li><a href="../../staff/files/">Your files</a></li>
+<li><a href="../../staff/sharing/">Sharing</a></li>
+<li><a href="../../staff/documents/">Documents, spreadsheets and presentations</a></li>
+<li><a href="../../staff/calendar/">Calendar</a></li>
+<li><a href="../../staff/contacts-and-teams/">Contacts and teams</a></li>
+<li><a href="../../staff/activity/">Activity</a></li>
+<li><a href="../../staff/security-for-you/">Security and privacy</a></li>
+<li><a href="../../staff/troubleshooting/">Troubleshooting</a></li>
+</ul></li>
+<li class="nav-section"><a class="nav-group" href="../../admin/">Organization admins</a>
+<ul>
+<li><a href="../../admin/getting-started/">Getting started as an administrator</a></li>
+<li><a href="../../admin/members/">Members</a></li>
+<li><a href="../../admin/roles/">Administrator roles</a></li>
+<li><a href="../../admin/single-sign-on/">Single sign-on and SCIM</a></li>
+<li><a href="../../admin/two-factor/">Two-factor sign-in</a></li>
+<li><a href="../../admin/sharing-policies/">Sharing policies</a></li>
+<li><a href="../../admin/networks/">Allowed networks</a></li>
+<li><a href="../../admin/sessions/">Sessions</a></li>
+<li><a href="../../admin/audit-log/">Audit log</a></li>
+<li><a href="../../admin/retention-and-holds/">Retention and legal holds</a></li>
+<li><a href="../../admin/reports-and-storage/">Reports and storage</a></li>
+<li><a href="../../admin/leavers/">When a member leaves</a></li>
+<li><a href="../../admin/getting-help/">What the server operator does</a></li>
+</ul></li>
+<li class="nav-section"><a class="nav-group" href="../">Security</a>
+<ul>
+<li><a href="../overview/">Security overview</a></li>
+<li><a href="../encryption/">Encryption</a></li>
+<li><a href="../what-the-server-sees/">What the server sees</a></li>
+<li><a href="../identity-and-access/">Identity and access</a></li>
+<li><a href="./" aria-current="page">Web app integrity</a></li>
+<li><a href="../logging-and-audit/">Logging and audit</a></li>
+<li><a href="../data-location-and-backups/">Data location and backups</a></li>
+<li><a href="../hardening/">Hardening</a></li>
+<li><a href="../secure-development/">Secure development</a></li>
+<li><a href="../limitations/">Known limitations</a></li>
+<li><a href="../compliance/">Compliance</a></li>
+<li><a href="../report-a-vulnerability/">Report a vulnerability</a></li>
+</ul></li>
+</ul>
+</nav>
+<main id="main" tabindex="-1">
+<div class="sheet">
+<nav class="crumbs" aria-label="Breadcrumb"><ol><li><a href="../../">Help</a></li><li><a href="../">Security</a></li></ol></nav>
+<h1>Web app integrity</h1>
+<p class="lead">The inherent risk of end-to-end encryption in a browser, and what FSS does and does not do about it.</p>
+<hr class="ledger-rule">
+<nav class="toc" aria-labelledby="toc-title"><h2 id="toc-title">On this page</h2><ul><li><a href="#what-exists">What exists today</a></li><li><a href="#what-does-not">What does not exist</a></li><li><a href="#options">How to reduce the risk</a></li></ul></nav>
+<div class="prose">
+<p>End-to-end encryption in a web browser has one limit that no server setting removes: the JavaScript that holds the user's keys is delivered by the same deployment that stores the ciphertext. Whoever controls the web server, or can change the files it serves, can serve code that sends keys or plaintext elsewhere, to one user or to all. This page explains what reduces that risk in FSS and what does not.</p>
+<div class="callout warn" role="note"><p class="callout-label">Warning</p>With the web apps, the operator of the web server is trusted with the code users run. End-to-end encryption protects against a stolen database or block store, and against an operator who does not change the web code. It does not protect against an operator who does.</div>
+
+<h2 id="what-exists">What exists today</h2>
+<ul>
+<li><strong>Pinned sources.</strong> The web apps are built from one pinned commit of Proton's open-source web clients, with FSS's patches applied as plain, reviewable text replacements by scripts in the repository. The browser OpenPGP library is rebuilt from a pinned tag and checked against a pinned digest. The office editor is not built from source: it is a prebuilt release of a third-party ONLYOFFICE build, downloaded and checked against pinned SHA-512 sums, so it is trusted as it was when the sums were pinned.</li>
+<li><strong>Signed release images.</strong> Release builds of the web apps image are signed with Sigstore cosign and published with build provenance and an SBOM. An operator can verify the image before running it, and an admission policy can enforce that. This shows which build was deployed; it does not let a browser check what it was served.</li>
+<li><strong>Revalidated pages.</strong> HTML pages are served with <code>no-cache</code>, so a new build takes effect at once rather than lingering in caches.</li>
+<li><strong>A separate origin for the office editor.</strong> The editor, which holds decrypted documents, runs on its own host under a strict Content Security Policy, so a flaw in it cannot reach the session, the keys or other files. It can still misuse the document that is open. See <a href="../hardening/#office-editor">The office editor</a>.</li>
+<li><strong>No error reporting to third parties.</strong> The error-reporting address compiled into each web app is emptied at build time, and the bug reports and metrics the apps send to their own API are accepted and discarded by the FSS server.</li>
+</ul>
+
+<h2 id="what-does-not">What does not exist</h2>
+<ul>
+<li>No mechanism lets a user's browser verify that the code it received matches a published build. There is no browser extension, no published per-file hash list that the app checks, and no Subresource Integrity on the app's scripts.</li>
+<li>The main web apps (Drive, Account, Calendar) are not served with a full Content Security Policy. Drive's pages carry a <code>frame-src</code> restriction only.</li>
+<li>The web apps image is built from pinned inputs, but the webpack build of the apps has not yet been shown to be byte-for-byte reproducible. The server binaries and server image are.</li>
+</ul>
+
+<h2 id="options">How to reduce the risk</h2>
+<ul>
+<li><strong>Keep the web server under your own control.</strong> Run the web apps image yourself, from a verified release, on hosts your own team administers. This is the main mitigation in a self-hosted deployment.</li>
+<li><strong>Separate duties.</strong> Restrict who can change the files on the web host, and monitor them for change against the release image.</li>
+<li><strong>Serve the web build from elsewhere for key transparency.</strong> A web build with the key transparency domain and key compiled in can be served from a host other than the API server, so that the API operator cannot switch verification off. See <a href="../encryption/#key-transparency">Key transparency</a>.</li>
+<li><strong>Consider native apps for the most sensitive users</strong>, whose code is signed and distributed separately. Note that Proton's native apps have not been tested with FSS's post-quantum node keys, and that their builds are not produced or signed by FSS.</li>
+</ul>
+
+</div>
+<nav class="pager" aria-label="Previous and next guide"><a class="prev" rel="prev" href="../identity-and-access/"><span>Previous</span>Identity and access</a><a class="next" rel="next" href="../logging-and-audit/"><span>Next</span>Logging and audit</a></nav>
+</div>
+</main>
+</div>
+</body>
+</html>

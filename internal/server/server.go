@@ -75,6 +75,11 @@ type Config struct {
 	// provider on a private network or this machine. Without it, only a
 	// provider the operator set may be at such an address (idp_oidc_client.go).
 	OIDCAllowPrivate bool
+	// SourceURL is where users get the source of the running version, as
+	// section 13 of the GNU AGPL asks (GET /source redirects there). An
+	// https URL; {version} is replaced by the release. Empty is
+	// DefaultSourceURL. A modified build must point it at its own source.
+	SourceURL string
 	// CalendarFetchPrivate lets calendars subscribed by URL be fetched from
 	// a private-network address (calendar_subscriptions.go).
 	CalendarFetchPrivate bool
@@ -370,6 +375,9 @@ var (
 func New(cfg Config, st *store.Store) (*Server, error) {
 	if cfg.Logger == nil {
 		cfg.Logger = slog.Default()
+	}
+	if !validSourceURL(cfg.SourceURL) {
+		return nil, fmt.Errorf("source URL %q: want an absolute https URL", cfg.SourceURL)
 	}
 	secret, err := st.Secret("storage-token-key")
 	if err != nil {
@@ -790,6 +798,7 @@ func (s *Server) registerRoutes() {
 		writeJSON(w, http.StatusNotFound, J{"Code": codeNotExists, "Error": "Unknown endpoint"})
 	})
 	s.healthRoutes()
+	s.sourceRoutes()
 	s.handle("GET /tests/ping", false, func(c *ctx) (J, error) { return J{}, nil })
 	s.handle("GET /core/v4/tests/ping", false, func(c *ctx) (J, error) { return J{}, nil })
 	s.coreRoutes()

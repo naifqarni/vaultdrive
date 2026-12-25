@@ -1,0 +1,141 @@
+<!doctype html>
+<html lang="en" dir="ltr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta name="color-scheme" content="light dark">
+<title>Hardening · FSS Help</title>
+<meta name="description" content="TLS and HTTP headers, request limits, isolation between organizations, and the office editor's isolated origin.">
+<link rel="stylesheet" href="../../assets/help.078aacb312.css">
+<link rel="icon" href="../../assets/mark.d44963eb9b.svg" type="image/svg+xml">
+<link rel="alternate" hreflang="ar" href="../../ar/security/hardening/">
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="topbar">
+<a class="lockup" href="../../"><svg class="mark" width="28" height="28" viewBox="0 0 36 36" aria-hidden="true" focusable="false"><rect class="tile" x=".5" y=".5" width="35" height="35" rx="7"/><path class="mk-page" d="M10.5 7h8.75L25.5 13.25V29h-15z"/><path class="mk-fold" d="M19.25 7v6.25h6.25z"/></svg><span class="wm"><b dir="ltr">FSS</b><span>Help</span></span></a>
+<nav class="toplinks" aria-label="Help">
+<a class="to-nav" href="#nav">Help sections</a>
+<a href="../../ar/security/hardening/" hreflang="ar" lang="ar" dir="rtl" title="اقرأ هذه الصفحة بالعربية">العربية</a>
+<a class="to-drive" href="/">Back to Drive</a>
+</nav>
+</header>
+<div class="layout">
+<nav class="sidebar" id="nav" aria-label="Help sections">
+<a class="nav-home" href="../../">Help home</a>
+<ul class="nav-list">
+<li class="nav-section"><a class="nav-group" href="../../staff/">Staff</a>
+<ul>
+<li><a href="../../staff/getting-started/">Getting started</a></li>
+<li><a href="../../staff/files/">Your files</a></li>
+<li><a href="../../staff/sharing/">Sharing</a></li>
+<li><a href="../../staff/documents/">Documents, spreadsheets and presentations</a></li>
+<li><a href="../../staff/calendar/">Calendar</a></li>
+<li><a href="../../staff/contacts-and-teams/">Contacts and teams</a></li>
+<li><a href="../../staff/activity/">Activity</a></li>
+<li><a href="../../staff/security-for-you/">Security and privacy</a></li>
+<li><a href="../../staff/troubleshooting/">Troubleshooting</a></li>
+</ul></li>
+<li class="nav-section"><a class="nav-group" href="../../admin/">Organization admins</a>
+<ul>
+<li><a href="../../admin/getting-started/">Getting started as an administrator</a></li>
+<li><a href="../../admin/members/">Members</a></li>
+<li><a href="../../admin/roles/">Administrator roles</a></li>
+<li><a href="../../admin/single-sign-on/">Single sign-on and SCIM</a></li>
+<li><a href="../../admin/two-factor/">Two-factor sign-in</a></li>
+<li><a href="../../admin/sharing-policies/">Sharing policies</a></li>
+<li><a href="../../admin/networks/">Allowed networks</a></li>
+<li><a href="../../admin/sessions/">Sessions</a></li>
+<li><a href="../../admin/audit-log/">Audit log</a></li>
+<li><a href="../../admin/retention-and-holds/">Retention and legal holds</a></li>
+<li><a href="../../admin/reports-and-storage/">Reports and storage</a></li>
+<li><a href="../../admin/leavers/">When a member leaves</a></li>
+<li><a href="../../admin/getting-help/">What the server operator does</a></li>
+</ul></li>
+<li class="nav-section"><a class="nav-group" href="../">Security</a>
+<ul>
+<li><a href="../overview/">Security overview</a></li>
+<li><a href="../encryption/">Encryption</a></li>
+<li><a href="../what-the-server-sees/">What the server sees</a></li>
+<li><a href="../identity-and-access/">Identity and access</a></li>
+<li><a href="../web-app-integrity/">Web app integrity</a></li>
+<li><a href="../logging-and-audit/">Logging and audit</a></li>
+<li><a href="../data-location-and-backups/">Data location and backups</a></li>
+<li><a href="./" aria-current="page">Hardening</a></li>
+<li><a href="../secure-development/">Secure development</a></li>
+<li><a href="../limitations/">Known limitations</a></li>
+<li><a href="../compliance/">Compliance</a></li>
+<li><a href="../report-a-vulnerability/">Report a vulnerability</a></li>
+</ul></li>
+</ul>
+</nav>
+<main id="main" tabindex="-1">
+<div class="sheet">
+<nav class="crumbs" aria-label="Breadcrumb"><ol><li><a href="../../">Help</a></li><li><a href="../">Security</a></li></ol></nav>
+<h1>Hardening</h1>
+<p class="lead">TLS and HTTP headers, request limits, isolation between organizations, and the office editor's isolated origin.</p>
+<hr class="ledger-rule">
+<nav class="toc" aria-labelledby="toc-title"><h2 id="toc-title">On this page</h2><ul><li><a href="#tls">TLS</a></li><li><a href="#headers">HTTP security headers</a></li><li><a href="#limits">Limits</a></li><li><a href="#isolation">Isolation between organizations</a></li><li><a href="#office-editor">The office editor</a></li></ul></nav>
+<div class="prose">
+<p>This page covers the protections around the encryption: transport, browser headers, limits that protect the service, and how organizations on one server are kept apart.</p>
+
+<h2 id="tls">TLS</h2>
+<ul>
+<li>The shipped Caddy configuration obtains and renews certificates automatically, or uses your own certificates or an internal certificate authority. It uses Caddy's default protocols (TLS 1.2 and 1.3).</li>
+<li>With the Caddy versions in the shipped images, TLS key exchange uses the hybrid post-quantum group X25519MLKEM768 where the browser offers it. A test in the repository keeps the images at versions that do this. Certificates remain classical (ECDSA or RSA).</li>
+<li>The nginx example for a front proxy sets HSTS (one year) and the same post-quantum group, which needs nginx built with OpenSSL 3.5 or newer.</li>
+</ul>
+
+<h2 id="headers">HTTP security headers</h2>
+<div class="table-wrap" tabindex="0"><table>
+<thead><tr><th>Page</th><th>Headers set by the shipped configuration</th></tr></thead>
+<tbody>
+<tr><td>Office editor</td><td>A strict Content Security Policy (everything from its own host only, no forms, no objects, framing only by Drive), <code>nosniff</code>, <code>no-referrer</code>, cross-origin opener and resource policies and a restrictive Permissions Policy</td></tr>
+<tr><td>Email verification page</td><td>A strict Content Security Policy, <code>frame-ancestors 'none'</code> and <code>X-Frame-Options: DENY</code></td></tr>
+<tr><td>Landing page</td><td>A strict Content Security Policy with no connections and no framing</td></tr>
+<tr><td>Operator panel</td><td>A strict Content Security Policy (no inline scripts, no framing) and <code>X-Frame-Options: DENY</code></td></tr>
+<tr><td>Drive, Account and Calendar</td><td>Drive limits frames to its own hosts (<code>frame-src</code>). No full Content Security Policy, no HSTS and no frame protection are set by the shipped Caddy configuration</td></tr>
+</tbody>
+</table></div>
+<div class="callout note" role="note"><p class="callout-label">Tip</p>Add HSTS at your front proxy, or in the Caddy configuration, for every host. Adding a full Content Security Policy to the main apps needs testing against them; it is not shipped yet.</div>
+
+<h2 id="limits">Limits</h2>
+<ul>
+<li>Requests without a session: 120 a minute per address. Signed-in sessions: 1,200 a minute each. An organization's sessions together: 30,000 a minute per server node. All are configurable.</li>
+<li>Failed sign-ins and public link passwords are counted per address and per account (see <a href="../identity-and-access/#sign-in">Password sign-in</a>).</li>
+<li>JSON request bodies are limited to 8 MiB, each string in them to 64 KiB (with a few larger documented fields), and nesting to a fixed depth. Blocks are limited to their maximum size.</li>
+<li>One account may hold at most 1,000,000 files and folders, one folder 100,000 items, and nesting is limited to 100 levels (all configurable).</li>
+<li>The HTTP server sets a header read timeout (30 seconds) and an idle timeout (2 minutes), but no overall read or write timeout, so that large blocks can stream. Put a proxy with its own limits in front of it.</li>
+<li>Block upload and download URLs are signed, expire after 2 and 1 hours, and stop working when the session that requested them ends.</li>
+<li>A public link's expiry, when one is set, is at most 90 days ahead. A link can also have no expiry; the sharing policy can turn public links off, but cannot require an expiry.</li>
+</ul>
+
+<h2 id="isolation">Isolation between organizations</h2>
+<ul>
+<li>Every request is checked against the caller's organization and their membership of the item. Another organization's object answers exactly like one that does not exist.</li>
+<li>The database layer refuses any statement on drive, calendar or contact data that does not carry an organization scope. On PostgreSQL, row-level security then limits drive data to the organizations in that scope, so a query that forgot its own filter still cannot see other organizations' rows. On SQLite the scope check is the only database-level guard; servers shared by several organizations should run on PostgreSQL.</li>
+<li>A test calls every authenticated route the server registers with another organization's IDs, on SQLite and PostgreSQL, and fails if any call succeeds or answers differently from a missing ID.</li>
+<li>Organizations are closed by default: their members cannot look up or invite accounts of another organization. Sharing outside goes through view-only guest accounts, or through a link between two organizations that both administrators accept, as the sharing policy allows.</li>
+<li>Docs and office editor connections are rechecked every 30 seconds and closed when access ends.</li>
+<li>Account, key and organization tables are kept apart by the per-route checks only. Encrypted blocks of all organizations share one block store.</li>
+</ul>
+
+<h2 id="office-editor">The office editor</h2>
+<p>The office editor, used for Word, Excel and PowerPoint files, holds decrypted documents in the browser, so it is isolated from the rest of the app:</p>
+<ul>
+<li>It runs on its own host (<code>office.</code> your domain), so it shares no storage, cookies or keys with Drive and cannot read Drive's page. On a single-host setup it runs on Drive's origin; the network rules still apply there, the storage separation does not.</li>
+<li>Its Content Security Policy allows scripts, connections, frames and workers from its own host only, so neither the editor nor a document can send anything to another host.</li>
+<li>It runs in a sandboxed frame with no popups, downloads, navigation or form submissions. Macros, plugins and loading images by URL are off, and content that a .docx, .xlsx or .pptx file links to by address is removed before import (in older formats the Content Security Policy blocks it).</li>
+<li>It clears its storage when it opens and closes. Saves are encrypted by Drive before upload, and co-editing messages are encrypted with a key derived from the file's content key.</li>
+<li>A browser test opens hostile documents and runs exploit-like code inside the editor, and fails on any request to another origin or plaintext left in storage.</li>
+</ul>
+<p>Limits: the editor is a third-party build of ONLYOFFICE and needs <code>'unsafe-inline'</code> and <code>'unsafe-eval'</code>. The co-editing relay cannot read messages, but a malicious server could drop, delay, replay or misattribute them. A compromised editor could send the open document into the co-editing relay as plaintext, where the server and the file's other editors would see it.</p>
+
+</div>
+<nav class="pager" aria-label="Previous and next guide"><a class="prev" rel="prev" href="../data-location-and-backups/"><span>Previous</span>Data location and backups</a><a class="next" rel="next" href="../secure-development/"><span>Next</span>Secure development</a></nav>
+</div>
+</main>
+</div>
+</body>
+</html>

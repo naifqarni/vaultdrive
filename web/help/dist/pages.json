@@ -1,0 +1,1231 @@
+{
+  "languages": {
+    "en": {
+      "dir": "ltr",
+      "path": ""
+    },
+    "ar": {
+      "dir": "rtl",
+      "path": "ar/"
+    }
+  },
+  "pages": [
+    {
+      "lang": "en",
+      "key": "staff/getting-started",
+      "path": "staff/getting-started/",
+      "section": "staff",
+      "slug": "getting-started",
+      "title": "Getting started",
+      "summary": "Sign in for the first time, protect your account and choose your language.",
+      "ids": [
+        "first-sign-in",
+        "language",
+        "new-device",
+        "password",
+        "recovery",
+        "two-factor"
+      ]
+    },
+    {
+      "lang": "en",
+      "key": "staff/files",
+      "path": "staff/files/",
+      "section": "staff",
+      "slug": "files",
+      "title": "Your files",
+      "summary": "Upload, organize, preview, download, restore earlier versions and use the trash.",
+      "ids": [
+        "download",
+        "find-your-way",
+        "folders",
+        "open-preview",
+        "rename-move-copy",
+        "starred-recent",
+        "storage",
+        "trash",
+        "upload",
+        "versions"
+      ]
+    },
+    {
+      "lang": "en",
+      "key": "staff/sharing",
+      "path": "staff/sharing/",
+      "section": "staff",
+      "slug": "sharing",
+      "title": "Sharing",
+      "summary": "Share with colleagues and teams, share outside the organization, and use public links safely.",
+      "ids": [
+        "email-codes",
+        "outside",
+        "public-links",
+        "roles",
+        "stop-sharing",
+        "watermarks",
+        "with-people"
+      ]
+    },
+    {
+      "lang": "en",
+      "key": "staff/documents",
+      "path": "staff/documents/",
+      "section": "staff",
+      "slug": "documents",
+      "title": "Documents, spreadsheets and presentations",
+      "summary": "Create and edit Word, Excel and PowerPoint files together, in the browser, still encrypted.",
+      "ids": [
+        "comments",
+        "docs-home",
+        "links-in-files",
+        "new-from-drive",
+        "not-available",
+        "read-only",
+        "saving",
+        "together"
+      ]
+    },
+    {
+      "lang": "en",
+      "key": "staff/calendar",
+      "path": "staff/calendar/",
+      "section": "staff",
+      "slug": "calendar",
+      "title": "Calendar",
+      "summary": "Plan events, invite colleagues, share calendars and add Saudi public holidays.",
+      "ids": [
+        "calendar-links",
+        "events",
+        "holidays",
+        "limits",
+        "share-calendar",
+        "subscribe"
+      ]
+    },
+    {
+      "lang": "en",
+      "key": "staff/contacts-and-teams",
+      "path": "staff/contacts-and-teams/",
+      "section": "staff",
+      "slug": "contacts-and-teams",
+      "title": "Contacts and teams",
+      "summary": "Find colleagues, keep your own contacts and share with a whole team at once.",
+      "ids": [
+        "colleagues",
+        "groups",
+        "own-contacts",
+        "teams"
+      ]
+    },
+    {
+      "lang": "en",
+      "key": "staff/activity",
+      "path": "staff/activity/",
+      "section": "staff",
+      "slug": "activity",
+      "title": "Activity",
+      "summary": "See who changed or shared your files, and get it by email.",
+      "ids": [
+        "settings",
+        "stream",
+        "who-sees"
+      ]
+    },
+    {
+      "lang": "en",
+      "key": "staff/security-for-you",
+      "path": "staff/security-for-you/",
+      "section": "staff",
+      "slug": "security-for-you",
+      "title": "Security and privacy",
+      "summary": "What is protected, what your administrators and the server can see, and how to keep your account safe.",
+      "ids": [
+        "admins",
+        "forgot-password",
+        "habits",
+        "operator",
+        "protected"
+      ]
+    },
+    {
+      "lang": "en",
+      "key": "staff/troubleshooting",
+      "path": "staff/troubleshooting/",
+      "section": "staff",
+      "slug": "troubleshooting",
+      "title": "Troubleshooting",
+      "summary": "What to do when you cannot sign in, a link does not open, an upload fails or Arabic looks wrong.",
+      "ids": [
+        "arabic",
+        "contact-it",
+        "links",
+        "office",
+        "sharing",
+        "sign-in",
+        "two-factor",
+        "upload"
+      ]
+    },
+    {
+      "lang": "en",
+      "key": "admin/getting-started",
+      "path": "admin/getting-started/",
+      "section": "admin",
+      "slug": "getting-started",
+      "title": "Getting started as an administrator",
+      "summary": "Your first sign-in, the Overview page and a first-day checklist.",
+      "ids": [
+        "api-only",
+        "checklist",
+        "first-sign-in",
+        "how-created",
+        "overview"
+      ]
+    },
+    {
+      "lang": "en",
+      "key": "admin/members",
+      "path": "admin/members/",
+      "section": "admin",
+      "slug": "members",
+      "title": "Members",
+      "summary": "Add, invite, disable and remove the people in your organization.",
+      "ids": [
+        "admins",
+        "change",
+        "disable",
+        "invite",
+        "remove"
+      ]
+    },
+    {
+      "lang": "en",
+      "key": "admin/roles",
+      "path": "admin/roles/",
+      "section": "admin",
+      "slug": "roles",
+      "title": "Administrator roles",
+      "summary": "Owner, User Admin and Security Admin, and what each may do.",
+      "ids": [
+        "from-groups",
+        "how-roles-work",
+        "the-roles",
+        "who-may-do-what"
+      ]
+    },
+    {
+      "lang": "en",
+      "key": "admin/single-sign-on",
+      "path": "admin/single-sign-on/",
+      "section": "admin",
+      "slug": "single-sign-on",
+      "title": "Single sign-on and SCIM",
+      "summary": "Sign people in with your identity provider, and let it add and remove accounts.",
+      "ids": [
+        "before",
+        "device-approval",
+        "groups",
+        "require",
+        "scim",
+        "settings",
+        "what-members-get"
+      ]
+    },
+    {
+      "lang": "en",
+      "key": "admin/two-factor",
+      "path": "admin/two-factor/",
+      "section": "admin",
+      "slug": "two-factor",
+      "title": "Two-factor sign-in",
+      "summary": "Require a second factor of administrators or of everyone, and what the server enforces.",
+      "ids": [
+        "after-grace",
+        "grace",
+        "lockout",
+        "not-covered",
+        "reminders"
+      ]
+    },
+    {
+      "lang": "en",
+      "key": "admin/sharing-policies",
+      "path": "admin/sharing-policies/",
+      "section": "admin",
+      "slug": "sharing-policies",
+      "title": "Sharing policies",
+      "summary": "Who members can share with, linked organizations, guests, public links and the watermark.",
+      "ids": [
+        "guests",
+        "linked",
+        "other-rules",
+        "outside-sharing",
+        "public-links",
+        "watermark"
+      ]
+    },
+    {
+      "lang": "en",
+      "key": "admin/networks",
+      "path": "admin/networks/",
+      "section": "admin",
+      "slug": "networks",
+      "title": "Allowed networks",
+      "summary": "Limit access to your organization to the networks you list.",
+      "ids": [
+        "covers",
+        "list",
+        "lockout-guard",
+        "not-covered"
+      ]
+    },
+    {
+      "lang": "en",
+      "key": "admin/sessions",
+      "path": "admin/sessions/",
+      "section": "admin",
+      "slug": "sessions",
+      "title": "Sessions",
+      "summary": "How long people stay signed in, and signing a member out.",
+      "ids": [
+        "member-sessions",
+        "rules"
+      ]
+    },
+    {
+      "lang": "en",
+      "key": "admin/audit-log",
+      "path": "admin/audit-log/",
+      "section": "admin",
+      "slug": "audit-log",
+      "title": "Audit log",
+      "summary": "What is recorded, what is not, and how to download and check it.",
+      "ids": [
+        "download",
+        "integrity",
+        "kept",
+        "not-recorded",
+        "read",
+        "recorded"
+      ]
+    },
+    {
+      "lang": "en",
+      "key": "admin/retention-and-holds",
+      "path": "admin/retention-and-holds/",
+      "section": "admin",
+      "slug": "retention-and-holds",
+      "title": "Retention and legal holds",
+      "summary": "How long the audit log is kept, and stopping permanent deletion for an investigation.",
+      "ids": [
+        "audit-retention",
+        "holds",
+        "kept-by-server"
+      ]
+    },
+    {
+      "lang": "en",
+      "key": "admin/reports-and-storage",
+      "path": "admin/reports-and-storage/",
+      "section": "admin",
+      "slug": "reports-and-storage",
+      "title": "Reports and storage",
+      "summary": "The storage pool, quotas, storage tiers, and the members and sharing reports.",
+      "ids": [
+        "quotas",
+        "reports",
+        "tiers"
+      ]
+    },
+    {
+      "lang": "en",
+      "key": "admin/leavers",
+      "path": "admin/leavers/",
+      "section": "admin",
+      "slug": "leavers",
+      "title": "When a member leaves",
+      "summary": "What happens to a leaver's files, shares, shared drives and links.",
+      "ids": [
+        "before",
+        "new-manager",
+        "what-happens"
+      ]
+    },
+    {
+      "lang": "en",
+      "key": "admin/getting-help",
+      "path": "admin/getting-help/",
+      "section": "admin",
+      "slug": "getting-help",
+      "title": "What the server operator does",
+      "summary": "The steps only your server operator can take, and how to ask.",
+      "ids": [
+        "before-you-ask",
+        "closing",
+        "operator-only"
+      ]
+    },
+    {
+      "lang": "en",
+      "key": "security/overview",
+      "path": "security/overview/",
+      "section": "security",
+      "slug": "overview",
+      "title": "Security overview",
+      "summary": "A one-page summary for a CISO: what is encrypted, who holds the keys, what the server sees and how FSS is deployed.",
+      "ids": [
+        "controls",
+        "deployment",
+        "keys",
+        "read-next",
+        "server-sees",
+        "what-fss-is"
+      ]
+    },
+    {
+      "lang": "en",
+      "key": "security/encryption",
+      "path": "security/encryption/",
+      "section": "security",
+      "slug": "encryption",
+      "title": "Encryption",
+      "summary": "Key hierarchy, algorithms, SRP sign-in, post-quantum keys and key transparency, as they work today.",
+      "ids": [
+        "algorithms",
+        "hierarchy",
+        "key-transparency",
+        "post-quantum",
+        "server-secrets"
+      ]
+    },
+    {
+      "lang": "en",
+      "key": "security/what-the-server-sees",
+      "path": "security/what-the-server-sees/",
+      "section": "security",
+      "slug": "what-the-server-sees",
+      "title": "What the server sees",
+      "summary": "The metadata that end-to-end encryption leaves visible to the server and to whoever operates it.",
+      "ids": [
+        "cannot-see",
+        "metadata",
+        "operator-can",
+        "secrets-at-rest"
+      ]
+    },
+    {
+      "lang": "en",
+      "key": "security/identity-and-access",
+      "path": "security/identity-and-access/",
+      "section": "security",
+      "slug": "identity-and-access",
+      "title": "Identity and access",
+      "summary": "Sign-in, two-factor authentication, single sign-on, SCIM, sessions, allowed networks, roles and the operator panel.",
+      "ids": [
+        "networks",
+        "operator",
+        "recovery",
+        "roles",
+        "scim",
+        "sessions",
+        "sign-in",
+        "sso",
+        "two-factor"
+      ]
+    },
+    {
+      "lang": "en",
+      "key": "security/web-app-integrity",
+      "path": "security/web-app-integrity/",
+      "section": "security",
+      "slug": "web-app-integrity",
+      "title": "Web app integrity",
+      "summary": "The inherent risk of end-to-end encryption in a browser, and what FSS does and does not do about it.",
+      "ids": [
+        "options",
+        "what-does-not",
+        "what-exists"
+      ]
+    },
+    {
+      "lang": "en",
+      "key": "security/logging-and-audit",
+      "path": "security/logging-and-audit/",
+      "section": "security",
+      "slug": "logging-and-audit",
+      "title": "Logging and audit",
+      "summary": "What is logged, how the audit log's integrity can be checked, export for an auditor, and retention.",
+      "ids": [
+        "audit-log",
+        "export",
+        "integrity",
+        "operator-log",
+        "retention",
+        "technical-logs"
+      ]
+    },
+    {
+      "lang": "en",
+      "key": "security/data-location-and-backups",
+      "path": "security/data-location-and-backups/",
+      "section": "security",
+      "slug": "data-location-and-backups",
+      "title": "Data location and backups",
+      "summary": "Where data is stored, which outside services the server contacts, backups, deletion, retention and legal holds.",
+      "ids": [
+        "backups",
+        "deletion",
+        "holds",
+        "outbound",
+        "residency",
+        "where"
+      ]
+    },
+    {
+      "lang": "en",
+      "key": "security/hardening",
+      "path": "security/hardening/",
+      "section": "security",
+      "slug": "hardening",
+      "title": "Hardening",
+      "summary": "TLS and HTTP headers, request limits, isolation between organizations, and the office editor's isolated origin.",
+      "ids": [
+        "headers",
+        "isolation",
+        "limits",
+        "office-editor",
+        "tls"
+      ]
+    },
+    {
+      "lang": "en",
+      "key": "security/secure-development",
+      "path": "security/secure-development/",
+      "section": "security",
+      "slug": "secure-development",
+      "title": "Secure development",
+      "summary": "The tests, checks, dependency scanning and release signing that run in CI and on every release.",
+      "ids": [
+        "releases",
+        "supply-chain",
+        "tests"
+      ]
+    },
+    {
+      "lang": "en",
+      "key": "security/limitations",
+      "path": "security/limitations/",
+      "section": "security",
+      "slug": "limitations",
+      "title": "Known limitations",
+      "summary": "The current gaps a security reviewer will find, with what mitigates each one today.",
+      "ids": [
+        "assurance",
+        "audit",
+        "browser",
+        "crypto",
+        "data",
+        "identity",
+        "isolation",
+        "operations",
+        "secrets",
+        "trust"
+      ]
+    },
+    {
+      "lang": "en",
+      "key": "security/compliance",
+      "path": "security/compliance/",
+      "section": "security",
+      "slug": "compliance",
+      "title": "Compliance",
+      "summary": "What has and has not been assessed, the self-assessed control mapping, and how FSS relates to Saudi data rules.",
+      "ids": [
+        "cryptography",
+        "mapping",
+        "pdpl",
+        "status"
+      ]
+    },
+    {
+      "lang": "en",
+      "key": "security/report-a-vulnerability",
+      "path": "security/report-a-vulnerability/",
+      "section": "security",
+      "slug": "report-a-vulnerability",
+      "title": "Report a vulnerability",
+      "summary": "How to report a security problem you find in FSS.",
+      "ids": [
+        "how",
+        "updates"
+      ]
+    },
+    {
+      "lang": "en",
+      "key": "staff",
+      "path": "staff/",
+      "section": "staff",
+      "title": "Staff",
+      "summary": "Everyday use of Drive: your files, sharing and your account.",
+      "ids": []
+    },
+    {
+      "lang": "en",
+      "key": "admin",
+      "path": "admin/",
+      "section": "admin",
+      "title": "Organization admins",
+      "summary": "Running your organization's account: members, settings and what admins can see.",
+      "ids": []
+    },
+    {
+      "lang": "en",
+      "key": "security",
+      "path": "security/",
+      "section": "security",
+      "title": "Security",
+      "summary": "How your files are protected, written for your IT and security team.",
+      "ids": []
+    },
+    {
+      "lang": "en",
+      "key": "index",
+      "path": "",
+      "title": "FSS help",
+      "summary": "Guides for everyone who uses FSS, for organization administrators, and for IT and security teams.",
+      "ids": [
+        "admin",
+        "security",
+        "staff"
+      ]
+    },
+    {
+      "lang": "ar",
+      "key": "staff/getting-started",
+      "path": "ar/staff/getting-started/",
+      "section": "staff",
+      "slug": "getting-started",
+      "title": "البدء",
+      "summary": "سجّل الدخول أول مرة، واحمِ حسابك، واختر لغة الواجهة.",
+      "ids": [
+        "first-sign-in",
+        "language",
+        "new-device",
+        "password",
+        "recovery",
+        "two-factor"
+      ]
+    },
+    {
+      "lang": "ar",
+      "key": "staff/files",
+      "path": "ar/staff/files/",
+      "section": "staff",
+      "slug": "files",
+      "title": "ملفاتك",
+      "summary": "ارفع ملفاتك ونظّمها واستعرضها ونزّلها، واستعد إصداراتها السابقة، واستخدم سلة المهملات.",
+      "ids": [
+        "download",
+        "find-your-way",
+        "folders",
+        "open-preview",
+        "rename-move-copy",
+        "starred-recent",
+        "storage",
+        "trash",
+        "upload",
+        "versions"
+      ]
+    },
+    {
+      "lang": "ar",
+      "key": "staff/sharing",
+      "path": "ar/staff/sharing/",
+      "section": "staff",
+      "slug": "sharing",
+      "title": "المشاركة",
+      "summary": "شارك مع زملائك وفرق العمل، ومع جهات خارجية، واستخدم الروابط العامة بأمان.",
+      "ids": [
+        "email-codes",
+        "outside",
+        "public-links",
+        "roles",
+        "stop-sharing",
+        "watermarks",
+        "with-people"
+      ]
+    },
+    {
+      "lang": "ar",
+      "key": "staff/documents",
+      "path": "ar/staff/documents/",
+      "section": "staff",
+      "slug": "documents",
+      "title": "المستندات وجداول البيانات والعروض التقديمية",
+      "summary": "أنشئ ملفات Word وExcel وPowerPoint وحرّرها مع زملائك في المتصفح، وهي مشفّرة.",
+      "ids": [
+        "comments",
+        "docs-home",
+        "links-in-files",
+        "new-from-drive",
+        "not-available",
+        "read-only",
+        "saving",
+        "together"
+      ]
+    },
+    {
+      "lang": "ar",
+      "key": "staff/calendar",
+      "path": "ar/staff/calendar/",
+      "section": "staff",
+      "slug": "calendar",
+      "title": "التقويم",
+      "summary": "نظّم مواعيدك، وادعُ زملاءك، وشارك تقويماتك، وأضف العطل الرسمية في المملكة.",
+      "ids": [
+        "calendar-links",
+        "events",
+        "holidays",
+        "limits",
+        "share-calendar",
+        "subscribe"
+      ]
+    },
+    {
+      "lang": "ar",
+      "key": "staff/contacts-and-teams",
+      "path": "ar/staff/contacts-and-teams/",
+      "section": "staff",
+      "slug": "contacts-and-teams",
+      "title": "جهات الاتصال والفرق",
+      "summary": "اعثر على زملائك، واحتفظ بجهات اتصالك، وشارك مع فريق كامل دفعة واحدة.",
+      "ids": [
+        "colleagues",
+        "groups",
+        "own-contacts",
+        "teams"
+      ]
+    },
+    {
+      "lang": "ar",
+      "key": "staff/activity",
+      "path": "ar/staff/activity/",
+      "section": "staff",
+      "slug": "activity",
+      "title": "النشاط",
+      "summary": "اعرف من عدّل ملفاتك أو شاركها، واستلم ذلك بالبريد الإلكتروني.",
+      "ids": [
+        "settings",
+        "stream",
+        "who-sees"
+      ]
+    },
+    {
+      "lang": "ar",
+      "key": "staff/security-for-you",
+      "path": "ar/staff/security-for-you/",
+      "section": "staff",
+      "slug": "security-for-you",
+      "title": "الأمان والخصوصية",
+      "summary": "ما الذي تحميه المنصة، وما الذي يراه المسؤولون والخادم، وكيف تحافظ على أمان حسابك.",
+      "ids": [
+        "admins",
+        "forgot-password",
+        "habits",
+        "operator",
+        "protected"
+      ]
+    },
+    {
+      "lang": "ar",
+      "key": "staff/troubleshooting",
+      "path": "ar/staff/troubleshooting/",
+      "section": "staff",
+      "slug": "troubleshooting",
+      "title": "حل المشكلات",
+      "summary": "ماذا تفعل إذا تعذّر تسجيل الدخول، أو لم يُفتح رابط، أو فشل الرفع، أو ظهرت العربية بشكل غير سليم.",
+      "ids": [
+        "arabic",
+        "contact-it",
+        "links",
+        "office",
+        "sharing",
+        "sign-in",
+        "two-factor",
+        "upload"
+      ]
+    },
+    {
+      "lang": "ar",
+      "key": "admin/getting-started",
+      "path": "ar/admin/getting-started/",
+      "section": "admin",
+      "slug": "getting-started",
+      "title": "البدء بصفتك مسؤولًا",
+      "summary": "تسجيل دخولك الأول، وصفحة النظرة العامة، وقائمة مهام اليوم الأول.",
+      "ids": [
+        "api-only",
+        "checklist",
+        "first-sign-in",
+        "how-created",
+        "overview"
+      ]
+    },
+    {
+      "lang": "ar",
+      "key": "admin/members",
+      "path": "ar/admin/members/",
+      "section": "admin",
+      "slug": "members",
+      "title": "الأعضاء",
+      "summary": "إضافة منسوبي مؤسستك ودعوتهم وتعطيلهم وإزالتهم.",
+      "ids": [
+        "admins",
+        "change",
+        "disable",
+        "invite",
+        "remove"
+      ]
+    },
+    {
+      "lang": "ar",
+      "key": "admin/roles",
+      "path": "ar/admin/roles/",
+      "section": "admin",
+      "slug": "roles",
+      "title": "أدوار المسؤولين",
+      "summary": "المالك ومسؤول المستخدمين ومسؤول الأمان، وصلاحيات كلٍّ منهم.",
+      "ids": [
+        "from-groups",
+        "how-roles-work",
+        "the-roles",
+        "who-may-do-what"
+      ]
+    },
+    {
+      "lang": "ar",
+      "key": "admin/single-sign-on",
+      "path": "ar/admin/single-sign-on/",
+      "section": "admin",
+      "slug": "single-sign-on",
+      "title": "تسجيل الدخول الموحّد وSCIM",
+      "summary": "تسجيل دخول منسوبيكم عبر مزوّد الهوية لديكم، وتمكينه من إضافة الحسابات وإزالتها.",
+      "ids": [
+        "before",
+        "device-approval",
+        "groups",
+        "require",
+        "scim",
+        "settings",
+        "what-members-get"
+      ]
+    },
+    {
+      "lang": "ar",
+      "key": "admin/two-factor",
+      "path": "ar/admin/two-factor/",
+      "section": "admin",
+      "slug": "two-factor",
+      "title": "التحقق بخطوتين",
+      "summary": "إلزام المسؤولين أو الجميع بعامل ثانٍ، وما يفرضه الخادم.",
+      "ids": [
+        "after-grace",
+        "grace",
+        "lockout",
+        "not-covered",
+        "reminders"
+      ]
+    },
+    {
+      "lang": "ar",
+      "key": "admin/sharing-policies",
+      "path": "ar/admin/sharing-policies/",
+      "section": "admin",
+      "slug": "sharing-policies",
+      "title": "سياسات المشاركة",
+      "summary": "مع من يمكن للأعضاء المشاركة، والمؤسسات المرتبطة، والضيوف، والروابط العامة، والعلامة المائية.",
+      "ids": [
+        "guests",
+        "linked",
+        "other-rules",
+        "outside-sharing",
+        "public-links",
+        "watermark"
+      ]
+    },
+    {
+      "lang": "ar",
+      "key": "admin/networks",
+      "path": "ar/admin/networks/",
+      "section": "admin",
+      "slug": "networks",
+      "title": "الشبكات المسموح بها",
+      "summary": "قصر الوصول إلى مؤسستك على الشبكات التي تحددها.",
+      "ids": [
+        "covers",
+        "list",
+        "lockout-guard",
+        "not-covered"
+      ]
+    },
+    {
+      "lang": "ar",
+      "key": "admin/sessions",
+      "path": "ar/admin/sessions/",
+      "section": "admin",
+      "slug": "sessions",
+      "title": "الجلسات",
+      "summary": "مدة بقاء الأشخاص مسجّلي الدخول، وتسجيل خروج عضو.",
+      "ids": [
+        "member-sessions",
+        "rules"
+      ]
+    },
+    {
+      "lang": "ar",
+      "key": "admin/audit-log",
+      "path": "ar/admin/audit-log/",
+      "section": "admin",
+      "slug": "audit-log",
+      "title": "سجل التدقيق",
+      "summary": "ما يُسجَّل وما لا يُسجَّل، وطريقة تنزيل السجل والتحقق منه.",
+      "ids": [
+        "download",
+        "integrity",
+        "kept",
+        "not-recorded",
+        "read",
+        "recorded"
+      ]
+    },
+    {
+      "lang": "ar",
+      "key": "admin/retention-and-holds",
+      "path": "ar/admin/retention-and-holds/",
+      "section": "admin",
+      "slug": "retention-and-holds",
+      "title": "الاحتفاظ والحجز القانوني",
+      "summary": "مدة الاحتفاظ بسجل التدقيق، ومنع الحذف النهائي أثناء التحقيق.",
+      "ids": [
+        "audit-retention",
+        "holds",
+        "kept-by-server"
+      ]
+    },
+    {
+      "lang": "ar",
+      "key": "admin/reports-and-storage",
+      "path": "ar/admin/reports-and-storage/",
+      "section": "admin",
+      "slug": "reports-and-storage",
+      "title": "التقارير والتخزين",
+      "summary": "مجمّع التخزين والحصص وفئات التخزين وتقريرا الأعضاء والمشاركة.",
+      "ids": [
+        "quotas",
+        "reports",
+        "tiers"
+      ]
+    },
+    {
+      "lang": "ar",
+      "key": "admin/leavers",
+      "path": "ar/admin/leavers/",
+      "section": "admin",
+      "slug": "leavers",
+      "title": "عند مغادرة عضو",
+      "summary": "ما يحدث لملفات المغادر ومشاركاته وأقراصه المشتركة وروابطه.",
+      "ids": [
+        "before",
+        "new-manager",
+        "what-happens"
+      ]
+    },
+    {
+      "lang": "ar",
+      "key": "admin/getting-help",
+      "path": "ar/admin/getting-help/",
+      "section": "admin",
+      "slug": "getting-help",
+      "title": "ما يتولاه مشغّل الخادم",
+      "summary": "الإجراءات التي لا يتخذها إلا مشغّل الخادم، وكيف تطلبها.",
+      "ids": [
+        "before-you-ask",
+        "closing",
+        "operator-only"
+      ]
+    },
+    {
+      "lang": "ar",
+      "key": "security/overview",
+      "path": "ar/security/overview/",
+      "section": "security",
+      "slug": "overview",
+      "title": "نظرة عامة على الأمان",
+      "summary": "ملخص في صفحة واحدة لمسؤول أمن المعلومات: ما الذي يُشفَّر، ومن يحتفظ بالمفاتيح، وما الذي يراه الخادم، وكيف يُنشر FSS.",
+      "ids": [
+        "controls",
+        "deployment",
+        "keys",
+        "read-next",
+        "server-sees",
+        "what-fss-is"
+      ]
+    },
+    {
+      "lang": "ar",
+      "key": "security/encryption",
+      "path": "ar/security/encryption/",
+      "section": "security",
+      "slug": "encryption",
+      "title": "التشفير",
+      "summary": "تسلسل المفاتيح والخوارزميات وتسجيل الدخول بـ SRP والمفاتيح المقاومة للحوسبة الكمية وشفافية المفاتيح، كما تعمل اليوم.",
+      "ids": [
+        "algorithms",
+        "hierarchy",
+        "key-transparency",
+        "post-quantum",
+        "server-secrets"
+      ]
+    },
+    {
+      "lang": "ar",
+      "key": "security/what-the-server-sees",
+      "path": "ar/security/what-the-server-sees/",
+      "section": "security",
+      "slug": "what-the-server-sees",
+      "title": "ما الذي يراه الخادم",
+      "summary": "البيانات الوصفية التي يتركها التشفير من طرف إلى طرف مرئية للخادم ولمن يشغّله.",
+      "ids": [
+        "cannot-see",
+        "metadata",
+        "operator-can",
+        "secrets-at-rest"
+      ]
+    },
+    {
+      "lang": "ar",
+      "key": "security/identity-and-access",
+      "path": "ar/security/identity-and-access/",
+      "section": "security",
+      "slug": "identity-and-access",
+      "title": "الهوية والوصول",
+      "summary": "تسجيل الدخول والمصادقة الثنائية والدخول الموحّد وSCIM والجلسات والشبكات المسموح بها والأدوار ولوحة المشغّل.",
+      "ids": [
+        "networks",
+        "operator",
+        "recovery",
+        "roles",
+        "scim",
+        "sessions",
+        "sign-in",
+        "sso",
+        "two-factor"
+      ]
+    },
+    {
+      "lang": "ar",
+      "key": "security/web-app-integrity",
+      "path": "ar/security/web-app-integrity/",
+      "section": "security",
+      "slug": "web-app-integrity",
+      "title": "سلامة تطبيق الويب",
+      "summary": "الخطر الملازم للتشفير من طرف إلى طرف داخل المتصفح، وما يفعله FSS حياله وما لا يفعله.",
+      "ids": [
+        "options",
+        "what-does-not",
+        "what-exists"
+      ]
+    },
+    {
+      "lang": "ar",
+      "key": "security/logging-and-audit",
+      "path": "ar/security/logging-and-audit/",
+      "section": "security",
+      "slug": "logging-and-audit",
+      "title": "السجلات والتدقيق",
+      "summary": "ما الذي يُسجَّل، وكيف يُتحقق من سلامة سجل التدقيق، والتصدير للمدقّق، ومدة الاحتفاظ.",
+      "ids": [
+        "audit-log",
+        "export",
+        "integrity",
+        "operator-log",
+        "retention",
+        "technical-logs"
+      ]
+    },
+    {
+      "lang": "ar",
+      "key": "security/data-location-and-backups",
+      "path": "ar/security/data-location-and-backups/",
+      "section": "security",
+      "slug": "data-location-and-backups",
+      "title": "موقع البيانات والنسخ الاحتياطي",
+      "summary": "أين تُخزَّن البيانات، والخدمات الخارجية التي يتصل بها الخادم، والنسخ الاحتياطي والحذف والاحتفاظ والحجز القانوني.",
+      "ids": [
+        "backups",
+        "deletion",
+        "holds",
+        "outbound",
+        "residency",
+        "where"
+      ]
+    },
+    {
+      "lang": "ar",
+      "key": "security/hardening",
+      "path": "ar/security/hardening/",
+      "section": "security",
+      "slug": "hardening",
+      "title": "التحصين",
+      "summary": "‏TLS وترويسات HTTP وحدود الطلبات والفصل بين الجهات والأصل المعزول للمحرر المكتبي.",
+      "ids": [
+        "headers",
+        "isolation",
+        "limits",
+        "office-editor",
+        "tls"
+      ]
+    },
+    {
+      "lang": "ar",
+      "key": "security/secure-development",
+      "path": "ar/security/secure-development/",
+      "section": "security",
+      "slug": "secure-development",
+      "title": "التطوير الآمن",
+      "summary": "الاختبارات والفحوص وفحص الاعتماديات وتوقيع الإصدارات التي تُجرى في التكامل المستمر ومع كل إصدار.",
+      "ids": [
+        "releases",
+        "supply-chain",
+        "tests"
+      ]
+    },
+    {
+      "lang": "ar",
+      "key": "security/limitations",
+      "path": "ar/security/limitations/",
+      "section": "security",
+      "slug": "limitations",
+      "title": "القيود المعروفة",
+      "summary": "الفجوات الحالية التي سيجدها مراجع الأمن، وما يخففها اليوم.",
+      "ids": [
+        "assurance",
+        "audit",
+        "browser",
+        "crypto",
+        "data",
+        "identity",
+        "isolation",
+        "operations",
+        "secrets",
+        "trust"
+      ]
+    },
+    {
+      "lang": "ar",
+      "key": "security/compliance",
+      "path": "ar/security/compliance/",
+      "section": "security",
+      "slug": "compliance",
+      "title": "الامتثال",
+      "summary": "ما الذي قُيِّم وما الذي لم يُقيَّم، ومطابقة الضوابط بالتقييم الذاتي، وعلاقة FSS بالأنظمة السعودية للبيانات.",
+      "ids": [
+        "cryptography",
+        "mapping",
+        "pdpl",
+        "status"
+      ]
+    },
+    {
+      "lang": "ar",
+      "key": "security/report-a-vulnerability",
+      "path": "ar/security/report-a-vulnerability/",
+      "section": "security",
+      "slug": "report-a-vulnerability",
+      "title": "الإبلاغ عن ثغرة أمنية",
+      "summary": "كيف تبلّغون عن مشكلة أمنية تجدونها في FSS.",
+      "ids": [
+        "how",
+        "updates"
+      ]
+    },
+    {
+      "lang": "ar",
+      "key": "staff",
+      "path": "ar/staff/",
+      "section": "staff",
+      "title": "الموظفون",
+      "summary": "الاستخدام اليومي لـ Drive: ملفاتك والمشاركة وحسابك.",
+      "ids": []
+    },
+    {
+      "lang": "ar",
+      "key": "admin",
+      "path": "ar/admin/",
+      "section": "admin",
+      "title": "مسؤولو المؤسسة",
+      "summary": "إدارة حساب مؤسستك: الأعضاء والإعدادات وما يمكن للمسؤولين رؤيته.",
+      "ids": []
+    },
+    {
+      "lang": "ar",
+      "key": "security",
+      "path": "ar/security/",
+      "section": "security",
+      "title": "الأمان",
+      "summary": "كيف تُحمى ملفاتك، مكتوب لفريق تقنية المعلومات والأمان لديك.",
+      "ids": []
+    },
+    {
+      "lang": "ar",
+      "key": "index",
+      "path": "ar/",
+      "title": "مساعدة FSS",
+      "summary": "أدلة لكل مستخدمي FSS، ولمسؤولي الجهات، ولفرق تقنية المعلومات والأمن.",
+      "ids": [
+        "admin",
+        "security",
+        "staff"
+      ]
+    }
+  ],
+  "shots": {
+    "shown": [],
+    "missing": [
+      "admin-activity-monitor-ar",
+      "admin-activity-monitor-en",
+      "admin-edit-user-roles-ar",
+      "admin-edit-user-roles-en",
+      "admin-outside-sharing-ar",
+      "admin-outside-sharing-en",
+      "admin-overview-ar",
+      "admin-overview-en",
+      "admin-shared-drives-needs-manager-ar",
+      "admin-shared-drives-needs-manager-en",
+      "admin-sso-page-ar",
+      "admin-sso-page-en",
+      "admin-users-list-ar",
+      "admin-users-list-en",
+      "admin-watermark-ar",
+      "admin-watermark-en",
+      "staff-activity-ar",
+      "staff-activity-en",
+      "staff-app-switcher-ar",
+      "staff-app-switcher-en",
+      "staff-calendar-event-ar",
+      "staff-calendar-event-en",
+      "staff-docs-home-ar",
+      "staff-docs-home-en",
+      "staff-drive-sidebar-ar",
+      "staff-drive-sidebar-en",
+      "staff-share-dialog-ar",
+      "staff-share-dialog-en",
+      "staff-team-group-ar",
+      "staff-team-group-en"
+    ]
+  },
+  "assets": {
+    "css": "assets/help.078aacb312.css",
+    "icon": "assets/mark.d44963eb9b.svg"
+  }
+}

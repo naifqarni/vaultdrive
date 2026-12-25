@@ -1,0 +1,120 @@
+<!doctype html>
+<html lang="en" dir="ltr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta name="color-scheme" content="light dark">
+<title>Secure development · FSS Help</title>
+<meta name="description" content="The tests, checks, dependency scanning and release signing that run in CI and on every release.">
+<link rel="stylesheet" href="../../assets/help.078aacb312.css">
+<link rel="icon" href="../../assets/mark.d44963eb9b.svg" type="image/svg+xml">
+<link rel="alternate" hreflang="ar" href="../../ar/security/secure-development/">
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="topbar">
+<a class="lockup" href="../../"><svg class="mark" width="28" height="28" viewBox="0 0 36 36" aria-hidden="true" focusable="false"><rect class="tile" x=".5" y=".5" width="35" height="35" rx="7"/><path class="mk-page" d="M10.5 7h8.75L25.5 13.25V29h-15z"/><path class="mk-fold" d="M19.25 7v6.25h6.25z"/></svg><span class="wm"><b dir="ltr">FSS</b><span>Help</span></span></a>
+<nav class="toplinks" aria-label="Help">
+<a class="to-nav" href="#nav">Help sections</a>
+<a href="../../ar/security/secure-development/" hreflang="ar" lang="ar" dir="rtl" title="اقرأ هذه الصفحة بالعربية">العربية</a>
+<a class="to-drive" href="/">Back to Drive</a>
+</nav>
+</header>
+<div class="layout">
+<nav class="sidebar" id="nav" aria-label="Help sections">
+<a class="nav-home" href="../../">Help home</a>
+<ul class="nav-list">
+<li class="nav-section"><a class="nav-group" href="../../staff/">Staff</a>
+<ul>
+<li><a href="../../staff/getting-started/">Getting started</a></li>
+<li><a href="../../staff/files/">Your files</a></li>
+<li><a href="../../staff/sharing/">Sharing</a></li>
+<li><a href="../../staff/documents/">Documents, spreadsheets and presentations</a></li>
+<li><a href="../../staff/calendar/">Calendar</a></li>
+<li><a href="../../staff/contacts-and-teams/">Contacts and teams</a></li>
+<li><a href="../../staff/activity/">Activity</a></li>
+<li><a href="../../staff/security-for-you/">Security and privacy</a></li>
+<li><a href="../../staff/troubleshooting/">Troubleshooting</a></li>
+</ul></li>
+<li class="nav-section"><a class="nav-group" href="../../admin/">Organization admins</a>
+<ul>
+<li><a href="../../admin/getting-started/">Getting started as an administrator</a></li>
+<li><a href="../../admin/members/">Members</a></li>
+<li><a href="../../admin/roles/">Administrator roles</a></li>
+<li><a href="../../admin/single-sign-on/">Single sign-on and SCIM</a></li>
+<li><a href="../../admin/two-factor/">Two-factor sign-in</a></li>
+<li><a href="../../admin/sharing-policies/">Sharing policies</a></li>
+<li><a href="../../admin/networks/">Allowed networks</a></li>
+<li><a href="../../admin/sessions/">Sessions</a></li>
+<li><a href="../../admin/audit-log/">Audit log</a></li>
+<li><a href="../../admin/retention-and-holds/">Retention and legal holds</a></li>
+<li><a href="../../admin/reports-and-storage/">Reports and storage</a></li>
+<li><a href="../../admin/leavers/">When a member leaves</a></li>
+<li><a href="../../admin/getting-help/">What the server operator does</a></li>
+</ul></li>
+<li class="nav-section"><a class="nav-group" href="../">Security</a>
+<ul>
+<li><a href="../overview/">Security overview</a></li>
+<li><a href="../encryption/">Encryption</a></li>
+<li><a href="../what-the-server-sees/">What the server sees</a></li>
+<li><a href="../identity-and-access/">Identity and access</a></li>
+<li><a href="../web-app-integrity/">Web app integrity</a></li>
+<li><a href="../logging-and-audit/">Logging and audit</a></li>
+<li><a href="../data-location-and-backups/">Data location and backups</a></li>
+<li><a href="../hardening/">Hardening</a></li>
+<li><a href="./" aria-current="page">Secure development</a></li>
+<li><a href="../limitations/">Known limitations</a></li>
+<li><a href="../compliance/">Compliance</a></li>
+<li><a href="../report-a-vulnerability/">Report a vulnerability</a></li>
+</ul></li>
+</ul>
+</nav>
+<main id="main" tabindex="-1">
+<div class="sheet">
+<nav class="crumbs" aria-label="Breadcrumb"><ol><li><a href="../../">Help</a></li><li><a href="../">Security</a></li></ol></nav>
+<h1>Secure development</h1>
+<p class="lead">The tests, checks, dependency scanning and release signing that run in CI and on every release.</p>
+<hr class="ledger-rule">
+<nav class="toc" aria-labelledby="toc-title"><h2 id="toc-title">On this page</h2><ul><li><a href="#tests">Tests in CI</a></li><li><a href="#supply-chain">Dependencies and supply chain</a></li><li><a href="#releases">Releases</a></li></ul></nav>
+<div class="prose">
+<p>This page lists the automated checks that exist in the project's CI workflows and Makefile. It describes what runs, not a certified process. No third-party penetration test or code audit has been completed.</p>
+
+<h2 id="tests">Tests in CI</h2>
+<p>Pull requests run the jobs that their changes can affect; pushes to <code>main</code> and the nightly run run all of them.</p>
+<ul>
+<li><strong>Unit and integration tests</strong> of the server, with <code>go vet</code>, <code>gofmt</code> and golangci-lint, and a floor of 78% total statement coverage.</li>
+<li><strong>The race detector</strong> on the server's concurrency tests on each pull request, and on the full suite nightly.</li>
+<li><strong>Behaviour and contract tests</strong> that call the API the way the clients do and check answers, error codes and headers against the documented rules.</li>
+<li><strong>Cryptography vectors.</strong> The server's handling of SRP, keys, signatures and the key transparency tree is tested against vectors produced by the clients' own code, including the post-quantum and CNSA profiles. A test fails if the clients' pinned SRP modulus key changes.</li>
+<li><strong>Isolation.</strong> A sweep calls every authenticated route with another organization's IDs; database tests prove that queries without an organization scope fail and, on PostgreSQL, that row-level security hides other organizations' rows.</li>
+<li><strong>Security regressions.</strong> Each fixed finding of an earlier internal security review has a regression test.</li>
+<li><strong>Other backends.</strong> The suite runs against PostgreSQL with local and S3 block storage, against a real Keycloak, and an upgrade test starts from the previous release's data.</li>
+<li><strong>Deployment.</strong> The image is built and started, a backup is taken, verified and restored, and the Caddyfiles are validated. Tests check that the proxy forwards every server route and that the office editor's headers are the same in every configuration.</li>
+<li><strong>Browser tests</strong> with Playwright drive the real web apps against the server: sign-up, sharing, Docs, the office editor's isolation, post-quantum keys, key transparency and more. They run on pull requests, on <code>main</code> and nightly.</li>
+<li><strong>Fuzzing</strong> of request parsing, sign-in, block uploads, security-key data, storage tokens and the Docs relay's messages runs nightly.</li>
+</ul>
+
+<h2 id="supply-chain">Dependencies and supply chain</h2>
+<ul>
+<li><strong>Vulnerability scanning</strong> on pull requests that can be affected, on <code>main</code> and daily: govulncheck for reachable Go vulnerabilities, Grype on the source tree and on the server image, and <code>npm audit</code> on the locked dependencies of the Drive, Account and Calendar apps. At release, both images are scanned with Grype as well. A high or critical finding with a fix available fails the check. An accepted exception needs a reason; npm exceptions carry an expiry date, at most 90 days out by policy, after which the check fails again.</li>
+<li><strong>Pinning.</strong> Every GitHub Action is pinned to a commit and every base image to a digest; a check enforces it. Go modules are fixed by <code>go.sum</code>, the web apps by a pinned upstream commit and lockfile.</li>
+<li><strong>Updates.</strong> Dependabot proposes updates weekly for Go modules, Actions, base images and the npm packages of the repository's own tools, and security updates as soon as an advisory appears. The web apps' packages move only when the pinned upstream commit is updated.</li>
+</ul>
+
+<h2 id="releases">Releases</h2>
+<ul>
+<li>A release runs the tests and the upgrade test first.</li>
+<li>Server binaries are built twice and must be byte-identical; the server image is rebuilt without cache and its digest compared.</li>
+<li>Checksums, the server image and the web apps image are signed with Sigstore cosign (keyless), with SLSA build provenance and SBOMs in SPDX and CycloneDX format. Images are scanned with Grype before they are published.</li>
+<li>The release notes give the commands to verify signatures and attestations; a cluster can enforce them at admission.</li>
+</ul>
+<p>Not yet in place: byte-for-byte reproducibility of the web apps build, and an external review of the post-quantum OpenPGP patches. See <a href="../limitations/">Known limitations</a>.</p>
+
+</div>
+<nav class="pager" aria-label="Previous and next guide"><a class="prev" rel="prev" href="../hardening/"><span>Previous</span>Hardening</a><a class="next" rel="next" href="../limitations/"><span>Next</span>Known limitations</a></nav>
+</div>
+</main>
+</div>
+</body>
+</html>

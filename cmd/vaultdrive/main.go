@@ -212,6 +212,7 @@ func serve(args []string) error {
 	orgQuota := fs.Int64("org-quota-gb", envInt("VAULTDRIVE_ORG_QUOTA_GB", 10240), "storage in GiB an organization admin can share out among its users (env VAULTDRIVE_ORG_QUOTA_GB)")
 	recoveryDelay := fs.Duration("session-recovery-delay", envDuration("VAULTDRIVE_SESSION_RECOVERY_DELAY", 72*time.Hour), "wait before a signed-in session that started account recovery may set a new password (env VAULTDRIVE_SESSION_RECOVERY_DELAY)")
 	calendarPrivate := fs.Bool("calendar-fetch-private", envBool("VAULTDRIVE_CALENDAR_FETCH_PRIVATE", false), "let calendars subscribed by URL be fetched from a private-network address (env VAULTDRIVE_CALENDAR_FETCH_PRIVATE)")
+	sourceURL := fs.String("source-url", envString("VAULTDRIVE_SOURCE_URL", ""), "where users get the source code of the running version, which GET /source and the apps' Source code links point to (GNU AGPL section 13); an https URL, {version} is replaced by the release; set it to your own repository if you run a modified build (env VAULTDRIVE_SOURCE_URL; default "+server.DefaultSourceURL+")")
 	oidcPrivate := fs.Bool("oidc-allow-private", envBool("VAULTDRIVE_OIDC_ALLOW_PRIVATE", false), "let organization admins set an identity provider at a private-network or local address; providers the operator sets may always be there (env VAULTDRIVE_OIDC_ALLOW_PRIVATE)")
 	logFormat := fs.String("log-format", envString("VAULTDRIVE_LOG_FORMAT", "text"), "log format, text or json (env VAULTDRIVE_LOG_FORMAT)")
 	accessLog := fs.Bool("access-log", envBool("VAULTDRIVE_ACCESS_LOG", false), "log one line per request (env VAULTDRIVE_ACCESS_LOG)")
@@ -291,6 +292,7 @@ func serve(args []string) error {
 		Mailer:                  mailer,
 		BrandName:               envString("VAULTDRIVE_BRAND_NAME", ""),
 		OIDCAllowPrivate:        *oidcPrivate,
+		SourceURL:               *sourceURL,
 		CalendarFetchPrivate:    *calendarPrivate,
 		AccessLog:               *accessLog,
 		KTDomain:                *ktDomain,

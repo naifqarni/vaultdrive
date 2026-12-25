@@ -1,0 +1,116 @@
+<!doctype html>
+<html lang="en" dir="ltr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta name="color-scheme" content="light dark">
+<title>Allowed networks · FSS Help</title>
+<meta name="description" content="Limit access to your organization to the networks you list.">
+<link rel="stylesheet" href="../../assets/help.078aacb312.css">
+<link rel="icon" href="../../assets/mark.d44963eb9b.svg" type="image/svg+xml">
+<link rel="alternate" hreflang="ar" href="../../ar/admin/networks/">
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="topbar">
+<a class="lockup" href="../../"><svg class="mark" width="28" height="28" viewBox="0 0 36 36" aria-hidden="true" focusable="false"><rect class="tile" x=".5" y=".5" width="35" height="35" rx="7"/><path class="mk-page" d="M10.5 7h8.75L25.5 13.25V29h-15z"/><path class="mk-fold" d="M19.25 7v6.25h6.25z"/></svg><span class="wm"><b dir="ltr">FSS</b><span>Help</span></span></a>
+<nav class="toplinks" aria-label="Help">
+<a class="to-nav" href="#nav">Help sections</a>
+<a href="../../ar/admin/networks/" hreflang="ar" lang="ar" dir="rtl" title="اقرأ هذه الصفحة بالعربية">العربية</a>
+<a class="to-drive" href="/">Back to Drive</a>
+</nav>
+</header>
+<div class="layout">
+<nav class="sidebar" id="nav" aria-label="Help sections">
+<a class="nav-home" href="../../">Help home</a>
+<ul class="nav-list">
+<li class="nav-section"><a class="nav-group" href="../../staff/">Staff</a>
+<ul>
+<li><a href="../../staff/getting-started/">Getting started</a></li>
+<li><a href="../../staff/files/">Your files</a></li>
+<li><a href="../../staff/sharing/">Sharing</a></li>
+<li><a href="../../staff/documents/">Documents, spreadsheets and presentations</a></li>
+<li><a href="../../staff/calendar/">Calendar</a></li>
+<li><a href="../../staff/contacts-and-teams/">Contacts and teams</a></li>
+<li><a href="../../staff/activity/">Activity</a></li>
+<li><a href="../../staff/security-for-you/">Security and privacy</a></li>
+<li><a href="../../staff/troubleshooting/">Troubleshooting</a></li>
+</ul></li>
+<li class="nav-section"><a class="nav-group" href="../">Organization admins</a>
+<ul>
+<li><a href="../getting-started/">Getting started as an administrator</a></li>
+<li><a href="../members/">Members</a></li>
+<li><a href="../roles/">Administrator roles</a></li>
+<li><a href="../single-sign-on/">Single sign-on and SCIM</a></li>
+<li><a href="../two-factor/">Two-factor sign-in</a></li>
+<li><a href="../sharing-policies/">Sharing policies</a></li>
+<li><a href="./" aria-current="page">Allowed networks</a></li>
+<li><a href="../sessions/">Sessions</a></li>
+<li><a href="../audit-log/">Audit log</a></li>
+<li><a href="../retention-and-holds/">Retention and legal holds</a></li>
+<li><a href="../reports-and-storage/">Reports and storage</a></li>
+<li><a href="../leavers/">When a member leaves</a></li>
+<li><a href="../getting-help/">What the server operator does</a></li>
+</ul></li>
+<li class="nav-section"><a class="nav-group" href="../../security/">Security</a>
+<ul>
+<li><a href="../../security/overview/">Security overview</a></li>
+<li><a href="../../security/encryption/">Encryption</a></li>
+<li><a href="../../security/what-the-server-sees/">What the server sees</a></li>
+<li><a href="../../security/identity-and-access/">Identity and access</a></li>
+<li><a href="../../security/web-app-integrity/">Web app integrity</a></li>
+<li><a href="../../security/logging-and-audit/">Logging and audit</a></li>
+<li><a href="../../security/data-location-and-backups/">Data location and backups</a></li>
+<li><a href="../../security/hardening/">Hardening</a></li>
+<li><a href="../../security/secure-development/">Secure development</a></li>
+<li><a href="../../security/limitations/">Known limitations</a></li>
+<li><a href="../../security/compliance/">Compliance</a></li>
+<li><a href="../../security/report-a-vulnerability/">Report a vulnerability</a></li>
+</ul></li>
+</ul>
+</nav>
+<main id="main" tabindex="-1">
+<div class="sheet">
+<nav class="crumbs" aria-label="Breadcrumb"><ol><li><a href="../../">Help</a></li><li><a href="../">Organization admins</a></li></ol></nav>
+<h1>Allowed networks</h1>
+<p class="lead">Limit access to your organization to the networks you list.</p>
+<hr class="ledger-rule">
+<nav class="toc" aria-labelledby="toc-title"><h2 id="toc-title">On this page</h2><ul><li><a href="#list">The list</a></li><li><a href="#covers">What it covers</a></li><li><a href="#not-covered">What it does not cover</a></li><li><a href="#lockout-guard">Not locking yourself out</a></li></ul></nav>
+<div class="prose">
+<p>You can limit where your people reach FSS from, for example to your office networks and your VPN. Owners and Security Admins can set it.</p>
+<p>API only: <code>GET</code> and <code>PUT /core/v4/organizations/networks</code>, with <code>Enabled</code> (0 or 1), <code>IncludeGuests</code> (0 or 1) and <code>Networks</code>, a list of entries with a <code>CIDR</code> and an optional <code>Label</code>. The answer to <code>GET</code> includes <code>YourIP</code>, the address the server sees you on.</p>
+
+<h2 id="list">The list</h2>
+<ul>
+<li>Up to <strong>100 entries</strong>, each an IPv4 or IPv6 address or range (CIDR), with an optional label. A list that is turned on must have at least one entry. A range that holds every address is refused.</li>
+<li>A change reaches every server within about 10 seconds. Open sessions are refused from their next request.</li>
+</ul>
+
+<h2 id="covers">What it covers</h2>
+<ul>
+<li>Every signed-in request of a member, from every app, administrators and the owner included.</li>
+<li>File uploads and downloads, so a download link handed out inside the office does not work outside it.</li>
+<li>The password step of sign-in.</li>
+<li>Guests only if you turn on <code>IncludeGuests</code>.</li>
+</ul>
+<p>Refused requests answer "Your organization only allows access from its own networks. Connect from an allowed network, or ask your administrator", and are written to the audit log, at most once a minute for each account and address.</p>
+
+<h2 id="not-covered">What it does not cover</h2>
+<ul>
+<li>Public links: they carry no account. Turn them off with the <a href="../sharing-policies/#public-links">sharing policy</a> if you need to.</li>
+<li>Sign-in through single sign-on or a recovery phrase is not checked at that moment, but every request after it is.</li>
+<li>Your identity provider's SCIM requests.</li>
+</ul>
+
+<h2 id="lockout-guard">Not locking yourself out</h2>
+<p>You cannot turn on a list that leaves out the address you are saving it from: "Your current address (…) is not in the list. Add it, or you would lose access yourself". If everyone is locked out anyway, for example after a change of office address, the server operator can switch the list off.</p>
+<div class="callout note" role="note"><p class="callout-label">Tip</p>Recommended for government organizations: if your policy requires access from managed networks only, list your office ranges and your VPN, and turn the list on after testing from each.</div>
+
+</div>
+<nav class="pager" aria-label="Previous and next guide"><a class="prev" rel="prev" href="../sharing-policies/"><span>Previous</span>Sharing policies</a><a class="next" rel="next" href="../sessions/"><span>Next</span>Sessions</a></nav>
+</div>
+</main>
+</div>
+</body>
+</html>

@@ -1,0 +1,165 @@
+<!doctype html>
+<html lang="en" dir="ltr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta name="color-scheme" content="light dark">
+<title>Known limitations · FSS Help</title>
+<meta name="description" content="The current gaps a security reviewer will find, with what mitigates each one today.">
+<link rel="stylesheet" href="../../assets/help.078aacb312.css">
+<link rel="icon" href="../../assets/mark.d44963eb9b.svg" type="image/svg+xml">
+<link rel="alternate" hreflang="ar" href="../../ar/security/limitations/">
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="topbar">
+<a class="lockup" href="../../"><svg class="mark" width="28" height="28" viewBox="0 0 36 36" aria-hidden="true" focusable="false"><rect class="tile" x=".5" y=".5" width="35" height="35" rx="7"/><path class="mk-page" d="M10.5 7h8.75L25.5 13.25V29h-15z"/><path class="mk-fold" d="M19.25 7v6.25h6.25z"/></svg><span class="wm"><b dir="ltr">FSS</b><span>Help</span></span></a>
+<nav class="toplinks" aria-label="Help">
+<a class="to-nav" href="#nav">Help sections</a>
+<a href="../../ar/security/limitations/" hreflang="ar" lang="ar" dir="rtl" title="اقرأ هذه الصفحة بالعربية">العربية</a>
+<a class="to-drive" href="/">Back to Drive</a>
+</nav>
+</header>
+<div class="layout">
+<nav class="sidebar" id="nav" aria-label="Help sections">
+<a class="nav-home" href="../../">Help home</a>
+<ul class="nav-list">
+<li class="nav-section"><a class="nav-group" href="../../staff/">Staff</a>
+<ul>
+<li><a href="../../staff/getting-started/">Getting started</a></li>
+<li><a href="../../staff/files/">Your files</a></li>
+<li><a href="../../staff/sharing/">Sharing</a></li>
+<li><a href="../../staff/documents/">Documents, spreadsheets and presentations</a></li>
+<li><a href="../../staff/calendar/">Calendar</a></li>
+<li><a href="../../staff/contacts-and-teams/">Contacts and teams</a></li>
+<li><a href="../../staff/activity/">Activity</a></li>
+<li><a href="../../staff/security-for-you/">Security and privacy</a></li>
+<li><a href="../../staff/troubleshooting/">Troubleshooting</a></li>
+</ul></li>
+<li class="nav-section"><a class="nav-group" href="../../admin/">Organization admins</a>
+<ul>
+<li><a href="../../admin/getting-started/">Getting started as an administrator</a></li>
+<li><a href="../../admin/members/">Members</a></li>
+<li><a href="../../admin/roles/">Administrator roles</a></li>
+<li><a href="../../admin/single-sign-on/">Single sign-on and SCIM</a></li>
+<li><a href="../../admin/two-factor/">Two-factor sign-in</a></li>
+<li><a href="../../admin/sharing-policies/">Sharing policies</a></li>
+<li><a href="../../admin/networks/">Allowed networks</a></li>
+<li><a href="../../admin/sessions/">Sessions</a></li>
+<li><a href="../../admin/audit-log/">Audit log</a></li>
+<li><a href="../../admin/retention-and-holds/">Retention and legal holds</a></li>
+<li><a href="../../admin/reports-and-storage/">Reports and storage</a></li>
+<li><a href="../../admin/leavers/">When a member leaves</a></li>
+<li><a href="../../admin/getting-help/">What the server operator does</a></li>
+</ul></li>
+<li class="nav-section"><a class="nav-group" href="../">Security</a>
+<ul>
+<li><a href="../overview/">Security overview</a></li>
+<li><a href="../encryption/">Encryption</a></li>
+<li><a href="../what-the-server-sees/">What the server sees</a></li>
+<li><a href="../identity-and-access/">Identity and access</a></li>
+<li><a href="../web-app-integrity/">Web app integrity</a></li>
+<li><a href="../logging-and-audit/">Logging and audit</a></li>
+<li><a href="../data-location-and-backups/">Data location and backups</a></li>
+<li><a href="../hardening/">Hardening</a></li>
+<li><a href="../secure-development/">Secure development</a></li>
+<li><a href="./" aria-current="page">Known limitations</a></li>
+<li><a href="../compliance/">Compliance</a></li>
+<li><a href="../report-a-vulnerability/">Report a vulnerability</a></li>
+</ul></li>
+</ul>
+</nav>
+<main id="main" tabindex="-1">
+<div class="sheet">
+<nav class="crumbs" aria-label="Breadcrumb"><ol><li><a href="../../">Help</a></li><li><a href="../">Security</a></li></ol></nav>
+<h1>Known limitations</h1>
+<p class="lead">The current gaps a security reviewer will find, with what mitigates each one today.</p>
+<hr class="ledger-rule">
+<nav class="toc" aria-labelledby="toc-title"><h2 id="toc-title">On this page</h2><ul><li><a href="#trust">Trust in the operator</a></li><li><a href="#secrets">Secrets at rest</a></li><li><a href="#browser">Browser and web sessions</a></li><li><a href="#audit">Audit</a></li><li><a href="#identity">Identity</a></li><li><a href="#isolation">Isolation between organizations</a></li><li><a href="#data">Data lifecycle</a></li><li><a href="#crypto">Cryptography</a></li><li><a href="#operations">Operations</a></li><li><a href="#assurance">Assurance</a></li></ul></nav>
+<div class="prose">
+<p>This list is meant to save your reviewers time. Each item says what the gap is, why it matters and what you can do about it now. It reflects the code on <code>main</code>; items are removed as they are closed.</p>
+
+<h2 id="trust">Trust in the operator</h2>
+<h3>The web code comes from the server</h3>
+<p>The web apps that hold users' keys are served by the deployment itself, and browsers cannot check them against a published build. An operator, or an attacker who can change the web host's files, can serve code that leaks keys. Mitigation: run the signed web image on hosts your own team controls and monitor them. See <a href="../web-app-integrity/">Web app integrity</a>.</p>
+<h3>Public keys are trusted as served</h3>
+<p>Key transparency exists but is off by default, needs internet access to a public certificate authority, stops working in a web build more than 70 days old, has no independent monitor yet, and has not been shown to stop Drive from sharing to a substituted key. A web build served by the same host can leave it out. Mitigation: compare key fingerprints out of band for sensitive sharing.</p>
+<h3>Operator accounts have no roles</h3>
+<p>Every operator has full rights in the operator panel, and operators sign in with a password and an authenticator app only (no security keys). An operator can change an organization's single sign-on provider. That gives sessions for single sign-on members, but not their keys: a new browser still needs the member's own device, their backup password or an administrator's approval. Organizations can turn administrator approval off.</p>
+
+<h2 id="secrets">Secrets at rest</h2>
+<p>Authenticator app secrets, identity provider client secrets and the server's HMAC keys (for block URLs, session refresh, relay tokens and verification codes) are stored in the database without encryption, and there is no command to rotate the HMAC keys. There is no option for a key file, an HSM or a key management service for them. A stolen database or backup lets someone produce valid second-factor codes and block URLs for that server, though not decrypt files. Mitigation: encrypt the database volume and backups, and restrict database access.</p>
+
+<h2 id="browser">Browser and web sessions</h2>
+<ul>
+<li>The shipped Caddy configuration sets no HSTS, no full Content Security Policy and no frame protection on the main web apps (the office editor, verification page, landing page and operator panel do have strict policies). Add HSTS at your proxy.</li>
+<li>As in Proton's web apps, a signed-in browser keeps the user's key password in browser storage, encrypted under a per-session key that the server stores and returns to that session. Someone with both the browser's storage and the server's copy can recover the key password. There is no server policy to turn this off.</li>
+</ul>
+
+<h2 id="audit">Audit</h2>
+<ul>
+<li>An audit event is written in its own transaction right after the action. A crash between the two can lose the event; the loss is logged.</li>
+<li>Someone who holds the server's data directory (the signing key and the witness) can rewrite and re-sign the log. Only signed heads saved by administrators outside FSS reveal it.</li>
+<li>There is no streaming to a SIEM or syslog; logs are pulled through the export API.</li>
+<li>A new route is audited only once it is added to the central list; no test fails when a security-relevant route is missing from it.</li>
+<li>Ordinary file downloads are not audit events; only views, downloads and prints of watermarked files are, as reported by the client.</li>
+</ul>
+
+<h2 id="identity">Identity</h2>
+<ul>
+<li>The organization's two-factor requirement does not apply to members who sign in through the identity provider; it must be required there.</li>
+<li>Single sign-on is OpenID Connect only, with RS256-signed ID tokens. SAML is not supported.</li>
+<li>SCIM provisions users, not groups.</li>
+<li>Security key attestation is not checked, so the server cannot restrict which authenticator models are used.</li>
+</ul>
+
+<h2 id="isolation">Isolation between organizations</h2>
+<ul>
+<li>Account, key and organization tables are protected by per-route checks, not by the database guard.</li>
+<li>On SQLite there is no row-level security; servers shared by several organizations should use PostgreSQL. Row-level security needs a database user that may create roles; without it the server runs with the scope check alone and logs what to grant.</li>
+<li>Calendar and contact tables have the scope check but no row-level security.</li>
+<li>All organizations' encrypted blocks share one block store, with no per-organization prefix, bucket or key. A dedicated database or bucket per customer is not built.</li>
+</ul>
+
+<h2 id="data">Data lifecycle</h2>
+<ul>
+<li>No automatic purge of the trash, and no limit on old revisions.</li>
+<li>When an administrator deletes an account the organization created, its own files stay in the store until removed by hand.</li>
+<li>Removing someone from a share does not re-key it.</li>
+<li>Backups are not encrypted by FSS, and each one holds a copy of the server's configuration file.</li>
+<li>There is no self-service export of one person's metadata for a data-subject request; the organization's audit records and reports can be exported, and the operator can export a whole organization.</li>
+<li>Files and folders have no data classification labels.</li>
+</ul>
+
+<h2 id="crypto">Cryptography</h2>
+<ul>
+<li>Data created before an account's post-quantum upgrade keeps classical keys; nothing re-encrypts it.</li>
+<li>Proton's native apps have not been tested with post-quantum node keys, and iOS has not been tested with an upgraded account.</li>
+<li>The <code>cnsa</code> profile uses draft code points that may change, and its patches to the OpenPGP libraries have had no external review.</li>
+<li>No FIPS 140-validated module is used, and the algorithms have not been assessed against the NCA's National Cryptographic Standards.</li>
+</ul>
+
+<h2 id="operations">Operations</h2>
+<ul>
+<li>Sign-in challenges, failure counters and the live rooms of Docs and the office editor are kept in memory. Editors of one file must reach the same server node, and a restart drops live rooms (the saved file remains).</li>
+<li>The HTTP server has no overall read or write timeout; run it behind a proxy that has them.</li>
+<li>By default the server believes <code>X-Forwarded-For</code> from any private address. Allowed networks, rate limits and the IP addresses in the logs depend on setting the trusted proxies correctly.</li>
+<li>The office editor is a third-party build that needs <code>'unsafe-inline'</code> and <code>'unsafe-eval'</code>; its co-editing messages are not bound to a sender or sequence, so a malicious server could reorder or replay them.</li>
+<li>Watermarks are drawn by the client. They deter and trace; a modified client can skip them.</li>
+</ul>
+
+<h2 id="assurance">Assurance</h2>
+<ul>
+<li>No third-party penetration test, code audit or certification has been completed.</li>
+<li>The repository has no published vulnerability disclosure policy (<code>SECURITY.md</code>) and no licence file; incident response and other management policies are the deployer's and provider's.</li>
+<li>The web apps build is not yet shown to be byte-for-byte reproducible.</li>
+</ul>
+
+</div>
+<nav class="pager" aria-label="Previous and next guide"><a class="prev" rel="prev" href="../secure-development/"><span>Previous</span>Secure development</a><a class="next" rel="next" href="../compliance/"><span>Next</span>Compliance</a></nav>
+</div>
+</main>
+</div>
+</body>
+</html>

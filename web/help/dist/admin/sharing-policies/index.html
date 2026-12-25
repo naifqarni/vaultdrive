@@ -1,0 +1,141 @@
+<!doctype html>
+<html lang="en" dir="ltr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta name="color-scheme" content="light dark">
+<title>Sharing policies · FSS Help</title>
+<meta name="description" content="Who members can share with, linked organizations, guests, public links and the watermark.">
+<link rel="stylesheet" href="../../assets/help.078aacb312.css">
+<link rel="icon" href="../../assets/mark.d44963eb9b.svg" type="image/svg+xml">
+<link rel="alternate" hreflang="ar" href="../../ar/admin/sharing-policies/">
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="topbar">
+<a class="lockup" href="../../"><svg class="mark" width="28" height="28" viewBox="0 0 36 36" aria-hidden="true" focusable="false"><rect class="tile" x=".5" y=".5" width="35" height="35" rx="7"/><path class="mk-page" d="M10.5 7h8.75L25.5 13.25V29h-15z"/><path class="mk-fold" d="M19.25 7v6.25h6.25z"/></svg><span class="wm"><b dir="ltr">FSS</b><span>Help</span></span></a>
+<nav class="toplinks" aria-label="Help">
+<a class="to-nav" href="#nav">Help sections</a>
+<a href="../../ar/admin/sharing-policies/" hreflang="ar" lang="ar" dir="rtl" title="اقرأ هذه الصفحة بالعربية">العربية</a>
+<a class="to-drive" href="/">Back to Drive</a>
+</nav>
+</header>
+<div class="layout">
+<nav class="sidebar" id="nav" aria-label="Help sections">
+<a class="nav-home" href="../../">Help home</a>
+<ul class="nav-list">
+<li class="nav-section"><a class="nav-group" href="../../staff/">Staff</a>
+<ul>
+<li><a href="../../staff/getting-started/">Getting started</a></li>
+<li><a href="../../staff/files/">Your files</a></li>
+<li><a href="../../staff/sharing/">Sharing</a></li>
+<li><a href="../../staff/documents/">Documents, spreadsheets and presentations</a></li>
+<li><a href="../../staff/calendar/">Calendar</a></li>
+<li><a href="../../staff/contacts-and-teams/">Contacts and teams</a></li>
+<li><a href="../../staff/activity/">Activity</a></li>
+<li><a href="../../staff/security-for-you/">Security and privacy</a></li>
+<li><a href="../../staff/troubleshooting/">Troubleshooting</a></li>
+</ul></li>
+<li class="nav-section"><a class="nav-group" href="../">Organization admins</a>
+<ul>
+<li><a href="../getting-started/">Getting started as an administrator</a></li>
+<li><a href="../members/">Members</a></li>
+<li><a href="../roles/">Administrator roles</a></li>
+<li><a href="../single-sign-on/">Single sign-on and SCIM</a></li>
+<li><a href="../two-factor/">Two-factor sign-in</a></li>
+<li><a href="./" aria-current="page">Sharing policies</a></li>
+<li><a href="../networks/">Allowed networks</a></li>
+<li><a href="../sessions/">Sessions</a></li>
+<li><a href="../audit-log/">Audit log</a></li>
+<li><a href="../retention-and-holds/">Retention and legal holds</a></li>
+<li><a href="../reports-and-storage/">Reports and storage</a></li>
+<li><a href="../leavers/">When a member leaves</a></li>
+<li><a href="../getting-help/">What the server operator does</a></li>
+</ul></li>
+<li class="nav-section"><a class="nav-group" href="../../security/">Security</a>
+<ul>
+<li><a href="../../security/overview/">Security overview</a></li>
+<li><a href="../../security/encryption/">Encryption</a></li>
+<li><a href="../../security/what-the-server-sees/">What the server sees</a></li>
+<li><a href="../../security/identity-and-access/">Identity and access</a></li>
+<li><a href="../../security/web-app-integrity/">Web app integrity</a></li>
+<li><a href="../../security/logging-and-audit/">Logging and audit</a></li>
+<li><a href="../../security/data-location-and-backups/">Data location and backups</a></li>
+<li><a href="../../security/hardening/">Hardening</a></li>
+<li><a href="../../security/secure-development/">Secure development</a></li>
+<li><a href="../../security/limitations/">Known limitations</a></li>
+<li><a href="../../security/compliance/">Compliance</a></li>
+<li><a href="../../security/report-a-vulnerability/">Report a vulnerability</a></li>
+</ul></li>
+</ul>
+</nav>
+<main id="main" tabindex="-1">
+<div class="sheet">
+<nav class="crumbs" aria-label="Breadcrumb"><ol><li><a href="../../">Help</a></li><li><a href="../">Organization admins</a></li></ol></nav>
+<h1>Sharing policies</h1>
+<p class="lead">Who members can share with, linked organizations, guests, public links and the watermark.</p>
+<hr class="ledger-rule">
+<nav class="toc" aria-labelledby="toc-title"><h2 id="toc-title">On this page</h2><ul><li><a href="#outside-sharing">Who members can share with</a></li><li><a href="#linked">Linked organizations</a></li><li><a href="#guests">Guests</a></li><li><a href="#public-links">Public links</a></li><li><a href="#watermark">Watermark</a></li><li><a href="#other-rules">Other rules members meet</a></li></ul></nav>
+<div class="prose">
+<p>These settings decide how far your organization's files can travel. Shares refused by a policy are written to the audit log.</p>
+
+<h2 id="outside-sharing">Who members can share with</h2>
+<p>In the Account app, open <strong>Outside sharing</strong> in the organization settings. The page needs the organization key, and in practice it opens only for an Owner, because it also lists linked organizations.</p>
+
+<div class="table-wrap" tabindex="0"><table>
+<thead><tr><th>Setting under <strong>Who members can share with</strong></th><th>Members can share with</th></tr></thead>
+<tbody>
+<tr><td><strong>Guests and linked organizations</strong> (the default)</td><td>Members of linked organizations, and anyone else as a guest: a view-only account that cannot upload, share or make links</td></tr>
+<tr><td><strong>Linked organizations only</strong></td><td>Members of organizations you have linked with</td></tr>
+<tr><td><strong>Nobody outside the organization</strong></td><td>Only members of this organization</td></tr>
+</tbody>
+</table></div>
+<p>The other organization's policy counts too: someone whose organization does not accept shares from outside cannot be shared with.</p>
+<p>When a stricter setting would cut access that people outside already have, saving asks first: <strong>Remove access from people outside?</strong>, with how many people and invitations are affected. <strong>Remove and save</strong> takes that access away at once, including your members' access to other organizations' shares that the new setting no longer allows. Public links are not affected.</p>
+<div class="callout note" role="note"><p class="callout-label">Tip</p>Recommended for government organizations: choose <strong>Linked organizations only</strong> or <strong>Nobody outside the organization</strong>, and link only with organizations you have an agreement with.</div>
+
+<h2 id="linked">Linked organizations</h2>
+<ol class="steps">
+<li>Click <strong>Create link code</strong>. The code works once, for 7 days.</li>
+<li>Give it to the other organization's administrator. They enter it under <strong>Link code from another organization</strong> and click <strong>Link</strong>.</li>
+</ol>
+<p><strong>Unlink</strong> takes back what either side shared with the other, calendars included. Only an Owner can link and unlink.</p>
+
+<h2 id="guests">Guests</h2>
+<p>The <strong>Guests</strong> list shows the people outside who have guest accounts through your organization. <strong>Remove</strong> deletes the guest account and its access. Owners and User Admins can remove guests.</p>
+
+<h2 id="public-links">Public links</h2>
+<p>The person who makes a link chooses, for that link: an expiry date (at most 90 days ahead), a password, and whether only listed email addresses may open it, with a code sent to them.</p>
+<p>There is no organization-wide rule for link expiry or passwords: each person decides for their own links. The <a href="../reports-and-storage/#reports">sharing report</a> lists every public link with its expiry, opens and whether it has a custom password, so you can check.</p>
+<p>You can turn public links off for the whole organization. API only: <code>PublicLinks</code> 0 or 1 in <code>PUT /core/v4/organizations/sharing-policy</code> (Owner or Security Admin). Off refuses new links, in Drive and Calendar ("Your organization does not allow public links"), and stops existing ones from opening until links are turned on again.</p>
+<div class="callout note" role="note"><p class="callout-label">Tip</p>Recommended for government organizations: turn public links off unless a team needs them. Where they stay on, ask people to set an expiry and limit links to named email addresses, and review the sharing report regularly.</div>
+
+<h2 id="watermark">Watermark</h2>
+<p>A watermark stamps the name or email of the person viewing a file, the time and their network address across it. Open <strong>Watermark</strong> in the organization settings.</p>
+
+<ul>
+<li><strong>Watermark shared files</strong> turns it on for the files your organization shares.</li>
+<li>Choose its text, where it shows (<strong>Previews</strong>, <strong>Downloads</strong>, <strong>Prints</strong>) and its style.</li>
+<li><strong>Lock: shared items can't change or turn off the watermark</strong> stops people who manage a share from changing it.</li>
+<li><strong>Also show it to the owner of the file</strong> watermarks a file for its owner too.</li>
+</ul>
+<p>Every view, download and print where a watermark applies is written to the audit log.</p>
+<div class="callout secure" role="note"><p class="callout-label">How it is protected</p>Files are end-to-end encrypted, so the watermark is drawn by the app after decryption, never by the server. It deters and traces leaks; it does not prevent them. A modified app could leave it out, and a photo of the screen is always possible.</div>
+<div class="callout note" role="note"><p class="callout-label">Tip</p>Recommended for government organizations: turn the watermark on and lock it for organizations that handle classified or personal data.</div>
+
+<h2 id="other-rules">Other rules members meet</h2>
+<ul>
+<li>Nobody can give more access than they have, or change their own access.</li>
+<li>Share invitation emails are limited to 100 per account and 10 per address every 15 minutes.</li>
+<li>By default an administrator cannot add an address outside the organization's domains to their own account (the <code>SelfOutsideAddressesDisabled</code> setting; only an Owner can change it, and turning it off asks for their password).</li>
+<li>An address on a domain that another organization has claimed cannot be used for your members.</li>
+</ul>
+
+</div>
+<nav class="pager" aria-label="Previous and next guide"><a class="prev" rel="prev" href="../two-factor/"><span>Previous</span>Two-factor sign-in</a><a class="next" rel="next" href="../networks/"><span>Next</span>Allowed networks</a></nav>
+</div>
+</main>
+</div>
+</body>
+</html>
