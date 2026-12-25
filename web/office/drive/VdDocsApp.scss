@@ -22,7 +22,7 @@
 	min-inline-size: 240px;
 	padding-block: var(--s-1, 4px);
 	border: var(--hair-w, 1px) solid var(--line, var(--border-weak));
-	border-radius: 12px;
+	border-radius: var(--r-surface, 6px);
 	background: var(--pop, var(--background-norm));
 	box-shadow: var(--shadow-pop, 0 8px 24px rgb(0 0 0 / 0.12));
 
@@ -69,7 +69,7 @@
 	margin-inline: var(--gutter, 32px);
 	padding: var(--s-3, 12px) var(--s-4, 16px);
 	border: var(--hair-w, 1px) solid var(--warning-line, var(--signal-warning));
-	border-radius: 12px;
+	border-radius: var(--r-surface, 6px);
 	background: var(--warning-soft, var(--background-weak));
 	color: var(--text, var(--text-norm));
 }
@@ -83,26 +83,26 @@
 }
 
 .vd-docs-layout {
-	gap: 2px;
+	border: var(--ctl-w, 1px) solid var(--line-strong, var(--border-norm));
+	border-radius: var(--r-control, 4px);
+	overflow: hidden;
 
 	button {
 		display: flex;
 		align-items: center;
-		justify-content: center;
-		block-size: 36px;
-		inline-size: 36px;
+		block-size: 34px;
+		padding-inline: 10px;
 		border: 0;
-		border-radius: 18px;
-		background: transparent;
+		background: var(--bg, transparent);
 		color: var(--text-weak);
 
-		&:hover {
-			background: var(--sunken, var(--background-weak));
+		& + button {
+			border-inline-start: var(--hair-w, 1px) solid var(--line, var(--border-weak));
 		}
 
 		&.is-current {
-			background: var(--signal-soft, var(--background-weak));
-			color: var(--signal-text, var(--text-norm));
+			background: var(--sunken, var(--background-weak));
+			color: var(--text, var(--text-norm));
 		}
 	}
 }
@@ -110,7 +110,6 @@
 // The files.
 .vd-docs-files {
 	padding-block-end: var(--s-12, 48px);
-	padding-inline: var(--s-4, 16px);
 }
 
 .vd-fn {
@@ -137,14 +136,15 @@
 	grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
 	gap: var(--s-4, 16px);
 	padding-block-start: var(--s-4, 16px);
-	padding-inline: var(--s-4, 16px);
+	padding-inline: var(--gutter, 32px);
+	border-block-start: var(--hair-w, 1px) solid var(--rule, var(--border-norm));
 }
 
 .vd-docs-card {
 	display: flex;
 	flex-direction: column;
-	border: var(--hair-w, 1px) solid var(--line, var(--border-weak));
-	border-radius: 14px;
+	border: var(--hair-w, 1px) solid var(--vd-docs-line);
+	border-radius: var(--r-surface, 6px);
 	overflow: hidden;
 	cursor: pointer;
 	background: var(--raised, var(--background-norm));
@@ -173,13 +173,15 @@
 	align-items: center;
 	justify-content: center;
 	block-size: 120px;
-	background: var(--sunken, var(--background-weak));
+	border-block-end: var(--hair-w, 1px) solid var(--vd-docs-line);
+	background: var(--panel, var(--background-weak));
 }
 
 .vd-docs-card-name {
 	gap: var(--s-2, 8px);
 	min-inline-size: 0;
 	padding: var(--s-3, 12px) var(--s-3, 12px) 2px;
+	font-weight: 500;
 }
 
 .vd-docs-card-meta {
@@ -193,7 +195,7 @@
 	flex-shrink: 0;
 	padding: 6px;
 	border: 0;
-	border-radius: 50%;
+	border-radius: var(--r-control, 4px);
 	background: transparent;
 	color: var(--text-weak);
 
@@ -209,42 +211,32 @@
 	}
 }
 
-// The list, as Drive's: one line under the column names, 48px rows with no lines, a rounded
-// hover fill.
+// The list: Drive's table, header on the one ink rule, hairline rows at the density's height.
 .vd-docs-table {
-	border-collapse: separate;
-	border-spacing: 0;
+	border-collapse: collapse;
 
 	th {
 		block-size: 40px;
 		padding-inline: var(--s-3, 12px);
-		border-block-end: var(--hair-w, 1px) solid var(--line, var(--border-weak));
+		border-block-end: var(--hair-w, 1px) solid var(--rule, var(--border-norm));
 		color: var(--text-weak);
-		font: 400 12.5px/18px var(--font-sans, inherit);
+		font: 500 var(--t-label, 12px/16px) var(--font-sans, inherit);
+		letter-spacing: var(--track-label, 0.02em);
 		text-align: start;
 		white-space: nowrap;
 	}
 
 	td {
-		block-size: 48px;
+		block-size: var(--row-h, 44px);
 		padding-inline: var(--s-3, 12px);
+		border-block-end: var(--hair-w, 1px) solid var(--vd-docs-line);
 		color: var(--text-weak);
 		white-space: nowrap;
 	}
 
-	td:first-child {
-		border-start-start-radius: 10px;
-		border-end-start-radius: 10px;
-	}
-
-	td:last-child {
-		border-start-end-radius: 10px;
-		border-end-end-radius: 10px;
-	}
-
 	th:first-child,
 	td:first-child {
-		padding-inline-start: var(--s-4, 16px);
+		padding-inline-start: var(--gutter, 32px);
 	}
 
 	th:last-child,
@@ -255,8 +247,8 @@
 	tbody tr {
 		cursor: pointer;
 
-		&:hover td {
-			background: var(--row-hover, var(--sunken, var(--background-weak)));
+		&:hover {
+			background: var(--panel, var(--background-weak));
 		}
 
 		&:focus-visible {
@@ -269,7 +261,7 @@
 		color: var(--text, var(--text-norm));
 		max-inline-size: 0;
 		inline-size: 55%;
-		font-weight: 400;
+		font-weight: 500;
 
 		> span {
 			gap: var(--s-3, 12px);
@@ -292,6 +284,7 @@
 .vd-docs-empty {
 	padding-block: var(--s-12, 48px);
 	padding-inline: var(--s-4, 16px);
+	border-block-start: var(--hair-w, 1px) solid var(--rule, var(--border-norm));
 	text-align: center;
 }
 
@@ -304,7 +297,7 @@
 
 .vd-docs-empty-title {
 	margin-block: 0 var(--s-2, 8px);
-	font: 500 17px/24px var(--font-sans, inherit);
+	font: 600 var(--t-title, 18px/26px) var(--font-sans, inherit);
 }
 
 .vd-docs-empty-text {
@@ -314,6 +307,7 @@
 }
 
 @media (max-width: 1400px) {
+	.vd-docs-grid,
 	.vd-docs-count {
 		padding-inline: var(--s-6, 24px);
 	}
@@ -322,7 +316,10 @@
 		margin-inline: var(--s-6, 24px);
 	}
 
-
+	.vd-docs-table th:first-child,
+	.vd-docs-table td:first-child {
+		padding-inline-start: var(--s-6, 24px);
+	}
 }
 
 @media (max-width: 680px) {
@@ -333,8 +330,8 @@
 		inset-inline: var(--s-4, 16px);
 	}
 
-	// On a phone New and Upload by the title are enough: the quick-create buttons go.
-	.vd-docs-tile {
+	// On a phone the quick-create buttons are the sidebar's New; Upload stays.
+	.vd-docs-tile:not(.is-upload) {
 		display: none;
 	}
 
