@@ -36,7 +36,7 @@ const call = async (path: string, method: 'GET' | 'POST', body?: object) => {
     });
     const data = await res.json().catch(() => ({}));
     if (!res.ok || (data.Code !== 1000 && data.Code !== 1001)) {
-        throw Object.assign(new Error(data.Error || c('Error').t`Something went wrong. Please try again.`), {
+        throw Object.assign(new Error(data.Error || c('vd:LinkEmailCodes').t`Something went wrong. Please try again.`), {
             code: data.Code,
         });
     }
@@ -60,7 +60,7 @@ const Card = ({ title, text, children }: { title: string; text: ReactNode; child
             {children}
             <p className="flex flex-nowrap items-center justify-center gap-2 text-sm color-hint mt-8 mb-0">
                 <IcLock className="shrink-0" />
-                <span>{c('Info').t`Files stay end-to-end encrypted. The code only proves who you are.`}</span>
+                <span>{c('vd:LinkEmailCodes').t`Files stay end-to-end encrypted. The code only proves who you are.`}</span>
             </p>
         </div>
     </div>
@@ -123,8 +123,8 @@ export const EmailCodeGate = ({ children }: { children: ReactNode }) => {
     if (step === 'email') {
         return (
             <Card
-                title={c('Title').t`Verify your email`}
-                text={c('Info').t`The owner shared this link with specific people. Enter your email address to get a code.`}
+                title={c('vd:LinkEmailCodes').t`Verify your email`}
+                text={c('vd:LinkEmailCodes').t`The owner shared this link with specific people. Enter your email address to get a code.`}
             >
                 <form className="w-full mt-8" onSubmit={sendCode}>
                     <div className="mt-4 mb-8">
@@ -134,7 +134,7 @@ export const EmailCodeGate = ({ children }: { children: ReactNode }) => {
                             type="email"
                             autoComplete="email"
                             autoFocus
-                            label={c('Label').t`Email address`}
+                            label={c('vd:LinkEmailCodes').t`Email address`}
                             placeholder="name@example.com"
                             value={email}
                             onValue={setEmail}
@@ -143,7 +143,7 @@ export const EmailCodeGate = ({ children }: { children: ReactNode }) => {
                         />
                     </div>
                     <Button size="large" fullWidth color="norm" type="submit" loading={loading} disabled={!email.includes('@')}>
-                        {c('Action').t`Send code`}
+                        {c('vd:LinkEmailCodes').t`Send code`}
                     </Button>
                 </form>
             </Card>
@@ -152,8 +152,8 @@ export const EmailCodeGate = ({ children }: { children: ReactNode }) => {
     const shownEmail = <strong key="email">{email.trim()}</strong>;
     return (
         <Card
-            title={c('Title').t`Check your inbox`}
-            text={c('Info').jt`If ${shownEmail} may open this link, a 6-digit code is on its way. It expires in 10 minutes.`}
+            title={c('vd:LinkEmailCodes').t`Check your inbox`}
+            text={c('vd:LinkEmailCodes').jt`If ${shownEmail} may open this link, a 6-digit code is on its way. It expires in 10 minutes.`}
         >
             <form className="w-full mt-8" onSubmit={verify}>
                 <div className="mt-4 mb-8">
@@ -163,7 +163,7 @@ export const EmailCodeGate = ({ children }: { children: ReactNode }) => {
                         length={6}
                         autoFocus
                         autoComplete="one-time-code"
-                        label={c('Label').t`Code`}
+                        label={c('vd:LinkEmailCodes').t`Code`}
                         value={code}
                         onValue={setCode}
                         disableChange={loading}
@@ -171,11 +171,11 @@ export const EmailCodeGate = ({ children }: { children: ReactNode }) => {
                     />
                 </div>
                 <Button size="large" fullWidth color="norm" type="submit" loading={loading} disabled={code.length !== 6}>
-                    {c('Action').t`Verify and open`}
+                    {c('vd:LinkEmailCodes').t`Verify and open`}
                 </Button>
                 <div className="flex justify-space-between mt-4">
                     <Button shape="underline" color="norm" size="small" disabled={loading} onClick={() => sendCode()}>
-                        {c('Action').t`Send a new code`}
+                        {c('vd:LinkEmailCodes').t`Send a new code`}
                     </Button>
                     <Button
                         shape="underline"
@@ -187,7 +187,7 @@ export const EmailCodeGate = ({ children }: { children: ReactNode }) => {
                             setStep('email');
                         }}
                     >
-                        {c('Action').t`Use another email`}
+                        {c('vd:LinkEmailCodes').t`Use another email`}
                     </Button>
                 </div>
             </form>

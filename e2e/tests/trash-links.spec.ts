@@ -577,9 +577,9 @@ test.describe.serial('public links', () => {
         await selectItem(page, shared);
         await page.getByTestId('toolbar-share-link').click();
         const section = page.getByTestId('share-modal-shareWithAnyoneSection');
-        await section.getByRole('button', { name: /can view/ }).click();
+        await section.getByRole('button', { name: /can view/i }).click();
         await page.getByRole('button', { name: /^Editor/ }).click();
-        await expect(section.getByRole('button', { name: /can edit/ })).toBeVisible({ timeout: 30_000 });
+        await expect(section.getByRole('button', { name: /can edit/i })).toBeVisible({ timeout: 30_000 });
         await closeDialogs(page);
 
         const uploaded = `from-guest-${run}.txt`;
