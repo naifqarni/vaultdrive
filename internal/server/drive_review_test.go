@@ -35,6 +35,7 @@ func TestLegacyDeleteChildrenKeepsOwnerTrash(t *testing.T) {
 	res = alice.ok("POST", "/drive/shares/"+shareID+"/folders/"+shared+"/delete_multiple", J{"LinkIDs": []string{f}})
 	assertAllOK(t, "owner delete", res)
 }
+
 // Trashing a folder above a shared folder puts the shared folder in the
 // trash with it: members lose access until it is restored, as when the
 // shared folder itself is trashed (security review item 13).

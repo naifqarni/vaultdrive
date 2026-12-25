@@ -52,9 +52,9 @@ const (
 	// that one connection cannot flood the others until the relay closes
 	// them as too slow.
 	DefaultPresenceRate = 256 << 10
-	maxRevLength           = 256
-	sendQueue              = 256
-	maxFailedChecks        = 5 // rights checks in a row that may fail to answer
+	maxRevLength        = 256
+	sendQueue           = 256
+	maxFailedChecks     = 5 // rights checks in a row that may fail to answer
 )
 
 // Error codes sent as {"t":"error","code":...}.
