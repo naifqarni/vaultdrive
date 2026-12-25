@@ -696,6 +696,19 @@ func (s *Server) unprivatizeMemberKeys(c *ctx) (J, error) {
 				return err
 			}
 		}
+		// The organization must hold a copy of every user key, or an
+		// administrator could not relock them all when changing the
+		// member's password (replaceUserKeys). A key the member added after
+		// accepting is not in the copies they gave.
+		var missing int
+		if err := tx.QueryRow(`SELECT COUNT(*) FROM user_keys k LEFT JOIN org_member_keys mk ON mk.key_id=k.id
+			WHERE k.user_id=? AND mk.key_id IS NULL`, uid).Scan(&missing); err != nil {
+			return err
+		}
+		if missing > 0 {
+			return errf(http.StatusUnprocessableEntity, codeInvalidRequirements,
+				"Every user key needs the organization's copy. Ask the user to accept again")
+		}
 		if _, err := tx.Exec(`UPDATE org_members SET private=0 WHERE id=?`, r.id); err != nil {
 			return err
 		}

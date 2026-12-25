@@ -399,6 +399,11 @@ func (s *Server) createUserKey(c *ctx) (J, error) {
 		return nil, err
 	}
 	version := keyVersion(k)
+	// Checked again in the transaction; here first, so the password prompt
+	// does not open for a key that would be refused.
+	if err := refuseKeyOrgCannotOpen(c.db(), c.userID); err != nil {
+		return nil, err
+	}
 	if err := s.passwordOrPQUpgrade(c, body.srpProof, body.PrivateKey, ""); err != nil {
 		return nil, err
 	}
@@ -419,6 +424,9 @@ func (s *Server) createUserKey(c *ctx) (J, error) {
 		}
 		if n == 0 {
 			return errf(http.StatusUnprocessableEntity, codeInvalidRequirements, "Set up the account keys first")
+		}
+		if err := refuseKeyOrgCannotOpen(tx, c.userID); err != nil {
+			return err
 		}
 		// A user has a single primary key, whatever its version.
 		if primary == 1 {
@@ -510,4 +518,44 @@ func (s *Server) replaceAddressKeyTokens(c *ctx) (J, error) {
 		return nil, err
 	}
 	return J{}, nil
+}
+
+// refuseKeyOrgCannotOpen refuses a new user key for a member whose keys the
+// organization manages (org_members.private=0), as Proton's apps only let
+// private users make one (UserKeysSection). Its apps send no organization
+// copy of the new key, and without one an administrator can never relock
+// it: "Change password" on the member (replaceUserKeys must relock every
+// user key) would fail for good, and that is the only way back for a
+// managed member, who has no recovery phrase.
+func refuseKeyOrgCannotOpen(q querier, userID string) error {
+	var managed int
+	err := q.QueryRow(`SELECT COUNT(*) FROM org_members WHERE user_id=? AND private=0`, userID).Scan(&managed)
+	if err != nil {
+		return err
+	}
+	if managed > 0 {
+		return errf(http.StatusUnprocessableEntity, codeNotAllowed,
+			"Your organization manages your account keys, so only an administrator can change them")
+	}
+	return nil
+}
+
+// warnUncopiedMemberKeys tells the operator, at start-up, about managed
+// members who already hold a user key the organization has no copy of:
+// made before refuseKeyOrgCannotOpen, by turning on post-quantum keys on
+// their own settings page. Their administrator cannot change their
+// password, so they must not lose it.
+func (s *Server) warnUncopiedMemberKeys() {
+	var n int
+	err := s.st.SystemQ("start-up check").QueryRow(`SELECT COUNT(DISTINCT m.id) FROM org_members m
+		JOIN user_keys k ON k.user_id=m.user_id LEFT JOIN org_member_keys mk ON mk.key_id=k.id
+		WHERE m.private=0 AND mk.key_id IS NULL`).Scan(&n)
+	if err != nil {
+		s.log.Warn("checking managed members' key copies", "err", err)
+		return
+	}
+	if n > 0 {
+		s.log.Warn("managed members hold a user key their organization has no copy of: an administrator cannot reset their password",
+			"members", n)
+	}
 }

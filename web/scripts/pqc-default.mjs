@@ -104,4 +104,15 @@ patch('packages/account/recovery/recoveryKit/recoveryPhraseActions.ts', 'recover
     ["import { selectMnemonicData } from '../mnemonic';\n", "import { waitForPqcUpgrade } from '../../addressKeys/pqcAutoUpgrade';\nimport { selectMnemonicData } from '../mnemonic';\n"],
 ]);
 
+// Members whose keys their organization manages don't get the opt-in either, as Proton's apps already
+// don't offer them a new user key (UserKeysSection's canGenerateUserKey): the apps send no copy of the
+// key for the organization, so an administrator could never change their password again. The server
+// refuses the key too (refuseKeyOrgCannotOpen in internal/server/keys_pqc.go).
+patch('packages/settings/src/containers/mail/routes.tsx', 'no post-quantum opt-in for managed members', [
+    [
+        '                        available: isCryptoPostQuantumOptInEnabled && user.isSelf,\n',
+        '                        available: isCryptoPostQuantumOptInEnabled && user.isSelf && user.isPrivate,\n',
+    ],
+]);
+
 console.log(`pqc-default: ${applied} patches applied${warnings ? `, ${warnings} warnings` : ''}`);
