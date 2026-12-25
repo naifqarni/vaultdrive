@@ -107,19 +107,27 @@ for (const { app, url, probe } of pages) {
             holder.innerHTML = '<img src="data:," onerror="window.__cspHandler = true">';
             document.body.appendChild(holder);
 
-            let evalBlocked = false;
-            try {
-                // eslint-disable-next-line no-eval
-                (0, eval)('window.__cspEval = true');
-            } catch {
-                evalBlocked = true;
-            }
-            let functionBlocked = false;
-            try {
-                new Function('return 1')();
-            } catch {
-                functionBlocked = true;
-            }
+            // In a task of the page's own: code that Playwright evaluates may use eval whatever
+            // the policy (DevTools' allowUnsafeEvalBlockedByCSP), the page's later tasks may not.
+            const { evalBlocked, functionBlocked } = await new Promise<{ evalBlocked: boolean; functionBlocked: boolean }>(
+                (resolve) =>
+                    setTimeout(() => {
+                        let e = false;
+                        let f = false;
+                        try {
+                            // eslint-disable-next-line no-eval
+                            (0, eval)('window.__cspEval = true');
+                        } catch {
+                            e = true;
+                        }
+                        try {
+                            new Function('return 1')();
+                        } catch {
+                            f = true;
+                        }
+                        resolve({ evalBlocked: e, functionBlocked: f });
+                    }, 0)
+            );
 
             const foreign = document.createElement('script');
             foreign.src = `${other}/x.js`;
