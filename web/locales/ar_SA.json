@@ -17197,8 +17197,8 @@
 "Not now": [
 "ليس الآن"
 ],
-"Only you and the people you share with can open them. If your organization manages your account, its administrators can open it too, and that access is logged.": [
-"لا يفتحها إلا أنت ومن تشاركها معهم. وإن كانت مؤسستك تدير حسابك، فيستطيع مسؤولوها فتحه أيضًا، ويُسجَّل ذلك."
+"Only you and the people you share with can open them. If your organization manages your keys, its owner can sign in to your account and open them too. Each time is recorded in the organization's audit log.": [
+"لا يفتحها إلا أنت ومن تشاركها معهم. وإن كانت مؤسستك تدير مفاتيحك، فيستطيع مالكها تسجيل الدخول إلى حسابك وفتحها أيضًا. وتُسجَّل كل مرة في سجل التدقيق الخاص بالمؤسسة."
 ],
 "Password": [
 "كلمة المرور"
@@ -17266,8 +17266,8 @@
 "Your drive is now end-to-end encrypted": [
 "أصبحت ملفاتك مشفّرة من طرف إلى طرف"
 ],
-"Your files are encrypted on your devices. If you forget your password and have no recovery phrase, they may be lost, unless your organization manages your keys.": [
-"ملفاتك مشفّرة على أجهزتك. إذا نسيت كلمة المرور ولم تكن لديك عبارة استرداد، فقد تضيع، ما لم تكن مؤسستك تدير مفاتيحك."
+"Your files are encrypted on your devices. If you forget your password and have no recovery phrase, they cannot be recovered, unless your organization manages your keys.": [
+"ملفاتك مشفّرة على أجهزتك. إذا نسيت كلمة المرور ولم تكن لديك عبارة استرداد، فلا يمكن استعادتها، ما لم تكن مؤسستك تدير مفاتيحك."
 ],
 "Your files are here": [
 "ملفاتك هنا"
@@ -19160,6 +19160,9 @@
 ]
 },
 "vd:Drive": {
+"Anyone who has the link, and its password if you set one, can open it, inside or outside your organization, unless you require an email code.": ["يستطيع أي شخص لديه الرابط، وكلمة مروره إن عيّنتها، فتحه من داخل مؤسستك أو خارجها، ما لم تطلب رمز البريد الإلكتروني."],
+"This link could not be opened": ["تعذّر فتح هذا الرابط"],
+"Something went wrong while opening the link. Try again in a few minutes. If it keeps happening, ask the person who sent it for a new link.": ["حدث خطأ أثناء فتح الرابط. حاول مرة أخرى بعد بضع دقائق. وإن تكرر ذلك، فاطلب رابطًا جديدًا ممن أرسله."],
 "Decrypted in your browser. The part of the link after # and the password you typed are never sent to ${ host }.": [
 "فُكّ التشفير في متصفحك. الجزء الذي بعد # في الرابط وكلمة المرور التي أدخلتها لا يُرسَلان أبدًا إلى ${ host }."
 ],

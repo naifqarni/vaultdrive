@@ -348,7 +348,7 @@ patch(
                                     {url && <span className="vd-tag vd-tag--public">{c('vd:Drive').t\`Public\`}</span>}
                                 </span>
                                 <span className="color-weak text-sm">{c('vd:Drive')
-                                    .t\`Anyone who has the link can open it, inside or outside your organization, unless you require an email code.\`}</span>
+                                    .t\`Anyone who has the link, and its password if you set one, can open it, inside or outside your organization, unless you require an email code.\`}</span>
                             </span>`,
         'link rung'
     );
@@ -359,22 +359,33 @@ patch(
 import { c } from 'ttag';
 
 import { ButtonLike } from '@proton/atoms/Button/ButtonLike';
+import { API_CUSTOM_ERROR_CODES } from '@proton/shared/lib/errors';
 
 import { DRIVE_LANDING_PAGE } from '../../utils/driveUrls';
 import { VdEmptyMark, VdErrorFacts, vdLastPublicError } from '../../vaultdrive/VdDriveLook';
 
 export const PublicPageError = () => {
     const { code, at } = vdLastPublicError();
+    // Only "not found" means the link is gone; a server error, a network failure or a rate limit
+    // may pass, so those say to try again (security review).
+    const gone = code === API_CUSTOM_ERROR_CODES.NOT_FOUND;
     return (
         <div className="h-full flex flex-1 items-center">
             <div className="vd-error" data-testid="vd-public-error">
                 <VdEmptyMark size={44} />
-                <h1 className="vd-error-title">{c('vd:Drive').t\`This link is no longer available\`}</h1>
+                <h1 className="vd-error-title">
+                    {gone
+                        ? c('vd:Drive').t\`This link is no longer available\`
+                        : c('vd:Drive').t\`This link could not be opened\`}
+                </h1>
                 <p className="vd-error-text">
-                    {c('vd:Drive')
-                        .t\`The link has ended, the person who shared it stopped sharing, or the address is incomplete. Ask the person who sent it for a new link.\`}
+                    {gone
+                        ? c('vd:Drive')
+                              .t\`The link has ended, the person who shared it stopped sharing, or the address is incomplete. Ask the person who sent it for a new link.\`
+                        : c('vd:Drive')
+                              .t\`Something went wrong while opening the link. Try again in a few minutes. If it keeps happening, ask the person who sent it for a new link.\`}
                 </p>
-                <p className="vd-error-hint">{c('vd:Drive').t\`Refreshing this page will not fix it.\`}</p>
+                {gone && <p className="vd-error-hint">{c('vd:Drive').t\`Refreshing this page will not fix it.\`}</p>}
                 <div className="vd-error-actions">
                     <ButtonLike as="a" color="norm" href={DRIVE_LANDING_PAGE}>
                         {c('vd:Drive').t\`Sign in\`}

@@ -444,7 +444,7 @@ export const VdNextcloudMigrationPrompt = () => {
                                 <IcUsers className="shrink-0 mt-0.5 color-weak" />
                                 <span>
                                     {c('vd:Migration')
-                                        .t`Only you and the people you share with can open them. If your organization manages your account, its administrators can open it too, and that access is logged.`}
+                                        .t`Only you and the people you share with can open them. If your organization manages your keys, its owner can sign in to your account and open them too. Each time is recorded in the organization's audit log.`}
                                 </span>
                             </li>
                             <li className="flex flex-nowrap gap-3">
@@ -1450,7 +1450,7 @@ const MAX_LINK_LIFETIME = 90 * 24 * 60 * 60 * 1000 - 60 * 60 * 1000;
                                     <p className="text-bold mt-0">{c('vd:Migration').t`First, save your recovery phrase`}</p>
                                     <p>
                                         {c('vd:Migration')
-                                            .t`Your files are encrypted on your devices. If you forget your password and have no recovery phrase, they may be lost, unless your organization manages your keys.`}
+                                            .t`Your files are encrypted on your devices. If you forget your password and have no recovery phrase, they cannot be recovered, unless your organization manages your keys.`}
                                     </p>
                                     <div className="flex gap-2 items-center">
                                         <SettingsLink path="/recovery" className="button button-medium button-solid-norm">

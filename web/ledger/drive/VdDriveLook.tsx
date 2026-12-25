@@ -1,6 +1,5 @@
 // vaultdrive: small pieces of the Ledger Drive pages (web/scripts/drive-look.mjs copies this to
-// applications/drive/src/app/vaultdrive/): the empty-state mark, the facts line of a public link
-// page and the facts block of an error page. Presentation only; nothing here talks to the server.
+// applications/drive/src/app/vaultdrive/): the empty-state mark, the facts block of an error page. Presentation only; nothing here talks to the server.
 import { useState } from 'react';
 
 import { c } from 'ttag';
@@ -17,36 +16,6 @@ export const VdEmptyMark = ({ size = 64 }: { size?: number }) => (
         <path className="vd-empty-mark-lines" d="M10 27h20M10 33h20M10 39h13" />
     </svg>
 );
-
-/** The host the visitor's browser talks to, as a mono value. */
-const Host = () => (
-    <bdi className="ledger-v" dir="ltr">
-        {ledgerHost()}
-    </bdi>
-);
-
-/**
- * The plain facts under a public link's content. True for every public link: the content and
- * its name are decrypted in this page, and the key's part of the link (after the #) is never sent
- * by a browser. With a password the visitor typed, the server checks it by SRP without learning it.
- */
-export const VdPublicFacts = ({ withPassword }: { withPassword?: boolean }) => {
-    const host = <Host key="host" />;
-    return (
-        <div className="vd-public-facts" data-testid="vd-public-facts">
-            <p className="m-0">
-                {withPassword
-                    ? c('vd:Drive')
-                          .jt`Decrypted in your browser. The part of the link after # and the password you typed are never sent to ${host}.`
-                    : c('vd:Drive')
-                          .jt`Decrypted in your browser. The key is in the part of the link after #, and that part never reaches ${host}.`}
-            </p>
-            <p className="m-0 vd-public-facts-check">
-                {c('vd:Drive').jt`Check that the address bar shows ${host} before you download anything.`}
-            </p>
-        </div>
-    );
-};
 
 const pad = (n: number) => String(n).padStart(2, '0');
 /** 2026-12-24 14:18:07 +03: local time, 24-hour, with the UTC offset. */

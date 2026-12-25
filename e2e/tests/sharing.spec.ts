@@ -284,7 +284,7 @@ test('owner shares a folder with a colleague as viewer', async () => {
 
     const dialog = await share(page, folder, [bob.email], 'Viewer');
     await expect(dialog.getByTestId('share-members').filter({ hasText: bob.email })).toBeVisible({ timeout: 60_000 });
-    await expect(dialog.getByTestId('share-members').filter({ hasText: bob.email })).toContainText('can view');
+    await expect(dialog.getByTestId('share-members').filter({ hasText: bob.email })).toContainText(/can view/i);
     await shot(alice, '01-shared-viewer');
     await closeDialogs(page);
     await checkAnswers(test.info(), alice);
@@ -357,9 +357,9 @@ test('owner makes the colleague an editor', async () => {
     await goHome(page);
     const dialog = await openShareDialog(page, folder);
     const member = dialog.getByTestId('share-members').filter({ hasText: bob.email });
-    await member.getByRole('button', { name: /can view/ }).click();
+    await member.getByRole('button', { name: /can view/i }).click();
     await page.getByRole('button', { name: /^Editor/ }).click();
-    await expect(member).toContainText('can edit', { timeout: 30_000 });
+    await expect(member).toContainText(/can edit/i, { timeout: 30_000 });
     await shot(alice, '05-editor');
     await closeDialogs(page);
     await checkAnswers(test.info(), alice);
@@ -705,7 +705,7 @@ test('the newcomer gets an account and finds the share', async ({ browser }) => 
         const dialog = await openShareDialog(page, teamFolder);
         const member = dialog.getByTestId('share-members').filter({ hasText: newcomerEmail });
         try {
-            await expect(member).toContainText('can view', { timeout: 5_000 });
+            await expect(member).toContainText(/can view/i, { timeout: 5_000 });
         } finally {
             await closeDialogs(page);
         }
