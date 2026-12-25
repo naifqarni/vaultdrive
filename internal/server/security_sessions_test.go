@@ -149,6 +149,31 @@ func TestPhraseReactivateNeedsSecondFactor(t *testing.T) {
 	c.ok("PUT", "/core/v4/settings/mnemonic/reactivate", body)
 }
 
+// A user who has just given their second factor to sign in is not asked for
+// it again to reactivate the phrase: unlocking with the password is enough
+// for the next few minutes, as after a re-authentication with both.
+func TestPhraseReactivateAfterSignInSecondFactor(t *testing.T) {
+	c, _ := newAlice(t)
+	step := totpStep()
+	secret, _ := enableTOTP(t, c, step)
+	l := c.as("", "")
+	if status, res := l.login("alice", "correct horse"); status != 200 || !hasScope(res, "twofactor") {
+		t.Fatalf("login: %d %v", status, res)
+	}
+	l.ok("POST", "/auth/v4/2fa", J{"TwoFactorCode": totpAt(t, secret, step+1)})
+	k, err := l.unlockUserKey("correct horse")
+	if err != nil {
+		t.Fatal(err)
+	}
+	arm, salt := relock(t, k, "a phrase")
+	l.ok("PUT", "/core/v4/users/unlock", l.proof("correct horse"))
+	l.ok("PUT", "/core/v4/settings/mnemonic/reactivate", J{
+		"MnemonicUserKeys": []J{{"ID": l.userKeyID(), "PrivateKey": arm}},
+		"MnemonicSalt":     salt,
+		"MnemonicAuth":     verifierFor(t, l, "a phrase"),
+	})
+}
+
 // POST /auth/info answers an unknown name with fake parameters. They must
 // not change across the spellings that name one real account (spaces
 // around it, case, name@<this server's domain>), or comparing two

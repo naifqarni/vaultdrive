@@ -375,8 +375,10 @@ func (s *Server) setMnemonic(reactivate bool) handler {
 			// The locked scope is enough for an account without a second
 			// factor (the sign-up flow). With one, the phrase would be a
 			// way past it: signing in with the phrase asks for no second
-			// factor, so the second factor must have been given too.
-			if !s.hasPasswordScope(c) || !s.hasTwoFactorScope(c) {
+			// factor, so the second factor must have been given too: with
+			// the password, or to sign this session in a few minutes ago
+			// (the web client reactivates the phrase right after sign-in).
+			if !s.hasPasswordScope(c) || !(s.hasTwoFactorScope(c) || s.signInSecondFactorRecent(c)) {
 				return nil, errNeedPassword()
 			}
 		} else if proof, err = s.requirePassword(c, req.srpProof); err != nil {

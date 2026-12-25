@@ -206,6 +206,12 @@ func (s *Server) authSecondFactor(c *ctx) (J, error) {
 		if err := s.setSessionLimit(c.uid, ""); err != nil {
 			return nil, err
 		}
+		// When, for reactivating the recovery phrase right after sign-in
+		// (setMnemonic). It does not unlock the "password" scope.
+		if _, err := c.db().Exec(`INSERT INTO session_info(uid,second_factor_at) VALUES(?,?)
+			ON CONFLICT(uid) DO UPDATE SET second_factor_at=excluded.second_factor_at`, c.uid, store.Now()); err != nil {
+			return nil, err
+		}
 	}
 	full := sessionJSON("", "", "")
 	return J{"Scope": full["Scope"], "Scopes": full["Scopes"]}, nil
@@ -287,6 +293,14 @@ func (s *Server) verifySecondFactor(c *ctx, userID, code string, fido *fido2Asse
 	s.mu.Unlock()
 	s.succeeded(accountKey)
 	return true, nil
+}
+
+// signInSecondFactorRecent reports whether the session gave its second
+// factor to sign in within the "password" scope's lifetime.
+func (s *Server) signInSecondFactorRecent(c *ctx) bool {
+	var at int64
+	c.db().QueryRow(`SELECT second_factor_at FROM session_info WHERE uid=?`, c.uid).Scan(&at)
+	return at > 0 && at >= time.Now().Add(-passwordScopeTTL).Unix()
 }
 
 // hasTwoFactorScope reports whether the session proved the second factor
