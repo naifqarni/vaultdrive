@@ -501,6 +501,11 @@ func suspendUserTx(tx *sql.Tx, id string) error {
 // beside each one, and drops the forks it approved that no app has pulled
 // yet.
 func endUserSessionsTx(tx querier, id string) error {
+	// The sessions they opened as members of their organization go first,
+	// while their own still lead to them (org_sessions.go).
+	if err := endSessionsOpenedAsMembers(tx, id); err != nil {
+		return err
+	}
 	for _, q := range []string{
 		`DELETE FROM session_limits WHERE uid IN (SELECT uid FROM sessions WHERE user_id=?)`,
 		`DELETE FROM session_scope_2fa WHERE uid IN (SELECT uid FROM sessions WHERE user_id=?)`,

@@ -414,6 +414,9 @@ func (s *Server) leaveOrganization(c *ctx) (J, error) {
 		if err := detachOrgAddresses(tx, m.id, c.userID); err != nil {
 			return err
 		}
+		if err := endSessionsOpenedAsMembers(tx, c.userID); err != nil {
+			return err
+		}
 		for _, q := range []string{`DELETE FROM org_members WHERE id=?`, `DELETE FROM org_unprivatizations WHERE member_id=?`, `DELETE FROM org_invited_members WHERE member_id=?`, `DELETE FROM org_role_assignments WHERE member_id=?`} {
 			if _, err := tx.Exec(q, m.memberID); err != nil {
 				return err
@@ -1487,6 +1490,9 @@ func (s *Server) deleteMember(c *ctx) (J, error) {
 		invited := joinedByInvitation(tx, r.id)
 		if r.userID.Valid {
 			if err := handOverOrgVolumes(tx, org.id, r.userID.String, c.userID); err != nil {
+				return err
+			}
+			if err := endSessionsOpenedAsMembers(tx, r.userID.String); err != nil {
 				return err
 			}
 		}

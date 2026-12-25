@@ -92,3 +92,38 @@ func TestOwnTwoFactorGraceRefused(t *testing.T) {
 	me := alice.ok("GET", "/core/v4/members/me", nil)["Member"].(J)["ID"].(string)
 	alice.refused("PUT", "/core/v4/members/"+me+"/2fa-grace", nil, 422, 2011)
 }
+
+// A session an administrator opened as a member ends when that
+// administrator stops being one: demoted, disabled or removed. Otherwise a
+// former administrator keeps the member's account open for as long as the
+// session can be refreshed.
+func TestAdminSessionAsMemberEndsWithAdminRights(t *testing.T) {
+	for _, how := range []string{"demoted", "disabled", "removed", "roles"} {
+		t.Run(how, func(t *testing.T) {
+			alice, bob, _, _, _, _ := newOrgWithMembers(t)
+			alice.ok("PUT", "/core/v4/users/unlock", alice.proof("correct horse"))
+			ali := alice.ok("POST", "/core/v4/members", J{"Name": "Ali", "Private": 0, "MaxSpace": 1 << 10, "Auth": verifierFor(t, alice, "ali password")})["Member"].(J)["ID"].(string)
+			sess := bob.ok("POST", "/core/v4/members/"+ali+"/auth", J{})
+			asAli := bob.as(sess["UID"].(string), sess["AccessToken"].(string))
+			asAli.ok("GET", "/core/v4/users", nil)
+
+			switch how {
+			case "demoted":
+				alice.ok("PUT", "/core/v4/members/m-bob/role", J{"Role": 1})
+			case "disabled":
+				alice.ok("PUT", "/core/v4/members/m-bob/disable", nil)
+			case "removed":
+				alice.ok("DELETE", "/core/v4/members/m-bob", nil)
+			case "roles":
+				alice.ok("PUT", "/permissions/v1/members/m-bob/roles", J{"Remove": []string{"predefined-owner"}})
+			}
+			if status, _ := asAli.call("GET", "/core/v4/users", nil); status != 401 {
+				t.Errorf("bob's session as Ali still works after he was %s: %d", how, status)
+			}
+			// His own session stays while he is still allowed one.
+			if how == "demoted" || how == "roles" {
+				bob.ok("GET", "/core/v4/users", nil)
+			}
+		})
+	}
+}

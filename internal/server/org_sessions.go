@@ -307,3 +307,68 @@ func (s *Server) revokeMemberSession(c *ctx) (J, error) {
 	s.m.sessionsEnded.With("revoked").Inc()
 	return J{}, nil
 }
+
+// endSessionsOpenedAsMembers ends the sessions an administrator opened as
+// members of their organization ("access account", authAsMember), and the
+// sessions forked from those. It runs when the administrator stops being
+// one who may do that (demoted, their Owner role removed, disabled,
+// removed, leaving) and whenever all their own sessions end: such a
+// session is the administrator's, not the member's, and must not outlive
+// the rights it was opened with.
+func endSessionsOpenedAsMembers(tx querier, adminUserID string) error {
+	rows, err := tx.Query(`SELECT i.uid FROM session_info i JOIN sessions p ON p.uid=i.parent_uid
+		WHERE p.user_id=? AND i.by_admin=1 AND i.uid NOT IN (SELECT uid FROM sessions WHERE user_id=?)`, adminUserID, adminUserID)
+	if err != nil {
+		return err
+	}
+	var ended []string
+	for rows.Next() {
+		var u string
+		if err := rows.Scan(&u); err != nil {
+			rows.Close()
+			return err
+		}
+		ended = append(ended, u)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	seen := map[string]bool{}
+	for i := 0; i < len(ended); i++ {
+		if seen[ended[i]] {
+			continue
+		}
+		seen[ended[i]] = true
+		rows, err := tx.Query(`SELECT uid FROM session_info WHERE parent_uid=?`, ended[i])
+		if err != nil {
+			return err
+		}
+		for rows.Next() {
+			var u string
+			if err := rows.Scan(&u); err != nil {
+				rows.Close()
+				return err
+			}
+			ended = append(ended, u)
+		}
+		rows.Close()
+		if err := rows.Err(); err != nil {
+			return err
+		}
+	}
+	for u := range seen {
+		for _, q := range []string{
+			`DELETE FROM session_limits WHERE uid=?`,
+			`DELETE FROM session_scope_2fa WHERE uid=?`,
+			`DELETE FROM session_forks WHERE parent_uid=?`,
+			`DELETE FROM session_info WHERE uid=?`,
+			`DELETE FROM sessions WHERE uid=?`,
+		} {
+			if _, err := tx.Exec(q, u); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
