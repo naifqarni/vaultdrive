@@ -207,4 +207,22 @@ const VdCalendarMoved = () => {
     );
 }
 
+// The Contacts page lists people one line per row (VdAppSwitcher.scss) at 44px; Proton's two-line
+// rows stay wherever else the list is shown (the side panel in other apps).
+{
+    const vdRow = "(typeof document !== 'undefined' && document.querySelector('.vd-contacts-app') ? 44 : ";
+    patch(
+        'packages/contacts/lists/ContactsList.tsx',
+        '    const contactRowHeightComfort = 4 * rootFontSize() + 8;',
+        `    const contactRowHeightComfort = ${vdRow}4 * rootFontSize() + 8);`,
+        'contact rows at 44px on the Contacts page'
+    );
+    patch(
+        'packages/contacts/lists/ContactsGroupsList.tsx',
+        '    const contactRowHeightComfort = 4 * rootFontSize();',
+        `    const contactRowHeightComfort = ${vdRow}4 * rootFontSize());`,
+        'group rows at 44px on the Contacts page'
+    );
+}
+
 console.log(`app-switcher: ${applied} patches applied${skipped ? `, ${skipped} skipped` : ''}`);
