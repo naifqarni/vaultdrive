@@ -80,6 +80,12 @@ for (const [ctx, msgs] of Object.entries(ours.contexts)) {
 const vdApps = {
     'vd:OrgSSO': ['account'],
     'vd:OutsideSharing': ['account'],
+    // The organization's Overview page and the Settings look are Account pages (packages/settings);
+    // the organization-key setup notice is in both apps (web/org-setup).
+    'vd:OrgOverview': ['account'],
+    'vd:OrgSetup': ['account', 'drive'],
+    'vd:Settings': ['account'],
+    'vd:Events': ['account'],
     'vd:Signup': ['account'],
     // The app switcher is in every app (web/apps).
     'vd:Apps': ['account', 'drive', 'calendar', 'docs'],

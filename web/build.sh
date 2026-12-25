@@ -80,6 +80,9 @@
 #   - Ledger, the FSS design: four themes (light, dark and two high-contrast ones) mapped onto
 #     Proton's theme variables, IBM Plex fonts bundled with each app, the FSS lockup and the host
 #     chip in every app (web/scripts/ledger.mjs, web/ledger).
+#   - Settings in the Ledger look: one page frame for every Settings and Organization page, compact
+#     organization tables, the administrator band, the Users recovery-gap banner, "Where you are
+#     signed in", and FSS wording for Proton's (web/scripts/settings-look.mjs, web/settings-look).
 #   - Optional branding: with BRAND_DOMAIN (and BRAND_NAME) set, e2e/scripts/brand.mjs replaces
 #     Proton's names, logos and links.
 #   - Key transparency: the apps verify keys against this server's key transparency log
@@ -189,6 +192,10 @@ build_drive() {
     # Ledger, the FSS design: themes, Plex fonts, lockup and host chip in every app. After the
     # Files look and the phone layout, whose components it builds on (web/ledger/README.md).
     node "$repo/web/scripts/ledger.mjs" "$src"
+    # The Settings and Organization pages in the Ledger look: one page frame, compact admin tables,
+    # the administrator band, the Users recovery-gap banner, "Where you are signed in", FSS wording
+    # (web/scripts/settings-look.mjs, web/settings-look). After ledger.mjs, whose titles it builds on.
+    node "$repo/web/scripts/settings-look.mjs" "$src"
     env -u KT_E2E_TEST node "$repo/web/scripts/key-transparency.mjs" "$src"
     node "$repo/web/scripts/add-arabic.mjs" "$src" account drive calendar
 

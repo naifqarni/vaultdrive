@@ -1,0 +1,341 @@
+// vaultdrive: the Settings and Organization pages of the Account app in the Ledger look
+// (web/scripts/settings-look.mjs; tokens from web/ledger/ledger.scss and the theme files).
+// Close to plain CSS (nesting only), so it can be tried in a browser as it is.
+
+// ---------------------------------------------------------------------------------------------
+// One page frame for every settings page. Proton has two (a centred column for the default
+// layout, a left-aligned card column for the "card" layout) of different widths. Here both start
+// at the same gutter and share one measure: 800px for the personal pages, wider for the
+// organization's, whose tables need it.
+.container-section-sticky,
+.settings-cards .max-w-custom.transition-spacings {
+	--vd-page-w: 800px;
+
+	padding-inline: var(--gutter, 32px);
+	padding-block-end: var(--s-12, 48px);
+	margin-inline: 0;
+	inline-size: 100%;
+	max-inline-size: calc(var(--vd-page-w) + 2 * var(--gutter, 32px));
+}
+
+.settings-cards .max-w-custom.transition-spacings {
+	padding-block-start: 0;
+}
+
+.vd-admin-scope .container-section-sticky,
+.vd-admin-scope .settings-cards .max-w-custom.transition-spacings {
+	--vd-page-w: 1160px;
+}
+
+// Sections fill the page measure; running text keeps a readable line.
+.container-section-sticky > .max-w-custom,
+.container-section-sticky-section > .max-w-custom {
+	max-inline-size: 100%;
+}
+
+// Single-line inputs keep a sensible width on the wide organization pages.
+.vd-admin-scope .container-section-sticky .input:not(.searchbox .input) {
+	max-inline-size: 480px;
+}
+
+.container-section-sticky p,
+.container-section-sticky .settings-paragraph,
+.settings-cards p {
+	max-inline-size: 72ch;
+}
+
+// The page title sits at the same height on every page (Proton varies mt-14 / pt-12).
+.container-section-sticky > .ledger-page-title,
+.settings-cards .transition-spacings > .ledger-page-title {
+	margin-block-start: var(--s-10, 40px);
+}
+
+.container-section-sticky > .ledger-page-title + p,
+.container-section-sticky > .ledger-page-title + .settings-paragraph,
+.settings-cards .transition-spacings > .ledger-page-title + p {
+	color: var(--text-weak);
+}
+
+// Section headings: one size and spacing (decision 4), whichever component draws them.
+.container-section-sticky-section {
+	margin-block-end: var(--s-10, 40px);
+}
+
+.container-section-sticky-section > h2,
+.settings-cards h2,
+.settings-cards h3.text-bold,
+.dashboard-grid-section-header h2 {
+	font: 600 var(--t-section) var(--font-sans);
+	margin-block-end: var(--s-1, 4px);
+}
+
+// Cards on hairlines, no shadow, radius 6; rows inside them divided by hairlines.
+.settings-cards .bg-norm.rounded-xl,
+.settings-cards .bg-norm.rounded-lg,
+.settings-cards .shadow-norm,
+.settings-cards .shadow-raised,
+.settings-section-card {
+	border: var(--hair-w, 1px) solid var(--line) !important;
+	border-radius: var(--r-surface) !important;
+	box-shadow: none !important;
+}
+
+// ---------------------------------------------------------------------------------------------
+// Controls: one height. Proton mixes small and medium buttons on the same row.
+.container-section-sticky .button:not(.button-for-icon, .button-tiny),
+.settings-cards .button:not(.button-for-icon, .button-tiny) {
+	min-block-size: var(--control-h-sm, 30px);
+}
+
+// Primary actions are ink; red appears only in a confirm step (decision 13). Row actions and
+// toolbar buttons stay neutral.
+.container-section-sticky .button-outline-norm,
+.settings-cards .button-outline-norm {
+	border-color: var(--line-strong);
+	color: var(--text);
+	background: var(--bg);
+}
+
+.container-section-sticky .button-outline-norm:hover,
+.settings-cards .button-outline-norm:hover {
+	background: var(--sunken);
+	border-color: var(--line-control);
+	color: var(--text);
+}
+
+.container-section-sticky .button-outline-danger,
+.settings-cards .button-outline-danger,
+.container-section-sticky .button-solid-danger,
+.settings-cards .button-solid-danger {
+	border-color: var(--line-strong);
+	color: var(--text);
+	background: var(--bg);
+}
+
+.modal-two .button-solid-danger,
+.prompt .button-solid-danger {
+	background: var(--danger);
+	border-color: var(--danger);
+	color: var(--text-on-ink);
+}
+
+// ---------------------------------------------------------------------------------------------
+// Tables (Proton's .simple-table): the ink rule under the header, hairlines between rows, quiet
+// header labels.
+.container-section-sticky .simple-table,
+.settings-cards .simple-table {
+	border-collapse: collapse;
+}
+
+.container-section-sticky .simple-table thead th,
+.settings-cards .simple-table thead th {
+	font: 500 var(--t-label) var(--font-sans);
+	letter-spacing: var(--track-label, 0.02em);
+	color: var(--text-weak);
+	background: transparent;
+	border-block-end: 1px solid var(--rule) !important;
+	padding-block: var(--s-2, 8px);
+	text-transform: none;
+}
+
+.container-section-sticky .simple-table tbody tr,
+.settings-cards .simple-table tbody tr {
+	border-block-end: var(--hair-w, 1px) solid var(--line);
+}
+
+.container-section-sticky .simple-table tbody td,
+.settings-cards .simple-table tbody td {
+	block-size: var(--row-h, 44px);
+	padding-block: var(--s-1, 4px);
+	vertical-align: middle;
+}
+
+// The organization's tables are compact (decision 22): 34px rows where a row is one line.
+.vd-admin-scope {
+	--row-h: 34px;
+	--nav-h: 32px;
+}
+
+.vd-admin-scope .simple-table tbody td {
+	block-size: 34px;
+	padding-block: 3px;
+	font-size: 13.5px;
+}
+
+:root:lang(ar) .vd-admin-scope .simple-table tbody td {
+	font-size: 14px;
+}
+
+.vd-admin-scope .simple-table tbody td li.my-2 {
+	margin-block: 0;
+}
+
+.vd-admin-scope .simple-table tbody td .my-2,
+.vd-admin-scope .simple-table tbody td .my-1 {
+	margin-block: 2px;
+}
+
+// Names in a table are text, not underlined links; the underline comes on hover.
+.vd-admin-scope .simple-table tbody td .button-underline {
+	color: var(--text);
+	text-decoration: none;
+	font-weight: 500;
+	font-size: inherit;
+}
+
+.vd-admin-scope .simple-table tbody td .button-underline:hover {
+	text-decoration: underline;
+}
+
+// Activity monitor: times line up; only failures carry colour (decision 10), so a successful
+// sign-in's green shield goes quiet.
+.vd-admin-scope .simple-table tbody td {
+	font-variant-numeric: tabular-nums;
+}
+
+.vd-admin-scope .simple-table tbody td .color-success {
+	color: var(--text-hint) !important;
+}
+
+// ---------------------------------------------------------------------------------------------
+// The administrator band (decision 5): 32px, ink, the same in every theme's own ink.
+.vd-admin-scope {
+	display: flex;
+	flex-direction: column;
+	flex: 1 1 auto;
+	min-inline-size: 0;
+	block-size: 100%;
+}
+
+.vd-admin-scope > main {
+	block-size: auto;
+	flex: 1 1 0;
+	min-block-size: 0;
+}
+
+.vd-admin-band {
+	flex: none;
+	display: flex;
+	align-items: center;
+	gap: var(--s-3, 12px);
+	min-block-size: var(--band-h, 32px);
+	padding-block: 4px;
+	padding-inline: var(--gutter, 32px);
+	background: var(--ink);
+	color: var(--text-on-ink);
+	font: 400 var(--t-meta) var(--font-sans);
+	overflow: hidden;
+
+	b {
+		font-weight: 600;
+	}
+
+	.vd-admin-band-who {
+		flex: none;
+		white-space: nowrap;
+	}
+
+	.vd-admin-band-what {
+		flex: 1 1 auto;
+		min-inline-size: 0;
+		opacity: 0.86;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
+
+	.vd-admin-band-link {
+		flex: none;
+		color: var(--text-on-ink);
+		text-decoration: underline;
+		text-underline-offset: 2px;
+		white-space: nowrap;
+	}
+
+	.vd-admin-band-link:hover,
+	.vd-admin-band-link:focus-visible {
+		color: var(--text-on-ink);
+		text-decoration-thickness: 2px;
+	}
+
+	.vd-admin-band-link:focus-visible {
+		outline: var(--focus-w, 2px) solid var(--text-on-ink);
+		outline-offset: 2px;
+	}
+}
+
+@media (max-width: 680px) {
+	.vd-admin-band {
+		padding-inline: var(--s-4, 16px);
+
+		.vd-admin-band-what {
+			display: none;
+		}
+	}
+}
+
+// ---------------------------------------------------------------------------------------------
+// Users: the recovery-gap banner (decision 11). Warning, not alarm: soft fill, hairline, one icon.
+.vd-recovery-gap {
+	display: flex;
+	align-items: center;
+	gap: var(--s-3, 12px);
+	margin-block: 0 var(--s-6, 24px);
+	padding: var(--s-3, 12px) var(--s-4, 16px);
+	border: var(--hair-w, 1px) solid var(--warning-line);
+	border-radius: var(--r-surface);
+	background: var(--warning-soft);
+	color: var(--text);
+	font: 400 var(--t-body) var(--font-sans);
+
+	p {
+		max-inline-size: none;
+	}
+
+	b {
+		font-weight: 600;
+	}
+
+	.vd-recovery-gap-icon {
+		color: var(--warning);
+		inline-size: 16px;
+		block-size: 16px;
+	}
+}
+
+// ---------------------------------------------------------------------------------------------
+// Sessions (decision 13): "This session" as a quiet signal tag, not Proton's badge.
+.vd-this-session {
+	display: inline-flex;
+	align-items: center;
+	padding-inline: 6px;
+	block-size: 22px;
+	border-radius: var(--r-control);
+	background: var(--signal-soft);
+	color: var(--signal-text);
+	font: 500 var(--t-label) var(--font-sans);
+	white-space: nowrap;
+}
+
+// ---------------------------------------------------------------------------------------------
+// Recovery: the score speaks in the warning tone, not in red, and its button is ink.
+.recovery-score-accent-color-danger {
+	--recovery-score-accent-color: var(--warning);
+	--recovery-score-accent-bg-default: var(--warning-soft);
+	--recovery-score-accent-bg-hover: var(--warning-soft);
+	--recovery-score-accent-bg-active: var(--warning-soft);
+	--recovery-score-accent-text-default: var(--warning);
+}
+
+.recovery-score-banner-button,
+.recovery-score-banner-button.recovery-score-accent,
+[data-theme-mode='dark'] .recovery-score-banner-button {
+	background: var(--ink) !important;
+	border-color: var(--ink) !important;
+	color: var(--text-on-ink) !important;
+}
+
+.recovery-score-banner-button:hover {
+	background: var(--ink-hover) !important;
+	border-color: var(--ink-hover) !important;
+}
