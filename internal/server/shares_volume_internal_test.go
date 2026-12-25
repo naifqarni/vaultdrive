@@ -25,6 +25,9 @@ func queryPlan(t testing.TB, st *store.Store, query string, args ...any) string 
 		}
 		steps = append(steps, detail)
 	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
 	return strings.Join(steps, "\n")
 }
 
@@ -79,6 +82,9 @@ func BenchmarkConvertibleExternal(b *testing.B) {
 			b.Fatal(err)
 		}
 		for rows.Next() {
+		}
+		if err := rows.Err(); err != nil {
+			b.Fatal(err)
 		}
 		rows.Close()
 	}

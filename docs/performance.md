@@ -149,7 +149,7 @@ organization on one node is reached at about 3,000 people at this pace
 
 The CI load test (`.github/workflows/load.yml`) runs this scenario at
 `-speed 10` with `-slo default`: 100 clients on pull requests, standing for
-1,000 people, and 300 on main and nightly, standing for 3,000. It fails
+1,000 people, and 200 on main and nightly, standing for 2,000. It fails
 when any operation's p95 misses its level (`tools/loadtest/slo.go`).
 Operations with fewer than 20 timings are not judged.
 
