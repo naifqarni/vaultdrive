@@ -55,3 +55,24 @@ func TestTrashedAncestorHidesShareFromMembers(t *testing.T) {
 	alice.ok("PUT", "/drive/v2/volumes/"+v+"/trash/restore_multiple", J{"LinkIDs": []string{outer}})
 	bob.ok("GET", children, nil)
 }
+
+// Announced sizes are checked against the quota without overflowing: a
+// size near the int64 limit, alone or summed over blocks, must not wrap
+// around to a negative number that fits.
+func TestAnnouncedSizesDoNotOverflowQuota(t *testing.T) {
+	alice, _ := twoUsers(t)
+	v, root := alice.bootstrap()
+	huge := int64(1<<63 - 1)
+	status, res := alice.call("POST", "/drive/v2/volumes/"+v+"/files", J{"ParentLinkID": root, "Name": "enc:big", "Hash": "hash:big",
+		"MIMEType": "text/plain", "NodeKey": "k", "NodePassphrase": "p", "NodePassphraseSignature": "s",
+		"ContentKeyPacket": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA", "IntendedUploadSize": huge})
+	if status != 422 || code(res) != 200002 {
+		t.Fatalf("draft with an overflowing size: %d %v", status, res)
+	}
+	f, rev, _ := alice.draftFile(v, root, "f")
+	status, res = alice.call("POST", "/drive/blocks", J{"VolumeID": v, "LinkID": f, "RevisionID": rev,
+		"BlockList": []J{{"Index": 1, "Size": int64(1 << 62)}, {"Index": 2, "Size": int64(1 << 62)}}})
+	if status == 200 {
+		t.Fatalf("upload URLs for blocks that cannot fit: %v", res)
+	}
+}
