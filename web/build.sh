@@ -43,6 +43,8 @@
 #     the server's profile, Proton's standard one or CNSA 2.0 (ML-KEM-1024 / ML-DSA-87 with P-521).
 #     OpenPGP.js is rebuilt from source with those algorithms (web/scripts/crypto-profile.mjs,
 #     web/openpgp, docs/crypto-cnsa.md).
+#   - Recovery kit: the PDF with the recovery phrase is our own page, the FSS mark in the Ledger
+#     look, English and Arabic (web/scripts/recovery-kit.mjs, web/recovery-kit).
 #   - Layout: a few fixes for phone-sized screens and right-to-left text
 #     (web/scripts/layout-fixes.mjs).
 #   - Activity: one page Proton's Drive does not have, who did what and when, with its own
@@ -169,6 +171,9 @@ build_drive() {
     no_sentry "$src/applications/verify"
     brand "$src"
     minimal "$src" drive account calendar
+    if [ -n "${BRAND_DOMAIN:-}" ]; then
+        node "$repo/web/scripts/recovery-kit.mjs" "$src"
+    fi
     node "$repo/web/scripts/teams.mjs" "$src"
     node "$repo/web/scripts/pqc-default.mjs" "$src"
     node "$repo/web/scripts/crypto-profile.mjs" "$src"

@@ -51,6 +51,8 @@ if [ -n "${BRAND_DOMAIN:-}" ]; then
     node "$here/scripts/brand.mjs" "$src"
     # A branded build is a deployment: take out Proton's other products, plans and support links.
     node "$here/../web/scripts/minimal.mjs" "$src" drive account calendar
+    # The recovery kit PDF: our page instead of Proton's (web/scripts/recovery-kit.mjs).
+    node "$here/../web/scripts/recovery-kit.mjs" "$src"
 fi
 # The Activity page (web/scripts/activity.mjs).
 node "$here/../web/scripts/activity.mjs" "$src"

@@ -1,0 +1,122 @@
+<!DOCTYPE html>
+<!--
+  The recovery kit's page, in English and Arabic (web/recovery-kit/README.md). make-template.cjs
+  prints it to template.pdf; the app then writes the account's address, the date and the
+  recovery phrase onto it at the places marked "field" below (recovery-kit.mjs has the same
+  coordinates, in millimetres from the top left). Change both together.
+-->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Recovery kit</title>
+<style>
+@font-face{font-family:Plex;font-weight:400;src:url(fonts-web/IBMPlexSans-Regular.woff2)}
+@font-face{font-family:Plex;font-weight:600;src:url(fonts-web/IBMPlexSans-SemiBold.woff2)}
+@font-face{font-family:PlexAr;font-weight:400;src:url(fonts-web/IBMPlexSansArabic-Regular.woff2)}
+@font-face{font-family:PlexAr;font-weight:600;src:url(fonts-web/IBMPlexSansArabic-SemiBold.woff2)}
+@page{size:A4;margin:0}
+:root{--ink:#1c1b19;--weak:#67645f;--line:#e4e1dc;--line-strong:#cfcbc5;--panel:#f7f5f2;--seal:#2e7a60;--accent:#2f64d6}
+*{box-sizing:border-box;margin:0;padding:0}
+html,body{width:210mm;height:297mm}
+body{position:relative;font-family:Plex,PlexAr,sans-serif;color:var(--ink);font-size:9.5pt;line-height:1.5;-webkit-print-color-adjust:exact;print-color-adjust:exact}
+.abs{position:absolute}
+.ar{font-family:PlexAr,Plex,sans-serif;direction:rtl;text-align:right;font-size:10pt;line-height:1.65}
+.weak{color:var(--weak)}
+.mark{left:18mm;top:15mm;width:10mm;height:10mm}
+.wm{left:30.5mm;top:15.6mm;font-weight:600;font-size:15pt;letter-spacing:.04em;line-height:1}
+.sub{left:30.5mm;top:21.2mm;font-size:8.5pt;line-height:1.3}
+.sub .ar{display:inline;font-size:8.5pt;line-height:1.3}
+.created{right:44mm;top:24.2mm;font-size:8.5pt;line-height:1.3;text-align:right}
+.created .ar{display:inline;font-size:8.5pt;line-height:1.3}
+.rule{left:18mm;right:18mm;height:0;border-top:.3mm solid var(--line)}
+.cols{left:18mm;right:18mm;display:grid;grid-template-columns:1fr 1fr;column-gap:10mm}
+h1{font-weight:600;font-size:15pt;line-height:1.3}
+h1.ar{font-size:15pt;line-height:1.3}
+h2{font-weight:600;font-size:10.5pt;line-height:1.4;margin-bottom:1.5mm}
+h2.ar{font-size:10.5pt}
+.box{left:18mm;right:18mm;top:52mm;height:36mm;background:var(--panel);border:.3mm solid var(--line-strong);border-radius:2mm}
+.box .cap{position:absolute;left:8mm;right:8mm;bottom:3.2mm;display:flex;justify-content:space-between;font-size:8pt;line-height:1.3}
+.box .cap .ar{font-size:8pt;line-height:1.3}
+/* The phrase goes here: two lines of six words (recovery-kit.mjs) */
+.slot{position:absolute;left:8mm;right:8mm;height:0;border-top:.25mm dashed var(--line-strong)}
+.tips{left:18mm;right:18mm;top:170mm;border-inline-start:1mm solid var(--seal);padding:4mm 0 4mm 6mm;background:#f3f7f5;border-radius:0 2mm 2mm 0}
+.tips h2{color:var(--seal)}
+ol{padding-inline-start:4.5mm}
+li{margin-bottom:1.6mm}
+.ar ol{padding-inline-start:5mm}
+.foot{left:18mm;right:18mm;bottom:14mm;display:flex;justify-content:space-between;align-items:baseline;font-size:8.5pt}
+.foot .ar{font-size:9pt}
+</style>
+</head>
+<body>
+<svg class="abs mark" viewBox="0 0 36 36" aria-hidden="true">
+  <rect x="1" y="1" width="34" height="34" rx="9" fill="#1c1b19"/>
+  <path d="M12.1 7H20.5L26 12.5V27.4a1.6 1.6 0 0 1-1.6 1.6H12.1a1.6 1.6 0 0 1-1.6-1.6V8.6a1.6 1.6 0 0 1 1.6-1.6z" fill="#fff"/>
+  <path d="M20.5 7V11.3a1.2 1.2 0 0 0 1.2 1.2H26z" fill="#2f64d6"/>
+</svg>
+<div class="abs wm">{{BRAND}}</div>
+<div class="abs sub weak">Recovery kit · <span class="ar">مجموعة الاسترداد</span></div>
+<!-- field: email, right-aligned, x 100–192, y 15.5 -->
+<!-- field: date, right-aligned, x 167–192, y 23.8 -->
+<div class="abs created weak">Created · <span class="ar">تاريخ الإنشاء</span></div>
+<div class="abs rule" style="top:33mm"></div>
+
+<div class="abs cols" style="top:39mm">
+  <h1>Your recovery phrase</h1>
+  <h1 class="ar">عبارة الاسترداد الخاصة بك</h1>
+</div>
+
+<div class="abs box">
+  <!-- field: phrase lines, x 26–184, y 59.5 and 69.5 -->
+  <div class="slot" style="top:15mm"></div>
+  <div class="slot" style="top:25mm"></div>
+  <div class="cap weak"><span>12 words, in this order</span><span class="ar">12 كلمة، بهذا الترتيب</span></div>
+</div>
+
+<div class="abs cols" style="top:95mm">
+  <p>If you forget your password, sign in with this phrase to set a new one and keep your files.</p>
+  <p class="ar">إذا نسيت كلمة المرور، سجّل الدخول بهذه العبارة لتعيين كلمة مرور جديدة والاحتفاظ بملفاتك.</p>
+</div>
+
+<div class="abs rule" style="top:113mm"></div>
+
+<div class="abs cols" style="top:119mm">
+  <div>
+    <h2>Why it matters</h2>
+    <p>Your files are end-to-end encrypted. Your password opens the keys that lock them, and this phrase is a second way to open them. The server only ever stores them encrypted.</p>
+    <p style="margin-top:2mm">If you lose your password and this phrase, and have set up no other way to recover, files stored before a password reset stay locked.</p>
+  </div>
+  <div class="ar">
+    <h2 class="ar">لماذا هي مهمة؟</h2>
+    <p>ملفاتك مشفرة تشفيرًا تامًا بين الطرفين. تفتح كلمة مرورك المفاتيح التي تقفلها، وهذه العبارة طريقة ثانية لفتحها. ولا يحفظها الخادم إلا مشفرة.</p>
+    <p style="margin-top:2mm">إذا فقدت كلمة مرورك وهذه العبارة ولم تُعِدّ طريقة استرداد أخرى، فستبقى الملفات المخزنة قبل إعادة تعيين كلمة المرور مقفلة.</p>
+  </div>
+</div>
+
+<div class="abs tips">
+  <div class="cols" style="position:static;padding-inline-end:6mm">
+    <div>
+      <h2>Keep it safe</h2>
+      <ol>
+        <li>Print this page or write the words down, and keep it somewhere locked, such as a safe or with your important papers.</li>
+        <li>Don't keep it in your {{BRAND}} account: you can't reach it if you are locked out.</li>
+        <li>Never photograph it, email it or give it to anyone. No one needs it to help you, not even your administrator.</li>
+      </ol>
+    </div>
+    <div class="ar">
+      <h2 class="ar">احفظها بأمان</h2>
+      <ol>
+        <li>اطبع هذه الصفحة أو اكتب الكلمات، واحفظها في مكان مقفل مثل خزنة أو مع أوراقك المهمة.</li>
+        <li>لا تحفظها في حسابك على {{BRAND}}، فلن تصل إليها إذا فقدت الوصول إلى حسابك.</li>
+        <li>لا تصوّرها ولا ترسلها بالبريد الإلكتروني ولا تعطها لأحد. لا يحتاجها أحد لمساعدتك، ولا حتى مسؤول المؤسسة.</li>
+      </ol>
+    </div>
+  </div>
+</div>
+
+<div class="abs foot weak">
+  <span>Need help? Ask your administrator.</span>
+  <span class="ar">تحتاج إلى مساعدة؟ تواصل مع مسؤول المؤسسة.</span>
+</div>
+</body>
+</html>
