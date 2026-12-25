@@ -148,7 +148,7 @@
 (landing_site) {
 	root * /srv/web/landing
 	header {
-		Content-Security-Policy "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'none'; form-action 'none'; base-uri 'none'; frame-ancestors 'none'"
+		Content-Security-Policy "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'none'; form-action 'none'; base-uri 'none'; frame-ancestors 'none'"
 		Referrer-Policy "strict-origin-when-cross-origin"
 		X-Content-Type-Options "nosniff"
 		Permissions-Policy "camera=(), microphone=(), geolocation=(), payment=()"
@@ -156,7 +156,7 @@
 	@page path / /index.html
 	header @page Cache-Control "no-cache"
 	templates @page
-	@assets path *.css *.js *.svg
+	@assets path *.css *.js *.svg *.woff2 *.webp
 	header @assets Cache-Control "public, max-age=3600"
 	file_server
 }

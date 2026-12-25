@@ -379,3 +379,68 @@ func TestMailGoesOutPastAnUnprovenAddress(t *testing.T) {
 		t.Fatalf("carol's own mailbox got nothing: %v", got)
 	}
 }
+
+// relayMailer is a rawMailer whose relay sends as one fixed address.
+type relayMailer struct {
+	rawMailer
+	from string
+}
+
+func (f relayMailer) FromAddress() *mail.Address { return &mail.Address{Address: f.from} }
+
+// An invitation from an address on a domain the relay does not send for
+// goes out from the relay's own address as "Alice via FSS", with replies to
+// Alice, so it passes DMARC at the recipient. On the relay's own domain it
+// keeps the user's address.
+func TestMailSendDirectFromRelayDomain(t *testing.T) {
+	for _, tc := range []struct {
+		relay, from, replyTo string
+		unvouched            bool
+	}{
+		{"drive@relay.test", `"Alice via FSS" <drive@relay.test>`, `"Alice" <alice@example.test>`, false},
+		{"drive@example.test", `"Alice" <alice@example.test>`, "", false},
+		// An address nobody proved is not vouched for by the relay.
+		{"drive@relay.test", `"Alice" <alice@example.test>`, "", true},
+	} {
+		mails := relayMailer{make(rawMailer, 16), tc.relay}
+		alice, st, _ := newServerWith(t, server.Config{Mailer: mails, Domain: "example.test"})
+		if _, err := account.Create(st, account.Params{Name: "alice", Email: "alice@example.test", Password: []byte("password alice"), MaxSpace: 64 << 20}); err != nil {
+			t.Fatal(err)
+		}
+		if status, res := alice.login("alice", "password alice"); status != 200 {
+			t.Fatalf("login: %v", res)
+		}
+		if tc.unvouched {
+			if _, err := st.DB.Exec(`UPDATE addresses SET unvouched=1 WHERE email='alice@example.test'`); err != nil {
+				t.Fatal(err)
+			}
+		}
+		signer, dave := mailKeyRing(t, "alice@example.test"), mailKeyRing(t, "dave@pgp.test")
+		ics := "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//Proton AG//WebCalendar//EN\r\nMETHOD:REQUEST\r\nBEGIN:VEVENT\r\nUID:abc@proton.me\r\nSUMMARY:Lunch\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n"
+		mimeBody := "Content-Type: multipart/mixed; boundary=b\r\n\r\n--b\r\nContent-Type: text/plain\r\n\r\nhi\r\n--b--\r\n"
+		if res := alice.ok("POST", "/mail/v4/messages/send/direct", invitation(t, signer, dave, ics, "Alice invited you.", mimeBody)); code(res) != 1000 {
+			t.Fatalf("send: %v", res)
+		}
+		var body string
+		for body == "" {
+			select {
+			case m := <-mails.rawMailer:
+				if m.to == "carol@elsewhere.test" {
+					body = m.body
+				}
+			case <-time.After(5 * time.Second):
+				t.Fatal("no mail to carol")
+			}
+		}
+		m, err := mail.ReadMessage(strings.NewReader(body))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := m.Header.Get("From"); got != tc.from {
+			t.Errorf("relay %s: From %q, want %q", tc.relay, got, tc.from)
+		}
+		if got := m.Header.Get("Reply-To"); got != tc.replyTo {
+			t.Errorf("relay %s: Reply-To %q, want %q", tc.relay, got, tc.replyTo)
+		}
+	}
+}

@@ -17,6 +17,7 @@
 //     default, or less if the organization sets it; internal/server/session_tokens.go, core.go,
 //     org_sessions.go), not Proton's "60 days";
 //   - the recovery score's action as the ink button; the Light theme named "Light", not "FSS".
+//   - Recovery: only what works here (section 4).
 //     (The score's hints about "files, contacts, and calendars" are minimal.mjs's.)
 //
 // Presentation and wording only: no sign-in, session, recovery or key logic changes.
@@ -192,6 +193,66 @@ patch(
     /(\[ThemeTypes\.Duotone\]: \{\s*)label: ["']FSS["'],/,
     "$1get label() {\n            return c('vd:Ledger').t`Light`;\n        },",
     'Light theme name'
+);
+
+// ---------------------------------------------------------------------------------------------
+// 4. The Recovery page says only what works on this server (internal/server/account_recovery.go):
+//    a forgotten password is reset with the recovery phrase only; there is no reset by email or
+//    SMS (GET core/v4/users/reset offers "mnemonic" alone, PUT settings/email/reset refuses it).
+//    Wording only: what each control does is unchanged.
+const recoveryRoutes = 'packages/settings/src/containers/account/routes.ts';
+// The intro: Proton's "only you can unlock your data" is untrue for an account an organization
+// manages, whose administrators can open it (a logged step that emails the member).
+patch(
+    recoveryRoutes,
+    '    recoveryNotification,\n}: {\n    accountRecoveryRouterFlags: AccountRecoveryRouterFlags;\n    recoveryNotification?: SettingsNotification;\n}) => {',
+    '    recoveryNotification,\n    vdPrivate,\n}: {\n    accountRecoveryRouterFlags: AccountRecoveryRouterFlags;\n    recoveryNotification?: SettingsNotification;\n    vdPrivate?: boolean;\n}) => {',
+    'recovery intro: private or managed'
+);
+patch(
+    recoveryRoutes,
+    '    const recoverySettings = getRecoverySettings({\n        recoveryNotification,\n',
+    '    const recoverySettings = getRecoverySettings({\n        recoveryNotification,\n        vdPrivate: !!user.isPrivate,\n',
+    'recovery intro: pass private'
+);
+patch(
+    recoveryRoutes,
+    /description: c\('Description'\)\s*\.t`\$\{BRAND_NAME\}'s end-to-end encryption means only you can unlock your data\. Set up recovery options now to ensure you never lose access\.`,/,
+    `description: vdPrivate
+            ? c('vd:Ledger')
+                  .t\`Your files are end-to-end encrypted and only you hold the keys, so no one else can reset your password for you. Set up your recovery phrase now: it's how you get back in if you forget your password.\`
+            : c('vd:Ledger')
+                  .t\`Your files are end-to-end encrypted. Your organization manages your account, so its administrators can also open it; each time, it is logged and you get an email. If you forget your password, your administrator may be able to reset it.\`,`,
+    'recovery intro'
+);
+// "Password reset options" held only the email address, which can't reset a password here.
+patch(
+    recoveryRoutes,
+    /title: c\('Title'\)\.t`Password reset options`,\s*description: c\('Description'\)\s*\.t`This allows you to regain access to your \$\{BRAND_NAME\} account but does not recover your encrypted data\.`,/,
+    "title: c('vd:Ledger').t`Contact email`,\n            description: c('vd:Ledger').t`An address for messages about your account. It can't be used to reset your password: your recovery phrase does that.`,",
+    'contact email group'
+);
+patch(recoveryRoutes, "text: c('Title').t`Email verification`,", "text: c('vd:Ledger').t`Email address`,", 'contact email row');
+patch(
+    'packages/account-recovery/recovery/navItems/RecoveryEmail.tsx',
+    "title={c('Title').t`Email verification`}",
+    "title={c('vd:Ledger').t`Email address`}",
+    'contact email row title'
+);
+// "Data recovery requires a password reset option (email or SMS)" asks for a reset this server
+// doesn't offer: not shown.
+const resetWarning = 'packages/settings/src/containers/account/recovery/recoverySubpages/shared/PasswordResetOptionRequiredWarning.tsx';
+patch(
+    resetWarning,
+    '    if (hasAccountRecoveryMethod || loadingIsSentinelUser || isSentinelUser) {',
+    '    // vaultdrive: no reset by email or SMS on this server (web/scripts/ledger-auth.mjs).\n    if (true || hasAccountRecoveryMethod || loadingIsSentinelUser || isSentinelUser) {',
+    'reset option banner'
+);
+patch(
+    resetWarning,
+    '    if (hasAccountRecoveryMethod || (!hasAccountRecoveryMethod && isSentinelUser)) {',
+    '    // vaultdrive: no reset by email or SMS on this server (web/scripts/ledger-auth.mjs).\n    if (true || hasAccountRecoveryMethod || (!hasAccountRecoveryMethod && isSentinelUser)) {',
+    'reset option notice'
 );
 
 console.log(`ledger-auth: ${applied} changes, ${skipped} skipped`);

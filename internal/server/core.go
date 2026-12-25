@@ -161,10 +161,17 @@ func (s *Server) authenticate(c *ctx) error {
 	return nil
 }
 
+// loginByNameOrEmail finds an account by its name or by one of its
+// addresses. It is two index lookups joined with UNION ALL: written as
+// "name=? OR id IN (...)", Postgres reads the whole users table on every
+// sign-in. A name match comes first.
+const loginByNameOrEmail = `SELECT id, srp_salt, srp_verifier FROM users WHERE name=?1
+	UNION ALL SELECT u.id, u.srp_salt, u.srp_verifier FROM addresses a JOIN users u ON u.id=a.user_id WHERE a.email=?1
+	LIMIT 1`
+
 // lookupLogin finds a user by login name or by one of their addresses.
 func (s *Server) lookupLogin(name string) (id string, salt, verifier []byte, err error) {
-	err = s.st.DB.QueryRow(`SELECT id, srp_salt, srp_verifier FROM users
-		WHERE name=?1 OR id IN (SELECT user_id FROM addresses WHERE email=?1)`, strings.TrimSpace(name)).
+	err = s.st.DB.QueryRow(loginByNameOrEmail, strings.TrimSpace(name)).
 		Scan(&id, &salt, &verifier)
 	return
 }
