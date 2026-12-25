@@ -19262,12 +19262,6 @@
 "What admins can see": [
 "ما يستطيع المشرفون رؤيته"
 ],
-"Your password never leaves this device. Before you type it, check that the address in your browser's address bar ends in ${ value }.": [
-"لا تغادر كلمة المرور هذا الجهاز أبدًا. قبل كتابتها، تحقّق من أن العنوان في شريط العنوان بالمتصفح ينتهي بـ ${ value }."
-],
-"Your password never leaves this device. Before you type it, check the address in your browser's address bar.": [
-"لا تغادر كلمة المرور هذا الجهاز أبدًا. قبل كتابتها، تحقّق من العنوان في شريط العنوان بالمتصفح."
-],
 "Before you type your password, check that the address in your browser's address bar ends in ${ value }.": [
 "قبل كتابة كلمة المرور، تحقّق من أن العنوان في شريط العنوان بالمتصفح ينتهي بـ ${ value }."
 ],
