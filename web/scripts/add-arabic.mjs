@@ -87,6 +87,8 @@ const vdApps = {
     'vd:Signup': ['account'],
     // The app switcher is in every app (web/apps).
     'vd:Apps': ['account', 'drive', 'calendar', 'docs'],
+    // Ledger's theme names, lockup and host chip are in every app (web/ledger).
+    'vd:Ledger': ['account', 'drive', 'calendar', 'docs'],
     'vd:Watermark': ['account', 'drive'],
 };
 const appsOf = (ctx) => vdApps[ctx] || ['drive'];
