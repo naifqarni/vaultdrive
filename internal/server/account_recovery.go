@@ -345,7 +345,8 @@ func validKeySalt(salt string) bool {
 }
 
 // setMnemonic stores a new recovery phrase. Setting one needs the password
-// scope; reactivating it (at sign-up) needs the locked scope.
+// scope; reactivating it (at sign-up) needs the locked scope, plus the
+// second factor for an account that has one.
 func (s *Server) setMnemonic(reactivate bool) handler {
 	return func(c *ctx) (J, error) {
 		var req struct {
@@ -371,7 +372,11 @@ func (s *Server) setMnemonic(reactivate bool) handler {
 		}
 		proof := ""
 		if reactivate && req.SRPSession == "" {
-			if !s.hasPasswordScope(c) {
+			// The locked scope is enough for an account without a second
+			// factor (the sign-up flow). With one, the phrase would be a
+			// way past it: signing in with the phrase asks for no second
+			// factor, so the second factor must have been given too.
+			if !s.hasPasswordScope(c) || !s.hasTwoFactorScope(c) {
 				return nil, errNeedPassword()
 			}
 		} else if proof, err = s.requirePassword(c, req.srpProof); err != nil {

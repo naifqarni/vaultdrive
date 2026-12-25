@@ -68,3 +68,29 @@ func TestForkDiesWithParentSession(t *testing.T) {
 	// A live parent still forks.
 	owner.ok("GET", "/auth/v4/sessions/forks/"+owner.ok("POST", "/auth/v4/sessions/forks", J{"Payload": "p", "ChildClientID": "web-drive", "Independent": 0})["Selector"].(string), nil)
 }
+
+// The recovery phrase signs in without the second factor, so setting one
+// from the "locked" scope (password only) must not work for a user who has
+// a second factor: that would turn a password and a stolen session into a
+// way past it.
+func TestPhraseReactivateNeedsSecondFactor(t *testing.T) {
+	c, _ := newAlice(t)
+	step := totpStep()
+	secret, _ := enableTOTP(t, c, step)
+	k, err := c.unlockUserKey("correct horse")
+	if err != nil {
+		t.Fatal(err)
+	}
+	arm, salt := relock(t, k, "a phrase")
+	body := J{
+		"MnemonicUserKeys": []J{{"ID": c.userKeyID(), "PrivateKey": arm}},
+		"MnemonicSalt":     salt,
+		"MnemonicAuth":     verifierFor(t, c, "a phrase"),
+	}
+	c.ok("PUT", "/core/v4/users/lock", nil)
+	c.ok("PUT", "/core/v4/users/unlock", c.proof("correct horse"))
+	c.refused("PUT", "/core/v4/settings/mnemonic/reactivate", body, 403, 9101)
+	// With the second factor it works, as the web client retries after 9101.
+	c.ok("PUT", "/core/v4/users/password", merge(c.proof("correct horse"), J{"TwoFactorCode": totpAt(t, secret, step+1)}))
+	c.ok("PUT", "/core/v4/settings/mnemonic/reactivate", body)
+}
