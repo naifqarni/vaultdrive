@@ -331,3 +331,182 @@ func activityPhrase(lang string, r *activityRow, reader string) string {
 	}
 	return "بتعديل " + item
 }
+
+// shareInviteMail tells someone with an account that an item was shared with
+// them (notify.go). item is the name the client sent for the email, "" for
+// none; message is the sharer's own note.
+func shareInviteMail(lang, brand, inviter, item, message, invitee, link string) (subject, body string) {
+	if lang == langArabic {
+		return fmt.Sprintf("شارك %s %s معك", inviter, itemPhraseAr(item)), fmt.Sprintf(
+			`شارك %[1]s %[2]s معك على %[3]s.
+%[4]s
+افتحه من هنا بعد تسجيل الدخول باسم %[5]s:
+
+%[6]s
+
+وصلتك هذه الرسالة لأن أحدهم شارك عنصرًا مع حسابك على %[3]s.
+`, inviter, itemPhraseAr(item), brand, quoteMessageAr(message), invitee, link)
+	}
+	return fmt.Sprintf("%s shared %s with you", inviter, itemPhrase(item)), fmt.Sprintf(
+		`%s shared %s with you on %s.
+%s
+Open it here, signed in as %s:
+
+%s
+
+You received this because someone shared an item with your %s account.
+`, inviter, itemPhrase(item), brand, quoteMessage(message), invitee, link, brand)
+}
+
+// externalInviteMail asks someone without an account to create one to open
+// a shared item (notify.go).
+func externalInviteMail(lang, brand, inviter, item, message, invitee, link string) (subject, body string) {
+	if lang == langArabic {
+		return fmt.Sprintf("يريد %s مشاركة %s معك", inviter, itemPhraseAr(item)), fmt.Sprintf(
+			`يريد %[1]s مشاركة %[2]s معك على %[3]s، وهو مساحة تخزين مشفرة تشفيرًا تامًا بين الطرفين.
+%[4]s
+لفتحه، أنشئ حسابًا بعنوان البريد الإلكتروني هذا (%[5]s):
+
+%[6]s
+
+بعد إنشاء حسابك، يمنحك تطبيق %[1]s الوصول في المرة التالية التي يُفتح فيها.
+
+إذا لم تكن تتوقع هذا، فيمكنك تجاهل هذه الرسالة.
+`, inviter, itemPhraseAr(item), brand, quoteMessageAr(message), invitee, link)
+	}
+	return fmt.Sprintf("%s wants to share %s with you", inviter, itemPhrase(item)), fmt.Sprintf(
+		`%s wants to share %s with you on %s, an end-to-end encrypted drive.
+%s
+To open it, create an account with this email address (%s):
+
+%s
+
+Once you have an account, %s's app gives you access the next time it is open.
+
+If you did not expect this, you can ignore this email.
+`, inviter, itemPhrase(item), brand, quoteMessage(message), invitee, link, inviter)
+}
+
+// itemPhraseAr is itemPhrase in Arabic: «name», or "عنصرًا" for none.
+func itemPhraseAr(name string) string {
+	name = strings.TrimSpace(strings.NewReplacer("\r", " ", "\n", " ").Replace(name))
+	if name == "" {
+		return "عنصرًا"
+	}
+	return "«" + name + "»"
+}
+
+// quoteMessageAr is quoteMessage in Arabic.
+func quoteMessageAr(msg string) string {
+	msg = strings.TrimSpace(msg)
+	if msg == "" {
+		return ""
+	}
+	return "\nرسالة المرسل:\n\n> " + strings.ReplaceAll(msg, "\n", "\n> ") + "\n"
+}
+
+// calendarShareMail tells someone that a calendar was shared with them
+// (calendar_sharing.go).
+func calendarShareMail(lang, brand, inviter, calendar, invitee, link string, expires time.Time) (subject, body string) {
+	if lang == langArabic {
+		name := itemPhraseAr(calendar)
+		return fmt.Sprintf("شارك %s التقويم %s معك", inviter, name), fmt.Sprintf(
+			`شارك %[1]s التقويم %[2]s معك على %[3]s.
+
+افتحه من هنا لقبول الدعوة أو رفضها، بعد تسجيل الدخول باسم %[4]s:
+
+%[5]s
+
+تنتهي صلاحية الدعوة في %[6]s.
+
+وصلتك هذه الرسالة لأن أحدهم شارك تقويمًا مع حسابك على %[3]s.
+`, inviter, name, brand, invitee, link, mailDate(lang, expires))
+	}
+	name := itemPhrase(calendar)
+	return fmt.Sprintf("%s shared the calendar %s with you", inviter, name), fmt.Sprintf(
+		`%s shared the calendar %s with you on %s.
+
+Open it here to accept or decline, signed in as %s:
+
+%s
+
+The invitation expires on %s.
+
+You received this because someone shared a calendar with your %s account.
+`, inviter, name, brand, invitee, link, mailDate(lang, expires), brand)
+}
+
+// Subjects of code emails end with ": " and the code, which the operator
+// panel hides (redactSubject).
+
+// signupCodeMail is the code that proves an address at sign-up
+// (email_verify.go).
+func signupCodeMail(lang, brand, code string) (subject, body string) {
+	if lang == langArabic {
+		return fmt.Sprintf("رمز التحقق الخاص بك من %s: %s", brand, code), fmt.Sprintf(
+			"رمز التحقق الخاص بك هو:\n\n    %s\n\nأدخله لإكمال إنشاء حسابك على %s. تنتهي صلاحيته خلال 10 دقائق.\n\nإذا لم تطلب هذا، فتجاهل هذه الرسالة.\n",
+			code, brand)
+	}
+	return fmt.Sprintf("Your %s verification code: %s", brand, code), fmt.Sprintf(
+		"Your verification code is:\n\n    %s\n\nEnter it to finish creating your %s account. It expires in 10 minutes.\n\nIf you did not ask for this, ignore this email.\n",
+		code, brand)
+}
+
+// linkCodeMail is the code that opens a public link restricted to the
+// recipient's address (public_email.go).
+func linkCodeMail(lang, brand, code string) (subject, body string) {
+	if lang == langArabic {
+		return fmt.Sprintf("رمزك من %s لفتح رابط تمت مشاركته: %s", brand, code), fmt.Sprintf(
+			"شارك أحدهم معك رابطًا على %s يقتصر الوصول إليه على عنوان بريدك الإلكتروني.\n\nرمزك هو:\n\n    %s\n\n"+
+				"أدخله في صفحة الرابط لفتحه. تنتهي صلاحيته خلال 10 دقائق.\n\nإذا لم تطلب هذا، فتجاهل هذه الرسالة.\n",
+			brand, code)
+	}
+	return fmt.Sprintf("Your %s code to open a shared link: %s", brand, code), fmt.Sprintf(
+		"Someone shared a link with you on %s that is restricted to your email address.\n\nYour code is:\n\n    %s\n\n"+
+			"Enter it on the link's page to open it. It expires in 10 minutes.\n\nIf you did not ask for this, ignore this email.\n",
+		brand, code)
+}
+
+// recoveryEmailMail asks the owner of a new recovery address to confirm it
+// (account_recovery_email_verify.go).
+func recoveryEmailMail(lang, brand, link string) (subject, body string) {
+	if lang == langArabic {
+		return fmt.Sprintf("أكّد عنوان بريد الاستعادة لحسابك على %s", brand), fmt.Sprintf(
+			"أُضيف هذا العنوان بريدًا إلكترونيًا للاستعادة لحساب على %s.\n\n"+
+				"لتأكيد أنه عنوانك، افتح هذا الرابط خلال 24 ساعة:\n\n%s\n\n"+
+				"إذا لم تُضفه أنت، فيمكنك تجاهل هذه الرسالة ويبقى العنوان غير مؤكد.\n",
+			brand, link)
+	}
+	return fmt.Sprintf("Verify your %s recovery email address", brand), fmt.Sprintf(
+		"This address was added as the recovery email of a %s account.\n\n"+
+			"To confirm it is yours, open this link within 24 hours:\n\n%s\n\n"+
+			"If you did not add it, you can ignore this email and the address stays unverified.\n",
+		brand, link)
+}
+
+// forgotUsernameMail lists the usernames that use an address
+// (account_forgot_username.go). list is one indented name per line.
+func forgotUsernameMail(lang, brand string, names int, list, link string) (subject, body string) {
+	if lang == langArabic {
+		subject = fmt.Sprintf("اسم المستخدم الخاص بك على %s", brand)
+		intro := "اسم المستخدم لحسابك على " + brand + " هو:"
+		if names > 1 {
+			subject = fmt.Sprintf("أسماء المستخدم الخاصة بك على %s", brand)
+			intro = "تستخدم حسابات " + brand + " التالية عنوان البريد الإلكتروني هذا:"
+		}
+		return subject, fmt.Sprintf(
+			"طلب أحدهم اسم المستخدم المرتبط بعنوان البريد الإلكتروني هذا على %s.\n\n%s\n\n%s\n"+
+				"سجّل الدخول به من:\n\n%s\n\nإذا لم تطلب هذا، فيمكنك تجاهل هذه الرسالة.\n",
+			brand, intro, list, link)
+	}
+	subject = fmt.Sprintf("Your %s username", brand)
+	intro := "The username of your " + brand + " account is:"
+	if names > 1 {
+		subject = fmt.Sprintf("Your %s usernames", brand)
+		intro = "These " + brand + " accounts use this email address:"
+	}
+	return subject, fmt.Sprintf(
+		"Someone asked for the username that goes with this email address on %s.\n\n%s\n\n%s\n"+
+			"Sign in with it at %s.\n\nIf you did not ask for this, you can ignore this email.\n",
+		brand, intro, list, link)
+}

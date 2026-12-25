@@ -306,11 +306,8 @@ func (s *Server) sendLinkCode(c *ctx) (J, error) {
 		u.ID, email, s.linkCodeHash(u.ID, email, code), s.now().Add(linkCodeTTL).Unix()); err != nil {
 		return nil, err
 	}
-	brand := s.brand()
-	s.queueMail(mailLinkCode, email, fmt.Sprintf("Your %s code to open a shared link: %s", brand, code), fmt.Sprintf(
-		"Someone shared a link with you on %s that is restricted to your email address.\n\nYour code is:\n\n    %s\n\n"+
-			"Enter it on the link's page to open it. It expires in 10 minutes.\n\nIf you did not ask for this, ignore this email.\n",
-		brand, code))
+	subject, body := linkCodeMail(s.mailLang(s.st.DB, email, ""), s.brand(), code)
+	s.queueMail(mailLinkCode, email, subject, body)
 	s.auditLink(c, u, "drive.public_link_code_sent", "email="+email)
 	return answer, nil
 }
