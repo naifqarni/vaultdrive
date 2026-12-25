@@ -24,7 +24,8 @@ import (
 // GET /calendar/v1/{emailAddress}/busy-schedule shows a colleague's busy
 // times in the event editor. Only times leave the server, and only to a
 // signed-in non-guest user of the same organization as the address's owner,
-// or of an organization linked to it (org_links.go). Anyone else gets
+// or of an organization linked to it (org_links.go) when neither
+// organization's sharing policy is internal only. Anyone else gets
 // IsDataAccessible false, the same answer as for an address that does not
 // exist here.
 //
@@ -159,7 +160,21 @@ func (s *Server) busyTarget(c *ctx, email string) (userID string, ok bool, err e
 		return userID, true, nil
 	}
 	linked, err := orgsLinked(q, c.tenantID, tenant)
-	return userID, linked, err
+	if err != nil || !linked {
+		return userID, false, err
+	}
+	// Either organization's "nobody outside" policy keeps busy times in,
+	// as it keeps its members out of the other's contacts (org_contacts.go).
+	for _, t := range []string{c.tenantID, tenant} {
+		p, err := externalSharing(q, t)
+		if err != nil {
+			return "", false, err
+		}
+		if p >= sharingInternalOnly {
+			return userID, false, nil
+		}
+	}
+	return userID, true, nil
 }
 
 // busyCalendars lists the personal calendars a user owns and marked as
@@ -312,6 +327,11 @@ func (s *Server) calendarAlarms(c *ctx) (J, error) {
 	start, end, err := queryWindow(v)
 	if err != nil {
 		return nil, err
+	}
+	// The alarm watcher asks for the next few days; a window of years
+	// would expand every series of the calendar over all of it.
+	if end-start > busyMaxWindow {
+		return nil, errBadTimeRange
 	}
 	pageSize, err := busyQueryInt(v, "PageSize", alarmPageSize, 1, alarmPageSize)
 	if err != nil {
