@@ -806,8 +806,9 @@
 }
 
 // The sidebar's own New goes on wide screens: it sits after the title now.
+// Only in Drive: _ledger.scss is shared, and Calendar's sidebar New event must stay.
 @media (min-width: 681px) {
-	.sidebar .button-large.button-solid-norm {
+	body:has(.vd-page-actions) .sidebar .button-large.button-solid-norm {
 		display: none !important;
 	}
 }
