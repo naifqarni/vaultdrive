@@ -19022,11 +19022,11 @@
 ]
 },
 "vd:LedgerDrive": {
-"Encrypting on this device, then uploading": [
-"جارٍ التشفير على هذا الجهاز، ثم الرفع"
+"Encrypting on this device as it uploads": [
+"جارٍ التشفير على هذا الجهاز أثناء الرفع"
 ],
-"Decrypted in your browser. The key is the part of the link after #, which never reaches ${ host }.": [
-"يُفك التشفير في متصفحك. المفتاح هو جزء الرابط بعد #، ولا يصل أبدًا إلى ${ host }."
+"Decrypted in your browser, with a key that never reaches ${ host }.": [
+"يُفك التشفير في متصفحك بمفتاح لا يصل أبدًا إلى ${ host }."
 ],
 "Share": [
 "مشاركة"

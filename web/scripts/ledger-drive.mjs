@@ -235,7 +235,7 @@ patch(
 patch(
     `${drive}/sections/transferManager/connectedComponents/TransferItem.tsx`,
     "entry.type === 'download' ? c('Info').t`Downloading` : c('Info').t`Uploading`",
-    "entry.type === 'download' ? c('Info').t`Downloading` : c('vd:LedgerDrive').t`Encrypting on this device, then uploading`",
+    "entry.type === 'download' ? c('Info').t`Downloading` : c('vd:LedgerDrive').t`Encrypting on this device as it uploads`",
     'upload status'
 );
 
