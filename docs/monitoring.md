@@ -65,6 +65,11 @@ anyway).
 | `vaultdrive_data_disk_free_bytes`, `vaultdrive_data_disk_size_bytes` | | the file system of the data directory |
 | `vaultdrive_stats_up` | | 1 when the totals query worked, 0 when the database fails |
 | `vaultdrive_db_open_connections`, `vaultdrive_db_in_use_connections`, `vaultdrive_db_wait_seconds_total`, `vaultdrive_db_tx_retries_total` | | database pool |
+| `vaultdrive_database_size_bytes` | | size of the database: the SQLite file, or Postgres's `pg_database_size` |
+| `vaultdrive_mail_total` | kind, result | emails by kind (share_invitation, signup_code, …) and result: sent, retry, gave_up |
+| `vaultdrive_mail_outbox_waiting` | | emails waiting in the outbox to be sent or tried again |
+| `vaultdrive_mail_outbox_oldest_waiting_seconds` | | age of the oldest waiting email, 0 when none waits |
+| `vaultdrive_mail_outbox_gave_up` | | emails given up in the last 7 days, which the operator panel can send again |
 | `vaultdrive_gc_runs_total` | result | cleanup runs of abandoned uploads: ok, error |
 | `vaultdrive_backup_runs_total` | result | scheduled backup runs ([backup-restore.md](backup-restore.md)): ok, error |
 | `vaultdrive_backup_last_success_timestamp_seconds` | | Unix time of the newest snapshot in the backup set, 0 when there is none; only with `-backup-dir` |
@@ -100,8 +105,50 @@ Alertmanager 50 MB, node exporter 15 MB.
 Prometheus was chosen over lighter stores (VictoriaMetrics) because its
 alert rules, `promtool` unit tests and Grafana support need nothing extra,
 and with 30 days of one server's metrics it stays well under its limit.
-Alerts go out through vaultdrive's own mail settings rather than
-Alertmanager's SMTP so that the mail password lives in one place.
+Alerts go out through vaultdrive's own mail settings by default, so that the
+mail password lives in one place. That cannot report vaultdrive itself being
+down, or its mail failing, so for a production server also set the two
+optional parts below.
+
+### Alerts that do not depend on vaultdrive
+
+Alerts labelled `delivery="direct"` (VaultdriveDown, VaultdriveMailStuck,
+VaultdriveMailFailing, AlertmanagerNotificationsFailing, ProbeFailing,
+ProbeCertificateExpiresSoon) are about the path the other alerts take. With
+`ALERT_SMTP_SMARTHOST` set in `deploy/monitoring/.env`, Alertmanager emails
+them itself to `ALERT_EMAIL_TO`; without it they go through vaultdrive like
+the rest. Use the same provider as `VAULTDRIVE_SMTP_*`:
+
+```sh
+# deploy/monitoring/.env
+ALERT_EMAIL_TO=ops@example.com
+ALERT_SMTP_SMARTHOST=smtp.example.com:587     # 465 is TLS, other ports STARTTLS
+ALERT_SMTP_FROM=alerts@example.com
+ALERT_SMTP_USERNAME=alerts@example.com
+ALERT_SMTP_PASSWORD=...
+```
+
+`alertmanager/start.sh` writes the final configuration from
+`alertmanager/alertmanager.yml` and these settings when the container starts
+(`docker compose up -d alertmanager` after a change).
+
+### The dead man's switch
+
+Nothing on the machine can tell you that the machine is gone. The
+`Watchdog` alert always fires; with `ALERT_HEARTBEAT_URL` set, Alertmanager
+posts it to that URL every minute or two. Point it at a service outside the
+machine that alerts when the posts stop: a healthchecks.io check (period
+5 minutes, grace 5 minutes), an Uptime Kuma push monitor, or the customer's
+own monitoring. That one alert covers a dead machine, a dead Prometheus or
+Alertmanager, and a broken network.
+
+### Checking from outside the machine
+
+The blackbox probes (next section) run on the same machine, so they see the
+proxy and the certificate but not DNS or the network from where people are.
+Add one check from outside too, of `https://drive.example.com/api/tests/ping`
+every minute, with the customer's monitoring or an uptime service: it is how
+you learn of a DNS, network or firewall fault before the customer calls.
 
 Setup next to the behind-a-proxy stack (docs/deploy-behind-proxy.md):
 
@@ -134,6 +181,9 @@ the alert expires.
 
 ## Checking a URL from the outside
 
+Probe the public Drive address (`https://drive.example.com/api/tests/ping`)
+first: see `probes/example.yml.example`.
+
 Prometheus's `probe` job asks the blackbox exporter to fetch each URL listed
 in `deploy/monitoring/prometheus/probes/*.yml` every 30 seconds: it must
 answer 2xx over HTTPS with a valid certificate within 10 seconds. The files
@@ -162,27 +212,41 @@ and `probe_duration_seconds` are the series to graph.
 (`promtool test rules`, run by CI). Critical alerts repeat every 2 hours,
 warnings every 12.
 
-| Alert | Severity | Fires when |
-|---|---|---|
-| VaultdriveDown | critical | Prometheus cannot scrape the server for 2 minutes |
-| VaultdriveDatabaseFailing | critical | the totals query fails for 5 minutes |
-| VaultdriveHighErrorRate | critical | over 5% of requests answer 5xx for 10 minutes, with traffic |
-| VaultdriveDataDiskCritical | critical | under 3% free on the data disk |
-| VaultdriveInternalErrors | warning | more than 5 internal errors in 15 minutes |
-| VaultdrivePanics | warning | any handler panic |
-| VaultdriveSlowRequests | warning | API p95 over 1 s for 15 minutes (block transfers and WebSockets excluded) |
-| VaultdriveDatabasePoolWaiting | warning | requests wait for database connections |
-| VaultdriveSignOutSpike | warning | over 20% of session refreshes fail |
-| VaultdrivePasswordGuessing | warning | over 50 wrong passwords in 10 minutes |
-| VaultdriveGarbageCollectionFailing | warning | upload cleanup failed 3 times in an hour |
-| VaultdriveBackupStale | warning | no new snapshot in the backup set for more than 26 hours |
-| VaultdriveBackupFailing | warning | the scheduled backup failed twice in 6 hours |
-| VaultdriveDataDiskLow | warning | under 10% free on the data disk |
-| VaultdriveMemoryHigh | warning | the process uses over 420 MB (the container limit is 512 MB) |
-| HostMemoryLow, HostDiskLow, HostHighLoad | warning | the machine runs short of memory, disk or CPU |
-| MonitoringTargetDown | warning | the node exporter or Alertmanager stops answering |
-| ProbeFailing | critical | a URL in `prometheus/probes/` fails its check for 5 minutes |
-| ProbeCertificateExpiring | warning | the certificate of a probed URL expires within 7 days |
+Each row is the runbook for one alert: what it means and what to do first.
+"Direct" alerts are emailed by Alertmanager itself when it has its own SMTP
+settings (above). `docker compose` commands run in `/opt/vaultdrive` for the
+server and in `deploy/monitoring` for the monitoring stack.
+
+| Alert | Severity | Fires when | First steps |
+|---|---|---|---|
+| VaultdriveDown | critical, direct | Prometheus cannot scrape the server for 2 minutes | `docker compose ps`; `docker compose logs --tail 200 vaultdrive`. A container that exits at start names the bad setting in its last log line. If it runs, check the operations listener (`VAULTDRIVE_METRICS_ADDR`) and the backend network. |
+| VaultdriveDatabaseFailing | critical | the totals query fails for 5 minutes | `GET /errors` on the operations listener. SQLite: disk full or the file's permissions; Postgres: `pg_isready`, connections, disk. |
+| VaultdriveHighErrorRate | critical | over 5% of requests answer 5xx for 10 minutes, with traffic | The dashboard's Errors panel names the route; `GET /errors` has the error text and request IDs to find in the log. A release just deployed: roll back ([releasing.md](releasing.md)). |
+| VaultdriveDataDiskCritical | critical | under 3% free on the data disk | Uploads are about to fail. Free space now (old backups, Docker images: `docker image prune`), then grow the disk or move blocks to S3 ([storage.md](storage.md)). |
+| VaultdriveDataDiskLow | warning | under 10% free on the data disk | As above, within days. |
+| VaultdriveDataDiskFillingUp | warning | at the last 6 hours' rate the data disk is full within 4 days, and under 25% is free | Find what grows: Stored data panel (users' files), Database size, backups in the data disk. |
+| VaultdriveInternalErrors | warning | more than 5 internal errors in 15 minutes | `GET /errors`; match request IDs in the log. |
+| VaultdrivePanics | warning | any handler panic | A bug: the log line "handler panic" has the stack. Report it with the request ID. |
+| VaultdriveSlowRequests | warning | API p95 over 1 s for 15 minutes (block transfers and WebSockets excluded) | Slowest routes panel; database pool panel; host CPU and disk. [performance.md](performance.md). |
+| VaultdriveDatabasePoolWaiting | warning | requests wait for database connections | The server is overloaded or a handler holds connections; [performance.md](performance.md). |
+| VaultdriveSignOutSpike | warning | over 20% of session refreshes fail | People are being signed out: a clock jump on the machine, or a sign-out bug after a release (roll back). |
+| VaultdrivePasswordGuessing | warning | over 50 wrong passwords in 10 minutes | Check the access log for the addresses; block them at the firewall if one address dominates. Rate limits already slow it. |
+| VaultdriveRestarting | warning | the process started 3 times in an hour | `docker compose logs vaultdrive` before each start; `docker inspect` shows `OOMKilled` when memory is the cause. |
+| VaultdriveMemoryHigh | warning | the process uses over 420 MB (the container limit is 512 MB) | Raise `VAULTDRIVE_MEM_LIMIT` and the container limit, or look for a leak in the Go heap panel. |
+| VaultdriveMailStuck | warning, direct | an email has waited over 15 minutes in the outbox | The mail provider refuses or does not answer: invitations and codes are not arriving. The log line "email not sent, will try again" has its answer; `vaultdrive mail-test -to you@example.com` checks the settings. Mail sends itself once the provider works. |
+| VaultdriveMailFailing | warning, direct | an email was given up (refused 6 times over about 9 hours) | Fix the provider as above, then send the given-up emails again from the operator panel, Email ([admin.md](admin.md)). Codes are not kept: those people ask for a new one. |
+| VaultdriveGarbageCollectionFailing | warning | upload cleanup failed 3 times in an hour | The log line "garbage collection" has the error; usually the block store. |
+| VaultdriveBackupsOff | warning | the server runs without scheduled backups (`VAULTDRIVE_BACKUP_DIR` unset) for an hour | Turn them on ([backup-restore.md](backup-restore.md)); if you back up another way and check it yourself, silence this alert. |
+| VaultdriveBackupStale | warning | no new snapshot in the backup set for more than 26 hours | The log line "scheduled backup failed"; take one by hand ([backup-restore.md](backup-restore.md)) and check the backup disk. |
+| VaultdriveBackupFailing | warning | the scheduled backup failed twice in 6 hours | As above. |
+| HostMemoryLow, HostDiskLow, HostHighLoad | warning | the machine runs short of memory, disk or CPU | `docker stats`; the Server row of the dashboard. |
+| MonitoringTargetDown | warning | the node exporter or Alertmanager stops answering | `docker compose ps` in `deploy/monitoring`. |
+| AlertmanagerNotificationsFailing | critical, direct | Alertmanager failed to deliver alerts for 5 minutes | `docker compose logs alertmanager`: vaultdrive down (webhook), a wrong `alert-token`, or the mail provider. |
+| PrometheusConfigReloadFailed | warning | Prometheus could not load a changed configuration | `docker compose logs prometheus` names the line; it keeps the old configuration meanwhile. |
+| ProbeFailing | critical, direct | a URL in `prometheus/probes/` fails its check for 5 minutes | Open the URL; check DNS, the proxy (`docker compose logs caddy`) and its certificate. |
+| ProbeCertificateExpiring | warning | the certificate of a probed URL expires within 14 days | Automatic certificates renew 30 days ahead: check the proxy's logs for the ACME error. Replace a hand-installed one. |
+| ProbeCertificateExpiresSoon | critical, direct | the certificate expires within 3 days | As above, now. |
+| Watchdog | none | always | Not an email: the heartbeat for the dead man's switch. |
 
 A test (`TestMonitoringConfigNamesRealMetrics`) fails when an alert or a
 dashboard panel names a vaultdrive metric the server does not export, so a

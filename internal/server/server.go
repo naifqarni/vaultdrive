@@ -450,7 +450,7 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
 		}
 		s.m.panics.With(routeLabel(r)).Inc()
 		s.recordError(r, "panic", fmt.Sprint(p))
-		s.log.Error("handler panic", "request_id", requestID(r), "method", r.Method, "path", r.URL.Path, "panic", p, "stack", string(debug.Stack()))
+		s.log.Error("handler panic", "request_id", requestID(r), "method", r.Method, "route", routeLabel(r), "panic", p, "stack", string(debug.Stack()))
 		writeJSON(w, http.StatusInternalServerError, J{"Code": 0, "Error": "Internal error"})
 	}()
 	// The certificate authority checking that this server holds a name
@@ -642,7 +642,7 @@ func writeJSON(w http.ResponseWriter, status int, v any) {
 func (s *Server) writeErr(w http.ResponseWriter, r *http.Request, err error) {
 	var ae *apiError
 	if !errors.As(err, &ae) {
-		s.log.Error("internal error", "request_id", requestID(r), "method", r.Method, "path", r.URL.Path, "err", err)
+		s.log.Error("internal error", "request_id", requestID(r), "method", r.Method, "route", routeLabel(r), "err", err)
 		s.m.internalErrors.With(routeLabel(r)).Inc()
 		s.recordError(r, "error", err.Error())
 		ae = errf(http.StatusInternalServerError, 0, "Internal error")
