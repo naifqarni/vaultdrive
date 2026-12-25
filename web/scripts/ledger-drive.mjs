@@ -287,6 +287,7 @@ patch(
         `            ) : (
                 folderBrowser
             )}
+            <VdUploadRows />
             <VdListFooter />
           </div>
             <VdDetailsPanel />
@@ -297,7 +298,7 @@ patch(
     patch(
         folderView,
         "import { FolderBrowser } from './FolderBrowser';\n",
-        "import { FolderBrowser } from './FolderBrowser';\nimport { VdDetailsPanel, VdListFooter } from '../../../vaultdrive/VdDetailsPanel';\n",
+        "import { FolderBrowser } from './FolderBrowser';\nimport { VdDetailsPanel, VdListFooter, VdUploadRows } from '../../../vaultdrive/VdDetailsPanel';\n",
         'details panel import in the folder view'
     );
 }
