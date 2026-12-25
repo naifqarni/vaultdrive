@@ -100,8 +100,9 @@ const cells: Cell[] = (
         { lang: 'ar', theme: 'light', phone: 'iPhone 15' },
     ] as Cell[]
 ).filter((c) => !onlyCells.length || onlyCells.includes(cellName(c)));
-// Proton's themes for each mode: the default light one and Carbon for dark.
-const themeLabel: Record<Theme, string> = { light: 'Snow', dark: 'Carbon' };
+// The theme picker's names for each mode (web/scripts/ledger.mjs renames Proton's themes:
+// Duotone is "Light", Carbon is "Dark", in the vd:Ledger context).
+const themeLabel: Record<Theme, string> = { light: 'Light', dark: 'Dark' };
 
 // ---- findings ----
 
@@ -370,7 +371,7 @@ const setLanguage = async (s: Session, lang: Lang) => {
 const setTheme = async (s: Session, theme: Theme, lang: Lang) => {
     const { page } = s;
     await page.goto(`${accountURL}/u/0/drive/appearance`);
-    const label = themeLabel[theme];
+    const label = msg(lang, 'vd:Ledger', themeLabel[theme]);
     const name = lang === 'en' ? `Use ${label} theme` : msg(lang, 'Action', 'Use ${ label } theme').replace('${ label }', label);
     // A theme of its own, not the device's (sync with system is the default for a new account).
     const sync = page.locator('#themeSyncToggle');
