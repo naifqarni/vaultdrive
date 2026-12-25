@@ -235,23 +235,23 @@ func (b docsBackend) PendingUpdates(d rts.Doc) ([][]byte, error) {
 	return out, rows.Err()
 }
 
+// AddUpdates and Commit do not lock the volume (as requests that name it
+// do): editing a document then waited for every other write to its volume,
+// an organization's shared drive included, and for every other document
+// being edited there. What the volume lock gave them, the link's state and
+// path staying as they were read until the transaction ends, they take from
+// row locks on the link and its folders (lockLiveDocument), which only a
+// change to those rows (trashing, moving, deleting) waits for.
+
 func (b docsBackend) AddUpdates(d rts.Doc, updates [][]byte) error {
-	return b.s.st.TxContext(store.WithLocks(store.System(context.Background(), "live editing: document updates"), "volume:"+d.VolumeID), func(tx *sql.Tx) error {
-		// The document may have been deleted since the connection opened.
-		var n int
-		if err := tx.QueryRow(`SELECT COUNT(*) FROM links WHERE volume_id=? AND id=? AND state=?`, d.VolumeID, d.LinkID, stateActive).Scan(&n); err != nil {
+	return b.s.st.TxContext(store.System(context.Background(), "live editing: document updates"), func(tx *sql.Tx) error {
+		// The document may have been deleted, trashed or moved into the
+		// trash since the connection opened.
+		if err := lockLiveDocument(tx, b.s.st.Dialect, d); err != nil {
 			return err
-		}
-		if n == 0 {
-			return errNotFound
-		}
-		if trashed, err := underTrashedFolder(tx, d.VolumeID, d.LinkID); err != nil {
-			return err
-		} else if trashed {
-			return errNotFound
 		}
 		// Readers page by update ID, so one document's updates commit in
-		// ID order.
+		// ID order; Commit relies on it too.
 		if err := store.Lock(tx, "doc_updates:"+d.LinkID); err != nil {
 			return err
 		}
@@ -264,12 +264,99 @@ func (b docsBackend) AddUpdates(d rts.Doc, updates [][]byte) error {
 	})
 }
 
-func (b docsBackend) Commit(d rts.Doc) (string, error) {
+// lockLiveDocument returns errNotFound unless the document's link is active
+// and none of its folders is trashed, and on Postgres keeps the link and its
+// folders from being changed (trashed, moved or deleted) until the
+// transaction ends: FOR SHARE, which concurrent editors of documents in the
+// same folders share. The rows are locked from the top folder down, the
+// order in which deleteTree deletes them, so deleting a folder while its
+// document is being edited waits instead of deadlocking (and stalling for
+// Postgres's deadlock_timeout before a retry). On SQLite transactions run one
+// at a time already. One
+// query reads and locks the whole path; if a folder on it was moved between
+// the walk and the lock, the locked rows no longer form the path and the
+// query runs again.
+func lockLiveDocument(tx *sql.Tx, dialect string, d rts.Doc) error {
+	lock := ""
+	if dialect == "postgres" {
+		lock = " FOR SHARE OF l"
+	}
+	for attempt := 0; attempt < 5; attempt++ {
+		rows, err := tx.Query(`WITH RECURSIVE up(id, d) AS (
+			SELECT id, 0 FROM links WHERE volume_id=?1 AND id=?2
+			UNION ALL SELECT p.parent_id, up.d+1 FROM links p JOIN up ON p.id=up.id WHERE p.volume_id=?1 AND p.parent_id IS NOT NULL AND p.parent_id<>'' AND up.d<1000)
+			SELECT l.id, l.parent_id, l.state FROM links l JOIN up ON l.id=up.id WHERE l.volume_id=?1 ORDER BY up.d DESC`+lock,
+			d.VolumeID, d.LinkID)
+		if err != nil {
+			return err
+		}
+		type row struct {
+			parent string
+			state  int
+		}
+		path := map[string]row{}
+		for rows.Next() {
+			var id string
+			var parent sql.NullString
+			var r row
+			if err := rows.Scan(&id, &parent, &r.state); err != nil {
+				rows.Close()
+				return err
+			}
+			r.parent = parent.String
+			path[id] = r
+		}
+		if err := errors.Join(rows.Err(), rows.Close()); err != nil {
+			return err
+		}
+		if r, ok := path[d.LinkID]; !ok || r.state != stateActive {
+			return errNotFound
+		}
+		complete := true
+		for cur, n := d.LinkID, 0; cur != ""; n++ {
+			r, ok := path[cur]
+			if !ok || n > len(path) {
+				complete = false // moved meanwhile (or a cycle): read it again
+				break
+			}
+			if cur != d.LinkID && r.state == stateTrashed {
+				return errNotFound
+			}
+			cur = r.parent
+		}
+		if complete {
+			return nil
+		}
+	}
+	return errors.New("docs: the document's folders kept moving")
+}
+
+func (b docsBackend) Commit(d rts.Doc) (string, int, error) {
 	var id string
-	err := b.s.st.TxContext(store.WithLocks(store.System(context.Background(), "live editing: document updates"), "volume:"+d.VolumeID), func(tx *sql.Tx) error {
+	var folded int
+	ctx := store.WithLocks(store.System(context.Background(), "live editing: document updates"), docLockKey(d.LinkID))
+	err := b.s.st.TxContext(ctx, func(tx *sql.Tx) error {
+		id, folded = "", 0
+		// Hold the link, so that a deletion (deleteTree removes the link
+		// first, then the document's rows) waits for this commit and then
+		// removes it too.
+		forShare := ""
+		if b.s.st.Dialect == "postgres" {
+			forShare = " FOR SHARE"
+		}
+		var one int
+		if err := tx.QueryRow(`SELECT 1 FROM links WHERE volume_id=? AND id=?`+forShare, d.VolumeID, d.LinkID).Scan(&one); errors.Is(err, sql.ErrNoRows) {
+			return nil
+		} else if err != nil {
+			return err
+		}
 		if locked, err := docLocked(tx, d); err != nil || locked {
 			return err
 		}
+		// AddUpdates may be storing more updates meanwhile. They take
+		// doc_updates:<link> before they insert, so their IDs are higher
+		// than every row this reads: the DELETE below removes only rows read
+		// here, and the rest stay pending.
 		rows, err := tx.Query(`SELECT seq, data FROM doc_updates WHERE volume_id=? AND link_id=? ORDER BY seq`, d.VolumeID, d.LinkID)
 		if err != nil {
 			return err
@@ -302,10 +389,14 @@ func (b docsBackend) Commit(d rts.Doc) (string, error) {
 		if id, err = insertCommit(tx, d, commit); err != nil {
 			return err
 		}
+		folded = len(pending)
 		_, err = tx.Exec(`DELETE FROM doc_updates WHERE volume_id=? AND link_id=? AND seq<=?`, d.VolumeID, d.LinkID, last)
 		return err
 	})
-	return id, err
+	if err != nil {
+		return "", 0, err
+	}
+	return id, folded, nil
 }
 
 // insertCommit stores a new newest commit and drops the old ones a client can
@@ -327,6 +418,12 @@ func insertCommit(tx *sql.Tx, d rts.Doc, c *rts.Commit) (string, error) {
 	return id, err
 }
 
+// docLockKey names the lock (store.Lock) that the writers of a document's
+// commits take: the relay's Commit, the squash steps, the first commit and a
+// copy's read. The relay's AddUpdates does not take it, so storing updates
+// never waits for a commit.
+func docLockKey(linkID string) string { return "doc:" + linkID }
+
 func docLocked(q querier, d rts.Doc) (bool, error) {
 	var n int
 	err := q.QueryRow(`SELECT COUNT(*) FROM doc_locks WHERE volume_id=? AND link_id=? AND expires>?`, d.VolumeID, d.LinkID, store.Now()).Scan(&n)
@@ -339,6 +436,11 @@ func docLocked(q querier, d rts.Doc) (bool, error) {
 // same updates. Comment threads stay with the original.
 func copyDocumentData(tx *sql.Tx, fromVolume, fromLink, toVolume, toLink string) error {
 	from, to := rts.Doc{VolumeID: fromVolume, LinkID: fromLink}, rts.Doc{VolumeID: toVolume, LinkID: toLink}
+	// So that the relay does not fold updates into a new commit between the
+	// two reads (docLockKey).
+	if err := store.Lock(tx, docLockKey(fromLink)); err != nil {
+		return err
+	}
 	_, data, _, err := latestCommit(tx, from)
 	if err != nil {
 		return err
@@ -452,7 +554,7 @@ func (s *Server) seedInitialCommit(c *ctx) (J, error) {
 		return nil, errBadInput
 	}
 	var id string
-	err = s.st.TxContext(c.Context(), func(tx *sql.Tx) error {
+	err = s.st.TxContext(store.WithLocks(c.Context(), docLockKey(d.doc.LinkID)), func(tx *sql.Tx) error {
 		latest, _, _, err := latestCommit(tx, d.doc)
 		if err != nil {
 			return err
@@ -486,7 +588,7 @@ func (s *Server) lockDocument(c *ctx) ([]byte, error) {
 	expires := time.Now().Add(docLockTTL)
 	var commitID string
 	var data []byte
-	err = s.st.TxContext(c.Context(), func(tx *sql.Tx) error {
+	err = s.st.TxContext(store.WithLocks(c.Context(), docLockKey(d.doc.LinkID)), func(tx *sql.Tx) error {
 		if locked, err := docLocked(tx, d.doc); err != nil {
 			return err
 		} else if locked {
@@ -551,7 +653,7 @@ func (s *Server) squashCommit(c *ctx) (J, error) {
 	}
 	commitID := c.r.PathValue("commitID")
 	var id string
-	err = s.st.TxContext(c.Context(), func(tx *sql.Tx) error {
+	err = s.st.TxContext(store.WithLocks(c.Context(), docLockKey(d.doc.LinkID)), func(tx *sql.Tx) error {
 		var lockID, lockedCommit string
 		var expires int64
 		err := tx.QueryRow(`SELECT lock_id, commit_id, expires FROM doc_locks WHERE volume_id=? AND link_id=?`,
