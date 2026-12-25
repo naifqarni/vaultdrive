@@ -1,7 +1,10 @@
 package server_test
 
 import (
+	"strings"
 	"testing"
+
+	"github.com/naifqarni/vaultdrive/internal/server"
 )
 
 // Regression tests for the sign-in and session review (sec/sessions).
@@ -93,4 +96,24 @@ func TestPhraseReactivateNeedsSecondFactor(t *testing.T) {
 	// With the second factor it works, as the web client retries after 9101.
 	c.ok("PUT", "/core/v4/users/password", merge(c.proof("correct horse"), J{"TwoFactorCode": totpAt(t, secret, step+1)}))
 	c.ok("PUT", "/core/v4/settings/mnemonic/reactivate", body)
+}
+
+// POST /auth/info answers an unknown name with fake parameters. They must
+// not change across the spellings that name one real account (spaces
+// around it, case, name@<this server's domain>), or comparing two
+// spellings tells whether the account exists.
+func TestAuthInfoFakeSaltFollowsLoginSpellings(t *testing.T) {
+	c, _ := newAliceWith(t, server.Config{Domain: "example.test"})
+	anon := c.as("", "")
+	salt := func(name string) string {
+		return anon.ok("POST", "/core/v4/auth/info", J{"Username": name, "Intent": "Proton"})["Salt"].(string)
+	}
+	for _, who := range []string{"alice", "nobody"} {
+		want := salt(who)
+		for _, v := range []string{" " + who, who + " ", "  " + who + "\t", strings.ToUpper(who), who + "@example.test", " " + strings.ToUpper(who) + "@Example.Test "} {
+			if got := salt(v); got != want {
+				t.Errorf("%q: salt %q, %q has %q", v, got, who, want)
+			}
+		}
+	}
 }
