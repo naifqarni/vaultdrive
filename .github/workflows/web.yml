@@ -6,20 +6,11 @@ name: Web apps image
 # ghcr.io/<owner>/vaultdrive-web. See docs/self-hosting.md.
 
 on:
-  # Pull requests get only the quick check (CI: make test, make coverage, lint,
-  # Docker). This suite runs on main, nightly and on demand (workflow_dispatch
-  # on a branch); a failure on main opens the "main is red" issue.
-  push:
-    branches: [main]
-    paths:
-      - web/**
-      - sdk/watermark/**
-      - e2e/webclients.lock
-      - e2e/scripts/prune-internal-deps.mjs
-      - e2e/scripts/replace-unpublished-deps.mjs
-      - e2e/scripts/patched-deps.mjs
-      - e2e/packages/**
-      - .github/workflows/web.yml
+  # Pull requests get only the quick check (CI and Security). This suite runs on main every
+  # three hours when main has changed since its last run (the "fresh" job), and on demand
+  # (workflow_dispatch, also on a branch); a failure on main opens the "main is red" issue.
+  schedule:
+    - cron: "11 */3 * * *"
   workflow_dispatch:
 
 permissions:
@@ -31,8 +22,36 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # Scheduled runs test main only when it changed since this workflow's last finished run.
+  fresh:
+    name: main changed since the last run
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: read
+    outputs:
+      run: ${{ steps.f.outputs.run }}
+    steps:
+      - id: f
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          EVENT: ${{ github.event_name }}
+          SHA: ${{ github.sha }}
+          RUN_ID: ${{ github.run_id }}
+        run: |
+          run=true
+          if [ "$EVENT" = schedule ]; then
+            last=$(gh api "repos/$REPO/actions/workflows/web.yml/runs?branch=main&status=completed&per_page=20" \
+              --jq "[.workflow_runs[] | select(.id != $RUN_ID and .conclusion != \"cancelled\")][0].head_sha // \"\"")
+            if [ "$last" = "$SHA" ]; then run=false; echo "main is unchanged since the last run ($SHA)"; fi
+          fi
+          echo "run=$run" >> "$GITHUB_OUTPUT"
+
   image:
     name: build vaultdrive-web
+    needs: fresh
+    if: needs.fresh.outputs.run == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 120
     steps:
