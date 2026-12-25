@@ -29,7 +29,7 @@ import { type Browser, type BrowserContext, type Locator, type Page, type TestIn
 import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 
-import { deleteForever, handleOnboarding, openFolder, readDownload, row, selectItem } from './helpers';
+import { deleteForever, handleOnboarding, openFolder, readDownload, row, selectItem, selectOnly } from './helpers';
 
 const owner = process.env.E2E_USERNAME || '';
 const password = process.env.E2E_PASSWORD || '';
@@ -555,7 +555,7 @@ test('owner trashes the shared folder, then restores it', async () => {
     await expect(row(bob.page, folder)).toBeHidden({ timeout: 30_000 });
 
     await page.goto('/trash');
-    await exactRow(page, folder).click();
+    await selectOnly(exactRow(page, folder));
     await page.getByTestId('toolbar-restore').click();
     await expect(exactRow(page, folder)).toBeHidden();
 

@@ -35,7 +35,7 @@ import http from 'node:http';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { deleteForever, handleOnboarding, handleOrgSetup, row } from './helpers';
+import { deleteForever, handleOnboarding, handleOrgSetup, row, selectOnly } from './helpers';
 
 const username = process.env.E2E_USERNAME || '';
 const password = process.env.E2E_PASSWORD || '';
@@ -489,7 +489,7 @@ test.describe.serial('pages', () => {
         notes.push(`${lang}: upload finished, live region says: "${said || '(no live region)'}"`);
 
         // The share dialog of the file.
-        await row(drive, fileName).click();
+        await selectOnly(row(drive, fileName));
         await drive.getByTestId('toolbar-share-link').click();
         await expect(drive.getByTestId('share-modal-shareWithAnyoneSection')).toBeVisible({ timeout: 30_000 });
         await expectNamedModal(drive, `${lang}: share dialog`, drive.getByTestId('share-modal-shareWithAnyoneSection'));
@@ -613,12 +613,12 @@ test.describe.serial('pages', () => {
         await expect(row(drive, fileName)).toBeVisible({ timeout: 60_000 });
         await expect(row(drive, lockedName)).toBeVisible({ timeout: 60_000 });
 
-        await row(drive, fileName).click();
+        await selectOnly(row(drive, fileName));
         await drive.getByTestId('toolbar-share-link').click();
         fileLink = await makePublicLink(drive);
         await closeDialogs(drive);
 
-        await row(drive, lockedName).click();
+        await selectOnly(row(drive, lockedName));
         await drive.getByTestId('toolbar-share-link').click();
         await makePublicLink(drive);
         await drive.getByTestId('public-link-settings-button').click();
