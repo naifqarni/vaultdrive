@@ -64,27 +64,37 @@ func TestManagedMemberKeysStayCopied(t *testing.T) {
 		t.Fatal(err)
 	}
 	carol.ok("PUT", "/core/v4/settings/flags", J{"SupportPgpV6Keys": 1})
-	carol.ok("POST", "/core/v4/keys/user", J{"Primary": 1, "PrivateKey": lockPQ(t, pqKey(t, "carol@example.test"), keyPass)})
+	pq := pqKey(t, "carol@example.test")
+	carol.ok("POST", "/core/v4/keys/user", J{"Primary": 1, "PrivateKey": lockPQ(t, pq, keyPass)})
 
-	// The admin's browser has copies of the key she gave, not of the new
-	// one: she does not become managed.
+	// Her answer held a copy of the old key only, so the request waits for
+	// a new one, and the admin's browser cannot finish it.
 	memberToken := randomToken()
 	orgLocked, _ := carolKey.Lock(memberToken)
 	orgLockedArm, _ := orgLocked.Armor()
 	orgTokenForCarol, _ := encryptSigned(t, orgKR, orgKR, memberToken)
-	unpriv := J{"UserKeys": []J{{"OrgPrivateKey": orgLockedArm, "OrgToken": orgTokenForCarol}}, "AddressKeys": []J{}}
-	alice.refused("POST", "/core/v4/members/"+carolID+"/keys/unprivatize", unpriv, 422, 2000)
+	oldOnly := J{"UserKeys": []J{{"OrgPrivateKey": orgLockedArm, "OrgToken": orgTokenForCarol}}, "AddressKeys": []J{}}
+	alice.refused("POST", "/core/v4/members/"+carolID+"/keys/unprivatize", oldOnly, 422, 2011)
+	if un := carol.ok("GET", "/core/v4/members/me/unprivatize", nil); un["State"].(float64) != 1 {
+		t.Fatalf("request after a new key: %v", un)
+	}
+	// Answering again needs a copy of each key.
+	carol.refused("POST", "/core/v4/members/me/unprivatize", J{"OrgUserKeys": []string{actArm}, "OrgActivationToken": actToken}, 422, 2000)
+	pqAct := lockPQ(t, pq, activation)
+	carol.ok("POST", "/core/v4/members/me/unprivatize", J{"OrgUserKeys": []string{actArm, pqAct}, "OrgActivationToken": actToken})
+
+	// The admin's browser must give the organization both.
+	alice.refused("POST", "/core/v4/members/"+carolID+"/keys/unprivatize", oldOnly, 422, 2000)
 	if m := alice.ok("GET", "/core/v4/members/"+carolID, nil)["Member"].(J); m["Private"].(float64) != 1 {
 		t.Fatalf("member became managed without copies of all her keys: %v", m)
 	}
+	both := J{"UserKeys": []J{{"OrgPrivateKey": orgLockedArm, "OrgToken": orgTokenForCarol},
+		{"OrgPrivateKey": lockPQ(t, pq, memberToken), "OrgToken": orgTokenForCarol}}, "AddressKeys": []J{}}
+	if m := alice.ok("POST", "/core/v4/members/"+carolID+"/keys/unprivatize", both)["Member"].(J); m["Private"].(float64) != 0 {
+		t.Fatalf("member with copies of all her keys: %v", m)
+	}
 
-	// Dan, already managed, cannot add a key at all.
-	if _, err := st.DB.Exec(`DELETE FROM org_unprivatizations`); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := st.DB.Exec(`UPDATE org_members SET private=0 WHERE id=?`, carolID); err != nil {
-		t.Fatal(err)
-	}
+	// Once managed, she cannot add a key at all.
 	if status, res := carol.login("carol", password); status != 200 {
 		t.Fatalf("carol login: %v", res)
 	}
@@ -96,4 +106,21 @@ func TestManagedMemberKeysStayCopied(t *testing.T) {
 	if n != 2 {
 		t.Fatalf("user keys: %d", n)
 	}
+
+	// An account an admin made for a managed member gets its keys from the
+	// admin's browser, which gives the organization its copy: the member
+	// cannot set up keys of their own first.
+	gina := alice.ok("POST", "/core/v4/members", J{"Name": "Gina", "Private": 0, "MaxSpace": 1 << 20, "Auth": verifierFor(t, alice, "gina password")})["Member"].(J)
+	var ginaName string
+	if err := st.DB.QueryRow(`SELECT u.name FROM users u JOIN org_members m ON m.user_id=u.id WHERE m.id=?`, gina["ID"]).Scan(&ginaName); err != nil {
+		t.Fatal(err)
+	}
+	g := alice.as("", "")
+	if status, res := g.login(ginaName, "gina password"); status != 200 {
+		t.Fatalf("gina login: %v", res)
+	}
+	salt := make([]byte, 16)
+	gpass, _ := account.KeyPassphrase([]byte("gina password"), salt)
+	_, gArm := lockedKey(t, "gina", gpass)
+	g.refused("POST", "/core/v4/keys/setup", J{"KeySalt": base64.StdEncoding.EncodeToString(salt), "PrimaryKey": gArm, "AddressKeys": []J{}}, 422, 2011)
 }

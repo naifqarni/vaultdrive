@@ -440,6 +440,12 @@ func (s *Server) createUserKey(c *ctx) (J, error) {
 			id, c.userID, body.PrivateKey, primary, version); err != nil {
 			return err
 		}
+		// A request to manage the keys that the member already answered
+		// holds copies of the old keys only: it waits for a new answer.
+		if _, err := tx.Exec(`UPDATE org_unprivatizations SET state=?, private_keys=NULL, activation_token=NULL
+			WHERE state=? AND member_id IN (SELECT id FROM org_members WHERE user_id=?)`, unprivPending, unprivReady, c.userID); err != nil {
+			return err
+		}
 		return markMnemonicOutdated(tx, c.userID)
 	})
 	if err != nil {
@@ -549,7 +555,8 @@ func (s *Server) warnUncopiedMemberKeys() {
 	var n int
 	err := s.st.SystemQ("start-up check").QueryRow(`SELECT COUNT(DISTINCT m.id) FROM org_members m
 		JOIN user_keys k ON k.user_id=m.user_id LEFT JOIN org_member_keys mk ON mk.key_id=k.id
-		WHERE m.private=0 AND mk.key_id IS NULL`).Scan(&n)
+		WHERE m.private=0 AND mk.key_id IS NULL AND NOT EXISTS
+		(SELECT 1 FROM org_unprivatizations p WHERE p.member_id=m.id AND p.state=?)`, unprivReady).Scan(&n)
 	if err != nil {
 		s.log.Warn("checking managed members' key copies", "err", err)
 		return

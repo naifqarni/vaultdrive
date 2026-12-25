@@ -470,7 +470,17 @@ func (s *Server) requestUnprivatization(c *ctx) (J, error) {
 
 func (s *Server) cancelUnprivatization(c *ctx) (J, error) {
 	return s.updateOrgMember(c, func(tx *sql.Tx, _ orgMembership, r memberRow) error {
-		_, err := tx.Exec(`DELETE FROM org_unprivatizations WHERE member_id=?`, r.id)
+		if _, err := tx.Exec(`DELETE FROM org_unprivatizations WHERE member_id=?`, r.id); err != nil {
+			return err
+		}
+		// A managed invitation or sign-in through the identity provider
+		// whose copy the organization never took: with the request gone,
+		// nothing would give it one, so the member's keys are their own.
+		if !r.userID.Valid || r.private == 1 {
+			return nil
+		}
+		_, err := tx.Exec(`UPDATE org_members SET private=1 WHERE id=? AND private=0 AND NOT EXISTS
+			(SELECT 1 FROM user_keys k JOIN org_member_keys mk ON mk.key_id=k.id WHERE k.user_id=?)`, r.id, r.userID.String)
 		return err
 	})
 }
@@ -545,6 +555,28 @@ func (s *Server) acceptUnprivatization(c *ctx) (J, error) {
 	}
 	keys, _ := json.Marshal(req.OrgUserKeys)
 	err = s.st.TxContext(c.Context(), func(tx *sql.Tx) error {
+		// One copy of each user key: the administrator's browser can only
+		// give the organization the keys it gets here, and it must have
+		// all of them (unprivatizeMemberKeys).
+		ids := map[string]bool{}
+		for _, k := range req.OrgUserKeys {
+			key, err := parseLockedKey(k)
+			if err != nil {
+				return err
+			}
+			id, err := s.userKeyByFingerprint(tx, c.userID, key.GetFingerprint())
+			if err != nil {
+				return err
+			}
+			ids[id] = true
+		}
+		var n int
+		if err := tx.QueryRow(`SELECT COUNT(*) FROM user_keys WHERE user_id=?`, c.userID).Scan(&n); err != nil {
+			return err
+		}
+		if len(ids) != n {
+			return errf(http.StatusUnprocessableEntity, codeInvalidRequirements, "Every user key must be included")
+		}
 		if _, err := tx.Exec(`UPDATE org_unprivatizations SET state=?, private_keys=?, activation_token=? WHERE member_id=?`,
 			unprivReady, string(keys), req.OrgActivationToken, m.memberID); err != nil {
 			return err
@@ -707,7 +739,7 @@ func (s *Server) unprivatizeMemberKeys(c *ctx) (J, error) {
 		}
 		if missing > 0 {
 			return errf(http.StatusUnprocessableEntity, codeInvalidRequirements,
-				"Every user key needs the organization's copy. Ask the user to accept again")
+				"Every user key needs the organization's copy. Cancel the request and ask the user again")
 		}
 		if _, err := tx.Exec(`UPDATE org_members SET private=0 WHERE id=?`, r.id); err != nil {
 			return err

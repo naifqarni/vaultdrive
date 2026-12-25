@@ -283,7 +283,9 @@ func (s *Server) finishJoin(tx *sql.Tx, userID string, req joinRequest) (bool, e
 	if _, err := tx.Exec(`UPDATE users SET srp_salt=?, srp_verifier=? WHERE id=?`, salt, verifier, userID); err != nil {
 		return false, err
 	}
-	var private bool
+	// No request left (an administrator cancelled it): nothing asks for
+	// the organization's copy, so the keys are the user's own.
+	private := true
 	if err := tx.QueryRow(`SELECT private_intent FROM org_unprivatizations WHERE member_id=?`, memberID).Scan(&private); err != nil &&
 		!errors.Is(err, sql.ErrNoRows) {
 		return false, err
