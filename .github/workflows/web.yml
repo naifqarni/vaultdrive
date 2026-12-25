@@ -6,16 +6,9 @@ name: Web apps image
 # ghcr.io/<owner>/vaultdrive-web. See docs/self-hosting.md.
 
 on:
-  pull_request:
-    paths:
-      - web/**
-      - sdk/watermark/**
-      - e2e/webclients.lock
-      - e2e/scripts/prune-internal-deps.mjs
-      - e2e/scripts/replace-unpublished-deps.mjs
-      - e2e/scripts/patched-deps.mjs
-      - e2e/packages/**
-      - .github/workflows/web.yml
+  # Pull requests get only the quick check (CI: make test, make coverage, lint,
+  # Docker). This suite runs on main, nightly and on demand (workflow_dispatch
+  # on a branch); a failure on main opens the "main is red" issue.
   push:
     branches: [main]
     paths:
@@ -116,6 +109,11 @@ jobs:
           test "$(curl -sk -o /dev/null -w '%{http_code}' --resolve $v:443:127.0.0.1 https://$v/api/core/v4/users)" = 404
           test "$(curl -sk -o /dev/null -w '%{redirect_url}' --resolve docs-editor.vaultdrive.localhost:443:127.0.0.1 https://docs-editor.vaultdrive.localhost/)" = https://drive.vaultdrive.localhost/docs
           test "$(curl -sk -o /dev/null -w '%{http_code}' --resolve drive.vaultdrive.localhost:443:127.0.0.1 https://drive.vaultdrive.localhost/assets/missing.js)" = 404
+          # The guides (web/help): their own pages and policy at /help/, never the Drive app.
+          check drive.vaultdrive.localhost /help/ '<html lang="en" dir="ltr">'
+          check drive.vaultdrive.localhost /help/ar/ '<html lang="ar" dir="rtl">'
+          curl -sk -o /dev/null -D - --resolve drive.vaultdrive.localhost:443:127.0.0.1 https://drive.vaultdrive.localhost/help/ | grep -i '^content-security-policy:' | grep -q "default-src 'none'; style-src 'self'.*frame-ancestors 'none'"
+          test "$(curl -sk -o /dev/null -w '%{http_code}' --resolve drive.vaultdrive.localhost:443:127.0.0.1 https://drive.vaultdrive.localhost/help/no-such-guide/)" = 404
           # The office editor (web/office): its page, the editor, x2t, a template, and Brotli copies.
           check drive.vaultdrive.localhost /assets/office/editor.html 'api.js?v='
           check drive.vaultdrive.localhost /assets/office/oo/web-apps/apps/api/documents/api.js 'connectMockServer'

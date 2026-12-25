@@ -52,3 +52,24 @@ so an idle timeout is exact to about a minute.
 Only administrators of the member's own organization can call these; any
 other caller gets "Member not found" or "not allowed", and a session UID
 that is not the member's is "Session not found".
+
+## Sessions an administrator opened as a member
+
+A session an Owner opens as a managed member (`POST
+/core/v4/members/{id}/auth`, "access account") is the administrator's, not
+the member's. It ends, with every session forked from it, when the
+administrator is demoted, loses the Owner role, is disabled, suspended,
+removed or leaves, when all of their sessions end, and when the member is
+made private.
+
+## Other changes that end sessions
+
+- **Disabling, suspending, removing a member**, and deactivating or
+  removing them through SCIM or the realm sync, end every session of theirs
+  at once, with the sessions they opened as other members.
+- **Second factors.** A member who switches off their authenticator app
+  (`PUT /core/v4/settings/2fa/totp`) or every second factor (`PUT
+  /core/v4/settings/2fa`) keeps the session they did it from; every other
+  session of theirs ends, as with a new password. When the server operator
+  removes someone's factors (`vaultdrive user disable-2fa`), every session
+  of that person ends.

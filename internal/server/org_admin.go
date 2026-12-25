@@ -809,7 +809,16 @@ func (s *Server) privatizeMember(c *ctx) (J, error) {
 		if r.id == org.memberID {
 			return errf(http.StatusUnprocessableEntity, codeNotAllowed, "You cannot make yourself private")
 		}
+		// A legal hold keeps the keys too: the organization's copies are how
+		// it reads the member's data today (org_holds.go).
+		if err := refuseIfUserHeld(tx, r.userID.String); err != nil {
+			return err
+		}
 		if err := stripOrgAccess(tx, org.id, r.userID.String); err != nil {
+			return err
+		}
+		// Nor is anyone still signed in as them.
+		if err := endAdminSessionsOf(tx, r.userID.String); err != nil {
 			return err
 		}
 		if _, err := tx.Exec(`DELETE FROM org_unprivatizations WHERE member_id=?`, r.id); err != nil {
@@ -862,8 +871,9 @@ func (s *Server) authAsMember(c *ctx) (J, error) {
 		return nil, err
 	}
 	// by_admin marks the session as the admin's, not the member's own, for
-	// good: it is never cleared and every fork of it carries it (pullFork).
-	if _, err := c.db().Exec(`UPDATE session_info SET parent_uid=?, by_admin=1 WHERE uid=?`, c.uid, uid); err != nil {
+	// good: it is never cleared and every fork of it carries it (pullFork),
+	// with admin_user_id, who opened it (endSessionsOpenedAsMembers).
+	if _, err := c.db().Exec(`UPDATE session_info SET parent_uid=?, by_admin=1, admin_user_id=? WHERE uid=?`, c.uid, c.userID, uid); err != nil {
 		return nil, err
 	}
 	if _, err := c.db().Exec(`UPDATE sessions SET created=COALESCE((SELECT created FROM sessions WHERE uid=?1), created) WHERE uid=?2`, c.uid, uid); err != nil {
@@ -1233,6 +1243,75 @@ func (s *Server) migrateMemberAddressKeys(c *ctx) (J, error) {
 		}
 		return nil
 	})
+}
+
+// leftAddressPrefix marks an address an organization gave a member who has
+// since left it: "left:<address ID>:<email>". The colon keeps it from ever
+// being an email anyone can sign in with, be found by, or be given again
+// by mistake, and it frees the email for the organization.
+const leftAddressPrefix = "left:"
+
+// detachOrgAddresses takes from a user who leaves an organization, keeping
+// their own account, the addresses the organization gave them: those on a
+// domain the organization verified or signs in with (addressVouched, but
+// not the server's own domain), and outside addresses nobody vouched for,
+// which only an administrator adds. The address they sign in with is
+// theirs and stays. A detached address keeps its keys, so whatever the
+// user encrypted with it still opens, but its email is no longer theirs:
+// they cannot sign in with it, be found or shared with by it, or pass an
+// email check with it, and the organization can give it to someone else.
+func detachOrgAddresses(tx *sql.Tx, orgID, uid string) error {
+	domains := map[string]bool{}
+	drows, err := tx.Query(`SELECT domain FROM org_domains WHERE org_id=?1 AND verified<>0 UNION SELECT domain FROM sso_providers WHERE org_id=?1`, orgID)
+	if err != nil {
+		return err
+	}
+	for drows.Next() {
+		var d string
+		if err := drows.Scan(&d); err != nil {
+			drows.Close()
+			return err
+		}
+		domains[strings.ToLower(d)] = true
+	}
+	drows.Close()
+	if err := drows.Err(); err != nil {
+		return err
+	}
+	rows, err := tx.Query(`SELECT a.id, a.email, a.unvouched FROM addresses a JOIN users u ON u.id=a.user_id
+		WHERE a.user_id=? AND lower(a.email)<>lower(u.name) AND a.email NOT LIKE 'guest:%' AND a.email NOT LIKE 'left:%'`, uid)
+	if err != nil {
+		return err
+	}
+	type addr struct{ id, email string }
+	var gone []addr
+	for rows.Next() {
+		var a addr
+		var unvouched bool
+		if err := rows.Scan(&a.id, &a.email, &unvouched); err != nil {
+			rows.Close()
+			return err
+		}
+		_, domain, _ := cutLastAt(a.email)
+		if unvouched || domains[strings.ToLower(domain)] {
+			gone = append(gone, a)
+		}
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	for _, a := range gone {
+		// Last, so that the user's apps keep using an address of their own;
+		// unvouched, so that key transparency and email checks leave it out.
+		if _, err := tx.Exec(`UPDATE addresses SET email=?, ord=ord+100000, unvouched=1 WHERE id=?`, leftAddressPrefix+a.id+":"+a.email, a.id); err != nil {
+			return err
+		}
+	}
+	if len(gone) == 0 {
+		return nil
+	}
+	return addUserEvent(tx, uid, userEventUser)
 }
 
 // stripOrgAccess removes the organization's copies of a user's keys: the

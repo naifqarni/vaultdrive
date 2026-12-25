@@ -2,6 +2,7 @@ package rts
 
 import (
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"sync"
@@ -124,5 +125,123 @@ func TestJoinWhileLastEditorLeaves(t *testing.T) {
 	}
 	if len(msg.Updates) == 0 {
 		t.Fatal("the document reopened with neither its pending updates nor a stale commit: it shows empty")
+	}
+}
+
+type openBackend struct{ memBackend }
+
+func (b *openBackend) Commit(Doc) (string, error) { return "", nil }
+
+// One token opens any number of connections while it is valid, and a public
+// link needs no account: the connections of one document, one user and one
+// public link are limited, and a closed one frees its place.
+func TestConnectionLimits(t *testing.T) {
+	h := NewHub(&openBackend{}, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	h.MaxRoomConns, h.MaxUserConns, h.MaxShareURLConns = 3, 2, 2
+	as := func(user, url string) *conn {
+		c := testConn("")
+		c.claims.UserID, c.claims.ShareURLID = user, url
+		return c
+	}
+	doc := Doc{"vol", "a"}
+	rm, err := h.join(doc, as("alice", ""))
+	if err != nil {
+		t.Fatal(err)
+	}
+	second := as("alice", "")
+	if _, err := h.join(Doc{"vol", "b"}, second); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.join(Doc{"vol", "c"}, as("alice", "")); !errors.Is(err, errFull) {
+		t.Fatalf("third connection of one user: %v, want errFull", err)
+	}
+	h.leave(h.rooms[Doc{"vol", "b"}], second)
+	if _, err := h.join(Doc{"vol", "c"}, as("alice", "")); err != nil {
+		t.Fatalf("after one closed: %v", err)
+	}
+	if _, err := h.join(doc, as("", "url1")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.join(doc, as("", "url1")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.join(doc, as("bob", "")); !errors.Is(err, errFull) {
+		t.Fatalf("fourth connection to one document: %v, want errFull", err)
+	}
+	if _, err := h.join(Doc{"vol", "d"}, as("", "url1")); !errors.Is(err, errFull) {
+		t.Fatalf("third connection through one link: %v, want errFull", err)
+	}
+	if n := len(rm.conns); n != 3 {
+		t.Fatalf("room has %d connections, want 3", n)
+	}
+}
+
+// Visitors of public links, all links together, get at most part of a
+// document's room: the rest stays for signed-in users, so that one visitor
+// (whose link allows more connections than a room) cannot lock the owner
+// and the editors out of their own document.
+func TestPublicConnectionsLeaveRoomForUsers(t *testing.T) {
+	h := NewHub(&openBackend{}, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	if h.MaxRoomPublicConns <= 0 || h.MaxRoomPublicConns > h.MaxRoomConns/2 {
+		t.Fatalf("public connections may take %d of a room of %d", h.MaxRoomPublicConns, h.MaxRoomConns)
+	}
+	as := func(user, url string) *conn {
+		c := testConn("")
+		c.claims.UserID, c.claims.ShareURLID = user, url
+		return c
+	}
+	doc := Doc{"vol", "a"}
+	public := 0
+	for i := 0; i < h.MaxRoomConns; i++ {
+		url := "url1"
+		if i%2 == 1 {
+			url = "url2"
+		}
+		if _, err := h.join(doc, as("", url)); err != nil {
+			if !errors.Is(err, errFull) {
+				t.Fatal(err)
+			}
+			break
+		}
+		public++
+	}
+	if public != h.MaxRoomPublicConns {
+		t.Fatalf("public links opened %d connections to one document, want %d", public, h.MaxRoomPublicConns)
+	}
+	for i := 0; i < h.MaxRoomConns-public; i++ {
+		if _, err := h.join(doc, as(fmt.Sprint("user", i), "")); err != nil {
+			t.Fatalf("signed-in connection %d with %d public ones: %v", i, public, err)
+		}
+	}
+}
+
+type countingBackend struct {
+	openBackend
+	commits int
+}
+
+func (b *countingBackend) Commit(Doc) (string, error) { b.commits++; return "", nil }
+
+// Only a writer can ask for a commit, which writes to the database.
+func TestDebugCommitNeedsWrite(t *testing.T) {
+	b := &countingBackend{}
+	h := NewHub(b, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	reader, writer := testConn(""), testConn("")
+	reader.claims.Permissions, reader.claims.UserID, writer.claims.UserID = 1, "r", "w"
+	rm, err := h.join(Doc{"vol", "a"}, reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.join(Doc{"vol", "a"}, writer); err != nil {
+		t.Fatal(err)
+	}
+	rm.pending = 1
+	rm.events(reader, []*Event{{Type: EventDebugCommit}})
+	if b.commits != 0 {
+		t.Fatal("a reader's debug commit committed")
+	}
+	rm.events(writer, []*Event{{Type: EventDebugCommit}})
+	if b.commits != 1 {
+		t.Fatalf("a writer's debug commit: %d commits", b.commits)
 	}
 }

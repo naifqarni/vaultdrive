@@ -46,9 +46,15 @@ const (
 	// how old that reading may be when the connection sends an edit.
 	DefaultRecheckInterval = 30 * time.Second
 	DefaultWriteRecheck    = 5 * time.Second
-	maxRevLength           = 256
-	sendQueue              = 256
-	maxFailedChecks        = 5 // rights checks in a row that may fail to answer
+	// Presence (cursors, selections) is relayed to everyone else in the
+	// room, viewers included, and is not kept: a connection may send this
+	// much of it per second, with bursts of twice that. More is dropped, so
+	// that one connection cannot flood the others until the relay closes
+	// them as too slow.
+	DefaultPresenceRate = 256 << 10
+	maxRevLength        = 256
+	sendQueue           = 256
+	maxFailedChecks     = 5 // rights checks in a row that may fail to answer
 )
 
 // Error codes sent as {"t":"error","code":...}.
@@ -58,6 +64,7 @@ const (
 	ErrLogFull       = "log-full"
 	ErrBadCheckpoint = "bad-checkpoint"
 	ErrBadMessage    = "bad-message"
+	ErrTooFast       = "too-fast"
 )
 
 // ErrRevoked is what a Session's Check returns when the user may no longer
@@ -112,6 +119,7 @@ type Hub struct {
 	MaxUserConns     int
 	RecheckInterval  time.Duration
 	WriteRecheck     time.Duration
+	PresenceRate     int // bytes of presence per second and connection
 
 	totalLog atomic.Int64 // the length of d in every room's log
 
@@ -128,7 +136,7 @@ func NewHub() *Hub {
 		MaxLogBytes: DefaultMaxLogBytes, MaxLogEntries: DefaultMaxLogEntries,
 		PingInterval: 30 * time.Second, WriteTimeout: time.Minute,
 		MaxTotalLogBytes: DefaultMaxTotalLogBytes, MaxRoomConns: DefaultMaxRoomConns, MaxUserConns: DefaultMaxUserConns,
-		RecheckInterval: DefaultRecheckInterval, WriteRecheck: DefaultWriteRecheck,
+		RecheckInterval: DefaultRecheckInterval, WriteRecheck: DefaultWriteRecheck, PresenceRate: DefaultPresenceRate,
 		rooms: map[Key]*room{}, userConns: map[string]int{},
 	}
 }
@@ -170,6 +178,11 @@ type conn struct {
 	out  chan []byte
 	drop func(reason string) // closes the connection from this side
 	once sync.Once
+
+	// The presence allowance (Hub.PresenceRate): bytes left, and when it
+	// was last topped up. Used by the connection's read loop only.
+	pBudget float64
+	pAt     time.Time
 
 	check    func() (bool, error)
 	validRev func(string) bool
@@ -543,9 +556,32 @@ func (rm *room) checkpoint(h *Hub, c *conn, rev string, seq int64) {
 	}{"cp", rm.cp}), nil)
 }
 
+// presenceAllowed takes n bytes from the connection's presence allowance.
+func (h *Hub) presenceAllowed(c *conn, n int) bool {
+	if h.PresenceRate <= 0 {
+		return true
+	}
+	now, most := h.Now(), float64(2*h.PresenceRate)
+	if c.pAt.IsZero() {
+		c.pBudget = most
+	} else {
+		c.pBudget = min(most, c.pBudget+now.Sub(c.pAt).Seconds()*float64(h.PresenceRate))
+	}
+	c.pAt = now
+	if c.pBudget < float64(n) {
+		return false
+	}
+	c.pBudget -= float64(n)
+	return true
+}
+
 func (rm *room) presence(h *Hub, c *conn, d string) {
 	if len(d) > h.MaxPresence {
 		c.enqueue(errorFrame(ErrTooLarge))
+		return
+	}
+	if !h.presenceAllowed(c, len(d)) {
+		c.enqueue(errorFrame(ErrTooFast))
 		return
 	}
 	if !isBase64(d) {

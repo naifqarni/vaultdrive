@@ -50,6 +50,8 @@ jobs:
 
   test:
     name: make test
+    needs: changes
+    if: github.event_name != 'pull_request' || needs.changes.outputs.go == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -72,7 +74,7 @@ jobs:
   one-conn:
     name: one database connection
     needs: changes
-    if: needs.changes.outputs.go == 'true'
+    if: github.event_name != 'pull_request' && needs.changes.outputs.go == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -111,7 +113,7 @@ jobs:
   race:
     name: race detector
     needs: changes
-    if: needs.changes.outputs.go == 'true'
+    if: github.event_name != 'pull_request' && needs.changes.outputs.go == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -126,7 +128,7 @@ jobs:
   cover:
     name: statement coverage floor
     needs: changes
-    if: needs.changes.outputs.go == 'true'
+    if: github.event_name != 'pull_request' && needs.changes.outputs.go == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 40
     steps:
@@ -149,7 +151,7 @@ jobs:
   backends:
     name: Postgres backend (${{ matrix.blocks }} blocks)
     needs: changes
-    if: needs.changes.outputs.store == 'true'
+    if: github.event_name != 'pull_request' && needs.changes.outputs.store == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 45
     strategy:
@@ -204,7 +206,7 @@ jobs:
   upgrade:
     name: upgrade from the previous release (${{ matrix.db }})
     needs: changes
-    if: needs.changes.outputs.store == 'true'
+    if: github.event_name != 'pull_request' && needs.changes.outputs.store == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     strategy:
@@ -248,7 +250,7 @@ jobs:
   keycloak:
     name: against a real Keycloak
     needs: changes
-    if: needs.changes.outputs.keycloak == 'true'
+    if: github.event_name != 'pull_request' && needs.changes.outputs.keycloak == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -275,6 +277,8 @@ jobs:
 
   coverage:
     name: make coverage
+    needs: changes
+    if: github.event_name != 'pull_request' || needs.changes.outputs.go == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -295,7 +299,7 @@ jobs:
   # The Node test suites: the web client's search drop-in, the watermark SDK,
   # the web pages and the npm audit gate. One job, since each takes seconds.
   node:
-    name: Node tests (search drop-in, watermark SDK, web pages)
+    name: Node tests (search drop-in, watermark SDK, web pages, help pages)
     needs: changes
     if: needs.changes.outputs.node == 'true'
     runs-on: ubuntu-latest
@@ -317,13 +321,21 @@ jobs:
       - name: web client pages
         if: success() || failure()
         working-directory: web
-        run: node --test --experimental-strip-types activity/test/*.test.ts account-settings/test/*.test.ts org-overview/test/*.test.ts org-setup/test/*.test.ts locales/test/*.test.ts chat/test/*.test.ts
+        run: node --test --experimental-strip-types activity/test/*.test.ts account-settings/test/*.test.ts org-overview/test/*.test.ts org-setup/test/*.test.ts first-use/test/*.test.ts locales/test/*.test.ts chat/test/*.test.ts
       - name: npm audit gate (web/audit)
         if: success() || failure()
         run: node --test web/audit/audit.test.mjs
+      - name: help pages (web/help)
+        if: success() || failure()
+        # The checks' own tests, then the real pages as the image builds them (web/Dockerfile).
+        run: |
+          node --test web/help/test/*.test.mjs
+          node web/help/build.mjs --strict --out "$RUNNER_TEMP/help"
 
   docker:
     name: docker image and Caddyfile
+    needs: changes
+    if: github.event_name != 'pull_request' || needs.changes.outputs.go == 'true' || needs.changes.outputs.onprem == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -377,6 +389,20 @@ jobs:
           for i in $(seq 30); do docker exec vd vaultdrive verify-backup -from /backups/scheduled && break; sleep 1; done
           docker exec vd vaultdrive verify-backup -from /backups/scheduled
           curl -fsS http://127.0.0.1:9091/metrics | grep -q '^vaultdrive_backup_last_success_timestamp_seconds'
+      # The runbook itself (docs/runbook.md) on the compose stack:
+      # install, accounts and files, back up, copy off, destroy every
+      # volume, restore into a fresh install, sign in and read every file.
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - name: Runbook drill on the compose stack (SQLite, then Postgres)
+        run: |
+          docker tag vaultdrive:ci vaultdrive:local
+          echo "127.0.0.1 drive.vaultdrive.localhost" | sudo tee -a /etc/hosts
+          tools/drill/compose-drill.sh
+          DB=postgres tools/drill/compose-drill.sh
+      - name: Keycloak backup and restore scripts
+        run: tools/drill/keycloak-scripts-test.sh
       - name: Operations listener serves metrics and stats
         run: |
           docker run -d --name vdops -e VAULTDRIVE_METRICS_ADDR=0.0.0.0:9090 -p 9090:9090 vaultdrive:ci

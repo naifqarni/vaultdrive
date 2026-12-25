@@ -131,13 +131,28 @@ func (s *Server) activeURLIn(q querier, id string) (*shareURL, error) {
 	if u.Expires.Valid && u.Expires.Int64 < store.Now() {
 		return nil, errf(422, codeNotExists, "This link has expired")
 	}
-	// The link must be active, its owner not suspended (operator_panel.go), and the
-	// organization of its volume must allow public links (org_links.go).
+	// The link must be active; neither the owner of its volume nor the
+	// person who made it may be suspended (operator_panel.go), disabled in
+	// their organization (setMemberState) or closed by the organization
+	// that removed them (deleteMember): linkHolderOff. A link someone made
+	// on a shared drive or a colleague's folder is their way of handing it
+	// out, as removeLeaverPublicLinks has it. And the organization of its
+	// volume must allow public links (org_links.go). ca.email=? ignores case:
+	// addresses.email is COLLATE NOCASE, and its unique index serves the
+	// lookup, which LOWER() on the column would not.
 	var state int
-	var suspended int64
+	var off, creatorOff bool
 	var tenant string
-	if err := q.QueryRow(`SELECT l.state, u.suspended, v.tenant_id FROM links l JOIN volumes v ON v.id=l.volume_id JOIN users u ON u.id=v.user_id
-		WHERE l.id=?`, u.LinkID).Scan(&state, &suspended, &tenant); err != nil || state != stateActive || suspended != 0 {
+	if err := q.QueryRow(`SELECT l.state, `+linkHolderOff("u")+`, `+linkPolicyTenant("u", "v.tenant_id")+`,
+		EXISTS (SELECT 1 FROM addresses ca JOIN users cu ON cu.id=ca.user_id WHERE ca.email=? AND `+linkHolderOff("cu")+`)
+		FROM links l JOIN volumes v ON v.id=l.volume_id JOIN users u ON u.id=v.user_id
+		WHERE l.id=?`, u.CreatorEmail, u.LinkID).Scan(&state, &off, &tenant, &creatorOff); err != nil || state != stateActive || off || creatorOff {
+		return nil, errNotFound
+	}
+	// Nor in a folder the owner has trashed.
+	if trashed, err := underTrashedFolder(q, u.VolumeID, u.LinkID); err != nil {
+		return nil, err
+	} else if trashed {
 		return nil, errNotFound
 	}
 	if on, err := publicLinksAllowed(q, tenant); err != nil {

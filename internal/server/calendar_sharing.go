@@ -756,7 +756,7 @@ func joinSharedCalendar(tx *sql.Tx, inv *calInvitation, signature string) (*calM
 		inv.PassphraseID, m.ID, inv.Passphrase, signature); err != nil {
 		return nil, err
 	}
-	if _, err := tx.Exec(`INSERT INTO calendar_settings(id,member_id,calendar_id) VALUES(?,?,?)`, store.NewID(), m.ID, m.CalendarID); err != nil {
+	if err := insertCalendarSettings(tx, store.NewID(), m.ID, m.CalendarID); err != nil {
 		return nil, err
 	}
 	if _, err := tx.Exec(`UPDATE calendar_invitations SET status=? WHERE id=?`, calInviteAccepted, inv.ID); err != nil {

@@ -117,12 +117,35 @@ const onboardingButtons = () => {
  * handler whenever the dialog shows up in front of an action, and it steps through to the end
  * without installing anything.
  */
-export const handleOnboarding = async (page: Page) => {
+export const handleOnboarding = async (page: Page, { keepNextcloudPrompt = false } = {}) => {
+    // With a Nextcloud server configured, a new account is asked whether to move its files
+    // (web/nextcloud): flows other than that one answer "Not now".
+    if (!keepNextcloudPrompt) {
+        const nextcloud = page.getByTestId('nextcloud-prompt');
+        await page.addLocatorHandler(nextcloud, async () => {
+            // "Not now" (or "Later", when it offers to finish a move) is the footer's one button
+            // without a test id. Found that way, not by its English name, it works in Arabic too.
+            // (Escape is no good: it goes to whichever dialog or preview is on top.)
+            await nextcloud.locator('.modal-two-footer button:not([data-testid])').first().click();
+        });
+    }
     // An organization's admin who has not made its key yet is reminded in Drive
     // (web/org-setup); Drive's flows put it off.
     const orgSetup = page.getByTestId('vd-org-setup-notice:later');
     await page.addLocatorHandler(orgSetup, async () => {
         await orgSetup.click();
+    });
+    // The guided first use (web/first-use) in place of Proton's dialog: its first step has
+    // "Skip the tour", which marks it seen.
+    const firstUse = page.getByTestId('vd-first-use');
+    await page.addLocatorHandler(firstUse, async () => {
+        const skip = firstUse.getByTestId('vd-first-use-skip');
+        if (await skip.isVisible().catch(() => false)) {
+            await skip.click();
+        } else {
+            await page.keyboard.press('Escape');
+        }
+        await firstUse.waitFor({ state: 'hidden', timeout: 10_000 }).catch(() => {});
     });
     const modal = page.getByTestId('drive-onboarding-v2');
     const steps = onboardingButtons();

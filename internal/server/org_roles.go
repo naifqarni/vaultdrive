@@ -395,6 +395,14 @@ func (s *Server) updateMemberRoles(c *ctx) (J, error) {
 		if err != nil {
 			return err
 		}
+		// Without the Owner role they may no longer sign in as members.
+		if owner, err := memberGrants(tx, r.id, permOwner); err != nil {
+			return err
+		} else if !owner {
+			if err := endSessionsOpenedAsMembers(tx, r.userID.String); err != nil {
+				return err
+			}
+		}
 		if r.role == memberRoleAdmin && !holdsOrgKeyRole(stored) {
 			if !proved && !passwordScope {
 				return errNeedPassword()
@@ -431,6 +439,15 @@ func adminByRealm(q querier, memberID string) (bool, error) {
 
 // demoteMember makes an admin a plain member without the organization key.
 func demoteMember(tx *sql.Tx, memberID string) error {
+	var uid sql.NullString
+	if err := tx.QueryRow(`SELECT user_id FROM org_members WHERE id=?`, memberID).Scan(&uid); err != nil {
+		return err
+	}
+	if uid.Valid {
+		if err := endSessionsOpenedAsMembers(tx, uid.String); err != nil {
+			return err
+		}
+	}
 	_, err := tx.Exec(`UPDATE org_members SET role=1, org_key_state=0, org_key_token=NULL, org_key_signature=NULL,
 		org_key_signature_address_id=NULL, org_key_encryption_address_id=NULL WHERE id=?`, memberID)
 	return err

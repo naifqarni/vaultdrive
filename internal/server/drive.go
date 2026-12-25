@@ -286,6 +286,15 @@ func (a *access) perms(q querier, linkID string) (int, error) {
 	if err != nil {
 		return 0, err
 	}
+	// The path from the link up to the volume root. A shared folder grants
+	// nothing while it, or a folder above it, is in the trash: trashing a
+	// folder puts everything below it in the trash too, and Proton hides
+	// trashed shares from members until they are restored.
+	type step struct {
+		id      string
+		trashed bool
+	}
+	var path []step
 	for cur, depth := linkID, 0; cur != "" && depth < 1000; depth++ {
 		var parent sql.NullString
 		var state int
@@ -296,12 +305,14 @@ func (a *access) perms(q querier, linkID string) (int, error) {
 		if err != nil {
 			return 0, err
 		}
-		// A shared folder the owner has trashed grants nothing until it is
-		// restored, as Proton hides trashed shares from members.
-		if state != stateTrashed {
-			perms |= a.roots[cur]
-		}
+		path = append(path, step{cur, state == stateTrashed})
 		cur = parent.String
+	}
+	for i := len(path) - 1; i >= 0; i-- {
+		if path[i].trashed {
+			break
+		}
+		perms |= a.roots[path[i].id]
 	}
 	return perms, nil
 }
@@ -1556,6 +1567,17 @@ func (s *Server) deleteDraftLinks(c *ctx) (J, error) {
 	return s.perLink(c, permWrite, func(tx *sql.Tx, volumeID string, l *link) error {
 		if l.State != stateDraft {
 			return errf(422, codeInvalidRequirements, "Only unfinished uploads can be deleted this way")
+		}
+		// A visitor of a public link removes only the uploads their own
+		// link session started, not the owner's or other people's.
+		if c.publicURL != "" {
+			var n int
+			if err := tx.QueryRow(`SELECT COUNT(*) FROM public_created WHERE link_id=? AND uid=?`, l.ID, c.uid).Scan(&n); err != nil {
+				return err
+			}
+			if n == 0 {
+				return errf(422, codeNotAllowed, "Only items you created can be removed this way")
+			}
 		}
 		return deleteTree(tx, volumeID, l)
 	})

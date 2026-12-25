@@ -12,18 +12,9 @@ name: Browser tests
 # report) are kept as the artifact e2e-<shard>.
 
 on:
-  pull_request:
-    # Changes that cannot affect the browser tests: prose, deployment files
-    # (the installer has its own CI job) and repository settings.
-    paths-ignore:
-      - "**.md"
-      - "docs/**"
-      - "deploy/monitoring/**"
-      - "Dockerfile*"
-      - ".dockerignore"
-      - ".github/dependabot.yml"
-      - ".github/pr-screenshots/**"
-      - "LICENSE*"
+  # Pull requests get only the quick check (CI: make test, make coverage, lint,
+  # Docker). This suite runs on main, nightly and on demand (workflow_dispatch
+  # on a branch); a failure on main opens the "main is red" issue.
   push:
     branches: [main]
   schedule:
@@ -242,8 +233,10 @@ jobs:
         with:
           path: ~/.cache/playwright-debs
           key: playwright-debs-${{ env.ImageOS }}-${{ hashFiles('e2e/package-lock.json') }}
-      - name: Install Playwright and Chromium
+      - name: Install Playwright and ${{ matrix.browser || 'Chromium' }}
         working-directory: e2e
+        env:
+          E2E_BROWSER: ${{ matrix.browser }}
         run: ../.github/ci/playwright-install.sh
       # Saved from main and the nightly only, by one job, so a pull request
       # never writes a cache that other runs read.
@@ -253,10 +246,23 @@ jobs:
         with:
           path: ~/.cache/playwright-debs
           key: playwright-debs-${{ env.ImageOS }}-${{ hashFiles('e2e/package-lock.json') }}
+      - name: Start Nextcloud
+        if: matrix.nextcloud
+        run: |
+          docker run -d --name nc -p 127.0.0.1:8081:80 -e SQLITE_DATABASE=nc \
+            -e NEXTCLOUD_ADMIN_USER=ncadmin -e NEXTCLOUD_ADMIN_PASSWORD=nc-admin-pass-123 \
+            -e NEXTCLOUD_TRUSTED_DOMAINS='127.0.0.1 localhost' nextcloud:stable
+          for i in $(seq 120); do
+            curl -fs http://127.0.0.1:8081/status.php | grep -q '"installed":true' && break
+            sleep 2
+          done
+          curl -fsS http://127.0.0.1:8081/status.php
       - name: Start Keycloak
         if: matrix.keycloak
         run: |
-          docker run -d --name keycloak -p 127.0.0.1:8180:8080 \
+          # On the runner's network, on 127.0.0.1:8180: Keycloak calls the server under test
+          # back (back-channel logout, company-signin.spec.ts) at 127.0.0.1:8080.
+          docker run -d --name keycloak --network host -e KC_HTTP_HOST=127.0.0.1 -e KC_HTTP_PORT=8180 \
             -e KC_BOOTSTRAP_ADMIN_USERNAME=admin -e KC_BOOTSTRAP_ADMIN_PASSWORD=admin \
             quay.io/keycloak/keycloak:26.4 start-dev
           # The service account the server's single sign-on uses (VAULTDRIVE_TEST_KEYCLOAK_*).
@@ -264,13 +270,15 @@ jobs:
       - name: Run ${{ matrix.specs }}
         env:
           SPECS: ${{ matrix.specs }}
+          # The shards with a "browser" run in Firefox, WebKit or Edge (playwright.config.ts).
+          E2E_BROWSER: ${{ matrix.browser }}
         # Word splitting on purpose: one argument per spec name.
         run: e2e/scripts/ci-run.sh $SPECS
       - name: Summary
         if: always()
         run: |
           {
-            echo "### e2e ${{ matrix.shard }}"
+            echo "### e2e ${{ matrix.shard }} (${{ matrix.browser || 'chromium' }})"
             echo
             echo "| Spec | Result | Tests |"
             echo "| --- | --- | --- |"
@@ -282,6 +290,9 @@ jobs:
               echo "</details>"
             done
           } >> "$GITHUB_STEP_SUMMARY"
+      - name: Nextcloud log
+        if: failure() && matrix.nextcloud
+        run: docker logs nc 2>&1 | tail -100
       - name: Keep the results
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

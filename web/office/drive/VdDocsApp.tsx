@@ -519,6 +519,7 @@ export const VdDocsApp = () => {
                             accept={OFFICE_UPLOAD_ACCEPT}
                             className="sr-only"
                             tabIndex={-1}
+                            aria-label={c('vd:Docs').t`Upload a file`}
                             onChange={onUpload}
                             data-testid="vd-docs-upload-input"
                         />

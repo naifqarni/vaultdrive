@@ -102,7 +102,7 @@ func (s *Server) sendSignupCode(c *ctx) (J, error) {
 	if s.limited(others) {
 		return nil, errf(http.StatusUnprocessableEntity, codeTooManyAttempts, "Too many codes sent. Please try again later")
 	}
-	s.failed("emailsend:" + addr)
+	s.failed("emailsend:"+addr, maxEmailCodeSends)
 	s.failedAll(others)
 	n, err := rand.Int(rand.Reader, big.NewInt(1000000))
 	if err != nil {
@@ -158,7 +158,7 @@ func (s *Server) checkEmailCode(addr, token string, spend bool) error {
 	}
 	if !hmac.Equal(e.hash, s.emailCodeHash(addr, code)) {
 		s.mu.Unlock()
-		s.failed(key)
+		s.failed(key, maxEmailCodeTries)
 		s.mu.Lock()
 		return wrong
 	}

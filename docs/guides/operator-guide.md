@@ -398,7 +398,8 @@ version.
 
 ### Deploying for paying customers
 
-Do everything above, plus take a full backup right before the deploy:
+Follow [runbook.md, section 4](../runbook.md#4-update--roll-back): a verified, pinned image,
+a backup right before the deploy, and the rollback that restores it into an empty database:
 
 ```sh
 docker compose exec vaultdrive vaultdrive backup -out /backups/before-<version>
@@ -406,39 +407,17 @@ docker compose exec vaultdrive vaultdrive backup -out /backups/before-<version>
 
 ## 8. Backups and restore
 
-All state is in the data volume:
+Follow [runbook.md](../runbook.md), sections 2 and 3: the server takes a daily snapshot into
+`/backups/set` by itself, we copy it off the machine with restic every day, and the audit
+signing key is kept apart (it is never in a backup). Keycloak holds the realms: back it up with
+`deploy/keycloak/backup.sh` (runbook 2.5), or a restored server has organizations whose realms
+are gone.
 
-- `drive.db`: SQLite, holding the locked keys, password verifiers and metadata;
-- `blocks/`: the encrypted file blocks.
+Never restore by emptying the data volume and copying a backup over it: that deletes the audit
+signing key and the server's audit witness, and a server with signed logs then refuses to
+start. Use `vaultdrive restore` as in the runbook.
 
-Nothing in it can be read without the users' keys. Still, keep backups as private as the
-server.
-
-```sh
-docker compose exec -T vaultdrive vaultdrive backup -out /backups/latest   # consistent, while running
-docker compose cp vaultdrive:/backups/latest /srv/backups/vaultdrive       # then move off the machine
-```
-
-- `vaultdrive backup` writes the database with `VACUUM INTO`, then copies only new blocks.
-  Run it daily from cron, and send the copy off the machine with restic, borg or rsync.
-- Blocks deleted on the server stay in a backup directory that is reused. Start a fresh
-  directory now and then.
-- Keycloak holds the realms. Back up its database too, such as `pg_dump` of the Keycloak
-  database. Without it, a restored server has organizations whose realms are gone.
-
-**Restore** (stops the server):
-
-```sh
-docker compose down
-docker run --rm -v vaultdrive_vaultdrive-data:/data -v "$PWD/<backup>:/backup:ro" \
-  alpine sh -c 'rm -rf /data/* && cp -a /backup/. /data/ && chown -R 65532:65532 /data'
-docker compose up -d
-```
-
-Details: [self-hosting.md, "Backups"](../self-hosting.md#backups).
-
-**In review (#240):** a backup and restore guide (`docs/backup-restore.md`) with
-`vaultdrive restore` and scheduled backups.
+Each restore drill is recorded in [backup-drill.md](../backup-drill.md).
 
 ## 9. Monitoring
 

@@ -1,0 +1,44 @@
+<!-- title: When a member leaves | summary: What happens to a leaver's files, shares, shared drives and links. | order: 120 -->
+<p>Files in FSS are end-to-end encrypted with each person's own keys. An administrator cannot open a member's files or move them to someone else. Plan the hand-over of work <strong>before</strong> someone leaves.</p>
+
+<h2 id="before">Before someone leaves</h2>
+<ol class="steps">
+<li>Ask them, or their manager, to move what the organization must keep into a shared drive, or to share it with the person taking over.</li>
+<li>Check the <a href="admin/reports-and-storage#reports">sharing report</a> for public links on their own files.</li>
+<li>If the files may be needed for an investigation, place a <a href="admin/retention-and-holds#holds">legal hold</a> first. A held member cannot be removed.</li>
+<li>Disable the member, or remove them.</li>
+</ol>
+<aside class="note">Recommended for government organizations: keep work that belongs to the organization in shared drives from the start, so it never depends on one person's account.</aside>
+
+<h2 id="what-happens">What happens</h2>
+<table>
+<thead><tr><th></th><th>What happens</th></tr></thead>
+<tbody>
+<tr><td>Sign-in</td><td>A member the organization created and you <strong>remove</strong> can no longer sign in. A member who joined with their own existing account keeps it, and so does one who leaves on their own.</td></tr>
+<tr><td>Their files</td><td>Kept. A removed member's files stay on the server, encrypted, until the server operator removes them. Someone who keeps their account takes their own files with it.</td></tr>
+<tr><td>Shared drives</td><td>Each shared drive they hold passes to the administrator who has been a member of it longest. If no other administrator is a member, removing or leaving is refused until you add one: "This user holds a shared drive that no other administrator is a member of. Add an administrator to the drive first."</td></tr>
+<tr><td>Shares and invitations</td><td>Their access to everything that stays with the organization (shared drives and colleagues' items) ends, and their pending invitations to those are withdrawn.</td></tr>
+<tr><td>Public links</td><td>Links they made on shared drives and on colleagues' items are removed; the owner can make new ones. Links on their own files are not.</td></tr>
+<tr><td>Calendars</td><td>They leave colleagues' shared calendars, and their pending calendar invitations are withdrawn.</td></tr>
+<tr><td>Legal hold</td><td>A held member can neither be removed nor leave.</td></tr>
+<tr><td>The owner</td><td>Cannot leave or be removed.</td></tr>
+</tbody>
+</table>
+<p>When a removed member's account is closed, their own files leave the organization with it. Public links on those files keep working, and the organization's public-link setting no longer applies to them. Before removing someone, ask them to delete links the organization does not want.</p>
+<aside class="warn">Disabling hands nothing of a member's own drive to anyone, and removal cannot give their files to someone else. What they did not share before leaving can only be opened by them.</aside>
+
+<h2 id="new-manager">Shares that need a new manager</h2>
+<p>In Drive, the <strong>Shared drives</strong> page lists, under <strong>Needs a new manager</strong>, shares nobody can manage any more: shared drives whose holder was suspended, disabled or removed, and folders and files shared by a removed member. Nobody can share these or change who has access until a new manager is chosen.</p>
+<figure data-shot="admin-shared-drives-needs-manager"><figcaption>Needs a new manager, on the Shared drives page.</figcaption></figure>
+<ol class="steps">
+<li>Choose a <strong>New manager</strong> from the people who already edit the share.</li>
+<li>Click <strong>Make manager</strong>, confirm, and enter your password.</li>
+</ol>
+<ul>
+<li>Owners and User Admins who hold the organization key can do this.</li>
+<li>Only editors who are active members of your organization can be chosen. Viewers, guests and people from linked organizations cannot.</li>
+<li>You can never make yourself the manager. Once the holder was removed, the first editor in line can take it over themselves.</li>
+<li>The new manager already had access; they gain the right to share it and to change who has access. Nobody else's access changes.</li>
+<li>Every hand-over is recorded in the audit log.</li>
+</ul>
+<p>If nobody else has access, the list says <strong>Nobody else in your organization has access</strong>. The server cannot give anyone access to encrypted files they never had.</p>
