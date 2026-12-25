@@ -19269,6 +19269,24 @@
 ]
 },
 "vd:Ledger": {
+"Add a recovery email": [
+"أضف بريدًا للاسترداد"
+],
+"Add an email address outside this server. It's where your username goes if you forget it, and messages about your account's recovery.": [
+"أضف عنوان بريد إلكتروني خارج هذا الخادم. إليه يُرسل اسم المستخدم إن نسيته، والرسائل المتعلقة باسترداد حسابك."
+],
+"Once it's verified, you can also let it reset a forgotten password, in Settings under Recovery.": [
+"بعد التحقق منه، يمكنك أيضًا السماح له بإعادة تعيين كلمة مرور منسية، من الإعدادات ضمن الاسترداد."
+],
+"A phone number can be verified and allowed to do the same.": [
+"ويمكن التحقق من رقم هاتف والسماح له بالأمر نفسه."
+],
+"Your recovery phrase, which you make after sign-up, is the way back that also keeps your files.": [
+"عبارة الاسترداد، التي تنشئها بعد التسجيل، هي طريق العودة الذي يحفظ ملفاتك أيضًا."
+],
+"Without a recovery email, a forgotten username or a change to your account's recovery reaches no one outside this server. Continue without one?": [
+"من دون بريد للاسترداد، لا يصل اسم مستخدم منسي ولا أي تغيير في استرداد حسابك إلى أحد خارج هذا الخادم. هل تريد المتابعة من دونه؟"
+],
 "Before asking for a new code, check the spam folder of this account's recovery email.": [
 "قبل طلب رمز جديد، تحقق من مجلد البريد غير المرغوب فيه في بريد الاسترداد لهذا الحساب."
 ],
