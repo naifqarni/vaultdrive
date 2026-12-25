@@ -326,11 +326,15 @@ func updateInviteCopies(q querier, e *calEvent) error {
 		if err != nil {
 			return err
 		}
-		if _, err := q.Exec(`UPDATE calendar_events SET uid=?, author=?, permissions=?, start_time=?, start_timezone=?, end_time=?,
+		err = withEventAlarms(q, cp.CalendarID, []string{cp.UID, meta.UID}, func() error {
+			_, err := q.Exec(`UPDATE calendar_events SET uid=?, author=?, permissions=?, start_time=?, start_timezone=?, end_time=?,
 			end_timezone=?, full_day=?, rrule=?, recurrence_id=?, exdates=?, series_end=?, shared_cards=?, attendees_cards=?,
 			modify_time=? WHERE id=?`,
-			meta.UID, e.Author, e.Permissions, meta.StartTime, meta.StartTimezone, meta.EndTime, meta.EndTimezone, meta.FullDay,
-			meta.RRule, meta.RecurrenceID, meta.Exdates, meta.SeriesEnd, e.SharedCards, e.AttendeesCards, now, cp.ID); err != nil {
+				meta.UID, e.Author, e.Permissions, meta.StartTime, meta.StartTimezone, meta.EndTime, meta.EndTimezone, meta.FullDay,
+				meta.RRule, meta.RecurrenceID, meta.Exdates, meta.SeriesEnd, e.SharedCards, e.AttendeesCards, now, cp.ID)
+			return err
+		})
+		if err != nil {
 			return err
 		}
 		if err := addCalendarModelEvent(q, cp.CalendarID, calModelEvent, cp.ID, calActionUpdate, ""); err != nil {
@@ -415,13 +419,17 @@ func (s *Server) inviteAttendee(c *ctx, q querier, e *calEvent, email, keyPacket
 		return err
 	}
 	id, now := store.NewID(), store.Now()
-	if _, err := q.Exec(`INSERT INTO calendar_events(id, calendar_id, shared_event_id, uid, author, permissions, is_organizer,
+	err = withEventAlarms(q, calID, []string{meta.UID}, func() error {
+		_, err := q.Exec(`INSERT INTO calendar_events(id, calendar_id, shared_event_id, uid, author, permissions, is_organizer,
 		is_proton_proton_invite, is_personal_single_edit, start_time, start_timezone, end_time, end_timezone, full_day, rrule,
 		recurrence_id, exdates, series_end, address_key_packet, address_id, shared_cards, attendees_cards, create_time, modify_time)
 		VALUES(?,?,?,?,?,?,0,1,0,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
-		id, calID, e.SharedEventID, meta.UID, e.Author, e.Permissions, meta.StartTime, meta.StartTimezone, meta.EndTime,
-		meta.EndTimezone, meta.FullDay, meta.RRule, meta.RecurrenceID, meta.Exdates, meta.SeriesEnd, keyPacket, addressID,
-		e.SharedCards, e.AttendeesCards, now, now); err != nil {
+			id, calID, e.SharedEventID, meta.UID, e.Author, e.Permissions, meta.StartTime, meta.StartTimezone, meta.EndTime,
+			meta.EndTimezone, meta.FullDay, meta.RRule, meta.RecurrenceID, meta.Exdates, meta.SeriesEnd, keyPacket, addressID,
+			e.SharedCards, e.AttendeesCards, now, now)
+		return err
+	})
+	if err != nil {
 		return err
 	}
 	return addCalendarModelEvent(q, calID, calModelEvent, id, calActionCreate, "")
@@ -486,6 +494,10 @@ func deleteInviteCopies(q querier, copies []*calEvent) error {
 				return err
 			}
 		}
+		t, err := trackEventAlarms(q, cp.CalendarID, cp.UID)
+		if err != nil {
+			return err
+		}
 		for _, d := range append(edits, cp) {
 			if _, err := q.Exec(`DELETE FROM calendar_events WHERE id=?`, d.ID); err != nil {
 				return err
@@ -496,6 +508,9 @@ func deleteInviteCopies(q querier, copies []*calEvent) error {
 			if err := addCalendarModelEvent(q, d.CalendarID, calModelEvent, d.ID, calActionDelete, ""); err != nil {
 				return err
 			}
+		}
+		if err := t.flush(q); err != nil {
+			return err
 		}
 	}
 	return nil
@@ -816,6 +831,10 @@ func (s *Server) attendeeDeleteSingleEdit(c *ctx) (J, error) {
 			return errNotFound
 		}
 		parent := series[0]
+		alarms, err := trackEventAlarms(tx, m.CalendarID, e.UID)
+		if err != nil {
+			return err
+		}
 		cards := req.CalendarEventContent
 		for _, cd := range storedCards(parent.CalendarCards) {
 			if cd.Type == calCardEncrypted || cd.Type == calCardEncSigned {
@@ -844,6 +863,9 @@ func (s *Server) attendeeDeleteSingleEdit(c *ctx) (J, error) {
 			return err
 		}
 		if err := addCalendarModelEvent(tx, m.CalendarID, calModelEvent, parent.ID, calActionUpdate, ""); err != nil {
+			return err
+		}
+		if err := alarms.flush(tx); err != nil {
 			return err
 		}
 		res, err = eventResult(tx, c.userID, m.CalendarID, parent.ID)
@@ -875,7 +897,14 @@ func (s *Server) updatePersonalEventPart(c *ctx) (J, error) {
 		}
 		// The caller's own part: the other members' stay as they were,
 		// and only the caller's apps hear of it.
+		alarms, err := trackMemberEventAlarms(tx, m.CalendarID, m.ID, e.UID)
+		if err != nil {
+			return err
+		}
 		if err := savePersonalPart(tx, m, e, setN, notif, setC, color); err != nil {
+			return err
+		}
+		if err := alarms.flush(tx); err != nil {
 			return err
 		}
 		if err := addCalendarModelEvent(tx, m.CalendarID, calModelEvent, e.ID, calActionUpdate, m.ID); err != nil {

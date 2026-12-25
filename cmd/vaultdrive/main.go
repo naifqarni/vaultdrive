@@ -211,6 +211,9 @@ func serve(args []string) error {
 	invitedUsers := fs.String("invited-users", envString("VAULTDRIVE_INVITED_USERS", "private"), "users an organization admin invites by email: \"private\", their keys stay their own and admins cannot read their files, or \"managed\", the organization gets a copy of their key (env VAULTDRIVE_INVITED_USERS)")
 	orgQuota := fs.Int64("org-quota-gb", envInt("VAULTDRIVE_ORG_QUOTA_GB", 10240), "storage in GiB an organization admin can share out among its users (env VAULTDRIVE_ORG_QUOTA_GB)")
 	recoveryDelay := fs.Duration("session-recovery-delay", envDuration("VAULTDRIVE_SESSION_RECOVERY_DELAY", 72*time.Hour), "wait before a signed-in session that started account recovery may set a new password (env VAULTDRIVE_SESSION_RECOVERY_DELAY)")
+	nextcloudURL := fs.String("nextcloud-url", envString("VAULTDRIVE_NEXTCLOUD_URL", ""), "the Nextcloud server people move their files from, pre-filled in the migration page, e.g. https://cloud.example.com (env VAULTDRIVE_NEXTCLOUD_URL; default: each person types theirs; see docs/nextcloud-migration.md)")
+	nextcloudUpstreams := fs.String("nextcloud-upstreams", envString("VAULTDRIVE_NEXTCLOUD_UPSTREAMS", ""), "comma-separated host=URL pairs: a Nextcloud host people type in, and where this server reaches it instead, e.g. cloud.example.com=http://nextcloud (env VAULTDRIVE_NEXTCLOUD_UPSTREAMS)")
+	nextcloudPrivate := fs.Bool("nextcloud-allow-private", envBool("VAULTDRIVE_NEXTCLOUD_ALLOW_PRIVATE", false), "let people move from a Nextcloud they type in at a private-network address (env VAULTDRIVE_NEXTCLOUD_ALLOW_PRIVATE)")
 	calendarPrivate := fs.Bool("calendar-fetch-private", envBool("VAULTDRIVE_CALENDAR_FETCH_PRIVATE", false), "let calendars subscribed by URL be fetched from a private-network address (env VAULTDRIVE_CALENDAR_FETCH_PRIVATE)")
 	oidcPrivate := fs.Bool("oidc-allow-private", envBool("VAULTDRIVE_OIDC_ALLOW_PRIVATE", false), "let organization admins set an identity provider at a private-network or local address; providers the operator sets may always be there (env VAULTDRIVE_OIDC_ALLOW_PRIVATE)")
 	logFormat := fs.String("log-format", envString("VAULTDRIVE_LOG_FORMAT", "text"), "log format, text or json (env VAULTDRIVE_LOG_FORMAT)")
@@ -235,6 +238,10 @@ func serve(args []string) error {
 	}
 	if *invitedUsers != "private" && *invitedUsers != server.InvitedUsersManaged {
 		return fmt.Errorf("-invited-users must be private or managed, not %q", *invitedUsers)
+	}
+	upstreams, err := parseUpstreams(*nextcloudUpstreams)
+	if err != nil {
+		return err
 	}
 	trusted, trustedHosts, err := parseProxies(*proxies)
 	if err != nil {
@@ -300,6 +307,11 @@ func serve(args []string) error {
 		InvitedUsers:            *invitedUsers,
 		Mailer:                  mailer,
 		BrandName:               envString("VAULTDRIVE_BRAND_NAME", ""),
+		NextcloudURL:            *nextcloudURL,
+		NextcloudAllowPrivate:   *nextcloudPrivate,
+		NextcloudUpstreams:      upstreams,
+		NextcloudDemoLogin:      envString("VAULTDRIVE_NEXTCLOUD_DEMO_LOGIN", ""),
+		NextcloudDemoPassword:   envString("VAULTDRIVE_NEXTCLOUD_DEMO_PASSWORD", ""),
 		OIDCAllowPrivate:        *oidcPrivate,
 		CalendarFetchPrivate:    *calendarPrivate,
 		AccessLog:               *accessLog,

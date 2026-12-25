@@ -63,6 +63,21 @@ func makeGuest(t *testing.T, st *store.Store, base *client, admin, name, email s
 	return guest, id
 }
 
+// A guest has no storage to move Nextcloud files into: Drive neither asks
+// at first sign-in nor offers the page.
+func TestGuestIsNotOfferedNextcloudMigration(t *testing.T) {
+	base, st, _ := newServerWith(t, server.Config{NextcloudURL: "http://127.0.0.1:9/cloud/"})
+	alice := newPerson(t, st, base, "alice", "alice@acme.test")
+	giveOrgKey(t, alice, "password alice", "Acme")
+	if m := alice.ok("GET", "/drive/v2/migration/nextcloud", nil)["Migration"].(J); m["Available"] != true || m["Prompt"] != true {
+		t.Fatalf("member: %v", m)
+	}
+	gina, _ := makeGuest(t, st, base, "alice", "gina", "gina@outside.test")
+	if m := gina.ok("GET", "/drive/v2/migration/nextcloud", nil)["Migration"].(J); m["Available"] != false || m["Prompt"] != false {
+		t.Fatalf("guest: %v", m)
+	}
+}
+
 // linkOrgs links the organizations of two administrators.
 func linkOrgs(a, b *client) string {
 	code := a.ok("POST", "/core/v4/organizations/links", nil)["LinkCode"].(string)

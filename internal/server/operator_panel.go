@@ -220,7 +220,7 @@ func (a *adminAPI) handle(mux *adminMux, pattern string, h adminHandler) {
 		if err != nil {
 			var ae *adminError
 			if !errors.As(err, &ae) {
-				a.s.log.Error("admin: internal error", "method", r.Method, "path", r.URL.Path, "err", err)
+				a.s.log.Error("admin: internal error", "method", r.Method, "path", redactPath(r.URL.Path), "err", err)
 				ae = &adminError{http.StatusInternalServerError, "Internal error"}
 			}
 			writeJSON(w, ae.status, J{"Error": ae.msg})

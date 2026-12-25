@@ -313,6 +313,7 @@ const hiddenSubsections = [
     'third-party', // video conferencing integrations (Proton Meet, Zoom)
     'pmme', // Identity and addresses: the short-domain address, a paid Proton Mail address
     'alias-promotion', // Identity and addresses: "Try Proton Pass" for email aliases
+    'sign-in-protection', // restricting sign-in to some addresses: PUT core/v4/settings/loginidentifierpolicy is refused
 ];
 patch('packages/components/containers/layout/helper.ts', 'settings pages the server lacks', [
     [
@@ -346,6 +347,19 @@ patch('packages/account/safetyReview/recoveryState/recoveryState.ts', 'email rec
 patch('packages/account-recovery/recovery/RecoveryScoreBanner/recoveryScoreCopy.ts', 'enable email recovery score item', [
     [/(\.t`Verify recovery email`;\s*\})\s*if \(!item\.data\.hasReset\) \{\s*return c\('Recovery score item'\)\.t`Enable email recovery`;\s*\}/, '$1'],
     ["c('Recovery score item').t`Email recovery enabled`", "c('Recovery score item').t`Recovery email verified`"],
+]);
+// Emergency access and data recovery contacts (delegated access, account/v1/access/*): handing
+// an account's keys to another person is not offered, and the server refuses those routes. Proton
+// hides everything derived from delegated access when these say no: the Recovery subpages, the
+// recovery score and safety review items, and the top banners.
+patch('packages/account/delegatedAccess/available.ts', 'emergency access and recovery contacts', [
+    ['export const getIsIncomingDelegatedAccessAvailable = (user: User) => {', 'export const getIsIncomingDelegatedAccessAvailable = (user: User) => {\n    if (true) {\n        return false;\n    }'],
+]);
+// The safety review's "Verify recovery email" card sends a code through POST core/v4/verify/email
+// and Proton's ownership check, which the server doesn't have. A recovery email is verified from
+// Recovery > Email instead (the link sent by POST core/v4/verify/send), so the card goes.
+patch('packages/account/safetyReview/recoveryState/recoveryState.ts', 'verify recovery email card in the safety review', [
+    [/(id: 'verifyRecoveryEmail',\s*recoveryItem: \{\s*\.\.\.recoveryItem,\s*)isAvailable: recoveryItem\.isAvailable && recoveryItem\.data\.hasValue,/, '$1isAvailable: false,'],
 ]);
 // 4a. Encryption and keys: a user key that can't be decrypted (after a password reset) is kept,
 //    so it can be reactivated later with a recovery phrase or file; the server has no route to
@@ -795,6 +809,201 @@ patch('applications/account/src/app/public-app/signup/signupActions/handleCreate
 patch('packages/components/containers/api/humanVerification/EmailMethodForm.tsx', 'sign-up code goes to the address on the form', [
     ['    const [email, setEmail] = useState(defaultEmail);', '    const signupEmail: string = (globalThis as any).vdSignupEmail || \'\';\n    const [email, setEmail] = useState(signupEmail || defaultEmail);'],
     ['                disableChange={loading}\n                autoFocus', '                disableChange={loading}\n                readOnly={!!signupEmail}\n                autoFocus={!signupEmail}'],
+]);
+
+// 8. Business-only: what is left of Proton's consumer products, plans and add-ons, for an
+//    organization's own server (companies and governments). Everything here is either a page or
+//    control for a product the server doesn't serve, a purchase, or Proton-consumer wording.
+//    New wording has its Arabic in web/locales/ar_SA.json.
+// 8a. Settings pages. Access control switches Mail, VPN, Pass, Lumo, Wallet and Meet on and off for
+//    members: the server serves none of those but Calendar, and stores the switches without
+//    enforcing them (internal/server/org_organizations.go), so the page would promise a control
+//    that does nothing. Mail's own pages (apps, composing, privacy, folders, filters, auto-reply,
+//    IMAP, export) go too; its Encryption and keys and Identity and addresses pages stay
+//    (web/scripts/account-settings.mjs). Mail's Domain names page is left to its own rule: it shares
+//    its path with the organization's.
+//    Parts of pages: the data-collection switches (the server keeps no telemetry, so they do
+//    nothing), the catch-all address (a Mail feature).
+//    Recovery pages: emergency access and data recovery contacts (the server answers both lists
+//    empty and has no route to add a contact, internal/server/web_bootstrap.go), and QR code sign-in
+//    (section 2: no app can scan the code).
+patch('packages/components/containers/layout/helper.ts', 'business-only settings pages', [
+    [
+        'const minimalHiddenSections = new Set(',
+        `const minimalHiddenSections = new Set(${JSON.stringify(['/access-control', '/get-the-apps', '/general', '/email-privacy', '/folders-labels', '/filters', '/auto-reply', '/imap-smtp', '/backup-export'])}.concat(`,
+    ],
+    [/(const minimalHiddenSections = new Set\(\[[^\]]*\]\.concat\(\[[^\]]*\])\)/, '$1))'],
+    [
+        'const minimalHiddenSubsections = new Set(',
+        `const minimalHiddenSubsections = new Set(${JSON.stringify(['data-collection', 'catch-all', 'emergency-access', 'recovery-contacts', 'pgp-settings'])}.concat(`,
+    ],
+    [/(const minimalHiddenSubsections = new Set\(\[[^\]]*\]\.concat\(\[[^\]]*\])\)/, '$1))'],
+    [
+        'export const getIsSubrouteAvailable = (subroute: SubrouteConfig) => {',
+        `const minimalHiddenSubroutes = new Set(${JSON.stringify(['emergency-contacts', 'recovery-contacts', 'qr-code'])});\n\nexport const getIsSubrouteAvailable = (subroute: SubrouteConfig) => {\n    if (minimalHiddenSubroutes.has(subroute.id)) {\n        return false;\n    }`,
+    ],
+]);
+// 8b. Mail's two kept pages live under the Mail app's settings: their sidebar said "Mail" with an
+//    "Inbox" button. They read "Addresses and keys", and the button and logo go back to Drive. The
+//    Mail-only signature editor and "Sent with Proton Mail" footer leave Identity and addresses;
+//    the display name stays (it is what shared items show as the sender).
+patch('packages/settings/src/containers/mail/routes.tsx', 'Mail settings group title', [
+    ['header: MAIL_APP_NAME,', "header: c('Title').t`Addresses and keys`,"],
+]);
+patch('packages/settings/src/AccountSidebar.tsx', 'back button from Mail settings goes to Drive', [
+    ["[APPS.PROTONMAIL]: c('Navigation').t`Inbox`,", "[APPS.PROTONMAIL]: c('Navigation').t`Drive`,"],
+    ["[APPS.PROTONMAIL]: c('Navigation').t`Back to inbox`,", "[APPS.PROTONMAIL]: c('Navigation').t`Back to files`,"],
+    ['                                toApp={app}\n', '                                toApp={app === APPS.PROTONMAIL ? APPS.PROTONDRIVE : app}\n'],
+]);
+patch('applications/account/src/app/private-app/MainContainer.tsx', 'settings logo from Mail settings is Drive\'s', [
+    ['const toApp = isLocal ? APPS.PROTONACCOUNT : app;', 'const toApp = isLocal ? APPS.PROTONACCOUNT : app === APPS.PROTONMAIL ? APPS.PROTONDRIVE : app;'],
+    ['return <Logo appName={app} />;', 'return <Logo appName={app === APPS.PROTONMAIL ? APPS.PROTONDRIVE : app} />;'],
+]);
+patch('packages/mail-settings/addresses/IdentitySection.tsx', 'Proton Mail footer', [
+    ['{showPMSignatureSection && <PMSignatureSection />}', '{/* minimal: no Mail footer */}'],
+]);
+patch('packages/mail-settings/addresses/EditAddressesSection.tsx', 'Mail signature editor', [
+    ['            <DashboardCardDivider />\n\n            <div className="flex flex-column flex-nowrap gap-3">\n                <div className="flex flex-column gap-1">', '            <div className="flex flex-column flex-nowrap gap-3 mt-4">\n                <div className="hidden">'],
+    ['<div ref={editorWrapperRef} tabIndex={-1}>', '<div ref={editorWrapperRef} tabIndex={-1} className="hidden">'],
+]);
+// 8c. Organization admin. Proton's B2B add-ons (the writing assistant and Lumo seats) leave the
+//    add, invite and edit user dialogs; "Get more licenses" opened Proton's checkout (seats come from
+//    the server's operator); the upgrade diamond in the settings sidebar (on Activity monitor) goes.
+//    Proton's consumer names for the organization pages give way to plain ones.
+for (const file of ['SubUserCreateModal.tsx', 'SubUserEditModal.tsx', 'UserInviteOrEditModal.tsx']) {
+    patch(`packages/settings/src/containers/members/${file}`, 'writing assistant and Lumo seats', [
+        ['{allowAIAssistantConfiguration && (', '{false && allowAIAssistantConfiguration && ('],
+        ['{allowLumoConfiguration && (', '{false && allowLumoConfiguration && ('],
+    ]);
+}
+hide('packages/settings/src/containers/members/UsersAndAddressesSection/UserAndAddressesSectionIntro.tsx', 'Get more licenses', 'const MoreLicenseButton = () => {');
+patch('packages/settings/src/containers/SidebarListWrapper.tsx', 'upgrade badges in the settings sidebar', [
+    ['upgradeRequired={section.upgradeRequired}', 'upgradeRequired={false}'],
+]);
+patch('packages/settings/src/containers/organization/routes.ts', 'organization page names', [
+    [": c('Title').t`Multi-user support`;", ": c('Title').t`Organization profile`;"],
+    ["c('Title').t`Activate multi-user support`", "c('Title').t`Set up your organization`"],
+    ['c(\'Title\').t`${BRAND_NAME} Account password rules`', "c('Title').t`Password rules`"],
+]);
+patch('packages/organization/OrganizationPasswordSection.tsx', 'organization key is not about email', [
+    [
+        "c('Info')\n                                .t`Your organization's emails are protected with end-to-end encryption using the organization key. This fingerprint can be used to verify that all administrators in your account have the same key.`",
+        "c('Info')\n                                .t`The organization key lets administrators manage the keys of the users whose accounts the organization manages. This fingerprint can be used to verify that all administrators in your organization have the same key.`",
+    ],
+    ["c('Info').t`Multi-user support not enabled.`", "c('Info').t`The organization is not set up yet.`"],
+]);
+// 8d. Recovery. The recovery files were named after Proton (proton-recovery-phrase.pdf,
+//    proton_recovery.asc), and the recovery copy promised to keep "emails" and "passwords" (Mail and
+//    Pass) where this server keeps files, contacts and calendars.
+patch('packages/shared/lib/constants.ts', 'recovery file names', [
+    ["export const RECOVERY_KIT_FILE_NAME = 'proton-recovery-phrase.pdf';", "export const RECOVERY_KIT_FILE_NAME = 'recovery-phrase.pdf';"],
+    ['export const RECOVERY_FILE_FILE_NAME = `proton_recovery${KEY_FILE_EXTENSION}`;', 'export const RECOVERY_FILE_FILE_NAME = `recovery-file${KEY_FILE_EXTENSION}`;'],
+]);
+for (const file of [
+    'packages/safety-review/components/actions/recoveryFile/DownloadRecoveryFile.tsx',
+    'packages/safety-review/components/actions/deviceRecovery/EnableDeviceRecovery.tsx',
+    'packages/settings/src/containers/account/recovery/recoverySubpages/RecoveryFileSubpage.tsx',
+    'packages/settings/src/containers/account/recovery/recoverySubpages/DeviceBasedRecoverySubpage.tsx',
+]) {
+    patch(file, 'recovery copy without emails and passwords', [
+        ['emails, contacts, files, passwords, and any other encrypted data', 'files, contacts, calendars, and any other encrypted data'],
+    ]);
+}
+patch('packages/account-recovery/recovery/RecoveryScoreBanner/recoveryScoreState.ts', 'recovery score copy without emails and passwords', [
+    ['your emails, files, and passwords', 'your files, contacts, and calendars'],
+]);
+// 8e. Drive: the top bar's Upgrade button and Proton's business-plan pill; startup dialogs other
+//    than the welcome (trial ended, cancellation reminder, custom logo upsell, satisfaction survey,
+//    offers); the upgrade links when storage is full; and the Computers page's download buttons,
+//    which fetched Proton's desktop apps from proton.me (they cannot sign in to this server).
+patch('applications/drive/src/app/legacy/components/layout/header/DriveHeaderPrivate.tsx', 'Upgrade and business plan buttons', [
+    ['upsellButton={offerNavbarItem ?? suggestBusinessButton ?? <TopNavbarUpsell app={APPS.PROTONDRIVE} />}', 'upsellButton={null}'],
+]);
+patch('applications/drive/src/app/legacy/components/modals/DriveStartupModals.tsx', 'startup dialogs other than the welcome', [
+    [/return \[\s*trialEndedModal,\s*welcomeModal,[^\]]*\];/, 'return [welcomeModal];'],
+]);
+patch('packages/components/containers/topBanners/StorageTopBanner/StorageUpgradeCta.tsx', 'upgrade link when storage is full', [
+    ['return canUpdateBilling ? (', 'return false && canUpdateBilling ? ('],
+]);
+patch('applications/drive/src/app/sections/transferManager/connectedComponents/TransferManagerBanner.tsx', 'add storage when storage is full', [
+    ["description: c('Info').t`Upgrade to get more storage space`,", "description: c('Info').t`Free up space, or ask your administrator for more.`,"],
+    [/button: \(\s*<Button\s+className="flex-shrink-0"[\s\S]*?\{c\('Action'\)\.t`Add storage`\}\s*<\/Button>\s*\),/, 'button: null,'],
+]);
+patch('applications/drive/src/app/legacy/components/sections/Devices/EmptyDevices.tsx', 'desktop app downloads', [
+    ['const { isLoading, downloads } = useDesktopDownloads();', "const { isLoading, downloads }: Pick<ReturnType<typeof useDesktopDownloads>, 'isLoading' | 'downloads'> = { isLoading: true, downloads: [] };"],
+    ["c('Info').t`Want to sync files faster?`", "c('Info').t`No computers yet`"],
+    ["c('Info').t`Get the desktop app to sync files from your computer.`", "c('Info').t`Computers that sync their folders appear here.`"],
+]);
+// 8f. Shared-link pages: no "Sign up" (or "Get secure storage for $X") for visitors, and no
+//    "Free 5GB encrypted storage" promise in the sign-in dialog behind "Save for later".
+hide('applications/drive/src/app/sections/publicPage/CreateAccountButton.tsx', 'sign up on shared-link pages', 'export const CreateAccountButton = ({ isMobile = false }: CreateAccountButtonProps) => {');
+patch('applications/drive/src/app/legacy/components/modals/SignupFlowModal/SignupFlowModal.tsx', 'free storage promise', [
+    [/<span className="flex items-center gap-1">\s*<IcGift className="color-primary" \/>\s*\{c\('Info'\)\.t`Free 5GB encrypted storage to get started`\}\s*<\/span>/, ''],
+]);
+
+// 8g. Second sweep.
+//    Shared links: "Scan & Download" ran Proton's malware scan, which the server answers "safe"
+//    without scanning; the plain Download stays.
+patch('applications/drive/src/app/sections/publicPage/actions/actionsItemsChecker.ts', 'scan and download (no scanner)', [
+    ['canScanMalware: !scanDisabled,', 'canScanMalware: false,'],
+]);
+patch('applications/drive/src/app/sections/publicPage/DownloadDropdown.tsx', 'scan and download (no scanner)', [
+    ['<div className="relative">\n                        <DropdownMenuButton\n                            className="flex items-center gap-2 pr-11"', '<div className="relative hidden">\n                        <DropdownMenuButton\n                            className="flex items-center gap-2 pr-11"'],
+]);
+//    Calendar: email reminders need Proton's mail servers; the server sends none.
+for (const file of [
+    'packages/calendar-settings/notifications/inputs/NotificationInput.tsx',
+    'packages/calendar-settings/notifications/inputs/NotificationInputInDrawer.tsx',
+]) {
+    patch(file, 'email reminders (never sent)', [[/\n\s*\{ text: emailTypeText, value: EMAIL \},/, '']]);
+}
+//    Safety review and recovery: no recovery or emergency contacts and no QR sign-in (8a).
+patch('packages/account/safetyReview/recoveryState/recoveryState.ts', 'recovery contacts, emergency access and QR sign-in in the safety review', [
+    ['const isEmergencyAccessAvailable = outgoingDelegatedAccess.isAvailable;', 'const isEmergencyAccessAvailable = false;'],
+    ['const isRecoveryContactsAvailable = outgoingDelegatedAccess.isAvailable;', 'const isRecoveryContactsAvailable = false;'],
+    [/id: 'qrCodeSignIn',\s*isAvailable: true,/, "id: 'qrCodeSignIn',\n                isAvailable: false,"],
+]);
+//    Admin roles: the roles tab stays (it lists a member's roles), without its upgrade text.
+patch('packages/account/organizationKey/actions.ts', 'admin roles upgrade text', [
+    ['return getUpgradeForAdminRolesText();', 'return undefined;'],
+]);
+patch('packages/settings/src/containers/members/UserRemoveModal.tsx', 'no Proton Free plan', [
+    ["c('familyOffer_2023:Info')\n        .t`After leaving your plan, this user will be moved to a ${BRAND_NAME} Free plan.`", "c('Info').t`They keep their own account but lose access to the organization and its shared files.`"],
+]);
+for (const file of ['packages/settings/src/containers/keys/AddressKeysSection.tsx', 'packages/settings/src/containers/mail/routes.tsx']) {
+    patch(file, 'address keys are not only for email', [["c('Title').t`Email encryption keys`", "c('Title').t`Address encryption keys`"]]);
+}
+//    Drive and quick settings.
+patch('applications/drive/src/app/photos/PhotosWithAlbums/EmptyPhotos.tsx', 'phone app promotion', [
+    ["c('Info').t`Get the app to backup photos from your phone or upload them here.`", "c('Info').t`Upload photos and videos here.`"],
+]);
+hide('packages/components/components/drawer/views/quickSettings/QuickSettingsStorageLimitBanner.tsx', 'storage upgrade banner', 'const QuickSettingsStorageLimitBanner = () => {');
+//    Sign-in help: there is no Proton support team; the administrator resets accounts.
+patch('applications/account/src/app/public-app/sign-in/steps/password-account/screens/lost-two-factor/screens/NoMethodsScreen.tsx', 'no Proton support', [
+    ["c('Info')\n                        .t`Contact our Customer Support team to disable two-factor authentication for your account, or recover your account another way.`", "c('Info').t`Ask your server administrator to turn off two-factor authentication for your account, or recover your account another way.`"],
+    [/<ButtonLike\s+size="large"\s+fullWidth\s+color="norm"\s+as=\{Href\}\s+href=\{getSupportContactURL\([^)]*\)\}[\s\S]*?<\/ButtonLike>/, ''],
+]);
+patch('applications/account/src/app/public-app/unauthed-forgot-password/steps/authenticated-recovery/AccountLost.tsx', 'administrator resets the password', [
+    ['.t`Unfortunately there is no recovery method available for this account.`', ".t`Unfortunately there is no recovery method available for this account. If your organization manages your account, ask its administrator to reset your password.`"],
+]);
+patch('packages/settings/src/containers/account/UsernameSection.tsx', 'profile seen by the organization', [
+    ["c('Info').t`Your profile and changes to it will be visible to other ${BRAND_NAME} users.`", "c('Info').t`Your profile and changes to it will be visible to other people in your organization.`"],
+]);
+//    Account settings: Upgrade button, offer banner, startup offers and onboarding.
+patch('applications/account/src/app/private-app/MainContainer.tsx', 'upgrade button and offers', [
+    ['upsellButton={offerNavbarItem ?? <TopNavbarUpsell offerProps={{ ignoreOnboarding: true }} app={app} />}', 'upsellButton={null}'],
+    ['            <OfferTopBanner />\n', ''],
+]);
+patch('applications/account/src/app/private-app/AccountStartupModals.tsx', 'startup offers and Proton onboarding', [
+    ['return [trialEndedModal, b2bOnboardingModal, lightLabellingFeatureModal, scimGroupsOnboardingModal, offerModal];', 'return [];'],
+]);
+//    The organization set-up card: no "multi-user support" or "custom domain" email wording.
+patch('packages/organization/SetupOrganizationSection.tsx', 'plain set-up wording', [
+    ["buttonCTA: c('Action').t`Enable multi-user support`,", "buttonCTA: c('Action').t`Set up organization`,"],
+    ['.t`Create and manage sub-accounts and assign them email addresses on your custom domain.`', '.t`Add the people of your organization, give them storage, and manage their accounts.`'],
+]);
+patch('packages/settings/src/containers/organization/routes.ts', 'search keyword for set-up', [
+    ["c('Action').t`Enable multi-user support`", "c('Action').t`Set up organization`"],
 ]);
 
 console.log(`minimal: ${applied} patches applied, ${warnings} warnings`);

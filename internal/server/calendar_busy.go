@@ -95,6 +95,10 @@ type busyEvent struct {
 	Notifications sql.NullString
 }
 
+// busyEventCols are the columns scanBusyEvents reads.
+const busyEventCols = `id, uid, start_time, end_time, start_timezone, end_timezone, full_day,
+		COALESCE(rrule,''), recurrence_id, exdates, notifications`
+
 // calendarEventsInWindow returns the events of a calendar that may have an
 // occurrence starting in [lo, hi): those starting before hi whose series
 // (series_end, NULL for one that repeats forever; end_time for a single
@@ -102,8 +106,7 @@ type busyEvent struct {
 // in the window (so that the series' occurrence is dropped even when the
 // edit moved it elsewhere).
 func calendarEventsInWindow(ctx context.Context, q ctxQuerier, calendarID string, lo, hi int64) ([]busyEvent, error) {
-	rows, err := q.QueryContext(ctx, `SELECT id, uid, start_time, end_time, start_timezone, end_timezone, full_day,
-		COALESCE(rrule,''), recurrence_id, exdates, notifications FROM calendar_events
+	rows, err := q.QueryContext(ctx, `SELECT `+busyEventCols+` FROM calendar_events
 		WHERE calendar_id=?1 AND (
 			(start_time < ?3 AND COALESCE(series_end, CASE WHEN COALESCE(rrule,'')='' THEN end_time END, ?2) >= ?2)
 			OR (recurrence_id IS NOT NULL AND recurrence_id >= ?2 AND recurrence_id < ?3))
@@ -111,6 +114,11 @@ func calendarEventsInWindow(ctx context.Context, q ctxQuerier, calendarID string
 	if err != nil {
 		return nil, err
 	}
+	return scanBusyEvents(rows)
+}
+
+// scanBusyEvents reads rows of busyEventCols and closes them.
+func scanBusyEvents(rows *sql.Rows) ([]busyEvent, error) {
 	defer rows.Close()
 	var out []busyEvent
 	for rows.Next() {
@@ -314,6 +322,65 @@ func alarmViewerTZ(q querier, userID, requested string) (string, error) {
 	return tz, nil
 }
 
+// memberAlarm is one computed device reminder of an event.
+type memberAlarm struct {
+	EventID string
+	calrecur.Alarm
+}
+
+// alarmDefaults returns a member's default device reminders, by full day:
+// their CalendarSettings, or the defaults when they have no row.
+func alarmDefaults(q querier, memberID string) (map[bool][]string, error) {
+	partDay, fullDay := calDefaultPartDayNotifications, calDefaultFullDayNotifications
+	err := q.QueryRow(`SELECT default_part_day_notifications, default_full_day_notifications
+		FROM calendar_settings WHERE member_id=?`, memberID).Scan(&partDay, &fullDay)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return nil, err
+	}
+	return map[bool][]string{false: deviceTriggers(partDay), true: deviceTriggers(fullDay)}, nil
+}
+
+// computeAlarms returns the device reminders firing in [start, end) of
+// events (of one calendar; a UID's single edits replace occurrences of its
+// series), sorted by fire time. own holds the member's reminders by event
+// ID where they set some; an event without either uses defaults.
+func computeAlarms(events []busyEvent, own map[string]sql.NullString, defaults map[bool][]string, start, end int64, tz string) []memberAlarm {
+	evs := make([]calrecur.Event, len(events))
+	for i, e := range events {
+		evs[i] = e.Event
+	}
+	var all []memberAlarm
+	for i, ev := range calrecur.ApplyOverrides(evs) {
+		n := events[i].Notifications
+		if p, ok := own[events[i].ID]; ok {
+			n = p
+		}
+		triggers := defaults[ev.FullDay]
+		if n.Valid && n.String != "" && n.String != "null" {
+			triggers = deviceTriggers(n.String)
+		}
+		if len(triggers) == 0 {
+			continue
+		}
+		for _, a := range calrecur.AlarmTimes(ev, triggers, start, end, tz) {
+			all = append(all, memberAlarm{events[i].ID, a})
+		}
+	}
+	slices.SortFunc(all, func(a, b memberAlarm) int {
+		return cmp.Or(cmp.Compare(a.Fire, b.Fire), cmp.Compare(a.EventID, b.EventID),
+			cmp.Compare(a.Start, b.Start), cmp.Compare(a.Trigger, b.Trigger))
+	})
+	return all
+}
+
+// alarmJSON is an alarm as the client reads it (CalendarAlarm).
+func alarmJSON(calendarID, memberID, eventID string, fire int64, trigger string) J {
+	return J{
+		"ID": alarmID(memberID, eventID, fire, trigger), "CalendarID": calendarID, "Occurrence": fire,
+		"Trigger": trigger, "Action": notificationDevice, "EventID": eventID, "MemberID": memberID,
+	}
+}
+
 // calendarAlarms answers GET /calendar/v1/{calendarID}/alarms
 // (queryCalendarAlarms): the member's device reminders firing in
 // [Start, End), by fire time, at most PageSize of them. The client pages by
@@ -337,13 +404,10 @@ func (s *Server) calendarAlarms(c *ctx) (J, error) {
 	if err != nil {
 		return nil, err
 	}
-	partDay, fullDay := "[]", "[]"
-	err = c.db().QueryRowContext(c.Context(), `SELECT default_part_day_notifications, default_full_day_notifications
-		FROM calendar_settings WHERE member_id=?`, m.ID).Scan(&partDay, &fullDay)
-	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+	defaults, err := alarmDefaults(c.db(), m.ID)
+	if err != nil {
 		return nil, err
 	}
-	defaults := map[bool][]string{false: deviceTriggers(partDay), true: deviceTriggers(fullDay)}
 	tz, err := alarmViewerTZ(c.db(), c.userID, v.Get("Timezone"))
 	if err != nil {
 		return nil, err
@@ -352,48 +416,23 @@ func (s *Server) calendarAlarms(c *ctx) (J, error) {
 	if err != nil {
 		return nil, err
 	}
-	evs := make([]calrecur.Event, len(events))
 	ids := make([]string, len(events))
 	for i, e := range events {
-		evs[i], ids[i] = e.Event, e.ID
+		ids[i] = e.ID
 	}
 	// The caller's own reminders, where they set some (calendar_personal.go).
 	parts, err := personalParts(c.db(), c.userID, ids)
 	if err != nil {
 		return nil, err
 	}
-	for i := range events {
-		if p, ok := parts[events[i].ID]; ok {
-			events[i].Notifications = p.Notifications
-		}
+	own := make(map[string]sql.NullString, len(parts))
+	for id, p := range parts {
+		own[id] = p.Notifications
 	}
-	type found struct {
-		eventID string
-		a       calrecur.Alarm
-	}
-	var all []found
-	for i, ev := range calrecur.ApplyOverrides(evs) {
-		triggers := defaults[ev.FullDay]
-		if n := events[i].Notifications; n.Valid && n.String != "" && n.String != "null" {
-			triggers = deviceTriggers(n.String)
-		}
-		if len(triggers) == 0 {
-			continue
-		}
-		for _, a := range calrecur.AlarmTimes(ev, triggers, start, end, tz) {
-			all = append(all, found{events[i].ID, a})
-		}
-	}
-	slices.SortFunc(all, func(a, b found) int {
-		return cmp.Or(cmp.Compare(a.a.Fire, b.a.Fire), cmp.Compare(a.eventID, b.eventID),
-			cmp.Compare(a.a.Start, b.a.Start), cmp.Compare(a.a.Trigger, b.a.Trigger))
-	})
+	all := computeAlarms(events, own, defaults, start, end, tz)
 	out := make([]J, 0, min(len(all), int(pageSize)))
-	for _, f := range all[:min(len(all), int(pageSize))] {
-		out = append(out, J{
-			"ID": alarmID(m.ID, f.eventID, f.a.Fire, f.a.Trigger), "CalendarID": m.CalendarID, "Occurrence": f.a.Fire,
-			"Trigger": f.a.Trigger, "Action": notificationDevice, "EventID": f.eventID, "MemberID": m.ID,
-		})
+	for _, a := range all[:min(len(all), int(pageSize))] {
+		out = append(out, alarmJSON(m.CalendarID, m.ID, a.EventID, a.Fire, a.Trigger))
 	}
 	return J{"Alarms": out}, nil
 }
