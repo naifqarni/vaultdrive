@@ -1,0 +1,21 @@
+{
+  "taken": "2026-12-25T16:23:49.678Z",
+  "shots": [
+    "staff-app-switcher-en.png",
+    "staff-drive-sidebar-en.png",
+    "staff-share-dialog-en.png",
+    "staff-team-group-en.png",
+    "staff-activity-en.png",
+    "staff-docs-home-en.png",
+    "staff-calendar-event-en.png",
+    "admin-overview-en.png",
+    "admin-users-list-en.png",
+    "admin-edit-user-roles-en.png",
+    "admin-activity-monitor-en.png",
+    "admin-sso-page-en.png",
+    "admin-outside-sharing-en.png",
+    "admin-watermark-en.png",
+    "admin-shared-drives-needs-manager-en.png"
+  ],
+  "failures": []
+}
