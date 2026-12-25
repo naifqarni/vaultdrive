@@ -537,7 +537,7 @@ export const VdNextcloudMigrationSidebarItem = ({
         window.addEventListener(STATE_EVENT, onChange);
         return () => window.removeEventListener(STATE_EVENT, onChange);
     }, [getState]);
-    return show ? render(c('vd:Migration').t`Move from old drive`) : null;
+    return show ? render(c('vd:Migration').t`Move from old cloud`) : null;
 };
 
 export const VdNextcloudMigrationIcon = IcArrowsSwitch;
@@ -584,7 +584,7 @@ const emptyProgress = (): Progress => ({
 });
 
 const MigrationView = () => {
-    useAppTitle(c('vd:Migration').t`Move from old drive`);
+    useAppTitle(c('vd:Migration').t`Move from old cloud`);
     const { api, getState, putState } = useMigrationApi();
     const authentication = useAuthentication();
     const [user] = useUser();
@@ -1420,7 +1420,7 @@ const MAX_LINK_LIFETIME = 90 * 24 * 60 * 60 * 1000 - 60 * 60 * 1000;
 
     return (
         <>
-            <ToolbarRow titleArea={<span className="text-strong pl-1">{c('vd:Migration').t`Move from old drive`}</span>} toolbar={null} />
+            <ToolbarRow titleArea={<span className="text-strong pl-1">{c('vd:Migration').t`Move from old cloud`}</span>} toolbar={null} />
             <div className="flex-1 overflow-auto px-4 pb-4" data-testid="nextcloud-migration">
                 <MigrationStyle />
                 <div style={{ maxWidth: '54rem' }}>
