@@ -286,6 +286,15 @@ func (a *access) perms(q querier, linkID string) (int, error) {
 	if err != nil {
 		return 0, err
 	}
+	// The path from the link up to the volume root. A shared folder grants
+	// nothing while it, or a folder above it, is in the trash: trashing a
+	// folder puts everything below it in the trash too, and Proton hides
+	// trashed shares from members until they are restored.
+	type step struct {
+		id      string
+		trashed bool
+	}
+	var path []step
 	for cur, depth := linkID, 0; cur != "" && depth < 1000; depth++ {
 		var parent sql.NullString
 		var state int
@@ -296,12 +305,14 @@ func (a *access) perms(q querier, linkID string) (int, error) {
 		if err != nil {
 			return 0, err
 		}
-		// A shared folder the owner has trashed grants nothing until it is
-		// restored, as Proton hides trashed shares from members.
-		if state != stateTrashed {
-			perms |= a.roots[cur]
-		}
+		path = append(path, step{cur, state == stateTrashed})
 		cur = parent.String
+	}
+	for i := len(path) - 1; i >= 0; i-- {
+		if path[i].trashed {
+			break
+		}
+		perms |= a.roots[path[i].id]
 	}
 	return perms, nil
 }

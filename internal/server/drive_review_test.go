@@ -35,3 +35,23 @@ func TestLegacyDeleteChildrenKeepsOwnerTrash(t *testing.T) {
 	res = alice.ok("POST", "/drive/shares/"+shareID+"/folders/"+shared+"/delete_multiple", J{"LinkIDs": []string{f}})
 	assertAllOK(t, "owner delete", res)
 }
+// Trashing a folder above a shared folder puts the shared folder in the
+// trash with it: members lose access until it is restored, as when the
+// shared folder itself is trashed (security review item 13).
+func TestTrashedAncestorHidesShareFromMembers(t *testing.T) {
+	alice, bob := twoUsers(t)
+	v, root := alice.bootstrap()
+	bob.bootstrap()
+	outer := alice.folder(v, root, "outer")
+	shared := alice.folder(v, outer, "shared")
+	alice.smallFile(v, shared, "inside")
+	alice.shareWith(v, shared, bob, "bob@example.test", 4)
+	children := "/drive/v2/volumes/" + v + "/folders/" + shared + "/children"
+	bob.ok("GET", children, nil)
+	alice.ok("POST", "/drive/v2/volumes/"+v+"/trash_multiple", J{"LinkIDs": []string{outer}})
+	if status, res := bob.call("GET", children, nil); status != 422 {
+		t.Fatalf("member listed a share inside a trashed folder: %d %v", status, res)
+	}
+	alice.ok("PUT", "/drive/v2/volumes/"+v+"/trash/restore_multiple", J{"LinkIDs": []string{outer}})
+	bob.ok("GET", children, nil)
+}
