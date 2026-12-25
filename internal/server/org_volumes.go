@@ -295,7 +295,7 @@ func (s *Server) listOrgVolumes(c *ctx) (J, error) {
 		return nil, err
 	}
 	rows, err := c.db().Query(`SELECT v.share_id, v.id, v.name, CASE WHEN v.user_id=? THEN v.created ELSE m.created END,
-			sh.link_id, v.user_id
+			sh.link_id, v.user_id, COALESCE(m.permissions, 0)
 		FROM volumes v JOIN shares sh ON sh.id=v.share_id LEFT JOIN members m ON m.share_id=v.share_id AND m.user_id=?
 		WHERE v.org_id=? AND v.state=1 AND (v.user_id=? OR m.id IS NOT NULL) ORDER BY v.created, v.id`,
 		c.userID, c.userID, org.id, c.userID)
@@ -305,14 +305,17 @@ func (s *Server) listOrgVolumes(c *ctx) (J, error) {
 	defer rows.Close()
 	for rows.Next() {
 		var shareID, volumeID, name, rootLink, holder string
-		var created int64
-		if err := rows.Scan(&shareID, &volumeID, &name, &created, &rootLink, &holder); err != nil {
+		var created, perms int64
+		if err := rows.Scan(&shareID, &volumeID, &name, &created, &rootLink, &holder, &perms); err != nil {
 			return nil, err
 		}
 		// LinkID is the drive's root folder, which is what a client opens;
-		// Holder tells it whether to offer sharing the drive itself.
+		// Holder tells it whether to offer renaming, deleting and the drive's
+		// deleted files, Manager whether to offer sharing the drive itself:
+		// the holder, and a member who manages its access, such as one who
+		// took it over from a holder who left (org_share_succession.go).
 		out = append(out, J{"ShareID": shareID, "VolumeID": volumeID, "LinkID": rootLink, "Name": name, "CreateTime": created,
-			"Holder": holder == c.userID})
+			"Holder": holder == c.userID, "Manager": holder == c.userID || perms&permAdmin == permAdmin})
 	}
 	return J{"Volumes": out}, rows.Err()
 }
@@ -568,6 +571,45 @@ func removeLeaverPublicLinks(tx *sql.Tx, orgID, userID, actor string) error {
 			return err
 		}
 		if err := addEvent(tx, r.volumeID, evUpdateMeta, l); err != nil {
+			return err
+		}
+		if err := shareActivity(tx, r.shareID, activity{Action: actPublicLinkStop, Actor: actor}); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// removeClosedAccountPublicLinks removes the public links on the own volumes
+// of an account its organization closed (deleteMember). Nobody can sign in
+// to the account any more, so nobody could turn such a link off: it would go
+// on handing the organization's files to whoever got it, outside the
+// organization's public-link setting, until the operator deleted the
+// account. The files and the shares with colleagues stay, for succession
+// (org_share_succession.go); a manager who takes a share over can make a new
+// link. A member who keeps their account when removed keeps their links.
+func removeClosedAccountPublicLinks(tx *sql.Tx, userID, actor string) error {
+	type row struct{ id, shareID string }
+	rows, err := tx.Query(`SELECT u.id, u.share_id FROM share_urls u JOIN shares s ON s.id=u.share_id JOIN volumes v ON v.id=s.volume_id
+		WHERE v.user_id=? AND v.org_id='' ORDER BY u.created, u.id`, userID)
+	if err != nil {
+		return err
+	}
+	var gone []row
+	for rows.Next() {
+		var r row
+		if err := rows.Scan(&r.id, &r.shareID); err != nil {
+			rows.Close()
+			return err
+		}
+		gone = append(gone, r)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	for _, r := range gone {
+		if err := removeShareURL(tx, r.shareID, r.id); err != nil {
 			return err
 		}
 		if err := shareActivity(tx, r.shareID, activity{Action: actPublicLinkStop, Actor: actor}); err != nil {

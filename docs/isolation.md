@@ -71,7 +71,9 @@ These gaps were found by a review of every route and closed:
    and other members' files) are removed too, so whoever they gave a link to
    loses it with them; neither the sharing policy nor the item's owner keeps
    such a link, and the owner can make a new one. Links on the leaver's own
-   files go with those files. Each removal is in the share's activity, under
+   files go with those files, unless the organization closed the account it
+   made for them: then nobody could turn them off, so they are removed too
+   (`removeClosedAccountPublicLinks`). Each removal is in the share's activity, under
    the person who left or the administrator who removed them.
 2. **An invitation reveals nothing about other organizations.** Inviting an
    address answers the same way whether the address is unknown, belongs to

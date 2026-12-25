@@ -110,6 +110,11 @@ scenario() {
         users="alice bob carol"; org=1
         server_args+=(-domain example.test)
         spec_env+=(E2E_SHARE_MEMBER=bob) ;;
+    offboarding)
+        # The leaver (bob) invites carol to a Calendar event: addresses on the server's domain.
+        users="alice bob carol"; org=1
+        server_args+=(-domain example.test)
+        spec_env+=(E2E_SHARE_MEMBER=bob E2E_SHARE_OTHER=carol) ;;
     upload-speed)
         spec_env+=(E2E_UPLOAD_BENCH=1) ;;
     esac

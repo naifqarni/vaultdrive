@@ -53,7 +53,7 @@ go_shards() {
 		watermark | mail_* | activity_mail | public_email | org_links_mail) add_shards watermark-mail ;;
 		files | drive | linkbatch | gc | retention | bookmarks | diskspace_* | storage_tiers | scope | limits | fieldlimits | mirror_sync) add_shards files ;;
 		admin* | operator* | sso* | oidc | org_sso | org_realm*) add_shards operator ;;
-		org_* | organizations | member* | invitation* | guests | scim | domain_claims | external | plan) add_shards organizations ;;
+		org_* | organizations | member* | invitation* | guests | scim | domain_claims | external | plan) add_shards organizations offboarding ;;
 		realtime_access | core_events | throttle | limiter | ratelimit) add_shards concurrency ;;
 		esac ;;
 	esac
@@ -122,7 +122,7 @@ while IFS= read -r f; do
 	web/account-settings/* | web/pqc/*) add_shards account ;;
 	web/org-overview/* | web/org-setup/* | web/outside-sharing/*) add_shards organizations ;;
 	web/org-sso/*) add_shards operator organizations ;;
-	web/shared-drives/*) add_shards sharing ;;
+	web/shared-drives/*) add_shards sharing offboarding ;;
 	web/watermark/* | web/link-email-codes/* | sdk/watermark/*) add_shards watermark-mail ;;
 	web/audit/*) ;; # the npm audit gate, run by the Node tests and security.yml
 	web/* | sdk/* | e2e/packages/*) add_shards all ;;

@@ -1507,6 +1507,10 @@ func (s *Server) deleteMember(c *ctx) (J, error) {
 			}
 		} else if r.userID.Valid {
 			uid := r.userID.String
+			// Nobody could turn the closed account's links off any more.
+			if err := removeClosedAccountPublicLinks(tx, uid, c.userID); err != nil {
+				return err
+			}
 			for _, q := range []string{
 				`DELETE FROM sessions WHERE user_id=?`,
 				`DELETE FROM org_address_keys WHERE key_id IN (SELECT k.id FROM address_keys k JOIN addresses a ON a.id=k.address_id WHERE a.user_id=?)`,

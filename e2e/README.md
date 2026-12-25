@@ -330,6 +330,19 @@ two-factor authentication with an authenticator app (the test computes the codes
 log; and the admin's recovery phrase, checked by the app against the server. It writes
 `results/org-admin.md` (failing calls and console errors per step).
 
+`tests/offboarding.spec.ts` is an employee leaving, the way a Google Workspace or Microsoft 365
+administrator offboards someone: the leaver (bob, made an administrator) holds a shared drive with
+a colleague, has shared a folder of his own drive with her, has a public link and a calendar
+invitation to her, and is signed in on two browsers (Drive, and Calendar through the Account app).
+The admin disables him in the Account app ("Disable user"): both browsers are signed out at their
+next request and his sign-in is refused. The colleague keeps working in the drive; the admin hands
+it to her ("Needs a new manager"), and she adds people to it from its Share button. The admin
+removes him: his seat is freed, the drive passes to the admin with every file, his shared folder is
+handed to the colleague, his public link stops, and the calendar invitation stays. The Activity
+monitor names each step and who took it, and his address added again is a new account that sees
+none of it. Needs the Account and Calendar apps and the server on `-domain example.test`
+(`scripts/ci-run.sh offboarding`).
+
 `tests/org-onboarding.spec.ts` follows a new organization from the operator's panel to a user
 working in a shared drive, with nothing set up beforehand: the operator creates the organization
 (admin port), its first administrator opens the emailed link and chooses a password, enables

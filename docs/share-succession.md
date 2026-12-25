@@ -69,6 +69,10 @@ longest.
   holder was removed. A suspension or disablement may be lifted, so until
   then only an administrator decides to act.
 
+Closing an account also removes the public links on its own files
+(`removeClosedAccountPublicLinks`, `org_volumes.go`): nobody can sign in to
+it to turn them off. The heir of a share can make a new one.
+
 Succession sets the heir's permissions to 22 (manage). The heir was already
 an editor, so what they gain is managing access. The holder keeps the
 volume, and no other member's access changes.
@@ -127,7 +131,11 @@ would only tell administrators who that person shared with. A shared drive
 with no candidate is still listed, so administrators know it is stuck.
 
 The Shared drives page lists these shares for administrators under "Needs
-a new manager", with a choice of candidate and a confirmation.
+a new manager", with a choice of candidate and a confirmation. A drive's
+new manager gets its Share button there (`Manager` in
+`GET /drive/organization/volumes`), to add and remove people; renaming and
+deleting the drive stay with its holder. The whole journey, through the web
+apps, is `e2e/tests/offboarding.spec.ts`.
 
 ## Data
 

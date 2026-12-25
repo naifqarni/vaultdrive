@@ -4,6 +4,7 @@
   { "shard": "photos-office", "specs": "photos office docs-home office-coedit office-isolation" },
   { "shard": "sharing", "specs": "sharing contacts-teams shared-drives" },
   { "shard": "concurrency", "specs": "concurrency" },
+  { "shard": "offboarding", "specs": "offboarding" },
   { "shard": "organizations", "specs": "multi-user+org-admin org-onboarding outside-sharing guests-orgs" },
   { "shard": "watermark-mail", "specs": "watermark link-email-codes" },
   { "shard": "apps", "specs": "arabic calendar docs-flows app-switcher" },
