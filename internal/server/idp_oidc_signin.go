@@ -383,7 +383,7 @@ func (c *ctx) requestOrigin() string {
 	if c.s.cfg.PublicURL == "" && !c.s.requestHostAllowed(c.r) {
 		return scheme + "://" + c.s.fallbackHost(c.r)
 	}
-	return scheme + "://" + c.r.Host
+	return scheme + "://" + c.s.linkHost(c.r)
 }
 
 // ssoBrowserCookie holds a random value that ties a sign-in to the browser

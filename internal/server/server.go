@@ -14,6 +14,7 @@ import (
 	"net"
 	"net/http"
 	"net/netip"
+	"net/url"
 	"path/filepath"
 	"runtime/debug"
 	"strings"
@@ -720,9 +721,41 @@ func (c *ctx) serverBaseURL() string {
 		scheme = p
 	}
 	if c.s.requestHostAllowed(c.r) {
-		return scheme + "://" + c.r.Host
+		return scheme + "://" + c.s.linkHost(c.r)
 	}
 	return scheme + "://" + c.s.fallbackHost(c.r)
+}
+
+// linkHost is the request's host as links name it: its name, and its port
+// only when that is one the server is reached at (the listener's, or the
+// port of the public URL or of the configured domain). The Host header is
+// the client's: an allowed name with a port of the client's choosing
+// (account.example.com:1) would otherwise go into mailed links.
+func (s *Server) linkHost(r *http.Request) string {
+	name := hostName(r.Host)
+	if strings.Contains(name, ":") && !strings.HasPrefix(name, "[") {
+		name = "[" + name + "]"
+	}
+	_, port, err := net.SplitHostPort(r.Host)
+	if err != nil || port == "" {
+		return name
+	}
+	ok := false
+	if a, isAddr := r.Context().Value(http.LocalAddrContextKey).(net.Addr); isAddr && a != nil {
+		if _, p, err := net.SplitHostPort(a.String()); err == nil && p == port {
+			ok = true
+		}
+	}
+	if u, err := url.Parse(s.cfg.PublicURL); err == nil && s.cfg.PublicURL != "" && u.Port() == port {
+		ok = true
+	}
+	if _, p, err := net.SplitHostPort(s.cfg.Domain); err == nil && p == port {
+		ok = true
+	}
+	if !ok {
+		return name
+	}
+	return net.JoinHostPort(strings.Trim(name, "[]"), port)
 }
 
 // requestHostAllowed reports whether, with no public URL set, the request's
