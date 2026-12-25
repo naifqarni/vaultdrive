@@ -116,4 +116,19 @@ patch(
     'band'
 );
 
+// 4. Users table: each member's storage in its own unit, "111 KB / 100 GB", not "0.00 GB / 100.00 GB"
+// (Proton's humanSize with no fixed unit, whole numbers kept whole), on one line in every language.
+const features = 'packages/settings/src/containers/members/MemberFeatures.tsx';
+patch(
+    features,
+    `                    <span className="flex-1 pl-1" data-testid="users-and-addresses-table:storage">
+                        {humanSize({ bytes: UsedSpace, unit: 'GB' })} / {humanSize({ bytes: MaxSpace, unit: 'GB' })}
+                    </span>`,
+    `                    <span className="flex-1 pl-1 text-nowrap" data-testid="users-and-addresses-table:storage">
+                        {humanSize({ bytes: UsedSpace, fraction: 0, unitOptions: { max: 'TB' } })} /{' '}
+                        {humanSize({ bytes: MaxSpace, fraction: 0, unitOptions: { max: 'TB' } })}
+                    </span>`,
+    'member storage size'
+);
+
 console.log(`admin-look: ${applied} changes, ${skipped} skipped`);

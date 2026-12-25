@@ -58,7 +58,7 @@ const Card = ({ title, text, children }: { title: string; text: ReactNode; child
             <h3 className="text-center text-bold mb-2">{title}</h3>
             <p className="text-center mt-0 color-weak">{text}</p>
             {children}
-            <p className="flex flex-nowrap items-center justify-center gap-2 text-sm color-hint mt-8 mb-0">
+            <p className="flex flex-nowrap items-center justify-center gap-2 text-sm color-weak mt-8 mb-0">
                 <IcLock className="shrink-0" />
                 <span>{c('vd:LinkEmailCodes').t`Files stay end-to-end encrypted. The code only proves who you are.`}</span>
             </p>
