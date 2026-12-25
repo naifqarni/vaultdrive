@@ -1038,8 +1038,8 @@ patch('packages/settings/src/containers/members/multipleUserCreation/csv.ts', 'b
 //    every language's index.html): no Mail, no "Free", no privacy-campaign line.
 {
     const signIn = "c('Metadata title')\n        .t`Sign in to ${BRAND_NAME} to reach your organization's encrypted files, calendar and contacts.`";
-    const signUpTitle = "c('Metadata title').t`Create a ${BRAND_NAME} account`";
-    const signUp = "c('Metadata title').t`Create a ${BRAND_NAME} account with an invitation from your organization.`";
+    const signUpTitle = "c('Metadata title').t`Create your ${BRAND_NAME} account`";
+    const signUp = "c('Metadata title').t`Create your ${BRAND_NAME} account with an invitation from your organization.`";
     const pages = 'applications/account/src/pages';
     patch(`${pages}/login.ts`, 'sign-in page description', [
         [/c\('Metadata title'\)\s*\.t`Sign in to your \$\{BRAND_NAME\} Account to access all encrypted[^`]*`/, signIn],
@@ -1057,8 +1057,12 @@ patch('packages/settings/src/containers/members/multipleUserCreation/csv.ts', 'b
         ]);
     }
     patch(`${pages}/refer-a-friend.ts`, 'referral page title and description', [
+        // The page spells the brand out instead of importing it.
+        ["const BRAND_NAME = 'Proton';", `const BRAND_NAME = ${JSON.stringify(process.env.BRAND_NAME || 'FSS')};`],
         ["c('Metadata title').t`Join ${BRAND_NAME} and get ${refereeRewardAmount} in credits`", signUpTitle],
         [/c\('Metadata title'\)\s*\.t`Experience true online privacy[^`]*`/, signUp],
+        // Its preview picture is Proton's referral offer; the default one (the brand glyph) is used.
+        [/\n\s*ogImage: `\$\{url\}assets\/refer-a-friend-og-image\.jpg`,/, ''],
     ]);
     for (const page of ['born-private.activate', 'born-private.recovery']) {
         patch(`${pages}/${page}.ts`, "child-account page title and description", [
@@ -1066,6 +1070,14 @@ patch('packages/settings/src/containers/members/multipleUserCreation/csv.ts', 'b
             [/c\('Metadata title'\)\s*\.t`(Activate|Recover)[^`]*reserved for your child[^`]*`/, signIn],
         ]);
     }
+}
+
+//    Link previews: no "@ProtonMail" Twitter account, and the picture's alt text is plain.
+for (const file of ['account/src/public.ejs', 'account/src/private.ejs', 'drive/src/app.ejs', 'drive/src/urls.ejs', 'calendar/src/app.ejs']) {
+    patch(`applications/${file}`, 'link preview Twitter account and alt text', [
+        [/\n[ \t]*<meta name="twitter:site" content="@ProtonMail">/g, ''],
+        [/content="The shiny /g, 'content="'],
+    ]);
 }
 
 console.log(`minimal: ${applied} patches applied, ${warnings} warnings`);
