@@ -220,6 +220,21 @@ for (const [icon, mode] of [
     );
 }
 
+// The button shows the same element object on every render, so React kept the English one it drew
+// before the language loaded; a fresh copy each render picks up the translation.
+patch(
+    'applications/account/src/app/public-app/theme/ThemeToggleDropdown.tsx',
+    '{publicThemeModeConfig[mode].icon}',
+    '{cloneElement(publicThemeModeConfig[mode].icon as ReactElement)}',
+    'theme button icon re-rendered'
+);
+patch(
+    'applications/account/src/app/public-app/theme/ThemeToggleDropdown.tsx',
+    "import { useCallback, useRef, useState } from 'react';",
+    "import { type ReactElement, cloneElement, useCallback, useRef, useState } from 'react';",
+    'theme button icon re-rendered (import)'
+);
+
 // The Settings button pointed aria-controls at the settings panel while the panel is not in the
 // page (an ARIA reference to nothing): only while it is open.
 patch(
