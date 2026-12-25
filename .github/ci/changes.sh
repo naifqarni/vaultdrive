@@ -53,6 +53,7 @@ go_shards() {
 		watermark | mail_* | activity_mail | public_email | org_links_mail) add_shards watermark-mail ;;
 		files | drive | linkbatch | gc | retention | bookmarks | diskspace_* | storage_tiers | scope | limits | fieldlimits | mirror_sync) add_shards files ;;
 		admin* | operator* | sso* | oidc | org_sso | org_realm*) add_shards operator ;;
+		idp_*) add_shards operator organizations ;; # single sign-on, realms, SCIM
 		org_* | organizations | member* | invitation* | guests | scim | domain_claims | external | plan) add_shards organizations ;;
 		nextcloud) add_shards nextcloud ;;
 		realtime_access | core_events | throttle | limiter | ratelimit) add_shards concurrency ;;

@@ -184,6 +184,28 @@ eval "$(scripts/keycloak-setup.sh)"
 scripts/ci-run.sh operator-console
 ```
 
+`tests/company-signin.spec.ts` is single sign-on through a customer's own identity provider, in
+the real Account, Drive and Calendar apps and a real Keycloak (realms made per run, deleted at the
+end): the operator creates the organization and sets its email domain; its administrator, invited
+by mail, sets up the organization's key, copies the redirect URI from the Single sign-on page into
+Keycloak, enters the issuer, client and secret there and turns sign-in on. A staff member types
+their company address on the normal sign-in page, signs in on Keycloak's page, chooses a backup
+password, and uploads and downloads a file; on a fresh browser they sign in again with the backup
+password and the file decrypts; Calendar and Docs open from that session through the app
+switcher. A callback with a made-up state, an error from the provider, a code from another
+organization's realm and a code from another sign-in are refused with "Sign-in failed" and no
+session. Disabled and signed out in Keycloak, the staff member's open session ends (back-channel
+logout) and Keycloak refuses their next sign-in. Keycloak has to reach the server for the
+back-channel logout, so locally run it on the host network (or from its release tarball,
+`bin/kc.sh start-dev --http-host 127.0.0.1 --http-port 8180`):
+
+```sh
+docker run -d --network host -e KC_HTTP_HOST=127.0.0.1 -e KC_HTTP_PORT=8180 \
+    -e KC_BOOTSTRAP_ADMIN_USERNAME=admin -e KC_BOOTSTRAP_ADMIN_PASSWORD=admin quay.io/keycloak/keycloak:26.4 start-dev
+eval "$(scripts/keycloak-setup.sh)"
+scripts/ci-run.sh company-signin
+```
+
 `tests/calendar-feeds.spec.ts` is Calendar to and from outside the server, with one user: A
 creates an event, makes a full-view and a limited-view public link in the calendar's settings
 ("Share with anyone"), reads each link's ICS feed (the event's title in the full one, "Busy" in
