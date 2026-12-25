@@ -308,8 +308,8 @@ type Server struct {
 	retentionRan time.Time
 	// sweepRan is when the collector's last full sweep started (gc.go).
 	sweepRan time.Time
-	fails        map[string]*failCount
-	buckets      map[string]*bucket
+	fails    map[string]*failCount
+	buckets  map[string]*bucket
 	// twoFAFails counts wrong second factors per session.
 	twoFAFails map[string]*failCount
 	// usedChallenges holds WebAuthn challenges that were already answered,
