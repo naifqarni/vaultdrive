@@ -160,13 +160,29 @@ func TestRecoveryPhrase(t *testing.T) {
 		t.Fatal(res)
 	}
 
-	// Reactivation (at sign-up) needs only the locked scope.
+	// Reactivation with only the locked scope is for a phrase not set yet
+	// (sign-up) or outdated: a working phrase is replaced only with the
+	// password, so a stolen session cannot swap in its own.
 	n.ok("PUT", "/core/v4/users/unlock", n.proofWith("new horse"))
-	setPhrase2(t, n, "new horse")
+	if st, body := n.call("PUT", "/core/v4/settings/mnemonic/reactivate", J{}); st != 403 || body["Code"] != 9101.0 {
+		t.Fatalf("reactivate over a set phrase with the locked scope: %d %v", st, body)
+	}
 
 	n.ok("POST", "/core/v4/settings/mnemonic/disable", n.proofWith("new horse"))
 	if s := n.ok("GET", "/core/v4/users", nil)["User"].(J)["MnemonicStatus"]; s != 0.0 {
 		t.Fatalf("status after disable: %v", s)
+	}
+	// Nor can it turn a switched-off phrase back on.
+	if st, body := n.call("PUT", "/core/v4/settings/mnemonic/reactivate", J{}); st != 403 || body["Code"] != 9101.0 {
+		t.Fatalf("reactivate a disabled phrase with the locked scope: %d %v", st, body)
+	}
+
+	// A new account (phrase not set yet) reactivates with the locked scope.
+	fresh, _ := newAlice(t)
+	fresh.ok("PUT", "/core/v4/users/unlock", fresh.proofWith("correct horse"))
+	setPhrase2(t, fresh, "correct horse")
+	if s := fresh.ok("GET", "/core/v4/users", nil)["User"].(J)["MnemonicStatus"]; s != 3.0 {
+		t.Fatalf("status after reactivating a new account's phrase: %v", s)
 	}
 	anon.refused("GET", "/core/v4/users/reset?Username=alice", nil, 422, 2029)
 }

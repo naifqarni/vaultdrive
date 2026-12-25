@@ -370,6 +370,21 @@ func (s *Server) setMnemonic(reactivate bool) handler {
 		if err := c.body(&req); err != nil {
 			return nil, err
 		}
+		// The locked scope below is for a phrase that is not set yet (sign-up)
+		// or outdated, as Proton's apps call reactivate only then. Replacing a
+		// phrase that works, or turning on one that was switched off, needs
+		// the password and second factor, as PUT core/v4/settings/mnemonic
+		// does: otherwise a stolen session could swap in its own phrase and
+		// then reset the password with it.
+		if reactivate && req.SRPSession == "" {
+			status, err := s.mnemonicStatus(c.userID)
+			if err != nil {
+				return nil, err
+			}
+			if status != mnemonicEnabled && status != mnemonicOutdated {
+				return nil, errNeedPassword()
+			}
+		}
 		if !validKeySalt(req.MnemonicSalt) {
 			return nil, errf(http.StatusUnprocessableEntity, codeInvalidValue, "Invalid key salt")
 		}
