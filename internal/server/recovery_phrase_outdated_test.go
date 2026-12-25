@@ -143,3 +143,51 @@ func relockArmored(t *testing.T, k *pgp3.Key, pass []byte) string {
 	}
 	return arm
 }
+
+// With a second factor, the locked scope plus the factor given at sign-in
+// (what reactivate accepts) sets a phrase only while none is set or it is
+// outdated: a working or switched-off phrase is replaced only with the
+// password and a fresh second factor, so a session taken over right after
+// sign-in cannot swap in its own phrase and reset the password with it.
+func TestRecoveryPhraseReactivateNeedsUnsetOrOutdated(t *testing.T) {
+	c, st := newAlice(t)
+	step := totpStep()
+	secret := c.ok("GET", "/core/v4/settings/2fa/totp/secret", nil)["Secret"].(string)
+	c.ok("POST", "/core/v4/settings/2fa/totp", merge(c.proof("correct horse"), J{"TOTPConfirmation": totpAt(t, secret, step)}))
+	signIn := func(code int64) *client {
+		l := c.as("", "")
+		if st, res := l.login("alice", "correct horse"); st != 200 {
+			t.Fatalf("login: %v", res)
+		}
+		l.ok("POST", "/auth/v4/2fa", J{"TwoFactorCode": totpAt(t, secret, code)})
+		// The locked scope: the password, no second factor.
+		l.ok("PUT", "/core/v4/users/unlock", l.proofWith("correct horse"))
+		return l
+	}
+
+	// Not set yet: the locked scope and the sign-in factor are enough.
+	l := signIn(step + 1)
+	setPhrase2(t, l, "correct horse")
+	status := func() any { return l.ok("GET", "/core/v4/users", nil)["User"].(J)["MnemonicStatus"] }
+	if s := status(); s != 3.0 {
+		t.Fatalf("status: %v", s)
+	}
+	// Set: refused without the password.
+	l.refused("PUT", "/core/v4/settings/mnemonic/reactivate", phraseBody(t, l, "correct horse"), 403, 9101)
+
+	// Switched off (straight in the database: the disable route wants a
+	// fresh code, and the window has none left): refused too.
+	if _, err := st.DB.Exec(`UPDATE mnemonics SET status=0`); err != nil {
+		t.Fatal(err)
+	}
+	l.refused("PUT", "/core/v4/settings/mnemonic/reactivate", phraseBody(t, l, "correct horse"), 403, 9101)
+
+	// Outdated (a key added since): the locked scope is enough again.
+	if _, err := st.DB.Exec(`UPDATE mnemonics SET status=2`); err != nil {
+		t.Fatal(err)
+	}
+	setPhrase2(t, l, "correct horse")
+	if s := status(); s != 3.0 {
+		t.Fatalf("status after replacing an outdated phrase: %v", s)
+	}
+}

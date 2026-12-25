@@ -327,6 +327,12 @@ func markMnemonicOutdated(tx *sql.Tx, userID string) error {
 	return err
 }
 
+// lockedReactivate reports whether a phrase in this state may be set with
+// the locked scope (setMnemonic): one not set yet or outdated.
+func lockedReactivate(status int) bool {
+	return status == mnemonicEnabled || status == mnemonicOutdated
+}
+
 // checkAllUserKeys checks that keys names every user key exactly once.
 func checkAllUserKeys(tx *sql.Tx, userID string, keys []userKeyInput) error {
 	var n int
@@ -376,14 +382,13 @@ func (s *Server) setMnemonic(reactivate bool) handler {
 		// the password and second factor, as PUT core/v4/settings/mnemonic
 		// does: otherwise a stolen session could swap in its own phrase and
 		// then reset the password with it.
+		locked := false
 		if reactivate && req.SRPSession == "" {
 			status, err := s.mnemonicStatus(c.userID)
 			if err != nil {
 				return nil, err
 			}
-			if status != mnemonicEnabled && status != mnemonicOutdated {
-				return nil, errNeedPassword()
-			}
+			locked = lockedReactivate(status)
 		}
 		if !validKeySalt(req.MnemonicSalt) {
 			return nil, errf(http.StatusUnprocessableEntity, codeInvalidValue, "Invalid key salt")
@@ -398,7 +403,7 @@ func (s *Server) setMnemonic(reactivate bool) handler {
 			}
 		}
 		proof := ""
-		if reactivate && req.SRPSession == "" {
+		if locked {
 			// The locked scope is enough for an account without a second
 			// factor (the sign-up flow). With one, the phrase would be a
 			// way past it: signing in with the phrase asks for no second
@@ -412,6 +417,16 @@ func (s *Server) setMnemonic(reactivate bool) handler {
 			return nil, err
 		}
 		err = s.st.TxContext(c.Context(), func(tx *sql.Tx) error {
+			if locked {
+				// The phrase must still be unset or outdated when it is written.
+				status := mnemonicEnabled
+				if err := tx.QueryRow(`SELECT status FROM mnemonics WHERE user_id=?`, c.userID).Scan(&status); err != nil && !errors.Is(err, sql.ErrNoRows) {
+					return err
+				}
+				if !lockedReactivate(status) {
+					return errNeedPassword()
+				}
+			}
 			if err := checkAllUserKeys(tx, c.userID, req.MnemonicUserKeys); err != nil {
 				return err
 			}

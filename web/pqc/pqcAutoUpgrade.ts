@@ -31,9 +31,13 @@ let current: Promise<void> | undefined;
  * Settles once a running upgrade has ended, at once when none runs. A recovery phrase made while
  * the upgrade runs would miss the new user key, and the server marks such a phrase outdated
  * (internal/server/keys_pqc.go), so the Account app waits for this before making one
- * (web/scripts/pqc-default.mjs).
+ * (web/scripts/pqc-default.mjs). It waits 30 seconds at most: a phrase made after that, without the
+ * new key, is marked outdated by the server and the app offers a new one.
  */
-export const waitForPqcUpgrade = (): Promise<void> => (current ? current.catch(() => undefined) : Promise.resolve());
+export const waitForPqcUpgrade = (): Promise<void> =>
+    current
+        ? Promise.race([current.catch(() => undefined), new Promise<void>((resolve) => setTimeout(resolve, 30_000))])
+        : Promise.resolve();
 
 export const autoUpgradePqc = (): ThunkAction<Promise<void>, any, ProtonThunkArguments, UnknownAction> => {
     return async (dispatch, _, extra) => {
