@@ -116,6 +116,12 @@ patch('packages/recovery-kit/generatePDFKit.ts', 'the page, the fonts and the fi
     [/const exportedTemplate = \{[\s\S]*?\n\};\n/, () => `const exportedTemplate = ${JSON.stringify(template, null, 4)};\n`],
 ]);
 
+// The small picture of the page beside "Download PDF" (Proton's had its logo).
+copyFileSync(join(kit, 'thumbnail.svg'), join(root, 'packages/account/recovery/recoveryKit/vd-recovery-kit-pdf.svg'));
+patch('packages/account/recovery/recoveryKit/RecoveryKitAction.tsx', 'the picture of the page', [
+    ["import recoveryKitPdf from '@proton/styles/assets/img/illustrations/recovery-kit-pdf.svg';", "import recoveryKitPdf from './vd-recovery-kit-pdf.svg';"],
+]);
+
 // The date in the corner: an ISO date, which needs no translation (the page says "Created" in
 // both languages) and has no Arabic letters for pdfme to draw unshaped.
 patch('packages/account/recovery/recoveryKit/generateRecoveryKitBlob.ts', 'ISO date', [

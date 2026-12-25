@@ -950,6 +950,8 @@ patch('applications/drive/src/app/sections/publicPage/actions/actionsItemsChecke
 patch('applications/drive/src/app/sections/publicPage/DownloadDropdown.tsx', 'scan and download (no scanner)', [
     ['<div className="relative">\n                        <DropdownMenuButton\n                            className="flex items-center gap-2 pr-11"', '<div className="relative hidden">\n                        <DropdownMenuButton\n                            className="flex items-center gap-2 pr-11"'],
 ]);
+//    The recovery overview's "QR code sign-in" row (QR sign-in is hidden above: no app can scan it).
+hide('packages/account-recovery/recovery/navItems/RecoveryQrCode.tsx', 'QR code sign-in row', 'const RecoveryQrCode = ({ to }: Props) => {');
 //    Calendar: email reminders need Proton's mail servers; the server sends none.
 for (const file of [
     'packages/calendar-settings/notifications/inputs/NotificationInput.tsx',

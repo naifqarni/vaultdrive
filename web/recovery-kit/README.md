@@ -14,6 +14,7 @@ advice for an organization's server.
   TTF with fontTools. `fonts-web/`: the WOFF2 files the page is printed with, as published
   (Plex Sans and `@ibm/plex-sans-arabic` 1.1.0). All are under the SIL Open Font License,
   `fonts/LICENSE.txt` (IBM's own), which the build copies next to the fonts it serves.
+- `thumbnail.svg`: the page in small, shown beside "Download PDF" in the app.
 - `web/scripts/recovery-kit.mjs` puts the page and fonts into Proton's `packages/recovery-kit`
   and sets where the fields go. Its coordinates and the `field:` comments in `template.html`
   must agree.

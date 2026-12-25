@@ -17579,9 +17579,6 @@
 "${ seatsUsed } of ${ seatsMax }": [
 "${ seatsUsed } من ${ seatsMax }"
 ],
-"${ usedSpace } of ${ maxSpace }": [
-"${ usedSpace } من ${ maxSpace }"
-],
 "Account recovery": [
 "استرداد الحساب"
 ],
@@ -19353,6 +19350,11 @@
 ],
 "Your recovery phrase is out of date.": [
 "عبارة الاسترداد قديمة."
+]
+},
+"vd:OrgOverview storage": {
+"${ usedSpace } of ${ maxSpace }": [
+"${ usedSpace } من ${ maxSpace }"
 ]
 }
 },
