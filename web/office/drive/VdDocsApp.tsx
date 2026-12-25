@@ -364,6 +364,56 @@ export const VdDocsApp = () => {
 
     const sidebar = (
         <>
+            <div className="vd-docs-new-wrap" ref={newMenuRef}>
+                <button
+                    type="button"
+                    className="vd-frame-new"
+                    aria-haspopup="menu"
+                    aria-expanded={newOpen}
+                    onClick={() => setNewOpen((v) => !v)}
+                    disabled={!!busy}
+                    data-testid="vd-docs-new"
+                >
+                    <IcPlus alt="" />
+                    {c('vd:Docs').t`New`}
+                </button>
+                {newOpen && (
+                    <ul className="vd-docs-new-menu unstyled m-0" role="menu">
+                        {KINDS.map((kind) => {
+                            const Icon = ICONS[kind];
+                            return (
+                                <li key={kind} role="none">
+                                    <button
+                                        type="button"
+                                        role="menuitem"
+                                        onClick={() => {
+                                            setNewOpen(false);
+                                            create(kind);
+                                        }}
+                                        data-testid={`vd-docs-menu-new-${kind}`}
+                                    >
+                                        <Icon size={5} alt="" />
+                                        {newLabel(kind)}
+                                    </button>
+                                </li>
+                            );
+                        })}
+                        <li role="none" className="vd-docs-new-menu-sep">
+                            <button
+                                type="button"
+                                role="menuitem"
+                                onClick={() => {
+                                    setNewOpen(false);
+                                    upload.current?.click();
+                                }}
+                            >
+                                <IcArrowUpLine size={5} alt="" />
+                                {c('vd:Docs').t`Upload a file`}
+                            </button>
+                        </li>
+                    </ul>
+                )}
+            </div>
             {(['all', ...KINDS] as Filter[]).map((f) => (
                 <VdSideItem
                     key={f}
@@ -408,71 +458,6 @@ export const VdDocsApp = () => {
         >
             <VdPageHead
                 title={head}
-                buttons={
-                    <>
-                        <div className="vd-docs-new-wrap" ref={newMenuRef}>
-                            <button
-                                type="button"
-                                className="vd-btn"
-                                aria-haspopup="menu"
-                                aria-expanded={newOpen}
-                                onClick={() => setNewOpen((v) => !v)}
-                                disabled={!!busy}
-                                data-testid="vd-docs-new"
-                            >
-                                <IcPlus alt="" />
-                                {c('vd:Docs').t`New`}
-                            </button>
-                            {newOpen && (
-                                <ul className="vd-docs-new-menu unstyled m-0" role="menu">
-                                    {KINDS.map((kind) => {
-                                        const Icon = ICONS[kind];
-                                        return (
-                                            <li key={kind} role="none">
-                                                <button
-                                                    type="button"
-                                                    role="menuitem"
-                                                    onClick={() => {
-                                                        setNewOpen(false);
-                                                        create(kind);
-                                                    }}
-                                                    data-testid={`vd-docs-menu-new-${kind}`}
-                                                >
-                                                    <Icon size={5} alt="" />
-                                                    {newLabel(kind)}
-                                                </button>
-                                            </li>
-                                        );
-                                    })}
-                                    <li role="none" className="vd-docs-new-menu-sep">
-                                        <button
-                                            type="button"
-                                            role="menuitem"
-                                            onClick={() => {
-                                                setNewOpen(false);
-                                                upload.current?.click();
-                                            }}
-                                        >
-                                            <IcArrowUpLine size={5} alt="" />
-                                            {c('vd:Docs').t`Upload a file`}
-                                        </button>
-                                    </li>
-                                </ul>
-                            )}
-                        </div>
-                        <button
-                            type="button"
-                            className="vd-btn vd-btn-primary"
-                            onClick={() => upload.current?.click()}
-                            disabled={!!busy}
-                            aria-busy={busy === 'upload'}
-                            data-testid="vd-docs-upload"
-                        >
-                            {busy === 'upload' ? <CircleLoader size="small" /> : <IcArrowUpLine alt="" />}
-                            {c('vd:Docs').t`Upload`}
-                        </button>
-                    </>
-                }
                 actions={
                     <div className="vd-docs-layout flex flex-nowrap" role="group" aria-label={c('vd:Docs').t`View`}>
                         <button
@@ -516,6 +501,17 @@ export const VdDocsApp = () => {
                                 </button>
                             );
                         })}
+                        <button
+                            type="button"
+                            className="vd-btn vd-docs-tile is-upload"
+                            onClick={() => upload.current?.click()}
+                            disabled={!!busy}
+                            aria-busy={busy === 'upload'}
+                            data-testid="vd-docs-upload"
+                        >
+                            {busy === 'upload' ? <CircleLoader size="small" /> : <IcArrowUpLine alt="" />}
+                            {c('vd:Docs').t`Upload a file`}
+                        </button>
                         <input
                             ref={upload}
                             type="file"

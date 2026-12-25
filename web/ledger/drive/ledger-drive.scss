@@ -1,45 +1,51 @@
 // Ledger in Drive's own pages (web/scripts/ledger-drive.mjs). Appended to Ledger's stylesheet,
 // so every token of web/ledger/README.md is there. No hex values: tokens only.
 
-// ---- File-type icons (packages/file-icons, written anew): Calm Teal ----------------------------
-// A quiet page in the icon grey with a small strip in the family colour; folders in two teals.
+// ---- File-type icons (packages/file-icons, written anew) --------------------------------------
 .ledger-ficon {
 	flex: none;
+	overflow: visible;
 
 	.ledger-ficon-sheet {
-		fill: var(--bg);
-		stroke: var(--text-hint);
-		stroke-width: 1.4;
+		stroke-width: 1.1;
 		stroke-linejoin: round;
 	}
 
-	.ledger-ficon-fold {
-		fill: none;
-		stroke: var(--text-hint);
-		stroke-width: 1.4;
+	.ledger-ficon-label {
+		font-family: var(--font-mono, ui-monospace, monospace);
+		font-size: 8px;
+		font-weight: 500;
+		letter-spacing: 0;
+		fill: var(--bg);
+		direction: ltr;
+		unicode-bidi: isolate;
 	}
 
-	.ledger-ficon-strip {
-		fill: var(--fam-other);
+	// 16px: the band without letters. File lists draw the icon at 28px, and keep them.
+	&.icon-size-4 .ledger-ficon-label,
+	&.icon-size-3 .ledger-ficon-label {
+		display: none;
+	}
+
+	&.file-browser-list-item--icon .ledger-ficon-label {
+		display: inline;
 	}
 
 	@each $fam in doc, sheet, slide, pdf, image, other {
-		&.ledger-ficon--#{$fam} .ledger-ficon-strip {
-			fill: var(--fam-#{$fam});
+		&.ledger-ficon--#{$fam} {
+			.ledger-ficon-sheet {
+				fill: var(--fam-#{$fam}-soft);
+				stroke: var(--fam-#{$fam}-stroke);
+			}
+
+			.ledger-ficon-fold {
+				fill: var(--fam-#{$fam});
+			}
+
+			.ledger-ficon-band {
+				fill: var(--fam-#{$fam}-ink);
+			}
 		}
-	}
-}
-
-.ledger-folder {
-	flex: none;
-
-	.ledger-folder-back {
-		fill: var(--folder);
-	}
-
-	.ledger-folder-front {
-		fill: var(--folder-tab);
-		opacity: 1;
 	}
 }
 
@@ -778,67 +784,5 @@
 			block-size: 18px;
 			min-inline-size: 18px;
 		}
-	}
-}
-
-// ---- Calm Teal: Drive's page header, rows and sidebar (TEAL-SPEC.md) -----------------------------
-// Upload (filled) and New (outlined) right after the page title.
-.vd-page-actions {
-	display: inline-flex;
-	align-items: center;
-	gap: 8px;
-	margin-inline-start: 16px;
-
-	.button {
-		display: inline-flex;
-		align-items: center;
-		gap: 8px;
-		block-size: 38px;
-		padding-inline: 12px 16px;
-		border-radius: 19px;
-		font-weight: 500;
-		white-space: nowrap;
-	}
-
-	@media (max-width: 680px) {
-		display: none;
-	}
-}
-
-// The sidebar's own New goes on wide screens: it sits after the title now.
-@media (min-width: 681px) {
-	.sidebar .button-large.button-solid-norm {
-		display: none !important;
-	}
-}
-
-// Rows: 48px, no rules between them, the hover and the selection as a rounded fill.
-.file-browser-table [data-testid='drive-explorer-row'],
-[data-testid='drive-explorer-row'] {
-	min-block-size: 48px;
-	border-block-end: 0 !important;
-	box-shadow: none !important;
-	border-radius: var(--r-control, 10px);
-
-	> td,
-	> .table-cell {
-		border-block-end: 0 !important;
-	}
-}
-
-// The current place in the sidebar: a soft teal pill, no hairline or start marker.
-.sidebar .navigation-link.active,
-.sidebar .navigation-link[aria-current='page'] {
-	background: var(--signal-soft) !important;
-	box-shadow: none !important;
-	color: var(--signal-text) !important;
-	border-radius: 999px;
-
-	svg {
-		color: var(--signal-text) !important;
-	}
-
-	&::before {
-		display: none !important;
 	}
 }

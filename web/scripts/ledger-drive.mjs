@@ -58,9 +58,10 @@ const patch = (file, from, to, what) => {
 const drive = 'applications/drive/src/app';
 
 // ---------------------------------------------------------------------------------------------
-// 1. File-type icons (Calm Teal, TEAL-SPEC.md): a quiet page outlined in the icon grey, with a
-//    small strip in the family colour; no letters. Folders in the theme's folder teal, two tones.
-//    Each generated Mime* component is written anew with the same props and sizes.
+// 1. File-type icons. Each generated Mime* component is written anew with the same props and
+//    sizes: a 26x28 sheet (centred in Proton's square box), the family's fold, and a band with
+//    the type. At 16px (Proton's size 4, unless a page draws it larger) the band carries no
+//    letters, which would be under 5px tall (ledger-drive.scss).
 const families = {
     MimeDoc: ['doc', 'DOCX'],
     MimePages: ['doc', 'PAGES'],
@@ -83,8 +84,8 @@ const families = {
     MimeAttachments: ['other', ''],
     MimeUnknown: ['other', ''],
 };
-const iconFile = (name, [family]) => `/*
- * vaultdrive (web/scripts/ledger-drive.mjs): the Calm Teal file-type icon for this family.
+const iconFile = (name, [family, label]) => `/*
+ * vaultdrive (web/scripts/ledger-drive.mjs): the Ledger file-type icon for this family.
  */
 
 import React from 'react';
@@ -93,63 +94,42 @@ import clsx from '@proton/utils/clsx';
 
 import type { MimeIconComponentProps } from '../component';
 
-export const ${name} = ({ alt, title, size = 4, className, ...rest }: MimeIconComponentProps) => (
-    <>
-        <svg
-            role="img"
-            viewBox="0 0 24 24"
-            focusable="false"
-            aria-hidden="true"
-            className={clsx(\`icon-size-\${size}\`, 'ledger-ficon', 'ledger-ficon--${family}', className)}
-            {...rest}
-        >
-            {title ? <title>{title}</title> : null}
-            <path
-                className="ledger-ficon-sheet"
-                d="M6 2.8h8l4.2 4.2v13a1.2 1.2 0 0 1-1.2 1.2H6A1.2 1.2 0 0 1 4.8 20V4A1.2 1.2 0 0 1 6 2.8z"
-            />
-            <path className="ledger-ficon-fold" d="M14 2.8V7h4.2" />
-            <rect className="ledger-ficon-strip" x="7.2" y="13" width="9.6" height="4.6" rx="1.2" />
-        </svg>
-        {alt ? <span className="sr-only">{alt}</span> : null}
-    </>
-);
+export const ${name} = ({ alt, title, size = 4, className, ...rest }: MimeIconComponentProps) => {
+    const label = ${JSON.stringify(label)};
+    // Long labels are set a little narrower; where the icon is too small to read them, the
+    // stylesheet hides them (ledger-drive.scss).
+    const showLabel = !!label;
+    return (
+        <>
+            <svg
+                role="img"
+                viewBox="-1 0 28 28"
+                focusable="false"
+                aria-hidden="true"
+                className={clsx(\`icon-size-\${size}\`, 'ledger-ficon', 'ledger-ficon--${family}', className)}
+                {...rest}
+            >
+                {title ? <title>{title}</title> : null}
+                <path className="ledger-ficon-sheet" d="M4.5 1.5h10.5L21.5 8v18.5h-17z" />
+                <path className="ledger-ficon-fold" d="M15 1.5V8h6.5z" />
+                {label ? <rect className="ledger-ficon-band" x="1" y="14" width="24" height="9.5" rx="1.5" /> : null}
+                {showLabel ? (
+                    <text
+                        className="ledger-ficon-label"
+                        x="13"
+                        y="21.4"
+                        textAnchor="middle"
+                        {...(label.length > 4 ? { textLength: 22, lengthAdjust: 'spacingAndGlyphs' } : {})}
+                    >
+                        {label}
+                    </text>
+                ) : null}
+            </svg>
+            {alt ? <span className="sr-only">{alt}</span> : null}
+        </>
+    );
+};
 `;
-const folderFile = `/*
- * vaultdrive (web/scripts/ledger-drive.mjs): the Calm Teal folder, in the theme's folder colours.
- */
-
-import React from 'react';
-
-import clsx from '@proton/utils/clsx';
-
-import type { MimeIconComponentProps } from '../component';
-
-export const MimeFolder = ({ alt, title, size = 4, className, ...rest }: MimeIconComponentProps) => (
-    <>
-        <svg
-            role="img"
-            viewBox="0 0 24 24"
-            focusable="false"
-            aria-hidden="true"
-            className={clsx(\`icon-size-\${size}\`, 'ledger-folder', className)}
-            {...rest}
-        >
-            {title ? <title>{title}</title> : null}
-            <path className="ledger-folder-back" d="M2.5 6.5a2 2 0 0 1 2-2h4.2l2 2h8.8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2h-15a2 2 0 0 1-2-2z" />
-            <path className="ledger-folder-front" d="M2.5 9.5h19v8a2 2 0 0 1-2 2h-15a2 2 0 0 1-2-2z" />
-        </svg>
-        {alt ? <span className="sr-only">{alt}</span> : null}
-    </>
-);
-`;
-{
-    const file = 'packages/file-icons/icons/MimeFolder.tsx';
-    if (has(file) && !read(file).includes('ledger-drive.mjs')) {
-        write(file, folderFile);
-        applied++;
-    }
-}
 for (const [name, fam] of Object.entries(families)) {
     const file = `packages/file-icons/icons/${name}.tsx`;
     if (!has(file)) {
@@ -157,10 +137,10 @@ for (const [name, fam] of Object.entries(families)) {
         skipped++;
         continue;
     }
-    if (read(file).includes('the Calm Teal file-type icon')) {
+    if (read(file).includes('ledger-drive.mjs')) {
         continue;
     }
-    if (!read(file).includes(`export const ${name} = (`) && !read(file).includes('ledger-drive.mjs')) {
+    if (!read(file).includes(`export const ${name} = (`)) {
         console.warn(`ledger-drive: ${file}: icon not replaced, the code changed`);
         skipped++;
         continue;
@@ -580,122 +560,6 @@ patch(
     'const hasExtension = extension.length > 0 && extension.length <= 10 && /[a-z]/i.test(extension);',
     'real extensions only'
 );
-
-// ---------------------------------------------------------------------------------------------
-// 9. Sizes as people say them (Calm Teal): "20 KB", "5.7 MB", not "19.53 KB"; folders show none.
-{
-    const sizeCell = `${drive}/sections/commonDriveExplorerCells/SizeCell.tsx`;
-    patch(
-        sizeCell,
-        "const content = isSizeFieldNotApplicable ? <span className=\"text-pre\">--</span> : humanSize({ bytes: size });",
-        `const content = isSizeFieldNotApplicable
-        ? null
-        : humanSize({
-              bytes: size,
-              // Bytes and KB whole, MB and up with one decimal under 100.
-              fraction: size < 1024 * 1024 || size >= 100 * 1024 ** getSizeLevel(size) ? 0 : 1,
-              // toFixed, so 0 digits is "20", not "19.5".
-              truncate: true,
-          });`,
-        'rounded sizes'
-    );
-    patch(
-        sizeCell,
-        'export function SizeCell(',
-        `const getSizeLevel = (bytes: number) => Math.min(4, Math.floor(Math.log(Math.max(bytes, 1)) / Math.log(1024)));
-
-export function SizeCell(`,
-        'rounded sizes helper'
-    );
-}
-
-// ---------------------------------------------------------------------------------------------
-// 10. Upload and New after the page title (Calm Teal): New (outlined) opens the same menu as the
-//     sidebar's button did, Upload (filled) picks files. On wide screens the sidebar no longer has
-//     its own New (ledger-drive.scss); phones keep their floating button (VdPhoneNav).
-{
-    const menu = `${drive}/sections/sidebar/ActionMenu/ActionMenuButton.tsx`;
-    patch(
-        menu,
-        `interface ActionMenuButtonProps {
-    disabled?: boolean;`,
-        `interface ActionMenuButtonProps {
-    // vaultdrive: the page header's New and Upload (web/scripts/ledger-drive.mjs, section 10).
-    vdHeader?: boolean;
-    disabled?: boolean;`,
-        'header actions prop'
-    );
-    patch(
-        menu,
-        'export const ActionMenuButton = ({ disabled, className, collapsed }: PropsWithChildren<ActionMenuButtonProps>) => {',
-        'export const ActionMenuButton = ({ vdHeader, disabled, className, collapsed }: PropsWithChildren<ActionMenuButtonProps>) => {',
-        'header actions arg'
-    );
-    patch(
-        menu,
-        `        <>
-            <SidebarPrimaryButton
-                ref={anchorRef}`,
-        `        <>
-            {vdHeader ? (
-                <div className="vd-page-actions">
-                    <Button
-                        ref={anchorRef}
-                        shape="outline"
-                        className="vd-page-new"
-                        disabled={disabled}
-                        onClick={toggle}
-                        aria-expanded={isOpen}
-                        data-testid="vd-page-new"
-                    >
-                        <IcPlus className="shrink-0" />
-                        <span>{c('Action').t\`New\`}</span>
-                    </Button>
-                    <Button
-                        color="norm"
-                        className="vd-page-upload"
-                        disabled={disabled}
-                        onClick={fileClick}
-                        data-testid="vd-page-upload"
-                    >
-                        <IcArrowUpLine className="shrink-0" />
-                        <span>{c('vd:Drive').t\`Upload\`}</span>
-                    </Button>
-                </div>
-            ) : (
-            <SidebarPrimaryButton
-                ref={anchorRef}`,
-        'header actions buttons'
-    );
-    patch(
-        menu,
-        `            </SidebarPrimaryButton>
-            <input multiple type="file"`,
-        `            </SidebarPrimaryButton>
-            )}
-            <input multiple type="file"`,
-        'header actions close'
-    );
-    patch(
-        menu,
-        "import { IcPlus } from '@proton/icons/icons/IcPlus';",
-        "import { IcPlus } from '@proton/icons/icons/IcPlus';\nimport { IcArrowUpLine } from '@proton/icons/icons/IcArrowUpLine';\nimport { Button } from '@proton/atoms/Button/Button';",
-        'header actions imports'
-    );
-    const browser = `${drive}/sections/folders/FolderView/FolderBrowser.tsx`;
-    patch(
-        browser,
-        /<ToolbarRow titleArea=\{breadcrumbs\} toolbar=\{toolbar\} \/>/g,
-        '<ToolbarRow titleArea={<>{breadcrumbs}{permissions.canEdit && <ActionMenuButton vdHeader collapsed={false} />}</>} toolbar={toolbar} />',
-        'header actions in the folder view'
-    );
-    patch(
-        browser,
-        "import { useFolderActions } from '../useFolderActions';",
-        "import { useFolderActions } from '../useFolderActions';\nimport { ActionMenuButton } from '../../sidebar/ActionMenu/ActionMenuButton';",
-        'header actions import in the folder view'
-    );
-}
 
 // ---------------------------------------------------------------------------------------------
 // 4. The stylesheet: after Ledger's, in the same file every app uses (ledger.mjs copies it).
