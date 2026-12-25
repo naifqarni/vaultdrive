@@ -431,6 +431,23 @@ sign up (`https://account.ranlab.dev/drive/signup`), and back to Drive already s
 The standalone build above (its own `/login` page, one host) keeps working; use one or the
 other.
 
+### Security headers
+
+The Caddyfiles send the web apps' security headers (`app_headers`): a Content-Security-Policy
+that lets only the apps' own scripts run and sends nothing to other hosts, HSTS,
+`Cross-Origin-Opener-Policy: same-origin`, `Cross-Origin-Resource-Policy: same-site`,
+`nosniff`, a referrer policy and a Permissions-Policy. What each one does and why is in
+[security/web-headers.md](security/web-headers.md). With nginx or another proxy serving the
+builds itself, send the same headers on every app host (`add_header ... always;`, copied from
+`(app_headers)` in `web/Caddyfile` with `{re.appbase.1}{re.appbase.2}` replaced by your domain,
+such as `ranlab.dev`), except on the office editor's files and the help pages, which take their
+own (`office_headers`, `help_headers`). Without them the apps work, but an injection bug in a page
+could run script that reads the keys in it. After a WebClients upgrade, check the build:
+
+```sh
+node web/scripts/csp-inline.mjs web/Caddyfile e2e/.cache/WebClients/applications/{drive/dist-sso,account/dist,calendar/dist}
+```
+
 ## Custom domains for organizations
 
 An organization can use its own domain, such as `drive.acme.com` and `account.acme.com`

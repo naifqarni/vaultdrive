@@ -12,6 +12,7 @@ an older document disagree, these pages follow the code.
 | [data-flow.md](data-flow.md) | What is stored where, data residency, retention, deletion, backups |
 | [control-mapping.md](control-mapping.md) | NCA ECC-2:2024, CCC-2:2024, DCC-1:2022, ISO/IEC 27001:2022 Annex A, SOC 2 CC: met, partial or gap, with code references |
 | [vendor-questionnaire.md](vendor-questionnaire.md) | A filled-in CAIQ-style questionnaire, draft |
+| [web-headers.md](web-headers.md) | The web apps' Content-Security-Policy and other security headers, and how the tests keep them true |
 
 The protocol-level crypto contract stays in [../crypto.md](../crypto.md) and
 the earlier findings in [../security-review.md](../security-review.md).
@@ -33,7 +34,7 @@ elsewhere, so the list can be read as the beta backlog.
 | G6 | **Audit log: tamper-evident, but still written outside the change's transaction.** Each organization's log is a SHA-256 hash chain whose head the server signs with an Ed25519 key kept outside the database, with an external witness file; `vaultdrive audit verify` and the integrity routes check it; admins export it as CSV or signed-chain JSONL. Remaining: most rows are written after the change, outside its transaction (a crash can lose a row); no SIEM streaming (export is a download); ordinary downloads are not audited (only watermarked ones). | Low | `internal/server/audit.go`, `audit_chain.go`, `audit_sign.go`, `audit_verify.go`, `org_events.go`; `docs/audit-integrity.md` | |
 | G7 | **Deleting an organization member leaves their files** in the store until removed by hand. Share management is handed over (owner succession), not the leaver's personal files. | Medium | `org_members.go` (`deleteMember`), `org_share_succession.go`, `docs/share-succession.md` | |
 | G8 | **Retention gaps.** No automatic trash purge; revisions kept forever (`MaxRevisionCount: 0`); pre-upgrade database copies never cleaned up. (Sync event logs now keep 90 days, expired sessions are ended, and audit retention can be set per organization, `retention.go`.) | Low | `retention.go`, `extras.go`, `gc.go`, `docs/retention.md` | |
-| G9 | **The main web apps have no script-src CSP and no Cross-Origin-Opener-Policy.** Every Caddyfile now sends HSTS (one year, the host only), `nosniff`, `strict-origin-when-cross-origin` and `frame-ancestors` limited to the apps' own hosts (`app_headers`); a script policy needs nonces or hashes for Proton's inline scripts. | Low | `web/Caddyfile`, `deploy/Caddyfile`, `deploy/proxy/Caddyfile` (`app_headers`) | Nobody yet |
+| G9 | ~~**The main web apps have no script-src CSP and no Cross-Origin-Opener-Policy.**~~ Closed: every Caddyfile sends the apps a policy with `script-src 'self' 'wasm-unsafe-eval'` and two inline scripts by hash (no `'unsafe-inline'`, no `'unsafe-eval'`), `connect-src 'self'`, `object-src 'none'`, `base-uri`, `form-action`, `frame-ancestors`, plus COOP `same-origin`, CORP `same-site`, `nosniff`, a referrer policy and a Permissions-Policy; the browser tests run every spec under it and fail on any violation ([web-headers.md](web-headers.md)). Remaining: no Trusted Types, no violation reports in production. | Low | `web/Caddyfile`, `deploy/Caddyfile`, `deploy/proxy/Caddyfile` (`app_headers`), `e2e/scripts/csp-check.ts` | |
 | G10 | **No self-service export of a user's metadata** (sharing, sessions, their audit rows) for data-subject requests. Organization admins can export their audit log, and the operator can export a whole organization (rows and encrypted blocks, `operator_org_offboard.go`). | Low | | Nobody yet |
 | G11 | **Cryptography assurance.** The web apps make post-quantum keys for accounts and for share, folder and file keys (profile `standard` by default, `cnsa` optional), but Proton's native apps still make classical (v4) node keys and the `standard` profile accepts them; data made before an account's upgrade stays under classical keys. No FIPS 140-validated module; not checked against the NCA National Cryptographic Standards. | Medium | `docs/crypto.md` §10, `docs/crypto-cnsa.md`, `crypto_profile.go` | |
 | G12 | **Operator access: personal accounts, but no roles.** Each operator has a named account with password and TOTP (or a personal API token), and every action goes to a hash-chained, append-only operator log under that name; the old shared token only bootstraps the first account. Remaining: every operator has full rights (no roles or least privilege). | Medium | `internal/server/operator_accounts.go`, `operator_signin.go`, `operator_audit.go` | |
@@ -52,7 +53,7 @@ nothing in this pack covers them.
 
 ### Suggested order for the beta
 
-1. G15 and G9: small, and each one alone fails a review.
+1. G15: small, and alone fails a review (G9 is closed).
 2. G3 and G2: a published web-build hash or a browser extension check; turn
    key transparency on and add the monitor.
 3. G5, G7, G8: secrets at rest, leavers' data, trash and revisions.
