@@ -255,6 +255,48 @@ patch(
     'reset option notice'
 );
 
+
+// ---------------------------------------------------------------------------------------------
+// 6. The journey's side panel (ledger-auth.scss "Journey"): every signed-out page and every
+// sign-up step gets the same panel on wide screens. Presentation only: the forms, their
+// handlers and their test ids are untouched.
+patch(
+    layout,
+    "import { LedgerHostCheck } from './LedgerAuthFooter';",
+    "import { LedgerAuthAside, LedgerHostCheck } from './LedgerAuthFooter';",
+    'journey panel import'
+);
+patch(
+    layout,
+    "'flex *:min-size-auto flex-nowrap flex-column h-full overflow-auto relative ui-standard sign-layout-bg',",
+    "'flex *:min-size-auto flex-nowrap flex-column h-full overflow-auto relative ui-standard sign-layout-bg ledger-auth-split',",
+    'journey layout class'
+);
+patch(
+    layout,
+    /(\n\s*)<PublicTopBanners \/>\n(\s*)<header/,
+    '$1<PublicTopBanners />$1<LedgerAuthAside lockup={<LedgerLockup />} />\n$2<header',
+    'journey panel'
+);
+patch(
+    signupLayout,
+    "import { LedgerAuthFooter, LedgerHostCheck } from '../layout/LedgerAuthFooter';",
+    "import { LedgerAuthAside, LedgerAuthFooter, LedgerHostCheck } from '../layout/LedgerAuthFooter';\nimport { LedgerLockup } from '@proton/components/components/ledger/LedgerLockup';",
+    'sign-up journey panel import'
+);
+patch(
+    signupLayout,
+    "'flex *:min-size-auto flex-nowrap flex-column h-full overflow-auto relative signup-v2-wrapper',",
+    "'flex *:min-size-auto flex-nowrap flex-column h-full overflow-auto relative signup-v2-wrapper ledger-auth-split',",
+    'sign-up journey layout class'
+);
+patch(
+    signupLayout,
+    /(\n\s*)<PublicTopBanners \/>\n(\s*)<LayoutHeader/,
+    '$1<PublicTopBanners />$1<LedgerAuthAside lockup={<LedgerLockup />} />\n$2<LayoutHeader',
+    'sign-up journey panel'
+);
+
 // ---------------------------------------------------------------------------
 // 5. Radio groups get a name for screen readers.
 // RadioGroup returned bare radios with no group, so a screen reader did not
