@@ -221,6 +221,177 @@ type restoreKeyShare struct {
 	LockedShareID, ShareKeyPacket, PassphraseSignature string
 }
 
+// restoreRequest is the body of PUT drive/volumes/{volumeID}/restore.
+type restoreRequest struct {
+	SignatureAddress, AddressKeyID string
+	MainShares                     []restoreMainShare
+	Devices, PhotoShares           []restoreKeyShare
+}
+
+// keyShares are the device and photo shares, which only get a new key.
+func (r *restoreRequest) keyShares() []restoreKeyShare {
+	return append(append([]restoreKeyShare{}, r.Devices...), r.PhotoShares...)
+}
+
+func (r *restoreRequest) valid() bool {
+	n := len(r.MainShares) + len(r.Devices) + len(r.PhotoShares)
+	if r.SignatureAddress == "" || r.AddressKeyID == "" || n == 0 || n > maxRestoreShares {
+		return false
+	}
+	for _, m := range r.MainShares {
+		if m.LockedShareID == "" || m.Hash == "" || len(m.Hash) > 256 || !armoredMessage(m.Name) || !armoredMessage(m.NodePassphrase) ||
+			(m.NodeHashKey != nil && *m.NodeHashKey != "" && !armoredMessage(*m.NodeHashKey)) {
+			return false
+		}
+	}
+	for _, d := range r.keyShares() {
+		if d.LockedShareID == "" || d.ShareKeyPacket == "" || d.PassphraseSignature == "" {
+			return false
+		}
+	}
+	return true
+}
+
+// signedBy checks that every passphrase is signed with the address key.
+func (r *restoreRequest) signedBy(ids map[uint64]bool) error {
+	for _, m := range r.MainShares {
+		if !signedBy(m.NodePassphraseSignature, ids) {
+			return errf(http.StatusUnprocessableEntity, codeInvalidValue, "The node passphrase is not signed with the address key")
+		}
+	}
+	for _, d := range r.keyShares() {
+		if !signedBy(d.PassphraseSignature, ids) {
+			return errf(http.StatusUnprocessableEntity, codeInvalidValue, "The share passphrase is not signed with the address key")
+		}
+	}
+	return nil
+}
+
+// coversEveryShare checks that the request names every main, device and
+// photo share of the volume, each once and with its own type.
+func (r *restoreRequest) coversEveryShare(tx *sql.Tx, from string) error {
+	rows, err := tx.Query(`SELECT id, type FROM shares WHERE volume_id=? AND type IN (1,3,4)`, from)
+	if err != nil {
+		return err
+	}
+	pending := map[string]int{}
+	for rows.Next() {
+		var id string
+		var typ int
+		if err := rows.Scan(&id, &typ); err != nil {
+			rows.Close()
+			return err
+		}
+		pending[id] = typ
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	type named struct {
+		id  string
+		typ int
+	}
+	var names []named
+	for _, m := range r.MainShares {
+		names = append(names, named{m.LockedShareID, shareTypeMain})
+	}
+	for _, d := range r.Devices {
+		names = append(names, named{d.LockedShareID, shareTypeDevice})
+	}
+	for _, p := range r.PhotoShares {
+		names = append(names, named{p.LockedShareID, shareTypePhotos})
+	}
+	for _, n := range names {
+		if t, ok := pending[n.id]; !ok || t != n.typ {
+			return errf(http.StatusUnprocessableEntity, codeNotExists, "The share is not a locked share of this volume")
+		}
+		delete(pending, n.id)
+	}
+	if len(pending) > 0 {
+		return errf(http.StatusUnprocessableEntity, codeInvalidRequirements, "Every main, device and photo share of the volume must be restored at once")
+	}
+	return nil
+}
+
+// rekeyShare gives a device or photo share a passphrase the new address
+// key opens.
+func rekeyShare(tx *sql.Tx, from string, d restoreKeyShare, key *signingKey) error {
+	var pass string
+	if err := tx.QueryRow(`SELECT passphrase FROM shares WHERE id=? AND volume_id=?`, d.LockedShareID, from).Scan(&pass); err != nil {
+		return err
+	}
+	rekeyed, err := rekeyedPassphrase(pass, d.ShareKeyPacket, key)
+	if err != nil {
+		return err
+	}
+	_, err = tx.Exec(`UPDATE shares SET passphrase=?, passphrase_sig=?, address_id=?, address_key_id=?, creator=? WHERE id=?`,
+		rekeyed, d.PassphraseSignature, key.addressID, key.keyID, key.email, d.LockedShareID)
+	return err
+}
+
+// moveMainShare moves a main share's root folder into the new volume's
+// root, and deletes the share. It returns the folder's link ID.
+func (s *Server) moveMainShare(tx *sql.Tx, from, into, intoRoot string, m restoreMainShare, key *signingKey) (string, error) {
+	var rootID string
+	if err := tx.QueryRow(`SELECT link_id FROM shares WHERE id=? AND volume_id=?`, m.LockedShareID, from).Scan(&rootID); err != nil {
+		return "", err
+	}
+	root, err := getLink(tx, from, rootID)
+	if err != nil {
+		return "", err
+	}
+	if root.Type != linkFolder || root.State != stateActive || root.ParentID.Valid {
+		return "", errf(http.StatusUnprocessableEntity, codeInvalidRequirements, "The share's root folder cannot be restored")
+	}
+	if err := nameConflict(tx, into, intoRoot, m.Hash, ""); err != nil {
+		return "", err
+	}
+	height, err := subtreeHeight(tx, from, root.ID)
+	if err != nil {
+		return "", err
+	}
+	if err := s.checkFolderLimits(tx, into, intoRoot, root.ID, height); err != nil {
+		return "", err
+	}
+	if _, err := tx.Exec(`UPDATE links SET parent_id=?, name=?, name_hash=?, node_passphrase=?, node_passphrase_sig=?,
+		signature_email=?, name_signature_email=?, node_hash_key=COALESCE(?, node_hash_key), modified=? WHERE id=? AND volume_id=?`,
+		intoRoot, m.Name, m.Hash, m.NodePassphrase, m.NodePassphraseSignature, key.email, key.email, optStr(m.NodeHashKey),
+		store.Now(), root.ID, from); err != nil {
+		return "", err
+	}
+	sets := map[string][]any{"share": {m.LockedShareID}}
+	if err := collectOwnedIDs(tx, []ownedIDs{{"shareurl", `SELECT id FROM share_urls WHERE share_id=?`}}, m.LockedShareID, sets); err != nil {
+		return "", err
+	}
+	if err := deleteOwnedRows(tx, sets, nil); err != nil {
+		return "", err
+	}
+	if _, err := tx.Exec(`DELETE FROM watermark_policies WHERE scope='share' AND scope_id=?`, m.LockedShareID); err != nil {
+		return "", err
+	}
+	if _, err := tx.Exec(`DELETE FROM shares WHERE id=?`, m.LockedShareID); err != nil {
+		return "", err
+	}
+	return root.ID, nil
+}
+
+// volumeEmpty checks that nothing holding data is left in the locked
+// volume: what isn't moved fails the restore rather than be dropped.
+func volumeEmpty(tx *sql.Tx, from string) error {
+	for _, q := range []string{`SELECT COUNT(*) FROM links WHERE volume_id=?`, `SELECT COUNT(*) FROM blocks WHERE volume_id=?`,
+		`SELECT COUNT(*) FROM revisions WHERE volume_id=?`, `SELECT COUNT(*) FROM shares WHERE volume_id=?`} {
+		var left int
+		if err := tx.QueryRow(q, from).Scan(&left); err != nil {
+			return err
+		}
+		if left > 0 {
+			return fmt.Errorf("restore of volume %s left rows behind: %s", from, q)
+		}
+	}
+	return nil
+}
+
 // restoreVolume restores a locked volume into the caller's new volume (see
 // the top of this file), in one transaction. Only the owner may, only a
 // locked volume, and only all of its main, device and photo shares at once:
@@ -237,212 +408,17 @@ func (s *Server) restoreVolume(c *ctx) (J, error) {
 	if _, err := s.requirePassword(c, srpProof{}); err != nil {
 		return nil, err
 	}
-	var req struct {
-		SignatureAddress, AddressKeyID string
-		MainShares                     []restoreMainShare
-		Devices, PhotoShares           []restoreKeyShare
-	}
+	var req restoreRequest
 	if err := c.body(&req); err != nil {
 		return nil, err
 	}
-	if req.SignatureAddress == "" || req.AddressKeyID == "" ||
-		len(req.MainShares)+len(req.Devices)+len(req.PhotoShares) == 0 ||
-		len(req.MainShares)+len(req.Devices)+len(req.PhotoShares) > maxRestoreShares {
+	if !req.valid() {
 		return nil, errBadInput
 	}
-	for _, m := range req.MainShares {
-		if m.LockedShareID == "" || m.Hash == "" || len(m.Hash) > 256 || !armoredMessage(m.Name) || !armoredMessage(m.NodePassphrase) ||
-			(m.NodeHashKey != nil && *m.NodeHashKey != "" && !armoredMessage(*m.NodeHashKey)) {
-			return nil, errBadInput
-		}
-	}
-	for _, d := range append(append([]restoreKeyShare{}, req.Devices...), req.PhotoShares...) {
-		if d.LockedShareID == "" || d.ShareKeyPacket == "" || d.PassphraseSignature == "" {
-			return nil, errBadInput
-		}
-	}
 	from := a.volumeID
-	var into string
 	err = s.st.TxContext(c.Context(), func(tx *sql.Tx) error {
-		photos, err := lockedVolume(tx, c.userID, from)
+		into, err := s.restoreInto(tx, c.userID, from, &req)
 		if err != nil {
-			return err
-		}
-		// A hold keeps the ciphertext and its keys as they are (org_holds.go),
-		// and a restore replaces some of them.
-		if err := refuseIfVolumeHeld(tx, from); err != nil {
-			return err
-		}
-		key, err := restoreSigningKey(tx, c.userID, req.AddressKeyID, req.SignatureAddress)
-		if err != nil {
-			return err
-		}
-		for _, m := range req.MainShares {
-			if !signedBy(m.NodePassphraseSignature, key.ids) {
-				return errf(http.StatusUnprocessableEntity, codeInvalidValue, "The node passphrase is not signed with the address key")
-			}
-		}
-		for _, d := range append(append([]restoreKeyShare{}, req.Devices...), req.PhotoShares...) {
-			if !signedBy(d.PassphraseSignature, key.ids) {
-				return errf(http.StatusUnprocessableEntity, codeInvalidValue, "The share passphrase is not signed with the address key")
-			}
-		}
-		if photos {
-			into, err = s.userPhotoVolume(tx, c.userID)
-		} else {
-			into, err = s.mainVolume(tx, c.userID)
-		}
-		if err != nil {
-			return err
-		}
-		if err := lockVolume(tx, into); err != nil {
-			return err
-		}
-		intoRoot, err := volumeRoot(tx, into)
-		if err != nil {
-			return err
-		}
-
-		// Every main, device and photo share of the volume, each once.
-		rows, err := tx.Query(`SELECT id, type FROM shares WHERE volume_id=? AND type IN (1,3,4)`, from)
-		if err != nil {
-			return err
-		}
-		pending := map[string]int{}
-		for rows.Next() {
-			var id string
-			var typ int
-			if err := rows.Scan(&id, &typ); err != nil {
-				rows.Close()
-				return err
-			}
-			pending[id] = typ
-		}
-		rows.Close()
-		if err := rows.Err(); err != nil {
-			return err
-		}
-		claim := func(id string, typ int) error {
-			if t, ok := pending[id]; !ok || t != typ {
-				return errf(http.StatusUnprocessableEntity, codeNotExists, "The share is not a locked share of this volume")
-			}
-			delete(pending, id)
-			return nil
-		}
-		for _, m := range req.MainShares {
-			if err := claim(m.LockedShareID, shareTypeMain); err != nil {
-				return err
-			}
-		}
-		for _, d := range req.Devices {
-			if err := claim(d.LockedShareID, shareTypeDevice); err != nil {
-				return err
-			}
-		}
-		for _, p := range req.PhotoShares {
-			if err := claim(p.LockedShareID, shareTypePhotos); err != nil {
-				return err
-			}
-		}
-		if len(pending) > 0 {
-			return errf(http.StatusUnprocessableEntity, codeInvalidRequirements, "Every main, device and photo share of the volume must be restored at once")
-		}
-
-		// Device and photo shares: the new address key opens them.
-		for _, d := range append(append([]restoreKeyShare{}, req.Devices...), req.PhotoShares...) {
-			var pass string
-			if err := tx.QueryRow(`SELECT passphrase FROM shares WHERE id=? AND volume_id=?`, d.LockedShareID, from).Scan(&pass); err != nil {
-				return err
-			}
-			rekeyed, err := rekeyedPassphrase(pass, d.ShareKeyPacket, key)
-			if err != nil {
-				return err
-			}
-			if _, err := tx.Exec(`UPDATE shares SET passphrase=?, passphrase_sig=?, address_id=?, address_key_id=?, creator=? WHERE id=?`,
-				rekeyed, d.PassphraseSignature, key.addressID, key.keyID, key.email, d.LockedShareID); err != nil {
-				return err
-			}
-		}
-
-		// Main shares: the root folder moves into the new root, and the
-		// share goes.
-		var moved []string
-		for _, m := range req.MainShares {
-			var rootID string
-			if err := tx.QueryRow(`SELECT link_id FROM shares WHERE id=? AND volume_id=?`, m.LockedShareID, from).Scan(&rootID); err != nil {
-				return err
-			}
-			root, err := getLink(tx, from, rootID)
-			if err != nil {
-				return err
-			}
-			if root.Type != linkFolder || root.State != stateActive || root.ParentID.Valid {
-				return errf(http.StatusUnprocessableEntity, codeInvalidRequirements, "The share's root folder cannot be restored")
-			}
-			if err := nameConflict(tx, into, intoRoot, m.Hash, ""); err != nil {
-				return err
-			}
-			height, err := subtreeHeight(tx, from, root.ID)
-			if err != nil {
-				return err
-			}
-			if err := s.checkFolderLimits(tx, into, intoRoot, root.ID, height); err != nil {
-				return err
-			}
-			if _, err := tx.Exec(`UPDATE links SET parent_id=?, name=?, name_hash=?, node_passphrase=?, node_passphrase_sig=?,
-				signature_email=?, name_signature_email=?, node_hash_key=COALESCE(?, node_hash_key), modified=? WHERE id=? AND volume_id=?`,
-				intoRoot, m.Name, m.Hash, m.NodePassphrase, m.NodePassphraseSignature, key.email, key.email, optStr(m.NodeHashKey),
-				store.Now(), root.ID, from); err != nil {
-				return err
-			}
-			sets := map[string][]any{"share": {m.LockedShareID}}
-			if err := collectOwnedIDs(tx, []ownedIDs{{"shareurl", `SELECT id FROM share_urls WHERE share_id=?`}}, m.LockedShareID, sets); err != nil {
-				return err
-			}
-			if err := deleteOwnedRows(tx, sets, nil); err != nil {
-				return err
-			}
-			if _, err := tx.Exec(`DELETE FROM watermark_policies WHERE scope='share' AND scope_id=?`, m.LockedShareID); err != nil {
-				return err
-			}
-			if _, err := tx.Exec(`DELETE FROM shares WHERE id=?`, m.LockedShareID); err != nil {
-				return err
-			}
-			moved = append(moved, root.ID)
-		}
-
-		// Members of the volume's other shares see them move.
-		if err := notifyShareMembers(tx, `s.volume_id=?`, from); err != nil {
-			return err
-		}
-		if err := notifyInvitees(tx, `s.volume_id=?`, from); err != nil {
-			return err
-		}
-		if err := moveVolumeRows(tx, from, into); err != nil {
-			return err
-		}
-		for _, id := range moved {
-			l, err := getLink(tx, into, id)
-			if err != nil {
-				return err
-			}
-			if err := addEvent(tx, into, evCreate, l); err != nil {
-				return err
-			}
-		}
-		// The locked volume is empty now: what holds data must have moved, or
-		// the restore fails rather than drop it.
-		for _, q := range []string{`SELECT COUNT(*) FROM links WHERE volume_id=?`, `SELECT COUNT(*) FROM blocks WHERE volume_id=?`,
-			`SELECT COUNT(*) FROM revisions WHERE volume_id=?`, `SELECT COUNT(*) FROM shares WHERE volume_id=?`} {
-			var left int
-			if err := tx.QueryRow(q, from).Scan(&left); err != nil {
-				return err
-			}
-			if left > 0 {
-				return fmt.Errorf("restore of volume %s left rows behind: %s", from, q)
-			}
-		}
-		if err := deleteOwnedRows(tx, map[string][]any{"volume": {from}}, nil); err != nil {
 			return err
 		}
 		if err := addUserEvent(tx, c.userID, userEventShare); err != nil {
@@ -456,6 +432,82 @@ func (s *Server) restoreVolume(c *ctx) (J, error) {
 		return nil, err
 	}
 	return J{}, nil
+}
+
+// restoreInto does restoreVolume's work in tx, and returns the volume the
+// locked one went into.
+func (s *Server) restoreInto(tx *sql.Tx, userID, from string, req *restoreRequest) (string, error) {
+	photos, err := lockedVolume(tx, userID, from)
+	if err != nil {
+		return "", err
+	}
+	// A hold keeps the ciphertext and its keys as they are (org_holds.go),
+	// and a restore replaces some of them.
+	if err := refuseIfVolumeHeld(tx, from); err != nil {
+		return "", err
+	}
+	key, err := restoreSigningKey(tx, userID, req.AddressKeyID, req.SignatureAddress)
+	if err != nil {
+		return "", err
+	}
+	if err := req.signedBy(key.ids); err != nil {
+		return "", err
+	}
+	var into string
+	if photos {
+		into, err = s.userPhotoVolume(tx, userID)
+	} else {
+		into, err = s.mainVolume(tx, userID)
+	}
+	if err != nil {
+		return "", err
+	}
+	if err := lockVolume(tx, into); err != nil {
+		return "", err
+	}
+	intoRoot, err := volumeRoot(tx, into)
+	if err != nil {
+		return "", err
+	}
+	if err := req.coversEveryShare(tx, from); err != nil {
+		return "", err
+	}
+	for _, d := range req.keyShares() {
+		if err := rekeyShare(tx, from, d, key); err != nil {
+			return "", err
+		}
+	}
+	var moved []string
+	for _, m := range req.MainShares {
+		id, err := s.moveMainShare(tx, from, into, intoRoot, m, key)
+		if err != nil {
+			return "", err
+		}
+		moved = append(moved, id)
+	}
+	// Members of the volume's other shares see them move.
+	if err := notifyShareMembers(tx, `s.volume_id=?`, from); err != nil {
+		return "", err
+	}
+	if err := notifyInvitees(tx, `s.volume_id=?`, from); err != nil {
+		return "", err
+	}
+	if err := moveVolumeRows(tx, from, into); err != nil {
+		return "", err
+	}
+	for _, id := range moved {
+		l, err := getLink(tx, into, id)
+		if err != nil {
+			return "", err
+		}
+		if err := addEvent(tx, into, evCreate, l); err != nil {
+			return "", err
+		}
+	}
+	if err := volumeEmpty(tx, from); err != nil {
+		return "", err
+	}
+	return into, deleteOwnedRows(tx, map[string][]any{"volume": {from}}, nil)
 }
 
 // moveVolumeRows points every row of volume from at volume to, through the
