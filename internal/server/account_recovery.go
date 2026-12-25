@@ -496,6 +496,14 @@ func (s *Server) resetPassword(c *ctx, keys []userKeyInput, keySalt string, auth
 			return err
 		}
 	}
+	// The notice's recipients are read before the reset: whoever reset
+	// with a found phrase gets a full session afterwards and could change
+	// the recovery email before a later read, so the addresses the owner
+	// had are the ones told.
+	var notice []string
+	if removeFactors {
+		notice = s.phraseResetRecipients(c.Context(), c.userID)
+	}
 	var factors int
 	err = s.st.TxContext(c.Context(), func(tx *sql.Tx) error {
 		factors = 0
@@ -560,7 +568,7 @@ func (s *Server) resetPassword(c *ctx, keys []userKeyInput, keySalt string, auth
 	if removeFactors {
 		// After the commit and in the background: the notice can neither
 		// hold up the reset nor undo it.
-		s.notifyPhraseReset(c, factors > 0)
+		s.notifyPhraseReset(c, factors > 0, notice)
 	}
 	return s.endOtherSessions(c)
 }

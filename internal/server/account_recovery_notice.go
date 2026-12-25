@@ -38,10 +38,32 @@ type phraseResetEvent struct {
 	userID, ip, client string
 	when               time.Time
 	factorsRemoved     bool
+	// to is the account's own recipients, read before the reset.
+	to []string
 }
 
-// notifyPhraseReset sends the notices for a reset that was just committed.
-func (s *Server) notifyPhraseReset(c *ctx, factorsRemoved bool) {
+// phraseResetRecipients lists the account's addresses and its verified
+// recovery email as they are before the reset. An error is logged: the
+// reset goes ahead and the notice goes to what could be read.
+func (s *Server) phraseResetRecipients(ctx context.Context, userID string) []string {
+	to, err := memberNoticeRecipients(s.st.DB, userID)
+	if err != nil {
+		s.log.Error("recovery phrase reset notice: addresses", "user", userID, "err", err)
+	}
+	if st, err := s.loadSettings(userID); err == nil {
+		email, _ := st["Email"].(map[string]any)
+		addr, _ := email["Value"].(string)
+		if status, _ := email["Status"].(float64); status == 1 && addr != "" {
+			to = append(to, normEmail(addr))
+		}
+	}
+	return to
+}
+
+// notifyPhraseReset sends the notices for a reset that was just committed,
+// to the recipients read before it (phraseResetRecipients) and the
+// organization's other administrators.
+func (s *Server) notifyPhraseReset(c *ctx, factorsRemoved bool, to []string) {
 	if s.cfg.Mailer == nil {
 		return
 	}
@@ -51,7 +73,7 @@ func (s *Server) notifyPhraseReset(c *ctx, factorsRemoved bool) {
 		return
 	}
 	s.failedAll(key)
-	ev := phraseResetEvent{userID: c.userID, ip: s.clientIP(c.r), when: s.now(), factorsRemoved: factorsRemoved,
+	ev := phraseResetEvent{userID: c.userID, to: to, ip: s.clientIP(c.r), when: s.now(), factorsRemoved: factorsRemoved,
 		client: clientDescription(s.brand(), c.r.Header.Get("x-pm-appversion"), c.r.Header.Get("User-Agent"))}
 	go s.sendPhraseResetNotices(ev)
 }
@@ -64,19 +86,9 @@ func (s *Server) sendPhraseResetNotices(ev phraseResetEvent) {
 		s.log.Error("recovery phrase reset notice", "user", ev.userID, "err", err)
 		return
 	}
-	name = publicEmail(name)
-	to, err := memberNoticeRecipients(db, ev.userID)
-	if err != nil {
-		s.log.Error("recovery phrase reset notice: addresses", "user", ev.userID, "err", err)
-		return
-	}
-	if st, err := s.loadSettings(ev.userID); err == nil {
-		email, _ := st["Email"].(map[string]any)
-		addr, _ := email["Value"].(string)
-		if status, _ := email["Status"].(float64); status == 1 && addr != "" {
-			to = append(to, normEmail(addr))
-		}
-	}
+	name = deviceLabel(publicEmail(name))
+	to := ev.to
+	var err error
 	brand := s.brand()
 	when := ev.when.UTC().Format("2 January 2006, 15:04 UTC")
 
