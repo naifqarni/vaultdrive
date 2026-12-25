@@ -100,7 +100,9 @@ jobs:
           # Each client acts 10 times as often as one person, so N clients stand
           # for 10N people (docs/performance.md). On a miss the failing
           # operations are also written as an annotation, which the checks API shows.
-          loadtest-out/loadtest -scenario org -clients ${{ steps.s.outputs.org_clients }} -speed 10 \
+          # On Postgres the database is the one the run above used, so these
+          # people get their own names (-prefix org).
+          loadtest-out/loadtest -scenario org -prefix org -clients ${{ steps.s.outputs.org_clients }} -speed 10 \
             -duration ${{ steps.s.outputs.org_duration }} -seed-files 20 -db "${{ steps.s.outputs.db }}" \
             -max-errors 0 -slo default -json loadtest-out/report-org.json -markdown loadtest-out/report.md \
             2> loadtest-out/org-stderr.txt | tee loadtest-out/report-org.txt || {

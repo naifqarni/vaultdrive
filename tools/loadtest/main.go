@@ -257,7 +257,11 @@ func startServer(n int, prefix, password, db, blocksSpec, mirrorSpec string, one
 	if err != nil {
 		return "", nil, err
 	}
-	cfg := server.Config{DataDir: dir, Blocks: blocks, AnonRateLimit: -1, SessionRateLimit: -1, TenantRateLimit: -1, Logger: logger()}
+	// Each run has a fresh data directory, so a database kept from an
+	// earlier run (-db postgres://...) has audit chains signed with a key
+	// that is gone; a load test starts a new one.
+	cfg := server.Config{DataDir: dir, Blocks: blocks, AnonRateLimit: -1, SessionRateLimit: -1, TenantRateLimit: -1,
+		AuditAcceptNewKey: true, Logger: logger()}
 	if rateLimits {
 		cfg.AnonRateLimit, cfg.SessionRateLimit, cfg.TenantRateLimit = 0, 0, 0
 	}
