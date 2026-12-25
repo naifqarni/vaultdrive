@@ -358,7 +358,6 @@ func TestUpdatesAreStoredTogetherInOrder(t *testing.T) {
 	go func() { errs <- rm.updates(senders[0], [][]byte{update("u-0")}) }()
 	<-b.addIn // the first write is in flight
 	for i := 1; i < len(senders); i++ {
-		i := i
 		go func() { errs <- rm.updates(senders[i], [][]byte{update(fmt.Sprint("u-", i))}) }()
 		time.Sleep(20 * time.Millisecond) // so that they queue in this order
 	}
