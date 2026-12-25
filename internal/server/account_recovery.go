@@ -35,6 +35,11 @@ import (
 const (
 	mnemonicDisabled = 0
 	mnemonicEnabled  = 1 // enabled but not set
+	// mnemonicOutdated: set, but a user key was added since, so the phrase's
+	// key copies lack it and the phrase cannot reset the account (the reset
+	// must name every user key). As on Proton, the apps show it as outdated
+	// and offer a new phrase; the old copies stay, to reactivate old keys.
+	mnemonicOutdated = 2
 	mnemonicSet      = 3
 
 	codeNoResetMethods = 2029
@@ -313,6 +318,13 @@ func (s *Server) getMnemonicReset(c *ctx) (J, error) {
 	}
 	keys, err := s.mnemonicKeys(c.userID)
 	return J{"MnemonicStatus": status, "MnemonicUserKeys": keys}, err
+}
+
+// markMnemonicOutdated is called in the transaction that adds a user key:
+// a phrase saved before it no longer covers every key.
+func markMnemonicOutdated(tx *sql.Tx, userID string) error {
+	_, err := tx.Exec(`UPDATE mnemonics SET status=? WHERE user_id=? AND status=?`, mnemonicOutdated, userID, mnemonicSet)
+	return err
 }
 
 // checkAllUserKeys checks that keys names every user key exactly once.
