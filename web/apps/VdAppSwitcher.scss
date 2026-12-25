@@ -106,8 +106,11 @@
 	}
 }
 
-// The Contacts app (VdContactsApp.tsx), in the Ledger frame (VdAppFrame.scss): Proton's contacts
-// panel on the sheet, under the page title, a readable list's width.
+// The Contacts app (VdContactsApp.tsx): a page, not Proton's side panel stretched. Proton's
+// contact components stay as they are (the same encryption and actions); only their layout moves:
+// the title and its line, then the tabs with Add and Import at the same row's end, the search, and
+// the list as a one-line table (name, address, groups) at 44px rows (web/scripts/app-switcher.mjs).
+// Bulk actions show only once a contact is ticked; group labels are quiet tints of their colour.
 .vd-contacts-app .vd-frame-sheet {
 	display: flex;
 	flex-direction: column;
@@ -118,71 +121,180 @@
 	padding-block-end: 0;
 }
 
+.vd-contacts-lead {
+	margin: var(--s-1, 4px) 0 0;
+	max-inline-size: 46rem;
+	color: var(--text-weak);
+	font: 400 var(--t-meta, 13px/18px) var(--font-sans, inherit);
+}
+
 .vd-contacts-panel {
 	flex: 1;
 	min-block-size: 0;
-	max-inline-size: 960px;
+	inline-size: 100%;
+	max-inline-size: 1120px;
 	padding-inline: var(--gutter, 32px);
 
-	// The panel is the page here: no close button.
-	.drawer-app-header-actions > div:last-child {
-		display: none;
-	}
-
-	// Proton's panel paints its header and footer on the paper; here they are on the sheet.
+	// Proton's panel paints its header and footer; here they are part of the page.
 	.drawer-app-view,
-	.drawer-app-header,
-	.drawer-app-footer,
+	.header--drawer,
+	.footer,
 	.drawer-app-view > * {
 		background: transparent;
 	}
 
-	// The tabs sit on the ink rule, the current one marked in the signal blue.
-	.drawer-app-header {
-		padding-inline: 0;
+	// No close button: the panel is the page.
+	.drawer-app-header-actions > div:last-child {
+		display: none;
 	}
 
-	.drawer-contact-tabs {
+	// Row 1: the tabs, then Add and Import at its end. Row 2: search, toolbar and list.
+	#drawer-app-proton-contact {
+		display: grid;
+		grid-template-columns: minmax(0, 1fr) auto;
+		grid-template-rows: auto minmax(0, 1fr);
+		align-items: end;
+		border-block-end: 0;
+
+		> :first-child {
+			grid-column: 1;
+			grid-row: 1;
+		}
+
+		> .contacts-widget {
+			grid-column: 1 / -1;
+			grid-row: 2;
+			align-self: stretch;
+			min-block-size: 0;
+		}
+
+		> :last-child:not(.contacts-widget) {
+			grid-column: 2;
+			grid-row: 1;
+		}
+	}
+
+	.header--drawer {
+		padding: var(--s-3, 12px) 0 0;
+	}
+
+	.footer {
+		flex-direction: row-reverse;
+		align-items: center;
+		gap: var(--s-2, 8px);
+		padding: var(--s-3, 12px) 0 var(--s-2, 8px);
+		border: 0;
+
+		.w-full,
+		.button {
+			inline-size: auto;
+		}
+	}
+
+	// The tabs on one hairline, the current one marked in the accent.
+	.drawer-contact-tabs,
+	.tabs {
 		inline-size: 100%;
-		border-block-end: var(--hair-w, 1px) solid var(--rule, var(--border-norm));
+	}
 
-		.tabs-list-item {
-			border-block-end: 0;
-		}
+	.tabs-list-item {
+		border-block-end: 0;
+	}
 
-		.tabs-list-link {
-			min-block-size: 40px;
-			padding-inline: var(--s-4, 16px);
-			color: var(--text-weak);
-		}
+	.tabs-list-link {
+		min-block-size: 40px;
+		padding-inline: 0;
+		margin-inline-end: var(--s-5, 20px);
+		color: var(--text-weak);
+		font-weight: 500;
 
-		[aria-selected='true'] .tabs-list-link,
-		.tabs-list-link[aria-selected='true'] {
+		&[aria-selected='true'] {
 			color: var(--text, var(--text-norm));
 		}
-
-		.tabs-indicator {
-			background: var(--signal, var(--primary));
-		}
 	}
 
-	// Rows: hairlines and the density's height, the hover a paper tint.
-	.contacts-widget {
-		.item-container,
-		.item-container-row {
-			border-radius: 0;
-			border-block-end: var(--hair-w, 1px) solid var(--line, var(--border-weak));
-		}
-
-		.item-container:hover,
-		.item-container-row:hover {
-			background: var(--panel, var(--background-weak));
-		}
+	.tabs-indicator {
+		background: var(--signal, var(--primary));
 	}
 
-	.drawer-app-footer,
-	.drawer-app-view > div:last-child:has(> .button) {
+	.contacts-widget-search-container,
+	.contacts-widget-toolbar {
 		padding-inline: 0;
+	}
+
+	.contacts-widget-search-container {
+		max-inline-size: 28rem;
+	}
+
+	.contacts-widget-toolbar {
+		border-block-end: var(--hair-w, 1px) solid var(--line, var(--border-weak));
+	}
+
+	// Bulk actions (groups, delete, more) only once something is ticked.
+	.contacts-widget:not(:has(.item-checkbox:checked, .item-checkbox input:checked)) .contacts-widget-toolbar .border-left {
+		display: none;
+	}
+
+	// The list: one line per person, a hairline between rows, a soft hover.
+	.contact-item-container,
+	.item-container,
+	.item-container-row {
+		margin: 0;
+		padding-inline: var(--s-2, 8px);
+		border-block-end: var(--hair-w, 1px) solid var(--line, var(--border-weak));
+		border-radius: 0;
+		background: none;
+
+		> div {
+			align-items: center;
+		}
+
+		&:hover {
+			background: var(--sunken, var(--background-weak));
+		}
+
+		&.item-is-selected,
+		&[aria-checked='true'] {
+			background: var(--signal-soft, var(--background-weak));
+		}
+	}
+
+	.contact-item-container .conversation-titlesender {
+		display: grid;
+		grid-template-columns: minmax(0, 15rem) minmax(0, 1fr) minmax(0, 14rem);
+		align-items: center;
+		column-gap: var(--s-4, 16px);
+
+		> * {
+			margin: 0;
+			padding: 0;
+		}
+
+		> :nth-child(2) {
+			color: var(--text-weak);
+			font-size: 13px;
+		}
+	}
+
+	.item-checkbox-label {
+		align-self: center;
+	}
+
+	.item-icon,
+	.item-icon-compact {
+		inline-size: 28px;
+		block-size: 28px;
+		border-radius: 50%;
+		background: var(--av-1, var(--sunken));
+		color: var(--av-1-t, var(--text));
+		font-size: 11px;
+	}
+
+	// Group labels: a quiet tint of the group's colour, not a solid block.
+	.label-stack-item-inner {
+		background-color: color-mix(in srgb, var(--label-bg, var(--text-weak)) 14%, var(--bg, #fff)) !important;
+		color: color-mix(in srgb, var(--label-bg, var(--text-weak)) 70%, var(--text, #000));
+		font-weight: 500;
 	}
 }
 
@@ -192,8 +304,37 @@
 	}
 }
 
+// Phone: the buttons under the tabs, the address under the name, no groups column.
 @media (max-width: 680px) {
 	.vd-contacts-panel {
 		padding-inline: var(--s-4, 16px);
+
+		#drawer-app-proton-contact {
+			grid-template-columns: minmax(0, 1fr);
+			grid-template-rows: auto auto minmax(0, 1fr);
+
+			> .contacts-widget {
+				grid-row: 3;
+			}
+
+			> :last-child:not(.contacts-widget) {
+				grid-column: 1;
+				grid-row: 2;
+			}
+		}
+
+		.footer {
+			flex-direction: row;
+			padding-block: var(--s-2, 8px);
+		}
+
+		.contact-item-container .conversation-titlesender {
+			grid-template-columns: minmax(0, 1fr);
+			row-gap: 0;
+		}
+	}
+
+	.vd-contacts-lead {
+		display: none;
 	}
 }

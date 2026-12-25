@@ -1,5 +1,10 @@
 {
 "contexts": {
+"vd:Contacts": {
+"Your contacts' details are encrypted on this device. The server reads only names, email addresses and groups, to list and search them.": [
+"تُشفَّر تفاصيل جهات اتصالك على هذا الجهاز. لا يقرأ الخادم إلا الأسماء وعناوين البريد والمجموعات، لعرضها والبحث فيها."
+]
+},
 "Label for contact group team": {
 "Team": [
 "الفريق"

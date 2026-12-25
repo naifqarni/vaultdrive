@@ -15,7 +15,15 @@ export const VdContactsApp = () => {
     const title = c('vd:Apps').t`Contacts`;
     return (
         <VdAppFrame app="contacts" home="/people" className="vd-contacts-app" data-testid="vd-contacts-app">
-            <VdPageHead title={title} />
+            <VdPageHead
+                title={title}
+                sub={
+                    <p className="vd-contacts-lead">
+                        {c('vd:Contacts')
+                            .t`Your contacts' details are encrypted on this device. The server reads only names, email addresses and groups, to list and search them.`}
+                    </p>
+                }
+            />
             <div className="vd-contacts-panel flex flex-column flex-nowrap">
                 <DrawerContactView importDropdown={<ContactsTabImportDropdown />} />
             </div>
