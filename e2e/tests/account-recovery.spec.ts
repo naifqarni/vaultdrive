@@ -174,6 +174,13 @@ const createPhrase = async (page: Page, pass: string, app?: Authenticator) => {
         .click({ timeout: 3000 })
         .catch(() => {});
     const dialog = page.getByRole('dialog').filter({ hasText: 'Download your recovery phrase' });
+    // Where the browser can save the PDF kit, the dialog offers it first, and the phrase as
+    // text behind "Or copy recovery phrase as text" (as in org-admin.spec.ts).
+    const toText = dialog.getByTestId('switch-to-copy');
+    await expect(dialog.getByTestId('copy-recovery-phrase').or(toText).first()).toBeVisible({ timeout: 30_000 });
+    if (await toText.isVisible()) {
+        await toText.click();
+    }
     await dialog.getByTestId('copy-recovery-phrase').click();
     await confirmPassword(page, pass, app);
     const shown = dialog.getByTestId('account:recovery:generatedRecoveryPhrase');
