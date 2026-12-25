@@ -549,9 +549,16 @@ test('text and PDF preview', async () => {
     await exactRow(pdfName).dblclick();
     await expect(preview).toBeVisible();
     await expect(preview.getByTestId('preview:file-name')).toContainText(pdfName);
-    // The PDF renders in a sandboxed frame or an object; either way not the error screen.
-    await expect(preview.locator('iframe, object, embed, canvas').first()).toBeVisible({ timeout: 60_000 });
-    await expect(preview.getByTestId('file-preview:unsupported-preview-text')).toHaveCount(0);
+    // The PDF renders in a frame or an object where the browser has a PDF viewer. Where it has
+    // none (Firefox and WebKit under Playwright, phones) the preview says so and offers Download
+    // (web/scripts/layout-fixes.mjs, canShowPdfInline); never the "not supported" screen.
+    const inline = preview.locator('iframe, object, embed, canvas');
+    const fallback = preview.getByTestId('file-preview:unsupported-preview-text');
+    await expect(inline.or(fallback).first()).toBeVisible({ timeout: 60_000 });
+    if (await fallback.isVisible()) {
+        await expect(fallback).toHaveText('Preview not available on this device');
+        await expect(fallback.locator('..').getByRole('button', { name: 'Download', exact: true })).toBeVisible();
+    }
     await preview.getByTestId('preview:button:close').click();
     await expect(preview).toBeHidden();
 });

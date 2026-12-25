@@ -507,19 +507,19 @@ const walkDrive = async (cell: Cell, s: Session) => {
     }
 
     const pdfPreview = await openPreview(s, pdfName);
-    // Proton shows a PDF with the browser's own viewer; a browser that has none (Chrome on
-    // Android, the headless test browser) gets "Download" instead, which must then work.
-    const viewer = await page.evaluate(() => navigator.pdfViewerEnabled || /iPhone|iPad/.test(navigator.userAgent));
-    if (viewer) {
-        await expect(pdfPreview.locator('iframe, embed, object, canvas').first()).toBeAttached({ timeout: 30_000 }).catch(() => {
-            note(cell, s, 'PDF preview', 'no PDF viewer in the preview');
-        });
-    } else {
+    // A desktop browser with a PDF viewer shows the PDF in the page. A phone, or a browser with
+    // no viewer (the headless test browser), gets "Preview not available on this device" with
+    // Download instead (web/scripts/layout-fixes.mjs, canShowPdfInline), which must then work.
+    const inline = pdfPreview.locator('iframe, embed, object, canvas');
+    const fallback = pdfPreview.getByTestId('file-preview:unsupported-preview-text');
+    // Either shows once the file is decrypted, which can take a while on a slow runner.
+    await expect(inline.or(fallback).first()).toBeAttached({ timeout: 30_000 }).catch(() => {});
+    if (await fallback.isVisible().catch(() => false)) {
         pdfFallback.add(s.device);
         const download = pdfPreview.getByRole('button', { name: msg(cell.lang, 'Action', 'Download'), exact: true });
-        // It shows once the file is decrypted, which can take a while on a slow runner.
-        await download.first().waitFor({ timeout: 30_000 }).catch(() => {});
         await tappable(cell, s, 'PDF preview', 'Download (no PDF viewer here)', download);
+    } else if (!(await inline.count())) {
+        note(cell, s, 'PDF preview', 'neither the PDF nor Download in the preview');
     }
     await check(cell, s, 'Drive', 'PDF preview', { root: pdfPreview });
     await closePreview(page);
