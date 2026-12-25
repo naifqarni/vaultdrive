@@ -16833,15 +16833,9 @@
 ]
 },
 "vd:SharedDrives": {
-"No shared drives yet": [
-"لا توجد أقراص مشتركة بعد"
-],
-"A shared drive belongs to your organization, not to one person. Create one, open it, and share it with the people who need it.": [
-"القرص المشترك ملك لمؤسستك وليس لشخص واحد. أنشئ قرصًا وافتحه وشاركه مع من يحتاجه."
-],
-"Drives your organization shares with you show up here.": [
-"تظهر هنا الأقراص التي تشاركها مؤسستك معك."
-],
+"No shared drives yet": ["لا توجد أقراص مشتركة بعد"],
+"A shared drive belongs to your organization, not to one person. Create one, open it, and share it with the people who need it.": ["القرص المشترك ملك لمؤسستك وليس لشخص واحد. أنشئ قرصًا وافتحه وشاركه مع من يحتاجه."],
+"Drives your organization shares with you show up here.": ["تظهر هنا الأقراص التي تشاركها مؤسستك معك."],
 "Shared drives": [
 "الأقراص المشتركة"
 ],
@@ -17188,7 +17182,7 @@
 "Looking through your old drive": [
 "جارٍ البحث في سحابتك القديمة"
 ],
-"Move from old cloud": [
+"Move from old drive": [
 "النقل من السحابة القديمة"
 ],
 "Move my files": [
@@ -19932,12 +19926,6 @@
 ],
 "Your recovery phrase is out of date.": [
 "عبارة الاسترداد قديمة."
-],
-"Encrypted": [
-"مشفَّر"
-],
-"Close the tour": [
-"إغلاق الجولة"
 ]
 },
 "vd:OrgOverview storage": {

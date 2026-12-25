@@ -189,7 +189,7 @@ test('nextcloud: first sign-in asks to move', async () => {
         await prompt.click();
     } else {
         // Answered on an earlier run: the page is in the sidebar until the move is done.
-        const link = page.getByRole('link', { name: 'Move from old cloud' });
+        const link = page.getByRole('link', { name: 'Move from old drive' });
         if (await link.isVisible().catch(() => false)) {
             await link.click();
         } else {
@@ -277,7 +277,7 @@ test('nextcloud: copy, stop in the middle, continue', async () => {
     await page.screenshot({ path: 'results/nextcloud-done.png', fullPage: true });
     // Once the move is done, the sidebar entry goes.
     if (!mobile) {
-        await expect(page.getByRole('link', { name: 'Move from old cloud' })).toHaveCount(0);
+        await expect(page.getByRole('link', { name: 'Move from old drive' })).toHaveCount(0);
     }
 });
 
