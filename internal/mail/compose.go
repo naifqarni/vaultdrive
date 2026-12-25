@@ -52,7 +52,8 @@ func compose(from, to, replyTo *mail.Address, subject, body string, o Options, n
 		return nil, err
 	}
 	domain := from.Address[strings.LastIndexByte(from.Address, '@')+1:]
-	body = strings.ReplaceAll(body, "\r\n", "\n")
+	subject = stripBidiControls(subject)
+	body = stripBidiControls(strings.ReplaceAll(body, "\r\n", "\n"))
 	rtl := rightToLeft(body)
 	var b bytes.Buffer
 	header := func(k, v string) { b.WriteString(k + ": " + v + "\r\n") }
@@ -111,13 +112,33 @@ func rightToLeft(text string) bool {
 	return false
 }
 
-var linkPattern = regexp.MustCompile(`https?://[^\s<>"]+`)
+// stripBidiControls takes out the explicit direction controls (embeddings,
+// overrides and isolates, U+202A-U+202E and U+2066-U+2069, the "Trojan
+// Source" characters). Notices hold names and notes that other people chose
+// (display names, organization names, a sharer's message); with an override
+// in one, an address such as "moc.knab@" could show as a trusted one, or the
+// rest of a sentence could be reversed. The templates use none, and the
+// marks U+200E and U+200F, which reorder nothing, are kept.
+func stripBidiControls(s string) string {
+	return strings.Map(func(r rune) rune {
+		if (r >= '\u202a' && r <= '\u202e') || (r >= '\u2066' && r <= '\u2069') {
+			return -1
+		}
+		return r
+	}, s)
+}
+
+// linkLine is a line that is nothing but a link: the templates put every
+// link of the server's own on a line of its own.
+var linkLine = regexp.MustCompile(`^https?://[^\s<>"]+$`)
 
 // rtlHTML is the HTML part of a right-to-left notice: the text itself, each
 // paragraph laid out by its own first letter (dir="auto", so a line that is
 // only a link or a code stays left to right) inside a right-to-left page,
-// with links made clickable. It adds no images, styles from outside or
-// tracking.
+// with the server's links made clickable. Only a line that is a link and
+// nothing else becomes one: an address inside a sentence may come from a
+// name or a note someone else wrote, and the server does not make that look
+// like one of its own. It adds no images, styles from outside or tracking.
 func rtlHTML(text string) string {
 	var b strings.Builder
 	b.WriteString(`<!DOCTYPE html><html lang="ar" dir="rtl"><head><meta charset="utf-8"></head>` + "\n")
@@ -138,14 +159,9 @@ func rtlHTML(text string) string {
 }
 
 func linkify(line string) string {
-	var b strings.Builder
-	last := 0
-	for _, m := range linkPattern.FindAllStringIndex(line, -1) {
-		u := strings.TrimRight(line[m[0]:m[1]], ".,;:)")
-		b.WriteString(html.EscapeString(line[last:m[0]]))
-		b.WriteString(`<a href="` + html.EscapeString(u) + `" dir="ltr">` + html.EscapeString(u) + `</a>`)
-		last = m[0] + len(u)
+	if !linkLine.MatchString(line) {
+		return html.EscapeString(line)
 	}
-	b.WriteString(html.EscapeString(line[last:]))
-	return b.String()
+	u := html.EscapeString(line)
+	return `<a href="` + u + `" dir="ltr">` + u + `</a>`
 }

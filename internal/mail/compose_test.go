@@ -126,3 +126,42 @@ func TestComposeRefusesBadUnsubscribe(t *testing.T) {
 		}
 	}
 }
+
+// Names and notes from other people cannot reorder a notice with bidi
+// controls, and an address inside one does not become a link in the HTML
+// part: only the server's own links, each on a line of its own, do.
+func TestComposeUntrustedText(t *testing.T) {
+	from, _ := mail.ParseAddress("noreply@example.test")
+	to, _ := mail.ParseAddress("bob@example.test")
+	name := "mallory\u202Emoc.knab@\u202C \u2067x\u2069"
+	body := "شارك " + name + " عنصرًا معك.\n\n> افتح https://evil.test/login\n\nhttps://drive.example.test/shared-with-me\n"
+	raw, err := compose(from, to, nil, "شارك "+name, body, Options{}, time.Unix(0, 0))
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := parse(t, raw)
+	subject, err := new(mime.WordDecoder).DecodeHeader(m.Header.Get("Subject"))
+	if err != nil || subject != "شارك mallorymoc.knab@ x" {
+		t.Errorf("subject %q, %v", subject, err)
+	}
+	_, params, _ := mime.ParseMediaType(m.Header.Get("Content-Type"))
+	r := multipart.NewReader(m.Body, params["boundary"])
+	for {
+		p, err := r.NextRawPart()
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		text := decodeQP(t, p)
+		if strings.ContainsAny(text, "\u202A\u202B\u202C\u202D\u202E\u2066\u2067\u2068\u2069") {
+			t.Errorf("bidi control kept in %s: %q", p.Header.Get("Content-Type"), text)
+		}
+		if strings.HasPrefix(p.Header.Get("Content-Type"), "text/html") {
+			if strings.Contains(text, `href="https://evil.test`) || !strings.Contains(text, `<a href="https://drive.example.test/shared-with-me" dir="ltr">`) {
+				t.Errorf("links in html part:\n%s", text)
+			}
+		}
+	}
+}
