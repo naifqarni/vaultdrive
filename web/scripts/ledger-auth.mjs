@@ -255,6 +255,99 @@ patch(
     'reset option notice'
 );
 
+
+// ---------------------------------------------------------------------------------------------
+// 6. The journey's side panel (ledger-auth.scss "Journey"): every signed-out page and every
+// sign-up step gets the same panel on wide screens. Presentation only: the forms, their
+// handlers and their test ids are untouched.
+patch(
+    layout,
+    "import { LedgerHostCheck } from './LedgerAuthFooter';",
+    "import { LedgerAuthAside, LedgerHostCheck } from './LedgerAuthFooter';",
+    'journey panel import'
+);
+patch(
+    layout,
+    "'flex *:min-size-auto flex-nowrap flex-column h-full overflow-auto relative ui-standard sign-layout-bg',",
+    "'flex *:min-size-auto flex-nowrap flex-column h-full overflow-auto relative ui-standard sign-layout-bg ledger-auth-split',",
+    'journey layout class'
+);
+patch(
+    layout,
+    /(\n\s*)<PublicTopBanners \/>\n(\s*)<header/,
+    '$1<PublicTopBanners />$1<LedgerAuthAside lockup={<LedgerLockup />} />\n$2<header',
+    'journey panel'
+);
+patch(
+    signupLayout,
+    "import { LedgerAuthFooter, LedgerHostCheck } from '../layout/LedgerAuthFooter';",
+    "import { LedgerAuthAside, LedgerAuthFooter, LedgerHostCheck } from '../layout/LedgerAuthFooter';\nimport { LedgerLockup } from '@proton/components/components/ledger/LedgerLockup';",
+    'sign-up journey panel import'
+);
+patch(
+    signupLayout,
+    "'flex *:min-size-auto flex-nowrap flex-column h-full overflow-auto relative signup-v2-wrapper',",
+    "'flex *:min-size-auto flex-nowrap flex-column h-full overflow-auto relative signup-v2-wrapper ledger-auth-split',",
+    'sign-up journey layout class'
+);
+patch(
+    signupLayout,
+    /(\n\s*)<PublicTopBanners \/>\n(\s*)<LayoutHeader/,
+    '$1<PublicTopBanners />$1<LedgerAuthAside lockup={<LedgerLockup />} />\n$2<LayoutHeader',
+    'sign-up journey panel'
+);
+
+
+// ---------------------------------------------------------------------------------------------
+// 7. Sign-up follows the person's light or dark choice, like sign-in. Proton pins sign-up (and
+// some other public paths) to its fixed "Storefront" theme, which our palettes don't cover, and
+// its sign-up header has no light/dark switch. Here no path pins a theme, so every signed-out
+// page uses the saved choice or the device's, and sign-up gets the same switch as sign-in.
+patch(
+    `${account}/public-app/theme/getThemeFromLocation.ts`,
+    `): Partial<ThemeSetting> | null => {
+    const { pathname }`,
+    `): Partial<ThemeSetting> | null => {
+    // vaultdrive: no public page pins a theme (web/scripts/ledger-auth.mjs §7).
+    if (true as boolean) {
+        return null;
+    }
+    const { pathname }`,
+    'sign-up follows light/dark'
+);
+const signupHeader = `${account}/public-app/single-signup-v2/LayoutHeader.tsx`;
+patch(
+    signupHeader,
+    "import LanguageSelect from '../layout/LanguageSelect';",
+    "import LanguageSelect from '../layout/LanguageSelect';\nimport { ThemeToggleDropdown } from '../theme/ThemeToggleDropdown';",
+    'sign-up theme switch import'
+);
+patch(
+    signupHeader,
+    `                {hasDecoration && languageSelect && (
+                    <LanguageSelect
+                        className={clsx('max-w-full ml-4 shrink-0', isDarkBg && 'opacity-70')}
+                        globe
+                        locales={locales}
+                        color={isDarkBg ? 'weak' : 'norm'}
+                    />
+                )}`,
+    `                {hasDecoration && (
+                    <div className="flex items-center gap-1 flex-nowrap shrink-0 ml-4">
+                        {languageSelect && (
+                            <LanguageSelect
+                                className={clsx('max-w-full shrink-0', isDarkBg && 'opacity-70')}
+                                globe
+                                locales={locales}
+                                color={isDarkBg ? 'weak' : 'norm'}
+                            />
+                        )}
+                        <ThemeToggleDropdown />
+                    </div>
+                )}`,
+    'sign-up theme switch'
+);
+
 // ---------------------------------------------------------------------------
 // 5. Radio groups get a name for screen readers.
 // RadioGroup returned bare radios with no group, so a screen reader did not
