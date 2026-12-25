@@ -94,6 +94,9 @@
 #     (web/scripts/no-desktop-check.mjs).
 #   - A dialog opened again while it is still closing stays open, so a second "Duplicate found"
 #     question during an upload is not lost (web/scripts/modal-reopen.mjs).
+#   - Accessibility: the upload status is announced to screen readers, and the search field no
+#     longer opens a popup that takes focus when it is tabbed to (web/scripts/a11y.mjs,
+#     e2e/tests/accessibility.spec.ts).
 #   - Docs makes one document per "New document", so the editor and the address bar never point
 #     at two different documents (web/scripts/docs-create-once.mjs).
 #   - Minimal UI: web/scripts/minimal.mjs takes out Proton's other products (app switcher, footer
@@ -171,6 +174,7 @@ build_drive() {
     node "$repo/web/scripts/crypto-profile.mjs" "$src"
     node "$repo/web/scripts/layout-fixes.mjs" "$src"
     node "$repo/web/scripts/modal-reopen.mjs" "$src"
+    node "$repo/web/scripts/a11y.mjs" "$src"
     node "$repo/web/scripts/account-settings.mjs" "$src"
     node "$repo/web/scripts/activity.mjs" "$src"
     node "$repo/web/scripts/watermark.mjs" "$src"
