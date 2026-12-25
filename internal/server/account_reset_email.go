@@ -306,10 +306,6 @@ func (s *Server) requestResetCode(c *ctx) (J, error) {
 		if !s.smsResetEnabled() {
 			return nil, errf(http.StatusUnprocessableEntity, codeNotAllowed, "This server cannot send text messages. Use your recovery email or recovery phrase")
 		}
-		// The server-wide cap says so to everyone alike.
-		if s.smsCapReached() {
-			return nil, errf(http.StatusUnprocessableEntity, codeNotAllowed, "Too many text messages were sent. Please try again later, or use your recovery phrase")
-		}
 	} else if !s.emailResetEnabled() {
 		return nil, errf(http.StatusUnprocessableEntity, codeNotAllowed, "This server cannot reset a password by email. Use your recovery phrase")
 	}
@@ -355,7 +351,9 @@ func (s *Server) requestResetCode(c *ctx) (J, error) {
 				return J{}, nil
 			}
 		}
-		if !s.takeSMS() {
+		// The server-wide cap answers like any other request (only real
+		// accounts spend it, so a different answer would tell them apart).
+		if !s.takeSMS(&s.smsHour) {
 			return J{}, nil
 		}
 	} else if (req.Email != "" && normEmail(req.Email) != dest) || !s.mailable(c, dest) {
@@ -710,7 +708,7 @@ func (s *Server) resetKeys(c *ctx) (J, error) {
 		return nil, err
 	}
 	s.deliverSoon(mails)
-	if channel == resetChannelSMS {
+	if channel == resetChannelSMS && s.takeSMS(&s.smsHour) {
 		s.sendSMS(smsPasswordResetDone, recovery, fmt.Sprintf(
 			"The password of your %s account was reset with a code sent to this phone, and every device was signed out. "+
 				"If it wasn't you, reset it again from a safe device and tell your administrator.", s.brand()))

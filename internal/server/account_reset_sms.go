@@ -38,10 +38,12 @@ import (
 //     own addresses get the email notice, and the phone a text message.
 //
 // Against SMS pumping (people making the server send many paid messages to
-// numbers they profit from): codes go only to a number the owner stored and
-// verified with the password, never to a number given in the request; the
-// per-account and per-address limits of the email channel apply; the whole
-// server sends at most Config.SMSMaxPerHour messages an hour; and the
+// numbers they profit from): reset codes go only to a number the owner stored
+// with the password and verified, never to a number given in the request; a
+// verification code goes only to the number the signed-in owner stored, and
+// only while SMS reset is on; sends are limited per account, per client
+// address and per number (across accounts); reset codes and verification
+// codes each get at most Config.SMSMaxPerHour messages an hour; and the
 // operator may allow some countries only (Config.SMSAllowedPrefixes).
 const (
 	smsPasswordResetCode = "password_reset_code"
@@ -56,7 +58,10 @@ const (
 	phoneCodeTTL         = 10 * time.Minute
 	maxPhoneCodeSends    = 3
 	maxPhoneCodeSendsIP  = 10
-	maxPhoneCodeTries    = 5
+	// maxPhoneCodeSendsNumber limits verification codes to one number,
+	// whichever accounts store it.
+	maxPhoneCodeSendsNumber = 3
+	maxPhoneCodeTries       = 5
 )
 
 // smsEnabled says whether this server sends text messages at all.
@@ -136,20 +141,10 @@ func (s *Server) smsMaxPerHour() int {
 	return defaultSMSMaxPerHour
 }
 
-// smsCapReached says whether this hour's text messages are used up.
-func (s *Server) smsCapReached() bool {
-	b := &s.smsHour
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	if s.now().Sub(b.start) >= time.Hour {
-		return false
-	}
-	return b.n >= s.smsMaxPerHour()
-}
-
-// takeSMS takes one message from this hour's budget, or says it is used up.
-func (s *Server) takeSMS() bool {
-	b := &s.smsHour
+// takeSMS takes one message from this hour's budget for b, or says it is
+// used up. Reset codes and phone verification codes have separate budgets
+// (smsHour, smsVerifyHour), so that spending one doesn't stop the other.
+func (s *Server) takeSMS(b *smsBudget) bool {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if now := s.now(); now.Sub(b.start) >= time.Hour {
@@ -202,30 +197,41 @@ func (s *Server) forgetPhoneCode(userID string) {
 // sendPhoneCode serves POST core/v4/users/code with Type "sms": a code to
 // verify the signed-in account's own recovery phone, never another number.
 func (s *Server) sendPhoneCode(c *ctx, dest string) (J, error) {
-	if !s.smsEnabled() || s.authenticate(c) != nil {
+	// A recovery phone is only used for password reset, so without it no
+	// code is sent.
+	if !s.smsResetEnabled() || s.authenticate(c) != nil {
 		return nil, errf(http.StatusUnprocessableEntity, codeInvalidValue, "Codes can only be sent to an email address")
 	}
 	st, err := s.loadSettings(c.userID)
 	if err != nil {
 		return nil, err
 	}
-	phone, _, _ := settingPhone(st)
+	phone, status, _ := settingPhone(st)
+	if phone != "" && status == 1 {
+		return nil, errf(http.StatusUnprocessableEntity, codeNotAllowed, "Your recovery phone is already verified")
+	}
 	if given, ok := normPhone(dest); phone == "" || !ok || given != phone {
 		return nil, errf(http.StatusUnprocessableEntity, codeInvalidValue, "Codes are only sent to your recovery phone. Change it under Recovery first")
 	}
 	if !s.phoneAllowed(phone) {
 		return nil, errf(http.StatusUnprocessableEntity, codeNotAllowed, "This server cannot send text messages to this country")
 	}
-	key := "smssend:" + c.userID
-	ip := []failLimit{{"smssend-ip:" + s.clientIP(c.r), maxPhoneCodeSendsIP}}
-	if s.blocked(key, maxPhoneCodeSends) || s.limited(ip) {
+	// Per account, per client address and per number (whichever accounts
+	// store it), taken at once so that parallel requests can't overrun them.
+	limits := []failLimit{
+		{"smssend:" + c.userID, maxPhoneCodeSends},
+		{"smssend-ip:" + s.clientIP(c.r), maxPhoneCodeSendsIP},
+		{"smssend-num:" + phone, maxPhoneCodeSendsNumber},
+	}
+	if !s.reserveAll(limits) {
 		return nil, errf(http.StatusUnprocessableEntity, codeTooManyAttempts, "Too many codes sent. Please try again later")
 	}
-	if !s.takeSMS() {
+	if !s.takeSMS(&s.smsVerifyHour) {
+		for _, l := range limits {
+			s.unreserve(l.key)
+		}
 		return nil, errf(http.StatusUnprocessableEntity, codeTooManyAttempts, "Too many text messages were sent. Please try again later")
 	}
-	s.failed(key, maxPhoneCodeSends)
-	s.failedAll(ip)
 	n, err := rand.Int(rand.Reader, big.NewInt(1000000))
 	if err != nil {
 		return nil, err
@@ -259,8 +265,11 @@ func (s *Server) checkPhoneCode(userID, phone, token string) error {
 		}
 		code = token[i+1:]
 	}
+	// A try is taken before the code is compared, so that parallel guesses
+	// can't go past the limit; once it is reached the code is void.
 	key := "smscode:" + userID
-	if s.blocked(key, maxPhoneCodeTries) {
+	if !s.reserve(key, maxPhoneCodeTries) {
+		s.forgetPhoneCode(userID)
 		return errf(http.StatusUnprocessableEntity, codeTooManyAttempts, "Too many wrong codes. Ask for a new code later")
 	}
 	s.mu.Lock()
@@ -271,9 +280,9 @@ func (s *Server) checkPhoneCode(userID, phone, token string) error {
 	}
 	s.mu.Unlock()
 	if !ok {
-		s.failed(key, maxPhoneCodeTries)
 		return wrong
 	}
+	s.succeeded(key)
 	return nil
 }
 
@@ -281,7 +290,7 @@ func (s *Server) checkPhoneCode(userID, phone, token string) error {
 // human verification by text message (9001), with one it marks the
 // recovery phone verified.
 func (s *Server) verifyPhone(c *ctx) (J, error) {
-	if !s.smsEnabled() {
+	if !s.smsResetEnabled() {
 		return nil, errf(http.StatusUnprocessableEntity, codeNotAllowed, "This server cannot send text messages")
 	}
 	st, err := s.loadSettings(c.userID)

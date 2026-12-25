@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"regexp"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -223,10 +224,14 @@ func TestPasswordResetBySMSOff(t *testing.T) {
 		c, anon, _, texts, _ := smsServer(t, server.Config{})
 		anon.refused("GET", "/core/v4/users/reset?Username=alice", nil, 422, 2029)
 		anon.refused("POST", "/core/v4/reset", J{"Username": "alice", "Method": "phone"}, 422, 2011)
-		// The phone can still be verified.
-		verifyAlicePhone(t, c, texts)
+		// A number can be stored, but no code is sent to verify it: the
+		// phone has no other use here.
+		c.ok("PUT", "/core/v4/settings/phone", merge(J{"Phone": alicePhone}, c.proof("correct horse")))
+		c.refused("POST", "/core/v4/users/code", J{"Type": "sms", "Destination": J{"Phone": alicePhone}}, 422, 2001)
+		c.refused("POST", "/core/v4/verify/phone", nil, 422, 2011)
+		texts.none(t)
 		c.refused("PUT", "/core/v4/settings/phone/reset", merge(J{"Reset": 1}, c.proof("correct horse")), 422, 2011)
-		if p := c.ok("GET", "/core/v4/settings", nil)["UserSettings"].(J)["Phone"].(J); p["VDResetAvailable"] != false || p["Reset"] != 0.0 || p["Status"] != 1.0 {
+		if p := c.ok("GET", "/core/v4/settings", nil)["UserSettings"].(J)["Phone"].(J); p["VDResetAvailable"] != false || p["Reset"] != 0.0 || p["Status"] != 0.0 {
 			t.Fatalf("phone: %v", p)
 		}
 	})
@@ -327,13 +332,17 @@ func TestPasswordResetBySMSRefusals(t *testing.T) {
 		anon.ok("POST", "/core/v4/reset", J{"Username": "alice@example.test", "Method": "phone"})
 		texts.none(t)
 	})
-	// The whole server's hourly cap: the same refusal for every username.
+	// The whole server's hourly cap: past it nothing is sent, with the same
+	// answer as for any username. Verification codes have their own budget.
 	t.Run("hourly cap", func(t *testing.T) {
 		_, anon, texts, _ := setup(t, server.Config{SMSMaxPerHour: 2})
+		for range 2 {
+			anon.ok("POST", "/core/v4/reset", J{"Username": "alice", "Method": "phone"})
+			texts.next(t)
+		}
 		anon.ok("POST", "/core/v4/reset", J{"Username": "alice", "Method": "phone"})
-		texts.next(t)
-		anon.refused("POST", "/core/v4/reset", J{"Username": "alice", "Method": "phone"}, 422, 2011)
-		anon.refused("POST", "/core/v4/reset", J{"Username": "nobody", "Method": "phone"}, 422, 2011)
+		anon.ok("POST", "/core/v4/reset", J{"Username": "nobody", "Method": "phone"})
+		texts.none(t)
 	})
 	t.Run("countries", func(t *testing.T) {
 		c, _, _, _, _ := smsServer(t, server.Config{SMSReset: true, SMSAllowedPrefixes: []string{"+971"}})
@@ -359,4 +368,24 @@ func TestPasswordResetBySMSRefusals(t *testing.T) {
 		// Turning the option on needs a verified phone.
 		c.refused("PUT", "/core/v4/settings/phone/reset", merge(J{"Reset": 1}, c.proof("correct horse")), 422, 2011)
 	})
+}
+
+// Parallel requests for verification codes can't overrun the per-account
+// limit (security review: the limit is taken before the message is sent).
+func TestRecoveryPhoneCodesInParallel(t *testing.T) {
+	c, _, _, texts, _ := smsServer(t, server.Config{SMSReset: true})
+	c.ok("PUT", "/core/v4/settings/phone", merge(J{"Phone": alicePhone}, c.proof("correct horse")))
+	var wg sync.WaitGroup
+	for range 10 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			c.call("POST", "/core/v4/users/code", J{"Type": "sms", "Destination": J{"Phone": alicePhone}})
+		}()
+	}
+	wg.Wait()
+	for range 3 {
+		texts.next(t)
+	}
+	texts.none(t)
 }

@@ -118,7 +118,7 @@ func (w *Webhook) Check() error { return checkURL(w.URL) }
 func checkURL(raw string) error {
 	u, err := url.Parse(raw)
 	if err != nil || u.Host == "" {
-		return fmt.Errorf("sms: bad URL %q", raw)
+		return errors.New("sms: the webhook URL can't be read")
 	}
 	switch u.Scheme {
 	case "https":
@@ -128,9 +128,9 @@ func checkURL(raw string) error {
 		if ip := net.ParseIP(host); (ip != nil && ip.IsLoopback()) || host == "localhost" {
 			return nil
 		}
-		return fmt.Errorf("sms: URL %q must be https (http only to a loopback address)", raw)
+		return fmt.Errorf("sms: the webhook URL (host %q) must be https (http only to a loopback address)", host)
 	}
-	return fmt.Errorf("sms: URL %q must be https", raw)
+	return fmt.Errorf("sms: the webhook URL (host %q) must be https", u.Hostname())
 }
 
 // Signature is the X-Vaultdrive-Signature value of a webhook request.

@@ -387,8 +387,9 @@ type Server struct {
 	emailCodes map[string]*emailCode
 	// phoneCodes holds the codes that verify a recovery phone, by account,
 	// and smsHour the server's text messages this hour (account_reset_sms.go).
-	phoneCodes map[string]*phoneCode
-	smsHour    smsBudget
+	phoneCodes    map[string]*phoneCode
+	smsHour       smsBudget
+	smsVerifyHour smsBudget
 	// blockBuffers holds a token per block held in memory (files.go).
 	blockBuffers chan struct{}
 	// answered keeps recently accepted or rejected invitations readable for
