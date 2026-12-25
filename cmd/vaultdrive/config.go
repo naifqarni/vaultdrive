@@ -75,6 +75,7 @@ var configKeys = map[string]bool{
 	"VAULTDRIVE_BRAND_NAME":                    true,
 	"VAULTDRIVE_ADMIN_ADDR":                    true,
 	"VAULTDRIVE_ADMIN_TRUSTED_PROXIES":         true,
+	"VAULTDRIVE_ADMIN_PASSWORD_ONLY":           true,
 	"VAULTDRIVE_ADMIN_TOKEN":                   true,
 	"VAULTDRIVE_DB":                            true,
 	"VAULTDRIVE_BLOCKS":                        true,

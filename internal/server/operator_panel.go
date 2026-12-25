@@ -95,6 +95,9 @@ func (s *Server) AdminHandler(token string) (http.Handler, error) {
 			s.log.Warn("admin: VAULTDRIVE_ADMIN_TOKEN is set but no longer signs in, because operator accounts exist; remove it")
 		}
 	}
+	if s.cfg.AdminPasswordOnly {
+		s.log.Warn("admin: VAULTDRIVE_ADMIN_PASSWORD_ONLY is on: operators sign in to the admin panel with a password alone, without an authenticator code. Use this only on a development server")
+	}
 	static, err := fs.Sub(adminFiles, "admin")
 	if err != nil {
 		return nil, err

@@ -137,6 +137,11 @@ type Config struct {
 	// no proxy in front of it, and the public proxy, or another container
 	// on its network, must not be able to choose the address it records.
 	AdminTrustedProxies []netip.Prefix
+	// AdminPasswordOnly lets operators set up and sign in to the admin panel
+	// without an authenticator code: for development servers only. Off, the
+	// default, every operator needs the code, and sessions and API tokens
+	// signed in without one stop working (operator_signin.go).
+	AdminPasswordOnly bool
 	// AnonRateLimit is how many requests without a session one client
 	// address may send per minute. Zero means 120; negative turns it off.
 	AnonRateLimit int

@@ -605,6 +605,17 @@ authenticator app (TOTP: 1Password, Google or Microsoft Authenticator, and the l
 in needs all three, and each code works once. Operators are not accounts of the drive: they
 cannot sign in to the apps, and users cannot sign in here.
 
+**Development servers only: password-only sign-in.** Starting the server with
+`-admin-password-only` (`VAULTDRIVE_ADMIN_PASSWORD_ONLY=1`) lets operators set up an account
+without an authenticator app and sign in with the password alone (a code that is typed must
+still be right). It is off by default; never turn it on for a server with real customers.
+While it is on, the server logs a warning at start, and the sign-in page and every panel page
+say so. The limits on failed sign-ins stay the same. Turned off again, sessions and API tokens
+signed in without a code stop working at once, and an operator set up without an app cannot
+sign in (the panel answers only "Wrong name, password or code"; the server log says why) until
+another operator (or `vaultdrive operator reset`) resets them for a new setup code, with which
+they add one.
+
 **The first operator.** On the server:
 
 ```sh
