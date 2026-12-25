@@ -5,17 +5,17 @@
 // Signed-out pages (sign-in, two-step code, sign-up, forgot password, recovery, invitations):
 //   - one footer on every page: "FSS · End-to-end encrypted", then Help (drive.<domain>/help) and
 //     Source code (/source, the AGPL notice), instead of "FSS. Privacy by default.";
-//   - under the card, the address check: "Before you type your password, check that your browser's
-//     address bar shows <the host this page is on>";
+//   - under the card, the address check: "Before you type your password, check that the address in
+//     your browser's address bar ends in <BRAND_DOMAIN>" (the domain is fixed at build time);
 //   - sign-up in the same white card as sign-in, without Proton's marketing headline;
 //   - 44px fields, square-cornered (4px) buttons, a quiet back button, usernames and addresses left
 //     to right in Arabic too, and on phones the card is the page.
 // Settings:
 //   - hairline cards, no shadows, one rhythm between sections, the ink rule under table headers;
 //   - sessions in plain words ("Where you are signed in", "Sign out", "This device"), and the
-//     session lifetime said the way this server applies it (90 days unused by default, or less if
-//     the organization sets it; internal/server/session_tokens.go, org_sessions.go), not Proton's
-//     "60 days";
+//     session lifetime said the way this server applies it (90 days unused and 180 days at most by
+//     default, or less if the organization sets it; internal/server/session_tokens.go, core.go,
+//     org_sessions.go), not Proton's "60 days";
 //   - the recovery score's action as the ink button; the Light theme named "Light", not "FSS".
 //
 // Presentation and wording only: no sign-in, session, recovery or key logic changes.
@@ -62,7 +62,17 @@ const patch = (file, from, to, what) => {
 // 1. The stylesheet and the footer component.
 const account = 'applications/account/src/app';
 copyFileSync(join(src, 'ledger-auth.scss'), join(root, 'packages/styles/scss/_ledger-auth.scss'));
-copyFileSync(join(src, 'LedgerAuthFooter.tsx'), join(root, account, 'public-app/layout/LedgerAuthFooter.tsx'));
+// The address check names the deployment's domain, fixed at build time (BRAND_DOMAIN), so a copy
+// of the page on another host still names the real one. It must be a plain host name.
+const domain = (process.env.BRAND_DOMAIN || '').trim().toLowerCase();
+if (domain && !/^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$/.test(domain)) {
+    console.error(`ledger-auth: BRAND_DOMAIN ${JSON.stringify(domain)} is not a host name`);
+    process.exit(1);
+}
+writeFileSync(
+    join(root, account, 'public-app/layout/LedgerAuthFooter.tsx'),
+    readFileSync(join(src, 'LedgerAuthFooter.tsx'), 'utf8').replace('__VD_LEDGER_DOMAIN__', domain || '__VD_LEDGER_DOMAIN__')
+);
 // @proton/styles lists the stylesheets apps may use (ledger.mjs added its own the same way).
 patch(
     'packages/styles/package.json',
@@ -134,7 +144,7 @@ const sessions = 'packages/components/containers/sessions/SessionsSection.tsx';
 patch(
     sessions,
     /c\('Info'\)\s*\.t`Unless you sign out of your account or change your password, your session will remain active\. Sessions expire after 60 days of inactivity\.`/,
-    "c('vd:Ledger').t`You stay signed in on a device until you sign out there, change your password, or leave it unused for 90 days (less if your organization sets a shorter time). Sign out any device you don't recognize, then change your password.`",
+    "c('vd:Ledger').t`A device stays signed in until you sign out there or change your password on another device. It is also signed out after 90 days without use, and after 180 days at most, or sooner if your organization sets shorter limits. Sign out any device you don't recognize, then change your password.`",
     'session lifetime'
 );
 patch(sessions, /c\('Action'\)\.t`Revoke all other sessions`/g, "c('vd:Ledger').t`Sign out of all other sessions`", 'sign out others');

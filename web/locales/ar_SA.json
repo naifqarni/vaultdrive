@@ -16767,6 +16767,15 @@
 ]
 },
 "vd:Ledger": {
+"Before you type your password, check that the address in your browser's address bar ends in ${ value }.": [
+"قبل كتابة كلمة المرور، تحقّق من أن العنوان في شريط العنوان بالمتصفح ينتهي بـ ${ value }."
+],
+"Before you type your password, check the address in your browser's address bar.": [
+"قبل كتابة كلمة المرور، تحقّق من العنوان في شريط العنوان بالمتصفح."
+],
+"A device stays signed in until you sign out there or change your password on another device. It is also signed out after 90 days without use, and after 180 days at most, or sooner if your organization sets shorter limits. Sign out any device you don't recognize, then change your password.": [
+"يبقى الجهاز مسجّل الدخول حتى تسجّل الخروج منه أو تغيّر كلمة المرور من جهاز آخر. ويُسجَّل خروجه أيضًا بعد 90 يومًا دون استخدام، وبعد 180 يومًا كحد أقصى، أو قبل ذلك إذا حدّدت مؤسستك مددًا أقصر. سجّل الخروج من أي جهاز لا تعرفه، ثم غيّر كلمة المرور."
+],
 "Create account": [
 "إنشاء الحساب"
 ],
@@ -16796,12 +16805,6 @@
 ],
 "Source code": [
 "الشيفرة المصدرية"
-],
-"Before you type your password, check that your browser's address bar shows ${ value }.": [
-"قبل كتابة كلمة المرور، تحقّق من أن شريط العنوان في المتصفح يعرض ${ value }."
-],
-"You stay signed in on a device until you sign out there, change your password, or leave it unused for 90 days (less if your organization sets a shorter time). Sign out any device you don't recognize, then change your password.": [
-"يبقى الجهاز مسجّل الدخول حتى تسجّل الخروج منه، أو تغيّر كلمة المرور، أو يبقى دون استخدام لمدة 90 يومًا (أو أقل إذا حدّدت مؤسستك مدة أقصر). سجّل الخروج من أي جهاز لا تعرفه، ثم غيّر كلمة المرور."
 ],
 "Sign out of all other sessions": [
 "تسجيل الخروج من كل الجلسات الأخرى"

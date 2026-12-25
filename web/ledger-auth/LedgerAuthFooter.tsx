@@ -31,12 +31,19 @@ export const LedgerAuthFooter = ({ className }: { className?: string }) => (
     </footer>
 );
 
-/** "Before you type your password, check the address bar": the host the page is really on. */
+/**
+ * "Before you type your password, check the address bar." The domain is fixed at build time
+ * (BRAND_DOMAIN, filled in by web/scripts/ledger-auth.mjs), never read from the page's own
+ * address: a copied page on another host then still names the real domain, which won't match its
+ * address bar. Without a build domain the advice is given without one.
+ */
+const LEDGER_DOMAIN: string = '__VD_LEDGER_DOMAIN__';
+
 export const LedgerHostCheck = () => {
-    const host = typeof window === 'undefined' ? '' : window.location.host;
+    const domain = LEDGER_DOMAIN.startsWith('__') ? '' : LEDGER_DOMAIN;
     const value = (
-        <bdi key="host" dir="ltr" className="ledger-v">
-            {host}
+        <bdi key="domain" dir="ltr" className="ledger-v">
+            {domain}
         </bdi>
     );
     return (
@@ -45,7 +52,11 @@ export const LedgerHostCheck = () => {
                 <circle cx="10" cy="10" r="7.25" fill="none" stroke="currentColor" strokeWidth="1.5" />
                 <path d="M10 9v5M10 6.1v.3" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
             </svg>
-            <span>{c('vd:Ledger').jt`Before you type your password, check that your browser's address bar shows ${value}.`}</span>
+            <span>
+                {domain
+                    ? c('vd:Ledger').jt`Before you type your password, check that the address in your browser's address bar ends in ${value}.`
+                    : c('vd:Ledger').t`Before you type your password, check the address in your browser's address bar.`}
+            </span>
         </p>
     );
 };

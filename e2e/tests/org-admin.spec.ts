@@ -546,7 +546,7 @@ test('g. the member changes their password and signs in with the new one', async
 
 test('h. the member lists their sessions and revokes another one', async () => {
     await carolAccount.goto(`${accountURL}/u/0/drive/security`);
-    const revoke = carolAccount.getByRole('button', { name: /^(Revoke|Sign out)$/ });
+    const revoke = carolAccount.getByRole('row').getByRole('button', { name: /^(Revoke|Sign out)$/ });
     await expect(carolAccount.getByText(/^(Current session|This device)$/).first()).toBeVisible({ timeout: 30_000 });
     // This session and the Drive one.
     await expect(revoke.first()).toBeVisible();
