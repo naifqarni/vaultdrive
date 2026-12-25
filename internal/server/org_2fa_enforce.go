@@ -305,9 +305,14 @@ func (s *Server) orgTwoFactorJSON(orgID string) (int, any) {
 // second factor: the organization's grace period (its own, or the
 // server's) from now, and at least a day. It is how an administrator lets in a member who was locked out.
 func (s *Server) resetMemberTwoFactorGrace(c *ctx) (J, error) {
-	return s.updateOrgMember(c, func(tx *sql.Tx, _ orgMembership, r memberRow) error {
+	return s.updateOrgMember(c, func(tx *sql.Tx, org orgMembership, r memberRow) error {
 		if !r.userID.Valid {
 			return errf(http.StatusUnprocessableEntity, codeNotAllowed, "This user has not joined yet")
+		}
+		// Not one's own: an administrator could otherwise put off the
+		// requirement for themselves for ever, one grace period at a time.
+		if r.id == org.memberID {
+			return errf(http.StatusUnprocessableEntity, codeNotAllowed, "Another administrator has to give you a new grace period")
 		}
 		_, err := tx.Exec(`UPDATE org_members SET two_factor_grace_from=? WHERE id=?`, s.now().Unix(), r.id)
 		return err

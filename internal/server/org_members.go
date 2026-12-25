@@ -411,6 +411,12 @@ func (s *Server) leaveOrganization(c *ctx) (J, error) {
 		if err := stripOrgAccess(tx, m.id, c.userID); err != nil {
 			return err
 		}
+		if err := detachOrgAddresses(tx, m.id, c.userID); err != nil {
+			return err
+		}
+		if err := endSessionsOpenedAsMembers(tx, c.userID); err != nil {
+			return err
+		}
 		for _, q := range []string{`DELETE FROM org_members WHERE id=?`, `DELETE FROM org_unprivatizations WHERE member_id=?`, `DELETE FROM org_invited_members WHERE member_id=?`, `DELETE FROM org_role_assignments WHERE member_id=?`} {
 			if _, err := tx.Exec(q, m.memberID); err != nil {
 				return err
@@ -1470,6 +1476,13 @@ func (s *Server) deleteMember(c *ctx) (J, error) {
 	if r.owner || r.id == org.memberID {
 		return nil, errf(http.StatusUnprocessableEntity, codeNotAllowed, "You cannot delete yourself or the organization's owner")
 	}
+	// A legal hold refuses before anything changes, in the realm too; it is
+	// checked again in the transaction.
+	if r.userID.Valid {
+		if err := refuseIfUserHeld(c.db(), r.userID.String); err != nil {
+			return nil, err
+		}
+	}
 	// Out of our single sign-on first, so they cannot sign in again and come
 	// back as a new member (idp_realm_members.go).
 	if err := s.realmFollowMember(c, org.id, r, "delete"); err != nil {
@@ -1486,6 +1499,9 @@ func (s *Server) deleteMember(c *ctx) (J, error) {
 			if err := handOverOrgVolumes(tx, org.id, r.userID.String, c.userID); err != nil {
 				return err
 			}
+			if err := endSessionsOpenedAsMembers(tx, r.userID.String); err != nil {
+				return err
+			}
 		}
 		// The link in an invitation email no longer signs in a user who
 		// was removed before joining.
@@ -1500,6 +1516,9 @@ func (s *Server) deleteMember(c *ctx) (J, error) {
 			// only taken out of the organization.
 			uid := r.userID.String
 			if err := stripOrgAccess(tx, org.id, uid); err != nil {
+				return err
+			}
+			if err := detachOrgAddresses(tx, org.id, uid); err != nil {
 				return err
 			}
 			if err := addUserEvent(tx, uid, userEventOrg); err != nil {
