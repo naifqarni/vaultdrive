@@ -487,9 +487,10 @@ test('e. answers that do not belong to the sign-in are refused', async () => {
         const second = await start();
         await second.login.goto(`${callbackURL}?state=${second.state}&code=${firstCode}`);
         expect(await refusal(second.login)).toContain('could not be verified');
-        // Nor does the first sign-in's code work there afterwards: each state is used once.
+        // Nor does the first sign-in's code work there afterwards: each state is used once, and
+        // only in the browser that started it (the callback checks both).
         await second.login.goto(`${callbackURL}?state=${first.state}&code=${firstCode}`);
-        expect(await refusal(second.login)).toMatch(/could not be verified|expired or was already used/);
+        expect(await refusal(second.login)).toMatch(/could not be verified|expired or was already used|started in another browser/);
         await second.login.close();
 
         // None of it signed anyone in: the sign-in page is still there.
