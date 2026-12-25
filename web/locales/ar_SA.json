@@ -3390,6 +3390,15 @@
 ]
 },
 "Info": {
+"Preview not available on this device": [
+"المعاينة غير متاحة على هذا الجهاز"
+],
+"Open or download the PDF to read it.": [
+"افتح ملف PDF أو نزّله لقراءته."
+],
+"Download the PDF to read it in another app.": [
+"نزّل ملف PDF لقراءته في تطبيق آخر."
+],
 "Having problems? Ask your administrator.": ["هل تواجه مشكلة؟ اطلب المساعدة من مسؤول النظام."],
 "Your files are being indexed on this device. Results will appear here as soon as it finishes.": [
 "تجري فهرسة ملفاتك على هذا الجهاز. ستظهر النتائج هنا فور انتهائها."
