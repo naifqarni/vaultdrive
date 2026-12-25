@@ -348,10 +348,43 @@ const fontsDir = 'packages/styles/assets/fonts';
 for (const name of readdirSync(join(ledger, 'fonts'))) {
     copyFileSync(join(ledger, 'fonts', name), join(root, fontsDir, name));
 }
+// The fonts' licence ships next to them in each app's output (public/ is copied as it is).
+for (const app of ['drive', 'account', 'calendar', 'verify', 'docs', 'docs-editor']) {
+    if (has(`applications/${app}/public`)) {
+        mkdirSync(join(root, `applications/${app}/public/assets/fonts`), { recursive: true });
+        copyFileSync(
+            join(ledger, 'fonts/LICENSE-IBM-Plex-OFL.txt'),
+            join(root, `applications/${app}/public/assets/fonts/LICENSE-IBM-Plex-OFL.txt`)
+        );
+    }
+}
 copyFileSync(join(ledger, 'ledger.scss'), join(root, 'packages/styles/scss/_ledger.scss'));
 mkdirSync(join(root, 'packages/components/components/ledger'), { recursive: true });
 for (const name of readdirSync(join(ledger, 'components'))) {
     copyFileSync(join(ledger, 'components', name), join(root, 'packages/components/components/ledger', name));
+}
+
+// The package lists the files other packages and apps may import; Drive and Account import these.
+patch(
+    'packages/components/package.json',
+    '        "./components/logo/Logo": "./components/logo/Logo.tsx",\n',
+    '        "./components/logo/Logo": "./components/logo/Logo.tsx",\n        "./components/ledger/LedgerHostChip": "./components/ledger/LedgerHostChip.tsx",\n        "./components/ledger/LedgerLockup": "./components/ledger/LedgerLockup.tsx",\n',
+    'package exports'
+);
+
+// The same for the stylesheet and the fonts in @proton/styles (url() and @use go through it too).
+{
+    const anchor = '        "./scss/proton-drive": "./scss/_proton-drive.scss",\n';
+    const entries = [
+        ['./scss/ledger', './scss/_ledger.scss'],
+        ...readdirSync(join(ledger, 'fonts')).map((name) => [`./assets/fonts/${name}`, `./assets/fonts/${name}`]),
+    ];
+    patch(
+        'packages/styles/package.json',
+        anchor,
+        anchor + entries.map(([k, v]) => `        ${JSON.stringify(k)}: ${JSON.stringify(v)},\n`).join(''),
+        'styles package exports'
+    );
 }
 
 // Each app's stylesheet uses it, after Proton's.
