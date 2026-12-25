@@ -12,13 +12,11 @@ name: Browser tests
 # report) are kept as the artifact e2e-<shard>.
 
 on:
-  # Pull requests get only the quick check (CI: make test, make coverage, lint,
-  # Docker). This suite runs on main, nightly and on demand (workflow_dispatch
-  # on a branch); a failure on main opens the "main is red" issue.
-  push:
-    branches: [main]
+  # Pull requests get only the quick check (CI and Security). This suite runs on main every
+  # three hours when main has changed since its last run (the "fresh" job), and on demand
+  # (workflow_dispatch, also on a branch); a failure on main opens the "main is red" issue.
   schedule:
-    - cron: "41 2 * * *"
+    - cron: "41 */3 * * *"
   workflow_dispatch:
 
 permissions:
@@ -35,11 +33,39 @@ env:
   CLIENT_CACHE_VERSION: v2
 
 jobs:
+  # Scheduled runs test main only when it changed since this workflow's last finished run.
+  fresh:
+    name: main changed since the last run
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: read
+    outputs:
+      run: ${{ steps.f.outputs.run }}
+    steps:
+      - id: f
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          EVENT: ${{ github.event_name }}
+          SHA: ${{ github.sha }}
+          RUN_ID: ${{ github.run_id }}
+        run: |
+          run=true
+          if [ "$EVENT" = schedule ]; then
+            last=$(gh api "repos/$REPO/actions/workflows/e2e.yml/runs?branch=main&status=completed&per_page=20" \
+              --jq "[.workflow_runs[] | select(.id != $RUN_ID and .conclusion != \"cancelled\")][0].head_sha // \"\"")
+            if [ "$last" = "$SHA" ]; then run=false; echo "main is unchanged since the last run ($SHA)"; fi
+          fi
+          echo "run=$run" >> "$GITHUB_OUTPUT"
+
   # Which shards this run needs (.github/ci/changes.sh): on a pull request,
   # the ones its changes can affect, with "drive" as the smoke test for any
   # server change; on main, the nightly and a manual run, all of them.
   changes:
     name: which browser tests
+    needs: fresh
+    if: needs.fresh.outputs.run == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
