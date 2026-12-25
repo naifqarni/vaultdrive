@@ -19374,6 +19374,8 @@
 ]
 },
 "vd:Drive": {
+"Suggested": ["مقترحة"],
+"Recent · ${ when }": ["حديثًا · ${ when }"],
 "Upload": ["رفع"],
 "Anyone who has the link, and its password if you set one, can open it, inside or outside your organization, unless you require an email code.": ["يستطيع أي شخص لديه الرابط، وكلمة مروره إن عيّنتها، فتحه من داخل مؤسستك أو خارجها، ما لم تطلب رمز البريد الإلكتروني."],
 "This link could not be opened": ["تعذّر فتح هذا الرابط"],
