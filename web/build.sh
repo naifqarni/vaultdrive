@@ -66,6 +66,10 @@
 #     sign-in (web/scripts/org-sso.mjs, web/org-sso). On an organization's own address the sign-in
 #     page goes straight to its company sign-in (web/scripts/org-signin.mjs). An organization's
 #     administrator must set up the organization's key before using the apps (web/scripts/org-setup.mjs).
+#   - Guided start: on a person's first sign-in, Drive and Calendar show FSS's five-step guide
+#     (whose server this is, how files are protected, recovery, sharing, bringing files in) in
+#     place of Proton's welcome dialogs; it can be opened again (web/scripts/first-run.mjs,
+#     web/first-run).
 #   - Files look: Drive's file pages in the FSS look: one top bar, New and the places in the
 #     sidebar, Name, Sharing, Modified and Size in the list, Recent and Starred; Drive opens on
 #     My files (web/scripts/files-look.mjs, web/files-look).
@@ -180,6 +184,7 @@ build_drive() {
     node "$repo/web/scripts/org-sso.mjs" "$src"
     node "$repo/web/scripts/org-signin.mjs" "$src"
     node "$repo/web/scripts/org-setup.mjs" "$src"
+    node "$repo/web/scripts/first-run.mjs" "$src"
     node "$repo/web/scripts/files-look.mjs" "$src"
     node "$repo/web/scripts/app-switcher.mjs" "$src"
     node "$repo/web/scripts/outside-sharing.mjs" "$src"

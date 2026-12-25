@@ -93,11 +93,12 @@ test('add-arabic gives each app the messages of the vaultdrive pages it shows', 
         const account = contexts('account');
         const drive = contexts('drive');
         // The organization's Watermark, single sign-on and Outside sharing pages are Account's.
-        for (const ctx of ['vd:Watermark', 'vd:OrgSSO', 'vd:OutsideSharing']) {
+        // The Overview page and the setup prompt are Account's too, and so is the guided start.
+        for (const ctx of ['vd:Watermark', 'vd:OrgSSO', 'vd:OutsideSharing', 'vd:OrgOverview', 'vd:OrgSetup', 'vd:FirstRun']) {
             assert.ok(account.includes(ctx), `account lacks ${ctx}`);
         }
         // Drive's sharing dialog has the Watermark section.
-        for (const ctx of ['vd:Watermark', 'vd:Activity', 'vd:SharedDrives', 'vd:Office']) {
+        for (const ctx of ['vd:Watermark', 'vd:Activity', 'vd:SharedDrives', 'vd:Office', 'vd:OrgSetup', 'vd:FirstRun']) {
             assert.ok(drive.includes(ctx), `drive lacks ${ctx}`);
         }
     } finally {

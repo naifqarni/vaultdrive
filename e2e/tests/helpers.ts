@@ -124,6 +124,11 @@ export const handleOnboarding = async (page: Page) => {
     await page.addLocatorHandler(orgSetup, async () => {
         await orgSetup.click();
     });
+    // FSS's guided start (web/first-run) replaces Proton's welcome: close it, which marks it seen.
+    const guide = page.getByTestId('vd-guide-close');
+    await page.addLocatorHandler(guide, async () => {
+        await guide.click();
+    });
     const modal = page.getByTestId('drive-onboarding-v2');
     const steps = onboardingButtons();
     await page.addLocatorHandler(modal, async () => {

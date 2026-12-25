@@ -16446,6 +16446,98 @@
 ],
 "On for every file": [
 "مفعّلة لكل ملف"
+],
+"Create the organization key": [
+"إنشاء مفتاح المؤسسة"
+],
+"Done. People can join, and you can help them recover their accounts.": [
+"تم. يمكن للأشخاص الانضمام، ويمكنك مساعدتهم على استعادة حساباتهم."
+],
+"Made in your browser with your password; the server keeps it only in locked form. Until it exists, nobody can join and accounts cannot be recovered.": [
+"يُنشأ في متصفحك بكلمة مرورك، ولا يحفظه الخادم إلا مقفلًا. وإلى أن يُنشأ لا يمكن لأحد الانضمام ولا يمكن استعادة الحسابات."
+],
+"Set sign-in security": [
+"ضبط أمان تسجيل الدخول"
+],
+"Done. Everyone signs in through your identity provider.": [
+"تم. يسجّل الجميع الدخول عبر مزوّد الهوية لديكم."
+],
+"Done. Two-factor sign-in is required of everyone.": [
+"تم. تسجيل الدخول بخطوتين مطلوب من الجميع."
+],
+"Require two-factor sign-in, so a stolen password is not enough, and connect your company sign-in if you have one.": [
+"اشترط تسجيل الدخول بخطوتين حتى لا تكفي كلمة مرور مسروقة، واربط تسجيل الدخول الخاص بشركتكم إن وُجد."
+],
+"Open": [
+"فتح"
+],
+"Choose who people can share with": [
+"اختيار مع من يمكن المشاركة"
+],
+"Done. Members may share with: ${ policy }.": [
+"تم. يمكن للأعضاء المشاركة مع: ${ policy }."
+],
+"Members may share with guests and linked organizations, the default. Keep it, or limit it to what fits your organization.": [
+"يمكن للأعضاء المشاركة مع الضيوف والمؤسسات المرتبطة، وهذا هو الإعداد الافتراضي. أبقِه أو قيّده بما يناسب مؤسستك."
+],
+"Choose": [
+"اختيار"
+],
+"On for every file, shares cannot turn it off.": [
+"مفعّلة لكل الملفات، ولا يمكن إيقافها عند المشاركة."
+],
+"On for every file.": [
+"مفعّلة لكل الملفات."
+],
+"Stamp the viewer's name on previews, prints and image and PDF downloads in the apps. It deters and traces leaks; it cannot stop screenshots.": [
+"تختم اسم المشاهد على المعاينات والمطبوعات وتنزيلات الصور وملفات PDF في التطبيقات. تردع التسريب وتساعد على تتبّعه، لكنها لا تمنع لقطات الشاشة."
+],
+"Invite people": [
+"دعوة الأشخاص"
+],
+"Add your team, by email invitation or with a first password.": [
+"أضف فريقك بدعوة عبر البريد الإلكتروني أو بكلمة مرور أولى."
+],
+"Add people": [
+"إضافة أشخاص"
+],
+"Move from old cloud": [
+"الانتقال من السحابة القديمة"
+],
+"Bring files and folders over from your old cloud service, in Drive.": [
+"انقل الملفات والمجلدات من خدمتك السحابية القديمة، من خلال Drive."
+],
+"Open in Drive": [
+"فتح في Drive"
+],
+"your organization": [
+"مؤسستك"
+],
+"Setup is complete": [
+"اكتمل الإعداد"
+],
+"Set up ${ orgName }": [
+"إعداد ${ orgName }"
+],
+"Every required step is done. You can come back to any of them here.": [
+"اكتملت كل الخطوات المطلوبة. يمكنك العودة إلى أي منها من هنا."
+],
+"Work through these steps in order. Each one opens the page where it is done, and this list keeps your place.": [
+"اتبع هذه الخطوات بالترتيب. تفتح كل خطوة الصفحة التي تُنجز فيها، وتحفظ هذه القائمة موضعك."
+],
+"${ guideDoneText } of ${ guideTotalText } done": [
+"تم ${ guideDoneText } من ${ guideTotalText }"
+],
+"Optional": [
+"اختياري"
+],
+"Done. ${ n } person besides you has an account or an invitation.": [
+"تم. لا أحد غيرك لديه حساب أو دعوة.",
+"تم. شخص واحد غيرك لديه حساب أو دعوة.",
+"تم. شخصان غيرك لديهما حساب أو دعوة.",
+"تم. ${ n } أشخاص غيرك لديهم حساب أو دعوة.",
+"تم. ${ n } شخصًا غيرك لديهم حساب أو دعوة.",
+"تم. ${ n } شخص غيرك لديهم حساب أو دعوة."
 ]
 },
 "vd:Watermark": {
@@ -16658,6 +16750,45 @@
 ],
 "Later": [
 "لاحقًا"
+],
+"Create the organization key": [
+"إنشاء مفتاح المؤسسة"
+],
+"Setup takes six steps. The first comes before anything else: the organization's encryption key. It is made in your browser with your password, the server keeps it only in locked form, and it takes a few seconds.": [
+"يتكوّن الإعداد من ست خطوات، وأولها قبل أي شيء: مفتاح التشفير الخاص بالمؤسسة. يُنشأ في متصفحك بكلمة مرورك، ولا يحفظه الخادم إلا مقفلًا، ويستغرق بضع ثوانٍ."
+],
+"The other steps wait for you on the organization's Overview page.": [
+"تنتظرك بقية الخطوات في صفحة «نظرة عامة» الخاصة بالمؤسسة."
+],
+"Before your team can join, create the organization's encryption key in your account settings. It takes a few seconds, and the rest of the setup follows there.": [
+"قبل أن ينضم فريقك، أنشئ مفتاح التشفير الخاص بالمؤسسة من إعدادات حسابك. يستغرق ذلك بضع ثوانٍ، وتتبعه بقية خطوات الإعداد هناك."
+],
+"Organization key": [
+"مفتاح المؤسسة"
+],
+"Sign-in security": [
+"أمان تسجيل الدخول"
+],
+"Who people can share with": [
+"مع من يمكن المشاركة"
+],
+"Watermark": [
+"العلامة المائية"
+],
+"Invite people": [
+"دعوة الأشخاص"
+],
+"Move from old cloud": [
+"الانتقال من السحابة القديمة"
+],
+"Setup steps": [
+"خطوات الإعداد"
+],
+"Now": [
+"الآن"
+],
+"Optional": [
+"اختياري"
 ]
 },
 "vd:Apps": {
@@ -16798,6 +16929,227 @@
 "جارٍ رفع ${ count } ملفات",
 "جارٍ رفع ${ count } ملفًا",
 "جارٍ رفع ${ count } ملف"
+]
+},
+"vd:FirstRun": {
+"Your organization's server": [
+"خادم مؤسستك"
+],
+"How your files are protected": [
+"كيف تُحمى ملفاتك"
+],
+"Your recovery": [
+"استعادة حسابك"
+],
+"Sharing the safe way": [
+"المشاركة الآمنة"
+],
+"Bring your files": [
+"انقل ملفاتك"
+],
+"Where your files are encrypted": [
+"أين تُشفَّر ملفاتك"
+],
+"This device": [
+"هذا الجهاز"
+],
+"Encrypts each file and its name": [
+"يشفّر كل ملف واسمه"
+],
+"Encrypted": [
+"مشفّر"
+],
+"Stores only the encrypted copy": [
+"يحفظ النسخة المشفّرة فقط"
+],
+"Welcome to ${ org }": [
+"مرحبًا بك في ${ org }"
+],
+"Welcome to FSS": [
+"مرحبًا بك في FSS"
+],
+"This is where ${ org } keeps its files, documents and calendars. Five short steps show you how your work is kept safe here.": [
+"هنا تحفظ ${ org } ملفاتها ومستنداتها وتقاويمها. خمس خطوات قصيرة توضّح لك كيف يُحفظ عملك هنا بأمان."
+],
+"This is where your files, documents and calendars are kept. Five short steps show you how your work is kept safe here.": [
+"هنا تُحفظ ملفاتك ومستنداتك وتقاويمك. خمس خطوات قصيرة توضّح لك كيف يُحفظ عملك هنا بأمان."
+],
+"Organization": [
+"المؤسسة"
+],
+"Server": [
+"الخادم"
+],
+"Signed in as": [
+"مسجّل الدخول باسم"
+],
+"Sign in only on pages at ${ host }. Nobody at your organization or on this server needs your password, so never give it to anyone.": [
+"سجّل الدخول فقط في صفحات ${ host }. لا يحتاج أحد في مؤسستك أو على هذا الخادم إلى كلمة مرورك، فلا تعطها لأحد أبدًا."
+],
+"Your files are encrypted on this device before they are uploaded. ${ host } keeps them, but cannot read them.": [
+"تُشفَّر ملفاتك على هذا الجهاز قبل رفعها. يحفظها ${ host } لكنه لا يستطيع قراءتها."
+],
+"Files and names": [
+"الملفات وأسماؤها"
+],
+"Encrypted on your device, and opened only on the devices of people who are allowed to open them.": [
+"تُشفَّر على جهازك، ولا تُفتح إلا على أجهزة الأشخاص المسموح لهم بفتحها."
+],
+"Your password and keys": [
+"كلمة المرور والمفاتيح"
+],
+"Your password is never sent to the server. Your keys are stored there only in locked form, and are unlocked on your device when you sign in.": [
+"لا تُرسَل كلمة مرورك إلى الخادم أبدًا. تُحفظ مفاتيحك عليه مقفلةً فقط، وتُفتح على جهازك عند تسجيل الدخول."
+],
+"What the server sees": [
+"ما يراه الخادم"
+],
+"Only what it needs to work: file sizes, dates, how folders are arranged, and who shares with whom. Not what is in your files, and not their names.": [
+"ما يحتاجه ليعمل فقط: أحجام الملفات وتواريخها وترتيب المجلدات ومن يشارك مع من. لا يرى محتوى ملفاتك ولا أسماءها."
+],
+"Your administrators": [
+"مسؤولو مؤسستك"
+],
+"${ org } manages your account, so its administrators can recover it for you, and its owner can sign in to it. Each time is recorded in the organization's audit log.": [
+"تدير ${ org } حسابك، لذا يستطيع مسؤولوها استعادته لك، ويستطيع مالكها تسجيل الدخول إليه. ويُسجَّل كل ذلك في سجل التدقيق الخاص بالمؤسسة."
+],
+"Your account is private: ${ org }'s administrators manage it, but hold no key that opens your files.": [
+"حسابك خاص: يديره مسؤولو ${ org }، لكنهم لا يملكون أي مفتاح يفتح ملفاتك."
+],
+"Calendar": [
+"التقويم"
+],
+"Event titles, descriptions and locations are encrypted. Times, repeats and guests are not, so that invitations and free/busy work.": [
+"عناوين المواعيد وأوصافها وأماكنها مشفّرة. أما أوقاتها وتكرارها والمدعوون فليست مشفّرة، لتعمل الدعوات ومعرفة أوقات الانشغال."
+],
+"Keep a way back in": [
+"احتفظ بطريقة للعودة إلى حسابك"
+],
+"If you forget your password, ask an administrator of ${ org }. The organization keeps a copy of your account keys, so it can help you back in without losing your files.": [
+"إذا نسيت كلمة مرورك فاطلب المساعدة من أحد مسؤولي ${ org }. تحتفظ المؤسسة بنسخة من مفاتيح حسابك، لذا تستطيع مساعدتك على العودة دون أن تفقد ملفاتك."
+],
+"Only you hold the keys to your account. If you forget your password, a recovery phrase or recovery file is the only way to open your files again: without one, they stay encrypted for good.": [
+"أنت وحدك تملك مفاتيح حسابك. إذا نسيت كلمة مرورك فإن عبارة الاستعادة أو ملف الاستعادة هو الطريقة الوحيدة لفتح ملفاتك مجددًا، ومن دونهما تبقى مشفّرة إلى الأبد."
+],
+"Recovery phrase": [
+"عبارة الاستعادة"
+],
+"Set up": [
+"مُعدّة"
+],
+"Not set up yet": [
+"لم تُعدّ بعد"
+],
+"Recovery file": [
+"ملف الاستعادة"
+],
+"Two-factor sign-in": [
+"تسجيل الدخول بخطوتين"
+],
+"On: a stolen password alone is not enough": [
+"مفعّل: كلمة المرور المسروقة وحدها لا تكفي"
+],
+"Off: add a code from an app or a security key": [
+"غير مفعّل: أضف رمزًا من تطبيق أو مفتاح أمان"
+],
+"Review recovery": [
+"مراجعة الاستعادة"
+],
+"Set up recovery": [
+"إعداد الاستعادة"
+],
+"Set up two-factor sign-in": [
+"إعداد تسجيل الدخول بخطوتين"
+],
+"Settings open in a new tab; this guide stays here.": [
+"تُفتح الإعدادات في علامة تبويب جديدة، ويبقى هذا الدليل هنا."
+],
+"Share by adding people, not by sending copies. Each person opens the file with their own account, and you can take access back at any time.": [
+"شارك بإضافة الأشخاص، لا بإرسال نسخ. يفتح كل شخص الملف بحسابه الخاص، ويمكنك سحب الوصول في أي وقت."
+],
+"People at ${ org }": [
+"الأشخاص في ${ org }"
+],
+"People you add": [
+"الأشخاص الذين تضيفهم"
+],
+"Add them by name or address. The file's key is encrypted to their account, so it opens for them and nobody else you have not added.": [
+"أضفهم بالاسم أو العنوان. يُشفَّر مفتاح الملف لحساباتهم، فيُفتح لهم ولا يُفتح لغيرهم ممن لم تُضفهم."
+],
+"People outside": [
+"أشخاص من خارج المؤسسة"
+],
+"Whether you can share outside ${ org }, and with whom, is set by its administrators.": [
+"يحدّد مسؤولو ${ org } إن كان بإمكانك المشاركة خارجها ومع من."
+],
+"Links": [
+"الروابط"
+],
+"A link carries its key after the # sign, a part browsers never send to the server. Anyone with the whole link can open it, so share it like a password, and give it an end date.": [
+"يحمل الرابط مفتاحه بعد علامة #، وهو جزء لا ترسله المتصفحات إلى الخادم أبدًا. يستطيع أي شخص يملك الرابط كاملًا فتحه، فشاركه كما تشارك كلمة مرور، وحدّد له تاريخ انتهاء."
+],
+"Activity": [
+"النشاط"
+],
+"Drive's Activity page shows who shared, changed or removed your files, and when.": [
+"تعرض صفحة النشاط في Drive من شارك ملفاتك أو غيّرها أو حذفها، ومتى."
+],
+"Upload from this device, or move your files over from your old cloud service. Either way they are encrypted here before they are stored.": [
+"ارفع الملفات من هذا الجهاز، أو انقلها من خدمتك السحابية القديمة. وفي الحالتين تُشفَّر هنا قبل حفظها."
+],
+"Upload files": [
+"رفع الملفات"
+],
+"In Drive, choose New, then Upload, or drag files and folders onto the page.": [
+"في Drive اختر «جديد» ثم «رفع»، أو اسحب الملفات والمجلدات إلى الصفحة."
+],
+"Move from old cloud": [
+"الانتقال من السحابة القديمة"
+],
+"Bring your files and folders over from your old cloud service.": [
+"انقل ملفاتك ومجلداتك من خدمتك السحابية القديمة."
+],
+"Set up ${ org }": [
+"إعداد ${ org }"
+],
+"As an administrator, choose sign-in rules, sharing, the watermark, and invite people.": [
+"بصفتك مسؤولًا، اختر قواعد تسجيل الدخول والمشاركة والعلامة المائية، وادعُ الأشخاص."
+],
+"Open the organization setup": [
+"فتح إعداد المؤسسة"
+],
+"Questions later? Read the help pages, or open this guide again from your account menu.": [
+"لديك أسئلة لاحقًا؟ اقرأ صفحات المساعدة، أو افتح هذا الدليل مجددًا من قائمة حسابك."
+],
+"Help pages": [
+"صفحات المساعدة"
+],
+"Start using Calendar": [
+"ابدأ استخدام التقويم"
+],
+"Done": [
+"تم"
+],
+"Start using Drive": [
+"ابدأ استخدام Drive"
+],
+"Guided start": [
+"البداية الموجّهة"
+],
+"Step ${ n } of ${ total }": [
+"الخطوة ${ n } من ${ total }"
+],
+"Close the guide": [
+"إغلاق الدليل"
+],
+"Skip for now": [
+"تخطَّ الآن"
+],
+"Back": [
+"رجوع"
+],
+"Next": [
+"التالي"
 ]
 }
 },

@@ -1,0 +1,456 @@
+// The guided start in the Ledger look (web/ledger/README.md): a paper rail with the five steps,
+// the white sheet with one step at a time, the ink rule under each step's title, hairline fact
+// rows, ink for the action, blue only for the current step and links, green only beside a fact
+// the server reports (a recovery method that is set up). Logical properties throughout.
+
+.vd-guide.modal-two-dialog {
+	--size: min(58rem, calc(100vw - 2rem));
+	inline-size: var(--size);
+	max-inline-size: var(--size);
+	padding: 0;
+	overflow: hidden;
+	background: var(--bg);
+	border-radius: var(--r-dialog);
+	box-shadow: var(--shadow-pop);
+}
+
+.vd-guide .modal-two-dialog-container {
+	padding: 0;
+}
+
+.vd-guide-frame {
+	display: grid;
+	grid-template-columns: 15rem minmax(0, 1fr);
+	// One height for every step, so the dialog does not jump between them; a long step scrolls.
+	block-size: min(46rem, calc(100vh - 4rem));
+}
+
+// The rail: paper, the steps as a ledger column.
+.vd-guide-rail {
+	background: var(--panel);
+	border-inline-end: var(--hair-w) solid var(--line);
+	padding: var(--s-6) var(--s-4);
+	display: flex;
+	flex-direction: column;
+	gap: var(--s-6);
+}
+
+.vd-guide-brand {
+	display: flex;
+	align-items: center;
+	gap: var(--s-2);
+	padding-inline: var(--s-2);
+	font: 600 var(--t-section) var(--font-sans);
+	color: var(--text);
+}
+
+.vd-guide-steps {
+	list-style: none;
+	margin: 0;
+	padding: 0;
+	display: flex;
+	flex-direction: column;
+	gap: var(--s-1);
+	counter-reset: none;
+}
+
+.vd-guide-step {
+	display: flex;
+	align-items: center;
+	gap: var(--s-3);
+	inline-size: 100%;
+	min-block-size: var(--nav-h, 36px);
+	padding-block: var(--s-2);
+	padding-inline: var(--s-2) var(--s-3);
+	border: 0;
+	border-radius: var(--r-control);
+	background: transparent;
+	color: var(--text-weak);
+	font: var(--t-body) var(--font-sans);
+	text-align: start;
+	cursor: pointer;
+	position: relative;
+
+	&:hover {
+		background: var(--sunken);
+		color: var(--text);
+	}
+
+	&:focus-visible {
+		outline: var(--focus-w) solid var(--focus);
+		outline-offset: 1px;
+	}
+
+	&[aria-current='step'] {
+		background: var(--bg);
+		color: var(--text);
+		font-weight: 600;
+		box-shadow: inset 0 0 0 var(--hair-w) var(--line);
+
+		&::before {
+			content: '';
+			position: absolute;
+			inset-block: var(--s-2);
+			inset-inline-start: 0;
+			inline-size: 2px;
+			border-radius: 2px;
+			background: var(--signal);
+		}
+	}
+
+	&[data-done] {
+		color: var(--text);
+	}
+}
+
+.vd-guide-step-n {
+	flex: 0 0 auto;
+	display: inline-grid;
+	place-items: center;
+	inline-size: 1.375rem;
+	block-size: 1.375rem;
+	border-radius: var(--r-round);
+	border: var(--ctl-w) solid var(--line-strong);
+	font: 500 var(--t-label) var(--font-sans);
+	font-variant-numeric: tabular-nums;
+	color: var(--text-weak);
+	background: var(--bg);
+
+	.vd-guide-step[aria-current='step'] & {
+		border-color: var(--signal);
+		color: var(--signal-text);
+	}
+
+	.vd-guide-step[data-done] & {
+		border-color: var(--ink);
+		background: var(--ink);
+		color: var(--text-on-ink);
+	}
+}
+
+.vd-guide-step-name {
+	min-inline-size: 0;
+}
+
+// The sheet: one step.
+.vd-guide-main {
+	display: flex;
+	flex-direction: column;
+	min-block-size: 0;
+	padding: var(--s-6) var(--s-10) var(--s-6);
+}
+
+.vd-guide-top {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: var(--s-4);
+}
+
+.vd-guide-eyebrow {
+	font: 500 var(--t-label) var(--font-sans);
+	letter-spacing: var(--track-label);
+	color: var(--text-weak);
+	font-variant-numeric: tabular-nums;
+}
+
+.vd-guide-eyebrow-name {
+	display: none;
+}
+
+.vd-guide-close {
+	display: inline-grid;
+	place-items: center;
+	inline-size: var(--control-h-sm);
+	block-size: var(--control-h-sm);
+	border: 0;
+	border-radius: var(--r-control);
+	background: transparent;
+	color: var(--text-weak);
+	cursor: pointer;
+
+	&:hover {
+		background: var(--sunken);
+		color: var(--text);
+	}
+
+	&:focus-visible {
+		outline: var(--focus-w) solid var(--focus);
+	}
+}
+
+.vd-guide-meter {
+	display: none;
+	gap: var(--s-1);
+	margin-block-start: var(--s-2);
+
+	span {
+		flex: 1;
+		block-size: 3px;
+		border-radius: 2px;
+		background: var(--line);
+
+		&[data-on] {
+			background: var(--ink);
+		}
+	}
+}
+
+.vd-guide-body {
+	flex: 1 1 auto;
+	overflow-y: auto;
+	padding-block: var(--s-4) var(--s-6);
+}
+
+.vd-guide-title {
+	margin: 0;
+	font: 600 var(--t-page) var(--font-sans);
+	color: var(--text);
+	unicode-bidi: plaintext;
+}
+
+.vd-guide-lead {
+	margin: var(--s-3) 0 0;
+	max-inline-size: 40rem;
+	font: var(--t-section) var(--font-sans);
+	color: var(--text);
+}
+
+.vd-guide-rule.ledger-rule {
+	margin-block: var(--s-5) var(--s-2);
+}
+
+// Facts: name and sentence, hairline rows.
+.vd-guide-facts {
+	margin: 0;
+	display: flex;
+	flex-direction: column;
+}
+
+.vd-guide-fact {
+	display: grid;
+	grid-template-columns: 11rem minmax(0, 1fr);
+	gap: var(--s-4);
+	padding-block: var(--s-3);
+	border-block-end: var(--hair-w) solid var(--line);
+
+	&:last-child {
+		border-block-end: 0;
+	}
+
+	dt {
+		font: 500 var(--t-meta) var(--font-sans);
+		color: var(--text-weak);
+		padding-block-start: 1px;
+	}
+
+	dd {
+		margin: 0;
+		font: var(--t-body) var(--font-sans);
+		color: var(--text);
+		min-inline-size: 0;
+		overflow-wrap: anywhere;
+	}
+}
+
+.vd-guide .email {
+	unicode-bidi: isolate;
+	white-space: nowrap;
+}
+
+.vd-guide-note {
+	margin: var(--s-4) 0 0;
+	font: var(--t-meta) var(--font-sans);
+	color: var(--text-weak);
+	max-inline-size: 40rem;
+}
+
+.vd-guide-status {
+	display: inline-flex;
+	align-items: center;
+	gap: var(--s-1);
+	color: var(--text-weak);
+
+	&--done {
+		color: var(--seal);
+	}
+}
+
+.vd-guide-actions {
+	display: flex;
+	flex-wrap: wrap;
+	gap: var(--s-2);
+	margin-block-start: var(--s-4);
+}
+
+// Device -> encrypted -> server.
+.vd-guide-flow {
+	list-style: none;
+	margin: var(--s-5) 0 var(--s-2);
+	padding: 0;
+	display: grid;
+	grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+	align-items: stretch;
+	gap: var(--s-3);
+}
+
+.vd-guide-flow-node {
+	display: flex;
+	flex-direction: column;
+	gap: var(--s-1);
+	padding: var(--s-3) var(--s-4);
+	border: var(--hair-w) solid var(--line-strong);
+	border-radius: var(--r-surface);
+	background: var(--panel);
+	min-inline-size: 0;
+}
+
+.vd-guide-flow-icon {
+	color: var(--text);
+	margin-block-end: var(--s-1);
+}
+
+.vd-guide-flow-name {
+	font: 600 var(--t-body) var(--font-sans);
+	color: var(--text);
+	overflow-wrap: anywhere;
+
+	.ledger-v {
+		font-weight: 500;
+	}
+}
+
+.vd-guide-flow-note {
+	font: var(--t-meta) var(--font-sans);
+	color: var(--text-weak);
+}
+
+.vd-guide-flow-link {
+	display: flex;
+	flex-direction: column;
+	align-items: center;
+	justify-content: center;
+	gap: var(--s-1);
+	color: var(--text-weak);
+	min-inline-size: 5rem;
+}
+
+.vd-guide-flow-tag {
+	font: 500 var(--t-label) var(--font-sans);
+	letter-spacing: var(--track-label);
+	color: var(--text);
+	padding: 2px var(--s-2);
+	border: var(--hair-w) solid var(--rule);
+	border-radius: var(--r-control);
+	background: var(--bg);
+}
+
+.vd-guide-flow-arrow {
+	color: var(--text);
+
+	[dir='rtl'] & {
+		transform: scaleX(-1);
+	}
+}
+
+// Ways to bring files in.
+.vd-guide-cards {
+	list-style: none;
+	margin: var(--s-4) 0 0;
+	padding: 0;
+	display: grid;
+	grid-template-columns: repeat(auto-fit, minmax(13rem, 1fr));
+	gap: var(--s-3);
+}
+
+.vd-guide-card {
+	display: flex;
+	flex-direction: column;
+	gap: var(--s-2);
+	padding: var(--s-4);
+	border: var(--hair-w) solid var(--line-strong);
+	border-radius: var(--r-surface);
+	background: var(--raised);
+
+	h3 {
+		margin: 0;
+		font: 600 var(--t-section) var(--font-sans);
+		color: var(--text);
+	}
+
+	p {
+		margin: 0;
+		font: var(--t-meta) var(--font-sans);
+		color: var(--text-weak);
+		flex: 1;
+	}
+}
+
+.vd-guide-card-link {
+	font: 500 var(--t-body) var(--font-sans);
+	color: var(--signal-text);
+}
+
+.vd-guide-footer {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: var(--s-3);
+	padding-block-start: var(--s-4);
+	border-block-start: var(--hair-w) solid var(--line);
+}
+
+// Phone: no rail; the step's name moves into the count, with a five-part meter under it.
+@media (max-width: 680px) {
+	.vd-guide.modal-two-dialog {
+		--size: 100vw;
+		border-radius: 0;
+	}
+
+	.vd-guide-frame {
+		grid-template-columns: minmax(0, 1fr);
+		min-block-size: 100%;
+		max-block-size: none;
+		block-size: 100%;
+	}
+
+	.vd-guide-rail {
+		display: none;
+	}
+
+	.vd-guide-main {
+		padding: var(--s-4) var(--s-5) var(--s-4);
+		block-size: 100%;
+	}
+
+	.vd-guide-eyebrow-name,
+	.vd-guide-meter {
+		display: inline;
+	}
+
+	.vd-guide-meter {
+		display: flex;
+	}
+
+	.vd-guide-fact {
+		grid-template-columns: minmax(0, 1fr);
+		gap: var(--s-1);
+	}
+
+	.vd-guide-flow {
+		grid-template-columns: minmax(0, 1fr);
+	}
+
+	.vd-guide-flow-link {
+		flex-direction: row;
+		min-inline-size: 0;
+
+		.vd-guide-flow-arrow {
+			transform: rotate(90deg);
+		}
+	}
+
+	.vd-guide-footer .button {
+		flex: 1;
+	}
+}

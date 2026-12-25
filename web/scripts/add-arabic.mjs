@@ -86,6 +86,11 @@ const vdApps = {
     // Ledger's theme names, lockup and host chip are in every app (web/ledger).
     'vd:Ledger': ['account', 'drive', 'calendar', 'docs'],
     'vd:Watermark': ['account', 'drive'],
+    // The organization's Overview page is Account's; its setup prompt is in Account and Drive.
+    'vd:OrgOverview': ['account'],
+    'vd:OrgSetup': ['account', 'drive'],
+    // The guided start opens in Drive and Calendar, and on request in Account (web/first-run).
+    'vd:FirstRun': ['account', 'drive', 'calendar'],
 };
 const appsOf = (ctx) => vdApps[ctx] || ['drive'];
 
