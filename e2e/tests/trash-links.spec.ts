@@ -325,8 +325,14 @@ test.describe.serial('trash', () => {
         await expect.poll(async () => parseSize(await usedSpace(page)), { timeout: 60_000 }).toBeGreaterThan(before + 2 * 1024 * 1024);
         const withFile = parseSize(await usedSpace(page));
 
-        await selectItem(page, big);
-        await page.getByTestId('toolbar-trash').click();
+        // The list can redraw the new row once more (its events) and drop the selection before
+        // Trash is clicked: select and click again until the trash call goes out.
+        await expect(async () => {
+            await selectItem(page, big);
+            const sent = page.waitForRequest((r) => /\/trash_multiple$/.test(new URL(r.url()).pathname), { timeout: 5_000 });
+            await page.getByTestId('toolbar-trash').click({ timeout: 5_000 });
+            await sent;
+        }).toPass({ timeout: 60_000 });
         await expect(row(page, big)).toBeHidden();
         await goToTrash(page);
         await selectMany(page, [big, many[2]]);

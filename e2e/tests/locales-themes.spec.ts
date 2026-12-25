@@ -541,6 +541,8 @@ const walkDrive = async (cell: Cell, s: Session) => {
         // A plain click opens the row; its checkbox selects it (helpers.ts, selectOnly).
         await selectOnly(item);
     }
+    // The menu or toolbar draws a moment after the tap, as for a person.
+    await share.filter({ visible: true }).first().waitFor({ timeout: 10_000 }).catch(() => {});
     if (await tappable(cell, s, 'Drive folder', 'Share', share)) {
         await share.filter({ visible: true }).first().click();
         const section = page.getByTestId('share-modal-shareWithAnyoneSection');
