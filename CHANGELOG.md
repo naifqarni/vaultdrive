@@ -107,6 +107,14 @@ manual step).
   app hosts, or a verified organization domain; otherwise `VAULTDRIVE_DOMAIN`
   or the server's own address. An anonymous client could have a genuine
   forgot-username mail point to a host of its choice.
+- The single sign-on browser routes (`/auth/sso/...`) are rate-limited per
+  client address like the other routes without a session, and back-channel
+  logouts get their own per-address allowance (1200 a minute, then 429 with
+  `Retry-After`). They had no limit.
+- The anonymous rate limiter drops the least recently used client when full
+  instead of refusing every new one, and the failed sign-in counters expire in
+  order under their own lock: filling either from many addresses no longer
+  locks out new visitors or slows every request.
 
 ### Upgrade notes
 

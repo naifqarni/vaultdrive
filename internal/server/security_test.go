@@ -354,3 +354,60 @@ func TestAnonLimiterFloodDoesNotLockOutNewClients(t *testing.T) {
 		t.Fatalf("over the limit: %d", code)
 	}
 }
+
+// The browser routes of single sign-on and the back-channel logout need no
+// session, and used to skip the per-address limit (security review
+// 2026-12-25, F3): every request looked up providers or challenges and could
+// make the server call an identity provider.
+func TestSSORawRoutesRateLimited(t *testing.T) {
+	_, _, srv := newServerWith(t, server.Config{AnonRateLimit: 2})
+	do := func(method, path, ip string) *httptest.ResponseRecorder {
+		r := httptest.NewRequest(method, path, nil)
+		r.RemoteAddr = "127.0.0.1:4000"
+		r.Header.Set("X-Forwarded-For", ip)
+		if method == "POST" {
+			r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		}
+		w := httptest.NewRecorder()
+		srv.ServeHTTP(w, r)
+		return w
+	}
+	for _, path := range []string{"/auth/sso/org", "/auth/sso/callback?state=x&code=y", "/auth/sso/abcdefghijklmnop"} {
+		ip := "198.51.100." + strconv.Itoa(len(path))
+		for i := range 2 {
+			if w := do("GET", path, ip); w.Code == 422 {
+				t.Fatalf("%s: request %d refused: %s", path, i, w.Body)
+			}
+		}
+		if w := do("GET", path, ip); w.Code != 422 || !strings.Contains(w.Body.String(), "2028") {
+			t.Fatalf("%s over the limit: %d %s", path, w.Code, w.Body)
+		}
+		// Another address is not affected.
+		if w := do("GET", path, "203.0.113.1"+strconv.Itoa(len(path))); w.Code == 422 {
+			t.Fatalf("%s: another address refused", path)
+		}
+	}
+	// The web proxy's question before the Account app is served gets "no
+	// company sign-in", so the page still loads.
+	if w := do("GET", "/auth/sso/org?direct=1", "198.51.100.13"); w.Code != 204 {
+		t.Fatalf("direct over the limit: %d", w.Code)
+	}
+
+	// Back-channel logouts have a larger allowance of their own, and are
+	// then refused with 429 and Retry-After.
+	refused := 0
+	for range 700 {
+		if w := do("POST", "/auth/sso/backchannel-logout", "198.51.100.200"); w.Code == 429 {
+			if w.Header().Get("Retry-After") == "" {
+				t.Fatal("no Retry-After")
+			}
+			refused++
+		}
+	}
+	if refused == 0 || refused > 150 {
+		t.Fatalf("%d of 700 back-channel logouts refused", refused)
+	}
+	if w := do("POST", "/auth/sso/backchannel-logout", "198.51.100.201"); w.Code == 429 {
+		t.Fatal("another provider was refused")
+	}
+}
