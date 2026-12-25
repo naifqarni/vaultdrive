@@ -127,6 +127,10 @@ for every change to `web/`, `sdk/`, the rig or its specs, and on main and nightl
 cannot work in one browser for a reason of the rig, not the product, is skipped for that
 browser only, with the reason in `test.skip`.
 
+`help-shots.spec.ts` is not a test: it takes the help pages' screenshots, only with
+`HELP_SHOTS=1`, from `.github/workflows/help-shots.yml`, run by hand (web/help/README.md,
+"Screenshots").
+
 `upload-speed.spec.ts` runs on main and nightly only. The Nextcloud spec starts a
 `nextcloud:stable` container on the runner.
 

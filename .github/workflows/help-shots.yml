@@ -1,0 +1,165 @@
+name: Help screenshots
+
+# The screenshots in the help pages (web/help, <figure data-shot>), taken by
+# e2e/tests/help-shots.spec.ts in the real apps, in English and in Arabic,
+# each language on a fresh local server with its own demo data. The pictures
+# are kept as the artifact "help-shots"; web/help/README.md ("Screenshots")
+# says how to put them in the pages. Run by hand only (Actions, "Help
+# screenshots", "Run workflow", on the branch to take them from). Nothing
+# reaches a deployed server.
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: help-shots-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # The same cache as e2e.yml's client builds (keep the two in step): a run on
+  # a commit whose web/ and rig e2e.yml has already built reuses that build.
+  CLIENT_CACHE_VERSION: v2
+
+jobs:
+  clients:
+    name: build web clients
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    outputs:
+      key: ${{ steps.key.outputs.key }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Cache key
+        id: key
+        run: |
+          echo "key=e2e-clients-${CLIENT_CACHE_VERSION}-${{ hashFiles('e2e/webclients.lock', 'e2e/scripts/build-client.sh', 'e2e/scripts/*.mjs', 'e2e/scripts/*.json', 'e2e/packages/**', 'web/**', 'sdk/**') }}" >> "$GITHUB_OUTPUT"
+      - name: Look for a cached build
+        id: cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          key: ${{ steps.key.outputs.key }}
+          lookup-only: true
+          path: |
+            e2e/.cache/WebClients/applications/drive/dist
+            e2e/.cache/WebClients/applications/drive/dist-sso
+            e2e/.cache/WebClients/applications/drive/locales/ar_SA.json
+            e2e/.cache/WebClients/applications/account/dist
+            e2e/.cache/WebClients/applications/calendar/dist
+      - name: Free disk space
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL /usr/local/share/boost
+          df -h /
+      - name: Node and pnpm versions
+        if: steps.cache.outputs.cache-hit != 'true'
+        id: versions
+        run: |
+          source e2e/webclients.lock
+          echo "node=$NODE_VERSION" >> "$GITHUB_OUTPUT"
+          echo "pnpm=$PNPM_VERSION" >> "$GITHUB_OUTPUT"
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        if: steps.cache.outputs.cache-hit != 'true'
+        with:
+          node-version: ${{ steps.versions.outputs.node }}
+      - name: Build Drive, Account and Calendar
+        if: steps.cache.outputs.cache-hit != 'true'
+        working-directory: e2e
+        env:
+          # As in e2e.yml: npmjs instead of pkg.protontech.ch, and the key transparency
+          # spec's test authority, so that the build is the one e2e.yml caches.
+          E2E_NO_PROTON_REGISTRY: "1"
+          E2E_KT_TEST: "1"
+        run: |
+          npm install -g "pnpm@${{ steps.versions.outputs.pnpm }}"
+          E2E_BUILD_ACCOUNT=1 E2E_BUILD_CALENDAR=1 bash scripts/build-client.sh
+          E2E_APP_MODE=sso bash scripts/build-client.sh
+      - name: Save the build
+        if: steps.cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          key: ${{ steps.key.outputs.key }}
+          path: |
+            e2e/.cache/WebClients/applications/drive/dist
+            e2e/.cache/WebClients/applications/drive/dist-sso
+            e2e/.cache/WebClients/applications/drive/locales/ar_SA.json
+            e2e/.cache/WebClients/applications/account/dist
+            e2e/.cache/WebClients/applications/calendar/dist
+
+  shots:
+    name: take the screenshots
+    needs: clients
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: e2e/package-lock.json
+      - name: Restore the client build
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          key: ${{ needs.clients.outputs.key }}
+          fail-on-cache-miss: true
+          path: |
+            e2e/.cache/WebClients/applications/drive/dist
+            e2e/.cache/WebClients/applications/drive/dist-sso
+            e2e/.cache/WebClients/applications/drive/locales/ar_SA.json
+            e2e/.cache/WebClients/applications/account/dist
+            e2e/.cache/WebClients/applications/calendar/dist
+      - name: Restore Playwright's system packages
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/playwright-debs
+          key: playwright-debs-${{ env.ImageOS }}-${{ hashFiles('e2e/package-lock.json') }}
+      - name: Install Playwright and Chromium
+        working-directory: e2e
+        run: ../.github/ci/playwright-install.sh
+      - name: Take the screenshots
+        env:
+          HELP_SHOTS: "1"
+          HELP_SHOTS_DIR: ${{ github.workspace }}/help-shots
+        # One fresh server per language, so that each one's demo data is in that language.
+        run: |
+          status=0
+          for lang in en ar; do
+            HELP_SHOTS_LANG=$lang E2E_OUT="$GITHUB_WORKSPACE/e2e/ci-out/$lang" e2e/scripts/ci-run.sh help-shots || status=1
+          done
+          ls -l help-shots
+          exit $status
+      - name: Summary
+        if: always()
+        run: |
+          {
+            echo "### Help screenshots"
+            echo
+            for lang in en ar; do cat "e2e/ci-out/$lang/summary.md" 2>/dev/null || true; done
+            echo
+            echo "$(ls help-shots/*.png 2>/dev/null | wc -l) pictures in the artifact help-shots."
+          } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: help-shots
+          path: |
+            help-shots/*.png
+          if-no-files-found: warn
+          retention-days: 30
+      - name: Keep the logs
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: help-shots-logs
+          path: |
+            e2e/ci-out
+            help-shots/failed
+            help-shots/shots-*.json
+          retention-days: 14
+          if-no-files-found: warn

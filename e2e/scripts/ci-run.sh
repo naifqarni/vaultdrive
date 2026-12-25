@@ -137,6 +137,11 @@ scenario() {
     locales-themes)
         # alice is the admin of an organization (its Users page is part of the walk).
         org=1 ;;
+    help-shots)
+        # The help pages' screenshots (.github/workflows/help-shots.yml, HELP_SHOTS=1): alice
+        # owns the organization, bob and carol are in it, dave runs the one it links with.
+        users="alice bob carol dave"; org=1
+        spec_env+=(E2E_SHARE_MEMBER=bob E2E_SHARE_OTHER=carol E2E_OUTSIDER=dave) ;;
     esac
 }
 
