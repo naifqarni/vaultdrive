@@ -350,6 +350,19 @@ from the build's own `ar_SA.json`. `results/arabic.md` lists interface text stil
 Chromium names a download "download" when the system has no UTF-8 locale, so the spec sets
 `LC_ALL=C.UTF-8` for the browser if needed.
 
+`tests/locales-themes.spec.ts` walks the apps in English and Arabic, light and dark, on a
+1440x900 desktop and on phones (Playwright's 'iPhone 15' and 'Pixel 7' in Chromium), as the
+admin of an organization. The language and the theme are chosen in the Account app; Drive (file
+list, New and upload, a PDF and an image preview, the share dialog), the public link page signed
+out, the Account app (Language and time, the organization's Users), Calendar (week view, a new
+event) and Docs must follow them, also after a reload. Each page is checked for page errors,
+console errors and 5xx, `<html lang>`/`dir` (right to left in Arabic, dialogs and previews too),
+the theme mode, sideways scrolling on phones, and primary actions that something covers
+(`elementFromPoint` at their centre). `results/locales-themes.md` lists the problems, the
+interface text still in English in Arabic and the dates as shown; `results/locales-themes/` has a
+screenshot of every page in every cell and `index.html`, a contact sheet of them.
+`E2E_LT_CELLS=en-light,ar-dark` runs only those cells.
+
 ## Report
 
 `results/flows.json` and `results/flows.md` are written after every run:

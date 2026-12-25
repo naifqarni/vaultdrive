@@ -1252,6 +1252,216 @@
 ],
 "Next": [
 "التالي"
+],
+"Add a date": [
+"إضافة تاريخ"
+],
+"Add another booking range to this day": [
+"إضافة نطاق حجز آخر لهذا اليوم"
+],
+"Adding conferencing details": [
+"جارٍ إضافة تفاصيل المؤتمر"
+],
+"Clear search": [
+"مسح البحث"
+],
+"Close event popover": [
+"إغلاق نافذة الحدث"
+],
+"Close sidebar": [
+"إغلاق الشريط الجانبي"
+],
+"Confirm booking": [
+"تأكيد الحجز"
+],
+"Copy booking page link": [
+"نسخ رابط صفحة الحجز"
+],
+"Copy email address": [
+"نسخ عنوان البريد الإلكتروني"
+],
+"Copy link and close": [
+"نسخ الرابط والإغلاق"
+],
+"Create a booking page": [
+"إنشاء صفحة حجز"
+],
+"Create a free account": [
+"إنشاء حساب مجاني"
+],
+"Create a new booking page": [
+"إنشاء صفحة حجز جديدة"
+],
+"Create an event": [
+"إنشاء حدث"
+],
+"Create booking page": [
+"إنشاء صفحة الحجز"
+],
+"Create event": [
+"إنشاء حدث"
+],
+"Create new contact": [
+"إنشاء جهة اتصال جديدة"
+],
+"Delete booking page": [
+"حذف صفحة الحجز"
+],
+"Disable auto-add ${ MEET_APP_NAME } links feature": [
+"تعطيل ميزة الإضافة التلقائية لروابط ${ MEET_APP_NAME }"
+],
+"Download now": [
+"التنزيل الآن"
+],
+"Edit booking page": [
+"تعديل صفحة الحجز"
+],
+"Expand navigation bar to see bookings": [
+"وسّع شريط التنقل لرؤية الحجوزات"
+],
+"Expand navigation bar to see calendars": [
+"وسّع شريط التنقل لرؤية التقويمات"
+],
+"Expand video conferencing widget": [
+"توسيع أداة مؤتمرات الفيديو"
+],
+"Explore ${ MEET_SHORT_APP_NAME }": [
+"استكشف ${ MEET_SHORT_APP_NAME }"
+],
+"Go to the first available appointment": [
+"الانتقال إلى أول موعد متاح"
+],
+"Go to the next available appointment": [
+"الانتقال إلى الموعد المتاح التالي"
+],
+"Hide affected calendars": [
+"إخفاء التقويمات المتأثرة"
+],
+"Hide busy times": [
+"إخفاء أوقات الانشغال"
+],
+"Hide time zones": [
+"إخفاء المناطق الزمنية"
+],
+"Import events": [
+"استيراد الأحداث"
+],
+"Important update available. To continue to use the app, please update to the latest version. ${ downloadUpdate }": [
+"يتوفر تحديث مهم. لمواصلة استخدام التطبيق، يُرجى التحديث إلى أحدث إصدار. ${ downloadUpdate }"
+],
+"Join calendar": [
+"الانضمام إلى التقويم"
+],
+"Join with ${ MEET_APP_NAME }": [
+"الانضمام عبر ${ MEET_APP_NAME }"
+],
+"Keep current time zone": [
+"الإبقاء على المنطقة الزمنية الحالية"
+],
+"Loading Zoom configuration": [
+"جارٍ تحميل إعدادات Zoom"
+],
+"Make this participant optional": [
+"جعل هذا المشارك اختياريًا"
+],
+"Make this participant required": [
+"جعل هذا المشارك مطلوبًا"
+],
+"Maybe": [
+"ربما"
+],
+"Maybe I'll attend": [
+"ربما أحضر"
+],
+"New event": [
+"حدث جديد"
+],
+"Next day": [
+"اليوم التالي"
+],
+"Next week": [
+"الأسبوع التالي"
+],
+"Next year": [
+"السنة التالية"
+],
+"No, I won't attend": [
+"لا، لن أحضر"
+],
+"Pause indexing": [
+"إيقاف الفهرسة مؤقتًا"
+],
+"Previous day": [
+"اليوم السابق"
+],
+"Previous week": [
+"الأسبوع السابق"
+],
+"Previous year": [
+"السنة السابقة"
+],
+"Reconnect to Zoom": [
+"إعادة الاتصال بـ Zoom"
+],
+"Remove the booking range": [
+"إزالة نطاق الحجز"
+],
+"Remove this participant": [
+"إزالة هذا المشارك"
+],
+"Remove video conference": [
+"إزالة مؤتمر الفيديو"
+],
+"Reply with a note": [
+"الرد مع ملاحظة"
+],
+"Resume indexing": [
+"استئناف الفهرسة"
+],
+"See previous availability": [
+"عرض الأوقات المتاحة السابقة"
+],
+"See upcoming availability": [
+"عرض الأوقات المتاحة القادمة"
+],
+"Select ${ dateHeaderLongString } at ${ timeString }": [
+"تحديد ${ dateHeaderLongString } الساعة ${ timeString }"
+],
+"Show affected calendars": [
+"إظهار التقويمات المتأثرة"
+],
+"Show busy times": [
+"إظهار أوقات الانشغال"
+],
+"Show time zones": [
+"إظهار المناطق الزمنية"
+],
+"Start setup": [
+"بدء الإعداد"
+],
+"Today": [
+"اليوم"
+],
+"Turn off auto-add": [
+"إيقاف الإضافة التلقائية"
+],
+"Upgrade Now": [
+"الترقية الآن"
+],
+"View contact details": [
+"عرض تفاصيل جهة الاتصال"
+],
+"Yes, I'll attend": [
+"نعم، سأحضر"
+],
+"Your desktop app free trial ends in 2 days. ${ upgradeButton }": [
+"تنتهي الفترة التجريبية المجانية لتطبيق سطح المكتب خلال يومين. ${ upgradeButton }"
+],
+"Your desktop app free trial ends in 5 days. ${ upgradeButton }": [
+"تنتهي الفترة التجريبية المجانية لتطبيق سطح المكتب خلال 5 أيام. ${ upgradeButton }"
+],
+"Your desktop app free trial ends on ${ formattedEndDate }. ${ upgradeButton }": [
+"تنتهي الفترة التجريبية المجانية لتطبيق سطح المكتب في ${ formattedEndDate }. ${ upgradeButton }"
 ]
 },
 "Action subscription": {
@@ -1413,6 +1623,9 @@
 "Badge": {
 "Invited": [
 "مدعو"
+],
+"New!": [
+"جديد!"
 ]
 },
 "Billing cycle": {
@@ -1792,6 +2005,21 @@
 "تدعم خطتك ما مجموعه ${ MAX_SYNC_PAID_USER } عناوين Gmail",
 "تدعم خطتك ما مجموعه ${ MAX_SYNC_PAID_USER } عنوانًا في Gmail",
 "تدعم خطتك ما مجموعه ${ MAX_SYNC_PAID_USER } عنوان Gmail"
+],
+"Availability unknown": [
+"التوفر غير معروف"
+],
+"Color-code events to make it easier to organize your day, track your time, and prioritize tasks.": [
+"ميّز الأحداث بالألوان لتسهيل تنظيم يومك وتتبع وقتك وترتيب أولويات مهامك."
+],
+"Loading availability": [
+"جارٍ تحميل أوقات التوفر"
+],
+"This can take a few minutes. Meanwhile, you can continue using ${ CALENDAR_APP_NAME } as usual.": [
+"قد يستغرق هذا بضع دقائق. في الأثناء يمكنك مواصلة استخدام ${ CALENDAR_APP_NAME } كالمعتاد."
+],
+"You’ll get a secure email with the details shortly.": [
+"ستصلك قريبًا رسالة بريد إلكتروني آمنة بالتفاصيل."
 ]
 },
 "Disable address prompt": {
@@ -2647,6 +2875,143 @@
 ],
 "⚠️ Undecryptable name": [
 "⚠️ اسم يتعذّر فك تشفيره"
+],
+"${ list } doesn't have a valid email address": [
+"ليس لدى ${ list } عنوان بريد إلكتروني صالح",
+"ليس لدى ${ list } عنوان بريد إلكتروني صالح",
+"ليس لدى ${ list } عنوان بريد إلكتروني صالح",
+"ليس لدى ${ list } عنوان بريد إلكتروني صالح",
+"ليس لدى ${ list } عنوان بريد إلكتروني صالح",
+"ليس لدى ${ list } عنوان بريد إلكتروني صالح"
+],
+"${ list } doesn't have an email address": [
+"ليس لدى ${ list } عنوان بريد إلكتروني",
+"ليس لدى ${ list } عنوان بريد إلكتروني",
+"ليس لدى ${ list } عنوان بريد إلكتروني",
+"ليس لدى ${ list } عنوان بريد إلكتروني",
+"ليس لدى ${ list } عنوان بريد إلكتروني",
+"ليس لدى ${ list } عنوان بريد إلكتروني"
+],
+"${ list } has invalid emails": [
+"لدى ${ list } عناوين بريد إلكتروني غير صالحة",
+"لدى ${ list } عناوين بريد إلكتروني غير صالحة",
+"لدى ${ list } عناوين بريد إلكتروني غير صالحة",
+"لدى ${ list } عناوين بريد إلكتروني غير صالحة",
+"لدى ${ list } عناوين بريد إلكتروني غير صالحة",
+"لدى ${ list } عناوين بريد إلكتروني غير صالحة"
+],
+"${ list } has no contacts": [
+"لا توجد جهات اتصال في ${ list }",
+"لا توجد جهات اتصال في ${ list }",
+"لا توجد جهات اتصال في ${ list }",
+"لا توجد جهات اتصال في ${ list }",
+"لا توجد جهات اتصال في ${ list }",
+"لا توجد جهات اتصال في ${ list }"
+],
+"A problem occurred, please try again.": [
+"حدثت مشكلة، يُرجى المحاولة مرة أخرى."
+],
+"Answer failed to be sent": [
+"تعذّر إرسال الرد"
+],
+"Cancellation failed to be sent": [
+"تعذّر إرسال الإلغاء"
+],
+"Cannot create a booking with a disabled address": [
+"لا يمكن إنشاء حجز بعنوان معطّل"
+],
+"Content search cannot be enabled in this browser. Please quit private browsing mode or use another browser.": [
+"لا يمكن تفعيل البحث في المحتوى في هذا المتصفح. يُرجى الخروج من وضع التصفح الخاص أو استخدام متصفح آخر."
+],
+"Content search cannot be enabled. Please restart the application or clear data.": [
+"لا يمكن تفعيل البحث في المحتوى. يُرجى إعادة تشغيل التطبيق أو مسح البيانات."
+],
+"Decryption error: Decryption of this event's content failed.": [
+"خطأ في فك التشفير: تعذّر فك تشفير محتوى هذا الحدث."
+],
+"Ends on date cannot be empty": [
+"لا يمكن ترك تاريخ الانتهاء فارغًا"
+],
+"Ends on date must be after start time": [
+"يجب أن يكون تاريخ الانتهاء بعد وقت البدء"
+],
+"Error": [
+"خطأ"
+],
+"Error: ${ errorMessage }": [
+"خطأ: ${ errorMessage }"
+],
+"Event not found": [
+"لم يُعثر على الحدث"
+],
+"Failed to add existing ${ MEET_APP_NAME } video conference": [
+"تعذّرت إضافة مؤتمر الفيديو الحالي في ${ MEET_APP_NAME }"
+],
+"Failed to create ${ MEET_APP_NAME } video conference": [
+"تعذّر إنشاء مؤتمر فيديو في ${ MEET_APP_NAME }"
+],
+"Failed to create meeting": [
+"تعذّر إنشاء الاجتماع"
+],
+"Failed to decrypt session key": [
+"تعذّر فك تشفير مفتاح الجلسة"
+],
+"Failed to get event": [
+"تعذّر جلب الحدث"
+],
+"Failed to get original occurrence in series": [
+"تعذّر جلب التكرار الأصلي في السلسلة"
+],
+"Failed to update settings": [
+"تعذّر تحديث الإعدادات"
+],
+"Interval cannot be empty": [
+"لا يمكن ترك الفاصل الزمني فارغًا"
+],
+"Invalid link to the event": [
+"رابط الحدث غير صالح"
+],
+"Invitation failed to be sent": [
+"تعذّر إرسال الدعوة"
+],
+"It is only possible to create events between ${ minDateString } - ${ maxDateString }": [
+"لا يمكن إنشاء الأحداث إلا بين ${ minDateString } و${ maxDateString }"
+],
+"It is only possible to move events between ${ minDateString } - ${ maxDateString }": [
+"لا يمكن نقل الأحداث إلا بين ${ minDateString } و${ maxDateString }"
+],
+"Location is required": [
+"الموقع مطلوب"
+],
+"Meeting not created. Try again.": [
+"لم يُنشأ الاجتماع. حاول مرة أخرى."
+],
+"No booking page data received": [
+"لم تصل بيانات صفحة الحجز"
+],
+"Number of occurrences cannot be empty": [
+"لا يمكن ترك عدد التكرارات فارغًا"
+],
+"Please activate your search again": [
+"يُرجى تفعيل البحث مرة أخرى"
+],
+"Please create an address first.": [
+"يُرجى إنشاء عنوان أولًا."
+],
+"Self invitation not allowed": [
+"لا يُسمح بدعوة نفسك"
+],
+"Start time must be before end time": [
+"يجب أن يكون وقت البدء قبل وقت الانتهاء"
+],
+"You are reconnected to Zoom. You can save your event now.": [
+"أُعيد اتصالك بـ Zoom. يمكنك حفظ الحدث الآن."
+],
+"You cannot enter the organizer's email": [
+"لا يمكنك إدخال البريد الإلكتروني للمنظِّم"
+],
+"Your Zoom connection has expired. Please reconnect to continue.": [
+"انتهت صلاحية اتصالك بـ Zoom. يُرجى إعادة الاتصال للمتابعة."
 ]
 },
 "Error importing calendar": {
@@ -2680,6 +3045,9 @@
 ],
 "You may also refresh the page or try again later.": [
 "يمكنك أيضًا تحديث الصفحة أو المحاولة لاحقًا."
+],
+"You need an active personal calendar to import events": [
+"تحتاج إلى تقويم شخصي نشط لاستيراد الأحداث"
 ]
 },
 "Export calendar": {
@@ -2819,6 +3187,12 @@
 ],
 "Security Center": [
 "مركز الأمان"
+],
+"Repeat event": [
+"تكرار الحدث"
+],
+"Search": [
+"بحث"
 ]
 },
 "Heading": {
@@ -5894,6 +6268,402 @@
 ],
 "you": [
 "أنت"
+],
+"${ MEET_APP_NAME } video call": [
+"مكالمة فيديو ${ MEET_APP_NAME }"
+],
+"${ bookingDetails.duration } min": [
+"${ bookingDetails.duration } دقيقة"
+],
+"${ firstItems } and ${ lastItem }": [
+"${ firstItems } و${ lastItem }"
+],
+"A cancellation email will be sent to removed participants.": [
+"ستُرسل رسالة إلغاء إلى المشاركين الذين أُزيلوا."
+],
+"A cancellation email will be sent to the event participants. Would you like to delete all events in this series?": [
+"ستُرسل رسالة إلغاء إلى المشاركين في الحدث. هل تريد حذف كل الأحداث في هذه السلسلة؟"
+],
+"A cancellation email will be sent to the event participants. Would you like to delete this event?": [
+"ستُرسل رسالة إلغاء إلى المشاركين في الحدث. هل تريد حذف هذا الحدث؟"
+],
+"Added and removed participants will be notified about all the events in this series.": [
+"سيُبلَّغ المشاركون المضافون والمُزالون بكل الأحداث في هذه السلسلة."
+],
+"Added and removed participants will be notified.": [
+"سيُبلَّغ المشاركون المضافون والمُزالون."
+],
+"After updating, your Mac may ask for a password. Type the password you use to unlock your Mac, then click Always Allow to stay signed in. ${ learnMore }": [
+"بعد التحديث، قد يطلب جهاز Mac كلمة مرور. اكتب كلمة المرور التي تفتح بها جهاز Mac، ثم انقر «السماح دائمًا» لتبقى مسجلًا الدخول. ${ learnMore }"
+],
+"All participants will get a cancellation email. Which event would you like to delete?": [
+"سيتلقى كل المشاركين رسالة إلغاء. أي حدث تريد حذفه؟"
+],
+"An invitation will be sent to added participants.": [
+"ستُرسل دعوة إلى المشاركين المضافين."
+],
+"An invitation will be sent to all participants. Which event would you like to update?": [
+"ستُرسل دعوة إلى كل المشاركين. أي حدث تريد تحديثه؟"
+],
+"An invitation will be sent to the event participants.": [
+"ستُرسل دعوة إلى المشاركين في الحدث."
+],
+"Appointment duration": [
+"مدة الموعد"
+],
+"Are you sure you want to delete this booking page?": [
+"هل أنت متأكد من أنك تريد حذف صفحة الحجز هذه؟"
+],
+"Ask your admin to upgrade the plan or remove a page from the Booking pages sidebar in ${ CALENDAR_APP_NAME }.": [
+"اطلب من المسؤول ترقية الخطة أو إزالة صفحة من قسم صفحات الحجز في الشريط الجانبي لـ ${ CALENDAR_APP_NAME }."
+],
+"Ask your admin to upgrade the plan or remove a page from the Booking pages sidebar.": [
+"اطلب من المسؤول ترقية الخطة أو إزالة صفحة من قسم صفحات الحجز في الشريط الجانبي."
+],
+"Booking contact email: ${ selectedCalendar.Email }": [
+"البريد الإلكتروني للتواصل بشأن الحجز: ${ selectedCalendar.Email }"
+],
+"Booking page deleted": [
+"حُذفت صفحة الحجز"
+],
+"Booking page example": [
+"مثال على صفحة حجز"
+],
+"Booking updated successfully": [
+"حُدّث الحجز بنجاح"
+],
+"Calendar is disabled": [
+"التقويم معطّل"
+],
+"Can't find the events you're looking for? Some events in hidden calendars match your query. To see those results, turn on visibility for ${ hiddenWithItemsCalendarList }.": [
+"لا تجد الأحداث التي تبحث عنها؟ بعض الأحداث في التقويمات المخفية تطابق بحثك. لرؤية هذه النتائج، أظهر ${ hiddenWithItemsCalendarList }."
+],
+"Cannot create a range across days.": [
+"لا يمكن إنشاء نطاق يمتد عبر أيام."
+],
+"Cannot create a range in the past.": [
+"لا يمكن إنشاء نطاق في الماضي."
+],
+"Clear encrypted search data": [
+"مسح بيانات البحث المشفّر"
+],
+"Clearing browser data will clear the search index on this device. All calendar events would need to be re-indexed again to use the search functionality.": [
+"يؤدي مسح بيانات المتصفح إلى مسح فهرس البحث على هذا الجهاز. وستحتاج كل أحداث التقويم إلى إعادة فهرستها لاستخدام البحث."
+],
+"Clears browser data related to the encrypted search.": [
+"يمسح بيانات المتصفح المتعلقة بالبحث المشفّر."
+],
+"Deleting event...": [
+"جارٍ حذف الأحداث...",
+"جارٍ حذف الحدث...",
+"جارٍ حذف الحدثين...",
+"جارٍ حذف الأحداث...",
+"جارٍ حذف الأحداث...",
+"جارٍ حذف الأحداث..."
+],
+"Discard changes?": [
+"تجاهل التغييرات؟"
+],
+"Display events for calendar ${ Name }": [
+"عرض أحداث التقويم ${ Name }"
+],
+"Estimated time remaining: ${ estimatedMinutes } minute": [
+"الوقت المتبقي المقدّر: ${ estimatedMinutes } دقيقة",
+"الوقت المتبقي المقدّر: دقيقة واحدة",
+"الوقت المتبقي المقدّر: دقيقتان",
+"الوقت المتبقي المقدّر: ${ estimatedMinutes } دقائق",
+"الوقت المتبقي المقدّر: ${ estimatedMinutes } دقيقة",
+"الوقت المتبقي المقدّر: ${ estimatedMinutes } دقيقة"
+],
+"Estimated time remaining: Less than a minute": [
+"الوقت المتبقي المقدّر: أقل من دقيقة"
+],
+"Estimating time remaining...": [
+"جارٍ تقدير الوقت المتبقي..."
+],
+"Existent and added participants will be notified.": [
+"سيُبلَّغ المشاركون الحاليون والمضافون."
+],
+"Existent and removed participants will be notified.": [
+"سيُبلَّغ المشاركون الحاليون والمُزالون."
+],
+"Existent, added and removed participants will be notified.": [
+"سيُبلَّغ المشاركون الحاليون والمضافون والمُزالون."
+],
+"Failed to update meeting name": [
+"تعذّر تحديث اسم الاجتماع"
+],
+"Failed to update meeting schedule": [
+"تعذّر تحديث موعد الاجتماع"
+],
+"Frequency modifications will be lost.": [
+"ستُفقد تعديلات التكرار."
+],
+"Host": [
+"المضيف"
+],
+"How far in advance can someone book?": [
+"قبل كم من الوقت يمكن الحجز؟"
+],
+"How long should an appointment last?": [
+"كم يجب أن تستغرق مدة الموعد؟"
+],
+"In which calendar should bookings appear?": [
+"في أي تقويم يجب أن تظهر الحجوزات؟"
+],
+"Indexing events: ${ current }/${ total }": [
+"جارٍ فهرسة الأحداث: ${ current }/${ total }"
+],
+"Indexing paused": [
+"الفهرسة متوقفة مؤقتًا"
+],
+"Let others book time with you automatically. No back-and-forth emails. Share a link, and stay in control of your availability.": [
+"دع الآخرين يحجزون وقتًا معك تلقائيًا، دون تبادل رسائل. شارك رابطًا وابقَ متحكمًا في أوقات توفرك."
+],
+"Loading event": [
+"جارٍ تحميل الحدث"
+],
+"Loading events": [
+"جارٍ تحميل الأحداث"
+],
+"Location": [
+"الموقع"
+],
+"Manage booking page": [
+"إدارة صفحة الحجز"
+],
+"Manage your calendars": [
+"إدارة تقويماتك"
+],
+"Min. 2 hours before": [
+"قبل ساعتين على الأقل"
+],
+"Min. 48 hours before": [
+"قبل 48 ساعة على الأقل"
+],
+"No appointments available": [
+"لا توجد مواعيد متاحة"
+],
+"No appointments available this week": [
+"لا توجد مواعيد متاحة هذا الأسبوع"
+],
+"No calendar available; please delete the booking page.": [
+"لا يتوفر تقويم؛ يُرجى حذف صفحة الحجز."
+],
+"No future appointments available": [
+"لا توجد مواعيد قادمة متاحة"
+],
+"None of the participants can be notified about your changes:": [
+"لا يمكن إبلاغ أي من المشاركين بتغييراتك:"
+],
+"Not on the same day": [
+"ليس في اليوم نفسه"
+],
+"Occurrences previously updated by the organizer will be kept, but some of your answers will be lost.": [
+"ستُحفظ التكرارات التي حدّثها المنظِّم سابقًا، لكن ستُفقد بعض ردودك."
+],
+"Occurrences previously updated by the organizer will be kept.": [
+"ستُحفظ التكرارات التي حدّثها المنظِّم سابقًا."
+],
+"Open shortcut cheat sheet": [
+"فتح قائمة اختصارات لوحة المفاتيح"
+],
+"Other location": [
+"موقع آخر"
+],
+"Please remove the duplicates and try again.": [
+"يُرجى إزالة التكرارات والمحاولة مرة أخرى."
+],
+"Please update ${ MAIL_APP_NAME } to keep using the app. ${ downloadUpdate }": [
+"يُرجى تحديث ${ MAIL_APP_NAME } لمواصلة استخدام التطبيق. ${ downloadUpdate }"
+],
+"Powered by": [
+"مدعوم من"
+],
+"Powered by ${ protonButton }": [
+"مدعوم من ${ protonButton }"
+],
+"Previous modifications on this series will be lost.": [
+"ستُفقد التعديلات السابقة على هذه السلسلة."
+],
+"Previously booked events won't be deleted.": [
+"لن تُحذف الأحداث المحجوزة سابقًا."
+],
+"Privacy by default": [
+"الخصوصية افتراضيًا"
+],
+"Range already exists.": [
+"النطاق موجود بالفعل."
+],
+"Range is too short.": [
+"النطاق قصير جدًا."
+],
+"Range overlaps with an existing range.": [
+"النطاق يتداخل مع نطاق موجود."
+],
+"Removed participants will be notified.": [
+"سيُبلَّغ المشاركون المُزالون."
+],
+"Saving event": [
+"جارٍ حفظ الأحداث",
+"جارٍ حفظ الحدث",
+"جارٍ حفظ الحدثين",
+"جارٍ حفظ الأحداث",
+"جارٍ حفظ الأحداث",
+"جارٍ حفظ الأحداث"
+],
+"Share this page to let others book time in your calendar. You can find and edit it in the sidebar under Booking pages.": [
+"شارك هذه الصفحة ليحجز الآخرون وقتًا في تقويمك. يمكنك العثور عليها وتعديلها في الشريط الجانبي ضمن صفحات الحجز."
+],
+"Some of your answers to occurrences previously updated by the organizer will be lost.": [
+"ستُفقد بعض ردودك على التكرارات التي حدّثها المنظِّم سابقًا."
+],
+"Take control of your digital life": [
+"تحكّم في حياتك الرقمية"
+],
+"The following participants cannot be notified about your changes:": [
+"لا يمكن إبلاغ المشاركين التالين بتغييراتك:"
+],
+"The organizer cannot be notified that you decline the invitation:": [
+"لا يمكن إبلاغ المنظِّم برفضك الدعوة:"
+],
+"The organizer cannot be notified that you want to change your answer:": [
+"لا يمكن إبلاغ المنظِّم برغبتك في تغيير ردك:"
+],
+"The organizer could not be notified that you changed your answer:": [
+"تعذّر إبلاغ المنظِّم بتغيير ردك:"
+],
+"The organizer has updated some of the events in this series. Changing the calendar is not supported yet for this type of recurring events.": [
+"حدّث المنظِّم بعض الأحداث في هذه السلسلة. تغيير التقويم غير مدعوم بعد لهذا النوع من الأحداث المتكررة."
+],
+"The organizer of this event will be notified that you decline the invitation. Would you like to delete this event?": [
+"سيُبلَّغ منظِّم هذا الحدث برفضك الدعوة. هل تريد حذف هذا الحدث؟"
+],
+"The organizer of this event will not be notified that you decline the invitation as you can't send emails from the invited address. Would you like to delete this event anyway?": [
+"لن يُبلَّغ منظِّم هذا الحدث برفضك الدعوة لأنه لا يمكنك إرسال رسائل من العنوان المدعو. هل تريد حذف هذا الحدث على أي حال؟"
+],
+"The organizer of this series of events will be notified that you decline the invitation. Would you like to delete all the events in this series?": [
+"سيُبلَّغ منظِّم هذه السلسلة من الأحداث برفضك الدعوة. هل تريد حذف كل الأحداث في هذه السلسلة؟"
+],
+"The organizer of this series of events will not be notified that you decline the invitation as you can't send emails from the invited address. Would you like to delete all the events in this series anyway?": [
+"لن يُبلَّغ منظِّم هذه السلسلة من الأحداث برفضك الدعوة لأنه لا يمكنك إرسال رسائل من العنوان المدعو. هل تريد حذف كل الأحداث في هذه السلسلة على أي حال؟"
+],
+"This booking page cannot be edited, the associated calendar is disabled": [
+"لا يمكن تعديل صفحة الحجز هذه لأن التقويم المرتبط بها معطّل"
+],
+"This booking was made via ${ CALENDAR_APP_NAME }, part of ${ BRAND_NAME }'s suite of privacy-first products.": [
+"تم هذا الحجز عبر ${ CALENDAR_APP_NAME }، أحد منتجات ${ BRAND_NAME } التي تضع الخصوصية أولًا."
+],
+"This event has been updated by the organizer. Would you like to change your answer only for this occurrence in this series?": [
+"حدّث المنظِّم هذا الحدث. هل تريد تغيير ردك لهذا التكرار فقط في هذه السلسلة؟"
+],
+"This event has been updated by the organizer. Would you like to delete this event?": [
+"حدّث المنظِّم هذا الحدث. هل تريد حذف هذا الحدث؟"
+],
+"This event has been updated. The organizer will be notified that you decline the invitation. Would you like to delete this event?": [
+"حُدّث هذا الحدث. سيُبلَّغ المنظِّم برفضك الدعوة. هل تريد حذف هذا الحدث؟"
+],
+"This event has been updated. The organizer will not be notified that you decline the invitation as you can't send emails from the invited address. Would you like to delete this event anyway?": [
+"حُدّث هذا الحدث. لن يُبلَّغ المنظِّم برفضك الدعوة لأنه لا يمكنك إرسال رسائل من العنوان المدعو. هل تريد حذف هذا الحدث على أي حال؟"
+],
+"To add a new booking page, ask your admin to upgrade your plan.": [
+"لإضافة صفحة حجز جديدة، اطلب من المسؤول ترقية خطتك."
+],
+"To add a new booking page, remove an existing one from the Booking pages sidebar in ${ CALENDAR_APP_NAME }.": [
+"لإضافة صفحة حجز جديدة، أزل صفحة موجودة من قسم صفحات الحجز في الشريط الجانبي لـ ${ CALENDAR_APP_NAME }."
+],
+"To add a new booking page, remove an existing one from the Booking pages sidebar.": [
+"لإضافة صفحة حجز جديدة، أزل صفحة موجودة من قسم صفحات الحجز في الشريط الجانبي."
+],
+"To add a new booking page, upgrade your plan.": [
+"لإضافة صفحة حجز جديدة، رقِّ خطتك."
+],
+"We automatically added a ${ MEET_APP_NAME } link": [
+"أضفنا رابط ${ MEET_APP_NAME } تلقائيًا"
+],
+"What do you want to call this booking page?": [
+"ما الاسم الذي تريده لصفحة الحجز هذه؟"
+],
+"When can appointments be booked?": [
+"متى يمكن حجز المواعيد؟"
+],
+"Where will the appointment take place?": [
+"أين سيُعقد الموعد؟"
+],
+"Which calendars should block bookings?": [
+"أي التقويمات يجب أن تمنع الحجوزات؟"
+],
+"Which event would you like to delete?": [
+"أي حدث تريد حذفه؟"
+],
+"Which event would you like to update?": [
+"أي حدث تريد تحديثه؟"
+],
+"Would you like to change your answer for all the events in this series?": [
+"هل تريد تغيير ردك لكل الأحداث في هذه السلسلة؟"
+],
+"Would you like to continue anyway?": [
+"هل تريد المتابعة على أي حال؟"
+],
+"Would you like to delete all the events in this series?": [
+"هل تريد حذف كل الأحداث في هذه السلسلة؟"
+],
+"Would you like to delete the event anyway?": [
+"هل تريد حذف الحدث على أي حال؟"
+],
+"Would you like to delete this event?": [
+"هل تريد حذف هذا الحدث؟"
+],
+"Would you like to update all events in this series?": [
+"هل تريد تحديث كل الأحداث في هذه السلسلة؟"
+],
+"Would you like to update this event?": [
+"هل تريد تحديث هذا الحدث؟"
+],
+"You already joined this calendar": [
+"انضممت إلى هذا التقويم بالفعل"
+],
+"You have reactivated your keys and events linked to the following calendars can now be decrypted.": [
+"أعدت تفعيل مفاتيحك، ويمكن الآن فك تشفير الأحداث المرتبطة بالتقويمات التالية."
+],
+"You previously rejected this invitation. Ask the owner for a re-invite": [
+"رفضت هذه الدعوة سابقًا. اطلب من المالك إعادة دعوتك"
+],
+"You will update all the events in this series. Added and removed participants will be notified.": [
+"ستحدّث كل الأحداث في هذه السلسلة. سيُبلَّغ المشاركون المضافون والمُزالون."
+],
+"You will update all the events in this series. An invitation will be sent to the event participants.": [
+"ستحدّث كل الأحداث في هذه السلسلة. ستُرسل دعوة إلى المشاركين في الحدث."
+],
+"You will update all the events in this series. Existent and added participants will be notified.": [
+"ستحدّث كل الأحداث في هذه السلسلة. سيُبلَّغ المشاركون الحاليون والمضافون."
+],
+"You will update all the events in this series. Existent and removed participants will be notified.": [
+"ستحدّث كل الأحداث في هذه السلسلة. سيُبلَّغ المشاركون الحاليون والمُزالون."
+],
+"You will update all the events in this series. Existent, added and removed participants will be notified.": [
+"ستحدّث كل الأحداث في هذه السلسلة. سيُبلَّغ المشاركون الحاليون والمضافون والمُزالون."
+],
+"You will update all the events in this series. Removed participants will be notified.": [
+"ستحدّث كل الأحداث في هذه السلسلة. سيُبلَّغ المشاركون المُزالون."
+],
+"You've reached the maximum number of booking pages available in your plan.": [
+"بلغت الحد الأقصى لعدد صفحات الحجز المتاحة في خطتك."
+],
+"Your address is disabled. A cancellation email cannot be sent to the event participants. Would you like to delete all events in this series anyway?": [
+"عنوانك معطّل. لا يمكن إرسال رسالة إلغاء إلى المشاركين في الحدث. هل تريد حذف كل الأحداث في هذه السلسلة على أي حال؟"
+],
+"Your address is disabled. A cancellation email cannot be sent to the event participants. Would you like to delete this event anyway?": [
+"عنوانك معطّل. لا يمكن إرسال رسالة إلغاء إلى المشاركين في الحدث. هل تريد حذف هذا الحدث على أي حال؟"
+],
+"Your events will be encrypted and then saved.": [
+"ستُشفَّر أحداثك ثم تُحفظ."
+],
+"Your system time zone seems to have changed to ${ timezone }. Do you want to update your time zone preference?": [
+"يبدو أن المنطقة الزمنية لنظامك تغيّرت إلى ${ timezone }. هل تريد تحديث تفضيل المنطقة الزمنية؟"
+],
+"You’ve reached the limit of booking slots (${ numberOfSlots }/${ MAX_BOOKING_SLOTS })": [
+"بلغت حد فترات الحجز (${ numberOfSlots }/${ MAX_BOOKING_SLOTS })"
 ]
 },
 "Info (Scribe)": {
@@ -6725,6 +7495,89 @@
 ],
 "⚠️ Undecryptable name": [
 "⚠️ اسم يتعذّر فك تشفيره"
+],
+"Add ${ MEET_APP_NAME } conferencing": [
+"إضافة مؤتمر ${ MEET_APP_NAME }"
+],
+"Add Zoom meeting": [
+"إضافة اجتماع Zoom"
+],
+"Add notice period": [
+"إضافة مهلة مسبقة"
+],
+"All day": [
+"طوال اليوم"
+],
+"Check additional calendars for availability": [
+"التحقق من التوفر في تقويمات إضافية"
+],
+"Copy the link or manage your page from here anytime.": [
+"انسخ الرابط أو أدِر صفحتك من هنا في أي وقت."
+],
+"Date and time": [
+"التاريخ والوقت"
+],
+"Enable desktop notifications": [
+"تفعيل إشعارات سطح المكتب"
+],
+"Event title": [
+"عنوان الحدث"
+],
+"Every": [
+"كل"
+],
+"Full name": [
+"الاسم الكامل"
+],
+"Let others know if you have a conflict, will be late, or can’t wait for the event.": [
+"أخبر الآخرين إن كان لديك تعارض أو ستتأخر أو لا تستطيع انتظار الحدث."
+],
+"Notifications are disabled, to enable them change the browser settings.": [
+"الإشعارات معطّلة؛ لتفعيلها غيّر إعدادات المتصفح."
+],
+"On": [
+"في"
+],
+"Organizer": [
+"المنظِّم"
+],
+"Participants": [
+"المشاركون"
+],
+"Remove ${ MEET_APP_NAME } video conference": [
+"إزالة مؤتمر الفيديو ${ MEET_APP_NAME }"
+],
+"Remove Zoom video conference": [
+"إزالة مؤتمر الفيديو Zoom"
+],
+"Repeat weekly": [
+"تكرار أسبوعي"
+],
+"Secondary": [
+"ثانوية"
+],
+"Secondary time zone": [
+"المنطقة الزمنية الثانوية"
+],
+"Securely share parts of your schedule through a booking page you can send to anyone.": [
+"شارك أجزاء من جدولك بأمان عبر صفحة حجز يمكنك إرسالها إلى أي شخص."
+],
+"Unavailable": [
+"غير متاح"
+],
+"Video conference": [
+"مؤتمر فيديو"
+],
+"Zoom meeting": [
+"اجتماع Zoom"
+],
+"participant": [
+"مشارك",
+"مشارك",
+"مشاركَين",
+"مشاركين",
+"مشاركًا",
+"مشارك"
 ]
 },
 "Label BYOE": {
@@ -6790,6 +7643,15 @@
 ],
 "Want to import email, calendar and contacts?": [
 "تريد استيراد البريد والتقويم وجهات الاتصال؟"
+],
+"Booking pages": [
+"صفحات الحجز"
+],
+"My calendars": [
+"تقويماتي"
+],
+"Other calendars": [
+"تقويمات أخرى"
 ]
 },
 "List title": {
@@ -7586,6 +8448,15 @@
 ],
 "Your settings have been changed successfully": [
 "تم تغيير إعداداتك بنجاح"
+],
+"Meeting ID copied to clipboard": [
+"نُسخ معرّف الاجتماع إلى الحافظة"
+],
+"Meeting host copied to clipboard": [
+"نُسخ مضيف الاجتماع إلى الحافظة"
+],
+"Passcode copied to clipboard": [
+"نُسخ رمز المرور إلى الحافظة"
 ]
 },
 "Notification in share calendar modal": {
@@ -7675,6 +8546,12 @@
 ],
 "Try the app": [
 "جرّب التطبيق"
+],
+"Next": [
+"التالي"
+],
+"Start using ${ appName }": [
+"ابدأ استخدام ${ appName }"
 ]
 },
 "Onboarding Info": {
@@ -7804,6 +8681,71 @@
 ],
 "Verify thumbnails": [
 "التحقق من الصور المصغرة"
+],
+"All events": [
+"كل الأحداث"
+],
+"Custom": [
+"مخصص"
+],
+"Custom...": [
+"مخصص..."
+],
+"Day": [
+"أيام",
+"يوم",
+"يومين",
+"أيام",
+"يومًا",
+"يوم"
+],
+"Does not repeat": [
+"لا يتكرر"
+],
+"Every day": [
+"كل يوم"
+],
+"Every month ${ description }": [
+"كل شهر ${ description }"
+],
+"Every week ${ everyWeekDescription }": [
+"كل أسبوع ${ everyWeekDescription }"
+],
+"Every weekday ${ everyWeekdayDescription }": [
+"كل يوم عمل ${ everyWeekdayDescription }"
+],
+"Every year": [
+"كل سنة"
+],
+"Month": [
+"أشهر",
+"شهر",
+"شهرين",
+"أشهر",
+"شهرًا",
+"شهر"
+],
+"This and future events": [
+"هذا الحدث والأحداث التالية"
+],
+"This event": [
+"هذا الحدث"
+],
+"Week": [
+"أسابيع",
+"أسبوع",
+"أسبوعين",
+"أسابيع",
+"أسبوعًا",
+"أسبوع"
+],
+"Year": [
+"سنوات",
+"سنة",
+"سنتين",
+"سنوات",
+"سنة",
+"سنة"
 ]
 },
 "Organization capacity error": {
@@ -8133,6 +9075,39 @@
 ],
 "e.g. ci-bot": [
 "مثال: ci-bot"
+],
+"Add description": [
+"إضافة وصف"
+],
+"Add location": [
+"إضافة موقع"
+],
+"Add participants": [
+"إضافة مشاركين"
+],
+"Add title": [
+"إضافة عنوان"
+],
+"Email for booking confirmation": [
+"البريد الإلكتروني لتأكيد الحجز"
+],
+"Enter a short description or additional info": [
+"أدخل وصفًا قصيرًا أو معلومات إضافية"
+],
+"Filter quick actions": [
+"تصفية الإجراءات السريعة"
+],
+"Indexing...": [
+"جارٍ الفهرسة..."
+],
+"Leave a note for all participants": [
+"اترك ملاحظة لكل المشاركين"
+],
+"Name of attendee": [
+"اسم الحاضر"
+],
+"Search events": [
+"البحث في الأحداث"
 ]
 },
 "Placeholder for contact group name": {
@@ -8624,6 +9599,24 @@
 ],
 "To edit this document, create a copy that you can modify.": [
 "لتعديل هذا المستند، أنشئ نسخة يمكنك تعديلها."
+],
+"${ MEET_APP_NAME } is here!": [
+"وصل ${ MEET_APP_NAME }!"
+],
+"Color-code your calendar to better organize your day, track your time, and more.": [
+"ميّز تقويمك بالألوان لتنظيم يومك وتتبع وقتك والمزيد."
+],
+"Custom event colors": [
+"ألوان مخصصة للأحداث"
+],
+"Schedule and join ${ MEET_APP_NAME } calls right from your calendar.": [
+"جدوِل مكالمات ${ MEET_APP_NAME } وانضم إليها من تقويمك مباشرةً."
+],
+"Seamlessly create and add video meeting links to your events.": [
+"أنشئ روابط اجتماعات الفيديو وأضفها إلى أحداثك بسهولة."
+],
+"Video conferencing is here!": [
+"وصلت مؤتمرات الفيديو!"
 ]
 },
 "State": {
@@ -9025,6 +10018,99 @@
 ],
 "Service account saved": [
 "حُفظ حساب الخدمة"
+],
+"A cancellation email will be sent to removed participants for all the events in this series.": [
+"ستُرسل رسالة إلغاء إلى المشاركين المُزالين لكل الأحداث في هذه السلسلة."
+],
+"All events deleted": [
+"حُذفت كل الأحداث"
+],
+"All events updated": [
+"حُدّثت كل الأحداث"
+],
+"An invitation will be sent to added participants for all the events in this series.": [
+"ستُرسل دعوة إلى المشاركين المضافين لكل الأحداث في هذه السلسلة."
+],
+"Answer sent and all events deleted": [
+"أُرسل الرد وحُذفت كل الأحداث"
+],
+"Answer sent and event deleted": [
+"أُرسل الرد وحُذف الحدث"
+],
+"Auto-add ${ MEET_APP_NAME } links disabled": [
+"عُطّلت الإضافة التلقائية لروابط ${ MEET_APP_NAME }"
+],
+"Booking page created": [
+"أُنشئت صفحة الحجز"
+],
+"Booking page created and link copied to clipboard": [
+"أُنشئت صفحة الحجز ونُسخ الرابط إلى الحافظة"
+],
+"Cancellation sent and all events deleted": [
+"أُرسل الإلغاء وحُذفت كل الأحداث"
+],
+"Cancellation sent and event deleted": [
+"أُرسل الإلغاء وحُذف الحدث"
+],
+"Cancellation sent and participants removed": [
+"أُرسل الإلغاء وأُزيل المشاركون"
+],
+"Cancellation sent and participants removed from all events": [
+"أُرسل الإلغاء وأُزيل المشاركون من كل الأحداث"
+],
+"Event content search enabled": [
+"فُعّل البحث في محتوى الأحداث"
+],
+"Event created": [
+"أُنشئ الحدث"
+],
+"Event deleted": [
+"حُذف الحدث"
+],
+"Event updated": [
+"حُدّث الحدث"
+],
+"Events created": [
+"أُنشئت الأحداث"
+],
+"Finish Zoom authentication to save event": [
+"أكمل المصادقة مع Zoom لحفظ الحدث"
+],
+"Future events deleted": [
+"حُذفت الأحداث التالية"
+],
+"Future events updated": [
+"حُدّثت الأحداث التالية"
+],
+"Invitation sent and all events updated": [
+"أُرسلت الدعوة وحُدّثت كل الأحداث"
+],
+"Invitation sent and event created": [
+"أُرسلت الدعوة وأُنشئ الحدث"
+],
+"Invitation sent and events created": [
+"أُرسلت الدعوة وأُنشئت الأحداث"
+],
+"Invitation sent and participants added": [
+"أُرسلت الدعوة وأُضيف المشاركون"
+],
+"Invitation sent and participants added to all events": [
+"أُرسلت الدعوة وأُضيف المشاركون إلى كل الأحداث"
+],
+"Participants notified and all events updated": [
+"أُبلغ المشاركون وحُدّثت كل الأحداث"
+],
+"Participants notified and changes saved": [
+"أُبلغ المشاركون وحُفظت التغييرات"
+],
+"Participants notified and event updated": [
+"أُبلغ المشاركون وحُدّث الحدث"
+],
+"Participation status updated": [
+"حُدّثت حالة المشاركة"
+],
+"Participation status updated for all events": [
+"حُدّثت حالة المشاركة لكل الأحداث"
 ]
 },
 "Suffix": {
@@ -10268,6 +11354,189 @@
 ],
 "macOS": [
 "macOS"
+],
+"Add event location": [
+"إضافة موقع الحدث"
+],
+"Add event title": [
+"إضافة عنوان الحدث"
+],
+"Add more information related to this event": [
+"إضافة مزيد من المعلومات المتعلقة بهذا الحدث"
+],
+"Add participants": [
+"إضافة مشاركين"
+],
+"Add some color to your day": [
+"أضف بعض الألوان إلى يومك"
+],
+"Appointment details": [
+"تفاصيل الموعد"
+],
+"Calendar": [
+"التقويم"
+],
+"Calendar alarm": [
+"تنبيه التقويم"
+],
+"Cannot create more Booking pages": [
+"لا يمكن إنشاء مزيد من صفحات الحجز"
+],
+"Change my answer": [
+"تغيير ردي"
+],
+"Choose a time": [
+"اختر وقتًا"
+],
+"Choose how many times this event will repeat": [
+"اختر عدد مرات تكرار هذا الحدث"
+],
+"Choose how often this event repeats": [
+"اختر مدى تكرار هذا الحدث"
+],
+"Delete booking page?": [
+"حذف صفحة الحجز؟"
+],
+"Delete event": [
+"حذف الحدث"
+],
+"Delete recurring event": [
+"حذف الحدث المتكرر"
+],
+"Does not repeat": [
+"لا يتكرر"
+],
+"Encrypted event": [
+"حدث مشفّر"
+],
+"Event is happening all day": [
+"الحدث طوال اليوم"
+],
+"Event is happening on defined time slot": [
+"الحدث في فترة زمنية محددة"
+],
+"Every day": [
+"كل يوم"
+],
+"Every month ${ option.text }": [
+"كل شهر ${ option.text }"
+],
+"Every week on ${ weekdaysLong[currentDay] }": [
+"كل أسبوع يوم ${ weekdaysLong[currentDay] }"
+],
+"Every weekday ${ startOfTheWeekDay } - ${ endOfTheWeekDay }": [
+"كل يوم عمل ${ startOfTheWeekDay } - ${ endOfTheWeekDay }"
+],
+"Every year": [
+"كل سنة"
+],
+"Get the ${ appName[APP_NAME] } apps": [
+"احصل على تطبيقات ${ appName[APP_NAME] }"
+],
+"Hide time zones for event start and end times": [
+"إخفاء المناطق الزمنية لوقتي بدء الحدث وانتهائه"
+],
+"Host": [
+"المضيف"
+],
+"Introducing booking pages": [
+"نقدّم لك صفحات الحجز"
+],
+"Organizer cannot be notified": [
+"لا يمكن إبلاغ المنظِّم"
+],
+"Participants cannot be notified": [
+"لا يمكن إبلاغ المشاركين"
+],
+"Reactivate calendar keys": [
+"إعادة تفعيل مفاتيح التقويم"
+],
+"Ready to automate your scheduling?": [
+"هل أنت مستعد لأتمتة مواعيدك؟"
+],
+"Remove participants": [
+"إزالة المشاركين"
+],
+"Reply with a note": [
+"الرد مع ملاحظة"
+],
+"Reshare your calendars": [
+"أعد مشاركة تقويماتك"
+],
+"Save": [
+"حفظ"
+],
+"Save changes": [
+"حفظ التغييرات"
+],
+"Select event end date": [
+"تحديد تاريخ انتهاء الحدث"
+],
+"Select event end time": [
+"تحديد وقت انتهاء الحدث"
+],
+"Select event frequency interval": [
+"تحديد الفاصل الزمني لتكرار الحدث"
+],
+"Select event start date": [
+"تحديد تاريخ بدء الحدث"
+],
+"Select event start time": [
+"تحديد وقت بدء الحدث"
+],
+"Select event's last date": [
+"تحديد آخر تاريخ للحدث"
+],
+"Select the time zone for the event end time": [
+"تحديد المنطقة الزمنية لوقت انتهاء الحدث"
+],
+"Select the time zone for the event start time": [
+"تحديد المنطقة الزمنية لوقت بدء الحدث"
+],
+"Select which calendar to add this event to": [
+"تحديد التقويم الذي يُضاف إليه هذا الحدث"
+],
+"Send invitation": [
+"إرسال الدعوة"
+],
+"Show time zones for event start and end times": [
+"إظهار المناطق الزمنية لوقتي بدء الحدث وانتهائه"
+],
+"The booking feature is currently unavailable.": [
+"ميزة الحجز غير متاحة حاليًا."
+],
+"This booking page can’t be shown.": [
+"تعذّر عرض صفحة الحجز هذه."
+],
+"This booking page has expired.": [
+"انتهت صلاحية صفحة الحجز هذه."
+],
+"Update event": [
+"تحديث الحدث"
+],
+"Update recurring event": [
+"تحديث الحدث المتكرر"
+],
+"We're setting up calendar search": [
+"نُعِدّ البحث في التقويم"
+],
+"We've locked some calendars to protect your data": [
+"قفلنا بعض التقويمات لحماية بياناتك"
+],
+"We've locked your calendars to protect your data": [
+"قفلنا تقويماتك لحماية بياناتك"
+],
+"You have invited participants with equivalent emails": [
+"دعوت مشاركين بعناوين بريد متكافئة"
+],
+"Your booking is confirmed": [
+"تأكّد حجزك"
+],
+"Your booking page is ready": [
+"صفحة الحجز جاهزة"
+],
+"Your booking pages live here": [
+"صفحات الحجز الخاصة بك هنا"
 ]
 },
 "Title header for keys table": {
@@ -10386,6 +11655,9 @@
 "بلغت مؤسستك حدها البالغ ${ maxServiceAccounts } حسابات خدمة.",
 "بلغت مؤسستك حدها البالغ ${ maxServiceAccounts } حساب خدمة.",
 "بلغت مؤسستك حدها البالغ ${ maxServiceAccounts } حساب خدمة."
+],
+"Change start date to unselect": [
+"غيّر تاريخ البدء لإلغاء التحديد"
 ]
 },
 "Tooltip for members table": {
@@ -16764,6 +18036,757 @@
 ],
 "That file was made in the previous Docs editor, which is no longer available, so it can't be opened here. It is still in your Drive, unchanged. New documents, spreadsheets and presentations are made below.": [
 "أُنشئ هذا الملف في محرر المستندات السابق، الذي لم يعد متاحًا، لذا لا يمكن فتحه هنا. لا يزال الملف في Drive دون تغيير. تُنشأ المستندات وجداول البيانات والعروض التقديمية الجديدة أدناه."
+]
+},
+"Action subline": {
+"Anyone with the link can view your calendar": [
+"يمكن لأي شخص لديه الرابط عرض تقويمك"
+],
+"They can view or edit your calendar": [
+"يمكنهم عرض تقويمك أو تعديله"
+]
+},
+"Action title": {
+"Share with ${ BRAND_NAME } users": [
+"المشاركة مع مستخدمي ${ BRAND_NAME }"
+],
+"Share with anyone": [
+"المشاركة مع أي شخص"
+]
+},
+"Alarm notification": {
+"${ title } started at ${ formattedHour }": [
+"بدأ ${ title } الساعة ${ formattedHour }"
+],
+"${ title } started on ${ formattedDate }": [
+"بدأ ${ title } في ${ formattedDate }"
+],
+"${ title } started on ${ formattedDate } at ${ formattedHour }": [
+"بدأ ${ title } في ${ formattedDate } الساعة ${ formattedHour }"
+],
+"${ title } started yesterday": [
+"بدأ ${ title } أمس"
+],
+"${ title } started yesterday at ${ formattedHour }": [
+"بدأ ${ title } أمس الساعة ${ formattedHour }"
+],
+"${ title } starts at ${ formattedHour }": [
+"يبدأ ${ title } الساعة ${ formattedHour }"
+],
+"${ title } starts now": [
+"يبدأ ${ title } الآن"
+],
+"${ title } starts on ${ formattedDate }": [
+"يبدأ ${ title } في ${ formattedDate }"
+],
+"${ title } starts on ${ formattedDate } at ${ formattedHour }": [
+"يبدأ ${ title } في ${ formattedDate } الساعة ${ formattedHour }"
+],
+"${ title } starts today": [
+"يبدأ ${ title } اليوم"
+],
+"${ title } starts tomorrow": [
+"يبدأ ${ title } غدًا"
+],
+"${ title } starts tomorrow at ${ formattedHour }": [
+"يبدأ ${ title } غدًا الساعة ${ formattedHour }"
+]
+},
+"Alert": {
+"By leaving now, you will lose your event.": [
+"إذا غادرت الآن فستفقد الحدث."
+],
+"Please do not close this tab. Some requests are still being processed in the background.": [
+"يُرجى عدم إغلاق علامة التبويب هذه. لا تزال بعض الطلبات قيد المعالجة في الخلفية."
+]
+},
+"Attendee role": {
+"Optional": [
+"اختياري"
+]
+},
+"Calendar invite buttons label": {
+"Attending?": [
+"هل ستحضر؟"
+]
+},
+"Calendar invite info": {
+"${ name } accepted the invitation": [
+"قبل ${ name } الدعوة"
+],
+"${ name } declined the invitation": [
+"رفض ${ name } الدعوة"
+],
+"${ name } hasn't answered the invitation yet": [
+"لم يرد ${ name } على الدعوة بعد"
+],
+"${ name } tentatively accepted the invitation": [
+"قبل ${ name } الدعوة مبدئيًا"
+],
+"This event has been canceled": [
+"أُلغي هذا الحدث"
+],
+"You accepted the invitation": [
+"قبلت الدعوة"
+],
+"You declined the invitation": [
+"رفضت الدعوة"
+],
+"You haven't answered the invitation yet": [
+"لم ترد على الدعوة بعد"
+],
+"You tentatively accepted the invitation": [
+"قبلت الدعوة مبدئيًا"
+]
+},
+"Calendar share limit modal": {
+"Manage links": [
+"إدارة الروابط"
+],
+"Manage members": [
+"إدارة الأعضاء"
+],
+"Unable to create more calendar links": [
+"تعذّر إنشاء مزيد من روابط التقويم"
+],
+"Unable to share this calendar with more ${ BRAND_NAME } users": [
+"تعذّرت مشاركة هذا التقويم مع مزيد من مستخدمي ${ BRAND_NAME }"
+],
+"You have reached the maximum of ${ MAX_CALENDAR_MEMBERS } member for this calendar.\nTo share this calendar with more ${ BRAND_NAME } accounts, remove some members.": [
+"لقد بلغت الحد الأقصى وهو ${ MAX_CALENDAR_MEMBERS } عضو لهذا التقويم.\nلمشاركة هذا التقويم مع مزيد من حسابات ${ BRAND_NAME }، أزل بعض الأعضاء.",
+"لقد بلغت الحد الأقصى وهو عضو واحد لهذا التقويم.\nلمشاركة هذا التقويم مع مزيد من حسابات ${ BRAND_NAME }، أزل بعض الأعضاء.",
+"لقد بلغت الحد الأقصى وهو عضوان لهذا التقويم.\nلمشاركة هذا التقويم مع مزيد من حسابات ${ BRAND_NAME }، أزل بعض الأعضاء.",
+"لقد بلغت الحد الأقصى وهو ${ MAX_CALENDAR_MEMBERS } أعضاء لهذا التقويم.\nلمشاركة هذا التقويم مع مزيد من حسابات ${ BRAND_NAME }، أزل بعض الأعضاء.",
+"لقد بلغت الحد الأقصى وهو ${ MAX_CALENDAR_MEMBERS } عضوًا لهذا التقويم.\nلمشاركة هذا التقويم مع مزيد من حسابات ${ BRAND_NAME }، أزل بعض الأعضاء.",
+"لقد بلغت الحد الأقصى وهو ${ MAX_CALENDAR_MEMBERS } عضو لهذا التقويم.\nلمشاركة هذا التقويم مع مزيد من حسابات ${ BRAND_NAME }، أزل بعض الأعضاء."
+],
+"You have reached the maximum of ${ MAX_LINKS_PER_CALENDAR } link for this calendar.\nTo create a new link to this calendar, delete an existing one.": [
+"لقد بلغت الحد الأقصى وهو ${ MAX_LINKS_PER_CALENDAR } رابط لهذا التقويم.\nلإنشاء رابط جديد لهذا التقويم، احذف رابطًا موجودًا.",
+"لقد بلغت الحد الأقصى وهو رابط واحد لهذا التقويم.\nلإنشاء رابط جديد لهذا التقويم، احذف الرابط الموجود.",
+"لقد بلغت الحد الأقصى وهو رابطان لهذا التقويم.\nلإنشاء رابط جديد لهذا التقويم، احذف رابطًا موجودًا.",
+"لقد بلغت الحد الأقصى وهو ${ MAX_LINKS_PER_CALENDAR } روابط لهذا التقويم.\nلإنشاء رابط جديد لهذا التقويم، احذف رابطًا موجودًا.",
+"لقد بلغت الحد الأقصى وهو ${ MAX_LINKS_PER_CALENDAR } رابطًا لهذا التقويم.\nلإنشاء رابط جديد لهذا التقويم، احذف رابطًا موجودًا.",
+"لقد بلغت الحد الأقصى وهو ${ MAX_LINKS_PER_CALENDAR } رابط لهذا التقويم.\nلإنشاء رابط جديد لهذا التقويم، احذف رابطًا موجودًا."
+]
+},
+"Calendar sidebar dropdown item": {
+"Add calendar from URL": [
+"إضافة تقويم من عنوان URL"
+],
+"More options": [
+"خيارات إضافية"
+]
+},
+"Calendar view": {
+"Custom": [
+"مخصص"
+]
+},
+"Calendar view selector": {
+"Change time range": [
+"تغيير النطاق الزمني"
+],
+"Change time range to": [
+"تغيير النطاق الزمني إلى"
+]
+},
+"Calendar view; more events collapsed": {
+"${ more } more": [
+"${ more } أخرى",
+"واحد آخر",
+"اثنان آخران",
+"${ more } أخرى",
+"${ more } أخرى",
+"${ more } أخرى"
+]
+},
+"Commander action": {
+"Day view": [
+"عرض اليوم"
+],
+"Month view": [
+"عرض الشهر"
+],
+"New event": [
+"حدث جديد"
+],
+"Next period": [
+"الفترة التالية"
+],
+"Previous period": [
+"الفترة السابقة"
+],
+"Search events": [
+"البحث في الأحداث"
+],
+"Today": [
+"اليوم"
+],
+"Week view": [
+"عرض الأسبوع"
+]
+},
+"Custom frequency option": {
+"Doesn't end": [
+"لا ينتهي"
+],
+"Ends after": [
+"ينتهي بعد"
+],
+"Ends on": [
+"ينتهي في"
+],
+"event": [
+"حدث",
+"حدث",
+"حدثين",
+"أحداث",
+"حدثًا",
+"حدث"
+]
+},
+"Delete event button tooltip": {
+"Delete event": [
+"حذف الحدث"
+]
+},
+"Disabled calendar": {
+"Disabled": [
+"معطّل"
+]
+},
+"Disabled calendar name suffix": {
+"Disabled": [
+"معطّل"
+]
+},
+"Disabled calendar tooltip": {
+"The event belongs to a disabled calendar.": [
+"ينتمي هذا الحدث إلى تقويم معطّل."
+]
+},
+"Don't ask to update timezone checkbox label": {
+"Don't ask again": [
+"لا تسألني مرة أخرى"
+]
+},
+"Dropdown action icon tooltip": {
+"Add calendar": [
+"إضافة تقويم"
+]
+},
+"Duplicate event button tooltip": {
+"Duplicate event": [
+"تكرار الحدث"
+]
+},
+"Edit event button tooltip": {
+"Edit event": [
+"تعديل الحدث"
+]
+},
+"Error accepting calendar invitation": {
+"Invited address does not exist": [
+"العنوان المدعو غير موجود"
+]
+},
+"Error changing answer of a calendar invitation": {
+"Error changing answer": [
+"تعذّر تغيير الرد"
+]
+},
+"Event canceled status badge": {
+"canceled": [
+"ملغى"
+]
+},
+"Event form": {
+"${ numberOfAttendees } participant": [
+"${ numberOfAttendees } مشارك",
+"مشارك واحد",
+"مشاركان",
+"${ numberOfAttendees } مشاركين",
+"${ numberOfAttendees } مشاركًا",
+"${ numberOfAttendees } مشارك"
+]
+},
+"Event info in search view; event duration": {
+"All day": [
+"طوال اليوم"
+],
+"All day, lasts ${ plusDaysToEnd } day": [
+"طوال اليوم، يستمر ${ plusDaysToEnd } يوم",
+"طوال اليوم، يستمر يومًا واحدًا",
+"طوال اليوم، يستمر يومين",
+"طوال اليوم، يستمر ${ plusDaysToEnd } أيام",
+"طوال اليوم، يستمر ${ plusDaysToEnd } يومًا",
+"طوال اليوم، يستمر ${ plusDaysToEnd } يوم"
+]
+},
+"Event info. Organizer name": {
+"You": [
+"أنت"
+]
+},
+"Event popover close button": {
+"Close": [
+"إغلاق"
+]
+},
+"Event reply": {
+"maybe": [
+"ربما"
+],
+"no": [
+"لا"
+],
+"pending": [
+"قيد الانتظار"
+],
+"yes": [
+"نعم"
+]
+},
+"Form": {
+"Confirm your booking": [
+"تأكيد الحجز"
+]
+},
+"Google Meet": {
+"Join Google Meet": [
+"الانضمام إلى Google Meet"
+],
+"Joining instructions": [
+"تعليمات الانضمام"
+],
+"Less details": [
+"تفاصيل أقل"
+],
+"Meeting host:": [
+"مضيف الاجتماع:"
+],
+"Meeting link:": [
+"رابط الاجتماع:"
+],
+"More details": [
+"مزيد من التفاصيل"
+]
+},
+"Info calendar search": {
+"You can either update your search query or close search to go back to calendar views": [
+"يمكنك تعديل عبارة البحث أو إغلاق البحث للعودة إلى عرض التقويم"
+]
+},
+"Info message": {
+"No results found": [
+"لم يُعثر على نتائج"
+]
+},
+"Info; reset calendar keys modal; part 1": {
+"Some of your calendars will not show details of previously created events.": [
+"لن تعرض بعض تقويماتك تفاصيل الأحداث التي أُنشئت سابقًا."
+],
+"Your calendars will not show details of previously created events.": [
+"لن تعرض تقويماتك تفاصيل الأحداث التي أُنشئت سابقًا."
+]
+},
+"Info; reset calendar keys modal; part 2": {
+"This is because your password was recently reset without using a recovery method.": [
+"السبب أن كلمة مرورك أُعيد تعيينها مؤخرًا دون استخدام وسيلة استرداد."
+]
+},
+"Info; reset calendar keys modal; part 3": {
+"You can recover your encrypted data with a recovery file, recovery phrase, or your old password.": [
+"يمكنك استرداد بياناتك المشفرة بملف استرداد أو عبارة استرداد أو كلمة مرورك القديمة."
+]
+},
+"Info; reshare calendar modal; part 1": {
+"Calendar sharing was disabled following your recent password reset.": [
+"عُطّلت مشاركة التقويم بعد إعادة تعيين كلمة مرورك مؤخرًا."
+]
+},
+"Info; reshare calendar modal; part 2": {
+"You can reshare your calendars in settings.": [
+"يمكنك إعادة مشاركة تقويماتك من الإعدادات."
+]
+},
+"Information about why calendar event cannot be saved": {
+"At most ${ maxAttendees } participant is allowed per invitation": [
+"يُسمح بـ ${ maxAttendees } مشارك على الأكثر في كل دعوة",
+"يُسمح بمشارك واحد على الأكثر في كل دعوة",
+"يُسمح بمشاركَين على الأكثر في كل دعوة",
+"يُسمح بـ ${ maxAttendees } مشاركين على الأكثر في كل دعوة",
+"يُسمح بـ ${ maxAttendees } مشاركًا على الأكثر في كل دعوة",
+"يُسمح بـ ${ maxAttendees } مشارك على الأكثر في كل دعوة"
+],
+"Creating invites in a shared calendar is not allowed": [
+"لا يُسمح بإنشاء دعوات في تقويم مشترك"
+]
+},
+"Link to calendar app": {
+"Open in ${ CALENDAR_APP_NAME }": [
+"فتح في ${ CALENDAR_APP_NAME }"
+]
+},
+"Link; reset calendar keys modal": {
+"What's a recovery method?": [
+"ما وسيلة الاسترداد؟"
+]
+},
+"Modal action": {
+"Cancel": [
+"إلغاء"
+],
+"Manage calendars": [
+"إدارة التقويمات"
+],
+"Upgrade": [
+"ترقية"
+]
+},
+"Modal for received invitation to share calendar; Title": {
+"Join calendar": [
+"الانضمام إلى التقويم"
+],
+"Unable to join more calendars": [
+"تعذّر الانضمام إلى مزيد من التقويمات"
+]
+},
+"Modal for received invitation to share calendar; text": {
+"${ calendarOwnerDisplayName } shared their calendar ${ boldCalendarName } with you.": [
+"شارك ${ calendarOwnerDisplayName } تقويمه ${ boldCalendarName } معك."
+]
+},
+"Modal title": {
+"Cannot add more calendars": [
+"لا يمكن إضافة مزيد من التقويمات"
+],
+"Share calendar": [
+"مشاركة التقويم"
+],
+"Time zone changed": [
+"تغيّرت المنطقة الزمنية"
+]
+},
+"Note": {
+"Note:": [
+"ملاحظة:"
+]
+},
+"Notification suffix": {
+"by email": [
+"بالبريد الإلكتروني"
+]
+},
+"Notifications": {
+"${ value } day after": [
+"بعد ${ value } يوم",
+"بعد يوم واحد",
+"بعد يومين",
+"بعد ${ value } أيام",
+"بعد ${ value } يومًا",
+"بعد ${ value } يوم"
+],
+"${ value } day after at ${ time }": [
+"بعد ${ value } يوم الساعة ${ time }",
+"بعد يوم واحد الساعة ${ time }",
+"بعد يومين الساعة ${ time }",
+"بعد ${ value } أيام الساعة ${ time }",
+"بعد ${ value } يومًا الساعة ${ time }",
+"بعد ${ value } يوم الساعة ${ time }"
+],
+"${ value } day before": [
+"قبل ${ value } يوم",
+"قبل يوم واحد",
+"قبل يومين",
+"قبل ${ value } أيام",
+"قبل ${ value } يومًا",
+"قبل ${ value } يوم"
+],
+"${ value } day before at ${ time }": [
+"قبل ${ value } يوم الساعة ${ time }",
+"قبل يوم واحد الساعة ${ time }",
+"قبل يومين الساعة ${ time }",
+"قبل ${ value } أيام الساعة ${ time }",
+"قبل ${ value } يومًا الساعة ${ time }",
+"قبل ${ value } يوم الساعة ${ time }"
+],
+"${ value } hour after": [
+"بعد ${ value } ساعة",
+"بعد ساعة واحدة",
+"بعد ساعتين",
+"بعد ${ value } ساعات",
+"بعد ${ value } ساعة",
+"بعد ${ value } ساعة"
+],
+"${ value } hour after at ${ time }": [
+"بعد ${ value } ساعة الساعة ${ time }",
+"بعد ساعة واحدة الساعة ${ time }",
+"بعد ساعتين الساعة ${ time }",
+"بعد ${ value } ساعات الساعة ${ time }",
+"بعد ${ value } ساعة الساعة ${ time }",
+"بعد ${ value } ساعة الساعة ${ time }"
+],
+"${ value } hour before": [
+"قبل ${ value } ساعة",
+"قبل ساعة واحدة",
+"قبل ساعتين",
+"قبل ${ value } ساعات",
+"قبل ${ value } ساعة",
+"قبل ${ value } ساعة"
+],
+"${ value } hour before at ${ time }": [
+"قبل ${ value } ساعة الساعة ${ time }",
+"قبل ساعة واحدة الساعة ${ time }",
+"قبل ساعتين الساعة ${ time }",
+"قبل ${ value } ساعات الساعة ${ time }",
+"قبل ${ value } ساعة الساعة ${ time }",
+"قبل ${ value } ساعة الساعة ${ time }"
+],
+"${ value } minute after": [
+"بعد ${ value } دقيقة",
+"بعد دقيقة واحدة",
+"بعد دقيقتين",
+"بعد ${ value } دقائق",
+"بعد ${ value } دقيقة",
+"بعد ${ value } دقيقة"
+],
+"${ value } minute after at ${ time }": [
+"بعد ${ value } دقيقة الساعة ${ time }",
+"بعد دقيقة واحدة الساعة ${ time }",
+"بعد دقيقتين الساعة ${ time }",
+"بعد ${ value } دقائق الساعة ${ time }",
+"بعد ${ value } دقيقة الساعة ${ time }",
+"بعد ${ value } دقيقة الساعة ${ time }"
+],
+"${ value } minute before": [
+"قبل ${ value } دقيقة",
+"قبل دقيقة واحدة",
+"قبل دقيقتين",
+"قبل ${ value } دقائق",
+"قبل ${ value } دقيقة",
+"قبل ${ value } دقيقة"
+],
+"${ value } minute before at ${ time }": [
+"قبل ${ value } دقيقة الساعة ${ time }",
+"قبل دقيقة واحدة الساعة ${ time }",
+"قبل دقيقتين الساعة ${ time }",
+"قبل ${ value } دقائق الساعة ${ time }",
+"قبل ${ value } دقيقة الساعة ${ time }",
+"قبل ${ value } دقيقة الساعة ${ time }"
+],
+"${ value } week after": [
+"بعد ${ value } أسبوع",
+"بعد أسبوع واحد",
+"بعد أسبوعين",
+"بعد ${ value } أسابيع",
+"بعد ${ value } أسبوعًا",
+"بعد ${ value } أسبوع"
+],
+"${ value } week after at ${ time }": [
+"بعد ${ value } أسبوع الساعة ${ time }",
+"بعد أسبوع واحد الساعة ${ time }",
+"بعد أسبوعين الساعة ${ time }",
+"بعد ${ value } أسابيع الساعة ${ time }",
+"بعد ${ value } أسبوعًا الساعة ${ time }",
+"بعد ${ value } أسبوع الساعة ${ time }"
+],
+"${ value } week before": [
+"قبل ${ value } أسبوع",
+"قبل أسبوع واحد",
+"قبل أسبوعين",
+"قبل ${ value } أسابيع",
+"قبل ${ value } أسبوعًا",
+"قبل ${ value } أسبوع"
+],
+"${ value } week before at ${ time }": [
+"قبل ${ value } أسبوع الساعة ${ time }",
+"قبل أسبوع واحد الساعة ${ time }",
+"قبل أسبوعين الساعة ${ time }",
+"قبل ${ value } أسابيع الساعة ${ time }",
+"قبل ${ value } أسبوعًا الساعة ${ time }",
+"قبل ${ value } أسبوع الساعة ${ time }"
+],
+"At time of event": [
+"عند وقت الحدث"
+],
+"On the same day at ${ time }": [
+"في اليوم نفسه الساعة ${ time }"
+],
+"Unknown": [
+"غير معروف"
+]
+},
+"Onboarding": {
+"Where you can take control of your time and your data.": [
+"حيث تتحكم في وقتك وبياناتك."
+]
+},
+"Onboarding Proton": {
+"Configure your organization, link your domain name, and create accounts to ensure all members of your organization are protected.": [
+"اضبط مؤسستك واربط اسم نطاقك وأنشئ الحسابات لضمان حماية كل أعضاء مؤسستك."
+],
+"Discover all ${ BRAND_NAME } services": [
+"اكتشف كل خدمات ${ BRAND_NAME }"
+],
+"Pick a theme": [
+"اختر سمة"
+],
+"Set up your organization": [
+"إعداد مؤسستك"
+],
+"Use the app selector in the top left to access all ${ BRAND_NAME } services: ${ MAIL_SHORT_APP_NAME }, ${ VPN_SHORT_APP_NAME }, ${ CALENDAR_SHORT_APP_NAME }, ${ DRIVE_SHORT_APP_NAME } and ${ PASS_SHORT_APP_NAME }.": [
+"استخدم مبدّل التطبيقات في أعلى الصفحة للوصول إلى كل خدمات ${ BRAND_NAME }: ${ MAIL_SHORT_APP_NAME } و${ VPN_SHORT_APP_NAME } و${ CALENDAR_SHORT_APP_NAME } و${ DRIVE_SHORT_APP_NAME } و${ PASS_SHORT_APP_NAME }."
+],
+"You will be able to change your theme any time in your settings.": [
+"يمكنك تغيير السمة في أي وقت من الإعدادات."
+]
+},
+"Participants collapse button label": {
+"Collapse participants list": [
+"طي قائمة المشاركين"
+]
+},
+"Participants expand button label": {
+"Expand participants list": [
+"توسيع قائمة المشاركين"
+]
+},
+"Placeholder for contact with no name": {
+"(No name)": [
+"(بلا اسم)"
+]
+},
+"RSVP Note": {
+"Edit note": [
+"تعديل الملاحظة"
+],
+"Remove note": [
+"إزالة الملاحظة"
+]
+},
+"Reload event button tooltip": {
+"Reload event": [
+"إعادة تحميل الحدث"
+]
+},
+"Sidebar calendar edit tooltip": {
+"Manage calendar": [
+"إدارة التقويم"
+]
+},
+"Slack": {
+"Join Slack huddle": [
+"الانضمام إلى اجتماع Slack"
+]
+},
+"SmartBanner": {
+"Faster on the app": [
+"أسرع على التطبيق"
+],
+"Private, fast, and organized": [
+"خاص وسريع ومنظّم"
+]
+},
+"Teams": {
+"Join Teams meeting": [
+"الانضمام إلى اجتماع Teams"
+]
+},
+"Text": {
+"No bookings available.": [
+"لا توجد حجوزات متاحة."
+],
+"Please check the link and try again.": [
+"يُرجى التحقق من الرابط والمحاولة مرة أخرى."
+],
+"Please try again later.": [
+"يُرجى المحاولة لاحقًا."
+]
+},
+"View event button tooltip": {
+"Navigate to event": [
+"الانتقال إلى الحدث"
+],
+"Open in a new tab": [
+"فتح في علامة تبويب جديدة"
+]
+},
+"Warning in modal to accept calendar invitation; Description": {
+"To access this shared calendar, enable this address, or ask ${ boldCalendarOwnerEmail } to send an invite to an active address.": [
+"للوصول إلى هذا التقويم المشترك، فعّل هذا العنوان، أو اطلب من ${ boldCalendarOwnerEmail } إرسال دعوة إلى عنوان نشط."
+],
+"You cannot join this calendar because your invited email address (${ boldInvitedAddress }) is disabled.": [
+"لا يمكنك الانضمام إلى هذا التقويم لأن عنوان بريدك المدعو (${ boldInvitedAddress }) معطّل."
+]
+},
+"Zoom": {
+"Join Zoom meeting": [
+"الانضمام إلى اجتماع Zoom"
+]
+},
+"Zoom Meeting": {
+"Meeting ID:": [
+"معرّف الاجتماع:"
+],
+"Passcode:": [
+"رمز المرور:"
+]
+},
+"action": {
+"Search messages": [
+"البحث في الرسائل"
+]
+},
+"colon": {
+": ": [
+": "
+]
+},
+"esCalendar": {
+"No result": [
+"لا توجد نتيجة"
+],
+"Results": [
+"النتائج"
+]
+},
+"familyOffer_2023:Onboarding Proton": {
+"Configure your family account and invite users": [
+"اضبط حساب العائلة وادعُ المستخدمين"
+],
+"Set up your family": [
+"إعداد عائلتك"
+],
+"Set up your family account": [
+"إعداد حساب العائلة"
+]
+},
+"info": {
+"${ filteredList.length } command found.": [
+"لم يُعثر على أوامر.",
+"عُثر على أمر واحد.",
+"عُثر على أمرين.",
+"عُثر على ${ filteredList.length } أوامر.",
+"عُثر على ${ filteredList.length } أمرًا.",
+"عُثر على ${ filteredList.length } أمر."
+]
+},
+"label": {
+"Date of the booking range": [
+"تاريخ نطاق الحجز"
+],
+"End time of the booking range": [
+"وقت انتهاء نطاق الحجز"
+],
+"How long should an appointment last?": [
+"كم يجب أن تستغرق مدة الموعد؟"
+],
+"Start time of the booking range": [
+"وقت بدء نطاق الحجز"
+],
+"What should people know about this appointment?": [
+"ما الذي يجب أن يعرفه الناس عن هذا الموعد؟"
 ]
 }
 },

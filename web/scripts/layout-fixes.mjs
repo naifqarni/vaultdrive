@@ -1,5 +1,6 @@
 #!/usr/bin/env node
-// Small layout fixes to the Proton web apps for phone-sized screens and right-to-left text.
+// Small fixes to the Proton web apps for phone-sized screens, right-to-left text and the Arabic
+// interface (tests/locales-themes.spec.ts walks them).
 // Each patch is skipped with a warning when the upstream code moved, so a newer WebClients pin
 // still builds.
 //
@@ -61,6 +62,34 @@ patch(
     `<span className="text-ellipsis" lang={getLanguageCode(localeCode)}>`,
     `<span className={clsx('text-ellipsis', globe && 'hidden sm:inline')} lang={getLanguageCode(localeCode)}>`,
     'language button name on phones'
+);
+
+// Drive's layout button names its list icon with a literal "List layout", so screen readers
+// and its tooltip say it in English whatever the language; the legacy toolbar's copy of it is
+// translated (c('Action')), and so is this one now.
+patch(
+    'applications/drive/src/app/sections/folders/buttons/LayoutButton.tsx',
+    '<IcGrid3 alt="List layout" />',
+    "<IcGrid3 alt={c('Action').t`List layout`} />",
+    'list layout label'
+);
+
+// The public link page prices a Drive plan for its sign-up upsell (POST
+// payments/v5/subscription/check) even when the upsell is off. A server that sells no plans
+// (GET payments/v4/plans is empty) refuses it, and the refusal showed a red "Payments are not
+// available" toast to every visitor, over the Download button on a phone, and an uncaught
+// error. No plans, no price to ask for.
+patch(
+    'applications/drive/src/app/sections/publicPage/CreateAccountButton.tsx',
+    '            if (currency) {\n                setHasError(false);',
+    '            if (currency && plansResult?.plans?.length) {\n                setHasError(false);',
+    'no plan price check without plans'
+);
+patch(
+    'applications/drive/src/app/sections/publicPage/CreateAccountButton.tsx',
+    '    }, [currency, codesKey]);',
+    '    }, [currency, codesKey, plansResult?.plans?.length]);',
+    'no plan price check without plans (dependency)'
 );
 
 console.log(`layout-fixes: ${applied} patches applied`);

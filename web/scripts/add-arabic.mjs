@@ -79,6 +79,10 @@ for (const [ctx, msgs] of Object.entries(ours.contexts)) {
 // sharing dialog.
 const vdApps = {
     'vd:OrgSSO': ['account'],
+    // The organization's overview page (web/org-overview) is Account's; the reminder to set up
+    // the organization's key (web/org-setup) is in Account (the gate) and Drive (the notice).
+    'vd:OrgOverview': ['account'],
+    'vd:OrgSetup': ['account', 'drive'],
     'vd:OutsideSharing': ['account'],
     'vd:Signup': ['account'],
     // The app switcher is in every app (web/apps).
