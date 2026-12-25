@@ -500,3 +500,34 @@ func TestSnapshotDatabaseIsPrivate(t *testing.T) {
 		t.Fatalf("snapshot database mode %o, want no access for group or others", perm)
 	}
 }
+
+// A block's storage key names a file in the block directory. A backup's
+// database is not trusted to keep it to one: a key with a path in it would
+// make restore read and write files outside the block directories.
+func TestListBlocksRefusesPathKeys(t *testing.T) {
+	db, err := sql.Open("sqlite", "file:"+filepath.Join(t.TempDir(), "x.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if _, err := db.Exec(`CREATE TABLE blocks(id TEXT, storage_key TEXT, size INTEGER, hash TEXT, uploaded INTEGER)`); err != nil {
+		t.Fatal(err)
+	}
+	for _, key := range []string{"../../../tmp/evil", "a/b", `a\b`, ".."} {
+		if _, err := db.Exec(`DELETE FROM blocks`); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := db.Exec(`INSERT INTO blocks VALUES('blk', ?, 1, '', 1)`, key); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := listBlocks(db); err == nil {
+			t.Fatalf("listBlocks accepted the storage key %q", key)
+		}
+	}
+	if _, err := db.Exec(`UPDATE blocks SET storage_key='blk.0123abcd'`); err != nil {
+		t.Fatal(err)
+	}
+	if bs, err := listBlocks(db); err != nil || len(bs) != 1 {
+		t.Fatalf("listBlocks: %v %v", bs, err)
+	}
+}
