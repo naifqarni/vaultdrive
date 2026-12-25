@@ -78,9 +78,10 @@ manual step).
   app to bring back; `PUT drive/volumes/{id}/delete_locked` deletes the
   locked volume and its data. Only the owner, only locked volumes; both are
   in the audit log. This works for volumes made before this release too.
-- Password reset by email, on wherever mail is set up (turn it off with
-  `VAULTDRIVE_EMAIL_PASSWORD_RESET=false`). A person turns on
-  "Allow recovery by email" (with their password and second factor), then
+- Password reset by email, off until the operator sets
+  `VAULTDRIVE_EMAIL_PASSWORD_RESET=true` (needs mail). A person turns on
+  "Allow recovery by email" (with their password, and second factor if they
+  have one), then
   "Forgot password" sends an 8-digit code to their verified recovery email
   (15 minutes, 5 tries, void once the address or password changes). The reset
   gives the account back but not the old files: the old keys are kept,
@@ -90,7 +91,8 @@ manual step).
   member) it is off unless the Owner turns it on with the
   `PasswordResetByCodeDisabled` organization setting; changes, and each
   person's own choice, are in the audit log. Unlike Proton,
-  the second factor stays on. Every other session is signed out and the
+  the second factor stays on; an account without one is as safe as its
+  recovery mailbox. Every other session is signed out and the
   recovery email is told. Accounts that sign in through single sign-on, that
   an organization manages, or that administer an organization can't use it.
   Every username gets the same answer, without a masked address, so the page
@@ -207,12 +209,6 @@ manual step).
   locks out new visitors or slows every request.
 
 ### Upgrade notes
-
-- Password reset by email is now offered wherever mail is set up
-  (`VAULTDRIVE_EMAIL_PASSWORD_RESET` defaults to `true`). Nobody is exposed
-  until they turn on "Allow recovery by email" themselves, and organizations
-  have it off for their members until their Owner turns it on. Set
-  `VAULTDRIVE_EMAIL_PASSWORD_RESET=false` to keep it off for the whole server.
 
 - 17 schema migrations run on first start. On SQLite a copy of the database is
   written to `<data>/migration-backups/` first; on Postgres take a `pg_dump`
