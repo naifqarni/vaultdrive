@@ -34,7 +34,8 @@ test.describe.configure({ mode: 'serial' });
 // Full Chromium in its headless mode for this spec: Playwright's headless shell, which the other
 // specs use, has no PDF viewer, so Drive offers no PDF preview there. (Full Chromium is not used
 // everywhere: with several windows open, a dialog sometimes stayed on screen after closing.)
-if (!process.env.E2E_CHROMIUM_PATH) {
+// Only for the default Chromium: Firefox, WebKit and Edge (E2E_BROWSER) have PDF viewers.
+if (!process.env.E2E_CHROMIUM_PATH && (process.env.E2E_BROWSER || 'chromium') === 'chromium') {
     test.use({ channel: 'chromium' });
 }
 

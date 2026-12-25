@@ -2,6 +2,11 @@
 # Install the e2e rig's npm packages, Chromium and the system packages it
 # needs, for .github/workflows/e2e.yml. Run from e2e/.
 #
+# E2E_BROWSER (playwright.config.ts) picks another browser instead: firefox,
+# webkit, or msedge. The runner image ships Microsoft Edge in
+# /opt/microsoft/msedge, where Playwright's msedge channel looks; it is
+# installed (from Microsoft's package repository) only when missing.
+#
 # The system packages come from the runner's Ubuntu mirror, which is sometimes
 # very slow (36 MB took 16 minutes on 2026-12-14). So the .deb files are kept in
 # ~/.cache/playwright-debs, which the workflow caches. apt itself only checks a
@@ -38,8 +43,20 @@ if compgen -G "$debs/*.deb" >/dev/null; then
 fi
 
 npm ci
+browser=${E2E_BROWSER:-chromium}
+case "$browser" in
+chromium | firefox | webkit) ;;
+msedge)
+	if [ -x /opt/microsoft/msedge/msedge ]; then
+		echo "Microsoft Edge is installed: $(/opt/microsoft/msedge/msedge --version)"
+		browser=""
+	else
+		echo "::warning::this runner has no Microsoft Edge in /opt/microsoft/msedge; installing it"
+	fi ;;
+*) echo "::error::E2E_BROWSER=$browser: use chromium, firefox, webkit or msedge"; exit 1 ;;
+esac
 for try in 1 2 3; do
-	if npx playwright install --with-deps chromium; then break; fi
+	if [ -z "$browser" ] || npx playwright install --with-deps "$browser"; then break; fi
 	[ "$try" -lt 3 ] || exit 1
 	echo "::warning::playwright install failed (try $try); retrying"
 	sleep $((try * 15))
