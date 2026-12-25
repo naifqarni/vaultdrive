@@ -207,6 +207,12 @@
 	}
 }
 
+// The link's address is real text: Proton's color-hint (3.9:1 on the light field) becomes the weak
+// text (5.8:1 light, 8.0:1 dark).
+input[data-testid='share-anyone-url'] {
+	color: var(--text-weak);
+}
+
 // The people list and the link's rows: Ledger's labels, quiet section names.
 .double-modal [data-testid='share-modal-shareWithAnyoneSection'] .text-bold {
 	font-weight: 600;
