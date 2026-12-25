@@ -349,13 +349,17 @@ func (s *Server) setupCalendar(c *ctx) (J, error) {
 }
 
 // calendarUserSettingsDefaults are the Calendar settings of an account that
-// never changed them (CalendarUserSettings).
+// never changed them (CalendarUserSettings). Week numbers are off by default (Proton's are
+// on): the FSS calendar shows none unless the user asks.
 func calendarUserSettingsDefaults() J {
 	return J{
-		"DefaultCalendarID": nil, "WeekLength": 0, "DisplayWeekNumber": 1, "AutoDetectPrimaryTimezone": 1,
+		"DefaultCalendarID": nil, "WeekLength": 0, "DisplayWeekNumber": 0, "AutoDetectPrimaryTimezone": 1,
 		"PrimaryTimezone": "UTC", "DisplaySecondaryTimezone": 0, "SecondaryTimezone": nil, "ViewPreference": 1,
 		"InviteLocale": nil, "AutoImportInvite": 0,
 		"AutoAddConferenceLink": J{"Provider": nil, "DisplayNotification": 0},
+		// DisplayHijri is vaultdrive's own: 1 shows the Hijri (Umm al-Qura) date beside each
+		// day in the web Calendar (web/scripts/calendar-look.mjs). Proton's clients ignore it.
+		"DisplayHijri": 0,
 	}
 }
 

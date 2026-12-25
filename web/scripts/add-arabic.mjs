@@ -85,7 +85,11 @@ const vdApps = {
     'vd:Apps': ['account', 'drive', 'calendar', 'docs'],
     // Ledger's theme names, lockup and host chip are in every app (web/ledger).
     'vd:Ledger': ['account', 'drive', 'calendar', 'docs'],
+    // Calendar's own words (web/calendar-look); the six colour names are in every colour picker.
+    'vd:Calendar': ['account', 'drive', 'calendar'],
     'vd:Watermark': ['account', 'drive'],
+    // Drive's words, and the storage meter ("of ... used") at the foot of every app's sidebar.
+    'vd:Files': ['account', 'drive', 'calendar'],
 };
 const appsOf = (ctx) => vdApps[ctx] || ['drive'];
 

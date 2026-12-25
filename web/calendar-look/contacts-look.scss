@@ -1,0 +1,305 @@
+// vaultdrive: the Contacts page (/people in the Drive app, web/apps/VdContactsApp.tsx) in the
+// Ledger look: Drive's top bar on paper, then the white sheet with the page title, its line, the
+// ink rule and Proton's contact list as a hairline table with compact rows.
+// Copied by web/scripts/calendar-look.mjs to applications/drive/src/app/_vaultdrive-contacts-look.scss
+// and used last by Drive's app.scss, so it wins over web/apps/VdAppSwitcher.scss.
+
+.vd-contacts-app {
+	background: var(--panel);
+	color: var(--text);
+}
+
+.vd-contacts-top {
+	gap: var(--s-3, 12px);
+	block-size: var(--topbar-h, 56px);
+	padding-inline: var(--s-5, 20px) var(--s-4, 16px);
+	border-block-end: 0;
+	background: var(--panel);
+}
+
+.vd-contacts-lockup {
+	flex-shrink: 0;
+	color: var(--text);
+	text-decoration: none;
+
+	&:hover,
+	&:focus-visible {
+		color: var(--text);
+		text-decoration: none;
+	}
+}
+
+.vd-contacts-main {
+	margin-inline-start: 0;
+	padding: var(--s-8, 32px) var(--gutter, 32px) 0;
+	background: var(--bg);
+	border-start-start-radius: var(--r-surface, 6px);
+	border-block-start: var(--hair-w, 1px) solid var(--line);
+	border-inline-start: var(--hair-w, 1px) solid var(--line);
+
+	[dir='rtl'] & {
+		border-start-start-radius: 0;
+		border-start-end-radius: var(--r-surface, 6px);
+	}
+}
+
+.vd-contacts-head {
+	inline-size: 100%;
+	max-inline-size: 60rem;
+	margin-inline: auto;
+
+	.ledger-page-title {
+		margin: 0;
+	}
+
+	.ledger-rule {
+		margin-block-start: var(--s-4, 16px);
+	}
+}
+
+.vd-contacts-lead {
+	margin: var(--s-1, 4px) 0 var(--s-4, 16px);
+	max-inline-size: 46rem;
+	color: var(--text-weak);
+	font: 400 var(--t-meta, 13px/18px) var(--font-sans);
+}
+
+// The panel is the page: Proton's drawer view (tabs, list, buttons) laid out as a Ledger page,
+// the tabs and the buttons on one row above the list. (Selectors carry .vd-contacts-app to win over
+// web/apps/VdAppSwitcher.scss, which the component loads after this sheet.)
+.vd-contacts-app .vd-contacts-panel {
+	inline-size: 100%;
+	max-inline-size: 60rem;
+	margin-inline: auto;
+	border: 0;
+	border-radius: 0;
+	overflow: hidden;
+	background: var(--bg);
+
+	// No close button: the panel is not a side panel here.
+	.drawer-app-header-actions > div:last-child {
+		display: none;
+	}
+
+	#drawer-app-proton-contact {
+		display: grid;
+		grid-template-columns: minmax(0, 1fr) auto;
+		grid-template-rows: auto minmax(0, 1fr);
+		align-items: end;
+		background: var(--bg);
+
+		> :first-child {
+			grid-column: 1;
+			grid-row: 1;
+		}
+
+		> .contacts-widget {
+			grid-column: 1 / -1;
+			grid-row: 2;
+			align-self: stretch;
+			min-block-size: 0;
+		}
+
+		> :last-child {
+			grid-column: 2;
+			grid-row: 1;
+		}
+	}
+
+	.header--drawer {
+		padding: var(--s-3, 12px) 0 0;
+		background: transparent;
+	}
+
+	// Tabs (Contacts / Groups): the current one underlined in ink.
+	.tabs-list-item {
+		border-block-end: 0;
+	}
+
+	.tabs-list-link {
+		padding-inline: 0;
+		margin-inline-end: var(--s-5, 20px);
+		color: var(--text-weak);
+		font-weight: 500;
+
+		&[aria-selected='true'] {
+			color: var(--text);
+		}
+	}
+
+	.tabs-indicator {
+		background: var(--ink);
+	}
+
+	// The buttons at the end of the tabs' row: ink first, then the secondary one.
+	.footer {
+		flex-direction: row;
+		align-items: center;
+		gap: var(--s-2, 8px);
+		padding: var(--s-3, 12px) 0 var(--s-1, 4px);
+		background: transparent;
+
+		.w-full,
+		.button {
+			inline-size: auto;
+		}
+	}
+
+	.contacts-widget-search-container,
+	.contacts-widget-toolbar {
+		padding-inline: 0;
+	}
+
+	.contacts-widget-toolbar {
+		border-block-end: var(--hair-w, 1px) solid var(--rule);
+	}
+
+	// The list: one line per person at the comfortable height (44px, ContactsList), hairlines.
+	.contact-item-container {
+		border-block-end: var(--hair-w, 1px) solid var(--line);
+		border-radius: 0;
+		padding-inline: var(--s-2, 8px);
+
+		> div {
+			align-items: center;
+		}
+
+		.conversation-titlesender > :nth-child(2) {
+			color: var(--text-weak);
+			font-size: var(--t-meta, 13px);
+		}
+
+		.conversation-titlesender {
+			display: grid;
+			grid-template-columns: minmax(0, 16rem) minmax(0, 1fr) auto;
+			align-items: center;
+			column-gap: var(--s-4, 16px);
+
+			> * {
+				margin: 0;
+			}
+		}
+
+		.item-checkbox-label {
+			align-self: center;
+		}
+
+		.item-icon {
+			inline-size: 28px;
+			block-size: 28px;
+			border-radius: var(--r-round, 999px);
+			background: var(--av-1, var(--sunken));
+			color: var(--av-1-t, var(--text));
+			font-size: 11px;
+		}
+
+		&:hover {
+			background: color-mix(in srgb, var(--text) 4%, transparent);
+		}
+	}
+
+	.item-container,
+	.item-container-row {
+		min-block-size: var(--row-h, 44px);
+		margin: 0;
+		padding-inline: var(--s-2, 8px);
+		border-block-end: var(--hair-w, 1px) solid var(--line);
+		border-radius: 0;
+		background: none;
+
+		&:hover {
+			background: color-mix(in srgb, var(--text) 4%, transparent);
+		}
+
+		&.item-is-selected,
+		&[aria-checked='true'] {
+			background: var(--signal-soft);
+		}
+	}
+}
+
+@media (max-width: 680px) {
+	.vd-contacts-host {
+		display: none;
+	}
+
+	.vd-contacts-app .vd-contacts-main {
+		padding: var(--s-5, 20px) var(--s-4, 16px) 0;
+		border-radius: 0;
+		border-inline-start: 0;
+	}
+
+	.vd-contacts-top {
+		padding-inline: var(--s-4, 16px) var(--s-3, 12px);
+	}
+
+	// On a phone the buttons go under the tabs, the email under the name.
+	.vd-contacts-app .vd-contacts-panel {
+		#drawer-app-proton-contact {
+			grid-template-columns: minmax(0, 1fr);
+			grid-template-rows: auto auto minmax(0, 1fr);
+
+			> .contacts-widget {
+				grid-row: 3;
+			}
+
+			> :last-child {
+				grid-column: 1;
+				grid-row: 2;
+			}
+		}
+
+		.tabs-list-link {
+			white-space: nowrap;
+		}
+
+		.footer {
+			padding-block: var(--s-2, 8px) var(--s-2, 8px);
+		}
+
+		.contact-item-container .conversation-titlesender {
+			grid-template-columns: minmax(0, 1fr);
+			row-gap: 0;
+		}
+	}
+}
+
+// The account menu as in Drive's top bar (web/files-look): the initials in a round avatar.
+.vd-contacts-top .user-dropdown-button {
+	flex: 0 0 auto;
+	inline-size: auto;
+	padding: 0;
+	border: 0;
+	background: none;
+	margin-inline-start: 6px;
+
+	> span:not(.user-initials) {
+		display: none;
+	}
+
+	.user-initials {
+		display: grid;
+		place-items: center;
+		inline-size: 32px;
+		block-size: 32px;
+		border-radius: 50%;
+		border: 0;
+		background: var(--av-1, var(--panel));
+		color: var(--av-1-t, var(--text));
+		font-weight: 600;
+		font-size: 12px;
+		letter-spacing: 0.02em;
+	}
+}
+
+// A contact's encrypted fields (Proton's padlock, packages/contacts/view/EncryptedIcon.tsx): a word.
+.vd-encrypted-tag {
+	display: inline-flex;
+	align-items: center;
+	padding: 0 6px;
+	border: var(--hair-w, 1px) solid var(--line);
+	border-radius: var(--r-control, 4px);
+	color: var(--text-weak);
+	font: 500 var(--t-label, 12px/16px) var(--font-sans);
+	white-space: nowrap;
+}

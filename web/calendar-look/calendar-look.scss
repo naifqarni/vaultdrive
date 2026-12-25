@@ -1,0 +1,321 @@
+// vaultdrive: Calendar in the Ledger look (Ledger decisions 20 and 24; web/scripts/calendar-look.mjs).
+// Copied to applications/calendar/src/app/_vaultdrive-calendar-look.scss and used last by the
+// Calendar app's app.scss. Colours come from the Ledger tokens (web/ledger/README.md) only.
+//
+//   - Events are tinted blocks with a full hairline border in their calendar's colour (fill, line
+//     and ink tokens of the six calendar hues; getEventStyle sets --color-main/-alt/--foreground).
+//   - Fri and Sat, the weekend, are shaded; today's date is an ink tile; the now-line is a thin
+//     rule with a dot.
+//   - The optional Hijri (Umm al-Qura) date sits under the day number.
+//   - The welcome screen, the event form's note and the top bar's app switcher.
+
+// Events
+.calendar-dayeventcell-inner,
+.calendar-eventcell {
+	border-width: 1px;
+	border-style: solid;
+	border-color: var(--color-alt);
+	border-radius: var(--r-control, 4px);
+	padding-inline: 6px;
+	color: var(--foreground);
+
+	&.isPast {
+		border-color: var(--color-alt);
+		background: var(--color-main);
+		color: var(--foreground);
+
+		&:not(.isSelected) > * {
+			opacity: 0.78;
+		}
+	}
+
+	// Not answered yet: an outline only, dashed (the mock's "Tentative").
+	&.isUnanswered {
+		border-style: dashed;
+		border-color: var(--color-alt);
+		background-color: var(--bg);
+		background-image: none;
+		color: var(--foreground);
+	}
+
+	&.isDeclined,
+	&.isCancelled {
+		border-style: dashed;
+		border-color: var(--line-strong);
+		background-color: var(--bg);
+		color: var(--text-weak);
+	}
+
+	&.isSelected {
+		border-color: var(--color-alt);
+		outline: var(--focus-w, 2px) solid var(--focus);
+		outline-offset: 1px;
+		box-shadow: var(--shadow-pop);
+
+		&.isPast,
+		&.isDeclined,
+		&.isCancelled,
+		&.isUnanswered {
+			border-inline-start-color: var(--color-alt);
+		}
+	}
+}
+
+.calendar-eventcell,
+.calendar-dayeventcell {
+	font-size: 13px;
+	line-height: 18px;
+}
+
+.calendar-eventcell-title,
+.calendar-dayeventcell-title {
+	font-weight: 500;
+}
+
+.calendar-eventcell-timestring,
+.calendar-dayeventcell-time {
+	font-variant-numeric: tabular-nums;
+}
+
+// A time range reads 09:00 – 10:30 in Arabic pages too (digits and dashes run left to right).
+[dir='rtl'] .calendar-eventcell-timestring {
+	direction: ltr;
+	unicode-bidi: isolate;
+	text-align: right;
+}
+
+[dir='rtl'] .calendar-dayeventcell-time {
+	direction: ltr;
+	unicode-bidi: isolate;
+}
+
+// Month view: timed events are a dot and a line of text, the dot in the calendar's own colour.
+.calendar-dayeventcell-inner.isLoaded .calendar-dayeventcell-circle {
+	color: var(--vd-cal-dot, var(--color-alt));
+}
+
+.calendar-dayeventcell-inner.isNotAllDay {
+	border: 0;
+}
+
+// The grid. The weekend shade is a see-through wash so the hour lines stay visible under it.
+:root {
+	--vd-weekend: color-mix(in srgb, var(--text) 3.5%, transparent);
+}
+
+.calendar-grid-gridcell.vd-weekend::before,
+.calendar-daygrid-column.vd-weekend {
+	background-color: var(--vd-weekend);
+}
+
+.calendar-grid-gridcell.vd-weekend::before {
+	content: '';
+	position: absolute;
+	inset-block: 0;
+	inset-inline: -1px -10px;
+	pointer-events: none;
+}
+
+.calendar-grid-heading.vd-weekend,
+.calendar-daygrid-day.vd-weekend {
+	background-color: var(--vd-weekend);
+}
+
+.calendar-grid-heading {
+	flex-wrap: wrap;
+	align-content: center;
+	row-gap: 2px;
+}
+
+.calendar-grid-heading-day {
+	color: var(--text-weak);
+	font-weight: 400;
+}
+
+.calendar-grid-heading-number {
+	font-weight: 600;
+	font-variant-numeric: tabular-nums;
+}
+
+@media screen {
+	.calendar-grid-heading[aria-current='date'] .calendar-grid-heading-number,
+	.calendar-grid-heading[aria-current='date']:hover .calendar-grid-heading-number,
+	.calendar-grid-heading[aria-current='date']:focus .calendar-grid-heading-number {
+		border-color: var(--ink);
+		background-color: var(--ink);
+		color: var(--text-on-ink);
+	}
+
+	.calendar-monthgrid-day[aria-current='date'] .calendar-monthgrid-day-number,
+	.calendar-monthgrid-day[aria-current='date']:hover .calendar-monthgrid-day-number,
+	.calendar-monthgrid-day[aria-current='date']:focus .calendar-monthgrid-day-number {
+		border-color: var(--ink);
+		background-color: var(--ink);
+		color: var(--text-on-ink);
+	}
+}
+
+.calendar-grid-nowHourLine {
+	border-block-end-width: 2px;
+	border-block-end-color: var(--danger);
+	box-shadow: none;
+
+	&::before {
+		background-color: var(--danger);
+	}
+}
+
+.calendar-grid-timeText {
+	font-size: 12px;
+}
+
+.calendar-grid-timeText,
+.calendar-primary-timezone-cell,
+.calendar-secondary-timezone-cell {
+	color: var(--text-weak);
+	font-variant-numeric: tabular-nums;
+}
+
+// The Hijri date under the day number (week and day views) and in the month's day cells.
+.vd-hijri {
+	display: block;
+	flex-basis: 100%;
+	color: var(--text-weak);
+	font: 400 var(--t-label, 12px/16px) var(--font-sans);
+	letter-spacing: 0;
+	text-align: center;
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+
+.calendar-monthgrid-day .vd-hijri {
+	display: inline;
+	margin-inline-start: 6px;
+	flex-basis: auto;
+}
+
+.calendar-monthgrid-day {
+	display: flex;
+	align-items: center;
+	justify-content: center;
+}
+
+.calendar-monthgrid-day-number {
+	margin: 0;
+}
+
+.vd-hijri-range {
+	display: block;
+	color: var(--text-weak);
+	font: 400 var(--t-meta, 13px/18px) var(--font-sans);
+	white-space: nowrap;
+}
+
+// The event form's note on what is encrypted.
+.vd-cal-event-note {
+	margin-block: var(--s-4, 16px) 0;
+	color: var(--text-weak);
+	font: 400 var(--t-meta, 13px/18px) var(--font-sans);
+}
+
+// The welcome screen
+.vd-cal-welcome {
+	text-align: start;
+
+	&-title {
+		margin: 0 0 var(--s-2, 8px);
+	}
+
+	&-lead {
+		margin: 0 0 var(--s-4, 16px);
+		color: var(--text-weak);
+	}
+
+	.ledger-rule {
+		margin-block-end: var(--s-2, 8px);
+	}
+
+	&-facts {
+		margin: 0 0 var(--s-6, 24px);
+
+		> div {
+			padding-block: var(--s-3, 12px);
+			border-block-end: var(--hair-w, 1px) solid var(--line);
+		}
+
+		dt {
+			font: 600 var(--t-section, 15px/22px) var(--font-sans);
+			color: var(--text);
+		}
+
+		dd {
+			margin: var(--s-1, 4px) 0 0;
+			color: var(--text-weak);
+		}
+	}
+
+	&-help {
+		color: var(--signal-text);
+		white-space: nowrap;
+	}
+}
+
+
+// The app switcher sits in the top bar, as in Drive.
+.vd-cal-apps {
+	display: inline-flex;
+	align-items: center;
+	gap: var(--s-1, 4px);
+}
+
+@media (min-width: 681px) {
+	.vd-cal-sidebar-apps {
+		display: none;
+	}
+}
+
+@media (max-width: 680px) {
+	.calendar-monthgrid-day .vd-hijri {
+		display: none;
+	}
+
+	// A phone's week has room for the Hijri day only; the toolbar names the month.
+	.vd-hijri-month {
+		display: none;
+	}
+}
+
+// The account menu as in Drive's top bar (web/files-look): the initials in a round avatar.
+.header .user-dropdown-button {
+	padding: 0;
+	border: 0;
+	background: none;
+	margin-inline-start: 6px;
+
+	> span:not(.user-initials) {
+		display: none;
+	}
+
+	.user-initials {
+		display: grid;
+		place-items: center;
+		inline-size: 32px;
+		block-size: 32px;
+		border-radius: 50%;
+		border: 0;
+		background: var(--av-1, var(--panel));
+		color: var(--av-1-t, var(--text));
+		font-weight: 600;
+		font-size: 12px;
+		letter-spacing: 0.02em;
+	}
+}
+
+// An English title on an Arabic page keeps its own direction, so it is cut at its end
+// ("Lunch with Om…"), not at its start.
+[dir='rtl'] .calendar-eventcell-title,
+[dir='rtl'] [data-testid='calendar-view:all-day-event'] {
+	unicode-bidi: plaintext;
+	text-align: right;
+}
