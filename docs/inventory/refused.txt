@@ -20,8 +20,6 @@ POST /payments/v5/tokens
 PUT /payments/v5/subscription/renew
 # Legacy photo sharing, replaced by albums.
 POST /drive/volumes/{volumeID}/photos/share
-# Volume restore: volumes are never locked here, so there is nothing to restore.
-PUT /drive/volumes/{volumeID}/restore
 # Web routes reached through shared packages (web-shared-api.txt): no
 # organization membership, no pending sign-in approvals and no Chargebee site.
 POST /account/v1/session-verifications/{uid}/approve

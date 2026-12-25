@@ -8,20 +8,20 @@ Each client's route list is a `docs/inventory/<client>-api.txt` file. Routes are
 
 | Client | Routes it calls | Implemented | Contract-tested | Refused on purpose |
 |---|---:|---:|---:|---:|
-| SDK and CLI | 211 | 204 (96%) | 202 (95%) | 2 |
-| Android | 202 | 201 (99%) | 190 (94%) | 11 |
+| SDK and CLI | 211 | 204 (96%) | 203 (96%) | 1 |
+| Android | 202 | 201 (99%) | 191 (94%) | 11 |
 | Apple | 170 | 170 (100%) | 163 (95%) | 7 |
 | Calendar web | 182 | 182 (100%) | 168 (92%) | 14 |
 | Docs | 35 | 34 (97%) | 34 (97%) | 0 |
-| Web | 355 | 355 (100%) | 332 (93%) | 23 |
+| Web | 355 | 355 (100%) | 333 (93%) | 22 |
 | Windows | 74 | 74 (100%) | 74 (100%) | 0 |
-| **All clients (distinct routes)** | 639 | 630 (98%) | 589 (92%) | 41 |
+| **All clients (distinct routes)** | 639 | 630 (98%) | 591 (92%) | 40 |
 
 **By feature area (all clients)**
 
 | Area | Routes | Implemented | Contract-tested | Refused on purpose |
 |---|---:|---:|---:|---:|
-| Account (login, keys, sessions) | 204 | 202 (99%) | 184 (90%) | 18 |
+| Account (login, keys, sessions) | 204 | 202 (99%) | 185 (90%) | 18 |
 | Calendar | 63 | 63 (100%) | 55 (87%) | 8 |
 | Computers (sync devices) | 5 | 5 (100%) | 5 (100%) | 0 |
 | Docs (documents, comments, real-time) | 32 | 32 (100%) | 32 (100%) | 0 |
@@ -36,7 +36,7 @@ Each client's route list is a `docs/inventory/<client>-api.txt` file. Routes are
 | Search | 6 | 6 (100%) | 6 (100%) | 0 |
 | Sharing with people | 23 | 23 (100%) | 23 (100%) | 0 |
 | Trash and delete | 14 | 14 (100%) | 14 (100%) | 0 |
-| Volumes and shares | 14 | 14 (100%) | 13 (92%) | 1 |
+| Volumes and shares | 14 | 14 (100%) | 14 (100%) | 0 |
 
 **Server routes no client inventory lists**
 
@@ -154,7 +154,7 @@ Each client's route list is a `docs/inventory/<client>-api.txt` file. Routes are
 | `PUT /core/v4/keys/signedkeylists/signature` | Account (login, keys, sessions) | Calendar web, Web | yes | yes | – |
 | `PUT /core/v4/keys/tokens` | Account (login, keys, sessions) | Web | yes | yes | – |
 | `POST /core/v4/keys/user` | Account (login, keys, sessions) | Web | yes | yes | – |
-| `PUT /core/v4/keys/user/{userKeyId}` | Account (login, keys, sessions) | Android | yes | – | yes |
+| `PUT /core/v4/keys/user/{userKeyId}` | Account (login, keys, sessions) | Android | yes | yes | yes |
 | `PUT /core/v4/keys/{id}/flags` | Account (login, keys, sessions) | Web | yes | yes | – |
 | `PUT /core/v4/keys/{id}/primary` | Account (login, keys, sessions) | Web | yes | yes | – |
 | `PUT /core/v4/keys/{param}/activate` | Account (login, keys, sessions) | Calendar web, Web | yes | – | yes |
@@ -687,7 +687,7 @@ Each client's route list is a `docs/inventory/<client>-api.txt` file. Routes are
 | `POST /drive/volumes/{enc_volumeID}/shares` | Volumes and shares | SDK and CLI, Android, Apple, Web | yes | yes | – |
 | `GET /drive/volumes/{enc_volumeId}` | Volumes and shares | SDK and CLI, Android, Web, Windows | yes | yes | – |
 | `PUT /drive/volumes/{volumeID}/delete_locked` | Volumes and shares | SDK and CLI, Web | yes | yes | – |
-| `PUT /drive/volumes/{volumeID}/restore` | Volumes and shares | SDK and CLI, Web | yes | – | yes |
+| `PUT /drive/volumes/{volumeID}/restore` | Volumes and shares | SDK and CLI, Web | yes | yes | – |
 
 ## Extensions on the client API
 

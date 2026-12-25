@@ -670,6 +670,7 @@ PUT /core/v4/keys/address/{keyID}
 PUT /core/v4/keys/private
 PUT /core/v4/keys/signedkeylists/signature
 PUT /core/v4/keys/tokens
+PUT /core/v4/keys/user/{userKeyId}
 PUT /core/v4/keys/{keyID}/flags
 PUT /core/v4/keys/{keyID}/primary
 PUT /core/v4/labels/{id}
@@ -778,6 +779,7 @@ PUT /drive/v2/volumes/{volumeID}/trash/restore_multiple
 PUT /drive/volumes/{volumeID}/delete_locked
 PUT /drive/volumes/{volumeID}/links/move-multiple
 PUT /drive/volumes/{volumeID}/links/transfer-multiple
+PUT /drive/volumes/{volumeID}/restore
 PUT /keys/private
 PUT /kt/v1/verifiedepoch/{addressID}
 PUT /permissions/v1/members/{id}/roles

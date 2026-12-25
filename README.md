@@ -31,20 +31,20 @@ The inventory is one route list per client in `docs/inventory/<client>-api.txt`,
 
 | Client | Routes it calls | Implemented | Contract-tested | Refused on purpose |
 |---|---:|---:|---:|---:|
-| SDK and CLI | 211 | 204 (96%) | 202 (95%) | 2 |
-| Android | 202 | 201 (99%) | 190 (94%) | 11 |
+| SDK and CLI | 211 | 204 (96%) | 203 (96%) | 1 |
+| Android | 202 | 201 (99%) | 191 (94%) | 11 |
 | Apple | 170 | 170 (100%) | 163 (95%) | 7 |
 | Calendar web | 182 | 182 (100%) | 168 (92%) | 14 |
 | Docs | 35 | 34 (97%) | 34 (97%) | 0 |
-| Web | 355 | 355 (100%) | 332 (93%) | 23 |
+| Web | 355 | 355 (100%) | 333 (93%) | 22 |
 | Windows | 74 | 74 (100%) | 74 (100%) | 0 |
-| **All clients (distinct routes)** | 639 | 630 (98%) | 589 (92%) | 41 |
+| **All clients (distinct routes)** | 639 | 630 (98%) | 591 (92%) | 40 |
 
 **By feature area (all clients)**
 
 | Area | Routes | Implemented | Contract-tested | Refused on purpose |
 |---|---:|---:|---:|---:|
-| Account (login, keys, sessions) | 204 | 202 (99%) | 184 (90%) | 18 |
+| Account (login, keys, sessions) | 204 | 202 (99%) | 185 (90%) | 18 |
 | Calendar | 63 | 63 (100%) | 55 (87%) | 8 |
 | Computers (sync devices) | 5 | 5 (100%) | 5 (100%) | 0 |
 | Docs (documents, comments, real-time) | 32 | 32 (100%) | 32 (100%) | 0 |
@@ -59,7 +59,7 @@ The inventory is one route list per client in `docs/inventory/<client>-api.txt`,
 | Search | 6 | 6 (100%) | 6 (100%) | 0 |
 | Sharing with people | 23 | 23 (100%) | 23 (100%) | 0 |
 | Trash and delete | 14 | 14 (100%) | 14 (100%) | 0 |
-| Volumes and shares | 14 | 14 (100%) | 13 (92%) | 1 |
+| Volumes and shares | 14 | 14 (100%) | 14 (100%) | 0 |
 
 **Server routes no client inventory lists**
 
@@ -73,7 +73,7 @@ The full per-route list is in [docs/inventory/coverage.md](docs/inventory/covera
 
 - **Implemented**: the server registers the route.
 - **Contract-tested**: a test in this repository got a successful answer from the route.
-- **Refused on purpose**: the server answers with a deliberate error the clients already handle, such as payments, organization keys, single sign-on and volume restore. The routes and reasons are in [docs/inventory/refused.txt](docs/inventory/refused.txt). These can never be contract-tested, so an implemented route that is neither contract-tested nor refused on purpose is real remaining work.
+- **Refused on purpose**: the server answers with a deliberate error the clients already handle, such as payments, organization keys and single sign-on. The routes and reasons are in [docs/inventory/refused.txt](docs/inventory/refused.txt). These can never be contract-tested, so an implemented route that is neither contract-tested nor refused on purpose is real remaining work.
 - Verified with a real client: not a column yet. The web apps are exercised by the browser tests in `e2e/`, which cover flows, not single routes.
 
 vaultdrive's own routes, which no Proton client calls, are not in these tables: the Activity feed (`/drive/v2/activity`, [docs/activity.md](docs/activity.md)), moving from Nextcloud (`/drive/v2/migration/nextcloud`, [docs/nextcloud-migration.md](docs/nextcloud-migration.md)), the office co-editing relay (`/drive/v2/office/ws` and `.../links/{linkID}/office/token`, [docs/office-relay.md](docs/office-relay.md)), watermark policies and view reports ([docs/watermark.md](docs/watermark.md)), Recent and Favorites of the Files page (`/drive/v2/recent`, `/drive/v2/favorites`, `internal/server/favorites.go`), the Docs page's list of office files (`/drive/v2/office/files`, `internal/server/office_files.go`), email codes on public links ([docs/public-link-email-codes.md](docs/public-link-email-codes.md)), handing over shares whose owner was suspended, disabled or removed (`/drive/v2/organization/orphaned-shares`, `/drive/v2/shares/{shareID}/members/{memberID}/succession`, [docs/share-succession.md](docs/share-succession.md)), and the operator admin API. They have contract tests all the same.

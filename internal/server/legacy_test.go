@@ -131,7 +131,11 @@ func TestDocumentsAndMaintenance(t *testing.T) {
 		t.Fatalf("unmigrated shares: %v", got)
 	}
 	c.ok("POST", "/drive/migrations/shareaccesswithnode", J{"PassphraseNodeKeyPackets": []J{}, "UnreadableShareIDs": []string{}})
-	c.ok("PUT", "/drive/volumes/"+v+"/delete_locked", nil)
+	// Deleting or restoring old files asks for the password again.
+	c.ok("PUT", "/core/v4/users/unlock", c.proof("correct horse"))
+	if status, _ := c.call("PUT", "/drive/volumes/"+v+"/delete_locked", nil); status != 422 {
+		t.Fatal("deleting a volume that is not locked succeeded")
+	}
 	if status, _ := c.call("PUT", "/drive/volumes/"+v+"/restore", J{"SignatureAddress": "alice@example.test", "MainShares": []J{}}); status != 422 {
 		t.Fatal("restoring a volume that is not locked succeeded")
 	}
