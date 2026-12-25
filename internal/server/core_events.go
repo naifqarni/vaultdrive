@@ -45,6 +45,9 @@ const (
 	// userEventContacts = 4 is in contact_groups.go.
 	userEventSettings = 5 // the UserSettings object changed
 	userEventAddress  = 6 // an address or its keys changed (target: address ID)
+	// userEventCalendar* = 10 to 12 are in calendar.go.
+	userEventOutgoingAccess = 13 // a recovery contact of the user's changed (target: access ID)
+	userEventIncomingAccess = 14 // an access naming the user as contact changed (target: access ID)
 
 	coreEventsPage  = 100
 	refreshAll      = 255 // core Refresh bitmask: reload everything
@@ -286,7 +289,7 @@ type coreEventPage struct {
 	kinds       map[int]bool
 	groups      []string         // contact groups named (userEventContacts)
 	addresses   []string         // address IDs named (userEventAddress), each once
-	calTargets  map[int][]string // calendar events by kind
+	calTargets  map[int][]string // calendar and delegated access events by kind (targetedKind)
 	refresh     J                // set when the client must reload everything
 }
 
@@ -338,7 +341,7 @@ func (s *Server) readCoreEvents(c *ctx) (*coreEventPage, error) {
 			seenAddr[target] = true
 			p.addresses = append(p.addresses, target)
 		}
-		if kind >= userEventCalendar && kind <= userEventCalendarUserSettings {
+		if targetedKind(kind) {
 			p.calTargets[kind] = append(p.calTargets[kind], target)
 		}
 	}
@@ -354,6 +357,13 @@ func (s *Server) readCoreEvents(c *ctx) (*coreEventPage, error) {
 		return &coreEventPage{refresh: J{"EventID": latest, "More": 0, "Refresh": refreshAll}}, nil
 	}
 	return p, nil
+}
+
+// targetedKind says whether events of a kind name their objects: the
+// calendar kinds and the delegated access kinds.
+func targetedKind(kind int) bool {
+	return (kind >= userEventCalendar && kind <= userEventCalendarUserSettings) ||
+		kind == userEventOutgoingAccess || kind == userEventIncomingAccess
 }
 
 func (p *coreEventPage) header() J {
@@ -510,6 +520,10 @@ func (s *Server) coreEventsV6(c *ctx) (J, error) {
 			return nil, err
 		}
 		res["Organizations"] = []J{{"ID": o["ID"], "Action": eventActionUpdate}}
+	}
+	// Recovery contacts (delegatedAccess/eventLoopV6.ts).
+	if err := delegatedAccessEvents(c.db(), c.userID, p.calTargets, res); err != nil {
+		return nil, err
 	}
 	return res, nil
 }

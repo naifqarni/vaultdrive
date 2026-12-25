@@ -8,7 +8,10 @@
  *     "Shared with me", the calendar shows in B's sidebar and B sees A's event in it;
  *  3. A creates an event with B as participant; the invitation shows in B's calendar with no
  *     email; B answers "Yes"; A's event shows B as attending;
- *  4. A deletes the event and it leaves B's calendar.
+ *  4. A invites C, a colleague who never opened Calendar (so has no calendar yet): the
+ *     invitation waits on the server, A sees C as pending, and the first time C opens Calendar
+ *     the invitation is in C's calendar; C answers "Yes" and A sees it;
+ *  5. A deletes the events and they leave B's and C's calendars.
  *
  * Every API answer that is not 2xx fails the step it happened in, except the ones listed in
  * `expectedFailures`. Run, with the Account and Calendar apps built
@@ -20,7 +23,7 @@
  *   VAULTDRIVE_DOMAIN=example.test E2E_DATA=/tmp/e2edata scripts/start-server.sh
  *   E2E_DATA=/tmp/e2edata scripts/sharing-users.sh       # bob and carol, in alice's organization
  *   API_TARGET=http://127.0.0.1:8080 E2E_USERNAME=alice E2E_PASSWORD='correct horse battery' \
- *   E2E_SHARE_MEMBER=bob npx playwright test tests/calendar-collab.spec.ts --reporter=list
+ *   E2E_SHARE_MEMBER=bob E2E_SHARE_OTHER=carol npx playwright test tests/calendar-collab.spec.ts --reporter=list
  */
 import { type BrowserContext, type Locator, type Page, expect, test } from '@playwright/test';
 import http from 'node:http';
@@ -32,6 +35,9 @@ const password = process.env.E2E_PASSWORD || '';
 const member = process.env.E2E_SHARE_MEMBER || '';
 const memberPassword = process.env.E2E_SHARE_PASSWORD || password;
 const memberEmail = process.env.E2E_SHARE_MEMBER_EMAIL || `${member}@example.test`;
+// A colleague who has not opened Calendar before the test invites them.
+const other = process.env.E2E_SHARE_OTHER || '';
+const otherEmail = `${other}@example.test`;
 
 const domain = 'vaultdrive.localhost';
 const port = process.env.E2E_BASE_URL ? new URL(process.env.E2E_BASE_URL).port || '80' : process.env.PORT || '4173';
@@ -41,6 +47,7 @@ const calendarSettings = hostUrl('account', '/u/0/calendar/calendars');
 const run = Date.now().toString(36);
 const sharedTitle = `e2e shared ${run}`;
 const inviteTitle = `e2e invite ${run}`;
+const waitingTitle = `e2e waiting ${run}`;
 
 // GET a path from the proxy for a given host name (asks 127.0.0.1 with that Host header).
 const fetchFromHost = (app: string, path: string) =>
@@ -75,6 +82,7 @@ interface User {
 
 let alice: User;
 let bob: User;
+let carol: User | undefined;
 
 const watch = async (browser: import('@playwright/test').Browser, name: string, pass: string): Promise<User> => {
     const context = await browser.newContext({ viewport: { width: 1400, height: 900 }, timezoneId: 'UTC' });
@@ -118,32 +126,31 @@ test.beforeAll(async ({ browser }) => {
     test.skip(!served, 'Needs the Account and Calendar apps (E2E_BUILD_ACCOUNT=1 E2E_BUILD_CALENDAR=1 npm run build:client).');
     alice = await watch(browser, username, password);
     bob = await watch(browser, member, memberPassword);
+    if (other) {
+        carol = await watch(browser, other, memberPassword);
+    }
 });
 
 test.afterAll(async () => {
     await alice?.context.close();
     await bob?.context.close();
+    await carol?.context.close();
 });
 
+const users = () => [alice, bob, carol].filter((u): u is User => !!u);
+
 test.beforeEach(() => {
-    alice?.recorder.reset();
-    bob?.recorder.reset();
-    if (alice) {
-        alice.failures.length = 0;
-    }
-    if (bob) {
-        bob.failures.length = 0;
+    for (const u of users()) {
+        u.recorder.reset();
+        u.failures.length = 0;
     }
 });
 
 test.afterEach(async ({}, testInfo) => {
-    if (alice) {
-        await alice.recorder.attach(testInfo);
+    for (const u of users()) {
+        await u.recorder.attach(testInfo);
     }
-    if (bob) {
-        await bob.recorder.attach(testInfo);
-    }
-    expect([...(alice?.failures || []), ...(bob?.failures || [])], 'failed API calls').toEqual([]);
+    expect(users().flatMap((u) => u.failures), 'failed API calls').toEqual([]);
 });
 
 // Calendar's first-run dialogs (the welcome tour, the time zone question).
@@ -210,6 +217,51 @@ const eventSynced = (page: Page) =>
         timeout: 60_000,
     });
 
+/** A creates an event with a participant and sends the invitation. */
+const createInvitation = async (page: Page, title: string, email: string) => {
+    await reloadCalendar(page);
+    await openNewEvent(page);
+    await page.getByPlaceholder('Add title').fill(title);
+    const participants = page.getByTestId('participants-input');
+    await participants.fill(email);
+    await participants.press('Enter');
+    await expect(page.getByTitle(new RegExp(email)).first()).toBeVisible();
+    const stored = eventSynced(page);
+    await page.getByTestId('create-event-modal:save').click();
+    // Proton asks before sending the invitations.
+    const send = page.getByRole('dialog').getByRole('button', { name: /^(Send|Send invitation|Save)$/ });
+    if (await send.first().isVisible({ timeout: 5_000 }).catch(() => false)) {
+        await send.first().click();
+    }
+    await expect(page.getByTestId('create-event-modal:save')).toBeHidden({ timeout: 30_000 });
+    await expect(eventIn(page, title)).toBeVisible();
+    expect((await stored).status(), 'events/sync').toBe(200);
+    await noErrorToast(page);
+};
+
+/** The organizer's popover sums up the answers ("1 yes", "1 pending"). */
+const expectReplies = async (page: Page, title: string, summary: string) => {
+    await reloadCalendar(page);
+    await eventIn(page, title).click();
+    await expect(page.locator('.eventpopover').getByText(summary, { exact: true })).toBeVisible({ timeout: 30_000 });
+    await page.keyboard.press('Escape');
+};
+
+/** The invitee answers "Yes" from the event's popover. */
+const answerYes = async (user: User, title: string) => {
+    const page = user.page;
+    await eventIn(page, title).click();
+    await expect(page.getByText('Attending?')).toBeVisible();
+    // The popover settles once the event is read (decrypted) in full.
+    await page.waitForTimeout(2_000);
+    const answered = page.waitForResponse((r) => r.request().method() === 'PUT' && /\/events\/[^/]+\/attendees\//.test(r.url()));
+    await page.getByRole('button', { name: 'Yes', exact: true }).click();
+    expect((await answered).ok(), 'answer saved').toBe(true);
+    await noErrorToast(page);
+    expect(user.recorder.find('PUT', '/attendees/{id}').length, 'answer').toBe(1);
+    await page.keyboard.press('Escape');
+};
+
 test('calendar settings load', async () => {
     await openCalendar(alice);
     const { page } = alice;
@@ -225,7 +277,7 @@ test('calendar settings load', async () => {
     await noErrorToast(page);
     // The calendar's own page: its members and invitations, and sharing.
     await page.getByRole('link', { name: 'Open settings' }).first().click();
-    await expect(page.getByRole('heading', { name: 'Share with Proton users' })).toBeVisible({ timeout: 30_000 });
+    await expect(page.getByRole('heading', { name: 'Share with FSS users' })).toBeVisible({ timeout: 30_000 });
     await noErrorToast(page);
     // The app loaded the members, the invitations and the holidays directory.
     expect(alice.recorder.find('GET', '/calendar/v1/{id}/members').length, 'members').toBeGreaterThan(0);
@@ -248,8 +300,8 @@ test('share a calendar, the colleague accepts and sees its events', async () => 
     // Settings > Calendars > My calendar > Share with Proton users.
     await a.goto(calendarSettings);
     await a.getByRole('link', { name: 'Open settings' }).first().click();
-    await expect(a.getByRole('heading', { name: 'Share with Proton users' })).toBeVisible({ timeout: 30_000 });
-    await a.getByRole('button', { name: 'Share with Proton users' }).click();
+    await expect(a.getByRole('heading', { name: 'Share with FSS users' })).toBeVisible({ timeout: 30_000 });
+    await a.getByRole('button', { name: 'Share with FSS users' }).click();
     const modal = a.getByTestId('share-calendar-privately');
     await expect(modal).toBeVisible();
     const input = modal.locator('input').first();
@@ -288,24 +340,7 @@ test('share a calendar, the colleague accepts and sees its events', async () => 
 
 test('invite a colleague to an event, who answers yes', async () => {
     const a = alice.page;
-    await reloadCalendar(a);
-    await openNewEvent(a);
-    await a.getByPlaceholder('Add title').fill(inviteTitle);
-    const participants = a.getByTestId('participants-input');
-    await participants.fill(memberEmail);
-    await participants.press('Enter');
-    await expect(a.getByTitle(new RegExp(memberEmail)).first()).toBeVisible();
-    const stored = eventSynced(a);
-    await a.getByTestId('create-event-modal:save').click();
-    // Proton asks before sending the invitations.
-    const send = a.getByRole('dialog').getByRole('button', { name: /^(Send|Send invitation|Save)$/ });
-    if (await send.first().isVisible({ timeout: 5_000 }).catch(() => false)) {
-        await send.first().click();
-    }
-    await expect(a.getByTestId('create-event-modal:save')).toBeHidden({ timeout: 30_000 });
-    await expect(eventIn(a, inviteTitle)).toBeVisible();
-    expect((await stored).status(), 'events/sync').toBe(200);
-    await noErrorToast(a);
+    await createInvitation(a, inviteTitle, memberEmail);
 
     // B: the invitation is in their calendar, with no email.
     const b = bob.page;
@@ -319,16 +354,7 @@ test('invite a colleague to an event, who answers yes', async () => {
     await sharedCheckbox.click();
     await expect(sharedCheckbox).not.toBeChecked();
     await expect(copies).toHaveCount(1, { timeout: 30_000 });
-    await copies.first().click();
-    await expect(b.getByText('Attending?')).toBeVisible();
-    // The popover settles once the event is read (decrypted) in full.
-    await b.waitForTimeout(2_000);
-    const answered = b.waitForResponse((r) => r.request().method() === 'PUT' && /\/events\/[^/]+\/attendees\//.test(r.url()));
-    await b.getByRole('button', { name: 'Yes', exact: true }).click();
-    expect((await answered).ok(), 'answer saved').toBe(true);
-    await noErrorToast(b);
-    expect(bob.recorder.find('PUT', '/attendees/{id}').length, 'answer').toBe(1);
-    await b.keyboard.press('Escape');
+    await answerYes(bob, inviteTitle);
     await sharedCheckbox.click();
     await expect(sharedCheckbox).toBeChecked();
     await expect(copies).toHaveCount(2, { timeout: 30_000 });
@@ -345,6 +371,26 @@ test('invite a colleague to an event, who answers yes', async () => {
     await a.keyboard.press('Escape');
 });
 
+test('invite a colleague who never opened Calendar, the invitation waits for them', async () => {
+    test.skip(!carol, 'Set E2E_SHARE_OTHER to a colleague who has not opened Calendar (scripts/sharing-users.sh).');
+    const c = carol as User;
+    const a = alice.page;
+    // C has no calendar yet: the server holds the invitation, and A sees C as pending.
+    await createInvitation(a, waitingTitle, otherEmail);
+    await expectReplies(a, waitingTitle, '1 pending');
+
+    // C opens Calendar for the first time: the app sets up C's calendar, and the invitation is in
+    // it, with no email.
+    await openCalendar(c);
+    expect(c.recorder.find('POST', '/calendar/v1/{id}/keys').length, 'first calendar set up').toBeGreaterThan(0);
+    await expect(eventIn(c.page, waitingTitle)).toBeVisible({ timeout: 30_000 });
+    await answerYes(c, waitingTitle);
+
+    // A: C is attending.
+    await expectReplies(a, waitingTitle, '1 yes');
+    await noErrorToast(a);
+});
+
 test('the organizer deletes the event and it leaves the invitee calendar', async () => {
     const a = alice.page;
     await reloadCalendar(a);
@@ -357,6 +403,16 @@ test('the organizer deletes the event and it leaves the invitee calendar', async
     await reloadCalendar(b);
     await expect(eventIn(b, sharedTitle)).toBeVisible({ timeout: 30_000 });
     await expect(eventIn(b, inviteTitle)).toBeHidden({ timeout: 30_000 });
+
+    // The invitation C answered goes the same way.
+    if (carol) {
+        await eventIn(a, waitingTitle).click();
+        await a.getByRole('button', { name: 'Delete' }).first().click();
+        await a.getByRole('dialog').getByRole('button', { name: 'Delete' }).click();
+        await expect(eventIn(a, waitingTitle)).toBeHidden({ timeout: 30_000 });
+        await reloadCalendar(carol.page);
+        await expect(eventIn(carol.page, waitingTitle)).toBeHidden({ timeout: 30_000 });
+    }
 
     // Clean up the shared calendar's event too.
     await eventIn(a, sharedTitle).click();

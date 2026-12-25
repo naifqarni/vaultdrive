@@ -323,9 +323,13 @@ test('a. the administrator links the company identity provider and turns single 
     await page.locator('#org-sso-issuer').fill(issuer);
     await page.locator('#org-sso-client').fill(clientID);
     await page.locator('#org-sso-secret').fill(clientSecret);
+    // The notice shows for a few seconds, and only after a password prompt when the session has
+    // no password scope left: watch for it from the click on, while the prompt (if any) is
+    // answered.
+    const saved = page.getByText('Single sign-on settings saved').first().waitFor({ timeout: 45_000 });
     await page.getByTestId('org-sso-save').click();
     await reauth(page, itAdmin.password);
-    await expect(page.getByText('Single sign-on settings saved')).toBeVisible({ timeout: 30_000 });
+    await saved;
     await page.locator('label[for=org-sso-enabled]').first().click();
     await reauth(page, itAdmin.password);
     await expect(page.getByTestId('org-sso-status')).toHaveText('On', { timeout: 30_000 });
@@ -483,9 +487,10 @@ test('e. answers that do not belong to the sign-in are refused', async () => {
         const second = await start();
         await second.login.goto(`${callbackURL}?state=${second.state}&code=${firstCode}`);
         expect(await refusal(second.login)).toContain('could not be verified');
-        // Nor does the first sign-in's code work there afterwards: each state is used once.
+        // Nor does the first sign-in's code work there afterwards: each state is used once, and
+        // only in the browser that started it (internal/server/idp_oidc_signin.go, login CSRF).
         await second.login.goto(`${callbackURL}?state=${first.state}&code=${firstCode}`);
-        expect(await refusal(second.login)).toMatch(/could not be verified|expired or was already used/);
+        expect(await refusal(second.login)).toMatch(/could not be verified|expired or was already used|started in another browser/);
         await second.login.close();
 
         // None of it signed anyone in: the sign-in page is still there.

@@ -122,7 +122,7 @@ What the first run found (WebClients 90196cf3):
 |---|---|---|
 | `GET /keys/signedkeylist` | Key transparency's self-audit asks without the `core/v4` prefix | Served, same handler as `core/v4/keys/signedkeylist` |
 | `POST /core/v4/verify/email` | The safety review's "Verify recovery email" card (a code by email) | Refused (2011); the card is hidden; Recovery > Email verifies by link |
-| `account/v1/access/*` (13 routes) | Emergency access and data recovery contacts, shown to every account owner | Refused (2011); hidden in the build (`getIsIncomingDelegatedAccessAvailable`) |
+| `account/v1/access/*` (13 routes) | Emergency access and data recovery contacts, shown to every account owner | Recovery contacts served (`recovery_contacts.go`); emergency access refused (2011: the emergency type on create, `{id}/trigger`, `{id}/auth`) and its pages hidden |
 | `PUT /core/v4/settings/loginidentifierpolicy` | Account > Sign-in protection, shown with more than one address | Refused (2011); subsection hidden |
 | `POST /calendar/v1/videoconferences` | Zoom links in the event form | Refused (2011) |
 

@@ -230,7 +230,10 @@ func (s *Server) mnemonicLogin(c *ctx) (J, error) {
 	} else if !ok {
 		return nil, errf(http.StatusUnprocessableEntity, codeWrongCredentials, "Incorrect recovery phrase. Please try again")
 	}
-	uid, access, refresh, err := s.newSession(userID)
+	// Over the web client's guest session, as a password sign-in: the
+	// Account app's forgot-password page keeps using the guest session's UID
+	// and cookies for the rest of the reset.
+	uid, access, refresh, guestCookie, err := s.newSignInSession(c, userID)
 	if err != nil {
 		return nil, err
 	}
@@ -243,6 +246,11 @@ func (s *Server) mnemonicLogin(c *ctx) (J, error) {
 	}
 	if req.PersistentCookies == 1 {
 		if _, err := c.db().Exec(`UPDATE session_info SET persistent=1 WHERE uid=?`, uid); err != nil {
+			return nil, err
+		}
+	}
+	if guestCookie {
+		if err := s.setSessionCookies(c, uid, access, refresh); err != nil {
 			return nil, err
 		}
 	}
@@ -486,7 +494,12 @@ func (s *Server) disableMnemonic(c *ctx) (J, error) {
 
 // mnemonicResetPassword sets a new password from a recovery-phrase sign-in:
 // the user keys relocked with it, its key salt and its SRP verifier. Other
-// sessions are signed out.
+// sessions are signed out and the second factors removed: the Account app
+// says so before the reset ("This will sign you out of any active sessions
+// and disable 2-factor authentication"), as Proton's service does, and
+// someone who lost the password often lost the phone too. The phrase is the
+// stronger secret: whoever has it can already reset the password and sign
+// in.
 func (s *Server) mnemonicResetPassword(c *ctx) (J, error) {
 	if s.sessionLimit(c.uid) != limitMnemonic {
 		return nil, errf(http.StatusForbidden, codeMissingScope, "Sign in with the recovery phrase first")
@@ -499,7 +512,7 @@ func (s *Server) mnemonicResetPassword(c *ctx) (J, error) {
 	if err := c.body(&req); err != nil {
 		return nil, err
 	}
-	if err := s.resetPassword(c, req.UserKeys, req.KeysSalt, req.Auth); err != nil {
+	if err := s.resetPassword(c, req.UserKeys, req.KeysSalt, req.Auth, true); err != nil {
 		return nil, err
 	}
 	if err := s.setSessionLimit(c.uid, ""); err != nil {
@@ -510,7 +523,10 @@ func (s *Server) mnemonicResetPassword(c *ctx) (J, error) {
 
 // resetPassword replaces the user keys, key salt and SRP verifier, then
 // ends every other session of the user and any pending account recovery.
-func (s *Server) resetPassword(c *ctx, keys []userKeyInput, keySalt string, auth *srpAuth) error {
+// removeFactors, the recovery-phrase reset, also removes the user's second
+// factors and, once committed, sends the security notice
+// (account_recovery_notice.go).
+func (s *Server) resetPassword(c *ctx, keys []userKeyInput, keySalt string, auth *srpAuth, removeFactors bool) error {
 	if !validKeySalt(keySalt) {
 		return errf(http.StatusUnprocessableEntity, codeInvalidValue, "Invalid key salt")
 	}
@@ -523,7 +539,17 @@ func (s *Server) resetPassword(c *ctx, keys []userKeyInput, keySalt string, auth
 			return err
 		}
 	}
+	// The notice's recipients are read before the reset: whoever reset
+	// with a found phrase gets a full session afterwards and could change
+	// the recovery email before a later read, so the addresses the owner
+	// had are the ones told.
+	var notice []string
+	if removeFactors {
+		notice = s.phraseResetRecipients(c.Context(), c.userID)
+	}
+	var factors int
 	err = s.st.TxContext(c.Context(), func(tx *sql.Tx) error {
+		factors = 0
 		if err := checkAllUserKeys(tx, c.userID, keys); err != nil {
 			return err
 		}
@@ -545,11 +571,47 @@ func (s *Server) resetPassword(c *ctx, keys []userKeyInput, keySalt string, auth
 		if _, err := tx.Exec(`DELETE FROM session_recovery WHERE user_id=?`, c.userID); err != nil {
 			return err
 		}
+		if removeFactors {
+			if err := tx.QueryRow(`SELECT (SELECT COUNT(*) FROM totp WHERE user_id=?1) + (SELECT COUNT(*) FROM fido2_keys WHERE user_id=?1)`,
+				c.userID).Scan(&factors); err != nil {
+				return err
+			}
+			if err := s.removeTOTP(tx, c.userID); err != nil {
+				return err
+			}
+			if _, err := tx.Exec(`DELETE FROM fido2_keys WHERE user_id=?`, c.userID); err != nil {
+				return err
+			}
+			// The route is audited as the reset; the factors it took away
+			// are recorded with it, in the same transaction, so the user's
+			// security log and their organization's show that the second
+			// factor went too.
+			if factors > 0 {
+				var tenant string
+				if err := tx.QueryRow(`SELECT tenant_id FROM users WHERE id=?`, c.userID).Scan(&tenant); err != nil {
+					return err
+				}
+				if tenant == "" {
+					tenant = c.tenantID
+				}
+				if tenant != "" {
+					if err := appendAuditTx(tx, auditRecord{tenant: tenant, user: c.userID, session: c.uid,
+						action: "account.2fa_disable", target: "reason=recovery_reset", ip: s.clientIP(c.r)}); err != nil {
+						return err
+					}
+				}
+			}
+		}
 		_, err := tx.Exec(`UPDATE users SET key_salt=?, srp_salt=?, srp_verifier=? WHERE id=?`, keySalt, salt, verifier, c.userID)
 		return err
 	})
 	if err != nil {
 		return err
+	}
+	if removeFactors {
+		// After the commit and in the background: the notice can neither
+		// hold up the reset nor undo it.
+		s.notifyPhraseReset(c, factors > 0, notice)
 	}
 	return s.endOtherSessions(c)
 }

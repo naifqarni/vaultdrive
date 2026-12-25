@@ -95,7 +95,9 @@ server keeps for the organization:
 
 Everything stays encrypted as the server holds it: files and names with the members'
 keys, the keys with the members' passwords. The server's own credentials (sessions, API
-and SCIM tokens, second factors, the identity provider's secret, join links) are left out.
+and SCIM tokens, second factors, the identity provider's secret, join links) are left out,
+and so are the members' data recovery contacts, whose rows hold key copies together with
+the token that opens them.
 Treat the file as carefully as the data itself. The export is logged as
 `operator.org_export`.
 

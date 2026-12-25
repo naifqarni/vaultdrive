@@ -400,3 +400,24 @@ func TestOrgExportCoversEveryTable(t *testing.T) {
 		t.Fatalf("tables neither exported, skipped nor listed as not the organization's (operator_org_offboard.go): %v", missing)
 	}
 }
+
+// An organization's export holds none of its members' recovery contacts:
+// a row has both the key copies and the token that unlocks them.
+func TestOrgExportSkipsRecoveryContacts(t *testing.T) {
+	f := newOffboardFixture(t)
+	if _, err := f.st.SystemQ("test").Exec(`INSERT INTO delegated_accesses(id, source_user_id, source_address_id, signature_key_id,
+		target_user_id, target_address_id, target_email, types, state, user_key_token, user_keys, created, updated)
+		VALUES('da1',?,'addr','key',?,'addr2','member@acme.test',2,1,'TOKEN-TO-CONTACT','[{"UserKeyID":"k","PrivateKey":"LOCKED-COPY"}]',1,1)`,
+		f.ids["owner"], f.ids["member"]); err != nil {
+		t.Fatal(err)
+	}
+	status, _, data := f.a.download("/api/organizations/org1/export")
+	if status != 200 {
+		t.Fatalf("export: %d %s", status, data)
+	}
+	for name, b := range untar(t, data) {
+		if strings.Contains(name, "delegated_accesses") || bytes.Contains(b, []byte("TOKEN-TO-CONTACT")) || bytes.Contains(b, []byte("LOCKED-COPY")) {
+			t.Fatalf("export holds a recovery contact in %s", name)
+		}
+	}
+}

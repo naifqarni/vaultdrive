@@ -574,6 +574,9 @@ type ctx struct {
 	// limit is the signed-in session's limit kind, "" for a full session
 	// (account_2fa.go, org_2fa_enforce.go).
 	limit string
+	// heldMails are the emails about held event invitations an events/sync
+	// sends once it is committed (calendar_held_invites.go).
+	heldMails []heldMail
 }
 
 // Context is the request's context: it ends when the client goes away or
@@ -1018,6 +1021,7 @@ func (s *Server) registerRoutes() {
 	s.addressKeyMaintenanceRoutes()
 	s.signedKeyListRoutes()
 	s.refusedWebRoutes()
+	s.recoveryContactRoutes() // data recovery contacts, see recovery_contacts.go
 	s.ktRoutes()
 	s.ktClientRoutes()
 	s.orgDomainRoutes()

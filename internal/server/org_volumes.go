@@ -380,7 +380,8 @@ func handOverOrgVolumes(tx *sql.Tx, orgID, userID, actor string) error {
 
 // removeLeaverCalendars is removeLeaverMemberships for calendars: a leaving
 // user is no longer a member of the calendars colleagues shared with them,
-// and their pending invitations to those are withdrawn. Their apps are told
+// and their pending invitations to those (and event invitations from
+// colleagues held for them) are withdrawn. Their apps are told
 // each calendar is gone. Their own calendars go with them.
 func removeLeaverCalendars(tx *sql.Tx, orgID, userID string) error {
 	const ofColleagues = `calendar_id IN (SELECT om.calendar_id FROM calendar_members om JOIN users ou ON ou.id=om.user_id
@@ -411,8 +412,14 @@ func removeLeaverCalendars(tx *sql.Tx, orgID, userID string) error {
 			return err
 		}
 	}
-	_, err = tx.Exec(`DELETE FROM calendar_invitations WHERE invitee_user_id=?3 AND status=?4 AND `+ofColleagues,
-		calPermSuperOwner, orgID, userID, calInvitePending)
+	if _, err := tx.Exec(`DELETE FROM calendar_invitations WHERE invitee_user_id=?3 AND status=?4 AND `+ofColleagues,
+		calPermSuperOwner, orgID, userID, calInvitePending); err != nil {
+		return err
+	}
+	// Event invitations from colleagues still waiting for their first
+	// calendar (calendar_held_invites.go).
+	_, err = tx.Exec(`DELETE FROM calendar_held_invites WHERE invitee_user_id=?3 AND shared_event_id IN
+		(SELECT shared_event_id FROM calendar_shared_events WHERE organizer_`+ofColleagues+`)`, calPermSuperOwner, orgID, userID)
 	return err
 }
 
@@ -449,7 +456,10 @@ func closeAccountCalendars(tx *sql.Tx, userID string) error {
 			return err
 		}
 	}
-	_, err = tx.Exec(`DELETE FROM calendar_invitations WHERE invitee_user_id=?`, userID)
+	if _, err := tx.Exec(`DELETE FROM calendar_invitations WHERE invitee_user_id=?`, userID); err != nil {
+		return err
+	}
+	_, err = tx.Exec(`DELETE FROM calendar_held_invites WHERE invitee_user_id=?`, userID)
 	return err
 }
 

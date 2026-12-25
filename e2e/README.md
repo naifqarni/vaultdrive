@@ -157,19 +157,21 @@ signs in through the Account app, waits for the app to set up the default calend
 event, finds it again after a reload, checks that the app switcher links Drive and Calendar, and
 deletes the event. Any 5xx from the server fails it. It is skipped when Calendar is not served.
 
-`tests/calendar-collab.spec.ts` is Calendar between two colleagues, each in their own browser:
+`tests/calendar-collab.spec.ts` is Calendar between colleagues, each in their own browser:
 the calendar settings load with no error (members, invitations, public links, the holidays
 directory); A shares their calendar with B ("Share with Proton users"), B accepts it under
 "Shared with me" and sees A's event; A invites B to an event, the invitation shows in B's own
-calendar with no email, B answers "Yes" and A sees "1 yes"; A deletes the event and it leaves B's
-calendar. Any API answer that is not 2xx fails it. It needs a fresh data directory and the users'
+calendar with no email, B answers "Yes" and A sees "1 yes"; A invites C, who has never opened
+Calendar: A sees "1 pending", the invitation is in C's calendar the first time C opens Calendar,
+C answers "Yes" and A sees it (with `E2E_SHARE_OTHER`); A deletes the events and they leave B's and
+C's calendars. Any API answer that is not 2xx fails it. It needs a fresh data directory and the users'
 addresses on the server's domain (Calendar lets no external address answer an invitation):
 
 ```sh
 VAULTDRIVE_DOMAIN=example.test E2E_DATA=/tmp/caldata scripts/start-server.sh
 E2E_DATA=/tmp/caldata scripts/sharing-users.sh       # bob and carol, in alice's organization
 API_TARGET=http://127.0.0.1:8080 E2E_USERNAME=alice E2E_PASSWORD='correct horse battery' \
-E2E_SHARE_MEMBER=bob npx playwright test tests/calendar-collab.spec.ts --reporter=list
+E2E_SHARE_MEMBER=bob E2E_SHARE_OTHER=carol npx playwright test tests/calendar-collab.spec.ts --reporter=list
 ```
 
 `tests/operator-console.spec.ts` is the operator console on the admin port: the first operator
@@ -390,6 +392,17 @@ command is in the file's header): `E2E_ADMIN_URL`, `E2E_ADMIN_TOKEN`, `E2E_SMTP_
 addresses in the Account app. Proton files these account-wide pages under Mail, which the app
 switcher does not list, so the app used to send them on to the dashboard;
 `web/scripts/account-settings.mjs` keeps them. It also checks that other Mail pages still leave.
+
+`tests/account-recovery.spec.ts` (needs the Account app and Drive in SSO mode; `ci-run.sh
+account-recovery`) follows members of an organization getting back in on their own. One turns on
+an authenticator app, saves a recovery phrase and uploads a file, then forgets the password and
+loses the phone: "Forgot password?" with the phrase sets a new password, signs out the Drive he
+left open, turns two-factor authentication off as the app says it will, and the file still
+downloads byte for byte; the old password is refused. He downloads the recovery file the app
+offers. Another member signs in with a single-use recovery code (refused the second time); with
+no recovery phrase she cannot reset her password, and her administrator is offered no password
+change for her account. In Arabic, an outdated phrase is refused (the server's message, in English), and
+ten wrong ones lock phrase sign-in for a while but not the password.
 
 `tests/arabic.spec.ts` switches the language to Arabic in the Account app, then checks that
 Drive is right to left and in Arabic, and that create folder, upload, rename, download, share,

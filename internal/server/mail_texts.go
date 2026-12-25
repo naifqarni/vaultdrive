@@ -510,3 +510,29 @@ func forgotUsernameMail(lang, brand string, names int, list, link string) (subje
 			"Sign in with it at %s.\n\nIf you did not ask for this, you can ignore this email.\n",
 		brand, intro, list, link)
 }
+
+// calendarHeldInviteMail tells an attendee who has not set up Calendar yet
+// that an event invitation waits for them there. The event's details are
+// end-to-end encrypted, so it names only the organizer.
+func calendarHeldInviteMail(lang, brand, organizer, invitee, link string) (subject, body string) {
+	if lang == langArabic {
+		return fmt.Sprintf("دعاك %s إلى حدث", organizer), fmt.Sprintf(
+			`دعاك %[1]s إلى حدث على %[2]s.
+
+افتح التقويم بعد تسجيل الدخول باسم %[3]s لترى الدعوة وترد عليها:
+
+%[4]s
+
+وصلتك هذه الرسالة لأن أحدهم دعا حسابك على %[2]s إلى حدث، ولم تفتح التقويم بعد.
+`, organizer, brand, invitee, link)
+	}
+	return fmt.Sprintf("%s invited you to an event", organizer), fmt.Sprintf(
+		`%s invited you to an event on %s.
+
+Open Calendar, signed in as %s, to see the invitation and answer it:
+
+%s
+
+You received this because someone invited your %s account to an event and you have not opened Calendar yet.
+`, organizer, brand, invitee, link, brand)
+}

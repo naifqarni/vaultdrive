@@ -24,6 +24,7 @@ sent (migration `20261210234500_calendar_core.sql`):
 | `calendar_invitations` | invitations to share a calendar with an address hosted here (migration `20261211010000_calendar_sharing.sql`): the invitee's copy of the passphrase, permissions, status (pending, accepted, declined) and expiry |
 | `calendar_event_personal` | each member's own reminders and colour for an event (the personal part), set when they create or edit it or through `personal`; on a shared calendar what one person sets changes it for them alone. A member without a row sees the event's own `notifications` and `color` columns, which only events saved before this table hold (migration `20261211083240_calendar_event_personal.sql`) |
 | `calendar_event_attendees`, `calendar_shared_events` | an event's attendees and their answers (token, status, answer time, comment), once per `SharedEventID` so that every copy shows them, and which row is the organizer's copy (migration `20261211020000_calendar_attendees.sql`) |
+| `calendar_held_invites` | event invitations waiting for an attendee who has no calendar yet (migration `20261225163000_calendar_held_invites.sql`): shared event, attendee address, key packet, sender, expiry; see "Invitations held for a first calendar" |
 
 Changes to calendars, members and the Calendar user settings travel on the
 account event loop (`core/v4|v5/events`, fields `Calendars`,
@@ -99,7 +100,9 @@ event in their default calendar (`DefaultCalendarID`, else their first
 personal calendar; for a single edit, the calendar holding their copy of
 the series): same `SharedEventID` and cards, `AddressKeyPacket` and
 `AddressID` set, `IsProtonProtonInvite` 1, `IsOrganizer` 0. Others got the
-email (`mail_send.go` drops hosted recipients) and are skipped. Later
+email (`mail_send.go` drops hosted recipients) and are skipped. An attendee
+who has no calendar yet (never opened Calendar) gets the invitation held
+(see "Invitations held for a first calendar" below). Later
 updates of the organizer's copy are copied to the invitations;
 `RemovedAttendeeAddresses`, the organizer's deletion and the deletion of the
 organizer's calendar delete them. Moving the event to another calendar
@@ -116,6 +119,40 @@ later non-breaking syncs; `IsBreakingChange` resets it. Also served:
 `upgrade` (the invitation re-encrypted to the calendar key),
 `attendee_delete_single_edit`, `personal` (the caller's own notifications and colour) and
 `GET /calendar/v1/events?UID=` across the caller's calendars.
+
+### Invitations held for a first calendar
+
+Proton delivers every invitation as email (iMIP, RFC 6047: an ICS in the
+attendee's mailbox), so an attendee who has not set up Calendar finds it
+in Mail later. This server has no mailbox, and an attendee hosted here who
+never opened Calendar has no calendar to put the copy in. Their invitation
+is held instead (`internal/server/calendar_held_invites.go`, table
+`calendar_held_invites`, migration `20261225163000_calendar_held_invites.sql`)
+and delivered when they set up their first calendar
+(`POST /calendar/v1/{id}/keys`, which the app calls the first time Calendar
+opens), as the organizer's event is then. Meanwhile the organizer's
+attendee list shows them as not answered, as for any invitation.
+
+A held invitation is another user's input, so it holds no event content:
+only the shared event, the attendee's address and the session key packet
+the organizer's app encrypted to that address (the server cannot read it;
+the copy delivered later is the same as one delivered at once). It is made
+only when the organizer may reach the attendee (the sharing rule above),
+and that is checked again at delivery, with the address and the event,
+which must still list the attendee (their token). Limits: 2000 waiting per
+sender (the sync operation is refused beyond it, with a message), 500 per
+attendee and 50 per sender and attendee (beyond those the event saves and
+the invitation is not held: refusing would let one sender block everyone's
+invitations to an attendee, and would tell that the attendee has an
+account with no calendar), a 4 KiB key packet, 180 days (`RunGC` prunes
+older ones). Removing the
+attendee, deleting the event or its calendar, the attendee leaving the
+organization (for invitations from colleagues) or being deleted drops it.
+When mail can reach the attendee's address (another domain, with SMTP
+set up), they are told by email (`calendar_invitation_waiting`, English or
+Arabic, at most one a day to an address, sent to the address as stored)
+that an invitation from the organizer waits in Calendar; the email names
+only the organizer, since the event is encrypted.
 
 ## Keys, reset and reactivation
 

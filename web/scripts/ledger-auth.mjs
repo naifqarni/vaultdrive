@@ -456,3 +456,120 @@ patch(
 }
 
 console.log(`ledger-auth: ${applied} changes, ${skipped} skipped`);
+
+// ---------------------------------------------------------------------------------------------
+// Sign-up's "Set up a recovery method" step (single-signup-v2 RecoveryStep) offers only what this
+// server has on. Proton's says the address or number resets the account; here a recovery email
+// is where a forgotten username and recovery notices go, it resets a password only where the
+// server and the organization allow it and the person turns that on later, and a phone number is
+// asked for only where text-message reset is on (internal/server/account_reset_sms.go). The step
+// reads the new account's settings (VDResetAvailable) through the sign-up session.
+{
+    const step = `${account}/public-app/single-signup-v2/defaultCustomStep/RecoveryStep.tsx`;
+    const custom = `${account}/public-app/single-signup-v2/defaultCustomStep/CustomStep.tsx`;
+    patch(
+        custom,
+        `                <RecoveryStep
+                    defaultCountry={defaultCountry}`,
+        `                <RecoveryStep
+                    vdApi={cache?.type === 'signup' ? cache.setupData?.api : undefined}
+                    defaultCountry={defaultCountry}`,
+        'sign-up recovery step session'
+    );
+    patch(step, "import { useRef, useState } from 'react';", "import { useEffect, useRef, useState } from 'react';", 'sign-up recovery imports');
+    patch(
+        step,
+        'const RecoveryStep = ({ defaultPhone, defaultEmail, defaultCountry, onSubmit, onBack }: Props) => {\n    const api = useApi();',
+        `const RecoveryStep = ({ defaultPhone, defaultEmail, defaultCountry, onSubmit, onBack, vdApi }: Props & { vdApi?: any }) => {
+    const api = useApi();
+    // What this server and the organization have on (VDResetAvailable in GET core/v4/settings).
+    const [vdReset, setVdReset] = useState({ email: false, phone: false });
+    useEffect(() => {
+        if (!vdApi) {
+            return;
+        }
+        vdApi({ url: 'core/v4/settings', method: 'get' })
+            .then(({ UserSettings }: any) =>
+                setVdReset({
+                    email: UserSettings?.Email?.VDResetAvailable === true,
+                    phone: UserSettings?.Phone?.VDResetAvailable === true,
+                })
+            )
+            .catch(noop);
+    }, [vdApi]);`,
+        'sign-up recovery reads what is on'
+    );
+    patch(
+        step,
+        "<Header title={c('Title').t`Set up a recovery method`} onBack={onBack} />",
+        "<Header title={vdReset.phone ? c('vd:Ledger').t`Set up a recovery method` : c('vd:Ledger').t`Add a recovery email`} onBack={onBack} />",
+        'sign-up recovery title'
+    );
+    patch(
+        step,
+        `                    {c('new_plans: signup')
+                        .t\`Save your email address or phone number to use for verification if you need to reset your account.\`}`,
+        `                    {c('vd:Ledger')
+                        .t\`Add an email address outside this server. It's where your username goes if you forget it, and messages about your account's recovery.\`}
+                    {vdReset.email &&
+                        ' ' +
+                            c('vd:Ledger')
+                                .t\`Once it's verified, you can also let it reset a forgotten password, in Settings under Recovery.\`}
+                    {vdReset.phone &&
+                        ' ' +
+                            c('vd:Ledger')
+                                .t\`You can also add a phone number. Once it's verified, it can be allowed to reset a forgotten password the same way.\`}
+                    {' ' +
+                        c('vd:Ledger')
+                            .t\`Your recovery phrase, which you make after sign-up, is the way back that also keeps your files.\`}`,
+        'sign-up recovery text'
+    );
+    patch(
+        step,
+        `                    <div className="flex mb-2">
+                        <div className="flex-1 pl-2 mt-0.5">
+                            <InputFieldTwo
+                                as={PhoneInput}`,
+        `                    {vdReset.phone && <div className="flex mb-2">
+                        <div className="flex-1 pl-2 mt-0.5">
+                            <InputFieldTwo
+                                as={PhoneInput}`,
+        'sign-up recovery phone only where text reset is on'
+    );
+    patch(
+        step,
+        `                                ref={inputRecoveryPhoneRef}
+                            />
+                        </div>
+                    </div>`,
+        `                                ref={inputRecoveryPhoneRef}
+                            />
+                        </div>
+                    </div>}`,
+        'sign-up recovery phone only where text reset is on (end)'
+    );
+    patch(
+        step,
+        `            {c('Info')
+                .t\`You did not set a recovery method so account recovery is impossible if you forget your password. Proceed without recovery method?\`}`,
+        `            {c('vd:Ledger')
+                .t\`Without a recovery email, a forgotten username or a change to your account's recovery reaches no one outside this server. Continue without one?\`}`,
+        'sign-up recovery skip warning'
+    );
+    patch(
+        step,
+        `        if (recoveryPhone) {
+            await api(validatePhone(recoveryPhone));
+        }
+
+        return onSubmit({
+            recoveryPhone: recoveryPhone ?? undefined,`,
+        `        if (vdReset.phone && recoveryPhone) {
+            await api(validatePhone(recoveryPhone));
+        }
+
+        return onSubmit({
+            recoveryPhone: vdReset.phone && recoveryPhone ? recoveryPhone : undefined,`,
+        'sign-up recovery phone only saved where shown'
+    );
+}

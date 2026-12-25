@@ -448,6 +448,13 @@ a:has(> .ledger-lockup):hover {
 	border-radius: var(--r-round);
 }
 
+// Photo and album cards are Proton buttons too, but not pills: the round shape cut off their
+// corners, and with them the favourite heart and the select box (they could not be clicked).
+.button.photos-card,
+.button.albums-card {
+	border-radius: var(--border-radius-md);
+}
+
 .button-solid-norm {
 	border-color: var(--ink);
 }

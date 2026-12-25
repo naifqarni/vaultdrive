@@ -53,6 +53,14 @@ scenario() {
     drive-flows)
         # New accounts get an address on this domain; with no public URL the server has none.
         server_args+=(-allow-signup -domain vaultdrive.localhost) ;;
+    signup-recovery)
+        # Sign-up's recovery step with the defaults (email and text-message reset off).
+        server_args+=(-allow-signup -domain vaultdrive.localhost) ;;
+    signup-recovery-sms)
+        # The same with text-message reset on. No text is sent: the webhook only has to be set.
+        server_args+=(-allow-signup -domain vaultdrive.localhost)
+        server_env+=(VAULTDRIVE_SMS_PROVIDER=webhook VAULTDRIVE_SMS_WEBHOOK_URL=http://127.0.0.1:9/sms
+            VAULTDRIVE_SMS_WEBHOOK_SECRET=e2e-webhook-secret-0123456789abcdef VAULTDRIVE_SMS_PASSWORD_RESET=true) ;;
     photos)
         users="alice bob" ;;
     trash-links)
@@ -136,7 +144,7 @@ scenario() {
         # Calendar treats addresses off the server's domain as external ones.
         users="alice bob carol"; org=1
         server_args+=(-domain example.test)
-        spec_env+=(E2E_SHARE_MEMBER=bob) ;;
+        spec_env+=(E2E_SHARE_MEMBER=bob E2E_SHARE_OTHER=carol) ;;
     offboarding)
         # The leaver (bob) invites carol to a Calendar event: addresses on the server's domain.
         users="alice bob carol"; org=1
@@ -146,6 +154,11 @@ scenario() {
         spec_env+=(E2E_SHARE_MEMBER=bob E2E_SHARE_OTHER=carol) ;;
     upload-speed)
         spec_env+=(E2E_UPLOAD_BENCH=1) ;;
+    account-recovery)
+        # bob and carol are members of alice's organization with keys of their own (private),
+        # who recover by themselves; alice is its admin.
+        users="alice bob carol"; org=1
+        spec_env+=(E2E_RECOVERY_MEMBER=bob E2E_TOTP_MEMBER=carol) ;;
     locales-themes)
         # alice is the admin of an organization (its Users page is part of the walk).
         org=1 ;;

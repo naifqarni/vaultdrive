@@ -94,7 +94,11 @@ export const openFolder = async (page: Page, name: string) => {
     const item = row(page, name);
     await expect(item).toBeVisible();
     const before = page.url();
-    await item.dblclick();
+    // One click opens (web/scripts/ledger-drive.mjs, section 7): on the row's name side, since its
+    // middle and end hold the sharing and action buttons. (A double click's second click can land
+    // on a row of the folder it just opened.)
+    const box = await item.first().boundingBox();
+    await item.first().click(box ? { position: { x: Math.round(box.width * 0.25), y: Math.round(box.height / 2) } } : {});
     // The address names the folder. (Waiting for the row to go is not enough: row() matches
     // any text in a row, so a child row's "Today" still matches a folder named "a".)
     await expect(page).not.toHaveURL(before);
@@ -148,16 +152,10 @@ export const handleOnboarding = async (page: Page, { keepNextcloudPrompt = false
             await nextcloud.locator('.modal-two-footer button:not([data-testid])').first().click();
         });
     }
-    // An organization's admin who has not made its key yet is reminded in Drive
-    // (web/org-setup); Drive's flows put it off.
-    const orgSetup = page.getByTestId('vd-org-setup-notice:later');
-    await page.addLocatorHandler(orgSetup, async () => {
-        await orgSetup.click();
-    });
     // The guided first use (web/first-use) in place of Proton's dialog: its first step has
     // "Skip the tour", which marks it seen.
     const firstUse = page.getByTestId('vd-first-use');
-    await page.addLocatorHandler(firstUse, async () => {
+    const skipFirstUse = async () => {
         const skip = firstUse.getByTestId('vd-first-use-skip');
         if (await skip.isVisible().catch(() => false)) {
             await skip.click();
@@ -165,7 +163,24 @@ export const handleOnboarding = async (page: Page, { keepNextcloudPrompt = false
             await page.keyboard.press('Escape');
         }
         await firstUse.waitFor({ state: 'hidden', timeout: 10_000 }).catch(() => {});
+    };
+    // An organization's admin who has not made its key yet is reminded in Drive
+    // (web/org-setup); Drive's flows put it off. A new admin gets the first use too, and its
+    // dialog opens over this one: skip it first, or it takes the click on "Later".
+    const orgSetup = page.getByTestId('vd-org-setup-notice:later');
+    // (The first use can also open just after the check, so a click that it takes is tried again.)
+    await page.addLocatorHandler(orgSetup, async () => {
+        for (let i = 0; i < 5; i++) {
+            if (await firstUse.isVisible().catch(() => false)) {
+                await skipFirstUse();
+            }
+            if (await orgSetup.click({ timeout: 5_000 }).then(() => true, () => false)) {
+                return;
+            }
+        }
+        await orgSetup.click();
     });
+    await page.addLocatorHandler(firstUse, skipFirstUse);
     const modal = page.getByTestId('drive-onboarding-v2');
     const steps = onboardingButtons();
     await page.addLocatorHandler(modal, async () => {
@@ -193,6 +208,22 @@ export const handleOnboarding = async (page: Page, { keepNextcloudPrompt = false
         console.warn(`welcome dialog still shown after its last step on ${page.url()}: ${text}`);
         await page.reload();
     });
+};
+
+/**
+ * Sign-up's last step asks for a recovery email (and a phone where text-message reset is on) now that it
+ * makes no recovery phrase (web/scripts/pqc-default.mjs): the flows put it off, as a person may,
+ * with "Maybe later" and the warning's "Confirm".
+ */
+export const skipRecoveryMethod = async (page: Page) => {
+    // "Add a recovery email", or "Set up a recovery method" where text-message reset is on
+    // (web/scripts/ledger-auth.mjs).
+    const step = page.getByRole('heading', { name: /^(Add a recovery email|Set up a recovery method)$/ });
+    await expect(step).toBeVisible({ timeout: 60_000 });
+    await page.getByRole('button', { name: 'Maybe later', exact: true }).click();
+    const warning = page.getByRole('dialog').filter({ hasText: /Continue without one\?|Proceed without recovery method\?/ });
+    await warning.getByRole('button', { name: 'Confirm', exact: true }).click();
+    await expect(step).toBeHidden({ timeout: 30_000 });
 };
 
 /**
@@ -330,4 +361,54 @@ export const handleOrgSetup = async (page: Page, password: string) => {
         await page.getByRole('dialog').getByRole('button', { name: 'Submit' }).click();
         await page.getByText('Organization activated').waitFor({ timeout: 30_000 });
     });
+};
+
+// ---- An authenticator app: TOTP codes (RFC 6238: SHA-1, 30-second steps, 6 digits) ----
+
+const base32Decode = (s: string) => {
+    const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
+    let bits = '';
+    for (const ch of s.replace(/=+$/, '').toUpperCase().replace(/\s/g, '')) {
+        const v = alphabet.indexOf(ch);
+        if (v < 0) {
+            throw new Error(`not base32: ${ch}`);
+        }
+        bits += v.toString(2).padStart(5, '0');
+    }
+    const out: number[] = [];
+    for (let i = 0; i + 8 <= bits.length; i += 8) {
+        out.push(parseInt(bits.slice(i, i + 8), 2));
+    }
+    return Buffer.from(out);
+};
+
+export const totpAt = async (secret: string, step: number) => {
+    const { createHmac } = await import('node:crypto');
+    const counter = Buffer.alloc(8);
+    counter.writeBigUInt64BE(BigInt(step));
+    const mac = createHmac('sha1', base32Decode(secret)).update(counter).digest();
+    const offset = mac[mac.length - 1] & 0xf;
+    return ((mac.readUInt32BE(offset) & 0x7fffffff) % 1_000_000).toString().padStart(6, '0');
+};
+
+/**
+ * An authenticator app for one secret. The server takes each step's code once, so next() gives
+ * the code of the first step after the last one used, which the server accepts up to one step
+ * ahead of now, and waits when even that one is used.
+ */
+export const authenticator = (secret: string) => {
+    let lastStep = 0;
+    return {
+        next: async () => {
+            for (;;) {
+                const now = Math.floor(Date.now() / 1000 / 30);
+                const step = Math.max(now, lastStep + 1);
+                if (step <= now + 1 && (step === now || Date.now() / 1000 - now * 30 < 25)) {
+                    lastStep = step;
+                    return totpAt(secret, step);
+                }
+                await new Promise((r) => setTimeout(r, 1000));
+            }
+        },
+    };
 };
