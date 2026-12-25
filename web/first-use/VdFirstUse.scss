@@ -1,0 +1,361 @@
+// The guided first use (VdFirstUse.tsx), in the Ledger look: ink on paper, the one ink rule under
+// the title, blue only for focus and links, the seal green only beside a verified fact (here none:
+// done items are ink). Logical properties throughout, so Arabic mirrors by itself. Tokens come
+// from web/ledger (ledger-themes.css, ledger.scss); the fallbacks keep it readable without them.
+
+.vd-first-use {
+	.vd-fu-content {
+		padding-block: var(--s-6, 24px) var(--s-2, 8px);
+	}
+
+	.vd-fu-head {
+		display: flex;
+		align-items: baseline;
+		justify-content: space-between;
+		gap: var(--s-4, 16px);
+		font: 500 var(--t-label, 12px/16px) var(--font-sans, inherit);
+		letter-spacing: var(--track-label, 0.02em);
+	}
+
+	.vd-fu-eyebrow {
+		color: var(--text, inherit);
+	}
+
+	.vd-fu-count {
+		color: var(--text-weak, inherit);
+		font-variant-numeric: tabular-nums;
+	}
+
+	.vd-fu-progress {
+		display: flex;
+		gap: var(--s-1, 4px);
+		margin-block: var(--s-3, 12px) var(--s-5, 20px);
+
+		span {
+			flex: 1;
+			block-size: 2px;
+			background: var(--line, #e9e6e2);
+			transition: background var(--d-base, 180ms) var(--ease, ease);
+		}
+
+		span[data-on='true'] {
+			background: var(--rule, #1b1916);
+		}
+	}
+
+	.vd-fu-title {
+		font: 600 var(--t-page, 24px/32px) var(--font-sans, inherit);
+		color: var(--text, inherit);
+		margin: 0;
+		padding-block-end: var(--s-4, 16px);
+		margin-block-end: var(--s-5, 20px);
+		border-block-end: 1px solid var(--rule, #1b1916);
+		text-wrap: balance;
+	}
+
+	.vd-fu-points {
+		list-style: none;
+		margin: 0;
+		padding: 0;
+		display: grid;
+		gap: var(--s-4, 16px);
+	}
+
+	.vd-fu-point {
+		display: grid;
+		gap: var(--s-1, 4px);
+		padding-inline-start: var(--s-4, 16px);
+		border-inline-start: 2px solid var(--line-strong, #d8d5d2);
+	}
+
+	.vd-fu-point-title {
+		display: block;
+		font: 600 var(--t-section, 15px/22px) var(--font-sans, inherit);
+		color: var(--text, inherit);
+	}
+
+	.vd-fu-point-text {
+		display: block;
+		font: var(--t-body, 14px/20px) var(--font-sans, inherit);
+		color: var(--text-weak, inherit);
+		max-inline-size: 62ch;
+	}
+
+	.vd-fu-note {
+		margin-block: var(--s-5, 20px) 0;
+		font: var(--t-meta, 13px/18px) var(--font-sans, inherit);
+		color: var(--text-weak, inherit);
+	}
+
+	// See it happen: three stops joined by two wires; the packet runs along the wires while a
+	// file is on its way (and always, slowly, before one is chosen). Reduced motion: no packet.
+	.vd-fu-flow {
+		list-style: none;
+		margin: 0 0 var(--s-5, 20px);
+		padding: var(--s-4, 16px);
+		display: grid;
+		grid-template-columns: minmax(0, 1fr) 48px minmax(0, 1fr) 48px minmax(0, 1fr);
+		align-items: center;
+		background: var(--panel, #f8f5f1);
+		border: 1px solid var(--line, #e9e6e2);
+		border-radius: var(--r-surface, 6px);
+	}
+
+	.vd-fu-flow-stop {
+		display: grid;
+		gap: var(--s-1, 4px);
+		align-content: start;
+		min-inline-size: 0;
+	}
+
+	.vd-fu-flow-place {
+		font: 600 var(--t-meta, 13px/18px) var(--font-sans, inherit);
+		color: var(--text, inherit);
+		overflow-wrap: anywhere;
+	}
+
+	.vd-fu-flow-what {
+		font: var(--t-meta, 13px/18px) var(--font-sans, inherit);
+		color: var(--text-weak, inherit);
+	}
+
+	.vd-fu-flow-wire {
+		position: relative;
+		block-size: 1px;
+		margin-inline: var(--s-2, 8px);
+		background: var(--line-control, #8e8c88);
+		overflow: visible;
+	}
+
+	.vd-fu-flow-packet {
+		position: absolute;
+		inset-block-start: -3px;
+		inset-inline-start: 0;
+		inline-size: 7px;
+		block-size: 7px;
+		border-radius: 1px;
+		background: var(--ink, #1b1916);
+		animation: vd-fu-packet 2.4s var(--ease, ease) infinite;
+	}
+
+	.vd-fu-flow[data-active='true'] .vd-fu-flow-packet {
+		animation-duration: 1.2s;
+	}
+
+	.vd-fu-try {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: var(--s-3, 12px) var(--s-4, 16px);
+	}
+
+	.vd-fu-upload {
+		display: inline-flex;
+		align-items: center;
+		gap: var(--s-2, 8px);
+	}
+
+	.vd-fu-try-status {
+		flex: 1 1 240px;
+		margin: 0;
+		font: var(--t-body, 14px/20px) var(--font-sans, inherit);
+		color: var(--text, inherit);
+	}
+
+	.vd-fu-try-hint {
+		display: block;
+		color: var(--text-weak, inherit);
+		font: var(--t-meta, 13px/18px) var(--font-sans, inherit);
+	}
+
+	.vd-fu-file {
+		font-weight: 600;
+		overflow-wrap: anywhere;
+	}
+
+	.vd-fu-status {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: var(--s-3, 12px);
+		margin-block-start: var(--s-5, 20px);
+		padding: var(--s-3, 12px) var(--s-4, 16px);
+		border: 1px solid var(--line-strong, #d8d5d2);
+		border-radius: var(--r-surface, 6px);
+		font: var(--t-body, 14px/20px) var(--font-sans, inherit);
+		color: var(--text, inherit);
+
+		> span {
+			flex: 1 1 260px;
+		}
+
+		&[data-done='false'] {
+			background: var(--warning-soft, #fff1df);
+			border-color: var(--warning-line, #ebcba7);
+		}
+	}
+
+	.vd-fu-inline-action {
+		flex-shrink: 0;
+	}
+
+	.vd-fu-links {
+		list-style: none;
+		margin: var(--s-5, 20px) 0 0;
+		padding: 0;
+		border-block-start: 1px solid var(--line, #e9e6e2);
+	}
+
+	.vd-fu-link {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		gap: var(--s-3, 12px);
+		min-block-size: var(--row-h, 44px);
+		padding-inline: var(--s-1, 4px);
+		border-block-end: 1px solid var(--line, #e9e6e2);
+		color: var(--text, inherit);
+		text-decoration: none;
+		font: 500 var(--t-body, 14px/20px) var(--font-sans, inherit);
+
+		&:hover {
+			background: var(--sunken, #f0ede9);
+			color: var(--text, inherit);
+		}
+	}
+
+	.vd-fu-facts {
+		list-style: none;
+		margin: 0;
+		padding: 0;
+		border-block-start: 1px solid var(--line, #e9e6e2);
+	}
+
+	.vd-fu-fact {
+		display: flex;
+		align-items: center;
+		gap: var(--s-3, 12px);
+		min-block-size: var(--row-h, 44px);
+		padding-block: var(--s-2, 8px);
+		border-block-end: 1px solid var(--line, #e9e6e2);
+		font: var(--t-body, 14px/20px) var(--font-sans, inherit);
+		color: var(--text, inherit);
+	}
+
+	.vd-fu-fact-mark {
+		display: inline-grid;
+		place-items: center;
+		inline-size: 20px;
+		block-size: 20px;
+		flex-shrink: 0;
+		border-radius: var(--r-round, 999px);
+	}
+
+	.vd-fu-fact[data-done='true'] .vd-fu-fact-mark {
+		background: var(--ink, #1b1916);
+		color: var(--text-on-ink, #fff);
+	}
+
+	.vd-fu-fact[data-done='false'] .vd-fu-fact-mark {
+		color: var(--warning, #884d01);
+	}
+
+	.vd-fu-fact-text {
+		flex: 1;
+	}
+
+	.vd-fu-move {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		justify-content: space-between;
+		gap: var(--s-3, 12px) var(--s-4, 16px);
+		margin-block-start: var(--s-5, 20px);
+		padding: var(--s-4, 16px);
+		background: var(--panel, #f8f5f1);
+		border: 1px solid var(--line, #e9e6e2);
+		border-radius: var(--r-surface, 6px);
+
+		> div {
+			flex: 1 1 260px;
+			display: grid;
+			gap: var(--s-1, 4px);
+		}
+	}
+
+	.vd-fu-footer {
+		display: flex;
+		justify-content: space-between;
+		gap: var(--s-3, 12px);
+	}
+
+	// Phone-sized screens: the dialog is full screen (fullscreenOnMobile); the flow stacks.
+	@media (max-width: 680px) {
+		.vd-fu-flow {
+			grid-template-columns: minmax(0, 1fr);
+			gap: var(--s-2, 8px);
+		}
+
+		.vd-fu-flow-wire {
+			inline-size: 1px;
+			block-size: 20px;
+			margin-inline: var(--s-3, 12px) 0;
+		}
+
+		.vd-fu-flow-packet {
+			inset-block-start: 0;
+			inset-inline-start: -3px;
+			animation-name: vd-fu-packet-down;
+		}
+
+		.vd-fu-title {
+			font: 600 var(--t-title, 18px/26px) var(--font-sans, inherit);
+		}
+
+		.vd-fu-footer > * {
+			flex: 1;
+		}
+	}
+
+	@media (prefers-reduced-motion: reduce) {
+		.vd-fu-flow-packet {
+			display: none;
+		}
+	}
+}
+
+@keyframes vd-fu-packet {
+	from {
+		inset-inline-start: 0;
+		opacity: 0;
+	}
+
+	20% {
+		opacity: 1;
+	}
+
+	80% {
+		opacity: 1;
+	}
+
+	to {
+		inset-inline-start: calc(100% - 7px);
+		opacity: 0;
+	}
+}
+
+@keyframes vd-fu-packet-down {
+	from {
+		inset-block-start: 0;
+		opacity: 0;
+	}
+
+	50% {
+		opacity: 1;
+	}
+
+	to {
+		inset-block-start: calc(100% - 7px);
+		opacity: 0;
+	}
+}

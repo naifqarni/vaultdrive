@@ -187,11 +187,9 @@
 	}
 }
 
-.ledger-share-head {
-	gap: 2px;
-}
-
 .ledger-share-file {
+	display: block;
+	margin-block-start: 2px;
 	font: var(--t-meta, 13px/18px) var(--font-sans, inherit);
 	color: var(--text-weak);
 }
@@ -212,4 +210,54 @@
 // The people list and the link's rows: Ledger's labels, quiet section names.
 .double-modal [data-testid='share-modal-shareWithAnyoneSection'] .text-bold {
 	font-weight: 600;
+}
+
+// ---- A shared link's page: the encryption line under the name ----------------------------------
+.ledger-link-trust {
+	font: var(--t-meta, 13px/18px) var(--font-sans, inherit);
+	color: var(--text-weak);
+
+	.ledger-v {
+		font-family: var(--font-mono, ui-monospace, monospace);
+		color: var(--text);
+	}
+}
+
+// ---- The upload panel: paper, one shadow, an ink bar ----------------------------------------
+.transfer-manager-fixed-position {
+	border: var(--hair-w, 1px) solid var(--line);
+	border-radius: var(--r-surface, 6px);
+	box-shadow: var(--shadow-pop);
+	background: var(--pop);
+
+	> div:first-child {
+		border-radius: 0;
+		background: var(--panel);
+		border-block-end: var(--hair-w, 1px) solid var(--line);
+	}
+
+	// Progress is a fact, not a verdict: the bar is ink while it runs and when it is done; only a
+	// failure is coloured.
+	.tm-progress {
+		block-size: 4px;
+
+		&.progress-bar--running,
+		&.progress-bar--success {
+			color: var(--ink);
+
+			&::-webkit-progress-value {
+				background: var(--ink);
+			}
+
+			&::-moz-progress-bar {
+				background: var(--ink);
+			}
+		}
+	}
+
+	// Row buttons (Share, Retry) are quiet secondary buttons.
+	.button-solid-weak {
+		border: var(--hair-w, 1px) solid var(--line-strong);
+		background: var(--bg);
+	}
 }
