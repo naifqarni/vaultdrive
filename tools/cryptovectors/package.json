@@ -10,6 +10,6 @@
   "dependencies": {
     "@protontech/crypto": "2.2.0",
     "@protontech/drive-sdk": "0.25.0",
-    "tsx": "^4.20.0"
+    "tsx": "^4.23.16"
   }
 }
