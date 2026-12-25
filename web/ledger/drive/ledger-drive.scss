@@ -743,3 +743,46 @@
 [dir='rtl'] .vd-error-facts dd {
 	text-align: right;
 }
+
+// One click on a name opens it (ledger-drive.mjs, section 7): over the name, it reads as a link.
+.vd-name-hover [data-testid='name-cell'] {
+	text-decoration: underline;
+	text-underline-offset: 3px;
+}
+
+// The narrow (collapsed) sidebar: "New" is a square ink button with its plus centred, and each
+// place a 40px square with its icon at full size (the wide sidebar's paddings squeezed them).
+.sidebar.sidebar--collapsed {
+	.button-large.button-solid-norm {
+		inline-size: 40px !important;
+		min-inline-size: 40px !important;
+		max-inline-size: 40px;
+		padding-inline: 0 !important;
+		margin-inline: auto !important;
+		justify-content: center;
+
+		svg {
+			margin: 0 !important;
+			inline-size: 20px;
+			block-size: 20px;
+		}
+	}
+
+	.navigation-item {
+		display: flex;
+		justify-content: center;
+	}
+
+	.navigation-link {
+		inline-size: 40px;
+		min-inline-size: 40px;
+		padding-inline: 0 !important;
+		justify-content: center;
+
+		svg.navigation-icon {
+			inline-size: 18px;
+			block-size: 18px;
+			min-inline-size: 18px;
+		}
+	}
+}
