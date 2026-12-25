@@ -297,6 +297,57 @@ patch(
     'sign-up journey panel'
 );
 
+
+// ---------------------------------------------------------------------------------------------
+// 7. Sign-up follows the person's light or dark choice, like sign-in. Proton pins sign-up (and
+// some other public paths) to its fixed "Storefront" theme, which our palettes don't cover, and
+// its sign-up header has no light/dark switch. Here no path pins a theme, so every signed-out
+// page uses the saved choice or the device's, and sign-up gets the same switch as sign-in.
+patch(
+    `${account}/public-app/theme/getThemeFromLocation.ts`,
+    `): Partial<ThemeSetting> | null => {
+    const { pathname }`,
+    `): Partial<ThemeSetting> | null => {
+    // vaultdrive: no public page pins a theme (web/scripts/ledger-auth.mjs §7).
+    if (true as boolean) {
+        return null;
+    }
+    const { pathname }`,
+    'sign-up follows light/dark'
+);
+const signupHeader = `${account}/public-app/single-signup-v2/LayoutHeader.tsx`;
+patch(
+    signupHeader,
+    "import LanguageSelect from '../layout/LanguageSelect';",
+    "import LanguageSelect from '../layout/LanguageSelect';\nimport { ThemeToggleDropdown } from '../theme/ThemeToggleDropdown';",
+    'sign-up theme switch import'
+);
+patch(
+    signupHeader,
+    `                {hasDecoration && languageSelect && (
+                    <LanguageSelect
+                        className={clsx('max-w-full ml-4 shrink-0', isDarkBg && 'opacity-70')}
+                        globe
+                        locales={locales}
+                        color={isDarkBg ? 'weak' : 'norm'}
+                    />
+                )}`,
+    `                {hasDecoration && (
+                    <div className="flex items-center gap-1 flex-nowrap shrink-0 ml-4">
+                        {languageSelect && (
+                            <LanguageSelect
+                                className={clsx('max-w-full shrink-0', isDarkBg && 'opacity-70')}
+                                globe
+                                locales={locales}
+                                color={isDarkBg ? 'weak' : 'norm'}
+                            />
+                        )}
+                        <ThemeToggleDropdown />
+                    </div>
+                )}`,
+    'sign-up theme switch'
+);
+
 // ---------------------------------------------------------------------------
 // 5. Radio groups get a name for screen readers.
 // RadioGroup returned bare radios with no group, so a screen reader did not
