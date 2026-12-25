@@ -354,13 +354,16 @@ func (s *Server) setupCalendar(c *ctx) (J, error) {
 }
 
 // calendarUserSettingsDefaults are the Calendar settings of an account that
-// never changed them (CalendarUserSettings).
+// never changed them (CalendarUserSettings). Week numbers are off by default (Proton's are on).
 func calendarUserSettingsDefaults() J {
 	return J{
-		"DefaultCalendarID": nil, "WeekLength": 7, "DisplayWeekNumber": 1, "AutoDetectPrimaryTimezone": 1,
+		"DefaultCalendarID": nil, "WeekLength": 7, "DisplayWeekNumber": 0, "AutoDetectPrimaryTimezone": 1,
 		"PrimaryTimezone": "UTC", "DisplaySecondaryTimezone": 0, "SecondaryTimezone": nil, "ViewPreference": 1,
 		"InviteLocale": nil, "AutoImportInvite": 0,
 		"AutoAddConferenceLink": J{"Provider": nil, "DisplayNotification": 0},
+		// DisplayHijri is vaultdrive's own: 1 shows the Hijri (Umm al-Qura) date beside each day
+		// in the web Calendar (web/ledger/calendar/VdHijri.tsx). Proton's clients ignore it.
+		"DisplayHijri": 0,
 	}
 }
 
@@ -420,6 +423,9 @@ func (s *Server) updateCalendarUserSettings(c *ctx) (J, error) {
 				if _, err := c.calendarMember(tx, id, 0); err != nil {
 					return errf(422, codeInvalidValue, "Calendar not found")
 				}
+			}
+			if k == "DisplayHijri" && v != 0.0 && v != 1.0 {
+				return errf(422, codeInvalidValue, "DisplayHijri must be 0 or 1")
 			}
 			if k == "AutoAddConferenceLink" {
 				// The client sends the provider alone and reads an object.

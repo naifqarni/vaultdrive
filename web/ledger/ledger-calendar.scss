@@ -163,3 +163,44 @@
 	clip-path: inset(50%);
 	white-space: nowrap;
 }
+
+// The Hijri date (web/ledger/calendar/VdHijri.tsx): a quiet second line under the day.
+.calendar-grid-heading:has(.vd-hijri-day) {
+	flex-wrap: wrap;
+	row-gap: 0;
+}
+
+.vd-hijri-day {
+	flex-basis: 100%;
+	color: var(--text-weak);
+	font: 400 var(--t-meta) var(--font-sans);
+	text-align: center;
+	white-space: nowrap;
+}
+
+.vd-hijri-toggle {
+	display: flex;
+	align-items: flex-start;
+	gap: var(--s-3);
+	margin-block: var(--s-4) var(--s-12);
+	padding-inline: var(--s-3);
+	color: var(--text);
+	cursor: pointer;
+
+	input {
+		margin-block-start: 3px;
+		accent-color: var(--signal);
+	}
+}
+
+.vd-hijri-toggle-sub {
+	color: var(--text-weak);
+	font: var(--t-meta) var(--font-sans);
+}
+
+// The event form's line on what is encrypted (web/scripts/ledger.mjs §11).
+.vd-cal-event-note {
+    margin-block: var(--s-2, 8px) 0;
+    color: var(--text-weak);
+    font-size: var(--t-small, 13px);
+}
