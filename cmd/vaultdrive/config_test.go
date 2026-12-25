@@ -103,3 +103,24 @@ func TestParseProxies(t *testing.T) {
 		}
 	}
 }
+
+func TestParseSharedAddresses(t *testing.T) {
+	got, err := parseSharedAddresses(" 203.0.113.7=400, 198.51.100.0/24=20 ,2001:db8::/48=50")
+	if err != nil || len(got) != 3 {
+		t.Fatalf("got %v, %v", got, err)
+	}
+	if got[0].Prefix.String() != "203.0.113.7/32" || got[0].People != 400 || got[1].Prefix.String() != "198.51.100.0/24" || got[2].People != 50 {
+		t.Fatalf("got %v", got)
+	}
+	if got, err := parseSharedAddresses(""); err != nil || len(got) != 0 {
+		t.Fatalf("empty: %v, %v", got, err)
+	}
+	if got, err := parseSharedAddresses("::ffff:203.0.113.0/120=5,::ffff:198.51.100.1=2"); err != nil || got[0].Prefix.String() != "203.0.113.0/24" || got[1].Prefix.String() != "198.51.100.1/32" {
+		t.Fatalf("IPv4-mapped: %v, %v", got, err)
+	}
+	for _, bad := range []string{"::ffff:0.0.0.0/64=5", "203.0.113.7", "203.0.113.7=0", "203.0.113.7=many", "office=10", "203.0.113.7=1000000"} {
+		if _, err := parseSharedAddresses(bad); err == nil {
+			t.Errorf("%q accepted", bad)
+		}
+	}
+}
