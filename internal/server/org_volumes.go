@@ -413,6 +413,43 @@ func removeLeaverCalendars(tx *sql.Tx, orgID, userID string) error {
 	return err
 }
 
+// closeAccountCalendars takes the calendars out of an account the
+// organization closes (deleteMember, an account it made): the calendars the
+// account owns are deleted, as when an account is deleted (their keys are
+// locked to the account's addresses, which go), with their members told;
+// its memberships of other calendars end, and the invitations to it go.
+// Its calendar members name its addresses, so this runs before they are
+// deleted.
+func closeAccountCalendars(tx *sql.Tx, userID string) error {
+	if err := deleteUserCalendars(tx, userID); err != nil {
+		return err
+	}
+	rows, err := tx.Query(`SELECT `+calMemberCols+` FROM calendar_members WHERE user_id=? ORDER BY created, id`, userID)
+	if err != nil {
+		return err
+	}
+	var gone []*calMember
+	for rows.Next() {
+		m, err := scanCalMember(rows)
+		if err != nil {
+			rows.Close()
+			return err
+		}
+		gone = append(gone, m)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	for _, m := range gone {
+		if err := deleteCalendarMemberRows(tx, m.ID); err != nil {
+			return err
+		}
+	}
+	_, err = tx.Exec(`DELETE FROM calendar_invitations WHERE invitee_user_id=?`, userID)
+	return err
+}
+
 // handOverHeldVolumes gives the shared drives a user holds to another
 // administrator of the organization who is a member of each, the one who
 // has been a member longest. That member's key packet becomes the one on
