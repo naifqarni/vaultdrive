@@ -411,6 +411,9 @@ func (s *Server) leaveOrganization(c *ctx) (J, error) {
 		if err := stripOrgAccess(tx, m.id, c.userID); err != nil {
 			return err
 		}
+		if err := detachOrgAddresses(tx, m.id, c.userID); err != nil {
+			return err
+		}
 		for _, q := range []string{`DELETE FROM org_members WHERE id=?`, `DELETE FROM org_unprivatizations WHERE member_id=?`, `DELETE FROM org_invited_members WHERE member_id=?`, `DELETE FROM org_role_assignments WHERE member_id=?`} {
 			if _, err := tx.Exec(q, m.memberID); err != nil {
 				return err
@@ -1500,6 +1503,9 @@ func (s *Server) deleteMember(c *ctx) (J, error) {
 			// only taken out of the organization.
 			uid := r.userID.String
 			if err := stripOrgAccess(tx, org.id, uid); err != nil {
+				return err
+			}
+			if err := detachOrgAddresses(tx, org.id, uid); err != nil {
 				return err
 			}
 			if err := addUserEvent(tx, uid, userEventOrg); err != nil {

@@ -1,0 +1,59 @@
+package server_test
+
+import (
+	"strings"
+	"testing"
+
+	"github.com/naifqarni/vaultdrive/internal/server"
+)
+
+// A member who joined with their own account and leaves, or is removed,
+// keeps that account, but not the addresses the organization gave them on
+// its own domains: those are the organization's, to give to whoever takes
+// over the job. Their own address stays, and so does their sign-in.
+func TestLeaverLosesOrganizationAddresses(t *testing.T) {
+	for _, how := range []string{"leave", "removed"} {
+		t.Run(how, func(t *testing.T) {
+			alice, carol, _, st, acme := newAcme(t, server.Config{})
+			if _, err := st.SystemQ("test").Exec(`INSERT INTO org_domains(org_id,domain,verified,created) VALUES(?,'acme.test',1,1)`, acme); err != nil {
+				t.Fatal(err)
+			}
+			carol.bootstrap()
+			alice.ok("PUT", "/core/v4/users/unlock", alice.proof("correct horse"))
+			alice.ok("POST", "/core/v4/members/m-carol/addresses", J{"Local": "carol", "Domain": "acme.test"})
+			alice.ok("POST", "/core/v4/members/m-carol/addresses", J{"Local": "carol", "Domain": "outside.example"})
+
+			if how == "leave" {
+				carol.ok("DELETE", "/core/v4/organizations/membership", nil)
+			} else {
+				alice.ok("DELETE", "/core/v4/members/m-carol", nil)
+			}
+			var n int
+			st.SystemQ("test").QueryRow(`SELECT COUNT(*) FROM addresses WHERE email IN ('carol@acme.test','carol@outside.example')`).Scan(&n)
+			if n != 0 {
+				t.Errorf("after %s, carol keeps %d of the addresses Acme gave her", how, n)
+			}
+			// Her own address and sign-in stay.
+			carol = alice.as("", "")
+			if status, res := carol.login("carol", "correct horse"); status != 200 {
+				t.Fatalf("login: %v", res)
+			}
+			if status, _ := carol.login("carol@acme.test", "correct horse"); status == 200 {
+				t.Error("carol still signs in with Acme's address")
+			}
+			// The detached ones keep their keys, after her own address.
+			list := carol.ok("GET", "/core/v4/addresses", nil)["Addresses"].([]any)
+			if len(list) != 3 || list[0].(J)["Email"] != "carol@example.test" {
+				t.Fatalf("carol's addresses after %s: %d", how, len(list))
+			}
+			for _, a := range list[1:] {
+				if e := a.(J)["Email"].(string); !strings.HasPrefix(e, "left:") {
+					t.Errorf("carol's address after %s: %s", how, e)
+				}
+			}
+			// Acme can give the address to someone else.
+			m := alice.ok("POST", "/core/v4/members", J{"Name": "Successor", "Private": 0, "MaxSpace": 1 << 10, "Auth": verifierFor(t, alice, "pw pw pw pw")})["Member"].(J)
+			alice.ok("POST", "/core/v4/members/"+m["ID"].(string)+"/addresses", J{"Local": "carol", "Domain": "acme.test"})
+		})
+	}
+}
