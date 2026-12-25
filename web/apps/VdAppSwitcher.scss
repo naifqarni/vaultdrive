@@ -137,14 +137,14 @@
 		background: transparent;
 	}
 
-	// The tabs sit on one hairline, the current one marked in the accent.
+	// The tabs sit on the ink rule, the current one marked in the signal blue.
 	.drawer-app-header {
 		padding-inline: 0;
 	}
 
 	.drawer-contact-tabs {
 		inline-size: 100%;
-		border-block-end: var(--hair-w, 1px) solid var(--line, var(--border-weak));
+		border-block-end: var(--hair-w, 1px) solid var(--rule, var(--border-norm));
 
 		.tabs-list-item {
 			border-block-end: 0;
@@ -166,29 +166,17 @@
 		}
 	}
 
-	// Rows as Drive's (calm Teal): no lines, a rounded hover fill, round avatars; the search a
-	// filled pill.
+	// Rows: hairlines and the density's height, the hover a paper tint.
 	.contacts-widget {
 		.item-container,
 		.item-container-row {
-			border-block-end: 0;
-			border-radius: 10px;
+			border-radius: 0;
+			border-block-end: var(--hair-w, 1px) solid var(--line, var(--border-weak));
 		}
 
 		.item-container:hover,
 		.item-container-row:hover {
-			background: var(--sunken, var(--background-weak));
-		}
-
-		.item-icon,
-		.item-icon-compact {
-			border-radius: 50%;
-		}
-
-		.input {
-			border-color: transparent;
-			border-radius: 20px;
-			background: var(--sunken, var(--background-weak));
+			background: var(--panel, var(--background-weak));
 		}
 	}
 
