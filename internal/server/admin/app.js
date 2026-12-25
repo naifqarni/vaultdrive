@@ -684,6 +684,7 @@ function go(hash) {
 }
 
 function setPage(id, title, crumbs, actions) {
+  if (this && this.dataset && this.dataset.seq !== String(routeSeq)) return; // a page opened since
   $("nav").replaceChildren(...pages.flatMap(([p, label, group]) => [
     group ? el("div", { class: "nav-group" }, t(group)) : null,
     el("a", { href: "#/" + p, class: p === id ? "on" : "", "aria-current": p === id ? "page" : null },
@@ -695,11 +696,17 @@ function setPage(id, title, crumbs, actions) {
   document.title = title + " · " + t("Operator console");
 }
 
+let routeSeq = 0;
+
 async function route() {
   if ($("app").hidden) return;
   showError("");
   const parts = location.hash.replace(/^#\/?/, "").split("/");
-  const page = $("page");
+  // Each visit renders into a page element of its own, put in place at once. A page still
+  // loading when another is opened then finishes into its own, detached element, and its title
+  // and sidebar are skipped (setPage), so it can no longer overwrite the page opened after it.
+  const page = el("div", { id: "page", "data-seq": String(++routeSeq) });
+  $("page").replaceWith(page);
   await run(async () => {
     state.overview = await api("GET", "api/overview");
     switch (parts[0]) {
@@ -724,7 +731,7 @@ const newOrgButton = () => el("button", { class: "primary", onclick: openCreateO
 
 async function overviewPage(page) {
   const o = state.overview;
-  setPage("overview", t("Overview"), null, [newOrgButton()]);
+  setPage.call(page, "overview", t("Overview"), null, [newOrgButton()]);
   const tile = (label, value, note) => el("div", { class: "tile" },
     el("div", { class: "label" }, label), el("div", { class: "value" }, value), note ? el("div", { class: "note" }, note) : null);
   const modes = { open: t("open"), invite: t("invite only"), closed: t("closed") };
@@ -748,7 +755,7 @@ async function overviewPage(page) {
 // ---- Organizations list -------------------------------------------------
 
 async function orgsPage(page) {
-  setPage("orgs", t("Organizations"), null, [newOrgButton()]);
+  setPage.call(page, "orgs", t("Organizations"), null, [newOrgButton()]);
   const search = el("input", { type: "search", placeholder: t("Search by name or ID"), value: state.orgs.q, "aria-label": t("Search by name or ID") });
   const holder = el("div", {});
   search.addEventListener("input", debounce(() => { state.orgs = { offset: 0, q: search.value.trim() }; run(load); }, 250));
@@ -783,12 +790,12 @@ async function orgPage(page, id) {
   const o = res.Organizations.find((x) => x.ID === id);
   const back = el("a", { href: "#/orgs" }, t("Organizations"));
   if (!o) {
-    setPage("orgs", t("Organization not found."), [back]);
+    setPage.call(page, "orgs", t("Organization not found."), [back]);
     fill(page, el("a", { href: "#/orgs" }, t("Back to organizations")));
     return;
   }
   const name = o.Name || t("(unnamed)");
-  setPage("orgs", name, [back, " / ", el("span", {}, name)], [o.DeleteTime ? chip(t("Deleting on {date}", { date: date(o.DeleteTime) }), "bad") : o.Suspended ? chip(t("Suspended"), "bad") : chip(t("Active"), "ok")]);
+  setPage.call(page, "orgs", name, [back, " / ", el("span", {}, name)], [o.DeleteTime ? chip(t("Deleting on {date}", { date: date(o.DeleteTime) }), "bad") : o.Suspended ? chip(t("Suspended"), "bad") : chip(t("Active"), "ok")]);
   const reload = () => orgPage(page, id);
   const tile = (label, value, extra) => el("div", { class: "tile" }, el("div", { class: "label" }, label), el("div", { class: "value" }, value), extra || null);
   const address = el("div", {}), signin = el("div", {}), limits = el("div", {}), danger = el("div", {});
@@ -1196,7 +1203,7 @@ function showDialogError(form, msg) {
 // ---- Users ----------------------------------------------------------------
 
 async function usersPage(page) {
-  setPage("users", t("Users"));
+  setPage.call(page, "users", t("Users"));
   const search = el("input", { type: "search", placeholder: t("Search by name or email"), value: state.users.q, "aria-label": t("Search by name or email") });
   const holder = el("div", {});
   search.addEventListener("input", debounce(() => { state.users = { offset: 0, q: search.value.trim() }; run(load); }, 250));
@@ -1278,7 +1285,7 @@ function auditTable(events) {
 }
 
 async function auditPage(page) {
-  setPage("audit", t("Audit log"));
+  setPage.call(page, "audit", t("Audit log"));
   const search = el("input", { type: "search", placeholder: t("Search by user, organization ID or action"), value: state.audit.q, "aria-label": t("Search by user, organization ID or action") });
   const holder = el("div", {});
   search.addEventListener("input", debounce(() => { state.audit = { offset: 0, q: search.value.trim() }; run(load); }, 250));
@@ -1297,7 +1304,7 @@ async function auditPage(page) {
 // sent this week, never the text. A failed message can be sent again.
 const mailTag = { waiting: ["Waiting", ""], sent: ["Sent", "ok"], failed: ["Failed", "bad"] };
 async function mailPage(page) {
-  setPage("mail", t("Email"));
+  setPage.call(page, "mail", t("Email"));
   const search = el("input", { type: "search", placeholder: t("Search by recipient"), value: state.mail.q, "aria-label": t("Search by recipient") });
   const filter = el("select", { "aria-label": t("All messages") },
     ...[["", "All messages"], ["failed", "Failed"], ["waiting", "Waiting"], ["sent", "Sent"]].map(([v, l]) => {
@@ -1347,7 +1354,7 @@ async function mailPage(page) {
 // ---- Sign-up --------------------------------------------------------------
 
 async function signupPage(page) {
-  setPage("signup", t("Sign-up"));
+  setPage.call(page, "signup", t("Sign-up"));
   const res = await api("GET", "api/signup");
   const mode = (value, title, text) => {
     const r = el("input", { type: "radio", name: "mode", value });
@@ -1390,7 +1397,7 @@ function showOnce(box, title, secret, note) {
 // ({ box: "code" | "token", title, secret, note }). Shown in the boxes of the new page: the
 // ones of the page before are no longer on screen.
 async function operatorsPage(page, shown) {
-  setPage("operators", t("Operators"));
+  setPage.call(page, "operators", t("Operators"));
   const me = await api("GET", "api/me");
   const res = await api("GET", "api/operators");
   const codeBox = el("div", {}), tokenBox = el("div", {});
@@ -1464,7 +1471,7 @@ async function operatorsPage(page, shown) {
 // ---- Operator log --------------------------------------------------------
 
 async function oplogPage(page) {
-  setPage("oplog", t("Operator log"));
+  setPage.call(page, "oplog", t("Operator log"));
   const search = el("input", { type: "search", placeholder: t("Search by operator, action or ID"), value: state.oplog.q, "aria-label": t("Search by operator, action or ID") });
   const check = el("div", {}), holder = el("div", {});
   search.addEventListener("input", debounce(() => { state.oplog = { offset: 0, q: search.value.trim() }; run(load); }, 250));
