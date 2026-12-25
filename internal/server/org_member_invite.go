@@ -5,7 +5,6 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"net/http"
 	"strings"
 	"time"
@@ -187,24 +186,9 @@ func (s *Server) mailJoinLink(c *ctx, orgID, invitee, token string) {
 	var orgName string
 	c.db().QueryRow(`SELECT name FROM organizations WHERE id=?`, orgID).Scan(&orgName)
 	inviter := primaryEmail(c.db(), c.userID)
-	brand := s.brand()
-	org := strings.TrimSpace(strings.NewReplacer("\r", " ", "\n", " ").Replace(orgName))
-	if org == "" {
-		org = "an organization"
-	} else {
-		org = fmt.Sprintf("%q", org)
-	}
-	s.queueMail(mailOrgInvite, invitee, fmt.Sprintf("You are invited to join %s on %s", org, brand), fmt.Sprintf(
-		`%s invited you to join %s on %s.
-
-Choose your password here to activate your account:
-
-%s/join#token=%s
-
-The link works for 7 days. Your account is %s, and you sign in with this email address.
-
-If you did not expect this invitation, you can ignore this email.
-`, inviter, org, brand, appURLFrom(s.orgSiteURLOrServerFor(c, orgID), "account"), token, invitee))
+	link := appURLFrom(s.orgSiteURLOrServerFor(c, orgID), "account") + "/join#token=" + token
+	subject, body := orgJoinMail(s.mailLang(c.db(), invitee, c.userID), s.brand(), inviter, strings.TrimSpace(orgName), link, invitee)
+	s.queueMail(mailOrgInvite, invitee, subject, body)
 }
 
 // resendJoinLink emails a new link to an invited user who has not joined.

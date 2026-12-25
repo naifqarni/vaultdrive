@@ -7,7 +7,6 @@ import (
 	"encoding/base32"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"net/http"
 	"net/mail"
 	"strconv"
@@ -216,23 +215,9 @@ func (a *adminAPI) createOrgInvited(r *http.Request, name, email, display, domai
 // mailAdminJoinLink emails a new organization's first administrator the
 // link that lets them choose their password.
 func (a *adminAPI) mailAdminJoinLink(ctx context.Context, orgID, orgName, email, token string) {
-	brand := a.s.brand()
-	org := fmt.Sprintf("%q", strings.TrimSpace(strings.NewReplacer("\r", " ", "\n", " ").Replace(orgName)))
-	a.s.queueMail(mailOrgInvite, email, fmt.Sprintf("Set up %s on %s", org, brand), fmt.Sprintf(
-		`An organization, %s, was created for you on %s, and you are its administrator.
-
-Choose your password here to activate your account:
-
-%s/join#token=%s
-
-The link works for 7 days. Your account is %s, and you sign in with this email address.
-
-After that, open Settings, Multi-user support, and enable it: it makes your organization's encryption key in your browser. Then you can add your users.
-
-If your organization signs in through its own company sign-in, use it from then on. The password you choose here stays as your backup password, which unlocks your keys on a new browser.
-
-If you did not expect this, you can ignore this email.
-`, org, brand, appURLFrom(a.s.orgSiteURLOrServer(ctx, orgID), "account"), token, email))
+	link := appURLFrom(a.s.orgSiteURLOrServer(ctx, orgID), "account") + "/join#token=" + token
+	subject, body := orgAdminJoinMail(a.s.mailLang(a.s.st.DB, email, ""), a.s.brand(), orgName, link, email)
+	a.s.queueMail(mailOrgInvite, email, subject, body)
 }
 
 // resendOrgInvite emails a new link to an organization's first
