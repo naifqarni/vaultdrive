@@ -139,6 +139,10 @@ type Config struct {
 	// AnonRateLimit is how many requests without a session one client
 	// address may send per minute. Zero means 120; negative turns it off.
 	AnonRateLimit int
+	// SharedAddresses are addresses that many people share (an office's
+	// NAT, a VPN's exit): each has its people's allowances of requests
+	// without a session and of failed sign-ins, together (limit_client.go).
+	SharedAddresses []SharedAddress
 	// SessionMaxAge is how long a session can be kept alive by refreshing
 	// it. Zero means 180 days.
 	SessionMaxAge time.Duration

@@ -254,55 +254,47 @@ const MIGRATION_CSS = `
 .vdm-page{padding:1.5rem;max-width:54rem}
 .vdm-head{display:flex;align-items:flex-start;gap:1rem;flex-wrap:wrap}
 .vdm-head>.flex-1{flex:1 1 16rem}
-.vdm-head h1{font-size:1.2rem;font-weight:600;margin:0}
+.vdm-head h1{font:600 var(--t-title,18px/26px) var(--font-sans,inherit);margin:0}
 .vdm-head p{margin:.1rem 0 0;color:var(--text-weak);font-variant-numeric:tabular-nums}
-.vdm-track{height:.375rem;border-radius:1rem;background:var(--border-weak);overflow:hidden;margin:1.1rem 0 .4rem}
-.vdm-track i{display:block;height:100%;border-radius:1rem;background:var(--primary);transition:width .4s ease}
-.vdm-note{display:flex;align-items:center;gap:.4rem;color:var(--text-weak);font-size:.8125rem}
-.vdm-table{margin-top:1.4rem;list-style:none;padding:0}
-.vdm-row{display:grid;grid-template-columns:2.25rem minmax(0,1fr) 11rem 5.5rem;gap:.75rem;align-items:center;padding:.6rem .25rem;border-bottom:1px solid var(--border-weak);font-size:.875rem}
-.vdm-row.vdm-th{font-size:.8rem;color:var(--text-weak);padding-block:.4rem}
-.vdm-ext{width:2rem;height:2rem;border-radius:.4rem;display:grid;place-items:center;font-size:.55rem;font-weight:700;overflow:hidden}
-.vdm-name{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.vdm-name small{display:block;color:var(--text-weak);font-size:.78rem;overflow:hidden;text-overflow:ellipsis}
-.vdm-st{font-size:.8125rem;color:var(--text-weak);display:flex;align-items:center;gap:.35rem}
-.vdm-st-enc{color:var(--primary)}.vdm-st-ok{color:var(--signal-success)}
-.vdm-mini{height:.2rem;border-radius:1rem;background:var(--border-weak);margin-top:.3rem;overflow:hidden}.vdm-mini i{display:block;height:100%;background:var(--primary);transition:width .4s ease}
-.vdm-size{text-align:end;color:var(--text-weak);font-size:.8125rem;font-variant-numeric:tabular-nums}
-.vdm-more{color:var(--text-weak);font-size:.8125rem;padding:.6rem .25rem}
-.vdm-sum{display:flex;flex-wrap:wrap;gap:.75rem 2.5rem;margin:1.1rem 0 .25rem}
-.vdm-sum b{display:block;font-size:1.15rem;font-weight:600;font-variant-numeric:tabular-nums}.vdm-sum span{color:var(--text-weak);font-size:.8125rem}
+.vdm-track{height:4px;border-radius:2px;background:var(--sunken,var(--border-weak));overflow:hidden;margin:1.1rem 0 .5rem}
+.vdm-track i{display:block;height:100%;border-radius:2px;background:var(--ink,var(--text-norm));transition:width var(--d-signature,.28s) var(--ease,ease)}
+.vdm-note{display:flex;align-items:center;gap:.4rem;color:var(--text-weak);font:400 var(--t-meta,13px/18px) var(--font-sans,inherit)}
+.vdm-table{margin-top:1.4rem;list-style:none;padding:0;border-top:1px solid var(--rule,var(--border-norm))}
+.vdm-row{display:grid;grid-template-columns:2.25rem minmax(0,1fr) 11rem 5.5rem;gap:.75rem;align-items:center;min-height:var(--row-h,44px);padding:.4rem .25rem;border-bottom:1px solid var(--line,var(--border-weak));font:400 var(--t-body,14px/20px) var(--font-sans,inherit)}
+.vdm-row.vdm-th{font:500 var(--t-label,12px/16px) var(--font-sans,inherit);color:var(--text-weak);min-height:0;padding-block:.5rem}
+.vdm-ext{width:26px;height:28px;display:grid;place-items:end center;padding-bottom:5px;border:1.1px solid var(--fam-other-stroke);border-radius:2px;background:var(--fam-other-soft);clip-path:polygon(0 0,62% 0,100% 23%,100% 100%,0 100%);font:500 7px/1 var(--font-mono,monospace);color:var(--fam-other-ink);overflow:hidden}
+img.vdm-ext{padding:0;border-radius:var(--r-control,4px);clip-path:none;border:0}
+.vdm-f-doc{background:var(--fam-doc-soft);border-color:var(--fam-doc-stroke);color:var(--fam-doc-ink)}
+.vdm-f-sheet{background:var(--fam-sheet-soft);border-color:var(--fam-sheet-stroke);color:var(--fam-sheet-ink)}
+.vdm-f-slide{background:var(--fam-slide-soft);border-color:var(--fam-slide-stroke);color:var(--fam-slide-ink)}
+.vdm-f-pdf{background:var(--fam-pdf-soft);border-color:var(--fam-pdf-stroke);color:var(--fam-pdf-ink)}
+.vdm-f-image{background:var(--fam-image-soft);border-color:var(--fam-image-stroke);color:var(--fam-image-ink)}
+.vdm-name{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-weight:500}.vdm-name small{display:block;color:var(--text-weak);font:400 var(--t-meta,13px/18px) var(--font-sans,inherit);overflow:hidden;text-overflow:ellipsis}
+.vdm-st{font:400 var(--t-meta,13px/18px) var(--font-sans,inherit);color:var(--text-weak);display:flex;align-items:center;gap:.35rem}
+.vdm-st-enc{color:var(--text-weak)}.vdm-st-ok{color:var(--text-weak)}.vdm-st-ok b{color:var(--seal,var(--signal-success));font-weight:500}
+.vdm-mini{height:2px;border-radius:1px;background:var(--sunken,var(--border-weak));margin-top:.3rem;overflow:hidden}.vdm-mini i{display:block;height:100%;background:var(--ink,var(--text-norm));transition:width var(--d-base,.18s) var(--ease,ease)}
+.vdm-size{text-align:end;color:var(--text-weak);font:400 var(--t-meta,13px/18px) var(--font-sans,inherit);font-variant-numeric:tabular-nums}
+.vdm-more{color:var(--text-weak);font:400 var(--t-meta,13px/18px) var(--font-sans,inherit);padding:.6rem .25rem}
+.vdm-sum{display:grid;grid-template-columns:max-content 1fr;gap:.5rem 2rem;margin:1.1rem 0 .75rem;padding:.9rem 0;border-block:1px solid var(--line,var(--border-weak));max-width:28rem}
+.vdm-sum>div{display:contents}
+.vdm-sum b{order:2;font:500 var(--t-body,14px/20px) var(--font-sans,inherit);font-variant-numeric:tabular-nums}.vdm-sum span{order:1;color:var(--text-weak);font:400 var(--t-meta,13px/18px) var(--font-sans,inherit)}
 .vdm-spacer{flex:1}
+.vdm-h{font:600 var(--t-title,18px/26px) var(--font-sans,inherit);margin:0 0 .5rem}
 @media (max-width:40rem){
  .vdm-page{padding:1rem}
  .vdm-row{grid-template-columns:2rem minmax(0,1fr) 7.5rem}.vdm-size{display:none}
 }
+@media (prefers-reduced-motion:reduce){.vdm-track i,.vdm-mini i{transition:none}}
 `;
 
 const MigrationStyle = () => <style>{MIGRATION_CSS}</style>;
 
-const svgProps = (size: number) => ({
-    width: size,
-    height: size,
-    viewBox: '0 0 24 24',
-    fill: 'none',
-    stroke: 'currentColor',
-    strokeWidth: 1.8,
-    strokeLinecap: 'round' as const,
-    strokeLinejoin: 'round' as const,
-    'aria-hidden': true,
-});
-const LockMark = ({ size = 14 }: { size?: number }) => (
-    <svg {...svgProps(size)}>
-        <rect x="5" y="10.5" width="14" height="10" rx="2.5" />
-        <path d="M8.5 10.5V8a3.5 3.5 0 0 1 7 0v2.5" />
-    </svg>
-);
-const EXT_COLORS: Record<string, string> = {
-    pdf: '#dc2626', doc: '#2563eb', docx: '#2563eb', odt: '#2563eb', txt: '#64748b', md: '#64748b',
-    xls: '#16a34a', xlsx: '#16a34a', ods: '#16a34a', csv: '#16a34a', ppt: '#ea580c', pptx: '#ea580c', odp: '#ea580c',
-    zip: '#d97706', rar: '#d97706', '7z': '#d97706', gz: '#d97706', tar: '#d97706', iso: '#475569', dmg: '#475569',
-    jpg: '#0891b2', jpeg: '#0891b2', png: '#0891b2', gif: '#0891b2', heic: '#0891b2', webp: '#0891b2', svg: '#0891b2',
-    mp4: '#7c3aed', mov: '#7c3aed', mkv: '#7c3aed', avi: '#7c3aed', webm: '#7c3aed', mp3: '#db2777', wav: '#db2777', flac: '#db2777',
+// A file's family (Ledger's file-type colours) by its extension.
+const EXT_FAMILY: Record<string, string> = {
+    pdf: 'pdf', doc: 'doc', docx: 'doc', odt: 'doc', txt: 'doc', md: 'doc', rtf: 'doc',
+    xls: 'sheet', xlsx: 'sheet', ods: 'sheet', csv: 'sheet', ppt: 'slide', pptx: 'slide', odp: 'slide', key: 'slide',
+    jpg: 'image', jpeg: 'image', png: 'image', gif: 'image', heic: 'image', webp: 'image', svg: 'image',
+    mp4: 'image', mov: 'image', mkv: 'image', avi: 'image', webm: 'image',
 };
 // A file's type, or its thumbnail when one was made on the way.
 const FileBadge = ({ name, thumb }: { name: string; thumb?: string }) => {
@@ -311,10 +303,10 @@ const FileBadge = ({ name, thumb }: { name: string; thumb?: string }) => {
     }
     const dot = name.lastIndexOf('.');
     const ext = dot > 0 ? name.slice(dot + 1).toLowerCase() : '';
-    const color = EXT_COLORS[ext] || '#64748b';
+    const family = EXT_FAMILY[ext] || 'other';
     return (
-        <span className="vdm-ext" style={{ background: `${color}1f`, color }} aria-hidden>
-            {(ext || '•').slice(0, 4).toUpperCase()}
+        <span className={`vdm-ext vdm-f-${family}`} aria-hidden>
+            {ext.slice(0, 4).toUpperCase()}
         </span>
     );
 };
@@ -438,28 +430,28 @@ export const VdNextcloudMigrationPrompt = () => {
                     <>
                         <p className="mt-0">
                             {c('vd:Migration')
-                                .t`Welcome to the new drive. Everything you keep here is locked with keys that only you hold.`}
+                                .t`Welcome to the new drive. Everything you keep here is encrypted on your device before it is uploaded.`}
                         </p>
                         <ul className="unstyled my-4 flex flex-column gap-3">
                             <li className="flex flex-nowrap gap-3">
-                                <IcLock className="shrink-0 mt-0.5 color-primary" />
+                                <IcLock className="shrink-0 mt-0.5 color-weak" />
                                 <span>
                                     {c('vd:Migration')
                                         .t`Files and their names are encrypted on your device before they are stored.`}
                                 </span>
                             </li>
                             <li className="flex flex-nowrap gap-3">
-                                <IcUsers className="shrink-0 mt-0.5 color-primary" />
+                                <IcUsers className="shrink-0 mt-0.5 color-weak" />
                                 <span>
                                     {c('vd:Migration')
-                                        .t`Only you and the people you share with can open them. Not even the administrators can.`}
+                                        .t`Only you and the people you share with can open them. If your organization manages your keys, its owner can sign in to your account and open them too. Each time is recorded in the organization's audit log.`}
                                 </span>
                             </li>
                             <li className="flex flex-nowrap gap-3">
-                                <IcKey className="shrink-0 mt-0.5 color-primary" />
+                                <IcKey className="shrink-0 mt-0.5 color-weak" />
                                 <span>
                                     {c('vd:Migration')
-                                        .t`Your recovery phrase is the only way back in if you forget your password. You'll be asked to save it.`}
+                                        .t`If you forget your password, your recovery phrase gets you back in. You'll be asked to save it.`}
                                 </span>
                             </li>
                         </ul>
@@ -1458,7 +1450,7 @@ const MAX_LINK_LIFETIME = 90 * 24 * 60 * 60 * 1000 - 60 * 60 * 1000;
                                     <p className="text-bold mt-0">{c('vd:Migration').t`First, save your recovery phrase`}</p>
                                     <p>
                                         {c('vd:Migration')
-                                            .t`Your files are encrypted with keys only you hold. If you forget your password, the recovery phrase is the only way to get your files back. Nobody else, not even the administrators, can.`}
+                                            .t`Your files are encrypted on your devices. If you forget your password and have no recovery phrase, they cannot be recovered, unless your organization manages your keys.`}
                                     </p>
                                     <div className="flex gap-2 items-center">
                                         <SettingsLink path="/recovery" className="button button-medium button-solid-norm">
@@ -1495,7 +1487,7 @@ const MAX_LINK_LIFETIME = 90 * 24 * 60 * 60 * 1000 - 60 * 60 * 1000;
 
                     {phase === 'connect' && (
                         <section>
-                            <h2 className="text-lg text-bold">{c('vd:Migration').t`Sign in to your old drive`}</h2>
+                            <h2 className="vdm-h">{c('vd:Migration').t`Sign in to your old drive`}</h2>
                             {server?.ServerURL && !otherServer ? (
                                 <p className="mb-4">
                                     {c('vd:Migration').t`Your old drive's address`}
@@ -1626,7 +1618,7 @@ const MAX_LINK_LIFETIME = 90 * 24 * 60 * 60 * 1000 - 60 * 60 * 1000;
 
                     {phase === 'scan' && (
                         <section data-testid="nextcloud-scanning">
-                            <h2 className="text-lg text-bold">{c('vd:Migration').t`Looking through your old drive`}</h2>
+                            <h2 className="vdm-h">{c('vd:Migration').t`Looking through your old drive`}</h2>
                             <div className="flex items-center gap-2">
                                 <CircleLoader />
                                 <span>
@@ -1640,7 +1632,7 @@ const MAX_LINK_LIFETIME = 90 * 24 * 60 * 60 * 1000 - 60 * 60 * 1000;
 
                     {phase === 'ready' && (
                         <section>
-                            <h2 className="text-lg text-bold">{c('vd:Migration').t`Ready to copy`}</h2>
+                            <h2 className="vdm-h">{c('vd:Migration').t`Ready to copy`}</h2>
                             <p data-testid="nextcloud-found">
                                 {c('vd:Migration')
                                     .t`${folderCount} folders and ${fileCount} files, ${totalSize} in all, signed in as ${ncName}.`}
@@ -1653,7 +1645,7 @@ const MAX_LINK_LIFETIME = 90 * 24 * 60 * 60 * 1000 - 60 * 60 * 1000;
 
                     {phase === 'confirmShares' && (
                         <section className="pt-2" data-testid="nextcloud-shares-plan">
-                            <h1 className="text-2xl text-bold">{c('vd:Migration').t`Share these again?`}</h1>
+                            <h1 className="vdm-h">{c('vd:Migration').t`Share these again?`}</h1>
                             <p className="color-weak">
                                 {c('vd:Migration')
                                     .t`Your files are copied. In your old drive these were shared. Check the list: nothing is shared here until you say so.`}
@@ -1728,7 +1720,6 @@ const MAX_LINK_LIFETIME = 90 * 24 * 60 * 60 * 1000 - 60 * 60 * 1000;
                                 <i style={{ width: `${pct}%` }} />
                             </div>
                             <p className="vdm-note m-0" data-testid="nextcloud-keep-open">
-                                <LockMark size={12} />
                                 {phase === 'paused'
                                     ? c('vd:Migration').t`Files are encrypted on this device. What was already moved is kept: continue at any time.`
                                     : c('vd:Migration').t`Files are encrypted on this device. Keep this tab open until the move is complete.`}
@@ -1753,7 +1744,6 @@ const MAX_LINK_LIFETIME = 90 * 24 * 60 * 60 * 1000 - 60 * 60 * 1000;
                                                 {a.started ? (
                                                     <div>
                                                         <div className="vdm-st vdm-st-enc">
-                                                            <LockMark size={12} />{' '}
                                                             {filePct > 0
                                                                 ? c('vd:Migration').t`Encrypting ${filePct}%`
                                                                 : c('vd:Migration').t`Encrypting`}
@@ -1777,7 +1767,7 @@ const MAX_LINK_LIFETIME = 90 * 24 * 60 * 60 * 1000 - 60 * 60 * 1000;
                                                 <small>{folderOf(r.path)}</small>
                                             </div>
                                             <div className="vdm-st vdm-st-ok">
-                                                ✓ {r.skipped ? c('vd:Migration').t`Already here` : c('vd:Migration').t`Done`}
+                                                <b aria-hidden>✓</b> {r.skipped ? c('vd:Migration').t`Already here` : c('vd:Migration').t`Done`}
                                             </div>
                                             <div className="vdm-size">{humanSize({ bytes: r.size })}</div>
                                         </li>
@@ -1828,7 +1818,6 @@ const MAX_LINK_LIFETIME = 90 * 24 * 60 * 60 * 1000 - 60 * 60 * 1000;
                                     c('vd:Migration').t`${skippedCount} files were already here and were skipped.`}
                             </p>
                             <p className="vdm-note">
-                                <LockMark size={12} />
                                 {c('vd:Migration')
                                     .t`All files were encrypted on this device. The access to your old drive was removed.`}
                             </p>

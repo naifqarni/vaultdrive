@@ -190,7 +190,7 @@ const addMember = async (page: Page, email: string, role: 'Viewer' | 'Editor') =
     await expect(input).toBeVisible({ timeout: 30_000 });
     await input.fill(email);
     await input.press('Enter');
-    const roleButton = dialog.getByRole('button', { name: /^can (view|edit)$/ }).first();
+    const roleButton = dialog.getByRole('button', { name: /^can (view|edit)$/i }).first();
     if (!(await roleButton.textContent())?.includes(role === 'Viewer' ? 'view' : 'edit')) {
         await roleButton.click();
         await page.getByRole('button', { name: new RegExp(`^${role}`) }).click();
@@ -198,7 +198,7 @@ const addMember = async (page: Page, email: string, role: 'Viewer' | 'Editor') =
     await dialog.getByRole('button', { name: 'Share', exact: true }).click();
     const member = dialog.getByTestId('share-members').filter({ hasText: email });
     await expect(member).toBeVisible({ timeout: 60_000 });
-    await expect(member).toContainText(role === 'Viewer' ? 'can view' : 'can edit');
+    await expect(member).toContainText(role === 'Viewer' ? /can view/i : /can edit/i);
     return dialog;
 };
 
@@ -273,7 +273,7 @@ test('administrator adds an editor and a viewer', async () => {
     await closeDialogs(page);
     const dialog = await addMember(page, carol.email, 'Viewer');
     await shot(alice, '02-members');
-    await expect(dialog.getByTestId('share-members').filter({ hasText: bob.email })).toContainText('can edit');
+    await expect(dialog.getByTestId('share-members').filter({ hasText: bob.email })).toContainText(/can edit/i);
     await closeDialogs(page);
     await checkAnswers(test.info(), alice);
 });
@@ -483,7 +483,7 @@ test('removing the viewer ends their access', async () => {
     const dialog = page.getByRole('dialog');
     const member = dialog.getByTestId('share-members').filter({ hasText: carol.email });
     await expect(member).toBeVisible({ timeout: 30_000 });
-    await member.getByRole('button', { name: /can (view|edit)/ }).click();
+    await member.getByRole('button', { name: /can (view|edit)/i }).click();
     await page.getByRole('button', { name: /Remove access/ }).click();
     await expect(member).toHaveCount(0, { timeout: 30_000 });
     await closeDialogs(page);

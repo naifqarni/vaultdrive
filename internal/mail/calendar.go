@@ -28,7 +28,11 @@ import (
 // Envelope is the header part of a message a user sends: who it is from and
 // to, and its subject. Bcc recipients are never named in it.
 type Envelope struct {
-	From    *mail.Address
+	From *mail.Address
+	// ReplyTo, when set, is where replies go: the user, when From is the
+	// server's own address because the user's domain does not let the
+	// server's relay send for it (DMARC).
+	ReplyTo *mail.Address
 	To      []*mail.Address
 	Cc      []*mail.Address
 	Subject string
@@ -145,7 +149,11 @@ func ComposeMIME(env Envelope, entity []byte, now time.Time) ([]byte, error) {
 	if strings.ContainsAny(env.Subject, "\r\n") {
 		return nil, errors.New("mail: line break in subject")
 	}
-	for _, a := range append(append([]*mail.Address{env.From}, env.To...), env.Cc...) {
+	all := append(append([]*mail.Address{env.From}, env.To...), env.Cc...)
+	if env.ReplyTo != nil {
+		all = append(all, env.ReplyTo)
+	}
+	for _, a := range all {
 		if a == nil || strings.ContainsAny(a.Name+a.Address, "\r\n") {
 			return nil, errors.New("mail: line break in an address")
 		}
@@ -174,6 +182,9 @@ func ComposeMIME(env Envelope, entity []byte, now time.Time) ([]byte, error) {
 	var b bytes.Buffer
 	header := func(k, v string) { b.WriteString(k + ": " + v + "\r\n") }
 	header("From", env.From.String())
+	if env.ReplyTo != nil {
+		header("Reply-To", env.ReplyTo.String())
+	}
 	if len(env.To) > 0 {
 		header("To", addressList(env.To))
 	}

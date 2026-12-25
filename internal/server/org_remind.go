@@ -127,7 +127,7 @@ Set it up in your account settings, under "Account and password":
 		"Set up a way to recover your %s account",
 		`An administrator of %s asks you to set up a way to recover your account.
 
-Your files are encrypted with keys only you hold. If you forget your password and have no recovery phrase or recovery file, they cannot be read again, not even by an administrator.
+Your files are encrypted on your own devices before they reach the server. If you forget your password and have no recovery phrase or recovery file, they may be lost for good, unless your organization manages your keys.
 
 Set one up in your account settings, under "Recovery":
 

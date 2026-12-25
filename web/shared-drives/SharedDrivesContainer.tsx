@@ -46,6 +46,7 @@ import {
 import useDriveNavigation from '../legacy/hooks/drive/useNavigate';
 import { useDriveCrypto } from '../legacy/store/_crypto';
 import { ToolbarRow } from '../statelessComponents/ToolbarRow/ToolbarRow';
+import { VdEmptyMark } from '../vaultdrive/VdDriveLook';
 
 type SharedDrive = { VolumeID: string; Name: string; ShareID?: string; LinkID?: string; Holder?: boolean };
 
@@ -706,13 +707,16 @@ const SharedDrivesView = () => {
                     </div>
                 )}
                 {!loading && !drives.length && (
-                    <p className="text-center color-weak py-8" data-testid="shared-drives-empty">
-                        {user.isAdmin
-                            ? c('vd:SharedDrives')
-                                  .t`No shared drives yet. A shared drive belongs to your organization, not to one person. Create one, open it, and share it with the people who need it.`
-                            : c('vd:SharedDrives')
-                                  .t`No shared drives yet. Drives your organization shares with you show up here.`}
-                    </p>
+                    <div className="vd-empty" data-testid="shared-drives-empty">
+                        <VdEmptyMark />
+                        <h3 className="vd-empty-title">{c('vd:SharedDrives').t`No shared drives yet`}</h3>
+                        <p className="vd-empty-text">
+                            {user.isAdmin
+                                ? c('vd:SharedDrives')
+                                      .t`A shared drive belongs to your organization, not to one person. Create one, open it, and share it with the people who need it.`
+                                : c('vd:SharedDrives').t`Drives your organization shares with you show up here.`}
+                        </p>
+                    </div>
                 )}
                 {user.isAdmin && <OrphanedShares />}
             </div>
