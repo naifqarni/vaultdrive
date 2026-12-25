@@ -48,14 +48,15 @@ manual step).
   app to bring back; `PUT drive/volumes/{id}/delete_locked` deletes the
   locked volume and its data. Only the owner, only locked volumes; both are
   in the audit log. This works for volumes made before this release too.
-- Password reset by email, off until the operator sets
-  `VAULTDRIVE_EMAIL_PASSWORD_RESET=true` (needs mail). A person turns on
+- Password reset by email, on wherever mail is set up (turn it off with
+  `VAULTDRIVE_EMAIL_PASSWORD_RESET=false`). A person turns on
   "Allow recovery by email" (with their password and second factor), then
   "Forgot password" sends an 8-digit code to their verified recovery email
   (15 minutes, 5 tries, void once the address or password changes). The reset
   gives the account back but not the old files: the old keys are kept,
-  locked, and Drive starts a new volume. Unlocking them comes in a later
-  release, so the recovery phrase stays the better way back. Unlike Proton,
+  locked, and Drive starts a new volume; the old password, a recovery file
+  or a device backup unlocks them later, and the recovery phrase keeps them
+  from the start. Unlike Proton,
   the second factor stays on. Every other session is signed out and the
   recovery email is told. Accounts that sign in through single sign-on, that
   an organization manages, or that administer an organization can't use it.
