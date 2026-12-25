@@ -2,6 +2,7 @@ package server_test
 
 import (
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/naifqarni/vaultdrive/internal/server"
@@ -32,6 +33,56 @@ func TestTwoFactorGuessesLimitedPerAccount(t *testing.T) {
 	// Even the right code is refused until the window ends.
 	l.refused("POST", "/auth/v4/2fa", J{"TwoFactorCode": totpAt(t, secret, step+1)}, 422, 2028)
 	l.refused("GET", "/core/v4/users", nil, 403, 9101)
+}
+
+// The limits hold for guesses sent in parallel too: each is counted
+// before it is checked, so at most five per session, and ten per account,
+// are ever checked.
+func TestTwoFactorGuessesLimitedInParallel(t *testing.T) {
+	c, _ := newAlice(t)
+	enableTOTP(t, c, totpStep())
+	var mu sync.Mutex
+	checked := 0
+	guess := func(l *client, n int) {
+		var wg sync.WaitGroup
+		for i := 0; i < n; i++ {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				if _, res := l.call("POST", "/auth/v4/2fa", J{"TwoFactorCode": "000000"}); res["Code"] == float64(8002) {
+					mu.Lock()
+					checked++
+					mu.Unlock()
+				}
+			}()
+		}
+		wg.Wait()
+	}
+	l := c.as("", "")
+	if status, res := l.login("alice", "correct horse"); status != 200 || !hasScope(res, "twofactor") {
+		t.Fatalf("login: %d %v", status, res)
+	}
+	guess(l, 40)
+	if checked > 5 {
+		t.Fatalf("%d parallel guesses checked in one session, want at most 5", checked)
+	}
+	var sessions []*client
+	for i := 0; i < 4; i++ {
+		l := c.as("", "")
+		if status, res := l.login("alice", "correct horse"); status != 200 {
+			t.Fatalf("login: %d %v", status, res)
+		}
+		sessions = append(sessions, l)
+	}
+	var wg sync.WaitGroup
+	for _, l := range sessions {
+		wg.Add(1)
+		go func() { defer wg.Done(); guess(l, 20) }()
+	}
+	wg.Wait()
+	if checked > 10 {
+		t.Fatalf("%d parallel guesses checked on the account, want at most 10", checked)
+	}
 }
 
 // A fork carries its parent session: once the parent is signed out, or

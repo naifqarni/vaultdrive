@@ -134,6 +134,41 @@ func (s *Server) failed(key string) {
 	fc.n++
 }
 
+// reserve counts an attempt as failed before it is checked, unless key has
+// used up its limit already: it reports false then, and counts nothing.
+// Checking and counting are one step, so parallel attempts cannot all pass
+// the check before any of them is counted; an attempt that could not be
+// checked gives its reservation back (unreserve), and a correct one clears
+// the key (succeeded).
+func (s *Server) reserve(key string, limit int) bool {
+	t := s.fails
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	now := time.Now()
+	fc := t.m[key]
+	if fc == nil || now.Sub(fc.since) > loginFailWindow {
+		t.prune(now)
+		fc = &failCount{since: now}
+		t.m[key] = fc
+		t.q = append(t.q, failRef{key, fc})
+	}
+	if fc.n >= limit {
+		return false
+	}
+	fc.n++
+	return true
+}
+
+// unreserve takes back a reservation of an attempt that was not checked.
+func (s *Server) unreserve(key string) {
+	t := s.fails
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if fc := t.m[key]; fc != nil && fc.n > 0 {
+		fc.n--
+	}
+}
+
 // succeeded clears the failed attempts of a key.
 func (s *Server) succeeded(key string) {
 	s.fails.mu.Lock()

@@ -226,16 +226,37 @@ func (s *Server) verifySecondFactor(c *ctx, userID, code string, fido *fido2Asse
 		}
 		return false, nil
 	}
+	// Each attempt is counted, against the session and the account, before
+	// it is checked, and refused if either has no attempts left: parallel
+	// guesses cannot all pass the limits before any of them is counted.
+	tooMany := errf(http.StatusUnprocessableEntity, codeTooManyAttempts, "Too many failed attempts. Please try again later")
 	s.mu.Lock()
 	fc := s.twoFAFails[c.uid]
 	if fc != nil && time.Since(fc.since) > loginFailWindow {
-		delete(s.twoFAFails, c.uid)
 		fc = nil
 	}
+	if fc != nil && fc.n >= maxTwoFactorFails {
+		s.mu.Unlock()
+		return false, tooMany
+	}
+	if fc == nil {
+		fc = &failCount{since: time.Now()}
+		s.twoFAFails[c.uid] = fc
+	}
+	fc.n++
+	n := fc.n
 	s.mu.Unlock()
+	unreserveSession := func() {
+		s.mu.Lock()
+		if cur := s.twoFAFails[c.uid]; cur == fc && cur.n > 0 {
+			cur.n--
+		}
+		s.mu.Unlock()
+	}
 	accountKey := "2fa-user:" + userID
-	if (fc != nil && fc.n >= maxTwoFactorFails) || s.blocked(accountKey, maxTwoFactorAccountFails) {
-		return false, errf(http.StatusUnprocessableEntity, codeTooManyAttempts, "Too many failed attempts. Please try again later")
+	if !s.reserve(accountKey, maxTwoFactorAccountFails) {
+		unreserveSession()
+		return false, tooMany
 	}
 	ok := false
 	switch {
@@ -245,19 +266,14 @@ func (s *Server) verifySecondFactor(c *ctx, userID, code string, fido *fido2Asse
 		ok, err = s.checkTOTPOrRecoveryCode(userID, code)
 	}
 	if err != nil {
+		unreserveSession()
+		s.unreserve(accountKey)
 		return false, err
 	}
 	if !ok {
-		s.mu.Lock()
-		if s.twoFAFails[c.uid] == nil {
-			s.twoFAFails[c.uid] = &failCount{since: time.Now()}
-		}
-		s.twoFAFails[c.uid].n++
-		n := s.twoFAFails[c.uid].n
-		s.mu.Unlock()
-		s.failed(accountKey)
-		// A sign-in that keeps failing its second factor is ended, so a
-		// guessed password does not allow unlimited code guesses.
+		// Counted already. A sign-in that keeps failing its second factor
+		// is ended, so a guessed password does not allow unlimited code
+		// guesses.
 		if n >= maxTwoFactorFails && s.sessionLimit(c.uid) == limitTwoFactor {
 			s.m.sessionsEnded.With("twofactor").Inc()
 			if err := s.endSession(c, c.uid, false); err != nil {
