@@ -35,6 +35,7 @@ var orgEventNames = map[string]struct {
 	"account.password_upgrade":        {"Account password change", 20},
 	"account.keys_change":             {"Key password change", 21},
 	"account.recovery_reset":          {"Password reset with recovery phrase", 24},
+	"account.password_reset_email":    {"Password reset by email", 24},
 	"account.recovery_phrase_set":     {"Recovery phrase change", 23},
 	"account.recovery_phrase_disable": {"Recovery phrase disabled", 36},
 	"account.2fa_totp_enable":         {"Authenticator app enabled", 32},
