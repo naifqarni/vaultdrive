@@ -322,6 +322,9 @@ func TestCalendarAlarms(t *testing.T) {
 
 	alice.refused("GET", alarmQuery(cal, end, start, 100, ""), nil, 422, 2001)
 	alice.refused("GET", alarmQuery(cal, start, end, 0, ""), nil, 422, 2001)
+	// A window of years would expand every series over it: refused.
+	alice.refused("GET", alarmQuery(cal, start, start+500*86400, 100, ""), nil, 422, 2001)
+	alice.refused("GET", alarmQuery(cal, 0, 1<<40, 100, ""), nil, 422, 2001)
 	bob := alice.as("", "")
 	if _, err := account.Create(st, account.Params{Name: "bob", Email: "bob@example.test", Password: []byte("password bob"), MaxSpace: 64 << 20}); err != nil {
 		t.Fatal(err)

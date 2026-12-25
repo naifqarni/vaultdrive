@@ -327,6 +327,11 @@ func (s *Server) calendarAlarms(c *ctx) (J, error) {
 	if err != nil {
 		return nil, err
 	}
+	// The alarm watcher asks for the next few days; a window of years
+	// would expand every series of the calendar over all of it.
+	if end-start > busyMaxWindow {
+		return nil, errBadTimeRange
+	}
 	pageSize, err := busyQueryInt(v, "PageSize", alarmPageSize, 1, alarmPageSize)
 	if err != nil {
 		return nil, err
