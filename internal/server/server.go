@@ -17,6 +17,7 @@ import (
 	"net/url"
 	"path/filepath"
 	"runtime/debug"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -764,10 +765,13 @@ func (c *ctx) serverBaseURL() string {
 // the client's: an allowed name with a port of the client's choosing
 // (account.example.com:1) would otherwise go into mailed links.
 //
-// localhost and *.localhost keep their port: those names are the reader's
-// own computer (RFC 6761), so the port sends nobody to another host, and a
-// server run behind a local proxy on another port (the browser test rig,
-// a developer's machine) needs it in the block and link URLs it hands out.
+// Loopback hosts (localhost, *.localhost, 127.0.0.0/8, ::1) keep their
+// port: they name the reader's own computer (RFC 6761), so the port sends
+// nobody to another host, and a server run behind a local proxy on another
+// port (the browser test rig at 127.0.0.1:4173, a developer's machine)
+// needs it in the block and link URLs it hands out. The port must be a
+// plain number. A deployment reached through a public name sets
+// -public-url, which serverBaseURL uses before any Host header.
 func (s *Server) linkHost(r *http.Request) string {
 	name := hostName(r.Host)
 	if strings.Contains(name, ":") && !strings.HasPrefix(name, "[") {
@@ -777,7 +781,10 @@ func (s *Server) linkHost(r *http.Request) string {
 	if err != nil || port == "" {
 		return name
 	}
-	ok := name == "localhost" || strings.HasSuffix(name, ".localhost")
+	if n, err := strconv.Atoi(port); err != nil || n < 1 || n > 65535 || strconv.Itoa(n) != port {
+		return name
+	}
+	ok := isLoopbackName(name)
 	if a, isAddr := r.Context().Value(http.LocalAddrContextKey).(net.Addr); isAddr && a != nil {
 		if _, p, err := net.SplitHostPort(a.String()); err == nil && p == port {
 			ok = true
@@ -1002,4 +1009,14 @@ func requestLocks(c *ctx) []string {
 		keys = append(keys, "volume:"+v)
 	}
 	return keys
+}
+
+// isLoopbackName reports whether a link host name (as linkHost holds it,
+// IPv6 in brackets) is the reader's own computer.
+func isLoopbackName(name string) bool {
+	if name == "localhost" || strings.HasSuffix(name, ".localhost") {
+		return true
+	}
+	a, err := netip.ParseAddr(strings.Trim(name, "[]"))
+	return err == nil && a.Unmap().IsLoopback()
 }
