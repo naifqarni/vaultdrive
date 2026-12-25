@@ -48,3 +48,33 @@ func TestReportSummary(t *testing.T) {
 		t.Fatalf("markdown:\n%s", m)
 	}
 }
+
+func TestServiceLevels(t *testing.T) {
+	if _, err := parseSLOs("get user"); err == nil {
+		t.Fatal("an SLO without a limit was accepted")
+	}
+	if _, err := parseSLOs("x=fast"); err == nil {
+		t.Fatal("a bad duration was accepted")
+	}
+	slos, err := parseSLOs("default")
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := &report{lat: map[string][]time.Duration{}, errs: map[string]int{}, firstErr: map[string]string{}}
+	for i := 1; i <= 100; i++ {
+		r.add("poll core events", time.Duration(i)*4*time.Millisecond, nil)   // p95 380 ms: over 300 ms
+		r.add("sign in (web apps)", time.Duration(i)*5*time.Millisecond, nil) // p95 475 ms: under 1 s
+		r.add("upload 1-50 MiB file", time.Duration(i)*time.Second, nil)      // exempt
+		r.add("list folder", time.Duration(i)*time.Millisecond, nil)          // p95 95 ms
+	}
+	for i := range 5 {
+		r.add("calendar week view", time.Duration(i+1)*time.Second, nil) // too few to judge
+	}
+	bad := r.missedSLOs(slos)
+	if len(bad) != 1 || !strings.HasPrefix(bad[0], "poll core events p95 380ms > 300ms") {
+		t.Fatalf("missed = %v", bad)
+	}
+	if bad := r.missedSLOs(nil); len(bad) != 0 {
+		t.Fatalf("no SLOs, missed = %v", bad)
+	}
+}

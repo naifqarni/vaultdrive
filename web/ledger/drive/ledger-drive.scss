@@ -510,3 +510,78 @@
 		display: none; // the phone's bottom tabs sit there
 	}
 }
+
+// Uploads into this folder, under the list while they run.
+.vd-upload-rows {
+	flex: none;
+	border-block-start: var(--hair-w, 1px) solid var(--line);
+	background: var(--panel);
+}
+
+.vd-upload-row {
+	display: grid;
+	/* Name and progress sit at the start of the row, so the transfer panel
+	   (bottom end corner) does not cover them. */
+	grid-template-columns: 28px minmax(0, 16rem) 8rem 3rem auto 1fr;
+	align-items: center;
+	gap: var(--s-3, 12px);
+	min-block-size: var(--row-h, 44px);
+	padding-inline: var(--gutter, 32px) var(--s-4, 16px);
+	font: var(--t-body, 14px/20px) var(--font-sans, inherit);
+
+	.vd-upload-icon {
+		inline-size: 24px;
+		block-size: 24px;
+	}
+
+	.vd-upload-text {
+		display: flex;
+		flex-direction: column;
+		min-inline-size: 0;
+		padding-block: var(--s-2, 8px);
+	}
+
+	.vd-upload-name {
+		font-weight: 500;
+	}
+
+	.vd-upload-what {
+		color: var(--text-weak);
+		font: var(--t-meta, 13px/18px) var(--font-sans, inherit);
+	}
+
+	.vd-upload-bar {
+		inline-size: 100%;
+		block-size: 4px;
+		appearance: none;
+		border: 0;
+		border-radius: var(--r-round, 999px);
+		background: var(--line);
+		color: var(--ink);
+
+		&::-webkit-progress-bar {
+			border-radius: var(--r-round, 999px);
+			background: var(--line);
+		}
+
+		&::-webkit-progress-value {
+			border-radius: var(--r-round, 999px);
+			background: var(--ink);
+		}
+
+		&::-moz-progress-bar {
+			border-radius: var(--r-round, 999px);
+			background: var(--ink);
+		}
+	}
+
+	.vd-upload-pct {
+		text-align: end;
+		font-variant-numeric: tabular-nums;
+	}
+
+	@media (max-width: 900px) {
+		grid-template-columns: 28px minmax(6rem, 1fr) 4rem 3rem auto;
+		padding-inline: var(--s-4, 16px);
+	}
+}
