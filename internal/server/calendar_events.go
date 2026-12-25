@@ -888,6 +888,7 @@ func (s *Server) syncCalendarEvents(c *ctx) (J, error) {
 	var responses []J
 	err := s.st.TxContext(store.WithLocks(c.Context(), requestLocks(c)...), func(tx *sql.Tx) error {
 		responses = make([]J, 0, len(req.Events))
+		c.heldMails = nil
 		if _, err := c.calendarMember(tx, calID, calPermWrite); err != nil {
 			return err
 		}
@@ -906,9 +907,11 @@ func (s *Server) syncCalendarEvents(c *ctx) (J, error) {
 			if _, err := tx.Exec(`SAVEPOINT calendar_sync_op`); err != nil {
 				return err
 			}
+			mails := len(c.heldMails)
 			ev, err := s.syncCalendarOp(c, tx, m, raw)
 			var ae *apiError
 			if errors.As(err, &ae) {
+				c.heldMails = c.heldMails[:mails]
 				if _, err := tx.Exec(`ROLLBACK TO SAVEPOINT calendar_sync_op`); err != nil {
 					return err
 				}
@@ -935,6 +938,7 @@ func (s *Server) syncCalendarEvents(c *ctx) (J, error) {
 	if err != nil {
 		return nil, err
 	}
+	s.sendHeldMails(c)
 	return J{"Code": codeOKMany, "Responses": responses}, nil
 }
 

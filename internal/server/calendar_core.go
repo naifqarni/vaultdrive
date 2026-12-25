@@ -338,6 +338,11 @@ func (s *Server) setupCalendar(c *ctx) (J, error) {
 		if err := addCalendarUserEvent(tx, c.userID, userEventCalendarMember, calActionUpdate, m.ID); err != nil {
 			return err
 		}
+		// Invitations that waited for the account's first calendar
+		// (calendar_held_invites.go).
+		if err := s.deliverHeldInvites(c, tx); err != nil {
+			return err
+		}
 		out = J{
 			"Key": J{"ID": keyID, "CalendarID": calID, "PrivateKey": req.PrivateKey, "PassphraseID": passID, "Flags": calKeyActive | calKeyPrimary},
 			"Passphrase": J{"ID": passID, "CalendarID": calID, "Flags": calFlagActive, "MemberPassphrases": []J{

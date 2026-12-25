@@ -138,6 +138,13 @@ manual step).
 
 ### Fixed
 
+- A Calendar invitation to a colleague who had never opened Calendar was
+  lost: they had no calendar for the server to put it in. It now waits on
+  the server (up to 180 days) and is in their calendar the first time they
+  open Calendar, as the organizer's event is then; the organizer sees them
+  as pending meanwhile, and an attendee whose address receives mail is told
+  by email that an invitation waits. Removing the attendee or deleting the
+  event withdraws it.
 - Arabic shows one set of digits everywhere: sizes, dates and times in Drive,
   Account, Calendar and Docs are written 0-9, as Saudi government services do,
   where some pages mixed in Arabic-Indic digits (٠١٢). The Account app's time

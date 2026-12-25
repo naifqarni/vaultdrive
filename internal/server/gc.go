@@ -76,6 +76,9 @@ func (s *Server) RunGC(ctx context.Context, interval time.Duration) {
 		if err := s.pruneSSOLogins(); err != nil {
 			s.log.Error("single sign-on: pruning unfinished sign-ins", "err", err)
 		}
+		if err := s.pruneHeldInvites(); err != nil {
+			s.log.Error("calendar: pruning expired held invitations", "err", err)
+		}
 		select {
 		case <-ctx.Done():
 			return

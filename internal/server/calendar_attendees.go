@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"strings"
 
 	"github.com/naifqarni/vaultdrive/internal/store"
 )
@@ -376,8 +377,9 @@ func calendarAttendeesChanged(c *ctx, q querier, ev calendarEventHook) error {
 }
 
 // inviteAttendee puts a copy of the organizer's event e in the default
-// calendar of the account behind email, when there is one the organizer
-// may reach and it has no copy yet.
+// calendar of the account behind email, when the organizer may reach it
+// and it has no copy yet. An attendee with no calendar yet gets the
+// invitation held until they set one up (calendar_held_invites.go).
 func (s *Server) inviteAttendee(c *ctx, q querier, e *calEvent, email, keyPacket string) error {
 	userID, addressID, found, err := s.addressFor(q, c.tenantID, email)
 	if err != nil || !found {
@@ -393,6 +395,17 @@ func (s *Server) inviteAttendee(c *ctx, q querier, e *calEvent, email, keyPacket
 		}
 		return err
 	}
+	placed, err := placeInviteCopy(q, e, userID, addressID, keyPacket)
+	if err != nil || placed {
+		return err
+	}
+	return s.holdInvite(c, q, e, userID, addressID, email, keyPacket)
+}
+
+// placeInviteCopy puts a copy of the organizer's event e in a calendar of
+// the attendee userID, unless one of their calendars holds it already.
+// placed is false when they have no calendar to put it in.
+func placeInviteCopy(q querier, e *calEvent, userID, addressID, keyPacket string) (placed bool, err error) {
 	same, args := "recurrence_id IS NULL", []any{e.SharedEventID, e.UID}
 	if e.RecurrenceID.Valid {
 		same, args = "recurrence_id=?", append(args, e.RecurrenceID.Int64)
@@ -405,18 +418,18 @@ func (s *Server) inviteAttendee(c *ctx, q querier, e *calEvent, email, keyPacket
 	if err := q.QueryRow(`SELECT COUNT(*) FROM calendar_events WHERE (shared_event_id=? OR (uid=? AND `+same+`))
 		AND calendar_id IN (SELECT id FROM calendars WHERE owner_user_id=?)`,
 		args...).Scan(&n); err != nil {
-		return err
+		return false, err
 	}
 	if n > 0 {
-		return nil // already in their calendars (an earlier invitation, or added from the email)
+		return true, nil // already in their calendars (an earlier invitation, or added from the email)
 	}
 	calID, err := inviteCalendar(q, userID, e.UID)
 	if err != nil || calID == "" {
-		return err
+		return false, err
 	}
 	meta, err := eventMeta(storedCards(e.SharedCards), nil)
 	if err != nil {
-		return err
+		return false, err
 	}
 	id, now := store.NewID(), store.Now()
 	err = withEventAlarms(q, calID, []string{meta.UID}, func() error {
@@ -430,9 +443,9 @@ func (s *Server) inviteAttendee(c *ctx, q querier, e *calEvent, email, keyPacket
 		return err
 	})
 	if err != nil {
-		return err
+		return false, err
 	}
-	return addCalendarModelEvent(q, calID, calModelEvent, id, calActionCreate, "")
+	return true, addCalendarModelEvent(q, calID, calModelEvent, id, calActionCreate, "")
 }
 
 // inviteCalendar picks the calendar an invitation goes to: the one holding
@@ -464,14 +477,18 @@ func inviteCalendar(q querier, userID, uid string) (string, error) {
 }
 
 // cancelInviteFor deletes the copies of the organizer's event e in the
-// calendars of the account behind a removed attendee's email.
+// calendars of the account behind a removed attendee's email, and the
+// invitation held for them.
 func cancelInviteFor(q querier, e *calEvent, email string) error {
 	var userID string
-	err := q.QueryRow(`SELECT user_id FROM addresses WHERE LOWER(email)=?`, normEmail(email)).Scan(&userID)
+	err := q.QueryRow(`SELECT user_id FROM addresses WHERE email=? COLLATE NOCASE`, strings.TrimSpace(email)).Scan(&userID)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil
 	}
 	if err != nil {
+		return err
+	}
+	if _, err := q.Exec(`DELETE FROM calendar_held_invites WHERE shared_event_id=? AND invitee_user_id=?`, e.SharedEventID, userID); err != nil {
 		return err
 	}
 	copies, err := inviteCopies(q, e, ` AND calendar_id IN (SELECT calendar_id FROM calendar_members WHERE user_id=?)`, userID)
@@ -516,8 +533,8 @@ func deleteInviteCopies(q querier, copies []*calEvent) error {
 	return nil
 }
 
-// cancelSharedEvent deletes every invitation of the organizer's event e
-// and its attendees: the organizer deleted it.
+// cancelSharedEvent deletes every invitation of the organizer's event e,
+// held or delivered, and its attendees: the organizer deleted it.
 func cancelSharedEvent(q querier, e *calEvent) error {
 	copies, err := inviteCopies(q, e, "")
 	if err != nil {
@@ -529,6 +546,7 @@ func cancelSharedEvent(q querier, e *calEvent) error {
 	for _, stmt := range []string{
 		`DELETE FROM calendar_event_attendees WHERE shared_event_id=?`,
 		`DELETE FROM calendar_shared_events WHERE shared_event_id=?`,
+		`DELETE FROM calendar_held_invites WHERE shared_event_id=?`,
 	} {
 		if _, err := q.Exec(stmt, e.SharedEventID); err != nil {
 			return err
